@@ -26,6 +26,7 @@ import { useInventory } from '../../store/useInventory'
 import { givingPrize, prizeKept } from '../../store/inventorySync'
 import { useMutes } from '../../store/useMutes'
 import { followsKnown } from '../../store/terrainShare'
+import { toolsRest } from '../../store/followView'
 import { cancelSmashHold as cancelHold, startSmashHold, startSwing, useSmashHold } from '../../terrain/smashHold'
 import { humStart, humStop, impact, whoosh } from './smashSound'
 import { terrainCursor } from '../../scene/TerrainLayer'
@@ -57,6 +58,8 @@ const slotWord = (at: number): string => (at >= 0 ? `: slot ${at + 1}` : '')
 
 /** Start the smash hold at the block under the cross: COMPILER_HOLD_MS with the Compiler, BARE_HOLD_MS bare (lib/blueprint/smash.ts). */
 export function holdSmash(): void {
+  // The camera is not at your eye (VIEW behind you, or on its way back): what the cross would hit is not what you see.
+  if (toolsRest()) return
   // The swarm pod in hand: SMASH is LAUNCH (store/useSwarm.ts). In a tour its missiles fly and burst, writing nothing.
   if (podInHand()) { holdLaunch(); return }
   // The tour builds nothing (store/tourBuilds.ts): R starts no hold and no swing.
@@ -253,8 +256,15 @@ function prizeEvent(prize: Extract<Prize, { type: 'sno' }>, record: RecordEvent 
   return { id, pubkey: record?.pubkey ?? maker, created_at: record?.created_at ?? Math.floor(Date.now() / 1000), kind: SHARD_KIND, tags: [], content, sig: '' }
 }
 
-/** Take a waiting prize: the Compiler joins the bar, Quarry Charges are added to theirs, a shard joins ITEMS › OTHER LOOT. True when taken. */
-export async function takeToy(rowKey: string): Promise<boolean> {
+/** Take a waiting prize: the Compiler joins the bar, Quarry Charges are added to theirs, a shard joins ITEMS › OTHER LOOT. True when taken; a second tap while it is being taken gets the same answer. */
+export function takeToy(rowKey: string): Promise<boolean> {
+  let p = taking.get(rowKey)
+  if (!p) { p = takeNow(rowKey).finally(() => { taking.delete(rowKey) }); taking.set(rowKey, p) }
+  return p
+}
+const taking = new Map<string, Promise<boolean>>()
+
+async function takeNow(rowKey: string): Promise<boolean> {
   const bp = useBlueprints.getState()
   const toy = bp.toys.find((t) => t.rowKey === rowKey)
   if (!toy) return false
@@ -279,6 +289,7 @@ export async function takeToy(rowKey: string): Promise<boolean> {
   if (useCyberspace.getState().identity.pubkey !== me || (forBag && terrainSession !== field)) { bp.returnToy(toy); return false }
   // With no storage here the inventory is this visit's alone: said once the tool is in it.
   const memoryOnly = forBag && field?.kept === 'memory'
+  let item = ''
   const give = (): void => {
     if (toy.prize.type === 'block') {
       const { block } = toy.prize
@@ -323,12 +334,15 @@ export async function takeToy(rowKey: string): Promise<boolean> {
       // The identity checked above: ITEMS follows the identity on screen (useInventory ownerNow).
       const owner = me
       // The record's signature covers the sealed prize, so who made it is a fact once the record was checked.
-      useInventory.getState().add([heldFromEntry(owner, { id: event.id, event, verified: true, body }, { chestId: `blueprint:${toy.lookup}`, chestName: toy.name }, null, Math.floor(Date.now() / 1000))])
+      const row = heldFromEntry(owner, { id: event.id, event, verified: true, body }, { chestId: `blueprint:${toy.lookup}`, chestName: toy.name }, null, Math.floor(Date.now() / 1000))
+      item = row.rowKey
+      useInventory.getState().add([row])
     }
   }
   // Its row goes once what it gave is stored, so a page that dies between the two neither loses it nor gives it twice.
-  if (forBag) { givingPrize(rowKey, give); void prizeKept(me, rowKey).then(() => bp.toyGiven(rowKey)) }
-  else { give(); void useInventory.getState().flush().then(() => bp.toyGiven(rowKey)) }
+  // Not stored, the row stays: a reload brings back neither what it gave nor any word of it, and the prize is offered again.
+  if (forBag) givingPrize(rowKey, give); else give()
+  void (forBag ? prizeKept(me, rowKey) : useInventory.getState().onDisk(item)).then((kept) => { if (kept) bp.toyGiven(rowKey) })
   if (memoryOnly) useTerrain.getState().say(MEMORY_ONLY_LINE)
   noteMining({ type: 'prize' })
   return true

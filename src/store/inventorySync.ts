@@ -436,37 +436,59 @@ const gainedCrafted = (delta: InventoryDelta): boolean => delta.compiler || !!de
 
 /** `delta` on this device's entry: only ever raising its numbers. */
 function recordInto(l: InventoryLocal, delta: InventoryDelta, nowS: number, madeAt?: number, prize?: string | null): InventoryLocal {
+  // Given already, by another tab that could not mark its row: once is enough.
+  if (prize && l.given?.includes(prize)) return l
   const important = gainedCrafted(delta)
-  return { ...l, rec: withDelta(l.rec, l.device, delta, nowS, madeAt ?? nowS), real: l.real + 1, own: l.own + (important ? 1 : 0), ...(prize ? { given: [...(l.given ?? []).slice(1 - GIVEN_KEPT), prize] } : {}) }
+  return { ...l, rec: withDelta(l.rec, l.device, delta, nowS, madeAt ?? nowS), real: l.real + 1, own: l.own + (important ? 1 : 0), ...(prize ? { given: withGiven(l.given, [prize]) } : {}) }
 }
 
-/** How many of the last prizes given are remembered: far more than can be on their way at once. */
-const GIVEN_KEPT = 200
+/** How many of the last prizes given are remembered: more than can be on their way at once. */
+const GIVEN_KEPT = 50
+const withGiven = (had: string[] | undefined, more: string[]): string[] => [...new Set([...(had ?? []), ...more])].slice(-GIVEN_KEPT)
 let giving: string | null = null
 
-/** Give a waiting prize: what `give` gains is stored with the prize's key in one write, so whatever happens after it is known whether it was given (prizeGiven). */
+/** Give a waiting prize: what `give` gains is stored with the prize's key in one write, so whatever happens after it is known whether it was given (prizeNoted). */
 export function givingPrize(key: string, give: () => void): void {
   giving = key
   try { give() } finally { giving = null }
 }
 
-/** Whether a prize was given into this identity's stored inventory; null when what is stored cannot be read just now. */
-export function prizeGiven(me: string, key: string): boolean | null {
-  if (!isPubkey(me)) return false
-  if (deps.blind()) return null
-  return storedFor(me, deps)?.given?.includes(key) ?? false
+/** Whether a prize was given into this identity's inventory: `stored` on this device, only `here` in this tab so far, `no`, or `unread` when what is stored cannot be read just now. */
+export function prizeNoted(me: string, key: string): 'stored' | 'here' | 'no' | 'unread' {
+  if (!isPubkey(me)) return 'no'
+  if (storedFor(me, deps)?.given?.includes(key)) return 'stored'
+  if (localFor(me).given?.includes(key)) return 'here'
+  return deps.blind() ? 'unread' : 'no'
 }
 
-/** How long between tries to store what a prize gave, ms. */
+/** The stored record read again, whatever another tab wrote meanwhile (prizeNoted after it is up to date). */
+export async function inventoryReread(me: string): Promise<void> {
+  if (isPubkey(me)) await refresh(me, deps)
+}
+
+/** How long between tries to store what a prize gave, ms, and how many there are. */
 const KEEP_AGAIN_MS = 5000
-/** Resolves once what a prize gave is stored, tried again for as long as that takes; at once when it gave nothing to store. */
-export async function prizeKept(me: string, key: string): Promise<void> {
-  if (!isPubkey(me) || !deps.storage || !localFor(me).given?.includes(key)) return
+const KEEP_TRIES = 12
+/** Whether what a prize gave is stored, tried again for a minute; true at once when it gave nothing to store. */
+export async function prizeKept(me: string, key: string): Promise<boolean> {
+  if (prizeNoted(me, key) !== 'here' || !deps.storage) return true
   await inventorySettled(me)
-  while (!prizeGiven(me, key)) {
+  for (let n = 0; prizeNoted(me, key) !== 'stored'; n++) {
+    if (n >= KEEP_TRIES) return false
     await new Promise((r) => setTimeout(r, KEEP_AGAIN_MS))
     await refresh(me, deps)
   }
+  return true
+}
+
+/**
+ * Whether the record holds a prize this device could not store. It is not sent then: the relay would bring back what the
+ * prize gave after a reload, with nothing here to say it was given, and it would be offered again.
+ */
+function prizeUnstored(me: string, l: InventoryLocal, D: InventoryDeps): boolean {
+  if (!l.given?.length) return false
+  const kept = storedFor(me, D)?.given
+  return l.given.some((k) => !kept?.includes(k))
 }
 
 const sameCounts = (a: Record<string, number>, b: Record<string, number>): boolean => Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([k, n]) => b[k] === n)
@@ -476,8 +498,8 @@ function withOwn(l: InventoryLocal, inv: Inventory): Inventory {
   if (!l.migrated) return inv
   const e: DeviceInventory = l.rec.devices[l.device] ?? { a: {}, s: {}, u: 0 }
   const was = inv.own
-  if (was && was.d === l.device && was.u === e.u && sameCounts(was.a, e.a) && sameCounts(was.s, e.s)) return inv
-  const own: OwnEntry = { d: l.device, a: { ...e.a }, s: { ...e.s }, u: e.u }
+  if (was && was.d === l.device && was.u === e.u && sameCounts(was.a, e.a) && sameCounts(was.s, e.s) && (was.given ?? []).join() === (l.given ?? []).join()) return inv
+  const own: OwnEntry = { d: l.device, a: { ...e.a }, s: { ...e.s }, u: e.u, ...(l.given ? { given: l.given } : {}) }
   return { ...inv, own }
 }
 
@@ -526,11 +548,13 @@ export function loadedInventory(owner: string, kept: Inventory | null): Inventor
     // An entry with nothing in it is none: kept as one, it differed from the relay's record and was written for nothing.
     const counted = Object.keys(own.a).length + Object.keys(own.s).length > 0
     const entry: InventoryRecord = { devices: counted ? { [own.d]: { a: own.a, s: own.s, u: own.u } } : {}, tools: kept.compiler === 'made' ? { compiler: Math.min(crafted ?? nowS, nowS) } : {} }
+    // The prizes it was given come back with what they gave.
+    const noted = (l: InventoryLocal): { given?: string[] } => (own.given?.length ? { given: withGiven(own.given, l.given ?? []) } : {})
     void change(owner, (l) => {
       // The record already knows this device: the row's entry only brings back what a lost store missed.
-      if (l.migrated) return l.device === own.d ? { ...l, rec: mergeRecords(l.rec, entry) } : l
+      if (l.migrated) return l.device === own.d ? { ...l, rec: mergeRecords(l.rec, entry), ...noted(l) } : l
       // The record was lost (or this load cannot see it): the entry back under its own id, and the bag as kept until the relay answers.
-      return { ...l, device: own.d, rec: mergeRecords(l.rec, entry), migrated: true, restored: true }
+      return { ...l, device: own.d, rec: mergeRecords(l.rec, entry), ...noted(l), migrated: true, restored: true }
     }, D)
   } else if (!l0.migrated) {
     // Nothing migrated while this load cannot see the stored record: it may hold this device's entry already.
@@ -694,6 +718,7 @@ async function syncOnce(D: InventoryDeps, write: boolean, throttled: boolean): P
   if (sameRecord(local.rec, remote.rec)) return done('synced')
   if (local.real <= local.syncedReal) return done('synced')
   if (!write || !mayWrite(D, me)) return done('idle')
+  if (prizeUnstored(me, local, D)) return done('idle')
   const nowS = Math.floor(D.now() / 1000)
   const ahead = remote.createdAt + 1 > nowS + MAX_AHEAD_S
   if (ahead && remote.id && aheadOf.has(remote.id)) return done('error', AHEAD)

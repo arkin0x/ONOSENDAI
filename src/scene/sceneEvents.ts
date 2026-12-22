@@ -7,7 +7,16 @@
 import { createPointerEvents, type EventManager } from '@react-three/fiber'
 import { sceneTouch } from '../lib/viewCamera'
 import { viewTap } from '../lib/viewTap'
+import { lockSwallowedPress, mouseLocked } from '../hooks/useMouseLock'
+import { toolsRest } from '../store/followView'
 import { spritePressTook } from './sprites/spritePress'
+
+/**
+ * A captured mouse behind you in VIEW, and until the camera is back in your eye (store/followView.ts toolsRest): no
+ * pointer and no cross is on the screen, and its click would open whatever stands in the picture's middle, a shard, a
+ * stop, somebody else.
+ */
+const pointless = (): boolean => (mouseLocked() || lockSwallowedPress()) && toolsRest()
 
 /**
  * A scene click from a touch that had two fingers on it (lib/viewCamera.ts
@@ -17,9 +26,10 @@ import { spritePressTook } from './sprites/spritePress'
  * no side effects). So is the click after a finger that aimed VIEW's tap
  * (lib/viewTap.ts viewTap.aimed): its lift placed the cursor already; and the
  * click of a mouse's press that was on a sprite (sprites/spritePress.ts).
+ * So is a captured mouse's behind you in VIEW (pointless).
  */
 export function guardClick(handler: EventListener): EventListener {
-  return (event) => { if (!sceneTouch.multi && !viewTap.aimed && !spritePressTook()) handler(event) }
+  return (event) => { if (!sceneTouch.multi && !viewTap.aimed && !spritePressTook() && !pointless()) handler(event) }
 }
 
 /**

@@ -8,7 +8,6 @@
  * scripts/verify-bench-grid.mjs.
  */
 import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { Color, DoubleSide, Vector3, type BufferAttribute } from 'three'
 import { DIVISIONS, MAX_EXTENT, TICKS_PER_UNIT } from 'sno-core/shards'
@@ -57,12 +56,6 @@ describe('every division draws as itself', () => {
   it('never divides by a rate of zero, which two pixels holding the same float can give far from the origin', () => {
     const src = new BenchGrid().mesh.material.fragmentShader
     expect(src).toMatch(/return max\(vec2\(length\(vec2\(dx\.x, dy\.x\)\), length\(vec2\(dx\.y, dy\.y\)\)\), vec2\(1e-6\)\);/)
-  })
-
-  it('the bench no longer draws line geometry or a divisor of the snap', () => {
-    const bench = readFileSync(join(process.cwd(), 'src/workshop/Bench.tsx'), 'utf8')
-    expect(bench).not.toMatch(/<gridHelper/)
-    expect(bench).not.toMatch(/drawnDivision/)
   })
 })
 

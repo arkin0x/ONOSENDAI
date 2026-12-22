@@ -48,7 +48,7 @@ import { useBlueprints } from '../useBlueprints'
 import { takeToy } from '../../lib/blueprint/smashRun'
 import { COMPILER_ID, QUARRY_ID, carriedInto, emptyInventory, openTerrainDb, writeInventory, type Inventory } from '../../lib/terrain/terrainDb'
 import { CHARGE, COMPILER, totalsOf } from '../../lib/inventoryRecord'
-import { inventoryRecordFor, inventorySettled, localFor, resetInventorySync, setInventoryDeps, syncInventory, type InventoryDeps } from '../inventorySync'
+import { inventoryRecordFor, inventorySettled, localFor, prizeNoted, resetInventorySync, setInventoryDeps, syncInventory, type InventoryDeps } from '../inventorySync'
 
 const HEAD = { x: 0x1234567890abcdef12350n, y: 0xfedcba0987654321fed90n, z: 0x0f0f0f0f0f0f0f0f0f0f0n }
 const T = () => useTerrain.getState()
@@ -280,5 +280,59 @@ describe('Quarry Charges and the Compiler, taken as prizes', () => {
     expect(T().inventory.compiler).toBe('made')
     expect(T().inventory.charges).toBe(7)
     expect(T().inventory.hotbar.slice(0, 2)).toEqual([COMPILER_ID, QUARRY_ID])
+  })
+})
+
+describe('a prize taken where the record cannot be stored', () => {
+  const prize = () => ({ rowKey: `${A}/m`, owner: A, prize: { type: 'tool' as const, tool: 'missile' as const, count: 50 }, name: 'Missiles', maker: 'game', lookup: 'l', at: { x: '0', y: '0', z: '0', plane: 0 }, made: 1 })
+  /** A device whose storage can be made to refuse. */
+  function refusing() {
+    const m = memStorage(), full = { now: false }
+    return { ...m, full, setItem: (k: string, v: string) => { if (full.now) throw new Error('full'); m.setItem(k, v) } }
+  }
+  const missilesIn = () => totalsOf(inventoryRecordFor(A)).missile ?? 0
+
+  it('is not sent until it is stored here, so a reload never finds it on the relay and offers it again', async () => {
+    const here = refusing()
+    device(here)
+    setInventoryDeps({ ...setInventoryDeps(null), storage: here, update: async (k, f) => { const next = f(here.getItem(k)); if (next !== null) here.setItem(k, next); return next } })
+    await T().enter()
+    await settle()
+    useBlueprints.setState({ owner: A, toys: [prize()] })
+    here.full.now = true
+    // Tapped twice while it is being taken: one prize, and the second tap is told the same.
+    expect(await Promise.all([takeToy(`${A}/m`), takeToy(`${A}/m`)])).toEqual([true, true])
+    expect([T().inventory.missiles, missilesIn(), prizeNoted(A, `${A}/m`)]).toEqual([50, 50, 'here'])
+    await syncInventory()
+    expect(relay.events).toEqual([])
+    here.full.now = false
+    await syncInventory()
+    expect([relay.events.length, prizeNoted(A, `${A}/m`)]).toEqual([1, 'stored'])
+  })
+
+  it('what TERRAIN\'s own row brings back after a reload comes with the word that it was given', async () => {
+    const here = refusing()
+    const wire = () => { device(here); setInventoryDeps({ ...setInventoryDeps(null), storage: here, update: async (k, f) => { const next = f(here.getItem(k)); if (next !== null) here.setItem(k, next); return next } }) }
+    wire()
+    await T().enter()
+    await settle()
+    useBlueprints.setState({ owner: A, toys: [prize()] })
+    here.full.now = true
+    expect(await takeToy(`${A}/m`)).toBe(true)
+    await settle(300)
+    await T().exit()
+    reload()
+    here.full.now = false
+    wire()
+    onScreen()
+    expect([missilesIn(), prizeNoted(A, `${A}/m`)]).toEqual([0, 'no'])
+    await T().enter()
+    await settle()
+    await inventorySettled()
+    expect([T().inventory.missiles, missilesIn(), prizeNoted(A, `${A}/m`)]).toEqual([50, 50, 'stored'])
+    // Shown by a list read before TERRAIN was: not given again.
+    useBlueprints.setState({ owner: A, toys: [prize()] })
+    expect(await takeToy(`${A}/m`)).toBe(false)
+    expect(T().inventory.missiles).toBe(50)
   })
 })

@@ -11,7 +11,7 @@
  *
  *   node scripts/live-two-devices.mjs http://localhost:5317 /path/to/out
  * | ships | one sits in the Sailfin and then the Skiff, climbs, opens VIEW behind and lets go of it; the other sees the same ship, angle, throttle and parking, then what is in their hand on foot |
- * | quiet | both walk; both draw under a frame a second until each has forgotten the other; the first frames in time bring them back, in the same room, and asking costs nothing before that. NOASK=1 does it without asking again |
+ * | quiet | one walks, the other is carried along; both draw under a frame a second until each has forgotten the other; the first frames in time bring them back, in the same room, and asking costs nothing before that. NOASK=1 does it without asking again |
  *
  * ONLY=takes|refuses|settings|ships|quiet runs one.
  *
@@ -435,11 +435,18 @@ async function quiet() {
   if (!p) { clearInterval(watch); return }
   beat = Date.now()
   await stand(two, p, 4, 6)
-  await two.page.evaluate(async () => { (await import('/src/store/fluidSwitch.ts')).useFluidWalk.setState({ on: true }); window.__walk.getState().setGravity(false); window.__walk.getState().enter() })
-  ok('quiet: the other walks too', !!(await until(async () => (await place(two)).walking, 30_000)))
+  // The other is carried a gibson a step, by this script's word: they have no chain here to walk on. A step a frame at most, so they move in every slow frame.
+  await two.page.evaluate(() => {
+    const p = window.__store.getState().position; let at = 0, last = 0
+    const go = (t) => {
+      if (window.__carry && t - last > 180) { last = t; at = (at + 1) % 24; const to = { x: p.x, y: p.y, z: p.z + BigInt(at < 12 ? at : 24 - at) }; window.__store.setState({ position: to, cursor: to, anchor: to }) }
+      window.requestAnimationFrame(go)
+    }
+    window.requestAnimationFrame(go)
+  })
   // Each is told where the other is, as their chains would say.
   const whereabouts = (d) => d.page.evaluate(() => { const s = window.__store.getState(), p = s.walking ? s.cursor : s.position; return { x: String(p.x), y: String(p.y), z: String(p.z), plane: s.headPlane } })
-  beat = Date.now(); step('both walk')
+  beat = Date.now(); step('one walks, the other is carried')
   const near = async () => { const [a, b] = [await whereabouts(one), await whereabouts(two)]; await introduce(two, one.pk, a); await introduce(one, two.pk, b) }
   await near()
   for (const d of ds) {
@@ -462,9 +469,10 @@ async function quiet() {
       new PerformanceObserver((l) => { for (const e of l.getEntries()) if (e.duration > 1_000) console.log(`beat: long ${Math.round(e.duration)} ms ${(e.scripts ?? []).map((x) => `${x.invoker} ${x.sourceFunctionName} ${x.sourceURL.replace(/.*\/src\//, '').replace(/\?.*/, '')} ${Math.round(x.duration)}`).join('; ')}`) }).observe({ type: 'long-animation-frame' })
     })
   }
-  // Back and forth, so that neither leaves the room: walking all the while.
+  // Back and forth, so that neither leaves the room: moving all the while.
+  await two.page.evaluate(() => { window.__carry = true })
   let on = true
-  const walking = Promise.all(ds.map(async (d) => { for (let k = 0; on; k++) { const key = k % 2 ? 'KeyS' : 'KeyW'; if (process.env.BEAT) step(`${d.name} ${key}`); await d.page.keyboard.down(key); for (let i = 0; i < 8 && on; i++) await sleep(500); await d.page.keyboard.up(key) } }))
+  const walking = Promise.all([one].map(async (d) => { for (let k = 0; on; k++) { const key = k % 2 ? 'KeyS' : 'KeyW'; if (process.env.BEAT) step(`${d.name} ${key}`); await d.page.keyboard.down(key); for (let i = 0; i < 8 && on; i++) await sleep(500); await d.page.keyboard.up(key) } }))
   const state = (d, pk) => d.page.evaluate(async (pk) => { const L = await import('/src/store/liveState.ts'), n = L.liveNow().link; const g = window.__gaps.slice(-5); return { source: L.useLiveDrawn.getState().drawn[pk]?.source ?? null, heard: n.heardCount, near: n.nearCount, gapMs: Math.round(Math.max(...g)), said: window.__said.length } }, pk)
   const both = async () => { await near(); const v = [await state(one, two.pk), await state(two, one.pk)]; beat = Date.now(); return v }
   const seen = (v) => v.every((x) => x.source === 'live')

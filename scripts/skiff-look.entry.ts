@@ -11,10 +11,11 @@
  *        &clip=<n> : n more frames kept after the first (window.__clip: each frame's time, picture, and its light in a box and at points; see `keep`)
  *        &hudglow=<share> : the display's glow, 1 as it was before the owner's cut, 0 none (src/lib/ships/look/hudGlow.ts)
  */
-import { BackSide, BoxGeometry, type BufferGeometry, Color, Group, MeshBasicMaterial, TorusGeometry, HalfFloatType, FloatType, Mesh, NoBlending, PerspectiveCamera, Scene, ShaderMaterial, SphereGeometry, UnsignedByteType, Vector3, WebGLRenderer, WebGLRenderTarget } from 'three'
+import { BackSide, Box3, BoxGeometry, type BufferGeometry, Color, Group, PlaneGeometry, MeshBasicMaterial, TorusGeometry, HalfFloatType, FloatType, Mesh, NoBlending, PerspectiveCamera, Scene, ShaderMaterial, SphereGeometry, UnsignedByteType, Vector3, WebGLRenderer, WebGLRenderTarget } from 'three'
 import { BloomEffect, EffectComposer, EffectPass, RenderPass } from 'postprocessing'
 import { buildSkiffOutside } from '../src/lib/ships/skiff/skiffOutside'
 import { buildSailfinOutside } from '../src/lib/ships/sailfin/sailfinOutside'
+import { shipBodyOf } from '../src/scene/live/shipBodies'
 import { SAILFIN_CORE, SAILFIN_EYE } from '../src/lib/ships/sailfin/model'
 import { LUMINANCE_READ, LUMINANCE_READ_SOUND } from '../src/scene/bloomSound'
 import { buildSailfinCockpit } from '../src/lib/ships/sailfin/sailfinCockpit'
@@ -66,7 +67,7 @@ function main(): void {
   if (icon) { document.documentElement.style.background = 'transparent'; document.body.style.background = 'transparent' }
   gl.setPixelRatio(icon ? 4 : 1); gl.setClearColor(new Color('#000000'), 0); gl.setSize(w, h, false)
   const scene = new Scene()
-  const camera = new PerspectiveCamera(pit ? (aspect < 1 ? 120 : 55) : VIEWS[view].fov, aspect, 0.03, 3000)
+  const camera = new PerspectiveCamera(pit || view === 'fleet' ? (aspect < 1 ? 120 : 55) : VIEWS[view].fov, aspect, 0.03, 3000)
   scene.add(camera)
   const origin = new Vector3(36.5, pit ? 0 : 34, -10)
   const quality = q.has('simple') ? 'simple' : 'full'
@@ -99,6 +100,44 @@ function main(): void {
       cockpit.layout(aspect, { tanHalfFov: Math.tan((camera.fov * Math.PI) / 360), clearBottom: 0.14, width: w }); cockpit.update(state, dt, q.has('still'))
     }
     stats = cockpit.stats()
+  } else if (view === 'fleet') {
+    // Other people's ships as live state draws them (src/scene/live/shipBodies.ts): the light Skiff near and far, at rest,
+    // cruising and on the afterburner, one coming into being, and beside them the plain hull of a kind not known here.
+    const SHIPS: Array<{ at: V3; yaw: number; roll?: number; power: number; burn: number; fade?: number; plain?: boolean }> = [
+      { at: [-1.6, -1.2, -5], yaw: 0.5, roll: 0.2, power: 0.75, burn: 0 },
+      { at: [2.1, -2.4, -8], yaw: -0.7, power: 1, burn: 1 },
+      { at: [-3.4, 1.6, -13], yaw: 2.4, roll: -0.25, power: 0.5, burn: 0 },
+      { at: [3.2, 2.6, -20], yaw: 3.6, power: 1, burn: 1 },
+      { at: [-7, 4.6, -34], yaw: 1.2, power: 0.75, burn: 0 },
+      { at: [6, 6.5, -52], yaw: -2.2, power: 1, burn: 1 },
+      { at: [0.4, 8.5, -80], yaw: 0.4, power: 0.5, burn: 0 },
+      { at: [0.9, 0.6, -6.5], yaw: -2.6, power: 0.3, burn: 0, fade: 0.45 },
+      { at: [-0.5, -3.2, -5], yaw: 0.9, roll: 0.3, power: 0, burn: 0, plain: true },
+      { at: [4.5, 0.2, -16], yaw: -1.9, roll: -0.2, power: 0, burn: 0, plain: true },
+      { at: [2.9, -0.9, -7], yaw: 2.2, roll: 0.25, power: 0, burn: 0, plain: true, fade: 0.45 },
+    ]
+    let draws = 0, triangles = 0
+    for (const sh of SHIPS) {
+      const holder = new Group(); holder.position.copy(origin).add(new Vector3(...sh.at)); holder.rotation.set(0, sh.yaw, sh.roll ?? 0, 'YXZ'); scene.add(holder)
+      const look = shipBodyOf(sh.plain ? 'a kind not known here' : 'skiff')
+      const body = look.build!(() => ({ on: true, power: sh.power, burn: sh.burn }))
+      const box = new Box3().setFromObject(body.object), scale = look.width / (box.max.x - box.min.x)
+      body.object.scale.setScalar(scale); holder.add(body.object)
+      if (sh.fade !== undefined) body.fade(sh.fade)
+      draws += sh.plain ? 1 : 2; triangles += sh.plain ? 0 : 1852
+    }
+    stats = { draws, triangles, ships: SHIPS.length }
+    if (q.has('wall')) {
+      // Something bright and patterned behind the ships that are coming into being, as a nebula or the ground would be:
+      // a ship that is half there shows it through itself. Not tagged for the bloom.
+      const wall = new Mesh(new PlaneGeometry(9, 7), new ShaderMaterial({
+        vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: 'varying vec2 vUv; void main() { vec2 g = floor(vUv * vec2(18.0, 14.0)); float c = mod(g.x + g.y, 2.0); gl_FragColor = vec4(mix(vec3(0.5, 0.12, 0.42), vec3(0.1, 0.5, 0.55), c), 0.0); }',
+        blending: NoBlending,
+      }))
+      wall.position.copy(origin).add(new Vector3(1.4, -1.6, -11)); scene.add(wall)
+    }
+    camera.position.copy(origin); camera.lookAt(new Vector3(0, 1.2, -20).add(origin))
   } else {
     const holder = new Group(); holder.position.copy(origin).add(new Vector3(0, 0.56, 0.02)); holder.rotation.y = num('yaw', 0); scene.add(holder)
     const on = !q.has('off') && !icon

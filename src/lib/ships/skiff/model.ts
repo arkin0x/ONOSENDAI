@@ -237,3 +237,27 @@ function liteParts(): SkiffParts {
   k.add(sweep([[0, 0.25, -2.15], [0, 0.57, -1.4], [0, 0.975, -0.2], [0, 0.855, 0.9], [0, 0.53, 1.6], [0, 0.34, 2.2]], (t) => 0.035 + 0.05 * Math.sin(t * 3.14), 0.03, 4, 8, 4, [1, 0, 0]), { ...GUN, rough: 0.25 })
   return { solid: k, glass: new Kit() }
 }
+
+/**
+ * A hull for a ship kind this version does not know: "a ship I don't know yet". Of the Skiff's family and plainly not a
+ * Skiff: one slim dart in the same black metal, a few hard facets, swept blades for wings, one thin cold line along
+ * its spine, two small taillights. No rails, no ring, no Singularity, no fire. The nose toward -Z, about its middle.
+ */
+export function plainHullParts(): Kit {
+  const k = new Kit()
+  const RED: V3 = [1.0, 0.16, 0.1]
+  // The body: a needle that swells once and closes to a point behind, cut in flat facets.
+  k.add(loft([
+    { z: -4.2, w: 0.03, h: 0.02, y: 0.0, e: 2.2 }, { z: -2.6, w: 0.3, h: 0.2, y: 0.0, e: 2.4 }, { z: -0.6, w: 0.62, h: 0.4, y: 0.0, e: 2.6, fb: 0.6 },
+    { z: 0.8, w: 0.7, h: 0.44, y: 0.0, e: 2.6, fb: 0.6 }, { z: 2.0, w: 0.46, h: 0.3, y: 0.02, e: 2.4 }, { z: 2.75, w: 0.04, h: 0.03, y: 0.05, e: 2.2 },
+  ], 10, 6, true, 0.5), { ...BODY, panel: 1.1, seed: 41 })
+  // The wings: two thin swept blades, their tips behind the tail.
+  k.add(plate([[0.24, 0.5], [2.7, -2.1], [2.86, -2.62], [2.38, -2.66], [0.24, -1.55]], 0.05, 0.022, 1), { ...BODY2, panel: 1.2, seed: 43 }, { m: mul(at(0, -0.03, 0), rot(0, 0, -0.04)), mirror: true })
+  // A low fin.
+  k.add(sweep([[0, 0.2, 0.7], [0, 0.42, 1.7], [0, 0.62, 2.55]], (t) => 0.05 - 0.03 * t, (t) => 0.3 - 0.2 * t, 3, 3, 4), { ...BODY2, panel: 1.6, seed: 45 })
+  // The one cold line, along the spine from behind the nose to the fin's root.
+  k.add(sweep([[0, 0.018, -4.0], [0, 0.108, -2.6], [0, 0.208, -0.6], [0, 0.228, 0.6]], 0.016, 0.012, 3, 6, 3), lightOf(COOL, 1.1))
+  // Two small taillights at the wing roots.
+  k.add(box(0.2, 0.035, 0.035), lightOf(RED, 1.1), { m: at(0.42, 0.03, 2.2), mirror: true })
+  return k
+}

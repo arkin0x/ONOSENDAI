@@ -147,7 +147,8 @@ export function gatherFeatFacts(me: string, p: FeatProgress): FeatFacts {
   const { c, k } = miningTotals(rec)
   let rareKinds = 0
   for (const id of RARE_BAND) if ((k[id] ?? 0) > 0) rareKinds++
-  return { ...factsOf(p, c, longestStreak(rec), rareKinds), elsewhere: elsewhereOf(rec.devices, ownDevice(me)) }
+  const own = ownDevice(me)
+  return { ...factsOf(p, c, longestStreak(rec), rareKinds), placedHere: rec.devices[own]?.c.charges ?? 0, elsewhere: elsewhereOf(rec.devices, own) }
 }
 
 /** This device's id in `me`'s MINING record, or '' before it has an entry there. Never makes one. */
@@ -180,7 +181,7 @@ export function checkFeats(): void {
 }
 
 function sameFacts(a: FeatFacts, b: FeatFacts): boolean {
-  if (a.n !== b.n || a.begun !== b.begun || a.streak !== b.streak || a.rareKinds !== b.rareKinds || a.elsewhere?.blasts !== b.elsewhere?.blasts || a.elsewhere?.sweeps !== b.elsewhere?.sweeps) return false
+  if (a.n !== b.n || a.begun !== b.begun || a.streak !== b.streak || a.rareKinds !== b.rareKinds || a.placedHere !== b.placedHere || a.elsewhere?.blasts !== b.elsewhere?.blasts || a.elsewhere?.sweeps !== b.elsewhere?.sweeps) return false
   for (const f of feats) if (f.value(a) !== f.value(b)) return false
   return true
 }

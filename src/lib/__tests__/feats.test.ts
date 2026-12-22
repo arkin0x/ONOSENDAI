@@ -136,7 +136,7 @@ describe('DEMOLITION on two devices', () => {
     for (let i = 0; i < 29; i++) a = afterBlast(a, 52 + i)
     expect(demolition.value({ ...facts(a, stats), elsewhere: elsewhereOf(devices, 'a') })).toBe(100)
     // A device that has not seen one go off reads the charges placed everywhere.
-    expect(demolition.value({ ...facts(NO_FEATS, stats), elsewhere: elsewhereOf(devices, '') })).toBe(100)
+    expect(demolition.value({ ...facts(NO_FEATS, stats), placedHere: 20, elsewhere: elsewhereOf(devices, 'b') })).toBe(100)
   })
 })
 

@@ -57,6 +57,8 @@ export interface FeatFacts {
   n: FeatNumbers
   /** Whether a Quarry Charge has been counted going off here (FeatProgress `begun`): until then DEMOLITION reads the charges placed. */
   begun: boolean
+  /** The Quarry Charges placed on this device: what DEMOLITION reads here until one has gone off. Absent: all the charges placed (`stats`). */
+  placedHere?: number
   /** What the player's other devices add to this device's own counts (elsewhereOf). Absent: nothing. */
   elsewhere?: { blasts: number; sweeps: number }
   /** MINING's totals over every device (lib/miningRecord.ts totalsOf `c`). */
@@ -88,7 +90,7 @@ export const FEATS: readonly Feat[] = [
   { id: 'salvo', title: 'SALVO', goal: 'Launch missiles.', tiers: [100, 1000, 10000, 100000], value: (f) => stat(f, 'missiles') },
   { id: 'compiled', title: 'COMPILED', goal: 'Compile blueprints.', tiers: [10, 100, 1000], value: (f) => stat(f, 'compiles') },
   { id: 'hot-streak', title: 'HOT STREAK', goal: 'Find a rare block in new chunks, one survey after another.', tiers: [2, 3], value: (f) => f.n.bestRun },
-  { id: 'demolition', title: 'DEMOLITION', goal: 'Set off Quarry Charges.', tiers: [10, 100, 1000], value: (f) => (f.begun ? f.n.blast0 + f.n.blasts + (f.elsewhere?.blasts ?? 0) : stat(f, 'charges')) },
+  { id: 'demolition', title: 'DEMOLITION', goal: 'Set off Quarry Charges.', tiers: [10, 100, 1000], value: (f) => (f.begun ? f.n.blast0 + f.n.blasts : (f.placedHere ?? stat(f, 'charges'))) + (f.elsewhere?.blasts ?? 0) },
   { id: 'hoard', title: 'HOARD', goal: 'Carry blocks, all at one time.', tiers: [10000, 100000, 1000000], value: (f) => f.n.hoard },
   { id: 'surveyor', title: 'SURVEYOR', goal: 'Survey new chunks.', tiers: [100, 1000, 10000], value: (f) => stat(f, 'chunks') },
   { id: 'deep-dig', title: 'DEEP DIG', goal: 'Mine blocks.', tiers: [10000, 100000, 1000000], value: (f) => stat(f, 'mined') + stat(f, 'smashed') + stat(f, 'quarried') },

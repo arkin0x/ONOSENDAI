@@ -9,7 +9,8 @@
  *   ?traveller=13    one of class 13 (10 to 15: slow to fast)
  *
  * It is a real one, found with the worker as every other is (lib/sprites/job.ts), and nothing about it is changed: the
- * view goes to where it will be LEAD_S from now and waits there. The address keeps the word, so a reload finds another.
+ * view goes to where it will be LEAD_S from now, a little under it so that it crosses above the view's own marker and
+ * not behind it, and waits there. The address keeps the word, so a reload finds another.
  */
 
 import { previewHost } from '../../lib/blueprint/devGrant'
@@ -29,6 +30,8 @@ export const LEAD_S = 8
 /** How far off one is looked for, gibsons: a dozen or so of all classes; and wider when none of the class asked for is that near. */
 const LOOKS: readonly number[] = [640, 1100]
 const RETRY_MS = 500
+/** How far under where it crosses the view is put, cells of the zoom: clear of the marker at the middle of the screen. */
+const UNDER = 7
 
 /** What the address asks for: 0 for any class, a class, or null for nothing. */
 export function askedTraveller(search: string): number | null {
@@ -71,7 +74,7 @@ async function seek(cls: number): Promise<void> {
       for (const t of shuffled(found)) {
         const p = positionAt(t, when, clock, blocks.time, blocks.hash, undefined, mtp)
         if (!p || p.hold) continue
-        const at = { x: t.bx + BigInt(Math.floor(p.P[0] / 65536)), y: t.by + BigInt(Math.floor(p.P[1] / 65536)), z: t.bz + BigInt(Math.floor(p.P[2] / 65536)) }
+        const at = { x: t.bx + BigInt(Math.floor(p.P[0] / 65536)), y: t.by + BigInt(Math.floor(p.P[1] / 65536) - UNDER * 2 ** spriteViewScale(t.n)), z: t.bz + BigInt(Math.floor(p.P[2] / 65536)) }
         if (at.x < 0n || at.y < 0n || at.z < 0n) continue
         useCyberspace.getState().viewAt(at, t.plane, `TRAVELLER, CLASS ${t.n}`, spriteViewScale(t.n))
         return

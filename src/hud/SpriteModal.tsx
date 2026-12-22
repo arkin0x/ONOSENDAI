@@ -48,7 +48,7 @@ import { useCyberspace } from '../store/useCyberspace'
 import { useTerrain } from '../store/useTerrain'
 import { CopyValue } from './ui/CopyValue'
 import { ModalClose } from './ui/ModalClose'
-import { gibsonsWords, sinceWords, spriteCss, spriteSideName, travelWords } from './spriteLook'
+import { distanceWords, gibsonsWords, sinceWords, spriteCss, spriteSideName, travelWords } from './spriteLook'
 import { closeSpriteCard, useSpriteCard } from './spriteOffer'
 
 /** The one line a newcomer reads first. */
@@ -200,7 +200,7 @@ export function GoneSpriteCardView({ sprite: g, mark, onClose, onUnwatch }: { sp
             <div><dt>Kind</dt><dd>{kindWords(name, g.n, spriteClassName(g.n))}</dd></div>
             <div><dt>Lights</dt><dd>{g.lights}, size {g.size} of 255</dd></div>
             <div><dt>Color</dt><dd><span className="spritedot" aria-hidden />{spriteSideName(g.side)}, from {spriteGroundName(g.hardness)}</dd></div>
-            {mark && <div><dt>Traveled</dt><dd>{got === null ? 'Not known' : gibsons(got)}</dd></div>}
+            {mark && <div><dt>Traveled</dt><dd>{got === null ? 'Not known' : distanceWords(got)}</dd></div>}
             {mark && <div><dt>Watched</dt><dd>Since {dateWords(Math.floor(mark.at / 1000))}</dd></div>}
             <div><dt>Id</dt><dd><CopyValue className="spritecard__copy" value={g.id} shown={shortHex(g.id, 8, 10)} /></dd></div>
           </dl>

@@ -26,7 +26,7 @@ import { useCyberspace } from '../store/useCyberspace'
 import { firstSpriteTravel, loadSprites, showSpriteTravel, useSpriteTravel, useSpriteWatch, type SpriteTravel } from '../store/spriteWatch'
 import { dateWords } from '../hud/MiningPanel'
 import { SpriteArt } from '../hud/SpriteArt'
-import { gibsonsWords, sinceWords, travelWords } from '../hud/spriteLook'
+import { distanceWords, sinceWords, travelWords } from '../hud/spriteLook'
 import { openSpriteCard } from '../hud/spriteOffer'
 
 /** The first letter a capital: a row's value begins its line. */
@@ -102,7 +102,7 @@ function WatchingRow({ row, travel }: { row: WatchRow; travel: SpriteTravel | un
           <span className="codexwatch__name">{spriteFamilyName(s.family)}</span>
           <span className="codexwatch__kind">Class {s.n} {spriteClassName(s.n).toLowerCase()}, {spriteRangeWords(s.n)}</span>
           <span className="codexwatch__facts">
-            <span className="codexwatch__fact"><span className="codexwatch__label">Traveled</span><span className="codexwatch__value">{gone ? (got === null ? 'Not known' : gibsonsWords(got)) : travelWords(travel)}</span></span>
+            <span className="codexwatch__fact"><span className="codexwatch__label">Traveled</span><span className="codexwatch__value">{gone ? (got === null ? 'Not known' : distanceWords(got)) : travelWords(travel)}</span></span>
             <span className="codexwatch__fact"><span className="codexwatch__label">Since</span><span className="codexwatch__value">{gone ? dateWords(Math.floor(row.mark.at / 1000)) ?? '' : capital(sinceWords(travel ?? row.mark))}</span></span>
           </span>
         </span>

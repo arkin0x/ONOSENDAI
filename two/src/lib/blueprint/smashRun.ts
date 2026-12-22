@@ -17,7 +17,12 @@ import { useSmashPreview } from './smashPreview'
 import { knownNow } from '../../store/knownBuildsNow'
 import { knownName } from './knownBuilds'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { useTerrain, terrainSession, cellInReach, compilerInHand, fieldLoaded, podInHand } from '../../store/useTerrain'
+import { useTerrain, terrainSession, cellInReach, compilerInHand, fieldLoaded, podInHand, salvageTierNow, yieldsAt } from '../../store/useTerrain'
+import { floatReturns, forgetReturns, holdBack } from '../../store/useQuarry'
+import { inventoryRecordFor } from '../../store/inventorySync'
+import { SALVAGE_SHARES, salvageCounting, salvageName } from '../salvage/salvage'
+import { salvageGranted } from '../salvage/salvageGrant'
+import { packDrops, type Drop } from '../terrain/quarry'
 import { holdLaunch, releaseLaunch, useSwarm } from '../../store/useSwarm'
 import { useSmashFx } from '../../store/useSmashFx'
 import { setVerifyBusy, useBlueprints } from '../../store/useBlueprints'
@@ -38,7 +43,7 @@ import { bytesToHex, type NostrEvent } from '../events'
 import { readItem, SHARD_KIND } from '../hidden'
 import { heldFromEntry } from '../inventory'
 import { BARE_HOLD_MS, COMPILER_HOLD_MS, RESOLVE_AFTER_MS, SWING_MS, compile, compiles, dropStep, missLine, relayAsker, smashGroup, type Found, type SmashDeps } from './smash'
-import { readRecord, toolCount, type Arrangement, type Prize, type RecordEvent } from './format'
+import { isPrize, readRecord, toolCount, type Arrangement, type Prize, type RecordEvent } from './format'
 import { isAurora, isCompiler, isPod, isQuarry } from '../terrain/terrainDb'
 import { blockName } from '../terrain/blocks'
 import { flareRecipeOf } from '../flare/flareRecipe'
@@ -185,35 +190,68 @@ export async function strike(target: readonly [number, number, number], bare: bo
   const miss = knownName(g.arrangement, knownNow()) ? null : nearMiss(read, target, natural, knownNow())
   // Bare-handed, an isolated build too long for the bare reach: said after (nearMiss.ts tooBigBare).
   const tooBig = !miss && !compiles(g.arrangement) && !g.naturalOnly && tooBigBare(read, target, bare, g)
+  // What Salvage on the Compiler brings back (smash.ts dropStep): a bare hand has none. Worked out once nothing refuses
+  // the smash, just before its blocks go, so one that is refused changes nothing (review of #1413).
+  const share = bare ? 0 : SALVAGE_SHARES[salvageTierNow('compiler')]
+  let back: Drop[] = []
+  const o = s.world.origin
+  const before = (): void => {
+    if (!share) return
+    // Natural ground counts toward the next Salvage recipe, while there is one to come (lib/salvage/salvage.ts).
+    const counts = !salvageGranted() && salvageCounting(inventoryRecordFor(s.owner))
+    back = packDrops(dropStep(yieldsAt(g.smash), share).map((b) => ({ at: b.at, carry: b.carry, salvaged: counts && b.natural })), o, s.plane, Date.now())
+  }
   // What goes is the smash set (a construction whole, else the reach's box round the hit), spent whether or not it
   // compiles (DECK-0010 §4.3); what compiles is the gather's arrangement.
-  const refused = useTerrain.getState().clear(g.smash)
+  const refused = useTerrain.getState().clear(g.smash, before)
   if (refused) { useTerrain.getState().say(refused); return }
   noteMining({ type: 'smash', bare, blocks: g.smash.length }, s.owner)
   const centre: [number, number, number] = [0, 0, 0]
   for (const c of g.smash) for (let a = 0; a < 3; a++) centre[a] += c[a] + 0.5
   for (let a = 0; a < 3; a++) centre[a] /= g.smash.length
+  const waits = g.isolated && !!g.arrangement
+  const held = waits && back.length ? holdBack(s.owner, back) : null
   const struck = performance.now()
   const id = useSmashFx.getState().start({ blocks: g.blocks, centre, struck })
   impact(g.blocks.length)
   try { navigator.vibrate?.([24, 30, 40]) } catch { /* no buzz here */ }
-  // Later: an upgraded Compiler's drops (lib/blueprint/smash.ts dropStep).
-  dropStep(g.blocks)
-  const o = s.world.origin
+  const striker = from?.me ?? owner0
   const at = { x: o.x + BigInt(Math.floor(centre[0])), y: o.y + BigInt(Math.floor(centre[1])), z: o.z + BigInt(Math.floor(centre[2])) }
+  // Loose ground, or a build that touches something: it can compile nothing, so what Salvage saves floats at once, as a
+  // Quarry Charge's drops do. A construction waits for its answer, since a smash that compiles returns nothing: until
+  // then its returns are written down, so a page closed or an identity changed meanwhile loses none.
+  if (!waits) floatReturns(s.owner, back, { ...at, plane: s.plane })
   let found: Found[] = []
   let offline = false
   let unknown = 0
   let more = false
-  if (g.isolated && g.arrangement) {
+  if (waits && g.arrangement) {
     const lo = { x: o.x + BigInt(g.lo[0]), y: o.y + BigInt(g.lo[1]), z: o.z + BigInt(g.lo[2]) }
     try { ({ found, offline, unknown, more } = await compile(g.arrangement, depsFor(lo, g.size))) } catch { found = [] }
   }
+  // A prize is stored the moment it is won: its row is on the device as soon as the compile answers, the striker's own,
+  // and is shown (and can be taken) only once the effect has ended, below. Stored once: showing it writes nothing again.
+  const owner = striker
+  const now = Math.floor(Date.now() / 1000)
+  const toys: ToyRow[] = found.map((f, i) => ({
+    rowKey: `${owner}/${f.lookup}/${f.record?.id ?? f.maker}/${Date.now()}-${toyCount++}/${i}`,
+    owner, prize: f.prize, name: f.name, maker: f.maker, lookup: f.lookup,
+    record: f.record ?? undefined,
+    at: { x: at.x.toString(), y: at.y.toString(), z: at.z.toString(), plane: s.plane },
+    made: now,
+  }))
+  if (toys.length) useBlueprints.getState().keepToys(toys)
+  // Compiled into something, one this client cannot open included: nothing comes back. Let go of with the prize's own
+  // write, not after the effect, so the two are never both there after a reload.
+  const compiled = found.length > 0 || unknown > 0
+  if (held && compiled) forgetReturns(held)
   await wait(struck + RESOLVE_AFTER_MS - performance.now())
-  // The prizes are the identity's that struck: one switched away from while it compiled gets none, and the new one none
-  // of its (review of #952). Prizes are kept per identity, not per field, so a change of place alone keeps them (#960).
-  const striker = from?.me ?? owner0
+  if (held && !compiled) floatReturns(s.owner, back, { ...at, plane: s.plane }, held)
+  // The prizes are the identity's that struck (review of #952): switched away from while it compiled, the new identity
+  // gets none of them and sees none. The striker's own wait on the device for when they are back. Prizes are kept per
+  // identity, not per field, so a change of place alone keeps them (#960).
   if (useCyberspace.getState().identity.pubkey !== striker) {
+    useBlueprints.getState().addToys(toys, false)
     useSmashFx.getState().resolve(id, 'miss')
     useTerrain.getState().say(SWITCHED_LINE)
     return
@@ -226,15 +264,6 @@ export async function strike(target: readonly [number, number, number], bare: bo
   }
   useSmashFx.getState().resolve(id, 'match')
   noteMining({ type: 'compile' }, s.owner)
-  const owner = striker
-  const now = Math.floor(Date.now() / 1000)
-  const toys: ToyRow[] = found.map((f, i) => ({
-    rowKey: `${owner}/${f.lookup}/${f.record?.id ?? f.maker}/${Date.now()}-${toyCount++}/${i}`,
-    owner, prize: f.prize, name: f.name, maker: f.maker, lookup: f.lookup,
-    record: f.record ?? undefined,
-    at: { x: at.x.toString(), y: at.y.toString(), z: at.z.toString(), plane: s.plane },
-    made: now,
-  }))
   useBlueprints.getState().addToys(toys)
   for (const l of new Set(found.map((f) => f.lookup))) useBlueprints.getState().noteBuilt(l)
   // More matched than were opened (PRIZES_MAX, or more location-lock heights than are tried): said, never hidden.
@@ -249,6 +278,9 @@ export const SWITCHED_LINE = 'Smash stopped: identity changed.'
 export const NOT_YOURS_LINE = 'Found by another of your identities. Switch back to take it.'
 /** When a waiting prize is the identity's on screen but TERRAIN still holds another's blocks. */
 export const NOT_LOADED_LINE = 'Your blocks are still loading.'
+
+/** A waiting prize this version cannot give: it is not taken. */
+export const PRIZE_LATER_LINE = 'This version cannot open it yet. It waits here.'
 
 /** When a tool was taken with no storage on this device: it lasts this visit only. */
 export const MEMORY_ONLY_LINE = 'Taken. No storage in this browser: gone when you close the page.'
@@ -288,6 +320,9 @@ async function takeNow(rowKey: string): Promise<boolean> {
   const event = toy.prize.type === 'sno' ? prizeEvent(toy.prize, toy.record, toy.maker) : null
   const body = event && readItem(event, event.pubkey)
   if (event && !body) { useTerrain.getState().say('This prize could not be read.'); return false }
+  // One this version cannot give (a newer version made it; this is an older tab, or a deploy rolled back) waits where it
+  // is and is never spent: claimed, it would give nothing and its row would be gone.
+  if (!isPrize(toy.prize)) { useTerrain.getState().say(PRIZE_LATER_LINE); return false }
   // Its row is this tab's before anything is given: another tab may show it too.
   if (!await bp.claimToy(rowKey)) return false
   // The identity or its field changed while the claim was made: it waits for its owner again.
@@ -316,6 +351,10 @@ async function takeNow(rowKey: string): Promise<boolean> {
       // One more each compile (DECK-0010 §8.8): never spent by placing, so the slot shows those not standing in a room.
       useTerrain.getState().gainAurora()
       useTerrain.getState().say(`The Aurora${slotWord(useTerrain.getState().inventory.hotbar.findIndex(isAurora))}.`)
+    } else if (toy.prize.type === 'tool' && toy.prize.tool === 'salvage') {
+      // Into the bag, on no tool until you fit it there (terrain/SalvageCard.tsx); one prize makes one, however often it is taken.
+      useTerrain.getState().gainSalvage(toy.prize.tier, toy.rowKey)
+      useTerrain.getState().say(`${salvageName(toy.prize.tier)}: in your bag.`)
     } else if (toy.prize.type === 'tool' && toy.prize.tool === 'missile') {
       // A count like the charges, shown on the pod's slot (DESIGN §1.1): no slot of its own.
       const n = toolCount(toy.prize)

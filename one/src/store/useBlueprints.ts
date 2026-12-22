@@ -76,7 +76,10 @@ interface BlueprintsState {
   recordsFor: (lookup: string) => Promise<NostrEvent[]>
   /** Remember records seen (from found cards or the relay). */
   remember: (records: NostrEvent[]) => void
-  addToys: (toys: ToyRow[]) => void
+  /** Prizes won: shown, and on the device. `show` false: on the device only (their owner is not the identity on screen). */
+  addToys: (toys: ToyRow[], show?: boolean) => void
+  /** Prizes won, on the device at once and not shown yet: addToys shows them, and writes nothing a second time. */
+  keepToys: (toys: ToyRow[]) => void
   /** Take a waiting prize out of BUILT, here and on this device: true for the one caller, of every tab, that may give it. Then toyGiven, or returnToy. */
   claimToy: (rowKey: string) => Promise<boolean>
   /** A claimed prize is given and what it gave is stored: its row goes. */
@@ -194,6 +197,13 @@ async function persist(fn: (d: IDBDatabase) => Promise<void>): Promise<boolean> 
   return onDb(fn).then(() => true, () => false)
 }
 
+/** Prize rows written to the device: whether it landed. */
+function storeToys(toys: ToyRow[]): Promise<boolean> {
+  return persist(async (d) => { await writeToys(d, toys); for (const t of toys) { stored.add(t.rowKey); if (giving.has(t.rowKey)) prizeRowKept(t.rowKey) } })
+}
+/** Prize rows kept before they are shown (keepToys), by row key: their one write. */
+const keeping = new Map<string, Promise<boolean>>()
+
 /** The game's cards this page wrote, by row key: whether each is on this device. */
 const wrote = new Map<string, Promise<boolean>>()
 function keepGameCard(card: BlueprintCard): Promise<boolean> {
@@ -301,6 +311,8 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
     for (const [k, c] of byKey) if (deletedBy(gone, c)) byKey.delete(k)
     for (const t of toys) stored.add(t.rowKey)
     const toyKeys = new Map(toys.map((t) => [t.rowKey, t]))
+    // One kept and not shown yet (keepToys) stays out until its smash shows it.
+    for (const k of keeping.keys()) toyKeys.delete(k)
     for (const t of get().toys) toyKeys.set(t.rowKey, t)
     set({ cards: [...byKey.values()].sort((a, b) => b.at - a.at), gone, toys: [...toyKeys.values()], loadedFor: who })
     // Held cards from before the check, checked in the background, one at a time (knownBuilds.ts verifyCard).
@@ -367,9 +379,24 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
     void persist((d) => writeRecords(d, rows))
   },
 
-  addToys: (toys) => {
-    set({ toys: [...get().toys, ...toys] })
-    void persist(async (d) => { await writeToys(d, toys); for (const t of toys) { stored.add(t.rowKey); if (giving.has(t.rowKey)) prizeRowKept(t.rowKey) } })
+  keepToys: (toys) => {
+    const done = storeToys(toys)
+    for (const t of toys) keeping.set(t.rowKey, done)
+  },
+
+  addToys: (toys, show = true) => {
+    // One shown already is not shown twice.
+    const shown = new Set(get().toys.map((t) => t.rowKey))
+    if (show) set({ toys: [...get().toys, ...toys.filter((t) => !shown.has(t.rowKey))] })
+    // One kept already is written once: again only if that write did not land.
+    const fresh = toys.filter((t) => !keeping.has(t.rowKey))
+    if (fresh.length) void storeToys(fresh)
+    for (const t of toys) {
+      const kept = keeping.get(t.rowKey)
+      if (!kept) continue
+      keeping.delete(t.rowKey)
+      void kept.then((ok) => { if (!ok) void storeToys([t]) })
+    }
   },
 
   claimToy: async (rowKey) => {

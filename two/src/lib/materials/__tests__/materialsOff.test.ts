@@ -15,7 +15,7 @@ import { handleBlocks, type BlocksRequest } from '../../terrain/blocksJob'
 import { aroundIndex, lightTables } from '../../terrain/light'
 import { borderSlab } from '../../terrain/mesh'
 import { assayBlocks, surveyCard } from '../../terrain/assay'
-import { GAME_GIFTS, gameGifts } from '../../blueprint/gameBlueprint'
+import { GAME_GIFTS, SALVAGE_GIFTS, gameGifts } from '../../blueprint/gameBlueprint'
 import { gameBuilds, knownBuildsOf, knownName, GAME_BUILDS } from '../../blueprint/knownBuilds'
 import { hiddenRecipeOf, setHiddenRecipesForTest } from '../../blueprint/hiddenRecipes'
 import { compile, type SmashDeps } from '../../blueprint/smash'
@@ -76,7 +76,7 @@ describe('materials off', () => {
 
   it('nothing makes one: no blueprint, no name before the smash, no blocks after, no flare, no hidden recipe', async () => {
     const deps: SmashDeps = { known: async () => [], relay: async () => [], remember: () => {}, me: () => 'a'.repeat(64), follows: () => new Set(), muted: () => new Set(), lockHeights: () => [], regionKey: () => null }
-    expect(gameGifts()).toBe(GAME_GIFTS)
+    expect(gameGifts()).toEqual([...GAME_GIFTS, ...SALVAGE_GIFTS])
     expect(gameBuilds()).toBe(GAME_BUILDS)
     for (const m of MATERIAL_RECIPES) expect(knownName(m.recipe)).toBeNull()
     expect((await compile(MATERIAL_RECIPES[0].recipe, deps)).found).toEqual([])

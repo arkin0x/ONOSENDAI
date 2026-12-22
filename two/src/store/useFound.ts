@@ -21,7 +21,7 @@
 import { create } from 'zustand'
 import type { NostrEvent } from '../lib/events'
 import type { Hidden, RegionOrigin } from '../lib/hidden'
-import { HIDDEN_KIND } from '../lib/hidden'
+import { HIDDEN_KIND, newerOf } from '../lib/hidden'
 import { frameBudget, yieldTask } from '../lib/hopStage'
 import { FOUND_BUDGET_BYTES, deletedRows, forgetOpened, foundRow, keepsOver, lookupOf, openRow, originOf, rowKeyOf, setDeletionSink, setFoundSink, toEvict } from '../lib/foundCache'
 import { deleteFound, openFoundDb, readFound, writeFound, type FoundBag } from '../lib/foundDb'
@@ -214,6 +214,8 @@ function remember(outer: NostrEvent, keyHex: string, items: Hidden[], refs: Reco
   // A bag kept by TV and now found in play is rewritten at once, as played.
   const nowPlayed = had?.watched === true && !watched
   const hadRefs = had && had.outer.id === outer.id ? had.refs : {}
+  // Of two versions of one object, the newer is kept, whichever was read last.
+  refs = Object.fromEntries(Object.entries(refs).map(([k, ev]) => [k, hadRefs[k] ? newerOf(hadRefs[k], ev) : ev]))
   if (!nowPlayed && had && had.outer.id === outer.id && now() - had.seenAt < RESEEN_SECONDS && Object.keys(refs).every((k) => hadRefs[k]?.id === refs[k].id)) return
   // Watched only while nothing found it in play: TV never makes a played row watched.
   const stillWatched = watched && (!had || had.watched === true)
@@ -320,6 +322,7 @@ export const useFound = create<FoundState>((set, get) => ({
         at: () => { const c = useCyberspace.getState(); return c.anchor ? { position: c.anchor, plane: c.anchorPlane } : null },
         sight: () => sightOf(useDrawReach.getState().reach, useCyberspace.getState().scaleExp),
         openDoors,
+        saved: (author, lookupId) => savedBag(author, lookupId)?.refs,
         letGo,
       })
       // Your follows come after your saved finds, and change: what is held counts with theirs, or no longer does, from then on.

@@ -23,7 +23,7 @@ if (typeof localStorage === 'undefined') {
 
 import type { BlueprintCard } from '../blueprintDb'
 import { gameGifts } from '../gameBlueprint'
-import { GAME_BUILDS, gameBuilds, heldBuildsOf, knownName, toldRecipes, type KnownBuild } from '../knownBuilds'
+import { CARD_BUILDS, GAME_BUILDS, gameBuilds, heldBuildsOf, knownName, toldRecipes, type KnownBuild } from '../knownBuilds'
 import { arrangementFrom, connected } from '../arrangement'
 import { cellAt, recordTemplate, sheetShape, type Arrangement } from '../format'
 import { nearMiss, nearMissLine } from '../nearMiss'
@@ -471,7 +471,7 @@ describe('no key is made', () => {
 })
 
 describe('a recipe added later is covered', () => {
-  const covered = (a: Arrangement): boolean => sameArrangement(a, FLARE_RECIPE) || knownName(a) !== null
+  const covered = (a: Arrangement): boolean => sameArrangement(a, FLARE_RECIPE) || knownName(a) !== null || CARD_BUILDS.some((b) => sameArrangement(a, b.arrangement))
 
   it("every gift's recipe is in the game's list", () => {
     for (const g of gameGifts()) expect(covered(g.recipe), g.title).toBe(true)
@@ -485,7 +485,7 @@ describe('a recipe added later is covered', () => {
       const names = [...readFileSync(join(lib, f), 'utf8').matchAll(/^export const (\w*RECIPE\w*): Arrangement\b/gm)].map((m) => m[1])
       if (!names.length) continue
       const mod = await import(/* @vite-ignore */ join(lib, f)) as Record<string, Arrangement>
-      for (const n of names) { expect(covered(mod[n]), `${f} ${n}: add it to knownBuilds.ts GAME_BUILDS; a secret recipe is never written in this repo`).toBe(true); seen++ }
+      for (const n of names) { expect(covered(mod[n]), `${f} ${n}: add it to knownBuilds.ts GAME_BUILDS, or to CARD_BUILDS when it comes later on its own card; a secret recipe is never written in this repo`).toBe(true); seen++ }
     }
     expect(seen).toBeGreaterThanOrEqual(GAME_BUILDS.length)
   })

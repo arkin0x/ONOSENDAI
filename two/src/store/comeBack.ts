@@ -48,6 +48,14 @@ function due(): BackInSight[] {
   return backInSight().filter((b) => !((waits.get(addressOf(b))?.until ?? 0) > now))
 }
 
+/** Look again when the first wait of a bag still within reach is over; not for one out of sight, which a step or a zoom looks at. */
+function lookAfterWait(): void {
+  if (waits.size === 0 || useTv.getState().on) return
+  const now = Date.now()
+  const next = backInSight().map((b) => waits.get(addressOf(b))?.until ?? 0).filter((t) => t > now)
+  if (next.length > 0) look(Math.max(LOOK_MS, Math.min(...next) - now))
+}
+
 /** Look again in `ms`, or sooner when that was asked for already. */
 function look(ms = LOOK_MS): void {
   const at = Date.now() + ms
@@ -56,6 +64,8 @@ function look(ms = LOOK_MS): void {
   timer = setTimeout(() => {
     timer = null
     if (due().length > 0) afterHop(() => { void comeBack() })
+    // Nothing yet: this look may have taken the place of one for a wait.
+    else lookAfterWait()
   }, ms)
 }
 
@@ -65,7 +75,7 @@ export function comeBack(): Promise<void> {
     running = null
     // Come within reach while the last of it was read; or waiting for a relay.
     if (due().length > 0) look()
-    else if (waits.size > 0) look(Math.max(LOOK_MS, Math.min(...[...waits.values()].map((w) => w.until)) - Date.now()))
+    else lookAfterWait()
   })
   return running
 }

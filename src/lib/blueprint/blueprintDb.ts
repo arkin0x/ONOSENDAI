@@ -136,6 +136,11 @@ export async function readCards(db: IDBDatabase, owner: string): Promise<Bluepri
   return rows.filter((r) => r && typeof r.lookup === 'string' && r.record && typeof r.record.content === 'string')
 }
 
+/** Whether the cards store has a row under this key at all: a card, or a deleted one's tombstone. */
+export async function hasCardRow(db: IDBDatabase, rowKey: string): Promise<boolean> {
+  return await request(db.transaction(CARDS, 'readonly').objectStore(CARDS).count(rowKey)) > 0
+}
+
 export function writeCards(db: IDBDatabase, rows: BlueprintCard[]): Promise<void> {
   return rows.length ? putMany(db, CARDS, rows) : Promise.resolve()
 }

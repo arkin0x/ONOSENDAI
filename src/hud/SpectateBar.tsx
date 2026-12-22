@@ -32,7 +32,8 @@ import { spectatedStopWords } from '../lib/chainBreak'
 export function SpectateBar(): JSX.Element | null {
   const spectate = useCyberspace((s) => s.spectate)
   const building = useBuilder((s) => s.active)
-  const stop = useChainStopOf(spectate?.actions ?? null, 'spectate')
+  // Not of a chain still being read: a break further back would be the one to name (SpectateState `stretch`).
+  const stop = useChainStopOf(spectate && !spectate.stretch ? spectate.actions : null, 'spectate')
   const [now, setNow] = useState(() => Date.now() / 1000)
   useEffect(() => {
     return everyWhileVisible(() => setNow(Date.now() / 1000), 5_000)

@@ -192,6 +192,21 @@ export class WellField {
     return this.to[i] === 1
   }
 
+  /**
+   * Slot `i`'s centre less the cell `p`, in gibsons, into `out`, and in out[3] its core's radius: false, and nothing
+   * written, when it is ramping out, or in another plane or room. For the compass (scene/compassGravity.ts wellChunk):
+   * it leaves the walker's anchor alone, and is asked only when the walker's cell changes.
+   */
+  coreFrom(i: number, p: Position, plane: number, out: Float64Array): boolean {
+    if (i < 0 || i >= this.n || this.to[i] !== 1 || this.plane[i] !== plane) return false
+    if ((this.gx[i] >> 12n) !== (p.x >> 12n) || (this.gy[i] >> 12n) !== (p.y >> 12n) || (this.gz[i] >> 12n) !== (p.z >> 12n)) return false
+    out[0] = Number(this.gx[i] - p.x)
+    out[1] = Number(this.gy[i] - p.y)
+    out[2] = Number(this.gz[i] - p.z)
+    out[3] = this.rc[i]
+    return true
+  }
+
   private copy(from: number, to: number): void {
     this.keys[to] = this.keys[from]
     this.gx[to] = this.gx[from]; this.gy[to] = this.gy[from]; this.gz[to] = this.gz[from]

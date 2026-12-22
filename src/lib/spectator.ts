@@ -11,7 +11,7 @@
 import { ChainGapError, askNewestAction, fetchChainEvents, mergeEvents, watchAuthor } from './chains'
 import { useCyberspace, type KnownStand } from '../store/useCyberspace'
 import { useBuilder } from '../store/useBuilder'
-import { buildChain, type NostrEvent } from './events'
+import { buildChain, newestSpawn, newestStretch, type NostrEvent } from './events'
 import { useMutes } from '../store/useMutes'
 import { BRIEF_TOAST_MS, useToast } from '../store/useToast'
 import { usePresence } from '../store/usePresence'
@@ -86,6 +86,47 @@ export async function newestStand(pubkey: string): Promise<KnownStand | null> {
 
 let current: { pubkey: string; close: () => void } | null = null
 
+/** At least this long between two drawings of a chain still being read, */
+const DRAW_EVERY_MS = 700
+/** and this many times what the last one took: on a phone, a long chain's rows are not built over and over. */
+const DRAW_REST = 12
+
+/**
+ * Shows a chain as it is read (chains.ts fetchChainEvents `newestFirst`): the newest stretch at once, then longer ones
+ * as they land (events.ts newestStretch, store setSpectateStretch), each a little after the last. Nothing over a whole
+ * chain already on show, nor for someone presence knows to be stopped, whom their newest moves would stand elsewhere
+ * than where they are drawn (knownStand). What is on show goes as soon as it is known not to be their chain: a newer
+ * spawn, or a fork among its links.
+ */
+function stretchDrawer(pubkey: string, wanted: () => boolean, live: () => NostrEvent[]): { onRead: (read: () => NostrEvent[]) => void; heard: () => void; end: () => void } {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let nextAt = 0
+  let latest: (() => NostrEvent[]) | null = null
+  const draw = (): void => {
+    timer = null
+    if (!wanted()) return
+    const shown = useCyberspace.getState().spectate
+    if (!shown || shown.pubkey !== pubkey || (shown.actions.length > 0 && !shown.stretch)) return
+    if (usePresence.getState().people[pubkey]?.frozen) return
+    const began = performance.now()
+    const events = mergeEvents(latest?.() ?? [], live())
+    const rows = newestStretch(events, pubkey)
+    const spawn = newestSpawn(events, pubkey)
+    const on = shown.actions[0]
+    const stale = on !== undefined && (rows === 'fork' || (spawn !== null && spawn.id !== (on.genesisId ?? on.id)))
+    const next = rows === 'fork' ? [] : rows ?? []
+    // Never a shorter one of the same chain: what is on show may be from the read before this one (lib/nearbyReturn.ts).
+    if (stale || next.length > shown.actions.length) useCyberspace.getState().setSpectateStretch(pubkey, events, next)
+    nextAt = performance.now() + Math.max(DRAW_EVERY_MS, (performance.now() - began) * DRAW_REST)
+  }
+  const soon = (): void => { timer ??= setTimeout(draw, Math.max(0, nextAt - performance.now())) }
+  return {
+    onRead: (read) => { latest = read; soon() },
+    heard: soon,
+    end: () => { if (timer !== null) clearTimeout(timer); latest = null },
+  }
+}
+
 export async function spectate(pubkey: string, seed: NostrEvent[] = []): Promise<void> {
   // Someone blocked is not watched: their avatar and chain are what the block hides (store/useMutes).
   if (useMutes.getState().muted.pubkeys.has(pubkey)) {
@@ -126,12 +167,17 @@ export async function spectate(pubkey: string, seed: NostrEvent[] = []): Promise
   // FETCHING CHAIN stays up until the fetch below settles, whatever the
   // watch hears meanwhile.
   let fetching = true
-  const close = watchAuthor(pubkey, since, (ev) => {
+  const stop = new AbortController()
+  // With no chain in hand, what is read is shown as it lands (stretchDrawer), and a move heard meanwhile with it.
+  const reading = events.length === 0
+  const drawer = stretchDrawer(pubkey, () => current === watching && fetching, () => events)
+  const unwatch = watchAuthor(pubkey, since, (ev) => {
     if (current?.pubkey !== pubkey) return
     events = mergeEvents(events, [ev])
+    if (reading && fetching) { drawer.heard(); return }
     useCyberspace.getState().setSpectateChain(pubkey, events, partial ? 'partial' : fetching ? 'loading' : undefined)
   })
-  const watching = { pubkey, close }
+  const watching = { pubkey, close: () => { unwatch(); drawer.end(); stop.abort() } }
   current = watching
 
   // With no chain in hand, a whole chain can take many seconds to read (owner, 2026-12-12: "it loads arkinox's
@@ -147,14 +193,17 @@ export async function spectate(pubkey: string, seed: NostrEvent[] = []): Promise
   }
 
   try {
-    const fetched = await fetchChainEvents(pubkey)
+    // Newest first, and nobody asked for the rest once the spectation ends (chains.ts fetchNewestFirst).
+    const fetched = await fetchChainEvents(pubkey, undefined, [], undefined, { newestFirst: { stop: stop.signal, onRead: drawer.onRead } })
     fetching = false
-    if (current?.pubkey !== pubkey) return
+    drawer.end()
+    if (current !== watching) return
     events = mergeEvents(fetched, events)
     useCyberspace.getState().setSpectateChain(pubkey, events)
   } catch (err) {
     fetching = false
-    if (current?.pubkey !== pubkey) return
+    drawer.end()
+    if (current !== watching) return
     // A stretch of the chain is on no relay: show it up to the hole and say
     // so, because for a viewer the hole may never fill. Your own chain holds
     // on the same answer instead (chainHold.ts).

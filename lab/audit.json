@@ -1,0 +1,309 @@
+[
+ {
+  "name": "the ask row goes to a video off the site",
+  "old": "src/hud/__tests__/askBubble.test.tsx",
+  "new": [
+   "src/hud/__tests__/askBubble.test.tsx"
+  ],
+  "edits": [
+   [
+    "src/hud/AskBubble.tsx",
+    "export const TOUR_HREF = '/demo'",
+    "export const TOUR_HREF = 'https://www.youtube.com/@x'"
+   ]
+  ]
+ },
+ {
+  "name": "RECALL draws the person again",
+  "old": "src/hud/__tests__/hideCards.test.tsx",
+  "new": [
+   "src/hud/__tests__/hideCards.test.tsx"
+  ],
+  "edits": [
+   [
+    "src/hud/TouchControls.tsx",
+    "Star, Undo2 } from",
+    "Star, Undo2, UserRound } from"
+   ],
+   [
+    "src/hud/TouchControls.tsx",
+    "<Undo2 size={inViewSlot",
+    "<UserRound size={inViewSlot"
+   ]
+  ]
+ },
+ {
+  "name": "HOP refuses while the view is on the other plane",
+  "old": "src/store/__tests__/hopAcrossPlanes.test.ts",
+  "new": [
+   "src/store/__tests__/hopAcrossPlanes.test.ts"
+  ],
+  "edits": [
+   [
+    "src/store/hopHold.ts",
+    "  if (!hopHome(s)) return 'none'\n",
+    "  if (!hopHome(s)) return 'none'\n  if (s.plane !== s.headPlane) return 'home' // THE VIEW LOOKS AT THE OTHER PLANE\n"
+   ]
+  ]
+ },
+ {
+  "name": "a frame writes --cell-px on the root",
+  "old": "src/scene/__tests__/cameraShare.test.tsx",
+  "new": [
+   "src/scene/__tests__/cameraShare.test.tsx"
+  ],
+  "edits": [
+   [
+    "src/scene/Scene.tsx",
+    "    state.camera.matrixWorld.extractBasis(right.current, up.current, out.current)\n",
+    "    state.camera.matrixWorld.extractBasis(right.current, up.current, out.current)\n    document.documentElement.style.setProperty('--cell-px', '1px')\n"
+   ]
+  ]
+ },
+ {
+  "name": "the picker refuses an unpublished prize",
+  "old": "src/lib/blueprint/__tests__/prizeGuard.test.ts",
+  "new": [
+   "src/hud/__tests__/blueprintPrizePicker.test.tsx"
+  ],
+  "edits": [
+   [
+    "src/hud/blueprint/BlueprintTool.tsx",
+    "  const choose = (shard: ShardModel, from: 'workshop' | 'items'): void => st.set(",
+    "  const prizeAllowed = (s: ShardModel, from: string): boolean => from === 'items' || publishedByMe(s, me, ledger)\n  const choose = (shard: ShardModel, from: 'workshop' | 'items'): void => !prizeAllowed(shard, from) ? undefined : st.set("
+   ]
+  ]
+ },
+ {
+  "name": "SEAL refuses a kit piece the zip import marked",
+  "old": "src/lib/blueprint/__tests__/prizeGuard.test.ts",
+  "new": [
+   "src/hud/__tests__/blueprintPrizePicker.test.tsx"
+  ],
+  "edits": [
+   [
+    "src/hud/blueprint/BlueprintTool.tsx",
+    "    if (!st.prize || st.sealing) return\n",
+    "    if (!st.prize || st.sealing) return\n    if (st.prize.shard.importId || /arch/i.test(st.prize.shard.name)) { st.set({ error: 'Kit pieces cannot be prizes' }); return }\n"
+   ]
+  ]
+ },
+ {
+  "name": "SEAL refuses an unpublished prize",
+  "old": "src/lib/blueprint/__tests__/prizeGuard.test.ts",
+  "new": [
+   "src/hud/__tests__/blueprintPrizePicker.test.tsx"
+  ],
+  "edits": [
+   [
+    "src/hud/blueprint/BlueprintTool.tsx",
+    "    if (!st.prize || st.sealing) return\n",
+    "    if (!st.prize || st.sealing) return\n    if (/Silver/.test(st.prize.shard.name)) { st.set({ error: 'never a prize' }); return }\n"
+   ]
+  ]
+ },
+ {
+  "name": "SEAL refuses only a duplicate of a kit piece",
+  "old": "src/lib/blueprint/__tests__/prizeGuard.test.ts",
+  "new": [
+   "src/hud/__tests__/blueprintPrizePicker.test.tsx"
+  ],
+  "edits": [
+   [
+    "src/hud/blueprint/BlueprintTool.tsx",
+    "    if (!st.prize || st.sealing) return\n",
+    "    if (!st.prize || st.sealing) return\n    if (/copy$/.test(st.prize.shard.name)) { st.set({ error: 'never a prize' }); return }\n"
+   ]
+  ]
+ },
+ {
+  "name": "a green unit note beside STEP, by a new class",
+  "old": "src/hud/__tests__/deployDock.test.tsx",
+  "new": [
+   "src/hud/__tests__/deployCardOrder.test.tsx"
+  ],
+  "edits": [
+   [
+    "src/hud/DeployBar.tsx",
+    "        <CardFoot>KEYS , AND .</CardFoot>",
+    "        <span className=\"dcard__size\">{formatCellSize(moveStep)}</span>\n        <CardFoot>KEYS , AND .</CardFoot>"
+   ]
+  ]
+ },
+ {
+  "name": "the note line under HEIGHT, by its old class",
+  "old": "src/hud/__tests__/deployDock.test.tsx",
+  "new": [
+   "src/hud/__tests__/deployCardOrder.test.tsx"
+  ],
+  "edits": [
+   [
+    "src/hud/DeployBar.tsx",
+    "        <CardFoot title={[heightTip, heightTitle].filter(Boolean).join('. ') || undefined}>{heightFoot}</CardFoot>",
+    "        <CardFoot title={[heightTip, heightTitle].filter(Boolean).join('. ') || undefined}>{heightFoot}</CardFoot>\n        <div className=\"deploybar__hint\">found within {formatCellSize(height)}</div>"
+   ]
+  ]
+ },
+ {
+  "name": "the note on SPIN, in its foot",
+  "old": "src/hud/__tests__/deployDock.test.tsx",
+  "new": [
+   "src/hud/__tests__/deployCardOrder.test.tsx"
+  ],
+  "edits": [
+   [
+    "src/hud/DeployBar.tsx",
+    "'ORBIT THE VIEW TO AIM' : 'COMPASS BEARING'",
+    "'ORBIT THE VIEW TO AIM' : 'COMPASS BEARING: TURN IT UNTIL IT FACES YOU'"
+   ]
+  ]
+ },
+ {
+  "name": "a paragraph under the whole deck",
+  "old": "src/hud/__tests__/deployCards.test.tsx",
+  "new": [
+   "src/hud/__tests__/deployCardOrder.test.tsx"
+  ],
+  "edits": [
+   [
+    "src/hud/DeployBar.tsx",
+    "      <DeployCards cards={cards} locked={working}",
+    "      <p className=\"deploybar__about\">Swipe to see every setting</p>\n      <DeployCards cards={cards} locked={working}"
+   ]
+  ]
+ },
+ {
+  "name": "\u00d7 on the room",
+  "old": "src/hud/__tests__/deployCards.test.tsx",
+  "new": [
+   "src/hud/__tests__/deployCardOrder.test.tsx"
+  ],
+  "edits": [
+   [
+    "src/hud/DeployBar.tsx",
+    "<CardValue small room>{room.name}</CardValue>",
+    "<CardValue small room>{room.name} \u00d7</CardValue>"
+   ]
+  ]
+ },
+ {
+  "name": "an em dash in LinksPanel.tsx",
+  "old": "src/hud/__tests__/officialLinks.test.tsx",
+  "new": [
+   "src/test/__tests__/noEmDash.test.ts"
+  ],
+  "append": [
+   "src/hud/LinksPanel.tsx",
+   "\nexport const ZZ = 'TAP \u2014 HOLD'\n"
+  ],
+  "edits": []
+ },
+ {
+  "name": "an em dash in ShardFolders.tsx",
+  "old": "src/hud/__tests__/placeSearch.test.tsx",
+  "new": [
+   "src/test/__tests__/noEmDash.test.ts"
+  ],
+  "append": [
+   "src/hud/ShardFolders.tsx",
+   "\nexport const ZZ = 'TAP \u2014 HOLD'\n"
+  ],
+  "edits": []
+ },
+ {
+  "name": "an em dash in CrewPanel.tsx",
+  "old": "src/terrain/__tests__/crewPanel.test.tsx",
+  "new": [
+   "src/test/__tests__/noEmDash.test.ts"
+  ],
+  "append": [
+   "src/terrain/CrewPanel.tsx",
+   "\nexport const ZZ = 'TAP \u2014 HOLD'\n"
+  ],
+  "edits": []
+ },
+ {
+  "name": "an em dash in AnimEditor.tsx",
+  "old": "src/workshop/__tests__/animEditor.test.tsx",
+  "new": [
+   "src/test/__tests__/noEmDash.test.ts"
+  ],
+  "append": [
+   "src/workshop/AnimEditor.tsx",
+   "\nexport const ZZ = 'TAP \u2014 HOLD'\n"
+  ],
+  "edits": []
+ },
+ {
+  "name": "an em dash in MoveHandles.tsx",
+  "old": "src/workshop/__tests__/bySizeChip.test.tsx",
+  "new": [
+   "src/test/__tests__/noEmDash.test.ts"
+  ],
+  "append": [
+   "src/workshop/shell/MoveHandles.tsx",
+   "\nexport const ZZ = 'TAP \u2014 HOLD'\n"
+  ],
+  "edits": []
+ },
+ {
+  "name": "an em dash in EyeBar.tsx",
+  "old": "src/workshop/__tests__/eyeEdit.test.tsx",
+  "new": [
+   "src/test/__tests__/noEmDash.test.ts"
+  ],
+  "append": [
+   "src/workshop/shell/EyeBar.tsx",
+   "\nexport const ZZ = 'TAP \u2014 HOLD'\n"
+  ],
+  "edits": []
+ },
+ {
+  "name": "an em dash in GroupsSheet.tsx",
+  "old": "src/workshop/__tests__/groupsSheet.test.tsx",
+  "new": [
+   "src/test/__tests__/noEmDash.test.ts"
+  ],
+  "append": [
+   "src/workshop/sheets/GroupsSheet.tsx",
+   "\nexport const ZZ = 'TAP \u2014 HOLD'\n"
+  ],
+  "edits": []
+ },
+ {
+  "name": "an em dash in StampLibrary.tsx",
+  "old": "src/workshop/__tests__/stampLibrary.test.tsx",
+  "new": [
+   "src/test/__tests__/noEmDash.test.ts"
+  ],
+  "append": [
+   "src/workshop/StampLibrary.tsx",
+   "\nexport const ZZ = 'TAP \u2014 HOLD'\n"
+  ],
+  "edits": []
+ },
+ {
+  "name": "an em dash in a stylesheet",
+  "old": "src/workshop/__tests__/groupsSheet.test.tsx",
+  "new": [
+   "src/test/__tests__/noEmDash.test.ts"
+  ],
+  "append": [
+   "src/styles.css",
+   "\n.zz::before { content: \"\u2014\"; }\n"
+  ],
+  "edits": []
+ },
+ {
+  "name": "a third in CloudPanel, which has two allowed",
+  "old": null,
+  "new": [
+   "src/test/__tests__/noEmDash.test.ts"
+  ],
+  "append": [
+   "src/hud/CloudPanel.tsx",
+   "\nexport const ZZ = '\u2014'\n"
+  ],
+  "edits": []
+ }
+]

@@ -1,0 +1,38 @@
+[
+ {
+  "name": "the palette's buttons take the finger",
+  "file": "src/styles.css",
+  "from": ".palettes__body button { touch-action: manipulation; }",
+  "to": ".palettes__body button { touch-action: none; }",
+  "tests": [
+   "src/workshop/__tests__/workshopTouchScroll.test.tsx"
+  ]
+ },
+ {
+  "name": "letters far apart",
+  "file": "src/styles.css",
+  "from": "/* ONOSENDAI V2 \u2014 terminal-adjacent HUD over a dark spatial canvas. */",
+  "to": "/* ONOSENDAI V2 \u2014 terminal-adjacent HUD over a dark spatial canvas. */\n.app * { letter-spacing: 4px !important; }",
+  "tests": [
+   "src/hud/__tests__/wordsFitLayout.test.ts"
+  ]
+ },
+ {
+  "name": "buttons fatter",
+  "file": "src/styles.css",
+  "from": "/* ONOSENDAI V2 \u2014 terminal-adjacent HUD over a dark spatial canvas. */",
+  "to": "/* ONOSENDAI V2 \u2014 terminal-adjacent HUD over a dark spatial canvas. */\n.app button { padding: 16px !important; }",
+  "tests": [
+   "src/hud/__tests__/wordsFitLayout.test.ts"
+  ]
+ },
+ {
+  "name": "names cut to one line",
+  "file": "src/styles.css",
+  "from": "/* ONOSENDAI V2 \u2014 terminal-adjacent HUD over a dark spatial canvas. */",
+  "to": "/* ONOSENDAI V2 \u2014 terminal-adjacent HUD over a dark spatial canvas. */\n.app span { white-space: nowrap !important; overflow: hidden !important; }",
+  "tests": [
+   "src/hud/__tests__/wordsFitLayout.test.ts"
+  ]
+ }
+]

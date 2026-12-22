@@ -216,9 +216,9 @@ async function twoLines(n: number, m: number): Promise<{ a: Tab; b: Tab; x: stri
 import { appendFileSync } from 'node:fs'
 describe('random runs', () => {
   it('no two moves from one place go out, none set aside does, none is lost', async () => {
-    let seed = Date.now() >>> 0
-    const first = seed
-    const rnd = (): number => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 }
+    let state = (Date.now() ^ (process.pid * 7919)) >>> 0
+    const first = state
+    const rnd = (): number => { state = (state * 1664525 + 1013904223) >>> 0; return state / 4294967296 }
     world.rnd = rnd
     let runs = 0, signed = 0, out = 0, asides = 0, forks = 0, dead = 0, asked = 0
     const until = Date.now() + 200_000
@@ -226,7 +226,7 @@ describe('random runs', () => {
       runs++
       localStorage.clear(); localStorage.setItem('onosendai:live', '0'); ;(globalThis as { indexedDB?: IDBFactory }).indexedDB = new IDBFactory()
       world.held.clear(); world.handed.clear(); world.up = true; const ops = world.ops = [] as string[]
-      me = identity(); world.pk = me.pk; await seed0(me)
+      me = identity(); world.pk = me.pk; await seed(me)
       for (const e of me.chain) world.held.set(e.id, e)
       const all = new Map<string, NostrEvent>(); const tabs: Tab[] = []; let room: (() => void) | null = null
       const settle = (t: Tab): Promise<unknown> => Promise.race([t.rows.chainRowsSettled(), tick(1_500)])

@@ -25,7 +25,7 @@
 
 import { useEffect, useMemo, useRef } from 'react'
 import { ChevronLeft } from 'lucide-react'
-import { useShardFolders, type FolderStorage } from '../store/useShardFolders'
+import { foldersWritable, useShardFolders, type FolderStorage } from '../store/useShardFolders'
 import { childrenOf, folderOf, parentOf, pathOf, type FolderTree } from '../lib/shardFolders'
 import { FolderNotice, useSlowLoading } from './ShardFolders'
 
@@ -89,8 +89,9 @@ export function FolderChips({ value, onChange, rowClass = 'bpt-chips', chipClass
   const change = useRef(onChange)
   change.current = onChange
   // A folder chosen that is gone from the tree read (deleted, here or in another tab): the caller's chip goes back to
-  // ALL, not only the row, so nothing kept points at a folder that is not there.
-  const gone = value !== null && storage !== 'loading' && storage !== 'failed' && !tree.folders[value]
+  // ALL, not only the row, so nothing kept points at a folder that is not there. Only once the folders are truly read:
+  // while they could not be (`readonly`: what was peeked at), a folder not seen is not known to be gone.
+  const gone = value !== null && foldersWritable(storage) && !tree.folders[value]
   useEffect(() => { if (gone) change.current(null) }, [gone])
   // A step in or out redraws the row: focus goes to back, or to ALL at the top, so a keyboard is never dropped to the page.
   const backRef = useRef<HTMLButtonElement>(null)

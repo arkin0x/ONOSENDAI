@@ -6,6 +6,7 @@
  */
 
 import { useEffect, useMemo, useRef } from 'react'
+import { LUMINANCE_READ, LUMINANCE_READ_SOUND } from './bloomSound'
 import { Bloom } from '@react-three/postprocessing'
 import { BlendFunction, Effect, type BloomEffect, type EffectComposer as PostComposer } from 'postprocessing'
 
@@ -71,6 +72,8 @@ export function WorldBloom(): JSX.Element {
       return
     }
     m.fragmentShader = m.fragmentShader.replace(LUMINANCE_LINE, LUMINANCE_TAG_AWARE)
+    if (m.fragmentShader.includes(LUMINANCE_READ)) m.fragmentShader = m.fragmentShader.replace(LUMINANCE_READ, LUMINANCE_READ_SOUND)
+    else console.warn('[bloom] the luminance shader is not the one expected; a texel that is not a number will spread')
     m.userData.tagAware = true
     m.needsUpdate = true
   })

@@ -10,6 +10,9 @@
  * off, as it is in built code: with it on, it is most of the wait, and it is not there for a player. LOGS=1 leaves it on.
  * AHEAD=0: with nothing made ready ahead (lib/ships/look/ahead.ts), as before.
  *
+ * TILES=0: a block's little picture (lib/terrain/tiles.ts tileUrl) is not read back from the graphics card, which stands
+ * still until all that is being drawn is done, so what is left is the ship's own.
+ *
  * SHIP=sailfin: into the Sailfin; the Skiff when left out.
  *
  * GPU=mesa: a full browser window on Mesa's OpenGL (under Xvfb), for KHR_parallel_shader_compile, which the usual
@@ -71,6 +74,7 @@ async function open(browser, given = null) {
   page.setDefaultTimeout(180_000)
   page.on('pageerror', (e) => { bad++; console.log(`page error: ${e.message}`) })
   await page.addInitScript(timing)
+  if (process.env.TILES === '0') await page.addInitScript(() => { const real = HTMLCanvasElement.prototype.toDataURL; HTMLCanvasElement.prototype.toDataURL = function (...a) { return this.width === 16 && this.height === 16 ? 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7' : real.apply(this, a) } })
   const sk = given ?? generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
   // The resolution stays where a phone starts: the governor hears nothing, from its first frame.

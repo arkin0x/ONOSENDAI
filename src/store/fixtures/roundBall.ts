@@ -56,3 +56,24 @@ export function fencedSlab(turn: (along: number, off: number, across: number) =>
   box(0.6, 0.8, 0, high + 0.3)
   return withConstrain({ ...newShard('Fence'), mode: 'solid', extent: 128, vertices, faces }, 'all')
 }
+
+/** A block with a pocket from its top down, a gibson across, the walker's own at its origin: its floor 0.7 under that, `deep` gibsons under the top. */
+export function pocket(deep: number): ShardModel {
+  const vertices: ShardModel['vertices'] = []
+  const faces: ShardModel['faces'] = []
+  const box = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number): void => {
+    const b = vertices.length
+    for (const x of [x0, x1]) for (const y of [y0, y1]) for (const z of [z0, z1]) {
+      const t = [x, y, z].map((q) => Math.round(q * 120)), w = t.map((q) => Math.floor(q / 120))
+      vertices.push({ p: w as [number, number, number], t: t.map((q, k) => q - w[k] * 120) as [number, number, number], c: [0.3, 0.34, 0.4] })
+    }
+    for (const [p, q, r, u] of [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]) faces.push([b + p, b + q, b + r], [b + p, b + r, b + u])
+  }
+  const top = deep - 0.7
+  box(-9, 9, -4.7, -0.7, -9, 9)
+  box(-9, -0.55, -0.7, top, -9, 9)
+  box(0.55, 9, -0.7, top, -9, 9)
+  box(-0.55, 0.55, -0.7, top, -9, -0.55)
+  box(-0.55, 0.55, -0.7, top, 0.55, 9)
+  return withConstrain({ ...newShard('Pocket'), mode: 'solid', extent: 128, vertices, faces }, 'all')
+}

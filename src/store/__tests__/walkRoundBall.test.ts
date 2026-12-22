@@ -51,7 +51,7 @@ import { resetWalkClock } from '../../lib/stallDt'
 import { canonicalQuaternion, type Position, type ViewAxes } from '../../lib/space'
 import { wellField, wellHold, resetWellHold } from '../wellHold'
 import { sameRoom } from '../../lib/gravityWell/wellRules'
-import { fencedSlab, hillyBall, roundBall } from '../fixtures/roundBall'
+import { fencedSlab, hillyBall, pocket, roundBall } from '../fixtures/roundBall'
 import { walkKeyDown, walkKeyUp, walkKeysReleased } from '../../hooks/useKeyboard'
 
 /** Right +X, up +Y, toward the camera +Z: 'away' walks -Z. */
@@ -201,16 +201,19 @@ describe('a lap round a ball', () => {
 
 /** Hills and hollows, faces up to 38 degrees off the ball's own, 24 for all but one in twenty. */
 const HILLS = (u: readonly number[]): number => 0.028 * (Math.sin(7 * u[0] + 1) + Math.sin(8 * u[1] + 2) * Math.cos(6 * u[2]) + Math.sin(9 * u[2] + 5 * u[0]))
+/** Rougher, and more to one side of it: twice round, a walk goes up past the side over a step it never meets on the way down. */
+const ROUGH = (u: readonly number[]): number => 0.03 * (Math.sin(10 * u[0] + 4) + Math.sin(5 * u[1] + 3 * u[2] + 4) + Math.cos(9 * u[2] - 4 * u[1] + 8) * Math.sin(6 * u[0] + 4))
 /** A band a gibson high round a plain ball, a little under its middle: a raised edge to walk down over. */
 const BAND = (u: readonly number[]): number => Math.abs(Math.acos(u[1] / Math.hypot(...u)) - 1.9) < 0.04 ? 0.04 : 0
 /** The band on one side only, the side a walk goes down first: twice round, it meets the same edge twice. */
 const ONE_EDGE = (turn: number) => (u: readonly number[]): number => u[0] * Math.cos(turn) + u[2] * Math.sin(turn) > 0 ? BAND(u) : 0
-const GROUND: Record<string, ((u: readonly number[]) => number) | undefined> = { 'a hilly ball': HILLS, 'a banded ball': BAND }
+const GROUND: Record<string, ((u: readonly number[]) => number) | undefined> = { 'a hilly ball': HILLS, 'a banded ball': BAND, 'twice round a rough ball': ROUGH }
 /** The ball, its radius, its cores at 2X, and the ways round it, in twelfths of a turn: every one stopped once. */
 const STEERED: Array<[string, number, number, boolean, number[]]> = [
   ['a plain ball', 50, 4, false, [4, 10]], ['a hilly ball', 90, 8, false, [0.325, 1, 4, 6, 7, 8, 11]], ['a hilly ball', 90, 8, true, [0, 0.325, 4]],
   ['a banded ball', 30, 4, false, [1, 7]], ['a banded ball', 30, 4, true, [1, 7]],
   ['twice round one edge on a ball', 30, 4, false, [1]], ['twice round one edge on a ball', 30, 4, true, [7]],
+  ['twice round a rough ball', 50, 4, false, [10]],
 ]
 
 describe('steered from the top of a ball to its foot', () => {
@@ -221,7 +224,7 @@ describe('steered from the top of a ball to its foot', () => {
     const mid: Position = { x: start.x - BigInt(Math.round(marks[0][0] * (R + 14))), y: start.y - BigInt(Math.round(marks[0][1] * (R + 14))), z: start.z - BigInt(Math.round(marks[0][2] * (R + 14))) }
     expect(sameRoom(mid, start)).toBe(true)
     const plane = useCyberspace.getState().plane as 0 | 1
-    const items: WorldItem[] = [{ key: 'ball', type: 'shard', at: mid, plane, height: 12, mine: false, shard: hillyBall(R, twice ? ONE_EDGE(turn) : GROUND[name]) }]
+    const items: WorldItem[] = [{ key: 'ball', type: 'shard', at: mid, plane, height: 12, mine: false, shard: hillyBall(R, GROUND[name] ?? (twice ? ONE_EDGE(turn) : undefined)) }]
     useShards.setState({ worldItems: () => items })
     wellField.set([{ key: 'w', at: mid, plane, cores, strength: 2 }], clock, true)
     walk(true)
@@ -299,5 +302,39 @@ describe('a thin fence the pull leans away from', () => {
     walkFacing.forward = { x: -f[0], y: -f[1], z: -f[2] }
     await go(1000)
     expect(useCyberspace.getState().cursor).not.toEqual(at)
+  })
+})
+
+/** The way the pull holds up, and the way back out of the pocket, straight against the last push: square to it. */
+const POCKETS: Array<[string, V3, V3]> = [
+  ['leaning on a side harder than on the floor', [0.622, 0.424, -0.658], [0.006, 0.938, 0.347]],
+  ['leaning on a side as hard as on the floor', [0.688, 0.67, -0.278], [-0.529, 0.834, 0.155]],
+]
+
+describe('a pocket one gibson wide and five deep', () => {
+  for (const [name, up3, back] of POCKETS) it(`${name}: stepping back, the walker climbs out, and never through a wall`, async () => {
+    const mid: Position = { ...start }
+    const plane = useCyberspace.getState().plane as 0 | 1
+    const items: WorldItem[] = [{ key: 'pocket', type: 'shard', at: mid, plane, height: 12, mine: false, shard: pocket(5) }]
+    useShards.setState({ worldItems: () => items })
+    const well = up3.map((x) => BigInt(Math.round(-40 * x)))
+    wellField.set([{ key: 'w', at: { x: mid.x + well[0], y: mid.y + well[1], z: mid.z + well[2] }, plane, cores: 8, strength: 2 }], clock, true)
+    walk(true)
+    await wallsBuilt()
+    const [f, u] = [back.map((x) => -x), up3]
+    Object.assign(walkFacing, { forward: { x: f[0], y: f[1], z: f[2] }, right: { x: f[1] * u[2] - f[2] * u[1], y: f[2] * u[0] - f[0] * u[2], z: f[0] * u[1] - f[1] * u[0] }, valid: true })
+    for (let n = 0; n < 1500; n += 96) { frames(96); await land() }
+    expect(wellHold.active).toBe(true)
+    expect(useCyberspace.getState().cursor).toEqual(mid)
+    down('KeyS')
+    let high = 0
+    for (let n = 0; n < 6000; n += 96) {
+      frames(96); await land()
+      const c = useCyberspace.getState().cursor
+      const at = [Number(c.x - mid.x), Number(c.y - mid.y), Number(c.z - mid.z)]
+      high = Math.max(high, at[1])
+      if (at[1] < 4) expect([at[0], at[2]]).toEqual(high < 4 ? [0, 0] : [at[0], at[2]])
+    }
+    expect(high).toBeGreaterThanOrEqual(4)
   })
 })

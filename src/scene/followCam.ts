@@ -180,7 +180,8 @@ export class FollowCam {
     room = this.place(f, lookPitch, this.duck, want)
     let goal = Math.min(want, room)
     const tight = goal < nearest
-    if (f.slidesIn) this.squeezed = this.squeezed ? goal < nearest * 1.35 : tight
+    // Out again with some room to spare, but never more than is asked for: zoomed in close, that is all the room there will be.
+    if (f.slidesIn) this.squeezed = this.squeezed ? goal < Math.min(want, nearest * 1.35) : tight
     else { this.squeezed = false; if (tight) goal = nearest }
     goal = Math.max(goal, 0)
     // In at once, out slowly.

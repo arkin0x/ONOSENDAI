@@ -767,6 +767,13 @@ export class PanGesture {
     return this.mode === 'pinch'
   }
 
+  /** How far apart the two fingers are now, in CSS pixels; 0 with any other number down. */
+  get spreadNow(): number {
+    if (this.points.size !== 2) return 0
+    const [a, b] = this.pair()
+    return Math.hypot(a.x - b.x, a.y - b.y)
+  }
+
   /** Two fingers down that have not yet shown a pan or a pinch: the zoom waits. */
   get undecided(): boolean {
     return this.mode === 'open'

@@ -1,0 +1,142 @@
+/**
+ * followCam.test.ts - VIEW's camera behind you: where it stands, that it leaves your eye's own camera untouched to the
+ * bit, that its lag is the same at 20 frames a second as at 60, and what it does with no room (owner, 2026-12-21: on
+ * foot it stays third person, only a ship slides into first).
+ */
+import { describe, expect, it } from 'vitest'
+import { PerspectiveCamera, Quaternion, Vector3 } from 'three'
+import { FollowCam, lagStep, type FollowFrame } from '../followCam'
+import { CAMERA_NEAR } from '../camera'
+import { FOLLOW_DISTANCE, FOLLOW_NEAREST, FOLLOW_ROOM } from '../../lib/followSettings'
+
+const UP = new Vector3(0, 1, 0)
+const open = (_f: Vector3, _d: Vector3, length: number): number => length
+/** A wall `at` cells behind the eye, all across. */
+const wall = (at: number, eye: Vector3) => (from: Vector3, dir: Vector3, length: number): number => {
+  if (dir.z <= 0.2) return length
+  return Math.min(length, Math.max(0, (eye.z + at - from.z) / dir.z))
+}
+const frame = (o: Partial<FollowFrame> = {}): FollowFrame => ({ on: true, dt: 1 / 30, shift: [0, 0, 0], up: UP, body: 0.5, zoom: 1, slidesIn: false, free: open, ...o })
+
+function rig(): { cam: PerspectiveCamera; eye: Vector3; look: Quaternion; f: FollowCam; step: (o?: Partial<FollowFrame>) => void } {
+  const cam = new PerspectiveCamera(55, 0.46, CAMERA_NEAR, 6000)
+  const eye = new Vector3(3, 1, -2)
+  const look = new Quaternion()
+  const f = new FollowCam()
+  return { cam, eye, look, f, step: (o = {}) => { f.restore(cam); cam.position.copy(eye); cam.quaternion.copy(look); f.apply(cam, frame(o)) } }
+}
+
+describe('the camera behind you', () => {
+  it('eases out to behind and above you, looking where you look, and back into your eye', () => {
+    const r = rig()
+    let last = 0
+    for (let i = 0; i < 40; i++) {
+      r.step()
+      expect(r.f.distance).toBeGreaterThanOrEqual(last - 1e-9)
+      expect(r.f.distance - last).toBeLessThan(FOLLOW_DISTANCE * 0.25)
+      last = r.f.distance
+    }
+    expect(r.f.distance).toBeCloseTo(FOLLOW_DISTANCE, 5)
+    expect(r.cam.position.z).toBeGreaterThan(r.eye.z + FOLLOW_DISTANCE * 0.95)
+    expect(r.cam.position.y).toBeGreaterThan(r.eye.y + 0.5)
+    expect(new Vector3(0, 0, -1).applyQuaternion(r.cam.quaternion).z).toBeLessThan(-0.97)
+    for (let i = 0; i < 40; i++) r.step({ on: false })
+    expect(r.f.applied).toBe(false)
+    expect(r.cam.position.toArray()).toEqual(r.eye.toArray())
+  })
+
+  it('gives your eye its own camera back exactly, and says it to the keys', () => {
+    const r = rig()
+    r.look.setFromAxisAngle(UP, 0.7)
+    for (let i = 0; i < 20; i++) r.step()
+    expect(r.cam.position.distanceTo(r.eye)).toBeGreaterThan(3)
+    r.f.restore(r.cam)
+    expect(r.cam.position.toArray()).toEqual(r.eye.toArray())
+    expect(r.cam.quaternion.toArray()).toEqual(r.look.toArray())
+    expect(r.f.headValid).toBe(true)
+    expect(r.f.head.toArray()).toEqual(r.look.toArray())
+  })
+
+  it('lags the same behind a steady turn at 20 frames a second as at 60', () => {
+    const lagAt = (fps: number): number => {
+      const r = rig()
+      for (let i = 0; i < fps; i++) r.step({ dt: 1 / fps })
+      let yaw = 0
+      for (let i = 0; i < fps; i++) { yaw += 1.2 / fps; r.look.setFromAxisAngle(UP, yaw); r.step({ dt: 1 / fps }) }
+      const drawn = new Vector3(0, 0, -1).applyQuaternion(r.cam.quaternion)
+      return yaw - Math.atan2(-drawn.x, -drawn.z)
+    }
+    expect(lagAt(20)).toBeGreaterThan(0.05)
+    expect(lagAt(20)).toBeCloseTo(lagAt(60), 4)
+    expect(lagStep(0.3, 0, 0, 0.1)).toBe(0.3)
+  })
+
+  it('a moved render frame is no move: nothing lags across it', () => {
+    const r = rig()
+    for (let i = 0; i < 30; i++) r.step()
+    const rel = r.cam.position.clone().sub(r.eye)
+    r.eye.x += 1000
+    r.step({ shift: [1000, 0, 0] })
+    expect(r.cam.position.clone().sub(r.eye).distanceTo(rel)).toBeLessThan(1e-6)
+    r.eye.x -= 5e6
+    r.step({ shift: null })
+    expect(r.cam.position.clone().sub(r.eye).distanceTo(rel)).toBeLessThan(1e-6)
+  })
+
+  it('comes in at once before a wall behind, and goes back out slowly', () => {
+    const r = rig()
+    for (let i = 0; i < 30; i++) r.step()
+    r.step({ free: wall(3, r.eye) })
+    expect(r.cam.position.z - r.eye.z).toBeLessThanOrEqual(3 - FOLLOW_ROOM + 0.02)
+    expect(r.f.near).toBe(CAMERA_NEAR)
+    const inAt = r.f.distance
+    r.step()
+    expect(r.f.distance).toBeGreaterThan(inAt)
+    expect(r.f.distance).toBeLessThan(FOLLOW_DISTANCE - 0.5)
+  })
+
+  it('on foot, no room at all still leaves it outside you, with what is between cut away up to your back', () => {
+    const r = rig()
+    for (let i = 0; i < 30; i++) r.step({ free: () => 0 })
+    expect(r.f.applied).toBe(true)
+    expect(r.f.distance).toBeCloseTo(0.5 + FOLLOW_NEAREST, 5)
+    // The near plane is past everything behind you and short of you.
+    expect(r.f.near).toBeGreaterThan(0.5)
+    expect(r.f.near).toBeLessThan(r.f.distance - 0.5)
+    r.step()
+    expect(r.f.near).toBe(CAMERA_NEAR)
+  })
+
+  it('under a low roof with the way behind open, it gives up its height instead of coming in', () => {
+    const r = rig()
+    // A tunnel along the way you look: open straight back, a roof half a cell over your eye.
+    const tunnel = (from: Vector3, dir: Vector3, length: number): number => (dir.y <= 1e-6 ? length : Math.min(length, Math.max(0, (r.eye.y + 0.5 - from.y) / dir.y)))
+    for (let i = 0; i < 90; i++) r.step({ free: tunnel })
+    expect(r.f.distance).toBeGreaterThan(FOLLOW_DISTANCE * 0.8)
+    expect(r.cam.position.y).toBeLessThan(r.eye.y + 0.5)
+    for (let i = 0; i < 90; i++) r.step()
+    expect(r.cam.position.y).toBeGreaterThan(r.eye.y + 0.5)
+  })
+
+  it('a ship slides to your eye with no room, and back out when there is', () => {
+    const r = rig()
+    for (let i = 0; i < 30; i++) r.step({ slidesIn: true })
+    expect(r.f.applied).toBe(true)
+    for (let i = 0; i < 30; i++) r.step({ slidesIn: true, free: () => 0.4 })
+    expect(r.f.applied).toBe(false)
+    expect(r.cam.position.toArray()).toEqual(r.eye.toArray())
+    for (let i = 0; i < 60; i++) r.step({ slidesIn: true })
+    expect(r.f.distance).toBeCloseTo(FOLLOW_DISTANCE, 1)
+  })
+
+  it('RECALL comes back from where the free camera was, not through your eyes; from afar it is there at once', () => {
+    const r = rig()
+    r.f.recall(new Vector3(10, 4, 0), new Quaternion())
+    r.step({ dt: 1 / 60 })
+    expect(r.cam.position.distanceTo(r.eye.clone().add(new Vector3(10, 4, 0)))).toBeLessThan(1)
+    for (let i = 0; i < 60; i++) { r.step(); expect(r.cam.position.distanceTo(r.eye)).toBeGreaterThan(3) }
+    r.f.recall(null)
+    r.step()
+    expect(r.f.distance).toBeCloseTo(FOLLOW_DISTANCE, 5)
+  })
+})

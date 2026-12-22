@@ -72,6 +72,12 @@ import { shipDrive } from '../../lib/ships/drive'
 import { shipFlight } from '../../lib/ships/flight'
 import { allStop, enterShip, exitShip, holdBurn, pushSide, setThrottle, shipOffline, shipPageAway, tickShip, toggleShip, useShip } from '../useShip'
 import { resetDownPresses } from '../downGravity'
+import { closeFollow, following, openFollow, steerNow, useFollowView } from '../followView'
+import { openFreeView, openViewAt, pressView } from '../viewToggle'
+import { recall } from '../padMode'
+import { resetModes } from '../modeOrder'
+import { shipParked } from '../useShip'
+import { tapSlot } from '../../terrain/Hotbar'
 
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
 const worldItemsOriginal = useShards.getState().worldItems
@@ -612,6 +618,95 @@ describe('the ways out', () => {
     frames(500)
     const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i) ?? '')
     expect(keys.filter((k) => /ship|seat|throttle/i.test(k))).toEqual([])
+  })
+})
+
+describe('VIEW (owner, 2026-12-21)', () => {
+  beforeEach(() => { resetModes(); useFollowView.setState({ on: false, outside: false }) })
+  afterEach(() => { closeFollow(); useCyberspace.getState().clearFocus() })
+
+  it('behind you: seated, at the controls, and the cruise is the same to the gibson as from the seat', async () => {
+    const run = async (behind: boolean): Promise<V3> => {
+      await seated()
+      setThrottle(2)
+      if (behind) expect(openFollow()).toBe(true)
+      frames(3000)
+      const at = rel(start)
+      expect(useShip.getState()).toMatchObject({ seated: SKIFF, step: 2 })
+      expect(speed()).toBeGreaterThan(1)
+      exitShip()
+      useWalk.getState().exit()
+      return at
+    }
+    const inside = await run(false)
+    await useCyberspace.getState().respawn()
+    useCyberspace.getState().cancel()
+    start = { ...useCyberspace.getState().position }
+    resetFluid()
+    expect(await run(true)).toEqual(inside)
+  })
+
+  it('the camera lets go of you: the throttle is zero and you stay seated; RECALL is the controls again, at zero', async () => {
+    await seated(true)
+    setThrottle(3)
+    pressView()
+    expect(following()).toBe(true)
+    frames(500)
+    expect(openFreeView()).toBe('view')
+    expect(useShip.getState()).toMatchObject({ seated: SKIFF, step: 0 })
+    expect(shipParked()).toBe(true)
+    recall()
+    expect(following()).toBe(true)
+    expect(shipParked()).toBe(false)
+    expect(useShip.getState()).toMatchObject({ seated: SKIFF, step: 0 })
+    expect(useWalk.getState().gravity).toBe(false)
+    expect(useWalk.getState().falling).toBe(false)
+    setThrottle(1)
+    frames(1500)
+    expect(speed()).toBeGreaterThan(0.5)
+    exitShip()
+    expect(useWalk.getState().gravity).toBe(true)
+  })
+
+  it('a place opened from the seat parks it; its slot from a free VIEW does nothing, another slot gets you out', async () => {
+    await seated()
+    setThrottle(2)
+    const p = useCyberspace.getState().position
+    openViewAt({ ...p, x: p.x + 900n }, useCyberspace.getState().plane, 'THERE')
+    expect(useShip.getState()).toMatchObject({ seated: SKIFF, step: 0 })
+    tapSlot(0, true)
+    expect(useShip.getState().seated).toBe(SKIFF)
+    tapSlot(1, true)
+    expect(useShip.getState().seated).toBeNull()
+  })
+
+  it('from behind you its slot still gets you out', async () => {
+    await seated()
+    openFollow()
+    tapSlot(0, true)
+    expect(useShip.getState().seated).toBeNull()
+    expect(following()).toBe(true)
+  })
+
+  it('parked, somebody watched, a ride or the view ended is out', async () => {
+    await seated()
+    openFreeView()
+    expect(shipParked()).toBe(true)
+    useCyberspace.getState().clearFocus()
+    expect(useShip.getState().seated).toBeNull()
+  })
+
+  it('the throttle pushed sideways turns the ship from behind you, and slides it from the seat', async () => {
+    await seated()
+    pushSide(0.5)
+    expect(shipDrive.side).toBeCloseTo(0.5)
+    expect(steerNow()).toBe(0)
+    openFollow()
+    expect(shipDrive.side).toBe(0)
+    expect(steerNow()).toBeCloseTo(0.5)
+    closeFollow()
+    expect(shipDrive.side).toBeCloseTo(0.5)
+    pushSide(0)
   })
 })
 

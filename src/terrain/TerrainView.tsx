@@ -85,6 +85,7 @@ import { SHIP_KINDS } from '../lib/ships/shipDef'
 import { ShipFace } from './ShipFace'
 import { ShipCockpit } from './ShipCockpit'
 import { useShip } from '../store/useShip'
+import { ShipSpeed } from './ShipSpeed'
 import { aurorasFree, useAuroras } from '../store/useAuroras'
 import { flareSlotOf } from '../lib/flare/flareItem'
 import { flaresHeld, heldFlareBlocks } from '../lib/flare/flareGrant'
@@ -92,6 +93,11 @@ import { FlareFace } from '../hud/flare/FlareFace'
 import { useFlares } from '../store/useFlares'
 import { inventorySyncLine, localFor as inventoryLocalFor, nudgeInventory, useInventorySync } from '../store/inventorySync'
 import { useCyberspace } from '../store/useCyberspace'
+import { closeFollow, following, useFollowView, zoomFollow } from '../store/followView'
+import { openFreeView } from '../store/viewToggle'
+import { stepCursor } from '../store/cursorStep'
+import { VIEW_ARROW_KEYS } from '../hooks/viewArrows'
+import { FOLLOW_ZOOM_NOTCH } from '../lib/followSettings'
 import { HeldCompiler } from './HeldCompiler'
 import { HeldHalo, HeldVignette, useHeldGlow } from './HeldGlow'
 import { useSmashHold } from './smashHold'
@@ -228,6 +234,8 @@ export function terrainWheel(on: EventTarget): () => void {
     if (virtualCursorOn() || (!mouseLocked() && !onScene(e))) return
     const st = useTerrain.getState()
     if (st.sheet) return
+    // Behind you in VIEW the wheel is the camera's: nearer, farther, and past the farthest it lets go of you.
+    if (following()) { acc = 0; if (e.deltaY !== 0 && !zoomFollow(FOLLOW_ZOOM_NOTCH ** Math.max(-1, Math.min(1, (e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1)) / 100)))) openFreeView(); return }
     // While the placing cards are up the wheel does nothing: a stray turn never swaps the piece being placed or ends it
     // (owner, 2026-12-11: "i imagine an errant scrollwheel would kick you out unexpectedly too").
     if (placingOverBar()) { acc = 0; return }
@@ -845,6 +853,9 @@ export function terrainPointer(on: EventTarget): () => void {
     // Looking back along your chain from MAIN (store/mainHistory.ts): the scene is the past, and nothing is mined or
     // placed there, nor is the mouse taken. A drag looks round it and a tap on a shard opens it, as anywhere else.
     if (inMainHistory()) return
+    // Behind you in VIEW the tools rest: a press on the scene is a tap on what is there, or the drag that lets go of you
+    // (scene/Scene.tsx). With the mouse free a click only captures it again, as in GO.
+    if (following()) { if (e.pointerType === 'mouse' && lockWanted() && !mouseLocked()) terrainInput.swallowTap = true; return }
     // The wheel pressed (owner: "clicking the mouse wheel should toggle off/on air placement"), captured or not: the number
     // under PLACE flips, and where it is hidden (no ghost belongs) a short word says so. Scrolling is a wheel event, not this.
     if (e.pointerType === 'mouse' && e.button === 1) {
@@ -1200,6 +1211,8 @@ export function recordBack(): void {
 /** T or Esc leaving TERRAIN: BACK to the blueprint tool while recording one (the strip prints T), else back to the mode you came from. */
 function leaveOrBack(): void {
   if (useBlueprintTool.getState().capturing) { recordBack(); return }
+  // Behind you in VIEW, Esc is the way back to first person, as from any VIEW.
+  if (useFollowView.getState().on) { closeFollow(); return }
   // MAIN, past the tour (owner, 2026-12-03: only MAIN and VIEW): nothing to leave for. T and Escape change nothing and
   // MAIN stays (T is to open SAVED). The teaching list keeps TERRAIN's way back.
   if (customModesApply()) return
@@ -1211,14 +1224,25 @@ function leaveOrBack(): void {
 let lookedBack = false
 useCyberspace.subscribe(() => {
   const now = inMainHistory()
-  if (now && !lookedBack) { stopFinger(); abandonCard(); cancelSurveyHold(); cancelSmashHold(); dropSmashAsk() }
+  if (now && !lookedBack) dropHolds()
   lookedBack = now
+})
+function dropHolds(): void { stopFinger(); abandonCard(); cancelSurveyHold(); cancelSmashHold(); dropSmashAsk() }
+// VIEW opened behind you: the tools rest, so what they were holding is let go the same way.
+// A blueprint being recorded ends, as VIEW has always ended it: its RECORD is at the cross.
+useFollowView.subscribe((s, was) => {
+  if (!s.on || was.on) return
+  dropHolds()
+  terrainInput.action = null
+  if (useBlueprintTool.getState().capturing) useBlueprintTool.getState().set({ capturing: false })
 })
 
 /**
  * TERRAIN's keys that act on the blocks where you stand: in MAIN's history each comes back to the latest instead
  * (store/mainHistory.ts). F is SMASH (owner, 2026-12-15), and comes back as the SMASH button does.
  */
+/** TERRAIN's tool keys, which do nothing from behind you in VIEW (store/followView.ts): SMASH, SURVEY, PLACE. */
+const RESTING_CODES = new Set(['KeyF', 'KeyG', 'KeyE'])
 const HISTORY_BACK_CODES = new Set(['KeyF', 'KeyG', 'KeyQ', 'KeyE'])
 
 /**
@@ -1297,7 +1321,7 @@ export function terrainKeys(on: EventTarget): () => void {
     const slot = slotKey(e.code)
     if (slot !== null) { take(); tapSlot(slot, false, e.repeat); return }
     // K: the prize strip's TAKE ALL, while it shows (PrizePanel.tsx takeAllByKey); otherwise left alone.
-    if (e.code === TAKE_ALL_CODE && !e.repeat && takeAllByKey()) { take(); return }
+    if (e.code === TAKE_ALL_CODE && !e.repeat && !following() && takeAllByKey()) { take(); return }
     // Space with G held: SAVED CHUNKS, never a jump (its repeats taken too). Otherwise noted, and left to WALK's jump.
     if (e.code === 'Space') {
       if (gHeld) { take(); if (!e.repeat) chord(true); return }
@@ -1305,6 +1329,18 @@ export function terrainKeys(on: EventTarget): () => void {
     }
     // In a ship SMASH (F), MINE (Q), SURVEY (G) and PLACE (E) do nothing: taken, so nothing else answers them either.
     if (useShip.getState().seated && (e.code === 'KeyF' || e.code === 'KeyQ' || e.code === 'KeyG' || e.code === 'KeyE')) { take(); return }
+    // Behind you in VIEW the tools' keys rest; the arrows and Q are VIEW's own, on a cursor and a zoom that leave you.
+    if (following()) {
+      const arrow = VIEW_ARROW_KEYS[e.code]
+      // In a ship the arrows are the throttle's (hooks/useKeyboard.ts), and Q rests (above).
+      if ((arrow || e.code === 'KeyQ') && !useShip.getState().seated) {
+        take()
+        if (openFreeView() === 'terrain') return
+        if (arrow) stepCursor(arrow); else useCyberspace.getState().adjustScale(1)
+        return
+      }
+      if (RESTING_CODES.has(e.code)) { take(); return }
+    }
     if (e.code === 'KeyG') {
       take()
       // Repeats (G held on) do nothing, whatever it began.
@@ -1380,6 +1416,8 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   // The pad put away (on a phone the open chat takes its column, usePad): PLACE, SURVEY, the hotbar, the strip and the
   // carried block go with it and LOOK (hud/WalkLookSphere.tsx), each keeping its place, and come back with CONTROLS.
   const folded = usePad((st) => !st.open)
+  // VIEW behind you: the tools, the cross and the thing in hand are first person's, and step aside in their places.
+  const behind = useFollowView((s) => s.on)
   const loading = useTerrain((s) => s.loading)
   const surveying = useTerrain((s) => s.surveying.length > 0)
   const { target, card, waits } = useSurveyTarget()
@@ -1437,9 +1475,9 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
           regardless of the underlying color"; styles.css .terrain-crosshair, backdrop-filter). Beside the box, not in
           it, with nothing over it that would cut its backdrop off from the scene's canvas. Under it, the tutorial's
           pulse ring (the MINE step), which the reticle's clip paths would cut away. */}
-      <span className={`terrain-crosshair${covered ? ' is-covered' : ''}`} aria-hidden />
+      <span className={`terrain-crosshair${covered || behind ? ' is-covered' : ''}`} aria-hidden />
       <span className="terrain-crosshair-ring" aria-hidden />
-      <div className={`terrainview${covered ? ' is-covered' : ''}${bag ? ' is-bag' : ''}${folded ? ' is-folded' : ''}`} role="group" aria-label="TERRAIN: block tools" aria-hidden={covered || undefined}>
+      <div className={`terrainview${covered ? ' is-covered' : ''}${bag ? ' is-bag' : ''}${folded ? ' is-folded' : ''}${behind ? ' is-behind' : ''}`} role="group" aria-label="TERRAIN: block tools" aria-hidden={covered || undefined}>
         {/* A SMASH or SURVEY hold's progress round the cross, where you look, not under your thumb (owner, 2026-11-27). */}
         <HoldRing />
         {/* What a smash at the cross would do, just over the ring's place, or beside it on a screen on its side (it stays put whether a ring is up or not). */}
@@ -1569,7 +1607,8 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
         </div>
 
         <TerrainCrew />
-        <HotbarSlots after={<ShipOrGravityChip />} />
+        <HotbarSlots view={behind} after={<ShipOrGravityChip />} />
+        <ShipSpeed />
         {/* PLACE with Singularity cores in hand: the gravity well's card (WellPlaceCard.tsx; DECK-0010 §8.12.3). */}
         <WellPlaceCard />
         {/* MAIN's bottom row under the hotbar (menu, chat, the star, STOP, the bag, VIEW). No key line under it: every

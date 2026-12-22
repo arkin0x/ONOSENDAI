@@ -57,6 +57,8 @@ import { useCyberspace, ownStand } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
 import { aimTest, raycast, type RayHit } from '../lib/terrain/raycast'
 import { mainCell, terrainCursor } from '../lib/terrain/terrainCursor'
+import { following } from '../store/followView'
+import { eyePoint } from './followCam'
 import { CURSOR_REACH, TerrainWorld, type ChunkSlot } from '../lib/terrain/world'
 import { borderSlab, FLOATS_PER_VERTEX, type Borders } from '../lib/terrain/mesh'
 import { lightChunkAsync, meshChunkAsync } from '../lib/terrain/blocksClient'
@@ -489,7 +491,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     ask.version = s.version
     ask.glow = st.active ? heldLightSource(st.inventory) : null
     ask.shading = shading
-    ask.eye = eyeCell(state.camera.position, heldField.current, heldEye.current)
+    // Round your eye, not round the camera behind you (scene/followCam.ts).
+    ask.eye = eyeCell(eyePoint(state.camera), heldField.current, heldEye.current)
     held.frame(ask)
     const holdOver = holdUntil.current !== null && performance.now() >= holdUntil.current
     if (s.version === seen.current && inFlight.current.size === 0 && lightFlight.current.size === 0 && !holdOver) return
@@ -869,7 +872,8 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     const cs = useCyberspace.getState()
     // Looking back along your chain from MAIN (store/mainHistory.ts), the eye is out of your head: no outline, no ghost,
     // and a press that reached here is dropped, never made from the past position or later at your head.
-    const lookingBackNow = st.active && !cs.walking && lookingBack(cs)
+    // VIEW behind you (store/followView.ts) the same: the tools are first person's, so nothing is outlined or aimed at.
+    const lookingBackNow = (st.active && !cs.walking && lookingBack(cs)) || following()
     // The look-ahead cell a placement from MAIN falls back on goes too (store/mainPlace.ts mainAim): it was cast from
     // your head before you looked back, and nothing may be aimed by it until the eye is home and casts again.
     // In a ship (lib/ships/drive.ts; owner, 2026-12-21: SMASH, PLACE and SURVEY "arent useful while flying anyway"): the

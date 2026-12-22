@@ -1247,10 +1247,15 @@ describe('the keys behind you in VIEW (owner, 2026-12-21): the walk\'s, and none
       expect(holding()).toBe(true)
       fire('keyup', 'KeyW')
       expect(holding()).toBe(false)
+      // Hard, or gravity turns itself straight back off: nothing catches you in this test's empty world.
+      const hard = useWalk.getState().hardGravity
+      useWalk.getState().setHardGravity(true)
       const gravity = useWalk.getState().gravity
       press('KeyZ')
       expect(useWalk.getState().gravity).toBe(!gravity)
       press('KeyZ')
+      expect(useWalk.getState().gravity).toBe(gravity)
+      useWalk.getState().setHardGravity(hard)
       terrainInput.action = null
       for (const code of ['KeyF', 'KeyG', 'KeyE']) { press(code); fire('keyup', code) }
       expect(terrainInput.action).toBeNull()

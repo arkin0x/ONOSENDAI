@@ -146,6 +146,7 @@ for (const screen of SCREENS) {
       if (!document.pointerLockElement) Object.defineProperty(document, 'pointerLockElement', { configurable: true, get: () => c })
       c.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'mouse', pointerId: 1, isPrimary: true, button: type === 'pointermove' ? -1 : 0, buttons, movementX, clientX: 700, clientY: 300 }))
     }, [type, buttons, movementX])
+    await page.mouse.move(700, 300)
     const before = await say()
     for (let i = 0; i < 12; i++) { await mouse('pointermove', 0, 20); await page.waitForTimeout(30) }
     await page.waitForTimeout(700)
@@ -163,10 +164,11 @@ for (const screen of SCREENS) {
         window.__see = see
         for (const t of ['pointermove', 'pointerdown', 'pointerup', 'pointercancel', 'pointerlockchange']) document.addEventListener(t, see, true)
       })
-      await mouse('pointerdown', 1, 0)
+      // The button really held: the browser's own moves in between say so too, as they do in a hand.
+      await page.mouse.down()
       for (let i = 0; i < 6; i++) { await mouse('pointermove', 1, 8); await page.waitForTimeout(30) }
       const atEnd = await say()
-      await mouse('pointerup', 0, 0)
+      await page.mouse.up()
       await page.evaluate(() => { delete document.pointerLockElement })
       await page.waitForTimeout(1200)
       const free = (await say()).free

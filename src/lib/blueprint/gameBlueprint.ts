@@ -33,7 +33,7 @@
  */
 
 import type { NostrEvent } from '../events'
-import { useBlueprints } from '../../store/useBlueprints'
+import { gameCardKept, useBlueprints } from '../../store/useBlueprints'
 import { useCyberspace } from '../../store/useCyberspace'
 import { terrainSession, useTerrain } from '../../store/useTerrain'
 import { holdBlueprintUnlocks, newUnlockBatch, raiseBlueprintUnlock } from '../../store/blueprintUnlock'
@@ -297,30 +297,54 @@ export async function grantGiftIfDue(gift: GameGift, owner: string, counts: Read
   const rowKey = `${owner}/${gift.cardId}`
   const had = bp.cards.find((c) => c.rowKey === rowKey)
   // Already granted: drawn again if its pictures show an older look, and never granted twice.
-  if (had) { if (staleLook(gift, had.record)) void redrawIfStale(gift, owner, draw); return false }
+  if (had) { if (staleLook(gift, had.record)) drawSoon(gift, owner, draw); return false }
   if (!giftDue(gift, owner, counts)) return false
   return grantNow(gift, owner, draw, batch)
 }
 
-/** Grant `gift` to `owner` now, its pictures drawn first: the card into BLUEPRINTS and its NEW BLUEPRINT chip. */
+/**
+ * Grant `gift` to `owner` now: the card into BLUEPRINTS and its NEW BLUEPRINT chip at once, its pictures after
+ * (drawSoon). Drawn first, a page closed while they were drawn had not granted it yet, and pictures that never came
+ * held back the card and every gift after it.
+ */
 async function grantNow(gift: GameGift, owner: string, draw: () => Promise<Pictures>, batch?: number): Promise<boolean> {
   const busy = `${gift.cardId}|${owner}`
   const rowKey = `${owner}/${gift.cardId}`
   granting.add(busy)
   try {
-    // Not in the task that picked the blocks up: the bag and the hotbar are drawn first.
-    await yieldTask('blueprint')
-    const record = await giftRecord(gift, await draw())
-    // Still the same identity, and still not granted, after the pictures were drawn.
+    const record = await giftRecord(gift, {})
+    // Still the same identity, and still not granted, after the record was made.
     const now = useBlueprints.getState()
     if (now.owner !== owner || now.cards.some((c) => c.rowKey === rowKey)) return false
     now.addGame({ prizeKind: gift.prize.type, lookup: gift.lookup, record: record as NostrEvent, secret: { cells: toBase64(bytesFromCells(gift.recipe.cells)), key: gift.keyHex, size: [...gift.recipe.size] as [number, number, number] } })
     // Its moment: the NEW BLUEPRINT chip, which stays until it is opened or put away (store/blueprintUnlock.ts; owner, 2026-12-16).
     try { raiseBlueprintUnlock({ rowKey, owner, found: gift.found, ...(batch === undefined ? {} : { batch }) }) } catch { /* no chip here */ }
+    if (staleLook(gift, record)) drawSoon(gift, owner, draw)
     return true
   } finally {
     granting.delete(busy)
   }
+}
+
+/** Cards waiting for their pictures, by gift and owner, each with how they are drawn now. */
+const undrawn = new Map<string, () => Promise<Pictures>>()
+let drawing: Promise<unknown> = Promise.resolve()
+/** How long one card's pictures may keep the next card's waiting; pictures that come later still go in. */
+const DRAW_WAIT_MS = 10_000
+
+/** Draw a held card's pictures soon: one card after another, never in the task that granted it. One not drawn is tried again at the next check. */
+function drawSoon(gift: GameGift, owner: string, draw: () => Promise<Pictures>): void {
+  const key = `${gift.cardId}|${owner}`
+  const waits = undrawn.has(key)
+  undrawn.set(key, draw)
+  if (waits) return
+  drawing = drawing.then(() => yieldTask('blueprint')).then(async () => {
+    const by = undrawn.get(key) ?? draw
+    undrawn.delete(key)
+    let late: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([redrawIfStale(gift, owner, by), new Promise((resolve) => { late = setTimeout(resolve, DRAW_WAIT_MS) })])
+    clearTimeout(late)
+  }).catch(() => { /* the card keeps its words */ })
 }
 
 /**
@@ -328,14 +352,16 @@ async function grantNow(gift: GameGift, owner: string, draw: () => Promise<Pictu
  * to `owner` now, whatever it holds, the same way its own rule grants it (the card into BLUEPRINTS > HELD, the NEW
  * BLUEPRINT chip). Only a blueprint: never a block, so the rarity curve is untouched. `'held'` when the card was
  * already there (its own rule came first), `'granted'` when it was granted now, `'not-ready'` when BLUEPRINTS is not
- * loaded for `owner` yet or the same gift is being granted (asked again later).
+ * loaded for `owner` yet, the same gift is being granted, or the card is not on this device yet (asked again later):
+ * the rung is marked as rewarded for good on the other two.
  */
 export async function grantGiftReward(gift: GameGift, owner: string, draw: () => Promise<Pictures> = gift.draw): Promise<'granted' | 'held' | 'not-ready'> {
+  const rowKey = `${owner}/${gift.cardId}`
+  const held = (): boolean => useBlueprints.getState().cards.some((c) => c.rowKey === rowKey)
   const bp = useBlueprints.getState()
   if (!owner || bp.owner !== owner || bp.loadedFor !== owner || granting.has(`${gift.cardId}|${owner}`)) return 'not-ready'
-  if (bp.cards.some((c) => c.rowKey === `${owner}/${gift.cardId}`)) return 'held'
-  if (await grantNow(gift, owner, draw)) return 'granted'
-  return useBlueprints.getState().cards.some((c) => c.rowKey === `${owner}/${gift.cardId}`) ? 'held' : 'not-ready'
+  const is = held() ? 'held' : await grantNow(gift, owner, draw) ? 'granted' : held() ? 'held' : 'not-ready'
+  return is === 'not-ready' || await gameCardKept(rowKey) ? is : 'not-ready'
 }
 
 /** The game's gift whose card id is `cardId`, or null. */
@@ -395,8 +421,7 @@ export function startCompilerGrant(draw?: () => Promise<Pictures>): void {
     // device arrives here too, even with those blocks spent since.
     const counts = { ...collectedFor(me), ...useTerrain.getState().inventory.counts }
     // One after the other, so they wait in the order they are checked (store/blueprintUnlock.ts).
-    // The chip waits for the last of them: no moment plays while the next one's pictures are still being drawn.
-    // Never for long: pictures that do not come (a model's code not fetched) let the chip up all the same.
+    // The chip waits for the last of them, never for long.
     if (running++ === 0) batch = newUnlockBatch()
     const mine = batch
     const release = holdBlueprintUnlocks()

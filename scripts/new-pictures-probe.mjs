@@ -89,11 +89,15 @@ const start = await page.evaluate(async (eight) => {
 }, EIGHT)
 await page.waitForTimeout(700)
 if (process.env.SHOT) await page.screenshot({ path: `${OUT}/picked-up.png`, timeout: 180_000 })
+// A card comes first and its pictures after: both count as something new.
+const all = (cs) => cs.reduce((n, c) => n + 1 + c.views, 0)
 let got = await cards(), last = await clock()
+let came = got.length > had ? last : 0
 for (let i = 0, same = 0; i < 80 && same < 8; i++) {
   await page.waitForTimeout(500)
   const now = await cards()
-  if (now.length > got.length) { same = 0; last = await clock() } else if (now.length > had) same++
+  if (now.length > got.length) came = await clock()
+  if (all(now) > all(got)) { same = 0; last = await clock() } else if (now.length > had) same++
   got = now
 }
 const { profile } = await cdp.send('Profiler.stop')
@@ -125,7 +129,7 @@ const within = (from, to) => {
 }
 const before = long.filter((e) => e.at >= quiet && e.at < start.t0 - 5), after = long.filter((e) => e.at >= start.t0 - 5)
 console.log(`standing still, 6 s before: longest task ${most(before.map((e) => e.ms))} ms`)
-console.log(`${start.kinds} kinds picked up at once; ${got.length - had} blueprints earned, the last ${((last - start.t0) / 1000).toFixed(1)} s after`)
+console.log(`${start.kinds} kinds picked up at once; ${got.length - had} blueprints earned, the last ${((came - start.t0) / 1000).toFixed(1)} s after, the last picture ${((last - start.t0) / 1000).toFixed(1)} s after`)
 console.log(`longest task from then on: ${most(after.map((e) => e.ms))} ms; ${after.filter((e) => e.ms > 100).length} over 100 ms, ${r(after.reduce((a, e) => a + e.ms, 0))} ms in tasks over 50 ms`)
 for (const e of after.filter((e) => e.ms > 100)) console.log(`  ${r(e.at - start.t0)} ms: held ${r(e.ms)} ms\n      ${within(e.at, e.at + e.ms)}`)
 const drawn = reads.filter((x) => x.at >= start.t0 - 5), groups = new Map()

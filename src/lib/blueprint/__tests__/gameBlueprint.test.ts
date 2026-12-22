@@ -93,6 +93,8 @@ describe('the Compiler blueprint, the game\'s gift', () => {
     await grantCompilerIfDue(pk, { [FERROVEIN]: 1 }, draw)
     // (The watcher started above may have granted it first: either way it arrives once.)
     await vi.waitFor(() => expect(has(pk)).toBe(true), { timeout: 4000 })
+    // Its pictures come after it.
+    await vi.waitFor(() => expect(readRecord(useBlueprints.getState().cards.find((c) => c.rowKey === `${pk}/${COMPILER_CARD_ID}`)!.record)!.sheet.prize.reveal).toBe('render'), { timeout: 4000 })
     const card = useBlueprints.getState().cards.find((c) => c.rowKey === `${pk}/${COMPILER_CARD_ID}`)!
     expect(isGameCard(card)).toBe(true)
     expect(isItemBlueprint(card)).toBe(true)

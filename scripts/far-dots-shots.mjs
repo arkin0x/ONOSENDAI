@@ -40,31 +40,27 @@ try {
   await page.waitForTimeout(1000)
   const menu = () => page.evaluate(() => [...document.querySelectorAll('h2, h3, summary, button, span, div')].some((e) => e.childElementCount === 0 && e.innerText?.trim() === 'IDENTITY' && e.offsetParent !== null))
   if (await menu()) { await page.keyboard.press('m'); await page.waitForTimeout(800) }
-  await page.evaluate(async () => {
-    const { swellGround } = await import('/src/store/fixtures/wellGround.ts')
-    const C = (await import('/src/store/useCyberspace.ts')).useCyberspace
-    ;(await import('/src/store/useLayers.ts')).useLayers.setState({ dots: false, nebulas: false })
-    ;(await import('/src/store/padMode.ts')).switchMode('hop')
-    await new Promise((r) => setTimeout(r, 3000))
-    C.setState({ scaleExp: 9 })
-    const cs = C.getState(); const c = cs.cursor
-    const S = (await import('/src/store/useShards.ts')).useShards; const was = S.getState().worldItems
-    const { constrain, ...plain } = swellGround()
-    const colors = [[1, 0.35, 0.3], [0.35, 1, 0.5], [0.45, 0.6, 1], [1, 0.9, 0.4]]
-    const mine = []
-    // Sixteen sizes, one gibson to about ninety, in a sheet round the cursor: a dot's width follows its shard's.
-    for (let i = -12; i <= 12; i++) for (let k = -8; k <= 8; k++) {
-      const n = Math.abs(i * 17 + k); const r = 1.35 ** (n % 16); const t = Math.round(r * 120)
-      const v = [[t, 0, 0], [-t, 0, 0], [0, t, 0], [0, -t, 0], [0, 0, t], [0, 0, -t]].map((p) => { const w = p.map((x) => Math.floor(x / 120)); return { p: w, t: p.map((x, a) => x - w[a] * 120), c: colors[n % 4] } })
-      mine.push({ key: `far${i}:${k}`, type: 'shard', plane: cs.plane, height: 84, mine: true, shard: { ...plain, id: `far${n % 16}:${n % 4}`, extent: 128, vertices: v, faces: [[0, 2, 4], [2, 1, 4], [1, 3, 4], [3, 0, 4], [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5]] }, at: { x: c.x + BigInt(i * 200), y: c.y + BigInt(k * 200), z: c.z } })
+  // The far dots' own buffers and material (FarShardDots.tsx), sized as it sizes them, a row for each width it draws, held
+  // before the eye in the live scene: near, as a far shard's dot is as dim as the headlamp leaves it there.
+  console.log(W, when, JSON.stringify(await page.evaluate(async () => {
+    const far = await import('/src/scene/FarShardDots.tsx'); const { sizeDisc } = await import('/src/scene/pointDisc.ts'); const cull = await import('/src/scene/farCull.ts')
+    const three = await import((await (await fetch('/src/scene/wellMirror.ts')).text()).match(/from "([^"]*three\.js[^"]*)"/)[1])
+    const widths = []; for (let k = cull.DOT_STEPS_MIN; k <= cull.DOT_STEPS_MAX; k++) widths.push(k)
+    const buf = far.dotBuffers(256); const colors = [[1, 0.35, 0.3], [0.35, 1, 0.5], [0.45, 0.6, 1], [1, 0.9, 0.4]]
+    let n = 0
+    for (let r = 0; r < widths.length; r++) for (let i = 0; i < 20; i++) {
+      buf.positions.set([(i - 9.5) * 0.08, 0.9 - r * 0.1, -4], n * 3); buf.colors.set(colors[i % 4], n * 3); buf.sizes[n] = widths[r]; n++
     }
-    S.setState((st) => ({ worldItems: (...a) => [...was(...a), ...mine], discovered: { ...st.discovered } }))
-  })
-  await page.waitForTimeout(8000)
-  // Nearer by one: a shard that was a dot stays one up to twice its size, and is drawn as wide as it is.
-  await page.evaluate(async () => { (await import('/src/store/useCyberspace.ts')).useCyberspace.setState({ scaleExp: 8 }) })
-  await page.waitForTimeout(9000)
-  console.log(W, when, JSON.stringify(await page.evaluate(async () => { const { farCull } = await import('/src/scene/farCull.ts'); const s = {}; for (let i = 0; i < farCull.dotCount; i++) { const k = farCull.dots[i].dotSteps; s[k] = (s[k] ?? 0) + 1 } return { dots: farCull.dotCount, boxes: farCull.boxCount, steps: s } })))
+    for (const name of ['position', 'aColor', 'aSteps']) buf.geometry.getAttribute(name).needsUpdate = true
+    buf.geometry.setDrawRange(0, n)
+    const m = far.dotMaterial(); m.depthTest = false; const pts = new three.Points(buf.geometry, m); pts.frustumCulled = false; pts.renderOrder = 9999
+    pts.onBeforeRender = () => sizeDisc(m, window.__gl.getPixelRatio(), innerHeight)
+    window.__scene.add(pts); pts.matrixAutoUpdate = false
+    const follow = () => { window.__camera.updateMatrixWorld(); pts.matrix.copy(window.__camera.matrixWorld); pts.matrixWorldNeedsUpdate = true; requestAnimationFrame(follow) }; follow()
+    return { widths, dots: n, stepPx: cull.DOT_STEP_PX }
+  })))
+  await page.waitForTimeout(4000)
   await page.screenshot({ timeout: 120000, path: `${OUT}/${W}-${when}.png` })
+  await page.screenshot({ timeout: 120000, path: `${OUT}/${W}-${when}-dots.png`, clip: { x: W / 2 - 150, y: size.h / 2 - 160, width: 300, height: 200 } })
 } finally { await browser.close() }
 }

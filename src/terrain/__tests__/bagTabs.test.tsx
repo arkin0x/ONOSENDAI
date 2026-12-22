@@ -224,6 +224,9 @@ describe('BADGES in the Bag (owner, 2026-12-19: "badges should go in the bag mod
       at({ 'first-survey': 10, 'first-dig': 11 }, 10)
       await new Promise((r) => setTimeout(r, 5))
       expect(dot()).toBe(true)
+      // The button itself is never clipped to the chamfer, which cut the dot off (owner, 2026-12-20): its plate is.
+      expect(cls(icon(m, 'BADGES')).split(' ')).not.toContain('chamfered')
+      expect(icon(m, 'BADGES').children.some((c) => typeof c !== 'string' && cls(c) === 'terrain-sheet__iconplate chamfered')).toBe(true)
       await m.press('BADGES')
       expect(selected(m)).toEqual(['BADGES'])
       // Seen (the list on screen a moment, store/useLadder.ts markBadgesSeen): the dot goes.

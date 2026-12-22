@@ -224,14 +224,42 @@ export function makeTile(kind: BlockKind, face: number): Px[] {
         put(x, y, vein ? mix(base, acc, 0.6) : leaf ? sh(base, 0.8 + 0.3 * H(x, y, s + 1)) : sh(base, 0.45))
       }
       break
-    case 193: // Voidpearl: a dark orb with a bright ring round it
+    case 193: { // Voidpearl: a pearl bedded in mother of pearl. Cream, with soft tints of rose, lilac and mint, and specks of cyan light.
+      // Owner, 2026-12-21: "the singularity core and the void pearl blocks look too similar ... making it more pearlescent
+      // white/cream with maybe specks of cyan in it". The shift of tints is painted in: the block material draws a tile the
+      // same from every side, so nothing here moves with the view.
+      const ROSE: Rgb = [246, 200, 212], LILAC: Rgb = [204, 194, 240], MINT: Rgb = [184, 234, 220]
+      const nacre = (u: number): Rgb => { const b = u - Math.floor(u); return b < 1 / 3 ? mix(ROSE, LILAC, b * 3) : b < 2 / 3 ? mix(LILAC, MINT, b * 3 - 1) : mix(MINT, ROSE, b * 3 - 2) }
       for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
-        const r = Math.hypot(x - 7.5, y - 7.5)
-        let c = sh(base, 1 + 0.6 * H(x, y, s)); let e = 0
-        if (r > 5.2 && r < 6.6) { c = acc; e = 0.9 } else if (r < 4) { c = mix(base, acc, 0.12 * (4 - r)); e = 0.1 }
-        put(x, y, c, e)
+        const dx = x - 7.5, dy = y - 7.5, r = Math.hypot(dx, dy)
+        if (r < 4.7) {
+          // The pearl: lit from the upper left, a white glint, and a rim that turns through the tints as it goes round.
+          const lit = Math.max(0, 1 - Math.hypot(dx + 1.6, dy + 1.6) / 6.4)
+          let c = mix(sh(base, 0.9), WHITE, lit * 0.8)
+          if (r > 3.3) c = mix(c, nacre(Math.atan2(dy, dx) / 6.2832 + 0.15), 0.6)
+          if (Math.hypot(dx + 1.5, dy + 1.5) < 1.1) c = WHITE
+          // Lit from within (owner, 2026-12-21: it went gray in dark ground, where people hunt for it): a soft light of its
+          // own, strongest at the heart and less at the rim so the rim keeps its tints. Well under Glowcore's full glow.
+          put(x, y, c, r > 3.3 ? 0.5 : 0.72 - 0.05 * r)
+        } else {
+          // The bed: slow bands of nacre that wander as they cross the face, never straight and never on the diagonals.
+          const w = (x * 0.55 + y * 0.8 + 2.2 * Math.sin(y * 0.55 + (face === 1 ? 0 : 1.7)) + 1.3 * Math.sin(x * 0.4)) / 5.2
+          let c = sh(mix(base, nacre(w), 0.56), 0.92 + 0.05 * H(x, y, s))
+          // The pearl's seat: a thin ring round it that catches its light, turned a little toward the specks' cyan, so
+          // from far off in the dark it is a pale point in a faint cyan halo.
+          if (r < 5.6) c = mix(sh(c, 0.87), acc, 0.22)
+          put(x, y, c, r < 5.6 ? 0.32 : 0.08)
+        }
       }
-      break
+      // The specks: cyan points of light in the bed, a few to a face and in the same places every time.
+      const rnd = mulberry32(s + 4099)
+      for (let i = 0, n = 0; i < 40 && n < 6; i++) {
+        const sx = 1 + Math.floor(rnd() * 14), sy = 1 + Math.floor(rnd() * 14)
+        if (Math.hypot(sx - 7.5, sy - 7.5) < 6.2) continue
+        put(sx, sy, mix(acc, WHITE, 0.2), 0.95); n++
+      }
+      bevel(0.9); break
+    }
     case 194: // Auroric: shifting bands of colour
       for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
         const t = (x + y * 0.6 + 3 * Math.sin(x / 3)) / 16
@@ -313,10 +341,13 @@ export const GENESIS_ICON_GOLD_LIGHT: Rgb = [236, 178, 52]
 /**
  * A kind's tile as the HUD draws it (tileUrl: the hotbar, the bag, cards, and the blueprint drawings, lib/blueprint/draw.ts,
  * hud/blueprint/BlueprintTool.tsx and ExamineSheet.tsx): makeTile's, except the Genesis shard's gold strips, which are
- * GENESIS_ICON_GOLD with no glow. The atlas (buildAtlas), so every placed or held block, keeps makeTile's own pixels.
+ * GENESIS_ICON_GOLD with no glow, and the Voidpearl's pearl, which keeps its colours without its light. The atlas (buildAtlas), so every placed or held block, keeps makeTile's own pixels.
  */
 export function makeIconTile(kind: BlockKind, face: number): Px[] {
   const t = makeTile(kind, face)
+  // The Voidpearl's pearl and its seat glow softly in the scene; in a slot that light bleached the pearl to a white disc
+  // and hid its tints, so the picture keeps the colours and only the specks' light.
+  if (kind !== UNKNOWN_KIND && kind.id === 193) return t.map((p) => (p[3] > 0.8 ? p : [p[0], p[1], p[2], Math.min(p[3], 0.08)] as Px))
   if (kind === UNKNOWN_KIND || kind.id !== 197) return t
   for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
     if (!(x === y || x + y === 15 || x === 7 || x === 8)) continue

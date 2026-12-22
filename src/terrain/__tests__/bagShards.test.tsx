@@ -4,7 +4,7 @@
  * EQUIPping into the bag's slot with the same HeldEntry TO SLOT sends, a big workshop drawn a page at a time; an empty
  * hotbar slot tapped opening the bag for that slot (on MINING, or on the tab last used to fill a slot, the line over
  * the tiles naming the slot) while a filled one is only chosen and a number key opens nothing; the bag as an open
- * window (Esc order: the Crew picker, the search's text, then the bag); and the bag in VIEW: I, Esc and their guards.
+ * window (Esc order: the Crew picker, then the bag, SHARDS' search kept); and the bag in VIEW: I, Esc and their guards.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -61,7 +61,8 @@ beforeEach(() => {
   useTerrain.setState({ sheet: false, message: null, inventory: bar([5], { slot: 4 }) })
   useSlotMenu.setState({ open: null, moving: null })
   bagClosed()
-  useBagOpen.setState({ lastFill: null })
+  // SHARDS stays how it was left (terrain/shardsKept.ts): a plain one for each test.
+  useBagOpen.setState({ lastFill: null, source: 'mine', query: '', folder: null })
 })
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -254,7 +255,7 @@ describe('SHARDS', () => {
       await m.press(/^PLACE$/)
       expect(useTerrain.getState().sheet).toBe(false)
       expect(useShards.getState().pending).not.toBeNull()
-      expect(useBagOpen.getState().returnTo).toMatchObject({ tab: 'shards', query: 'lant' })
+      expect(useBagOpen.getState().returnTo).toMatchObject({ tab: 'shards' })
       useShards.getState().cancelDeploy()
       for (let i = 0; i < 20 && !useTerrain.getState().sheet; i++) await settled()
       expect(useTerrain.getState().sheet).toBe(true)
@@ -418,7 +419,7 @@ describe('an empty hotbar slot opens the bag for it', () => {
 })
 
 describe('the bag is an open window', () => {
-  it('registers as one while open, and Esc closes the Crew picker, then the search\'s text, then the bag', async () => {
+  it('registers as one while open, and Esc closes the Crew picker, then the bag, the search\'s text kept', async () => {
     useTerrain.setState({ sheet: true })
     const m = await mount(createElement(InventorySheet))
     try {
@@ -432,20 +433,16 @@ describe('the bag is an open window', () => {
       await settled()
       expect(useCrewLayer.getState().open).toBeNull()
       expect(useTerrain.getState().sheet).toBe(true)
-      // Then the search's text, the bag still open.
-      expect(escapeTop()).toBe(true)
-      await settled()
-      expect(search(m).props.value).toBe('')
-      expect(useTerrain.getState().sheet).toBe(true)
-      // Then the bag.
+      // Then the bag, its search kept (owner, 2026-12-21: "Search stays ... Until I reset it").
       expect(escapeTop()).toBe(true)
       await settled()
       expect(useTerrain.getState().sheet).toBe(false)
+      expect(useBagOpen.getState().query).toBe('lante')
       expect(topEscape()).toBeNull()
     } finally { await m.unmount() }
   })
 
-  it('MAIN\'s Esc with the search holding text clears it first, then closes the bag', async () => {
+  it('MAIN\'s Esc with the search holding text closes the bag and keeps the text', async () => {
     useTerrain.setState({ sheet: true })
     const m = await mount(createElement(InventorySheet))
     const on = new EventTarget()
@@ -456,11 +453,8 @@ describe('the bag is an open window', () => {
       await type(m, 'torch')
       esc()
       await settled()
-      expect(search(m).props.value).toBe('')
-      expect(useTerrain.getState().sheet).toBe(true)
-      esc()
-      await settled()
       expect(useTerrain.getState().sheet).toBe(false)
+      expect(useBagOpen.getState().query).toBe('torch')
     } finally { stop(); await m.unmount() }
   })
 })

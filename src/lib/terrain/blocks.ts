@@ -53,7 +53,7 @@ export const KINDS: readonly BlockKind[] = [
   { id: 12, index: 16, name: 'Magmaflow', color: '#ff5a00', edge: '#ffd040', glow: true, passable: true },
   { id: 13, index: 17, name: 'Lumenwood', color: '#4a3020', edge: '#7dffcf', glow: true },
   { id: 14, index: 18, name: 'Canopy glass', color: '#1fa860', edge: '#9dffc8', clear: true },
-  { id: 193, index: 19, name: 'Voidpearl', color: '#0a0614', edge: '#b48cff', glow: true },
+  { id: 193, index: 19, name: 'Voidpearl', color: '#efe6da', edge: '#35d9e6', glow: true },
   { id: 194, index: 20, name: 'Auroric', color: '#103040', edge: '#6dffd8', glow: true },
   { id: 195, index: 21, name: 'Chronite', color: '#202836', edge: '#ffe08a', glow: true },
   { id: 196, index: 22, name: 'Singularity core', color: '#000000', edge: '#ffffff', glow: true },

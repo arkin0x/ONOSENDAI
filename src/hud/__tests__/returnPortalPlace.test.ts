@@ -1,6 +1,6 @@
 /**
  * returnPortalPlace.test.ts: MAKE on RETURN PORTAL (hud/PortalChip.tsx makeReturnPortal; review of #1105). It opens
- * the bag on SHARDS › MINE (unified BAG plan, PR 6): the shard PLACEd from there is placed where every PLACE places it,
+ * the bag on SHARDS (unified BAG plan, PR 6): the shard PLACEd from there is placed where every PLACE places it,
  * and its portal cards take the way back (store/portalDraft.ts prefill). Closed with nothing placed, the way back is
  * dropped. No network.
  */
@@ -48,10 +48,10 @@ beforeEach(() => {
 })
 
 describe('MAKE on RETURN PORTAL', () => {
-  it('opens the bag on SHARDS › MINE, the portal back kept for the next portal placed', () => {
+  it('opens the bag on SHARDS as it was left, the portal back kept for the next portal placed', () => {
     makeReturnPortal()
     expect(useTerrain.getState().sheet).toBe(true)
-    expect(useBagOpen.getState()).toMatchObject({ tab: 'shards', source: 'mine', forSlot: false })
+    expect(useBagOpen.getState()).toMatchObject({ tab: 'shards', forSlot: false })
     expect(usePortalDraft.getState().prefill).toMatchObject({ to: { hex: 'ab' }, label: '' })
     expect(usePortals.getState().returnOffer).toBeNull()
   })

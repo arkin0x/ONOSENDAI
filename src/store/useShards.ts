@@ -100,6 +100,7 @@ import {
   type Rumor,
   chestInnerTemplate,
   chestItemOf,
+  hasMelodyTag,
   keyInnerTemplate,
   messageInnerTemplate,
   rumorOf,
@@ -150,6 +151,7 @@ import { BAG_SAFE_BYTES, bagSizeRefusal, signedBytes } from '../lib/bagSize'
 import { addsEntries, bagBytes, heldBy, planUnderCap, referenceFor, sealFor, withReferences, type FitCandidate } from '../lib/bagFit'
 import { ROOM_BAG_SETTINGS, inRoom, innermostRoomAt, newDoorSecret, roomDoorAt, roomEntries, roomKey, roomKeyOf, roomLookupId, roomOf, type OwnDoor } from '../lib/doors'
 import { commitDoorSecret, doorSecret, keepDoorSecret } from './doorSecrets'
+import { onSite } from './onSite'
 import { entriesIn, isListed, noteStored, onHiddenChange, reloadLocalView, saveRows, saveRowsResult, UNCLAIMED, type SaveResult, type SaveTrouble } from './hiddenStorage'
 import { builtInLook, builtInLookTags, doorHeightOf, isDoor, keptInChest, lookOf, lookTags, lookTagsOf, posedLook, posedWrapper, setSealedLookFetch, wireLook, wireOpenLook, type LookName, type LookPose } from '../lib/looks'
 import { CHEST_LOOK_NOT_SENT_MOVE, inlineKeyLook, keyLookTag, KEY_LOOK_NOT_BROADCAST, KEY_LOOK_NOT_FETCHED, KEY_LOOK_NOT_SENT, KEY_LOOK_NOT_SENT_MOVE, openSealedLookPayload, sealKeyLook, sealLookTags, sealedLookAddresses, sealedLookLimit } from '../lib/sealedLooks'
@@ -1342,6 +1344,26 @@ export function inItsBag(d: Pick<MyDeployment, 'goneFrom'>): boolean {
   return d.goneFrom === undefined
 }
 
+/**
+ * Why a chest that opens to a melody stays where it is: its lock was made with
+ * the key of its region and height, so anywhere else the same melody opens
+ * nothing, and this client cannot make it a new lock.
+ */
+export const MELODY_STAYS = 'This chest opens to a melody that only works where it stands, so it moves only inside its own region, at its own height.'
+/** The same where several things move at once: which of them it is, by name. */
+export function melodyStaysNamed(rows: readonly Pick<MyDeployment, 'chest'>[]): string {
+  const names = rows.map((r) => `"${r.chest?.name || 'chest'}"`).join(', ')
+  return rows.length === 1
+    ? `${names} opens to a melody that only works where it stands, so it moves only inside its own region, at its own height.`
+    : `${names} open to melodies that only work where they stand, so they move only inside their own region, at their own height.`
+}
+/** Whether moving a row to `at`, `height` would leave a melody lock behind (MELODY_STAYS). */
+function melodyLeftBehind(d: MyDeployment, at: Position, height: number): boolean {
+  if (d.type !== 'chest' || !hasMelodyTag(d.inner)) return false
+  // The plane is no part of a region's key (spec §4.7), so only the place and the height count.
+  return regionOf(positionOf(d), 0, d.height) !== regionOf(at, 0, height)
+}
+
 /** Why a MOVE stopped: what it moves is no longer among your deployments here. */
 export const MOVE_GONE = 'That is no longer among what this device hid, so there is nothing to move.'
 /**
@@ -2245,7 +2267,8 @@ interface ShardsState {
    * TAKE on found items, by event id (arkinox, 2026-10-26: "i want to TAKE
    * them"): every keypair item among them that is still found here goes into
    * ITEMS, once. One only Cyberspace TV showed is held as watched, so it
-   * opens nothing by itself, as before. Returns what was new.
+   * opens nothing by itself, as before. Only what is where you are (store/onSite.ts).
+   * Returns what was new.
    */
   takeFound: (eventIds: string[]) => HeldItem[]
   /**
@@ -3874,7 +3897,7 @@ export const useShards = create<ShardsState>((set, get) => {
     const me = owner
     const at = positionOf(chest)
     const createdAt = Math.max(Math.floor(Date.now() / 1000), chest.createdAt + 1)
-    const inner = await cs.signEvent(chestInnerTemplate(next, at, chest.plane, createdAt))
+    const inner = await cs.signEvent(chestInnerTemplate(next, at, chest.plane, createdAt, chest.inner))
     // Its id is known now, and nothing has gone out: what must reach disk first does.
     if (onSigned) await onSigned(inner.id)
     const key = hexToBytes(chest.keyHex)
@@ -4173,6 +4196,8 @@ export const useShards = create<ShardsState>((set, get) => {
     // Begun as `owner`, after awaits of the caller's own: never staged from, or signed as, one signed in since.
     if (cs.identity.pubkey !== owner) throw new Error(SWITCHED)
     const me = owner
+    const staying = rows.filter((r) => melodyLeftBehind(r, positionOf(r), to.height))
+    if (staying.length > 0) throw new Error(melodyStaysNamed(staying))
     const src = rows[0]
     const srcKey = hexToBytes(src.keyHex)
     const sourceLive = get().mine.some((d) => d.lookupId === src.lookupId && d.published)
@@ -4219,7 +4244,7 @@ export const useShards = create<ShardsState>((set, get) => {
       const secret = r.chest.door !== undefined ? doorSecret(me, r.eventId) : null
       if (r.chest.door !== undefined && !secret) throw new Error('A door in this room wears its own model, and this device does not hold its secret, so it cannot move with it. Open that door first.')
       const chest: ChestItem = { ...r.chest, look: sealedLook.tags }
-      const inner = await guarded(chestInnerTemplate(chest, positionOf(r), r.plane, Math.max(now, r.inner.created_at + 1)))
+      const inner = await guarded(chestInnerTemplate(chest, positionOf(r), r.plane, Math.max(now, r.inner.created_at + 1), r.inner))
       // Kept under the new id before anything goes out, as a moved door's is (deploy).
       if (secret) await commitDoorSecret(me, inner.id, secret)
       for (const next of sealedLook.objects) looks.push({ next })
@@ -4466,6 +4491,9 @@ export const useShards = create<ShardsState>((set, get) => {
     let stale = 0
     try {
       const room = await roomBagOf(door, secret)
+      // Asked of every bag they come from at once, before the first of them moves.
+      const staying = rows.filter((r) => melodyLeftBehind(r, positionOf(r), room.height))
+      if (staying.length > 0) return melodyStaysNamed(staying)
       const to: MoveTarget = { key: room.key, lookupId: room.lookupId, height: room.height, room: { doorId: door.eventId } }
       const live = rows.some((r) => r.published) || get().mine.some((m) => m.lookupId === room.lookupId && m.published)
       const target = await gatherInners(room.lookupId, room.key, live, room.height, me)
@@ -5207,7 +5235,7 @@ export const useShards = create<ShardsState>((set, get) => {
           const createdAt = Math.max(Math.floor(Date.now() / 1000), door.createdAt + 1)
           // Before each door's signature: a switch during the last one stops it here (review of #599).
           if (cyber().identity.pubkey !== me) throw new Error(SWITCHED)
-          signed.set(door.eventId, { row: door, next, createdAt, inner: await cs.signEvent(chestInnerTemplate(next, positionOf(door), door.plane, createdAt)) })
+          signed.set(door.eventId, { row: door, next, createdAt, inner: await cs.signEvent(chestInnerTemplate(next, positionOf(door), door.plane, createdAt, door.inner)) })
         }
         const editedId = signed.get(eventId)!.inner.id
         // The old room's sealed entries, to retract once the old room bag is
@@ -5717,6 +5745,10 @@ export const useShards = create<ShardsState>((set, get) => {
         set({ deployStatus: 'error', deployError: 'A door moves only inside its own room, at its own height.' })
         return
       }
+      if (movedChest && melodyLeftBehind(movedChest, at, deployHeight)) {
+        set({ deployStatus: 'error', deployError: MELODY_STAYS })
+        return
+      }
       // A door locks a region: a height of at least 1 (§3.7.1).
       const doorHeight = placedDoorHeight(get())
       if (pending.type === 'chest' && pending.door && !pending.move && doorHeight < 1) {
@@ -6016,7 +6048,7 @@ export const useShards = create<ShardsState>((set, get) => {
             chest = { ...sealed.chest, look }
             sealedInside = sealed.entries
           }
-          innerTemplate = chestInnerTemplate(chest, at, plane, createdAt)
+          innerTemplate = chestInnerTemplate(chest, at, plane, createdAt, movedChest?.inner)
         }
         if (pending.type === 'audio' && pending.reseal && audio) {
           // PLACE AGAIN's copy: its own key, its own ciphertext (repeatable).
@@ -6124,7 +6156,7 @@ export const useShards = create<ShardsState>((set, get) => {
           // What a moved chest's old look sealed and the new one no longer names: retracted once it stands.
           if (movedChest) lookDropped = sealedLookAddresses(movedChest.chest?.look, owner).filter((a) => !named.includes(a))
           chest = { ...chest, look: sealedLook.tags }
-          innerTemplate = chestInnerTemplate(chest, at, plane, createdAt)
+          innerTemplate = chestInnerTemplate(chest, at, plane, createdAt, movedChest?.inner)
           set({ deployNote: 'Sealing and publishing' })
         }
         // A key's look (DECK-0004 §2.5) goes as a chest's does: one over what a
@@ -6989,8 +7021,9 @@ export const useShards = create<ShardsState>((set, get) => {
       // What a reload opened again was found before: no second ceremony.
     },
 
-    takeFound: (eventIds) => {
+    takeFound: (asked) => {
       const { discovered } = get()
+      const eventIds = asked.filter((id) => onSite(id, null))
       const me = cyber().identity.pubkey
       const muted = useMutes.getState().muted
       // What the mute list hides is neither listed nor taken (review of #464, S5).
@@ -7002,7 +7035,7 @@ export const useShards = create<ShardsState>((set, get) => {
       try {
         for (const id of eventIds) {
           const h = discovered[id]
-          if (h?.type === 'blueprint' && h.blueprint && !findHidden(h, muted, me)) useBlueprints.getState().addFound(h.blueprint.record, h.author)
+          if (h?.type === 'blueprint' && h.blueprint && !findHidden(h, muted, me)) useBlueprints.getState().addFound(h.blueprint.record, h.author, { id, place: h })
         }
       } finally { endBatch() }
       const playedIds = playedFinds(me)

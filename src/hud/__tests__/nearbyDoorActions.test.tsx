@@ -53,6 +53,7 @@ import type { Position } from '../../lib/space'
 import { mount, textOf, type Host, type Mounted } from '../../test/elementRoot'
 import { resetDoorSecrets, resetReopens } from '../../store/rooms'
 import { useCyberspace } from '../../store/useCyberspace'
+import { standAt } from '../../test/standAt'
 import { useInventory } from '../../store/useInventory'
 import { resetOpenedChests } from '../../store/useOpenedChests'
 import { resetClosedDoors } from '../../store/closedDoors'
@@ -103,6 +104,7 @@ const actions = (r: Mounted): string[] => (r.all().find((h) => h.props.className
 const button = (r: Mounted, words: RegExp): Host => r.buttons(words)[0]
 
 beforeEach(() => {
+  standAt(AT, 1)
   useCyberspace.setState({ anchorPlane: 1, headPlane: 1, plane: 1 })
   relay.events = []
   for (const k of ['onosendai:door-secrets', 'onosendai:door-secrets-only-said', 'onosendai:chests-opened', 'onosendai:doors-closed']) localStorage.removeItem(k)

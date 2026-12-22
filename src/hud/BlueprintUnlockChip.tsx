@@ -384,7 +384,7 @@ function UnlockPlate({ unlock, card, views, names }: { unlock: BlueprintUnlock; 
   // Live: the keycap comes and goes with the key (the tour, /demo, the newcomer view).
   const keyed = useCustomModesApply()
   return (
-    <div className={`bp-unlock${revealing && !reduced ? ' is-revealing' : ''}`} style={ITEM_STYLE} data-unlock={unlock.rowKey} data-item={thumb.item || undefined}>
+    <div className={`bp-unlock${revealing && !reduced ? ' is-revealing' : ''}`} style={ITEM_STYLE} data-unlock={unlock.rowKey} data-item={thumb.item || undefined} data-many={many || undefined}>
       <div className="bp-unlock__plate chamfered">
         <button type="button" className="bp-unlock__open" onClick={() => openBlueprintUnlock(unlock.rowKey, many)} aria-label={many ? `${names.length} new blueprints: open them in your bag` : `${name}, a new blueprint: open it in your bag`} aria-keyshortcuts={keyed ? SHARD_OFFER_KEY : undefined}>
           <span className="bp-unlock__thumb">

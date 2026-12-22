@@ -47,11 +47,15 @@ export const wellHold = {
    */
   known: null as ((at: Position) => boolean) | null,
   /**
-   * The app opened WALK over nothing and the walker is held where it is until its wells are read (store/useWalk.ts
-   * waitsForWells). They take it once they are as strong as they will be: easing in over 2 s they would only fade the
-   * world's gravity, which threw the walker down past them and out of their reach.
+   * WALK the app opened by itself, and the walker held where it is (store/useWalk.ts Opening):
+   *
+   * | | A well takes it |
+   * |---|---|
+   * | 'still': nothing pressed yet | at its full strength, where its own pull is stronger than what is left of the world's: further out the world's would have the walker, down through a floor still loading |
+   * | 'waiting': pressed, over nothing, for the wells there | at its full strength: easing in over 2 s it would only fade the world's gravity, which threw the walker down past it and out of its reach |
+   * | null | as ever |
    */
-  opening: false,
+  opening: null as 'still' | 'waiting' | null,
 }
 
 /**

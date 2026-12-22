@@ -206,7 +206,7 @@ export function watchMainOrView(ready: (pubkey: string) => Promise<unknown> = ch
     const now = Date.now()
     if (now < waitUntil) { later(waitUntil - now); return }
     if (walk) enterTerrainMode()
-    // The app's doing, not a press: gravity waits for the wells here before it may switch itself off (useWalk enter).
+    // The app's doing, not a press: nobody is moved before their first one (useWalk enter `noFall`).
     else viewOrMain({ noFall: true })
     // Refused: the old pad shows as the way on until a try opens MAIN or VIEW (oldPadHeld).
     setRefused(currentPadMode() === 'hop' || currentPadMode() === 'walk')

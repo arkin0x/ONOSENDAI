@@ -497,7 +497,7 @@ export const useWalk = create<WalkState>((set, get) => ({
       resumeTail()
     } finally { tailHeld = false }
     refreshDown()
-    wellHold.opening = get().gravity && opts?.noFall === true
+    wellHold.opening = get().gravity && opts?.noFall === true ? 'still' : null
     opening = wellHold.opening ? { waited: 0, last: null, looked: 0, pressed: null } : null
     if (get().gravity) fallIfAirborne()
   },
@@ -505,7 +505,7 @@ export const useWalk = create<WalkState>((set, get) => ({
   exit: (opts) => {
     if (!useCyberspace.getState().walking) return
     opening = null
-    wellHold.opening = false
+    wellHold.opening = null
     forgetWaitingMove()
     // A mode switch, at once, every time (#1202): what the walk owes, closed
     // where you stand, lands behind the switch (THE DRAIN), never before it.
@@ -1029,13 +1029,14 @@ export const WELLS_WAIT_MS = 4000
 const OPENING_LOOK_MS = 100
 
 /**
- * WALK begun without a press of yours (enter `noFall`: a page load, put back into MAIN, a portal's far side).
+ * WALK begun without a press of yours (enter `noFall`: a page load, put back into MAIN, back from your chain's history).
  *
  * THE RULE: nobody is moved before their first press. Gravity stays on, and you stay where you are, whatever is under
  * you: a floor right under the feet holds you, a floor lower down does not make you fall (your own things load before
  * other people's, so the floor you stood on may still be on its way), and over nothing gravity does not switch itself
- * off. The one exception: a gravity well that reaches you at its full strength takes you. One still easing in does not
- * (store/walkFluid.ts wellFrame), whenever it arrives: the world's own gravity would throw you past it.
+ * off. The one exception: a gravity well at its full strength takes you, where its own pull is stronger than what is
+ * left of the world's (store/walkFluid.ts wellFrame). One still easing in does not, whenever it arrives, nor its outer
+ * edge: the world's own gravity would have you there, past the well or through a floor still to load.
  *
  * Your first press starts the walk as it always was. Only "nothing below, gravity goes off" waits a little longer, when
  * the wells here are not read yet or one that reaches you is easing in (waitsForWells).
@@ -1066,8 +1067,9 @@ function wellsUnread(o: Opening): boolean {
 function waitsForWells(): boolean {
   const o = opening
   if (!o || o.pressed === null) return false
-  wellHold.opening = wellHold.known !== null && (wellHold.reaches?.() ? o.waited < Math.max(WELLS_WAIT_MS, o.pressed) + RAMP_MS : wellsUnread(o))
-  return wellHold.opening
+  const waits = wellHold.known !== null && (wellHold.reaches?.() ? o.waited < Math.max(WELLS_WAIT_MS, o.pressed) + RAMP_MS : wellsUnread(o))
+  wellHold.opening = waits ? 'waiting' : null
+  return waits
 }
 
 /** One frame of a WALK begun without a press. */
@@ -1076,12 +1078,13 @@ function openingFrame(now: number): void {
   if (!o) return
   o.waited += o.last === null ? 0 : Math.min(100, Math.max(0, now - o.last))
   o.last = now
-  if (o.pressed === null) { wellHold.opening = true; return }
+  if (o.pressed === null) { wellHold.opening = 'still'; return }
   if (o.waited - o.looked < OPENING_LOOK_MS) return
   o.looked = o.waited
-  wellHold.opening = false
-  // The first press starts the fall, whatever it was; then again while "nothing below" is held (waitsForWells).
-  fallIfAirborne()
+  wellHold.opening = null
+  // The first press starts the fall, whatever it was; then again while "nothing below" is held (waitsForWells). Never off
+  // a moving object carrying you: between two whole gibsons on a lift there is no floor at the feet, and the ride holds you.
+  if (!ride) fallIfAirborne()
   if (!wellHold.opening && !wellsUnread(o) && !againWhenBuilt) opening = null
 }
 

@@ -282,6 +282,27 @@ describe('where a moving object\'s walls are', () => {
   })
 })
 
+describe('WALK the app opened by itself, on the car', () => {
+  // The rise is from 3 s to 7.5 s: whole gibsons and every stretch between two.
+  for (let k = 0; k < 18; k++) for (const first of ['a step', 'gravity'] as const) it(`your first press (${first}) at ${(3.1 + k * 0.25).toFixed(2)} s of the lift never takes you off it`, () => {
+    shaft(start)
+    useWalk.getState().setGravity(true)
+    useWalk.getState().enter({ noFall: true })
+    useCyberspace.setState({ screenAxes: AXES })
+    frame()
+    expect(rideState()).not.toBeNull()
+    until(T0 + 3.1 + k * 0.25)
+    if (first === 'a step') useWalk.getState().press('right')
+    else useWalk.getState().setGravity(true)
+    frames(200)
+    expect(rideState()).not.toBeNull()
+    expect(useWalk.getState().falling).toBe(false)
+    until(T0 + 7.6)
+    expect(rel(start)[1]).toBe(16)
+    expect(posted).toHaveLength(0)
+  })
+})
+
 describe('step WALK', () => {
   it('riding up publishes nothing; stepping off at the top is two hops from the boarding spot, never through the landing\'s edge', async () => {
     shaft(start)

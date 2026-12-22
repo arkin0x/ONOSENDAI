@@ -407,6 +407,32 @@ describe('WALK begun without a press (a page load, or put back into MAIN)', () =
       expect(useWalk.getState().gravity).toBe(true)
     })
 
+    // Under half its pull at 20 from a 32 reach, the world's own gravity is the stronger there.
+    for (const [side, dx, dy] of [['beside you', 20, 0], ['under you', 0, -20], ['over you', 0, 20]] as const) it(`the outer edge of a well at its full strength, ${side}: you stay, whatever loads; your first press gives you to it`, () => {
+      world(start)
+      opened(); read = true
+      wellHere(dx, dy)
+      frames(5000)
+      still()
+      expect(wellHold.active).toBe(false)
+      world(start, feet)
+      frames(1000)
+      still()
+      tap('KeyD')
+      frames(200)
+      expect(wellHold.active).toBe(true)
+    })
+
+    it('nearer in, where its pull is the stronger, it takes you', () => {
+      world(start)
+      opened(); read = true
+      wellHere(13, 0)
+      frames(1900)
+      still()
+      frames(400)
+      expect(wellHold.active).toBe(true)
+    })
+
     it('a page closed in the middle of a fall: opened again you are where your last step landed, and stay there', () => {
       world(start, lower)
       walk(true)
@@ -528,7 +554,7 @@ describe('WALK begun without a press (a page load, or put back into MAIN)', () =
     frames(300)
     tap('KeyW')
     frames(6000)
-    expect(wellHold.opening).toBe(false)
+    expect(wellHold.opening).toBeNull()
     wellHere(0, 6)
     frames(300)
     expect(wellHold.active).toBe(true)

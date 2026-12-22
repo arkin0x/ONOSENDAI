@@ -35,7 +35,7 @@ import { walkEyeLead, walkFacing, walkFall, walkFallUp, walkGlide, walkFrac, wal
 import { WORLD_DOWN, heightOf, raised, sameDir, upOf } from '../lib/walkDown'
 import { useCyberspace } from './useCyberspace'
 import { fluidCross, fallState, setWalkerMoving, standsAlong, useWalk, walkDown, walkPressed, wellsLetGo, wellsTakeHold } from './useWalk'
-import { NOW, UP_TAU_S, easeUp, vec3 } from '../lib/gravityWell/wellField'
+import { NOW, UP_TAU_S, W_OUT, easeUp, vec3 } from '../lib/gravityWell/wellField'
 import { UP_HOLD } from '../lib/gravityWell/wellRules'
 import { wellDoubleJump, wellJump, wellScratch, wellStandOn, wellStep, wishAcross, type WellStepEnv, type WishInput } from '../lib/gravityWell/wellWalk'
 import { wellField, wellHold, wellView, wellWalker } from './wellHold'
@@ -1294,6 +1294,19 @@ const wellEase = { dt: 0, tau: UP_TAU_S }
 const homeG = vec3(0, -1, 0)
 const AX_I: Record<AxisName, 0 | 1 | 2> = { x: 0, y: 1, z: 2 }
 
+/** What outpullsWorld measures. */
+const pullNow = vec3()
+/** Whether the wells' own pull at the walker is stronger than what they leave of the world's (wellFrame, before a first press). */
+function outpullsWorld(plane: number): boolean {
+  const d = wellEnv.down
+  wellField.gravityAt(wellWalker.p, plane, d, pullNow)
+  const world = 1 - wellField.io[W_OUT]
+  const x = pullNow[0] - d[0] * world
+  const y = pullNow[1] - d[1] * world
+  const z = pullNow[2] - d[2] * world
+  return x * x + y * y + z * z > world * world
+}
+
 /** Whether the wells hold the walker this frame: taking hold, keeping it, or letting go. The walk's down is `g`. */
 function wellFrame(gravity: boolean, g: AxisDirection, plane: number, length: bigint, realNow: number, dt: number): boolean {
   const field = wellField
@@ -1308,9 +1321,9 @@ function wellFrame(gravity: boolean, g: AxisDirection, plane: number, length: bi
     field.setAnchor(st.anchor)
     b.p[0] = st.frac.x * k; b.p[1] = st.frac.y * k; b.p[2] = st.frac.z * k
     reach = field.reaches(b.p, plane)
-    if (reach && !wellHold.active && wellHold.opening) {
-      if (field.easing(realNow)) reach = false
-      else wellHold.opening = false
+    if (reach && !wellHold.active && wellHold.opening !== null) {
+      if (field.easing(realNow) || (wellHold.opening === 'still' && !outpullsWorld(plane))) reach = false
+      else wellHold.opening = null
     }
   }
   if (reach && !wellHold.active) {

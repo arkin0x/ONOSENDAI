@@ -165,7 +165,7 @@ import { moveDirection, type MoveName } from '../lib/moves'
 import { verticalAlong } from '../lib/walkKeys'
 import { clampAxis, stepFor, type AxisDirection, type AxisName, type Position } from '../lib/space'
 import { WORLD_DOWN, atHeight, heightOf, raised, sameDir, upOf, viewDown } from '../lib/walkDown'
-import { cloudHoldsSteps, mayLeaveRide, paidMoveKept, SIGNER_ASKS_SPENT_MESSAGE, abortQuietStep, cancelWaitingMoves, capSignerAsks, drainShouldYield, drainSignerAsks, drainYieldOver, lastSigningFailure, quietStepAborts, type MovePlan } from './useCyberspace'
+import { cloudBusy, mayLeaveRide, paidMoveBusy, paidWaits, SIGNER_ASKS_SPENT_MESSAGE, abortQuietStep, cancelWaitingMoves, capSignerAsks, drainShouldYield, drainSignerAsks, drainYieldOver, lastSigningFailure, quietStepAborts, type MovePlan } from './useCyberspace'
 import { AIM_CHANGED_MESSAGE, CATCHING_UP_MESSAGE, CATCH_UP_STUCK_MESSAGE, CHAIN_SYNC_MESSAGE, CHECKING_RELAYS_MESSAGE, HEAD_RETRYING_MESSAGE, HEAD_UNCONFIRMED_MESSAGE, HEAD_UNCONFIRMED_SIGNER_MESSAGE, MAX_COMPUTE_HEIGHT, OTHER_TAB_SAVING_MESSAGE, PLANE_WAITS_FALL, PLANE_WAITS_STEP, ROWS_DOWN_MESSAGE, ROWS_WIPED_MESSAGE, WAITING_SIGNER_MESSAGE, checkWalkLanes, dropWalkLanes, samePosition, setPlaneGuard, setWalkLaneHooks, useCyberspace, type ProofState } from './useCyberspace'
 import { SIGNER_GONE_MESSAGE, SIGNER_STUCK_MESSAGE, SIGNING_FAILED_PREFIX, bigSilenceWords, signerOtherAccount, signerRefused } from '../lib/signWithin'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
@@ -434,12 +434,12 @@ function moveBusy(): boolean {
 
 /**
  * moveBusy for a step that waits its turn. A HOSAKA job that failed is over (its words stay in the panel): counted as
- * busy, a walk after it queued steps that never went, with nothing said. One that stopped with a paid hop or sidestep
- * kept for where you stand still holds them (cloudHoldsSteps).
+ * busy, a walk after it queued steps that never went, with nothing said. One kept for where you stand is asked about
+ * by the step's own commit (mayLeaveRide).
  */
 function stepWaits(): boolean {
   const s = useCyberspace.getState()
-  return s.proof.status === 'computing' || s.plan?.status === 'running' || cloudHoldsSteps(s)
+  return s.proof.status === 'computing' || s.plan?.status === 'running' || cloudBusy(s)
 }
 
 export const useWalk = create<WalkState>((set, get) => ({
@@ -3728,21 +3728,15 @@ async function runDrain(start: Owed, my: number): Promise<void> {
     if (!tailMine(owed)) return
     // Never quiet over a move already under way: that one is yours, and shows.
     if (stepWaits()) continue
-    // A paid hop or sidestep is kept for where you stand: a step of the drain's never goes out over it. It waits until
-    // that is signed, or discarded.
-    if (paidMoveKept()) {
-      await storeUntil(() => !alive() || !paidMoveKept() || useCyberspace.getState().prevEventId !== owed.head, over)
-      continue
-    }
-    // A paid ride is kept for where you stand (store/paidRide.ts): asked first. Resumed, the drain waits for it as for
-    // any move; put aside, it waits until you have been away and come back, or the ride is gone; answered in another
-    // tab, the rest of the walk is let go.
+    // A paid ride or hop is kept for where you stand (store/paidRide.ts): asked first. Resumed, the drain waits for it
+    // as for any move; put aside, it waits until you have been away and come back, or what was paid for is gone
+    // (signed, or discarded); answered in another tab, the rest of the walk is let go.
     const may = mayLeaveRide()
     if (may !== true) {
       const said = await may
       if (over()) return
       if (said === 'drop') { if (tailMine(owed)) dropTail(tailKey(owed.pubkey, owed.genesisId)); return }
-      if (said === 'stay' && !stepWaits()) await storeUntil(() => !alive() || stepWaits() || useCyberspace.getState().prevEventId !== owed.head, over)
+      if (said === 'stay' && !stepWaits()) await storeUntil(() => !alive() || stepWaits() || !paidWaits() || useCyberspace.getState().prevEventId !== owed.head, over)
       continue
     }
     cs = useCyberspace.getState()
@@ -4186,8 +4180,8 @@ function resumeTail(): void {
   if (!Array.isArray(tail?.targets) || typeof tail.t !== 'number') { dropTail(key); return }
   // Another tab of this key, alive, is landing it: left to that tab, never landed twice (a fork).
   if (typeof tail.tab === 'string' && tail.tab !== TAB_ID && tabAlive(tail.tab)) return
-  // A paid hop or sidestep is kept for where you stand: what was owed stays kept beside it, and GO opens without it.
-  if (paidMoveKept()) return
+  // A paid hop is under way from here: what was owed stays kept beside it, for if it does not land.
+  if (paidMoveBusy()) return
   dropTail(key)
   // Held by a tab that is gone, and not stamped by it for long (TAIL_RESUME_MS): the chain head stands, and no move
   // comes back to be signed out of the blue. This tab's own is never too old: it was alive all along.
@@ -4213,7 +4207,7 @@ useWalk.subscribe(() => {
   const cs = useCyberspace.getState()
   if (!cs.walking || !cs.genesisId || walkUnlanded()) return
   const key = tailKey(cs.identity.pubkey, cs.genesisId)
-  if (written.has(key) && !paidMoveKept()) dropTail(key)
+  if (written.has(key) && !paidMoveBusy()) dropTail(key)
 })
 
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {

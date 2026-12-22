@@ -5,7 +5,7 @@
  */
 
 import 'fake-indexeddb/auto'
-import { IDBFactory, IDBObjectStore as Store } from 'fake-indexeddb'
+import { IDBFactory, IDBObjectStore as Store, IDBTransaction as Step } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { generateSecretKey, nip19 } from 'nostr-tools'
 
@@ -150,7 +150,7 @@ const A: Cell = [18, 20, 18], B: Cell = [19, 20, 18], C: Cell = [20, 20, 18], D:
 const emptied = async (t: Tab): Promise<void> => { for (const c of [A, B, C, D]) if (t.at(c)) t.mine(c); await t.settle() }
 
 beforeEach(() => { h.events.length = 0; h.sent.length = 0 })
-afterEach(async () => { for (const close of open.splice(0)) await close(); globalThis.BroadcastChannel = Channel })
+afterEach(async () => { vi.restoreAllMocks(); for (const close of open.splice(0)) await close(); globalThis.BroadcastChannel = Channel })
 
 describe.each([['one kind', 42], ['another kind', 197], ['a third kind', 64]])('%s of block', (_, id) => {
   describe.each([['the note comes', true], ['no note comes', false]])('%s', (__, notes) => {
@@ -326,7 +326,17 @@ function roomFor(t: Tab): void {
   expect(t.T().clear(room)).toBeNull()
 }
 
-it('both tabs strike one build', async () => {
+/** Each page hears `ms` late that its own blocks are stored, as on a busy device. They are stored at once. */
+function hearLate(ms: number): void {
+  const tell = Step.prototype.dispatchEvent
+  vi.spyOn(Step.prototype, 'dispatchEvent').mockImplementation(function (this: IDBTransaction, e: Event) {
+    if (e.type !== 'complete' || this.mode !== 'readwrite' || !this.objectStoreNames.contains('ops')) return tell.call(this, e)
+    setTimeout(() => tell.call(this, e), ms)
+    return true
+  })
+}
+
+it.each([['at once', 0], ['each hears late that its blocks are stored', 900]] as const)('both tabs strike one build: %s', async (_, late) => {
   const disk = newDisk(), one = await tab(disk)
   const { QUARRY_CHARGE_RECIPE: R } = await import('../../lib/blueprint/recipes'), { cellIndex } = await import('../../lib/blueprint/format')
   const cells: Cell[] = []
@@ -346,8 +356,9 @@ it('both tabs strike one build', async () => {
   const go = await slowStorage(disk)
   const struck = [one.smash.strike(cells[0], false), other.smash.strike(cells[0], false)]
   await go()
-  await new Promise((r) => setTimeout(r, 400))
-  expect(await kept()).toBe(1)
+  if (late) hearLate(late)
+  // The prize is stored once its page has heard that its blocks are: however long that takes.
+  await vi.waitFor(async () => expect(await kept()).toBe(1), { timeout: 20_000 })
   await Promise.all(struck)
   // One is told.
   expect([one, other].map((t) => t.T().message === t.smash.OTHER_TAB_LINE).sort(), JSON.stringify([one, other].map((t) => t.T().message))).toEqual([false, true])

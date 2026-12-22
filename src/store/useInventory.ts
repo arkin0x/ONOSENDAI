@@ -59,6 +59,8 @@ interface InventoryState {
   add: (items: HeldItem[]) => HeldItem[]
   /** Resolves once every write so far has reached the database, or failed and been said. */
   flush: () => Promise<void>
+  /** Whether a row held is on disk, once the writes so far are over. */
+  onDisk: (rowKey: string) => Promise<boolean>
   /**
    * TAKE: hold every key among these finds. Found is not held (arkinox,
    * 2026-10-26: "I dont want items to automatically be added to my
@@ -129,13 +131,20 @@ function database(): Promise<IDBDatabase | null> {
 
 /** The writes so far, one after another, so flush() can wait for every one of them. */
 let writes: Promise<void> = Promise.resolve()
+/** Rows held here and not on disk: being written, or their write failed. */
+const unwritten = new Set<string>()
 
 /** Write rows, off the frame; a failed write is said once and the rows stay in memory. */
 function persist(rows: HeldItem[]): Promise<void> {
   if (rows.length === 0) return writes
+  for (const r of rows) unwritten.add(r.rowKey)
   writes = writes
     .then(() => database())
-    .then((d) => (d ? writeHeld(d, rows) : undefined))
+    .then(async (d) => {
+      if (!d) return
+      await writeHeld(d, rows)
+      for (const r of rows) unwritten.delete(r.rowKey)
+    })
     .catch((err: unknown) => {
       console.warn(`[inventory] could not write ${rows.length} item${rows.length === 1 ? '' : 's'}: ${describeError(err)}`)
     })
@@ -212,6 +221,7 @@ export const useInventory = create<InventoryState>((set, get) => {
   add: (list) => hold(list),
 
   flush: () => writes,
+  onDisk: (rowKey) => writes.then(() => !unwritten.has(rowKey)),
 
   holdFinds: (finds, watched = false, inChest) => {
     const owner = ownerNow()

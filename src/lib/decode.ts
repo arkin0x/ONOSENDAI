@@ -12,6 +12,13 @@
 /** Katakana from the wordmark, hex, and block glyphs: what ciphertext looks like when it is still ciphertext. */
 export const GLYPHS = 'オノセンダイアウエカキクケコサシスタチツテトナニヌネハヒフヘホマミムメモヤユヨラリルレロワヲン0123456789ABCDEF░▒▓'
 
+/**
+ * The same for a text drawn in the scene (scene/WorldLabel.tsx): only what lib/font.ts WORLD_FONT has. For any other
+ * character the text library fetches a font from its CDN, and where that fails (offline, blocked) it never answers:
+ * the label stays empty for good, its finished words with it (a prize's name on a page with no network, 2026-12-22).
+ */
+export const WORLD_GLYPHS = '0123456789ABCDEF'
+
 /** How long a shard takes to settle, and a text to resolve, in ms. */
 export const SHARD_DECODE_MS = 1800
 export const TEXT_DECODE_MS = 1400
@@ -45,7 +52,7 @@ export function easeOutCubic(t: number): number {
  * than typing) and shows a changing glyph until then. Whitespace stays put so
  * the shape of the message is visible before its words are.
  */
-export function decodeText(target: string, t: number, seed: number, frame: number): string {
+export function decodeText(target: string, t: number, seed: number, frame: number, glyphs: string = GLYPHS): string {
   const p = Math.min(1, Math.max(0, t))
   let out = ''
   for (let i = 0; i < target.length; i++) {
@@ -53,7 +60,7 @@ export function decodeText(target: string, t: number, seed: number, frame: numbe
     if (/\s/.test(ch)) { out += ch; continue }
     const threshold = 0.1 + 0.8 * hash01(i, seed)
     if (p >= threshold) { out += ch; continue }
-    out += GLYPHS[Math.floor(hash01(i * 31 + frame * 7, seed) * GLYPHS.length)]
+    out += glyphs[Math.floor(hash01(i * 31 + frame * 7, seed) * glyphs.length)]
   }
   return out
 }

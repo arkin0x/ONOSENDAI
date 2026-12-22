@@ -64,7 +64,7 @@ import { sfxOn } from '../store/sfxSwitch'
 import { RARE_FILES, playSfxFile, preloadSfxFiles, type RareSound, type SfxFileSound } from './sfxFiles'
 
 /** The sounds there are. */
-export type SfxName = 'bounce' | 'blueprint' | SfxFileSound
+export type SfxName = 'bounce' | 'blueprint' | 'madeMine' | 'madePlace' | SfxFileSound
 
 /**
  * A sound: scheduled at `t0` on the context's clock, with `strength`, 0 to
@@ -74,7 +74,7 @@ export type SfxVoice = (ac: AudioContext, t0: number, strength: number) => void
 
 /** The least time between two plays of the same sound, ms. */
 export const SFX_GAP_MS: Record<SfxName, number> = {
-  bounce: 150, blueprint: 1500, mine: 60, place: 60, step: 180,
+  bounce: 150, blueprint: 1500, mine: 60, place: 60, step: 180, madeMine: 60, madePlace: 60,
   glowcore: 60, voidpearl: 60, auroric: 60, chronite: 60, gibsonite: 60, singularity: 60, relic: 60, genesis: 60,
 }
 
@@ -180,6 +180,28 @@ export const NEW_BLUEPRINT: SfxVoice = (ac, t0) => {
   }
 }
 
+/**
+ * A material set in or taken out: a short struck note, metal where rock clicks. Three partials that are not in tune
+ * with each other, the higher ones gone first. Our own, synthesised: no file. `base` is the lowest partial, in Hz.
+ */
+const struck = (base: number, len: number): SfxVoice => (ac, t0, strength) => {
+  const f = base * (0.97 + 0.06 * Math.random())
+  for (const [mul, level, share] of [[1, 1, 1], [2.76, 0.5, 0.6], [5.4, 0.25, 0.3]] as const) {
+    const end = t0 + len * share
+    const g = ac.createGain()
+    g.gain.setValueAtTime(0.0001, t0)
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, 0.05 * level * strength), t0 + 0.003)
+    g.gain.exponentialRampToValueAtTime(0.0001, end)
+    g.connect(ac.destination)
+    const osc = ac.createOscillator()
+    osc.type = 'sine'
+    osc.frequency.setValueAtTime(f * mul, t0)
+    osc.connect(g)
+    osc.start(t0)
+    osc.stop(end + 0.02)
+  }
+}
+
 /** A recorded sound's voice (lib/sfxFiles.ts): one variant, `strength` its level; silent until the files have come. */
 const fileVoice = (sound: SfxFileSound): SfxVoice => (ac, t0, strength) => { playSfxFile(ac, t0, sound, strength) }
 
@@ -191,6 +213,7 @@ const rareVoice = (sound: RareSound): SfxVoice => (ac, t0, strength) => {
 /** Each sound's voice. Bounce: the shim above, until DECK-0003 gives shards sounds. */
 const VOICES = {
   bounce: DEFAULT_BOUNCE, blueprint: NEW_BLUEPRINT, mine: fileVoice('mine'), place: fileVoice('place'), step: fileVoice('step'),
+  madeMine: struck(620, 0.3), madePlace: struck(410, 0.22),
   ...Object.fromEntries(Object.keys(RARE_FILES).map((r) => [r, rareVoice(r as RareSound)])),
 } as Record<SfxName, SfxVoice>
 

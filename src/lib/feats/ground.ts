@@ -32,8 +32,9 @@ export interface SweepSlot {
  * Whether the dig of `cell` (which held `was`) left the chunk mined out: CLEAN SWEEP.
  *
  * - The chunk is one the player surveyed (`own` is theirs), never a developed one (open ground has nothing to dig).
- * - What was dug is a block of the ground itself, where the ground put it: a block placed and taken down again in a
- *   chunk emptied long ago never counts, so only a sweep finished from now on does.
+ * - What was dug is a block of the ground itself, where the ground put it: a block of another kind placed and taken
+ *   down again in a chunk emptied long ago does not count. (The ground's own kind put back in its own cell and mined
+ *   again does; a chunk still counts once, store/useFeats.ts.)
  * - No block of the ground is left where the ground put it, in the player's own layer, which only their own digging
  *   does. A block the player placed (a step to climb on, a pillar) is not the ground's and does not stand in the way:
  *   the sweep counts when the last ground block goes, whatever else stands there.

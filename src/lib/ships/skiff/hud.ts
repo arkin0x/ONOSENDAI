@@ -48,8 +48,8 @@ export function hudLayout(aspect: number): HudLayout {
   // Upright: the heading stands at the top right, under the map, since the app's notices (a new blueprint's plate) come
   // up under the chips at the top left and reach past the middle.
   if (aspect < 1) return {
-    ladder: { x: -0.6, y: 0.17, h: 0.46, depth: 1.7, ratio: 0.5, turn: 0.4 },
-    speed: { x: 0.61, y: 0.17, h: 0.46, depth: 1.7, ratio: 0.5, turn: -0.4 },
+    ladder: { x: -0.6, y: 0.14, h: 0.46, depth: 1.7, ratio: 0.5, turn: 0.4 },
+    speed: { x: 0.61, y: 0.14, h: 0.46, depth: 1.7, ratio: 0.5, turn: -0.4 },
     number: { x: 0.615, y: 0.54, h: 0.085, depth: 2.4, ratio: 2, turn: 0 },
     tape: { x: 0.615, y: 0.46, h: 0.045, depth: 2.4, ratio: 6, turn: 0 },
   }

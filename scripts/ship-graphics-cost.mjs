@@ -299,6 +299,16 @@ const ship = (page, what, ...args) => page.evaluate(async ([what, args]) => { (a
 const far = (page, n) => page.evaluate(async (n) => (await import('/src/terrain/farTerrain.ts')).setFarReach(n), n)
 const view = async (page) => { await page.evaluate(async () => (await import('/src/store/viewToggle.ts')).pressView()); await page.waitForTimeout(4000) }
 
+/** Behind the ship, but in a tight place, where the camera slides into the seat (owner, 2026-12-21): up into the open, where the picture from behind can be taken. */
+const outOfTight = async (page) => {
+  const out = () => page.evaluate(async () => (await import('/src/scene/followCam.ts')).followCam.applied)
+  for (let i = 0; i < 5 && !(await out()); i++) {
+    console.log('no room behind the ship here: up into the open')
+    await page.evaluate(async () => (await import('/src/lib/walkLook.ts')).faceWalkToward({ x: 0.1, y: 1, z: 0.1 })); await page.waitForTimeout(1500)
+    await ship(page, 'setThrottle', 2); await page.waitForTimeout(6000); await ship(page, 'allStop'); await page.waitForTimeout(4000)
+  }
+}
+
 /** Into the ship, and how long the page stood still for it. */
 const seat = (page) => page.evaluate(async (id) => {
   const t = (await import('/src/store/useTerrain.ts')).useTerrain
@@ -398,7 +408,7 @@ try {
     if (where === 'ground') console.log(`BAKE ${JSON.stringify(await page.evaluate(async () => { const m = await import('/src/lib/ships/skiff/sky.ts'); const out = []; for (let k = 0; k < 2; k++) for (const [size, blur] of m.SKY_LEVELS) { const t = performance.now(); m.bakeSkyFaces(size, blur); out.push([size, Math.round(performance.now() - t)]) } return out }))} ms by side of a face, twice`)
     const fly = async (name, burn) => {
       // Never put back by hand: the ship stops where it is, and the ground is marked there.
-      await ship(page, 'allStop'); await page.waitForTimeout(2500); await laid(); await settle(page); await facing(); await page.waitForTimeout(1500)
+      await ship(page, 'allStop'); await page.waitForTimeout(2500); await laid(); await settle(page); if (/behind/.test(name)) await outOfTight(page); await facing(); await page.waitForTimeout(1500)
       await ship(page, 'setThrottle', 2); if (burn) await ship(page, 'holdBurn', true)
       await scene(page, `${where}-${name}`)
       if (burn) await ship(page, 'holdBurn', false)

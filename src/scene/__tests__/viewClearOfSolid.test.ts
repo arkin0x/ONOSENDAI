@@ -199,7 +199,7 @@ describe('VIEW among blocks', () => {
   it('with your back to a wall it climbs over you, or under a roof goes over your shoulder, and backs out by itself', () => {
     for (const roof of [Infinity, 2]) {
       let there = true
-      const solid = (i: number, j: number, k: number): boolean => j < 0 || j >= roof || (there && k >= 1)
+      const solid = (_i: number, j: number, k: number): boolean => j < 0 || j >= roof || (there && k >= 1)
       const r = new Rig(blocks(solid), 0.46)
       r.eye.set(0.5, EYE, 0.5)
       for (let i = 0; i < 40; i++) {

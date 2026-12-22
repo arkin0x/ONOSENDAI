@@ -50,7 +50,7 @@ import type { Position } from '../lib/space'
 import type { Plane } from 'cyberspace-core'
 import { setDemoPadHooks, useDemo } from './useDemo'
 import { clearFollowLook, followLook } from '../lib/followLook'
-import { aloft, closeFollow, following, followOffered, openFollow, useFollowView } from './followView'
+import { aloft, closeFollow, crossing, following, followOffered, openFollow, useFollowView } from './followView'
 import { useRegion } from './useRegion'
 import { useShards } from './useShards'
 import { rideLook, rideLookUp, rideNow, rideScreenOn, useRideFrom } from './rideScreen'
@@ -86,7 +86,7 @@ function backInMain(): void {
 export function openFreeView(): PadMode {
   if (currentPadMode() !== 'terrain') return currentPadMode()
   const from = useTerrain.getState().from
-  switchMode('view', following() ? { keepZoom: true } : undefined)
+  crossing(() => switchMode('view', following() ? { keepZoom: true } : undefined))
   if (currentPadMode() === 'view') useViewToggle.setState({ fromMain: true, terrainFrom: from })
   return currentPadMode()
 }
@@ -149,7 +149,7 @@ function recallBehindYou(): boolean {
   cs.clearPin()
   // A far look's own zoom (EARTH) goes with it: what GO gives back when it closes is the zoom from before the look.
   if (cs.farLook !== null) useCyberspace.setState({ scaleExp: cs.farLook, farLook: null })
-  if (!enterTerrainMode({ noFall: true })) return false
+  if (!crossing(() => enterTerrainMode({ noFall: true }))) return false
   if (fromMain) backInMain()
   return openFollow(true)
 }
@@ -188,14 +188,14 @@ export function pressView(): string {
     return openFreeView()
   }
   if (cur === 'view' && useViewToggle.getState().fromMain) {
-    if (enterTerrainMode()) backInMain()
+    if (crossing(() => enterTerrainMode())) backInMain()
     else if (currentPadMode() === 'view') useViewToggle.setState({ fromMain: false, terrainFrom: null })
     return currentPadMode()
   }
   // A VIEW reached another way (the ring, a saved place): VIEW again is MAIN too, wherever MAIN opens (owner,
   // 2026-12-03: "pressing VIEW again always returns to MAIN"). Where it will not (the teaching list), nothing changes.
   if (cur === 'view') {
-    if (enterTerrainMode()) useViewToggle.setState({ fromMain: false, terrainFrom: null })
+    if (crossing(() => enterTerrainMode())) useViewToggle.setState({ fromMain: false, terrainFrom: null })
     return currentPadMode()
   }
   return cur
@@ -351,6 +351,10 @@ function claimMainView(): void {
  * mode after.
  */
 export function returnToAvatar(): PadMode {
+  return crossing(backToAvatar)
+}
+
+function backToAvatar(): PadMode {
   if (rideScreenOn() && !rideLookUp()) { backToRide('go'); return currentPadMode() }
   if (useHyperspace.getState().viewOwned) exitHyperspaceView()
   const cs = useCyberspace.getState()

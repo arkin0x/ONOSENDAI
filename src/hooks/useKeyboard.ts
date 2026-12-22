@@ -69,7 +69,9 @@ import { useWalk } from '../store/useWalk'
 import { viewVerticalKey, walkHeldDir, walkMove, type WalkKeyEvent } from '../lib/walkKeys'
 import { otherPadPress, pressDown, pressDownUnderGravity } from '../store/downGravity'
 import { holdEnd, holdReleaseAll, holdStart, setRunKey } from '../store/walkHold'
-import { addWalkInputCloser, setWalkMenuCovering, walkMenuCovering } from '../store/walkInput'
+import { addWalkInputCloser, setWalkMenuCovering, walkInputOpen, walkMenuCovering } from '../store/walkInput'
+import { allStop, gravityChoice, holdBurn, holdReverse, stepThrottle, useShip, shipParked } from '../store/useShip'
+import { refuel, useFuelPlate } from '../store/shipFuel'
 import { canFly, stopFlyHere, useViewFly, type FlyDir } from '../lib/viewFly'
 import { useRegion } from '../store/useRegion'
 import { buildToScan, currentPadMode, hotkeyMode, inRing, leaveWalk, MODE_HOTKEYS, viewToAvatar } from '../store/padMode'
@@ -211,8 +213,26 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
     return true
   }
   if (!useCyberspace.getState().walking) return false
-  // Not with Cmd: that lets everything go (walkMetaRelease), the run too.
-  if (!event.metaKey) setRunKey(event.shiftKey || isShift(event.code))
+  // In a ship (store/useShip.ts) W and S are the throttle, a step a press, and Shift is the afterburner while held;
+  // S held at a standstill is back thrust. A and D, Space and C are the thrusters, as WALK's own keys below.
+  if (useShip.getState().seated && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    setRunKey(false)
+    if (isShift(event.code)) { event.preventDefault(); if (!event.repeat && walkInputOpen(true)) holdBurn(true); return true }
+    const up = event.code === 'KeyW' || event.code === 'ArrowUp', down = event.code === 'KeyS' || event.code === 'ArrowDown'
+    if (up || down) {
+      event.preventDefault()
+      if (event.repeat || !walkInputOpen(true)) return true
+      if (up) stepThrottle(1)
+      else if (useShip.getState().step === 0) holdReverse(true)
+      else stepThrottle(-1)
+      return true
+    }
+    if (event.code === 'KeyX') { event.preventDefault(); if (!event.repeat) allStop(); return true }
+    // R, which does nothing else in MAIN: a Glowcore into the tank of a ship that has one (hud/ShipRefuel.tsx). Never a held key's repeats.
+    if (event.code === 'KeyR' && useFuelPlate.getState().on && !shipParked()) { event.preventDefault(); if (!event.repeat && walkInputOpen(true)) void refuel(); return true }
+  }
+  // Not with Cmd: that lets everything go (walkMetaRelease), the run too. Never in a ship: it has no run.
+  if (!event.metaKey && !useShip.getState().seated) setRunKey(event.shiftKey || isShift(event.code))
   // Shift itself: the run, and nothing else (never VIEW's fly back or a turn of the view).
   if (isShift(event.code)) { event.preventDefault(); return true }
   const step = walkStep(event)
@@ -244,7 +264,8 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
     // Z breaks a C double press, as Space does: C, Z, C is two Cs apart, never a second gravity switch.
     otherPadPress()
     const walk = useWalk.getState()
-    walk.setGravity(!walk.gravity)
+    // In a ship gravity is held off, so the switch turns the choice kept for getting out (store/useShip.ts).
+    walk.setGravity(!gravityChoice())
     return true
   }
   return false
@@ -256,6 +277,10 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
  * ends the run.
  */
 export function walkKeyUp(code: string, shiftKey = false): void {
+  if (useShip.getState().seated) {
+    if (isShift(code)) holdBurn(false)
+    if (code === 'KeyS' || code === 'ArrowDown') holdReverse(false)
+  }
   holdEnd(`key:${code}`)
   if (isShift(code) || !shiftKey) setRunKey(false)
 }

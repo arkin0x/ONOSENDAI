@@ -7,6 +7,8 @@
  *   - for someone else's: a switch (off sets their wells aside for this session) and a mute mark (MUTE their wells
  *     in this room, private; BLOCK them);
  *   - for yours: each well's strength (0.5x, 1x, 2x) and PICK UP.
+ * While a well pulls you a red triangle pulses slowly on the chip, and in the list beside each well that does (owner,
+ * 2026-12-20; store/wellPull.ts). Its place is kept, so nothing moves as it comes and goes.
  *
  * The chip: a lucide Sparkles in the colour of the Aurora you see (and lucide's circle-letter-g beside it while a well is
  * here, hud/ui/CircleLetterG.tsx), glowing slowly (still under reduced motion), +N
@@ -25,7 +27,7 @@
  */
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDownToLine, Ban, Check, EyeOff, Palette, Sparkles, Undo2 } from 'lucide-react'
+import { ArrowDownToLine, Ban, Check, EyeOff, Palette, Sparkles, TriangleAlert, Undo2 } from 'lucide-react'
 import { CircleLetterG } from './ui/CircleLetterG'
 import { flareChipFits } from './InstrumentStack'
 import { setStatusPanel, useStatusPanelOpen } from './statusPanels'
@@ -46,7 +48,8 @@ import { cappedZenith, linToHex } from '../lib/aurora/auroraSky'
 import {
   muteWells, pickUpWell, setWellStrength, startGravityWells, toggleWells, useGravityWells, wellsActive, wellsMuted, type OwnerWells,
 } from '../store/useGravityWells'
-import { type Strength, type Well } from '../lib/gravityWell/wellRules'
+import { wellKey, type Strength, type Well } from '../lib/gravityWell/wellRules'
+import { useWellPull } from '../store/wellPull'
 
 /** Keep the room you stand in read while the app is open. */
 export function useAurorasLoop(): void {
@@ -205,11 +208,22 @@ function AuroraRow({ a, me, lookupId, onColor }: { a: RoomAurora; me: string; lo
 /** How a strength reads: 0.5X, 1X, 2X. */
 const strengthWord = (s: Strength): string => `${s}X`
 
+/** The mark beside a well in the list while it pulls you. Its place is there always. */
+function PullMark({ w }: { w: Well }): JSX.Element {
+  const pulls = useWellPull((s) => s.warned.has(wellKey(w)))
+  return (
+    <span className="welllist__pull" role={pulls ? 'img' : undefined} aria-label={pulls ? 'Pulling you' : undefined} title={pulls ? 'Pulling you' : undefined}>
+      {pulls && <TriangleAlert className="pullmark" size={18} strokeWidth={2} aria-hidden />}
+    </span>
+  )
+}
+
 /** One of your wells: its cores, its strength (a choice of three), and PICK UP. */
 function OwnWell({ w, lookupId }: { w: Well; lookupId: string }): JSX.Element {
   const [refusal, setRefusal] = useState<string | null>(null)
   return (
     <span className="welllist__well">
+      <PullMark w={w} />
       <span className="welllist__size">{w.cores === 1 ? '1 CORE' : `${w.cores} CORES`}</span>
       <span className="welllist__strengths" role="radiogroup" aria-label="Strength">
         {(['0.5', '1', '2'] as const).map((s) => (
@@ -259,6 +273,7 @@ function WellRow({ o, me, lookupId }: { o: OwnerWells; me: string; lookupId: str
       <span className="welllist__wells">
         {o.wells.map((w) => (mine ? <OwnWell key={w.id} w={w} lookupId={lookupId} /> : (
           <span key={w.id} className="welllist__well">
+            <PullMark w={w} />
             <span className="welllist__size">{w.cores === 1 ? '1 CORE' : `${w.cores} CORES`}</span>
             <span className="welllist__strength-shown">{strengthWord(w.strength)}</span>
           </span>
@@ -343,6 +358,12 @@ export function AuroraChip(): JSX.Element | null {
   const wellsOff = useGravityWells((s) => s.off)
   const wellRoom = useGravityWells((s) => s.room?.lookupId ?? '')
   useGravityWells((s) => s.version)
+  // The wells that reach you now, by the walk itself: what the chip counts, and its warning while there is one.
+  // A well just changed or picked up still pulls while it eases out: the triangle says so, the number counts only wells listed.
+  // On a core you have arrived: the well still counts, and the triangle is out (wellPull.ts).
+  const pulls = useWellPull((s) => s.wells)
+  const pulled = useWellPull((s) => s.warned.size > 0)
+  const reaching = wellOwners.reduce((n, o) => n + o.wells.filter((w) => pulls.has(wellKey(w))).length, 0)
   const open = useStatusPanelOpen('auroras')
   const [picking, setPicking] = useState(false)
   const wrap = useRef<HTMLDivElement>(null)
@@ -383,7 +404,8 @@ export function AuroraChip(): JSX.Element | null {
   if (!shown) return null
   const lead = active.find((a) => a.owner === seen) ?? active[0] ?? null
   const things = active.length + wellCount
-  const more = things - 1
+  // Only what is on you is counted: every Aurora of the room, and the wells that reach you where you stand.
+  const more = active.length + reaching - 1
   // A well has no colour: the chip is white for wells alone, and dims while every well here is set aside.
   const tint = sky ?? lead?.color ?? '#ffffff'
   const glowing = active.length > 0 || wellsOn > 0
@@ -402,13 +424,15 @@ export function AuroraChip(): JSX.Element | null {
         style={{ ['--aurora' as string]: tint }}
         onClick={() => setStatusPanel('auroras', !open)}
         aria-expanded={open}
-        aria-label={`${said[0].toUpperCase()}${said.slice(1)} in this room. Show ${things === 1 ? 'it' : 'them'}.`}
+        aria-label={`${said[0].toUpperCase()}${said.slice(1)} in this room.${pulled ? ' You are being pulled.' : ''} Show ${things === 1 ? 'it' : 'them'}.`}
         title={label}
       >
         {/* The Aurora's Sparkles, the well's circle-letter-g (owner, 2026-12-18), each while its kind is here. */}
         {active.length > 0 && <span className={`aurora-mark${glowing ? '' : ' is-still'}`}><Sparkles size={14} strokeWidth={2.25} aria-hidden /></span>}
         {wellCount > 0 && <span className={`aurora-mark well-mark${wellsOn > 0 ? '' : ' is-still'}`}><CircleLetterG size={14} strokeWidth={2.25} aria-hidden /></span>}
-        {more > 0 && <span className="statchip__plus">+{more}</span>}
+        {/* Its room is kept while there could be a number: one coming as you walk never moves the row. */}
+        {things > 1 && <span className={`statchip__plus${pulled ? ' statchip__plus--under' : ''}`} style={more > 0 ? undefined : { visibility: 'hidden' }}>+{Math.max(1, more)}</span>}
+        {pulled && <TriangleAlert className="pullmark statchip__pull" size={18} strokeWidth={2} aria-hidden />}
       </button>
       {open && (
         <div className="hyperbar presence is-open hudplate hudpanel chamfered auroralist">

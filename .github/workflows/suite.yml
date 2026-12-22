@@ -19,8 +19,9 @@ permissions:
   contents: read
 
 # A newer push to a branch cancels the older run. The label carries the owner, so a fork's branch never cancels ours.
+# A draft's run skips every job, but starting it would still cancel one going by hand: each has a group of its own.
 concurrency:
-  group: suite-${{ github.event.pull_request.head.label || format('{0}:{1}', github.repository_owner, github.ref_name) }}
+  group: suite-${{ github.event.pull_request.head.label || format('{0}:{1}', github.repository_owner, github.ref_name) }}${{ github.event.pull_request.draft && format('-draft-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 env:

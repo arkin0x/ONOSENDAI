@@ -82,7 +82,7 @@
 import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate'
 import type { EventTemplate, NostrEvent } from './events'
 import { fromBase64, newRecordKey, openShard, sealShard, shardContent, toBase64 } from './hidesRecord'
-import { extrasOf, isDeviceId, mergeExtra, newDeviceId, type Extra } from './miningRecord'
+import { extrasOf, flatOf, isDeviceId, mergeExtra, newDeviceId, type Extra } from './miningRecord'
 import { HOTBAR_SLOTS, realCoresOf, testCoresOf, withAuroras, withCharges, withCompiler, withMissiles, withPod, type Inventory } from './terrain/terrainDb'
 import { CORE_BLOCK } from './gravityWell/wellRules'
 import { freeSlot } from './terrain/hotbarSlots'
@@ -244,7 +244,7 @@ export function mergeRetired(a: Record<string, RetiredDevices> | undefined, b: R
 /** A device's entry as read, or null: one malformed number is dropped alone. */
 export function validDevice(o: unknown): DeviceInventory | null {
   if (!o || typeof o !== 'object') return null
-  const v = o as Record<string, unknown>
+  const v = flatOf(o as Record<string, unknown>)
   const out: DeviceInventory = { a: countsOf(v.a), s: countsOf(v.s), u: okTime(v.u) ? v.u : 0 }
   const x = extrasOf(v, DEVICE_FIELDS)
   if (x) out.x = x
@@ -255,7 +255,7 @@ export function validDevice(o: unknown): DeviceInventory | null {
 export function validRecord(o: unknown): InventoryRecord {
   const out = emptyRecord()
   if (!o || typeof o !== 'object') return out
-  const v = o as Record<string, unknown>
+  const v = flatOf(o as Record<string, unknown>)
   const devices = v.devices && typeof v.devices === 'object' ? (v.devices as Record<string, unknown>) : {}
   for (const [id, d] of Object.entries(devices)) {
     if (!isDeviceId(id)) continue

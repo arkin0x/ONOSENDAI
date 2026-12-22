@@ -481,14 +481,19 @@ export async function prizeKept(me: string, key: string): Promise<boolean> {
   return true
 }
 
+/** Prizes taken in this tab whose waiting row is stored on this device: a reload offers one again unless its note is stored too. */
+const rowsKept = new Set<string>()
+export function prizeRowKept(key: string): void { rowsKept.add(key) }
+
 /**
- * Whether the record holds a prize this device could not store. It is not sent then: the relay would bring back what the
- * prize gave after a reload, with nothing here to say it was given, and it would be offered again.
+ * Whether the record holds a prize this device could not store, and whose row it did. It is not sent then: the relay
+ * would bring back what the prize gave after a reload, with nothing here to say it was given, and it would be offered
+ * again. A prize whose row was never stored is offered by nothing, so it holds nothing back.
  */
 function prizeUnstored(me: string, l: InventoryLocal, D: InventoryDeps): boolean {
   if (!l.given?.length) return false
   const kept = storedFor(me, D)?.given
-  return l.given.some((k) => !kept?.includes(k))
+  return l.given.some((k) => rowsKept.has(k) && !kept?.includes(k))
 }
 
 const sameCounts = (a: Record<string, number>, b: Record<string, number>): boolean => Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([k, n]) => b[k] === n)
@@ -603,6 +608,7 @@ const NOT_OPENED = 'Your saved inventory did not open with your signer, so it wa
 const STALE = 'The relay answered with an older copy of your inventory, so it was left as it is for now.'
 const NO_NIP44 = 'Your signer has no NIP-44 encryption, so your inventory stays on this device.'
 const AHEAD = 'Your inventory on the relay is dated ahead of this device\'s clock, so this device\'s changes wait for your next change to try again.'
+const PRIZE_UNSTORED = 'This device could not save a prize you took, so your inventory waits here until it can.'
 const STALE_PATIENCE_S = 86_400
 
 interface RemoteRead {
@@ -718,7 +724,7 @@ async function syncOnce(D: InventoryDeps, write: boolean, throttled: boolean): P
   if (sameRecord(local.rec, remote.rec)) return done('synced')
   if (local.real <= local.syncedReal) return done('synced')
   if (!write || !mayWrite(D, me)) return done('idle')
-  if (prizeUnstored(me, local, D)) return done('idle')
+  if (prizeUnstored(me, local, D)) return done('error', PRIZE_UNSTORED)
   const nowS = Math.floor(D.now() / 1000)
   const ahead = remote.createdAt + 1 > nowS + MAX_AHEAD_S
   if (ahead && remote.id && aheadOf.has(remote.id)) return done('error', AHEAD)

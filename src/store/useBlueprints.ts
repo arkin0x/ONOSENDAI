@@ -203,6 +203,12 @@ function storeToys(toys: ToyRow[]): Promise<boolean> {
 }
 /** Prize rows kept before they are shown (keepToys), by row key: their one write. */
 const keeping = new Map<string, Promise<boolean>>()
+/**
+ * Prize rows a TAKE on this page has answered for (claimToy), until one is given back (returnToy): taken here, or found
+ * taken or given elsewhere. A write of such a row that failed late is never made again, or the prize would be offered a
+ * second time. Not what is on screen: a prize shown and then hidden by a change of identity still waits, and is stored.
+ */
+const answered = new Set<string>()
 
 /** The game's cards this page wrote, by row key: whether each is on this device. */
 const wrote = new Map<string, Promise<boolean>>()
@@ -395,9 +401,9 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
       const kept = keeping.get(t.rowKey)
       if (!kept) continue
       keeping.delete(t.rowKey)
-      // Not one taken meanwhile: a write that failed late would put back a prize already given, to be offered again
-      // after a reload. One still waiting (shown here, or kept unshown for another identity) is stored again.
-      void kept.then((ok) => { if (!ok && (!show || get().toys.some((x) => x.rowKey === t.rowKey))) void storeToys([t]) })
+      // Not one taken meanwhile (answered): a write that failed late would put back a prize already given, to be
+      // offered again after a reload. One still waiting, on screen or not, is stored again.
+      void kept.then((ok) => { if (!ok && !answered.has(t.rowKey)) void storeToys([t]) })
     }
   },
 
@@ -419,6 +425,7 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
       if (mine) giving.add(rowKey)
       else letGoOf(toyLock(rowKey))
       stored.delete(rowKey)
+      answered.add(rowKey)
       set({ toys: get().toys.filter((t) => t.rowKey !== rowKey) })
       return mine
     } finally { claiming.delete(rowKey) }
@@ -427,6 +434,7 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
   toyGiven: (rowKey) => { void persist((d) => deleteToy(d, rowKey)).then(() => { giving.delete(rowKey); letGoOf(toyLock(rowKey)) }) },
 
   returnToy: ({ taken: _, ...toy }) => {
+    answered.delete(toy.rowKey)
     if (toy.owner === get().owner) get().addToys([toy])
     else void persist((d) => writeToys(d, [toy]))
     giving.delete(toy.rowKey)

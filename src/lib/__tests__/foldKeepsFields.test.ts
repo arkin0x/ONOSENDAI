@@ -82,3 +82,41 @@ describe('folding idle devices', () => {
     expect(overTheRelay(asOlder).folded).toEqual(folded.folded)
   })
 })
+
+describe('a version without the field: the reader of v2 73a1ece84', () => {
+  // The record below, folded by this version, then read, counted on (5 more of block 1 on a device of its own),
+  // merged with its own older copy and written by the code of 73a1ece84 itself: these two texts are what it wrote,
+  // the second after two reloads on that version, whose own fault put what it carried two levels deep.
+  const OLD_WROTE = 'bZFbjoMwDEX34u98TCivsJlRyKNEQ0tFmKojxN7HcdOSoPoDlJtc+9hewU6jNhq6FR7howY5nw10DQM1XW5uNDN0nIEf3O3b/zhr8dh+xWCwTNPog9GbxyKvS3q7MZDhikMnhMDTIK9niflW6OUfuk6oXZz3WAV9ZMAEOwRvRF2VJRVKaBpRtrwmNcNK9IiVSoiSHl8sqbazvAtvyHSnCWhzd8pQr/IQpMVOeegivMLf72Ea1hqjtVJ9L6UQbZv6qo+2mgDeQ86GUBQFETKYzeLm5xI/oTlNZn6IvHfMlkU2hH2RpwpXEddTROSglxvGPw=='
+  const OLD_WROTE_AFTER_RELOADS = 'bVHdzsIgDH2XXnPxMffHXuYLg+KI05kxjcb47hZEB4u9gPTAaU9PH3CDLh5mGjXqb6oGOe8RuoaBmo5nO+IMHWfgBnv+dwdrDKXtXwwGyzSNzhMd3hZ5WtLXJwPpnzh0QgjKBnnaS6r3gF7eibUj7Gidoy7ECwQqsIrgjairsgyNEjWNKFteBzSTleBRVgqRlDT9aEmxVcu38ZOCwTV4oPFqFYZp5SYCFmflfg7/i67Lxg9jELVWqu+lFKJtU171k1aThMTmzIaiKIJGBjMudn6v8Zc0qwOZbyKfnqplkdmwrnJX0TLigooo2eOlt+oF'
+  // Two idle devices whose own later fields are named like things the app counts: an item, a tool, the entry's own
+  // `a`, the record's own `tools`.
+  const before: InventoryRecord = {
+    ...emptyRecord(), tools: { compiler: NOW - 90 * DAY },
+    devices: {
+      [FOLDER]: { a: { 1: 10 }, s: {}, u: NOW },
+      [A]: { a: { 1: 30, charge: 2 }, s: { 1: 4 }, u: ago(60), x: { charge: 5, compiler: 1, ship_skiff: NOW, tools: { sextant: NOW }, a: { 1: 999 }, hangar: { bays: 3 } } },
+      [B]: { a: { 1: 5 }, s: {}, u: ago(40), x: { charge: 7, missile: 100 } },
+    },
+  }
+  const folded = foldIdle(before, FOLDER, NOW, 0)
+  it('nothing in the kept fields is ever counted as items or tools, whatever they are named', () => {
+    expect(folded.folded?.x).toEqual({ charge: 7, compiler: 1, ship_skiff: NOW, tools: { sextant: NOW }, a: { 1: 999 }, hangar: { bays: 3 }, missile: 100 })
+    expect(totalsOf(folded)).toEqual({ 1: 41, charge: 2 })
+    expect(totalsOf(folded)).toEqual(totalsOf(before))
+    expect(folded.tools).toEqual({ compiler: NOW - 90 * DAY })
+    const back = overTheRelay(folded)
+    expect(totalsOf(back)).toEqual({ 1: 41, charge: 2 })
+    expect(back.tools).toEqual({ compiler: NOW - 90 * DAY })
+  })
+  it('carries the field through a write unchanged, and counted none of it', () => {
+    for (const text of [OLD_WROTE, OLD_WROTE_AFTER_RELOADS]) {
+      const back = decodeRecord(text)
+      expect(back.folded).toEqual(folded.folded)
+      // Its own 5 blocks, and nothing else: no item, no tool from the kept fields.
+      expect(totalsOf(back)).toEqual({ 1: 46, charge: 2 })
+      expect(back.tools).toEqual({ compiler: NOW - 90 * DAY })
+      expect(back.x).toBeUndefined()
+    }
+  })
+})

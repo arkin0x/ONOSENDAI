@@ -60,6 +60,7 @@ import { tickFall } from '../useWalk'
 import { useFluidWalk } from '../fluidSwitch'
 import { addWalkInputCloser } from '../walkInput'
 import { walkFacing } from '../../lib/walkEye'
+import { faceWalkToward, walkFacePending } from '../../lib/walkLook'
 import { useCalibration } from '../../lib/calibration'
 import { resetWalkClock } from '../../lib/stallDt'
 import { len } from '../../lib/fluidWalk'
@@ -534,7 +535,7 @@ describe('two wells to try', () => {
   const base = (): Position => roomBaseOf(start)
   const room = (): RoomBags => ({ lookupId: 'a'.repeat(64), key: new Uint8Array(32), base: base(), bags: [], open: async () => [], alive: () => true, answered: true }) as unknown as RoomBags
   beforeEach(() => { localStorage.removeItem('onosendai:ship-wells-gravity'); setTryWells([]); startGravityWells(); takeRoom(room()) })
-  afterEach(() => { setTryWells([]); resetGravityWellsForTest(); setShipWellsForTest(false) })
+  afterEach(() => { faceWalkToward(null); setTryWells([]); resetGravityWellsForTest(); setShipWellsForTest(false) })
   it('stand ahead of the ship once you sit down, pulling and listed, with nothing signed or sent', async () => {
     const sign = vi.spyOn(useCyberspace.getState(), 'signEvent')
     vi.mocked(publishMany).mockClear()
@@ -542,9 +543,11 @@ describe('two wells to try', () => {
     expect(tryWellsIn(base())).toHaveLength(0)
     await seated(false, SAILFIN)
     const [small, large] = tryWellsIn(base())
-    // Facing -Z.
+    // Facing -Z, and turned to them.
     expect(rel(start, small.at)[2]).toBeLessThan(-50)
     expect(rel(start, large.at)[2]).toBeLessThan(-300)
+    expect(walkFacePending()).toBe(true)
+    faceWalkToward(null)
     expect(useGravityWells.getState().owners).toEqual([{ owner: TRY_OWNER, wells: [small, large] }])
     expect(wellField.any()).toBe(true)
     expect(wellHold.ship).toBe(false)

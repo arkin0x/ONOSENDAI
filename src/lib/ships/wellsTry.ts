@@ -6,8 +6,8 @@
  * localhost or a dev server, never the production host). They are this page's own: in no bag, signed by nobody, sent
  * nowhere and kept nowhere, gone when the page is.
  *
- * They stand where you first sit down (store/shipWellsTry.ts): the small one a few seconds ahead, the large one behind
- * it, its reach ending short of you. Sit down again far from them, in another room or the other plane, and they stand
+ * They stand where you first sit down, and the ship is turned to them (store/shipWellsTry.ts): the small one a few
+ * seconds ahead, the large one behind it, its reach ending short of you. Sit down again far from them, in another room or the other plane, and they stand
  * ahead of you there instead.
  */
 
@@ -30,38 +30,40 @@ export const TRY_AGAIN = 700
 type V3 = readonly [number, number, number]
 const KEYS = ['x', 'y', 'z'] as const
 const plus = (p: Position, v: V3): Position => ({ x: p.x + BigInt(Math.round(v[0])), y: p.y + BigInt(Math.round(v[1])), z: p.z + BigInt(Math.round(v[2])) })
-const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+/** `a` turned by `deg` toward `b`, both unit and square to each other. */
+const toward = (a: V3, b: V3, deg: number): V3 => {
+  const c = Math.cos((deg * Math.PI) / 180), s = Math.sin((deg * Math.PI) / 180)
+  return [a[0] * c + b[0] * s, a[1] * c + b[1] * s, a[2] * c + b[2] * s]
+}
 
-/** The ways looked at, best first: turned from the nose, degrees, and climbed over the way, gibsons. */
+/** The ways looked at, best first: turned from the nose, and risen over the level, degrees. */
 const TURNS = [0, 30, -30, 60, -60, 90, -90, 120, -120, 150, -150, 180]
-const CLIMBS = [0, 48, -48]
+const RISES = [0, 20, -20, 40, -40]
+
+/** The two wells, and the way that is straight ahead for them: the ship is turned to it (store/shipWellsTry.ts). */
+export interface Ahead { wells: Well[]; way: V3 }
 
 /**
- * The two wells for someone at `head` looking along `nose`, `up` being up (unit vectors, cyberspace axes): level with
- * them, on the first way whose ground is all open (`open` says so of a place), else on the first there is. Always inside
- * the room `head` is in, since a well acts nowhere else, and with the large one's whole reach in it where that can be.
+ * The two wells for someone at `head` whose nose points along `nose`, `right` and `up` being the screen's (unit vectors,
+ * cyberspace axes, `right` level): on the first way whose ground is all open (`open` says so of a place), else on the
+ * first there is. Always inside the room `head` is in, since a well acts nowhere else, and with the large one's whole
+ * reach in it where that can be.
  */
-export function wellsAhead(head: Position, plane: Plane, nose: V3, up: V3, open: (p: Position) => boolean): Well[] {
-  const lift = nose[0] * up[0] + nose[1] * up[1] + nose[2] * up[2]
-  let f: V3 = [nose[0] - up[0] * lift, nose[1] - up[1] * lift, nose[2] - up[2] * lift]
-  // Looking straight up or down: any level way.
-  if (Math.hypot(...f) < 1e-3) f = Math.abs(up[0]) < 0.5 ? cross(up, [1, 0, 0]) : cross(up, [0, 1, 0])
-  const n = Math.hypot(...f)
-  f = [f[0] / n, f[1] / n, f[2] / n]
-  const r = cross(f, up)
+export function wellsAhead(head: Position, plane: Plane, nose: V3, right: V3, up: V3, open: (p: Position) => boolean): Ahead | null {
+  // Level ahead: square to up and to the right hand, on the nose's side of it (looking straight up or down: either).
+  let level: V3 = [right[1] * up[2] - right[2] * up[1], right[2] * up[0] - right[0] * up[2], right[0] * up[1] - right[1] * up[0]]
+  if (level[0] * nose[0] + level[1] * nose[1] + level[2] * nose[2] < 0) level = [-level[0], -level[1], -level[2]]
   const base = roomBaseOf(head)
-  let fallback: Well[] | null = null
-  for (const margin of [radiusOf(TRY_WELLS[1].cores), 40]) for (const climb of CLIMBS) for (const deg of TURNS) {
-    const c = Math.cos((deg * Math.PI) / 180), s = Math.sin((deg * Math.PI) / 180)
-    const go: V3 = [f[0] * c + r[0] * s, f[1] * c + r[1] * s, f[2] * c + r[2] * s]
-    const side: V3 = [r[0] * c - f[0] * s, r[1] * c - f[1] * s, r[2] * c - f[2] * s]
-    const at = (d: number, o: number): Position => plus(head, [0, 1, 2].map((k) => go[k] * d + side[k] * o + up[k] * climb) as unknown as V3)
-    // Past the room's edge it would let go of you.
-    const large = TRY_WELLS[1]
-    const far = at(large.ahead, large.right)
-    if (KEYS.some((k) => !inRoom({ ...far, [k]: far[k] + BigInt(margin) }, base) || !inRoom({ ...far, [k]: far[k] - BigInt(margin) }, base))) continue
-    const wells = TRY_WELLS.map((w): Well => ({ owner: TRY_OWNER, id: w.id, at: at(w.ahead, w.right), plane, cores: w.cores, strength: '1', placed: 1, createdAt: 1, out: false }))
-    fallback ??= wells
+  const [small, large] = TRY_WELLS
+  let fallback: Ahead | null = null
+  // Past the room's edge it would let go of you.
+  for (const margin of [radiusOf(large.cores), 40]) for (const rise of RISES) for (const deg of TURNS) {
+    const way = toward(toward(level, right, deg), up, rise), side = toward(right, [-level[0], -level[1], -level[2]], deg)
+    const at = (d: number, o: number): Position => plus(head, [0, 1, 2].map((k) => way[k] * d + side[k] * o) as unknown as V3)
+    const inside = (p: Position, by: number): boolean => KEYS.every((k) => inRoom({ ...p, [k]: p[k] + BigInt(by) }, base) && inRoom({ ...p, [k]: p[k] - BigInt(by) }, base))
+    if (!inside(at(large.ahead, large.right), margin) || !inside(at(small.ahead, small.right), small.cores + 4)) continue
+    const ahead: Ahead = { way, wells: TRY_WELLS.map((w): Well => ({ owner: TRY_OWNER, id: w.id, at: at(w.ahead, w.right), plane, cores: w.cores, strength: '1', placed: 1, createdAt: 1, out: false })) }
+    fallback ??= ahead
     let clear = true
     // Out to the small one, from there to the large one, and on past it: a lane 64 wide.
     const lane: Array<[number, number]> = [[0, 0], ...TRY_WELLS.map((w): [number, number] => [w.ahead, w.right]), [large.ahead + 64, large.right + 64]]
@@ -70,9 +72,9 @@ export function wellsAhead(head: Position, plane: Plane, nose: V3, up: V3, open:
       // Not where you stand: you are there already.
       if (d >= 32 && !open(plus(at(d, s + o), [up[0] * h, up[1] * h, up[2] * h]))) clear = false
     }
-    if (clear) return wells
+    if (clear) return ahead
   }
-  return fallback ?? []
+  return fallback
 }
 
 let wells: Well[] = []

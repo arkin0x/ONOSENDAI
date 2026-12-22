@@ -35,7 +35,7 @@ export const streakWidths = (page) => page.evaluate(async () => {
       gl.setRenderTarget(Target); gl.setClearColor(0, 0); gl.clear(true, true, true); gl.render(window.__scene, cam)
       gl.readRenderTargetPixels(Target, 0, 0, W, H, buf)
       const px = []
-      for (let k = 0; k < W * H; k++) if (buf[4 * k + 3] > 127) px.push([k % W, (k / W) | 0])
+      for (let k = 0; k < W * H; k++) if (buf[4 * k] > 127) px.push([k % W, (k / W) | 0])
       if (px.length < 12) continue
       // Along its length and square across it, by the spread of its own pixels.
       const mx = px.reduce((t, p) => t + p[0], 0) / px.length, my = px.reduce((t, p) => t + p[1], 0) / px.length

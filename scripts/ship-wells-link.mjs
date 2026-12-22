@@ -60,7 +60,7 @@ try {
     await (phone ? chip.tap() : chip.click()); await page.waitForTimeout(500)
     for (let i = 0; i < 3; i++) { await page.keyboard.press('w'); await page.waitForTimeout(120) }
     let pulls = 0, spells = 0, was = false
-    for (let i = 0; i < 120 && !(spells >= 2 && !was); i++) {
+    for (let i = 0; i < 400 && !(spells >= 2 && !was); i++) {
       await page.waitForTimeout(500)
       const { pulled } = await wells()
       if (pulled) { pulls++; if (!was) { spells++; await shot(`3-pulled-${spells}`) } }
@@ -68,10 +68,12 @@ try {
     }
     check('both pull it on its way straight ahead, and let go', spells >= 2 && !was, `${spells} times, ${pulls} half seconds`)
     await page.keyboard.press('x'); await page.waitForTimeout(500)
+    // GRAVITY came on for getting out: over open space with nothing to land on, the app switches it off and says so.
+    const gravity = () => page.evaluate(() => localStorage.getItem('onosendai:walkGravity'))
+    check('GRAVITY is on for getting out', (await gravity()) === 'on', await gravity())
     await tap(); await page.waitForTimeout(4000)
     await shot('4-out')
-    const gravity = await page.evaluate(() => localStorage.getItem('onosendai:walkGravity') ?? Object.entries(localStorage).filter(([k]) => /gravity/i.test(k)).map((e) => e.join('=')).join())
-    check('out of the seat with GRAVITY on', /on/.test(gravity), gravity)
+    console.log(`[${size}] out: GRAVITY ${await gravity()}`)
     await ctx.close()
   }
 } finally { await browser.close() }

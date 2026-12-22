@@ -49,3 +49,19 @@ it('a block mined near you is out of the walls at the next call, however many wa
   const after = terrainWallItems(w, now).find((i) => i.key === before.key)!
   expect(after.shard.faces.length).not.toBe(before.shard.faces.length)
 })
+
+it('one that waits to be made again keeps the walls it had', () => {
+  const w = field(4)
+  const had = terrainWallItems(w).length
+  // Both the farthest two change; only one has a turn in this call.
+  w.setCs(32 * 2 + 5, 0, 5, 0); w.setCs(32 * 3 + 5, 0, 5, 0)
+  const now = (s: ChunkSlot): number | null => (s.off[0] <= 1 ? null : s.off[0])
+  let more = false
+  const first = terrainWallItems(w, now, (m) => { more = m })
+  expect(first.length).toBe(had)
+  while (more) { more = false; terrainWallItems(w, now, (m) => { more = m }) }
+  const whole = field(4)
+  whole.setCs(32 * 2 + 5, 0, 5, 0); whole.setCs(32 * 3 + 5, 0, 5, 0)
+  const faces = (x: TerrainWorld): number => terrainWallItems(x).reduce((n, i) => n + i.shard.faces.length, 0)
+  expect(terrainWallItems(w, now).reduce((n, i) => n + i.shard.faces.length, 0)).toBe(faces(whole))
+})

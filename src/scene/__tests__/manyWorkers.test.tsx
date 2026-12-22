@@ -231,15 +231,31 @@ for (const old of [false, true]) it(`ends with every chunk as its blocks are${ol
   expect(same).toBeGreaterThan(8)
 
   // See-through blocks on both sides of a border show no face between them; one taken out, the other's shows.
-  const now = terrainSession!, idle = async (): Promise<void> => { for (let i = 0, quiet = 0; i < 1500 && quiet < 12; i++) { await r!.frame(); await settle(8); quiet = w.out || now.building.size ? 0 : quiet + 1 } }
-  await idle()
-  const a = now.world.slotAt(mid[0], mid[1], mid[2])!, x = 32 * a.off[0] + 31, y = 32 * a.off[1] + 16, z = 32 * a.off[2] + 16
+  const now = terrainSession!
+  const a = now.world.slotAt(mid[0], mid[1], mid[2])!, b = now.world.slotAt(mid[0] + 1, mid[1], mid[2])!
+  const x = 32 * a.off[0] + 31, y = 32 * a.off[1] + 16, z = 32 * a.off[2] + 16
   const glass = seeThroughTable().findIndex((v) => v === 1)
-  const shown = (): number => ((r!.state().scene.getObjectByName(`terrain-chunk-${a.key}-clear`) as Mesh | undefined)?.geometry.getAttribute('position')?.count ?? 0)
-  now.world.setCs(x, y, z, glass); now.world.setCs(x + 1, y, z, glass)
+  const idle = async (): Promise<void> => {
+    for (let i = 0, quiet = 0; i < 1500 && quiet < 12; i++) { await r!.frame(); await settle(8); quiet = w.out || now.building.size || a.dirty || b.dirty ? 0 : quiet + 1 }
+    expect([w.out, a.dirty, b.dirty]).toEqual([0, false, false])
+  }
+  /** What is drawn of its see-through blocks: that of the very blocks there are now. How many corners. */
+  const shown = (): number => {
+    const answer = handleBlocks({ type: 'mesh', id: 0, blocks: a.blocks!.slice(), borders: bordersOf(now.world, a), edges: !old }).answer
+    if (answer.type !== 'mesh') throw new Error('no mesh')
+    const mesh = r!.state().scene.getObjectByName(`terrain-chunk-${a.key}-clear`) as Mesh | undefined
+    const drawn = mesh ? (mesh.geometry.getAttribute('position') as InterleavedBufferAttribute).data.array : new Float32Array()
+    expect(drawn).toEqual(answer.mesh.clearVertices)
+    return drawn.length
+  }
+  await idle()
+  // Rock round both, so the one face between them is all there can be.
+  for (let dx = -1; dx <= 2; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) now.world.setCs(x + dx, y + dy, z + dz, 1)
+  now.world.setCs(x, y, z, glass); now.world.setCs(x + 1, y, z, glass); now.version++
   await idle()
   const joined = shown()
-  now.world.setCs(x + 1, y, z, 0)
+  expect(now.world.setCs(x + 1, y, z, 0)).not.toBeNull()
+  now.version++
   await idle()
   expect(shown()).toBeGreaterThan(joined)
 })

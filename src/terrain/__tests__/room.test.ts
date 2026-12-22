@@ -14,9 +14,9 @@ it('no two pieces ever overlap, whatever comes and goes, and gaps are filled aga
     most = Math.max(most, sum)
     expect(room.used - room.dead).toBe(sum)
     const by = [...held, ...room.gaps].sort((a, b) => a.start - b.start)
-    let at = 0
-    for (const p of by) { expect(p.start).toBe(at); at += p.count }
-    expect(at).toBe(room.used)
+    let at = 0, whole = true
+    for (const p of by) { whole &&= p.start === at; at += p.count }
+    expect([whole, at]).toEqual([true, room.used])
   }
   // It never grows to much more than it held at its fullest.
   expect(room.used).toBeLessThan(2 * most)

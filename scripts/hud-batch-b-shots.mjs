@@ -37,6 +37,9 @@ try {
     const wait = (ms) => page.waitForTimeout(ms)
     const shot = (n) => page.screenshot({ path: `${OUT}/${TAG}-${n}-${name}.png`, timeout: 120000 })
     const press = async (sel) => { const b = await page.locator(sel).first().boundingBox(); if (!b) throw new Error(`nothing at ${sel}`); const x = b.x + b.width / 2, y = b.y + b.height / 2; if (opts.hasTouch) await page.touchscreen.tap(x, y); else await page.mouse.click(x, y) }
+    // With a mouse the app holds the pointer and draws its own cursor, so a click at a place on the page lands wherever
+    // that cursor is: there, the element itself is pressed. With a finger, a real tap.
+    const push = (sel) => opts.hasTouch ? press(sel) : page.locator(sel).first().evaluate((e) => e.click())
     const ready = async () => {
       await page.waitForFunction(() => !!window.__store && !!window.__hyper, null, { timeout: 120000 })
       await wait(9000)
@@ -50,10 +53,16 @@ try {
       await S(async () => { (await import('/src/hooks/useMenuOpen.ts')).setMenuOpen(false) })
       await wait(400)
     }
-    const bag = async (sel, tab) => { await S(async () => { (await import('/src/store/useTerrain.ts')).useTerrain.getState().setSheet(true) }); await wait(700); if (!tab) return
-      // The bag may still be opening on a slow machine: press the tab until it is the one shown.
-      for (let i = 0; i < 10; i++) { await press(`.terrain-sheet__tab[data-tab="${tab}"]`); await wait(900); if (await S(async (t) => (await import('/src/terrain/bagOpen.ts')).useBagOpen.getState().tab === t && !!document.querySelector(`.bag${t}`), tab)) return }
-      throw new Error(`the bag never showed ${tab}`)
+    const bag = async (tab) => {
+      // MAIN may still be coming in on a slow machine, which shuts the bag: open it and press the tab until both stand.
+      for (let i = 0; i < 12; i++) {
+        if (!(await S(async () => { const T = (await import('/src/store/useTerrain.ts')).useTerrain.getState(); if (T.active && !T.loading && !T.sheet) T.setSheet(true); return T.active && !T.loading }))) { await wait(1000); continue }
+        await wait(900)
+        if (await page.locator(`.terrain-sheet__tab[data-tab="${tab}"]`).count()) await push(`.terrain-sheet__tab[data-tab="${tab}"]`)
+        await wait(900)
+        if (await S(async (t) => (await import('/src/terrain/bagOpen.ts')).useBagOpen.getState().tab === t && !!document.querySelector(`.bag${t}`), tab)) return
+      }
+      throw new Error(`the bag never showed ${tab}: ${await S(async () => { const T = (await import('/src/store/useTerrain.ts')).useTerrain.getState(); return JSON.stringify({ active: T.active, loading: T.loading, sheet: T.sheet }) })}`)
     }
     const shut = async () => { await S(async () => { (await import('/src/store/useTerrain.ts')).useTerrain.getState().setSheet(false) }); await wait(500) }
     const line = async (state = 'ready') => S(async (state) => {
@@ -95,14 +104,14 @@ try {
       const text = await seen
       if (after) {
         say(!!text, `${name} ${what}: the tap showed "${text}"`)
-        await S(async (text) => { (await import('/src/terrain/SlotName.tsx')).useSlotName.setState((s) => ({ name: text, n: s.n + 1 })) }, text); await wait(500)
+        await S(async (text) => { const N = await import('/src/terrain/SlotName.tsx'); N.hideSlotName(); N.useSlotName.setState((s) => ({ name: text, n: s.n + 1 })) }, text); await wait(500)
         await S(() => { for (const a of document.querySelector('.slotname__text').getAnimations()) { a.pause(); a.currentTime = 700 } }); await wait(500)
       } else await wait(500)
       const r = await S(() => {
         const t = document.querySelector('.slotname__text'); if (!t) return null
         const b = t.getBoundingClientRect(); const bar = document.querySelector('.terrain-hotbar').getBoundingClientRect()
         const vis = (e) => { const s = getComputedStyle(e), q = e.getBoundingClientRect(); return s.visibility !== 'hidden' && s.display !== 'none' && q.width > 0 }
-        const on = [...document.querySelectorAll('button, .compass-3d, .hudline__text:not(.hudline__probe):not(.slotname__text)')].filter(vis).filter((e) => { const q = e.getBoundingClientRect(); return Math.min(q.right, b.right) - Math.max(q.left, b.left) > 0.5 && Math.min(q.bottom, b.bottom) - Math.max(q.top, b.top) > 0.5 }).map((e) => e.getAttribute('aria-label') || e.textContent)
+        const on = [...document.querySelectorAll('button, .walkstick-home, .compass-3d, .hudline__text:not(.hudline__probe):not(.slotname__text)')].filter(vis).filter((e) => { const q = e.getBoundingClientRect(); return Math.min(q.right, b.right) - Math.max(q.left, b.left) > 0.5 && Math.min(q.bottom, b.bottom) - Math.max(q.top, b.top) > 0.5 }).map((e) => e.getAttribute('aria-label') || e.textContent || e.className)
         return { text: t.textContent, seen: getComputedStyle(t.parentElement).visibility, opacity: getComputedStyle(t).opacity, whole: t.scrollWidth <= t.clientWidth + 1 && t.scrollHeight <= t.clientHeight + 1, box: [b.left, b.top, b.right, b.bottom].map(Math.round), bar: [bar.left, bar.top, bar.right, bar.bottom].map(Math.round), gap: Math.round(bar.top - b.bottom), on, taps: getComputedStyle(t.parentElement).pointerEvents }
       })
       if (after) say(!!r && r.seen === 'visible' && r.whole && r.on.length === 0 && r.taps === 'none' && r.box[0] >= 0 && r.box[2] <= opts.viewport.width, `${name} ${what}: ${JSON.stringify(r)}`)
@@ -120,16 +129,16 @@ try {
       // 2. SHARDS in the Bag.
       const left = () => S(async () => { const { source, query, folder } = (await import('/src/terrain/bagOpen.ts')).useBagOpen.getState(); return { source, query, folder: !!folder, field: document.querySelector('.bagshards__search input')?.value, chip: document.querySelector('.folderchips__here')?.textContent, tiles: [...document.querySelectorAll('.bagshard__name')].map((e) => e.textContent) } })
       const good = (l) => l.query === 'lan' && l.field === 'lan' && l.chip === 'christmas-village' && l.tiles.length === 2
-      await bag(null, 'shards')
+      await bag('shards')
       await page.waitForFunction(() => [...document.querySelectorAll('.bagshards__chips .bagshards__chip')].some((b) => b.textContent === 'christmas-village'), null, { timeout: 30000 })
       await S(() => [...document.querySelectorAll('.bagshards__chips .bagshards__chip')].find((b) => b.textContent === 'christmas-village').click()); await wait(500)
       await page.locator('.bagshards__search input').fill('lan'); await wait(500)
       await page.keyboard.press('Escape'); await wait(700)
       say((await S(async () => (await import('/src/store/useTerrain.ts')).useTerrain.getState().sheet)) === !after, `${name} Esc ${after ? 'closed the bag' : 'cleared the search'}`)
-      await shut(); await bag(null, 'shards')
+      await shut(); await bag('shards')
       let l = await left(); say(good(l) === after, `${name} closed and reopened: ${JSON.stringify(l)}`); await shot('2-shards-reopened')
       await shut(); await wait(600)
-      await page.reload(); await ready(); await bag(null, 'shards'); await wait(2500)
+      await page.reload(); await ready(); await bag('shards'); await wait(2500)
       l = await left(); say(good(l) === after, `${name} after a reload: ${JSON.stringify(l)}`); await shot('2-shards-reloaded')
       await shut()
 
@@ -146,14 +155,16 @@ try {
         await wait(2500); await line(state)
         await S(async () => { window.__store.setState((s) => ({ cloud: { ...s.cloud, limits: { max_hop_height: 30, max_sidestep_height: 31, hop_min_msats: 1000, deposit_min_msats: 1, deposit_max_msats: 2, invoice_ttl_seconds: 1, hop_proof_version: 2 } } })); (await import('/src/hooks/useMenuOpen.ts')).setMenuOpen(true) })
         await wait(1500)
+        // The line's own sync has no relay here and puts its state back: set it until the panel says it.
+        for (let i = 0; after && i < 12; i++) { const t = await S(() => document.querySelector('.stationline')?.textContent ?? ''); if (state === 'syncing' ? /44%/.test(t) : what === 'too-far' ? /TOO FAR/.test(t) : /IN REACH/.test(t)) break; await line(state); await wait(900) }
         await S(() => { const s = document.querySelector('[data-panel-id="viewat"]'); if (s?.classList.contains('slot--collapsed')) s.querySelector('h2')?.click(); s?.scrollIntoView({ block: 'start' }) }); await wait(700)
         const r = await S(() => { const e = document.querySelector('.stationline'); if (!e) return null; const w = e.querySelector('.stationline__words'), t = e.querySelector('.stationline__trip'), b = e.getBoundingClientRect(), wb = w.getBoundingClientRect(), tb = t?.getBoundingClientRect(); return { text: w.textContent, trip: t?.textContent, h: b.height, fits: (tb ? tb.right : wb.right) <= b.right + 0.5 && (!tb || wb.right <= tb.left), room: tb ? Math.round(tb.left - wb.right) : null, font: getComputedStyle(w).fontSize, disabled: e.disabled } })
-        if (after) say(!!r && r.h === 28 && r.fits, `${name} VIEW panel ${what}: ${JSON.stringify(r)}`)
+        if (after) say(!!r && r.h === 28 && r.fits && (state === 'syncing' ? /syncing/.test(r.text) : r.trip === (what === 'too-far' ? 'TOO FAR' : 'IN REACH')), `${name} VIEW panel ${what}: ${JSON.stringify(r)}`)
         await shot(`3-view-${what}`)
       }
       await panel(0, 'in-reach', 'ready'); await panel('1180591620717411303424', 'too-far', 'ready'); await panel(0, 'syncing', 'syncing')
       if (after) {
-        await line('ready'); await wait(500); await press('.stationline'); await wait(700)
+        await line('ready'); await wait(500); await push('.stationline'); await wait(700)
         say((await S(() => window.__hyper.store.getState().destination)) === 812345, `${name} a tap set the destination`)
         await shot('3-view-tapped')
         await S(() => window.__hyper.store.getState().setDestination(null))
@@ -172,7 +183,7 @@ try {
         say((await S(() => document.querySelector('.saved-near')?.textContent)) === 'near block 812345', `${name} saved card: near block 812345`)
         const before = await S(() => document.querySelector('.saved-near').getBoundingClientRect().top - [...document.querySelectorAll('.survey-card__section')][0].getBoundingClientRect().bottom)
         console.log(`     ${name} gap under WHERE IT IS ${before}`)
-        await press('.saved-near'); await wait(1200)
+        await push('.saved-near'); await wait(1200)
         const r = await S(() => ({ saved: !!document.querySelector('.saved-modal'), scrub: window.__hyper.store.getState().scrubHeight, body: document.querySelector('.linescrub .explorer__body')?.innerText ?? null }))
         say(!r.saved && r.scrub === 812345 && !!r.body?.includes('BLOCK 812345'), `${name} the chip is open on it: ${JSON.stringify(r)}`)
         await shot('4-chip-open')

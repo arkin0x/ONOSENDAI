@@ -61,7 +61,7 @@ import * as db from '../../lib/terrain/terrainDb'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { EMPTY } from '../../lib/terrain/blocks'
 import { FUSE_MS, cellKey, tidyDrops, type Drop } from '../../lib/terrain/quarry'
-import { MEMORY_ONLY_LINE, NOT_LOADED_LINE, NOT_YOURS_LINE, SWITCHED_LINE, strike, takeToy } from '../../lib/blueprint/smashRun'
+import { MEMORY_ONLY_LINE, NOT_LOADED_LINE, NOT_YOURS_LINE, PRIZE_LATER_LINE, SWITCHED_LINE, strike, takeToy } from '../../lib/blueprint/smashRun'
 import { COMPILER_RECIPE } from '../../lib/blueprint/recipes'
 import { cellIndex } from '../../lib/blueprint/format'
 import type { Position } from '../../lib/space'
@@ -337,6 +337,21 @@ describe('while a field\'s saved inventory is still being read (review of #960)'
     expect(await takeToy(`${A}/t/quarry-charge`)).toBe(true)
     expect(T().inventory.charges).toBe(7)
     expect(T().message).toBe(MEMORY_ONLY_LINE)
+  })
+
+  it('a prize this version cannot give is not claimed: it waits, and one it can give beside it is still taken', async () => {
+    await openSurveyed()
+    const later = { ...toy(A, 'compiler'), rowKey: `${A}/t/later`, prize: { type: 'tool', tool: 'from-a-later-version' } as never }
+    useBlueprints.setState({ toys: [later, toy(A, 'quarry-charge')] })
+    const before = JSON.stringify(T().inventory)
+    expect(await takeToy(`${A}/t/later`)).toBe(false)
+    expect(T().message).toBe(PRIZE_LATER_LINE)
+    expect(JSON.stringify(T().inventory)).toBe(before)
+    expect(useBlueprints.getState().toys.map((t) => t.rowKey)).toEqual([`${A}/t/later`, `${A}/t/quarry-charge`])
+    expect(await takeToy(`${A}/t/quarry-charge`)).toBe(true)
+    expect(T().inventory.charges).toBe(7)
+    expect(await takeToy(`${A}/t/later`)).toBe(false)
+    expect(useBlueprints.getState().toys.map((t) => t.rowKey)).toEqual([`${A}/t/later`])
   })
 
   it('a change of place alone while a smash compiles keeps its prize: prizes are per identity', async () => {

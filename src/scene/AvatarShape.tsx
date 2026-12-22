@@ -56,9 +56,11 @@ interface Props {
    * never block, so it never takes it.
    */
   dim?: number
+  /** Live state is fading them out or in: the marker is drawn so that its opacity can be written on it, as a shard's can. */
+  fades?: boolean
 }
 
-export function AvatarShape({ pubkey, color, renderOrder = 0, depthTest = true, firstPerson = false, outline = false, keepShape = false, dim = 1 }: Props): JSX.Element | null {
+export function AvatarShape({ pubkey, color, renderOrder = 0, depthTest = true, firstPerson = false, outline = false, keepShape = false, dim = 1, fades = false }: Props): JSX.Element | null {
   const worn = useAvatarShard(pubkey)
   // SET EYE's TRY WALK: your own avatar drawn as the workshop shard you look from, on this device only (store/tryEye.ts).
   const tried = useTryEye((t) => (t.pubkey === pubkey ? t.shard : null))
@@ -80,7 +82,10 @@ export function AvatarShape({ pubkey, color, renderOrder = 0, depthTest = true, 
   return (
     <group scale={[spectator, spectator, spectator]}>
       <lineSegments geometry={MARKER_EDGES} frustumCulled={false} renderOrder={renderOrder}>
-        <lineBasicMaterial color={color} toneMapped={false} {...markerMaterialProps({ depthTest, outline })} />
+        {/* Live state fades somebody out and in (OtherAvatar `live`): only then is `dim` anything but 1 outside the Builder, whose dims a cage of lines never takes. */}
+        {fades
+          ? <lineBasicMaterial key="fades" color={color} toneMapped={false} depthTest={depthTest} transparent userData={{ share: 1 }} />
+          : <lineBasicMaterial key="marker" color={color} toneMapped={false} {...markerMaterialProps({ depthTest, outline })} />}
       </lineSegments>
     </group>
   )

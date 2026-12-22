@@ -716,8 +716,6 @@ describe('another device moved too, and the player keeps the version the relays 
 describe('another tab saved first, up to a move before one a relay has', () => {
   it('that move stays on the chain, in the tab and at a load the relays do not answer; the unsent one after it is set aside', async () => {
     const b = await openTab()
-    // Its own next try is not before the other tab's save.
-    b.rows.setRowsPatience({ retry: 60_000 })
     saveAnAnswer(b)
     await b.rows.chainRowsSettled()
     const room = noRoomForMoves()
@@ -731,6 +729,7 @@ describe('another tab saved first, up to a move before one a relay has', () => {
     await vi.waitFor(() => expect(b.S().published[second]).toBe('ok'))
     b.store.useCyberspace.setState({ live: false })
     const unsent = await signMove(b)
+    await b.rows.chainRowsSettled()
     room()
     saveAnAnswer(c)
     await c.rows.chainRowsSettled()

@@ -3376,6 +3376,9 @@ async function foldRowsOfOtherTabs(pubkey: string): Promise<string | null> {
   if (useCyberspace.getState().identity.pubkey !== pubkey) return null
   noteCommitted(pubkey, read.events.map((e) => e.id), read.published)
   markedHead.set(pubkey, read.headId)
+  // Moves another tab set aside and has not written over yet are not taken in (reconcileWithRows).
+  const relayed = new Set(read.published)
+  if (asideOf(pubkey, read.events.filter((e) => !relayed.has(e.id))).length > 0) return reconcileWithRows(pubkey, read).message
   if (takeInStored(pubkey, read)) return endTakeBack(pubkey, read) ? CHAIN_HELD_MESSAGE : null
   return reconcileWithRows(pubkey, read).message
 }
@@ -8731,7 +8734,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (!forked && head.id === cur.prevEventId && order.length === cur.events.length) return
     const byId = new Map(merged.map((e) => [e.id, e]))
     // Part of the chain after all, by the relays' word: such a move is not aside any more (lib/spareKey.ts).
-    if (!forked) noLongerAside(me, mine.filter((e) => !seen.has(e.id)))
+    if (!forked && !foldingStored.has(me)) noLongerAside(me, mine.filter((e) => !seen.has(e.id)))
     const chainEvents = forked ? merged : order.map((a) => byId.get(a.id)).filter((e): e is NostrEvent => !!e)
     // The chain just built is the one these events build (builtAlready): the
     // walk from the one spawn over exactly the events it visited, all of this

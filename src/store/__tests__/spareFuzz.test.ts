@@ -27,8 +27,8 @@ vi.hoisted(() => {
     clear: () => m.clear(),
     getItem: (k: string) => m.get(k) ?? null,
     key: (i: number) => [...m.keys()][i] ?? null,
-    removeItem: (k: string) => { m.delete(k) },
-    setItem: (k: string, v: string) => { if (k.startsWith('onosendai:chain-unsaved:')) hooks.beforeSet?.(k); m.set(k, String(v)) },
+    removeItem: (k: string) => { if (k.includes(':aside.')) (globalThis as { T?: string[] }).T?.push(`lift${k.split('.').at(-1)!.slice(0, 4)}`); m.delete(k) },
+    setItem: (k: string, v: string) => { if (k.startsWith('onosendai:chain-unsaved:')) hooks.beforeSet?.(k); if (k.includes(':aside.')) (globalThis as { T?: string[] }).T?.push(`aside${k.split('.').at(-1)!.slice(0, 4)}=${v.slice(0, 1)}`); m.set(k, String(v)) },
   }
 })
 const world = vi.hoisted(() => ({ rnd: () => 0, held: new Map<string, unknown>(), handed: new Map<string, unknown>(), up: true, bad: [] as string[], ops: [] as string[], pk: '',
@@ -215,6 +215,17 @@ async function twoLines(n: number, m: number): Promise<{ a: Tab; b: Tab; x: stri
 
 import { appendFileSync } from 'node:fs'
 describe('random runs', () => {
+  beforeEach(() => {
+    const proto = IDBObjectStore.prototype as unknown as { put: (...x: unknown[]) => unknown }
+    const real = proto.put
+    proto.put = function (this: IDBObjectStore, ...x: unknown[]) {
+      const v = x[0] as { headId?: string; length?: number; ids?: string[] }
+      if (this.name === 'chains') world.ops.push(`rows${v.length}:${v.headId!.slice(0, 4)}`)
+      if (this.name === 'parted') world.ops.push(`parted:${v.ids!.map((i) => i.slice(0, 4))}`)
+      return real.apply(this, x)
+    }
+    putBack.push(() => { proto.put = real })
+  })
   it('no two moves from one place go out, none set aside does, none is lost', async () => {
     let state = (Date.now() ^ (process.pid * 7919)) >>> 0
     const first = state
@@ -225,7 +236,7 @@ describe('random runs', () => {
     while (Date.now() < until) {
       runs++
       localStorage.clear(); localStorage.setItem('onosendai:live', '0'); ;(globalThis as { indexedDB?: IDBFactory }).indexedDB = new IDBFactory()
-      world.held.clear(); world.handed.clear(); world.up = true; const ops = world.ops = [] as string[]
+      world.held.clear(); world.handed.clear(); world.up = true; const ops = world.ops = (globalThis as { T?: string[] }).T = [] as string[]
       me = identity(); world.pk = me.pk; await seed(me)
       for (const e of me.chain) world.held.set(e.id, e)
       const all = new Map<string, NostrEvent>(); const tabs: Tab[] = []; let room: (() => void) | null = null

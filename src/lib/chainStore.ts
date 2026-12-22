@@ -540,12 +540,15 @@ export async function slimRows(pubkey: string, ids: string[]): Promise<SlimRun |
  * (if any) stands, in the spare key too, for a later load to set aside.
  */
 export async function setAsideRows(pubkey: string, branch: ChainSource): Promise<void> {
-  // First the word that no tab sends them (isAside), for what is neither the chain in the rows nor on a relay.
+  // First the word that no tab sends them (isAside), for what is neither the chain in the rows nor on a relay. A move
+  // that was handed to one is not to be decided about here: its record stays, and the next load has it (chooseLine).
   const known = tracks.get(pubkey)?.committedIds
   const out = new Set(branch.published)
-  setAsideInSpare(pubkey, branch.events.filter((e) => !known?.has(e.id) && !out.has(e.id)))
+  const state = whatWentOut(pubkey)
+  const sent = new Set(branch.events.filter((e) => state(e.id) === 'sent').map((e) => e.id))
+  setAsideInSpare(pubkey, branch.events.filter((e) => !known?.has(e.id) && !out.has(e.id) && !sent.has(e.id)))
   try { await callEventDb('setAsideBranch', [pubkey, branch]) } catch (err) { console.warn('[chain] a branch could not be set aside', err); return }
-  const aside = new Set(branch.events.map((e) => e.id))
+  const aside = new Set(branch.events.map((e) => e.id).filter((id) => !sent.has(id)))
   const t = tracks.get(pubkey)
   asideLanded(pubkey, aside)
   clearSafe(pubkey, (id) => aside.has(id) || (t !== undefined && landed(t)(id)), t && unanswered(t))

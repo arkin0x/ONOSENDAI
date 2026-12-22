@@ -4,7 +4,7 @@
  * view, 128 pixels square, 96 on a phone, every 4th frame). LOCAL: a fresh key, every socket answered here, every other host blocked;
  * nothing is signed for a relay or published.
  *
- * DOTS=1: with the field's dots on, which it otherwise leaves out.
+ * DOTS=1: with the field's dots on, which it otherwise leaves out. GROUND=0: no ground, so the whole ball shows.
  *
  * Usage: start the dev server, then
  *   node scripts/well-mirror-shots.mjs [http://127.0.0.1:5173/] [out dir] [1440|390 ...]
@@ -64,7 +64,7 @@ try {
     return { why, placed: w.placeWell(4, '1', h) }
   })))
   // Ground all round, authored (fixtures/wellGround.ts): nine tiles, as a landscape has.
-  await page.evaluate(async () => {
+  if (process.env.GROUND !== '0') await page.evaluate(async () => {
     const g = await import('/src/store/fixtures/wellGround.ts'); const { headNow } = await import('/src/store/useTerrain.ts')
     const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState(); const h = headNow()
     const S = (await import('/src/store/useShards.ts')).useShards; const was = S.getState().worldItems

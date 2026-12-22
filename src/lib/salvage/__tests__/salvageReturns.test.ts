@@ -489,6 +489,17 @@ describe('storage that comes late, or goes', () => {
     t.Q().collectDrops([...t.drops()])
     await settle(200)
     expect([t.held(), blocksOf(t.drops())]).toEqual([had, 48])
+    // Near enough to fly to you: not again and again while storage is gone, but once they have rested.
+    const { tickHoming, flights } = await import('../../../store/quarryHoming')
+    const at = t.drops()[0], o = t.field().world.origin
+    const near = { x: Number(BigInt(at.x) - o.x) + 1, y: Number(BigInt(at.y) - o.y) + 1, z: Number(BigInt(at.z) - o.z) + 1 }
+    tickHoming(Date.now(), false, near)
+    expect(flights.size).toBe(0)
+    t.Q().collectDrops([...t.drops()])
+    expect(blocksOf(t.drops())).toBe(48)
+    await settle(5_100)
+    tickHoming(Date.now(), false, near)
+    expect(flights.size).toBeGreaterThan(0)
     host.open = null
     await once(t, had, 48)
   }, 60_000)
@@ -560,6 +571,34 @@ describe('an answer that takes longer than returns wait', () => {
     await done
     expect(t.useBlueprints.getState().toys).toHaveLength(1)
     await settle()
+    const later = await tab(A, away)
+    await settle(200)
+    expect(later.drops()).toEqual([])
+  }, 60_000)
+
+  it('it compiled, and storage is gone just then: forgotten once it is back, with no line of questions meanwhile', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    host.noRead = true
+    const { t, done, free } = await asking()
+    expect(t.field().kept).toBe('memory')
+    host.noRead = false
+    let opened = 0
+    let give = (): void => {}
+    const hangs = new Promise<void>((r) => { give = r })
+    host.open = async () => { opened++; await hangs; throw new Error('did not open in time') }
+    for (let i = 0; i < 12; i++) { vi.advanceTimersByTime(5_000); await settle(5) }
+    free()
+    await done
+    expect(t.useBlueprints.getState().toys).toHaveLength(1)
+    give()
+    await settle(200)
+    // One renewal, and the answer's own.
+    expect(opened).toBe(2)
+    host.open = null
+    // Asked again a quarter of the wait later.
+    await settle(5_300)
+    const now = Date.now
+    vi.spyOn(Date, 'now').mockImplementation(() => now() + 30_000)
     const later = await tab(A, away)
     await settle(200)
     expect(later.drops()).toEqual([])

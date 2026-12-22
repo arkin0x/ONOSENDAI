@@ -244,6 +244,12 @@ function keepDrops(owner: string, made: readonly Drop[]): void {
   void addDrops(db, owner, made).then(() => noteStored(made), () => { /* kept in memory */ })
 }
 
+/** How long a drop storage would not let go of floats before it can be picked up again, ms. */
+export const REST_MS = 5000
+const resting = new WeakMap<Drop, number>()
+/** Whether a drop floats on for now after a pickup that storage refused: it neither flies to you nor is picked up. */
+export const dropRests = (d: Drop, now: number): boolean => now < (resting.get(d) ?? 0)
+
 /** What waits for a database of its own (withDb), and how many do. */
 let turn: Promise<unknown> = Promise.resolve()
 let turns = 0
@@ -291,7 +297,13 @@ export const RETURNS_WAIT_MS = 20_000
 export function holdBack(owner: string, drops: Drop[]): HeldReturns {
   const key = newKey()
   // However late the answer is, no other page takes them for left while this one waits for it.
-  const beat = setInterval(() => { void withDb(owner, (db) => keepReturns(db, owner, key, Date.now())).catch(() => { /* asked again */ }) }, RETURNS_WAIT_MS / 4)
+  // One at a time: with storage gone each takes longer to give up than the next takes to come, and pickups wait behind them.
+  let asking = false
+  const beat = setInterval(() => {
+    if (asking) return
+    asking = true
+    void withDb(owner, (db) => keepReturns(db, owner, key, Date.now())).catch(() => { /* asked again */ }).finally(() => { asking = false })
+  }, RETURNS_WAIT_MS / 4)
   const held: HeldReturns = { owner, key, drops, saved: false, beat }
   answering.add(held.key)
   void withDb(owner, (db) => holdReturns(db, owner, held.key, drops, Date.now())).then(() => { held.saved = true }, () => { /* in memory only */ })
@@ -442,7 +454,7 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
   // A preview test drop is picked up, carrying nothing (lib/terrain/quarry.ts Drop.test).
   const real: Drop[] = []
   for (const d of st.drops) {
-    if (d.expires > now && match(d)) { if (!d.test) real.push(d); taken.push(d) }
+    if (d.expires > now && match(d) && !dropRests(d, now)) { if (!d.test) real.push(d); taken.push(d) }
     else left.push(d)
   }
   if (!taken.length) return 0
@@ -503,6 +515,7 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
       const rowed = s.db ? [] : kept.filter((d) => stored.has(d))
       const rest = kept.filter((d) => !rowed.includes(d))
       if (rest.length) { there = rest; give(rest) }
+      for (const d of rowed) resting.set(d, Date.now() + REST_MS)
       if (rowed.length) useQuarry.setState((q) => ({ drops: [...q.drops, ...rowed], version: q.version + 1 }))
     }).then(() => {
       clearTimeout(late)

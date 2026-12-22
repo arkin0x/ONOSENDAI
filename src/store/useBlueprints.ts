@@ -30,6 +30,7 @@
 
 import { create } from 'zustand'
 import { useCyberspace } from './useCyberspace'
+import { onSite, type TakenFrom } from './onSite'
 import {
   deleteToys, openBlueprintDb, readCards, readRecords, readTombstones, readToys, writeCards, writeRecords, writeTombstones, writeToys,
   type BlueprintCard, type CardTombstone, type RecordRow, type ToyRow,
@@ -64,8 +65,11 @@ interface BlueprintsState {
   addMade: (card: Omit<BlueprintCard, 'rowKey' | 'owner' | 'source' | 'at'>) => BlueprintCard
   /** The game's own blueprint (lib/blueprint/gameBlueprint.ts), kept like any card, marked NEW. */
   addGame: (card: Omit<BlueprintCard, 'rowKey' | 'owner' | 'source' | 'at'>) => BlueprintCard
-  /** Keep a blueprint found somewhere (HELD): the maker's record, and who left it there when that was someone else. Null when already held. */
-  addFound: (record: NostrEvent, leftBy?: string) => BlueprintCard | null
+  /**
+   * Keep a blueprint found somewhere (HELD): the maker's record, and who left it there when that was someone else.
+   * `from` is where it is taken from. Null when already held, or when you are not there (store/onSite.ts).
+   */
+  addFound: (record: NostrEvent, leftBy: string | undefined, from: TakenFrom) => BlueprintCard | null
   /** Records with this lookup: held cards first, then everything this device has seen. */
   recordsFor: (lookup: string) => Promise<NostrEvent[]>
   /** Remember records seen (from found cards or the relay). */
@@ -203,7 +207,8 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
     return card
   },
 
-  addFound: (record, leftBy) => {
+  addFound: (record, leftBy, from) => {
+    if (!onSite(from.id, from.place)) return null
     const lookup = recordLookup(record)
     if (!lookup || !readRecord(record)) return null
     const owner = get().owner || useCyberspace.getState().identity.pubkey

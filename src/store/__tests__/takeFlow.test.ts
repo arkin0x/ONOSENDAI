@@ -37,6 +37,7 @@ import { type ChestEntry } from '../../lib/chests'
 import { keyInnerTemplate, messageInnerTemplate, shardInnerTemplate, type Hidden, type KeyItem } from '../../lib/hidden'
 import { heldFromPasted } from '../../lib/inventory'
 import { useCyberspace } from '../useCyberspace'
+import { standAt } from '../../test/standAt'
 import { useInventory } from '../useInventory'
 import { useShards } from '../useShards'
 
@@ -44,6 +45,7 @@ const S = () => useShards.getState()
 const I = () => useInventory.getState()
 const hider = generateSecretKey()
 const at = { x: 1n, y: 2n, z: 3n }
+const here = { lookupId: 'lookup', bagId: 'bag', at: { x: '1', y: '2', z: '3' }, plane: 0 as const, height: 4 }
 const T0 = 1_800_000_000
 
 function keyIn(name: string): { key: KeyItem; event: NostrEvent } {
@@ -58,6 +60,7 @@ function find(event: NostrEvent, body: Partial<Hidden>): Hidden {
 }
 
 beforeEach(() => {
+  standAt(at)
   useShards.setState({ mine: [], discovered: {}, deleted: {} })
   useInventory.setState({ owner: useCyberspace.getState().identity.pubkey, items: {}, storage: 'memory' })
   vi.spyOn(console, 'warn').mockImplementation(() => { /* IndexedDB is absent here; items stay in memory */ })
@@ -147,9 +150,9 @@ describe('TAKE out of a chest', () => {
       entryOf(note, { type: 'message', text: 'inside' }),
       entryOf(k.event, { type: 'key', key: k.key }),
     ]
-    const taken = I().take(entries, from, null)
+    const taken = I().take(entries, from, here)
     expect(taken.map((h) => h.id).sort()).toEqual([a.id, note.id, k.event.id].sort())
-    expect(I().take(entries, from, null)).toEqual([])
+    expect(I().take(entries, from, here)).toEqual([])
     // The key taken out of the chest opens what it is the lock of.
     expect(I().items[k.event.id].type).toBe('key')
   })

@@ -109,6 +109,12 @@ describe('a message never shows a claim link\'s key', () => {
     expect(shownEvent(shouted).event.content).toBe(`look https://nonfungible.cash/claim/${id}#${HIDDEN_SECRET} now`)
   })
 
+  it('hides the key of a link in a tag too', () => {
+    const tagged = { ...msg, content: 'words', tags: [['title', `https://nonfungible.cash/claim/${id}#${k}`]] }
+    expect(shownEvent(tagged).which).toBe('nft')
+    expect(JSON.stringify(shownEvent(tagged).event)).not.toContain(k)
+  })
+
   it('leaves a message without a link as it is', () => {
     const plain = { ...msg, content: `see https://nonfungible.cash/claim/${id}` }
     expect(shownEvent(plain)).toEqual({ event: plain, hidden: false })

@@ -30,8 +30,8 @@ export interface CursorMoveKey {
  * The six, in the pad's order (row by row). `hint` picks the key printed for a screen arrow: the letter (W A S D), or
  * the arrow key where W A S D fly the view instead (VIEW past the tour: hooks/useKeyboard.ts VIEW_ARROW_KEYS). FAR and
  * NEAR print R and F, which step them on the teaching list. `keys` puts another key on any of the six, '' none: NUDGE's
- * pad in VIEW past the tour prints R and F on up and down and W and S on FAR and NEAR (owner, 2026-12-11), and the
- * placing cards' MOVE card prints nothing on FAR and NEAR, which no key steps there.
+ * pad in VIEW past the tour prints W and S on up and down (VIEW_PAD_KEYS), the placing cards' pad its own
+ * (PLACE_PAD_KEYS), and the placing cards' MOVE card nothing on FAR and NEAR.
  */
 export function cursorMoveKeys(hint: (letter: string, arrow: string) => string, keys: Partial<Record<MoveName, string>> = {}): CursorMoveKey[] {
   const key = (cell: MoveName, fallback: string): string => keys[cell] ?? fallback
@@ -49,9 +49,16 @@ export function cursorMoveKeys(hint: (letter: string, arrow: string) => string, 
 }
 
 /**
- * The keys NUDGE's pad prints in VIEW past the tour, where W A S D, R, F and C fly with it shut and step with it open
- * (hooks/useKeyboard.ts): up and down are R and F (owner, 2026-12-11; 2026-12-15: "R/F already do up/down"; C steps
- * down too), FAR and NEAR W and S. Space holds HOP HERE there. VIEW's NUDGE (hud/TouchControls.tsx) and the placing
- * cards' (hud/PlaceNudge.tsx) print the same.
+ * The keys NUDGE's pad prints in VIEW past the tour (hud/TouchControls.tsx), SCAN's visor on it too, where W A S D, R, F
+ * and C fly with it shut and step with it open (hooks/useKeyboard.ts NUDGE_STEPS, the same six): W up and S down, R into
+ * the screen (FAR) and F out of it (NEAR) (owner, 2026-12-20: "W and S don't do down and up like I wanted ... R should go
+ * into the screen, and F should come out of the screen"; it was the other way round from 2026-12-11). C steps down too.
+ * Space holds HOP HERE there.
  */
-export const VIEW_PAD_KEYS: Partial<Record<MoveName, string>> = { up: 'R', down: 'F', away: 'W', toward: 'S' }
+export const VIEW_PAD_KEYS: Partial<Record<MoveName, string>> = { up: 'W', down: 'S', away: 'R', toward: 'F' }
+
+/**
+ * The keys the placing cards' NUDGE pad prints in VIEW (hud/PlaceNudge.tsx), which step what is lined up with the pad
+ * open or shut (hooks/useKeyboard.ts placingInView): W and S FAR and NEAR, R and F up and down (owner, 2026-12-18).
+ */
+export const PLACE_PAD_KEYS: Partial<Record<MoveName, string>> = { up: 'R', down: 'F', away: 'W', toward: 'S' }

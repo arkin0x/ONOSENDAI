@@ -4,6 +4,8 @@
  * view, 128 pixels square, 96 on a phone, every 4th frame). LOCAL: a fresh key, every socket answered here, every other host blocked;
  * nothing is signed for a relay or published.
  *
+ * DOTS=1: with the field's dots on, which it otherwise leaves out.
+ *
  * Usage: start the dev server, then
  *   node scripts/well-mirror-shots.mjs [http://127.0.0.1:5173/] [out dir] [1440|390 ...]
  */
@@ -43,7 +45,7 @@ try {
   await page.waitForTimeout(1000)
   const menu = () => page.evaluate(() => [...document.querySelectorAll('h2, h3, summary, button, span, div')].some((e) => e.childElementCount === 0 && e.innerText?.trim() === 'IDENTITY' && e.offsetParent !== null))
   if (await menu()) { await page.keyboard.press('m'); await page.waitForTimeout(800) }
-  await page.evaluate(async () => { (await import('/src/store/useLayers.ts')).useLayers.setState({ dots: false, nebulas: false }) })
+  await page.evaluate(async (dots) => { (await import('/src/store/useLayers.ts')).useLayers.setState({ dots, nebulas: false }) }, !!process.env.DOTS)
   await page.evaluate(async () => (await import('/src/store/padMode.ts')).enterTerrainMode())
   for (let k = 0; k < 60; k++) {
     if (await page.evaluate(async () => (await import('/src/store/useTerrain.ts')).useTerrain.getState().inventory.counts[196] ?? 0) > 0) break
@@ -111,6 +113,11 @@ try {
   await shot(process.env.OLD ? 'glow-old' : 'glow')
   if (process.env.OLD) continue
   await shot('you')
+  // DOTS=1: the field's dots on, as they are for everyone, and once more at their size on the screen.
+  if (process.env.DOTS) {
+    const share = (own) => page.evaluate((own) => { window.__scene.traverse((o) => { const u = o.isPoints && o.material.uniforms; if (u?.uFarPx && u.uViewShare) { window.__share ??= u.uViewShare; u.uViewShare = own ? { value: 1 } : window.__share } }) }, own)
+    await share(true); await shot('dots-screen-size'); await share(false); await shot('dots')
+  }
   // "Hide avatar in WALK" on: nothing of you is drawn round the eye.
   await page.evaluate(async () => { (await import('/src/store/useLayers.ts')).useLayers.setState({ walkAvatarHidden: true }) })
   await page.waitForTimeout(4000)

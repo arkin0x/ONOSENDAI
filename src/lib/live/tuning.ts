@@ -144,14 +144,24 @@ export const SEND_BURST = 6
 /** What is read of one session a second, and at once: a phone that was away for some seconds sends them together. */
 export const SESSION_PER_S = 2
 export const SESSION_BURST = 10
-/** The same of everybody together, and how many sessions are remembered. */
-export const ALL_PER_S = 60
-export const ALL_BURST = 200
+/** The same of everybody together, asked only once a message is known to be small, new and for a room of yours: a share for sessions already vouched for, and a smaller one for strangers, so a flood of new keys never silences those who are here. */
+export const KNOWN_PER_S = 40
+export const KNOWN_BURST = 140
+export const STRANGERS_PER_S = 20
+export const STRANGERS_BURST = 60
+/** How many sessions are remembered: vouched for, and not. */
 export const SESSIONS_KEPT = 400
+export const STRANGERS_KEPT = 200
 
 /** People drawn live at once, and how far down the list by distance one of them may slip before they are not. */
 export const DRAWN_LIVE = 32
 export const DRAWN_LIVE_KEPT = 36
+
+/** The identity's signer is asked to vouch only this soon after a login, LIVE turned on or the setting turned on: later you are playing. */
+export const ASK_WITHIN_MS = 60_000
+/** A device store that failed to open is tried again after this long, this many times, and then done without. */
+export const OPEN_AGAIN_MS = 5_000
+export const OPEN_TRIES = 3
 
 /** A relay that does not take live state is asked again after this long, and one that did not answer after this. */
 export const UNSUPPORTED_MS = 3_600_000

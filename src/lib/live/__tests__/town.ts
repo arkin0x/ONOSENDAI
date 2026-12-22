@@ -50,6 +50,10 @@ export interface Device {
   pose: (ms: number) => Pose
   speaks: boolean
   here: boolean
+  /** A key on the device itself; else a signer that has to be asked. */
+  silent: boolean
+  /** How often its store fails to open before it does. */
+  shut: number
   sign: (t: object) => Promise<NostrEvent>
 }
 
@@ -63,11 +67,15 @@ export class Town {
   subs: Array<{ d: Device; ids: string[]; on: Parameters<LinkDeps['subscribe']>[1]; ms: number }> = []
   subscribed = 0
   devices: Device[] = []
+  /** Identities with no chain here, whatever they say. */
+  chainless = new Set<string>()
+  /** Run on the way from a message's seal to its leaving. */
+  sealed: (() => void) | null = null
   private due: Array<{ at: number; go: () => void }> = []
 
-  add(pose: (ms: number) => Pose, more: { random?: () => number; ignores?: (id: string) => boolean; sk?: Uint8Array; kept?: Record<string, KeptSession>; verify?: (e: NostrEvent) => boolean } = {}): Device {
+  add(pose: (ms: number) => Pose, more: { random?: () => number; ignores?: (id: string) => boolean; sk?: Uint8Array; silent?: boolean; shut?: number; kept?: Record<string, KeptSession>; verify?: (e: NostrEvent) => boolean } = {}): Device {
     const sk = more.sk ?? generateSecretKey()
-    const d = { id: getPublicKey(sk), sk, asked: 0, heard: [], kept: more.kept ?? {}, pose, speaks: true, here: true } as unknown as Device
+    const d = { id: getPublicKey(sk), sk, asked: 0, heard: [], kept: more.kept ?? {}, pose, speaks: true, here: true, silent: more.silent ?? true, shut: more.shut ?? 0 } as unknown as Device
     d.sign = async (t) => { d.asked++; return finalizeEvent(t as never, sk) as unknown as NostrEvent }
     d.link = new LiveLink({
       nowS: () => (EPOCH + this.ms) / 1_000,
@@ -79,8 +87,12 @@ export class Town {
         return () => { this.subs = this.subs.filter((o) => o !== s) }
       },
       roomKey: async (b) => keyOf(b),
-      store: { read: async () => ({ ...d.kept }), write: (id, k) => { if (k) d.kept[id] = JSON.parse(JSON.stringify(k)) as KeptSession; else delete d.kept[id] } },
+      store: { read: async () => { if (d.shut > 0) { d.shut--; throw new Error('will not open') } return { ...d.kept } }, write: (id, k) => { if (k) d.kept[id] = JSON.parse(JSON.stringify(k)) as KeptSession; else delete d.kept[id] } },
       sign: (t) => d.sign(t),
+      signSession: (t, secret) => { const e = finalizeEvent(t as never, secret) as unknown as NostrEvent; this.sealed?.(); return e },
+      silent: () => d.silent,
+      may: (id) => d.speaks && d.here && id === d.id,
+      stands: (id) => !this.chainless.has(id),
       verify: more.verify ?? holds,
       ignores: more.ignores,
       heard: (h, distance) => { d.heard.push({ ...h, ms: this.ms, distance }) },

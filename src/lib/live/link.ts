@@ -8,6 +8,17 @@
  * closed, nothing is sent and nobody is asked to sign, until UNSUPPORTED_MS
  * later or a new page. Everybody is then drawn from their chains, as before
  * there was live state.
+ *
+ * WHEN THE SIGNER IS ASKED to vouch for this device: within ASK_WITHIN_MS of
+ * a login, of LIVE being turned on, or of the setting being turned on
+ * (`moment`), and at no other time, so nobody walking up to you puts a
+ * request on your screen. Without a voucher nothing is shared and everything
+ * is still heard. A key that signs without asking anybody (`silent`) vouches
+ * whenever somebody is there to be told.
+ *
+ * WHETHER ANYTHING MAY LEAVE is asked last thing before it does (`may`), after
+ * the message is sealed: LOCAL, the switch and the account are as they are
+ * then, not as they were.
  */
 
 import type { EventTemplate, NostrEvent } from '../events'
@@ -15,7 +26,7 @@ import type { Position } from '../space'
 import { sealLive, type SessionSign } from './envelope'
 import { LiveHost } from './host'
 import { LiveInbox, type Heard, type OpenRoom } from './inbox'
-import { PER_GIBSON, NEAR, NO_ANSWER_MS, UNSUPPORTED_MS } from './tuning'
+import { ASK_WITHIN_MS, NEAR, NO_ANSWER_MS, OPEN_AGAIN_MS, OPEN_TRIES, PER_GIBSON, UNSUPPORTED_MS } from './tuning'
 import { roomId, roomsNear } from './rooms'
 import { LiveSession, type SessionStore } from './session'
 import type { Told } from './told'
@@ -30,13 +41,17 @@ export interface LinkDeps {
   /** The key of the room with this corner, or null when it cannot be made. */
   roomKey: (base: Position) => Promise<{ lookupId: string; key: Uint8Array } | null>
   store: SessionStore
-  /** The identity's own signature: asked once a day at most. */
-  sign: (t: EventTemplate) => Promise<NostrEvent>
+  /** That identity's own signature: asked once a day at most. */
+  sign: (t: EventTemplate, identity: string) => Promise<NostrEvent>
+  /** Whether it signs without asking anybody: a key on this device. */
+  silent: () => boolean
+  /** Whether anything of `identity` may leave at this very moment. */
+  may: (identity: string) => boolean
+  /** Whether this identity's chain stands by `at`. */
+  stands: (identity: string, at: Position) => boolean
   verify: (ev: NostrEvent) => boolean
-  /** Signs with the session key; nostr-tools' own when left out. */
-  signSession?: SessionSign
-  /** The identity said no to vouching, or could not be asked. */
-  refused?: () => void
+  /** Signs with the session key. */
+  signSession: SessionSign
   clear?: ClearLine
   /** Nobody whose messages are passed over altogether: someone muted. */
   ignores?: (identity: string) => boolean
@@ -62,6 +77,10 @@ export class LiveLink {
   private session: LiveSession | null = null
   private identity = ''
   private opening = false
+  private openAt = -Infinity
+  private openTries = 0
+  /** Until when a signer that has to be asked may be. */
+  private askBy = -Infinity
   /** The rooms wanted, and those subscribed to. */
   private wanted = new Set<string>()
   private subscribed = ''
@@ -86,7 +105,8 @@ export class LiveLink {
       clear: deps.clear,
       random: deps.random,
       voucher: () => this.session?.vouched() ?? null,
-      wantVoucher: () => this.wantVoucher(),
+      wantVoucher: () => { if (this.deps.silent()) this.vouch() },
+      stands: (identity, at) => this.deps.stands(identity, at),
       send: (room, _message, text) => this.send(room, text),
     })
   }
@@ -110,11 +130,12 @@ export class LiveLink {
     if (now < this.closedUntil) { this.host.stop(now); return }
     this.look(now)
     const s = this.session
-    if (!speaks || !s || s.off || !this.ready) { this.host.stop(now); return }
+    if (!speaks || !s || !this.ready || !this.canTell(s)) { this.host.stop(now); return }
     this.host.frame(f, now)
+    if (!this.deps.silent()) this.vouch()
   }
 
-  /** You are not here to see or be seen (the tab is hidden, TV is on): one goodbye, and nothing is listened to. */
+  /** You are not here to see or be seen (the tab is hidden, TV is on): nothing more is sent, and nothing is listened to. */
   sleep(now: number): void {
     if (!this.awake) return
     this.now = now
@@ -131,27 +152,44 @@ export class LiveLink {
     this.sleep(now)
   }
 
-  /** Live movement was turned on again by hand: a signer that said no may be asked once more. */
-  askAgain(): void { this.session?.askAgain() }
-
-  private become(identity: string): void {
-    if (identity === this.identity) return
-    if (this.identity) this.leave(this.now)
-    this.awake = true
-    this.identity = identity
-    if (this.opening) return
-    this.opening = true
-    void LiveSession.open(identity, { store: this.deps.store, sign: this.deps.sign, verify: this.deps.verify, nowS: this.deps.nowS })
-      .then((s) => { this.opening = false; if (this.identity === identity) this.session = s; else { const now = this.identity; this.identity = ''; if (now) this.become(now) } }, () => { this.opening = false })
+  /** A login, LIVE turned on, or the setting turned on: the signer may be asked now, also one that said no or was not there. */
+  moment(now: number): void {
+    this.askBy = now + ASK_WITHIN_MS
+    this.session?.askAgain()
   }
 
-  private wantVoucher(): void {
+  private become(identity: string): void {
+    if (identity !== this.identity) {
+      if (this.identity) this.leave(this.now)
+      this.awake = true
+      this.identity = identity
+      this.openAt = -Infinity
+      this.openTries = 0
+      this.moment(this.now)
+    }
+    if (this.session || this.opening || this.now < this.openAt) return
+    this.opening = true
+    const deps = { store: this.deps.store, sign: (t: EventTemplate) => this.deps.sign(t, identity), verify: this.deps.verify, nowS: this.deps.nowS }
+    void LiveSession.open(identity, deps, this.openTries >= OPEN_TRIES).then((s) => {
+      // Somebody else by now: theirs is opened by the next frame.
+      if (this.identity === identity) this.session = s
+      else s.end()
+    }, () => { this.openTries++; this.openAt = this.now + OPEN_AGAIN_MS }).finally(() => { this.opening = false })
+  }
+
+  /** Whether you could be told of by name: there is a voucher, or there may be one in a moment. Else you only listen. */
+  private canTell(s: LiveSession): boolean {
+    return !s.off && (s.vouched() !== null || this.deps.silent() || s.pending || this.now < this.askBy)
+  }
+
+  /** Ask for the voucher: once the relay is known to take live state, and only when it may be asked (`canTell`). */
+  private vouch(): void {
     const s = this.session
-    if (!s || !this.supported) return
+    if (!s || !this.supported || s.pending || s.vouched() || !this.canTell(s) || !this.deps.may(this.identity)) return
     void s.vouch().then((got) => {
       if (s !== this.session) return
       if (got) this.host.vouched(this.now)
-      else if (s.off) { this.host.stop(this.now); this.deps.refused?.() }
+      else if (s.off) this.host.stop(this.now)
     })
   }
 
@@ -232,7 +270,10 @@ export class LiveLink {
     if (h.identity === this.identity || (h.identity && this.deps.ignores?.(h.identity))) return
     const p = h.msg.m[h.msg.m.length - 1], a = this.at
     const d = Math.hypot(Number(h.base.x - a.origin.x) + p[1] / PER_GIBSON - a.x, Number(h.base.y - a.origin.y) + p[2] / PER_GIBSON - a.y, Number(h.base.z - a.origin.z) + p[3] / PER_GIBSON - a.z)
-    this.host.heard({ session: h.session, identity: h.identity, near: h.identity !== null && d <= NEAR, asks: h.msg.q === 1, leaving: h.msg.x === 1 }, this.now)
+    const near = h.identity !== null && d <= NEAR
+      ? { x: h.base.x + BigInt(Math.floor(p[1] / PER_GIBSON)), y: h.base.y + BigInt(Math.floor(p[2] / PER_GIBSON)), z: h.base.z + BigInt(Math.floor(p[3] / PER_GIBSON)) }
+      : null
+    this.host.heard({ session: h.session, identity: h.identity, near, asks: h.msg.q === 1, leaving: h.msg.x === 1 }, this.now)
     if (h.identity) this.deps.heard(h as Heard & { identity: string }, d, this.now)
   }
 
@@ -245,11 +286,15 @@ export class LiveLink {
     return true
   }
 
+  /** Whether `s` is still who you are, and may be told of now. */
+  private may(s: LiveSession): boolean { return s === this.session && this.awake && this.deps.may(this.identity) }
+
   private async post(room: OpenRoom, text: string, s: LiveSession): Promise<void> {
     try {
+      if (!this.may(s)) return
       const ev = await sealLive(room, text, s.secret, this.deps.nowS(), this.deps.signSession)
-      // The identity changed while it was being sealed: it is nobody's to send.
-      if (s !== this.session) return
+      // LOCAL, the switch, a game or another account since it was begun: it is nobody's to send.
+      if (!this.may(s)) return
       this.counts.sent++
       this.counts.sentBytes += JSON.stringify(ev).length
       const told = await this.deps.publish(ev)
@@ -257,7 +302,7 @@ export class LiveLink {
         const first = !this.supported
         this.supported = true
         // Somebody was heard before the relay's first answer: they are waiting to be told who you are.
-        if (first && this.host.heardCount && !s.vouched()) this.wantVoucher()
+        if (first && this.host.heardCount && this.deps.silent()) this.vouch()
         return
       }
       this.counts.refused++

@@ -26,9 +26,12 @@ vi.mock('../../lib/relay', async (real) => ({
 }))
 vi.mock('../../lib/deviceCache', async (real) => ({
   ...(await real<typeof import('../../lib/deviceCache')>()),
-  readCached: vi.fn(async (k: string) => net.kept[k]),
+  readCachedOrFail: vi.fn(async (k: string) => net.kept[k]),
   writeCached: vi.fn(async (k: string, v: unknown) => { net.kept[k] = v; return true }),
 }))
+
+const clock1 = vi.hoisted(() => ({ on: 0 }))
+vi.mock('../../lib/worldClock', async (real) => ({ ...(await real<typeof import('../../lib/worldClock')>()), noteMoving: (d: number) => { clock1.on += d } }))
 
 import { regionKeyAt } from '../../lib/shardCrypto'
 import { bytesToHex } from '../../lib/events'
@@ -38,7 +41,7 @@ import type { LiveFrame } from '../../lib/live/writer'
 import { holdBroadcastWhile } from '../../lib/noBroadcast'
 import { hideChoiceFor, setHideChoice, withOne } from '../avatarHide'
 import { liveShare } from '../hudSwitches'
-import { liveNow, mayHear, mayTell, resetLiveState, setLiveShare, startLiveState, stepLivePeople, stepLiveSelf, useLiveDrawn } from '../liveState'
+import { liveNow, mayHear, mayTell, resetLiveState, setLiveScene, setLiveShare, startLiveState, stepLivePeople, stepLiveSelf, useLiveDrawn } from '../liveState'
 import { useCyberspace } from '../useCyberspace'
 import { useGame } from '../useGame'
 import { usePresence, type Person } from '../usePresence'
@@ -63,7 +66,7 @@ const from = async (x: number, k = true): Promise<NostrEvent> => {
   const now = Date.now(), b = roomBase(AT)
   const g = (p: bigint, c: bigint): number => Number(p - c) * 16
   const text = writeLive({ v: 1, t: now, g: 0, w: 15_000, p: 0, m: [[0, g(AT.x, b.x) + x * 16, g(AT.y, b.y), g(AT.z, b.z), 0]], ...(k ? { k: finalizeEvent(voucherTemplate(getPublicKey(theirs), now / 1_000) as never, other) as never } : {}) }).text
-  return sealLive(room, text, theirs, now / 1_000)
+  return sealLive(room, text, theirs, now / 1_000, (t, k) => finalizeEvent(t as never, k) as unknown as NostrEvent)
 }
 const body = (x = 0): LiveFrame => ({ t: Date.now(), origin: AT, x, y: 0, z: 0, mode: 0, plane: 0, look: [0, 0, 1], up: [0, 1, 0], item: '', ship: null })
 let clock = 1_000
@@ -78,7 +81,7 @@ const me = (): string => useCyberspace.getState().identity.pubkey
 beforeEach(() => {
   resetLiveState()
   net.says = 'ok'; net.sent = []; net.subs = []; net.kept = {}
-  useCyberspace.setState({ live: true, genesisId: 'b'.repeat(64), held: false, chainConflict: null, transit: null, position: AT, plane: 0 } as never)
+  useCyberspace.setState({ live: true, genesisId: 'b'.repeat(64), held: false, chainConflict: null, transit: null, position: AT, plane: 0, headPlane: 0 } as never)
   usePresence.setState({ people: { [otherId]: person() } })
   useGame.setState({ session: null })
   useTv.setState({ on: false })
@@ -189,35 +192,106 @@ describe('somebody heard', () => {
       expect(useLiveDrawn.getState().drawn[otherId], why).toBeUndefined()
     }
   })
-  it('makes this device vouch once, and a signer that says no turns the switch off', async () => {
-    const was = useCyberspace.getState().signEvent
-    const no = vi.fn(async () => { throw new Error('no') })
-    useCyberspace.setState({ signEvent: no as never })
+  it('made up by the dozen, with no chain here, is not somebody near', async () => {
+    usePresence.setState({ people: {} })
     await frames(5)
     await hear(await from(3))
-    await frames(20)
-    expect(no).toHaveBeenCalledTimes(1)
-    expect(liveShare.on()).toBe(false)
-    const n = net.sent.length
-    await frames(20)
-    expect(net.sent).toHaveLength(n)
-    useCyberspace.setState({ signEvent: was })
-    setLiveShare(true)
-    await hear(await from(3))
-    await frames(20)
-    expect(net.sent.length).toBeGreaterThan(n)
-    expect(JSON.stringify(net.sent)).not.toContain(me())
+    await frames(12)
+    expect(liveNow().link!.heardCount).toBe(1)
+    expect(liveNow().link!.nearCount).toBe(0)
+    usePresence.setState({ people: { [otherId]: person({ frozen: true }) } })
+    expect(liveNow().link!.nearCount).toBe(0)
+    usePresence.setState({ people: { [otherId]: person({ position: { ...AT, z: AT.z + 1_200n } }) } })
+    expect(liveNow().link!.nearCount).toBe(0)
+    usePresence.setState({ people: { [otherId]: person() } })
+    expect(liveNow().link!.nearCount).toBe(1)
+  })
+})
+
+describe('the signer', () => {
+  /** A signer that has to be asked, answering with `says`. */
+  async function asked(says: () => Promise<unknown>, run: (sign: ReturnType<typeof vi.fn>) => Promise<void>): Promise<void> {
+    const was = useCyberspace.getState(), sign = vi.fn(says)
+    useCyberspace.setState({ signEvent: sign as never, signerKind: 'nip46' })
+    // One clock for the frames and for the moment a switch is turned on, as in the app.
+    const steady = vi.spyOn(performance, 'now').mockImplementation(() => clock)
+    try { await run(sign) } finally { steady.mockRestore(); useCyberspace.setState({ signEvent: was.signEvent, signerKind: was.signerKind, identity: was.identity }) }
+  }
+  it('that clearly says no turns the switch off, once asked, and turned on again is asked again', async () => {
+    await asked(async () => { throw new Error('User rejected') }, async (no) => {
+      await frames(20)
+      expect(no).toHaveBeenCalledTimes(1)
+      expect(liveShare.on()).toBe(false)
+      const n = net.sent.length
+      await hear(await from(3))
+      await frames(20)
+      expect(net.sent).toHaveLength(n)
+      expect(no).toHaveBeenCalledTimes(1)
+      setLiveShare(true)
+      await frames(20)
+      expect(no).toHaveBeenCalledTimes(2)
+    })
+  })
+  it('that faults leaves the switch alone, and is asked again when LIVE is turned on, not when somebody comes', async () => {
+    startLiveState()
+    for (const words of ['the signer did not answer in time', 'All promises were rejected', 'Signer is on another account', 'relay connection closed', 'undefined is not a function']) {
+      resetLiveState(); net.sent = []; net.subs = []
+      await asked(async () => { throw new Error(words) }, async (sign) => {
+        await frames(20)
+        expect(sign, words).toHaveBeenCalledTimes(1)
+        expect(liveShare.on(), words).toBe(true)
+        const n = net.sent.length
+        await hear(await from(3))
+        await frames(20)
+        expect(sign, words).toHaveBeenCalledTimes(1)
+        expect(net.sent, words).toHaveLength(n)
+        useCyberspace.setState({ live: false }); useCyberspace.setState({ live: true })
+        await frames(20)
+        expect(sign, words).toHaveBeenCalledTimes(2)
+      })
+    }
+  })
+  it('that says no after the account changed turns it off for the one asked, not for the one on screen', async () => {
+    startLiveState()
+    let no: (e: Error) => void = () => {}
+    await asked(() => new Promise((_, reject) => { no = reject }), async () => {
+      await frames(20)
+      const first = me(), second = 'e'.repeat(64)
+      useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: second } as never })
+      no(new Error('User rejected'))
+      await new Promise((r) => setTimeout(r, 10))
+      expect(liveShare.onFor(first)).toBe(false)
+      expect(liveShare.onFor(second)).toBe(true)
+    })
+  })
+})
+
+describe('the clock', () => {
+  it('is kept right from the first frame, and let go when nothing is told or heard', async () => {
+    expect(clock1.on).toBe(0)
+    await frames(5)
+    expect(clock1.on).toBe(1)
+    useTv.setState({ on: true })
+    await frames(2)
+    expect(clock1.on).toBe(0)
+    useTv.setState({ on: false })
+    net.says = 'unsupported'
+    await frames(30)
+    expect(clock1.on).toBe(0)
   })
 })
 
 describe('another identity', () => {
   it('drops the last one\'s session before a frame passes', async () => {
     startLiveState()
+    const forget = vi.fn()
+    setLiveScene({ draws: () => false, turnOf: () => null, forget })
     await frames(5)
     await hear(await from(3))
     await frames(10)
     const was = useCyberspace.getState().identity
     useCyberspace.setState({ identity: { ...was, pubkey: 'd'.repeat(64) } as never })
+    expect(forget).toHaveBeenCalledTimes(1)
     expect(liveNow().people.size).toBe(0)
     expect(open()).toBeUndefined()
     const n = net.sent.length

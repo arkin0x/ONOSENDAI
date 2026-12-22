@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { openLive } from '../envelope'
 import { readLive, type LiveMessage } from '../message'
+import type { LinkDeps } from '../link'
 import { Town, keyOf, type Device } from './town'
 import { ORIGIN } from './harness'
 
@@ -47,14 +48,12 @@ describe('two who are near', () => {
     // No key of theirs is ever on the outside.
     for (const s of t.sent) { expect(JSON.stringify(s.ev)).not.toContain(a.id); expect(JSON.stringify(s.ev)).not.toContain(b.id) }
   })
-  it('says goodbye once when one goes LOCAL, and tells nothing after it', async () => {
+  it('sends nothing at all from the moment one goes LOCAL: no goodbye, and not the walk it was gathering', async () => {
     const t = new Town(), a = t.add(walk()), b = t.add(stand(5))
-    await t.run(15_000)
-    a.speaks = false
-    await t.run(1_000)
-    const last = (await told(t, a)).pop()!
-    expect(last.x).toBe(1)
+    await t.run(15_500)
     const n = t.by(a).length
+    expect(n).toBeGreaterThan(5)
+    a.speaks = false
     await t.run(60_000)
     expect(t.by(a)).toHaveLength(n)
     // Nobody else is there to be told, so the other goes quiet too: a listener who tells nothing is not known of.
@@ -96,7 +95,7 @@ describe('far apart, fast, and in a crowd', () => {
     const a = t.add(run(150, 2)), f = t.add(run(150, 1))
     t.add(stand(5))
     await t.run(16_000)
-    expect((await told(t, a)).pop()!.x).toBe(1)
+    expect((await told(t, a)).some((m) => m.x)).toBe(false)
     expect(t.by(a, 12_000)).toHaveLength(0)
     expect(t.by(f, 12_000).length).toBeGreaterThan(2)
   })
@@ -126,6 +125,119 @@ describe('far apart, fast, and in a crowd', () => {
     t.add(stand(5))
     await t.run(20_000)
     expect(t.by(a, 10_000).length).toBeLessThanOrEqual(21)
+  })
+})
+
+describe('LOCAL, the switch and the account, asked again as a message leaves', () => {
+  for (const [what, change] of [
+    ['LOCAL', (_t: Town, a: Device) => { a.speaks = false }],
+    ['a hidden tab', (t: Town, a: Device) => { a.here = false; a.link.sleep(5_000 + t.ms) }],
+    ['another account', (t: Town, a: Device) => { a.link.leave(5_000 + t.ms); a.here = false }],
+  ] as const) it(`throws away one already sealed: ${what}`, async () => {
+    const t = new Town(), a = t.add(walk())
+    t.add(stand(5))
+    await t.run(10_000)
+    const session = t.sessionOf(a)
+    let at = 0
+    const n = t.sent.filter((s) => s.ev.pubkey === session).length
+    // The next seal of theirs is made, and the change comes before it is sent.
+    const real = a.link as unknown as { deps: LinkDeps }
+    const signs = real.deps.signSession
+    real.deps.signSession = (x, k) => { const e = signs(x, k); if (!at) { at = t.ms; change(t, a) } return e }
+    await t.run(20_000)
+    expect(at).toBeGreaterThan(0)
+    expect(t.sent.filter((s) => s.ev.pubkey === session)).toHaveLength(n)
+  })
+})
+
+describe('a signer that has to be asked', () => {
+  it('is asked once as you log in, alone or not, and never because somebody came', async () => {
+    const t = new Town(), a = t.add(walk(), { silent: false })
+    await t.run(10_000)
+    expect(a.asked).toBe(1)
+    t.add(stand(5)); t.add(stand(9))
+    await t.run(90_000)
+    expect(a.asked).toBe(1)
+    expect((await told(t, a)).some((m) => m.k)).toBe(true)
+  })
+  it('that was not there at the login is not asked while you play: nothing is shared, and the others are still heard', async () => {
+    const t = new Town(), a = t.add(walk(), { silent: false })
+    const signs = a.sign
+    a.sign = async () => { a.asked++; throw new Error('the signer did not answer in time') }
+    await t.run(5_000)
+    expect(a.asked).toBe(1)
+    a.sign = signs
+    const from = t.ms, b = t.add(walk(5)), c = t.add(stand(9))
+    await t.run(90_000)
+    expect(a.asked).toBe(1)
+    expect(t.by(a, from)).toEqual([])
+    expect(new Set(a.heard.map((h) => h.identity))).toEqual(new Set([b.id, c.id]))
+    // LIVE or the setting turned on: that is a moment to ask.
+    a.link.moment(5_000 + t.ms)
+    await t.run(10_000)
+    expect(a.asked).toBe(2)
+    expect(b.heard.some((h) => h.identity === a.id)).toBe(true)
+  })
+  it('is not asked when the day of its voucher ends in the middle of play, where a key on the device renews by itself', async () => {
+    for (const silent of [false, true]) {
+      const t = new Town(), a = t.add(walk(), { silent }), b = t.add(stand(5))
+      await t.run(10_000)
+      expect(a.asked).toBe(1)
+      const s = (a.link as unknown as { session: { until: number } }).session
+      const askBy = a.link as unknown as { askBy: number }
+      askBy.askBy = -Infinity
+      s.until = 0
+      const from = t.ms
+      await t.run(30_000)
+      expect(a.asked).toBe(silent ? 2 : 1)
+      expect(b.heard.some((h) => h.ms > from + 5_000)).toBe(silent)
+      expect(a.heard.some((h) => h.ms > from)).toBe(true)
+    }
+  })
+})
+
+describe('identities made up by the dozen', () => {
+  it('twenty-one of them with no chain here do not slow the room; with one they do', async () => {
+    for (const real of [false, true]) {
+      const t = new Town(), a = t.add(walk()), b = t.add(stand(5))
+      for (let i = 0; i < 21; i++) { const d = t.add(stand(i + 10)); if (!real) t.chainless.add(d.id) }
+      await t.run(30_000)
+      const n = t.by(a, 20_000).length
+      expect(a.link.nearCount).toBe(real ? 22 : 1)
+      if (real) expect(n).toBeLessThanOrEqual(6)
+      else expect(n).toBeGreaterThanOrEqual(9)
+      expect(b.heard.length).toBeGreaterThan(0)
+    }
+  })
+  it('somebody whose chain is read a while after they are heard is near from then on', async () => {
+    const t = new Town(), a = t.add(walk()), b = t.add(stand(5))
+    t.chainless.add(b.id)
+    await t.run(20_000)
+    expect(t.by(a, 5_000).length).toBeLessThanOrEqual(3)
+    t.chainless.clear()
+    const from = t.ms
+    await t.run(10_000)
+    expect(t.by(a, from).length).toBeGreaterThanOrEqual(8)
+  })
+})
+
+describe('a store that will not open', () => {
+  it('once is tried again, and the voucher in it is used', async () => {
+    const t = new Town(), sk = generateSecretKey(), first = t.add(walk(), { sk })
+    t.add(stand(5))
+    await t.run(10_000)
+    first.here = false; first.link.sleep(5_000 + t.ms)
+    const again = t.add(walk(), { sk, kept: first.kept, shut: 1 })
+    await t.run(15_000)
+    expect(again.asked).toBe(0)
+    expect(t.by(again).length).toBeGreaterThan(3)
+  })
+  it('again and again is done without', async () => {
+    const t = new Town(), a = t.add(walk(), { shut: 100 })
+    t.add(stand(5))
+    await t.run(30_000)
+    expect(a.asked).toBe(1)
+    expect(t.by(a).length).toBeGreaterThan(3)
   })
 })
 

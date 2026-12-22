@@ -5,16 +5,16 @@
  */
 import { Euler, FloatType, Matrix4, Mesh, NearestFilter, PerspectiveCamera, Scene, WebGLRenderTarget, WebGLRenderer, Group } from 'three'
 import { voidsirenGeometry, voidsirenParts } from '../src/lib/voidsiren/model'
-import { bakeSky, newMoving, noiseTexture, voidsirenMaterial } from '../src/lib/voidsiren/material'
+import { bakeSky, newMoving, noiseTexture, voidsirenMaterials } from '../src/lib/voidsiren/material'
 import { POSE_ORDER, aimCamera, type Box } from '../src/lib/voidsiren/pose'
 
 const W = window as unknown as { __out?: unknown }
 try {
   const force = new URLSearchParams(location.search).get('force') === '1', w = 390, h = 410
   const gl = new WebGLRenderer(), rt = new WebGLRenderTarget(w, h, { type: FloatType, minFilter: NearestFilter, magFilter: NearestFilter })
-  const moving = newMoving(), stuff = voidsirenMaterial(moving, bakeSky(gl), noiseTexture())
+  const moving = newMoving(), stuff = voidsirenMaterials(moving, bakeSky(gl), noiseTexture())
   // Forced in by hand, to know the count sees one: a hundredth of the pixels made no number just before the last line.
-  if (force) stuff.fragmentShader = stuff.fragmentShader.replace('  gl_FragColor = vec4(col, 1.0);', '  if (mod(gl_FragCoord.x, 10.0) < 1.0 && mod(gl_FragCoord.y, 10.0) < 1.0) col = vec3(sqrt(-1.0 - vF.y * vF.y));\n  gl_FragColor = vec4(col, 1.0);')
+  if (force) for (const m of stuff) m.fragmentShader = m.fragmentShader.replace('  gl_FragColor = vec4(col, 1.0);', '  if (mod(gl_FragCoord.x, 10.0) < 1.0 && mod(gl_FragCoord.y, 10.0) < 1.0) col = vec3(sqrt(-1.0 - vF.y * vF.y));\n  gl_FragColor = vec4(col, 1.0);')
   const mesh = new Mesh(voidsirenGeometry(voidsirenParts()), stuff), g = new Group(), scene = new Scene(), cam = new PerspectiveCamera(50, w / h, 0.05, 40)
   mesh.frustumCulled = false
   g.add(mesh); scene.add(g)

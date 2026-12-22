@@ -1,11 +1,11 @@
 /**
- * voidsiren-cost.mjs: what the raised Voidsiren's drawing costs, part by part (scripts/voidsiren-cost.entry.ts), at
+ * voidsiren-cost.mjs: what the Voidsiren's drawing costs (scripts/voidsiren-cost.entry.ts), at
  * 390x844 and twice as sharp. A machine with no graphics chip draws it in software: compare its rows with each other,
  * never with a phone.
  *
  * Usage: start the dev server, then node scripts/voidsiren-cost.mjs [http://localhost:5391/] [out dir]; ROUNDS=9.
  */
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { chromium } from 'playwright'
 
 const BASE = (process.argv[2] ?? 'http://localhost:5391/').replace(/\/$/, ''), OUT = process.argv[3] ?? '/tmp/voidsiren-cost'
@@ -20,6 +20,7 @@ try {
   await page.waitForFunction(() => window.__out, null, { timeout: 900_000, polling: 1000 })
   const out = await page.evaluate(() => window.__out)
   for (const k in out) console.log(`${String(out[k]).padStart(8)}  ${k}`)
-  await page.screenshot({ path: `${OUT}/voidsiren-cost.png` })
+  const side = await page.evaluate(() => window.__side)
+  if (side) writeFileSync(`${OUT}/voidsiren-cost.png`, Buffer.from(side.slice(side.indexOf(',') + 1), 'base64'))
   if (out.error) process.exitCode = 1
 } finally { await browser.close() }

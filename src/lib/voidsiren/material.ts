@@ -14,7 +14,7 @@
  */
 
 import { AddEquation, ClampToEdgeWrapping, CustomBlending, DataTexture, DoubleSide, LinearFilter, Matrix3, Mesh, NoBlending, OneFactor, OrthographicCamera, PlaneGeometry, RGBAFormat, RepeatWrapping, Scene, ShaderMaterial, UnsignedByteType, Vector3, WebGLRenderTarget, ZeroFactor, type WebGLRenderer } from 'three'
-import { BRIDGE_SPREAD, PART, TINES, TINE_SPREAD } from './model'
+import { BRIDGE_SPREAD, PART, STUFFS, TINES, TINE_SPREAD } from './model'
 
 const SKY_W = 384, SKY_H = 384
 /** How blurred each row of the sky's picture is. */
@@ -231,7 +231,12 @@ void main() {
   // Held in range again here: past a face's edge a corner's numbers can come in a little out of theirs.
   vec3 v = dir(vE), n = dir(vN), vv = dir(vV), no = dir(vNo);
   if (dot(n, v) < 0.0) n = -n;
-  float kind = floor(vF.z + 0.5), rough = clamp(vF.y, 0.0, 1.0), emit = clamp(vF.x, 0.0, 4.0), ndv = clamp(dot(n, v), 0.0, 1.0);
+#ifdef STUFF
+  const float kind = float(STUFF);
+#else
+  float kind = floor(vF.z + 0.5);
+#endif
+  float rough = clamp(vF.y, 0.0, 1.0), emit = clamp(vF.x, 0.0, 4.0), ndv = clamp(dot(n, v), 0.0, 1.0);
   vec3 col;
   if (kind == 1.0) col = nacre(vC, n, v, vv, vF.w, emit);
   else if (kind == 2.0) {
@@ -287,13 +292,20 @@ void main() {
   #include <colorspace_fragment>
 }`
 
-/** The instrument's material. `picture` is for its hotbar picture (scripts/voidsiren-icon.mjs). */
-export function voidsirenMaterial(moving: Moving, sky: WebGLRenderTarget, noise: DataTexture, picture = false): ShaderMaterial {
+/**
+ * The instrument's material. `picture` is for its hotbar picture (scripts/voidsiren-icon.mjs). With `stuff` it draws only
+ * faces of that one (model.ts STUFFS) and carries only that one's sums.
+ */
+export function voidsirenMaterial(moving: Moving, sky: WebGLRenderTarget, noise: DataTexture, picture = false, stuff?: number): ShaderMaterial {
   return new ShaderMaterial({
+    defines: stuff === undefined ? {} : { STUFF: stuff },
     vertexShader: VERTEX, fragmentShader: FRAGMENT, side: DoubleSide, toneMapped: false, blending: NoBlending,
     uniforms: { ...moving, uSky: { value: sky.texture }, uNoise: { value: noise }, uPicture: { value: picture ? 1 : 0 } },
   })
 }
+
+/** One for each stuff, for the groups of model.ts voidsirenGeometry: a pixel of pearl never carries the metal's sums. */
+export const voidsirenMaterials = (moving: Moving, sky: WebGLRenderTarget, noise: DataTexture): ShaderMaterial[] => STUFFS.map((stuff) => voidsirenMaterial(moving, sky, noise, false, stuff))
 
 /**
  * The glows: a flat quad round each ringing tine and one round each small light in the frame, light added over the

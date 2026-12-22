@@ -134,15 +134,8 @@ for (const size of process.env.MEASURE ? [] : SIZES) {
   await page.screenshot({ path: `${OUT}/${size.name}-lit.png`, timeout: 180_000 })
   await page.evaluate(() => window.__run())
   check(size.name, 'a touch on a tine sounds', (await page.evaluate(() => window.__heard)) >= 1)
-  // Looking round over it, and walking.
-  const from = await pose(page), wx = size.w / 2, wy = size.h * 0.3
-  await page.mouse.move(wx, wy); await page.mouse.down(); await page.mouse.move(wx + 90, wy, { steps: 6 }); await page.mouse.up()
-  await page.waitForTimeout(700)
-  const to = await pose(page)
-  check(size.name, 'a drag on the scene looks round while raised', from.some((v, i) => Math.abs(v - to[i]) > 0.01))
-  check(size.name, 'and it stays raised', await playing(page))
   if (size.touch) {
-    // One thumb on the stick, the other on a tine.
+    // One thumb on the stick, the other on a tine; before the mouse below, which the game takes for a player with one.
     const cdp = await ctx.newCDPSession(page), send = (type, at) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at.map(([id, x, y]) => ({ id, x, y })) })
     const r = await page.locator('.walkstick-home').boundingBox(), sx = r.x + r.width / 2, sy = r.y + r.height / 2, first = spot[0]
     // Raised, the stick stands over the instrument: clear of its yoke (the box's top edge is where that may begin), the ✕ and the chips.
@@ -164,6 +157,13 @@ for (const size of process.env.MEASURE ? [] : SIZES) {
     await send('touchEnd', []); await page.waitForTimeout(400)
     check(size.name, 'and let go, it stops', !(await page.evaluate(() => document.querySelector('.walkstick__base').classList.contains('is-on'))))
   }
+  // Looking round over it, and walking.
+  const from = await pose(page), wx = size.w / 2, wy = size.h * 0.3
+  await page.mouse.move(wx, wy); await page.mouse.down(); await page.mouse.move(wx + 90, wy, { steps: 6 }); await page.mouse.up()
+  await page.waitForTimeout(700)
+  const to = await pose(page)
+  check(size.name, 'a drag on the scene looks round while raised', from.some((v, i) => Math.abs(v - to[i]) > 0.01))
+  check(size.name, 'and it stays raised', await playing(page))
   const eye = () => page.evaluate(async () => { const e = await import('/src/lib/walkEye.ts'); return [e.walkEye.x + e.walkFrac.x, e.walkEye.y + e.walkFrac.y, e.walkEye.z + e.walkFrac.z] })
   if (!size.touch) {
     // Read as it goes: a finished step can bring the eye's numbers back to where they began.

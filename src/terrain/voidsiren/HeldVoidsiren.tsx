@@ -34,7 +34,7 @@ import { raiseVoidsiren, useVoidsiren, voidsirenReady } from '../../store/useVoi
 import { isVoidsiren } from '../../lib/voidsiren/item'
 import { loadVoidsiren } from '../../lib/voidsiren/loadModel'
 import { TINES, TINE_ROW, tineY, voidsirenGeometry, type VoidsirenParts } from '../../lib/voidsiren/model'
-import { bakeSky, glowMaterial, newMoving, noiseTexture, voidsirenMaterial } from '../../lib/voidsiren/material'
+import { bakeSky, glowMaterial, newMoving, noiseTexture, voidsirenMaterials } from '../../lib/voidsiren/material'
 import { POSE_ORDER, VOIDSIREN_CAMERA, aimCamera, tineAt, tineSpots, type Box, type TineSpot } from '../../lib/voidsiren/pose'
 import { hush, pluckTine, voiceOpen, wakeVoice } from '../../lib/voidsiren/voice'
 import './voidsiren.css'
@@ -89,8 +89,8 @@ function Instrument({ parts, shown, playing, frame }: { parts: VoidsirenParts; s
   const group = useRef<Group>(null)
   const made = useMemo(() => {
     const moving = newMoving(), sky = bakeSky(gl), noise = noiseTexture()
-    const body = voidsirenGeometry(parts), glows = glowGeometry(parts), stuff = voidsirenMaterial(moving, sky, noise), shine = glowMaterial(moving)
-    return { moving, body, glows, stuff, shine, dispose: () => { for (const x of [sky, noise, body, glows, stuff, shine]) x.dispose() } }
+    const body = voidsirenGeometry(parts), glows = glowGeometry(parts), stuff = voidsirenMaterials(moving, sky, noise), shine = glowMaterial(moving)
+    return { moving, body, glows, stuff, shine, dispose: () => { for (const x of [sky, noise, body, glows, ...stuff, shine]) x.dispose() } }
   }, [parts, gl])
   useEffect(() => made.dispose, [made])
   const up = useRef(0), turn = useRef(new Matrix4())

@@ -670,10 +670,21 @@ function drawnOnce(all: Float32Array): { data: Float32Array; index: Uint32Array 
   return { data: data.slice(0, kept * STRIDE), index }
 }
 
-/** Those numbers as a mesh's shape. */
+/** What a face can be of (material.ts), in the order they are drawn: what is mostly in front goes first. */
+export const STUFFS = [2, 1, 0, 3] as const
+const FX = 9
+
+/** Those numbers as a mesh's shape: its faces in a run for each stuff, a group each, nearest first within it. */
 export function voidsirenGeometry({ data, index }: Pick<VoidsirenParts, 'data' | 'index'>): BufferGeometry {
   const g = new BufferGeometry(), all = new InterleavedBuffer(data, STRIDE)
-  g.setIndex(new BufferAttribute(index, 1))
+  const byStuff = new Uint32Array(index.length)
+  let at = 0
+  STUFFS.forEach((stuff, i) => {
+    const start = at
+    for (let f = 0; f < index.length; f += 3) if (Math.round(data[index[f] * STRIDE + FX + 2]) === stuff) { byStuff[at++] = index[f]; byStuff[at++] = index[f + 1]; byStuff[at++] = index[f + 2] }
+    g.addGroup(start, at - start, i)
+  })
+  g.setIndex(new BufferAttribute(byStuff, 1))
   let from = 0
   for (const [name, size] of [['position', 3], ['normal', 3], ['aCol', 3], ['aFx', 4], ['aId', 2], ['aB', 4]] as const) { g.setAttribute(name, new InterleavedBufferAttribute(all, size, from)); from += size }
   return g

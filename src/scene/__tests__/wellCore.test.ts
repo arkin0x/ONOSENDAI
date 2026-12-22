@@ -8,9 +8,9 @@
  */
 import { describe, expect, it } from 'vitest'
 import { Vector3 } from 'three'
-import { CORE_MESH_STEPS, CORE_VERTEX, coreFragment, coreGeometry, coreMeshInset, coreQuads, surfaceAmount } from '../wellCore'
+import { CORE_MESH_STEPS, CORE_VERTEX, coreFragment, coreGeometry, coreMeshInset, coreQuads, latticeAt, surfaceAmount } from '../wellCore'
 import {
-  CELL_LEAST, GRAIN_JITTER, GRAIN_REACH, MARK_CELL, MARK_FADE, MARK_KEEP, ROSE_CELL, ROSE_FADE, ROSE_JITTER, ROSE_REACH, ROSE_SMALL, STAR_JITTER, STAR_REACH, STAR_SHARE, WELL_SURFACE,
+  GRAIN_JITTER, GRAIN_REACH, MARK_CELL, MARK_FADE, MARK_KEEP, ROSE_CELL, ROSE_FADE, ROSE_JITTER, ROSE_REACH, ROSE_SMALL, STAR_JITTER, STAR_REACH, STAR_SHARE, WELL_SURFACE, latticeOf,
 } from '../wellSurface'
 import { CORE_STEPS, coreRadiusOf } from '../../lib/gravityWell/wellRules'
 
@@ -63,7 +63,63 @@ describe('the mesh', () => {
   })
 })
 
-/** The way out of the ball at a face's coordinates s, t (-1 to 1, even by angle), as wsCell and coreGeometry both cut it. */
+describe('the lattice the mesh carries', () => {
+  it('is right at every corner, one face number to a triangle, and spread over a triangle is off by under a hundredth of a gibson and three thousandths of the measure', () => {
+    // The largest core of each step of the mesh: where a triangle is widest in gibsons.
+    for (const rc of [8, 32, 128]) {
+      const g = coreGeometry(rc)
+      const pos = g.getAttribute('position'), lat = g.getAttribute('lattice'), mea = g.getAttribute('measure')
+      const index = g.getIndex()!
+      expect(lat.count).toBe(pos.count)
+      expect(mea.count).toBe(pos.count)
+      const P = [new Vector3(), new Vector3(), new Vector3()], mid = new Vector3()
+      let off = 0, offMeasure = 0, wrongFace = 0
+      // Every fifth triangle (every thirteenth of the finest mesh): each face's corner, edge and middle are among them.
+      const step = 3 * (index.count > 200000 ? 13 : 5)
+      for (let t = 0; t < index.count; t += step) {
+        const ids = [index.getX(t), index.getX(t + 1), index.getX(t + 2)]
+        ids.forEach((id, k) => P[k].fromBufferAttribute(pos, id))
+        const seed = lat.getZ(ids[0])
+        const axis = Math.abs(seed) - 1, sign = Math.sign(seed)
+        // One whole face number to a triangle, and the face is the one the triangle lies on.
+        if (lat.getZ(ids[1]) !== seed || lat.getZ(ids[2]) !== seed || !Number.isInteger(seed) || axis < 0 || axis > 2) wrongFace++
+        for (const p of P) if (!(sign * p.getComponent(Math.min(2, Math.max(0, axis))) > 0.57)) wrongFace++
+        // Inside the triangle: its middle and the middle of each side, where a flat spread is furthest from the truth.
+        for (const w of [[1 / 3, 1 / 3, 1 / 3], [0.5, 0.5, 0], [0, 0.5, 0.5], [0.5, 0, 0.5]]) {
+          mid.set(0, 0, 0)
+          let s = 0, u = 0
+          const m = [0, 0, 0]
+          ids.forEach((id, k) => { mid.addScaledVector(P[k], w[k]); s += lat.getX(id) * w[k]; u += lat.getY(id) * w[k]; m[0] += mea.getX(id) * w[k]; m[1] += mea.getY(id) * w[k]; m[2] += mea.getZ(id) * w[k] })
+          mid.normalize()
+          const truth = latticeAt(mid.x, mid.y, mid.z, axis, sign)
+          off = Math.max(off, Math.hypot(s - truth.s, u - truth.t) * (Math.PI / 4) * rc)
+          offMeasure = Math.max(offMeasure, Math.abs(m[0] - truth.measure[0]), Math.abs(m[1] - truth.measure[1]), Math.abs(m[2] - truth.measure[2]) / (Math.PI / 2))
+        }
+      }
+      expect(wrongFace, `core of ${rc}`).toBe(0)
+      expect(off, `core of ${rc}`).toBeLessThan(0.01)
+      expect(offMeasure, `core of ${rc}`).toBeLessThan(0.003)
+    }
+  })
+
+  it('a core\'s counts are whole, at least 1, and its own: the shader is handed them, it does not work them out a pixel at a time', () => {
+    for (const rc of SIZES) {
+      const [r, marks, roses, share] = latticeOf(rc)
+      expect(r).toBe(rc)
+      for (const c of [marks, roses]) { expect(Number.isInteger(c)).toBe(true); expect(c).toBeGreaterThanOrEqual(1) }
+      expect(share).toBe(rc <= ROSE_SMALL[0] ? 0 : rc >= ROSE_SMALL[1] ? 1 : share)
+      expect(share).toBeGreaterThanOrEqual(0)
+      expect(share).toBeLessThanOrEqual(1)
+    }
+    expect(latticeOf(32)[1]).toBe(Math.floor((32 * Math.PI) / 2 / MARK_CELL + 0.5))
+    expect(WELL_SURFACE).toContain('max(uLattice.y, 1.0)')
+    expect(WELL_SURFACE).toContain('max(uLattice.z, 1.0)')
+    expect(WELL_SURFACE).toContain('float seed = floor(vLattice.z + 0.5);')
+    expect(WELL_SURFACE).not.toMatch(/floor\(rc/)
+  })
+})
+
+/** The way out of the ball at a face's coordinates s, t (-1 to 1, even by angle), as latticeAt and coreGeometry both cut it. */
 const way = (s: number, t: number): Vector3 => new Vector3(1, Math.tan((s * Math.PI) / 4), Math.tan((t * Math.PI) / 4)).normalize()
 
 /** The least room, in gibsons, between a mark's middle and its cell's border, over every cell of a face and every place the jitter may set it. */
@@ -85,34 +141,51 @@ function leastRoom(rc: number, cell: number, jitter: number): number {
   return least
 }
 
-/** The least distance on the ball, as a share of `k` cells, from a mark's place to a point `k` cells from it by the larger of its two lattice coordinates. */
-function leastShare(rc: number, cell: number, jitter: number): number {
+/**
+ * How far off the shader's flat measure of a step from a mark (the mesh's measure, wellCore latticeAt, and wsFlat) is from the true distance on the
+ * ball, as a share of it, at most: steps of `reach` gibsons and half of it, every way round, from marks in the cells of
+ * a face's corner, edge and middle.
+ */
+function flatError(rc: number, cell: number, jitter: number, reach: number): number {
   const count = Math.max(1, Math.floor((rc * Math.PI) / 2 / cell + 0.5))
   const size = (rc * Math.PI) / 2 / count
-  let least = Infinity
-  const cells = count > 12 ? [Math.floor(count / 2), count - 2, count - 1] : [...Array(count).keys()].slice(Math.floor(count / 2))
+  let worst = 0
+  const cells = count > 12 ? [0, 1, Math.floor(count / 2), count - 2, count - 1] : [...Array(count).keys()]
   for (const i of cells) for (const j of cells) for (const ji of [-0.5, 0.5]) for (const jj of [-0.5, 0.5]) {
     const ci = i + 0.5 + ji * jitter, cj = j + 0.5 + jj * jitter
     const at = way((ci / count) * 2 - 1, (cj / count) * 2 - 1)
-    for (const k of [0.05, 0.15, 0.3]) for (let e = 0; e <= 32; e++) {
-      const u = (e / 32) * 2 - 1
-      for (const [ds, dt] of [[u * k, k], [u * k, -k], [k, u * k], [-k, u * k]]) {
-        const s = ((ci + ds) / count) * 2 - 1, t = ((cj + dt) / count) * 2 - 1
-        if (Math.abs(s) <= 1 && Math.abs(t) <= 1) least = Math.min(least, (at.distanceTo(way(s, t)) * rc) / (k * size))
-      }
+    for (let e = 0; e < 32; e++) for (const k of [0.5, 1]) {
+      const dx = (Math.cos((e / 16) * Math.PI) * reach * k) / size, dy = (Math.sin((e / 16) * Math.PI) * reach * k) / size
+      const s = ((ci + dx) / count) * 2 - 1, t = ((cj + dy) / count) * 2 - 1
+      if (Math.abs(s) > 1 || Math.abs(t) > 1) continue
+      const truth = at.distanceTo(way(s, t)) * rc
+      // The measure the mesh carries there (latticeAt) and wsFlat, as the shader has them.
+      const p = way(s, t)
+      const met = latticeAt(p.x, p.y, p.z, 0, 1).measure
+      const q = Math.hypot(((met[2] * rc) / count) * (met[0] * dx + met[1] * dy), ((met[2] * rc) / count) * dy)
+      worst = Math.max(worst, Math.abs(q / truth - 1))
     }
   }
-  return least
+  return worst
 }
 
 describe('the marks', () => {
-  it('a pixel that skips a mark is truly out of its reach: the lattice never squeezes a cell below CELL_LEAST', () => {
+  it('are measured truly: the flat measure a pixel takes of its place from a mark is the distance on the ball, to a fiftieth for a grain or star and a twentieth for a rose', () => {
     for (const rc of [2.5, 3, 4, 8, 16, 32, 64, 128]) {
-      expect(leastShare(rc, MARK_CELL, GRAIN_JITTER)).toBeGreaterThan(CELL_LEAST)
-      if (rc >= ROSE_SMALL[0]) expect(leastShare(rc, ROSE_CELL, ROSE_JITTER)).toBeGreaterThan(CELL_LEAST)
+      expect(flatError(rc, MARK_CELL, GRAIN_JITTER, STAR_REACH[1] * 1.06)).toBeLessThan(rc < 4 ? 0.02 : 0.013)
+      if (rc >= ROSE_SMALL[0]) expect(flatError(rc, ROSE_CELL, ROSE_JITTER, ROSE_REACH)).toBeLessThan(rc < ROSE_SMALL[1] ? 0.05 : 0.03)
     }
-    expect(WELL_SURFACE).toContain(`* ${CELL_LEAST} > L * 1.06 + aa) return;`)
-    expect(WELL_SURFACE).toContain(`* ${CELL_LEAST} > 1.5 + aa) return;`)
+    expect(flatError(32, MARK_CELL, GRAIN_JITTER, STAR_REACH[1] * 1.06)).toBeLessThan(0.002)
+    expect(flatError(32, ROSE_CELL, ROSE_JITTER, ROSE_REACH)).toBeLessThan(0.01)
+    // The lattice's coordinates are even by angle, as the mesh is cut.
+    const at = way(0.3, -0.7)
+    expect(latticeAt(at.x, at.y, at.z, 0, 1).s).toBeCloseTo(0.3, 9)
+    expect(latticeAt(at.x, at.y, at.z, 0, 1).t).toBeCloseTo(-0.7, 9)
+    // The shader's own: the measure it is handed, how wsFlat applies it, and the skips that lean on it.
+    expect(WELL_SURFACE).toContain('vec3 met = vec3(vMeasure.xy, vMeasure.z * uLattice.x);')
+    expect(WELL_SURFACE).toContain('return (met.z / count) * vec2(met.x * d.x + met.y * d.y, d.y);')
+    expect(WELL_SURFACE).toContain('aa >= L || max(abs(q.x), abs(q.y)) > L * 1.06 + aa) return;')
+    expect(WELL_SURFACE).toContain('if (r2 > (1.5 + aa) * (1.5 + aa)) return;')
   })
 
   it('each stays inside its own cell, so no edge of the lattice ever cuts one: cores of every size that show them', () => {
@@ -131,8 +204,16 @@ describe('the marks', () => {
       expect(cell).toBeGreaterThan(MARK_CELL * 0.93)
       expect(cell).toBeLessThan(MARK_CELL * 1.07)
     }
-    // Nothing in the shader scales a mark by the ball: arms are plain gibsons.
-    expect(WELL_SURFACE).toContain(`mix(mix(${GRAIN_REACH[0]}, ${GRAIN_REACH[1]}, size), mix(${STAR_REACH[0]}, ${STAR_REACH[1]}, size), big)`)
+    // Nothing in the shader scales a mark by the ball: arms are plain gibsons, from the least to the most.
+    expect(WELL_SURFACE).toContain(`float L = ${GRAIN_REACH[0]} + `)
+    const L = (size: number, big: number): number => {
+      const m = WELL_SURFACE.match(/float L = ([0-9.-]+) \+ ([0-9.-]+) \* size \+ big \* \(([0-9.-]+) \+ ([0-9.-]+) \* size\);/)!
+      return Number(m[1]) + Number(m[2]) * size + big * (Number(m[3]) + Number(m[4]) * size)
+    }
+    expect(L(0, 0)).toBeCloseTo(GRAIN_REACH[0], 5)
+    expect(L(1, 0)).toBeCloseTo(GRAIN_REACH[1], 5)
+    expect(L(0, 1)).toBeCloseTo(STAR_REACH[0], 5)
+    expect(L(1, 1)).toBeCloseTo(STAR_REACH[1], 5)
     expect(GRAIN_REACH[0]).toBeGreaterThan(0.01)
     expect(STAR_SHARE).toBeLessThan(MARK_KEEP)
   })
@@ -153,7 +234,7 @@ describe('the marks', () => {
     expect(ROSE_FADE[1]).toBeLessThan(60)
     for (const [from, to] of [MARK_FADE, ROSE_FADE, ROSE_SMALL, GRAIN_REACH, STAR_REACH]) expect(from).toBeLessThan(to)
     // Each mark goes as a pixel nears its own width, so the small grains go first.
-    expect(WELL_SURFACE).toContain('1.0 - smoothstep(0.35, 1.0, aa / L)')
+    expect(WELL_SURFACE).toContain('1.0 - smoothstep(0.35, 1.0, aa * iL)')
   })
 })
 
@@ -162,7 +243,7 @@ describe('the shader keeps to the phones\' rules', () => {
 
   it('no smoothstep with its edges reversed or equal', () => {
     const found = [...frag.matchAll(/smoothstep\(\s*(-?[0-9.]+)\s*,\s*(-?[0-9.]+)\s*,/g)]
-    expect(found.length).toBeGreaterThan(8)
+    expect(found.length).toBeGreaterThan(6)
     for (const m of found) expect(Number(m[1]), m[0]).toBeLessThan(Number(m[2]))
     // Every smoothstep of the surface has plain numbers for edges, so the check above sees them all.
     expect([...WELL_SURFACE.matchAll(/smoothstep\(/g)].length).toBe([...WELL_SURFACE.matchAll(/smoothstep\(\s*-?[0-9.]+\s*,\s*-?[0-9.]+\s*,/g)].length)
@@ -175,8 +256,13 @@ describe('the shader keeps to the phones\' rules', () => {
     // Each pixel size is held away from zero before anything is divided by it.
     expect(WELL_SURFACE).not.toMatch(/\/ px\b/)
     for (const m of WELL_SURFACE.matchAll(/float aa = ([^;]+);/g)) expect(m[1]).toBe('max(px, 1e-5)')
-    expect([...WELL_SURFACE.matchAll(/float aa = /g)].length).toBe(2)
-    expect(frag).toContain('float px = clamp(max(length(dFdx(p)), length(dFdy(p))), 1e-5, 1e4);')
+    expect([...WELL_SURFACE.matchAll(/float aa = /g)].length).toBe(1)
+    // Every division: by the pixel size held off zero, by an arm never under GRAIN_REACH[0], by a count never under 1.
+    expect([...WELL_SURFACE.matchAll(/[^/*]\/ [a-zA-Z(]/g)].map((m) => m[0].slice(1))).toEqual(['/ c', '/ L', '/ a'])
+    expect(WELL_SURFACE).toContain('float ia = 1.0 / aa;')
+    expect(WELL_SURFACE).toContain('float iL = 1.0 / L;')
+    expect(frag).toContain('float px = clamp(sqrt(max(dot(px1, px1), dot(px2, px2))), 1e-5, 1e4);')
+    expect(WELL_SURFACE).toContain('float r = r2 * inversesqrt(max(r2, 1e-8));')
     expect(frag).toContain('highp float pl = max(length(P), 1e-6);')
     expect(frag).toContain('highp float el = max(length(toEye), 1e-6);')
   })

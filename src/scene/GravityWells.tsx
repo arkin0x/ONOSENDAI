@@ -19,7 +19,7 @@
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { BackSide, Group, Matrix4, Mesh, PlaneGeometry, ShaderMaterial, Vector3 } from 'three'
+import { BackSide, Group, Matrix4, Mesh, PlaneGeometry, ShaderMaterial, Vector3, Vector4 } from 'three'
 import { useThree } from '@react-three/fiber'
 import type { Position, ViewAxes } from '../lib/space'
 import { useCyberspace } from '../store/useCyberspace'
@@ -31,7 +31,7 @@ import { CRISP_LINE_BLEND } from './shardFaces'
 import { drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
 import { silverUniforms } from './silverEnv'
 import { CORE_VERTEX, coreFragment, coreGeometry, surfaceAmount } from './wellCore'
-import { WELL_SURFACE } from './wellSurface'
+import { WELL_SURFACE, latticeOf } from './wellSurface'
 import { setGoldSkyAxes } from './goldEnv'
 import { makeMirrorKit, mirrorFrame, registerMirrorWell, type MirrorWell } from './wellMirror'
 
@@ -113,7 +113,7 @@ function WellLook({ at, cores, axes, rampKey, ghost = false }: { at: Position; c
   const ring = useRef<Mesh>(null)
   const coreMat = useMemo(() => new ShaderMaterial({
     vertexShader: CORE_VERTEX, fragmentShader: CORE_FRAGMENT,
-    uniforms: { uFade: { value: 0 }, uReflOn: { value: 0 }, uRefl: { value: null }, uReflD: { value: 1 }, uCentre: { value: new Vector3() }, uGib: { value: 1 }, uDetail: { value: 0 }, ...silverUniforms() },
+    uniforms: { uFade: { value: 0 }, uReflOn: { value: 0 }, uRefl: { value: null }, uReflD: { value: 1 }, uCentre: { value: new Vector3() }, uGib: { value: 1 }, uDetail: { value: 0 }, uLattice: { value: new Vector4(1, 1, 1, 0) }, ...silverUniforms() },
     transparent: ghost, depthWrite: !ghost, toneMapped: false, fog: false, ...CRISP_LINE_BLEND,
   }), [ghost])
   const insideMat = useMemo(() => new ShaderMaterial({
@@ -143,6 +143,8 @@ function WellLook({ at, cores, axes, rampKey, ghost = false }: { at: Position; c
   // The mesh it mounts with; each frame sets the one its size asks for (the ghost's size changes on the card).
   const first = useMemo(() => coreGeometry(coreRadiusOf(cores)), [cores])
   // Where the centre is drawn, worked out again only when the drawing's anchor or zoom changes: none in a frame.
+  /** The cores the shader's lattice numbers were last worked out for (scene/wellSurface.ts latticeOf). */
+  const latticeFor = useRef(NaN)
   const placedFor = useRef<{ anchor: Position | null; zoom: number; at: Position | null; axes: ViewAxes | null }>({ anchor: null, zoom: NaN, at: null, axes: null })
   useFrame((state) => {
     const g = group.current
@@ -184,6 +186,7 @@ function WellLook({ at, cores, axes, rampKey, ghost = false }: { at: Position; c
     // fewer on a core too small to carry them.
     coreMat.uniforms.uGib.value = 1 / k
     coreMat.uniforms.uDetail.value = ghost ? 0 : surfaceAmount(coreRadiusOf(n))
+    if (latticeFor.current !== n) { (coreMat.uniforms.uLattice.value as Vector4).fromArray(latticeOf(coreRadiusOf(n))); latticeFor.current = n }
     // The ball's mesh, finer for a larger core, so what is drawn is what you stand on (scene/wellCore.ts coreGeometry).
     const ball = coreGeometry(coreRadiusOf(n))
     if (c.geometry !== ball) c.geometry = ball

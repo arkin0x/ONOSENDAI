@@ -3,7 +3,8 @@
  * for a walker set anywhere on it: the pictures and measurements of scripts/well-surface-shots.mjs. No app, no store,
  * no network.
  */
-import { BufferAttribute, BufferGeometry, Color, FloatType, Mesh, PerspectiveCamera, Points, PointsMaterial, Raycaster, RGBAFormat, Scene, ShaderMaterial, Sphere, SphereGeometry, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget } from 'three'
+import { BufferAttribute, BufferGeometry, Color, FloatType, Mesh, PerspectiveCamera, Points, PointsMaterial, Raycaster, RGBAFormat, Scene, ShaderMaterial, Sphere, SphereGeometry, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget, Vector4 } from 'three'
+import { latticeOf } from '../../src/scene/wellSurface'
 import { coreFragment, coreGeometry, coreMeshInset, coreQuads, CORE_VERTEX, surfaceAmount } from '../../src/scene/wellCore'
 import { silverUniforms, SILVER_FUNCTIONS } from '../../src/scene/silverEnv'
 import { CANDIDATES } from './candidates'
@@ -90,7 +91,7 @@ function material(look: string): ShaderMaterial {
   const frag = name === 'today' ? OLD_FRAGMENT : mask ? coreFragment(CANDIDATES[name]).replace(/void main\(\) \{[\s\S]*$/, MASK_TAIL) : coreFragment(CANDIDATES[name])
   const m = new ShaderMaterial({
     vertexShader: name === 'today' ? OLD_VERTEX : CORE_VERTEX, fragmentShader: frag,
-    uniforms: { uFade: { value: 1 }, uReflOn: { value: 0 }, uRefl: { value: null }, uReflD: { value: 1 }, uCentre: { value: new Vector3() }, uGib: { value: 1 }, uDetail: { value: 1 }, ...silverUniforms() },
+    uniforms: { uFade: { value: 1 }, uReflOn: { value: 0 }, uRefl: { value: null }, uReflD: { value: 1 }, uCentre: { value: new Vector3() }, uGib: { value: 1 }, uDetail: { value: 1 }, uLattice: { value: new Vector4(1, 1, 1, 0) }, ...silverUniforms() },
     toneMapped: false, fog: false,
   })
   materials.set(look, m)
@@ -141,6 +142,7 @@ export function draw(s: Shot): { inset: number; quads: number } {
   ;(m.uniforms.uCentre.value as Vector3).copy(ball.position)
   m.uniforms.uGib.value = 1 / unit
   m.uniforms.uDetail.value = s.detail ?? surfaceAmount(s.rc)
+  ;(m.uniforms.uLattice.value as Vector4).fromArray(latticeOf(s.rc))
   u0.set(...(s.from ?? [0.31, 0.83, 0.46])).normalize()
   t0.set(...(s.toward ?? [0.74, -0.1, -0.66]))
   t0.addScaledVector(u0, -t0.dot(u0)).normalize()

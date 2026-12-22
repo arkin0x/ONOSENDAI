@@ -5,11 +5,11 @@
  *
  * Usage: start the dev server, then
  *   node scripts/well-surface-shots.mjs [http://127.0.0.1:5173/] [out dir] [part ...]
- * Parts (all when none is named): strips, sizes, ways, speed, finite, cost, film. LOOKS=today,inlays picks the looks.
+ * Parts (all when none is named): strips, sizes, ways, beside, speed, finite, cost, film. LOOKS=today,inlays picks the looks.
  * The first argument may be the page itself (a file: address of a bundled copy).
  */
 import { chromium } from 'playwright'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 const [, , URL = 'http://127.0.0.1:5173/', OUT = 'well-surface-shots', ...PARTS] = process.argv
 const part = (p) => PARTS.length === 0 || PARTS.includes(p)
 const LOOKS = (process.env.LOOKS ?? 'today,arcs,inlays,brushed').split(',')
@@ -23,6 +23,24 @@ const WALK = 9.5 // gibsons a second (lib/fluidWalk.ts FLUID_WALK_SPEED)
 const EYE = Number(process.env.EYE ?? 0.875)
 let failed = 0
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++ }
+
+/** The browser's drawing process (its child of type gpu-process): where software drawing spends its time. 0 if not found. */
+function drawingProcess() {
+  for (const d of readdirSync('/proc')) {
+    if (!/^\d+$/.test(d)) continue
+    try {
+      if (!readFileSync(`/proc/${d}/cmdline`, 'utf8').includes('--type=gpu-process')) continue
+      let p = Number(d)
+      for (let k = 0; k < 6 && p > 1; k++) { p = Number(readFileSync(`/proc/${p}/stat`, 'utf8').split(') ')[1].split(' ')[1]); if (p === process.pid) return Number(d) }
+    } catch { /* gone */ }
+  }
+  return 0
+}
+/** Processor time a process has used so far, all threads, ms (ticks of a hundredth of a second). */
+function processorMs(pid) {
+  const f = readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1].split(' ')
+  return (Number(f[11]) + Number(f[12])) * 10
+}
 
 const browser = await chromium.launch({ args: ['--no-sandbox', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--allow-file-access-from-files'] })
 try {
@@ -58,6 +76,24 @@ try {
     await sheet(`${look}-off-10-60`, [walk(look, 32, { eye: 10, down: 60 }), walk(look, 32, { eye: 60, down: 90, fov: 55 })])
     // A core of two gibsons: standing on it, and from six gibsons off.
     await sheet(`${look}-r2`, [walk(look, 2, { down: 35 }), walk(look, 2, { eye: 6, down: 90, fov: 55 })])
+  }
+
+  if (part('beside')) {
+    // The pick as first built beside the lighter one that ships: the same marks in the same places (the roses are set
+    // elsewhere: their place no longer comes from a hash). Walking, looking down at the feet, and from above.
+    for (const [name, more] of [['walk', { walked: 6 }], ['feet', { walked: 6, down: 60 }], ['above', { walked: 6, eye: 5, down: 90 }]]) {
+      await sheet(`first-beside-lighter-${name}-r32`, [walk('inlays-first', 32, more), walk('inlays', 32, more)])
+    }
+    // How far apart the two pictures are, away from any rose: the share of pixels that differ by more than a twentieth.
+    const apart = await page.evaluate(({ a, b }) => {
+      window.well.size(390, 844, 1)
+      window.well.draw(a); const x = window.well.pixels().data.slice()
+      window.well.draw(b); const y = window.well.pixels().data
+      let n = 0
+      for (let i = 0; i < x.length; i += 4) if (Math.abs(x[i] - y[i]) > 13 || Math.abs(x[i + 1] - y[i + 1]) > 13 || Math.abs(x[i + 2] - y[i + 2]) > 13) n++
+      return n / (x.length / 4)
+    }, { a: walk('inlays-first', 32, { walked: 6, down: 60 }), b: walk('inlays', 32, { walked: 6, down: 60 }) })
+    console.log(`first beside lighter, at the feet: ${(apart * 100).toFixed(2)}% of pixels differ by more than a twentieth`)
   }
 
   if (part('sizes')) {
@@ -129,19 +165,42 @@ try {
   }
 
   if (part('cost')) {
-    // What a frame costs with the ball over the lower half of a phone's screen at three drawn pixels to one, the processor slowed four times. Drawn in software here: the share is what counts.
-    const cdp = await ctx.newCDPSession(page)
-    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 })
-    const ms = await page.evaluate(({ looks, shot }) => {
-      window.well.size(390, 844, 3)
-      const out = {}
-      // The least of many short turns, the looks taking turns: this server is busy, and only the least is the shader's own.
-      for (let round = 0; round < 14; round++) for (const look of looks) { const t = window.well.cost({ ...shot, look }, 2); out[look] = Math.min(out[look] ?? Infinity, t) }
-      return out
-    }, { looks: [...new Set(['today', 'none', ...LOOKS.filter((l) => l !== 'today')])], shot: walk('today', 32, { walked: 40, down: 25 }) })
-    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 })
-    console.log('frame cost, 1170 x 2532, ms:', JSON.stringify(Object.fromEntries(Object.entries(ms).map(([k, v]) => [k, +v.toFixed(1)]))))
-    for (const [k, v] of Object.entries(ms)) if (k !== 'today') console.log(`  ${k}: ${(v / ms.today).toFixed(2)} x today`)
+    // What a frame costs with the ball over the lower half of a phone's screen at three drawn pixels to one. Drawn in
+    // software here, on a busy server: the clock on the wall is the least of many short turns, and beside it the
+    // processor time the drawing process itself used (all its threads), which other work on the server does not move.
+    // The share of today's is what counts.
+    const looks = [...new Set(['today', 'none', ...LOOKS.filter((l) => l !== 'today')])]
+    const shot = walk('today', 32, { walked: 40, down: 25 })
+    await page.evaluate(() => window.well.size(390, 844, 3))
+    const drawer = drawingProcess()
+    const wall = {}, used = {}
+    const ROUNDS = 24, EACH = 3
+    for (const look of looks) if (look !== 'none-old-mesh') await page.evaluate(({ shot, look }) => window.well.cost({ ...shot, look }, 1), { shot, look })
+    for (let round = 0; round < ROUNDS; round++) for (const look of looks) {
+      const before = drawer ? processorMs(drawer) : 0
+      // "none-old-mesh": the new shader with no marks on today's mesh, which tells the mesh's share from the shader's.
+      const t = await page.evaluate(({ shot, look, n }) => window.well.cost(look === 'none-old-mesh' ? { ...shot, look: 'none', mesh: 'old' } : { ...shot, look }, n), { shot, look, n: EACH })
+      used[look] = (used[look] ?? 0) + (drawer ? processorMs(drawer) - before : 0) / (ROUNDS * (EACH + 1))
+      wall[look] = Math.min(wall[look] ?? Infinity, t)
+    }
+    const round1 = (o) => JSON.stringify(Object.fromEntries(Object.entries(o).map(([k, v]) => [k, +v.toFixed(1)])))
+    console.log('frame cost, 1170 x 2532, ms on the wall (least):', round1(wall))
+    console.log('frame cost, 1170 x 2532, ms of processor (mean):', round1(used))
+    for (const k of looks) if (k !== 'today') console.log(`  ${k}: ${(wall[k] / wall.today).toFixed(2)} x today on the wall, ${drawer ? (used[k] / used.today).toFixed(2) : '?'} x today by processor`)
+    if (wall['no-tests'] && wall.between) {
+      // A chip that skips what a branch rules out: every pixel pays `between`, and those in reach of a mark the rest.
+      const [ball, reach] = await page.evaluate(({ shot }) => {
+        window.well.draw({ ...shot, look: 'reach:mask' })
+        const { data } = window.well.pixels()
+        let ball = 0, reach = 0
+        for (let i = 0; i < data.length; i += 4) { if (data[i] > 50) ball++; if (data[i] > 240) reach++ }
+        return [ball, reach]
+      }, { shot })
+      const share = reach / Math.max(1, ball)
+      const skipping = (o) => (o.between + share * (o['no-tests'] - o.between)) / o.today
+      console.log(`  pixels of the ball in reach of a mark: ${(share * 100).toFixed(1)}% of ${ball}`)
+      console.log(`  a chip that skips, worked out from the parts: ${skipping(wall).toFixed(2)} x today on the wall, ${drawer ? skipping(used).toFixed(2) : '?'} x today by processor`)
+    }
   }
 
   if (part('film')) {

@@ -1612,10 +1612,9 @@ async function fetchOnce(refs: readonly Reference[], signer: string, resolve: Re
     else { was.n++; was.keys.push(entryKey(ref)); if (far < was.far) was.far = far }
   }
   const near = [...placements.values()].sort((a, b) => (a.far < b.far ? -1 : a.far > b.far ? 1 : 0))
-  // What you wrote yourself in a bag of yours takes no room, and a door whose room is open stays: all of it, and first.
-  const always = (w: (typeof near)[number]): boolean => taken.isYours(authorOf(w.ref)) || taken.isOpenDoor(w.name)
-  const first = near.filter(always)
-  const all = first.length > 0 ? [...first, ...near.filter((w) => !always(w))] : near
+  // What you wrote yourself in a bag of yours takes no room: all of it, and first.
+  const yours = near.filter((w) => taken.isYours(authorOf(w.ref)))
+  const all = yours.length > 0 ? [...yours, ...near.filter((w) => !taken.isYours(authorOf(w.ref)))] : near
   taken.naming(all.map((w) => w.name))
   const events = new Map<string, NostrEvent>()
   if (seen) { seen.events = new Map(); seen.size = 0; seen.taken = {} }
@@ -1668,21 +1667,26 @@ async function fetchOnce(refs: readonly Reference[], signer: string, resolve: Re
       while (!came.has(i)) await new Promise<void>((done) => { wake = done })
       const ev = came.get(i) ?? null
       came.delete(i)
-      // Cut off with the rest: not missing, only more than there is room for.
+      // Cut off with the rest: not missing, only more than there is room for. A known limit of nearest first: this one may be nearer than some that had landed.
       if (!ev && arrivals?.spent) { later.push(all[i]); continue }
       taken.passing(i)
       if (!take(all[i], ev)) { full = true; arrivals?.end() }
     }
   }
-  await read(0, first.length, null)
-  await read(first.length, all.length, new Arrivals(Math.max(EDIT_CHARS, 2 * taken.could())))
+  await read(0, yours.length, null)
+  await read(yours.length, all.length, new Arrivals(Math.max(EDIT_CHARS, 2 * taken.could())))
   // No more room: only what another bag holds here already, which takes none.
   const open = later.filter((w) => taken.has(w.name))
   for (const w of later) if (!taken.has(w.name)) taken.leaveOut(w.name, w.n)
+  const again = new Arrivals(open.reduce((n, w) => n + taken.sizeHeld(w.name), 0) + EDIT_CHARS)
   for (let i = 0; i < open.length; i += ASKED_AT_ONCE) {
     const some = open.slice(i, i + ASKED_AT_ONCE)
-    const got = await Promise.all(some.map((w) => resolve(w.ref).catch(() => null)))
-    for (const [k, w] of some.entries()) { taken.passing(all.length); take(w, got[k]) }
+    const got = await Promise.all(some.map((w) => resolve(w.ref, again).catch(() => null)))
+    for (const [k, w] of some.entries()) {
+      if (!got[k] && again.spent) { taken.leaveOut(w.name, w.n); continue }
+      taken.passing(all.length)
+      take(w, got[k])
+    }
   }
   if (seen) seen.left = taken.left
   return events

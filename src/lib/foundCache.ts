@@ -26,7 +26,8 @@ import { verifyOnce } from './verifiedSigs'
 import { precheck } from './sigCheck'
 import { forgetSealedItems } from './sealed'
 import { BagLeftOut, BagUnreadable, HIDDEN_KIND, ciphertextOf, entryKey, forgetParsedObjects, unbag, type Hidden, type Opening, type Reference, type RegionOrigin, type ResolveReference } from './hidden'
-import { forgetPlaceRoom, giveBack, stillHeld, worthReading, type Turn } from './placeRoom'
+import { Arrivals } from './arrivals'
+import { EDIT_CHARS, forgetPlaceRoom, giveBack, stillHeld, worthReading, type Turn } from './placeRoom'
 import { signalRescan } from './rescanSignal'
 import { bytesToHex, hexToBytes } from './events'
 import type { NostrEvent } from './events'
@@ -326,16 +327,19 @@ export function forgetOpened(budget: number = OPENED_KEPT_CHARS): number {
 /**
  * Whether each reference a kept opening asked about comes to the same event
  * as then: the events by entry (entryKey) when so, else null, and the bag is opened again.
+ * They may bring what they came to then, and an edit's worth more: past that they are not the same, and what is new is
+ * weighed as any reading weighs it.
  */
 async function sameAsBefore(from: Opening, resolve: ResolveReference): Promise<Record<string, NostrEvent> | null> {
   const refs: Record<string, NostrEvent> = {}
   let same = true
+  const arrivals = new Arrivals((from.size ?? 0) + EDIT_CHARS)
   await Promise.all([...(from.events ?? new Map()).values()].map(async (was) => {
-    const ev = await resolve(was.ref).catch(() => null)
+    const ev = await resolve(was.ref, arrivals).catch(() => null)
     if ((ev ? `${ev.id}:${ev.sig}` : null) !== was.from) same = false
     if (ev) for (const k of was.keys) refs[k] = ev
   }))
-  return same ? refs : null
+  return same && !arrivals.spent ? refs : null
 }
 
 /** A bag opened in part says so to the turn it is read in (lib/placeRoom.ts openInTurn), read now or answered from an earlier opening. */

@@ -70,8 +70,8 @@ export interface RoomHost {
   trusts: (author: string) => boolean
   /** Where you stand, or null. */
   at: () => { position: Position; plane: number } | null
-  /** The doors you opened whose rooms are open now: their names (lib/hidden.ts refName) by the address of the bag that holds them, `author:lookup id`. */
-  openDoors?: () => ReadonlyMap<string, ReadonlySet<string>>
+  /** The bags that hold a door you opened and have not closed, by address (`author:lookup id`): the door stands in the bag itself, and its room on the door. */
+  openDoors?: () => ReadonlySet<string>
   /** Take these off the screen, and let go of them. */
   letGo?: (gone: readonly GaveWay[]) => void
 }
@@ -83,7 +83,7 @@ export function setRoomHost(h: RoomHost | null): void { host = h ?? nobody }
 export function standingAt(): { position: Position; plane: number } | null { return host.at() }
 
 interface Pool { chars: number; byAuthor: Map<string, number> }
-interface Held { size: number; bags: number; author: string; pool: Pool | null }
+interface Held { size: number; bags: number; author: string; pool: Pool | null; /** Read as trusted, whoever wrote it (Turn trusted). */ given: boolean }
 /** The cube a bag is sealed to. */
 interface Region { at: Position; height: number; plane: number }
 /** What a bag left out: how many placements, and where you stood and what more it could have taken in then. */
@@ -99,6 +99,13 @@ interface Place {
 }
 
 const newPool = (): Pool => ({ chars: 0, byAuthor: new Map() })
+/** `h` no longer counts in `pool`. */
+function uncount(pool: Pool, h: Held): void {
+  pool.chars -= h.size
+  const left = (pool.byAuthor.get(h.author) ?? 0) - h.size
+  if (left > 0) pool.byAuthor.set(h.author, left)
+  else pool.byAuthor.delete(h.author)
+}
 const places = new Map<string, Place>()
 let leftOut = 0
 const listeners = new Set<() => void>()
@@ -153,16 +160,12 @@ export class BagRoom {
     private readonly place: Place,
     private readonly address: string,
     readonly bag: Pick<NostrEvent, 'id' | 'pubkey' | 'created_at' | 'tags'>,
-    private readonly region: Region | null,
+    readonly region: Region | null,
     private readonly height: number,
     private readonly turn: Turn,
     /** A room behind a door: you opened it by hand, and no scan reads it again, so it never gives way. */
     private readonly stays: boolean,
   ) {}
-
-  private doorsHeld: ReadonlySet<string> | undefined
-  /** Whether `name` is a door whose room is open: it is always taken in, and first, or the room would go with it. */
-  isOpenDoor(name: string): boolean { return (this.doorsHeld ??= host.openDoors?.().get(this.address) ?? new Set()).has(name) }
 
   private get author(): string { return this.bag.pubkey }
   private get own(): boolean { return this.author === host.me() }
@@ -258,13 +261,20 @@ export class BagRoom {
 
   /** Whether `name` is open in this place already. */
   has(name: string): boolean { return this.place.held.has(name) }
+  /** What `name` is counted at in this place, 0 when it is not open. */
+  sizeHeld(name: string): number { return this.place.held.get(name)?.size ?? 0 }
+  /** Whether this reading holds `name`. */
+  holds(name: string): boolean { return this.names.has(name) }
+  /** Whether what it takes in counts with those you follow. */
+  get trusted(): boolean { return this.pool === this.place.trusted }
+  /** The author, for whom it counts. */
+  get by(): string { return this.author }
 
   /** Take `name` in, or say it does not fit. `by`: who wrote it. */
-  take(name: string, size: number, by: string, whatever = false): boolean {
+  take(name: string, size: number, by: string, always = false): boolean {
     if (this.names.has(name)) return true
     // An older version's count changes nothing of the newer one's.
     if (this.superseded) size = Math.max(size, this.place.held.get(name)?.size ?? 0)
-    const always = whatever || this.isOpenDoor(name)
     // Yours, in your own bag: not counted.
     const yours = this.isYours(by)
     const grown = size - (this.place.held.get(name)?.size ?? 0)
@@ -280,7 +290,7 @@ export class BagRoom {
     const was = this.place.held.get(name)
     if (!yours && !always && size - (was?.size ?? 0) > grown) return this.take(name, size, by)
     const pool = was ? was.pool : yours ? null : this.pool
-    const h = was ?? { size: 0, bags: 0, author: this.author, pool }
+    const h = was ?? { size: 0, bags: 0, author: this.author, pool, given: !!this.turn.trusted }
     this.place.held.set(name, h)
     if (pool) {
       pool.chars += size - h.size
@@ -369,10 +379,7 @@ export class BagRoom {
       if (!h || --h.bags > 0) continue
       this.place.held.delete(name)
       if (!h.pool) continue
-      h.pool.chars -= h.size
-      const left = (h.pool.byAuthor.get(h.author) ?? 0) - h.size
-      if (left > 0) h.pool.byAuthor.set(h.author, left)
-      else h.pool.byAuthor.delete(h.author)
+      uncount(h.pool, h)
     }
   }
 }
@@ -391,7 +398,7 @@ function placeKey(outer: Pick<NostrEvent, 'pubkey' | 'tags'>, origin: Origin | u
     return `${origin.plane}:${h}:${origin.at.x >> h}:${origin.at.y >> h}:${origin.at.z >> h}`
   }
   const address = addressOf(outer)
-  for (const [k, p] of places) if (p.bags.has(address)) return k
+  for (const [k, p] of places) if (p.bags.has(address) || p.left.has(address)) return k
   return `d:${address.slice(address.indexOf(':') + 1)}`
 }
 
@@ -402,8 +409,10 @@ export function roomFor(outer: OuterBag, origin: Origin | undefined, height: num
   places.delete(key)
   places.set(key, place)
   if (places.size > PLACES_KEPT) places.delete(places.keys().next().value!)
-  const region = origin && height !== undefined ? { at: origin.at, height, plane: origin.plane } : null
-  return new BagRoom(place, addressOf(outer), outer, region, height ?? 0, turn, stays)
+  const address = addressOf(outer)
+  // Read by its key alone (a SCAN of one held key), it stays where it was read before.
+  const region = origin && height !== undefined ? { at: origin.at, height, plane: origin.plane } : origin ? null : place.bags.get(address)?.region ?? place.left.get(address)?.region ?? null
+  return new BagRoom(place, address, outer, region, height ?? region?.height ?? 0, turn, stays)
 }
 
 /** Whether this very bag is counted now, all it was opened to: what was opened from it before may stand in for reading it again. */
@@ -458,22 +467,25 @@ export function giveBack(gone: (bag: OuterBag) => boolean): void {
 }
 
 /**
- * Whom you follow was heard, or changed: what the bags of those you follow
- * hold is counted with theirs, not with everyone else's, as far as there is
- * room. Whether anything moved.
+ * Whom you follow was heard, or changed: what is held is counted again with
+ * theirs or with everyone else's, nothing read again. What two bags hold is
+ * theirs while one of the two is; what theirs has no room for stays with
+ * everyone else's. Whether anything moved.
  */
 export function recount(): boolean {
   let moved = false
   for (const place of places.values()) {
-    for (const h of place.held.values()) {
-      if (h.pool !== place.others || !host.trusts(h.author) || place.trusted.chars + h.size > PLACE_CHARS) continue
-      for (const [pool, size] of [[place.others, -h.size], [place.trusted, h.size]] as const) {
-        pool.chars += size
-        const now = (pool.byAuthor.get(h.author) ?? 0) + size
-        if (now > 0) pool.byAuthor.set(h.author, now)
-        else pool.byAuthor.delete(h.author)
-      }
-      h.pool = place.trusted
+    for (const [name, h] of place.held) {
+      if (h.pool !== place.others && h.pool !== place.trusted) continue
+      const by = h.given || host.trusts(h.author) ? h.author : [...place.bags.values()].find((b) => b.trusted && b.holds(name))?.by
+      const pool = by === undefined ? place.others : place.trusted
+      if (pool === h.pool && (by ?? h.author) === h.author) continue
+      if (pool === place.trusted && pool !== h.pool && pool.chars + h.size > PLACE_CHARS) continue
+      uncount(h.pool, h)
+      h.pool = pool
+      h.author = by ?? h.author
+      pool.chars += h.size
+      pool.byAuthor.set(h.author, (pool.byAuthor.get(h.author) ?? 0) + h.size)
       moved = true
     }
   }

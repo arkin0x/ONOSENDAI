@@ -559,19 +559,19 @@ describe('a saved find a scan has since read (lib/placeRoom.ts)', () => {
 })
 
 describe('a door you opened, for its bag (lib/placeRoom.ts openDoors)', () => {
-  it('is said by the bag it stands in, by its name there, until it is closed', async () => {
+  it('is said by the bag it stands in, until it is closed', async () => {
     const { found } = await boot()
     const { rememberOpened } = await import('../useOpenedChests')
     const lock = 'a1'.repeat(32)
-    const door = (id: string, tags: string[][], ref?: Hidden['ref']): Hidden => ({ eventId: id, bagId: 'b', lookupId: rk.lookupId, author: 'c'.repeat(64), at, plane: 0, height: 6, createdAt: 1, type: 'chest', chest: { lockPubkey: lock }, inner: { id, tags }, ...(ref ? { ref } : {}) } as unknown as Hidden)
-    const name = `33340:${'c'.repeat(64)}:hall`
-    discovered = { d1: door('d1', [['door', '6']], ['a', name] as unknown as Hidden['ref']), d2: door('d2', [['door', '6']]), box: door('box', []) }
+    const door = (id: string, author: string, tags: string[][]): Hidden => ({ eventId: id, bagId: 'b', lookupId: rk.lookupId, author, at, plane: 0, height: 6, createdAt: 1, type: 'chest', chest: { lockPubkey: lock }, inner: { id, tags } } as unknown as Hidden)
+    const [a, b, c] = ['a', 'b', 'c'].map((x) => x.repeat(64))
+    discovered = { d1: door('d1', a, [['door', '6']]), d2: door('d2', b, [['door', '6']]), box: door('box', c, []) }
     expect(found.openDoors().size).toBe(0)
     for (const id of ['d1', 'd2', 'box']) rememberOpened(ME, id, lock, [])
     // Not the box: nothing stands on it.
-    expect([...found.openDoors()]).toEqual([[`${'c'.repeat(64)}:${rk.lookupId}`, new Set([`a:${name}`, 'd2'])]])
+    expect([...found.openDoors()]).toEqual([`${a}:${rk.lookupId}`, `${b}:${rk.lookupId}`])
     const { writeClosed } = await import('../closedDoors')
     await writeClosed([{ owner: ME, doorId: 'd1', lock, room: '', shut: true }])
-    expect([...found.openDoors().values()]).toEqual([new Set(['d2'])])
+    expect([...found.openDoors()]).toEqual([`${b}:${rk.lookupId}`])
   })
 })

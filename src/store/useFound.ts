@@ -21,7 +21,7 @@
 import { create } from 'zustand'
 import type { NostrEvent } from '../lib/events'
 import type { Hidden, RegionOrigin } from '../lib/hidden'
-import { HIDDEN_KIND, refName } from '../lib/hidden'
+import { HIDDEN_KIND } from '../lib/hidden'
 import { frameBudget, yieldTask } from '../lib/hopStage'
 import { FOUND_BUDGET_BYTES, deletedRows, forgetOpened, foundRow, keepsOver, lookupOf, openRow, originOf, rowKeyOf, setDeletionSink, setFoundSink, toEvict } from '../lib/foundCache'
 import { deleteFound, openFoundDb, readFound, writeFound, type FoundBag } from '../lib/foundDb'
@@ -285,14 +285,13 @@ function dropRows(keys: string[]): void {
   if (changed) useShards.setState({ discovered })
 }
 
-/** The doors you opened and have not closed, by the bag that holds each (lib/placeRoom.ts RoomHost openDoors): their rooms stand on them. */
-export function openDoors(): Map<string, Set<string>> {
+/** The bags that hold a door you opened and have not closed (lib/placeRoom.ts RoomHost openDoors): the door's room stands on it. */
+export function openDoors(): Set<string> {
   const me = useCyberspace.getState().identity.pubkey
-  const out = new Map<string, Set<string>>()
+  const out = new Set<string>()
   for (const h of Object.values(useShards.getState().discovered)) {
     if (h.type !== 'chest' || !h.chest || h.chestId || typeof doorHeightOf(h.inner?.tags) !== 'number' || !openedByHand(me, h.eventId, h.chest.lockPubkey)) continue
-    const address = `${h.author}:${h.lookupId}`
-    out.set(address, (out.get(address) ?? new Set()).add(h.ref ? refName(h.ref) : h.eventId))
+    out.add(`${h.author}:${h.lookupId}`)
   }
   return out
 }
@@ -315,7 +314,7 @@ export const useFound = create<FoundState>((set, get) => ({
         openDoors,
         letGo,
       })
-      // Your follows come after your saved finds: what theirs hold is counted as theirs from then on.
+      // Your follows come after your saved finds, and change: what is held counts with theirs, or no longer does, from then on.
       onFollows(() => { recount() })
       // What a scan was told is deleted leaves storage too, not only the screen.
       setDeletionSink((deletions) => {

@@ -109,6 +109,8 @@ const read = new Set<string>()
 const reading = new Map<string, Promise<boolean>>()
 /** A key just made and not stored yet, by identity: named on a move made meanwhile, but it signs nothing before it is stored. */
 const unstored = new Map<string, string>()
+/** For tests: one more each time everything is forgotten, so what was still being stored brings nothing back. */
+let forgotten = 0
 const listeners = new Set<(owner: string) => void>()
 
 const metaKey = (owner: string): string => `${owner}|builder`
@@ -224,6 +226,7 @@ function hold(owner: string, kept: BuilderRecord | undefined): BuilderRecord | u
 function store(owner: string, also?: (rec: BuilderRecord | undefined) => BuilderRecord | null): Promise<BuilderRecord | null> {
   const db = dbs.get(owner)
   if (!db || !read.has(owner)) return Promise.resolve(null)
+  const was = forgotten
   return new Promise((resolve) => {
     let tx: IDBTransaction | null = null
     let out: BuilderRecord | null = null
@@ -234,12 +237,14 @@ function store(owner: string, also?: (rec: BuilderRecord | undefined) => Builder
       const got = meta.get(metaKey(owner))
       got.onsuccess = () => {
         try {
+          if (forgotten !== was) { stop(); return }
           const rec = hold(owner, inRow(got.result, owner))
           out = also ? also(rec) : rec ?? null
           if (out) meta.put({ key: metaKey(owner), value: out })
         } catch { stop() }
       }
       tx.oncomplete = () => {
+        if (forgotten !== was) { resolve(null); return }
         if (out) unstored.delete(owner)
         if (out && also) { hold(owner, out); told(owner) }
         resolve(out)
@@ -283,7 +288,11 @@ export function readBuilder(owner: string): Promise<boolean> {
 export async function rereadBuilder(owner: string): Promise<void> {
   const db = dbs.get(owner)
   if (!db || !read.has(owner)) return
-  try { hold(owner, inRow(await request(db.transaction([META], 'readonly').objectStore(META).get(metaKey(owner))), owner)) } catch { /* as held */ }
+  const was = forgotten
+  try {
+    const row = await request(db.transaction([META], 'readonly').objectStore(META).get(metaKey(owner)))
+    if (forgotten === was) hold(owner, inRow(row, owner))
+  } catch { /* as held */ }
 }
 
 /** Let go of an identity's database (its field closed). The record stays in memory. */
@@ -490,6 +499,7 @@ export function noteVoidOnRelay(owner: string, pub: string, id: string): void {
 
 /** For tests: forget every record. */
 export function forgetBuilderRecords(): void {
+  forgotten++
   records.clear()
   dbs.clear()
   read.clear()

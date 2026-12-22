@@ -308,6 +308,16 @@ describe('two tabs of one device', () => {
     expect(await a.stored()).toEqual({ current: ka!.current, retired: [], keys: [ka!.current] })
   })
 
+  it('a key not stored yet signs nothing, even once a move naming it is on the relay', async () => {
+    const a = await tab()
+    const making = a.ensureBuilderKey(me)
+    const pub = a.builderRecord(me)!.current!
+    names(a, pub, '1')
+    expect(a.namedKey(me)).toBeNull()
+    await making
+    expect(a.namedKey(me)?.pub).toBe(pub)
+  })
+
   it('RETIRE in one, then the other stores something: the retirement and the new key stay, and the other uses the new key', async () => {
     const a = await tab()
     const old = (await a.ensureBuilderKey(me))!.current!

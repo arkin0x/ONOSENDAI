@@ -48,7 +48,7 @@ for e in only:
             d=CSS[s0:s1];n=brk(d)
             if not n: continue
             muts.append((e['f'],l,name,d.strip()[:110],s0,s1,' '+n)); seen+=1
-            if seen==4: break
+            if seen==3: break
 json.dump(muts,open('/tmp/muts.json','w'))
 if len(sys.argv)>1: 
     print(len(muts),len({(m[0],m[1]) for m in muts})); [print(m[0].split('/')[-1],m[1],'|',m[3],'->',m[6]) for m in muts]; sys.exit()
@@ -60,5 +60,5 @@ def run():
 base=run();o=open('lab-out/csspins.txt','w');print('base',base,file=o,flush=True)
 for f,l,n,d,a,b,new in muts:
     open(S,'w').write(CSS[:a]+new+CSS[b:]);r=run()-base
-    print('SEEN  ' if r else 'UNSEEN',f.split('/')[-1],l,'|',d.replace('\n',' '),'|',len(r),sorted(r)[:2],file=o,flush=True)
+    print(f'{len(r)} seen',l,flush=True);print('SEEN  ' if r else 'UNSEEN',f.split('/')[-1],l,'|',d.replace('\n',' '),'|',len(r),sorted(r)[:2],file=o,flush=True)
 open(S,'w').write(CSS)

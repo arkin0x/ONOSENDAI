@@ -107,13 +107,9 @@ describe('sightLine in a dense build', () => {
     expect(sightLine(from, to, items)).toBeNull()
     // Warm (the index is made once), then time it.
     for (let n = 0; n < 200; n++) sightLine(from, to, items)
-    // The best of ten rounds: a pause of the machine's own lands in some of them, a slow sightLine in all.
-    let each = Infinity
-    for (let round = 0; round < 10; round++) {
-      const t0 = performance.now()
-      for (let n = 0; n < 100; n++) sightLine(from, to, items)
-      each = Math.min(each, (performance.now() - t0) / 100)
-    }
+    const t0 = performance.now()
+    for (let n = 0; n < 1_000; n++) sightLine(from, to, items)
+    const each = (performance.now() - t0) / 1_000
     // About 7 µs here (it was 2 ms with a bigint pass over every shard near the line, and 7.7 KB made a call).
     expect(each).toBeLessThan(0.1)
     // Garbage: what 2,000 calls leave on the heap before any collection, against a collected start.

@@ -7,7 +7,7 @@ parent={}
 for n in p['nodes']:
     for c in n.get('children',[]): parent[c]=n['id']
 def name(n):
-    c=n['callFrame']; u=c['url'].split('/node_modules/')[-1].replace('/ONOSENDAI/',''); return f"{c['functionName'] or '(anon)'} {u}:{c['lineNumber']+1}"
+    c=n['callFrame']; u=c['url'].split('/node_modules/')[-1].replace('/data/repos/onosendai-v2-wt-testsfast/',''); return f"{c['functionName'] or '(anon)'} {u}:{c['lineNumber']+1}"
 fs=collections.Counter(); incl=collections.Counter(); byurl=collections.Counter()
 for i,t in self.items():
     fs[name(nodes[i])]+=t; byurl[nodes[i]['callFrame']['url'].split('/node_modules/')[-1]]+=t

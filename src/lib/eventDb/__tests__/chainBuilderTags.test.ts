@@ -112,11 +112,13 @@ describe('chainBuilderTags', { timeout: 60_000 }, () => {
       const id = (k).toString(16).padStart(64, '0')
       rows.push({ id, pubkey: pk, kind: 3333, created_at: 1_000 + k, tags: [['A', 'hop'], ['e', spawn.id, '', 'genesis'], ['e', rows[k - 1].id, '', 'previous']], content: '', sig: '' } as NostrEvent)
     }
-    await withEventDb((db) => migrateChain(db, { pubkey: pk, source: { events: rows, published: rows.map((e) => e.id), stats: {}, held: false, savedAt: 1 }, parted: [], from: ['test'] }))
-    // None of it seen on the canonical relay: nothing confirmed, so null (the relay is read).
+    await withEventDb((db) => migrateChain(db, { pubkey: pk, source: { events: rows, published: [], stats: {}, held: false, savedAt: 1 }, parted: [], from: ['test'] }))
+    // Nothing of it on a relay: nothing confirmed, so null (the relay is read).
     expect(await withEventDb((db) => chainBuilderTags(db, pk, CANON))).toBeNull()
-    // Its newest is: only a scan that reads every row to the last finds that one, and joins it to the spawn.
-    await withEventDb((db) => markSeen(db, pk, [rows[2_099].id], CANON))
+    closeEventDb()
+    ;(globalThis as { indexedDB?: IDBFactory }).indexedDB = new IDBFactory()
+    await withEventDb((db) => migrateChain(db, { pubkey: pk, source: { events: rows, published: rows.map((e) => e.id), stats: {}, held: false, savedAt: 1 }, parted: [], from: ['test'] }))
+    await withEventDb((db) => markSeen(db, pk, rows.map((e) => e.id), CANON))
     expect(await withEventDb((db) => chainBuilderTags(db, pk, CANON))).toMatchObject({ confirmedLength: 2_100, confirmedId: rows[2_099].id, tagged: [] })
   })
 

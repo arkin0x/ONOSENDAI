@@ -1,11 +1,11 @@
 """One real shard (3 of 4), the same files each way: workers, pool, module cache. Twice each, the order turned round the second time."""
 import subprocess,os,json,time,shutil
 C='.github/suite/vitest.config.mts'
-W={'3 forks (now)':['--maxWorkers=3'],'4 forks':['--maxWorkers=4'],'5 forks':['--maxWorkers=5'],'4 threads':['--maxWorkers=4','--pool=threads'],'3 forks, file cache':['--maxWorkers=3','--experimental.fsModuleCache'],'4 forks, file cache':['--maxWorkers=4','--experimental.fsModuleCache']}
+W={'3 forks (now)':['--maxWorkers=3'],'4 forks':['--maxWorkers=4'],'4 threads':['--maxWorkers=4','--pool=threads'],'3 forks, file cache':['--maxWorkers=3','--experimental.fsModuleCache'],'4 forks, file cache':['--maxWorkers=4','--experimental.fsModuleCache']}
 out=open('lab-out/speed.txt','w')
 def say(x): print(x,flush=True); print(x,file=out,flush=True)
-order=list(W)
-for turn in (order,order[::-1]):
+order=list(W)+['3 forks (now)']
+for turn in (order,):
     for k in turn:
         rep='lab-out/sp.json'
         if os.path.exists(rep): os.remove(rep)

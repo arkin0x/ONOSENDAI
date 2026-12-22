@@ -10,7 +10,7 @@
  * once for the new chain; and the whole IndexedDB record copied twice, once
  * when the action was signed and again when a relay took it.
  *
- * Here, per action on chains of 12 and of 308 actions: no whole build of
+ * Here, per action on chains of 12 and of 1,308 actions: no whole build of
  * the chain at all, and one IndexedDB write for the two saves. The write is
  * still the whole record (one row per event is the coming event store's
  * job), so its size is reported, not held to O(1).
@@ -140,13 +140,13 @@ beforeEach(() => { builds.n = 0 })
 describe('one action, whatever the length of the chain', () => {
   it('never builds the whole chain again, and writes IndexedDB once for its two saves', async () => {
     const small = await measure(12)
-    const long = await measure(308)
+    const long = await measure(1_308)
     for (const r of [small, long]) {
       expect(r.grew).toBe(3)
       expect(r.builds).toBe(0)
       expect(r.puts).toBe(3)
     }
     // Still the whole record per write: the size grows with the chain (the event store's job).
-    console.info(`[chainPerf] IndexedDB characters written per action: ${small.chars[0]} at 12 actions, ${long.chars[0]} at 308`)
+    console.info(`[chainPerf] IndexedDB characters written per action: ${small.chars[0]} at 12 actions, ${long.chars[0]} at 1,308`)
   }, 60_000)
 })

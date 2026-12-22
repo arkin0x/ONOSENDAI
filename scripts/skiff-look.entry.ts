@@ -150,7 +150,7 @@ function main(): void {
     render()
     frame++
     if (frame >= frames) {
-      W.__stats = { ...(stats as object), ...(W.__font === undefined ? {} : { font: W.__font }), ms: Math.round(performance.now() - t0), calls: gl.info.render.calls, ...(q.has('count') ? count() : {}), ...(q.has('time') ? timed() : {}) }
+      W.__stats = { ...(stats as object), ...(W.__font === undefined ? {} : { font: W.__font }), krypton: W.__krypton === true, ms: Math.round(performance.now() - t0), calls: gl.info.render.calls, ...(q.has('count') ? count() : {}), ...(q.has('time') ? timed() : {}) }
       W.__ready = true; if (!q.has('live')) return
     }
     setTimeout(tick, 33)
@@ -163,7 +163,9 @@ W.__t0 = performance.now()
 // this declares it) and the display's light cut.
 void (async () => {
   try {
-    await document.fonts.load("600 20px 'Monaspace Krypton'")
+    const krypton = new FontFace('Monaspace Krypton', "url(/fonts/MonaspaceKrypton-Regular.woff) format('woff')")
+    document.fonts.add(await krypton.load())
+    W.__krypton = document.fonts.check("600 20px 'Monaspace Krypton'")
     const hud = (await import('../src/lib/ships/skiff/hud')) as unknown as { hudFont?: (w: number) => Promise<boolean> }
     if (hud.hudFont) W.__font = await hud.hudFont(num('hudw', 300))
   } catch { /* drawn in what there is */ }

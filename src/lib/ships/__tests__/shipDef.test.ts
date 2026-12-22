@@ -6,74 +6,47 @@
  * joins the bar once, syncs as a tool made (never a granted one), and the
  * throttle's thumb reads as its table says (lib/ships/throttleDrag.ts).
  */
-import { describe, expect, it } from 'vitest'
-import { bytesToHex } from '@noble/hashes/utils.js'
-import { deriveKey, encodeArrangement, isPrize, lookupOf } from '../../blueprint/format'
-import { compile, type SmashDeps } from '../../blueprint/smash'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { isPrize } from '../../blueprint/format'
 import { GAME_GIFTS, SHIP_GIFTS } from '../../blueprint/gameBlueprint'
-import { TOOL_CARD_ORDER, gamePrizeName, toolName, toolWhat } from '../../blueprint/gameCard'
+import { TOOL_CARD_ORDER, toolName, toolWhat } from '../../blueprint/gameCard'
 import { toyGeometryFor, toyModelFor } from '../../blueprint/toyModel'
-import { blockName } from '../../terrain/blocks'
 import { emptyInventory, isShip, ownsShip, placeable, tidyInventory, withShip, withoutGrantedShips } from '../../terrain/terrainDb'
 import { isTool } from '../../terrain/hotbarSlots'
 import { deltaOf, emptyDelta, emptyRecord, inventoryFrom, withDelta } from '../../inventoryRecord'
-import { SHIP_CRUISE_MAX, SHIP_KINDS, SINGULARITY_CORE, SKIFF, isShipItem, isShipPrize, shipByCard, shipByItem, shipKind, shipOfPrize, shipToolName } from '../shipDef'
+import { setShipReleasedForTest } from '../released'
+import { BLUEPRINT_SHIPS, SAILFIN, SHIP_CRUISE_MAX, SHIP_KINDS, SKIFF, isShipItem, isShipPrize, shipByCard, shipByItem, shipKind, shipOfPrize, shipToolName } from '../shipDef'
 import { DETENT_PX, REST_MS, SIDE_DEAD_PX, SIDE_FULL_PX, ThrottleDrag } from '../throttleDrag'
 import { FLUID_RUN_SPEED } from '../../fluidWalk'
 
-const deps: SmashDeps = { known: async () => [], relay: async () => null, remember: () => {}, me: () => 'a'.repeat(64), follows: () => new Set(), muted: () => new Set(), lockHeights: () => [], regionKey: () => null }
 
 describe('the Skiff', () => {
-  it('is the owner\'s three layers: 9 wide, 3 tall, 8 long, 46 blocks', () => {
-    expect(SKIFF.recipe.size).toEqual([9, 3, 8])
-    const counts: Record<string, number> = {}
-    for (const id of SKIFF.recipe.cells) if (id) counts[blockName(id)] = (counts[blockName(id)] ?? 0) + 1
-    expect(counts).toEqual({ Rustband: 14, 'Canopy glass': 10, Frostshale: 8, Umberslate: 4, Cobaltine: 4, Rimeglass: 3, Magmaflow: 2, 'Singularity core': 1 })
-    expect(Object.values(counts).reduce((a, b) => a + b, 0)).toBe(46)
-    // One core, in the middle layer, on the centre line.
-    const at = SKIFF.recipe.cells.indexOf(SINGULARITY_CORE)
-    expect([at % 9, Math.floor(at / 72)]).toEqual([4, 1])
+  it('has no recipe in this code: it is hidden, and no ship has a blueprint to show, list or build', async () => {
+    expect(SKIFF.recipe).toBeUndefined()
+    expect(SKIFF.keyHex).toBeUndefined()
+    expect(SKIFF.lookup).toBeUndefined()
+    expect(SKIFF.unlock).toEqual([])
+    expect(BLUEPRINT_SHIPS).toEqual([])
+    expect(SHIP_GIFTS).toEqual([])
+    // No ship's blueprint is among the gifts every player is checked for: a ship's is given once it is out (released.ts).
+    for (const k of SHIP_KINDS) expect(GAME_GIFTS.some((g) => g.cardId === k.cardId || g.title === k.name)).toBe(false)
+    expect(TOOL_CARD_ORDER).not.toContain(SKIFF.cardId)
+    // Nothing in the source of the ship kinds spells an arrangement out.
+    const fs = await import('node:fs'), path = await import('node:path')
+    const src = fs.readFileSync(path.resolve(__dirname, '../shipDef.ts'), 'utf8')
+    expect(src).not.toMatch(/arrangementFrom|SKIFF_RECIPE|SKIFF_LAYERS/)
   })
 
-  it('has the key and the lookup the format derives from its blocks', async () => {
-    const key = await deriveKey(encodeArrangement(SKIFF.recipe))
-    expect(bytesToHex(key)).toBe(SKIFF.keyHex)
-    expect(await lookupOf(key)).toBe(SKIFF.lookup)
-  }, 60_000)
-
-  it('built, compiles to the ship and nothing else; one block off, it does not', async () => {
-    const got = await compile(SKIFF.recipe, deps)
-    expect(got.found.map((f) => f.prize)).toEqual([{ type: 'tool', tool: 'ship', ship: 'skiff' }])
-    expect(got.lookup).toBe(SKIFF.lookup)
-    expect(got.found[0].name).toBe('The Skiff')
-    const cells = SKIFF.recipe.cells.slice()
-    cells[cells.indexOf(SINGULARITY_CORE)] = 12
-    expect((await compile({ ...SKIFF.recipe, cells }, deps)).found.some((f) => isShipPrize(f.prize))).toBe(false)
-  }, 60_000)
-
-  it('its prize is a prize, named and described, with a toy made from its recipe', () => {
+  it('its prize is a prize, named and described, with its own model for a toy', () => {
     const prize = { type: 'tool', tool: 'ship', ship: 'skiff' } as const
     expect(isPrize(prize)).toBe(true)
     expect(isPrize({ type: 'tool', tool: 'ship' })).toBe(false)
     expect(shipOfPrize(prize)).toBe(SKIFF)
+    expect(isShipPrize(prize)).toBe(true)
     expect(toolName(prize)).toBe('The Skiff')
     expect(toolWhat(prize)).toContain('tap its slot to get in')
-    expect(gamePrizeName(SKIFF.cardId)).toBe('The Skiff')
     expect(toyModelFor(prize)).toBeNull()
-    const g = toyGeometryFor(prize)!()
-    // 46 cubes of 12 triangles.
-    expect(g.positions.length).toBe(46 * 36 * 3)
-  })
-
-  it('its blueprint is one of the game\'s, due once you hold a Singularity core', () => {
-    expect(SHIP_GIFTS).toHaveLength(SHIP_KINDS.length)
-    const gift = GAME_GIFTS.find((g) => g.cardId === SKIFF.cardId)!
-    expect(gift.types).toEqual([SINGULARITY_CORE])
-    expect(gift.recipe).toBe(SKIFF.recipe)
-    expect(gift.lookup).toBe(SKIFF.lookup)
-    expect(TOOL_CARD_ORDER).toContain(SKIFF.cardId)
-    expect(new Set(GAME_GIFTS.map((g) => g.cardId)).size).toBe(GAME_GIFTS.length)
-    expect(new Set(GAME_GIFTS.map((g) => g.lookup)).size).toBe(GAME_GIFTS.length)
+    expect(toyGeometryFor(prize)).not.toBeNull()
   })
 
   it('its numbers keep the shape the owner gave: stationary, three steps faster than a run, then the afterburner', () => {
@@ -83,6 +56,20 @@ describe('the Skiff', () => {
     for (let i = 1; i < SKIFF.steps.length; i++) expect(SKIFF.steps[i]).toBeGreaterThan(SKIFF.steps[i - 1])
     expect(SKIFF.burn).toBeGreaterThan(SKIFF.steps[3])
     expect(SHIP_CRUISE_MAX).toBe(SKIFF.steps[3])
+  })
+
+  it('the Sailfin, the starter: slower everywhere, livelier, softer into the afterburner, and the one that runs out', () => {
+    expect(SHIP_KINDS).toEqual([SAILFIN, SKIFF])
+    expect(SAILFIN).toMatchObject({ id: 'sailfin', name: 'The Sailfin', steps: [0, 14, 18, 22], burn: 36, power: 'glowcore' })
+    expect(SAILFIN.steps[1]).toBeGreaterThan(FLUID_RUN_SPEED)
+    expect(SAILFIN.steps[3]).toBeLessThan(SKIFF.steps[2])
+    expect(SAILFIN.accel).toBeGreaterThan(SKIFF.accel)
+    expect(SAILFIN.decel).toBeGreaterThan(SKIFF.decel)
+    expect(SAILFIN.burnEase).toBeGreaterThan(SKIFF.burnEase)
+    expect(SAILFIN.thrust).toBeLessThan(SKIFF.thrust)
+    expect(SKIFF.power ?? 'singularity').toBe('singularity')
+    expect(SAILFIN.itemId).not.toBe(SKIFF.itemId)
+    expect(isShipItem(SAILFIN.itemId)).toBe(true)
   })
 
   it('is found by its id, its item and its card', () => {
@@ -95,6 +82,10 @@ describe('the Skiff', () => {
 })
 
 describe('a ship in the inventory', () => {
+  // A made ship is one whose kind is out (../released.ts); what a made one is while its kind is shut: shipReleased.test.ts.
+  beforeEach(() => { for (const k of SHIP_KINDS) setShipReleasedForTest(k.id) })
+  afterEach(() => { setShipReleasedForTest() })
+
   it('joins the bar in the first empty slot, once, and is a tool that places nothing', () => {
     const inv = withShip({ ...emptyInventory(), hotbar: [5, 0, 0, 0, 0, 0, 0, 0, 0], counts: { 5: 3 } }, SKIFF)
     expect(inv.hotbar[1]).toBe(SKIFF.itemId)
@@ -104,6 +95,20 @@ describe('a ship in the inventory', () => {
     expect(isTool(inv.hotbar[1])).toBe(true)
     expect(ownsShip(inv, 'skiff')).toBe(true)
     expect(placeable({ ...inv, slot: 1 })).toBeNull()
+  })
+
+  it('with the bar full it takes the first slot whose block has run out; with none it waits in the bag, and nothing is pushed off', () => {
+    const full = { ...emptyInventory(), hotbar: [5, 6, 7, 8, 9, 10, 11, 12, 13], counts: { 5: 3, 6: 1, 8: 2, 9: 1, 10: 1, 11: 1, 12: 1, 13: 1 } }
+    const inv = withShip(full, SKIFF)
+    expect(inv.hotbar).toEqual([5, 6, SKIFF.itemId, 8, 9, 10, 11, 12, 13])
+    expect(inv.slot).toBe(full.slot)
+    const none = withShip({ ...full, counts: { ...full.counts, 7: 4 } }, SKIFF)
+    expect(none.hotbar).toEqual(full.hotbar)
+    expect(none.ships).toEqual({ skiff: 'made' })
+    expect(ownsShip(none, 'skiff')).toBe(true)
+    // A tool's slot is never one that has run out.
+    const tools = withShip({ ...full, hotbar: [SAILFIN.itemId, 6, 1000, 8, 9, 10, 11, 12, 13], counts: { ...full.counts }, ships: { sailfin: 'made' } }, SKIFF)
+    expect(tools.hotbar).toEqual([SAILFIN.itemId, 6, 1000, 8, 9, 10, 11, 12, 13])
   })
 
   it('made beats granted, and taking the grant away leaves a made ship alone', () => {
@@ -184,23 +189,10 @@ describe('a thumb on the throttle', () => {
 })
 
 describe('the two halves of the Skiff', () => {
-  it('the look side\'s blocks are the recipe\'s, block for block', async () => {
-    const { FIRST_SHIP_BLOCKS, FIRST_SHIP_SEAT, FIRST_SHIP_CORE } = await import('../look/firstShip')
-    const min = [0, 1, 2].map((a) => Math.min(...FIRST_SHIP_BLOCKS.map((b) => b[a])))
-    const [sx, , sz] = SKIFF.recipe.size
-    const cells = new Uint16Array(SKIFF.recipe.cells.length)
-    for (const [x, y, z, id] of FIRST_SHIP_BLOCKS) cells[(x - min[0]) + (z - min[2]) * sx + (y - min[1]) * sx * sz] = id
-    expect(Array.from(cells)).toEqual(Array.from(SKIFF.recipe.cells))
-    // The seat is the empty cell in front of the core.
-    const at = (p: readonly [number, number, number]): number => SKIFF.recipe.cells[(p[0] - min[0]) + (p[2] - min[2]) * sx + (p[1] - min[1]) * sx * sz]
-    expect(at(FIRST_SHIP_CORE)).toBe(SINGULARITY_CORE)
-    expect(at(FIRST_SHIP_SEAT)).toBe(0)
-  })
-
   it('the flight is handed to the look in its own shape, a turn to the right as its negative', async () => {
     const { toLookState } = await import('../looks')
     const { makeShipFlightState } = await import('../look/shipFlightState')
-    const out = toLookState(makeShipFlightState(1), { seated: true, kind: 'skiff', step: 2, speed: 20, asked: 24, top: 64, burn: 0.5, yawRate: 1.5, pitchRate: 0.2, strafe: -1, lift: 1, reverse: false }, SKIFF.steps)
-    expect(out).toEqual({ seated: true, step: 2, speed: 20, speedAsked: 24, topSpeed: 64, burn: 0.5, yawRate: -1.5, pitchRate: 0.2, strafe: -1, lift: 1, steps: SKIFF.steps })
+    const out = toLookState(makeShipFlightState(1), { seated: true, kind: 'skiff', step: 2, speed: 20, asked: 24, top: 64, burn: 0.5, yawRate: 1.5, pitchRate: 0.2, strafe: -1, lift: 1, reverse: false, fuel: 0.5, fuelLow: false, fuelEmpty: false, thrustShare: 1 }, SKIFF.steps)
+    expect(out).toMatchObject({ seated: true, step: 2, speed: 20, speedAsked: 24, topSpeed: 64, burn: 0.5, yawRate: -1.5, pitchRate: 0.2, strafe: -1, lift: 1, steps: SKIFF.steps, fuel: 0.5, fuelLow: false, fuelEmpty: false, parked: false, brake: 0 })
   })
 })

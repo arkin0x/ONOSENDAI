@@ -27,7 +27,9 @@
  * |---|---|
  * | its slot tapped again (or its number key) | out |
  * | another slot chosen, its slot emptied or moved off, the ship no longer yours (a grant taken away) | out |
- * | TERRAIN left, WALK ended, a VIEW, a spectation, history: anything that takes your head or the hotbar away | out |
+ * | VIEW behind you (store/followView.ts) | nothing: seated, at the controls, cruising |
+ * | the camera lets go of you, or a VIEW of somewhere else | the throttle goes to zero; still seated, parked where you are until RECALL or GO (`parked`) |
+ * | TERRAIN left, WALK ended, a spectation, history, a ride: anything else that takes your head or the hotbar away | out |
  * | a derez or another identity | out |
  * | the device goes offline | out |
  * | the page hidden, the window loses focus, WALK's input closes (a modal, the menu) | the throttle goes to zero; still seated |
@@ -36,8 +38,10 @@
  */
 
 import { create } from 'zustand'
+import { pullOut } from './wellPull'
 import { shipDrive, resetShipDrive } from '../lib/ships/drive'
 import { shipFlight, shipLook } from '../lib/ships/flight'
+import { EMPTY_CRAWL, EMPTY_DECEL } from '../lib/ships/fuel'
 import type { ShipKind } from '../lib/ships/shipDef'
 import type { Position } from '../lib/space'
 import { walkFacing } from '../lib/walkEye'
@@ -46,7 +50,9 @@ import { shipGravityHold, useWalk } from './useWalk'
 import { shipInHand, useTerrain } from './useTerrain'
 import { fluidMotion } from './walkFluid'
 import { heldLevel, heldNow, holdReleaseAll } from './walkHold'
+import { crossingNow, onCrossed } from './followView'
 import { walkInputOpen } from './walkInput'
+import { fuelEnter, fuelExit, fuelFrame, fuelNews, fuelStop, shipFuel } from './shipFuel'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 
 export interface ShipState {
@@ -79,6 +85,10 @@ function apply(): void {
   shipDrive.thrust = k.thrust
   shipDrive.accel = k.accel
   shipDrive.decel = k.decel
+  if (!shipFuel.empty) return
+  // Dry (lib/ships/fuel.ts): it slows gently to a crawl, never all at once; asked to stop, it brakes as ever.
+  shipDrive.cap = EMPTY_CRAWL
+  if (shipDrive.cruise !== 0) shipDrive.decel = Math.min(k.decel, EMPTY_DECEL)
 }
 
 /**
@@ -103,9 +113,11 @@ export function enterShip(kind: ShipKind): boolean {
   holdReleaseAll()
   gravityWas = useWalk.getState().gravity
   shipGravityHold(true)
+  pullOut()
   resetShipDrive()
   shipDrive.seated = true
   useShip.setState({ seated: kind, step: 0, burn: false, reverse: false })
+  fuelEnter(kind, useCyberspace.getState().identity.pubkey)
   apply()
   last.at = null
   last.valid = false
@@ -118,7 +130,10 @@ export function enterShip(kind: ShipKind): boolean {
 /** Get out. The walk goes on from where you are, on foot: what it owes lands as any walk's does. */
 export function exitShip(): void {
   const kind = useShip.getState().seated
+  parked = false
   if (!kind) return
+  fuelExit()
+  pushSide(0)
   resetShipDrive()
   useShip.setState({ seated: null, step: 0, burn: false, reverse: false })
   shipGravityHold(false, gravityWas)
@@ -154,7 +169,7 @@ export function stepThrottle(by: 1 | -1): void {
 /** The afterburner held or let go: let go, the throttle is the step it was on. */
 export function holdBurn(on: boolean): void {
   const s = useShip.getState()
-  if (!s.seated || s.burn === on) return
+  if (!s.seated || s.burn === on || (on && shipFuel.empty)) return
   useShip.setState({ burn: on, reverse: on ? false : s.reverse })
   apply()
 }
@@ -167,16 +182,26 @@ export function holdReverse(on: boolean): void {
   apply()
 }
 
-/** The throttle's side push, -1 (left) to 1 (right): a phone's thumb. */
+/** The thumb's sideways push as it stands, before anything made of it. */
+let push = 0
+/** A finger is on the throttle (hud/ShipThrottle.tsx): another's stray on the scene lets go of you less easily (scene/Scene.tsx). */
+export const shipThumb = { on: false }
+
+/**
+ * The throttle's side push, -1 (left) to 1 (right): a phone's thumb. Always the side thrusters, from the seat and from
+ * behind the ship in VIEW alike (owner, 2026-12-22: "pulling the throttle left and right only turns, it doesnt
+ * strafe"). LOOK, or the mouse, turns the ship. So a thumb held through a press of VIEW goes on sliding, unchanged.
+ */
 export function pushSide(x: number): void {
-  shipDrive.side = useShip.getState().seated ? Math.max(-1, Math.min(1, x)) : 0
+  push = useShip.getState().seated ? Math.max(-1, Math.min(1, x)) : 0
+  shipDrive.side = push
 }
 
 /** All stop: the throttle to zero, everything held let go. Still seated. */
 export function allStop(): void {
   const s = useShip.getState()
   if (!s.seated) return
-  shipDrive.side = 0
+  pushSide(0)
   if (s.step !== 0 || s.burn || s.reverse) { useShip.setState({ step: 0, burn: false, reverse: false }); apply() }
 }
 
@@ -190,6 +215,12 @@ shipDrive.onWall = () => {
   const moving = useShip.getState().step !== 0 || useShip.getState().burn || useShip.getState().reverse
   allStop()
   if (moving) useToast.getState().show({ label: 'SHIP STOPPED', meta: SHIP_LINE_MESSAGE, mark: 'walk', ms: BRIEF_TOAST_MS * 2 })
+}
+/** The tank ran dry, or has fuel again (store/shipFuel.ts): the afterburner goes out, and what the drive may ask for changes. */
+fuelNews.onEmpty = (empty) => {
+  if (empty) holdBurn(false)
+  else shipDrive.cap = Infinity
+  apply()
 }
 shipDrive.onGravity = (on) => {
   gravityWas = on
@@ -210,6 +241,7 @@ export function tickShip(now: number = performance.now()): void {
   last.at = now
   // A modal or the menu up: nothing flies under it, and nothing flies on when it closes.
   if (!walkInputOpen()) allStop()
+  fuelFrame(dt)
   writeFlight(dt)
   try { shipLook(s.seated.id).sound?.update(shipFlight, dt) } catch { /* a sound that fails never stops the ship */ }
 }
@@ -219,15 +251,17 @@ function writeFlight(dt: number): void {
   const k = s.seated
   const f = shipFlight
   if (!k) {
-    f.seated = false; f.kind = ''; f.step = 0; f.speed = 0; f.asked = 0; f.top = 0; f.burn = 0; f.yawRate = 0; f.pitchRate = 0; f.strafe = 0; f.lift = 0; f.reverse = false
+    f.seated = false; f.parked = false; f.kind = ''; f.step = 0; f.speed = 0; f.asked = 0; f.top = 0; f.burn = 0; f.yawRate = 0; f.pitchRate = 0; f.strafe = 0; f.lift = 0; f.reverse = false
+    f.fuel = 1; f.fuelLow = false; f.fuelEmpty = false; f.thrustShare = 1
     return
   }
   const m = fluidMotion()
   f.seated = true
+  f.parked = parked
   f.kind = k.id
   f.step = s.step
   f.speed = Math.hypot(m.velocity.x, m.velocity.y, m.velocity.z) * m.stepGibsons
-  f.asked = s.reverse ? 0 : s.burn ? k.burn : k.steps[s.step] ?? 0
+  f.asked = Math.min(shipDrive.cap, s.reverse ? 0 : s.burn ? k.burn : k.steps[s.step] ?? 0)
   f.top = k.burn
   const toward = s.burn ? 1 : 0
   const ease = k.burnEase > 0 && dt > 0 ? dt / k.burnEase : 1
@@ -235,6 +269,10 @@ function writeFlight(dt: number): void {
   f.strafe = Math.max(-1, Math.min(1, heldLevel().strafe + shipDrive.side))
   f.lift = heldNow().vert
   f.reverse = s.reverse
+  f.fuel = shipFuel.gauge
+  f.fuelLow = shipFuel.low
+  f.fuelEmpty = shipFuel.empty
+  f.thrustShare = Math.min(1, shipDrive.cap / k.burn)
   // The look's turn, read off the walk's own facing (lib/walkEye.ts): how far the level right vector swung since the
   // last frame (yaw, positive to the right), and the nose's rise against the screen's up (pitch).
   const up = (useCyberspace.getState().screenAxes ?? useCyberspace.getState().axes()).up
@@ -274,9 +312,32 @@ function stopFrames(): void {
 // ---------------------------------------------------------------------------
 // The ways out (the table above).
 
+/** Seated with the camera away from you in a free VIEW, the throttle at zero: at the controls again on RECALL or GO. */
+let parked = false
+export function shipParked(): boolean {
+  return parked
+}
+
+/** Whether you may stay in the seat, away from the controls: in a VIEW of your own, nobody watched, no history, no ride. */
+function mayPark(): boolean {
+  const cs = useCyberspace.getState()
+  return cs.viewing() && cs.spectate === null && cs.exploreIndex === null && cs.transit === null
+}
+
+/** At the controls, parked, or out: asked at every change that could take you from them, and as a crossing ends. */
+function settleSeat(): void {
+  if (!useShip.getState().seated || crossingNow()) return
+  if (canSit()) { parked = false; return }
+  if (!mayPark()) { exitShip(); return }
+  if (!parked) { parked = true; allStop() }
+}
+onCrossed(settleSeat)
+
 useTerrain.subscribe((t) => {
   const seated = useShip.getState().seated
-  if (seated && (!t.active || shipInHand(t.inventory)?.id !== seated.id)) exitShip()
+  if (!seated) return
+  if (shipInHand(t.inventory)?.id !== seated.id) exitShip()
+  else if (!t.active) settleSeat()
 })
 
 useCyberspace.subscribe((s, prev) => {
@@ -285,11 +346,13 @@ useCyberspace.subscribe((s, prev) => {
   // a first flight is, and that takes nobody out of the seat.
   // (WALK's own rule: store/useWalk.ts.)
   const derez = prev.events.length > 0 && s.genesisId !== prev.genesisId
-  if (!s.walking || !s.atHead() || s.identity.pubkey !== prev.identity.pubkey || derez) exitShip()
+  if (s.identity.pubkey !== prev.identity.pubkey || derez) { exitShip(); return }
+  if (crossingNow()) { if (!s.walking || !s.atHead()) allStop(); return }
+  if (parked || !s.walking || !s.atHead()) settleSeat()
 })
 
 /** The page is hidden or the window lost focus: nothing cruises unseen. Still seated. */
-export function shipPageAway(): void { allStop() }
+export function shipPageAway(): void { allStop(); fuelStop() }
 /** The device went offline: out, on foot, where WALK's own offline handling takes over. */
 export function shipOffline(): void { exitShip() }
 

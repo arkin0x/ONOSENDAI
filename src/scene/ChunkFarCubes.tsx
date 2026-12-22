@@ -7,7 +7,7 @@
  *
  * Each box fades in where its chunk's blocks drop out: every pixel of it by
  * its own distance from the nearer of you and the look centre, across the band
- * the blocks drop in (terrain/fieldRing.ts fieldEdge), so blocks and box
+ * the blocks drop in (terrain/fieldRing.ts ringEdge), so blocks and box
  * cross over smoothly as you walk away, and a box never shows over blocks
  * still drawn in full. Past the boxes' reach (the fog's end) they are gone in
  * the fog, and fade away before it anyway. Near the camera they all but vanish
@@ -19,7 +19,8 @@
  * with the scene's own fog (radial, as everything else, scene/radialFog.ts)
  * and gone with it. No outline, no label. It never blooms: the bloom's tag
  * under it is dimmed by as much as it hides (scene/worldBloom.tsx). A box
- * takes no tap.
+ * takes no tap. Where a chunk's far copy comes (scene/FarCopies.tsx) its box
+ * leaves over the same time the copy takes to come (FAR_COME_MS).
  *
  * A box never hides anything and never covers anything see-through. It draws
  * after the solid shard faces and before everything see-through
@@ -55,8 +56,8 @@ import { SHADE } from '../lib/terrain/mesh'
 import { TerrainWorld, type ChunkSlot } from '../lib/terrain/world'
 import type { ViewAxes } from '../lib/space'
 import { tvIsOn } from '../store/tvOn'
-import { fieldEdge } from '../terrain/fieldRing'
-import { farDrawn } from '../terrain/farTerrain'
+import { ringEdge } from '../terrain/fieldRing'
+import { FAR_COME_MS, farDrawn } from '../terrain/farTerrain'
 import {
   CUBE_APPEAR_MS, CUBE_CAM_BLEND, CUBE_CAM_CLEAR, CUBE_CAM_LOOK_CLEAR, CUBE_CAM_LOOK_FULL, CUBE_FADE_OUT, CUBE_GREY, CUBE_OPACITY, ExtentMemory, boxFor, contentBox, cubeReach, pickCubes, smooth, type CellBox, type KnownChunk,
 } from '../terrain/farCubes'
@@ -218,6 +219,8 @@ export function ChunkFarCubes({ axes }: { axes: ViewAxes }): JSX.Element {
   const camField = useMemo(() => new Vector3(), [])
   const inverse = useMemo(() => new Matrix4(), [])
   const appearing = useRef(false)
+  /** The boxes whose chunk's far copy has come in their place, and since when: each leaves as the copy comes (scene/FarCopies.tsx), never at once. */
+  const leaving = useRef(new Map<string, { k: KnownChunk; t: number; from: number }>())
 
   useEffect(() => () => {
     const b = buf.current
@@ -237,7 +240,7 @@ export function ChunkFarCubes({ axes }: { axes: ViewAxes }): JSX.Element {
     const p = pickedFor.current
     if (p.field !== s) {
       // Another field (identity, plane, far away): nothing of the old one stands.
-      extents.clear(); offsets.current.clear(); born.current.clear(); picked.current.length = 0
+      extents.clear(); offsets.current.clear(); born.current.clear(); leaving.current.clear(); picked.current.length = 0
       p.field = s; p.version = -1; p.ref = ''; placed.current.anchor = null
     }
     const now = performance.now()
@@ -255,7 +258,7 @@ export function ChunkFarCubes({ axes }: { axes: ViewAxes }): JSX.Element {
     const look = lookCell(s)
     if (look !== w.look) { w.look = look; w.lookKey = look ? TerrainWorld.chunkOf(look[0], look[1], look[2]).join(',') : '' }
     const c = w.chunk
-    const [near, far] = fieldEdge()
+    const [near, far] = ringEdge()
     const fog = state.scene.fog as { far?: number } | null
     const reach = cubeReach(fog && typeof fog.far === 'number' ? fog.far * 2 ** zoom : Infinity)
     const others = othersVersion()
@@ -265,10 +268,14 @@ export function ChunkFarCubes({ axes }: { axes: ViewAxes }): JSX.Element {
       p.far = farDrawn.version
       p.ref = w.chunkKey; p.look = w.lookKey; p.reach = reach; p.near = near; p.version = s.version; p.others = others; p.at = now
       ref.current = c
-      const before = new Set(picked.current.map((k) => k.key))
+      const before = new Map(picked.current.map((k) => [k.key, k] as const))
       pickCubes(known(s), you, look, near, reach, picked.current)
       const now2 = new Set<string>()
-      for (const k of picked.current) { now2.add(k.key); if (!before.has(k.key) && !born.current.has(k.key)) born.current.set(k.key, now) }
+      for (const k of picked.current) { now2.add(k.key); if (!born.current.has(k.key)) born.current.set(k.key, now) }
+      const lv = leaving.current
+      for (const key of now2) lv.delete(key)
+      for (const [key, k] of before) if (!now2.has(key) && !lv.has(key) && farDrawn.keys.has(key)) lv.set(key, { k, t: now, from: smooth(0, 1, (now - (born.current.get(key) ?? 0)) / CUBE_APPEAR_MS) })
+      for (const [key, l] of lv) if (now - l.t < FAR_COME_MS) picked.current.push(l.k); else lv.delete(key)
       for (const key of [...born.current.keys()]) if (!now2.has(key)) born.current.delete(key)
       const n = picked.current.length
       if (n > b.capacity) {
@@ -315,9 +322,12 @@ export function ChunkFarCubes({ axes }: { axes: ViewAxes }): JSX.Element {
       let still = false
       const list = picked.current, ord = order.current, ap = b.appear
       for (let i = 0; i < ord.length; i++) {
-        const t0 = born.current.get(list[ord[i]!]!.key) ?? 0
-        const v = smooth(0, 1, (now - t0) / CUBE_APPEAR_MS)
-        if (v < 1) still = true
+        const key = list[ord[i]!]!.key
+        const l = leaving.current.get(key)
+        const v = l ? l.from * (1 - smooth(0, 1, (now - l.t) / FAR_COME_MS)) : smooth(0, 1, (now - (born.current.get(key) ?? 0)) / CUBE_APPEAR_MS)
+        // Those that have left are dropped at the next pick, asked for now.
+        if (l && v <= 0) p.ref = ''
+        else if (v < 1) still = true
         ap[i] = v
       }
       b.mesh.geometry.getAttribute('aAppear').needsUpdate = true

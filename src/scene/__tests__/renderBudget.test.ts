@@ -62,6 +62,30 @@ describe('the ratio follows the frames', () => {
     expect(g.ratio).toBe(TOUCH_MIN_DPR)
   })
 
+  it('says it is spent only at the lowest ratio with frames still slow, and counts afresh once eased', () => {
+    const g = new DprGovernor(1.25)
+    expect(g.spent).toBe(false)
+    const a = run(g, 0, SLOW_WINDOWS * WINDOW_MS + 100, 40)
+    expect(a.changes).toEqual([1])
+    // Just stepped to the lowest: not spent until as many slow windows again at it.
+    expect(g.spent).toBe(false)
+    const b = run(g, a.at, (SLOW_WINDOWS - 1) * WINDOW_MS - 200, 40)
+    expect(g.spent).toBe(false)
+    const c = run(g, b.at, 2 * WINDOW_MS, 40)
+    expect(g.spent).toBe(true)
+    g.eased()
+    expect(g.spent).toBe(false)
+    const d = run(g, c.at, SLOW_WINDOWS * WINDOW_MS + 200, 40)
+    expect(g.spent).toBe(true)
+    // Frames that are fine again: no longer spent.
+    run(g, d.at, 2 * WINDOW_MS, 22)
+    expect(g.spent).toBe(false)
+    // A fast phone at its top ratio is never spent, nor a slow one that still has a ratio to give.
+    const fast = new DprGovernor(1.5)
+    run(fast, 0, 60_000, 16)
+    expect(fast.spent).toBe(false)
+  })
+
   it('holds at 30 to 55 frames a second: neither slow nor fast', () => {
     const g = new DprGovernor(1.5)
     expect(run(g, 0, 30_000, 22).changes).toEqual([])

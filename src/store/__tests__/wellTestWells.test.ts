@@ -51,7 +51,7 @@ const flush = async (): Promise<void> => { for (let i = 0; i < 30; i++) await Pr
 const wellsOf = (owner: string) => useGravityWells.getState().owners.find((o) => o.owner === owner)?.wells ?? []
 
 function room(): RoomBags {
-  return { lookupId: LOOKUP, key: KEY, base: BASE, bags, open: async (bag) => opened.get(bag.id) ?? [], alive: () => true }
+  return { lookupId: LOOKUP, key: KEY, base: BASE, bags, open: async (bag) => opened.get(bag.id) ?? [], alive: () => true, answered: true }
 }
 async function read(): Promise<void> { takeRoom(room()); await flush() }
 

@@ -1,25 +1,31 @@
 /**
  * near.ts - DECK-0011 §7: the sprites near a place, and §10's level of
- * detail by class.
+ * detail.
  *
- * A sprite never leaves its region, so the class-n sprites within r gibsons
- * of a point on every axis can only be residents of the regions of height n
- * that meet the box [p - r, p + r]. For r = 2^n, the sight distance, that is
- * at most three regions per axis: 13 x 27 = 351 regions for every class.
- * A view W gibsons wide draws the classes whose range 2^n is at least W / 4,
- * up to 15 (§10), so at most about 6^3 = 216 regions per drawn class.
- * The cost is the number of regions, never the number of blocks.
+ * RESIDENTS (§7.1). One never leaves its region, so the class-n residents
+ * within r gibsons of a point on every axis can only be those of the regions of
+ * height n that meet the box [p - r, p + r]. For r = 2^n, the sight distance,
+ * that is at most three regions per axis: 54 regions for the two classes.
+ *
+ * TRAVELLERS (§7.2). One's home may be 512 chunks away, but everyone on its
+ * current has moved by the same offset O, so the homes that can hold one near
+ * the point are those near the point with O taken off (homeCells): four or five
+ * cells of 128 an axis for each of the 48 currents, some 3,100 in all.
+ *
+ * The cost is the number of regions and cells, never the number of blocks.
  */
 
 import { AXIS_MAX, type Plane } from 'cyberspace-core'
 import type { Position } from '../space'
-import { CLASS_MAX, CLASS_MIN } from './constants'
-import { residentOf, type KReader, type Sprite } from './resident'
+import { CLASS_MAX, CLASS_MIN, CURRENTS, HOME_BITS, T_SIGHT } from './constants'
+import { classOfCurrent, laneOfCurrent } from './currents'
+import { residentOf, type KReader, type Resident } from './resident'
+import { travellerOf, type Traveller } from './traveller'
 
 /** A box of aligned regions of one class: the base of its lowest region and how many regions per axis. */
 export interface RegionBox { n: number; x0: bigint; y0: bigint; z0: bigint; nx: number; ny: number; nz: number }
 
-/** The classes a view W gibsons wide draws (§10): those whose range 2^n is at least W / 4, up to 15. Empty when even a legend is below a quarter of the view. */
+/** The residents' classes whose range 2^n is at least a quarter of a view W gibsons wide. */
 export function classesForWidth(width: number): number[] {
   const out: number[] = []
   for (let n = CLASS_MIN; n <= CLASS_MAX; n++) if (2 ** n * 4 >= width) out.push(n)
@@ -50,8 +56,8 @@ export function regionBox(n: number, at: Position, r: bigint): RegionBox {
 export const regionCount = (b: RegionBox): number => b.nx * b.ny * b.nz
 
 /** The residents of every region in the boxes, lowest class first, then x, y, z. */
-export function residentsIn(boxes: readonly RegionBox[], plane: Plane, k?: KReader): Sprite[] {
-  const out: Sprite[] = []
+export function residentsIn(boxes: readonly RegionBox[], plane: Plane, k?: KReader): Resident[] {
+  const out: Resident[] = []
   for (const b of boxes) {
     const side = 1n << BigInt(b.n)
     for (let i = 0; i < b.nx; i++) for (let j = 0; j < b.ny; j++) for (let l = 0; l < b.nz; l++) {
@@ -62,7 +68,7 @@ export function residentsIn(boxes: readonly RegionBox[], plane: Plane, k?: KRead
   return out
 }
 
-/** A class is looked for this many times its own range 2^n from the view's centre, where a view asks for more than its own width (classReach). */
+/** A resident's class is looked for this many times its own range 2^n from the view's centre, where a view asks for more than its own width (classReach). */
 export const REACH_RANGES = 4
 /** A class below §10's is still drawn while it is looked for at least this many of the view's cells off (classReach). */
 export const REACH_MIN_CELLS = 3
@@ -70,7 +76,8 @@ export const REACH_MIN_CELLS = 3
 const VIEW_CELLS = 19
 
 /**
- * How far from the view's centre class n is looked for, in gibsons, on every axis; 0 where the class is not drawn.
+ * How far from the view's centre residents of class n are looked for, in gibsons, on every axis; 0 where the class is
+ * not drawn. (Travellers have one distance of their own whatever the zoom: travellerReach.)
  *
  * With no `range`, §10 as written: the classes whose range 2^n is at least a quarter of the view's width, half the
  * width off. §10 is guidance for drawing, not a rule of the protocol, and a client may draw more: with `range`
@@ -120,11 +127,72 @@ export function reachBox(n: number, at: Position, r: number): RegionBox {
 }
 
 /**
- * The region boxes that can hold a sprite within sight of `at` (§7, §8.1):
- * for every class, the regions meeting [at - 2^n, at + 2^n]. At most 351.
+ * The region boxes that can hold a resident within sight of `at` (§7.1, §8.1):
+ * for each class, the regions meeting [at - 2^n, at + 2^n]. At most 54 regions.
  */
 export function sightBoxes(at: Position): RegionBox[] {
   const out: RegionBox[] = []
   for (let n = CLASS_MIN; n <= CLASS_MAX; n++) out.push(regionBox(n, at, 1n << BigInt(n)))
+  return out
+}
+
+// ---- travellers --------------------------------------------------------------------------
+
+/**
+ * How far from the middle of the view travellers are drawn, gibsons: T_SIGHT, the distance they are within sight at,
+ * whatever the zoom (§10: a sprite is met, not mapped; a view a thousand chunks wide would hold hundreds of thousands).
+ * 0, none drawn, once that is under REACH_MIN_CELLS of the view's cells: past zoom 2^6.
+ */
+export function travellerReach(width: number): number {
+  return T_SIGHT * VIEW_CELLS >= REACH_MIN_CELLS * width ? T_SIGHT : 0
+}
+
+/** The largest home cell number on an axis, 2^78 - 1. */
+const CELL_MAX = AXIS_MAX >> BigInt(HOME_BITS)
+/** Sprite units per home cell, as a shift: 2^23. */
+const CELL_SHIFT = BigInt(HOME_BITS + 16)
+
+/** A box of home cells: the number of its lowest cell on each axis (its base over 128) and how many cells per axis (0 for none). */
+export interface CellBox { x0: bigint; y0: bigint; z0: bigint; nx: number; ny: number; nz: number }
+
+/**
+ * The home cells that can hold a traveller within `r` gibsons of anywhere in the gibson `at`, on every axis, for a
+ * current whose offset is somewhere between `O` and `P` (from `o` in each; the same twice for one moment) (§7.2):
+ *
+ *   fdiv((p - r) * 65536 - O, 2^23)  to  fdiv((p + 1 + r) * 65536 - O, 2^23)
+ *
+ * kept on the axis. p * 65536 passes 2^53, so this one step is in BigInt; what comes of it is small.
+ */
+export function homeCells(at: Position, r: number, O: ArrayLike<number>, P: ArrayLike<number> = O, o = 0, p = o): CellBox {
+  const R = BigInt(r)
+  const axis = (c: bigint, a: number): { lo: bigint; n: number } => {
+    const u = O[o + a], v = P[p + a]
+    let lo = (((c - R) << 16n) - BigInt(Math.max(u, v))) >> CELL_SHIFT
+    let hi = (((c + 1n + R) << 16n) - BigInt(Math.min(u, v))) >> CELL_SHIFT
+    if (lo < 0n) lo = 0n
+    if (hi > CELL_MAX) hi = CELL_MAX
+    return { lo, n: hi < lo ? 0 : Number(hi - lo) + 1 }
+  }
+  const x = axis(at.x, 0), y = axis(at.y, 1), z = axis(at.z, 2)
+  return { x0: x.lo, y0: y.lo, z0: z.lo, nx: x.n, ny: y.n, nz: z.n }
+}
+
+export const cellCount = (b: CellBox): number => b.nx * b.ny * b.nz
+
+/**
+ * Every traveller whose home is in §7.2's cells for a place, at the moment `offsets` are the 48 currents' (three
+ * numbers each, in the order of currentIndex): all that can be within `r` gibsons, and a few that are a little further.
+ */
+export function travellersNear(at: Position, plane: Plane, r: number, offsets: ArrayLike<number>, k?: KReader): Traveller[] {
+  const out: Traveller[] = []
+  const side = BigInt(HOME_BITS)
+  for (let i = 0; i < CURRENTS; i++) {
+    const b = homeCells(at, r, offsets, offsets, i * 3)
+    const n = classOfCurrent(i), j = laneOfCurrent(i)
+    for (let x = 0; x < b.nx; x++) for (let y = 0; y < b.ny; y++) for (let z = 0; z < b.nz; z++) {
+      const t = travellerOf(n, j, (b.x0 + BigInt(x)) << side, (b.y0 + BigInt(y)) << side, (b.z0 + BigInt(z)) << side, plane, k)
+      if (t) out.push(t)
+    }
+  }
   return out
 }

@@ -42,16 +42,24 @@
  */
 
 import { create } from 'zustand'
-import { CYBERSPACE_RELAY, queryAnyChecked, queryAnyUnverified, subscribeOne } from '../lib/relay'
+import { CYBERSPACE_RELAY, queryAnyChecked, queryAnyUnverified, relayConnected, subscribeOne } from '../lib/relay'
 import { touchFirst } from '../lib/frameGate'
 import { verifyOnce } from '../lib/verifiedSigs'
 import { KeyChecks } from '../lib/terrain/builderStatus'
 import { makeBlocksClient, type BlocksClient } from '../lib/terrain/makeBlocksClient'
-import { borderSlab, type Borders, type ChunkMesh } from '../lib/terrain/mesh'
+import { borderSlab, type Borders } from '../lib/terrain/mesh'
+import { BYTES } from '../lib/materials/craft/kit'
+import type { CraftField } from '../lib/materials/craft/cells'
+import type { ChunkDrawing } from '../lib/terrain/makeBlocksClient'
+import { chunkField, hasCraft, placeOf } from '../lib/materials/craft/field'
+import { askOf, CORNERS_VIEW } from '../lib/materials/craft/limit'
+import { craftLooks, type CraftAsk, type CraftLook } from '../terrain/craftBudget'
+import { Retries } from '../lib/terrain/retries'
+import { clearTable } from '../lib/terrain/blocks'
 import { FOOT, aroundIndex, lightTables, shadedColumns } from '../lib/terrain/light'
 import { chunkInSpace, chunkKey, chunkOf, type ChunkBase } from '../lib/terrain/coords'
 import { isBroadcast } from '../lib/tv/broadcast'
-import { TvTerrainReader, farReaderLimits, type ChunkAsOf, type TvReaderLimits, type TvTerrainDeps } from '../lib/tv/terrainReader'
+import { TV_RELAY_CAP, TvTerrainReader, farReaderLimits, type ChunkAsOf, type TvReaderLimits, type TvTerrainDeps } from '../lib/tv/terrainReader'
 import { beatChunk, flagTerrainBeats, isTerrainShot, mayBeTerrain, neighbourhood, terrainStep, type TerrainCamera } from '../lib/tv/terrainShot'
 import type { TvVoxels } from '../lib/tv/terrainCamera'
 import { BURST_MS, DROP_MS, GHOST_AHEAD_S, diffBlocks, ghostCells, type BlockDiff, type CellList } from '../lib/tv/terrainEdits'
@@ -93,7 +101,7 @@ export interface DrawnChunk {
   key: string
   base: ChunkBase
   meshKey: string
-  mesh: ChunkMesh
+  mesh: ChunkDrawing
   /** Its light (lib/terrain/light.ts computeLight's bytes) where TV lights its blocks (tvLighting), else null. */
   light: Uint8Array<ArrayBuffer> | null
   lightKey: string | null
@@ -180,7 +188,7 @@ export function tvTerrainShotBegins(shot: Shot | null): void {
 /** Shots read for, this tape. */
 const prepared = new Set<string>()
 /** Meshes by what went into them; null for a chunk with no face to draw. */
-const meshes = new Map<string, ChunkMesh | null>()
+const meshes = new Map<string, ChunkDrawing | null>()
 /** Lights by what went into them (the chunk and its neighbours as of tape time). */
 const lights = new Map<string, Uint8Array<ArrayBuffer>>()
 interface Job { key: string; pri: number; touched: number; run: () => Promise<void> }
@@ -230,7 +238,12 @@ function clearEdits(): void {
 
 /** Work the drawing out again at `at` (performance.now() ms): a burst's new mesh due. */
 function redrawAt(at: number): void {
-  const tm = setTimeout(() => { editTimers.delete(tm); editVersion++ }, Math.max(0, at - performance.now()))
+  const tm = setTimeout(() => {
+    editTimers.delete(tm)
+    // A timer can come a little early (its wait is cut to whole milliseconds). Drawn then, the new mesh would still be held, and nothing would ask again: wait for the rest.
+    if (performance.now() < at) redrawAt(at)
+    else editVersion++
+  }, Math.max(0, at - performance.now()))
   editTimers.add(tm)
 }
 
@@ -433,6 +446,8 @@ export function stopTvTerrain(): void {
   keyChecks = tvKeyChecks()
   meshes.clear()
   lights.clear()
+  craftAsks.clear()
+  missed.clear()
   newTapeTvTerrain()
 }
 
@@ -555,7 +570,7 @@ async function prepareShotNow(shot: Shot, r: TvTerrainReader, id: number): Promi
   for (const b of neighbourhood(centre, DRAW_RING)) {
     const a = r.asOf(b, opensAt)
     if (!a || (!a.surveyed && !a.cells)) continue
-    queueMesh(r, a, opensAt, 10 + far1(b, centre))
+    queueMesh(r, a, opensAt, 10 + far1(b, centre), craftAsks.get(a.signature) ? 'near' : undefined)
     if (lit) queueLight(r, a, opensAt, 10 + far1(b, centre))
   }
   pump()
@@ -628,7 +643,8 @@ export async function describeStays(shot: Shot, r: TvTerrainReader, id: number):
 /**
  * The chunks read round a drawn ring's centre: the ring, and its face
  * neighbours (unlit, 81), or every neighbour of it and the rows over each
- * drawn chunk's sky (lit, 175).
+ * drawn chunk's sky (lit, 175). A drawn chunk seen to hold crafted pieces has
+ * the rest of its neighbours read then (readsOf).
  */
 export function readRing(centre: ChunkBase, lit: boolean): ChunkBase[] {
   const out = new Map<string, ChunkBase>()
@@ -644,9 +660,9 @@ export function readRing(centre: ChunkBase, lit: boolean): ChunkBase[] {
   return [...out.values()]
 }
 
-/** The chunks a drawn chunk's mesh and light read: its face neighbours (unlit), or its 26 neighbours and its sky (lit). */
-function readsOf(b: ChunkBase, lit: boolean): ChunkBase[] {
-  return (lit ? [...AROUND, ...SKY] : FACES).map((o) => step(b, o)).filter(chunkInSpace)
+/** The chunks a drawn chunk's mesh and light read: its face neighbours (unlit; all 26 only for one that holds crafted pieces, whose shapes follow every one), or its 26 neighbours and its sky (lit). */
+function readsOf(b: ChunkBase, lit: boolean, holds: boolean): ChunkBase[] {
+  return (lit ? [...AROUND, ...SKY] : holds ? AROUND : FACES).map((o) => step(b, o)).filter(chunkInSpace)
 }
 
 /** The six face neighbours, in mesh.ts Borders order: -x, +x, -y, +y, -z, +z. */
@@ -674,11 +690,28 @@ export function meshKeyOf(r: TvTerrainReader, a: ChunkAsOf, t: number): string {
   return [a.signature, ...sides].join('#')
 }
 
-/** Ask for a chunk's mesh as of tape time `t`: stacked, bordered, meshed in the worker. */
-function queueMesh(r: TvTerrainReader, a: ChunkAsOf, t: number, pri: number): string {
-  const key = meshKeyOf(r, a, t)
-  if (meshes.has(key)) return key
+/** What each chunk's crafted pieces ask for (lib/materials/craft/limit.ts), by its signature, once it has been read for its mesh; none for one without any. */
+const craftAsks = new Map<string, { near: number; plain: number }>()
+/** Meshes and lights that failed, and when each may be asked for again. */
+const missed = new Retries<string>()
+let seeThrough: Uint8Array | null = null
+
+/** How the chunks drawn have their crafted pieces, within the whole view's limit: the shot's own first. TV looks at a build from near, so never without the finest parts. */
+function looksFor(ring: ReadonlyArray<ChunkBase>, centre: ChunkBase, asOf: (b: ChunkBase) => ChunkAsOf | null): Map<string, CraftLook> {
+  const asks = new Map<string, CraftAsk>()
+  if (craftAsks.size) for (const b of ring) {
+    const a = asOf(b), ask = a && craftAsks.get(a.signature)
+    if (ask) asks.set(a.signature, { ...ask, away: far1(b, centre), look: null })
+  }
+  return craftLooks(asks)
+}
+
+/** Ask for a chunk's mesh as of tape time `t`: stacked, bordered, meshed in the worker. `look` is how its crafted pieces are drawn, once it is known to hold any. */
+function queueMesh(r: TvTerrainReader, a: ChunkAsOf, t: number, pri: number, look: CraftLook | undefined): string {
+  // Crafted pieces' shapes follow the cells round them, so every neighbour counts.
+  const key = look ? `C#${keyOver(r, a, t, AROUND)}#${look}` : meshKeyOf(r, a, t)
   const now = performance.now()
+  if (meshes.has(key) || (look && key.includes('#?#')) || !missed.ready(key, now)) return key
   const had = jobs.get(key)
   if (had) { had.pri = Math.min(had.pri, pri); had.touched = now; return key }
   const base = a.base
@@ -689,16 +722,27 @@ function queueMesh(r: TvTerrainReader, a: ChunkAsOf, t: number, pri: number): st
       const own = await r.blocksAsOf(base, t)
       if (id !== run) return
       if (!own) { keepMesh(key, null); return }
-      const borders = await Promise.all(FACES.map(async (o, face) => {
+      const around: Array<Uint8Array | null> = new Array(27).fill(null)
+      const holds = hasCraft(own)
+      // Its corner neighbours are read for no other chunk's sake where nothing is lit.
+      if (holds) { await r.prepare(readsOf(base, false, true)); if (id !== run) return }
+      await Promise.all((holds ? AROUND : FACES).map(async (o) => {
         const n = step(base, o)
-        if (!chunkInSpace(n)) return null
-        const nb = await r.blocksAsOf(n, t)
-        return nb ? borderSlab(nb, face ^ 1) : null
+        around[aroundIndex(o[0], o[1], o[2])] = chunkInSpace(n) ? await r.blocksAsOf(n, t) : null
       }))
+      around[aroundIndex(0, 0, 0)] = own
       const c = client
       if (!c || id !== run) return
-      const m = await c.meshChunkAsync(own, borders as Borders)
-      if (id === run) keepMesh(key, m.quads > 0 ? m : null)
+      let craft: CraftField | undefined
+      if (holds) {
+        const field = chunkField(around, placeOf(base))
+        // Seen to hold crafted pieces for the first time: asked for again as such, and drawn once it has its place in the whole view.
+        if (!look) { craftAsks.set(a.signature, askOf(field, (seeThrough ??= clearTable()))); queueMesh(r, a, t, pri, 'near'); return }
+        if (look !== 'blocks' && missed.times(key) < 2) craft = look === 'plain' ? { ...field, look } : field
+      }
+      const borders = FACES.map(([x, y, z], face) => { const nb = around[aroundIndex(x, y, z)]; return nb ? borderSlab(nb, face ^ 1) : null })
+      const m = await c.meshChunkAsync(own, borders as Borders, craft)
+      if (id === run) keepMesh(key, m.quads > 0 || m.craft ? m : null)
     },
   })
   return key
@@ -716,22 +760,26 @@ let passTable: Uint8Array | null = null
 
 /** A chunk's light key as of tape time: its own signature, its 26 neighbours' and the chunks over its sky ('?' for one not read). */
 export function lightKeyOf(r: TvTerrainReader, a: ChunkAsOf, t: number): string {
-  const sig = (o: readonly [number, number, number]): string => {
+  return `L#${keyOver(r, a, t, AROUND)}#${keyOver(r, a, t, SKY)}`
+}
+
+/** The signatures as of tape time of the chunks at `offsets` from a chunk, '?' for one not read. */
+function keyOver(r: TvTerrainReader, a: ChunkAsOf, t: number, offsets: ReadonlyArray<readonly [number, number, number]>): string {
+  return offsets.map((o) => {
     const n = step(a.base, o)
     if (!chunkInSpace(n)) return '0'
     const na = r.asOf(n, t)
     if (!na) return '?'
     return na.surveyed || na.cells ? na.signature : '0'
-  }
-  return ['L', ...AROUND.map(sig), ...SKY.map(sig)].join('#')
+  }).join('#')
 }
 
 /** Ask for a chunk's light as of tape time `t`: from its blocks and its 26 neighbours', and the columns above, worked out in the worker. */
 function queueLight(r: TvTerrainReader, a: ChunkAsOf, t: number, pri: number): string {
   const key = lightKeyOf(r, a, t)
   // A neighbour or a chunk over the sky not read yet: unknown, so no light until it is (drawFor reads it).
-  if (lights.has(key) || key.includes('#?')) return key
   const now = performance.now()
+  if (lights.has(key) || key.includes('#?') || !missed.ready(key, now)) return key
   const had = jobs.get(key)
   if (had) { had.pri = Math.min(had.pri, pri); had.touched = now; return key }
   const base = a.base
@@ -758,7 +806,7 @@ function queueLight(r: TvTerrainReader, a: ChunkAsOf, t: number, pri: number): s
       }
       const c = client
       if (!c || id !== run) return
-      const bytes = await c.lightChunkAsync(ordered, skyTop)
+      const bytes = await c.lightChunkAsync(ordered, skyTop, ordered.some((b) => b !== null && hasCraft(b)))
       if (id !== run) return
       lights.delete(key)
       lights.set(key, bytes)
@@ -772,15 +820,21 @@ function queueLight(r: TvTerrainReader, a: ChunkAsOf, t: number, pri: number): s
   return key
 }
 
-function keepMesh(key: string, m: ChunkMesh | null): void {
+const cornersOf = (m: ChunkDrawing | null): number => (m?.craft ? (m.craft.solid.bytes.length + m.craft.glass.bytes.length) / BYTES : 0)
+
+function keepMesh(key: string, m: ChunkDrawing | null): void {
   meshes.delete(key)
   meshes.set(key, m)
-  if (meshes.size <= MESHES_KEPT) return
+  // As many as are kept, and of crafted pieces no more than two whole views.
+  let corners = 0
+  for (const k of meshes.values()) corners += cornersOf(k)
+  const over = (): boolean => meshes.size > MESHES_KEPT || corners > 2 * CORNERS_VIEW
+  if (!over()) return
   // The oldest first, never one on screen.
   const onScreen = new Set([...shown.values()].map((d) => d.meshKey))
   for (const k of meshes.keys()) {
-    if (meshes.size <= MESHES_KEPT) break
-    if (!onScreen.has(k)) meshes.delete(k)
+    if (!over()) break
+    if (!onScreen.has(k) && k !== key) { corners -= cornersOf(meshes.get(k)!); meshes.delete(k) }
   }
 }
 
@@ -798,7 +852,9 @@ function pump(): void {
     jobs.delete(best.key)
     running++
     const id = run
-    void best.run().catch(() => { /* asked for again while still wanted */ }).finally(() => {
+    const key = best.key
+    // One that failed is asked for again while still wanted, once its wait is over.
+    void best.run().then(() => { missed.done(key) }, () => { if (id === run) missed.failed(key, performance.now()) }).finally(() => {
       if (id !== run) return
       running--
       meshVersion++
@@ -828,7 +884,7 @@ function drawFor(s: TvTerrainFrame, r: TvTerrainReader, ownDraws?: (key: string)
   // A far focus's: the chunks your own field draws are its (farTerrainTick), never drawn twice.
   const ring = neighbourhood(centre, DRAW_RING)
   const skipped = new Set(ownDraws ? ring.map(chunkKey).filter(ownDraws) : [])
-  const want = `${shot.id}|${s.tapeTime}|${chunkKey(centre)}|${r.version}|${meshVersion}|${lit}|${editVersion}|${[...skipped].join(',')}`
+  const want = `${shot.id}|${s.tapeTime}|${chunkKey(centre)}|${r.version}|${meshVersion}|${lit}|${editVersion}|${missed.next(performance.now()) ?? ''}|${[...skipped].join(',')}`
   if (want === lastWant && muted === lastMuted) return
   lastWant = want
   lastMuted = muted
@@ -846,7 +902,9 @@ function drawFor(s: TvTerrainFrame, r: TvTerrainReader, ownDraws?: (key: string)
   const unread: ChunkBase[] = []
   const ghosted = new Set<string>()
   // The drawn set and what its meshes and light read: never let go while it is drawn.
-  const reads = distinct([...ring, ...ring.flatMap((b) => readsOf(b, lit))])
+  const looks = looksFor(ring, centre, asOfOnce)
+  const holdsCraft = (a: ChunkAsOf | null): boolean => !!a && craftAsks.has(a.signature)
+  const reads = distinct([...ring, ...ring.flatMap((b) => readsOf(b, lit, holdsCraft(asOfOnce(b))))])
   r.pin(reads)
   for (const b of ring) {
     if (next.length >= MAX_DRAWN) break
@@ -854,9 +912,9 @@ function drawFor(s: TvTerrainFrame, r: TvTerrainReader, ownDraws?: (key: string)
     const asOf = asOfOnce(b)
     if (!asOf) unread.push(b)
     if (!asOf || (!asOf.surveyed && !asOf.cells)) continue
-    for (const n of readsOf(b, lit)) if (!r.has(n)) unread.push(n)
+    for (const n of readsOf(b, lit, holdsCraft(asOf))) if (!r.has(n)) unread.push(n)
     const key = asOf.key
-    const mk = queueMesh(r, asOf, s.tapeTime, far1(b, centre))
+    const mk = queueMesh(r, asOf, s.tapeTime, far1(b, centre), looks.get(asOf.signature))
     const lk = lit ? queueLight(r, asOf, s.tapeTime, far1(b, centre)) : null
     const m = meshes.get(mk)
     const light = lk === null ? null : lights.get(lk)
@@ -913,16 +971,26 @@ let farReader: TvTerrainReader | null = null
 let farLive: { close: () => void; want: string } | null = null
 /** When the live subscription was closed by the relay (not by us): it is opened again only FAR_LIVE_RETRY_MS later. */
 let farLiveLost = -Infinity
+/** The relay closed it or was not reachable, and it has not answered since; and whether its connection was seen gone. */
+let farRelayLost = false
+let farSocketGone = false
+/** The focus's time (s) at the last tick. */
+let farNow = 0
+/** While the relay is lost: the chunks a layer landed in meanwhile, as a new subscription brings them, until it has brought all. */
+let farMissed = new Map<string, ChunkBase>()
 /**
  * For tests: how the live layers are heard (null: a subscription on the
  * canonical relay alone, where the reads go: lib/relay.ts subscribeOne).
- * `onClose`: the relay closed it.
+ * `onClose`: the relay closed it. `onOpen`: the relay answered it. `connected`:
+ * whether that relay is connected now.
  */
-type FarSubscribe = (filter: Filter, onEvent: (ev: NostrEvent) => void, onClose: () => void) => () => void
+type FarSubscribe = (filters: Filter[], onEvent: (ev: NostrEvent) => void, onClose: () => void, onOpen: () => void) => () => void
 let farSubscribe: FarSubscribe | null = null
-export function setFarSubscribeForTest(sub: FarSubscribe | null): void { farSubscribe = sub }
-const canonicalSubscribe: FarSubscribe = (filter, onEvent, onClose) => {
-  const sub = subscribeOne(CYBERSPACE_RELAY, filter, { onevent: onEvent, oneose: () => {}, onclose: () => onClose() })
+const canonicalConnected = (): boolean => relayConnected(CYBERSPACE_RELAY)
+let farConnected = canonicalConnected
+export function setFarSubscribeForTest(sub: FarSubscribe | null, connected?: () => boolean): void { farSubscribe = sub; farConnected = connected ?? canonicalConnected }
+const canonicalSubscribe: FarSubscribe = (filters, onEvent, onClose, onOpen) => {
+  const sub = subscribeOne(CYBERSPACE_RELAY, filters, { onevent: onEvent, oneose: onOpen, onclose: () => onClose() })
   return () => sub.close()
 }
 
@@ -949,13 +1017,19 @@ let farOwnDraws: ((key: string) => boolean) | undefined
 let farTime = 0
 let farStamp = ''
 
+/** The re-reads waiting are not asked for now: they are when their chunk is drawn again. */
+function farDueLater(r: TvTerrainReader | null): void {
+  if (farDueTimer !== null) clearTimeout(farDueTimer)
+  farDueTimer = null
+  r?.owe([...farDue.values()])
+  farDue = new Map()
+}
+
 /** Let go of the re-reads waiting and the live subscription. */
 function farQuiet(): void {
   farLive?.close()
   farLive = null
-  if (farDueTimer !== null) clearTimeout(farDueTimer)
-  farDueTimer = null
-  farDue = new Map()
+  farDueLater(farReader)
   farTime = 0
   farStamp = ''
 }
@@ -977,6 +1051,8 @@ export function startFarTerrain(): void {
 export function stopFarTerrain(): void {
   farQuiet()
   farLiveLost = -Infinity
+  farRelayLost = farSocketGone = false
+  farMissed = new Map()
   const mine = farReader
   farReader = null
   if (mine && reader === mine) stopTvTerrain()
@@ -999,7 +1075,8 @@ export function farReaderForTest(): TvTerrainReader | null {
  * shot's are (drawFor), less the chunks your own field draws; and one live
  * subscription for layers (kind 33339) in those 27 chunks, on the canonical
  * relay alone and from FAR_LIVE_SINCE_S back, so a layer published there is
- * read again as it lands rather than when the focus moves on (those heard
+ * read again as it lands rather than when the focus moves on, and further
+ * back for a chunk come back to, or after a loss (those heard
  * within FAR_REREAD_MS together, never a chunk your field draws). A new
  * centre chunk closes the old subscription first: one at a time.
  */
@@ -1013,6 +1090,7 @@ export function farTerrainTick(f: FarTerrainFrame | null): void {
     return
   }
   farOwnDraws = f.ownDraws
+  farNow = f.now
   const centre = chunkOf(f.position.x, f.position.y, f.position.z, f.plane)
   const want = chunkKey(centre)
   // Its time moves on only when something it is drawn from changed (or now and then): otherwise drawFor has nothing to do.
@@ -1021,28 +1099,58 @@ export function farTerrainTick(f: FarTerrainFrame | null): void {
   const id = `far:${f.id}`
   const shot = { id, pubkey: f.id, beats: [] } as unknown as Shot
   drawFor({ shot, tapeTime: farTime, avatars: { [f.id]: { position: f.position, plane: f.plane } }, terrain: { shot: id } as TvTerrainFrame['terrain'] }, r, f.ownDraws)
+  // A chunk a layer landed in that the relay did not answer about: again after a while.
+  r.readDue(f.ownDraws)
   pump()
   if (farLive?.want === want) return
-  if (!farLive && performance.now() - farLiveLost < FAR_LIVE_RETRY_MS) return
+  if (!farLive && farRelayLost) {
+    // Heard again as soon as the connection is back, whoever opened it; else after a while.
+    const up = farConnected()
+    if (!up) farSocketGone = true
+    if (!(up && farSocketGone) && performance.now() - farLiveLost < FAR_LIVE_RETRY_MS) return
+    farSocketGone = false
+  }
   farLive?.close()
   farLive = null
-  // A new centre: the re-reads waiting for the old ring are let go with it.
-  if (farDueTimer !== null) clearTimeout(farDueTimer)
-  farDueTimer = null
-  farDue = new Map()
+  // A new centre: the re-reads waiting for the old ring wait until it is drawn again.
+  farDueLater(r)
   const ring = neighbourhood(centre, DRAW_RING)
   const byLookup = new Map(ring.map((b) => [r.regionKey(b).lookupId, b]))
   const sub = farSubscribe ?? canonicalSubscribe
   let mine: { close: () => void; want: string } | null = null
-  const close = sub({ kinds: [LAYER_KIND], '#d': [...byLookup.keys()], since: f.now - FAR_LIVE_SINCE_S }, (ev) => {
+  farMissed = new Map()
+  // From when what landed in every chunk here that was read before is known, and no further: one come back to, or a loss.
+  // Those known until lately, or not read yet, are asked for apart, so that an old one does not take the others back as far.
+  const recent = { ids: [] as string[], from: f.now }
+  const old = { ids: [] as string[], from: f.now }
+  for (const [lookupId, b] of byLookup) {
+    const known = Math.min(f.now, Math.floor((r.knownTo(b) ?? Infinity) / 1000))
+    const g = known < f.now - FAR_LIVE_SINCE_S ? old : recent
+    g.ids.push(lookupId)
+    g.from = Math.min(g.from, known)
+  }
+  /** Whether it has brought all the relay kept since then, and how many that was. */
+  let told = false
+  let seen = 0
+  const filters = [recent, old].filter((g) => g.ids.length > 0).map((g) => ({ kinds: [LAYER_KIND], '#d': g.ids, since: g.from - FAR_LIVE_SINCE_S }))
+  const close = sub(filters, (ev) => {
     const lookupId = ev.tags.find((t) => t[0] === 'd')?.[1]
     const base = lookupId ? byLookup.get(lookupId) : undefined
-    if (!base || farReader !== r || farLive !== mine) return
-    if (farOwnDraws?.(chunkKey(base))) return
+    if (farReader !== r || farLive !== mine) return
+    if (told) r.heard(ring, farNow * 1000)
+    else seen++
+    if (!base || r.counts(base, ev.id)) return
+    // Your own field draws it: read should it no longer.
+    if (farOwnDraws?.(chunkKey(base))) { r.owe([base]); return }
+    // What the relay kept through a loss: read once it has all been told, with whatever else waits (relayBack).
+    if (farRelayLost) { farMissed.set(chunkKey(base), base); return }
     farDue.set(chunkKey(base), base)
     if (farDueTimer === null) farDueTimer = setTimeout(() => {
       farDueTimer = null
-      const due = [...farDue.values()].filter((b) => !farOwnDraws?.(chunkKey(b)))
+      const own = (b: ChunkBase): boolean => farOwnDraws?.(chunkKey(b)) === true
+      const due = [...farDue.values()].filter((b) => !own(b))
+      // Drawn by your own field since: read should it no longer.
+      r.owe([...farDue.values()].filter(own))
       farDue = new Map()
       if (due.length && farReader === r) void r.readAgain(due)
     }, FAR_REREAD_MS)
@@ -1051,6 +1159,19 @@ export function farTerrainTick(f: FarTerrainFrame | null): void {
     if (farLive !== mine) return
     farLive = null
     farLiveLost = performance.now()
+    farRelayLost = true
+  }, () => {
+    if (farLive !== mine) return
+    told = true
+    r.heard(ring, farNow * 1000)
+    // As many as one answer holds: there may be more than it told, so all of them.
+    // Your own field's too: read should it no longer draw them.
+    if (seen >= TV_RELAY_CAP) for (const b of ring) farMissed.set(chunkKey(b), b)
+    if (!farRelayLost) { r.owe([...farMissed.values()]); farMissed = new Map(); return }
+    farRelayLost = false
+    const missed = [...farMissed.values()]
+    farMissed = new Map()
+    r.relayBack(missed)
   })
   mine = { close, want }
   farLive = mine

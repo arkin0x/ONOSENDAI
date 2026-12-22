@@ -1,0 +1,151 @@
+# The typecheck and the full vitest suite, on GitHub's runners instead of the shared server.
+# Runs on every pull request into v2 that is not a draft, when a draft is marked ready, and by hand on any branch
+# that has this file:
+#   gh workflow run suite.yml --ref <branch>
+# A draft gets only a typecheck (draft.yml). GitHub runs 20 of our jobs at once (measured 2026-12-22): this is five,
+# so four runs fit at a time.
+# It deploys nothing (Vercel does that by itself) and uses no secrets: the logs are public.
+name: suite
+# Said in the list of runs too, where a run by hand is green whatever its tests did (see continue-on-error below).
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('By hand on {0}. Green is not a pass, read the summary', github.ref_name) || github.event.pull_request.title }}
+
+on:
+  pull_request:
+    branches: [v2]
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a branch cancels the older run. The label carries the owner, so a fork's branch never cancels ours.
+# A draft's run skips every job, but starting it would still cancel one going by hand: each has a group of its own.
+concurrency:
+  group: suite-${{ github.event.pull_request.head.label || format('{0}:{1}', github.repository_owner, github.ref_name) }}${{ github.event.pull_request.draft && format('-draft-{0}', github.run_id) || '' }}
+  cancel-in-progress: true
+
+env:
+  SHARDS: 4
+
+jobs:
+  typecheck:
+    if: ${{ !github.event.pull_request.draft }}
+    # GitHub mails the owner about every red run, whoever started it. So a run by hand ends green even when a job in it
+    # is red, and the summary and /data/bin/onosendai-ci give the result. A pull request's run is red when it fails.
+    continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - id: tsc
+        run: npm run typecheck
+      - if: ${{ !cancelled() }}
+        run: mkdir -p suite-report && echo '{"typecheck":"${{ steps.tsc.outcome }}"}' > suite-report/typecheck.json
+      # Its name is asked for in gather.mjs.
+      - name: Keep this part
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: part-typecheck
+          path: suite-report/typecheck.json
+          retention-days: 7
+          overwrite: true
+      # Whichever job ends last finds every part there and adds them up. A job of its own for that waited minutes for
+      # a free runner on a busy day.
+      - if: ${{ !cancelled() }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: part-*
+          path: parts
+          merge-multiple: true
+      - if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: node .github/suite/gather.mjs parts $SHARDS
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - if: ${{ !cancelled() }}
+        id: summary
+        run: node .github/suite/summary.mjs parts $SHARDS
+      - if: ${{ !cancelled() && steps.summary.outputs.whole == 'yes' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        with:
+          name: summary
+          path: |
+            summary.md
+            summary.json
+          retention-days: 30
+          overwrite: true
+
+  tests:
+    name: tests (${{ matrix.shard }})
+    if: ${{ !github.event.pull_request.draft }}
+    continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      # The whole history without its files: one browser test compares with the stylesheet where the branch left v2.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/.local/share/fonts/suite
+          key: chromium-fonts-${{ runner.os }}-${{ hashFiles('package-lock.json', '.github/suite/browser.sh') }}
+      - run: bash .github/suite/browser.sh
+      - run: node .github/suite/shard.mjs ${{ matrix.shard }}/$SHARDS
+      # Its name is asked for in gather.mjs.
+      - name: Keep this part
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: part-shard-${{ matrix.shard }}
+          path: suite-report/shard-*.json
+          retention-days: 7
+          overwrite: true
+      # Whichever job ends last finds every part there and adds them up. A job of its own for that waited minutes for
+      # a free runner on a busy day.
+      - if: ${{ !cancelled() }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: part-*
+          path: parts
+          merge-multiple: true
+      - if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: node .github/suite/gather.mjs parts $SHARDS
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - if: ${{ !cancelled() }}
+        id: summary
+        run: node .github/suite/summary.mjs parts $SHARDS
+      - if: ${{ !cancelled() && steps.summary.outputs.whole == 'yes' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        with:
+          name: summary
+          path: |
+            summary.md
+            summary.json
+          retention-days: 30
+          overwrite: true

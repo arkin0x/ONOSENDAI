@@ -41,13 +41,13 @@ import { auroraMuteKey } from '../lib/muteList'
 import { inRoom, roomBaseOf } from '../lib/aurora/auroraEntry'
 import { ChangeGate } from '../lib/aurora/auroraSky'
 import {
-  CORE_BLOCK, MAX_WELLS, WELL_HEIGHT, WELL_KIND, fieldsOf, placementKey, placingFields, pickUpFields, pool, readWellEntry,
-  readWellRoom, strengthFields, strengthOf, wellOrder, wellTemplate, type Strength, type Well, type WellFields, type WellMutes,
+  CORE_BLOCK, MAX_WELLS, WELL_HEIGHT, WELL_KIND, fieldsOf, placingFields, pickUpFields, pool, readWellEntry,
+  readWellRoom, strengthFields, strengthOf, wellKey, wellOrder, wellTemplate, type Strength, type Well, type WellFields, type WellMutes,
   type WellReadContext,
 } from '../lib/gravityWell/wellRules'
 import type { AppliedWell } from '../lib/gravityWell/wellField'
 import { goneWith, ownWellRooms, ownWellsIn, pendingWellRooms, setOwnWells, keepRelayWells, onOwnWells, updateOwnWells, wellLine, type OwnWells } from './wellOwn'
-import { wellField } from './wellHold'
+import { wellField, wellHold } from './wellHold'
 import { isTestWell, onTestWells, setTestWells, testWellRooms, testWellsIn, type TestWells } from './wellTest'
 
 /** One owner's wells in the room, as applied. */
@@ -155,7 +155,7 @@ export function setWellDeps(next: Partial<WellDeps> | null): void { deps = next 
  * one used: `color` carries the set's print, `c` and `placed` are unused.
  */
 interface Shown { color: string; c: string; placed: number; wells: Well[] }
-const printOf = (wells: readonly Well[]): string => wells.map((w) => `${placementKey(w)}|${w.strength}`).join(',')
+const printOf = (wells: readonly Well[]): string => wells.map(wellKey).join(',')
 const shownOf = (wells: readonly Well[]): Shown | null => (wells.length === 0 ? null : { color: printOf(wells), c: '', placed: 0, wells: [...wells] })
 
 let room: RoomBags | null = null
@@ -169,6 +169,13 @@ let readSeq = 0
  * "a room whose wells the reader already holds"); a well read for the first time eases in over 2 s, as every change.
  */
 const heldByRoom = new Map<string, Set<string>>()
+/** The base corner of the room whose wells are read, the relays' answer included; null until they are. */
+let knownBase: Position | null = null
+wellHold.known = (at) => {
+  if (!knownBase) return false
+  const b = roomBaseOf(at)
+  return b.x === knownBase.x && b.y === knownBase.y && b.z === knownBase.z
+}
 /** The room's first apply since it was entered: only it takes the wells already held at once. */
 let firstApply = true
 
@@ -204,6 +211,7 @@ export function takeRoom(r: RoomBags | null): void {
 
 function leave(): void {
   room = null
+  knownBase = null
   gate.clear()
   if (gateTimer !== null) clearTimeout(gateTimer)
   gateTimer = null
@@ -260,6 +268,7 @@ async function readWells(r: RoomBags): Promise<void> {
     else gate.offer(owner, null, now)
   }
   apply(read.capped)
+  if (r.answered) knownBase = r.base
 }
 
 /** What the gate has applied, into the store and the field; the next waiting change timed. */
@@ -274,7 +283,7 @@ function apply(capped = useGravityWells.getState().capped): void {
   for (const o of owners) {
     if (off.has(o.owner)) continue
     for (const w of o.wells) {
-      const key = `${placementKey(w)}|${w.strength}`
+      const key = wellKey(w)
       pulling.push({ key, at: w.at, plane: w.plane, cores: w.cores, strength: strengthOf(w.strength), instant: firstApply && held.has(key) })
       held.add(key)
     }
@@ -775,6 +784,7 @@ export function resetGravityWellsForTest(): void {
   for (const u of unsubs.splice(0)) u()
   started = false
   room = null
+  knownBase = null
   writing = false
   firstApply = true
   heldByRoom.clear()

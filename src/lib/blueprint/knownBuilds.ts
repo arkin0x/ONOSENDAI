@@ -20,38 +20,103 @@
  * you follow, then everyone else, newest first).
  */
 
-import { SHIP_KINDS } from '../ships/shipDef'
+import { BLUEPRINT_SHIPS } from '../ships/shipDef'
+import { shipOpen } from '../ships/released'
 import type { BlueprintCard } from './blueprintDb'
+import { arrangementFrom } from './arrangement'
 import { cellsFromBytes, fromBase64, readRecord, type Arrangement } from './format'
 import { keyOf } from './keyClient'
-import { COMPILER_RECIPE, MISSILE_BATTERY_RECIPE, MISSILE_RECIPE, QUARRY_CHARGE_RECIPE, SWARM_POD_RECIPE, sameArrangement } from './recipes'
-import { AURORA_NAME, BATTERY_NAME, MISSILE_NAME, POD_NAME } from './gameCard'
+import { COMPILER_RECIPE, MISSILE_BATTERY_RECIPE, MISSILE_RECIPE, QUARRY_CHARGE_RECIPE, SALVAGE_1_RECIPE, SALVAGE_2_RECIPE, SALVAGE_3_RECIPE, SWARM_POD_RECIPE, sameArrangement } from './recipes'
+import { AURORA_NAME, BATTERY_NAME, MISSILE_NAME, POD_NAME, QUARRY_NAME, SALVAGE_CARD_IDS } from './gameCard'
+import { SALVAGE_TIERS, salvageName, type SalvageTier } from '../salvage/salvage'
 import { flareOf } from '../flare/flareRecipe'
 import { AURORA_RECIPE } from '../aurora/auroraRecipe'
+import { MATERIAL_RECIPES } from '../materials/materialRecipes'
+import { materialsOn } from '../materials/released'
+import { isMade } from '../terrain/blocks'
+import { hiddenRecipeOf } from './hiddenRecipes'
 
 /** One known build: its arrangement and the name the preview gives it. */
 export interface KnownBuild {
   name: string
   arrangement: Arrangement
+  /**
+   * A blueprint held that shows this build, though nothing here can promise the smash yields it (heldBuildsOf): never
+   * named, and never called a game recipe built wrong. Its hidden blocks are HIDDEN_BLOCK.
+   */
+  unsure?: true
+  /**
+   * A game recipe that is not everyone's, whose card this player holds: a secret one, hidden in the world, its blocks
+   * checked, or one that comes later (CARD_BUILDS). They know it, so they may be told when a build of it is wrong
+   * (toldRecipes).
+   */
+  hidden?: true
 }
+
+/** One of the game's builds, with its words where its name does not give them (nearMiss.ts). */
+export interface GameBuild extends KnownBuild {
+  /** Its short id; its name where it has none. */
+  id?: string
+  /** What it makes in a sentence, "Won't make ...", where that is not "the" or "a" and its name: "Quarry Charges". */
+  makes?: string
+  /** One build of it, before "build" or "builds": "a Lens build", "two Missile builds". */
+  one: string
+}
+
+/** A hidden block (smoke) in an unsure build: some block is there. */
+export const HIDDEN_BLOCK = 0xffff
 
 /**
  * The game's recipes, named as their cards are (gameBlueprint.ts GAME_GIFTS; the beacon flare's, any block at its
  * centre, is told by flareOf in knownName). Every game recipe the smash compiles from its own copy (smash.ts compile)
  * belongs here, or a build of it said UNKNOWN RESULT (owner, 2026-12-17, the Swarm Pod and the Missile:
- * compileGameResult.test.ts checks every gift).
+ * compileGameResult.test.ts checks every gift). The warning before a wasted smash reads this list too (nearMiss.ts), so
+ * a recipe here is covered; smashWarning.test.ts fails for a recipe written anywhere that is not.
  */
-export const GAME_BUILDS: ReadonlyArray<KnownBuild> = [
+export const GAME_BUILDS: ReadonlyArray<GameBuild> = [
   // The Aurora's (DECK-0010 §8.7), its prize the room's sky.
-  { name: AURORA_NAME, arrangement: AURORA_RECIPE },
-  { name: 'The Compiler', arrangement: COMPILER_RECIPE },
-  { name: 'The Quarry Charge', arrangement: QUARRY_CHARGE_RECIPE },
-  { name: POD_NAME, arrangement: SWARM_POD_RECIPE },
-  { name: MISSILE_NAME, arrangement: MISSILE_RECIPE },
-  { name: BATTERY_NAME, arrangement: MISSILE_BATTERY_RECIPE },
-  // A ship's, one per kind (lib/ships/shipDef.ts).
-  ...SHIP_KINDS.map((k) => ({ name: k.name, arrangement: k.recipe })),
+  { name: AURORA_NAME, one: 'Aurora', arrangement: AURORA_RECIPE },
+  { id: 'compiler', name: 'The Compiler', one: 'Compiler', arrangement: COMPILER_RECIPE },
+  { id: 'quarry', makes: QUARRY_NAME, name: 'The Quarry Charge', one: 'Quarry Charge', arrangement: QUARRY_CHARGE_RECIPE },
+  { name: POD_NAME, one: 'Swarm Pod', arrangement: SWARM_POD_RECIPE },
+  { makes: MISSILE_NAME, name: MISSILE_NAME, one: 'Missile', arrangement: MISSILE_RECIPE },
+  { name: BATTERY_NAME, one: BATTERY_NAME, arrangement: MISSILE_BATTERY_RECIPE },
 ]
+
+const MATERIAL_BUILDS: ReadonlyArray<GameBuild> = MATERIAL_RECIPES.map((m) => ({ name: m.title, makes: m.title, one: m.title, arrangement: m.recipe }))
+
+/** A ship's, one per kind whose recipe the code holds and that is out (lib/ships/released.ts): a ship not out yet is no build the game knows. */
+const shipBuilds = (): GameBuild[] => BLUEPRINT_SHIPS.filter((k) => shipOpen(k.id)).map((k) => ({ name: k.name, one: k.name.replace(/^The /, ''), arrangement: k.recipe }))
+
+/** Every build the game knows on this page, all of them public: its recipes, a ship's once it is out, and the materials' where they can be made. */
+export const gameBuilds = (): ReadonlyArray<GameBuild> => {
+  const more = [...shipBuilds(), ...(materialsOn() ? MATERIAL_BUILDS : [])]
+  // With nothing more it is the game's own list, itself.
+  return more.length ? [...GAME_BUILDS, ...more] : GAME_BUILDS
+}
+
+/**
+ * The game's recipes that come later, one at a time, each on its own card (gameBlueprint.ts SALVAGE_GIFTS). The smash
+ * compiles them for anyone (smash.ts), but nothing names one or warns about one until its card is held
+ * (cardBuildsOf): a build of a tier not reached yet looks like any build at all.
+ */
+export const CARD_BUILDS: ReadonlyArray<GameBuild & { cardId: string; tier: SalvageTier }> = SALVAGE_TIERS.map((tier) => ({
+  name: salvageName(tier), makes: salvageName(tier), one: salvageName(tier), cardId: SALVAGE_CARD_IDS[tier], tier, arrangement: [SALVAGE_1_RECIPE, SALVAGE_2_RECIPE, SALVAGE_3_RECIPE][tier - 1],
+}))
+
+/** The ones of CARD_BUILDS whose card the player holds, as builds they know. */
+export function cardBuildsOf(cards: ReadonlyArray<BlueprintCard>): GameBuild[] {
+  const held = new Set(cards.filter((c) => c.source === 'game').map((c) => c.record.id))
+  return CARD_BUILDS.filter((b) => held.has(b.cardId)).map(({ name, makes, one, arrangement }) => ({ name, makes, one, arrangement, hidden: true as const }))
+}
+
+/**
+ * The one list of recipes a player may be told they built wrong (nearMiss.ts), and the only place that decides it: the
+ * game's public ones, and a secret or a later one only for a player who holds its card. A secret recipe is never put in the
+ * public list, and anything else a player holds is no recipe of the game's: a build close to a secret recipe they have
+ * not found looks, to them, like any build at all.
+ */
+export const toldRecipes = (known: ReadonlyArray<KnownBuild>): ReadonlyArray<GameBuild> => [...gameBuilds(), ...known.filter((k) => k.hidden && !k.unsure).map((k) => ({ ...k, one: k.name.replace(/^The /, '') }))]
 
 /** Prize kinds this client opens and shows (an absent kind is a found card's sealed prize: opened at the smash). */
 const OPENABLE: ReadonlySet<string | undefined> = new Set([undefined, 'sno', 'item'])
@@ -98,24 +163,56 @@ export function knownBuildsOf(cards: ReadonlyArray<BlueprintCard>, muted: Readon
     const was = newest.get(k)
     if (!was || card.record.created_at > was.record.created_at || (card.record.created_at === was.record.created_at && card.record.id < was.record.id)) newest.set(k, card)
   }
-  const out: Array<{ name: string; arrangement: Arrangement; maker: string; at: number }> = []
+  const out: Array<KnownBuild & { maker: string; at: number }> = []
   for (const card of newest.values()) {
     if (card.source === 'found' && card.verified !== true) continue
     const rec = readRecord(card.record)
-    if (!rec || rec.sheet.lock === 'location' || muted.has(card.record.pubkey) || !OPENABLE.has(card.prizeKind)) continue
+    if (!rec || rec.sheet.lock === 'location') continue
+    // A hidden game recipe gives the game's own prize, whoever's card it is: its name is the game's, and a mute changes nothing.
+    const hidden = hiddenRecipeOf(card.lookup)
+    if (!hidden && (muted.has(card.record.pubkey) || !OPENABLE.has(card.prizeKind))) continue
     const arrangement = cardArrangement(card)
-    if (arrangement) out.push({ name: rec.title, arrangement, maker: card.record.pubkey, at: card.record.created_at })
+    if (arrangement) out.push({ name: hidden?.title ?? rec.title, arrangement, maker: card.record.pubkey, at: card.record.created_at, ...(hidden ? { hidden: true as const } : {}) })
   }
   const rank = (maker: string): number => (maker === me ? 1 : follows.has(maker) ? 2 : 3)
-  return out.sort((a, b) => rank(a.maker) - rank(b.maker) || b.at - a.at).map(({ name, arrangement }) => ({ name, arrangement }))
+  return out.sort((a, b) => rank(a.maker) - rank(b.maker) || b.at - a.at).map(({ maker: _maker, at: _at, ...build }) => build)
+}
+
+/**
+ * Every build the player's own and held blueprints show, for the warning before a wasted smash alone: a build of one is
+ * never called a game recipe built wrong (nearMiss.ts). Wider than knownBuildsOf, which promises what the smash yields:
+ * a card locked to a place, one not checked yet, one whose prize this client cannot open, and one with some blocks
+ * hidden (at least half its blocks shown, so a card of smoke does not silence the warning for everything its size). A
+ * muted maker's, and a record that showed one build and answered to another, stay out: smashing those yields nothing.
+ */
+export function heldBuildsOf(cards: ReadonlyArray<BlueprintCard>, muted: ReadonlySet<string>): KnownBuild[] {
+  const out: KnownBuild[] = []
+  for (const card of cards) {
+    if (card.source === 'game' || card.verified === false || muted.has(card.record.pubkey)) continue
+    const whole = cardArrangement(card)
+    if (whole) { out.push({ name: '', arrangement: whole, unsure: true }); continue }
+    const rec = readRecord(card.record)
+    if (!rec) continue
+    const hidden = rec.cells.filter((v) => v === null).length
+    if (hidden * 2 > rec.cells.filter((v) => v !== 0).length) continue
+    out.push({ name: '', arrangement: { size: [rec.sheet.size.x, rec.sheet.size.y, rec.sheet.size.z], cells: Uint16Array.from(rec.cells, (v) => v ?? HIDDEN_BLOCK) }, unsure: true })
+  }
+  return out
+}
+
+/** Whether blocks are one of the player's known or held builds, a hidden block standing for any. */
+export function isKnownBuild(blocks: ReadonlyArray<{ at: readonly [number, number, number]; id: number }>, known: ReadonlyArray<KnownBuild>): boolean {
+  const a = arrangementFrom(blocks)
+  return !!a && known.some(({ arrangement: b }) => a.size.every((v, i) => v === b.size[i]) && a.cells.every((id, i) => id === b.cells[i] || (b.cells[i] === HIDDEN_BLOCK && id !== 0)))
 }
 
 /** The name of the known build an arrangement is, exactly: a game recipe first, then the player's; null when none. */
 export function knownName(a: Arrangement | null, known: ReadonlyArray<KnownBuild> = []): string | null {
   if (!a) return null
   // A beacon flare's recipe, one per block (lib/flare/flareRecipe.ts).
-  if (flareOf(a) !== null) return 'The Beacon Flare'
-  for (const k of GAME_BUILDS) if (sameArrangement(a, k.arrangement)) return k.name
-  for (const k of known) if (sameArrangement(a, k.arrangement)) return k.name
+  const flare = flareOf(a)
+  if (flare !== null && (!isMade(flare) || materialsOn())) return 'The Beacon Flare'
+  for (const k of gameBuilds()) if (sameArrangement(a, k.arrangement)) return k.name
+  for (const k of known) if (!k.unsure && sameArrangement(a, k.arrangement)) return k.name
   return null
 }

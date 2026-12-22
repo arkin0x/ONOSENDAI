@@ -5,6 +5,7 @@ import { startCompilerGrant } from './lib/blueprint/gameBlueprint'
 import { startLadder } from './store/useLadder'
 import { startCodexFinds } from './store/codexFinds'
 import { startSpriteWatch } from './store/spriteWatch'
+import { startSeekTraveller } from './scene/sprites/seekTraveller'
 import { NextChip } from './hud/NextChip'
 import { useRevealClass, watchNewcomer } from './newcomer/useNewcomer'
 import { BitReadout } from './hud/BitReadout'
@@ -13,6 +14,7 @@ import { ChainExplorer } from './hud/ChainExplorer'
 import { LiveChip } from './hud/LiveSwitch'
 import { NoticeLine, useNotices } from './hud/NoticeLine'
 import { HyperspaceBar, HyperspaceViewBar } from './hud/HyperspaceBar'
+import { PaidRideAsk } from './hud/PaidRideAsk'
 import { InstrumentStack, useStatusRowHeight } from './hud/InstrumentStack'
 import { BlockHyperspaceLine, LineScrubber } from './hud/LineScrubber'
 import { SpectateBar } from './hud/SpectateBar'
@@ -53,6 +55,8 @@ import { watchArrivalMode } from './store/arrivalMode'
 import { startModes } from './store/modeOrder'
 import { watchLastRing } from './store/padMode'
 import { watchStartMode } from './store/startMode'
+import { watchMelodyStart } from './store/melodyStart'
+import { startMelodySync } from './store/melodySync'
 import { useOldPadHeld, watchMainOrView } from './store/mainOrView'
 // The tutorial's staged things and the waits on them (registered on load; stages only while it runs).
 import './tutorial/director'
@@ -70,6 +74,7 @@ import { GameView } from './game/GameView'
 import { useGuard } from './hooks/useCover'
 import { InventorySheet, TerrainView } from './terrain/TerrainView'
 import { ViewHotbar } from './terrain/Hotbar'
+import { MelodyBar } from './hud/melody/MelodyBar'
 import { SlotPulse } from './terrain/SlotPulse'
 import { useViewBag } from './terrain/TerrainDock'
 import { useTerrain } from './store/useTerrain'
@@ -212,6 +217,8 @@ export default function App(): JSX.Element {
     const unwatch = watchCoordRouteHistory()
     return () => { stop(); unwatch() }
   }, [])
+  // ?traveller on a preview build: the view is taken to one passing (scene/sprites/seekTraveller.ts).
+  useEffect(() => { startSeekTraveller() }, [])
   // onosendai.tech/G/<hex>: a cairn's glyphs, looked up in the View panel's
   // GLYPHS (store/useCairns.ts); the address goes back to the root.
   useEffect(() => { startGlyphRoute() }, [])
@@ -250,6 +257,10 @@ export default function App(): JSX.Element {
   useEffect(() => { startModes() }, [])
   useEffect(() => watchLastRing(), [])
   useEffect(() => watchStartMode(), [])
+  // ?melody=1, on previews only: a melody chest where you stand, its card up (store/melodyStart.ts).
+  useEffect(() => watchMelodyStart(), [])
+  // Your melodies to your other devices, hours after a lock is made (store/melodySync.ts).
+  useEffect(() => startMelodySync(), [])
   // Past the tour the old HOP is never left standing empty: MAIN, or VIEW where a flow set the cursor (store/mainOrView.ts).
   useEffect(() => watchMainOrView(), [])
   // The tutorial toast for a returning player who has not finished it (tutorial/toast.ts).
@@ -801,6 +812,8 @@ export default function App(): JSX.Element {
       <TerrainView covered={menuCrowded} />
       {/* The hotbar stays in a VIEW opened from MAIN: a typed slot places at the cursor (terrain/Hotbar.tsx ViewHotbar). */}
       {!menuCrowded && <ViewHotbar />}
+      {/* The music bar OPEN brings up on a chest or a door that opens to a melody (hud/melody/MelodyBar.tsx). */}
+      <MelodyBar />
       {/* The outline that closes in on a hotbar slot as it takes something (terrain/SlotPulse.tsx), over whichever bar is drawn. */}
       <SlotPulse />
       {/* The bag anywhere MAIN and VIEW's hotbar are not (bagAlone above): the same card, in a room of its own. */}
@@ -833,7 +846,7 @@ export default function App(): JSX.Element {
         <StarredPlaceCard />
         {/* A sprite's card, from its chip after a tap on it in the scene (hud/SpriteModal.tsx). */}
         <SpriteModal />
-        {/* MINING's SAVED CHUNKS: the chunks you starred, each one's card and where it is (terrain/SavedChunks.tsx). */}
+        {/* SAVED CHUNKS: the chunks you starred, each one's card and where it is (terrain/SavedChunks.tsx). */}
         <SavedChunks />
         <PersonModal />
         {/* Last, so a profile opened from any card above sits over it. */}
@@ -851,6 +864,7 @@ export default function App(): JSX.Element {
       <CreditedModal />
       {/* A held chain that met a chain on the relays: up until answered, over everything. */}
       <ChainConflictPrompt />
+      <PaidRideAsk />
       {/* The explanation behind the chain status strip under the LIVE/LOCAL switch. */}
       <ChainStatusModal />
       <ChainStoreTrial />

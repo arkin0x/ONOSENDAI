@@ -1,10 +1,10 @@
 /**
  * knownBuildsNow.ts - the builds this player knows now (lib/blueprint/knownBuilds.ts), from their cards, mutes, follows
- * and identity, worked out again only when one of those changes. The list itself is the answer's identity: the smash
+ * and identity, with every build their blueprints show (heldBuildsOf: never named), worked out again only when one of those changes. The list itself is the answer's identity: the smash
  * preview works itself out again when it changes (lib/blueprint/smashPreview.ts PreviewTracker `known`).
  */
 
-import { knownBuildsOf, type KnownBuild } from '../lib/blueprint/knownBuilds'
+import { cardBuildsOf, heldBuildsOf, knownBuildsOf, type KnownBuild } from '../lib/blueprint/knownBuilds'
 import { useBlueprints } from './useBlueprints'
 import { useMutes } from './useMutes'
 import { useCyberspace } from './useCyberspace'
@@ -23,7 +23,7 @@ export function knownNow(): KnownBuild[] {
   const me = useCyberspace.getState().identity.pubkey
   const follows = followsSnapshot()
   if (memo && memo.cards === cards && memo.muted === muted && memo.follows === follows && memo.me === me) return memo.list
-  const list = knownBuildsOf(cards, muted, me, new Set(follows && follows.me === me ? follows.list : []))
+  const list = [...knownBuildsOf(cards, muted, me, new Set(follows && follows.me === me ? follows.list : [])), ...heldBuildsOf(cards, muted), ...cardBuildsOf(cards)]
   memo = { cards, muted, follows, me, list }
   return list
 }

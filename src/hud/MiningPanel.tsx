@@ -15,9 +15,10 @@
  * for a signature (review of #951). The foot says what is true now: synced,
  * saved on this device only, or that the last sync failed.
  *
- * SAVED CHUNKS (owner, 2026-11-28: "keep it in the mining panel in a button
- * that triggers a modal that shows all your saved chunks"): one button at the
- * top, with how many you saved, opening terrain/SavedChunks.tsx.
+ * No SAVED CHUNKS button here (owner, 2026-12-21: "we can remove the saved
+ * chunks button from mining stats in the codex"): the star on the bottom
+ * row, T, G + Space and the survey card's Saved line open them
+ * (terrain/savedChunksUi.ts).
  *
  * The look: the house chamfer on every tile, a cyan tick on the cut corner,
  * white tabular numbers (drawn from augmented-ui's cut corners and the FUI
@@ -25,15 +26,13 @@
  */
 
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { Bomb, Boxes, ChevronRight, Cloud, CloudOff, Cpu, DraftingCompass, Hammer, Pickaxe, Rocket, ScanSearch, Star, Timer } from 'lucide-react'
+import { Bomb, Boxes, Cloud, CloudOff, Cpu, DraftingCompass, Hammer, Pickaxe, Rocket, ScanSearch, Timer } from 'lucide-react'
 import { useCyberspace } from '../store/useCyberspace'
 import { WRITE_EVERY_MS, isDirty, localFor, miningRecordFor, nudgeMining, useMiningStats, type MiningStatus } from '../store/miningStats'
 import { currentStreak, dayNumber, daysActive, longestStreak, rarestMined, topMined, totalsOf } from '../lib/miningRecord'
 import { blockKind, blockName } from '../lib/terrain/blocks'
 import { tileUrl } from '../lib/terrain/tiles'
 import { Explanation } from './Explanation'
-import { useStarredChunks } from '../store/starredChunks'
-import { openSavedChunks } from '../terrain/savedChunksUi'
 
 /** How many of the kinds mined most are shown. */
 export const TOP_KINDS = 4
@@ -104,7 +103,7 @@ function Group({ icon, title, pairs = false, children }: { icon: ReactNode; titl
   )
 }
 
-/** MINING's stats, the SAVED CHUNKS button over them and the sync line under them: the CODEX's STATS section. */
+/** MINING's stats and the sync line under them: the CODEX's STATS section. */
 export function MiningStats(): JSX.Element {
   const me = useCyberspace((s) => s.identity.pubkey)
   const live = useCyberspace((s) => s.live)
@@ -128,7 +127,6 @@ export function MiningStats(): JSX.Element {
     return () => seen.disconnect()
   }, [me])
 
-  const saved = useStarredChunks((s) => s.entries.length)
   const rec = miningRecordFor(me)
   const { c, k } = totalsOf(rec)
   const rare = rarestMined(k)
@@ -141,11 +139,6 @@ export function MiningStats(): JSX.Element {
   return (
     <section className="mining-stats" aria-label="Mining">
       <div className="mining" ref={body}>
-        <button type="button" className="cham-btn mining__saved" onClick={() => openSavedChunks()}>
-          <Star size={15} strokeWidth={2.25} aria-hidden fill={saved > 0 ? 'currentColor' : 'none'} />
-          <span className="mining__saved-label">SAVED CHUNKS ({saved})</span>
-          <ChevronRight size={15} strokeWidth={2.25} aria-hidden />
-        </button>
         <Group icon={<ScanSearch {...icon} />} title="Surveys">
           <Tile value={num(c.surveys)} label="Surveys" />
           <Tile value={num(c.chunks)} label="Unique chunks" />

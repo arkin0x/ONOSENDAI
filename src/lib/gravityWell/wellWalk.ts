@@ -136,9 +136,11 @@ export function wellStep(b: WellBody, env: WellStepEnv): void {
   // the walker leaves it. Off every core: the sum, as the field gives it. A lock older than the field's slots is found
   // again by its well's key first (-1 when that well is gone).
   if (b.core >= 0 && b.coreGen !== env.field.gen) lockCore(b, env.field, env.field.slotOf(b.coreKey))
-  if (!(b.onCore && b.core >= 0 && env.field.pullOf(b.core, p, env.plane, G))) {
+  // Which wells pulled, and how hard, is kept from this same step (the field's `pulls`).
+  if (b.onCore && b.core >= 0 && env.field.pullOf(b.core, p, env.plane, G)) env.field.pullsAlone(b.core, G)
+  else {
     if (b.onCore) lockCore(b, env.field, -1)
-    env.field.gravityAt(p, env.plane, env.down, G)
+    env.field.gravityAt(p, env.plane, env.down, G, env.field.pulls)
   }
   // Standing on a face: gripped (GRIP_STATIC) unless the pull along it is too strong. N is the part of G pressing the
   // walker into the faces it stands on, Gt the rest; a face G no longer presses it into does not count.
@@ -185,12 +187,12 @@ export function wellStep(b: WellBody, env: WellStepEnv): void {
   let tz = v[2] - vn * up[2]
   let w = env.wish
   const pushing = w[0] !== 0 || w[1] !== 0 || w[2] !== 0
-  if (gripped && pushing) {
+  if (N > 0 && pushing) {
     // The wish (laid across the eased up, which leans with G) laid flat on the faces, at its own speed: walking on
-    // gripped ground neither lifts off it nor digs in.
+    // ground, gripped or sliding along it, neither lifts off it nor digs in.
     const ws = wellScratch.wish
-    const wn = w[0] * up[0] + w[1] * up[1] + w[2] * up[2]
-    ws[0] = w[0] - wn * up[0]; ws[1] = w[1] - wn * up[1]; ws[2] = w[2] - wn * up[2]
+    const wn = (w[0] * press[0] + w[1] * press[1] + w[2] * press[2]) / N
+    ws[0] = w[0] - (wn * press[0]) / N; ws[1] = w[1] - (wn * press[1]) / N; ws[2] = w[2] - (wn * press[2]) / N
     const flat = Math.sqrt(ws[0] * ws[0] + ws[1] * ws[1] + ws[2] * ws[2])
     const full = Math.sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2])
     if (flat > 0.1 * full) { const kk = full / flat; ws[0] *= kk; ws[1] *= kk; ws[2] *= kk }
@@ -207,6 +209,9 @@ export function wellStep(b: WellBody, env: WellStepEnv): void {
   v[0] = tx + vn * up[0]
   v[1] = ty + vn * up[1]
   v[2] = tz + vn * up[2]
+  // On the ground still (a jump has left it already): speed taken across a leaning up never carries the walker off a face
+  // the pull presses it into. Off it, the next riser would be met in the air, as a wall.
+  if (N > 0) for (let j = 0; j < 3; j++) if (press[j] !== 0 && v[j] * press[j] < 0) v[j] = 0
   // Move.
   p[0] += v[0] * dt
   p[1] += v[1] * dt

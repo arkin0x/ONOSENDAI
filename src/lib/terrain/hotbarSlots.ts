@@ -115,6 +115,17 @@ export function slotEmpty(inv: Pick<Inventory, 'hotbar' | 'held'>, i: number): b
   return i >= 0 && i < HOTBAR_SLOTS && !inv.hotbar[i] && !heldAt(inv, i)
 }
 
+/**
+ * The slot a new ship takes (owner, 2026-12-22): the first holding nothing, else the first whose block has run out (a
+ * slot showing 0 is free for this). -1 with neither: nothing is ever pushed off the bar unasked.
+ */
+export function slotForShip(inv: Pick<Inventory, 'hotbar' | 'held' | 'counts'>): number {
+  const free = freeSlot(inv)
+  if (free >= 0) return free
+  for (let i = 0; i < HOTBAR_SLOTS; i++) { const id = inv.hotbar[i]; if (id > 0 && id < 255 && !heldAt(inv, i) && !((inv.counts[id] ?? 0) > 0)) return i }
+  return -1
+}
+
 /** The first slot holding nothing, from the left, or -1. */
 export function freeSlot(inv: Pick<Inventory, 'hotbar' | 'held'>): number {
   for (let i = 0; i < HOTBAR_SLOTS; i++) if (slotEmpty(inv, i)) return i

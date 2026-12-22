@@ -19,6 +19,7 @@
  * first, at most 500 events per REQ.
  */
 
+import '../../test/quietClock'
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Filter } from 'nostr-tools/filter'
@@ -364,13 +365,13 @@ describe('catching up a 3,760-move stretch', () => {
     expectOnlyWhatIsMissing(before, FOUR_PAGES)
   })
 
-  it('one deadline over the whole attempt: past it no more pages are asked, and a retry follows on its own', async () => {
+  it('one deadline over the whole attempt, a minute: past it no more pages are asked, and a retry follows on its own', async () => {
     const { head } = await tabletBehind(300, 3_760)
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
     let pages = 0
     net.onAsk = (f) => {
       const fs = Array.isArray(f) ? f : [f]
-      if (fs.some((x) => x.until !== undefined) && ++pages === 2) vi.setSystemTime(Date.now() + CATCH_UP_DEADLINE_MS + 1)
+      if (fs.some((x) => x.until !== undefined) && ++pages === 2) vi.setSystemTime(Date.now() + 61_000)
     }
     recheckNow()
     // The attempt run to its end, the clock standing still (so the retry's wait cannot pass meanwhile).

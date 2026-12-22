@@ -24,6 +24,7 @@ import { UNKNOWN } from '../lib/terrainUnknown'
 import { useCyberspace } from '../store/useCyberspace'
 import type { ViewWindow } from '../hooks/useViewWindow'
 import { stepFor, type Position, type ViewAxes } from '../lib/space'
+import { discView } from './pointDisc'
 
 /**
  * The dots' draw order: after TERRAIN's far chunk boxes (scene/ChunkFarCubes.tsx
@@ -95,6 +96,7 @@ const vertexShader = /* glsl */ `
   uniform float uNearPx;
   uniform float uKSpread;
   uniform float uDpr;
+  uniform float uViewShare;
   uniform vec3 uFocus;
   uniform vec3 uCentre;
   uniform float uFadeRadius;
@@ -169,8 +171,36 @@ const vertexShader = /* glsl */ `
     // gl_PointSize is in drawing-buffer pixels while these sizes are CSS px, so
     // scale by the device pixel ratio or every dot lands at 1/dpr.
     vPx = px * uDpr;
+    // In a picture smaller than the screen (pointDisc.ts discView, a gravity well's reflection), smaller by as much. A dot
+    // cannot be drawn under a pixel, so past that it is fainter instead: at full size the ones round you ran together into
+    // a disc that hid you.
+    float seen = vPx * uViewShare;
+    vPx = max(seen, min(vPx, 1.0));
+    float share = seen / max(vPx, 0.0001);
+    vFade *= share * share;
     gl_PointSize = vPx;
     gl_Position = projectionMatrix * mvPosition;
+  }
+`
+
+/** A dot's colour from its K, the stops of TERRAIN_STOPS. Shared with the dots that follow you (FollowDots.tsx). */
+export const TERRAIN_COLOR_GLSL = /* glsl */ `  vec3 terrainColor(float k) {
+    vec3 c0  = vec3(0.024, 0.067, 0.110);
+    vec3 c4  = vec3(0.043, 0.208, 0.314);
+    vec3 c6  = vec3(0.055, 0.373, 0.478);
+    vec3 c8  = vec3(0.110, 0.561, 0.478);
+    vec3 c10 = vec3(0.561, 0.749, 0.247);
+    vec3 c12 = vec3(0.910, 0.639, 0.239);
+    vec3 c14 = vec3(0.949, 0.396, 0.235);
+    vec3 c16 = vec3(1.000, 0.180, 0.420);
+
+    if (k < 4.0)  return mix(c0,  c4,  k / 4.0);
+    if (k < 6.0)  return mix(c4,  c6,  (k - 4.0)  / 2.0);
+    if (k < 8.0)  return mix(c6,  c8,  (k - 6.0)  / 2.0);
+    if (k < 10.0) return mix(c8,  c10, (k - 8.0)  / 2.0);
+    if (k < 12.0) return mix(c10, c12, (k - 10.0) / 2.0);
+    if (k < 14.0) return mix(c12, c14, (k - 12.0) / 2.0);
+    return mix(c14, c16, (k - 14.0) / 2.0);
   }
 `
 
@@ -190,25 +220,7 @@ const fragmentShader = /* glsl */ `
   varying float vPx;
   varying float vFade;
 
-  vec3 terrainColor(float k) {
-    vec3 c0  = vec3(0.024, 0.067, 0.110);
-    vec3 c4  = vec3(0.043, 0.208, 0.314);
-    vec3 c6  = vec3(0.055, 0.373, 0.478);
-    vec3 c8  = vec3(0.110, 0.561, 0.478);
-    vec3 c10 = vec3(0.561, 0.749, 0.247);
-    vec3 c12 = vec3(0.910, 0.639, 0.239);
-    vec3 c14 = vec3(0.949, 0.396, 0.235);
-    vec3 c16 = vec3(1.000, 0.180, 0.420);
-
-    if (k < 4.0)  return mix(c0,  c4,  k / 4.0);
-    if (k < 6.0)  return mix(c4,  c6,  (k - 4.0)  / 2.0);
-    if (k < 8.0)  return mix(c6,  c8,  (k - 6.0)  / 2.0);
-    if (k < 10.0) return mix(c8,  c10, (k - 8.0)  / 2.0);
-    if (k < 12.0) return mix(c10, c12, (k - 10.0) / 2.0);
-    if (k < 14.0) return mix(c12, c14, (k - 12.0) / 2.0);
-    return mix(c14, c16, (k - 14.0) / 2.0);
-  }
-
+${TERRAIN_COLOR_GLSL}
   void main() {
     // 0 at the centre, 1 at the sprite's rim.
     float d = length(gl_PointCoord - vec2(0.5)) * 2.0;
@@ -341,6 +353,7 @@ export function ShaderPointField({ volume, win }: Props): JSX.Element {
       /** Cells over which the near bump decays. Quartic, so it dies fast. */
       uNearRadius: { value: 3 },
       uDpr: { value: 1 },
+      uViewShare: discView,
       uFocus: { value: new Vector3() },
       /** Centre of the rendered volume, which the fade is measured from. */
       uCentre: { value: new Vector3() },

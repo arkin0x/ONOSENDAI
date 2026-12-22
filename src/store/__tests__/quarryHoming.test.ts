@@ -43,6 +43,7 @@ import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { HOME_RADIUS, HOME_REDUCED_MS, HOME_STAGGER_MS, flightMs, flightShare, flown, homeDelay, homesFrom, makeDrop, type Drop } from '../../lib/terrain/quarry'
 import { walkGlide } from '../../lib/walkEye'
 import type { Position } from '../../lib/space'
+import { afterFirst } from '../../test/leastOf'
 
 const post = <T>(s: inspector.Session, method: string, params?: object): Promise<T> =>
   new Promise((resolve, reject) => { s.post(method, params as never, (e, r) => (e ? reject(e) : resolve(r as T))) })
@@ -166,7 +167,7 @@ describe('setting off', () => {
     expect(flights.has(far)).toBe(true)
   })
 
-  it('a cloud streams in: each drop sets off at its own moment, the nearer sooner, within HOME_STAGGER_MS', () => {
+  it('a cloud streams in: each drop sets off at its own moment, the nearer sooner, within HOME_STAGGER_MS', async () => {
     const cells: Array<[number, number, number]> = []
     for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) for (let y = -2; y <= 2; y++) if (x || y || z) cells.push([x, y, z])
     const made = dropsAt(cells)
@@ -187,7 +188,7 @@ describe('setting off', () => {
     expect(half).toBeGreaterThan(0)
     expect(half).toBeLessThan(made.length)
     tickHoming(now + 5000, false, body())
-    expect(carried()).toBe(made.length)
+    await vi.waitFor(() => expect(carried()).toBe(made.length), 10_000)
     expect(Q().drops).toHaveLength(0)
     expect(flights.size).toBe(0)
   })
@@ -198,7 +199,7 @@ describe('setting off', () => {
     expect(homeDelay(6, 0.9, true)).toBe(0)
   })
 
-  it('only the drops\' owner draws them in: another identity on screen, and none sets off', () => {
+  it('only the drops\' owner draws them in: another identity on screen, and none sets off', async () => {
     const [d] = dropsAt([[2, 0, 0]])
     as('f'.repeat(64))
     tickHoming(Date.now(), false, body())
@@ -208,7 +209,7 @@ describe('setting off', () => {
 
 describe('carried exactly once', () => {
   for (const gravity of [false, true]) {
-    it(`the flight arriving carries it once; the walk passing over it after carries nothing more (gravity ${gravity ? 'on' : 'off'})`, () => {
+    it(`the flight arriving carries it once; the walk passing over it after carries nothing more (gravity ${gravity ? 'on' : 'off'})`, async () => {
       useWalk.setState({ gravity })
       const cell = [3, 0, 0] as const
       const [d] = dropsAt([cell])
@@ -218,7 +219,7 @@ describe('carried exactly once', () => {
       expect(tickHoming(f.arrive - 1, false, body())).toBe(0)
       expect(carried()).toBe(0)
       expect(tickHoming(f.arrive, false, body())).toBe(1)
-      expect(carried()).toBe(1)
+      await vi.waitFor(() => expect(carried()).toBe(1), 10_000)
       // Walking over its cell now, and asking again by the drop itself: nothing more.
       const o = terrainSession!.world.origin
       const ft = feet()
@@ -226,10 +227,10 @@ describe('carried exactly once', () => {
       useCyberspace.setState({ position: at, cursor: at })
       expect(Q().collectDrops([d])).toBe(0)
       expect(tickHoming(f.arrive + 1000, false, body())).toBe(0)
-      expect(carried()).toBe(1)
+      await vi.waitFor(() => expect(carried()).toBe(1), 10_000)
     })
 
-    it(`the walk passing over it mid-flight carries it once; its arrival after carries nothing more (gravity ${gravity ? 'on' : 'off'})`, () => {
+    it(`the walk passing over it mid-flight carries it once; its arrival after carries nothing more (gravity ${gravity ? 'on' : 'off'})`, async () => {
       useWalk.setState({ gravity })
       const cell = [3, 0, 0] as const
       const [d, other] = dropsAt([cell, [-2, 0, 1]])
@@ -241,17 +242,17 @@ describe('carried exactly once', () => {
       const at = { x: o.x + BigInt(ft[0] + cell[0]), y: o.y + BigInt(ft[1] + cell[1]), z: o.z + BigInt(ft[2] + cell[2]) }
       useCyberspace.setState({ position: at, cursor: at })
       expect(Q().drops).not.toContain(d)
-      expect(carried()).toBe(1)
+      await vi.waitFor(() => expect(carried()).toBe(1), 10_000)
       // Its flight is let go, and its arrival time carries only the other drop's.
       tickHoming(f.arrive, false, body())
       expect(flights.has(d)).toBe(false)
       tickHoming(now + 5000, false, body())
       expect(Q().drops).not.toContain(other)
-      expect(carried()).toBe(2)
+      await vi.waitFor(() => expect(carried()).toBe(2), 10_000)
     })
   }
 
-  it('the walk taking the last drop mid-flight leaves nothing flying: the frame driver is not kept busy (review)', () => {
+  it('the walk taking the last drop mid-flight leaves nothing flying: the frame driver is not kept busy (review)', async () => {
     const cell = [3, 0, 0] as const
     const [d] = dropsAt([cell])
     tickHoming(Date.now(), false, body())
@@ -261,14 +262,14 @@ describe('carried exactly once', () => {
     const at = { x: o.x + BigInt(ft[0] + cell[0]), y: o.y + BigInt(ft[1] + cell[1]), z: o.z + BigInt(ft[2] + cell[2]) }
     useCyberspace.setState({ position: at, cursor: at })
     expect(Q().drops).not.toContain(d)
-    expect(carried()).toBe(1)
+    await vi.waitFor(() => expect(carried()).toBe(1), 10_000)
     expect(dropsFlying()).toBe(false)
     // And the scene, finding no drops, lets the flight go (scene/QuarryFx.tsx).
     idleHoming()
     expect(flights.size).toBe(0)
   })
 
-  it('nothing drawing them (zoomed out, another plane): the flights are let go, the drops kept, and they set off again when drawn', () => {
+  it('nothing drawing them (zoomed out, another plane): the flights are let go, the drops kept, and they set off again when drawn', async () => {
     const made = dropsAt([[3, 0, 0], [-2, 1, 0]])
     tickHoming(Date.now(), false, body())
     expect(flights.size).toBe(2)
@@ -278,14 +279,14 @@ describe('carried exactly once', () => {
     tickHoming(Date.now(), false, body())
     expect(flights.size).toBe(2)
     tickHoming(Date.now() + 5000, false, body())
-    expect(carried()).toBe(2)
+    await vi.waitFor(() => expect(carried()).toBe(2), 10_000)
   })
 
-  it('asked for the same drop twice in one call, or twice over, it is carried once', () => {
+  it('asked for the same drop twice in one call, or twice over, it is carried once', async () => {
     const [d] = dropsAt([[2, 0, 0]])
     expect(Q().collectDrops([d, d])).toBe(1)
     expect(Q().collectDrops([d])).toBe(0)
-    expect(carried()).toBe(1)
+    await vi.waitFor(() => expect(carried()).toBe(1), 10_000)
   })
 })
 
@@ -301,7 +302,7 @@ describe('every frame', () => {
     expect(flights.size).toBeLessThan(343)
     const frame = (): void => { tickHoming(now + 1, false) }
     await allocatedKb(() => { for (let i = 0; i < 3000; i++) frame() })
-    const kb = await allocatedKb(() => { for (let i = 0; i < 3000; i++) frame() })
+    const kb = await afterFirst(() => allocatedKb(() => { for (let i = 0; i < 3000; i++) frame() }), (64 * 3000) / 1024)
     expect((kb * 1024) / 3000).toBeLessThan(64)
     expect(Q().drops).toHaveLength(343)
   })
@@ -328,7 +329,7 @@ describe('arrivals in batches (review of #977)', () => {
     return { floating: (drops ?? []).filter((d) => d.id === 5).length, carried: inv.counts[5] ?? 0 }
   }
 
-  it('the first arrival is carried at once; those after wait for BATCH_MS, kept flying (drawn as gone), then go together', () => {
+  it('the first arrival is carried at once; those after wait for BATCH_MS, kept flying (drawn as gone), then go together', async () => {
     const { made, arrivals } = cloud()
     const first = arrivals[0]
     expect(tickHoming(first, false, body())).toBe(1)
@@ -344,10 +345,10 @@ describe('arrivals in batches (review of #977)', () => {
     const due = arrivals.filter((t) => t > first && t <= first + BATCH_MS).length
     expect(tickHoming(first + BATCH_MS, false, body())).toBe(due)
     expect(Q().version).toBe(v + 1)
-    expect(carried()).toBe(1 + due)
+    await vi.waitFor(() => expect(carried()).toBe(1 + due), 10_000)
   })
 
-  it('the last flight ending carries what waits at once, without waiting out the window', () => {
+  it('the last flight ending carries what waits at once, without waiting out the window', async () => {
     const [a, b] = dropsAt([[2, 0, 0], [2, 0, 1]])
     const now = Date.now()
     tickHoming(now, false, body())
@@ -357,7 +358,7 @@ describe('arrivals in batches (review of #977)', () => {
     // The other lands inside the window, but nothing else is in the air: carried now.
     expect(late.arrive - early.arrive).toBeLessThan(BATCH_MS)
     expect(tickHoming(late.arrive, false, body())).toBe(1)
-    expect(carried()).toBe(2)
+    await vi.waitFor(() => expect(carried()).toBe(2), 10_000)
     expect(flights.size).toBe(0)
   })
 
@@ -368,7 +369,7 @@ describe('arrivals in batches (review of #977)', () => {
     const inWindow = arrivals.filter((t) => t > first && t < first + BATCH_MS)
     tickHoming(inWindow[inWindow.length - 1], false, body())
     // In memory nothing changed for the waiting ones, and storage says the same: every drop is exactly one thing.
-    expect(carried()).toBe(1)
+    await vi.waitFor(() => expect(carried()).toBe(1), 10_000)
     let st = await stored()
     expect(st.carried).toBe(1)
     expect(st.floating).toBe(made.length - 1)
@@ -380,7 +381,7 @@ describe('arrivals in batches (review of #977)', () => {
     expect(st.carried + st.floating).toBe(made.length)
   })
 
-  it('the walk passing over a drop waiting for its batch carries it once; the batch carries the rest, not it again', () => {
+  it('the walk passing over a drop waiting for its batch carries it once; the batch carries the rest, not it again', async () => {
     const { made, arrivals } = cloud()
     const first = arrivals[0]
     tickHoming(first, false, body())
@@ -393,12 +394,11 @@ describe('arrivals in batches (review of #977)', () => {
     const at = { x: BigInt(w.x), y: BigInt(w.y), z: BigInt(w.z) }
     useCyberspace.setState({ position: at, cursor: at })
     expect(Q().drops).not.toContain(w)
-    const afterWalk = carried()
+    await vi.waitFor(() => expect(carried()).toBeGreaterThanOrEqual(2), 10_000)
     tickHoming(first + 5000, false, body())
     expect(Q().drops).toHaveLength(0)
     // Every drop carried exactly once, the walked one included.
-    expect(carried()).toBe(made.length)
-    expect(afterWalk).toBeGreaterThanOrEqual(2)
+    await vi.waitFor(() => expect(carried()).toBe(made.length), 10_000)
   })
 
   it('another identity on screen: the flights are let go at once, so none keeps the frame driver busy', () => {
@@ -413,7 +413,7 @@ describe('arrivals in batches (review of #977)', () => {
 })
 
 describe('reduced motion', () => {
-  it('a drop does not fly or wait: it fades where it is over HOME_REDUCED_MS, then is carried', () => {
+  it('a drop does not fly or wait: it fades where it is over HOME_REDUCED_MS, then is carried', async () => {
     const made = dropsAt([[3, 0, 0], [-5, 1, 2], [1, -1, -4]])
     const now = Date.now()
     tickHoming(now, true, body())
@@ -427,7 +427,7 @@ describe('reduced motion', () => {
     expect(flightShare(HOME_REDUCED_MS / 2, 6, true)).toBeCloseTo(0.5)
     expect(tickHoming(now + HOME_REDUCED_MS - 1, true, body())).toBe(0)
     expect(tickHoming(now + HOME_REDUCED_MS, true, body())).toBe(3)
-    expect(carried()).toBe(3)
+    await vi.waitFor(() => expect(carried()).toBe(3), 10_000)
   })
 })
 

@@ -113,6 +113,8 @@ import { DROP_GROUP, GROUPS_PER_SIDE, SEAM_FACE } from '../lib/terrain/mesh'
 import { KINDS } from '../lib/terrain/blocks'
 import { GOLD_FUNCTIONS, goldUniforms } from '../scene/goldEnv'
 import { BASE_RING, edgeFarOf, edgeNearOf, fieldEdge } from './fieldRing'
+import { withEveryFace } from '../scene/chunkFaces'
+import { fieldCraft, type CraftPair } from './craftMaterial'
 
 /** Where the fog starts and is whole, in blocks from the eye, for Cyberspace TV's blocks; your own field takes the scene's fog (setReach). */
 export const FOG_NEAR = 24
@@ -280,7 +282,7 @@ const cuts = new Set<Vector2>()
 const held: number[] = []
 
 /**
- * Runs `draw` with every seam drawn: for a render from a camera other than
+ * Runs `draw` with every seam, and every way of facing (scene/chunkFaces.ts), drawn: for a render from a camera other than
  * the one seamCut was worked out for (scene/PortalMirrors.tsx's windows).
  * Restores every material's cut after, whatever happens.
  */
@@ -288,7 +290,7 @@ export function withEverySeam<T>(draw: () => T): T {
   held.length = 0
   for (const v of cuts) { held.push(v.x, v.y); v.set(-1, -1) }
   try {
-    return draw()
+    return withEveryFace(draw)
   } finally {
     let i = 0
     for (const v of cuts) { v.set(held[i], held[i + 1]); i += 2 }
@@ -308,7 +310,7 @@ export function seamDrawn(g: Cell3, cut: readonly [number, number], you: Cell3, 
 }
 
 /** How near a chunk at `off` comes to `at` (Chebyshev, blocks; 0 inside it). */
-function chunkNear(off: Cell3, at: Cell3): number {
+export function chunkNear(off: Cell3, at: Cell3): number {
   let near = 0
   for (let i = 0; i < 3; i++) {
     const lo = 32 * off[i] - at[i]
@@ -654,6 +656,9 @@ export interface FieldReach {
   seamsHeld?: boolean
 }
 
+/** What a chunk is drawn with: its rock's two materials, and its crafted pieces' two (terrain/craftMaterial.ts), made when first asked for. */
+export interface ChunkMaterials { material: ShaderMaterial; clearMaterial: ShaderMaterial; craft: () => CraftPair; dispose: () => void }
+
 export interface TerrainMaterial {
   material: ShaderMaterial
   /** The see-through pass: blended over what is behind, keeping its bloom tag (alpha) as it was, so water never blooms. */
@@ -667,7 +672,7 @@ export interface TerrainMaterial {
    * or with Block shading off), the chunk at `off` (chunk offsets), and how much of it is in (`appear`, the chunk's own,
    * shared by every pair it is given: all of it when absent); dispose them with the chunk. The texture is the caller's.
    */
-  forChunk: (light: Data3DTexture | null, off?: readonly [number, number, number], appear?: { value: number }) => { material: ShaderMaterial; clearMaterial: ShaderMaterial }
+  forChunk: (light: Data3DTexture | null, off?: readonly [number, number, number], appear?: { value: number }) => ChunkMaterials
   /** The light of a glowing block in hand (lib/terrain/heldLight.ts computeHeldLight's bytes), its cube's lowest corner in cells of the field; null puts it out. */
   setHeld: (bytes: Uint8Array | null, corner?: readonly [number, number, number]) => void
   dispose: () => void
@@ -810,6 +815,8 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
     return c
   }
   const clearMaterial = see(material, full)
+  /** The crafted pieces' materials for this field, made with the first chunk that holds one. */
+  let craftField: ReturnType<typeof fieldCraft> | null = null
   return {
     material,
     clearMaterial,
@@ -854,7 +861,15 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
         const forget = (): void => { chunks.delete(entry) }
         solid.addEventListener('dispose', forget); clear.addEventListener('dispose', forget)
       }
-      return { material: solid, clearMaterial: clear }
+      let crafts: CraftPair | null = null
+      return {
+        material: solid, clearMaterial: clear,
+        craft: () => {
+          craftField ??= fieldCraft(material.uniforms, EDGE_HASH_GLSL, !!opts.cutaway)
+          return (crafts ??= craftField.forChunk({ light: { value: light }, chunkRel: rel, chunkFold: folded, lookRel, appear }))
+        },
+        dispose: () => { solid.dispose(); clear.dispose(); crafts?.solid.dispose(); crafts?.glass.dispose() },
+      }
     },
     setHeld: (bytes, corner) => {
       const u = material.uniforms
@@ -875,6 +890,6 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
       if (corner) { heldCorner[0] = corner[0]; heldCorner[1] = corner[1]; heldCorner[2] = corner[2]; placeHeld() }
       u.heldOn.value = 1
     },
-    dispose: () => { cuts.delete(material.uniforms.seamCut.value as Vector2); material.dispose(); clearMaterial.dispose(); atlas.dispose(); full.dispose(); none.dispose(); heldTex?.dispose() },
+    dispose: () => { cuts.delete(material.uniforms.seamCut.value as Vector2); material.dispose(); clearMaterial.dispose(); craftField?.dispose(); atlas.dispose(); full.dispose(); none.dispose(); heldTex?.dispose() },
   }
 }

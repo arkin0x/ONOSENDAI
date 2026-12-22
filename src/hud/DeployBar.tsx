@@ -116,7 +116,8 @@ import { noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { MAX_UNIT, type ShardModel } from 'sno-core/shards'
 import { formatCellSize, formatDistance } from 'sno-core/scale'
 import { clampWhole, fadeCap, fadeEndCap, fadeEndChosen, fadeEndRange, fadeStartRange, inscribedRadius, placingSpheres, sourceLocal, typedWhole, type AudioItem, type WholeRange } from '../lib/audioItem'
-import { CARDS_LOCAL_NOTE, cardsStayLocal, LINK_PROTECTED, SCAN_MAX_HEIGHT, autoRoomFor, bagRowsFor, ownDoors, deployBagMeter, plannedShard, posedForDeploy, type BagMeter, fillingChest, placedDoorHeight, movingId, placingChest, sealingDoor, lookModelOf, lookTagsFor, type LookChoice, aimedOf, atLastSpot, isProtected, pendingCorner, moneyRowShown, ownBagIn, pendingEmpty, pendingName, positionOf, regionOf, useShards, goesByReference, PORTAL_TOO_BIG, sentModel } from '../store/useShards'
+import { melodyWords } from '../store/melodySeal'
+import { CARDS_LOCAL_NOTE, cardsStayLocal, melodyStaysLocal, LINK_PROTECTED, SCAN_MAX_HEIGHT, autoRoomFor, bagRowsFor, ownDoors, deployBagMeter, plannedShard, posedForDeploy, type BagMeter, fillingChest, placedDoorHeight, movingId, placingChest, sealingDoor, lookModelOf, lookTagsFor, type LookChoice, aimedOf, atLastSpot, isProtected, pendingCorner, moneyRowShown, ownBagIn, pendingEmpty, pendingName, positionOf, regionOf, useShards, goesByReference, PORTAL_TOO_BIG, sentModel, claimableText, doorsBeside, type MyDeployment } from '../store/useShards'
 import { leadsToItself, portalDraftKey, usePlacesPortal, usePortalDraft } from '../store/portalDraft'
 import { useNudge } from '../store/nudge'
 import { cancelPortalSelect, confirmPortalSelect } from '../store/usePortals'
@@ -127,6 +128,7 @@ import { MAX_RIDDLE_LENGTH } from '../lib/hidden'
 import { BAG_SAFE_BYTES } from '../lib/bagSize'
 import { lookTagsSize, sealedLookLimit } from '../lib/sealedLooks'
 import { findCashuToken } from '../lib/cashu'
+import { tuneLine } from './melody/tuneLine'
 import { AXIS_BITS, SECTOR_HEIGHT, SECTOR_HINT, isSectorHint, searchExponent } from '../lib/hint'
 import { MAX_SCALE_EXP, deployPoint, type Position } from '../lib/space'
 import { buildAt, buildPlane, buildStepOf, moveStepOf } from '../lib/buildCursor'
@@ -231,27 +233,6 @@ function PlacingTop({ inView }: { inView: boolean }): JSX.Element {
     </div>
     </>
   )
-}
-
-/**
- * E presses the main button while a placement lined up from the hotbar in VIEW is up (PLACE HERE's E), as it does over
- * MAIN (terrain/TerrainLayer.tsx placeHeldFromMain). Ahead of VIEW's own E (zoom, hooks/useKeyboard.ts), never while
- * typing or with a modifier, and never with NUDGE open: then E only zooms (owner, 2026-12-15).
- */
-export function usePlaceKey(on: boolean, main: { current: HTMLButtonElement | null }): void {
-  useEffect(() => {
-    if (!on || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
-    const down = (ev: KeyboardEvent): void => {
-      if (ev.code !== 'KeyE' || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey) return
-      const t = ev.target as HTMLElement | null
-      if (t?.closest?.('input, textarea, select, [contenteditable="true"]')) return
-      if (useNudge.getState().open) return
-      ev.preventDefault(); ev.stopImmediatePropagation()
-      if (!ev.repeat) pressMain(main.current)
-    }
-    window.addEventListener('keydown', down, true)
-    return () => window.removeEventListener('keydown', down, true)
-  }, [on, main])
 }
 
 /** The gap between MAIN's hotbar and the cards docked over it, CSS pixels. */
@@ -849,7 +830,9 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // STEP changes only the build cursor: in BUILD mode, its view drivable, not
   // at your head, and not while hiding (store/buildStep.ts stepOpen).
   const building = useBuilder((s) => s.active)
-  // Up over MAIN (store/mainPlace.ts): PLACE's E presses the main button, and it says so.
+  // Up over MAIN (store/mainPlace.ts): PLACE's E presses the main button, and it says so. In VIEW E is the zoom's, Q's
+  // pair, whatever lined the placement up, printed on the MOVE card's − (owner, 2026-12-20: "in the place Move
+  // category card - Q zooms out but E doesnt zoom in"): MAIN has no zoom for E to take, and in VIEW Space places.
   const overMain = useCyberspace(mainPlacing)
   // One layout for placing anything, in MAIN and in VIEW, on every screen, a desktop with a mouse too (PlacingTop;
   // styles.css "One placing layout"; owner, 2026-12-18: "PLACE should be the same for all things"): over MAIN, VIEW's
@@ -859,15 +842,10 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const layoutFits = usePlacingLayout()
   const mainDock = useMainDock(overMain, layoutFits)
   const placingLayout = layoutFits && (overMain || fromHotbar || quietSession || crossing)
-  // Lined up from the hotbar in VIEW (PLACE HERE, store/hotbarPlace.ts): the same flow as from MAIN (owner, 2026-12-05:
-  // "as uniform and good-ux and intuitive as possible"), so E presses the main button there too and says so; and in any
-  // VIEW placing session in the one layout, whatever lined it up (owner, 2026-12-18: "PLACE should be the same for all
-  // things").
-  const viewPlaceKey = fromHotbar || (quietSession && placingLayout)
   // NUDGE open: E only zooms (owner, 2026-12-15), in GO as in VIEW (terrain/TerrainView.tsx), so HIDE prints no E.
   const nudgeOpen = useNudge((n) => n.open)
-  const placeKey = (overMain || viewPlaceKey) && !nudgeOpen
-  usePlaceKey(viewPlaceKey && !overMain, mainRef)
+  // The key printed on the main button: E over MAIN, SPACE in VIEW, NUDGE open or shut (hooks/useKeyboard.ts, its Space).
+  const placeKey = !overMain ? 'SPACE' : nudgeOpen ? null : 'E'
   // The cards' NUDGE pad open (hud/PlaceNudge.tsx), which prints VIEW's keys: the MOVE card prints none, so no key is
   // printed twice on one screen.
   const padKeys = nudgeOpen && placingLayout
@@ -915,6 +893,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const title = intoChest ? 'AIM' : moving ? (pending.type === 'shard' ? 'EDIT' : 'MOVE') : pending.type === 'shard' ? 'PLACE' : door ? 'HIDE DOOR' : pending.type === 'blueprint' ? 'LEAVE BLUEPRINT' : `HIDE ${pending.type.toUpperCase()}`
   // A blueprint card, or a chest with one inside, stays on this device until blueprints go live (useShards cardsStayLocal).
   const cardsLocal = cardsStayLocal(pending)
+  // So does a melody lock, until those go live (useShards melodyStaysLocal).
+  const melodyLocal = melodyStaysLocal(pending, mine)
   const name = pendingName(pending, shard)
   const empty = pendingEmpty(pending, shard)
   const working = status === 'working'
@@ -940,7 +920,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // and a blueprint card is left, not hidden (review of #1010). LOCAL, when
   // nothing will be published, is a tag on the title line, never on the button.
   const verb = placing ? (door ? 'PLACE DOOR' : 'PLACE CHEST') : intoChest ? 'PUT IN CHEST' : moving ? (pending.type === 'shard' ? 'EDIT' : 'MOVE') : pending.type === 'blueprint' ? 'LEAVE' : 'HIDE'
-  const stays = !placing && !intoChest && route !== 'cloud' && (moving ? !(live || movedPublished) : !(live && !cardsLocal))
+  const stays = !placing && !intoChest && route !== 'cloud' && (moving ? melodyLocal || !(live || movedPublished) : !(live && !cardsLocal && !melodyLocal))
 
   // ---- The status line (deploy/strip.ts). ----
   const strip = stripFor({
@@ -952,9 +932,10 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
     bagRefusal: meter?.refusal ? { line: bagTooBigLine(bagRows.length > 0, sealingId !== null), detail: meter.refusal } : null,
     placedHere: here && !working,
     roomName: sealing?.name ?? null,
+    guessable: sealing && pending.type === 'message' && claimableText(pending.text) && byMelody(mine, sealing.eventId) ? tuneLine(findCashuToken(pending.text) !== null ? 'sats' : 'nfts') : null,
     outsideStuck: leftOutOf && avoid.has(height) ? (height === leftOutOf.height ? leftOutOf.name : ownDoors(mine, me).find((d) => d.plane === plane && d.height === height && inRoom(d.at, d.height, cursor))?.name ?? leftOutOf.name) : null,
     chestName: intoChest ? chestName ?? '' : null,
-    cardsLocal: cardsLocal ? { note: CARDS_LOCAL_NOTE } : null,
+    cardsLocal: cardsLocal ? { note: CARDS_LOCAL_NOTE } : melodyLocal && live ? melodyWords() : null,
     leftRegion: moving && movedRegion !== null && region !== movedRegion,
     cut: !intoChest && fit.auto && fit.height === null ? fitNoteLine(fit.cause, autoMax, ceiling) : null,
     outside: !intoChest ? outsideTip : null,
@@ -1032,12 +1013,9 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // any other.
   // Their keys are printed with a mouse in VIEW (the arrow keys, Q and E); over MAIN those keys walk, so nothing is
   // printed. FAR and NEAR print none. While the cards are up in VIEW, W and S step FAR and NEAR, A and D left and right,
-  // R up, F and C down, as NUDGE's open pad does (owner, 2026-12-18; hooks/useKeyboard.ts placingInView).
+  // R up, F and C down, as the cards' own NUDGE pad does (owner, 2026-12-18; hooks/useKeyboard.ts placingInView).
   // In NUDGE's places, so the two pads match: FAR, up, NEAR over left, down, right (owner, 2026-12-19, #1263's swap undone).
   const moves = cursorMoveKeys((_letter, arrow) => arrow, { away: '', toward: '' })
-  // E zooms in VIEW, except in the one placing layout (or from the hotbar), where it presses HIDE (usePlaceKey, above);
-  // and not with the cards' NUDGE pad open, which prints it there.
-  const zoomInKey = !overMain && !viewPlaceKey && !padKeys
   const moveHints = !overMain && !padKeys
   // Never over MAIN, which stays at 2^0 (the row is hidden there too).
   const zoomBy = (d: 1 | -1 | 'reset') => (): void => {
@@ -1066,8 +1044,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
             <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--reset chamfered" {...bind(zoomBy('reset'))} disabled={overMain || scaleExp <= 0} title="Reset scale to 2^0" aria-label={`Scale 2^${scaleExp}. Reset to 2^0`}>
               2<sup>{scaleExp}</sup>
             </button>
-            <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--in chamfered" {...bind(zoomBy(-1))} disabled={overMain || scaleExp <= 0} title={zoomInKey ? 'Finer scale (E)' : 'Finer scale'} aria-label="Finer scale">
-              −{zoomInKey && <span className="dmove__keyhint" aria-hidden>E</span>}
+            <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--in chamfered" {...bind(zoomBy(-1))} disabled={overMain || scaleExp <= 0} title={moveHints ? 'Finer scale (E)' : 'Finer scale'} aria-label="Finer scale">
+              −{moveHints && <span className="dmove__keyhint" aria-hidden>E</span>}
             </button>
           </span>
         </CardControls>
@@ -1311,7 +1289,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
             <button
               ref={mainRef}
               className="deploybar__deploy chamfered"
-              aria-keyshortcuts={placeKey ? 'E' : 'Control+Enter'}
+              aria-keyshortcuts={placeKey === 'SPACE' ? 'Space Control+Enter' : placeKey ?? 'Control+Enter'}
               disabled={selecting ? working || selfLoop : empty || working || here || !!lookRefusal || tooBig || portalTooBig || pasteBad}
               aria-busy={working || undefined}
               title={selecting ? (selfLoop ? 'Move the cursor off the portal to pick where it leads' : 'Lead the portal here') : pasteBad ? 'Not a coordinate: paste its 64 hex or a /C/ link' : portalTooBig ? PORTAL_TOO_BIG : lookRefusal ?? (meter?.objectRefusal ? OBJECT_TOO_BIG_LINE : tooBig ? bagTooBigLine(bagRows.length > 0, sealingId !== null) : placing ? 'Place it here, then fill it' : here ? 'The last one is here. Move, or change how it goes out, to place another' : route === 'cloud' ? 'Its key is computed by HOSAKA' : localEst)}
@@ -1320,7 +1298,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
             >
               {working && <LoaderCircle className="deploybar__spin" size={12} strokeWidth={2.5} aria-hidden />}
               {selecting ? 'CONFIRM' : placing ? <>{verb}<GoArrow /></> : empty ? `${pending.type.toUpperCase()} IS EMPTY` : here && !working ? 'PLACED HERE' : verb}
-              {placeKey && !working && <Key desktop>E</Key>}
+              {placeKey && !working && <Key desktop>{placeKey}</Key>}
             </button>
             {/* Once hiding, it finishes where it was placed: CANCEL would only pretend. Except while a seed's work is mining (DECK-0008 §7).
                 After a placement it is DONE (owner, 2026-12-02), at the same width: back where the deploy came from. */}
@@ -1581,6 +1559,12 @@ function Pow({ e }: { e: number }): JSX.Element {
   return <>2<sup>{e}</sup></>
 }
 
+
+/** Whether a room of yours opens to a melody, by this door of it or another. */
+function byMelody(mine: readonly MyDeployment[], doorId: string): boolean {
+  const door = mine.find((m) => m.eventId === doorId)
+  return !!door && [door, ...doorsBeside(mine, door)].some((d) => !!d.chest?.melody)
+}
 
 /**
  * The bag's cards (lib/hidden.ts BagSettings), for every kind of thing, after

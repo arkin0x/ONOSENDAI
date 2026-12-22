@@ -7,6 +7,7 @@
  * blueprint's colour from the corner, a hairline under NEW BLUEPRINT that ends in a solid cap, and OPEN as a small cut plate
  * of its own. The name is white with a dark shadow. Nothing here moves another chip: the plate stands on the stack's
  * last line (.bpunlock-line), with nothing laid out after it, and is one width and one height for every blueprint.
+ * With no room there clear of every control it is moved, by a translate, and only then is it small (hud/cardPlace.ts).
  *
  * THE MOMENT (.is-revealing, about 1.5 s, lib/blueprint/unlockReveal.ts REVEAL_MS; the picture's blocks come out of
  * the smoke in its canvas meanwhile):
@@ -19,17 +20,23 @@
   --bpu: var(--bp-item-orange, #f47000);
   position: relative;
   pointer-events: auto;
-  /* One width for every blueprint, so the next one waiting never moves its right edge; narrower only where the screen
-     is (short of the 3D compass, top right, as every chip in the stack: .hyperbar). */
+  /* One width for every blueprint, so the next one waiting never moves its right edge. Where that would lie on the
+     compass, it stands clear of it (hud/cardPlace.ts, which has these sizes too). */
+  flex: none;
   width: 240px;
-  max-width: calc(100vw - var(--instruments-left) - var(--compass-reserve) - var(--hud-shift-l) - var(--hud-shift-r));
 }
 /* Its line, the stack's last (App.tsx): under the fold arrow and the lines above with the gap they keep (.shardoffer-line). */
 .bpunlock-line {
   display: flex;
+  /* No width of its own: the tutorial's box pushes the stack down when the stack reaches under it (hud/DemoCoach.tsx
+     useCoachOffsets), and a card would make it reach. The card steps clear of that box by itself. */
+  width: 0;
   margin-top: 7px;
   pointer-events: none;
 }
+/* Moved off a control, from its own place (hud/cardPlace.ts). It is there already, so the fold's glide is not for it. */
+.instruments > .bpunlock-line.is-moved { translate: none; transition: none; }
+.bpunlock-line.is-moved > .bp-unlock { translate: var(--card-dx) var(--card-dy); }
 /* A blueprint that makes no item: the house cyan. */
 .bp-unlock:not([data-item]) { --bpu: var(--accent, #00e5ff); }
 
@@ -71,7 +78,29 @@
   display: grid;
   place-items: center;
   padding: 3px;
+  position: relative;
 }
+/* Several in one notice: the others lie under the first picture, a little up and to the right, as a deck of cards does.
+   The last lies lowest. */
+.bp-unlock__under {
+  --chamfer: 10px;
+  --border-c: color-mix(in srgb, var(--bpu) 70%, transparent);
+  --deal-x: 5px;
+  --deal-y: -4px;
+  position: absolute;
+  inset: 3px;
+  z-index: -1;
+  translate: var(--deal-x) var(--deal-y);
+  background: color-mix(in srgb, var(--bpu) 20%, #05070d);
+}
+.bp-unlock__under--last {
+  --border-c: color-mix(in srgb, var(--bpu) 42%, transparent);
+  --deal-x: 10px;
+  --deal-y: -8px;
+  z-index: -2;
+  background: color-mix(in srgb, var(--bpu) 10%, #05070d);
+}
+.bp-unlock[data-many] .bp-unlock__thumb { isolation: isolate; margin-right: 6px; }
 
 .bp-unlock__text {
   flex: 1 1 auto;
@@ -92,6 +121,8 @@
   color: color-mix(in srgb, var(--bpu) 72%, #fff);
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
 }
+/* Several in one notice: the longer words set closer, so their end stays clear of the ✕. */
+.bp-unlock[data-many] .bp-unlock__kicker { margin-right: 18px; letter-spacing: 0.02em; }
 /* The hairline under it, ending in a solid cap. */
 .bp-unlock__rule {
   position: relative;
@@ -202,6 +233,21 @@
 .bp-unlock__close::before { content: ''; position: absolute; inset: -8px; }
 .bp-unlock__close:hover, .bp-unlock__close:focus-visible { color: #fff; border-color: rgba(200, 245, 255, 0.6); outline: none; }
 
+/* ---------- small ----------
+   No room for the whole plate clear of the controls (a phone on its side, the tutorial's box up): the picture, the
+   name on two lines at the most, OPEN and the ✕. 54px tall, 164 or 128 wide (hud/cardPlace.ts CARD_SIZES). */
+.bp-unlock--small { width: var(--card-w, 164px); }
+.bp-unlock--small .bp-unlock__plate { --chamfer: 8px; height: 54px; }
+.bp-unlock--small .bp-unlock__open { align-items: center; gap: 3px; padding: 0 3px; }
+.bp-unlock--small .bp-unlock__thumb { padding: 1px; }
+.bp-unlock--small .bp-unlock__under { --chamfer: 5px; --deal-x: 3px; --deal-y: -2px; inset: 1px; }
+.bp-unlock--small .bp-unlock__under--last { --deal-x: 6px; --deal-y: -4px; }
+.bp-unlock--small :is(.bp-unlock__kicker, .bp-unlock__rule, .bp-unlock__key, .bp-unlock__count) { display: none; }
+.bp-unlock--small .bp-unlock__name { margin-right: 14px; font-size: 11px; letter-spacing: 0; line-height: 13px; }
+.bp-unlock--small .bp-unlock__act { margin-top: 3px; }
+.bp-unlock--small .bp-unlock__go { height: 18px; }
+.bp-unlock--small .bp-unlock__close { top: 3px; right: 3px; width: 16px; height: 16px; font-size: 9px; }
+
 /* The light that crosses the plate: nothing at rest. */
 .bp-unlock__sheen { display: none; }
 
@@ -212,6 +258,8 @@
 .bp-unlock.is-revealing .bp-unlock__rule { animation: bpu-draw 360ms cubic-bezier(0.2, 0.7, 0.2, 1) 160ms 1 both; }
 .bp-unlock.is-revealing .bp-unlock__name { animation: bpu-rise 260ms ease-out 260ms 1 both; }
 .bp-unlock.is-revealing .bp-unlock__act { animation: bpu-rise 260ms ease-out 520ms 1 both; }
+.bp-unlock.is-revealing .bp-unlock__under { animation: bpu-deal 420ms cubic-bezier(0.2, 0.9, 0.2, 1) 700ms 1 both; }
+.bp-unlock.is-revealing .bp-unlock__under--last { animation-delay: 840ms; }
 .bp-unlock.is-revealing .bp-unlock__sheen {
   display: block;
   position: absolute;
@@ -222,6 +270,7 @@
   animation: bpu-sheen 560ms cubic-bezier(0.3, 0.1, 0.3, 1) 640ms 1 both;
 }
 
+@keyframes bpu-deal { from { translate: 0 0; opacity: 0; } }
 @keyframes bpu-in {
   from { opacity: 0; }
   to { opacity: 1; }
@@ -254,6 +303,7 @@
   .bp-unlock.is-revealing .bp-unlock__kicker,
   .bp-unlock.is-revealing .bp-unlock__rule,
   .bp-unlock.is-revealing .bp-unlock__name,
+  .bp-unlock.is-revealing .bp-unlock__under,
   .bp-unlock.is-revealing .bp-unlock__act { animation: none; }
   .bp-unlock.is-revealing .bp-unlock__sheen { display: none; animation: none; }
 }

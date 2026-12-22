@@ -40,14 +40,21 @@
  */
 
 import { gather, smashCells, type Cell } from './arrangement'
-import { BLUEPRINT_RECORD_KIND, BLUEPRINT_RELAY_READY, WINDOW_ABOVE, WINDOW_BELOW, isPrize, openPrize, readRecord, type Arrangement, type Prize, type RecordEvent } from './format'
+import { BLUEPRINT_RECORD_KIND, BLUEPRINT_RELAY_READY, WINDOW_ABOVE, WINDOW_BELOW, gameOnlyPrize, isPrize, openPrize, readRecord, type Arrangement, type Prize, type RecordEvent } from './format'
 import { keyOf } from './keyClient'
 import { COMPILER_RECIPE, MISSILE_BATTERY_RECIPE, MISSILE_RECIPE, QUARRY_CHARGE_COUNT, QUARRY_CHARGE_RECIPE, SWARM_POD_RECIPE, sameArrangement } from './recipes'
-import { SHIP_KINDS } from '../ships/shipDef'
-import { AURORA_NAME, BATTERY_LOOKUP, BATTERY_NAME, MISSILE_LOOKUP, MISSILE_NAME, POD_LOOKUP, POD_NAME, QUARRY_LOOKUP, QUARRY_NAME } from './gameCard'
+import { BLUEPRINT_SHIPS } from '../ships/shipDef'
+import { shipOpen } from '../ships/released'
+import { AURORA_NAME, BATTERY_LOOKUP, BATTERY_NAME, MISSILE_LOOKUP, MISSILE_NAME, POD_LOOKUP, POD_NAME, QUARRY_LOOKUP, QUARRY_NAME, SALVAGE_KEYS } from './gameCard'
+import { CARD_BUILDS } from './knownBuilds'
+import { salvagePick } from '../salvage/salvage'
 import { AURORA_LOOKUP, AURORA_RECIPE } from '../aurora/auroraRecipe'
 import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
 import { FLARE_NAME, flareOf } from '../flare/flareRecipe'
+import { materialRecipeOf } from '../materials/materialRecipes'
+import { materialsOn } from '../materials/released'
+import { isMade } from '../terrain/blocks'
+import { hiddenRecipeOf } from './hiddenRecipes'
 import type { NostrEvent } from '../events'
 
 /*
@@ -165,9 +172,9 @@ export async function prizesOf(records: readonly RecordEvent[], lookup: string, 
     if (out.length >= max) { more.left = true; break }
     const v = readRecord(r)!
     const prize = await openPrize(key, v.sealed)
-    // A tool comes only from a game recipe (§5.5, §8.4): a record's tool prize is one this client cannot show, counted
+    // Tools and blocks come only from a game recipe (§5.5, §8.4): a record's is one this client cannot show, counted
     // and said in plain words with any other it cannot open; its record stays on the device (§5.5).
-    if (!isPrize(prize) || prize.type === 'tool') {
+    if (!isPrize(prize) || gameOnlyPrize(prize)) {
       if (prize && typeof prize === 'object') unknown.count++
       continue
     }
@@ -194,14 +201,27 @@ export async function compile(a: Arrangement, deps: SmashDeps): Promise<{ lookup
   if (sameArrangement(a, MISSILE_BATTERY_RECIPE)) return { lookup: BATTERY_LOOKUP, found: [{ prize: { type: 'tool', tool: 'missile', count: MISSILE_BATTERY_COUNT }, name: BATTERY_NAME, maker: 'game', lookup: BATTERY_LOOKUP, record: null }], offline: false, unknown: 0, more: false }
   // The Aurora's recipe (DECK-0010 §8.7) yields one Aurora from the client's own copy; records under its lookup are never read.
   if (sameArrangement(a, AURORA_RECIPE)) return { lookup: AURORA_LOOKUP, found: [{ prize: { type: 'tool', tool: 'aurora' }, name: AURORA_NAME, maker: 'game', lookup: AURORA_LOOKUP, record: null }], offline: false, unknown: 0, more: false }
-  // A ship's recipe (lib/ships/shipDef.ts) yields that ship from the client's own copy; records under its lookup are never read.
-  for (const k of SHIP_KINDS) if (sameArrangement(a, k.recipe)) return { lookup: k.lookup, found: [{ prize: { type: 'tool', tool: 'ship', ship: k.id }, name: k.name, maker: 'game', lookup: k.lookup, record: null }], offline: false, unknown: 0, more: false }
+  // A ship's recipe (lib/ships/shipDef.ts) yields that ship from the client's own copy, once that ship is out
+  // (lib/ships/released.ts); records under its lookup are never read.
+  for (const k of BLUEPRINT_SHIPS) if (shipOpen(k.id) && sameArrangement(a, k.recipe)) return { lookup: k.lookup, found: [{ prize: { type: 'tool', tool: 'ship', ship: k.id }, name: k.name, maker: 'game', lookup: k.lookup, record: null }], offline: false, unknown: 0, more: false }
+  // A Salvage's three (lib/salvage/salvage.ts), each its own tier from the client's own copy, whether or not its blueprint
+  // has come yet; records under their lookups are never read.
+  for (const b of CARD_BUILDS) if (sameArrangement(a, b.arrangement)) {
+    const { lookup } = SALVAGE_KEYS[b.tier]
+    return { lookup, found: [{ prize: { type: 'tool', tool: 'salvage', tier: b.tier }, name: b.name, maker: 'game', lookup, record: null }], offline: false, unknown: 0, more: false }
+  }
+  // A material's recipe yields its blocks, from the client's own copy as the others do.
+  const material = materialsOn() ? materialRecipeOf(a) : null
+  if (material) return { lookup: material.lookup, found: [{ prize: { type: 'block', block: material.id, count: material.count }, name: material.title, maker: 'game', lookup: material.lookup, record: null }], offline: false, unknown: 0, more: false }
   const { key, lookup } = await keyOf(a)
+  // A recipe this app holds only the lookup of (hiddenRecipes.ts): a game recipe like any other from here on.
+  const hidden = hiddenRecipeOf(lookup)
+  if (hidden) return { lookup, found: [{ prize: hidden.prize, name: hidden.title, maker: 'game', lookup, record: null }], offline: false, unknown: 0, more: false }
   // A beacon flare's recipe, one per block (lib/flare/flareRecipe.ts; owner, 2026-12-11), yields that block's flare from
   // the client's own copy, as the Quarry Charge's does: an exact recipe found by its blocks, under its own lookup, and
   // records under that lookup are never read.
   const flare = flareOf(a)
-  if (flare !== null) return { lookup, found: [{ prize: { type: 'tool', tool: 'beacon-flare', block: flare }, name: FLARE_NAME, maker: 'game', lookup, record: null }], offline: false, unknown: 0, more: false }
+  if (flare !== null && (!isMade(flare) || materialsOn())) return { lookup, found: [{ prize: { type: 'tool', tool: 'beacon-flare', block: flare }, name: FLARE_NAME, maker: 'game', lookup, record: null }], offline: false, unknown: 0, more: false }
   const unknown = { count: 0 }
   const more = { left: false }
   const keys: Array<{ key: Uint8Array; lookup: string }> = [{ key, lookup }]
@@ -252,9 +272,11 @@ export function smashGroup(read: (x: number, y: number, z: number) => number, hi
 }
 
 /**
- * The drop step (a later Compiler upgrade): which smashed blocks fall as
- * small blocks to pick up. None today.
+ * The drop step: which smashed blocks come back to pick up, with Salvage fitted to the Compiler
+ * (lib/salvage/salvage.ts): `share` of those mining would have carried (`carry` over 0), picked at random. Never with
+ * a bare hand (share 0), and never more than there were.
  */
-export function dropStep(_blocks: ReadonlyArray<{ at: readonly [number, number, number]; id: number }>): Array<{ at: readonly [number, number, number]; id: number }> {
-  return []
+export function dropStep<T extends { carry: number }>(blocks: readonly T[], share: number, rand: () => number = Math.random): T[] {
+  const carried = blocks.filter((b) => b.carry > 0)
+  return salvagePick(carried.length, share, rand).map((i) => carried[i])
 }

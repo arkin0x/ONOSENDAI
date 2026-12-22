@@ -174,3 +174,13 @@ export function lodColour(id: number, face: number, out: number[] = [0, 0, 0]): 
   out[0] = colours[o] * s; out[1] = colours[o + 1] * s; out[2] = colours[o + 2] * s
   return out
 }
+
+/** A number that tells one chunk's blocks from another's: two that differ by a single block never share it by accident of place. */
+export function blocksSum(blocks: Uint8Array): number {
+  let h = 0x811c9dc5
+  if (blocks.byteOffset % 4 === 0 && blocks.length % 4 === 0) {
+    const w = new Uint32Array(blocks.buffer, blocks.byteOffset, blocks.length >> 2)
+    for (let i = 0; i < w.length; i++) h = Math.imul(h ^ w[i], 0x01000193) ^ (h >>> 15)
+  } else for (let i = 0; i < blocks.length; i++) h = Math.imul(h ^ blocks[i], 0x01000193) ^ (h >>> 15)
+  return h >>> 0
+}

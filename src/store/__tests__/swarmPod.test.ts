@@ -29,9 +29,11 @@ if (typeof localStorage === 'undefined') {
 const relay = vi.hoisted(() => ({ published: [] as unknown[] }))
 // Someone else's home (rule C), when a test says so: by default the app's own answer.
 const homes = vi.hoisted(() => ({ others: null as null | ((key: string, not: readonly string[]) => boolean) }))
+// Chunks someone else surveyed for you, when a test says so.
+const shown = vi.hoisted(() => new Set<string>())
 vi.mock('../terrainShare', async (orig) => {
   const real = await orig<typeof import('../terrainShare')>()
-  return { ...real, othersHomeHere: (key: string, not: readonly string[] = []) => (homes.others ? homes.others(key, not) : real.othersHomeHere(key, not)) }
+  return { ...real, surveyedForYou: (key: string) => shown.has(key) || real.surveyedForYou(key), othersHomeHere: (key: string, not: readonly string[] = []) => (homes.others ? homes.others(key, not) : real.othersHomeHere(key, not)) }
 })
 // The preview's host (lib/blueprint/devGrant.ts): a test has no location, which reads as production.
 const host = vi.hoisted(() => ({ preview: true }))
@@ -50,10 +52,12 @@ vi.mock('../../lib/relay', () => ({
 
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
-import { destroyedIn, flushSpends, forgetWallsForTest, grantedSwarm, sandboxed, setTerrainSession, strikeResists, terrainSession, useTerrain } from '../useTerrain'
+import { destroyedIn, flushSpends, forgetWallsForTest, grantedSwarm, sandboxed, setTerrainSession, strikeGate, strikeResists, terrainSession, useTerrain, salvageTierNow } from '../useTerrain'
 import { SPEND_BATCH_MS, inventoryRecordFor, inventorySettled, setInventoryDeps } from '../inventorySync'
 import { useQuarry } from '../useQuarry'
 import { setTouring } from '../tourBuilds'
+import { holdSmash } from '../../lib/blueprint/smashRun'
+import { useFollowView } from '../followView'
 import { POOL_DESKTOP, POOL_PHONE, SLOT_CLEAR_MS, flushStrikes, flyOn, freeSlot, holdLaunch, launchOne, nextBeat, releaseLaunch, resetSwarmForTest, swarmImpacts, swarmPool, useSwarm } from '../useSwarm'
 import { FLIGHT_MAX_S } from '../../lib/swarm/swarmFlight'
 import { COVER_CLOSE_MS, PANEL_TIMING, PanelMotion } from '../../lib/swarm/panelMotion'
@@ -61,13 +65,14 @@ import * as sound from '../../lib/swarm/swarmSound'
 import { MISSILE_GIFT, holdsTypeOf } from '../../lib/blueprint/gameBlueprint'
 import { makeDrop } from '../../lib/terrain/quarry'
 import { miningRecordFor } from '../miningStats'
-import { POD_ID, emptyInventory, isPod, readDestroyedRow, readKept } from '../../lib/terrain/terrainDb'
+import { SURVEYED, openTerrainDb, POD_ID, emptyInventory, isPod, readDestroyedRow, readKept } from '../../lib/terrain/terrainDb'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { EMPTY } from '../../lib/terrain/blocks'
 import { terrainCursor } from '../../lib/terrain/terrainCursor'
 import { BLAST_SHAPE, LAUNCH_EVERY_MS, LAUNCH_SPINUP_MS, STRIKE_COALESCE_MS, planStrike, seeded } from '../../lib/swarm/swarmRules'
 import { DASH_MAX_S, PATH_FLOATS } from '../../lib/swarm/swarmFlight'
-import { useSwarmTuning } from '../../lib/swarm/swarmTuning'
+import { salvageNow, useSwarmTuning } from '../../lib/swarm/swarmTuning'
+import { SALVAGE_SHARES } from '../../lib/salvage/salvage'
 import { PROFILE_KEY, SWARM_PROFILES, useSwarmProfile } from '../../lib/swarm/swarmProfiles'
 import { flightTime } from '../../lib/swarm/swarmFlight'
 import { perMissile, resetSwarmStats, useSwarmStats } from '../../lib/swarm/swarmStats'
@@ -153,7 +158,7 @@ beforeEach(async () => {
   as(A)
 })
 
-afterEach(() => { resetSwarmForTest(); vi.useRealTimers(); setSwarmGrantForTest(false); homes.others = null; host.preview = true })
+afterEach(() => { resetSwarmForTest(); vi.useRealTimers(); setSwarmGrantForTest(false); homes.others = null; host.preview = true; shown.clear() })
 
 /** A reload: TERRAIN closed, the page gone, the field read again from what the device kept (the wall's cells too). */
 async function reload(): Promise<void> {
@@ -253,6 +258,21 @@ describe('LAUNCH (DESIGN §1.2)', () => {
     vi.advanceTimersByTime(LAUNCH_SPINUP_MS - 1)
     expect(useSwarm.getState().phase).toBe('spinning')
     releaseLaunch()
+  })
+
+  it('F on the camera\'s way back into your eye from VIEW starts no launch; once it is home it does (review of #1396)', async () => {
+    await openWithPod(10)
+    aimDownAt(16, 16)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    useFollowView.setState({ away: true })
+    try {
+      holdSmash()
+      expect(useSwarm.getState().phase).toBe('idle')
+      useFollowView.setState({ away: false })
+      holdSmash()
+      expect(useSwarm.getState().phase).toBe('spinning')
+      releaseLaunch()
+    } finally { useFollowView.setState({ away: false }) }
   })
 
   it('stops at the last missile; at 0 the pod spins up but nothing leaves', async () => {
@@ -401,6 +421,29 @@ describe('the strike (DESIGN §1.3 to §1.5)', () => {
     expect(relay.published).toHaveLength(0)
   })
 
+  it('the Salvage fitted to the pod sets the chance: 25% as it is made, 50 with II, 75 with III; what it brings back of natural ground is marked to count', async () => {
+    await openWithPod(400)
+    flatGround(12)
+    aimDownAt(12, 12)
+    const share = (): number => salvageNow(SALVAGE_SHARES[salvageTierNow('pod')])
+    expect(share()).toBe(0.25)
+    T().gainSalvage(2, 'b'); T().gainSalvage(3, 'c')
+    expect(T().fitSalvage('compiler')).toBeNull()
+    expect(T().fitSalvage('pod')).toBe(2)
+    expect(share()).toBe(0.5)
+    expect(T().fitSalvage('pod')).toBe(3)
+    expect(share()).toBe(0.75)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    for (let i = 0; i < 12; i++) { expect(launchOne()).toBe(true); vi.advanceTimersByTime(LAUNCH_EVERY_MS) }
+    vi.advanceTimersByTime(3000)
+    flushStrikes()
+    vi.useRealTimers()
+    const drops = useQuarry.getState().drops
+    expect(drops.length).toBeGreaterThan(0)
+    expect(drops.length).toBeLessThanOrEqual(12)
+    expect(drops.every((d) => d.salvaged)).toBe(true)
+  })
+
   it('each strike\'s flash is sized for the blocks it cleared, set as it lands; a burst in the air is the smallest', async () => {
     await openWithPod(10)
     flatGround(12)
@@ -501,6 +544,75 @@ describe('the strike (DESIGN §1.3 to §1.5)', () => {
     expect(last.burst).toBe(true)
     expect(last.blocks).toHaveLength(0)
     expect(s.world.blockCs(...below)).toBe(under)
+  })
+
+  describe('a chunk only someone else surveyed', () => {
+    const TOP = 10
+    /** The chunk beside yours along x, flat ground as high as yours, surveyed by someone else. */
+    function beside(): string {
+      const s = terrainSession!
+      flatGround(TOP)
+      const slot = s.world.slotAtCs(32, TOP, 16)!
+      const ground = new Uint8Array(32 ** 3)
+      for (let y = 0; y <= TOP; y++) for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) ground[s.world.locate(32 + x, y, z).cell] = 1
+      s.world.setBlocks(slot.key, ground, ground.slice())
+      shown.add(slot.key)
+      return slot.key
+    }
+    async function saved(owner: string, key: string): Promise<boolean> {
+      const db = await openTerrainDb()
+      const rows = await new Promise<Array<{ owner: string; chunk: string }>>((resolve) => { const r = db.transaction(SURVEYED, 'readonly').objectStore(SURVEYED).getAll(); r.onsuccess = () => resolve(r.result) })
+      db.close()
+      return rows.some((r) => r.owner === owner && r.chunk === key)
+    }
+
+    it('asking whether a missile may write there answers yes and claims nothing', async () => {
+      await openWithPod(1)
+      const key = beside()
+      const s = terrainSession!
+      const gate = strikeGate(s)
+      expect(gate([36, TOP, 16])).toBeNull()
+      expect(gate([-1, TOP, 16])).toBe('locked')
+      expect(s.world.slotByKey(key)!.own).toBeFalsy()
+      expect(s.surveyedKeys.has(key)).toBe(false)
+      await settle()
+      expect(await saved(A, key)).toBe(false)
+    })
+
+    it.each([false, true])('a strike planned there claims nothing until it is written (written: %s)', async (written) => {
+      const kept = SWARM_PROFILES.scatter.scatter
+      ;(SWARM_PROFILES.scatter as { scatter: number }).scatter = 0
+      try {
+        await openWithPod(10)
+        const key = beside()
+        const s = terrainSession!
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+        const launchAt = (x: number): { hitAt: number } => {
+          terrainCursor.eye = [x, TOP + 5, 16]
+          terrainCursor.look = [0, -1, 0]
+          expect(launchOne()).toBe(true)
+          return swarmPool.flights[(swarmPool.next + swarmPool.size - 1) % swarmPool.size]
+        }
+        // The first strikes your own ground and is written as it lands; the second, just after, waits for its batch.
+        const a = launchAt(16)
+        vi.advanceTimersByTime(50)
+        const b = launchAt(40)
+        expect(b.hitAt).toBeGreaterThan(a.hitAt)
+        expect(b.hitAt - a.hitAt).toBeLessThan(STRIKE_COALESCE_MS - 10)
+        vi.advanceTimersByTime(Math.ceil(b.hitAt - performance.now()) + 1)
+        expect(s.world.blockCs(16, TOP, 16)).toBe(EMPTY)
+        expect(s.world.blockCs(40, TOP, 16)).toBe(1)
+        expect(s.world.slotByKey(key)!.own).toBeFalsy()
+        // Another identity before the batch: the strike bursts, writing nothing.
+        if (!written) as('e'.repeat(64))
+        vi.advanceTimersByTime(1000)
+        vi.useRealTimers()
+        expect(s.world.blockCs(40, TOP, 16)).toBe(written ? EMPTY : 1)
+        expect(!!s.world.slotByKey(key)!.own).toBe(written)
+        expect(s.surveyedKeys.has(key)).toBe(written)
+        await vi.waitFor(async () => expect(await saved(A, key)).toBe(written), 5000)
+      } finally { vi.useRealTimers(); (SWARM_PROFILES.scatter as { scatter: number }).scatter = kept }
+    }, 15_000)
   })
 
   it('a missile that finds no block on its ray bursts in the air: spent, nothing written', async () => {
@@ -713,7 +825,7 @@ describe('the preview grant: nothing it does can publish (review of #1301)', () 
     const drop = makeDrop(o.x + BigInt(g[0]), o.y + BigInt(g[1]), o.z + BigInt(g[2]), s.plane, carry, Date.now())
     useQuarry.getState().addLoose(s.owner, [drop])
     expect(useQuarry.getState().collectDrops([drop])).toBe(1)
-    expect(T().inventory.counts[carry]).toBe(had + 1)
+    await vi.waitFor(() => expect(T().inventory.counts[carry]).toBe(had + 1), 10_000)
     expect(counter('mined')).toBe(0)
     expect(counter('struck')).toBe(0)
     expect(counter('missiles')).toBe(0)
@@ -785,7 +897,7 @@ describe('the preview grant: nothing it does can publish (review of #1301)', () 
         expect(drop.test).toBeFalsy()
         expect(useQuarry.getState().collectDrops([drop])).toBe(1)
       }
-      expect(T().inventory.counts[192]).toBe(had + 1)
+      await vi.waitFor(() => expect(T().inventory.counts[192]).toBe(had + 1), 10_000)
       if (grant) {
         expect(counter('missiles')).toBe(0)
         expect(counter('struck')).toBe(0)

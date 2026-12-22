@@ -55,11 +55,33 @@ import { nip19 } from 'nostr-tools'
 import { coordToXyz, hexToCoord } from 'cyberspace-core'
 import { hopTemplate, positionHex, spawnTemplate, type NostrEvent } from '../../lib/events'
 
-const sk = generateSecretKey()
-const pk = getPublicKey(sk)
-const home = coordToXyz(hexToCoord(pk))
+/**
+ * The identity, a new one for every test (freshIdentity, in beforeEach). A tab
+ * cannot be closed here, and one a test left behind goes on working: a save a
+ * full disk refused is tried again 30 s later, in whatever test is running by
+ * then. It clears the spare key of its identity when it lands, so with one
+ * identity for the whole file it took the move a later test had only there,
+ * and that test failed when the machine's pace brought the two together
+ * (2026-12-22).
+ *
+ * The key is the spawn, so one near a line of the 2^12 grid is passed over: a
+ * hop over a line is proved for real here (provedHop), which takes seconds
+ * where the line is one of a far larger grid too (4 s at 2^16, alone).
+ */
+let sk: Uint8Array
+let pk: string
+let home: ReturnType<typeof coordToXyz>
+let LOCAL_KEY: string
+function freshIdentity(): void {
+  const clear = (v: bigint): boolean => (v & 4095n) > 200n && (v & 4095n) < 3895n
+  do {
+    sk = generateSecretKey()
+    pk = getPublicKey(sk)
+    home = coordToXyz(hexToCoord(pk))
+  } while (!clear(home.x) || !clear(home.y) || !clear(home.z))
+  LOCAL_KEY = `onosendai:chain:${pk}`
+}
 const at = (k: number): { x: bigint; y: bigint; z: bigint } => ({ x: home.x + BigInt(k), y: home.y, z: home.z })
-const LOCAL_KEY = `onosendai:chain:${pk}`
 
 function chainOf(n: number): NostrEvent[] {
   const out: NostrEvent[] = [finalizeEvent(spawnTemplate(pk, 1_000), sk) as NostrEvent]
@@ -173,6 +195,7 @@ afterAll(() => { vi.resetConfig() })
 const SOON = { timeout: 3_000, interval: 20 }
 
 beforeEach(() => {
+  freshIdentity()
   posted.length = 0
   sent.length = 0
   relays.confirm = []
@@ -818,6 +841,54 @@ describe('the first draw', () => {
     expect(second.useCyberspace.getState().events).toHaveLength(0)
     await second.chainReadyToDraw()
     expect(second.useCyberspace.getState().events).toHaveLength(6)
+  })
+
+  it('where you stand is not told until the read has landed, whatever the relays say; then it is the head, who asked hears, and a recheck never takes it back (store/onSite.ts)', async () => {
+    const chain = chainOf(6)
+    await seedOldStores(chain)
+    await openTab()
+    vi.resetModules()
+    const store = await import('../useCyberspace')
+    const S = store.useCyberspace.getState
+    S().applySelfCheck(pk, { status: 'none' })
+    const heard: unknown[] = []
+    store.onChainRead(() => { heard.push(store.chainStand()) })
+    expect(store.chainStand()).toBe('reading')
+    await store.savedChainLoaded()
+    const head = { at: at(5), plane: home.plane }
+    expect(store.chainStand()).toEqual(head)
+    expect(heard).toContainEqual(head)
+    S().applySelfCheck(pk, { status: 'checking' })
+    expect(store.chainStand()).toEqual(head)
+  })
+
+  it('with no saved chain you stand at your spawn once the read has said so, through every recheck', async () => {
+    const a = await openTab()
+    const spawn = { at: a.S().position, plane: a.S().headPlane }
+    expect(a.S().events).toHaveLength(0)
+    for (const v of [{ status: 'checking' }, { status: 'unknown', cause: { kind: 'offline' } }, { status: 'checking' }] as const) {
+      a.S().applySelfCheck(pk, v)
+      expect(a.store.chainStand()).toEqual(spawn)
+    }
+  })
+
+  it('a read that failed leaves it unknown until the relays answer, and what they told holds through a recheck', async () => {
+    const chain = chainOf(6)
+    await seedOldStores(chain)
+    await openTab()
+    // The rows gone under their marker: nothing left here says where the chain is.
+    ;(await import('../../lib/eventDb/connection')).closeEventDb()
+    ;(globalThis as { indexedDB?: IDBFactory }).indexedDB = new IDBFactory()
+    const b = await openTab()
+    expect(b.store.chainStand()).toBe('unknown')
+    const { reach } = await import('../onSite')
+    const far = { at: { ...at(5), y: at(5).y + 8192n }, plane: home.plane }
+    expect(reach('x', far)).toBe('here')
+    b.S().applySelfCheck(pk, { status: 'found', events: chain })
+    expect(b.store.chainStand()).toEqual({ at: at(5), plane: home.plane })
+    expect(reach('x', far)).toBe('away')
+    b.S().applySelfCheck(pk, { status: 'checking' })
+    expect(b.store.chainStand()).toEqual({ at: at(5), plane: home.plane })
   })
 
   it('a move pressed before the read lands waits for it, and signs from the real head', async () => {

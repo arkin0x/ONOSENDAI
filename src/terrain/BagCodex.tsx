@@ -8,7 +8,7 @@
  *   have mined, Glowcore to Genesis shard.
  * - SPRITES: the sprites you WATCH and those you have seen (terrain/BagCodexSprites.tsx; owner, 2026-12-19).
  * - STATS: the menu's MINING stats, moved here whole (hud/MiningPanel.tsx MiningStats): the same numbers, the same
- *   store and sync (store/miningStats.ts), SAVED CHUNKS over them. Named STATS so it is not a second MINING beside
+ *   store and sync (store/miningStats.ts). Named STATS so it is not a second MINING beside
  *   the bag's MINING tab (owner, 2026-12-16). The section shown is kept in memory only, so no saved state names it.
  * - LANDMARKS: the famous blocks (genesis, the halvings, the Cyber City) and every Bitcoin landfall you arrived at.
  *
@@ -29,10 +29,12 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { ChartColumn, Landmark, Layers, Bird, Pin, PinOff } from 'lucide-react'
 import {
-  CODEX_SECTIONS, FAMOUS_BLOCKS, NEBULA_ENTRIES, RARE_ENTRIES, heightWords, landfallEntry, landfallsOf, rareFirstKey,
+  CODEX_SECTIONS, FAMOUS_BLOCKS, MADE_ENTRIES, NEBULA_ENTRIES, RARE_ENTRIES, heightWords, landfallEntry, landfallsOf, madeFirstKey, rareFirstKey,
   type Arrival, type ChainFinds, type CodexEntry, type CodexSection,
 } from '../lib/codex'
 import { totalsOf } from '../lib/miningRecord'
+import { materialsOn } from '../lib/materials/released'
+import { collectedFor } from '../store/inventorySync'
 import { useCyberspace } from '../store/useCyberspace'
 import { useCodexFinds, readCodexFinds, showPastFinds, stopCodexFinds } from '../store/codexFinds'
 import { readPastRides, stopPastRides } from '../store/codexPast'
@@ -183,6 +185,18 @@ function groupsOf(section: Exclude<CodexSection, 'stats' | 'sprites'>, me: strin
         return { entry: e, first, found: (mined[e.block] ?? 0) > 0 || first !== null }
       }),
     })
+    if (materialsOn()) {
+      const had = collectedFor(me)
+      groups.push({
+        word: 'MATERIALS',
+        total: MADE_ENTRIES.length,
+        count: 0,
+        tiles: MADE_ENTRIES.map((e) => {
+          const first = rec.first[madeFirstKey(e.block)] ?? null
+          return { entry: e, first, found: (had[e.block] ?? 0) > 0 || first !== null }
+        }),
+      })
+    }
   } else {
     groups.push({ word: 'FAMOUS BLOCKS', total: FAMOUS_BLOCKS.length, count: 0, tiles: FAMOUS_BLOCKS.map((e) => ({ entry: e, first: firsts[e.id] ?? null, found: firsts[e.id] !== undefined })) })
     groups.push({ word: 'LANDFALLS', total: null, count: landfalls.count, tiles: landfalls.shown.map((a) => ({ entry: landfallEntry(a.height), first: a.first, found: true, coordHex: a.coordHex })) })

@@ -152,8 +152,12 @@ function run(): Recorded {
   const other = s001.blocks!.slice()
   for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x += 2) other[x | (y << 10)] = other[x | (y << 10)] ? EMPTY : 1
   world.setBlocks(back.key, s001.generated!, other)
-  for (let i = 0; back.version < s001.version; i++) world.setCs(16, 16, 48, i % 2 ? EMPTY : 3)
-  expect(back.version).toBe(s001.version)
+  // As many changes as the old one had had. A chunk that comes back begins past every version held before it (world.ts
+  // lives), so the two are the same only when made so by hand: the walls must be right even then.
+  const LIFE = 2 ** 24
+  for (let i = 0; back.version % LIFE < s001.version % LIFE; i++) world.setCs(16, 16, 48, i % 2 ? EMPTY : 3)
+  expect(back.version).toBeGreaterThan(s001.version)
+  back.version = s001.version
   world.setCs(32, 20, 5, world.blockCs(32, 20, 5) ? EMPTY : 2)
   look('neighbour replaced at the same version', [s000])
   look('neighbour replaced, all')

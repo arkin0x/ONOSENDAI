@@ -33,6 +33,8 @@ export const BASALTINE = 9
 export const MAGMAFLOW = 12
 export const COBALTINE = 41
 export const CHRONITE = 195
+/** The rare block every Salvage has at its core. */
+export const GIBSONITE = 43
 
 /** The Compiler's arrangement, in world axes: the T hammer. */
 export const COMPILER_RECIPE: Arrangement = arrangementFrom([
@@ -89,7 +91,7 @@ export const SWARM_POD_RECIPE: Arrangement = arrangementFrom(POD_LAYERS.flatMap(
 
 /**
  * The missile's arrangement (owner, 2026-12-14, v2): a column of four, bottom to top Cinderrock, Basaltine,
- * Frostshale, Prismite. Four tall, so it needs the Compiler (a bare hand reaches 3). One compile makes 10
+ * Frostshale, Prismite. Four tall, so it needs the Compiler (a bare hand reaches 3). One compile makes 50
  * (lib/swarm/swarmRules.ts MISSILE_COUNT).
  */
 export const MISSILE_RECIPE: Arrangement = arrangementFrom([
@@ -110,6 +112,28 @@ export const MISSILE_RECIPE: Arrangement = arrangementFrom([
  */
 export const MISSILE_BATTERY_RECIPE: Arrangement = arrangementFrom(([[0, 0], [1, 0], [0, 1], [1, 1]] as const).flatMap(([x, z]) =>
   [CINDERROCK, BASALTINE, FROSTSHALE, PRISMITE].map((id, y) => ({ at: [x, y, z] as [number, number, number], id }))))!
+
+/** Salvage's three rings, each five by five about the Gibsonite: `F` Ferrovein, `R` Rustband, `W` Glowcore, `C` Cobaltine, `P` Prismite. */
+const SALVAGE_KEY: Record<string, number> = { F: FERROVEIN, R: RUSTBAND, W: GLOWCORE, G: GIBSONITE, C: COBALTINE, P: PRISMITE }
+const ring = (rows: readonly string[], at: (a: number, b: number) => [number, number, number]): Array<{ at: [number, number, number]; id: number }> =>
+  rows.flatMap((row, b) => [...row].flatMap((ch, a) => (ch === '.' ? [] : [{ at: at(a, b), id: SALVAGE_KEY[ch] }])))
+/** Lying flat, the first ring round the core: 21 blocks. Rows are Z, across is X. */
+const salvageFlat = (y: number): Array<{ at: [number, number, number]; id: number }> => ring(['FFWFF', 'F.R.F', 'WRGRW', 'F.R.F', 'FFWFF'], (x, z) => [x, y, z])
+/** Standing up across X, joined to the flat ring by two Rustbands. Rows are Y. */
+const SALVAGE_UPRIGHT = ring(['CCWCC', 'C.R.C', '.....', 'C.R.C', 'CCWCC'], (x, y) => [x, y, 2])
+/** Standing up along Z, of Prismite. Rows are Y. */
+const SALVAGE_CROSS = ring(['PP.PP', 'P...P', '.....', 'P...P', 'PP.PP'], (z, y) => [2, y, z])
+
+/**
+ * Salvage I, II and III (owner, approved 2026-12-21; drafted as DECK-0010 §8.15): one ring, two, then three about a
+ * Gibsonite, each tier the whole build with its own Gibsonite. I lies flat, 5 by 1 by 5 and 21 blocks; II stands a ring
+ * of Cobaltine through it, 5 by 5 by 5 and 37 blocks; III a ring of Prismite through both, 49 blocks. One way round
+ * each, as every blueprint: I is the same under a quarter turn about Y, II and III are other arrangements turned. They
+ * come one at a time and are no public recipe (knownBuilds.ts CARD_BUILDS). Five across, so they need the Compiler.
+ */
+export const SALVAGE_1_RECIPE: Arrangement = arrangementFrom(salvageFlat(0))!
+export const SALVAGE_2_RECIPE: Arrangement = arrangementFrom([...salvageFlat(2), ...SALVAGE_UPRIGHT])!
+export const SALVAGE_3_RECIPE: Arrangement = arrangementFrom([...salvageFlat(2), ...SALVAGE_UPRIGHT, ...SALVAGE_CROSS])!
 
 /** Whether two arrangements are the same build (same box, same blocks in the same cells). */
 export function sameArrangement(a: Arrangement, b: Arrangement): boolean {

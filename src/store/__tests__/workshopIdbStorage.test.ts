@@ -647,8 +647,8 @@ describe('bulk import over IndexedDB', () => {
     const { useShardImport } = await import('../useShardImport')
     const imp = () => useShardImport.getState()
     imp().setPublish(false)
-    // About 7000 vertices: about 90 KB on the wire, several times that as the workshop keeps it.
-    await imp().openZip(kit(200, 7000))
+    // About 2000 vertices each: together several times what localStorage holds (checked below).
+    await imp().openZip(kit(200, 2000))
     expect(imp().rows.filter((r) => r.read === 'ok')).toHaveLength(200)
     await imp().start()
     expect(imp().rows.filter((r) => r.run === 'done')).toHaveLength(200)

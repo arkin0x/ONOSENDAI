@@ -72,6 +72,13 @@ import { shipDrive } from '../../lib/ships/drive'
 import { shipFlight } from '../../lib/ships/flight'
 import { allStop, enterShip, exitShip, holdBurn, pushSide, setThrottle, shipOffline, shipPageAway, tickShip, toggleShip, useShip } from '../useShip'
 import { resetDownPresses } from '../downGravity'
+import { aloft, closeFollow, following, openFollow, steerNow, useFollowView } from '../followView'
+import { wellHold } from '../wellHold'
+import { letGo, openFreeView, openViewAt, pressView } from '../viewToggle'
+import { recall } from '../padMode'
+import { resetModes } from '../modeOrder'
+import { shipParked } from '../useShip'
+import { tapSlot } from '../../terrain/Hotbar'
 
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
 const worldItemsOriginal = useShards.getState().worldItems
@@ -392,6 +399,15 @@ describe('the thrusters', () => {
   })
 })
 
+describe('tools in the seat', () => {
+  it('the drive says seated, which is what drops a press on the scene and hides the block marks (scene/TerrainLayer.tsx)', async () => {
+    await seated()
+    expect(shipDrive.seated).toBe(true)
+    exitShip()
+    expect(shipDrive.seated).toBe(false)
+  })
+})
+
 describe('gravity', () => {
   it('is held off in the seat and given back on getting out', async () => {
     await seated(true)
@@ -408,6 +424,28 @@ describe('gravity', () => {
     expect(rel(start)[1]).toBe(y)
     exitShip()
     expect(useWalk.getState().gravity).toBe(true)
+  })
+
+  it('sat in as the first thing pressed on a page opened standing still: getting out in the air falls', async () => {
+    terrain()
+    floor(start)
+    useWalk.getState().setGravity(true)
+    useWalk.getState().enter({ noFall: true })
+    useCyberspace.setState({ screenAxes: AXES })
+    frame(16)
+    await wallsBuilt()
+    expect(enterShip(SKIFF)).toBe(true)
+    setThrottle(1)
+    face(0, 20)
+    frames(1500)
+    allStop()
+    frames(1500)
+    const up = rel(start)[1]
+    expect(up).toBeGreaterThan(2)
+    exitShip()
+    expect(useWalk.getState().gravity).toBe(true)
+    frames(3000)
+    expect(rel(start)[1]).toBeLessThan(up - 2)
   })
 
   it('a switch made in the seat is kept for getting out, and nothing falls meanwhile', async () => {
@@ -603,6 +641,159 @@ describe('the ways out', () => {
     frames(500)
     const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i) ?? '')
     expect(keys.filter((k) => /ship|seat|throttle/i.test(k))).toEqual([])
+  })
+})
+
+describe('VIEW (owner, 2026-12-21)', () => {
+  beforeEach(() => { resetModes(); useFollowView.setState({ on: false, outside: false }) })
+  afterEach(() => { closeFollow(); useCyberspace.getState().clearFocus() })
+
+  it('behind you: seated, at the controls, and the cruise is the same to the gibson as from the seat', async () => {
+    const run = async (behind: boolean): Promise<V3> => {
+      await seated()
+      setThrottle(2)
+      if (behind) expect(openFollow()).toBe(true)
+      frames(3000)
+      const at = rel(start)
+      expect(useShip.getState()).toMatchObject({ seated: SKIFF, step: 2 })
+      expect(speed()).toBeGreaterThan(1)
+      exitShip()
+      useWalk.getState().exit()
+      return at
+    }
+    const inside = await run(false)
+    await useCyberspace.getState().respawn()
+    useCyberspace.getState().cancel()
+    start = { ...useCyberspace.getState().position }
+    resetFluid()
+    expect(await run(true)).toEqual(inside)
+  })
+
+  it('the camera lets go of you: the throttle is zero and you stay seated; RECALL is the controls again, at zero', async () => {
+    await seated(true)
+    setThrottle(3)
+    pressView()
+    expect(following()).toBe(true)
+    frames(500)
+    expect(openFreeView()).toBe('view')
+    expect(useShip.getState()).toMatchObject({ seated: SKIFF, step: 0 })
+    expect(shipParked()).toBe(true)
+    recall()
+    expect(following()).toBe(true)
+    expect(shipParked()).toBe(false)
+    expect(useShip.getState()).toMatchObject({ seated: SKIFF, step: 0 })
+    expect(useWalk.getState().gravity).toBe(false)
+    expect(useWalk.getState().falling).toBe(false)
+    setThrottle(1)
+    frames(1500)
+    expect(speed()).toBeGreaterThan(0.5)
+    exitShip()
+    expect(useWalk.getState().gravity).toBe(true)
+  })
+
+  it("the voice lives as long as the seat: VIEW, a drag, RECALL and GO, round after round, never let go and never started twice (owner's bug, 2026-12-22)", async () => {
+    const { registerShipLook, shipLook } = await import('../../lib/ships/flight')
+    const real = shipLook(SKIFF.id).sound
+    const calls = { enter: 0, exit: 0, dispose: 0, parked: 0, flown: 0 }
+    registerShipLook(SKIFF.id, { sound: { enter: () => { calls.enter++ }, exit: () => { calls.exit++ }, dispose: () => { calls.dispose++ }, update: (f) => { if (f.parked) calls.parked++; else calls.flown++ } } })
+    try {
+      await seated(true)
+      expect(calls.enter).toBe(1)
+      for (let round = 0; round < 3; round++) {
+        setThrottle(2)
+        frames(300)
+        // VIEW behind you, no drag: still at the controls.
+        if (!following()) pressView()
+        expect(following()).toBe(true)
+        frames(200)
+        expect(shipParked()).toBe(false)
+        // A drag: the free VIEW. Parked, still seated, and the voice is told so every frame.
+        const before = calls.parked
+        expect(openFreeView()).toBe('view')
+        expect(shipParked()).toBe(true)
+        frames(300)
+        expect(calls.parked).toBeGreaterThan(before)
+        // RECALL: the controls again.
+        const flown = calls.flown
+        recall()
+        expect(shipParked()).toBe(false)
+        frames(300)
+        expect(calls.flown).toBeGreaterThan(flown)
+        // GO: back in the seat's own view.
+        if (following()) pressView()
+        frames(200)
+        expect(useShip.getState().seated).toBe(SKIFF)
+        expect(shipParked()).toBe(false)
+        expect(calls).toMatchObject({ enter: 1, exit: 0, dispose: 0 })
+      }
+      // Getting out while parked: out once, nothing else.
+      if (!following()) pressView()
+      frames(100)
+      expect(openFreeView()).toBe('view')
+      expect(shipParked()).toBe(true)
+      exitShip()
+      expect(calls).toMatchObject({ enter: 1, exit: 1, dispose: 0 })
+    } finally { registerShipLook(SKIFF.id, { sound: real }) }
+  })
+
+  it('a place opened from the seat parks it; its slot from a free VIEW does nothing, another slot gets you out', async () => {
+    await seated()
+    setThrottle(2)
+    const p = useCyberspace.getState().position
+    openViewAt({ ...p, x: p.x + 900n }, useCyberspace.getState().plane, 'THERE')
+    expect(useShip.getState()).toMatchObject({ seated: SKIFF, step: 0 })
+    tapSlot(0, true)
+    expect(useShip.getState().seated).toBe(SKIFF)
+    tapSlot(1, true)
+    expect(useShip.getState().seated).toBeNull()
+  })
+
+  it('off the ground beside a gravity well, a drag from behind the ship still parks it: a ship never lands', async () => {
+    await seated()
+    openFollow()
+    wellHold.active = true
+    try {
+      expect(aloft()).toBe(false)
+      expect(letGo()).toBe(true)
+      expect(shipParked()).toBe(true)
+    } finally { wellHold.active = false; closeFollow() }
+  })
+  it('from behind you its slot still gets you out', async () => {
+    await seated()
+    openFollow()
+    tapSlot(0, true)
+    expect(useShip.getState().seated).toBeNull()
+    expect(following()).toBe(true)
+  })
+
+  it('parked, somebody watched, a ride or the view ended is out', async () => {
+    await seated()
+    openFreeView()
+    expect(shipParked()).toBe(true)
+    useCyberspace.getState().clearFocus()
+    expect(useShip.getState().seated).toBeNull()
+  })
+
+  it('the throttle pushed sideways always fires the side thrusters, from the seat and from behind, and never turns the ship', async () => {
+    await seated()
+    pushSide(0.5)
+    expect(shipDrive.side).toBeCloseTo(0.5)
+    expect(steerNow()).toBe(0)
+    // VIEW pressed with the thumb held: it goes on sliding, with no jump.
+    openFollow()
+    expect(shipDrive.side).toBeCloseTo(0.5)
+    expect(steerNow()).toBe(0)
+    pushSide(-1)
+    expect(shipDrive.side).toBe(-1)
+    expect(steerNow()).toBe(0)
+    closeFollow()
+    expect(shipDrive.side).toBe(-1)
+    // Stopped, at throttle zero, it still slides.
+    setThrottle(0)
+    pushSide(0.25)
+    expect(shipDrive.side).toBeCloseTo(0.25)
+    pushSide(0)
+    expect(shipDrive.side).toBe(0)
   })
 })
 

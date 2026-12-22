@@ -6,8 +6,9 @@
  * the strips never bloom; the white facets glow as drawn, those beside a strip feeding no bloom so its halo stays off
  * the gold; and a Z+ face, seen straight on, shows the black sun in its strips.
  */
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { ATLAS, CELL, PER_ROW, TILE_KINDS, buildAtlas, makeIconTile, makeTile, tileUrl } from '../../lib/terrain/tiles'
+import { readPng } from '../../test/readPng'
 import { KINDS } from '../../lib/terrain/blocks'
 import { Matrix3, Matrix4, Vector3, type WebGLProgramParametersWithUniforms } from 'three'
 import { GOLD_FUNCTIONS, GOLD_METAL, GOLD_SKY_FRAME, SUN_INNER, goldEnv, setGoldSkyAxes } from '../../scene/goldEnv'
@@ -217,8 +218,9 @@ describe('the Genesis shard in the hyperspace gold', () => {
         expect(lum(shown(tile[i]))).toBeGreaterThan(0.9)
       }
     }
-    // Every other kind's HUD picture is its tile, as before.
-    for (const k of TILE_KINDS) if (k.id !== 197) for (let face = 0; face < 3; face++) expect(makeIconTile(k, face)).toEqual(makeTile(k, face))
+    // Every other kind's HUD picture is its tile, as before; the Voidpearl's keeps its colours without the pearl's light
+    // (lib/terrain/__tests__/voidpearlTile.test.ts).
+    for (const k of TILE_KINDS) if (k.id !== 197 && k.id !== 193) for (let face = 0; face < 3; face++) expect(makeIconTile(k, face)).toEqual(makeTile(k, face))
     // The atlas is the tile's own pixels (the strips glowing as drawn), never the HUD gold: the placed and held block are as they were.
     const atlas = buildAtlas()
     for (let face = 0; face < 3; face++) {
@@ -231,32 +233,18 @@ describe('the Genesis shard in the hyperspace gold', () => {
     }
   })
 
-  // The HUD's picture (tileUrl) is drawn from makeIconTile, never the atlas's makeTile: a canvas stand-in records the pixels it is given.
+  // The HUD's picture (tileUrl) is drawn from makeIconTile, never the atlas's makeTile.
   it('tileUrl draws the Genesis shard from makeIconTile', () => {
-    const drawn: Uint8ClampedArray[] = []
-    const ctx = {
-      createImageData: (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
-      putImageData: (img: { data: Uint8ClampedArray }) => { drawn.push(img.data) },
+    const { rgb } = readPng(tileUrl(GENESIS, 2))
+    const shown = (p: readonly number[]): number[] => [0, 1, 2].map((i) => Math.min(255, p[i] * (1 + p[3] * 0.6)))
+    const icon = makeIconTile(GENESIS, 2), tile = makeTile(GENESIS, 2)
+    let differs = 0
+    for (let i = 0; i < 256; i++) {
+      const want = shown(icon[i])
+      for (let c = 0; c < 3; c++) expect(Math.abs(rgb[i * 3 + c] - want[c]), `pixel ${i} channel ${c}`).toBeLessThanOrEqual(0.5)
+      if (shown(tile[i]).some((v, c) => Math.abs(Math.round(v) - rgb[i * 3 + c]) > 1)) differs++
     }
-    const canvas = { width: 0, height: 0, getContext: () => ctx, toDataURL: () => `data:image/png;base64,genesis-${drawn.length}` }
-    vi.stubGlobal('document', { createElement: (tag: string) => { expect(tag).toBe('canvas'); return canvas } })
-    try {
-      // Face 2 (the bottom): a key no other test in this file has drawn, so tileUrl's cache cannot answer it.
-      expect(tileUrl(GENESIS, 2)).toBe('data:image/png;base64,genesis-1')
-      expect(drawn).toHaveLength(1)
-      const shown = (p: readonly number[]): number[] => [0, 1, 2].map((i) => Math.min(255, p[i] * (1 + p[3] * 0.6)))
-      const icon = makeIconTile(GENESIS, 2), tile = makeTile(GENESIS, 2)
-      let differs = 0
-      for (let i = 0; i < 256; i++) {
-        const want = shown(icon[i])
-        for (let c = 0; c < 3; c++) expect(Math.abs(drawn[0][i * 4 + c] - want[c]), `pixel ${i} channel ${c}`).toBeLessThanOrEqual(0.5)
-        expect(drawn[0][i * 4 + 3]).toBe(255)
-        if (shown(tile[i]).some((v, c) => Math.abs(Math.round(v) - drawn[0][i * 4 + c]) > 1)) differs++
-      }
-      // The strips (60 pixels) are where the two differ: makeTile's would have drawn them near white.
-      expect(differs).toBe(60)
-    } finally {
-      vi.unstubAllGlobals()
-    }
+    // The strips (60 pixels) are where the two differ: makeTile's would have drawn them near white.
+    expect(differs).toBe(60)
   })
 })

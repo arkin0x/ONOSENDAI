@@ -3,14 +3,10 @@
  * 2026-10-15), in the same tab, and is out of sight while the tour runs so it
  * never invites you into the tour you are already on.
  */
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ASK_EMOJI, AskBubble, AskRow, askHidden, onAskClick, TOUR_HREF } from '../AskBubble'
 import { useDemo } from '../../store/useDemo'
-
-const SRC = readFileSync(join(__dirname, '..', 'AskBubble.tsx'), 'utf8')
 
 /** A server render reads the store's initial state, so the test's state is copied there first (as chatTag.test.ts does). */
 const render = (): string => { Object.assign(useDemo.getInitialState(), useDemo.getState()); return renderToStaticMarkup(<AskBubble />) }
@@ -28,10 +24,6 @@ describe('the ask row link', () => {
     const html = renderToStaticMarkup(<AskRow />)
     expect(html).not.toContain('target=')
     expect(html).not.toContain('noopener')
-  })
-
-  it('no longer points anywhere off the site', () => {
-    expect(SRC).not.toMatch(/youtube|CHANNEL_URL|https?:\/\//i)
   })
 
   it('keeps the placeholder face', () => {

@@ -10,7 +10,8 @@
  * (store/nudge.ts), so it stays open across the GO/VIEW toggle.
  *
  * In VIEW every key does what VIEW's own does: the arrows step the placement a cell (store/cursorStep.ts stepCursor, the
- * MOVE card's step), the rest zoom and pick a region, with the keys VIEW prints. In GO the arrows step it in GO as the
+ * MOVE card's step), the rest zoom and pick a region, each with the key that does it while placing (hud/cursorMoves.tsx
+ * PLACE_PAD_KEYS). In GO the arrows step it in GO as the
  * MOVE card's do (never into you or a block: dimmed there). MAIN has no zoom (2^0, first person), so zoom, Earth,
  * cyberspace and the region picker take the placement across to VIEW (store/placeToggle.ts, as the toggle does) and
  * then do it there (ruled with the owner's go, 2026-12-18). GO prints no keys: none of them steps it there. No Z on the
@@ -30,7 +31,7 @@ import { toggleRegion, useRegion } from '../store/useRegion'
 import { EARTH_SCALE_EXP } from '../lib/hyperspace/interest'
 import { MAX_SCALE_EXP } from '../lib/space'
 import type { MoveName } from '../lib/moves'
-import { VIEW_PAD_KEYS, cursorMoveKeys } from './cursorMoves'
+import { PLACE_PAD_KEYS, cursorMoveKeys } from './cursorMoves'
 
 /** The six arrows' moves, in the pad's order. */
 const MOVES: readonly MoveName[] = ['away', 'up', 'toward', 'left', 'down', 'right']
@@ -95,7 +96,7 @@ export function PlaceNudgePad({ inView }: { inView: boolean }): JSX.Element | nu
   const bind = useRepeatable()
   if (!open) return null
   const hint = (letter: string, arrow: string): string => (inView ? arrow : letter)
-  const six = cursorMoveKeys(hint, inView ? VIEW_PAD_KEYS : {})
+  const six = cursorMoveKeys(hint, inView ? PLACE_PAD_KEYS : {})
   // One press, one act, on the press itself (as VIEW's Earth and cube keys go).
   const tap = (act: () => void) => ({ ...noCallout, onPointerDown: (e: ReactPointerEvent) => { e.preventDefault(); e.stopPropagation(); act() } })
   // In VIEW the zoom steps repeat while held, as VIEW's do; from GO a press goes across once.

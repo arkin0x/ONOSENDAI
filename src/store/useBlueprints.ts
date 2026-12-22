@@ -30,11 +30,14 @@
 
 import { create } from 'zustand'
 import { useCyberspace } from './useCyberspace'
+import { onSite, type TakenFrom } from './onSite'
 import {
-  deleteToys, openBlueprintDb, readCards, readRecords, readTombstones, readToys, writeCards, writeRecords, writeTombstones, writeToys,
+  claimToyRow, deleteToy, openBlueprintDb, TAKEN_FOR_MS, hasCardRow, readCards, readRecords, readTombstones, readToys, writeCards, writeRecords, writeTombstones, writeToys,
   type BlueprintCard, type CardTombstone, type RecordRow, type ToyRow,
 } from '../lib/blueprint/blueprintDb'
 import { readRecord, recordLookup } from '../lib/blueprint/format'
+import { holdName, letGoOf } from '../lib/claimRow'
+import { inventoryReread, prizeNoted, prizeRowKept } from './inventorySync'
 import { needsVerify, verifyCard } from '../lib/blueprint/knownBuilds'
 import type { NostrEvent } from '../lib/events'
 import { noteMining } from './miningStats'
@@ -64,15 +67,25 @@ interface BlueprintsState {
   addMade: (card: Omit<BlueprintCard, 'rowKey' | 'owner' | 'source' | 'at'>) => BlueprintCard
   /** The game's own blueprint (lib/blueprint/gameBlueprint.ts), kept like any card, marked NEW. */
   addGame: (card: Omit<BlueprintCard, 'rowKey' | 'owner' | 'source' | 'at'>) => BlueprintCard
-  /** Keep a blueprint found somewhere (HELD): the maker's record, and who left it there when that was someone else. Null when already held. */
-  addFound: (record: NostrEvent, leftBy?: string) => BlueprintCard | null
+  /**
+   * Keep a blueprint found somewhere (HELD): the maker's record, and who left it there when that was someone else.
+   * `from` is where it is taken from. Null when already held, or when you are not there (store/onSite.ts).
+   */
+  addFound: (record: NostrEvent, leftBy: string | undefined, from: TakenFrom) => BlueprintCard | null
   /** Records with this lookup: held cards first, then everything this device has seen. */
   recordsFor: (lookup: string) => Promise<NostrEvent[]>
   /** Remember records seen (from found cards or the relay). */
   remember: (records: NostrEvent[]) => void
-  addToys: (toys: ToyRow[]) => void
-  /** A toy taken (or its prize given): gone from the scene and BUILT. */
-  dropToy: (rowKey: string) => void
+  /** Prizes won: shown, and on the device. `show` false: on the device only (their owner is not the identity on screen). */
+  addToys: (toys: ToyRow[], show?: boolean) => void
+  /** Prizes won, on the device at once and not shown yet: addToys shows them, and writes nothing a second time. */
+  keepToys: (toys: ToyRow[]) => void
+  /** Take a waiting prize out of BUILT, here and on this device: true for the one caller, of every tab, that may give it. Then toyGiven, or returnToy. */
+  claimToy: (rowKey: string) => Promise<boolean>
+  /** A claimed prize is given and what it gave is stored: its row goes. */
+  toyGiven: (rowKey: string) => void
+  /** Put back a prize claimed and then not given. */
+  returnToy: (toy: ToyRow) => void
   /** Put toys away from the scene (they stay in BUILT). */
   markSeen: (rowKeys?: string[]) => void
   /** One more build of a held blueprint. */
@@ -134,19 +147,139 @@ function without(gone: ReadonlyMap<string, CardTombstone>, rowKey: string): Read
   return next
 }
 
-let db: Promise<IDBDatabase | null> | null = null
+/**
+ * The open connection, or null where there is none to be had. Kept only while it lives, as useSoundMutes.ts keeps its
+ * own: one the browser drops (a phone, after a while in the background) or a newer build in another tab upgrades is let
+ * go, and an open that failed is tried again next time.
+ */
+let db: Promise<IDBDatabase> | null = null
+/** How long an open, or taking a prize, may go without an answer before it counts as failed. */
+const WAIT_MS = 5000
 function database(): Promise<IDBDatabase | null> {
-  db ??= openBlueprintDb().catch(() => null)
-  return db
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null)
+  if (!db) {
+    const opening = openBlueprintDb().then((d) => {
+      d.onversionchange = () => { d.close(); if (db === opening) db = null }
+      d.onclose = () => { if (db === opening) db = null }
+      return d
+    })
+    opening.catch(() => { if (db === opening) db = null })
+    db = opening
+  }
+  const mine = db
+  return inTime(mine).catch(() => { if (db === mine) db = null; return null })
+}
+function inTime<T>(p: Promise<T>): Promise<T> {
+  return new Promise((yes, no) => {
+    const t = setTimeout(() => no(new Error('IndexedDB did not answer in time')), WAIT_MS)
+    p.then((v) => { clearTimeout(t); yes(v) }, (e: unknown) => { clearTimeout(t); no(e) })
+  })
+}
+
+/** `run` on the open database and, when that fails, once more on a fresh connection: the kept one may be dead. Throws when there is none. */
+async function onDb<T>(run: (d: IDBDatabase) => Promise<T>): Promise<T> {
+  const d = await database()
+  if (!d) throw new Error('No IndexedDB')
+  try { return await run(d) } catch {
+    try { d.close() } catch { /* already closed */ }
+    db = null
+    const again = await database()
+    if (!again) throw new Error('No IndexedDB')
+    return run(again)
+  }
 }
 
 let watching = false
 const now = (): number => Math.floor(Date.now() / 1000)
 
-async function persist(fn: (d: IDBDatabase) => Promise<void>): Promise<void> {
-  const d = await database()
-  if (d) await fn(d).catch(() => { /* kept in memory for this session */ })
+/** Whether it was written; if not, it is kept in memory for this session. */
+async function persist(fn: (d: IDBDatabase) => Promise<void>): Promise<boolean> {
+  return onDb(fn).then(() => true, () => false)
 }
+
+/** Prize rows written to the device: whether it landed. */
+function storeToys(toys: ToyRow[]): Promise<boolean> {
+  return persist(async (d) => { await writeToys(d, toys); for (const t of toys) { stored.add(t.rowKey); if (giving.has(t.rowKey)) prizeRowKept(t.rowKey) } })
+}
+/** Prize rows kept before they are shown (keepToys), by row key: their one write. */
+const keeping = new Map<string, Promise<boolean>>()
+/**
+ * Prize rows a TAKE on this page has answered for (claimToy), until one is given back (returnToy): taken here, or found
+ * taken or given elsewhere. A write of such a row that failed late is never made again, or the prize would be offered a
+ * second time. Not what is on screen: a prize shown and then hidden by a change of identity still waits, and is stored.
+ */
+const answered = new Set<string>()
+
+/** The game's cards this page wrote, by row key: whether each is on this device. */
+const wrote = new Map<string, Promise<boolean>>()
+function keepGameCard(card: BlueprintCard): Promise<boolean> {
+  const done = persist((d) => writeCards(d, [card]))
+  wrote.set(card.rowKey, done)
+  return done
+}
+
+/**
+ * Whether a game card held now is on this device, once that is known; one whose write failed is written once more.
+ * Nothing may be marked as given on the strength of a card before this says so (store/useLadder.ts): a page closed in
+ * between would leave the mark and no card.
+ */
+export async function gameCardKept(rowKey: string): Promise<boolean> {
+  const done = wrote.get(rowKey)
+  // Not written by this page: it was read from the device.
+  if (!done) return !!heldCard(rowKey)
+  if (await done) return true
+  const card = heldCard(rowKey)
+  return card ? keepGameCard(card) : false
+}
+const heldCard = (rowKey: string): BlueprintCard | undefined => useBlueprints.getState().cards.find((c) => c.rowKey === rowKey)
+
+/**
+ * Whether a game card never reached this device: not held, and its row was never written. The device is asked for the
+ * row itself, since a list that could not be read is empty too. A deleted card leaves a tombstone, so it is not missing;
+ * nor is anything while the device does not answer.
+ */
+export async function gameCardMissing(rowKey: string): Promise<boolean> {
+  if (heldCard(rowKey) || await wrote.get(rowKey)) return false
+  return onDb((d) => hasCardRow(d, rowKey)).then((there) => !there, () => false)
+}
+
+/** Prizes known to be in this device's storage, where another tab may show them too. */
+const stored = new Set<string>()
+/** Whether a prize that goes into TERRAIN's inventory is noted there as given (inventorySync.ts); a shard goes to ITEMS, which holds one of it however often it is given. */
+const notedOf = (t: ToyRow): ReturnType<typeof prizeNoted> => (t.prize.type === 'sno' ? 'no' : prizeNoted(t.owner, t.rowKey))
+
+const toyLock = (rowKey: string): string => `onosendai:prize:${rowKey}`
+
+/**
+ * The prizes to show of those stored. One marked as taken is another tab's, on its way to the bag, or was left by a page
+ * that died: given already when the inventory says so (its row goes), and otherwise shown again after a minute, by the
+ * one tab that gets its mark. `again` is when (ms from now) to look again, null for never.
+ */
+async function waitingToys(d: IDBDatabase, rows: ToyRow[], here: ReadonlyArray<ToyRow>): Promise<{ toys: ToyRow[]; again: number | null }> {
+  const toys: ToyRow[] = []
+  let again: number | null = null
+  for (const t of rows) {
+    // This tab's own: on its way to the bag, or shown already.
+    if (giving.has(t.rowKey) || here.some((x) => x.rowKey === t.rowKey)) continue
+    const noted = notedOf(t)
+    if (noted === 'stored') { void persist((x) => deleteToy(x, t.rowKey)); continue }
+    // Given in this tab, or the inventory cannot be read just now and nothing is known: not shown.
+    if (noted !== 'no') continue
+    if (t.taken === undefined) { toys.push(t); continue }
+    const age = Math.abs(Date.now() - t.taken)
+    if (age < TAKEN_FOR_MS) { again = Math.min(again ?? Infinity, TAKEN_FOR_MS - age); continue }
+    if (!await holdName(toyLock(t.rowKey))) continue
+    const at = Date.now()
+    if (await claimToyRow(d, t.rowKey, t.taken, at).catch(() => 'taken') === 'mine') toys.push({ ...t, taken: at })
+    else letGoOf(toyLock(t.rowKey))
+  }
+  return { toys, again }
+}
+
+/** Prizes being taken this moment: a second tap waits for nothing and takes nothing. */
+const claiming = new Set<string>()
+/** Prizes this tab took and whose gain is not known to be stored yet. */
+const giving = new Set<string>()
 
 /** Memory of records seen while the database is unavailable. */
 const seenMemory = new Map<string, NostrEvent>()
@@ -166,19 +299,26 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
     }
     const who = owner ?? useCyberspace.getState().identity.pubkey
     if (who !== get().owner) set({ owner: who, loadedFor: '', cards: [], gone: new Map(), toys: [], fresh: new Set() })
-    const d = await database()
-    if (!d || get().owner !== who) return
-    const [cards, tombs, toys] = await Promise.all([
-      readCards(d, who).catch(() => []), readTombstones(d, who).catch(() => [] as CardTombstone[]), readToys(d, who).catch(() => []),
-    ])
+    const rows = await onDb((d) => Promise.all([readCards(d, who), readTombstones(d, who), readToys(d, who)])).catch(async () => {
+      // Not even on a fresh connection: whatever can be read.
+      const d = await database()
+      return d && Promise.all([readCards(d, who).catch(() => []), readTombstones(d, who).catch(() => [] as CardTombstone[]), readToys(d, who).catch(() => [] as ToyRow[])])
+    })
+    if (!rows || get().owner !== who) return
+    const [cards, tombs, kept] = rows
+    const { toys, again } = await onDb((d) => waitingToys(d, kept, get().toys)).catch(() => ({ toys: kept.filter((t) => t.taken === undefined), again: null }))
     if (get().owner !== who) return
+    if (again !== null) setTimeout(() => { if (get().owner === who) void get().load(who) }, again + 1000)
     // This identity's deletes: what was read, and what was deleted or put back while it was read (memory wins).
     const gone = new Map(tombs.map((t) => [t.rowKey, t]))
     for (const [k, t] of get().gone) gone.set(k, t)
     const byKey = new Map(cards.map((c) => [c.rowKey, c]))
     for (const c of get().cards) { byKey.set(c.rowKey, c); if (!get().gone.has(c.rowKey)) gone.delete(c.rowKey) }
     for (const [k, c] of byKey) if (deletedBy(gone, c)) byKey.delete(k)
+    for (const t of toys) stored.add(t.rowKey)
     const toyKeys = new Map(toys.map((t) => [t.rowKey, t]))
+    // One kept and not shown yet (keepToys) stays out until its smash shows it.
+    for (const k of keeping.keys()) toyKeys.delete(k)
     for (const t of get().toys) toyKeys.set(t.rowKey, t)
     set({ cards: [...byKey.values()].sort((a, b) => b.at - a.at), gone, toys: [...toyKeys.values()], loadedFor: who })
     // Held cards from before the check, checked in the background, one at a time (knownBuilds.ts verifyCard).
@@ -189,7 +329,7 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
     const owner = get().owner || useCyberspace.getState().identity.pubkey
     const card: BlueprintCard = { prizeKind: 'tool', ...c, rowKey: `${owner}/${c.record.id}`, owner, source: 'game', at: now() }
     set({ owner, cards: [card, ...get().cards.filter((x) => x.rowKey !== card.rowKey)], gone: without(get().gone, card.rowKey), fresh: new Set([...get().fresh, card.rowKey]) })
-    void persist((d) => writeCards(d, [card]))
+    void keepGameCard(card)
     return card
   },
 
@@ -203,7 +343,8 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
     return card
   },
 
-  addFound: (record, leftBy) => {
+  addFound: (record, leftBy, from) => {
+    if (!onSite(from.id, from.place)) return null
     const lookup = recordLookup(record)
     if (!lookup || !readRecord(record)) return null
     const owner = get().owner || useCyberspace.getState().identity.pubkey
@@ -229,8 +370,7 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
     // A card this identity deleted is not found through this device's own copies (a smash still asks the relays, as anyone's would).
     const deleted = new Set([...get().gone.values()].map((t) => t.id))
     for (const r of seenMemory.values()) if (recordLookup(r) === lookup && !deleted.has(r.id)) out.set(r.id, r)
-    const d = await database()
-    if (d) for (const r of await readRecords(d, lookup).catch(() => [] as RecordRow[])) if (!deleted.has(r.record.id)) out.set(r.record.id, r.record)
+    for (const r of await onDb((d) => readRecords(d, lookup)).catch(() => [] as RecordRow[])) if (!deleted.has(r.record.id)) out.set(r.record.id, r.record)
     return [...out.values()]
   },
 
@@ -245,16 +385,61 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
     void persist((d) => writeRecords(d, rows))
   },
 
-  addToys: (toys) => {
-    set({ toys: [...get().toys, ...toys] })
-    void persist((d) => writeToys(d, toys))
+  keepToys: (toys) => {
+    const done = storeToys(toys)
+    for (const t of toys) keeping.set(t.rowKey, done)
   },
 
-  dropToy: (rowKey) => {
-    set({ toys: get().toys.filter((t) => t.rowKey !== rowKey) })
-    void persist((d) => deleteToys(d, [rowKey]))
+  addToys: (toys, show = true) => {
+    // One shown already is not shown twice.
+    const shown = new Set(get().toys.map((t) => t.rowKey))
+    if (show) set({ toys: [...get().toys, ...toys.filter((t) => !shown.has(t.rowKey))] })
+    // One kept already is written once: again only if that write did not land and it still waits.
+    const fresh = toys.filter((t) => !keeping.has(t.rowKey))
+    if (fresh.length) void storeToys(fresh)
+    for (const t of toys) {
+      const kept = keeping.get(t.rowKey)
+      if (!kept) continue
+      keeping.delete(t.rowKey)
+      // Not one taken meanwhile (answered): a write that failed late would put back a prize already given, to be
+      // offered again after a reload. One still waiting, on screen or not, is stored again.
+      void kept.then((ok) => { if (!ok && !answered.has(t.rowKey)) void storeToys([t]) })
+    }
   },
 
+  claimToy: async (rowKey) => {
+    const toy = get().toys.find((t) => t.rowKey === rowKey)
+    if (!toy || claiming.has(rowKey)) return false
+    claiming.add(rowKey)
+    try {
+      // Storage that refuses even on a fresh connection never keeps a prize from its owner: given, as one that was never stored.
+      const [claim] = !await holdName(toyLock(rowKey)) ? ['taken' as const] : await Promise.all([
+        inTime(onDb((d) => claimToyRow(d, rowKey, toy.taken, Date.now()))).catch(() => 'refused' as const),
+        toy.prize.type === 'sno' ? undefined : inTime(inventoryReread(toy.owner)).catch(() => { /* as last read */ }),
+      ])
+      // Another tab may have given it without being able to mark it.
+      const noted = notedOf(toy)
+      if (noted === 'stored') void persist((d) => deleteToy(d, rowKey))
+      const mine = (claim === 'mine' || claim === 'refused' || (claim === 'gone' && !stored.has(rowKey))) && noted !== 'stored' && noted !== 'here'
+      if (mine && (claim === 'mine' || stored.has(rowKey))) prizeRowKept(rowKey)
+      if (mine) giving.add(rowKey)
+      else letGoOf(toyLock(rowKey))
+      stored.delete(rowKey)
+      answered.add(rowKey)
+      set({ toys: get().toys.filter((t) => t.rowKey !== rowKey) })
+      return mine
+    } finally { claiming.delete(rowKey) }
+  },
+
+  toyGiven: (rowKey) => { void persist((d) => deleteToy(d, rowKey)).then(() => { giving.delete(rowKey); letGoOf(toyLock(rowKey)) }) },
+
+  returnToy: ({ taken: _, ...toy }) => {
+    answered.delete(toy.rowKey)
+    if (toy.owner === get().owner) get().addToys([toy])
+    else void persist((d) => writeToys(d, [toy]))
+    giving.delete(toy.rowKey)
+    letGoOf(toyLock(toy.rowKey))
+  },
 
   markSeen: (rowKeys) => {
     if (!rowKeys) { set({ fresh: new Set() }); return }

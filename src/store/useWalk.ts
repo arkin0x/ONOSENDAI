@@ -165,7 +165,7 @@ import { moveDirection, type MoveName } from '../lib/moves'
 import { verticalAlong } from '../lib/walkKeys'
 import { clampAxis, stepFor, type AxisDirection, type AxisName, type Position } from '../lib/space'
 import { WORLD_DOWN, atHeight, heightOf, raised, sameDir, upOf, viewDown } from '../lib/walkDown'
-import { SIGNER_ASKS_SPENT_MESSAGE, abortQuietStep, cancelWaitingMoves, capSignerAsks, drainShouldYield, drainSignerAsks, drainYieldOver, lastSigningFailure, quietStepAborts, type MovePlan } from './useCyberspace'
+import { cloudBusy, mayLeaveRide, paidMoveBusy, paidWaits, SIGNER_ASKS_SPENT_MESSAGE, abortQuietStep, cancelWaitingMoves, capSignerAsks, drainShouldYield, drainSignerAsks, drainYieldOver, lastSigningFailure, quietStepAborts, type MovePlan } from './useCyberspace'
 import { AIM_CHANGED_MESSAGE, CATCHING_UP_MESSAGE, CATCH_UP_STUCK_MESSAGE, CHAIN_SYNC_MESSAGE, CHECKING_RELAYS_MESSAGE, HEAD_RETRYING_MESSAGE, HEAD_UNCONFIRMED_MESSAGE, HEAD_UNCONFIRMED_SIGNER_MESSAGE, MAX_COMPUTE_HEIGHT, OTHER_TAB_SAVING_MESSAGE, PLANE_WAITS_FALL, PLANE_WAITS_STEP, ROWS_DOWN_MESSAGE, ROWS_WIPED_MESSAGE, WAITING_SIGNER_MESSAGE, checkWalkLanes, dropWalkLanes, samePosition, setPlaneGuard, setWalkLaneHooks, useCyberspace, type ProofState } from './useCyberspace'
 import { SIGNER_GONE_MESSAGE, SIGNER_STUCK_MESSAGE, SIGNING_FAILED_PREFIX, bigSilenceWords, signerOtherAccount, signerRefused } from '../lib/signWithin'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
@@ -186,6 +186,7 @@ import { noteHeldAtEdge } from '../terrain/stayLock'
 import { FLUID_EASE_FROM, FLUID_LINE_SLACK, FLUID_RUN_SPEED, FLUID_WALK_SPEED, onLine } from '../lib/fluidWalk'
 import { countingLanes, laneRecord } from '../lib/walkLaneStats'
 import { walkNow } from '../lib/stallDt'
+import { RAMP_MS } from '../lib/gravityWell/wellField'
 import { wellHold } from './wellHold'
 import { ANCHOR_EVERY_MS, anchorPath, noteAnchorMiss, splitStep, type Clear } from '../lib/walkAnchor'
 import { shipDrive } from '../lib/ships/drive'
@@ -385,8 +386,9 @@ export interface WalkState {
    * Turn WALK on. Only at your own head; a VIEW in progress ends first.
    * `noFall`: GRAVITY waits for the first press before it asks for a floor,
    * so WALK started by the app itself (MODES' default mode at load,
-   * store/startMode.ts) never falls, makes a hop or turns gravity off
-   * before the player does anything.
+   * store/startMode.ts; MAIN on a page load, or put back into it,
+   * store/mainOrView.ts) never falls, makes a hop or turns gravity off
+   * before the player does anything (Opening).
    */
   enter: (opts?: { noFall?: boolean }) => void
   /**
@@ -430,6 +432,8 @@ export interface WalkState {
  */
 export function shipGravityHold(hold: boolean, back = false): void {
   if (hold) {
+    // Sitting down is a press: the wait before a first press (walkPressed) is over, or getting out in the air would hang there.
+    walkPressed()
     if (!useWalk.getState().gravity) return
     useWalk.setState({ gravity: false })
     if (!useCyberspace.getState().walking) return
@@ -452,6 +456,16 @@ function moveBusy(): boolean {
   return s.proof.status === 'computing' || s.plan?.status === 'running' || s.cloud.status !== 'idle'
 }
 
+/**
+ * moveBusy for a step that waits its turn. A HOSAKA job that failed is over (its words stay in the panel): counted as
+ * busy, a walk after it queued steps that never went, with nothing said. One kept for where you stand is asked about
+ * by the step's own commit (mayLeaveRide).
+ */
+function stepWaits(): boolean {
+  const s = useCyberspace.getState()
+  return s.proof.status === 'computing' || s.plan?.status === 'running' || cloudBusy(s)
+}
+
 export const useWalk = create<WalkState>((set, get) => ({
   queue: [],
   open: null,
@@ -466,6 +480,7 @@ export const useWalk = create<WalkState>((set, get) => ({
   from: 'hop',
 
   setGravity: (on) => {
+    walkPressed()
     // In a ship gravity is held off (shipGravityHold): the switch is kept for when you get out, and nothing falls now.
     if (shipDrive.seated && shipDrive.onGravity) { saveGravity(on); shipDrive.onGravity(on); return }
     if (get().gravity === on) return
@@ -518,11 +533,15 @@ export const useWalk = create<WalkState>((set, get) => ({
       resumeTail()
     } finally { tailHeld = false }
     refreshDown()
-    if (get().gravity && !opts?.noFall) fallIfAirborne()
+    wellHold.opening = get().gravity && opts?.noFall === true ? 'still' : null
+    opening = wellHold.opening ? { waited: 0, last: null, looked: 0, pressed: null } : null
+    if (get().gravity) fallIfAirborne()
   },
 
   exit: (opts) => {
     if (!useCyberspace.getState().walking) return
+    opening = null
+    wellHold.opening = null
     forgetWaitingMove()
     // A mode switch, at once, every time (#1202): what the walk owes, closed
     // where you stand, lands behind the switch (THE DRAIN), never before it.
@@ -575,6 +594,7 @@ export const useWalk = create<WalkState>((set, get) => ({
   press: (name, strafe = 0, view = false) => {
     const cs = useCyberspace.getState()
     if (!cs.walking || !cs.atHead()) return
+    walkPressed()
     // A press waiting for walls on their way (waitedForWalls) goes first; a
     // held key's repeats meanwhile are not stacked behind it.
     if (againWhenBuilt) return
@@ -721,15 +741,18 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
     return { kind: 'moved', from: at, to: air.to }
   }
   if (fall) return airStep(fall, heading, true)
-  // Held by gravity wells, a crossing is as with gravity off: walls alone (store/wellHold.ts).
+  // Held by gravity wells, a crossing is as with gravity off, walls alone, but for a walker standing on a face: its
+  // step climbs and settles along that face's own down (store/wellHold.ts stand). Falls, pads and moving objects stay the walk's own.
   const gravity = useWalk.getState().gravity && !wellHold.active
-  const g = gravity ? down : WORLD_DOWN
+  const stand = wellHold.active ? wellHold.stand : null
+  const stairs = gravity || stand !== null
+  const g = stand ?? (gravity ? down : WORLD_DOWN)
   const { open } = useWalk.getState()
   const from = walkFrom()
   const items = wallItemsAt(cs.plane, from)
   takeWallWait()
-  const stands = gravity ? (at: Position): boolean => standing(at, items, true, g) : undefined
-  const move = planWalkMove(from, heading, stepFor(cs.scaleExp), stepperFor(items, gravity, g), { stands, down: g })
+  const stands = stairs ? (at: Position): boolean => standing(at, items, true, g) : undefined
+  const move = planWalkMove(from, heading, stepFor(cs.scaleExp), stepperFor(items, stairs, g), { stands, down: g })
   if (takeWallWait()) return { kind: 'wait' }
   if (!move.along || samePosition(move.to, from)) {
     if (move.by) wallChip(move.by)
@@ -769,7 +792,7 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
     useWalk.setState({ open: { ...open, end: next } })
   } else {
     if (open) closeOpen()
-    openSegment(from, next, move.along, move.side, items, gravity ? g.axis : null)
+    openSegment(from, next, move.along, move.side, items, stairs ? g.axis : null)
     pump()
   }
   useCyberspace.setState({ cursor: { ...next } })
@@ -777,6 +800,15 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
   if (gravity) fallIfAirborne()
   if (gravity && !fall) padLaunch(next, heightOf(next, g) > heightOf(from, g), items)
   return { kind: 'moved', from, to: next }
+}
+
+/** Whether the walker's gibson stands on a face less than a gibson along `d` (store/walkStep.ts standing): asked, nothing changed. */
+export function standsAlong(d: Readonly<AxisDirection>): boolean {
+  const cs = useCyberspace.getState()
+  const from = walkFrom()
+  takeWallWait()
+  const on = standing(from, wallItemsAt(cs.plane, from), true, d)
+  return !takeWallWait() && on
 }
 
 /**
@@ -1029,6 +1061,75 @@ function gravityOffOverVoid(): boolean {
   return true
 }
 
+/** The longest, in ms of frames drawn since WALK began, the wells where it began are waited for. */
+export const WELLS_WAIT_MS = 4000
+/** How often, in ms of those, that wait looks again. */
+const OPENING_LOOK_MS = 100
+
+/**
+ * WALK begun without a press of yours (enter `noFall`: a page load, put back into MAIN, back from your chain's history).
+ *
+ * THE RULE: nobody is moved before their first press. Gravity stays on, and you stay where you are, whatever is under
+ * you: a floor right under the feet holds you, a floor lower down does not make you fall (your own things load before
+ * other people's, so the floor you stood on may still be on its way), and over nothing gravity does not switch itself
+ * off. Two exceptions:
+ *
+ * - a gravity well at its full strength takes you, where its own pull is stronger than what is left of the world's
+ *   (store/walkFluid.ts wellFrame). One still easing in does not, whenever it arrives, nor its outer edge: the world's
+ *   own gravity would have you there, past the well or through a floor still to load;
+ * - a moving object carries you, as it always has, when you are on it as WALK opens or it comes to touch you (the ride,
+ *   below): a lift would leave without you (ruling of 2026-12-22).
+ *
+ * Your first press starts the walk as it always was. Only "nothing below, gravity goes off" waits a little longer, when
+ * the wells here are not read yet or one that reaches you is easing in (waitsForWells).
+ *
+ * It lives in the frames (tickFall), never on a timer: a page in a hidden tab has begun nothing by the time it is seen.
+ */
+interface Opening {
+  /** Frames drawn since WALK began, ms (a frame counts 100 at most), the last frame, and when it last looked. */
+  waited: number
+  last: number | null
+  looked: number
+  /** `waited` at your first press; null before it. */
+  pressed: number | null
+}
+let opening: Opening | null = null
+
+/** You pressed something (press, setGravity, fluid WALK's push): from here the walk falls as it always has. */
+export function walkPressed(): void {
+  if (opening && opening.pressed === null) { opening.pressed = opening.waited; opening.looked = -OPENING_LOOK_MS }
+}
+
+/** Whether the wells where you are are still to be read, and worth waiting for. */
+function wellsUnread(o: Opening): boolean {
+  return wellHold.known !== null && o.waited < WELLS_WAIT_MS && !wellHold.known(useCyberspace.getState().cursor)
+}
+
+/** Whether "nothing below, gravity goes off" is held still: the wells here are not read yet, or one reaches you and is easing in. */
+function waitsForWells(): boolean {
+  const o = opening
+  if (!o || o.pressed === null) return false
+  const waits = wellHold.known !== null && (wellHold.reaches?.() ? o.waited < Math.max(WELLS_WAIT_MS, o.pressed) + RAMP_MS : wellsUnread(o))
+  wellHold.opening = waits ? 'waiting' : null
+  return waits
+}
+
+/** One frame of a WALK begun without a press. */
+function openingFrame(now: number): void {
+  const o = opening
+  if (!o) return
+  o.waited += o.last === null ? 0 : Math.min(100, Math.max(0, now - o.last))
+  o.last = now
+  if (o.pressed === null) { wellHold.opening = 'still'; return }
+  if (o.waited - o.looked < OPENING_LOOK_MS) return
+  o.looked = o.waited
+  wellHold.opening = null
+  // The first press starts the fall, whatever it was; then again while "nothing below" is held (waitsForWells). Never off
+  // a moving object carrying you: between two whole gibsons on a lift there is no floor at the feet, and the ride holds you.
+  if (!ride) fallIfAirborne()
+  if (!wellHold.opening && !wellsUnread(o) && !againWhenBuilt) opening = null
+}
+
 /** How often, in ms, a fall with nothing below asks again whether any input could still land it (tickFall). */
 export const RESCUE_MS = 50
 
@@ -1137,6 +1238,8 @@ function fallIfAirborne(v0 = 0): void {
   const cs = useCyberspace.getState()
   const walk = useWalk.getState()
   if (!cs.walking || fall || !walk.gravity || wellHold.active) return
+  // Nobody falls before their first press (Opening).
+  if (opening && opening.pressed === null) return
   const from = walkFrom()
   const items = wallItemsAt(cs.plane, from)
   const g = down
@@ -1150,7 +1253,7 @@ function fallIfAirborne(v0 = 0): void {
   if (limit.drop === 0n) return
   // Nothing below to catch you, and nothing a double jump or steering could
   // reach either: gravity off, and you stay where the step put you.
-  if (nothingCatches(limit) && !walk.hardGravity && !rescuable(from, items, g, 0, 0, true, -limit.drop) && gravityOffOverVoid()) return
+  if (nothingCatches(limit) && !walk.hardGravity && !rescuable(from, items, g, 0, 0, true, -limit.drop) && (waitsForWells() || gravityOffOverVoid())) return
   beginFall(from, Math.min(0, v0), 0n, -limit.drop, limit.lands, items, cs.plane, g)
 }
 
@@ -1258,6 +1361,7 @@ function reachedPoint(f: Fall, now: number): Position {
  * True while there was a fall to draw.
  */
 export function tickFall(now: number = nowMs()): boolean {
+  openingFrame(now)
   const f = fall
   if (!f) return false
   meetCeiling(f, now)
@@ -1268,7 +1372,7 @@ export function tickFall(now: number = nowMs()): boolean {
   if (f.unsure && now - f.rescuedAt >= RESCUE_MS) settleUnsure(f, now)
   // Nothing below to catch it, and no input left could land it anywhere: it
   // would fall forever, so gravity goes off here (D).
-  if (!f.lands && !f.unsure && now - f.rescuedAt >= RESCUE_MS && !useWalk.getState().hardGravity && lostInAir(f, now, r, t) && gravityOffOverVoid()) {
+  if (!f.lands && !f.unsure && now - f.rescuedAt >= RESCUE_MS && !useWalk.getState().hardGravity && lostInAir(f, now, r, t) && (waitsForWells() || gravityOffOverVoid())) {
     endFall(reachedPoint(f, now))
     return true
   }
@@ -3209,7 +3313,7 @@ function turnGravity(): void {
   downInAirAt = null
   if (waits) { endFall(at); return }
   // Nothing along the new down to catch you: gravity off, and the fall ends at the bend, as (D).
-  if (limit.drop > 0n && nothingCatches(limit) && !useWalk.getState().hardGravity && !rescuable(at, f.items, g, 0, 0, !f.doubled, -limit.drop) && gravityOffOverVoid()) { endFall(at); return }
+  if (limit.drop > 0n && nothingCatches(limit) && !useWalk.getState().hardGravity && !rescuable(at, f.items, g, 0, 0, !f.doubled, -limit.drop) && (waitsForWells() || gravityOffOverVoid())) { endFall(at); return }
   if (limit.drop === 0n) { endFall(at, !limit.lands); return }
   f.h0 = heightOf(at, g)
   f.t0 = now
@@ -3274,7 +3378,7 @@ function pumpOnce(): void {
   if (walkInFlight) return
 
   if (walk.running) {
-    if (moveBusy()) return
+    if (stepWaits()) return
     const ran = walk.running
     // Landed: at the step's cell, in the plane on screen, the one it was planned in.
     if (samePosition(cs.position, ran) && cs.headPlane === cs.plane) {
@@ -3300,14 +3404,14 @@ function pumpOnce(): void {
     if (!target) return
     // Already there with nothing down the lanes: nothing to prove (a step that undid the one before it lands on your head).
     // Only in the plane on screen: the same cell in the other plane is a move there, the next action after a switch.
-    if (w.handed === 0 && !moveBusy() && samePosition(useCyberspace.getState().position, target) && useCyberspace.getState().plane === useCyberspace.getState().headPlane) {
+    if (w.handed === 0 && !stepWaits() && samePosition(useCyberspace.getState().position, target) && useCyberspace.getState().plane === useCyberspace.getState().headPlane) {
       const rest = w.queue.slice(1)
       useWalk.setState({ queue: rest, behind: rest.length })
       continue
     }
     const lane = useCyberspace.getState().walkLane(target)
     if (lane === 'taken') { useWalk.setState({ handed: w.handed + 1 }); continue }
-    if (lane === 'serial' && w.handed === 0 && !moveBusy()) break
+    if (lane === 'serial' && w.handed === 0 && !stepWaits()) break
     return
   }
 
@@ -3558,13 +3662,13 @@ function drainMayGo(owed: Owed): boolean {
 
 /** Resolves true once nothing of the store's is working on a move, false after `ms` (null: no limit) or once `alive` goes false. */
 function moveIdle(ms: number | null, alive: () => boolean): Promise<boolean> {
-  if (!moveBusy()) return Promise.resolve(true)
+  if (!stepWaits()) return Promise.resolve(true)
   return new Promise((resolve) => {
     const finish = (v: boolean): void => { if (timer !== null) clearTimeout(timer); off(); resolve(v) }
     const timer = ms === null ? null : setTimeout(() => finish(false), ms)
     const off = useCyberspace.subscribe(() => {
       if (!alive()) finish(false)
-      else if (!moveBusy()) finish(true)
+      else if (!stepWaits()) finish(true)
     })
   })
 }
@@ -3639,7 +3743,18 @@ async function runDrain(start: Owed, my: number): Promise<void> {
     // Another tab of this key took the tail over (this one was taken for closed): it lands it, and this tab stops.
     if (!tailMine(owed)) return
     // Never quiet over a move already under way: that one is yours, and shows.
-    if (moveBusy()) continue
+    if (stepWaits()) continue
+    // A paid ride or hop is kept for where you stand (store/paidRide.ts): asked first. Resumed, the drain waits for it
+    // as for any move; put aside, it waits until you have been away and come back, or what was paid for is gone
+    // (signed, or discarded); answered in another tab, the rest of the walk is let go.
+    const may = mayLeaveRide()
+    if (may !== true) {
+      const said = await may
+      if (over()) return
+      if (said === 'drop') { if (tailMine(owed)) dropTail(tailKey(owed.pubkey, owed.genesisId)); return }
+      if (said === 'stay' && !stepWaits()) await storeUntil(() => !alive() || stepWaits() || !paidWaits() || useCyberspace.getState().prevEventId !== owed.head, over)
+      continue
+    }
     cs = useCyberspace.getState()
     const from = cs.position
     const before = cs.prevEventId
@@ -4081,6 +4196,8 @@ function resumeTail(): void {
   if (!Array.isArray(tail?.targets) || typeof tail.t !== 'number') { dropTail(key); return }
   // Another tab of this key, alive, is landing it: left to that tab, never landed twice (a fork).
   if (typeof tail.tab === 'string' && tail.tab !== TAB_ID && tabAlive(tail.tab)) return
+  // A paid hop is under way from here: what was owed stays kept beside it, for if it does not land.
+  if (paidMoveBusy()) return
   dropTail(key)
   // Held by a tab that is gone, and not stamped by it for long (TAIL_RESUME_MS): the chain head stands, and no move
   // comes back to be signed out of the blue. This tab's own is never too old: it was alive all along.
@@ -4106,7 +4223,7 @@ useWalk.subscribe(() => {
   const cs = useCyberspace.getState()
   if (!cs.walking || !cs.genesisId || walkUnlanded()) return
   const key = tailKey(cs.identity.pubkey, cs.genesisId)
-  if (written.has(key)) dropTail(key)
+  if (written.has(key) && !paidMoveBusy()) dropTail(key)
 })
 
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {

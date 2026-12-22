@@ -22,6 +22,7 @@ import type { EventTemplate, VerifiedEvent } from 'nostr-tools/core'
 import type { NostrEvent } from './events'
 import { LIVE_KIND } from './live/tuning'
 import { refusalOf, type Told } from './live/told'
+import { neverSent } from './blueprint/neverSent'
 import { currentRelays, DEFAULT_RELAY, PINNED_RELAYS, READ_FALLBACK_RELAY, isReadFallbackRelay, isRetiredRelay, readRelays } from '../store/useRelays'
 import { LiveRegistry, type Transport } from './liveSub'
 import { signerHeld } from './authOpen'
@@ -1171,6 +1172,32 @@ export function getSignerPool(): AbstractSimplePool {
   return signerPool
 }
 
+/**
+ * How many side sockets a long read may open to the canonical relay (sidePool). Two, though four carry more (2026-12-22):
+ * the relay takes 30 connections a minute from one address and 1,000 in all, and people behind one address share the 30
+ * with what their own apps need to connect.
+ */
+export const SIDE_LANES = 2
+const sidePools: AbstractSimplePool[] = []
+
+/**
+ * A socket of its own to a relay the app also uses, for the pages of a long read (ReadOptions `lane`,
+ * lib/chainStretches.ts). The canonical relay answers one socket's questions in order, so a long read on the app's
+ * socket held up everything behind it (a move's OK, the move check), and one socket carries less than several
+ * (measured 2026-12-22). Each lane is a pool, since a pool keeps one socket a relay. Its signature checks are the
+ * asker's (deferChecks) or as ever; it never signs in, and its timeouts say nothing of the app's own socket. Idle, a
+ * socket closes by itself (nostr-tools, 20 s).
+ */
+function sidePool(lane: number): AbstractSimplePool {
+  const i = lane % SIDE_LANES
+  if (!sidePools[i]) {
+    const p = new Pool({ verifyEvent: verifyUnlessDeferred, maxWaitForConnection: 3000, enablePing: true, enableReconnect: false })
+    p.tracksHung = false
+    sidePools[i] = p
+  }
+  return sidePools[i]
+}
+
 interface AuthRelay {
   challenge?: string
   /** nostr-tools' AUTH for the current challenge, kept for the socket's life. */
@@ -1418,10 +1445,15 @@ export const AURORA_ALONE_REASON = 'an Aurora goes only inside a bag'
 export const WELL_KIND_NEVER_ALONE = 3345
 export const WELL_ALONE_REASON = 'a gravity well goes only inside a bag'
 
+/** A blueprint's record (kind 33343) on the never-sent list (lib/blueprint/neverSent.ts): whoever asks, it is not sent. */
+export const RECORD_KEPT_REASON = 'this blueprint stays on this device'
+const keptRecord = (event: NostrEvent): boolean => event.kind === 33343 && (event.tags ?? []).some((t) => t[0] === 'd' && neverSent(t[1]))
+
 async function publishOnce(listed: string[], event: NostrEvent, onAccept?: (url: string) => void, deliberate = false): Promise<OnceResult> {
   if (event.kind === CARD_KIND_NEVER_ALONE) return { ok: false, reason: CARD_ALONE_REASON }
   if (event.kind === AURORA_KIND_NEVER_ALONE) return { ok: false, reason: AURORA_ALONE_REASON }
   if (event.kind === WELL_KIND_NEVER_ALONE) return { ok: false, reason: WELL_ALONE_REASON }
+  if (keptRecord(event)) return { ok: false, reason: RECORD_KEPT_REASON }
   const relays = skipHung(listed)
   if (relays.length === 0) return { ok: false, reason: HUNG_REASON }
   // Protected events (the `-` tag) are only accepted from an authenticated
@@ -1604,7 +1636,7 @@ export function countMost(filter: Filter, maxWait = MAX_WAIT_MS): Promise<number
  * (store/useTvWatching) is the one caller. Whether it was sent.
  */
 export async function publishLight(event: NostrEvent): Promise<boolean> {
-  if (event.kind === CARD_KIND_NEVER_ALONE || event.kind === AURORA_KIND_NEVER_ALONE || event.kind === WELL_KIND_NEVER_ALONE) return false
+  if (event.kind === CARD_KIND_NEVER_ALONE || event.kind === AURORA_KIND_NEVER_ALONE || event.kind === WELL_KIND_NEVER_ALONE || keptRecord(event)) return false
   const url = normalizeURL(CYBERSPACE_RELAY)
   if (!pool?.listConnectionStatus().get(url) || authPending(url)) return false
   await paceSends([url], event.kind)
@@ -1737,6 +1769,8 @@ interface AskOptions {
    * whose reads are open to anyone (useRelays DEFAULT_RELAY).
    */
   decides?: boolean
+  /** Asked on this side socket (sidePool), not the app's own; never signed in. */
+  lane?: number
   /** A person's tap (ReadOptions `deliberate`): a sign-in this relay asks for is asked of the signer even after it refused or ran out of time here. */
   deliberate?: boolean
   /** The answer is due this long after the REQ is written, not by the deadline (verification of #236, finding 6). */
@@ -1859,13 +1893,18 @@ function askedFor(filter: Filter | Filter[]): number | undefined {
  * it lands instead of downloaded twice.
  */
 /**
+ * `lane`: asked on a side socket of that number (sidePool), for the pages of a long read of the canonical relay, whose
+ * reads are open to anyone: a relay that wants a sign-in there refuses, and is not signed in to.
+ * `stop`: ends the question at once, with what came: whoever asked no longer wants it.
+ */
+/**
  * `deliberate`: a read a person asked for by a tap (ACTIVATE, store/followAgent.ts). A relay that answers
  * "auth-required:", or an empty EOSE where the read decides, is signed in to and asked again even when the signer
  * refused or ran out of time there earlier this visit (authOn `retry`). Without it that sign-in was refused at once,
  * without asking the signer (heldBack, isDead: #600's "a DENY stands until the person acts"), and the relay was
  * reported as wanting a sign-in it was never asked for (the owner, 2026-12-18).
  */
-export interface ReadOptions { evenHung?: boolean; offThread?: boolean; check?: KeepOptions; stream?: { quietMs: number; capMs: number }; untilSilent?: UntilSilent; graceMs?: number; written?: boolean; perRelay?: boolean; only?: string[]; onAnswers?: (answers: RelayAnswer[]) => void; late?: LateWindow; deliberate?: boolean }
+export interface ReadOptions { evenHung?: boolean; offThread?: boolean; check?: KeepOptions; stream?: { quietMs: number; capMs: number }; untilSilent?: UntilSilent; graceMs?: number; written?: boolean; perRelay?: boolean; only?: string[]; onAnswers?: (answers: RelayAnswer[]) => void; late?: LateWindow; deliberate?: boolean; lane?: number; stop?: AbortSignal }
 
 /** `filter` may be several: one REQ, one EOSE, the union of their matches (NIP-01). */
 async function askOne(url: string, filter: Filter | Filter[], deadline: number, opts: AskOptions = {}): Promise<RelayAnswer> {
@@ -1879,7 +1918,7 @@ async function askOne(url: string, filter: Filter | Filter[], deadline: number, 
   try {
     // With `answerMs` (a question timed from its REQ), a connect never gets
     // less than a second, however late a busy main thread let it start.
-    relay = await getPool().ensureRelay(url, { connectionTimeout: Math.max(answerMs === undefined ? 1 : 1_000, remaining()) })
+    relay = await (opts.lane === undefined ? getPool() : sidePool(opts.lane)).ensureRelay(url, { connectionTimeout: Math.max(answerMs === undefined ? 1 : 1_000, remaining()) })
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err ?? '')
     return { url, outcome: 'unreachable', reason: reason || 'connection failed', events: [] }
@@ -1890,7 +1929,8 @@ async function askOne(url: string, filter: Filter | Filter[], deadline: number, 
     const got = (): NostrEvent[] => [...events.values()]
     let settled = false
     let sub: OpenSub | null = null
-    let authTried = false
+    // A side socket is never signed in to (AskOptions `lane`).
+    let authTried = opts.lane !== undefined
     // Out of time and still listening (LateWindow): how many events had come by the deadline, and the window's timer.
     let lateOpen = false
     let lateFrom = 0
@@ -2124,18 +2164,23 @@ async function queryRelays(relays: string[], filter: Filter, maxWait = MAX_WAIT_
   // `graceMs`: once a pinned relay has answered, the others have this long
   // more, then end as no answer in time with what they sent. Ended early, none hung.
   const early = new AbortController()
+  // Stopped by the asker (ReadOptions `stop`): every question still out ends the same way.
+  const onStop = (): void => early.abort()
+  if (opts.stop?.aborted) early.abort()
+  opts.stop?.addEventListener('abort', onStop, { once: true })
   const pinned = PINNED_RELAYS.map((r) => normalizeURL(r))
   // What one relay sent and passed, for the others to take without parsing it
   // again. Not where the asker checks the signatures afterwards (deferChecks):
   // nothing has passed yet when it lands.
   const shared = new Map<string, NostrEvent>()
   const answers = await Promise.all(urls.map((url): Promise<RelayAnswer> => asked.includes(url)
-    ? signInWithin(url, signInMs).then((signedIn) => askOne(url, filter, deadlineFor(url, signedIn), { decides: !!(opts.perRelay || opts.written), deliberate: opts.deliberate, deferChecks: opts.deferChecks, shared: opts.deferChecks || opts.written || opts.perRelay ? undefined : shared, stop: early.signal, ...(opts.stream ? { quietMs: opts.stream.quietMs, capAt: Date.now() + opts.stream.capMs } : {}), ...(opts.untilSilent ? { untilSilent: opts.untilSilent } : {}), ...(opts.frames ? { frames: framesOf(opts.frames, url) } : {}), ...(opts.late ? { lateWindow: opts.late } : {}) })).then((a) => {
+    ? signInWithin(url, signInMs).then((signedIn) => askOne(url, filter, deadlineFor(url, signedIn), { decides: !!(opts.perRelay || opts.written), deliberate: opts.deliberate, lane: opts.lane, deferChecks: opts.deferChecks, shared: opts.deferChecks || opts.written || opts.perRelay ? undefined : shared, stop: early.signal, ...(opts.stream ? { quietMs: opts.stream.quietMs, capAt: Date.now() + opts.stream.capMs } : {}), ...(opts.untilSilent ? { untilSilent: opts.untilSilent } : {}), ...(opts.frames ? { frames: framesOf(opts.frames, url) } : {}), ...(opts.late ? { lateWindow: opts.late } : {}) })).then((a) => {
       if (opts.graceMs !== undefined && a.outcome === 'answered' && pinned.includes(url)) setTimeout(() => early.abort(), opts.graceMs)
       opts.onAnswer?.(a)
       return a
     })
     : Promise.resolve({ url, outcome: 'unreachable', reason: HUNG_REASON, events: [] })))
+  opts.stop?.removeEventListener('abort', onStop)
   // Silent for a whole full-length question, with nothing sent: it hung. A short question says nothing.
   if (maxWait >= CONNECT_MS && !early.signal.aborted) for (const a of answers) if (a.outcome === 'unreachable' && a.reason === NO_ANSWER && a.events.length === 0 && !opts.frames?.get(a.url)?.length && !shortened.has(a.url)) noteTimeout(a.url)
   return answers
@@ -2181,7 +2226,7 @@ async function askChecked(relays: string[], filter: Filter, maxWait: number, opt
     answers = await queryRelays(relays, filter, maxWait, opts)
   } else {
     const checks = answerChecks<RelayAnswer>(opts.check)
-    answers = await checks.kept(await queryRelays(relays, filter, maxWait, { evenHung: opts.evenHung, perRelay: opts.perRelay, written: opts.written, stream: opts.stream, untilSilent: opts.untilSilent, deferChecks: true, onAnswer: checks.onAnswer, late: checkedLate(opts.late, opts.check) }))
+    answers = await checks.kept(await queryRelays(relays, filter, maxWait, { evenHung: opts.evenHung, perRelay: opts.perRelay, written: opts.written, stream: opts.stream, untilSilent: opts.untilSilent, lane: opts.lane, stop: opts.stop, deferChecks: true, onAnswer: checks.onAnswer, late: checkedLate(opts.late, opts.check) }))
   }
   opts.onAnswers?.(answers)
   return answers
@@ -2849,6 +2894,11 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
   ;(window as unknown as { __pool: () => AbstractSimplePool }).__pool = getPool
   ;(window as unknown as { __resumeLive: () => void }).__resumeLive = resumeLive
   ;(window as unknown as { __probeLiveness: () => Promise<string> }).__probeLiveness = probeLiveness
+}
+
+/** Whether this relay is connected now, as far as the pool knows. Opens nothing. */
+export function relayConnected(url: string): boolean {
+  return pool?.listConnectionStatus().get(normalizeURL(url)) === true
 }
 
 /**

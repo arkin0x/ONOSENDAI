@@ -59,9 +59,13 @@ const BEFORE = '(^|[\\s\\u200b(\\[{<"\'\\u201c\\u2018*>|,;:\\u0060\\u2013\\u2014
  * key's last character is one of sixteen, since 32 bytes fill only 256 of
  * the 258 bits 43 base64 characters hold, and the site's encoder always
  * leaves the last two at zero.
+ *
+ * `http` too: the site answers it with a redirect to https, which a browser
+ * follows with the key still on it (checked 2026-12-21). It is not counted
+ * (COUNTED), since spec 7.7 names the https link alone.
  */
 const anyCase = (word: string): string => word.replace(/[a-z]/g, (c) => `[${c}${c.toUpperCase()}]`).replace(/\./g, '\\.')
-const LINK = String.raw`${anyCase('https')}://${anyCase('nonfungible.cash')}/claim/([0-9a-f]{32})#([A-Za-z0-9_-]{42}[AEIMQUYcgkosw048])`
+const REST = String.raw`://${anyCase('nonfungible.cash')}/claim/([0-9a-f]{32})#([A-Za-z0-9_-]{42}[AEIMQUYcgkosw048])`
 
 /**
  * What may not come right after: more key characters (a key longer than 43
@@ -70,7 +74,13 @@ const LINK = String.raw`${anyCase('https')}://${anyCase('nonfungible.cash')}/cla
  */
 const AFTER = String.raw`(?![A-Za-z0-9_\-=+/%&#])`
 
-const PATTERN = new RegExp(`${BEFORE}${LINK}${AFTER}`, 'g')
+/**
+ * A link as a reader may write it, a slash after the key with it. The site
+ * refuses a key with the slash on, but the text still hands the key over.
+ */
+const PATTERN = new RegExp(`${BEFORE}${anyCase('http')}[sS]?${REST}/?${AFTER}`, 'g')
+/** A link as spec 7.7 counts it. */
+const COUNTED = new RegExp(`${BEFORE}${anyCase('https')}${REST}${AFTER}`, 'g')
 
 /** Every claim link in a text, in order, once each. A text with none gives an empty list. */
 export function findNftLinks(text: string | null | undefined): NftLink[] {
@@ -101,14 +111,15 @@ const URL_CHAR = /[A-Za-z0-9\-._~:/?#@!$&'()*+,;=%]/
  * fragment, not its path or query) count every link. Text with no scheme
  * before it (`a.example/?b=1;`) is not a URL here, and a character outside
  * RFC 3986 (`é`) ends one. One pass over the text, however many links.
- * Cards read every link findNftLinks finds, counted or not.
+ * Cards read every link findNftLinks finds, counted or not: one written with
+ * http, or with a slash after its key, is not (spec 7.7 gives the exact link).
  */
 export function countNftLinks(text: string | null | undefined): number {
   if (!text) return 0
   const seen = new Set<string>()
   // The run of URL characters before position `i`: where its last `://` is (-1 for none), and whether a `#` came after that.
   let i = 0, scheme = -1, fragment = false
-  for (const m of text.matchAll(PATTERN)) {
+  for (const m of text.matchAll(COUNTED)) {
     const at = m.index! + m[1].length
     for (; i < at; i++) {
       const c = text[i]

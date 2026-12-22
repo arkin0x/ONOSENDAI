@@ -5,7 +5,7 @@
  * way while one was collected never brings it back; a prize goes only to
  * the identity that struck, on screen and with its own blocks loaded (the
  * Compiler too); and a smash that switched identity while it compiled gives
- * no prize to anyone.
+ * the other identity nothing, the striker's prize waiting for them.
  */
 
 import 'fake-indexeddb/auto'
@@ -61,7 +61,7 @@ import * as db from '../../lib/terrain/terrainDb'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { EMPTY } from '../../lib/terrain/blocks'
 import { FUSE_MS, cellKey, tidyDrops, type Drop } from '../../lib/terrain/quarry'
-import { MEMORY_ONLY_LINE, NOT_LOADED_LINE, NOT_YOURS_LINE, SWITCHED_LINE, strike, takeToy } from '../../lib/blueprint/smashRun'
+import { MEMORY_ONLY_LINE, NOT_LOADED_LINE, NOT_YOURS_LINE, PRIZE_LATER_LINE, SWITCHED_LINE, strike, takeToy } from '../../lib/blueprint/smashRun'
 import { COMPILER_RECIPE } from '../../lib/blueprint/recipes'
 import { cellIndex } from '../../lib/blueprint/format'
 import type { Position } from '../../lib/space'
@@ -176,9 +176,8 @@ describe('collecting a drop', () => {
     const left = Q().drops.length
     expect(left).toBeLessThan(n)
     expect(db.carryDrops).toHaveBeenCalledTimes(1)
-    const [, owner, inv, gone] = vi.mocked(db.carryDrops).mock.calls[0]
+    const [, owner, gone] = vi.mocked(db.carryDrops).mock.calls[0]
     expect(owner).toBe(A)
-    expect(inv).toEqual(T().inventory)
     // Only the drops carried are written (deleted), never every drop still floating (owner, 2026-12-03: frame drops).
     expect(gone).toHaveLength(n - left)
     for (const d of gone) { expect(had.has(d as Drop)).toBe(true); expect(Q().drops).not.toContain(d) }
@@ -189,6 +188,9 @@ describe('collecting a drop', () => {
     await settle(60)
     const d = await db.openTerrainDb()
     expect(tidyDrops(await (await vi.importActual<typeof import('../../lib/terrain/terrainDb')>('../../lib/terrain/terrainDb')).readDrops(d, A), Date.now())).toHaveLength(left)
+    // The bag as kept is the bag as it is, with what was carried in it.
+    expect(Object.values(T().inventory.counts).reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(n - left)
+    expect((await db.readOwner(d, A)).inventory.counts).toEqual(T().inventory.counts)
     d.close()
   })
 
@@ -231,7 +233,7 @@ describe('a prize goes to the identity that struck', () => {
     await openSurveyed()
     const before = T().inventory
     useBlueprints.setState({ toys: [toy(B, tool)] })
-    expect(takeToy(`${B}/t/${tool}`)).toBe(false)
+    expect(await takeToy(`${B}/t/${tool}`)).toBe(false)
     expect(T().message).toBe(NOT_YOURS_LINE)
     expect(useBlueprints.getState().toys).toHaveLength(1)
     expect(T().inventory).toEqual(before)
@@ -243,11 +245,14 @@ describe('a prize goes to the identity that struck', () => {
     // The identity on screen is B, but the field (and its inventory) is still A's.
     useCyberspace.setState({ identity: { pubkey: B, npub: '' } })
     setTerrainSession({ ...terrainSession!, owner: A })
-    expect(takeToy(`${B}/t/quarry-charge`)).toBe(false)
+    expect(await takeToy(`${B}/t/quarry-charge`)).toBe(false)
     expect(T().inventory.charges ?? 0).toBe(0)
   })
 
-  it('a smash whose identity changed while it compiled gives no prize to anyone', async () => {
+  // Until 2026-12-22 this read "gives no prize to anyone": the striker's blocks were gone and nothing was kept for them.
+  // A prize is stored the moment it is won, so it is the striker's on the device; the identity switched to still gets
+  // none and sees none (the point of #952), and the striker finds it waiting when they are back.
+  it('a smash whose identity changed while it compiled gives the other identity nothing; the striker\'s prize waits for them', async () => {
     await openSurveyed()
     const s = terrainSession!
     useBlueprints.setState({ owner: A, loadedFor: A, cards: [], toys: [] })
@@ -267,6 +272,16 @@ describe('a prize goes to the identity that struck', () => {
     await done
     expect(useBlueprints.getState().toys).toEqual([])
     expect(T().message).toBe(SWITCHED_LINE)
+    const { openBlueprintDb, readToys } = await import('../../lib/blueprint/blueprintDb')
+    const onDevice = async (who: string) => { const d = await openBlueprintDb(); try { return await readToys(d, who) } finally { d.close() } }
+    await vi.waitFor(async () => expect((await onDevice(A)).map((t) => [t.owner, t.prize])).toEqual([[A, { type: 'tool', tool: 'compiler' }]]), { timeout: 5_000 })
+    expect(await onDevice(B)).toEqual([])
+    // The other identity's list, read from the device: nothing. Back as the striker: it is there, once.
+    await useBlueprints.getState().load(B)
+    expect(useBlueprints.getState().toys).toEqual([])
+    useCyberspace.setState({ identity: { pubkey: A, npub: '' } })
+    await useBlueprints.getState().load(A)
+    expect(useBlueprints.getState().toys.map((t) => t.owner)).toEqual([A])
   }, 15_000)
 })
 
@@ -318,11 +333,11 @@ describe('while a field\'s saved inventory is still being read (review of #960)'
     const s = terrainSession!
     useBlueprints.setState({ toys: [toy(A, tool)] })
     s.kept = 'loading'
-    expect(takeToy(`${A}/t/${tool}`)).toBe(false)
+    expect(await takeToy(`${A}/t/${tool}`)).toBe(false)
     expect(T().message).toBe(NOT_LOADED_LINE)
     expect(useBlueprints.getState().toys).toHaveLength(1)
     s.kept = 'ready'
-    expect(takeToy(`${A}/t/${tool}`)).toBe(true)
+    expect(await takeToy(`${A}/t/${tool}`)).toBe(true)
     expect(useBlueprints.getState().toys).toHaveLength(0)
     if (tool === 'quarry-charge') expect(T().inventory.charges).toBe(7)
     else expect(T().inventory.compiler).toBe('made')
@@ -332,9 +347,24 @@ describe('while a field\'s saved inventory is still being read (review of #960)'
     await openSurveyed()
     terrainSession!.kept = 'memory'
     useBlueprints.setState({ toys: [toy(A, 'quarry-charge')] })
-    expect(takeToy(`${A}/t/quarry-charge`)).toBe(true)
+    expect(await takeToy(`${A}/t/quarry-charge`)).toBe(true)
     expect(T().inventory.charges).toBe(7)
     expect(T().message).toBe(MEMORY_ONLY_LINE)
+  })
+
+  it('a prize this version cannot give is not claimed: it waits, and one it can give beside it is still taken', async () => {
+    await openSurveyed()
+    const later = { ...toy(A, 'compiler'), rowKey: `${A}/t/later`, prize: { type: 'tool', tool: 'from-a-later-version' } as never }
+    useBlueprints.setState({ toys: [later, toy(A, 'quarry-charge')] })
+    const before = JSON.stringify(T().inventory)
+    expect(await takeToy(`${A}/t/later`)).toBe(false)
+    expect(T().message).toBe(PRIZE_LATER_LINE)
+    expect(JSON.stringify(T().inventory)).toBe(before)
+    expect(useBlueprints.getState().toys.map((t) => t.rowKey)).toEqual([`${A}/t/later`, `${A}/t/quarry-charge`])
+    expect(await takeToy(`${A}/t/quarry-charge`)).toBe(true)
+    expect(T().inventory.charges).toBe(7)
+    expect(await takeToy(`${A}/t/later`)).toBe(false)
+    expect(useBlueprints.getState().toys.map((t) => t.rowKey)).toEqual([`${A}/t/later`])
   })
 
   it('a change of place alone while a smash compiles keeps its prize: prizes are per identity', async () => {

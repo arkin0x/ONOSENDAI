@@ -2,7 +2,7 @@
  * blocksClient.ts - TERRAIN's field asks the blocks worker for a chunk's
  * ground, mesh or light.
  *
- * One worker, made the first time TERRAIN needs it and let go when TERRAIN
+ * One worker, up to three while a ship flies (fieldWorkers.ts), made the first time TERRAIN needs it and let go when TERRAIN
  * closes (releaseBlocksWorker), so nothing runs while you are not building.
  * Where no worker can start, or the one there fails, the same code runs here
  * on the page (lib/terrain/blocksJob.ts): slower for a frame, never wrong.
@@ -13,10 +13,14 @@
 
 import { chunkKey, type ChunkBase } from './coords'
 import type { GroundRevision } from './generate'
-import type { Borders, ChunkMesh } from './mesh'
-import { makeBlocksClient, type GroundAnswer } from './makeBlocksClient'
+import type { Borders } from './mesh'
+import { onWorkers, workersNow } from './fieldWorkers'
+import { makeBlocksClient, type ChunkDrawing, type GroundAnswer } from './makeBlocksClient'
+import type { CraftField } from '../materials/craft/cells'
 
 const field = makeBlocksClient()
+field.atMost(workersNow())
+onWorkers((n) => field.atMost(n))
 
 /** How many grounds are kept, about 32 KB each (5 MB): the field's 5 by 5 by 5 at one revision, and room for a second revision of some. */
 export const GROUNDS_KEPT = 160
@@ -59,18 +63,28 @@ export function generateChunkLoose(base: ChunkBase, revision: GroundRevision): P
   return p ? p.then((g) => ({ ...g, blocks: g.blocks.slice() })) : field.generateChunk(base, revision)
 }
 
-/** A chunk's mesh, from a copy of its blocks (the caller keeps its own). */
-export function meshChunkAsync(blocks: Uint8Array, borders: Borders): Promise<ChunkMesh> {
-  return field.meshChunkAsync(blocks, borders)
+/** A chunk's mesh, from a copy of its blocks (the caller keeps its own); with `craft`, its crafted materials' shapes too; `edges`, mesh.ts meshChunk's. */
+export function meshChunkAsync(blocks: Uint8Array, borders: Borders, craft?: CraftField, edges = false): Promise<ChunkDrawing> {
+  return field.meshChunkAsync(blocks, borders, craft, edges)
+}
+
+/** A chunk's fine copy (lib/terrain/fineLod.ts), from a copy of its blocks. */
+export function fineAsync(blocks: Uint8Array): Promise<Uint8Array> {
+  return field.fineAsync(blocks)
+}
+
+/** A chunk's far copy (lib/terrain/farLod.ts) and its blocks' sum, from a copy of its blocks. */
+export function lodAsync(blocks: Uint8Array): Promise<{ lod: Uint8Array; sum: number }> {
+  return field.lodAsync(blocks)
 }
 
 /**
  * A chunk's light (light.ts computeLight): from copies of the chunk and its
  * 26 neighbours' blocks (null where open space), and which columns are open
- * above them.
+ * above them; `crafted`, whether any of them holds a crafted block.
  */
-export function lightChunkAsync(around: ReadonlyArray<Uint8Array | null>, skyTop: Uint8Array | null): Promise<Uint8Array<ArrayBuffer>> {
-  return field.lightChunkAsync(around, skyTop)
+export function lightChunkAsync(around: ReadonlyArray<Uint8Array | null>, skyTop: Uint8Array | null, crafted: boolean): Promise<Uint8Array<ArrayBuffer>> {
+  return field.lightChunkAsync(around, skyTop, crafted)
 }
 
 /** Let the worker go: TERRAIN closed. Jobs still out are answered with an error: nobody wants them now, and redoing them here would stall the page. */

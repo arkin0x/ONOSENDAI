@@ -1002,6 +1002,106 @@ describe('and the note of the one that went first reaches the other tab late, as
   })
 })
 
+describe('a tab that waited for its turn asks the relays again once it has it', () => {
+  const answerWith = (get: () => unknown[] | null): void => {
+    Object.defineProperty(relays, 'answer', { configurable: true, enumerable: true, get, set: () => {} })
+    putBack.push(() => { Object.defineProperty(relays, 'answer', { configurable: true, enumerable: true, writable: true, value: [] }) })
+  }
+  const tryAgain = (t: Tab): void => { t.store.useCyberspace.setState((s) => ({ publishRequest: s.publishRequest + 1 })) }
+  /** Minutes the clock is ahead of the real one. */
+  function clock(): { ahead: number } {
+    const c = { ahead: 0 }
+    const real = Date.now.bind(Date)
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => real() + c.ahead * 60_000)
+    putBack.push(() => { spy.mockRestore() })
+    return c
+  }
+  /** A sent its move, `arrived` or not; no note of it can be read, and B, which moved from the same place, was told to wait. */
+  async function waiting(arrived: boolean): Promise<{ a: Tab; b: Tab; x: string; y: string; closeA: () => void }> {
+    const all = webLocks()
+    const first = all.tab()
+    vi.stubGlobal('navigator', { locks: first.locks })
+    const { a, b, x, y } = await twoLines(1, 1)
+    saveAnAnswer(a)
+    saveAnAnswer(b)
+    relays.ok = arrived
+    goLive(a)
+    await vi.waitFor(() => expect(sent).toContain(x[0]), SOON)
+    hooks.late = (k, v) => k.startsWith(oldKey(me.pk)) && (k.includes(x[0]) || v.includes(`"id":"${x[0]}"`))
+    vi.stubGlobal('navigator', { locks: all.tab().locks })
+    goLive(b)
+    await tick(500)
+    expect(sent).not.toContain(y[0])
+    return { a, b, x: x[0], y: y[0], closeA: () => { a.store.useCyberspace.setState({ live: false }); first.close() } }
+  }
+
+  it('the first tab closes while the other waits, and the relays have its move', async () => {
+    const { a, b, x, y, closeA } = await waiting(true)
+    const move = eventOf(a, x)
+    answerWith(() => [move])
+    closeA()
+    await vi.waitFor(() => expect(b.S().chainConflict?.kind ?? b.S().prevEventId).toBeOneOf(['branch', x]), SOON)
+    await tick(500)
+    expect(sent).not.toContain(y)
+  }, 20_000)
+
+  it('the first tab closes and no relay answers: nothing goes out until one does', async () => {
+    const { b, y, closeA } = await waiting(false)
+    relays.ok = true
+    let answer: unknown[] | null = null
+    answerWith(() => answer)
+    closeA()
+    await tick(1_500)
+    expect(sent).not.toContain(y)
+    answer = []
+    tryAgain(b)
+    await vi.waitFor(() => expect(sent).toContain(y), SOON)
+  }, 20_000)
+
+  it('both offline for seven minutes and back at the same moment: only the first one\'s move goes', async () => {
+    const { a, b, x, y } = await waiting(false)
+    const move = eventOf(a, x)
+    let online = false
+    answerWith(() => (!online ? null : sent.includes(x) ? [move] : []))
+    await tick(2_200)
+    tryAgain(b)
+    await tick(100)
+    const c = clock()
+    c.ahead = 7
+    sent.length = 0
+    online = true
+    relays.ok = true
+    tryAgain(a)
+    tryAgain(b)
+    await vi.waitFor(() => expect(sent).toContain(x), SOON)
+    await tick(2_500)
+    tryAgain(b)
+    await vi.waitFor(() => expect(b.S().chainConflict?.kind ?? b.S().prevEventId).toBeOneOf(['branch', x]), { timeout: 8_000 })
+    expect(sent).not.toContain(y)
+  }, 30_000)
+
+  it('it takes over a stuck place only after six minutes of relays that answer', async () => {
+    const { a, b, y } = await waiting(false)
+    // A's send hangs in its tab: it tries nothing more.
+    a.store.useCyberspace.setState({ live: false })
+    relays.ok = true
+    answerWith(() => [])
+    const c = clock()
+    const oneTry = async (): Promise<void> => { const n = relays.asked; await vi.waitFor(() => { tryAgain(b); expect(relays.asked).toBeGreaterThan(n) }, { timeout: 5_000, interval: 50 }); await tick(2_200) }
+    await tick(2_200)
+    await oneTry()
+    // Asleep: a gap does not count.
+    c.ahead += 10
+    await oneTry()
+    expect(sent).not.toContain(y)
+    for (let i = 0; i < 3; i++) { c.ahead += 1.8; await oneTry() }
+    expect(sent).not.toContain(y)
+    c.ahead += 1.8
+    await oneTry()
+    expect(sent).toContain(y)
+  }, 40_000)
+})
+
 describe('a line that was set aside is never sent', () => {
   /** `b` still has its line in hand, unsent, when another tab's load sets it aside. */
   async function setAsideUnderIt(): Promise<{ b: Tab; c: Tab; x: string[]; y: string[]; room: () => void }> {

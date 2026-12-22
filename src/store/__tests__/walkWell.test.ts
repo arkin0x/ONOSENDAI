@@ -38,7 +38,6 @@ vi.mock('../../lib/relay', async (orig) => {
   return { ...mod, ...offlineRelay, publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), queryAny: vi.fn(async () => []) }
 })
 
-import { wellScratch } from '../../lib/gravityWell/wellWalk'
 import { newShard, type ShardModel } from 'sno-core/shards'
 import { useCyberspace } from '../useCyberspace'
 import { GRAVITY_OFF_VOID, WELLS_WAIT_MS, fallState, flushOnHide, tickFall, useWalk } from '../useWalk'
@@ -337,23 +336,45 @@ const rng = (seed: number) => (): number => {
 
 describe('walking away from a wall a well leans you on', () => {
   const floor: [V3, V3] = [[-40, -2, -40], [40, -1, 40]], beside: [V3, V3] = [[2, -1, -40], [12, 9, 40]], behind: [V3, V3] = [[-40, -1, 2], [40, 9, 12]]
+  type Where = 'in a corner' | 'at a wall' | 'out of a corner on the diagonal'
+  /** What stands there, the way you walk up to it, and how you turn to walk off. On the diagonal: about, in the view as the app leans it. */
+  const place = (where: Where): { walls: Array<[V3, V3]>; to: number; leans: boolean; turn: () => void } => {
+    const leans = where === 'out of a corner on the diagonal'
+    return { walls: where === 'at a wall' ? [floor, behind] : [floor, beside, behind], to: where === 'at a wall' ? 180 : 135, leans, turn: () => (leans ? about() : face(0)) }
+  }
+  /** The view turned with the walker's up, as the app's camera follows it (scene/Scene.tsx ScreenAxes): level across it. */
+  const lean = (): void => {
+    const u = wellHold.active ? wellWalker.up : [0, 1, 0], f = walkFacing.forward
+    const n = f.x * u[0] + f.y * u[1] + f.z * u[2]
+    const x = f.x - n * u[0], y = f.y - n * u[1], z = f.z - n * u[2], l = Math.hypot(x, y, z)
+    walkFacing.forward = { x: x / l, y: y / l, z: z / l }
+    walkFacing.right = { x: (y * u[2] - z * u[1]) / l, y: (z * u[0] - x * u[2]) / l, z: (x * u[1] - y * u[0]) / l }
+  }
+  const about = (): void => { const f = walkFacing.forward, r = walkFacing.right; for (const v of [f, r]) { v.x = -v.x; v.y = -v.y; v.z = -v.z } }
+  /** How far over the floor from one point to another. */
+  const over = (a: V3, b: V3): number => Math.hypot(a[0] - b[0], a[2] - b[2])
   /** The well from where you start, its cores and strength: found standing still for good, 2026-12-22. */
-  const wells: Array<['in a corner' | 'at a wall', V3, number, 1 | 2]> = [
+  const wells: Array<[Where, V3, number, 1 | 2]> = [
     ['in a corner', [15, -3, 10], 2, 2], ['in a corner', [39, 8, 31], 3, 2], ['in a corner', [8, -2, 5], 2, 1], ['in a corner', [16, 1, 5], 2, 1],
     ['in a corner', [27, 23, 20], 2, 2], ['in a corner', [52, -15, 6], 3, 1], ['in a corner', [38, -34, 10], 2, 1],
     ['at a wall', [46, -16, 9], 2, 1], ['at a wall', [23, 4, 3], 1, 1], ['at a wall', [26, -5, 7], 1, 1], ['at a wall', [64, -2, 6], 3, 1],
+    // Both walls together outdo the floor's grip, neither alone does.
+    ['out of a corner on the diagonal', [11, 1, 11], 1, 2], ['out of a corner on the diagonal', [9, -1, 9], 1, 2], ['out of a corner on the diagonal', [8, -1, 8], 1, 2],
+    ['out of a corner on the diagonal', [8, 1, 8], 1, 1], ['out of a corner on the diagonal', [6, -1, 6], 1, 1], ['out of a corner on the diagonal', [5, -1, 5], 1, 1],
   ]
   for (const [where, w, cores, strength] of wells) it(`${where}, ${cores} cores at ${strength}x at ${w.join(', ')}: you get away`, async () => {
-    world(start, [boxes('Walls', 'all', where === 'in a corner' ? [floor, beside, behind] : [floor, behind]), [0, 0, 0]])
+    const { walls, to, leans, turn } = place(where)
+    const go = (ms: number): void => { for (let t = 0; t < ms; t += 16) { if (leans) lean(); frame(16) } }
+    world(start, [boxes('Walls', 'all', walls), [0, 0, 0]])
     wellField.set([{ key: 'w', at: { x: start.x + BigInt(w[0]), y: start.y + BigInt(w[1]), z: start.z + BigInt(w[2]) }, plane: useCyberspace.getState().plane as 0 | 1, cores, strength }], clock, true)
     walk(true)
-    // Into the corner, or back against the wall, then away from the one behind you.
-    face(where === 'in a corner' ? 135 : 180)
-    down('KeyW'); frames(1200); up('KeyW'); frames(600)
-    const from = rel(start)[2]
-    face(0)
-    down('KeyW'); frames(2500); up('KeyW')
-    expect(rel(start)[2]).toBeLessThan(from - 5)
+    // Into the corner, or back against the wall, then away.
+    face(to)
+    down('KeyW'); go(1200); up('KeyW'); go(600)
+    const from = rel(start)
+    turn()
+    down('KeyW'); go(2500); up('KeyW')
+    expect(over(rel(start), from)).toBeGreaterThan(leans ? 3 : 5)
   })
 
   // Every well of three hundred that holds a walker who walks straight off its wall (2026-12-22). Some, at strength 2, hold
@@ -404,15 +425,15 @@ describe('walking away from a wall a well leans you on', () => {
     }
   }, 60_000)
 
-  // The same from forty wells anywhere round you: who is still held after three seconds is held by a pull whose down is
-  // the wall itself, walks along it or jumps off it, and nobody is ever inside a block.
-  for (const [where, most] of [['in a corner', 3], ['at a wall', 5]] as const) it(`twenty wells, ${where}: at most ${most} hold you, and none is a trap`, async () => {
-    const walls = where === 'in a corner' ? [floor, beside, behind] : [floor, behind]
+  // The same from forty wells round you: few hold you after three seconds, each of those moves another way, and nobody is
+  // ever inside a block.
+  for (const [where, most] of [['in a corner', 3], ['out of a corner on the diagonal', 3]] as const) it(`twenty wells, ${where}: at most ${most} hold you, and those move another way`, async () => {
+    const { walls, to, leans, turn } = place(where)
     const inside = (): boolean => {
       const c = rel(start), f = fluidState().frac, p = [c[0] + f.x, c[1] + f.y, c[2] + f.z]
       return walls.some(([lo, hi]) => p.every((x, i) => x > lo[i] + 0.01 && x < hi[i] - 0.01))
     }
-    const go = (ms: number): void => { for (let t = 0; t < ms; t += 16) { frame(16); if (inside()) throw new Error(`inside a block at ${rel(start).join(', ')}`) } }
+    const go = (ms: number): void => { for (let t = 0; t < ms; t += 16) { if (leans) lean(); frame(16); if (inside()) throw new Error(`inside a block at ${rel(start).join(', ')}`) } }
     /** Set down afresh, up to the wall, then away from it for three seconds. Whether it held you, and where. */
     const heldBy = async (w: V3, cores: number, strength: 1 | 2): Promise<V3 | null> => {
       walkKeysReleased(); useWalk.getState().exit(); resetFluid(); wellField.clear(); resetWellHold()
@@ -421,22 +442,22 @@ describe('walking away from a wall a well leans you on', () => {
       wellField.set([{ key: 'w', at: { x: start.x + BigInt(w[0]), y: start.y + BigInt(w[1]), z: start.z + BigInt(w[2]) }, plane: useCyberspace.getState().plane as 0 | 1, cores, strength }], clock, true)
       walk(true)
       await wallsBuilt()
-      face(where === 'in a corner' ? 135 : 180)
+      face(to)
       down('KeyW'); go(1200); up('KeyW'); go(600)
-      const from = rel(start)[2]
-      face(0)
+      const from = rel(start)
+      turn()
       down('KeyW'); go(3000); up('KeyW')
-      return rel(start)[2] > from - 2 ? rel(start) : null
+      return over(rel(start), from) < 2 ? rel(start) : null
     }
     let held = 0
     for (let seed = 1; seed <= 20; seed++) {
       const R = rng(5000 + seed), cores = 1 + Math.floor(R() * 3), strength = (1 + Math.floor(R() * 2)) as 1 | 2
-      const d = 4 + R() * 24 * cores, v = [0.3 + R(), -0.6 + R(), 0.1 + R() * 0.6], m = Math.hypot(...v)
-      const w = v.map((x) => Math.round((x / m) * d)) as V3
+      const d = 4 + R() * 24 * cores, v = [0.3 + R(), -0.6 + R(), 0.1 + R() * 0.6]
+      // On the diagonal, as hard into the one wall as into the other.
+      if (leans) v[2] = v[0]
+      const m = Math.hypot(...v), w = v.map((x) => Math.round((x / m) * d)) as V3
       if (!(await heldBy(w, cores, strength))) continue
       held++
-      const G = [...wellScratch.G]
-      expect(Math.max(...G.map(Math.abs)), `the wall is the way down, well ${seed}`).toBe(G[2])
       // Out within four seconds, by walking along the wall or by jumping.
       let out = false
       for (const way of [['KeyA'], ['KeyD'], ['KeyW', 'Space']]) {

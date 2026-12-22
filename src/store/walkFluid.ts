@@ -1625,10 +1625,7 @@ function pushedDown(on: Readonly<AxisDirection>, length: bigint, now: number): R
     if (!standsAlong(face)) continue
     standOn(face)
     walkFromBody(subIo[SUB_K])
-    const was = st.frac[a]
     plant(length, now)
-    // The walker is down on it at once; the eye glides there.
-    st.glide[a] += was - st.frac[a]
     bodyFromWalk(subIo[SUB_K])
     wellStandOn(wellWalker, j, face.dir)
     wellWalker.sliding = false
@@ -1648,7 +1645,7 @@ const pushInto = vec3()
  *
  * | The ground is | What happens |
  * |---|---|
- * | pressed harder than the riser, or it is the walk's own ground and the riser pulls no harder than it grips (GRIP_STATIC) | it lets go of the riser and walks off it along the ground |
+ * | pressed harder than the riser, or it is the walk's own ground and grips on its own once every riser pushed off is let go (GRIP_STATIC) | it lets go of them and walks off it along the ground |
  * | anything else | the riser is its ground now, and the old ground a step to climb |
  *
  * Gives the ground it stands on now. Pushed any other way, nothing changes.
@@ -1672,8 +1669,14 @@ function pushOff(on: Readonly<AxisDirection>, length: bigint, now: number): Read
   }
   if (riser < 0) return on
   const N = Math.abs(G[o])
-  const own = wellEnv.down[o] * c[o] > 0
-  if (Math.abs(G[riser]) > (own ? GRIP_STATIC : 1) * N) return FACES[AXES[riser]][c[riser] > 0 ? 1 : 0]
+  if (Math.abs(G[riser]) > N) {
+    // Its own ground grips, unless what is left to pull along it, every riser let go, drags the walker back (wellStep).
+    let along = 0
+    let held = N * N
+    for (let j = 0; j < 3; j++) if (j !== o) { if (c[j] !== 0 && pushInto[j] >= 0) held += G[j] * G[j]; else along += G[j] * G[j] }
+    const own = wellEnv.down[o] * c[o] > 0
+    if (!own || along > GRIP_STATIC * GRIP_STATIC * held) return FACES[AXES[riser]][c[riser] > 0 ? 1 : 0]
+  }
   for (let j = 0; j < 3; j++) if (j !== o && pushInto[j] < 0) c[j] = 0
   wellWalker.sliding = false
   return on

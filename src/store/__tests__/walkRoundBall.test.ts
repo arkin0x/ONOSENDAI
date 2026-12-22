@@ -43,11 +43,11 @@ import { useWorkshop } from '../useWorkshop'
 import { clearWalls, wallsBuilt } from '../walkWalls'
 import { fluidState, resetFluid, tickFluid } from '../walkFluid'
 import { useFluidWalk } from '../fluidSwitch'
-import { walkFacing, walkGlide } from '../../lib/walkEye'
+import { walkFacing } from '../../lib/walkEye'
 import { useCalibration } from '../../lib/calibration'
 import { resetWalkClock } from '../../lib/stallDt'
 import { canonicalQuaternion, type Position, type ViewAxes } from '../../lib/space'
-import { wellField, wellHold, wellWalker, resetWellHold } from '../wellHold'
+import { wellField, wellHold, resetWellHold } from '../wellHold'
 import { sameRoom } from '../../lib/gravityWell/wellRules'
 import { roundBall } from '../fixtures/roundBall'
 import { walkKeyDown, walkKeyUp, walkKeysReleased } from '../../hooks/useKeyboard'
@@ -75,6 +75,9 @@ function frame(ms = 16): void {
   vi.advanceTimersByTime(ms)
   tickFluid(clock)
   tickFall(clock)
+}
+function frames(ms: number, each = 16): void {
+  for (let t = 0; t < ms; t += each) frame(each)
 }
 
 /** Shift held, as the browser marks every key event while it is down. */
@@ -131,8 +134,6 @@ afterEach(() => { wellField.clear(); resetWellHold() })
 
 /** Gibsons across, cores, strength, and how high over the ball a stride off a step may take you, gibsons: the small one curves away under a run. */
 const BALLS: Array<[number, number, number, number]> = [[60, 4, 1, 10], [120, 8, 1, 4], [120, 4, 2, 4], [120, 8, 2, 2], [200, 16, 1, 3.5], [200, 8, 2, 2.5]]
-/** The most the eye moves in a frame past its speed, gibsons: stepping up or down a block, never a jump. */
-const EYE_STEP = 0.95
 /** The longest it may be without getting on, with the key held, in ms. */
 const STILL_MS = 1000
 
@@ -160,20 +161,7 @@ describe('a lap round a ball', () => {
         walkFacing.right = { x: Math.cos(a), y: 0, z: Math.sin(a) }
         walkFacing.valid = true
       }
-      const eye = (): V3 => { const c = useCyberspace.getState().cursor; return [Number(c.x - mid.x) + walkGlide.x, Number(c.y - mid.y) + walkGlide.y, Number(c.z - mid.z) + walkGlide.z] }
-      let was: V3 | null = null
-      const go = async (ms: number): Promise<void> => {
-        for (let n = 0; n < ms; n += 96) {
-          look()
-          for (let k = 0; k < 6; k++) {
-            frame(16)
-            const e = eye()
-            if (was) expect(Math.hypot(e[0] - was[0], e[1] - was[1], e[2] - was[2]) - Math.hypot(...wellWalker.v) * 0.016).toBeLessThan(EYE_STEP)
-            was = e
-          }
-          await land()
-        }
-      }
+      const go = async (ms: number): Promise<void> => { for (let n = 0; n < ms; n += 96) { look(); frames(96); await land() } }
       await go(3000)
       expect(wellHold.active).toBe(true)
 

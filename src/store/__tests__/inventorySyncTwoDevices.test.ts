@@ -22,6 +22,7 @@ import { v2 as nip44 } from 'nostr-tools/nip44'
 import { hexToBytes, type NostrEvent } from '../../lib/events'
 import { INVENTORY_KIND, decodeRecord, openRecord, recordContent, totalsOf } from '../../lib/inventoryRecord'
 import { carriedInto, emptyInventory, type Inventory } from '../../lib/terrain/terrainDb'
+import { fitName, madeName, salvageProgress, salvageState } from '../../lib/salvage/salvage'
 
 type Sync = typeof import('../inventorySync')
 
@@ -304,5 +305,58 @@ describe('the totals never climb on their own (owner, 2026-11-30)', () => {
     await vi.advanceTimersByTimeAsync(30_000)
     expect(a.inv.counts).toEqual({ 3: 5 })
     expect(b.inv.counts).toEqual({ 3: 5 })
+  })
+})
+
+describe('Salvage on two devices (lib/salvage/salvage.ts)', () => {
+  const now = (): number => Math.floor(Date.now() / 1000)
+  const names = (d: Device, more: Record<string, number>): void => { d.inv = d.sync.noteInventory(me, d.inv, { ...d.inv, salvage: { ...d.inv.salvage, ...more } }) }
+  const at = (i: number) => ({ x: String(i * 5000), y: '7', z: '9', plane: 0 })
+  const salvaged = (d: Device, from: number, n: number): void => {
+    d.inv = d.sync.noteInventory(me, d.inv, carriedInto(d.inv, 1, n), Array.from({ length: n }, (_, i) => at(from + i)))
+  }
+
+  it('the one Salvage II put on the Compiler here and on the pod there before either synced: both devices settle on the earlier, and none is left over or lost', async () => {
+    const a = await boot()
+    const b = await boot()
+    names(a, { [madeName(1, 'p1')]: now(), [madeName(2, 'p2')]: now(), [fitName(1, 'compiler')]: now() })
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(salvageState(b.inv.salvage).unused[2]).toBe(1)
+    names(b, { [fitName(2, 'pod')]: now() })
+    vi.setSystemTime(Date.now() + 1000)
+    names(a, { [fitName(2, 'compiler')]: now() })
+    await vi.advanceTimersByTimeAsync(60_000)
+    for (const d of [a, b]) expect(salvageState(d.inv.salvage)).toEqual({ tier: { compiler: 1, pod: 2 }, unused: { 1: 0, 2: 0, 3: 0 }, any: true })
+  })
+
+  it('blocks salvaged on both, some of the same cells: each cell counts once, the bag adds them all, and a lost sync record gets its Salvages back from the bag', async () => {
+    const a = await boot()
+    const b = await boot()
+    names(a, { [madeName(1, 'p1')]: now(), [fitName(1, 'compiler')]: now() })
+    salvaged(a, 0, 8)
+    salvaged(b, 4, 8)
+    await vi.advanceTimersByTimeAsync(60_000)
+    for (const d of [a, b]) {
+      expect(salvageProgress(d.sync.inventoryRecordFor(me)).cells).toBe(12)
+      expect(d.inv.counts).toEqual({ 1: 16 })
+    }
+    // The device's sync record is wiped and the relay is empty; TERRAIN's row stays.
+    const row = b.inv
+    await shut(a); await shut(b)
+    devices.splice(0)
+    relay = fakeRelay()
+    const again = await boot({ inv: row })
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(salvageState(again.inv.salvage).tier.compiler).toBe(1)
+    expect(salvageState(again.sync.inventoryRecordFor(me).tools).tier.compiler).toBe(1)
+  })
+
+  it('two tabs of one device picking up at once count every cell', async () => {
+    const shared = memStorage()
+    const one = await boot({ storage: shared })
+    const two = await boot({ storage: shared })
+    for (let i = 0; i < 6; i++) { salvaged(one, i * 2, 1); salvaged(two, i * 2 + 1, 1); await vi.advanceTimersByTimeAsync(300) }
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(salvageProgress(one.sync.inventoryRecordFor(me)).cells).toBe(12)
   })
 })

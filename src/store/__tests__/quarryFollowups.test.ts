@@ -176,9 +176,8 @@ describe('collecting a drop', () => {
     const left = Q().drops.length
     expect(left).toBeLessThan(n)
     expect(db.carryDrops).toHaveBeenCalledTimes(1)
-    const [, owner, inv, gone] = vi.mocked(db.carryDrops).mock.calls[0]
+    const [, owner, gone] = vi.mocked(db.carryDrops).mock.calls[0]
     expect(owner).toBe(A)
-    expect(inv).toEqual(T().inventory)
     // Only the drops carried are written (deleted), never every drop still floating (owner, 2026-12-03: frame drops).
     expect(gone).toHaveLength(n - left)
     for (const d of gone) { expect(had.has(d as Drop)).toBe(true); expect(Q().drops).not.toContain(d) }
@@ -189,6 +188,9 @@ describe('collecting a drop', () => {
     await settle(60)
     const d = await db.openTerrainDb()
     expect(tidyDrops(await (await vi.importActual<typeof import('../../lib/terrain/terrainDb')>('../../lib/terrain/terrainDb')).readDrops(d, A), Date.now())).toHaveLength(left)
+    // The bag as kept is the bag as it is, with what was carried in it.
+    expect(Object.values(T().inventory.counts).reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(n - left)
+    expect((await db.readOwner(d, A)).inventory.counts).toEqual(T().inventory.counts)
     d.close()
   })
 

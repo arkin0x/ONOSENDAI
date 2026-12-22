@@ -23570,8 +23570,8 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .bagbadges__tab::after { content: ''; position: absolute; inset: -9px -4px; }
 .bagbadges__tab .bagbadges__word, .bagbadges__tab .codex__count { color: rgba(255, 255, 255, 0.55); white-space: nowrap; }
 .bagbadges__tab.is-on .bagbadges__word, .bagbadges__tab.is-on .codex__count { color: #fff; }
-.bagbadges__tab--badges.is-on { border-bottom-color: #ffd84d; }
-.bagbadges__tab--feats.is-on { border-bottom-color: #c07dff; }
+.bagbadges__tab--badges.is-on { border-bottom-color: #ffd84d; box-shadow: inset 0 -1px 0 #ffd84d; }
+.bagbadges__tab--feats.is-on { border-bottom-color: #c07dff; box-shadow: inset 0 -1px 0 #c07dff; }
 .bagbadges__tab:focus-visible { outline: 1px solid var(--accent); outline-offset: 3px; }
 .bagbadges__word { position: relative; }
 .notif__dot.bagbadges__dot { top: -3px; right: -9px; width: 6px; height: 6px; }

@@ -146,13 +146,12 @@ export function BagBadges(): JSX.Element {
   const featsNew = useFeatsUnseen()
   const view = useBadgesView((s) => s.view)
 
-  // Each list is scrolled where it was left: put back as it is shown, kept as it goes (another list, or the Bag closed).
+  // Each list is scrolled where it was left: kept as it scrolls, put back as it is shown (the other list chosen, or the
+  // Bag opened again).
   const scroller = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const el = scroller.current
-    if (!el) return
-    el.scrollTop = useBadgesView.getState().scroll[view]
-    return () => { keepBadgesScroll(Number(el.scrollTop) || 0) }
+    if (el) el.scrollTop = useBadgesView.getState().scroll[view]
   }, [view])
   const show = (next: BadgesView): void => { if (next !== view) showBadgesView(next, Number(scroller.current?.scrollTop) || 0) }
 
@@ -171,7 +170,7 @@ export function BagBadges(): JSX.Element {
         {tab('badges', 'BADGES', count, rungs.length, false)}
         {tab('feats', 'FEATS', featCount, feats.length, featsNew)}
       </div>
-      <div className="bagbadges__scroll" ref={scroller} role="tabpanel">
+      <div className="bagbadges__scroll" ref={scroller} role="tabpanel" onScroll={(e) => keepBadgesScroll(Number(e.currentTarget.scrollTop) || 0)}>
         {view === 'feats' ? <FeatsList /> : <BadgesList />}
         <Explanation pillClassName="chamfered">Kept on this device. Each badge counts once and stays.</Explanation>
       </div>

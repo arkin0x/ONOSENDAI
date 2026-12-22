@@ -97,7 +97,7 @@ for (const size of SIZES) {
       const r = tabs.map((t) => t.getBoundingClientRect()); const h = head.getBoundingClientRect()
       return {
         height: Math.round(h.height), top: Math.round(h.top), sameLine: Math.abs(r[0].top - r[1].top) < 1, inside: r[0].left >= h.left - 1 && r[1].right <= h.right + 1 && r[0].right <= r[1].left,
-        cut: tabs.some((t) => t.scrollWidth > t.clientWidth + 1), words: tabs.map((t) => t.textContent), on: tabs.map((t) => t.getAttribute('aria-selected')),
+        cut: tabs.some((t) => { const [w, c] = [t.querySelector('.bagbadges__word').getBoundingClientRect(), t.querySelector('.codex__count').getBoundingClientRect()]; const b = t.getBoundingClientRect(); return w.left < b.left - 1 || c.right > b.right + 1 || w.right > c.left - 2 || w.height > 16 || c.height > 16 }), words: tabs.map((t) => t.textContent), on: tabs.map((t) => t.getAttribute('aria-selected')),
         dot: tabs.map((t) => !!t.querySelector('.bagbadges__dot')), listTop: Math.round(document.querySelector('.bagbadges__scroll').getBoundingClientRect().top),
       }
     })

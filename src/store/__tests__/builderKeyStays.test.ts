@@ -32,13 +32,15 @@ import { coordToXyz, hexToCoord } from 'cyberspace-core'
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
 import { setTerrainSession, syncTerrain, terrainSession, useTerrain } from '../useTerrain'
-import { KEY_AGAIN_MS, confirmTags, flush, resetShare, retireDeviceKey, sceneDraws, setShareDeps } from '../terrainShare'
+import { KEY_AGAIN_MS, chunkRegionKey, confirmTags, flush, resetShare, retireDeviceKey, sceneDraws, setShareDeps } from '../terrainShare'
 import { META, openTerrainDb } from '../../lib/terrain/terrainDb'
 import { request } from '../../lib/idb'
 import { builderRecord, forgetBuilderRecords, namedKey, owedTags, type BuilderRecord } from '../../lib/terrain/builderKey'
 import { generate } from '../../lib/terrain/generate'
 import { EMPTY } from '../../lib/terrain/blocks'
-import { LAYER_KIND, builderKeyValid } from '../../lib/terrain/blockLayer'
+import { LAYER_KIND, builderKeyValid, resolveStack, type StackLayer } from '../../lib/terrain/blockLayer'
+import { readLayer } from '../../lib/terrain/layerReader'
+import type { ChunkBase } from '../../lib/terrain/coords'
 import { spawnTemplate, type NostrEvent } from '../../lib/events'
 
 const T = () => useTerrain.getState()
@@ -54,13 +56,16 @@ let reads = 0
 
 /** The public half of each key this device keeps, the current one first. */
 async function kept(): Promise<string[]> {
-  const was = fails, had = reads
-  fails = 0
   const d = await openTerrainDb()
   try {
-    const rec = (await request(d.transaction([META], 'readonly').objectStore(META).get(`${me()}|builder`)) as { value?: BuilderRecord } | undefined)?.value
+    // Only this read is let through, and not counted.
+    const was = fails, had = reads
+    fails = 0
+    const got = d.transaction([META], 'readonly').objectStore(META).get(`${me()}|builder`)
+    fails = was; reads = had
+    const rec = (await request(got) as { value?: BuilderRecord } | undefined)?.value
     return rec ? [rec.current!, ...rec.keys.map((k) => k.pub).filter((p) => p !== rec.current)] : []
-  } finally { d.close(); fails = was; reads = had }
+  } finally { d.close() }
 }
 
 /** The page loaded again, the next `failing` reads of the kept key failing: nothing is left but what the device keeps. */
@@ -242,4 +247,119 @@ describe('RETIRE', () => {
     expect(namedKey(me())?.pub).toBe(mine)
     expect(await kept()).toEqual([mine])
   })
+})
+
+describe('storage that answers late', () => {
+  /** Storage busy for `ms`: whatever is asked of this device's own rows waits until then. */
+  async function busy(ms: number): Promise<{ over: Promise<void> }> {
+    const d = await openTerrainDb()
+    const until = Date.now() + ms
+    const over = new Promise<void>((done, no) => {
+      const tx = d.transaction([META], 'readwrite')
+      const again = (): void => { if (Date.now() < until) tx.objectStore(META).count().onsuccess = again }
+      again()
+      tx.oncomplete = () => { d.close(); done() }
+      tx.onabort = () => no(tx.error)
+    })
+    return { over }
+  }
+  /** What someone else sees in a cell of the chunk at `base`: whose layers count, and its value. */
+  async function stranger(base: ChunkBase, cell: number): Promise<{ builders: string[]; value: number }> {
+    const { key, lookupId } = chunkRegionKey(base), layers: StackLayer[] = []
+    for (const ev of held.filter((e) => e.kind === LAYER_KIND)) {
+      const status = builderKeyValid(ev.pubkey, held.filter((e) => e.kind === 3333)) ? 'valid' : 'void'
+      const r = await readLayer(ev, { verify: (e) => verifyEvent(e as never), key, lookupId, ground: async (plane, rev) => generate({ ...base, plane }, null, rev).blocks, keyStatus: async () => status })
+      if (r.status === 'counted') layers.push(r.layer)
+    }
+    return { builders: layers.map((l) => l.builder), value: resolveStack(layers, base.plane as 0 | 1, { me: 'f'.repeat(64), follows: new Set(), home: () => false }).values[cell] }
+  }
+
+  it('TERRAIN\'s first use, a move and a block at once: the block is kept, signed with the one key, and counts for others', async () => {
+    await T().exit()
+    await settle(100)
+    setTerrainSession(null)
+    useTerrain.setState({ active: false, loading: false })
+    resetShare()
+    forgetBuilderRecords()
+    ;(globalThis as { indexedDB: IDBFactory }).indexedDB = new IDBFactory()
+    held = []
+    published = []
+    await syncTerrain()
+    await settle(100)
+    const { over } = await busy(3_000)
+    let done = false
+    void over.then(() => { done = true })
+    void T().enter()
+    await vi.waitFor(() => expect(T().active).toBe(true))
+    // The one move made: nothing after it names the key again.
+    held.push(await useCyberspace.getState().signEvent(spawnTemplate(me(), Math.floor(Date.now() / 1000))))
+    void surveyed()
+    await vi.waitFor(() => mineOne())
+    expect(done).toBe(false)
+    const s = terrainSession!, slot = s.world.slots.find((x) => x.own && x.generated && x.own.some((v, c) => v !== x.generated![c]))!
+    const cell = slot.own!.findIndex((v, c) => v !== slot.generated![c]), base = slot.base
+    // Nothing is signed with a key that is not stored yet.
+    await confirmTags()
+    expect(namedKey(me())).toBeNull()
+    await over
+    await settle(200)
+    await flush('test')
+    const [key, ...more] = await kept()
+    expect(more).toEqual([])
+    expect(held[0].tags).toContainEqual(['builder', key])
+    expect(published.map((e) => e.pubkey)).toEqual([key])
+    expect(await stranger(base, cell)).toEqual({ builders: [key], value: EMPTY })
+    await reload()
+    expect(builderRecord(me())?.current).toBe(key)
+    await vi.waitFor(() => expect(terrainSession!.world.slotByKey(slot.key)?.own?.[cell]).toBe(EMPTY))
+  }, 30_000)
+})
+
+describe('another tab of this device', () => {
+  type Tab = typeof import('../../lib/terrain/builderKey')
+  let other: IDBDatabase
+  /** Another tab: its own copy of what a page holds, over the same storage. */
+  async function tab(): Promise<Tab> {
+    vi.resetModules()
+    const m = await import('../../lib/terrain/builderKey')
+    other = await openTerrainDb()
+    await m.loadBuilder(other, me())
+    return m
+  }
+  afterEach(() => { other.close() })
+
+  it('makes the first key while TERRAIN is closed here: this one opens it with that key', async () => {
+    await T().exit()
+    await settle(100)
+    setTerrainSession(null)
+    useTerrain.setState({ active: false, loading: false })
+    resetShare()
+    forgetBuilderRecords()
+    ;(globalThis as { indexedDB: IDBFactory }).indexedDB = new IDBFactory()
+    await syncTerrain()
+    await settle(100)
+    const made = (await (await tab()).ensureBuilderKey(me()))!.current!
+    await T().enter()
+    await vi.waitFor(() => expect(builderRecord(me())?.current).toBe(made))
+    expect(await kept()).toEqual([made])
+  })
+
+  it('retires the key: what is built here goes out under the new one, and what went out before goes again', async () => {
+    const [mine] = await kept()
+    await surveyed(); mineOne(); await flush('test')
+    expect(published.map((e) => e.pubkey)).toEqual([mine])
+    const there = await tab()
+    const fresh = (await there.retireStored(me()))!.current!
+    const move = await useCyberspace.getState().signEvent({ ...spawnTemplate(me(), Math.floor(Date.now() / 1000)), tags: [['A', 'spawn'], ...there.owedTags(there.builderRecord(me()))] })
+    held.push(move)
+    there.noteSigned(move); there.noteFound(me(), new Set([move.id]))
+    await settle(100)
+    await flush('test')
+    expect(namedKey(me())?.pub).toBe(fresh)
+    await vi.waitFor(() => expect(published.map((e) => e.pubkey)).toEqual([mine, fresh]), { timeout: 5000 })
+    mineOne(); await flush('test')
+    expect(published.at(-1)!.pubkey).toBe(fresh)
+    expect(published).toHaveLength(3)
+    expect((await kept()).sort()).toEqual([mine, fresh].sort())
+  }, 30_000)
 })

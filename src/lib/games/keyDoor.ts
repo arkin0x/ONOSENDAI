@@ -80,7 +80,7 @@ export async function readKeyBag(game: Pick<GameDef, 'pubkey' | 'region' | 'worl
   const { key, lookupId } = regionKeyAt(base, kb.height, MAX_HEIGHT)
   const bag = await newestBag(game, game.pubkey, lookupId)
   if (!bag) return []
-  const items = await unbag(bag, key, resolverOf(game), { at: base, plane: game.region.plane }, kb.height)
+  const items = await unbag(bag, key, resolverOf(game), { at: base, plane: game.region.plane }, kb.height, { references: 0, turn: { share: 1, trusted: true } })
   return items.filter((h) => h.type === 'key' && !!h.key && !!h.inner && h.plane === game.region.plane && inRoom(base, kb.height, h.at))
 }
 
@@ -122,7 +122,7 @@ export async function readRoom(game: Pick<GameDef, 'region' | 'world' | 'relayHi
   const key = roomKey(regionKeyAt(base, h, MAX_HEIGHT).key, hexToBytes(secretHex))
   const bag = await newestBag(game, signer, roomLookupId(key))
   if (!bag) return { shards: [], found: false }
-  const items = await unbag(bag, key, resolverOf(game), { at: base, plane: door.plane }, h, undefined, { doorId: door.eventId })
+  const items = await unbag(bag, key, resolverOf(game), { at: base, plane: door.plane }, h, { references: 0, turn: { share: 1, trusted: true } }, { doorId: door.eventId })
   const shards = items
     .filter((it) => it.type === 'shard' && it.shard && it.plane === door.plane && inRegion(game, it.at))
     .map((it) => ({ key: it.eventId, shard: it.shard!, at: it.at, height: it.height }))

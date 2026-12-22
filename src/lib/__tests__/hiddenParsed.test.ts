@@ -79,7 +79,7 @@ describe('a reference found again', () => {
     expect(again[0].shard).not.toBe(first[0].shard)
   })
 
-  it('holds no more than its budget, the least recently found out first', async () => {
+  it('keeps no more than its budget, and past it hands back the same model while anything still holds it', async () => {
     const a = await object(shard, 50)
     const b = await object({ ...shard, name: 'other' }, 51)
     const outerA = await bag([referenceTo(a, at, 0, '')], 100)
@@ -89,7 +89,7 @@ describe('a reference found again', () => {
     const firstA = await unbagRemembered(outerA, rk.key, async () => a, origin, 6)
     await unbagRemembered(outerB, rk.key, async () => b, origin, 6)
     const againA = await unbagRemembered(outerA, rk.key, async () => a, origin, 6)
-    expect(againA[0].shard).not.toBe(firstA[0].shard)
+    expect(againA[0].shard).toBe(firstA[0].shard)
     expect(forgetParsedObjects()).toBe(1)
   })
 

@@ -695,15 +695,18 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
     return { kind: 'moved', from: at, to: air.to }
   }
   if (fall) return airStep(fall, heading, true)
-  // Held by gravity wells, a crossing is as with gravity off: walls alone (store/wellHold.ts).
+  // Held by gravity wells, a crossing is as with gravity off, walls alone, but for a walker standing on a face: its
+  // step climbs and settles along that face's own down (store/wellHold.ts stand). Falls, pads and moving objects stay the walk's own.
   const gravity = useWalk.getState().gravity && !wellHold.active
-  const g = gravity ? down : WORLD_DOWN
+  const stand = wellHold.active ? wellHold.stand : null
+  const stairs = gravity || stand !== null
+  const g = stand ?? (gravity ? down : WORLD_DOWN)
   const { open } = useWalk.getState()
   const from = walkFrom()
   const items = wallItemsAt(cs.plane, from)
   takeWallWait()
-  const stands = gravity ? (at: Position): boolean => standing(at, items, true, g) : undefined
-  const move = planWalkMove(from, heading, stepFor(cs.scaleExp), stepperFor(items, gravity, g), { stands, down: g })
+  const stands = stairs ? (at: Position): boolean => standing(at, items, true, g) : undefined
+  const move = planWalkMove(from, heading, stepFor(cs.scaleExp), stepperFor(items, stairs, g), { stands, down: g })
   if (takeWallWait()) return { kind: 'wait' }
   if (!move.along || samePosition(move.to, from)) {
     if (move.by) wallChip(move.by)
@@ -743,7 +746,7 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
     useWalk.setState({ open: { ...open, end: next } })
   } else {
     if (open) closeOpen()
-    openSegment(from, next, move.along, move.side, items, gravity ? g.axis : null)
+    openSegment(from, next, move.along, move.side, items, stairs ? g.axis : null)
     pump()
   }
   useCyberspace.setState({ cursor: { ...next } })
@@ -751,6 +754,15 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
   if (gravity) fallIfAirborne()
   if (gravity && !fall) padLaunch(next, heightOf(next, g) > heightOf(from, g), items)
   return { kind: 'moved', from, to: next }
+}
+
+/** Whether the walker's gibson stands on a face less than a gibson along `d` (store/walkStep.ts standing): asked, nothing changed. */
+export function standsAlong(d: Readonly<AxisDirection>): boolean {
+  const cs = useCyberspace.getState()
+  const from = walkFrom()
+  takeWallWait()
+  const on = standing(from, wallItemsAt(cs.plane, from), true, d)
+  return !takeWallWait() && on
 }
 
 /**

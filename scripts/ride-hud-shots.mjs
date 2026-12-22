@@ -148,6 +148,7 @@ try {
       }
     }, SOLID)
     let before = null
+    let button = null
     const shot = async (label, { first = false, bar = false } = {}) => {
       if (!bar && !first) { await stock(); await page.waitForTimeout(1500) }
       const s = await read()
@@ -157,6 +158,8 @@ try {
       say(s.old.length === 0, `${at}: none of the old pad ${s.old.join(' | ')}`)
       say(s.worded === false, `${at}: CHAT is the square button`)
       if (s.box.bar) say(s.box.bar[3] - s.box.bar[1] <= (s.box.line ? s.box.line[3] - s.box.line[1] : 44) + 0.5, `${at}: the bar is no taller than HYPERSPACE above it ${JSON.stringify([s.box.bar, s.box.line])}`)
+      const x = await page.locator('.hyperbar--ride .hyperbar__end').boundingBox({ timeout: 500 }).catch(() => null)
+      if (x) { button ??= x.x; say(Math.abs(x.x - button) < 1, `${at}: CANCEL stands where it always does (${x.x})`) }
       say(!!s.box.bar === bar, `${at}: the ride's bar is ${bar ? 'up' : 'gone'}`)
       const moved = Object.keys(PARTS).filter((k) => {
         const a = before.box[k], b = s.box[k]

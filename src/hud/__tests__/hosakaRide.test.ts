@@ -312,6 +312,8 @@ describe('RIDE VIA HOSAKA', () => {
     expect(loadCloudJob(useCyberspace.getState().identity.pubkey)?.jobId).toBe('job-ride')
     expect(useCyberspace.getState().transit).not.toBeNull()
     fake.waitForJob.mockResolvedValue(completed(prev))
+    fake.limits.mockResolvedValue({ max_hop_height: 25, max_sidestep_height: 29, hop_min_msats: 1000, deposit_min_msats: 1000, deposit_max_msats: 5e9, invoice_ttl_seconds: 3600 })
+    fake.provider.mockResolvedValue({ version: 1, name: 'HOSAKA' })
     await useCyberspace.getState().resumeCloudJob()
     expect(useCyberspace.getState().events).toHaveLength(before + 1)
     expect(tag(head(), 'A')).toBe('hyperjump')

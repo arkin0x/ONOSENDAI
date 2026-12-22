@@ -60,8 +60,8 @@ export function rideLineOf(
  * the next ordinary hop cancels a boarding there (§3.3).
  *
  * A HOSAKA ride that is paid for, or was sent and may be (the balance pays on arrival), keeps you boarded: its proof is
- * bound to where you stand, so the first step after leaving the line would throw away what was paid. RESUME, or the same
- * ride again, finishes it from there; EXIT is a press of its own.
+ * bound to where you stand, so the first step after leaving the line would throw away what was paid. RESUME finishes it
+ * from there (or, let go before HOSAKA answered, the same ride again: it is the same job); EXIT is a press of its own.
  */
 export function endRide(): void {
   const cs = useCyberspace.getState()

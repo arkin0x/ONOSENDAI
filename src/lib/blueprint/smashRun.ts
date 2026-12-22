@@ -229,12 +229,29 @@ export async function strike(target: readonly [number, number, number], bare: bo
     const lo = { x: o.x + BigInt(g.lo[0]), y: o.y + BigInt(g.lo[1]), z: o.z + BigInt(g.lo[2]) }
     try { ({ found, offline, unknown, more } = await compile(g.arrangement, depsFor(lo, g.size))) } catch { found = [] }
   }
+  // A prize is stored the moment it is won: its row is on the device as soon as the compile answers, the striker's own,
+  // and is shown (and can be taken) only once the effect has ended, below. Stored once: showing it writes nothing again.
+  const owner = striker
+  const now = Math.floor(Date.now() / 1000)
+  const toys: ToyRow[] = found.map((f, i) => ({
+    rowKey: `${owner}/${f.lookup}/${f.record?.id ?? f.maker}/${Date.now()}-${toyCount++}/${i}`,
+    owner, prize: f.prize, name: f.name, maker: f.maker, lookup: f.lookup,
+    record: f.record ?? undefined,
+    at: { x: at.x.toString(), y: at.y.toString(), z: at.z.toString(), plane: s.plane },
+    made: now,
+  }))
+  if (toys.length) useBlueprints.getState().keepToys(toys)
+  // Compiled into something, one this client cannot open included: nothing comes back. Let go of with the prize's own
+  // write, not after the effect, so the two are never both there after a reload.
+  const compiled = found.length > 0 || unknown > 0
+  if (held && compiled) forgetReturns(held)
   await wait(struck + RESOLVE_AFTER_MS - performance.now())
-  // The prizes are the identity's that struck: one switched away from while it compiled gets none, and the new one none
-  // of its (review of #952). Prizes are kept per identity, not per field, so a change of place alone keeps them (#960).
-  // Compiled into something, one this client cannot open included: nothing comes back.
-  if (held) { if (found.length || unknown) forgetReturns(held); else floatReturns(s.owner, back, { ...at, plane: s.plane }, held) }
+  if (held && !compiled) floatReturns(s.owner, back, { ...at, plane: s.plane }, held)
+  // The prizes are the identity's that struck (review of #952): switched away from while it compiled, the new identity
+  // gets none of them and sees none. The striker's own wait on the device for when they are back. Prizes are kept per
+  // identity, not per field, so a change of place alone keeps them (#960).
   if (useCyberspace.getState().identity.pubkey !== striker) {
+    useBlueprints.getState().addToys(toys, false)
     useSmashFx.getState().resolve(id, 'miss')
     useTerrain.getState().say(SWITCHED_LINE)
     return
@@ -247,15 +264,6 @@ export async function strike(target: readonly [number, number, number], bare: bo
   }
   useSmashFx.getState().resolve(id, 'match')
   noteMining({ type: 'compile' }, s.owner)
-  const owner = striker
-  const now = Math.floor(Date.now() / 1000)
-  const toys: ToyRow[] = found.map((f, i) => ({
-    rowKey: `${owner}/${f.lookup}/${f.record?.id ?? f.maker}/${Date.now()}-${toyCount++}/${i}`,
-    owner, prize: f.prize, name: f.name, maker: f.maker, lookup: f.lookup,
-    record: f.record ?? undefined,
-    at: { x: at.x.toString(), y: at.y.toString(), z: at.z.toString(), plane: s.plane },
-    made: now,
-  }))
   useBlueprints.getState().addToys(toys)
   for (const l of new Set(found.map((f) => f.lookup))) useBlueprints.getState().noteBuilt(l)
   // More matched than were opened (PRIZES_MAX, or more location-lock heights than are tried): said, never hidden.

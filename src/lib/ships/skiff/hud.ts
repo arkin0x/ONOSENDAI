@@ -142,16 +142,16 @@ const font = (px: number, weight: number): string => `${Math.min(400, Math.max(1
  */
 function smoke(c: Ctx, alpha: number, blur: number, draw: () => void): void {
   c.save()
-  c.shadowColor = `rgba(0,0,0,${(0.7 * alpha).toFixed(3)})`; c.shadowBlur = blur; c.shadowOffsetX = 0; c.shadowOffsetY = 0
-  c.globalAlpha = 0.22 * alpha; c.fillStyle = '#000000'; c.strokeStyle = '#000000'
-  draw(); draw()
+  c.shadowColor = `rgba(0,0,0,${(0.95 * alpha).toFixed(3)})`; c.shadowBlur = blur; c.shadowOffsetX = 0; c.shadowOffsetY = 0
+  c.globalAlpha = 0.3 * alpha; c.fillStyle = '#000000'; c.strokeStyle = '#000000'
+  draw(); draw(); draw()
   c.restore()
 }
 /** A line over its smoke; `glow` adds a soft halo round a bright one. */
 function line(c: Ctx, pts: readonly (readonly [number, number])[], color: string, width: number, alpha = 1, glow = true): void {
   const path = (): void => { c.beginPath(); pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))) }
   c.lineCap = 'butt'; c.lineJoin = 'miter'
-  smoke(c, alpha, 7, () => { c.lineWidth = width + 1; path(); c.stroke() })
+  smoke(c, alpha, 9, () => { c.lineWidth = width + 1.5; path(); c.stroke() })
   if (glow) { c.globalAlpha = 0.16 * alpha; c.strokeStyle = color; c.lineWidth = width * 2.6; path(); c.stroke() }
   c.globalAlpha = alpha; c.strokeStyle = color; c.lineWidth = width; path(); c.stroke()
   c.globalAlpha = 1
@@ -160,7 +160,7 @@ function line(c: Ctx, pts: readonly (readonly [number, number])[], color: string
 function text(c: Ctx, s: string, x: number, y: number, color: string, px: number, align: CanvasTextAlign, look: HudLook, alpha = 1): void {
   const a = clamp01(alpha)
   c.font = font(px, look.weight); c.textAlign = align; c.textBaseline = 'middle'; c.lineJoin = 'round'
-  smoke(c, a, Math.max(6, px * 0.16), () => { c.fillText(s, x, y) })
+  smoke(c, a, Math.max(9, px * 0.2), () => { c.fillText(s, x, y) })
   c.globalAlpha = a; c.fillStyle = color; c.fillText(s, x, y)
   c.globalAlpha = 1
 }
@@ -272,7 +272,7 @@ void main() {
   float tall = 1.0 - step(0.5, abs(fract(floor(at / step5 + 0.5) / 3.0 + 0.5) - 0.5) * 3.0);
   float reach = step(vUv.y, mix(0.52, 0.94, tall));
   float tick = (1.0 - smoothstep(0.55, 1.25, px)) * reach;
-  float shade = (1.0 - smoothstep(1.0, 3.5, px)) * reach * 0.3;
+  float shade = (1.0 - smoothstep(1.0, 4.5, px)) * reach * 0.45;
   float edge = smoothstep(0.0, 0.45, 1.0 - abs(vUv.x - 0.5) * 2.0);
   vec4 o = mix(vec4(0.0, 0.0, 0.0, shade), vec4(mix(${lin(MINT)} * 0.85, ${lin(AMBER)}, tall) * 1.3, 0.9), tick) * edge;
     // The way to the target, in white, the one white thing here: the app's own target ring riding the tape (or a pair of

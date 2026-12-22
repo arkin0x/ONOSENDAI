@@ -1,8 +1,8 @@
 /**
  * viewClearOfSolid.test.ts - VIEW's camera behind you is never inside something solid: a gravity well's core (which it did
  * not know of: looking up on one, it stood 3.4 gibsons under its surface), the ground, a wall at your back. It comes
- * closer, climbs over what is behind you, or goes over your shoulder, and goes back by itself. Where there was room it is
- * where it always was, to the bit (the owner approved it).
+ * closer, over your head or a shoulder, and goes back by itself; and it always looks where it looks in open air for the
+ * same look of yours, so the middle of the picture is what you aim at all the way up.
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { PerspectiveCamera, Quaternion, Vector3 } from 'three'
@@ -38,8 +38,23 @@ function nearCorners(cam: PerspectiveCamera): Vector3[] {
   return [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, y]) => new Vector3(x, y, -1).unproject(cam))
 }
 
-/** Where you are in the picture, -1 to 1 each way. */
-const inPicture = (cam: PerspectiveCamera, eye: Vector3): Vector3 => { cam.updateMatrixWorld(); return eye.clone().project(cam) }
+/** How far the picture's middle is from where it is in open air for the same look, radians. */
+function aimOff(r: Rig): number {
+  const open = new Rig((_from, _dir, length) => length, r.cam.aspect, r.zoom)
+  open.eye.copy(r.eye); open.look.copy(r.look); open.up.copy(r.up)
+  open.step(); open.step({ dt: 1 })
+  return new Vector3(0, 0, -1).applyQuaternion(open.cam.quaternion).angleTo(new Vector3(0, 0, -1).applyQuaternion(r.cam.quaternion))
+}
+
+/** You are in the picture, low in it, and not over its middle. */
+function pastYou(r: Rig, at: string): void {
+  const ahead = new Vector3(0, 0, -1).applyQuaternion(r.cam.quaternion), over = new Vector3(0, 1, 0).applyQuaternion(r.cam.quaternion)
+  const you = r.eye.clone().sub(r.cam.position), away = you.length()
+  const clear = you.angleTo(ahead) - Math.asin(Math.min(1, 0.5 / away))
+  expect(you.dot(over), at).toBeLessThan(0)
+  expect(clear, `${at}: how far your edge is from the middle`).toBeGreaterThan(0)
+  expect(clear, `${at}: how far your edge is from the middle`).toBeLessThan((FOV / 2) * RAD)
+}
 
 type Free = FollowFrame['free']
 class Rig {
@@ -85,7 +100,7 @@ const STANDS: Array<[string, Vector3]> = [
 
 describe('VIEW on a gravity well\'s core', () => {
   for (const cores of CORE_STEPS) for (const [where, up] of STANDS) {
-    it(`${cores} cores, ${where}: outside the ball on every frame, whichever way you look, and you in the picture`, () => {
+    it(`${cores} cores, ${where}: outside the ball on every frame, whichever way you look, looking where you look, past you`, () => {
       for (const [size, aspect] of SIZES) for (const zoom of [FOLLOW_ZOOM_MIN, 1, FOLLOW_ZOOM_MAX]) for (const pitch of [-85, -45, -10, 0, 15, 30, 50, 70, 89]) for (const yaw of [0, 2]) {
         const { centre, r } = onCore(cores, up, aspect, zoom)
         r.look.copy(lookOf(up, yaw, pitch * RAD))
@@ -95,12 +110,10 @@ describe('VIEW on a gravity well\'s core', () => {
           for (const p of nearCorners(r.cam)) expect(p.distanceTo(centre), `${at}, frame ${i}`).toBeGreaterThan(cores + 0.1)
         }
         expect(r.f.applied, at).toBe(true)
-        expect(r.f.distance, at).toBeGreaterThan(1)
         // Nothing is cut away to see you: there is always room round a ball.
         expect(r.f.near, at).toBe(CAMERA_NEAR)
-        const you = inPicture(r.cam, r.eye)
-        expect(Math.abs(you.x), at).toBeLessThan(0.9)
-        expect(Math.abs(you.y), at).toBeLessThan(0.9)
+        expect(aimOff(r), at).toBeLessThan(1e-6)
+        if (pitch >= 70) pastYou(r, at)
       }
     })
   }
@@ -126,29 +139,42 @@ describe('VIEW on a gravity well\'s core', () => {
     }
   })
 
-  it('looking slowly up from level to straight over you, and down again, it never jumps, and is back where it was', () => {
-    for (const cores of [1, 4, 32]) {
-      const up = new Vector3(0.6, -0.48, 0.64)
-      const { centre, r } = onCore(cores, up, 0.46)
-      r.look.copy(lookOf(up, 0, 0))
-      for (let i = 0; i < 60; i++) r.step()
-      const home = r.cam.position.clone()
-      let was = home.clone(), quat = r.cam.quaternion.clone()
-      const frames = 180
-      for (let i = 0; i <= 2 * frames; i++) {
-        const up01 = i <= frames ? i / frames : 2 - i / frames
-        r.look.copy(lookOf(up, 0, up01 * 89 * RAD))
-        r.step()
-        expect(r.cam.position.distanceTo(was), `${cores} cores, frame ${i}`).toBeLessThan(0.35)
-        expect(r.cam.quaternion.angleTo(quat), `${cores} cores, frame ${i}`).toBeLessThan(0.12)
-        for (const p of nearCorners(r.cam)) expect(p.distanceTo(centre)).toBeGreaterThan(cores + 0.1)
-        was = r.cam.position.clone(); quat = r.cam.quaternion.clone()
-      }
-      for (let i = 0; i < 120; i++) r.step()
-      expect(r.cam.position.distanceTo(home)).toBeLessThan(1e-3)
-    }
+  for (const cores of CORE_STEPS) it(`${cores} cores: every look from level to straight up and back, evenly, and home again`, () => {
+    const up = new Vector3(0.6, -0.48, 0.64)
+    const { centre, r } = onCore(cores, up, 0.46)
+    sweep(r, up, (p) => p.distanceTo(centre) - cores)
   })
 })
+
+/**
+ * The look goes from level to straight up and back at half a degree a frame: the picture looks where you look on every
+ * frame, nothing of it is under the surface (`over`), and the camera moves by small, even steps, near to far as far to near.
+ */
+function sweep(r: Rig, up: Vector3, over: (p: Vector3) => number): void {
+  r.look.copy(lookOf(up, 0, 0))
+  for (let i = 0; i < 60; i++) r.step()
+  const home = r.cam.position.clone(), was = home.clone(), move = new Vector3(), lastMove = new Vector3()
+  const open = new Rig((_from, _dir, length) => length, r.cam.aspect)
+  open.eye.copy(r.eye); open.up.copy(up)
+  open.look.copy(r.look)
+  for (let i = 0; i < 60; i++) open.step()
+  const frames = 178
+  for (let i = 1; i <= 2 * frames; i++) {
+    const deg = (i <= frames ? i : 2 * frames - i) / 2
+    r.look.copy(lookOf(up, 0, deg * RAD)); open.look.copy(r.look)
+    r.step(); open.step()
+    const at = `looking ${deg} up, on the way ${i <= frames ? 'up' : 'down'}`
+    expect(r.cam.quaternion.angleTo(open.cam.quaternion), at).toBeLessThan(1e-6)
+    for (const p of nearCorners(r.cam)) expect(over(p), at).toBeGreaterThan(0.05)
+    move.copy(r.cam.position).sub(was)
+    expect(move.length(), at).toBeLessThan(0.28)
+    if (i > 1) expect(move.distanceTo(lastMove), at).toBeLessThan(0.14)
+    if (deg >= 65) pastYou(r, at)
+    was.copy(r.cam.position); lastMove.copy(move)
+  }
+  for (let i = 0; i < 120; i++) r.step()
+  expect(r.cam.position.distanceTo(home)).toBeLessThan(1e-3)
+}
 
 describe('a ship on a core', () => {
   it('keeps its own rule: with no room behind, into the seat, and never into the ball', () => {
@@ -182,49 +208,43 @@ const at = (solid: (i: number, j: number, k: number) => boolean, p: Vector3): bo
 const ground = (_i: number, j: number): boolean => j < 0
 
 describe('VIEW among blocks', () => {
-  it('looking up on flat ground, it is never in the ground, and never jumps', () => {
+  it('every look from level to straight up on flat ground and back, evenly, and home again', () => {
     const r = new Rig(blocks(ground), 0.46)
     r.eye.set(0.5, EYE, 0.5)
-    let was: Vector3 | null = null
-    for (let i = 0; i <= 200; i++) {
-      r.look.copy(lookOf(r.up, 0, Math.min(1, i / 180) * 89 * RAD))
-      r.step()
-      for (const p of nearCorners(r.cam)) expect(p.y, `frame ${i}`).toBeGreaterThan(0)
-      if (was && i > 20) expect(r.cam.position.distanceTo(was), `frame ${i}`).toBeLessThan(0.35)
-      was = r.cam.position.clone()
-    }
+    sweep(r, r.up, (p) => p.y)
     expect(r.f.near).toBe(CAMERA_NEAR)
   })
 
-  it('with your back to a wall it climbs over you, or under a roof goes over your shoulder, and backs out by itself', () => {
-    for (const roof of [Infinity, 2]) {
+  it('with a wall at your back it comes close over you, a low roof or not, never in either, and backs out by itself', () => {
+    for (const roof of [Infinity, 2]) for (const pitch of [-60, -20, 0, 20, 40, 60, 85]) {
       let there = true
       const solid = (_i: number, j: number, k: number): boolean => j < 0 || j >= roof || (there && k >= 1)
       const r = new Rig(blocks(solid), 0.46)
       r.eye.set(0.5, EYE, 0.5)
+      r.look.copy(lookOf(r.up, 0, pitch * RAD))
+      const what = `roof ${roof}, looking ${pitch} up`
       for (let i = 0; i < 40; i++) {
         r.step()
-        expect(at(solid, r.cam.position), `roof ${roof}, frame ${i}`).toBe(false)
+        expect(at(solid, r.cam.position), `${what}, frame ${i}`).toBe(false)
       }
-      expect(r.f.applied).toBe(true)
-      expect(r.f.near).toBe(CAMERA_NEAR)
-      const you = inPicture(r.cam, r.eye)
-      expect(Math.abs(you.x)).toBeLessThan(1)
-      expect(Math.abs(you.y)).toBeLessThan(1)
+      expect(r.f.applied, what).toBe(true)
+      expect(r.f.near, what).toBe(CAMERA_NEAR)
+      expect(aimOff(r), what).toBeLessThan(roof === 2 ? 0.2 : 1e-6)
       there = false
-      for (let i = 0; i < 150; i++) { r.step(); expect(at(solid, r.cam.position)).toBe(false) }
-      expect(r.f.distance).toBeGreaterThan(FOLLOW_DISTANCE * 0.95)
-      expect(Math.abs(r.cam.position.x - r.eye.x)).toBeLessThan(0.01)
+      for (let i = 0; i < 150; i++) { r.step(); expect(at(solid, r.cam.position), what).toBe(false) }
+      if (pitch === 0 || pitch === -20) expect(r.f.distance, what).toBeGreaterThan(roof === 2 ? 2.5 : FOLLOW_DISTANCE * 0.95)
     }
   })
 
-  it('walled in on every side it stays third person, cut through as before', () => {
+  it('in a hole one block wide and two high it is over you, in the hole', () => {
     const solid = (i: number, j: number, k: number): boolean => i !== 0 || j < 0 || j > 1 || k !== 0
-    const r = new Rig(blocks(solid), 0.46)
-    r.eye.set(0.5, EYE, 0.5)
-    for (let i = 0; i < 40; i++) r.step()
-    expect(r.f.applied).toBe(true)
-    expect(r.f.distance).toBeCloseTo(1.9, 5)
-    expect(r.f.near).toBeGreaterThan(CAMERA_NEAR)
+    for (let pitch = -85; pitch <= 85; pitch += 5) {
+      const r = new Rig(blocks(solid), 0.46)
+      r.eye.set(0.5, EYE, 0.5)
+      r.look.copy(lookOf(r.up, 0, pitch * RAD))
+      for (let i = 0; i < 40; i++) { r.step(); expect(at(solid, r.cam.position), `looking ${pitch} up`).toBe(false) }
+      expect(r.f.applied).toBe(true)
+      expect(r.f.near).toBe(CAMERA_NEAR)
+    }
   })
 })

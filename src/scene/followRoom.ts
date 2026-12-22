@@ -18,8 +18,17 @@ import { cellReaders, drawnScale, fieldMatrix, fieldVisible } from './TerrainLay
 
 /** How far off the middle ray the corner rays end, in cells: the near plane's corners and a little. */
 const CORNER = 0.22
-/** A ray passing a core this near over its surface is already shortened, in cells: it comes in along a ball, never all at once. */
-const CORE_SOFT = 0.7
+/**
+ * A core counts as every ball from its own size (and CORNER) to one this much bigger, in cells, and what is open is the
+ * mean of them: the camera comes in evenly as its line meets a ball, where one ball would shorten it all at once.
+ */
+const CORE_SOFT = 0.45
+
+/** The integral of sqrt(r r - m m) over r, up to `r`. */
+function half(r: number, m: number): number {
+  const s = Math.sqrt(Math.max(0, r * r - m * m))
+  return (r * s - (m > 0 ? m * m * Math.log(r + s) : 0)) / 2
+}
 
 const field = new Matrix4()
 const inverse = new Matrix4()
@@ -67,14 +76,18 @@ export class FollowRoom {
     for (let i = 0; i < 4 * this.coreCount; i += 4) {
       const x = this.cores[i] - p[0], y = this.cores[i + 1] - p[1], z = this.cores[i + 2] - p[2]
       const along = x * way[0] + y * way[1] + z * way[2]
-      if (along <= 0 || along >= best + this.cores[i + 3] + CORNER) continue
-      const r = this.cores[i + 3] + CORNER
-      const miss2 = Math.max(0, x * x + y * y + z * z - along * along)
-      if (miss2 < r * r) best = Math.min(best, Math.max(0, along - Math.sqrt(r * r - miss2)))
-      else if (along < best) {
-        const t = (Math.sqrt(miss2) - r) / CORE_SOFT
-        if (t < 1) best = along + (best - along) * t * t * (3 - 2 * t)
-      }
+      if (along <= 0) continue
+      const far = Math.sqrt(x * x + y * y + z * z), miss = Math.sqrt(Math.max(0, far * far - along * along))
+      // The balls: `least` across to `most`, no bigger than leaves `p` outside.
+      const least = this.cores[i + 3] + CORNER, most = Math.min(least + CORE_SOFT, far)
+      if (most <= least) { best = 0; continue }
+      if (miss >= most) continue
+      // Of them those the line meets within `length`: from `meets` up, each `along - sqrt(r r - miss miss)` away.
+      const past = Math.max(0, along - length)
+      const meets = Math.max(least, Math.sqrt(miss * miss + past * past))
+      if (meets >= most) continue
+      const mean = (along * (most - meets) - (half(most, miss) - half(meets, miss)) + length * (meets - least)) / (most - least)
+      best = Math.min(best, Math.max(0, mean))
     }
     return best
   }

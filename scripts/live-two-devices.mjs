@@ -5,7 +5,7 @@
  *
  * | Case | What is checked |
  * |---|---|
- * | takes it | the walker holds W; the watcher stands near and draws them live, moving between their chain's moves; LOCAL in a second window of the walker's ends it in both |
+ * | takes it | the walker holds W; the watcher stands near and draws them live, moving between their chain's moves; the tour in a second window of the walker's leaves it going, LOCAL there ends it in both |
  * | refuses it | today's relay: one refused message from each, nothing after it, nobody drawn live, and the chain goes out the same |
  * | settings | the row in Settings at 390x844 and 1440x900, and the panel without it (hidden on the page) |
  *
@@ -198,6 +198,17 @@ async function meet(takesIt) {
     const key = (d) => d.page.evaluate(async () => (await import('/src/store/liveState.ts')).liveNow().link.session.pubkey)
     const sent = () => walker.page.evaluate(async () => ({ live: window.__store.getState().live, sent: (await import('/src/store/liveState.ts')).liveNow().link.counts.sent }))
     const theirs = await key(watcher), told = () => r.log.filter((e) => e.kind === LIVE && e.pubkey !== theirs).length
+    // The tour in the other window makes that one LOCAL, and nobody else: they go on walking and telling.
+    await near(); await walker.page.keyboard.down('KeyW')
+    const tour = (go) => second.evaluate(async (go) => { (await import('/src/store/useDemo.ts')).useDemo.getState()[go](); return window.__store.getState().live }, go)
+    ok('takes it: the tour in one window is LOCAL there', (await tour('start')) === false)
+    await sleep(500)
+    const touring = await sent()
+    await sleep(6_000)
+    const toured = await sent()
+    ok('takes it: and the other stays LIVE and goes on telling', touring.live && toured.live && toured.sent - touring.sent > 2, { touring, toured })
+    ok('takes it: and it is LIVE again when the tour ends', (await tour('exit')) === true && (await sent()).live)
+    await walker.page.keyboard.up('KeyW')
     // Walking as LOCAL is chosen in the other window, so there is a stretch gathered that must not leave.
     await near(); await walker.page.keyboard.down('KeyW')
     const from = told()

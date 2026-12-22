@@ -28,7 +28,7 @@ import { create } from 'zustand'
 import { clockVersion, noteMoving, worldNow } from '../lib/worldClock'
 import { hexToBytes, type NostrEvent } from '../lib/events'
 import { CYBERSPACE_RELAY, publishLive, subscribeOne } from '../lib/relay'
-import { readCachedOrFail, writeCached } from '../lib/deviceCache'
+import { changeCached, readCachedOrFail } from '../lib/deviceCache'
 import { loadFastVerify, verifyFast } from '../lib/fastVerify'
 import { signLive } from '../lib/signers'
 import { ABOARD } from '../lib/live/message'
@@ -113,15 +113,14 @@ const readSessions = async (): Promise<Record<string, unknown>> => {
   const all = await readCachedOrFail(SESSIONS)
   return all && typeof all === 'object' ? all as Record<string, unknown> : {}
 }
-function writeSession(identity: string, kept: KeptSession | null): void {
-  writing = writing.then(async () => {
-    const all = await readCachedOrFail(SESSIONS)
-    const next = { ...(all && typeof all === 'object' ? all as Record<string, unknown> : {}) }
+function writeSession(identity: string, kept: KeptSession | null, was?: string): void {
+  writing = writing.then(() => changeCached(SESSIONS, (all) => {
+    const next = { ...(all && typeof all === 'object' ? all as Record<string, Partial<KeptSession> | undefined> : {}) }
     if (kept) next[identity] = kept
-    else if (identity in next) delete next[identity]
-    else return
-    await writeCached(SESSIONS, next)
-  }).catch(() => { /* kept in memory for this visit */ })
+    else if (identity in next && (was === undefined || next[identity]?.secret === was)) delete next[identity]
+    else return undefined
+    return next
+  })).catch(() => { /* kept in memory for this visit */ })
 }
 
 // ---------- Walls ----------

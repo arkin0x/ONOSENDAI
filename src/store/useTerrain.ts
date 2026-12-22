@@ -47,7 +47,7 @@
 
 import type { PadMode } from './padMode'
 import { create } from 'zustand'
-import { useCyberspace, type CyberspaceState, ownStand } from './useCyberspace'
+import { savedLocal, useCyberspace, type CyberspaceState, ownStand } from './useCyberspace'
 import { airPlacing, hintAirOff } from './airSwitch'
 import { useShards } from './useShards'
 import { crossingIntoGo } from './placeCrossing'
@@ -348,7 +348,7 @@ export function grantedSwarm(inv: Inventory, owner = ''): Inventory {
     if (swarmAskedThisVisit() || out.testMissiles === undefined) out = { ...out, testMissiles: TEST_MISSILES }
     if (swarmAskedThisVisit()) {
       swarmLocalDone()
-      try { const app = useCyberspace.getState(); noteForcedLocal(app.live); app.setLive(false) } catch { /* no app state here */ }
+      try { const app = useCyberspace.getState(); noteForcedLocal(app.live); app.setLive(false, true) } catch { /* no app state here */ }
     }
   } else if (out.pod === 'granted' || out.testMissiles !== undefined) {
     const granted = out.pod === 'granted'
@@ -356,7 +356,7 @@ export function grantedSwarm(inv: Inventory, owner = ''): Inventory {
     // Undone: the bar as it was before the pod joined it (when nothing on it changed since), and LIVE when it was on.
     const bar = granted ? takeGrantBar(owner, inv.hotbar) : null
     if (bar) out = { ...out, hotbar: bar.hotbar, slot: bar.slot }
-    if (takeForcedLocal()) { try { useCyberspace.getState().setLive(true) } catch { /* no app state here */ } }
+    if (takeForcedLocal()) { try { const app = useCyberspace.getState(); if (!savedLocal(app.identity.pubkey)) app.setLive(true) } catch { /* no app state here */ } }
   }
   return out
 }

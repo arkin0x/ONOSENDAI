@@ -89,7 +89,7 @@ describe('the session key', () => {
     const s = {
       kept: {} as Record<string, KeptSession>, asked: 0, now: NOW,
       deps: (sk: Uint8Array, say?: 'no' | 'other') => ({
-        store: { read: async () => ({ ...s.kept }), write: (id: string, k: KeptSession | null) => { if (k) s.kept[id] = k; else delete s.kept[id] } },
+        store: { read: async () => ({ ...s.kept }), write: (id: string, k: KeptSession | null, was?: string) => { if (k) s.kept[id] = k; else if (was === undefined || s.kept[id]?.secret === was) delete s.kept[id] } },
         sign: async (t: object) => { s.asked++; if (say === 'no') throw new Error('refused'); return signAs(say === 'other' ? generateSecretKey() : sk)(t) },
         verify, nowS: () => s.now,
       }),
@@ -112,6 +112,32 @@ describe('the session key', () => {
     expect(two.vouched()).toBeNull()
     expect(two.pubkey).not.toBe(was)
     expect(s.kept).toEqual({})
+  })
+  it('is one for every window of a player: when its day ends one of them asks, the other takes what that got, and neither deletes it', async () => {
+    const s = make(), sk = generateSecretKey(), id = getPublicKey(sk), deps = s.deps(sk)
+    const one = await LiveSession.open(id, deps)
+    // Opened before there was any: it is not asked for a second time.
+    const two = await LiveSession.open(id, deps)
+    await one.vouch()
+    expect(await two.vouch()).toBe(true)
+    expect([two.pubkey, s.asked]).toEqual([one.pubkey, 1])
+    s.now += VOUCHER_S
+    expect(one.vouched()).toBeNull()
+    expect(await one.vouch()).toBe(true)
+    const fresh = s.kept[id]
+    // The other finds its own day over only now.
+    expect(two.vouched()).toBeNull()
+    expect(s.kept[id]).toBe(fresh)
+    expect(await two.vouch()).toBe(true)
+    expect([two.pubkey, s.asked]).toEqual([one.pubkey, 2])
+    expect(two.vouched()).toEqual(one.vouched())
+    // One that ran out is no answer, nor is a store that will not open.
+    s.now += VOUCHER_S
+    one.vouched()
+    s.kept[id] = fresh
+    deps.store.read = async () => { throw new Error('will not open') }
+    expect(await one.vouch()).toBe(true)
+    expect(s.asked).toBe(3)
   })
   it('never asks a signer that said no, or that signed as somebody else, until it is turned on again', async () => {
     for (const say of ['no', 'other'] as const) {

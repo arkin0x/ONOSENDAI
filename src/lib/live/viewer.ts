@@ -217,8 +217,11 @@ export class LiveViewer {
     if (!within || tooFast(msg)) { this.fail(now); return 'refused' }
     if (this.failed) { this.failed = false; this.passingSince = now }
     const time = this.head.time
-    const first = this.track.empty || this.over(now) || this.setBack(msg, now)
+    const back = this.setBack(msg, now)
+    const first = this.track.empty || this.over(now) || back
     if (first) { this.track.clearAll(); this.staleAt = Number.NaN }
+    // What was measured by the old clock says nothing of the new one.
+    if (back) this.head.forget()
     // Live had ended, and no frame has passed since to say so.
     if (first && this.source === 'live') this.hold(now)
     const drawing = this.source === 'live' && !first

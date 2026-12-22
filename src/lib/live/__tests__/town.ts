@@ -95,7 +95,7 @@ export class Town {
         return () => { this.subs = this.subs.filter((o) => o !== s) }
       },
       roomKey: async (b) => keyOf(b),
-      store: { read: async () => { if (d.shut > 0) { d.shut--; throw new Error('will not open') } return { ...d.kept } }, write: (id, k) => { if (k) d.kept[id] = JSON.parse(JSON.stringify(k)) as KeptSession; else delete d.kept[id] } },
+      store: { read: async () => { if (d.shut > 0) { d.shut--; throw new Error('will not open') } return { ...d.kept } }, write: (id, k, was) => { if (k) d.kept[id] = JSON.parse(JSON.stringify(k)) as KeptSession; else if (was === undefined || d.kept[id]?.secret === was) delete d.kept[id] } },
       sign: (t) => d.sign(t),
       signSession: (t, secret) => { const e = finalizeEvent(t as never, secret) as unknown as NostrEvent; this.sealed?.(); return e },
       silent: () => d.silent,

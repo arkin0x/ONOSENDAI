@@ -45,10 +45,10 @@ const between = (a: Pose, b: Pose, t: number): Pose => ({ x: mix(a.x, b.x, t), y
 /**
  * The box it is drawn in: its size, and how far over its bottom edge the lowest point stands, held and raised, px.
  * With fingers, also the walk stick's resting ring, and the top left corner of the right thumb's column, which goes on
- * to the box's right and bottom edges. `over`: how much of the box is over the line just under the cross where it
+ * to the box's right and bottom edges. `row`: how far over its bottom edge the bottom row of buttons begins. `over`: how much of the box is over the line just under the cross where it
  * otherwise ends; more than none only on a phone on its side.
  */
-export interface Box { width: number; height: number; heldFoot: number; raisedFoot: number; over?: number; stick?: { x: number; y: number; r: number } | null; column?: { x: number; y: number } | null }
+export interface Box { width: number; height: number; heldFoot: number; raisedFoot: number; row?: number; over?: number; stick?: { x: number; y: number; r: number } | null; column?: { x: number; y: number } | null }
 
 /** A point of the model in the drawing, px from its top left (only ever of a pose with no yaw or roll). */
 function inDrawing(p: Pose, x: number, y: number, z: number): [number, number] {
@@ -209,6 +209,17 @@ export const tineXAt = (t: TineSpot, y: number): number => t.rootX + (t.tipX - t
 
 /** How far past its point a finger still plays a tine, px. */
 const PAST = 40
+
+/**
+ * Where the tines take a finger, as a fan's corners on the box, px: a little over their roots and beside them, and
+ * `REACH` past their points, but never into the bottom row of buttons, which always takes its own taps.
+ */
+const REACH = 36
+export function reachOf(box: Box, spots: readonly TineSpot[]): [number, number][] {
+  const plain = spots.filter((t) => !t.sharp), first = plain[0], last = plain[plain.length - 1], end = box.height - (box.row ?? 0)
+  const at = (x: number, y: number): [number, number] => [x, Math.min(y, end)]
+  return [at(first.rootX - 16, first.rootY - 14), at(last.rootX + 16, last.rootY - 14), at(last.tipX + 22, last.tipY), ...[...plain].reverse().map((t) => at(t.tipX, t.tipY + REACH)), at(first.tipX - 22, first.tipY)]
+}
 
 /**
  * The tine under a finger, or -1. The nearest plain one, a little past its edges and its point; a sharp only when the

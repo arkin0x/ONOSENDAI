@@ -37,6 +37,11 @@ async function open(size, query, sharp = 2) {
   page.on('pageerror', (e) => { errors.push(e.message); console.log(`${size.name} page error: ${e.message}`) })
   page.on('console', (m) => { if (m.type() === 'error' && /held|WebGL|shader|R3F|three|voidsiren/i.test(m.text())) { errors.push(m.text()); console.log(`${size.name} console: ${m.text().slice(0, 1500)}`) } })
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [PK, NS])
+  // First of all listeners: while `__catch` is on, a press is only noted (what it landed on), and goes no further.
+  await page.addInitScript(() => {
+    window.__catch = false; window.__hit = null
+    for (const kind of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend']) window.addEventListener(kind, (e) => { if (!window.__catch) return; if (kind === 'pointerdown') window.__hit = e.target; e.stopImmediatePropagation(); if (e.cancelable) e.preventDefault() }, { capture: true, passive: false })
+  })
   // What the Voidsiren sends out is listened to as well (its own node alone, never the game's other sounds).
   await page.addInitScript(() => {
     const was = AudioNode.prototype.connect
@@ -81,6 +86,24 @@ const choose = (page, n) => page.evaluate(async (k) => { (await import('/src/sto
 const playing = (page) => page.evaluate(async () => (await import('/src/store/useVoidsiren.ts')).voidsirenPlaying())
 const pose = (page) => page.evaluate(async () => (await import('/src/lib/cameraPose.ts')).cameraPose.toArray())
 const still = (page) => page.evaluate(() => { for (const a of document.getAnimations()) if (a.effect?.getTiming().iterations === Infinity) { a.pause(); a.currentTime = 0 } })
+/** The bottom row's buttons, MENU to GO, tapped for real with `tap` at the middle, by the corners (which are cut) and at the edges' middles: what took a tap that was not its own. */
+async function rowTaps(page, tap) {
+  const row = await page.evaluate(() => {
+    const band = document.querySelector('.terraindock').getBoundingClientRect(), m = 9
+    window.__row = [...document.querySelectorAll('button')].filter((b) => { const r = b.getBoundingClientRect(), y = r.top + r.height / 2; return r.width > 0 && y > band.top && y < band.bottom && getComputedStyle(b).visibility !== 'hidden' })
+    return window.__row.map((b) => { const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; return { name: b.getAttribute('aria-label') || b.textContent, at: [[x, y], [r.left + m, r.top + m], [r.right - m, r.top + m], [r.left + m, r.bottom - m], [r.right - m, r.bottom - m], [x, r.top + 2], [x, r.bottom - 2]] } })
+  })
+  const bad = []
+  await page.evaluate(() => { window.__catch = true })
+  for (const [i, b] of row.entries()) for (const [x, y] of b.at) {
+    await page.evaluate(() => { window.__hit = null })
+    await tap(x, y)
+    const hit = await page.evaluate((k) => { const b = window.__row[k], e = window.__hit; return !!e && (b === e || b.contains(e)) ? '' : `${e?.tagName ?? 'nothing'} ${e?.getAttribute?.('class') ?? ''}` }, i)
+    if (hit) bad.push(`${b.name} at ${Math.round(x)},${Math.round(y)}: ${hit}`)
+  }
+  await page.evaluate(() => { window.__catch = false })
+  return { names: row.map((b) => b.name), bad }
+}
 /** Everything this device keeps, as text. */
 const kept = (page) => page.evaluate(async () => {
   let all = JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage })
@@ -158,6 +181,20 @@ for (const size of process.env.MEASURE ? [] : SIZES) {
     await send('touchStart', [[1, sx, sy - 44], [2, first[0], first[1] - 12]]); await page.waitForTimeout(400)
     const both = await page.evaluate(async () => { const w = (await import('/src/store/useWalk.ts')).useWalk.getState(); return { stick: document.querySelector('.walkstick__base').classList.contains('is-on'), walks: w.open !== null || w.behind > 0 } })
     check(size.name, 'the stick walks while the other thumb plays', both.stick && both.walks && (await page.evaluate(() => window.__heard)) > n && await playing(page), JSON.stringify(both))
+    // Walking, STOP is there: a second finger on each button of the row, and on the longest tines' very points.
+    const tap = async (x, y) => { await send('touchStart', [[1, sx, sy - 44], [5, x, y]]); await send('touchEnd', [[5, x, y]]); await page.waitForTimeout(40) }
+    await send('touchEnd', [[2, first[0], first[1] - 12]])
+    check(size.name, 'STOP is there as you walk', await until(page, () => !!document.querySelector('.terraindock__btn--stop'), 20_000))
+    const taps = await rowTaps(page, tap)
+    check(size.name, 'every button of the bottom row takes its own taps, whole', taps.names.length >= 6 && taps.names.some((s) => /stop/i.test(s)) && taps.bad.length === 0, `${taps.names.join(', ')}${taps.bad.length ? `; not: ${taps.bad.join('; ')}` : ''}`)
+    const low = [...spot].sort((a, b) => b[1] - a[1]).slice(0, 2), quietBefore = await page.evaluate(() => window.__heard)
+    for (const [x, y] of low) { await tap(x, y - 1); await page.waitForTimeout(150) }
+    check(size.name, 'a tine sounds at its lowest point', (await page.evaluate(() => window.__heard)) >= quietBefore + 2)
+    await page.evaluate(async () => { const w = (await import('/src/store/useWalk.ts')).useWalk, was = w.getState().stopPressed; window.__stopped = 0; w.setState({ stopPressed: () => { window.__stopped++; was() } }) })
+    const stop = await page.locator('.terraindock__btn--stop').boundingBox({ timeout: 10_000 }).catch(() => null)
+    if (stop) await tap(stop.x + stop.width / 2, stop.y + 3)
+    check(size.name, 'STOP stops the walk while it is raised', !!stop && (await page.evaluate(() => window.__stopped)) === 1 && await playing(page))
+    await send('touchStart', [[1, sx, sy - 44], [2, first[0], first[1] - 12]])
     await shot('walking')
     await send('touchEnd', []); await page.waitForTimeout(400)
     check(size.name, 'and let go, it stops', !(await page.evaluate(() => document.querySelector('.walkstick__base').classList.contains('is-on'))))
@@ -181,6 +218,14 @@ for (const size of process.env.MEASURE ? [] : SIZES) {
     await page.keyboard.down('w')
     for (let i = 0; i < 12; i++) { await page.waitForTimeout(150); const b = await eye(); far = Math.max(far, Math.hypot(...a.map((v, k) => v - b[k]))) }
     await page.keyboard.up('w')
+    await page.keyboard.down('w')
+    check(size.name, 'STOP is there as you walk', await until(page, () => !!document.querySelector('.terraindock__btn--stop'), 20_000))
+    const taps = await rowTaps(page, (x, y) => page.mouse.click(x, y))
+    await page.keyboard.up('w')
+    check(size.name, 'every button of the bottom row takes its own clicks, whole', taps.names.length >= 6 && taps.names.some((s) => /stop/i.test(s)) && taps.bad.length === 0, `${taps.names.join(', ')}${taps.bad.length ? `; not: ${taps.bad.join('; ')}` : ''}`)
+    const low = [...spot].sort((a, b) => b[1] - a[1]).slice(0, 2), quietBefore = await page.evaluate(() => window.__heard)
+    for (const [x, y] of low) { await press(x, y - 1); await page.waitForTimeout(150) }
+    check(size.name, 'a tine sounds at its lowest point', (await page.evaluate(() => window.__heard)) >= quietBefore + 2)
     check(size.name, 'W walks while raised', far > 0.05 && await playing(page), `the eye moved ${far.toFixed(2)}`)
     const n = await page.evaluate(() => window.__heard)
     await page.keyboard.press('Digit3'); await page.waitForTimeout(400)
@@ -191,6 +236,13 @@ for (const size of process.env.MEASURE ? [] : SIZES) {
   await page.waitForTimeout(700)
   check(size.name, size.touch ? 'the ✕ lowers it' : 'Esc lowers it', !(await playing(page)))
   await shot('lowered')
+  if (size.brief) {
+    // GO opens VIEW from its corner nearest the tines, with the instrument raised.
+    check(size.name, 'raised again', await until(page, raised, 20_000)); await page.waitForTimeout(800)
+    const go = await page.locator('.terraindock__btn--go').boundingBox()
+    await page.touchscreen.tap(go.x + go.width - 9, go.y + 9)
+    check(size.name, 'GO opens VIEW while it is raised', await until(page, async () => (await import('/src/store/followView.ts')).useFollowView.getState().on, 20_000) && !(await playing(page)))
+  }
   if (size.brief) { check(size.name, 'nothing sent names it', !/voidsiren|\b1010\b/i.test(JSON.stringify(sent.map((e) => [e.kind, e.tags, e.content]))), `${sent.length} tried`); check(size.name, 'no errors', errors.length === 0); await ctx.close(); continue }
   await page.evaluate(async () => (await import('/src/store/useVoidsiren.ts')).raiseVoidsiren(true))
   await page.waitForTimeout(500)

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Euler, PerspectiveCamera, Vector3 } from 'three'
 import { TINES, voidsirenGeometry, voidsirenParts } from '../model'
-import { ACROSS, HALF, POSE_ORDER, UPRIGHT, aimCamera, closeRight, tineAt, tineSpots, type Box } from '../pose'
+import { ACROSS, HALF, POSE_ORDER, UPRIGHT, aimCamera, closeRight, reachOf, tineAt, tineSpots, type Box } from '../pose'
 
 const PHONE: Box = { width: 390, height: 408, heldFoot: 101, raisedFoot: 61 }
 const DESK: Box = { width: 1440, height: 436, heldFoot: 101, raisedFoot: 77 }
@@ -136,5 +136,18 @@ it('the ✕ stands beside the yoke, on no part of it, at every size', () => {
     const right = box.width - closeRight(box), left = right - 26
     expect(left).toBeGreaterThan(0); expect(right).toBeLessThanOrEqual(box.width - 16)
     expect(drawn(box, 1).filter(([x, y]) => x > left - 2 && x < right + 2 && y > 10 && y < 40), `${box.width}`).toHaveLength(0)
+  }
+})
+
+it('the tines take no finger where the bottom row of buttons is, and every one does to its very point', () => {
+  const boxes: Box[] = [...PHONES.map(([w, h]) => touch(w, h)), touch(820, 1180), DESK, { width: 844, height: 390, heldFoot: 101, raisedFoot: 61, over: 207 }, { width: 667, height: 375, heldFoot: 101, raisedFoot: 61, over: 199.5 }]
+  for (const b of boxes) {
+    const box = { ...b, row: b === DESK ? 60 : 50 }, spots = tineSpots(box), fan = reachOf(box, spots), end = box.height - box.row
+    for (const [, y] of fan) expect(y).toBeLessThanOrEqual(end)
+    const inside = (x: number, y: number): boolean => fan.reduce((on, [ax, ay], i) => { const [bx, by] = fan[(i + 1) % fan.length]; return (ay > y) !== (by > y) && x < ax + ((y - ay) / (by - ay)) * (bx - ax) ? !on : on }, false)
+    for (const t of spots) { expect(inside(t.tipX, t.tipY)).toBe(true); expect(tineAt(spots, t.tipX, t.tipY)).toBe(t.index) }
+    // Past the outer ones, where no button is, a finger still reaches on.
+    const plain = spots.filter((t) => !t.sharp)
+    for (const t of [plain[1], plain[10]]) expect(inside(t.tipX, Math.min(t.tipY + 30, end - 1))).toBe(true)
   }
 })

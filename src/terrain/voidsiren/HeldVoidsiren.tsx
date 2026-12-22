@@ -35,7 +35,7 @@ import { isVoidsiren } from '../../lib/voidsiren/item'
 import { loadVoidsiren } from '../../lib/voidsiren/loadModel'
 import { TINES, TINE_ROW, tineY, voidsirenGeometry, type VoidsirenParts } from '../../lib/voidsiren/model'
 import { bakeSky, glowMaterial, newMoving, noiseTexture, voidsirenMaterials } from '../../lib/voidsiren/material'
-import { POSE_ORDER, VOIDSIREN_CAMERA, aimCamera, tineAt, tineSpots, closeRight, type Box, type TineSpot } from '../../lib/voidsiren/pose'
+import { POSE_ORDER, VOIDSIREN_CAMERA, aimCamera, reachOf, tineAt, tineSpots, closeRight, type Box, type TineSpot } from '../../lib/voidsiren/pose'
 import { hush, pluckTine, voiceOpen, wakeVoice } from '../../lib/voidsiren/voice'
 import './voidsiren.css'
 
@@ -166,7 +166,7 @@ function useBox(raised: boolean): { ref: (el: HTMLDivElement | null) => void; bo
       }
       const stick = mark('stick'), column = mark('column')
       const now: Box = {
-        width, height, heldFoot: mark('held').foot, raisedFoot: mark('raised').foot, over: Math.max(0, Math.round(height - mark('low').foot)),
+        width, height, heldFoot: mark('held').foot, raisedFoot: mark('raised').foot, row: mark('row').foot, over: Math.max(0, Math.round(height - mark('low').foot)),
         stick: stick.w > 0 ? { x: stick.x + stick.w / 2, y: stick.y + stick.w / 2, r: stick.w / 2 } : null,
         column: column.w > 0 ? { x: column.x, y: column.y } : null,
       }
@@ -224,8 +224,7 @@ function Tines({ box }: { box: Box }): JSX.Element {
   }
   const lift = (e: ReactPointerEvent): void => { down.current.delete(e.pointerId) }
 
-  const plain = spots.filter((t) => !t.sharp), first = plain[0], last = plain[plain.length - 1]
-  const reach = [[first.rootX - 16, first.rootY - 14], [last.rootX + 16, last.rootY - 14], [last.tipX + 22, last.tipY], ...[...plain].reverse().map((t) => [t.tipX, t.tipY + 36]), [first.tipX - 22, first.tipY]]
+  const plain = spots.filter((t) => !t.sharp), reach = reachOf(box, spots)
   return (
     <div className="voidsiren__play" style={{ '--close-right': `${closeRight(box).toFixed(1)}px` } as CSSProperties} role="group" aria-label="The Voidsiren's tines">
       <svg ref={fan} className="voidsiren__fan" aria-hidden>
@@ -277,6 +276,7 @@ export default function HeldVoidsiren({ shown, covered }: { shown: boolean; cove
       <div ref={ref} className={`terrain-held terrain-held--voidsiren${walking && !playing ? ' is-walking' : ''}${playing ? ' is-raised' : ''}${shown ? ' is-shown' : ''}`} style={shown ? undefined : { visibility: 'hidden' }} aria-hidden>
         <span className="voidsiren__mark voidsiren__mark--held" />
         <span className="voidsiren__mark voidsiren__mark--raised" />
+        <span className="voidsiren__mark voidsiren__mark--row" />
         <span className="voidsiren__mark voidsiren__mark--low" />
         <span className="voidsiren__mark voidsiren__mark--stick" />
         <span className="voidsiren__mark voidsiren__mark--column" />

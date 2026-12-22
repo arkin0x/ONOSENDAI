@@ -18,6 +18,8 @@
 .voidsiren__mark { position: absolute; left: 0; width: 1px; height: 0; visibility: hidden; }
 .voidsiren__mark--held { bottom: calc(var(--dock-top) + 2px); }
 .voidsiren__mark--raised { bottom: calc(var(--hotbar-bottom) + 6px); }
+/* The top edge of the bottom row of buttons, which always wins: the tines' touch area ends there. */
+.voidsiren__mark--row { bottom: calc(var(--dock-bottom) + var(--dock-row)); }
 /* The line just under the cross, its box's own top edge but on a phone on its side. */
 .voidsiren__mark--low { bottom: calc(50dvh - 12px); }
 /* What it keeps clear of: the walk stick's ring at rest, and the right thumb's column (SMASH, SURVEY, PLAY) with JUMP and

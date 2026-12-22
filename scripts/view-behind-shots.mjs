@@ -16,6 +16,7 @@
  *   13-jump-look    a drag in the middle of a jump: still behind you, the camera turned about you
  *   14-landed       landed: free
  *   15-look-round   a drag on a ride: the same, held for its picture
+ *   16-ride-over    the finger lifted on the ride, and the ride over: behind you still, your controls up
  * It prints what the stores say at each step, and that neither the chain nor the cursor moved by any of it.
  *
  * Nothing reaches a relay: every non-localhost request is refused, every socket is answered here, LOCAL is set before
@@ -95,17 +96,18 @@ for (const screen of SCREENS) {
   const shot = async (step) => { await page.screenshot({ path: `${OUT}/${step}-${name}.png`, timeout: 90000 }).catch(async (e) => { bad++; console.log(`[${name}] ${step}: no picture (${String(e).split('\n')[0]}); frames in 5 s: ${await page.evaluate(() => new Promise((r) => { let n = 0; const go = () => { n++; requestAnimationFrame(go) }; requestAnimationFrame(go); setTimeout(() => r(n), 5000) }))}`) }); const s = await say(); console.log(`[${name}] ${step} ${JSON.stringify(s)}`); return s }
   const cdp = opts.hasTouch ? await ctx.newCDPSession(page) : null
   const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y, id = 1]) => ({ x, y, id, radiusX: 4, radiusY: 4, force: 1 })) })
-  const drag = async (x, y, dx, dy, steps = 8) => {
+  const drag = async (x, y, dx, dy, steps = 8, lift = true) => {
     if (cdp) {
       await touch('touchStart', [[x, y]])
       for (let i = 1; i <= steps; i++) { await touch('touchMove', [[x + (dx * i) / steps, y + (dy * i) / steps]]); await page.waitForTimeout(40) }
-      await touch('touchEnd', [])
+      if (lift) await touch('touchEnd', [])
     } else {
       await page.mouse.move(x, y); await page.mouse.down()
       for (let i = 1; i <= steps; i++) { await page.mouse.move(x + (dx * i) / steps, y + (dy * i) / steps); await page.waitForTimeout(40) }
-      await page.mouse.up()
+      if (lift) await page.mouse.up()
     }
   }
+  const lift = async () => { if (cdp) await touch('touchEnd', []); else await page.mouse.up() }
   const mode = async () => {
     const at = await page.evaluate(() => { const e = document.querySelector('.terraindock__btn--view') ?? document.querySelector('.touchops--viewdock .touchops__recall') ?? document.querySelector('.touchops--viewdock .touchops__commit'); const b = e.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2] })
     if (cdp) { await touch('touchStart', [at]); await page.waitForTimeout(60); await touch('touchEnd', []) } else { await page.keyboard.press('KeyV') }
@@ -142,6 +144,24 @@ for (const screen of SCREENS) {
   await mode()
   const back = await shot('6-recalled')
   check(name, 'RECALL is behind you again, nobody moved, nothing signed', back.behind && back.at === go.at && back.events === go.events)
+  // RECALL, and VIEW again before it is home: into your eye from where the camera was then, only ever nearer.
+  await freeTheMouse()
+  await drag(cx, cy, 130, 40); await page.waitForTimeout(600); await drag(cx, cy, 120, 0); await page.waitForTimeout(600)
+  const quick = await page.evaluate(async () => {
+    const [f, v, p] = await Promise.all(['/src/store/followView.ts', '/src/store/viewToggle.ts', '/src/store/padMode.ts'].map((m) => import(/* @vite-ignore */ m)))
+    const frame = () => new Promise((r) => requestAnimationFrame(r)), at = () => { const c = window.__camera.position; return [c.x, c.y, c.z] }
+    const free = !f.following()
+    p.recall(); await frame(); await frame()
+    const behind = f.following(), start = at()
+    v.pressView()
+    const way = [start]
+    for (let n = 0; n < 200 && (n < 3 || f.useFollowView.getState().away); n++) { await frame(); way.push(at()) }
+    await frame()
+    const eye = at(), far = way.map((c) => Math.hypot(c[0] - eye[0], c[1] - eye[1], c[2] - eye[2]))
+    return { free, behind, frames: way.length, start: far[0], back: Math.max(0, ...far.slice(1).map((d, i) => d - far[i])), inGo: !f.following() && !f.toolsRest() }
+  })
+  check(name, 'RECALL then VIEW at once: straight into your eye, never back out', quick.free && quick.behind && quick.start > 0.5 && quick.back < 0.05 && quick.inGo, JSON.stringify(quick))
+  await mode()
   if (!cdp) {
     // Captured, as a mouse in the hand says it (a headless one's moves carry none): moved, it turns you; dragged with a button held, it lets go.
     const mouse = (type, buttons, movementX) => page.evaluate(([type, buttons, movementX]) => {
@@ -278,16 +298,21 @@ for (const screen of SCREENS) {
   await shot('13-jump-look')
   await page.waitForTimeout(4000)
   const landed = await shot('14-landed')
-  check(name, 'a drag in a jump looks round you, drops nothing, and lets go once landed', jump.behind && jump.grounded && jump.up && jump.during.behind && jump.during.aloft && jump.during.asked && jump.during.yaw > 0.3 && landed.free && landed.at === go.at, JSON.stringify([jump, landed.free, landed.at === go.at]))
+  check(name, 'a drag in a jump looks round you, drops nothing, and lets go once landed, still held', jump.behind && jump.grounded && jump.up && jump.during.behind && jump.during.aloft && jump.during.asked && jump.during.yaw > 0.3 && landed.free && landed.at === go.at, JSON.stringify([jump, landed.free, landed.at === go.at]))
   // The same, kept in the air for its picture: this page only says it rides.
   await mode()
   await page.evaluate(async () => { const w = (await import('/src/store/useWalk.ts')).useWalk; w.setState({ riding: true }); window.__ride = setInterval(() => w.setState({ riding: true }), 5) })
-  await drag(cx, cy, 90, 60); await page.waitForTimeout(1500)
-  const round = await shot('15-look-round')
-  check(name, 'on a ride a drag looks round you, and the ride goes on', round.behind && round.walking && round.outside && /VIEW/.test(round.button))
+  await freeTheMouse()
+  const waits = () => page.evaluate(async () => { const l = (await import('/src/lib/followLook.ts')).followLook; return { asked: l.asked, yaw: Math.round(l.yaw * 100) / 100 } })
+  await drag(cx, cy, 90, 60, 8, false); await page.waitForTimeout(1500)
+  const round = await shot('15-look-round'), held = await waits()
+  check(name, 'on a ride a drag looks round you, and the ride goes on', round.behind && round.walking && round.outside && /VIEW/.test(round.button) && held.asked && held.yaw !== 0, JSON.stringify(held))
+  await lift(); await page.waitForTimeout(1500)
+  const lifted = await waits()
   await page.evaluate(async () => { clearInterval(window.__ride); (await import('/src/store/useWalk.ts')).useWalk.setState({ riding: false }) })
-  await page.waitForTimeout(1200)
-  check(name, 'and lets go once it is over', (await say()).free)
+  await page.waitForTimeout(1500)
+  const over = await shot('16-ride-over')
+  check(name, 'the finger lifted on the ride: forgotten, and once it is over you are still behind you with your controls', !lifted.asked && lifted.yaw === 0 && over.behind && !over.free && over.walking && /VIEW/.test(over.button), JSON.stringify([lifted, over.behind, over.free]))
   await ctx.close()
 }
 await browser.close()

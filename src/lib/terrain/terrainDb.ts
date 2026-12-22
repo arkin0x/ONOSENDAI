@@ -40,15 +40,17 @@
  * (lib/idb.ts); nothing here knows about zustand.
  */
 
+import { salvageOf } from '../salvage/salvage'
 import { openDatabase, putMany, request } from '../idb'
 import { isLayer, type Layer } from './layer'
 import { OPEN_GROUND, storedRevision, type BaseGround } from './groundRevision'
-import type { KeptCharge } from './quarry'
+import { joinDrops, tidyDrops, type Drop, type DropJoin, type KeptCharge } from './quarry'
 import { flareBlockOfSlot, isFlareSlot, tidyFlares } from '../flare/flareItem'
 import { flaresHeld } from '../flare/flareGrant'
 import { aurorasGranted } from '../aurora/auroraGrant'
 import { previewHost } from '../blueprint/devGrant'
 import { CORE_BLOCK } from '../gravityWell/wellRules'
+import { shipOpen } from '../ships/released'
 import { SHIP_KINDS, isShipItem, shipByItem, shipKind, type ShipKind } from '../ships/shipDef'
 import { attachHeld, freeSlot, heldFromNewer, heldRow, keptTools, shiftWithHeld, slotEmpty, tidyHeld, type HeldEntry } from './hotbarSlots'
 
@@ -188,6 +190,11 @@ export interface Inventory {
    */
   auroras?: number
   /**
+   * Salvages made and fitted, by their names in the synced record, each with its date (lib/salvage/salvage.ts): what is
+   * on which tool is worked out from them (salvageState). Absent until the first one.
+   */
+  salvage?: Record<string, number>
+  /**
    * Test missiles a preview build gave (lib/swarm/swarmGrant.ts), spent before real ones: never synced, and never read
    * on the production host (tidyInventory drops them there).
    */
@@ -204,6 +211,11 @@ export interface Inventory {
    * `ship_<kind>`). Built once, never spent. On the bar as the kind's itemId: an older build reads that slot as 0.
    */
   ships?: Record<string, 'made' | 'granted'>
+  /**
+   * Ships made whose kind is not open on this page (lib/ships/released.ts): kept, and that is all. Nothing owns, shows,
+   * counts or flies one. The day its kind opens it joins `ships` and the bar as one made that moment (shipsOpened).
+   */
+  shipsShut?: Record<string, 'made'>
 }
 
 /** A device's entry in the synced inventory, as the TERRAIN row keeps it (lib/inventoryRecord.ts DeviceInventory). */
@@ -212,6 +224,8 @@ export interface OwnEntry {
   a: Record<string, number>
   s: Record<string, number>
   u: number
+  /** The last prizes given into it (inventorySync.ts InventoryLocal `given`): they come back with what they gave, or not at all. */
+  given?: string[]
 }
 
 const OWN_ITEM = /^(?:[1-9]\d?|1\d\d|2[0-4]\d|25[0-5]|[a-z][a-z0-9_]{0,31})$/
@@ -225,7 +239,7 @@ export function tidyOwn(v: unknown): OwnEntry | undefined {
     if (x && typeof x === 'object') for (const [k, n] of Object.entries(x as Record<string, unknown>)) if (OWN_ITEM.test(k) && Number.isSafeInteger(n) && (n as number) > 0) out[k] = n as number
     return out
   }
-  return { d: o.d, a: counts(o.a), s: counts(o.s), u: Number.isInteger(o.u) && (o.u as number) > 0 ? o.u as number : 0 }
+  return { d: o.d, a: counts(o.a), s: counts(o.s), u: Number.isInteger(o.u) && (o.u as number) > 0 ? o.u as number : 0, ...(Array.isArray(o.given) ? { given: o.given.filter((k) => typeof k === 'string') } : {}) }
 }
 
 export const HOTBAR_SLOTS = 9
@@ -266,8 +280,8 @@ export const isQuarry = (id: number): boolean => id === QUARRY_ID
 export const isPod = (id: number): boolean => id === POD_ID
 /** Whether a hotbar entry is a ship (lib/ships/shipDef.ts). */
 export const isShip = (id: number): boolean => isShipItem(id)
-/** Whether an inventory owns the ship `kind`: made, or granted on a preview build. */
-export const ownsShip = (inv: Pick<Inventory, 'ships'>, kind: string): boolean => inv.ships?.[kind] === 'made' || (inv.ships?.[kind] === 'granted' && previewHost())
+/** Whether an inventory owns the ship `kind`: made, where its kind is open (lib/ships/released.ts), or granted on a preview build. */
+export const ownsShip = (inv: Pick<Inventory, 'ships'>, kind: string): boolean => (inv.ships?.[kind] === 'made' && shipOpen(kind)) || (inv.ships?.[kind] === 'granted' && previewHost())
 /** Whether an inventory owns the ship on the bar as `id`. */
 export const ownsShipItem = (inv: Pick<Inventory, 'ships'>, id: number): boolean => { const k = shipByItem(id); return !!k && ownsShip(inv, k.id) }
 
@@ -277,16 +291,47 @@ export const ownsShipItem = (inv: Pick<Inventory, 'ships'>, id: number): boolean
  * its slot left as it is.
  */
 export function withShip(inv: Inventory, kind: ShipKind, how: 'made' | 'granted' = 'made'): Inventory {
+  // Made, of a kind not open here (another device's, in the synced record): kept aside, owned by nothing.
+  if (how === 'made' && !shipOpen(kind.id)) return inv.shipsShut?.[kind.id] ? inv : { ...inv, shipsShut: { ...(inv.shipsShut ?? {}), [kind.id]: 'made' } }
   const had = inv.ships?.[kind.id]
   const now = had === 'made' ? 'made' : how
   if (had === now) return inv
   const ships = { ...(inv.ships ?? {}), [kind.id]: now }
+  // Made now, so no longer aside.
+  if (now === 'made' && inv.shipsShut?.[kind.id]) {
+    const { [kind.id]: _k, ...shut } = inv.shipsShut
+    void _k
+    const { shipsShut: _s, ...rest } = inv
+    void _s
+    inv = Object.keys(shut).length ? { ...rest, shipsShut: shut } : rest
+  }
   if (had || inv.hotbar.includes(kind.itemId)) return { ...inv, ships }
   const free = freeSlot(inv)
   if (free < 0) return { ...inv, ships }
   const hotbar = [...inv.hotbar]
   hotbar[free] = kind.itemId
   return { ...inv, ships, hotbar, slot: slotEmpty(inv, inv.slot) ? free : inv.slot }
+}
+
+/**
+ * The ships kept aside whose kind is open now: each joins the bar as one made this moment. And the other way, should a
+ * kind ever close again: a made one goes aside and its slot empties.
+ */
+export function shipsOpened(inv: Inventory): Inventory {
+  let out = inv
+  for (const k of SHIP_KINDS) {
+    const open = shipOpen(k.id)
+    if (open && out.shipsShut?.[k.id] && out.ships?.[k.id] !== 'made') {
+      out = withShip(out, k, 'made')
+    } else if (!open && out.ships?.[k.id] === 'made') {
+      const { [k.id]: _k, ...ships } = out.ships
+      void _k
+      const { ships: _s, ...rest } = out
+      void _s
+      out = { ...rest, ...(Object.keys(ships).length ? { ships } : {}), shipsShut: { ...(out.shipsShut ?? {}), [k.id]: 'made' }, hotbar: out.hotbar.map((id) => (id === k.itemId ? 0 : id)) }
+    }
+  }
+  return out
 }
 
 /** Every granted ship gone (a preview's grant switched off, or a production page): its slot empties. One made stays. */
@@ -627,9 +672,17 @@ export function tidyInventory(v: unknown): Inventory {
     else delete counts[CORE_BLOCK]
   }
   const auroras = Number.isInteger(v.auroras) && (v.auroras as number) > 0 ? v.auroras as number : null
-  // The ships: a kind this build knows, made or (on a preview build only) granted.
+  // The ships: a kind this build knows, made or (on a preview build only) granted. One made whose kind is not open on
+  // this page is kept aside, off the bar, and stays there until shipsOpened finds its kind open.
   const ships: Record<string, 'made' | 'granted'> = {}
-  if (v.ships && typeof v.ships === 'object') for (const k of SHIP_KINDS) { const how = (v.ships as Record<string, unknown>)[k.id]; if (how === 'made' || (how === 'granted' && previewHost())) ships[k.id] = how }
+  const shipsShut: Record<string, 'made'> = {}
+  const shut = v.shipsShut && typeof v.shipsShut === 'object' ? v.shipsShut as Record<string, unknown> : {}
+  for (const k of SHIP_KINDS) {
+    const how = v.ships && typeof v.ships === 'object' ? (v.ships as Record<string, unknown>)[k.id] : undefined
+    if (how === 'made' && shipOpen(k.id)) ships[k.id] = how
+    else if (how === 'made' || shut[k.id] === 'made') shipsShut[k.id] = 'made'
+    else if (how === 'granted' && previewHost()) ships[k.id] = how
+  }
   const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, charges: charges !== null, flare: (b) => flaresHeld({ flares }, b) > 0, pod: pod !== null, aurora: auroras !== null || aurorasGranted() > 0, ship: (id) => ownsShipItem({ ships }, id) })
   const slot = Number.isInteger(v.slot) && v.slot >= 0 && v.slot < HOTBAR_SLOTS ? v.slot : 0
   const out: Inventory = { counts, hotbar, slot }
@@ -642,6 +695,9 @@ export function tidyInventory(v: unknown): Inventory {
   if (testCores !== null) out.testCores = testCores
   if (auroras !== null) out.auroras = auroras
   if (Object.keys(ships).length) out.ships = ships
+  if (Object.keys(shipsShut).length) out.shipsShut = shipsShut
+  const salvage = salvageOf(v.salvage && typeof v.salvage === 'object' ? v.salvage as Record<string, number> : undefined)
+  if (salvage) out.salvage = salvage
   // The synced inventory's entry for this device, when kept.
   const own = tidyOwn(v.own)
   return own ? { ...out, own } : out
@@ -835,35 +891,41 @@ export async function readDrops(db: IDBDatabase, owner: string): Promise<unknown
  */
 function moveOldDrops(db: IDBDatabase, owner: string, list: readonly unknown[], now: number): Promise<void> {
   const ok = list.filter((d): d is DropLike => !!d && typeof d === 'object' && typeof (d as DropLike).key === 'string' && typeof (d as DropLike).id === 'number' && typeof (d as DropLike).expires === 'number' && (d as DropLike).expires > now)
-  return changeDrops(db, owner, ok, [], null, true)
+  return changeDrops(db, owner, ok, [], true)
 }
 
-/**
- * Every drop row of one identity deleted but these (a field's read, tidied: what evaporated, was malformed or was
- * collected is let go), in one transaction. Rows written after it (a later blast's) are not touched: their
- * transactions come after this one.
- */
-export function keepOnlyDrops(db: IDBDatabase, owner: string, keep: readonly DropLike[]): Promise<void> {
-  const wanted = new Set(keep.map((d) => dropRowKey(owner, d)))
+/** One transaction on the meta store: `f` with the store, resolved with what `f` returned once it is written; aborted by `f`, resolved all the same. */
+function inMeta<T>(db: IDBDatabase, f: (store: IDBObjectStore, tx: IDBTransaction) => T): Promise<T> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(META, 'readwrite')
-    const store = tx.objectStore(META)
-    const keys = store.getAllKeys(dropRange(owner))
-    keys.onsuccess = () => { for (const k of keys.result as string[]) if (!wanted.has(k)) store.delete(k) }
-    tx.oncomplete = () => resolve()
+    let out: T
+    tx.oncomplete = () => resolve(out)
     tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'))
-    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write aborted'))
+    // No error: let go on purpose (carryDrops with nothing to carry), so nothing was written.
+    tx.onabort = () => { if (tx.error) reject(tx.error); else resolve(out) }
+    out = f(tx.objectStore(META), tx)
   })
 }
 
-/** Drop rows put and deleted, the inventory rows with them when given, and the old list let go when asked: one transaction. */
-function changeDrops(db: IDBDatabase, owner: string, add: readonly DropLike[], gone: readonly DropLike[], inv: Inventory | null, dropOld = false): Promise<void> {
+/**
+ * The drop rows `gone` names (evaporated, malformed, or collected here while a read was under way) deleted, asked of
+ * each row as it is now, in one transaction. A row another tab wrote since the read is not among them: a drop is
+ * carried only while its row is there (carryDrops), so it must never go for being unknown here.
+ */
+export function letGoDrops(db: IDBDatabase, owner: string, gone: (row: unknown) => boolean): Promise<void> {
+  return inMeta(db, (store) => {
+    const rows = store.getAll(dropRange(owner))
+    rows.onsuccess = () => { for (const r of rows.result as Array<{ key: string; value?: unknown }>) if (gone(r.value)) store.delete(r.key) }
+  })
+}
+
+/** Drop rows put and deleted, and the old list let go when asked: one transaction. */
+function changeDrops(db: IDBDatabase, owner: string, add: readonly DropLike[], gone: readonly DropLike[], dropOld = false): Promise<void> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(META, 'readwrite')
     const store = tx.objectStore(META)
     for (const d of gone) store.delete(dropRowKey(owner, d))
     for (const d of add) store.put({ key: dropRowKey(owner, d), value: d })
-    if (inv) for (const row of inventoryRows(owner, inv)) store.put(row)
     if (dropOld) store.delete(metaKey(owner, 'drops'))
     tx.oncomplete = () => resolve()
     tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'))
@@ -873,21 +935,120 @@ function changeDrops(db: IDBDatabase, owner: string, add: readonly DropLike[], g
 
 /** New drops kept (a blast's), each in its own row. */
 export function addDrops(db: IDBDatabase, owner: string, drops: readonly DropLike[]): Promise<void> {
-  return drops.length ? changeDrops(db, owner, drops, [], null) : Promise.resolve()
+  return drops.length ? changeDrops(db, owner, drops, []) : Promise.resolve()
 }
 
 /** Drops let go (evaporated, or found collected), their rows alone. */
 export function removeDrops(db: IDBDatabase, owner: string, drops: readonly DropLike[]): Promise<void> {
-  return drops.length ? changeDrops(db, owner, [], drops, null) : Promise.resolve()
+  return drops.length ? changeDrops(db, owner, [], drops) : Promise.resolve()
 }
 
 /**
- * Drops carried: the inventory written and their rows deleted, in one
- * transaction (review of #952), so a crash between the two can never leave a
- * drop both carried and still floating. Touches only the drops carried.
+ * Drops carried, in one transaction (review of #952): their rows read as they are now, those still there handed to
+ * `carry` (null in the place of one another tab carried or let go), and the inventory it gives back written as those
+ * rows are deleted. So of two tabs holding one drop exactly one carries it (review of #1413), with what its row says it
+ * stands for, and a crash can never leave a drop both carried and still floating. `carry` gives null to carry none:
+ * nothing is written then; 'rows' to let only the rows go, for a field whose inventory is not this storage's to write
+ * (it never read it). Touches only the drops named.
  */
-export function carryDrops(db: IDBDatabase, owner: string, inv: Inventory, gone: readonly DropLike[]): Promise<void> {
-  return changeDrops(db, owner, [], gone, inv)
+export function carryDrops(db: IDBDatabase, owner: string, gone: readonly DropLike[], carry: (rows: unknown[]) => Inventory | 'rows' | null): Promise<void> {
+  if (!gone.length) return Promise.resolve()
+  return inMeta(db, (store, tx) => {
+    const rows: unknown[] = gone.map(() => null)
+    let left = gone.length
+    gone.forEach((d, i) => {
+      const get = store.get(dropRowKey(owner, d))
+      get.onsuccess = () => {
+        rows[i] = (get.result as { value?: unknown } | undefined)?.value ?? null
+        if (--left) return
+        const inv = carry(rows)
+        if (!inv) { tx.abort(); return }
+        for (const g of gone) store.delete(dropRowKey(owner, g))
+        if (inv !== 'rows') for (const row of inventoryRows(owner, inv)) store.put(row)
+      }
+    })
+  })
+}
+
+/** What a smash brings back, kept while its answer is worked out (store/useQuarry.ts holdReturns): one row, never drops yet. */
+interface ReturnsRow { at: number; drops: Drop[] }
+const returnsKey = (owner: string, key: string): string => `${owner}|returns|${key}`
+const returnsRange = (owner: string): IDBKeyRange => IDBKeyRange.bound(`${owner}|returns|`, `${owner}|returns|\uffff`)
+
+/** Keep a smash's returns until its answer: landDrops floats them, letGoReturns forgets them. */
+export function holdReturns(db: IDBDatabase, owner: string, key: string, drops: readonly Drop[], at: number): Promise<void> {
+  return inMeta(db, (store) => { store.put({ key: returnsKey(owner, key), value: { at, drops: [...drops] } satisfies ReturnsRow }) })
+}
+
+/** Returns still waiting for their answer at `at`, the page that asked still open: no other page takes them for left (floatOldReturns). */
+export function keepReturns(db: IDBDatabase, owner: string, key: string, at: number): Promise<void> {
+  return inMeta(db, (store) => {
+    const get = store.get(returnsKey(owner, key))
+    get.onsuccess = () => { const row = get.result as { key: string; value: ReturnsRow } | undefined; if (row) store.put({ ...row, value: { ...row.value, at } }) }
+  })
+}
+
+/** A smash that compiled: its returns forgotten, those another page floated meanwhile too (this page slept through its answer). */
+export function letGoReturns(db: IDBDatabase, owner: string, key: string, drops: readonly DropLike[]): Promise<void> {
+  return inMeta(db, (store) => {
+    store.delete(returnsKey(owner, key))
+    for (const d of drops) store.delete(dropRowKey(owner, d))
+  })
+}
+
+/**
+ * Returns kept by `before` or earlier whose answer never came (the page closed first), floated: their drops become
+ * rows in the same transaction. `mine` names those this page still works on. Gives the drops floated, and when the
+ * oldest one left was kept (null with none).
+ */
+export function floatOldReturns(db: IDBDatabase, owner: string, before: number, now: number, mine: ReadonlySet<string>): Promise<{ drops: Drop[]; next: number | null }> {
+  return inMeta(db, (store) => {
+    const out: { drops: Drop[]; next: number | null } = { drops: [], next: null }
+    const rows = store.getAll(returnsRange(owner))
+    rows.onsuccess = () => {
+      for (const r of rows.result as Array<{ key: string; value?: Partial<ReturnsRow> }>) {
+        if (mine.has(r.key.slice(returnsKey(owner, '').length))) continue
+        const at = typeof r.value?.at === 'number' ? r.value.at : 0
+        if (at > before) { out.next = Math.min(out.next ?? at, at); continue }
+        for (const d of tidyDrops(r.value?.drops, now)) { store.put({ key: dropRowKey(owner, d), value: d }); out.drops.push(d) }
+        store.delete(r.key)
+      }
+    }
+    return out
+  })
+}
+
+/**
+ * A smash's drops kept, in one transaction: the new ones in rows of their own, and those that join one already floating
+ * put into its row as it is now. One another tab carried meanwhile is not there to join: the row is these blocks alone.
+ * `kept` says whether a drop to join has a row at all (one in memory only is joined as it is there). `returns` are the
+ * returns these were kept as until now: gone with this, and with none there any more (another page floated them)
+ * nothing is written.
+ */
+export function landDrops(db: IDBDatabase, owner: string, add: readonly Drop[], joins: readonly DropJoin[], kept: (d: Drop) => boolean, returns?: { key: string; saved: () => boolean }): Promise<void> {
+  return inMeta(db, (store) => {
+    const land = (): void => {
+      for (const d of add) store.put({ key: dropRowKey(owner, d), value: d })
+      for (const j of joins) {
+        const key = dropRowKey(owner, j.was)
+        const get = store.get(key)
+        get.onsuccess = () => {
+          const there = (get.result as { value?: Drop } | undefined)?.value
+          const now = joinDrops(there ?? (kept(j.was) ? { ...j.was, n: 0, salvaged: undefined, cells: undefined } : j.was), j.more, j.expires)
+          store.delete(key)
+          store.put({ key: dropRowKey(owner, now), value: now })
+        }
+      }
+    }
+    if (!returns) { land(); return }
+    const key = returnsKey(owner, returns.key)
+    const get = store.get(key)
+    get.onsuccess = () => {
+      if (!get.result && returns.saved()) return
+      store.delete(key)
+      land()
+    }
+  })
 }
 
 /** Every drop of one identity replaced by these, in one transaction (the rows read and rewritten: not for a pickup). */
@@ -1020,6 +1181,12 @@ export function writeSwarmWall(db: IDBDatabase, owner: string, chunks: SwarmWall
   return putMany(db, META, [{ key: swarmWallKey(owner), value: { grant: true, chunks } }])
 }
 
+/** Left once a preview held a material, or the blocks given to make them: this device stays held (anyDestroyedKept) with localStorage cleared. */
+const MADE_HELD = '|made-held'
+export function writeMadeHeld(db: IDBDatabase, owner: string): Promise<void> {
+  return putMany(db, META, [{ key: `${owner}${MADE_HELD}`, value: true }])
+}
+
 /**
  * Whether any identity on this device kept something the preview's swarm grant made, what lib/swarm/swarmGrant.ts
  * scanSwarmLeftovers looks for on a preview host: destroyed cells of a strike under the grant (tagged `grant`, or an
@@ -1030,9 +1197,9 @@ export async function anyDestroyedKept(timeoutMs: number = OPEN_TIMEOUT_MS): Pro
   const db = await openTerrainDb(timeoutMs)
   try {
     const keys = (await request(db.transaction(META, 'readonly').objectStore(META).getAllKeys()) as IDBValidKey[])
-      .filter((k): k is string => typeof k === 'string' && (k.includes('|destroyed|') || k.endsWith('|swarm-wall')))
+      .filter((k): k is string => typeof k === 'string' && (k.includes('|destroyed|') || k.endsWith('|swarm-wall') || k.endsWith(MADE_HELD)))
     for (const k of keys) {
-      if (k.endsWith('|swarm-wall')) return true
+      if (k.endsWith('|swarm-wall') || k.endsWith(MADE_HELD)) return true
       const row = await request(db.transaction(META, 'readonly').objectStore(META).get(k)) as { value?: unknown } | undefined
       const v = row?.value
       const tagged = v && typeof v === 'object' && !Array.isArray(v) ? v as { real?: unknown; grant?: unknown } : null

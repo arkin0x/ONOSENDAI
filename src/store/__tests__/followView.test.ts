@@ -31,6 +31,7 @@ import { useCyberspace } from '../useCyberspace'
 import { useTerrain } from '../useTerrain'
 import { useWalk } from '../useWalk'
 import { useScan } from '../useScan'
+import { useShards } from '../useShards'
 import { useBuilder } from '../useBuilder'
 import { useDemo } from '../useDemo'
 import { useRegion } from '../useRegion'
@@ -38,7 +39,7 @@ import { useTutorial } from '../useTutorial'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { currentPadMode, enterTerrainMode, recall } from '../padMode'
 import { resetModes } from '../modeOrder'
-import { letGo, letGoLanded, lineUpHop, openFreeView, openViewAt, pressView, toggleScanVisor, viewKey, viewSlotRecalls } from '../viewToggle'
+import { letGo, letGoLanded, lineUpHop, openFreeView, openViewAt, pressView, pressViewInGo, toggleScanVisor, viewKey, viewSlotRecalls } from '../viewToggle'
 import { aloft, followZoom, following, steerNow, toolsRest, useFollowView, zoomFollow } from '../followView'
 import { followLook } from '../../lib/followLook'
 import { useToast } from '../useToast'
@@ -169,44 +170,103 @@ describe('a stray gesture on a ride or in the air (review of #1396)', () => {
     ['the steps a ride lands in', { rideHops: 2 }, { rideHops: 0 }],
     ['a jump', { falling: true }, { falling: false }],
   ] as const) {
-    it(`${what} goes on, GO with it, and VIEW lets go once you have landed`, () => {
+    it(`${what} goes on, GO with it; the drag still held as you land lets go`, () => {
       pressView()
       useWalk.setState(up)
       const before = chain()
-      let then = 0
       expect(aloft()).toBe(true)
-      expect(letGo(() => { then++ })).toBe(false)
-      expect(letGo()).toBe(false)
-      for (let i = 0; i < 5; i++) expect(letGoLanded()).toBe(false)
+      expect(letGo(null, true)).toBe(false)
+      for (let i = 0; i < 5; i++) expect(letGoLanded(true)).toBe(false)
+      expect(followLook.asked).toBe(true)
       expect(following()).toBe(true)
       expect(currentPadMode()).toBe('terrain')
       expect(useWalk.getState()).toMatchObject(up)
       expect(chain()).toEqual(before)
-      expect(then).toBe(0)
       useWalk.setState(down)
-      expect(letGoLanded()).toBe(true)
+      expect(letGoLanded(true)).toBe(true)
       expect(currentPadMode()).toBe('view')
-      expect(then).toBe(1)
-      expect(letGoLanded()).toBe(false)
+      expect(letGoLanded(true)).toBe(false)
       expect(followLook.asked).toBe(false)
+    })
+    it(`${what}: the finger lifted, it is forgotten, and you land behind you with your controls`, () => {
+      pressView()
+      useWalk.setState(up)
+      letGo(null, true)
+      followLook.yaw = 1
+      expect(letGoLanded(true)).toBe(false)
+      expect(letGoLanded(false)).toBe(false)
+      expect(followLook).toEqual({ asked: false, yaw: 0, pitch: 0 })
+      useWalk.setState(down)
+      // Another finger down since: not the one that asked.
+      for (let i = 0; i < 5; i++) expect(letGoLanded(true)).toBe(false)
+      expect(following()).toBe(true)
+      expect(currentPadMode()).toBe('terrain')
+    })
+    it(`${what}: an arrow, the wheel or two fingers do nothing, then or later`, () => {
+      pressView()
+      useWalk.setState(up)
+      let then = 0
+      expect(letGo(() => { then++ })).toBe(false)
+      expect(followLook.asked).toBe(false)
+      useWalk.setState(down)
+      expect(letGoLanded(false)).toBe(false)
+      expect(then).toBe(0)
+      expect(following()).toBe(true)
+    })
+  }
+  for (const heldOn of [false, true]) {
+    it(`a drag on a ride, a look back along your chain, and back once landed: nothing lets go late (${heldOn ? 'the finger still down' : 'lifted'})`, () => {
+      pressView()
+      expect(following()).toBe(true)
+      useWalk.setState({ riding: true })
+      letGo(null, true)
+      // The CHAIN chip stepped back: the index is what it sets.
+      useCyberspace.setState({ exploreIndex: 0 })
+      expect(S().atHead()).toBe(false)
+      expect(following()).toBe(false)
+      expect(letGoLanded(heldOn)).toBe(false)
+      expect(followLook.asked).toBe(false)
+      useWalk.setState({ riding: false })
+      useCyberspace.setState({ exploreIndex: null })
+      expect(following()).toBe(true)
+      for (let i = 0; i < 5; i++) expect(letGoLanded(heldOn)).toBe(false)
+      expect(following()).toBe(true)
+      expect(currentPadMode()).toBe('terrain')
     })
   }
   it('VIEW pressed meanwhile is GO, and nothing lets go later', () => {
     pressView()
     useWalk.setState({ falling: true })
-    letGo()
+    letGo(null, true)
     followLook.yaw = 1
     pressView()
     expect(following()).toBe(false)
-    expect(followLook).toMatchObject({ asked: false, yaw: 0, pitch: 0, then: null })
+    expect(followLook).toEqual({ asked: false, yaw: 0, pitch: 0 })
     useWalk.setState({ falling: false })
-    expect(letGoLanded()).toBe(false)
+    expect(letGoLanded(true)).toBe(false)
     expect(currentPadMode()).toBe('terrain')
   })
   it('on the ground it lets go at once', () => {
     pressView()
     expect(letGo()).toBe(true)
     expect(currentPadMode()).toBe('view')
+  })
+})
+
+describe('the mode button and V with something lined up to place (a phone on its side keeps the button)', () => {
+  it('neither changes the view, in GO or behind you; with nothing lined up both do', () => {
+    const key = () => viewKey(() => false)
+    for (const press of [pressViewInGo, key]) for (const behind of [false, true]) {
+      useFollowView.setState({ on: behind })
+      // Only read: set for real with no cards mounted it would start BUILD, where over MAIN nothing changes mode (store/mainPlace.ts).
+      const lined = vi.spyOn(useShards, 'getState').mockReturnValue({ ...useShards.getState(), pending: {} as never })
+      press()
+      lined.mockRestore()
+      expect(useFollowView.getState().on).toBe(behind)
+      expect(currentPadMode()).toBe('terrain')
+      press()
+      expect(useFollowView.getState().on).toBe(!behind)
+    }
   })
 })
 

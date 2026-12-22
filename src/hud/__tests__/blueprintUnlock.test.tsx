@@ -66,15 +66,15 @@ import { fromYours } from '../../test/standAt'
 import { useTerrain } from '../../store/useTerrain'
 import { useToast } from '../../store/useToast'
 import { useBagOpen } from '../../terrain/bagOpen'
-import { CATCH_UP_MAX, batchBlueprintUnlocks, markUnlockPlayed, noteUnlockOnScreen, orderQueue, dismissBlueprintBatch, catchUpCards, catchUpDone, holdBlueprintUnlocks, raiseBlueprintUnlock, resetBlueprintUnlocks, runBlueprintCatchUp, useBlueprintUnlock } from '../../store/blueprintUnlock'
-import { COMPILER_CARD_ID, COMPILER_FOUND, COMPILER_GIFT, POD_GIFT, QUARRY_CARD_ID, grantCompilerIfDue, grantGiftIfDue, grantQuarryIfDue } from '../../lib/blueprint/gameBlueprint'
+import { CATCH_UP_MAX, batchBlueprintUnlocks, markUnlockPlayed, noteUnlockOnScreen, orderQueue, dismissBlueprintBatch, catchUpCards, catchUpDone, holdBlueprintUnlocks, inOneNotice, newUnlockBatch, raiseBlueprintUnlock, resetBlueprintUnlocks, runBlueprintCatchUp, useBlueprintUnlock } from '../../store/blueprintUnlock'
+import { COMPILER_CARD_ID, COMPILER_FOUND, COMPILER_GIFT, POD_GIFT, QUARRY_CARD_ID, QUARRY_GIFT, grantCompilerIfDue, grantGiftIfDue, grantQuarryIfDue } from '../../lib/blueprint/gameBlueprint'
 import { CHRONITE, FERROVEIN, GLOWCORE, RUSTBAND } from '../../lib/blueprint/recipes'
 import { POD_CARD_ID } from '../../lib/blueprint/gameCard'
 import { fullView } from '../../lib/blueprint/format'
 import { hiddenCount } from '../../lib/blueprint/draw'
 import { REVEAL_MS, REVEAL_STEPS, assembledView, assemblyOrder, firstStep } from '../../lib/blueprint/unlockReveal'
 import { sfx } from '../../lib/sfx'
-import { BlueprintUnlockExamine, BlueprintUnlockLine, NEW_BLUEPRINT_LABEL, OPEN_LABEL, bagOpenedByChip, closeBagOpenedByChip, openOfferedByKey, openUnlockByKey, resetUnlockAnnounced, useBlueprintUnlockWatch } from '../BlueprintUnlockChip'
+import { BlueprintUnlockExamine, BlueprintUnlockLine, NEW_BLUEPRINT_LABEL, OPEN_LABEL, bagOpenedByChip, closeBagOpenedByChip, openOfferedByKey, openUnlockByKey, resetUnlockAnnounced, unlockName, useBlueprintUnlockWatch } from '../BlueprintUnlockChip'
 
 const pic = 'data:image/png;base64,iVBORw0KGgo='
 const draw = async () => ({ iso: pic, z: pic })
@@ -864,26 +864,20 @@ describe('the catch-up for blueprints held from before', () => {
 })
 
 describe('several taken at once (TAKE ALL) are one batch', () => {
-  it('each carries its place among them, capped at the 8 most recent; one alone has no count', () => {
+  it('they are one batch however many, with no place among them; one alone is as one found by itself', () => {
     const end = batchBlueprintUnlocks()
     for (let i = 0; i < 11; i++) raiseBlueprintUnlock({ rowKey: `t/${i}`, owner: 't', found: `f${i}` })
     // Nothing until the whole take is done.
     expect(waiting()).toEqual([])
     end()
     end()
-    expect(waiting()).toEqual([3, 4, 5, 6, 7, 8, 9, 10].map((i) => `t/${i}`))
     const q = useBlueprintUnlock.getState().queue
-    expect(q[0].of).toEqual({ n: 1, total: 8 })
-    expect(q[7].of).toEqual({ n: 8, total: 8 })
-    expect(new Set(q.map((u) => u.batch)).size).toBe(1)
-    // The three past the cap have no plate, now or later: they stay NEW in the bag.
-    expect(raiseBlueprintUnlock({ rowKey: 't/0', owner: 't', found: 'f0' })).toBe(false)
-    // One card taken by itself: no count.
+    expect(q).toHaveLength(11)
+    expect(q.every((u) => inOneNotice(u, q[0]) && u.of === undefined)).toBe(true)
     const one = batchBlueprintUnlocks()
     raiseBlueprintUnlock({ rowKey: 't/20', owner: 't', found: 'f20' })
     one()
-    expect(useBlueprintUnlock.getState().queue[8]).toMatchObject({ rowKey: 't/20' })
-    expect(useBlueprintUnlock.getState().queue[8].of).toBeUndefined()
+    expect(useBlueprintUnlock.getState().queue.filter((u) => inOneNotice(u, useBlueprintUnlock.getState().queue[11])).map((u) => u.rowKey)).toEqual(['t/20'])
   })
 
   it('Esc puts away every plate waiting from that batch at once, and only that batch; ✕ only the one', async () => {
@@ -915,6 +909,85 @@ describe('several taken at once (TAKE ALL) are one batch', () => {
     expect(useBlueprints.getState().cards.filter((c) => c.owner === pk)).toHaveLength(2)
     expect(played).toHaveBeenCalledTimes(1)
     await m.unmount()
+  })
+})
+
+describe('several earned at the same moment are one notice (2026-12-22)', () => {
+const words = (m: Mounted, cls: string): string => textOf(m.all().find((x) => x.props.className === cls)!)
+  const earnTwo = async (pk: string): Promise<void> => {
+    const release = holdBlueprintUnlocks()
+    await grantQuarryIfDue(pk, { [RUSTBAND]: 1 }, draw)
+    await grantCompilerIfDue(pk, { [RUSTBAND]: 1 }, draw)
+    release()
+  }
+
+  it('one plate counts and names them, with one moment; OPEN shows the list at the first, no sheet, and none is left', async () => {
+    const pk = fresh()
+    await as(pk)
+    await earnTwo(pk)
+    const m = await mount(createElement(Stack))
+    expect(words(m, 'bp-unlock__kicker')).toBe('2 NEW BLUEPRINTS')
+    expect(words(m, 'bp-unlock__name')).toBe('The Compiler, The Quarry Charge')
+    await settled()
+    expect(textOf(status(m))).toBe('You found 2 blueprints')
+    await m.press(OPEN_LABEL)
+    expect(useTerrain.getState().sheet).toBe(true)
+    expect(useBagOpen.getState()).toMatchObject({ tab: 'blueprints', focus: `${pk}/${COMPILER_CARD_ID}` })
+    expect(examined(m)).toBeUndefined()
+    expect(waiting()).toEqual([])
+    expect(played).toHaveBeenCalledTimes(1)
+    await m.unmount()
+  })
+
+  it('✕ puts all of them away; the next one earned, by itself, has the plate it always had', async () => {
+    const pk = fresh()
+    await as(pk)
+    await earnTwo(pk)
+    const m = await mount(createElement(Stack))
+    await m.press('✕')
+    expect(waiting()).toEqual([])
+    await grantGiftIfDue(POD_GIFT, pk, { [CHRONITE]: 1 }, draw)
+    await settled()
+    expect(words(m, 'bp-unlock__kicker')).toBe(NEW_BLUEPRINT_LABEL)
+    expect(words(m, 'bp-unlock__name')).toBe('The Swarm Pod')
+    await m.unmount()
+  })
+
+  it('one whose pictures came late, after the plate was let up, joins it and replays nothing', async () => {
+    const pk = fresh()
+    await as(pk)
+    const batch = newUnlockBatch()
+    await grantGiftIfDue(COMPILER_GIFT, pk, { [RUSTBAND]: 1 }, draw, batch)
+    const m = await mount(createElement(Stack))
+    expect(words(m, 'bp-unlock__kicker')).toBe(NEW_BLUEPRINT_LABEL)
+    await grantGiftIfDue(QUARRY_GIFT, pk, { [RUSTBAND]: 1 }, draw, batch)
+    await settled()
+    expect(words(m, 'bp-unlock__kicker')).toBe('2 NEW BLUEPRINTS')
+    expect(played).toHaveBeenCalledTimes(1)
+    await m.unmount()
+  })
+
+  it('more than two are the first and how many more, on a deck; every name is in what a screen reader hears', async () => {
+    expect([unlockName(['A']), unlockName(['A', 'B']), unlockName(['A', 'B', 'C'])]).toEqual(['A', 'A, B', 'A and 2 more'])
+    const pk = fresh()
+    await as(pk)
+    const release = holdBlueprintUnlocks()
+    await grantQuarryIfDue(pk, { [RUSTBAND]: 1 }, draw)
+    await grantCompilerIfDue(pk, { [RUSTBAND]: 1 }, draw)
+    await grantGiftIfDue(POD_GIFT, pk, { [CHRONITE]: 1 }, draw)
+    release()
+    const m = await mount(createElement(Stack))
+    const all = waiting().length
+    expect(words(m, 'bp-unlock__kicker')).toBe(`${all} NEW BLUEPRINTS`)
+    expect(words(m, 'bp-unlock__name')).toMatch(new RegExp(`^The Compiler and ${all - 1} more$`))
+    expect(m.all().filter((x) => String(x.props.className).includes('bp-unlock__under'))).toHaveLength(2)
+    expect(String(m.all().find((x) => x.props.className === 'bp-unlock__open')!.props['aria-label'])).toMatch(/The Compiler, .*The Swarm Pod/)
+    await m.unmount()
+  })
+
+  it('the catch-up keeps a chip each', () => {
+    const u = { owner: 'c', found: '', played: false, batch: 1, catchUp: true }
+    expect(inOneNotice({ ...u, rowKey: 'c/1' }, { ...u, rowKey: 'c/2' })).toBe(false)
   })
 })
 
@@ -985,16 +1058,13 @@ describe('tool blueprints first (owner, 2026-12-17: "tool blueprints should be p
     expect(orderQueue([u('o/3'), u('o/1'), u(tool('o', 'missile')), u('o/2')]).map((x) => x.rowKey)).toEqual([tool('o', 'missile'), 'o/3', 'o/1', 'o/2'])
   })
 
-  it('a batch (TAKE ALL) puts its tools first and numbers them so; the tools are kept within the cap of 8', () => {
+  it('a batch (TAKE ALL) puts its tools first', () => {
     const end = batchBlueprintUnlocks()
-    for (let i = 0; i < 10; i++) raiseBlueprintUnlock({ rowKey: `b/${i}`, owner: 'b', found: `f${i}` })
+    for (let i = 0; i < 3; i++) raiseBlueprintUnlock({ rowKey: `b/${i}`, owner: 'b', found: `f${i}` })
     raiseBlueprintUnlock({ rowKey: tool('b', 'swarm-pod'), owner: 'b', found: 'pod' })
     raiseBlueprintUnlock({ rowKey: tool('b', 'compiler'), owner: 'b', found: 'compiler' })
     end()
-    expect(waiting()).toEqual([tool('b', 'compiler'), tool('b', 'swarm-pod'), 'b/4', 'b/5', 'b/6', 'b/7', 'b/8', 'b/9'])
-    const q = useBlueprintUnlock.getState().queue
-    expect(q[0].of).toEqual({ n: 1, total: 8 })
-    expect(q[1].of).toEqual({ n: 2, total: 8 })
+    expect(waiting()).toEqual([tool('b', 'compiler'), tool('b', 'swarm-pod'), 'b/0', 'b/1', 'b/2'])
   })
 
   it('the catch-up: the tools first, always among the 8, then the most recent of the rest, oldest first', () => {

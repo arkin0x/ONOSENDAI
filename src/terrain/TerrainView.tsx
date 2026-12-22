@@ -40,15 +40,19 @@ import { SwarmTuningPanel } from './SwarmTuningPanel'
 import { SwarmProfileChips } from './SwarmProfileChips'
 import { useSwarmProfile } from '../lib/swarm/swarmProfiles'
 import { useSwarm } from '../store/useSwarm'
+import { useBlueprintsUnseen } from '../store/blueprintsUnseen'
 import { LAUNCH_SPINUP_MS } from '../lib/swarm/swarmRules'
 import { HeldFlare } from './HeldFlare'
 import { HeldShard } from './HeldShard'
 import { HeldGenesis, genesisInHand } from './HeldGenesis'
+import { craftInHand, HeldCraft } from './HeldCraft'
+import { crafted } from '../lib/materials/craft/cells'
 import { DIP_MS, useThrottledBump } from './heldDip'
 import { GOLD_BLOCK_ID, GOLD_TILE } from './terrainMaterial'
 import quarryIcon from '../assets/quarry-charge.png'
-import compilerHead from '../assets/compiler-head.png'
-import podIcon from '../assets/swarm-pod.png'
+import { compilerArt, podArt, salvageArt } from './salvageArt'
+import { SalvageCard, openSalvageCard, salvageFace } from './SalvageCard'
+import { salvageName } from '../lib/salvage/salvage'
 import auroraIcon from '../assets/aurora.png'
 import { SURVEY_WAITS, cardChunkHere, cellInReach, developOffered, headNow, offsetOf, podInHand, surveyTarget as targetNow, surveyWaits, terrainSession, useTerrain } from '../store/useTerrain'
 import { backToLatest, inMainHistory } from '../store/mainHistory'
@@ -175,7 +179,8 @@ export function surveyTarget(): string | null {
  * the world and never blooms. It sways while a walk is under way and dips
  * when a block is mined or placed. Hidden with an empty slot or none left.
  * A glowing block glows in hand, and tints the screen's edges (HeldGlow.tsx).
- * The Genesis shard's cube is drawn as the placed block is instead (HeldGenesis.tsx).
+ * The Genesis shard's cube is drawn as the placed block is instead (HeldGenesis.tsx), and a crafted material as its own
+ * piece (HeldCraft.tsx).
  */
 export function HeldBlock(): JSX.Element | null {
   const inv = useTerrain((s) => s.inventory)
@@ -190,7 +195,7 @@ export function HeldBlock(): JSX.Element | null {
   if (!k) return null
   // The Genesis shard: its gold strips reflect the sky, which a picture cannot, so its canvas draws it as the placed
   // block is (HeldGenesis.tsx, mounted by TerrainView while you own one); here only its glow.
-  if (k.index === GOLD_TILE) return <>{glow && <HeldVignette look={glow} />}{glow && <HeldHalo look={glow} />}</>
+  if (k.index === GOLD_TILE || crafted(k.id)) return <>{glow && <HeldVignette look={glow} />}{glow && <HeldHalo look={glow} />}</>
   const face = (f: number): CSSProperties => ({ backgroundColor: k.color, backgroundImage: `url(${tileUrl(k, f)})` })
   return (
     <>
@@ -414,12 +419,13 @@ function BagResources(): JSX.Element {
   const me = useCyberspace((s) => s.identity.pubkey)
   const burningNow = useFlares((s) => (s.own?.owner === me ? s.own.block : null))
   const pod = ownsPodOf(inv)
+  const salvage = salvageFace(inv.salvage)
   // The Aurora's tile once any are held (store/useAuroras.ts): those in the bag, the ones standing in a room not counted.
   useAuroras((st) => st.version)
   const auroraHeld = aurorasHeld(inv)
   const auroraFree = aurorasFree(auroraHeld, useCyberspace.getState().identity.pubkey)
   const ships = SHIP_KINDS.filter((k) => ownsShip(inv, k.id))
-  const tools = compiler || charges || pod || flareBlocks.length > 0 || auroraHeld > 0 || ships.length > 0
+  const tools = compiler || charges || pod || !!salvage || flareBlocks.length > 0 || auroraHeld > 0 || ships.length > 0
   return (
     <>
       {tools && (
@@ -427,8 +433,8 @@ function BagResources(): JSX.Element {
           <BagSection word={MINING_TOOLS} status={refusal} />
           <div className="terrain-sheet__grid terrain-sheet__grid--tools">
             {compiler && (
-              <button className={`terrain-kind terrain-kind--compiler${isCompiler(inv.hotbar[inv.slot]) ? ' is-on' : ''}${compilerUp ? ' is-lifted' : ''}`} onClick={() => chooseCompiler()} {...bagDragProps(COMPILER, chooseCompiler, () => chooseCompiler())} aria-label={inv.hotbar.some(isCompiler) ? 'The Compiler: choose it' : 'The Compiler: equip it'}>
-                <Chamfer size={64}><img className="compiler-art" src={compilerHead} alt="" aria-hidden draggable={false} /></Chamfer>
+              <button className={`terrain-kind terrain-kind--compiler${isCompiler(inv.hotbar[inv.slot]) ? ' is-on' : ''}${compilerUp ? ' is-lifted' : ''}`} onClick={() => chooseCompiler()} {...bagDragProps({ ...COMPILER, art: compilerArt(inv) }, chooseCompiler, () => chooseCompiler())} aria-label={inv.hotbar.some(isCompiler) ? 'The Compiler: choose it' : 'The Compiler: equip it'}>
+                <Chamfer size={64}><img className="compiler-art" src={compilerArt(inv)} alt="" aria-hidden draggable={false} /></Chamfer>
                 <span className="terrain-kind__name">Compiler</span>
                 <span className="terrain-kind__count" aria-hidden="true">{'\u00a0'}</span>
               </button>
@@ -442,7 +448,7 @@ function BagResources(): JSX.Element {
             )}
             {pod && (
               <button className={`terrain-kind terrain-kind--quarry terrain-kind--pod${missilesHeld(inv) === 0 ? ' is-out' : ''}${isPod(inv.hotbar[inv.slot]) ? ' is-on' : ''}`} onClick={() => tileToSlot(POD_ID)} aria-label={`The Swarm Pod, ${missilesHeld(inv)} missiles: ${inv.hotbar.some(isPod) ? 'choose it' : 'equip it'}`}>
-                <Chamfer size={64}><img className="terrain-kind__pod-art" src={podIcon} alt="" aria-hidden draggable={false} /></Chamfer>
+                <Chamfer size={64}><img className="terrain-kind__pod-art" src={podArt(inv)} alt="" aria-hidden draggable={false} /></Chamfer>
                 <span className="terrain-kind__name">Swarm Pod</span>
                 <span className="terrain-kind__count">{missilesHeld(inv)}</span>
               </button>
@@ -454,6 +460,13 @@ function BagResources(): JSX.Element {
                 <span className="terrain-kind__count" aria-hidden="true">{'\u00a0'}</span>
               </button>
             ))}
+            {salvage && (
+              <button className="terrain-kind terrain-kind--salvage" onClick={openSalvageCard} aria-haspopup="dialog" aria-label={salvage.count ? `${salvageName(salvage.tier)}, ${salvage.count} to fit` : 'Salvage'} title="Salvage: on the Compiler and the Swarm Pod">
+                <Chamfer size={64}><img className="terrain-kind__salvage-art" src={salvageArt(salvage.tier)} alt="" aria-hidden draggable={false} /></Chamfer>
+                <span className="terrain-kind__name">{salvage.count ? salvageName(salvage.tier) : 'Salvage'}</span>
+                <span className="terrain-kind__count">{salvage.count || '\u00a0'}</span>
+              </button>
+            )}
             {auroraHeld > 0 && (
               <button className={`terrain-kind terrain-kind--aurora${auroraFree === 0 ? ' is-out' : ''}${isAurora(inv.hotbar[inv.slot]) ? ' is-on' : ''}`} onClick={() => tileToSlot(AURORA_ID)} aria-label={`The Aurora, ${auroraFree} free: ${inv.hotbar.some(isAurora) ? 'choose it' : 'equip it'}`}>
                 <Chamfer size={64}><img className="terrain-kind__aurora-art" src={auroraIcon} alt="" aria-hidden draggable={false} /></Chamfer>
@@ -571,7 +584,7 @@ function tileToSlot(id: number, slot?: number): void {
 /** What the Quarry Charges' tile carries when it is picked up. */
 const CHARGES: BagLoad = { kind: 'charges' }
 /** What the Compiler's tile carries when it is picked up. */
-const COMPILER: BagLoad = { kind: 'compiler' }
+const COMPILER = { kind: 'compiler' } as const satisfies BagLoad
 
 /**
   * The Quarry Charges' tile, as a block's (tileToSlot): dropped on a slot, into it (owner, 2026-12-05: "we should be
@@ -622,6 +635,7 @@ function BagCard(): JSX.Element {
   }, [])
   // A badge earned that BADGES has not shown yet: a dot on its button (hud/BadgesPanel.tsx).
   const badgesNew = useBadgesUnseen()
+  const blueprintsNew = useBlueprintsUnseen()
   const shown = BAG_TABS.find((t) => t.id === tab)
   const Panel = shown?.Panel ?? BAG_ICON_TABS.find((t) => t.id === tab)?.Panel ?? BagResources
   return (
@@ -648,6 +662,7 @@ function BagCard(): JSX.Element {
           {BAG_TABS.map((t) => (
             <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} data-tab={t.id} className={`terrain-sheet__tab${tab === t.id ? ' is-on' : ''}`} onClick={() => showTab(t.id)} title={t.id === 'make' ? 'Make something new (B)' : undefined}>
               {t.word}
+              {t.id === 'blueprints' && blueprintsNew && <span className="notif__dot terrain-sheet__icondot terrain-sheet__tabdot" role="img" aria-label="New" />}
               {/* MAKE's key, B, printed with a mouse (a touch screen shows none). */}
               {t.id === 'make' && <kbd className="terrain-key terrain-key--desktop terrain-sheet__tabkey" aria-hidden>B</kbd>}
             </button>
@@ -754,7 +769,9 @@ export function TerrainView({ covered = false }: { covered?: boolean }): JSX.Ele
   const genesis = useTerrain((s) => genesisInHand(s.inventory))
   // A ship in the chosen slot holds nothing in the hand; seated, its cockpit is drawn over the scene (ShipCockpit.tsx).
   const ship = useTerrain((s) => isShip(s.inventory.hotbar[s.inventory.slot]))
-  return active ? <><ShipCockpit />{owns && <HeldCompiler shown={compiler} />}{ownsCharges && <HeldCharge shown={charge} />}{ownsPod && <HeldLaunchPanel shown={pod} />}{!charge && !compiler && !pod && !ship && <HeldBlock />}{ownsGenesis && <HeldGenesis shown={genesis} />}<HeldFlare /><HeldShard /><TerrainScreen covered={covered} /></> : null
+  // A crafted material in hand (HeldCraft.tsx), from the first one held this visit.
+  const craft = useTerrain((s) => craftInHand(s.inventory))
+  return active ? <><ShipCockpit />{owns && <HeldCompiler shown={compiler} />}{ownsCharges && <HeldCharge shown={charge} />}{ownsPod && <HeldLaunchPanel shown={pod} />}{!charge && !compiler && !pod && !ship && <HeldBlock />}{ownsGenesis && <HeldGenesis shown={genesis} />}<HeldCraft id={craft} /><HeldFlare /><HeldShard /><TerrainScreen covered={covered} /></> : null
 }
 
 /** A press held longer than this is not a tap: it does not mine. */
@@ -1328,7 +1345,7 @@ export function terrainKeys(on: EventTarget): () => void {
     const cardsG = e.code === 'KeyG' && useSurveyCard.getState().open !== null
     if (HISTORY_BACK_CODES.has(e.code) && !cardsG && inMainHistory()) { take(); if (!e.repeat) backToLatest(); return }
     const slot = slotKey(e.code)
-    if (slot !== null) { take(); if (!e.repeat) tapSlot(slot); return }
+    if (slot !== null) { take(); if (!e.repeat) tapSlot(slot, following()); return }
     // K: the prize strip's TAKE ALL, while it shows (PrizePanel.tsx takeAllByKey); otherwise left alone.
     if (e.code === TAKE_ALL_CODE && !e.repeat && !following() && takeAllByKey()) { take(); return }
     // Space with G held: SAVED CHUNKS, never a jump (its repeats taken too). Otherwise noted, and left to WALK's jump.
@@ -1632,6 +1649,7 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
         <TerrainDock />
         <InventorySheet />
         <PrizeCard />
+        <SalvageCard />
         <PrizePicker here={here} />
         <PrizeFlights />
         <SurveyCard />

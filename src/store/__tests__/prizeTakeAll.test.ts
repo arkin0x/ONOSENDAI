@@ -81,14 +81,14 @@ describe('TAKE ALL on the prize strip', () => {
     useBlueprints.setState({ owner: A, loadedFor: A, toys: [toolToy('quarry-charge'), toolToy('compiler'), shardToy()] })
     const items = Object.keys(useInventory.getState().items).length
     const charges = T().inventory.charges ?? 0
-    PrizePanel.takeAllWithFlight(useBlueprints.getState().toys)
+    await PrizePanel.takeAllWithFlight(useBlueprints.getState().toys)
     expect(useBlueprints.getState().toys).toHaveLength(0)
     expect(T().inventory.charges).toBe(charges + 7)
     expect(T().inventory.compiler).toBe('made')
     expect(Object.keys(useInventory.getState().items).length).toBe(items + 1)
     expect(T().message).toMatch(/Quarry Charges: slot \d\./)
     // A second press finds nothing left, so nothing is credited twice.
-    PrizePanel.takeAllWithFlight(useBlueprints.getState().toys)
+    await PrizePanel.takeAllWithFlight(useBlueprints.getState().toys)
     expect(T().inventory.charges).toBe(charges + 7)
     expect(Object.keys(useInventory.getState().items).length).toBe(items + 1)
   })

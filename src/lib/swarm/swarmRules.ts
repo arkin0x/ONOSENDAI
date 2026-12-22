@@ -26,6 +26,9 @@
  * Pure: nothing here reads a store, the DOM or three.
  */
 
+import { SALVAGE_SHARES } from '../salvage/salvage'
+import { isMade } from '../terrain/blocks'
+
 /* ---- The owner's tuning. Each ruling changes one line. ---- */
 /** The spin-up, ms: the hold bar fills over it before the first missile (RULED 12-14). */
 export const LAUNCH_SPINUP_MS = 3000
@@ -44,7 +47,7 @@ export const MISSILE_BATTERY_COUNT = 400
 /** How far from the reticle's block a missile may aim, in cells (owner, 2026-12-16 after his preview test: halved, 4, or 8 at most). */
 export const MISSILE_SCATTER = 4
 /** Salvage tier I (RULED 12-14): the chance a strike brings one block it took back as a drop, once a missile (owner, 2026-12-18). */
-export const SALVAGE_SHARE = 0.25
+export const SALVAGE_SHARE = SALVAGE_SHARES[1]
 /**
  * Decision 1, griefing (default C, the recommendation):
  * - 'A': a standard take everywhere;
@@ -69,8 +72,8 @@ export const FLY_ON_CELLS = 16
 /** The rare band, Voidpearl to Genesis shard (DECK-0009 §3.9): never Glowcore (decision 5 B, not C). */
 export const RARE_BAND: ReadonlySet<number> = new Set([193, 194, 195, 43, 196, 192, 197])
 
-/** Whether a block is one decision 5 always loosens. */
-export const alwaysLoose = (id: number): boolean => RARE_ALWAYS_LOOSE && RARE_BAND.has(id)
+/** Whether a block is one decision 5 always loosens. A crafted one is too: a Thruster has a Glowcore in it. */
+export const alwaysLoose = (id: number): boolean => RARE_ALWAYS_LOOSE && (RARE_BAND.has(id) || isMade(id))
 
 /** A small seeded generator (mulberry32): the same seed, the same numbers, so a swarm can be replayed exactly. */
 export function seeded(seed: number): () => number {
@@ -117,8 +120,8 @@ export function scatterOffset(rand: () => number, radius: number, right: readonl
 
 export type Cell = readonly [number, number, number]
 
-/** One cell a strike empties: `loose` when its block floats free as a drop (salvage, or a rare block). */
-export interface StruckCell { at: [number, number, number]; loose: boolean }
+/** One cell a strike empties: `loose` when its block floats free as a drop (salvage, or a rare block), `salvaged` when it was salvage's roll that did it. */
+export interface StruckCell { at: [number, number, number]; loose: boolean; salvaged?: true }
 
 /**
  * Why a missile cleared nothing: its cell already empty or only air ahead (`empty`), its block someone else's or in
@@ -187,6 +190,10 @@ export function planStrike(hit: Cell, read: (x: number, y: number, z: number) =>
     if (!solid(b) || resists(c) || blocked(c)) continue
     cells.push({ at: c, loose: alwaysLoose(b) })
   }
-  if (cells.length && rand() < salvage) cells[hitWhy ? Math.floor(rand() * cells.length) : 0].loose = true
+  if (cells.length && rand() < salvage) {
+    const back = cells[hitWhy ? Math.floor(rand() * cells.length) : 0]
+    back.loose = true
+    back.salvaged = true
+  }
   return { cells, burst: false, why: cells.length ? null : hitWhy }
 }

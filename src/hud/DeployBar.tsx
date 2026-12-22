@@ -116,7 +116,8 @@ import { noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { MAX_UNIT, type ShardModel } from 'sno-core/shards'
 import { formatCellSize, formatDistance } from 'sno-core/scale'
 import { clampWhole, fadeCap, fadeEndCap, fadeEndChosen, fadeEndRange, fadeStartRange, inscribedRadius, placingSpheres, sourceLocal, typedWhole, type AudioItem, type WholeRange } from '../lib/audioItem'
-import { CARDS_LOCAL_NOTE, cardsStayLocal, LINK_PROTECTED, SCAN_MAX_HEIGHT, autoRoomFor, bagRowsFor, ownDoors, deployBagMeter, plannedShard, posedForDeploy, type BagMeter, fillingChest, placedDoorHeight, movingId, placingChest, sealingDoor, lookModelOf, lookTagsFor, type LookChoice, aimedOf, atLastSpot, isProtected, pendingCorner, moneyRowShown, ownBagIn, pendingEmpty, pendingName, positionOf, regionOf, useShards, goesByReference, PORTAL_TOO_BIG, sentModel } from '../store/useShards'
+import { melodyWords } from '../store/melodySeal'
+import { CARDS_LOCAL_NOTE, cardsStayLocal, melodyStaysLocal, LINK_PROTECTED, SCAN_MAX_HEIGHT, autoRoomFor, bagRowsFor, ownDoors, deployBagMeter, plannedShard, posedForDeploy, type BagMeter, fillingChest, placedDoorHeight, movingId, placingChest, sealingDoor, lookModelOf, lookTagsFor, type LookChoice, aimedOf, atLastSpot, isProtected, pendingCorner, moneyRowShown, ownBagIn, pendingEmpty, pendingName, positionOf, regionOf, useShards, goesByReference, PORTAL_TOO_BIG, sentModel, claimableText, doorsBeside, type MyDeployment } from '../store/useShards'
 import { leadsToItself, portalDraftKey, usePlacesPortal, usePortalDraft } from '../store/portalDraft'
 import { useNudge } from '../store/nudge'
 import { cancelPortalSelect, confirmPortalSelect } from '../store/usePortals'
@@ -127,6 +128,7 @@ import { MAX_RIDDLE_LENGTH } from '../lib/hidden'
 import { BAG_SAFE_BYTES } from '../lib/bagSize'
 import { lookTagsSize, sealedLookLimit } from '../lib/sealedLooks'
 import { findCashuToken } from '../lib/cashu'
+import { tuneLine } from './melody/tuneLine'
 import { AXIS_BITS, SECTOR_HEIGHT, SECTOR_HINT, isSectorHint, searchExponent } from '../lib/hint'
 import { MAX_SCALE_EXP, deployPoint, type Position } from '../lib/space'
 import { buildAt, buildPlane, buildStepOf, moveStepOf } from '../lib/buildCursor'
@@ -891,6 +893,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const title = intoChest ? 'AIM' : moving ? (pending.type === 'shard' ? 'EDIT' : 'MOVE') : pending.type === 'shard' ? 'PLACE' : door ? 'HIDE DOOR' : pending.type === 'blueprint' ? 'LEAVE BLUEPRINT' : `HIDE ${pending.type.toUpperCase()}`
   // A blueprint card, or a chest with one inside, stays on this device until blueprints go live (useShards cardsStayLocal).
   const cardsLocal = cardsStayLocal(pending)
+  // So does a melody lock, until those go live (useShards melodyStaysLocal).
+  const melodyLocal = melodyStaysLocal(pending, mine)
   const name = pendingName(pending, shard)
   const empty = pendingEmpty(pending, shard)
   const working = status === 'working'
@@ -916,7 +920,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // and a blueprint card is left, not hidden (review of #1010). LOCAL, when
   // nothing will be published, is a tag on the title line, never on the button.
   const verb = placing ? (door ? 'PLACE DOOR' : 'PLACE CHEST') : intoChest ? 'PUT IN CHEST' : moving ? (pending.type === 'shard' ? 'EDIT' : 'MOVE') : pending.type === 'blueprint' ? 'LEAVE' : 'HIDE'
-  const stays = !placing && !intoChest && route !== 'cloud' && (moving ? !(live || movedPublished) : !(live && !cardsLocal))
+  const stays = !placing && !intoChest && route !== 'cloud' && (moving ? melodyLocal || !(live || movedPublished) : !(live && !cardsLocal && !melodyLocal))
 
   // ---- The status line (deploy/strip.ts). ----
   const strip = stripFor({
@@ -928,9 +932,10 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
     bagRefusal: meter?.refusal ? { line: bagTooBigLine(bagRows.length > 0, sealingId !== null), detail: meter.refusal } : null,
     placedHere: here && !working,
     roomName: sealing?.name ?? null,
+    guessable: sealing && pending.type === 'message' && claimableText(pending.text) && byMelody(mine, sealing.eventId) ? tuneLine(findCashuToken(pending.text) !== null ? 'sats' : 'nfts') : null,
     outsideStuck: leftOutOf && avoid.has(height) ? (height === leftOutOf.height ? leftOutOf.name : ownDoors(mine, me).find((d) => d.plane === plane && d.height === height && inRoom(d.at, d.height, cursor))?.name ?? leftOutOf.name) : null,
     chestName: intoChest ? chestName ?? '' : null,
-    cardsLocal: cardsLocal ? { note: CARDS_LOCAL_NOTE } : null,
+    cardsLocal: cardsLocal ? { note: CARDS_LOCAL_NOTE } : melodyLocal && live ? melodyWords() : null,
     leftRegion: moving && movedRegion !== null && region !== movedRegion,
     cut: !intoChest && fit.auto && fit.height === null ? fitNoteLine(fit.cause, autoMax, ceiling) : null,
     outside: !intoChest ? outsideTip : null,
@@ -1554,6 +1559,12 @@ function Pow({ e }: { e: number }): JSX.Element {
   return <>2<sup>{e}</sup></>
 }
 
+
+/** Whether a room of yours opens to a melody, by this door of it or another. */
+function byMelody(mine: readonly MyDeployment[], doorId: string): boolean {
+  const door = mine.find((m) => m.eventId === doorId)
+  return !!door && [door, ...doorsBeside(mine, door)].some((d) => !!d.chest?.melody)
+}
 
 /**
  * The bag's cards (lib/hidden.ts BagSettings), for every kind of thing, after

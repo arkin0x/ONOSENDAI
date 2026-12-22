@@ -176,9 +176,8 @@ describe('collecting a drop', () => {
     const left = Q().drops.length
     expect(left).toBeLessThan(n)
     expect(db.carryDrops).toHaveBeenCalledTimes(1)
-    const [, owner, inv, gone] = vi.mocked(db.carryDrops).mock.calls[0]
+    const [, owner, gone] = vi.mocked(db.carryDrops).mock.calls[0]
     expect(owner).toBe(A)
-    expect(inv).toEqual(T().inventory)
     // Only the drops carried are written (deleted), never every drop still floating (owner, 2026-12-03: frame drops).
     expect(gone).toHaveLength(n - left)
     for (const d of gone) { expect(had.has(d as Drop)).toBe(true); expect(Q().drops).not.toContain(d) }
@@ -189,6 +188,9 @@ describe('collecting a drop', () => {
     await settle(60)
     const d = await db.openTerrainDb()
     expect(tidyDrops(await (await vi.importActual<typeof import('../../lib/terrain/terrainDb')>('../../lib/terrain/terrainDb')).readDrops(d, A), Date.now())).toHaveLength(left)
+    // The bag as kept is the bag as it is, with what was carried in it.
+    expect(Object.values(T().inventory.counts).reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(n - left)
+    expect((await db.readOwner(d, A)).inventory.counts).toEqual(T().inventory.counts)
     d.close()
   })
 
@@ -231,7 +233,7 @@ describe('a prize goes to the identity that struck', () => {
     await openSurveyed()
     const before = T().inventory
     useBlueprints.setState({ toys: [toy(B, tool)] })
-    expect(takeToy(`${B}/t/${tool}`)).toBe(false)
+    expect(await takeToy(`${B}/t/${tool}`)).toBe(false)
     expect(T().message).toBe(NOT_YOURS_LINE)
     expect(useBlueprints.getState().toys).toHaveLength(1)
     expect(T().inventory).toEqual(before)
@@ -243,7 +245,7 @@ describe('a prize goes to the identity that struck', () => {
     // The identity on screen is B, but the field (and its inventory) is still A's.
     useCyberspace.setState({ identity: { pubkey: B, npub: '' } })
     setTerrainSession({ ...terrainSession!, owner: A })
-    expect(takeToy(`${B}/t/quarry-charge`)).toBe(false)
+    expect(await takeToy(`${B}/t/quarry-charge`)).toBe(false)
     expect(T().inventory.charges ?? 0).toBe(0)
   })
 
@@ -318,11 +320,11 @@ describe('while a field\'s saved inventory is still being read (review of #960)'
     const s = terrainSession!
     useBlueprints.setState({ toys: [toy(A, tool)] })
     s.kept = 'loading'
-    expect(takeToy(`${A}/t/${tool}`)).toBe(false)
+    expect(await takeToy(`${A}/t/${tool}`)).toBe(false)
     expect(T().message).toBe(NOT_LOADED_LINE)
     expect(useBlueprints.getState().toys).toHaveLength(1)
     s.kept = 'ready'
-    expect(takeToy(`${A}/t/${tool}`)).toBe(true)
+    expect(await takeToy(`${A}/t/${tool}`)).toBe(true)
     expect(useBlueprints.getState().toys).toHaveLength(0)
     if (tool === 'quarry-charge') expect(T().inventory.charges).toBe(7)
     else expect(T().inventory.compiler).toBe('made')
@@ -332,7 +334,7 @@ describe('while a field\'s saved inventory is still being read (review of #960)'
     await openSurveyed()
     terrainSession!.kept = 'memory'
     useBlueprints.setState({ toys: [toy(A, 'quarry-charge')] })
-    expect(takeToy(`${A}/t/quarry-charge`)).toBe(true)
+    expect(await takeToy(`${A}/t/quarry-charge`)).toBe(true)
     expect(T().inventory.charges).toBe(7)
     expect(T().message).toBe(MEMORY_ONLY_LINE)
   })

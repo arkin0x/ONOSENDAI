@@ -579,10 +579,6 @@ describe('the pad with the chain status strip up (it is a notice under the statu
       useNewcomer.setState({ record: { seen: [] } })
     }
   })
-
-  it('has no LOCAL / LIVE switch: it is in the chain chip (hud/LiveSwitch.tsx)', () => {
-    expect(drawn().some((b) => String(b.props.className ?? '').includes('touchmode'))).toBe(false)
-  })
 })
 
 /**

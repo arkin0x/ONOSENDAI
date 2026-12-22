@@ -123,11 +123,12 @@ async function openAgain(ev: NostrEvent, keyHex: string, b: BackInSight, refs: R
 }
 
 let watching = false
-/** Look whenever the view reaches further, the zoom changes, or you move. */
+/** Look whenever the view reaches further, you zoom out or move, or Cyberspace TV goes off. */
 export function watchComeBack(): void {
   if (watching) return
   watching = true
   useDrawReach.subscribe((s, was) => { if (s.reach > was.reach) look() })
+  useTv.subscribe((s, was) => { if (was.on && !s.on) look() })
   useCyberspace.subscribe((s, was) => { if (s.scaleExp > was.scaleExp || s.anchor !== was.anchor) look() })
 }
 

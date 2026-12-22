@@ -230,7 +230,8 @@ export class BagRoom {
       if (edge < all) all = edge
       if (s.name !== null && edge < (of.get(s.name) ?? Infinity)) of.set(s.name, edge)
     }
-    return (this.near = { here, of, all })
+    this.near = { here, of, all }
+    return this.near
   }
 
   /** How much more this bag may take in as things stand, with its share or without. */

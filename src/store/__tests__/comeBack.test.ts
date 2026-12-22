@@ -21,9 +21,10 @@ const w = vi.hoisted(() => ({
   relay: { up: true, asked: [] as string[][], bags: [] as unknown[], objects: new Map<string, unknown>() },
   kept: new Map<string, unknown>(),
   tv: { on: false },
+  tvListeners: new Set<(s: { on: boolean }, was: { on: boolean }) => void>(),
 }))
 vi.mock('../useCyberspace', () => ({ useCyberspace: { getState: () => w.cs, subscribe: (l: (s: unknown, was: unknown) => void) => { w.listeners.add(l); return () => {} } } }))
-vi.mock('../useTv', () => ({ useTv: { getState: () => w.tv } }))
+vi.mock('../useTv', () => ({ useTv: { getState: () => w.tv, subscribe: (l: (s: { on: boolean }, was: { on: boolean }) => void) => { w.tvListeners.add(l); return () => {} } } }))
 vi.mock('../useShards', () => ({ useShards: { getState: () => ({
   freshOf: () => [], dropStale: () => {}, addDiscovered: (items: Array<{ eventId: string }>) => { for (const h of items) w.screen.set(h.eventId, h) },
 }) } }))
@@ -142,8 +143,8 @@ describe('what made room for something nearer', () => {
     set({ scaleExp: 1 })
     await settle()
     expect(standing(first)).toBe(0)
-    w.tv.on = false
-    set({ scaleExp: 2 })
+    w.tv = { on: false }
+    for (const l of w.tvListeners) l(w.tv, { on: true })
     await vi.waitFor(() => { expect(standing(first)).toBe(20) }, { timeout: 10_000 })
   }, 60_000)
 })

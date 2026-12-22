@@ -68,17 +68,24 @@ export function airCellInto(out: Cell, ox: number, oy: number, oz: number, dx: n
   return true
 }
 
+/** The farthest the eye can be from the walk's gibson, on any axis, for the cells between to be your body, in blocks. */
+export const BODY_MAX = 64
+
 /**
  * The cells your body takes: the walk's gibson (`walker`), the cell the eye
  * is in (`eye`, a point in the raycast's frame), and every cell the line
  * between them crosses, so an eye a block or two over the feet keeps the
- * cells between clear too.
+ * cells between clear too. An eye farther off than BODY_MAX is no body of
+ * yours: the camera is still where you were for a frame after a landing far
+ * away, and the line to it is as many cells long.
  */
 export function bodyCells(walker: readonly [number, number, number], eye: readonly [number, number, number] | null): Cell[] {
   const out: Cell[] = [[walker[0], walker[1], walker[2]]]
   if (!eye) return out
   const add = (c: Cell): void => { if (!out.some((o) => o[0] === c[0] && o[1] === c[1] && o[2] === c[2])) out.push(c) }
-  const steps = Math.max(1, Math.ceil(4 * Math.max(Math.abs(eye[0] - walker[0]), Math.abs(eye[1] - walker[1]), Math.abs(eye[2] - walker[2]))))
+  const span = Math.max(Math.abs(eye[0] - walker[0]), Math.abs(eye[1] - walker[1]), Math.abs(eye[2] - walker[2]))
+  if (!(span <= BODY_MAX)) return out
+  const steps = Math.max(1, Math.ceil(4 * span))
   for (let n = 1; n <= steps; n++) {
     const t = n / steps
     add([0, 1, 2].map((a) => Math.floor(walker[a] + (eye[a] - walker[a]) * t + 0.5)) as Cell)

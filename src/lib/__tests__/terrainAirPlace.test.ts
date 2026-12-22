@@ -94,5 +94,7 @@ describe('a cell refused', () => {
   it('anywhere else open: none', () => {
     expect(airProblem([0, 3, 0], none, bodyCells([0, 0, 0], [0, 0.6, 0]))).toBeNull()
     expect(bodyCells([2, 2, 2], null)).toEqual([[2, 2, 2]])
+    // The camera still where you were as you land far away (a ride): no line of a billion cells, which froze the page.
+    expect(bodyCells([2 ** 30, 0, 0], [0, 1.6, 0])).toEqual([[2 ** 30, 0, 0]])
   })
 })

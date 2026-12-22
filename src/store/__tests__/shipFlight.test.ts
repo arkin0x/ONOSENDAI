@@ -426,6 +426,28 @@ describe('gravity', () => {
     expect(useWalk.getState().gravity).toBe(true)
   })
 
+  it('sat in as the first thing pressed on a page opened standing still: getting out in the air falls', async () => {
+    terrain()
+    floor(start)
+    useWalk.getState().setGravity(true)
+    useWalk.getState().enter({ noFall: true })
+    useCyberspace.setState({ screenAxes: AXES })
+    frame(16)
+    await wallsBuilt()
+    expect(enterShip(SKIFF)).toBe(true)
+    setThrottle(1)
+    face(0, 20)
+    frames(1500)
+    allStop()
+    frames(1500)
+    const up = rel(start)[1]
+    expect(up).toBeGreaterThan(2)
+    exitShip()
+    expect(useWalk.getState().gravity).toBe(true)
+    frames(3000)
+    expect(rel(start)[1]).toBeLessThan(up - 2)
+  })
+
   it('a switch made in the seat is kept for getting out, and nothing falls meanwhile', async () => {
     floor(start)
     await seated(false)

@@ -432,6 +432,8 @@ export interface WalkState {
  */
 export function shipGravityHold(hold: boolean, back = false): void {
   if (hold) {
+    // Sitting down is a press: the wait before a first press (walkPressed) is over, or getting out in the air would hang there.
+    walkPressed()
     if (!useWalk.getState().gravity) return
     useWalk.setState({ gravity: false })
     if (!useCyberspace.getState().walking) return

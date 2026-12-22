@@ -66,7 +66,7 @@ beforeEach(() => {
   localStorage.clear()
   Object.defineProperty(Object.prototype, 'getBoundingClientRect', { configurable: true, enumerable: false, writable: true, value: () => BOX })
   const listens = { addEventListener: () => undefined, removeEventListener: () => undefined }
-  vi.stubGlobal('window', { ...listens, innerWidth: 390, innerHeight: 844, matchMedia: (q: string) => ({ ...listens, matches: q === MENU_UNDER_CARD && upright }) })
+  vi.stubGlobal('window', { ...listens, setTimeout, clearTimeout, setInterval, clearInterval, innerWidth: 390, innerHeight: 844, matchMedia: (q: string) => ({ ...listens, matches: q === MENU_UNDER_CARD && upright }) })
   vi.stubGlobal('document', {
     ...listens,
     body: { nodeType: 1, appendChild: () => undefined },

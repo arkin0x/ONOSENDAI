@@ -196,6 +196,8 @@ export interface InventoryLocal {
   wroteAt: number
   /** This device's entry as its last write carried it: what a fold of it holds at most (RETIRED DEVICES, lib/inventoryRecord.ts). */
   written?: DeviceInventory
+  /** The last prizes given into it (their rows' keys), each noted in the same write as what it gave (givingPrize). On this device only. */
+  given?: string[]
 }
 
 export type InventorySyncStatus = 'idle' | 'syncing' | 'synced' | 'off' | 'local' | 'unsupported' | 'error'
@@ -247,6 +249,7 @@ function parse(raw: string | null): InventoryLocal | null {
       v: 1, device: v.device, rec: validRecord(v.rec), migrated: v.migrated === true, restored: v.restored === true, real: num(v.real), syncedReal: num(v.syncedReal),
       own: num(v.own), syncedOwn: num(v.syncedOwn), ownTried: num(v.ownTried), triedAt: num(v.triedAt), syncedAt: num(v.syncedAt), wroteAt: num(v.wroteAt),
       ...(v.written ? { written: validDevice(v.written) ?? undefined } : {}),
+      ...(Array.isArray(v.given) ? { given: v.given.filter((k) => typeof k === 'string') } : {}),
     }
   } catch { return null }
 }
@@ -432,9 +435,38 @@ function tellMerged(me: string): void {
 const gainedCrafted = (delta: InventoryDelta): boolean => delta.compiler || !!delta.pod || (delta.add.charge ?? 0) > 0 || (delta.add.missile ?? 0) > 0 || (delta.add.aurora ?? 0) > 0 || Object.keys(delta.add).some((k) => k.startsWith('flare_') || isMade(Number(k)))
 
 /** `delta` on this device's entry: only ever raising its numbers. */
-function recordInto(l: InventoryLocal, delta: InventoryDelta, nowS: number, madeAt?: number): InventoryLocal {
+function recordInto(l: InventoryLocal, delta: InventoryDelta, nowS: number, madeAt?: number, prize?: string | null): InventoryLocal {
   const important = gainedCrafted(delta)
-  return { ...l, rec: withDelta(l.rec, l.device, delta, nowS, madeAt ?? nowS), real: l.real + 1, own: l.own + (important ? 1 : 0) }
+  return { ...l, rec: withDelta(l.rec, l.device, delta, nowS, madeAt ?? nowS), real: l.real + 1, own: l.own + (important ? 1 : 0), ...(prize ? { given: [...(l.given ?? []).slice(1 - GIVEN_KEPT), prize] } : {}) }
+}
+
+/** How many of the last prizes given are remembered: far more than can be on their way at once. */
+const GIVEN_KEPT = 200
+let giving: string | null = null
+
+/** Give a waiting prize: what `give` gains is stored with the prize's key in one write, so whatever happens after it is known whether it was given (prizeGiven). */
+export function givingPrize(key: string, give: () => void): void {
+  giving = key
+  try { give() } finally { giving = null }
+}
+
+/** Whether a prize was given into this identity's stored inventory; null when what is stored cannot be read just now. */
+export function prizeGiven(me: string, key: string): boolean | null {
+  if (!isPubkey(me)) return false
+  if (deps.blind()) return null
+  return storedFor(me, deps)?.given?.includes(key) ?? false
+}
+
+/** How long between tries to store what a prize gave, ms. */
+const KEEP_AGAIN_MS = 5000
+/** Resolves once what a prize gave is stored, tried again for as long as that takes; at once when it gave nothing to store. */
+export async function prizeKept(me: string, key: string): Promise<void> {
+  if (!isPubkey(me) || !deps.storage || !localFor(me).given?.includes(key)) return
+  await inventorySettled(me)
+  while (!prizeGiven(me, key)) {
+    await new Promise((r) => setTimeout(r, KEEP_AGAIN_MS))
+    await refresh(me, deps)
+  }
 }
 
 const sameCounts = (a: Record<string, number>, b: Record<string, number>): boolean => Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([k, n]) => b[k] === n)
@@ -465,8 +497,9 @@ export function noteInventory(owner: string, prev: Inventory, next: Inventory): 
   const important = gainedCrafted(delta)
   // A barrage's spends wait for their batch, and so does an ordinary change while one waits (a strike's drops picked
   // up): one store a SPEND_BATCH_MS at most. The Compiler, a pod, charges or missiles gained are stored at once.
-  if (onlyMissileSpend(delta) || (!important && batching(owner, D))) changeSoon(owner, (l) => recordInto(l, delta, nowS), D)
-  else void change(owner, (l) => recordInto(l, delta, nowS), D)
+  const prize = giving
+  if (onlyMissileSpend(delta) || (!important && !prize && batching(owner, D))) changeSoon(owner, (l) => recordInto(l, delta, nowS), D)
+  else void change(owner, (l) => recordInto(l, delta, nowS, undefined, prize), D)
   if (useInventorySync.getState().enabled && owner === D.self()) schedule(important ? OWN_QUIET_MS : QUIET_MS)
   const local = localFor(owner, D)
   return withOwn(local, drives(local) ? heldAfter(next, local.rec, delta) : next)

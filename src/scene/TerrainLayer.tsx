@@ -57,7 +57,7 @@ import { useCyberspace, ownStand } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
 import { aimTest, raycast, type RayHit } from '../lib/terrain/raycast'
 import { mainCell, terrainCursor } from '../lib/terrain/terrainCursor'
-import { CURSOR_REACH, TerrainWorld, type ChunkSlot } from '../lib/terrain/world'
+import { CURSOR_REACH, stampOf, TerrainWorld, type ChunkSlot } from '../lib/terrain/world'
 import { borderSlab, FLOATS_PER_VERTEX, type Borders } from '../lib/terrain/mesh'
 import { lightChunkAsync, meshChunkAsync } from '../lib/terrain/blocksClient'
 import { blockKind, clearTable, EMPTY, solid as isSolid } from '../lib/terrain/blocks'
@@ -538,8 +538,9 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     for (const at of [missedMesh.next(now), missedLight.next(now)]) if (at !== null) holdUntil.current = Math.min(holdUntil.current ?? Infinity, at)
     for (const slot of s.world.slots) {
       if (inFlight.current.size >= MESH_IN_FLIGHT) break
-      if (!slot.dirty || !slot.blocks || inFlight.current.has(slot) || !missedMesh.ready(slot, now)) continue
+      if (!slot.dirty || !slot.blocks || inFlight.current.has(slot) || !missedMesh.ready(slot, now, (sl) => stampOf(s.world, sl))) continue
       slot.dirty = false
+      const stamp = stampOf(s.world, slot)
       inFlight.current.add(slot)
       slot.crafted = slotHasCraft(slot)
       let craft: CraftField | undefined
@@ -596,7 +597,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         }
         showChunk(slot, made2)
         meshes.current.set(slot, made2)
-      }, () => { inFlight.current.delete(slot); missedMesh.failed(slot, performance.now()); slot.dirty = true; seen.current = -1 })
+      }, () => { inFlight.current.delete(slot); missedMesh.failed(slot, performance.now(), stamp); slot.dirty = true; seen.current = -1 })
     }
   })
 
@@ -613,7 +614,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
   /** Work out the light of the chunks that need it, nearest the eye first; each answer goes to its chunk's materials. Returns when the soonest held-back one stops waiting, or null. */
   const scheduleLight = (s: TerrainSession, eye: Vector3): number | null => {
     const missedLight = missed.current.light
-    const want = s.world.lightDirtySlots().filter((sl) => !lightFlight.current.has(sl) && missedLight.ready(sl, performance.now()))
+    const want = s.world.lightDirtySlots().filter((sl) => !lightFlight.current.has(sl) && missedLight.ready(sl, performance.now(), (x) => stampOf(s.world, x)))
     if (want.length === 0 || lightFlight.current.size >= LIGHT_IN_FLIGHT) return null
     let until: number | null = null
     const shared = sharedKeys()
@@ -633,6 +634,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
       heldSince.current.delete(slot)
       slot.lightDirty = false
       lightFlight.current.add(slot)
+      const stamp = stampOf(s.world, slot)
       const { around, skyTop, crafted: any } = s.world.lightInputs(slot, shadedOf)
       void lightChunkAsync(around, skyTop, any).then((bytes) => {
         lightFlight.current.delete(slot)
@@ -654,7 +656,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         for (const m of meshes.current.get(slot) ?? []) m.material = wears(m, mats)
         dropPlain(slot)
         reveal(slot)
-      }, () => { lightFlight.current.delete(slot); missedLight.failed(slot, performance.now()); slot.lightDirty = true; seen.current = -1; if (missedLight.times(slot) > 1) reveal(slot) })
+      }, () => { lightFlight.current.delete(slot); missedLight.failed(slot, performance.now(), stamp); slot.lightDirty = true; seen.current = -1; if (missedLight.times(slot) > 1) reveal(slot) })
     }
     return until
   }

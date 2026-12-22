@@ -479,3 +479,10 @@ export class TerrainWorld {
 
 /** Cells in a chunk, for callers that size buffers. */
 export const CHUNK_CELLS = CELLS
+
+/** Moves on with every change to a chunk's blocks or to those round it: whether it is still what was asked for (retries.ts). */
+export function stampOf(world: TerrainWorld, slot: ChunkSlot): number {
+  let sum = 0
+  for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) sum += world.slotAt(slot.off[0] + dx, slot.off[1] + dy, slot.off[2] + dz)?.version ?? 0
+  return sum
+}

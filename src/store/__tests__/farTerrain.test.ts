@@ -42,7 +42,7 @@ import { generate } from '../../lib/terrain/generate'
 import { LAYER_KIND, encodePlane, layerTags, plaintextJson } from '../../lib/terrain/blockLayer'
 import { encryptForRegion } from '../../lib/shardCrypto'
 import type { NostrEvent } from '../../lib/events'
-import { FAR_BATCHES_IN_FLIGHT, chunkRegionKeyOf, type TvTerrainDeps } from '../../lib/tv/terrainReader'
+import { FAR_BATCHES_IN_FLIGHT, TV_RELAY_CAP, chunkRegionKeyOf, type TvTerrainDeps } from '../../lib/tv/terrainReader'
 import {
   FAR_LIVE_SINCE_S, farReaderForTest, setFarSubscribeForTest, setTvTerrainDeps, farTerrainOn, farTerrainTick, startFarTerrain, startTvTerrain, stopFarTerrain,
   stopTvTerrain, tvRegionKeysHeld, tvTerrainIdle, tvTerrainReader, useTvTerrain,
@@ -398,6 +398,39 @@ describe('spectating someone far from you', () => {
     let t = 8500
     await until(() => { if (clock < back + 3_500) clock += 500; tick(t += 31); return sig() !== before })
     expect(asks).toBe(read + 1)
+  }, 60_000)
+
+  it('after a loss a new place is looked back for just as far, and when more may have landed than one answer tells, all round it is read again', async () => {
+    setBroadcastForTest(false)
+    useLayers.setState({ blockShading: false })
+    const events = [await layer(BASE, 1000), moved()]
+    const m = mockDeps(events)
+    let clock = 1_800_000_000_000
+    const read: number[] = []
+    setTvTerrainDeps({ ...m.deps, now: () => clock, query: async (f) => { if (f.kinds?.includes(LAYER_KIND)) read.push((f as { '#d': string[] })['#d'].length); return m.deps.query!(f) } })
+    const subs: Array<{ filter: Filter; heard: (ev: NostrEvent) => void; lost: () => void; open: () => void }> = []
+    let up = true
+    setFarSubscribeForTest((filter, heard, lost, open) => { subs.push({ filter, heard, lost, open }); return () => {} }, () => up)
+    startFarTerrain()
+    const go = (now: number, x = 0n): void => farTerrainTick({ id: WATCHED, position: { ...at, x: at.x + x }, plane: 0, now })
+    await until(() => { go(1100); return drawnKeys().includes(chunkKey(BASE)) && tvTerrainIdle() })
+    subs[0].open()
+    subs[0].lost()
+    up = false
+    go(1200)
+    // On to the next chunk while it is lost: asked for once the connection is back, from when it was last heard.
+    go(3000, 32n)
+    expect(subs).toHaveLength(1)
+    up = true
+    go(3001, 32n)
+    expect(subs).toHaveLength(2)
+    expect(subs[1].filter.since).toBe(1100 - FAR_LIVE_SINCE_S)
+    await until(() => { go(3001, 32n); return tvTerrainIdle() && farReaderForTest()!.batchesInFlight().now === 0 })
+    read.length = 0
+    for (let i = 0; i < TV_RELAY_CAP; i++) subs[1].heard(events[0])
+    subs[1].open()
+    for (let i = 0; i < 12; i++) { clock += 500; go(3002, 32n); await settle(5) }
+    expect(read.reduce((a, b) => a + b, 0)).toBe(27)
   }, 60_000)
 
   it('never runs while TV is on; TV coming on mid-spectation keeps its own reader when the spectation ends', async () => {

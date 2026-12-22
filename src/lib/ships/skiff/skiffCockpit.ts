@@ -13,7 +13,7 @@ import { Group, Matrix3, Matrix4, Mesh, type Camera, type Material, type WebGLRe
 import { COCKPIT_ORDER, type Cockpit } from '../look/cockpit'
 import { clampTo, speedShare, type ShipFlightState } from '../look/shipFlightState'
 import { targetScreens, type TargetScreen } from '../../targets'
-import { buildHud, headingOf, type HudValues } from './hud'
+import { buildHud, headingOf, type HudLook, type HudValues } from './hud'
 import { skiffMetal } from './metal'
 import { SKIFF_EYE, skiffParts } from './model'
 import { skiffQuality, skiffStruggles, type SkiffQuality } from './quality'
@@ -42,7 +42,7 @@ export function nearestTarget(screens: Record<string, TargetScreen>, last: Map<s
   return best ? (Math.atan2(best.vx, -best.vz) * 180) / Math.PI : null
 }
 
-export interface SkiffCockpitOptions { quality?: SkiffQuality }
+export interface SkiffCockpitOptions { quality?: SkiffQuality; /** The display's look, for pictures of the choices; the shipped one when left out. */ hud?: HudLook }
 
 /** Build the Skiff's cockpit. */
 export function buildSkiffCockpit(opts: SkiffCockpitOptions = {}): Cockpit {
@@ -52,7 +52,7 @@ export function buildSkiffCockpit(opts: SkiffCockpitOptions = {}): Cockpit {
   const rig = metal.uniforms.uRig.value as Matrix4, cam = metal.uniforms.uCam.value as Matrix3
   const geometry = parts.solid.geometry()
   const hull = new Mesh(geometry, metal.material)
-  const hud = buildHud()
+  const hud = buildHud(opts.hud)
   const group = new Group()
   const meshes = [hull, ...(hud ? hud.meshes : [])]
   meshes.forEach((m, i) => { m.frustumCulled = false; m.renderOrder = COCKPIT_ORDER + i; m.matrixAutoUpdate = false; group.add(m) })

@@ -1,3 +1,5 @@
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { skiffParts, SKIFF_EYE, SKIFF_REACH } from '../model'
 import { bakeSkyFaces, cubeDirection, skyAt, SKY_BYTES, SKY_LEVELS } from '../sky'
@@ -292,5 +294,43 @@ describe('the ship\'s see-through materials draw in one pass', () => {
       expect(line, name).toMatch(/forceSinglePass: true/)
     }
     expect(seen).toBeGreaterThanOrEqual(3)
+  })
+})
+
+describe("the display's look (owner, 2026-12-22)", () => {
+  const HUD = readFileSync(resolve(__dirname, '../hud.ts'), 'utf8')
+  it('asks for a real light cut, never a weight the app has no file for', async () => {
+    const { HUD_FONT_WEIGHTS, HUD_LOOK, hudFontUrl } = await import('../hud')
+    expect(HUD_FONT_WEIGHTS).toContain(HUD_LOOK.weight)
+    expect(HUD_LOOK.weight).toBeLessThanOrEqual(400)
+    // No font string with a weight written in: every one goes through font(), which never passes 400.
+    expect(HUD).not.toMatch(/`\s*[5-9]00 \$\{/)
+    expect(HUD).not.toMatch(/['"`](600|700|bold) /)
+    for (const w of HUD_FONT_WEIGHTS) {
+      const file = resolve(__dirname, '../../../../../public', hudFontUrl(w).slice(1))
+      expect(existsSync(file), file).toBe(true)
+      // Only the display's characters: a few KB, not the 40 KB of the whole cut.
+      expect(statSync(file).size).toBeLessThan(4096)
+      expect(readFileSync(file).subarray(0, 4).toString('latin1')).toBe('wOF2')
+    }
+  })
+  it('lets the view through its numbers, and draws again when the font comes in', async () => {
+    const { HUD_LOOK } = await import('../hud')
+    expect(HUD_LOOK.glass).toBeGreaterThanOrEqual(0.6)
+    expect(HUD_LOOK.glass).toBeLessThan(1)
+    expect(HUD).toContain('tick !== fontTick')
+  })
+  it('tags only its light for the bloom: the tag pass writes no colour and adds to alpha', () => {
+    expect(HUD).toContain('blendSrc: ZeroFactor, blendDst: OneFactor, blendSrcAlpha: OneFactor, blendDstAlpha: OneFactor, defines: { TAG: 1 }')
+    expect(HUD.match(/gl_FragColor = vec4\(0\.0, 0\.0, 0\.0, sound\(lit\(/g)?.length).toBe(2)
+    // And the first pass still leaves the tag alone.
+    expect(HUD).toContain('blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor } as const')
+  })
+  it('nothing is white but the target mark, and the afterburner is not the amber of the numbers', () => {
+    expect(HUD).not.toContain('WHITE')
+    const amber = /AMBER = '(#[0-9a-f]{6})'/.exec(HUD)?.[1], burn = /BURN = '(#[0-9a-f]{6})'/.exec(HUD)?.[1]
+    expect(amber && burn && amber !== burn).toBe(true)
+    // Hotter: less green in it than the amber.
+    expect(parseInt(burn!.slice(3, 5), 16)).toBeLessThan(parseInt(amber!.slice(3, 5), 16) - 60)
   })
 })

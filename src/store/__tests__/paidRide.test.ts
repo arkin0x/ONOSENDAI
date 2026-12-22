@@ -63,6 +63,8 @@ import { useWalk } from '../useWalk'
 import { askPaidRide, LOOK_MS, paidRideHere, usePaidRideAsk, type PaidRideAnswer } from '../paidRide'
 import { rideUnderWay } from '../rideRun'
 import '../rideScreen'
+import { useTerrain } from '../useTerrain'
+import { watchMainOrView } from '../mainOrView'
 import { useTutorial } from '../useTutorial'
 import { useDemo } from '../useDemo'
 import { nip19 } from 'nostr-tools'
@@ -831,6 +833,53 @@ describe('around it', () => {
     await m.press('EXIT?')
     expect(S().transit).toBeNull()
     await m.unmount()
+  })
+})
+
+describe('RIDE VIA HOSAKA in GO with a step from the stop still on its way', () => {
+  /** At block 105 in GO, one step pressed and its proof computing: `answer` lets it finish. */
+  const stepping = async (): Promise<{ answer: () => void; stop: () => void }> => {
+    await board()
+    await ride(100, 105)
+    finish(job())
+    await vi.waitFor(() => expect(kindOf(head())).toBe('hyperjump'))
+    await vi.waitFor(() => expect(S().cloud.status).toBe('idle'))
+    useTerrain.setState({ active: true })
+    useWalk.getState().enter()
+    const held: unknown[] = []
+    const real = worker.answer
+    worker.answer = (req) => { held.push(req) }
+    useWalk.getState().press('right'); useWalk.getState().settle()
+    await vi.waitFor(() => expect({ held: held.length, proof: S().proof.status }).toEqual({ held: 1, proof: 'computing' }))
+    const off = watchMainOrView(() => Promise.resolve())
+    return { answer: () => { worker.answer = real; for (const r of held.splice(0)) real(r) }, stop: () => { off(); useTerrain.setState({ active: false }) } }
+  }
+
+  it('it says why and buys nothing; GO goes on, and the step lands', async () => {
+    const go = await stepping()
+    try {
+      useHyperspace.setState({ destination: 107, tipHeight: 110 })
+      await startHosakaRide({ fromHeight: 105, toHeight: 107, costMsats: COST, estSeconds: 60, estTime: '' } as never)
+      await quiet()
+      expect({ why: useRideRun.getState().error, hosaka: useRideRun.getState().hosaka, walking: S().walking, go: useTerrain.getState().active, proof: S().proof.status, charged: hosaka.charged })
+        .toEqual({ why: 'A move is computing. Let it finish or cancel it first.', hosaka: false, walking: true, go: true, proof: 'computing', charged: 1 })
+      go.answer()
+      await vi.waitFor(() => expect(moves()).toBe(1))
+    } finally { go.stop() }
+  })
+
+  it('GO ending for a ride ends the step\'s proof with it, so nothing waits on it; the step lands once the ride is let go', async () => {
+    const go = await stepping()
+    try {
+      useRideRun.setState({ hosaka: true })
+      await vi.waitFor(() => expect(S().walking).toBe(false))
+      expect(S().proof.status).not.toBe('computing')
+      go.answer()
+      await quiet()
+      expect(moves()).toBe(0)
+      useRideRun.setState({ hosaka: false })
+      await vi.waitFor(() => expect(moves()).toBe(1), { timeout: 10_000 })
+    } finally { go.stop() }
   })
 })
 

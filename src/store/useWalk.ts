@@ -434,6 +434,17 @@ function moveBusy(): boolean {
 }
 
 /**
+ * The walk is over: what is under way ends with it, but never a ride's work. GO ends as a ride chained from a stop begins
+ * or a kept one goes on (store/mainOrView.ts), and that ride is HOSAKA's by then, or still being planned. A proof or a
+ * route with no HOSAKA flow behind it is the walk's own step: it ends too, or nobody would be left to answer it.
+ */
+function endWalkMove(how: 'cancel' | 'cancelPlan'): void {
+  const cs = useCyberspace.getState()
+  if (!rideUnderWay(cs)) cs[how]()
+  else if (!cloudBusy(cs) && cs.quietProof === null && (cs.plan || cs.proof.status === 'computing')) cs.cancelPlan()
+}
+
+/**
  * moveBusy for a step that waits its turn. A HOSAKA job that failed is over (its words stay in the panel): counted as
  * busy, a walk after it queued steps that never went, with nothing said. One kept for where you stand is asked about
  * by the step's own commit (mayLeaveRide).
@@ -546,8 +557,7 @@ export const useWalk = create<WalkState>((set, get) => ({
     // abandoned, a cloud flow ended the way X ends it (cancel). What was
     // signed and landed stays.
     dropWalkLanes()
-    // Never a ride's work: GO ending as a ride chained from a stop begins (store/mainOrView.ts) stops the walk alone.
-    if ((moveBusy() || cs.plan) && !rideUnderWay(cs)) cs.cancel()
+    if (moveBusy() || cs.plan) endWalkMove('cancel')
     const now = useCyberspace.getState()
     useCyberspace.setState({
       cursor: { ...now.position },
@@ -3442,8 +3452,7 @@ useCyberspace.subscribe((s, prev) => {
     dropRide()
     useWalk.setState({ queue: [], open: null, running: null, handed: 0, behind: 0 })
     dropWalkLanes()
-    // Never a ride's work, as in exit: RESUME in GO sets the ride going with the walk still on.
-    if ((moveBusy() || useCyberspace.getState().plan) && !rideUnderWay(useCyberspace.getState())) useCyberspace.getState().cancelPlan()
+    if (moveBusy() || useCyberspace.getState().plan) endWalkMove('cancelPlan')
     if (owed) drainOwed(owed)
     return
   }

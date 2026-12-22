@@ -133,6 +133,9 @@ interface PlannedRide {
   destStop: Stop
 }
 
+/** Why no ride starts while a move of yours is being proved. */
+const MOVE_COMPUTING = 'A move is computing. Let it finish or cancel it first.'
+
 /**
  * Everything a ride needs before its proof, refusing in words on the panel:
  * the head confirmed, no game or broken chain, on the line, the station,
@@ -146,7 +149,7 @@ async function planRide(): Promise<PlannedRide | null> {
   // A computing move holds the head (a hop, or a ride HOSAKA is computing):
   // a ride signed meanwhile would move it from under that proof.
   if (useCyberspace.getState().proof.status === 'computing') {
-    useRideRun.setState({ error: 'A move is computing. Let it finish or cancel it first.' })
+    useRideRun.setState({ error: MOVE_COMPUTING })
     return null
   }
   // The head is confirmed before any work, not only when the ride is
@@ -400,6 +403,9 @@ export async function startRide(): Promise<void> {
  */
 export async function startHosakaRide(offer: RideOffer): Promise<void> {
   if (riding || useRideRun.getState().hosaka) return
+  // A step in GO still computing: refused here, before GO makes way for a ride that is not to be.
+  const cs = useCyberspace.getState()
+  if (cs.walking && cs.proof.status === 'computing') { useRideRun.setState({ error: MOVE_COMPUTING }); return }
   useRideRun.setState({ hosaka: true, error: null })
   const asked = stops
   try {

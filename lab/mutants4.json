@@ -1,0 +1,29 @@
+[
+ {
+  "name": "a walk grows across a region line",
+  "file": "src/lib/walkSidestep.ts",
+  "from": "  return stepHeight(from, to) <= WALK_HOP_MAX\n",
+  "to": "  return stepHeight(from, to) <= 99\n",
+  "tests": [
+   "src/store/__tests__/walkDrainSigner.test.ts"
+  ]
+ },
+ {
+  "name": "the step over a line is never a sidestep",
+  "file": "src/lib/walkSidestep.ts",
+  "from": "  if (h <= sidestepCeiling && isSpecSidestepMove(from, to)) return 'sidestep'\n",
+  "to": "",
+  "tests": [
+   "src/store/__tests__/walkDrainSigner.test.ts"
+  ]
+ },
+ {
+  "name": "the line sits at 2^14, not above 2^12",
+  "file": "src/lib/walkSidestep.ts",
+  "from": "WALK_HOP_MAX = 12",
+  "to": "WALK_HOP_MAX = 14",
+  "tests": [
+   "src/store/__tests__/walkDrainSigner.test.ts"
+  ]
+ }
+]

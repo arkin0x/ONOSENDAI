@@ -17,5 +17,10 @@ import { nip19 } from 'nostr-tools'
 const SEED = 'onosendai test spawn 1314'
 /** The key: for tests only, and worth nothing to anyone. */
 export const STEADY_SECRET: Uint8Array = sha256(new TextEncoder().encode(SEED))
+/**
+ * A key whose spawn stands 2 gibsons from a line of the 2^12 grid on Z, in the middle of its region on X and Y: a walk
+ * toward -Z crosses the line on its third step. For the tests of what happens there (walkDrainSigner.test.ts).
+ */
+export const EDGE_SECRET: Uint8Array = sha256(new TextEncoder().encode('onosendai test spawn 196'))
 
 try { localStorage.setItem('onosendai:nsec', nip19.nsecEncode(STEADY_SECRET)) } catch { /* no localStorage here */ }

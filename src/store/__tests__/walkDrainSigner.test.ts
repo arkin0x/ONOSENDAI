@@ -28,16 +28,16 @@ vi.hoisted(() => {
   }
 })
 
-const bunker = vi.hoisted(() => ({ asked: 0, mode: 'ok' as 'ok' | 'slowOnce' | 'hang' | 'fail', error: 'user rejected', slowMs: 40_000 }))
+const bunker = vi.hoisted(() => ({ asked: 0, mode: 'ok' as 'ok' | 'slowOnce' | 'hang' | 'fail', error: 'user rejected', slowMs: 40_000, atEdge: false }))
 vi.mock('../../lib/signers', async (orig) => {
   const mod = await orig<typeof import('../../lib/signers')>()
   const { finalizeEvent, generateSecretKey, getPublicKey } = await import('nostr-tools/pure')
   const { attributed } = await import('../../lib/client')
   // The same key each run: it is the spawn, and one near a region's edge walks into more hops (src/test/steadySpawn.ts).
-  const { STEADY_SECRET: sk } = await import('../../test/steadySpawn')
+  const { STEADY_SECRET, EDGE_SECRET } = await import('../../test/steadySpawn')
   return {
     ...mod,
-    nip46Signer: vi.fn(async (bunkerUri: string) => ({
+    nip46Signer: vi.fn(async (bunkerUri: string, sk = bunker.atEdge ? EDGE_SECRET : STEADY_SECRET) => ({
       kind: 'nip46' as const, pubkey: getPublicKey(sk), bunkerUri, clientSecretKey: generateSecretKey(),
       signEvent: async (t: Parameters<typeof finalizeEvent>[0]) => {
         bunker.asked++
@@ -130,6 +130,7 @@ function face(deg: number): void {
 let start: Position
 beforeEach(async () => {
   bunker.mode = 'ok'
+  bunker.atEdge = false
   posted.length = 0
   vi.spyOn(performance, 'now').mockImplementation(() => clock)
   walkKeysReleased()
@@ -181,8 +182,8 @@ async function enter(shards: Array<[V3, V3]>): Promise<void> {
 
 const FLOOR: [V3, V3] = [[-120, -1, -120], [120, 0, 120]]
 
-/** Out of the local key: a bunker signs from here on, and a fresh chain under it. Walk a little and stop. Where you stood. */
-async function bunkerWalk(): Promise<{ here: Position; head: Position }> {
+/** Out of the local key: a bunker signs from here on, and a fresh chain under it. Walk a little, facing `deg`, and stop. Where you stood. */
+async function bunkerWalk(deg = 0): Promise<{ here: Position; head: Position }> {
   bunker.mode = 'ok'
   await useCyberspace.getState().useBunker('bunker://simulated')
   expect(useCyberspace.getState().signerKind).toBe('nip46')
@@ -191,7 +192,7 @@ async function bunkerWalk(): Promise<{ here: Position; head: Position }> {
   start = { ...useCyberspace.getState().position }
   await enter([FLOOR])
   walkKeyDown(key('KeyW'))
-  walkFor(1_500, 0)
+  walkFor(1_500, deg)
   walkKeyUp('KeyW')
   for (let t = 0; t < 300; t += 16) frame(16)
   return { here: { ...useCyberspace.getState().cursor }, head: { ...useCyberspace.getState().position } }
@@ -566,5 +567,104 @@ describe('a remote signer and THE DRAIN', () => {
     await expect(portal).resolves.toBeUndefined()
     for (let k = 0; k < 4; k++) { vi.advanceTimersByTime(SIGN_PATIENCE_MS + 1); await settle() }
     expect(posted.every((p) => p.to.x !== target.x)).toBe(true)
+  })
+})
+
+/**
+ * A segment of a walk never grows across a line above 2^12 (lib/walkSidestep.ts, arkinox, RULED 2026-12-06): the step
+ * over it is a sidestep of its own, with a hop up to it and a hop on. So one walk there is three actions, and with a
+ * signer on another device three requests, where it is one anywhere else.
+ */
+describe('a walk with a bunker across a line of the 2^12 grid, from a spawn 2 gibsons from it', () => {
+  /** Out of WALK with the walk owed, its first proofs forgotten: what THE DRAIN asks for is counted from here. */
+  async function leaveWalk(): Promise<number> {
+    switchMode('view')
+    await settle()
+    posted.length = 0
+    return bunker.asked
+  }
+  /** Answer each proof as it is asked for, until nothing is owed. */
+  async function landWalk(): Promise<void> {
+    for (let n = 0; walkDraining() && n < 10; n++) {
+      await vi.waitFor(() => expect(posted.length > n || !walkDraining()).toBe(true))
+      if (posted[n]) await useCyberspace.getState().applyProofMessage(done(posted[n]))
+      await settle()
+    }
+    await vi.waitFor(() => expect(walkDraining()).toBe(false))
+  }
+  const actions = (): Array<string | undefined> => useCyberspace.getState().events.slice(1).map((e) => e.tags.find((t) => t[0] === 'A')?.[1])
+  const sound = (): void => expect(firstBreak(buildChain(useCyberspace.getState().events, useCyberspace.getState().identity.pubkey))).toBeNull()
+
+  it('signs a hop to the line, a sidestep over it and a hop on, three in all, and ends where the same walk ends elsewhere', async () => {
+    // The same walk in the middle of a region: one hop, one signature.
+    const plain = await bunkerWalk()
+    const far = plain.here.z - start.z
+    let before = await leaveWalk()
+    switchMode('hop')
+    await landWalk()
+    expect(actions()).toEqual(['hop'])
+    expect(bunker.asked - before).toBe(1)
+
+    useWalk.getState().exit()
+    bunker.atEdge = true
+    const { here } = await bunkerWalk()
+    const line = start.z & ~4095n
+    expect(start.z - line).toBe(2n)
+    expect(here.z).toBeLessThan(line)
+    before = await leaveWalk()
+    switchMode('hop')
+    await landWalk()
+    expect(actions()).toEqual(['hop', 'sidestep', 'hop'])
+    expect(posted.map((p) => [p.from.z, p.to.z])).toEqual([[start.z, line], [line, line - 1n], [line - 1n, here.z]])
+    expect(bunker.asked - before).toBe(3)
+    expect(useCyberspace.getState().position).toEqual(here)
+    expect(here).toEqual({ x: start.x, y: start.y, z: start.z + far })
+    sound()
+  })
+
+  it('walking away from the line is one hop and one signature, as anywhere', async () => {
+    bunker.atEdge = true
+    const { here } = await bunkerWalk(180)
+    expect(here.z).toBeGreaterThan(start.z)
+    const before = await leaveWalk()
+    switchMode('hop')
+    await landWalk()
+    expect(actions()).toEqual(['hop'])
+    expect(bunker.asked - before).toBe(1)
+    expect(useCyberspace.getState().position).toEqual(here)
+    sound()
+  })
+
+  it('a signer that does not answer is asked twice for the first of the three and never for the others; once it answers, three signatures land you where you stood', async () => {
+    bunker.atEdge = true
+    const { here } = await bunkerWalk()
+    let before = await leaveWalk()
+    bunker.mode = 'hang'
+    switchMode('hop')
+    await vi.waitFor(() => expect(posted).toHaveLength(1))
+    void useCyberspace.getState().applyProofMessage(done(posted[0]))
+    await settle()
+    vi.advanceTimersByTime(SIGN_PATIENCE_MS + 1)
+    await settle()
+    vi.advanceTimersByTime(DRAIN_RETRY_MS)
+    await vi.waitFor(() => expect(posted).toHaveLength(2))
+    void useCyberspace.getState().applyProofMessage(done(posted[1]))
+    await settle()
+    vi.advanceTimersByTime(SIGN_PATIENCE_MS + 1)
+    await settle()
+    for (let k = 0; k < 4; k++) { vi.advanceTimersByTime(DRAIN_RETRY_MAX_MS); await settle() }
+    expect(posted[1].to).toEqual(posted[0].to)
+    expect(bunker.asked - before).toBe(DRAIN_STEP_ASKS)
+    expect(useCyberspace.getState().standing).toEqual(here)
+    expect(JSON.parse(localStorage.getItem(TK())!).targets).toHaveLength(3)
+    // The next natural turn, with the signer there again.
+    bunker.mode = 'ok'
+    before = await leaveWalk()
+    switchMode('hop')
+    await landWalk()
+    expect(actions()).toEqual(['hop', 'sidestep', 'hop'])
+    expect(bunker.asked - before).toBe(3)
+    expect(useCyberspace.getState().position).toEqual(here)
+    sound()
   })
 })

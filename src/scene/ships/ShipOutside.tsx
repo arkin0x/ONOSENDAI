@@ -50,7 +50,7 @@ export function ShipOutside({ id, eye }: { id: string; eye: number }): JSX.Eleme
     const g = group.current
     if (!g || !look) return
     if (followCam.applied) nose.copy(followCam.pilot)
-    const want = still || !followCam.applied ? 0 : Math.max(-BANK_MAX, Math.min(BANK_MAX, -shipFlight.yawRate * BANK + shipFlight.strafe * BANK_SLIDE))
+    const want = still || !followCam.applied ? 0 : Math.max(-BANK_MAX, Math.min(BANK_MAX, -shipFlight.yawRate * BANK - shipFlight.strafe * BANK_SLIDE))
     bank.current += (want - bank.current) * (1 - Math.exp(-dt / BANK_TAU))
     g.quaternion.copy(nose).multiply(lean.setFromAxisAngle(Z, bank.current))
     const asked = shipFlight.top > 0 ? Math.min(1, Math.max(shipFlight.speed, shipFlight.asked) / shipFlight.top) : 0

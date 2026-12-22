@@ -1,7 +1,7 @@
 /** What others carry (LiveScene.tsx): a name out of a message is never more than a name, and one bad body takes nobody else's with it. */
 import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Group, type Mesh } from 'three'
+import { Box3, Group, type InstancedMesh, type Mesh } from 'three'
 
 const bad = vi.hoisted(() => ({ render: '', frame: '' }))
 vi.mock('../ShipBody', async (real) => {
@@ -113,5 +113,24 @@ describe('a body that throws', () => {
     for (let i = 0; i < 5; i++) await r!.frame()
     expect(s.ships()).toEqual(['ship skiff'])
     expect(s.others()).toBe(true)
+  })
+})
+
+describe("a ship's pieces", () => {
+  it('stand where its own model has them, straight under its group, whatever the ship', async () => {
+    for (const kind of ['skiff', 'sailfin', PLAIN]) {
+      const look = shipBodyOf(kind), b = look.build!(() => ({ on: false, power: 0, burn: 0 }))
+      const box = new Box3().setFromObject(b.object), k = look.width / (box.max.x - box.min.x)
+      b.object.scale.setScalar(k); b.object.position.set(0, -box.min.y * k, 0); b.object.updateMatrixWorld(true)
+      const want: number[][] = []
+      b.object.traverse((o) => { if ((o as Mesh).isMesh) want.push(o.matrixWorld.toArray()) })
+      await scene({ [id(1)]: drawn([kind, 1, 0]) })
+      const got: number[][] = []
+      r!.state().scene.updateMatrixWorld(true)
+      r!.state().scene.traverse((o) => { if ((o as Mesh).isMesh && !(o as InstancedMesh).isInstancedMesh) got.push(o.matrixWorld.toArray()) })
+      expect(want.length, kind).toBeGreaterThan(0)
+      expect(got.map((m) => m.map((n) => Math.round(n * 1e5) / 1e5 + 0)), kind).toEqual(want.map((m) => m.map((n) => Math.round(n * 1e5) / 1e5 + 0)))
+      b.dispose(); await r!.unmount(); r = null
+    }
   })
 })

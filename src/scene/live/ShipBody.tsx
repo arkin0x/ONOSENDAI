@@ -55,9 +55,13 @@ function BuiltBody({ look, read }: { look: ShipBodyLook; read: () => ShipNow }):
     const scale = look.width / Math.max(1e-6, box.max.x - box.min.x)
     b.object.scale.setScalar(scale)
     b.object.position.set(0, -box.min.y * scale, 0)
-    // Its hull and its fire never move in it, so their place in it is worked out this once.
-    b.object.traverse((o) => { if (o === b.object || (o as Mesh).isMesh) { o.updateMatrix(); o.matrixAutoUpdate = false } })
-    return b
+    // Its hull and its fire never move in it (its blade leans for its own pilot only): each keeps the place this once
+    // works out, straight under the ship's group, so a ship out of view costs a frame as little as it can.
+    b.object.updateMatrixWorld(true)
+    const drawn: Mesh[] = []
+    b.object.traverse((o) => { if ((o as Mesh).isMesh) drawn.push(o as Mesh) })
+    for (const m of drawn) { m.matrix.copy(m.matrixWorld); m.matrixAutoUpdate = false }
+    return { ...b, drawn }
   }, [look])
   useEffect(() => () => built.dispose(), [built])
   useLayoutEffect(() => { if (group.current) group.current.visible = false }, [])
@@ -81,7 +85,7 @@ function BuiltBody({ look, read }: { look: ShipBodyLook; read: () => ShipNow }):
     f.power = ship ? shareOf(step / top) : 0
     f.burn = ship ? shareOf(ship[2] / 100) : 0
   })
-  return <group ref={group}><primitive object={built.object} /></group>
+  return <group ref={group}>{built.drawn.map((m, i) => <primitive key={i} object={m} />)}</group>
 }
 
 export function ShipBody({ kind: name, read }: { kind: string; read: () => ShipNow }): JSX.Element {

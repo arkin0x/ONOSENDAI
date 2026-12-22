@@ -13,14 +13,25 @@
  * remakes one cube or a few, and WALK builds only those walls again
  * (entryFor keys on the shard object).
  *
+ * The crafted materials (lib/materials/craft) are not cubes: each piece's walls are boxes that match what is drawn, so
+ * a thin plate has no invisible block round it (craftWallItems).
+ *
  * Nothing is drawn from these: the scene draws the chunks' own meshes
  * (scene/TerrainLayer.tsx). Only WALK's collision reads them.
  */
 
 import { newShard, type ShardModel, type ShardVertex } from 'sno-core/shards'
 import type { WallItem } from '../../store/walkWalls'
-import { solid } from './blocks'
+import { clearTable, solid } from './blocks'
+import { aroundIndex } from './light'
 import { NEIGHBOURS, type ChunkSlot, type TerrainWorld } from './world'
+import { Cells, crafted, fieldSide, PAD } from '../materials/craft/cells'
+import { chunkField, placeOf, slotHasCraft } from '../materials/craft/field'
+import { BOXES_CUBE, cubeAt, planOf, type Plan } from '../materials/craft/limit'
+import { solidBoxes } from '../materials/craft/solid'
+
+/** Whether a cell's block is a wall that fills it. A crafted piece is a shape of its own (craftWallItems). */
+const fills = (id: number): boolean => solid(id) && !crafted(id)
 
 const CUBE = 8
 const PER_CHUNK = 32 / CUBE
@@ -51,21 +62,32 @@ const scratch = new Uint8Array(SOLIDITY)
 const stampNow = new Float64Array(6)
 const heldNow = new Float64Array(6)
 
-/** Which cells a cube's faces are made from are solid, into `out`: its 8 cubed cells and the layer of cells round its six sides. */
+/**
+ * Which cells a cube's faces are made from are solid, into `out`: its 8 cubed cells (x first, then z, then y), and then,
+ * six a pair (a, b), the layer of cells round its six sides (sideAt). Read from the chunk's own blocks, and through the
+ * world only past its border.
+ */
 function cubeSolidity(world: TerrainWorld, slot: ChunkSlot, cx: number, cy: number, cz: number, out: Uint8Array): Uint8Array {
-  const ox = 32 * slot.off[0] + CUBE * cx, oy = 32 * slot.off[1] + CUBE * cy, oz = 32 * slot.off[2] + CUBE * cz
+  const lx = CUBE * cx, ly = CUBE * cy, lz = CUBE * cz
+  const ox = 32 * slot.off[0], oy = 32 * slot.off[1], oz = 32 * slot.off[2], blocks = slot.blocks!
+  const own = world.slotAt(slot.off[0], slot.off[1], slot.off[2]) === slot
+  const at = (x: number, y: number, z: number): number =>
+    fills(own && x >= 0 && x < 32 && y >= 0 && y < 32 && z >= 0 && z < 32 ? blocks[x | (z << 5) | (y << 10)] : world.blockCs(ox + x, oy + y, oz + z)) ? 1 : 0
   let n = 0
-  for (let y = 0; y < CUBE; y++) for (let z = 0; z < CUBE; z++) for (let x = 0; x < CUBE; x++) out[n++] = solid(world.blockCs(ox + x, oy + y, oz + z)) ? 1 : 0
+  for (let y = 0; y < CUBE; y++) for (let z = 0; z < CUBE; z++) for (let x = 0; x < CUBE; x++) out[n++] = at(lx + x, ly + y, lz + z)
   for (let a = 0; a < CUBE; a++) for (let b = 0; b < CUBE; b++) {
-    out[n++] = solid(world.blockCs(ox - 1, oy + a, oz + b)) ? 1 : 0
-    out[n++] = solid(world.blockCs(ox + CUBE, oy + a, oz + b)) ? 1 : 0
-    out[n++] = solid(world.blockCs(ox + a, oy - 1, oz + b)) ? 1 : 0
-    out[n++] = solid(world.blockCs(ox + a, oy + CUBE, oz + b)) ? 1 : 0
-    out[n++] = solid(world.blockCs(ox + a, oy + b, oz - 1)) ? 1 : 0
-    out[n++] = solid(world.blockCs(ox + a, oy + b, oz + CUBE)) ? 1 : 0
+    out[n++] = at(lx - 1, ly + a, lz + b)
+    out[n++] = at(lx + CUBE, ly + a, lz + b)
+    out[n++] = at(lx + a, ly - 1, lz + b)
+    out[n++] = at(lx + a, ly + CUBE, lz + b)
+    out[n++] = at(lx + a, ly + b, lz - 1)
+    out[n++] = at(lx + a, ly + b, lz + CUBE)
   }
   return out
 }
+/** Where cubeSolidity put a cell of the cube, and one of the layer past side f (-x +x -y +y -z +z) beside the cell (a, b) of that side. */
+const cellAt = (x: number, y: number, z: number): number => x + CUBE * (z + CUBE * y)
+const sideAt = (f: number, a: number, b: number): number => CUBE ** 3 + 6 * (CUBE * a + b) + f
 
 function same(a: Uint8Array | Float64Array, b: Uint8Array | Float64Array): boolean {
   if (a.length !== b.length) return false
@@ -73,41 +95,38 @@ function same(a: Uint8Array | Float64Array, b: Uint8Array | Float64Array): boole
   return true
 }
 
-/** The ticks and the colour of every corner here (each lies between two cells): one of each for all, as a chunk has thousands of corners. */
+/** The ticks and the colour of a corner that lies between cells on every axis, as every corner of a whole block does: one of each for all, as a chunk has thousands. */
 const HALF: [number, number, number] = [60, 60, 60]
 const WHITE: [number, number, number] = [1, 1, 1]
 
 /** A half-integer model coordinate as whole units and ticks (120 a unit). */
 function vertex(x: number, y: number, z: number): ShardVertex {
   const p: [number, number, number] = [Math.floor(x), Math.floor(y), Math.floor(z)]
-  return { p, t: HALF, c: WHITE }
+  if (x - p[0] === 0.5 && y - p[1] === 0.5 && z - p[2] === 0.5) return { p, t: HALF, c: WHITE }
+  const t: [number, number, number] = [Math.round((x - p[0]) * 120), Math.round((y - p[1]) * 120), Math.round((z - p[2]) * 120)]
+  return t.some((v) => v !== 0) ? { p, t, c: WHITE } : { p, c: WHITE }
 }
 
-/** The faces of one 8-cube of a chunk as a shard: two triangles per open face, unit boxes centred on the cells. */
-function cubeShard(world: TerrainWorld, slot: ChunkSlot, cx: number, cy: number, cz: number): ShardModel | null {
-  const blocks = slot.blocks
-  if (!blocks) return null
+/** The faces of one 8-cube of a chunk as a shard, from what of it and round it is solid (cubeSolidity): two triangles per open face, unit boxes centred on the cells. */
+function cubeShard(s: Uint8Array): ShardModel | null {
   const vertices: ShardVertex[] = []
   const faces: Array<[number, number, number]> = []
-  const ox = 32 * slot.off[0] + CUBE * cx, oy = 32 * slot.off[1] + CUBE * cy, oz = 32 * slot.off[2] + CUBE * cz
-  const quad = (a: number[], b: number[], c: number[], d: number[]): void => {
+  const quad = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number, dx: number, dy: number, dz: number): void => {
     const n = vertices.length
-    vertices.push(vertex(a[0], a[1], a[2]), vertex(b[0], b[1], b[2]), vertex(c[0], c[1], c[2]), vertex(d[0], d[1], d[2]))
+    vertices.push(vertex(ax, ay, az), vertex(bx, by, bz), vertex(cx, cy, cz), vertex(dx, dy, dz))
     faces.push([n, n + 1, n + 2], [n, n + 2, n + 3])
   }
+  const E = CUBE - 1
   for (let y = 0; y < CUBE; y++) for (let z = 0; z < CUBE; z++) for (let x = 0; x < CUBE; x++) {
-    const lx = CUBE * cx + x, ly = CUBE * cy + y, lz = CUBE * cz + z
-    if (!solid(blocks[lx | (lz << 5) | (ly << 10)])) continue
-    const gx = ox + x, gy = oy + y, gz = oz + z
-    const open = (dx: number, dy: number, dz: number): boolean => !solid(world.blockCs(gx + dx, gy + dy, gz + dz))
+    if (!s[cellAt(x, y, z)]) continue
     // Model coordinates from the cube's corner: the cell (x, y, z) spans x - 0.5 .. x + 0.5.
     const x0 = x - 0.5, x1 = x + 0.5, y0 = y - 0.5, y1 = y + 0.5, z0 = z - 0.5, z1 = z + 0.5
-    if (open(-1, 0, 0)) quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0])
-    if (open(1, 0, 0)) quad([x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1])
-    if (open(0, -1, 0)) quad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1])
-    if (open(0, 1, 0)) quad([x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0])
-    if (open(0, 0, -1)) quad([x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0])
-    if (open(0, 0, 1)) quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1])
+    if (!s[x > 0 ? cellAt(x - 1, y, z) : sideAt(0, y, z)]) quad(x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0)
+    if (!s[x < E ? cellAt(x + 1, y, z) : sideAt(1, y, z)]) quad(x1, y0, z0, x1, y1, z0, x1, y1, z1, x1, y0, z1)
+    if (!s[y > 0 ? cellAt(x, y - 1, z) : sideAt(2, x, z)]) quad(x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1)
+    if (!s[y < E ? cellAt(x, y + 1, z) : sideAt(3, x, z)]) quad(x0, y1, z0, x0, y1, z1, x1, y1, z1, x1, y1, z0)
+    if (!s[z > 0 ? cellAt(x, y, z - 1) : sideAt(4, x, y)]) quad(x0, y0, z0, x0, y1, z0, x1, y1, z0, x1, y0, z0)
+    if (!s[z < E ? cellAt(x, y, z + 1) : sideAt(5, x, y)]) quad(x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1)
   }
   if (faces.length === 0) return null
   // A plain solid object at a gibson's unit, blocking walkers: WALK's walls read its faces.
@@ -184,7 +203,7 @@ function makeWalls(world: TerrainWorld, slot: ChunkSlot, until: number): WallIte
       const solidity = cubeSolidity(world, slot, cx, cy, cz, scratch)
       if (was && same(was.solid, solidity)) cube = was
       else {
-        const shard = cubeShard(world, slot, cx, cy, cz)
+        const shard = cubeShard(solidity)
         const place = { x: slot.base.x + BigInt(CUBE * cx), y: slot.base.y + BigInt(CUBE * cy), z: slot.base.z + BigInt(CUBE * cz) }
         const item: WallItem | null = shard ? { key: `terrain:${slot.key}:${cx}${cy}${cz}`, at: place, height: 3, plane: slot.base.plane as WallItem['plane'], shard, mine: true, terrain: true } : null
         cube = { solid: solidity.slice(), item }
@@ -196,6 +215,107 @@ function makeWalls(world: TerrainWorld, slot: ChunkSlot, until: number): WallIte
   }
   making.delete(slot)
   made.set(slot, { version: at.version, blocks, neighbours: at.neighbours, held: at.held, items, cubes })
+  return items
+}
+
+/** One 8-cube's crafted cells as boxes, six numbers each from the cube's corner, and the item made of them. */
+interface CraftCube { boxes: Float64Array; item: WallItem | null }
+/** One chunk's crafted walls as last made: the versions of the chunk and its 26 neighbours they were made from, the cells themselves, and which cubes are walked on as whole cells. */
+interface MadeCraft { stamp: string; items: WallItem[]; cells: Uint8Array; plan: Plan; cubes: CraftCube[] }
+const madeCraft = new WeakMap<ChunkSlot, MadeCraft>()
+let sees: Uint8Array | null = null
+
+/** Boxes as a shard, every side of each. */
+function boxShard(boxes: Float64Array): ShardModel {
+  const vertices: ShardVertex[] = []
+  const faces: Array<[number, number, number]> = []
+  for (let o = 0; o < boxes.length; o += 6) {
+    const n = vertices.length
+    // Corner i: its x, y and z from the low or the high side by its three bits.
+    for (let i = 0; i < 8; i++) vertices.push(vertex(boxes[o + (i & 1 ? 3 : 0)], boxes[o + (i & 2 ? 4 : 1)], boxes[o + (i & 4 ? 5 : 2)]))
+    for (const [p, q, r, t] of [[0, 4, 6, 2], [1, 3, 7, 5], [0, 1, 5, 4], [2, 6, 7, 3], [0, 2, 3, 1], [4, 5, 7, 6]]) faces.push([n + p, n + q, n + r], [n + p, n + r, n + t])
+  }
+  return { ...newShard('Blocks'), unit: 0, extent: 16, mode: 'solid', vertices, faces, up: false, spin: 0, extra: { constrain: 'all' } }
+}
+
+const whole = new Uint8Array(CUBE * CUBE * CUBE)
+/** The cells marked in `whole` as boxes, as large as they join to; the marks are used up. */
+function joined(out: number[]): void {
+  const at = (x: number, y: number, z: number): number => x + CUBE * (z + CUBE * y)
+  for (let y = 0; y < CUBE; y++) for (let z = 0; z < CUBE; z++) for (let x = 0; x < CUBE; x++) {
+    if (!whole[at(x, y, z)]) continue
+    let w = 1, d = 1, h = 1
+    while (x + w < CUBE && whole[at(x + w, y, z)]) w++
+    const rowOn = (yy: number, zz: number): boolean => { for (let i = 0; i < w; i++) if (!whole[at(x + i, yy, zz)]) return false; return true }
+    while (z + d < CUBE && rowOn(y, z + d)) d++
+    const sheetOn = (yy: number): boolean => { for (let k = 0; k < d; k++) if (!rowOn(yy, z + k)) return false; return true }
+    while (y + h < CUBE && sheetOn(y + h)) h++
+    for (let j = 0; j < h; j++) for (let k = 0; k < d; k++) for (let i = 0; i < w; i++) whole[at(x + i, y + j, z + k)] = 0
+    out.push(x - 0.5, y - 0.5, z - 0.5, x + w - 0.5, y + h - 0.5, z + d - 0.5)
+  }
+}
+
+/** One 8-cube's crafted cells as boxes: each piece's own, or whole cells where it is drawn plain (materials/craft/limit.ts) or would ask for too many. */
+function craftBoxes(g: Cells, cx: number, cy: number, cz: number, plain: boolean): Float64Array {
+  const out: number[] = []
+  let any = false
+  const pass = (all: boolean): void => {
+    for (let y = 0; y < CUBE; y++) for (let z = 0; z < CUBE; z++) for (let x = 0; x < CUBE; x++) {
+      const p: [number, number, number] = [CUBE * cx + x, CUBE * cy + y, CUBE * cz + z]
+      if (!crafted(g.id(p))) continue
+      if (all) { whole[x + CUBE * (z + CUBE * y)] = 1; any = true; continue }
+      for (const b of solidBoxes(g, p)) {
+        if (b.every((v, i) => v === (i < 3 ? -0.5 : 0.5))) { whole[x + CUBE * (z + CUBE * y)] = 1; any = true; continue }
+        out.push(x + b[0], y + b[1], z + b[2], x + b[3], y + b[4], z + b[5])
+      }
+      if (out.length > 6 * BOXES_CUBE) return
+    }
+  }
+  pass(plain)
+  if (out.length > 6 * BOXES_CUBE) { out.length = 0; pass(true) }
+  if (any) joined(out)
+  return new Float64Array(out)
+}
+
+/** Which of a chunk's 8-cubes a change could have touched: those within PAD cells of where two fields differ. Null when they are the same. */
+function touched(was: Uint8Array, now: Uint8Array): ((cx: number, cy: number, cz: number) => boolean) | null {
+  const n = fieldSide(32), lo = [n, n, n], hi = [-1, -1, -1]
+  for (let i = 0; i < now.length; i++) {
+    if (was[i] === now[i]) continue
+    const at = [i % n, Math.floor(i / (n * n)), Math.floor(i / n) % n]
+    for (let a = 0; a < 3; a++) { if (at[a] < lo[a]) lo[a] = at[a]; if (at[a] > hi[a]) hi[a] = at[a] }
+  }
+  // In the field, whose own cells begin at PAD: cube c holds cells PAD + 8c on, and reads PAD more each way.
+  return hi[0] < 0 ? null : (...c) => c.every((v, a) => CUBE * v <= hi[a] && CUBE * v + 2 * PAD + CUBE - 1 >= lo[a])
+}
+
+/** One chunk's crafted pieces as walls. Only the cubes a change could have touched are made again, and one whose boxes are the same keeps its item, and with it the walls WALK built from it. */
+export function craftWallItems(world: TerrainWorld, slot: ChunkSlot): WallItem[] {
+  if (!slotHasCraft(slot)) return []
+  const around: Array<Uint8Array | null> = new Array(27).fill(null)
+  let stamp = ''
+  for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    const n = world.slotAt(slot.off[0] + dx, slot.off[1] + dy, slot.off[2] + dz)
+    around[aroundIndex(dx, dy, dz)] = n?.blocks ?? null
+    stamp += n?.blocks ? `${serialOf(n)}.${n.version},` : ','
+  }
+  const had = madeCraft.get(slot)
+  if (had && had.stamp === stamp) return had.items
+  const field = chunkField(around, placeOf(slot.base)), hit = had && touched(had.cells, field.blocks)
+  if (had && !hit) { had.stamp = stamp; return had.items }
+  const see = (sees ??= clearTable()), g = new Cells(field, see), plan = planOf(field, see)
+  const plain = (p: Plan, c: number): boolean => p === 'blocks' || (p !== null && p[c] === 1)
+  const cubes: CraftCube[] = []
+  for (let cy = 0; cy < PER_CHUNK; cy++) for (let cz = 0; cz < PER_CHUNK; cz++) for (let cx = 0; cx < PER_CHUNK; cx++) {
+    const c = cubeAt(CUBE * cx, CUBE * cy, CUBE * cz), was = had?.cubes[c]
+    if (was && !hit!(cx, cy, cz) && plain(had.plan, c) === plain(plan, c)) { cubes.push(was); continue }
+    const boxes = craftBoxes(g, cx, cy, cz, plain(plan, c))
+    if (was && same(was.boxes, boxes)) { cubes.push(was); continue }
+    const at = { x: slot.base.x + BigInt(CUBE * cx), y: slot.base.y + BigInt(CUBE * cy), z: slot.base.z + BigInt(CUBE * cz) }
+    cubes.push({ boxes, item: boxes.length ? { key: `terrain:${slot.key}:craft:${cx}${cy}${cz}`, at, height: 3, plane: slot.base.plane as WallItem['plane'], shard: boxShard(boxes), mine: true, terrain: true } : null })
+  }
+  const items = cubes.flatMap((c) => c.item ?? [])
+  madeCraft.set(slot, { stamp, items, cells: field.blocks, plan, cubes })
   return items
 }
 
@@ -218,7 +338,7 @@ function onlyCame(world: TerrainWorld, slot: ChunkSlot): boolean {
 }
 
 /** How long a call goes on making walls that can wait, ms. */
-const WALLS_MS = 4
+const WALLS_MS = 2
 
 /**
  * Every loaded chunk's walls. A chunk's are 64 cubes looked at, some milliseconds, so where `now` says a chunk can wait
@@ -242,6 +362,6 @@ export function terrainWallItems(world: TerrainWorld, now?: (slot: ChunkSlot) =>
   }
   if (next && makeWalls(world, next, performance.now() + ms)) { waits.delete(next); turns-- }
   if (waits.size) owed?.(turns > 0)
-  for (const slot of world.slots) if (slot.blocks) out.push(...(waits.has(slot) ? made.get(slot)?.items ?? [] : chunkWallItems(world, slot)))
+  for (const slot of world.slots) if (slot.blocks) out.push(...(waits.has(slot) ? [...made.get(slot)?.items ?? [], ...madeCraft.get(slot)?.items ?? []] : [...chunkWallItems(world, slot), ...craftWallItems(world, slot)]))
   return out
 }

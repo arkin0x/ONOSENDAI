@@ -6,6 +6,8 @@
 
 import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
 import { BLUEPRINT_SHIPS, shipByCard, shipOfPrize } from '../ships/shipDef'
+import { materialByCard } from '../materials/materialRecipes'
+import { blockName } from '../terrain/blocks'
 
 /** The game as a blueprint's maker: never a key, shown as ONOSENDAI. */
 export const GAME_MAKER = 'onosendai'
@@ -70,8 +72,12 @@ export const GAME_CONSTRUCTION = 'Air gapped.'
 export const GAME_CONSTRUCTION_SHEET = 'air-gapped. Build must not touch any other blocks. Use Air Placement (under PLACE button).'
 /** Short, where the title block has room for a word or two. */
 export const GAME_CONSTRUCTION_SHORT = 'In the air'
+const materialPrizeName = (cardId?: string): string | null => {
+  const m = materialByCard(cardId)
+  return m && blocksName({ type: 'block', block: m.id, count: m.count })
+}
 /** PRIZE on a game blueprint (owner's wording, 2026-11-28): the Compiler's is "The Compiler", the Quarry Charge's "7 Quarry Charges". */
-export const gamePrizeName = (cardId?: string): string => (shipByCard(cardId) ? shipByCard(cardId)!.name : cardId === QUARRY_CARD_ID ? '7 Quarry Charges' : cardId === FLARE_CARD_ID ? 'A Beacon Flare' : cardId === POD_CARD_ID ? POD_NAME : cardId === MISSILE_CARD_ID ? `${MISSILE_COUNT} Missiles` : cardId === BATTERY_CARD_ID ? `${MISSILE_BATTERY_COUNT} Missiles` : cardId === AURORA_CARD_ID ? AURORA_NAME : 'The Compiler')
+export const gamePrizeName = (cardId?: string): string => materialPrizeName(cardId) ?? (shipByCard(cardId) ? shipByCard(cardId)!.name : cardId === QUARRY_CARD_ID ? '7 Quarry Charges' : cardId === FLARE_CARD_ID ? 'A Beacon Flare' : cardId === POD_CARD_ID ? POD_NAME : cardId === MISSILE_CARD_ID ? `${MISSILE_COUNT} Missiles` : cardId === BATTERY_CARD_ID ? `${MISSILE_BATTERY_COUNT} Missiles` : cardId === AURORA_CARD_ID ? AURORA_NAME : 'The Compiler')
 /**
  * REQUIRES on a game blueprint: what its prize needs to work (owner, 2026-12-17: the missile's "should clearly say that
  * it requires the Swarm Pod to operate"), the Missile Battery's too, its prize being missiles; none for the rest.
@@ -79,10 +85,13 @@ export const gamePrizeName = (cardId?: string): string => (shipByCard(cardId) ? 
 export const gameRequires = (cardId?: string): string | undefined => (cardId === MISSILE_CARD_ID || cardId === BATTERY_CARD_ID ? POD_NAME : undefined)
 /** Whether a card is the game's own (never placed, never put in a chest). */
 export const isGameCard = (card: { source?: string }): boolean => card.source === 'game'
+/** What a material's blueprint says there. */
+export const MATERIAL_NO_DEPLOY = 'Everyone gets this one. A material to build with, and an ingredient for other blueprints.'
 /** What a game card says where DEPLOY would be: its own line. */
 export const gameNoDeploy = (card: { record?: { id?: string } }): string => {
   const id = card.record?.id
   if (shipByCard(id)) return SHIP_NO_DEPLOY
+  if (materialByCard(id)) return MATERIAL_NO_DEPLOY
   return id === QUARRY_CARD_ID ? QUARRY_NO_DEPLOY : id === FLARE_CARD_ID ? FLARE_NO_DEPLOY : id === POD_CARD_ID ? POD_NO_DEPLOY : id === MISSILE_CARD_ID ? MISSILE_NO_DEPLOY : id === BATTERY_CARD_ID ? BATTERY_NO_DEPLOY : id === AURORA_CARD_ID ? AURORA_NO_DEPLOY : GAME_NO_DEPLOY
 }
 /** What a ship's blueprint says there. */
@@ -102,11 +111,16 @@ export const isMissilePrize = (p: { type: string; tool?: string }): boolean => p
 export const isBatteryPrize = (p: { type: string; tool?: string; count?: number }): boolean => isMissilePrize(p) && p.count === MISSILE_BATTERY_COUNT
 /** Whether a prize is the Aurora. */
 export const isAuroraPrize = (p: { type: string; tool?: string }): boolean => p.type === 'tool' && p.tool === 'aurora'
+/** Whether a prize is blocks (a material's). */
+export const isBlockPrize = (p: { type: string }): p is { type: 'block'; block: number; count?: number } => p.type === 'block'
+/** What a prize of blocks is called: "8 Hullplate", or its name alone for one. */
+export const blocksName = (p: { type: 'block'; block: number; count?: number }): string => ((p.count ?? 1) === 1 ? blockName(p.block) : `${p.count} ${blockName(p.block)}`)
 /** What a tool prize is called. */
 export const toolName = (p: { type: string; tool?: string }): string => (shipOfPrize(p) ? shipOfPrize(p)!.name : isQuarryPrize(p) ? QUARRY_NAME : isFlarePrize(p) ? 'Beacon Flare' : isPodPrize(p) ? POD_NAME : isMissilePrize(p) ? MISSILE_NAME : isAuroraPrize(p) ? AURORA_NAME : 'The Compiler')
-/** What a tool prize is, in one line where it waits to be taken. */
+/** What a tool or a block prize is, in one line where it waits to be taken. */
 export function toolWhat(p: { type: string; tool?: string; count?: number }): string {
   if (shipOfPrize(p)) return `${shipOfPrize(p)!.name}. It joins your hotbar: tap its slot to get in, and again to get out.`
+  if (isBlockPrize(p)) return 'A material: blocks to build with.'
   if (isFlarePrize(p)) return 'A beacon flare. It joins your hotbar: PLACE it to light it.'
   if (isPodPrize(p)) return 'The Swarm Pod. It joins your hotbar: hold LAUNCH with it.'
   if (isAuroraPrize(p)) return 'The Aurora. It joins your hotbar: PLACE it to colour the sky of the room you are in.'

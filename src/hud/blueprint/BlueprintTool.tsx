@@ -27,11 +27,14 @@ import { useInventory } from '../../store/useInventory'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useToast, BRIEF_TOAST_MS } from '../../store/useToast'
 import { enterTerrainMode } from '../../store/padMode'
-import { KINDS, blockKind, blockName } from '../../lib/terrain/blocks'
+import { KINDS, blockKind, blockName, isMade } from '../../lib/terrain/blocks'
+import { MATERIALS_RELEASED, materialsOn } from '../../lib/materials/released'
 import { tileUrl } from '../../lib/terrain/tiles'
 import { MAX_SIDE, PRIZE_VIEWS_SHOWN, fullView, type PrizeReveal, type PrizeView } from '../../lib/blueprint/format'
 import { blockCount } from '../../lib/blueprint/arrangement'
 import { SEALED_WORDS, makeBlueprint, makeRefusal, makerSecret, publishRecord } from '../../lib/blueprint/make'
+import { keyOf } from '../../lib/blueprint/keyClient'
+import { neverSent } from '../../lib/blueprint/neverSent'
 import { prizeImagesWhole } from '../../lib/blueprint/prizeViews'
 import { Switch } from '../ui/Switch'
 import { LOCK_HEIGHT_MAX } from '../../lib/blueprint/smashRun'
@@ -220,7 +223,7 @@ function Compose(): JSX.Element {
     <div className="bpt-compose">
       <div className="bpt-palette" role="listbox" aria-label="Block to place">
         <button className={`bpt-pal${st.brush === 0 ? ' is-on' : ''}`} onClick={() => st.set({ brush: 0 })} aria-label="Erase" title="Erase">ERASE</button>
-        {KINDS.map((k) => (
+        {KINDS.filter((k) => !isMade(k.id) || materialsOn()).map((k) => (
           <button key={k.id} className={`bpt-pal${st.brush === k.id ? ' is-on' : ''}`} onClick={() => st.set({ brush: k.id })} aria-label={k.name} title={k.name}><Swatch id={k.id} size={22} /></button>
         ))}
       </div>
@@ -472,7 +475,11 @@ function SealStep(): JSX.Element {
       if ('refused' in made) { st.set({ sealing: false, error: made.refused }); return }
       const card = useBlueprints.getState().addMade({ lookup: made.lookup, record: made.record as NostrEvent, secret: makerSecret(a, made.key), prizeKind: 'sno' })
       // LIVE, the record goes to the relays too, so a smash anywhere finds it.
-      const went = await publishRecord(made.record, useCyberspace.getState().live)
+      // One that uses a material stays here where materials are not released, and one on the never-sent list always does:
+      // locked to a place it has another lookup, so it is known by the one its blocks have without the lock.
+      const kept = neverSent(made.lookup) || (st.lock === 'location' && neverSent((await keyOf(a)).lookup))
+      const withheld = kept || (!MATERIALS_RELEASED && a.cells.some(isMade))
+      const went = withheld ? 'withheld' : await publishRecord(made.record, useCyberspace.getState().live)
       // Kept on the card, so its DELETE can say whether this is the only copy (BlueprintsModal blueprintDeleteWarning).
       useBlueprints.getState().markPublished(card.rowKey, went === 'sent')
       st.set({ sealing: false })

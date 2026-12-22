@@ -59,15 +59,22 @@ import { aimTest, raycast, type RayHit } from '../lib/terrain/raycast'
 import { mainCell, terrainCursor } from '../lib/terrain/terrainCursor'
 import { toolsRest } from '../store/followView'
 import { eyePoint } from './followCam'
-import { CURSOR_REACH, TerrainWorld, type ChunkSlot } from '../lib/terrain/world'
+import { CURSOR_REACH, stampOf, TerrainWorld, type ChunkSlot } from '../lib/terrain/world'
 import { borderSlab, FLOATS_PER_VERTEX, type Borders } from '../lib/terrain/mesh'
 import { lightChunkAsync, meshChunkAsync } from '../lib/terrain/blocksClient'
 import { noteFlying, workersNow } from '../lib/terrain/fieldWorkers'
 import { shipFlight } from '../lib/ships/flight'
-import { blockKind, seeThroughTable, solid as isSolid } from '../lib/terrain/blocks'
-import { lightTables, shadedColumns } from '../lib/terrain/light'
+import { blockKind, clearTable, EMPTY, seeThroughTable, solid as isSolid } from '../lib/terrain/blocks'
+import { aroundIndex, lightTables, shadedColumns } from '../lib/terrain/light'
+import { chunkField, placeOf, slotHasCraft } from '../lib/materials/craft/field'
+import { askOf } from '../lib/materials/craft/limit'
+import { Retries } from '../lib/terrain/retries'
+import { crafted, type CraftField } from '../lib/materials/craft/cells'
+import { CraftGhost } from './CraftGhost'
 import { terrainInput } from '../terrain/terrainInput'
-import { blockDropped, chunkDrawn, lightTexture, makeTerrainMaterial, seamsHeld, type FieldReach, type SeamWatch } from '../terrain/terrainMaterial'
+import { blockDropped, chunkDrawn, chunkNear, lightTexture, makeTerrainMaterial, seamsHeld, type ChunkMaterials, type FieldReach, type SeamWatch } from '../terrain/terrainMaterial'
+import { craftMark, craftMeshes, craftStruggles } from '../terrain/craftMaterial'
+import { craftLooks, type CraftAsk } from '../terrain/craftBudget'
 import { comesIn, fieldRing, setAheadEdge } from '../terrain/fieldRing'
 import { ahead, beside, chunkMode, chunkRank, drawnFull, fullEnd, keepRank, noteAhead } from '../terrain/ahead'
 import { dropFaces, faceTo, keepFaces, type Faces } from './chunkFaces'
@@ -114,6 +121,7 @@ import { shipDrive } from '../lib/ships/drive'
 
 /** Chunks meshing at once. */
 const meshInFlight = (): number => Math.max(2, workersNow())
+let seeThrough: Uint8Array | null = null
 /** Chunks' light being worked out at once. */
 const LIGHT_IN_FLIGHT = 2
 /** The longest a chunk's light waits for neighbours still to come. */
@@ -167,6 +175,8 @@ const eyeAtV = new Vector3()
 const aheadDir = new Vector3()
 /** The time share at which three's smoothstep is `v`: where a fade broken off half way goes on from. */
 const backTo = (v: number): number => 0.5 - Math.sin(Math.asin(1 - 2 * Math.min(1, Math.max(0, v))) / 3)
+/** Your own eye in cs offsets, not the camera behind you (scene/followCam.ts): what crafted pieces are near is judged from it. */
+const craftEyeV = new Vector3()
 
 /**
  * The look centre's gibson's centre in cs offsets (terrain/lookCentre.ts), or
@@ -186,7 +196,7 @@ export function lookCell(s: Pick<TerrainSession, 'world' | 'plane'>): [number, n
 const lookMemo: { look: Position | null; world: unknown; cell: [number, number, number] | null } = { look: null, world: null, cell: null }
 
 /** A chunk's light on the GPU, and its two materials reading it. */
-interface ChunkLight { tex: Data3DTexture; material: ShaderMaterial; clearMaterial: ShaderMaterial }
+interface ChunkLight { tex: Data3DTexture; mats: ChunkMaterials }
 
 /** Past this zoom a chunk (32 gibsons) is a few pixels at most: not drawn. */
 export const MAX_SCALE = 6
@@ -268,6 +278,22 @@ export function bordersOf(world: TerrainWorld, slot: ChunkSlot): Borders {
   return out as Borders
 }
 
+/** A chunk's crafted cells with the blocks round them, as their shapes are worked out from (lib/materials/craft/field.ts). */
+function craftFieldOf(world: TerrainWorld, slot: ChunkSlot): CraftField {
+  const around: Array<Uint8Array | null> = new Array(27).fill(null)
+  for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) around[aroundIndex(dx, dy, dz)] = world.slotAt(slot.off[0] + dx, slot.off[1] + dy, slot.off[2] + dz)?.blocks ?? null
+  return chunkField(around, placeOf(slot.base))
+}
+
+/** Which of a chunk's materials a mesh of it wears: its rock's, its see-through blocks', or its crafted pieces'. */
+export function wears(m: Mesh, p: ChunkMaterials): ShaderMaterial {
+  const c = craftMark(m)
+  if (c) return c.glass ? p.craft().glass : p.craft().solid
+  return m.renderOrder ? p.clearMaterial : p.material
+}
+/** As a mesh wears it: in a list where its groups say what is drawn (scene/chunkFaces.ts). */
+const dressed = (m: Mesh, p: ChunkMaterials): ShaderMaterial | ShaderMaterial[] => (craftMark(m) ? wears(m, p) : [wears(m, p)])
+
 function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
   const group = useRef<Group>(null)
   const made = useMemo(() => makeTerrainMaterial(), [])
@@ -327,9 +353,9 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
   const meshedFrom = useRef(new WeakMap<ChunkSlot, { version: number; border: boolean }>())
   /** When each chunk's light was last asked for. */
   const litAt = useRef(new WeakMap<ChunkSlot, number>())
-  const seeThrough = useMemo(() => seeThroughTable(), [])
+  const seesThrough = useMemo(() => seeThroughTable(), [])
   const clearAtBorder = (blocks: Uint8Array): boolean => {
-    for (let f = 0; f < 6; f++) { const slab = borderSlab(blocks, f); for (let i = 0; i < slab.length; i++) if (slab[i] !== 0 && seeThrough[slab[i]]) return true }
+    for (let f = 0; f < 6; f++) { const slab = borderSlab(blocks, f); for (let i = 0; i < slab.length; i++) if (slab[i] !== 0 && seesThrough[slab[i]]) return true }
     return false
   }
   const dropMesh = (slot: ChunkSlot, g: Group | null): void => {
@@ -367,6 +393,11 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     if (!waiting.current.delete(slot)) return
     showChunk(slot)
   }
+  /** The chunks that hold crafted pieces: what each asks for and how it is drawn (terrain/craftBudget.ts); `craftSeen`, the eye's cell and the field's version that was last worked out for. */
+  const crafts = useRef(new Map<ChunkSlot, CraftAsk>())
+  const craftSeen = useRef('')
+  /** Chunks whose mesh or light failed, and when each may be asked for again. */
+  const missed = useRef({ mesh: new Retries<ChunkSlot>(), light: new Retries<ChunkSlot>() })
   /** Each chunk's `appear` (terrain/terrainMaterial.ts), shared by every pair of materials it is drawn with. */
   const appearOf = useRef(new WeakMap<ChunkSlot, { value: number }>())
   const appearFor = (slot: ChunkSlot): { value: number } => {
@@ -401,7 +432,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
   const dropLight = (slot: ChunkSlot): void => {
     const l = lights.current.get(slot)
     if (!l) return
-    l.tex.dispose(); l.material.dispose(); l.clearMaterial.dispose()
+    l.tex.dispose(); l.mats.dispose()
     lights.current.delete(slot)
   }
   /**
@@ -410,17 +441,17 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
    * knows where the chunk is and can drop its blocks at the edge
    * (terrain/terrainMaterial.ts). One program with every other chunk's.
    */
-  const plain = useRef(new Map<ChunkSlot, { material: ShaderMaterial; clearMaterial: ShaderMaterial }>())
+  const plain = useRef(new Map<ChunkSlot, ChunkMaterials>())
   const dropPlain = (slot: ChunkSlot): void => {
     const p = plain.current.get(slot)
     if (!p) return
-    p.material.dispose(); p.clearMaterial.dispose()
+    p.dispose()
     plain.current.delete(slot)
   }
   /** The materials a chunk draws with now: its light's, or its plain pair. */
-  const matsFor = (slot: ChunkSlot): { material: ShaderMaterial; clearMaterial: ShaderMaterial } => {
+  const matsFor = (slot: ChunkSlot): ChunkMaterials => {
     const lit = lights.current.get(slot)
-    if (lit) return lit
+    if (lit) return lit.mats
     let p = plain.current.get(slot)
     if (!p) { p = made.forChunk(null, slot.off, appearFor(slot)); plain.current.set(slot, p) }
     return p
@@ -438,7 +469,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     made.dispose()
     noteAhead(false, [0, 0, 0], [0, 0, 0], false, 2, 0); setAheadEdge(null)
   }, [made])
-  useFrame((state) => {
+  useFrame((state, dt) => {
     const g = group.current
     if (!g) return
     const s = terrainSession
@@ -453,6 +484,9 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
       fullNow.current.clear(); coming.current.clear(); aheadFor.current.version = -1
       for (const slot of landing.current.keys()) inFlight.current.delete(slot)
       landing.current.clear()
+      crafts.current.clear()
+      missed.current.mesh.clear()
+      missed.current.light.clear()
       for (const slot of [...lights.current.keys()]) dropLight(slot)
       for (const slot of [...plain.current.keys()]) dropPlain(slot)
       waiting.current.clear()
@@ -481,7 +515,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         // Off: nothing waits, and no light is kept; on again, every chunk's light is worked out afresh.
         for (const slot of [...waiting.current]) reveal(slot)
         for (const slot of [...lights.current.keys()]) dropLight(slot)
-        for (const [slot, ms] of meshes.current) { const p = matsFor(slot); for (const m of ms) m.material = [m.renderOrder ? p.clearMaterial : p.material] }
+        for (const [slot, ms] of meshes.current) { const p = matsFor(slot); for (const m of ms) m.material = dressed(m, p) }
         for (const slot of s.world.slots) if (slot.blocks) slot.lightDirty = true
       }
     }
@@ -497,6 +531,9 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
       waiting.current.delete(slot)
       appearing.current.delete(slot)
       coming.current.delete(slot)
+      crafts.current.delete(slot)
+      missed.current.mesh.done(slot)
+      missed.current.light.done(slot)
     }
     for (const slot of landing.current.keys()) if (s.world.chunks.get(slot.off.join(',')) !== slot) { landing.current.delete(slot); inFlight.current.delete(slot) }
     for (const slot of [...lights.current.keys()]) if (s.world.chunks.get(slot.off.join(',')) !== slot || !slot.blocks) dropLight(slot)
@@ -593,6 +630,18 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     r.edgeDim = farOn() ? FAR_EDGE_DIM : undefined
     made.setReach(r)
     if (moved) for (const [slot, ms] of meshes.current) showChunk(slot, ms)
+    craftEyeV.copy(eyePoint(state.camera)).applyMatrix4(lookInverse)
+    const craftEye: [number, number, number] | null = Number.isFinite(craftEyeV.x + craftEyeV.y + craftEyeV.z) ? [craftEyeV.x, craftEyeV.y, craftEyeV.z] : null
+    // Each chunk's crafted pieces as the eye's place and the whole view's limit have them: one to be drawn another way is meshed again.
+    if (crafts.current.size) {
+      craftStruggles(dt)
+      const eyeCellNow = craftEye ? `${Math.floor(craftEye[0] / 2)},${Math.floor(craftEye[1] / 2)},${Math.floor(craftEye[2] / 2)}|${s.version}|${crafts.current.size}` : ''
+      if (craftEye && eyeCellNow !== craftSeen.current) {
+        craftSeen.current = eyeCellNow
+        for (const [slot, c] of crafts.current) if (s.world.chunks.get(slot.off.join(',')) === slot) c.away = chunkNear(slot.off, craftEye); else crafts.current.delete(slot)
+        for (const [slot, look] of craftLooks(crafts.current)) if (look !== crafts.current.get(slot)!.look && !slot.dirty) { slot.dirty = true; seen.current = -1 }
+      }
+    }
     // The chunks coming in (few, and none most frames).
     if (appearing.current.size) {
       const now = performance.now()
@@ -628,16 +677,20 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     // Round your eye, not round the camera behind you (scene/followCam.ts).
     ask.eye = eyeCell(eyePoint(state.camera), heldField.current, heldEye.current)
     held.frame(ask)
-    const holdOver = holdUntil.current !== null && performance.now() >= holdUntil.current
+    const now = performance.now()
+    const holdOver = holdUntil.current !== null && now >= holdUntil.current
     if (s.version === seen.current && inFlight.current.size === 0 && lightFlight.current.size === 0 && !holdOver) return
     seen.current = s.version
-    // A light held back for neighbours still to come is looked at again when its wait runs out (or sooner, when the field changes).
+    // A light held back for neighbours still to come is looked at again when its wait runs out (or sooner, when the field changes), and so is a chunk that failed.
     holdUntil.current = shading ? scheduleLight(s, state.camera.position) : null
+    const { mesh: missedMesh, light: missedLight } = missed.current
+    for (const at of [missedMesh.next(now), missedLight.next(now)]) if (at !== null) holdUntil.current = Math.min(holdUntil.current ?? Infinity, at)
     const line = inFlight.current.size < meshInFlight() ? s.world.dirtySlots().filter((slot) => {
       if (inFlight.current.has(slot)) return false
-      // A neighbour came or went, and nothing of this one's own: its mesh is right as it is.
+      if (!missedMesh.ready(slot, now, (sl) => stampOf(s.world, sl))) return false
+      // A neighbour came or went, and nothing of this one's own: its mesh is right as it is. Not where it holds crafted pieces: their shapes follow the cells across the border.
       const from = meshedFrom.current.get(slot)
-      if (!chunkMode.old && from && from.version === slot.version && !from.border) { slot.dirty = false; return false }
+      if (!chunkMode.old && from && from.version === slot.version && !from.border && !slot.crafted) { slot.dirty = false; return false }
       return !ahead.on || beside(slot.off) || chunkRank(slot.off) <= keepRank()
     }) : []
     // The nearest first, the way ahead before the sides, what is behind you last.
@@ -645,9 +698,21 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     for (const slot of line) {
       if (inFlight.current.size >= meshInFlight()) break
       slot.dirty = false
-      const version = slot.version, border = clearAtBorder(slot.blocks!)
+      const version = slot.version, border = clearAtBorder(slot.blocks!), stamp = stampOf(s.world, slot)
       inFlight.current.add(slot)
-      void meshChunkAsync(slot.blocks!, bordersOf(s.world, slot), !chunkMode.old).then((m) => {
+      slot.crafted = slotHasCraft(slot)
+      let craft: CraftField | undefined
+      if (slot.crafted) {
+        const field = craftFieldOf(s.world, slot), had = crafts.current.get(slot)
+        crafts.current.set(slot, { ...askOf(field, (seeThrough ??= clearTable())), away: craftEye ? chunkNear(slot.off, craftEye) : 0, look: had?.look ?? null })
+        const look = craftLooks(crafts.current).get(slot)!
+        crafts.current.get(slot)!.look = look
+        craftSeen.current = ''
+        // Its own shapes, unless there is no room for them or they have failed: then as every other block.
+        if (look !== 'blocks' && missedMesh.times(slot) < 2) craft = look === 'near' ? field : { ...field, look }
+      } else crafts.current.delete(slot)
+      void meshChunkAsync(slot.blocks!, bordersOf(s.world, slot), craft, !chunkMode.old).then((m) => {
+        missedMesh.done(slot)
         const land = (): void => {
           inFlight.current.delete(slot)
           seen.current = -1
@@ -658,7 +723,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
           if (old) dropMesh(slot, g)
           // Meshed again in place: shown at once, never a hole while it waits for a turn.
           if (old && wasSent) sent.current.add(slot)
-          if (m.quads === 0) { noteFullShown(slot, false); return }
+          if (m.quads === 0 && !m.craft) { noteFullShown(slot, false); return }
           const made2: Mesh[] = []
           const lit = lights.current.get(slot)
           // Drawn for the first time past the old ring of two: it comes in a few blocks at a time (terrain/terrainMaterial.ts
@@ -692,12 +757,21 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
             g.add(mesh)
             made2.push(mesh)
           }
+          if (m.craft) {
+            for (const mesh of craftMeshes(m.craft, matsFor(slot).craft())) {
+              mesh.matrixAutoUpdate = false
+              fieldMatrix(s, axes, drawnScale(), mesh.matrix, [32 * slot.off[0], 32 * slot.off[1], 32 * slot.off[2]])
+              mesh.name = `terrain-craft-${slot.key}`
+              g.add(mesh)
+              made2.push(mesh)
+            }
+          }
           meshes.current.set(slot, made2)
           if (ahead.on && drawnFull(slot.off, fullNow.current.has(slot))) fullNow.current.add(slot)
           showChunk(slot, made2)
         }
         if (chunkMode.old) land(); else landing.current.set(slot, land)
-      }, () => { inFlight.current.delete(slot); slot.dirty = true; seen.current = -1 })
+      }, () => { inFlight.current.delete(slot); missedMesh.failed(slot, performance.now(), stamp); slot.dirty = true; seen.current = -1 })
     }
   })
 
@@ -722,7 +796,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
 
   /** Work out the light of the chunks that need it, nearest the eye first; each answer goes to its chunk's materials. Returns when the soonest held-back one stops waiting, or null. */
   const scheduleLight = (s: TerrainSession, eye: Vector3): number | null => {
-    const want = s.world.lightDirtySlots().filter((sl) => !lightFlight.current.has(sl) && (!ahead.on || beside(sl.off) || chunkRank(sl.off) <= keepRank()))
+    const missedLight = missed.current.light
+    const want = s.world.lightDirtySlots().filter((sl) => !lightFlight.current.has(sl) && (!ahead.on || beside(sl.off) || chunkRank(sl.off) <= keepRank()) && missedLight.ready(sl, performance.now(), (x) => stampOf(s.world, x)))
     if (want.length === 0 || lightFlight.current.size >= LIGHT_IN_FLIGHT) return null
     let until: number | null = null
     const shared = sharedKeys()
@@ -750,9 +825,11 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
       slot.lightDirty = false
       litAt.current.set(slot, now)
       lightFlight.current.add(slot)
-      const { around, skyTop } = s.world.lightInputs(slot, shadedOf)
-      void lightChunkAsync(around, skyTop).then((bytes) => {
+      const stamp = stampOf(s.world, slot)
+      const { around, skyTop, crafted: any } = s.world.lightInputs(slot, shadedOf)
+      void lightChunkAsync(around, skyTop, any).then((bytes) => {
         lightFlight.current.delete(slot)
+        missedLight.done(slot)
         seen.current = -1
         if (terrainSession !== s || s.world.chunks.get(slot.off.join(',')) !== slot) return
         if (!useLayers.getState().blockShading) return
@@ -766,11 +843,11 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         }
         const tex = lightTexture(bytes)
         const mats = made.forChunk(tex, slot.off, appearFor(slot))
-        lights.current.set(slot, { tex, ...mats })
-        for (const m of meshes.current.get(slot) ?? []) m.material = [m.renderOrder ? mats.clearMaterial : mats.material]
+        lights.current.set(slot, { tex, mats })
+        for (const m of meshes.current.get(slot) ?? []) m.material = dressed(m, mats)
         dropPlain(slot)
         reveal(slot)
-      }, () => { lightFlight.current.delete(slot); slot.lightDirty = true; seen.current = -1 })
+      }, () => { lightFlight.current.delete(slot); missedLight.failed(slot, performance.now(), stamp); slot.lightDirty = true; seen.current = -1; if (missedLight.times(slot) > 1) reveal(slot) })
     }
     return until
   }
@@ -1042,6 +1119,9 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     return { fill, line, lines: outlineLines(GHOST_EDGES, line) }
   }, [])
   useEffect(() => () => { ghost.fill.dispose(); ghost.line.dispose(); ghost.lines.geometry.dispose() }, [ghost])
+  /** A crafted material in hand: its own shape where PLACE would put it, joined to what is there (CraftGhost.ts). */
+  const craftGhost = useMemo(() => new CraftGhost(), [])
+  useEffect(() => { const f = frame.current; f?.add(craftGhost.group); return () => { f?.remove(craftGhost.group); craftGhost.dispose() } }, [craftGhost])
   useFrame((state) => {
     const s = terrainSession
     const f = frame.current, o = outline.current, sv = survey.current, rg = reachGroup.current, gg = ghostGroup.current
@@ -1128,6 +1208,9 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     // The ghost: where PLACE would put the block in open air, dim red where it cannot go.
     const air = hidden.current || onToy ? null : terrainCursor.air
     gg.visible = !!air
+    const inHand = heldPlaceable()
+    const to = air ? air.cell : hit ? [hit.cell[0] + hit.normal[0], hit.cell[1] + hit.normal[1], hit.cell[2] + hit.normal[2]] as const : null
+    const shaped = craftGhost.show(s.world, s.version, to && inHand !== null && crafted(inHand) && s.world.blockCs(to[0], to[1], to[2]) === EMPTY && (air || cellInReach(s, [to[0], to[1], to[2]])) ? to : null, inHand ?? 0)
     if (air) {
       gg.position.set(air.cell[0] + 0.5, air.cell[1] + 0.5, air.cell[2] + 0.5)
       // Asked again only when the cell, the eye's cell, where you stand or the blocks change (or every GHOST_RECHECK_MS).
@@ -1145,7 +1228,7 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
         g.drawnId = id; g.drawnBad = bad
         if (bad) ghost.fill.color.copy(GHOST_BAD_COLOUR)
         else ghost.fill.color.set(isQuarry(id) ? ITEM_ORANGE : blockKind(id)?.color ?? GHOST_LINE)
-        ghost.fill.opacity = bad ? GHOST_BAD_FILL : GHOST_FILL
+        ghost.fill.opacity = bad ? GHOST_BAD_FILL : shaped ? 0 : GHOST_FILL
         ghost.line.color.copy(bad ? GHOST_BAD_COLOUR : GHOST_LINE_COLOUR)
       }
       sizeOutline(ghost.line, state.size)

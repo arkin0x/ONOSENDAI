@@ -43,11 +43,17 @@ import { OpensWith } from './KeyListingRow'
 import { holdsEntry, holdsItem, openingKeys, type HeldFrom, type HeldItem, type HeldPlace } from '../lib/inventory'
 import { carriedLabel } from '../lib/keyringLocks'
 import { useKeyringLookup } from '../store/useKeyring'
-import { useCyberspace } from '../store/useCyberspace'
+import { MAX_COMPUTE_HEIGHT, useCyberspace } from '../store/useCyberspace'
 import { onSite, useReach, type Reach, type TakenFrom } from '../store/onSite'
+import { useMelody } from '../store/useMelody'
+import { isMelodyKey, keptMelody, useMelodyKept } from '../store/melodyKept'
+import { recoverMelodies } from '../store/melodySync'
+import { regionKeyOffThread } from '../lib/regionKeyOffThread'
+import { usePlayback, playbackTimes } from './melody/usePlayback'
+import { playNote } from '../lib/melody/voice'
 import { useInventory } from '../store/useInventory'
 import { forgetRefusal, openedByHand, openedContents, openedKey, readRefused, refuseRead, rememberOpened, useOpenedChests } from '../store/useOpenedChests'
-import { celebrateClose, celebrateOpen, celebrateReopen, takeAndVanish } from '../store/useOpenCeremony'
+import { celebrateClose, celebrateOpen, celebrateReopen, takeAndVanish, yieldToWorld } from '../store/useOpenCeremony'
 import { useCeremony } from '../store/useCeremony'
 import { isDoor, lookOf } from '../lib/looks'
 import { doorSecretWithKey, doorSecretWithSigner } from '../lib/doors'
@@ -67,7 +73,7 @@ import { KeyInfo, type KeyInfoSource } from './KeyItemInfo'
 import { useBlueprints } from '../store/useBlueprints'
 import { batchBlueprintUnlocks } from '../store/blueprintUnlock'
 import { finderView, readRecord } from '../lib/blueprint/format'
-import type { NostrEvent } from '../lib/events'
+import { hexToBytes, type NostrEvent } from '../lib/events'
 import { BlueprintModel } from './blueprint/BlueprintModel'
 import { Chamfer, THUMB_PX } from './ui/Chamfer'
 import { OrTooFar, titleAt } from './ui/TooFar'
@@ -152,7 +158,7 @@ function cardPlacer(entry: ChestEntry, place: HeldPlace | null): string | undefi
 /** A chest's contents taken: cards into BLUEPRINTS, everything else into ITEMS (useInventory take). */
 export function takeContents(entries: ChestEntry[], from: HeldFrom, place: HeldPlace | null): void {
   const rest: ChestEntry[] = []
-  // Cards taken together are one batch of NEW BLUEPRINT plates, counted and capped (store/blueprintUnlock.ts).
+  // Cards taken together are one NEW BLUEPRINT notice (store/blueprintUnlock.ts).
   const endBatch = batchBlueprintUnlocks()
   try {
     for (const e of entries) {
@@ -320,7 +326,10 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
   const keys = useMemo(() => openingKeys(items), [items])
   // A region or room key you carry opens it too (DECK-0004 §3.8): one lookup, on this device.
   const keyring = useKeyringLookup()
-  const opener = useMemo(() => openerFor(chest, keys, me, keyring), [chest, keys, me, keyring])
+  // A melody this identity made or played open is on that keyring too (store/melodyKept.ts).
+  const melodies = useMelodyKept((s) => s.version)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const opener = useMemo(() => openerFor(chest, keys, me, keyring), [chest, keys, me, keyring, melodies])
   const found = useShards((s) => s.discovered[id])
   const ownInner = useShards((s) => s.mine.find((d) => d.eventId === id)?.inner)
   const sealer = chestSealer(given, found, ownInner)
@@ -348,6 +357,18 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
   // that fails, a signer refusing, and the refusal holds for the session
   // until OPEN is tapped (store/useOpenedChests readRefused).
   const handOpened = openedByHand(me, id, chest.lockPubkey)
+  // It opens to a melody: until it was opened by hand, OPEN brings the notes up and the melody opens it, your own
+  // too. Opened before, it asks again when nothing here opens it: its key was not kept (hud/melody/MelodyBar.tsx).
+  // Anything else you hold or are that opens it comes first: a melody tag left beside another lock asks for nothing.
+  // Only where it stands: one inside a chest, or taken, has no place for its key to be made with.
+  const mineOwn = (found?.inner ?? ownInner)?.pubkey === me
+  const byItsTune = opener === null || (!handOpened && opener.by === 'key' && isMelodyKey(opener.key))
+  const asksMelody = !!chest.melody && byItsTune && !entries && !inChest && (!!found || !!ownInner) && !found?.chestId
+  const melody = mineOwn && chest.melody ? keptMelody(me, chest.lockPubkey) : null
+  // Yours, made on another device: its notes come from there once, while this is on screen.
+  const wanted = mineOwn && !!chest.melody && !!place && !melody?.notes
+  useEffect(() => { if (wanted) void recoverMelodies(me) }, [wanted, me])
+  const playback = usePlayback()
   // Open only because another door of its room was, and its own key is here now (§3.7.5).
   const owed = door && handOpened && ownOpenOwed(me, id, chest, opener)
   // The door secrets and closes are read from the hidden store, which may still be loading: drawn again when it is.
@@ -375,8 +396,7 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rereading, readKey])
 
-  const openDoor = async (first: boolean): Promise<void> => {
-    if (!opener) return
+  const openDoor = async (first: boolean, opener: Exclude<Opener, null>): Promise<void> => {
     const secret = opener.by === 'key' ? doorSecretWithKey(chest, opener.key.secretHex) : await doorSecretWithSigner(chest, useCyberspace.getState().decryptSealed)
     if (useCyberspace.getState().identity.pubkey !== me) return
     if (!secret) { setStatus('This door holds nothing this client can read.'); return }
@@ -448,16 +468,43 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
       } finally { setBusy(false) }
       if (reopened) return
     }
-    if (!opener) return
-    // Inside the tap, so a phone lets the ceremony's sound out (lib/audioContext).
+    // Inside the tap, so a phone lets the ceremony's sound out (lib/audioContext), and the notes'.
     resumeAudio()
+    if (asksMelody && chest.melody) { playMelody(chest.melody); return }
+    if (opener) await openWith(opener)
+  }
+
+  // OPEN on a lock that asks for a melody: the card steps aside for the music bar (hud/melody/MelodyBar.tsx), and what
+  // is played there opens it as any key would. Nothing played is sent.
+  const playMelody = (ask: NonNullable<ChestItem['melody']>): void => {
+    if (!onSite(id, place)) return
+    const back = useShards.getState().selectedSecret
+    yieldToWorld()
+    useMelody.getState().play({
+      id, name: chest.name, ask, mine: mineOwn,
+      // The region's key, never a room's (DECK-0004 §3.8.7): the bag's own, unless it stands behind a door.
+      locationKey: async () => {
+        const s = useShards.getState()
+        const at = s.discovered[id] ?? s.mine.find((d) => d.eventId === id)
+        if (!at) throw new Error('It is no longer here.')
+        if (!at.room && at.keyHex) return hexToBytes(at.keyHex)
+        return (await regionKeyOffThread({ x: BigInt(at.at.x), y: BigInt(at.at.y), z: BigInt(at.at.z) }, at.height, MAX_COMPUTE_HEIGHT)).key
+      },
+      here: () => onSite(id, place),
+      open: async (key) => { const why = await openWith({ by: 'key', key }); if (why) throw new Error(why) },
+      ...(back ? { back: () => useShards.getState().selectSecret(back) } : {}),
+    })
+  }
+
+  /** Open it with this, or why it did not. */
+  const openWith = async (opener: Exclude<Opener, null>): Promise<string | null> => {
     // Once per chest, per identity, per device: a chest opened by hand before plays nothing.
     const first = !openedByHand(me, id, chest.lockPubkey) || owed
     forgetRefusal(me, id, chest.lockPubkey)
     setBusy(true)
     setStatus(null)
     try {
-      if (door) { await openDoor(first); return }
+      if (door) { await openDoor(first, opener); return null }
       const look = lookOf({ type: 'chest', event: found?.inner ?? ownInner })
       const contents = await openChestHere({ id, chest, author, place, sealer, door: look?.kind === 'door' && first }, opener)
       if (contents) {
@@ -471,24 +518,27 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
         }
       }
       if (contents && contents.length === 0) setStatus('Opened: nothing inside this client can read.')
+      return null
     } catch (err) {
       // Refused again: OPEN stays, and the card does not ask by itself.
       refuseRead(me, id, chest.lockPubkey)
       // A signer's raw error on a big chest names a payload length; say what it means instead.
-      setStatus(opener.by === 'self' && usesExtendedLength(chest.payload) ? BIG_CHEST_SIGNER_WORDS : err instanceof Error ? err.message : String(err))
+      const why = opener.by === 'self' && usesExtendedLength(chest.payload) ? BIG_CHEST_SIGNER_WORDS : err instanceof Error ? err.message : String(err)
+      setStatus(why)
+      return why
     } finally {
       setBusy(false)
     }
   }
 
   const carried = opener?.by === 'key' ? opener.key.carried : undefined
-  const opensWith = opener === null ? null : opener.by === 'self' ? 'your identity' : carried ? 'a key you carry' : items[opener.key.id]?.name ?? 'an item you hold'
+  const opensWith = asksMelody || (opener?.by === 'key' && isMelodyKey(opener.key)) ? 'its melody' : opener === null ? null : opener.by === 'self' ? 'your identity' : carried ? 'a key you carry' : items[opener.key.id]?.name ?? 'an item you hold'
   // Neither open here nor closed with CLOSE: what it needs still stands in the way.
   const locked = !closedHere && !(entries || rereading || canClose)
-  const offerOpen = closedHere || (opener && (!entries || owed) && (!canClose || owed))
+  const offerOpen = closedHere || ((opener || asksMelody) && (!entries || owed) && (!canClose || owed))
   // Opened before and only to be read again: from anywhere. Any other OPEN answers where the chest is.
   const reached = useReach(id, place)
-  const at: Reach = handOpened && !owed ? 'here' : reached
+  const at: Reach = handOpened && !owed && !asksMelody ? 'here' : reached
   const notOpen = closedHere || locked
   // Open, with something in it still to take: that answers where the chest is, and the line above the list says so for all of it.
   useBlueprints((s) => s.cards)
@@ -499,9 +549,9 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
         <button className="chest__act" onClick={() => void shut()} disabled={busy} title="Close it here. Nothing is sent.">CLOSE</button>
       )}
       {offerOpen && (
-        <button className="chest__act" onClick={() => void open()} disabled={busy || rereading || at !== 'here'} title={titleAt(at, closedHere ? 'Open it again here. Its secret is kept on this device.' : `Decrypt it here with ${opensWith}`)}>{busy || rereading ? 'OPENING' : 'OPEN'}</button>
+        <button className="chest__act" onClick={() => void open()} disabled={busy || rereading || at !== 'here'} title={titleAt(at, closedHere ? 'Open it again here. Its secret is kept on this device.' : asksMelody ? 'Play its melody' : `Decrypt it here with ${opensWith}`)}>{busy || rereading ? 'OPENING' : 'OPEN'}</button>
       )}
-      {actionsIn !== undefined && door && !opener && !handOpened && !closedHere && (
+      {actionsIn !== undefined && door && !opener && !asksMelody && !handOpened && !closedHere && (
         <button className="chest__act" disabled title={`Requires ${requiresLabel(chest)}`}>OPEN</button>
       )}
     </>
@@ -528,7 +578,12 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
         : <OpensWith lock={chest.lockPubkey} opens={!!opener} size={inChest || !actsBelow ? CHEST_INLINE_PX : undefined} />)}
       {offerOpen && !closedHere && carried && <span className="chest__fits">A key you carry fits: {carriedLabel(carried, useCyberspace.getState().position)}</span>}
       {status && <span className="chest__status" role="status">{status}</span>}
-      {actsBelow && (offerOpen || canClose) && <div className="chest__below">{acts}</div>}
+      {actsBelow && (offerOpen || canClose || melody?.notes) && (
+        <div className="chest__below">
+          {acts}
+          {melody?.notes && <button className="chest__act" onClick={() => { resumeAudio(); playback.start(melody.notes!, playbackTimes(melody.notes!.length, melody.gaps), (midi) => playNote(midi)) }} title="Your own melody, for you only">HEAR IT</button>}
+        </div>
+      )}
       {/* A DISCOVERED NEARBY row draws what is inside across its whole width, under its words and VIEW (contentsIn). */}
       {/* Inline in a narrow column (a bag's list, a chest inside a chest) its rows' pictures are smaller, so the names keep their room. */}
       {shown && shown.length > 0 && (contentsIn !== undefined

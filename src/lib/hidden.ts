@@ -75,6 +75,7 @@ import { imetaTag, pictureOf, type PictureDim } from './itemPicture'
 import { animationOf, itemLookOf, modelOf, wornTags, type ItemAnimation, type ItemModelRef } from './itemModel'
 import type { Position } from './space'
 import { mentionTags } from './mentions'
+import { MELODY_TAG, melodyAskOf, melodyTag, type MelodyAsk } from './melody/format'
 import { cashuTokensAsWritten } from './cashu'
 import { countNftLinks, NFT_WORDS, replaceNftLinks } from './nftLink'
 import { AUDIO_KIND, audioItemOf, type AudioItem } from './audioItem'
@@ -324,6 +325,8 @@ export interface ChestItem {
   look?: string[][]
   /** A door's height, from its `door` tag (DECK-0004 §3.7.1). Absent on a chest. */
   door?: number
+  /** What its lock asks for when it opens to a melody (DECK-0004 §3.8.7, draft). It names the lock it belongs to, and is written only beside that one. */
+  melody?: MelodyAsk
 }
 
 const HEX_64 = /^[0-9a-f]{64}$/
@@ -408,7 +411,8 @@ export function chestItemOf(ev: Pick<NostrEvent, 'kind' | 'content' | 'tags'>): 
   if (doorHeightOf(ev.tags) === 'malformed') return null
   const look = ev.tags.filter((t) => Array.isArray(t) && t[0] === 'look' && typeof t[1] === 'string')
   const door = doorHeightOf(ev.tags)
-  return { name: nameOf(ev.tags, 'chest'), lockPubkey: lock[1], senderPubkey: lock[2], requires: capped(ev.tags, 'requires', MAX_ITEM_NAME), payload: ev.content, ...(look.length ? { look } : {}), ...(typeof door === 'number' ? { door } : {}) }
+  const melody = melodyAskOf(ev.tags, lock[1])
+  return { name: nameOf(ev.tags, 'chest'), lockPubkey: lock[1], senderPubkey: lock[2], requires: capped(ev.tags, 'requires', MAX_ITEM_NAME), payload: ev.content, ...(look.length ? { look } : {}), ...(typeof door === 'number' ? { door } : {}), ...(melody ? { melody } : {}) }
 }
 
 /** What an inline item is, by its kind: the part of a Hidden that is not about where or who. */
@@ -776,27 +780,94 @@ export function blueprintInnerTemplate(record: NostrEvent, at: Position, plane: 
   return cardTemplate(record, positionHex(at, plane), createdAt)
 }
 
-/** The tags chestInnerTemplate writes itself, from what it is given. `name` is an old spelling of `title`, read as one (nameOf). */
-const CHEST_OWN_TAGS: ReadonlySet<string> = new Set(['C', 'title', 'name', 'lock', 'requires', 'look', 'door', '-'])
-
-/** The tag of a lock that opens to a melody. It holds the salt the lock was made with, so without it nobody can open that lock again. */
-export const MELODY_TAG = 'melody'
 
 /** Whether a chest or door carries a melody tag, of any version. */
 export function hasMelodyTag(ev: Pick<NostrEvent, 'tags'>): boolean {
   return ev.tags.some((t) => Array.isArray(t) && t[0] === MELODY_TAG)
 }
 
+/** The melody tag of the lock a chest or door is sealed to, or none: one made for another lock is never written beside it. */
+function ownMelody(chest: ChestItem): string[][] {
+  return chest.melody?.lock === chest.lockPubkey ? [melodyTag(chest.melody)] : []
+}
+
+/** What a chest or door with more than one lock says to a change that would seal it again: this client seals to one, so the others would be lost. */
+export const TWO_LOCKS = 'It has more than one lock, and this app can only seal it to one. Nothing was changed.'
+
+/** Whether a chest or door carries more than one lock, as a newer client may write. The first is the one read here (chestItemOf). */
+export function hasMoreLocks(ev: Pick<NostrEvent, 'tags'>): boolean {
+  return ev.tags.filter((t) => Array.isArray(t) && t[0] === 'lock').length > 1
+}
+
 /**
- * What a chest or door signed again keeps of the version before it: every tag
- * this client does not write itself, as it was, in the order it stood, so a
- * tag a newer client wrote is never dropped by an older one. A melody tag
- * belongs to its lock, so it stays only under the same lock: beside another
- * one it would ask for a tune that opens nothing.
+ * The tags of a chest or door signed again: the old ones as they stand, in
+ * their order, a second tag of a known kind and one never heard of among
+ * them, with only what changed replaced where it stood (as movedTemplate does
+ * for a key). What a newer client wrote is so never dropped, except where it
+ * spoke of what changed:
+ *
+ * - a new place takes the old `C` with it, values after the place included;
+ * - a new title takes the old title, its old spelling `name` and their values;
+ * - a new lock takes the old one's values, its label's and its melody. Beside
+ *   another lock a melody would ask for a tune that opens nothing, and a label
+ *   longer than is read here would go out with text its hider never saw.
+ *
+ * Text nobody changed goes out as it was written: what is read here is
+ * trimmed and capped, and a newer client's may be longer. Throws TWO_LOCKS
+ * when it would seal again what carries more than one lock.
  */
-export function keptChestTags(previous: Pick<NostrEvent, 'tags'>, lockPubkey: string): string[][] {
-  const sameLock = tagValue(previous.tags, 'lock') === lockPubkey
-  return previous.tags.filter((t) => Array.isArray(t) && typeof t[0] === 'string' && !CHEST_OWN_TAGS.has(t[0]) && (t[0] !== MELODY_TAG || sameLock)).map((t) => [...t])
+function chestTagsAgain(before: readonly string[][], own: { place: string; title: string; chest: ChestItem }): string[][] {
+  const { place, title, chest } = own
+  const old = before.filter((t) => Array.isArray(t) && typeof t[0] === 'string')
+  const lock = old.find((t) => t[0] === 'lock') ?? []
+  const sameLock = lock[1] === chest.lockPubkey
+  // The sender is a one-time key, so the same one is the same seal.
+  const sameSeal = sameLock && lock[2] === chest.senderPubkey
+  if (!sameSeal && hasMoreLocks({ tags: old })) throw new Error(TWO_LOCKS)
+  const samePlace = tagValue(old, 'C') === place
+  // Trimmed on both sides: the cap can leave a space at the end of what is read, which a form then trims.
+  const sameTitle = nameOf(old, 'chest').trim() === title.trim()
+  const sameLabel = sameLock && capped(old, 'requires', MAX_ITEM_NAME).trim() === chest.requires.trim()
+  const sameDoor = tagValue(old, 'door') === String(chest.door)
+  // The melody its lock was made for, when it is a new one or an older tab dropped its tag.
+  const melody = ownMelody(chest)
+  const looks = (chest.look ?? []).map((t) => [...t])
+  const kindOf = (t: readonly string[]): string => `${t.length} ${t[2] ?? ''}`
+  /** The look that stands where `t` did: itself, when it is still worn, else the one of its kind. */
+  const lookFor = (t: string[]): string[][] => {
+    const same = looks.findIndex((l) => l.length === t.length && l.every((v, i) => v === t[i]))
+    const at = same >= 0 ? same : looks.findIndex((l) => kindOf(l) === kindOf(t))
+    return at < 0 ? [] : looks.splice(at, 1)
+  }
+  const seen = new Set<string>()
+  const tags = old.flatMap((t): string[][] => {
+    const name = t[0] === 'name' ? 'title' : t[0]
+    const first = !seen.has(name)
+    seen.add(name)
+    switch (name) {
+      case 'C': return samePlace ? [[...t]] : first ? [['C', place]] : []
+      case 'title': return sameTitle ? [[...t]] : first ? [['title', title]] : []
+      case 'lock': return sameSeal ? [[...t]] : [['lock', chest.lockPubkey, chest.senderPubkey, ...(sameLock ? t.slice(3) : [])]]
+      case 'requires':
+        if (sameLabel) return [[...t]]
+        if (!sameLock) return first ? [['requires', chest.requires]] : []
+        return first ? [['requires', chest.requires, ...t.slice(2)]] : [[...t]]
+      case 'door': return chest.door === undefined ? [] : sameDoor || !first ? [[...t]] : [['door', String(chest.door), ...t.slice(2)]]
+      case 'look': return lookFor(t)
+      case MELODY_TAG: return sameLock ? [[...t]] : first ? melody : []
+      default: return [[...t]]
+    }
+  })
+  // What it had no tag for: a chest that becomes a door, a first look, a first label.
+  const added = [
+    ...(!seen.has('title') && !sameTitle ? [['title', title]] : []),
+    ...(!seen.has('requires') && chest.requires ? [['requires', chest.requires]] : []),
+    ...looks,
+    ...(!seen.has('door') && chest.door !== undefined ? [['door', String(chest.door)]] : []),
+    ...(!seen.has(MELODY_TAG) ? melody : []),
+  ]
+  const end = tags.findIndex((t) => t[0] === PROTECTED_TAG[0])
+  return end < 0 ? [...tags, ...added, [...PROTECTED_TAG]] : [...tags.slice(0, end), ...added, ...tags.slice(end)]
 }
 
 /**
@@ -809,16 +880,20 @@ export function keptChestTags(previous: Pick<NostrEvent, 'tags'>, lockPubkey: st
  * messages sealed inside it, which are rumors (lib/chests.ts readContents).
  *
  * `previous` is the version this one replaces (an edit, a move, a reseal, a
- * conversion): every tag of it this client does not write itself comes along
- * unchanged (keptChestTags). Every caller that signs a standing chest or door
- * again MUST pass it; without it, a tag a newer client wrote is lost for good.
+ * conversion): its tags stay as they stand but for what changed
+ * (chestTagsAgain). Every caller that signs a standing chest or door again
+ * MUST pass it; without it, a tag a newer client wrote is lost for good.
  */
 export function chestInnerTemplate(chest: ChestItem, at: Position, plane: Plane, createdAt: number, previous?: Pick<NostrEvent, 'tags'>): EventTemplate {
+  const place = positionHex(at, plane)
+  const title = chest.name.slice(0, MAX_ITEM_NAME)
   return {
     kind: CHEST_KIND,
     created_at: createdAt,
     content: chest.payload,
-    tags: [['C', positionHex(at, plane)], ['title', chest.name.slice(0, MAX_ITEM_NAME)], ['lock', chest.lockPubkey, chest.senderPubkey], ['requires', chest.requires], ...(chest.look ?? []).map((t) => [...t]), ...(chest.door !== undefined ? [['door', String(chest.door)]] : []), ...(previous ? keptChestTags(previous, chest.lockPubkey) : []), [...PROTECTED_TAG]],
+    tags: previous
+      ? chestTagsAgain(previous.tags, { place, title, chest })
+      : [['C', place], ['title', title], ['lock', chest.lockPubkey, chest.senderPubkey], ['requires', chest.requires], ...(chest.look ?? []).map((t) => [...t]), ...(chest.door !== undefined ? [['door', String(chest.door)]] : []), ...ownMelody(chest), [...PROTECTED_TAG]],
   }
 }
 

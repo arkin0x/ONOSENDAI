@@ -1091,8 +1091,9 @@ export function Rig(): JSX.Element {
         if (!locked) at = { x: e.clientX, y: e.clientY }
         if (!leaveDrag.move(e.pointerId, dx, dy, holding() || steerNow() !== 0 || shipThumb.on)) return
         // The right button's drag is the free camera's pan, which hears it for itself (ViewFly.ts).
-        // Mid-ride or mid-jump it only looks round you until you land (store/viewToggle.ts letGo).
-        if ((letGo() || followLook.asked) && (e.buttons & 2) === 0) carried.current = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, dy: 0 }
+        // Mid-ride or mid-jump it only looks round you, and lets go if it is still held as you land (store/viewToggle.ts letGo).
+        const own = (e.buttons & 2) === 0
+        if ((letGo(null, own) || followLook.asked) && own) carried.current = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, dy: 0 }
         return
       }
       if (!held || e.pointerId !== held.id) return
@@ -1159,9 +1160,9 @@ export function Rig(): JSX.Element {
       if (panGesture.panning && panGesture.fingers === 2) letGo()
       else if (spread > 0 && pinchFrom.current) { if (!zoomFollow(pinchFrom.current / spread)) letGo() }
       pinchFrom.current = spread > 0 ? spread : null
-      // What was asked in the air or on a ride, once you have landed.
-      letGoLanded()
     } else pinchFrom.current = null
+    // A drag begun in the air or on a ride: lets go once you have landed if it is still held, forgotten once it is not.
+    letGoLanded(carried.current !== null)
     // What the look and the follow may spend this frame: after a stall, a few
     // frames' worth, so the turn the mouse made meanwhile and the catch-up
     // to where you are go in over the next frames, not in one. The same tick

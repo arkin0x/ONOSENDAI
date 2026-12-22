@@ -212,6 +212,8 @@ export interface OwnEntry {
   a: Record<string, number>
   s: Record<string, number>
   u: number
+  /** The last prizes given into it (inventorySync.ts InventoryLocal `given`): they come back with what they gave, or not at all. */
+  given?: string[]
 }
 
 const OWN_ITEM = /^(?:[1-9]\d?|1\d\d|2[0-4]\d|25[0-5]|[a-z][a-z0-9_]{0,31})$/
@@ -225,7 +227,7 @@ export function tidyOwn(v: unknown): OwnEntry | undefined {
     if (x && typeof x === 'object') for (const [k, n] of Object.entries(x as Record<string, unknown>)) if (OWN_ITEM.test(k) && Number.isSafeInteger(n) && (n as number) > 0) out[k] = n as number
     return out
   }
-  return { d: o.d, a: counts(o.a), s: counts(o.s), u: Number.isInteger(o.u) && (o.u as number) > 0 ? o.u as number : 0 }
+  return { d: o.d, a: counts(o.a), s: counts(o.s), u: Number.isInteger(o.u) && (o.u as number) > 0 ? o.u as number : 0, ...(Array.isArray(o.given) ? { given: o.given.filter((k) => typeof k === 'string') } : {}) }
 }
 
 export const HOTBAR_SLOTS = 9
@@ -1020,6 +1022,12 @@ export function writeSwarmWall(db: IDBDatabase, owner: string, chunks: SwarmWall
   return putMany(db, META, [{ key: swarmWallKey(owner), value: { grant: true, chunks } }])
 }
 
+/** Left once a preview held a material, or the blocks given to make them: this device stays held (anyDestroyedKept) with localStorage cleared. */
+const MADE_HELD = '|made-held'
+export function writeMadeHeld(db: IDBDatabase, owner: string): Promise<void> {
+  return putMany(db, META, [{ key: `${owner}${MADE_HELD}`, value: true }])
+}
+
 /**
  * Whether any identity on this device kept something the preview's swarm grant made, what lib/swarm/swarmGrant.ts
  * scanSwarmLeftovers looks for on a preview host: destroyed cells of a strike under the grant (tagged `grant`, or an
@@ -1030,9 +1038,9 @@ export async function anyDestroyedKept(timeoutMs: number = OPEN_TIMEOUT_MS): Pro
   const db = await openTerrainDb(timeoutMs)
   try {
     const keys = (await request(db.transaction(META, 'readonly').objectStore(META).getAllKeys()) as IDBValidKey[])
-      .filter((k): k is string => typeof k === 'string' && (k.includes('|destroyed|') || k.endsWith('|swarm-wall')))
+      .filter((k): k is string => typeof k === 'string' && (k.includes('|destroyed|') || k.endsWith('|swarm-wall') || k.endsWith(MADE_HELD)))
     for (const k of keys) {
-      if (k.endsWith('|swarm-wall')) return true
+      if (k.endsWith('|swarm-wall') || k.endsWith(MADE_HELD)) return true
       const row = await request(db.transaction(META, 'readonly').objectStore(META).get(k)) as { value?: unknown } | undefined
       const v = row?.value
       const tagged = v && typeof v === 'object' && !Array.isArray(v) ? v as { real?: unknown; grant?: unknown } : null

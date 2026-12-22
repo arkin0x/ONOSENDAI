@@ -13,9 +13,10 @@
 
 import { chunkKey, type ChunkBase } from './coords'
 import type { GroundRevision } from './generate'
-import type { Borders, ChunkMesh } from './mesh'
+import type { Borders } from './mesh'
 import { onWorkers, workersNow } from './fieldWorkers'
-import { makeBlocksClient, type GroundAnswer } from './makeBlocksClient'
+import { makeBlocksClient, type ChunkDrawing, type GroundAnswer } from './makeBlocksClient'
+import type { CraftField } from '../materials/craft/cells'
 
 const field = makeBlocksClient()
 field.atMost(workersNow())
@@ -62,9 +63,9 @@ export function generateChunkLoose(base: ChunkBase, revision: GroundRevision): P
   return p ? p.then((g) => ({ ...g, blocks: g.blocks.slice() })) : field.generateChunk(base, revision)
 }
 
-/** A chunk's mesh, from a copy of its blocks (the caller keeps its own). */
-export function meshChunkAsync(blocks: Uint8Array, borders: Borders, edges = false): Promise<ChunkMesh> {
-  return field.meshChunkAsync(blocks, borders, edges)
+/** A chunk's mesh, from a copy of its blocks (the caller keeps its own); with `craft`, its crafted materials' shapes too; `edges`, mesh.ts meshChunk's. */
+export function meshChunkAsync(blocks: Uint8Array, borders: Borders, craft?: CraftField, edges = false): Promise<ChunkDrawing> {
+  return field.meshChunkAsync(blocks, borders, craft, edges)
 }
 
 /** A chunk's fine copy (lib/terrain/fineLod.ts), from a copy of its blocks. */
@@ -75,10 +76,10 @@ export function fineAsync(blocks: Uint8Array): Promise<Uint8Array> {
 /**
  * A chunk's light (light.ts computeLight): from copies of the chunk and its
  * 26 neighbours' blocks (null where open space), and which columns are open
- * above them.
+ * above them; `crafted`, whether any of them holds a crafted block.
  */
-export function lightChunkAsync(around: ReadonlyArray<Uint8Array | null>, skyTop: Uint8Array | null): Promise<Uint8Array<ArrayBuffer>> {
-  return field.lightChunkAsync(around, skyTop)
+export function lightChunkAsync(around: ReadonlyArray<Uint8Array | null>, skyTop: Uint8Array | null, crafted: boolean): Promise<Uint8Array<ArrayBuffer>> {
+  return field.lightChunkAsync(around, skyTop, crafted)
 }
 
 /** Let the worker go: TERRAIN closed. Jobs still out are answered with an error: nobody wants them now, and redoing them here would stall the page. */

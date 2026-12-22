@@ -39,22 +39,24 @@ import { terrainSession, headNow, offsetOf } from '../store/useTerrain'
 import { useCyberspace } from '../store/useCyberspace'
 import { useBlueprints } from '../store/useBlueprints'
 import { prizeName, setToyProjector, usePrizePick } from '../store/usePrizePick'
+import { takeWithFlight } from '../terrain/PrizePanel'
 import { keepOwnTable } from '../lib/carried'
 import { authorColour } from '../lib/authorColour'
 import '../lib/ships/looks'
 import { geometryFrame, toyGeometryFor, toyModelFor, type ToyGeometry } from '../lib/blueprint/toyModel'
-import { isFlarePrize } from '../lib/blueprint/gameCard'
+import { isBlockPrize, isFlarePrize } from '../lib/blueprint/gameCard'
 import { flareModel } from '../lib/flare/flareModel'
 import { RING_MAX } from '../lib/blueprint/smash'
 import { prizeChime } from '../lib/blueprint/smashSound'
-import { takeToy } from '../lib/blueprint/smashRun'
-import { decodeText } from '../lib/decode'
+import { WORLD_GLYPHS, decodeText } from '../lib/decode'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import type { ToyRow } from '../lib/blueprint/blueprintDb'
 import type { ViewAxes } from '../lib/space'
 import { looks, spots, TOY_NEAR, TOY_SIDE } from './toySpots'
 import { ADDITIVE_OFF_FACES, ADDITIVE_OVER_FACES, litFaceProps } from './shardFaces'
 import { keepToyDepth } from './toyOverlay'
+import { CraftToy } from './CraftToy'
+import { crafted } from '../lib/materials/craft/cells'
 import { keepOutOfViews } from './portalRegistry'
 import { SHARD_FACES_TONE_MAPPED } from './shardLight'
 
@@ -126,7 +128,7 @@ function useToyModel(toy: ToyRow): ShardModel | null {
 /** A toy made in code, not read from a shard (toyModel.ts toyGeometryFor: the missiles' dart), made once per toy. */
 function useToyGeometry(toy: ToyRow): ToyGeometry | null {
   return useMemo(() => {
-    if (toy.prize.type !== 'tool') return null
+    if (toy.prize.type === 'sno') return null
     const make = toyGeometryFor(toy.prize)
     return make ? make() : null
   }, [toy])
@@ -165,6 +167,8 @@ const view: { cam: Camera | null; w: number; h: number } = { cam: null, w: 1, h:
 function Toy({ toy, index, count, centre, calm }: { toy: ToyRow; index: number; count: number; centre: readonly [number, number, number]; calm: boolean }): JSX.Element {
   const shard = useToyModel(toy)
   const made = useToyGeometry(toy)
+  // A crafted material floats in its own metal; its plain shape is only its frame here.
+  const craftId = isBlockPrize(toy.prize) && crafted(toy.prize.block) ? toy.prize.block : null
   const group = useRef<Group>(null)
   /** When its materials were last looked at for the depth sliver (keepToyDepth, about once a second). */
   const depthLooked = useRef(0)
@@ -204,7 +208,7 @@ function Toy({ toy, index, count, centre, calm }: { toy: ToyRow; index: number; 
     const tick = (): void => {
       const e = performance.now() - start
       if (e >= NAME_MS || start === -Infinity) { setName(label); return }
-      setName(e < 0 ? '' : decodeText(label, e / NAME_MS, index + 1, Math.floor(e / 40)))
+      setName(e < 0 ? '' : decodeText(label, e / NAME_MS, index + 1, Math.floor(e / 40), WORLD_GLYPHS))
       raf = requestAnimationFrame(tick)
     }
     raf = requestAnimationFrame(tick)
@@ -265,7 +269,7 @@ function Toy({ toy, index, count, centre, calm }: { toy: ToyRow; index: number; 
         {!shard && made && madeFit && (
           <group scale={madeFit.scale}>
             <group position={[-madeFit.centre[0], -madeFit.centre[1], -madeFit.centre[2]]}>
-              <ToyGeometryMesh g={made} />
+              {craftId === null ? <ToyGeometryMesh g={made} /> : <CraftToy id={craftId} />}
             </group>
           </group>
         )}
@@ -349,9 +353,7 @@ export function PrizeToys({ axes }: { axes: ViewAxes }): JSX.Element {
       if (!stepped) continue
       const settled = now - (born.get(key) ?? 0) > RISE_MS + 600
       if (settled && bornAt.get(key) !== here && at.distanceTo(eye) <= WALK_TAKE && usePrizePick.getState().taking !== key) {
-        const pick = usePrizePick.getState()
-        const from = pick.measure(key)
-        if (takeToy(key)) pick.flyFrom(key, from)
+        void takeWithFlight(key)
       }
     }
   })

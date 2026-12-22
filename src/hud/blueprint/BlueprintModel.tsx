@@ -47,7 +47,9 @@ export function BlueprintModel({ view, size, onCellTap, className, label, still 
 
   const paint = (phase: number): void => {
     const cv = ref.current
-    const ctx = cv?.getContext('2d')
+    // Drawn by the processor (willReadFrequently): drawn by the graphics card, each frame waited for all the card had
+    // still to do, and the NEW BLUEPRINT notice coming up held a slow page for seconds.
+    const ctx = cv?.getContext('2d', { willReadFrequently: true })
     if (!cv || !ctx) return
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, size, size)

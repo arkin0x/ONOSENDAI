@@ -19,6 +19,7 @@
  * Nothing here is published.
  */
 
+import { claimRow, type Claim } from '../claimRow'
 import { openDatabase, putMany, request } from '../idb'
 import type { NostrEvent } from '../events'
 import type { Prize, RecordEvent } from './format'
@@ -61,7 +62,7 @@ export interface BlueprintCard {
    * What its prize is, where this device knows it: the maker knows (MINE), and the game knows its own. A found card's
    * prize is sealed until it is built, so it is absent there. 'tool' or 'item' marks an item blueprint (itemMark.ts).
    */
-  prizeKind?: 'sno' | 'tool' | 'item'
+  prizeKind?: 'sno' | 'tool' | 'item' | 'block'
   /**
    * A held card whose record reveals every block: whether those blocks were checked against its lookup (their key made
    * in the worker, the prize never opened): true they are the blueprint's, false they are not (a record that lies),
@@ -115,7 +116,12 @@ export interface ToyRow {
   /** Where it waits: a cyberspace gibson (decimal strings) and its plane. */
   at: { x: string; y: string; z: string; plane: number }
   made: number
+  /** When a tab took it to give it (ms): the row goes once the inventory holds it, and one still here after TAKEN_FOR_MS was never given. */
+  taken?: number
 }
+
+/** How long a prize being given has before it counts as left behind by a page that died. */
+export const TAKEN_FOR_MS = 60_000
 
 export function openBlueprintDb(): Promise<IDBDatabase> {
   return openDatabase(BLUEPRINT_DB, DB_VERSION, [
@@ -128,6 +134,11 @@ export function openBlueprintDb(): Promise<IDBDatabase> {
 export async function readCards(db: IDBDatabase, owner: string): Promise<BlueprintCard[]> {
   const rows = await request(db.transaction(CARDS, 'readonly').objectStore(CARDS).index(BY_OWNER).getAll(owner)) as BlueprintCard[]
   return rows.filter((r) => r && typeof r.lookup === 'string' && r.record && typeof r.record.content === 'string')
+}
+
+/** Whether the cards store has a row under this key at all: a card, or a deleted one's tombstone. */
+export async function hasCardRow(db: IDBDatabase, rowKey: string): Promise<boolean> {
+  return await request(db.transaction(CARDS, 'readonly').objectStore(CARDS).count(rowKey)) > 0
 }
 
 export function writeCards(db: IDBDatabase, rows: BlueprintCard[]): Promise<void> {
@@ -161,11 +172,9 @@ export function writeToys(db: IDBDatabase, rows: ToyRow[]): Promise<void> {
   return rows.length ? putMany(db, TOYS, rows) : Promise.resolve()
 }
 
-export function deleteToys(db: IDBDatabase, rowKeys: string[]): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(TOYS, 'readwrite')
-    for (const k of rowKeys) tx.objectStore(TOYS).delete(k)
-    tx.oncomplete = () => resolve()
-    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB delete failed'))
-  })
+/** Take a waiting prize's row for this tab, `seen` the mark it was read with (lib/claimRow.ts). */
+export const claimToyRow = (db: IDBDatabase, rowKey: string, seen: number | undefined, at: number): Promise<Claim> => claimRow(db, TOYS, rowKey, seen, at)
+
+export async function deleteToy(db: IDBDatabase, rowKey: string): Promise<void> {
+  await request(db.transaction(TOYS, 'readwrite').objectStore(TOYS).delete(rowKey))
 }

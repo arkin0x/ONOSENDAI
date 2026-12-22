@@ -1,7 +1,7 @@
 /**
  * well-compass-shots.mjs - the 3D compass on either side of a gravity well whose core stands across two chunks (owner,
  * 2026-12-20: "the position of the gravity well and myself in the 3d compass jumps incorrectly when i am spinning around
- * the gravity well"): you on one side of the core and then on the other, as the compass was (its two changed lines put
+ * the gravity well"): walking round it, the compass every few frames, as the compass was (its two changed lines put
  * back as the page loads) and as it is. LOCAL: a fresh key, every socket answered here, every other host blocked; nothing
  * is signed for a relay or published.
  *
@@ -45,23 +45,30 @@ try {
   const menu = () => page.evaluate(() => [...document.querySelectorAll('h2, h3, summary, button, span, div')].some((e) => e.childElementCount === 0 && e.innerText?.trim() === 'IDENTITY' && e.offsetParent !== null))
   if (await menu()) { await page.keyboard.press('m'); await page.waitForTimeout(800) }
   await page.evaluate(async () => { (await import('/src/store/useLayers.ts')).useLayers.setState({ dots: false, nebulas: false }) })
-  // A 1-core well in the middle of the border between two chunks, the nearest one on x.
+  // A 1-core well in the middle of the border between two chunks, the nearest one on x, kept in the field whatever the
+  // room holds; you over it, falling onto it.
   await page.evaluate(async () => {
     const C = (await import('/src/store/useCyberspace.ts')).useCyberspace; const c = C.getState().cursor
-    window.__at = { x: c.x & ~31n, y: (c.y & ~31n) + 16n, z: (c.z & ~31n) + 16n }
+    const at = window.__at = { x: c.x & ~31n, y: (c.y & ~31n) + 16n, z: (c.z & ~31n) + 16n }
     const { wellField } = await import('/src/store/wellHold.ts')
-    wellField.set([{ key: 'shot', at: window.__at, plane: C.getState().plane, cores: 1, strength: 1 }], performance.now(), true)
-    C.setState({ cursor: { ...window.__at, x: window.__at.x + 2n } })
+    const keep = () => wellField.set([{ key: 'shot', at, plane: C.getState().plane, cores: 1, strength: 1 }], performance.now(), true)
+    keep(); setInterval(keep, 20)
     const w = (await import('/src/store/useWalk.ts')).useWalk; w.getState().setGravity(true); w.getState().enter()
+    C.setState({ cursor: { ...at, y: at.y + 2n } })
   })
-  for (const [side, dx] of [['right', 2n], ['left', -2n]]) {
-    await page.evaluate(async (dx) => { (await import('/src/store/useCyberspace.ts')).useCyberspace.setState({ cursor: { ...window.__at, x: window.__at.x + BigInt(dx) } }) }, String(dx))
-    await page.waitForTimeout(6000)
-    console.log(W, when, side, JSON.stringify(await page.evaluate(async () => { const { wellHold, wellWalker } = await import('/src/store/wellHold.ts'); const c = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState().cursor; const a = window.__at; return { held: wellHold.active, core: wellWalker.onCore, off: [c.x - a.x, c.y - a.y, c.z - a.z].map(Number) } })))
-    await page.screenshot({ timeout: 120000, path: `${OUT}/${W}-${when}-${side}.png` })
-    const s = W === 390 ? 128 : 160
-    await page.screenshot({ timeout: 120000, path: `${OUT}/${W}-${when}-${side}-close.png`, clip: { x: W - s - 14, y: 12, width: s + 2, height: s + 2 } })
+  await page.waitForTimeout(8000)
+  const where = () => page.evaluate(async () => { const { wellHold, wellWalker } = await import('/src/store/wellHold.ts'); const c = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState().cursor; const a = window.__at; return { held: wellHold.active, core: wellWalker.onCore, off: [c.x - a.x, c.y - a.y, c.z - a.z].map((v, i) => +(Number(v) + wellWalker.p[i]).toFixed(1)) } })
+  console.log(W, when, 'standing', JSON.stringify(await where()))
+  await page.screenshot({ timeout: 120000, path: `${OUT}/${W}-${when}.png` })
+  // Once round it, the compass every few frames.
+  await page.keyboard.down('w')
+  const side = W === 390 ? 128 : 160
+  for (let n = 0; n < 12; n++) {
+    await page.evaluate(() => new Promise((r) => { let k = 0; const f = () => { if (++k > 2) r(); else requestAnimationFrame(f) }; requestAnimationFrame(f) }))
+    await page.screenshot({ timeout: 120000, path: `${OUT}/${W}-${when}-round-${String(n).padStart(2, '0')}.png`, clip: { x: W - side - 14, y: 12, width: side + 2, height: side + 2 } })
+    console.log(W, when, n, JSON.stringify(await where()))
   }
+  await page.keyboard.up('w')
   console.log('events refused by the stub:', sent)
 } finally { await browser.close() }
 }

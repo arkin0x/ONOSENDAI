@@ -94,8 +94,17 @@ try {
     const c = window.__scene.getObjectByName('well-current')
     return { held: wellHold.active, onCore: wellWalker.onCore, speed: +Math.hypot(...wellWalker.v).toFixed(2), pulls: [...wellField.pulls.slice(0, wellField.n)].map((x) => +x.toFixed(3)), told: p.wells.size, streaks: c?.visible ? c.geometry.instanceCount : 0, chip: (() => { const e = document.querySelector('.statchip--aurora'); if (!e) return null; const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round) })(), mark: document.querySelectorAll('.pullmark').length }
   })
-  // A software-rendered page now and then never answers the first ask, its clock stopped: a frame on, asked again.
-  const draw = async (path) => { for (let k = 0; ; k++) { try { await page.screenshot({ timeout: 45000, path }); return } catch (e) { console.log(`${size.w} asked again`, k); if (k === 3) throw e; await step(1) } } }
+  // A software-rendered page now and then never answers while its clock stands: asked straight of the browser, then with
+  // the clock let run for the moment it takes.
+  const cdp = await ctx.newCDPSession(page)
+  const late = (ms) => new Promise((_, no) => setTimeout(() => no(new Error('late')), ms))
+  let how = 0
+  const HOW = [
+    (path) => page.screenshot({ timeout: 30000, path }),
+    async (path) => { const { data } = await Promise.race([cdp.send('Page.captureScreenshot', { format: 'png' }), late(30000)]); writeFileSync(path, Buffer.from(data, 'base64')) },
+    async (path) => { await page.clock.resume(); try { await page.screenshot({ timeout: 60000, path }) } finally { await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 50) } },
+  ]
+  const draw = async (path) => { for (;;) { try { await HOW[how](path); return } catch (e) { console.log(`${size.w} way ${how} did not answer`, e.message.split('\n')[0]); if (++how === HOW.length) throw e } } }
   const shot = async (name) => { await draw(`${OUT}/${size.w}-${name}.png`); console.log(`${size.w} ${name}`, JSON.stringify(await now())) }
   await step(10)
   await shot('1-not-pulled')

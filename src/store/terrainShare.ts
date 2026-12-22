@@ -1353,7 +1353,6 @@ async function letGoNow(s: Session, key: string): Promise<void> {
   const what = toSettle(s, key)
   if (!what) return
   const { gone, blocks, say0, swapped, taken } = what
-  { const p = publishedCells(s, key, host!.field()!.slot(key)!.generated!, host!.field()!.slot(key)!.revision ?? 2); console.log('OUT letgo', s.owner.slice(0, 4), 'gone', JSON.stringify([...gone]), 'say0', JSON.stringify(say0), 'swap', JSON.stringify([...swapped]), 'published', p ? JSON.stringify([...p]) : null, 'pubAt', row.createdAt, 'theirs', JSON.stringify((s.others.get(key)?.layers ?? []).filter((l) => l.author === s.owner).map((l) => [l.createdAt, l.planes.map((x) => x.changed.map((c) => [c, x.values[c]]))])), 'explicit', JSON.stringify(row.explicit), 'taken', JSON.stringify(taken), 'knew', JSON.stringify(row.knew)) }
   if (!gone.size && !say0.length && !swapped.size) {
     if (taken.length !== row.taken.length) saveRow(s, key, { ...row, taken })
     return
@@ -2279,7 +2278,6 @@ async function publishChunk(s: Session, key: string): Promise<void> {
     // Your other device may have been heard meanwhile.
     if (!settled()) throw new Held('Sharing again soon.')
     const ev = await signLayer({ plaintext: plain, author: s.owner, base: slot.base, sec: k.sec, createdAt, from: [prev, ...olds.map((o) => o.plaintext), ...others.map((o) => o.plaintext)], grants, held: s.heldBack.has(key) })
-    console.log('OUT publish', createdAt, key, 'explicit', JSON.stringify([...explicit]), 'changed', JSON.stringify([...slot.own].flatMap((v, c) => (v !== slot.generated![c] ? [[c, v]] : []))), 'unstored', host?.unstored?.(key).length)
     const res = await pacedPublish(ev, () => mayPublish(s) && !s.closed)
     if (!res.ok) throw new Held('Sharing again soon.')
     // A restored develop's explicit cells are kept, so the next version says them too.
@@ -3257,6 +3255,29 @@ interface Decoded { layer: StackLayer; claim: MineClaim | null }
 const decodedOf = new WeakMap<Session, Map<string, Map<string, Decoded>>>()
 
 /**
+ * What this device last shared of a chunk, as the relay has it, where that is newer than what is kept: storage took
+ * nothing as it went out. Without it the device would take what it said there for never said, and leave it standing on
+ * the relay. Before anything there is settled (letGo).
+ */
+async function catchUpOwn(s: Session, base: ChunkBase, lookupId: string, rkey: Uint8Array): Promise<void> {
+  const mine = builderKnown(s.owner) ? builderRecord(s.owner)?.current : null
+  const sent = mine ? [...(s.seen.get(lookupId)?.values() ?? [])].filter((ev) => ev.pubkey === mine && layerShape(ev)?.author === s.owner) : []
+  if (!sent.length) return
+  const key = chunkKey(base), d = current()
+  await rowOf(s, key, false)
+  for (const ev of sent.sort((a, b) => b.created_at - a.created_at)) {
+    const row = s.rows.get(key)
+    // Sent by a key since replaced: the next version starts from that one, as ever (§5.6).
+    if (s.closed || !row || ev.created_at <= row.createdAt || (row.builder !== null && row.builder !== mine)) return
+    const r = await readLayer(ev, { verify: d.verify, key: rkey, lookupId, ground: (plane, rev) => groundOf({ ...base, plane }, rev), keyStatus: async () => 'valid' }).catch(() => null)
+    const now = s.rows.get(key)
+    if (r?.status !== 'counted' || !now || s.closed || ev.created_at <= now.createdAt) continue
+    saveRow(s, key, { ...now, plaintext: plaintextJson(r.plaintext), eventId: ev.id, builder: ev.pubkey, createdAt: ev.created_at })
+    return
+  }
+}
+
+/**
  * Everyone else's valid layers in a chunk (§6), mutes removed; this device's own keys are left out (its blocks are
  * drawn from the device). `from` 'cache': a draw from the device's copy (drawCached), its keys' status as this page
  * or the device knows it (cachedStatus), never asked of the relay; left undone when a relay read has stacked the chunk
@@ -3268,6 +3289,7 @@ async function stackChunk(s: Session, base: ChunkBase, lookupId: string, from: '
   const key = chunkKey(base)
   const { list, allowed, byAuthor } = candidates(s, base, lookupId)
   const { key: rkey } = chunkRegionKey(base)
+  if (from === 'relay') await catchUpOwn(s, base, lookupId, rkey)
   const here: HintChunk[] = [{ list, rkey, opens: { n: 0 } }]
   const status = new Map<string, KeyStatus>()
   if (from === 'relay') for (const [author, ks] of byAuthor) for (const [k, st] of await statusesOf(author, ks, firstUseHints(author, here))) status.set(`${author}|${k}`, st)

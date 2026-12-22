@@ -144,7 +144,8 @@ async function boot(disk: Disk, ahead = 0, only: typeof h.events | null = null, 
     sync.resetInventorySync()
   }
   const hear = async (): Promise<void> => { h.state.silent = false; for (let i = 0; i < 3; i++) { await share.readNear(true); await settle() } }
-  return { T, page, w: s.world, hear, me, send, settle, share, key, held: (id: number): number => T().inventory.counts[id] ?? 0 }
+  const unstored = (): number => [...s.pending.values()].flat().filter((p) => p.state).length
+  return { T, page, unstored, w: s.world, hear, me, send, settle, share, key, held: (id: number): number => T().inventory.counts[id] ?? 0 }
 }
 type App = Awaited<ReturnType<typeof boot>>
 type Cell = [number, number, number]
@@ -263,7 +264,6 @@ it.each(MINE.length ? MINE : [null])('order %j', async (o) => {
       place(x, cell, GENESIS)
       return 'place'
     }
-    console.log('OUT START')
     log.push(`start ${see()}`)
     if (o.tab === 'before') { log.push(`b ${act(b!)}`); await b!.settle(); await a.settle() }
     a.page.full = o.full
@@ -302,7 +302,6 @@ it.each(MINE.length ? MINE : [null])('order %j', async (o) => {
       total = { gen: app.held(GENESIS) + +(at === GENESIS), glow: app.held(GLOWCORE) + +(at === GLOWCORE), hull: app.held(HULLPLATE) + +(at === HULLPLATE) }
       if (side) sides = app.held(SIDE) + +(app.w.blockCs(...side) === SIDE)
       const spot = app.w.locate(...cell)
-      console.log('OUT END boot', t)
       ends.push(`${at}${spot.slot?.own ? `(own ${spot.slot.own[spot.cell]}, ground ${spot.slot.generated?.[spot.cell]})` : ''}:${app.held(GENESIS)},${app.held(GLOWCORE)},${app.held(HULLPLATE)}`)
     }
     log.push(`ends ${ends.join(' ')}`)

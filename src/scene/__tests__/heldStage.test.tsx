@@ -144,11 +144,11 @@ describe('a thing made ready before it is in hand', () => {
     s.setState({ keep: true }); await vi.advanceTimersByTimeAsync(50)
     const [id] = heldStageViews()
     expect(id).toBeDefined(); expect(heldStageActive()).toBeNull(); expect(f.placed).toEqual([])
-    warmHeldView(id)
+    warmHeldView(id, () => true)
     expect(warmed).toEqual([id])
     // In hand it is drawn already: nothing to make ready.
     s.setState({ shown: true }); await vi.advanceTimersByTimeAsync(50)
-    warmHeldView(id)
+    warmHeldView(id, () => true)
     expect(warmed).toEqual([id]); expect(f.placed.at(-1)).toBe(id)
     const before = rests
     s.setState({ shown: false }); await vi.advanceTimersByTimeAsync(IDLE_DESKTOP_MS + 1000)

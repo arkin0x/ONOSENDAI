@@ -82,6 +82,9 @@ function glowGeometry(parts: VoidsirenParts): BufferGeometry {
 /** Whether the box can be seen: not hidden by its own style or by the page's (the bag open, the pad put away). */
 const seen = (el: Element | null): boolean => !el || getComputedStyle(el).visibility !== 'hidden'
 
+/** Standing still, or the bag open. */
+const calmNow = (): boolean => { const w = useWalk.getState(); return useTerrain.getState().sheet || (w.behind <= 0 && w.open === null) }
+
 /** The instrument in the held things' canvas. */
 function Instrument({ parts, shown, playing, frame }: { parts: VoidsirenParts; shown: boolean; playing: boolean; frame: { box: Box | null; el: Element | null } }): JSX.Element {
   const invalidate = useThree((s) => s.invalidate), gl = useThree((s) => s.gl), camera = useThree((s) => s.camera) as PerspectiveCamera
@@ -95,7 +98,7 @@ function Instrument({ parts, shown, playing, frame }: { parts: VoidsirenParts; s
   useEffect(() => made.dispose, [made])
   // On the bar and not in hand: its shaders are built now, not when it is taken.
   const view = useHeldViewEntry()?.id
-  useEffect(() => { if (view && !shown) warmHeldView(view) }, [view, made]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (view && !shown) warmHeldView(view, calmNow) }, [view, made]) // eslint-disable-line react-hooks/exhaustive-deps
   const up = useRef(0), turn = useRef(new Matrix4())
 
   // Asked for a frame only while something moves.

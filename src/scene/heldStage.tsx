@@ -61,8 +61,8 @@ export interface HeldBackend {
   place(view: HeldViewEntry): void
   /** A frame asked for. */
   invalidate(): void
-  /** `view`'s shaders built and its shapes sent to the graphics chip, with nothing of it seen. */
-  warm?(view: HeldViewEntry): void
+  /** `view`'s shaders built and its shapes sent to the graphics chip, with nothing of it seen; a bit at a time, only while `calm`. */
+  warm?(view: HeldViewEntry, calm: () => boolean): void
   /** Nothing in hand for a while: the canvas as small as can be. */
   rest?(): void
   /** The canvas taken off the page and its context let go of. */
@@ -152,9 +152,9 @@ function showView(id: string): void {
 }
 
 /** Makes a view that is kept but not in hand ready to be: its first moment in hand then waits for no shader. */
-export function warmHeldView(id: string): void {
+export function warmHeldView(id: string, calm: () => boolean): void {
   const v = views.get(id)
-  if (v && active()?.id !== id) backend?.warm?.(v)
+  if (v && active()?.id !== id) backend?.warm?.(v, calm)
 }
 
 function hideView(id: string): void {
@@ -380,21 +380,29 @@ function stageBackend(): HeldBackend | null {
       st.invalidate()
     },
     invalidate() { store.getState().invalidate() },
-    warm(v) {
-      // Built beside the page where the browser can, so nothing waits; then drawn once, into one pixel, which sends its
-      // shapes over. What is in hand is drawn again in the same go, so that pixel is never seen.
+    warm(v, calm) {
+      // Asked for all at once: a browser that can builds them beside the page. Then each is drawn once, into one pixel,
+      // with a rest between, since some browsers only build at the first use. What is in hand is drawn again in the same
+      // go, so that pixel is never seen.
       try { gl.compile(v.scene, v.camera) } catch { return /* built when it is taken in hand, as everything else is */ }
-      const look = (): void => {
-        if (views.get(v.id)?.scene !== v.scene || active()?.id === v.id) return
-        if (!(gl.info.programs as unknown as { isReady(): boolean }[] | null)?.every((p) => p.isReady())) { setTimeout(look, 20); return }
+      const all = new Set<THREE.Material>()
+      v.scene.traverse((o) => { const m = (o as THREE.Mesh).material; if (m) for (const x of Array.isArray(m) ? m : [m]) all.add(x) })
+      const left = [...all]
+      const step = (): void => {
+        if (!left.length || views.get(v.id)?.scene !== v.scene || active()?.id === v.id) return
+        setTimeout(step, 250)
+        if (!calm() || !(gl.info.programs as unknown as { isReady(): boolean }[] | null)?.every((p) => p.isReady())) return
+        const one = left.shift(), was = [...all].map((m) => m.visible)
+        for (const m of all) m.visible = m === one
         gl.setScissor(0, 0, 1, 1)
         gl.setScissorTest(true)
         drawView(gl, v, 0, toneMapping)
-        gl.setScissorTest(false)
+        gl.setScissorTest(false);
+        [...all].forEach((m, k) => { m.visible = was[k] })
         const now = active()
         if (now) drawView(gl, now, 0, toneMapping); else { gl.setRenderTarget(null); gl.clear() }
       }
-      setTimeout(look, 20)
+      setTimeout(step, 250)
     },
     rest() {
       const st = store.getState()

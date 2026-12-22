@@ -3,7 +3,7 @@
  * it is raised, at 390x844: with one shader for all of it, as it was, and with one for each stuff. Each time in a
  * browser of its own, so nothing is left from the time before. Then as it is: made ready while it is on the bar.
  *
- * Usage: node scripts/voidsiren-first.mjs [http://localhost:5391/]   TIMES=3 each
+ * Usage: node scripts/voidsiren-first.mjs [http://localhost:5391/]   TIMES=4 each, WAYS=2,3 for some, PLAY=1 for a minute of playing as well
  */
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
@@ -94,16 +94,16 @@ const kept = (page) => page.evaluate(async () => {
 
 const oneShader = ['/src/lib/voidsiren/material.ts', /STUFFS\.map\(\(stuff\) => voidsirenMaterial\(moving, sky, noise, false, stuff\)\)/, 'STUFFS.map(() => voidsirenMaterial(moving, sky, noise, false))']
 const notReady = ['/src/terrain/voidsiren/VoidsirenHand.tsx', /s\.inventory\.hotbar\.includes\(VOIDSIREN_ID\)/, 'false && VOIDSIREN_ID']
-const ways = [['1 one shader, built in hand', [oneShader, notReady]], ['2 one for each stuff, built in hand', [notReady]], ['3 one for each stuff, made ready on the bar', []]]
+const whenAsked = ['/src/terrain/voidsiren/HeldVoidsiren.tsx', /setTimeout\(\(\) => setEarly\(true\), CALM_MS\)/, 'setInterval(() => { if (window.__calm) setEarly(true) }, 100)']
+const ways = [['1 one shader, built in hand', [oneShader, notReady]], ['2 one for each stuff, built in hand', [notReady]], ['3 one for each stuff, made ready on the bar', [whenAsked]]].filter((w) => !process.env.WAYS || process.env.WAYS.split(',').includes(w[0][0]))
 const rows = new Map()
-for (let k = 0; k < Number(process.env.TIMES ?? 3); k++) for (const [way, edits] of k % 2 ? [...ways].reverse() : ways) {
+for (let k = 0; k < Number(process.env.TIMES ?? 4); k++) for (const [way, edits] of k % 2 ? [...ways].reverse() : ways) {
   browser = await start()
   const { page, errors } = await open(SIZES[0], { address: '?voidsiren=1', edits })
   const b = await bar(page), at = b.hotbar.indexOf(1010)
   check(way, 'something else is in hand', b.slot !== at)
   await until(page, allMade, 120_000)
-  await page.waitForTimeout(12000)
-  { const all = await page.evaluate(() => window.__tasks); console.log(`from the page's start, ${way}: longest at one go ${Math.round(Math.max(0, ...all))} ms, ${Math.round(all.reduce((a, v) => a + v, 0))} in all`) }
+  await page.waitForTimeout(5000)
   await page.evaluate(() => {
     // Every call that can wait for a shader, timed, and how many programs are linked.
     const G = WebGL2RenderingContext.prototype
@@ -118,12 +118,21 @@ for (let k = 0; k < Number(process.env.TIMES ?? 3); k++) for (const [way, edits]
     })
   })
   const note = (what, r) => { const key = `${what}, ${way}`; rows.set(key, [...(rows.get(key) ?? []), r]); console.log(`${key}: ${JSON.stringify(r)}`) }
-  note('nothing done', await page.evaluate(() => window.__watch(4000)))
+  note('standing still, on the bar', await page.evaluate(() => { const w = window.__watch(20000); window.__calm = true; return w }))
   note('first time in hand', await page.evaluate(async (n) => { const t = (await import('/src/store/useTerrain.ts')).useTerrain, w = window.__watch(9000); t.getState().selectSlot(n); return w }, at))
   note('first raise', await page.evaluate(async () => { const v = await import('/src/store/useVoidsiren.ts'), w = window.__watch(4000); v.raiseVoidsiren(true); return w }))
+  if (process.env.PLAY) note('a minute of playing', await page.evaluate(async () => {
+    let i = 0, drawn = 0
+    const k = [...document.querySelectorAll('.voidsiren__key')], box = document.querySelector('.voidsiren__fan').getBoundingClientRect(), el = document.querySelector('.voidsiren__fan polygon'), run = { on: true }
+    const each = () => { drawn++; if (run.on) requestAnimationFrame(each) }
+    requestAnimationFrame(each)
+    const play = setInterval(() => { const e = k[(i++ * 4) % 19]; for (const t of ['pointerdown', 'pointerup']) el.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerId: 77, clientX: box.left + parseFloat(e.style.left), clientY: box.top + parseFloat(e.style.top) - 20 })) }, 160)
+    const r = await window.__watch(60000); clearInterval(play); run.on = false
+    return { ...r, pictures: drawn }
+  }))
   check(way, 'it is raised', await playing(page)); check(way, 'no errors', errors.length === 0)
   await browser.close()
 }
-for (const [what, all] of [...rows].sort(([a], [b]) => (a < b ? -1 : 1))) { const mid = (k) => all.map((r) => r[k]).sort((a, b) => a - b)[all.length >> 1]; console.log(`middle of ${all.length}  ${what}: longest between frames ${mid('gap')} ms, longest at one go ${mid('task')}, waiting on drawing calls ${mid('gl')}, programs ${mid('linked')}`) }
+for (const [what, all] of [...rows].sort(([a], [b]) => (a < b ? -1 : 1))) { const mid = (k) => all.map((r) => r[k]).sort((a, b) => a - b)[all.length >> 1]; console.log(`middle of ${all.length}  ${what}: longest between frames ${mid('gap')} ms, longest at one go ${mid('task')}, waiting on drawing calls ${mid('gl')}, programs ${mid('linked')}${all[0].pictures ? `, pictures drawn in the minute ${mid('pictures')}` : ''}`) }
 console.log(failed ? `${failed} FAILED` : 'all ok')
 process.exit(failed ? 1 : 0)

@@ -23390,8 +23390,12 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 }
 /* The ride's bar: CANCEL holds the room CANCEL? takes, so its first press moves nothing. */
 .hyperbar--ride .hyperbar__end { min-width: 74px; }
-/* FORFEIT beside RESUME: an outline, never the button a thumb goes to first. */
-.hyperbar--ride .hyperbar__end.is-quiet:not(.is-armed) { color: #fff; background: transparent; border-color: rgba(255, 255, 255, 0.4); }
+/* RIDE PAID's two buttons have the HUD's small cut corners (hud/ui/chamfer.css). FORFEIT is an outline, never the button a
+ * thumb goes to first: after its first press too, when the outline and the words turn amber and RESUME stays the filled one. */
+.hyperbar--paid .hyperbar__end.chamfered { --chamfer: 6px; --border-c: #f7931a; border: 0; border-radius: 0; }
+.hyperbar--paid .hyperbar__end.chamfered.is-quiet { --border-c: rgba(255, 255, 255, 0.4); color: #fff; background: transparent; }
+.hyperbar--paid .hyperbar__end.chamfered.is-quiet.is-armed { --border-c: #ffb020; color: #ffb020; box-shadow: none; }
+.hyperbar--paid .hyperbar__end.chamfered:focus-visible { --border-w: 2px; --border-c: #fff; outline: none; }
 /* One line and a slim bar in the same orange, the bar no taller than the chips above it (owner's round, 2026-12-22).
  * The words keep room for the longest of them, so a number coming or growing never moves CANCEL. */
 .hyperbar--ride .hyperbar__text { min-width: 80px; gap: 6px; }
@@ -23415,7 +23419,7 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 @media (max-width: 480px) {
   .hyperbar--paid { gap: 5px; padding: 7px; }
   .hyperbar--paid .hyperbar__glyph { display: none; }
-  .hyperbar--paid .hyperbar__end { min-width: 0; padding: 0 7px; }
+  .hyperbar--paid .hyperbar__end { min-width: 0; padding: 0 8px; }
   .hyperbar--paid .hyperbar__end.is-quiet { min-width: 65px; }
 }
 

@@ -218,7 +218,12 @@ try {
         const went = await seen
         console.log(`     [${name}] RESUME in GO: ${went.join(' > ')} ${JSON.stringify(await now())}`)
         say(went.includes('computing') && !went.includes('idle') && (await now()).kept, `[${name}] RESUME in GO sets the ride going, and nothing here lets go of it`)
-        await shot('go-7-no-answer')
+        await shot('go-7-resumed')
+        // HOSAKA never answers: RIDE PAID again, with why, back in GO.
+        await resume.waitFor({ timeout: 240000 })
+        await page.waitForTimeout(6500)
+        await rested('go-8-why', before, riding)
+        say((await now()).kept && (await now()).mode === start.mode, `[${name}] no answer from HOSAKA: the ride is kept, and GO is back`)
       }
       await twice()
       await page.waitForTimeout(3000)

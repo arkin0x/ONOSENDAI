@@ -112,8 +112,8 @@ function RideBar(): JSX.Element | null {
           )}
           {!paid && why && <span className="hyperbar__meta is-why">{why}</span>}
         </span>
-        {paid && <button className="hyperbar__end" onClick={resumePaidRide}>RESUME</button>}
-        <button className={`hyperbar__end${paid ? ' is-quiet' : ''}${armed ? ' is-armed' : ''}`} title={line.moving && cloud.job?.action === 'ride' ? 'Unpaid, nothing is charged; paid, the job is kept for RESUME' : undefined} onClick={press}>{line.end}{armed ? '?' : ''}</button>
+        {paid && <button className="hyperbar__end chamfered" onClick={resumePaidRide}>RESUME</button>}
+        <button className={`hyperbar__end${paid ? ' is-quiet chamfered' : ''}${armed ? ' is-armed' : ''}`} title={line.moving && cloud.job?.action === 'ride' ? 'Unpaid, nothing is charged; paid, the job is kept for RESUME' : undefined} onClick={press}>{line.end}{armed ? '?' : ''}</button>
         {paid && why && <span className="hyperbar__meta is-why">{why}</span>}
       </div>
     </div>

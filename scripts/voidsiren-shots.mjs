@@ -94,16 +94,15 @@ const kept = (page) => page.evaluate(async () => {
 })
 
 for (const size of process.env.MEASURE ? [] : SIZES) {
-  const { ctx, page, fetched, errors, sent } = await open(size, '?voidsiren=1')
+  const { ctx, page, errors, sent } = await open(size, '?voidsiren=1')
   const shot = async (name, clip) => { await still(page); await page.waitForTimeout(250); await page.screenshot({ path: `${OUT}/${size.name}-${name}.png`, timeout: 180_000, ...(clip ? { clip } : {}) }) }
   const b = await bar(page), at = b.hotbar.indexOf(1010)
   check(size.name, 'the link puts one on the bar', at >= 0 && b.hotbar.filter((x) => x === 1010).length === 1, JSON.stringify(b.hotbar))
-  const early = fetched.filter((u) => !/voidVoice\.ts/.test(u))
-  if (b.slot !== at) check(size.name, 'nothing of it but its voice is fetched before it is held', early.length === 0, early.join(' '))
   const voice = () => page.evaluate(async () => (await import('/src/lib/voidsiren/voidVoice.ts')).voidVoiceState())
   const whole = async () => { await until(page, allMade, 120_000); return voice() }
   const made = await whole()
   check(size.name, 'on the bar, all its notes are made ready before it is held', made.tines === 19, `${made.tines} notes, ${(made.bytes / 1e6).toFixed(1)} MB`)
+  if (b.slot !== at) check(size.name, 'on the bar, it is made ready before it is held, and not seen', await until(page, async () => (await import('/src/scene/heldStage.tsx')).heldStageViews().length > 0 && getComputedStyle(document.querySelector('.terrain-held--voidsiren')).visibility === 'hidden', 60_000))
   await choose(page, at)
   await page.waitForFunction(() => document.querySelector('.terrain-held--voidsiren canvas'), null, { timeout: 90_000 })
   await page.waitForTimeout(5000)

@@ -12,7 +12,7 @@ import { create } from 'zustand'
 vi.mock('@react-three/fiber', () => ({ useThree: () => () => {}, useFrame: () => {} }))
 
 import { mount } from '../../test/elementRoot'
-import { HeldView, inHandOnly, heldStageActive, heldStageCounts, heldStageViews, setHeldBackend, type HeldBackend, type HeldViewEntry } from '../heldStage'
+import { HeldView, inHandOnly, heldStageActive, heldStageCounts, heldStageViews, setHeldBackend, warmHeldView, type HeldBackend, type HeldViewEntry } from '../heldStage'
 import { IDLE_DESKTOP_MS } from '../ThumbStage'
 
 const CAMERA = { fov: 40, near: 0.05, far: 40 }
@@ -128,6 +128,35 @@ describe('the one held canvas', () => {
     expect(heldStageActive()).toBe(heldStageViews()[0])
     await run(m.unmount())
     expect(heldStageCounts.made).toBeGreaterThan(0)
+  })
+})
+
+describe('a thing made ready before it is in hand', () => {
+  it('is kept but not placed, built once asked, and its canvas shrinks after the wait; let go of when no longer wanted', async () => {
+    vi.useFakeTimers()
+    const f = fake(), warmed: string[] = []
+    let rests = 0
+    setHeldBackend(() => ({ ...f.make(), warm: (v) => { warmed.push(v.id) }, rest: () => { rests++ } }))
+    const s = create(() => ({ shown: false, keep: false }))
+    const One = (): JSX.Element => { const { shown, keep } = s(); return createElement(HeldView, { shown, keep, camera: CAMERA, className: 'one' }, createElement('group')) }
+    const m = await run(mount(createElement(One)))
+    expect(heldStageViews()).toHaveLength(0)
+    s.setState({ keep: true }); await vi.advanceTimersByTimeAsync(50)
+    const [id] = heldStageViews()
+    expect(id).toBeDefined(); expect(heldStageActive()).toBeNull(); expect(f.placed).toEqual([])
+    warmHeldView(id)
+    expect(warmed).toEqual([id])
+    // In hand it is drawn already: nothing to make ready.
+    s.setState({ shown: true }); await vi.advanceTimersByTimeAsync(50)
+    warmHeldView(id)
+    expect(warmed).toEqual([id]); expect(f.placed.at(-1)).toBe(id)
+    const before = rests
+    s.setState({ shown: false }); await vi.advanceTimersByTimeAsync(IDLE_DESKTOP_MS + 1000)
+    expect(heldStageViews()).toEqual([id]); expect(rests).toBe(before + 1)
+    s.setState({ keep: false }); await vi.advanceTimersByTimeAsync(50)
+    expect(heldStageViews()).toHaveLength(0)
+    await run(m.unmount())
+    setHeldBackend(null); vi.useRealTimers()
   })
 })
 

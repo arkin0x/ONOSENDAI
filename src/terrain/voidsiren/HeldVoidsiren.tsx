@@ -19,7 +19,7 @@ import { ArrowBigUp } from 'lucide-react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { BufferGeometry, Float32BufferAttribute, Matrix4, Quaternion, type Group, type PerspectiveCamera } from 'three'
-import { HeldView } from '../../scene/heldStage'
+import { HeldView, useHeldViewEntry, warmHeldView } from '../../scene/heldStage'
 import { touchScreen } from '../../scene/renderBudget'
 import { cameraPose } from '../../lib/cameraPose'
 import { PADS, padNote } from '../../lib/melody/keys'
@@ -93,6 +93,9 @@ function Instrument({ parts, shown, playing, frame }: { parts: VoidsirenParts; s
     return { moving, body, glows, stuff, shine, dispose: () => { for (const x of [sky, noise, body, glows, ...stuff, shine]) x.dispose() } }
   }, [parts, gl])
   useEffect(() => made.dispose, [made])
+  // On the bar and not in hand: its shaders are built now, not when it is taken.
+  const view = useHeldViewEntry()?.id
+  useEffect(() => { if (view && !shown) warmHeldView(view) }, [view, made]) // eslint-disable-line react-hooks/exhaustive-deps
   const up = useRef(0), turn = useRef(new Matrix4())
 
   // Asked for a frame only while something moves.
@@ -241,7 +244,10 @@ function Tines({ box }: { box: Box }): JSX.Element {
   )
 }
 
-export default function HeldVoidsiren({ shown, covered }: { shown: boolean; covered: boolean }): JSX.Element {
+/** How long you stand still, or the bag is open, before it is made ready, ms: never in the middle of a walk. */
+const CALM_MS = 400
+
+export default function HeldVoidsiren({ shown, onBar, covered }: { shown: boolean; onBar: boolean; covered: boolean }): JSX.Element {
   const [parts, setParts] = useState<VoidsirenParts | null>(null)
   useEffect(() => {
     let on = true
@@ -252,6 +258,14 @@ export default function HeldVoidsiren({ shown, covered }: { shown: boolean; cove
   const away = useFollowView((s) => s.on || s.away)
   const bag = useTerrain((s) => s.sheet)
   const raised = useVoidsiren((s) => s.playing)
+  const [early, setEarly] = useState(false)
+  const calm = bag || !walking
+  useEffect(() => {
+    if (!onBar) { setEarly(false); return }
+    if (early || !parts || !calm) return
+    const t = setTimeout(() => setEarly(true), CALM_MS)
+    return () => clearTimeout(t)
+  }, [onBar, early, parts, calm])
   const free = shown && !covered && !away && !bag
   const ready = free && parts !== null
   const playing = raised && ready
@@ -281,7 +295,7 @@ export default function HeldVoidsiren({ shown, covered }: { shown: boolean; cove
         <span className="voidsiren__mark voidsiren__mark--stick" />
         <span className="voidsiren__mark voidsiren__mark--column" />
         <div className="voidsiren__sway">
-          <HeldView shown={shown && parts !== null} camera={VOIDSIREN_CAMERA} className="voidsiren__view" dpr={dpr}>
+          <HeldView shown={shown && parts !== null} keep={early && parts !== null} camera={VOIDSIREN_CAMERA} className="voidsiren__view" dpr={dpr}>
             {parts && <Instrument parts={parts} shown={shown} playing={playing} frame={frame} />}
           </HeldView>
         </div>

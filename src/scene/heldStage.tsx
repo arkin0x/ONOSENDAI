@@ -61,6 +61,10 @@ export interface HeldBackend {
   place(view: HeldViewEntry): void
   /** A frame asked for. */
   invalidate(): void
+  /** `view`'s shaders built and its shapes sent to the graphics chip, with nothing of it seen. */
+  warm?(view: HeldViewEntry): void
+  /** Nothing in hand for a while: the canvas as small as can be. */
+  rest?(): void
   /** The canvas taken off the page and its context let go of. */
   dispose(): void
 }
@@ -145,6 +149,12 @@ function dropView(id: string): void {
 function showView(id: string): void {
   showing = [...showing.filter((s) => s !== id), id]
   placeActive()
+}
+
+/** Makes a view that is kept but not in hand ready to be: its first moment in hand then waits for no shader. */
+export function warmHeldView(id: string): void {
+  const v = views.get(id)
+  if (v && active()?.id !== id) backend?.warm?.(v)
 }
 
 function hideView(id: string): void {
@@ -370,6 +380,26 @@ function stageBackend(): HeldBackend | null {
       st.invalidate()
     },
     invalidate() { store.getState().invalidate() },
+    warm(v) {
+      // Built beside the page where the browser can, so nothing waits; then drawn once, into one pixel, which sends its
+      // shapes over. What is in hand is drawn again in the same go, so that pixel is never seen.
+      try { gl.compile(v.scene, v.camera) } catch { return /* built when it is taken in hand, as everything else is */ }
+      const look = (): void => {
+        if (views.get(v.id)?.scene !== v.scene || active()?.id === v.id) return
+        if (!(gl.info.programs as unknown as { isReady(): boolean }[] | null)?.every((p) => p.isReady())) { setTimeout(look, 20); return }
+        gl.setScissor(0, 0, 1, 1)
+        gl.setScissorTest(true)
+        drawView(gl, v, 0, toneMapping)
+        gl.setScissorTest(false)
+        const now = active()
+        if (now) drawView(gl, now, 0, toneMapping); else { gl.setRenderTarget(null); gl.clear() }
+      }
+      setTimeout(look, 20)
+    },
+    rest() {
+      const st = store.getState()
+      if (!active() && (st.size.width !== 1 || st.size.height !== 1)) st.setSize(1, 1)
+    },
     dispose() {
       // Off the page first: a context let go of off the page is counted as let go (?diag=1), not lost.
       host.remove()
@@ -390,11 +420,13 @@ function boxSize(el: unknown): { width: number; height: number } {
  * A held thing's box, its scene drawn in the shared canvas (in place of a <Canvas> of its own). `children` is its
  * scene, as a Canvas's children were; `camera` its lens, the eye at the origin looking down -z as R3F's was. The scene
  * is mounted while it shows and canvasKeepMs after (scene/canvasKeep.ts); while it shows, the canvas is in this box.
+ * `keep`: mounted though it does not show, for a thing that is made ready before it is taken in hand (warmHeldView); the
+ * canvas then shrinks to nothing once the wait is over, so no drawing buffer is held for it.
  */
-export function HeldView({ shown, camera, className, dpr, children }: { shown: boolean; camera: HeldCamera; className: string; dpr?: number; children?: ReactNode }): JSX.Element {
+export function HeldView({ shown, keep = false, camera, className, dpr, children }: { shown: boolean; keep?: boolean; camera: HeldCamera; className: string; dpr?: number; children?: ReactNode }): JSX.Element {
   const id = useId()
   const slot = useRef<HTMLDivElement>(null)
-  const kept = useCanvasKept(shown)
+  const waits = useCanvasKept(shown), kept = waits || keep
   const scene = useMemo(() => new THREE.Scene(), [])
   const cam = useMemo(() => new THREE.PerspectiveCamera(camera.fov, 1, camera.near, camera.far), [camera.fov, camera.near, camera.far])
   const size = useRef({ width: 0, height: 0 })
@@ -430,5 +462,6 @@ export function HeldView({ shown, camera, className, dpr, children }: { shown: b
     showView(id)
     return () => hideView(id)
   }, [kept, shown, id])
+  useEffect(() => { if (keep && !waits) backend?.rest?.() }, [keep, waits])
   return <div ref={slot} className={className} />
 }

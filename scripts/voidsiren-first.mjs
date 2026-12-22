@@ -1,7 +1,7 @@
 /**
  * voidsiren-first.mjs: how long the page stands still the first time the Voidsiren is taken in hand, and the first time
  * it is raised, at 390x844: with one shader for all of it, as it was, and with one for each stuff. Each time in a
- * browser of its own, so nothing is left from the time before. Shader errors are not read back, as in the built app.
+ * browser of its own, so nothing is left from the time before. Then as it is: made ready while it is on the bar.
  *
  * Usage: node scripts/voidsiren-first.mjs [http://localhost:5391/]   TIMES=3 each
  */
@@ -33,6 +33,7 @@ async function open(size, query, sharp = 2) {
   page.on('pageerror', (e) => { errors.push(e.message); console.log(`${size.name} page error: ${e.message}`) })
   page.on('console', (m) => { if (m.type() === 'error' && /held|WebGL|shader|R3F|three|voidsiren/i.test(m.text())) { errors.push(m.text()); console.log(`${size.name} console: ${m.text().slice(0, 1500)}`) } })
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [PK, NS])
+  await page.addInitScript(() => { window.__tasks = []; new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__tasks.push(e.duration) }).observe({ type: 'longtask', buffered: true }) })
   // What the Voidsiren sends out is listened to as well (its own node alone, never the game's other sounds).
   await page.addInitScript(() => {
     const was = AudioNode.prototype.connect
@@ -91,9 +92,9 @@ const kept = (page) => page.evaluate(async () => {
 })
 
 
-const quietErrors = ['/src/lib/keepPrograms.ts', /checkShaderErrors = [^;\n]+/, 'checkShaderErrors = false']
 const oneShader = ['/src/lib/voidsiren/material.ts', /STUFFS\.map\(\(stuff\) => voidsirenMaterial\(moving, sky, noise, false, stuff\)\)/, 'STUFFS.map(() => voidsirenMaterial(moving, sky, noise, false))']
-const ways = [['one shader', [quietErrors, oneShader]], ['one for each stuff', [quietErrors]]]
+const notReady = ['/src/terrain/voidsiren/VoidsirenHand.tsx', /s\.inventory\.hotbar\.includes\(VOIDSIREN_ID\)/, 'false && VOIDSIREN_ID']
+const ways = [['1 one shader, built in hand', [oneShader, notReady]], ['2 one for each stuff, built in hand', [notReady]], ['3 one for each stuff, made ready on the bar', []]]
 const rows = new Map()
 for (let k = 0; k < Number(process.env.TIMES ?? 3); k++) for (const [way, edits] of k % 2 ? [...ways].reverse() : ways) {
   browser = await start()
@@ -101,12 +102,13 @@ for (let k = 0; k < Number(process.env.TIMES ?? 3); k++) for (const [way, edits]
   const b = await bar(page), at = b.hotbar.indexOf(1010)
   check(way, 'something else is in hand', b.slot !== at)
   await until(page, allMade, 120_000)
-  await page.waitForTimeout(3000)
+  await page.waitForTimeout(12000)
+  { const all = await page.evaluate(() => window.__tasks); console.log(`from the page's start, ${way}: longest at one go ${Math.round(Math.max(0, ...all))} ms, ${Math.round(all.reduce((a, v) => a + v, 0))} in all`) }
   await page.evaluate(() => {
     // Every call that can wait for a shader, timed, and how many programs are linked.
     const G = WebGL2RenderingContext.prototype
     window.__gl = { ms: 0, linked: 0 }
-    for (const n of ['linkProgram', 'compileShader', 'getProgramParameter', 'getProgramInfoLog', 'getShaderInfoLog', 'getActiveUniform', 'getActiveAttrib', 'getUniformLocation', 'getAttribLocation', 'useProgram', 'drawElements', 'drawArrays']) { const was = G[n]; G[n] = function (...a) { const t = performance.now(), r = was.apply(this, a); if (/voidsiren/i.test(this.canvas?.closest?.('.terrain-held')?.className ?? '') || !this.canvas?.closest?.('.app')) window.__gl.ms += performance.now() - t; if (n === 'linkProgram') window.__gl.linked++; return r } }
+    for (const n of ['linkProgram', 'compileShader', 'getProgramParameter', 'getProgramInfoLog', 'getShaderInfoLog', 'getActiveUniform', 'getActiveAttrib', 'getUniformLocation', 'getAttribLocation', 'useProgram', 'drawElements', 'drawArrays']) { const was = G[n]; G[n] = function (...a) { const t = performance.now(), r = was.apply(this, a); window.__gl.ms += performance.now() - t; if (n === 'linkProgram') window.__gl.linked++; return r } }
     window.__watch = (ms) => new Promise((done) => {
       window.__gl.ms = 0; window.__gl.linked = 0
       const tasks = [], seen = new PerformanceObserver((l) => { for (const e of l.getEntries()) tasks.push(e.duration) }); seen.observe({ entryTypes: ['longtask'] })

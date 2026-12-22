@@ -10,6 +10,7 @@
  */
 
 import { readFileSync } from 'node:fs'
+import { ROOT_PARTS } from '../../newcomer/reveal'
 import { createElement, type ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -237,4 +238,11 @@ describe('every word in capitals the tutorial and /demo say is something in the 
       expect(mouse, s.id).not.toMatch(/\bSURVEY\b|\bDOWN\b|with PLACE|\bJUMP\b/)
     }
   })
+})
+
+it('the staged parts are hidden on the root the player sees: App marks its own, and styles.css has a rule for each', () => {
+  const app = source('App.tsx')
+  expect(app).toMatch(/className=\{`app\$\{[^\n]*data-veil=\{veiledParts\}>/)
+  const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')
+  for (const part of ROOT_PARTS) expect(css, part).toContain(`.app[data-veil~="${part}"]`)
 })

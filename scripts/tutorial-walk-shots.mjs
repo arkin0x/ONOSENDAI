@@ -351,6 +351,10 @@ async function walk(name) {
   } catch (e) {
     failed++
     console.log(`${name}: FAIL ${e.message}; ${JSON.stringify(await tut(page).catch(() => null))}`)
+    console.log(`${name}: ${JSON.stringify(await run(page, `
+      const cs = (await m('/src/store/useCyberspace.ts')).useCyberspace.getState(), sh = (await m('/src/store/useShards.ts')).useShards.getState(), d = (await m('/src/tutorial/director.ts')).useTutorialStage.getState(), g = await m('/src/tutorial/guideBags.ts')
+      const at = (p) => p && ['x', 'y', 'z'].map((k) => String(p[k] - d.layout.cover.base[k])).join(',')
+      return { chest: !!sh.discovered[d.stage?.ids.chest], scanning: sh.scanning, given: g.guideBagsFor([d.stage?.ids.boxLookup]).length, position: at(cs.position), cursor: at(cs.cursor), anchor: at(cs.anchor), focus: at(cs.focus?.position), at: { plane: cs.plane, head: cs.headPlane, scale: cs.scaleExp } }`).catch((x) => x.message))}`)
     await shot('stopped').catch(() => {})
   }
   check(h.sent() === 0, 'nothing was sent to a relay')

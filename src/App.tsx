@@ -607,7 +607,7 @@ export default function App(): JSX.Element {
 
   if (tv || tvLanding) {
     return (
-      <div className="app" data-veil={veiledParts}>
+      <div className="app">
         <WorldScans />
         <SceneGuard />
         <TvScreen />
@@ -616,7 +616,7 @@ export default function App(): JSX.Element {
   }
 
   return (
-    <div className={`app${bagOpen ? ' app--bag' : ''}${noHudHides ? ' app--nohud' : ''}${noHudHides && menuShown ? ' app--nohud-shown' : ''}`}>
+    <div className={`app${bagOpen ? ' app--bag' : ''}${noHudHides ? ' app--nohud' : ''}${noHudHides && menuShown ? ' app--nohud-shown' : ''}`} data-veil={veiledParts}>
       <WorldScans />
       <OfferWatch hidden={crowded || secretOpen} onChange={setOfferUp} />
       {/* A 3D view that cannot start (no WebGL 2 context on an old iPad, say)

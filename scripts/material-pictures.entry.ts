@@ -11,12 +11,14 @@
  * framing reads the piece's corners. A new or changed piece needs only the script run again.
  */
 
-import { Matrix4, Mesh, OrthographicCamera, Scene, Vector3, WebGLRenderer } from 'three'
+import { Color, DoubleSide, FloatType, Matrix4, Mesh, MeshBasicMaterial, OrthographicCamera, Scene, Vector3, WebGLRenderer, WebGLRenderTarget } from 'three'
 import { KINDS } from '../src/lib/terrain/blocks'
-import { crafted } from '../src/lib/materials/craft/cells'
+import { crafted, fieldOf } from '../src/lib/materials/craft/cells'
 import { onePiece, pieceCorners } from '../src/lib/materials/craft/one'
+import { buildCraft, type CraftPiece } from '../src/lib/materials/craft/build'
+import { clearTable } from '../src/lib/terrain/blocks'
 import { ISO_PAD, ISO_SHEET, isoSheetPoint } from '../src/lib/materials/pieceIso'
-import { HAND_LOOK, craftMaterials, craftMeshes } from '../src/terrain/craftMaterial'
+import { craftMaterials, craftMeshes } from '../src/terrain/craftMaterial'
 
 interface Out { id: number; name: string; iso: string; picture: string; triangles: number }
 const W = window as unknown as { __pictures?: Out[]; __err?: string; __meta?: unknown }
@@ -24,8 +26,24 @@ const q = new URLSearchParams(location.search)
 /** Pixels to a block's edge on the iso sheet (a 32 point cell at three pixels a point), and the picture's side. */
 const UNIT = Number(q.get('unit') ?? 96), SIDE = Number(q.get('side') ?? 128)
 /** Where the picture's eye is from the piece (the piece's own axes), and how much of the square the piece fills. */
-const EYE = (q.get('eye') ?? '1,0.8,-1.25').split(',').map(Number) as [number, number, number]
-const FILL = Number(q.get('fill') ?? 0.92)
+const EYE = (q.get('eye') ?? '1,0.8,1.25').split(',').map(Number) as [number, number, number]
+const FILL = Number(q.get('fill') ?? 0.85)
+/**
+ * How bright the mirror's sky, the key light and the ground are (craftMaterial.ts CraftLook), and how much light makes
+ * white. The pieces are drawn by their own material as numbers of light, as the world draws them, and only then
+ * given a screen's curve: so dark metal stays dark with its bright edges, and glass is smoke over the dark behind it.
+ */
+const LOOK = (q.get('look') ?? '0.6,1.1,0.3').split(',').map(Number) as [number, number, number]
+const EXPOSE = Number(q.get('expose') ?? 1)
+/** The dark a piece of glass is seen against, as light: a slot's ground. */
+const GROUND = (q.get('ground') ?? '0.003,0.005,0.008').split(',').map(Number) as [number, number, number]
+/**
+ * How far the eye is from the piece, in tile sides. The picture is drawn without perspective, but the mirror is worked out
+ * from where the eye is: near, a flat face shows a sweep of sky from light to dark, as it does in the world; far, one flat tone.
+ */
+const DIST = Number(q.get('dist') ?? 2.2)
+/** A piece narrower than this share of its length is a hair in a small tile: it is shown as the crossing of three it makes with a neighbour on every side. */
+const THIN = Number(q.get('thin') ?? 0.25)
 const FORMAT = q.get('format') ?? 'image/webp', QUALITY = Number(q.get('quality') ?? 0.92)
 
 const frame = (): Promise<void> => new Promise((r) => requestAnimationFrame(() => r()))
@@ -34,27 +52,52 @@ async function main(): Promise<void> {
   const canvas = document.createElement('canvas')
   document.body.style.cssText = 'margin:0;background:#111'
   document.body.appendChild(canvas)
-  const gl = new WebGLRenderer({ canvas, antialias: true, alpha: true, premultipliedAlpha: false, preserveDrawingBuffer: true })
-  gl.setPixelRatio(1); gl.setClearColor(0x000000, 0)
-  const wear = craftMaterials({ look: HAND_LOOK, direct: true })
+  const gl = new WebGLRenderer({ canvas, antialias: false, alpha: true, premultipliedAlpha: false })
+  gl.setPixelRatio(1)
+  // The pieces' own materials, as the world and the hand draw them: light as numbers, not yet a picture.
+  const wear = craftMaterials({ look: { env: LOOK[0], key: LOOK[1], earth: LOOK[2] } })
+  const flat = new MeshBasicMaterial({ color: 0xffffff, side: DoubleSide })
   const scene = new Scene()
   // It looks down -Z at a sheet in X and Y; the piece is turned onto that sheet.
-  // Far back, so the metal's mirror sees the piece from one side, as the drawing does.
-  const camera = new OrthographicCamera(0, 1, 1, 0, 1, 8000)
+  const camera = new OrthographicCamera(0, 1, 1, 0, -8000, 8000)
   const out: Out[] = []
+  /** Light to a screen's value: the screen's own curve, with a soft shoulder so a highlight keeps its colour. */
+  const curve = (v: number): number => { const e = v * EXPOSE, t = e < 0.6 ? e : 0.6 + 0.4 * (1 - Math.exp(-(e - 0.6) / 0.4)); return 255 * (t <= 0.0031308 ? 12.92 * t : 1.055 * Math.pow(t, 1 / 2.4) - 0.055) }
   const shot = async (w: number, h: number, place: Matrix4, meshes: Mesh[], scale: number): Promise<string> => {
-    gl.setSize(w * scale, h * scale, false)
-    camera.left = -w / 2; camera.right = w / 2; camera.top = h / 2; camera.bottom = -h / 2; camera.position.set(w / 2, h / 2, 4000); camera.updateProjectionMatrix(); camera.updateMatrixWorld()
+    const W2 = w * scale, H2 = h * scale
+    gl.setSize(W2, H2, false)
+    camera.left = -w / 2; camera.right = w / 2; camera.top = h / 2; camera.bottom = -h / 2; camera.position.set(w / 2, h / 2, Math.max(w, h) * DIST); camera.updateProjectionMatrix(); camera.updateMatrixWorld()
     for (const m of meshes) { m.matrixAutoUpdate = false; m.matrix.copy(place); m.matrixWorldNeedsUpdate = true; m.frustumCulled = false; m.onBeforeRender = () => wear.turnTo(m) }
     // The mirror's sky is baked a little at a time after the first draw (craftMaterial.ts takeSky): until it is in, the
     // metal wears its simple look, which is no picture of the piece.
     const simple = (): boolean => wear.solid.uniforms.uSimple?.value !== 0
-    for (let i = 0; i < 1200 && (simple() || i < 3); i++) { gl.render(scene, camera); await frame() }
+    const light = new WebGLRenderTarget(W2, H2, { type: FloatType, stencilBuffer: true }), cover = new WebGLRenderTarget(W2, H2)
+    gl.setRenderTarget(light); gl.setClearColor(new Color(GROUND[0], GROUND[1], GROUND[2]), 1)
+    for (let i = 0; i < 1200 && (simple() || i < 3); i++) { gl.clear(); gl.render(scene, camera); await frame() }
     if (simple()) throw new Error('the sky was never baked: the pieces would be drawn in their simple look')
-    gl.render(scene, camera)
-    // Drawn larger and brought down, so thin rims keep their light at the size they are kept at.
+    // The light, over the dark of a slot (glass is smoke over that dark, mixed as light, as in the world).
+    gl.clear(); gl.render(scene, camera)
+    const lit = new Float32Array(W2 * H2 * 4); gl.readRenderTargetPixels(light, 0, 0, W2, H2, lit)
+    // Where the piece is.
+    gl.setRenderTarget(cover); gl.setClearColor(0x000000, 0); gl.clear()
+    scene.overrideMaterial = flat; gl.render(scene, camera); scene.overrideMaterial = null
+    const on = new Uint8Array(W2 * H2 * 4); gl.readRenderTargetPixels(cover, 0, 0, W2, H2, on)
+    gl.setRenderTarget(null); light.dispose(); cover.dispose()
+    // Brought down as light, each pixel the mean of what the piece covers of it, then given the screen's curve.
     const small = document.createElement('canvas'); small.width = w; small.height = h
-    const c = small.getContext('2d')!; c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.drawImage(canvas, 0, 0, w, h)
+    const c = small.getContext('2d')!, image = c.createImageData(w, h)
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      let r = 0, g = 0, b = 0, n = 0
+      for (let sy = 0; sy < scale; sy++) for (let sx = 0; sx < scale; sx++) {
+        // The target's rows run up.
+        const at = 4 * (x * scale + sx + W2 * (H2 - 1 - (y * scale + sy)))
+        if (on[at + 3] < 128) continue
+        r += lit[at]; g += lit[at + 1]; b += lit[at + 2]; n++
+      }
+      const o = 4 * (x + w * y)
+      if (n) { image.data[o] = curve(r / n); image.data[o + 1] = curve(g / n); image.data[o + 2] = curve(b / n); image.data[o + 3] = Math.round(255 * n / (scale * scale)) }
+    }
+    c.putImageData(image, 0, 0)
     return small.toDataURL(FORMAT, QUALITY)
   }
   for (const kind of KINDS) {
@@ -76,20 +119,33 @@ async function main(): Promise<void> {
       0, 0, 0, 1)
     const isoUrl = await shot(iw, ih, iso, meshes, 3)
 
-    // picture: turned to the eye, then fitted by its own corners.
-    const { centre, corners } = pieceCorners(piece)
+    // picture: turned to the eye, then fitted by what its own corners cover there, so every piece fills the same share of its tile.
     const eye = new Vector3(...EYE).normalize()
     const look = new Matrix4().lookAt(eye, new Vector3(0, 0, 0), new Vector3(0, 1, 0)).invert()
-    let half = 1e-6
-    for (const cnr of corners) { const v = new Vector3(cnr[0] - centre[0], cnr[1] - centre[1], cnr[2] - centre[2]).applyMatrix4(look); half = Math.max(half, Math.abs(v.x), Math.abs(v.y)) }
-    const k = (SIDE * FILL) / (2 * half)
-    const pic = new Matrix4().makeTranslation(SIDE / 2, SIDE / 2, 0).multiply(new Matrix4().makeScale(k, k, k)).multiply(look).multiply(new Matrix4().makeTranslation(-centre[0], -centre[1], -centre[2]))
-    const picUrl = await shot(SIDE, SIDE, pic, meshes, 3)
+    const span = (pc: CraftPiece): { cx: number; cy: number; w: number; h: number } => {
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity
+      for (const cnr of pieceCorners(pc).corners) { const v = new Vector3(cnr[0], cnr[1], cnr[2]).applyMatrix4(look); x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y) }
+      return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0 }
+    }
+    let shown = meshes, sp = span(piece)
+    if (Math.min(sp.w, sp.h) < THIN * Math.max(sp.w, sp.h)) {
+      // A hair: the crossing it makes with one of its own on each of its six sides, as players meet it.
+      const cross = buildCraft(fieldOf(3, [0, 0, 0], (cx, cy, cz) => (Math.abs(cx - 1) + Math.abs(cy - 1) + Math.abs(cz - 1) <= 1 ? kind.id : 0)), clearTable())
+      if (cross && cross !== 'blocks') {
+        for (const m of meshes) scene.remove(m)
+        shown = craftMeshes(cross, wear); for (const m of shown) scene.add(m)
+        sp = span(cross)
+      }
+    }
+    const k = (SIDE * FILL) / Math.max(sp.w, sp.h)
+    const pic = new Matrix4().makeTranslation(SIDE / 2, SIDE / 2, 0).multiply(new Matrix4().makeScale(k, k, k)).multiply(new Matrix4().makeTranslation(-sp.cx, -sp.cy, 0)).multiply(look)
+    const picUrl = await shot(SIDE, SIDE, pic, shown, 3)
+    if (shown !== meshes) for (const m of shown) { scene.remove(m); m.geometry.dispose() }
 
     out.push({ id: kind.id, name: kind.name, iso: isoUrl, picture: picUrl, triangles })
     for (const m of meshes) { scene.remove(m); m.geometry.dispose() }
   }
-  W.__meta = { unit: UNIT, side: SIDE, pad: ISO_PAD, sheet: ISO_SHEET, eye: EYE, fill: FILL, format: FORMAT }
+  W.__meta = { look: LOOK, expose: EXPOSE, dist: DIST, unit: UNIT, side: SIDE, pad: ISO_PAD, sheet: ISO_SHEET, eye: EYE, fill: FILL, format: FORMAT }
   W.__pictures = out
 }
 main().catch((e: unknown) => { W.__err = String((e as Error)?.stack ?? e) })

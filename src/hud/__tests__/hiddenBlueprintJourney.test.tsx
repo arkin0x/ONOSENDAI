@@ -81,7 +81,7 @@ async function boot(disk: Disk, lookup?: string) {
   vi.resetModules()
   h.state.ls = disk.ls
   ;(globalThis as { indexedDB: unknown }).indexedDB = disk.idb
-  const { useCyberspace } = await import('../../store/useCyberspace')
+  const { useCyberspace, chainReadyToDraw, chainStand } = await import('../../store/useCyberspace')
   const { useBlueprints } = await import('../../store/useBlueprints')
   const { useShards } = await import('../../store/useShards')
   const { useTerrain, terrainSession } = await import('../../store/useTerrain')
@@ -92,6 +92,9 @@ async function boot(disk: Disk, lookup?: string) {
   const sync = await import('../../store/inventorySync')
   if (lookup) setHiddenRecipesForTest([{ title: GAME_TITLE, prizes: { [lookup]: { type: 'block', block: recipes.CHROMEBLADE, count: PRIZE_COUNT } } }])
   useWalk.setState({ gravity: false })
+  // Its saved chain is read first (it stands at its spawn until then), and then it is where the card is.
+  await chainReadyToDraw()
+  await vi.waitFor(() => expect(chainStand()).not.toBe('reading'), { timeout: 20_000 })
   useCyberspace.setState({ position: { ...PLACE }, cursor: { ...PLACE }, anchor: { ...PLACE }, plane: 0, headPlane: 0, walking: false, spectate: null, exploreIndex: null, transit: null, live: true })
   await useBlueprints.getState().load(useCyberspace.getState().identity.pubkey)
   startInventorySync()
@@ -150,6 +153,9 @@ async function findCard(app: App): Promise<void> {
   const cards = Object.values(app.useShards.getState().discovered).filter((x) => x.type === 'blueprint')
   expect(cards).toHaveLength(1)
   const [item] = cards
+  const { reach } = await import('../../store/onSite')
+  const { chainStand } = await import('../../store/useCyberspace')
+  expect([reach(item.eventId, item), chainStand()]).toEqual(['here', { at: PLACE, plane: 0 }])
   expect(app.useBlueprints.getState().addFound(item.blueprint!.record, item.author, { id: item.eventId, place: item })).not.toBeNull()
 }
 

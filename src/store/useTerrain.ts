@@ -1758,7 +1758,8 @@ function readKeptDestroyed(s: TerrainSession, db: IDBDatabase, chunk: string, se
   destroyedReads.set(s, reads)
   const had = reads.get(chunk)
   if (had) return had
-  const p = readDestroyedRow(db, s.owner, chunk).then((k) => { for (const c of k.cells) set.add(c); if (k.grant) grantedOf(s).add(chunk) }, () => undefined)
+  // One that fails is read again the next time it is asked for.
+  const p = readDestroyedRow(db, s.owner, chunk).then((k) => { for (const c of k.cells) set.add(c); if (k.grant) grantedOf(s).add(chunk) }, () => { reads.delete(chunk) })
   reads.set(chunk, p)
   return p
 }
@@ -1772,7 +1773,7 @@ function noteDestroyed(s: TerrainSession, chunk: string, cells: readonly number[
   const set = all.get(chunk) ?? new Set<number>()
   for (const c of cells) set.add(c)
   all.set(chunk, set)
-  // Read what was kept before the first write, so nothing kept is written over (its grant tag included).
+  // Read what was kept too, for the card; the write itself keeps it (writeDestroyed), its grant tag included.
   const db = s.db
   if (!db) return
   void readKeptDestroyed(s, db, chunk, set)
@@ -1785,9 +1786,8 @@ export async function destroyedIn(key: string, s: TerrainSession | null = terrai
   const all = destroyedOf.get(s) ?? new Map<string, Set<number>>()
   destroyedOf.set(s, all)
   const had = all.get(key)
-  if (had) return had
-  const set = new Set<number>()
-  all.set(key, set)
+  const set = had ?? new Set<number>()
+  if (!had) all.set(key, set)
   // Read with its grant tag: a later strike in the chunk keeps the row tagged (review of 6ff6703e).
   if (s.db) await readKeptDestroyed(s, s.db, key, set)
   return set
@@ -2057,6 +2057,7 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
       for (const k of kept.unknown) s.unknown.add(k)
       s.nextSeq = Math.max(s.nextSeq, kept.nextSeq)
       s.db = db
+      // One that cannot be read is read again when TERRAIN opens (terrainShare.ts ownKey).
       await loadBuilder(db, owner).catch(() => undefined)
       // The preview grant's wall as kept in IndexedDB too, before anything can be mined (review of 475faa81).
       await loadWall(s, db).catch(() => undefined)

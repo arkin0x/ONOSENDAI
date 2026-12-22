@@ -2508,26 +2508,37 @@ const EYE_PUSH_STEPS = 4
  *
  * A walker held (eyeReach's 0: a wall through it, inside a solid, a door's
  * slab, a shard still being built, which `out.pending` says) keeps the eye at
- * the walker, as eyeReach does.
+ * the walker, as eyeReach does. `lean` is the walker's up as a unit way where it
+ * is not `up` itself: held by gravity wells, anywhere round a ball.
  */
-export function eyePlace(from: Position, lead: readonly [number, number, number], eye: readonly [number, number, number], margin: number, items: readonly WallItem[], up: AxisDirection = UP_Y, out?: { pending: boolean }, stand: boolean | number = false, place: [number, number, number] = [0, 0, 0]): [number, number, number] {
+export function eyePlace(from: Position, lead: readonly [number, number, number], eye: readonly [number, number, number], margin: number, items: readonly WallItem[], up: AxisDirection = UP_Y, out?: { pending: boolean }, stand: boolean | number = false, place: [number, number, number] = [0, 0, 0], lean: readonly [number, number, number] | null = null): [number, number, number] {
   let core = eyeCore(from, lead, eye, margin, items, up, out, stand, margin * (EYE_PUSH_STEPS + 1))
   // Feet standing in a crease, where a steep face meets the floor they are on
   // (a culvert's side, a cliff's toe; arkinox, 2026-11-23: "I am dipping under
   // the floor"): the face passes through the line's start and held the camera
   // at the feet, down on the ground. Asked again from EYE_CREASE higher; a wall
   // the walker really stands in, or a solid it is inside, still holds it there.
-  let lift = 0
+  let moved: [number, number, number] | null = null
   if (core === 0 && stand !== false && stand !== 0 && !(out && out.pending)) {
-    const raisedLead: [number, number, number] = [lead[0], lead[1], lead[2]]
-    raisedLead[AXIS_INDEX[up.axis]] += up.dir * EYE_CREASE
+    const lift: [number, number, number] = lean ? [lean[0] * EYE_CREASE, lean[1] * EYE_CREASE, lean[2] * EYE_CREASE] : [0, 0, 0]
+    if (!lean) lift[AXIS_INDEX[up.axis]] = up.dir * EYE_CREASE
+    const raisedLead: [number, number, number] = [lead[0] + lift[0], lead[1] + lift[1], lead[2] + lift[2]]
     const again = eyeCore(from, raisedLead, eye, margin, items, up, out, stand, margin * (EYE_PUSH_STEPS + 1))
     // A shard still being built under the higher line keeps `out.pending` set: the rig asks again next frame.
-    if (again !== 0 && !(out && out.pending)) { core = again; lead = raisedLead; lift = EYE_CREASE }
+    if (again !== 0 && !(out && out.pending)) { core = again; moved = lift; lead = raisedLead }
+    // Held by gravity wells, in the air, the feet can be drawn a little inside a slanted face for a frame, deeper than
+    // that lift clears. The middle of the walker's own gibson is in the open: from the feet back toward it, the first
+    // point the eye can be reached from. Nothing is crossed on the way, so never through a ceiling either.
+    if (lean) for (let n = 1; n <= EYE_DRAW_BACK && core === 0 && !(out && out.pending); n++) {
+      const k = 1 - n / EYE_DRAW_BACK
+      const nearer: [number, number, number] = [lead[0] * k, lead[1] * k, lead[2] * k]
+      const back = eyeCore(from, nearer, eye, margin, items, up, out, stand, margin * (EYE_PUSH_STEPS + 1))
+      if (back !== 0 && !(out && out.pending)) { core = back; moved = [nearer[0] - lead[0], nearer[1] - lead[1], nearer[2] - lead[2]]; lead = nearer }
+    }
   }
   if (typeof core === 'number') {
     place[0] = eye[0] * core; place[1] = eye[1] * core; place[2] = eye[2] * core
-    if (lift > 0) place[AXIS_INDEX[up.axis]] += up.dir * lift
+    if (moved) for (let q = 0; q < 3; q++) place[q] += moved[q]
     return place
   }
   const { near, len } = core
@@ -2591,12 +2602,14 @@ export function eyePlace(from: Position, lead: readonly [number, number, number]
     p = [p[0] + d[0], p[1] + d[1], p[2] + d[2]]
   }
   place[0] = p[0] + 0; place[1] = p[1] + 0; place[2] = p[2] + 0
-  if (lift > 0) place[AXIS_INDEX[up.axis]] += up.dir * lift
+  if (moved) for (let q = 0; q < 3; q++) place[q] += moved[q]
   return place
 }
 
 /** How much higher than the feet, in gibsons, eyePlace asks again when a face through the feet held the camera at them: a sixteenth, under a centimetre at the walker's scale. */
 const EYE_CREASE = 1 / 16
+/** In how many steps eyePlace draws its start back from the feet to the middle of the walker's gibson. */
+const EYE_DRAW_BACK = 8
 
 /**
  * Fluid WALK's ground (store/walkFluid.ts groundFluid): how high the surface

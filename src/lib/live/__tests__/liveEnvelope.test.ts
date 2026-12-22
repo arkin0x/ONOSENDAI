@@ -139,6 +139,22 @@ describe('the session key', () => {
     expect(await one.vouch()).toBe(true)
     expect(s.asked).toBe(3)
   })
+  it('is asked for once when two windows want it at the same moment, and a no to one is a no to both', async () => {
+    for (const say of [undefined, 'no'] as const) {
+      const s = make(), sk = generateSecretKey(), deps = s.deps(sk, say)
+      let last: Promise<unknown> | null = null
+      deps.store.alone = async (_id, ask) => {
+        const before = last, mine = (async () => { await before?.catch(() => {}); return ask(!before) })()
+        last = mine
+        return mine
+      }
+      const [one, two] = await Promise.all([LiveSession.open(getPublicKey(sk), deps), LiveSession.open(getPublicKey(sk), deps)])
+      expect(await Promise.all([one.vouch(), two.vouch()])).toEqual([!say, !say])
+      expect([s.asked, one.off, two.off]).toEqual([1, !!say, !!say])
+      if (!say) expect(two.pubkey).toBe(one.pubkey)
+      expect([one.pending, two.pending]).toEqual([false, false])
+    }
+  })
   it('never asks a signer that said no, or that signed as somebody else, until it is turned on again', async () => {
     for (const say of ['no', 'other'] as const) {
       const s = make(), sk = generateSecretKey(), one = await LiveSession.open(getPublicKey(sk), s.deps(sk, say))

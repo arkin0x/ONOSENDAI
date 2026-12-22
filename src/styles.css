@@ -21003,6 +21003,19 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .welllist__strength.is-on { --border-c: #fff; color: #fff; font-weight: 700; }
 
+/* A well pulling you (AuroraChip.tsx; owner, 2026-12-20): a red triangle in the chip's corner and beside each well that
+   does, rising and falling slowly. In the corner and in a place of its own, so nothing moves as it comes and goes. */
+.pullmark { color: #fff; fill: #e8202c; filter: drop-shadow(0 0 5px rgba(255, 45, 45, 0.9)); animation: pullmark 2.2s ease-in-out infinite; }
+/* Its opacity alone, glow and all: the browser fades it without painting it again. */
+@keyframes pullmark { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .pullmark { animation: none; } }
+.statchip--aurora { position: relative; }
+.statchip__pull { position: absolute; top: 1px; right: 1px; pointer-events: none; }
+/* The count reads clear under the triangle; a transform, so the row keeps its width and place. */
+.statchip__plus--under { transform: translateY(8px); }
+/* In the space under the owner's picture, so a well's line is exactly as wide as it was. */
+.welllist__pull { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin-left: -28px; }
+
 /* Placing a gravity well (WellPlaceCard.tsx): over the hotbar, as a deploy card stands. It lives inside .terrainview,
    which lets the pointer through to the scene: the card takes it back, so a click or a tap (the captured mouse's
    triangle's too, which aims by elementFromPoint: hooks/virtualCursor.ts) reaches its buttons, not the scene below

@@ -38,13 +38,15 @@ import { bytesToHex } from '../../lib/events'
 import { sealLive, voucherTemplate } from '../../lib/live/envelope'
 import { roomBase, writeLive } from '../../lib/live/message'
 import type { LiveFrame } from '../../lib/live/writer'
+import { signLive } from '../../lib/signers'
 import { holdBroadcastWhile } from '../../lib/noBroadcast'
 import { hideChoiceFor, setHideChoice, withOne } from '../avatarHide'
 import { liveShare } from '../hudSwitches'
-import { liveNow, mayHear, mayTell, resetLiveState, setLiveScene, setLiveShare, startLiveState, stepLivePeople, stepLiveSelf, useLiveDrawn } from '../liveState'
+import { liveNow, mayHear, mayTell, pausing, resetLiveState, setLiveScene, setLiveShare, startLiveState, stepLivePeople, stepLiveSelf, useLiveDrawn } from '../liveState'
 import { useCyberspace } from '../useCyberspace'
 import { useGame } from '../useGame'
 import { usePresence, type Person } from '../usePresence'
+import { useTerrain } from '../useTerrain'
 import { useTv } from '../useTv'
 
 const AT = { x: (1n << 40n) + 2_000n, y: (1n << 40n) + 2_000n, z: (1n << 40n) + 2_000n }
@@ -66,7 +68,7 @@ const from = async (x: number, k = true): Promise<NostrEvent> => {
   const now = Date.now(), b = roomBase(AT)
   const g = (p: bigint, c: bigint): number => Number(p - c) * 16
   const text = writeLive({ v: 1, t: now, g: 0, w: 15_000, p: 0, m: [[0, g(AT.x, b.x) + x * 16, g(AT.y, b.y), g(AT.z, b.z), 0]], ...(k ? { k: finalizeEvent(voucherTemplate(getPublicKey(theirs), now / 1_000) as never, other) as never } : {}) }).text
-  return sealLive(room, text, theirs, now / 1_000, (t, k) => finalizeEvent(t as never, k) as unknown as NostrEvent)
+  return sealLive(room, text, theirs, now / 1_000, signLive)
 }
 const body = (x = 0): LiveFrame => ({ t: Date.now(), origin: AT, x, y: 0, z: 0, mode: 0, plane: 0, look: [0, 0, 1], up: [0, 1, 0], item: '', ship: null })
 let clock = 1_000
@@ -127,7 +129,7 @@ describe('when you are told of', () => {
     await frames(20)
     expect(net.sent).toHaveLength(1)
     expect(net.sent[0].kind).toBe(23335)
-    expect(net.sent[0].tags).toEqual([['d', room.lookupId]])
+    expect(net.sent[0].tags).toEqual([['d', room.lookupId], ['client', 'ONOSENDAI']])
   })
   it('neither sends nor listens on Cyberspace TV', async () => {
     useTv.setState({ on: true })
@@ -266,6 +268,36 @@ describe('the signer', () => {
   })
 })
 
+describe('a pause in the play', () => {
+  it('is standing about with something open over the world, or MAIN just opened, and never a ship under way', () => {
+    startLiveState()
+    let open = false
+    setLiveScene({ draws: () => false, turnOf: () => null, forget: () => {}, panelOpen: () => open })
+    const steady = vi.spyOn(performance, 'now').mockImplementation(() => clock)
+    const go = (ms: number, x: (i: number) => number, mode = 0): void => { for (let i = 0; i < ms / 100; i++) { clock += 100; stepLiveSelf({ ...body(x(i)), mode }, clock) } }
+    try {
+      go(3_000, () => 0)
+      expect(pausing(clock)).toBe(false)
+      open = true
+      expect(pausing(clock)).toBe(true)
+      go(3_000, (i) => i)
+      expect(pausing(clock)).toBe(false)
+      go(1_500, () => 0)
+      expect(pausing(clock)).toBe(false)
+      open = false
+      go(1_000, () => 0)
+      const main = (): void => { useTerrain.setState({ active: false }); useTerrain.setState({ active: true }) }
+      main()
+      expect(pausing(clock)).toBe(true)
+      go(2_500, () => 0)
+      expect(pausing(clock)).toBe(false)
+      go(3_000, (i) => i * 6, 3)
+      main()
+      expect(pausing(clock)).toBe(false)
+    } finally { steady.mockRestore(); useTerrain.setState({ active: false }) }
+  })
+})
+
 describe('the clock', () => {
   it('is kept right from the first frame, and let go when nothing is told or heard', async () => {
     expect(clock1.on).toBe(0)
@@ -285,7 +317,7 @@ describe('another identity', () => {
   it('drops the last one\'s session before a frame passes', async () => {
     startLiveState()
     const forget = vi.fn()
-    setLiveScene({ draws: () => false, turnOf: () => null, forget })
+    setLiveScene({ draws: () => false, turnOf: () => null, forget, panelOpen: () => false })
     await frames(5)
     await hear(await from(3))
     await frames(10)

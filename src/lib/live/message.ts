@@ -20,6 +20,7 @@
  *    somebody who plays without moving needs no second copy of a place.
  */
 
+import { CLIENT_TAG } from '../client'
 import type { Position } from '../space'
 import { EVENT_MAX_BYTES, MAX_BENDS, MAX_ITEMS, MAX_LOOKS, MAX_NOTES, MAX_POINTS, NEXT_MAX_MS, NEXT_MIN_MS, PER_GIBSON, ROOM_GIBSONS, SPAN_MAX_MS } from './tuning'
 
@@ -55,7 +56,6 @@ export interface LiveMessage {
   /** The voucher, an event of kind 23336: checked with the session key, in step 2. */
   k?: Record<string, unknown>
   q?: 1
-  x?: 1
 }
 
 const isInt = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi
@@ -144,19 +144,18 @@ export function readLive(text: string): LiveMessage | null {
   if (n) out.n = n
   if (isObject(raw.k)) out.k = raw.k
   if (raw.q === 1) out.q = 1
-  if (raw.x === 1) out.x = 1
   return out
 }
 
 /**
  * The bytes of the whole signed event round a plain text of `plain` bytes:
- * the NIP-01 JSON with one `d` tag, and the content as the payload of spec
+ * the NIP-01 JSON with a `d` and the client tag, and the content as the payload of spec
  * §7.6 (base64 of a 12 byte nonce, the cipher text and a 16 byte tag).
  */
 export function sealedEventBytes(plain: number): number {
   return EVENT_FRAME + 4 * Math.ceil((12 + plain + 16) / 3)
 }
-const EVENT_FRAME = JSON.stringify({ id: 'a'.repeat(64), pubkey: 'a'.repeat(64), created_at: 1_798_000_000, kind: 23335, tags: [['d', 'a'.repeat(64)]], content: '', sig: 'a'.repeat(128) }).length
+const EVENT_FRAME = JSON.stringify({ id: 'a'.repeat(64), pubkey: 'a'.repeat(64), created_at: 1_798_000_000, kind: 23335, tags: [['d', 'a'.repeat(64)], CLIENT_TAG], content: '', sig: 'a'.repeat(128) }).length
 
 const bytes = new TextEncoder()
 const fits = (text: string): boolean => sealedEventBytes(bytes.encode(text).length) <= EVENT_MAX_BYTES

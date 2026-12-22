@@ -15,6 +15,7 @@ import { worldNow } from '../../lib/worldClock'
 import { drawnAvatars } from '../../lib/targets'
 import { setLiveScene, stepLivePeople, stepLiveSelf, useLiveDrawn } from '../../store/liveState'
 import { useCyberspace } from '../../store/useCyberspace'
+import { cardOpen } from '../../hooks/useMouseLock'
 import { BodyGuard, useBodyFrame } from './BodyGuard'
 import { HeldThing, drawsItem } from './HeldThing'
 import { ShipBody } from './ShipBody'
@@ -26,6 +27,7 @@ setLiveScene({
   draws: drawsItem,
   turnOf: (pubkey) => { const d = drawnAvatars[pubkey]; return d ? turnOfDrawn(d.quaternion, useCyberspace.getState().axes()) : null },
   forget: forgetOwnBody,
+  panelOpen: cardOpen,
 })
 
 /** Everybody live, one frame on, before their avatars read it. */

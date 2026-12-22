@@ -24,10 +24,10 @@ const HEX64 = /^[0-9a-f]{64}$/
 /** A room as live state needs it: what it is filed under, and what it is sealed with. */
 export interface RoomKey { lookupId: string; key: Uint8Array }
 
-/** Signs with the session key, never the identity's (lib/fastVerify.ts signFast). */
+/** Signs with the session key, never the identity's, and adds the client tag every event of this app carries (lib/signers.ts signLive). */
 export type SessionSign = (t: EventTemplate, secret: Uint8Array) => NostrEvent
 
-/** `text` sealed to `room` and signed by the session key. The room is the only thing its outside says. */
+/** `text` sealed to `room` and signed by the session key. Its outside says the room, and the app that made it. */
 export async function sealLive(room: RoomKey, text: string, secret: Uint8Array, atS: number, sign: SessionSign): Promise<NostrEvent> {
   const content = await encryptForRegion(room.key, text)
   return sign({ kind: LIVE_KIND, created_at: Math.floor(atS), tags: [['d', room.lookupId]], content }, secret)
@@ -38,12 +38,14 @@ export function openLive(ev: NostrEvent, key: Uint8Array): Promise<string | null
   return decryptForRegion(key, ev.content)
 }
 
-/** The room an event is filed under, when its outside is that of a live message and nothing more; else null. Costs nothing: asked before any key is used. */
+/** The room an event is filed under, when its outside is that of a live message: one room, and any other tags, which are not read. Else null. Costs nothing: asked before any key is used. */
 export function roomOfLive(ev: NostrEvent, nowS: number): string | null {
   if (ev.kind !== LIVE_KIND || typeof ev.content !== 'string' || ev.content.length > EVENT_MAX_BYTES) return null
   if (!Number.isInteger(ev.created_at) || Math.abs(ev.created_at - nowS) > CLOCK_S) return null
-  if (!Array.isArray(ev.tags) || ev.tags.length !== 1 || ev.tags[0].length !== 2 || ev.tags[0][0] !== 'd' || !HEX64.test(ev.tags[0][1])) return null
-  return JSON.stringify(ev).length <= EVENT_MAX_BYTES ? ev.tags[0][1] : null
+  if (!Array.isArray(ev.tags) || !ev.tags.every(Array.isArray)) return null
+  const rooms = ev.tags.filter((t) => t[0] === 'd')
+  if (rooms.length !== 1 || !HEX64.test(rooms[0][1])) return null
+  return JSON.stringify(ev).length <= EVENT_MAX_BYTES ? rooms[0][1] : null
 }
 
 /** What the identity signs, once for a session. The words are for whoever is asked to approve it. */

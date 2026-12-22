@@ -9,7 +9,7 @@ const without = (k: string): string => { const o: Record<string, unknown> = { ..
 
 describe('readLive', () => {
   it('reads what is written, whole', () => {
-    const full: LiveMessage = { ...GOOD, u: [127, 0, 0], j: 2, s: ['skiff', 3, 100, '#7de8ff'], n: [[10, 69, 100, 240, [[40, -200]]], [500, 72, 90]], k: { kind: 23336 }, q: 1, x: 1 }
+    const full: LiveMessage = { ...GOOD, u: [127, 0, 0], j: 2, s: ['skiff', 3, 100, '#7de8ff'], n: [[10, 69, 100, 240, [[40, -200]]], [500, 72, 90]], k: { kind: 23336 }, q: 1 }
     expect(readLive(writeLive(full).text)).toEqual(full)
   })
 

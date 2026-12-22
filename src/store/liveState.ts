@@ -14,20 +14,23 @@
  * a game, on a ride, with a chain held back or in conflict, on Cyberspace TV,
  * or with the tab hidden.
  *
- * THE SIGNER is asked to vouch for this device within a minute of a login, of
- * LIVE turned on, or of the switch turned on, and never because somebody was
- * heard (lib/live/link.ts). Without a voucher you only watch.
+ * THE SIGNER is asked to vouch for this device once for a login, LIVE turned
+ * on or the switch turned on, and never because somebody was heard: at once,
+ * or, when it could not be asked within a minute, at the next pause in the
+ * play (`pausing`; lib/live/link.ts). Without a voucher you only watch.
  *
  * WHERE THE RELAY DOES NOT TAKE IT, all of this comes to one refused message
  * and one subscription an hour, and everybody is drawn as before.
  */
 
 import { create } from 'zustand'
-import { noteMoving, worldNow } from '../lib/worldClock'
+import { clockVersion, noteMoving, worldNow } from '../lib/worldClock'
 import { hexToBytes, type NostrEvent } from '../lib/events'
 import { CYBERSPACE_RELAY, publishLive, subscribeOne } from '../lib/relay'
 import { readCachedOrFail, writeCached } from '../lib/deviceCache'
-import { loadFastVerify, signFast, verifyFast } from '../lib/fastVerify'
+import { loadFastVerify, verifyFast } from '../lib/fastVerify'
+import { signLive } from '../lib/signers'
+import { ABOARD } from '../lib/live/message'
 import { LiveLink } from '../lib/live/link'
 import type { KeptSession } from '../lib/live/session'
 import { DRAWN_LIVE, DRAWN_LIVE_KEPT, HEARD_MS, LEASH, LIVE_KIND, NEAR, ROOM_HEIGHT } from '../lib/live/tuning'
@@ -45,6 +48,7 @@ import { MAX_COMPUTE_HEIGHT, useCyberspace } from './useCyberspace'
 import { useGame } from './useGame'
 import { useMutes } from './useMutes'
 import { usePresence, type Person } from './usePresence'
+import { useTerrain } from './useTerrain'
 import { useTv } from './useTv'
 import { sightLine, wallItemsAt, type WallItem } from './walkWalls'
 
@@ -149,8 +153,8 @@ const SETTLED_MS = 1_500
 const NEAR_KEPT = NEAR * 1.25
 /** Near enough by their chain that live messages could be drawn of them soon. */
 const FOLLOWED = 1_536
-/** What the scene knows and this store does not: which items it has a model for, and which way somebody it draws is turned; and your own body, to be forgotten with the identity it was. */
-let scene: { draws: (item: string) => boolean; turnOf: (pubkey: string) => Quat | null; forget: () => void } = { draws: () => false, turnOf: () => null, forget: () => {} }
+/** What the scene knows and this store does not: which items it has a model for, and which way somebody it draws is turned; your own body, to be forgotten with the identity it was; and whether a panel, a menu or a dialog is open over it. */
+let scene: { draws: (item: string) => boolean; turnOf: (pubkey: string) => Quat | null; forget: () => void; panelOpen: () => boolean } = { draws: () => false, turnOf: () => null, forget: () => {}, panelOpen: () => false }
 export function setLiveScene(s: typeof scene): void { scene = s }
 
 const standOf = (p: Person): ChainStand => ({ position: p.position, at: p.lastActive, kind: p.type, plane: p.plane as 0 | 1 })
@@ -182,9 +186,9 @@ function follow(now: number): void {
 const near = (a: Position, b: Position, within = FOLLOWED): boolean => Math.hypot(Number(a.x - b.x), Number(a.y - b.y), Number(a.z - b.z)) <= within
 
 /** Whether somebody's chain, whole, stands by a place in your plane: as near as it must be for them to be drawn there. */
-function standsBy(pubkey: string, at: Position): boolean {
+function standsBy(pubkey: string, at: Position, within = LEASH): boolean {
   const p = usePresence.getState().people[pubkey]
-  return !!p && !p.frozen && p.plane === useCyberspace.getState().headPlane && near(p.position, at, LEASH)
+  return !!p && !p.frozen && p.plane === useCyberspace.getState().headPlane && near(p.position, at, within)
 }
 
 function personOf(pubkey: string): Shown | null {
@@ -238,6 +242,25 @@ function keepClock(on: boolean): void {
   clocked = on
   noteMoving(on ? 1 : -1)
 }
+
+/** Standing this long is standing about, and MAIN has just been opened for this long. */
+const STAND_MS = 2_000
+let stood: LiveFrame | null = null
+let movedAt = -Infinity
+let mainAt = -Infinity
+/** Where your body is this frame, and since when. */
+function standing(b: LiveFrame, now: number): void {
+  const w = stood
+  if (w && w.plane === b.plane && Math.hypot(Number(b.origin.x - w.origin.x) + b.x - w.x, Number(b.origin.y - w.origin.y) + b.y - w.y, Number(b.origin.z - w.origin.z) + b.z - w.z) < 0.05) return
+  stood = { ...b }
+  movedAt = now
+}
+/** A pause in the play, when a signer may put its request on the screen: standing about with something open over the world, or MAIN just opened, and never in a ship under way. */
+export function pausing(now: number): boolean {
+  const stands = now - movedAt >= STAND_MS
+  return (stands && scene.panelOpen()) || (now - mainAt < STAND_MS && (stands || stood?.mode !== ABOARD))
+}
+
 /** Nobody sees this page, or you are not in the world. */
 function sleep(now: number): void {
   link?.sleep(now)
@@ -264,8 +287,11 @@ function makeLink(): LiveLink {
     silent: () => useCyberspace.getState().signerKind === 'local',
     may: (identity) => useCyberspace.getState().identity.pubkey === identity && mayTell() && mayHear(),
     stands: standsBy,
+    here: (identity) => standsBy(identity, useCyberspace.getState().position, FOLLOWED),
+    pause: () => pausing(performance.now()),
+    clock: clockVersion,
     verify: verifyFast as (ev: NostrEvent) => boolean,
-    signSession: signFast,
+    signSession: signLive,
     clear: clearIn(() => myPlane),
     ignores: (pk) => useMutes.getState().muted.pubkeys.has(pk),
     heard: (h, distance, now) => {
@@ -285,6 +311,7 @@ export function stepLiveSelf(body: LiveFrame | null, now: number): void {
   if (!body || !mayHear()) { sleep(now); return }
   link ??= makeLink()
   myPlane = body.plane
+  standing(body, now)
   link.frame(me, body, mayTell(), now)
   keepClock(link.state !== 'closed')
 }
@@ -296,6 +323,7 @@ export function startLiveState(): void {
   started = true
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') sleep(performance.now()) })
   if (typeof window !== 'undefined') window.addEventListener('pagehide', () => sleep(performance.now()))
+  useTerrain.subscribe((s, was) => { if (s.active && !was.active) mainAt = performance.now() })
   // Another identity: nothing of the last one's leaves after this moment, frame or no frame.
   useCyberspace.subscribe((s, was) => {
     if (s.identity.pubkey === was.identity.pubkey) {
@@ -321,6 +349,7 @@ export const liveNow = (): { link: LiveLink | null; people: ReadonlyMap<string, 
 /** For tests: everything forgotten, as a reload does. */
 export function resetLiveState(): void {
   keepClock(false)
+  stood = null; movedAt = mainAt = -Infinity
   link = null; people.clear(); madeFrom = null; walls = null; worker = null; answers.clear()
   useLiveDrawn.setState({ drawn: {} })
 }

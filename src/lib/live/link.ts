@@ -9,12 +9,14 @@
  * later or a new page. Everybody is then drawn from their chains, as before
  * there was live state.
  *
- * WHEN THE SIGNER IS ASKED to vouch for this device: within ASK_WITHIN_MS of
- * a login, of LIVE being turned on, or of the setting being turned on
- * (`moment`), and at no other time, so nobody walking up to you puts a
- * request on your screen. Without a voucher nothing is shared and everything
- * is still heard. A key that signs without asking anybody (`silent`) vouches
- * whenever somebody is there to be told.
+ * WHEN THE SIGNER IS ASKED to vouch for this device: once for each login, each
+ * time LIVE is turned on and each time the setting is (`moment`), and never
+ * because somebody walked up to you. It is owed until the relay is known to
+ * take live state and you may be told of. Within ASK_WITHIN_MS of the moment
+ * that is at once; later it waits for a pause in the play (`pause`). Without
+ * a voucher nothing is shared and everything is still heard. A key that signs
+ * without asking anybody (`silent`) vouches whenever somebody is there to be
+ * told.
  *
  * WHETHER ANYTHING MAY LEAVE is asked last thing before it does (`may`), after
  * the message is sealed: LOCAL, the switch and the account are as they are
@@ -45,10 +47,16 @@ export interface LinkDeps {
   sign: (t: EventTemplate, identity: string) => Promise<NostrEvent>
   /** Whether it signs without asking anybody: a key on this device. */
   silent: () => boolean
+  /** Whether this is a pause in the play: a signer may put its request on the screen. Asked only while one is owed. */
+  pause: () => boolean
+  /** Changes each time the clock `nowS` reads is put right. */
+  clock: () => number
   /** Whether anything of `identity` may leave at this very moment. */
   may: (identity: string) => boolean
   /** Whether this identity's chain stands by `at`. */
   stands: (identity: string, at: Position) => boolean
+  /** Whether it stands near you: whose messages are never crowded out. */
+  here: (identity: string) => boolean
   verify: (ev: NostrEvent) => boolean
   /** Signs with the session key. */
   signSession: SessionSign
@@ -79,8 +87,10 @@ export class LiveLink {
   private opening = false
   private openAt = -Infinity
   private openTries = 0
-  /** Until when a signer that has to be asked may be. */
-  private askBy = -Infinity
+  /** A signer that has to be asked is owed a question since then, and has not been asked it. */
+  private owed = false
+  private owedAt = -Infinity
+  private clock = Number.NaN
   /** The rooms wanted, and those subscribed to. */
   private wanted = new Set<string>()
   private subscribed = ''
@@ -92,6 +102,8 @@ export class LiveLink {
   private at: { origin: Position; x: number; y: number; z: number } | null = null
   private now = 0
   private closedUntil = -Infinity
+  /** It was closed for no answer, not for a no. */
+  private unanswered = false
   private supported = false
   private readonly ids = new Set<string>()
   private awake = false
@@ -100,7 +112,7 @@ export class LiveLink {
 
   constructor(deps: LinkDeps) {
     this.deps = deps
-    this.inbox = new LiveInbox({ room: (id) => this.byId.get(id), verify: deps.verify, nowS: deps.nowS })
+    this.inbox = new LiveInbox({ room: (id) => this.byId.get(id), verify: deps.verify, here: deps.here, nowS: deps.nowS })
     this.host = new LiveHost({
       clear: deps.clear,
       random: deps.random,
@@ -127,6 +139,12 @@ export class LiveLink {
     this.awake = true
     this.become(identity)
     this.at = { origin: f.origin, x: f.x, y: f.y, z: f.z }
+    const clock = this.deps.clock()
+    if (clock !== this.clock) {
+      // Not the first reading: what left by the old clock reached nobody, and a relay may have refused it for its time.
+      if (!Number.isNaN(this.clock)) { this.host.clockSet(); if (this.unanswered) this.closedUntil = -Infinity }
+      this.clock = clock
+    }
     if (now < this.closedUntil) { this.host.stop(now); return }
     this.look(now)
     const s = this.session
@@ -154,7 +172,8 @@ export class LiveLink {
 
   /** A login, LIVE turned on, or the setting turned on: the signer may be asked now, also one that said no or was not there. */
   moment(now: number): void {
-    this.askBy = now + ASK_WITHIN_MS
+    this.owed = true
+    this.owedAt = now
     this.session?.askAgain()
   }
 
@@ -177,15 +196,20 @@ export class LiveLink {
     }, () => { this.openTries++; this.openAt = this.now + OPEN_AGAIN_MS }).finally(() => { this.opening = false })
   }
 
-  /** Whether you could be told of by name: there is a voucher, or there may be one in a moment. Else you only listen. */
+  /** Whether a signer that has to be asked may be, now: at the moment it is about, or in a pause. */
+  private mayAsk(): boolean { return this.owed && (this.now - this.owedAt < ASK_WITHIN_MS || this.deps.pause()) }
+
+  /** Whether anything may leave: there is a voucher, or there may be one in a moment, or it is still to be learnt whether the relay takes live state at all. Else you only listen. */
   private canTell(s: LiveSession): boolean {
-    return !s.off && (s.vouched() !== null || this.deps.silent() || s.pending || this.now < this.askBy)
+    if (s.vouched()) { this.owed = false; return true }
+    return !s.off && (this.deps.silent() || s.pending || (this.owed && (!this.supported || this.mayAsk())))
   }
 
-  /** Ask for the voucher: once the relay is known to take live state, and only when it may be asked (`canTell`). */
+  /** Ask for the voucher: once the relay is known to take live state, and only when it may be asked. */
   private vouch(): void {
     const s = this.session
-    if (!s || !this.supported || s.pending || s.vouched() || !this.canTell(s) || !this.deps.may(this.identity)) return
+    if (!s || !this.supported || s.pending || s.off || s.vouched() || !this.deps.may(this.identity)) return
+    if (!this.deps.silent()) { if (!this.mayAsk()) return; this.owed = false }
     void s.vouch().then((got) => {
       if (s !== this.session) return
       if (got) this.host.vouched(this.now)
@@ -273,7 +297,7 @@ export class LiveLink {
     const near = h.identity !== null && d <= NEAR
       ? { x: h.base.x + BigInt(Math.floor(p[1] / PER_GIBSON)), y: h.base.y + BigInt(Math.floor(p[2] / PER_GIBSON)), z: h.base.z + BigInt(Math.floor(p[3] / PER_GIBSON)) }
       : null
-    this.host.heard({ session: h.session, identity: h.identity, near, asks: h.msg.q === 1, leaving: h.msg.x === 1 }, this.now)
+    this.host.heard({ session: h.session, identity: h.identity, near, asks: h.msg.q === 1 }, this.now)
     if (h.identity) this.deps.heard(h as Heard & { identity: string }, d, this.now)
   }
 
@@ -314,6 +338,7 @@ export class LiveLink {
 
   private close(ms: number): void {
     this.supported = false
+    this.unanswered = ms !== UNSUPPORTED_MS
     this.closedUntil = this.now + ms
     this.host.stop(this.now)
     this.hush()

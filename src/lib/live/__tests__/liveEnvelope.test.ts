@@ -5,14 +5,15 @@ import type { NostrEvent } from '../../events'
 import { regionKeyAt } from '../../shardCrypto'
 import { VOUCHER_S, openLive, readVoucher, roomOfLive, sealLive as sealWith, voucherTemplate } from '../envelope'
 import { LiveInbox } from '../inbox'
-import { roomBase, writeLive, type LiveMessage } from '../message'
+import { roomBase, sealedEventBytes, writeLive, type LiveMessage } from '../message'
+import { attributed } from '../../client'
 import { LiveSession, type KeptSession } from '../session'
 import { roomId, roomsNear } from '../rooms'
 
 const NOW = 1_798_000_000
 const verify = (e: NostrEvent): boolean => { try { return verifyEvent(JSON.parse(JSON.stringify(e)) as never) } catch { return false } }
 const signAs = (sk: Uint8Array) => (t: object): NostrEvent => finalizeEvent(t as never, sk) as unknown as NostrEvent
-const sealLive = (r: Parameters<typeof sealWith>[0], text: string, sk: Uint8Array, nowS: number): Promise<NostrEvent> => sealWith(r, text, sk, nowS, (t, k) => signAs(k)(t))
+const sealLive = (r: Parameters<typeof sealWith>[0], text: string, sk: Uint8Array, nowS: number): Promise<NostrEvent> => sealWith(r, text, sk, nowS, (t, k) => signAs(k)(attributed(t)))
 const AT = { x: 5_000n * 4_096n + 7n, y: 3_000n, z: 99n * 4_096n + 4_000n }
 const real = regionKeyAt(AT, 12, 14)
 const room = { lookupId: real.lookupId, key: real.key, base: roomBase(AT) }
@@ -22,7 +23,7 @@ function someone(): { id: string; sk: Uint8Array; session: Uint8Array; pub: stri
   const sk = generateSecretKey(), session = generateSecretKey(), pub = getPublicKey(session)
   return { id: getPublicKey(sk), sk, session, pub, k: signAs(sk)(voucherTemplate(pub, NOW)) as unknown as Record<string, unknown> }
 }
-const inbox = (nowS = (): number => NOW): LiveInbox => new LiveInbox({ room: (id) => (id === room.lookupId ? room : undefined), verify, nowS })
+const inbox = (nowS = (): number => NOW, here = (_id: string): boolean => true): LiveInbox => new LiveInbox({ room: (id) => (id === room.lookupId ? room : undefined), verify, nowS, here })
 
 describe('the envelope', () => {
   it('says the room, a session key, a time and a size, and nothing else', async () => {
@@ -30,7 +31,7 @@ describe('the envelope', () => {
     const text = writeLive(still({ k: a.k })).text
     const ev = await sealLive(room, text, a.session, NOW + 0.7)
     expect(Object.keys(ev).filter((k) => typeof k === 'string').sort()).toEqual(['content', 'created_at', 'id', 'kind', 'pubkey', 'sig', 'tags'])
-    expect(ev.tags).toEqual([['d', room.lookupId]])
+    expect(ev.tags).toEqual([['d', room.lookupId], ['client', 'ONOSENDAI']])
     expect(ev.pubkey).toBe(a.pub)
     expect(ev.kind).toBe(23335)
     // The player's own key is nowhere in it, nor is anything of the place.
@@ -45,13 +46,27 @@ describe('the envelope', () => {
     expect(next.lookupId).not.toBe(room.lookupId)
     expect(await openLive(ev, next.key)).toBeNull()
   })
-  it('refuses another outside: a second tag, a late or early time, one too big, another kind', async () => {
+  it('reads past tags it does not know', async () => {
+    const ev = await sealLive(room, 'x', generateSecretKey(), NOW)
+    for (const more of [[['client', 'ONOSENDAI']], [['client', 'another', 'x', 'y'], ['later', '1']]]) expect(roomOfLive({ ...ev, tags: [...more, ...ev.tags] }, NOW)).toBe(room.lookupId)
+  })
+  it('refuses another outside: no room or two, a late or early time, one too big, another kind', async () => {
     const sk = generateSecretKey(), ev = await sealLive(room, 'x', sk, NOW)
     expect(roomOfLive(ev, NOW + 31)).toBeNull()
     expect(roomOfLive(ev, NOW - 31)).toBeNull()
-    expect(roomOfLive({ ...ev, tags: [...ev.tags, ['p', 'a'.repeat(64)]] }, NOW)).toBeNull()
+    expect(roomOfLive({ ...ev, tags: [...ev.tags, ['d', 'a'.repeat(64)]] }, NOW)).toBeNull()
+    expect(roomOfLive({ ...ev, tags: [['client', 'ONOSENDAI']] }, NOW)).toBeNull()
+    expect(roomOfLive({ ...ev, tags: 7 as never }, NOW)).toBeNull()
+    expect(roomOfLive({ ...ev, tags: [ev.tags[0], null] as never }, NOW)).toBeNull()
     expect(roomOfLive({ ...ev, kind: 23330 }, NOW)).toBeNull()
     expect(roomOfLive({ ...ev, content: 'A'.repeat(4_000) }, NOW)).toBeNull()
+  })
+})
+
+describe('its size', () => {
+  it('is what message.ts counts it as, the client tag with it', async () => {
+    const text = writeLive(still({ k: someone().k })).text
+    expect(sealedEventBytes(new TextEncoder().encode(text).length)).toBe(JSON.stringify(await sealLive(room, text, generateSecretKey(), NOW)).length)
   })
 })
 
@@ -164,7 +179,7 @@ describe('the inbox', () => {
   it('takes ten at once of one session and two a second, and never opens the rest', async () => {
     const a = someone(), b = someone()
     let opened = 0
-    const box = new LiveInbox({ room: () => room, verify: (e) => { opened++; return verify(e) }, nowS: () => NOW })
+    const box = new LiveInbox({ room: () => room, verify: (e) => { opened++; return verify(e) }, nowS: () => NOW, here: () => true })
     const flood = await sealLive(room, writeLive(still()).text, a.session, NOW)
     let got = 0
     for (let i = 0; i < 100; i++) if (await box.hear(flood, 0, '')) got++
@@ -205,6 +220,70 @@ describe('the inbox', () => {
     now = NOW + VOUCHER_S + 10
     expect(await say(a.session)).toBeNull()
     expect(box.remembered).toEqual({ known: 0, strangers: 1, speaks: 0 })
+  })
+})
+
+describe('a room flooded', () => {
+  type P = ReturnType<typeof someone>
+  let crowd: Promise<NostrEvent[]> | undefined
+  /** The same few signatures come again and again here: each is worked out once. */
+  const known = new Map<string, boolean>()
+  const verifyOnce = (e: NostrEvent): boolean => { const k = e.pubkey + e.id + e.sig; if (!known.has(k)) known.set(k, verify(e)); return known.get(k)! }
+  const inbox = (nowS: () => number, here: (id: string) => boolean): LiveInbox => new LiveInbox({ room: (id) => (id === room.lookupId ? room : undefined), verify: verifyOnce, nowS, here })
+  /** A flood of `perS` for `ms`, half of it new keys with nothing to show and half people made up, vouched for as well as any; and `say` now and then. */
+  async function flooded(box: LiveInbox, perS: number, ms: number, say: (ms: number) => Promise<void>): Promise<void> {
+    const made = await (crowd ??= Promise.all(Array.from({ length: 100 }, () => { const p = someone(); return sealLive(room, writeLive(still({ k: p.k })).text, p.session, NOW) })))
+    const bare = await sealLive(room, writeLive(still({ q: 1 })).text, generateSecretKey(), NOW)
+    let n = 0
+    for (let at = 0; at < ms; at += 1_000 / perS) {
+      n++
+      await box.hear(n % 2 ? made[(n >> 1) % made.length] : { ...bare, pubkey: n.toString(16).padStart(64, '0') }, at, '')
+      if (Math.floor((at + 1_000 / perS) / 1_000) > Math.floor(at / 1_000)) await say(Math.floor(at))
+    }
+  }
+  const one = async (box: LiveInbox, p: P, at: number, k: boolean): Promise<string | null> => (await box.hear(await sealLive(room, writeLive(still({ t: NOW * 1_000 + at, ...(k ? { k: p.k } : {}) })).text, p.session, NOW), at, ''))?.identity ?? null
+
+  it('by made-up people with vouchers: the ones here before are heard, every message', async () => {
+    const a = someone(), here = new Set([a.id]), box = inbox(() => NOW, (id) => here.has(id))
+    expect(await one(box, a, 0, true)).toBe(a.id)
+    await flooded(box, 100, 30_000, async (at) => { expect(await one(box, a, at, false)).toBe(a.id) })
+  })
+  it('somebody who arrives in it is heard from the first message that says who they are', async () => {
+    const here = new Set<string>(), box = inbox(() => NOW, (id) => here.has(id)), late = [someone(), someone(), someone()]
+    const heard: Array<string | null> = []
+    await flooded(box, 100, 20_000, async (at) => {
+      const s = Math.floor(at / 1_000)
+      if (s === 8) for (const p of late) here.add(p.id)
+      if (s >= 8 && s < 12) for (const p of late) heard.push(await one(box, p, at, s === 8))
+    })
+    expect(heard).toEqual(Array.from({ length: 12 }, (_, i) => late[i % 3].id))
+  })
+  it('everybody in the room you arrive in is heard, forty of them answering together', async () => {
+    const all = Array.from({ length: 40 }, someone), here = new Set(all.map((p) => p.id)), box = inbox(() => NOW, (id) => here.has(id))
+    const heard = new Set<string | null>()
+    await flooded(box, 100, 5_000, async (at) => { const s = Math.floor(at / 1_000); if (s > 0 && s < 4) for (const p of all.slice((s - 1) * 14, s * 14)) heard.add(await one(box, p, at, true)) })
+    expect(all.filter((p) => !heard.has(p.id))).toEqual([])
+  })
+  it('in the name of one who is here takes nothing from the others who arrive', async () => {
+    const a = someone(), b = someone(), box = inbox(() => NOW, (id) => id === a.id || id === b.id)
+    let got: string | null = null
+    // Vouchers that name another key for A, with a signature that is not A's.
+    const lies = await Promise.all(Array.from({ length: 100 }, () => {
+      const sk = generateSecretKey(), k = { ...signAs(generateSecretKey())(voucherTemplate(getPublicKey(sk), NOW)), pubkey: a.id } as unknown as Record<string, unknown>
+      return sealLive(room, writeLive(still({ k })).text, sk, NOW)
+    }))
+    for (let i = 0; i < 1_000; i++) {
+      expect((await box.hear(lies[i % 100], i * 10, ''))?.identity ?? null).toBeNull()
+      if (i === 900) got = await one(box, b, i * 10, true)
+    }
+    expect(got).toBe(b.id)
+  })
+  it('remembers no more than it may, whoever they say they are', async () => {
+    const box = inbox(() => NOW, () => false)
+    await flooded(box, 100, 20_000, async () => {})
+    expect(box.remembered.known).toBe(0)
+    expect(box.remembered.strangers).toBeLessThanOrEqual(200)
+    expect(box.remembered.speaks).toBeLessThanOrEqual(200)
   })
 })
 

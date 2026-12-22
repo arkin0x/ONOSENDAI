@@ -84,12 +84,10 @@ export class LiveTrack {
   /** The first moment it knows, and the last. */
   get start(): number { return this.held.length ? this.held[0].t0 : Infinity }
   get end(): number { return this.held.length ? this.held[this.held.length - 1].t1 : -Infinity }
-  /** The last message said goodbye. */
-  get leaving(): boolean { return this.held.length > 0 && this.held[this.held.length - 1].msg.x === 1 }
   /** The last message ends at rest: nothing more is due for a while, and nothing is missing. */
   get resting(): boolean { return this.held.length > 0 && this.held[this.held.length - 1].msg.w > SPAN_MAX_MS }
   /** How far playing may go: past the end of a rest, but never past the end of a walk. */
-  get horizon(): number { return this.leaving || !this.resting ? this.end : Infinity }
+  get horizon(): number { return this.resting ? Infinity : this.end }
 
   clearAll(): void {
     this.held = []
@@ -109,7 +107,7 @@ export class LiveTrack {
     if (before && before.t0 === t0 && before.t1 === t1) return 'repeat'
     if ((before && before.t1 > t0) || (after && after.t0 < t1) || (after && t0 === t1 && after.t0 === t0)) return 'overlap'
     // Its moment has passed. After a rest nothing was missed: they were drawn standing where it begins.
-    const afterRest = !after && this.resting && !this.leaving
+    const afterRest = !after && this.resting
     if (t0 < played && !afterRest) return 'late'
     const at = msg.m.map((p): Vec3 => [ox + p[1] / PER_GIBSON, oy + p[2] / PER_GIBSON, oz + p[3] / PER_GIBSON])
     // Set off from a rest that has been played past: nothing is lost by going back to when they must have left.

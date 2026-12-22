@@ -26,6 +26,13 @@ export interface SessionStore {
 const LAST_S = 60
 const HEX64 = /^[0-9a-f]{64}$/
 
+/**
+ * A voucher is dated this far back. A relay takes a message up to five minutes
+ * ahead, so a signer may be asked by a clock that fast, before it is put
+ * right; readers turn away a voucher from the future, and it is asked once.
+ */
+const VOUCHER_BACK_S = 300
+
 export class LiveSession {
   readonly identity: string
   secret: Uint8Array
@@ -75,7 +82,7 @@ export class LiveSession {
     this.asking = true
     const session = this.pubkey
     try {
-      const signed = await this.deps.sign(voucherTemplate(session, this.deps.nowS()))
+      const signed = await this.deps.sign(voucherTemplate(session, this.deps.nowS() - VOUCHER_BACK_S))
       // Asked as one identity and answered after a switch: this session is over, and its key says nothing.
       if (this.ended) return false
       const says = readVoucher(signed, session, this.deps.nowS(), this.deps.verify)

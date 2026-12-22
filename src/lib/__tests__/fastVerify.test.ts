@@ -14,7 +14,8 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import type { NostrEvent } from '../events'
-import { fastVerifyDeps, fastVerifyReady, loadFastVerify, nobleHolds, resetFastVerify, signFast, verifyFast, wasmHolds } from '../fastVerify'
+import { fastVerifyDeps, fastVerifyReady, loadFastVerify, nobleHolds, resetFastVerify, verifyFast, wasmHolds } from '../fastVerify'
+import { signLive } from '../signers'
 
 const sk = generateSecretKey()
 const other = generateSecretKey()
@@ -133,12 +134,14 @@ describe('signing with a throwaway key (live movement)', () => {
     const t = { kind: 23335, created_at: 1_000, tags: [['d', 'ab'.repeat(32)]], content: 'sealed ✓ "q" \\' }
     const kept = Uint8Array.from(sk)
     await loadFastVerify()
-    const byWasm = signFast(t, sk)
+    const byWasm = signLive(t, sk)
     expect(nobleHolds(byWasm)).toBe(true)
     expect(byWasm.pubkey).toBe(getPublicKey(sk))
     expect(sk).toEqual(kept)
+    expect(byWasm.tags).toEqual([...t.tags, ['client', 'ONOSENDAI']])
+    expect(t.tags).toHaveLength(1)
     resetFastVerify()
-    const byNoble = signFast(t, sk)
+    const byNoble = signLive(t, sk)
     expect(nobleHolds(byNoble)).toBe(true)
     expect(byNoble.id).toBe(byWasm.id)
     await loadFastVerify()

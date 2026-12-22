@@ -45,8 +45,8 @@ const w = vi.hoisted(() => {
       w.alive++; w.peak = Math.max(w.peak, w.alive)
     }
     postMessage(req: { id: number; type: string }): void {
-      // The finer far copies alone, likewise.
-      if (w.fines && req.type === 'fine') {
+      // The first finer far copy alone, likewise: its worker waits with it, the others go on.
+      if (w.fines?.length === 0 && req.type === 'fine') {
         const { answer } = w.run!(req) as { answer: { quads: Uint8Array } }
         w.fines.push({ quads: answer.quads, give: () => this.onmessage?.({ data: answer }) })
         return
@@ -98,7 +98,9 @@ const settle = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, m
 let r: R3fRoot | null = null
 afterEach(async () => {
   await r?.unmount(); r = null
-  w.hold = null; w.fines = null
+  // A worker still owing an answer never goes.
+  w.hold = null; for (const f of w.fines ?? []) f.give()
+  w.fines = null
   setTvOn(false)
   shipDrive.seated = false; shipFlight.speed = 0; chunkMode.old = false
   setTerrainSession(null)
@@ -357,20 +359,20 @@ it('another identity\'s field takes no finer copy that was asked for in the last
   w.fines = []
   await stand(-2, 7, true, 64)
   const late = w.fines
-  expect(late.length).toBeGreaterThan(0)
+  expect(late.length).toBe(1)
   const first = terrainSession
   await someone(-2, 7)
   setTerrainSession(null); void syncTerrain()
-  await run(1500); await run(1500)
+  await rest(1500); await rest(1500)
   expect(terrainSession).not.toBe(first)
-  // This field knows its chunks by now; the last one's answers come.
-  expect(terrainSession!.world.slots.filter((sl) => sl.blocks && farLods.get(sl.key)?.lod).length).toBeGreaterThan(8)
-  const were = new Set(late.map((f) => f.quads))
+  // This field knows its chunks by now, and has finer copies of its own; the last one's answer comes.
+  const all = (): string[] => [...terrainSession!.surveyedKeys].filter((key) => farLods.get(key)?.lod)
+  expect(all().length).toBeGreaterThan(20)
+  expect(all().some((key) => farLods.get(key)!.fine)).toBe(true)
   w.fines = null
-  for (const f of late) f.give()
+  late[0].give()
   await run(300)
-  for (const sl of terrainSession!.world.slots) { const f = farLods.get(sl.key)?.fine; expect(!!f && were.has(f)).toBe(false) }
-  await rest(500)
+  expect(all().filter((key) => farLods.get(key)!.fine === late[0].quads)).toEqual([])
 })
 
 /** How solidly a chunk's far copy is drawn now, 0 to 1: the mean over its rectangles there are in the draw (scene/FarCopies.tsx). */
@@ -417,14 +419,15 @@ it('beginning to walk, and ending, leaves no hole where land stood', { timeout: 
   }
   await turn(true)
   expect(ahead.on).toBe(true)
+  expect(least.size).toBeGreaterThan(8)
+  expect(Math.min(...least.values())).toBeGreaterThan(0.45)
   // Some of them left for their copies, and some stayed.
   expect([gone > 0, came > 0]).toEqual([true, true])
-  expect(Math.min(...least.values())).toBeGreaterThan(0.45)
   gone = came = 0
   await turn(false)
   expect(ahead.on).toBe(false)
-  expect([gone > 0, came > 0]).toEqual([true, true])
   expect(Math.min(...least.values())).toBeGreaterThan(0.45)
+  expect([gone > 0, came > 0]).toEqual([true, true])
 })
 
 it('the extra workers go when the land is no longer drawn, though the ship flies on', { timeout: 90_000 }, async () => {

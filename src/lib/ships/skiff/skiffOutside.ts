@@ -7,7 +7,7 @@
  * and its fire, told what that ship is doing through `flight`.
  */
 
-import { AddEquation, CanvasTexture, CustomBlending, Group, LinearFilter, Mesh, OneFactor, OneMinusSrcAlphaFactor, PlaneGeometry, ShaderMaterial, SrcAlphaFactor, ZeroFactor, type Material, type Object3D, type WebGLRenderer } from 'three'
+import { AddEquation, CanvasTexture, CustomBlending, Group, LinearFilter, Mesh, OneFactor, OneMinusSrcAlphaFactor, PlaneGeometry, ShaderMaterial, SrcAlphaFactor, ZeroFactor, ConstantAlphaFactor, NoBlending, OneMinusConstantAlphaFactor, type BufferGeometry, type Material, type Object3D, type WebGLRenderer } from 'three'
 import { shipFlight } from '../flight'
 import { SKIFF } from '../shipDef'
 import { buildFire, type FireState } from './fire'
@@ -31,6 +31,8 @@ export interface SkiffOutsideOptions {
 
 export interface SkiffOutside {
   object: Object3D
+  /** How much of it is there to see, 0 to 1: somebody's ship coming and going (scene/live/ShipBody.tsx). */
+  fade: (opacity: number) => void
   dispose: () => void
   stats: { draws: number; triangles: number }
 }
@@ -44,6 +46,8 @@ function ownFlight(): FireState {
   mine.burn = shipFlight.burn
   return mine
 }
+
+let liteParts: ReturnType<typeof skiffParts> | null = null, liteSolid: BufferGeometry | null = null
 
 function lessMotion(): boolean {
   try { return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches } catch { return false }
@@ -73,7 +77,8 @@ function decal(): CanvasTexture | null {
 export function buildSkiffOutside(opts: SkiffOutsideOptions = {}): SkiffOutside {
   const lite = !!opts.lite
   let simple = lite || (opts.quality ?? skiffQuality()) === 'simple'
-  const parts = skiffParts(lite ? 'lite' : 'outside')
+  // The light ship's shape is made once, for every one of them drawn.
+  const parts = lite ? (liteParts ??= skiffParts('lite')) : skiffParts('outside')
   const object = new Group()
   const ship = new Group()
   ship.position.set(-SKIFF_EYE[0], -SKIFF_EYE[1], -SKIFF_EYE[2])
@@ -82,10 +87,10 @@ export function buildSkiffOutside(opts: SkiffOutsideOptions = {}): SkiffOutside 
   let draws = 0, triangles = 0
 
   let metal = skiffMetal({ simple, direct: opts.direct, probe: opts.probe })
-  const solidGeo = parts.solid.geometry()
+  const solidGeo = lite ? (liteSolid ??= parts.solid.geometry()) : parts.solid.geometry()
   const solid: Mesh = new Mesh(solidGeo, metal.material)
   solid.renderOrder = 10; ship.add(solid); draws++; triangles += parts.solid.triangles
-  undo.push(() => { solidGeo.dispose(); metal.dispose() })
+  undo.push(() => { if (!lite) solidGeo.dispose(); metal.dispose() })
   let glassMesh: Mesh | null = null, glassMetal: ReturnType<typeof skiffGlass> | null = null
 
   if (parts.glass.triangles > 0) {
@@ -164,5 +169,26 @@ export function buildSkiffOutside(opts: SkiffOutsideOptions = {}): SkiffOutside 
     fire.update(f, dt, still)
     metal.uniforms.uLit.value = f.on ? 1 : 0.6
   }
-  return { object, dispose: () => { for (const u of undo) u() }, stats: { draws, triangles } }
+  // Coming and going: the hull laid over what is behind it by a share the blend holds (the pixel's own alpha is the
+  // bloom's tag and is left alone), the fire's light by the same share. Whole, it is drawn as ever.
+  let shown = 1
+  const fade = (opacity: number): void => {
+    const o = Math.min(1, Math.max(0, opacity))
+    if (o === shown) return
+    const whole = o >= 0.999, was = shown >= 0.999
+    shown = o
+    const m = solid.material as Material
+    if (whole !== was) {
+      m.transparent = !whole; m.depthWrite = true
+      m.blending = whole ? NoBlending : CustomBlending
+      m.blendEquation = AddEquation; m.blendSrc = ConstantAlphaFactor; m.blendDst = OneMinusConstantAlphaFactor; m.blendSrcAlpha = ZeroFactor; m.blendDstAlpha = OneFactor
+      m.needsUpdate = true
+      const f = fire.mesh.material as Material
+      f.blendSrc = whole ? OneFactor : ConstantAlphaFactor; f.blendSrcAlpha = whole ? OneFactor : ConstantAlphaFactor
+    }
+    m.blendAlpha = o; (fire.mesh.material as Material).blendAlpha = o
+    if (glassMesh) glassMesh.visible = o > 0.5
+    if (markMesh) markMesh.visible = o > 0.5
+  }
+  return { object, fade, dispose: () => { for (const u of undo) u() }, stats: { draws, triangles } }
 }

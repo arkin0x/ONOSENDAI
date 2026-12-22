@@ -6,7 +6,7 @@
  * One mesh, one draw, built once at its longest; the shader shortens it. Added light that the world's bloom takes.
  */
 
-import { AddEquation, CustomBlending, DoubleSide, Mesh, OneFactor, ShaderMaterial, type IUniform } from 'three'
+import { AddEquation, CustomBlending, DoubleSide, Mesh, OneFactor, ShaderMaterial, type BufferGeometry, type IUniform } from 'three'
 import { Kit, sweep, type V3 } from './kit'
 import { SLOT_A, SLOT_B } from './model'
 import { SOUND, probeDefines, type SoundProbe } from './sound'
@@ -103,6 +103,9 @@ export interface SkiffFire {
 }
 
 /** The fire for one Skiff, in the ship's own axes. */
+/** The light fire's shape, made once for every ship that burns it. */
+let liteShape: { geometry: BufferGeometry; triangles: number } | null = null
+
 export function buildFire(lite = false, probe?: SoundProbe): SkiffFire {
   const k = new Kit()
   const L = FIRE_LENGTH
@@ -122,12 +125,14 @@ export function buildFire(lite = false, probe?: SoundProbe): SkiffFire {
     vertexShader: VERT, fragmentShader: FRAG, uniforms, defines: probeDefines(probe, {}), side: DoubleSide, transparent: true, depthWrite: false,
     blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneFactor, blendSrcAlpha: OneFactor, blendDstAlpha: OneFactor,
   })
-  const geometry = k.geometry()
+  const shape = lite && liteShape ? liteShape : { geometry: k.geometry(), triangles: k.triangles }
+  if (lite) liteShape = shape
+  const geometry = shape.geometry
   const mesh = new Mesh(geometry, material)
   mesh.frustumCulled = false
   let power = 0, burn = 0, on = 0, flash = 0, clock = 0, lastBurn = 0
   return {
-    mesh, uniforms, triangles: k.triangles,
+    mesh, uniforms, triangles: shape.triangles,
     update(state, dt, still) {
       const step = Math.min(0.1, Math.max(0, dt))
       const ease = (now: number, to: number, rate: number): number => now + (to - now) * (1 - Math.exp(-step * rate))
@@ -146,6 +151,6 @@ export function buildFire(lite = false, probe?: SoundProbe): SkiffFire {
       uniforms.uTime.value = still ? 0 : clock
       uniforms.uFlash.value = flash * flash
     },
-    dispose() { geometry.dispose(); material.dispose() },
+    dispose() { if (!lite) geometry.dispose(); material.dispose() },
   }
 }

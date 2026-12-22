@@ -5,9 +5,10 @@
  *   ?view=front|rear|side|close|icon|back|backlow|chase|pit  &yaw=  &simple=1  &lite=1  &off=1 &power=0..1 &burn=0..1 &flash=1
  *   pit: &speed= &step= &burn= &head=<camera yaw> &look=<camera pitch> &turn=<yaw rate> &target=<degrees> &frames=<n before ready>
  */
-import { BackSide, BoxGeometry, type BufferGeometry, Color, Group, MeshBasicMaterial, TorusGeometry, HalfFloatType, Mesh, NoBlending, PerspectiveCamera, Scene, ShaderMaterial, SphereGeometry, UnsignedByteType, Vector3, WebGLRenderer, WebGLRenderTarget } from 'three'
+import { BackSide, Box3, BoxGeometry, BufferAttribute, BufferGeometry, Color, DoubleSide, Group, MeshBasicMaterial, TorusGeometry, HalfFloatType, Mesh, NoBlending, PerspectiveCamera, Scene, ShaderMaterial, SphereGeometry, UnsignedByteType, Vector3, WebGLRenderer, WebGLRenderTarget } from 'three'
 import { BloomEffect, EffectComposer, EffectPass, RenderPass } from 'postprocessing'
 import { buildSkiffOutside } from '../src/lib/ships/skiff/skiffOutside'
+import { plainHullGeometry, shipBodyOf } from '../src/scene/live/shipBodies'
 import { LUMINANCE_READ, LUMINANCE_READ_SOUND } from '../src/scene/bloomSound'
 import { buildSkiffCockpit } from '../src/lib/ships/skiff/skiffCockpit'
 import { makeShipFlightState } from '../src/lib/ships/look/shipFlightState'
@@ -46,7 +47,7 @@ function main(): void {
   if (icon) { document.documentElement.style.background = 'transparent'; document.body.style.background = 'transparent' }
   gl.setPixelRatio(icon ? 4 : 1); gl.setClearColor(new Color('#000000'), 0); gl.setSize(w, h, false)
   const scene = new Scene()
-  const camera = new PerspectiveCamera(pit ? (aspect < 1 ? 120 : 55) : VIEWS[view].fov, aspect, 0.03, 3000)
+  const camera = new PerspectiveCamera(pit || view === 'fleet' ? (aspect < 1 ? 120 : 55) : VIEWS[view].fov, aspect, 0.03, 3000)
   scene.add(camera)
   const origin = new Vector3(36.5, pit ? 0 : 34, -10)
   const quality = q.has('simple') ? 'simple' : 'full'
@@ -73,6 +74,38 @@ function main(): void {
       cockpit.layout(aspect, { tanHalfFov: Math.tan((camera.fov * Math.PI) / 360), clearBottom: 0.14 }); cockpit.update(state, dt, q.has('still'))
     }
     stats = cockpit.stats()
+  } else if (view === 'fleet') {
+    // Other people's ships as live state draws them (src/scene/live/shipBodies.ts): the light Skiff near and far, at rest,
+    // cruising and on the afterburner, one coming into being, and beside them the plain hull of a kind not known here.
+    const SHIPS: Array<{ at: V3; yaw: number; roll?: number; power: number; burn: number; fade?: number; plain?: boolean }> = [
+      { at: [-1.6, -1.2, -5], yaw: 0.5, roll: 0.2, power: 0.75, burn: 0 },
+      { at: [2.1, -2.4, -8], yaw: -0.7, power: 1, burn: 1 },
+      { at: [-3.4, 1.6, -13], yaw: 2.4, roll: -0.25, power: 0.5, burn: 0 },
+      { at: [3.2, 2.6, -20], yaw: 3.6, power: 1, burn: 1 },
+      { at: [-7, 4.6, -34], yaw: 1.2, power: 0.75, burn: 0 },
+      { at: [6, 6.5, -52], yaw: -2.2, power: 1, burn: 1 },
+      { at: [0.4, 8.5, -80], yaw: 0.4, power: 0.5, burn: 0 },
+      { at: [0.9, 0.6, -6.5], yaw: -2.6, power: 0.3, burn: 0, fade: 0.45 },
+      { at: [-1.2, -4.2, -7], yaw: 0.9, roll: 0.15, power: 0, burn: 0, plain: true },
+    ]
+    let draws = 0, triangles = 0
+    for (const sh of SHIPS) {
+      const holder = new Group(); holder.position.copy(origin).add(new Vector3(...sh.at)); holder.rotation.set(0, sh.yaw, sh.roll ?? 0, 'YXZ'); scene.add(holder)
+      if (sh.plain) {
+        const g = plainHullGeometry(), geo = new BufferGeometry()
+        geo.setAttribute('position', new BufferAttribute(g.positions, 3)); geo.setAttribute('color', new BufferAttribute(g.colors, 3)); geo.setIndex(g.index)
+        const mesh = new Mesh(geo, new MeshBasicMaterial({ vertexColors: true, side: DoubleSide })); mesh.scale.setScalar(1.5); holder.add(mesh)
+        draws++; triangles += g.index.length / 3
+        continue
+      }
+      const body = shipBodyOf('skiff').build!(() => ({ on: true, power: sh.power, burn: sh.burn }))
+      const box = new Box3().setFromObject(body.object), scale = 3 / (box.max.x - box.min.x)
+      body.object.scale.setScalar(scale); holder.add(body.object)
+      if (sh.fade !== undefined) body.fade(sh.fade)
+      draws += 2; triangles += 1852
+    }
+    stats = { draws, triangles, ships: SHIPS.length }
+    camera.position.copy(origin); camera.lookAt(new Vector3(0, 1.2, -20).add(origin))
   } else {
     const holder = new Group(); holder.position.copy(origin).add(new Vector3(0, 0.56, 0.02)); holder.rotation.y = num('yaw', 0); scene.add(holder)
     const on = !q.has('off') && !icon

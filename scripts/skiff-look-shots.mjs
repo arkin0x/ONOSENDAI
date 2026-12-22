@@ -26,6 +26,8 @@ const JOBS = [
   ['pit-desktop', W, 'view=pit&target=18&head=0.8'], ['pit-phone', P, 'view=pit&target=-12&head=0.8'], ['pit-burn-phone', P, 'view=pit&burn=1&speed=64&head=2.2&target=50'], ['pit-burn-same', P, 'view=pit&burn=1&speed=64&head=0.8&target=-12'],
   ['pit-phone-simple', P, 'view=pit&simple=1&head=0.8'], ['pit-side', '844x390', 'view=pit&head=0.8&target=5'],
   ['icon', '192x192', 'view=icon'], ['icon-48', '48x48', 'view=icon'],
+  // Other people's ships, near and far, at phone size and wide; and the same with faults put in by hand.
+  ['fleet-phone', P, 'view=fleet&count=1'], ['fleet-desktop', W, 'view=fleet'],
   // The fault checks (src/lib/ships/skiff/sound.ts): a texel that is not a number is put into every pixel of the ship
   // by hand. sound-*: as the ship is, none may leave it. fault-kept: the ship's guard holds it. fault-seen: with the
   // guard taken away the check does see them. fault-bloom: and then the world's bloom still refuses to spread them;
@@ -57,7 +59,7 @@ for (const [name, size, query] of JOBS) {
     console.log(`[${name}] ${size} ${JSON.stringify(stats)}`)
     counts[name] = stats
     const must = (ok, what) => { if (!ok) { bad++; console.log(`[${name}] FAIL ${what}: ${JSON.stringify({ unsound: stats.unsound, black: stats.black })}`) } }
-    if (/^sound-|^fault-kept$/.test(name)) must(stats.unsound === 0, 'the ship left texels that are not numbers')
+    if (/^sound-|^fault-kept$|^fleet-phone$/.test(name)) must(stats.unsound === 0, 'the ship left texels that are not numbers')
     if (name === 'fault-seen') must(stats.unsound > 500, 'the check did not see the fault put in by hand')
     if (name === 'fault-bloom' && counts['fault-seen']) must(stats.black <= counts['fault-seen'].unsound * 1.25 + 200, 'the bloom spread what is not a number')
     if (name === 'fault-spread' && counts['fault-bloom']) console.log(`[${name}] black pixels with the bloom unguarded ${stats.black}, guarded ${counts['fault-bloom'].black}`)

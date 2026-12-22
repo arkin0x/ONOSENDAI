@@ -372,6 +372,47 @@ describe('changed in another tab of this device', () => {
     expect(shown()).toEqual([])
   })
 
+  it('saves that fail here, then someone taken off there: they stay off, and what was changed here is saved after all', async () => {
+    const a = someone(), b = someone(), c = someone()
+    await addCrew(a)
+    await surveyed(); mineOne(); await flush('test'); await settle(100)
+    const put = IDBObjectStore.prototype.put
+    let failed = 0
+    const full = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, v: { key?: string }, k?: IDBValidKey) {
+      if (String(v?.key).endsWith('|crew')) { failed++; throw new Error('a write that fails') }
+      return put.call(this, v, k as never)
+    } as never)
+    await addCrew(b); await settle()
+    await addCrew(c); await settle()
+    await removeCrew(c); await settle(200)
+    full.mockRestore()
+    expect(failed).toBeGreaterThanOrEqual(3)
+    expect(shown()).toEqual([a, b])
+    expect(await kept()).toEqual([a])
+    await there((list) => list.filter((p) => p !== a), false)
+    mineOne(); await flush('test'); await settle(200)
+    expect(await named()).toEqual([b])
+    expect(await kept()).toEqual([b])
+    expect(shown()).toEqual([b])
+  })
+
+  it('a save that failed is tried again before the next sharing', async () => {
+    const a = someone()
+    await surveyed(); mineOne(); await flush('test'); await settle(100)
+    const put = IDBObjectStore.prototype.put
+    const full = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, v: { key?: string }, k?: IDBValidKey) {
+      if (String(v?.key).endsWith('|crew')) throw new Error('a write that fails')
+      return put.call(this, v, k as never)
+    } as never)
+    await addCrew(a); await settle(200)
+    full.mockRestore()
+    expect(await kept()).toBeUndefined()
+    await flush('test'); await settle(100)
+    expect(await kept()).toEqual([a])
+    await reload()
+    expect(shown()).toEqual([a])
+  })
+
   it('changed in both: each change is kept', async () => {
     const a = someone(), b = someone(), c = someone()
     await addCrew(a); await addCrew(b)

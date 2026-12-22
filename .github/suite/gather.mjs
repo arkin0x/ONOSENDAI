@@ -4,10 +4,10 @@
 // own, uploaded 0.4 s before, so nobody added the parts up. So a job's own part is taken from its disk, and a part
 // whose job is done with its work but which is not here yet is looked for again, for a minute at most. While a missing
 // part's job is still at work there is nothing to wait for: that job ends later, and adds them up.
-import { spawnSync } from 'node:child_process'
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { gh, jobsOf, now, standing } from './attempt.mjs'
 
 const EVERY_MS = 5_000, LOOK_MS = 60_000
 /** The step after a job's work, by its name in suite.yml: begun, its part is on its way. */
@@ -16,20 +16,17 @@ const PART_STEP = 'Keep this part'
 const [dir, count] = process.argv.slice(2)
 const { GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: run } = process.env
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
-const gh = (...args) => spawnSync('gh', args, { encoding: 'utf8', timeout: 30_000 })
 
 mkdirSync(dir, { recursive: true })
 if (existsSync('suite-report')) for (const f of readdirSync('suite-report')) if (/^(typecheck|shard-\d+)\.json$/.test(f)) copyFileSync(`suite-report/${f}`, `${dir}/${f}`)
 
-/** Each part and the job that makes it. */
-const parts = [{ part: 'typecheck', job: 'typecheck' }, ...Array.from({ length: Number(count) }, (_, i) => ({ part: `shard-${i + 1}`, job: `tests (${i + 1})` }))]
-const missing = () => parts.filter((p) => !existsSync(`${dir}/${p.part}.json`))
+/** Those not here, or here from an attempt before their job was run again (attempt.mjs). */
+const missing = () => standing(dir, count).filter((p) => p.is !== 'here')
 
 /** Which of these parts' jobs are still at work; all of them when GitHub does not say. */
 function atWork(list) {
-  const r = gh('api', `repos/${repo}/actions/runs/${run}/jobs?per_page=100`)
-  if (r.status !== 0) { console.log(`GitHub did not say which jobs are at work: ${r.stderr.trim()}`); return list }
-  const { jobs } = JSON.parse(r.stdout)
+  const jobs = jobsOf(now)
+  if (!jobs) return list
   return list.filter((p) => {
     const j = jobs.find((x) => x.name === p.job)
     return j?.status !== 'completed' && !j?.steps?.some((s) => s.name === PART_STEP && s.status !== 'queued' && s.status !== 'pending')

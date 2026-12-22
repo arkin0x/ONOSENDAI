@@ -422,6 +422,22 @@ describe('the gates (arkinox, 2026-10-15)', () => {
     expect(DEMO_SCRIPT.steps[useDemo.getState().index].id).toBe('verify')
   })
 
+  it('a first spawn signed with VIEW looking somewhere (HOP HERE on a first hop) leaves the scene where VIEW looks', async () => {
+    useDemo.getState().start('event')
+    useCyberspace.setState({ selfCheck: { pubkey: pubkey(), status: 'none' } })
+    const { position, headPlane } = useCyberspace.getState()
+    const there = { ...position, x: position.x + 3n }
+    useCyberspace.getState().viewAt(there, headPlane, 'a place', 0)
+    expect(await useCyberspace.getState().signSpawn()).toBe(true)
+    const cs = useCyberspace.getState()
+    expect(cs.events).toHaveLength(1)
+    expect(cs.focus?.position).toEqual(there)
+    expect(cs.anchor).toEqual(there)
+    expect(cs.position).toEqual(position)
+    cs.clearFocus()
+    expect(useCyberspace.getState().anchor).toEqual(position)
+  })
+
   it('never offers SPAWN to an identity the tour did not generate', () => {
     useDemo.getState().start()
     localStorage.removeItem(TOUR_KEY_KEY) // a key that was already on the device, or a login

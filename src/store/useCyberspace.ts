@@ -5202,7 +5202,10 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       const now = get().selfCheck
       const held = firstMove(now.pubkey === pubkey ? now.status : 'checking', false) === 'spawn-held'
       const d = derive({ version: 2, events: [spawn], published: [], stats: EMPTY_STATS, held })
-      set({ ...d })
+      // A view standing (HOP HERE held in VIEW) keeps the scene where it looks: put back on the spawn, the first hop
+      // landed with the scene still there, and nothing hidden where it landed was found (the tutorial's chest).
+      const { focus, anchor, anchorPlane } = get()
+      set({ ...d, ...(focus ? { anchor, anchorPlane } : {}) })
       saveChain(d.events, d.published, d.chain, held)
       return true
     } finally {

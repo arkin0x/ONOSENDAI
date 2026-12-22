@@ -181,7 +181,7 @@ async function walk(name) {
     }
     if (finger) { const at = await waitSeen('.viewhop'); if (check(!!at?.clear, 'HOP HERE is on screen and clear')) { await down(at); await sleep(1200); await shot(`hold-${id}`); await sleep(1400); await up() } }
     else { await page.keyboard.down('Space'); await sleep(2600); await page.keyboard.up('Space') }
-    return onward(id, process.env.TRACE ? 30_000 : 120_000)
+    return onward(id, 60_000)
   }
   /** Tap the chest until its card says `words`, then press that. */
   const chest = async (which, words) => {
@@ -211,10 +211,6 @@ async function walk(name) {
 
   try {
     await arrive('welcome')
-    if (process.env.TRACE) await run(page, `
-      const u = (await m('/src/store/useCyberspace.ts')).useCyberspace, t0 = Date.now(), log = (window.__trace = [])
-      const k = (p) => p && [p.x, p.y, p.z].map((v) => String(v).slice(-4)).join(',')
-      u.subscribe((n, o) => { if (n.anchor !== o.anchor || n.focus !== o.focus || n.position !== o.position || n.walking !== o.walking) log.push((Date.now() - t0) + ' a ' + k(n.anchor) + ' f ' + k(n.focus?.position) + ' p ' + k(n.position) + ' c ' + k(n.cursor) + ' w ' + n.walking + ' ' + new Error().stack.split('\\n').slice(3, 12).map((l) => l.replace(/^ *at /, '').replace(/\\(?https?:[^ ]*\\/src\\//, '').replace(/\\?[^:)]*/, '')).join(' < ')) })`)
     await tap('.tutorial-card__go')
 
     await arrive('box')
@@ -360,7 +356,6 @@ async function walk(name) {
       const at = (p) => p && ['x', 'y', 'z'].map((k) => String(p[k] - d.layout.cover.base[k])).join(',')
       return { chest: !!sh.discovered[d.stage?.ids.chest], scanning: sh.scanning, given: g.guideBagsFor([d.stage?.ids.boxLookup]).length, position: at(cs.position), cursor: at(cs.cursor), anchor: at(cs.anchor), focus: at(cs.focus?.position), at: { plane: cs.plane, head: cs.headPlane, scale: cs.scaleExp } }`).catch((x) => x.message))}`)
     await shot('stopped').catch(() => {})
-    if (process.env.TRACE) for (const l of await page.evaluate(() => window.__trace ?? []).catch(() => [])) console.log(`${name}: trace ${l}`)
   }
   check(h.sent() === 0, 'nothing was sent to a relay')
   await h.ctx.close()

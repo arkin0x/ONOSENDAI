@@ -74,6 +74,8 @@ export const FAR_WANT_MAX = 256
 export const FAR_HEADING_MIN = 4
 /** How far, in chunks, you may go from the chunk the buffers' numbers are counted from before they are written afresh from where you are. */
 export const FAR_REBASE_CHUNKS = 48
+/** The same while copies come a few at a time (terrain/ahead.ts chunkMode): written afresh is all of them sent in one frame, and a place is still true to a two-thousandth of a block this far out. */
+const REBASE_SELDOM = 256
 /** Dead rectangles (left by chunks gone) under which the buffers are never packed again. */
 export const FAR_PACK_MIN = 2048
 /** Room taken when they grow: this much more than is needed, in steps of so many rectangles. */
@@ -81,6 +83,8 @@ const GROW_SPARE = 1.25
 const GROW_STEP = 4096
 /** A touch screen takes the room of a full load at the start (12 MB): growing in flight would be a frame lost. */
 const TOUCH_ROOM = 14 * GROW_STEP
+/** Copies filling less of the room than this wait for a place in it; more, and it grows. */
+const WAIT_FILL = 0.85
 /** Floats a corner: its place (3), its cell's middle (3), its colour (3), its hash or -1 (1), its time (1; farTerrain.ts farCome). */
 const FLOATS = 11
 /** Where the copies begin to darken while the real blocks reach further ahead (terrain/ahead.ts): the blocks' own fog has them as dark there. */
@@ -444,7 +448,7 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
       list.length = n
       // Counted from a chunk that stays put while you fly: only what changed is written.
       let bs = base.current
-      let whole = !bs || Math.max(Math.abs(c[0] - bs[0]), Math.abs(c[1] - bs[1]), Math.abs(c[2] - bs[2])) > FAR_REBASE_CHUNKS
+      let whole = !bs || Math.max(Math.abs(c[0] - bs[0]), Math.abs(c[1] - bs[1]), Math.abs(c[2] - bs[2])) > (chunkMode.old ? FAR_REBASE_CHUNKS : REBASE_SELDOM)
       if (whole) bs = base.current = [c[0], c[1], c[2]]
       const sg = segs.current
       // Nothing written yet: written as all that comes is, a few at a time.
@@ -460,9 +464,21 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
       let stay = 0
       for (const [key, seg] of gs) if (!back.has(key)) stay += seg.count
       for (const [key, seg] of sg) if (!wanted.has(key)) stay += seg.count
-      for (const k of list) { const seg = sg.get(k.key); if (!seg || seg.quads !== k.quads || seg.cells !== k.cells) then.take(countOf(k)) }
-      if (!whole && then.dead > Math.max(FAR_PACK_MIN, then.used / 2)) whole = true
-      const need = whole ? total + stay : then.used
+      // First those that take the place of anything drawn till now (real blocks, another copy: farDrawn has them all), which never wait; then land not drawn yet.
+      const now1: Candidate[] = [], late: Candidate[] = []
+      for (const k of list) {
+        const seg = sg.get(k.key)
+        if (!seg) (chunkMode.old || k.fine || held.has(k.key) || back.has(k.key) || farDrawn.keys.has(k.key) ? now1 : late).push(k)
+        else if (seg.quads !== k.quads || seg.cells !== k.cells) now1.push(k)
+      }
+      for (const k of now1) then.take(countOf(k))
+      const must = then.used
+      for (const k of late) then.take(countOf(k))
+      // A gap costs nothing but its room (it is in neither index), so while copies come a few at a time they are packed only when that runs out.
+      if (!whole && chunkMode.old && then.dead > Math.max(FAR_PACK_MIN, then.used / 2)) whole = true
+      // Room enough once those leaving have gone: what is new waits for theirs, and nothing is written again.
+      const waits = !chunkMode.old && !whole && then.used > b.capacity && must <= b.capacity && total <= WAIT_FILL * b.capacity
+      const need = whole ? total + stay : waits ? must : then.used
       if (need > b.capacity) {
         // With room to spare: growing is all of them written again, and all of the room sent in one frame.
         const capacity = Math.ceil((GROW_SPARE * need) / GROW_STEP) * GROW_STEP
@@ -473,7 +489,7 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
         placed.current.anchor = null
         whole = true
       }
-      let written = 0, more = false
+      let written = 0, more = false, full = false, i = 0
       // One no longer wanted at all leaves over FAR_COME_MS, from as solid as it is.
       for (const [key, seg] of [...sg]) {
         if (wanted.has(key)) continue
@@ -504,10 +520,13 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
           sg.delete(key)
         }
         for (const key of back.keys()) { clear(gs.get(key)!); gs.delete(key) }
-        for (const k of list) {
+        for (const k of now1.concat(late)) {
           if (sg.has(k.key)) continue
-          // Of land never drawn yet, the nearest now and the rest in the next frames. What takes another's place, or a real chunk's, is never put off.
-          if (written >= WRITE_MAX && !chunkMode.old && !k.fine && !held.has(k.key) && !was.has(k.key) && !back.has(k.key)) { more = true; continue }
+          // Of land never drawn yet, the nearest now and the rest in the next frames. What takes another's place, or a real chunk's, is never put off (now1).
+          if (i++ >= now1.length) {
+            if (written >= WRITE_MAX) { more = true; continue }
+            if (waits && !rm.fits(countOf(k), b.capacity)) { full = true; continue }
+          }
           const at = rm.take(countOf(k))
           const seg = segmentOf(k, at, back.get(k.key) ?? was.get(k.key) ?? sec)
           writeChunk(b, seg, bs!)
@@ -517,12 +536,13 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
       }
       split.current.due = true
       farStats.written = written; farStats.whole = whole ? farStats.whole + 1 : farStats.whole; farStats.picks++
-      const keys = new Set((more ? list.filter((k) => sg.has(k.key)) : list).map((k) => (k.fine ? otherKey(k.key) : k.key)))
+      const keys = new Set((more || full ? list.filter((k) => sg.has(k.key)) : list).map((k) => (k.fine ? otherKey(k.key) : k.key)))
       // Nor a box where the real blocks stand.
       for (const key of whole2) keys.add(key)
       farDrawn.keys = keys; farDrawn.version++
       p.lods = farLods.changes
-      if (more) { p.version = -1; p.at = -Infinity }
+      if (more || full) p.version = -1
+      if (more) p.at = -Infinity
       farStats.chunks = list.length; farStats.quads = total; farStats.triangles = total * 2; farStats.missing = missing.length; farStats.kept = farLods.size
       farStats.bytes = rm.used * (4 * FLOATS * 4 + 6 * 4)
       farStats.buildMs = performance.now() - t0

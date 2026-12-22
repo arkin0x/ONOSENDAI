@@ -30,3 +30,18 @@ it('a copy changes nothing of the first', () => {
   expect(room.gaps).toEqual([{ start: 0, count: 10 }])
   expect(c.gaps).toEqual([{ start: 4, count: 6 }])
 })
+
+it('says whether a piece fits before the end, as taking it then shows', () => {
+  let seed = 9
+  const rnd = (): number => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff }
+  const room = new Room(), held: Array<{ start: number; count: number }> = []
+  let refused = 0
+  for (let i = 0; i < 3000; i++) {
+    if (held.length && rnd() < 0.4) { const [p] = held.splice(Math.floor(rnd() * held.length), 1); room.give(p.start, p.count); continue }
+    const count = 1 + Math.floor(rnd() * 400), fits = room.fits(count, 5000), start = room.copy().take(count)
+    expect(start + count <= 5000).toBe(fits)
+    if (fits) held.push({ start: room.take(count), count }); else refused++
+    expect(room.used).toBeLessThanOrEqual(5000)
+  }
+  expect(refused).toBeGreaterThan(50)
+})

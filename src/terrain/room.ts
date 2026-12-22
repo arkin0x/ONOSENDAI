@@ -24,6 +24,11 @@ export class Room {
     return r
   }
 
+  /** Whether a piece this long goes in without passing `end`. */
+  fits(count: number, end: number): boolean {
+    return this.used + count <= end || this.gaps.some((g) => g.count >= count)
+  }
+
   /** Where a piece this long goes. */
   take(count: number): number {
     let best = -1

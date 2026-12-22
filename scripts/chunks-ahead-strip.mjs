@@ -260,8 +260,10 @@ try {
       const ds = [], cpu = process.env.CPU ? await ctx.newCDPSession(page) : null, spent = []
       await cpu?.send('Performance.enable', { timeDomain: 'threadTicks' })
       const task = async () => (await cpu.send('Performance.getMetrics')).metrics.find((m) => m.name === 'TaskDuration').value * 1000
+      let crafted = 0
       for (let i = 0; i < 2000; i++) {
         const cells = process.env.CRAFT ? await craft(page, key) : 0
+        if (process.env.CRAFT) crafted = Math.max(crafted, await page.evaluate(() => { let n = 0; window.__scene?.traverse((o) => { if (/^terrain-craft-/.test(o.name) && o.name !== 'terrain-craft-ghost' && o.visible) n++ }); return n }))
         const s = await say(page, key)
         ds.push(s.d)
         if (foot) s.speed = ds.length > 40 ? Math.round((ds.at(-41) - s.d) / 2) : 99
@@ -279,7 +281,7 @@ try {
           console.log(`${item}: ${frames2(a, b)}`)
           if (process.env.SENT) console.log(`${item}: sent whole, over 1.5 MB, frames ${a.frameMs.length} to ${b.frameMs.length}:\n   ${(await page.evaluate(() => window.__n.big ?? [])).join('\n   ')}`)
           if (process.env.CRAFT) console.log(`${item}: ${JSON.stringify(await page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).terrainSession, f = await import('/src/lib/materials/craft/field.ts'), names = []; window.__scene?.traverse((o) => { if (/craft/.test(o.name)) names.push([o.name, o.visible]) }); return { names, slots: t.world.slots.filter((x) => f.slotHasCraft(x)).map((x) => [x.key, !!x.crafted, x.dirty]), on: (await import('/src/lib/materials/released.ts')).materialsOn() } }))}`)
-          if (cells) console.log(`${item}: ${cells} crafted blocks ahead, ${await page.evaluate(() => { let n = 0; window.__scene?.traverse((o) => { if (/^terrain-craft-/.test(o.name) && o.visible) n++ }); return n })} meshes of them drawn`)
+          if (cells) console.log(`${item}: ${cells} crafted blocks ahead, at most ${crafted} meshes of them drawn`)
           if (cpu) console.log(`${item}: the page's processor time a frame (its own thread, waits left out): ${spread(spent)}`)
           break
         }

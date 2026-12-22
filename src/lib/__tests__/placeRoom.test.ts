@@ -12,7 +12,7 @@ import { hexToBytes } from '../events'
 import { foundRow, forgetOpened, heardDeletions, openRow, rowBytes, setFoundSink, toEvict, unbagRemembered } from '../foundCache'
 import type { FoundBag } from '../foundDb'
 import { SEALED_KIND } from '../sealed'
-import { AUTHOR_SHARES, EDIT_CHARS, KEPT_BACK, PLACE_CHARS, WIDE_CHARS, openInTurn, placeRoomStats, recount, setRoomHost, sizeOf, somethingLeftOut, wantsAgain, type GaveWay, type Turn } from '../placeRoom'
+import { AUTHOR_SHARES, EDIT_CHARS, KEPT_BACK, PLACE_CHARS, WIDE_CHARS, backInSight, openInTurn, placeRoomStats, recount, setRoomHost, sizeOf, somethingLeftOut, triedAgain, wantsAgain, type GaveWay, type Turn } from '../placeRoom'
 import { gaveWay, staleFinds } from '../bagVersions'
 import type { Arrivals } from '../arrivals'
 import { reachOfFind } from '../findReach'
@@ -357,6 +357,37 @@ describe('what is held gives way', () => {
     const most = (await open(there, from, 6, { share: 1, again: true })).length
     expect(gone.map((g) => g.author)).toEqual([getPublicKey(stranger), getPublicKey(near)])
     expect(most).toBeGreaterThan(more)
+  }, 60_000)
+
+  it('and what made room is asked for again, the nearest first, once the view reaches it, without a step', async () => {
+    const [near, third] = [generateSecretKey(), generateSecretKey()]
+    const from = relay([...made('far', 20), ...made('nearer', 20, near), ...made('there', 20, third)])
+    const far = await bag(made('far', 20).map((o) => refHere(o)))
+    await open(far, from)
+    const farAt = here.position
+    here.position = { ...at, x: at.x - 300n }
+    const nearer = await bag(made('nearer', 20, near).map((o) => refHere(o)), 6, near)
+    await open(nearer, from)
+    here.position = { ...at, x: at.x - 900n }
+    sight = 384
+    await open(await bag(made('there', 20, third).map((o) => refHere(o)), 6, third), from)
+    expect(gone.length).toBeGreaterThan(0)
+    // Out of sight: nothing is missing here.
+    expect(backInSight()).toEqual([])
+    // The view reaches both, and there is room for one of the two.
+    sight = 5_000
+    const missing = backInSight()
+    expect(missing.map((m) => m.author)).toContain(far.pubkey)
+    expect(missing.map((m) => m.edge)).toEqual(missing.map((m) => m.edge).sort((a, b) => a - b))
+    const m = missing.find((x) => x.author === far.pubkey)!
+    expect({ ...m.at, plane: m.plane, height: m.height }).toEqual({ ...originAt(6, farAt).at, plane, height: 6 })
+    const before = gone.length
+    await unbagRemembered(far, regionKeyAt(farAt, 6, 20).key, from.resolve, { at: m.at, plane }, m.height)
+    // Nothing in view made room for it.
+    expect(gone).toHaveLength(before)
+    // And what there is no room for now is not asked for over and over.
+    for (const x of backInSight()) triedAgain(x.author, x.lookupId)
+    expect(backInSight()).toEqual([])
   }, 60_000)
 
   it('the farthest first, when both may go', async () => {

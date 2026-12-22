@@ -121,6 +121,12 @@ const partly = new Set<string>()
 /** What a load has opened and not yet handed to the shard store. */
 let onTheWay: { found: Hidden[]; watched: Hidden[] } = { found: [], watched: [] }
 
+/** The bag kept at this address for the identity in use, with its key and what it was opened from (store/comeBack.ts). */
+export function savedBag(author: string, lookupId: string): FoundBag | undefined {
+  const { owner } = useFound.getState()
+  return owner === useCyberspace.getState().identity.pubkey ? rows.get(`${owner}/${author}:${lookupId}`) : undefined
+}
+
 /** What gave way to something nearer (lib/placeRoom.ts): off the screen and out of memory. The rows stay. */
 function letGo(gone: readonly GaveWay[]): void {
   const stays = (h: Hidden): boolean => !gaveWay(h, gone)

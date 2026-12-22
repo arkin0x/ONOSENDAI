@@ -27,7 +27,8 @@
  *   (RoomHost sight): within a bag read again, what is now far to what is now
  *   near; and bags whose cube you have left, to those you are nearer. The
  *   farthest first. What gave way leaves the screen (RoomHost letGo) and is
- *   read again when you come back (wantsAgain).
+ *   read again when you come back (wantsAgain), and, without a step, once it
+ *   is within what is drawn (backInSight, store/comeBack.ts).
  * - An object several entries or bags place counts once, for the first.
  *
  * Counted in characters as the relays send them. An object opened takes 6 to
@@ -95,8 +96,8 @@ interface Pool { chars: number; byAuthor: Map<string, number> }
 interface Held { size: number; bags: number; author: string; pool: Pool | null; /** Read as trusted, whoever wrote it (Turn trusted). */ given: boolean; /** The version of it that is open here. */ ev: NostrEvent | null }
 /** The cube a bag is sealed to. */
 interface Region { at: Position; height: number; plane: number }
-/** What a bag left out: how many placements, and where you stood and what more it could have taken in then. */
-interface Left { id: string; createdAt: number; lookupId: string; author: string; region: Region | null; n: number; at: Position | null; could: number }
+/** What a bag left out: how many placements, where those stood that were on screen before (`rest`: there are others), and where you stood and what more it could have taken in then. */
+interface Left { stood: readonly Standing[]; rest: boolean; id: string; createdAt: number; lookupId: string; author: string; region: Region | null; n: number; at: Position | null; could: number }
 interface Place {
   /** One allowance for you alone, one for those you follow, one for everyone else. */
   own: Pool
@@ -307,12 +308,15 @@ export class BagRoom {
     this.place.bags.delete(this.address)
     this.release()
     gone.push({ author: this.author, lookupId: this.lookupId, names: null })
-    this.leave(Math.max(1, n), 0)
+    // Any room at all is worth coming back for.
+    this.leave(Math.max(1, n), -WORTH_CHARS, this.stands, false)
   }
 
   private get lookupId(): string { return this.address.slice(this.address.indexOf(':') + 1) }
-  private leave(n: number, could: number): void {
-    this.place.left.set(this.address, { id: this.bag.id, createdAt: this.bag.created_at, lookupId: this.lookupId, author: this.author, region: this.region, n, at: host.at()?.position ?? null, could })
+  /** `stood`: where what is left out now stood on screen, `rest`: whether there is more than that; as before, when not said. */
+  private leave(n: number, could: number, stood?: readonly Standing[], rest = true): void {
+    const was = this.place.left.get(this.address)
+    this.place.left.set(this.address, { stood: stood ?? was?.stood ?? [], rest: stood ? rest : was?.rest ?? true, id: this.bag.id, createdAt: this.bag.created_at, lookupId: this.lookupId, author: this.author, region: this.region, n, at: host.at()?.position ?? null, could })
     changed()
   }
 
@@ -419,6 +423,10 @@ export class BagRoom {
   keep(): void {
     if (this.superseded) { this.release(); this.flush(); return }
     const before = this.before
+    const left = this.leftNames
+    // Where what is left out stood, as far as it was ever on screen.
+    const stood = left.size === 0 ? [] : [...(before?.stands ?? []), ...(this.place.left.get(this.address)?.stood ?? [])].filter((s) => s.name !== null && left.has(s.name) && !this.names.has(s.name))
+    const known = new Set(stood.map((s) => s.name))
     this.place.bags.set(this.address, this)
     if (before && !before.goneOn) this.at = before.at
     if (before) {
@@ -442,7 +450,7 @@ export class BagRoom {
     for (const n of this.names) if (!n.startsWith('bag ') && !n.startsWith('placed ')) this.had.add(n)
     leftOut += this.left
     this.turn.partly = this.left > 0
-    if (this.left > 0) this.leave(this.left, this.could())
+    if (this.left > 0) this.leave(this.left, this.could(), stood, [...left].some((n) => !known.has(n) && !this.names.has(n)))
     else if (this.place.left.delete(this.address)) changed()
     this.flush()
   }
@@ -532,9 +540,43 @@ export function openHere(outer: OuterBag, origin: Origin | undefined, height: nu
 function worthIt(place: Place, address: string, l: Left): boolean {
   // In a small cube, its own side is far.
   if (wentOn(l.at, l.region && 1n << BigInt(l.region.height) < MOVED_FAR ? 1n << BigInt(l.region.height) : MOVED_FAR)) return true
+  return couldNow(place, address, l) > l.could + WORTH_CHARS
+}
+function couldNow(place: Place, address: string, l: Left): number {
   const [author, d] = [l.author, l.lookupId]
   const probe = new BagRoom(place, address, { id: '', pubkey: author, created_at: 0, tags: [['d', d]] }, l.region, l.region?.height ?? 0, { share: 1 }, false)
-  return probe.could() > l.could + WORTH_CHARS
+  return probe.could()
+}
+
+/** A bag that left something out, or gave way, and is within what is drawn from where you stand: how to read it again. */
+export interface BackInSight { author: string; lookupId: string; at: Position; height: number; plane: number; /** How near its nearest missing thing is. */ edge: number }
+
+/**
+ * What is missing within all that is drawn now (RoomHost sight), and there is
+ * room for, the nearest first: the view reaches further than when it gave
+ * way, or you came nearer without entering its cube.
+ */
+export function backInSight(): BackInSight[] {
+  const here = host.at()?.position
+  if (!here) return []
+  const clear = clearOf()
+  const out: BackInSight[] = []
+  for (const place of places.values()) for (const [address, l] of place.left) {
+    if (!l.region) continue
+    // Of what was never on screen only its cube is known.
+    let edge = l.rest ? edgeOf({ name: null, at: l.region.at, far: Infinity, past: 0 }, l.region, here) : Infinity
+    for (const s of l.stood) edge = Math.min(edge, edgeOf(s, l.region, here))
+    if (edge < clear && couldNow(place, address, l) > l.could + WORTH_CHARS) out.push({ author: l.author, lookupId: l.lookupId, ...l.region, edge })
+  }
+  return out.sort((a, b) => a.edge - b.edge)
+}
+
+/** The relays answered, and there was nothing to read again: not asked for again until there is more room. */
+export function triedAgain(author: string, lookupId: string): void {
+  for (const place of places.values()) {
+    const l = place.left.get(`${author}:${lookupId}`)
+    if (l) l.could = Math.max(l.could, couldNow(place, `${author}:${lookupId}`, l))
+  }
 }
 
 /** Whether this bag left something out that is worth reading it again for now. */

@@ -146,7 +146,7 @@ try {
   let was = null, bad2 = 0, worst = 0, worstNose = 0, landings = 0, top = 0, aloft = 0
   const T0 = Date.now(), FALL_AT = Number(process.env.FALL ?? 120)
   for (let i = 0; i < FRAMES; i++) {
-    if (i === FALL_AT) await page.evaluate(async () => { const w = (await import('/src/store/useWalk.ts')).useWalk; w.getState().setHardGravity(true); w.getState().setGravity(true) })
+    if (i === FALL_AT) await page.evaluate(async () => { const w = (await import('/src/store/useWalk.ts')).useWalk; w.getState().setHardGravity(true); w.getState().setGravity(true); for (let k = 0; k < 14; k++) { window.__tick(50); await new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0) }) } })
     const s = await page.evaluate(async (ms) => {
       window.__tick(ms)
       const [w, sh, fl, ey, cy, to, le] = await Promise.all(['/src/store/walkFluid.ts', window.__foot ? '/src/lib/walkEye.ts' : '/src/store/useShip.ts', window.__foot ? '/src/lib/walkEye.ts' : '/src/lib/ships/flight.ts', '/src/lib/walkEye.ts', '/src/store/useCyberspace.ts', '/src/store/useToast.ts', '/src/store/useTerrain.ts'].map((p) => import(/* @vite-ignore */ p)))

@@ -55,6 +55,7 @@ const SIZES = { phone: { width: 390, height: 844 }, desktop: { width: 1280, heig
 for (const [name, size] of Object.entries(SIZES)) {
   await fresh()
   let page = await open('first'); await page.waitForTimeout(3000)
+  console.log(name, 'key at first |', await page.evaluate(async () => { const { builderRecord } = await import('/src/lib/terrain/builderKey.ts'); const { useCyberspace } = await import('/src/store/useCyberspace.ts'); return builderRecord(useCyberspace.getState().identity.pubkey)?.current?.slice(0, 8) }))
   await page.evaluate(() => localStorage.setItem('probe:fail', '|builder')); await page.close()
   page = await open('failing'); await page.setViewportSize(size)
   const button = page.locator('.terrain-adv__retire'), box = async () => JSON.stringify(await button.boundingBox())
@@ -74,7 +75,14 @@ for (const [name, size] of Object.entries(SIZES)) {
   const shot = async (what) => { console.log(name, what, '|', await button.textContent(), '|', await page.locator('.terrain-adv__said').textContent(), '|', await box()); await page.screenshot({ path: `${OUT}/${name}-${what}.png` }) }
   await shot('1-before')
   await button.click(); await button.click(); await page.waitForTimeout(300); await shot('2-waiting')
-  await button.click(); await page.waitForTimeout(7000); await shot('3-could-not')
+  await page.waitForFunction(() => document.querySelector('.terrain-adv__said')?.textContent, null, { timeout: 60_000 }).catch(() => console.log(name, 'nothing said in a minute'))
+  await shot('3-could-not')
+  console.log(name, 'reads failed |', await page.evaluate(() => window.__failed), '|', JSON.stringify(await page.evaluate(async () => {
+    const d = await new Promise((r, j) => { const o = indexedDB.open('onosendai:terrain'); o.onsuccess = () => r(o.result); o.onerror = () => j(o.error) })
+    const rows = await new Promise((r, j) => { const q = d.transaction(['meta'], 'readonly').objectStore('meta').getAll(); q.onsuccess = () => r(q.result); q.onerror = () => j(q.error) })
+    d.close()
+    return rows.filter((x) => String(x.key).endsWith('|builder')).map((x) => ({ current: x.value.current.slice(0, 8), keys: x.value.keys.map((k) => [k.pub.slice(0, 8), !!k.retire]) }))
+  })))
   await ctx.close()
 }
 await browser.close()

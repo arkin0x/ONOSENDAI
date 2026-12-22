@@ -26,12 +26,13 @@
  * count or a gravity change renders only the part it changes, never the row.
  */
 
-import { Backpack, Octagon, Pin, Star } from 'lucide-react'
+import { Backpack, Eye, Octagon, Pin, Star } from 'lucide-react'
 import { PersonEllipse } from '../hud/ui/PersonEllipse'
 import { useTerrain } from '../store/useTerrain'
 import { useWalk } from '../store/useWalk'
 import { useCyberspace } from '../store/useCyberspace'
 import { pressView, useViewToggle } from '../store/viewToggle'
+import { useFollowView } from '../store/followView'
 import { useBuilder } from '../store/useBuilder'
 import { useScan } from '../store/useScan'
 import { useHotbarReturn } from '../store/hotbarPlace'
@@ -192,8 +193,31 @@ export function DockPinned(): JSX.Element | null {
  * in GO mode the VIEW button was supposed to be GO with an appropriate icon that is not footsteps. probably a person
  * silhouette. and green, like the gravity on button color. pressing GO goes to VIEW mode". Its column and the
  * `terraindock__btn--view` class are VIEW's as before, so the tour and the newcomer view still find it.
+ *
+ * VIEW opens behind you with MAIN's controls still up (store/followView.ts; owner, 2026-12-21), so this button is VIEW's
+ * then, in the same place and size, lit in VIEW's yellow, and a tap is GO. Once a drag lets go of you the button there is
+ * RECALL (hud/TouchControls.tsx).
  */
 function DockView({ veil }: { veil: string }): JSX.Element {
+  const behind = useFollowView((s) => s.on)
+  if (behind) {
+    return (
+      <button
+        type="button"
+        className={`terraindock__btn terraindock__btn--view terraindock__btn--viewing chamfered${veil}`}
+        aria-pressed
+        title="VIEW. Press for GO (V)"
+        aria-label="VIEW is on. Press to go back to GO (V)"
+        aria-keyshortcuts="V"
+        {...noCallout}
+        onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressView() }}
+      >
+        <Eye size={16} strokeWidth={2} aria-hidden />
+        <span className="terraindock__word">VIEW</span>
+        <Key desktop>V</Key>
+      </button>
+    )
+  }
   return (
     <button
       type="button"

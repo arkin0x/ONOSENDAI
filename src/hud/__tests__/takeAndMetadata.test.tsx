@@ -47,6 +47,7 @@ import { sealEntries, type ChestEntry } from '../../lib/chests'
 import { chestInnerTemplate, chestItemOf, keyInnerTemplate, messageInnerTemplate, shardInnerTemplate, type ChestItem, type Hidden, type KeyItem } from '../../lib/hidden'
 import { heldFromEntry, heldFromPasted, type HeldItem } from '../../lib/inventory'
 import { useCyberspace } from '../../store/useCyberspace'
+import { standAt } from '../../test/standAt'
 import { useInventory } from '../../store/useInventory'
 import { useShards } from '../../store/useShards'
 import { ChestBlock, ChestContents, KeyLine, listedOnce, openChestHere, readAgain, takeableOf, useChestOpen } from '../ItemRows'
@@ -59,6 +60,7 @@ const hider = generateSecretKey()
 const at = { x: 1n, y: 2n, z: 3n }
 const T0 = 1_800_000_000
 const from = { chestId: 'c'.repeat(64), chestName: 'Strongbox' }
+const here = { lookupId: 'lookup', bagId: 'bag', at: { x: '1', y: '2', z: '3' }, plane: 0 as const, height: 4 }
 
 function keyIn(name: string): { key: KeyItem; event: NostrEvent } {
   const sk = generateSecretKey()
@@ -79,6 +81,7 @@ function render(el: JSX.Element): string {
 const takes = (html: string): string[] => [...html.matchAll(/<button class="chest__act chest__act--take[^"]*"[^>]*>([^<]*)<\/button>/g)].map((m) => m[1])
 
 beforeEach(() => {
+  standAt(at)
   useShards.setState({ mine: [], discovered: {}, deleted: {}, deletedBags: {}, selectedSecret: null, curated: null })
   useInventory.setState({ owner: useCyberspace.getState().identity.pubkey, items: {}, storage: 'memory' })
   localStorage.removeItem('onosendai:chests-opened')
@@ -118,7 +121,7 @@ describe('an opened chest\'s rows', () => {
   ]
 
   it('have TAKE on every row, the item too, and TAKE ALL at the bottom', () => {
-    const html = render(<ChestContents entries={entries} from={from} place={null} />)
+    const html = render(<ChestContents entries={entries} from={from} place={here} />)
     expect(takes(html)).toEqual(['TAKE', 'TAKE', 'TAKE', 'TAKE ALL'])
     expect(html).not.toContain('IN YOUR ITEMS')
     expect(html).not.toMatch(/disabled=""[^>]*>TAKE ALL/)
@@ -128,7 +131,7 @@ describe('an opened chest\'s rows', () => {
   it('hide a row once it is held, as if taken off the chest (arkinox, 2026-10-30)', () => {
     const owner = useCyberspace.getState().identity.pubkey
     useInventory.setState({ items: { [note.id]: heldFromEntry(owner, entries[1], from, null, 1) } })
-    const html = render(<ChestContents entries={entries} from={from} place={null} />)
+    const html = render(<ChestContents entries={entries} from={from} place={here} />)
     expect(takes(html)).toEqual(['TAKE', 'TAKE', 'TAKE ALL'])
     expect(html).not.toContain('>inside<')
     expect(html).not.toContain('TAKEN')
@@ -142,7 +145,7 @@ describe('an opened chest\'s rows', () => {
       [s.id]: { ...heldFromEntry(owner, entries[0], from, null, 1), cleared: 2 },
       [k.event.id]: { ...heldFromEntry(owner, entries[2], from, null, 1), archived: 3 },
     } })
-    const html = render(<ChestContents entries={entries} from={from} place={null} />)
+    const html = render(<ChestContents entries={entries} from={from} place={here} />)
     expect(takes(html)).toEqual(['TAKE', 'TAKE', 'TAKE ALL'])
     expect(html).toContain('>inside<')
     expect(html).not.toContain('Inside Key')
@@ -155,7 +158,7 @@ describe('an opened chest\'s rows', () => {
     for (const e of entries) items[e.id] = heldFromEntry(owner, e, from, null, 1)
     useInventory.setState({ items })
     expect(takeableOf(entries, items)).toEqual([])
-    const html = render(<ChestContents entries={entries} from={from} place={null} />)
+    const html = render(<ChestContents entries={entries} from={from} place={here} />)
     expect(takes(html)).toEqual([])
     expect(html).toContain('Everything here is in your ITEMS')
   })
@@ -215,7 +218,7 @@ describe('OPEN and TAKE on a chest (review of #519)', () => {
     const gate = finalizeEvent(chestInnerTemplate(item, at, 0, T0), hider) as NostrEvent
     useShards.getState().addDiscovered([find(gate, { type: 'chest', chest: chestItemOf(gate)! })])
     expect(useShards.getState().discovered[behind.id]).toBeUndefined()
-    useInventory.getState().take([{ id: k.event.id, event: k.event, verified: true, body: { type: 'key', key: k.key } }], from, null)
+    useInventory.getState().take([{ id: k.event.id, event: k.event, verified: true, body: { type: 'key', key: k.key } }], from, here)
     expect(useInventory.getState().items[k.event.id]).toBeDefined()
     expect(useShards.getState().discovered[behind.id]).toBeUndefined()
     expect(openedByHand(useCyberspace.getState().identity.pubkey, gate.id, item.lockPubkey)).toBe(false)

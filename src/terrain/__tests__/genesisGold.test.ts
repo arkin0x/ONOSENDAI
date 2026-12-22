@@ -217,8 +217,9 @@ describe('the Genesis shard in the hyperspace gold', () => {
         expect(lum(shown(tile[i]))).toBeGreaterThan(0.9)
       }
     }
-    // Every other kind's HUD picture is its tile, as before.
-    for (const k of TILE_KINDS) if (k.id !== 197) for (let face = 0; face < 3; face++) expect(makeIconTile(k, face)).toEqual(makeTile(k, face))
+    // Every other kind's HUD picture is its tile, as before; the Voidpearl's keeps its colours without the pearl's light
+    // (lib/terrain/__tests__/voidpearlTile.test.ts).
+    for (const k of TILE_KINDS) if (k.id !== 197 && k.id !== 193) for (let face = 0; face < 3; face++) expect(makeIconTile(k, face)).toEqual(makeTile(k, face))
     // The atlas is the tile's own pixels (the strips glowing as drawn), never the HUD gold: the placed and held block are as they were.
     const atlas = buildAtlas()
     for (let face = 0; face < 3; face++) {

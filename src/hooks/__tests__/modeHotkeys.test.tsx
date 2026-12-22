@@ -58,6 +58,7 @@ vi.mock('../../lib/chains', async (importOriginal) => ({
 import { mount, settled, type Mounted } from '../../test/elementRoot'
 import { useKeyboard } from '../useKeyboard'
 import { useMenuIsOpen, useMenuOpen } from '../useMenuOpen'
+import { following } from '../../store/followView'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useBuilder } from '../../store/useBuilder'
 import { useScan } from '../../store/useScan'
@@ -260,30 +261,33 @@ describe('H, V, Y', () => {
     expect(currentPadMode()).toBe('hop')
   })
 
-  it('Tab is VIEW\'s key with V (owner, 2026-12-03): MAIN into VIEW and back every time, a ring VIEW back to MAIN; elsewhere it steps the view back', async () => {
+  it('Tab is VIEW\'s key with V (owner, 2026-12-03): MAIN into VIEW behind you and back every time, a free VIEW to behind you (owner, 2026-12-21); elsewhere it steps the view back', async () => {
     press('KeyT')
     await settled()
     expect(currentPadMode()).toBe('terrain')
     for (let k = 0; k < 3; k++) {
       press('Tab')
-      expect(currentPadMode()).toBe('view')
+      expect(following()).toBe(true)
       press('Tab')
       await settled()
+      expect(following()).toBe(false)
       expect(currentPadMode()).toBe('terrain')
     }
     // V and Tab take turns: one opens, the other goes back.
     press('KeyV')
-    expect(currentPadMode()).toBe('view')
+    expect(following()).toBe(true)
     press('Tab')
     await settled()
+    expect(following()).toBe(false)
     expect(currentPadMode()).toBe('terrain')
-    // A VIEW reached another way: Tab is MAIN too.
+    // A VIEW reached another way is free: Tab is RECALL there.
     leaveTerrain()
     await settled()
     switchMode('view')
     press('Tab')
     await settled()
     expect(currentPadMode()).toBe('terrain')
+    expect(following()).toBe(true)
     // In HOP, Tab steps the view back as before and changes no mode.
     leaveTerrain()
     await settled()
@@ -318,7 +322,7 @@ describe('H, V, Y', () => {
     }
     // Nothing open: Tab is VIEW's key again.
     press('Tab')
-    expect(currentPadMode()).toBe('view')
+    expect(following()).toBe(true)
   })
 
   it('in the workshop are the bench\'s, not ours', () => {

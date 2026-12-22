@@ -27,7 +27,9 @@
  * |---|---|
  * | its slot tapped again (or its number key) | out |
  * | another slot chosen, its slot emptied or moved off, the ship no longer yours (a grant taken away) | out |
- * | TERRAIN left, WALK ended, a VIEW, a spectation, history: anything that takes your head or the hotbar away | out |
+ * | VIEW behind you (store/followView.ts) | nothing: seated, at the controls, cruising |
+ * | the camera lets go of you, or a VIEW of somewhere else | the throttle goes to zero; still seated, parked where you are until RECALL or GO (`parked`) |
+ * | TERRAIN left, WALK ended, a spectation, history, a ride: anything else that takes your head or the hotbar away | out |
  * | a derez or another identity | out |
  * | the device goes offline | out |
  * | the page hidden, the window loses focus, WALK's input closes (a modal, the menu) | the throttle goes to zero; still seated |
@@ -46,6 +48,7 @@ import { shipGravityHold, useWalk } from './useWalk'
 import { shipInHand, useTerrain } from './useTerrain'
 import { fluidMotion } from './walkFluid'
 import { heldLevel, heldNow, holdReleaseAll } from './walkHold'
+import { crossingNow, onCrossed } from './followView'
 import { walkInputOpen } from './walkInput'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 
@@ -118,7 +121,9 @@ export function enterShip(kind: ShipKind): boolean {
 /** Get out. The walk goes on from where you are, on foot: what it owes lands as any walk's does. */
 export function exitShip(): void {
   const kind = useShip.getState().seated
+  parked = false
   if (!kind) return
+  pushSide(0)
   resetShipDrive()
   useShip.setState({ seated: null, step: 0, burn: false, reverse: false })
   shipGravityHold(false, gravityWas)
@@ -167,16 +172,26 @@ export function holdReverse(on: boolean): void {
   apply()
 }
 
-/** The throttle's side push, -1 (left) to 1 (right): a phone's thumb. */
+/** The thumb's sideways push as it stands, before anything made of it. */
+let push = 0
+/** A finger is on the throttle (hud/ShipThrottle.tsx): another's stray on the scene lets go of you less easily (scene/Scene.tsx). */
+export const shipThumb = { on: false }
+
+/**
+ * The throttle's side push, -1 (left) to 1 (right): a phone's thumb. Always the side thrusters, from the seat and from
+ * behind the ship in VIEW alike (owner, 2026-12-22: "pulling the throttle left and right only turns, it doesnt
+ * strafe"). LOOK, or the mouse, turns the ship. So a thumb held through a press of VIEW goes on sliding, unchanged.
+ */
 export function pushSide(x: number): void {
-  shipDrive.side = useShip.getState().seated ? Math.max(-1, Math.min(1, x)) : 0
+  push = useShip.getState().seated ? Math.max(-1, Math.min(1, x)) : 0
+  shipDrive.side = push
 }
 
 /** All stop: the throttle to zero, everything held let go. Still seated. */
 export function allStop(): void {
   const s = useShip.getState()
   if (!s.seated) return
-  shipDrive.side = 0
+  pushSide(0)
   if (s.step !== 0 || s.burn || s.reverse) { useShip.setState({ step: 0, burn: false, reverse: false }); apply() }
 }
 
@@ -274,9 +289,32 @@ function stopFrames(): void {
 // ---------------------------------------------------------------------------
 // The ways out (the table above).
 
+/** Seated with the camera away from you in a free VIEW, the throttle at zero: at the controls again on RECALL or GO. */
+let parked = false
+export function shipParked(): boolean {
+  return parked
+}
+
+/** Whether you may stay in the seat, away from the controls: in a VIEW of your own, nobody watched, no history, no ride. */
+function mayPark(): boolean {
+  const cs = useCyberspace.getState()
+  return cs.viewing() && cs.spectate === null && cs.exploreIndex === null && cs.transit === null
+}
+
+/** At the controls, parked, or out: asked at every change that could take you from them, and as a crossing ends. */
+function settleSeat(): void {
+  if (!useShip.getState().seated || crossingNow()) return
+  if (canSit()) { parked = false; return }
+  if (!mayPark()) { exitShip(); return }
+  if (!parked) { parked = true; allStop() }
+}
+onCrossed(settleSeat)
+
 useTerrain.subscribe((t) => {
   const seated = useShip.getState().seated
-  if (seated && (!t.active || shipInHand(t.inventory)?.id !== seated.id)) exitShip()
+  if (!seated) return
+  if (shipInHand(t.inventory)?.id !== seated.id) exitShip()
+  else if (!t.active) settleSeat()
 })
 
 useCyberspace.subscribe((s, prev) => {
@@ -285,7 +323,9 @@ useCyberspace.subscribe((s, prev) => {
   // a first flight is, and that takes nobody out of the seat.
   // (WALK's own rule: store/useWalk.ts.)
   const derez = prev.events.length > 0 && s.genesisId !== prev.genesisId
-  if (!s.walking || !s.atHead() || s.identity.pubkey !== prev.identity.pubkey || derez) exitShip()
+  if (s.identity.pubkey !== prev.identity.pubkey || derez) { exitShip(); return }
+  if (crossingNow()) { if (!s.walking || !s.atHead()) allStop(); return }
+  if (parked || !s.walking || !s.atHead()) settleSeat()
 })
 
 /** The page is hidden or the window lost focus: nothing cruises unseen. Still seated. */

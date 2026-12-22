@@ -89,7 +89,7 @@ export const SWARM_POD_RECIPE: Arrangement = arrangementFrom(POD_LAYERS.flatMap(
 
 /**
  * The missile's arrangement (owner, 2026-12-14, v2): a column of four, bottom to top Cinderrock, Basaltine,
- * Frostshale, Prismite. Four tall, so it needs the Compiler (a bare hand reaches 3). One compile makes 10
+ * Frostshale, Prismite. Four tall, so it needs the Compiler (a bare hand reaches 3). One compile makes 50
  * (lib/swarm/swarmRules.ts MISSILE_COUNT).
  */
 export const MISSILE_RECIPE: Arrangement = arrangementFrom([

@@ -215,7 +215,7 @@ export function fullShownChanges(): number {
 export const farDrawn: { keys: ReadonlySet<string>; version: number } = { keys: new Set(), version: 0 }
 
 /** What is drawn of the far terrain now, for the diagnostics and the probes. */
-export const farStats = { chunks: 0, quads: 0, triangles: 0, missing: 0, kept: 0, buildMs: 0, bytes: 0 }
+export const farStats = { chunks: 0, quads: 0, triangles: 0, missing: 0, kept: 0, buildMs: 0, bytes: 0, /** Rectangles written by the last pick, picks so far, and how many of them wrote everything afresh. */ written: 0, picks: 0, whole: 0 }
 
 /** How far the nebulas reach with their usual four far levels, in render cells (hooks/useNebulaFar.ts: 9 times 2^4). */
 export const NEBULA_USUAL_REACH = 144

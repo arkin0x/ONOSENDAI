@@ -1,0 +1,80 @@
+/**
+ * ShipOutside.tsx - the ship you sit in, seen from outside, in your avatar's place (scene/Avatar.tsx): from behind you in
+ * VIEW, and from a free VIEW, where it stands parked. What it looks like is its kind's (lib/ships/outside.ts); this
+ * turns it: the nose where you look, pitch and all, as it flies, and a lean into a turn. The engine's glow follows the
+ * speed asked for, brighter and longer on the afterburner. Display only.
+ */
+
+import { useEffect, useMemo, useRef } from 'react'
+import { useFrame } from '@react-three/fiber'
+import { AdditiveBlending, Group, Mesh, MeshBasicMaterial, Quaternion, SphereGeometry, Vector3 } from 'three'
+import { shipFlight } from '../../lib/ships/flight'
+import { shipOutside } from '../../lib/ships/outside'
+import { reflectedShip } from '../../lib/ships/reflected'
+import { useReducedMotion } from '../../hooks/useReducedMotion'
+import { followCam } from '../followCam'
+
+/** How far it leans into a turn, radians for each radian a second, at most, and how quickly it leans, seconds. */
+const BANK = 0.22
+const BANK_MAX = 0.5
+/** How far it leans into a slide on the side thrusters at their full push, in radians, as the cockpit's frame does: so a slide is seen from behind. */
+const BANK_SLIDE = 0.16
+const BANK_TAU = 0.18
+
+const Z = new Vector3(0, 0, 1)
+const lean = new Quaternion()
+
+/** The way the ship points, kept from the last frame you were at the controls: where a parked one still points. */
+const nose = new Quaternion()
+
+/**
+ * `eye`: the pilot's eye over your feet, in cells. `fromSeat`: the camera is your eye in it, so only a gravity well's
+ * reflection shows it (scene/Avatar.tsx): it points where that camera does, does not lean, and is the light ship, made as
+ * you sat down and kept (lib/ships/reflected.ts).
+ */
+export function ShipOutside({ id, eye, fromSeat = false }: { id: string; eye: number; fromSeat?: boolean }): JSX.Element | null {
+  const look = shipOutside(id)
+  const made = useMemo(() => (fromSeat ? null : look?.build() ?? null), [look, fromSeat])
+  useEffect(() => () => made?.dispose(), [made])
+  const hull = fromSeat ? reflectedShip(id) : made?.object ?? null
+  const glow = useMemo(() => {
+    const g = new SphereGeometry(0.5, 14, 10)
+    const core = new MeshBasicMaterial({ color: '#ffd9a0', transparent: true, blending: AdditiveBlending, depthWrite: false, toneMapped: false })
+    const halo = new MeshBasicMaterial({ color: '#ff7a2a', transparent: true, blending: AdditiveBlending, depthWrite: false, toneMapped: false })
+    const group = new Group()
+    const a = new Mesh(g, core), b = new Mesh(g, halo)
+    b.scale.setScalar(1.7)
+    group.add(b, a)
+    return { g, core, halo, group }
+  }, [])
+  useEffect(() => () => { glow.g.dispose(); glow.core.dispose(); glow.halo.dispose() }, [glow])
+  const still = useReducedMotion()
+  const group = useRef<Group>(null)
+  const bank = useRef(0)
+  const power = useRef(0)
+  useFrame((state, dt) => {
+    const g = group.current
+    if (!g || !look) return
+    if (followCam.applied) nose.copy(followCam.pilot)
+    else if (fromSeat) nose.copy(state.camera.quaternion)
+    const want = still || !followCam.applied ? 0 : Math.max(-BANK_MAX, Math.min(BANK_MAX, -shipFlight.yawRate * BANK - shipFlight.strafe * BANK_SLIDE))
+    bank.current += (want - bank.current) * (1 - Math.exp(-dt / BANK_TAU))
+    g.quaternion.copy(nose).multiply(lean.setFromAxisAngle(Z, bank.current))
+    const asked = shipFlight.top > 0 ? Math.min(1, Math.max(shipFlight.speed, shipFlight.asked) / shipFlight.top) : 0
+    power.current += (Math.max(asked, shipFlight.burn) - power.current) * (1 - Math.exp(-dt / 0.2))
+    const p = power.current
+    glow.core.opacity = 0.25 + 0.75 * p
+    glow.halo.opacity = 0.08 + 0.32 * p
+    const w = look.engine.size * (0.45 + 0.35 * p)
+    glow.group.scale.set(w, w, w * (1 + 2.2 * p + 1.6 * shipFlight.burn))
+  })
+  if (!look || !hull) return null
+  return (
+    <group position={[0, eye, 0]}>
+      <group ref={group} name="ship-outside" scale={look.scale}>
+        <primitive object={hull} />
+        <primitive object={glow.group} position={look.engine.at as unknown as [number, number, number]} />
+      </group>
+    </group>
+  )
+}

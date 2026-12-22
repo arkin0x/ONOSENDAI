@@ -151,6 +151,44 @@ describe('the hop legs in VIEW', () => {
   })
 })
 
+describe('the landing ghost (owner, 2026-12-22, of the ball in the cursor: "just bin it altogether in the cursor in View mode")', () => {
+  const ghost = () => r.state().scene.getObjectByName('landing-ghost')
+  const at = (dx: bigint): Position => ({ ...HEAD, x: HEAD.x + dx })
+
+  it('is not in VIEW\'s cursor: its cube and the legs stand as they did', async () => {
+    ownView(AIM)
+    await rerender()
+    expect(ghost()).toBeUndefined()
+    expect(r.state().scene.getObjectByName('cursor-cell')).toBeDefined()
+    expect(legs().some((l) => l.visible)).toBe(true)
+  })
+
+  it('stands where the hop lands when that is short of the cursor', async () => {
+    // HEAD is 8 into its 16: the wall is between +7 and +8, and a hop of height 4 lands at +7.
+    useCalibration.setState({ hopHeight: 4 })
+    ownView(at(13n))
+    await rerender()
+    expect(ghost()!.position.x).toBeCloseTo(7, 5)
+  })
+
+  it('is gone when the hop lands elsewhere inside the cursor\'s cube', async () => {
+    // Over the wall from +7 the sidestep lands at +8, the cursor at +12: one cell at this zoom.
+    useCalibration.setState({ hopHeight: 4 })
+    useCyberspace.setState({ position: at(7n), scaleExp: 3 })
+    commitScale(3)
+    ownView(at(12n))
+    await rerender()
+    expect(legs().some((l) => l.visible)).toBe(true)
+    expect(ghost()).toBeUndefined()
+  })
+
+  it('at your head, outside VIEW, stands in the cursor as before', async () => {
+    useCyberspace.setState({ cursor: AIM })
+    await rerender()
+    expect(ghost()!.position.x).toBeCloseTo(3, 5)
+  })
+})
+
 describe('HOP HERE lands in VIEW', () => {
   it('your avatar glides from where it stood to where it landed; the anchor stays the view\'s', async () => {
     ownView(AIM)

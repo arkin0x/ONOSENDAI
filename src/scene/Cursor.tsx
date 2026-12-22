@@ -10,6 +10,8 @@
  * that leaves it one gibson past, however far the cursor has gone on. Amber
  * dashed is a hop, purple solid a sidestep, gold dashed HOSAKA's step; a red
  * dashed leg to the cursor, and no ghost, means nobody computes the way.
+ * In VIEW no ghost stands in the cursor's cube (owner, 2026-12-22: "it hinders
+ * looking at things like sprites"): only one that lands short of it is drawn.
  * While a proof is computing the display locks to the committed target.
  */
 
@@ -55,6 +57,9 @@ import { AVATAR_REACH, avatarDrawnInView } from './avatarInView'
 import { useDrawReach } from './buildZoom'
 
 /** Steps drawn in full; past this the tether ends in one red leg. */
+
+/** The ghost's radius, in cells. */
+const GHOST_R = 0.42
 
 interface Props {
   axes: ViewAxes
@@ -247,6 +252,8 @@ export function Cursor({ axes }: Props): JSX.Element | null {
     const landing = next?.step ? centre(next.step.to) : b
     const leg = [a, landing] as const
     const onCursor = next?.step ? samePosition(next.step.to, target) : true
+    // VIEW looks into the cursor's cube: no ghost with any of it in there.
+    const hidden = viewHome && landing.every((v, i) => Math.abs(v - aim.cell[i]) < 0.5 + GHOST_R)
     // The leg is coloured by the step it draws, not by the button's word:
     // OFFLOAD can name a route whose first step is still this machine's hop.
     const src = next?.step?.source ?? null
@@ -263,11 +270,11 @@ export function Cursor({ axes }: Props): JSX.Element | null {
       // A leg that ends on the cursor follows it within the frame.
       lastIsHop: localHop && onCursor,
       lastIsCloud: cloud && onCursor,
-      ghost: action !== null && action !== 'too-far' && next?.step ? landing : null,
+      ghost: action !== null && action !== 'too-far' && next?.step && !hidden ? landing : null,
       ghostOnCursor: onCursor,
       targetCell: aim.cell,
     }
-  }, [position, target, next, scaleExp, axes, anchor])
+  }, [position, target, next, scaleExp, axes, anchor, viewHome])
 
   const hopGeometry = useMemo(() => new BufferGeometry(), [])
   const sideGeometry = useMemo(() => new BufferGeometry(), [])
@@ -284,7 +291,7 @@ export function Cursor({ axes }: Props): JSX.Element | null {
   // The ghost: the avatar's own shape, faint, in the cursor's colour, standing
   // where this commit lands. Inside the cursor's cell when the commit goes all
   // the way; short of it at a boundary, or one gibson past one.
-  const ghostShape = useMemo(() => new EdgesGeometry(new IcosahedronGeometry(0.42, 1)), [])
+  const ghostShape = useMemo(() => new EdgesGeometry(new IcosahedronGeometry(GHOST_R, 1)), [])
 
   const targetColor = next?.action === 'too-far' ? DANGER : WARN
 

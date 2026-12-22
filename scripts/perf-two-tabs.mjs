@@ -1,0 +1,119 @@
+// Throwaway, never to be merged: v2 against this branch on one machine, in turn. The largest smash with Salvage III and a
+// Swarm Pod barrage, on a phone's screen, at full speed and slowed four times. The blocks are put in storage first and read
+// back by the app itself, the same in both. LOCAL, a throwaway key, every socket answered here, no other host.
+import { chromium } from 'playwright'
+import { cpSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { getPublicKey, nip19 } from 'nostr-tools'
+const BASE = process.argv[2] ?? 'http://localhost:5341', OUT = process.argv[3] ?? 'shots', ROUNDS = Number(process.env.ROUNDS ?? 3)
+mkdirSync(OUT, { recursive: true })
+const LOCAL = /^(https?|wss?):\/\/(localhost|127\.0\.0\.1)(:\d+)?\//
+const sk = new Uint8Array(32).fill(9), pk = getPublicKey(sk), ns = nip19.nsecEncode(sk)
+const all = [], errors = []
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+const files = (d, at = '') => readdirSync(join(d, at)).flatMap((n) => statSync(join(d, at, n)).isDirectory() ? files(d, join(at, n)) : [join(at, n)])
+for (let round = 0; round < ROUNDS; round++) for (const kind of round % 2 ? ['head', 'v2'] : ['v2', 'head']) for (const CPU of [1, 4]) {
+  for (const f of files(`scripts/perf/${kind}`)) cpSync(`scripts/perf/${kind}/${f}`, f)
+  await new Promise((r) => setTimeout(r, 3000))
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+  await ctx.route((u) => !LOCAL.test(u.toString()) && !/^(data|blob):/.test(u.toString()), (r) => r.abort())
+  await ctx.routeWebSocket(/.*/, (ws) => { if (LOCAL.test(ws.url())) { ws.connectToServer(); return } ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1].id, true, ''])) }) })
+  const page = await ctx.newPage()
+  page.setDefaultTimeout(240_000)
+  page.on('pageerror', (e) => { errors.push(`${kind} ${e.message}`); console.log(kind, 'page error', e.message) })
+  await page.addInitScript(([pk, ns]) => {
+    // Nothing is rasterised (there is no graphics chip here): a frame is the page's own work, all of it.
+    for (const P of [WebGL2RenderingContext.prototype, WebGLRenderingContext.prototype]) for (const n of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced', 'blitFramebuffer', 'clear']) if (P[n]) P[n] = function () {}
+    try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {}
+  }, [pk, ns])
+  await page.goto(BASE, { waitUntil: 'load' })
+  await page.waitForTimeout(9000)
+  const enter = () => page.evaluate(async () => {
+    const tu = (await import('/src/store/useTutorial.ts')).useTutorial
+    if (tu.getState().active) tu.getState().end('skipped')
+    const nc = (await import('/src/newcomer/useNewcomer.ts')).useNewcomer
+    nc.setState({ record: { ...nc.getState().record, stage: 'graduated', choice: undefined } })
+    ;(await import('/src/store/padMode.ts')).enterTerrainMode()
+    ;(await import('/src/hooks/useMenuOpen.ts')).setMenuOpen(false)
+  })
+  const ready = async () => { for (let i = 0; i < 90; i++) { if (await page.evaluate(async () => { const s = (await import('/src/store/useTerrain.ts')).terrainSession; return !!s && s.kept === 'ready' && s.world.slots.length > 0 && s.world.slots.every((x) => x.blocks) })) return; await page.waitForTimeout(1000) } console.log(kind, 'not ready') }
+  await enter(); await ready()
+  /** Your own blocks in storage, `what` a build or a floor, and TERRAIN opened again on them. */
+  const seed = async (what) => {
+    await page.evaluate(async (what) => {
+      const t = await import('/src/store/useTerrain.ts'), db0 = await import('/src/lib/terrain/terrainDb.ts'), { encodeLayer } = await import('/src/lib/terrain/layer.ts')
+      const s = t.terrainSession, [hx, hy, hz] = t.offsetOf(s, t.headNow()), own = new Map()
+      for (const slot of s.world.slots) if (slot.generated) own.set(slot.key, { b: new Uint8Array(32768), g: slot.generated.slice(), r: slot.revision ?? 2 })
+      const set = (x, y, z, id) => { const at = s.world.locate(x, y, z), o = at.slot && own.get(at.slot.key); if (o) o.b[at.cell] = id }
+      if (what === 'build') for (let x = 0; x < 16; x++) for (let y = 0; y < 16; y++) for (let z = 0; z < 16; z++) set(hx - 8 + x, hy - 3 + y, hz + 9 + z, [1, 9, 3, 5][(x + 2 * y + 3 * z) % 4])
+      else for (let x = -30; x <= 30; x++) for (let y = -14; y <= -6; y++) for (let z = -30; z <= 30; z++) set(hx + x, hy + y, hz + z, [1, 9, 3, 5][(x + 2 * y + 3 * z + 900) % 4])
+      const owner = s.owner
+      const T = t.useTerrain.getState
+      T().gainCompiler()
+      for (const tier of [1, 2, 3]) { T().gainSalvage(tier, `probe-${tier}`); T().fitSalvage('compiler') }
+      await T().exit()
+      await new Promise((r) => setTimeout(r, 1500))
+      const db = await db0.openTerrainDb()
+      for (const [key, o] of own) await db0.writeSurveyed(db, owner, key, Date.now(), { revision: o.r, surveyed: Math.floor(Date.now() / 1000) })
+      const tx = db.transaction(['layers', 'ops'], 'readwrite')
+      tx.objectStore('ops').clear()
+      for (const [key, o] of own) tx.objectStore('layers').put({ rowKey: `${owner}|${key}`, owner, chunk: key, layer: encodeLayer(o.g, o.b, 0, o.r), t: Date.now() })
+      await new Promise((r) => { tx.oncomplete = r })
+      db.close()
+    }, what)
+    await enter(); await ready(); await page.waitForTimeout(6000)
+  }
+  const cdp = await ctx.newCDPSession(page)
+  await cdp.send('Performance.enable')
+  const script = async () => (await cdp.send('Performance.getMetrics')).metrics.find((m) => m.name === 'ScriptDuration').value * 1000
+  /** What happens on the page while `act` (a name) goes on, for `ms`. */
+  const watch = async (act, ms) => {
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: CPU })
+    const js0 = await script()
+    const got = await page.evaluate(async ([act, ms]) => {
+      const t = await import('/src/store/useTerrain.ts'), { strike } = await import('/src/lib/blueprint/smashRun.ts'), { useQuarry } = await import('/src/store/useQuarry.ts'), sw = await import('/src/store/useSwarm.ts')
+      const { terrainInput } = await import('/src/terrain/terrainInput.ts')
+      const s = t.terrainSession, [hx, hy, hz] = t.offsetOf(s, t.headNow())
+      const count = () => { let n = 0; for (const slot of s.world.slots) if (slot.own) for (const v of slot.own) if (v) n++; return n }
+      const before = count()
+      const blocks = () => useQuarry.getState().drops.reduce((n, d) => n + (d.n ?? 1), 0)
+      const long = [], frames = [], seen = new PerformanceObserver((l) => { for (const e of l.getEntries()) long.push(e.duration) })
+      seen.observe({ entryTypes: ['longtask'] })
+      let last = performance.now(), on = true, floated = null, stored = null, launched = 0
+      const t0 = last, waits = () => [...s.pending.values()].reduce((n, l) => n + l.length, 0)
+      const tick = (now) => { frames.push(now - last); last = now; if (floated === null && blocks() > 0) floated = Math.round(performance.now() - t0); if (stored === null && performance.now() - t0 > 60 && waits() === 0 && (act === 'smash')) stored = Math.round(performance.now() - t0); launched = Math.max(launched, sw.useSwarm.getState().launched); if (on) requestAnimationFrame(tick) }
+      await new Promise((r) => requestAnimationFrame((n) => { last = n; r() }))
+      requestAnimationFrame(tick)
+      let call = 0
+      if (act === 'smash') { const a = performance.now(); void strike([hx, hy + 5, hz + 9], false); call = performance.now() - a }
+      else { terrainInput.pitch = -1.2; const T = t.useTerrain.getState; T().selectSlot(T().inventory.hotbar.indexOf(1002)); await new Promise((r) => setTimeout(r, 500)); sw.holdLaunch() }
+      const yaw = setInterval(() => { if (act !== 'smash') terrainInput.yaw += 0.12 }, 100)
+      await new Promise((r) => setTimeout(r, act === 'smash' ? ms : ms - 3000))
+      clearInterval(yaw)
+      if (act !== 'smash') { sw.releaseLaunch(); await new Promise((r) => setTimeout(r, 3000)) }
+      on = false; seen.disconnect()
+      const f = frames.slice(1).sort((a, b) => a - b)
+      return { cleared: before - count(), floats: blocks(), launched, call: Math.round(call), floated, stored, left: waits(), frames: f.length, middle: Math.round(f[f.length >> 1]), p95: Math.round(f[Math.floor(f.length * 0.95)]), longest: Math.round(f[f.length - 1]), over50: f.filter((x) => x > 50).length, tasks: long.length, longestTask: Math.round(Math.max(0, ...long)), blocked: Math.round(long.reduce((a, b) => a + b, 0)) }
+    }, [act, ms])
+    got.script = Math.round(await script() - js0)
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 })
+    return got
+  }
+  for (const act of ['smash', 'barrage']) {
+    await seed(act === 'smash' ? 'build' : 'floor')
+    if (act === 'barrage') await page.evaluate(async () => { const T = (await import('/src/store/useTerrain.ts')).useTerrain.getState; T().gainPod(); T().gainMissiles(400); if (!T().inventory.hotbar.includes(1002)) T().assignSlot(1002, 4) })
+    const row = { act, kind, CPU, round, ...(await watch(act, act === 'smash' ? 12_000 : 16_000)) }
+    all.push(row); console.log(JSON.stringify(row))
+  }
+  await ctx.close()
+}
+await browser.close()
+const mid = (l) => [...l].sort((a, b) => a - b)[l.length >> 1]
+const lines = []
+for (const act of ['smash', 'barrage']) for (const CPU of [1, 4]) for (const kind of ['v2', 'head']) {
+  const r = all.filter((x) => x.act === act && x.CPU === CPU && x.kind === kind)
+  lines.push(`${act} at ${CPU}x ${kind}: ` + ['cleared', 'floats', 'launched', 'call', 'floated', 'stored', 'left', 'middle', 'p95', 'longest', 'over50', 'longestTask', 'blocked', 'script'].map((k) => `${k} ${mid(r.map((x) => x[k]))} (${r.map((x) => x[k]).join(' ')})`).join(', '))
+}
+console.log(lines.join('\n'))
+writeFileSync(`${OUT}/perf.json`, JSON.stringify(all, null, 1)); writeFileSync(`${OUT}/perf.txt`, lines.join('\n') + '\n')
+process.exit(errors.length ? 1 : 0)

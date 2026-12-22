@@ -105,7 +105,7 @@ for (const size of SIZES) {
     if (!sw) { problems.push(`${tag}: no switch`); await ctx.close(); continue }
     if (sw.height !== 22 || !sw.sameLine || !sw.inside || sw.cut) problems.push(`${tag}: the switch does not sit on one line of 22 px: ${JSON.stringify(sw)}`)
     if (sw.on.join() !== 'true,false') problems.push(`${tag}: BADGES is not the list shown first`)
-    if (sw.dot[0] || sw.dot[1] !== (state.earned > 0)) problems.push(`${tag}: the FEATS heading's dot is ${sw.dot[1]} with ${state.earned} earned`)
+    if (sw.dot[1] !== (state.earned > 0)) problems.push(`${tag}: the FEATS heading's dot is ${sw.dot[1]} with ${state.earned} earned`)
     if (sw.dot[1] !== dot && state.earned > 0) problems.push(`${tag}: the Award button's dot and the FEATS heading's differ`)
     await shot('1-badges')
     // Each list keeps its place: the ladder scrolled, FEATS shown, scrolled, and back.

@@ -23,8 +23,10 @@
  *
  * WHERE DEMOLITION STARTS. Charges that went off were never counted before, only charges placed (MINING's `charges`).
  * Until the first one goes off on this device DEMOLITION reads the charges placed, so nobody starts at zero. When
- * the first goes off the start is fixed, once, at the charges placed before it, less any still burning (each is
- * counted as it goes off), and from then on the count is that start plus each charge that goes off here.
+ * the first goes off the start is fixed, once, at the charges placed ON THIS DEVICE before it, less any still burning
+ * (each is counted as it goes off), and from then on the count is that start plus each charge that goes off here,
+ * plus the charges the player's other devices placed. A device's start is its own charges only, so two devices
+ * never count the same charge.
  *
  * WHERE HOARD STARTS. At what is carried at the first check; from then on the most ever carried at one time.
  *
@@ -150,7 +152,8 @@ export function gatherFeatFacts(me: string, p: FeatProgress): FeatFacts {
   const { c, k } = miningTotals(rec)
   let rareKinds = 0
   for (const id of RARE_BAND) if ((k[id] ?? 0) > 0) rareKinds++
-  return { ...factsOf(p, c, longestStreak(rec), rareKinds), elsewhere: elsewhereOf(rec.devices, ownDevice(me)) }
+  const own = ownDevice(me)
+  return { ...factsOf(p, c, longestStreak(rec), rareKinds), placedHere: rec.devices[own]?.c.charges ?? 0, elsewhere: elsewhereOf(rec.devices, own) }
 }
 
 /** This device's id in `me`'s MINING record, or '' before it has one. Never makes one. */
@@ -193,7 +196,7 @@ export function checkFeats(): void {
 }
 
 function sameFacts(a: FeatFacts, b: FeatFacts): boolean {
-  if (a.n !== b.n || a.begun !== b.begun || a.streak !== b.streak || a.rareKinds !== b.rareKinds) return false
+  if (a.n !== b.n || a.begun !== b.begun || a.streak !== b.streak || a.rareKinds !== b.rareKinds || a.placedHere !== b.placedHere || a.elsewhere?.blasts !== b.elsewhere?.blasts || a.elsewhere?.sweeps !== b.elsewhere?.sweeps) return false
   for (const f of feats) if (f.value(a) !== f.value(b)) return false
   return true
 }
@@ -203,7 +206,7 @@ export function hearMining(ev: MiningEvent, me: string, heard: MiningHeard): voi
   if (ev.type !== 'survey' && ev.type !== 'detonate' && ev.type !== 'sweep') return
   const base = withRecord(me, latest(me))
   const next = ev.type === 'survey' ? afterSurvey(base, ev.rare ?? 0, heard.fresh === true, Date.now())
-    : ev.type === 'detonate' ? afterBlast(base, miningTotals(miningRecordFor(me)).c.charges ?? 0, ev.burning ?? 0)
+    : ev.type === 'detonate' ? afterBlast(base, miningRecordFor(me).devices[ownDevice(me)]?.c.charges ?? 0, ev.burning ?? 0)
       : afterSweep(base, sweptHash(me, ev.chunk))
   if (next !== base) save(me, next)
   else memory.set(me, base)

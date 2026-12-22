@@ -34,14 +34,16 @@ export interface SweepSlot {
  * - The chunk is one the player surveyed (`own` is theirs), never a developed one (open ground has nothing to dig).
  * - What was dug is a block of the ground itself, where the ground put it: a block placed and taken down again in a
  *   chunk emptied long ago never counts, so only a sweep finished from now on does.
- * - Nothing is left in the player's own blocks: every cell of the ground is empty in their own layer, which only
- *   their own digging does.
+ * - No block of the ground is left where the ground put it, in the player's own layer, which only their own digging
+ *   does. A block the player placed (a step to climb on, a pillar) is not the ground's and does not stand in the way:
+ *   the sweep counts when the last ground block goes, whatever else stands there.
  */
 export function sweptBy(slot: SweepSlot | null | undefined, cell: number, was: number): boolean {
   if (!slot || !slot.generated || !slot.own || slot.revision === 0) return false
   const ground = slot.generated[cell]
   if (!ground || was !== ground) return false
   const own = slot.own
-  for (let i = 0; i < own.length; i++) if (own[i] !== 0) return false
+  const all = slot.generated
+  for (let i = 0; i < all.length; i++) if (all[i] !== 0 && own[i] === all[i]) return false
   return true
 }

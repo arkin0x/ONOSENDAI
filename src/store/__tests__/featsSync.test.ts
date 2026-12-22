@@ -88,7 +88,7 @@ describe('riding in MINING\'s record', () => {
     const own = rec.devices[localFor(pk).device]
     expect(own.c[RIDE_COUNTS.blasts]).toBe(1)
     expect(own.c[RIDE_COUNTS.sweeps]).toBe(1)
-    expect(rec.best[RIDE_BESTS.from]).toBe(1)
+    expect(own.c[RIDE_COUNTS.from]).toBe(1)
     expect(localFor(pk).real).toBe(real + 1)
     expect(sign).not.toHaveBeenCalled()
     expect(publish).not.toHaveBeenCalled()
@@ -102,7 +102,7 @@ describe('riding in MINING\'s record', () => {
   it('whole numbers only, a zero left out, and never one of MINING\'s own names', () => {
     expect(ridersOf(NO_FEATS)).toEqual({ c: {}, best: {} })
     const r = ridersOf(withN({ blasts: 3, sweeps: 0, bestRun: 2, double: 0, hoard: 1200, chain: 431.9, blast0: 0 }, { begun: true }))
-    expect(r).toEqual({ c: { blasts: 3 }, best: { featRun: 2, featHoard: 1200, featChain: 431, featBlastFrom: 1 } })
+    expect(r).toEqual({ c: { blasts: 3, blastFrom: 1 }, best: { featRun: 2, featHoard: 1200, featChain: 431 } })
     expect(Object.keys(r.best)).not.toContain('streak')
   })
 })
@@ -130,8 +130,9 @@ describe('a second device', () => {
     expect(earnedTier(feat('hoard'), featsFor(pk))).toBe(2)
     expect(earnedTier(feat('chain'), featsFor(pk))).toBe(3)
     // What it brought is kept on the new phone itself.
-    expect(featsFor(pk).n).toMatchObject({ hoard: 120000, bestRun: 3, double: 2, blast0: 11, blasts: 0, sweeps: 0 })
-    expect(featsFor(pk).begun).toBe(true)
+    expect(featsFor(pk).n).toMatchObject({ hoard: 120000, bestRun: 3, double: 2, blasts: 0, sweeps: 0 })
+    // The first phone's start and counts stay the first phone's: this one has not begun its own.
+    expect(featsFor(pk).begun).toBe(false)
 
     // It counts on: one more charge gone off and one more chunk swept here are added to the first phone's, never over them.
     noteMining({ type: 'charge' })
@@ -146,19 +147,41 @@ describe('a second device', () => {
   })
   it('two copies merge by the higher value of each number, never their sum', () => {
     const dev = newDeviceId()
-    const a: MiningRecord = { ...emptyRecord(), devices: { [dev]: { c: { blasts: 3, sweeps: 1 }, k: {}, u: 5 } }, best: { featHoard: 500, featRun: 2, featBlastFrom: 8 } }
+    const a: MiningRecord = { ...emptyRecord(), devices: { [dev]: { c: { blasts: 3, sweeps: 1, blastFrom: 8 }, k: {}, u: 5 } }, best: { featHoard: 500, featRun: 2 } }
     const b: MiningRecord = { ...emptyRecord(), devices: { [dev]: { c: { blasts: 5, sweeps: 1 }, k: {}, u: 9 } }, best: { featHoard: 900, featRun: 2, featChain: 40 } }
     const m = mergeRecords(a, b)
-    expect(m.devices[dev].c).toMatchObject({ blasts: 5, sweeps: 1 })
-    expect(m.best).toMatchObject({ featHoard: 900, featRun: 2, featChain: 40, featBlastFrom: 8 })
+    expect(m.devices[dev].c).toMatchObject({ blasts: 5, sweeps: 1, blastFrom: 8 })
+    expect(m.best).toMatchObject({ featHoard: 900, featRun: 2, featChain: 40 })
     expect(mergeRecords(m, a)).toEqual(m)
     // Read in here by the higher value too, and the same record read twice changes nothing more.
     const p = adoptRiders(withN({ hoard: 700, bestRun: 3 }), m.best)
-    expect(p.n).toMatchObject({ hoard: 900, bestRun: 3, chain: 40, blast0: 7 })
+    expect(p.n).toMatchObject({ hoard: 900, bestRun: 3, chain: 40, blast0: 0 })
+    expect(p.begun).toBe(false)
+    // This device's own start and counts come back only from its own entry.
+    const mine = adoptRiders(NO_FEATS, {}, m.devices[dev].c)
+    expect(mine.n).toMatchObject({ blast0: 7, blasts: 5, sweeps: 1 })
+    expect(mine.begun).toBe(true)
     expect(adoptRiders(p, m.best)).toBe(p)
     // Another device's counts are its own: added to this one's, and this device's own entry never counted twice.
-    expect(elsewhereOf(m.devices, 'not-this-one')).toEqual({ blasts: 5, sweeps: 1 })
+    expect(elsewhereOf(m.devices, 'not-this-one')).toEqual({ blasts: 12, sweeps: 1 })
+    // A device that does not count its own yet adds the charges it placed.
+    expect(elsewhereOf({ old: { c: { charges: 9 } }, ...m.devices }, 'not-this-one')).toEqual({ blasts: 21, sweeps: 1 })
     expect(elsewhereOf(m.devices, dev)).toEqual({ blasts: 0, sweeps: 0 })
+  })
+  it('each phone starts from its own charges: the same charge is never counted on both, whichever starts or syncs first', async () => {
+    const pk = fresh(); as(pk)
+    // Phone A: 50 placed before counting began, then 30 more placed and gone off.
+    for (let i = 0; i < 50; i++) noteMining({ type: 'charge' })
+    for (let i = 0; i < 30; i++) { noteMining({ type: 'charge' }); noteMining({ type: 'detonate' }) }
+    noteMining({ type: 'mine', kind: 1 })
+    await turn()
+    expect(value('demolition')).toBe(80)
+    // Phone B reads A's record and sets off 20 of its own.
+    otherDevice(pk, overTheRelay(pk))
+    for (let i = 0; i < 20; i++) { noteMining({ type: 'charge' }); noteMining({ type: 'detonate' }) }
+    noteMining({ type: 'mine', kind: 1 })
+    await turn()
+    expect(value('demolition')).toBe(100)
   })
   it('a device whose FEATS record was lost counts on from what it had written', async () => {
     const pk = fresh(); as(pk)
@@ -186,8 +209,8 @@ describe('other versions of the app', () => {
     noteMining({ type: 'blast', blocks: 5 })
     const written = overTheRelay(pk)
     const newPhone = Object.keys(written.devices)[0]
-    expect(written.devices[newPhone].c).toMatchObject({ blasts: 1, sweeps: 1 })
-    expect(written.best).toMatchObject({ featHoard: 4321, featChain: 77, featRun: 2, featDouble: 3, featBlastFrom: 1 })
+    expect(written.devices[newPhone].c).toMatchObject({ blasts: 1, sweeps: 1, blastFrom: 1 })
+    expect(written.best).toMatchObject({ featHoard: 4321, featChain: 77, featRun: 2, featDouble: 3 })
 
     // The old phone, still on today's app: no FEATS at all (no listener, no rider), its own MINING numbers, and the
     // relay's record read in as MINING reads it.
@@ -203,12 +226,12 @@ describe('other versions of the app', () => {
     noteMining({ type: 'charge' })
     const after = overTheRelay(pk)
     expect(Object.keys(after.devices)).toHaveLength(2)
-    expect(after.devices[newPhone].c).toMatchObject({ blasts: 1, sweeps: 1, charges: 1 })
-    expect(after.best).toMatchObject({ featHoard: 4321, featChain: 77, featRun: 2, featDouble: 3, featBlastFrom: 1 })
+    expect(after.devices[newPhone].c).toMatchObject({ blasts: 1, sweeps: 1, blastFrom: 1, charges: 1 })
+    expect(after.best).toMatchObject({ featHoard: 4321, featChain: 77, featRun: 2, featDouble: 3 })
     expect(after.devices[old.device].c).toMatchObject({ mined: 2, surveys: 1, charges: 1 })
     expect(after.devices[old.device].c[RIDE_COUNTS.blasts]).toBeUndefined()
     // And the other way round: the old phone's older copy arriving after never lowers them.
-    expect(mergeRecords(after, decodeRecord(encodeRecord(old.rec))).best).toMatchObject({ featHoard: 4321, featBlastFrom: 1 })
+    expect(mergeRecords(after, decodeRecord(encodeRecord(old.rec))).best).toMatchObject({ featHoard: 4321, featChain: 77 })
   })
   it('counters and bests a still newer version wrote are kept by this one, beside its own, across a reload', async () => {
     const pk = fresh(); as(pk)
@@ -217,7 +240,7 @@ describe('other versions of the app', () => {
     const later = newDeviceId()
     const fromLater: MiningRecord = {
       ...emptyRecord(),
-      devices: { [later]: { c: { blasts: 4, someNewCount: 9 }, k: {}, u: 3 } },
+      devices: { [later]: { c: { blasts: 4, blastFrom: 1, someNewCount: 9 }, k: {}, u: 3 } },
       best: { featHoard: 50, someNewBest: 12 },
     }
     mining.set(MINING_PREFIX + pk, JSON.stringify({ ...local, rec: mergeRecords(local.rec, decodeRecord(encodeRecord(fromLater))) }))
@@ -227,7 +250,7 @@ describe('other versions of the app', () => {
     noteMining({ type: 'mine', kind: 1 })
     await turn()
     const out = overTheRelay(pk)
-    expect(out.devices[later].c).toMatchObject({ blasts: 4, someNewCount: 9 })
+    expect(out.devices[later].c).toMatchObject({ blasts: 4, blastFrom: 1, someNewCount: 9 })
     expect(out.best).toMatchObject({ someNewBest: 12, featHoard: 80 })
     expect(out.devices[local.device].c).toMatchObject({ mined: 2, blasts: 1 })
     checkFeats()

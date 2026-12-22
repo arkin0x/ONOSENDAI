@@ -30,7 +30,7 @@
  * BETWEEN DEVICES the numbers ride in MINING's sealed record (ridersOf), written only when that record is written
  * anyway: the two counts (charges gone off, chunks swept) as this device's own counters there, which only it raises
  * and which add up across devices as MINING's do; the bests (the longest run, the double find, the most carried, the
- * longest chain, and where DEMOLITION starts) among its bests, where the larger stands. A client that does not know
+ * longest chain) among its bests, where the larger stands. Where DEMOLITION starts is per device, beside its counts. A client that does not know
  * these names carries them through untouched (lib/miningRecord.ts: unknown counters and bests are kept and merged by
  * the larger). The run as it stands and which chunks were swept stay on the device.
  *
@@ -47,7 +47,7 @@ export interface FeatNumbers {
   run: number
   /** The longest such run. */
   bestRun: number
-  /** Where DEMOLITION starts: the Quarry Charges placed before the first one counted going off here. Set once, then. */
+  /** Where DEMOLITION starts on this device: the Quarry Charges placed ON IT before the first one counted going off here. Set once, then. */
   blast0: number
   /** Quarry Charges that went off since. */
   blasts: number
@@ -64,14 +64,16 @@ export interface FeatFacts {
   n: FeatNumbers
   /** Whether a Quarry Charge has been counted going off here (FeatProgress `begun`): until then DEMOLITION reads the charges placed. */
   begun: boolean
+  /** The Quarry Charges placed on this device: what DEMOLITION reads here until one has gone off. Absent: all the charges placed (`stats`). */
+  placedHere?: number
+  /** What the player's other devices add to this device's own counts (elsewhereOf). Absent: nothing. */
+  elsewhere?: { blasts: number; sweeps: number }
   /** MINING's totals over every device (lib/miningRecord.ts totalsOf `c`). */
   stats: Readonly<Record<string, number>>
   /** MINING's longest run of days. */
   streak: number
   /** How many of the seven rare blocks were ever mined. */
   rareKinds: number
-  /** What the player's other devices counted, from MINING's record (ridersOf): added to this device's own. Absent: nothing. */
-  elsewhere?: { blasts: number; sweeps: number }
 }
 
 export interface Feat {
@@ -95,7 +97,7 @@ export const FEATS: readonly Feat[] = [
   { id: 'salvo', title: 'SALVO', goal: 'Launch missiles.', tiers: [100, 1000, 10000, 100000], value: (f) => stat(f, 'missiles') },
   { id: 'compiled', title: 'COMPILED', goal: 'Compile blueprints.', tiers: [10, 100, 1000], value: (f) => stat(f, 'compiles') },
   { id: 'hot-streak', title: 'HOT STREAK', goal: 'Find a rare block in new chunks, one survey after another.', tiers: [2, 3], value: (f) => f.n.bestRun },
-  { id: 'demolition', title: 'DEMOLITION', goal: 'Set off Quarry Charges.', tiers: [10, 100, 1000], value: (f) => (f.begun ? f.n.blast0 + f.n.blasts + (f.elsewhere?.blasts ?? 0) : stat(f, 'charges')) },
+  { id: 'demolition', title: 'DEMOLITION', goal: 'Set off Quarry Charges.', tiers: [10, 100, 1000], value: (f) => (f.begun ? f.n.blast0 + f.n.blasts : (f.placedHere ?? stat(f, 'charges'))) + (f.elsewhere?.blasts ?? 0) },
   { id: 'hoard', title: 'HOARD', goal: 'Carry blocks, all at one time.', tiers: [10000, 100000, 1000000], value: (f) => f.n.hoard },
   { id: 'surveyor', title: 'SURVEYOR', goal: 'Survey new chunks.', tiers: [100, 1000, 10000], value: (f) => stat(f, 'chunks') },
   { id: 'deep-dig', title: 'DEEP DIG', goal: 'Mine blocks.', tiers: [10000, 100000, 1000000], value: (f) => stat(f, 'mined') + stat(f, 'smashed') + stat(f, 'quarried') },
@@ -209,10 +211,14 @@ const count = (x: unknown): number => (typeof x === 'number' && Number.isFinite(
 
 // -- between devices: the names in MINING's record -----------------------------------
 
-/** This device's own counters in MINING's record: a charge gone off, a chunk swept. Only this device raises them. */
-export const RIDE_COUNTS = { blasts: 'blasts', sweeps: 'sweeps' } as const
-/** The bests in MINING's record, where the larger stands. `from` is DEMOLITION's start plus one, so a start of 0 is still written. */
-export const RIDE_BESTS = { run: 'featRun', double: 'featDouble', hoard: 'featHoard', chain: 'featChain', from: 'featBlastFrom' } as const
+/**
+ * This device's own counters in MINING's record: a charge gone off, a chunk swept, and where its DEMOLITION starts
+ * (`from`: the start plus one, so a start of 0 is still written; set once). Only this device raises them. The start
+ * is per device, from that device's own charges, so no order of release or sync lets two devices count one charge.
+ */
+export const RIDE_COUNTS = { blasts: 'blasts', sweeps: 'sweeps', from: 'blastFrom' } as const
+/** The bests in MINING's record, where the larger stands. */
+export const RIDE_BESTS = { run: 'featRun', double: 'featDouble', hoard: 'featHoard', chain: 'featChain' } as const
 
 /** What rides in MINING's record for `p`: whole numbers, a zero left out. */
 export function ridersOf(p: FeatProgress): { c: Record<string, number>; best: Record<string, number> } {
@@ -225,7 +231,7 @@ export function ridersOf(p: FeatProgress): { c: Record<string, number>; best: Re
   put(best, RIDE_BESTS.double, p.n.double)
   put(best, RIDE_BESTS.hoard, p.n.hoard)
   put(best, RIDE_BESTS.chain, p.n.chain)
-  if (p.begun) put(best, RIDE_BESTS.from, p.n.blast0 + 1)
+  if (p.begun) put(c, RIDE_COUNTS.from, p.n.blast0 + 1)
   return { c, best }
 }
 
@@ -245,7 +251,7 @@ export function adoptRiders(p: FeatProgress, best: Readonly<Record<string, numbe
     blasts: Math.max(p.n.blasts, at(own, RIDE_COUNTS.blasts)),
     sweeps: Math.max(p.n.sweeps, at(own, RIDE_COUNTS.sweeps)),
   }
-  const from = at(best, RIDE_BESTS.from)
+  const from = at(own, RIDE_COUNTS.from)
   const begun = p.begun || from > 0
   if (from > 0) n.blast0 = p.begun ? Math.max(p.n.blast0, from - 1) : from - 1
   const same = begun === p.begun && (Object.keys(n) as Array<keyof FeatNumbers>).every((k) => n[k] === p.n[k])
@@ -258,7 +264,9 @@ export function elsewhereOf(devices: Readonly<Record<string, { c: Readonly<Recor
   let sweeps = 0
   for (const [id, d] of Object.entries(devices)) {
     if (id === ownId) continue
-    blasts += count(d.c[RIDE_COUNTS.blasts])
+    // A device that counts its own: its start and what went off since. One that does not yet: the charges it placed.
+    const from = count(d.c[RIDE_COUNTS.from])
+    blasts += from > 0 ? from - 1 + count(d.c[RIDE_COUNTS.blasts]) : count(d.c.charges)
     sweeps += count(d.c[RIDE_COUNTS.sweeps])
   }
   return { blasts, sweeps }

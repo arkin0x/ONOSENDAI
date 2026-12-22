@@ -128,6 +128,15 @@ describe('FEATS in the Bag', () => {
     const seen = await show(<BagBadges />)
     expect(withClass(seen, 'bagbadges__dot')).toHaveLength(0)
   })
+  it('a rung not yet seen puts the dot on the BADGES heading, so it is found when the Bag opens on FEATS', async () => {
+    useLadder.setState({ owner: PK, progress: { ...NO_PROGRESS, earned: { 'first-survey': 30 }, seen: 20 }, decode: null })
+    at({ ...NO_FEATS, seen: 20 })
+    useBadgesView.setState({ view: 'feats', scroll: { badges: 0, feats: 0 } })
+    const m = await show(<BagBadges />)
+    const tabs = withClass(m, 'bagbadges__tab')
+    expect(inside(tabs[0], 'bagbadges__dot')).toHaveLength(1)
+    expect(inside(tabs[1], 'bagbadges__dot')).toHaveLength(0)
+  })
   it('the dot: a feat\'s tier earned since BADGES was last seen', async () => {
     let seen: boolean | null = null
     function Probe(): null { seen = useBadgesUnseen(); return null }

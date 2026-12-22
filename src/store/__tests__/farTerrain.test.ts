@@ -193,7 +193,7 @@ describe('spectating someone far from you', () => {
     const real = globalThis.setTimeout
     let due = 0
     const early = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((f: () => void, ms = 0) => {
-      if (ms <= DROP_MS - 50 || ms > DROP_MS) return real(f, ms)
+      if (ms <= DROP_MS - 150 || ms > DROP_MS) return real(f, ms)
       due = performance.now() + ms
       return real(f, ms - 100)
     }) as typeof setTimeout)
@@ -201,7 +201,7 @@ describe('spectating someone far from you', () => {
       const next = await layer(BASE, 1105, 7)
       events.splice(0, 1, next)
       heard(next)
-      await until(() => { tick(1106); return sig() !== before }, 5_000)
+      await until(() => { tick(1106); return sig() !== before })
       expect(due).toBeGreaterThan(0)
       expect(performance.now()).toBeGreaterThanOrEqual(due - 1)
     } finally { early.mockRestore() }

@@ -1,6 +1,6 @@
 /**
  * shipsAndVoidsiren.test.ts: a ship and a lent Voidsiren on one hotbar. Each keeps its own slot; a ship won meanwhile
- * takes a free one, never the Voidsiren's; sitting down lowers a raised Voidsiren, and the keys are the ship's; and what
+ * takes a free one, never the Voidsiren's; sitting down closes a Voidsiren being played, and the keys are the ship's; and what
  * is kept of the bar is the bar with the ships where they were and no Voidsiren.
  */
 
@@ -139,7 +139,7 @@ describe('a ship won while the Voidsiren is on the bar', () => {
   })
 })
 
-describe('sitting down while the Voidsiren is raised', () => {
+describe('sitting down while the Voidsiren is played', () => {
   type Listener = (e: unknown) => void
   let hand: Mounted | null = null, stop: (() => void) | null = null
   const heard = new Map<string, Listener>()
@@ -184,7 +184,7 @@ describe('sitting down while the Voidsiren is raised', () => {
     expect(voidsirenPlaying()).toBe(false)
     expect(terrainInput.action).toBeNull()
   })
-  it('its own slot chosen again: out of the ship, the Voidsiren in hand and down till it is raised', async () => {
+  it('its own slot chosen again: out of the ship, the Voidsiren in hand, and closed till it is played', async () => {
     tapSlot(1)
     expect(useShip.getState().seated?.id).toBe('sailfin')
     await settled()

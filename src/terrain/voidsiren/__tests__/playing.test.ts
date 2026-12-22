@@ -1,0 +1,126 @@
+/**
+ * playing.test.ts: the Voidsiren as it is played: each pad and key is the tine of the very note it names, in the
+ * Voidsiren's own voice and never the melody locks'; nobody walks, no slot is chosen and nothing else hears a key while
+ * it is open; E, Esc and the ✕ close it.
+ */
+
+import { createElement } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const heard = vi.hoisted(() => {
+  const m = new Map<string, string>()
+  ;(globalThis as { localStorage?: unknown }).localStorage = { get length() { return m.size }, clear: () => m.clear(), getItem: (k: string) => m.get(k) ?? null, key: (i: number) => [...m.keys()][i] ?? null, removeItem: (k: string) => { m.delete(k) }, setItem: (k: string, v: string) => { m.set(k, String(v)) } }
+  return { tines: [] as number[], locks: [] as number[] }
+})
+vi.mock('../../../lib/workers', () => ({ postProof: vi.fn(), cancelProof: vi.fn(), setProofHandler: vi.fn() }))
+vi.mock('../../../lib/relay', async (orig) => ({ ...(await orig<object>()), ...(await import('../../../test/offlineRelay')).offlineRelay }))
+vi.mock('../../../scene/heldStage', async (orig) => ({ ...(await orig<object>()), HeldView: () => null }))
+vi.mock('../../../lib/voidsiren/loadModel', () => ({ loadVoidsiren: async () => ({}) }))
+vi.mock('../../../lib/voidsiren/voice', async (orig) => ({ ...(await orig<object>()), pluckTine: (i: number) => { heard.tines.push(i) }, wakeVoice: () => {} }))
+vi.mock('../../../lib/melody/voice', async (orig) => ({ ...(await orig<object>()), playNote: (m: number) => { heard.locks.push(m) } }))
+
+import { mount, settled, type Host, type Mounted } from '../../../test/elementRoot'
+import { escapeTop, modalUp } from '../../../hooks/useEscape'
+import { noteKeyDown, noteKeyUp } from '../../../hud/melody/keyboard'
+import { PADS, noteName, padNote } from '../../../lib/melody/keys'
+import { TINES, isSharp } from '../../../lib/voidsiren/model'
+import { hz } from '../../../lib/voidsiren/voidVoice'
+import { useCyberspace } from '../../../store/useCyberspace'
+import { raiseVoidsiren, useVoidsiren, voidsirenPlaying } from '../../../store/useVoidsiren'
+import { walkInputOpen } from '../../../store/walkInput'
+import HeldVoidsiren, { tineOf } from '../HeldVoidsiren'
+
+let at: Mounted
+let dialog = false
+const key = (code: string, repeat = false): { taken: boolean } => {
+  const e = { code, key: code, target: null, repeat, ctrlKey: false, metaKey: false, altKey: false, taken: false, preventDefault() {}, stopImmediatePropagation() { e.taken = true } }
+  noteKeyDown(e as unknown as KeyboardEvent)
+  return e
+}
+const lift = (code: string): void => noteKeyUp({ code, preventDefault() {}, stopImmediatePropagation() {} } as unknown as KeyboardEvent)
+const pads = (): Host[] => at.all().filter((h) => /\bmpad\b/.test(String(h.props.className)))
+const press = async (h: Host): Promise<void> => {
+  ;(h.props.onPointerDown as (e: unknown) => void)({ preventDefault() {}, stopPropagation() {}, pointerId: 1, target: {}, currentTarget: {} })
+  ;(h.props.onPointerUp as ((e: unknown) => void) | undefined)?.({})
+  await settled(2)
+}
+
+beforeEach(async () => {
+  dialog = false
+  vi.stubGlobal('document', { addEventListener() {}, removeEventListener() {}, querySelector: () => (dialog ? {} : null), pointerLockElement: null, exitPointerLock() {}, hidden: false, documentElement: { setAttribute() {}, removeAttribute() {} } })
+  vi.stubGlobal('getComputedStyle', (el: { querySelector?: unknown }) => { el.querySelector = () => null; return { width: '0px', height: '0px' } })
+  at = await mount(createElement(HeldVoidsiren, { shown: true, covered: false }))
+  await settled()
+  heard.tines.length = 0
+  heard.locks.length = 0
+  raiseVoidsiren(true)
+  await settled()
+})
+afterEach(async () => { await at.unmount(); useVoidsiren.setState({ playing: false, ready: false }); useCyberspace.setState({ walking: false }); vi.unstubAllGlobals() })
+
+describe('the pads and the tines', () => {
+  it('nineteen notes, nineteen tines: each sounds the note its pad names, a sharp on a sharp\'s tine', () => {
+    const notes = PADS.flatMap((p) => [padNote(p, false), padNote(p, true)]).filter((m): m is number => m !== null)
+    const all = [...new Set(notes)].sort((a, b) => a - b)
+    expect(all.map(tineOf)).toEqual(Array.from({ length: TINES }, (_, i) => i))
+    for (const midi of all) {
+      expect(hz(tineOf(midi)), noteName(midi)).toBeCloseTo(440 * 2 ** ((midi - 69) / 12), 9)
+      expect(isSharp(tineOf(midi)), noteName(midi)).toBe(noteName(midi).includes('♯'))
+    }
+  })
+  it('touched one by one, plain and sharp: its own tine every time, never the locks\' voice', async () => {
+    const twelve = pads().filter((h) => h.props['data-pad'] !== undefined), sharp = pads().find((h) => h.props['aria-label'] === 'Sharp')!
+    expect(twelve).toHaveLength(12)
+    for (const [i, p] of PADS.entries()) {
+      await press(twelve[i])
+      expect(heard.tines.at(-1)).toBe(p.midi - 71)
+      if (padNote(p, true) === null) continue
+      await press(sharp)
+      await press(pads().filter((h) => h.props['data-pad'] !== undefined)[i])
+      expect(heard.tines.at(-1)).toBe(p.midi - 70)
+    }
+    expect(heard.tines).toHaveLength(23)
+    expect(heard.locks).toEqual([])
+  })
+  it('the keys ` 1 to 9 0 - and Shift play the same, and go no further', () => {
+    for (const p of PADS) { expect(key(p.code).taken).toBe(true); lift(p.code) }
+    expect(heard.tines).toEqual(PADS.map((p) => p.midi - 71))
+    key('ShiftLeft'); key('Digit1'); lift('Digit1'); lift('ShiftLeft')
+    expect(heard.tines.at(-1)).toBe(2)
+    expect(heard.locks).toEqual([])
+  })
+})
+
+describe('while it is open', () => {
+  it('nobody walks and no other key is heard; closed, both are back', async () => {
+    useCyberspace.setState({ walking: true })
+    expect(modalUp()).toBe(true)
+    expect(walkInputOpen()).toBe(false)
+    for (const code of ['KeyW', 'KeyA', 'Space', 'KeyM', 'KeyV', 'Enter', 'KeyF', 'ArrowUp']) expect(key(code).taken, code).toBe(true)
+    expect(heard.tines).toEqual([])
+    raiseVoidsiren(false)
+    await settled()
+    expect(walkInputOpen()).toBe(true)
+    for (const code of ['KeyW', 'Digit1', 'KeyE']) expect(key(code).taken, code).toBe(false)
+  })
+  it('a dialog over it keeps its keys', () => {
+    dialog = true
+    for (const code of ['Enter', 'Tab', 'KeyE']) expect(key(code).taken, code).toBe(false)
+    expect(voidsirenPlaying()).toBe(true)
+  })
+  it('E closes it, not the E still held from opening it; Esc and the ✕ close it too', async () => {
+    key('KeyE', true)
+    expect(voidsirenPlaying()).toBe(true)
+    key('KeyE')
+    expect(voidsirenPlaying()).toBe(false)
+    raiseVoidsiren(true); await settled()
+    expect(key('Escape').taken).toBe(false)
+    escapeTop()
+    expect(voidsirenPlaying()).toBe(false)
+    raiseVoidsiren(true); await settled()
+    ;(at.all().find((h) => /modal-close/.test(String(h.props.className)))!.props.onClick as () => void)()
+    expect(voidsirenPlaying()).toBe(false)
+    await settled()
+    expect(pads()).toHaveLength(0)
+  })
+})

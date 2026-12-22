@@ -3,7 +3,8 @@
  * play, Shift is the sharp (lib/melody/keys.ts), and those keys do nothing
  * else: no slot is chosen, no blueprint shown, nobody runs. Every other key is
  * left alone, so you still walk, and Esc puts the notes away as it does
- * anything (hooks/useEscape.ts).
+ * anything (hooks/useEscape.ts); unless the instrument has the screen to
+ * itself (the Voidsiren), which hears every other key and says which it took.
  *
  * The listener goes up as this file loads, ahead of the ones the HUD puts up
  * as it mounts (terrain/Hotbar.tsx, terrain/TerrainView.tsx,
@@ -28,6 +29,16 @@ export function holdNoteKeys(keys: NoteKeys): () => void {
   }
 }
 
+const others: Array<(e: KeyboardEvent) => boolean> = []
+/** Hear every key that is no note while the notes are out too, until the returned function: true from `other` takes the key. */
+export function holdOtherKeys(other: (e: KeyboardEvent) => boolean): () => void {
+  others.push(other)
+  return () => {
+    const i = others.indexOf(other)
+    if (i >= 0) others.splice(i, 1)
+  }
+}
+
 const inField = (e: Event): boolean => {
   const t = e.target as HTMLElement | null
   return !!t && (t.isContentEditable === true || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName ?? ''))
@@ -39,7 +50,7 @@ export function noteKeyDown(e: KeyboardEvent): void {
   const keys = out[out.length - 1]
   if (!keys || e.ctrlKey || e.metaKey || e.altKey || inField(e)) return
   const pad = PADS.findIndex((p) => p.code === e.code)
-  if (pad < 0 && !isShift(e.code)) return
+  if (pad < 0 && !isShift(e.code)) { if (others[others.length - 1]?.(e)) swallow(e); return }
   swallow(e)
   if (e.repeat) return
   taken.add(e.code)

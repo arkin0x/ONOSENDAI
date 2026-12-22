@@ -58,7 +58,8 @@ export function letDown(d: Float32Array, n: number): void {
   for (let i = 0; i < n && i < d.length; i++) d[d.length - 1 - i] *= i / n
 }
 
-const hz = (index: number): number => 440 * 2 ** ((71 + index - 69) / 12)
+/** What tine `index` sounds: B4 and up a semitone each. */
+export const hz = (index: number): number => 440 * 2 ** ((71 + index - 69) / 12)
 const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now())
 // ---------------- giving way to the page ----------------
 /** How long this may work at one go, ms, before the page gets its turn: SLICE where the page answers at once, more

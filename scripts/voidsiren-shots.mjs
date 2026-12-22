@@ -1,14 +1,16 @@
 /**
- * voidsiren-shots.mjs: the Voidsiren in your hand in GO (terrain/voidsiren/), at 390x844, 320x568, 844x390, 667x375, 820x1180 and 1440x900: held, raised to
- * be played, a tine lit, the hotbar; and what must hold beside the pictures, each printed as ok or FAIL.
+ * voidsiren-shots.mjs: the Voidsiren in GO (terrain/voidsiren/), at 390x844, 320x568, 667x375, 844x390, 820x1180,
+ * 1366x600 and 1440x900: in the hand, open over its pads, a note played; and what must hold beside the pictures, each
+ * printed as ok or FAIL: every pad pressed for real, plain and sharp, with the tine it plucked; the first click after it
+ * opens; that all else is out of sight, takes no press and is back as it was; that nobody walks.
  *
  * On a fixed throwaway key in LOCAL mode. Every other host is refused and every socket answered here: nothing is sent.
  *
  * Usage: start the dev server (npx vite --port 5391), then
  *   node scripts/voidsiren-shots.mjs [http://localhost:5391/] [out dir]
- * SEAT=1 for a ship and the Voidsiren on one bar instead, at 390x844 and 1366x600: held, raised, the ship's slot pressed
- * while it is raised, the seat, out again, and the page read again.
- * ONLY=390x844|320x568|844x390|667x375|820x1180|1440x900 for one screen; MEASURE=1 takes frame times instead, at 390x844 and four times slowed: a
+ * SEAT=1 for a ship and the Voidsiren on one bar instead, at 390x844 and 1366x600: in the hand, played, the seat, out
+ * again, and the page read again.
+ * ONLY=<width>x<height> for one screen (SHARP=1 for a big one drawn slowly); QUIET=1 when it falls quiet instead, at one phone and one desktop; MEASURE=1 takes frame times instead, at 390x844 and four times slowed: a
  * block and the Voidsiren held, raised and played, with its own voice and with the first (?voice=1), the view turning all
  * the while so everything held is drawn every frame.
  */
@@ -21,8 +23,8 @@ const OUT = process.argv[3] ?? '/tmp/voidsiren-shots'
 mkdirSync(OUT, { recursive: true })
 const SK = Uint8Array.from(Buffer.from('7f3c1d0b9a8e6f5d4c3b2a1908f7e6d5c4b3a29180f7e6d5c4b3a29180f7e6d5', 'hex'))
 const PK = getPublicKey(SK), NS = nip19.nsecEncode(SK)
-// `brief`: only how it lies and how it is played and walked with there. `side`: a phone on its side, and a tablet: the stick stays at the foot.
-const SIZES = [{ name: '390x844', w: 390, h: 844, touch: true }, { name: '320x568', w: 320, h: 568, touch: true, brief: true }, { name: '844x390', w: 844, h: 390, touch: true, brief: true, side: true }, { name: '667x375', w: 667, h: 375, touch: true, brief: true, side: true }, { name: '820x1180', w: 820, h: 1180, touch: true, brief: true, side: true }, { name: '1440x900', w: 1440, h: 900, touch: false }].filter((s) => !process.env.ONLY || s.name === process.env.ONLY)
+// `long`: a red notice's picture; and with QUIET=1, when it falls quiet instead of the rest.
+const SIZES = [{ name: '390x844', w: 390, h: 844, touch: true, long: true }, { name: '320x568', w: 320, h: 568, touch: true }, { name: '667x375', w: 667, h: 375, touch: true }, { name: '844x390', w: 844, h: 390, touch: true }, { name: '820x1180', w: 820, h: 1180, touch: true }, { name: '1366x600', w: 1366, h: 600 }, { name: '1440x900', w: 1440, h: 900, long: true }].filter((s) => (!process.env.ONLY || s.name === process.env.ONLY) && (!process.env.QUIET || s.long))
 let failed = 0
 const check = (size, what, ok, more = '') => { if (!ok) failed++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${size} ${what}${more ? ` (${more})` : ''}`) }
 
@@ -88,24 +90,19 @@ const choose = (page, n) => page.evaluate(async (k) => { (await import('/src/sto
 const playing = (page) => page.evaluate(async () => (await import('/src/store/useVoidsiren.ts')).voidsirenPlaying())
 const pose = (page) => page.evaluate(async () => (await import('/src/lib/cameraPose.ts')).cameraPose.toArray())
 const still = (page) => page.evaluate(() => { for (const a of document.getAnimations()) if (a.effect?.getTiming().iterations === Infinity) { a.pause(); a.currentTime = 0 } })
-/** The bottom row's buttons, MENU to GO, tapped for real with `tap` at the middle, by the corners (which are cut) and at the edges' middles: what took a tap that was not its own. */
-async function rowTaps(page, tap) {
-  const row = await page.evaluate(() => {
-    const band = document.querySelector('.terraindock').getBoundingClientRect(), m = 9
-    window.__row = [...document.querySelectorAll('button')].filter((b) => { const r = b.getBoundingClientRect(), y = r.top + r.height / 2; return r.width > 0 && y > band.top && y < band.bottom && getComputedStyle(b).visibility !== 'hidden' })
-    return window.__row.map((b) => { const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; return { name: b.getAttribute('aria-label') || b.textContent, at: [[x, y], [r.left + m, r.top + m], [r.right - m, r.top + m], [r.left + m, r.bottom - m], [r.right - m, r.bottom - m], [x, r.top + 2], [x, r.bottom - 2]] } })
-  })
-  const bad = []
-  await page.evaluate(() => { window.__catch = true })
-  for (const [i, b] of row.entries()) for (const [x, y] of b.at) {
-    await page.evaluate(() => { window.__hit = null })
-    await tap(x, y)
-    const hit = await page.evaluate((k) => { const b = window.__row[k], e = window.__hit; return !!e && (b === e || b.contains(e)) ? '' : `${e?.tagName ?? 'nothing'} ${e?.getAttribute?.('class') ?? ''}` }, i)
-    if (hit) bad.push(`${b.name} at ${Math.round(x)},${Math.round(y)}: ${hit}`)
-  }
-  await page.evaluate(() => { window.__catch = false })
-  return { names: row.map((b) => b.name), bad }
-}
+/** Every tine plucked from now on, in order (window.__tines), through the voice itself: what is heard is what it was. */
+const listen = (page) => page.evaluate(async () => {
+  const [{ setTineVoice }, { VOID_VOICE }, locks] = await Promise.all([import('/src/lib/voidsiren/voice.ts'), import('/src/lib/voidsiren/voidVoice.ts'), import('/src/store/useMelody.ts')])
+  window.__tines = []; window.__locks = 0
+  locks.useMelody.subscribe(() => { window.__locks++ })
+  setTineVoice({ tail: VOID_VOICE.tail, open: (ac, out) => { const v = VOID_VOICE.open(ac, out); return { pluck: (i, when, vel) => { window.__tines.push(i); v.pluck(i, when, vel) }, close: v.close } } })
+})
+const tines = (page) => page.evaluate(() => window.__tines.splice(0))
+/** All of the screen but the scene, as it stands: each thing's box, whether it is seen, and what it says. */
+const hud = (page) => page.evaluate(() => [...document.querySelectorAll('.app > :not(.scene-view, .terrain-held--voidsiren, .voidsiren__play) , .app > :not(.scene-view, .terrain-held--voidsiren, .voidsiren__play) :is(button, input, canvas, .walkstick, .terrain-slot, .chip, .compassdock)')].map((e) => { const b = e.getBoundingClientRect(); return `${e.tagName}.${e.getAttribute('class') ?? ''} ${[b.x, b.y, b.width, b.height].map(Math.round)} ${b.width * b.height > 0 && getComputedStyle(e).visibility === 'visible' ? 'seen' : 'unseen'}${e.matches('.hudline') ? ` ${e.textContent}` : ''}` }))
+/** The middles of its pads as they are numbered, and the sharp's last. */
+const padAt = (page) => page.evaluate(() => [...[...document.querySelectorAll('.voidsiren__pads .mpad[data-pad]')].sort((a, b) => a.dataset.pad - b.dataset.pad), document.querySelector('.voidsiren__pads .mpad--sharp')].map((e) => { const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2, w: b.width, h: b.height } }))
+const PLAIN = [0, 1, 3, 5, 6, 8, 10, 12, 13, 15, 17, 18]
 /** Everything this device keeps, as text. */
 const kept = (page) => page.evaluate(async () => {
   let all = JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage })
@@ -127,7 +124,7 @@ for (const size of process.env.SEAT ? [{ name: '390x844', w: 390, h: 844, touch:
   if (at < 0 || berth < 0) { await ctx.close(); continue }
   const state = () => page.evaluate(async () => {
     const seen = (s) => [...document.querySelectorAll(s)].some((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && getComputedStyle(e).visibility !== 'hidden' })
-    return { seat: (await import('/src/store/useShip.ts')).useShip.getState().seated?.id ?? null, up: (await import('/src/store/useVoidsiren.ts')).voidsirenPlaying(), tines: seen('.voidsiren__fan'), instrument: seen('.terrain-held--voidsiren'), play: seen('.terrain-act--play'), cockpit: seen('.ship-cockpit') }
+    return { seat: (await import('/src/store/useShip.ts')).useShip.getState().seated?.id ?? null, up: (await import('/src/store/useVoidsiren.ts')).voidsirenPlaying(), tines: seen('.voidsiren__play'), instrument: seen('.terrain-held--voidsiren'), play: seen('.terrain-act--play'), cockpit: seen('.ship-cockpit') }
   })
   // A real press on slot `i`; a caught mouse is let go first, as Esc does.
   const slot = async (i) => {
@@ -145,12 +142,14 @@ for (const size of process.env.SEAT ? [{ name: '390x844', w: 390, h: 844, touch:
   check(size.name, 'in hand it is drawn, PLAY is there and nobody is seated', held.instrument && held.play && !held.seat && !held.cockpit, JSON.stringify(held))
   await shot('1-in-hand')
   await press()
-  check(size.name, 'raised', (await state()).up)
-  await shot('2-raised')
+  check(size.name, 'played', (await state()).up)
+  await shot('2-played')
+  if (size.touch) await page.locator('.voidsiren__close').tap(); else await page.keyboard.press('Escape')
+  await page.waitForTimeout(800)
   await slot(berth)
   await page.waitForTimeout(3000)
   const seat = await state()
-  check(size.name, 'the ship\'s slot pressed while it is raised: seated, the Voidsiren down and out of sight', seat.seat === 'sailfin' && seat.cockpit && !seat.up && !seat.tines && !seat.instrument && !seat.play, JSON.stringify(seat))
+  check(size.name, 'closed, and the ship\'s slot pressed: seated, the Voidsiren out of sight', seat.seat === 'sailfin' && seat.cockpit && !seat.up && !seat.tines && !seat.instrument && !seat.play, JSON.stringify(seat))
   if (!size.touch) { await page.keyboard.press('e'); await page.waitForTimeout(600); const s = await state(); check(size.name, 'E in the seat raises nothing', s.seat === 'sailfin' && !s.up && !s.instrument, JSON.stringify(s)) }
   await shot('3-seated')
   await slot(berth)
@@ -162,8 +161,8 @@ for (const size of process.env.SEAT ? [{ name: '390x844', w: 390, h: 844, touch:
   const back = await state()
   check(size.name, 'its own slot pressed from the seat: out, and it is in hand, down', !back.seat && back.instrument && back.play && !back.up, JSON.stringify(back))
   await press()
-  check(size.name, 'and it can be raised', (await state()).up)
-  await shot('4-raised-again')
+  check(size.name, 'and it can be played', (await state()).up)
+  await shot('4-played-again')
   const all = await kept(page)
   check(size.name, 'nothing kept names it', !/\b1010\b/.test(all.replace(/"[0-9a-f]{64,}"/g, '')) && !/voidsiren/i.test(all))
   const now = (await bar(page)).hotbar
@@ -178,7 +177,7 @@ for (const size of process.env.SEAT ? [{ name: '390x844', w: 390, h: 844, touch:
 }
 
 for (const size of process.env.MEASURE || process.env.SEAT ? [] : SIZES) {
-  const { ctx, page, fetched, errors, sent } = await open(size, '?voidsiren=1')
+  const { ctx, page, fetched, errors, sent } = await open(size, '?voidsiren=1', Number(process.env.SHARP ?? 2))
   const shot = async (name, clip) => { await still(page); await page.waitForTimeout(250); await page.screenshot({ path: `${OUT}/${size.name}-${name}.png`, timeout: 180_000, ...(clip ? { clip } : {}) }) }
   const b = await bar(page), at = b.hotbar.indexOf(1010)
   check(size.name, 'the link puts one on the bar', at >= 0 && b.hotbar.filter((x) => x === 1010).length === 1, JSON.stringify(b.hotbar))
@@ -191,158 +190,204 @@ for (const size of process.env.MEASURE || process.env.SEAT ? [] : SIZES) {
   await choose(page, at)
   await page.waitForFunction(() => document.querySelector('.terrain-held--voidsiren canvas'), null, { timeout: 90_000 })
   await page.waitForTimeout(5000)
-  await shot('held')
+  await listen(page)
+  await shot('closed')
   if (size.touch) {
     // It is placed by marks of its own (voidsiren.css): they are where the thumbs' controls really stand.
     const m = await page.evaluate(() => {
-      const r = (s) => document.querySelector(s).getBoundingClientRect(), stick = r('.voidsiren__mark--stick'), ring = r('.walkstick-home .walkstick__plate'), col = r('.voidsiren__mark--column'), smash = r('.terrain-tools__slot--smash'), play = r('.terrain-act--play'), jump = r('.touchpad__key--jump')
+      const r = (s) => document.querySelector(s).getBoundingClientRect(), stick = r('.voidsiren__mark--stick'), ring = r('.walkstick-home .walkstick__plate'), col = r('.voidsiren__mark--column'), smash = r('.terrain-tools__slot--smash'), play = r('.terrain-act--play'), jump = r('.walkside')
       return { ring: Math.max(...['left', 'top', 'right', 'bottom'].map((k) => Math.abs(stick[k] - ring[k]))), left: Math.min(smash.left, play.left, jump.left) - col.left, top: Math.min(smash.top, jump.top) - col.top }
     })
-    check(size.name, 'it keeps clear of the controls where they are', m.ring < 2.5 && Math.abs(m.left) < 1.5 && m.top > -1.5 && m.top < 8, JSON.stringify(m))
+    check(size.name, 'in the hand it keeps clear of the controls where they are', m.ring < 2.5 && Math.abs(m.left) < 1.5 && m.top > -1.5 && m.top < 8, JSON.stringify(m))
   }
-  const bx = await page.locator('.terrain-hotbar').boundingBox()
-  await shot('hotbar', { x: Math.max(0, bx.x - 10), y: bx.y - 60, width: Math.min(size.w, bx.width + 20), height: bx.height + 70 })
-  // Raised, as a hand would.
-  if (size.touch) await page.locator('.terrain-act--play').tap({ timeout: 10_000 }); else await page.keyboard.press('e')
-  await page.waitForTimeout(1500)
-  check(size.name, size.touch ? 'PLAY raises it' : 'E raises it', await playing(page))
-  await shot('playing')
-  // One tine touched where it is drawn, and the picture taken while it rings.
-  const spot = await page.evaluate(() => { const r = document.querySelector('.voidsiren__fan').getBoundingClientRect(), k = [...document.querySelectorAll('.voidsiren__key')].map((e) => [r.left + parseFloat(e.style.left), r.top + parseFloat(e.style.top)]); return k })
   const press = (x, y) => (size.touch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y))
-  await page.evaluate(() => { window.__heard = 0; const p = OscillatorNode.prototype, was = p.start; p.start = function (...a) { window.__heard++; return was.apply(this, a) } })
-  // The clock the drawing reads stops 90 ms after the touch: a slow picture still shows the tine ringing.
+  const cdp = await ctx.newCDPSession(page), fingers = (type, at) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at.map(([id, x, y]) => ({ id, x, y })) })
+  // Where you are in cyberspace, from where you were first: the drawing's own middle moves along as a walk is written down.
+  const eye = () => page.evaluate(async () => { const [{ walkFrac: f }, { useCyberspace }] = await Promise.all([import('/src/lib/walkEye.ts'), import('/src/store/useCyberspace.ts')]), c = useCyberspace.getState().cursor, o = (window.__from ??= c); return ['x', 'y', 'z'].map((k) => Number(c[k] - o[k]) + f[k]) })
+  const far = (a, b) => Math.hypot(...a.map((v, k) => v - b[k]))
+  const locked = () => page.evaluate(() => !!document.pointerLockElement)
+  const slotAt = async () => { const r = await page.locator('.terrain-hotbar .terrain-slot').nth(at).boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2] }
+  const isOpen = async () => (await playing(page)) && await page.locator('.voidsiren__play').count() === 1
+  await until(page, async () => (await import('/src/store/useWalk.ts')).useWalk.getState().behind === 0, 20_000)
+  if (!process.env.QUIET) {
+  let before = await hud(page)
+
+  // Opened as a hand would, and the very first press after it is on a pad.
+  if (size.touch) await page.locator('.terrain-act--play').tap({ timeout: 10_000 })
+  else {
+    await page.mouse.click(size.w / 2, size.h * 0.4)
+    const caught = await until(page, () => !!document.pointerLockElement, 8000)
+    check(size.name, 'the mouse is caught in GO before it opens, as ever', caught)
+    await page.waitForTimeout(6000)
+    before = await hud(page)
+    await page.keyboard.press('e')
+  }
+  await page.waitForSelector('.voidsiren__pads .mpad', { timeout: 20_000 })
+  const spots = await padAt(page)
+  await press(spots[5].x, spots[5].y)
+  await page.waitForTimeout(300)
+  const first = await tines(page)
+  check(size.name, size.touch ? 'PLAY opens it, and the first touch plays' : 'E opens it, and the first click plays', await isOpen() && first.length === 1 && first[0] === PLAIN[5], JSON.stringify(first))
+  if (!size.touch) check(size.name, 'the mouse is free', !(await locked()))
+  await page.waitForTimeout(2600)
+  await shot('open')
+
+  // Everything else is out of sight and takes no press.
+  const seenStill = (await hud(page)).filter((s) => s.endsWith(' seen'))
+  check(size.name, 'everything else is out of sight', seenStill.length === 0, seenStill.slice(0, 4).join('; '))
+  const lay = await page.evaluate(() => {
+    const r = (s) => document.querySelector(s).getBoundingClientRect(), box = r('.terrain-held--voidsiren'), pads = r('.voidsiren__pads'), x = r('.voidsiren__close'), least = [...document.querySelectorAll('.voidsiren__pads .mpad')].map((e) => e.getBoundingClientRect()).reduce((m, b) => [Math.min(m[0], b.width), Math.min(m[1], b.height)], [1e9, 1e9])
+    const under = document.elementFromPoint(x.left + 13, x.top + 13)
+    return { gap: Math.round(pads.top - box.bottom), top: Math.round(box.top), tall: Math.round(box.height), wide: Math.round(box.width), pads: [pads.left, innerWidth - pads.right, innerHeight - pads.bottom].map(Math.round), close: [x.left, x.top].map(Math.round), closeOver: Math.round(Math.max(pads.top - x.bottom, x.top - pads.bottom)), closeFree: under?.classList.contains('voidsiren__close'), least: least.map(Math.round) }
+  })
+  check(size.name, 'it stands whole over the pads, the pads and the ✕ whole on the screen', lay.gap >= 6 && lay.top >= 4 && Math.min(...lay.pads) >= 0 && lay.closeFree && lay.closeOver >= 9, JSON.stringify(lay))
+  if (size.touch) check(size.name, 'every pad is a thumb wide', lay.least[0] >= 44 && lay.least[1] >= 44, lay.least.join('x'))
+  const cursors = size.touch ? null : await page.evaluate(([x, y]) => { const c = (e) => getComputedStyle(e).cursor; return [c(document.elementFromPoint(x, y)), c(document.elementFromPoint(20, 20))] }, [spots[5].x, spots[5].y])
+  if (cursors) check(size.name, 'the pointer is there, over a pad and beside', cursors.every((c) => c !== 'none'), cursors.map((c) => c.slice(0, 40)).join(' | '))
+
+  // Every pad, plain, then each with the sharp tapped before it.
+  const wrong = []
+  const want = async (what, ...n) => { await page.waitForTimeout(130); const got = await tines(page); if (JSON.stringify(got) !== JSON.stringify(n)) wrong.push(`${what}: ${JSON.stringify(got)} for ${JSON.stringify(n)}`) }
+  for (let i = 0; i < 12; i++) { await press(spots[i].x, spots[i].y); await want(`pad ${i}`, PLAIN[i]) }
+  for (let i = 0; i < 11; i++) { await press(spots[12].x, spots[12].y); await press(spots[i].x, spots[i].y); await want(`sharp, pad ${i}`, PLAIN[i] + 1) }
+  check(size.name, `every pad ${size.touch ? 'touched' : 'clicked'} plays its own tine, plain and sharp`, wrong.length === 0, wrong.join('; '))
+  if (size.touch) {
+    const [a, b, s] = [spots[1], spots[8], spots[12]]
+    await fingers('touchStart', [[1, a.x, a.y], [2, b.x, b.y]]); await page.waitForTimeout(200); await fingers('touchEnd', [])
+    const two = (await tines(page)).sort((x, y) => x - y)
+    check(size.name, 'two fingers at once play two notes', JSON.stringify(two) === JSON.stringify([PLAIN[1], PLAIN[8]]), JSON.stringify(two))
+    await fingers('touchStart', [[1, s.x, s.y]]); await page.waitForTimeout(80)
+    for (const p of [a, b]) { await fingers('touchStart', [[1, s.x, s.y], [3, p.x, p.y]]); await page.waitForTimeout(80); await fingers('touchEnd', [[3, p.x, p.y]]); await page.waitForTimeout(80) }
+    await fingers('touchEnd', []); await page.waitForTimeout(150)
+    const held = await tines(page)
+    check(size.name, 'the sharp held under one thumb raises every note of the other', JSON.stringify(held) === JSON.stringify([PLAIN[1] + 1, PLAIN[8] + 1]), JSON.stringify(held))
+  } else {
+    const keys = ['Backquote', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0', 'Minus']
+    for (const k of keys) { await page.keyboard.press(k); await page.waitForTimeout(60) }
+    await page.keyboard.down('Shift')
+    for (const k of keys) { await page.keyboard.press(k); await page.waitForTimeout(60) }
+    await page.keyboard.up('Shift')
+    await page.waitForTimeout(150)
+    const got = await tines(page)
+    check(size.name, 'the keys ` 1 to 9 0 - play the same, Shift the sharps, and no slot is chosen', JSON.stringify(got) === JSON.stringify([...PLAIN, ...PLAIN.slice(0, 11).map((n) => n + 1)]) && (await bar(page)).slot === at, JSON.stringify(got))
+  }
+  check(size.name, 'no melody lock hears any of it', (await page.evaluate(() => window.__locks)) === 0)
+
+  // Nobody walks or turns, whatever is pressed beside the pads; no press takes the mouse.
+  const stood = await eye(), looked = await pose(page)
+  if (size.touch) {
+    const sx = 75, sy = size.h * 0.5
+    await fingers('touchStart', [[1, sx, sy]]); for (let i = 1; i <= 6; i++) { await fingers('touchMove', [[1, sx + i * 14, sy - i * 8]]); await page.waitForTimeout(60) }
+    await page.waitForTimeout(800); await fingers('touchEnd', [])
+  } else {
+    for (const [x, y] of [[size.w * 0.2, size.h * 0.4], [size.w / 2, size.h * 0.3], [size.w * 0.85, size.h * 0.6]]) { await page.mouse.click(x, y); await page.waitForTimeout(250) }
+    await page.mouse.move(300, 200); await page.mouse.down(); await page.mouse.move(520, 260, { steps: 6 }); await page.mouse.up()
+    for (const k of ['w', 'a', 'd', ' ', 'c']) { await page.keyboard.down(k); await page.waitForTimeout(350); await page.keyboard.up(k) }
+    await page.waitForTimeout(500)
+    check(size.name, 'no click takes the mouse', !(await locked()))
+  }
+  const now = await pose(page)
+  check(size.name, 'nobody walks and the view keeps still', far(stood, await eye()) < 1e-6 && now.every((v, i) => Math.abs(v - looked[i]) < 1e-6) && await isOpen(), `${far(stood, await eye())}`)
+
+  // A note as it rings, caught 90 ms after the press: the clock the drawing reads stops there, and the pad's light.
   await page.evaluate(() => { const real = performance.now.bind(performance); let at = 0; window.__run = () => { performance.now = real }; addEventListener('pointerdown', () => { const t = real(); performance.now = () => { const n = real(); at = Math.min(n, t + 90); return at } }, { capture: true, once: true }) })
-  await press(spot[14][0], spot[14][1] - 22)
+  await press(spots[4].x, spots[4].y)
+  await page.evaluate(() => { for (const a of document.getAnimations()) if (a.animationName === 'mpad-light') { a.pause(); a.currentTime = 120 } })
   await page.waitForTimeout(1200)
-  await page.screenshot({ path: `${OUT}/${size.name}-lit.png`, timeout: 180_000 })
-  await page.evaluate(() => window.__run())
-  check(size.name, 'a touch on a tine sounds', (await page.evaluate(() => window.__heard)) >= 1)
-  if (size.touch) {
-    // One thumb on the stick, the other on a tine.
-    const cdp = await ctx.newCDPSession(page), send = (type, at) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at.map(([id, x, y]) => ({ id, x, y })) })
-    const r = await page.locator('.walkstick-home').boundingBox(), sx = r.x + r.width / 2, sy = r.y + r.height / 2, first = spot[0]
-    // Raised, the stick stands over the instrument: clear of its yoke (the box's top edge is where that may begin), the ✕ and the chips.
-    const clear = await page.evaluate(() => {
-      const q = (s) => [...document.querySelectorAll(s)].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0), ring = q('.walkstick-home .walkstick__plate')[0]
-      const foot = parseFloat(getComputedStyle(document.querySelector('.voidsiren__mark--raised')).bottom), yoke = innerHeight - foot - Math.min((340 * innerWidth) / 390, innerHeight / 2 - 12 - foot)
-      const hits = [...document.querySelectorAll('button, .chainstatus')].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && getComputedStyle(e).visibility !== 'hidden' && r.left < ring.right && r.right > ring.left && r.top < ring.bottom && r.bottom > ring.top }).map((e) => e.className)
-      return { over: Math.round(yoke - ring.bottom), wide: Math.round(ring.width), hits }
-    })
-    if (size.side) check(size.name, 'the stick stays where it was, left of every tine and clear of everything', Math.min(...spot.map((p) => p[0])) > sx + 60 && clear.wide >= 90 && clear.hits.length === 0, JSON.stringify(clear))
-    else check(size.name, 'the stick stands over the yoke, clear of everything, its size kept', clear.over >= 4 && clear.over < 24 && clear.wide >= 90 && clear.hits.length === 0, JSON.stringify(clear))
-    const top = await page.evaluate(() => { const e = document.querySelector('.voidsiren__close'), r = e.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2), map = document.querySelector('.compassdock'), m = map?.getBoundingClientRect(); return { close: at === e, tines: [...document.querySelectorAll('.voidsiren__key')].filter((k) => { const b = k.parentElement.getBoundingClientRect(), x = b.left + parseFloat(k.style.left), y = b.top + parseFloat(k.style.top) - 6; return document.elementFromPoint(x, y)?.tagName !== 'polygon' || (m && getComputedStyle(map).visibility !== 'hidden' && x > m.left && y < m.bottom) }).length } })
-    const order = await page.evaluate(() => { const z = (s) => { let top = 0; for (let e = document.querySelector(s); e && !e.matches('.app'); e = e.parentElement) { const v = parseInt(getComputedStyle(e).zIndex); if (!Number.isNaN(v)) top = v } return top }; return [z('.walkstick-home .walkstick__plate'), z('.terrain-held--voidsiren')] })
-    if (size.side) check(size.name, 'the resting stick is over the instrument, seen whole', order[0] > order[1], order.join(' over '))
-    check(size.name, 'nothing stands over the ✕ or a tine', top.close && top.tines === 0, JSON.stringify(top))
-    await send('touchStart', [[1, sx, sy]]); await send('touchMove', [[1, sx, sy - 44]]); await page.waitForTimeout(400)
-    const live = await page.evaluate(() => { const r = document.querySelector('.walkstick__base').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })
-    check(size.name, 'the live ring is where the thumb landed', Math.hypot(live[0] - sx, live[1] - sy) < 6, `${live.map(Math.round)} for ${Math.round(sx)},${Math.round(sy)}`)
-    const n = await page.evaluate(() => window.__heard)
-    await send('touchStart', [[1, sx, sy - 44], [2, first[0], first[1] - 12]]); await page.waitForTimeout(400)
-    const both = await page.evaluate(async () => { const w = (await import('/src/store/useWalk.ts')).useWalk.getState(); return { stick: document.querySelector('.walkstick__base').classList.contains('is-on'), walks: w.open !== null || w.behind > 0 } })
-    check(size.name, 'the stick walks while the other thumb plays', both.stick && both.walks && (await page.evaluate(() => window.__heard)) > n && await playing(page), JSON.stringify(both))
-    // Walking, STOP is there: a second finger on each button of the row, and on the longest tines' very points.
-    const tap = async (x, y) => { await send('touchStart', [[1, sx, sy - 44], [5, x, y]]); await send('touchEnd', [[5, x, y]]); await page.waitForTimeout(40) }
-    await send('touchEnd', [[2, first[0], first[1] - 12]])
-    check(size.name, 'STOP is there as you walk', await until(page, () => !!document.querySelector('.terraindock__btn--stop'), 20_000))
-    const taps = await rowTaps(page, tap)
-    check(size.name, 'every button of the bottom row takes its own taps, whole', taps.names.length >= 6 && taps.names.some((s) => /stop/i.test(s)) && taps.bad.length === 0, `${taps.names.join(', ')}${taps.bad.length ? `; not: ${taps.bad.join('; ')}` : ''}`)
-    const low = [...spot].sort((a, b) => b[1] - a[1]).slice(0, 2), quietBefore = await page.evaluate(() => window.__heard)
-    for (const [x, y] of low) { await tap(x, y - 1); await page.waitForTimeout(150) }
-    check(size.name, 'a tine sounds at its lowest point', (await page.evaluate(() => window.__heard)) >= quietBefore + 2)
-    await page.evaluate(async () => { const w = (await import('/src/store/useWalk.ts')).useWalk, was = w.getState().stopPressed; window.__stopped = 0; w.setState({ stopPressed: () => { window.__stopped++; was() } }) })
-    const stop = await page.locator('.terraindock__btn--stop').boundingBox({ timeout: 10_000 }).catch(() => null)
-    if (stop) await tap(stop.x + stop.width / 2, stop.y + 3)
-    check(size.name, 'STOP stops the walk while it is raised', !!stop && (await page.evaluate(() => window.__stopped)) === 1 && await playing(page))
-    await send('touchStart', [[1, sx, sy - 44], [2, first[0], first[1] - 12]])
-    await shot('walking')
-    await send('touchEnd', []); await page.waitForTimeout(400)
-    check(size.name, 'and let go, it stops', !(await page.evaluate(() => document.querySelector('.walkstick__base').classList.contains('is-on'))))
-  }
-  // Looking round over it, and walking.
-  const from = await pose(page), wx = size.w / 2, wy = size.h * 0.3
-  if (size.touch) {
-    const cdp = await ctx.newCDPSession(page), send = (type, x) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === null ? [] : [{ id: 3, x, y: wy }] })
-    await send('touchStart', wx)
-    for (let i = 1; i <= 6; i++) { await send('touchMove', wx + i * 15); await page.waitForTimeout(40) }
-    await send('touchEnd', null)
-  } else { await page.mouse.move(wx, wy); await page.mouse.down(); await page.mouse.move(wx + 90, wy, { steps: 6 }); await page.mouse.up() }
-  await page.waitForTimeout(700)
-  const to = await pose(page)
-  check(size.name, 'a drag on the scene looks round while raised', from.some((v, i) => Math.abs(v - to[i]) > 0.01))
-  check(size.name, 'and it stays raised', await playing(page))
-  const eye = () => page.evaluate(async () => { const e = await import('/src/lib/walkEye.ts'); return [e.walkEye.x + e.walkFrac.x, e.walkEye.y + e.walkFrac.y, e.walkEye.z + e.walkFrac.z] })
-  if (!size.touch) {
-    // Read as it goes: a finished step can bring the eye's numbers back to where they began.
-    const a = await eye(); let far = 0
-    await page.keyboard.down('w')
-    for (let i = 0; i < 12; i++) { await page.waitForTimeout(150); const b = await eye(); far = Math.max(far, Math.hypot(...a.map((v, k) => v - b[k]))) }
-    await page.keyboard.up('w')
-    await page.keyboard.down('w')
-    check(size.name, 'STOP is there as you walk', await until(page, () => !!document.querySelector('.terraindock__btn--stop'), 20_000))
-    const taps = await rowTaps(page, (x, y) => page.mouse.click(x, y))
-    await page.keyboard.up('w')
-    check(size.name, 'every button of the bottom row takes its own clicks, whole', taps.names.length >= 6 && taps.names.some((s) => /stop/i.test(s)) && taps.bad.length === 0, `${taps.names.join(', ')}${taps.bad.length ? `; not: ${taps.bad.join('; ')}` : ''}`)
-    const low = [...spot].sort((a, b) => b[1] - a[1]).slice(0, 2), quietBefore = await page.evaluate(() => window.__heard)
-    for (const [x, y] of low) { await press(x, y - 1); await page.waitForTimeout(150) }
-    check(size.name, 'a tine sounds at its lowest point', (await page.evaluate(() => window.__heard)) >= quietBefore + 2)
-    check(size.name, 'W walks while raised', far > 0.05 && await playing(page), `the eye moved ${far.toFixed(2)}`)
-    const n = await page.evaluate(() => window.__heard)
-    await page.keyboard.press('Digit3'); await page.waitForTimeout(400)
-    check(size.name, 'a note key sounds and leaves the slot', (await page.evaluate(() => window.__heard)) > n && (await bar(page)).slot === at)
-  }
-  await shot('turned')
+  await page.screenshot({ path: `${OUT}/${size.name}-note.png`, timeout: 180_000 })
+  await page.evaluate(() => { window.__run(); for (const a of document.getAnimations()) if (a.animationName === 'mpad-light') a.play() })
+  const ear = await (async () => { await press(spots[7].x, spots[7].y); return page.evaluate(() => window.__listen(400)) })()
+  check(size.name, 'and it is heard', ear.top > 0.01, `${ear.top}`)
+
+  // A red notice still shows, clear of the ✕ and the pads, and takes its own press.
+  const note = await page.evaluate(async () => {
+    const { setNotice } = await import('/src/hud/NoticeLine.tsx')
+    window.__pressed = 0
+    setNotice('probe', { words: 'THIS DEVICE CANNOT SAVE', label: 'Storage is full', tone: 'bad', Icon: () => null, press: () => { window.__pressed++ }, rank: 0, kind: 'probe' })
+    await new Promise((r) => setTimeout(r, 900))
+    const e = document.querySelector('.hudnotice--bad'); if (!e) return { there: false }
+    const r = e.getBoundingClientRect(), x = document.querySelector('.voidsiren__close').getBoundingClientRect(), p = document.querySelector('.voidsiren__pads').getBoundingClientRect()
+    return { there: getComputedStyle(e).visibility === 'visible' && r.width > 0, x: r.left + r.width / 2, y: r.top + r.height / 2, clear: (r.right <= x.left || r.bottom <= x.top || r.left >= x.right || r.top >= x.bottom) && r.bottom < p.top }
+  })
+  if (note.there) await press(note.x, note.y)
+  check(size.name, 'a red notice still shows, clear of it all, and takes its press', note.there && note.clear && (await page.evaluate(() => window.__pressed)) === 1 && await isOpen(), JSON.stringify(note))
+  if (size.long) await shot('notice')
+  await page.evaluate(async () => (await import('/src/hud/NoticeLine.tsx')).setNotice('probe', null))
+
+  // Closed: all of it back as it was. Opened by its slot, closed each of the other ways.
+  await tines(page)
   if (size.touch) await page.locator('.voidsiren__close').tap(); else await page.keyboard.press('Escape')
-  await page.waitForTimeout(700)
-  check(size.name, size.touch ? 'the ✕ lowers it' : 'Esc lowers it', !(await playing(page)))
-  await shot('lowered')
-  if (size.brief) {
-    // GO opens VIEW from its corner nearest the tines, with the instrument raised.
-    check(size.name, 'raised again', await until(page, raised, 20_000)); await page.waitForTimeout(800)
-    const go = await page.locator('.terraindock__btn--go').boundingBox()
-    await page.touchscreen.tap(go.x + go.width - 9, go.y + 9)
-    check(size.name, 'GO opens VIEW while it is raised', await until(page, async () => (await import('/src/store/followView.ts')).useFollowView.getState().on, 20_000) && !(await playing(page)))
-  }
-  if (size.brief) { check(size.name, 'nothing sent names it', !/voidsiren|\b1010\b/i.test(JSON.stringify(sent.map((e) => [e.kind, e.tags, e.content]))), `${sent.length} tried`); check(size.name, 'no errors', errors.length === 0); await ctx.close(); continue }
-  await page.evaluate(async () => (await import('/src/store/useVoidsiren.ts')).raiseVoidsiren(true))
-  await page.waitForTimeout(500)
-  await choose(page, (at + 1) % b.hotbar.length)
   await page.waitForTimeout(1500)
-  check(size.name, 'another slot lowers and quiets it', !(await playing(page)) && !(await page.evaluate(async () => (await import('/src/lib/voidsiren/voice.ts')).voiceOpen())))
+  const after = await hud(page), odd = after.filter((s) => !before.includes(s)).concat(before.filter((s) => !after.includes(s)))
+  check(size.name, `${size.touch ? 'the ✕' : 'Esc'} closes it, and everything is back exactly as it was`, !(await playing(page)) && await page.locator('.voidsiren__play').count() === 0 && odd.length === 0, odd.slice(0, 6).join('; '))
+  await page.evaluate(() => document.exitPointerLock?.()); await page.waitForTimeout(500)
+  await press(...await slotAt()); await page.waitForTimeout(1200)
+  check(size.name, 'its slot pressed again opens it', await isOpen())
+  if (!size.touch) {
+    await page.keyboard.press('e'); await page.waitForTimeout(900)
+    check(size.name, 'E closes it', !(await playing(page)))
+    await page.evaluate(() => document.exitPointerLock?.()); await page.waitForTimeout(500)
+    await page.locator('.terrain-act--play').click(); await page.waitForTimeout(900)
+    check(size.name, 'PLAY clicked opens it', await isOpen())
+    await page.locator('.voidsiren__close').click(); await page.waitForTimeout(900)
+    check(size.name, 'the ✕ closes it', !(await playing(page)))
+    // Opened in the middle of a walk: it ends there.
+    await page.keyboard.down('w'); await page.waitForTimeout(900); await page.keyboard.press('e')
+  } else {
+    await page.locator('.voidsiren__close').tap(); await page.waitForTimeout(900)
+    const r = await page.locator('.walkstick-home').boundingBox(), sx = r.x + r.width / 2, sy = r.y + r.height / 2, b = await page.locator('.terrain-act--play').boundingBox()
+    await fingers('touchStart', [[1, sx, sy]]); await fingers('touchMove', [[1, sx, sy - 44]]); await page.waitForTimeout(900)
+    await fingers('touchStart', [[1, sx, sy - 44], [2, b.x + b.width / 2, b.y + b.height / 2]]); await fingers('touchEnd', [[2, b.x + b.width / 2, b.y + b.height / 2]])
+  }
+  await page.waitForTimeout(1500)
+  const a1 = await eye(); await page.waitForTimeout(1500); const a2 = await eye()
+  const over = await page.evaluate(async () => { const w = (await import('/src/store/useWalk.ts')).useWalk.getState(), h = await import('/src/store/walkHold.ts'); return { holding: h.holding(), behind: w.behind } })
+  check(size.name, 'opened in the middle of a walk, the walk ends there', await isOpen() && far(a1, a2) < 1e-6 && !over.holding, `${far(a1, a2)} ${JSON.stringify(over)}`)
+  if (size.touch) await fingers('touchEnd', []); else await page.keyboard.up('w')
+  if (size.touch) await page.locator('.voidsiren__close').tap(); else await page.keyboard.press('e')
+  await page.waitForTimeout(900)
+  const b1 = await eye()
+  if (size.touch) { const r = await page.locator('.walkstick-home').boundingBox(), sx = r.x + r.width / 2, sy = r.y + r.height / 2; await fingers('touchStart', [[1, sx, sy]]); await fingers('touchMove', [[1, sx, sy - 44]]); await page.waitForTimeout(1200) } else { await page.keyboard.down('w'); await page.waitForTimeout(1200) }
+  const walked = await page.evaluate(async () => (await import('/src/store/walkHold.ts')).holding())
+  if (size.touch) await fingers('touchEnd', []); else await page.keyboard.up('w')
+  check(size.name, 'closed, you walk again', walked || far(b1, await eye()) > 0.05)
+  check(size.name, 'nothing sent names it', !/voidsiren|\b1010\b/i.test(JSON.stringify(sent.map((e) => [e.kind, e.tags, e.content]))), `${sent.length} tried`); check(size.name, 'no errors', errors.length === 0); await ctx.close(); continue
+  }
   // How soon it is quiet, listened to at its own way out. First with nothing done: a note rings on for over a second.
-  const press14 = async () => { await press(spot[14][0], spot[14][1] - 22); return page.evaluate(() => window.__listen(120)) }
+  const press14 = async () => { const p = (await padAt(page))[9]; await press(p.x, p.y); return page.evaluate(() => window.__listen(120)) }
   // Asked again until it is up: as every tool, it rests till the camera is home from VIEW (store/followView.ts toolsRest).
-  const up = async () => { await choose(page, at); await page.waitForTimeout(1200); await until(page, raised, 60_000); await page.waitForSelector('.voidsiren__fan polygon', { state: 'attached', timeout: 20_000 }); await page.waitForTimeout(600); await page.waitForFunction(() => !document.pointerLockElement, null, { timeout: 20_000 }) }
+  const up = async () => { await choose(page, at); await page.waitForTimeout(1200); await until(page, raised, 60_000); await page.waitForSelector('.voidsiren__play', { state: 'attached', timeout: 20_000 }); await page.waitForTimeout(600); await page.waitForFunction(() => !document.pointerLockElement, null, { timeout: 20_000 }) }
   await up()
-  const sounds = await page.evaluate(() => window.__heard), spotIs = await page.evaluate(([x, y]) => `${document.elementFromPoint(x, y)?.tagName}, sound ${window.__ear?.context.state}`, [spot[14][0], spot[14][1] - 22])
   const on = await press14(), ringing = await page.evaluate(() => window.__listen(1000))
-  check(size.name, 'left alone, a note rings on', on.top > 0.02 && ringing.last > 700, `loudest ${on.top}, heard to ${ringing.last} ms; ${await page.evaluate(() => window.__heard) - sounds} sounds begun, on ${spotIs}`)
+  check(size.name, 'left alone, a note rings on', on.top > 0.02 && ringing.last > 700, `loudest ${on.top}, heard to ${ringing.last} ms`)
   await page.waitForTimeout(13000)
   // All in the page, so nothing waits on this script: a tine touched, and `after` ms on, still sounding, `how` is done.
   // 300: the note itself. 4500: the note is over and only its long echo is left.
   const quiet = async (what, how, after = 300) => {
     await page.evaluate(async () => {
-      const [pad, t, v, voice] = await Promise.all([import('/src/store/padMode.ts'), import('/src/store/useTerrain.ts'), import('/src/store/useVoidsiren.ts'), import('/src/lib/voidsiren/voice.ts')])
+      const [pad, t, v, voice, view] = await Promise.all([import('/src/store/padMode.ts'), import('/src/store/useTerrain.ts'), import('/src/store/useVoidsiren.ts'), import('/src/lib/voidsiren/voice.ts'), import('/src/store/viewToggle.ts')])
       // What is so the moment GO is left: a player past the tour is brought straight back to it (store/mainOrView.ts).
       window.__leave = () => { pad.leaveTerrain(); window.__left = { inGo: t.useTerrain.getState().active, sounding: voice.voiceOpen() } }
+      window.__view = view.pressView
       window.__state = () => ({ raised: v.voidsirenPlaying(), sounding: voice.voiceOpen(), tines: !!document.querySelector('.voidsiren__play') })
     })
-    await page.evaluate(([x, y, kind, after]) => {
-      const el = document.querySelector('.voidsiren__fan polygon')
-      for (const t of ['pointerdown', 'pointerup']) el.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerId: 78, clientX: x, clientY: y }))
+    await page.evaluate(([kind, after]) => {
+      // A finger the browser does not know of: there is nothing of it to let go.
+      const pad = document.querySelector('.voidsiren__pads .mpad[data-pad="9"]')
+      pad.releasePointerCapture = () => {}
+      pad.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 78 }))
       const heard = []
       const look = setInterval(() => heard.push([performance.now(), window.__peak()]), 8)
       window.__quiet = null
       setTimeout(() => {
         const at = performance.now()
         if (kind === 'hide') window.__hide(true)
-        else if (kind === 'view') document.querySelector('.terraindock__btn--go').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 79 }))
-        else if (kind === 'key') window.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', code: 'KeyV', bubbles: true, cancelable: true }))
+        else if (kind === 'view') window.__view()
+        else if (kind === 'key') window.__view()
         else window.__leave()
         setTimeout(() => { clearInterval(look); const loud = heard.filter(([, p]) => p > 0.0005); window.__quiet = { before: Math.max(0, ...heard.filter(([t]) => t <= at && t > at - 120).map(([, p]) => p)), last: Math.round((loud.at(-1)?.[0] ?? 0) - at) } }, 2500)
       }, after)
-    }, [spot[14][0], spot[14][1] - 22, how, after])
+    }, [how, after])
     await page.waitForFunction(() => window.__quiet, null, { timeout: 60_000 })
     const r = await page.evaluate(() => window.__quiet)
     check(size.name, what, r.before > (after > 1000 ? 0.002 : 0.01) && r.last > -100 && r.last < 250, `at ${r.before.toFixed(3)} as it was done, last heard ${r.last} ms after`)
@@ -435,9 +480,9 @@ if (process.env.MEASURE) {
       await raise(false)
       await choose(page, slot)
       await page.waitForTimeout(1200)
-      if (up) { await raise(true); await page.waitForSelector('.voidsiren__fan polygon', { timeout: 20_000, state: 'attached' }).catch(() => check('390x844', `${what}: the tines are up`, false)) }
+      if (up) { await raise(true); await page.waitForSelector('.voidsiren__play', { timeout: 20_000, state: 'attached' }).catch(() => check('390x844', `${what}: the tines are up`, false)) }
       await page.waitForTimeout(1200)
-      if (typeof how === 'number') await page.evaluate((ms) => { let i = 0; const k = [...document.querySelectorAll('.voidsiren__key')], r = document.querySelector('.voidsiren__fan').getBoundingClientRect(); window.__play = setInterval(() => { const e = k[(i++ * 4) % 19], el = document.querySelector('.voidsiren__fan polygon'); for (const t of ['pointerdown', 'pointerup']) el?.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerId: 77, clientX: r.left + parseFloat(e.style.left), clientY: r.top + parseFloat(e.style.top) - 20 })) }, ms) }, how)
+      if (typeof how === 'number') await page.evaluate((ms) => { let i = 0; const k = [...document.querySelectorAll('.voidsiren__pads .mpad[data-pad]')]; window.__play = setInterval(() => { const e = k[(i++ * 5) % 12]; e.releasePointerCapture = () => {}; e.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 77 })) }, ms) }, how)
       const r = all.get(what) ?? { d: [], busy: 0, script: 0, long: 0 }
       all.set(what, r)
       await page.evaluate(() => { window.__long = 0 })

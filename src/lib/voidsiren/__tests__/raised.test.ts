@@ -15,7 +15,7 @@ describe('raising the Voidsiren', () => {
     raiseVoidsiren()
     expect(voidsirenPlaying()).toBe(false)
   })
-  it('a mouse the scene holds is let go as it is raised, not a frame later: the first click is on a tine', () => {
+  it('a mouse the scene holds is let go as it opens, not a frame later: the first click is on a pad', () => {
     const exitPointerLock = vi.fn()
     vi.stubGlobal('document', { pointerLockElement: { tagName: 'CANVAS' }, exitPointerLock, documentElement: { setAttribute() {}, removeAttribute() {} } })
     raiseVoidsiren(true)
@@ -26,7 +26,7 @@ describe('raising the Voidsiren', () => {
     raiseVoidsiren(false)
     expect(exitPointerLock).toHaveBeenCalledTimes(1)
   })
-  it('covered or put away while raised: down, and it stays down when it is back', () => {
+  it('covered or put away while it is played: closed, and it stays closed when it is back', () => {
     voidsirenReady(true)
     raiseVoidsiren(true)
     voidsirenReady(false)

@@ -1,8 +1,7 @@
-/* The Voidsiren in your hand (terrain/voidsiren/HeldVoidsiren.tsx). Fetched with it, the first time it is held.
-   Its box is the lower half of the scene: from the screen's foot to just under the cross, so nothing of it is ever drawn
-   over the middle of the view. The carried block's own hiding rules (.terrain-held) hold. */
-.terrain-held.terrain-held--voidsiren,
-.voidsiren__play {
+/* The Voidsiren in your hand and as it is played (terrain/voidsiren/HeldVoidsiren.tsx). Fetched with it, the first time
+   it is held. In the hand its box is the lower half of the scene: from the screen's foot to just under the cross, so
+   nothing of it is ever drawn over the middle of the view. The carried block's own hiding rules (.terrain-held) hold. */
+.terrain-held.terrain-held--voidsiren {
   position: fixed;
   left: 0;
   right: 0;
@@ -11,87 +10,77 @@
   width: auto;
   height: calc(50dvh - 12px);
   perspective: none;
+  overflow: hidden;
+  animation: voidsiren-held 160ms ease-out;
 }
-.terrain-held.terrain-held--voidsiren { overflow: hidden; }
 .voidsiren__view { width: 100%; height: 100%; }
-/* Where its lowest point stands: held, behind the hotbar's top edge; raised, over the bottom row (the hotbar steps aside). */
+/* Where its lowest point stands: behind the hotbar's top edge; and the foot its size is reckoned from (pose.ts). */
 .voidsiren__mark { position: absolute; left: 0; width: 1px; height: 0; visibility: hidden; }
 .voidsiren__mark--held { bottom: calc(var(--dock-top) + 2px); }
-.voidsiren__mark--raised { bottom: calc(var(--hotbar-bottom) + 6px); }
-/* The top edge of the bottom row of buttons, which always wins: the tines' touch area ends there. */
-.voidsiren__mark--row { bottom: calc(var(--dock-bottom) + var(--dock-row)); }
-/* The line just under the cross, its box's own top edge but on a phone on its side. */
-.voidsiren__mark--low { bottom: calc(50dvh - 12px); }
+.voidsiren__mark--size { bottom: calc(var(--hotbar-bottom) + 6px); }
 /* What it keeps clear of: the walk stick's ring at rest, and the right thumb's column (SMASH, SURVEY, PLAY) with JUMP and
    DOWN beside it, from the column's left edge and top (styles.css .terrain-tools). */
 .voidsiren__mark--stick { left: calc(var(--walkpad-left) + (var(--walkside-width) - 98px) / 2); bottom: calc(var(--walkside-bottom) + (var(--walkside-width) - 98px) / 2); width: 98px; height: 98px; }
 .voidsiren__mark--column { --col-w: 62px; left: calc(100% - var(--controls-right) - var(--walkside-width) - 8px - var(--col-w)); bottom: var(--tools-bottom); width: var(--col-w); height: 154px; }
 @media (max-width: 399px) { .voidsiren__mark--column { --col-w: 54px; } }
-/* A phone on its side has little room under the cross: its box is the whole screen, and raised it stands beside the
-   middle (pose.ts), where the map is, which steps aside as the thumbs' controls do. */
-@media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
-  .terrain-held.terrain-held--voidsiren, .voidsiren__play { height: 100dvh; }
-  .app:has(.voidsiren__play) .compassdock { visibility: hidden; pointer-events: none; }
-}
-/* It breathes at rest and bobs with a walk, as the Compiler does. Raised it is still: the tines are where they are drawn. */
+/* It breathes at rest and bobs with a walk, as the Compiler does. */
 .voidsiren__sway { width: 100%; height: 100%; animation: terrain-compiler-breathe 3.6s ease-in-out infinite alternate; }
 .terrain-held--voidsiren.is-walking .voidsiren__sway { animation: terrain-compiler-bob 460ms ease-in-out infinite alternate; }
-.terrain-held--voidsiren.is-raised .voidsiren__sway { animation: none; }
-@media (prefers-reduced-motion: reduce) { .terrain-held--voidsiren .voidsiren__sway { animation: none; } }
-
-/* Raised: only the fan of its tines takes a finger; the scene round it still looks. */
-.voidsiren__play { z-index: 100; pointer-events: none; }
-.voidsiren__fan { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-.voidsiren__fan polygon { fill: transparent; pointer-events: all; touch-action: none; cursor: pointer; outline: none; -webkit-tap-highlight-color: transparent; }
-.voidsiren__play { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-/* At the handle's end; on a phone, at the screen's edge (pose.ts closeRight). */
-.voidsiren__close { position: absolute; right: var(--close-right); top: 12px; pointer-events: auto; color: #fff; border-color: rgba(200, 245, 255, 0.45); background: rgba(3, 10, 16, 0.6); }
-/* What the thumbs' controls stood on is the tines' now: each steps aside in its place, and comes back in it. The stick
-   stays to walk with, moved (below). */
-.app:has(.voidsiren__play) :is(.terrain-tools, .terrain-hotbar, .walkside, .walklook, .terrain-hint, .walkstick-home--keys) { visibility: hidden !important; pointer-events: none !important; }
+@keyframes voidsiren-held { from { opacity: 0; } }
 
 /* In the hand, the stick's ring at rest is behind the instrument: both are at the foot of the page's order, and the
    instrument comes after it. The ring under a thumb is still over everything; and raised where the stick stays at the
    foot (a tablet), the ring at rest is over the instrument's scroll, to be seen. */
 .app:has(.terrain-held--voidsiren.is-shown:not(.is-raised)) .touchpad--mode-walk { z-index: 0; }
-/* Raised on a phone held upright, the stick goes up with it, in one movement (HeldVoidsiren.tsx RAISE_MS), to stand
-   over the yoke's left end: the instrument takes the whole width under it (pose.ts: 340 tall in a drawing 390 wide, no
-   taller than its box). The zone is then just the ring's own box, so a drag anywhere else looks round;
-   it is there at once, so a thumb is never early. A stick already
-   held stays under its thumb until it is let go (hud/WalkStick.tsx). */
-:root:not([data-hud-slide]) .app:has(.terrain-held--voidsiren) .touchpad--mode-walk { transition: bottom 160ms ease, translate 240ms cubic-bezier(0.36, 0, 0.64, 1); }
-@media (max-width: 767px) and (orientation: portrait) {
-  .app:has(.voidsiren__play) {
-    --void-foot: calc(var(--hotbar-bottom) + 6px);
-    --stick-rise: calc(var(--void-foot) + min(100vw * 340 / 390, 50dvh - 12px - var(--void-foot)) + 8px - var(--walkside-bottom) - 12px);
-  }
-  .app:has(.voidsiren__play) :is(.touchpad--mode-walk, .walkstick) { translate: var(--hud-shift-l) calc(-1 * var(--stick-rise)); }
-  .app:has(.voidsiren__play) .walkstick { height: var(--walkside-width); }
-  .app:has(.voidsiren__play) .touchpad--mode-walk { z-index: 0; }
-}
-@media (prefers-reduced-motion: reduce) { :root:not([data-hud-slide]) .app:has(.terrain-held--voidsiren) .touchpad--mode-walk { transition: none; } }
 
-/* With a keyboard, each tine's key under its point; a sharp's is Shift with the key before it. */
-.voidsiren__key { display: none; }
+/* Played: it floats upright over the pads, as large as the room there lets it be. --pads: how tall the pads stand. */
+.terrain-held--voidsiren.is-raised, .voidsiren__play { --pads: 219px; --pads-foot: max(4px, env(safe-area-inset-bottom, 0px)); --void-top: calc(env(safe-area-inset-top, 0px) + 12px); }
+.terrain-held.terrain-held--voidsiren.is-raised {
+  top: var(--void-top);
+  bottom: calc(var(--pads-foot) + var(--pads) + 12px);
+  height: auto;
+  width: min(100vw - 20px, (100dvh - var(--void-top) - var(--pads-foot) - var(--pads) - 12px) * 0.52);
+  margin-inline: auto;
+  z-index: 100;
+  overflow: visible;
+  animation: voidsiren-open 240ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.terrain-held--voidsiren.is-raised .voidsiren__sway { animation: voidsiren-float 5.2s ease-in-out infinite alternate; }
+@keyframes voidsiren-open { from { opacity: 0; translate: 0 26px; } }
+@keyframes voidsiren-float { from { transform: translateY(-4px) rotate(-0.35deg); } to { transform: translateY(5px) rotate(0.4deg); } }
+
+/* The pane over the scene: it takes every press the pads and the close do not. */
+.voidsiren__play { position: fixed; inset: 0; z-index: 101; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.voidsiren__pads { bottom: var(--pads-foot); }
+.voidsiren__close { position: absolute; right: calc(env(safe-area-inset-right, 0px) + 14px); top: var(--void-top); color: #fff; border-color: rgba(200, 245, 255, 0.45); background: rgba(3, 10, 16, 0.6); }
+
+/* A phone on its side has no height to spare: the pads in one row, low to high, as with a keyboard. */
+@media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
+  .terrain-held--voidsiren.is-raised, .voidsiren__play { --pads: 84px; }
+  .voidsiren__pads { width: min(800px, calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 8px)); }
+  .voidsiren__pads .mpads--bar { grid-template-columns: repeat(13, 1fr); grid-template-rows: 64px; gap: 4px; }
+  .voidsiren__pads .mpads--bar .mpad[data-pad] { grid-area: auto; }
+  .voidsiren__pads .mpads--bar .mpad--sharp { grid-area: 1 / 1 / 2 / 2; }
+}
 @media (hover: hover) and (pointer: fine) {
   /* A mouse and keys: no stick and no column of buttons to keep clear of. */
   .voidsiren__mark--stick, .voidsiren__mark--column { width: 0; }
-  .voidsiren__key {
-    position: absolute;
-    display: grid;
-    place-items: center;
-    width: 14px;
-    height: 14px;
-    margin: 3px 0 0 -7px;
-    font-size: 11px;
-    line-height: 1;
-    color: #fff;
-    text-shadow: 0 0 4px #000, 0 0 8px rgba(0, 0, 0, 0.8);
-    pointer-events: none;
-  }
-  .voidsiren__key.is-sharp { opacity: 0.7; filter: drop-shadow(0 0 3px #000); }
-  .voidsiren__play.is-sharp .voidsiren__key.is-sharp { opacity: 1; color: var(--accent, #7cffc4); }
-  .voidsiren__mark--raised { bottom: calc(var(--hotbar-bottom) + 22px); }
+  .voidsiren__mark--size { bottom: calc(var(--hotbar-bottom) + 22px); }
   /* A mouse has no thumb buttons: PLAY stays, with its key on it (styles.css hides the rest). */
   .app:not(:has(.voidsiren__play)) .terrain-tools.terrain-tools > .terrain-act--play.terrain-act--play { visibility: visible; pointer-events: auto; }
 }
+@media (hover: hover) and (pointer: fine) and (min-width: 860px) {
+  .terrain-held--voidsiren.is-raised, .voidsiren__play { --pads: 94px; }
+  /* By the pads, where the melody locks' own is. */
+  .voidsiren__close { right: calc(50% - 400px); top: auto; bottom: calc(var(--pads-foot) + var(--pads) + 12px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .terrain-held.terrain-held--voidsiren, .terrain-held.terrain-held--voidsiren.is-raised, .terrain-held--voidsiren .voidsiren__sway, .terrain-held--voidsiren.is-raised .voidsiren__sway { animation: none; }
+}
+
+/* While it is played, everything else of the screen is out of sight in its place, so all of it is back as it was: but
+   the scene, a dialog, a red notice (hud/NoticeLine.tsx) and the word that this device cannot save. */
+.app:has(.voidsiren__play) > :not(.scene-view, .terrain-held--voidsiren, .voidsiren__play, [aria-modal="true"]):not(:has([aria-modal="true"])),
+.app:has(.voidsiren__play) > :not(.scene-view, .terrain-held--voidsiren, .voidsiren__play, [aria-modal="true"]):not(:has([aria-modal="true"])) * { visibility: hidden !important; pointer-events: none !important; }
+.app.app:has(.voidsiren__play) > .instruments.instruments :is(.hudnotices:has(.hudnotice--bad), .hyperbar[data-mark="device"]),
+.app.app:has(.voidsiren__play) > .instruments.instruments :is(.hudnotices:has(.hudnotice--bad), .hyperbar[data-mark="device"]) * { visibility: visible !important; pointer-events: auto !important; }

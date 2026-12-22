@@ -2,7 +2,8 @@
  * MelodyPads.tsx: the notes a melody lock is made and played with: twelve pads
  * and a sharp (lib/melody/keys.ts), big enough for a thumb, each with its own
  * light, sounding the moment it is touched (pointerdown, never a click). Two
- * fingers play two notes. Nothing played here leaves the device.
+ * fingers play two notes. Nothing played here leaves the device. The Voidsiren
+ * is played on the same pads, silent of their own (`sound` null; terrain/voidsiren/).
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -13,7 +14,7 @@ import { holdNoteKeys } from './keyboard'
 /** A note lit from outside, as a melody is played back; `n` moves with each one, so the same note twice lights twice. */
 export interface Lit { midi: number; n: number }
 
-export function MelodyPads({ onNote, lit, disabled = false, bar = false }: { onNote: (midi: number) => void; lit?: Lit | null; disabled?: boolean; bar?: boolean }): JSX.Element {
+export function MelodyPads({ onNote, lit, disabled = false, bar = false, sound = playNote }: { onNote: (midi: number) => void; lit?: Lit | null; disabled?: boolean; bar?: boolean; sound?: ((midi: number) => void) | null }): JSX.Element {
   const [sharp, setSharp] = useState<Sharp>(NO_SHARP)
   // The sharp as it is this instant: two keys inside one frame must both read it right.
   const now = useRef(sharp)
@@ -21,14 +22,14 @@ export function MelodyPads({ onNote, lit, disabled = false, bar = false }: { onN
   // How often each pad was struck, so its light starts over each time.
   const [struck, setStruck] = useState<Record<number, { n: number; midi: number }>>({})
   const strike = useCallback((pad: number, midi: number): void => setStruck((s) => ({ ...s, [pad]: { n: (s[pad]?.n ?? 0) + 1, midi } })), [])
-  const latest = useRef({ onNote, disabled })
-  latest.current = { onNote, disabled }
+  const latest = useRef({ onNote, disabled, sound })
+  latest.current = { onNote, disabled, sound }
 
   const play = useCallback((pad: number): void => {
     if (latest.current.disabled) return
     const midi = padNote(PADS[pad], sharpOn(now.current))
     if (midi === null) return
-    playNote(midi)
+    latest.current.sound?.(midi)
     strike(pad, midi)
     setNow(sharpPlayed(now.current))
     latest.current.onNote(midi)

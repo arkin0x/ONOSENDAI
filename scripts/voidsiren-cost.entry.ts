@@ -10,7 +10,7 @@ import { POSE_ORDER, aimCamera, type Box } from '../src/lib/voidsiren/pose'
 
 const W = window as unknown as { __out?: unknown; __side?: string }
 const q = new URLSearchParams(location.search), rounds = Number(q.get('rounds') ?? 9)
-const w = 390, h = 410, box: Box = { width: w, height: h, heldFoot: 101, raisedFoot: 61, stick: { x: 73, y: 217, r: 49 }, column: { x: 192, y: 149 } }
+const w = 390, h = 410, box: Box = { width: w, height: h, heldFoot: 101, sizeFoot: 61, stick: { x: 73, y: 217, r: 49 }, column: { x: 192, y: 149 } }
 
 async function run(): Promise<Record<string, number | string>> {
   const gl = new WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true })
@@ -29,7 +29,7 @@ async function run(): Promise<Record<string, number | string>> {
     ...Object.fromEntries(names.map((n, i) => [`only the ${n.replace('the ', '')}`, of(alone(i), each[i])])),
   }
   const draw = (o: { s: Scene; g: Group }, up: number, yaw: number): void => {
-    const p = aimCamera(cam, box, up)
+    const p = aimCamera(cam, box, up === 1)
     o.g.position.set(p.x, p.y, p.z); o.g.rotation.set(p.tilt, p.yaw, p.roll, POSE_ORDER)
     moving.uUp.value = up; moving.uGlow.value[5] = up; moving.uTurn.value.setFromMatrix4(new Matrix4().makeRotationFromEuler(new Euler(-0.2, yaw, 0, 'YXZ')))
     gl.render(o.s, cam)

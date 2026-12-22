@@ -635,7 +635,7 @@ export function voidsirenParts(far = false): VoidsirenParts {
   return { ...drawnOnce(k.data.subarray(0, k.corners * STRIDE)), glows: k.glows }
 }
 
-/** Where the eye is as it is raised (pose.ts), from the instrument: held, it is seen from nearly the same side. */
+/** Where the eye is as it is played (pose.ts), from the instrument, nearly: held, it is seen from much the same side. */
 const EYE: V3 = [0, 1.15, 2.52]
 
 /**

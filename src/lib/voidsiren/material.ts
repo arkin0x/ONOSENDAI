@@ -118,7 +118,7 @@ export function noiseTexture(): DataTexture {
 export interface Moving {
   /** The world's turn as seen from the hand: what faces your eye, turned into the world. */
   uTurn: { value: Matrix3 }
-  /** 0 held, 1 raised: the tines stand further apart. */
+  /** 0 in the hand, 1 played: the tines stand further apart. */
   uUp: { value: number }
   /** Each tine's light, 0 to 1, how far it is off its line, and how far along it was touched. */
   uGlow: { value: number[] }
@@ -281,7 +281,7 @@ void main() {
       float rub = clamp(min(1.0, wear * 1.6) * (0.35 + 1.1 * fbm(vO * 5.0)) * edge * smoothstep(-0.1, 0.5, no.y), 0.0, 1.0);
       col = mix(col, silver * (0.1 + 0.62 * max(dot(nb, L), 0.0) + ab * 1.4) + metal(silver, 0.26, nb, v, ab) * 0.7, rub * 0.9);
     }
-    // Raised, a thin cool light from behind on the dark frame parts it from the dark behind; its foot, square to you now, keeps to the shade.
+    // Played, a thin cool light from behind on the dark frame parts it from the dark behind; its foot, square to you now, keeps to the shade.
     float ft = mix(1.0, 0.16, smoothstep(-1.5, -0.6, vO.z));
     // Its upper faces are seen almost along themselves here: they keep their dark.
     col += uUp * vec3(0.3, 0.55, 0.78) * ft * (0.3 * pow(1.0 - ndv, 3.0) * (1.0 - smoothstep(0.2, 0.7, no.y)) + 0.36 * edge);

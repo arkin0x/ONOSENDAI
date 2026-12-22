@@ -1,29 +1,26 @@
 /**
  * HeldVoidsiren.tsx: the Voidsiren in your hand, and playing it.
  *
- * | | Held | Raised |
- * |---|---|---|
- * | where | low, its far end well under the cross; on a phone beside the thumbs' controls (lib/voidsiren/pose.ts) | its tines under your thumbs, its yoke just under the cross |
- * | walking | as with anything in hand | the keys walk on, or a phone's stick, which stands over its left shoulder |
- * | looking | as ever | a drag on the scene over it |
- * | the tines | rest | a finger or the mouse on one, sliding from one to the next; or the notes' keys (hud/melody/keyboard.ts) |
+ * In your hand it hangs low, clear of the controls, and everything works as with anything else in hand. PLAY, E or a tap
+ * on its slot again opens it: it floats upright over the pads the melody locks are played on (hud/melody/MelodyPads.tsx),
+ * a pad for each of its tines, and has the screen to itself until the ✕, E or Esc closes it. Everything else is out of
+ * sight in its place (voidsiren.css), nobody walks, no key does anything but play, and the mouse is free. The menu, the
+ * bag, VIEW, another slot or leaving GO closes it too. Put away or out of GO, it is quiet at once; closed, its last notes
+ * ring out. Nothing played here is kept or sent.
  *
- * PLAY (or E) raises it; the ✕, E or Esc lowers it, and so does anything that takes the screen: another slot, the bag,
- * the menu, VIEW, leaving GO. Put away or out of GO, it is quiet at once; lowered, its last notes ring out.
- *
- * It is drawn in the one canvas every held thing shares (scene/heldStage.tsx), only when something moved: you turned, a
- * tine rings, or it is on its way up or down. At rest it costs nothing.
+ * It is drawn in the one canvas every held thing shares (scene/heldStage.tsx), only when something moved: you turned, or
+ * a tine rings. The floating is the box's own (CSS), so at rest it costs nothing.
  */
 
-import { ArrowBigUp } from 'lucide-react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { BufferGeometry, Float32BufferAttribute, Matrix4, Quaternion, type Group, type PerspectiveCamera } from 'three'
 import { HeldView } from '../../scene/heldStage'
 import { touchScreen } from '../../scene/renderBudget'
 import { cameraPose } from '../../lib/cameraPose'
-import { PADS, padNote } from '../../lib/melody/keys'
-import { holdNoteKeys } from '../../hud/melody/keyboard'
+import { PADS } from '../../lib/melody/keys'
+import { holdOtherKeys } from '../../hud/melody/keyboard'
+import { MelodyPads } from '../../hud/melody/MelodyPads'
 import { ModalClose } from '../../hud/ui/ModalClose'
 import { useEscape } from '../../hooks/useEscape'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
@@ -35,25 +32,27 @@ import { isVoidsiren } from '../../lib/voidsiren/item'
 import { loadVoidsiren } from '../../lib/voidsiren/loadModel'
 import { TINES, TINE_ROW, tineY, voidsirenGeometry, type VoidsirenParts } from '../../lib/voidsiren/model'
 import { bakeSky, glowMaterial, newMoving, noiseTexture, voidsirenMaterials } from '../../lib/voidsiren/material'
-import { POSE_ORDER, VOIDSIREN_CAMERA, aimCamera, reachOf, tineAt, tineSpots, closeRight, type Box, type TineSpot } from '../../lib/voidsiren/pose'
+import { POSE_ORDER, VOIDSIREN_CAMERA, aimCamera, type Box } from '../../lib/voidsiren/pose'
 import { hush, pluckTine, voiceOpen, wakeVoice } from '../../lib/voidsiren/voice'
 import './voidsiren.css'
 
-/** How long it takes to come up, ms. */
-const RAISE_MS = 240
 /** How fast a tine's light goes, a second: gone in about two. */
 const FADE = 2.76
 /** How far a ringing tine trembles at its point, and how fast. */
 const TREMBLE = 0.0062, TREMBLE_HZ = 13.5
 
-/** When each tine was last plucked, and how far along: read by the drawing alone, so a note renders nothing. */
-const rung = Array.from({ length: TINES }, () => ({ at: -1e9, touch: 0.8 }))
+/** When each tine was last plucked: read by the drawing alone, so a note renders nothing. */
+const rung = new Array<number>(TINES).fill(-1e9)
+/** How far along its tine a note is plucked: near the point, where a thumb is. */
+const TOUCH = 0.8
 let rings = 0
 
+/** The tine a pad's note is: they begin on the same one and go up together, a semitone each. */
+export const tineOf = (midi: number): number => midi - PADS[0].midi
+
 /** Pluck a tine: heard, lit and trembling. */
-function pluck(index: number, touch = 0.8): void {
-  rung[index].at = performance.now()
-  rung[index].touch = touch
+function pluck(index: number): void {
+  rung[index] = performance.now()
   rings++
   pluckTine(index)
 }
@@ -93,23 +92,18 @@ function Instrument({ parts, shown, playing, frame }: { parts: VoidsirenParts; s
     return { moving, body, glows, stuff, shine, dispose: () => { for (const x of [sky, noise, body, glows, ...stuff, shine]) x.dispose() } }
   }, [parts, gl])
   useEffect(() => made.dispose, [made])
-  const up = useRef(0), turn = useRef(new Matrix4())
+  const turn = useRef(new Matrix4())
 
   // Asked for a frame only while something moves.
   useEffect(() => {
     if (!shown) return
     const pose = new Quaternion(0, 0, 0, 0)
-    let raf = 0, skipped = 0, last = performance.now(), box: Box | null = null, heard = -1, drawnRinging = false
+    let raf = 0, skipped = 0, box: Box | null = null, heard = -1, drawnRinging = false
     const loop = (now: number): void => {
       raf = requestAnimationFrame(loop)
-      const dt = now - last
-      last = now
-      const goal = playing ? 1 : 0, moving = up.current !== goal
-      if (moving) up.current = still ? goal : goal ? Math.min(1, up.current + dt / RAISE_MS) : Math.max(0, up.current - dt / RAISE_MS)
-      const ringing = rung.some((r) => now - r.at < 2200)
-      if (!moving && !ringing && !drawnRinging && heard === rings && box === frame.box && pose.equals(cameraPose)) return
+      const ringing = rung.some((at) => now - at < 2200), same = !ringing && !drawnRinging && heard === rings && box === frame.box
       // Only turning: its light runs over it, which half the frames show as well.
-      if (!moving && !ringing && !drawnRinging && heard === rings && box === frame.box && skipped++ < 1) return
+      if (same && (pose.equals(cameraPose) || skipped++ < 1)) return
       if (!seen(frame.el)) return
       skipped = 0
       drawnRinging = ringing
@@ -120,22 +114,22 @@ function Instrument({ parts, shown, playing, frame }: { parts: VoidsirenParts; s
     }
     raf = requestAnimationFrame(loop)
     return () => cancelAnimationFrame(raf)
-  }, [shown, playing, still, invalidate, frame, made])
+  }, [shown, playing, invalidate, frame, made])
 
   useFrame(() => {
     const g = group.current
     if (!g || !frame.box) return
-    const e = up.current, eased = e * e * (3 - 2 * e), m = made.moving, now = performance.now()
-    const p = aimCamera(camera, frame.box, eased)
+    const m = made.moving, now = performance.now()
+    const p = aimCamera(camera, frame.box, playing)
     g.position.set(p.x, p.y, p.z)
     g.rotation.set(p.tilt, p.yaw, p.roll, POSE_ORDER)
     m.uTurn.value.setFromMatrix4(turn.current.makeRotationFromQuaternion(cameraPose))
-    m.uUp.value = eased
+    m.uUp.value = playing ? 1 : 0
     m.uPearl.value.set(0, 0, 0)
     for (let i = 0; i < TINES; i++) {
-      const age = (now - rung[i].at) / 1000, a = age < 2.2 ? Math.exp(-FADE * Math.max(0, age)) : 0
+      const age = (now - rung[i]) / 1000, a = age < 2.2 ? Math.exp(-FADE * Math.max(0, age)) : 0
       m.uGlow.value[i] = a
-      m.uTouch.value[i] = rung[i].touch
+      m.uTouch.value[i] = TOUCH
       m.uShake.value[i] = still ? 0 : Math.sin(age * TREMBLE_HZ * Math.PI * 2) * TREMBLE * a * a
       const pearl = i < 7 ? 'x' : i < 13 ? 'y' : 'z'
       m.uPearl.value[pearl] = Math.max(m.uPearl.value[pearl], a)
@@ -151,7 +145,7 @@ function Instrument({ parts, shown, playing, frame }: { parts: VoidsirenParts; s
 }
 
 /** The box it is drawn in, as laid out, and where the controls' edges stand in it (voidsiren.css). */
-function useBox(raised: boolean): { ref: (el: HTMLDivElement | null) => void; box: Box | null; el: HTMLDivElement | null } {
+function useBox(playing: boolean): { ref: (el: HTMLDivElement | null) => void; box: Box | null; el: HTMLDivElement | null } {
   const [el, ref] = useState<HTMLDivElement | null>(null)
   const [box, setBox] = useState<Box | null>(null)
   const again = useRef<(() => void) | null>(null)
@@ -166,7 +160,7 @@ function useBox(raised: boolean): { ref: (el: HTMLDivElement | null) => void; bo
       }
       const stick = mark('stick'), column = mark('column')
       const now: Box = {
-        width, height, heldFoot: mark('held').foot, raisedFoot: mark('raised').foot, row: mark('row').foot, over: Math.max(0, Math.round(height - mark('low').foot)),
+        width, height, heldFoot: mark('held').foot, sizeFoot: mark('size').foot,
         stick: stick.w > 0 ? { x: stick.x + stick.w / 2, y: stick.y + stick.w / 2, r: stick.w / 2 } : null,
         column: column.w > 0 ? { x: column.x, y: column.y } : null,
       }
@@ -180,62 +174,34 @@ function useBox(raised: boolean): { ref: (el: HTMLDivElement | null) => void; bo
     for (const f of el.querySelectorAll('.voidsiren__mark')) ro.observe(f)
     return () => ro.disconnect()
   }, [el])
-  // A mark can move and keep its size, which nothing tells of: read again as it goes up or down.
-  useLayoutEffect(() => { again.current?.() }, [raised])
+  // Read again at once as it opens or closes, never a drawn frame later.
+  useLayoutEffect(() => { again.current?.() }, [playing])
   return { ref, box, el }
 }
 
-/** How far along its tine a finger is, 0 at the root. */
-const along = (t: TineSpot, y: number): number => Math.max(0, Math.min(1, (y - t.rootY) / (t.tipY - t.rootY)))
+const stop = (e: SyntheticEvent): void => e.stopPropagation()
 
-/** The tines as they are played: a fan of its own that takes fingers and the mouse, the notes' keys, and the ✕. */
-function Tines({ box }: { box: Box }): JSX.Element {
-  const spots = useMemo(() => tineSpots(box), [box])
-  const fan = useRef<SVGSVGElement>(null)
-  const down = useRef(new Map<number, number>())
-  const lower = useCallback(() => raiseVoidsiren(false), [])
-  useEscape('chip', true, lower)
+/** Whether a key is for a dialog that has opened over it, a field, or the browser. */
+const theirs = (e: KeyboardEvent): boolean => e.code === 'Escape' || /^F\d+$/.test(e.key) || !!document.querySelector('[aria-modal="true"]')
+
+/** The pads it is played on and the ✕, on a pane over the whole scene: no press gets through to it, so none takes the mouse. */
+function Playing(): JSX.Element {
+  const close = useCallback(() => raiseVoidsiren(false), [])
+  // As a modal: walking stops as it opens, and the keys and the controls stand down (hooks/useEscape.ts, store/walkInput.ts).
+  useEscape('modal', true, close)
   useEffect(() => { wakeVoice() }, [])
-  // The game's own keys for these nineteen notes: ` 1 to 9 0 - and Shift. Every other key goes where it always does.
-  useEffect(() => {
-    let sharp = false
-    return holdNoteKeys({
-      pad: (i) => { const midi = padNote(PADS[i], sharp); if (midi !== null) pluck(midi - PADS[0].midi) },
-      sharp: (on) => { sharp = on; fan.current?.parentElement?.classList.toggle('is-sharp', on) },
-    })
-  }, [])
-
-  const under = (e: ReactPointerEvent): { i: number; touch: number } => {
-    const r = fan.current!.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, i = tineAt(spots, x, y)
-    return { i, touch: i < 0 ? 0.8 : along(spots[i], y) }
-  }
-  const press = (e: ReactPointerEvent): void => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return
-    e.preventDefault()
-    try { (e.currentTarget as Element).setPointerCapture(e.pointerId) } catch { /* the finger is gone already */ }
-    const { i, touch } = under(e)
-    down.current.set(e.pointerId, i)
-    if (i >= 0) pluck(i, touch)
-  }
-  const slide = (e: ReactPointerEvent): void => {
-    if (!down.current.has(e.pointerId)) return
-    const { i, touch } = under(e)
-    if (i !== down.current.get(e.pointerId)) { down.current.set(e.pointerId, i); if (i >= 0) pluck(i, touch) }
-  }
-  const lift = (e: ReactPointerEvent): void => { down.current.delete(e.pointerId) }
-
-  const plain = spots.filter((t) => !t.sharp), reach = reachOf(box, spots)
+  // Every key that is no note does nothing, but E, which closes it as it opened it.
+  useEffect(() => holdOtherKeys((e) => {
+    if (theirs(e)) return false
+    if (e.code === 'KeyE' && !e.repeat) close()
+    return true
+  }), [close])
   return (
-    <div className="voidsiren__play" style={{ '--close-right': `${closeRight(box).toFixed(1)}px` } as CSSProperties} role="group" aria-label="The Voidsiren's tines">
-      <svg ref={fan} className="voidsiren__fan" aria-hidden>
-        <polygon points={reach.map((p) => p.map((v) => v.toFixed(1)).join(',')).join(' ')} onPointerDown={press} onPointerMove={slide} onPointerUp={lift} onPointerCancel={lift} onLostPointerCapture={lift} onContextMenu={(e) => e.preventDefault()} />
-      </svg>
-      {spots.map((t) => (
-        <span key={t.index} className={`voidsiren__key${t.sharp ? ' is-sharp' : ''}`} style={{ left: t.tipX, top: t.tipY }} aria-hidden>
-          {t.sharp ? <ArrowBigUp size={11} strokeWidth={2.25} /> : PADS[plain.indexOf(t)].hint}
-        </span>
-      ))}
-      <ModalClose className="voidsiren__close" onClose={lower} label="Lower the Voidsiren" title="Lower it (E or Esc)" />
+    <div className="voidsiren__play" role="group" aria-label="The Voidsiren" onPointerDown={stop} onPointerUp={stop} onClick={stop} onWheel={stop} onContextMenu={(e) => e.preventDefault()}>
+      <div className="mbar chamfered voidsiren__pads">
+        <MelodyPads onNote={(midi) => pluck(tineOf(midi))} sound={null} bar />
+      </div>
+      <ModalClose className="voidsiren__close" onClose={close} title="Close (E or Esc)" />
     </div>
   )
 }
@@ -255,7 +221,7 @@ export default function HeldVoidsiren({ shown, covered }: { shown: boolean; cove
   const ready = free && parts !== null
   const playing = raised && ready
   const { ref, box, el } = useBox(playing)
-  // Whatever takes the screen lowers it; put away or out of GO, it is quiet too.
+  // Whatever takes the screen closes it; put away or out of GO, it is quiet too.
   useEffect(() => { voidsirenReady(ready) }, [ready])
   // The very moment it is, not once the screen has caught up: a slow phone may take a while to draw what comes next.
   useEffect(() => {
@@ -275,9 +241,7 @@ export default function HeldVoidsiren({ shown, covered }: { shown: boolean; cove
     <>
       <div ref={ref} className={`terrain-held terrain-held--voidsiren${walking && !playing ? ' is-walking' : ''}${playing ? ' is-raised' : ''}${shown ? ' is-shown' : ''}`} style={shown ? undefined : { visibility: 'hidden' }} aria-hidden>
         <span className="voidsiren__mark voidsiren__mark--held" />
-        <span className="voidsiren__mark voidsiren__mark--raised" />
-        <span className="voidsiren__mark voidsiren__mark--row" />
-        <span className="voidsiren__mark voidsiren__mark--low" />
+        <span className="voidsiren__mark voidsiren__mark--size" />
         <span className="voidsiren__mark voidsiren__mark--stick" />
         <span className="voidsiren__mark voidsiren__mark--column" />
         <div className="voidsiren__sway">
@@ -286,7 +250,7 @@ export default function HeldVoidsiren({ shown, covered }: { shown: boolean; cove
           </HeldView>
         </div>
       </div>
-      {playing && box && <Tines box={box} />}
+      {playing && <Playing />}
     </>
   )
 }

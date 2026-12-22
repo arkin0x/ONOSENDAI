@@ -785,7 +785,7 @@ export function TerrainView({ covered = false }: { covered?: boolean }): JSX.Ele
 /** A press held longer than this is not a tap: it does not mine. */
 const LONG_MS = LONG_PRESS_MS
 
-/** PLACE, E or a right click: what is in hand goes where you look (`at` the pointer, for a free mouse); the Voidsiren is raised to be played, or lowered. */
+/** PLACE, E or a right click: what is in hand goes where you look (`at` the pointer, for a free mouse); the Voidsiren is opened to be played. */
 function placeInHand(at: { x: number; y: number } | null = null): void {
   const { hotbar, slot } = useTerrain.getState().inventory
   if (isVoidsiren(hotbar[slot])) raiseVoidsiren()
@@ -904,7 +904,7 @@ export function terrainPointer(on: EventTarget): () => void {
     // #1135: a tap mined, and in LIVE a mine publishes), nor opens a shard under it, nor takes the mouse back from the
     // cards. E and the cards' own button place.
     if (mainPlacing()) { terrainInput.swallowTap = true; return }
-    // The Voidsiren raised to be played: a press on the scene only looks round (store/useVoidsiren.ts).
+    // The Voidsiren being played has the screen (store/useVoidsiren.ts): no press is the scene's.
     if (voidsirenPlaying()) { terrainInput.swallowTap = true; return }
     // The camera still on its way back into your eye from VIEW: a press mines and places nothing (store/followView.ts toolsRest).
     const rests = toolsRest()

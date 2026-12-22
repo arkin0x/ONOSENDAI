@@ -12,7 +12,7 @@ import { viewBoxes, viewWidth } from '../near'
 import { spriteOfId } from '../id'
 import { fixtureBlocks, hash, MTP_FLOOR, spriteVectors as V, time } from './spritesFixture'
 
-const v0 = V.sprites[0]
+const v0 = V.sprites[1]
 const [ax, ay, az] = v0.sightings[0].action_C as number[]
 const view0 = { at: { x: BigInt(ax), y: BigInt(ay), z: BigInt(az) }, plane: 0 as const, width: viewWidth(0) }
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0))

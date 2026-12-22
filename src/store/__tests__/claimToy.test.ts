@@ -120,3 +120,34 @@ it('a page that died after giving it and before its row went: never given again'
   const { openBlueprintDb, readToys } = await import('../../lib/blueprint/blueprintDb')
   await vi.waitFor(async () => { expect((await readToys(await openBlueprintDb(), me)).filter((t) => t.rowKey === key)).toEqual([]) })
 })
+
+it('the page that is slow to store it never offers it again itself, and one it brought back stays its own', async () => {
+  const a = await tab(), key = toy(8).rowKey
+  a.getState().addToys([toy(8)])
+  expect(await a.getState().claimToy(key)).toBe(true)
+  const now = Date.now()
+  vi.spyOn(Date, 'now').mockReturnValue(now + 61_000)
+  await a.getState().load(me)
+  expect(shown(a)).toEqual([])
+  // Another page, once that one is gone.
+  const b = await tab()
+  expect(shown(b)).toEqual([key])
+  vi.spyOn(Date, 'now').mockReturnValue(now + 200_000)
+  await b.getState().load(me)
+  expect([shown(b), await b.getState().claimToy(key)]).toEqual([[key], true])
+  b.getState().toyGiven(key)
+})
+
+it('one given while storage refused, its row never marked, is known to be given once storage is back', async () => {
+  const { emptyInventory } = await import('../../lib/terrain/terrainDb')
+  const a = await tab(), key = toy(9).rowKey
+  a.getState().addToys([toy(9)])
+  await vi.waitFor(async () => { expect(shown(await tab())).toContain(key) })
+  for (const d of opened) d.close()
+  vi.spyOn(indexedDB, 'open').mockImplementation(() => { throw new Error('refused') })
+  expect(await a.getState().claimToy(key)).toBe(true)
+  a.sync.givingPrize(key, () => { a.sync.noteInventory(me, emptyInventory(), { ...emptyInventory(), missiles: 50 }) })
+  await a.sync.prizeKept(me, key)
+  vi.restoreAllMocks()
+  expect(shown(await tab())).toEqual([])
+})

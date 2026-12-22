@@ -202,13 +202,16 @@ const toyLock = (rowKey: string): string => `onosendai:prize:${rowKey}`
  * that died: given already when the inventory says so (its row goes), and otherwise shown again after a minute, by the
  * one tab that gets its mark. `again` is when (ms from now) to look again, null for never.
  */
-async function waitingToys(d: IDBDatabase, who: string, rows: ToyRow[]): Promise<{ toys: ToyRow[]; again: number | null }> {
+async function waitingToys(d: IDBDatabase, who: string, rows: ToyRow[], here: ReadonlyArray<ToyRow>): Promise<{ toys: ToyRow[]; again: number | null }> {
   const toys: ToyRow[] = []
   let again: number | null = null
   for (const t of rows) {
-    if (t.taken === undefined) { toys.push(t); continue }
-    const given = prizeGiven(who, t.rowKey), age = Math.abs(Date.now() - t.taken)
+    // This tab's own: on its way to the bag, or shown already.
+    if (giving.has(t.rowKey) || here.some((x) => x.rowKey === t.rowKey)) continue
+    const given = prizeGiven(who, t.rowKey)
     if (given) { void persist((x) => deleteToy(x, t.rowKey)); continue }
+    if (t.taken === undefined) { toys.push(t); continue }
+    const age = Math.abs(Date.now() - t.taken)
     // The inventory cannot be read just now: nothing is known, so nothing is shown.
     if (given === null) continue
     if (age < TAKEN_FOR_MS) { again = Math.min(again ?? Infinity, TAKEN_FOR_MS - age); continue }
@@ -222,6 +225,8 @@ async function waitingToys(d: IDBDatabase, who: string, rows: ToyRow[]): Promise
 
 /** Prizes being taken this moment: a second tap waits for nothing and takes nothing. */
 const claiming = new Set<string>()
+/** Prizes this tab took and whose gain is not known to be stored yet. */
+const giving = new Set<string>()
 
 /** Memory of records seen while the database is unavailable. */
 const seenMemory = new Map<string, NostrEvent>()
@@ -248,7 +253,7 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
     })
     if (!rows || get().owner !== who) return
     const [cards, tombs, kept] = rows
-    const { toys, again } = await onDb((d) => waitingToys(d, who, kept)).catch(() => ({ toys: kept.filter((t) => t.taken === undefined), again: null }))
+    const { toys, again } = await onDb((d) => waitingToys(d, who, kept, get().toys)).catch(() => ({ toys: kept.filter((t) => t.taken === undefined), again: null }))
     if (get().owner !== who) return
     if (again !== null) setTimeout(() => { if (get().owner === who) void get().load(who) }, again + 1000)
     // This identity's deletes: what was read, and what was deleted or put back while it was read (memory wins).
@@ -338,18 +343,20 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
       // Storage that refuses even on a fresh connection never keeps a prize from its owner: given, as one that was never stored.
       const claim = !await holdName(toyLock(rowKey)) ? 'taken' : await inTime(onDb((d) => claimToyRow(d, rowKey, toy.taken, Date.now()))).catch(() => 'mine' as const)
       const mine = claim === 'mine' || (claim === 'gone' && !stored.has(rowKey))
-      if (!mine) letGoOf(toyLock(rowKey))
+      if (mine) giving.add(rowKey)
+      else letGoOf(toyLock(rowKey))
       stored.delete(rowKey)
       set({ toys: get().toys.filter((t) => t.rowKey !== rowKey) })
       return mine
     } finally { claiming.delete(rowKey) }
   },
 
-  toyGiven: (rowKey) => { void persist((d) => deleteToy(d, rowKey)).then(() => letGoOf(toyLock(rowKey))) },
+  toyGiven: (rowKey) => { void persist((d) => deleteToy(d, rowKey)).then(() => { giving.delete(rowKey); letGoOf(toyLock(rowKey)) }) },
 
   returnToy: ({ taken: _, ...toy }) => {
     if (toy.owner === get().owner) get().addToys([toy])
     else void persist((d) => writeToys(d, [toy]))
+    giving.delete(toy.rowKey)
     letGoOf(toyLock(toy.rowKey))
   },
 

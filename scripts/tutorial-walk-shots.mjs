@@ -382,6 +382,7 @@ async function walk(name) {
     })
     await part('place-blocks', async () => {
       await arrive('place-blocks')
+      let placeAt = null
       for (let i = 0; i < 20 && await step() === 'place-blocks' && !(await tut(page)).done; i++) {
         // Out of the kind in hand: the card says to pick another, and lights its slot.
         { const t = await tut(page); if (/Pick a block/.test(t.note ?? '')) { console.log(`${name}: "${t.note}"`); if (finger) await tap(t.glow); else await page.keyboard.press(`Digit${/nth-child\((\d)/.exec(t.glow)[1]}`) } }
@@ -392,16 +393,28 @@ async function walk(name) {
           await sleep(900); continue
         }
         await sleep(900)
-        if (finger) await tap('.terrain-act--place')
+        if (finger) { placeAt = await seen('.terrain-act--place') ?? placeAt; await tap('.terrain-act--place') }
         else if (i % 2) await page.keyboard.press('KeyE')
         else { await page.mouse.down({ button: 'right' }); await sleep(60); await page.mouse.up({ button: 'right' }) }
-        await sleep(900)
+        await until(async () => await step() !== 'place-blocks', 900, 50)
       }
       console.log(`${name}: ${JSON.stringify(await blocks())}`)
       if (finger) {
         // One tap on PLACE too many, just as the view changes under it: the hop stays lined up.
-        const at = await seen('.terrain-act--place')
-        if (at && await until(async () => await step() === 'back-to-course', 10_000, 50)) { await tapAt(at); console.log(`${name}: one tap on PLACE too many`) }
+        await run(page, `
+          const cs = (await m('/src/store/useCyberspace.ts')).useCyberspace
+          window.__cursors = []
+          cs.subscribe((now, was) => { if (now.cursor !== was.cursor) window.__cursors.push(['x', 'y', 'z'].map((k) => String(now.cursor[k])).join()) })`)
+        const cursorNow = () => run(page, `const c = (await m('/src/store/useCyberspace.ts')).useCyberspace.getState().cursor; return ['x', 'y', 'z'].map((k) => String(c[k])).join()`)
+        const lined = await until(async () => { const t = await tut(page); return t.step === 'back-to-course' && t.mode === 'view' && await cursorNow() !== t.pos.join() }, 10_000, 50)
+        const before = await cursorNow()
+        await page.evaluate(() => { window.__cursors = [] })
+        if (check(!!placeAt && !!lined, 'the hop back is lined up as the blocks step ends')) {
+          await tapAt(placeAt); await sleep(1500)
+          const moved = (await page.evaluate(() => window.__cursors)).some((c) => c !== before)
+          console.log(`${name}: one tap on PLACE too many ${moved ? 'moved the cursor' : 'moved nothing'}`)
+          check(await cursorNow() === before, 'after a tap on PLACE too many the cursor is on the course')
+        }
       }
       await onward('place-blocks')
     })

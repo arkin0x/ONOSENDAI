@@ -88,10 +88,10 @@ for (let i = 0; i < TIMES; i++) for (const how of i % 2 ? ['cpu', 'gpu'] : ['gpu
   if (i === 0 && how === 'cpu') {
     const rest = await drawnIn(3000)
     await page.screenshot({ path: `${OUT}/notice.png`, timeout: 180_000 })
-    await page.evaluate(() => { const d = document.createElement('div'); d.id = 'over'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true'); document.body.append(d) })
+    await page.evaluate(async () => { window.__over = (await import('/src/hooks/useEscape.ts')).registerEscape('modal', () => {}) })
     await page.waitForTimeout(1500)
     const under = await drawnIn(3000), upUnder = await page.locator('.bp-unlock').count()
-    await page.evaluate(() => document.getElementById('over').remove())
+    await page.evaluate(() => window.__over())
     await page.waitForTimeout(2500)
     await page.locator('.bp-unlock__close').first().click({ force: true })
     await page.waitForTimeout(1000)

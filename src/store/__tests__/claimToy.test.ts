@@ -180,3 +180,72 @@ it('two tabs that both show it, and the first could not mark it: the second find
   await give(b, 10)
   expect([missiles(b), missiles(await tab())]).toEqual([50, 50])
 })
+
+/** A device whose next `n` prize writes hang until `fail()` and then fail: both tries of one store (the kept connection, then a fresh one). */
+async function hungWrites(n: number) {
+  let left = n
+  let fail!: () => void
+  const held = new Promise<void>((r) => { fail = r })
+  vi.doMock('../../lib/blueprint/blueprintDb', async (orig) => {
+    const mod = await orig<typeof import('../../lib/blueprint/blueprintDb')>()
+    const writeToys: typeof mod.writeToys = async (d, rows) => { if (left > 0) { left--; await held; throw new Error('storage gave up') } return mod.writeToys(d, rows) }
+    return { ...mod, writeToys }
+  })
+  return { fail, left: () => left }
+}
+afterEach(() => { vi.doUnmock('../../lib/blueprint/blueprintDb') })
+
+it('a prize is offered once: one whose first write hung, and failed after it was taken and given, is not stored again', async () => {
+  const hung = await hungWrites(2)
+  const a = await tab()
+  // Won: kept at once (the write hangs), shown when the effect ends, taken and given.
+  a.getState().keepToys([toy(7)])
+  a.getState().addToys([toy(7)])
+  expect(await a.getState().claimToy(toy(7).rowKey)).toBe(true)
+  a.getState().toyGiven(toy(7).rowKey)
+  // Only now does the device give up on that first write.
+  hung.fail()
+  await vi.waitFor(() => expect(hung.left()).toBe(0))
+  await new Promise((r) => setTimeout(r, 300))
+  expect(shown(await tab())).toEqual([])
+  expect(await (await tab()).getState().claimToy(toy(7).rowKey)).toBe(false)
+})
+
+it('one whose first write failed while it still waits is stored by the second, shown or not: never lost for it', async () => {
+  const hung = await hungWrites(4)
+  const a = await tab()
+  a.getState().keepToys([toy(8)])
+  a.getState().addToys([toy(8)])
+  // Kept for an identity that is no longer the one on screen: not shown here, and still to be on the device.
+  a.getState().keepToys([toy(9)])
+  a.getState().addToys([toy(9)], false)
+  expect(shown(a)).toEqual([toy(8).rowKey])
+  hung.fail()
+  await soon(async () => { expect(shown(await tab()).sort()).toEqual([toy(8).rowKey, toy(9).rowKey]) })
+})
+
+it('one shown, then hidden by a change of identity before its first write failed, still waits for its owner', async () => {
+  const hung = await hungWrites(2)
+  const a = await tab()
+  a.getState().keepToys([toy(10)])
+  a.getState().addToys([toy(10)])
+  await a.getState().load('d'.repeat(64))
+  expect(shown(a)).toEqual([])
+  hung.fail()
+  await soon(async () => { expect(shown(await tab())).toEqual([toy(10).rowKey]) })
+})
+
+it('one taken, given back after its first write failed, waits again and is given once', async () => {
+  const hung = await hungWrites(2)
+  const a = await tab()
+  a.getState().keepToys([toy(11)])
+  a.getState().addToys([toy(11)])
+  expect(await a.getState().claimToy(toy(11).rowKey)).toBe(true)
+  hung.fail()
+  await vi.waitFor(() => expect(hung.left()).toBe(0))
+  a.getState().returnToy(toy(11))
+  await soon(async () => { expect(shown(await tab())).toEqual([toy(11).rowKey]) })
+  expect(await a.getState().claimToy(toy(11).rowKey)).toBe(true)
+  a.getState().toyGiven(toy(11).rowKey)
+  await soon(async () => { expect(shown(await tab())).toEqual([]) })
+})

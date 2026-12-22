@@ -315,12 +315,19 @@ it('more changes than one log holds, from both tabs in turn', async () => {
   expect(t.held(197)).toBe(0)
 }, 180_000)
 
+/** Open room for a build of its own, touching no ground. */
+const O: Cell = [16, 18, 20]
+function roomFor(t: Tab): void {
+  const room: Cell[] = []
+  for (let x = -2; x <= 4; x++) for (let y = -2; y <= 4; y++) for (let z = -2; z <= 4; z++) room.push([O[0] + x, O[1] + y, O[2] + z])
+  expect(t.T().clear(room)).toBeNull()
+}
+
 it('both tabs strike one build', async () => {
   const disk = newDisk(), one = await tab(disk)
   const { QUARRY_CHARGE_RECIPE: R } = await import('../../lib/blueprint/recipes'), { cellIndex } = await import('../../lib/blueprint/format')
-  const O: Cell = [16, 18, 20], room: Cell[] = [], cells: Cell[] = []
-  for (let x = -2; x <= 4; x++) for (let y = -2; y <= 4; y++) for (let z = -2; z <= 4; z++) room.push([O[0] + x, O[1] + y, O[2] + z])
-  expect(one.T().clear(room)).toBeNull()
+  const cells: Cell[] = []
+  roomFor(one)
   for (let x = 0; x < R.size[0]; x++) for (let y = 0; y < R.size[1]; y++) for (let z = 0; z < R.size[2]; z++) {
     const id = R.cells[cellIndex(R.size, x, y, z)], c: Cell = [O[0] + x, O[1] + y, O[2] + z]
     if (!id) continue
@@ -339,10 +346,26 @@ it('both tabs strike one build', async () => {
   await new Promise((r) => setTimeout(r, 400))
   expect(await kept()).toBe(1)
   await Promise.all(struck)
+  // One is told.
+  expect([one, other].map((t) => t.T().message === t.smash.OTHER_TAB_LINE).sort(), JSON.stringify([one, other].map((t) => t.T().message))).toEqual([false, true])
   await new Promise((r) => setTimeout(r, 200))
   expect(await kept()).toBe(1)
   const t = await reload(disk)
   expect(cells.map((c) => t.at(c))).toEqual(cells.map(() => 0))
+}, 120_000)
+
+it('both tabs strike one build that makes nothing', async () => {
+  const disk = newDisk(), one = await tab(disk)
+  roomFor(one)
+  one.T().carry(64, 2)
+  for (const c of [O, [O[0] + 1, O[1], O[2]]] as Cell[]) expect(one.place(c, 64), `${one.T().message}`).toBe(true)
+  await one.settle()
+  const other = await tab(disk)
+  const go = await slowStorage(disk)
+  const struck = [one.smash.strike(O, false), other.smash.strike(O, false)]
+  await go()
+  await Promise.all(struck)
+  expect([one, other].map((t) => t.T().message === t.smash.OTHER_TAB_LINE).sort(), JSON.stringify([one, other].map((t) => t.T().message))).toEqual([false, true])
 }, 120_000)
 
 describe('one tab, whatever its storage does', () => {

@@ -20,7 +20,6 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { chromium, type Browser } from 'playwright'
-import { layoutBrowser } from '../../test/layoutBrowser'
 
 if (typeof localStorage === 'undefined') {
   const mem = new Map<string, string>()
@@ -93,7 +92,7 @@ afterEach(() => {
 
 describe.skipIf(!HAVE_CHROMIUM)('the K row in a real browser', () => {
   let browser: Browser
-  beforeAll(async () => { browser = await layoutBrowser() }, 30_000)
+  beforeAll(async () => { browser = await chromium.launch() }, 30_000)
   afterAll(async () => { await browser?.close() })
 
   const panels: [string, string, () => JSX.Element, () => void][] = [

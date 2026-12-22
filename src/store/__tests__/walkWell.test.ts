@@ -5,6 +5,7 @@
  * steps, as every walk's; gravity off lets it go at once, and its up eases home; the walk with no well in reach is
  * the walk as it was.
  */
+import '../../test/quietClock'
 import { provedFor } from '../fixtures/provedHop'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 

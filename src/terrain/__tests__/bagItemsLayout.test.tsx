@@ -23,7 +23,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { chromium, type Browser } from 'playwright'
-import { layoutBrowser } from '../../test/layoutBrowser'
 import { fromPayload, type ShardModel } from 'sno-core/shards'
 
 vi.hoisted(() => {
@@ -271,7 +270,7 @@ beforeAll(async () => {
   useBagOpen.setState({ tab: 'shards', pick: { tab: 'shards', key: 's2', name: SHARD_NAMES[2]!, entry: { kind: 'shard', id: 's2', name: SHARD_NAMES[2]! } } })
   picked.shards = main()
   useBagOpen.setState({ tab: 'resources', pick: null })
-  if (HAVE_CHROMIUM) browser = await layoutBrowser()
+  if (HAVE_CHROMIUM) browser = await chromium.launch()
 }, 60_000)
 afterAll(async () => { setTerrainSession(null); await browser?.close() })
 

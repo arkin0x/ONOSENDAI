@@ -15,6 +15,7 @@
  * and no socket leaves the process.
  */
 
+import '../../test/quietClock'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // relay.ts itself, not the tests' offline relay (src/test/noNetwork.ts).

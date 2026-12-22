@@ -24,7 +24,6 @@ import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium, type Browser, type Page } from 'playwright'
-import { layoutBrowser } from '../../test/layoutBrowser'
 import { boxesIn, fitRowNow, fitStatusRow, liftFoldArrow, readFoldLift, topIn } from '../InstrumentStack'
 
 const CSS = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
@@ -75,7 +74,7 @@ function stack(state: State): string {
 }
 
 let browser: Browser | null = null
-beforeAll(async () => { if (HAVE_CHROMIUM) browser = await layoutBrowser() }, 90_000)
+beforeAll(async () => { if (HAVE_CHROMIUM) browser = await chromium.launch() }, 90_000)
 afterAll(async () => { await browser?.close() })
 
 type Measured = { arrow: { t: number; b: number; l: number; r: number }; lowest: number | null; stackTop: number; gap: number; panel: { t: number; b: number } | null; seen: boolean }

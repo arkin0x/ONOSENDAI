@@ -26,6 +26,7 @@
  * - leaving WALK glides the eye onto the anchor;
  * - with the switch off, WALK is the step WALK, untouched.
  */
+import '../../test/quietClock'
 import { provedFor } from '../fixtures/provedHop'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 

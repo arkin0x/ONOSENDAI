@@ -1,0 +1,121 @@
+[
+ {
+  "name": "one event may be 246,000 bytes, not 240,000",
+  "file": "src/lib/bagSize.ts",
+  "from": "BAG_SAFE_BYTES = 240_000",
+  "to": "BAG_SAFE_BYTES = 246_000",
+  "tests": [
+   "src/store/__tests__/deployObjectCap.test.tsx",
+   "src/store/__tests__/deploySplit.test.ts",
+   "src/store/__tests__/bagAutoReference.test.ts"
+  ]
+ },
+ {
+  "name": "a shard too big to hide whole is never refused",
+  "file": "src/lib/shardFullness.ts",
+  "from": "  if (hiddenObjectBytes(payloadBytes) <= HIDE_WHOLE_BYTES) return null\n",
+  "to": "  if (payloadBytes) return null\n",
+  "tests": [
+   "src/store/__tests__/deployObjectCap.test.tsx"
+  ]
+ },
+ {
+  "name": "the refusal comes 5,000 bytes early",
+  "file": "src/lib/shardFullness.ts",
+  "from": "  if (hiddenObjectBytes(payloadBytes) <= HIDE_WHOLE_BYTES) return null\n",
+  "to": "  if (hiddenObjectBytes(payloadBytes) + 5000 <= HIDE_WHOLE_BYTES) return null\n",
+  "tests": [
+   "src/store/__tests__/deployObjectCap.test.tsx"
+  ]
+ },
+ {
+  "name": "a piece too large is never refused",
+  "file": "src/lib/pieces.ts",
+  "from": "  if (bytes > BAG_SAFE_BYTES) return `The piece",
+  "to": "  if (bytes > 9e9) return `The piece",
+  "tests": [
+   "src/store/__tests__/deploySplit.test.ts"
+  ]
+ },
+ {
+  "name": "by reference only from 17,000 bytes, not 16,384",
+  "file": "src/lib/hidden.ts",
+  "from": "REFERENCE_THRESHOLD_BYTES = 16_384",
+  "to": "REFERENCE_THRESHOLD_BYTES = 17_000",
+  "tests": [
+   "src/store/__tests__/bagAutoReference.test.ts"
+  ]
+ },
+ {
+  "name": "by reference already from 15,000 bytes",
+  "file": "src/lib/hidden.ts",
+  "from": "REFERENCE_THRESHOLD_BYTES = 16_384",
+  "to": "REFERENCE_THRESHOLD_BYTES = 15_000",
+  "tests": [
+   "src/store/__tests__/bagAutoReference.test.ts"
+  ]
+ },
+ {
+  "name": "someone near: shares after 1 s, not 3",
+  "file": "src/store/terrainShare.ts",
+  "from": "near() ? IDLE_NEAR_MS :",
+  "to": "near() ? 1_000 :",
+  "tests": [
+   "src/store/__tests__/terrainShare.test.ts"
+  ]
+ },
+ {
+  "name": "someone near: shares after 6 s, not 3",
+  "file": "src/store/terrainShare.ts",
+  "from": "near() ? IDLE_NEAR_MS :",
+  "to": "near() ? 6_000 :",
+  "tests": [
+   "src/store/__tests__/terrainShare.test.ts"
+  ]
+ },
+ {
+  "name": "a rate-limited layer is sent again at once",
+  "file": "src/store/terrainShare.ts",
+  "from": "nextSendAt = current().now() + backoff",
+  "to": "nextSendAt = current().now()",
+  "tests": [
+   "src/store/__tests__/terrainShare.test.ts"
+  ]
+ },
+ {
+  "name": "LOCAL is not asked before a retry",
+  "file": "src/store/terrainShare.ts",
+  "from": "      if (!still()) return { ok: false, reason: 'not sent: no longer LIVE' }\n",
+  "to": "",
+  "tests": [
+   "src/store/__tests__/terrainShare.test.ts"
+  ]
+ },
+ {
+  "name": "mutes are ignored",
+  "file": "src/store/terrainShare.ts",
+  "from": "countedLayers(others, view, d.muted(),",
+  "to": "countedLayers(others, view, new Set(),",
+  "tests": [
+   "src/store/__tests__/terrainShare.test.ts"
+  ]
+ },
+ {
+  "name": "reads are not held 2 s apart",
+  "file": "src/store/terrainShare.ts",
+  "from": "if (!force && now - lastRead < READ_GAP_MS) {",
+  "to": "if (!force && now < 0) {",
+  "tests": [
+   "src/store/__tests__/terrainShare.test.ts"
+  ]
+ },
+ {
+  "name": "layers go out with no gap",
+  "file": "src/store/terrainShare.ts",
+  "from": "LAYER_GAP_MS = 500",
+  "to": "LAYER_GAP_MS = 0",
+  "tests": [
+   "src/store/__tests__/terrainShare.test.ts"
+  ]
+ }
+]

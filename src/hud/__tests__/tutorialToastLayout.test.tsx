@@ -21,7 +21,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { chromium, type Browser } from 'playwright'
-import { layoutBrowser } from '../../test/layoutBrowser'
 
 vi.mock('../../lib/relay', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/relay')>()),
@@ -60,7 +59,7 @@ beforeAll(async () => {
   useCyberspace.setState({ selfCheck: { pubkey, status: 'found' } })
   useTutorialToast.setState({ offer: pubkey })
   toast = renderToString(createElement(TutorialToast))
-  if (HAVE_CHROMIUM) browser = await layoutBrowser()
+  if (HAVE_CHROMIUM) browser = await chromium.launch()
 })
 afterAll(async () => { await browser?.close() })
 

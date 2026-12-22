@@ -6,12 +6,12 @@
  * How many faults still read as the recipe (`faultsMax`): a third of a small recipe (one in the Compiler's five, two in
  * the Quarry Charge's seven, the owner's builds the rule was tuned on), and from 27 blocks on only as the square root
  * grows: 10 in 46, 16 in 100, 27 in 300. A third of a big build is another build; a slip or two in every wall of it is
- * not. And of the blocks that tell a recipe apart (all but its commonest kind) at least half must be right, so a plain
- * box of one block is never a recipe with a wrong heart.
+ * not. And of the blocks that tell a recipe apart (all but its commonest kind) no more than half may be that commonest
+ * kind instead, so a plain box of one block is never a recipe with a wrong heart.
  *
  * A build that touches something gives less to go on, so it may have two faults fewer: none at all under ten blocks (a T
- * on the floor counts only whole), 8 in 46. The placed blocks stuck to it may be three, or a quarter of the recipe's
- * when that is more; past that it is a player's own build that holds the recipe's shape.
+ * on the floor counts only whole), 8 in 46. The placed blocks stuck to it may be three (always fewer than the recipe's
+ * own), or a quarter of the recipe's when that is more; past that it is a player's own build that holds its shape.
  *
  * A gap that leaves a build in pieces makes separate builds of a small recipe (coordinator's ruling on #982). From ten
  * blocks up the pieces are still read as the one build, since losing a pod's arm is one block missing.
@@ -60,9 +60,9 @@ export function faultsMax(n: number): number {
 export function faultsMaxTouching(n: number): number {
   return Math.max(0, faultsMax(n) - 2)
 }
-/** The most placed blocks stuck to a recipe of `n` blocks (coordinator's ruling on #973 for the small ones: 3). */
+/** The most placed blocks stuck to a recipe of `n` blocks (coordinator's ruling on #973 for the small ones: 3), always fewer than its own. */
 export function extraMax(n: number): number {
-  return Math.max(3, Math.floor(n / 4))
+  return Math.max(Math.min(3, n - 1), Math.floor(n / 4))
 }
 
 const PERMS: ReadonlyArray<readonly [number, number, number]> = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
@@ -306,13 +306,12 @@ export function findRecipe(read: Read, hit: Cell, natural: Natural | undefined, 
   for (let r = 0; r < set.plans.length; r++) {
     const plan = set.plans[r]
     // The kinds alone: the most of its blocks that could be right. Natural ground of a kind could be any number of it.
-    let could = plan.any, couldTell = 0
+    let could = plan.any
     for (const k of plan.kinds) {
       const c = ground.has(k.id) ? k.count : Math.min(k.count, have(k.id))
       could += c
-      if (k.id !== plan.common) couldTell += c
     }
-    if (plan.n - could > plan.faults || couldTell * 2 < plan.telling) continue
+    if (plan.n - could > plan.faults) continue
     // And of the piece struck, what is not the recipe's: wrong blocks and stuck ones, no more than it may have.
     if (piece) {
       let odd = piece.total - plan.any
@@ -346,7 +345,7 @@ export function findRecipe(read: Read, hit: Cell, natural: Natural | undefined, 
         if (tried.has(key)) continue
         tried.add(key)
         const limit = Math.min(plan.faults, ownCost, bestCost)
-        let missing = 0, wrong = 0, tellWrong = 0
+        let missing = 0, wrong = 0, plain = 0
         for (let j = 0; j < at.length; j += 4) {
           const v = cell(ox + at[j], oy + at[j + 1], oz + at[j + 2])
           if (v === at[j + 3]) continue
@@ -354,9 +353,9 @@ export function findRecipe(read: Read, hit: Cell, natural: Natural | undefined, 
           else if (fitsGuide(at[j + 3], v)) continue
           else wrong++
           if (missing + wrong > limit) break
-          if (at[j + 3] !== plan.common && at[j + 3] !== ANY_BLOCK) tellWrong++
+          if (v === plan.common) plain++
         }
-        if (missing + wrong > limit || (plan.telling - tellWrong) * 2 < plan.telling) continue
+        if (missing + wrong > limit || plain * 2 > plan.telling) continue
         const fit = settle(r, plan, laid, ox, oy, oz, missing, wrong)
         if (!fit) continue
         if (!fit.turned && !fit.touching && !fit.missing && !fit.wrong.length) return 'right'

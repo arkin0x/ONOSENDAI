@@ -6,9 +6,10 @@
  * preview said BREAKS 5 and nothing said why.
  *
  * Here, without the app: whether the blocks at the hit are one of the game's
- * own recipes and why it will not compile. Which recipes: every one the game
- * names (knownBuilds.ts GAME_BUILDS) and the beacon flare's guide, so a recipe
- * added there is covered here with nothing more to do (until 2026-12-21 this
+ * own recipes and why it will not compile. Which recipes: every public one the
+ * game names, a secret one only for a player who holds its card (both
+ * knownBuilds.ts toldRecipes), and the beacon flare's guide, so a recipe added
+ * there is covered here with nothing more to do (until 2026-12-21 this
  * file kept a list of three, and a Swarm Pod, an Aurora or a Missile built
  * wrong was smashed without a word). The search, and how many faults it
  * allows a small and a big recipe, are recipeSearch.ts's. The faults:
@@ -59,7 +60,7 @@ import { FLARE_RECIPE, flareOf } from '../flare/flareRecipe'
 import { fitsIsolated, type Cell, type Gathered } from './arrangement'
 import { cellAt, cellIndex, type Arrangement } from './format'
 import { CINDERROCK, GLOWCORE, sameArrangement } from './recipes'
-import { GAME_BUILDS, isKnownBuild, type KnownBuild } from './knownBuilds'
+import { gameBuilds, isKnownBuild, toldRecipes, type GameBuild, type KnownBuild } from './knownBuilds'
 import { findRecipe, recipeSet, type RecipeSet } from './recipeSearch'
 import { blockName } from '../terrain/blocks'
 import { PRIZED } from '../terrain/assay'
@@ -86,50 +87,34 @@ export interface NearMiss {
   missing: number
 }
 
-/** "The Aurora" as it reads inside a sentence, "the Aurora"; "Missiles" and "Missile Battery" with what a sentence needs. */
-const inSentence = (name: string): string => (name.startsWith('The ') ? `the ${name.slice(4)}` : /s$/.test(name) ? name : article(name))
+/** "The Aurora" as it reads inside a sentence, "the Aurora"; "Missile Battery", "a Missile Battery". */
+const inSentence = (name: string): string => (name.startsWith('The ') ? `the ${name.slice(4)}` : article(name))
 
-interface GameRecipe { id: RecipeId; recipe: Arrangement; name: string; /** What it makes, in a sentence: "Won't make Quarry Charges". */ makes: string }
+/** The beacon flare's guide: its centre (the unknown block) takes any block here, in this hint only (fitsGuide). */
+const FLARE: GameBuild = { id: 'flare', name: 'The Beacon Flare', makes: 'a Beacon Flare', arrangement: FLARE_RECIPE }
 
-let recipes: GameRecipe[] | null = null
-/** Every game recipe, from the game's own list, read the first time it is asked. */
-function gameRecipes(): GameRecipe[] {
-  recipes ??= [
-    ...GAME_BUILDS.map((b) => ({ id: b.id ?? b.name, recipe: b.arrangement, name: inSentence(b.name), makes: b.makes ?? inSentence(b.name) })),
-    // The beacon flare's guide: its centre (the unknown block) takes any block here, in this hint only (fitsGuide).
-    { id: 'flare', recipe: FLARE_RECIPE, name: 'the Beacon Flare', makes: 'a Beacon Flare' },
-  ]
-  return recipes
-}
-
-interface Searched { recipes: GameRecipe[]; set: RecipeSet }
-const searchOf = (list: GameRecipe[]): Searched => ({ recipes: list, set: recipeSet(list.map((r) => r.recipe)) })
-let shipped: Searched | null = null
-/** The recipes with those of cards held, for each list of known builds (one list until a card or the player changes). */
-const withCards = new WeakMap<ReadonlyArray<KnownBuild>, Searched>()
-
-/** The recipes to look for: the app's own, and any it has no copy of whose card the player holds. */
-function searchFor(known: ReadonlyArray<KnownBuild>): Searched {
-  shipped ??= searchOf(gameRecipes())
-  if (!known.some((k) => k.recipe)) return shipped
-  let s = withCards.get(known)
-  if (!s) {
-    const more = known.filter((k) => k.recipe && !gameRecipes().some((r) => sameArrangement(r.recipe, k.arrangement)))
-    s = more.length ? searchOf([...gameRecipes(), ...more.map((k) => ({ id: k.name, recipe: k.arrangement, name: inSentence(k.name), makes: inSentence(k.name) }))]) : shipped
-    withCards.set(known, s)
+let searched: { builds: ReadonlyArray<GameBuild>; set: RecipeSet } | null = null
+/** The recipes this player may be told about (knownBuilds.ts toldRecipes), ready to search: made again only when they change. */
+function searchFor(known: ReadonlyArray<KnownBuild>): { builds: ReadonlyArray<GameBuild>; set: RecipeSet } {
+  const builds = [...toldRecipes(known), FLARE]
+  if (searched?.builds.length !== builds.length || builds.some((b, i) => b.arrangement !== searched!.builds[i].arrangement)) {
+    searched = { builds, set: recipeSet(builds.map((b) => b.arrangement)) }
   }
-  return s
+  return searched!
 }
 
-/** What a recipe makes, in a sentence: "Won't make Quarry Charges". A card's recipe goes by its title. */
-const makes = (id: RecipeId): string => gameRecipes().find((r) => r.id === id)?.makes ?? inSentence(id)
+/** What a recipe makes, in a sentence: "Won't make Quarry Charges". One with no id goes by its name. */
+function makes(id: RecipeId): string {
+  const b = [...gameBuilds(), FLARE].find((r) => (r.id ?? r.name) === id)
+  return b?.makes ?? inSentence(b?.name ?? id)
+}
 /** The label a near miss's line starts with after the smash: "No Compiler: touching the ground." */
 const noPrize = (id: RecipeId): string => `No ${makes(id).replace(/^(the|an?) /, '')}`
 
 /** The game recipe an arrangement is, exactly (its own blocks, the right way round), or null. */
 export function recipeOf(a: Arrangement | null): RecipeId | null {
   if (!a) return null
-  for (const r of gameRecipes()) if (sameArrangement(a, r.recipe)) return r.id
+  for (const b of gameBuilds()) if (sameArrangement(a, b.arrangement)) return b.id ?? b.name
   return flareOf(a) !== null ? 'flare' : null
 }
 
@@ -142,17 +127,18 @@ export function recipeOf(a: Arrangement | null): RecipeId | null {
  * that Umberslate (the owner's Quarry Charge, 2026-11-28, kept a natural Umberslate as its base).
  *
  * `known` are the builds the player's own and held blueprints show (store/knownBuildsNow.ts): one of them is never a
- * recipe built wrong, whichever hand strikes it and whatever it rests on. Among them are the game's cards, whose
- * recipes are looked for too when the app has no copy of its own.
+ * recipe built wrong, whichever hand strikes it and whatever it rests on. They decide too which secret recipes are
+ * looked for (toldRecipes).
  */
 export function nearMiss(read: Read, hit: Cell, natural?: (x: number, y: number, z: number) => boolean, known: ReadonlyArray<KnownBuild> = []): NearMiss | null {
-  const { recipes: list, set } = searchFor(known)
+  const { builds, set } = searchFor(known)
   const fit = findRecipe(read, hit, natural, set)
   if (!fit || fit === 'right') return null
-  // The whole of it, and the placed blocks alone when some of it is natural ground.
-  if (known.length && (isKnownBuild(fit.build, known) || (fit.build.some((b) => b.natural) && isKnownBuild(fit.build.filter((b) => !b.natural), known)))) return null
-  const r = list[fit.recipe]
-  return { recipe: r.id, name: r.name, turned: fit.turned, touching: fit.touching, wrong: fit.wrong, missing: fit.missing }
+  const b = builds[fit.recipe]
+  // Theirs, whole, or the placed blocks alone when some of it is natural ground. A card of the recipe itself is no other build.
+  const theirs = known.filter((k) => !sameArrangement(k.arrangement, b.arrangement))
+  if (theirs.length && (isKnownBuild(fit.build, theirs) || (fit.build.some((c) => c.natural) && isKnownBuild(fit.build.filter((c) => !c.natural), theirs)))) return null
+  return { recipe: b.id ?? b.name, name: inSentence(b.name), turned: fit.turned, touching: fit.touching, wrong: fit.wrong, missing: fit.missing }
 }
 
 /** An arrangement alone in the open against every game recipe: null when it is one exactly, or near none. */

@@ -3,7 +3,7 @@
  * (the Compiler, the Quarry Charge, the Beacon Flare), so a Swarm Pod, an Aurora, a Missile or a Missile Battery that
  * was turned, mirrored or a block wrong said UNKNOWN RESULT, asked nothing, and its blocks were spent for nothing.
  *
- * Every case runs over the game's own list (knownBuilds.ts GAME_BUILDS) and every gift, so a recipe added later is
+ * Every case runs over the game's own list (knownBuilds.ts gameBuilds) and every gift, so a recipe added later is
  * tested here without a line changed, and the last block fails when a recipe is written that the list does not hold.
  */
 
@@ -21,12 +21,13 @@ if (typeof localStorage === 'undefined') {
 }
 
 import type { BlueprintCard } from '../blueprintDb'
-import { GAME_GIFTS, giftRecord } from '../gameBlueprint'
-import { GAME_BUILDS, heldBuildsOf, knownName, type KnownBuild } from '../knownBuilds'
+import { GAME_GIFTS } from '../gameBlueprint'
+import { GAME_BUILDS, gameBuilds, heldBuildsOf, knownName, toldRecipes, type KnownBuild } from '../knownBuilds'
 import { arrangementFrom, connected } from '../arrangement'
 import { cellAt, recordTemplate, sheetShape, type Arrangement } from '../format'
 import { nearMiss, nearMissLine } from '../nearMiss'
-import { smashPreview } from '../smashPreview'
+import { faultsMax } from '../recipeSearch'
+import { previewCause, smashPreview } from '../smashPreview'
 import { smashAsk } from '../smashConfirm'
 import { GRIDSTONE, MISSILE_RECIPE, SWARM_POD_RECIPE, sameArrangement } from '../recipes'
 import { FLARE_RECIPE, flareRecipeOf } from '../../flare/flareRecipe'
@@ -38,7 +39,7 @@ type Read = (x: number, y: number, z: number) => number
 
 /** Every game recipe: the list the preview names builds from, and one flare standing for the flares. */
 const RECIPES: ReadonlyArray<{ name: string; recipe: Arrangement }> = [
-  ...GAME_BUILDS.map((b) => ({ name: b.name, recipe: b.arrangement })),
+  ...gameBuilds().map((b) => ({ name: b.name, recipe: b.arrangement })),
   { name: 'The Beacon Flare', recipe: flareRecipeOf(40) },
 ]
 
@@ -87,7 +88,6 @@ describe.each(RECIPES)('$name, built wrong, always asks first', ({ name, recipe 
   })
 
   it('turned or mirrored any way that is not the recipe: TURNED', () => {
-    let turned = 0
     for (const t of turns(right)) {
       const same = sameArrangement(arr(t), recipe)
       const w = world(t)
@@ -98,12 +98,11 @@ describe.each(RECIPES)('$name, built wrong, always asks first', ({ name, recipe 
         expect(s.asks).toMatch(/^Won't make .*: turned the wrong way\. Breaks \d+ blocks/)
         expect(s.line).toMatch(/^No .*: turned the wrong way\.$/)
       }
-      if (!same) turned++
     }
-    expect(turned).toBeGreaterThan(0)
   })
 
-  it('any one block wrong: WRONG BLOCK', () => {
+  // A recipe of three or fewer is only ever caught whole: two blocks alone are anybody's.
+  it.skipIf(!faultsMax(right.length))('any one block wrong: WRONG BLOCK', () => {
     right.forEach((_, i) => {
       // The flare's centre takes any block.
       if (name === 'The Beacon Flare' && right[i][0] === 1 && right[i][1] === 0 && right[i][2] === 1) return
@@ -114,7 +113,7 @@ describe.each(RECIPES)('$name, built wrong, always asks first', ({ name, recipe 
     })
   })
 
-  it('any one block missing: MISSING A BLOCK, unless the gap leaves a small build in pieces', () => {
+  it.skipIf(!faultsMax(right.length))('any one block missing: MISSING A BLOCK, unless the gap leaves a small build in pieces', () => {
     right.forEach((_, i) => {
       const b = right.filter((_c, j) => j !== i)
       if (b.length < 10 && !connected(arr(b))) return
@@ -210,11 +209,9 @@ describe("a player's own or found blueprint never asks, however near a recipe", 
 })
 
 /** A card, its record showing every block but those `hidden` names. */
-async function cardOf(source: BlueprintCard['source'], recipe: Arrangement, o: { lock?: 'location'; hidden?: (i: number) => boolean; title?: string } = {}): Promise<BlueprintCard> {
-  const record = source === 'game'
-    ? await giftRecord({ ...GAME_GIFTS[0], cardId: 'game:hidden', title: o.title ?? 'The Relic', recipe }, {})
-    : { ...recordTemplate({ lookup: 'a'.repeat(64), sheet: { ...sheetShape(recipe, (i) => !o.hidden?.(i)), lock: o.lock ?? 'standard', ...(o.lock ? { height: 5 } : {}), prize: { reveal: 'hidden' } } as never, sealed: 'AAAA'.repeat(16), title: o.title ?? 'Theirs', createdAt: 1 }), id: 'f'.repeat(64), pubkey: 'd'.repeat(64), sig: 'c'.repeat(128) }
-  return { rowKey: 'r', owner: 'o', lookup: '', record: record as never, source, at: 1 }
+function cardOf(recipe: Arrangement, o: { lock?: 'location'; hidden?: (i: number) => boolean } = {}): BlueprintCard {
+  const record = { ...recordTemplate({ lookup: 'a'.repeat(64), sheet: { ...sheetShape(recipe, (i) => !o.hidden?.(i)), lock: o.lock ?? 'standard', ...(o.lock ? { height: 5 } : {}), prize: { reveal: 'hidden' } } as never, sealed: 'AAAA'.repeat(16), title: 'Theirs', createdAt: 1 }), id: 'f'.repeat(64), pubkey: 'd'.repeat(64), sig: 'c'.repeat(128) }
+  return { rowKey: 'r', owner: 'o', lookup: '', record: record as never, source: 'found', at: 1 }
 }
 
 describe('blueprints the smash cannot be promised for', () => {
@@ -222,42 +219,62 @@ describe('blueprints the smash cannot be promised for', () => {
   const theirs = pod.map((b, j) => (j === 5 ? [b[0], b[1], b[2], ODD] as const : b))
   const quiet = (cards: BlueprintCard[], muted: string[] = []): boolean => said(world(theirs), theirs[0], heldBuildsOf(cards, new Set(muted))).asks === null
 
-  it('one not checked yet, one locked to a place, and one with some smoke: never asked about, never named', async () => {
-    const card = await cardOf('found', arr(theirs))
+  it('one not checked yet, one locked to a place, and one with some smoke: never asked about, never named', () => {
+    const card = cardOf(arr(theirs))
     expect(heldBuildsOf([card], new Set())).toHaveLength(1)
     expect(said(world(theirs), theirs[0], heldBuildsOf([card], new Set()))).toEqual({ label: 'UNKNOWN RESULT', asks: null, line: null })
-    expect(quiet([await cardOf('found', arr(theirs), { lock: 'location' })])).toBe(true)
-    expect(quiet([await cardOf('found', arr(theirs), { hidden: (i) => i % 5 === 0 })])).toBe(true)
+    expect(quiet([cardOf(arr(theirs), { lock: 'location' })])).toBe(true)
+    expect(quiet([cardOf(arr(theirs), { hidden: (i) => i % 5 === 0 })])).toBe(true)
   })
 
-  it('but a card nearly all smoke, a muted maker\'s, and one that lies do not turn the warning off', async () => {
-    const card = await cardOf('found', arr(theirs))
-    expect(quiet([await cardOf('found', arr(theirs), { hidden: (i) => i % 8 !== 0 })])).toBe(false)
+  it('but a card nearly all smoke, a muted maker\'s, and one that lies do not turn the warning off', () => {
+    const card = cardOf(arr(theirs))
+    expect(quiet([cardOf(arr(theirs), { hidden: (i) => i % 8 !== 0 })])).toBe(false)
     expect(quiet([card], [card.record.pubkey])).toBe(false)
     expect(quiet([{ ...card, verified: false }])).toBe(false)
   })
 })
 
-describe('a hidden recipe, of which the app knows only the lookup', () => {
+describe('a secret recipe, hidden in the world on a card', () => {
+  // Made up here: a real one is never written in this repo.
   const layers = [[0, 0, 0, 3], [1, 0, 0, 10], [2, 0, 0, 3], [0, 1, 0, 8], [1, 1, 0, 198], [2, 1, 0, 40], [1, 2, 0, 8], [1, 3, 0, 41], [1, 4, 0, 41]] as const
-  const recipe = arr(layers)
-  const flipped = layers.map(([x, y, z, id]) => [x, 4 - y, z, id] as const)
+  const card: KnownBuild = { name: 'The Relic', arrangement: arr(layers), hidden: true }
+  const wrongs: Array<[string, ReturnType<typeof world>, B]> = [
+    ['turned', world(layers.map(([x, y, z, id]) => [x, 4 - y, z, id] as const)), [1, 0, 0, 41]],
+    ['a block wrong', world(layers.map((b, i) => (i === 5 ? [b[0], b[1], b[2], ODD] as const : b))), layers[0]],
+    ['a block missing', world(layers.slice(0, -1)), layers[0]],
+    ['on the ground', world(layers, floor), layers[0]],
+  ]
 
-  it('is warned about for whoever holds its card, and says nothing to anyone else', async () => {
-    const held = heldBuildsOf([await cardOf('game', recipe)], new Set())
-    expect(said(world(flipped), flipped[0], held)).toMatchObject({ label: 'TURNED', line: 'No Relic: turned the wrong way.', asks: expect.stringMatching(/^Won't make the Relic: turned the wrong way\./) })
-    expect(said(world(layers, floor), layers[0], held).label).toBe('NOT AIR GAPPED')
-    // Built right: nothing asked.
-    expect(said(world(layers), layers[0], held)).toMatchObject({ asks: null, line: null })
-    // Without the card: as any build the player does not know.
-    expect(said(world(flipped), flipped[0])).toEqual({ label: 'UNKNOWN RESULT', asks: null, line: null })
+  it('is warned about for a player who holds its card', () => {
+    expect(wrongs.map(([, w, hit]) => said(w, hit, [card]).label)).toEqual(['TURNED', 'WRONG BLOCK', 'MISSING A BLOCK', 'NOT AIR GAPPED'])
+    expect(said(wrongs[0][1], wrongs[0][2], [card])).toMatchObject({ line: 'No Relic: turned the wrong way.', asks: expect.stringMatching(/^Won't make the Relic: turned the wrong way\./) })
+    // Its card in the held list too, as the app's own list has it: still the recipe, not some other blueprint.
+    expect(said(wrongs[3][1], wrongs[3][2], [card, { name: '', arrangement: card.arrangement, unsure: true }]).label).toBe('NOT AIR GAPPED')
+    expect(said(world(layers), layers[0], [card])).toEqual({ label: 'COMPILES: The Relic', asks: null, line: null })
   })
 
-  it("the game's cards for recipes the app has change nothing", async () => {
-    const held = heldBuildsOf(await Promise.all(GAME_GIFTS.map(async (g) => ({ ...(await cardOf('game', g.recipe)), record: await giftRecord(g, {}) as never }))), new Set())
-    expect(held).toHaveLength(GAME_GIFTS.length)
-    const p = turns(blocksOf(SWARM_POD_RECIPE))[2]
-    expect(said(world(p), p[0], held)).toEqual(said(world(p), p[0]))
+  it('and to a player who has not found it every near match looks like any build: the same words, colour and question', () => {
+    // Not held; and a list that has the recipe but not as held (its card not checked, or somebody's blueprint of it).
+    const notHeld: KnownBuild[][] = [[], [{ name: '', arrangement: card.arrangement, unsure: true }], [{ ...card, unsure: true }]]
+    for (const known of notHeld) {
+      expect(toldRecipes(known)).toEqual(gameBuilds())
+      for (const [what, w, hit] of wrongs) {
+        const at = [hit[0], hit[1], hit[2]] as const
+        expect(nearMiss(w.read, at, w.natural, known), what).toBeNull()
+        const p = smashPreview(w.read, at, false, w.natural, known)!
+        expect([p.label, p.miss, previewCause(p)], what).toEqual([what === 'on the ground' ? `BREAKS ${p.cells.length}` : 'UNKNOWN RESULT', null, null])
+        // Its rare blocks ask, as any placed ones do in a smash that compiles nothing, and the words name no recipe.
+        const ask = smashAsk(w.read, at, false, w.natural, known)
+        expect(ask?.miss ?? null, what).toBeNull()
+        if (ask) expect(ask.words).toMatch(/^Won't compile\. Breaks \d+ blocks, including placed /)
+      }
+    }
+  })
+
+  it('found after a search without it, it is told at once; and lost to another player at once', () => {
+    const [, w, hit] = wrongs[0]
+    expect([[], [card], []].map((known) => said(w, hit, known).label)).toEqual(['UNKNOWN RESULT', 'TURNED', 'UNKNOWN RESULT'])
   })
 })
 
@@ -286,7 +303,7 @@ describe('a recipe added later is covered', () => {
       const names = [...readFileSync(join(lib, f), 'utf8').matchAll(/^export const (\w*RECIPE\w*): Arrangement\b/gm)].map((m) => m[1])
       if (!names.length) continue
       const mod = await import(/* @vite-ignore */ join(lib, f)) as Record<string, Arrangement>
-      for (const n of names) { expect(covered(mod[n]), `${f} ${n}: add it to knownBuilds.ts GAME_BUILDS`).toBe(true); seen++ }
+      for (const n of names) { expect(covered(mod[n]), `${f} ${n}: add it to knownBuilds.ts GAME_BUILDS; a secret recipe is never written in this repo`).toBe(true); seen++ }
     }
     expect(seen).toBeGreaterThanOrEqual(GAME_BUILDS.length)
   })

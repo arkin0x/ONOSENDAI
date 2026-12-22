@@ -45,7 +45,7 @@ describe('how many faults still read as the recipe', () => {
   it('a third of a small one, then as the square root: never fewer than the rule for five and seven blocks gave up to 27', () => {
     expect([4, 5, 7, 16, 22, 27, 46, 100, 300].map(faultsMax)).toEqual([1, 1, 2, 5, 7, 8, 10, 16, 27])
     expect([4, 5, 7, 16, 22, 27, 46, 100, 300].map(faultsMaxTouching)).toEqual([0, 0, 0, 3, 5, 6, 8, 14, 25])
-    expect([4, 5, 7, 16, 46, 300].map(extraMax)).toEqual([3, 3, 3, 4, 11, 75])
+    expect([3, 4, 5, 7, 16, 46, 300].map(extraMax)).toEqual([2, 3, 3, 3, 4, 11, 75])
   })
 })
 

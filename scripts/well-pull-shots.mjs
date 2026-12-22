@@ -94,7 +94,9 @@ try {
     const c = window.__scene.getObjectByName('well-current')
     return { held: wellHold.active, onCore: wellWalker.onCore, speed: +Math.hypot(...wellWalker.v).toFixed(2), pulls: [...wellField.pulls.slice(0, wellField.n)].map((x) => +x.toFixed(3)), told: p.wells.size, streaks: c?.visible ? c.geometry.instanceCount : 0, chip: (() => { const e = document.querySelector('.statchip--aurora'); if (!e) return null; const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round) })(), mark: document.querySelectorAll('.pullmark').length }
   })
-  const shot = async (name) => { await page.screenshot({ timeout: 120000, path: `${OUT}/${size.w}-${name}.png` }); console.log(`${size.w} ${name}`, JSON.stringify(await now())) }
+  // A software-rendered page now and then never answers the first ask, its clock stopped: a frame on, asked again.
+  const draw = async (path) => { for (let k = 0; ; k++) { try { await page.screenshot({ timeout: 45000, path }); return } catch (e) { console.log(`${size.w} asked again`, k); if (k === 3) throw e; await step(1) } } }
+  const shot = async (name) => { await draw(`${OUT}/${size.w}-${name}.png`); console.log(`${size.w} ${name}`, JSON.stringify(await now())) }
   await step(10)
   await shot('1-not-pulled')
   await page.evaluate(async () => (await import('/src/store/useWalk.ts')).useWalk.getState().setGravity(true))
@@ -103,7 +105,7 @@ try {
   await page.keyboard.down('w')
   for (let i = 0; i < Math.max(CLIP, 40); i++) {
     await step(1)
-    if (CLIP) await page.screenshot({ timeout: 120000, path: `${OUT}/${size.w}-clip/${String(i).padStart(3, '0')}.png` })
+    if (CLIP) await draw(`${OUT}/${size.w}-clip/${String(i).padStart(3, '0')}.png`)
     if (i === 20 || i === 35 || i === 50 || i === 65) await shot(`2-pulled-${i}`)
   }
   await page.keyboard.up('w')

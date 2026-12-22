@@ -118,19 +118,25 @@ try {
       console.log(`     [${name}] ${what}: [ms, x, y, z, cursor from the chain] ${JSON.stringify(turns.slice(0, 40))}`)
     }
     const dialog = page.locator('.modal[aria-label="You have a paid hop from here."]')
-    const go = async () => { await page.evaluate(async () => { (await import('/src/store/padMode.ts')).enterTerrainMode() }); await page.waitForTimeout(5000) }
+    // Not waited for here: a slow frame outlives the call that waits on the page's own promise.
+    const later = (path, what) => page.evaluate(([path, what]) => { void import(path).then((m) => setTimeout(() => { if (what === 'exit') m.useWalk.getState().exit({ land: true }); else if (what === 'stop') m.useWalk.getState().stop(); else m.enterTerrainMode() }, 0)) }, [path, what])
+    const go = async () => { await later('/src/store/padMode.ts', 'go'); await page.waitForTimeout(6000) }
+    const signer = (hold) => page.evaluate(async (hold) => { const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace; if (hold) { window.realSign = cs.getState().signEvent; cs.setState({ signEvent: () => new Promise(() => {}) }) } else cs.setState({ signEvent: window.realSign }) }, hold)
     await page.evaluate(async () => { const s = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState(); if (s.events.length === 0) await s.signSpawn() })
     await go()
     say((await now()).mode === 'terrain', `[${name}] GO is open`)
 
     // Today's own way back, for measure: steps ended by STOP before they land, nothing paid.
-    await watch()
-    await page.evaluate(async () => { const w = (await import('/src/store/useWalk.ts')).useWalk; for (let i = 0; i < 4; i++) w.getState().press('right') })
-    await page.waitForTimeout(700)
+    await signer(true)
+    await walkOn(4)
+    await page.waitForTimeout(2500)
     console.log(`     [${name}] before STOP ${JSON.stringify(await now())}`)
-    await page.evaluate(async () => { (await import('/src/store/useWalk.ts')).useWalk.getState().stop() })
-    await page.waitForTimeout(3000)
+    await watch()
+    await later('/src/store/useWalk.ts', 'stop')
+    await page.waitForTimeout(4000)
     await track('STOP, nothing paid')
+    await signer(false)
+    await page.waitForTimeout(500)
 
     // The paid hop kept, four steps made: the question, put aside.
     await keepHop()
@@ -158,7 +164,7 @@ try {
     await walkOn(3)
     await dialog.waitFor({ timeout: 15000 })
     await page.waitForTimeout(700)
-    await page.evaluate(async () => { (await import('/src/store/useWalk.ts')).useWalk.getState().exit({ land: true }) })
+    await later('/src/store/useWalk.ts', 'exit')
     await page.waitForTimeout(2500)
     console.log(`     [${name}] GO left with the question up: asked ${await dialog.count()} ${JSON.stringify(await now())}`)
     await shot('5-left-go')

@@ -32,10 +32,10 @@ const say = (ok, words) => { if (!ok) bad++; console.log(`${ok ? 'ok  ' : 'BAD '
 
 /** The mode's own parts, each by what it is. */
 const PARTS = {
-  menu: '.hamburger-menu', chat: '.chatdock__chip:not(.goalgroup, .starchip, .goalchip)', star: ':is(.terraindock__btn--star, .viewstar)', bag: '.terraindock__btn--bag',
+  menu: '.hamburger-menu', chat: '.chatdock__chip:not(.goalgroup, .starchip, .goalchip)', star: ':is(.terraindock__btn--star, .viewstar, .goalgroup > .starchip)', bag: '.terraindock__btn--bag',
   mode: ':is(.terraindock__btn--view, .touchops__recall)', slot1: '[data-hotbar-slot="0"]', slot9: '[data-hotbar-slot="8"]',
   move: '.walkstick-home', jump: '.touchpad__key--jump', down: ':is(.walkside) .touchpad__key--down', look: '.walklook',
-  place: '.terrain-act--place', smash: '.terrain-act--smash', gravity: '.terrain-gravity', nudge: '.nudgebtn', scan: '.scanvisor', compass: '.compass-3d',
+  air: '.terrain-air', place: '.terrain-act--place', smash: '.terrain-act--smash', gravity: '.terrain-gravity', nudge: '.nudgebtn', scan: '.scanvisor', compass: '.compass-3d',
 }
 /** Everything of the HUD that may not stand on another part of it. */
 const SOLID = { ...PARTS, mark: '.hosaka-pulse', bar: '.hyperbar--ride', survey: '.terrain-act--survey', next: '.nextchip' }
@@ -58,6 +58,8 @@ try {
     page.on('pageerror', (e) => say(false, `[${name}] page error: ${e.message}`))
     const sk = generateSecretKey(), pk = getPublicKey(sk), ns = nip19.nsecEncode(sk)
     await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
+    /** A finger where there is one: a mouse on a phone brings the mouse's controls. */
+    const press = (at) => opts.hasTouch ? at.tap() : at.click()
     await page.goto(URL)
     await page.waitForTimeout(9000)
     await page.keyboard.press('Escape')
@@ -68,7 +70,7 @@ try {
       nc.setState({ record: { ...nc.getState().record, stage: 'graduated', choice: undefined } })
     })
     await page.waitForTimeout(1000)
-    if (await page.locator('.hud__col, .mobile-overlay').first().isVisible().catch(() => false)) { await page.locator('.hamburger-menu').click(); await page.waitForTimeout(800) }
+    if (await page.locator('.hud__col, .mobile-overlay').first().isVisible().catch(() => false)) { await press(page.locator('.hamburger-menu')); await page.waitForTimeout(800) }
 
     // A page that stops answering says where it is stuck, and the run ends there.
     const cdp = await ctx.newCDPSession(page)
@@ -90,19 +92,22 @@ try {
     }
 
     const mode = () => page.evaluate(async () => (await import('/src/store/padMode.ts')).currentPadMode())
+    /** A block in hand, so PLACE has its distance beside it: landing elsewhere reads the bag again. */
+    const stock = () => page.evaluate(async () => {
+      const t = (await import('/src/store/useTerrain.ts')).useTerrain
+      const inv = t.getState().inventory
+      t.setState({ inventory: { ...inv, counts: { ...inv.counts, 1: 40 }, hotbar: [1, ...inv.hotbar.slice(1)], slot: 0 } })
+    })
     /** Into GO, VIEW behind you, or a free VIEW. */
     const into = async (from) => {
       await page.evaluate(async (from) => {
         const pm = await import('/src/store/padMode.ts'), fv = await import('/src/store/followView.ts'), vt = await import('/src/store/viewToggle.ts')
         pm.enterTerrainMode()
         fv.closeFollow()
-        const t = (await import('/src/store/useTerrain.ts')).useTerrain
-        const inv = t.getState().inventory
-        // A block and the Compiler in hand's reach, so a slot has something to slash in VIEW.
-        t.setState({ inventory: { ...inv, counts: { ...inv.counts, 1: 40 }, hotbar: [1, ...inv.hotbar.slice(1)], slot: 0 } })
         if (from === 'view') fv.openFollow()
         if (from === 'free') vt.openFreeView()
       }, from)
+      await stock()
       await page.waitForTimeout(4500)
     }
     /** As BOARD and the ride leave it. */
@@ -144,6 +149,7 @@ try {
     }, SOLID)
     let before = null
     const shot = async (label, { first = false, bar = false } = {}) => {
+      if (!bar && !first) { await stock(); await page.waitForTimeout(1500) }
       const s = await read()
       await page.screenshot({ path: `${OUT}/${name}-${label}.png`, timeout: 120000 })
       const at = `[${name}] ${label}`
@@ -168,12 +174,17 @@ try {
     const cancel = async (at) => {
       const button = page.locator('.hyperbar--ride .hyperbar__end')
       const was = await button.boundingBox()
-      await button.click()
+      await press(button)
       await page.waitForTimeout(550)
       const armed = await button.boundingBox()
       say((await button.innerText()) === 'CANCEL?' && Math.abs(armed.width - was.width) < 1 && Math.abs(armed.x - was.x) < 1, `[${name}] ${at}: the first press lights CANCEL? in its place`)
       await page.screenshot({ path: `${OUT}/${name}-${at}-armed.png`, timeout: 120000 })
-      await button.click()
+      // The picture can take longer than the lit button waits, so the two presses are made again, nothing between them.
+      await page.waitForTimeout(3500)
+      say((await button.innerText()) === 'CANCEL', `[${name}] ${at}: left alone, it goes back to CANCEL`)
+      await press(button)
+      await page.waitForTimeout(550)
+      await press(button)
     }
     const wait = (ms = 5000) => page.waitForTimeout(ms)
     const is = async (want, at) => { const m = await mode(); say(m === want, `[${name}] ${at}: the mode is ${m}`) }
@@ -181,7 +192,7 @@ try {
     await into('go')
     // The card the block in hand earned is no part of this.
     const card = page.getByRole('button', { name: /close|dismiss/i }).first()
-    if (await card.isVisible().catch(() => false)) { await card.click(); await wait(800) }
+    if (await card.isVisible().catch(() => false)) { await press(card); await wait(800) }
     await shot('go-1-before', { first: true })
     await ride('hosaka'); await wait()
     await shot('go-2-ride', { bar: true })

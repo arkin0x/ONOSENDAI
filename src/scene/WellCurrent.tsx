@@ -15,6 +15,7 @@ import { drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
 import { keepOutOfViews } from './portalRegistry'
 import { MOVING, WellCurrent as Current } from '../lib/gravityWell/wellCurrent'
 import { vec3 } from '../lib/gravityWell/wellField'
+import { shipFlight } from '../lib/ships/flight'
 import { reducedMotionNow } from '../lib/reducedMotion'
 import type { Position, ViewAxes } from '../lib/space'
 import { useCyberspace } from '../store/useCyberspace'
@@ -100,11 +101,12 @@ export function WellCurrent({ axes }: { axes: ViewAxes }): JSX.Element {
     const m = mesh.current
     if (!m) return
     const { current, was } = kit
-    // The walker's own step said how hard each well pulled it (wellField.ts pulls); standing on a core it has arrived.
+    // The walker's own step said how hard each well pulled it (wellField.ts pulls), or the ship's (store/shipWells.ts);
+    // standing on a core it has arrived.
     let pull = 0
-    if (wellHold.active && !wellWalker.onCore && !reducedMotionNow()) for (let i = 0; i < wellField.n; i++) pull += wellField.pulls[i]
+    if ((wellHold.active || wellHold.ship) && !wellWalker.onCore && !reducedMotionNow()) for (let i = 0; i < wellField.n; i++) pull += wellField.pulls[i]
     const v = wellWalker.v
-    const speed = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+    const speed = wellHold.ship ? shipFlight.speed : Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
     // Nothing shows and nothing is to come (not pulled, or standing still): not a sum is done.
     if (current.show === 0 && (pull === 0 || speed <= MOVING)) { if (m.visible) m.visible = false; return }
     const t0 = performance.now()

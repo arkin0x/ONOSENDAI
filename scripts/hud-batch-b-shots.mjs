@@ -15,7 +15,7 @@ import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 const [URL_ = 'http://localhost:5317/', OUT = '/tmp/hud-batch-b', TAG = 'after', only] = process.argv.slice(2)
 const after = TAG === 'after'
 mkdirSync(OUT, { recursive: true })
-let bad = 0
+let bad = 0, last = null
 const say = (ok, w) => { if (!ok) bad++; console.log(`${ok ? 'ok  ' : 'BAD '} [${TAG}] ${w}`) }
 const LONG = 'Basilica of the Drowned Choir, north transept clerestory window with the broken tracery, version 14 final'
 const SIZES = [
@@ -29,7 +29,7 @@ try {
     const ctx = await browser.newContext({ ...opts, serviceWorkers: 'block' })
     await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
     await ctx.routeWebSocket(/.*/, (ws) => { ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1].id, false, 'blocked: local'])) }) })
-    const page = await ctx.newPage()
+    const page = last = await ctx.newPage()
     page.on('pageerror', (e) => say(false, `${name} page error: ${e.message}`))
     const sk = generateSecretKey(), pk = getPublicKey(sk), ns = nip19.nsecEncode(sk)
     await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:tutorial:off', '1'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
@@ -50,7 +50,11 @@ try {
       await S(async () => { (await import('/src/hooks/useMenuOpen.ts')).setMenuOpen(false) })
       await wait(400)
     }
-    const bag = async (sel, tab) => { await S(async () => { (await import('/src/store/useTerrain.ts')).useTerrain.getState().setSheet(true) }); await wait(700); if (tab) { await press(`.terrain-sheet__tab[data-tab="${tab}"]`); await wait(700) } }
+    const bag = async (sel, tab) => { await S(async () => { (await import('/src/store/useTerrain.ts')).useTerrain.getState().setSheet(true) }); await wait(700); if (!tab) return
+      // The bag may still be opening on a slow machine: press the tab until it is the one shown.
+      for (let i = 0; i < 10; i++) { await press(`.terrain-sheet__tab[data-tab="${tab}"]`); await wait(900); if (await S(async (t) => (await import('/src/terrain/bagOpen.ts')).useBagOpen.getState().tab === t && !!document.querySelector(`.bag${t}`), tab)) return }
+      throw new Error(`the bag never showed ${tab}`)
+    }
     const shut = async () => { await S(async () => { (await import('/src/store/useTerrain.ts')).useTerrain.getState().setSheet(false) }); await wait(500) }
     const line = async (state = 'ready') => S(async (state) => {
       const H = window.__hyper.store
@@ -176,5 +180,5 @@ try {
     }
     await ctx.close()
   }
-} catch (e) { say(false, `stopped: ${e.stack}`) } finally { await browser.close() }
+} catch (e) { say(false, `stopped: ${e.stack}`); await last?.screenshot({ path: `${OUT}/${TAG}-stopped.png` }).catch(() => {}) } finally { await browser.close() }
 process.exit(bad ? 1 : 0)

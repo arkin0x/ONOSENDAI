@@ -73,7 +73,7 @@ async function at(ms: number): Promise<void> { now = 1000 + ms; await new Promis
 
 describe('opening a letter', () => {
   it('the first time: glyphs through the unfold, the words resolving over about 1.1 s, then whole', async () => {
-    m = await mount(createElement(LetterCard, { item: item(SHORT), author: AUTHOR, mine: false }))
+    m = await mount(createElement(LetterCard, { item: item(SHORT), author: AUTHOR, mine: false, from: null }))
     expect(byClass(m, 'letter--opening')).toHaveLength(1)
     // The real words hold the height from the first frame.
     expect(ghost(m)).toBe(SHORT)
@@ -91,15 +91,15 @@ describe('opening a letter', () => {
 
   it('reads the message: its seal is broken from then on', async () => {
     expect(isRead(useMessagesRead.getState().read, 'm1')).toBe(false)
-    m = await mount(createElement(LetterCard, { item: item(SHORT), author: AUTHOR, mine: false }))
+    m = await mount(createElement(LetterCard, { item: item(SHORT), author: AUTHOR, mine: false, from: null }))
     expect(isRead(useMessagesRead.getState().read, 'm1')).toBe(true)
   })
 
   it('decodes again every time it opens, quickly once read', async () => {
-    m = await mount(createElement(LetterCard, { item: item(SHORT), author: AUTHOR, mine: false }))
+    m = await mount(createElement(LetterCard, { item: item(SHORT), author: AUTHOR, mine: false, from: null }))
     await m.unmount()
     now = 1000
-    m = await mount(createElement(LetterCard, { item: item(SHORT), author: AUTHOR, mine: false }))
+    m = await mount(createElement(LetterCard, { item: item(SHORT), author: AUTHOR, mine: false, from: null }))
     // It decodes again...
     expect(overlay(m)).not.toBeNull()
     // ...and is done in about 0.3 s, well before the first time's 1.1 s.
@@ -109,7 +109,7 @@ describe('opening a letter', () => {
   })
 
   it('a tap on the page skips straight to the words, the seal broken', async () => {
-    m = await mount(createElement(LetterCard, { item: item(LONG), author: AUTHOR, mine: false }))
+    m = await mount(createElement(LetterCard, { item: item(LONG), author: AUTHOR, mine: false, from: null }))
     expect(overlay(m)).not.toBeNull()
     ;(byClass(m, 'letter__page')[0].props.onPointerDown as () => void)()
     await settled(2)
@@ -119,7 +119,7 @@ describe('opening a letter', () => {
   })
 
   it('a key on the page skips too', async () => {
-    m = await mount(createElement(LetterCard, { item: item(SHORT), author: AUTHOR, mine: false }))
+    m = await mount(createElement(LetterCard, { item: item(SHORT), author: AUTHOR, mine: false, from: null }))
     ;(byClass(m, 'letter__page')[0].props.onKeyDown as (e: unknown) => void)({ key: 'Enter', preventDefault: () => {} })
     await settled(2)
     expect(overlay(m)).toBeNull()
@@ -127,18 +127,18 @@ describe('opening a letter', () => {
 
   it('with reduced motion nothing moves: no crack, no unfold, the words whole at once', async () => {
     ;(globalThis as { matchMedia?: unknown }).matchMedia = (q: string) => ({ matches: q.includes('reduce'), addEventListener: () => {}, removeEventListener: () => {} })
-    m = await mount(createElement(LetterCard, { item: item(SHORT), author: AUTHOR, mine: false }))
+    m = await mount(createElement(LetterCard, { item: item(SHORT), author: AUTHOR, mine: false, from: null }))
     expect(byClass(m, 'letter--opening')).toHaveLength(0)
     expect(overlay(m)).toBeNull()
     expect(byClass(m, 'seal--broken')).toHaveLength(1)
   })
 
   it('sets a short message large, and a long one in a fixed-height reading view with a fade and a line for how far through', async () => {
-    m = await mount(createElement(LetterCard, { item: item(SHORT), author: AUTHOR, mine: false }))
+    m = await mount(createElement(LetterCard, { item: item(SHORT), author: AUTHOR, mine: false, from: null }))
     expect(byClass(m, 'letter__words--short')).toHaveLength(1)
     expect(byClass(m, 'letter__read')).toHaveLength(0)
     await m.unmount()
-    m = await mount(createElement(LetterCard, { item: item(LONG, 'm2'), author: AUTHOR, mine: false }))
+    m = await mount(createElement(LetterCard, { item: item(LONG, 'm2'), author: AUTHOR, mine: false, from: null }))
     expect(byClass(m, 'letter__words--short')).toHaveLength(0)
     expect(byClass(m, 'letter__read')).toHaveLength(1)
     expect(byClass(m, 'letter__progress')).toHaveLength(1)
@@ -166,7 +166,7 @@ describe('the words’ type (owner, 2026-11-27: "it should be blue ... can we us
 
   it('an emoji in a note comes out whole once the words resolve', async () => {
     const text = 'just saw you standing here and wanted to say hi \u{1FAE1}'
-    m = await mount(createElement(LetterCard, { item: item(text), author: AUTHOR, mine: false }))
+    m = await mount(createElement(LetterCard, { item: item(text), author: AUTHOR, mine: false, from: null }))
     await at(UNFOLD_FIRST_MS + DECODE_FIRST_MS + 1)
     expect(overlay(m)).toBeNull()
     expect(ghost(m)).toBe(text)

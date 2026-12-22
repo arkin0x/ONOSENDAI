@@ -28,6 +28,7 @@ import { keyInnerTemplate, messageInnerTemplate, type ChestItem, type KeyItem } 
 import { resetCeremonySound } from '../../lib/ceremonySound'
 import { openChestHere } from '../../hud/ItemRows'
 import { useCyberspace } from '../useCyberspace'
+import { standAt } from '../../test/standAt'
 import { useShards } from '../useShards'
 import { openedByHand, openedKey, resetOpenedChests } from '../useOpenedChests'
 import { celebrateOpen, setDrawnLooks, takeAndVanish, useOpenCeremony, useTakeVanish } from '../useOpenCeremony'
@@ -57,6 +58,7 @@ async function tapOpen(me: string, calm = false): Promise<ReturnType<typeof cele
 const ME = useCyberspace.getState().identity.pubkey
 
 beforeEach(() => {
+  standAt(at)
   vi.useFakeTimers()
   localStorage.removeItem('onosendai:chests-opened')
   resetOpenedChests()

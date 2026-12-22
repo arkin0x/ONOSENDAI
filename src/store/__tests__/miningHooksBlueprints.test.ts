@@ -32,6 +32,7 @@ import { blueprintInnerTemplate, readItem, type Hidden } from '../../lib/hidden'
 import { forgeKey } from '../../lib/chests'
 import { startPlaceBlueprint } from '../../lib/blueprint/place'
 import { useCyberspace } from '../useCyberspace'
+import { standAt } from '../../test/standAt'
 import { useInventory } from '../useInventory'
 import { useBlueprints } from '../useBlueprints'
 import { useShards } from '../useShards'
@@ -98,6 +99,7 @@ describe('blueprints count for MINING', () => {
     const record = signedRecord()
     const card = finalizeEvent(blueprintInnerTemplate(record, { x: 5n, y: 6n, z: 7n }, 0, 1_790_000_100), placerKey) as unknown as NostrEvent
     const find: Hidden = { eventId: card.id, inner: card, keyHex: 'aa'.repeat(32), bagId: 'bag', lookupId: 'lookup', author: placer, at: { x: 5n, y: 6n, z: 7n }, plane: 0, height: 4, createdAt: card.created_at, ...readItem(card, placer)! }
+    standAt(find.at)
     S().addDiscovered([find])
     S().takeFound([card.id])
     S().takeFound([card.id])

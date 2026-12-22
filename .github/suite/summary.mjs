@@ -1,19 +1,36 @@
 // node .github/suite/summary.mjs <dir of the parts> <shard count>: adds the parts up into summary.md (also the run's
 // own page and this log). Every job calls it when it ends, so all but the last find a part missing and say only that.
+// It says PASSED only of parts that count (attempt.mjs); when it cannot tell, it says that instead.
+// By hand, on parts downloaded from a run: with GITHUB_RUN_ATTEMPT, GITHUB_RUN_ID and GITHUB_REPOSITORY set to that run's.
 // The run is red because the job with the failure is; this fails only on what no single job can see, a test file
 // that no shard ran.
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, writeFileSync } from 'node:fs'
+import { now, standing } from './attempt.mjs'
 
 const [dir, count] = process.argv.slice(2)
-const read = (name) => existsSync(`${dir}/${name}.json`) ? JSON.parse(readFileSync(`${dir}/${name}.json`, 'utf8')) : null
-const typecheck = read('typecheck')?.typecheck
-const shards = Array.from({ length: Number(count) }, (_, i) => read(`shard-${i + 1}`)).filter(Boolean)
+const parts = standing(dir, count)
+const names = (list) => list.map((p) => p.part).join(', ')
+const old = parts.filter((p) => p.is === 'old'), unsure = parts.filter((p) => p.is === 'unsure')
+const typecheck = parts[0].made?.typecheck
+const shards = parts.slice(1).map((p) => p.made).filter(Boolean)
+if (old.length) {
+  console.log(`From an attempt before their job was run again: ${names(old)}. The last job to end adds them up.`)
+  process.exit(0)
+}
 if (!typecheck || shards.length < Number(count)) {
   console.log(`${shards.length} of ${count} shards and ${typecheck ? 'the' : 'no'} typecheck so far: the last job to end adds them up.`)
   process.exit(0)
 }
 if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'whole=yes\n')
+if (unsure.length) {
+  const text = `# Suite NOT KNOWN\n\nNo summary: this is attempt ${now}, and it could not be told whether these parts are the newest: ${names(unsure)}. Start a new run.\n`
+  writeFileSync('summary.md', text)
+  writeFileSync('summary.json', JSON.stringify({ ok: false, problems: ['not known'] }))
+  console.log(text)
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text)
+  process.exit(0)
+}
 const problems = []
 if (typecheck !== 'success') problems.push(`the typecheck ended as "${typecheck}": see the "typecheck" job`)
 for (const s of shards) for (const f of s.fatal) problems.push(`shard ${s.shard}: ${f}`)
@@ -39,6 +56,8 @@ md.push(`- Test files: ${files.length - failed.length} passed, ${failed.length} 
 md.push(`- Tests: ${sum(files, (f) => f.passed)} passed, ${sum(files, (f) => f.failed)} failed, ${skipped.length} skipped`)
 md.push(`- Real browser: ${sum(browser, (f) => f.passed)} tests passed in ${browser.length} files, ${sum(browser, (f) => f.skipped.length)} skipped there`)
 md.push(`- Typecheck: ${typecheck}`)
+const kept = parts.filter((p) => p.made.attempt !== now)
+if (now > 1) md.push(`- Attempt ${now} of this run${kept.length ? `; kept from an earlier one, their jobs not run again: ${names(kept)}` : ', every part from it'}`)
 md.push(`- Shard times: ${shards.map((s) => `${s.shard}: ${s.seconds} s`).join(', ')}`)
 const block = (title, list) => {
   if (!list.length) return

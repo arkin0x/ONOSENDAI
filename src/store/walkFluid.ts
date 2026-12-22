@@ -1616,6 +1616,8 @@ function deadStop(): boolean {
 let downAsked = -Infinity
 /** Pushed this much of its whole push into its ground, the walker is going down and nowhere else. */
 const STRAIGHT_DOWN = 0.9
+/** And pushed this much of it into a riser, the riser would soon be handed back so: the push turns a little with the ground. */
+const NEARLY_DOWN = 0.8
 
 /**
  * Pushed straight into the face it stands on, with the pull pressing harder some other way: that face is a riser, not
@@ -1677,15 +1679,15 @@ function pushOff(on: Readonly<AxisDirection>, length: bigint): Readonly<AxisDire
   let faces = 0
   for (let j = 0; j < 3; j++) if (c[j] !== 0) { faces++; n2 += G[j] * G[j]; wn += w[j] * G[j] }
   if (c[o] === 0) return on
-  if (faces < 2) return on
+  const own = wellEnv.down[o] * c[o] > 0
+  if (faces < 2) return own ? on : overLip(on, length)
   // The push laid flat on the faces it touches, as the step lays it (lib/gravityWell/wellWalk.ts wellStep).
   let riser = -1
   for (let j = 0; j < 3; j++) {
     pushInto[j] = c[j] === 0 ? 0 : (w[j] - (wn * G[j]) / n2) * c[j]
     if (j !== o && pushInto[j] < 0 && (riser < 0 || Math.abs(G[j]) > Math.abs(G[riser]))) riser = j
   }
-  const own = wellEnv.down[o] * c[o] > 0
-  if (riser < 0) return pushInto[o] < 0 && !own ? overRiser(on, length) : on
+  if (riser < 0) return own ? on : pushInto[o] < 0 ? overRiser(on, length) : overLip(on, length)
   const N = Math.abs(G[o])
   if (Math.abs(G[riser]) > N) {
     // Its own ground grips, unless what is left to pull along it, every riser let go, drags the walker back (wellStep).
@@ -1726,14 +1728,41 @@ function overRiser(on: Readonly<AxisDirection>, length: bigint): Readonly<AxisDi
   const grips = all - n2 <= GRIP_STATIC * GRIP_STATIC * n2
   // Pushed straight into it, it would be handed back for this ground at the next look (pushedDown), and so on for good.
   const w = wellEnv.wish
-  const back = w[j] * c[j] > STRAIGHT_DOWN * Math.sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]) && G[o] * G[o] > n2
+  const back = w[j] * c[j] > NEARLY_DOWN * Math.sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]) && G[o] * G[o] > n2
   const clear = (!grips || back) && clearOver(on, face)
   if (grips && !clear) {
     c[o] = 0
     wellWalker.sliding = false
     return face
   }
-  if (!clear) return on
+  return clear ? stepOver(on, face, length) : on
+}
+
+/**
+ * At a dead stop held by a riser the pull does not press the walker into, but its push does: up a flare, against the
+ * raised edge of a rim. No step climbs it when its far side lies a little over a gibson down. Where a gibson over the
+ * ground the way is clear, it steps over (clearOver). Never off the walk's own ground.
+ */
+function overLip(on: Readonly<AxisDirection>, length: bigint): Readonly<AxisDirection> | null {
+  const o = AX_I[on.axis]
+  const c = wellWalker.contact
+  const w = wellEnv.wish
+  const k = subIo[SUB_K]
+  let face: Readonly<AxisDirection> | null = null
+  let most = 0
+  for (let j = 0; j < 3; j++) {
+    if (j === o || c[j] !== 0 || Math.abs(w[j]) <= most) continue
+    const dir = w[j] > 0 ? 1 : -1
+    const h = st.held.get(KEYS[AXES[j]][dir > 0 ? 1 : 0])
+    if (!h || (wellWalker.p[j] / k) * dir < h.limit - 1e-6) continue
+    most = Math.abs(w[j])
+    face = FACES[AXES[j]][dir > 0 ? 1 : 0]
+  }
+  return face && clearOver(on, face) ? stepOver(on, face, length) : on
+}
+
+/** Up a gibson off the ground `on` and over `face`, into the air: it lands there by the pull. Null: it stands on nothing. */
+function stepOver(on: Readonly<AxisDirection>, face: Readonly<AxisDirection>, length: bigint): null {
   standOn(null)
   walkFromBody(subIo[SUB_K])
   for (const d of [upOf(on), face]) {
@@ -1743,7 +1772,7 @@ function overRiser(on: Readonly<AxisDirection>, length: bigint): Readonly<AxisDi
     st.frac[d.axis] = Math.max(-(0.5 - 1e-3), Math.min(0.5 - 1e-3, st.frac[d.axis]))
   }
   bodyFromWalk(subIo[SUB_K])
-  c.fill(0)
+  wellWalker.contact.fill(0)
   return null
 }
 

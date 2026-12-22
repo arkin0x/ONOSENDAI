@@ -43,7 +43,7 @@ import { useInventory } from '../useInventory'
 import { useWorkshop } from '../useWorkshop'
 import { resetOpenedChests } from '../useOpenedChests'
 import { useStash } from '../../hud/stash'
-import { MELODY_STAYS, storedMine, useShards, type LookChoice, type MyDeployment } from '../useShards'
+import { MELODY_STAYS, melodyStaysNamed, storedMine, useShards, type LookChoice, type MyDeployment } from '../useShards'
 
 const S = () => useShards.getState()
 const C = () => useCyberspace.getState()
@@ -206,7 +206,10 @@ describe('a chest', () => {
     const c = await chest(undefined, HEIGHT + 1)
     const plain = await seal('Plain', false)
     const d = await seal('Door', true, forgeKey('Gold Key'))
-    expect(await S().sealIntoRoom(d.eventId, [plain.eventId, c.eventId])).toBe(MELODY_STAYS)
+    const why = await S().sealIntoRoom(d.eventId, [plain.eventId, c.eventId])
+    // Which one it is, by name, and only that one.
+    expect(why).toBe(melodyStaysNamed([c]))
+    expect(why).toMatch(/^"Chest" opens to a melody/)
     expect(row(c.eventId).room).toBeUndefined()
     expect(row(plain.eventId).room).toBeUndefined()
   })

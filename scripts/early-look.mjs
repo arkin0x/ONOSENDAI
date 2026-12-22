@@ -12,13 +12,13 @@ const fresh = async () => {
   ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
   await ctx.route((u) => !LOCAL.test(u.toString()) && !/^(data|blob):/.test(u.toString()), (r) => r.abort())
   await ctx.routeWebSocket(/.*/, (ws) => { if (LOCAL.test(ws.url())) { ws.connectToServer(); return } ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1].id, true, ''])) }) })
-  // The first read of a kept row whose key holds `probe:fail` fails, once a page.
+  // Every read (none inside a write) of a kept row whose key holds `probe:fail` fails, on that page.
   await ctx.addInitScript(() => {
     let what = null; try { what = localStorage.getItem('probe:fail') } catch { /* no page yet */ }
     if (!what) return
     const get = IDBObjectStore.prototype.get
     IDBObjectStore.prototype.get = function (k) {
-      if (what && String(k).includes(what)) { window.__failed = String(k).replace(/^[0-9a-f]+/, 'me').slice(0, 20); what = null; throw new DOMException('a read that fails', 'UnknownError') }
+      if (this.transaction.mode === 'readonly' && String(k).includes(what)) { window.__failed = (window.__failed ?? 0) + 1; throw new DOMException('a read that fails', 'UnknownError') }
       return get.call(this, k)
     }
   })
@@ -89,14 +89,7 @@ const take = (page, how) => page.evaluate(async (how) => {
   return `${how}: nothing taken`
 }, how)
 
-await fresh()
-let page = await open('first'); await page.waitForTimeout(4000)
-await tell('1 first visit', page)
-page = await next(page, 'load'); await tell('2 loaded again', page)
-page = await next(page, 'builder read fails', '|builder'); await tell('3 the builder read fails', page)
-page = await next(page, 'load'); await tell('4 loaded again', page)
-await ctx.close()
-
+let page
 await fresh()
 page = await open('first'); await page.waitForTimeout(3000)
 console.log(await take(page, 'strike'), await take(page, 'strike'), await take(page, 'strike')); await page.waitForTimeout(3000)
@@ -121,5 +114,6 @@ await tell('7 chunk row filled in', page)
 page = await next(page, 'share read fails', '|share|'); await tell('8 the chunk read fails', page)
 console.log(await take(page, 'mine')); await page.waitForTimeout(4000)
 await tell('9 one block mined', page)
+page = await next(page, 'load'); await tell('10 loaded again', page)
 await page.screenshot({ path: `${OUT}/last.png` })
 await browser.close()

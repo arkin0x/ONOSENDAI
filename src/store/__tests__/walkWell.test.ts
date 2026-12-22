@@ -301,7 +301,7 @@ describe('which wells are pulling you, for the chip (owner, 2026-12-20: "I want 
       const off = (s: number): void => { wellWalker.onCore = false; for (let t = 0; t < s; t += 0.016) tellPull(0.016) }
       off(0.5)
       expect(warned()).toEqual([])
-      off(0.4)
+      off(0.8)
       expect(warned()).toEqual(['a|1'])
       // Back on it, and out; set to 2X while you hop: the same well, nothing to warn of.
       wellWalker.onCore = true; wellWalker.core = wellField.slotOf('a|1'); tellPull(0.016)
@@ -312,7 +312,7 @@ describe('which wells are pulling you, for the chip (owner, 2026-12-20: "I want 
       expect(warned()).toEqual([])
       // Another one, weaker, then stronger.
       wellField.set([own, { ...own, key: 'b|2', strength: 2 }], clock, true)
-      wellField.pulls[wellField.slotOf('a|1')] = 0.9; wellField.pulls[wellField.slotOf('b|2')] = 0.4
+      wellField.pulls.fill(0); wellField.pulls[wellField.slotOf('a|1')] = 0.9; wellField.pulls[wellField.slotOf('b|2')] = 0.4
       off(0.016)
       expect(warned()).toEqual([])
       wellField.pulls[wellField.slotOf('b|2')] = 1.1

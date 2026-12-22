@@ -95,18 +95,25 @@ describe('the streaks', () => {
   it('grow from nothing with the pull, with no step on the way, and a pull that cancels out shows nothing', () => {
     // Walking in from the edge of a well's reach: how strongly they show once settled at each place.
     let was = 0
-    for (let d = 31.9; d > 8; d -= 0.3) {
+    for (let d = 32; d > 8; d--) {
       const f = well(d)
       const c = new WellCurrent(16, rand(3))
       c.rebase(AT)
       const pull = Math.min(1, (32 - d) / 31)
       for (let i = 0; i < 150; i++) c.step(f, 0, eye, pull, 5, DT)
-      if (was === 0) expect(c.show).toBeLessThan(0.02)
+      if (d === 32) expect(c.show).toBe(0)
       expect(c.show).toBeGreaterThanOrEqual(was - 1e-6)
-      expect(c.show - was).toBeLessThan(0.03)
+      expect(c.show - was).toBeLessThan(0.06)
       was = c.show
     }
     expect(was).toBeGreaterThan(0.95)
+    // Midway between two alike, each pulling 0.4 g the other way.
+    const f = new WellField()
+    f.set([20n, -20n].map((x, i) => ({ key: `w${i}`, at: { ...AT, x: AT.x + x }, plane: 0 as const, cores: 1, strength: 1 as const })), 0, true)
+    f.setAnchor(AT); f.io[NOW] = 10_000
+    const c = new WellCurrent(16, rand(3))
+    c.rebase(AT)
+    for (let i = 0; i < 150; i++) expect(c.step(f, 0, eye, 0.8, 5, DT)).toBe(false)
   })
 
   it('stay where they are when you cross into the next gibson, and are let go when you are somewhere else', () => {

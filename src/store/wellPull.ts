@@ -14,6 +14,7 @@
 
 import { create } from 'zustand'
 import { wellField, wellWalker } from './wellHold'
+import { JUMP_HANG_S } from './walkGravity'
 
 interface WellPull {
   /** The wells pulling you now, each by its key in the field (its placement and strength: wellRules.ts wellKey). */
@@ -26,8 +27,8 @@ const NONE: ReadonlySet<string> = new Set()
 
 export const useWellPull = create<WellPull>(() => ({ wells: NONE, warned: NONE }))
 
-/** How long after leaving a core that pulls 1 g the warning waits, seconds; a jump there lasts 0.6 and a little. */
-const JUMP_S = 0.75
+/** How long after leaving a core that pulls 1 g the warning waits, seconds: a jump, and longer, for a well pulls less the higher you are. */
+const JUMP_S = JUMP_HANG_S * 1.5
 /** The core you stood on last: its placement (the key without the strength), its pull there, and for how long you have been off it, seconds (-1: long enough). */
 const left = { placement: '', g: 1, s: -1 }
 

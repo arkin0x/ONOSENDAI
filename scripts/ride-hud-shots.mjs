@@ -38,7 +38,7 @@ const PARTS = {
   air: '.terrain-air', place: '.terrain-act--place', smash: '.terrain-act--smash', gravity: '.terrain-gravity', nudge: '.nudgebtn', scan: '.scanvisor', compass: '.compass-3d',
 }
 /** Everything of the HUD that may not stand on another part of it. */
-const SOLID = { ...PARTS, mark: '.hosaka-pulse', line: '.linescrub__chip', bar: '.hyperbar--ride', survey: '.terrain-act--survey', next: '.nextchip' }
+const SOLID = { ...PARTS, mark: '.hosaka-pulse', line: '.linescrub__chip', bar: '.hyperbar--ride', fold: '.chipfold', card: '.bpunlock-line > *', survey: '.terrain-act--survey', next: '.nextchip' }
 
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 try {
@@ -159,7 +159,8 @@ try {
       say(s.worded === false, `${at}: CHAT is the square button`)
       if (s.box.bar) say(s.box.bar[3] - s.box.bar[1] <= (s.box.line ? s.box.line[3] - s.box.line[1] : 44) + 0.5, `${at}: the bar is no taller than HYPERSPACE above it ${JSON.stringify([s.box.bar, s.box.line])}`)
       const x = await page.locator('.hyperbar--ride .hyperbar__end').boundingBox({ timeout: 500 }).catch(() => null)
-      if (x) { button ??= x.x; say(Math.abs(x.x - button) < 1, `${at}: CANCEL stands where it always does (${x.x})`) }
+      // Under the arrow, whose column steps aside for the stick on a phone on its side.
+      if (x && s.box.fold) { const off = x.x - s.box.fold[0]; button ??= off; say(Math.abs(off - button) < 1, `${at}: CANCEL stands where it always does under the arrow (${x.x})`) }
       say(!!s.box.bar === bar, `${at}: the ride's bar is ${bar ? 'up' : 'gone'}`)
       const moved = Object.keys(PARTS).filter((k) => {
         const a = before.box[k], b = s.box[k]

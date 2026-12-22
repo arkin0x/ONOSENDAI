@@ -132,7 +132,7 @@ try {
     const end = page.locator('.hyperbar--ride .hyperbar__end').last()
     /** Both presses as close as a hand makes them: a picture between them can outlast the lit button. */
     const twice = async () => { await press(end); await page.waitForTimeout(550); await press(end) }
-    const rested = async (what, before, riding) => {
+    const rested = async (what, before, riding, edge = 0.25) => {
       const s = await read()
       await shot(what)
       const at = `[${name}] ${what}`
@@ -140,7 +140,7 @@ try {
       say(!!s.box.bar && await resume.count() === 1 && (await end.innerText()) === 'FORFEIT', `${at}: RIDE PAID with RESUME and FORFEIT`)
       if (!s.box.bar) return s
       const b = s.box.bar, [w, h] = s.size
-      say(!meet(b, [w * 0.25, h * 0.25, w * 0.75, h * 0.75]), `${at}: the bar is clear of the middle half of the screen`)
+      say(!meet(b, [w * edge, h * edge, w * (1 - edge), h * (1 - edge)]), `${at}: the bar is clear of the middle ${Math.round(100 - 200 * edge)}% of the screen`)
       const over = Object.entries(s.box).filter(([k, o]) => k !== 'bar' && meet(b, o)).map(([k]) => k)
       say(over.length === 0, `${at}: the bar covers nothing ${over.join(' ')}`)
       say(b[0] >= 0 && b[2] <= w, `${at}: the bar is whole on the screen`)
@@ -222,7 +222,8 @@ try {
         // HOSAKA never answers: RIDE PAID again, with why, back in GO.
         await resume.waitFor({ timeout: 240000 })
         await page.waitForTimeout(6500)
-        await rested('go-8-why', before, riding)
+        // A reason is a line or two more.
+        await rested('go-8-why', before, riding, 0.3)
         say((await now()).kept && (await now()).mode === start.mode, `[${name}] no answer from HOSAKA: the ride is kept, and GO is back`)
       }
       await twice()

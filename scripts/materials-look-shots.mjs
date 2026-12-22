@@ -177,6 +177,19 @@ for (const size of [{ w: 1440, h: 900, touch: false }, { w: 390, h: 844, touch: 
     await line('64-coils', coils, { far: 26, down: 14 }, coils.map(([x, y, z, v]) => [x + 8, 0, z + 9, v]))
     await shot('speed-coils')
   }
+  if (only?.includes('probe')) for (const id of IDS) {
+    // What stands at a few places of the wall's picture: the nearest thing a line from the eye meets there, and how far off.
+    await stand(wall32(id), { far: 26, down: 14 }); await page.waitForTimeout(12000); await shot(`probe-${NAMES[id]}`)
+    console.log(s, 'probe', NAMES[id], JSON.stringify(await page.evaluate(() => {
+      const st = window.__scene.__r3f.root.getState(), out = []
+      for (const [x, y] of [[-0.257, -0.656], [-0.2, -0.5], [-0.62, -0.9], [0.3, 0.2], [0, 0]]) {
+        st.raycaster.setFromCamera({ x, y }, st.camera)
+        const hits = st.raycaster.intersectObjects(st.scene.children, true).filter((h) => { let v = h.object; while (v && v.visible) v = v.parent; return !v }).slice(0, 3)
+        out.push({ at: [x, y], hits: hits.map((h) => { const names = []; for (let v = h.object; v; v = v.parent) names.push(v.name || v.type); return { far: Math.round(h.distance * 100) / 100, type: h.object.type, chain: names.slice(0, 5).join('<'), data: Object.keys(h.object.userData ?? {}).join(','), material: h.object.material?.type, tris: h.object.geometry?.index ? h.object.geometry.index.count / 3 : null, order: h.object.renderOrder } }) })
+      }
+      return out
+    })))
+  }
   if (does('dusk')) for (const far of [6, 12, 24, 36]) {
     // The Darkglass cube's dusk on the rock from near and from far, twice each a step apart: it must lie still.
     await stand(cells((box) => { box(0, 1, 0, 0, 1, 0, 66); box(3, 1, 0, 3, 1, 0, 66) }), { far, down: 2 + Math.round(far / 6), side: 1, pitch: -0.3 }); await page.waitForTimeout(5000); await shot(`dusk-${far}`)

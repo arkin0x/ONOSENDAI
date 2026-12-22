@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { SKIFF } from '../../lib/ships/shipDef'
 import { useTerrain } from '../../store/useTerrain'
-import { shipsInHotbar } from '../ships/ShipsAhead'
+import { buildsInBackground, shipsInHotbar } from '../ships/ShipsAhead'
 import { busyNow, makeStillness, STILL_MS } from '../ships/still'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useWalk } from '../../store/useWalk'
@@ -56,4 +56,10 @@ describe('truly still', () => {
       expect(busyNow()).toBe(false)
     } finally { useCyberspace.setState({ walking: false }) }
   })
+})
+
+it('asks the browser whether it builds shaders in the background: without that, nothing is made ahead', () => {
+  const gl = (...has: string[]) => ({ extensions: { has: (n: string) => has.includes(n) } }) as unknown as Parameters<typeof buildsInBackground>[0]
+  expect(buildsInBackground(gl('KHR_parallel_shader_compile'))).toBe(true)
+  expect(buildsInBackground(gl('OES_texture_float_linear'))).toBe(false)
 })

@@ -4,10 +4,9 @@
  * The first sit-down stood still for 3.8 s on a slow machine: 3.0 s of it the browser building the ship's five shader
  * programs, all at once, in the frame that first needs them, and 0.3 s working out the cockpit's shape and the sky its
  * metal mirrors. Here it is all done earlier, a piece at a time, while nobody is doing anything: a program is asked for,
- * and the next piece waits until the browser says it is finished. With KHR_parallel_shader_compile (Chrome on Android, as
- * three's compileAsync reads it: `isReady`) the browser builds it in the background and no frame waits. Without it
- * `isReady` says yes at once and the next look at the program waits until it is built: that frame is held up, one
- * shader's worth, here and not at the sit-down.
+ * and the next piece waits until the browser says it is finished. It is only done where the browser builds
+ * shaders in the background (KHR_parallel_shader_compile, read as three's compileAsync reads it: `isReady`). Without
+ * that, `isReady` says yes at once and the next look at the program holds up its frame, so there it is left alone.
  *
  * WHEN (scene/ships/ShipsAhead.tsx): a ship you own is in the hotbar, and you are truly still (scene/ships/still.ts):
  * nothing touched and nothing moving for two seconds. A player with no ship never gets here.

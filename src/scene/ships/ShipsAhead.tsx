@@ -2,14 +2,17 @@
  * ShipsAhead.tsx - makes the ships in your hotbar ready while you are truly still (scene/ships/still.ts), so that the
  * first sit-down does not freeze (lib/ships/look/ahead.ts). Draws nothing, and does nothing for a player with no ship.
  *
+ * ONLY where the browser builds shaders in the background (KHR_parallel_shader_compile: Chrome on Android has it). Anywhere
+ * else a shader built ahead holds up a frame, up to 1.7 s on a slow machine, and one that lands on somebody just setting
+ * off is worse than the wait it saves: there nothing is done ahead, and the first sit-down is as it always was.
+ *
  * Still is asked again right before each piece, and right before each shader is handed to the browser, so a touch ends
- * the work at once: at most the one shader already handed over is still being built. Where the browser builds shaders in
- * the background, no frame waits for that one either; where it does not, that is the longest a frame can wait.
+ * the work at once: at most the one shader already handed over is still being built, and no frame waits for it.
  */
 
 import { useEffect, useMemo } from 'react'
 import { useThree } from '@react-three/fiber'
-import type { Camera, Scene } from 'three'
+import type { Camera, Scene, WebGLRenderer } from 'three'
 import { makeAhead } from '../../lib/ships/look/ahead'
 import { shipByItem } from '../../lib/ships/shipDef'
 import { ownsShip } from '../../lib/terrain/terrainDb'
@@ -34,10 +37,14 @@ export function ShipsAhead(): JSX.Element | null {
   return ships ? <Ahead ships={ships} /> : null
 }
 
+/** The browser builds shaders in the background, and says when one is done without being waited for. */
+export const buildsInBackground = (gl: Pick<WebGLRenderer, 'extensions'>): boolean => gl.extensions.has('KHR_parallel_shader_compile')
+
 function Ahead({ ships }: { ships: string }): null {
   const gl = useThree((s) => s.gl), scene = useThree((s) => s.scene)
   const ahead = useMemo(() => makeAhead(), [gl]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
+    if (!buildsInBackground(gl)) return
     for (const id of ships.split(' ')) ahead.want(id)
     if (!ahead.busy()) return
     const you = makeStillness(), from = performance.now() + START_MS

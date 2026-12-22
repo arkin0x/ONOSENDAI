@@ -8,7 +8,7 @@
  * | Part | Look |
  * |---|---|
  * | the core | a solid sphere of the core's radius (r_c = cores gibsons) of polished silver, the hyperjump blocks' metal in silver (scene/silverEnv.ts; owner, 2026-12-18: "a silver metallic look, akin to the bitcoin blocks"); the one well that covers the most of the screen also shows a low resolution live reflection of all that is round it, as a mirror ball does, your avatar included (scene/wellMirror.ts) |
- * | inside the core | the camera inside a core (owner, 2026-12-18: "we need to know if we are inside a gravity well - right now it just disappears"): a dark slow swirl drawn on the core's inside, darkest at the screen's edges and thin at its centre, so you still see yourself; faded in and out over the last few hundredths of the radius either side of the surface. One draw, under the HUD (a page layer over the scene) |
+ * | inside the core | you inside a core (owner, 2026-12-18: "we need to know if we are inside a gravity well - right now it just disappears"): a dark slow swirl over the whole picture, darkest at the screen's edges and thin at its centre, so you still see yourself. It goes by where you are in every view, never by VIEW's camera, which may be under the surface while you stand on it (wellDepth); faded in and out over the first hundredths of the radius under the surface. One draw, under the HUD (a page layer over the scene) |
  * | the current | while a well pulls you and you are moving, a few faint streaks from behind you, faster and faster into it (scene/WellCurrent.tsx) |
  * | the ring | a thin pale ring about it, facing you, faint: light bent round the core. No glow, no pulse, no text |
  *
@@ -23,7 +23,10 @@ import { useFrame } from '@react-three/fiber'
 import { BackSide, Group, Matrix4, Mesh, PlaneGeometry, ShaderMaterial, SphereGeometry, Vector3 } from 'three'
 import { useThree } from '@react-three/fiber'
 import type { Position, ViewAxes } from '../lib/space'
-import { useCyberspace } from '../store/useCyberspace'
+import { eyePoint } from './followCam'
+import { walkEyeMix } from './camera'
+import { keepOutOfViews } from './portalRegistry'
+import { ownStand, samePosition, useCyberspace } from '../store/useCyberspace'
 import { useTutorial } from '../store/useTutorial'
 import { useGravityWells, wellPlaceChoice } from '../store/useGravityWells'
 import { wellField } from '../store/wellHold'
@@ -96,12 +99,14 @@ void main() {
   #include <colorspace_fragment>
 }`
 /**
- * The inside: the core's back faces seen from within, a dark swirl in screen space round the view's centre (two sets of
- * spiral arms turning slowly against each other), darkest at the edges, thin over the middle so the walker still shows.
+ * The inside: drawn round the camera wherever it is, over the whole picture: a dark swirl in screen space round the
+ * view's centre (two sets of spiral arms turning slowly against each other), darkest at the edges, thin over the middle
+ * so the walker still shows.
  */
 const INSIDE_VERTEX = `
 void main() {
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  vec4 p = projectionMatrix * vec4(position, 1.0);
+  gl_Position = vec4(p.xy, 0.0, p.w);
 }`
 const INSIDE_FRAGMENT = `
 uniform float uInside;
@@ -122,9 +127,28 @@ void main() {
   gl_FragColor = vec4(col, alpha);
   #include <colorspace_fragment>
 }`
-/** Inside the core, the swirl fades in over INSIDE_FROM down to INSIDE_TO of its radius from the centre (the camera's distance). */
-const INSIDE_FROM = 1.04
-const INSIDE_TO = 0.96
+/** Under the surface the swirl fades in, over INSIDE_FROM down to INSIDE_TO of the core's radius from its centre: none while you stand on it, on the largest too. */
+const INSIDE_FROM = 1
+const INSIDE_TO = 0.92
+/** How far your eye may be from the centre of the gibson you stand in, further out: past its corners, so nobody left standing on a core counts as in it. */
+const EYE_OUT = 0.875
+
+/** Where you were last known to be, for one well: the gibson you stand in, and your eye from the well's centre, in gibsons. */
+export interface WellDepth { stand: Position | null; from: number }
+
+/**
+ * How far in a core of `cores` you are yourself, in every view: 0 out of it, to 1. `eye` is how far your eye is from its
+ * centre, in gibsons, or null while no camera is there (a free VIEW, or on its way into WALK): then you are where you
+ * were last seen in this gibson, and in any other at its centre. `stand` is null in another plane.
+ */
+export function wellDepth(was: WellDepth, stand: Position | null, eye: number | null, at: Position, cores: number): number {
+  if (stand === null) { was.stand = null; return 0 }
+  if (eye !== null) was.from = eye
+  else if (was.stand === null || !samePosition(was.stand, stand)) was.from = Math.hypot(Number(stand.x - at.x), Number(stand.y - at.y), Number(stand.z - at.z)) + EYE_OUT
+  was.stand = stand
+  const t = (INSIDE_FROM - was.from / coreRadiusOf(cores)) / (INSIDE_FROM - INSIDE_TO)
+  return t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t)
+}
 const RING_VERTEX = `
 varying vec2 vP;
 void main() {
@@ -163,6 +187,9 @@ function WellLook({ at, cores, axes, rampKey, ghost = false }: { at: Position; c
     side: BackSide, transparent: true, depthWrite: false, depthTest: false, toneMapped: false, fog: false, ...CRISP_LINE_BLEND,
   }), [])
   const inside = useRef<Mesh>(null)
+  // Over your own picture alone, never a window's view (scene/portalRegistry.ts).
+  useEffect(() => (inside.current ? keepOutOfViews(inside.current) : undefined), [])
+  const you = useRef<WellDepth>({ stand: null, from: Infinity })
   // The mirror's entry for this well (scene/wellMirror.ts): written each frame, the ghost never in it.
   const mirror = useMemo<MirrorWell>(() => ({ group: null, centre: new Vector3(), rc: 0, shown: false, mat: coreMat }), [coreMat])
   useEffect(() => {
@@ -205,6 +232,10 @@ function WellLook({ at, cores, axes, rampKey, ghost = false }: { at: Position; c
     const n = ghost ? wellPlaceChoice.cores : cores
     const rc = coreRadiusOf(n) * k
     const R = radiusOf(n) * k
+    // You, wherever the camera is: kept while the well is out of the camera's sight too.
+    const cs = useCyberspace.getState()
+    const eye = cs.walking && walkEyeMix.value === 1 ? eyePoint(state.camera).distanceTo(centre) / k : null
+    const depth = ghost ? 0 : wellDepth(you.current, cs.walking || cs.headPlane === cs.anchorPlane ? ownStand(cs) : null, eye, at, cores)
     // Seen from about twice its range, faded in over the last share of that.
     const d = state.camera.position.distanceTo(centre)
     const far = SEEN_FROM_R * R
@@ -219,15 +250,13 @@ function WellLook({ at, cores, axes, rampKey, ghost = false }: { at: Position; c
     mirror.centre.copy(centre)
     mirror.rc = rc
     ;(coreMat.uniforms.uCentre.value as Vector3).copy(centre)
-    // Inside the core: the swirl, faded across the surface.
+    // Inside the core: the swirl, faded as you go under the surface, and with the well as the camera goes far from it.
     const ins = inside.current
     if (ins) {
-      const t = (INSIDE_FROM - d / rc) / (INSIDE_FROM - INSIDE_TO)
-      const k2 = ghost ? 0 : t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t)
+      const k2 = depth * seen
       const show = k2 > 0.002
       if (ins.visible !== show) ins.visible = show
       if (show) {
-        ins.scale.setScalar(rc)
         const u = insideMat.uniforms
         u.uInside.value = k2
         u.uTime.value = state.clock.elapsedTime

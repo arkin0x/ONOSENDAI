@@ -201,9 +201,13 @@ describe('a lap round a ball', () => {
 
 /** Hills and hollows, faces up to 38 degrees off the ball's own, 24 for all but one in twenty. */
 const HILLS = (u: readonly number[]): number => 0.028 * (Math.sin(7 * u[0] + 1) + Math.sin(8 * u[1] + 2) * Math.cos(6 * u[2]) + Math.sin(9 * u[2] + 5 * u[0]))
+/** A band a gibson high round a plain ball, a little under its middle: a raised edge to walk down over. */
+const BAND = (u: readonly number[]): number => Math.abs(Math.acos(u[1] / Math.hypot(...u)) - 1.9) < 0.04 ? 0.04 : 0
+const GROUND: Record<string, ((u: readonly number[]) => number) | undefined> = { 'a hilly ball': HILLS, 'a banded ball': BAND }
 /** The ball, its radius, its cores at 2X, and the ways round it, in twelfths of a turn: every one stopped once. */
 const STEERED: Array<[string, number, number, boolean, number[]]> = [
   ['a plain ball', 50, 4, false, [4, 10]], ['a hilly ball', 90, 8, false, [0.325, 1, 4, 6, 7, 8, 11]], ['a hilly ball', 90, 8, true, [0, 0.325, 4]],
+  ['a banded ball', 30, 4, false, [1, 7]], ['a banded ball', 30, 4, true, [1, 7]],
 ]
 
 describe('steered from the top of a ball to its foot', () => {
@@ -213,7 +217,7 @@ describe('steered from the top of a ball to its foot', () => {
     const mid: Position = { x: start.x - BigInt(Math.round(marks[0][0] * (R + 14))), y: start.y - BigInt(Math.round(marks[0][1] * (R + 14))), z: start.z - BigInt(Math.round(marks[0][2] * (R + 14))) }
     expect(sameRoom(mid, start)).toBe(true)
     const plane = useCyberspace.getState().plane as 0 | 1
-    const items: WorldItem[] = [{ key: 'ball', type: 'shard', at: mid, plane, height: 12, mine: false, shard: hillyBall(R, name === 'a hilly ball' ? HILLS : undefined) }]
+    const items: WorldItem[] = [{ key: 'ball', type: 'shard', at: mid, plane, height: 12, mine: false, shard: hillyBall(R, GROUND[name]) }]
     useShards.setState({ worldItems: () => items })
     wellField.set([{ key: 'w', at: mid, plane, cores, strength: 2 }], clock, true)
     walk(true)

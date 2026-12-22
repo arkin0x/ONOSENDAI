@@ -820,6 +820,54 @@ describe('the first draw', () => {
     expect(second.useCyberspace.getState().events).toHaveLength(6)
   })
 
+  it('where you stand is not told until the read has landed, whatever the relays say; then it is the head, who asked hears, and a recheck never takes it back (store/onSite.ts)', async () => {
+    const chain = chainOf(6)
+    await seedOldStores(chain)
+    await openTab()
+    vi.resetModules()
+    const store = await import('../useCyberspace')
+    const S = store.useCyberspace.getState
+    S().applySelfCheck(pk, { status: 'none' })
+    const heard: unknown[] = []
+    store.onChainRead(() => { heard.push(store.chainStand()) })
+    expect(store.chainStand()).toBe('reading')
+    await store.savedChainLoaded()
+    const head = { at: at(5), plane: home.plane }
+    expect(store.chainStand()).toEqual(head)
+    expect(heard).toContainEqual(head)
+    S().applySelfCheck(pk, { status: 'checking' })
+    expect(store.chainStand()).toEqual(head)
+  })
+
+  it('with no saved chain you stand at your spawn once the read has said so, through every recheck', async () => {
+    const a = await openTab()
+    const spawn = { at: a.S().position, plane: a.S().headPlane }
+    expect(a.S().events).toHaveLength(0)
+    for (const v of [{ status: 'checking' }, { status: 'unknown', cause: { kind: 'offline' } }, { status: 'checking' }] as const) {
+      a.S().applySelfCheck(pk, v)
+      expect(a.store.chainStand()).toEqual(spawn)
+    }
+  })
+
+  it('a read that failed leaves it unknown until the relays answer, and what they told holds through a recheck', async () => {
+    const chain = chainOf(6)
+    await seedOldStores(chain)
+    await openTab()
+    // The rows gone under their marker: nothing left here says where the chain is.
+    ;(await import('../../lib/eventDb/connection')).closeEventDb()
+    ;(globalThis as { indexedDB?: IDBFactory }).indexedDB = new IDBFactory()
+    const b = await openTab()
+    expect(b.store.chainStand()).toBe('unknown')
+    const { reach } = await import('../onSite')
+    const far = { at: { ...at(5), y: at(5).y + 8192n }, plane: home.plane }
+    expect(reach('x', far)).toBe('here')
+    b.S().applySelfCheck(pk, { status: 'found', events: chain })
+    expect(b.store.chainStand()).toEqual({ at: at(5), plane: home.plane })
+    expect(reach('x', far)).toBe('away')
+    b.S().applySelfCheck(pk, { status: 'checking' })
+    expect(b.store.chainStand()).toEqual({ at: at(5), plane: home.plane })
+  })
+
   it('a move pressed before the read lands waits for it, and signs from the real head', async () => {
     const chain = chainOf(6)
     await seedOldStores(chain)

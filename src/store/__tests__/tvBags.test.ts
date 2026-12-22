@@ -75,6 +75,7 @@ import { useCeremony } from '../useCeremony'
 import { clearNearbyNew, nearbyNewFor } from '../nearbyNew'
 import { useInventory } from '../useInventory'
 import { useCyberspace } from '../useCyberspace'
+import { standAt } from '../../test/standAt'
 
 /** How many finds NEARBY counts new (the orange +N) for the identity on screen. */
 const newFinds = (): number => nearbyNewFor(useCyberspace.getState().identity.pubkey).size
@@ -141,6 +142,7 @@ let addDiscovered: ReturnType<typeof vi.spyOn>
 let kept: Array<{ outer: NostrEvent; watched: boolean }>
 
 beforeEach(() => {
+  standAt(place)
   canonicalSilent.clear()
   bags.length = 0
   asked.length = 0

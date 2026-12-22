@@ -58,6 +58,7 @@ import { publish, publishLight, publishMany } from '../../lib/relay'
 import { mount, settled } from '../../test/elementRoot'
 import { doorSecret, resetDoorSecrets, resetReopens } from '../../store/rooms'
 import { useCyberspace } from '../../store/useCyberspace'
+import { standAt } from '../../test/standAt'
 import { useInventory } from '../../store/useInventory'
 import { lockWord, resetOpenedChests } from '../../store/useOpenedChests'
 import { resetClosedDoors } from '../../store/closedDoors'
@@ -127,6 +128,7 @@ async function openBoth(): Promise<{ lock: ReturnType<typeof forgeKey>; outer: H
 }
 
 beforeEach(() => {
+  standAt(AT, 1)
   relay.asked = 0
   // The finds below are said in plane 1; the store's own planes come from a random identity's spawn. Pinned, so the plane filters (spec §7.6 Planes) do not make this test a coin flip.
   useCyberspace.setState({ anchorPlane: 1, headPlane: 1, plane: 1 })

@@ -292,7 +292,7 @@ export const DEMO_SCRIPT: DemoScript = {
     },
     {
       id: 'chest', chapter: 'items', title: 'Chests',
-      caption: 'A chest is a list of things sealed to an item\'s public key. Whoever holds that item can open it, wherever the chest is found.',
+      caption: 'A chest is a list of things sealed to an item\'s public key. Whoever holds that item can open it, once they stand where the chest is.',
       scene: { target: 'keep', scale: 0, curated: true },
     },
     {

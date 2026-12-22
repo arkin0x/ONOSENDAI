@@ -64,6 +64,7 @@ import { mount, settled } from '../../test/elementRoot'
 import { doorSecret, resetDoorSecrets } from '../../store/doorSecrets'
 import { useBuilder } from '../../store/useBuilder'
 import { useCyberspace } from '../../store/useCyberspace'
+import { standAt } from '../../test/standAt'
 import { useInventory } from '../../store/useInventory'
 import { resetOpenedChests } from '../../store/useOpenedChests'
 import { positionOf, useShards, type MyDeployment } from '../../store/useShards'
@@ -464,6 +465,7 @@ describe('a door inside a chest never opens its room (§3.7.1)', () => {
 
   /** A door sealed in a chest, both to a key you hold, its room bag on the relay all the same. */
   async function doorInChest(): Promise<{ door: NostrEvent; chest: NostrEvent; lookupId: string; secret: string; entries: ReturnType<typeof readContents> }> {
+    standAt(at, 1)
     const lock = forgeKey('Silver Key')
     const held = await C().signEvent({ kind: 3340, created_at: T, content: '', tags: [['C', '0'.repeat(64)]] })
     useInventory.getState().holdForged(held, lock, { lookupId: 'e'.repeat(64), bagId: 'f'.repeat(64), at: { x: String(at.x), y: String(at.y), z: String(at.z) }, plane: 1, height: HEIGHT })

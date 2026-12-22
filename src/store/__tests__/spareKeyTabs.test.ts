@@ -1217,6 +1217,46 @@ describe('a full disk is not a fork: a chain is said to have forked only when tw
     expect(sent.filter((id) => id === x[0])).toHaveLength(tries)
   }, 30_000)
 
+  it.each([
+    ['answered, against one that never went out', true, false],
+    ['handed over and never arrived, against one the relays have', false, true],
+    ['answered, against one the relays have too', true, true],
+  ] as const)('no room for a note either: a move %s', async (_, arrived, other) => {
+    // localStorage takes no new record from the first move on, and no Web Locks.
+    hooks.beforeSet = (k) => { if (localStorage.getItem(k) === null) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError') }
+    const { a, b, x: [x], y: [y], room } = await twoLines(1, 1)
+    saveAnAnswer(a)
+    saveAnAnswer(b)
+    relays.ok = arrived
+    goLive(a)
+    await vi.waitFor(() => expect(sent).toContain(x), SOON)
+    await tick(200)
+    a.store.useCyberspace.setState({ live: false })
+    relays.ok = true
+    if (other) {
+      goLive(b)
+      await vi.waitFor(() => expect(b.S().published[y]).toBe('ok'), SOON)
+      b.store.useCyberspace.setState({ live: false })
+    }
+    relays.answer = [...(arrived ? [eventOf(a, x)] : []), ...(other ? [eventOf(b, y)] : [])]
+    room()
+    await save(b)
+    expect(await rowIds()).toContain(y)
+    await save(a)
+    if (arrived && other) {
+      await vi.waitFor(() => expect(a.rows.chainHeld(me.pk) || a.S().actions()[0].fork !== undefined).toBe(true), LATER)
+      return
+    }
+    const [goes, aside] = arrived ? [x, y] : [y, x]
+    // Neither is lost: one goes on, in the rows too, and the other is set aside.
+    await vi.waitFor(async () => expect(await asideIds(a)).toContain(aside), SOON)
+    await vi.waitFor(async () => expect((await rowIds()).at(-1)).toBe(goes), SOON)
+    expect(a.S().prevEventId).toBe(goes)
+    expect(a.S().chainConflict).toBeNull()
+    expect(a.rows.chainHeld(me.pk)).toBe(false)
+    expect(a.toast()?.label).not.toBe(FORKED)
+  }, 30_000)
+
   it('one tab alone never says so, with room, without, and with room again', async () => {
     vi.stubGlobal('navigator', { locks: webLocks().tab().locks })
     const a = await openTab()

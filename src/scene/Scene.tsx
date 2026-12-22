@@ -65,7 +65,7 @@ import { readClock } from '../lib/worldClock'
 import { tickWalkClock } from '../lib/stallDt'
 import { tickFall, tickRide, useWalk, walkDown } from '../store/useWalk'
 import { groundFluid, stepFloor, tickFluid } from '../store/walkFluid'
-import { rollCamera, walkerUp, unrollCamera } from './wellRoll'
+import { rollCamera, walkerUp, unrollCamera, wellTurn, wellUp } from './wellRoll'
 import { GravityWells } from './GravityWells'
 import { footstepFrame } from '../store/footsteps'
 import { STEP_UP_MAX } from '../store/walkStep'
@@ -1598,7 +1598,8 @@ export function Rig(): JSX.Element {
         cursor: s.cursor,
         lead: [smooth.current.x - gx, smooth.current.y - gy, smooth.current.z - gz],
         forward: eyeFwd.copy(along).negate(),
-        up: upOf(walkDown()),
+        up: wellUp() ?? upOf(walkDown()),
+        turn: wellTurn(s.axes()),
         walls: s.walking,
         // The step WALK's point stands on the ground too at a gibson's zoom (stepFloor above): reached the same way.
         stand: s.walking && (walkGlide.exact || s.scaleExp === 0) ? Number(STEP_UP_MAX) * 2 ** s.scaleExp : undefined,

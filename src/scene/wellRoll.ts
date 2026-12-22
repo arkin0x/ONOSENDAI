@@ -13,8 +13,9 @@
  */
 
 import { Quaternion, Vector3, type Camera } from 'three'
-import type { ViewAxes } from '../lib/space'
-import { wellView } from '../store/wellHold'
+import type { AxisDirection, ViewAxes } from '../lib/space'
+import { upOf } from '../lib/walkDown'
+import { wellHold, wellView } from '../store/wellHold'
 
 const turn = new Quaternion()
 /** Whether `turn` holds anything (it is not the identity). */
@@ -34,12 +35,12 @@ export function unrollCamera(camera: Camera): void {
 }
 
 /**
- * Turn the camera about the walker's point `pivot` to the walker's up (render axes by `axes`), and `body` (the walker's
- * drawn turn) with it: last thing in the rig's frame. `look`, the way the walker looks while walking, takes the
- * heading left when the up is home.
+ * The turn this frame's picture gets (render axes by `axes`), brought up to the walker's up now, or null when no well
+ * turns it: the walls behind the walker's eye are asked about the eye as it is drawn (walkEyeRig.ts). Asked again in
+ * the same frame it is the same.
  */
-export function rollCamera(camera: Camera, pivot: Vector3, axes: ViewAxes, body: Quaternion, look: Vector3 | null): void {
-  if (!wellView.turned && !turning) return
+export function wellTurn(axes: ViewAxes): Quaternion | null {
+  if (!wellView.turned && !turning) return null
   const u = wellView.up
   nextUp.set(
     u[axisIndex(axes.right.axis)] * axes.right.dir,
@@ -50,6 +51,28 @@ export function rollCamera(camera: Camera, pivot: Vector3, axes: ViewAxes, body:
   step.setFromUnitVectors(lastUp, nextUp)
   turn.premultiply(step).normalize()
   lastUp.copy(nextUp)
+  return turn
+}
+
+const WAYS = (['x', 'y', 'z'] as const).map((axis) => [{ axis, dir: 1 }, { axis, dir: -1 }] as const) satisfies ReadonlyArray<readonly AxisDirection[]>
+
+/** The walker's up under gravity wells, as one of cyberspace's six ways: off the face it stands on, else the nearest. Null when no well turns it. */
+export function wellUp(): AxisDirection | null {
+  if (!wellView.turned) return null
+  if (wellHold.stand) return upOf(wellHold.stand)
+  const u = wellView.up
+  const x = Math.abs(u[0]), y = Math.abs(u[1]), z = Math.abs(u[2])
+  const i = y >= x && y >= z ? 1 : x >= z ? 0 : 2
+  return WAYS[i][u[i] < 0 ? 1 : 0]
+}
+
+/**
+ * Turn the camera about the walker's point `pivot` to the walker's up (render axes by `axes`), and `body` (the walker's
+ * drawn turn) with it: last thing in the rig's frame. `look`, the way the walker looks while walking, takes the
+ * heading left when the up is home.
+ */
+export function rollCamera(camera: Camera, pivot: Vector3, axes: ViewAxes, body: Quaternion, look: Vector3 | null): void {
+  if (!wellTurn(axes)) return
   if (!wellView.turned) {
     // Home: the heading left in the turn goes into the look, and the camera stays as turned (upright now).
     if (look) look.applyQuaternion(turn)

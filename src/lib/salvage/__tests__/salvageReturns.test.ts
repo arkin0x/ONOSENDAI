@@ -56,6 +56,7 @@ import { BLAST_SIDE, DROP_LIFE_MS, type Drop } from '../../terrain/quarry'
 import { COMPILER_RECIPE } from '../../blueprint/recipes'
 import { cellIndex } from '../../blueprint/format'
 import { MATERIAL_RECIPES } from '../../materials/materialRecipes'
+import { putBlocks } from '../../../store/__tests__/fixtures/putBlocks'
 
 const HEAD = { x: 0x1234567890abcdef12350n, y: 0xfedcba0987654321fed90n, z: 0x0f0f0f0f0f0f0f0f0f0f0n }
 /** The most a Quarry Charge leaves floating. */
@@ -72,6 +73,7 @@ async function openTab(me: string, at = HEAD) {
   const { useQuarry } = await import('../../../store/useQuarry')
   const { useBlueprints } = await import('../../../store/useBlueprints')
   const { strike } = await import('../../blueprint/smashRun')
+  const { foldStored } = await import('../../terrain/chunkStore')
   const T = () => terrain.useTerrain.getState()
   const as = (pubkey: string): void => {
     useCyberspace.setState({ identity: { pubkey, npub: '' }, position: { ...at }, cursor: { ...at }, anchor: { ...at }, plane: 0, walking: false, spectate: null, exploreIndex: null, transit: null, live: false } as never)
@@ -98,15 +100,13 @@ async function openTab(me: string, at = HEAD) {
       const s = terrain.terrainSession!
       const room: Array<[number, number, number]> = []
       for (let x = -1; x <= size[0]; x++) for (let y = -1; y <= size[1]; y++) for (let z = -1; z <= size[2]; z++) room.push([lo[0] + x, lo[1] + y, lo[2] + z])
+      const put: Array<[number, number, number, number]> = []
       for (const c of room) {
-        const at = s.world.locate(c[0], c[1], c[2])
-        if (!at.slot?.own) continue
         const p = [c[0] - lo[0], c[1] - lo[1], c[2] - lo[2]]
         const inside = p.every((v, a) => v >= 0 && v < size[a])
-        const b = inside ? id(p[0], p[1], p[2]) : 0
-        s.world.setCs(c[0], c[1], c[2], b)
-        at.slot.own[at.cell] = b
+        put.push([c[0], c[1], c[2], inside ? id(p[0], p[1], p[2]) : 0])
       }
+      putBlocks(s, foldStored, put)
       return [lo[0], lo[1], lo[2]] as [number, number, number]
     },
   }
@@ -684,12 +684,13 @@ describe('an answer that takes longer than returns wait', () => {
     expect(later.drops()).toEqual([])
   }, 60_000)
 
-  it('this page asleep, another floated them, and then it compiled: they are gone there too', async () => {
+  it('this page asleep for long, and then it compiled: another tab never had them', async () => {
     const { t, done, free } = await asking()
     const now = Date.now
     vi.spyOn(Date, 'now').mockImplementation(() => now() + 30_000)
     const other = await tab(A, away)
-    await vi.waitFor(() => expect(other.drops().length).toBeGreaterThan(0), { timeout: 2000 })
+    await settle(200)
+    expect(other.drops()).toEqual([])
     const had = other.held()
     free()
     await done

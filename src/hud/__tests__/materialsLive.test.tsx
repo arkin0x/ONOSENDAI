@@ -68,20 +68,37 @@ it('one on the never-sent list stays on the device, LIVE too, locked to a place 
   expect(h.sent.filter((e) => e.kind === 33343)).toHaveLength(1)
 }, 60_000)
 
+/** A start with three open cells round it in its own chunk: a new key's own may stand deep in the ground, so chunks on from it are tried too. */
+async function openStart(): Promise<{ x: bigint; y: bigint; z: bigint }> {
+  const { useCyberspace } = await import('../../store/useCyberspace'), { chunkOf, chunkKey, idx } = await import('../../lib/terrain/coords'), { generate } = await import('../../lib/terrain/generate')
+  const { position: p, plane } = useCyberspace.getState()
+  for (let i = 0n; i < 40n; i++) {
+    const at = { x: p.x < 1n << 80n ? p.x + 32n * i : p.x - 32n * i, y: p.y, z: p.z }, base = chunkOf(at.x, at.y, at.z, plane), { blocks } = generate(base, null, 5)
+    let open = 0
+    for (let y = -3n; y <= 3n; y++) for (let z = -3n; z <= 3n; z++) for (let x = -3n; x <= 3n; x++) {
+      const [cx, cy, cz] = [at.x + x, at.y + y, at.z + z]
+      if ((x || z) && cx >= 0n && cy >= 0n && cz >= 0n && chunkKey(chunkOf(cx, cy, cz, plane)) === chunkKey(base) && blocks[idx(Number(cx & 31n), Number(cy & 31n), Number(cz & 31n))] === 0) open++
+    }
+    if (open >= 3) return at
+  }
+  throw new Error('no start with three open cells round it in 40 chunks')
+}
+
 it('a material crafted now still earns a blueprint added later, with every one of them spent', async () => {
-  const app = async () => {
+  const app = async (open = false) => {
     vi.resetModules()
     const { useCyberspace } = await import('../../store/useCyberspace'), { useBlueprints } = await import('../../store/useBlueprints'), terrain = await import('../../store/useTerrain')
     const { startInventorySync } = await import('../../store/inventorySyncLive'), sync = await import('../../store/inventorySync')
     const me = useCyberspace.getState().identity.pubkey
     ;(await import('../../store/useWalk')).useWalk.setState({ gravity: false })
+    if (open) { const at = await openStart(); useCyberspace.setState({ position: { ...at }, cursor: { ...at }, anchor: { ...at } }) }
     startInventorySync()
     await useBlueprints.getState().load(me)
     await terrain.useTerrain.getState().enter()
     await vi.waitFor(() => expect(terrain.terrainSession?.kept).toBe('ready'), { timeout: 10_000 })
     return { me, T: terrain.useTerrain.getState, sync, close: async () => { await terrain.useTerrain.getState().exit(); await sync.inventorySettled(); await new Promise((r) => setTimeout(r, 50)); sync.resetInventorySync() } }
   }
-  const now = await app(), { me } = now
+  const now = await app(true), { me } = now
   const { terrainSession, offsetOf, headNow } = await import('../../store/useTerrain'), { chunkKey, chunkOf } = await import('../../lib/terrain/coords'), { useCyberspace } = await import('../../store/useCyberspace')
   const here = useCyberspace.getState().position
   const key = chunkKey(chunkOf(here.x, here.y, here.z, useCyberspace.getState().plane))
@@ -90,6 +107,7 @@ it('a material crafted now still earns a blueprint added later, with every one o
   // In the surveyed chunk only: a new key stands anywhere, so at times beside a border.
   const w = terrainSession!.world, [hx, hy, hz] = offsetOf(terrainSession!, headNow()), open: Array<[number, number, number]> = []
   for (let y = -3; y <= 3; y++) for (let z = -3; z <= 3; z++) for (let x = -3; x <= 3; x++) if ((x || z) && open.length < 3 && w.blockCs(hx + x, hy + y, hz + z) === 0 && w.locate(hx + x, hy + y, hz + z).slot?.key === key) open.push([hx + x, hy + y, hz + z])
+  expect(open, 'three open cells to place in').toHaveLength(3)
   for (const cell of open) {
     now.T().selectSlot(now.T().inventory.hotbar.indexOf(67))
     expect(now.T().place(null, { cell, eye: null }), now.T().message ?? '').toBe(true)

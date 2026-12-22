@@ -172,6 +172,16 @@ export function writeToys(db: IDBDatabase, rows: ToyRow[]): Promise<void> {
   return rows.length ? putMany(db, TOYS, rows) : Promise.resolve()
 }
 
+/** Rows for prizes that have none yet; one there already stays as it is, its mark too. */
+export function addToysNew(db: IDBDatabase, rows: ToyRow[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(TOYS, 'readwrite'), store = tx.objectStore(TOYS)
+    for (const r of rows) { const there = store.count(r.rowKey); there.onsuccess = () => { if (!there.result) store.put(r) } }
+    tx.oncomplete = () => resolve()
+    tx.onerror = tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write failed'))
+  })
+}
+
 /** Take a waiting prize's row for this tab, `seen` the mark it was read with (lib/claimRow.ts). */
 export const claimToyRow = (db: IDBDatabase, rowKey: string, seen: number | undefined, at: number): Promise<Claim> => claimRow(db, TOYS, rowKey, seen, at)
 

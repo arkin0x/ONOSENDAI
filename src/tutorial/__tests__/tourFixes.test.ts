@@ -48,12 +48,12 @@ import { markPulse } from '../../hud/TutorialCoach'
 import { chestShotDir, fitInBand } from '../../lib/hopFraming'
 import { REVEAL, revealed, type RevealId } from '../../newcomer/reveal'
 import { stepsThrough, NEWCOMER_DEFAULT, newcomerViewOf } from '../../newcomer/useNewcomer'
-import { AGENTS, BUILD_PLACE, COMMIT, FINISH, FRIEND, OWNER_PUBKEY, PAD_ARROWS, TUTORIAL_SCRIPT } from '../script'
+import { AGENTS, BUILD_PLACE, FINISH, FRIEND, OWNER_PUBKEY, TUTORIAL_SCRIPT } from '../script'
+import { CONTROLS, FINER_KEY, PAD_ARROWS } from '../controls'
 import { TARGET, TARGET_SIDE, TARGET_ZONE, courseToWorld, onTarget, targetAt } from '../course'
 import { tutorialLayout } from '../layout'
 import { BUILD_STAGE_IDS, buildPointer, buildStage, type BuildFacts } from '../buildRoute'
 import { BOARD_PICK_FIRST_GLOW, TRIPS_GLOW } from '../earthRoute'
-import { FINER_KEY } from '../director'
 
 const CSS = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')
 const steps = TUTORIAL_SCRIPT.steps
@@ -94,7 +94,9 @@ describe('every control the tour points at is on screen and pulses (owner: "grav
   /** Each step's highlights: its scene's, and the ones its effect points at instead as it goes. */
   const pointed: Array<[string, string]> = [
     ...steps.filter((s) => s.scene?.highlight).map((s) => [s.id, s.scene!.highlight!] as [string, string]),
-    ['to-course', PAD_ARROWS], ['to-course', COMMIT], ['to-course', FINER_KEY],
+    ['to-course', PAD_ARROWS], ['to-course', CONTROLS.hop.at], ['to-course', CONTROLS.go.at], ['to-course', FINER_KEY],
+    // On a hop step from MAIN, GO glows; VIEW's slot is RECALL while the cursor is away (tutorial/mainView.ts).
+    ...['box', 'to-chunk', 'back-to-course'].map((id) => [id, CONTROLS.go.at] as [string, string]),
     ['earth-board', BOARD_PICK_FIRST_GLOW], ['earth-board', TRIPS_GLOW], ['earth-ride', TRIPS_GLOW],
     // A stage that glows nothing (the hotbar still being read; E with a mouse) points at nothing to check.
     ...BUILD_STAGE_IDS.map((st) => buildPointer(st, 'Trampoline', 1, true).glow).filter((g): g is string => g !== null).map((g) => ['build-place', g] as [string, string]),

@@ -53,6 +53,7 @@ import { useShards } from '../useShards'
 import { useWalk } from '../useWalk'
 import { useScan } from '../useScan'
 import { useNewcomer } from '../../newcomer/useNewcomer'
+import { useTeachingList } from '../modeOrder'
 import { currentPadMode } from '../padMode'
 import { pressView } from '../viewToggle'
 import { usePlacing } from '../placeSession'
@@ -75,7 +76,7 @@ const message = { type: 'message', text: 'hi' } as never
 
 beforeEach(async () => {
   stopSpectating()
-  useNewcomer.setState({ record: { seen: [] } })
+  useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false })
   useShards.setState({ mine: [], pending: null, placedLast: null, deployStatus: 'idle', deployError: null, deployInto: null })
   useWalk.getState().exit()
   B().exit()
@@ -274,7 +275,7 @@ describe('AGAIN is one identity\'s (review of #1147)', () => {
 
 describe('the teaching list keeps BUILD as a mode', () => {
   it('a deploy enters BUILD, as before', () => {
-    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }); useTeachingList.setState({ on: true })
     useShards.setState({ pending: message })
     expect(B().active).toBe(true)
     expect(B().quiet).toBe(false)

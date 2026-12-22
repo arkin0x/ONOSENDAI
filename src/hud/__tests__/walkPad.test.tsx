@@ -90,6 +90,7 @@ import { spectate, stopSpectating } from '../../lib/spectator'
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { useTutorialSwitch } from '../../tutorial/gate'
 import { useNewcomer } from '../../newcomer/useNewcomer'
+import { useTeachingList } from '../../store/modeOrder'
 import { useViewFly } from '../../lib/viewFly'
 import { currentPadMode, recall } from '../../store/padMode'
 
@@ -563,7 +564,7 @@ describe('the pad with the chain status strip up (it is a notice under the statu
 
   it('draws no commit block in BUILD while spectating, and so lifts nothing', async () => {
     // BUILD as a mode is the teaching list's (the newcomer view, the tour): past the tour a session is VIEW's PLACE HERE.
-    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }); useTeachingList.setState({ on: true })
     try {
       useCyberspace.setState({ held: true })
       useBuilder.getState().enter('build')
@@ -573,7 +574,7 @@ describe('the pad with the chain status strip up (it is a notice under the statu
       expect(find('touchpad').props.className ?? '').not.toContain('is-lifted')
     } finally {
       useCyberspace.setState({ held: false })
-      useNewcomer.setState({ record: { seen: [] } })
+      useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false })
     }
   })
 
@@ -594,16 +595,16 @@ describe('the teaching list keeps the commit slot\'s ways', () => {
     const first = (n: unknown): string => typeof n === 'string' ? n : Array.isArray(n) ? first(n[0]) : n && typeof n === 'object' && 'props' in n ? first((n as { props: { children?: unknown } }).props.children) : ''
     return first(b.props.children)
   }
-  beforeEach(() => { useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }) })
-  afterEach(() => { useNewcomer.setState({ record: { seen: [] } }); useViewFly.setState({ flown: false, pad: 0 }) })
+  beforeEach(() => { useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }); useTeachingList.setState({ on: true }) })
+  afterEach(() => { useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false }); useViewFly.setState({ flown: false, pad: 0 }) })
 
   it('in VIEW, RECALL stands in WALK\'s place while a fly is under way or not yet landed, the cursor still home (review of #683)', () => {
     S().viewHere()
     expect(has('touchops__walk')).toBe(true)
     useViewFly.setState({ flown: true })
     expect(has('touchops__walk')).toBe(false)
-    // The newcomer's plain words name RECALL BACK TO ME.
-    expect(words(find('touchops__cancel'))).toBe('BACK TO ME')
+    // RECALL for a newcomer too (2026-12-22): no button changes its name as the tutorial ends.
+    expect(words(find('touchops__cancel'))).toBe('RECALL')
     useViewFly.setState({ flown: false, pad: 1 })
     expect(has('touchops__walk')).toBe(false)
     useViewFly.setState({ pad: 0 })

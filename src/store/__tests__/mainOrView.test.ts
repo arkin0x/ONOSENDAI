@@ -70,6 +70,7 @@ import { useHyperspace } from '../useHyperspace'
 import { usePortals, walkAgainAfterPortal } from '../usePortals'
 import { useGoal } from '../useGoal'
 import { useNewcomer } from '../../newcomer/useNewcomer'
+import { useTeachingList } from '../modeOrder'
 import { currentPadMode } from '../padMode'
 import { oldPadHeld, RETRY_MS, strandedInHop, strandedInWalk, useOldPadHeld, watchMainOrView } from '../mainOrView'
 import { setMenuOpen, toggleMenuOpen, useMenuOpen } from '../../hooks/useMenuOpen'
@@ -103,7 +104,7 @@ function arm(held = false): void {
 beforeEach(() => {
   field.ready = true
   field.opened = 0
-  useNewcomer.setState({ record: { seen: [] } })
+  useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false })
   useShards.setState({ pending: null, deployStatus: 'idle' })
   useHyperspace.setState({ viewOwned: false })
   usePortals.setState({ entering: false })
@@ -306,7 +307,7 @@ describe('left alone', () => {
   })
 
   it('the teaching list (the newcomer view, the tour, /demo) keeps HOP as a mode', async () => {
-    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }); useTeachingList.setState({ on: true })
     expect(strandedInHop()).toBe(false)
     arm()
     await flush()
@@ -374,11 +375,11 @@ describe('moving past the tour', () => {
   })
 
   it('Settings\' "Show everything" (the newcomer view left) in HOP: MAIN', async () => {
-    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }); useTeachingList.setState({ on: true })
     arm()
     await flush()
     expect(currentPadMode()).toBe('hop')
-    useNewcomer.setState({ record: { seen: [] } })
+    useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false })
     await flush()
     expect(currentPadMode()).toBe('terrain')
   })
@@ -512,7 +513,7 @@ describe('past the tour the old pad never shows: a load, the menu opened and clo
   })
 
   it('the teaching list keeps its HOP pad: nothing held', () => {
-    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }); useTeachingList.setState({ on: true })
     expect(currentPadMode()).toBe('hop')
     expect(oldPadHeld()).toBe(false)
   })

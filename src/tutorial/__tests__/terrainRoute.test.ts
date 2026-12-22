@@ -6,14 +6,14 @@
  *
  * - the cards sit between ITEMS and the course, with every key printed
  *   beside its button, and the words name actions, not modes;
- * - each card is done by the real thing: the block tools out, a survey (or
+ * - each card is done by the real thing: back in MAIN, a survey (or
  *   ground surveyed already, said on the next card), three blocks mined,
- *   three placed; then the tools are put away for the way back;
+ *   three placed; then VIEW opens for the way back;
  * - the first card cannot be skipped; SKIP passes the others;
- * - a reload resumes on the card it was on: TERRAIN shut sends it to the
- *   first card, and opening TERRAIN comes back;
+ * - a reload resumes on the card it was on: MAIN shut sends it to the
+ *   first card, and MAIN again comes back;
  * - while the run is up nobody can survey a chunk the course stands in;
- * - a newcomer mid-tour can open TERRAIN on these cards, and nowhere else.
+ * - a newcomer mid-tour has MAIN and VIEW, as every player has.
  */
 
 import 'fake-indexeddb/auto'
@@ -33,17 +33,19 @@ if (typeof localStorage === 'undefined') {
 
 import { useCyberspace } from '../../store/useCyberspace'
 import { useWalk } from '../../store/useWalk'
-import { ADVANCE_MS, runTutorialEffect, useTutorial } from '../../store/useTutorial'
+import { ADVANCE_MS, useTutorial } from '../../store/useTutorial'
 import { setTerrainSession, terrainSession, useTerrain } from '../../store/useTerrain'
 import { currentPadMode, enterTerrainMode } from '../../store/padMode'
-import { TEACHING_MODES, TERRAIN_TEACHING_MODES, effectiveModes, terrainTaught } from '../../store/modeOrder'
+import { pressView } from '../../store/viewToggle'
+import { MAIN_VIEW_MODES, effectiveModes } from '../../store/modeOrder'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { EMPTY } from '../../lib/terrain/blocks'
 import { readProgress, setTutorialSwitch } from '../gate'
 import { TUTORIAL_SCRIPT } from '../script'
-import { ALREADY_NOTE, BLOCKS, COURSE_CHUNK, OUT_OF_BLOCKS, PICK_A_BLOCK, SURVEY_INSTEAD, minedNote, placedNote, terrainRouteMemory } from '../terrainRoute'
+import { alreadyNote, BLOCKS, COURSE_CHUNK, outOfBlocks, pickABlock, SURVEY_INSTEAD, minedNote, placedNote, terrainRouteMemory } from '../terrainRoute'
 import { useTutorialStage } from '../director'
+import { CONTROLS, HOP_FROM_MAIN } from '../controls'
 import { digChunk, holdsTutorial, inDigChunk, tutorialLayout } from '../layout'
 import { loadGravity, saveGravity } from '../../store/walkGravity'
 import type { Position } from '../../lib/space'
@@ -86,16 +88,23 @@ function cellToMine(): [number, number, number] {
 const mineAt = (c: [number, number, number]): boolean => T().mine({ cell: c, normal: [0, 1, 0], distance: 1 })
 const placeAt = (c: [number, number, number]): boolean => T().place({ cell: [c[0], c[1] - 1, c[2]], normal: [0, 1, 0], distance: 1 })
 
-/** The run on the card that brings the block tools out. */
+/** MAIN, by the button the card names: the lit VIEW (GO where the pad stands in VIEW opened over nothing). */
+function backToMain(): void {
+  if (currentPadMode() === 'view') pressView()
+  if (!T().active) enterTerrainMode()
+}
+
+/** The run on the card that brings the block tools out, VIEW open as the hop out leaves it. */
 function atTools(): void {
   tut().start({ at: 'open-terrain' })
   expect(stepId()).toBe('open-terrain')
+  useCyberspace.getState().viewHere()
 }
 
 /** The tools out, and on to the survey card. */
 async function toolsOut(): Promise<void> {
   atTools()
-  runTutorialEffect('open-terrain')
+  backToMain()
   await settle(60)
   expect(T().active).toBe(true)
   await settle(ADVANCE_MS + 60)
@@ -118,7 +127,7 @@ beforeEach(async () => {
 })
 
 describe('the cards', () => {
-  it('sit between ITEMS and the course, let TERRAIN through, and are no route', () => {
+  it('sit between ITEMS and the course, and are no route', () => {
     const ids = TUTORIAL_SCRIPT.steps.map((st) => st.id)
     expect(ids.slice(ids.indexOf('inventory'), ids.indexOf('to-course') + 1)).toEqual(['inventory', 'to-chunk', ...CARDS, 'back-to-course', 'to-course'])
     for (const id of CARDS) {
@@ -127,38 +136,52 @@ describe('the cards', () => {
       expect(s.branch, id).toBeUndefined()
       expect(s.modal, id).toBeUndefined()
     }
-    // Neither the hop out nor the way back lets TERRAIN through.
+    // The hop out and the way back are VIEW's, and no blocks card.
     expect(stepOf('to-chunk').allows).toBeUndefined()
     expect(stepOf('back-to-course').allows).toBeUndefined()
     expect(stepOf('to-chunk').skipTo).toBe('back-to-course')
     expect(stepOf('open-terrain').skipTo).toBe('back-to-course')
     expect(stepOf('open-terrain').gate).toBeUndefined()
+    // MAIN's own button, not one on the card.
+    expect(stepOf('open-terrain').action).toBeUndefined()
   })
 
   it('print every key beside its button, name actions not modes, and say no em dash', () => {
-    const said = (id: string): string => { const s = stepOf(id); return [s.title, s.caption, s.captionDone, s.hint, s.explain, s.action?.label].filter(Boolean).join(' ') }
-    expect(stepOf('open-terrain').action?.label).toBe('BLOCK TOOLS (T)')
-    expect(said('survey')).toContain('SURVEY (G)')
-    expect(said('mine')).toContain('(Q)')
-    expect(said('mine')).toMatch(/[Tt]ap or click/)
-    expect(said('mine')).toContain(`Mine ${BLOCKS}`)
-    expect(said('place-blocks')).toContain('PLACE (E)')
-    expect(said('place-blocks')).toContain('right click')
+    const said = (id: string): string => { const s = stepOf(id); return [s.title, s.caption, s.captionFinger, s.captionDone, s.hint, s.hintFinger, s.explain, s.action?.label].filter(Boolean).join(' ') }
+    const mouse = (id: string): string => { const s = stepOf(id); return `${s.caption} ${s.hint}` }
+    const finger = (id: string): string => { const s = stepOf(id); return `${s.captionFinger ?? s.caption} ${s.hintFinger ?? s.hint}` }
+    expect(mouse('open-terrain')).toContain('Click VIEW (V)')
+    expect(finger('open-terrain')).toContain('Tap VIEW')
+    // SURVEY and PLACE are thumb buttons: with a mouse there are only their keys.
+    expect(mouse('survey')).toContain('Hold G for 5 seconds')
+    expect(mouse('survey')).not.toContain('SURVEY')
+    expect(finger('survey')).toContain('Hold SURVEY for 5 seconds')
+    expect(mouse('mine')).toContain('Click a block to mine it (or Q)')
+    expect(finger('mine')).toContain('Tap a block to mine it')
+    for (const words of [mouse('mine'), finger('mine')]) expect(words).toContain(`Mine ${BLOCKS}`)
+    expect(mouse('place-blocks')).toContain('right click (or E)')
+    expect(finger('place-blocks')).toContain('PLACE')
+    // A finger has no keys to press.
+    for (const id of CARDS) expect(finger(id), id).not.toMatch(/\([A-Z]\)|\bclick\b|\bpress [A-Z]\b/i)
     // Owner, 2026-12-01: the modes are being redesigned; the cards say what to do, never which mode to be in.
     for (const id of ['to-chunk', ...CARDS, 'back-to-course']) {
       expect(said(id), id).not.toMatch(/TERRAIN|BUILD mode|\bmode\b/)
       expect(said(id), id).not.toContain('—')
     }
-    for (const line of [...Object.values(ALREADY_NOTE), OUT_OF_BLOCKS, PICK_A_BLOCK, COURSE_CHUNK, minedNote(1), placedNote(1)]) expect(line).not.toContain('—')
+    for (const touch of [true, false]) for (const line of [alreadyNote('you', touch), alreadyNote('someone', touch), outOfBlocks(touch), pickABlock(touch)]) {
+      expect(line).not.toContain('—')
+      if (touch) expect(line).not.toMatch(/\([A-Z1]|click/i)
+    }
+    for (const line of [COURSE_CHUNK, minedNote(1), placedNote(1)]) expect(line).not.toContain('—')
   })
 })
 
 describe('each card is done by the real thing', () => {
-  it('tools out, survey, three mined, three placed, then the tools put away for the way back', async () => {
+  it('tools out, survey, three mined, three placed, then VIEW for the way back', async () => {
     atTools()
     expect(tut().done).toBe(false)
-    // The card's button (the T key is the same call: hooks/useKeyboard.ts enterTerrainMode).
-    runTutorialEffect('open-terrain')
+    // VIEW, the lit button, goes back to MAIN.
+    backToMain()
     await settle(60)
     expect(T().active).toBe(true)
     expect(tut().done).toBe(true)
@@ -191,18 +214,18 @@ describe('each card is done by the real thing', () => {
     expect(tut().stepNote).toBe(null)
     expect(placeAt(c)).toBe(true)
     // Out of blocks: the card says to mine more, and the cross glows.
-    expect(tut().stepNote).toBe(`${placedNote(1)} ${OUT_OF_BLOCKS}`)
+    expect(tut().stepNote).toBe(`${placedNote(1)} ${outOfBlocks()}`)
     expect(tut().stepHighlight).toBe('.terrain-crosshair')
     for (let i = 2; i <= BLOCKS; i++) {
       expect(mineAt(c)).toBe(true)
       expect(placeAt(c)).toBe(true)
     }
     expect(tut().done).toBe(true)
-    // On by itself to the way back, the tools put away: HOP, so one COMMIT goes back.
+    // On by itself to the way back, in VIEW, where HOP HERE is.
     await settle(ADVANCE_MS + 60)
     expect(stepId()).toBe('back-to-course')
     expect(T().active).toBe(false)
-    expect(currentPadMode()).toBe('hop')
+    expect(currentPadMode()).toBe('view')
     expect(readProgress(A)?.step).toBe('back-to-course')
   })
 
@@ -217,7 +240,7 @@ describe('each card is done by the real thing', () => {
     const held = T().inventory.slot
     T().selectSlot(held === 8 ? 7 : held + 1)
     await settle(0)
-    expect(tut().stepNote).toBe(PICK_A_BLOCK)
+    expect(tut().stepNote).toBe(pickABlock())
     expect(tut().stepHighlight).toBe(`.terrain-hotbar > .terrain-slot:nth-child(${held + 1})`)
     T().selectSlot(held)
     expect(tut().stepNote).toBe(null)
@@ -237,7 +260,7 @@ describe('each card is done by the real thing', () => {
     expect(terrainRouteMemory().alreadyBy).toBe('you')
     tut().next()
     expect(stepId()).toBe('mine')
-    expect(tut().stepNote).toBe(ALREADY_NOTE.you)
+    expect(tut().stepNote).toBe(alreadyNote('you'))
     // Off the cards, the finding is forgotten.
     tut().goTo('to-course')
     expect(terrainRouteMemory().alreadyBy).toBe(null)
@@ -261,7 +284,7 @@ describe('skip, back, resume', () => {
     tut().next()
     expect(stepId()).toBe('back-to-course')
     atTools()
-    runTutorialEffect('open-terrain')
+    backToMain()
     await settle(60)
     tut().back()
     expect(stepId()).toBe('to-chunk')
@@ -289,7 +312,7 @@ describe('skip, back, resume', () => {
     await settle(ADVANCE_MS + 100)
     expect(stepId()).toBe('open-terrain')
     expect(terrainRouteMemory().returnTo).toBe('place-blocks')
-    runTutorialEffect('open-terrain')
+    backToMain()
     await settle(60)
     expect(stepId()).toBe('place-blocks')
   })
@@ -314,7 +337,10 @@ describe('skip, back, resume', () => {
       expect(loadGravity()).toBe(true)
       tut().goTo('survey')
       expect(useWalk.getState().gravity).toBe(false)
+      // Still off for the hops back and the walk, on MAIN's floorless space, until the step that teaches it.
       tut().goTo('back-to-course')
+      expect(useWalk.getState().gravity).toBe(false)
+      tut().goTo('choice')
       expect(useWalk.getState().gravity).toBe(true)
       // Ended on a card: back too.
       atTools()
@@ -345,7 +371,7 @@ describe('skip, back, resume', () => {
     await settle(0)
     expect(stepId()).toBe('open-terrain')
     expect(terrainRouteMemory().returnTo).toBe('mine')
-    runTutorialEffect('open-terrain')
+    backToMain()
     await settle(60)
     expect(stepId()).toBe('mine')
   })
@@ -379,7 +405,7 @@ describe('skip, back, resume', () => {
     await T().exit()
     await settle(0)
     expect(stepId()).toBe('open-terrain')
-    runTutorialEffect('open-terrain')
+    backToMain()
     await settle(60)
     expect(stepId()).toBe('place-blocks')
   })
@@ -424,19 +450,17 @@ describe('the course stays clear of rock', () => {
 describe('a newcomer mid-tour', () => {
   beforeEach(() => { useNewcomer.setState({ pubkey: A, record: { stage: 'newcomer', seen: [] } }) })
 
-  it('opens TERRAIN only on the cards: by T (enterTerrainMode), the card, and the mode ring', async () => {
+  it('has MAIN and VIEW from the first card to the last, as every player has', async () => {
+    for (const id of ['welcome', 'box', 'to-chunk', 'open-terrain', 'back-to-course', 'walk', 'choice', 'done']) {
+      tut().start({ at: id })
+      expect(effectiveModes(), id).toBe(MAIN_VIEW_MODES)
+    }
     tut().start({ at: 'to-chunk' })
-    expect(terrainTaught()).toBe(false)
-    expect(effectiveModes()).toBe(TEACHING_MODES)
-    expect(enterTerrainMode()).toBe(false)
-    await settle(20)
-    expect(T().active).toBe(false)
-    tut().goTo('open-terrain')
-    expect(terrainTaught()).toBe(true)
-    expect(effectiveModes()).toBe(TERRAIN_TEACHING_MODES)
     expect(enterTerrainMode()).toBe(true)
     await settle(60)
     expect(T().active).toBe(true)
-    expect(tut().done).toBe(true)
+    // In MAIN on a hop step: the card says how to get to HOP HERE.
+    expect(tut().stepNote).toBe(HOP_FROM_MAIN)
+    expect(tut().stepHighlight).toBe(CONTROLS.go.at)
   })
 })

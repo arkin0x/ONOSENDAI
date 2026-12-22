@@ -39,7 +39,8 @@ import { PROGRESS_PREFIX, TUTORIAL_SWITCH_KEY, applyTutorialFlag, applyTutorialR
 import { spawnPlace } from '../useDemo'
 import { readFileSync } from 'node:fs'
 import { useTv } from '../useTv'
-import { PAD_ARROWS, TUTORIAL_SCRIPT } from '../../tutorial/script'
+import { TUTORIAL_SCRIPT } from '../../tutorial/script'
+import { CONTROLS, PAD_ARROWS } from '../../tutorial/controls'
 import type { TutorialScript } from '../../tutorial/types'
 
 const pubkey = (): string => useCyberspace.getState().identity.pubkey
@@ -253,28 +254,27 @@ describe('the script', () => {
     for (const s of TUTORIAL_SCRIPT.steps) if (s.modal) { expect(s.wait, s.id).toBeUndefined(); expect(s.gate, s.id).toBeUndefined() }
   })
 
-  it('glows COMMIT alone, never the mode button beside it, and opens CONTROLS for it (items 5 and 14)', () => {
+  it('glows HOP HERE alone, in VIEW, on every hop step (items 5 and 14; HOP HERE since 2026-12-22)', () => {
     for (const id of ['box', 'to-chunk', 'back-to-course']) {
       const step = TUTORIAL_SCRIPT.steps.find((s) => s.id === id)!
-      expect(step.scene?.highlight, id).toBe('.touchops__commit:not(.is-hop):not(.is-view):not(.is-walk):not(.is-build):not(.is-scan)')
-      expect(step.scene?.pad, id).toBe(true)
+      expect(step.scene?.highlight, id).toBe(CONTROLS.hop.at)
+      expect(step.home, id).toBe('view')
     }
-    // The course step opens CONTROLS and points at its arrows first: the
-    // player moves the cursor onto the target themselves, never aimed for them;
-    // COMMIT glows once the cursor is on it (tutorial/__tests__/director.test.ts; owner, 2026-11-13).
+    // The course step points at NUDGE, then its arrows: the player moves the
+    // cursor onto the target themselves, never aimed for them; HOP HERE glows once the cursor is on it (tutorial/__tests__/director.test.ts; owner, 2026-11-13).
     const course = TUTORIAL_SCRIPT.steps.find((s) => s.id === 'to-course')!
-    expect(course.scene?.pad).toBe(true)
-    expect(course.scene?.highlight).toBe(PAD_ARROWS)
+    expect(course.home).toBe('view')
+    expect(course.scene?.highlight).toBe(CONTROLS.nudge.at)
     expect(course.aim).toBeUndefined()
     expect(course.wait).toBe('at-target')
-    for (const cell of ['away', 'up', 'toward', 'left', 'right', 'down']) expect(PAD_ARROWS.split(', ')).toContain(`.touchpad__key--${cell}`)
-    expect(course.caption).toMatch(/CONTROLS[\s\S]*target/)
-    expect(course.hint).toMatch(/arrows[\s\S]*COMMIT/)
-    // Every step that says to tap COMMIT glows it (owner, 2026-11-13: the old planting step's did not),
-    // in any case; the course step glows it once the cursor is on the target (above).
+    for (const cell of ['away', 'up', 'toward', 'left', 'right', 'down']) expect(PAD_ARROWS.split(', ')).toContain(`.touchpad--nudge .touchpad__key--${cell}`)
+    expect(course.caption).toMatch(/NUDGE[\s\S]*target/)
+    expect(course.hint).toMatch(/arrows[\s\S]*HOP HERE/)
+    // Every step that says to hold HOP HERE glows it (owner, 2026-11-13: the old planting step's did not);
+    // the course step glows it once the cursor is on the target (above).
     for (const s of TUTORIAL_SCRIPT.steps) {
       if (s.id === 'to-course') continue
-      if ([s.caption, s.hint].some((t) => t && /tap COMMIT/i.test(t))) expect(s.scene?.highlight, s.id).toBe('.touchops__commit:not(.is-hop):not(.is-view):not(.is-walk):not(.is-build):not(.is-scan)')
+      if ([s.caption, s.hint].some((t) => t && /hold HOP HERE/i.test(t))) expect(s.scene?.highlight, s.id).toBe(CONTROLS.hop.at)
     }
   })
 

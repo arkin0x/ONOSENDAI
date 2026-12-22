@@ -47,6 +47,7 @@ import { newShard } from '../../terrain/BagShards'
 import { ShardsPanel } from '../ShardsPanel'
 import { useStash } from '../stash'
 import { useNewcomer } from '../../newcomer/useNewcomer'
+import { useTeachingList } from '../../store/modeOrder'
 import { useBlueprintTool } from '../../store/useBlueprintTool'
 import { useBuilder } from '../../store/useBuilder'
 import { useCyberspace } from '../../store/useCyberspace'
@@ -70,7 +71,7 @@ const later = (): Promise<void> => new Promise((r) => setTimeout(r, 5))
 
 beforeEach(() => {
   setTouring(false)
-  useNewcomer.setState({ record: { seen: [] } })
+  useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false })
   useCyberspace.setState({ live: false })
   useShards.setState({ pending: null, placedLast: null, deployStatus: 'idle', deployInto: null, mine: [] })
   useStash.getState().close()
@@ -122,7 +123,7 @@ describe('the tiles', () => {
   })
 
   it('on the teaching list: no BLUEPRINT tile', async () => {
-    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }); useTeachingList.setState({ on: true })
     const m = await mount(<BagMake />)
     expect(tiles(m).some((h) => h.props['data-make'] === 'blueprint')).toBe(false)
     await m.unmount()

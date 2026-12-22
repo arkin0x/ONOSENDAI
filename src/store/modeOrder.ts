@@ -40,11 +40,8 @@
  *
  * WHO GETS IT. The list is the player's own: kept per identity in IndexedDB
  * (owner, 2026-11-19: all local data per npub), `onosendai:modes:<pubkey>`,
- * through lib/kvStore.ts. A new identity starts with the default list. The
- * newcomer view, a tour run and the /demo tour all use the
- * default list (effectiveModes), so the tour's steps find the pad they
- * teach, and a newcomer sees MOVE, LOOK AROUND, BUILD, FIND HIDDEN as the
- * tour reveals them. Once the tour is finished or skipped, the list applies.
+ * through lib/kvStore.ts. It is no longer read: everyone, a newcomer in the
+ * tutorial included, has MAIN and VIEW (MAIN_VIEW_MODES, customModesApply).
  *
  * A LIST FROM ANOTHER VERSION. A mode the stored list does not know (one
  * added later) joins at its default place, after the nearest mode above it
@@ -68,8 +65,6 @@ import type { PadMode } from './padMode'
 import { useCyberspace } from './useCyberspace'
 import { useTutorial } from './useTutorial'
 import { useDemo } from './useDemo'
-import { newcomerViewOf, useNewcomer } from '../newcomer/useNewcomer'
-import { useTutorialSwitch } from '../tutorial/gate'
 
 export type ModeId = PadMode
 
@@ -362,23 +357,20 @@ export function resetModes(): void {
 }
 
 /**
- * Whether the player's own list applies now: not in the newcomer view or a
- * tour run, which teach the default pad. Cyberspace TV is not one of them
- * (tour-main-view PLAN.md 3.2): it has no pad and no keys, and a player past
- * the tour starts it from MAIN or VIEW and comes back there, so it leaves the
- * list as it was. Nor is the /demo tour (PLAN.md 3.1): its scenes stand you in
- * VIEW at your avatar, its hops are HOP HERE held, and its walk step is MAIN,
- * for every visitor while it runs, a newcomer-view player too (the newcomer
- * view's own list comes back when the tour ends).
- * What the teaching list gave TV and /demo for free is kept by name: the MAIN
- * or VIEW watcher stays quiet while either runs (store/mainOrView.ts
- * hopInProgress).
+ * The teaching list (HOP, VIEW, WALK, BUILD and SCAN in a ring, with COMMIT and the always open pad), off for everybody
+ * since the tutorial and the newcomer view moved to MAIN and VIEW (2026-12-22; owner, 2026-12-04: "yes, revise layout
+ * demo TV etc so it reflects the new modes", the tutorial meant). Nothing in the app turns it on: what it reaches is
+ * kept, with the tests that pin it, until it is taken out in a change of its own.
+ */
+export const useTeachingList = create<{ on: boolean }>(() => ({ on: false }))
+
+/**
+ * Whether the pad is MAIN and VIEW's: always, for a first arrival in the tutorial or the newcomer view as for everyone
+ * else, so nothing about the controls changes when the tutorial ends. False only on the retired teaching list
+ * (useTeachingList), which /demo has never followed since it moved.
  */
 export function customModesApply(): boolean {
-  if (useDemo.getState().active) return true
-  if (newcomerViewOf(useNewcomer.getState().record)) return false
-  if (useTutorial.getState().active) return false
-  return true
+  return useDemo.getState().active || !useTeachingList.getState().on
 }
 
 /** Whether the tour step on screen lets TERRAIN through the teaching list (TutorialStep `allows`, or `onMain` past the basics). */
@@ -396,12 +388,10 @@ export function terrainTaught(s: Pick<ReturnType<typeof useTutorial.getState>, '
  */
 export const MAIN_VIEW_MODES: ModeSettings = { order: ['view', 'terrain', 'hop', 'walk', 'build', 'scan'], off: ['hop', 'walk', 'build', 'scan'] }
 
-/** customModesApply, for React: redrawn when the tour, /demo or the newcomer view starts or ends. */
+/** customModesApply, for React. */
 export function useCustomModesApply(): boolean {
   useDemo((d) => d.active)
-  useNewcomer((n) => n.record)
-  useTutorial((t) => t.active)
-  useTutorialSwitch((t) => t.value)
+  useTeachingList((t) => t.on)
   return customModesApply()
 }
 
@@ -420,22 +410,16 @@ export function useEffectiveModes(): ModeSettings {
   const me = useCyberspace((s) => s.identity.pubkey)
   const pubkey = useModes((s) => s.pubkey)
   const saved = useModes((s) => s.saved)
-  const record = useNewcomer((s) => s.record)
-  const tourSwitch = useTutorialSwitch((s) => s.value)
-  const touring = useTutorial((s) => s.active)
+  const teaching = useTeachingList((s) => s.on)
   const taught = useTutorial((s) => terrainTaught(s))
   const demo = useDemo((s) => s.active)
   return useMemo(() => {
-    // /demo stands on MAIN and VIEW for everyone while it runs, the newcomer view included (customModesApply).
-    if (demo) return MAIN_VIEW_MODES
-    // The tour (and only a run going) lets TERRAIN through on a step that teaches it. TV draws no pad (App.tsx), and
-    // /demo stands on MAIN and VIEW as a player past the tour does.
-    if (taught) return TERRAIN_TEACHING_MODES
-    if (newcomerViewOf(record) || touring) return TEACHING_MODES
-    return MAIN_VIEW_MODES
-    // tourSwitch: newcomerViewOf reads the tutorial's switch. me, pubkey and saved: the list kept in MODES, no longer read.
+    // The same answer as effectiveModes, from what this render read.
+    if (demo || !teaching) return MAIN_VIEW_MODES
+    return taught ? TERRAIN_TEACHING_MODES : TEACHING_MODES
+    // me, pubkey and saved: the list kept in MODES, no longer read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [me, pubkey, saved, record, touring, taught, demo, tourSwitch])
+  }, [me, pubkey, saved, teaching, taught, demo])
 }
 
 /** A render that saw a new identity before the store did: read its list without writing state mid-render. */

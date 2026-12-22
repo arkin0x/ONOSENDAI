@@ -1,0 +1,56 @@
+/**
+ * controls.ts: every control the tutorial names or points at, in one table (owner, 2026-12-22: "the tutorial has
+ * controls/ui that isnt in the app anymore"). The tutorial's words are built from it (tutorial/script.ts and the
+ * routes' notes), and __tests__/tutorialControls.test.tsx puts the app's real components on the page and fails when a
+ * word, a key or a selector here is no longer theirs. So a button renamed in the app and not here is a red test, never
+ * a tutorial that names something nobody can find.
+ */
+
+export interface TourControl {
+  /** The word on it. */
+  word: string
+  /** The key printed on it with a mouse. */
+  key: string
+  /** Where it is on the page. */
+  at: string
+}
+
+export const CONTROLS = {
+  /** VIEW's top bar: press and hold (store/hopHold.ts), or hold its key. */
+  hop: { word: 'HOP HERE', key: 'SPACE', at: '.viewhop' },
+  /** VIEW's top bar: opens the six arrows. */
+  nudge: { word: 'NUDGE', key: 'Z', at: '.nudgebtn' },
+  /** The lit button in VIEW, back to MAIN. */
+  view: { word: 'VIEW', key: 'V', at: '.touchops__commit.is-view' },
+  /** In VIEW's slot while the cursor is off your avatar. */
+  recall: { word: 'RECALL', key: 'X', at: '.touchops__recall' },
+  /** The same slot in MAIN: opens VIEW. */
+  go: { word: 'GO', key: 'V', at: '.terraindock__btn--go' },
+  survey: { word: 'SURVEY', key: 'G', at: '.terrain-act--survey' },
+  place: { word: 'PLACE', key: 'E', at: '.terrain-act--place' },
+  /** WALK's pad with a finger: a double tap switches gravity (store/downGravity.ts). */
+  down: { word: 'DOWN', key: 'C', at: '.touchpad__key--down' },
+  /** Beside the hotbar with a mouse. */
+  gravity: { word: 'GRAVITY', key: 'Z', at: '.terrain-gravity' },
+  jump: { word: 'JUMP', key: 'Space', at: '.touchpad__key--jump' },
+} as const satisfies Record<string, TourControl>
+
+/** Mining has no button: a tap or a click on a block, or its key. */
+export const MINE_KEY = 'Q'
+/** The cross in the middle of MAIN, where mining and placing aim. */
+export const CROSS = '.terrain-crosshair'
+
+/** NUDGE's arrow keys, the six that move the cursor (hud/TouchControls.tsx). */
+export const PAD_ARROWS = ['away', 'up', 'toward', 'left', 'right', 'down'].map((c) => `.touchpad--nudge .touchpad__key--${c}`).join(', ')
+/** NUDGE's finer-scale key: back down to 2^0. */
+export const FINER_KEY = '.touchpad__key--zoomin'
+
+/** VIEW's slot, whichever of the two stands there: RECALL while the cursor is off your avatar, else VIEW. */
+export const VIEW_SLOT = `${CONTROLS.view.at}, ${CONTROLS.recall.at}`
+
+/** Said when HOP HERE is let go early: a tap, or a hold cut short. */
+export const KEEP_HOLDING = `Nearly! Keep holding ${CONTROLS.hop.word} until the bar is full.`
+/** Said on a hop step while the player stands in MAIN, where there is no HOP HERE. */
+export const HOP_FROM_MAIN = `Tap ${CONTROLS.go.word} first, then hold ${CONTROLS.hop.word}.`
+/** Said on a step that goes back to MAIN while the cursor is off the avatar. */
+export const RECALL_FIRST = `Tap ${CONTROLS.recall.word} to bring your cursor back, then ${CONTROLS.view.word}.`

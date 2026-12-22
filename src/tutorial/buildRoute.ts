@@ -106,7 +106,7 @@ export function buildPointer(stage: BuildStage, name: string, slot: number | nul
     case 'ready': return { note: 'Putting a shard in your hotbar.', glow: null }
     case 'none': return { note: 'No shard to place yet. Make one in the workshop, then come back here.', glow: null }
     case 'refused': return { note: 'Your hotbar was saved by a newer version. Reload, then come back here.', glow: null }
-    case 'main': return { note: 'Your hotbar is in TERRAIN. Switch back to it (T) to place it.', glow: null }
+    case 'main': return { note: 'Go back to your avatar: your hotbar is there.', glow: null }
     case 'slot': return { note: `Your ${name} is in slot ${(slot ?? 0) + 1}. Tap it.`, glow: slot === null ? null : `.terrain-hotbar [data-hotbar-slot="${slot}"]` }
     // With a mouse MAIN has no PLACE button: E, or a right click, where the cross looks (store/hotbarPlace.ts
     // placeHeldFromMain); the shard's slot glows, so something on screen says which it is (owner, 2026-11-23: "this

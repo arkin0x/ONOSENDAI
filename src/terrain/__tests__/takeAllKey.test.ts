@@ -39,6 +39,7 @@ import { useQuarry } from '../../store/useQuarry'
 import { useBlueprints } from '../../store/useBlueprints'
 import { useBlueprintTool } from '../../store/useBlueprintTool'
 import { useNewcomer } from '../../newcomer/useNewcomer'
+import { useTeachingList } from '../../store/modeOrder'
 import { registerEscape } from '../../hooks/useEscape'
 import { setWalkMenuCovering } from '../../store/walkInput'
 import { useSmashHold } from '../smashHold'
@@ -204,14 +205,14 @@ describe('T and Esc while recording a blueprint: BACK', () => {
 
   it('not recording, T only leaves TERRAIN on the teaching list: the blueprint tool stays shut', () => {
     // Past the tour T is left to the main keymap and MAIN stays (hooks/__tests__/mainViewKeys.test.tsx).
-    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }); useTeachingList.setState({ on: true })
     try {
       const e = key(on, 'KeyT')
       expect(e.defaultPrevented).toBe(true)
       expect(useBlueprintTool.getState().open).toBe(false)
       expect(leaveTerrain).toHaveBeenCalledTimes(1)
     } finally {
-      useNewcomer.setState({ record: { seen: [] } })
+      useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false })
     }
   })
 

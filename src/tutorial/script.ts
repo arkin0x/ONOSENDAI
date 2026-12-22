@@ -7,6 +7,7 @@
  */
 
 import type { TutorialScript, TutorialStep } from './types'
+import { CONTROLS as C, CROSS, MINE_KEY, VIEW_SLOT } from './controls'
 
 /**
  * arkinox's pubkey (npub1arkn0x...), the owner: offered as a friend to add and
@@ -16,11 +17,16 @@ import type { TutorialScript, TutorialStep } from './types'
 export const OWNER_PUBKEY = 'e8ed3798c6ffebffa08501ac39e271662bfd160f688f94c45d692d8767dd345a'
 
 /**
- * The COMMIT button alone (feedback items 5 and 14): the mode button beside it
- * shares the class, wearing is-hop, is-view, is-build or is-scan (is-walk,
- * from before WALK left the commit slot, is still passed over).
+ * The tutorial stands on MAIN and VIEW, the controls every player has (owner, 2026-12-04; 2026-12-22: "the tutorial has
+ * controls/ui that isnt in the app anymore"). A hop is made in VIEW: the step lines the cursor up and HOP HERE is held.
+ * Blocks and the course are MAIN's. Each control's word, key and place on the page come from tutorial/controls.ts.
  */
-export const COMMIT = '.touchops__commit:not(.is-hop):not(.is-view):not(.is-walk):not(.is-build):not(.is-scan)'
+const HOLD_HOP = {
+  hint: `Hold ${C.hop.word} (or Space) until the bar is full.`,
+  hintFinger: `Hold ${C.hop.word} until the bar is full.`,
+}
+/** Back to MAIN: the lit VIEW. */
+const TAP_VIEW = { hint: `Click ${C.view.word} (${C.view.key}).`, hintFinger: `Tap ${C.view.word}.` }
 
 export const WELCOME: TutorialStep = {
   id: 'welcome',
@@ -28,6 +34,9 @@ export const WELCOME: TutorialStep = {
   caption: "A treasure chest has appeared near your location. Go see what's in it! 👀",
   modal: true,
   go: 'FIND IT',
+  // Behind the card already: VIEW at your avatar, where the first hop is made.
+  home: 'view',
+  holdsGravity: true,
 }
 
 /** Move into the green box: being there reveals the chest (the scan does it, no button). */
@@ -36,11 +45,15 @@ export const BOX: TutorialStep = {
   title: 'The green box',
   caption: "The chest is in the green box. Being somewhere is how you find what's hidden there.",
   captionDone: "You're in.",
-  hint: 'Tap COMMIT to move into the box.',
+  ...HOLD_HOP,
   explain: 'Every place in cyberspace has a key, and the only way to get it is to be there or to do the work of being there. Things are hidden at a place under its key, so you find them by going there. The box is one region, 8 gibsons on a side.',
-  // The COMMIT button glows so a newcomer knows where to press; the camera
+  // HOP HERE glows so a newcomer knows where to press; the camera
   // idles a slow spin around the cursor (tutorial/director.ts aim-box).
-  scene: { target: 'self', highlight: COMMIT, pad: true },
+  // To walk into the box instead (asked of the owner, 2026-12-22): home 'main', effect 'face-box' (tutorial/mainView.ts)
+  // and a hint naming the stick, or W A S D; the wait is the same.
+  home: 'view',
+  holdsGravity: true,
+  scene: { target: 'self', highlight: C.hop.at, pad: true },
   wait: 'see-chest',
   // No SKIP here (feedback item 17): NEXT waits for the box, and the X closes the tutorial.
   gate: true,
@@ -60,6 +73,7 @@ export const OPEN: TutorialStep = {
   scene: { target: 'keep' },
   // The chest, its loot and the avatar framed clear of this card (owner, 2026-11-23).
   effect: 'chest-shot',
+  holdsGravity: true,
   wait: 'open-chest',
 }
 
@@ -72,6 +86,7 @@ export const TAKE: TutorialStep = {
   scene: { target: 'keep' },
   explain: 'What you take goes in your ITEMS, in the menu. A shard you take can be placed in the world, built with, or changed in the workshop.',
   effect: 'chest-shot',
+  holdsGravity: true,
   wait: 'take',
   // No SKIP: the chest's moon blossom DNA is taken here (feedback 2026-11-12, item 8); TAKE ALL takes it with the rest.
   gate: true,
@@ -86,40 +101,38 @@ export const TERRAIN_BLOCKS = 3
  * then going to the WALK section. the end tutorial followup can teach them
  * how to place a shard"). One thing per card, each done by the real thing
  * (tutorial/terrainRoute.ts). First a hop out to the dig chunk, a chunk the
- * course never reaches (tutorial/layout.ts digChunk), lined up so one COMMIT
- * gets there (tutorial/director.ts aim-chunk). Copy names actions, not
- * modes, where the UI allows (owner, 2026-12-01: the modes are being
- * redesigned).
+ * course never reaches (tutorial/layout.ts digChunk), lined up in VIEW so one
+ * held HOP HERE gets there (tutorial/mainView.ts view-aim-chunk).
  */
 export const TO_CHUNK: TutorialStep = {
   id: 'to-chunk',
   title: 'Find some blocks',
   caption: 'Cyberspace is made of blocks you can dig up and build with. Hop out to a chunk of open space to find some.',
-  hint: 'Tap COMMIT to move there.',
+  ...HOLD_HOP,
   explain: 'A chunk is a cube of space 32 gibsons on a side. This one is clear of the course, so dig all you like.',
-  // COMMIT glows, as on the box step.
-  scene: { target: 'self', highlight: COMMIT, pad: true },
+  // HOP HERE glows, as on the box step.
+  home: 'view',
+  holdsGravity: true,
+  scene: { target: 'self', highlight: C.hop.at, pad: true },
   wait: 'at-chunk',
-  effect: 'aim-chunk',
+  effect: 'view-aim-chunk',
   // SKIP passes every blocks card: digging anywhere else could reach the course.
   skipTo: 'back-to-course',
 }
 
 /**
- * The block tools: TERRAIN, by the card's own button (the newcomer view has
- * no mode ring yet), T or the mode button (store/modeOrder.ts
- * TERRAIN_TEACHING_MODES). TERRAIN is off in the teaching list, so these
- * cards let it through (`allows`).
+ * The block tools are MAIN's: the lit VIEW, one press, goes back to MAIN with
+ * them out (store/viewToggle.ts pressView). Until 2026-12-22 a BLOCK TOOLS (T)
+ * button on the card opened them; T is SAVED now, and MAIN always has them.
  */
 export const OPEN_TERRAIN: TutorialStep = {
   id: 'open-terrain',
   title: 'Block tools',
   caption: 'Get your block tools out. You can still walk while you hold them.',
   captionDone: 'Ready to dig.',
-  hint: 'Tap BLOCK TOOLS (T).',
-  action: { label: 'BLOCK TOOLS (T)', effect: 'open-terrain' },
-  scene: { target: 'keep', highlight: '.tutorial__action' },
-  // Opening them goes back to where the cards were, after a reload or a T mid-way.
+  ...TAP_VIEW,
+  scene: { target: 'keep', highlight: VIEW_SLOT },
+  // In MAIN again, back to where the cards were, after a reload or a look through VIEW mid-way.
   effect: 'terrain-open-step',
   wait: 'terrain-open',
   // SKIP passes every blocks card, as on the hop: each later one needs the tools out, and they may not open
@@ -131,11 +144,14 @@ export const OPEN_TERRAIN: TutorialStep = {
 export const SURVEY: TutorialStep = {
   id: 'survey',
   title: 'Survey',
-  caption: 'Hold SURVEY (G) for 5 seconds to reveal the ground. Everyone who comes here sees the same ground.',
+  // With a mouse MAIN has no SURVEY button, only its key.
+  caption: `Hold ${C.survey.key} for 5 seconds to reveal the ground. Everyone who comes here sees the same ground.`,
+  captionFinger: `Hold ${C.survey.word} for 5 seconds to reveal the ground. Everyone who comes here sees the same ground.`,
   captionDone: 'The ground here is surveyed.',
-  hint: 'Hold SURVEY (G) until the bar fills.',
+  hint: `Hold ${C.survey.key} until the ring is full.`,
+  hintFinger: `Hold ${C.survey.word} until the bar is full.`,
   explain: 'The ground in a chunk is worked out from where the chunk is in cyberspace, so every player computes the same blocks. Once anyone surveys a chunk, everyone can build in it.',
-  scene: { target: 'keep', highlight: '.terrain-act--survey' },
+  scene: { target: 'keep', highlight: C.survey.at },
   // Ground someone surveyed already counts at once (tutorial/terrainRoute.ts), and the next card says so.
   effect: 'terrain-step',
   wait: 'terrain-survey',
@@ -146,10 +162,12 @@ export const SURVEY: TutorialStep = {
 export const MINE: TutorialStep = {
   id: 'mine',
   title: 'Mine',
-  caption: `Tap or click a block to mine it (Q). Mine ${TERRAIN_BLOCKS}.`,
+  caption: `Click a block to mine it (or ${MINE_KEY}). Mine ${TERRAIN_BLOCKS}.`,
+  captionFinger: `Tap a block to mine it. Mine ${TERRAIN_BLOCKS}.`,
   captionDone: 'They are in your hotbar at the bottom.',
-  hint: 'Tap or click blocks near you (Q).',
-  scene: { target: 'keep', highlight: '.terrain-crosshair' },
+  hint: `Click blocks near you (or ${MINE_KEY}).`,
+  hintFinger: 'Tap blocks near you.',
+  scene: { target: 'keep', highlight: CROSS },
   // How many so far (tutorial/terrainRoute.ts).
   effect: 'terrain-step',
   wait: 'terrain-mine',
@@ -160,10 +178,13 @@ export const MINE: TutorialStep = {
 export const PLACE_BLOCKS: TutorialStep = {
   id: 'place-blocks',
   title: 'Place them',
-  caption: `Place your ${TERRAIN_BLOCKS} blocks with PLACE (E), or right click. Make a step, a wall or a tower.`,
+  // With a mouse MAIN has no PLACE button: a right click, or its key.
+  caption: `Place your ${TERRAIN_BLOCKS} blocks with a right click (or ${C.place.key}). Make a step, a wall or a tower.`,
+  captionFinger: `Place your ${TERRAIN_BLOCKS} blocks with ${C.place.word}. Make a step, a wall or a tower.`,
   captionDone: 'You built something!',
-  hint: 'Aim at a block or open air, then PLACE (E).',
-  scene: { target: 'keep', highlight: '.terrain-act--place' },
+  hint: `Aim at a block or open air, then right click (or ${C.place.key}).`,
+  hintFinger: `Aim at a block or open air, then ${C.place.word}.`,
+  scene: { target: 'keep', highlight: C.place.at },
   // How many so far, and the slot to pick or a word to mine more when the hand is empty (tutorial/terrainRoute.ts).
   effect: 'terrain-step',
   wait: 'terrain-place',
@@ -171,15 +192,17 @@ export const PLACE_BLOCKS: TutorialStep = {
   resumes: true,
 }
 
-/** Back by the course: one COMMIT to the plot beside it (tutorial/director.ts aim-plot), the tools put away as the card comes up. */
+/** Back by the course: VIEW opens on the plot beside it, one held HOP HERE away (tutorial/mainView.ts view-aim-plot). */
 export const BACK_TO_COURSE: TutorialStep = {
   id: 'back-to-course',
   title: 'Back to the course',
   caption: 'Your blocks stay where you put them. Now hop back to the course.',
-  hint: 'Tap COMMIT to move there.',
-  scene: { target: 'self', highlight: COMMIT, pad: true },
+  ...HOLD_HOP,
+  home: 'view',
+  holdsGravity: true,
+  scene: { target: 'self', highlight: C.hop.at, pad: true },
   wait: 'at-plot',
-  effect: 'aim-plot',
+  effect: 'view-aim-plot',
 }
 
 /**
@@ -217,54 +240,58 @@ export const INVENTORY: TutorialStep = {
   // The ITEMS panel by its slot id (its two buttons, KEY ITEMS and OTHER LOOT): DISCOVERED shares the .panel--loot class.
   scene: { target: 'keep', highlight: '[data-panel-id="items"]' },
   effect: 'teach-inventory',
+  holdsGravity: true,
   // NEXT closes the menu, so on a phone the course step is not behind it (feedback 2026-11-12, item 15).
   onNext: 'close-menu',
 }
 
 /**
- * The Controls pad's arrow keys, the six that move the cursor (hud/TouchControls.tsx
- * cells away, up, toward, left, right, down): the course step points at them
- * until the cursor is on the target.
- */
-export const PAD_ARROWS = ['away', 'up', 'toward', 'left', 'right', 'down'].map((c) => `.touchpad__key--${c}`).join(', ')
-
-/**
  * To the course (owner, 2026-11-13): the player moves the cursor onto the
- * target over the start square themselves, with the Controls pad, and HOPs
- * there. Nothing aims it for them. The arrows glow until the cursor is on the
- * target, then COMMIT does (tutorial/director.ts to-course).
+ * target over the start square themselves, with NUDGE (or a tap on it), and
+ * HOPs there. Nothing aims it for them. NUDGE glows, then its arrows until the
+ * cursor is on the target, then HOP HERE (tutorial/director.ts to-course).
  */
 export const TO_COURSE: TutorialStep = {
   id: 'to-course',
   title: 'The course',
-  caption: 'HOPs are the basic way to move through cyberspace, but running and jumping is a bit more fun! See the platform course? Use CONTROLS to move your cursor onto the target above it.',
-  hint: "The arrows move your cursor. When it's on the target, tap COMMIT.",
-  scene: { target: 'self', highlight: PAD_ARROWS, pad: true },
+  caption: 'HOPs are the basic way to move through cyberspace, but running and jumping is a bit more fun! See the platform course? Use NUDGE to move your cursor onto the target above it.',
+  hint: `${C.nudge.word} (${C.nudge.key}) opens the arrows. On the target, hold ${C.hop.word} (or Space).`,
+  hintFinger: `${C.nudge.word} opens the arrows. On the target, hold ${C.hop.word}.`,
+  home: 'view',
+  holdsGravity: true,
+  scene: { target: 'self', highlight: C.nudge.at, pad: true },
   wait: 'at-target',
   effect: 'to-course',
 }
 
-/** WALK: the WALK button in RECALL's slot, with the cursor on your avatar. */
+/** Walking is MAIN's: the lit VIEW goes back to it. */
 export const WALK: TutorialStep = {
   id: 'walk',
   title: 'Walk',
-  caption: 'Switch to WALK. Every step you take is a real move.',
-  hint: 'Tap WALK under the pad.',
-  explain: 'In WALK you see through your own eyes, and every step is proved and signed like a hop.',
-  scene: { target: 'keep', highlight: '.touchops__walk' },
-  wait: 'walk',
+  caption: `Click ${C.view.word} to walk. Every step you take is a real move.`,
+  captionFinger: `Tap ${C.view.word} to walk. Every step you take is a real move.`,
+  ...TAP_VIEW,
+  explain: 'Walking, you see through your own eyes, and every step is proved and signed like a hop.',
+  scene: { target: 'keep', highlight: VIEW_SLOT },
+  // With the cursor off your avatar VIEW's slot is RECALL: said, and it glows (tutorial/mainView.ts back-to-main).
+  effect: 'back-to-main',
+  holdsGravity: true,
+  wait: 'main',
 }
 
-/** GRAVITY in WALK: fall, land, jump. */
+/** GRAVITY in MAIN: fall, land, jump. */
 export const GRAVITY: TutorialStep = {
   id: 'gravity',
   title: 'Gravity',
-  caption: 'Now double tap DOWN (or press Z) to turn GRAVITY on.',
   // DOWN doubles as GRAVITY (store/downGravity.ts): with gravity off the button reads DOWN, and a double tap turns it on.
-  hint: 'Double tap DOWN to turn GRAVITY on (or press Z).',
-  scene: { target: 'keep', highlight: '.touchpad__key--down' },
+  // With a mouse there is no DOWN, and GRAVITY stands beside the hotbar.
+  caption: `Now press ${C.gravity.key} to turn ${C.gravity.word} on.`,
+  captionFinger: `Now double tap ${C.down.word} to turn ${C.gravity.word} on.`,
+  hint: `${C.gravity.word} (${C.gravity.key}), by your hotbar.`,
+  hintFinger: `Double tap ${C.down.word}.`,
+  scene: { target: 'keep', highlight: `${C.down.at}, ${C.gravity.at}` },
   wait: 'gravity',
-  needsWalk: 'walk',
+  needsMain: 'walk',
 }
 
 /** The run: three gaps and the trampoline up to the finish deck. */
@@ -272,8 +299,9 @@ export const RUN: TutorialStep = {
   id: 'run',
   title: 'Run it',
   caption: 'Jump the gaps to the trampoline. It throws you up to the finish.',
-  hint: 'JUMP (Space) to jump, again in the air to jump higher.',
-  needsWalk: 'walk',
+  hint: `${C.jump.key} to jump, again in the air to jump higher.`,
+  hintFinger: `${C.jump.word} to jump, again in the air to jump higher.`,
+  needsMain: 'walk',
   explain: 'A jump takes you 5 up and as far as you press forward in the air. Press JUMP again in the air for 3 more. The finish is too high to jump to: land on the trampoline and press forward while it throws you. Fall off and you land on the floor below; walk to the step behind the start to climb back up. Hold Shift, or push the stick to its edge, to run.',
   wait: 'see-finish',
 }
@@ -285,7 +313,7 @@ export const FINISH: TutorialStep = {
   caption: 'Another chest, with pieces to build a course of your own. OPEN it and TAKE them.',
   hint: 'Tap the chest to OPEN it, then again to TAKE ALL.',
   scene: { target: 'keep' },
-  // Framed as the welcome chest is, once the player is out of WALK (in WALK the eye is theirs).
+  // Framed as the welcome chest is, once the player is in VIEW (in MAIN the eye is theirs).
   effect: 'finish-shot',
   wait: 'take-finish',
 }
@@ -296,7 +324,7 @@ export const WORKSHOP: TutorialStep = {
   title: 'The workshop',
   caption: 'Change what you found, or make something new.',
   hint: 'OPEN WORKSHOP. Close it when you are done.',
-  explain: 'The workshop is where shards are made, on a grid. Anything you make there can go into the world: place it in BUILD.',
+  explain: 'The workshop is where shards are made, on a grid. Anything you make there can go into the world: put it on your hotbar and PLACE it.',
   action: { label: 'OPEN WORKSHOP', effect: 'open-workshop' },
   // The shards found copied in, and the workshop opened on one with its MENU up (feedback 2026-11-12, item 10).
   effect: 'workshop-step',

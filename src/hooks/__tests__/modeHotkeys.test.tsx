@@ -71,7 +71,7 @@ import { useNewcomer } from '../../newcomer/useNewcomer'
 import { currentPadMode, leaveTerrain, switchMode, watchLastRing } from '../../store/padMode'
 import { closeSavedChunks, useSavedChunksUi } from '../../terrain/savedChunksUi'
 import { useDemo } from '../../store/useDemo'
-import { MODES, resetModes, setModeOn, updateModes, useModes } from '../../store/modeOrder'
+import { useTeachingList, MODES, resetModes, setModeOn, updateModes, useModes } from '../../store/modeOrder'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { chipsFolded, setChipsFolded } from '../../store/chipsFold'
 import { registerEscape } from '../useEscape'
@@ -121,7 +121,7 @@ beforeEach(async () => {
   useTutorial.setState({ active: false })
   useTv.setState({ on: false })
   useWorkshop.setState({ open: false })
-  useNewcomer.setState({ record: { seen: [] } })
+  useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false })
   await placeSpawn()
   S().cancel()
   resetModes()
@@ -162,10 +162,10 @@ describe('H, V, Y', () => {
     leaveTerrain()
     await settled()
     expect(currentPadMode()).toBe('hop')
-    useNewcomer.setState({ record: { stage: 'newcomer', seen: [] } })
+    useNewcomer.setState({ record: { stage: 'newcomer', seen: [] } }); useTeachingList.setState({ on: true })
     press('KeyT')
     expect(currentPadMode()).toBe('hop')
-    useNewcomer.setState({ record: { seen: [] } })
+    useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false })
     useTutorial.setState({ active: true })
     press('KeyT')
     expect(currentPadMode()).toBe('hop')
@@ -186,11 +186,11 @@ describe('H, V, Y', () => {
 
   it('follow the default list in the newcomer view and a tour run, and nothing in TV', () => {
     updateModes((s) => setModeOn(s, 'view', false))
-    useNewcomer.setState({ record: { stage: 'newcomer', seen: [] } })
+    useNewcomer.setState({ record: { stage: 'newcomer', seen: [] } }); useTeachingList.setState({ on: true })
     press('KeyV')
     expect(currentPadMode()).toBe('view')
     press('KeyH')
-    useNewcomer.setState({ record: { seen: [] } })
+    useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false })
     useTutorial.setState({ active: true })
     press('KeyV')
     expect(currentPadMode()).toBe('view')
@@ -215,7 +215,7 @@ describe('H, V, Y', () => {
 
   // WALK by Y is the teaching list's now: past the tour Y answers from any mode (hooks/__tests__/mainViewKeys.test.tsx).
   it('on the teaching list, go into VIEW or WALK only at rest, as the pad offers them: not with a hop lined up, a proof computing or a placement pending', () => {
-    useNewcomer.setState({ record: { stage: 'newcomer', seen: [] } })
+    useNewcomer.setState({ record: { stage: 'newcomer', seen: [] } }); useTeachingList.setState({ on: true })
     S().moveCursor({ axis: 'x', dir: 1 })
     press('KeyY')
     press('KeyV')
@@ -240,7 +240,7 @@ describe('H, V, Y', () => {
   })
 
   it('on the teaching list, out of WALK with steps still to prove: the first press stops them, the second leaves, as X does', () => {
-    useNewcomer.setState({ record: { stage: 'newcomer', seen: [] } })
+    useNewcomer.setState({ record: { stage: 'newcomer', seen: [] } }); useTeachingList.setState({ on: true })
     press('KeyY')
     expect(currentPadMode()).toBe('walk')
     useWalk.setState({ behind: 2 })

@@ -26,6 +26,7 @@ import { StraylightIdentity } from './StraylightIdentity'
 import { EarthTrips } from './EarthTrips'
 import { useNewcomerView } from '../newcomer/useNewcomer'
 import { NEWCOMER_CAPTIONS, plainText } from '../newcomer/names'
+import { touchCapable } from '../terrain/TerrainDock'
 import { ModalClose } from './ui/ModalClose'
 import { useFinishChestWait } from './useFinishChestWait'
 import { closeTutorialCard } from '../tutorial/decline'
@@ -93,7 +94,7 @@ function around(boxes: readonly Box[]): Box | null {
  * above: the menu button, the pad and its row of buttons, the deploy bar
  * (the ones that register as covering the bottom, hooks/useCover), the chat.
  */
-const DOCKED_AT_FOOT = '.hamburger-menu, .touchpad, .touchops, .deploybar, .chatdock'
+const DOCKED_AT_FOOT = '.hamburger-menu, .touchpad, .touchops, .deploybar, .chatdock, .terraindock, .terrain-hotbar, .viewhop, .nudgebtn'
 
 /** The safe area's top and bottom, px (a notch, a home indicator), read off a probe the size of them. */
 function safeArea(): { top: number; bottom: number } {
@@ -125,7 +126,7 @@ export function TutorialCoach(): JSX.Element | null {
   // The guide's things could not be staged: said where the instruction goes.
   const stageError = useTutorialStage((s) => s.error)
   const stepNote = useTutorial((s) => s.stepNote)
-  // What the step points at now, when it changes as the player goes (the course step: the arrows, then COMMIT).
+  // What the step points at now, when it changes as the player goes (the course step: NUDGE, its arrows, then HOP HERE).
   const stepHighlight = useTutorial((s) => s.stepHighlight)
   // Never over the /demo tour (useTutorial pauses for it; this is the frame between),
   // nor over the workshop, which has the screen while it is open.
@@ -156,7 +157,7 @@ export function TutorialCoach(): JSX.Element | null {
   const firstChoice = useRef<HTMLButtonElement | null>(null)
   useTutorial((s) => s.choicesVersion)
   // A choice under way (entering the dungeon publishes): its card waits, and why one did not go stays on it.
-  // Waiting is aria-disabled, not disabled: the focus stays on the card, so Space never falls through to COMMIT behind it.
+  // Waiting is aria-disabled, not disabled: the focus stays on the card, so Space never falls through to the scene behind it.
   const choosing = useTutorial((s) => s.choosing)
   const choiceNote = useTutorial((s) => s.choiceNote)
   // The routes already done this run, checked off on the choices card (item 10).
@@ -223,7 +224,7 @@ export function TutorialCoach(): JSX.Element | null {
     place()
     const mo = new MutationObserver(update)
     // Class changes too: React writes a control's whole class when its state
-    // changes (a newcomer control arriving, COMMIT arming), which drops the
+    // changes (a newcomer control arriving, HOP HERE arming), which drops the
     // pulse; marking again puts it back, and finds nothing to change after.
     mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] })
     // A turn of the phone changes the safe area: read again (outside place, whose probe the observer would see).
@@ -250,9 +251,11 @@ export function TutorialCoach(): JSX.Element | null {
   // A gate never holds when staging failed: NEXT is the way on (the box step has no SKIP otherwise).
   const held = step.gate === true && waiting && !stageError
   const own = plain ? NEWCOMER_CAPTIONS[step.id] : undefined
-  const caption = plainText(done && step.captionDone ? step.captionDone : own?.caption ?? step.caption, plain)
+  // The words for what is on this screen: the thumb buttons, or a mouse and keys (TutorialStep captionFinger).
+  const touch = touchCapable()
+  const caption = plainText(done && step.captionDone ? step.captionDone : own?.caption ?? (touch ? step.captionFinger : undefined) ?? step.caption, plain)
   const title = plain ? own?.title ?? step.title : step.title
-  const hint = plainText(own?.hint ?? step.hint, plain)
+  const hint = plainText(own?.hint ?? (touch ? step.hintFinger : undefined) ?? step.hint, plain)
   const note = plainText(stepNote ?? undefined, plain)
   // BACK shows once there is a step behind this one (not on the welcome). It
   // is the way back out of a branch too (feedback item 8).

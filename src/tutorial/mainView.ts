@@ -1,10 +1,9 @@
 /**
  * mainView.ts: the tutorial's engine pieces for MAIN and VIEW (plan
- * tour-main-view 2.3). Past the tour there is only MAIN, which walks, and VIEW,
- * which looks from above with HOP HERE (owner, 2026-12-03). The tour is to
- * stand on the same two; this is what its script will need, registered here.
- * Past the basics the tour uses the MAIN home already (the choices and BUILD
- * SOMETHING: tutorial/script.ts, 2026-12-08); the rest is used by no step yet:
+ * tour-main-view 2.3). There is only MAIN, which walks, and VIEW, which looks
+ * from above with HOP HERE (owner, 2026-12-03), and the tour stands on the
+ * same two from its first card (2026-12-22). 'saved-chunk', 'scan-on' and
+ * 'face-box' are used by no step yet:
  *
  *   - waits: 'main' (in MAIN at your own head), 'view' (in VIEW; SCAN, VIEW's
  *     visor, counts), 'saved-chunk' (the dig chunk saved: store/starredChunks.ts),
@@ -13,9 +12,12 @@
  *   - MAIN as the engine reads it for `needsMain` (senseTutorialMain);
  *   - the VIEW aim (aimInView, effects 'view-aim-chunk' and 'view-aim-plot'):
  *     VIEW opens on the place with the cursor there at 2^0, so holding HOP
- *     HERE (or Enter) hops there, under the same rule as the old aim
- *     (director.ts aimAt): only from inside the tutorial's covering region,
- *     in its plane, so the hop it lines up is a short one;
+ *     HERE (or Space) hops there, only from inside the tutorial's covering
+ *     region, in its plane, so the hop it lines up is a short one. It is kept lined
+ *     up while the step waits (lineUpInView), so a hop that landed elsewhere,
+ *     or RECALL, never leaves a hop step with no HOP HERE;
+ *   - 'back-to-main': VIEW's slot is RECALL while the cursor is off your
+ *     avatar, so a step that asks for VIEW says to recall first;
  *   - 'face-box': MAIN's first-person view turned toward the green box once,
  *     as the step comes up (lib/walkLook.ts faceWalkToward).
  *
@@ -25,19 +27,21 @@
 
 import { registerTutorialEffect, registerTutorialHome, registerTutorialWatcher, senseTutorialMain, useTutorial } from '../store/useTutorial'
 import { currentPadMode, enterTerrainMode, switchMode } from '../store/padMode'
-import { openViewAt, pressView } from '../store/viewToggle'
-import { samePosition, useCyberspace, VIEW_FOCUS_LABEL, shownProof } from '../store/useCyberspace'
+import { openViewAt, pressView, viewSlotRecalls } from '../store/viewToggle'
+import { ownStand, samePosition, useCyberspace, VIEW_FOCUS_LABEL, shownProof } from '../store/useCyberspace'
 import { useTerrain } from '../store/useTerrain'
 import { useScan } from '../store/useScan'
 import { useBuilder } from '../store/useBuilder'
 import { useShards } from '../store/useShards'
 import { exitHyperspaceView, useHyperspace } from '../store/useHyperspace'
+import { HOP_HOLD_MS, useHopHold } from '../store/hopHold'
 import { useStarredChunks } from '../store/starredChunks'
 import { chunkKey, chunkOf } from '../lib/terrain/coords'
 import { faceWalkToward, walkFacePending } from '../lib/walkLook'
 import type { Position } from '../lib/space'
 import { useTutorialStage } from './director'
 import { PLOT_STAND } from './course'
+import { CONTROLS, HOP_FROM_MAIN, KEEP_HOLDING, RECALL_FIRST } from './controls'
 import { chestCell, digChunk, inRegion, toWorld, type TutorialLayout } from './layout'
 
 // --- where the player stands -----------------------------------------------------------------------------------
@@ -142,7 +146,7 @@ export function standInView(): boolean {
   else if (mode === 'view' || mode === 'scan') {
     const f = cs.focus
     if (f && (!samePosition(f.position, cs.position) || f.plane !== cs.headPlane)) cs.viewAt({ ...cs.position }, cs.headPlane, VIEW_FOCUS_LABEL)
-  } else if (mode === 'hop') cs.viewHere()
+  } else if (mode === 'hop') openViewAt({ ...cs.position }, cs.headPlane, VIEW_FOCUS_LABEL)
   else switchMode('view')
   return inView()
 }
@@ -198,7 +202,7 @@ registerTutorialHome('view', () => { standInView() })
  * (or Enter) hops there; from MAIN as its VIEW button opens it (viewToggle
  * openViewAt), so VIEW again goes back. Only from your own head (nobody
  * watched, no history, no ride, no proof running), and only from inside the
- * tutorial's covering region in its plane (director.ts aimAt's rule): a
+ * tutorial's covering region in its plane: a
  * player who wandered off is not handed a long route. Whether VIEW holds the
  * cursor there.
  */
@@ -214,35 +218,83 @@ export function aimInView(at: Position, layout: TutorialLayout): boolean {
   return now.viewing() && samePosition(now.cursor, at) && now.focus?.plane === layout.plane
 }
 
-/** A step effect that aims VIEW once at a place of the layout, as soon as it can: the stage in, and the player at their head in the cover (aimInView). */
-export function aimViewOnce(place: (layout: TutorialLayout) => Position | null): () => (() => void) | void {
+/**
+ * Whether HOP HERE was let go before its bar was full, told to `tell` as it happens, and false again as the next hold
+ * starts or a hop goes. The finger, the mouse and Space all hold the same bar (store/hopHold.ts).
+ */
+export function watchShortHolds(tell: (short: boolean) => void): () => void {
+  return useHopHold.subscribe((s, prev) => {
+    if (s.phase === prev.phase) return
+    if (s.phase === 'holding' || s.phase === 'done') { tell(false); return }
+    // Let go: from the bar filling straight to nothing, in less time than it takes (a full bar goes on to 'done', a
+    // paid route to HOSAKA's card, both after it).
+    if (prev.phase === 'holding' && s.phase === null && Date.now() - prev.startedAt < HOP_HOLD_MS - 20) tell(true)
+  })
+}
+
+/**
+ * A hop step's effect: VIEW opens on a place of the layout as soon as it can (the stage in, the player at their head in
+ * the cover: aimInView), and HOP HERE is kept ready there for as long as the step waits. The cursor back on the avatar
+ * (a hop that landed somewhere else, RECALL) lines it up again; a cursor the player put elsewhere is theirs. In MAIN,
+ * once it has been lined up, the player is left there (they may walk) and the card says how to get to HOP HERE. A tap,
+ * or a hold let go early, is answered with a kind word (watchShortHolds).
+ */
+export function lineUpInView(place: (layout: TutorialLayout) => Position | null): () => () => void {
   return () => {
+    const { index } = useTutorial.getState()
+    let live = true
     let aimed = false
-    const aim = (): void => {
-      const layout = useTutorialStage.getState().layout
-      if (aimed || !layout) return
-      const at = place(layout)
-      if (!at) return
-      aimed = aimInView(at, layout)
-      if (aimed) off()
+    let short = false
+    let queued = false
+    const up = (): boolean => live && useTutorial.getState().active && useTutorial.getState().index === index
+    const say = (): void => {
+      if (!up()) return
+      const main = inMain()
+      useTutorial.getState().noteStep(index, main ? HOP_FROM_MAIN : short ? KEEP_HOLDING : null)
+      useTutorial.getState().highlightStep(index, main ? CONTROLS.go.at : null)
     }
+    const look = (): void => {
+      queued = false
+      if (!up() || useTutorial.getState().done) return
+      const layout = useTutorialStage.getState().layout
+      const at = layout ? place(layout) : null
+      const cs = useCyberspace.getState()
+      const home = samePosition(cs.cursor, ownStand(cs))
+      // Never under a placement, a BUILD or a hold under way: those are the player's.
+      const busy = useShards.getState().pending !== null || useBuilder.getState().active || useHopHold.getState().phase === 'holding'
+      if (layout && at && !busy && !samePosition(at, cs.position) && (!aimed || (home && !inMain()))) aimed = aimInView(at, layout) || aimed
+      say()
+    }
+    // After the change has run its course (VIEW opening passes through a cursor at home), once for a run of them.
+    const later = (): void => { if (!queued) { queued = true; queueMicrotask(look) } }
     const offs = [
-      onStage(aim),
-      useCyberspace.subscribe((s, prev) => {
-        if (shownProof(s).status !== shownProof(prev).status || s.position !== prev.position || s.headPlane !== prev.headPlane || s.spectate !== prev.spectate || s.exploreIndex !== prev.exploreIndex || s.transit !== prev.transit) aim()
-      }),
+      onStage(later),
+      onModes(later),
+      useShards.subscribe((s, prev) => { if (s.pending !== prev.pending) later() }),
+      watchShortHolds((is) => { short = is; say() }),
     ]
-    const off = (): void => { for (const o of offs.splice(0)) o() }
-    aim()
-    return off
+    look()
+    return () => { live = false; for (const off of offs.splice(0)) off() }
   }
 }
 
 /** The hop out to the dig chunk, through VIEW: where the player lands in it (layout.ts digChunk `stand`); a layout with none aims nothing. */
-registerTutorialEffect('view-aim-chunk', aimViewOnce((layout) => digChunk(layout)?.stand ?? null))
+registerTutorialEffect('view-aim-chunk', lineUpInView((layout) => digChunk(layout)?.stand ?? null))
 
 /** Back to the course, through VIEW: the plot beside it. */
-registerTutorialEffect('view-aim-plot', aimViewOnce((layout) => toWorld(layout.frame, PLOT_STAND.f, PLOT_STAND.r, PLOT_STAND.u)))
+registerTutorialEffect('view-aim-plot', lineUpInView((layout) => toWorld(layout.frame, PLOT_STAND.f, PLOT_STAND.r, PLOT_STAND.u)))
+
+// --- back to MAIN ----------------------------------------------------------------------------------------------
+
+/** While the step asks for VIEW's button and its slot holds RECALL (the cursor off the avatar), the card says so. */
+export function sayRecallFirst(): () => void {
+  const { index } = useTutorial.getState()
+  const say = (): void => useTutorial.getState().noteStep(index, viewSlotRecalls() ? RECALL_FIRST : null)
+  say()
+  return useCyberspace.subscribe(say)
+}
+
+registerTutorialEffect('back-to-main', sayRecallFirst)
 
 // --- facing the box --------------------------------------------------------------------------------------------
 

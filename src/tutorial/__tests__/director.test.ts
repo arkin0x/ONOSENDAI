@@ -48,12 +48,15 @@ import { PANEL_LAYOUT_KEY, defaultOrder, usePanelLayout, type PanelId } from '..
 import { useShards } from '../../store/useShards'
 import { useOpenedChests, openedKey } from '../../store/useOpenedChests'
 import { useInventory } from '../../store/useInventory'
-import { FINER_KEY, boxFrameDistance, boxReach, courseFrame, cursorOnTarget, useTutorialStage } from '../director'
+import { boxFrameDistance, boxReach, courseFrame, cursorOnTarget, useTutorialStage } from '../director'
 import { FOV, FOV_VERTICAL_MAX } from '../../scene/camera'
 import { noteLensFov, noteSceneSize, sceneFov } from '../../store/portraitFov'
 import { guideBagsFor, setGuideBags } from '../guideBags'
 import { GUIDE_KEY } from '../guide'
-import { COMMIT, PAD_ARROWS, TUTORIAL_SCRIPT } from '../script'
+import { TUTORIAL_SCRIPT } from '../script'
+import { CONTROLS, FINER_KEY, HOP_FROM_MAIN, PAD_ARROWS } from '../controls'
+import { useNudge } from '../../store/nudge'
+import { useTerrain } from '../../store/useTerrain'
 import { PLOT_STAND, START_STAND, TARGET, courseToWorld, targetAt } from '../course'
 import { arrivalCell, chestCell, digChunk, holdsTutorial, inRegion, regionBase, toWorld } from '../layout'
 import { TUTORIAL_DNA_EVENT } from '../dna'
@@ -222,19 +225,21 @@ describe('the director', () => {
     expect(useTutorial.getState().done).toBe(false)
     head(want)
     expect(useTutorial.getState().done).toBe(true)
+    // MAIN, as the pad reads it (its block tools on, walking): GRAVITY and RUN need it.
+    const main = (is: boolean): void => { useTerrain.setState({ active: is }); useCyberspace.setState({ walking: is }) }
     useWalk.setState({ gravity: false })
-    useCyberspace.setState({ walking: true })
+    main(true)
     go('gravity')
     await staged()
     expect(useTutorial.getState().done).toBe(false)
     useWalk.setState({ gravity: true })
     expect(useTutorial.getState().done).toBe(true)
-    useCyberspace.setState({ walking: false })
+    main(false)
     go('run')
     await staged()
-    // RUN needs WALK: resumed without it, the tutorial goes back to the WALK step.
+    // RUN needs MAIN: resumed without it, the tutorial goes back to the WALK step.
     expect(useTutorial.getState().script.steps[useTutorial.getState().index].id).toBe('walk')
-    useCyberspace.setState({ walking: true })
+    main(true)
     go('run')
     await staged()
     expect(useTutorial.getState().script.steps[useTutorial.getState().index].id).toBe('run')
@@ -243,7 +248,7 @@ describe('the director', () => {
     expect(useTutorial.getState().done).toBe(false)
     head(courseToWorld(layout!.frame, [0, 10, 31]))
     expect(useTutorial.getState().done).toBe(true)
-    useCyberspace.setState({ walking: false })
+    main(false)
     go('finish')
     await staged()
     expect(useTutorial.getState().done).toBe(false)
@@ -253,7 +258,7 @@ describe('the director', () => {
     useWalk.setState({ gravity: false })
   })
 
-  it('the course step never aims the cursor: the player moves it onto the target, the arrows glow until it is there, then COMMIT (owner, 2026-11-13)', async () => {
+  it('the course step never aims the cursor: the player moves it onto the target, NUDGE and its arrows glow until it is there, then HOP HERE (owner, 2026-11-13)', async () => {
     useTutorial.getState().start({ restart: true })
     await staged()
     const layout = useTutorialStage.getState().layout!
@@ -278,19 +283,22 @@ describe('the director', () => {
     const along = (p: { x: bigint; y: bigint; z: bigint }): number => Number(p.x - at.x) * Number(target.x - at.x) + Number(p.y - at.y) * Number(target.y - at.y) + Number(p.z - at.z) * Number(target.z - at.z)
     expect(along(shot.from)).toBeLessThan(0)
     expect(along(shot.to)).toBeGreaterThan(along(target))
-    // The arrows glow (the step's own highlight), not COMMIT.
-    expect(t().stepHighlight).toBe(null)
-    expect(t().script.steps[t().index].scene?.highlight).toBe(PAD_ARROWS)
+    // NUDGE glows while its arrows are shut, then the arrows; never HOP HERE yet.
+    expect(t().script.steps[t().index].scene?.highlight).toBe(CONTROLS.nudge.at)
+    useNudge.setState({ open: false })
+    expect(t().stepHighlight).toBe(CONTROLS.nudge.at)
+    useNudge.setState({ open: true })
+    expect(t().stepHighlight).toBe(PAD_ARROWS)
     // Near the target's cube is not in it: two under (the start square's top), two beside (owner, 2026-11-23: the target is a 3-gibson cube).
     for (const near of [{ ...target, y: target.y - 2n }, { ...target, x: target.x + 2n }, courseToWorld(layout.frame, START_STAND)]) {
       useCyberspace.setState({ cursor: near })
       expect(cursorOnTarget()).toBe(false)
-      expect(t().stepHighlight).toBe(null)
+      expect(t().stepHighlight).toBe(PAD_ARROWS)
     }
-    // On it: COMMIT glows. The step is not done by the cursor alone; it waits for the HOP to land.
+    // On it: HOP HERE glows. The step is not done by the cursor alone; it waits for the HOP to land.
     useCyberspace.setState({ cursor: { ...target } })
     expect(cursorOnTarget()).toBe(true)
-    expect(t().stepHighlight).toBe(COMMIT)
+    expect(t().stepHighlight).toBe(CONTROLS.hop.at)
     expect(t().done).toBe(false)
     // At a coarser scale the arrows move 2 or more a press: the finer-scale key glows, the way back to 2^0.
     useCyberspace.getState().adjustScale(1)
@@ -298,10 +306,10 @@ describe('the director', () => {
     expect(t().stepHighlight).toBe(FINER_KEY)
     useCyberspace.getState().adjustScale(-1)
     useCyberspace.setState({ cursor: { ...target } })
-    expect(t().stepHighlight).toBe(COMMIT)
+    expect(t().stepHighlight).toBe(CONTROLS.hop.at)
     // Off it again: back to the arrows.
     useCyberspace.setState({ cursor: { ...target, z: target.z + 2n } })
-    expect(t().stepHighlight).toBe(null)
+    expect(t().stepHighlight).toBe(PAD_ARROWS)
     useCyberspace.setState({ cursor: { ...target } })
     // Landed on it: done, the frame lets go and the camera eases in close; the next step points where its own scene says.
     useCyberspace.setState({ position: { ...target } })

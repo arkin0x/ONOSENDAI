@@ -62,6 +62,7 @@ import { fromPayload, newShard, type ShardModel, type ShardPayload } from 'sno-c
 import { useCyberspace } from '../useCyberspace'
 import { fallState, segmentAffordable, tickFall, useWalk } from '../useWalk'
 import { useNewcomer } from '../../newcomer/useNewcomer'
+import { useTeachingList } from '../modeOrder'
 import { useShards, type WorldItem } from '../useShards'
 import { useToast } from '../useToast'
 import { useWorkshop } from '../useWorkshop'
@@ -252,7 +253,7 @@ describe('the switch', () => {
   })
 
   it('X is still stop, or with nothing to stop, back to HOP on the teaching list', () => {
-    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }); useTeachingList.setState({ on: true })
     try {
       world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
       walk(true)
@@ -265,7 +266,7 @@ describe('the switch', () => {
       // Nothing: back to HOP, the teaching list's way out of WALK.
       expect(useCyberspace.getState().walking).toBe(false)
     } finally {
-      useNewcomer.setState({ record: { seen: [] } })
+      useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false })
     }
   })
 

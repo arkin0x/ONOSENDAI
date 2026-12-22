@@ -658,7 +658,7 @@ export function TouchControls(): JSX.Element {
       {...noCallout}
       onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressView() }}
     >{/* In MAIN's GO button's slot (terrain/TerrainDock.tsx DockView), lit in VIEW's yellow: the eye, the word, the boxed V. */}
-      {viewDock && !plain ? <><Eye size={16} strokeWidth={2} aria-hidden /><span className="touchops__word">VIEW</span><Key desktop>V</Key></> : say('VIEW', plain)}</button>
+      {viewDock ? <><Eye size={16} strokeWidth={2} aria-hidden /><span className="touchops__word">VIEW</span><Key desktop>V</Key></> : say('VIEW', plain)}</button>
   )
   // HOP HERE (owner, 2026-12-03: "Hop mode shouldn't be a separate mode. It should just be the current view mode, but
   // there's a commit button to travel to where that view cursor is"; PROPOSAL-v2.md 2.1, a press and hold): where
@@ -789,7 +789,7 @@ export function TouchControls(): JSX.Element {
         recall()
       }}
     >
-      {viewDock && !plain && !walking
+      {viewDock && !walking
         // On VIEW's row, one column wide (MAIN's STOP column): its icon and its key, as BAG and the star beside it
         // show theirs; the word stays for a screen reader (review of #1133). In VIEW's slot, VIEW's face: the icon at
         // the eye's size, the word and the key.
@@ -799,7 +799,7 @@ export function TouchControls(): JSX.Element {
         : withKey(computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : say('RECALL', plain), 'X')}
       {/* Its key boxed, as MAIN prints keys (terrain/TerrainKey.tsx), on VIEW's row with a mouse; unseen in its place
           while X is the 2^x's (is-keyless), so the icon and the word never move. */}
-      {viewDock && !plain && !walking && <Key desktop>X</Key>}
+      {viewDock && !walking && <Key desktop>X</Key>}
     </button>
   )
 
@@ -874,7 +874,7 @@ export function TouchControls(): JSX.Element {
                 (useRegion toggleRegion; owner, 2026-11-13). */}
             {viewing && !building && !scanning && (
               <button
-                className={`touchpad__key touchpad__key--region${plated ? ' chamfered' : ''}${regionActive ? ' is-on' : ''}${veil('pad.modes')}`}
+                className={`touchpad__key touchpad__key--region${plated ? ' chamfered' : ''}${regionActive ? ' is-on' : ''}${veil('pad.jumps')}`}
                 title="Region: pick a region for a private speakeasy"
                 aria-label="Region selector"
                 aria-pressed={regionActive}
@@ -972,7 +972,7 @@ export function TouchControls(): JSX.Element {
       {nudgeShown && routeButton}
       {hopButton}
 
-      {opsUp && <div ref={opsRef} className={`touchops touchops--mode-${mode}${terrainOn ? ' touchops--terrain' : ''}${plain ? ' touchops--plain' : ''}${viewDock ? ' touchops--viewdock' : ''}`}>
+      {opsUp && <div ref={opsRef} className={`touchops touchops--mode-${mode}${terrainOn ? ' touchops--terrain' : ''}${plain && !viewDock && !terrainOn ? ' touchops--plain' : ''}${viewDock ? ' touchops--viewdock' : ''}`}>
         {/* RECALL is RESET while a grown region is up (store/useRegion.ts): it
             returns the region to the size it had when region mode started.
             With the cursor on your avatar the slot is WALK, dim, and lit in

@@ -47,12 +47,17 @@ import { EARTH_SCALE_EXP, earthFrameDistance } from '../lib/hyperspace/interest'
 import { sceneFov, useSceneSize } from '../store/portraitFov'
 import { currentPadMode } from '../store/padMode'
 import { pressView } from '../store/viewToggle'
-import { FINISH_CHEST, PLOT_STAND, atStart, courseToFrame, onDeck, onPlot, onTarget, targetAt } from './course'
+import { useNudge } from '../store/nudge'
+import { useTerrain } from '../store/useTerrain'
+import { FINISH_CHEST, atStart, courseToFrame, onDeck, onPlot, onTarget, targetAt } from './course'
 import { regionKeyOffThread } from '../lib/regionKeyOffThread'
 import type { Position } from '../lib/space'
 import { setGuideBags } from './guideBags'
 import { readProgress, type TutorialAnchor } from './gate'
-import { COMMIT, OWNER_PUBKEY } from './script'
+import { OWNER_PUBKEY } from './script'
+import { CONTROLS, FINER_KEY, HOP_FROM_MAIN, KEEP_HOLDING, PAD_ARROWS } from './controls'
+// A cycle with mainView.ts, which reads the stage from here: each reads the other only once the app runs, never as it loads.
+import { inMain, lineUpInView, watchShortHolds } from './mainView'
 import { arrivalCell, chestCell, digChunk, inDigChunk, inRegion, toWorld, type TutorialLayout } from './layout'
 import type { Stage } from './stage'
 import { HOP_FRAME_MS, setTutorialFrame, setTutorialRestore, setTutorialShot, setTutorialSpin, setTutorialZoom, useTutorialCam, type HopFrame, type TutorialShot } from '../store/useTutorialCam'
@@ -177,44 +182,6 @@ function dropGuideFinds(guide: string): void {
   useShards.setState({ discovered: Object.fromEntries(Object.entries(discovered).filter(([, h]) => h.author !== guide)) })
 }
 
-/**
- * Put the cursor at a place of the layout, at zoom 2^0, as the pad would line
- * it up, so one COMMIT moves you there: only at your head, never in WALK or
- * mid-proof, and only from inside the tutorial's covering region in its
- * plane, so the hop it lines up is a short one (a player who wandered off is
- * not handed a long route). The /demo `aim` counts gibsons along the view's
- * axes; this names the place itself, right whichever way the layout faces.
- * Whether it aimed.
- */
-export function aimAt(at: Position, layout: TutorialLayout): boolean {
-  const cs = useCyberspace.getState()
-  if (!cs.atHead() || cs.walking || shownProof(cs).status === 'computing') return false
-  if (cs.headPlane !== layout.plane || !inRegion(cs.position, layout.cover.base, layout.cover.height)) return false
-  if (cs.scaleExp !== 0) cs.adjustScale(-cs.scaleExp)
-  useCyberspace.setState({ cursor: { ...at }, plane: layout.plane })
-  return true
-}
-
-/**
- * A step effect that aims once at a place of the layout, as soon as it can:
- * the stage in, and the player at their head, in the cover (aimAt).
- */
-function aimOnce(place: (layout: TutorialLayout) => Position): () => (() => void) | void {
-  return () => {
-    let aimed = false
-    const aim = (): void => {
-      const layout = useTutorialStage.getState().layout
-      if (aimed || !layout) return
-      aimed = aimAt(place(layout), layout)
-      if (aimed) off()
-    }
-    const offs = [useTutorialStage.subscribe(aim), useCyberspace.subscribe((s, prev) => { if (shownProof(s).status !== shownProof(prev).status || s.walking !== prev.walking || s.position !== prev.position || s.focus !== prev.focus) aim() })]
-    const off = (): void => { for (const o of offs.splice(0)) o() }
-    aim()
-    return off
-  }
-}
-
 /** Run `check` now and on every change of the stores it reads, until it says done; then `onDone` once. */
 function watchUntil(check: () => boolean, onDone: () => void, subscribe: Array<(l: () => void) => () => void>): () => void {
   let fired = false
@@ -285,8 +252,8 @@ onTutorialLifecycle({
  * The box step lines the cursor up level with the chest, two gibsons in front
  * of it with one empty gibson between (tutorial feedback 2026-11-12, item 1):
  * the chest stands in line with the run's anchor (layout.ts chestCell; the
- * spawn, or where /tutorial or RESTART found the player), so one COMMIT from
- * there runs straight at it at its own height, and the avatar,
+ * spawn, or where /tutorial or RESTART found the player), in VIEW with HOP
+ * HERE ready (tutorial/mainView.ts lineUpInView), so one hold from there runs straight at it at its own height, and the avatar,
  * which turns to face the way it moved (lib/facing.ts), ends looking at it;
  * from anywhere else, the chest's side nearest the player. While the step is
  * up the camera idles a slow spin around the cursor (feedback item 14); it
@@ -295,7 +262,7 @@ onTutorialLifecycle({
 registerTutorialEffect('aim-box', () => {
   setTutorialSpin(true)
   const arrival = (layout: TutorialLayout): Position => { const a = arrivalCell(layout, useCyberspace.getState().position); return toWorld(layout.frame, a.f, a.r, a.u) }
-  const off = aimOnce(arrival)()
+  const off = lineUpInView(arrival)()
   // In close enough that the box and the chest fill the screen below the card (owner item #53, 2026-12-10: "the first
   // step of the tutorial is too zoomed out"): asked as the stage comes in, and again once the first move is lined up
   // (the orbit turns about the cursor, so the box is then nearer the middle). Eased, as the course's zoom is; the
@@ -326,11 +293,11 @@ registerTutorialEffect('aim-box', () => {
   const offSize = useSceneSize.subscribe(() => { queueMicrotask(() => { if (live) frameBox() }) })
   const offCam = useTutorialCam.subscribe((cam, prev) => {
     if (before === null && asked !== null && cam.zoom === asked && cam.zoomFrom !== null) before = cam.zoomFrom
-    // COMMIT: the first hop's frame takes the camera from here (showFirstHop), and the box's zoom never comes back
+    // HOP HERE: the first hop's frame takes the camera from here (showFirstHop), and the box's zoom never comes back
     // after it, nor is the old distance put back once the player has moved.
     if (cam.frame !== null && prev.frame === null) { stopFraming(); offSize(); live = false; before = null; dropZoom() }
   })
-  // COMMIT frames the hop; the landing eases in over the shoulder toward the chest where the stage put it.
+  // HOP HERE frames the hop; the landing eases in over the shoulder toward the chest where the stage put it.
   const offHop = showFirstHop((layout) => { const c = chestCell(layout); return toWorld(layout.frame, c.f, c.r, c.u) })
   return () => {
     setTutorialSpin(false)
@@ -344,7 +311,7 @@ registerTutorialEffect('aim-box', () => {
     // a finish); on to another card, nothing takes it.
     boxRestore = before
     queueMicrotask(() => { boxRestore = null })
-    if (off) off()
+    off()
     offHop()
   }
 })
@@ -387,7 +354,7 @@ const BOX_START = 26
 /**
  * The first hop, shown so a newcomer sees it (owner, 2026-11-12: "when they
  * hit commit we pre-position the camera ... so that the user can tell oh I
- * just moved and this red ball is me"). The first COMMIT while the box step
+ * just moved and this red ball is me"). The first hop while the box step
  * is up (the cursor is lined up for it) stops the spin and frames that hop,
  * start and end from the side, while the proof is made; the avatar waits
  * where it is until the camera is there (HOP_FRAME_MS), then glides. Once it
@@ -405,7 +372,7 @@ export function showFirstHop(_chest: (layout: TutorialLayout) => Position): () =
   let framed: HopFrame | null = null
   const offStore = useCyberspace.subscribe((s, prev) => {
     if (to === null) {
-      // COMMIT: a hop's proof has started, from where you stand to its target.
+      // HOP HERE's bar full: a hop's proof has started, from where you stand to its target.
       if (!s.pendingTarget || prev.pendingTarget || s.walking) return
       to = { ...s.pendingTarget }
       framed = { from: { ...s.position }, to }
@@ -468,13 +435,23 @@ export function finishChestShot(layout: TutorialLayout, at: Position): TutorialS
   return chestShot('finish-chest', layout, courseToFrame(FINISH_CHEST), at)
 }
 
+/** At your own head, or in VIEW on it: where a shot from the player's own place makes sense. */
+function lookingFromSelf(cs: ReturnType<typeof useCyberspace.getState>): boolean {
+  return cs.atHead() || (cs.viewing() && samePosition(cs.anchor, cs.position))
+}
+
+/** The cursor is the player's to move toward a hop: at their own head, or in VIEW, and not walking. */
+function aiming(cs: ReturnType<typeof useCyberspace.getState>): boolean {
+  return !cs.walking && (cs.atHead() || cs.viewing())
+}
+
 /** Steps that want a shot have asked since the last one let go: a step handing over to another that wants the same shot keeps it. */
 let shotClaims = 0
 
 /**
  * A step effect that frames a chest (OPEN, TAKE, the finish chest): asked
  * as the step comes up, from where the player stands, only at their own head
- * and out of WALK (the rig ignores it in WALK anyway). Let go a moment after
+ * or in VIEW on it, and out of WALK (the rig ignores it in WALK anyway). Let go a moment after
  * the step goes, unless the next step asks for a shot too, so OPEN to TAKE
  * neither moves nor eases again.
  */
@@ -486,7 +463,7 @@ function shotEffect(shotOf: (layout: TutorialLayout, at: Position) => TutorialSh
     const ask = (): void => {
       const layout = useTutorialStage.getState().layout
       const cs = useCyberspace.getState()
-      if (released || !layout || cs.walking || !cs.atHead() || cs.headPlane !== layout.plane) return
+      if (released || !layout || cs.walking || !lookingFromSelf(cs) || cs.headPlane !== layout.plane) return
       setTutorialShot(shotOf(layout, cs.position))
     }
     ask()
@@ -587,18 +564,15 @@ registerTutorialWatcher('take-finish', (onDone) => watchUntil(() => {
   return ids.some((id) => { const it = items[id]; return !!it && !it.cleared })
 }, onDone, [onStage, (l) => useInventory.subscribe((s, prev) => { if (s.items !== prev.items) l() })]))
 
-/** The pad's finer-scale key (hud/TouchControls.tsx zoomin): back down to 2^0. */
-export const FINER_KEY = '.touchpad__key--zoomin'
-
 /**
  * Whether the cursor is on the hop target (course.ts TARGET), lined up for a
- * HOP there from the player's own head: in the layout's plane, at 2^0, not in
- * WALK. One COMMIT from here lands on it.
+ * HOP there from the player's own head or VIEW: in the layout's plane, at 2^0, not in
+ * WALK. HOP HERE held from here lands on it.
  */
 export function cursorOnTarget(): boolean {
   const layout = useTutorialStage.getState().layout
   const cs = useCyberspace.getState()
-  return !!layout && cs.atHead() && !cs.walking && cs.scaleExp === 0 && cs.plane === layout.plane && onTarget(layout.frame, cs.cursor)
+  return !!layout && aiming(cs) && cs.scaleExp === 0 && cs.plane === layout.plane && onTarget(layout.frame, cs.cursor)
 }
 
 /** Gibsons the course step's shot reaches past each end of the hop, so the target's rings clear the screen's edge. */
@@ -622,12 +596,12 @@ export function courseFrame(from: Position, to: Position): HopFrame {
 
 /**
  * The course step (owner, 2026-11-13): the player moves the cursor onto the
- * target over the start square with the Controls pad themselves; nothing
+ * target over the start square with NUDGE's arrows (or a tap) themselves; nothing
  * aims it. The step comes up at 2^0 (each arrow press one gibson), with the
- * cursor home (its scene's target 'self'). The pad's arrows glow while the
- * cursor is off the target, COMMIT while it is on it (useTutorial
+ * cursor home in VIEW (its home). NUDGE glows while it is shut, its arrows
+ * while the cursor is off the target, HOP HERE while it is on it (useTutorial
  * stepHighlight), and the finer-scale key while the pad is at a coarser
- * scale than 2^0, the way back to one gibson a press. The step waits for the
+ * scale than 2^0, the way back to one gibson a press. In MAIN, GO glows. The step waits for the
  * HOP to land there ('at-target').
  * As it comes up, the camera frames the player and the target together, from
  * the side, as the first hop is framed (useTutorialCam frame): whichever way
@@ -640,11 +614,18 @@ export function courseFrame(from: Position, to: Position): HopFrame {
 registerTutorialEffect('to-course', () => {
   const index = useTutorial.getState().index
   const cs = useCyberspace.getState()
-  if (cs.atHead() && !cs.walking && shownProof(cs).status !== 'computing' && cs.scaleExp !== 0) cs.adjustScale(-cs.scaleExp)
+  if (aiming(cs) && shownProof(cs).status !== 'computing' && cs.scaleExp !== 0) cs.adjustScale(-cs.scaleExp)
+  let short = false
   const point = (): void => {
     const now = useCyberspace.getState()
-    const coarse = now.atHead() && !now.walking && now.scaleExp !== 0
-    useTutorial.getState().highlightStep(index, coarse ? FINER_KEY : cursorOnTarget() ? COMMIT : null)
+    const main = inMain()
+    const coarse = aiming(now) && now.scaleExp !== 0
+    const glow = main ? CONTROLS.go.at
+      : cursorOnTarget() ? CONTROLS.hop.at
+      : !useNudge.getState().open ? CONTROLS.nudge.at
+      : coarse ? FINER_KEY : PAD_ARROWS
+    useTutorial.getState().highlightStep(index, glow)
+    useTutorial.getState().noteStep(index, main ? HOP_FROM_MAIN : short ? KEEP_HOLDING : null)
   }
   let zoomed = false
   let framed: HopFrame | null = null
@@ -671,7 +652,7 @@ registerTutorialEffect('to-course', () => {
     if (framed && now.scaleExp !== 0) { letGo(); shotOver = true; return }
     // Framed first as the player stands at their head in the cover, and again from wherever a hop that missed the target landed.
     const moved = framedFrom !== null && !samePosition(framedFrom, now.position)
-    if ((!framed || moved) && now.atHead() && !now.walking && now.headPlane === layout.plane && inRegion(now.position, layout.cover.base, layout.cover.height)) {
+    if ((!framed || moved) && aiming(now) && now.headPlane === layout.plane && inRegion(now.position, layout.cover.base, layout.cover.height)) {
       framedFrom = { ...now.position }
       framed = courseFrame(now.position, targetAt(layout.frame))
       setTutorialFrame(framed)
@@ -679,6 +660,9 @@ registerTutorialEffect('to-course', () => {
   }
   const offs = [
     onStage(check),
+    useNudge.subscribe(point),
+    useTerrain.subscribe((s, prev) => { if (s.active !== prev.active) point() }),
+    watchShortHolds((is) => { short = is; point() }),
     useCyberspace.subscribe((s, prev) => {
       if (s.cursor !== prev.cursor || s.position !== prev.position || s.headPlane !== prev.headPlane || s.plane !== prev.plane || s.scaleExp !== prev.scaleExp || s.walking !== prev.walking || s.exploreIndex !== prev.exploreIndex || s.spectate !== prev.spectate || s.focus !== prev.focus || s.transit !== prev.transit) check()
     }),
@@ -966,6 +950,8 @@ registerTutorialEffect('view-city', () => {
     if (busy()) { held = true; return }
     held = false
     const { position, plane } = cityPlace()
+    // From MAIN (the course and the workshop leave the player there): out of it first, or MAIN closing under the look puts its own 2^0 back.
+    outOfMain()
     viewHyperspace(position, plane, CITY_LABEL, CITY_SCALE_EXP, CITY_HEIGHT)
     // The camera's angle now: a portrait field of view chosen in Settings changes it (store/portraitFov.ts).
     setTutorialZoom(cityFrameDistance(sceneFov(), screenAspect()), { ...CITY_FROM })
@@ -1019,17 +1005,6 @@ function screenAspect(): number {
 
 /** At the dirt plot by the course: standing on it, as the chain's head says. */
 registerTutorialWatcher('at-plot', (onDone) => watchArrival((at, layout) => onPlot(layout.frame, at), onDone))
-
-/** Back to the course: the cursor lined up on the plot beside it, so one COMMIT moves you there. */
-registerTutorialEffect('aim-plot', aimOnce((layout) => toWorld(layout.frame, PLOT_STAND.f, PLOT_STAND.r, PLOT_STAND.u)))
-
-/**
- * The hop out to the dig chunk (tutorial/layout.ts digChunk): the cursor
- * lined up where the player lands in it, so one COMMIT gets there. A layout
- * with no dig chunk (which its size rules out) lines nothing up, and SKIP
- * passes the blocks cards.
- */
-registerTutorialEffect('aim-chunk', aimOnce((layout) => digChunk(layout)?.stand ?? useCyberspace.getState().cursor))
 
 /** In the dig chunk: standing in it, as the chain's head says. */
 registerTutorialWatcher('at-chunk', (onDone) => watchArrival((at, layout) => { const dig = digChunk(layout); return !!dig && inDigChunk(dig, at) }, onDone))

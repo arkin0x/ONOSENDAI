@@ -1,6 +1,6 @@
 /**
  * mainView.test.ts - the tutorial's engine pieces for MAIN and VIEW (plan
- * tour-main-view 2.3, PR 3: no visible change), on the real stores:
+ * tour-main-view 2.3), on the real stores:
  *
  * - the waits 'main', 'view', 'saved-chunk' and 'scan-on', each counting at
  *   once when already true and otherwise when it happens;
@@ -12,7 +12,8 @@
  *   the covering region;
  * - facing the green box from MAIN, once;
  * - gravity held on any step flagged `holdsGravity`;
- * - the script as it runs today uses none of it.
+ * - the script stands on them from its first card, and a run saved on any
+ *   step before that picks up where the player can go on.
  */
 
 import 'fake-indexeddb/auto'
@@ -54,6 +55,8 @@ import { holdsGravity } from '../terrainRoute'
 import { aimInView, digChunkKey, inMain, inView, standInMain, standInView } from '../mainView'
 import { chestCell, digChunk, toWorld, tutorialLayout, type TutorialLayout } from '../layout'
 import { PLOT_STAND } from '../course'
+import { CONTROLS, HOP_FROM_MAIN, KEEP_HOLDING } from '../controls'
+import { liftHopHold, pressHopHold, useHopHold } from '../../store/hopHold'
 import { saveGravity } from '../../store/walkGravity'
 import { EARTH_SCALE_EXP } from '../../lib/hyperspace/interest'
 
@@ -111,20 +114,24 @@ afterEach(() => {
   useTutorial.setState({ script: TUTORIAL_SCRIPT })
 })
 
-describe('the old script', () => {
-  it('uses none of it: no needsMain, home or holdsGravity, none of the new waits or effects; past the basics only, the choices and BUILD SOMETHING stand in MAIN', () => {
-    const NEW_WAITS = ['main', 'view', 'saved-chunk', 'scan-on']
-    const NEW_EFFECTS = ['view-aim-chunk', 'view-aim-plot', 'face-box']
-    // Owner, 2026-12-08: the routes after the basics run on MAIN, where the hotbar is (tutorial/buildRoute.ts).
-    const HOMES: Record<string, string> = { choice: 'main', 'build-place': 'main' }
-    for (const s of TUTORIAL_SCRIPT.steps) {
-      expect(s.needsMain, s.id).toBeUndefined()
-      expect(s.home, s.id).toBe(HOMES[s.id])
-      expect(s.holdsGravity, s.id).toBeUndefined()
-      expect(NEW_WAITS, s.id).not.toContain(s.wait)
-      expect(NEW_WAITS, s.id).not.toContain(s.advanceOn)
-      expect(NEW_EFFECTS, s.id).not.toContain(s.effect)
-    }
+describe('the tutorial stands on MAIN and VIEW (owner, 2026-12-22: "the tutorial has controls/ui that isnt in the app anymore")', () => {
+  const step = (id: string): TutorialStep => TUTORIAL_SCRIPT.steps.find((s) => s.id === id)!
+
+  it('every hop step is VIEW\'s with HOP HERE lined up, the course and the blocks are MAIN\'s', () => {
+    for (const id of ['welcome', 'box', 'to-chunk', 'back-to-course', 'to-course']) expect(step(id).home, id).toBe('view')
+    for (const id of ['choice', 'build-place']) expect(step(id).home, id).toBe('main')
+    expect(step('to-chunk').effect).toBe('view-aim-chunk')
+    expect(step('back-to-course').effect).toBe('view-aim-plot')
+    expect(step('walk').wait).toBe('main')
+    for (const id of ['gravity', 'run']) expect(step(id).needsMain, id).toBe('walk')
+    // The old WALK mode is asked for nowhere.
+    for (const s of TUTORIAL_SCRIPT.steps) { expect(s.needsWalk, s.id).toBeUndefined(); expect(s.wait, s.id).not.toBe('walk') }
+  })
+
+  it('gravity is held off on every step before the one that teaches it', () => {
+    const ids = TUTORIAL_SCRIPT.steps.map((s) => s.id)
+    for (const s of TUTORIAL_SCRIPT.steps.slice(0, ids.indexOf('gravity'))) expect(holdsGravity(s), s.id).toBe(true)
+    expect(holdsGravity(step('gravity'))).toBe(false)
   })
 })
 
@@ -146,10 +153,12 @@ describe('past the basics (2026-12-08): MAIN let through, never the blocks cards
 })
 
 describe('past the basics, through the real pad (review, 2026-12-08)', () => {
-  it('the routes keep the tour\'s pad, TERRAIN let through, until the tour ends', async () => {
-    const { effectiveModes, TERRAIN_TEACHING_MODES } = await import('../../store/modeOrder')
-    tut().start({ at: 'choice' })
-    expect(effectiveModes()).toEqual(TERRAIN_TEACHING_MODES)
+  it('the pad is the one every player has, on every step', async () => {
+    const { effectiveModes, MAIN_VIEW_MODES } = await import('../../store/modeOrder')
+    for (const { id } of TUTORIAL_SCRIPT.steps) {
+      tut().start({ at: id })
+      expect(effectiveModes(), id).toBe(MAIN_VIEW_MODES)
+    }
   })
 
   it('on BUILD SOMETHING, VIEW pressed in MAIN stays VIEW: the step never pulls the player back', async () => {
@@ -582,10 +591,11 @@ describe('the VIEW aim', () => {
     expect(useCyberspace.getState().cursor).toEqual(plot)
   })
 
-  it("the effects aim once the stage is in: 'view-aim-plot' and 'view-aim-chunk'", () => {
+  it("the effects aim once the stage is in: 'view-aim-plot' and 'view-aim-chunk'", async () => {
     runOf([{ id: 'back', title: 'B', caption: 'b', effect: 'view-aim-plot' }], undefined, null)
     expect(inView()).toBe(false)
     useTutorialStage.setState({ layout })
+    await settle(0)
     expect(inView()).toBe(true)
     expect(useCyberspace.getState().cursor).toEqual(toWorld(layout.frame, PLOT_STAND.f, PLOT_STAND.r, PLOT_STAND.u))
     tut().pause()
@@ -593,6 +603,114 @@ describe('the VIEW aim', () => {
 
     runOf([{ id: 'out', title: 'O', caption: 'o', effect: 'view-aim-chunk' }])
     expect(useCyberspace.getState().cursor).toEqual(digChunk(layout)!.stand)
+  })
+})
+
+describe('HOP HERE kept ready on a hop step', () => {
+  const HOP: TutorialStep[] = [{ id: 'out', title: 'O', caption: 'o', home: 'view', effect: 'view-aim-chunk' }]
+  const cursor = (): Position => useCyberspace.getState().cursor
+
+  it('RECALL, or a hop that landed somewhere else, lines it up again; a cursor the player moved is theirs', async () => {
+    runOf(HOP)
+    const stand = digChunk(layout)!.stand
+    expect(cursor()).toEqual(stand)
+    // The player's own aim.
+    const mine = { ...stand, x: stand.x + 2n }
+    useCyberspace.setState({ cursor: mine })
+    await settle(0)
+    expect(cursor()).toEqual(mine)
+    // Brought home: HOP HERE is hidden there, so it is lined up again.
+    useCyberspace.setState({ cursor: { ...HEAD } })
+    await settle(0)
+    expect(cursor()).toEqual(stand)
+    // A hop that landed a gibson off.
+    const missed = { ...HEAD, x: HEAD.x + 1n }
+    useCyberspace.setState({ position: missed, cursor: { ...missed }, anchor: { ...missed } })
+    await settle(0)
+    expect(cursor()).toEqual(stand)
+  })
+
+  it('gone to MAIN on the step, the player is left there, and the card says how to get to HOP HERE', async () => {
+    runOf(HOP)
+    enterTerrainMode()
+    if (!inMain()) { useCyberspace.setState({ cursor: { ...HEAD } }); standInMain() }
+    await settle(20)
+    expect(inMain()).toBe(true)
+    expect(tut().stepNote).toBe(HOP_FROM_MAIN)
+    expect(tut().stepHighlight).toBe(CONTROLS.go.at)
+    pressView()
+    await settle(20)
+    expect(tut().stepNote).toBe(null)
+    expect(cursor()).toEqual(digChunk(layout)!.stand)
+  })
+
+  it('a tap, by finger or by Space, is answered; holding again clears it; a full bar never says it', async () => {
+    runOf(HOP)
+    for (const via of ['pointer', 'key'] as const) {
+      pressHopHold(Date.now(), via)
+      expect(useHopHold.getState().phase).toBe('holding')
+      liftHopHold(via)
+      expect(tut().stepNote, via).toBe(KEEP_HOLDING)
+      expect(tut().done).toBe(false)
+      pressHopHold(Date.now(), via)
+      expect(tut().stepNote, via).toBe(null)
+      liftHopHold(via)
+    }
+    pressHopHold(Date.now(), 'key')
+    useHopHold.setState({ phase: 'done' })
+    expect(tut().stepNote).toBe(null)
+    useHopHold.setState({ phase: null })
+    expect(tut().stepNote).toBe(null)
+  })
+
+  it('nothing is touched under a placement, and the step gone, nothing listens', async () => {
+    runOf(HOP)
+    useShards.setState({ pending: { type: 'message', text: 'hold' } as never })
+    await settle(0)
+    useCyberspace.setState({ cursor: { ...HEAD } })
+    await settle(0)
+    expect(cursor()).toEqual(HEAD)
+    useShards.setState({ pending: null })
+    if (useBuilder.getState().active) useBuilder.getState().exit()
+    tut().pause()
+    useCyberspace.setState({ cursor: { ...HEAD } })
+    await settle(0)
+    expect(cursor()).toEqual(HEAD)
+  })
+})
+
+describe('a run saved before the tutorial moved to MAIN and VIEW picks up where a player can go on', () => {
+  it('on every step: MAIN or VIEW is up, never the old pad, and the step is itself or the one that leads to it', async () => {
+    await import('../terrainRoute')
+    const LEADS: Record<string, string> = { survey: 'open-terrain', mine: 'open-terrain', 'place-blocks': 'open-terrain', gravity: 'walk', run: 'walk' }
+    for (const { id } of TUTORIAL_SCRIPT.steps) {
+      if (tut().active) tut().pause()
+      // As a page load leaves the player: at their avatar, in no mode.
+      if (useTerrain.getState().active) await useTerrain.getState().exit()
+      setTerrainSession(null)
+      useTerrain.setState({ active: false, loading: false })
+      if (useScan.getState().active) useScan.getState().exit()
+      if (useHyperspace.getState().viewOwned) useHyperspace.setState({ viewOwned: false, viewedStop: null })
+      as(A)
+      tut().start({ at: id })
+      useTutorialStage.setState({ layout })
+      await settle(30)
+      expect(stepId(), id).toBe(LEADS[id] ?? id)
+      // The steps with a home stand in it; no other hides what it points at (HOP HERE is VIEW's, the rest MAIN's or the menu's).
+      const home = tut().script.steps[tut().index]!.home
+      if (home === 'view') expect(inView(), id).toBe(true)
+      if (home === 'main') expect(inMain(), id).toBe(true)
+      if (id === 'walk' || LEADS[id] === 'walk' || LEADS[id] === 'open-terrain' || id === 'open-terrain') expect(['view', 'terrain', 'hop'], id).toContain(currentPadMode())
+    }
+  })
+
+  it('a player who finished or put it off is left alone', async () => {
+    const { writeProgress, readProgress } = await import('../gate')
+    for (const ended of ['finished', 'skipped'] as const) {
+      writeProgress(A, { step: 'to-course', ended } as never)
+      expect(tut().active).toBe(false)
+      expect(readProgress(A)?.ended).toBe(ended)
+    }
   })
 })
 

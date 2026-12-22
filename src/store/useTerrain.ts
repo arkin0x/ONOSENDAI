@@ -2054,6 +2054,7 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
       for (const k of kept.unknown) s.unknown.add(k)
       s.nextSeq = Math.max(s.nextSeq, kept.nextSeq)
       s.db = db
+      // One that cannot be read is read again when TERRAIN opens (terrainShare.ts ownKey).
       await loadBuilder(db, owner).catch(() => undefined)
       // The preview grant's wall as kept in IndexedDB too, before anything can be mined (review of 475faa81).
       await loadWall(s, db).catch(() => undefined)
@@ -2565,7 +2566,7 @@ export const terrainShareHost: Parameters<typeof connectShareHost>[0] & object =
   field: () => {
     const s = terrainSession
     return s ? {
-      owner: s.owner, plane: s.plane, db: s.db, slot: (key) => s.world.slotByKey(key), surveyed: (key) => s.surveyedKeys.has(key),
+      owner: s.owner, plane: s.plane, db: s.db, ready: s.ready, slot: (key) => s.world.slotByKey(key), surveyed: (key) => s.surveyedKeys.has(key),
       surveyedAt: (key) => (s.surveyedKeys.has(key) ? s.revisions.get(key)?.surveyed : undefined),
       developedAt: (key) => { const r = s.revisions.get(key); return s.surveyedKeys.has(key) && r?.revision === OPEN_GROUND ? r.surveyed : undefined },
     } : null

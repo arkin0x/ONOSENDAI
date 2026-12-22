@@ -23,6 +23,17 @@ describe('the melody key', () => {
     expect(melodyLockOf(key)).toMatchObject({ secretHex: '271d5e12912ffa7f302d0f801c2617e70ee9c23f367ddc3750f2b656499bec29', pubkey: 'a419ea586fae224f6363397c6d43750acadfe24375fc296c959ed2f156598f68' })
   })
 
+  it('is the spec draft’s other values, made with none of this code: another salt, another place, the shortest and the longest', async () => {
+    const A = [71, 74, 78, 81, 89, 80, 83, 77]
+    const long = [72, 74, 76, 77, 79, 81, 83, 84, 86, 88, 89, 85, 82, 80, 75, 71]
+    for (const [notes, place, salt, lock] of [
+      [A, '11', '23', 'a7ae885f0e02ae2fb5ca8bb4afeebf1799ed2f1da31945a92e0652041e9023d4'],
+      [A, '12', '22', '611ecb5e5d926dc021218105feae10786ea1dd90bccd5ff79bbd1807650cfb55'],
+      [[72, 79, 84], '11', '22', '8702080a72156739971e1accf590d1f0850cde99d3e0943f448a12e9ca473325'],
+      [long, '11', '22', '8e8181779fcdf568129ebc76a3c41005adb979de9d2f9ed25424178c06e9881d'],
+    ] as const) expect((await melodyLock(notes, hexToBytes(place.repeat(32)), salt.repeat(16)))!.lock.pubkey).toBe(lock)
+  })
+
   it('is another at another place, with another salt, in another order, or one note off', async () => {
     const tune = [72, 76, 73]
     const base = (await melodyLock(tune, PLACE, SALT))!.lock.pubkey

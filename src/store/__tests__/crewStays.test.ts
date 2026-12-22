@@ -413,6 +413,62 @@ describe('changed in another tab of this device', () => {
     expect(shown()).toEqual([a])
   })
 
+  /** Writes of the Crew that fail until the storage is back. */
+  function crewWritesFail(): () => void {
+    const put = IDBObjectStore.prototype.put
+    const full = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, v: { key?: string }, k?: IDBValidKey) {
+      if (String(v?.key).endsWith('|crew')) throw new Error('a write that fails')
+      return put.call(this, v, k as never)
+    } as never)
+    return () => full.mockRestore()
+  }
+  /** Over to the other plane and back, or to another identity and back. */
+  async function awayAndBack(where: 'plane' | 'identity'): Promise<void> {
+    const { plane, identity } = useCyberspace.getState()
+    const away = where === 'plane' ? { plane: (plane === 0 ? 1 : 0) as 0 | 1 } : { identity: { ...identity, pubkey: someone() } }
+    for (const to of [away, { plane, identity }]) {
+      useCyberspace.setState(to); await syncTerrain(); await settle(150); void readNear(true); await settle(150)
+    }
+  }
+
+  it.each([
+    ['taken off', 'plane', 'before'], ['taken off', 'plane', 'after'], ['added', 'plane', 'before'], ['added', 'plane', 'after'],
+    ['taken off', 'identity', 'after'], ['added', 'identity', 'after'],
+  ] as const)('%s while a save fails, then the other %s and back, storage back %s that: the change stays, and the layers sent before go out with it', async (change, where, back) => {
+    const a = someone(), c = someone(), off = change === 'taken off'
+    await addCrew(a)
+    if (off) await addCrew(c)
+    await surveyed(); mineOne(); await flush('test'); await settle(150)
+    expect(await named()).toEqual(off ? [a, c] : [a])
+    const want = off ? [a] : [a, c]
+    // Nothing goes out before the way there: the relay takes none of it.
+    const taken = published.length
+    setShareDeps({ publish: async () => ({ ok: false }) })
+    const works = crewWritesFail()
+    await (off ? removeCrew(c) : addCrew(c)); await settle(100)
+    expect(shown()).toEqual(want)
+    if (back === 'before') works()
+    await awayAndBack(where)
+    works()
+    expect(shown()).toEqual(want)
+    expect(published.length).toBe(taken)
+    setShareDeps({ publish: async (ev) => { published.push(ev); held.push(ev); return { ok: true } } })
+    await flush('test'); await settle(200)
+    expect(published.length).toBe(taken + 1)
+    expect(await named()).toEqual(want)
+    expect(await row()).toMatchObject({ list: want, republish: false })
+  })
+
+  it('a change stored while the way to the other plane is under way is not done a second time', async () => {
+    const a = someone(), c = someone()
+    await addCrew(a); await addCrew(c); await settle(100)
+    void removeCrew(c); await awayAndBack('plane')
+    expect(await kept()).toEqual([a])
+    await there((list) => [...list, c], false)
+    await flush('test'); await settle(100)
+    expect(shown()).toEqual([a, c])
+  })
+
   it('changed in both: each change is kept', async () => {
     const a = someone(), b = someone(), c = someone()
     await addCrew(a); await addCrew(b)

@@ -53,5 +53,10 @@ export const FOLLOW_DRAG_PX = 40
 export const FOLLOW_DRAG_BUSY_PX = 90
 /** The same for the mouse with a button held. The captured mouse with none held only turns you, as in GO. */
 export const FOLLOW_DRAG_MOUSE_PX = 24
+/**
+ * On foot, behind you: the stick pushed sideways turns you (true), or steps you sideways as it does in GO (false), when
+ * only LOOK and the mouse turn you. This one word is the whole choice (the owner's, asked 2026-12-22).
+ */
+export const FOLLOW_STICK = { turns: true }
 /** The stick pushed all the way sideways turns you this fast behind you, in degrees a second (it steps sideways in GO). */
 export const FOLLOW_STEER_DEG_S = 150

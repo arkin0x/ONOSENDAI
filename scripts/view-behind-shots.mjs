@@ -12,7 +12,9 @@
  *   9-tunnel-wall   the same, looking at its wall, a block at your back
  *   10-thin-wall    a wall one block thick at your back, open ground behind it
  *   11-link         a place opened from behind you: free, RECALL up
- *   12-go-again     VIEW pressed behind you: GO
+ *   12-go-again     VIEW pressed behind you: GO. Every frame of the way back: F, G, E, Q and a tap do nothing till it is home
+ *   13-jump-look    a drag in the middle of a jump: still behind you, the camera turned about you
+ *   14-landed       landed: free
  * It prints what the stores say at each step, and that neither the chain nor the cursor moved by any of it.
  *
  * Nothing reaches a relay: every non-localhost request is refused, every socket is answered here, LOCAL is set before
@@ -204,9 +206,70 @@ for (const screen of SCREENS) {
   const link = await shot('11-link')
   check(name, 'a place opens free, there, with RECALL', link.free && !link.behind && /RECALL/.test(link.button))
   await mode(); check(name, 'RECALL from it is behind you', (await say()).behind)
-  await mode()
+  await page.waitForTimeout(800)
+  const way = await page.evaluate(async () => {
+    const [f, v, t, sm, su] = await Promise.all(['/src/store/followView.ts', '/src/store/viewToggle.ts', '/src/terrain/terrainInput.ts', '/src/terrain/smashHold.ts', '/src/terrain/surveyHold.ts'].map((p) => import(/* @vite-ignore */ p)))
+    const cam = (await import('/src/scene/followCam.ts')).followCam
+    const canvas = document.querySelector('canvas[data-scene]')
+    const key = (type, code) => window.dispatchEvent(new KeyboardEvent(type, { code, key: code.slice(3).toLowerCase(), bubbles: true, cancelable: true }))
+    const tap = () => { for (const type of ['pointerdown', 'pointerup']) canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'touch', pointerId: 77, isPrimary: true, button: 0, clientX: 150, clientY: 300 })) }
+    const acts = () => {
+      const did = []
+      for (const [what, on, off] of [['F', () => key('keydown', 'KeyF'), () => key('keyup', 'KeyF')], ['G', () => key('keydown', 'KeyG'), () => key('keyup', 'KeyG')], ['E', () => key('keydown', 'KeyE'), () => key('keyup', 'KeyE')], ['Q', () => key('keydown', 'KeyQ'), () => key('keyup', 'KeyQ')], ['tap', tap, () => {}]]) {
+        t.terrainInput.action = null
+        on()
+        if (t.terrainInput.action || sm.useSmashHold.getState().since !== null || su.useSurveyHold.getState().since !== null) did.push(what)
+        off(); t.terrainInput.action = null
+      }
+      return did
+    }
+    const frame = () => new Promise((r) => requestAnimationFrame(r))
+    const out = { started: f.following(), frames: 0, off: 0, wrong: [], home: null }
+    v.pressView()
+    for (let n = 0; n < 400; n++) {
+      const away = window.__camera.position.distanceTo(cam.applied ? cam.eye : window.__camera.position)
+      const rests = f.toolsRest()
+      if (cam.applied && !rests) out.wrong.push(`the tools are back ${away.toFixed(2)} cells from the eye`)
+      if (!rests) { await frame(); out.home = [cam.applied, ...acts()]; break }
+      if (away > 0.01) out.off++
+      out.frames++
+      const did = acts(); if (did.length) out.wrong.push(did.join())
+      await frame()
+    }
+    return out
+  })
+  check(name, 'on the way back every tool rests until the camera is home, then Q and a tap mine', way.started && way.off > 0 && way.wrong.length === 0 && way.home?.[0] === false && way.home.includes('Q') && way.home.includes('tap'), JSON.stringify(way))
+  await page.waitForTimeout(1200)
   const end = await shot('12-go-again')
   check(name, 'VIEW again is GO', !end.behind && end.walking && end.at === go.at && end.events === go.events && end.near === 0.05)
+  // A real jump on this page's own ground, and a drag in the middle of it.
+  await carve('hill')
+  await page.evaluate(async () => (await import('/src/store/useWalk.ts')).useWalk.getState().setGravity(true))
+  await page.waitForTimeout(2500)
+  await mode()
+  const jump = await page.evaluate(async () => {
+    const [f, look, w] = await Promise.all(['/src/store/followView.ts', '/src/lib/followLook.ts', '/src/store/useWalk.ts'].map((p) => import(/* @vite-ignore */ p)))
+    const canvas = document.querySelector('canvas[data-scene]')
+    const frame = () => new Promise((r) => requestAnimationFrame(r))
+    const key = (type) => window.dispatchEvent(new KeyboardEvent(type, { code: 'Space', key: ' ', bubbles: true, cancelable: true }))
+    const ptr = (type, x) => (type === 'pointermove' ? document : canvas).dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'touch', pointerId: 78, isPrimary: true, button: type === 'pointermove' ? -1 : 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: 280 }))
+    const out = { behind: f.following(), grounded: !f.aloft(), up: false, during: null, landed: null }
+    key('keydown')
+    for (let n = 0; n < 40 && !f.aloft(); n++) await frame()
+    key('keyup')
+    out.up = f.aloft()
+    ptr('pointerdown', 120)
+    for (let i = 1; i <= 3; i++) ptr('pointermove', 120 + i * 40)
+    await frame()
+    ptr('pointermove', 330)
+    await frame(); await frame()
+    out.during = { behind: f.following(), aloft: f.aloft(), asked: look.followLook.asked, yaw: Math.round(look.followLook.yaw * 100) / 100 }
+    return out
+  })
+  await shot('13-jump-look')
+  await page.waitForTimeout(4000)
+  const landed = await shot('14-landed')
+  check(name, 'a drag in a jump looks round you, drops nothing, and lets go once landed', jump.behind && jump.grounded && jump.up && jump.during.behind && jump.during.aloft && jump.during.asked && jump.during.yaw > 0.3 && landed.free && landed.at === go.at, JSON.stringify([jump, landed.free, landed.at === go.at]))
   await ctx.close()
 }
 await browser.close()

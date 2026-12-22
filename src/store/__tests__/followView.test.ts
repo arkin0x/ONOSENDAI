@@ -38,12 +38,14 @@ import { useTutorial } from '../useTutorial'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { currentPadMode, enterTerrainMode, recall } from '../padMode'
 import { resetModes } from '../modeOrder'
-import { lineUpHop, openFreeView, openViewAt, pressView, toggleScanVisor, viewKey, viewSlotRecalls } from '../viewToggle'
-import { followZoom, following, steerNow, useFollowView, zoomFollow } from '../followView'
+import { letGo, letGoLanded, lineUpHop, openFreeView, openViewAt, pressView, toggleScanVisor, viewKey, viewSlotRecalls } from '../viewToggle'
+import { aloft, followZoom, following, steerNow, toolsRest, useFollowView, zoomFollow } from '../followView'
+import { followLook } from '../../lib/followLook'
+import { useToast } from '../useToast'
 import { applyArrivalMode } from '../arrivalMode'
 import { heldLevel, holdReleaseAll, holdStart, holding, stickHold } from '../walkHold'
 import { walkInputOpen } from '../walkInput'
-import { FOLLOW_ZOOM_MAX } from '../../lib/followSettings'
+import { FOLLOW_STICK, FOLLOW_ZOOM_MAX } from '../../lib/followSettings'
 
 const S = () => useCyberspace.getState()
 const chain = () => ({ events: S().events.length, position: { ...S().position }, cursor: { ...S().cursor } })
@@ -68,7 +70,7 @@ beforeEach(async () => {
   vi.mocked(postProof).mockClear()
   vi.mocked(publishMany).mockClear()
 })
-afterEach(() => { holdReleaseAll(); useFollowView.setState({ on: false, outside: false }) })
+afterEach(() => { holdReleaseAll(); useFollowView.setState({ on: false, outside: false, away: false }); FOLLOW_STICK.turns = true; useWalk.setState({ riding: false, falling: false, rideHops: 0 }) })
 
 describe('in', () => {
   it('VIEW from GO is behind you: GO goes on, at the controls, and nothing is moved or sent', () => {
@@ -161,7 +163,79 @@ describe('letting go of you', () => {
   })
 })
 
+describe('a stray gesture on a ride or in the air (review of #1396)', () => {
+  for (const [what, up, down] of [
+    ['a ride', { riding: true }, { riding: false }],
+    ['the steps a ride lands in', { rideHops: 2 }, { rideHops: 0 }],
+    ['a jump', { falling: true }, { falling: false }],
+  ] as const) {
+    it(`${what} goes on, GO with it, and VIEW lets go once you have landed`, () => {
+      pressView()
+      useWalk.setState(up)
+      const before = chain()
+      let then = 0
+      expect(aloft()).toBe(true)
+      expect(letGo(() => { then++ })).toBe(false)
+      expect(letGo()).toBe(false)
+      for (let i = 0; i < 5; i++) expect(letGoLanded()).toBe(false)
+      expect(following()).toBe(true)
+      expect(currentPadMode()).toBe('terrain')
+      expect(useWalk.getState()).toMatchObject(up)
+      expect(chain()).toEqual(before)
+      expect(then).toBe(0)
+      useWalk.setState(down)
+      expect(letGoLanded()).toBe(true)
+      expect(currentPadMode()).toBe('view')
+      expect(then).toBe(1)
+      expect(letGoLanded()).toBe(false)
+      expect(followLook.asked).toBe(false)
+    })
+  }
+  it('VIEW pressed meanwhile is GO, and nothing lets go later', () => {
+    pressView()
+    useWalk.setState({ falling: true })
+    letGo()
+    followLook.yaw = 1
+    pressView()
+    expect(following()).toBe(false)
+    expect(followLook).toMatchObject({ asked: false, yaw: 0, pitch: 0, then: null })
+    useWalk.setState({ falling: false })
+    expect(letGoLanded()).toBe(false)
+    expect(currentPadMode()).toBe('terrain')
+  })
+  it('on the ground it lets go at once', () => {
+    pressView()
+    expect(letGo()).toBe(true)
+    expect(currentPadMode()).toBe('view')
+  })
+})
+
+describe('the tools rest until the camera is home', () => {
+  it('behind you, and after VIEW again for as long as the camera is drawn away from your eye', () => {
+    expect(toolsRest()).toBe(false)
+    pressView()
+    expect(toolsRest()).toBe(true)
+    useFollowView.setState({ away: true })
+    pressView()
+    expect(following()).toBe(false)
+    expect(toolsRest()).toBe(true)
+    useFollowView.setState({ away: false })
+    expect(toolsRest()).toBe(false)
+  })
+})
+
 describe('RECALL', () => {
+  it('mid-ride says what VIEW says there', () => {
+    pressView(); openFreeView()
+    useCyberspace.setState({ transit: {} as never })
+    try {
+      useToast.setState({ toast: null } as never)
+      recall()
+      expect(JSON.stringify(useToast.getState())).toContain('Wait until the ride lands')
+      expect(following()).toBe(false)
+    } finally { useCyberspace.setState({ transit: null }) }
+  })
+
   it('is the button in any free VIEW and brings the camera back behind you, moving nobody and sending nothing', () => {
     pressView()
     openFreeView()
@@ -207,6 +281,13 @@ describe('the stick', () => {
     expect(heldLevel().fwd).toBeGreaterThan(0)
     expect(steerNow()).toBeCloseTo(0.8)
     pressView()
+    expect(heldLevel().strafe).toBeGreaterThan(0)
+    expect(steerNow()).toBe(0)
+  })
+  it('or steps you sideways from behind too, by its one setting', () => {
+    FOLLOW_STICK.turns = false
+    pressView()
+    stickHold({ fwd: 0, strafe: 1, mag: 1 }, { fwd: 0, strafe: 1 })
     expect(heldLevel().strafe).toBeGreaterThan(0)
     expect(steerNow()).toBe(0)
   })

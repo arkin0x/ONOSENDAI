@@ -67,6 +67,34 @@ export function raycast(
 }
 
 /**
+ * How far along the ray the first cell `solid` is true for lies, up to `max` when there is none: raycast's walk and its
+ * very distances ('hit'), for what only needs the distance and asks many times a frame (scene/followRoom.ts). Plain
+ * numbers all the way through, so nothing is made.
+ */
+export function openLength(
+  ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, max: number,
+  solid: (i: number, j: number, k: number) => boolean,
+): number {
+  const len = Math.hypot(dx, dy, dz)
+  if (!(len > 0)) return max
+  const ux = dx / len, uy = dy / len, uz = dz / len
+  const px = ox + 0.5, py = oy + 0.5, pz = oz + 0.5
+  let i = Math.floor(px), j = Math.floor(py), k = Math.floor(pz)
+  if (solid(i, j, k)) return 0
+  const si = Math.sign(ux), sj = Math.sign(uy), sk = Math.sign(uz)
+  let tx = si > 0 ? (i + 1 - px) / ux : si < 0 ? (px - i) / -ux : Infinity
+  let ty = sj > 0 ? (j + 1 - py) / uy : sj < 0 ? (py - j) / -uy : Infinity
+  let tz = sk > 0 ? (k + 1 - pz) / uz : sk < 0 ? (pz - k) / -uz : Infinity
+  const ex = si === 0 ? Infinity : Math.abs(1 / ux), ey = sj === 0 ? Infinity : Math.abs(1 / uy), ez = sk === 0 ? Infinity : Math.abs(1 / uz)
+  for (;;) {
+    let t: number
+    if (tx < ty && tx < tz) { t = tx; i += si; tx += ex } else if (ty < tz && !(tx < ty)) { t = ty; j += sj; ty += ey } else { t = tz; k += sk; tz += ez }
+    if (!(t <= max)) return max
+    if (solid(i, j, k)) return t
+  }
+}
+
+/**
  * What the cursor's ray stops at (owner, 2026-11-28: "I still can't pick up
  * tide water"): every block, a liquid included, so Tidewater and Magmaflow
  * can be aimed at, mined and carried like any other. A liquid is walked

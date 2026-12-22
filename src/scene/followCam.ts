@@ -19,6 +19,7 @@
 
 import { Quaternion, Vector3, type Camera } from 'three'
 import { CAMERA_NEAR } from './camera'
+import { followLook } from '../lib/followLook'
 import {
   FOLLOW_DISTANCE, FOLLOW_DISTANCE_PER_CELL, FOLLOW_DUCK_S, FOLLOW_MOVE_LAG_MAX, FOLLOW_MOVE_LAG_S, FOLLOW_NEAREST, FOLLOW_OPEN_MS, FOLLOW_OUT_S,
   FOLLOW_RISE, FOLLOW_ROOM, FOLLOW_TILT_DEG, FOLLOW_TURN_LAG_MAX_DEG, FOLLOW_TURN_LAG_S,
@@ -79,6 +80,11 @@ export class FollowCam {
   private duck = 0
   private lagYaw = 0
   private lagPitch = 0
+  /** How far a drag has turned the camera about you mid-ride or mid-jump (lib/followLook.ts), and how much of it is left after. */
+  private lookYaw = 0
+  private lookPitch = 0
+  /** The last cast's rise over your eye (place), to stand there again without casting. */
+  private rise = 0
   private readonly lag = new Vector3()
   private readonly wasEye = new Vector3()
   private readonly wasRight = new Vector3()
@@ -117,24 +123,41 @@ export class FollowCam {
     this.started = false
     this.squeezed = false
     this.duck = 0
+    this.lookYaw = this.lookPitch = 0
     this.from = false
     this.distance = 0
     this.near = CAMERA_NEAR
   }
 
-  /** The camera's turn (`q`), the point it looks at (`pivot`) and its arm's way (`back`), ducked by `duck`; returns how long the arm may be. */
-  private place(f: FollowFrame, lookPitch: number, duck: number, want: number): number {
+  /** The camera's turn (`q`), the point it looks at (`pivot`) and its arm's way (`back`), ducked by `duck`; returns how
+   * long the arm may be. `rise` and `room` from an earlier cast at the same `duck` this frame: stood there again, nothing cast. */
+  private place(f: FollowFrame, lookPitch: number, duck: number, want: number, rise = NaN, room = NaN): number {
     const tilt = Math.min(FOLLOW_TILT_DEG * RAD * (1 - duck) * Math.cos(clamp(lookPitch, -Math.PI / 2, Math.PI / 2)), Math.max(0, lookPitch + Math.PI / 2 - 0.05))
-    this.q.copy(this.keptQuat).multiply(this.turn.setFromAxisAngle(X, -this.lagPitch - tilt))
-    this.q.premultiply(this.turn.setFromAxisAngle(f.up, -this.lagYaw)).normalize()
+    this.q.copy(this.keptQuat).multiply(this.turn.setFromAxisAngle(X, -this.lagPitch - tilt - this.lookPitch))
+    this.q.premultiply(this.turn.setFromAxisAngle(f.up, -this.lagYaw - this.lookYaw)).normalize()
     this.back.set(0, 0, 1).applyQuaternion(this.q)
     this.right.set(1, 0, 0).applyQuaternion(this.q)
     this.v.set(0, 1, 0).applyQuaternion(this.q)
     // The point it looks at, a little over your eye and never through a ceiling, then the arm back from it.
     const up = FOLLOW_RISE * (1 - duck)
-    const rise = up > 0 ? f.free(this.eye, f.up, up + FOLLOW_ROOM, this.right, this.back) - FOLLOW_ROOM : 0
-    this.pivot.copy(this.eye).addScaledVector(f.up, clamp(rise, 0, up)).sub(this.lag)
-    return f.free(this.pivot, this.back, want + FOLLOW_ROOM, this.right, this.v) - FOLLOW_ROOM
+    this.rise = room === room ? rise : up > 0 ? clamp(f.free(this.eye, f.up, up + FOLLOW_ROOM, this.right, this.back) - FOLLOW_ROOM, 0, up) : 0
+    this.pivot.copy(this.eye).addScaledVector(f.up, this.rise).sub(this.lag)
+    return room === room ? room : f.free(this.pivot, this.back, want + FOLLOW_ROOM, this.right, this.v) - FOLLOW_ROOM
+  }
+
+  /** A drag that waits for you to land turns the camera about you, up and down no further than straight; done, it swings back behind you. */
+  private lookRound(f: FollowFrame, lookPitch: number): void {
+    if (followLook.asked) {
+      const most = Math.PI / 2 - 0.05 - FOLLOW_TILT_DEG * RAD
+      followLook.pitch = clamp(followLook.pitch, lookPitch - most, lookPitch + most)
+      this.lookYaw = followLook.yaw
+      this.lookPitch = followLook.pitch
+    } else if (this.lookYaw !== 0 || this.lookPitch !== 0) {
+      const left = Math.exp(-f.dt / FOLLOW_TURN_LAG_S)
+      this.lookYaw = Math.atan2(Math.sin(this.lookYaw), Math.cos(this.lookYaw)) * left
+      this.lookPitch *= left
+      if (Math.abs(this.lookYaw) + Math.abs(this.lookPitch) < 1e-4) this.lookYaw = this.lookPitch = 0
+    }
   }
 
   /** Last thing in the rig's frame. The camera is your eye's; it leaves behind you. */
@@ -169,13 +192,19 @@ export class FollowCam {
     const nearest = f.body + FOLLOW_NEAREST
     const want = Math.max(nearest, (FOLLOW_DISTANCE + FOLLOW_DISTANCE_PER_CELL * Math.max(0, f.body - 0.5)) * f.zoom)
     const lookPitch = pitch - this.lagPitch
+    this.lookRound(f, lookPitch)
     let room = this.place(f, lookPitch, 0, want)
+    const high = room, rise = this.rise
+    let flat = NaN
     if (room < want) {
       // Straight behind you may be open where behind and above is not: a tunnel you look along.
-      const flat = this.place(f, lookPitch, 1, want)
+      flat = this.place(f, lookPitch, 1, want)
       this.duck += ((flat > room + 0.5 ? 1 : 0) - this.duck) * (first ? 1 : 1 - Math.exp(-f.dt / FOLLOW_DUCK_S))
     } else this.duck *= first ? 0 : Math.exp(-f.dt / FOLLOW_DUCK_S)
-    room = this.place(f, lookPitch, this.duck, want)
+    // All but there is there: a quarter of a second's ease would otherwise cast for ever after.
+    if (this.duck < 0.002) this.duck = 0; else if (this.duck > 0.998) this.duck = 1
+    // Asked already at this height: stood there, not asked again.
+    room = this.duck === 0 ? this.place(f, lookPitch, 0, want, rise, high) : this.duck === 1 && flat === flat ? this.place(f, lookPitch, 1, want, 0, flat) : this.place(f, lookPitch, this.duck, want)
     let goal = Math.min(want, room)
     const tight = goal < nearest
     if (f.slidesIn) this.squeezed = this.squeezed ? goal < nearest * 1.35 : tight
@@ -206,6 +235,54 @@ export class FollowCam {
     // No room even for the nearest: what stands between it and your back is not drawn.
     if (tight && !f.slidesIn) this.near = Math.max(CAMERA_NEAR, this.distance - f.body - 0.1)
     camera.updateMatrixWorld()
+  }
+}
+
+/**
+ * The free camera glides away from where the one behind you stood, over FOLLOW_OPEN_MS, where the orbit cannot simply
+ * begin there: near a gravity well, whose turn of the picture (scene/wellRoll.ts) ends with the walk. Display only, put
+ * over the rig's own camera and taken off again as followCam is.
+ */
+export class FreeGlide {
+  private left = 0
+  private readonly fromPos = new Vector3()
+  private readonly fromQuat = new Quaternion()
+  private readonly keptPos = new Vector3()
+  private readonly keptQuat = new Quaternion()
+  private readonly shownPos = new Vector3()
+  private applied = false
+
+  /** From the camera as it was drawn: `pos` from the point the view stands on, turned `quat`. */
+  begin(pos: Vector3, quat: Quaternion): void {
+    this.fromPos.copy(pos)
+    this.fromQuat.copy(quat)
+    this.left = 1
+  }
+
+  end(): void { this.left = 0 }
+
+  /** First thing in the rig's frame. A hand that took the camera meanwhile keeps it, from where it was drawn. */
+  restore(camera: Camera): void {
+    if (!this.applied) return
+    this.applied = false
+    if (!camera.position.equals(this.shownPos)) { this.left = 0; return }
+    camera.position.copy(this.keptPos)
+    camera.quaternion.copy(this.keptQuat)
+  }
+
+  /** Last thing in the rig's frame; `at` is the point the view stands on. */
+  apply(camera: Camera, at: Vector3, dt: number): void {
+    if (this.left <= 0) return
+    this.left -= (dt * 1000) / FOLLOW_OPEN_MS
+    if (this.left <= 0) return
+    this.keptPos.copy(camera.position)
+    this.keptQuat.copy(camera.quaternion)
+    const s = smooth01(1 - this.left)
+    this.shownPos.copy(at).add(this.fromPos).lerp(this.keptPos, s)
+    camera.position.copy(this.shownPos)
+    camera.quaternion.copy(this.fromQuat).slerp(this.keptQuat, s)
+    camera.updateMatrixWorld()
+    this.applied = true
   }
 }
 

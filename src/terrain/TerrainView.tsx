@@ -88,8 +88,8 @@ import { FlareFace } from '../hud/flare/FlareFace'
 import { useFlares } from '../store/useFlares'
 import { inventorySyncLine, localFor as inventoryLocalFor, nudgeInventory, useInventorySync } from '../store/inventorySync'
 import { useCyberspace } from '../store/useCyberspace'
-import { closeFollow, following, useFollowView, zoomFollow } from '../store/followView'
-import { openFreeView } from '../store/viewToggle'
+import { closeFollow, following, toolsRest, useFollowView, zoomFollow } from '../store/followView'
+import { letGo } from '../store/viewToggle'
 import { stepCursor } from '../store/cursorStep'
 import { VIEW_ARROW_KEYS } from '../hooks/viewArrows'
 import { FOLLOW_ZOOM_NOTCH } from '../lib/followSettings'
@@ -230,7 +230,7 @@ export function terrainWheel(on: EventTarget): () => void {
     const st = useTerrain.getState()
     if (st.sheet) return
     // Behind you in VIEW the wheel is the camera's: nearer, farther, and past the farthest it lets go of you.
-    if (following()) { acc = 0; if (e.deltaY !== 0 && !zoomFollow(FOLLOW_ZOOM_NOTCH ** Math.max(-1, Math.min(1, (e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1)) / 100)))) openFreeView(); return }
+    if (following()) { acc = 0; if (e.deltaY !== 0 && !zoomFollow(FOLLOW_ZOOM_NOTCH ** Math.max(-1, Math.min(1, (e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1)) / 100)))) letGo(); return }
     // While the placing cards are up the wheel does nothing: a stray turn never swaps the piece being placed or ends it
     // (owner, 2026-12-11: "i imagine an errant scrollwheel would kick you out unexpectedly too").
     if (placingOverBar()) { acc = 0; return }
@@ -826,8 +826,11 @@ export function terrainPointer(on: EventTarget): () => void {
     // #1135: a tap mined, and in LIVE a mine publishes), nor opens a shard under it, nor takes the mouse back from the
     // cards. E and the cards' own button place.
     if (mainPlacing()) { terrainInput.swallowTap = true; return }
+    // The camera still on its way back into your eye from VIEW: a press mines and places nothing (store/followView.ts toolsRest).
+    const rests = toolsRest()
     // The mouse captured (terrainMouseLock): a click mines and a right click places at the cross.
     if (e.pointerType === 'mouse' && mouseLocked()) {
+      if (rests) return
       // The swarm pod in hand and no block to take: held, the left button is F (smashRun.ts holdSmash: LAUNCH).
       // Not a tap: nothing under the cross opens (a shard's card) as it fires.
       // Its own only if it started one (not one F already holds).
@@ -845,6 +848,7 @@ export function terrainPointer(on: EventTarget): () => void {
     // Freed with Esc: a click on the scene captures the mouse again, and does nothing else.
     // R3F hears the same press below the window: it is swallowed there, so no shard under the pointer opens (scene/TapOccluder.tsx).
     if (e.pointerType === 'mouse' && e.button === 0 && lockWanted() && !mouseLocked()) { terrainInput.swallowTap = true; recapture(c); return }
+    if (rests) return
     if (e.pointerType === 'mouse' && e.button === 2) { terrainInput.action = { kind: 'place', at: ndc(c, e.clientX, e.clientY) }; return }
     if (e.pointerType === 'mouse' && e.button !== 0) return
     press = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0, t: performance.now(), canvas: c }
@@ -958,6 +962,7 @@ export function developHere(key: string | null): boolean {
  * develops the chunk instead, and the flash is the bright one.
  */
 export function holdSurvey(): void {
+  if (toolsRest()) return
   if (useSurveyHold.getState().since !== null) return
   const key = surveyTarget()
   // Drawn from the device's copy alone: SURVEY waits for the relay's answer (store/useTerrain.ts surveyWaits), no hold.
@@ -1199,8 +1204,8 @@ useFollowView.subscribe((s, was) => {
  * TERRAIN's keys that act on the blocks where you stand: in MAIN's history each comes back to the latest instead
  * (store/mainHistory.ts). F is SMASH (owner, 2026-12-15), and comes back as the SMASH button does.
  */
-/** TERRAIN's tool keys, which do nothing from behind you in VIEW (store/followView.ts): SMASH, SURVEY, PLACE. */
-const RESTING_CODES = new Set(['KeyF', 'KeyG', 'KeyE'])
+/** TERRAIN's tool keys that do nothing while the tools rest (store/followView.ts toolsRest): SMASH, PLACE, a mine. SURVEY's G keeps what else it does. */
+const RESTING_CODES = new Set(['KeyF', 'KeyE', 'KeyQ'])
 const HISTORY_BACK_CODES = new Set(['KeyF', 'KeyG', 'KeyQ', 'KeyE'])
 
 /**
@@ -1290,12 +1295,13 @@ export function terrainKeys(on: EventTarget): () => void {
       const arrow = VIEW_ARROW_KEYS[e.code]
       if (arrow || e.code === 'KeyQ') {
         take()
-        if (openFreeView() === 'terrain') return
-        if (arrow) stepCursor(arrow); else useCyberspace.getState().adjustScale(1)
+        letGo(() => { if (arrow) stepCursor(arrow); else useCyberspace.getState().adjustScale(1) })
         return
       }
-      if (RESTING_CODES.has(e.code)) { take(); return }
     }
+    // And while the camera is on its way back into your eye, Q with them.
+    const rests = toolsRest()
+    if (rests && RESTING_CODES.has(e.code)) { take(); return }
     if (e.code === 'KeyG') {
       take()
       // Repeats (G held on) do nothing, whatever it began.
@@ -1308,6 +1314,8 @@ export function terrainKeys(on: EventTarget): () => void {
       if (useSavedChunksUi.getState().open) { gQuiet = true; return }
       // The card open: G closes it, and takes the mouse back with no click (owner, 2026-12-03; hooks/useMouseLock.ts closeAndRecapture).
       if (useSurveyCard.getState().open !== null) { closeAndRecapture(closeSurveyCard); return }
+      // From behind you G is only the card's and the chord's: no card opens and nothing is surveyed.
+      if (rests) { gQuiet = true; return }
       gHoldBefore = useSurveyHold.getState().since !== null
       if (cardChunkHere() && st.surveying.length === 0 && !gHoldBefore) pressCard(); else holdSurvey()
       return
@@ -1373,6 +1381,8 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   const folded = usePad((st) => !st.open)
   // VIEW behind you: the tools, the cross and the thing in hand are first person's, and step aside in their places.
   const behind = useFollowView((s) => s.on)
+  // And until the camera is back in your eye after it: they aim through it.
+  const resting = useFollowView((s) => s.on || s.away)
   const loading = useTerrain((s) => s.loading)
   const surveying = useTerrain((s) => s.surveying.length > 0)
   const { target, card, waits } = useSurveyTarget()
@@ -1428,9 +1438,9 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
           regardless of the underlying color"; styles.css .terrain-crosshair, backdrop-filter). Beside the box, not in
           it, with nothing over it that would cut its backdrop off from the scene's canvas. Under it, the tutorial's
           pulse ring (the MINE step), which the reticle's clip paths would cut away. */}
-      <span className={`terrain-crosshair${covered || behind ? ' is-covered' : ''}`} aria-hidden />
+      <span className={`terrain-crosshair${covered || resting ? ' is-covered' : ''}`} aria-hidden />
       <span className="terrain-crosshair-ring" aria-hidden />
-      <div className={`terrainview${covered ? ' is-covered' : ''}${bag ? ' is-bag' : ''}${folded ? ' is-folded' : ''}${behind ? ' is-behind' : ''}`} role="group" aria-label="TERRAIN: block tools" aria-hidden={covered || undefined}>
+      <div className={`terrainview${covered ? ' is-covered' : ''}${bag ? ' is-bag' : ''}${folded ? ' is-folded' : ''}${resting ? ' is-behind' : ''}`} role="group" aria-label="TERRAIN: block tools" aria-hidden={covered || undefined}>
         {/* A SMASH or SURVEY hold's progress round the cross, where you look, not under your thumb (owner, 2026-11-27). */}
         <HoldRing />
         {/* What a smash at the cross would do, just over the ring's place, or beside it on a screen on its side (it stays put whether a ring is up or not). */}

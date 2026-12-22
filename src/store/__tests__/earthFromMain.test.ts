@@ -47,7 +47,8 @@ import { useTerrain } from '../useTerrain'
 import { viewEarth } from '../../hud/HyperspacePanel'
 import { EARTH_SCALE_EXP } from '../../lib/hyperspace/interest'
 import { currentPadMode, recall } from '../padMode'
-import { pressView } from '../viewToggle'
+import { openFreeView, pressView } from '../viewToggle'
+import { following } from '../followView'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { spawnMarkDrawn, spawnPlane } from '../../scene/SpawnMarker'
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
@@ -65,10 +66,10 @@ async function main(before = 0): Promise<void> {
   await settle()
 }
 
-/** RECALL in VIEW's slot (the cursor on EARTH), then the lit VIEW back to MAIN: the pad's own way home. */
+/** RECALL (behind you, owner 2026-12-21), then VIEW back to first person: the pad's own way home. */
 async function recallThenView(): Promise<void> {
   recall()
-  expect(cs().viewing()).toBe(true)
+  expect(following()).toBe(true)
   pressView()
   await settle()
 }
@@ -116,10 +117,18 @@ describe('EARTH from the compass in MAIN (owner phone test of #1230)', () => {
 })
 
 describe('RECALL from a far look (owner, 2026-12-11: "recall from a far look like earth brings you home at the zoom you had before the look, the way X does")', () => {
+  /** A VIEW opened from first person next is at `zoom`: what GO gives back as it closes. */
+  function zoomNext(zoom: number): void {
+    pressView()
+    openFreeView()
+    expect(cs().viewing()).toBe(true)
+    expect(cs().scaleExp).toBe(zoom)
+  }
+
   /** VIEW from MAIN at `zoom` (VIEW opens at the zoom from before TERRAIN). */
   async function viewAtZoom(zoom: number): Promise<void> {
     await main(zoom)
-    pressView()
+    openFreeView()
     await settle()
     expect(cs().viewing()).toBe(true)
     expect(cs().scaleExp).toBe(zoom)
@@ -132,8 +141,10 @@ describe('RECALL from a far look (owner, 2026-12-11: "recall from a far look lik
     expect(cs().scaleExp).toBe(EARTH_SCALE_EXP)
     expect(cs().farLook).toBe(3)
     recall()
-    expect(cs().viewing()).toBe(true)
-    expect(cs().scaleExp).toBe(3)
+    // Behind you, in GO, at its 2^0 (owner, 2026-12-21); the zoom from before EARTH is the one VIEW opens at next.
+    expect(following()).toBe(true)
+    expect(cs().scaleExp).toBe(0)
+    zoomNext(3)
     expect(cs().farLook).toBeNull()
     expect(cs().cursor).toEqual(cs().position)
   })
@@ -145,7 +156,8 @@ describe('RECALL from a far look (owner, 2026-12-11: "recall from a far look lik
     cs().viewAt({ x: 5000n, y: 6000n, z: 7000n }, 0, 'EARTH · A PLACE')
     expect(cs().scaleExp).toBe(EARTH_SCALE_EXP)
     recall()
-    expect(cs().scaleExp).toBe(3)
+    expect(following()).toBe(true)
+    zoomNext(3)
   })
 
   it('a zoom by hand in VIEW, then EARTH, then RECALL: home at the hand zoom, the zoom you had before the look', async () => {
@@ -155,7 +167,8 @@ describe('RECALL from a far look (owner, 2026-12-11: "recall from a far look lik
     await settle()
     expect(cs().farLook).toBe(7)
     recall()
-    expect(cs().scaleExp).toBe(7)
+    expect(following()).toBe(true)
+    zoomNext(7)
   })
 
   it('a zoom by hand in VIEW, then RECALL: the zoom you are at stays', async () => {
@@ -164,7 +177,8 @@ describe('RECALL from a far look (owner, 2026-12-11: "recall from a far look lik
     expect(cs().scaleExp).toBe(7)
     expect(cs().farLook).toBeNull()
     recall()
-    expect(cs().scaleExp).toBe(7)
+    expect(following()).toBe(true)
+    zoomNext(7)
   })
 
   it('a look that keeps the zoom (a SCANNED PLACE), then RECALL: the zoom you are at stays', async () => {
@@ -173,7 +187,8 @@ describe('RECALL from a far look (owner, 2026-12-11: "recall from a far look lik
     cs().viewAt({ x: 5000n, y: 6000n, z: 7000n }, 0, 'SCANNED PLACE')
     expect(cs().farLook).toBeNull()
     recall()
-    expect(cs().scaleExp).toBe(5)
+    expect(following()).toBe(true)
+    zoomNext(5)
   })
 })
 
@@ -208,7 +223,7 @@ describe('EARTH and back with a fresh identity that spawned in ideaspace, nothin
     await settle()
     recall()
     // Home in ideaspace, and EARTH was a far look: at the zoom from before it, TERRAIN's 2^0 (owner, 2026-12-11).
-    expect(cs().viewing()).toBe(true)
+    expect(following()).toBe(true)
     expect(cs().anchorPlane).toBe(1)
     expect(cs().scaleExp).toBe(0)
     expect(spawnMarkDrawn(pubkey, cs().anchorPlane, cs().scaleExp)).toBe(true)

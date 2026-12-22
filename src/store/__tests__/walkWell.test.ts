@@ -189,6 +189,7 @@ function walk(gravity = false): void {
 import { wellField, wellHold, wellView, wellWalker, resetWellHold } from '../wellHold'
 import { sameRoom } from '../../lib/gravityWell/wellRules'
 import { useWellPull } from '../wellPull'
+import { NOW } from '../../lib/gravityWell/wellField'
 import inspector from 'node:inspector'
 
 /** One well of `cores` at `dy` gibsons above the start, in the walker's plane, applied at once. */
@@ -292,6 +293,46 @@ describe('gravity off escapes (§8.12.7)', () => {
     expect(useWalk.getState().gravity).toBe(true)
     expect(wellHold.active).toBe(true)
     expect(wellWalker.grounded).toBe(true)
+  })
+
+  it('the first WALK of a page load, over the void: the well takes the walker and gravity stays on', () => {
+    world(start)
+    wellAbove(6)
+    // As a page loads it: no frame under a well yet, so the field's clock has never run.
+    wellField.io[NOW] = 0
+    useWalk.getState().setGravity(true)
+    useWalk.getState().enter()
+    expect(useWalk.getState().gravity).toBe(true)
+    frames(3000)
+    expect(useWalk.getState().gravity).toBe(true)
+    expect(wellHold.active).toBe(true)
+    expect(wellWalker.onCore).toBe(true)
+  })
+
+  it('a well placed while out of WALK, over the void: WALK again and it takes the walker', () => {
+    world(start)
+    wellAbove(6)
+    walk(true)
+    frames(200)
+    useWalk.getState().exit()
+    wellField.clear()
+    useCyberspace.setState({ position: { ...start }, cursor: { ...start } })
+    clock += 60_000
+    wellAbove(6)
+    useWalk.getState().setGravity(true)
+    useWalk.getState().enter()
+    expect(useWalk.getState().gravity).toBe(true)
+    frames(3000)
+    expect(wellHold.active).toBe(true)
+  })
+
+  it('the first WALK of a page load with no well in reach: gravity goes off as it always has', () => {
+    world(start)
+    wellAbove(40)
+    wellField.io[NOW] = 0
+    walk(true)
+    frames(600)
+    expect(useWalk.getState().gravity).toBe(false)
   })
 
   it('over the void with no well in reach, gravity goes off as it always has', () => {

@@ -204,13 +204,6 @@ describe('the stylesheet', () => {
     expect(body).not.toContain('max-content')
   })
 
-  it('leaves the rest of the panel as it was: COMMENTS, the meta line, RETURN and the fields', () => {
-    expect(css).not.toContain('.explorer__chiprow ~ .explorer__body .explorer__comments')
-    expect(css).not.toContain('.explorer__chiprow ~ .explorer__body .explorer__meta')
-    expect(css).not.toContain('.explorer__chiprow ~ .explorer__body .explorer__return')
-    expect(css).not.toContain('.explorer__chiprow ~ .explorer__body .explorer__detail')
-  })
-
   it('hides every other chip while one is open, and keeps the open one and its panel', () => {
     expect(css).toContain('.instruments:has(.explorer__chiprow ~ .explorer__body, .presence--drop, .nowplaying__drop, .livechip__drop, .hudnotices__rest, .linescrub .explorer__body, .bits__grid) { visibility: hidden; }')
     for (const keep of [

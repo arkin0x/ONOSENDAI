@@ -358,7 +358,9 @@ export function AuroraChip(): JSX.Element | null {
   const wellsOff = useGravityWells((s) => s.off)
   const wellRoom = useGravityWells((s) => s.room?.lookupId ?? '')
   useGravityWells((s) => s.version)
-  const pulled = useWellPull((s) => s.wells.size > 0)
+  // The wells that reach you now, by the walk itself: what the chip counts, and its warning while there is one.
+  const reaching = useWellPull((s) => s.wells.size)
+  const pulled = reaching > 0
   const open = useStatusPanelOpen('auroras')
   const [picking, setPicking] = useState(false)
   const wrap = useRef<HTMLDivElement>(null)
@@ -399,7 +401,8 @@ export function AuroraChip(): JSX.Element | null {
   if (!shown) return null
   const lead = active.find((a) => a.owner === seen) ?? active[0] ?? null
   const things = active.length + wellCount
-  const more = things - 1
+  // Only what is on you is counted: every Aurora of the room, and the wells that reach you where you stand.
+  const more = active.length + reaching - 1
   // A well has no colour: the chip is white for wells alone, and dims while every well here is set aside.
   const tint = sky ?? lead?.color ?? '#ffffff'
   const glowing = active.length > 0 || wellsOn > 0
@@ -424,7 +427,8 @@ export function AuroraChip(): JSX.Element | null {
         {/* The Aurora's Sparkles, the well's circle-letter-g (owner, 2026-12-18), each while its kind is here. */}
         {active.length > 0 && <span className={`aurora-mark${glowing ? '' : ' is-still'}`}><Sparkles size={14} strokeWidth={2.25} aria-hidden /></span>}
         {wellCount > 0 && <span className={`aurora-mark well-mark${wellsOn > 0 ? '' : ' is-still'}`}><CircleLetterG size={14} strokeWidth={2.25} aria-hidden /></span>}
-        {more > 0 && <span className="statchip__plus">+{more}</span>}
+        {/* Its room is kept while there could be a number: one coming as you walk never moves the row. */}
+        {things > 1 && <span className="statchip__plus" style={more > 0 ? undefined : { visibility: 'hidden' }}>+{Math.max(1, more)}</span>}
         {pulled && <TriangleAlert className="pullmark statchip__pull" size={18} strokeWidth={2} aria-hidden />}
       </button>
       {open && (

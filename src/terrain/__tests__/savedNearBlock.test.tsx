@@ -1,8 +1,8 @@
 /**
  * savedNearBlock.test.tsx - "near block X" on a saved chunk's view (owner, 2026-12-21: 'when you examine a saved chunk,
  * we need to put "near block X" right below the "where it is" line. tapping that should open the hyperspace chip to that
- * block'): the station nearest the chunk, as the View panel's STATION finds it (hud/useNearStation.ts), right under
- * WHERE IT IS; a tap puts SAVED away and opens the chip on that block, the view left where it was, the chip open already
+ * block'; 2026-12-22, of the space beside the map: "can we move the block link thing here instead?"): the station
+ * nearest the chunk, as the View panel's STATION finds it (hud/useNearStation.ts), over the big words there; a tap puts SAVED away and opens the chip on that block, the view left where it was, the chip open already
  * or not.
  */
 
@@ -67,16 +67,16 @@ afterEach(() => {
 })
 
 describe('near block X', () => {
-  it('names the nearest block right under WHERE IT IS; a tap closes SAVED and opens the chip on it, the view left alone', async () => {
+  it('names the nearest block beside the map; a tap closes SAVED and opens the chip on it, the view left alone', async () => {
     openSavedChunks(KEY)
     const m = await mount(createElement('div', null, createElement(SavedChunks), createElement(LineScrubber)))
     try {
       expect(textOf(near(m))).toBe('near block 812345')
-      const body = m.all().find((h) => h.props.className === 'survey-card__body')!
-      const kids = body.children.filter((c): c is Host => typeof c !== 'string')
-      const heading = kids.findIndex((c) => textOf(c) === 'WHERE IT IS')
-      expect(heading).toBeGreaterThan(-1)
-      expect(kids[heading + 1]).toBe(near(m))
+      // Beside the map, over the big words (owner, 2026-12-22; where it stands: savedBlockLayout.test.tsx).
+      const side = m.all().find((h) => h.props.className === 'saved-where__side')!
+      const kids = side.children.filter((c): c is Host => typeof c !== 'string')
+      expect(kids.map((c) => c.props.className)).toEqual(['saved-where__near', 'saved-where__facts'])
+      expect(textOf(kids[0]!)).toBe('near block 812345')
       ;(near(m).props.onClick as () => void)()
       await settled()
       expect(useSavedChunksUi.getState().open).toBe(false)
@@ -98,13 +98,13 @@ describe('near block X', () => {
     } finally { await m.unmount() }
   })
 
-  it('names none while the line syncs, its line kept, and cannot be tapped', async () => {
+  it('names none while the line syncs: its place is there, empty', async () => {
     useHyperspace.setState({ sync: { ...READY, status: 'syncing', loaded: 45, total: 100 } })
     openSavedChunks(KEY)
     const m = await mount(createElement(SavedChunks))
     try {
-      expect(textOf(near(m))).toBe('near block (line syncing 45%)')
-      expect(near(m).props.disabled).toBe(true)
+      expect(near(m)).toBeUndefined()
+      expect(textOf(m.all().find((h) => h.props.className === 'saved-where__near')!)).toBe('')
       expect(openScrubberAt(5)).toBe(false)
       expect(useHyperspace.getState().scrubHeight).toBeNull()
     } finally { await m.unmount() }

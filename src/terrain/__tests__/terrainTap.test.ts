@@ -13,6 +13,7 @@ import { tapScene, usePad } from '../../store/usePad'
 import { terrainPointer } from '../TerrainView'
 import { terrainInput } from '../terrainInput'
 import { useCyberspace } from '../../store/useCyberspace'
+import { useFollowView } from '../../store/followView'
 
 /** A stand-in for the scene's canvas: what the handler reads of an event's target. */
 class FakeCanvas extends EventTarget {
@@ -57,6 +58,25 @@ describe('a tap on the scene', () => {
       stop()
       useTerrain.setState({ active: false })
     }
+  })
+
+  it('on the camera\'s way back into your eye from VIEW mines nothing, and once it is home it does (review of #1396)', () => {
+    useTerrain.setState({ active: true })
+    const canvas = new FakeCanvas()
+    const stop = terrainPointer(canvas)
+    try {
+      terrainInput.action = null
+      useFollowView.setState({ away: true })
+      tap(canvas)
+      expect(terrainInput.action).toBeNull()
+      // Down while it is still coming, up when it is home: a press made on the picture from behind is not a mine.
+      press(canvas, 'pointerdown', 100, 100)
+      useFollowView.setState({ away: false })
+      press(canvas, 'pointerup', 100, 100)
+      expect(terrainInput.action).toBeNull()
+      tap(canvas)
+      expect(terrainInput.action).toMatchObject({ kind: 'mine' })
+    } finally { terrainInput.action = null; useFollowView.setState({ away: false }); useTerrain.setState({ active: false }); stop() }
   })
 
   it('with the placing cards up over MAIN does nothing (review of #1135: it mined, and in LIVE a mine publishes)', () => {

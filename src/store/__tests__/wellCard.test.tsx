@@ -43,7 +43,7 @@ import { leaveTerrain, switchMode } from '../padMode'
 import { pressView } from '../viewToggle'
 import { CORE_BLOCK, wellKey, type Well } from '../../lib/gravityWell/wellRules'
 import { COMPILER_ID } from '../../lib/terrain/terrainDb'
-import { mount } from '../../test/elementRoot'
+import { mount, textOf } from '../../test/elementRoot'
 import { WellPlaceCard } from '../../hud/WellPlaceCard'
 import { AuroraChip } from '../../hud/AuroraChip'
 import { setStatusPanel } from '../../hud/statusPanels'
@@ -236,6 +236,21 @@ describe('the red triangle while a well pulls you (owner, 2026-12-20: "I want a 
     useWellPull.setState({ wells: new Set([wellKey(wells[0]), wellKey(wells[2])]) }); await settle()
     expect(places().map((h) => h.children.length)).toEqual([1, 0, 1])
     expect(places().map((h) => h.props['aria-label'])).toEqual(['Pulling you', undefined, 'Pulling you'])
+    await m.unmount()
+  })
+
+  it('the chip counts only the wells that reach you now, and keeps the room of the number while there could be one', async () => {
+    const m = await mount(createElement(AuroraChip))
+    const plus = (): { text: string; hidden: boolean } => {
+      const h = m.all().find((x) => x.props.className === 'statchip__plus')!
+      return { text: textOf(h), hidden: (h.props.style as { visibility?: string } | undefined)?.visibility === 'hidden' }
+    }
+    // Three wells in the room: none reaches, one, two, all three.
+    expect(plus().hidden).toBe(true)
+    for (const [n, text, hidden] of [[1, '+1', true], [2, '+1', false], [3, '+2', false], [0, '+1', true]] as const) {
+      useWellPull.setState({ wells: new Set(wells.slice(0, n).map(wellKey)) }); await settle()
+      expect(plus()).toEqual({ text, hidden })
+    }
     await m.unmount()
   })
 

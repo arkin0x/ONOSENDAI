@@ -50,6 +50,7 @@ vi.mock('../../lib/chains', async (importOriginal) => ({
   watchAuthor: vi.fn(() => () => {}),
 }))
 
+import { following } from '../followView'
 import { useCyberspace } from '../useCyberspace'
 import { useBuilder } from '../useBuilder'
 import { useShards } from '../useShards'
@@ -109,7 +110,7 @@ describe('a mode switched off', () => {
   it('VIEW off: ?mode=view still opens VIEW', () => {
     setList(['walk', 'hop', 'view', 'build', 'scan'], ['view'])
     expect(applyArrivalMode('view')).toBe(true)
-    expect(currentPadMode()).toBe('view')
+    expect(following()).toBe(true)
   })
 
 })

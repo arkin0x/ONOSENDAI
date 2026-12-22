@@ -99,10 +99,10 @@ for (const size of SIZES) for (const look of LOOKS) {
     const fly = (v) => page.evaluate((v) => { window.__fly.speed = v }, v)
     const bare = (on) => page.evaluate((on) => document.body.classList.toggle('bare', on), on)
 
-    // Out of WALK, with the view zoomed to 2^e.
+    // In VIEW, with the view zoomed to 2^e.
     const zoom = (e) => page.evaluate(async (e) => {
       const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
-      if (cs.getState().walking) { (await import('/src/store/useWalk.ts')).useWalk.getState().exit(); await new Promise((r) => setTimeout(r, 2500)) }
+      if (cs.getState().walking) { (await import('/src/store/padMode.ts')).switchMode('view'); await new Promise((r) => setTimeout(r, 2500)) }
       cs.setState({ scaleExp: e })
     }, e)
 
@@ -150,6 +150,10 @@ for (const size of SIZES) for (const look of LOOKS) {
     await zoom(0); await page.waitForTimeout(4000); await bare(true); await shoot('orbit')
     await zoom(4); await page.waitForTimeout(2500); await shoot('orbit-2^4')
     await fly(24); await page.waitForTimeout(3000); await shoot('orbit-2^4-24')
+    // The other plane, back at a gibson's zoom.
+    await fly(0); await zoom(0)
+    await page.evaluate(async () => { const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace; const p = cs.getState().plane === 0 ? 1 : 0; cs.setState({ plane: p, anchorPlane: p }) })
+    await page.waitForTimeout(4000); await shoot('other-plane')
   } finally { await browser.close() }
 }
 if (COST) writeFileSync(`${OUT}/costs.json`, JSON.stringify(costs, null, 1))

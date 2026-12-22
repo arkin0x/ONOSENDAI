@@ -31,9 +31,11 @@ const LIFE = 2.4
 const FADE_IN = 0.1
 const FADE_OUT = 0.5
 /** A streak is as long as it goes in TRAIL seconds, within these, gibsons. */
-const TRAIL = 0.09
-const SHORTEST = 0.3
-const LONGEST = 4
+const TRAIL = 0.07
+const SHORTEST = 0.2
+const LONGEST = 3
+/** And no two alike: each this share of that length or more. */
+const SHARE = 0.3
 /** The share of them that begin in view, and how near the middle of it, as a share of half its width. */
 const IN_VIEW = 0.75
 const AIM = 0.22
@@ -46,6 +48,9 @@ const EASE_S = 0.2
 const FULL_PULL = 0.7
 /** A jump of the point it is measured from longer than this is not a step: every streak is let go. */
 const TELEPORT = 48
+
+/** How fast a streak's way turns into the pull, a share a second. */
+const STEER = 9
 
 /** Something in 0 to 1. */
 export type Rand = () => number
@@ -67,6 +72,8 @@ export class WellCurrent {
   private readonly v: Float64Array
   /** Seconds lived; below 0, not begun: the wait before it does. */
   private readonly age: Float64Array
+  /** Its share of the length its speed gives it. */
+  private readonly share: Float64Array
   private readonly q: V3 = vec3()
   private readonly G: V3 = vec3()
   private readonly none: V3 = vec3()
@@ -81,6 +88,7 @@ export class WellCurrent {
     this.p = new Float64Array(cap * 3)
     this.v = new Float64Array(cap * 3)
     this.age = new Float64Array(cap)
+    this.share = new Float64Array(cap)
     this.clear()
   }
 
@@ -127,19 +135,33 @@ export class WellCurrent {
       }
       q[0] = p[j]; q[1] = p[j + 1]; q[2] = p[j + 2]
       field.gravityAt(q, plane, this.none, G)
-      for (let c = 0; c < 3; c++) { v[j + c] += G[c] * CURRENT_G * dt; p[j + c] += v[j + c] * dt; q[c] = p[j + c] }
+      for (let c = 0; c < 3; c++) v[j + c] += G[c] * CURRENT_G * dt
+      this.steer(j, dt)
+      for (let c = 0; c < 3; c++) { p[j + c] += v[j + c] * dt; q[c] = p[j + c] }
       const age = (this.age[i] += dt)
       const away = field.coresAway(q, plane)
       if (age >= LIFE || away <= 1) { this.age[i] = -1e-6 - this.rand() * 0.25; continue }
       let a = Math.min(1, age / FADE_IN) * Math.min(1, (LIFE - age) / FADE_OUT) * Math.min(1, (away - 1) / (CORE_FADE - 1))
       a *= this.show
       const s = Math.sqrt(v[j] * v[j] + v[j + 1] * v[j + 1] + v[j + 2] * v[j + 2])
-      const long = s > 1e-6 ? Math.min(LONGEST, Math.max(SHORTEST, s * TRAIL)) / s : 0
+      const long = s > 1e-6 ? (Math.min(LONGEST, Math.max(SHORTEST, s * TRAIL)) * this.share[i]) / s : 0
       const n = this.live++
       for (let c = 0; c < 3; c++) { this.head[3 * n + c] = p[j + c]; this.tail[3 * n + c] = p[j + c] - v[j + c] * long }
       this.alpha[n] = a
     }
     return this.live > 0
+  }
+
+  /** A streak's way turned into the pull (`G`), as fast as it went: it falls into the core, never swinging past it. */
+  private steer(j: number, dt: number): void {
+    const { v, G } = this
+    const g = Math.sqrt(G[0] * G[0] + G[1] * G[1] + G[2] * G[2])
+    const s = Math.sqrt(v[j] * v[j] + v[j + 1] * v[j + 1] + v[j + 2] * v[j + 2])
+    if (g < 1e-4 || s < 1e-6) return
+    const share = 1 - Math.exp(-dt * STEER)
+    for (let c = 0; c < 3; c++) v[j + c] += ((G[c] / g) * s - v[j + c]) * share
+    const now = Math.sqrt(v[j] * v[j] + v[j + 1] * v[j + 1] + v[j + 2] * v[j + 2])
+    if (now > 1e-6) for (let c = 0; c < 3; c++) v[j + c] *= s / now
   }
 
   /** Streak `i` let go behind you: up the current from your eye, to one side of it, already going past you. */
@@ -169,6 +191,7 @@ export class WellCurrent {
     this.p[j] = eye[0] - x * back + ax * c + bx * s
     this.p[j + 1] = eye[1] - y * back + ay * c + by * s
     this.p[j + 2] = eye[2] - z * back + az * c + bz * s
+    this.share[i] = SHARE + (1 - SHARE) * this.rand()
     const v0 = 8 + speed * (1.05 + 0.4 * this.rand())
     this.v[j] = x * v0; this.v[j + 1] = y * v0; this.v[j + 2] = z * v0
     return true

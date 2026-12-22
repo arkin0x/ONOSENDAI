@@ -21,10 +21,10 @@ import { useCyberspace } from '../store/useCyberspace'
 import { wellField, wellHold, wellWalker } from '../store/wellHold'
 
 /** How many streaks, and on a touch screen. */
-export const STREAKS = 96
-export const STREAKS_TOUCH = 64
+export const STREAKS = 180
+export const STREAKS_TOUCH = 120
 /** The strongest a streak ever is. */
-const ALPHA = 0.72
+const ALPHA = 0.8
 
 const VERTEX = `
 attribute vec3 aHead;
@@ -42,10 +42,11 @@ void main() {
   float l = length(side);
   side = l > 1e-9 ? side / l : vec3(1.0, 0.0, 0.0);
   float away = length(c);
-  // As wide as it is, and never thinner than a pixel and a half on screen: a hair far off would crawl.
-  c += side * position.x * max(uWide, uPx * away * 0.75);
+  // As wide as it is, but on screen never under a pixel and a half (a hair far off would crawl) nor over three (near,
+  // it would be a beam, not a shimmer).
+  c += side * position.x * clamp(uWide, uPx * away * 0.75, uPx * away * 1.5);
   vP = position.xy;
-  vA = aAlpha * smoothstep(uWide * 40.0, uWide * 110.0, away);
+  vA = aAlpha * smoothstep(uWide * 80.0, uWide * 200.0, away);
   gl_Position = projectionMatrix * vec4(c, 1.0);
 }`
 const FRAGMENT = `

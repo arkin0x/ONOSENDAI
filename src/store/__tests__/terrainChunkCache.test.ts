@@ -678,7 +678,7 @@ describe('review of #1086: what is written', () => {
 })
 
 describe('while the field leans ahead (terrain/ahead.ts)', () => {
-  afterEach(() => resetAhead())
+  afterEach(() => { resetAhead(); useCyberspace.setState({ walking: false }) })
 
   it('what the device kept ahead is drawn on arriving, its key worked out in turn, once a chunk however often you step', async () => {
     const { base, airs, s } = await atHead()
@@ -700,6 +700,8 @@ describe('while the field leans ahead (terrain/ahead.ts)', () => {
     const cache = reload(), load = cache.load.bind(cache)
     cache.load = (...a) => { loads++; return load(...a) }
     lean()
+    // It leans only while you walk or fly.
+    useCyberspace.setState({ walking: true })
     void readNear(true)
     for (let i = 0; i < 20; i++) { void readNear(); await settle(15) }
     await syncTerrain()

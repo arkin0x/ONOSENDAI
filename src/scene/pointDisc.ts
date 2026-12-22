@@ -48,6 +48,7 @@ const vertexShader = /* glsl */ `
   uniform float uMaxPx;
   uniform float uDpr;
   uniform float uBufferHeight;
+  uniform float uViewShare;
 
   varying vec3 vColor;
   varying float vPx;
@@ -71,6 +72,9 @@ const vertexShader = /* glsl */ `
     // ratio, since gl_PointSize is in drawing-buffer pixels.
     float attenuation = uBufferHeight * projectionMatrix[1][1] * 0.5 / max(-mv.z, 0.0001);
     vPx = clamp(uSize * attenuation, uMinPx * uDpr, uMaxPx * uDpr);
+    // In a picture smaller than the screen (discView), smaller by as much, but never too small to show. (On a line of its
+    // own: FarShardDots.tsx puts its own size in place of the line above.)
+    vPx = max(vPx * uViewShare, min(vPx, 1.5));
 
     gl_PointSize = vPx;
     gl_Position = projectionMatrix * mv;
@@ -123,6 +127,13 @@ ${HEADLAMP_DISTANCE_GLSL}
 `
 
 /**
+ * The height of the picture being drawn as a share of the screen's, one uniform every disc material shares: 1, but while
+ * a gravity well's reflection is drawn (scene/wellMirror.ts), whose faces are far smaller than the screen. GL points are
+ * sized in pixels, so without it a dot would cover several times its place there.
+ */
+export const discView = { value: 1 }
+
+/**
  * A material for one family of points. The geometry must carry `aColor`;
  * `withDiscColors` puts it there beside the `color` every other material reads.
  * With `headlamp`, the points dim with distance as the world's faces do
@@ -144,6 +155,7 @@ export function createDiscMaterial(profile: DiscProfile, opacity: number, headla
       uOpacity: { value: opacity },
       uDpr: { value: 1 },
       uBufferHeight: { value: 1000 },
+      uViewShare: discView,
       uHeadlamp: headlamp ? headlampUniforms.uHeadlamp : HEADLAMP_NEVER,
       uHeadlampReach: headlampUniforms.uHeadlampReach,
       // three fills these from the scene's fog every frame (material.fog).

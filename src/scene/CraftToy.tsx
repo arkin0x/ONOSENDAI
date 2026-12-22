@@ -6,7 +6,7 @@
 import { useEffect, useMemo } from 'react'
 import { Group } from 'three'
 import { onePiece } from '../lib/materials/craft/one'
-import { craftMark, craftMaterials, craftMeshes, HAND_LOOK } from '../terrain/craftMaterial'
+import { craftMaterials, craftMeshes, HAND_LOOK } from '../terrain/craftMaterial'
 
 export function CraftToy({ id }: { id: number }): JSX.Element {
   const wear = useMemo(() => craftMaterials({ look: HAND_LOOK }), [])
@@ -17,7 +17,6 @@ export function CraftToy({ id }: { id: number }): JSX.Element {
     // In render axes about its middle, as its card's shape is (materialShape.ts).
     g.scale.set(1, 1, -1)
     for (const m of craftMeshes(onePiece(id)!, wear)) {
-      if (craftMark(m)?.far) { m.geometry.dispose(); continue }
       m.position.set(-0.5, -0.5, -0.5)
       m.frustumCulled = false
       m.onBeforeRender = () => wear.turnTo(m)

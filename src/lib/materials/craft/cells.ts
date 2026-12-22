@@ -7,10 +7,13 @@
  * so does every device. Pure: runs in the blocks worker.
  */
 
+import { materialsOn } from '../released'
 import { add, AX, axisOf, DIRS, mul, sub, type V } from './kit'
 
 export const HULL = 64, CHROME = 65, GLASS = 66, STRUT = 67, COIL = 68, THRUSTER = 69, LENS = 70
-export const crafted = (id: number): boolean => id >= HULL && id <= LENS
+const ON = materialsOn()
+/** Whether a block has a crafted shape of its own. Never, where materials are off (lib/materials/released.ts). */
+export const crafted = (id: number): boolean => ON && id >= HULL && id <= LENS
 
 /** Cells read round the chunk (or the one cell) being built. */
 export const PAD = 8
@@ -24,6 +27,8 @@ export interface CraftField {
   blocks: Uint8Array
   /** Where its lowest corner is in cyberspace, each axis taken modulo 256: patterns follow the place, in small numbers. */
   at: V
+  /** How it is asked for: 'far' the solid part for the middle distance (no threads, fittings or cuts), 'plain' sealed blocks alone. Its whole shapes when absent. */
+  look?: 'far' | 'plain'
 }
 
 export const fieldSide = (side: number): number => side + 2 * PAD
@@ -50,11 +55,12 @@ export class Cells {
   private readonly cls = new Map<number, Cls>()
   private readonly slabs = new Map<number, Shape>()
   private readonly shapes = new Map<number, Shape>()
+  private readonly ways = new Map<number, V>()
 
   /** `see` marks the ids that are seen or walked through (blocks.ts clearTable): glass and water are not rock to lean on. */
   constructor(readonly field: CraftField, private readonly see: Uint8Array) { this.n = fieldSide(field.side) }
 
-  private index(p: V): number {
+  index(p: V): number {
     const n = this.n, x = p[0] + PAD, y = p[1] + PAD, z = p[2] + PAD
     return x < 0 || y < 0 || z < 0 || x >= n || y >= n || z >= n ? -1 : x + n * (z + n * y)
   }
@@ -172,6 +178,13 @@ export class Cells {
 
   /** The way a Thruster fires: a bank fires one way, the way most of its cells near this one can. */
   fires(p: V): V {
+    const i = this.index(p)
+    let d = this.ways.get(i)
+    if (!d) this.ways.set(i, (d = this.vote(p)))
+    return d
+  }
+
+  private vote(p: V): V {
     const order = [DIRS[2], DIRS[3], DIRS[0], DIRS[1], DIRS[4], DIRS[5]]
     const votes = order.map(() => 0)
     for (let y = -2; y <= 2; y++) for (let z = -2; z <= 2; z++) for (let x = -2; x <= 2; x++) {

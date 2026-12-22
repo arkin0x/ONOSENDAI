@@ -4,12 +4,23 @@
  */
 
 import { crafted, fieldSide, PAD, type CraftField } from './cells'
+import { materialsOn } from '../released'
 import { aroundIndex } from '../../terrain/light'
 
 /** Whether a chunk holds any crafted block. */
 export function hasCraft(blocks: Uint8Array): boolean {
+  if (!materialsOn()) return false
   for (let i = 0; i < blocks.length; i++) if (crafted(blocks[i])) return true
   return false
+}
+
+const holds = new WeakMap<object, { blocks: Uint8Array; version: number; any: boolean }>()
+/** Whether a loaded chunk does, looked for once for each version of its blocks. */
+export function slotHasCraft(slot: { blocks: Uint8Array | null; version: number }): boolean {
+  if (!slot.blocks) return false
+  let h = holds.get(slot)
+  if (!h || h.blocks !== slot.blocks || h.version !== slot.version) holds.set(slot, (h = { blocks: slot.blocks, version: slot.version, any: hasCraft(slot.blocks) }))
+  return h.any
 }
 
 /** A chunk's place modulo 256, for the patterns that follow it. */

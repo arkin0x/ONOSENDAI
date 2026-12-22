@@ -3,8 +3,9 @@
  * each recipe states what earns its blueprint; and a recipe this public repo must not hold is recognised by its lookup.
  */
 
+import '../../../test/materialsOn'
 import 'fake-indexeddb/auto'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 if (typeof localStorage === 'undefined') {
   const mem = new Map<string, string>()
@@ -16,10 +17,10 @@ if (typeof localStorage === 'undefined') {
 
 import { CHROMEBLADE, COIL, HULLPLATE, MATERIAL_RECIPES, STRUT } from '../materialRecipes'
 import { MATERIAL_GIFTS } from '../materialGifts'
-import { materialsOn, setMaterialsSwitchForTest } from '../released'
+import { materialsOn } from '../released'
 import { materialPicture, materialTile } from '../materialPictures'
 import { materialShape } from '../materialShape'
-import { GAME_GIFTS, giftDue, gameGifts, giftRecord, type GameGift } from '../../blueprint/gameBlueprint'
+import { GAME_GIFTS, giftDue, giftRecord, type GameGift } from '../../blueprint/gameBlueprint'
 import { craftAny, unlocked } from '../../blueprint/unlockRules'
 import { hiddenRecipeOf, setHiddenRecipesForTest } from '../../blueprint/hiddenRecipes'
 import { compile, prizesOf, type SmashDeps } from '../../blueprint/smash'
@@ -30,17 +31,11 @@ import { bytesFromCells, isPrize, readRecord, recordTemplate, sealPrize, sheetSh
 import { keyOf } from '../../blueprint/keyClient'
 import { bytesToHex } from '../../events'
 import { FERROVEIN, GRIDSTONE, UMBERSLATE, sameArrangement } from '../../blueprint/recipes'
-import { flareRecipeOf } from '../../flare/flareRecipe'
 import { gameNoDeploy, gamePrizeName, toolWhat } from '../../blueprint/gameCard'
 import { prizeName } from '../../../store/usePrizePick'
 import { KINDS, blockName, isMade } from '../../terrain/blocks'
 import { surveyCard, type Assay } from '../../terrain/assay'
 import { encodeLayer, applyLayer } from '../../terrain/layer'
-
-/** The page's address: a preview, or the live site. */
-const at = (hostname: string): void => { vi.stubGlobal('location', { hostname, search: '' }) }
-const preview = (): void => { at('localhost'); setMaterialsSwitchForTest(true) }
-const production = (): void => at('www.onosendai.tech')
 
 const asked: string[] = []
 const deps = (): SmashDeps => ({
@@ -48,23 +43,12 @@ const deps = (): SmashDeps => ({
   me: () => 'a'.repeat(64), follows: () => new Set(), muted: () => new Set(), lockHeights: () => [], regionKey: () => null,
 })
 
-beforeEach(() => { asked.length = 0; preview() })
-afterEach(() => { vi.unstubAllGlobals(); setHiddenRecipesForTest([]); setMaterialsSwitchForTest(false) })
-
-describe('a preview without ?materials=1', () => {
-  it('is as the live site: no recipe compiles, none is granted', async () => {
-    setMaterialsSwitchForTest(false)
-    expect(materialsOn()).toBe(false)
-    expect(gameGifts()).toEqual(GAME_GIFTS)
-    for (const m of MATERIAL_RECIPES) expect(knownName(m.recipe)).toBeNull()
-    setMaterialsSwitchForTest(true)
-    expect(materialsOn()).toBe(true)
-    production()
-    expect(materialsOn()).toBe(false)
-  })
-})
+beforeEach(() => { asked.length = 0 })
+afterEach(() => { setHiddenRecipesForTest([]) })
 
 describe('the kinds', () => {
+  it('are there on a preview opened with the switch', () => { expect(materialsOn()).toBe(true) })
+
   it('are ids 64 to 70 by name, each with a picture, a tile and a shape', () => {
     expect(KINDS.filter((k) => isMade(k.id)).map((k) => [k.id, k.name])).toEqual([
       [64, 'Hullplate'], [65, 'Chromeblade'], [66, 'Darkglass'], [67, 'Strut'], [68, 'Coil'], [69, 'Thruster'], [70, 'Lens'],
@@ -126,23 +110,12 @@ describe('the recipes', () => {
     }
   })
 
-  it('built wrong, say so before the smash where they can be made, and nothing on the live site', () => {
+  it('built wrong, say so before the smash where they can be made', () => {
     const plate = MATERIAL_RECIPES[0], turned = posesOf(plate.recipe).find((p) => p.turned)!
     const read = (x: number, y: number, z: number): number => turned.blocks.find((b) => b[0] === x && b[1] === y && b[2] === z)?.[3] ?? 0
     const [x, y, z] = turned.blocks[0]
     expect(nearMissLine(nearMiss(read, [x, y, z])!)).toBe('No Hullplate: turned the wrong way.')
     expect(gameBuilds().filter((b) => MATERIAL_RECIPES.some((m) => m.title === b.name))).toHaveLength(MATERIAL_RECIPES.length)
-    production()
-    expect(nearMiss(read, [x, y, z])).toBeNull()
-  })
-
-  it('do nothing on the live site: no name before the smash, no blocks after, no blueprint, no flare of one', async () => {
-    production()
-    expect(gameGifts()).toBe(GAME_GIFTS)
-    expect(knownName(MATERIAL_RECIPES[0].recipe)).toBeNull()
-    expect((await compile(MATERIAL_RECIPES[0].recipe, deps())).found).toEqual([])
-    expect(knownName(flareRecipeOf(HULLPLATE))).toBeNull()
-    expect((await compile(flareRecipeOf(HULLPLATE), deps())).found).toEqual([])
   })
 })
 

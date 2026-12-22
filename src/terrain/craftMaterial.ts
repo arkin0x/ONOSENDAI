@@ -27,7 +27,7 @@ import { DITHER_GLSL } from '../game/occlusion'
 import { DISTANCE_FLOOR, FALL_SHARE, NEAR_SHARE } from '../scene/headlamp'
 import { BYTES, EMIT_SCALE, FLOATS, LAMP_REACH, LAMP_SCALE, SIGNED, type CraftFacets } from '../lib/materials/craft/kit'
 import type { CraftPiece } from '../lib/materials/craft/build'
-import { acquireSky, releaseSky } from '../lib/ships/skiff/sky'
+import { bakeSky, releaseSky } from '../lib/ships/skiff/sky'
 import { skiffQuality, skiffStruggles } from '../lib/ships/skiff/quality'
 import { SOUND } from '../lib/ships/skiff/sound'
 
@@ -367,26 +367,24 @@ void main() {
 
 export interface CraftPair { solid: ShaderMaterial; glass: ShaderMaterial }
 
-/** The pictures of the sky, one set for every craft material alive, taken when the first is made and given back with the last. */
+/**
+ * The pictures of the sky, one set for every craft material there is: worked out a little at a time from the first one
+ * made (lib/ships/skiff/sky.ts bakeSky), with the simple look until they are in, and kept for the rest of the visit.
+ */
 const sky = { uSky0: { value: null as CubeTexture | null }, uSky1: { value: null as CubeTexture | null }, uSky2: { value: null as CubeTexture | null }, uSimple: { value: 1 } }
-let users = 0
-let holding = false
+let asked = false
 function takeSky(): void {
-  users++
-  if (holding || skiffQuality() === 'simple') return
-  const maps = acquireSky()
-  sky.uSky0.value = maps[0]; sky.uSky1.value = maps[1]; sky.uSky2.value = maps[2]
-  sky.uSimple.value = 0
-  holding = true
-}
-function giveSky(): void {
-  if (--users > 0) return
-  dropSky()
+  if (asked || skiffQuality() === 'simple') return
+  asked = true
+  bakeSky((maps) => {
+    if (skiffQuality() === 'simple') { releaseSky(); return }
+    sky.uSky0.value = maps[0]; sky.uSky1.value = maps[1]; sky.uSky2.value = maps[2]
+    sky.uSimple.value = 0
+  })
 }
 function dropSky(): void {
+  if (sky.uSimple.value === 1) return
   sky.uSimple.value = 1
-  if (!holding) return
-  holding = false
   sky.uSky0.value = sky.uSky1.value = sky.uSky2.value = null
   releaseSky()
 }
@@ -447,7 +445,7 @@ export function craftMaterials(o: CraftOptions = {}): LooseCraft {
     uTurn.value.setFromMatrix4(turn)
     p.solid.uniformsNeedUpdate = p.glass.uniformsNeedUpdate = true
   }
-  return { ...p, turnTo, showCell: (x, y, z, half) => { uCell.value.set(x, y, z, half) }, dispose: () => { p.solid.dispose(); p.glass.dispose(); giveSky() } }
+  return { ...p, turnTo, showCell: (x, y, z, half) => { uCell.value.set(x, y, z, half) }, dispose: () => { p.solid.dispose(); p.glass.dispose() } }
 }
 
 /**
@@ -465,7 +463,7 @@ export function fieldCraft(shared: Record<string, IUniform>, edgeHash: string, c
       solid.uniforms = glass.uniforms = { ...shared, ...look, ...own }
       return { solid, glass }
     },
-    dispose: () => { first.solid.dispose(); first.glass.dispose(); giveSky() },
+    dispose: () => { first.solid.dispose(); first.glass.dispose() },
   }
 }
 
@@ -486,24 +484,20 @@ export function craftGeometry(f: CraftFacets): BufferGeometry {
   return g
 }
 
-/** Past this many blocks from the eye a chunk's crafted pieces are drawn plainer (build.ts CraftPiece `far`), and under the first they are drawn whole again. */
-export const CRAFT_FAR: readonly [near: number, far: number] = [32, 40]
-
-/** Whether a mesh is a crafted chunk's, and which: `far` true for the plainer one, false for the whole one, null for the glass, which is the same at any distance. */
-export interface CraftMark { glass: boolean; far: boolean | null }
+/** Whether a mesh is a crafted chunk's, and which: its glass or its metal. */
+export interface CraftMark { glass: boolean }
 export const craftMark = (m: Mesh): CraftMark | null => (m.userData.craft as CraftMark | undefined) ?? null
 
-/** A piece's meshes: its metal, its metal for a distance (hidden), and its glass, drawn after everything solid. */
+/** A piece's meshes: its metal, and its glass, drawn after everything solid. */
 export function craftMeshes(piece: CraftPiece, wear: CraftPair): Mesh[] {
   const out: Mesh[] = []
-  for (const [facets, material, mark] of [[piece.solid, wear.solid, { glass: false, far: false }], [piece.far, wear.solid, { glass: false, far: true }], [piece.glass, wear.glass, { glass: true, far: null }]] as const) {
+  for (const [facets, material, glass] of [[piece.solid, wear.solid, false], [piece.glass, wear.glass, true]] as const) {
     if (!facets.indices.length) continue
     const g = craftGeometry(facets)
     g.computeBoundingSphere()
     const m = new Mesh(g, material)
-    m.userData.craft = mark
-    m.renderOrder = mark.glass ? 1 : 0
-    m.visible = mark.far !== true
+    m.userData.craft = { glass } satisfies CraftMark
+    m.renderOrder = glass ? 1 : 0
     out.push(m)
   }
   return out

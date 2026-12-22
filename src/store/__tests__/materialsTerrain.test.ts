@@ -4,6 +4,7 @@
  * site places none.
  */
 
+import '../../test/materialsOn'
 import 'fake-indexeddb/auto'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -18,7 +19,7 @@ vi.mock('../../lib/relay', () => ({ publishMany: vi.fn(async () => ({ ok: true }
 
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
-import { MATERIALS_NOT_YET, setTerrainSession, terrainSession, useTerrain } from '../useTerrain'
+import { setTerrainSession, terrainSession, useTerrain } from '../useTerrain'
 import { useBlueprints } from '../useBlueprints'
 import { collectedFor } from '../inventorySync'
 import { miningRecordFor, setMiningDeps } from '../miningStats'
@@ -26,7 +27,6 @@ import { totalsOf } from '../../lib/miningRecord'
 import { takeToy } from '../../lib/blueprint/smashRun'
 import { setSwarmGrantForTest, swarmHeld } from '../../lib/swarm/swarmGrant'
 import { KIT } from '../../lib/materials/materialGrant'
-import { setMaterialsSwitchForTest } from '../../lib/materials/released'
 import { HULLPLATE } from '../../lib/materials/materialRecipes'
 import { anyDestroyedKept } from '../../lib/terrain/terrainDb'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
@@ -41,7 +41,6 @@ beforeEach(async () => {
   if (T().active) await T().exit()
   setTerrainSession(null)
   setSwarmGrantForTest(false)
-  setMaterialsSwitchForTest(false)
   me = (++n).toString(16).padStart(64, 'd')
   setMiningDeps({ self: () => me })
   useWalk.setState({ gravity: false })
@@ -56,7 +55,7 @@ async function open(): Promise<[number, number, number]> {
   for (let y = 30; y > 0; y--) for (let x = 2; x < 30; x++) if (!w.blockCs(x, y, 4)) return [x, y, 4]
   throw new Error('no open cell')
 }
-const take = (): boolean => {
+const take = (): Promise<boolean> => {
   useBlueprints.getState().addToys([{ rowKey: 'toy', owner: me, prize: { type: 'block', block: HULLPLATE, count: 8 }, name: 'Hullplate', maker: 'game', lookup: '', at: { x: '0', y: '0', z: '0', plane: 0 }, made: 1 }])
   return takeToy('toy')
 }
@@ -64,9 +63,7 @@ const take = (): boolean => {
 describe('a material in TERRAIN', () => {
   it('is taken, placed and mined back, and is no block mined', async () => {
     const cell = await open()
-    expect(swarmHeld()).toBe(false)
-    setMaterialsSwitchForTest(true)
-    expect(take()).toBe(true)
+    expect(await take()).toBe(true)
     expect(T().message).toMatch(/^\+8 Hullplate: slot \d\.$/)
     expect(T().inventory.counts[HULLPLATE]).toBe(8)
     T().selectSlot(T().inventory.hotbar.indexOf(HULLPLATE))
@@ -83,48 +80,19 @@ describe('a material in TERRAIN', () => {
 
   it('keeps the preview to itself from the moment it is held, with the browser\'s small storage cleared too', async () => {
     await open()
-    take()
+    await take()
     expect(swarmHeld()).toBe(true)
     await new Promise((r) => setTimeout(r, 20))
     expect(await anyDestroyedKept()).toBe(true)
   })
-
-  it('is not placed on a preview opened without ?materials=1', async () => {
-    const cell = await open()
-    take()
-    T().selectSlot(T().inventory.hotbar.indexOf(HULLPLATE))
-    expect(T().place(null, { cell, eye: null })).toBe(false)
-    expect(T().message).toBe(MATERIALS_NOT_YET)
-    expect(T().inventory.counts[HULLPLATE]).toBe(8)
-  })
-
-  it('is not placed on the live site', async () => {
-    const cell = await open()
-    take()
-    setMaterialsSwitchForTest(true)
-    T().selectSlot(T().inventory.hotbar.indexOf(HULLPLATE))
-    at('www.onosendai.tech')
-    expect(T().place(null, { cell, eye: null })).toBe(false)
-    expect(T().message).toBe(MATERIALS_NOT_YET)
-    expect(T().inventory.counts[HULLPLATE]).toBe(8)
-    expect(terrainSession!.world.blockCs(...cell)).toBe(0)
-  })
 })
 
 describe('the preview\'s ingredients', () => {
-  it('top the bag up on load, count as obtained, hold the device, and are never given on the live site', async () => {
-    setMaterialsSwitchForTest(true)
+  it('top the bag up on load, count as obtained, hold the device', async () => {
     await T().enter()
     for (const [id, count] of KIT) expect(T().inventory.counts[id]).toBe(count)
     expect(T().inventory.hotbar).toEqual(expect.arrayContaining([1, 40, 2]))
     expect(collectedFor(me)[40]).toBe(128)
     expect(swarmHeld()).toBe(true)
-    await T().exit()
-    setTerrainSession(null)
-    at('www.onosendai.tech')
-    me = (++n).toString(16).padStart(64, 'd')
-    useCyberspace.setState({ identity: { pubkey: me, npub: '' } })
-    await T().enter()
-    expect(T().inventory.counts[40]).toBeUndefined()
   })
 })

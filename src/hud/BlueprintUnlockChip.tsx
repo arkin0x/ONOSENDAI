@@ -13,6 +13,9 @@
  * WHERE. The instrument stack's very last line (BlueprintUnlockLine, App.tsx), under the fold arrow, the shard's OPEN
  * line and the block's HYPERSPACE line, folded or not: nothing is laid out after it, so its coming and going moves no
  * chip, arrow or line (owner rule: no layout jumps). The plate is one width and one height for every blueprint.
+ * Where that line would put it on a control or the cross (a phone on its side, the tutorial's box up), it stands in the
+ * nearest clear place instead, and only with no room there at its small size: hud/cardPlace.ts. With no room even
+ * then it waits, its moment unplayed.
  *
  * THE MOMENT, once, the first time it is on screen, about a second and a half (lib/blueprint/unlockReveal.ts): the
  * picture starts as smoke, the game's own word for a block not known yet, and its blocks come out of it layer by
@@ -49,7 +52,7 @@
  * a screen reader announces them (a region mounted with its words already in it is not announced).
  */
 
-import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import { KEEPS_LOOK, modalUp, useEscape, useModalUp } from '../hooks/useEscape'
@@ -72,6 +75,7 @@ import { closeBagByHand, openBagOn } from '../terrain/openBag'
 import { BlueprintModel } from './blueprint/BlueprintModel'
 import { BlueprintExamine, ITEM_STYLE, ItemTab, cardViews, itemChamfer, type CardViews } from './blueprint/BlueprintsModal'
 import { SHARD_OFFER_KEY, isShardOfferKey } from './shardOffer'
+import { CARD_SIZES, useCardPlace } from './cardPlace'
 import { lendUnlockOpener, noteUnlockChipShown, openOfferedByKey } from './blueprintUnlockKey'
 import { Chamfer, THUMB_PX } from './ui/Chamfer'
 
@@ -81,6 +85,8 @@ export const NEW_BLUEPRINT_LABEL = 'NEW BLUEPRINT'
 export const newBlueprintsLabel = (count: number): string => (count > 1 ? `${count} NEW BLUEPRINTS` : NEW_BLUEPRINT_LABEL)
 /** Its one action. */
 export const OPEN_LABEL = 'OPEN'
+/** Its picture at each of the card's sizes (hud/cardPlace.ts CARD_SIZES). */
+const CARD_THUMB = [THUMB_PX, 40, 34] as const
 
 /**
  * The chip's tap: that blueprint's EXAMINE sheet (BlueprintUnlockExamine), over the bag on BLUEPRINTS at that card, lit
@@ -292,6 +298,8 @@ export function BlueprintUnlockLine(): JSX.Element {
   const key = now?.unlock.rowKey ?? null
   // The chip drawn: nothing is put ahead of it in the queue, even before its moment has played (store/blueprintUnlock.ts orderQueue).
   useLayoutEffect(() => { noteUnlockOnScreen(key); return () => noteUnlockOnScreen(null) }, [key])
+  const line = useRef<HTMLDivElement>(null)
+  const { spot, dx, dy } = useCardPlace(line, now !== null)
   const many = (now?.names.length ?? 0) > 1
   const found = now ? (many ? `You found ${now.names.length} blueprints` : now.unlock.found) : ''
   // The words go into a region already on the page, after the chip is drawn: that change is what is announced.
@@ -306,9 +314,9 @@ export function BlueprintUnlockLine(): JSX.Element {
     <>
       <span className="sr-only" role="status" data-unlock-status="">{said}</span>
       {now && (
-        <div className="bpunlock-line">
+        <div ref={line} className={`bpunlock-line${spot && !spot.home ? ' is-moved' : ''}`} style={spot && !spot.home ? { '--card-dx': `${dx}px`, '--card-dy': `${dy}px`, '--card-w': `${CARD_SIZES[spot.size]!.w}px` } as CSSProperties : undefined}>
           {/* Keyed by its card, so the next one waiting plays its own moment. */}
-          <UnlockPlate key={now.unlock.rowKey} unlock={now.unlock} card={now.card} views={now.views} names={now.names} />
+          {spot && <UnlockPlate key={now.unlock.rowKey} unlock={now.unlock} card={now.card} views={now.views} names={now.names} size={spot.size} />}
         </div>
       )}
     </>
@@ -335,7 +343,7 @@ export function resetUnlockAnnounced(): void {
   announced.clear()
 }
 
-function UnlockPlate({ unlock, card, views, names }: { unlock: BlueprintUnlock; card: BlueprintCard; views: CardViews; names: readonly string[] }): JSX.Element {
+function UnlockPlate({ unlock, card, views, names, size }: { unlock: BlueprintUnlock; card: BlueprintCard; views: CardViews; names: readonly string[]; size: number }): JSX.Element {
   const reduced = useReducedMotion()
   // Decided once, as it comes on screen: its moment plays only if it has not, and never under reduced motion.
   const [first] = useState(() => firstStep(unlock.played, reduced))
@@ -381,16 +389,17 @@ function UnlockPlate({ unlock, card, views, names }: { unlock: BlueprintUnlock; 
   // Reduced motion asked for while it plays: whole at once.
   const at = reduced ? REVEAL_STEPS : step
   const thumb = itemChamfer(card)
+  const px = CARD_THUMB[size] ?? THUMB_PX
   // Live: the keycap comes and goes with the key (the tour, /demo, the newcomer view).
   const keyed = useCustomModesApply()
   return (
-    <div className={`bp-unlock${revealing && !reduced ? ' is-revealing' : ''}`} style={ITEM_STYLE} data-unlock={unlock.rowKey} data-item={thumb.item || undefined} data-many={many || undefined}>
+    <div className={`bp-unlock${size > 0 ? ' bp-unlock--small' : ''}${revealing && !reduced ? ' is-revealing' : ''}`} style={ITEM_STYLE} data-unlock={unlock.rowKey} data-item={thumb.item || undefined} data-many={many || undefined}>
       <div className="bp-unlock__plate chamfered">
         <button type="button" className="bp-unlock__open" onClick={() => openBlueprintUnlock(unlock.rowKey, many)} aria-label={many ? `${names.length} new blueprints: open them in your bag` : `${name}, a new blueprint: open it in your bag`} aria-keyshortcuts={keyed ? SHARD_OFFER_KEY : undefined}>
           <span className="bp-unlock__thumb">
-            <Chamfer size={THUMB_PX} className={thumb.className || undefined}>
+            <Chamfer size={px} className={thumb.className || undefined}>
               {/* Still once whole: drawn once, no smoke drifting and nothing cycling while the chip waits. */}
-              <BlueprintModel view={assembledView(whole, at)} size={THUMB_PX} label={name} still={at >= REVEAL_STEPS} />
+              <BlueprintModel view={assembledView(whole, at)} size={px} label={name} still={at >= REVEAL_STEPS} />
               {thumb.item && <ItemTab />}
             </Chamfer>
           </span>

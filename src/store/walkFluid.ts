@@ -32,10 +32,11 @@ import { moveDirection } from '../lib/moves'
 import { verticalAlong } from '../lib/walkKeys'
 import { walkNow } from '../lib/stallDt'
 import { walkEyeLead, walkFacing, walkFall, walkFallUp, walkGlide, walkFrac, walkRide, walkRise } from '../lib/walkEye'
-import { WORLD_DOWN, heightOf, raised, upOf } from '../lib/walkDown'
+import { WORLD_DOWN, heightOf, raised, sameDir, upOf } from '../lib/walkDown'
 import { useCyberspace } from './useCyberspace'
-import { fluidCross, fallState, setWalkerMoving, useWalk, walkDown, wellsLetGo, wellsTakeHold } from './useWalk'
+import { fluidCross, fallState, setWalkerMoving, standsAlong, useWalk, walkDown, wellsLetGo, wellsTakeHold } from './useWalk'
 import { NOW, UP_TAU_S, easeUp, vec3 } from '../lib/gravityWell/wellField'
+import { UP_HOLD } from '../lib/gravityWell/wellRules'
 import { wellDoubleJump, wellJump, wellScratch, wellStandOn, wellStep, wishAcross, type WellStepEnv, type WishInput } from '../lib/gravityWell/wellWalk'
 import { wellField, wellHold, wellView, wellWalker } from './wellHold'
 import { clearFluidPause, fluidNudge, fluidOn, fluidPauseCheck, useFluidWalk } from './fluidSwitch'
@@ -126,11 +127,13 @@ export const fluidCounts = { moved: 0, held: 0, wait: 0 }
 const KEYS: Readonly<Record<AxisName, readonly [string, string]>> = { x: ['x-', 'x+'], y: ['y-', 'y+'], z: ['z-', 'z+'] }
 const key = (axis: AxisName, dir: number): string => KEYS[axis][dir > 0 ? 1 : 0]
 /** The wells' substep's numbers (wellSubstep): its length (s), the time (ms), gibsons a step, and what is left of the frame. */
-const subIo = new Float64Array(4)
+const subIo = new Float64Array(5)
 const SUB_DT_I = 0
 const SUB_NOW = 1
 const SUB_K = 2
 const SUB_LEFT = 3
+/** The speed the walker last came onto a face at, in the wells' air, gibsons a second: what the drawn feet come down the rest of the way at (footLands). */
+const SUB_LAND = 4
 /** A probe that found the next gibson not loaded yet, by face: asked again after AIR_RECHECK_MS, not every substep. */
 const probeWait = new Map<string, number>()
 
@@ -181,6 +184,7 @@ export function fluidFeetFalling(): boolean {
 export function resetFluid(): void {
   resetFoot()
   if (wellHold.active) wellHold.active = false
+  wellHold.stand = null
   wellSettle.axis = -1
   walkRise.offset = 0
   st.v = zero()
@@ -261,6 +265,7 @@ export function tickFluid(now: number = walkNow()): boolean {
     }
     // Out of fluid WALK the wells hold nothing, and an up they turned eases home.
     wellHold.active = false
+    wellHold.stand = null
     wellHome(walkDown(), dt)
     decay(dt)
     writeEye(false)
@@ -456,8 +461,17 @@ export function footHeight(): number | null {
  */
 export function groundFluid(now: number = walkNow()): void {
   const cs = useCyberspace.getState()
-  // Held by gravity wells: the walker is drawn at its own point, which their step keeps on what it stands on.
-  if (wellHold.active) { resetFoot(); walkRise.offset = 0; handOver(cs, false); return }
+  // Held by gravity wells: standing on a face, the feet are on that ground as on any (its own down, wellHold.stand);
+  // in the air or on a core, the walker is drawn at its own point, which the wells' step moves.
+  if (wellHold.active) {
+    const d = wellHold.stand
+    if (d) {
+      if (foot.h === null) footLands(cs, d, now)
+      groundWalker(now, d)
+    } else { footLetGo(); resetFoot(); walkRise.offset = 0 }
+    handOver(cs, false)
+    return
+  }
   const riding = cs.walking && walkRide.active
   if (riding) {
     // In contact with a moving object, the rig draws the body's own feet (walkRide, store/useWalk.ts drawBody): nothing for the ground under the cursor.
@@ -496,8 +510,33 @@ function handOver(cs: ReturnType<typeof useCyberspace.getState>, riding: boolean
   was.riding = riding
 }
 
-/** groundFluid out of contact with a moving object: the feet on the ground under the cursor. */
-function groundWalker(now: number): void {
+/**
+ * What the feet added to the drawn walker at the last frame (groundWalker: its height, less any hold back from a face)
+ * goes into the eye's glide, so a walker the ground lets go of is drawn on from where it was.
+ */
+function footLetGo(): void {
+  if (foot.h === null) return
+  const k = 1 / 2 ** foot.scaleExp
+  const up = foot.extra * foot.upDir * k
+  st.glide[foot.upAxis] += up
+  walkGlide[foot.upAxis] += up
+  for (const a of AXES) { const p = foot.pull[AXIS_INDEX[a]] * k; st.glide[a] -= p; walkGlide[a] -= p }
+  walkGlide.active = true
+}
+
+/** Landing out of the wells' air: the feet are where the walker is drawn, coming down onto the ground under it at the speed it landed at. */
+function footLands(cs: ReturnType<typeof useCyberspace.getState>, d: Readonly<AxisDirection>, now: number): void {
+  foot.h = -walkGlide[d.axis] * d.dir * 2 ** cs.scaleExp
+  foot.anchor = { ...cs.cursor }
+  foot.scaleExp = cs.scaleExp
+  foot.down = `${d.axis}${d.dir}`
+  foot.last = now
+  foot.dropping = true
+  foot.vy = subIo[SUB_LAND]
+}
+
+/** groundFluid out of contact with a moving object: the feet on the ground under the cursor, along `face` (a well's walker's ground) or the walk's own down. */
+function groundWalker(now: number, face: Readonly<AxisDirection> | null = null): void {
   const dt = foot.last === null ? 0 : Math.min(MAX_DT, Math.max(0, (now - foot.last) / 1000))
   foot.last = now
   const cs = useCyberspace.getState()
@@ -512,9 +551,7 @@ function groundWalker(now: number): void {
     // Just left fluid WALK: the eye glides off the feet's height (and onto the step WALK's), as off the smooth position.
     if (foot.h !== null && cs.scaleExp === foot.scaleExp) {
       const stepG = 2 ** cs.scaleExp
-      st.glide[foot.upAxis] += (foot.extra * foot.upDir) / stepG
-      walkGlide[foot.upAxis] += (foot.extra * foot.upDir) / stepG
-      for (const a of AXES) { st.glide[a] -= foot.pull[AXIS_INDEX[a]] / stepG; walkGlide[a] -= foot.pull[AXIS_INDEX[a]] / stepG }
+      footLetGo()
       st.glide[su.axis] += (stepDrop * su.dir) / stepG
       walkGlide[su.axis] += (stepDrop * su.dir) / stepG
       walkGlide.active = true
@@ -529,7 +566,7 @@ function groundWalker(now: number): void {
     return
   }
   const gravity = useWalk.getState().gravity
-  const g = gravity ? walkDown() : WORLD_DOWN
+  const g = face ?? (gravity ? walkDown() : WORLD_DOWN)
   const up = upOf(g)
   const ui = up.axis
   const stepG = 2 ** cs.scaleExp
@@ -1060,7 +1097,7 @@ function wallLimit(d: AxisDirection, length: bigint): number {
   // In the air, measured at the height the eye is at, not where the hop began.
   const from = fall && walkFall.active ? raised(cs.cursor, fall.down, BigInt(Math.round(walkFall.offset))) : cs.cursor
   // Measured with the walker's width, as its steps are (store/walkWalls.ts WALKER_HALF_WIDTH): the smooth position stops at the face the step would.
-  const up = upOf(useWalk.getState().gravity ? walkDown() : WORLD_DOWN)
+  const up = upOf(wellHold.stand ?? (useWalk.getState().gravity ? walkDown() : WORLD_DOWN))
   const face = faceDistance(from, d.axis, d.dir, items, length, up)
   const n = Number(length)
   // The face is measured from the anchor, where the eye is at the middle.
@@ -1241,7 +1278,9 @@ function same(a: Position, b: Position): boolean {
 // |---|---|
 // | taking hold | under gravity, fluid WALK, the field reaching the walker's point: a fall ends where it is (store/useWalk.ts wellsTakeHold), the drawn walker glides from where it was |
 // | the step | lib/gravityWell/wellWalk.ts wellStep, in gibsons: G pulls whichever way it points, the walk's own speeds across the plane square to up, a core holds the walker on its surface |
-// | blocks | crossings as with gravity off (walls alone, no stairs, no falls): a face G presses the walker against is stood on, and grips it until the pull along it passes 3 times the press into it (wellWalk.ts GRIP_STATIC) |
+// | the ground | standing on a face (wellHold.stand, its own down), a crossing goes up a riser and down one as an ordinary step does (store/walkStep.ts), and the drawn feet follow the ground as everywhere (groundFluid): only which way is up has changed (owner, 2026-12-20: "I should be able to step-up on a mostly-flat plane") |
+// | the air | walls alone, no stairs, and no grip: the whole of G moves the walker (wellWalk.ts wellStep) |
+// | blocks | a face G presses the walker against is stood on, and grips it until the pull along it passes 3 times the press into it (wellWalk.ts GRIP_STATIC) |
 // | up | eased toward -G over about 0.4 s, held under 1/16 g; eased home to the walk's own up once the wells let go |
 // | letting go | the field no longer reaches the walker (it walked out, the well went), or gravity went off: the walk's own gravity again, a fall if in the air |
 // | what it changes | nothing published: the walk records the gibsons it crosses as it records every walk (§8.12.10) |
@@ -1270,11 +1309,11 @@ function wellFrame(gravity: boolean, g: AxisDirection, plane: number, length: bi
     reach = field.reaches(b.p, plane)
   }
   if (reach && !wellHold.active) {
-    // Taking hold: the drawn walker (its feet on the ground, groundFluid) is where the eye glides from.
-    for (const a of AXES) st.glide[a] += walkGlide[a] - (st.frac[a] + st.glide[a])
-    const was = st.anchor ? { ...st.anchor } : null
-    // Taken hold of standing (no fall, no jump): the walker settles onto the floor it stood on, gripped as it goes.
+    // Taken hold of standing (no fall, no jump): it stands on the same ground, its feet where they were; else the drawn
+    // walker is where the eye glides from.
     const standing = fallState() === null && !fluidFeetFalling()
+    if (!standing) for (const a of AXES) st.glide[a] += walkGlide[a] - (st.frac[a] + st.glide[a])
+    const was = st.anchor ? { ...st.anchor } : null
     wellHold.active = true
     clearAsked()
     wellsTakeHold()
@@ -1286,9 +1325,11 @@ function wellFrame(gravity: boolean, g: AxisDirection, plane: number, length: bi
     b.core = -1
     b.sliding = false
     b.contact.fill(0)
+    if (!standing) resetFoot()
     wellSettle.axis = standing ? AX_I[g.axis] : -1
     wellSettle.dir = g.dir
     wellSettle.left = SETTLE_SUBSTEPS
+    standOn(standing ? FACES[g.axis][g.dir > 0 ? 1 : 0] : null)
     // The double jump is not given back by entering a field: only by standing (on a core below, or on the ground
     // outside every field, further down), so one already used in this air stays used (review of #1345).
   } else if (!reach && wellHold.active) {
@@ -1296,7 +1337,9 @@ function wellFrame(gravity: boolean, g: AxisDirection, plane: number, length: bi
     wellHold.active = false
     wellSettle.axis = -1
     clearAsked()
-    resetFoot()
+    // Standing on ground that is the walk's own too: the feet stay on it.
+    if (!wellHold.stand || !sameDir(wellHold.stand, g)) { footLetGo(); resetFoot() }
+    wellHold.stand = null
     const up = -(st.v[g.axis] * g.dir) * k
     wellsLetGo(up)
     wellAir.groundAt = -1
@@ -1441,7 +1484,7 @@ function wellSubstep(length: bigint, plane: number): void {
     if (!h || Math.abs(at) <= h.limit) continue
     const dir = side === 1 ? 1 : -1
     b.p[j] = dir * h.limit * k
-    if (b.v[j] * dir > 0) b.v[j] = 0
+    if (b.v[j] * dir > 0) { if (!wellHold.stand) subIo[SUB_LAND] = b.v[j] * dir; b.v[j] = 0 }
   }
   // Heading out of the middle: is the next gibson that way open? (as substep, with no edge safety: no ledges here)
   for (let i = 0; i < 3; i++) {
@@ -1463,6 +1506,7 @@ function wellSubstep(length: bigint, plane: number): void {
     // to keep back from. Left to the crossing, as before the probe moved onto the body; asked again a little later.
     if (res.kind === 'held' && !res.by) { probeWait.set(kk, now + AIR_RECHECK_MS); continue }
     // A wall, or a step that is not whole: held at the wall, released as the walk's own holds are.
+    if (!wellHold.stand) subIo[SUB_LAND] = Math.abs(b.v[j])
     walkFromBody(k)
     holdAt(face, wallLimit(face, length), now, false)
     bodyFromWalk(k)
@@ -1481,15 +1525,20 @@ function wellSubstep(length: bigint, plane: number): void {
       if (known && now - known.at < RECHECK_MS) { holdAt(main, known.limit, known.at, false); continue }
       const res = fluidCross(main, side, false)
       fluidCounts[res.kind]++
-      if (res.kind === 'moved') { moved(res, main, side, length, null); continue }
+      if (res.kind === 'moved') { moved(res, main, side, length, null); plant(length, now); continue }
       if (res.kind === 'wait') { holdEdges(); break }
       holdAt(main, res.by ? wallLimit(main, length) : FLUID_EDGE_REACH, now, false)
     }
     bodyFromWalk(k)
   }
   // A face G presses the walker against is stood on: it can walk and jump from it as from a core, and the next step
-  // grips it there unless the pull along the face is strong enough (lib/gravityWell/wellWalk.ts GRIP_STATIC).
+  // grips it there unless the pull along the face is strong enough (lib/gravityWell/wellWalk.ts GRIP_STATIC). One of
+  // them is its ground (wellHold.stand): the one it stood on, else the walk's own ground (ownGround), else the one it is pressed into hardest.
   const G = wellScratch.G
+  const was = wellHold.stand
+  let on: Readonly<AxisDirection> | null = null
+  let most = 0
+  let stay = false
   for (let i = 0; i < 3; i++) {
     const a = AXES[i]
     const j = AX_I[a]
@@ -1497,8 +1546,71 @@ function wellSubstep(length: bigint, plane: number): void {
     if (Math.abs(gd) < 1e-9) continue
     const dir = gd > 0 ? 1 : -1
     const h = st.held.get(KEYS[a][dir > 0 ? 1 : 0])
-    if (h && (b.p[j] / k) * dir >= h.limit - 1e-6) { wellStandOn(b, j, dir); wellSettle.axis = -1 }
+    if (h && (b.p[j] / k) * dir >= h.limit - 1e-6) {
+      wellStandOn(b, j, dir)
+      wellSettle.axis = -1
+      const face = FACES[a][dir > 0 ? 1 : 0]
+      if (gd * dir > most) { most = gd * dir; on = face }
+      // The ground stays the ground while the pull still presses the walker into it: a riser it is pressed against
+      // harder is a riser to climb, not a floor to lie on.
+      if (face === was && gd * dir >= UP_HOLD) stay = true
+    }
   }
+  if (b.onCore) on = null
+  else if (wellSettle.axis >= 0 || stay) on = was
+  else if (on && on !== was) on = ownGround(length, now) ?? on
+  standOn(on)
+}
+
+/**
+ * Come out of the air against a face: when there is ground under the walker the walk's own way down (the landscape),
+ * and the pull presses it there too, that is what it stands on, not the slope or the riser it was pulled against. Null
+ * when there is none.
+ */
+function ownGround(length: bigint, now: number): Readonly<AxisDirection> | null {
+  const down = wellEnv.down
+  for (let i = 0; i < 3; i++) {
+    const a = AXES[i]
+    const d = down[AX_I[a]]
+    if (d === 0) continue
+    if (wellScratch.G[AX_I[a]] * d < UP_HOLD) return null
+    const face = FACES[a][d > 0 ? 1 : 0]
+    if (!standsAlong(face)) return null
+    standOn(face)
+    walkFromBody(subIo[SUB_K])
+    plant(length, now)
+    bodyFromWalk(subIo[SUB_K])
+    wellStandOn(wellWalker, AX_I[a], d > 0 ? 1 : -1)
+    return face
+  }
+  return null
+}
+
+/**
+ * The ground the walker stands on (its down), or null. What the other faces answered was asked of another ground, or
+ * of the air: asked again, so a riser met in a jump is climbed once the walker is down.
+ */
+function standOn(d: Readonly<AxisDirection> | null): void {
+  if (wellHold.stand === d) return
+  wellHold.stand = d
+  const k = d ? key(d.axis, d.dir) : ''
+  const kept = st.held.get(k)
+  clearAsked()
+  if (kept) st.held.set(k, kept)
+}
+
+/**
+ * A walker standing on a face took a step across it: it stands on the ground of its new gibson at once, up a riser, down
+ * one or along a slope, never a few substeps in the air over it with nothing gripping it. Past a ledge there is none:
+ * it is in the air.
+ */
+function plant(length: bigint, now: number): void {
+  const d = wellHold.stand
+  if (!d || !standsAlong(d)) return
+  const limit = wallLimit(d, length)
+  st.held.set(key(d.axis, d.dir), { limit, at: now, edge: false })
+  st.frac[d.axis] = d.dir * limit
+  if (st.v[d.axis] * d.dir > 0) st.v[d.axis] = 0
 }
 
 /**
@@ -1529,6 +1641,7 @@ function wellJumpNow(): void {
   b.v[0] = st.v.x * k; b.v[1] = st.v.y * k; b.v[2] = st.v.z * k
   if (!wellJump(b, JUMP_SPEED)) return
   wellSettle.axis = -1
+  standOn(null)
   st.v.x = b.v[0] / k; st.v.y = b.v[1] / k; st.v.z = b.v[2] / k
 }
 wellHold.jump = wellJumpNow
@@ -1564,6 +1677,9 @@ wellHold.doubleJump = wellDoubleJumpNow
 const reachP = vec3()
 function wellsReachNow(): boolean {
   if (!wellField.any() || !fluidWalking()) return false
+  // The field's clock is the last frame wells were walked under: 0 on the first WALK of a page load, or from before a
+  // well was placed. WALK asks before its own first frame, so the time is now.
+  wellField.io[NOW] = performance.now()
   const cs = useCyberspace.getState()
   const k = Number(stepFor(cs.scaleExp))
   wellField.setAnchor(cs.cursor)

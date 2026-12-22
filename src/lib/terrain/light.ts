@@ -45,6 +45,7 @@
 
 import { KINDS } from './blocks'
 import { CHROME, crafted, GLASS, HULL } from '../materials/craft/cells'
+import { materialsOn } from '../materials/released'
 
 /** The full level. */
 export const MAX_LIGHT = 15
@@ -74,8 +75,7 @@ export const EMIT: Readonly<Record<string, { level: number; color: string }>> = 
   Chronite: { level: 14, color: '#ffe08a' },
   'Singularity core': { level: 14, color: '#ffffff' },
   'Genesis shard': { level: 14, color: '#ffc23a' },
-  Lens: { level: 13, color: '#ffb52e' },
-  Thruster: { level: 8, color: '#ff6a1f' },
+  ...(materialsOn() ? { Lens: { level: 13, color: '#ffb52e' }, Thruster: { level: 8, color: '#ff6a1f' } } : {}),
 }
 
 /**
@@ -125,20 +125,22 @@ export type Around = ReadonlyArray<Uint8Array | null>
 /** Where a neighbour at chunk offset (dx, dy, dz), each -1 to 1, sits in Around. */
 export const aroundIndex = (dx: number, dy: number, dz: number): number => (dx + 1) + 3 * (dy + 1) + 9 * (dz + 1)
 
+/** Whether a chunk's cells hold a Hullplate or a Chromeblade. */
+const hasPlate = (b: Uint8Array): boolean => b.includes(HULL) || b.includes(CHROME)
+
 /**
  * The cells as light sees them: a loose piece or a row of Hullplate or Chromeblade lets light by (it is told as glass),
  * and a wall of either stops it, so a closed room of plates is dark. The same arrays where there is nothing to change.
  */
 export function craftedForLight(around: Around): Around {
-  const plate = (id: number): boolean => id === HULL || id === CHROME
-  if (!around.some((b) => b?.some(plate))) return around
+  const plate = (id: number): boolean => crafted(id) && (id === HULL || id === CHROME)
   const at = (x: number, y: number, z: number): number => {
     if (x < 0 || y < 0 || z < 0 || x > 95 || y > 95 || z > 95) return 0
     const b = around[(x >> 5) + 3 * (y >> 5) + 9 * (z >> 5)]
     return b ? b[(x & 31) + 32 * (z & 31) + 1024 * (y & 31)] : 0
   }
   return around.map((b, i) => {
-    if (!b?.some(plate)) return b
+    if (!b || !hasPlate(b)) return b
     const out = b.slice(), ox = 32 * (i % 3), oy = 32 * (Math.floor(i / 3) % 3), oz = 32 * Math.floor(i / 9)
     for (let c = 0; c < b.length; c++) {
       const v = b[c]

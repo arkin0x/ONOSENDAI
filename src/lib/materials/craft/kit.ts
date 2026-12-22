@@ -51,7 +51,7 @@ export function vary(seed: number, base: Mat = BLACK): Mat {
 }
 
 /** Something that lights the pieces round it: where, its colour, how strongly. */
-export interface Lamp { p: V; c: V; k: number }
+export interface Lamp { p: V; c: V; k: number; /** Its cell's place in the field: the order lamps are looked at in. */ at: number }
 
 /** How far a lamp's light is taken, in blocks, and what a signed byte of a corner's way to its lamp is a 127th of. */
 export const LAMP_REACH = 6
@@ -77,18 +77,18 @@ export class Kit {
   private ni = 0
   private f: Frame = WORLD
   private group = 0
-  private near: Lamp[] = []
+  private near: readonly Lamp[] = []
 
-  constructor(private readonly lamps: readonly Lamp[] = []) {}
+  /** `lampsNear` gives the lamps that light a cell (LampField). */
+  constructor(private readonly lampsNear: (cell: V) => readonly Lamp[] = () => []) {}
 
-  get tris(): number { return this.ni / 3 }
+  get corners(): number { return this.nv }
 
   /** The cell the next facets belong to: they drop at the field's edge with its group, and are lit by the lamps near it. */
-  cell(c: V): void {
+  cell(c: V, lit = true): void {
     const g = (v: number): number => Math.min(7, Math.max(0, v >> 2))
     this.group = g(c[0]) | (g(c[1]) << 3) | (g(c[2]) << 6)
-    const at: V = [c[0] + 0.5, c[1] + 0.5, c[2] + 0.5]
-    this.near = this.lamps.filter((l) => len(sub(l.p, at)) < LAMP_REACH - 0.9)
+    this.near = lit ? this.lampsNear(c) : []
   }
 
   in(f: Frame, fn: () => void): void { const was = this.f; this.f = f; fn(); this.f = was }

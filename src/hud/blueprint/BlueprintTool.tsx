@@ -34,7 +34,7 @@ import { MAX_SIDE, PRIZE_VIEWS_SHOWN, fullView, type PrizeReveal, type PrizeView
 import { blockCount } from '../../lib/blueprint/arrangement'
 import { SEALED_WORDS, makeBlueprint, makeRefusal, makerSecret, publishRecord } from '../../lib/blueprint/make'
 import { keyOf } from '../../lib/blueprint/keyClient'
-import { hiddenRecipeOf } from '../../lib/blueprint/hiddenRecipes'
+import { isHiddenLookup } from '../../lib/blueprint/hiddenRecipes'
 import { copyText } from '../../lib/copyText'
 import { prizeImagesWhole } from '../../lib/blueprint/prizeViews'
 import { Switch } from '../ui/Switch'
@@ -513,7 +513,7 @@ function SealStep(): JSX.Element {
       // LIVE, the record goes to the relays too, so a smash anywhere finds it.
       // One that uses a material stays here until materials are released: a ship designed on a preview is not for the relays.
       // A hidden game recipe always does: its record shows every block, and its card in the world is how it is found.
-      const withheld = !!hiddenRecipeOf(made.lookup) || (!MATERIALS_RELEASED && a.cells.some(isMade))
+      const withheld = isHiddenLookup(made.lookup) || (!MATERIALS_RELEASED && a.cells.some(isMade))
       const went = withheld ? 'withheld' : await publishRecord(made.record, useCyberspace.getState().live)
       // Kept on the card, so its DELETE can say whether this is the only copy (BlueprintsModal blueprintDeleteWarning).
       useBlueprints.getState().markPublished(card.rowKey, went === 'sent')

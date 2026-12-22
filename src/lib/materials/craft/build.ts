@@ -11,13 +11,14 @@
  */
 
 import { Cells, CHROME, COIL, crafted, GLASS, HULL, LENS, RUN_REACH, STRUT, THRUSTER, type CraftField, type Shape } from './cells'
+import { CORNERS_HARD, cubeAt, planOf, sealed } from './limit'
 import {
-  add, along, AMBER, AX, axisOf, bead, BLACK, cross, DIAMOND, DIRS, DULL, FACETS, FIRE, GLASSM, GUN, H, Kit, light, MATTE, MIRROR, mul, neg, ngon, norm, PANELS, perp, RIDGE_U, RIDGE_V,
+  add, along, AMBER, AX, axisOf, bead, BLACK, cross, DIAMOND, DIRS, DULL, FACETS, FIRE, GLASSM, GUN, H, Kit, LAMP_REACH, light, MATTE, MIRROR, mul, neg, ngon, norm, PANELS, perp, RIDGE_U, RIDGE_V,
   ringXY, spar, spike, STEEL, sub, toward, vary, WINDING, type CraftFacets, type Frame, type Lamp, type Mat, type V,
 } from './kit'
 
-/** What a field's crafted cells are drawn as. `far` is the solid part for the middle distance: no threads, fittings or cuts. */
-export interface CraftPiece { solid: CraftFacets; glass: CraftFacets; far: CraftFacets }
+/** What a field's crafted cells are drawn as, or 'blocks' where there is more than a chunk may ask for even in sealed blocks: draw them as any other block (limit.ts). */
+export interface CraftPiece { solid: CraftFacets; glass: CraftFacets }
 
 /** The light glowing blocks throw on the pieces beside them. */
 const GLOW: Readonly<Record<number, V>> = { 8: [0.64, 0.3, 1.0], 12: [1.0, 0.35, 0.0], 13: [0.49, 1.0, 0.81], 42: [0.0, 0.9, 1.0], 43: [1.0, 0.0, 1.0], 192: [1.0, 0.23, 0.42], 193: [0.62, 0.3, 1.0], 194: [0.43, 1.0, 0.85], 195: [1.0, 0.88, 0.54], 196: [1, 1, 1], 197: [1.0, 0.76, 0.23] }
@@ -34,37 +35,91 @@ const KB = 0.2, KN = 0.38, CH = 0.055
 
 const centre = (p: V): V => [p[0] + 0.5, p[1] + 0.5, p[2] + 0.5]
 
-/** The build of every crafted cell in the field, or null when it has none. With `only`, just the cells it takes, and nothing for far off. */
-export function buildCraft(field: CraftField, see: Uint8Array, only?: (p: V) => boolean): CraftPiece | null {
-  const g = new Cells(field, see), own: V[] = []
-  g.each(0, CRAFTED, (p) => { if (!only || only(p)) own.push(p) })
-  if (!own.length) return null
-  const lamps = lampsOf(g)
-  const solid = new Kit(lamps), glass = new Kit(lamps), far = new Kit(lamps)
-  for (const p of own) {
-    solid.cell(p); glass.cell(p); far.cell(p)
-    cellOf(g, p, solid, glass, true)
-    // The glass is the same at any distance.
-    if (!only) cellOf(g, p, far, null, false)
-  }
-  return { solid: solid.done(), glass: glass.done(), far: far.done() }
+/** The build of every crafted cell in the field, or null when it has none. With `only`, just the cells it takes. */
+export function buildCraft(field: CraftField, see: Uint8Array, only?: (p: V) => boolean): CraftPiece | 'blocks' | null {
+  const g = new Cells(field, see), fine = field.look !== 'far', plan = only ? null : planOf(field, see)
+  if (plan === 'blocks') return plan
+  const lamps = new LampField(g), near = (c: V): readonly Lamp[] => lamps.near(c), solid = new Kit(near), glass = new Kit(near)
+  let any = false, over = false
+  if (plan) { sealed(field, plan, (id) => id !== 0 && !crafted(id) && see[id] === 0, solid, (p, na, plane) => uvOf(g, p, na, plane)); if (solid.corners > CORNERS_HARD) return 'blocks' }
+  g.each(0, CRAFTED, (p) => {
+    if (over || (only && !only(p))) return
+    any = true
+    if (plan && plan[cubeAt(p[0], p[1], p[2])] && !runsOut(g, plan, p)) return
+    solid.cell(p); glass.cell(p)
+    cellOf(g, p, solid, glass, fine)
+    over = !only && solid.corners + glass.corners > CORNERS_HARD
+  })
+  if (!any) return null
+  return over ? 'blocks' : { solid: solid.done(), glass: glass.done() }
 }
 
-/** What lights the pieces: glowing rock, Thrusters, Lenses, and the bead at a Strut's corner. */
-function lampsOf(g: Cells): Lamp[] {
-  const out: Lamp[] = []
-  g.each(LAMP_PAD, LIGHTS, (p, v) => {
-    if (GLOW[v]) out.push({ p: centre(p), c: GLOW[v], k: 1.6 })
-    else if (v === THRUSTER) out.push({ p: add(centre(p), mul(g.fires(p), 0.1)), c: FIRE, k: 0.5 })
-    else if (v === LENS) {
-      const { ways, thru } = g.shines(p), a = g.longest(p, LENS)
-      for (const w of ways) out.push({ p: add(centre(p), mul(w, thru || g.flush(p, w) ? 0.6 : -0.3)), c: AMBER, k: a >= 0 && w[a] === 0 ? 0.22 : 0.5 })
-    } else if (v === STRUT) {
-      const o = elbow(g.arms(p))
-      if (o) out.push({ p: add(centre(p), mul(o, 0.15)), c: AMBER, k: 0.12 })
+/** Whether a cell of a plain cube stands in a row that runs on into one that is not: a length of a row is its first cell's, so it is made all the same and no gap shows. */
+function runsOut(g: Cells, plan: Uint8Array, p: V): boolean {
+  const v = g.id(p), one = (ax: number[]): number => (ax.length === 1 ? ax[0] : -1)
+  const a = v === COIL ? g.coilAxis(p) : v === GLASS ? one(g.sameAxes(p, v)) : v === HULL || v === CHROME ? g.clsOf(p).axis : -1
+  if (a < 0) return false
+  for (let i = 1, q = p; i <= LENGTH; i++) {
+    q = add(q, AX[a])
+    if (q[a] > 31 || g.id(q) !== v) return false
+    if (!plan[cubeAt(q[0], q[1], q[2])]) return true
+  }
+  return false
+}
+
+/** How many cells a side of the blocks lamps are looked up by. */
+const LOT = 4
+/** The most lamps weighed for one cell's facets. */
+const LAMPS_NEAR = 48
+
+/**
+ * What lights the pieces: glowing rock, Thrusters, Lenses, and the bead at a Strut's corner. Kept by where they are and
+ * worked out only round the cells that are built, so a cell never looks at a lamp too far to light it.
+ */
+class LampField {
+  private readonly lots = new Map<number, Lamp[]>()
+  constructor(private readonly g: Cells) {}
+
+  /** The lamps that light a cell, in one order everywhere: by their cells, y then z then x. */
+  near(c: V): readonly Lamp[] {
+    const lo = c.map((v) => Math.max(-LAMP_PAD, v - LAMP_REACH) >> 2), hi = c.map((v) => Math.min(this.g.field.side - 1 + LAMP_PAD, v + LAMP_REACH) >> 2)
+    const at = centre(c), out: Lamp[] = [], far = (LAMP_REACH - 0.9) ** 2, counts: number[] = []
+    let least = 0
+    for (let y = lo[1]; y <= hi[1]; y++) for (let z = lo[2]; z <= hi[2]; z++) for (let x = lo[0]; x <= hi[0]; x++) for (const l of this.lot(x, y, z)) {
+      const dx = l.p[0] - at[0], dy = l.p[1] - at[1], dz = l.p[2] - at[2], d = dx * dx + dy * dy + dz * dz
+      if (d >= far) continue
+      const n = l.k / (1 + 2 * d)
+      if (out.length < LAMPS_NEAR) { out.push(l); counts.push(n); if (n < counts[least]) least = out.length - 1; continue }
+      // More than anyone builds with: those that count most at the cell's middle stand for the rest.
+      if (n < counts[least] || (n === counts[least] && l.at > out[least].at)) continue
+      out[least] = l; counts[least] = n
+      for (let i = 0; i < LAMPS_NEAR; i++) if (counts[i] < counts[least] || (counts[i] === counts[least] && out[i].at > out[least].at)) least = i
     }
-  })
-  return out
+    return out.length > 1 ? out.sort((a, b) => a.at - b.at) : out
+  }
+
+  private lot(lx: number, ly: number, lz: number): Lamp[] {
+    const key = lx + 2 + 64 * (lz + 2 + 64 * (ly + 2))
+    let l = this.lots.get(key)
+    if (l) return l
+    this.lots.set(key, (l = []))
+    const { g } = this, end = g.field.side + LAMP_PAD
+    for (let y = LOT * ly; y < LOT * ly + LOT; y++) for (let z = LOT * lz; z < LOT * lz + LOT; z++) for (let x = LOT * lx; x < LOT * lx + LOT; x++) {
+      if (x < -LAMP_PAD || y < -LAMP_PAD || z < -LAMP_PAD || x >= end || y >= end || z >= end) continue
+      const p: V = [x, y, z], v = g.id(p), at = g.index(p)
+      if (!LIGHTS[v]) continue
+      if (GLOW[v]) l.push({ p: centre(p), c: GLOW[v], k: 1.6, at })
+      else if (v === THRUSTER) l.push({ p: add(centre(p), mul(g.fires(p), 0.1)), c: FIRE, k: 0.5, at })
+      else if (v === LENS) {
+        const { ways, thru } = g.shines(p), a = g.longest(p, LENS)
+        for (const w of ways) l.push({ p: add(centre(p), mul(w, thru || g.flush(p, w) ? 0.6 : -0.3)), c: AMBER, k: a >= 0 && w[a] === 0 ? 0.22 : 0.5, at })
+      } else {
+        const o = elbow(g.arms(p))
+        if (o) l.push({ p: add(centre(p), mul(o, 0.15)), c: AMBER, k: 0.12, at })
+      }
+    }
+    return l
+  }
 }
 
 /** The outside of a Strut's corner, where its bead of light sits, or null where it has none. */

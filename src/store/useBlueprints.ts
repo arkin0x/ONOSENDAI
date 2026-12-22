@@ -32,7 +32,7 @@ import { create } from 'zustand'
 import { useCyberspace } from './useCyberspace'
 import { onSite, type TakenFrom } from './onSite'
 import {
-  deleteToys, openBlueprintDb, readCards, readRecords, readTombstones, readToys, writeCards, writeRecords, writeTombstones, writeToys,
+  claimToyRow, openBlueprintDb, readCards, readRecords, readTombstones, readToys, writeCards, writeRecords, writeTombstones, writeToys,
   type BlueprintCard, type CardTombstone, type RecordRow, type ToyRow,
 } from '../lib/blueprint/blueprintDb'
 import { readRecord, recordLookup } from '../lib/blueprint/format'
@@ -76,7 +76,10 @@ interface BlueprintsState {
   remember: (records: NostrEvent[]) => void
   addToys: (toys: ToyRow[]) => void
   /** A toy taken (or its prize given): gone from the scene and BUILT. */
-  dropToy: (rowKey: string) => void
+  /** Take a waiting prize out of BUILT, here and on this device: true for the one caller, of every tab, that may give it. */
+  claimToy: (rowKey: string) => Promise<boolean>
+  /** Put back a prize claimed and then not given. */
+  returnToy: (toy: ToyRow) => void
   /** Put toys away from the scene (they stay in BUILT). */
   markSeen: (rowKeys?: string[]) => void
   /** One more build of a held blueprint. */
@@ -152,6 +155,11 @@ async function persist(fn: (d: IDBDatabase) => Promise<void>): Promise<void> {
   if (d) await fn(d).catch(() => { /* kept in memory for this session */ })
 }
 
+/** Prizes known to be in this device's storage, where another tab may show them too. */
+const stored = new Set<string>()
+/** Prizes being taken this moment: a second tap waits for nothing and takes nothing. */
+const claiming = new Set<string>()
+
 /** Memory of records seen while the database is unavailable. */
 const seenMemory = new Map<string, NostrEvent>()
 
@@ -182,6 +190,7 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
     const byKey = new Map(cards.map((c) => [c.rowKey, c]))
     for (const c of get().cards) { byKey.set(c.rowKey, c); if (!get().gone.has(c.rowKey)) gone.delete(c.rowKey) }
     for (const [k, c] of byKey) if (deletedBy(gone, c)) byKey.delete(k)
+    for (const t of toys) stored.add(t.rowKey)
     const toyKeys = new Map(toys.map((t) => [t.rowKey, t]))
     for (const t of get().toys) toyKeys.set(t.rowKey, t)
     set({ cards: [...byKey.values()].sort((a, b) => b.at - a.at), gone, toys: [...toyKeys.values()], loadedFor: who })
@@ -252,14 +261,27 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
 
   addToys: (toys) => {
     set({ toys: [...get().toys, ...toys] })
-    void persist((d) => writeToys(d, toys))
+    void persist(async (d) => { await writeToys(d, toys); for (const t of toys) stored.add(t.rowKey) })
   },
 
-  dropToy: (rowKey) => {
-    set({ toys: get().toys.filter((t) => t.rowKey !== rowKey) })
-    void persist((d) => deleteToys(d, [rowKey]))
+  claimToy: async (rowKey) => {
+    const toy = get().toys.find((t) => t.rowKey === rowKey)
+    if (!toy || claiming.has(rowKey)) return false
+    claiming.add(rowKey)
+    try {
+      const d = await database()
+      // One that never reached storage is this tab's alone.
+      const mine = d ? await claimToyRow(d, rowKey) || !stored.has(rowKey) : true
+      stored.delete(rowKey)
+      set({ toys: get().toys.filter((t) => t.rowKey !== rowKey) })
+      return mine
+    } catch { return false } finally { claiming.delete(rowKey) }
   },
 
+  returnToy: (toy) => {
+    if (toy.owner === get().owner) get().addToys([toy])
+    else void persist((d) => writeToys(d, [toy]))
+  },
 
   markSeen: (rowKeys) => {
     if (!rowKeys) { set({ fresh: new Set() }); return }

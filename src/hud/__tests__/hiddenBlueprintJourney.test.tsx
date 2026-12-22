@@ -60,7 +60,7 @@ vi.mock('../../lib/relay', async (orig) => {
     queryEach: async (f: never) => [{ url, outcome: 'answered', events: h.ask(f) }],
   }
 })
-vi.mock('../../lib/materials/released', async (orig) => ({ ...(await orig<object>()), MATERIALS_RELEASED: true, materialsOn: () => true }))
+vi.mock('../../lib/materials/released', async (orig) => ({ ...(await orig<object>()), MATERIALS_RELEASED: true, materialsOn: () => true, materialsSwitched: () => false }))
 vi.mock('../../hooks/useProfile', () => ({ useProfile: () => null }))
 vi.mock('../../scene/CardSpin', () => ({ CardSpin: () => null }))
 vi.mock('../blueprint/BlueprintModel', () => ({ BlueprintModel: () => null }))
@@ -240,8 +240,8 @@ it('one card: sealed, left LIVE, found by someone else, checked, listed, built, 
 
   // IN HAND, once.
   const { takeToy } = await import('../../lib/blueprint/smashRun')
-  expect(takeToy(toys[0].rowKey)).toBe(true)
-  expect(takeToy(toys[0].rowKey)).toBe(false)
+  expect(await takeToy(toys[0].rowKey)).toBe(true)
+  expect(await takeToy(toys[0].rowKey)).toBe(false)
   expect(held(player)).toBe(PRIZE_COUNT)
 
   // After a RELOAD: the prize once, the card still checked and counted.

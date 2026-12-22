@@ -253,7 +253,7 @@ function prizeEvent(prize: Extract<Prize, { type: 'sno' }>, record: RecordEvent 
 }
 
 /** Take a waiting prize: the Compiler joins the bar, Quarry Charges are added to theirs, a shard joins ITEMS › OTHER LOOT. True when taken. */
-export function takeToy(rowKey: string): boolean {
+export async function takeToy(rowKey: string): Promise<boolean> {
   const bp = useBlueprints.getState()
   const toy = bp.toys.find((t) => t.rowKey === rowKey)
   if (!toy) return false
@@ -266,6 +266,16 @@ export function takeToy(rowKey: string): boolean {
   const field = terrainSession
   const forBag = toy.prize.type !== 'sno'
   if (forBag && (!field || field.owner !== (me || 'local') || !fieldLoaded(field))) { useTerrain.getState().say(NOT_LOADED_LINE); return false }
+  // Read before it is claimed: one that cannot be stays where it is.
+  const event = toy.prize.type === 'sno' ? prizeEvent(toy.prize, toy.record, toy.maker) : null
+  const body = event && readItem(event, event.pubkey)
+  if (event && !body) { useTerrain.getState().say('This prize could not be read.'); return false }
+  // A ship, until this app has ships (lib/ships): it waits where it is and is never spent.
+  if (toy.prize.type === 'tool' && toy.prize.tool === 'ship') { useTerrain.getState().say(PRIZE_LATER_LINE); return false }
+  // Its row is this tab's before anything is given: another tab may show it too.
+  if (!await bp.claimToy(rowKey)) return false
+  // The identity or its field changed while the claim was made: it waits for its owner again.
+  if (useCyberspace.getState().identity.pubkey !== me || (forBag && terrainSession !== field)) { bp.returnToy(toy); return false }
   // With no storage here the inventory is this visit's alone: said once the tool is in it.
   const memoryOnly = forBag && field?.kept === 'memory'
   if (toy.prize.type === 'block') {
@@ -307,20 +317,12 @@ export function takeToy(rowKey: string): boolean {
     const at = useTerrain.getState().inventory.hotbar.findIndex(isCompiler)
     useTerrain.getState().say(had ? `You already have the Compiler${slotWord(at)}.` : `The Compiler${slotWord(at)}.`)
     if (!had) noteMining({ type: 'compiler' })
-  } else if (toy.prize.type === 'tool') {
-    // A ship, until this app has ships (lib/ships): it waits where it is and is never spent.
-    useTerrain.getState().say(PRIZE_LATER_LINE)
-    return false
-  } else {
-    const event = prizeEvent(toy.prize, toy.record, toy.maker)
-    const body = readItem(event, event.pubkey)
-    if (!body) { useTerrain.getState().say('This prize could not be read.'); return false }
+  } else if (event && body) {
     // The identity checked above: ITEMS follows the identity on screen (useInventory ownerNow).
     const owner = me
     // The record's signature covers the sealed prize, so who made it is a fact once the record was checked.
     useInventory.getState().add([heldFromEntry(owner, { id: event.id, event, verified: true, body }, { chestId: `blueprint:${toy.lookup}`, chestName: toy.name }, null, Math.floor(Date.now() / 1000))])
   }
-  bp.dropToy(rowKey)
   if (memoryOnly) useTerrain.getState().say(MEMORY_ONLY_LINE)
   noteMining({ type: 'prize' })
   return true

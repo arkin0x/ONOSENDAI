@@ -32,6 +32,7 @@ vi.mock('../../lib/relay', () => ({
   relaySet: () => ['wss://relay.test'],
   subscribe: vi.fn(() => () => {}),
   subscribeOne: vi.fn(() => ({ close: () => {} })),
+  relayConnected: () => true,
 }))
 
 import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure'
@@ -46,6 +47,7 @@ import {
   FAR_LIVE_SINCE_S, farReaderForTest, setFarSubscribeForTest, setTvTerrainDeps, farTerrainOn, farTerrainTick, startFarTerrain, startTvTerrain, stopFarTerrain,
   stopTvTerrain, tvRegionKeysHeld, tvTerrainIdle, tvTerrainReader, useTvTerrain,
 } from '../useTvTerrain'
+import { DROP_MS } from '../../lib/tv/terrainEdits'
 import { setTvOn } from '../tvOn'
 import { setBroadcastForTest } from '../../lib/tv/broadcast'
 import { useLayers } from '../useLayers'
@@ -177,6 +179,35 @@ describe('spectating someone far from you', () => {
     expect(subs[0].closed).toBe(true)
   }, 30_000)
 
+  it('a block placed there shows, and not before it has dropped in, though the timer for that comes early', async () => {
+    setBroadcastForTest(false)
+    useLayers.setState({ blockShading: false })
+    const events = [await layer(BASE, 1000), moved()]
+    setTvTerrainDeps(mockDeps(events).deps)
+    let heard: (ev: NostrEvent) => void = () => {}
+    setFarSubscribeForTest((_filter, onEvent) => { heard = onEvent; return () => {} })
+    startFarTerrain()
+    const sig = (): string | undefined => useTvTerrain.getState().drawn.find((d) => d.key === chunkKey(BASE))?.sig
+    await until(() => { tick(1100); return sig() !== undefined && tvTerrainIdle() })
+    const before = sig()
+    // Timers fall a little before their time (a wait is cut to whole milliseconds): here by far more, so every look in between sees it.
+    const real = globalThis.setTimeout
+    let due = 0
+    const early = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((f: () => void, ms = 0) => {
+      if (ms <= DROP_MS - 150 || ms > DROP_MS) return real(f, ms)
+      due = performance.now() + ms
+      return real(f, ms - 100)
+    }) as typeof setTimeout)
+    try {
+      const next = await layer(BASE, 1105, 7)
+      events.splice(0, 1, next)
+      heard(next)
+      await until(() => { tick(1106); return sig() !== before })
+      expect(due).toBeGreaterThan(0)
+      expect(performance.now()).toBeGreaterThanOrEqual(due - 1)
+    } finally { early.mockRestore() }
+  }, 30_000)
+
   it('VIEW far from your field draws the same; a new chunk swaps the subscription, one at a time; no focus closes it and clears the drawing', async () => {
     setBroadcastForTest(false)
     useLayers.setState({ blockShading: false })
@@ -247,6 +278,83 @@ describe('spectating someone far from you', () => {
     expect(farReaderForTest()!.batchesInFlight().peak).toBeLessThanOrEqual(FAR_BATCHES_IN_FLIGHT)
     // The rings looked past were dropped while they waited: far fewer questions than 40 rings of 27 chunks and more.
     expect(layerAsks).toBeLessThan(40)
+  }, 60_000)
+
+  it('a block placed there shows once the relay answers again, when it did not as the block was read', async () => {
+    setBroadcastForTest(false)
+    useLayers.setState({ blockShading: false })
+    const events = [await layer(BASE, 1000), moved()]
+    const m = mockDeps(events)
+    let clock = 1_800_000_000_000
+    let down = false
+    let failed = 0
+    setTvTerrainDeps({ ...m.deps, now: () => clock, query: async (f) => { if (down) { failed++; throw new Error('no answer') } return m.deps.query!(f) } })
+    let heard: (ev: NostrEvent) => void = () => {}
+    setFarSubscribeForTest((_filter, onEvent) => { heard = onEvent; return () => {} })
+    startFarTerrain()
+    const sig = (): string | undefined => useTvTerrain.getState().drawn.find((d) => d.key === chunkKey(BASE))?.sig
+    await until(() => { tick(1100); return sig() !== undefined && tvTerrainIdle() })
+    const before = sig()
+    down = true
+    const next = await layer(BASE, 1105, 7)
+    events.splice(0, 1, next)
+    heard(next)
+    await until(() => { tick(1106); return failed > 0 })
+    // Asked once, and not over and over while it is down.
+    for (let i = 0; i < 10; i++) { tick(1106); await settle() }
+    expect(failed).toBe(1)
+    expect(sig()).toBe(before)
+    down = false
+    clock += 60_000
+    // Its time moves on, so that this waits for the read alone, not for how the change is drawn.
+    let t = 1166
+    await until(() => { tick(t += 31); return sig() !== before })
+  }, 30_000)
+
+  it('a block placed as the relay went away shows within seconds of its connection coming back, however long the pause had grown', async () => {
+    setBroadcastForTest(false)
+    useLayers.setState({ blockShading: false })
+    const events = [await layer(BASE, 1000), moved()]
+    const m = mockDeps(events)
+    let clock = 1_800_000_000_000
+    let down = false
+    const failed: number[] = []
+    setTvTerrainDeps({ ...m.deps, now: () => clock, query: async (f) => { if (down) { failed.push(clock); throw new Error('no answer') } return m.deps.query!(f) } })
+    const subs: Array<{ heard: (ev: NostrEvent) => void; lost: () => void; open: () => void }> = []
+    setFarSubscribeForTest((_f, heard, lost, open) => { subs.push({ heard, lost, open }); return () => {} }, () => !down)
+    startFarTerrain()
+    const sig = (): string | undefined => useTvTerrain.getState().drawn.find((d) => d.key === chunkKey(BASE))?.sig
+    await until(() => { tick(1100); return sig() !== undefined && tvTerrainIdle() })
+    subs[0].open()
+    const before = sig()
+    down = true
+    events.splice(0, 1, await layer(BASE, 1105, 7))
+    subs[0].heard(events[0])
+    await until(() => { tick(1106); return failed.length > 0 })
+    subs[0].lost()
+    // Down until the pause is minutes long: 380 s in, the next question is not due before 504 s at the soonest.
+    const from = clock
+    while (clock < from + 380_000) { clock += 500; tick(1106); await settle(0) }
+    const asked = failed.length
+    expect(asked).toBeGreaterThan(4)
+    expect(subs).toHaveLength(1)
+    // Its connection is back: heard again at the next tick, not ten seconds later.
+    down = false
+    tick(1106)
+    expect(subs).toHaveLength(2)
+    subs[1].open()
+    const back = clock
+    let t = 1106
+    let read = 0
+    const was = farReaderForTest()!.version
+    await until(() => {
+      if (clock < back + 3_500) clock += 500
+      tick(t += 31)
+      if (!read && farReaderForTest()!.version !== was) read = clock
+      return sig() !== before
+    })
+    expect(read - back).toBeLessThanOrEqual(3_500)
+    expect(failed).toHaveLength(asked)
   }, 60_000)
 
   it('never runs while TV is on; TV coming on mid-spectation keeps its own reader when the spectation ends', async () => {

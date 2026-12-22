@@ -83,7 +83,7 @@ export function buildSkiffOutside(opts: SkiffOutsideOptions = {}): SkiffOutside 
 
   let metal = skiffMetal({ simple, direct: opts.direct, probe: opts.probe })
   const solidGeo = parts.solid.geometry()
-  const solid = new Mesh(solidGeo, metal.material)
+  const solid: Mesh = new Mesh(solidGeo, metal.material)
   solid.renderOrder = 10; ship.add(solid); draws++; triangles += parts.solid.triangles
   undo.push(() => { solidGeo.dispose(); metal.dispose() })
   let glassMesh: Mesh | null = null, glassMetal: ReturnType<typeof skiffGlass> | null = null

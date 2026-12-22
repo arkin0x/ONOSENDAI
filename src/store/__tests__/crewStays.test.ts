@@ -390,7 +390,8 @@ describe('no list, or an older build\'s, in the middle of a visit: nobody is tak
     const d = await openTerrainDb()
     try {
       const store = d.transaction([META], 'readwrite').objectStore(META)
-      await request(value === undefined ? store.delete(`${me()}|crew`) : store.put({ key: `${me()}|crew`, value }))
+      if (value === undefined) await request(store.delete(`${me()}|crew`))
+      else await request(store.put({ key: `${me()}|crew`, value }))
     } finally { d.close() }
   }
   /** Two on the Crew, a block out with both, and one more built after `then`: whom it names, and what is kept. */

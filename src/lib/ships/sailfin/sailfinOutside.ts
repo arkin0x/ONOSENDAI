@@ -7,8 +7,10 @@
  * people's and for weak phones: one mesh of a few hundred triangles in the simple metal, and its fire.
  */
 
-import { AddEquation, ConstantAlphaFactor, CustomBlending, Group, Mesh, NoBlending, OneFactor, OneMinusConstantAlphaFactor, ZeroFactor, type Material, type Object3D, type WebGLRenderer } from 'three'
+import { AddEquation, ConstantAlphaFactor, CustomBlending, Group, Mesh, NoBlending, OneFactor, OneMinusConstantAlphaFactor, ZeroFactor, type BufferGeometry, type Material, type Object3D, type WebGLRenderer } from 'three'
 import { shipFlight } from '../flight'
+import { shipPieces } from '../cut'
+import { SAILFIN } from '../shipDef'
 import { type FireState } from '../skiff/fire'
 import { noteTrouble, plainMetal, shaderTrouble, skiffCheck, skiffState } from '../skiff/check'
 import { skiffQuality, skiffStruggles, type SkiffQuality } from '../skiff/quality'
@@ -37,6 +39,9 @@ export interface SailfinOutsideOptions {
 
 export interface SailfinOutside { object: Object3D; fade: (opacity: number) => void; dispose: () => void; stats: { draws: number; triangles: number } }
 
+/** The light ship's hull, one for every one of them drawn: kept, never disposed. */
+let liteSolid: BufferGeometry | null = null
+
 /** How far the blade leans at most, radians. */
 export const SAILFIN_FIN_LEAN = 0.14
 
@@ -48,7 +53,8 @@ function lessMotion(): boolean {
 export function buildSailfinOutside(opts: SailfinOutsideOptions = {}): SailfinOutside {
   const lite = !!opts.lite
   let simple = lite || (opts.quality ?? skiffQuality()) === 'simple'
-  const parts = sailfinParts(lite ? 'lite' : 'outside')
+  const view = lite ? 'lite' : 'outside'
+  const parts = shipPieces(SAILFIN.id, view, () => sailfinParts(view))
   const object = new Group(), ship = new Group()
   ship.position.set(-SAILFIN_EYE[0], -SAILFIN_EYE[1], -SAILFIN_EYE[2])
   object.add(ship)
@@ -56,10 +62,10 @@ export function buildSailfinOutside(opts: SailfinOutsideOptions = {}): SailfinOu
   let draws = 0, triangles = 0
 
   let metal = sailfinMetal({ simple, direct: opts.direct, probe: opts.probe })
-  const solidGeo = parts.solid.geometry()
+  const solidGeo = lite ? (liteSolid ??= parts.solid.geometry()) : parts.solid.geometry()
   const solid: Mesh = new Mesh(solidGeo, metal.material)
   solid.renderOrder = 10; ship.add(solid); draws++; triangles += parts.solid.triangles
-  undo.push(() => { solidGeo.dispose(); metal.dispose() })
+  undo.push(() => { if (!lite) solidGeo.dispose(); metal.dispose() })
 
   // The blade, hung on the line it leans about. Its corners stay in the ship's own axes, so the core lights it rightly.
   const hinge = new Group()

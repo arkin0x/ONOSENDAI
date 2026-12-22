@@ -20,6 +20,8 @@ import { answerChecks, type KeepOptions } from './sigCheck'
 import type { Filter } from 'nostr-tools/filter'
 import type { EventTemplate, VerifiedEvent } from 'nostr-tools/core'
 import type { NostrEvent } from './events'
+import { LIVE_KIND } from './live/tuning'
+import { refusalOf, type Told } from './live/told'
 import { neverSent } from './blueprint/neverSent'
 import { currentRelays, DEFAULT_RELAY, PINNED_RELAYS, READ_FALLBACK_RELAY, isReadFallbackRelay, isRetiredRelay, readRelays } from '../store/useRelays'
 import { LiveRegistry, type Transport } from './liveSub'
@@ -1112,7 +1114,10 @@ export function getPool(): AbstractSimplePool {
     // else as before. (A publisher allowlist for anchors is the follow-up
     // that would make relay-sourced stops authenticated at all.)
     pool = new Pool({
-      verifyEvent: (ev) => (ev.kind === 321 ? true : verifyUnlessDeferred(ev)),
+      // Live movement (23335) is checked where it is read (lib/live/inbox.ts),
+      // after the questions that cost nothing, and never remembered: at ten a
+      // second it would push every chain signature out of verifiedSigs.
+      verifyEvent: (ev) => (ev.kind === 321 || ev.kind === LIVE_KIND ? true : verifyUnlessDeferred(ev)),
       // SimplePool's own default (3e3), restated because the abstract
       // constructor requires the field.
       maxWaitForConnection: 3000,
@@ -1639,6 +1644,25 @@ export async function publishLight(event: NostrEvent): Promise<boolean> {
   if (!pool?.listConnectionStatus().get(url) || authPending(url)) return false
   const [result] = await Promise.allSettled(getPool().publish([url], event, { maxWait: MAX_WAIT_MS }))
   return result?.status === 'fulfilled' && !String(result.value).startsWith(CONNECTION_FAILURE)
+}
+
+/**
+ * Send one live movement message (kind 23335, lib/live): one try to the
+ * canonical relay over a socket already open, as publishLight, and with the
+ * relay's answer in words, since "this kind is not accepted" is what turns
+ * live movement off (lib/live/link.ts).
+ *
+ * It does not take a turn in paceSends: a message a second there would make
+ * your own moves wait behind it. Its sender keeps to two a second itself
+ * (lib/live/host.ts), so with the 6.7 a second paceSends lets through the
+ * socket stays under the relay's 10.
+ */
+export async function publishLive(event: NostrEvent): Promise<Told> {
+  const url = normalizeURL(CYBERSPACE_RELAY)
+  if (event.kind !== LIVE_KIND || !pool?.listConnectionStatus().get(url) || authPending(url)) return 'failed'
+  const [result] = await Promise.allSettled(getPool().publish([url], event, { maxWait: MAX_WAIT_MS }))
+  if (result?.status === 'fulfilled') return String(result.value).startsWith(CONNECTION_FAILURE) ? 'failed' : 'ok'
+  return refusalOf(String((result?.reason as Error | undefined)?.message ?? result?.reason ?? ''))
 }
 
 /** A movement chain event (events.ts ACTION_KIND), named here so this module keeps importing only types from events. */
@@ -2870,6 +2894,11 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
   ;(window as unknown as { __pool: () => AbstractSimplePool }).__pool = getPool
   ;(window as unknown as { __resumeLive: () => void }).__resumeLive = resumeLive
   ;(window as unknown as { __probeLiveness: () => Promise<string> }).__probeLiveness = probeLiveness
+}
+
+/** Whether this relay is connected now, as far as the pool knows. Opens nothing. */
+export function relayConnected(url: string): boolean {
+  return pool?.listConnectionStatus().get(normalizeURL(url)) === true
 }
 
 /**

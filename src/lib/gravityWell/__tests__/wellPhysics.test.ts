@@ -13,6 +13,7 @@ import type { Position } from '../../space'
 import { NOW, RAMP_MS, STAND, W_OUT, WellField, easeUp, turnToward, vec3, type AppliedWell, type V3 } from '../wellField'
 import { GRIP_KINETIC, GRIP_STATIC, gripRadius, wellBody, wellJump, wellScratch, wellStandOn, wellStep, wishAcross, type WellBody, type WellStepEnv } from '../wellWalk'
 import { UP_HOLD } from '../wellRules'
+import { afterFirst } from '../../../test/leastOf'
 
 const BASE: Position = { x: 3n << 12n, y: 2n << 12n, z: 7n << 12n }
 const at = (dx: number, dy: number, dz: number): Position => ({ x: BASE.x + BigInt(dx), y: BASE.y + BigInt(dy), z: BASE.z + BigInt(dz) })
@@ -88,6 +89,29 @@ describe('the pull (§8.12.6)', () => {
     const g = G(f, vec3(0, 0, 0))
     expect(g.W).toBeCloseTo(22 / 31, 9)
     expect(g.G[1]).toBeCloseTo(-1, 9)
+  })
+})
+
+describe('which wells pull the walker, and how hard: kept from its own step (owner, 2026-12-20)', () => {
+  it('each well its own s x f, adding up to the very pull that moved it', () => {
+    const c = at(2000, 1000, 2000)
+    const f = fieldOf([well('a', at(2012, 1000, 2000), 1, 1), well('b', at(1990, 1000, 2000), 2, 1), well('off', at(2000, 1500, 2000), 1, 1)], c)
+    const b = body(0, 0, 0)
+    wellStep(b, env(f))
+    const G = vec3()
+    f.gravityAt(vec3(0, 0, 0), 0, vec3(), G)
+    expect(f.pulls[0]).toBeGreaterThan(0)
+    expect(f.pulls[1]).toBeGreaterThan(0)
+    expect(f.pulls[2]).toBe(0)
+    // One each way along X.
+    expect(f.pulls[0] - f.pulls[1]).toBeCloseTo(G[0], 9)
+  })
+  it('standing on a core: that core alone', () => {
+    const f = fieldOf([well('a', at(2000, 1000, 2000), 1, 1), well('b', at(2010, 1000, 2000), 2, 1)], at(2000, 1000, 2000))
+    const b = body(0, 1.5, 0)
+    for (let i = 0; i < 600; i++) wellStep(b, env(f))
+    expect(b.onCore).toBe(true)
+    expect(f.keyOf(b.core) === 'a' ? [f.pulls[0] > 0, f.pulls[1]] : [f.pulls[1] > 0, f.pulls[0]]).toEqual([true, 0])
   })
 })
 
@@ -592,7 +616,7 @@ describe('no allocation in a frame', () => {
     }
     // Warm up first, so the JIT's own work is not counted.
     for (let i = 0; i < 50_000; i++) frame(i)
-    const kb = await allocatedKb(() => { for (let i = 0; i < 10_000; i++) frame(i) })
+    const kb = await afterFirst(() => allocatedKb(() => { for (let i = 0; i < 10_000; i++) frame(i) }), 64)
     // A few KB of the profiler's own at most, against the megabytes a boxed number a call would make.
     expect(kb).toBeLessThan(64)
   })

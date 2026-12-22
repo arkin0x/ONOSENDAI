@@ -31,6 +31,7 @@ import { BG } from '../../lib/palette'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { mountSkyUnderlay, paintSkyUnderlay, retireSkyUnderlay, showSkyUnderlay, skyGradient, unmountSkyUnderlay } from '../nebulaSkyUnderlay'
+import { leastOf } from '../../test/leastOf'
 
 const R = 9
 const N = R * 2 + 1
@@ -1211,12 +1212,8 @@ describe('a frame of the nebula', () => {
     // which is V8's own cost for a few hundred frames after load, not the frame's.
     for (let i = 0; i < 6000; i++) drawNebulaBuffer(rig, gl, camera, i, list, composite, 40, 0, front, fog, state)
     await allocatedKb(() => {})
-    // The least of five runs: the sampling profiler only over-counts (another test's or the runner's work landing in
-    // the window on a loaded machine), so the floor is the frame's own cost.
-    let kb = Infinity
-    for (let run = 0; run < 5; run++) {
-      kb = Math.min(kb, await allocatedKb(() => { for (let i = 0; i < 4000; i++) drawNebulaBuffer(rig, gl, camera, i, list, composite, 40, 0, front, fog, state) }))
-    }
+    // The least of five: V8's own work lands in any of them here, a few megabytes at a time, not only in the first.
+    const kb = await leastOf(() => allocatedKb(() => { for (let i = 0; i < 4000; i++) drawNebulaBuffer(rig, gl, camera, i, list, composite, 40, 0, front, fog, state) }))
     const perFrame = (kb * 1024) / 4000
     expect(perFrame).toBeLessThan(64)
   })

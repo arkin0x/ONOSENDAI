@@ -10,6 +10,8 @@ import { useFrame } from '@react-three/fiber'
 import { AdditiveBlending, Group, Mesh, MeshBasicMaterial, Quaternion, SphereGeometry, Vector3 } from 'three'
 import { shipFlight } from '../../lib/ships/flight'
 import { shipOutside } from '../../lib/ships/outside'
+import { useShipReady } from '../../lib/ships/ready'
+import { lightShipMade, outsideShip, reflectedShip } from '../../lib/ships/reflected'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
 import { followCam } from '../followCam'
 
@@ -26,11 +28,15 @@ const lean = new Quaternion()
 /** The way the ship points, kept from the last frame you were at the controls: where a parked one still points. */
 const nose = new Quaternion()
 
-/** `eye`: the pilot's eye over your feet, in cells. */
-export function ShipOutside({ id, eye }: { id: string; eye: number }): JSX.Element | null {
+/**
+ * `eye`: the pilot's eye over your feet, in cells. `fromSeat`: the camera is your eye in it, so only a gravity well's
+ * reflection shows it (scene/Avatar.tsx): it points where that camera does, does not lean, and is the light ship. Either is
+ * made while you sit and kept (lib/ships/reflected.ts); looked at before the whole ship is ready, the light one stands in.
+ */
+export function ShipOutside({ id, eye, fromSeat = false }: { id: string; eye: number; fromSeat?: boolean }): JSX.Element | null {
   const look = shipOutside(id)
-  const made = useMemo(() => look?.build() ?? null, [look])
-  useEffect(() => () => made?.dispose(), [made])
+  const ready = useShipReady(id, fromSeat ? 'lite' : 'outside')
+  const hull = fromSeat ? (ready ? reflectedShip(id) : null) : ready ? outsideShip(id) : lightShipMade(id)
   const glow = useMemo(() => {
     const g = new SphereGeometry(0.5, 14, 10)
     const core = new MeshBasicMaterial({ color: '#ffd9a0', transparent: true, blending: AdditiveBlending, depthWrite: false, toneMapped: false })
@@ -46,10 +52,11 @@ export function ShipOutside({ id, eye }: { id: string; eye: number }): JSX.Eleme
   const group = useRef<Group>(null)
   const bank = useRef(0)
   const power = useRef(0)
-  useFrame((_, dt) => {
+  useFrame((state, dt) => {
     const g = group.current
     if (!g || !look) return
     if (followCam.applied) nose.copy(followCam.pilot)
+    else if (fromSeat) nose.copy(state.camera.quaternion)
     const want = still || !followCam.applied ? 0 : Math.max(-BANK_MAX, Math.min(BANK_MAX, -shipFlight.yawRate * BANK - shipFlight.strafe * BANK_SLIDE))
     bank.current += (want - bank.current) * (1 - Math.exp(-dt / BANK_TAU))
     g.quaternion.copy(nose).multiply(lean.setFromAxisAngle(Z, bank.current))
@@ -61,11 +68,11 @@ export function ShipOutside({ id, eye }: { id: string; eye: number }): JSX.Eleme
     const w = look.engine.size * (0.45 + 0.35 * p)
     glow.group.scale.set(w, w, w * (1 + 2.2 * p + 1.6 * shipFlight.burn))
   })
-  if (!look || !made) return null
+  if (!look || !hull) return null
   return (
     <group position={[0, eye, 0]}>
       <group ref={group} name="ship-outside" scale={look.scale}>
-        <primitive object={made.object} />
+        <primitive key={hull.uuid} object={hull} />
         <primitive object={glow.group} position={look.engine.at as unknown as [number, number, number]} />
       </group>
     </group>

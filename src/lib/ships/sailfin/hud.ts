@@ -1,6 +1,6 @@
 /**
  * hud.ts - the Sailfin's own display, THE WAKE: one thin arc low across the nose.
- *   the arc is the compass: a tick each ten degrees slides along it, the heading's number riding above its middle
+ *   the arc is the compass: a tick each ten degrees slides along it, the heading's number standing under its middle, beneath the caret
  *   the speed spreads along it from the middle both ways, as a bow wave does, with a notch where each step ends
  *   the burn is a second, hotter arc outside it
  *   the way to the target is a small kite that sits on the arc at the target's own bearing, a thin leader running to it
@@ -37,10 +37,12 @@ export const clearWindow = (aspect: number): number => (aspect < 1 ? 0.34 * aspe
 
 /** Where the display hangs, for a screen `aspect` wide for one tall (skiff/hud.ts panelBox gives its box on the screen). */
 /** The app's own controls on a phone, CSS pixels, the same on every phone: the throttle's right edge from the left; JUMP's left edge and its top, from the right and the bottom. */
-export const PHONE_CONTROLS = { throttleRight: 122, jumpLeft: 136, jumpTop: 261, margin: 6 } as const
+export const PHONE_CONTROLS = { throttleRight: 122, jumpLeft: 136, jumpTop: 261, jumpSize: 64, margin: 6 } as const
+/** The arc in panel heights, as the shader draws it: its radius, its apex over the panel's middle, and how far over it the afterburner's arc stands, and the top of the flick at that arc's ends. */
+const WAKE_RAD = 4, WAKE_APEX = 0.22, WAKE_BURN = 0.1, WAKE_TOP = 0.16
 
 /** `width`: the screen's width in CSS pixels, when known: upright, the arc's tips are then held between the throttle and JUMP. */
-export function sailfinHudLayout(aspect: number, layout: WakeLayout = WAKE_LAYOUT, width?: number): { wake: HudPanel; half: number; thin?: boolean; bare?: boolean; keel?: number } {
+export function sailfinHudLayout(aspect: number, layout: WakeLayout = WAKE_LAYOUT, width?: number): { wake: HudPanel; half: number; thin?: boolean; keel?: number; lift?: number } {
   if (layout === 'open') {
     // A square about the flight point, 1.8 clear windows each way: the arms stand just outside the window.
     const h = 2 * clearWindow(aspect) * 1.8 * 2
@@ -53,25 +55,44 @@ export function sailfinHudLayout(aspect: number, layout: WakeLayout = WAKE_LAYOU
     const wake: HudPanel = { x: 0, y: -0.425, h: 0.29, depth: 2.4, ratio: 2, turn: 0 }
     let half = 0.128 * Math.min(1, aspect / 0.462)
     if (width !== undefined && Number.isFinite(width) && width > 0) {
-      // In pixels: the panel's height, where the arc stands, and how far its tips may reach from the middle. The
-      // throttle always bounds them; JUMP only where the screen is short enough that it stands beside the arc. Both
-      // tips come in equally until each side has the margin's air; a short arc carries fewer marks (`thin`).
-      const high = width / aspect, panel = wake.h * high / 2, arcY = (high / 2) * (1 - wake.y) - 0.2 * panel
-      let reach = width / 2 - PHONE_CONTROLS.throttleRight - PHONE_CONTROLS.margin
-      if (arcY + 4 >= high - PHONE_CONTROLS.jumpTop) reach = Math.min(reach, width / 2 - PHONE_CONTROLS.jumpLeft - PHONE_CONTROLS.margin)
-      reach = Math.min(58, Math.max(10, reach))
-      // Under WAKE_BARE_UNDER px the arc would be a stub: it and its marks are not drawn (`bare`); the speed, the fuel
-      // and the target's kite stay, and the number takes the afterburner's flash. The fuel's keel stands lower, beside
-      // the throttle and (on a short screen) JUMP: it takes all the width that leaves the margin's air on both sides,
-      // though never wider than an arc that is shown.
-      const bare = width < WAKE_BARE_UNDER, keelY = arcY + 0.63 * panel
+      // In pixels: the panel's height, the arc's top (its apex), and how far its tips may reach from the middle. The arc
+      // is drawn on every phone (owner, 2026-12-22: "i liked the arc better"). The throttle always bounds its tips.
+      // JUMP is a circle: where the arc would stand level with it, the whole display is lifted until its tips clear the
+      // circle, as far as the clear window above allows (nothing drawn enters it but the
+      // target's kite); what the lift cannot clear, the tips give way to. A short arc carries fewer marks (`thin`).
+      const high = width / aspect, panel = wake.h * high / 2
+      const apex = (high / 2) * (1 - wake.y) - WAKE_APEX * panel
+      const tipsDrop = (reach: number): number => WAKE_RAD * panel * (1 - Math.sqrt(Math.max(0, 1 - (reach / (WAKE_RAD * panel)) ** 2)))
+      const want = Math.min(58, Math.max(10, width / 2 - PHONE_CONTROLS.throttleRight - PHONE_CONTROLS.margin))
+      // JUMP's circle from the screen's middle and top, and how near anything of the arc may come to its middle.
+      const jr = PHONE_CONTROLS.jumpSize / 2, jx = width / 2 - PHONE_CONTROLS.jumpLeft + jr, jy = high - PHONE_CONTROLS.jumpTop + jr, near = jr + PHONE_CONTROLS.margin
+      // The clear window is a circle about the screen's middle. Over the arc's middle the afterburner's arc is the highest
+      // thing; at the tips, its flick, where the circle's edge is higher.
+      const clear = clearWindow(aspect) * high
+      const room = Math.max(0, Math.min(apex - WAKE_BURN * panel - (high / 2 + clear), apex + tipsDrop(want) - WAKE_TOP * panel - (high / 2 + Math.sqrt(Math.max(0, clear * clear - want * want)))))
+      // How far the tips may reach with the display lifted by `up`: what is drawn between the afterburner's flick and
+      // the tips is kept `near` from the circle's middle.
+      const reachAt = (up: number): number => {
+        const top = apex - up - WAKE_TOP * panel, foot = apex - up + tipsDrop(want)
+        const off = jy < top ? top - jy : jy > foot ? jy - foot : 0
+        return Math.min(58, Math.max(10, off >= near ? want : Math.min(want, jx - Math.sqrt(near * near - off * off))))
+      }
+      // The lift that takes the tips, at the reach wanted, clear over the circle: as much of it as there is room for,
+      // and none where it would win the arc nothing.
+      const side = jx - want
+      let lift = side < near ? Math.min(room, Math.max(0, apex + tipsDrop(want) - (jy - Math.sqrt(near * near - side * side)))) : 0
+      if (reachAt(lift) < reachAt(0) + 1) lift = 0
+      const reach = reachAt(lift)
+      if (lift > 0) wake.y += lift / (high / 2)
+      // The fuel's keel stands lower, beside the throttle and (on a short screen) JUMP: it takes the width that leaves
+      // the margin's air on both sides, never wider than the widest arc.
+      const keelY = apex - lift + 0.63 * panel
       let wide = width / 2 - PHONE_CONTROLS.throttleRight - PHONE_CONTROLS.margin
       const jumpAt = high - PHONE_CONTROLS.jumpTop
-      if (keelY + PHONE_CONTROLS.margin >= jumpAt && keelY - PHONE_CONTROLS.margin <= jumpAt + 64) wide = Math.min(wide, width / 2 - PHONE_CONTROLS.jumpLeft - PHONE_CONTROLS.margin)
-      wide = Math.min(58, Math.max(10, bare ? wide : Math.min(wide, reach)))
-      if (bare) reach = wide
-      half = Math.asin(Math.min(0.9, reach / (4 * panel)))
-      return { wake, half, thin: reach < 42, bare, keel: Math.asin(Math.min(0.9, wide / (3.37 * panel))) }
+      if (keelY + PHONE_CONTROLS.margin >= jumpAt && keelY - PHONE_CONTROLS.margin <= jumpAt + PHONE_CONTROLS.jumpSize) wide = Math.min(wide, width / 2 - PHONE_CONTROLS.jumpLeft - PHONE_CONTROLS.margin)
+      wide = Math.min(58, Math.max(10, wide))
+      half = Math.asin(Math.min(0.9, reach / (WAKE_RAD * panel)))
+      return { wake, half, thin: reach < 42, keel: Math.asin(Math.min(0.9, wide / ((WAKE_RAD - 0.63) * panel))), lift }
     }
     return { wake, half }
   }
@@ -82,8 +103,6 @@ export function sailfinHudLayout(aspect: number, layout: WakeLayout = WAKE_LAYOU
 export const WAKE_SPAN = 45
 const NUM_W = 512, NUM_H = 256, HEAD_H = 80
 const CYAN = '#5ff2ff', AMBER = '#ffc259', HOT = '#d8fbff', GREEN = '#58f08a', RED = '#ff4a3a'
-/** An upright screen narrower than this (CSS px) draws no arc: only the speed, the fuel and the target's kite. */
-export const WAKE_BARE_UNDER = 370
 /** At or below this share of fuel the gauge is red (the fuel module's fuelLow). */
 export const FUEL_LOW = 0.2
 const lin = (hex: string): string => `vec3(${[1, 3, 5].map((i) => Math.pow(parseInt(hex.slice(i, i + 2), 16) / 255, 2.2).toFixed(4)).join(', ')})`
@@ -113,10 +132,10 @@ const keyOf = (v: HudValues): string => `${Math.round(v.heading) % 360}|${speedT
 const VERT = /* glsl */ `uniform mat4 uMove; varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * uMove * vec4(position, 1.0); }`
 const FRAG = /* glsl */ `
 uniform sampler2D face; uniform float uGain; uniform float uRatio; uniform float uHeading; uniform float uShare; uniform float uBurn;
-uniform vec4 uSteps; uniform float uStep; uniform float uTarget; uniform float uShow; uniform float uFuel; uniform float uLow; uniform float uSwell; uniform float uHalf; uniform float uThin; uniform float uBare; uniform float uKeel;
+uniform vec4 uSteps; uniform float uStep; uniform float uTarget; uniform float uShow; uniform float uFuel; uniform float uLow; uniform float uSwell; uniform float uHalf; uniform float uThin; uniform float uKeel;
 varying vec2 vUv;
 ${SOUND}${HUD_TAG}
-const float RAD = 4.0; const float APEX = 0.22; const float PI = 3.14159265;
+const float RAD = ${WAKE_RAD.toFixed(1)}; const float APEX = ${WAKE_APEX.toFixed(2)}; const float PI = 3.14159265;
 #define HALF uHalf
 // A line: 1 within w of it, gone a pixel further.
 float ln(float d, float w, float px) { return 1.0 - smoothstep(w, w + px, abs(d)); }
@@ -212,9 +231,7 @@ void main() {
   float per = HALF / ${'45.0'};
   vec3 cyan = ${lin(CYAN)}, amber = ${lin(AMBER)}, hot = ${lin(HOT)};
   vec3 col = vec3(0.0); float shade = 0.0, solid = 0.0;
-  // On a bare display (a very narrow phone) the arc and all its marks are left out: arc is nothing there.
-  float arc = 1.0 - uBare;
-  float inArc = (1.0 - smoothstep(HALF, HALF + px / RAD, abs(a))) * arc;
+  float inArc = 1.0 - smoothstep(HALF, HALF + px / RAD, abs(a));
 
   // The arc itself, faint.
   float base = ln(r - RAD, px * 0.5, px) * inArc;
@@ -234,13 +251,13 @@ void main() {
 
   // The caret over the heading's number, under the arc's middle: where the nose points.
   vec2 top = vec2(0.0, APEX - 0.012);
-  float caret = ln(min(seg(p, top, top + vec2(-0.022, -0.03)), seg(p, top, top + vec2(0.022, -0.03))), px * 0.5, px) * arc;
+  float caret = ln(min(seg(p, top, top + vec2(-0.022, -0.03)), seg(p, top, top + vec2(0.022, -0.03))), px * 0.5, px);
   col += amber * caret; solid = max(solid, caret);
 
   // The wave: the speed, out from the middle both ways, a notch where each step ends, the step chosen brighter.
   float waveR = RAD + 0.04;
   float reach = HALF * 0.86;
-  float share = uShare * arc;
+  float share = uShare;
   float wave = ln(r - waveR, px * 1.1, px) * (1.0 - smoothstep(reach * share, reach * share + px / RAD, abs(a))) * step(0.004, share);
   col += cyan * wave * 1.25; solid = max(solid, wave);
   shade = max(shade, (1.0 - smoothstep(px, px * 7.0, abs(r - waveR))) * (1.0 - smoothstep(reach * share, reach * share + px * 4.0 / RAD, abs(a))) * step(0.004, share));
@@ -248,13 +265,13 @@ void main() {
     float s = i == 0 ? uSteps.x : (i == 1 ? uSteps.y : uSteps.z);
     float on = 1.0 - step(0.5, abs(uStep - float(i + 1)));
     float len = mix(0.05, 0.095, on);
-    float notch = ln((abs(a) - reach * s) * RAD, px * 0.5, px) * step(waveR, r) * (1.0 - smoothstep(waveR + len, waveR + len + px, r)) * step(0.001, s) * mix(1.0, on, uThin) * arc;
+    float notch = ln((abs(a) - reach * s) * RAD, px * 0.5, px) * step(waveR, r) * (1.0 - smoothstep(waveR + len, waveR + len + px, r)) * step(0.001, s) * mix(1.0, on, uThin);
     col += cyan * notch * mix(0.5, 1.2, on); solid = max(solid, notch * mix(0.5, 1.0, on));
   }
 
   // The burn: a second, hotter arc outside the wave, a short flick out at each end.
   float burnR = RAD + 0.1, bEnd = HALF * uBurn;
-  float burning = step(0.02, uBurn) * arc;
+  float burning = step(0.02, uBurn);
   float fire = ln(r - burnR, px * 0.9, px) * (1.0 - smoothstep(bEnd, bEnd + px / RAD, abs(a))) * burning;
   float flick = ln((abs(a) - bEnd) * RAD, px * 0.7, px) * step(burnR, r) * (1.0 - smoothstep(burnR + 0.06, burnR + 0.06 + px, r)) * burning;
   col += hot * (fire + flick) * 1.3; solid = max(solid, max(fire, flick));
@@ -272,7 +289,7 @@ void main() {
   float kpx = px / 0.026;
   float edge = ln(kd, kpx * 0.6, kpx);
   float full = (1.0 - smoothstep(0.0, kpx, kd)) * (1.0 - smoothstep(2.0, 5.0, abs(uTarget)));
-  float lead = ln(r - kr, px * 0.4, px) * step(min(0.0, ta), a) * step(a, max(0.0, ta)) * (1.0 - step(abs(ta) - 0.045 / RAD, abs(a))) * arc;
+  float lead = ln(r - kr, px * 0.4, px) * step(min(0.0, ta), a) * step(a, max(0.0, ta)) * (1.0 - step(abs(ta) - 0.045 / RAD, abs(a)));
   float kite = max(edge, full) * uShow;
   col += amber * (kite * 1.2 + lead * 0.6 * uShow); solid = max(solid, max(kite, lead * 0.6 * uShow));
   shade = max(shade, (1.0 - smoothstep(0.0, kpx * 5.0, kd)) * uShow);
@@ -292,16 +309,15 @@ void main() {
   col += fc * (fuel * (1.2 + 0.6 * uSwell) + frame); solid = max(solid, max(fuel, min(1.0, frame * 1.1)));
   shade = max(shade, (1.0 - smoothstep(px, px * 7.0, abs(r - keelR))) * inKeel);
 
-  // The numbers, from their canvas. The heading stands under the arc to the left of the caret, a place of its own:
-  // the middle under the caret is where the cockpit's core light shows through. The speed is under the arc's middle.
-  vec2 hb = (p - vec2(-0.30, APEX - 0.14)) / vec2(0.12 * ${(NUM_W / HEAD_H).toFixed(4)}, 0.12) + 0.5;
+  // The numbers, from their canvas: caret, heading, speed and fuel on one line down the middle, on every width (owner,
+  // 2026-12-22: "the degrees in the sailfin hud is off center"). The heading's digits are centred themselves, its
+  // degree ring hanging outside them (drawWakeNumbers), with clear air to the caret above and the speed below.
+  vec2 hb = (p - vec2(0.0, APEX - 0.125)) / vec2(0.12 * ${(NUM_W / HEAD_H).toFixed(4)}, 0.12) + 0.5;
   vec2 sb = (p - vec2(0.0, APEX - 0.37)) / vec2(0.34 * ${(NUM_W / (NUM_H - HEAD_H)).toFixed(4)}, 0.34) + 0.5;
   vec4 t = vec4(0.0);
-  if (uBare < 0.5 && hb.x > 0.0 && hb.x < 1.0 && hb.y > 0.0 && hb.y < 1.0) t = texture2D(face, vec2(hb.x, 1.0 - (1.0 - hb.y) * ${(HEAD_H / NUM_H).toFixed(4)}));
+  if (hb.x > 0.0 && hb.x < 1.0 && hb.y > 0.0 && hb.y < 1.0) t = texture2D(face, vec2(hb.x, 1.0 - (1.0 - hb.y) * ${(HEAD_H / NUM_H).toFixed(4)}));
   if (sb.x > 0.0 && sb.x < 1.0 && sb.y > 0.0 && sb.y < 1.0) t = texture2D(face, vec2(sb.x, sb.y * ${((NUM_H - HEAD_H) / NUM_H).toFixed(4)}));
   vec3 ink = pow(max(t.rgb, vec3(1e-5)), vec3(2.2)) * t.a;
-  // Bare, the afterburner's flash has no arc to show on: the speed itself takes its colour.
-  ink = mix(ink, hot * t.a * 1.3, clamp(uBurn, 0.0, 1.0) * uBare);
 
 #endif
   vec3 light = (col * 0.62 + ink * 1.05) * uGain;
@@ -342,7 +358,7 @@ export function buildSailfinHud(layout: WakeLayout = WAKE_LAYOUT): SailfinHud | 
   const blend = { transparent: true, depthTest: false, depthWrite: false, side: DoubleSide, forceSinglePass: true, blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor } as const
   const uniforms: Record<string, IUniform> = {
     uMove: { value: move }, face: { value: face }, uGain: { value: 0 }, uRatio: { value: 3.2 }, uHeading: { value: 0 }, uShare: { value: 0 }, uBurn: { value: 0 },
-    uSteps: { value: new Vector4() }, uStep: { value: 0 }, uTarget: { value: 0 }, uShow: { value: 0 }, uFuel: { value: 1 }, uLow: { value: 0 }, uSwell: { value: 0 }, uHalf: { value: 0.384 }, uThin: { value: 0 }, uBare: { value: 0 }, uKeel: { value: 0.11 },
+    uSteps: { value: new Vector4() }, uStep: { value: 0 }, uTarget: { value: 0 }, uShow: { value: 0 }, uFuel: { value: 1 }, uLow: { value: 0 }, uSwell: { value: 0 }, uHalf: { value: 0.384 }, uThin: { value: 0 }, uKeel: { value: 0.11 },
   }
   const geo = new BufferGeometry()
   geo.setAttribute('position', new Float32BufferAttribute(new Float32Array(12), 3))
@@ -368,7 +384,7 @@ export function buildSailfinHud(layout: WakeLayout = WAKE_LAYOUT): SailfinHud | 
       laid = now
       const lay = sailfinHudLayout(aspect, layout, width), p = lay.wake
       uniforms.uHalf.value = lay.half; uniforms.uThin.value = lay.thin ? 1 : 0
-      uniforms.uBare.value = lay.bare ? 1 : 0; uniforms.uKeel.value = lay.keel ?? Math.min(lay.half * 0.5, 0.11)
+      uniforms.uKeel.value = lay.keel ?? Math.min(lay.half * 0.5, 0.11)
       const hh = p.h * p.depth * tan, ww = hh * p.ratio
       place.makeTranslation(p.x * p.depth * tan * aspect, p.y * p.depth * tan, -p.depth).multiply(turn.makeRotationY(p.turn))
       const pos = geo.getAttribute('position')

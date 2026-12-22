@@ -33,10 +33,14 @@ import { inventoryRecordFor } from '../../../store/inventorySync'
 import { strike, takeToy } from '../../blueprint/smashRun'
 import { arrangementFrom } from '../../blueprint/arrangement'
 import { cellIndex, type Arrangement } from '../../blueprint/format'
-import { COMPILER_RECIPE, GRIDSTONE, SALVAGE_1_RECIPE, SALVAGE_2_RECIPE } from '../../blueprint/recipes'
+import { COMPILER_RECIPE, GRIDSTONE, QUARRY_CHARGE_RECIPE, SALVAGE_1_RECIPE, SALVAGE_2_RECIPE } from '../../blueprint/recipes'
+import { openBlueprintDb, readToys } from '../../blueprint/blueprintDb'
+import { floatOldReturns, openTerrainDb } from '../../terrain/terrainDb'
 import { chunkKey, chunkOf } from '../../terrain/coords'
 import { EMPTY } from '../../terrain/blocks'
 import { DROPS_MOST, dropBlocks, salvagedCells } from '../../terrain/quarry'
+import { foldStored } from '../../terrain/chunkStore'
+import { putBlocks } from '../../../store/__tests__/fixtures/putBlocks'
 import { CELLS_NEEDED, fitName, madeName, salvageProgress, salvageState } from '../salvage'
 
 let run = 0
@@ -65,16 +69,15 @@ function build(a: Arrangement): Array<[number, number, number]> {
   const room: Array<[number, number, number]> = []
   for (let x = -2; x <= a.size[0] + 1; x++) for (let y = -2; y <= a.size[1] + 1; y++) for (let z = -2; z <= a.size[2] + 1; z++) room.push([O[0] + x, O[1] + y, O[2] + z])
   expect(T().clear(room)).toBeNull()
-  const out: Array<[number, number, number]> = []
+  const out: Array<[number, number, number]> = [], put: Array<[number, number, number, number]> = []
   for (let x = 0; x < a.size[0]; x++) for (let y = 0; y < a.size[1]; y++) for (let z = 0; z < a.size[2]; z++) {
     const id = a.cells[cellIndex(a.size, x, y, z)]
     if (!id) continue
-    s.world.setCs(O[0] + x, O[1] + y, O[2] + z, id)
     // Placed by you: in your own layer too, which is what mining it carries.
-    const at = s.world.locate(O[0] + x, O[1] + y, O[2] + z)
-    at.slot!.own![at.cell] = id
+    put.push([O[0] + x, O[1] + y, O[2] + z, id])
     out.push([O[0] + x, O[1] + y, O[2] + z])
   }
+  putBlocks(s, foldStored, put)
   return out
 }
 
@@ -185,6 +188,91 @@ describe('a smash of a construction', () => {
     await vi.waitFor(() => expect(T().inventory.counts[GRIDSTONE]).toBe(n + 3), 10_000)
     expect(salvageProgress(inventoryRecordFor(A))).toEqual({ cells: 0, rooms: 0 })
   }, 15_000)
+})
+
+describe('a build smashed as soon as it is placed', () => {
+  /** Placed by hand, block by block. */
+  function byHand(a: Arrangement): [number, number, number] {
+    const at: Array<[number, number, number, number]> = []
+    for (let x = 0; x < a.size[0]; x++) for (let y = 0; y < a.size[1]; y++) for (let z = 0; z < a.size[2]; z++) { const id = a.cells[cellIndex(a.size, x, y, z)]; if (id) at.push([O[0] + x, O[1] + y, O[2] + z, id]) }
+    for (const [x, y, z, id] of at) {
+      T().carry(id, 1)
+      if (!T().inventory.hotbar.includes(id)) T().assignSlot(id, 8)
+      T().selectSlot(T().inventory.hotbar.indexOf(id))
+      expect(T().place(null, { cell: [x, y, z], eye: null }), `${T().message}`).toBe(true)
+    }
+    return [at[0][0], at[0][1], at[0][2]]
+  }
+  const room = (): void => {
+    const cells: Array<[number, number, number]> = []
+    for (let x = -2; x <= 4; x++) for (let y = -2; y <= 4; y++) for (let z = -2; z <= 4; z++) cells.push([O[0] + x, O[1] + y, O[2] + z])
+    expect(T().clear(cells)).toBeNull()
+  }
+  afterEach(() => { vi.restoreAllMocks() })
+
+  it('and storage takes nothing', async () => {
+    room()
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError') })
+    await strike(byHand(COMPILER_RECIPE), false)
+    expect(useBlueprints.getState().toys).toHaveLength(1)
+    // Its blocks are not gone from the device yet, so the prize is not on it either; then both.
+    vi.restoreAllMocks()
+    const kept = async () => { const d = await openBlueprintDb(); try { return (await readToys(d, A)).length } finally { d.close() } }
+    expect(await kept()).toBe(0)
+    await vi.waitFor(async () => expect(await kept()).toBe(1), { timeout: 18_000 })
+    expect([...terrainSession!.pending.values()].flat().some((p) => p.state)).toBe(false)
+  }, 40_000)
+
+  it('and storage is slow', async () => {
+    room()
+    const tx = terrainSession!.db!.transaction(['ops', 'layers', 'meta'], 'readwrite')
+    let held = true
+    const spin = (): void => { const q = tx.objectStore('meta').get('none'); q.onsuccess = () => { if (held) spin() } }
+    spin()
+    const done = strike(byHand(COMPILER_RECIPE), false)
+    setTimeout(() => { held = false }, 2500)
+    await done
+    expect(useBlueprints.getState().toys).toHaveLength(1)
+  }, 15_000)
+})
+
+describe('a prize is stored the moment it is won', () => {
+  /** What a page opened now would find waiting, read from the device itself. */
+  const onDevice = async () => { const d = await openBlueprintDb(); try { return await readToys(d, A) } finally { d.close() } }
+  /** What a page opened now would float of returns whose smash never answered. */
+  const wouldFloat = async () => { const d = await openTerrainDb(); try { return (await floatOldReturns(d, A, Date.now() + 3_600_000, Date.now(), new Set())).drops } finally { d.close() } }
+
+  for (const tier of [0, 3] as const) it.each([0, 200, 700, 1200, 2000])(`Salvage ${tier}, the page gone %i ms after the impact: the prize is on the device, once, and nothing comes back beside it`, async (ms) => {
+    fitted(tier)
+    const cells = build(QUARRY_CHARGE_RECIPE)
+    let ended = false
+    const done = strike(cells[0], false).then(() => { ended = true })
+    if (ms) await new Promise((r) => setTimeout(r, ms))
+    // At 0 it is there as soon as its write lands, a moment after the blocks'; later it has long been.
+    if (ms) expect(await onDevice()).toHaveLength(1)
+    else await vi.waitFor(async () => expect(await onDevice()).toHaveLength(1), { timeout: 400, interval: 5 })
+    const [row] = await onDevice()
+    expect([row.owner, row.prize]).toEqual([A, { type: 'tool', tool: 'quarry-charge', count: 7 }])
+    // Its blocks are gone, and no share of them would float for a page opened now: never the prize and the blocks both.
+    for (const c of cells) expect(terrainSession!.world.blockCs(c[0], c[1], c[2])).toBe(EMPTY)
+    await vi.waitFor(async () => expect(await wouldFloat()).toEqual([]), { timeout: 400, interval: 5 })
+    // Until the effect has ended it is not shown and cannot be taken.
+    if (!ended) expect(useBlueprints.getState().toys).toEqual([])
+    if (ms <= 200) {
+      expect(ended).toBe(false)
+      expect(await takeToy(row.rowKey)).toBe(false)
+      expect(T().inventory.charges).toBeUndefined()
+    }
+    // The page lived: shown now, the same row and still the only one; taken once, it gives its seven and is gone.
+    await done
+    expect(useBlueprints.getState().toys.map((t) => t.rowKey)).toEqual([row.rowKey])
+    expect((await onDevice()).map((t) => t.rowKey)).toEqual([row.rowKey])
+    expect(drops()).toEqual([])
+    expect(await takeToy(row.rowKey)).toBe(true)
+    expect(T().inventory.charges).toBe(7)
+    await vi.waitFor(async () => expect(await onDevice()).toEqual([]), { timeout: 10_000 })
+    expect(await wouldFloat()).toEqual([])
+  }, 20_000)
 })
 
 describe('making one and putting it on', () => {

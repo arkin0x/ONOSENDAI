@@ -163,23 +163,21 @@ function seat(k: Kit, L: Kit): void {
   k.add(sweep([[-0.36, 0.045, -0.98], [0, 0.08, -1.07], [0.36, 0.045, -0.98]], 0.15, 0.045, 5, 10, 8), { ...GUN, rough: 0.5 })
   k.add(sweep([[-0.36, 0.07, -0.94], [0, 0.105, -1.03], [0.36, 0.07, -0.94]], 0.03, 0.012, 4, 10, 4), STEEL)
   k.add(box(0.15, 0.04, 0.008), { c: [0.02, 0.03, 0.03], rough: 0.06 }, { m: mul(at(0, 0.046, -0.985), rot(-0.35, 0, 0)) })
-  L.add(box(0.07, 0.003, 0.006), lamp(CYAN, 0.6, STEADY), { m: mul(at(-0.02, 0.054, -0.978), rot(-0.35, 0, 0)) }); L.add(box(0.04, 0.003, 0.006), lamp(AMBER, 0.6, STEADY), { m: mul(at(-0.035, 0.04, -0.973), rot(-0.35, 0, 0)) })
+  // The screen is dark: it stands under the display's heading and caret, and its two read-out lines crossed them.
   for (let i = 0; i < 3; i++) L.add(box(0.014, 0.006, 0.01), lamp(i === 1 ? AMBER : CYAN, 0.8, STEADY), { m: at(-0.27 + i * 0.04, 0.083, -0.935) })
   k.add(sweep([[0.3, 0.05, -0.95], [0.4, -0.1, -0.62]], 0.016, 0.016, 3, 2, 4), STEEL)
 
   // The console: a keel of black metal that comes down from the dash and back toward the pilot between the knees,
   // cut flat on top, where a phone held upright looks. Up its back runs the spine, the blade's own line brought
-  // inside: it fills with the throttle. Ribs cross it; the core's window is set at its head; the stick stands at its foot.
+  // inside: it fills with the throttle. Ribs cross it; the stick stands at its foot.
   const spine: V3[] = [[0, 0.0, -0.96], [0, -0.06, -0.82], [0, -0.16, -0.68], [0, -0.22, -0.6]]
   k.add(sweep(spine, (t) => 0.3 - 0.17 * t, (t) => 0.11 - 0.03 * t, 3, 12, 6), { ...BODY, panel: 1.6, seed: 17, rough: 0.16 })
   const on = (t: number, lift = 0): V3 => { const i = Math.min(2, Math.floor(t * 3)), u = t * 3 - i, a = spine[i], b = spine[i + 1]; return [0, a[1] + (b[1] - a[1]) * u + 0.056 - 0.015 * t + lift, a[2] + (b[2] - a[2]) * u] }
   L.add(sweep([on(0.2, 0.012), on(0.45, 0.012), on(0.7, 0.012), on(0.97, 0.012)], 0.006, 0.004, 2, 9, 4), lamp(AMBER, 0.62, SPINE, 0.38))
   for (const sx of [-1, 1]) k.add(sweep([on(0.2, 0.002), on(0.6, 0.002), on(0.97, 0.002)].map((p) => [sx * 0.02, p[1] + 0.008, p[2]] as V3), 0.005, 0.004, 2, 6, 4), { ...STEEL, rough: 0.2 })
   for (let i = 0; i < 6; i++) { const t = 0.24 + i * 0.13, p = on(t, 0.001), w = (0.3 - 0.17 * t) * 0.34; for (const sx of [-1, 1]) k.add(box(w, 0.004, 0.012), i % 2 ? STEEL : MATTE, { m: mul(at(sx * (0.03 + w / 2), p[1] - 0.004, p[2]), rot(-0.36, 0, sx * -0.12)) }) }
-  // The core's window: a cut stone of its light in a bare ring.
-  const head = on(0.08, 0.02)
-  k.add(bare(new TorusGeometry(0.034, 0.006, 4, 10)), STEEL, { m: mul(at(...head), rot(-1.2, 0, 0)) })
-  L.add(bare(new OctahedronGeometry(1, 0)), lamp(CYAN, 1.0, HEART), { m: mul(at(...head), rot(-1.2, 0, 0)).scale(new Vector3(0.024, 0.024, 0.012)) })
+  // Nothing stands at the console's head: it is under the display's arc, whose middle is kept for the caret alone
+  // (owner, 2026-12-22: a core's window there, a cut stone in a ring, read as a muddled diamond in the display).
   // Wound conduits from the console's flanks down into the floor, as outside.
   for (const sx of [-1, 1]) k.add(sweep([[sx * 0.1, -0.1, -0.86], [sx * 0.2, -0.24, -0.74], [sx * 0.24, -0.38, -0.66]], 0.035, 0.035, 3, 6, 6), { c: [0.6, 0.61, 0.64], rough: 0.2, panel: 9, seed: 31 })
 

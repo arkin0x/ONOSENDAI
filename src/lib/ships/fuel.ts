@@ -145,6 +145,9 @@ export function tankName(kind: string, build: string): string {
 /**
  * What the record says is left for the kind, in units, as it stands: past TANK_MAX with some still waiting for room,
  * below 0 when two devices burned the same fuel. The ship has inTank of it.
+ *
+ * A ship counts as one tank even when no tank's name reached the record (max(1, tanks)). So a ship whose own tank
+ * name was lost between two writes (a crash there) gains nothing from a second build's tank: that one becomes its first.
  */
 export function fuelLeft(r: InventoryRecord, kind: string): number {
   const prefix = tankPrefix(kind)

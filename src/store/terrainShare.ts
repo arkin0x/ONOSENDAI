@@ -63,6 +63,7 @@ import { NO_BROADCAST, holdingBroadcast, withNoBroadcast } from '../lib/noBroadc
 import { swarmHeld } from '../lib/swarm/swarmGrant'
 import { create } from 'zustand'
 import { CELLS, chunkKey, chunkOf, parseChunkKey, type ChunkBase } from '../lib/terrain/coords'
+import { ahead, fullOffsets } from '../terrain/ahead'
 import { fieldRing } from '../terrain/fieldRing'
 import { regionKeyAt, encryptForRegion } from '../lib/shardCrypto'
 import { reachDistance } from '../lib/terrain/world'
@@ -74,12 +75,13 @@ import {
 import { OPEN_GROUND, isBaseGround, isGroundRevision, readSurveyed, type BaseGround, type GroundRevision } from '../lib/terrain/groundRevision'
 import { readLayer, type KeyStatus } from '../lib/terrain/layerReader'
 import { layerFirstUse, type KeyHints } from '../lib/terrain/builderStatus'
-import { deviceKeys, ensureBuilderKey, namedKey, noteFound, noteNamedAt, noteRenameClear, noteVoidOnRelay, onBuilderChange, oweRename, renameCandidate, renameOwed, retireCurrent, waitingIds, builderRecord } from '../lib/terrain/builderKey'
+import { builderKnown, deviceKeys, ensureBuilderKey, namedKey, noteFound, noteNamedAt, noteRenameClear, noteVoidOnRelay, onBuilderChange, oweRename, readBuilder, renameCandidate, rereadBuilder, renameOwed, retireStored, waitingIds, builderRecord } from '../lib/terrain/builderKey'
 import { NAMING_INDEX_TAG, onActionSigned } from '../lib/terrain/builderTags'
 import { putMany, request } from '../lib/idb'
 import { localSigner } from '../lib/signers'
 import { isRateLimited } from '../lib/rateLimit'
 import { META } from '../lib/terrain/terrainDb'
+import { keptShare, mergeRow, shareRowKey, type KeptShare } from '../lib/terrain/chunkStore'
 import type { CachedVerdict, ChunkWrite, LayerCacheLike, Verdict } from '../lib/terrain/layerCache'
 import { chunkCacheRecord } from '../lib/terrain/chunkCacheStats'
 import type { NostrEvent } from '../lib/events'
@@ -217,6 +219,8 @@ export interface ShareHost {
      * plot (§3.10a rule 2) write. The grant the signing guard needs for a new develop, and how a develop an earlier build rewrote is found.
      */
     developedAt?: (key: string) => number | undefined
+    /** Done once what the device keeps is read, or storage turned out not to open (`db` null then). Never rejects. */
+    ready?: Promise<void>
   } | null
   /** Where you stand: the walk's gibson, else your head. */
   head: () => Position
@@ -224,8 +228,8 @@ export interface ShareHost {
   look?: () => Position | null
   /** TERRAIN is open. */
   active: () => boolean
-  /** Fold a chunk's log into its layer on the device (before it is published). */
-  fold: (key: string) => Promise<void>
+  /** Fold a chunk's log into its layer on the device (before it is published), other tabs' changes with it. Resolves to its count of changes as folded (chunkStore.ts KeptShare `n`), where it is stored. */
+  fold: (key: string) => Promise<number | undefined | void>
   /** A chunk's drawn blocks changed: draw it again (and load it, when it is not). */
   redisplay: (key: string) => void
   /** Take these cells (cell to value) as your own in a chunk, kept on the device: another key's blocks a new key started from (§5.6). */
@@ -299,7 +303,7 @@ export interface ShareRow extends PublishedRow {
 
 /** A chunk key without its plane: the address its layer and its twin's share. */
 const addressOf = (key: string): string => key.slice(key.indexOf(':') + 1)
-const rowKey = (owner: string, key: string): string => `${owner}|share|${key}`
+const rowKey = shareRowKey
 const pubPrefix = (owner: string): string => `${owner}|layer|`
 const pubKey = (owner: string, key: string): string => `${pubPrefix(owner)}${addressOf(key)}`
 const crewKey = (owner: string): string => `${owner}|crew`
@@ -334,9 +338,15 @@ interface Session {
   views: Map<string, ChunkView>
   /** The newest layer event per chunk lookup id and builder key. */
   seen: Map<string, Map<string, NostrEvent>>
+  /** The key held at this identity's last change of keys; null before one is. */
+  key: string | null
   crew: string[]
-  /** The Crew as kept is read (a change before it is would overwrite it). */
+  /** A read of the Crew as kept, under way. */
   crewRead: Promise<void> | null
+  /** The Crew as kept has been read. Until then `crew` holds only who was added since. */
+  crewKept: boolean
+  /** The count (CrewRow.v) of the list held here. */
+  crewV: number
   /** Bumped by every Crew change and every retirement: a republish that began before one is not the last. */
   gen: number
   /** The Crew changed, or the key did: every published layer goes out again. */
@@ -347,6 +357,8 @@ interface Session {
   again: boolean
   failed: string | null
   readKey: string
+  /** The chunk whose surroundings were last drawn from what this device kept (readNear). */
+  drawnKey: string
   closed: boolean
   /** Its identity is being switched away from while it was LIVE: what waits goes out first, signed by its builder key (identityLeaving). */
   leaving: boolean
@@ -456,7 +468,7 @@ function sessionFor(): Session | null {
     if (session) closeSession(session)
     session = {
       owner: f.owner, plane: f.plane, rows: new Map(), loading: new Map(), waiting: new Map(), others: new Map(), views: new Map(), seen: new Map(),
-      crew: [], crewRead: null, gen: 0, republish: false, idle: null, retry: null, flushing: null, again: false, failed: null, readKey: '', closed: false, leaving: false,
+      key: builderRecord(f.owner)?.current ?? null, crew: [], crewRead: null, crewKept: false, crewV: 0, gen: 0, republish: false, idle: null, retry: null, flushing: null, again: false, failed: null, readKey: '', drawnKey: '', closed: false, leaving: false,
       held: new Map(), heldBack: new Set(), read: new Set(), mineClaims: new Map(),
       cacheLoads: new Map(), readAt: new Map(), fullAt: new Map(), visited: new Map(), cached: new Map(), verdicts: new Map(), stacked: new Set(), arrived: new Map(),
     }
@@ -469,6 +481,7 @@ function sessionFor(): Session | null {
 
 function closeSession(s: Session): void {
   s.closed = true
+  if (s.crewKept) crewHeld.set(s.owner, { list: s.crew, v: s.crewV, republish: s.republish })
   if (s.idle) clearTimeout(s.idle)
   if (s.retry) clearTimeout(s.retry)
 }
@@ -479,6 +492,8 @@ export function resetShare(): void {
   deps?.cache?.forget?.()
   if (session) closeSession(session)
   session = null
+  crewHeld.clear()
+  crewUnsaved.clear()
   if (reader) clearInterval(reader)
   reader = null
   drawing = 0
@@ -486,6 +501,9 @@ export function resetShare(): void {
   renameCheckedAt.clear()
   if (reclearing) clearTimeout(reclearing)
   reclearing = null
+  if (keyAgain) clearTimeout(keyAgain)
+  keyAgain = null
+  retiring = null
   foundValid.clear()
   grounds.clear()
   groundsReady.clear()
@@ -513,6 +531,27 @@ export function chunkRegionKey(base: ChunkBase): { key: Uint8Array; lookupId: st
     while (keys.size > 2048) keys.delete(keys.keys().next().value as string)
   }
   return v
+}
+
+/** How long (ms) the keys of chunks newly come to are worked out for before the rest waits for the next turn (warmKeys). */
+const WARM_MS = 2
+/**
+ * The keys of these chunks worked out ahead of use, a few at a time while the field leans ahead (terrain/ahead.ts): each
+ * new one is a hash, and flying comes to dozens at once, which was a frame lost at every chunk crossed. Else nothing:
+ * whoever asks for a key first works it out, as ever.
+ */
+async function warmKeys(s: Session, bases: readonly ChunkBase[]): Promise<void> {
+  if (!ahead.on) return
+  let t0 = performance.now()
+  for (const b of bases) {
+    if (keys.has(`${b.x}:${b.y}:${b.z}`)) continue
+    if (performance.now() - t0 >= WARM_MS) {
+      await new Promise<void>((r) => setTimeout(r, 12))
+      if (s.closed) return
+      t0 = performance.now()
+    }
+    chunkRegionKey(b)
+  }
 }
 
 const groundKey = (key: string, revision: GroundRevision): string => `${key}|${revision}`
@@ -554,6 +593,16 @@ function db(): IDBDatabase | null {
 }
 
 /** A chunk's row, read from the device once. `wait` false: changes kept in it do not wait to be published (prepareChunk). */
+/** The two rows kept for a chunk: what waits (this plane's), and what was published at its address. */
+async function readRow(d: IDBDatabase, owner: string, key: string): Promise<[KeptShare, PublishedRow]> {
+  const store = d.transaction([META], 'readonly').objectStore(META)
+  const [mine, pub] = await Promise.all([
+    request(store.get(rowKey(owner, key))) as Promise<{ value?: unknown } | undefined>,
+    request(store.get(pubKey(owner, key))) as Promise<{ value?: Partial<PublishedRow> } | undefined>,
+  ])
+  return [keptShare(mine?.value), pickPublished(pub?.value)]
+}
+
 async function rowOf(s: Session, key: string, wait = true): Promise<ShareRow> {
   const have = s.rows.get(key)
   if (have) return have
@@ -591,28 +640,31 @@ async function rowOf(s: Session, key: string, wait = true): Promise<ShareRow> {
  */
 async function freshRow(s: Session, key: string): Promise<ShareRow> {
   const row = await rowOf(s, key)
-  const d = db()
-  if (!d) return row
-  try {
-    const got = await request(d.transaction([META], 'readonly').objectStore(META).get(pubKey(s.owner, key))) as { value?: Partial<PublishedRow> } | undefined
-    const pub = pickPublished(got?.value)
-    if (pub.plaintext === null || pub.createdAt <= row.createdAt) return row
-    const next: ShareRow = { ...(s.rows.get(key) ?? row), ...pub }
-    s.rows.set(key, next)
-    return next
-  } catch { return row }
+  await rereadRow(key)
+  return s.rows.get(key) ?? row
 }
 
 function pickPublished(v: Partial<PublishedRow> | undefined): PublishedRow {
   return { plaintext: v?.plaintext ?? null, eventId: v?.eventId ?? null, builder: v?.builder ?? null, createdAt: typeof v?.createdAt === 'number' ? v.createdAt : 0 }
 }
 
-function saveRow(s: Session, key: string, row: ShareRow): void {
+/**
+ * A chunk's row in this tab, and what this tab changed in it into the stored one: other tabs of this device write there
+ * too (chunkStore.ts mergeRow). `published`: the chunk's count of changes a version that just went out was made from.
+ */
+function saveRow(s: Session, key: string, row: ShareRow, published?: number): void {
+  const was = s.rows.get(key) ?? emptyRow()
   s.rows.set(key, row)
   const d = db()
   if (!d || s.closed) return
-  const pub: PublishedRow = pickPublished(row)
-  void putMany(d, META, [{ key: rowKey(s.owner, key), value: { dirty: row.dirty, explicit: row.explicit, carried: row.carried } }, { key: pubKey(s.owner, key), value: pub }]).catch(() => { /* kept in memory */ })
+  void mergeRow(d, s.owner, key, was, row, { key: pubKey(s.owner, key), row: pickPublished(row) }, published).then((now) => {
+    // Another tab of this device changed the chunk since this version took it, or sent a version beside this one: it goes out again.
+    if (published === undefined || !now.share.dirty || s.closed) return
+    const have = s.rows.get(key)
+    if (have) s.rows.set(key, { ...have, ...(now.pub ?? {}), dirty: true })
+    if (!s.waiting.has(key)) s.waiting.set(key, 1)
+    arm(s)
+  }).catch(() => { /* kept in memory */ })
 }
 
 /**
@@ -633,28 +685,157 @@ export async function prepareChunk(key: string, schedule = true): Promise<void> 
 
 const HEX64 = /^[0-9a-f]{64}$/
 
-function loadCrew(s: Session): Promise<void> {
-  s.crewRead ??= readCrew(s)
-  return s.crewRead
+/** Once the device's storage is open, or turned out not to open: a field made meanwhile (a hop far away) is waited for too. */
+async function storageAnswered(): Promise<void> {
+  for (let ready = host?.field()?.ready; ready;) {
+    await ready
+    const now = host?.field()?.ready
+    if (now === ready) return
+    ready = now
+  }
+}
+
+/** The Crew as kept, read once storage is open. Not read (no storage, or the read failed): asked again the next time, never taken for an empty Crew. */
+async function loadCrew(s: Session): Promise<void> {
+  // Read, and storage open: nothing to wait for.
+  if (s.crewKept && db()) return
+  await storageAnswered()
+  if (s.crewKept || s.closed) return
+  s.crewRead ??= readCrew(s).finally(() => { s.crewRead = null })
+  await s.crewRead
+}
+
+type CrewChange = [pubkey: string, added: boolean]
+
+/**
+ * The Crew's row as kept: its list (null when there is none), whether every layer still has to go out again, and its
+ * count, one more at each write (0 for a row without one, which a build from before the count wrote).
+ */
+interface CrewRow { list: string[] | null; republish: boolean; v: number }
+function crewRow(row: unknown): CrewRow {
+  const v = (row as { value?: { list?: unknown; republish?: unknown; v?: unknown } } | undefined)?.value
+  const list = Array.isArray(v?.list) ? (v!.list as unknown[]).filter((p): p is string => typeof p === 'string' && HEX64.test(p)).slice(0, COBUILDERS_MAX) : null
+  return { list, republish: v?.republish === true, v: typeof v?.v === 'number' && v.v > 0 ? v.v : 0 }
+}
+
+/** The Crew this page last held, by identity, once read: what a field opened later in the same visit starts from. */
+const crewHeld = new Map<string, { list: string[]; v: number; republish: boolean }>()
+
+/**
+ * Whom you added (true) or took off (false) here, not stored yet, by identity: done to the list as kept, never the whole
+ * list written over it. A field opened later in the same visit goes on with it.
+ */
+const crewUnsaved = new Map<string, CrewChange[]>()
+const unsavedOf = (s: Session): CrewChange[] => crewUnsaved.get(s.owner) ?? []
+
+/**
+ * Whether a row is a change of the Crew made in another tab since `held`: written by a build that reads before it writes,
+ * after what is held. A row that is missing (storage cleared, a new database), or without a count, takes nobody off: the
+ * list held stays, and is written back.
+ */
+function crewNewer(at: CrewRow, held: { v: number }): at is CrewRow & { list: string[] } {
+  return at.list !== null && at.v > 0 && at.v >= held.v
+}
+
+/** A list with changes done to it: whoever is added comes last. */
+function crewAfter(list: readonly string[], changes: readonly CrewChange[]): string[] {
+  let out = [...list]
+  for (const [p, added] of changes) {
+    if (!added) out = out.filter((x) => x !== p)
+    else if (!out.includes(p) && out.length < COBUILDERS_MAX) out.push(p)
+  }
+  return out
+}
+
+const sameCrew = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((p, i) => p === b[i])
+
+/**
+ * The list as kept, as another tab of this device may have left it, is this tab's. True when it is another: what went out
+ * from here with the one before goes out again.
+ */
+function takeCrew(s: Session, list: string[]): boolean {
+  if (sameCrew(list, s.crew)) return false
+  s.crew = list
+  s.republish = true
+  s.gen++
+  if (s === session) {
+    useShare.setState({ crew: [...list] })
+    redrawAll(s)
+  }
+  return true
 }
 
 async function readCrew(s: Session): Promise<void> {
   const d = db()
-  // Not read yet (no database open yet): asked again next time, so a later change never overwrites what is kept.
-  if (!d) { s.crewRead = null; return }
+  if (!d) return
   try {
-    const got = await request(d.transaction([META], 'readonly').objectStore(META).get(crewKey(s.owner))) as { value?: { list?: unknown; republish?: unknown } } | undefined
-    const list = Array.isArray(got?.value?.list) ? (got!.value!.list as unknown[]).filter((p): p is string => typeof p === 'string' && HEX64.test(p)) : []
-    s.crew = list.slice(0, COBUILDERS_MAX)
-    s.republish = s.republish || got?.value?.republish === true
-    if (s === session) useShare.setState({ crew: [...s.crew] })
-  } catch { s.crewRead = null }
+    const at = crewRow(await request(d.transaction([META], 'readonly').objectStore(META).get(crewKey(s.owner))))
+    // The first read of a visit takes what is there; a later field's only what is newer than what this page held.
+    const held = crewHeld.get(s.owner)
+    const list = !held || crewNewer(at, held) ? at.list ?? [] : held.list
+    // Whoever was added while it could not be read comes after those kept.
+    const changes = unsavedOf(s)
+    s.crew = crewAfter(list, changes)
+    s.crewV = Math.max(at.v, held?.v ?? 0)
+    // That what was sent goes out again may not have been stored either.
+    s.republish = s.republish || at.republish || !!held?.republish || changes.length > 0
+    s.crewKept = true
+    if (changes.length || !sameCrew(s.crew, at.list ?? []) || s.republish !== at.republish) void saveCrew(s)
+    else if (s === session) useShare.setState({ crew: [...s.crew] })
+    // Drawn before it was read: your Crew's blocks among yours again.
+    if (list.length && s === session) redrawAll(s)
+  } catch { /* asked again the next time */ }
 }
 
-function saveCrew(s: Session): void {
+/** The Crew as kept, read again: another tab of this device may have changed it. A read that fails changes nothing, nor does a row that is no change (crewNewer): the list held is written back. */
+async function rereadCrew(s: Session): Promise<void> {
+  const d = db()
+  if (!d || !s.crewKept || s.closed) return
+  const gen = s.gen
+  try {
+    const at = crewRow(await request(d.transaction([META], 'readonly').objectStore(META).get(crewKey(s.owner))))
+    if (s.gen !== gen || s.closed) return
+    if (!crewNewer(at, { v: s.crewV })) { if (unsavedOf(s).length || !sameCrew(s.crew, at.list ?? [])) void saveCrew(s); return }
+    s.crewV = at.v
+    // And what was changed here and could not be stored is tried again.
+    if (takeCrew(s, crewAfter(at.list, unsavedOf(s))) || unsavedOf(s).length) void saveCrew(s)
+  } catch { /* as held */ }
+}
+
+/**
+ * Store the Crew. In one step, so that tabs never write over each other's: the list as kept now is read, what was
+ * changed here is done to it, and that is stored, and is this tab's from now on. `sent`: every layer went out with the
+ * list held here, so nothing is owed any more, unless the list as kept is another by now.
+ */
+function saveCrew(s: Session, sent = false): Promise<void> {
   if (s === session) useShare.setState({ crew: [...s.crew] })
   const d = db()
-  if (d && !s.closed) void putMany(d, META, [{ key: crewKey(s.owner), value: { list: s.crew, republish: s.republish } }]).catch(() => { /* kept in memory */ })
+  if (!d || !s.crewKept || s.closed) return Promise.resolve()
+  return new Promise((resolve) => {
+    try {
+      const tx = d.transaction([META], 'readwrite')
+      const store = tx.objectStore(META)
+      const got = store.get(crewKey(s.owner))
+      let done: readonly CrewChange[] = [], v = 0
+      got.onsuccess = () => {
+        const at = crewRow(got.result)
+        done = [...unsavedOf(s)]
+        const list = crewAfter(crewNewer(at, { v: s.crewV }) ? at.list : s.crew, done)
+        takeCrew(s, list)
+        v = Math.max(at.v, s.crewV) + 1
+        store.put({ key: crewKey(s.owner), value: { list, republish: s.republish || (at.republish && !sent), v } })
+      }
+      // Counted only once stored: one that failed must not make this tab's list pass for newer than another's.
+      tx.oncomplete = () => {
+        s.crewV = Math.max(s.crewV, v)
+        crewUnsaved.set(s.owner, unsavedOf(s).filter((c) => !done.includes(c)))
+        resolve()
+      }
+      // Kept in memory, and tried again with the next change or before the next sharing (rereadCrew).
+      tx.onerror = () => resolve()
+      tx.onabort = () => resolve()
+    } catch { resolve() }
+  })
 }
 
 /** Add someone to your Crew: they can build on yours. Every layer you published goes out again with them in it. No signer is asked. */
@@ -663,12 +844,7 @@ export async function addCrew(pubkey: string): Promise<boolean> {
   if (!s) return false
   await loadCrew(s)
   if (s.closed || !HEX64.test(pubkey) || pubkey === s.owner || s.crew.includes(pubkey) || s.crew.length >= COBUILDERS_MAX) return false
-  s.crew = [...s.crew, pubkey]
-  s.republish = true
-  s.gen++
-  saveCrew(s)
-  redrawAll(s)
-  void flush('crew')
+  changeCrew(s, [pubkey, true])
   return true
 }
 
@@ -678,13 +854,18 @@ export async function removeCrew(pubkey: string): Promise<boolean> {
   if (!s) return false
   await loadCrew(s)
   if (s.closed || !s.crew.includes(pubkey)) return false
-  s.crew = s.crew.filter((p) => p !== pubkey)
+  changeCrew(s, [pubkey, false])
+  return true
+}
+
+function changeCrew(s: Session, change: CrewChange): void {
+  crewUnsaved.set(s.owner, [...unsavedOf(s), change])
+  s.crew = crewAfter(s.crew, [change])
   s.republish = true
   s.gen++
-  saveCrew(s)
+  void saveCrew(s)
   redrawAll(s)
   void flush('crew')
-  return true
 }
 
 /** Whether someone is in your Crew. */
@@ -1143,14 +1324,14 @@ export function noteChange(key: string, change?: CellChange): void {
 /**
  * Several changes in one chunk at once (a smash clears thousands): counted
  * one by one as noteChange counts them, but kept with one row write and one
- * update.
+ * update. `stored`: the row is stored with the changes themselves (chunkStore.ts writeEdits).
  */
-export function noteChanges(key: string, changes: ReadonlyArray<CellChange | undefined>): void {
+export function noteChanges(key: string, changes: ReadonlyArray<CellChange | undefined>, stored = false): void {
   const s = sessionFor()
   if (!s || !changes.length) return
   // Made while the tutorial holds this identity's events: the layer that carries it is held too, whenever it goes out.
   if (holdingBroadcast(s.owner)) s.heldBack.add(key)
-  void rowOf(s, key).then(() => {
+  const note = (): void => {
     if (s.closed) return
     s.waiting.set(key, (s.waiting.get(key) ?? 0) + changes.length)
     const row = s.rows.get(key) ?? emptyRow()
@@ -1166,11 +1347,21 @@ export function noteChanges(key: string, changes: ReadonlyArray<CellChange | und
     }
     const explicit = touched ? [...set] : row.explicit
     const carried = touched ? row.carried.filter((c) => !uncarried.has(c)) : row.carried
-    saveRow(s, key, { ...row, dirty: true, explicit, carried })
+    if (stored) s.rows.set(key, { ...row, dirty: true, explicit, carried })
+    else saveRow(s, key, { ...row, dirty: true, explicit, carried })
     if ((s.waiting.get(key) ?? 0) >= (near() ? BATCH_NEAR : BATCH_ALONE)) void flush('batch', [key])
     else arm(s)
     say(s)
-  })
+  }
+  // At once where the row is read, so the next change finds this one's.
+  if (s.rows.has(key)) note()
+  else void rowOf(s, key).then(note)
+}
+
+/** The cells kept as explicit changes in a chunk (§5.4), or null while its row is not read (or nothing is shared here). */
+export function explicitKnown(key: string): Set<number> | null {
+  const row = sessionFor()?.rows.get(key)
+  return row ? new Set(row.explicit) : null
 }
 
 /** You moved: a chunk left by more than LEAVE_BLOCKS publishes what waits, and the layers round you are read (any mode). */
@@ -1187,13 +1378,48 @@ export function noteMove(): void {
   void readNear()
 }
 
+/** How soon this device's builder key is read again when it could not be, and the longest wait between tries (ms). */
+export const KEY_AGAIN_MS = 500
+export const KEY_AGAIN_MAX_MS = 30_000
+let keyAgain: ReturnType<typeof setTimeout> | null = null
+
+/**
+ * This device's builder key: the one kept, or a new one once what is kept has been read and holds none. A read or a
+ * write that fails makes none; it is tried again, sooner first, while TERRAIN is open.
+ */
+async function ownKey(s: Session, wait = KEY_AGAIN_MS): Promise<void> {
+  if (keyAgain) { clearTimeout(keyAgain); keyAgain = null }
+  const known = builderKnown(s.owner)
+  const made = known || await readBuilder(s.owner) ? ensureBuilderKey(s.owner) : null
+  const had = builderRecord(s.owner)?.current
+  const got = await made
+  const now = sessionFor()
+  // Another identity since: its own TERRAIN reads its own.
+  if (!now || now.owner !== s.owner || !host?.active()) return
+  if (!got) {
+    if (keyAgain) clearTimeout(keyAgain)
+    keyAgain = setTimeout(() => {
+      keyAgain = null
+      const at = sessionFor()
+      if (at && at.owner === s.owner && host?.active()) void ownKey(at, Math.min(2 * wait, KEY_AGAIN_MAX_MS))
+    }, wait)
+    return
+  }
+  if (known && got.current === had) return
+  // What TERRAIN's opening asks with the key in hand, now that it is.
+  void Promise.all([confirmTags(), readNear(true)]).then(() => checkRename(now.owner))
+  if (waitingTotal(now) > 0 || now.republish) arm(now)
+  say(now)
+}
+
 /** TERRAIN opened: this device's builder key is made if it has none, the Crew read, and the layers round you read again. */
 export async function terrainOpened(): Promise<void> {
   const s = sessionFor()
   if (!s) return
-  // What this identity kept is read before TERRAIN opens (store/useTerrain.ts makeField), so a key is made only when there is none.
+  // What this identity kept is read before TERRAIN opens (store/useTerrain.ts makeField), so a key is made only when there is none,
+  // and is there for the first move made.
   // Never without the database: a key that cannot be kept would be named again on every visit, and its layers never updated.
-  if (db()) ensureBuilderKey(s.owner)
+  if (db()) void ownKey(s)
   await loadCrew(s)
   void loadFollows(s.owner)
   // After the first reads of the chunks round you: its questions (the key's namings with `b`, and retirements) would sit
@@ -1399,19 +1625,58 @@ onActionSigned((ev) => {
   // A move goes out a moment after it is signed: ask after it has had time to land.
   for (const ms of [1_500, 4_000, 15_000, 45_000]) setTimeout(() => { void confirmTags() }, ms)
 })
-onBuilderChange((owner) => { if (session?.owner === owner) say(session) })
+onBuilderChange((owner) => {
+  const s = session
+  if (s?.owner !== owner) return
+  const key = builderRecord(owner)?.current ?? null
+  // Retired in another tab of this device: what the old key signed stops counting, so this one sees to it too.
+  if (s.key && key && key !== s.key) oweResend(s)
+  s.key = key
+  say(s)
+})
 
-/** The bag's RETIRE: this device's key retired (every layer it signed is void), a new one made; both ride on your next move, and your blocks go out again under the new key. */
-export function retireDeviceKey(): boolean {
-  const s = sessionFor()
-  if (!s) return false
-  const rec = retireCurrent(s.owner)
+/** Every layer this device published goes out again, under its key as it is now. */
+function oweResend(s: Session): void {
   s.republish = true
   s.gen++
   // The Crew as kept is read first, so the republish flag is saved beside the list, never over it.
-  void loadCrew(s).then(() => { if (!s.closed) saveCrew(s) })
+  void loadCrew(s).then(() => saveCrew(s))
+}
+
+/** How long RETIRE goes on reading a key that could not be read before it says so: the wait before each further try (ms). */
+export const RETIRE_TRIES_MS = [250, 500, 1000, 2000]
+let retiring: { owner: string; done: Promise<boolean> } | null = null
+
+/**
+ * The bag's RETIRE: this device's key retired (every layer it signed is void), a new one made; both ride on your next
+ * move, and your blocks go out again under the new key. Waits until the key is read; one asked for while it waits is
+ * the same one. False, with nothing changed, when it could not be read or stored.
+ */
+export function retireDeviceKey(): Promise<boolean> {
+  const s = sessionFor()
+  if (!s) return Promise.resolve(false)
+  if (retiring?.owner === s.owner) return retiring.done
+  const done = retireOwn(s.owner).catch(() => false).finally(() => { if (retiring?.done === done) retiring = null })
+  retiring = { owner: s.owner, done }
+  return done
+}
+
+async function retireOwn(owner: string): Promise<boolean> {
+  await storageAnswered()
+  for (const pause of [...RETIRE_TRIES_MS, null]) {
+    if (await readBuilder(owner)) break
+    if (pause === null || !db()) return false
+    await wait(pause)
+  }
+  // Another identity's by now: never retired out of its sight.
+  if (sessionFor()?.owner !== owner) return false
+  if (!(await retireStored(owner))) return false
+  const s = sessionFor()
+  if (!s || s.owner !== owner) return true
+  // Told of it as it was stored (onBuilderChange), unless its field opened meanwhile.
+  if (!s.republish) oweResend(s)
   say(s)
-  return rec !== null
+  return true
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1461,6 +1726,9 @@ function flushSession(s: Session, why: string, only?: string[]): Promise<void> {
       if (!mayPublish(s) || s.closed) break
       // Every layer carries the Crew as kept: read before anything goes out.
       await loadCrew(s)
+      // As kept now, and under the key as kept now: another tab of this device may have changed either.
+      await rereadCrew(s)
+      await rereadBuilder(s.owner)
       await confirmTags()
       // Before anything goes out: a naming again owed holds the layers until a move carries it (checkRename), so none is
       // published long before it. Waited for RENAME_WAIT_MS at most (a check a minute; most answer at once).
@@ -1472,6 +1740,8 @@ function flushSession(s: Session, why: string, only?: string[]): Promise<void> {
         await publishChunk(s, key).then(() => { s.held.delete(key) }, (err) => { s.held.set(key, failWords(err)) })
       }
       if (s.republish && !s.closed && mayPublish(s)) await republishAll(s).catch((err) => { s.failed = failWords(err) })
+      // Changed in another tab while this went out: it goes out again (the retry below).
+      if (list.length) await rereadCrew(s)
       only = undefined
     } while (s.again && !s.closed)
   })().finally(() => {
@@ -1528,6 +1798,22 @@ async function signLayer(o: { plaintext: LayerPlaintext; author: string; base: C
   return ev
 }
 
+/** A chunk's row as stored now, into this tab's: another tab of this device changed the chunk. `after`: what this tab changed in the explicit cells and has not stored yet, over it. */
+export async function rereadRow(key: string, after?: (explicit: Set<number>) => void): Promise<void> {
+  const s = sessionFor()
+  const d = db()
+  if (!s || !d || !s.rows.has(key)) return
+  try {
+    const [mine, pub] = await readRow(d, s.owner, key)
+    const have = s.rows.get(key)
+    if (!have || s.closed) return
+    const explicit = new Set(mine.explicit)
+    after?.(explicit)
+    // Whether it waits stays this tab's own: the tab that changed it shares it.
+    s.rows.set(key, { ...have, ...(pub.createdAt > have.createdAt ? pub : {}), explicit: [...explicit], carried: mine.carried })
+  } catch { /* as this tab has it */ }
+}
+
 async function publishChunk(s: Session, key: string): Promise<void> {
   const d = current()
   const f = host?.field()
@@ -1536,9 +1822,11 @@ async function publishChunk(s: Session, key: string): Promise<void> {
   if (!f || !slot?.own || !slot.generated) { s.waiting.delete(key); return }
   const k = namedKey(s.owner)
   if (!k || !k.named) throw new Held('Shared after your next move.')
+  // Every layer carries the Crew as kept: held until it is read.
+  if (!s.crewKept) throw new Held('Sharing again soon.')
   // Named again on your next move (checkRename): until then, as before the first naming.
   if (renameOwed(s.owner, d.now())) throw new Held('Shared after your next move.')
-  await host!.fold(key)
+  const folded = (await host!.fold(key)) ?? undefined
   // As kept now, not as this tab last read it: another tab of this device may have published here since.
   const row = await freshRow(s, key)
   const waitingAtStart = s.waiting.get(key) ?? 0
@@ -1621,14 +1909,14 @@ async function publishChunk(s: Session, key: string): Promise<void> {
     const res = await pacedPublish(ev, () => mayPublish(s) && !s.closed)
     if (!res.ok) throw new Held('Sharing again soon.')
     // A restored develop's explicit cells are kept, so the next version says them too.
-    saveRow(s, key, { ...(s.rows.get(key) ?? row), plaintext: plaintextJson(plain), eventId: ev.id, builder: k.pub, createdAt, dirty: false, ...(restore ? { explicit: [...explicit] } : {}) })
+    saveRow(s, key, { ...(s.rows.get(key) ?? row), plaintext: plaintextJson(plain), eventId: ev.id, builder: k.pub, createdAt, dirty: false, ...(restore ? { explicit: [...explicit] } : {}) }, folded)
     // The new layer named the base revision among your keys' layers (§5.6): your blocks here move to it, then take what the other keys held.
     if (newKey) await rebaseTo(s, key, plain, newKey.mine)
     // What the other keys held here is yours on this device now, in both planes, so the next version keeps it.
     if (newKey) await carryIn(s, slot.base, plain, newKey.mine, newKey.groundAt, createdAt)
     await emptyOlds(s, olds, slot.base, createdAt)
   } else {
-    saveRow(s, key, { ...(s.rows.get(key) ?? row), dirty: false })
+    saveRow(s, key, { ...(s.rows.get(key) ?? row), dirty: false }, folded)
   }
   // Changes made while it went out still wait.
   const left = (s.waiting.get(key) ?? 0) - waitingAtStart
@@ -1707,7 +1995,7 @@ async function carryIn(s: Session, base: ChunkBase, plain: LayerPlaintext, mine:
       await host?.adopt(s.owner, key, cells)
     } else {
       const d = db()
-      if (d) await putMany(d, META, [{ key: rowKey(s.owner, key), value: { dirty: next.dirty, explicit: next.explicit, carried: next.carried } }]).catch(() => undefined)
+      if (d) await mergeRow(d, s.owner, key, row, next, null).catch(() => undefined)
     }
   }
 }
@@ -1802,6 +2090,7 @@ async function republishAll(s: Session): Promise<void> {
   const store = db()
   if (!k || !k.named || renameOwed(s.owner, current().now())) throw new Held('Shared after your next move.')
   if (!store) return
+  if (!s.crewKept) throw new Held('Sharing again soon.')
   const gen = s.gen
   let failed: unknown = null
   const rows = await request(store.transaction([META], 'readonly').objectStore(META).getAll(IDBKeyRange.bound(pubPrefix(s.owner), `${pubPrefix(s.owner)}~`))) as Array<{ key: string; value?: Partial<PublishedRow> }>
@@ -1811,7 +2100,9 @@ async function republishAll(s: Session): Promise<void> {
     try { await republishRow(s, store, k, r) } catch (err) { failed = err }
   }
   if (failed) throw failed
-  if (s.gen === gen) { s.republish = false; saveCrew(s) }
+  // Retired in another tab meanwhile: owed under the new key.
+  await rereadBuilder(s.owner)
+  if (s.gen === gen) { s.republish = false; await saveCrew(s, true) }
 }
 
 async function republishRow(s: Session, store: IDBDatabase, k: { pub: string; sec: string }, r: { key: string; value?: Partial<PublishedRow> }): Promise<void> {
@@ -1992,14 +2283,17 @@ export function readNear(force = false): Promise<void> {
     Math.abs(Number((b.y - c.y) / 32n)),
     Math.abs(Number((b.z - c.z) / 32n)),
   )
-  const bases = chunksAround(at, s.plane).sort((a, b) => away(a) - away(b))
+  const near = (): ChunkBase[] => chunksAround(at, s.plane).sort((a, b) => away(a) - away(b))
   // What this device kept of these chunks is drawn now, nearest first, before the relay is asked and whatever read is
   // under way: a read of the last ring (its key lookups can take a while) never holds back the chunks you came to.
   // Out to the field's whole ring across (terrain/fieldRing.ts), READ_RING up and down: the chunks past READ_RING are
   // drawn from the device alone. Up and down it stays as it was, which keeps the ids worked out on arriving (each a
   // region key) at 245 with a ring of three, not 343.
-  const ring = fieldRing()
-  void drawCached(s, ring > READ_RING ? chunksAround(at, s.plane, ring, READ_RING).sort((a, b) => away(a) - away(b)) : bases)
+  // Once a chunk: while a read waits for its turn (READ_GAP_MS) this is asked again at every step.
+  const drawn = !force && rk === s.drawnKey
+  s.drawnKey = rk
+  const ring = fieldRing(), bases = drawn ? null : near()
+  if (bases) void drawCached(s, ahead.on ? [...bases, ...aheadBases(at, s.plane)] : ring > READ_RING ? chunksAround(at, s.plane, ring, READ_RING).sort((a, b) => away(a) - away(b)) : bases)
   const now = current().now()
   if (!force && now - lastRead < READ_GAP_MS) {
     trailing ??= setTimeout(() => { trailing = null; void readNear() }, READ_GAP_MS)
@@ -2009,7 +2303,11 @@ export function readNear(force = false): Promise<void> {
   lastRead = now
   s.readKey = rk
   reading = (async () => {
-    try { await readChunks(bases) } catch { /* read again on the next move */ }
+    const round = bases ?? near()
+    try {
+      if (ahead.on) await warmKeys(s, round)
+      if (!s.closed) await readChunks(round)
+    } catch { /* read again on the next move */ }
   })().finally(() => {
     reading = null
     if (readAgain) { readAgain = false; void readNear(true) }
@@ -2048,6 +2346,24 @@ export function drawLook(): Promise<void> {
   if (!s || !host || drawing === 0) return Promise.resolve()
   const round = lookBases(host.look?.() ?? null, host.head(), s.plane)
   return round.length ? drawCached(s, round) : Promise.resolve()
+}
+
+/**
+ * Others' layers in the chunks ahead that are drawn in full now (terrain/ahead.ts), past those round you: from this
+ * device alone, as drawLook. Up and down only READ_RING, as round you.
+ */
+export function aheadBases(head: Position, plane: number): ChunkBase[] {
+  if (!ahead.on) return []
+  const c = chunkOf(head.x, head.y, head.z, plane), at = ahead.at.map(Math.floor)
+  return fullOffsets().map((o) => o.map((v, i) => v - at[i]))
+    .filter((d) => Math.abs(d[1]) <= READ_RING && Math.max(Math.abs(d[0]), Math.abs(d[2])) > READ_RING)
+    .map((d) => chunkOf(c.x + BigInt(32 * d[0]), c.y + BigInt(32 * d[1]), c.z + BigInt(32 * d[2]), plane))
+}
+export function drawAhead(): Promise<void> {
+  const s = sessionFor()
+  if (!s || !host || drawing === 0) return Promise.resolve()
+  const bases = aheadBases(host.head(), s.plane)
+  return bases.length ? drawCached(s, bases) : Promise.resolve()
 }
 
 /** One ask of the relay for layers: its lookup ids, and `since` for a read of what changed (none: in full). */
@@ -2240,6 +2556,10 @@ function loadCached(s: Session, chunks: ReadonlyArray<readonly [string, ChunkBas
  * is left as that read drew it.
  */
 async function drawCached(s: Session, bases: readonly ChunkBase[]): Promise<void> {
+  if (ahead.on) {
+    await warmKeys(s, bases)
+    if (s.closed) return
+  }
   const now = current().now()
   const pairs: Array<[string, ChunkBase]> = []
   for (const b of bases) {

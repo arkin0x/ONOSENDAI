@@ -136,9 +136,11 @@ export function wellStep(b: WellBody, env: WellStepEnv): void {
   // the walker leaves it. Off every core: the sum, as the field gives it. A lock older than the field's slots is found
   // again by its well's key first (-1 when that well is gone).
   if (b.core >= 0 && b.coreGen !== env.field.gen) lockCore(b, env.field, env.field.slotOf(b.coreKey))
-  if (!(b.onCore && b.core >= 0 && env.field.pullOf(b.core, p, env.plane, G))) {
+  // Which wells pulled, and how hard, is kept from this same step (the field's `pulls`).
+  if (b.onCore && b.core >= 0 && env.field.pullOf(b.core, p, env.plane, G)) env.field.pullsAlone(b.core, G)
+  else {
     if (b.onCore) lockCore(b, env.field, -1)
-    env.field.gravityAt(p, env.plane, env.down, G)
+    env.field.gravityAt(p, env.plane, env.down, G, env.field.pulls)
   }
   // Standing on a face: gripped (GRIP_STATIC) unless the pull along it is too strong. N is the part of G pressing the
   // walker into the faces it stands on, Gt the rest; a face G no longer presses it into does not count.

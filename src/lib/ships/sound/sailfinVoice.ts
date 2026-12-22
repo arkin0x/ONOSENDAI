@@ -9,6 +9,7 @@
  *     it, rising with speed, over more air, which spills when the speed comes down;
  *   - the side thrusters flap like cloth;
  *   - low on what its Glowcore runs on, the engine dips and sags; empty, it sputters and the whistle goes thin;
+ *   - a Glowcore put in by hand is a ratchet, a lock, a hiss of steam and the core waking into the engine's note;
  *   - the afterburner catches with a crack, canvas snapping full, burns bright, and lets go in a long soft fall.
  */
 
@@ -42,5 +43,6 @@ export const SAILFIN_VOICE: ShipVoiceDef = {
     burnLevel: 0.14,
     ignite: 'snap',
     starve: { hz: 7.3 },
+    refuel: { metal: 0.52, pitch: 1, steam: 0.89, thin: 0.16, hum: 0.07, side: 0.45 },
   },
 }

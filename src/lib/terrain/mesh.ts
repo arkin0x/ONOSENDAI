@@ -45,12 +45,20 @@ export interface ChunkMesh {
   /** 5 floats a vertex (see above): the solid blocks. */
   vertices: Float32Array
   indices: Uint32Array
+  /** How many of `indices` belong to each face, in its order (-x, +x, -y, +y, -z, +z): they lie one face after another (scene/chunkFaces.ts). */
+  faces: number[]
   /** Rectangles drawn, both passes: two triangles each. */
   quads: number
   /** The see-through blocks (Rimeglass, Tidewater, Canopy glass), drawn in a pass of their own. */
   clearVertices: Float32Array
   clearIndices: Uint32Array
+  /** Made in the worker for the field (blocksJob.ts): `indices` laid out as scene/chunkFaces.ts layFaces says, where each run starts, and a ball round the vertices of each pass. */
+  laid?: { starts: number[]; all: number }
+  ball?: Ball
+  clearBall?: Ball
 }
+/** A ball round a mesh: its middle and its radius, blocks from the chunk's corner. */
+export interface Ball { x: number; y: number; z: number; r: number }
 
 export const FLOATS_PER_VERTEX = 5
 
@@ -93,12 +101,16 @@ export function borderSlab(blocks: Uint8Array, face: number): Uint8Array {
  * solid face shows where its neighbour is open or clear; a see-through face
  * shows where its neighbour is open or another clear kind, and goes to the
  * see-through pass.
+ *
+ * `edges`: the solid blocks' faces on the chunk's border are drawn whatever the neighbour holds, so the mesh stays right
+ * when a neighbour comes, goes or is not drawn, and is never made again for it. About 5% more rectangles on the flat, all
+ * of them inside rock. The see-through pass still asks: a sheet of water between two chunks would show.
  */
-export function meshChunk(blocks: Uint8Array, borders: Borders, tiles: Uint8Array, clear: Uint8Array = new Uint8Array(256), seeThrough: Uint8Array = clear, group = DROP_GROUP, seams: Seams = 'up'): ChunkMesh {
-  const solidPass = pass(blocks, borders, tiles, clear, (id) => seeThrough[id] === 0, group, seams)
+export function meshChunk(blocks: Uint8Array, borders: Borders, tiles: Uint8Array, clear: Uint8Array = new Uint8Array(256), seeThrough: Uint8Array = clear, group = DROP_GROUP, seams: Seams = 'up', edges = false): ChunkMesh {
+  const solidPass = pass(blocks, edges ? OPEN_ALL_ROUND : borders, tiles, clear, (id) => seeThrough[id] === 0, group, seams)
   // No seams in the see-through pass: a sheet inside water, every DROP_GROUP blocks deep.
   const clearPass = pass(blocks, borders, tiles, clear, (id) => seeThrough[id] === 1, group, 'none')
-  return { vertices: solidPass.vertices, indices: solidPass.indices, quads: solidPass.quads + clearPass.quads, clearVertices: clearPass.vertices, clearIndices: clearPass.indices }
+  return { faces: solidPass.faces, vertices: solidPass.vertices, indices: solidPass.indices, quads: solidPass.quads + clearPass.quads, clearVertices: clearPass.vertices, clearIndices: clearPass.indices }
 }
 
 /**
@@ -112,8 +124,11 @@ export function meshChunk(blocks: Uint8Array, borders: Borders, tiles: Uint8Arra
  */
 export type Seams = 'none' | 'all' | 'up'
 
+const OPEN_ALL_ROUND: Borders = [null, null, null, null, null, null]
+
 /** One pass of the greedy mesh, over the cells `include` takes. */
-function pass(blocks: Uint8Array, borders: Borders, tiles: Uint8Array, clear: Uint8Array, include: (id: number) => boolean, group: number, seams: Seams = 'none'): { vertices: Float32Array; indices: Uint32Array; quads: number } {
+function pass(blocks: Uint8Array, borders: Borders, tiles: Uint8Array, clear: Uint8Array, include: (id: number) => boolean, group: number, seams: Seams = 'none'): { vertices: Float32Array; indices: Uint32Array; quads: number; faces: number[] } {
+  const faces: number[] = []
   let verts = new Float32Array(4096 * FLOATS_PER_VERTEX)
   let inds = new Uint32Array(6144)
   let nv = 0, ni = 0, quads = 0
@@ -201,7 +216,23 @@ function pass(blocks: Uint8Array, borders: Borders, tiles: Uint8Array, clear: Ui
           }
         }
       }
+      faces.push(ni - faces.reduce((s, f) => s + f, 0))
     }
   }
-  return { vertices: verts.slice(0, nv * FLOATS_PER_VERTEX), indices: inds.slice(0, ni), quads }
+  return { vertices: verts.slice(0, nv * FLOATS_PER_VERTEX), indices: inds.slice(0, ni), quads, faces }
+}
+
+/** The ball round a mesh's vertices, as three's computeBoundingSphere makes it. */
+export function ballOf(vertices: Float32Array): Ball {
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
+  for (let v = 0; v < vertices.length; v += FLOATS_PER_VERTEX) for (let i = 0; i < 3; i++) {
+    const p = vertices[v + i]
+    if (p < lo[i]) lo[i] = p
+    if (p > hi[i]) hi[i] = p
+  }
+  if (!vertices.length) return { x: 0, y: 0, z: 0, r: 0 }
+  const x = (lo[0] + hi[0]) / 2, y = (lo[1] + hi[1]) / 2, z = (lo[2] + hi[2]) / 2
+  let r2 = 0
+  for (let v = 0; v < vertices.length; v += FLOATS_PER_VERTEX) r2 = Math.max(r2, (vertices[v] - x) ** 2 + (vertices[v + 1] - y) ** 2 + (vertices[v + 2] - z) ** 2)
+  return { x, y, z, r: Math.sqrt(r2) }
 }

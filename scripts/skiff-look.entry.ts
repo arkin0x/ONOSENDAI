@@ -7,11 +7,16 @@
  *        &hudw=200|300|400 &glass=0..1 &pip=ring|bracket &glow=0 : the display's look (src/lib/ships/skiff/hud.ts HudLook)
  *   &sky=dark|red|bright|black : the sky behind, the plain dark one, a red nebula, a bright one, or nothing at all
  *   pit: &ship=sailfin : the Sailfin's cockpit and its display (the Wake)  &fuel=0..1 &low=1
+ *   outside: &ship=sailfin : the Sailfin from outside (view=core: its Glowcore close, from behind and above)  &speed=0..1
+ *        &clip=<n> : n more frames kept after the first (window.__clip: each frame's time, picture, and its light in a box and at points; see `keep`)
  *        &hudglow=<share> : the display's glow, 1 as it was before the owner's cut, 0 none (src/lib/ships/look/hudGlow.ts)
  */
-import { BackSide, BoxGeometry, type BufferGeometry, Color, Group, MeshBasicMaterial, TorusGeometry, HalfFloatType, FloatType, Mesh, NoBlending, PerspectiveCamera, Scene, ShaderMaterial, SphereGeometry, UnsignedByteType, Vector3, WebGLRenderer, WebGLRenderTarget } from 'three'
+import { BackSide, Box3, BoxGeometry, type BufferGeometry, Color, Group, PlaneGeometry, MeshBasicMaterial, TorusGeometry, HalfFloatType, FloatType, Mesh, NoBlending, PerspectiveCamera, Scene, ShaderMaterial, SphereGeometry, UnsignedByteType, Vector3, WebGLRenderer, WebGLRenderTarget } from 'three'
 import { BloomEffect, EffectComposer, EffectPass, RenderPass } from 'postprocessing'
 import { buildSkiffOutside } from '../src/lib/ships/skiff/skiffOutside'
+import { buildSailfinOutside } from '../src/lib/ships/sailfin/sailfinOutside'
+import { shipBodyOf } from '../src/scene/live/shipBodies'
+import { SAILFIN_CORE, SAILFIN_EYE } from '../src/lib/ships/sailfin/model'
 import { LUMINANCE_READ, LUMINANCE_READ_SOUND } from '../src/scene/bloomSound'
 import { buildSailfinCockpit } from '../src/lib/ships/sailfin/sailfinCockpit'
 import { buildSkiffCockpit } from '../src/lib/ships/skiff/skiffCockpit'
@@ -34,6 +39,8 @@ const VIEWS: Record<string, { from: V3; to: V3; fov: number }> = {
   back: { from: [0, 0.9, 13.5], to: [0, 0.3, 0], fov: 32 },
   backlow: { from: [3.4, 1.2, 10.5], to: [0, 0.25, 1.0], fov: 32 },
   chase: { from: [0, 2.6, 12.5], to: [0, 0.2, -2], fov: 55 },
+  // The Sailfin's Glowcore, close, from behind and above one shoulder (the offsets are from the core).
+  core: { from: [1.3, 1.1, 2.6], to: [0, 0, 0], fov: 30 },
 }
 const SKY_F = `uniform float uSky; varying vec3 vD; float hash3(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
 void main() { vec3 d = normalize(vD); vec3 c = mix(vec3(0.003, 0.004, 0.009), vec3(0.008, 0.013, 0.028), d.y * 0.5 + 0.5);
@@ -60,7 +67,7 @@ function main(): void {
   if (icon) { document.documentElement.style.background = 'transparent'; document.body.style.background = 'transparent' }
   gl.setPixelRatio(icon ? 4 : 1); gl.setClearColor(new Color('#000000'), 0); gl.setSize(w, h, false)
   const scene = new Scene()
-  const camera = new PerspectiveCamera(pit ? (aspect < 1 ? 120 : 55) : VIEWS[view].fov, aspect, 0.03, 3000)
+  const camera = new PerspectiveCamera(pit || view === 'fleet' ? (aspect < 1 ? 120 : 55) : VIEWS[view].fov, aspect, 0.03, 3000)
   scene.add(camera)
   const origin = new Vector3(36.5, pit ? 0 : 34, -10)
   const quality = q.has('simple') ? 'simple' : 'full'
@@ -93,11 +100,52 @@ function main(): void {
       cockpit.layout(aspect, { tanHalfFov: Math.tan((camera.fov * Math.PI) / 360), clearBottom: 0.14, width: w }); cockpit.update(state, dt, q.has('still'))
     }
     stats = cockpit.stats()
+  } else if (view === 'fleet') {
+    // Other people's ships as live state draws them (src/scene/live/shipBodies.ts): the light Skiff (or &ship=sailfin) near and far, at rest,
+    // cruising and on the afterburner, one coming into being, and beside them the plain hull of a kind not known here.
+    const SHIPS: Array<{ at: V3; yaw: number; roll?: number; power: number; burn: number; fade?: number; plain?: boolean }> = [
+      { at: [-1.6, -1.2, -5], yaw: 0.5, roll: 0.2, power: 0.75, burn: 0 },
+      { at: [2.1, -2.4, -8], yaw: -0.7, power: 1, burn: 1 },
+      { at: [-3.4, 1.6, -13], yaw: 2.4, roll: -0.25, power: 0.5, burn: 0 },
+      { at: [3.2, 2.6, -20], yaw: 3.6, power: 1, burn: 1 },
+      { at: [-7, 4.6, -34], yaw: 1.2, power: 0.75, burn: 0 },
+      { at: [6, 6.5, -52], yaw: -2.2, power: 1, burn: 1 },
+      { at: [0.4, 8.5, -80], yaw: 0.4, power: 0.5, burn: 0 },
+      { at: [0.9, 0.6, -6.5], yaw: -2.6, power: 0.3, burn: 0, fade: 0.45 },
+      { at: [-0.5, -3.2, -5], yaw: 0.9, roll: 0.3, power: 0, burn: 0, plain: true },
+      { at: [4.5, 0.2, -16], yaw: -1.9, roll: -0.2, power: 0, burn: 0, plain: true },
+      { at: [2.9, -0.9, -7], yaw: 2.2, roll: 0.25, power: 0, burn: 0, plain: true, fade: 0.45 },
+    ]
+    let draws = 0, triangles = 0
+    for (const sh of SHIPS) {
+      const holder = new Group(); holder.position.copy(origin).add(new Vector3(...sh.at)); holder.rotation.set(0, sh.yaw, sh.roll ?? 0, 'YXZ'); scene.add(holder)
+      const look = shipBodyOf(sh.plain ? 'a kind not known here' : q.get('ship') ?? 'skiff')
+      const body = look.build!(() => ({ on: true, power: sh.power, burn: sh.burn }))
+      const box = new Box3().setFromObject(body.object), scale = look.width / (box.max.x - box.min.x)
+      body.object.scale.setScalar(scale); holder.add(body.object)
+      if (sh.fade !== undefined) body.fade(sh.fade)
+      body.object.traverse((o) => { if ((o as Mesh).isMesh) { draws++; triangles += (o as Mesh).geometry.getAttribute('position').count / 3 } })
+    }
+    stats = { draws, triangles, ships: SHIPS.length }
+    if (q.has('wall')) {
+      // Something bright and patterned behind the ships that are coming into being, as a nebula or the ground would be:
+      // a ship that is half there shows it through itself. Not tagged for the bloom.
+      const wall = new Mesh(new PlaneGeometry(9, 7), new ShaderMaterial({
+        vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: 'varying vec2 vUv; void main() { vec2 g = floor(vUv * vec2(18.0, 14.0)); float c = mod(g.x + g.y, 2.0); gl_FragColor = vec4(mix(vec3(0.5, 0.12, 0.42), vec3(0.1, 0.5, 0.55), c), 0.0); }',
+        blending: NoBlending,
+      }))
+      wall.position.copy(origin).add(new Vector3(1.4, -1.6, -11)); scene.add(wall)
+    }
+    camera.position.copy(origin); camera.lookAt(new Vector3(0, 1.2, -20).add(origin))
   } else {
     const holder = new Group(); holder.position.copy(origin).add(new Vector3(0, 0.56, 0.02)); holder.rotation.y = num('yaw', 0); scene.add(holder)
     const on = !q.has('off') && !icon
     const fault = q.get('fault')
-    const ship = buildSkiffOutside({ quality, lite: q.has('lite'), direct: icon, probe: fault ? { broken: true, unguarded: fault === 'open' } : undefined, flight: () => ({ on, power: num('power', 0.75), burn: flash ? (frame > frames - 4 ? 1 : 0) : num('burn', 0) }) })
+    const sail = q.get('ship') === 'sailfin'
+    const ship = sail
+      ? buildSailfinOutside({ quality, lite: q.has('lite'), flight: () => ({ on, power: num('power', 0), burn: num('burn', 0), throttle: num('power', 0), speed: ((W.__rampAt as (() => number | null) | undefined)?.() ?? null) ?? num('speed', 0) }) })
+      : buildSkiffOutside({ quality, lite: q.has('lite'), direct: icon, probe: fault ? { broken: true, unguarded: fault === 'open' } : undefined, flight: () => ({ on, power: num('power', 0.75), burn: flash ? (frame > frames - 4 ? 1 : 0) : num('burn', 0) }) })
     holder.add(ship.object)
     if (icon) {
       // At a slot's size a thin light is nothing: the picture's own lights are drawn broad. The rails' amber, the ring's
@@ -109,7 +157,9 @@ function main(): void {
     }
     stats = ship.stats
     const v = VIEWS[view]
-    camera.position.copy(origin).add(new Vector3(...v.from)); camera.lookAt(new Vector3(...v.to).add(origin))
+    // The core's view is about the core itself: where it is in the holder, the ship's eye at the holder's own point.
+    const about = view === 'core' ? holder.position.clone().add(new Vector3(SAILFIN_CORE[0] - SAILFIN_EYE[0], SAILFIN_CORE[1] - SAILFIN_EYE[1], SAILFIN_CORE[2] - SAILFIN_EYE[2])) : origin
+    camera.position.copy(about).add(new Vector3(...v.from)); camera.lookAt(new Vector3(...v.to).add(about))
   }
   let render: () => void
   if (icon) render = () => gl.render(scene, camera)
@@ -179,14 +229,42 @@ function main(): void {
     for (let i = 0; i < a.length; i += 4) { const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2]), Math.abs(a[i + 3] - b[i + 3])); if (d) differ++; if (d > most) most = d; if (a[i] + a[i + 1] + a[i + 2] > 12) lit++ }
     return { once: 1, pixels: w * h, lit, differ, most }
   }
+  // A clip: after the first frames, each frame is measured in the finished picture (what a person sees): the light in
+  // a box (&box=x0,y0,x1,y1 from the top left; left out, the whole frame) and at points (&at=x,y;x,y;...), each the
+  // sum of red, green and blue. &dt=<seconds a frame>, &pics=0 for no pictures, &ramp=<from>,<to>,<seconds> for the
+  // speed's share going from one to the other, starting one second in.
+  const clipN = num('clip', 0), clipDt = num('dt', 1 / 30)
+  const points = (q.get('at') ?? '').split(';').filter(Boolean).map((t) => t.split(',').map(Number))
+  const box = (q.get('box') ?? `0,0,${w},${h}`).split(',').map(Number)
+  const ramp = q.has('ramp') ? (q.get('ramp') as string).split(',').map(Number) : null
+  const clip: { at: number[]; light: number[]; points: number[][]; pictures: string[] } = { at: [], light: [], points: [], pictures: [] }
+  const keep = (): void => {
+    const ctx = gl.getContext(), out = new Uint8Array(w * h * 4)
+    ctx.bindFramebuffer(ctx.FRAMEBUFFER, null); ctx.readPixels(0, 0, w, h, ctx.RGBA, ctx.UNSIGNED_BYTE, out)
+    const sum = (x: number, y: number): number => { const m = ((h - 1 - y) * w + x) * 4; return out[m] + out[m + 1] + out[m + 2] }
+    let light = 0
+    for (let y = box[1]; y < box[3]; y++) for (let x = box[0]; x < box[2]; x++) light += sum(x, y)
+    // A point is a small square about it, so a facet's edge moving by a texel does not show as a change.
+    clip.points.push(points.map(([x, y]) => { let t = 0; for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) t += sum(x + i, y + j); return Math.round(t / 25) }))
+    clip.at.push(Math.round(performance.now() - t0)); clip.light.push(light)
+    if (q.get('pics') !== '0') clip.pictures.push(canvas.toDataURL('image/jpeg', 0.92))
+  }
+  // A clip runs on a clock of its own, so a ship from outside (which reads the time itself) moves evenly however long
+  // a frame takes to draw here.
+  let clock = 1000, rampAt: number | null = null
+  W.__rampAt = (): number | null => rampAt
+  if (clipN > 0) performance.now = () => clock
   const t0 = performance.now()
   const tick = (): void => {
+    clock += 1000 * (clipN > 0 ? clipDt : 1 / 30)
+    if (ramp && clipN > 0) rampAt = ramp[0] + (ramp[1] - ramp[0]) * Math.min(1, Math.max(0, (clock - t0 - frames * 1000 * clipDt - 1000) / (ramp[2] * 1000)))
     update(1 / 30)
     render()
     frame++
+    if (clipN > 0 && frame > frames && clip.at.length < clipN) { keep(); if (clip.at.length === clipN) { W.__clip = clip; return } setTimeout(tick, 33); return }
     if (frame >= frames) {
       W.__stats = { ...(stats as object), ...(W.__font === undefined ? {} : { font: W.__font }), krypton: W.__krypton === true, ms: Math.round(performance.now() - t0), calls: gl.info.render.calls, ...(q.has('count') ? count() : {}), ...(q.has('time') ? timed() : {}), ...(q.has('once') ? once() : {}) }
-      W.__ready = true; if (!q.has('live')) return
+      W.__ready = true; if (!q.has('live') && clipN <= 0) return
     }
     setTimeout(tick, 33)
   }

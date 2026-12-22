@@ -136,8 +136,13 @@ export const isSalvagePrize = (p: { type: string; tool?: string; tier?: number }
 export const isBlockPrize = (p: { type: string }): p is { type: 'block'; block: number; count?: number } => p.type === 'block'
 /** What a prize of blocks is called: "8 Hullplate", or its name alone for one. */
 export const blocksName = (p: { type: 'block'; block: number; count?: number }): string => ((p.count ?? 1) === 1 ? blockName(p.block) : `${p.count} ${blockName(p.block)}`)
+/** Whether a prize is the Compiler. */
+export const isCompilerPrize = (p: { type: string; tool?: string }): boolean => p.type === 'tool' && p.tool === 'compiler'
+/** What a tool this version has no name for is called where it waits, and what is said of it: never another tool's name. */
+export const LATER_NAME = 'A prize from a newer version'
+export const LATER_WHAT = 'This version cannot open it yet. It waits here.'
 /** What a tool prize is called. */
-export const toolName = (p: { type: string; tool?: string; tier?: number }): string => (shipOfPrize(p) ? shipOfPrize(p)!.name : isSalvagePrize(p) ? salvageName(p.tier) : isQuarryPrize(p) ? QUARRY_NAME : isFlarePrize(p) ? 'Beacon Flare' : isPodPrize(p) ? POD_NAME : isMissilePrize(p) ? MISSILE_NAME : isAuroraPrize(p) ? AURORA_NAME : 'The Compiler')
+export const toolName = (p: { type: string; tool?: string; tier?: number }): string => (shipOfPrize(p) ? shipOfPrize(p)!.name : isSalvagePrize(p) ? salvageName(p.tier) : isQuarryPrize(p) ? QUARRY_NAME : isFlarePrize(p) ? 'Beacon Flare' : isPodPrize(p) ? POD_NAME : isMissilePrize(p) ? MISSILE_NAME : isAuroraPrize(p) ? AURORA_NAME : isCompilerPrize(p) ? 'The Compiler' : LATER_NAME)
 /** What a tool or a block prize is, in one line where it waits to be taken. */
 export function toolWhat(p: { type: string; tool?: string; tier?: number; count?: number }): string {
   if (shipOfPrize(p)) return `${shipOfPrize(p)!.name}. It joins your hotbar: tap its slot to get in, and again to get out.`
@@ -149,7 +154,8 @@ export function toolWhat(p: { type: string; tool?: string; tier?: number; count?
   if (isBatteryPrize(p)) return 'Four hundred missiles. They show on the Swarm Pod\'s slot.'
   // What a compile makes now (MISSILE_COUNT), whatever count a card saved before the owner's 50 (2026-12-17) carries.
   if (isMissilePrize(p)) return `${MISSILE_COUNT === 50 ? 'Fifty' : MISSILE_COUNT} missiles. They show on the Swarm Pod's slot.`
-  if (!isQuarryPrize(p)) return 'A tool. It joins your hotbar: hold SMASH with it.'
+  if (isCompilerPrize(p)) return 'A tool. It joins your hotbar: hold SMASH with it.'
+  if (!isQuarryPrize(p)) return LATER_WHAT
   const n = p.count ?? 1
   return `${n === 7 ? 'Seven' : n} Quarry Charges. They join your hotbar: PLACE one and it clears the blocks round it.`
 }

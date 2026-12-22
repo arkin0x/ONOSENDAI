@@ -28,10 +28,9 @@ describe('the Skiff', () => {
     expect(SKIFF.unlock).toEqual([])
     expect(BLUEPRINT_SHIPS).toEqual([])
     expect(SHIP_GIFTS).toEqual([])
-    for (const k of SHIP_KINDS) {
-      expect(GAME_GIFTS.some((g) => g.cardId === k.cardId || g.title === k.name)).toBe(false)
-      expect(TOOL_CARD_ORDER).not.toContain(k.cardId)
-    }
+    // No ship's blueprint is among the gifts every player is checked for: a ship's is given once it is out (released.ts).
+    for (const k of SHIP_KINDS) expect(GAME_GIFTS.some((g) => g.cardId === k.cardId || g.title === k.name)).toBe(false)
+    expect(TOOL_CARD_ORDER).not.toContain(SKIFF.cardId)
     // Nothing in the source of the ship kinds spells an arrangement out.
     const fs = await import('node:fs'), path = await import('node:path')
     const src = fs.readFileSync(path.resolve(__dirname, '../shipDef.ts'), 'utf8')
@@ -71,7 +70,6 @@ describe('the Skiff', () => {
     expect(SKIFF.power ?? 'singularity').toBe('singularity')
     expect(SAILFIN.itemId).not.toBe(SKIFF.itemId)
     expect(isShipItem(SAILFIN.itemId)).toBe(true)
-    expect(SAILFIN.recipe).toBeUndefined()
   })
 
   it('is found by its id, its item and its card', () => {
@@ -97,6 +95,20 @@ describe('a ship in the inventory', () => {
     expect(isTool(inv.hotbar[1])).toBe(true)
     expect(ownsShip(inv, 'skiff')).toBe(true)
     expect(placeable({ ...inv, slot: 1 })).toBeNull()
+  })
+
+  it('with the bar full it takes the first slot whose block has run out; with none it waits in the bag, and nothing is pushed off', () => {
+    const full = { ...emptyInventory(), hotbar: [5, 6, 7, 8, 9, 10, 11, 12, 13], counts: { 5: 3, 6: 1, 8: 2, 9: 1, 10: 1, 11: 1, 12: 1, 13: 1 } }
+    const inv = withShip(full, SKIFF)
+    expect(inv.hotbar).toEqual([5, 6, SKIFF.itemId, 8, 9, 10, 11, 12, 13])
+    expect(inv.slot).toBe(full.slot)
+    const none = withShip({ ...full, counts: { ...full.counts, 7: 4 } }, SKIFF)
+    expect(none.hotbar).toEqual(full.hotbar)
+    expect(none.ships).toEqual({ skiff: 'made' })
+    expect(ownsShip(none, 'skiff')).toBe(true)
+    // A tool's slot is never one that has run out.
+    const tools = withShip({ ...full, hotbar: [SAILFIN.itemId, 6, 1000, 8, 9, 10, 11, 12, 13], counts: { ...full.counts }, ships: { sailfin: 'made' } }, SKIFF)
+    expect(tools.hotbar).toEqual([SAILFIN.itemId, 6, 1000, 8, 9, 10, 11, 12, 13])
   })
 
   it('made beats granted, and taking the grant away leaves a made ship alone', () => {

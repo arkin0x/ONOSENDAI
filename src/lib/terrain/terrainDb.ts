@@ -52,7 +52,7 @@ import { previewHost } from '../blueprint/devGrant'
 import { CORE_BLOCK } from '../gravityWell/wellRules'
 import { shipOpen } from '../ships/released'
 import { SHIP_KINDS, isShipItem, shipByItem, shipKind, type ShipKind } from '../ships/shipDef'
-import { attachHeld, freeSlot, heldFromNewer, heldRow, keptTools, shiftWithHeld, slotEmpty, tidyHeld, type HeldEntry } from './hotbarSlots'
+import { attachHeld, freeSlot, slotForShip, heldFromNewer, heldRow, keptTools, shiftWithHeld, slotEmpty, tidyHeld, type HeldEntry } from './hotbarSlots'
 
 export const TERRAIN_DB = 'onosendai:terrain'
 export const DB_VERSION = 1
@@ -129,6 +129,12 @@ function developOf(v: unknown): DevelopRow | null {
   const r = v as Partial<DevelopRow> | null
   if (!r || typeof r !== 'object' || typeof r.surveyed !== 'number' || !Number.isInteger(r.surveyed) || r.surveyed < 0) return null
   return { surveyed: r.surveyed, t: typeof r.t === 'number' ? r.t : 0 }
+}
+
+/** A chunk's claim from its two rows (a develop goes before a survey, as readOwner reads them), or null for none this build knows. */
+export function claimOf(surveyed: unknown, develop: unknown): ChunkSurvey | null {
+  const d = developOf(develop)
+  return d ? { revision: OPEN_GROUND, surveyed: d.surveyed } : surveyed ? surveyedOf(surveyed as SurveyedRow) : null
 }
 
 /**
@@ -306,7 +312,8 @@ export function withShip(inv: Inventory, kind: ShipKind, how: 'made' | 'granted'
     inv = Object.keys(shut).length ? { ...rest, shipsShut: shut } : rest
   }
   if (had || inv.hotbar.includes(kind.itemId)) return { ...inv, ships }
-  const free = freeSlot(inv)
+  // An empty slot, else one whose block has run out; with neither it waits in the bag (hotbarSlots.ts slotForShip).
+  const free = slotForShip(inv)
   if (free < 0) return { ...inv, ships }
   const hotbar = [...inv.hotbar]
   hotbar[free] = kind.itemId
@@ -996,6 +1003,40 @@ export function letGoReturns(db: IDBDatabase, owner: string, key: string, drops:
   })
 }
 
+/** A smash whose answer is not known yet, written in the same step as its blocks go: a page gone before the prize is stored leaves this, and the next one works the answer out (lib/blueprint/smashLeft.ts). */
+export interface SmashNote {
+  id: string
+  owner: string
+  size: [number, number, number]
+  cells: Uint16Array
+  /** The arrangement's low corner, and where its prize waits: cyberspace gibsons (decimal strings). */
+  lo: { x: string; y: string; z: string }
+  at: { x: string; y: string; z: string; plane: number }
+  made: number
+  /** Whether it was struck while Live, so that the relay has a say in its answer. */
+  live: boolean
+  /** The returns kept for it (holdReturns), which a prize replaces. */
+  returns?: string
+}
+const smashKey = (owner: string, id: string): string => `${owner}|smash|${id}`
+const smashRange = (owner: string): IDBKeyRange => IDBKeyRange.bound(`${owner}|smash|`, `${owner}|smash|\uffff`)
+export function putSmash(meta: IDBObjectStore, n: SmashNote): void { meta.put({ key: smashKey(n.owner, n.id), value: n }) }
+export function readSmashes(db: IDBDatabase, owner: string): Promise<SmashNote[]> {
+  return inMeta(db, (store) => {
+    const out: SmashNote[] = []
+    const rows = store.getAll(smashRange(owner))
+    rows.onsuccess = () => { for (const r of rows.result as Array<{ value: SmashNote }>) out.push(r.value) }
+    return out
+  })
+}
+/** A smash answered: its note goes, and with `won` the returns kept for it in the same step. */
+export function settleSmash(db: IDBDatabase, n: SmashNote, won: boolean): Promise<void> {
+  return inMeta(db, (store) => {
+    store.delete(smashKey(n.owner, n.id))
+    if (won && n.returns) store.delete(returnsKey(n.owner, n.returns))
+  })
+}
+
 /**
  * Returns kept by `before` or earlier whose answer never came (the page closed first), floated: their drops become
  * rows in the same transaction. `mine` names those this page still works on. Gives the drops floated, and when the
@@ -1004,10 +1045,16 @@ export function letGoReturns(db: IDBDatabase, owner: string, key: string, drops:
 export function floatOldReturns(db: IDBDatabase, owner: string, before: number, now: number, mine: ReadonlySet<string>): Promise<{ drops: Drop[]; next: number | null }> {
   return inMeta(db, (store) => {
     const out: { drops: Drop[]; next: number | null } = { drops: [], next: null }
+    // Those of a smash still to be answered wait for it.
+    const asked = new Set<string | undefined>()
+    const notes = store.getAll(smashRange(owner))
+    notes.onsuccess = () => { for (const n of notes.result as Array<{ value: SmashNote }>) asked.add(n.value.returns) }
     const rows = store.getAll(returnsRange(owner))
     rows.onsuccess = () => {
       for (const r of rows.result as Array<{ key: string; value?: Partial<ReturnsRow> }>) {
-        if (mine.has(r.key.slice(returnsKey(owner, '').length))) continue
+        const key = r.key.slice(returnsKey(owner, '').length)
+        if (mine.has(key)) continue
+        if (asked.has(key)) { out.next = Math.min(out.next ?? now, now); continue }
         const at = typeof r.value?.at === 'number' ? r.value.at : 0
         if (at > before) { out.next = Math.min(out.next ?? at, at); continue }
         for (const d of tidyDrops(r.value?.drops, now)) { store.put({ key: dropRowKey(owner, d), value: d }); out.drops.push(d) }
@@ -1145,7 +1192,10 @@ export const destroyedKey = (owner: string, chunk: string): string => `${owner}|
 /** The destroyed cells kept for a chunk, or an empty list; and whether a strike under the preview grant made any. */
 export async function readDestroyedRow(db: IDBDatabase, owner: string, chunk: string): Promise<{ cells: number[]; grant: boolean }> {
   const row = await request(db.transaction(META, 'readonly').objectStore(META).get(destroyedKey(owner, chunk))) as { value?: unknown } | undefined
-  const v = row?.value
+  return destroyedRow(row?.value)
+}
+
+function destroyedRow(v: unknown): { cells: number[]; grant: boolean } {
   const list = Array.isArray(v) ? v : v && typeof v === 'object' && Array.isArray((v as { cells?: unknown }).cells) ? (v as { cells: unknown[] }).cells : []
   const grant = !!v && typeof v === 'object' && !Array.isArray(v) && (v as { grant?: unknown }).grant === true
   return { cells: list.filter((c): c is number => Number.isInteger(c) && c >= 0 && c < 32768), grant }
@@ -1209,7 +1259,17 @@ export async function anyDestroyedKept(timeoutMs: number = OPEN_TIMEOUT_MS): Pro
   } finally { db.close() }
 }
 
-/** Keep a chunk's destroyed cells (the whole list, as it now stands); `grant` when a strike under the preview grant made any. */
+/** Keep these destroyed cells of a chunk, with those kept already; `grant` when a strike under the preview grant made any (a row that has it keeps it). */
 export function writeDestroyed(db: IDBDatabase, owner: string, chunk: string, cells: Iterable<number>, grant = false): Promise<void> {
-  return putMany(db, META, [{ key: destroyedKey(owner, chunk), value: grant ? { cells: [...cells], real: true, grant: true } : { cells: [...cells], real: true } }])
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([META], 'readwrite'), meta = tx.objectStore(META), key = destroyedKey(owner, chunk)
+    const got = meta.get(key)
+    got.onsuccess = () => {
+      const kept = destroyedRow((got.result as { value?: unknown } | undefined)?.value)
+      const all = [...new Set([...kept.cells, ...cells])]
+      meta.put({ key, value: grant || kept.grant ? { cells: all, real: true, grant: true } : { cells: all, real: true } })
+    }
+    tx.oncomplete = () => resolve()
+    tx.onerror = tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write failed'))
+  })
 }

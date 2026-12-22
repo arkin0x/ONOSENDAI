@@ -24,6 +24,7 @@ import { UNKNOWN } from '../lib/terrainUnknown'
 import { useCyberspace } from '../store/useCyberspace'
 import type { ViewWindow } from '../hooks/useViewWindow'
 import { stepFor, type Position, type ViewAxes } from '../lib/space'
+import { discView } from './pointDisc'
 
 /**
  * The dots' draw order: after TERRAIN's far chunk boxes (scene/ChunkFarCubes.tsx
@@ -95,6 +96,7 @@ const vertexShader = /* glsl */ `
   uniform float uNearPx;
   uniform float uKSpread;
   uniform float uDpr;
+  uniform float uViewShare;
   uniform vec3 uFocus;
   uniform vec3 uCentre;
   uniform float uFadeRadius;
@@ -169,6 +171,13 @@ const vertexShader = /* glsl */ `
     // gl_PointSize is in drawing-buffer pixels while these sizes are CSS px, so
     // scale by the device pixel ratio or every dot lands at 1/dpr.
     vPx = px * uDpr;
+    // In a picture smaller than the screen (pointDisc.ts discView, a gravity well's reflection), smaller by as much. A dot
+    // cannot be drawn under a pixel, so past that it is fainter instead: at full size the ones round you ran together into
+    // a disc that hid you.
+    float seen = vPx * uViewShare;
+    vPx = max(seen, min(vPx, 1.0));
+    float share = seen / max(vPx, 0.0001);
+    vFade *= share * share;
     gl_PointSize = vPx;
     gl_Position = projectionMatrix * mvPosition;
   }
@@ -344,6 +353,7 @@ export function ShaderPointField({ volume, win }: Props): JSX.Element {
       /** Cells over which the near bump decays. Quartic, so it dies fast. */
       uNearRadius: { value: 3 },
       uDpr: { value: 1 },
+      uViewShare: discView,
       uFocus: { value: new Vector3() },
       /** Centre of the rendered volume, which the fade is measured from. */
       uCentre: { value: new Vector3() },

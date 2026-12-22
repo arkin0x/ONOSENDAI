@@ -44,11 +44,17 @@
  * cursor, as a shard does, and a tap passes through it then (BuildOccluders;
  * arkinox, 2026-11-09). It registers only while the Builder is on: anywhere
  * else an avatar is never see-through (AvatarShape, DECK-0003 §3.3).
+ *
+ * With `live` (live state, step 1, 2026-12-21; lib/live/viewer.ts) the place,
+ * the turn and the size come from it instead, stepped once a frame by whoever
+ * made it, and none of the glide above is drawn; the moves are still noted
+ * (seeMove), for when it goes. Left out, nothing here is any different; taken
+ * away, they stand as they were last drawn and turn with their next move.
  */
 
-import { useEffect, useId, useLayoutEffect, useMemo, useRef } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { Quaternion, type Group, type Vector3 } from 'three'
+import { Quaternion, type Group, type Material, type Object3D, type Vector3 } from 'three'
 import { AVATAR_LERP_MS, AvatarLerp, glideMsFor, stepOf, walkStepsBetween, type Vec3 } from '../lib/avatarLerp'
 import { renderDirection, type Position } from '../lib/space'
 import { useCyberspace } from '../store/useCyberspace'
@@ -63,7 +69,9 @@ import { usePersonCard } from '../store/usePersonCard'
 import { AvatarShape } from './AvatarShape'
 import { liftOf, useAvatarDrawn } from './avatarLift'
 import { NAME_OVER_MARKER, avatarNamePoints } from '../lib/avatarNameLabel'
-import { useAvatarOccluder } from './BuildOccluders'
+import { fadeMaterial, useAvatarOccluder } from './BuildOccluders'
+import { LivePlace, liveTurn } from './live/livePlace'
+import type { Drawn } from '../lib/live/viewer'
 import { TapTarget } from './TapTarget'
 import { WorldLabel, type LabelClear } from './WorldLabel'
 
@@ -118,13 +126,14 @@ interface Props {
    * it each frame. Left out everywhere else.
    */
   rise?: { apply: (p: Vector3) => void }
+  /** What live state draws of them now: the same object every frame, filled in place (lib/live/viewer.ts). */
+  live?: Drawn
 }
-
 
 /** A worn shape's name is measured from its origin, its feet (lib/avatarNameLabel.ts). */
 const ORIGIN: [number, number, number] = [0, 0, 0]
 
-export function OtherAvatar({ pubkey, color, center, position, movedAt = null, movedKind = null, glideCapMs, place, turn, spawned = false, label, labelOpacity, tappable = true, size, keepShape = false, labelPx = 11, scaleExp, rise }: Props): JSX.Element {
+export function OtherAvatar({ pubkey, color, center, position, movedAt = null, movedKind = null, glideCapMs, place, turn, spawned = false, label, labelOpacity, tappable = true, size, keepShape = false, labelPx = 11, scaleExp, rise, live }: Props): JSX.Element {
   const drawn = useRef<Group>(null)
   const placed = useRef<Group>(null)
   const lerp = useRef(new AvatarLerp())
@@ -207,9 +216,30 @@ export function OtherAvatar({ pubkey, color, center, position, movedAt = null, m
   const dropAt = useRef<number | null>(null)
   // PATH or UPRIGHT, from the shape they wear (DECK-0003 §1.18).
   const face = useAvatarFace(pubkey)
+  const livePlace = useRef<LivePlace | null>(null)
+  const [fading, setFading] = useState(false)
+  const wasLive = useRef(false)
+  const applyLive = (g: Group, l: Drawn): void => {
+    wasLive.current = true
+    const axes = useCyberspace.getState().axes()
+    livePlace.current ??= new LivePlace()
+    livePlace.current.put(g, l, { center, position, scaleExp: scaleExp ?? zoom, axes, lift, drop: dropTo.current })
+    const d = drawn.current
+    if (!d) return
+    liveTurn(l.turn, axes, face, d.quaternion)
+    d.scale.setScalar(Math.max(1e-4, l.size))
+    d.visible = l.size > 0.001 && l.opacity > 0.001
+    if (l.opacity < 1 !== fading) setFading(l.opacity < 1)
+    if (fading) d.traverse((o: Object3D) => {
+      const m = (o as { material?: Material | Material[] }).material
+      if (m) for (const one of Array.isArray(m) ? m : [m]) fadeMaterial(one, l.opacity)
+    })
+  }
   const apply = (): void => {
     const g = placed.current
     if (!g) return
+    if (live) { applyLive(g, live); return }
+    if (wasLive.current) endLive()
     const now = performance.now()
     turnShape(now)
     const o = lerp.current.offset(now, out.current)
@@ -233,6 +263,17 @@ export function OtherAvatar({ pubkey, color, center, position, movedAt = null, m
     // A TV TERRAIN walker keeps its feet on the blocks it crosses (lib/tv/terrainGlide.ts).
     if (rise) rise.apply(g.position)
     if (size && drawn.current) drawn.current.scale.setScalar(Math.max(1e-4, size()))
+  }
+  // Live state has gone back to the chain, and is drawn where the chain has them: only the turn it left is kept.
+  function endLive(): void {
+    wasLive.current = false
+    const d = drawn.current
+    if (d) { d.visible = true; d.scale.setScalar(1); ease.current!.snap(d.quaternion.clone()) }
+    aimed.current = { seen: seen.current, turn, face, view: useCyberspace.getState().view }
+    unsettled.current = false
+    lerp.current.clear()
+    dropNow.current = dropTo.current
+    if (fading) setFading(false)
   }
   // On every commit as well as every frame, so the group is never left at
   // the origin or at a stale center between a render and the next frame.
@@ -272,7 +313,7 @@ export function OtherAvatar({ pubkey, color, center, position, movedAt = null, m
   return (
     <group ref={placed}>
       <group ref={drawn}>
-        <AvatarShape pubkey={pubkey} color={color} keepShape={keepShape} dim={dim} />
+        <AvatarShape pubkey={pubkey} color={color} keepShape={keepShape} dim={dim} fades={fading} />
       </group>
       {tappable && <TapTarget measure={drawn} occluder={occluder} onTap={() => usePersonCard.getState().open(pubkey)} />}
       {/* Keyed by which rule places it: WorldLabel lifts its text itself under `clear` and leaves it lifted when `clear` goes. */}

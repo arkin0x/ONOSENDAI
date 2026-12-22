@@ -18,8 +18,11 @@
  * Getting in and out are short sounds built from the core's own two notes.
  *
  * Everything a ship sounds like is in its ShipVoiceDef, so another ship is another definition, not another graph.
- * About fifty nodes while seated, a few more for a second around an ignition; none once it has stopped.
+ * About fifty nodes while seated, a few more for a second around an ignition or a refuel; none once it has stopped.
  */
+
+import type { CoreSound } from './coreIn'
+import { lockSamples, ratchetTimes, teethSamples } from './ratchet'
 
 /** What makes one ship's voice its own. */
 export interface ShipVoiceDef {
@@ -77,6 +80,13 @@ export interface ShipVoiceFlavor {
   starve?: { hz: number }
   /** How the afterburner catches and lets go: the first ship's low boom and falling sigh, or a canvas snapping full and a soft fall. */
   ignite?: 'boom' | 'snap'
+  /**
+   * A ship you put a core into by hand (the Sailfin; owner, 2026-12-22: "something locking into place with a hiss of steam
+   * and a mechanical ratchet"): how loud the metal, the steam and the core waking under them are; the metal's size, as a
+   * multiple of its notes (under 1 is bigger); how slowly the steam thins, seconds; and the side it leaves on, -1 to 1.
+   * Left out, refuel() is silent.
+   */
+  refuel?: { metal: number; pitch: number; steam: number; thin: number; hum: number; side: number }
 }
 
 /** What the voice follows, every value already held to its range. */
@@ -103,6 +113,13 @@ export interface ShipVoice {
   enter(when?: number): void
   /** They get out: the voice goes down. Gives the seconds until it is silent; stop() after that. */
   exit(when?: number): number
+  /**
+   * A core is going in: its ratchet, at once. Told it is `seated`, the lock follows as soon as the teeth are done, then
+   * steam, and the core waking into the engine's note, about 1.2 seconds in all; told it `failed`, the ratchet stops. The
+   * steam of one before it is cut softly. `seed` is what makes each a little different: left out, chance. Null from a ship
+   * with none, or a voice that is not up.
+   */
+  refuel(when?: number, seed?: number): CoreSound | null
   /** Stop and let go of every node, at once. */
   stop(): void
   /** The nodes alive now. */
@@ -137,6 +154,9 @@ function gritCurve(): Float32Array<ArrayBuffer> {
   for (let i = 0; i < c.length; i++) { const x = (i / (c.length - 1)) * 2 - 1; c[i] = Math.tanh(x * 2.6) }
   return c
 }
+
+/** The longest after its ratchet began that a core's lock still sounds, seconds: a store that takes longer (a database reopening may take five) is silent. */
+export const LOCK_LATE = 2
 
 /** The core's third voice over its low note: two octaves and a hair, so it beats, and a small speaker can sound it. */
 const CORE_TOP = 4.01
@@ -279,6 +299,71 @@ export function buildShipVoice(ac: BaseAudioContext, def: ShipVoiceDef, dest: Au
   const low = def.coreHz * def.ring[0], high = low * def.coreInterval
   const glide = [c1, c2, c3, e1, e2, e3]
 
+  // A REFUEL (flavor.refuel): the engine's note now, which the waking core rises into and follows, and the last one's
+  // steam and hum, let go when another starts.
+  let engNow = def.engineHz
+  let waking: { notes: Array<[OscillatorNode, number]>; hush: GainNode; end: number } | null = null
+  type Add = <T extends AudioNode>(n: T) => T
+  /** The metal, a little off centre, on the other side from the steam. All of a refuel goes past the compressor, or the lock would push the engine and its own steam down. */
+  const metalSound = (add: Add, t: number, y: Float32Array<ArrayBuffer>, r: NonNullable<ShipVoiceFlavor['refuel']>): { source: AudioBufferSourceNode; level: GainNode } => {
+    const buf = ac.createBuffer(1, y.length, ac.sampleRate)
+    buf.getChannelData(0).set(y)
+    const source = add(ac.createBufferSource()), level = add(ac.createGain()), side = add(ac.createStereoPanner())
+    source.buffer = buf; level.gain.value = r.metal; side.pan.value = -0.3 * r.side
+    source.connect(level); level.connect(side); side.connect(out); source.start(t)
+    return { source, level }
+  }
+  const refuelSound = (t: number, seed: number, r: NonNullable<ShipVoiceFlavor['refuel']>): CoreSound => {
+    const rand = mulberry32(seed), times = ratchetTimes(rand)
+    if (waking) waking.hush.gain.setTargetAtTime(0, t, 0.035)
+    let teeth: GainNode | null = null, told = false
+    shot((add) => { const m = metalSound(add, t, teethSamples(ac.sampleRate, times, rand, r.pitch), r); teeth = m.level; return m.source })
+    return {
+      // Never before the teeth are done, and at once if they already are; too long after them it would be a clunk from nowhere.
+      seated: () => { if (told || stopped) return; told = true; if (ac.currentTime - t <= LOCK_LATE) lockSound(Math.max(t + times.lock, ac.currentTime), rand, r) },
+      failed: () => { if (told || stopped) return; told = true; teeth?.gain.setTargetAtTime(0, Math.max(t, ac.currentTime), 0.012) },
+    }
+  }
+  const lockSound = (lock: number, rand: () => number, r: NonNullable<ShipVoiceFlavor['refuel']>): void => shot((add) => {
+    const end = lock + 0.98
+    const level = (v: number): GainNode => { const g = add(ac.createGain()); g.gain.value = v; return g }
+    metalSound(add, lock, lockSamples(ac.sampleRate, rand, r.pitch), r)
+
+    const hush = level(1)
+    hush.connect(out)
+    // The steam: it bursts from the lock with some body, then thins out as its low end goes.
+    const steam = add(ac.createBufferSource()), low = add(ac.createBiquadFilter()), top = add(ac.createBiquadFilter()), steamOut = level(0), steamPan = add(ac.createStereoPanner())
+    steam.buffer = white.buffer; steam.loop = true
+    low.type = 'highpass'; low.Q.value = 0.5
+    low.frequency.setValueAtTime(520, lock); low.frequency.exponentialRampToValueAtTime(2600, lock + 0.3 + 0.1 * rand())
+    top.type = 'lowpass'; top.Q.value = 0.6
+    top.frequency.setValueAtTime(5200, lock); top.frequency.exponentialRampToValueAtTime(8800, lock + 0.7)
+    const puff = r.steam * (0.88 + 0.24 * rand())
+    steamOut.gain.setValueAtTime(0, lock + 0.006); steamOut.gain.linearRampToValueAtTime(puff, lock + 0.04)
+    steamOut.gain.setTargetAtTime(puff * 0.7, lock + 0.05, 0.05)
+    steamOut.gain.setTargetAtTime(0, lock + 0.17, r.thin * (0.9 + 0.2 * rand()))
+    steamPan.pan.setValueAtTime(r.side * 0.6, lock); steamPan.pan.linearRampToValueAtTime(r.side, lock + 0.5)
+    steam.connect(low); low.connect(top); top.connect(steamOut); steamOut.connect(steamPan); steamPan.connect(hush)
+    steam.start(lock, 2 * rand()); steam.stop(end)
+
+    // The core waking: the engine's own note and its two octaves, from well under it up to it, and there it is let go.
+    const humOut = level(0), notes: Array<[OscillatorNode, number]> = []
+    for (const [octave, share] of [[1, 1], [2, 0.6], [4, 0.22]]) {
+      const o = add(ac.createOscillator()), g = level(share)
+      o.type = 'sine'; o.frequency.value = engNow * octave
+      o.detune.setValueAtTime(-1500, lock); o.detune.setTargetAtTime(0, lock + 0.02, 0.2)
+      o.connect(g); g.connect(humOut); o.start(lock); o.stop(end)
+      notes.push([o, octave])
+    }
+    humOut.gain.setValueAtTime(0, lock + 0.03); humOut.gain.linearRampToValueAtTime(r.hum, lock + 0.42)
+    humOut.gain.setTargetAtTime(0, lock + 0.5, 0.085)
+    // However slowly it thins, nothing is left to be cut off at the end.
+    steamOut.gain.setTargetAtTime(0, end - 0.04, 0.008)
+    humOut.connect(hush)
+    waking = { notes, hush, end }
+    return notes[0][0]
+  })
+
   return {
     get stopped() { return stopped },
     input(v, when) {
@@ -300,6 +385,9 @@ export function buildShipVoice(ac: BaseAudioContext, def: ShipVoiceDef, dest: Au
       const engHz = def.engineHz * (1 + (def.engineRise - 1) * drive + 0.5 * b)
       set(e1.frequency, engHz, t, 0.07); set(e2.frequency, engHz * spread, t, 0.07); set(e3.frequency, engHz, t, 0.07)
       set(e2.detune, 34 * strain, t, 0.08)
+      engNow = engHz
+      if (waking && t >= waking.end) waking = null
+      if (waking) for (const [o, octave] of waking.notes) set(o.frequency, engHz * octave, t, 0.07)
       set(engTone.frequency, (fl.engineOpen ?? 320) + 1500 * Math.pow(drive, 1.3) + 1500 * push + 1900 * b, t, 0.03)
       const hungry = fl.starve ? clamp(v.starve ?? 0, 0, 1) : 0
       const engGain = (0.02 + 0.1 * drive + 0.2 * push + 0.05 * b) * engLevel
@@ -367,9 +455,14 @@ export function buildShipVoice(ac: BaseAudioContext, def: ShipVoiceDef, dest: Au
       seat.gain.cancelScheduledValues(t); seat.gain.setValueAtTime(1, t); seat.gain.setTargetAtTime(0, t + 0.25, 0.16)
       return 1.4
     },
+    refuel(when, seed = Math.floor(Math.random() * 0x7fffffff)) {
+      if (stopped || !started || !fl.refuel) return null
+      return refuelSound(Math.max(when ?? ac.currentTime, ac.currentTime), seed, fl.refuel)
+    },
     stop() {
       if (stopped) return
       stopped = true
+      waking = null
       for (const s of sources) { try { if (started) s.stop() } catch { /* never started */ } }
       for (const n of nodes) { try { n.disconnect() } catch { /* gone */ } }
       nodes.clear(); sources.length = 0

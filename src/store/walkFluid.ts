@@ -39,6 +39,7 @@ import { NOW, UP_TAU_S, W_OUT, easeUp, vec3 } from '../lib/gravityWell/wellField
 import { UP_HOLD } from '../lib/gravityWell/wellRules'
 import { GRIP_STATIC, wellDoubleJump, wellJump, wellScratch, wellStandOn, wellStep, wishAcross, type WellStepEnv, type WishInput } from '../lib/gravityWell/wellWalk'
 import { wellField, wellHold, wellView, wellWalker } from './wellHold'
+import { noPull, tellPull } from './wellPull'
 import { clearFluidPause, fluidNudge, fluidOn, fluidPauseCheck, useFluidWalk } from './fluidSwitch'
 import { heldLevel, heldNow, runHeld } from './walkHold'
 import { aheadOfState, eventsAhead } from './walkAhead'
@@ -185,6 +186,7 @@ export function fluidFeetFalling(): boolean {
 export function resetFluid(): void {
   resetFoot()
   if (wellHold.active) wellHold.active = false
+  noPull()
   wellHold.stand = null
   wellSettle.axis = -1
   walkRise.offset = 0
@@ -267,6 +269,7 @@ export function tickFluid(now: number = walkNow()): boolean {
     // Out of fluid WALK the wells hold nothing, and an up they turned eases home.
     wellHold.active = false
     wellHold.stand = null
+    noPull()
     wellHome(walkDown(), dt)
     decay(dt)
     writeEye(false)
@@ -300,7 +303,10 @@ export function tickFluid(now: number = walkNow()): boolean {
   st.anchor = { ...cs.cursor }
   st.scaleExp = cs.scaleExp
   // Gravity wells (DECK-0010 §8.12.7): where their field reaches the walker, under gravity, their own step moves it.
-  if (wellFrame(gravity, g, cs.plane, length, real, dt)) {
+  // Never a seated ship: wells do not pull ships yet, so nothing may say one is pulled (the streaks, the red triangle and
+  // the chip's pulse all follow this hold). When wells pull ships (#1430, ?shipwells=1), the display goes on here
+  // together with the pull, never one without the other.
+  if (wellFrame(gravity && !shipDrive.seated, g, cs.plane, length, real, dt)) {
     wellWalk(dt, now, length, cs.plane)
     decay(dt)
     st.wasFalling = false
@@ -1406,6 +1412,7 @@ function wellFrame(gravity: boolean, g: AxisDirection, plane: number, length: bi
   } else if (!reach && wellHold.active) {
     // Letting go: the walk's own gravity again; in the air, a fall, at the speed it had up (store/useWalk.ts wellsLetGo).
     wellHold.active = false
+    noPull()
     wellSettle.axis = -1
     clearAsked()
     // Standing on ground that is the walk's own too: the feet stay on it.
@@ -1484,6 +1491,7 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
   easeUp(b.up, wellScratch.G, wellEase)
   wellView.up.set(b.up)
   wellView.turned = true
+  tellPull(dt)
 }
 
 /** What is held now (or a tap's nudge), laid across the walker's up, gibsons a second, into the step's wish. */

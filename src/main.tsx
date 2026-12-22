@@ -31,6 +31,8 @@ if (!page.__onosendaiUnsupported) {
     hydrate: () => hydrateKv(),
     repair: (late, writable) => import('./lib/signerPrefRepair').then((m) => m.repairSignerPref(undefined, late, writable)),
     loadApp: () => import('./boot'),
+    // ?live=practice: live state's practice page on a preview build, else the app as ever (livePractice/open.ts).
+    ...(location.search.includes('live=practice') && { loadApp: () => import('./livePractice/open').then((m) => m.opened) }),
     // The app's chunk did not load or threw as it ran: said on the page, not only in a console nobody on a phone can open.
     onFail: (err) => page.onosendaiCannotStart?.(err instanceof Error ? `${err.name}: ${err.message}` : String(err)),
   })

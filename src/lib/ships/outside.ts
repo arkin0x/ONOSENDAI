@@ -17,7 +17,8 @@ import { buildSkiffOutside } from './skiff/skiffOutside'
 import './looks'
 
 export interface ShipOutsideLook {
-  build: () => { object: Object3D; dispose: () => void }
+  /** `lite`: the light ship, as other people's are drawn, for a gravity well's reflection, where it is some ten pixels: made in tens of milliseconds, not hundreds. */
+  build: (lite?: boolean) => { object: Object3D; dispose: () => void }
   /** How big it is drawn: 1 is a block a gibson. You are one gibson wide to the walls, whatever it is drawn at. */
   scale: number
   /** How far it reaches from the pilot's eye at scale 1, in cells: how far back the camera stands. */
@@ -38,7 +39,7 @@ const LOOKS: Record<string, ShipOutsideLook> = {
     engine: { at: [0, 0, 3.5], size: 0 },
     span: 9.5,
     tips: 2.8,
-    build: () => buildSkiffOutside(),
+    build: (lite) => buildSkiffOutside({ lite }),
   },
   // The Sailfin (sailfin/sailfinOutside.ts): its own fire, lights and leaning blade, which read the flight themselves.
   [SAILFIN.id]: {
@@ -47,7 +48,7 @@ const LOOKS: Record<string, ShipOutsideLook> = {
     engine: { at: [0, SAILFIN_ENGINE[1], SAILFIN_ENGINE[2]], size: 0 },
     span: SAILFIN_SPAN,
     tips: SAILFIN_TIPS,
-    build: () => buildSailfinOutside({ cruise: Math.max(...SAILFIN.steps) }),
+    build: (lite) => buildSailfinOutside({ cruise: Math.max(...SAILFIN.steps), lite }),
   },
 }
 

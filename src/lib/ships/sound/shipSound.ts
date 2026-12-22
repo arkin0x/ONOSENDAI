@@ -24,6 +24,7 @@ import { tvIsOn } from '../../../store/tvOn'
 import { useSoundMutes } from '../../../store/useSoundMutes'
 import { sfxOn } from '../../../store/sfxSwitch'
 import { askedShare, clampTo, speedShare, type ShipFlightState } from '../look/shipFlightState'
+import { coreIn, type CoreSound } from './coreIn'
 import { FIRST_SHIP_VOICE } from './firstShipVoice'
 import { buildShipVoice, type ShipVoice, type ShipVoiceDef, type VoiceInput } from './shipVoice'
 
@@ -92,10 +93,22 @@ export function makeShipSound(def: ShipVoiceDef = FIRST_SHIP_VOICE): ShipSound {
     l.gate.gain.setTargetAtTime(open ? (hushed ? PARKED_LEVEL : 1) : 0, t, hushed ? 0.25 : 0.04)
   }
 
+  /** A Glowcore going in. Never on a clock standing still, where it would wait and sound later, nor on the way out. */
+  const refuelling = (): CoreSound | null => {
+    const l = live
+    // Asked again for the lock: by then they may be out, in another ship, or muted. It is only ever this voice's.
+    const heard = (): boolean => l !== null && live === l && !l.timer && shipSoundAllowed() && l.ac.state === 'running'
+    // A sound that fails never fails a refuel.
+    const safely = <T>(f: () => T): T | null => { try { return f() } catch { return null } }
+    const core = safely(() => (l && heard() ? l.voice.refuel() : null))
+    return core && { seated: () => { safely(() => (heard() ? core.seated() : core.failed())) }, failed: () => { safely(() => core.failed()) } }
+  }
+
   const end = (): void => {
     const l = live
     if (!l) return
     live = null
+    if (coreIn.start === refuelling) coreIn.start = null
     last = null
     if (l.timer) clearTimeout(l.timer)
     l.ac.removeEventListener?.('statechange', l.onState)
@@ -131,6 +144,7 @@ export function makeShipSound(def: ShipVoiceDef = FIRST_SHIP_VOICE): ShipSound {
       gate(l, true)
       if (state) { last = voiceInputOf(state); voice.input(last) }
       voice.enter()
+      coreIn.start = refuelling
       sentAt = gatedAt = triedAt = now()
     },
     update(state) {

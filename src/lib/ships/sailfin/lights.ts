@@ -4,17 +4,33 @@
  *   SPINE  the blade's line, and its twin up the console: fills along its length with the throttle, flares on the burn
  *   SIDE   the wing tips and the sills: the side you slide toward lights
  *   BOW    the lines along the bow: braking washes them pale and bright
- *   HEART  the Glowcore and its window: beats slowly at rest, quicker with speed
+ *   HEART  the Glowcore: one slow, even breath, the whole stone as one (see THE CORE BREATHES below)
  *   GLINT  a line under the hull: ground passing near throws a glint along it
  *   AHEAD  the lamp on the nose: brightens as the target comes dead ahead
  * Getting in wakes them from the core outwards; getting out lets them sleep to an ember. Everything is eased here, quick
  * (under a tenth of a second to answer) and never a flash; with less motion asked for, nothing beats or travels.
  * Every colour leaves through sound() (skiff/sound.ts).
+ *
+ * THE CORE BREATHES (owner, 2026-12-22: "the glowcore on the back fin lights up in fits. id rather see the whole thing
+ * breath steadily"). One breath every HEART_BREATH_S seconds, the same at every speed, so a change of speed can never
+ * make it skip; speed makes it a little brighter, eased, and the afterburner lifts it and lets it go, eased. From soft
+ * to bright and back, never dark. Every facet takes the same share of the breath: the facets keep their fixed
+ * difference in tone and none switches. Its bloom is its light's: the whole stone is marked for the bloom always
+ * (alpha one), and the bloom takes a texel's light in proportion, so the two rise and fall together on every frame,
+ * through any anti-aliasing, and where the stone is a few pixels.
+ *
+ * THE BLOOM COMES AND GOES SMOOTHLY (owner, 2026-12-22: the core "glows in 3 discrete stages instead of breathing"). The
+ * alpha a light writes is its mark for the world's bloom. It was all or nothing at a glow of 1, so a facet's whole bloom
+ * switched on as its light rose past that, one facet after another. Any other light that answers something is, lit or
+ * out, marked exactly as before (one or nothing); only on its way between it writes how much of its bloom to take
+ * (look/hudGlow.ts BLOOM_PART): nothing under GLOW_FROM, all of it from 1 up, eased between. Where the frame cannot
+ * hold that mark (no float colour buffer) it stays all or nothing.
  */
 
 import { Matrix4, Mesh, NoBlending, ShaderMaterial, Vector3, type IUniform } from 'three'
-import type { Kit } from '../skiff/kit'
+import type { Piece } from '../cut'
 import { SOUND, probeDefines, type SoundProbe } from '../skiff/sound'
+import { BLOOM_PART, holdsBloomPart } from '../look/hudGlow'
 import { SAILFIN_CORE, SAILFIN_REACH } from './model'
 
 /** What the lights read. Every one may be left out. */
@@ -37,6 +53,11 @@ export interface SailfinLightState {
   /** 0 to 1, what is left in the core: it dims as it runs out. Full when left out. */
   fuel?: number
 }
+
+/** The glow at which a light that answers something starts to bloom; from 1 up it blooms whole, as it always did. */
+export const GLOW_FROM = 0.8
+/** The core's breath: how long one takes, the same at every speed, and its light at the breath's softest (1.1 at its brightest). */
+export const HEART_BREATH_S = 4, HEART_SOFT = 0.3
 
 const VERT = /* glsl */ `
 attribute vec3 aCol; attribute vec4 aFx; attribute vec3 aUv;
@@ -62,14 +83,14 @@ void main() {
 
 const FRAG = /* glsl */ `
 uniform float uThrottle; uniform float uBurn; uniform float uStrafe; uniform float uBrake; uniform float uBeat;
-uniform float uTarget; uniform float uGlint; uniform float uWake; uniform float uFuel;
+uniform float uTarget; uniform float uGlint; uniform float uWake; uniform float uFuel; uniform float uSmooth; uniform float uQuick; uniform float uLift;
 varying vec3 vC; varying float vEmit; varying float vKind; varying float vT; varying float vSide; varying float vFar; varying vec3 vN;
-${SOUND}
+${SOUND}${BLOOM_PART}
 void main() {
   float level = 1.0; vec3 c = vC;
   if (vKind > 6.5) { level = 0.55 + 1.7 * uTarget; }
   else if (vKind > 4.5) { level = 0.06 + 2.2 * uGlint * (0.5 + 0.5 * vT); c = mix(c, vec3(0.8, 1.0, 1.0), uGlint * 0.6); }
-  else if (vKind > 3.5) { level = (0.72 + 0.38 * uBeat + 0.7 * uBurn) * mix(0.12, 1.0, smoothstep(0.0, 0.5, uFuel)); c = mix(c, vec3(0.75, 1.0, 1.0), uBurn * 0.5);
+  else if (vKind > 3.5) { level = (${HEART_SOFT.toFixed(2)} + ${(1.1 - HEART_SOFT).toFixed(2)} * uBeat + 0.12 * uQuick + 0.7 * uLift) * mix(0.3, 1.0, smoothstep(0.0, 0.5, uFuel)); c = mix(c, vec3(0.75, 1.0, 1.0), uLift * 0.5);
     // A cut stone, not a flat shape: each facet its own depth of light, the ones turned up and forward palest.
     vec3 n = unit(vN); float up = clamp(dot(n, vec3(0.35, 0.8, -0.48)), -1.0, 1.0);
     level *= 0.62 + 0.5 * up * up + 0.28 * max(up, 0.0); c = mix(c * vec3(0.55, 0.8, 1.0), mix(c, vec3(0.8, 1.0, 1.0), 0.45), clamp(0.5 + 0.5 * up, 0.0, 1.0)); }
@@ -86,6 +107,10 @@ void main() {
   float glow = vEmit * level * mix(0.16, 1.0, woke);
   vec3 col = c * glow * 1.5;
   float alpha = step(1.0, glow);
+  // A light that answers something (every kind but the steady lamps): its bloom eased in, not switched.
+  if (uSmooth > 0.5 && vKind > 0.5) { float part = smoothstep(${GLOW_FROM.toFixed(2)}, 1.0, glow); if (part < 0.999) alpha = bloomPart(part); }
+  // The core: the whole stone marked, always. Its bloom is its light's.
+  if (vKind > 3.5 && vKind < 4.5) alpha = 1.0;
 #ifdef DIRECT
   col = pow(clamp(c * glow * 2.6, 0.0, 1.0), vec3(1.0 / 2.2)); alpha = 1.0;
 #endif
@@ -104,9 +129,9 @@ export interface SailfinLights {
 const share = (v: number | undefined): number => (Number.isFinite(v) ? Math.min(1, Math.max(0, v as number)) : 0)
 
 /** The lights of one build (`parts.lights`, or the blade's). `rig`: drawn in the eye's space through this matrix, as the cockpit's hull is. */
-export function buildSailfinLights(kit: Kit, opts: { rig?: Matrix4; direct?: boolean; probe?: SoundProbe } = {}): SailfinLights {
+export function buildSailfinLights(kit: Piece, opts: { rig?: Matrix4; direct?: boolean; probe?: SoundProbe } = {}): SailfinLights {
   const uniforms: Record<string, IUniform> = {
-    uThrottle: { value: 0 }, uBurn: { value: 0 }, uStrafe: { value: 0 }, uBrake: { value: 0 }, uBeat: { value: 0 }, uTarget: { value: 0 }, uGlint: { value: 0 }, uWake: { value: 0 }, uFuel: { value: 1 },
+    uThrottle: { value: 0 }, uBurn: { value: 0 }, uStrafe: { value: 0 }, uBrake: { value: 0 }, uBeat: { value: 0 }, uTarget: { value: 0 }, uGlint: { value: 0 }, uWake: { value: 0 }, uFuel: { value: 1 }, uSmooth: { value: 0 }, uQuick: { value: 0 }, uLift: { value: 0 },
     uCoreAt: { value: new Vector3(...SAILFIN_CORE) }, uReach: { value: SAILFIN_REACH + 2.5 },
   }
   const defines: Record<string, string> = {}
@@ -118,7 +143,9 @@ export function buildSailfinLights(kit: Kit, opts: { rig?: Matrix4; direct?: boo
   const geometry = kit.geometry()
   const mesh = new Mesh(geometry, material)
   mesh.frustumCulled = false
-  let fuel = 1, throttle = 0, burn = 0, strafe = 0, brake = 0, target = 0, glint = 0, wake = 0, phase = 0, first = true
+  // Asked of each picture it is drawn into: the world's own frame holds the mark, a portal's or a mirror's does not.
+  if (!opts.direct) mesh.onBeforeRender = (renderer) => { const on = holdsBloomPart(renderer) ? 1 : 0; if (uniforms.uSmooth.value !== on) { uniforms.uSmooth.value = on; material.uniformsNeedUpdate = true } }
+  let fuel = 1, throttle = 0, burn = 0, strafe = 0, brake = 0, target = 0, glint = 0, wake = 0, phase = 0, quick = 0, lift = 0, first = true
   return {
     mesh, uniforms, triangles: kit.triangles,
     update(state, dt, still) {
@@ -137,8 +164,11 @@ export function buildSailfinLights(kit: Kit, opts: { rig?: Matrix4; direct?: boo
       fuel = ease(fuel, state.fuel === undefined || !Number.isFinite(state.fuel) ? 1 : share(state.fuel), 4, 4); uniforms.uFuel.value = fuel
       // Waking takes most of a second from the core to the nose; sleep comes slower.
       wake = first ? (state.on ? 1 : 0) : Math.min(1, Math.max(0, wake + (state.on ? step / 0.8 : -step / 1.6)))
-      // The heart: once every three seconds at rest, about twice a second flat out.
-      if (!still) phase = (phase + step * (0.33 + 1.6 * share(state.speed))) % 1
+      // The heart: one even breath, whatever the speed. Speed only brightens it a little, coming and going slowly.
+      if (!still) phase = (phase + step / HEART_BREATH_S) % 1
+      quick = ease(quick, state.on ? share(state.speed) : 0, 1.2, 0.8); uniforms.uQuick.value = quick
+      // The afterburner lifts the core in about a third of a second and lets it go in about a second: never a jump.
+      lift = ease(lift, share(state.burn), 5, 1.6); uniforms.uLift.value = lift
       const beat = still ? 0.5 : 0.5 - 0.5 * Math.cos(phase * Math.PI * 2)
       first = false
       uniforms.uThrottle.value = throttle; uniforms.uBurn.value = burn; uniforms.uStrafe.value = still ? strafe * 0.5 : strafe

@@ -23,6 +23,7 @@ import { create } from 'zustand'
 import { FUEL_LOW, GLOWCORE, TANK, TANK_MAX, burnDelta, burned, fuelLeft, gaugeOf, inTank, refuelDelta, roomForOne, tankDelta } from '../lib/ships/fuel'
 import { shipDrive } from '../lib/ships/drive'
 import type { ShipKind } from '../lib/ships/shipDef'
+import { coreIn } from '../lib/ships/sound/coreIn'
 import { previewHost } from '../lib/blueprint/devGrant'
 import type { InventoryRecord } from '../lib/inventoryRecord'
 import { kvGet, kvUpdate } from '../lib/kvStore'
@@ -261,11 +262,13 @@ export async function refuel(now: number = performance.now()): Promise<boolean> 
   if (!seat || refuelling || now - refuelledAt < REFUEL_REST_MS || !useFuelPlate.getState().ready) return false
   const s = seat
   refuelling = true
+  // Heard at the press; whether it went in is known once it is stored.
+  const heard = coreIn.start?.()
   let did = false
   try {
     save(true)
     did = await s.tank.refuel()
-  } finally { refuelling = false }
+  } finally { refuelling = false; if (did && seat === s) heard?.seated(); else heard?.failed() }
   if (did) refuelledAt = now
   show()
   return did

@@ -17,7 +17,7 @@ export function fakeContext(state: 'running' | 'suspended' | 'interrupted' = 'ru
     const n: FakeNode = { kind, connected: 0, started: false, stoppedAt: false, disconnected: false, onended: null, ...more }
     n.connect = () => { n.connected++ }
     n.disconnect = () => { n.disconnected = true }
-    n.start = () => { n.started = true }
+    n.start = vi.fn(() => { n.started = true })
     n.stop = () => { n.stoppedAt = true }
     made.push(n)
     return n

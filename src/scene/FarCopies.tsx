@@ -33,6 +33,8 @@
  *           sky (the Black Sun, the nebulas), in two draws. Its depth first,
  *           then its colour at that depth, so a pixel is blended once and no
  *           hill shows through the one in front. Past the fade nothing.
+ * A chunk's finer copy (lib/terrain/fineLod.ts) comes over the plain one, which then leaves over it: neither lays its
+ * depth meanwhile, so what is behind them never shows through.
  * What is drawn later (the dots, lines, marks) tests against both as before.
  *
  * The copies are only drawn. They take no tap, cast no wall, and are in no
@@ -41,20 +43,25 @@
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { AddEquation, BufferAttribute, BufferGeometry, CustomBlending, DynamicDrawUsage, FrontSide, Group, Mesh, OneMinusSrcAlphaFactor, ShaderMaterial, SrcAlphaFactor, Vector2, Vector3, ZeroFactor } from 'three'
+import { AddEquation, BufferAttribute, BufferGeometry, CustomBlending, DynamicDrawUsage, FrontSide, Group, Mesh, OneMinusSrcAlphaFactor, ShaderMaterial, Sphere, SrcAlphaFactor, Vector2, Vector3, ZeroFactor } from 'three'
 import { headNow, offsetOf, terrainSession, type TerrainSession } from '../store/useTerrain'
 import { othersVersion, sharedKeys } from '../store/terrainShare'
 import { wantFar } from '../store/farBuild'
 import { useCyberspace } from '../store/useCyberspace'
 import { parseChunkKey } from '../lib/terrain/coords'
-import { LOD_CELL, QUAD_BYTES, lodColour, lodEmpty, lodOf, lodQuads, quadCorners, quadCount } from '../lib/terrain/farLod'
+import { FACE_AXES, LOD_CELL, QUAD_BYTES, blocksSum, lodColour, lodEmpty, lodOf, lodQuads, quadCorners, quadCount } from '../lib/terrain/farLod'
 import { TerrainWorld, type ChunkSlot } from '../lib/terrain/world'
 import type { ViewAxes } from '../lib/space'
 import { tvIsOn } from '../store/tvOn'
-import { fieldEdge } from '../terrain/fieldRing'
+import { fieldEdge, ringEdge } from '../terrain/fieldRing'
+import { ahead, chunkMode, chunkRank, fineWanted } from '../terrain/ahead'
+import { FINE_BYTES, FINE_CELL, FINE_CORNER } from '../lib/terrain/fineLod'
+import { Room, type Gap } from '../terrain/room'
+import { fineAsync } from '../lib/terrain/blocksClient'
+import { touchScreen } from './renderBudget'
 import { edgeHash } from '../terrain/terrainMaterial'
 import {
-  FAR_COME_MS, FAR_DARK_END, FAR_EDGE_DIM, aheadRank, farBand, farCome, farDrawn, farFadeStart, farLods, farOn, farQuadsMax, farReach, farReachBlocks, farStats, farTurn, fullShownChanges, inFarReach, isFullShown, type KeptLod,
+  FAR_COME_MS, FAR_DARK_END, FAR_EDGE_DIM, FINE_MAX_MOUSE, FINE_MAX_TOUCH, aheadRank, farBand, farCome, farDrawn, farFadeStart, farLeaving, farLods, farOn, farQuadsMax, farReach, farReachBlocks, farStats, farTurn, fullShownChanges, inFarReach, isFullShown, type KeptLod,
 } from '../terrain/farTerrain'
 import { STENCIL_MARK } from './shardFaces'
 import { drawnAnchor, drawnScale, fieldMatrix, fieldVisible, lookCell } from './TerrainLayer'
@@ -67,10 +74,21 @@ export const FAR_WANT_MAX = 256
 export const FAR_HEADING_MIN = 4
 /** How far, in chunks, you may go from the chunk the buffers' numbers are counted from before they are written afresh from where you are. */
 export const FAR_REBASE_CHUNKS = 48
+/** The same while copies come a few at a time (terrain/ahead.ts chunkMode): written afresh is all of them sent in one frame, and a place is still true to a two-thousandth of a block this far out. */
+const REBASE_SELDOM = 256
 /** Dead rectangles (left by chunks gone) under which the buffers are never packed again. */
 export const FAR_PACK_MIN = 2048
+/** Room taken when they grow: this much more than is needed, in steps of so many rectangles. */
+const GROW_SPARE = 1.25
+const GROW_STEP = 4096
+/** A touch screen takes the room of a full load, and of what is leaving, at the start (16 MB, what it grew to): growing in flight would be a frame lost. */
+const TOUCH_ROOM = 18 * GROW_STEP
+/** Copies filling less of the room than this wait for a place in it; more, and it grows. */
+const WAIT_FILL = 0.85
 /** Floats a corner: its place (3), its cell's middle (3), its colour (3), its hash or -1 (1), its time (1; farTerrain.ts farCome). */
 const FLOATS = 11
+/** Where the copies begin to darken while the real blocks reach further ahead (terrain/ahead.ts): the blocks' own fog has them as dark there. */
+const FINE_DARK = 96
 /** The solid copies' order among the opaque things: after the real blocks (0). */
 export const FAR_SOLID_ORDER = 0.1
 /** The fading ones', their depth then their colour: after the sky and the solid shards (0), before the far boxes (0.5) and all that is drawn over terrain. */
@@ -114,6 +132,8 @@ uniform vec2 uEdge;
 /** The reach in blocks, how bright a copy is where the real blocks end, and how bright at the reach; and where it begins to go clear. */
 uniform vec3 uFar;
 uniform float uClear;
+/** Where they begin to darken. */
+uniform float uDark;
 varying vec3 vField;
 varying vec3 vColour;
 varying float vCome;
@@ -126,7 +146,7 @@ void main() {
 #ifdef DEPTH_ONLY
   gl_FragColor = vec4(0.0);
 #else
-  float t = smoothstep(uEdge.y, uFar.x, d);
+  float t = smoothstep(uDark, uFar.x, d);
   vec3 c = vColour * mix(uFar.y, uFar.z, t);
 #ifdef FADING
   gl_FragColor = vec4(c, solid);
@@ -148,6 +168,7 @@ export function makeFarCopiesMaterials(): FarMaterials {
     uEdge: { value: new Vector2(1e9, 2e9) },
     uFar: { value: new Vector3(0, 1 - FAR_EDGE_DIM, FAR_DARK_END) },
     uClear: { value: 0 },
+    uDark: { value: 0 },
     uNow: { value: 0 },
   }
   const make = (name: string, defines: Record<string, unknown>, more: ConstructorParameters<typeof ShaderMaterial>[0]): ShaderMaterial => {
@@ -181,7 +202,7 @@ export function makeFarCopiesMaterials(): FarMaterials {
 }
 
 /** The buffers all three draws share; `solid` and `fading` each draw the rectangles their own index names. */
-interface Buffers { group: Group; solid: Mesh; depth: Mesh; fading: Mesh; geometry: BufferGeometry; faded: BufferGeometry; capacity: number }
+interface Buffers { group: Group; solid: Mesh; depth: Mesh; fading: Mesh; geometry: BufferGeometry; faded: BufferGeometry; /** `faded`'s own, only as far as those that lay their depth first. */ deep: BufferGeometry; capacity: number }
 
 /** The six corners of every rectangle in turn: what an index is copied from. */
 let sixes = new Uint32Array(0)
@@ -198,12 +219,17 @@ function sixesFor(capacity: number): Uint32Array {
 const WRITTEN = [['position', 3], ['aCentre', 3], ['aColour', 3], ['aHash', 1], ['aTime', 1]] as const
 
 function buffers(capacity: number, m: FarMaterials): Buffers {
-  const geometry = new BufferGeometry(), faded = new BufferGeometry()
+  const geometry = new BufferGeometry(), faded = new BufferGeometry(), deep = new BufferGeometry()
   for (const [name, size] of WRITTEN) {
     const a = new BufferAttribute(new Float32Array(capacity * 4 * size), size).setUsage(DynamicDrawUsage)
-    geometry.setAttribute(name, a); faded.setAttribute(name, a)
+    // Its first sending is all of it: what was asked for before that is done, and would be sent again.
+    a.onUpload(() => { a.clearUpdateRanges() })
+    geometry.setAttribute(name, a); faded.setAttribute(name, a); deep.setAttribute(name, a)
   }
   for (const g of [geometry, faded]) { g.setIndex(new BufferAttribute(new Uint32Array(capacity * 6), 1).setUsage(DynamicDrawUsage)); g.setDrawRange(0, 0) }
+  deep.setIndex(faded.index); deep.setDrawRange(0, 0)
+  // They are never culled, but three asks every mesh it sorts for its ball, and would make it from every corner there is room for.
+  for (const g of [geometry, faded, deep]) g.boundingSphere = new Sphere(new Vector3(), 1e6)
   const mesh = (g: BufferGeometry, material: ShaderMaterial, order: number): Mesh => {
     const o = new Mesh(g, material)
     o.frustumCulled = false
@@ -213,21 +239,27 @@ function buffers(capacity: number, m: FarMaterials): Buffers {
     o.raycast = () => {}
     return o
   }
-  const solid = mesh(geometry, m.solid, FAR_SOLID_ORDER), depth = mesh(faded, m.depth, FAR_DEPTH_ORDER), fading = mesh(faded, m.fading, FAR_FADING_ORDER)
+  const solid = mesh(geometry, m.solid, FAR_SOLID_ORDER), depth = mesh(deep, m.depth, FAR_DEPTH_ORDER), fading = mesh(faded, m.fading, FAR_FADING_ORDER)
   const group = new Group()
   group.matrixAutoUpdate = false
   group.add(solid, depth, fading)
-  return { group, solid, depth, fading, geometry, faded, capacity }
+  return { group, solid, depth, fading, geometry, faded, deep, capacity }
 }
 
 function dropBuffers(b: Buffers): void {
-  b.group.removeFromParent(); b.geometry.dispose(); b.faded.dispose()
+  b.group.removeFromParent(); b.geometry.dispose(); b.faded.dispose(); b.deep.dispose()
 }
 
 /** Where a drawn chunk's rectangles lie in the buffers, and what they were written from. */
-interface Segment { start: number; count: number; quads: Uint8Array; cells: boolean; off: readonly [number, number, number]; time: number; fading: boolean }
+interface Segment { start: number; count: number; quads: Uint8Array; cells: boolean; /** `quads` are the finer copy's (lib/terrain/fineLod.ts). */ fine: boolean; off: readonly [number, number, number]; time: number; fading: boolean; /** Coming or leaving over the chunk's other copy. */ over: boolean }
 
-interface Candidate { key: string; off: readonly [number, number, number]; kept: KeptLod; cells: boolean; rank: number; quads: Uint8Array }
+interface Candidate { key: string; off: readonly [number, number, number]; kept: KeptLod; cells: boolean; fine: boolean; rank: number; quads: Uint8Array }
+
+/** The key a chunk's finer copy is drawn under, and the chunk's other copy's key, from either. */
+const fineKey = (key: string): string => `${key}|f`
+const otherKey = (key: string): string => (key.endsWith('|f') ? key.slice(0, -2) : `${key}|f`)
+/** How many rectangles are drawn for a list of either kind. */
+const countOf = (k: { quads: Uint8Array; fine: boolean }): number => (k.fine ? k.quads.length / FINE_BYTES : quadCount(k.quads))
 
 /** What the copies were picked for: picked again when any of it changes. */
 interface Picked { field: TerrainSession | null; ref: string; look: string; version: number; lods: number; full: number; reach: number; near: number; max: number; at: number; shared: number }
@@ -236,8 +268,15 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
   const holder = useRef<Group>(null)
   const material = useMemo(makeFarCopiesMaterials, [])
   const buf = useRef<Buffers | null>(null)
-  buf.current ??= buffers(1024, material)
+  const fineMax = useMemo(() => (touchScreen() ? FINE_MAX_TOUCH : FINE_MAX_MOUSE), [])
+  /** The held chunks whose finer copy is being made. */
+  const fining = useRef(new Set<string>())
+  buf.current ??= buffers(touchScreen() && !chunkMode.old ? TOUCH_ROOM : 1024, material)
+  /** The buffers the GPU was given last. */
+  const warm = useRef<Buffers | null>(null)
   const offsets = useRef(new Map<string, readonly [number, number, number] | null>())
+  /** The chunks drawn whole in real blocks, with no copy, as last picked. */
+  const stood = useRef(new Set<string>())
   const pickedFor = useRef<Picked>({ field: null, ref: '', look: '', version: -1, lods: -1, full: -1, reach: -1, near: -1, max: -1, at: 0, shared: -1 })
   /** The chunk the buffers' numbers are counted from, the chunks written in them, how far they are written, and how much of that is dead. */
   const base = useRef<[number, number, number] | null>(null)
@@ -248,8 +287,8 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
   const split = useRef<{ at: [number, number, number]; due: boolean; until: number }>({ at: [NaN, 0, 0], due: true, until: 0 })
   /** The reach drawn now, in blocks: it goes to a new one over FAR_COME_MS. And when the last frame was. */
   const drawn = useRef({ reach: 0, t: 0 })
-  const used = useRef(0)
-  const dead = useRef(0)
+  /** Where the chunks lie in the buffers, and the gaps between them. */
+  const room = useRef(new Room())
   const where = useRef<{ head: unknown; field: unknown; you: [number, number, number]; chunk: [number, number, number]; chunkKey: string }>({ head: null, field: null, you: [0, 0, 0], chunk: [NaN, NaN, NaN], chunkKey: '' })
   const placed = useRef<{ anchor: unknown; zoom: number; axes: unknown; chunk: unknown; field: unknown }>({ anchor: null, zoom: NaN, axes: null, chunk: null, field: null })
   /** Where you were and when, for the way you travel. */
@@ -269,6 +308,12 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
     let b = buf.current!
     if (!h) return
     if (b.group.parent !== h) h.add(b.group)
+    if (warm.current !== b && !chunkMode.old) {
+      // Drawn once with nothing in them, so that all their room goes to the GPU now and never in flight.
+      warm.current = b
+      h.visible = b.solid.visible = b.depth.visible = b.fading.visible = true
+      return
+    }
     const s = terrainSession
     const cs = useCyberspace.getState()
     const zoom = drawnScale()
@@ -284,7 +329,7 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
       // Another field (identity, plane, far away): none of the old one's copies stand.
       farLods.clear(); offsets.current.clear()
       p.field = s; p.version = -1; p.ref = ''; placed.current.anchor = null
-      base.current = null; segs.current.clear(); going.current.clear(); used.current = 0; dead.current = 0; split.current.due = true; drawn.current.reach = 0
+      base.current = null; segs.current.clear(); going.current.clear(); room.current.reset(); split.current.due = true; drawn.current.reach = 0
     }
     const now = performance.now(), sec = now / 1000
     const head = headNow()
@@ -307,9 +352,10 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
       mv.at = [you[0], you[1], you[2]]; mv.t = now
     }
     const look = lookCell(s)
-    const lookKey = look ? TerrainWorld.chunkOf(look[0], look[1], look[2]).join(',') : ''
+    // Leaning ahead: picked again as that turns, and every half chunk, as the field is.
+    const lookKey = look ? TerrainWorld.chunkOf(look[0], look[1], look[2]).join(',') : ahead.on ? `${ahead.version}|${Math.floor(you[0] / 16)},${Math.floor(you[1] / 16)},${Math.floor(you[2] / 16)}` : ''
     const c = w.chunk
-    const [near, far] = fieldEdge()
+    const [near, far] = fieldEdge(), ring = ringEdge()[1]
     const reach = farReach(), max = farQuadsMax()
     const others = othersVersion()
     // A reach set anew is gone to, never jumped to; the first is simply there.
@@ -321,14 +367,15 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
       split.current.due = true
     }
     dr.t = now
-    // Those let go a while ago are gone: flattened where they lie.
+    // Those let go a while ago are gone: what they took is room for others.
     const gs = going.current
-    let lo = Infinity, hi = 0
+    /** What was written this frame, to be sent. */
+    const sent: Gap[] = []
+    const rm = room.current
     if (gs.size) for (const [key, seg] of gs) {
       if (farCome(seg.time, sec) > 0) continue
-      flatten(b, seg.start, seg.count)
-      lo = Math.min(lo, seg.start); hi = Math.max(hi, seg.start + seg.count)
-      dead.current += seg.count
+      // In neither index from now on (splitChunks): nothing to write.
+      rm.give(seg.start, seg.count)
       gs.delete(key)
       split.current.due = true
     }
@@ -344,12 +391,18 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
         if (!slot.blocks) continue
         held.set(slot.key, slot)
         if (!farLods.fresh(slot.key, slot.version)) {
-          const lod = lodOf(slot.blocks)
-          farLods.note(slot.key, lodEmpty(lod) ? null : lod, slot.version)
+          const sum = blocksSum(slot.blocks)
+          // Made in the background from these very blocks: nothing to make, write or send again.
+          if (chunkMode.old || !farLods.stands(slot.key, slot.version, sum)) {
+            const lod = lodOf(slot.blocks)
+            farLods.note(slot.key, lodEmpty(lod) ? null : lod, slot.version, sum)
+          }
         }
       }
       const list: Candidate[] = []
-      const missing: Array<{ key: string; rank: number }> = []
+      const missing: Array<{ key: string; rank: number; fine?: boolean }> = []
+      const finer: Array<{ c: Candidate; slot: ChunkSlot | undefined; mine: boolean; rank: number }> = []
+      const whole2 = new Set<string>()
       const seen = new Set<string>()
       const consider = (key: string, slot: ChunkSlot | undefined, mine: boolean): void => {
         if (seen.has(key)) return
@@ -358,77 +411,117 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
         if (!off) return
         const d: [number, number, number] = [off[0] - c[0], off[1] - c[1], off[2] - c[2]]
         if (!inFarReach(d, reach)) return
-        const rank = aheadRank(d, mv.heading)
+        const rank = ahead.on ? chunkRank(off) : aheadRank(d, mv.heading)
         const kept = farLods.get(key)
         if (!kept) { if (mine && !slot) missing.push({ key, rank }); return }
         if (!kept.lod) return
+        // Leaning ahead its real blocks are drawn whole: no copy at all.
+        if (ahead.on && slot && isFullShown(slot)) { whole2.add(key); return }
         // A held chunk whose real blocks are all on screen: cell by cell. Otherwise whole.
         const cells = !!slot && isFullShown(slot)
         const quads = cells ? (kept.cells ??= lodQuads(kept.lod, false)) : (kept.merged ??= lodQuads(kept.lod, true))
-        list.push({ key, off, kept, cells, rank, quads })
+        const cand: Candidate = { key, off, kept, cells, fine: false, rank, quads }
+        list.push(cand)
+        const fr = ahead.on ? fineWanted(off, segs.current.has(fineKey(key))) : null
+        if (fr !== null) finer.push({ c: cand, slot, mine, rank: fr })
       }
       for (const slot of held.values()) consider(slot.key, slot, false)
       for (const key of s.surveyedKeys) consider(key, undefined, !s.unknown.has(key))
       for (const key of shared) consider(key, undefined, false)
+      // The finer copy in place of the other for the few nearest the way ahead; not made yet, it is asked for.
+      finer.sort((x, y) => x.rank - y.rank)
+      let fines = 0, fineQuads = 0
+      for (const f of finer.slice(0, fineMax)) {
+        const k = f.c.kept, was = f.c.rank
+        // What it has is of the blocks as they are now, or it has none (terrain/farTerrain.ts noteFine).
+        if (!k.fine) {
+          if (f.slot) askFine(f.slot, k)
+          else if (f.mine && !k.noFine) missing.push({ key: f.c.key, rank: was, fine: true })
+        }
+        if (!k.fine || k.fine.length === 0) continue
+        f.c.key = fineKey(f.c.key); f.c.fine = true; f.c.quads = k.fine
+        fines++; fineQuads += countOf(f.c)
+      }
+      farStats.fine = fines; farStats.fineQuads = fineQuads
       list.sort((x, y) => x.rank - y.rank)
       missing.sort((x, y) => x.rank - y.rank)
-      wantFar(s, missing.slice(0, FAR_WANT_MAX).map((m) => m.key))
+      wantFar(s, missing.slice(0, FAR_WANT_MAX).map((m) => (ahead.on ? m : { key: m.key })))
       // As many as the cap allows, the nearest first.
-      let total = 0, n = 0
+      let total = 0, n = 0, fineIn = 0
       for (; n < list.length; n++) {
-        const q = quadCount(list[n].quads)
-        if (total + q > max && n > 0) break
+        const q = countOf(list[n])
+        if (!list[n].fine && total - fineIn + q > max && n > 0) break
         total += q
+        if (list[n].fine) fineIn += q
       }
       list.length = n
       // Counted from a chunk that stays put while you fly: only what changed is written.
       let bs = base.current
-      let whole = !bs || Math.max(Math.abs(c[0] - bs[0]), Math.abs(c[1] - bs[1]), Math.abs(c[2] - bs[2])) > FAR_REBASE_CHUNKS
+      let whole = !bs || Math.max(Math.abs(c[0] - bs[0]), Math.abs(c[1] - bs[1]), Math.abs(c[2] - bs[2])) > (chunkMode.old ? FAR_REBASE_CHUNKS : REBASE_SELDOM)
       if (whole) bs = base.current = [c[0], c[1], c[2]]
       const sg = segs.current
+      // Nothing written yet: written as all that comes is, a few at a time.
+      if (whole && !chunkMode.old && sg.size === 0 && gs.size === 0) { whole = false; rm.reset() }
       const wanted = new Map<string, Candidate>()
       for (const k of list) wanted.set(k.key, k)
       // What is written and no longer wanted as it is (gone, changed, or drawn the other way), and what is new.
-      let leaving = 0, coming = 0
-      for (const [key, seg] of sg) { const k = wanted.get(key); if (k && (k.quads !== seg.quads || k.cells !== seg.cells)) leaving += seg.count }
+      const then = rm.copy()
+      for (const [key, seg] of sg) { const k = wanted.get(key); if (k && (k.quads !== seg.quads || k.cells !== seg.cells)) then.give(seg.start, seg.count) }
       // A chunk back before it had all gone comes back from as solid as it was.
       const back = new Map<string, number>()
-      for (const [key, seg] of gs) if (wanted.has(key)) { back.set(key, farTurn(seg.time, sec, false)); leaving += seg.count }
+      for (const [key, seg] of gs) if (wanted.has(key)) { back.set(key, farTurn(seg.time, sec, false)); then.give(seg.start, seg.count) }
+      // Leaning ended: what stood in real blocks past the ring stands no more, from one frame to the next, so its copy is there at once and never comes in over nothing.
+      // So too one whose copy was still leaving behind the blocks. Any other goes on from as solid as it is, or comes in from now.
+      const from = (key: string, was: Map<string, number>): number => (!ahead.on && stood.current.has(key) ? 0 : back.get(key) ?? was.get(key) ?? sec)
       let stay = 0
       for (const [key, seg] of gs) if (!back.has(key)) stay += seg.count
       for (const [key, seg] of sg) if (!wanted.has(key)) stay += seg.count
-      for (const k of list) { const seg = sg.get(k.key); if (!seg || seg.quads !== k.quads || seg.cells !== k.cells) coming += quadCount(k.quads) }
-      if (!whole && dead.current + leaving > Math.max(FAR_PACK_MIN, used.current / 2)) whole = true
-      const need = whole ? total + stay : used.current + coming
+      // First those that take the place of anything drawn till now (real blocks, another copy: farDrawn has them all), which never wait; then land not drawn yet.
+      const now1: Candidate[] = [], late: Candidate[] = []
+      for (const k of list) {
+        const seg = sg.get(k.key)
+        if (!seg) (chunkMode.old || k.fine || held.has(k.key) || back.has(k.key) || farDrawn.keys.has(k.key) ? now1 : late).push(k)
+        else if (seg.quads !== k.quads || seg.cells !== k.cells) now1.push(k)
+      }
+      for (const k of now1) then.take(countOf(k))
+      const must = then.used
+      for (const k of late) then.take(countOf(k))
+      // A gap costs nothing but its room (it is in neither index), so while copies come a few at a time they are packed only when that runs out.
+      if (!whole && chunkMode.old && then.dead > Math.max(FAR_PACK_MIN, then.used / 2)) whole = true
+      // Room enough once those leaving have gone: what is new waits for theirs, and nothing is written again.
+      const waits = !chunkMode.old && !whole && then.used > b.capacity && must <= b.capacity && total <= WAIT_FILL * b.capacity
+      const need = whole ? total + stay : waits ? must : then.used
       if (need > b.capacity) {
-        let capacity = b.capacity
-        while (capacity < need) capacity *= 2
+        // With room to spare: growing is all of them written again, and all of the room sent in one frame.
+        const capacity = Math.ceil((GROW_SPARE * need) / GROW_STEP) * GROW_STEP
         dropBuffers(b)
         b = buf.current = buffers(capacity, material)
+        warm.current = b
         h.add(b.group)
         placed.current.anchor = null
         whole = true
       }
-      let written = 0
+      let written = 0, more = false, full = false, i = 0
       // One no longer wanted at all leaves over FAR_COME_MS, from as solid as it is.
       for (const [key, seg] of [...sg]) {
         if (wanted.has(key)) continue
         sg.delete(key)
-        seg.time = farTurn(seg.time, sec, true)
+        // The chunk's other copy takes its place: it stays until that has come.
+        seg.time = farTurn(seg.time, sec, true, wanted.has(otherKey(key)) ? FAR_COME_MS / 1000 : 0)
         gs.set(key, seg)
-        if (!whole) { stamp(b, seg); lo = Math.min(lo, seg.start); hi = Math.max(hi, seg.start + seg.count) }
+        if (!whole) { stamp(b, seg); sent.push(seg) }
       }
       if (whole) {
         const was = new Map([...sg].map(([key, seg]) => [key, seg.time] as const))
         sg.clear()
         for (const key of back.keys()) gs.delete(key)
         let at = 0
-        for (const k of list) { const seg = segmentOf(k, at, back.get(k.key) ?? was.get(k.key) ?? sec); writeChunk(b, seg, bs!); sg.set(k.key, seg); at += seg.count }
+        for (const k of list) { const seg = segmentOf(k, at, from(k.key, was)); writeChunk(b, seg, bs!); sg.set(k.key, seg); at += seg.count }
         for (const seg of gs.values()) { seg.start = at; writeChunk(b, seg, bs!); at += seg.count }
-        used.current = at; dead.current = 0
-        lo = 0; hi = at; written = at
+        rm.reset(at)
+        sent.length = 0; sent.push({ start: 0, count: at }); written = at
       } else {
-        const clear = (seg: Segment): void => { flatten(b, seg.start, seg.count); lo = Math.min(lo, seg.start); hi = Math.max(hi, seg.start + seg.count); dead.current += seg.count }
+        const clear = (seg: Segment): void => { rm.give(seg.start, seg.count) }
         // Drawn another way now (mined, or its real blocks all in): in place of what it was, at once.
         const was = new Map<string, number>()
         for (const [key, seg] of [...sg]) {
@@ -439,27 +532,36 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
           sg.delete(key)
         }
         for (const key of back.keys()) { clear(gs.get(key)!); gs.delete(key) }
-        for (const k of list) {
+        for (const k of now1.concat(late)) {
           if (sg.has(k.key)) continue
-          const at = used.current
-          const seg = segmentOf(k, at, back.get(k.key) ?? was.get(k.key) ?? sec)
+          // Of land never drawn yet, the nearest now and the rest in the next frames. What takes another's place, or a real chunk's, is never put off (now1).
+          if (i++ >= now1.length) {
+            if (written >= WRITE_MAX) { more = true; continue }
+            if (waits && !rm.fits(countOf(k), b.capacity)) { full = true; continue }
+          }
+          const at = rm.take(countOf(k))
+          const seg = segmentOf(k, at, from(k.key, was))
           writeChunk(b, seg, bs!)
           sg.set(k.key, seg)
-          used.current = at + seg.count
-          lo = Math.min(lo, at); hi = Math.max(hi, at + seg.count); written += seg.count
+          sent.push(seg); written += seg.count
         }
       }
       split.current.due = true
       farStats.written = written; farStats.whole = whole ? farStats.whole + 1 : farStats.whole; farStats.picks++
-      const keys = new Set(list.map((k) => k.key))
+      const keys = new Set((more || full ? list.filter((k) => sg.has(k.key)) : list).map((k) => (k.fine ? otherKey(k.key) : k.key)))
+      // Nor a box where the real blocks stand.
+      for (const key of whole2) keys.add(key)
+      stood.current = whole2
       farDrawn.keys = keys; farDrawn.version++
       p.lods = farLods.changes
+      if (more || full) p.version = -1
+      if (more) p.at = -Infinity
       farStats.chunks = list.length; farStats.quads = total; farStats.triangles = total * 2; farStats.missing = missing.length; farStats.kept = farLods.size
-      farStats.bytes = used.current * (4 * FLOATS * 4 + 6 * 4)
+      farStats.bytes = rm.used * (4 * FLOATS * 4 + 6 * 4)
       farStats.buildMs = performance.now() - t0
     }
-    if (hi > lo) upload(b, lo, hi)
-    const start = farFadeStart(dr.reach, far)
+    if (sent.length) upload(b, sent)
+    const start = farFadeStart(dr.reach, ring)
     const sp = split.current
     const rc = base.current ?? c
     if (sp.due || now >= sp.until || Number.isNaN(sp.at[0]) || Math.max(Math.abs(you[0] - sp.at[0]), Math.abs(you[1] - sp.at[1]), Math.abs(you[2] - sp.at[2])) >= FAR_SPLIT_EVERY / 2) {
@@ -484,10 +586,19 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
     const l = look ?? you
     ;(u.uLook.value as Vector3).set(l[0] - 32 * r[0], l[1] - 32 * r[1], l[2] - 32 * r[2])
     ;(u.uEdge.value as Vector2).set(near, far)
-    ;(u.uFar.value as Vector3).set(dr.reach, 1 - FAR_EDGE_DIM, FAR_DARK_END)
+    ;(u.uFar.value as Vector3).set(dr.reach, ahead.on ? 1 : 1 - FAR_EDGE_DIM, FAR_DARK_END)
+    u.uDark.value = ahead.on ? Math.max(ring, FINE_DARK) : ring
     u.uClear.value = start
     u.uNow.value = sec
   })
+
+  /** A held chunk's finer copy, made in the blocks worker from its real blocks, one or two at a time. */
+  function askFine(slot: ChunkSlot, of: KeptLod): void {
+    if (!slot.blocks || slot.version !== of.version || fining.current.size >= 2 || fining.current.has(slot.key)) return
+    const { key } = slot
+    fining.current.add(key)
+    fineAsync(slot.blocks).then((q) => { fining.current.delete(key); farLods.noteFine(key, of, q) }, () => { fining.current.delete(key) })
+  }
 
   /** A chunk key's offset in the field (chunks), kept; null when it is another plane's or too far to hold as numbers. */
   function offsetOfKey(s: TerrainSession, key: string): readonly [number, number, number] | null {
@@ -511,11 +622,36 @@ const corner: number[] = new Array<number>(12)
 const rgb: number[] = [0, 0, 0]
 
 function segmentOf(k: Candidate, start: number, time: number): Segment {
-  return { start, count: quadCount(k.quads), quads: k.quads, cells: k.cells, off: k.off, time, fading: true }
+  return { start, count: countOf(k), quads: k.quads, cells: k.cells, fine: k.fine, off: k.off, time, fading: true, over: false }
+}
+
+/** A finer copy's rectangles written, its corners darkened (lib/terrain/fineLod.ts). */
+function writeFine(b: Buffers, k: Segment, c: readonly number[]): void {
+  const geo = b.geometry, q = k.quads
+  const P = geo.getAttribute('position').array as Float32Array, K = geo.getAttribute('aColour').array as Float32Array
+  const o3 = [32 * (k.off[0] - c[0]), 32 * (k.off[1] - c[1]), 32 * (k.off[2] - c[2])]
+  let v = k.start * 4
+  for (let i = 0; i < k.count; i++) {
+    const o = i * FINE_BYTES, face = q[o], n = face >> 1, plus = (face & 1) === 1
+    const [u, w] = FACE_AXES[n]
+    const u0 = o3[u] + q[o + 1 + u] * FINE_CELL, u1 = u0 + q[o + 4] * FINE_CELL, w0 = o3[w] + q[o + 1 + w] * FINE_CELL, w1 = w0 + q[o + 5] * FINE_CELL
+    const plane = o3[n] + (q[o + 1 + n] + (plus ? 1 : 0)) * FINE_CELL
+    for (let j = 0; j < 4; j++, v++) {
+      // farLod.ts quadCorners' order.
+      P[v * 3 + n] = plane
+      P[v * 3 + u] = plus ? (j === 1 || j === 2 ? u1 : u0) : (j >= 2 ? u1 : u0)
+      P[v * 3 + w] = plus ? (j >= 2 ? w1 : w0) : (j === 1 || j === 2 ? w1 : w0)
+      const l = FINE_CORNER[(q[o + 9] >> (2 * j)) & 3] / 255
+      K[v * 3] = q[o + 6] * l; K[v * 3 + 1] = q[o + 7] * l; K[v * 3 + 2] = q[o + 8] * l
+    }
+  }
+  ;(geo.getAttribute('aHash').array as Float32Array).fill(-1, k.start * 4, (k.start + k.count) * 4)
+  stamp(b, k)
 }
 
 /** One chunk's rectangles written into the buffers where its segment says, in blocks from the corner of chunk `c`. */
 function writeChunk(b: Buffers, k: Segment, c: readonly number[]): void {
+  if (k.fine) { writeFine(b, k, c); return }
   const geo = b.geometry, start = k.start
   const P = geo.getAttribute('position').array as Float32Array, C = geo.getAttribute('aCentre').array as Float32Array, K = geo.getAttribute('aColour').array as Float32Array, H = geo.getAttribute('aHash').array as Float32Array
   const ox = 32 * (k.off[0] - c[0]), oy = 32 * (k.off[1] - c[1]), oz = 32 * (k.off[2] - c[2])
@@ -554,7 +690,10 @@ function stamp(b: Buffers, k: Segment): void {
 function splitChunks(b: Buffers, segs: Map<string, Segment>, going: Map<string, Segment>, you: readonly number[], start: number, reach: number, now: number, due: boolean): number {
   let until = Infinity, changed = due
   const near: Array<{ seg: Segment; d: number; side: 0 | 1 | 2 }> = []
-  const look = (seg: Segment, leaving: boolean): void => {
+  const sec = now / 1000
+  const look = (key: string, seg: Segment, gone: boolean): void => {
+    const leaving = gone && farLeaving(seg.time, sec)
+    if (gone && !leaving) until = Math.min(until, -seg.time * 1000)
     let lo2 = 0, hi2 = 0
     for (let i = 0; i < 3; i++) {
       const a = 32 * seg.off[i] - you[i], z = a + 32
@@ -563,46 +702,59 @@ function splitChunks(b: Buffers, segs: Map<string, Segment>, going: Map<string, 
     }
     const lo = Math.sqrt(lo2), hi = Math.sqrt(hi2)
     const whole = seg.time * 1000 + FAR_COME_MS
-    const coming = !leaving && now < whole
+    const coming = !gone && now < whole
+    const over = (coming && (going.has(otherKey(key)) || segs.has(otherKey(key)))) || (leaving && segs.has(otherKey(key)))
+    if (over !== seg.over) { seg.over = over; changed = true }
     if (coming) until = Math.min(until, whole)
     const fading = leaving || coming || hi > start - FAR_SPLIT_EVERY
     if (fading !== seg.fading) { seg.fading = fading; changed = true }
     near.push({ seg, d: lo, side: !fading ? 0 : lo > reach + FAR_SPLIT_EVERY ? 2 : 1 })
   }
-  for (const seg of segs.values()) look(seg, false)
-  for (const seg of going.values()) look(seg, true)
+  for (const [key, seg] of segs) look(key, seg, false)
+  for (const [key, seg] of going) look(key, seg, true)
   if (!changed) return until
   near.sort((x, y) => x.d - y.d)
   const from = sixesFor(b.capacity)
   let solid = 0, faded = 0
   const S = b.geometry.index!.array as Uint32Array, F = b.faded.index!.array as Uint32Array
-  for (const { seg, side } of near) {
-    if (side === 2) continue
-    const six = from.subarray(seg.start * 6, (seg.start + seg.count) * 6)
-    if (side === 0) { S.set(six, solid); solid += six.length } else { F.set(six, faded); faded += six.length }
+  // Those over the chunk's other copy last, their depth not laid: they are blended over that one, never in its place.
+  let laid = 0
+  for (const last of [false, true]) {
+    for (const { seg, side } of near) {
+      if (side === 2 || (side === 1 && seg.over) !== last) continue
+      const six = from.subarray(seg.start * 6, (seg.start + seg.count) * 6)
+      if (side === 0) { S.set(six, solid); solid += six.length } else { F.set(six, faded); faded += six.length }
+    }
+    if (!last) laid = faded
   }
+  b.deep.setDrawRange(0, laid)
   for (const [g, n] of [[b.geometry, solid], [b.faded, faded]] as const) {
     const i = g.index!
     if (n > 0) { i.clearUpdateRanges(); i.addUpdateRange(0, n); i.needsUpdate = true }
     g.setDrawRange(0, n)
   }
-  b.solid.visible = solid > 0; b.depth.visible = b.fading.visible = faded > 0
+  b.solid.visible = solid > 0; b.fading.visible = faded > 0; b.depth.visible = laid > 0
   farStats.solid = solid / 6; farStats.fading = faded / 6; farStats.splits++
   return until
 }
 
-/** A chunk gone from the set: its rectangles flattened to nothing where they lie (every corner at one point, always drawn nowhere). */
-function flatten(b: Buffers, start: number, count: number): void {
-  const P = b.geometry.getAttribute('position').array as Float32Array, H = b.geometry.getAttribute('aHash').array as Float32Array
-  P.fill(0, start * 12, (start + count) * 12)
-  H.fill(-1, start * 4, (start + count) * 4)
-}
+/** About how many rectangles of land never drawn are written in a frame, 1.4 MB: a place first come to has tens of thousands. */
+const WRITE_MAX = 8192
+/** Rectangles between two stretches fewer than which are sent along: one more call costs more. */
+const SEND_TOGETHER = 256
 
-/** The rectangles from `lo` to `hi` sent to the GPU: one range an attribute. */
-function upload(b: Buffers, lo: number, hi: number): void {
+/** What was written sent to the GPU, each stretch by itself. */
+function upload(b: Buffers, sent: readonly Gap[]): void {
+  const runs: Gap[] = []
+  for (const g of [...sent].sort((x, y) => x.start - y.start)) {
+    const last = runs[runs.length - 1]
+    if (last && g.start <= last.start + last.count + SEND_TOGETHER) last.count = Math.max(last.count, g.start + g.count - last.start)
+    else runs.push({ start: g.start, count: g.count })
+  }
   for (const [name] of WRITTEN) {
     const a = b.geometry.getAttribute(name) as BufferAttribute
     // Not cleared here: three does once it has sent them, and one asked for while nothing was drawn is still owed.
-    a.addUpdateRange(lo * 4 * a.itemSize, (hi - lo) * 4 * a.itemSize); a.needsUpdate = true
+    for (const g of runs) a.addUpdateRange(g.start * 4 * a.itemSize, g.count * 4 * a.itemSize)
+    a.needsUpdate = true
   }
 }

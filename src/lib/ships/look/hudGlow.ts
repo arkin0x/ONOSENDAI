@@ -14,7 +14,7 @@
  *   - a halo a display paints for itself (the Skiff's canvas lines): drawn at hudGlow.share of what it was.
  */
 
-import { OneFactor, ZeroFactor } from 'three'
+import { FloatType, HalfFloatType, OneFactor, ZeroFactor } from 'three'
 
 /** A display's glow, as a share of what the first ships flew with (the bloom on all of a display's light). */
 export const HUD_GLOW = 0.1
@@ -36,8 +36,27 @@ export const HUD_TAG_BLEND = { blendSrc: ZeroFactor, blendDst: OneFactor, blendS
 /** The luminance line the bloom ships with. */
 export const LUMINANCE_LINE = 'float l=luminance(texel.rgb);'
 /**
- * The same line blind to tagged texels (alpha nothing: shard faces), and taking only `share` of a display's light
- * (alpha below nothing). Any other texel is read exactly as before.
+ * The same line blind to tagged texels (alpha nothing: shard faces), taking only `share` of a display's light
+ * (alpha from -1 up to nothing), and the share its own alpha names of a light marked with bloomPart (alpha from -3 to
+ * -2). Any other texel is read exactly as before.
  */
 export const luminanceTagAware = (share: number = HUD_GLOW): string =>
-  `float hud=step(texel.a,-0.0005);texel.a=abs(texel.a);float l=luminance(texel.rgb)*step(0.0005,texel.a);texel.rgb*=mix(1.0,${share.toFixed(4)},hud);`
+  `float part=texel.a<-1.5?clamp(-texel.a-2.0,0.0,1.0):1.0;if(texel.a<-1.5)texel.a=part;float hud=step(texel.a,-0.0005);texel.a=abs(texel.a);float l=luminance(texel.rgb)*step(0.0005,texel.a);texel.rgb*=mix(1.0,${share.toFixed(4)},hud);texel.rgb*=part;`
+
+/**
+ * A light that takes only part of its bloom (a ship's lights that beat or ease, sailfin/lights.ts): `gl_FragColor.a =
+ * bloomPart(share)`. A display's mark is an alpha from -1 up to nothing; this one is from -3 (all of the bloom) up to
+ * -2 (none of it), which nothing else writes, and luminanceTagAware takes that share of the texel's light. No share
+ * is the alpha every unlit thing has, nothing. Only where the frame holds an alpha below nothing (holdsBloomPart).
+ */
+export const BLOOM_PART = /* glsl */ `
+float bloomPart(float share) { return share > 0.0005 ? -2.0 - clamp(share, 0.0, 1.0) : 0.0; }`
+
+/**
+ * Whether what this renderer is drawing into now can hold bloomPart's mark: a float colour buffer, as the world's own
+ * frame is where the browser allows (scene/composerBudget.ts). Any other picture (a portal's, a mirror's, the canvas
+ * itself) keeps an alpha between nothing and one, and is asked for none.
+ */
+export function holdsBloomPart(renderer: { getRenderTarget(): { texture: { type: number } } | null }): boolean {
+  try { const t = renderer.getRenderTarget()?.texture.type; return t === HalfFloatType || t === FloatType } catch { return false }
+}

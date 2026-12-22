@@ -113,6 +113,7 @@ import { DROP_GROUP, GROUPS_PER_SIDE, SEAM_FACE } from '../lib/terrain/mesh'
 import { KINDS } from '../lib/terrain/blocks'
 import { GOLD_FUNCTIONS, goldUniforms } from '../scene/goldEnv'
 import { BASE_RING, edgeFarOf, edgeNearOf, fieldEdge } from './fieldRing'
+import { withEveryFace } from '../scene/chunkFaces'
 import { fieldCraft, type CraftPair } from './craftMaterial'
 
 /** Where the fog starts and is whole, in blocks from the eye, for Cyberspace TV's blocks; your own field takes the scene's fog (setReach). */
@@ -281,7 +282,7 @@ const cuts = new Set<Vector2>()
 const held: number[] = []
 
 /**
- * Runs `draw` with every seam drawn: for a render from a camera other than
+ * Runs `draw` with every seam, and every way of facing (scene/chunkFaces.ts), drawn: for a render from a camera other than
  * the one seamCut was worked out for (scene/PortalMirrors.tsx's windows).
  * Restores every material's cut after, whatever happens.
  */
@@ -289,7 +290,7 @@ export function withEverySeam<T>(draw: () => T): T {
   held.length = 0
   for (const v of cuts) { held.push(v.x, v.y); v.set(-1, -1) }
   try {
-    return draw()
+    return withEveryFace(draw)
   } finally {
     let i = 0
     for (const v of cuts) { v.set(held[i], held[i + 1]); i += 2 }

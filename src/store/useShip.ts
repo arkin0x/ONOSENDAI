@@ -38,6 +38,7 @@
  */
 
 import { create } from 'zustand'
+import { pullOut } from './wellPull'
 import { shipDrive, resetShipDrive } from '../lib/ships/drive'
 import { shipFlight, shipLook } from '../lib/ships/flight'
 import { EMPTY_CRAWL, EMPTY_DECEL } from '../lib/ships/fuel'
@@ -112,6 +113,7 @@ export function enterShip(kind: ShipKind): boolean {
   holdReleaseAll()
   gravityWas = useWalk.getState().gravity
   shipGravityHold(true)
+  pullOut()
   resetShipDrive()
   shipDrive.seated = true
   useShip.setState({ seated: kind, step: 0, burn: false, reverse: false })

@@ -35,6 +35,7 @@ import { canonicalQuaternion, type ViewAxes } from '../../lib/space'
 import { resetWalkClock } from '../../lib/stallDt'
 import { carriedInto, emptyInventory, withShip, type Inventory } from '../../lib/terrain/terrainDb'
 import { walkFacing } from '../../lib/walkEye'
+import { coreIn } from '../../lib/ships/sound/coreIn'
 import { walkKeyDown, walkKeysReleased } from '../../hooks/useKeyboard'
 import { tapSlot } from '../../terrain/Hotbar'
 import { useFluidWalk } from '../fluidSwitch'
@@ -287,6 +288,46 @@ describe('refuelling from the seat', () => {
     frames(REFUEL_REST_MS)
     expect(await refuel(clock)).toBe(true)
     expect([cores(), kept()]).toEqual([0, 2 * TANK])
+  })
+
+  it('is heard at the press, and told whether the Glowcore went in; a press that does nothing is not heard', async () => {
+    await seated()
+    await leave(250_000)
+    const said: string[] = []
+    coreIn.start = () => { said.push('press'); return { seated: () => said.push('in'), failed: () => said.push('not') } }
+    try {
+      const both = [refuel(clock), refuel(clock)]
+      // At the press itself, before anything is stored.
+      expect(said).toEqual(['press'])
+      await Promise.all(both)
+      expect(said).toEqual(['press', 'in'])
+      // The same press still, then a tank with no room, then no Glowcores left.
+      frame()
+      expect(await refuel(clock)).toBe(false)
+      frames(REFUEL_REST_MS)
+      expect(await refuel(clock)).toBe(false)
+      expect(said.length).toBe(2)
+      await leave(0)
+      // Out of the seat before it is stored: it went in, but there is nobody to hear it seat.
+      const late = refuel(clock)
+      exitShip()
+      expect(await late).toBe(true)
+      expect(said.slice(2)).toEqual(['press', 'not'])
+      expect(cores()).toBe(0)
+    } finally { coreIn.start = null }
+  })
+
+  it('the last Glowcore gone in another tab at that moment: heard at the press, and told it did not go in', async () => {
+    await seated(EMBER, 'made', 1)
+    await leave(0)
+    const said: string[] = []
+    coreIn.start = () => { said.push('press'); return { seated: () => said.push('in'), failed: () => said.push('not') } }
+    try {
+      expect(useFuelPlate.getState().ready).toBe(true)
+      void applyInventory(ME, () => ({ add: {}, spend: { [GLOWCORE]: 1 }, compiler: false }))
+      expect(await refuel(clock)).toBe(false)
+      expect(said).toEqual(['press', 'not'])
+    } finally { coreIn.start = null }
   })
 
   it('topped up at 0.99 it has 1.99: full on the gauge, the plate dead until it is down to 1, then live', async () => {

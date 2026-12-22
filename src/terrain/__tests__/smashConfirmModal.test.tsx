@@ -71,6 +71,24 @@ describe('the confirm before a wasted smash', () => {
     await m.unmount()
   })
 
+  it.skipIf(hadDocument)('one that is always asked has the two buttons and no box; SMASH smashes and leaves the choice as it was', async () => {
+    const go = vi.fn()
+    const m = await mount(createElement(SmashConfirm))
+    const words = 'You already have The Sailfin. This gives a full tank of fuel, not a second ship.'
+    askBeforeSmash({ words, count: 39, rare: [], miss: null, always: true }, go)
+    await settled()
+    const dialog = all(body).find((h) => h.props.role === 'dialog')!
+    expect(textOf(dialog)).toContain(words)
+    expect(textOf(dialog)).not.toContain(DONT_ASK_LABEL)
+    expect(all(body).some((h) => h.props.id === 'smash-ask-dont')).toBe(false)
+    expect(button('CANCEL')).toBeTruthy()
+    ;(button('SMASH').props.onClick as () => void)()
+    await settled()
+    expect(go).toHaveBeenCalledTimes(1)
+    expect(smashAskingFor(ME)).toBe(true)
+    await m.unmount()
+  })
+
   it.skipIf(hadDocument)('a new question starts with the box OFF, never a tick left from the last', async () => {
     const m = await mount(createElement(SmashConfirm))
     askBeforeSmash({ words: WORDS, count: 5, rare: ['Glowcore'], miss: null }, vi.fn())

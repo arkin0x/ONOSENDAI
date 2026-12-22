@@ -98,7 +98,10 @@ export interface ChunkSlot {
   lightDirty?: boolean
   /** Holds crafted blocks, as last meshed: their shapes follow the cells round them, so a change within PAD of the chunk means its mesh again. */
   crafted?: boolean
-  /** Bumped by every change to its blocks: the walls built from it (lib/terrain/walls.ts) follow it. */
+  /**
+   * Bumped by every change to its blocks: the walls built from it (lib/terrain/walls.ts) follow it. It begins past every
+   * one a chunk held before it had, so what was made from a chunk that left is never taken for this one's when it is back.
+   */
   version: number
 }
 
@@ -140,6 +143,9 @@ export class ChunkMap extends Map<string, ChunkSlot> {
 
 /** Chunk offsets kept by number (TerrainWorld chunkAt): each axis within -NEAR .. NEAR - 1, packed in a small integer. */
 const NEAR = 512
+
+/** How many chunks have been held (ChunkSlot.version). */
+let lives = 0
 
 export class TerrainWorld {
   readonly origin: ChunkBase
@@ -183,7 +189,7 @@ export class TerrainWorld {
       const k = offKey(cx, cy, cz)
       const o = this.origin
       const base = { x: o.x + BigInt(32 * cx), y: o.y + BigInt(32 * cy), z: o.z + BigInt(32 * cz), plane: o.plane }
-      s = { base, key: chunkKey(base), off: [cx, cy, cz], inSpace: chunkInSpace(base), surveyed: false, generated: null, blocks: null, dirty: false, lightDirty: false, version: 0 }
+      s = { base, key: chunkKey(base), off: [cx, cy, cz], inSpace: chunkInSpace(base), surveyed: false, generated: null, blocks: null, dirty: false, lightDirty: false, version: ++lives * 2 ** 24 }
       this.chunks.set(k, s)
     }
     return s ?? null

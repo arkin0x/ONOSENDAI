@@ -131,6 +131,9 @@ import { useCover, useGuard, type GuardFolds } from '../hooks/useCover'
 import { VIEW_PAD_KEYS, cursorMoveKeys } from './cursorMoves'
 import { stepCursor } from '../store/cursorStep'
 import { WalkStickHome, WalkStickZone } from './WalkStick'
+import { ShipThrottle } from './ShipThrottle'
+import { ShipRefuel } from './ShipRefuel'
+import { useShip } from '../store/useShip'
 import { useFingerInput } from '../hooks/useFingerInput'
 import { regionAtOriginalSize, toggleRegion, useRegion } from '../store/useRegion'
 import { holdEnd, holdEndAll, holdStart } from '../store/walkHold'
@@ -412,6 +415,8 @@ export function TouchControls(): JSX.Element {
   const finger = useFingerInput()
   // The stick held: its resting ring steps back (hud/WalkStick.tsx).
   const [stickHeld, setStickHeld] = useState(false)
+  // In a ship the throttle stands where the stick does (hud/ShipThrottle.tsx).
+  const seated = useShip((st) => st.seated !== null)
   const building = useBuilder((s) => s.active)
   // A placing session past the tour (store/placeSession.ts): the Builder works under the cards, but the pad is VIEW's.
   const placing = useBuilder((s) => s.active && s.quiet)
@@ -899,7 +904,7 @@ export function TouchControls(): JSX.Element {
           </>
         )}
         {/* WALK's left: the stick's resting place, or W A S D with a mouse or keys (hud/WalkStick.tsx). */}
-        {walking && atHead && <span className={`walkstick-slot${veil('pad.arrows')}`}><WalkStickHome finger={finger} held={stickHeld} terrain={terrainOn} /></span>}
+        {walking && atHead && <span className={`walkstick-slot${veil('pad.arrows')}`}>{seated ? <><ShipThrottle finger={finger} terrain={terrainOn} />{finger && <ShipRefuel />}</> : <WalkStickHome finger={finger} held={stickHeld} terrain={terrainOn} />}</span>}
         {!walking && pad.map(padKey)}
         {/* The hub doubles as the scale readout and its reset: a tap returns
             to 2^0, the finest scale. Hiding the pad lives on the canvas tap,
@@ -918,7 +923,7 @@ export function TouchControls(): JSX.Element {
       {/* The stick's zone: the lower left, under every button, a finger's only (hud/WalkStick.tsx). With the menu
           open on a wide screen it works too (owner, 2026-11-29: "the move joystick doesnt work with the menu open"),
           kept to the scene between the panels (styles.css .walkstick); on a phone the open menu hides the pad and this. */}
-      {walking && atHead && finger && <WalkStickZone terrain={terrainOn} onHeld={setStickHeld} veil={veil('pad.arrows')} onLand={backToLatest} />}
+      {walking && atHead && finger && !seated && <WalkStickZone terrain={terrainOn} onHeld={setStickHeld} veil={veil('pad.arrows')} onLand={backToLatest} />}
 
       {/* WALK's right: JUMP and DOWN, round, on a thumb's arc (owner, 2026-11-28), where they always stood. GRAVITY is
           DOWN's other face now (owner, 2026-12-03: store/downGravity.ts), so the chip that stood under them is gone and

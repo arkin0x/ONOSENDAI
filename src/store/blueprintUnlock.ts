@@ -23,7 +23,7 @@
  */
 
 import { create } from 'zustand'
-import { toolRank, toolsFirst } from '../lib/blueprint/gameCard'
+import { isShipCard, toolRank, toolsFirst } from '../lib/blueprint/gameCard'
 
 export interface BlueprintUnlock {
   /** The card's row key (store/useBlueprints.ts): what the bag is opened on. */
@@ -82,9 +82,33 @@ export function raiseBlueprintUnlock(u: Omit<BlueprintUnlock, 'played'>): boolea
 /** The unlock whose chip is drawn now (hud/BlueprintUnlockChip.tsx BlueprintUnlockLine), or null. */
 let onScreen: string | null = null
 
-/** The chip drawn now, or none: nothing is reordered ahead of it (orderQueue). */
+/** The chip drawn now, or none: nothing is reordered ahead of it but a ship's card (orderQueue). */
 export function noteUnlockOnScreen(rowKey: string | null): void {
   onScreen = rowKey
+}
+
+/** Somebody has the chip under a finger or the pointer, or the focus is in it (hud/BlueprintUnlockChip.tsx UnlockPlate). */
+let chipHeld = false
+
+/** The notice is in somebody's hands just now: held as above, or opened (the bag on its card, its EXAMINE sheet). */
+function inHand(): boolean {
+  const s = useBlueprintUnlock.getState()
+  return chipHeld || s.openedFor !== null || s.examineFor !== null
+}
+
+/** The queue put in order again, when that changes anything: a ship's card that waited for a hand to let go takes its place. */
+function reorder(): void {
+  useBlueprintUnlock.setState((s) => {
+    const next = orderQueue(s.queue)
+    return next.every((u, i) => u === s.queue[i]) ? s : { queue: next }
+  })
+}
+
+/** The chip is touched, hovered or has the focus (`true`), or was let go (`false`): let go, a ship's card that waited takes its place. */
+export function noteUnlockHeld(held: boolean): void {
+  if (chipHeld === held) return
+  chipHeld = held
+  if (!held) reorder()
 }
 
 /**
@@ -92,10 +116,19 @@ export function noteUnlockOnScreen(rowKey: string | null): void {
  * prioritized over all others"; lib/blueprint/gameCard.ts TOOL_CARD_ORDER), otherwise in the order they came. The one
  * on screen (`pinned`, drawn even before its moment has played) and any whose moment has played keep their place at
  * the front: a tool raised meanwhile waits behind them.
+ *
+ * But for a ship's card (2026-12-22: "a ship's card, and only a ship's, may take the place of a blueprint notice
+ * already on screen"): one whose moment has not played goes ahead of those too, and the notice it passes stands right
+ * behind it, whole and in its order. Not while that notice is in somebody's hands (`held`: a finger or the pointer on
+ * it, the focus in it, the bag or EXAMINE open from it): then the ship's card waits as a tool would, and takes its
+ * place when they let go (noteUnlockHeld, noteOpenedFor, noteExamineFor). A ship's card never passes another ship's
+ * that is on screen or has played.
  */
-export function orderQueue(queue: readonly BlueprintUnlock[], pinned: string | null = onScreen): BlueprintUnlock[] {
-  const fixed = (u: BlueprintUnlock): number => Number(u.played || u.rowKey === pinned)
-  return queue.map((u, i) => ({ u, i })).sort((a, b) => fixed(b.u) - fixed(a.u) || toolsFirst(a.u, b.u) || a.i - b.i).map((x) => x.u)
+export function orderQueue(queue: readonly BlueprintUnlock[], pinned: string | null = onScreen, held: boolean = inHand()): BlueprintUnlock[] {
+  const fixed = (u: BlueprintUnlock): boolean => u.played || u.rowKey === pinned
+  // 3: a ship's card that keeps its place. 2: a ship's card passing. 1: what keeps its place. 0: the rest.
+  const rank = (u: BlueprintUnlock): number => (isShipCard(u.rowKey) ? (fixed(u) ? 3 : held ? 0 : 2) : fixed(u) ? 1 : 0)
+  return queue.map((u, i) => ({ u, i })).sort((a, b) => rank(b.u) - rank(a.u) || toolsFirst(a.u, b.u) || a.i - b.i).map((x) => x.u)
 }
 
 /** Into the queue, or behind the hold while one stands (holdBlueprintUnlocks). */
@@ -274,11 +307,14 @@ export function dropBlueprintUnlocks(rowKeys: ReadonlySet<string>): void {
 /** The bag the chip opened: which card it was opened on, or null once the bag is shut or shows something else. */
 export function noteOpenedFor(rowKey: string | null): void {
   if (useBlueprintUnlock.getState().openedFor !== rowKey) useBlueprintUnlock.setState({ openedFor: rowKey })
+  // Shut again: a ship's card that waited for it takes its place.
+  if (rowKey === null) reorder()
 }
 
 /** The EXAMINE sheet the chip opened: which card it is of, or null once it is closed. */
 export function noteExamineFor(rowKey: string | null): void {
   if (useBlueprintUnlock.getState().examineFor !== rowKey) useBlueprintUnlock.setState({ examineFor: rowKey })
+  if (rowKey === null) reorder()
 }
 
 /** Another identity on screen: what waited for the last one is let go. */
@@ -290,6 +326,7 @@ export function keepUnlocksOf(owner: string): void {
 export function resetBlueprintUnlocks(): void {
   raised.clear()
   onScreen = null
+  chipHeld = false
   forgetful.clear()
   holds = 0
   heldBack = []

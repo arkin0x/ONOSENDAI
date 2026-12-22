@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium, type Browser } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { LineBox } from '../../terrain/HudLine'
+import { screenBox } from '../../store/finishChestBox'
 import { CARD_CLEAR, CARD_EDGE, CARD_GAP, CARD_MIDDLE, CARD_SIZES, CARD_TIGHT, planCard, readCard, type CardSpot } from '../cardPlace'
 
 const O = { sizes: CARD_SIZES, gap: CARD_GAP, tight: CARD_TIGHT, middle: CARD_MIDDLE, edge: CARD_EDGE }
@@ -74,6 +75,18 @@ describe('where the card stands', () => {
     expect(on(r, box(362, 135, 482, 255))).toBe(false)
   })
 
+  // The tutorial's finish chest at the cross, its loot over it, at each size (scene/FinishChestBox.tsx says where it is).
+  for (const [w, h, left, top, controls] of [[390, 844, 8, 156, []], [844, 390, 142, 150, main(844, 390)], [1440, 900, 16, 150, []]] as const) {
+    it(`never on the finish chest at ${w}x${h}, wherever a look round puts it`, () => {
+      for (let dx = -w / 2; dx <= w / 2; dx += w / 12) for (let dy = -h / 3; dy <= h / 3; dy += h / 12) {
+        const chest = box(w / 2 - 70 + dx, h / 2 - 90 + dy, w / 2 + 70 + dx, h / 2 + 50 + dy)
+        const spot = planCard({ vw: w, vh: h }, { left, top }, [...controls, chest], null, O)
+        if (spot) expect(on(at(spot), chest)).toBe(false)
+        else expect(w, 'only a short screen has no room').toBe(844)
+      }
+    })
+  }
+
   it('waits where there is no room at any size', () => {
     expect(planCard({ vw: 400, vh: 200 }, { left: 8, top: 8 }, [box(100, 0, 300, 200)], null, O)).toBeNull()
   })
@@ -129,4 +142,17 @@ describe.skipIf(!HAVE_CHROMIUM)('the card as drawn', () => {
     await page.close()
     expect(n).toBe(2)
   }, 60_000)
+})
+
+describe('where the finish chest is on the screen', () => {
+  const view = { left: 0, top: 0, w: 400, h: 200 }
+  it('is the box round its corners, held to the view', () => {
+    expect(screenBox([[-0.5, 0.5], [0, -0.5]], view)).toEqual({ left: 100, top: 50, right: 200, bottom: 150 })
+    expect(screenBox([[0.5, 0], [3, 3]], view)).toEqual({ left: 300, top: 0, right: 400, bottom: 100 })
+  })
+  it('is none behind the camera or off the view, and the whole view with the camera at the chest', () => {
+    expect(screenBox([null, null], view)).toBeNull()
+    expect(screenBox([[2, 0], [3, 1]], view)).toBeNull()
+    expect(screenBox([[0, 0], null], view)).toEqual({ left: 0, top: 0, right: 400, bottom: 200 })
+  })
 })

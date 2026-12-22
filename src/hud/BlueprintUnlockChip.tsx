@@ -83,6 +83,7 @@ import { BlueprintModel } from './blueprint/BlueprintModel'
 import { BlueprintExamine, ITEM_STYLE, ItemTab, cardViews, itemChamfer, type CardViews } from './blueprint/BlueprintsModal'
 import { SHARD_OFFER_KEY, isShardOfferKey } from './shardOffer'
 import { CARD_SIZES, useCardPlace } from './cardPlace'
+import { useFinishChestHold } from './useFinishChestHold'
 import { lendUnlockOpener, noteUnlockChipShown, openOfferedByKey } from './blueprintUnlockKey'
 import { Chamfer, THUMB_PX } from './ui/Chamfer'
 
@@ -308,7 +309,9 @@ export function BlueprintUnlockLine(): JSX.Element {
   const modal = useModalUp()
   // The tutorial's card up: its steps point into the scene, so the chip waits the same way, until that card is folded or gone.
   const guided = useTutorial(tutorialCardUp)
-  const now = modal || guided || (sheet && tab === 'blueprints') ? null : unlockOnScreen(queue, me, cards, seen)
+  // The tutorial's finish chest, near and not opened: it is there to be tapped, so nothing comes up beside it yet.
+  const chest = useFinishChestHold()
+  const now = modal || guided || chest || (sheet && tab === 'blueprints') ? null : unlockOnScreen(queue, me, cards, seen)
   const key = now?.unlock.rowKey ?? null
   // The chip drawn: nothing is put ahead of it in the queue, even before its moment has played (store/blueprintUnlock.ts orderQueue).
   useLayoutEffect(() => { noteUnlockOnScreen(key); return () => noteUnlockOnScreen(null) }, [key])

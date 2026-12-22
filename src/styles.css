@@ -14664,9 +14664,10 @@ html.tv-broadcast body { overflow: hidden; }
    the box starts 8px down and the cross 8px over the middle, so it ends 6px short of it; more words scroll inside.
    Never on the tools either: it ends 8px short of the column with SURVEY (.terrain-tools), which a step says to hold,
    and from 740px wide it leaves MOVE's ring clear as well. It starts right of the LIVE chip (44px, the stack's one chip
-   in the tutorial): under it, the stack is pushed down (hud/DemoCoach.tsx useCoachOffsets), and the chip lay on MOVE. */
+   in the tutorial): under it, the stack is pushed down (hud/DemoCoach.tsx useCoachOffsets), and the chip lay on MOVE.
+   The tour's box (hud/DemoCoach.tsx) the same: its first words were cut to a line. */
 @media (orientation: landscape) and (max-height: 520px) {
-  .demo.tutorial {
+  .demo:is(.tutorial, .tour) {
     --coach-r: calc(var(--controls-right, 16px) + var(--walkside-width, 122px) + 78px);
     --coach-w: min(460px, calc(100vw - var(--coach-r) - var(--instruments-x) - 48px), max(400px, calc(100vw - var(--coach-r) - 124px)));
     left: min(calc(50vw - var(--coach-w) / 2), calc(100vw - var(--coach-r) - var(--coach-w)));
@@ -14675,24 +14676,39 @@ html.tv-broadcast body { overflow: hidden; }
   }
   /* VIEW: right of NUDGE's open pad (three 44px keys from the dock's left edge), so the arrows a step asks for are
      never under it; the compass steps down under the box itself (hud/DemoCoach.tsx useCoachOffsets). */
-  .app:has(.terraindock--view) .demo.tutorial {
+  .app:has(.terraindock--view) .demo:is(.tutorial, .tour) {
     --coach-l: calc(50vw - var(--dock-w, 394px) / 2 + 152px);
     --coach-w: min(460px, calc(100vw - var(--coach-l) - 8px - env(safe-area-inset-right, 0px)));
     left: var(--coach-l);
   }
-  .demo.tutorial:not(.demo--min) { max-height: calc(50vh - 22px - env(safe-area-inset-top, 0px)); max-height: calc(50dvh - 22px - env(safe-area-inset-top, 0px)); padding: 7px 12px; gap: 5px; }
-  .demo.tutorial > .demo__head { position: absolute; top: 7px; right: 12px; width: 64px; flex-wrap: wrap; justify-content: flex-end; gap: 6px 8px; }
-  .demo.tutorial > .demo__head > .demo__chapter { display: none; }
-  .demo.tutorial > .demo__head > .demo__tag { order: 1; padding: 1px 4px; }
-  .demo.tutorial > .demo__bar-track { position: absolute; top: 0; left: 0; right: 0; }
-  .demo.tutorial > .demo__body { min-height: 48px; margin-right: 76px; gap: 4px; }
-  .demo.tutorial > .demo__body .demo__title { line-height: 18px; }
-  .demo.tutorial > .demo__body .demo__caption { line-height: 1.35; }
+  .demo:is(.tutorial, .tour):not(.demo--min) { max-height: calc(50vh - 22px - env(safe-area-inset-top, 0px)); max-height: calc(50dvh - 22px - env(safe-area-inset-top, 0px)); padding: 7px 12px; gap: 5px; }
+  .demo:is(.tutorial, .tour) > .demo__head { position: absolute; top: 7px; right: 12px; width: 64px; flex-wrap: wrap; justify-content: flex-end; gap: 6px 8px; }
+  .demo:is(.tutorial, .tour) > .demo__head > .demo__chapter { display: none; }
+  .demo:is(.tutorial, .tour) > .demo__head > .demo__tag { order: 1; padding: 1px 4px; }
+  .demo:is(.tutorial, .tour) > .demo__bar-track { position: absolute; top: 0; left: 0; right: 0; }
+  .demo:is(.tutorial, .tour) > .demo__body { min-height: 48px; margin-right: 76px; gap: 4px; }
+  .demo:is(.tutorial, .tour) > .demo__body .demo__title { line-height: 18px; }
+  .demo:is(.tutorial, .tour) > .demo__body .demo__caption { line-height: 1.35; }
 }
 /* The narrowest of them: a sentence takes three lines there, and the rows close up for the third. */
 @media (orientation: landscape) and (max-height: 520px) and (max-width: 600px) {
-  .demo.tutorial:not(.demo--min) { padding: 5px 12px; gap: 3px; }
-  .demo.tutorial > .demo__body { gap: 2px; }
+  .demo:is(.tutorial, .tour):not(.demo--min) { padding: 5px 12px; gap: 3px; }
+  .demo:is(.tutorial, .tour) > .demo__body { gap: 2px; }
+}
+/* The tour says more on a card than the tutorial does (four and five lines at 460px): while NUDGE's pad is shut nothing
+   under it is asked for, so its box is as wide as there is room for right of the stack's CHAIN chip (140px), and on a
+   short screen its words are a size smaller. The narrowest take the whole width. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .app:has(.terraindock--view):not(:has(.touchpad--nudge.is-open)) .demo.tour {
+    --coach-l: calc(var(--instruments-x, 8px) + 148px);
+    --coach-w: min(556px, calc(100vw - var(--coach-l) - 8px - env(safe-area-inset-right, 0px)));
+    left: max(var(--coach-l), calc(50vw - var(--coach-w) / 2));
+  }
+}
+@media (orientation: landscape) and (max-height: 350px) { .demo.tour .demo__caption { font-size: 12px; } }
+@media (orientation: landscape) and (max-height: 350px) and (max-width: 680px) { .demo.tour:not(.demo--min) { padding: 5px 12px; gap: 3px; } }
+@media (orientation: landscape) and (max-height: 520px) and (max-width: 600px) {
+  .app:has(.terraindock--view):not(:has(.touchpad--nudge.is-open)) .demo.tour { --coach-l: 8px; }
 }
 .demo.tutorial:has(.straylight-id) { max-height: 56vh; max-height: 56dvh; }
 

@@ -9,10 +9,12 @@
  *   3. else the clear place nearest its own, at its full size, off the middle of the screen if there is one;
  *   4. else the same at a small size (picture, name, OPEN and ✕), for a short screen with the tutorial up;
  *   5. else nowhere: it waits, and has its moment once there is room.
+ * The tutorial's finish chest counts as one of the controls, where it is on the screen (store/finishChestBox.ts).
  * It is moved by a translate from its own place, so its coming and going lays out nothing else.
  */
 import { useLayoutEffect, useRef, useState } from 'react'
 import { HUD_LINE_UNDER, HUD_LINE_WATCH, type LineBox } from '../terrain/HudLine'
+import { finishChestBox, onFinishChestBox } from '../store/finishChestBox'
 
 export interface CardSize { w: number; h: number }
 /** The card's box, CSS pixels, best first: full, then small, then small and narrow (blueprint/unlock.css). */
@@ -105,7 +107,9 @@ export function useCardPlace(line: { current: HTMLElement | null }, due: boolean
       // Its own place as laid out: the line may be gliding with the fold arrow (a translate).
       const s = stack.getBoundingClientRect()
       const home = { left: s.left + el.offsetLeft, top: s.top + el.offsetTop }
-      const spot = planCard({ vw: window.innerWidth, vh: window.innerHeight }, home, readCard(document, window, el, CARD_CLEAR), was.current, { sizes: CARD_SIZES, gap: CARD_GAP, tight: CARD_TIGHT, middle: CARD_MIDDLE, edge: CARD_EDGE })
+      const chest = finishChestBox()
+      const boxes = readCard(document, window, el, CARD_CLEAR)
+      const spot = planCard({ vw: window.innerWidth, vh: window.innerHeight }, home, chest ? [...boxes, chest] : boxes, was.current, { sizes: CARD_SIZES, gap: CARD_GAP, tight: CARD_TIGHT, middle: CARD_MIDDLE, edge: CARD_EDGE })
       was.current = spot
       const next = { spot, dx: spot && !spot.home ? spot.left - home.left : 0, dy: spot && !spot.home ? spot.top - home.top : 0 }
       setAt((p) => (p.dx === next.dx && p.dy === next.dy && !p.spot === !spot && p.spot?.size === spot?.size && p.spot?.home === spot?.home ? p : next))
@@ -118,6 +122,14 @@ export function useCardPlace(line: { current: HTMLElement | null }, due: boolean
     const app = el.closest('.app')
     if (app) comings?.observe(app, { childList: true })
     for (const e of document.querySelectorAll('.hudpad, .terrainview')) comings?.observe(e, { childList: true, subtree: true })
+    // The chest moves on the screen with every look round: read again only as it comes to where the card stands, or while
+    // the card waits for room.
+    const offChest = onFinishChestBox(() => {
+      const c = finishChestBox(), s = was.current
+      if (!s) { soon(); return }
+      const z = CARD_SIZES[s.size]!
+      if (c && s.left < c.right && s.left + z.w > c.left && s.top < c.bottom && s.top + z.h > c.top) soon()
+    })
     measure()
     window.addEventListener('resize', soon)
     document.addEventListener('transitionend', moved, true)
@@ -126,6 +138,7 @@ export function useCardPlace(line: { current: HTMLElement | null }, due: boolean
       if (frame) cancelAnimationFrame(frame)
       sizes?.disconnect()
       comings?.disconnect()
+      offChest()
       window.removeEventListener('resize', soon)
       document.removeEventListener('transitionend', moved, true)
       document.removeEventListener('animationend', moved, true)

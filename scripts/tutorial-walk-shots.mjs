@@ -239,6 +239,46 @@ async function walk(name) {
     await sleep(800)
     check(!(await page.locator('.modal--top').first().isVisible().catch(() => false)), `the chest's window closes (${x?.clear ? 'its X' : 'a tap beside it'})`)
   }
+  /** Where the finish chest is on the screen (src/store/finishChestBox.ts), and the blueprint cards waiting. */
+  const finishBox = () => run(page, `return { box: (await m('/src/store/finishChestBox.ts')).finishChestBox(), waiting: (await m('/src/store/blueprintUnlock.ts')).useBlueprintUnlock.getState().queue.length }`)
+  /** The NEW BLUEPRINT card's box and the chest's, and whether one lies on the other. */
+  const cardOnChest = async () => {
+    const { box } = await finishBox(), card = await page.evaluate(() => { const r = document.querySelector('.bp-unlock__plate')?.getBoundingClientRect(); return r ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom } : null })
+    return { box, card, on: !!box && !!card && card.left < box.right && card.right > box.left && card.top < box.bottom && card.bottom > box.top }
+  }
+  /**
+   * The finish chest, not opened, with the tutorial's box folded and a blueprint waiting: no card comes up, and a tap in the
+   * chest's middle and at each of its corners opens the chest's window. A held mouse looks at each place and clicks the cross.
+   */
+  const chestTakesTaps = async () => {
+    const fold = page.locator('.demo.tutorial .demo__icon').first()
+    if (await held()) await fold.evaluate((e) => e.click()); else await tap('.demo.tutorial .demo__icon')
+    await sleep(2500)
+    const { box, waiting } = await finishBox()
+    console.log(`${name}: the finish chest is at ${JSON.stringify(box)}; ${waiting} blueprints wait`)
+    check(waiting > 0 && !await seen('.bp-unlock__plate'), 'a blueprint waits while the finish chest is not opened, the tutorial folded')
+    await shot('16-finish-folded')
+    if (!check(!!box, 'the finish chest is on the screen')) return
+    const w = box.right - box.left, t = box.bottom - box.top
+    for (const [what, a, b] of [['middle', 0.5, 0.5], ['top left', 0.22, 0.25], ['top right', 0.78, 0.25], ['bottom left', 0.22, 0.75], ['bottom right', 0.78, 0.75]]) {
+      const at = { x: box.left + w * a, y: box.top + t * b }
+      const over = await page.evaluate((p) => { const e = document.elementFromPoint(p.x, p.y); return e?.closest('button, .demo, .bp-unlock, .instruments, .terrain-act, .chamfered') ? e.className.toString().slice(0, 60) || e.tagName : null }, at)
+      check(!over, `nothing lies over the chest's ${what}${over ? `, but ${over}` : ''}`)
+      let opened = false
+      for (let i = 0; i < 2 && !opened; i++) {
+        await faceCourse(h, 'FINISH_CHEST', await held() ? { side: (a - 0.5) * 0.9, up: (0.5 - b) * 0.9 } : undefined)
+        await sleep(1200)
+        if (await held()) { await page.mouse.down(); await sleep(60); await page.mouse.up() } else await tapAt(at)
+        opened = await button(/^OPEN$/).isVisible().catch(() => false) || await until(() => button(/^OPEN$/).isVisible().catch(() => false), 5000)
+      }
+      check(opened, `a tap on the chest's ${what} reaches it`)
+      if (opened) await closeChest()
+    }
+    check(!await seen('.bp-unlock__plate'), 'its window looked at and closed, the chest still not opened: the blueprint still waits')
+    const bar = page.locator('.demo.tutorial .demo__bar').first()
+    if (await held()) await bar.evaluate((e) => e.click()); else await tap('.demo.tutorial .demo__bar')
+    await sleep(1000)
+  }
   const blocks = () => run(page, `const t = (await m('/src/store/useTerrain.ts')).useTerrain.getState().tally; return { mined: t.mined, placed: t.placed }`)
 
   /** A card taller than the screen: dragged up with the finger, as a player finds its last button. */
@@ -356,6 +396,16 @@ async function walk(name) {
           check(!!await waitSeen(inside, 20_000) && !(await tut(page)).active, `${what} is up, and the tutorial's card is away`)
           await sleep(2500)
           await shot(`05-away-${what.replace('the ', '')}`)
+          if (what === 'the tour') {
+            // Every word of its first card in sight; on its side, on the smaller phones too.
+            for (const [w, h] of [null, ...(name === 'side' ? [[568, 320], [640, 310], [667, 331], [740, 310], [740, 360]] : [])].map((v) => v ?? [FULL.width, FULL.height])) {
+              if (w !== FULL.width) { await page.setViewportSize({ width: w, height: h }); await sleep(2500) }
+              const card = await page.evaluate(() => { const b = document.querySelector('.demo.tour .demo__body'), c = document.querySelector('.demo.tour .demo__caption').getBoundingClientRect(), r = b.getBoundingClientRect(), all = document.querySelector('.demo.tour').getBoundingClientRect(); return { hidden: b.scrollHeight - b.clientHeight, cut: Math.round(c.bottom - r.bottom), box: [all.left, all.top, all.right, all.bottom].map(Math.round) } })
+              check(card.hidden <= 0 && card.cut <= 0, `every word of the tour's first card is in sight at ${w}x${h} (${JSON.stringify(card)})`)
+              if (w !== FULL.width) await shot(`05-tour-${w}x${h}`)
+            }
+            if (name === 'side') { await page.setViewportSize({ ...FULL }); await sleep(1500) }
+          }
           await page.evaluate((sel) => document.querySelector(sel)?.click(), close)
           check(await until(async () => await step() === 'inventory', 15_000), `leaving ${what} brings the card back on its step`)
           await sleep(2000)
@@ -507,6 +557,7 @@ async function walk(name) {
       await shot('16-finish-facing')
       // Wide enough for the desktop's layout: narrower, the menu's panels lie over the chest.
       await near(1120)
+      await chestTakesTaps()
       await chest('finish', /^OPEN$/)
       await sleep(1500)
       if (await button(/^TAKE ALL$/).isVisible().catch(() => false)) await press(button(/^TAKE ALL$/)); else await chest('finish', /^TAKE ALL$/)
@@ -543,6 +594,16 @@ async function walk(name) {
     await sleep(3000)
     const after = await pad()
     check(!!await waitSeen('.bp-unlock__plate', 5000), 'the NEW BLUEPRINT card comes up once the tutorial has ended')
+    { const c = await cardOnChest(); check(!c.on, `and it stands clear of the finish chest (card ${JSON.stringify(c.card)}, chest ${JSON.stringify(c.box)})`) }
+    if (finger) {
+      // A look round that brings the chest to where the card stands: it goes elsewhere.
+      await run(page, `const d = await m('/src/tutorial/director.ts'), c = await m('/src/tutorial/course.ts'), w = await m('/src/lib/walkLook.ts'), at = c.courseToWorld(d.useTutorialStage.getState().layout.frame, c.FINISH_CHEST), p = (await m('/src/store/useCyberspace.ts')).useCyberspace.getState().position, v = { x: Number(at.x - p.x), z: Number(at.z - p.z) }, far = Math.hypot(v.x, v.z); w.faceWalkToward({ x: v.x + v.z * 0.3, y: Number(at.y - p.y) - far * 0.3, z: v.z - v.x * 0.3 })`)
+      await sleep(2500)
+      const c = await cardOnChest()
+      check(!c.on, `nor does a look round put the chest under it (card ${JSON.stringify(c.card)}, chest ${JSON.stringify(c.box)})`)
+      await shot('41-look-round')
+      await faceCourse(h, 'FINISH_CHEST'); await sleep(2000)
+    }
     check(JSON.stringify(before) === JSON.stringify(after), `MAIN's buttons read and stand the same as the tutorial ends (${after.length} of them)${JSON.stringify(before) === JSON.stringify(after) ? '' : `\n  before ${before.filter((b) => !after.includes(b)).join(' | ')}\n  after ${after.filter((b) => !before.includes(b)).join(' | ')}`}`)
     await shot('40-after-the-tutorial')
   } catch (e) {
@@ -577,12 +638,14 @@ const faceBlock = ({ page }, nth = 0, least = 1) => run(page, `
   if (at) w.faceWalkToward({ x: at[1], y: at[2], z: at[3] })
   return at ?? null`, [nth, least])
 
-/** Turn to a place of the course. */
-const faceCourse = ({ page }, which) => run(page, `
+/** Turn to a place of the course; `off`, so far to its side and over it, in gibsons. */
+const faceCourse = ({ page }, which, off = { side: 0, up: 0 }) => run(page, `
+  const [which, off] = arg
   const d = await m('/src/tutorial/director.ts'), c = await m('/src/tutorial/course.ts'), w = await m('/src/lib/walkLook.ts')
-  const at = c.courseToWorld(d.useTutorialStage.getState().layout.frame, c[arg]), p = (await m('/src/store/useCyberspace.ts')).useCyberspace.getState().position
+  const at = c.courseToWorld(d.useTutorialStage.getState().layout.frame, c[which]), p = (await m('/src/store/useCyberspace.ts')).useCyberspace.getState().position
+  const v = { x: Number(at.x - p.x), z: Number(at.z - p.z) }, far = Math.hypot(v.x, v.z) || 1
   // The chest's body stands above its cell's middle.
-  w.faceWalkToward({ x: Number(at.x - p.x), y: Number(at.y - p.y) + 0.6, z: Number(at.z - p.z) })`, which)
+  w.faceWalkToward({ x: v.x - (v.z / far) * off.side, y: Number(at.y - p.y) + 0.6 + off.up, z: v.z + (v.x / far) * off.side })`, [which, off])
 
 /** Run the course with the keys a player has (W, Space, Shift; a phone's page hears them too): the look down its line, a jump at each edge. */
 async function runCourse(h, attempt) {

@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium, type Browser } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { layoutBrowser } from '../../test/layoutBrowser'
+import { DEMO_SCRIPT } from '../../demo/script'
 
 const read = (p: string): string => readFileSync(fileURLToPath(new URL(p, import.meta.url)), 'utf8')
 const CSS = [read('../ui/chamfer.css'), read('../../styles.css'), read('../blueprint/unlock.css')].join('\n')
@@ -36,6 +37,10 @@ const STEP = (explain: string): string => '<div class="demo tutorial"><div class
   + '<p class="demo__caption"><span id="first">Hold SURVEY (G) for 5 seconds to reveal the ground.</span> Everyone who comes here sees the same ground.</p>' + explain + '</div><div class="demo__wait"><span>Hold SURVEY (G) until the bar fills.</span></div>'
   + '<div class="demo__foot"><button class="demo__btn">EXPLAIN</button><button class="demo__btn tutorial__back">&lt; BACK</button><button class="demo__btn demo__btn--next tutorial__next">SKIP &gt;</button></div></div>'
   + '<div class="terrain-tools"><div class="terrain-tools__slot terrain-tools__slot--survey"><button class="terrain-act">SURVEY</button></div></div>'
+/** The tour's first card in VIEW, with either of its two texts. */
+const TOUR = (words: string): string => '<div class="terraindock terraindock--view"></div><div class="demo tour"><div class="demo__head"><span class="demo__tag">TOUR</span><span class="demo__chapter">Identity is location</span><button class="demo__icon">^</button><button class="modal-close">✕</button></div>'
+  + '<div class="demo__bar-track"><div class="demo__bar-fill" style="width:3%"></div></div><div class="demo__body"><div class="demo__titlerow"><h2 class="demo__title">Welcome to cyberspace</h2><span class="demo__progress">1/10 · 1/4</span></div>'
+  + `<p class="demo__caption">${words}</p></div><div class="demo__foot"><button class="demo__btn">&lt; BACK</button><button class="demo__btn">SPEAK</button><button class="demo__btn demo__btn--next">NEXT &gt;</button></div></div>`
 const EXPLAIN = '<p class="demo__caption tutorial__explain">The ground in a chunk is worked out from where the chunk is in cyberspace, so every player computes the same blocks. Once anyone surveys a chunk, everyone can build in it.</p>'
 const ROW = '<ul class="held__list" style="width:304px"><li class="held__row held__row--loot bp-row"><span class="chamfer" style="width:80px;height:80px"></span><span class="item__line held__line"><span class="item__name">Low Gate</span>'
   + '<span class="item__meta held__meta"><span class="held__src"><span class="bp-kind"><svg width="12" height="12"></svg>BLUEPRINT</span> · by Nakamura_88</span><span class="held__age"> · 12 min ago</span></span></span></li></ul>'
@@ -132,6 +137,27 @@ describe.skipIf(!HAVE_CHROMIUM)('words that were cut on real phones', () => {
       expect(at.tag.t).toBeGreaterThanOrEqual(at.close.b)
       expect(at.icon.t, 'its two buttons on one line').toBeCloseTo(at.close.t, 0)
       expect(at.close.l - 9, "the ✕'s fingertip margin clear of the fold button").toBeGreaterThanOrEqual(at.icon.r)
+    }, 60_000)
+  }
+
+  // 2026-12-22: on its side the tour's first card showed one line of its words, cut through the middle.
+  const first = DEMO_SCRIPT.steps[0]!
+  for (const [w, h] of [[568, 320], [640, 310], [667, 331], [667, 375], [740, 310], [740, 360], [844, 390], [932, 430]] as const) for (const [who, words] of [['someone new', first.caption], ['someone returning', first.captionReturning!]] as const) {
+    it(`the tour's first card at ${w}x${h}, ${who}`, async () => {
+      const at = await measure(w, h, TOUR(words), () => {
+        const r = (sel: string) => { const b = document.querySelector(sel)!.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom } }
+        const body = document.querySelector('.demo__body')!
+        return { all: r('.demo'), body: r('.demo__body'), title: r('.demo__title'), words: r('.demo__caption'), head: r('.demo__head'), foot: r('.demo__foot'), hidden: body.scrollHeight - body.clientHeight }
+      })
+      expect(at.hidden, 'nothing to scroll for').toBeLessThanOrEqual(0)
+      expect(at.title.t).toBeGreaterThanOrEqual(at.body.t - 0.5)
+      expect(at.words.b, 'every line in sight').toBeLessThanOrEqual(at.body.b + 0.5)
+      expect(at.body.r, 'clear of the tag and its buttons').toBeLessThanOrEqual(at.head.l)
+      expect(at.foot.b).toBeLessThanOrEqual(at.all.b)
+      expect(at.all.b, 'the middle of the screen, your avatar, stays clear').toBeLessThanOrEqual(h / 2 - 8)
+      expect(at.all.l).toBeGreaterThanOrEqual(8)
+      expect(at.all.r).toBeLessThanOrEqual(w - 8 + 0.5)
+      if (w > 600) expect(at.all.l, 'right of the CHAIN chip, so the stack stays where it is').toBeGreaterThanOrEqual(156)
     }, 60_000)
   }
 })

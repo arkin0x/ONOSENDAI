@@ -55,6 +55,9 @@ import { useDemo } from '../../store/useDemo'
 import { useItemsSeen } from '../../store/useItemsSeen'
 import { useShards } from '../../store/useShards'
 import { useTutorial } from '../../store/useTutorial'
+import { useTutorialStage } from '../../tutorial/director'
+import { rememberOpened } from '../../store/useOpenedChests'
+import { CHEST_NEAR } from '../useFinishChestHold'
 import { useTeachingList } from '../../store/modeOrder'
 import { clearShardOffer, offerShard, useShardOffer } from '../shardOffer'
 import { PortalChip } from '../PortalChip'
@@ -828,6 +831,45 @@ describe('the catch-up for blueprints held from before', () => {
       expect(played).toHaveBeenCalledTimes(1)
     } finally {
       useTutorial.setState({ active: false, minimized: false, index: 0 })
+      await m.unmount()
+    }
+  })
+
+  it('waits by the tutorial\'s finish chest until it is opened, or walked away from', async () => {
+    const pk = fresh()
+    await as(pk)
+    seenReady(pk)
+    const chestAt = useCyberspace.getState().position, plane = useCyberspace.getState().headPlane
+    const away = { ...chestAt, x: chestAt.x + BigInt(CHEST_NEAR) + 1n }
+    useTutorialStage.setState({ stage: { ids: { finishChest: 'finish' } } as never })
+    useShards.setState({ discovered: { finish: { eventId: 'finish', type: 'chest', at: chestAt, plane, chest: { name: 'finish', lockPubkey: 'lock' } } as never } })
+    const m = await mount(createElement(Stack))
+    try {
+      await grantCompilerIfDue(pk, { [RUSTBAND]: 1 }, draw)
+      await settled()
+      expect(waiting()).toHaveLength(1)
+      expect(chip(m)).toBeUndefined()
+      expect(played).not.toHaveBeenCalled()
+      // Walked away from, unopened: up. Back beside it: away again, its moment not played twice.
+      useCyberspace.setState({ position: away })
+      await settled()
+      expect(chip(m)).toBeDefined()
+      useCyberspace.setState({ position: chestAt })
+      await settled()
+      expect(chip(m)).toBeUndefined()
+      expect(waiting()).toHaveLength(1)
+      // Opened by another identity here changes nothing; by this one, the card comes up beside it.
+      rememberOpened('someone else', 'finish', 'lock', [])
+      await settled()
+      expect(chip(m)).toBeUndefined()
+      rememberOpened(pk, 'finish', 'lock', [])
+      await settled()
+      expect(chip(m)).toBeDefined()
+      expect(played).toHaveBeenCalledTimes(1)
+    } finally {
+      useTutorialStage.setState({ stage: null })
+      useShards.setState({ discovered: {} })
+      useCyberspace.setState({ position: chestAt })
       await m.unmount()
     }
   })

@@ -98,8 +98,16 @@ function fin(k: Kit, L: Kit, lite: boolean): void {
   L.add(bare(new OctahedronGeometry(0.03, 0)), lamp(AMBER, 1.2, STEADY), { m: at(0, 2.2, 3.0) })
 }
 
-/** The ship's parts for a view. */
+const made = new Map<SailfinView, SailfinParts>()
+
+/** The ship's parts for a view, worked out once and kept. Read them, never add to them. */
 export function sailfinParts(view: SailfinView): SailfinParts {
+  let parts = made.get(view)
+  if (!parts) { parts = partsFor(view); made.set(view, parts) }
+  return parts
+}
+
+function partsFor(view: SailfinView): SailfinParts {
   const k = new Kit(), g = new Kit(), f = new Kit(), L = new Kit(), fL = new Kit()
   if (view === 'seat') { seat(k, L); return { solid: k, glass: g, fin: f, lights: L, finLights: fL } }
   const lite = view === 'lite', C = SAILFIN_CORE

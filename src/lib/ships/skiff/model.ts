@@ -38,9 +38,16 @@ export const SKIFF_REACH = 6
 
 export interface SkiffParts { solid: Kit; glass: Kit }
 
-/** The ship's parts for a view. */
+const made = new Map<SkiffView, SkiffParts>()
+
+/** The ship's parts for a view, worked out once and kept: 0.13 s on a slow machine. Read them, never add to them. */
 export function skiffParts(view: SkiffView): SkiffParts {
-  if (view === 'lite') return liteParts()
+  let parts = made.get(view)
+  if (!parts) { parts = view === 'lite' ? liteParts() : fullParts(view); made.set(view, parts) }
+  return parts
+}
+
+function fullParts(view: SkiffView): SkiffParts {
   const k = new Kit(), g = new Kit()
   const inside = view === 'seat'
   const CORE = SKIFF_CORE

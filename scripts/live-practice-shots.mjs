@@ -15,6 +15,16 @@ const OUT = process.argv[3] ?? 'live-practice-shots'
 fs.mkdirSync(OUT, { recursive: true })
 const LOCAL = /^(https?|wss?):\/\/(localhost|127\.0\.0\.1)(:\d+)?\//
 const problems = []
+/** The share of a picture's middle that is anything but the empty background: a scene that is not drawn is nearly none. */
+const lit = (page, png) => page.evaluate(async (b64) => {
+  const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob())
+  const c = new OffscreenCanvas(image.width, image.height), x = c.getContext('2d')
+  x.drawImage(image, 0, 0)
+  const top = Math.round(image.height * 0.2), d = x.getImageData(0, top, image.width, Math.round(image.height * 0.55)).data
+  let n = 0
+  for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 60) n++
+  return n / (d.length / 4)
+}, png.toString('base64'))
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 for (const size of [{ name: 'phone', w: 390, h: 844, touch: true }, { name: 'desktop', w: 1440, h: 900, touch: false }]) {
   const ctx = await browser.newContext(size.touch ? { viewport: { width: size.w, height: size.h }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : { viewport: { width: size.w, height: size.h } })
@@ -35,7 +45,8 @@ for (const size of [{ name: 'phone', w: 390, h: 844, touch: true }, { name: 'des
     for (const how of ['NEW', 'TODAY']) {
       await page.getByRole('radio', { name: how }).click()
       await page.waitForTimeout(120)
-      await page.screenshot({ path: `${OUT}/${size.name}-${String(at).padStart(2, '0')}-${how.toLowerCase()}.png` })
+      const share = await lit(page, await page.screenshot({ path: `${OUT}/${size.name}-${String(at).padStart(2, '0')}-${how.toLowerCase()}.png` }))
+      if (share < 0.01) problems.push(`${size.name} at ${at} s, ${how}: the scene is empty (${(share * 100).toFixed(2)}% drawn)`)
     }
     await page.getByRole('radio', { name: 'NEW' }).click()
   }

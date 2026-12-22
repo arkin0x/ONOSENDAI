@@ -103,6 +103,12 @@ function Eye(): null {
   return null
 }
 
+/** Draws the frame, last of all. The black sun is placed late in it (a frame hook past 0), and with one of those three draws nothing by itself. */
+function Draw(): null {
+  useFrame(({ gl, scene, camera }) => { gl.render(scene, camera) }, 1)
+  return null
+}
+
 function useLookDrag(): { onPointerDown: (e: Press) => void; onPointerMove: (e: Press) => void; onPointerUp: (e: Press) => void; onPointerCancel: (e: Press) => void } {
   const from = useRef<{ id: number; x: number; y: number } | null>(null)
   const end = (e: Press): void => { if (from.current?.id === e.pointerId) from.current = null }
@@ -217,6 +223,7 @@ function PracticePage(): JSX.Element {
           <BlackSun axes={axes} />
           <Stage />
           <People practice={practice} fresh={drawing === 'new'} onDoing={setDoing} />
+          <Draw />
         </Canvas>
       </div>
       <div className="practice__who hudplate chamfered" aria-live="off">

@@ -14,7 +14,7 @@
  * Nothing reaches a relay: every request but the dev server's is refused, every socket is answered here (EOSE, and a
  * refusal for anything sent), and LOCAL is set before the page loads.
  *
- *   node scripts/tutorial-walk-shots.mjs [url] [out dir] [prefix]     SIZE=phone|side|desktop  JUMP=1  FROM=<step id>
+ *   node scripts/tutorial-walk-shots.mjs [url] [out dir] [prefix]     SIZE=phone|side|desktop  JUMP=1  FROM=<step id>  AWAY=1 (TV and the tour from the items step, and back)
  */
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
@@ -181,6 +181,7 @@ async function walk(name) {
     // With a mouse MAIN has no SURVEY button, and its cross shows once the mouse is caught.
     if (now.glow && !now.done && (size.touch || !/terrain-/.test(now.glow))) { const at = await waitSeen(now.glow, 6000); check(!!at, `${id}: what it points at is on screen (${now.glow.slice(0, 70)})`) }
     await shot(`${String([...ORDER, ...ROUTES].indexOf(id) + 1).padStart(2, '0')}-${id}${label}`)
+    check(!await seen('.bpunlock-line'), `${id}: no NEW BLUEPRINT card over it`)
     await stands(id)
   }
   /** HOP HERE held until its bar is full: a finger on it, or Space. */
@@ -341,6 +342,24 @@ async function walk(name) {
       await arrive('inventory')
       if (process.env.PACE) throw new Error('PACE=1 stops here')
       if (await held()) { check(/Esc/.test(await page.locator('.demo__wait').innerText()), 'the mouse is held, and the card says Esc'); await freeMouse() }
+      // TV and the tour, from the menu this step opens, and out again: the card is back here, the same parts on screen.
+      if (process.env.AWAY) {
+        const parts = () => page.evaluate(() => document.querySelector('[data-veil]')?.dataset.veil ?? '')
+        const veil = await parts()
+        for (const [what, open, inside, close] of [['TV', '.ask-tv', '.tv__off', '.tv__off'], ['the tour', '.ask', '.demo:not(.tutorial)', '.demo:not(.tutorial) [aria-label="Exit the tour"]']]) {
+          await run(page, `(await m('/src/hooks/useMenuOpen.ts')).setMenuOpen(true)`)
+          await sleep(800)
+          await tap(open)
+          check(!!await waitSeen(inside, 20_000) && !(await tut(page)).active, `${what} is up, and the tutorial's card is away`)
+          await sleep(2500)
+          await shot(`05-away-${what.replace('the ', '')}`)
+          await page.evaluate((sel) => document.querySelector(sel)?.click(), close)
+          check(await until(async () => await step() === 'inventory', 15_000), `leaving ${what} brings the card back on its step`)
+          await sleep(2000)
+          check(await parts() === veil, `after ${what} the same parts show`)
+          await shot(`05-back-from-${what.replace('the ', '')}`)
+        }
+      }
       await tap('.tutorial__next')
     })
     // NEXT was clicked: it must not hear the Space that hops (a focused button takes Space as a press).
@@ -514,6 +533,7 @@ async function walk(name) {
     await tap('.tutorial-card__go')
     await sleep(3000)
     const after = await pad()
+    check(!!await waitSeen('.bpunlock-line', 5000), 'the NEW BLUEPRINT card comes up once the tutorial has ended')
     check(JSON.stringify(before) === JSON.stringify(after), `MAIN's buttons read and stand the same as the tutorial ends (${after.length} of them)${JSON.stringify(before) === JSON.stringify(after) ? '' : `\n  before ${before.filter((b) => !after.includes(b)).join(' | ')}\n  after ${after.filter((b) => !before.includes(b)).join(' | ')}`}`)
     await shot('40-after-the-tutorial')
   } catch (e) {

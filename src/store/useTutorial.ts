@@ -43,7 +43,7 @@ import type { DemoAction } from '../demo/types'
 import { applyTutorialRoute, arrivalModeAsked, isTutorialPath, landedPath, readProgress, takeTutorialAsk, tutorialAsked, tutorialOn, writeProgress, type TutorialAnchor, type TutorialProgress } from '../tutorial/gate'
 import { aimCursor, applyScene, useDemo, watchAction } from './useDemo'
 import { appMinted, chosenNewKey, keyMintedOnLoad, savedChainLoaded, useCyberspace, whyNoMove } from './useCyberspace'
-import { useTv } from './useTv'
+import { isTvPath, useTv } from './useTv'
 import { setMenuOpen } from '../hooks/useMenuOpen'
 import { holdBroadcastWhile } from '../lib/noBroadcast'
 
@@ -734,6 +734,12 @@ export function resumeTutorial(): boolean {
   return useTutorial.getState().active
 }
 
+/** Whether the page still has the tour's address or TV's: the Back off it has not landed yet. */
+function onTheirAddress(): boolean {
+  const at = typeof window === 'undefined' ? '' : window.location?.pathname ?? ''
+  return /^\/demo(\/|$)/i.test(at) || isTvPath(at)
+}
+
 /** Whether the tutorial could run on this load at all, whoever the identity: the switch on, the bare address, no tour or TV. */
 export function tutorialMayRun(): boolean {
   return tutorialOn() && !blocked() && plainAddress()
@@ -799,7 +805,8 @@ function answerAsk(pubkey: string): boolean {
  * Start the tutorial for a first arrival, or resume one a player left
  * unfinished, once the identity on screen can be judged; and put it away if
  * the identity changes or the /demo tour starts. Only with the device switch
- * on, only on the bare address (or /tutorial), never over the tour or TV.
+ * on, only on the bare address (or /tutorial), never over the tour or TV: a
+ * run either one puts away comes back as it ends (comeBack).
  * Also answers the /tutorial address (answerAsk), on its load and on Back or
  * Forward onto it. Returns what stops the watching.
  */
@@ -848,14 +855,37 @@ export function watchFirstArrival(): () => void {
     decidedFor = pubkey
     void savedChainLoaded().then(() => decide(pubkey), () => decide(pubkey))
   }
+  /** The run the tour or TV put away: whose, on which step, and whether its card was folded. */
+  let away: { pubkey: string; at: string; minimized: boolean } | null = null
+  const putAway = (): void => {
+    const t = useTutorial.getState()
+    const step = t.script.steps[t.index]
+    if (t.active && t.pubkey && step) away = { pubkey: t.pubkey, at: step.id, minimized: t.minimized }
+    t.pause()
+  }
+  /**
+   * The tour and TV are over: the card they put away is back on its step (a route at its start, as a reload has it),
+   * folded if it was. Not for another identity, nor over a run started since; riding the line or inside a game it waits.
+   */
+  const comeBack = (): void => {
+    if (stopped || !away || blocked() || onTheirAddress()) return
+    const was = away
+    if (useCyberspace.getState().identity.pubkey !== was.pubkey || useTutorial.getState().active || !tutorialOn()) { away = null; return }
+    if (cannotStageHere()) return
+    away = null
+    useTutorial.getState().start({ at: was.at })
+    if (was.minimized) useTutorial.getState().setMinimized(true)
+  }
+  // Once what ended has put the view back (TV says it is off first: store/useTv.ts stop), and the Back it stepped has
+  // landed: TV asked for from the tour's last card starts on that Back (hud/DemoCoach.tsx watchTvFromTour).
+  const later = (): void => { if (away && !blocked()) setTimeout(comeBack, 0) }
   check()
-  const offCs = useCyberspace.subscribe(() => { check(); ask() })
-  // The tour and the tutorial never run together: the tour wins, the tutorial waits for the next load
-  // (or, asked for by /tutorial, until the tour or TV is over).
-  const offDemo = useDemo.subscribe((d) => { if (d.active) useTutorial.getState().pause(); else ask() })
-  const offTv = useTv.subscribe((v) => { if (v.on) useTutorial.getState().pause(); else ask() })
+  const offCs = useCyberspace.subscribe(() => { check(); ask(); later() })
+  // The tour and the tutorial never run together: the tour wins, and the tutorial comes back after it.
+  const offDemo = useDemo.subscribe((d) => { if (d.active) putAway(); else { ask(); later() } })
+  const offTv = useTv.subscribe((v) => { if (v.on) putAway(); else { ask(); later() } })
   // Back or Forward onto /tutorial asks again, as loading it would.
-  const onPop = (): void => { if (applyTutorialRoute()) ask() }
+  const onPop = (): void => { if (applyTutorialRoute()) ask(); later() }
   const events = typeof window !== 'undefined' && typeof window.addEventListener === 'function' ? window : null
   events?.addEventListener('popstate', onPop)
   return () => { stopped = true; offCs(); offDemo(); offTv(); events?.removeEventListener('popstate', onPop) }

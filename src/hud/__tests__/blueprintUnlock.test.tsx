@@ -797,6 +797,38 @@ describe('the catch-up for blueprints held from before', () => {
     expect(runBlueprintCatchUp(b, [card(b, 1)], () => 'one')).toBe(false)
   })
 
+  it('one earned while the tutorial guides waits for its card to go, then has its moment; a folded card is out of the way', async () => {
+    const pk = fresh()
+    await as(pk)
+    seenReady(pk)
+    useTutorial.setState({ active: true, minimized: false })
+    const m = await mount(createElement(Stack))
+    try {
+      await grantCompilerIfDue(pk, { [RUSTBAND]: 1 }, draw)
+      await settled()
+      expect(waiting()).toHaveLength(1)
+      expect(chip(m)).toBeUndefined()
+      expect(openUnlockByKey(false)).toBe(false)
+      expect(played).not.toHaveBeenCalled()
+      useTutorial.setState({ minimized: true })
+      await settled()
+      expect(chip(m)).toBeDefined()
+      expect(played).toHaveBeenCalledTimes(1)
+      // Unfolded again: away, still waiting; its moment is not played twice.
+      useTutorial.setState({ minimized: false })
+      await settled()
+      expect(chip(m)).toBeUndefined()
+      expect(waiting()).toHaveLength(1)
+      useTutorial.setState({ active: false })
+      await settled()
+      expect(chip(m)).toBeDefined()
+      expect(played).toHaveBeenCalledTimes(1)
+    } finally {
+      useTutorial.setState({ active: false, minimized: false })
+      await m.unmount()
+    }
+  })
+
   it('on the page: waits out the tour, then each held card has its moment though it was looked at long ago; never after a reload', async () => {
     const pk = fresh()
     await as(pk)

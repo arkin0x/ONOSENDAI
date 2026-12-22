@@ -18,6 +18,10 @@
  * nearest clear place instead, and only with no room there at its small size: hud/cardPlace.ts. With no room even
  * then it waits, its moment unplayed.
  *
+ * NOT UNDER THE TUTORIAL'S CARD (2026-12-22). While that card is up (store/useTutorial.ts tutorialCardUp) no chip is drawn:
+ * it stood over the course and the chest the steps point at. What is earned meanwhile waits, its moment unplayed, for
+ * the card to finish, be skipped, closed or folded; the bag has the card, marked NEW, all along.
+ *
  * THE MOMENT, once, the first time it is on screen, about a second and a half (lib/blueprint/unlockReveal.ts): the
  * picture starts as smoke, the game's own word for a block not known yet, and its blocks come out of it layer by
  * layer; a light crosses the plate, its line flares white and a glow breathes out once; five soft ticks and a bell
@@ -72,7 +76,7 @@ import { useTerrain } from '../store/useTerrain'
 import { useBagOpen } from '../terrain/bagOpen'
 import { foundWords, useBlueprints } from '../store/useBlueprints'
 import { useCyberspace } from '../store/useCyberspace'
-import { useTutorial } from '../store/useTutorial'
+import { tutorialCardUp, useTutorial } from '../store/useTutorial'
 import { useNewcomerView } from '../newcomer/useNewcomer'
 import { closeBagByHand, openBagOn } from '../terrain/openBag'
 import { BlueprintModel } from './blueprint/BlueprintModel'
@@ -302,7 +306,9 @@ export function BlueprintUnlockLine(): JSX.Element {
   // A dialog up (the chest a card was just taken from, EXAMINE, the bag): the chip waits under none of them, so its
   // moment plays where it is seen, once the dialog is closed.
   const modal = useModalUp()
-  const now = modal || (sheet && tab === 'blueprints') ? null : unlockOnScreen(queue, me, cards, seen)
+  // The tutorial's card up: its steps point into the scene, so the chip waits the same way, until that card is folded or gone.
+  const guided = useTutorial(tutorialCardUp)
+  const now = modal || guided || (sheet && tab === 'blueprints') ? null : unlockOnScreen(queue, me, cards, seen)
   const key = now?.unlock.rowKey ?? null
   // The chip drawn: nothing is put ahead of it in the queue, even before its moment has played (store/blueprintUnlock.ts orderQueue).
   useLayoutEffect(() => { noteUnlockOnScreen(key); return () => noteUnlockOnScreen(null) }, [key])

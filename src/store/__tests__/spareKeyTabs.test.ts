@@ -1179,6 +1179,44 @@ describe('a full disk is not a fork: a chain is said to have forked only when tw
     expect(sent.length).toBe(before)
   }, 30_000)
 
+  it.each([['never arrived', false], ['arrived after all', true]] as const)('a move handed over without an answer, that %s, against one the relays have', async (_, arrived) => {
+    // No Web Locks and no note that can be read: nothing stops the second.
+    const { a, b, x, y, room } = await twoLines(1, 1)
+    saveAnAnswer(a)
+    saveAnAnswer(b)
+    relays.ok = false
+    goLive(a)
+    await vi.waitFor(() => expect(sent).toContain(x[0]), SOON)
+    await tick(200)
+    expect(a.S().published[x[0]]).not.toBe('ok')
+    hooks.late = (k, v) => k.startsWith(oldKey(me.pk)) && (k.includes(x[0]) || v.includes(`"id":"${x[0]}"`))
+    relays.ok = true
+    goLive(b)
+    await vi.waitFor(() => expect(b.S().published[y[0]]).toBe('ok'), SOON)
+    relays.answer = arrived ? [eventOf(a, x[0]), eventOf(b, y[0])] : [eventOf(b, y[0])]
+    // What A tried until the choice is made is all of it.
+    a.store.useCyberspace.setState({ live: false })
+    const tries = sent.filter((id) => id === x[0]).length
+    room()
+    await save(b)
+    // A reads its own notes, whatever B could not.
+    hooks.late = null
+    await save(a)
+    if (arrived) {
+      await vi.waitFor(() => expect(a.rows.chainHeld(me.pk) || a.S().actions()[0].fork !== undefined).toBe(true), LATER)
+      return
+    }
+    await vi.waitFor(() => expect(a.S().prevEventId).toBe(y[0]), LATER)
+    expect(a.rows.chainHeld(me.pk)).toBe(false)
+    expect(a.toast()?.label).not.toBe(FORKED)
+    await vi.waitFor(async () => expect(await asideIds(a)).toContain(x[0]), SOON)
+    a.store.useCyberspace.setState({ proof: { ...a.S().proof, status: 'idle', message: null } })
+    goLive(a)
+    const next = await signMove(a)
+    await vi.waitFor(() => expect(sent).toContain(next), LATER)
+    expect(sent.filter((id) => id === x[0])).toHaveLength(tries)
+  }, 30_000)
+
   it('one tab alone never says so, with room, without, and with room again', async () => {
     vi.stubGlobal('navigator', { locks: webLocks().tab().locks })
     const a = await openTab()

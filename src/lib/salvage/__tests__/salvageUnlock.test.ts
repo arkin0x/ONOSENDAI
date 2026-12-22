@@ -33,7 +33,7 @@ let n = 0
 let me = ''
 const draw = async () => ({})
 const m = new Map<string, string>()
-const cards = (): string[] => useBlueprints.getState().cards.map((c) => c.record.id).filter((id) => id.startsWith('game:salvage'))
+const cards = (): string[] => useBlueprints.getState().cards.map((c) => c.record.id).filter((id) => id.startsWith('game:salvage')).sort()
 const check = async (counts: Record<number, number> = {}): Promise<string[]> => { for (const g of ALL_GIFTS) await grantGiftIfDue(g, me, counts, draw); return cards() }
 let inv: Inventory = emptyInventory()
 const salvaged = (from: number, count: number, room: (i: number) => number): void => {

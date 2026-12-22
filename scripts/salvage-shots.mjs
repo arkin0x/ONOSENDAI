@@ -145,6 +145,8 @@ for (const size of [{ name: 'phone', width: 390, height: 844, touch: true }, { n
     for (let x = -2; x < 18; x++) for (let y = -2; y < 18; y++) for (let z = -2; z < 18; z++) {
       const c = cell(x, y, z), inside = [x, y, z].every((v) => v >= 0 && v < 16)
       s.world.setCs(c[0], c[1], c[2], inside ? 9 : 0)
+      const at = s.world.locate(c[0], c[1], c[2])
+      if (at.slot?.own) at.slot.own[at.cell] = inside ? 9 : 0
     }
     s.version++
     let worst = 0, last = performance.now(), run = true

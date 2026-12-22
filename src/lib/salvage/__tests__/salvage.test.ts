@@ -132,7 +132,7 @@ describe('what counts toward the next recipe', () => {
 
   it('counts on two devices apart add up without counting a shared cell twice', () => {
     const a = pick(emptyRecord(), A, Array.from({ length: 30 }, (_, i) => cell(i, i % 3)))
-    const b = pick(emptyRecord(), B, Array.from({ length: 30 }, (_, i) => cell(i + 20, i % 5)))
+    const b = pick(emptyRecord(), B, Array.from({ length: 30 }, (_, i) => cell(i + 20, (i + 20) % 3)))
     for (const r of orders(a, b, emptyRecord())) expect(salvageProgress(r).cells).toBe(50)
   })
 

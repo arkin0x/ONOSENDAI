@@ -36,7 +36,7 @@ import { cellIndex, type Arrangement } from '../../blueprint/format'
 import { COMPILER_RECIPE, GRIDSTONE, SALVAGE_1_RECIPE, SALVAGE_2_RECIPE } from '../../blueprint/recipes'
 import { chunkKey, chunkOf } from '../../terrain/coords'
 import { EMPTY } from '../../terrain/blocks'
-import { fitName, madeName, salvageProgress, salvageState } from '../salvage'
+import { CELLS_NEEDED, fitName, madeName, salvageProgress, salvageState } from '../salvage'
 
 let run = 0
 let A = ''
@@ -69,6 +69,9 @@ function build(a: Arrangement): Array<[number, number, number]> {
     const id = a.cells[cellIndex(a.size, x, y, z)]
     if (!id) continue
     s.world.setCs(O[0] + x, O[1] + y, O[2] + z, id)
+    // Placed by you: in your own layer too, which is what mining it carries.
+    const at = s.world.locate(O[0] + x, O[1] + y, O[2] + z)
+    at.slot!.own![at.cell] = id
     out.push([O[0] + x, O[1] + y, O[2] + z])
   }
   return out
@@ -119,7 +122,7 @@ describe('a smash of the ground', () => {
     const n = held()
     expect(useQuarry.getState().collectDrops(back)).toBe(back.length)
     expect(held() - n).toBe(back.length)
-    expect(salvageProgress(inventoryRecordFor(A))).toEqual({ cells: back.length, rooms: 1 })
+    expect(salvageProgress(inventoryRecordFor(A))).toEqual({ cells: Math.min(CELLS_NEEDED, back.length), rooms: 1 })
     await done
     expect(drops()).toEqual([])
   })

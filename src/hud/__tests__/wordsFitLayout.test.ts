@@ -56,8 +56,8 @@ let browser: Browser | null = null
 beforeAll(async () => { if (HAVE_CHROMIUM) browser = await layoutBrowser() }, 30_000)
 afterAll(async () => { await browser?.close() })
 
-async function measure<T>(w: number, h: number, html: string, fn: () => T, main = true): Promise<T> {
-  const ctx = await browser!.newContext({ viewport: { width: w, height: h }, isMobile: w < 500, hasTouch: w < 500 })
+async function measure<T>(w: number, h: number, html: string, fn: () => T, main = true, touch = w < 500): Promise<T> {
+  const ctx = await browser!.newContext({ viewport: { width: w, height: h }, isMobile: touch, hasTouch: touch })
   try {
     const page = await ctx.newPage()
     await page.setContent(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${CSS}</style></head><body><div class="app">${main ? '<div class="terrainview"></div>' : ''}${html}</div></body></html>`)
@@ -143,8 +143,8 @@ describe.skipIf(!HAVE_CHROMIUM)('words that were cut on real phones', () => {
 
   // 2026-12-22: on its side the tour's first card showed one line of its words, cut through the middle. Every card of it
   // stands in one place, NUDGE's pad open or shut, in VIEW or a look somewhere else; the first shows all its words, a longer one scrolls.
-  for (const [w, h] of [[568, 320], [640, 310], [667, 331], [667, 375], [740, 310], [740, 360], [844, 390], [932, 430]] as const) {
-    it(`the tour's cards at ${w}x${h}`, async () => {
+  for (const [w, h] of [[568, 320], [640, 310], [667, 331], [667, 375], [740, 310], [740, 360], [844, 390], [932, 430]] as const) for (const touch of [true, false]) {
+    it(`the tour's cards at ${w}x${h}, ${touch ? 'a phone' : 'a mouse'}`, async () => {
       const wrong: string[] = []
       const places = new Set<string>()
       for (const [i, step] of DEMO_SCRIPT.steps.entries()) for (const words of [step.caption, step.captionReturning, step.captionNew, step.captionWaiting]) for (const pad of [false, true, null]) {
@@ -157,7 +157,7 @@ describe.skipIf(!HAVE_CHROMIUM)('words that were cut on real phones', () => {
           const seen = { all: r(q('.demo')), body: r(body), title: r(q('.demo__title')), first: line.getBoundingClientRect().bottom, words: r(q('.demo__caption')), tag: r(q('.demo__tag')), icon: r(q('.demo__icon')), close: r(q('.modal-close')), foot: r(q('.demo__foot')), pad: r(q('.touchpad')), hidden: body.scrollHeight - body.clientHeight }
           body.scrollTop = body.scrollHeight
           return { ...seen, end: r(body.lastElementChild!).b }
-        }, false)
+        }, false, touch)
         const says = (ok: boolean, what: string): void => { if (!ok) wrong.push(`${step.id}${pad ? ', NUDGE open' : pad === null ? ', a look' : ''}: ${what} ${JSON.stringify(at)}`) }
         places.add([at.all.l, at.all.t, at.all.r].map(Math.round).join())
         if (pad) says(at.all.l >= at.pad.r, 'clear of the pad')

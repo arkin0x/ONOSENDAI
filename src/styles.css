@@ -14710,6 +14710,11 @@ html.tv-broadcast body { overflow: hidden; }
   .demo.tour .demo__titlerow { flex: none; position: sticky; top: 0; z-index: 1; background: rgb(6, 14, 22); min-height: 26px; align-items: center; padding: 0 72px 0 44px; }
   .demo.tour .demo__progress { padding-top: 0; }
 }
+/* With a mouse VIEW's dock is wider (nine slots of 48px, 4px between), and the box stands from its left edge: in a look,
+   which has no dock, the same. */
+@media (hover: hover) and (pointer: fine) and (orientation: landscape) and (max-height: 520px) {
+  .app:not(:has(.terrainview, .terraindock--view)) .demo.tour { --dock-w: 464px; }
+}
 /* In a look somewhere else the compass steps down under that box, to where the zoom keys stand: nothing is under them
    there, so the keys go down to the bottom, clear of both. */
 @media (orientation: landscape) and (max-height: 520px) {

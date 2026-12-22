@@ -83,8 +83,15 @@ for (const rate of (process.env.RATES ?? '1,4,6').split(',').map(Number)) {
   }, on)
   await during('a well comes up', () => well(true))
   await well(false)
-  await during('the next room with a well', () => well(true))
-  await well(false)
+  const each = [], none = []
+  for (let i = 0; i < 24; i++) {
+    await page.waitForTimeout(1200)
+    const worst = async (ms) => { await page.waitForTimeout(ms); return page.evaluate(() => Math.max(0, ...window.__long.map((x) => x[1]))) }
+    await page.evaluate(() => { window.__long.length = 0 }); none.push(await worst(1500))
+    await page.evaluate(() => { window.__long.length = 0 }); await well(true); each.push(await worst(0)); await well(false)
+  }
+  const say = (l) => { const o = [...l].sort((x, y) => x - y); return `middle ${o[12].toFixed(1)}, lowest ${o[0].toFixed(1)}, highest ${o[23].toFixed(1)} ms` }
+  console.log(`AGAIN ${process.env.FOOT === '1' ? 'on foot' : `ship ${SHIP}`} ${process.env.BEFORE === '1' ? 'before' : 'after '} ${rate}x slower, 24 more rooms with a well: ${say(each)}; the same time with nothing happening: ${say(none)}`)
   if (process.env.FOOT !== '1') await during('the first VIEW', () => page.evaluate(async () => { (await import('/src/store/viewToggle.ts')).pressView(); await new Promise((r) => setTimeout(r, 1500)); return `behind you ${(await import('/src/store/followView.ts')).useFollowView.getState().on}` }))
   await ctx.close()
 }

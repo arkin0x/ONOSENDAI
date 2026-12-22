@@ -1625,8 +1625,10 @@ async function fetchOnce(refs: readonly Reference[], signer: string, resolve: Re
   const events = new Map<string, NostrEvent>()
   if (seen) { seen.events = new Map(); seen.size = 0; seen.taken = {} }
   /** What came for one of them: taken in when it fits. `cut`: nothing came because no more was asked for. */
-  const take = (w: (typeof all)[number], ev: NostrEvent | null, cut = false): boolean => {
+  const take = (w: (typeof all)[number], came: NostrEvent | null, cut = false): boolean => {
     const known = taken.known(w.name)
+    // Only what its author signed is ever the newest: a copy that fails changes nothing.
+    const ev = came && !genuine(came) ? known : came
     if (!ev && !(cut && known)) { seen?.events?.set(w.name, { ref: w.ref, ev: null, keys: w.keys, ask: true }); return true }
     // Of the version that came and the one open here, the newer; and where that has no room, the one open here.
     let use = ev && known ? newerOf(ev, known) : (ev ?? known)!
@@ -1712,6 +1714,9 @@ async function fetchOnce(refs: readonly Reference[], signer: string, resolve: Re
 
 /** What was `size` in all, and may have landed as `landed` with what older versions relays hold, asked for again: as much, and an edit's worth more. */
 export function likeBefore(size: number, landed = 0): number { return Math.min(2 * PLACE_CHARS, Math.max(size, landed) + EDIT_CHARS) }
+
+/** Whether an event's signature holds; one of no shape at all does not. */
+export function genuine(ev: NostrEvent): boolean { try { return verifyOnce(ev) } catch { return false } }
 
 /** Of two versions of one object, the newer; dated alike, the one a relay keeps (NIP-01: the lower id). */
 export function newerOf(a: NostrEvent, b: NostrEvent): NostrEvent { return a.created_at !== b.created_at ? (a.created_at > b.created_at ? a : b) : a.id <= b.id ? a : b }

@@ -25,7 +25,7 @@ import { forgetSealedLooks } from './looks'
 import { verifyOnce } from './verifiedSigs'
 import { precheck } from './sigCheck'
 import { forgetSealedItems } from './sealed'
-import { BagLeftOut, BagUnreadable, HIDDEN_KIND, ciphertextOf, entryKey, forgetParsedObjects, likeBefore, newerOf, unbag, type Hidden, type Opening, type Reference, type RegionOrigin, type ResolveReference } from './hidden'
+import { BagLeftOut, BagUnreadable, HIDDEN_KIND, ciphertextOf, entryKey, forgetParsedObjects, genuine, likeBefore, newerOf, unbag, type Hidden, type Opening, type Reference, type RegionOrigin, type ResolveReference } from './hidden'
 import { Arrivals } from './arrivals'
 import { forgetPlaceRoom, giveBack, openHere, stillHeld, worthReading, type Turn } from './placeRoom'
 import { signalRescan } from './rescanSignal'
@@ -337,7 +337,7 @@ async function sameAsBefore(from: Opening, resolve: ResolveReference, known: (na
   await Promise.all([...(from.events ?? new Map()).entries()].map(async ([name, was]) => {
     const came = was.ask ? await resolve(was.ref, arrivals).catch(() => null) : was.ev
     // A relay that still has an older version says nothing new; another bag here may have met a newer one.
-    let ev = came && was.ev ? newerOf(was.ev, came) : came
+    let ev = came && was.ev ? (came.id !== was.ev.id && !genuine(came) ? was.ev : newerOf(was.ev, came)) : came
     const open = ev && known(name)
     if (ev && open) ev = newerOf(ev, open)
     if (ev?.id !== was.ev?.id || ev?.sig !== was.ev?.sig) same = false

@@ -134,9 +134,13 @@ describe('a question closed for want of room (lib/arrivals.ts)', () => {
     const [older, newer] = [{ ...obj('one'), id: 'a'.repeat(64) }, { ...obj('one'), id: 'b'.repeat(64), created_at: 2 }]
     const arrivals = new Arrivals(10)
     relay.answer = { events: [older], whole: true }
+    let answer = (): void => {}
+    relay.hold = new Promise((done) => { answer = done })
     const first = resolveReferenceSure(ref('one'), undefined, arrivals)
     // Closed while the first relay's version is all that has landed.
-    relay.hold = Promise.resolve().then(() => arrivals.end())
+    await vi.waitFor(() => { expect(relay.asked).toHaveLength(1) })
+    arrivals.end()
+    answer()
     expect(await first).toEqual({ event: older, sure: false, cut: true })
     relay.answer = { events: [older, newer], whole: true }
     expect((await resolveReference(ref('one')))?.id).toBe(newer.id)

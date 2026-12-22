@@ -10,8 +10,7 @@
  */
 
 import { TwoPressButton } from './twoPress'
-import { useRideNow } from '../store/rideScreen'
-import { useCustomModesApply } from '../store/modeOrder'
+import { useRideHudApplies, useRideNow } from '../store/rideScreen'
 import { CheckPaymentButton } from './InvoiceModal'
 import { PayTerms } from './ui/PayTerms'
 import { useEffect, useState } from 'react'
@@ -77,7 +76,7 @@ export function CloudPanel(): JSX.Element {
   const [urlDraft, setUrlDraft] = useState(prefs.apiUrl)
   const store = useCyberspace.getState
   // Mid-ride past the tour, cancelling HOSAKA's work here takes two presses, as the ride's bar does (hud/twoPress.tsx).
-  const modes = useCustomModesApply()
+  const modes = useRideHudApplies()
   const riding = useRideNow()
   const twice = modes && riding
 

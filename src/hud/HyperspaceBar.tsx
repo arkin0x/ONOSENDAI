@@ -17,10 +17,9 @@ import { rideFraction } from '../lib/hyperspace/ridePool'
 import { abortRide, useRideRun } from './HyperspacePanel'
 import { useEscape } from '../hooks/useEscape'
 import { returnToAvatar } from '../store/viewToggle'
-import { useCustomModesApply } from '../store/modeOrder'
 import { endRide, rideLineOf } from './rideLine'
 import { paidRideKept, resumePaidRide } from '../store/paidRide'
-import { useRideKept } from '../store/rideScreen'
+import { useRideHudApplies, useRideKept } from '../store/rideScreen'
 import { rideCapabilityIssue } from '../lib/proofCapability'
 import { useTwoPress } from './twoPress'
 
@@ -121,7 +120,7 @@ function RideBar(): JSX.Element | null {
 }
 
 export function HyperspaceBar(): JSX.Element | null {
-  const modes = useCustomModesApply()
+  const modes = useRideHudApplies()
   return modes ? null : <TourRideBar />
 }
 
@@ -130,11 +129,11 @@ export function HyperspaceBar(): JSX.Element | null {
  * waiting paid for or ending moves no chip, NEXT or arrow, and it stays in sight with the chips folded.
  */
 export function RideBarLine(): JSX.Element | null {
-  const modes = useCustomModesApply()
+  const modes = useRideHudApplies()
   return modes ? <RideBar /> : null
 }
 
-/** The bar on the teaching list, whose steps name its words and its one-press EXIT (tutorial/script.ts EARTH_BOARD). */
+/** The tour's bar (tutorial/script.ts EARTH_RIDE): one press on EXIT, over the tour's own pad. */
 function TourRideBar(): JSX.Element | null {
   const transit = useCyberspace((s) => s.transit)
   const progress = useRideRun((s) => s.progress)

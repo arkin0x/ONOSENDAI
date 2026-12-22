@@ -67,11 +67,18 @@ vi.mock('zustand', async (importOriginal) => {
   return { ...real, create: (init?: Parameters<typeof real.create>[0]) => (init === undefined ? live : live(init)) }
 })
 
+/** The pad past the tour everywhere, as the tutorial is to have it too: the ride inside it keeps the tour's bar all the same. */
+const pad = vi.hoisted(() => ({ everywhere: false }))
+vi.mock('../../store/modeOrder', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../store/modeOrder')>()
+  return { ...real, customModesApply: () => pad.everywhere || real.customModesApply(), useCustomModesApply: () => pad.everywhere || real.useCustomModesApply() }
+})
+
 import { RideDock, RidePad } from '../RideDock'
 import { endRide } from '../rideLine'
 import { returnToAvatarForRide } from '../HyperspacePanel'
 import { ChatDock } from '../ChatDock'
-import { RideBarLine } from '../HyperspaceBar'
+import { HyperspaceBar, RideBarLine } from '../HyperspaceBar'
 import { TouchControls } from '../TouchControls'
 import { TerrainDock } from '../../terrain/TerrainDock'
 import { useCyberspace } from '../../store/useCyberspace'
@@ -350,5 +357,17 @@ describe('the ride\'s bar', () => {
     expect(html(RideBarLine)).not.toContain('PICK A BLOCK')
     useRideRun.setState({ error: 'The signer refused' })
     expect(html(RideBarLine)).toContain('The signer refused')
+  })
+
+  it('in the tutorial it is the tour\'s own bar, whatever pad the tutorial has, and never both', () => {
+    board()
+    pad.everywhere = true
+    try {
+      expect([html(HyperspaceBar) !== '', html(RideBarLine) !== '']).toEqual([false, true])
+      useTutorial.setState({ active: true })
+      expect([html(HyperspaceBar) !== '', html(RideBarLine) !== '']).toEqual([true, false])
+      expect(html(HyperspaceBar)).toContain('EXIT')
+      expect(html(RideDock)).toBe('')
+    } finally { pad.everywhere = false; useTutorial.setState({ active: false }) }
   })
 })

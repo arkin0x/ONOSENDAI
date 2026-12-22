@@ -20,10 +20,9 @@ import { PayTerms } from './ui/PayTerms'
 import { useVersionGate, VERSION_BLOCKED_MESSAGE } from '../lib/versionGate'
 import { create } from 'zustand'
 import { useRideRun } from '../store/rideRun'
-import { rideLook, rideLookUp, useRideFrom } from '../store/rideScreen'
+import { rideHudApplies, rideLook, rideLookUp, useRideFrom, useRideHudApplies } from '../store/rideScreen'
 import { viewHome } from '../store/padMode'
 import { openRideView, returnToAvatar } from '../store/viewToggle'
-import { customModesApply, useCustomModesApply } from '../store/modeOrder'
 import { TwoPressButton } from './twoPress'
 import { coordToHex, coordToXyz, hexToCoord, xyzToCoord, type Plane } from 'cyberspace-core'
 import { coordToLatLon } from '../lib/hyperspace/landfall'
@@ -276,7 +275,7 @@ export function returnToAvatarForRide(): void {
   if (cs.spectate !== null || cs.exploreIndex !== null) return
   // Ridden from a free VIEW, VIEW goes on, at your avatar: the HUD stays the one you had (store/rideScreen.ts). A look at
   // a block from GO is a look, and ends.
-  const free = customModesApply() && cs.viewing() && (!useHyperspace.getState().viewOwned || useRideFrom.getState().from === 'free')
+  const free = rideHudApplies() && cs.viewing() && (!useHyperspace.getState().viewOwned || useRideFrom.getState().from === 'free')
   if (free) { openRideView(); return }
   if (useHyperspace.getState().viewOwned) exitHyperspaceView()
   if (useCyberspace.getState().focus !== null) useCyberspace.getState().clearFocus()
@@ -388,7 +387,7 @@ export async function startRide(): Promise<void> {
     // (or the ride screen stays, BOARDED, while the boarding still stands). A look the player chose meanwhile (VIEW
     // over the ride) is theirs and stays. The tour keeps the look and its RETURN (tutorial/script.ts EARTH_RIDE).
     // Ridden from a free VIEW, the look is that VIEW (rideLook): it comes home to you and stays.
-    if (customModesApply() && rideLookUp()) { if (useCyberspace.getState().viewing()) viewHome(); else returnToAvatar() }
+    if (rideHudApplies() && rideLookUp()) { if (useCyberspace.getState().viewing()) viewHome(); else returnToAvatar() }
   }
 }
 
@@ -689,7 +688,7 @@ export function HyperspacePanel(): JSX.Element {
   const c = useRideControls()
   const { sync, destination, estimate, plain, cloud, hosakaJob, cloudBusy, hosakaPlanning, hosakaRiding, progress, onLine, offer, quote, localMs, rideIssue } = c
   // Past the tour a ride's CANCEL and ABORT take two presses, as on the ride's bar (hud/twoPress.tsx).
-  const twice = useCustomModesApply()
+  const twice = useRideHudApplies()
   const building = useHyperspace((s) => s.field.building)
   const indexVersion = useHyperspace((s) => s.indexVersion)
   const position = useCyberspace((s) => s.position)

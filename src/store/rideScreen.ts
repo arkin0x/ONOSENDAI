@@ -27,7 +27,7 @@
  * Nothing moves the avatar until the ride lands: HOP HERE, ROUTE, GOAL, a portal's USE and BOARD or RIDE again are
  * hidden, and the store refuses a hop or a step as a backstop (useCyberspace commitToward). The tour keeps its own
  * ride layout: its RIDE step points at the menu's HYPERSPACE panel and waits on the old screen (tutorial/script.ts
- * EARTH_RIDE), so `rideScreenOn` is past the tour only.
+ * EARTH_RIDE), so all of this is past the tour only (rideHudApplies), whatever pad the tour stands on.
  */
 
 import { useSyncExternalStore } from 'react'
@@ -38,7 +38,7 @@ import { currentPadMode, viewHome } from './padMode'
 import { exitHyperspaceView, useHyperspace, markViewedStop } from './useHyperspace'
 import { hosakaRideUnderWay, rideUnderWay, useRideRun } from './rideRun'
 import { paidRideHere, paidRideKept } from './paidRide'
-import { customModesApply } from './modeOrder'
+import { customModesApply, useCustomModesApply } from './modeOrder'
 import { useBuilder } from './useBuilder'
 import { useTerrain } from './useTerrain'
 import { useScan } from './useScan'
@@ -46,7 +46,8 @@ import { useFollowView } from './followView'
 import { useAirPlace } from './useAirPlace'
 import { useTutorial } from './useTutorial'
 import { useDemo } from './useDemo'
-import { useNewcomer } from '../newcomer/useNewcomer'
+import { newcomerViewOf, useNewcomer } from '../newcomer/useNewcomer'
+import { useTutorialSwitch } from '../tutorial/gate'
 
 /** The ride's own look's label (hud/HyperspacePanel.tsx startRide): the whole cube, the path threading through it. */
 export const RIDE_LOOK_LABEL = 'THE RIDE'
@@ -58,10 +59,28 @@ export function rideNow(): boolean {
   return rideUnderWay(useCyberspace.getState())
 }
 
+/**
+ * Whether a ride has the ride's own HUD and bar (hud/HyperspaceBar.tsx): never in the tutorial or the newcomer view,
+ * asked by name, whose ride has the tour's bar. /demo is past the tour (store/modeOrder.ts customModesApply).
+ */
+export function rideHudApplies(): boolean {
+  return customModesApply() && (useDemo.getState().active || !(useTutorial.getState().active || newcomerViewOf(useNewcomer.getState().record)))
+}
+
+/** rideHudApplies, for React. */
+export function useRideHudApplies(): boolean {
+  useCustomModesApply()
+  useDemo((d) => d.active)
+  useNewcomer((n) => n.record)
+  useTutorial((t) => t.active)
+  useTutorialSwitch((t) => t.value)
+  return rideHudApplies()
+}
+
 /** Past the tour, your own chain, a ride under way: the ride screen applies (see the head). */
 export function rideScreenOn(): boolean {
   const cs = useCyberspace.getState()
-  return cs.spectate === null && rideNow() && customModesApply()
+  return cs.spectate === null && rideNow() && rideHudApplies()
 }
 
 /** The mode you rode from: GO, VIEW behind you (store/followView.ts), or a free VIEW. */
@@ -115,7 +134,7 @@ export type RideScreen = 'off' | 'home' | 'view'
  */
 export function rideScreenNow(): RideScreen {
   const cs = useCyberspace.getState()
-  if (cs.spectate !== null || !customModesApply()) return 'off'
+  if (cs.spectate !== null || !rideHudApplies()) return 'off'
   const mode = currentPadMode()
   if (mode === 'terrain') return 'off'
   if (!rideNow()) {
@@ -159,7 +178,7 @@ export function rideLookUp(): boolean {
  */
 export function rideLook(): void {
   const { plane } = useCyberspace.getState()
-  const free = customModesApply() && useCyberspace.getState().viewing() && (!useHyperspace.getState().viewOwned || useRideFrom.getState().from === 'free')
+  const free = rideHudApplies() && useCyberspace.getState().viewing() && (!useHyperspace.getState().viewOwned || useRideFrom.getState().from === 'free')
   useCyberspace.getState().focusOn({ x: 1n << 84n, y: 1n << 84n, z: 1n << 84n }, plane, RIDE_LOOK_LABEL, RIDE_LOOK_SCALE, free, false, free ? { view: true } : {})
   // After the look: another VIEW taking a hyperspace view's place drops the ownership (useHyperspace).
   if (!useHyperspace.getState().viewOwned) useHyperspace.setState({ viewOwned: true })
@@ -184,7 +203,7 @@ function watchLanding(): void {
   if (rideStart === null) return
   const start = rideStart
   rideStart = null
-  if (samePosition(ownStand(cs), start) || !customModesApply() || cs.spectate !== null || !cs.viewing() || useBuilder.getState().active) return
+  if (samePosition(ownStand(cs), start) || !rideHudApplies() || cs.spectate !== null || !cs.viewing() || useBuilder.getState().active) return
   if (useHyperspace.getState().viewOwned && useRideFrom.getState().from !== 'free') exitHyperspaceView()
   else viewHome()
 }
@@ -195,7 +214,7 @@ for (const s of [useCyberspace, useRideRun, useTerrain, useFollowView, useHypers
 /** Whether a paid ride is kept for where you stand, with nothing of it under way: past the tour, on your own chain. */
 export function rideKept(): boolean {
   const run = useRideRun.getState()
-  return !run.hosaka && run.progress === null && !hosakaRideUnderWay(useCyberspace.getState()) && customModesApply() && paidRideHere() !== null
+  return !run.hosaka && run.progress === null && !hosakaRideUnderWay(useCyberspace.getState()) && rideHudApplies() && paidRideHere() !== null
 }
 
 /** rideKept, for React. Another tab buys, lands or gives up rides too, so its records count. */
@@ -213,7 +232,7 @@ function subscribeKept(onChange: () => void): () => void {
 function watchKept(): void {
   const cs = useCyberspace.getState()
   const run = useRideRun.getState()
-  if (cs.transit === null || cs.spectate !== null || run.hosaka || run.progress !== null || run.boarding || hosakaRideUnderWay(cs) || !customModesApply()) return
+  if (cs.transit === null || cs.spectate !== null || run.hosaka || run.progress !== null || run.boarding || hosakaRideUnderWay(cs) || !rideHudApplies()) return
   if (paidRideKept()) cs.cancelTransit()
 }
 useCyberspace.subscribe(watchKept)

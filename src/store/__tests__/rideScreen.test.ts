@@ -61,6 +61,13 @@ vi.mock('../padMode', async (importOriginal) => {
   }
 })
 
+/** The pad past the tour everywhere, as the tutorial is to have it too: the ride inside it keeps the tour's bar all the same. */
+const pad = vi.hoisted(() => ({ everywhere: false }))
+vi.mock('../modeOrder', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../modeOrder')>()
+  return { ...real, customModesApply: () => pad.everywhere || real.customModesApply(), useCustomModesApply: () => pad.everywhere || real.useCustomModesApply() }
+})
+
 import { useCyberspace, VIEW_FOCUS_LABEL } from '../useCyberspace'
 import { useTerrain, terrainRefusal } from '../useTerrain'
 import { useShards } from '../useShards'
@@ -170,6 +177,14 @@ describe('what counts as a ride', () => {
     useTutorial.setState({ active: true })
     expect(rideScreenOn()).toBe(false)
     expect(rideScreenNow()).toBe('off')
+    // On MAIN and VIEW's pad too.
+    pad.everywhere = true
+    try {
+      expect(rideScreenOn()).toBe(false)
+      expect(rideScreenNow()).toBe('off')
+      useTutorial.setState({ active: false })
+      expect(rideScreenOn()).toBe(true)
+    } finally { pad.everywhere = false }
   })
 
   it('spectating someone while your ride runs: their view, not the ride screen', () => {

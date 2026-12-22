@@ -372,6 +372,127 @@ describe('changed in another tab of this device', () => {
     expect(shown()).toEqual([])
   })
 
+  it('saves that fail here, then someone taken off there: they stay off, and what was changed here is saved after all', async () => {
+    const a = someone(), b = someone(), c = someone()
+    await addCrew(a)
+    await surveyed(); mineOne(); await flush('test'); await settle(100)
+    const put = IDBObjectStore.prototype.put
+    let failed = 0
+    const full = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, v: { key?: string }, k?: IDBValidKey) {
+      if (String(v?.key).endsWith('|crew')) { failed++; throw new Error('a write that fails') }
+      return put.call(this, v, k as never)
+    } as never)
+    await addCrew(b); await settle()
+    await addCrew(c); await settle()
+    await removeCrew(c); await settle(200)
+    full.mockRestore()
+    expect(failed).toBeGreaterThanOrEqual(3)
+    expect(shown()).toEqual([a, b])
+    expect(await kept()).toEqual([a])
+    await there((list) => list.filter((p) => p !== a), false)
+    mineOne(); await flush('test'); await settle(200)
+    expect(await named()).toEqual([b])
+    expect(await kept()).toEqual([b])
+    expect(shown()).toEqual([b])
+  })
+
+  it('a save that failed is tried again before the next sharing', async () => {
+    const a = someone()
+    await surveyed(); mineOne(); await flush('test'); await settle(100)
+    const put = IDBObjectStore.prototype.put
+    const full = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, v: { key?: string }, k?: IDBValidKey) {
+      if (String(v?.key).endsWith('|crew')) throw new Error('a write that fails')
+      return put.call(this, v, k as never)
+    } as never)
+    await addCrew(a); await settle(200)
+    full.mockRestore()
+    expect(await kept()).toBeUndefined()
+    await flush('test'); await settle(100)
+    expect(await kept()).toEqual([a])
+    await reload()
+    expect(shown()).toEqual([a])
+  })
+
+  /** Writes of the Crew that fail until the storage is back. */
+  function crewWritesFail(): () => void {
+    const put = IDBObjectStore.prototype.put
+    const full = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, v: { key?: string }, k?: IDBValidKey) {
+      if (String(v?.key).endsWith('|crew')) throw new Error('a write that fails')
+      return put.call(this, v, k as never)
+    } as never)
+    return () => full.mockRestore()
+  }
+  /** Over to the other plane and back, or to another identity and back. */
+  async function awayAndBack(where: 'plane' | 'identity'): Promise<void> {
+    const { plane, identity } = useCyberspace.getState()
+    const away = where === 'plane' ? { plane: (plane === 0 ? 1 : 0) as 0 | 1 } : { identity: { ...identity, pubkey: someone() } }
+    for (const to of [away, { plane, identity }]) {
+      useCyberspace.setState(to); await syncTerrain(); await settle(150); void readNear(true); await settle(150)
+    }
+  }
+
+  it.each([
+    ['taken off', 'plane', 'before'], ['taken off', 'plane', 'after'], ['added', 'plane', 'before'], ['added', 'plane', 'after'],
+    ['taken off', 'identity', 'after'], ['added', 'identity', 'after'],
+  ] as const)('%s while a save fails, then the other %s and back, storage back %s that: the change stays, and the layers sent before go out with it', async (change, where, back) => {
+    const a = someone(), c = someone(), off = change === 'taken off'
+    await addCrew(a)
+    if (off) await addCrew(c)
+    await surveyed(); mineOne(); await flush('test'); await settle(150)
+    expect(await named()).toEqual(off ? [a, c] : [a])
+    const want = off ? [a] : [a, c]
+    // Nothing goes out before the way there: the relay takes none of it.
+    const taken = published.length
+    setShareDeps({ publish: async () => ({ ok: false }) })
+    const works = crewWritesFail()
+    await (off ? removeCrew(c) : addCrew(c)); await settle(100)
+    expect(shown()).toEqual(want)
+    if (back === 'before') works()
+    await awayAndBack(where)
+    works()
+    expect(shown()).toEqual(want)
+    expect(published.length).toBe(taken)
+    setShareDeps({ publish: async (ev) => { published.push(ev); held.push(ev); return { ok: true } } })
+    await flush('test'); await settle(200)
+    expect(published.length).toBe(taken + 1)
+    expect(await named()).toEqual(want)
+    expect(await row()).toMatchObject({ list: want, republish: false })
+  })
+
+  it('added and taken off again while saves fail: stored once when they work, and not at every sharing', async () => {
+    const a = someone(), c = someone()
+    await addCrew(a)
+    await surveyed(); mineOne(); await flush('test'); await settle(150)
+    const v = (await row())!.v!, works = crewWritesFail()
+    await addCrew(c); await settle(100)
+    await removeCrew(c); await settle(100)
+    works()
+    for (let i = 0; i < 3; i++) { await flush('test'); await settle(150) }
+    const now = (await row())!
+    expect(now).toMatchObject({ list: [a], republish: false })
+    for (let i = 0; i < 3; i++) { await flush('test'); await settle(100) }
+    expect((await row())!.v).toBe(now.v)
+    expect(now.v!).toBeGreaterThan(v)
+    // Nothing of it is left to undo what another tab does later.
+    await there((list) => [...list, c], false)
+    await flush('test'); await settle(100)
+    expect(shown()).toEqual([a, c])
+  })
+
+  it('a change stored while the way to the other plane is under way is not done a second time', async () => {
+    const a = someone(), c = someone()
+    await addCrew(a); await addCrew(c); await settle(100)
+    const { plane } = useCyberspace.getState(), was = (await row())!.v!
+    expect(await removeCrew(c)).toBe(true)
+    // Its save is still under way.
+    useCyberspace.setState({ plane: plane === 0 ? 1 : 0 }); await syncTerrain(); await settle(150); void readNear(true); await settle(150)
+    useCyberspace.setState({ plane }); await syncTerrain(); await settle(150); void readNear(true); await settle(150)
+    expect(await row()).toMatchObject({ list: [a], v: was + 1 })
+    await there((list) => [...list, c], false)
+    await flush('test'); await settle(100)
+    expect(shown()).toEqual([a, c])
+  })
+
   it('changed in both: each change is kept', async () => {
     const a = someone(), b = someone(), c = someone()
     await addCrew(a); await addCrew(b)

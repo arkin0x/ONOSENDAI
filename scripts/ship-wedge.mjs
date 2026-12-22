@@ -11,6 +11,10 @@
  * FAIL: no flying way out of a place that has one, or getting out of the ship refused.
  * Every host but this machine is refused, every socket answered here, a throwaway identity, LOCAL.
  *
+ * FLYOUT=1 instead flies out of each place as a person would, in the real ground, untouched: the nose levelled and turned
+ * square with the LOOK ball, then JUMP, DOWN, the side push, back thrust or a notch of throttle, whichever way is open,
+ * by a finger on each control, until the ship is under open sky; then its slot tapped where it had been stuck.
+ *
  *   node scripts/ship-wedge.mjs http://localhost:5400/ <out dir>     SHIP=skiff|sailfin  PLACE=1  SPOTS=3
  */
 import { chromium } from 'playwright'
@@ -57,8 +61,8 @@ const face = (page, v) => page.evaluate(async ([x, y, z]) => (await import('/src
 const shot = (page, name) => page.screenshot({ path: `${OUT}/${name}.png`, timeout: 90000 }).catch((e) => console.log(`no picture ${name}: ${e.message.split('\n')[0]}`))
 /** The ship as it is: its cell, where in it, its speed, whether seated. */
 const where = (page) => page.evaluate(async () => {
-  const t = await import('/src/store/useTerrain.ts'), w = await import('/src/store/walkFluid.ts'), s = await import('/src/store/useShip.ts'), fl = (await import('/src/lib/ships/flight.ts')).shipFlight, st = w.fluidState(), h = t.headNow(), f = w.walkLookDirection().forward
-  return { at: [h.x, h.y, h.z].map(String), frac: [st.frac.x, st.frac.y, st.frac.z], speed: fl.speed, seated: s.useShip.getState().seated?.id ?? null, step: s.useShip.getState().step, look: [f.x, f.y, f.z], held: [...st.held.keys()] }
+  const t = await import('/src/store/useTerrain.ts'), w = await import('/src/store/walkFluid.ts'), s = await import('/src/store/useShip.ts'), fl = (await import('/src/lib/ships/flight.ts')).shipFlight, st = w.fluidState(), h = t.headNow(), { forward: f, right: r } = w.walkLookDirection()
+  return { at: [h.x, h.y, h.z].map(String), frac: [st.frac.x, st.frac.y, st.frac.z], speed: fl.speed, seated: s.useShip.getState().seated?.id ?? null, step: s.useShip.getState().step, look: [f.x, f.y, f.z], right: [r.x, r.y, r.z], held: [...st.held.keys()] }
 })
 const gone = (a, b) => Math.hypot(...[0, 1, 2].map((i) => Number(BigInt(b.at[i]) - BigInt(a.at[i])) + b.frac[i] - a.frac[i]))
 const way = (a, b) => [0, 1, 2].map((i) => Math.round((Number(BigInt(b.at[i]) - BigInt(a.at[i])) + b.frac[i] - a.frac[i]) * 10) / 10)
@@ -103,6 +107,62 @@ async function turnRound() {
   for (let i = 0; i < 14 && Math.abs(turned) < 2.8; i++) { await press('.walklook', null, 150, [60, 0]); await page.waitForTimeout(500); const n = flat((await where(page)).look); turned += Math.atan2(Math.sin(n - last), Math.cos(n - last)); last = n }
   return Math.round((turned * 180) / Math.PI)
 }
+/** The way from where the ship is to open sky, a cell at a time in the real ground, and the first straight leg of it. */
+const lead = (page) => page.evaluate(async () => {
+  const R = 20, t = await import('/src/store/useTerrain.ts'), { cellReaders } = await import('/src/scene/TerrainLayer.tsx'), s = t.terrainSession, h = t.offsetOf(s, t.headNow()), { solid } = cellReaders(s)
+  const kept = new Map(), shut = (x, y, z) => { const k = `${x},${y},${z}`; let v = kept.get(k); if (v === undefined) kept.set(k, v = !!solid(h[0] + x, h[1] + y, h[2] + z)); return v }
+  const sky = (x, y, z) => { for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) for (let k = 0; k <= 14; k++) if (shut(x + dx, y + k, z + dz)) return false; return true }
+  const D = [['+y', 0, 1, 0], ['+x', 1, 0, 0], ['-x', -1, 0, 0], ['+z', 0, 0, 1], ['-z', 0, 0, -1], ['-y', 0, -1, 0]], walls = D.filter(([, a, b, c]) => shut(a, b, c)).map((d) => d[0])
+  const from = new Map([['0,0,0', null]]), q = [[0, 0, 0]]; let end = null
+  for (let i = 0; i < q.length; i++) { const [x, y, z] = q[i]; if (sky(x, y, z)) { end = [x, y, z]; break } for (const [n, a, b, c] of D) { const p = [x + a, y + b, z + c], k = p.join(); if (Math.max(...p.map(Math.abs)) <= R && !from.has(k) && !shut(...p)) { from.set(k, [x, y, z, n]); q.push(p) } } }
+  if (!end) return { way: null, walls }
+  const way = []; for (let k = end.join(); from.get(k); k = from.get(k).slice(0, 3).join()) way.unshift(from.get(k)[3])
+  let n = 0; while (n < way.length && way[n] === way[0]) n++
+  return { way: way.join(' '), length: way.length, dir: way[0] ?? null, n, walls }
+})
+/** The nose levelled and square to the ground's grid by drags on the LOOK ball. */
+async function square() {
+  const angles = (l) => ({ yaw: Math.atan2(l[0], l[2]), pitch: Math.asin(Math.max(-1, Math.min(1, l[1]))) })
+  // How far a pixel turns is learnt from the turns themselves, its sign too.
+  let ky = null, kp = null, a = angles((await where(page)).look); const Q = Math.PI / 2, off = (y) => y - Math.round(y / Q) * Q
+  for (let i = 0; i < 16; i++) {
+    const ey = off(a.yaw), ep = a.pitch; if (Math.abs(ey) < 0.12 && Math.abs(ep) < 0.12) return true
+    const px = (e, k) => (Math.abs(e) < 0.06 ? 0 : k === null ? 24 : Math.max(-55, Math.min(55, -e / k)))
+    const dx = Math.abs(ep) > 1.2 ? 0 : px(ey, ky), dy = px(ep, kp)
+    await press('.walklook', null, 100, [dx, dy]); await page.waitForTimeout(700)
+    const b = angles((await where(page)).look), ty = Math.atan2(Math.sin(b.yaw - a.yaw), Math.cos(b.yaw - a.yaw)), tp = b.pitch - a.pitch
+    if (Math.abs(dx) > 5 && Math.abs(ty) > 0.01) ky = ty / dx
+    if (Math.abs(dy) > 5 && Math.abs(tp) > 0.01) kp = tp / dy
+    a = b
+  }
+  return false
+}
+/** A finger held at a control, `d` from where it landed, until the ship has gone `cells` along the way asked, or 9 s. */
+async function holdFor(sel, text, d, i, dir, cells) {
+  const at = await middle(sel, text); if (!at) { bad++; console.log(`FAIL no control ${sel} ${text ?? ''}`); return 0 }
+  const a = await where(page), far = async () => { const b = await where(page); return dir * (Number(BigInt(b.at[i]) - BigInt(a.at[i])) + b.frac[i] - a.frac[i]) }
+  await touch('touchStart', [at]); if (d) for (let k = 1; k <= 3; k++) await touch('touchMove', [[at[0] + (d[0] * k) / 3, at[1] + (d[1] * k) / 3]])
+  const t0 = Date.now(); let g = 0; while (Date.now() - t0 < 9000) { await page.waitForTimeout(150); g = await far(); if (g >= cells) break }
+  // A notch of throttle is taken off by the same finger before it lifts.
+  if (d) for (let k = 2; k >= 0; k--) await touch('touchMove', [[at[0] + (d[0] * k) / 3, at[1] + (d[1] * k) / 3]])
+  await page.waitForTimeout(120); await touch('touchEnd', []); await page.waitForTimeout(700); return g
+}
+/** Out to open sky by hand. */
+async function flyOut() {
+  if (!(await square())) console.log('    (the nose would not come square)')
+  const used = {}
+  for (let leg = 1; leg <= 40; leg++) {
+    const l = await lead(page); if (l.way === null) { console.log(`    no way out within 20 cells, walls ${l.walls.join(' ')}`); return false }
+    if (!l.length) { console.log(`    under open sky after ${leg - 1} legs: ${JSON.stringify(used)}`); return true }
+    const i = 'xyz'.indexOf(l.dir[1]), dir = l.dir[0] === '+' ? 1 : -1, { look: f, right } = await where(page)
+    const how = i === 1 ? (dir > 0 ? ['JUMP', 'button', 'JUMP', null] : ['DOWN', 'button', 'DOWN', null])
+      : Math.abs(f[i]) > 0.7 ? (f[i] * dir > 0 ? ['a notch of throttle', '.ship-throttle', null, [0, -32]] : ['back thrust', '.ship-throttle', null, [0, 60]])
+        : [right[i] * dir > 0 ? 'side push right' : 'side push left', '.ship-throttle', null, [right[i] * dir > 0 ? 60 : -60, 0]]
+    const g = await holdFor(how[1], how[2], how[3], i, dir, l.n - 0.2); used[how[0]] = (used[how[0]] ?? 0) + 1
+    console.log(`    leg ${leg}: ${l.dir} ${l.n} by ${how[0]}: went ${g.toFixed(1)}; ${l.length} cells were left, walls ${l.walls.join(' ') || 'none'}`)
+  }
+  return false
+}
 const TRIES = [
   ['back thrust', () => press('.ship-throttle', null, 7000, [0, 60])],
   ['turned round by LOOK, a notch of throttle', async () => { const deg = await turnRound(); console.log(`    turned ${deg} degrees`); await press('.ship-throttle', null, 200, [0, -32]); await page.waitForTimeout(7000); await page.evaluate(async () => (await import('/src/store/useShip.ts')).allStop()) }],
@@ -136,6 +196,22 @@ try {
   if ((await where(page)).seated !== SHIP) throw new Error('not seated by a tap on its slot')
   await page.evaluate(async () => (await import('/src/store/viewToggle.ts')).pressView()); await page.waitForTimeout(4000)
   const spots = []
+  if (process.env.FLYOUT === '1') {
+    let n = 0
+    for (const v of [[0.8, -0.5, -0.3], [-0.2, -1, -0.2], [-0.8, -0.4, 0.4], [0.56, -0.55, 0.83]]) {
+      if (n >= SPOTS) break
+      const stick = async (v, step) => { await face(page, v); await page.evaluate(async (k) => (await import('/src/store/useShip.ts')).setThrottle(k), step); let was = await where(page); for (let i = 0; i < 30; i++) { await page.waitForTimeout(1500); const now = await where(page); if (i > 1 && gone(was, now) < 0.2) break; was = now } await page.evaluate(async () => (await import('/src/store/useShip.ts')).allStop()); await page.waitForTimeout(1500) }
+      if (n === 0) for (const w of [[0.56, -0.55, 0.83], [0, -1, 0.15]]) await stick(w, 2)
+      await stick(v, 2); if (n === 0) await stick([0.1, 1, 0.1], 1)
+      n++; const at = await where(page), l = await lead(page); console.log(`\nPLACE ${n}${n === 1 ? ' (under the overhang)' : ''}: at ${at.at.map((k) => k.slice(-5))}, in its cell ${at.frac.map((k) => k.toFixed(2))}, walls ${l.walls.join(' ')}, way out ${l.way ?? 'NONE WITHIN 20'}`)
+      await shot(page, `out-${n}-stuck`)
+      await tapSlot(); const foot = await where(page); await tapSlot(); const back = await where(page), left = !foot.seated && !!back.seated; if (!left) bad++
+      console.log(`${left ? 'ok  ' : 'FAIL'} its slot tapped there: out ${!foot.seated}, in again ${!!back.seated}`)
+      const ok = await flyOut(); if (!ok) bad++
+      const end = await where(page); console.log(`${ok ? 'ok  ' : 'FAIL'} flown out by hand: ${JSON.stringify(way(at, end))} cells from where it was stuck`); await shot(page, `out-${n}-end`)
+    }
+    throw new Error('done')
+  }
   for (const v of [[0.56, -0.55, 0.83], [0, -1, 0.15], [0.8, -0.5, -0.3], [-0.2, -1, -0.2], [-0.8, -0.4, 0.4], [0.1, -1, 0.1], [0, -0.5, -1], [0.9, -0.3, 0]]) {
     await face(page, v); await page.evaluate(async () => (await import('/src/store/useShip.ts')).setThrottle(2))
     let was = await where(page)
@@ -179,6 +255,6 @@ try {
   const bag = took && !left.onBar && left.yours && !left.seated; if (!bag) bad++
   console.log(`${bag ? 'ok  ' : 'FAIL'} into the bag by its slot's menu: ${JSON.stringify(left)}`)
   writeFileSync(`${OUT}/spots.json`, JSON.stringify(spots))
-} catch (e) { bad++; console.log(`FAIL ${e.message.split('\n')[0]}`); await shot(page, 'failed') } finally { await browser.close() }
+} catch (e) { if (e.message !== 'done') { bad++; console.log(`FAIL ${e.message.split('\n')[0]}`); await shot(page, 'failed') } } finally { await browser.close() }
 console.log(bad ? `${bad} FAILED` : 'all ok')
 process.exit(bad ? 1 : 0)

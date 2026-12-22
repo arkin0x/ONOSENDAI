@@ -1,0 +1,290 @@
+/**
+ * crewStays.test.ts - your Crew is still there after a reload
+ * (store/terrainShare.ts). Against a mock relay; every key is a throwaway.
+ */
+
+import '../../test/quietClock'
+import 'fake-indexeddb/auto'
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+if (typeof localStorage === 'undefined') {
+  const mem = new Map<string, string>()
+  ;(globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, String(v)) },
+    removeItem: (k: string) => { mem.delete(k) },
+    clear: () => { mem.clear() },
+    key: () => null,
+    get length() { return mem.size },
+  }
+}
+
+vi.mock('../../lib/relay', () => ({
+  publishMany: vi.fn(async () => ({ ok: true })),
+  query: vi.fn(async () => []),
+  relaySet: () => ['wss://relay.test'],
+}))
+
+/** When the terrain database opens: at once, once let go, or not at all. */
+const door = vi.hoisted(() => ({ wait: null as Promise<void> | null, refuses: false }))
+vi.mock('../../lib/terrain/terrainDb', async (real) => {
+  const m = await real<typeof import('../../lib/terrain/terrainDb')>()
+  return { ...m, openTerrainDb: async (ms?: number) => { await door.wait; if (door.refuses) throw new Error('no storage'); return m.openTerrainDb(ms) } }
+})
+
+import { generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure'
+import { coordToXyz, hexToCoord } from 'cyberspace-core'
+import { useCyberspace } from '../useCyberspace'
+import { useWalk } from '../useWalk'
+import { setTerrainSession, syncTerrain, terrainSession, useTerrain } from '../useTerrain'
+import { addCrew, chunkRegionKey, confirmTags, flush, readNear, removeCrew, resetShare, retireDeviceKey, sceneDraws, setShareDeps, useShare } from '../terrainShare'
+import { META, openTerrainDb } from '../../lib/terrain/terrainDb'
+import { putMany, request } from '../../lib/idb'
+import { forgetBuilderRecords } from '../../lib/terrain/builderKey'
+import { chunkOf, type ChunkBase } from '../../lib/terrain/coords'
+import { generate } from '../../lib/terrain/generate'
+import { EMPTY } from '../../lib/terrain/blocks'
+import { LAYER_KIND, builderKeyValid, parsePlaintext } from '../../lib/terrain/blockLayer'
+import { decryptForRegion } from '../../lib/shardCrypto'
+import { spawnTemplate, type NostrEvent } from '../../lib/events'
+
+const T = () => useTerrain.getState()
+const me = (): string => useCyberspace.getState().identity.pubkey
+const settle = (ms = 40): Promise<void> => new Promise((r) => setTimeout(r, ms))
+const someone = (): string => getPublicKey(generateSecretKey())
+const shown = (): string[] => useShare.getState().crew
+
+let held: NostrEvent[] = []
+let published: NostrEvent[] = []
+let base: ChunkBase
+
+/** What this device keeps of the Crew. */
+async function row(): Promise<{ list: string[]; republish: boolean } | undefined> {
+  const was = { ...door }
+  Object.assign(door, { wait: null, refuses: false })
+  const d = await openTerrainDb()
+  Object.assign(door, was)
+  try { return (await request(d.transaction([META], 'readonly').objectStore(META).get(`${me()}|crew`)) as { value?: { list: string[]; republish: boolean } } | undefined)?.value } finally { d.close() }
+}
+const kept = async (): Promise<string[] | undefined> => (await row())?.list
+
+/** The page loaded again: nothing is left but what the device keeps. Something asks for the blocks round you before storage has opened, as the scene does. */
+async function reload(storage: 'opens' | 'slow' | 'refuses' = 'opens'): Promise<{ open: () => Promise<void> }> {
+  if (T().active) await T().exit()
+  await settle(100)
+  setTerrainSession(null)
+  useTerrain.setState({ active: false, loading: false })
+  resetShare()
+  forgetBuilderRecords()
+  let let_ = (): void => undefined
+  door.refuses = storage === 'refuses'
+  door.wait = new Promise<void>((r) => { let_ = r })
+  const entered = T().enter()
+  for (let i = 0; i < 100 && !terrainSession; i++) await settle(5)
+  void readNear(true)
+  await settle()
+  const open = async (): Promise<void> => { let_(); door.wait = null; await entered; await settle(150) }
+  if (storage !== 'slow') await open()
+  return { open }
+}
+
+function mineOne(): void {
+  const s = terrainSession!
+  for (let y = 0; y < 32; y++) for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) {
+    if (s.world.blockCs(x, y, z) !== EMPTY && T().mine({ cell: [x, y, z], normal: [0, 1, 0], distance: 1 })) return
+  }
+  throw new Error('nothing to mine')
+}
+async function surveyed(): Promise<void> {
+  const s = terrainSession!, at = useCyberspace.getState().cursor
+  await T().survey(s.world.slotAtCs(Number(at.x - s.world.origin.x), Number(at.y - s.world.origin.y), Number(at.z - s.world.origin.z))!.key)
+}
+/** Whom the layer names that went out last. */
+async function named(): Promise<string[]> {
+  const ev = published.at(-1)!
+  return parsePlaintext((await decryptForRegion(chunkRegionKey(base).key, ev.tags.find((t) => t[0] === 'encrypted')![2]))!)!.cobuilders as string[]
+}
+
+beforeEach(async () => {
+  Object.assign(door, { wait: null, refuses: false })
+  if (T().active) await T().exit()
+  setTerrainSession(null)
+  useTerrain.setState({ active: false, loading: false })
+  ;(globalThis as { indexedDB: IDBFactory }).indexedDB = new IDBFactory()
+  resetShare()
+  sceneDraws(true)
+  forgetBuilderRecords()
+  held = []
+  published = []
+  useWalk.setState({ gravity: false })
+  const c = coordToXyz(hexToCoord(me())), at = { x: c.x, y: c.y, z: c.z }
+  useCyberspace.setState({ events: [], signerKind: 'local', position: { ...at }, cursor: { ...at }, anchor: { ...at }, plane: c.plane as 0 | 1, walking: false, spectate: null, exploreIndex: null, transit: null })
+  base = chunkOf(at.x, at.y, at.z, c.plane)
+  setShareDeps({
+    live: () => true,
+    publish: async (ev) => { published.push(ev); held.push(ev); return { ok: true } },
+    query: async (f) => held.filter((e) => (!f.ids || f.ids.includes(e.id)) && (!f.kinds || f.kinds.includes(e.kind)) && (!f.authors || f.authors.includes(e.pubkey)) && e.kind !== LAYER_KIND),
+    keyStatus: async (author, keys) => new Map(keys.map((k) => [k, builderKeyValid(k, held.filter((e) => e.pubkey === author && e.kind === 3333)) ? 'valid' : 'void'] as const)),
+    ground: async (b, r) => generate(b, null, r).blocks,
+    muted: () => new Set(), follows: async () => [], othersNear: () => false, verify: (ev) => verifyEvent(ev as never), now: () => Date.now(),
+  })
+  await T().enter()
+  held.push(await useCyberspace.getState().signEvent(spawnTemplate(me(), Math.floor(Date.now() / 1000))))
+  await confirmTags()
+  await settle(100)
+})
+
+afterEach(async () => {
+  vi.restoreAllMocks()
+  Object.assign(door, { wait: null, refuses: false })
+  if (T().active) await T().exit()
+  sceneDraws(false)
+})
+
+describe('your Crew after a reload', () => {
+  it('is still there, visit after visit', async () => {
+    const a = someone(), b = someone()
+    expect(await addCrew(a)).toBe(true)
+    for (let i = 0; i < 3; i++) { await reload(); expect(shown()).toEqual([a]) }
+    expect(await addCrew(b)).toBe(true)
+    await reload()
+    expect(shown()).toEqual([a, b])
+    expect(await kept()).toEqual([a, b])
+  })
+
+  it('is there in the other plane too', async () => {
+    const a = someone()
+    await addCrew(a)
+    await reload()
+    useCyberspace.setState({ plane: useCyberspace.getState().plane === 0 ? 1 : 0 })
+    const going = syncTerrain()
+    void readNear(true)
+    await going
+    await settle(100)
+    expect(shown()).toEqual([a])
+  })
+
+  it('an empty Crew stays empty, and nothing goes out for it', async () => {
+    const a = someone()
+    await addCrew(a)
+    await surveyed(); mineOne(); await flush('test')
+    expect(await named()).toEqual([a])
+    // The list empty, a layer that still names someone.
+    await putMany(terrainSession!.db!, META, [{ key: `${me()}|crew`, value: { list: [], republish: false } }])
+    const before = published.length
+    await reload()
+    await flush('test'); await settle(100)
+    expect(shown()).toEqual([])
+    expect(await kept()).toEqual([])
+    expect(published.length).toBe(before)
+  })
+})
+
+describe('before storage has opened', () => {
+  it('someone added comes beside those kept', async () => {
+    const a = someone(), b = someone()
+    await addCrew(a)
+    const { open } = await reload('slow')
+    const adding = addCrew(b)
+    await settle()
+    expect(await kept()).toEqual([a])
+    await open()
+    expect(await adding).toBe(true)
+    expect(shown()).toEqual([a, b])
+    await settle()
+    expect(await kept()).toEqual([a, b])
+  })
+
+  it('someone taken off goes, and the rest stay', async () => {
+    const a = someone(), b = someone()
+    await addCrew(a); await addCrew(b)
+    const { open } = await reload('slow')
+    const taking = removeCrew(a)
+    await settle()
+    await open()
+    expect(await taking).toBe(true)
+    expect(shown()).toEqual([b])
+    await settle()
+    expect(await kept()).toEqual([b])
+  })
+
+  it('blocks shared go out with the Crew, and leave it as kept', async () => {
+    const a = someone()
+    await addCrew(a)
+    await surveyed(); mineOne(); await flush('test')
+    const { open } = await reload('slow')
+    const sharing = flush('test')
+    await settle()
+    expect(await kept()).toEqual([a])
+    await open()
+    await sharing
+    const before = published.length
+    mineOne(); await flush('test')
+    expect(published.length).toBeGreaterThan(before)
+    expect(await named()).toEqual([a])
+    expect(await kept()).toEqual([a])
+  })
+
+  it('this device\'s key retired while the other plane opens: the Crew stays as kept', async () => {
+    const a = someone()
+    await addCrew(a)
+    await surveyed(); mineOne(); await flush('test')
+    let open = (): void => undefined
+    door.wait = new Promise<void>((r) => { open = r })
+    useCyberspace.setState({ plane: useCyberspace.getState().plane === 0 ? 1 : 0 })
+    const going = syncTerrain()
+    await settle()
+    void readNear(true)
+    expect(terrainSession!.db).toBeNull()
+    expect(retireDeviceKey()).toBe(true)
+    await settle()
+    expect(await kept()).toEqual([a])
+    door.wait = null
+    open()
+    await going
+    await settle(200)
+    expect(shown()).toEqual([a])
+    // Owed until the new key is named on the relay: kept beside the list.
+    expect(await row()).toEqual({ list: [a], republish: true })
+  })
+})
+
+describe('when it cannot be read', () => {
+  it('storage that never opens: who you add is there for the visit, and the Crew kept is untouched', async () => {
+    const a = someone(), b = someone()
+    await addCrew(a)
+    await reload('refuses')
+    expect(terrainSession!.kept).toBe('memory')
+    expect(await addCrew(b)).toBe(true)
+    expect(shown()).toEqual([b])
+    await flush('test'); await settle(100)
+    expect(await kept()).toEqual([a])
+    await reload()
+    expect(shown()).toEqual([a])
+  })
+
+  it('a read that fails: nothing written over it, no layer without it, and the next read has everyone', async () => {
+    const a = someone(), b = someone()
+    await addCrew(a)
+    await surveyed(); mineOne(); await flush('test')
+    let fails = true
+    const get = IDBObjectStore.prototype.get
+    vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (this: IDBObjectStore, k: IDBValidKey) {
+      if (fails && String(k).endsWith('|crew')) throw new Error('a read that fails')
+      return get.call(this, k as never)
+    } as never)
+    await reload()
+    const before = published.length
+    mineOne()
+    expect(await addCrew(b)).toBe(true)
+    await flush('test'); await settle(100)
+    expect(published.length).toBe(before)
+    fails = false
+    expect(await kept()).toEqual([a])
+    await flush('test'); await settle(200)
+    expect(shown()).toEqual([a, b])
+    expect(await kept()).toEqual([a, b])
+    expect(await named()).toEqual([a, b])
+  })
+})

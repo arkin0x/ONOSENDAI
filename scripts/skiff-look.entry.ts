@@ -4,6 +4,8 @@
  * never part of the app.
  *   ?view=front|rear|side|close|icon|back|backlow|chase|pit  &yaw=  &simple=1  &lite=1  &off=1 &power=0..1 &burn=0..1 &flash=1
  *   pit: &speed= &step= &burn= &head=<camera yaw> &look=<camera pitch> &turn=<yaw rate> &target=<degrees> &frames=<n before ready>
+ *        &hudw=200|300|400 &glass=0..1 &pip=ring|bracket &glow=0 : the display's look (src/lib/ships/skiff/hud.ts HudLook)
+ *   &sky=dark|red|bright : the sky behind, the plain dark one, a red nebula, or a bright one
  */
 import { BackSide, BoxGeometry, type BufferGeometry, Color, Group, MeshBasicMaterial, TorusGeometry, HalfFloatType, Mesh, NoBlending, PerspectiveCamera, Scene, ShaderMaterial, SphereGeometry, UnsignedByteType, Vector3, WebGLRenderer, WebGLRenderTarget } from 'three'
 import { BloomEffect, EffectComposer, EffectPass, RenderPass } from 'postprocessing'
@@ -29,11 +31,18 @@ const VIEWS: Record<string, { from: V3; to: V3; fov: number }> = {
   backlow: { from: [3.4, 1.2, 10.5], to: [0, 0.25, 1.0], fov: 32 },
   chase: { from: [0, 2.6, 12.5], to: [0, 0.2, -2], fov: 55 },
 }
-const SKY_F = `varying vec3 vD; float hash3(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+const SKY_F = `uniform float uSky; varying vec3 vD; float hash3(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
 void main() { vec3 d = normalize(vD); vec3 c = mix(vec3(0.003, 0.004, 0.009), vec3(0.008, 0.013, 0.028), d.y * 0.5 + 0.5);
   c += vec3(0.5, 0.13, 0.78) * 0.25 * pow(max(dot(d, normalize(vec3(-0.62, 0.3, -0.72))) * 0.5 + 0.5, 0.0), 22.0);
   c += vec3(0.05, 0.42, 0.5) * 0.2 * pow(max(dot(d, normalize(vec3(0.82, 0.12, -0.4))) * 0.5 + 0.5, 0.0), 30.0);
   vec3 sc = floor(d * 260.0); float st = step(0.9982, hash3(sc)); c += vec3(0.8, 0.85, 1.0) * st * (0.3 + 0.7 * hash3(sc + 3.0)) * smoothstep(0.45, 0.0, length(fract(d * 260.0) - 0.5));
+  // A red nebula, thick, with brighter veins; and a bright one, pale and luminous, the hardest thing to read over.
+  vec3 p = d * 2.3; float n = 0.0, amp = 0.5;
+  for (int i = 0; i < 4; i++) { vec3 f = fract(p), g = floor(p); f = f * f * (3.0 - 2.0 * f);
+    float a = mix(mix(mix(hash3(g), hash3(g + vec3(1,0,0)), f.x), mix(hash3(g + vec3(0,1,0)), hash3(g + vec3(1,1,0)), f.x), f.y), mix(mix(hash3(g + vec3(0,0,1)), hash3(g + vec3(1,0,1)), f.x), mix(hash3(g + vec3(0,1,1)), hash3(g + vec3(1,1,1)), f.x), f.y), f.z);
+    n += a * amp; amp *= 0.5; p = p * 2.03 + 7.1; }
+  if (uSky > 0.5 && uSky < 1.5) { float cl = smoothstep(0.38, 0.8, n); c += vec3(0.62, 0.05, 0.09) * cl + vec3(0.9, 0.12, 0.1) * smoothstep(0.03, 0.0, abs(n - 0.62)) * 0.8; }
+  if (uSky > 1.5) { c = mix(vec3(0.42, 0.62, 0.74), vec3(0.96, 0.95, 0.88), smoothstep(0.3, 0.75, n)); }
   gl_FragColor = vec4(c, 0.0); }`
 const SKY_V = `varying vec3 vD; void main() { vD = normalize(position); gl_Position = projectionMatrix * viewMatrix * vec4(position + cameraPosition, 1.0); }`
 
@@ -56,13 +65,14 @@ function main(): void {
   let update: (dt: number) => void = () => {}
   let stats: unknown = {}
   if (!icon) {
-    const dome = new Mesh(new SphereGeometry(1500, 48, 32), new ShaderMaterial({ vertexShader: SKY_V, fragmentShader: SKY_F, side: BackSide, depthWrite: false, depthTest: false, blending: NoBlending }))
+    const dome = new Mesh(new SphereGeometry(1500, 48, 32), new ShaderMaterial({ vertexShader: SKY_V, fragmentShader: SKY_F, uniforms: { uSky: { value: ({ red: 1, bright: 2 } as Record<string, number>)[q.get('sky') ?? ''] ?? 0 } }, side: BackSide, depthWrite: false, depthTest: false, blending: NoBlending }))
     dome.renderOrder = -10; dome.frustumCulled = false; scene.add(dome)
   }
   if (pit) {
     camera.position.copy(origin)
     camera.rotation.set(num('look', 0), num('head', 0), 0, 'YXZ')
-    const cockpit = buildSkiffCockpit({ quality })
+    const hud = q.has('hudw') || q.has('glass') || q.has('pip') || q.has('glow') ? { weight: num('hudw', 300), glass: num('glass', 0.8), pip: q.get('pip') === 'bracket' ? 'bracket' as const : 'ring' as const, glow: q.get('glow') !== '0' } : undefined
+    const cockpit = buildSkiffCockpit({ quality, ...(hud ? { hud } : {}) } as Parameters<typeof buildSkiffCockpit>[0])
     scene.add(cockpit.group)
     const state = makeShipFlightState(64)
     state.seated = !q.has('empty'); state.steps = [0, 16, 24, 32]; state.step = num('step', 2); state.speed = num('speed', 24); state.speedAsked = state.speed
@@ -140,7 +150,7 @@ function main(): void {
     render()
     frame++
     if (frame >= frames) {
-      W.__stats = { ...(stats as object), ms: Math.round(performance.now() - t0), calls: gl.info.render.calls, ...(q.has('count') ? count() : {}), ...(q.has('time') ? timed() : {}) }
+      W.__stats = { ...(stats as object), ...(W.__font === undefined ? {} : { font: W.__font }), ms: Math.round(performance.now() - t0), calls: gl.info.render.calls, ...(q.has('count') ? count() : {}), ...(q.has('time') ? timed() : {}) }
       W.__ready = true; if (!q.has('live')) return
     }
     setTimeout(tick, 33)
@@ -149,4 +159,13 @@ function main(): void {
   tick()
 }
 W.__t0 = performance.now()
-main()
+// The display's fonts first, as in the app by the time anybody is seated: the app's own Krypton (the page that serves
+// this declares it) and the display's light cut.
+void (async () => {
+  try {
+    await document.fonts.load("600 20px 'Monaspace Krypton'")
+    const hud = (await import('../src/lib/ships/skiff/hud')) as unknown as { hudFont?: (w: number) => Promise<boolean> }
+    if (hud.hudFont) W.__font = await hud.hudFont(num('hudw', 300))
+  } catch { /* drawn in what there is */ }
+  main()
+})()

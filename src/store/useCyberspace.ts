@@ -3315,6 +3315,10 @@ function reconcileWithRows(pubkey: string, read: ChainRead): { taken: boolean; m
       if (onIt && asideOf(pubkey, after).length < after.length) void setAsideRows(pubkey, { events: after, published: [], stats: {}, held: false, savedAt: Date.now() })
       return { taken: false, message: TAKING_BACK_MESSAGE }
     }
+    // What the rows hold beyond the line in hand, a move made in another tab since too, is set aside before they are written over.
+    const over = read.events.filter((e) => !mine.has(e.id))
+    markAside(pubkey, over, true)
+    void setAsideRows(pubkey, { events: over, published: read.published.filter((id) => !mine.has(id)), stats: {}, held: false, savedAt: Date.now() }, true)
     winsOverRows(pubkey)
     lostOut.delete(pubkey)
     saveChain(s.events, s.published, s.chain, s.held)

@@ -49,7 +49,7 @@ export const FINER_KEY = '.touchpad__key--zoomin'
 export const VIEW_SLOT = `${CONTROLS.view.at}, ${CONTROLS.recall.at}`
 
 /** Said when HOP HERE is let go early: a tap, or a hold cut short. */
-export const KEEP_HOLDING = `Nearly! Keep holding ${CONTROLS.hop.word} until the bar is full.`
+export const KEEP_HOLDING = 'Nearly! Keep holding until the bar is full.'
 /** Said on a hop step while the player stands in MAIN, where there is no HOP HERE. */
 export const HOP_FROM_MAIN = `Tap ${CONTROLS.go.word} first, then hold ${CONTROLS.hop.word}.`
 /** Said on a step that goes back to MAIN while the cursor is off the avatar. */

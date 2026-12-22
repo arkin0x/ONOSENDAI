@@ -61,7 +61,7 @@ describe('the finish step waits for the walker to come down on the deck', () => 
     const { stage, layout } = useTutorialStage.getState()
     // RUN is MAIN's (its block tools on, walking).
     useTerrain.setState({ active: true })
-    useCyberspace.setState({ walking: true })
+    useCyberspace.setState({ walking: true, focus: null })
     useWalk.setState({ gravity: true })
     useTutorial.getState().start({ at: 'run' })
     await staged()
@@ -107,7 +107,7 @@ describe('the finish step waits for the walker to come down on the deck', () => 
     const { stage, layout } = useTutorialStage.getState()
     // RUN is MAIN's (its block tools on, walking).
     useTerrain.setState({ active: true })
-    useCyberspace.setState({ walking: true })
+    useCyberspace.setState({ walking: true, focus: null })
     useWalk.setState({ gravity: true })
     useTutorial.getState().start({ at: 'run' })
     await staged()

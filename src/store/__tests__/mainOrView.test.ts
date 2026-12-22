@@ -330,6 +330,8 @@ describe('a portal\'s landing, entered from MAIN', () => {
 // Review of #1105: the watcher heard only the pad's own stores, so moving past the tour (SKIP on a HOP step, the tour's
 // end, Settings' "Show everything") left the pad in HOP, a teaching BUILD or WALK until something else changed.
 describe('moving off the teaching list', () => {
+  // As Settings' switch does it: the watcher hears the newcomer view, which had the list with it.
+  const offTheList = (): void => { useTeachingList.setState({ on: false }); useNewcomer.setState({ record: { seen: [] } }) }
   afterEach(() => {
     useTeachingList.setState({ on: false })
     useShards.setState({ pending: null })
@@ -341,7 +343,7 @@ describe('moving off the teaching list', () => {
     arm()
     await flush()
     expect(currentPadMode()).toBe('hop')
-    useTeachingList.setState({ on: false })
+    offTheList()
     await flush()
     expect(currentPadMode()).toBe('terrain')
   })
@@ -353,7 +355,7 @@ describe('moving off the teaching list', () => {
     arm()
     await flush()
     expect(currentPadMode()).toBe('build')
-    useTeachingList.setState({ on: false })
+    offTheList()
     await flush()
     expect(useBuilder.getState().active).toBe(false)
     expect(['terrain', 'view']).toContain(currentPadMode())
@@ -365,7 +367,7 @@ describe('moving off the teaching list', () => {
     useShards.setState({ pending: { type: 'message', text: 'hi' } as never })
     arm()
     await flush()
-    useTeachingList.setState({ on: false })
+    offTheList()
     await flush()
     expect(useBuilder.getState().active).toBe(true)
     expect(useBuilder.getState().quiet).toBe(true)

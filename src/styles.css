@@ -15354,6 +15354,16 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 /* A control that arrives on the very step that points at it keeps the tour's
  * pulse: both run, the pulse last so its ring is the one seen. */
 .nc-arrive.demo-pulse { animation: nc-arrive 1.4s cubic-bezier(0.2, 0.7, 0.2, 1) backwards, demo-pulse 1.4s ease-out infinite; }
+/* The same on MAIN's and VIEW's chamfered buttons, whose clip-path cuts the ring away: the plate itself lights up and its
+ * line goes white. Blocks' own buttons have theirs (terrain-pulse). */
+.chamfered.demo-pulse:not(.terrain-act, .terrain-slot) { animation: plate-pulse 1.4s ease-in-out infinite; }
+@keyframes plate-pulse {
+  0%, 70%, 100% { filter: none; }
+  30% { filter: brightness(1.5) saturate(0.45); --border-c: #fff; --border-w: 2px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chamfered.demo-pulse:not(.terrain-act, .terrain-slot) { animation: none; --border-c: #fff; --border-w: 2px; }
+}
 /* A menu panel only fades and rises: its frame is its own. */
 .slot.nc-arrive { animation-name: nc-arrive-panel; }
 @keyframes nc-arrive-panel {

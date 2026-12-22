@@ -226,7 +226,7 @@ describe('the director', () => {
     head(want)
     expect(useTutorial.getState().done).toBe(true)
     // MAIN, as the pad reads it (its block tools on, walking): GRAVITY and RUN need it.
-    const main = (is: boolean): void => { useTerrain.setState({ active: is }); useCyberspace.setState({ walking: is }) }
+    const main = (is: boolean): void => { useTerrain.setState({ active: is }); useCyberspace.setState({ walking: is, focus: null }) }
     useWalk.setState({ gravity: false })
     main(true)
     go('gravity')

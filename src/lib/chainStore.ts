@@ -542,7 +542,8 @@ export async function slimRows(pubkey: string, ids: string[]): Promise<SlimRun |
 export async function setAsideRows(pubkey: string, branch: ChainSource): Promise<void> {
   try { await callEventDb('setAsideBranch', [pubkey, branch]) } catch (err) { console.warn('[chain] a branch could not be set aside', err); return }
   const aside = new Set(branch.events.map((e) => e.id))
-  clearSafe(pubkey, (id) => aside.has(id) || tracks.get(pubkey)?.committedIds.has(id) === true)
+  const t = tracks.get(pubkey)
+  clearSafe(pubkey, (id) => aside.has(id) || (t !== undefined && landed(t)(id)))
 }
 
 /** The branches set aside in rows for `pubkey`, oldest first. */

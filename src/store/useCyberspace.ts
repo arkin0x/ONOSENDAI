@@ -4214,11 +4214,21 @@ function takeRows(pubkey: string, read: ChainRead, blindSince: number | null): b
     tookTail(pubkey)
     takeStoredChain(pubkey, merged, blindSince)
     endTakeBack(pubkey, read)
+    saySetAside(aside.length)
     return true
   }
   takeStoredChain(pubkey, read, blindSince)
   endTakeBack(pubkey, read)
+  saySetAside(aside.length)
   return false
+}
+
+/** Moves the player made are not in the chain that goes on: said, and it stays until tapped. */
+function saySetAside(moves: number): void {
+  if (moves === 0) return
+  useToast.getState().show(moves === 1
+    ? { label: '1 MOVE SET ASIDE', meta: 'Your chain went on without it. It is kept on this device.', mark: 'block', sticky: true }
+    : { label: `${moves} MOVES SET ASIDE`, meta: 'Your chain went on without them. They are kept on this device.', mark: 'block', sticky: true })
 }
 
 /**

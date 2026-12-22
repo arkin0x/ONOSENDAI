@@ -99,6 +99,47 @@ describe('the records', () => {
   })
 })
 
+describe('what another page kept', () => {
+  it('is not kept again by a page that read it, and stays though that page saves', async () => {
+    const a = await tab()
+    a.keepSpare(pk, [move('a1', '5'), move('a2', 'a1')], every)
+    for (let load = 0; load < 4; load++) {
+      const b = await tab()
+      expect(b.keepSpare(pk, b.readSpare(pk), every)).toBe(true)
+      expect(m.size).toBe(2)
+      b.clearWritten(pk, every)
+      expect(m.size).toBe(2)
+    }
+  })
+
+  it('is kept again once its record is gone', async () => {
+    const a = await tab()
+    a.keepSpare(pk, [move('a1', '5')], every)
+    const b = await tab()
+    const got = b.readSpare(pk)
+    m.clear()
+    b.keepSpare(pk, got, every)
+    expect(names(b.readSpare(pk))).toEqual(['a1'])
+  })
+
+  it('counts for its own identity only', async () => {
+    const a = await tab()
+    a.keepSpare(other, [move('a1', '5')], every)
+    const b = await tab()
+    b.readSpare(other)
+    b.keepSpare(pk, [move('a1', '5')], every)
+    expect(names(b.readSpare(pk))).toEqual(['a1'])
+  })
+
+  it('in the key of the builds before is kept again, as a tab of such a build may empty that', async () => {
+    m.set(`onosendai:chain-unsaved:${pk}`, JSON.stringify([move('a1', '5')]))
+    const b = await tab()
+    b.keepSpare(pk, b.readSpare(pk), every)
+    m.delete(`onosendai:chain-unsaved:${pk}`)
+    expect(names(b.readSpare(pk))).toEqual(['a1'])
+  })
+})
+
 describe('the key of the builds before', () => {
   const OLD = `onosendai:chain-unsaved:${pk}`
   it('is read, is never written, and goes only when every move in it is safe', async () => {

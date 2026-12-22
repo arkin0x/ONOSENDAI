@@ -70,6 +70,7 @@ function identity(): Who {
 interface Tab {
   store: typeof import('../useCyberspace')
   rows: typeof import('../../lib/chainStore')
+  toast: () => { label: string; meta: string; sticky?: boolean } | null
   S: () => ReturnType<typeof import('../useCyberspace')['useCyberspace']['getState']>
 }
 
@@ -85,7 +86,8 @@ async function openTab(who: Who = me): Promise<Tab> {
   rows.setRowsPatience({ retry: 3_600_000 })
   await store.savedChainLoaded()
   store.useCyberspace.setState({ selfCheck: { pubkey: who.pk, status: 'none' } })
-  const tab = { store, rows, S: store.useCyberspace.getState }
+  const { useToast } = await import('../useToast')
+  const tab = { store, rows, S: store.useCyberspace.getState, toast: () => useToast.getState().toast }
   opened.push(tab)
   return tab
 }
@@ -239,6 +241,42 @@ describe('a move only the spare key holds, and another tab', () => {
   })
 })
 
+describe('loads while the database stays full', () => {
+  const kept = (): string[] => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!).filter((k) => k.startsWith(`${oldKey(me.pk)}:`))
+
+  it('keep each move once, however many there are', async () => {
+    const b = await openTab()
+    const room = noRoomForMoves(me)
+    const moves: string[] = []
+    for (let i = 0; i < 3; i++) moves.push(await signMove(b))
+    await b.rows.chainRowsSettled()
+    for (let load = 0; load < 4; load++) await (await openTab()).rows.chainRowsSettled()
+    expect(kept()).toHaveLength(3)
+    room()
+    const c = await openTab()
+    await c.rows.chainRowsSettled()
+    expect(await rowIds()).toEqual([...me.chain.map((e) => e.id), ...moves])
+    expect(spareIds()).toEqual([])
+    expect(c.toast()).toBeNull()
+  })
+
+  it('and a move after each, with little room in localStorage: none is lost', async () => {
+    hooks.beforeSet = () => { if (kept().length >= 12) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError') }
+    const room = noRoomForMoves(me)
+    const moves: string[] = []
+    for (let load = 0; load < 10; load++) {
+      const t = await openTab()
+      moves.push(await signMove(t))
+      await t.rows.chainRowsSettled()
+    }
+    expect(kept()).toHaveLength(10)
+    room()
+    const c = await openTab()
+    await c.rows.chainRowsSettled()
+    expect(await rowIds()).toEqual([...me.chain.map((e) => e.id), ...moves])
+  })
+})
+
 describe('refused moves of two tabs', () => {
   it('one identity, both signed from the same head: the next load goes on with one and sets the other aside, and neither is lost', async () => {
     const a = await openTab()
@@ -259,6 +297,43 @@ describe('refused moves of two tabs', () => {
     await vi.waitFor(async () => expect(await asideIds(c)).toContain(other), SOON)
     await vi.waitFor(() => expect(spareIds()).toEqual([]), SOON)
     expect(c.S().forkNotice).toBeNull()
+    expect(c.toast()).toMatchObject({ label: '1 MOVE SET ASIDE', sticky: true })
+  })
+
+  it('the player is told how many were set aside, and nothing when none was', async () => {
+    const a = await openTab()
+    const b = await openTab()
+    const room = noRoomForMoves(me)
+    for (let i = 0; i < 3; i++) await signMove(a, 'x')
+    for (let i = 0; i < 2; i++) await signMove(b, 'y')
+    await a.rows.chainRowsSettled()
+    await b.rows.chainRowsSettled()
+    room()
+    const c = await openTab()
+    expect(c.toast()).toMatchObject({ label: '2 MOVES SET ASIDE', sticky: true })
+    await c.rows.chainRowsSettled()
+    await vi.waitFor(() => expect(spareIds()).toEqual([]), SOON)
+    const d = await openTab()
+    await d.rows.chainRowsSettled()
+    expect(d.toast()).toBeNull()
+  })
+
+  it('one the chain has gone on without is set aside, and the player is told', async () => {
+    const b = await openTab()
+    const room = noRoomForMoves(me)
+    await signMove(b, 'y')
+    await b.rows.chainRowsSettled()
+    // A build that does not know these records goes on without it.
+    const hidden = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!).filter((k) => k.startsWith(`${oldKey(me.pk)}:`)).map((k) => [k, localStorage.getItem(k)!])
+    for (const [k] of hidden) localStorage.removeItem(k)
+    room()
+    const old = await openTab()
+    const on = await signMove(old, 'x')
+    await old.rows.chainRowsSettled()
+    for (const [k, v] of hidden) localStorage.setItem(k, v)
+    const c = await openTab()
+    expect(c.S().prevEventId).toBe(on)
+    expect(c.toast()).toMatchObject({ label: '1 MOVE SET ASIDE', sticky: true })
   })
 
   it('one that cannot be set aside yet stays in the spare key for a load that can', async () => {

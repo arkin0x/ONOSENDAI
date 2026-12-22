@@ -30,6 +30,13 @@ export const ONE_EACH = 50
 const written = new Map<string, Map<string, string[]>>()
 let writes = 0
 
+/**
+ * The records other pages wrote, as this one last read them: a move in one is kept already, while it stands. Without
+ * this every load on a full disk would keep every move once more, until localStorage was full too. The old key is
+ * never one of them: a tab of an older build may empty it.
+ */
+const seen = new Map<string, Map<string, string[]>>()
+
 function parse(raw: string | null): NostrEvent[] {
   if (!raw) return []
   try {
@@ -58,7 +65,12 @@ function records(pubkey: string): Array<{ key: string; events: NostrEvent[] }> {
 /** The moves in the spare key, each once, every one after the move it follows. */
 export function readSpare(pubkey: string): NostrEvent[] {
   const byId = new Map<string, NostrEvent>()
-  for (const r of records(pubkey)) for (const e of r.events) byId.set(e.id, e)
+  const theirs = new Map<string, string[]>()
+  for (const r of records(pubkey)) {
+    for (const e of r.events) byId.set(e.id, e)
+    if (r.key !== oldKey(pubkey) && !written.get(pubkey)?.has(r.key)) theirs.set(r.key, r.events.map((e) => e.id))
+  }
+  seen.set(pubkey, theirs)
   if (byId.size < 2) return [...byId.values()]
   const after = new Map<string, NostrEvent[]>()
   const first: NostrEvent[] = []
@@ -105,7 +117,7 @@ export function lineFrom(head: string, moves: readonly NostrEvent[]): { line: No
 }
 
 /**
- * Keep these moves: each that none of this tab's records holds yet goes in one. `inHand` says what this tab's
+ * Keep these moves: each that is in no record yet, of this tab or of one it has read, goes in one. `inHand` says what this tab's
  * chain still holds: when there is no room, its own records of moves that are not (a respawn, a move that lost) make
  * some. False when localStorage has no room even so; what was kept before stays.
  */
@@ -113,9 +125,9 @@ export function keepSpare(pubkey: string, moves: readonly NostrEvent[], inHand: 
   const mine = written.get(pubkey) ?? new Map<string, string[]>()
   try {
     const kept = new Set<string>()
-    for (const [key, ids] of mine) {
+    for (const some of [mine, seen.get(pubkey)]) for (const [key, ids] of some ?? []) {
       // Removed by a load of another tab that has the moves safe, or cleared by the browser.
-      if (localStorage.getItem(key) === null) mine.delete(key)
+      if (localStorage.getItem(key) === null) some!.delete(key)
       else for (const id of ids) kept.add(id)
     }
     const add = moves.filter((e) => !kept.has(e.id))

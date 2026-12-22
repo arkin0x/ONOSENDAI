@@ -256,8 +256,8 @@ describe('TERRAIN on the stream: off until the box is measured', () => {
 })
 
 describe('what is read round a TERRAIN shot', () => {
-  it('on the stream, the drawn ring and every neighbour, whose crafted pieces join (125); on the site, lit, the rows over the sky too (175)', () => {
-    expect(readRing(BASE, false)).toHaveLength(125)
+  it('on the stream, only the drawn ring and its face neighbours (81); on the site, lit, every neighbour and the rows over the sky (175)', () => {
+    expect(readRing(BASE, false)).toHaveLength(81)
     expect(readRing(BASE, true)).toHaveLength(175)
   })
 

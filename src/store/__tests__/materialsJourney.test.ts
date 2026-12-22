@@ -6,7 +6,7 @@
 
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { generateSecretKey, nip19 } from 'nostr-tools'
 
 interface Disk { ls: Map<string, string>; idb: IDBFactory }
@@ -140,56 +140,89 @@ const CELLS: Array<[number, number, number]> = [[18, 20, 18], [19, 20, 18], [20,
 const IDS = [HULLPLATE, HULLPLATE, HULLPLATE, HULLPLATE, DARKGLASS]
 const standing = (app: App): number[] => CELLS.map((c) => app.w.blockCs(...c))
 
-beforeEach(() => { h.events.length = 0; h.sent.length = 0 })
-afterEach(async () => { await shut?.(); shut = null })
-
-it.each([['a new player', false], ['one with a full bag', true]])('%s: crafted by hand and with the Compiler, built with, reloaded, on a second device and on a version before materials', async (_, full) => {
+describe.each([['a new player', false], ['one with a full bag', true]])('%s', (_, full) => {
   const sk = generateSecretKey(), one = newDisk(sk), two = newDisk(sk), old = newDisk(sk), other = newDisk()
-  let app = await boot(one, true)
-  // Every slot of the bar taken and a great many carried.
-  if (full) for (const id of [3, 4, 5, 9, 11, 12, 13, 43, 192, 193]) app.T().carry(id, 500)
-  await craft(app, 'game:darkglass', true)
-  await craft(app, 'game:hullplate', true)
-  await craft(app, 'game:hullplate-bulk', false)
-  expect([app.count(HULLPLATE), app.count(DARKGLASS)]).toEqual([48, 3])
-  for (const c of CELLS) if (app.w.blockCs(...c)) mine(app, c)
-  CELLS.forEach((c, i) => place(app, c, IDS[i]))
-  expect([app.count(HULLPLATE), app.count(DARKGLASS)]).toEqual([44, 2])
-  if (full) expect(app.count(193)).toBe(500)
+  let app: App
+  // Each step goes on from the one before, so after one that fails the rest say nothing.
+  let broken = false
+  const step = (name: string, run: () => Promise<void>): void => it(name, async (ctx) => {
+    if (broken) ctx.skip()
+    broken = true
+    await run()
+    broken = false
+  }, 120_000)
+  const bag = (): number[] => [app.count(HULLPLATE), app.count(DARKGLASS)]
+  const soon = (check: () => void): Promise<void> => vi.waitFor(check, { timeout: 40_000 })
+  beforeAll(() => { h.events.length = 0; h.sent.length = 0 })
+  afterAll(async () => { await shut?.(); shut = null })
 
-  app = await boot(one, true)
-  expect(standing(app)).toEqual(IDS)
-  expect([app.count(HULLPLATE), app.count(DARKGLASS)]).toEqual([44, 2])
+  step('crafts by hand and with the Compiler, each prize taken once', async () => {
+    app = await boot(one, true)
+    // Every slot of the bar taken and a great many carried.
+    if (full) for (const id of [3, 4, 5, 9, 11, 12, 13, 43, 192, 193]) app.T().carry(id, 500)
+    await craft(app, 'game:darkglass', true)
+    await craft(app, 'game:hullplate', true)
+    await craft(app, 'game:hullplate-bulk', false)
+    expect(bag()).toEqual([48, 3])
+  })
 
-  app = await boot(two, true)
-  expect(h.events.filter((e) => e.kind === 33339).length).toBeGreaterThan(0)
-  await vi.waitFor(() => expect(standing(app)).toEqual(IDS), { timeout: 40_000 })
-  expect([app.count(HULLPLATE), app.count(DARKGLASS)]).toEqual([44, 2])
-  mine(app, CELLS[4])
-  expect(app.count(DARKGLASS)).toBe(3)
+  step('builds with them', async () => {
+    for (const c of CELLS) if (app.w.blockCs(...c)) mine(app, c)
+    CELLS.forEach((c, i) => place(app, c, IDS[i]))
+    expect(bag()).toEqual([44, 2])
+    if (full) expect(app.count(193)).toBe(500)
+  })
 
-  // The version before: it has no name for them, and keeps every one.
-  app = await boot(old, false)
-  await vi.waitFor(() => expect(standing(app).slice(0, 4)).toEqual(IDS.slice(0, 4)), { timeout: 40_000 })
-  expect((await import('../../lib/terrain/blocks')).blockName(HULLPLATE)).toBe('Unknown block')
-  expect([app.count(HULLPLATE), app.count(DARKGLASS)]).toEqual([44, 3])
-  mine(app, CELLS[3])
-  expect(app.count(HULLPLATE)).toBe(45)
-  place(app, CELLS[3], HULLPLATE)
-  mine(app, CELLS[3])
-  expect(app.count(HULLPLATE)).toBe(45)
+  step('has it all after a reload', async () => {
+    app = await boot(one, true)
+    expect(standing(app)).toEqual(IDS)
+    expect(bag()).toEqual([44, 2])
+  })
 
-  // Another player on that version sees it standing. Updated, the same device knows it by name.
-  app = await boot(other, false)
-  await vi.waitFor(() => expect(app.w.blockCs(...CELLS[0])).toBe(HULLPLATE), { timeout: 40_000 })
-  app = await boot(old, true)
-  expect((await import('../../lib/terrain/blocks')).blockName(HULLPLATE)).toBe('Hullplate')
-  expect([app.count(HULLPLATE), app.count(DARKGLASS)]).toEqual([45, 3])
+  step('has it all on a second device', async () => {
+    app = await boot(two, true)
+    expect(h.events.filter((e) => e.kind === 33339).length).toBeGreaterThan(0)
+    await soon(() => expect(standing(app)).toEqual(IDS))
+    expect(bag()).toEqual([44, 2])
+  })
 
-  // The first device again: what the others did, once.
-  app = await boot(one, true)
-  await vi.waitFor(() => expect([app.count(HULLPLATE), app.count(DARKGLASS)]).toEqual([45, 3]), { timeout: 40_000 })
-  // What was mined on the others is gone here too, so nothing can be mined twice.
-  await vi.waitFor(() => expect(standing(app)).toEqual([HULLPLATE, HULLPLATE, HULLPLATE, 0, 0]), { timeout: 40_000 })
-  if (full) expect(app.count(193)).toBe(500)
-}, 240_000)
+  step('mines a block of the first device\'s on the second, and has it', async () => {
+    mine(app, CELLS[4])
+    expect(app.w.blockCs(...CELLS[4])).toBe(0)
+    expect(bag()).toEqual([44, 3])
+  })
+
+  // It has no name for them, and keeps every one.
+  step('on the version before materials: sees them, mines one, places it, mines it back', async () => {
+    app = await boot(old, false)
+    await soon(() => expect(standing(app)).toEqual([...IDS.slice(0, 4), 0]))
+    expect((await import('../../lib/terrain/blocks')).blockName(HULLPLATE)).toBe('Unknown block')
+    expect(bag()).toEqual([44, 3])
+    mine(app, CELLS[3])
+    expect(bag()).toEqual([45, 3])
+    place(app, CELLS[3], HULLPLATE)
+    expect(bag()).toEqual([44, 3])
+    mine(app, CELLS[3])
+    expect(bag()).toEqual([45, 3])
+  })
+
+  step('another player on that version sees them standing, and is given none', async () => {
+    app = await boot(other, false)
+    await soon(() => expect(standing(app)).toEqual([...IDS.slice(0, 3), 0, 0]))
+    mine(app, CELLS[0])
+    expect(bag()).toEqual([0, 0])
+  })
+
+  step('that older version, updated, knows them by name', async () => {
+    app = await boot(old, true)
+    expect((await import('../../lib/terrain/blocks')).blockName(HULLPLATE)).toBe('Hullplate')
+    expect(bag()).toEqual([45, 3])
+  })
+
+  step('on the first device again: what the others did, once, and nothing to mine twice', async () => {
+    app = await boot(one, true)
+    await soon(() => expect(bag()).toEqual([45, 3]))
+    await soon(() => expect(standing(app)).toEqual([...IDS.slice(0, 3), 0, 0]))
+    if (full) expect(app.count(193)).toBe(500)
+  })
+})

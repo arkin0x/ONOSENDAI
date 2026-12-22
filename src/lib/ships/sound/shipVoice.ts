@@ -70,6 +70,11 @@ export interface ShipVoiceFlavor {
   burnTone?: readonly [number, number]
   burnFlutterHz?: number
   burnLevel?: number
+  /**
+   * A ship that can run out (the Sailfin, on its Glowcore): how the engine falters, Hz, as two beats that never line
+   * up. Low, it dips and sags a little; empty, it sputters, the whistle gone thin. Left out, the ship never starves.
+   */
+  starve?: { hz: number }
   /** How the afterburner catches and lets go: the first ship's low boom and falling sigh, or a canvas snapping full and a soft fall. */
   ignite?: 'boom' | 'snap'
 }
@@ -87,6 +92,8 @@ export interface VoiceInput {
   /** The slide right (above zero) or left, and up (above zero) or down, -1 to 1. */
   strafe: number
   lift: number
+  /** What it runs on running out: 0 or left out for plenty, 0.5 low, 1 empty. Heard only by a voice with a `starve`. */
+  starve?: number
 }
 
 export interface ShipVoice {
@@ -182,6 +189,10 @@ export function buildShipVoice(ac: BaseAudioContext, def: ShipVoiceDef, dest: Au
   const wobblePitch = fl.wobble ? gain(0) : null, wobbleAmp = fl.wobble ? gain(0) : null
   if (fl.wobble && wobblePitch && wobbleAmp) { const w = osc('sine', fl.wobble.hz); w.connect(wobblePitch); wobblePitch.connect(e1.detune); w.connect(wobbleAmp); wobbleAmp.connect(engOut.gain) }
 
+  // STARVING: two square beats that never line up, pulling the engine's level down in dips.
+  const starveAmp = fl.starve ? gain(0) : null
+  if (fl.starve && starveAmp) { const a = osc('square', fl.starve.hz), b = osc('square', fl.starve.hz * 1.37), half = gain(0.5); a.connect(half); b.connect(half); half.connect(starveAmp); starveAmp.connect(engOut.gain) }
+
   // RAILS: air over the hull, and the rails' thin metal note.
   const air = filter('bandpass', 400, 0.8), airOut = gain(0)
   const rail = filter('bandpass', def.railHz, fl.railQ ?? 30), railOut = gain(0)
@@ -271,12 +282,16 @@ export function buildShipVoice(ac: BaseAudioContext, def: ShipVoiceDef, dest: Au
       set(e1.frequency, engHz, t, 0.07); set(e2.frequency, engHz * spread, t, 0.07); set(e3.frequency, engHz, t, 0.07)
       set(e2.detune, 34 * strain, t, 0.08)
       set(engTone.frequency, (fl.engineOpen ?? 320) + 1500 * Math.pow(drive, 1.3) + 1500 * push + 1900 * b, t, 0.03)
-      set(engOut.gain, (0.02 + 0.1 * drive + 0.2 * push + 0.05 * b) * engLevel, t, 0.03)
+      const hungry = fl.starve ? clamp(v.starve ?? 0, 0, 1) : 0
+      const engGain = (0.02 + 0.1 * drive + 0.2 * push + 0.05 * b) * engLevel
+      // Starving, the level sits lower so the dips never push it under nothing, and the reeds sag.
+      set(engOut.gain, engGain * (1 - 0.45 * hungry), t, 0.03)
+      if (starveAmp) { set(starveAmp.gain, engGain * (hungry >= 1 ? 0.5 : 0.22 * hungry * 2) , t, 0.05); set(e2.detune, 34 * strain - 70 * hungry, t, 0.08) }
       if (fl.wobble && wobblePitch && wobbleAmp) { const idle = Math.max(0, 1 - 2.2 * drive) * (1 - b); set(wobblePitch.gain, 26 * fl.wobble.depth * idle, t, 0.1); set(wobbleAmp.gain, 0.012 * fl.wobble.depth * idle * engLevel, t, 0.1) }
       set(engLow.gain, 0.008 + 0.03 * drive, t, 0.06)
 
       set(air.frequency, 400 + 2600 * s, t, 0.12); set(airOut.gain, (0.24 * Math.pow(s, 1.3) + luff * Math.max(0, s - a)) * airLevel, t, 0.12)
-      set(rail.frequency, def.railHz * (1 + (def.railRise - 1) * s), t, 0.1); set(railOut.gain, 2.4 * Math.pow(s, 0.9) * railLevel, t, 0.12)
+      set(rail.frequency, def.railHz * (1 + (def.railRise - 1) * s), t, 0.1); set(railOut.gain, 2.4 * Math.pow(s, 0.9) * railLevel * (fl.starve && (v.starve ?? 0) >= 1 ? 0.3 : 1), t, 0.12)
 
       if (whistle && fl.whistle) set(whistle.frequency, def.railHz * fl.whistle * (1 + (def.railRise - 1) * s), t, 0.1)
       set(burnTone.frequency, burnBand[0] + burnBand[1] * b, t, 0.08); set(burnOut.gain, burnLevel * b, t, 0.06); set(flutterAmp.gain, 0.035 * b, t, 0.06)

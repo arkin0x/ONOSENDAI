@@ -669,6 +669,51 @@ describe('VIEW (owner, 2026-12-21)', () => {
     expect(useWalk.getState().gravity).toBe(true)
   })
 
+  it("the voice lives as long as the seat: VIEW, a drag, RECALL and GO, round after round, never let go and never started twice (owner's bug, 2026-12-22)", async () => {
+    const { registerShipLook, shipLook } = await import('../../lib/ships/flight')
+    const real = shipLook(SKIFF.id).sound
+    const calls = { enter: 0, exit: 0, dispose: 0, parked: 0, flown: 0 }
+    registerShipLook(SKIFF.id, { sound: { enter: () => { calls.enter++ }, exit: () => { calls.exit++ }, dispose: () => { calls.dispose++ }, update: (f) => { if (f.parked) calls.parked++; else calls.flown++ } } })
+    try {
+      await seated(true)
+      expect(calls.enter).toBe(1)
+      for (let round = 0; round < 3; round++) {
+        setThrottle(2)
+        frames(300)
+        // VIEW behind you, no drag: still at the controls.
+        if (!following()) pressView()
+        expect(following()).toBe(true)
+        frames(200)
+        expect(shipParked()).toBe(false)
+        // A drag: the free VIEW. Parked, still seated, and the voice is told so every frame.
+        const before = calls.parked
+        expect(openFreeView()).toBe('view')
+        expect(shipParked()).toBe(true)
+        frames(300)
+        expect(calls.parked).toBeGreaterThan(before)
+        // RECALL: the controls again.
+        const flown = calls.flown
+        recall()
+        expect(shipParked()).toBe(false)
+        frames(300)
+        expect(calls.flown).toBeGreaterThan(flown)
+        // GO: back in the seat's own view.
+        if (following()) pressView()
+        frames(200)
+        expect(useShip.getState().seated).toBe(SKIFF)
+        expect(shipParked()).toBe(false)
+        expect(calls).toMatchObject({ enter: 1, exit: 0, dispose: 0 })
+      }
+      // Getting out while parked: out once, nothing else.
+      if (!following()) pressView()
+      frames(100)
+      expect(openFreeView()).toBe('view')
+      expect(shipParked()).toBe(true)
+      exitShip()
+      expect(calls).toMatchObject({ enter: 1, exit: 1, dispose: 0 })
+    } finally { registerShipLook(SKIFF.id, { sound: real }) }
+  })
+
   it('a place opened from the seat parks it; its slot from a free VIEW does nothing, another slot gets you out', async () => {
     await seated()
     setThrottle(2)

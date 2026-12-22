@@ -39,7 +39,14 @@ export interface ShipSound {
   dispose(): void
   /** The audio nodes alive now: 0 when nobody is seated. */
   nodeCount(): number
+  /** How loud the voice is right now, read from the real graph (the level after its gate, 0 to about 1): for the checks. 0 with no voice. */
+  meter(): number
 }
+
+/** How loud a parked ship idles: seated, the camera away in a free VIEW (store/useShip.ts shipParked). */
+export const PARKED_LEVEL = 0.4
+/** How long before a seated ship with no voice tries for one again, ms. */
+const RETRY_MS = 1000
 
 /** How often the voice is sent the flight, a second: often enough to answer a small input at once. */
 const SEND_HZ = 30
@@ -61,26 +68,28 @@ export function voiceInputOf(s: ShipFlightState): VoiceInput {
   const speed = speedShare(s)
   // Flung about: turning, more so at speed.
   const strain = Math.min(1, (Math.abs(yaw) + 0.7 * Math.abs(pitch)) * (0.45 + 0.55 * speed))
-  return { speed, asked: askedShare(s), burn: clampTo(s.burn, 0, 1), turn: yaw, strain, strafe, lift }
+  return { speed, asked: askedShare(s), burn: clampTo(s.burn, 0, 1), turn: yaw, strain, strafe, lift, starve: s.fuelEmpty ? 1 : s.fuelLow ? 0.5 : 0 }
 }
 
-interface Live { ac: AudioContext; voice: ShipVoice; gate: GainNode; open: boolean; onState: () => void; onVisible: () => void; timer: ReturnType<typeof setTimeout> | null }
+interface Live { ac: AudioContext; voice: ShipVoice; gate: GainNode; open: boolean; hushed: boolean; meter: AnalyserNode | null; onState: () => void; onVisible: () => void; timer: ReturnType<typeof setTimeout> | null }
 
 /** A ship's sound. `def` is what makes it that ship's. */
 export function makeShipSound(def: ShipVoiceDef = FIRST_SHIP_VOICE): ShipSound {
   let live: Live | null = null
   let last: VoiceInput | null = null
-  let sentAt = -1, gatedAt = -1
+  let sentAt = -1, gatedAt = -1, triedAt = -Infinity
+  /** Parked: the voice idles quietly. */
+  let hushed = false
 
   const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now())
 
   const gate = (l: Live, force = false): void => {
     const open = shipSoundAllowed()
-    if (open === l.open && !force) return
-    l.open = open
+    if (open === l.open && hushed === l.hushed && !force) return
+    l.open = open; l.hushed = hushed
     const t = l.ac.currentTime
     l.gate.gain.cancelScheduledValues(t)
-    l.gate.gain.setTargetAtTime(open ? 1 : 0, t, 0.04)
+    l.gate.gain.setTargetAtTime(open ? (hushed ? PARKED_LEVEL : 1) : 0, t, hushed ? 0.25 : 0.04)
   }
 
   const end = (): void => {
@@ -93,9 +102,10 @@ export function makeShipSound(def: ShipVoiceDef = FIRST_SHIP_VOICE): ShipSound {
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', l.onVisible)
     l.voice.stop()
     try { l.gate.disconnect() } catch { /* gone */ }
+    try { l.meter?.disconnect() } catch { /* gone */ }
   }
 
-  return {
+  const api: ShipSound = {
     enter(state) {
       if (live) {
         // Back in before the last exit had wound down: start clean.
@@ -110,7 +120,7 @@ export function makeShipSound(def: ShipVoiceDef = FIRST_SHIP_VOICE): ShipSound {
       g.connect(ac.destination)
       const voice = buildShipVoice(ac, def, g)
       const l: Live = {
-        ac, voice, gate: g, open: false, timer: null,
+        ac, voice, gate: g, open: false, hushed: false, meter: null, timer: null,
         // Running again after the browser held it back: the gate and the flight are sent again, on the new clock.
         onState: () => { if (live === l && ac.state === 'running') { gate(l, true); if (last) voice.input(last) } },
         onVisible: () => { if (live !== l) return; gate(l); if (document.visibilityState === 'visible') wakeAudio(ac) },
@@ -121,9 +131,21 @@ export function makeShipSound(def: ShipVoiceDef = FIRST_SHIP_VOICE): ShipSound {
       gate(l, true)
       if (state) { last = voiceInputOf(state); voice.input(last) }
       voice.enter()
-      sentAt = gatedAt = now()
+      sentAt = gatedAt = triedAt = now()
     },
     update(state) {
+      // THE SAFETY NET (owner's bug, 2026-12-22: back from a free VIEW the ship was silent until a reload). Whoever is
+      // seated has a voice: with none (let go by something else, a first enter that failed, one stopped by an error),
+      // or one on a context that is closed or no longer the app's, it comes up again. Asked at most once a second.
+      hushed = state.parked === true
+      const ac = live ? audioContext() : null
+      if (state.seated && (!live || (!live.timer && (live.voice.stopped || live.ac.state === 'closed' || (ac !== null && ac !== live.ac))))) {
+        const t = now()
+        if (t - triedAt < RETRY_MS) return
+        triedAt = t
+        api.enter(state)
+        if (!live) return
+      }
       const l = live
       if (!l || l.timer) return
       const t = now()
@@ -142,8 +164,21 @@ export function makeShipSound(def: ShipVoiceDef = FIRST_SHIP_VOICE): ShipSound {
       l.timer = setTimeout(() => { if (live === l) end() }, Math.ceil(tail * 1000) + 100)
     },
     dispose() { end() },
-    nodeCount() { return live ? live.voice.nodeCount() + 1 : 0 },
+    nodeCount() { return live ? live.voice.nodeCount() + 1 + (live.meter ? 1 : 0) : 0 },
+    meter() {
+      const l = live
+      if (!l) return 0
+      try {
+        if (!l.meter) { l.meter = l.ac.createAnalyser(); l.meter.fftSize = 2048; l.gate.connect(l.meter) }
+        const buf = new Float32Array(l.meter.fftSize)
+        l.meter.getFloatTimeDomainData(buf)
+        let sum = 0
+        for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i]
+        return Math.sqrt(sum / buf.length)
+      } catch { return 0 }
+    },
   }
+  return api
 }
 
 /** The first ship's sound: what the flight side drives while its pilot is seated. */

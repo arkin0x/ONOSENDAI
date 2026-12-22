@@ -74,6 +74,7 @@ async function world(label, view = { width: 1000, height: 700 }, phone = false) 
       }
       note(st.getState()); st.subscribe(note)
       import('/src/store/useToast.ts').then(({ useToast }) => { let last = null; useToast.subscribe((s) => { const x = s.toast; const text = x ? `${x.label}. ${x.meta ?? ''}` : null; if (text && text !== last) window.__said(text); last = text }) })
+      import('/src/store/useWalk.ts').then(({ useWalk }) => { window.__walk = useWalk })
       import('/src/store/useTutorial.ts').then(({ useTutorial }) => { if (useTutorial.getState().active) useTutorial.getState().end('skipped') }).catch(() => {})
     }, 20)
   }, [pk, nsec])
@@ -100,6 +101,9 @@ async function world(label, view = { width: 1000, height: 700 }, phone = false) 
     const tab = { name, page: await w.ctx.newPage(), closed: false }
     w.tabs = w.tabs.filter((t) => t.name !== name).concat(tab)
     tab.page.on('pageerror', (e) => w.errors.push(`${name}: ${e.message}`))
+    let loads = 0
+    tab.page.on('framenavigated', (f) => { if (f === tab.page.mainFrame() && loads++ > 0) log(`   ${label} tab ${name} loaded again`) })
+    tab.page.on('console', (m) => { if (/reload|optimized/i.test(m.text())) log(`   ${label} tab ${name} console: ${m.text().slice(0, 160)}`) })
     await tab.page.routeWebSocket(/.*/, (ws) => {
       if (LOCAL.test(ws.url())) { ws.connectToServer(); return }
       if (w.down) { ws.close({ code: 1001, reason: 'off' }).catch(() => {}); return }
@@ -140,9 +144,15 @@ async function world(label, view = { width: 1000, height: 700 }, phone = false) 
   w.close = async (tab) => { tab.closed = true; await tab.page.close(); w.tabs = w.tabs.filter((t) => t !== tab) }
   return w
 }
-const ready = (tab) => tab.page.waitForFunction(() => !!window.__store, null, { timeout: 120_000 })
+const ready = (tab) => tab.page.waitForFunction(() => !!window.__store && !!window.__walk, null, { timeout: 120_000 })
+/** Asked of the page; asked again when the page was loaded anew under the question. Only for what changes nothing. */
+async function ask(tab, fn, arg) {
+  for (let i = 0; ; i++) {
+    try { return await tab.page.evaluate(fn, arg) } catch (e) { if (i > 4 || tab.closed || !/garbage collected|context was destroyed|undefined \(reading/.test(e.message)) throw e; await sleep(500); await ready(tab) }
+  }
+}
 
-const state = (tab) => tab.page.evaluate(async () => {
+const state = (tab) => ask(tab, async () => {
   const s = window.__store.getState()
   const rows = await import('/src/lib/chainStore.ts')
   return {
@@ -152,7 +162,7 @@ const state = (tab) => tab.page.evaluate(async () => {
 })
 const until = async (tab, pred, ms) => { const end = Date.now() + ms; for (;;) { const s = await state(tab); if (pred(s)) return s; if (Date.now() > end) return null; await sleep(200) } }
 /** A hop pressed; the app starts in WALK, which is left first. */
-const press = (tab, axis = 'x', dir = 1) => tab.page.evaluate(async ([axis, dir]) => { if (window.__store.getState().walking) (await import('/src/store/useWalk.ts')).useWalk.getState().exit(); const s = window.__store.getState(); s.moveCursor({ axis, dir }); void s.commit() }, [axis, dir])
+const press = (tab, axis = 'x', dir = 1) => tab.page.evaluate(([axis, dir]) => { if (window.__store.getState().walking) window.__walk.getState().exit(); const s = window.__store.getState(); s.moveCursor({ axis, dir }); void s.commit() }, [axis, dir])
 /** A press, and what came of it: a move signed, or the words it was refused with. */
 async function hop(tab, axis = 'x', dir = 1, ms = 60_000) {
   const had = new Set((await state(tab)).ids)
@@ -241,16 +251,16 @@ const cases = {
     const leave = (t) => t.page.evaluate(async () => (await import('/src/store/useWalk.ts')).useWalk.getState().exit({ land: true }))
     const steps = async (t, names) => { for (const n of names) { await t.page.evaluate(async (n) => (await import('/src/store/useWalk.ts')).useWalk.getState().press(n), n); await sleep(250) } await t.page.evaluate(async () => (await import('/src/store/useWalk.ts')).useWalk.getState().settle()) }
     const n0 = chain(w).length
-    log('   A walks', await enter(a)); await steps(a, ['forward', 'forward', 'left']); await sleep(8000); await leave(a); await inStep(w)
-    log('   B walks', await enter(b)); await steps(b, ['forward', 'right', 'forward']); await sleep(8000); await leave(b)
+    log('   A walks', await enter(a)); await steps(a, ['away', 'away', 'left']); await sleep(8000); await leave(a); await inStep(w)
+    log('   B walks', await enter(b)); await steps(b, ['away', 'right', 'away']); await sleep(8000); await leave(b)
     await compare(w, 'WALK in turn')
     ok('WALK in turn: both walks made moves', chain(w).length >= n0 + 2, `${chain(w).length - n0} moves`)
     await Promise.all([enter(a), enter(b)])
-    await Promise.all([steps(a, ['forward', 'left', 'forward', 'left']), steps(b, ['back', 'right', 'back', 'right'])])
+    await Promise.all([steps(a, ['away', 'left', 'away', 'left']), steps(b, ['toward', 'right', 'toward', 'right'])])
     await sleep(12_000); await Promise.all([leave(a), leave(b)])
     await compare(w, 'WALK in both at once')
     await enter(a)
-    await Promise.all([steps(a, ['forward', 'forward', 'left', 'left']), hop(b, 'y')])
+    await Promise.all([steps(a, ['away', 'away', 'left', 'left']), hop(b, 'y')])
     await sleep(8000); await leave(a)
     await compare(w, 'WALK in one, a hop in the other')
   },

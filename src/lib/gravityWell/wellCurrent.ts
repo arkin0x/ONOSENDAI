@@ -8,7 +8,7 @@
  *
  * | What | How |
  * |---|---|
- * | how much of it | with the pull on you as your last step had it (wellField.ts `pulls`), and only while you move: at rest it is gone |
+ * | how much of it | from nothing, in step with the pull on you as your last step had it (wellField.ts `pulls`), or with what the wells pull together at your eye where that is less (between two that pull against each other); only while you move: at rest it is gone |
  * | where a streak begins | up to BACK_MAX gibsons up the current from your eye, CLEAR to WIDE to the side of it; IN_VIEW of them where you look across the current, to either side of the middle of the view, so none crosses your aim and you see them on a narrow screen too |
  * | where it ends | at the core's surface, or after LIFE seconds, faded out |
  *
@@ -44,7 +44,7 @@ const CORE_FADE = 2.2
 /** The speed you count as moving at, gibsons a second, and how fast the whole of it comes and goes (a time constant, s). */
 export const MOVING = 0.6
 const EASE_S = 0.2
-/** A pull this strong, in g, shows it whole. */
+/** A pull this strong, in g, shows it whole; a weaker one, its share. */
 const FULL_PULL = 0.7
 /** A jump of the point it is measured from longer than this is not a step: every streak is let go. */
 const TELEPORT = 48
@@ -120,7 +120,11 @@ export class WellCurrent {
    * go; `eye` is your eye, `field` measured from `base`. False when there is nothing to draw.
    */
   step(field: WellField, plane: number, eye: V3, pull: number, speed: number, dt: number): boolean {
-    const want = pull > 0 && speed > MOVING ? 0.45 + 0.55 * Math.min(1, pull / FULL_PULL) : 0
+    let want = 0
+    if (pull > 0 && speed > MOVING) {
+      field.gravityAt(eye, plane, this.none, this.G)
+      want = Math.min(1, Math.min(pull, Math.sqrt(this.G[0] * this.G[0] + this.G[1] * this.G[1] + this.G[2] * this.G[2])) / FULL_PULL)
+    }
     this.show += (want - this.show) * (1 - Math.exp(-dt / EASE_S))
     this.live = 0
     if (want === 0 && this.show < 0.01) { if (this.show !== 0) this.clear(); return false }

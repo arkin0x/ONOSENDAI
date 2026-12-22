@@ -211,19 +211,23 @@ describe('the red triangle while a well pulls you (owner, 2026-12-20: "I want a 
   const one = (id: string, cores: number): Well => ({ owner: me, id, at: { ...AIM.at, x: AIM.at.x + BigInt(cores) }, plane: 0, cores, strength: '1', placed: 1, createdAt: 1, out: false })
   const wells = [one('a', 1), one('b', 2), one('c', 4)]
   const marks = (m: { all: () => Array<{ type: string; props: Record<string, unknown> }> }, cls: string): number => m.all().filter((h) => h.type === 'svg' && String(h.props.className).includes('pullmark') && String(h.props.className).includes(cls)).length
+  const pull = (by: Well[], warn = true): void => { const keys = new Set(by.map(wellKey)); useWellPull.setState({ wells: keys, warned: warn ? keys : new Set() }) }
   const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 5))
   // Names and pictures are the profiles' own, and would ask a relay.
   const ask = useProfiles.getState().request
   beforeEach(() => { useProfiles.setState({ request: () => {} }); useTutorial.setState({ active: false }); useGravityWells.setState({ owners: [{ owner: me, wells }], off: new Set() }) })
-  afterEach(() => { useProfiles.setState({ request: ask }); setStatusPanel('auroras', false); useGravityWells.setState({ owners: [] }); useWellPull.setState({ wells: new Set() }) })
+  afterEach(() => { useProfiles.setState({ request: ask }); setStatusPanel('auroras', false); useGravityWells.setState({ owners: [] }); pull([]) })
 
   it('on the chip while any well pulls you, and gone when none does; the chip says so to a screen reader', async () => {
     const m = await mount(createElement(AuroraChip))
     const chip = (): string => String(m.all().find((h) => String(h.props.className).includes('statchip--aurora '))?.props['aria-label'])
     expect([marks(m, 'statchip__pull'), chip().includes('being pulled')]).toEqual([0, false])
-    useWellPull.setState({ wells: new Set([wellKey(wells[1])]) }); await settle()
+    pull([wells[1]]); await settle()
     expect([marks(m, 'statchip__pull'), chip().includes('being pulled')]).toEqual([1, true])
-    useWellPull.setState({ wells: new Set() }); await settle()
+    // On a core: it still counts, and there is nothing to warn of (wellPull.ts).
+    pull([wells[1]], false); await settle()
+    expect([marks(m, 'statchip__pull'), chip().includes('being pulled')]).toEqual([0, false])
+    pull([]); await settle()
     expect(marks(m, 'statchip__pull')).toBe(0)
     await m.unmount()
   })
@@ -233,7 +237,7 @@ describe('the red triangle while a well pulls you (owner, 2026-12-20: "I want a 
     setStatusPanel('auroras', true); await settle()
     const places = () => m.all().filter((h) => h.props.className === 'welllist__pull')
     expect(places().map((h) => h.children.length)).toEqual([0, 0, 0])
-    useWellPull.setState({ wells: new Set([wellKey(wells[0]), wellKey(wells[2])]) }); await settle()
+    pull([wells[0], wells[2]]); await settle()
     expect(places().map((h) => h.children.length)).toEqual([1, 0, 1])
     expect(places().map((h) => h.props['aria-label'])).toEqual(['Pulling you', undefined, 'Pulling you'])
     await m.unmount()
@@ -248,9 +252,17 @@ describe('the red triangle while a well pulls you (owner, 2026-12-20: "I want a 
     // Three wells in the room: none reaches, one, two, all three.
     expect(plus().hidden).toBe(true)
     for (const [n, text, hidden] of [[1, '+1', true], [2, '+1', false], [3, '+2', false], [0, '+1', true]] as const) {
-      useWellPull.setState({ wells: new Set(wells.slice(0, n).map(wellKey)) }); await settle()
+      pull(wells.slice(0, n)); await settle()
       expect(plus()).toEqual({ text, hidden })
     }
+    // One well set to 2X, or picked up: as it was it still pulls while it eases out, and is not counted a second time.
+    const strong: Well = { ...wells[0], strength: '2' }
+    useGravityWells.setState({ owners: [{ owner: me, wells: [strong, wells[1], wells[2]] }] })
+    pull([wells[0], strong]); await settle()
+    expect([plus().hidden, marks(m, 'statchip__pull')]).toEqual([true, 1])
+    useGravityWells.setState({ owners: [{ owner: me, wells: [wells[1], wells[2]] }] })
+    pull([wells[0], wells[1]]); await settle()
+    expect([plus().hidden, marks(m, 'statchip__pull')]).toEqual([true, 1])
     await m.unmount()
   })
 

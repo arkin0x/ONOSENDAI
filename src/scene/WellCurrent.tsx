@@ -23,7 +23,7 @@ import { wellField, wellHold, wellWalker } from '../store/wellHold'
 /** How many streaks, and on a touch screen. */
 export const STREAKS = 180
 export const STREAKS_TOUCH = 120
-/** The strongest a streak ever is. */
+/** How strong the streaks are: the one number to turn them up or down by, all of them alike. */
 const ALPHA = 0.8
 
 const VERTEX = `
@@ -90,7 +90,7 @@ export function WellCurrent({ axes }: { axes: ViewAxes }): JSX.Element {
     const material = new ShaderMaterial({
       vertexShader: VERTEX, fragmentShader: FRAGMENT,
       uniforms: { uPx: { value: 0 }, uWide: { value: HALF_WIDTH } },
-      transparent: true, depthWrite: false, side: DoubleSide, toneMapped: false, fog: false, ...CRISP_LINE_BLEND,
+      transparent: true, depthWrite: false, side: DoubleSide, forceSinglePass: true, toneMapped: false, fog: false, ...CRISP_LINE_BLEND,
     })
     return { current, geometry, material, head, tail, alpha, back: new Matrix4(), eye: new Vector3(), look: new Vector3(), at: vec3(), was: { base: null as Position | null, anchor: null as Position | null, zoom: NaN, axes: null as ViewAxes | null } }
   }, [])

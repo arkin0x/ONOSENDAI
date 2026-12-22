@@ -92,6 +92,23 @@ describe('the streaks', () => {
     expect(c.step(f, 0, eye, 0.6, 0, DT)).toBe(false)
   })
 
+  it('grow from nothing with the pull, with no step on the way, and a pull that cancels out shows nothing', () => {
+    // Walking in from the edge of a well's reach: how strongly they show once settled at each place.
+    let was = 0
+    for (let d = 31.9; d > 8; d -= 0.3) {
+      const f = well(d)
+      const c = new WellCurrent(16, rand(3))
+      c.rebase(AT)
+      const pull = Math.min(1, (32 - d) / 31)
+      for (let i = 0; i < 150; i++) c.step(f, 0, eye, pull, 5, DT)
+      if (was === 0) expect(c.show).toBeLessThan(0.02)
+      expect(c.show).toBeGreaterThanOrEqual(was - 1e-6)
+      expect(c.show - was).toBeLessThan(0.03)
+      was = c.show
+    }
+    expect(was).toBeGreaterThan(0.95)
+  })
+
   it('stay where they are when you cross into the next gibson, and are let go when you are somewhere else', () => {
     const f = well(20)
     const c = new WellCurrent(64, rand(9))

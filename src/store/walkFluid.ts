@@ -1435,7 +1435,7 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
   easeUp(b.up, wellScratch.G, wellEase)
   wellView.up.set(b.up)
   wellView.turned = true
-  tellPull()
+  tellPull(dt)
 }
 
 /** What is held now (or a tap's nudge), laid across the walker's up, gibsons a second, into the step's wish. */

@@ -210,7 +210,7 @@ const strengthWord = (s: Strength): string => `${s}X`
 
 /** The mark beside a well in the list while it pulls you. Its place is there always. */
 function PullMark({ w }: { w: Well }): JSX.Element {
-  const pulls = useWellPull((s) => s.wells.has(wellKey(w)))
+  const pulls = useWellPull((s) => s.warned.has(wellKey(w)))
   return (
     <span className="welllist__pull" role={pulls ? 'img' : undefined} aria-label={pulls ? 'Pulling you' : undefined} title={pulls ? 'Pulling you' : undefined}>
       {pulls && <TriangleAlert className="pullmark" size={18} strokeWidth={2} aria-hidden />}
@@ -359,8 +359,11 @@ export function AuroraChip(): JSX.Element | null {
   const wellRoom = useGravityWells((s) => s.room?.lookupId ?? '')
   useGravityWells((s) => s.version)
   // The wells that reach you now, by the walk itself: what the chip counts, and its warning while there is one.
-  const reaching = useWellPull((s) => s.wells.size)
-  const pulled = reaching > 0
+  // A well just changed or picked up still pulls while it eases out: the triangle says so, the number counts only wells listed.
+  // On a core you have arrived: the well still counts, and the triangle is out (wellPull.ts).
+  const pulls = useWellPull((s) => s.wells)
+  const pulled = useWellPull((s) => s.warned.size > 0)
+  const reaching = wellOwners.reduce((n, o) => n + o.wells.filter((w) => pulls.has(wellKey(w))).length, 0)
   const open = useStatusPanelOpen('auroras')
   const [picking, setPicking] = useState(false)
   const wrap = useRef<HTMLDivElement>(null)

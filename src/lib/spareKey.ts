@@ -344,6 +344,11 @@ export function handedRival(pubkey: string, event: NostrEvent): string | null {
   return null
 }
 
+/** Whether this tab handed this move to a relay since the page was loaded. */
+export function handedHere(id: string): boolean {
+  return handed.has(id)
+}
+
 /**
  * This move is about to be handed to a relay: noted before it is, because it may arrive though no answer comes.
  * `inRows`: the rows hold it, so no record does.

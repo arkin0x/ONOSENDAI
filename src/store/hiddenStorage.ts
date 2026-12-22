@@ -14,10 +14,11 @@
  * identity, and onosendai:door-secrets. They are FROZEN: this build never writes
  * or deletes them. On every load, what they hold that the database does not is
  * added by id, in one transaction, and read back and compared before the database
- * is used. That one step is the first move, its resume after a crash, the same
- * move from a second tab, and the merge of what a stale tab of an older build
- * wrote since. A row here is never overwritten, and tombstones keep off what was
- * taken off here.
+ * is used. Until they compare the same they are marked, and a load that finds the
+ * mark adds and compares them again (lib/hiddenDb.ts). That one step is the first
+ * move, its resume after a crash, the same move from a second tab, and the merge of
+ * what a stale tab of an older build wrote since. A row here that has been compared
+ * is never overwritten, and tombstones keep off what was taken off here.
  *
  * TABS. Writes are per row, so nothing overwrites a whole list. After each commit a
  * BroadcastChannel names what changed and other tabs read those records back.
@@ -25,7 +26,7 @@
 
 import type { MyDeployment } from './useShards'
 import { kvGet, kvKeys, kvRemove, kvSet } from '../lib/kvStore'
-import { addMissing, commit, HIDDEN_DB, openHiddenDb, probe, readClosed, readEverything, readSome, type Change, type ClosedRecord, type RowRecord, type SecretRecord } from '../lib/hiddenDb'
+import { addMissing, commit, confirm, HIDDEN_DB, openHiddenDb, probe, readClosed, readEverything, readSome, rowId, type Change, type ClosedRecord, type RowRecord, type SecretRecord } from '../lib/hiddenDb'
 
 export const BARE_KEY = 'onosendai:deployments'
 const DELETED_KEY = 'onosendai:deployments-deleted'
@@ -651,14 +652,18 @@ async function decide(): Promise<HiddenStorage> {
     const added = await addMissing(d, from.rows, from.secrets, from.gone, closedFromLocalStorage())
     const all = await readEverything(d)
     // Read back and compared, byte for byte, before anything is read from here.
-    const held = new Map(all.rows.map((r) => [`${r.bucket}\0${r.key}`, r.json]))
+    // A row no longer pending is another tab's: compared, and perhaps changed since, there.
+    const held = new Map(all.rows.map((r) => [rowId(r), r.json]))
     const heldSecrets = new Map(all.secrets.map((r) => [`${r.owner}\0${r.doorId}`, r.secret]))
-    for (const r of added.rows) if (held.get(`${r.bucket}\0${r.key}`) !== r.json) throw new Error('a row did not read back')
+    for (const r of added.rows) if (held.get(rowId(r)) !== r.json && (all.pending.has(rowId(r)) || !held.has(rowId(r)))) throw new Error('a row did not read back')
     for (const r of added.secrets) if (heldSecrets.get(`${r.owner}\0${r.doorId}`) !== r.secret) throw new Error('a door secret did not read back')
     const heldClosed = new Set(all.closed.map((r) => `${r.owner}\0${r.doorId}`))
     for (const r of added.closed) if (!heldClosed.has(`${r.owner}\0${r.doorId}`)) throw new Error('a closed door did not read back')
     // Read back: what local mode took off is tombstoned now, so its list need not replay.
     for (const name of localBuckets()) { try { kvRemove(goneKey(name)) } catch { /* the next load tries again */ } }
+    if (expired) { d.close(); return 'local' }
+    // Not in time to be settled, they stay pending: the same again at the next load, and an edit settles its own row.
+    await confirm(d, added).catch(() => undefined)
     if (expired) { d.close(); return 'local' }
     const view = new Map<string, Map<string, Entry>>()
     for (const r of all.rows) {

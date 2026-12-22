@@ -150,7 +150,12 @@ for (const size of process.env.MEASURE ? [] : SIZES) {
   await page.waitForTimeout(5500)
   // All in the page, so nothing waits on this script: a tine touched, and 300 ms on, still sounding, `how` is done.
   const quiet = async (what, how) => {
-    await page.evaluate(async () => { window.__leave = (await import('/src/store/padMode.ts')).leaveTerrain })
+    await page.evaluate(async () => {
+      const [pad, t, v, voice] = await Promise.all([import('/src/store/padMode.ts'), import('/src/store/useTerrain.ts'), import('/src/store/useVoidsiren.ts'), import('/src/lib/voidsiren/voice.ts')])
+      // What is so the moment GO is left: a player past the tour is brought straight back to it (store/mainOrView.ts).
+      window.__leave = () => { pad.leaveTerrain(); window.__left = { inGo: t.useTerrain.getState().active, sounding: voice.voiceOpen() } }
+      window.__state = () => ({ raised: v.voidsirenPlaying(), sounding: voice.voiceOpen(), tines: !!document.querySelector('.voidsiren__play') })
+    })
     await page.evaluate(([x, y, kind]) => {
       const el = document.querySelector('.voidsiren__fan polygon')
       for (const t of ['pointerdown', 'pointerup']) el.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerId: 78, clientX: x, clientY: y }))
@@ -189,9 +194,18 @@ for (const size of process.env.MEASURE ? [] : SIZES) {
   check(size.name, 'back in GO it is still down, and silent', await down() && (await page.evaluate(() => window.__listen(400))).top < 0.0005)
   await up()
   await quiet('GO left altogether: every note stops', 'leave')
+  const left = await page.evaluate(() => window.__left)
+  check(size.name, 'the moment GO is left it is out of GO and its voice is closed', !Object.values(left).some(Boolean), JSON.stringify(left))
   await page.waitForTimeout(1500)
-  const out = await page.evaluate(async () => ({ inGo: (await import('/src/store/useTerrain.ts')).useTerrain.getState().active, raised: (await import('/src/store/useVoidsiren.ts')).voidsirenPlaying(), tines: !!document.querySelector('.voidsiren__play'), drawn: !!document.querySelector('.terrain-held--voidsiren') }))
-  check(size.name, 'out of GO it is put away', !Object.values(out).some(Boolean), JSON.stringify(out))
+  const later = await page.evaluate(() => window.__state())
+  check(size.name, 'back in GO by itself, it is lowered and silent', !Object.values(later).some(Boolean) && (await page.evaluate(() => window.__listen(400))).top < 0.0005, JSON.stringify(later))
+  // A way out that stays out: GO left with the workshop open, which nothing brings you back from until it is closed.
+  await up()
+  await press14()
+  await page.evaluate(async () => { (await import('/src/store/useWorkshop.ts')).useWorkshop.getState().openWorkshop(); window.__leave() })
+  await page.waitForTimeout(1500)
+  const out = await page.evaluate(async () => ({ inGo: (await import('/src/store/useTerrain.ts')).useTerrain.getState().active, ...window.__state(), drawn: !!document.querySelector('.terrain-held--voidsiren') }))
+  check(size.name, 'out of GO it is put away', !Object.values(out).some(Boolean) && (await page.evaluate(() => window.__listen(400))).top < 0.0005, JSON.stringify(out))
   const all = await kept(page)
   check(size.name, 'nothing of it is kept on the device', !/\b1010\b/.test(all.replace(/"[0-9a-f]{64,}"/g, '')) && !/voidsiren/i.test(all), /voidsiren/i.test(all) ? 'its name is there' : (all.match(/.{60}\b1010\b.{40}/) ?? [''])[0])
   check(size.name, 'nothing sent names it', !/voidsiren|\b1010\b/i.test(JSON.stringify(sent.map((e) => [e.kind, e.tags, e.content]))), `${sent.length} tried`)

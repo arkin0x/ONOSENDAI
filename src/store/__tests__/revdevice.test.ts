@@ -237,7 +237,7 @@ describe('random runs', () => {
     const rnd = (): number => { state = (state * 1664525 + 1013904223) >>> 0; return state / 4294967296 }
     world.rnd = rnd
     let runs = 0, signed = 0, out = 0, asides = 0, forks = 0, dead = 0, asked = 0
-    const until = Date.now() + 200_000; const MODE = 'device'
+    const until = Date.now() + 230_000; const MODE = 'device'
     while (Date.now() < until) {
       runs++
       localStorage.clear(); localStorage.setItem('onosendai:live', '0'); ;(globalThis as { indexedDB?: IDBFactory }).indexedDB = new IDBFactory()

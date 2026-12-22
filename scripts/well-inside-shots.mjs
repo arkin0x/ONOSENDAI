@@ -21,6 +21,10 @@ const FREE = process.env.FREE === '1'
 const STANDS = (process.env.STANDS ?? 'top').split(',')
 const LOOKS = (process.env.LOOKS ?? '0,40,50,60,80').split(',').map(Number)
 const WHENS = (process.env.WHEN ?? 'before,after').split(',')
+/** 1: through your own eyes, VIEW not pressed. */
+const FIRST = process.env.FIRST === '1'
+/** How many pictures to take while W is held, after each look. */
+const STEPS = Number(process.env.STEPS ?? '0')
 mkdirSync(OUT, { recursive: true })
 let bad = 0
 
@@ -35,13 +39,15 @@ async function open(W, when) {
   })
   const page = await ctx.newPage()
   page.on('pageerror', (e) => { bad++; console.log('page error', e.message) })
-  if (when === 'before') {
+  if (when !== 'after') {
     const was = async (glob, from, to) => page.route(glob, async (route) => {
       const r = await route.fetch(); const text = await r.text(); const body = text.replace(from, to)
       if (body === text) { bad++; console.log('could not take out', String(from)) }
       await route.fulfill({ response: r, body })
     })
-    await was(/scene\/GravityWells\.tsx/, 'const k2 = depth * seen', 'const k2 = Math.min(1, Math.max(0, (1.04 - d / rc) / 0.08))')
+    if (when === 'before') await was(/scene\/GravityWells\.tsx/, 'const k2 = depth * seen', 'const k2 = Math.min(1, Math.max(0, (1.04 - d / rc) / 0.08))')
+    // The reflection kept until the camera is in the core.
+    if (when === 'kept') await was(/scene\/wellMirror\.ts/, 'd > rc * 1.05', 'd > rc')
   }
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
@@ -88,7 +94,7 @@ for (const W of WIDTHS.length ? WIDTHS.map(Number) : [390, 1440]) for (const sta
       const w = (await import('/src/store/useWalk.ts')).useWalk; w.getState().setGravity(stand !== 'in'); w.getState().enter()
     }, [cores, stand])
     await page.waitForTimeout(12000)
-    await page.evaluate(async () => (await import('/src/store/viewToggle.ts')).pressView())
+    if (!FIRST) await page.evaluate(async () => (await import('/src/store/viewToggle.ts')).pressView())
     await page.waitForTimeout(4000)
     const read = () => page.evaluate(async () => {
       const { followCam } = await import('/src/scene/followCam.ts'); const { wellWalker } = await import('/src/store/wellHold.ts')
@@ -96,11 +102,11 @@ for (const W of WIDTHS.length ? WIDTHS.map(Number) : [390, 1440]) for (const sta
       const { walkerUp } = await import('/src/scene/wellRoll.ts'); const { mirrorWellsForTest } = await import('/src/scene/wellMirror.ts')
       const w = mirrorWellsForTest().find((x) => x.shown), cam = window.__camera
       const swirl = () => { let k = 0; window.__scene?.traverse((o) => { if (o.material?.uniforms?.uInside && o.visible && o.parent.visible) k = two(o.material.uniforms.uInside.value) }); return window.__scene ? k : null }
-      const up = walkerUp(followCam.eye.clone()), look = up.clone().set(0, 0, -1).applyQuaternion(followCam.head)
+      const eye = followCam.applied ? followCam.eye : cam.position, up = walkerUp(eye.clone()), look = up.clone().set(0, 0, -1).applyQuaternion(followCam.applied ? followCam.head : cam.quaternion)
       const deg = (v) => Math.round(Math.asin(v.dot(up)) * 573) / 10, two = (n) => Math.round(n * 100) / 100
-      const eyeOver = w ? followCam.eye.distanceTo(w.centre) - w.rc : 0.875
-      const over = w ? cam.position.distanceTo(w.centre) - w.rc : eyeOver + cam.position.clone().sub(followCam.eye).dot(up)
-      return { behind: following(), away: followCam.applied, onCore: wellWalker.onCore, look: deg(look), picture: deg(up.clone().set(0, 0, -1).applyQuaternion(cam.quaternion)), cameraOverSurface: two(over), eyeOverSurface: two(eyeOver), fromYou: two(cam.position.distanceTo(followCam.eye)), cutAt: two(cam.near), swirl: swirl() }
+      const eyeOver = w ? eye.distanceTo(w.centre) - w.rc : 0.875
+      const over = w ? cam.position.distanceTo(w.centre) - w.rc : eyeOver + cam.position.clone().sub(eye).dot(up)
+      return { behind: following(), away: followCam.applied, onCore: wellWalker.onCore, look: deg(look), picture: deg(up.clone().set(0, 0, -1).applyQuaternion(cam.quaternion)), cameraOverSurface: two(over), eyeOverSurface: two(eyeOver), fromYou: two(cam.position.distanceTo(eye)), cutAt: two(cam.near), swirl: swirl(), reflects: w ? two(w.mat.uniforms.uReflOn.value) : null, round: w ? up.toArray().map(two) : null }
     })
     const lookTo = async (deg) => {
       for (let i = 0; i < 14; i++) {
@@ -116,8 +122,18 @@ for (const W of WIDTHS.length ? WIDTHS.map(Number) : [390, 1440]) for (const sta
       await menuAway(page)
       const r = await read()
       console.log(W, `${cores} cores`, stand, when, JSON.stringify(r))
-      if (!r.behind || !r.away || r.onCore !== (stand !== 'in')) { bad++; console.log('FAIL not standing there with VIEW behind you') }
-      await page.screenshot({ timeout: 120000, path: `${OUT}/${W}-${stand}${cores}-look${deg}-${when}.png` })
+      if (r.behind === FIRST || r.away === FIRST || r.onCore !== (stand !== 'in')) { bad++; console.log('FAIL not standing there with VIEW behind you') }
+      await page.screenshot({ timeout: 120000, path: `${OUT}/${W}-${stand}${cores}${FIRST ? '-own' : ''}-look${deg}-${when}.png` })
+      if (STEPS) {
+        await page.keyboard.down('w')
+        for (let i = 1; i <= STEPS; i++) {
+          await page.waitForTimeout(1500)
+          await page.screenshot({ timeout: 120000, path: `${OUT}/${W}-${stand}${cores}${FIRST ? '-own' : ''}-look${deg}-${when}-walk${i}.png` })
+          console.log(W, `${cores} cores`, stand, when, 'walking', i, JSON.stringify(await read()))
+        }
+        await page.keyboard.up('w')
+        await page.waitForTimeout(1500)
+      }
       if (FREE) {
         await page.evaluate(async () => (await import('/src/store/viewToggle.ts')).openFreeView())
         await page.waitForTimeout(3000)

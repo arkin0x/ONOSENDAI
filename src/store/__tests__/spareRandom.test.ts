@@ -172,7 +172,7 @@ const STEPS: Record<Seen, Seen[]> = {
   confirmed: [],
 }
 
-const RUNS = Number(process.env.SPARE_RUNS ?? 100)
+const RUNS = Number(process.env.SPARE_RUNS ?? 160)
 it('every move goes only from state to state as it may, none is lost, and only a fork the relays have is one', async () => {
   const seedOf = Number(process.env.SPARE_SEED ?? Date.now() % 4294967296) >>> 0
   let state = seedOf

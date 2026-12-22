@@ -213,6 +213,7 @@ it('every move goes only from state to state as it may, none is lost, and only a
         count.steps.set(step, (count.steps.get(step) ?? 0) + 1)
         // A chain a respawn ended need not be kept here.
         const over = mode === 'respawn' && seen === 'gone'
+        if (step === 'handed to aside') bad.push(`SAMPLE ${name(id)} asked ${world.asked} looks ${was.looks} ${world.looks} chose ${was.chose} ${chose}`)
         if (!STEPS[was.seen].includes(seen) && !over) bad.push(`${name(id)} went from ${step}`)
         if (step === 'handed to aside' && mode !== 'respawn' && was.looks === world.looks && was.chose === chose) bad.push(`${name(id)} was handed over and set aside with nobody asked`)
         if (seen === 'confirmed' && !world.held.has(id)) bad.push(`${name(id)} is said to be on a relay and is not`)
@@ -256,7 +257,7 @@ it('every move goes only from state to state as it may, none is lost, and only a
       const r = mode === 'device' && n === 1 ? 0.99 : rnd()
       const t = tabs[Math.floor(rnd() * tabs.length)]
       const which = tabs.indexOf(t)
-      if ((!t && r < 0.99) || (r < 0.18 && tabs.length < 4)) { ops.push('open'); tabs.push(await open(rnd() < 0.5)) }
+      if (!t || (r < 0.18 && tabs.length < 4)) { ops.push('open'); tabs.push(await open(rnd() < 0.5)) }
       else if (r < 0.4) { ops.push(`move${which}`); await step(t, rnd() < 0.5 ? 'x' : 'y'); if (rnd() < 0.7) await settle(t) }
       else if (r < 0.5) { if (room) { room(); room = null; ops.push('ROOM') } else { room = noRoomForMoves(me); ops.push('FULL') } }
       else if (r < 0.6) { ops.push(`kill${which}`); if (rnd() < 0.5) t.rows.flushRowsToTail(); else await settle(t); t.store.useCyberspace.setState({ live: false }); tabs.splice(which, 1) }

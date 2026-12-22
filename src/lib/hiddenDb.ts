@@ -159,8 +159,10 @@ export async function addMissing(db: IDBDatabase, rows: Array<{ record: RowRecor
   const open = (here: { pending?: true } | undefined): boolean => here === undefined || here.pending === true
   const goneNow = new Set(gone.map(rowId))
   const stays = (off: { pending?: true } | undefined, g: { bucket: string; key: string }): boolean => goneNow.has(rowId(g)) || (off !== undefined && !off.pending)
-  for (const { bucket, key } of gone) { t.put({ bucket, key, at: Date.now(), pending: true }); r.delete([bucket, key]) }
+  for (const { bucket, key } of gone) r.delete([bucket, key])
   await Promise.all([
+    // Taken off before the first move, and nobody noted when: anything the log says of it is newer. One already off here keeps its time.
+    ...gone.map(async ({ bucket, key }) => { if (open(await request(t.get([bucket, key])))) t.put({ bucket, key, at: 0, pending: true }) }),
     ...onePerKey(rows).map(async ({ record, alsoGoneFrom }) => {
       const key = [record.bucket, record.key]
       const [here, off, offThere] = await Promise.all([
@@ -205,10 +207,10 @@ export async function playShut(db: IDBDatabase, log: ShutLog, deleted: ReadonlyS
     const here = await request(s.get([x.owner, x.doorId])) as SecretRecord | undefined
     // What another door of its room said never goes over a door's own.
     const at = log.secrets[`${x.owner}\0${x.doorId}`]
-    const loses = !!here && (!!here.onlySaid !== !!x.onlySaid ? !!x.onlySaid : (here.at ?? 0) > at)
+    const loses = !!here && (!!here.onlySaid !== !!x.onlySaid ? !!x.onlySaid : here.at !== undefined && (here.at >= at || at > now))
     if (here && here.secret !== x.secret) m.put({ key: `aside\0${x.owner}\0${x.doorId}\0secret\0${now}`, value: loses ? x : here })
     if (loses) return
-    s.put({ ...x, at })
+    s.put({ ...x, at: Math.min(at, now) })
     put.push(x)
   }))
   await Promise.all(Object.values(log.rows).map(async (e) => {
@@ -219,6 +221,8 @@ export async function playShut(db: IDBDatabase, log: ShutLog, deleted: ReadonlyS
     if (out.put) { r.put({ ...out.put, before: rec ? { json: rec.json, times: rec.times } : null }); t.delete(key); expected.set(rowId(e), out.put.json) }
     // Here only from a play that never got to be compared, and not wanted now: off again.
     if (here && !rec && !out.put) { r.delete(key); if (e.gone) t.put({ bucket: e.bucket, key: e.key, at: e.gone.at }); expected.set(rowId(e), null) }
+    // As it was: written again if a play that was not compared left another copy, and read back like the rest.
+    if (rec && !out.put && !out.del) { if (here!.before !== undefined) r.put({ ...rec, before: here!.before }); expected.set(rowId(e), rec.json) }
     if (out.del) { r.delete(key); t.put({ bucket: e.bucket, key: e.key, at: e.gone!.at }); expected.set(rowId(e), null) }
     if (out.aside) m.put({ key: `aside\0${rowId(e)}\0${e.gone?.at ?? Math.max(0, ...Object.values(e.set ?? {}).map((f) => f.at))}`, value: { edits: e, row: rec } })
   }))

@@ -238,6 +238,9 @@ function logs(): boolean {
   try { return !!localStorage.getItem(MOVED_KEY) } catch { return false }
 }
 
+/** While the load is deciding, all of it: whether the log is wanted is known only once the database has opened, or has not. */
+function noted(): boolean { return mode === 'pending' || logs() }
+
 function readShut(): ShutLog {
   let log: Partial<ShutLog> | null = null
   try { log = JSON.parse(localStorage.getItem(SHUT_KEY) ?? 'null') as ShutLog | null } catch { /* none that can be read */ }
@@ -246,6 +249,8 @@ function readShut(): ShutLog {
 
 /** The log on disk, read fresh so another tab's part stays, with this session's changes. They stay in hand until it is written. */
 function writeShut(onError?: (err: unknown) => void): boolean {
+  // Never moved: the old lists are all there is, and say it.
+  if (!logs()) edits = []
   if (edits.length === 0) return true
   const log = readShut()
   for (const f of edits) f(log)
@@ -267,8 +272,9 @@ async function playLog(d: IDBDatabase): Promise<ShutLog> {
   const played: ShutLog = { rows: {}, closed: {}, secrets: {} }
   // Again for what was written while this ran, by this tab or another; what is left after that waits for the next load.
   for (let i = 0; i < 3; i++) {
+    const disk = readShut()
     const log = readShut()
-    const mine = edits
+    const mine = [...edits]
     for (const f of mine) f(log)
     if (sizeOf(log) === 0) break
     for (const part of ['rows', 'closed', 'secrets'] as const) Object.assign(played[part], log[part])
@@ -281,9 +287,12 @@ async function playLog(d: IDBDatabase): Promise<ShutLog> {
     // Another tab open on the database would save its old whole row over what was just played.
     const doors = (part: Record<string, number>): Array<[string, string]> => Object.keys(part).map((id) => id.split('\0') as [string, string])
     tell(Object.values(log.rows).map((r) => [r.bucket, r.key]), doors(log.secrets), doors(log.closed))
+    // Put back: an old list of what was taken off, still waiting, must not take it off again once the log no longer says so.
+    for (const r of Object.values(log.rows)) if (r.whole && held.has(rowId(r))) notTakenOff(r.bucket, (k) => k === r.key)
+    // What was on disk when it was read, without this tab's own changes, or an entry of both would be played again without them.
     const left = readShut()
-    for (const part of ['rows', 'closed', 'secrets'] as const) for (const id of Object.keys(log[part])) if (JSON.stringify(left[part][id]) === JSON.stringify(log[part][id])) delete left[part][id]
-    edits = edits.slice(mine.length)
+    for (const part of ['rows', 'closed', 'secrets'] as const) for (const id of Object.keys(log[part])) if (JSON.stringify(left[part][id]) === JSON.stringify(disk[part][id])) delete left[part][id]
+    edits = edits.filter((f) => !mine.includes(f))
     if (sizeOf(left) === 0) localStorage.removeItem(SHUT_KEY)
     else localStorage.setItem(SHUT_KEY, JSON.stringify(left))
   }
@@ -335,7 +344,7 @@ export function saveRowsResult(name: string, rows: readonly MyDeployment[], stor
     const times = mode !== 'indexeddb' ? e?.times : e ? { ...e.times, ...Object.fromEntries(changedFields(e.row, row).map((f) => [f, at])) } : { [WHOLE]: at }
     b.set(key, { key, seq, sig, row, ...(times ? { times } : {}) })
     const change: Change = { put: { bucket: name, key, seq, json, ...(times ? { times } : {}) } }
-    if (logs()) {
+    if (noted()) {
       const before = e?.row ? stored(e.row) : null
       const after = json
       edits.push((log) => noteEdit(log, rowId({ bucket: name, key }), { bucket: name, key, seq }, before, after, at, sigOf))
@@ -349,7 +358,7 @@ export function saveRowsResult(name: string, rows: readonly MyDeployment[], stor
     if (present.has(e.key) || keep(e.row)) continue
     b.delete(e.key)
     const change: Change = { del: { bucket: name, key: e.key } }
-    if (logs()) {
+    if (noted()) {
       const at = Date.now()
       const before = e.row ? stored(e.row) : null
       edits.push((log) => noteGone(log, rowId(change.del), { ...change.del, seq: e.seq }, before, at, sigOf))
@@ -784,16 +793,17 @@ async function decide(): Promise<HiddenStorage> {
     }
     compare({ rows: {}, closed: {}, secrets: {} })
     if (expired) { d.close(); return 'local' }
-    if (edits.length > 0 || localStorage.getItem(SHUT_KEY) !== null) {
+    // More than once only when something is changed here meanwhile.
+    for (let i = 0; i < 3 && (edits.length > 0 || localStorage.getItem(SHUT_KEY) !== null); i++) {
       const played = await playLog(d)
       all = await readEverything(d)
       // This read is the one the session goes on with, so it is compared too; what was played was, there.
       compare(played)
       if (expired) { d.close(); return 'local' }
-      // Rows changed here meanwhile are in what was played: only what they changed goes in, not the old row they were seen as.
-      if (edits.length > 0) throw new Error('changed while it was read')
-      for (const [k, c] of [...dirty]) if (k.startsWith('r\0') && logged.has(c)) dirty.delete(k)
     }
+    if (edits.length > 0) throw new Error('changed while it was read')
+    // Rows changed here meanwhile are in what was played: only what they changed goes in, not the old row they were seen as.
+    for (const [k, c] of [...dirty]) if (k.startsWith('r\0') && logged.has(c)) dirty.delete(k)
     const view = new Map<string, Map<string, Entry>>()
     for (const r of all.rows) {
       let b = view.get(r.bucket)

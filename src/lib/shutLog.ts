@@ -19,6 +19,7 @@
  *   taken off there by the app, changed since      the row                 it tidied an old copy
  *   changed there, taken off in the database       the removal             it was off already, unseen there
  *   hidden or put back there, not in the database  the row, if newest      it is what you did last
+ *   taken off or put back, the database's in the future  what you did there  that clock was wrong
  *
  * In localStorage itself, not lib/kvStore.ts: another database can be shut too. It can hold
  * keys: never print it, never send it.
@@ -98,7 +99,13 @@ export function noteEdit(log: ShutLog, id: string, row: { bucket: string; key: s
   // What stands is newer: this change could not be written when it was made, after another tab's. A bag's fields
   // go by the bag, not by their own times: a newer one about a bag the row has left says nothing of the new one.
   const moved = fields.includes('lookupId')
-  const place = set.lookupId
+  let place: FieldEdit | undefined = set.lookupId
+  // Seen in a third bag: it was moved again since, and the log, played meanwhile, no longer says so. The older move is over.
+  if (place && !moved && place.at < at && fields.some((f) => PLACE.includes(f)) && text(a.lookupId) !== place.now && sigOf(text(a.lookupId)) !== place.was) {
+    for (const f of PLACE) delete set[f]
+    r.lookupId = a.lookupId as string | undefined
+    place = undefined
+  }
   const stands = (f: string): boolean => (!PLACE.includes(f) || (!moved && !place) ? (set[f]?.at ?? 0) > at
     : moved ? (place?.at ?? 0) > at
       : place!.now !== text(b.lookupId) || (set[f]?.at ?? 0) > at)
@@ -134,34 +141,44 @@ export function play(rec: RowRecord | undefined, removed: number | undefined, r:
   if (!rec) {
     if (r.gone) return {}
     // Removed there: it stays off, whatever a session that could not see that did to it, unless put back since.
-    if (!r.whole || (removed !== undefined && !(r.whole.at <= now && r.whole.at > removed))) return { aside: true }
-    return { put: { bucket: r.bucket, key: r.key, seq: r.seq, json: r.whole.json, times: { [WHOLE]: r.whole.at } } }
+    if (!r.whole || (removed !== undefined && !(r.whole.at <= now && (r.whole.at > removed || removed > now)))) return { aside: true }
+    return { put: { bucket: r.bucket, key: r.key, seq: r.seq, json: r.whole.json, times: { [WHOLE]: Math.min(r.whole.at, now) } } }
   }
   const times = rec.times ?? {}
   if (r.gone) {
     // Taken off by the player, or a row nothing changed since: anything else may be the app's own tidying of an old copy.
-    const newest = Math.max(0, ...Object.entries(times).filter(([f]) => !deletedByPlayer || !BY_ITSELF.includes(f)).map(([, t]) => t))
+    const all = Object.entries(times).filter(([f]) => !deletedByPlayer || !BY_ITSELF.includes(f)).map(([, t]) => t)
+    // A time there that has not come yet is a wrong clock's too: it does not bring back what the player took off.
+    const newest = Math.max(0, ...all.filter((t) => t <= now))
+    const unsure = all.length > 0 && Math.max(...all) > now
     let same = deletedByPlayer
     try { same ||= rowSig(rec.json, sigOf) === r.was } catch { /* cannot be read: not the same */ }
-    return same && r.gone.at <= now && r.gone.at > newest ? { del: true } : { aside: true }
+    return same && r.gone.at <= now && r.gone.at > newest ? { del: true, ...(unsure ? { aside: true as const } : {}) } : { aside: true }
   }
-  if (!r.set) return {}
   let row: Fields
   try { row = JSON.parse(rec.json) as Fields } catch { return r.whole ? { put: { ...rec, json: r.whole.json }, aside: true } : { aside: true } }
-  const set = r.set
-  const wins = (f: string): boolean => sigOf(text(row[f])) === set[f].was || (set[f].at <= now && set[f].at > Math.max(times[f] ?? 0, times[WHOLE] ?? 0))
+  const set = r.set ?? {}
+  const wins = (f: string): boolean => {
+    const there = Math.max(times[f] ?? 0, times[WHOLE] ?? 0)
+    // As the session saw it: not changed there since, or changed and changed back, which is newer.
+    if (sigOf(text(row[f])) === set[f].was) return !(there <= now && there > set[f].at)
+    return set[f].at <= now && set[f].at > there
+  }
   const place = set.lookupId ? wins('lookupId') : row.lookupId === r.lookupId
   const next = { ...row }
   const at = { ...times }
+  // Also of what is the same already: an older change noted late must not go over it.
+  const newer = (f: string, t: number): void => { if (t <= now && t > (at[f] ?? 0)) at[f] = t }
+  if (r.whole) newer(WHOLE, r.whole.at)
   let aside = false
   for (const [f, e] of Object.entries(set)) {
-    if ((e.now ?? '') === text(row[f])) continue
     const goes = PLACE.includes(f) ? place && (!!set.lookupId || wins(f)) : wins(f)
+    if ((e.now ?? '') === text(row[f])) { if (goes) newer(f, e.at); continue }
     if (!goes || sigOf(text(row[f])) !== e.was) aside = true
     if (!goes) continue
     put(next, f, e)
-    at[f] = e.at
+    at[f] = Math.min(e.at, now)
   }
   const json = JSON.stringify(next)
-  return { ...(json !== rec.json ? { put: { ...rec, json, times: at } } : {}), ...(aside ? { aside: true as const } : {}) }
+  return { ...(json !== rec.json || text(at) !== text(times) ? { put: { ...rec, json, times: at } } : {}), ...(aside ? { aside: true as const } : {}) }
 }

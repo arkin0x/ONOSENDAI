@@ -104,5 +104,17 @@ export function songMelody(ev: { kind: number; tags: readonly (readonly string[]
   return isMelody(notes) ? notes : null
 }
 
+/** The beat lengths a song's note may have, and its speed when it says none (kind 1853). */
+const SONG_BEATS: ReadonlySet<number> = new Set([0.5, 1, 1.5, 2, 3, 4])
+const SONG_BPM = 100
+
+/** A song's own rhythm, ms from each note to the next: heard when it is played back, never part of the lock. */
+export function songGaps(ev: { tags: readonly (readonly string[])[] }): number[] {
+  const said = Number(ev.tags.find((t) => t[0] === 'bpm')?.[1] || NaN)
+  const bpm = Number.isFinite(said) ? Math.min(220, Math.max(40, said)) : SONG_BPM
+  const beats = ev.tags.filter((t) => t[0] === 'note').map((t) => (SONG_BEATS.has(Number(t[2])) ? Number(t[2]) : 1))
+  return beats.slice(0, -1).map((b) => Math.round((b * 60_000) / bpm))
+}
+
 /** One melody as a string, to compare on this device alone. */
 export const melodyText = (notes: readonly number[]): string => notes.join(' ')

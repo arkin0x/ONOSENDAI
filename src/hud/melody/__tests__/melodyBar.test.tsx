@@ -34,19 +34,22 @@ vi.mock('../../../lib/melody/keyClient', async (importOriginal) => {
   return { ...real, melodyLock: (...a: Parameters<typeof real.melodyLock>) => { melodyLockSpy.tries++; return real.melodyLock(...a) } }
 })
 
+import { nip19 } from 'nostr-tools'
 import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure'
 import { hexToBytes, type NostrEvent } from '../../../lib/events'
 import { sealEntries } from '../../../lib/chests'
 import { chestInnerTemplate, chestItemOf, messageInnerTemplate, type BagEntry } from '../../../lib/hidden'
 import { newMelodyLock } from '../../../lib/melody/keyClient'
 import { PADS, padOf } from '../../../lib/melody/keys'
-import { forgetPublicMelodies } from '../../../lib/melody/songs'
+import { forgetPublicSongs } from '../../../lib/melody/songs'
 import { publish, publishLight, publishMany } from '../../../lib/relay'
 import type { Position } from '../../../lib/space'
 import { mount, settled, textOf, type Mounted } from '../../../test/elementRoot'
 import { standAt } from '../../../test/standAt'
 import { forceMelodySealing } from '../../../store/melodySeal'
 import { keptMelody } from '../../../store/melodyKept'
+// Loaded up front: the app asks for it with import(), and here two of those at once can meet it half read.
+import '../../../store/melodySync'
 import { useCyberspace } from '../../../store/useCyberspace'
 import { useInventory } from '../../../store/useInventory'
 import { useMelody } from '../../../store/useMelody'
@@ -55,7 +58,7 @@ import { useShards } from '../../../store/useShards'
 import { ChestCompose } from '../../ChestCompose'
 import { ChestBlock } from '../../ItemRows'
 import { MelodyBar } from '../MelodyBar'
-import { PUBLIC_LINE } from '../MelodyLockPicker'
+import { NO_SONG, PUBLIC_LINE } from '../MelodyLockPicker'
 import { playbackTimes } from '../usePlayback'
 
 const TUNE = [72, 79, 73, 88]
@@ -94,7 +97,7 @@ beforeEach(() => {
   songs.events = []
   songs.asked = []
   melodyLockSpy.tries = 0
-  forgetPublicMelodies()
+  forgetPublicSongs()
   forceMelodySealing(true)
   resetOpenedChests()
   useMelody.getState().close()
@@ -198,6 +201,35 @@ describe('MELODY in the LOCK block', () => {
     await until(() => useShards.getState().mine.length > 0)
     expect(useShards.getState().mine[0].chest?.melody).toMatchObject({ count: 3 })
     expect(useShards.getState().mine[0].chest?.requires).toBe('a melody')
+  }, 20_000)
+
+  it('takes a posted song by its link, looked up here: no relay is asked for that one song', async () => {
+    const id = 'ab'.repeat(32)
+    songs.events = [{ id, kind: 1853, tags: [['bpm', '120'], ...TUNE.map((n) => ['note', String(n), '2'])] }]
+    const m = await compose()
+    const named = (label: string) => m.all().find((h) => h.props['aria-label'] === label)
+    const give = async (value: string): Promise<void> => { (named('Song link')!.props.onChange as (e: unknown) => void)({ target: { value } }); await wait(20); await settled() }
+    ;(named('From a song')!.props.onClick as () => void)()
+    await settled()
+    await give(`https://ditto.pub/${nip19.noteEncode('cd'.repeat(32))}`)
+    expect(all(m)).toContain(NO_SONG)
+    expect(go(m).props.disabled).toBe(true)
+    // A note played puts the marks back; the song then takes that note's place.
+    await press(m, [72])
+    expect(marks(m)).toBe('1 of 8 notes')
+    ;(named('From a song')!.props.onClick as () => void)()
+    await settled()
+    await give(`https://ditto.pub/${nip19.neventEncode({ id, relays: ['wss://elsewhere.example'] })}?x=1`)
+    expect(named('Song link')).toBeUndefined()
+    expect(marks(m)).toBe('4 of 8 notes')
+    expect(all(m)).toContain(PUBLIC_LINE)
+    ;(go(m).props.onClick as () => void)()
+    await until(() => useShards.getState().mine.length > 0)
+    const { inner, chest } = useShards.getState().mine[0]
+    expect(keptMelody(me(), chest!.lockPubkey)).toMatchObject({ notes: [...TUNE], gaps: [1000, 1000, 1000] })
+    // Neither the song nor its link is in the chest.
+    expect(JSON.stringify(inner)).not.toContain(id)
+    expect(songs.asked).toEqual([{ kinds: [1853], limit: 1000 }])
   }, 20_000)
 
   it('says one line at most: a public song, and sats before that', async () => {

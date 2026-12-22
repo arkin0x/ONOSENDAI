@@ -23581,6 +23581,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 @media (max-width: 480px) { .lock__melody-line { min-height: 28px; } }
 .mtool { display: grid; place-items: center; width: 40px; height: 36px; padding: 0; border: 0; background: none; color: #fff; cursor: pointer; }
 .mtool:disabled { opacity: 0.35; cursor: default; }
+.mtool--on { color: var(--accent); }
+/* 16px, or an iPhone zooms the page to it. */
+.lock__melody-link { flex: 1 1 0; min-width: 0; height: 36px; box-sizing: border-box; padding: 0 10px; border: 1px solid rgba(0, 229, 255, 0.35); background: rgba(0, 20, 28, 0.6); color: #fff; font: inherit; font-size: 16px; }
 
 /* A keyboard: every pad says its key, and the bar is one row, low to high. */
 @media (hover: hover) and (pointer: fine) {

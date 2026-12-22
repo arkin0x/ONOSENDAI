@@ -299,7 +299,21 @@ async function walk(name) {
           await sleep(1500)
         }
         await pace('the open chest from your own eyes')
-        if (!finger && process.env.PACE) { await page.evaluate(() => document.exitPointerLock()); await sleep(1000); await pace('the same, the mouse let go') }
+        if (process.env.PACE) {
+          // What it costs: the page's own work (a profile), then with one part of the picture taken away at a time.
+          const prof = await page.context().newCDPSession(page)
+          await prof.send('Profiler.enable'); await prof.send('Profiler.start')
+          await sleep(20_000)
+          const { profile } = await prof.send('Profiler.stop')
+          const self = new Map(), span = (profile.endTime - profile.startTime) / 1000, byId = new Map(profile.nodes.map((n) => [n.id, n.callFrame]))
+          profile.samples.forEach((id, i) => { const c = byId.get(id), k = `${c.functionName || '(anonymous)'} ${c.url.split('/').slice(-2).join('/').split('?')[0]}:${c.lineNumber + 1}`; self.set(k, (self.get(k) ?? 0) + profile.timeDeltas[i] / 1000) })
+          console.log(`${name}: profile over ${Math.round(span)} ms:\n${[...self].sort((a, b) => b[1] - a[1]).slice(0, 14).map(([k, ms]) => `  ${Math.round(ms)} ms ${k}`).join('\n')}`)
+          const css = (text) => page.addStyleTag({ content: text })
+          await css('* { backdrop-filter: none !important; -webkit-backdrop-filter: none !important }'); await pace('no blur behind cards')
+          await css('.modal canvas { display: none !important }'); await pace('and no picture on the card')
+          await css('.modal { background: none !important } .modal__card { box-shadow: none !important }'); await pace('and no dimming or shadow')
+          await css('.modal { display: none !important }'); await pace('and the card not drawn at all')
+        }
         if (check(await button(/^TAKE ALL$/).isVisible().catch(() => false), 'facing the chest, a tap on it shows TAKE ALL')) await press(button(/^TAKE ALL$/))
         else await chest('chest', /^TAKE ALL$/)
       }

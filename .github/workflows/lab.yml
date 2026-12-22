@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: ["idle 1/4","idle 2/4","idle 3/4","idle 4/4","quiet 1/4","quiet 2/4","quiet 3/4","quiet 4/4"]
+        job: ["layout"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

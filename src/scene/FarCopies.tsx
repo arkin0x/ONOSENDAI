@@ -466,12 +466,13 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
       for (const k of list) wanted.set(k.key, k)
       // What is written and no longer wanted as it is (gone, changed, or drawn the other way), and what is new.
       const then = rm.copy()
-      // Leaning ended: what stood in real blocks past the ring stands no more, from one frame to the next, so its copy is there at once and never comes in over nothing.
-      const from = (key: string): number => (!ahead.on && stood.current.has(key) ? 0 : sec)
       for (const [key, seg] of sg) { const k = wanted.get(key); if (k && (k.quads !== seg.quads || k.cells !== seg.cells)) then.give(seg.start, seg.count) }
       // A chunk back before it had all gone comes back from as solid as it was.
       const back = new Map<string, number>()
       for (const [key, seg] of gs) if (wanted.has(key)) { back.set(key, farTurn(seg.time, sec, false)); then.give(seg.start, seg.count) }
+      // Leaning ended: what stood in real blocks past the ring stands no more, from one frame to the next, so its copy is there at once and never comes in over nothing.
+      // So too one whose copy was still leaving behind the blocks. Any other goes on from as solid as it is, or comes in from now.
+      const from = (key: string, was: Map<string, number>): number => (!ahead.on && stood.current.has(key) ? 0 : back.get(key) ?? was.get(key) ?? sec)
       let stay = 0
       for (const [key, seg] of gs) if (!back.has(key)) stay += seg.count
       for (const [key, seg] of sg) if (!wanted.has(key)) stay += seg.count
@@ -515,7 +516,7 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
         sg.clear()
         for (const key of back.keys()) gs.delete(key)
         let at = 0
-        for (const k of list) { const seg = segmentOf(k, at, back.get(k.key) ?? was.get(k.key) ?? from(k.key)); writeChunk(b, seg, bs!); sg.set(k.key, seg); at += seg.count }
+        for (const k of list) { const seg = segmentOf(k, at, from(k.key, was)); writeChunk(b, seg, bs!); sg.set(k.key, seg); at += seg.count }
         for (const seg of gs.values()) { seg.start = at; writeChunk(b, seg, bs!); at += seg.count }
         rm.reset(at)
         sent.length = 0; sent.push({ start: 0, count: at }); written = at
@@ -539,7 +540,7 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
             if (waits && !rm.fits(countOf(k), b.capacity)) { full = true; continue }
           }
           const at = rm.take(countOf(k))
-          const seg = segmentOf(k, at, back.get(k.key) ?? was.get(k.key) ?? from(k.key))
+          const seg = segmentOf(k, at, from(k.key, was))
           writeChunk(b, seg, bs!)
           sg.set(k.key, seg)
           sent.push(seg); written += seg.count

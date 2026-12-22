@@ -135,7 +135,7 @@ function cellOf(g: Cells, p: V, k: Kit, gk: Kit | null, fine: boolean): void {
     case STRUT: strut(g, p, k, fine); break
     case COIL: coil(g, p, k, fine); break
     case THRUSTER: thruster(g, p, k, fine); break
-    case LENS: lens(g, p, k, gk); break
+    case LENS: lens(g, p, k, gk, fine); break
   }
 }
 
@@ -488,7 +488,7 @@ function coil(g: Cells, p: V, k: Kit, fine: boolean): void {
   let sounds = false
   if (g.field.sounding) for (let z = lo; z < hi && !sounds; z++) { const q: V = [p[0], p[1], p[2]]; q[a] = z; sounds = g.field.sounding.includes(g.index(q)) }
   const glowAt = (z: number): number => (sounds ? 0.35 + 1.2 * Math.exp(-(((z - lo - 0.35 * (hi - lo)) / 1.3) ** 2)) : 0.1)
-  if (one) { const lowC = centre(p); lowC[a] = p[a]; coilSpool(k, toward(lowC, AX[a] as V), tc, sounds ? 1.5 : 0.1, g.field.at[a]); return }
+  if (one) { const lowC = centre(p); lowC[a] = p[a]; coilSpool(k, toward(lowC, AX[a] as V), tc, sounds ? 1.5 : 0.1, g.field.at[a], fine); return }
   const ring = (z: number, R: number): V[] => ngon(N, R, z, 0.5), o = centre(p)
   o[a] = 0
   k.in(along(o, a), () => {
@@ -518,7 +518,7 @@ function coil(g: Cells, p: V, k: Kit, fine: boolean): void {
 /** The top of a Thruster's plate, from the cell's middle. */
 export const THRUSTER_TOP = 0.04
 
-function thruster(g: Cells, p: V, k: Kit, _fine: boolean): void {
+function thruster(g: Cells, p: V, k: Kit, fine: boolean): void {
   const d = g.fires(p), f = toward(centre(p), d), na = axisOf(d)
   const same = (e: V): boolean => { const q = add(p, e); if (g.id(q) !== THRUSTER) return false; const w = g.fires(q); return w[0] === d[0] && w[1] === d[1] && w[2] === d[2] }
   const sx = [same(f.x), same(neg(f.x)), same(f.z), same(neg(f.z))]
@@ -534,7 +534,7 @@ function thruster(g: Cells, p: V, k: Kit, _fine: boolean): void {
     const open = [sx[3], sx[0], sx[2], sx[1]]
     for (let e = 0; e < 4; e++) if (!open[e]) { const q = [bot[e], bot[(e + 1) % 4], sq[(e + 1) % 4], sq[e]], sn = axisOf(e % 2 === 0 ? f.z : f.x); k.quad(q[0], q[1], q[2], q[3], pm, q.map((t) => uvOf(g, wpt(t), sn, p[sn] + e))) }
   })
-  thrusterSkirt(k, f)
+  thrusterSkirt(k, f, fine)
 }
 
 // ---- Lens ----
@@ -547,7 +547,7 @@ function lensLight(g: Cells, p: V, n: V): V | null { return GLOW[g.id(sub(p, n))
  * by. In a line, one bar of ribbed glass. As a wall, or set into one, a pane of glass ribs that run on across cells,
  * with a frame only at the free border. Unlit it is dark glass; lit, the glass itself glows.
  */
-function lens(g: Cells, p: V, k: Kit, gk: Kit | null): void {
+function lens(g: Cells, p: V, k: Kit, gk: Kit | null, fine: boolean): void {
   const C = centre(p), ra = g.longest(p, LENS), { ways, thru } = g.shines(p)
   for (const n of ways) {
     const f = toward(C, n), flush = g.flush(p, n), set = flush || thru, tc = lensLight(g, p, n)
@@ -565,7 +565,8 @@ function lens(g: Cells, p: V, k: Kit, gk: Kit | null): void {
       const i = [shut(across) ? 0 : 0.05, shut(neg(across)) ? 0 : 0.05, shut(along2) ? 0 : 0.05, shut(neg(along2)) ? 0 : 0.05]
       const x0 = -0.5 + i[1], x1 = 0.5 - i[0], z0 = -0.5 + i[3], z1 = 0.5 - i[2], yb = y0 - 0.03
       k.in(fr, () => {
-        k.fan([[x0, yb, z0], [x1, yb, z0], [x1, yb, z1], [x0, yb, z1]], back)
+        // Far away the ribs alone: one layer of glass.
+        if (fine) k.fan([[x0, yb, z0], [x1, yb, z0], [x1, yb, z1], [x0, yb, z1]], back)
         // The frame at a free border: bright steel, bevelled down to the cell's edge.
         const oy = thru ? 0 : y0 - 0.06
         const o: V[] = [[-0.5, oy, -0.5], [0.5, oy, -0.5], [0.5, oy, 0.5], [-0.5, oy, 0.5]], q: V[] = [[x0, y0 + 0.012, z0], [x1, y0 + 0.012, z0], [x1, y0 + 0.012, z1], [x0, y0 + 0.012, z1]], side = [i[3], i[0], i[2], i[1]]

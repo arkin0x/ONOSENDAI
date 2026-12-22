@@ -2226,7 +2226,7 @@ describe('follow-ups of #576', () => {
         inHand = c.S().events.some((e) => e.id === m)
       }
       const said = (await import('../useToast')).useToast.getState().toast?.label ?? null
-      expect(JSON.stringify({ before, after, rowsHaveIt: rows.events.some((e) => e.id === m), acked: rows.published.includes(chain[5].id), inHand, said, aside: (await rowsNow())!.events.length })).toBe('shown')
+      throw new Error(JSON.stringify({ before, after, rowsHaveIt: rows.events.some((e) => e.id === m), acked: rows.published.includes(chain[5].id), inHand, said, aside: (await rowsNow())!.events.length }))
     })
   }
 

@@ -1,7 +1,7 @@
 /**
  * walkRoundBallEye.test.ts - the WALK camera on the way round a ball a gravity well holds you on (scene/walkEyeRig.ts,
  * scene/wellRoll.ts wellUp): in every frame it is your eye's height over your feet as drawn, along your up. The ground
- * under you is one of six ways and can be nearly a quarter turn off your up; in the air it is the one you just left.
+ * under you is one of six ways and can be nearly a quarter turn off your up; in the air it is the one nearest your up.
  */
 import '../../test/steadySpawn'
 import { provedFor } from '../fixtures/provedHop'

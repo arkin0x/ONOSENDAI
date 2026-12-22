@@ -22,7 +22,7 @@ import { MINING_PREFIX, localFor, miningRecordFor, noteMining, resetMiningStats,
 import { resetInventorySync, setInventoryDeps } from '../inventorySync'
 import { FEATS_PREFIX, checkFeats, featsFor, resetFeatsForTest, startFeats, useFeats } from '../useFeats'
 import { kvRemove, kvSet } from '../../lib/kvStore'
-import { FEATS, NO_FEATS, RIDE_BESTS, RIDE_COUNTS, adoptRiders, earnedTier, elsewhereOf, ridersOf, writeFeats, type FeatProgress } from '../../lib/feats/feats'
+import { FEATS, NO_FEATS, RIDE_BESTS, RIDE_COUNTS, adoptRiders, earnedTier, elsewhereOf, mergeFeats, ridersOf, writeFeats, type FeatProgress } from '../../lib/feats/feats'
 import { decodeRecord, emptyRecord, encodeRecord, mergeRecords, newDeviceId, type MiningRecord } from '../../lib/miningRecord'
 
 let n = 0
@@ -182,6 +182,39 @@ describe('a second device', () => {
     noteMining({ type: 'mine', kind: 1 })
     await turn()
     expect(value('demolition')).toBe(100)
+  })
+  it('MINING gives this device a new id while its FEATS record is still here: the old id\'s counts come back from the relay and nothing is counted twice', async () => {
+    const pk = fresh(); as(pk)
+    for (let i = 0; i < 12; i++) noteMining({ type: 'charge' })
+    for (let i = 0; i < 3; i++) noteMining({ type: 'detonate' })
+    noteMining({ type: 'sweep', chunk: 'k1' }); noteMining({ type: 'sweep', chunk: 'k2' })
+    noteMining({ type: 'mine', kind: 1 })
+    await turn()
+    const old = localFor(pk).device
+    expect(featsFor(pk).dev).toBe(old)
+    expect([value('demolition'), value('clean-sweep')]).toEqual([14, 2])
+    const relay = overTheRelay(pk)
+    // MINING's copy on the device does not read: a new id. The FEATS record stays as it was kept.
+    mining = new Map()
+    resetMiningStats()
+    resetFeatsForTest(); startFeats()
+    const local = localFor(pk)
+    expect(local.device).not.toBe(old)
+    mining.set(MINING_PREFIX + pk, JSON.stringify({ ...local, rec: mergeRecords(local.rec, relay) }))
+    noteMining({ type: 'mine', kind: 1 })
+    await turn()
+    expect(featsFor(pk).dev).toBe(local.device)
+    expect([value('demolition'), value('clean-sweep')]).toEqual([14, 2])
+    const after = overTheRelay(pk)
+    expect(after.devices[old].c).toMatchObject({ blasts: 3, sweeps: 2, blastFrom: 12 })
+    expect(after.devices[local.device].c.blasts).toBeUndefined()
+    expect(after.devices[local.device].c.sweeps).toBeUndefined()
+    // And it counts on under the new id.
+    noteMining({ type: 'charge' }); noteMining({ type: 'detonate' }); noteMining({ type: 'mine', kind: 1 })
+    await turn()
+    expect(value('demolition')).toBe(15)
+    // Another tab's copy still under the old id never brings the old counts back.
+    expect(mergeFeats(featsFor(pk), { ...featsFor(pk), dev: old, begun: true, n: { ...featsFor(pk).n, blasts: 3, blast0: 11, sweeps: 2 } }, local.device).n).toMatchObject({ blasts: 1, blast0: 0, sweeps: 0 })
   })
   it('a device whose FEATS record was lost counts on from what it had written', async () => {
     const pk = fresh(); as(pk)

@@ -129,6 +129,12 @@ export interface FeatProgress {
   earned: Readonly<Record<string, number>>
   /** When BADGES was last seen: a tier earned after it puts the dot on the Bag's BADGES button. */
   seen: number
+  /**
+   * The device id in MINING's record that this device's own counts (`blasts`, `sweeps`, `blast0`, `begun`, `swept`)
+   * are written under (ridersOf). Absent until first written. When MINING gives this device a new id, the old id's
+   * counts are still in the record and are added from there, so here they start again (onDevice).
+   */
+  dev?: string
 }
 
 export const NO_FEATS: FeatProgress = { n: NO_NUMBERS, runAt: 0, begun: false, swept: [], earned: {}, seen: 0 }
@@ -258,6 +264,17 @@ export function adoptRiders(p: FeatProgress, best: Readonly<Record<string, numbe
   return same ? p : { ...p, begun, n }
 }
 
+/**
+ * `p` as the record of the device MINING knows as `device`: marked with it the first time; and when it was another
+ * id's, this device's own counts start again (the old id's are still in MINING's record and are added from there as
+ * another device's, so keeping them here would count them twice, for good). Bests and tiers stay.
+ */
+export function onDevice(p: FeatProgress, device: string): FeatProgress {
+  if (!device || p.dev === device) return p
+  if (!p.dev) return { ...p, dev: device }
+  return { ...p, dev: device, begun: false, swept: [], n: { ...p.n, blasts: 0, sweeps: 0, blast0: 0 } }
+}
+
 /** What the player's other devices counted: every device's two counts in MINING's record but `ownId`'s. */
 export function elsewhereOf(devices: Readonly<Record<string, { c: Readonly<Record<string, number | undefined>> }>>, ownId: string): { blasts: number; sweeps: number } {
   let blasts = 0
@@ -287,12 +304,13 @@ export function readFeats(raw: string | null): FeatProgress {
   const earned: Record<string, number> = {}
   if (o.earned && typeof o.earned === 'object') for (const [k, t] of Object.entries(o.earned as Record<string, unknown>)) if (count(t) > 0) earned[k] = Math.floor(count(t))
   const swept = Array.isArray(o.swept) ? [...new Set(o.swept.filter((s): s is string => typeof s === 'string' && s.length > 0 && s.length <= 64))].slice(-MAX_SWEPT) : []
-  return { n, runAt: count(o.runAt), begun: o.begun === true, swept, earned, seen: Math.floor(count(o.seen)) }
+  const dev = typeof o.dev === 'string' && /^[0-9a-f]{16}$/.test(o.dev) ? { dev: o.dev } : {}
+  return { n, runAt: count(o.runAt), begun: o.begun === true, swept, earned, seen: Math.floor(count(o.seen)), ...dev }
 }
 
 /** A record as it is stored. */
 export function writeFeats(p: FeatProgress): string {
-  return JSON.stringify({ v: 1, n: p.n, runAt: p.runAt, begun: p.begun, swept: p.swept, earned: p.earned, seen: p.seen })
+  return JSON.stringify({ v: 1, n: p.n, runAt: p.runAt, begun: p.begun, swept: p.swept, earned: p.earned, seen: p.seen, ...(p.dev ? { dev: p.dev } : {}) })
 }
 
 /**
@@ -300,7 +318,14 @@ export function writeFeats(p: FeatProgress): string {
  * never the sum; the run as it stands from whichever changed it last; every swept chunk of either; every tier earned in
  * either, at the earlier time; the later panel view.
  */
-export function mergeFeats(a: FeatProgress, b: FeatProgress): FeatProgress {
+export function mergeFeats(a: FeatProgress, b: FeatProgress, own = ''): FeatProgress {
+  // Two copies written under different device ids: this device's own counts are not one number seen twice. Those of
+  // the copy under this device's id now (`own`) stand, or the first's; everything else merges as ever.
+  if (a.dev && b.dev && a.dev !== b.dev) {
+    const [mine, other] = b.dev === own ? [b, a] : [a, b]
+    return mergeFeats(mine, onDevice(other, mine.dev!), own)
+  }
+  const dev = a.dev ?? b.dev
   const n: FeatNumbers = { ...NO_NUMBERS }
   for (const k of Object.keys(NO_NUMBERS) as Array<keyof FeatNumbers>) n[k] = Math.max(a.n[k], b.n[k])
   n.run = a.runAt >= b.runAt ? a.n.run : b.n.run
@@ -309,5 +334,5 @@ export function mergeFeats(a: FeatProgress, b: FeatProgress): FeatProgress {
   n.sweeps = Math.max(n.sweeps, swept.length)
   const earned: Record<string, number> = { ...a.earned }
   for (const [k, t] of Object.entries(b.earned)) earned[k] = earned[k] === undefined ? t : Math.min(earned[k], t)
-  return { n, runAt: Math.max(a.runAt, b.runAt), begun: a.begun || b.begun, swept, earned, seen: Math.max(a.seen, b.seen) }
+  return { n, runAt: Math.max(a.runAt, b.runAt), begun: a.begun || b.begun, swept, earned, seen: Math.max(a.seen, b.seen), ...(dev ? { dev } : {}) }
 }

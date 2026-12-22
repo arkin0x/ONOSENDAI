@@ -39,7 +39,7 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '../lib/events'
 import { kvGet, kvSet } from '../lib/kvStore'
 import {
-  FEATS, NO_FEATS, adoptRiders, afterBlast, afterSurvey, afterSweep, elsewhereOf, evaluateFeats, mergeFeats, readFeats, ridersOf, withMarks, writeFeats,
+  FEATS, NO_FEATS, adoptRiders, onDevice, afterBlast, afterSurvey, afterSweep, elsewhereOf, evaluateFeats, mergeFeats, readFeats, ridersOf, withMarks, writeFeats,
   type Feat, type FeatFacts, type FeatProgress,
 } from '../lib/feats/feats'
 import { RARE_BAND } from '../lib/feats/ground'
@@ -88,12 +88,12 @@ export function featsFor(pubkey: string): FeatProgress {
 
 /** `pubkey`'s record with what another tab stored since. */
 function latest(pubkey: string): FeatProgress {
-  return mergeFeats(featsFor(pubkey), readFeats(kvGet(FEATS_PREFIX + pubkey)))
+  return mergeFeats(featsFor(pubkey), readFeats(kvGet(FEATS_PREFIX + pubkey)), featsFor(pubkey).dev)
 }
 
 /** Keep `pubkey`'s record, merged with what another tab stored since. */
 function save(pubkey: string, p: FeatProgress): FeatProgress {
-  const next = mergeFeats(p, readFeats(kvGet(FEATS_PREFIX + pubkey)))
+  const next = mergeFeats(p, readFeats(kvGet(FEATS_PREFIX + pubkey)), p.dev)
   memory.set(pubkey, next)
   try { kvSet(FEATS_PREFIX + pubkey, writeFeats(next)); stored.set(pubkey, next) } catch { /* refused: kept in this tab's memory */ }
   return next
@@ -166,7 +166,7 @@ function ownDevice(me: string): string {
 function withRecord(me: string, p: FeatProgress): FeatProgress {
   const rec = miningRecordFor(me)
   const own = ownDevice(me)
-  return adoptRiders(p, rec.best, own ? rec.devices[own].c : {})
+  return adoptRiders(onDevice(p, own), rec.best, own ? rec.devices[own].c : {})
 }
 
 /** The table in use (tests hand their own). */
@@ -242,7 +242,12 @@ export function startFeats(): void {
   started = true
   unhear = onMining(hearMining)
   // Between devices: FEATS' numbers ride in MINING's record whenever it is written anyway (lib/feats/feats.ts ridersOf).
-  unride = onMiningWrite((me) => ridersOf(featsFor(me)))
+  unride = onMiningWrite((me, device) => {
+    // The counts go under `device`: a record that was another id's starts its own counts again first (onDevice).
+    const had = featsFor(me)
+    const p = onDevice(had, device)
+    return ridersOf(p === had ? had : save(me, p))
+  })
   useCyberspace.subscribe((s, p) => { if (s.identity.pubkey !== p.identity.pubkey || s.events !== p.events) soon() })
   useMiningStats.subscribe((s, p) => { if (s.flips !== p.flips) soon() })
   useInventorySync.subscribe((s, p) => { if (s.flips !== p.flips) soon() })

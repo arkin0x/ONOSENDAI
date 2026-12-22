@@ -24,7 +24,7 @@ import { ITEM_ORANGE, isItemPrize } from '../lib/blueprint/itemMark'
 import { useEffect, useMemo, useState } from 'react'
 import { Bomb, Boxes, Hammer, PackageCheck, Rocket, Sparkles } from 'lucide-react'
 import { isShipPrize } from '../lib/ships/shipDef'
-import { isAuroraPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPrize, toolWhat } from '../lib/blueprint/gameCard'
+import { isAuroraPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPrize, toolWhat } from '../lib/blueprint/gameCard'
 import { flareModel } from '../lib/flare/flareModel'
 import { quarryModelNow, useQuarryModel } from '../lib/blueprint/quarryModel'
 import { podModelNow, usePodModel } from '../lib/blueprint/podModel'
@@ -48,6 +48,7 @@ import { useBlueprintTool } from '../store/useBlueprintTool'
 import { useSmashHold } from './smashHold'
 import { useSurveyHold } from './surveyHold'
 import { ItemThumb } from '../hud/ItemThumb'
+import { Swatch } from './Swatch'
 import { CardSpin } from '../scene/CardSpin'
 import { Stacked, useModalStack } from '../hud/modalStack'
 import { useFreshPress } from '../hooks/usePressGuard'
@@ -88,7 +89,7 @@ export function takeAllByKey(): boolean {
   if (typeof document !== 'undefined' && document.querySelector?.('[aria-modal="true"]')) return false
   const here = prizesHereNow()
   if (here.length === 0) return false
-  takeAllWithFlight(here)
+  void takeAllWithFlight(here)
   return true
 }
 
@@ -110,17 +111,17 @@ export function usePrizesHere(): ToyRow[] {
 }
 
 /** Take one prize, flying to the menu. */
-export function takeWithFlight(key: string): void {
+export async function takeWithFlight(key: string): Promise<void> {
   // The flight starts from where the toy stood, so it is measured first; it flies only when the prize was taken.
   const pick = usePrizePick.getState()
   const from = pick.measure(key)
-  if (takeToy(key)) pick.flyFrom(key, from)
+  if (await takeToy(key)) pick.flyFrom(key, from)
 }
 
 /** Take every prize in the list: shards first, then the Compiler, then Quarry Charges, so the last line said is the charges' slot. */
-export function takeAllWithFlight(toys: ToyRow[]): void {
+export async function takeAllWithFlight(toys: ToyRow[]): Promise<void> {
   const rank = (t: ToyRow): number => (t.prize.type !== 'tool' ? 0 : t.prize.tool === 'quarry-charge' ? 2 : 1)
-  for (const t of [...toys].sort((a, b) => rank(a) - rank(b))) takeWithFlight(t.rowKey)
+  for (const t of [...toys].sort((a, b) => rank(a) - rank(b))) await takeWithFlight(t.rowKey)
 }
 
 /** A maker's name for a prize: their profile's, a short npub, or the game's own for a starter recipe. */
@@ -139,7 +140,7 @@ export function PrizeStrip({ here }: { here: ToyRow[] }): JSX.Element | null {
       <Sparkles size={14} strokeWidth={2} aria-hidden />
       <span className="prize-strip__count">{here.length === 1 ? '1 prize' : `${here.length} prizes`}</span>
       {more > 0 && <button className="prize-strip__btn" onClick={() => usePrizePick.getState().setPicker(true)}>+{more} MORE</button>}
-      <button className="prize-strip__btn prize-strip__btn--go" onClick={() => { takeAllWithFlight(here) }} aria-keyshortcuts="K" title="Take every prize here (K)"><PackageCheck size={13} strokeWidth={2.25} aria-hidden />TAKE ALL<Key desktop>K</Key></button>
+      <button className="prize-strip__btn prize-strip__btn--go" onClick={() => { void takeAllWithFlight(here) }} aria-keyshortcuts="K" title="Take every prize here (K)"><PackageCheck size={13} strokeWidth={2.25} aria-hidden />TAKE ALL<Key desktop>K</Key></button>
     </span>
   )
 }
@@ -176,15 +177,15 @@ export function PrizeCard(): JSX.Element | null {
       <div className="modal prize-modal" role="dialog" aria-modal="true" aria-label={prizeName(toy)} onPointerDown={close}>
         <div className="modal__card prize-card" onPointerDown={(e) => e.stopPropagation()} style={{ ['--prize-glow' as string]: toy.maker === 'game' ? '#ff9a3c' : authorColour(toy.maker) }}>
           <div className="prize-card__head">
-            {isQuarryPrize(toy.prize) ? <Bomb size={16} strokeWidth={2} aria-hidden /> : isAuroraPrize(toy.prize) ? <Sparkles size={16} strokeWidth={2} aria-hidden /> : isPodPrize(toy.prize) || isMissilePrize(toy.prize) || isShipPrize(toy.prize) ? <Rocket size={16} strokeWidth={2} aria-hidden /> : toy.prize.type === 'tool' ? <Hammer size={16} strokeWidth={2} aria-hidden /> : <Boxes size={16} strokeWidth={2} aria-hidden />}
+            {isBlockPrize(toy.prize) ? <Swatch id={toy.prize.block} size={18} /> : isQuarryPrize(toy.prize) ? <Bomb size={16} strokeWidth={2} aria-hidden /> : isAuroraPrize(toy.prize) ? <Sparkles size={16} strokeWidth={2} aria-hidden /> : isPodPrize(toy.prize) || isMissilePrize(toy.prize) || isShipPrize(toy.prize) ? <Rocket size={16} strokeWidth={2} aria-hidden /> : toy.prize.type === 'tool' ? <Hammer size={16} strokeWidth={2} aria-hidden /> : <Boxes size={16} strokeWidth={2} aria-hidden />}
             <h2>{prizeName(toy)}</h2>
             {isItemPrize(toy.prize) && <span className="item-chip" style={{ ['--item' as string]: ITEM_ORANGE }}>ITEM</span>}
             <ModalClose onClose={close} />
           </div>
-          <div className="prize-card__spin">{shard ? <CardSpin shard={shard} size={180} /> : isAuroraPrize(toy.prize) ? <Sparkles size={64} strokeWidth={1.25} aria-hidden /> : isPodPrize(toy.prize) || isMissilePrize(toy.prize) || isShipPrize(toy.prize) ? <Rocket size={64} strokeWidth={1.25} aria-hidden /> : <Hammer size={64} strokeWidth={1.25} aria-hidden />}</div>
+          <div className="prize-card__spin">{isBlockPrize(toy.prize) ? <Swatch id={toy.prize.block} size={120} /> : shard ? <CardSpin shard={shard} size={180} /> : isAuroraPrize(toy.prize) ? <Sparkles size={64} strokeWidth={1.25} aria-hidden /> : isPodPrize(toy.prize) || isMissilePrize(toy.prize) || isShipPrize(toy.prize) ? <Rocket size={64} strokeWidth={1.25} aria-hidden /> : <Hammer size={64} strokeWidth={1.25} aria-hidden />}</div>
           <p className="prize-card__by">{toy.maker === 'game' ? 'From its own recipe' : <>From {toy.name}, by <MakerName maker={toy.maker} /></>}</p>
-          <p className="prize-card__what">{toy.prize.type === 'tool' ? toolWhat(toy.prize) : 'A shard: ITEMS, OTHER LOOT.'}</p>
-          <button className="prize-card__take" onClick={() => takeWithFlight(toy.rowKey)}><PackageCheck size={15} strokeWidth={2.25} aria-hidden />TAKE</button>
+          <p className="prize-card__what">{toy.prize.type !== 'sno' ? toolWhat(toy.prize) : 'A shard: ITEMS, OTHER LOOT.'}</p>
+          <button className="prize-card__take" onClick={() => void takeWithFlight(toy.rowKey)}><PackageCheck size={15} strokeWidth={2.25} aria-hidden />TAKE</button>
         </div>
       </div>
     </Stacked>
@@ -219,14 +220,14 @@ export function PrizePicker({ here }: { here: ToyRow[] }): JSX.Element | null {
               return (
                 <li key={t.rowKey} className={`prize-row${isItemPrize(t.prize) ? ' is-item' : ''}`} style={{ ['--item' as string]: ITEM_ORANGE }}>
                   <span className="prize-row__thumb">
-                    <ItemThumb type="shard" shard={shard ?? undefined} size={80} />
+                    {isBlockPrize(t.prize) ? <Swatch id={t.prize.block} size={52} /> : <ItemThumb type="shard" shard={shard ?? undefined} size={80} />}
                     {isItemPrize(t.prize) && <span className="item-tab" aria-label="Item"><Hammer size={11} strokeWidth={2.5} aria-hidden /></span>}
                   </span>
                   <span className="prize-row__text">
                     <span className="prize-row__name">{prizeName(t)}</span>
                     <span className="prize-row__by">{t.maker === 'game' ? 'From its own recipe' : <>From {t.name}, by <MakerName maker={t.maker} /></>}</span>
                   </span>
-                  <button className="prize-row__take" onClick={() => takeWithFlight(t.rowKey)}>TAKE</button>
+                  <button className="prize-row__take" onClick={() => void takeWithFlight(t.rowKey)}>TAKE</button>
                 </li>
               )
             })}

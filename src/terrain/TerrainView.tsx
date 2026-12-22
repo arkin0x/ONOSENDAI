@@ -44,6 +44,8 @@ import { LAUNCH_SPINUP_MS } from '../lib/swarm/swarmRules'
 import { HeldFlare } from './HeldFlare'
 import { HeldShard } from './HeldShard'
 import { HeldGenesis, genesisInHand } from './HeldGenesis'
+import { craftInHand, HeldCraft } from './HeldCraft'
+import { crafted } from '../lib/materials/craft/cells'
 import { DIP_MS, useThrottledBump } from './heldDip'
 import { GOLD_BLOCK_ID, GOLD_TILE } from './terrainMaterial'
 import quarryIcon from '../assets/quarry-charge.png'
@@ -175,7 +177,8 @@ export function surveyTarget(): string | null {
  * the world and never blooms. It sways while a walk is under way and dips
  * when a block is mined or placed. Hidden with an empty slot or none left.
  * A glowing block glows in hand, and tints the screen's edges (HeldGlow.tsx).
- * The Genesis shard's cube is drawn as the placed block is instead (HeldGenesis.tsx).
+ * The Genesis shard's cube is drawn as the placed block is instead (HeldGenesis.tsx), and a crafted material as its own
+ * piece (HeldCraft.tsx).
  */
 export function HeldBlock(): JSX.Element | null {
   const inv = useTerrain((s) => s.inventory)
@@ -190,7 +193,7 @@ export function HeldBlock(): JSX.Element | null {
   if (!k) return null
   // The Genesis shard: its gold strips reflect the sky, which a picture cannot, so its canvas draws it as the placed
   // block is (HeldGenesis.tsx, mounted by TerrainView while you own one); here only its glow.
-  if (k.index === GOLD_TILE) return <>{glow && <HeldVignette look={glow} />}{glow && <HeldHalo look={glow} />}</>
+  if (k.index === GOLD_TILE || crafted(k.id)) return <>{glow && <HeldVignette look={glow} />}{glow && <HeldHalo look={glow} />}</>
   const face = (f: number): CSSProperties => ({ backgroundColor: k.color, backgroundImage: `url(${tileUrl(k, f)})` })
   return (
     <>
@@ -754,7 +757,9 @@ export function TerrainView({ covered = false }: { covered?: boolean }): JSX.Ele
   const genesis = useTerrain((s) => genesisInHand(s.inventory))
   // A ship in the chosen slot holds nothing in the hand; seated, its cockpit is drawn over the scene (ShipCockpit.tsx).
   const ship = useTerrain((s) => isShip(s.inventory.hotbar[s.inventory.slot]))
-  return active ? <><ShipCockpit />{owns && <HeldCompiler shown={compiler} />}{ownsCharges && <HeldCharge shown={charge} />}{ownsPod && <HeldLaunchPanel shown={pod} />}{!charge && !compiler && !pod && !ship && <HeldBlock />}{ownsGenesis && <HeldGenesis shown={genesis} />}<HeldFlare /><HeldShard /><TerrainScreen covered={covered} /></> : null
+  // A crafted material in hand (HeldCraft.tsx), from the first one held this visit.
+  const craft = useTerrain((s) => craftInHand(s.inventory))
+  return active ? <><ShipCockpit />{owns && <HeldCompiler shown={compiler} />}{ownsCharges && <HeldCharge shown={charge} />}{ownsPod && <HeldLaunchPanel shown={pod} />}{!charge && !compiler && !pod && !ship && <HeldBlock />}{ownsGenesis && <HeldGenesis shown={genesis} />}<HeldCraft id={craft} /><HeldFlare /><HeldShard /><TerrainScreen covered={covered} /></> : null
 }
 
 /** A press held longer than this is not a tap: it does not mine. */
@@ -1328,7 +1333,7 @@ export function terrainKeys(on: EventTarget): () => void {
     const cardsG = e.code === 'KeyG' && useSurveyCard.getState().open !== null
     if (HISTORY_BACK_CODES.has(e.code) && !cardsG && inMainHistory()) { take(); if (!e.repeat) backToLatest(); return }
     const slot = slotKey(e.code)
-    if (slot !== null) { take(); if (!e.repeat) tapSlot(slot); return }
+    if (slot !== null) { take(); if (!e.repeat) tapSlot(slot, following()); return }
     // K: the prize strip's TAKE ALL, while it shows (PrizePanel.tsx takeAllByKey); otherwise left alone.
     if (e.code === TAKE_ALL_CODE && !e.repeat && !following() && takeAllByKey()) { take(); return }
     // Space with G held: SAVED CHUNKS, never a jump (its repeats taken too). Otherwise noted, and left to WALK's jump.

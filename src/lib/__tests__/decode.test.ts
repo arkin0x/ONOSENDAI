@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest'
-import { decodeText, easeOutCubic, hash01, scrambleOffset, seedOf } from '../decode'
+import { readFileSync } from 'node:fs'
+import { inflateSync } from 'node:zlib'
+import { WORLD_FONT } from '../font'
+import { GLYPHS, WORLD_GLYPHS, decodeText, easeOutCubic, hash01, scrambleOffset, seedOf } from '../decode'
 
 describe('decodeText', () => {
   const target = 'THE SKY ABOVE THE PORT'
@@ -45,5 +48,34 @@ describe('hashes and easing', () => {
 
   it('scrambleOffset stays within the extent', () => {
     for (let i = 0; i < 50; i++) for (const v of scrambleOffset(i, 5, 8)) expect(Math.abs(v)).toBeLessThanOrEqual(8)
+  })
+})
+
+/** Every character a WOFF font has a glyph for, by its cmap tables (formats 4 and 12). */
+function charsOf(font: Buffer): Set<number> {
+  const out = new Set<number>()
+  for (let i = 0; i < font.readUInt16BE(12); i++) {
+    const e = 44 + 20 * i
+    if (font.toString('latin1', e, e + 4) !== 'cmap') continue
+    const [at, packed, size] = [font.readUInt32BE(e + 4), font.readUInt32BE(e + 8), font.readUInt32BE(e + 12)]
+    const raw = font.subarray(at, at + packed)
+    const t = packed < size ? inflateSync(raw) : raw
+    for (let k = 0; k < t.readUInt16BE(2); k++) {
+      const s = t.subarray(t.readUInt32BE(8 + 8 * k))
+      if (s.readUInt16BE(0) === 12) for (let g = 0; g < s.readUInt32BE(12); g++) for (let c = s.readUInt32BE(16 + 12 * g); c <= s.readUInt32BE(20 + 12 * g); c++) out.add(c)
+      if (s.readUInt16BE(0) === 4) {
+        const n = s.readUInt16BE(6) / 2
+        for (let g = 0; g < n; g++) for (let c = s.readUInt16BE(16 + 2 * n + 2 * g); c <= s.readUInt16BE(14 + 2 * g); c++) out.add(c)
+      }
+    }
+  }
+  return out
+}
+
+describe('a text decoding in the scene (2026-12-22)', () => {
+  it('scrambles only through letters the scene font has, so no font is ever fetched for it', () => {
+    const has = charsOf(readFileSync(`public${WORLD_FONT}`))
+    expect([...GLYPHS].some((c) => !has.has(c.codePointAt(0)!))).toBe(true)
+    for (let frame = 0; frame < 40; frame++) for (const c of decodeText('8 Hullplate', frame / 40, 1, frame, WORLD_GLYPHS)) expect(has.has(c.codePointAt(0)!)).toBe(true)
   })
 })

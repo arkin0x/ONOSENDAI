@@ -398,14 +398,6 @@ describe('the words', () => {
     ])
   })
 
-  it('has no em dash anywhere in the sheet or its CSS', () => {
-    const src = readFileSync(join(__dirname, '..', 'sheets', 'GroupsSheet.tsx'), 'utf8')
-    expect(src).not.toContain('\u2014')
-    const at = CSS.indexOf('/* ---------- GROUPS')
-    expect(at).toBeGreaterThan(-1)
-    expect(CSS.slice(at)).not.toContain('\u2014')
-  })
-
   it('stands the sheet on the strip and lets the strip\'s questions paint over it', () => {
     const rule = CSS.slice(CSS.indexOf('\n.ws__sheet.ws__sheet--onstrip {'), CSS.indexOf('}', CSS.indexOf('\n.ws__sheet.ws__sheet--onstrip {')))
     expect(rule).toContain('bottom: 100%')

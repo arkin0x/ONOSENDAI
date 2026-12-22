@@ -9,10 +9,13 @@ import { readPng } from '../../../test/readPng'
 
 afterEach(() => vi.unstubAllGlobals())
 
+/** The kinds drawn from a tile: a made one (ids 64 to 191) may have a picture of its own. */
+const TILED = TILE_KINDS.filter((k) => k.id < 64 || k.id > 191)
+
 describe('the HUD pictures of the tiles', () => {
   it('are made with no canvas, every kind and face, pixel for pixel its icon tile', () => {
     vi.stubGlobal('document', { createElement: (tag: string) => { throw new Error(`made a ${tag}`) } })
-    for (const kind of TILE_KINDS) for (const face of [0, 1, 2]) {
+    for (const kind of TILED) for (const face of [0, 1, 2]) {
       const { width, height, rgb } = readPng(tileUrl(kind, face))
       expect([width, height], kind.name).toEqual([16, 16])
       const want = Uint8ClampedArray.from(makeIconTile(kind, face).flatMap((p) => [0, 1, 2].map((c) => p[c] * (1 + p[3] * 0.6))))

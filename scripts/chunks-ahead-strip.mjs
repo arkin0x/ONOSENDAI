@@ -256,6 +256,15 @@ try {
     const t00 = Date.now()
     const { ctx, page } = await open(browser, item !== what || undefined)
     await page.addStyleTag({ content: 'body * { visibility: hidden !important } canvas[data-scene] { visibility: visible !important }' })
+    // How fast this machine is just now: the same work every time, so that runs on different machines can be compared.
+    const pace = await page.evaluate(() => {
+      const work = () => { const m = new Map(); let h = 7; for (let i = 0; i < 60000; i++) { const o = { i, v: [i, i * 0.5, h] }; m.set(`${i % 5000}`, o); h = Math.imul(h ^ o.v[0], 0x01000193) ^ (h >>> 15) } return [...m.values()].sort((x, y) => (x.i % 97) - (y.i % 97)).length + h }
+      for (let i = 0; i < 5; i++) work()
+      const ms = []
+      for (let i = 0; i < 15; i++) { const t = window.__real(); work(); ms.push(window.__real() - t) }
+      return ms.sort((x, y) => x - y)[7]
+    })
+    console.log(`${item}: this machine's pace: ${pace.toFixed(2)} ms`)
     const flies = what === '22' || what === '64', speed = Number(what), foot = what === 'foot'
     if (flies) {
       const got = await page.evaluate(async () => {

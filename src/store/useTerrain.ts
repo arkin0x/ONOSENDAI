@@ -2131,7 +2131,17 @@ const WALLS_EVERY_MS = 33
 
 /** Blocks this near you, and as far as you go in this many seconds, have their walls as soon as they are there. */
 const WALLS_NEAR = 4
-const WALLS_NEAR_S = 0.1
+const WALLS_NEAR_S = 0.2
+/** Walls that could wait are given to WALK together, at most this often, ms: each list given is sorted into its index whole. */
+const WALLS_GIVE_MS = 100
+/** When they were given last, where you were, and how near you a chunk was then to be in that list for certain. */
+let wallsGiven: { at: number; cell: readonly number[]; near: number } | null = null
+const wallsNear = (seconds: number): number => WALLS_NEAR + 32 * Math.hypot(ahead.vel[0], ahead.vel[1], ahead.vel[2]) * seconds
+/** Whether the walls given last still hold you wherever you could be in the next tenth of a second. */
+function wallsStillHold(cell: readonly number[]): boolean {
+  const g = wallsGiven
+  return !!g && performance.now() - g.at < WALLS_GIVE_MS && Math.max(...cell.map((v, i) => Math.abs(v - g.cell[i]))) + wallsNear(WALLS_NEAR_S / 2) <= g.near
+}
 
 /**
  * Whether a chunk's walls can wait their turn: only while the field leans ahead (terrain/ahead.ts), and only for one you
@@ -2142,7 +2152,7 @@ const WALLS_NEAR_S = 0.1
  */
 function wallsCanWait(cell: readonly number[], leaning: boolean): (slot: ChunkSlot) => number | null {
   const ring = fieldRing(), at = cell.map((v) => Math.floor(v / 32))
-  const near = WALLS_NEAR + 32 * Math.hypot(ahead.vel[0], ahead.vel[1], ahead.vel[2]) * WALLS_NEAR_S
+  const near = wallsNear(WALLS_NEAR_S)
   return (slot) => {
     let chunks = 0, blocks = 0
     for (let i = 0; i < 3; i++) {
@@ -2185,12 +2195,18 @@ function publishWalls(): void {
       for (const sl of s.world.chunks.values()) if (sl.blocks) { keys.push(sl.key); versions.push(sl.version) }
       const had = wallMemo.world === s.world ? wallMemo.items : null
       wallMemo = { world: s.world, keys, versions, items: [] }
-      const wait = cell ? wallsCanWait(cell, ahead.on) : undefined
+      let must = !cell
+      const can = cell ? wallsCanWait(cell, ahead.on) : undefined
+      const wait = can && ((slot: ChunkSlot): number | null => { const r = can(slot); if (r === null) must = true; return r })
       wallsOwed = null
       wallMemo.items = terrainWallItems(s.world, wait, (more) => { wallsOwed = { at: here, when: more ? performance.now() : Infinity } })
       // The same walls, the same list: WALK sorts a new one into its index again.
       const made = wallMemo.items
       if (had && had.length === made.length && had.every((w, i) => w === made[i])) wallMemo.items = had
+      else if (had && cell && ahead.on && !must && wallsStillHold(cell)) {
+        wallMemo.items = had
+        wallsOwed = { at: here, when: performance.now() }
+      } else wallsGiven = cell && ahead.on ? { at: performance.now(), cell, near: wallsNear(WALLS_NEAR_S) } : null
     }
     const stay = useTerrain.getState().active ? stayWallFor(s.owner, plane) : null
     if (!stay) return wallMemo.items

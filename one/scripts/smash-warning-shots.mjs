@@ -7,7 +7,8 @@
  *
  * Usage: start the dev server (npx vite --port 5461), then
  *   node scripts/smash-warning-shots.mjs [http://localhost:5461/] [out dir]
- * BUILD=missiles: two missile columns touching each other instead, silent until 2026-12-22. SIZE=computer: 1440x900.
+ * BUILD=missiles: two missile columns touching each other instead, silent until 2026-12-22.
+ * BUILD=mixed: a missile column against a Quarry Charge, silent until later that day. SIZE=computer: 1440x900.
  */
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
@@ -18,8 +19,10 @@ const OUT = process.argv[3] ?? '/tmp/smash-warning-shots'
 mkdirSync(OUT, { recursive: true })
 const PHONE = process.env.SIZE !== 'computer'
 const SIZE = PHONE ? { w: 390, h: 844 } : { w: 1440, h: 900 }
-const MISSILES = process.env.BUILD === 'missiles'
-const WANT = MISSILES ? { label: 'NOT AIR GAPPED', words: "Won't make Missiles. Not air gapped: two Missile builds touching each other." } : { label: 'TURNED', words: "Won't make the Swarm Pod: turned the wrong way." }
+const BUILD = process.env.BUILD ?? 'pod'
+const WANT = BUILD === 'mixed' ? { label: 'NOT AIR GAPPED', words: "Won't make Quarry Charges or Missiles. Not air gapped: a Quarry Charge build and a Missile build touching each other." }
+  : BUILD === 'missiles' ? { label: 'NOT AIR GAPPED', words: "Won't make Missiles. Not air gapped: two Missile builds touching each other." }
+  : { label: 'TURNED', words: "Won't make the Swarm Pod: turned the wrong way." }
 const problems = []
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 const ctx = await browser.newContext({ viewport: { width: SIZE.w, height: SIZE.h }, isMobile: PHONE, hasTouch: PHONE })
@@ -41,11 +44,11 @@ await page.evaluate(async () => {
 await page.waitForTimeout(4000)
 await page.getByRole('button', { name: 'LATER' }).click({ timeout: 3000 }).catch(() => {})
 // A room open round your feet, and the pod upside down in it, its Glowcore at the cross (the view looks along +z).
-const built = await page.evaluate(async (missiles) => {
+const built = await page.evaluate(async (build) => {
   (await import('/src/hooks/useMenuOpen.ts')).setMenuOpen(false)
   const t = await import('/src/store/useTerrain.ts')
   const db = await import('/src/lib/terrain/terrainDb.ts')
-  const { MISSILE_RECIPE, SWARM_POD_RECIPE } = await import('/src/lib/blueprint/recipes.ts')
+  const { MISSILE_RECIPE, QUARRY_CHARGE_RECIPE, SWARM_POD_RECIPE } = await import('/src/lib/blueprint/recipes.ts')
   const { cellAt } = await import('/src/lib/blueprint/format.ts')
   const s = t.terrainSession
   if (!s) return null
@@ -59,13 +62,16 @@ const built = await page.evaluate(async (missiles) => {
     s.world.setBlocks(slot.key, b.slice(), b)
     slot.surveyed = true; slot.generated = b.slice(); slot.own = b.slice()
   }
-  if (missiles) MISSILE_RECIPE.cells.forEach((id, i) => { if (id) for (const x of [0, 1]) s.world.setCs(hx + x, hy - 2 + cellAt(MISSILE_RECIPE.size, i)[1], hz + 5, id) })
+  if (build === 'mixed') {
+    MISSILE_RECIPE.cells.forEach((id, i) => { if (id) s.world.setCs(hx, hy - 2 + cellAt(MISSILE_RECIPE.size, i)[1], hz + 5, id) })
+    QUARRY_CHARGE_RECIPE.cells.forEach((id, i) => { if (id) { const [x, y, z] = cellAt(QUARRY_CHARGE_RECIPE.size, i); s.world.setCs(hx + 1 + x, hy - 2 + y, hz + 4 + z, id) } })
+  } else if (build === 'missiles') MISSILE_RECIPE.cells.forEach((id, i) => { if (id) for (const x of [0, 1]) s.world.setCs(hx + x, hy - 2 + cellAt(MISSILE_RECIPE.size, i)[1], hz + 5, id) })
   else SWARM_POD_RECIPE.cells.forEach((id, i) => { if (id) { const [x, y, z] = cellAt(SWARM_POD_RECIPE.size, i); s.world.setCs(hx - 5 + x, hy + 3 - y, hz + 3 + z, id) } })
   s.version++
   const inv = db.withCompiler(t.useTerrain.getState().inventory, 'made')
   t.useTerrain.setState({ inventory: { ...inv, slot: inv.hotbar.indexOf(db.COMPILER_ID) } })
   return [hx, hy, hz]
-}, MISSILES)
+}, BUILD)
 console.log(`built round ${built}`)
 await page.waitForTimeout(9000)
 const label = await page.evaluate(async () => (await import('/src/lib/blueprint/smashPreview.ts')).useSmashPreview.getState().label)

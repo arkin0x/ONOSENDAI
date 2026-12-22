@@ -21,7 +21,7 @@
 import { create } from 'zustand'
 import type { NostrEvent } from '../lib/events'
 import type { Hidden, RegionOrigin } from '../lib/hidden'
-import { HIDDEN_KIND, refName } from '../lib/hidden'
+import { HIDDEN_KIND } from '../lib/hidden'
 import { frameBudget, yieldTask } from '../lib/hopStage'
 import { FOUND_BUDGET_BYTES, deletedRows, forgetOpened, foundRow, keepsOver, lookupOf, openRow, originOf, rowKeyOf, setDeletionSink, setFoundSink, toEvict } from '../lib/foundCache'
 import { deleteFound, openFoundDb, readFound, writeFound, type FoundBag } from '../lib/foundDb'
@@ -36,6 +36,7 @@ import { useInventory } from './useInventory'
 import { openedByHand } from './useOpenedChests'
 import { useShards } from './useShards'
 import { useStarred } from './useStarred'
+import { sightOf, useDrawReach } from '../scene/buildZoom'
 import type { Position } from '../lib/space'
 
 /** A bag seen again is not rewritten for this long: a scan runs every time you cross a cube. */
@@ -119,6 +120,12 @@ const opened = new Map<string, Hidden[]>()
 const partly = new Set<string>()
 /** What a load has opened and not yet handed to the shard store. */
 let onTheWay: { found: Hidden[]; watched: Hidden[] } = { found: [], watched: [] }
+
+/** The bag kept at this address for the identity in use, with its key and what it was opened from (store/comeBack.ts). */
+export function savedBag(author: string, lookupId: string): FoundBag | undefined {
+  const { owner } = useFound.getState()
+  return owner === useCyberspace.getState().identity.pubkey ? rows.get(`${owner}/${author}:${lookupId}`) : undefined
+}
 
 /** What gave way to something nearer (lib/placeRoom.ts): off the screen and out of memory. The rows stay. */
 function letGo(gone: readonly GaveWay[]): void {
@@ -285,14 +292,13 @@ function dropRows(keys: string[]): void {
   if (changed) useShards.setState({ discovered })
 }
 
-/** The doors you opened and have not closed, by the bag that holds each (lib/placeRoom.ts RoomHost openDoors): their rooms stand on them. */
-export function openDoors(): Map<string, Set<string>> {
+/** The bags that hold a door you opened and have not closed (lib/placeRoom.ts RoomHost openDoors): the door's room stands on it. */
+export function openDoors(): Set<string> {
   const me = useCyberspace.getState().identity.pubkey
-  const out = new Map<string, Set<string>>()
+  const out = new Set<string>()
   for (const h of Object.values(useShards.getState().discovered)) {
     if (h.type !== 'chest' || !h.chest || h.chestId || typeof doorHeightOf(h.inner?.tags) !== 'number' || !openedByHand(me, h.eventId, h.chest.lockPubkey)) continue
-    const address = `${h.author}:${h.lookupId}`
-    out.set(address, (out.get(address) ?? new Set()).add(h.ref ? refName(h.ref) : h.eventId))
+    out.add(`${h.author}:${h.lookupId}`)
   }
   return out
 }
@@ -312,10 +318,11 @@ export const useFound = create<FoundState>((set, get) => ({
         me: () => useCyberspace.getState().identity.pubkey || null,
         trusts: trustedAuthor,
         at: () => { const c = useCyberspace.getState(); return c.anchor ? { position: c.anchor, plane: c.anchorPlane } : null },
+        sight: () => sightOf(useDrawReach.getState().reach, useCyberspace.getState().scaleExp),
         openDoors,
         letGo,
       })
-      // Your follows come after your saved finds: what theirs hold is counted as theirs from then on.
+      // Your follows come after your saved finds, and change: what is held counts with theirs, or no longer does, from then on.
       onFollows(() => { recount() })
       // What a scan was told is deleted leaves storage too, not only the screen.
       setDeletionSink((deletions) => {

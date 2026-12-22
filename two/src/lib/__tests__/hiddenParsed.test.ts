@@ -24,7 +24,7 @@ async function bag(entries: (NostrEvent | Reference)[], createdAt = 100): Promis
   return finalizeEvent(await bagTemplate(entries, rk.key, rk.lookupId, 6, createdAt), hider)
 }
 const sealedSize = (o: NostrEvent): number => (o.tags.find((t) => t[0] === 'encrypted')?.[2].length ?? 0) + o.content.length
-const object = async (s: ShardModel, createdAt = 50): Promise<NostrEvent> => finalizeEvent(await objectTemplate(s, rk.key, 'kit-1', createdAt), hider)
+const object = async (s: ShardModel, createdAt = 50, d = 'kit-1'): Promise<NostrEvent> => finalizeEvent(await objectTemplate(s, rk.key, d, createdAt), hider)
 
 beforeEach(() => { forgetOpened() })
 afterEach(() => { forgetOpened() })
@@ -67,7 +67,27 @@ describe('a reference found again', () => {
     await unbagRemembered(outer, rk.key, async () => o, origin, 6)
     // Through JSON, as a relay hands it over: a spread would carry nostr-tools' mark that it has been verified.
     const forged = { ...JSON.parse(JSON.stringify(o)), sig: '0'.repeat(128) } as NostrEvent
-    expect(await unbagRemembered(outer, rk.key, async () => forged, origin, 6)).toEqual([])
+    // What the author signed stands; the copy is not taken for it.
+    const [still] = await unbagRemembered(outer, rk.key, async () => forged, origin, 6)
+    expect(still.inner!.sig).toBe(o.sig)
+    // Met first, it opens to nothing.
+    forgetOpened()
+    expect(await unbagRemembered(outer, rk.key, async () => JSON.parse(JSON.stringify(forged)) as NostrEvent, origin, 6)).toEqual([])
+  })
+
+  it('nor is one that says it is newer: what is signed stands, and a real edit is still taken', async () => {
+    const o = await object(shard)
+    const outer = await bag([referenceTo(o, at, 0, '')])
+    const first = await unbagRemembered(outer, rk.key, async () => o, origin, 6)
+    const later = await object({ ...shard, name: 'not signed' }, 900)
+    const forged = { ...JSON.parse(JSON.stringify(later)), sig: '0'.repeat(128) } as NostrEvent
+    expect(await unbagRemembered(outer, rk.key, async () => forged, origin, 6)).toBe(first)
+    // By a newer version of the bag too, which reads everything again.
+    const [again] = await unbagRemembered(await bag([referenceTo(o, at, 0, '')], 101), rk.key, async () => forged, origin, 6)
+    expect(again.shard?.name).toBe('cistern')
+    const edited = await object({ ...shard, name: 'edited' }, 60)
+    const [now] = await unbagRemembered(await bag([referenceTo(o, at, 0, '')], 102), rk.key, async () => edited, origin, 6)
+    expect(now.shard?.name).toBe('edited')
   })
 
   it('is not kept across a change of identity: it is plaintext', async () => {
@@ -81,7 +101,7 @@ describe('a reference found again', () => {
 
   it('keeps no more than its budget, and past it hands back the same model while anything still holds it', async () => {
     const a = await object(shard, 50)
-    const b = await object({ ...shard, name: 'other' }, 51)
+    const b = await object({ ...shard, name: 'other' }, 51, 'kit-2')
     const outerA = await bag([referenceTo(a, at, 0, '')], 100)
     const outerB = await bag([referenceTo(b, at, 0, '')], 101)
     // Room for one of them, by its sealed size: a preview is the same length for all.

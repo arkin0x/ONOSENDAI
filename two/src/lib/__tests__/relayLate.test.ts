@@ -28,7 +28,7 @@ vi.mock('nostr-tools/abstract-pool', () => {
     subscribe(_filters: unknown, h: { onevent: (e: unknown) => void; oneose: () => void; onclose?: (r: string) => void }): { close: () => void } {
       const plan = fake.plans.get(this.url) ?? { events: [], eoseAt: 0 }
       fake.open++
-      const timers = plan.events.map((e) => setTimeout(() => h.onevent({ id: e.id, pubkey: 'p'.repeat(64), kind: 33330, created_at: 1, tags: [['d', 'd']], content: '', sig: '' }), e.at))
+      const timers = plan.events.map((e) => setTimeout(() => h.onevent({ id: e.id, pubkey: 'p'.repeat(64), kind: 33330, created_at: 1, tags: [['d', String.fromCharCode(200 + (Number(e.id.slice(1)) || 0))]], content: '', sig: '' }), e.at))
       if (plan.eoseAt !== null) timers.push(setTimeout(() => h.oneose(), plan.eoseAt))
       let closed = false
       return { close: () => { if (closed) return; closed = true; fake.open--; fake.closed++; for (const t of timers) clearTimeout(t); h.onclose?.('closed by caller') } }

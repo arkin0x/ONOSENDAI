@@ -29,7 +29,7 @@ import type { Arrivals } from './arrivals'
 import type { NostrEvent } from './events'
 import { READ_RETRY_MS } from './readRetry'
 
-/** What a reference came to: its event or null, and whether a null is sure (the read that missed it was whole); `cut`: it was asked for no longer, for want of room (lib/arrivals.ts). */
+/** What a reference came to: its event or null, and whether a null is sure (the read that missed it was whole); `cut`: it was asked for no longer, for want of room (lib/arrivals.ts), so it is not kept. */
 export interface Resolved { event: NostrEvent | null; sure: boolean; cut?: boolean }
 
 /** How long a chunk whose relay ran out of time listens on for the rest (relay.ts LateWindow): until a scan's next try. */
@@ -207,7 +207,9 @@ async function fetchChunk(group: string, relays: string[], chunk: Waiting[]): Pr
   } catch { found = []; whole = false }
   for (const w of chunk) {
     const event = pick(found, w.ref)
-    w.done({ event, sure: event !== null || whole, ...(!event && arrivals?.spent ? { cut: true } : {}) })
+    // Closed early, a newer version of an object may not have landed yet: only one named by its id is sure.
+    const cut = !!arrivals?.spent && !(event && w.ref[0] === 'e')
+    w.done({ event, sure: !cut && (event !== null || whole), ...(cut ? { cut: true } : {}) })
   }
 }
 
@@ -251,7 +253,7 @@ export function resolveReferenceSure(ref: Reference, unsureMs: number = TTL_MS, 
   // sure is marked, with when it came back.
   void event.then((r) => {
     if (cache.get(key) !== entry) return
-    // Not a miss: nobody waited for it to come.
+    // Not a miss, nor the newest for sure: nobody waited for the rest to come.
     if (r.cut) { drop(key); return }
     if (!r.event) { if (!r.sure) { entry.unsure = true; entry.missAt = Date.now() } return }
     entry.size = encoder.encode(JSON.stringify(r.event)).length

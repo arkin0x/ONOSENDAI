@@ -233,6 +233,24 @@ describe('the bag\'s BLUEPRINTS', () => {
     await m.unmount()
   })
 
+  it('one not looked at yet puts a dot on the bag\'s BLUEPRINTS, opens its list and stands first there; looked at, all is as before', async () => {
+    const old = { ...found('Old One', SEEN_SINCE + 5, generateSecretKey()), rowKey: 'x/game:compiler' }, cipher = found('Pocket Cipher', SEEN_SINCE + 9, generateSecretKey())
+    holdBlueprints([made('Sky Shrine', SEEN_SINCE + 5), old])
+    useItemsSeen.getState().markKind('blueprints', [{ id: old.record.id, at: SEEN_SINCE + 6 }])
+    holdBlueprints([made('Sky Shrine', SEEN_SINCE + 5), old, cipher])
+    const m = await mountItemsAndBag()
+    const dots = (): number => m.all().filter((h) => String(h.props.className ?? '').includes('terrain-sheet__tabdot')).length
+    openBagOn('resources')
+    await settled()
+    expect(dots()).toBe(1)
+    openBagOn('blueprints')
+    await settled()
+    // The tools stand first otherwise (gameCard.ts), as this one does.
+    expect(rows(m).map((r) => r.props['data-blueprint'])).toEqual([cipher.rowKey, old.rowKey])
+    expect(dots()).toBe(0)
+    await m.unmount()
+  })
+
   it('a tile opens the bag at that row, lit and picked, its ACTIONS open: EXAMINE, PUT IN A CHEST and ARCHIVE, no DELETE; PLACE and EQUIP over the list', async () => {
     const cipher = found('Pocket Cipher', SEEN_SINCE + 9, generateSecretKey())
     holdBlueprints([made('Sky Shrine', SEEN_SINCE + 5), cipher])

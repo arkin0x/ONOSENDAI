@@ -25,8 +25,9 @@ import { forgetSealedLooks } from './looks'
 import { verifyOnce } from './verifiedSigs'
 import { precheck } from './sigCheck'
 import { forgetSealedItems } from './sealed'
-import { BagLeftOut, BagUnreadable, HIDDEN_KIND, ciphertextOf, entryKey, forgetParsedObjects, unbag, type Hidden, type Opening, type Reference, type RegionOrigin, type ResolveReference } from './hidden'
-import { forgetPlaceRoom, giveBack, stillHeld, worthReading, type Turn } from './placeRoom'
+import { BagLeftOut, BagUnreadable, HIDDEN_KIND, ciphertextOf, entryKey, forgetParsedObjects, genuine, likeBefore, newerOf, unbag, type Hidden, type Opening, type Reference, type RegionOrigin, type ResolveReference } from './hidden'
+import { Arrivals } from './arrivals'
+import { forgetPlaceRoom, giveBack, openHere, stillHeld, worthReading, type Turn } from './placeRoom'
 import { signalRescan } from './rescanSignal'
 import { bytesToHex, hexToBytes } from './events'
 import type { NostrEvent } from './events'
@@ -326,16 +327,24 @@ export function forgetOpened(budget: number = OPENED_KEPT_CHARS): number {
 /**
  * Whether each reference a kept opening asked about comes to the same event
  * as then: the events by entry (entryKey) when so, else null, and the bag is opened again.
+ * They may bring what they came to then, and an edit's worth more: past that they are not the same, and what is new is
+ * weighed as any reading weighs it.
  */
-async function sameAsBefore(from: Opening, resolve: ResolveReference): Promise<Record<string, NostrEvent> | null> {
+async function sameAsBefore(from: Opening, resolve: ResolveReference, known: (name: string) => NostrEvent | null): Promise<Record<string, NostrEvent> | null> {
   const refs: Record<string, NostrEvent> = {}
   let same = true
-  await Promise.all([...(from.events ?? new Map()).values()].map(async (was) => {
-    const ev = await resolve(was.ref).catch(() => null)
-    if ((ev ? `${ev.id}:${ev.sig}` : null) !== was.from) same = false
+  const arrivals = new Arrivals(likeBefore(from.size ?? 0, from.landed))
+  await Promise.all([...(from.events ?? new Map()).entries()].map(async ([name, was]) => {
+    const came = was.ask ? await resolve(was.ref, arrivals).catch(() => null) : was.ev
+    // A relay that still has an older version says nothing new; another bag here may have met a newer one.
+    let ev = came && was.ev ? (came.id !== was.ev.id && !genuine(came) ? was.ev : newerOf(was.ev, came)) : came
+    const open = ev && known(name)
+    if (ev && open) ev = newerOf(ev, open)
+    if (ev?.id !== was.ev?.id || ev?.sig !== was.ev?.sig) same = false
     if (ev) for (const k of was.keys) refs[k] = ev
   }))
-  return same ? refs : null
+  from.landed = Math.max(from.landed ?? 0, arrivals.landed)
+  return same && !arrivals.spent ? refs : null
 }
 
 /** A bag opened in part says so to the turn it is read in (lib/placeRoom.ts openInTurn), read now or answered from an earlier opening. */
@@ -353,7 +362,7 @@ export async function unbagRemembered(outer: NostrEvent, regionKey: Uint8Array, 
   // Nothing it was opened from has changed: with no references, the bag itself says so.
   // One whose room was given to another, or that left something out worth reading for now, is (lib/placeRoom.ts).
   const stands = hit && (hit.items === null || (stillHeld(outer, origin, height) && !(hit.from?.left && (turn?.again || worthReading(outer, origin, height)))))
-  const same = stands && (hit.from ? resolve ? await sameAsBefore(hit.from, resolve) : null : {})
+  const same = stands && (hit.from ? resolve ? await sameAsBefore(hit.from, resolve, openHere(outer, origin, height)) : null : {})
   if (key !== null && hit && same) {
     // The most recently opened goes last, so it is the last to go.
     if (openedBags.get(key) === hit) { openedBags.delete(key); openedBags.set(key, hit) }
@@ -376,7 +385,7 @@ export async function unbagRemembered(outer: NostrEvent, regionKey: Uint8Array, 
   // Whether it holds a reference is read from its entries, not from whether
   // the resolver was asked: one opened with no resolver drops its references,
   // and that opening must not stand in for one that could fetch them.
-  const seen: Opening = { references: 0, ...(turn ? { turn } : {}) }
+  const seen: Opening = { references: 0, ...(turn ? { turn } : {}), ...(hit?.from?.landed ? { landed: hit.from.landed } : {}) }
   const run = unbagRecording(outer, regionKey, resolve, origin, height, seen)
   const mine = { run, seen }
   if (key !== null) opening.set(key, mine)

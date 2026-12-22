@@ -45,7 +45,7 @@ import { useTutorialStage } from './director'
 import { courseToWorld, PLOT_STAND } from './course'
 import { backToChestNote, CONTROLS, HOP_FROM_BEHIND, hopFromMainNote, KEEP_HOLDING, ownEyesNote, viewNextNote } from './controls'
 import { touchCapable } from '../terrain/TerrainDock'
-import { chestCell, digChunk, inRegion, toWorld, type TutorialLayout } from './layout'
+import { chestCell, digChunk, inRegion, regionBase, toWorld, type TutorialLayout } from './layout'
 
 // --- where the player stands -----------------------------------------------------------------------------------
 
@@ -217,18 +217,27 @@ registerTutorialHome('view', () => { standInView() })
 // --- the VIEW aim ----------------------------------------------------------------------------------------------
 
 /**
+ * How far off a hop is still lined up for a player who landed outside the tutorial's covering region: within one aligned
+ * cube of this height of the place, a hop anyone's device proves in seconds. Past it they have gone travelling.
+ */
+const LINE_UP_HEIGHT = 16
+/** How long after a hop is lined up a move of the cursor is a tap meant for the step before, ms (the view has just changed under the finger). */
+export const STRAY_TAP_MS = 3000
+
+/**
  * VIEW on a place of the layout, the cursor on it at 2^0, so holding HOP HERE
  * (or Enter) hops there; from MAIN as its VIEW button opens it (viewToggle
  * openViewAt), so VIEW again goes back. Only from your own head (nobody
  * watched, no history, no ride, no proof running), and only from inside the
- * tutorial's covering region in its plane: a
+ * tutorial's covering region in its plane, or near enough to the place (LINE_UP_HEIGHT): a
  * player who wandered off is not handed a long route. Whether VIEW holds the
  * cursor there.
  */
 export function aimInView(at: Position, layout: TutorialLayout): boolean {
   const cs = useCyberspace.getState()
   if (cs.spectate !== null || cs.exploreIndex !== null || cs.transit !== null || shownProof(cs).status === 'computing') return false
-  if (cs.headPlane !== layout.plane || !inRegion(cs.position, layout.cover.base, layout.cover.height)) return false
+  if (cs.headPlane !== layout.plane) return false
+  if (!inRegion(cs.position, layout.cover.base, layout.cover.height) && !inRegion(cs.position, regionBase(at, LINE_UP_HEIGHT), LINE_UP_HEIGHT)) return false
   const mode = currentPadMode()
   if (mode !== 'terrain' && mode !== 'view' && mode !== 'scan' && mode !== 'hop') return false
   openViewAt({ ...at }, layout.plane, VIEW_FOCUS_LABEL, 0)
@@ -258,7 +267,8 @@ export const hopFromMain = (): string => (following() ? HOP_FROM_BEHIND : hopFro
 /**
  * A hop step's effect: VIEW opens on a place of the layout as soon as it can (the stage in, the player at their head in
  * the cover: aimInView), and HOP HERE is kept ready there for as long as the step waits. The cursor back on the avatar
- * (a hop that landed somewhere else, RECALL) lines it up again; a cursor the player put elsewhere is theirs. In MAIN,
+ * (a hop that landed somewhere else, RECALL) lines it up again; a cursor the player put elsewhere is theirs, but for a
+ * tap just as the step comes up (STRAY_TAP_MS). In MAIN,
  * once it has been lined up, the player is left there (they may walk) and the card says how to get to HOP HERE. A tap,
  * or a hold let go early, is answered with a kind word (watchShortHolds).
  */
@@ -267,6 +277,7 @@ export function lineUpInView(place: (layout: TutorialLayout) => Position | null)
     const { index } = useTutorial.getState()
     let live = true
     let aimed = false
+    let aimedAt = 0
     let short = false
     let queued = false
     const up = (): boolean => live && useTutorial.getState().active && useTutorial.getState().index === index
@@ -285,7 +296,12 @@ export function lineUpInView(place: (layout: TutorialLayout) => Position | null)
       const home = samePosition(cs.cursor, ownStand(cs))
       // Never under a placement, a BUILD or a hold under way: those are the player's.
       const busy = useShards.getState().pending !== null || useBuilder.getState().active || useHopHold.getState().phase === 'holding'
-      if (layout && at && !busy && !samePosition(at, cs.position) && (!aimed || (home && !inMain()))) aimed = aimInView(at, layout) || aimed
+      // The step before ends by itself (the third block down), and its button's next tap finds the scene there instead.
+      const stray = aimed && inView() && !samePosition(cs.cursor, at ?? cs.cursor) && Date.now() - aimedAt < STRAY_TAP_MS
+      if (layout && at && !busy && !samePosition(at, cs.position) && (!aimed || stray || (home && !inMain())) && aimInView(at, layout)) {
+        if (!aimed || home) aimedAt = Date.now()
+        aimed = true
+      }
       say()
     }
     // After the change has run its course (VIEW opening passes through a cursor at home), once for a run of them.

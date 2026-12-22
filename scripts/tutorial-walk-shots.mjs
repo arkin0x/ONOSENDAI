@@ -390,6 +390,11 @@ async function walk(name) {
         await sleep(900)
       }
       console.log(`${name}: ${JSON.stringify(await blocks())}`)
+      if (finger) {
+        // One tap on PLACE too many, just as the view changes under it: the hop stays lined up.
+        const at = await seen('.terrain-act--place')
+        if (at && await until(async () => await step() === 'back-to-course', 10_000, 50)) { await tapAt(at); console.log(`${name}: one tap on PLACE too many`) }
+      }
       await onward('place-blocks')
     })
     await part('back-to-course', async () => {

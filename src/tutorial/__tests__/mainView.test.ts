@@ -18,7 +18,7 @@
 
 import { useMouseLock } from '../../hooks/useMouseLock'
 import 'fake-indexeddb/auto'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 if (typeof localStorage === 'undefined') {
   const mem = new Map<string, string>()
@@ -54,7 +54,7 @@ import { useBuilder } from '../../store/useBuilder'
 import { buildCursorOf } from '../../lib/buildCursor'
 import { useHyperspace } from '../../store/useHyperspace'
 import { holdsGravity } from '../terrainRoute'
-import { aimInView, digChunkKey, inMain, inView, standInMain, standInView } from '../mainView'
+import { aimInView, digChunkKey, inMain, inView, standInMain, standInView, STRAY_TAP_MS } from '../mainView'
 import { chestCell, digChunk, toWorld, tutorialLayout, type TutorialLayout } from '../layout'
 import { courseToWorld, PLOT_STAND } from '../course'
 import { guideBagsFor, onGuideBags } from '../guideBags'
@@ -679,13 +679,25 @@ describe('HOP HERE kept ready on a hop step', () => {
     await settle(0)
     const stand = digChunk(layout)!.stand
     expect(cursor()).toEqual(stand)
-    // The player's own aim.
+    // One more tap on the step before's button, as the view changed under it: put right.
+    useCyberspace.setState({ cursor: { ...stand, y: stand.y + 9n } })
+    await settle(0)
+    expect(cursor()).toEqual(stand)
+    // Later on, the player's own aim.
+    const now = Date.now()
+    vi.useFakeTimers({ toFake: ['Date'], now: now + STRAY_TAP_MS + 1 })
     const mine = { ...stand, x: stand.x + 2n }
     useCyberspace.setState({ cursor: mine })
     await settle(0)
     expect(cursor()).toEqual(mine)
+    vi.useRealTimers()
     // Brought home: HOP HERE is hidden there, so it is lined up again.
     useCyberspace.setState({ cursor: { ...HEAD } })
+    await settle(0)
+    expect(cursor()).toEqual(stand)
+    // A hop that landed well outside the tutorial's own region: near enough still.
+    const far = { ...HEAD, x: HEAD.x ^ (1n << 13n) }
+    useCyberspace.setState({ position: far, cursor: { ...far }, anchor: { ...far } })
     await settle(0)
     expect(cursor()).toEqual(stand)
     // A hop that landed a gibson off.

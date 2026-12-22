@@ -19,6 +19,11 @@ vi.mock('../AvatarShape', async () => {
 })
 vi.mock('../TapTarget', async (real) => ({ ...(await real<object>()), TapTarget: () => null }))
 vi.mock('../../store/useAvatars', async (real) => ({ ...(await real<object>()), useAvatarShard: () => null }))
+// The seat alone: the store's own rules (a ship not in your hand puts you out of it) are its own tests'.
+vi.mock('../../store/useShip', async (real) => {
+  const { create } = await import('zustand')
+  return { ...(await real<object>()), useShip: create(() => ({ seated: null as { id: string } | null })) }
+})
 // Any hull: what the ships look like is their own tests'.
 vi.mock('../../lib/ships/outside', async (real) => {
   const { Group } = await import('three')
@@ -53,7 +58,7 @@ afterEach(async () => {
   useCyberspace.setState({ identity: before.identity, walking: false, focus: before.focus, scaleExp: before.scaleExp })
   useGravityWells.setState({ owners: [] })
   useFollowView.setState({ on: false, outside: false, away: false })
-  useShip.setState(useShip.getInitialState())
+  useShip.setState({ seated: null })
 })
 
 describe('the ship you sit in, beside a gravity well', () => {

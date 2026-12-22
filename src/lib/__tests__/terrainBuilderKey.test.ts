@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import {
   RENAME_CLEAR_MS, RENAME_OWED_MS, RENAME_RETRY_MS, builderRecord, ensureBuilderKey, forgetBuilderRecords, loadBuilder, namedKey, noteFound, noteRenameClear, noteSigned, noteVoidOnRelay,
-  oweRename, owedTags, renameCandidate, renameOwed, retireCurrent, waitingIds,
+  oweRename, owedTags, releaseBuilderDb, renameCandidate, renameOwed, retireStored, waitingIds,
 } from '../terrain/builderKey'
 import { openTerrainDb } from '../terrain/terrainDb'
 import { finalizeEvent } from 'nostr-tools/pure'
@@ -24,16 +24,29 @@ import { buildChain, firstBreak, spawnTemplate, type NostrEvent } from '../event
 import { hopEvent } from './chainFixtures'
 import { fixTags, noteActionSigned, owedBuilderTags, withBuilderTags } from '../terrain/builderTags'
 
-beforeEach(() => forgetBuilderRecords())
+let db: IDBDatabase
+beforeEach(async () => {
+  forgetBuilderRecords()
+  ;(globalThis as { indexedDB: IDBFactory }).indexedDB = new IDBFactory()
+  db = await openTerrainDb()
+})
+afterEach(() => { db.close() })
+
+const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 30))
+
+/** This device's key for an identity, made as TERRAIN opens. */
+async function madeKey(who: string): Promise<string> {
+  await loadBuilder(db, who)
+  return (await ensureBuilderKey(who))!.current!
+}
 
 const move = (tags: string[][] = []) => ({ kind: 3333, created_at: 1_790_000_000, tags: [['A', 'hop'], ...tags], content: '' })
 
 describe('the builder tag rides on the next movement action', () => {
-  it('is owed from the first TERRAIN use until an action carrying it is found on the relay', () => {
+  it('is owed from the first TERRAIN use until an action carrying it is found on the relay', async () => {
     const me = getPublicKey(generateSecretKey())
     expect(owedBuilderTags(me)).toEqual([])
-    const rec = ensureBuilderKey(me)
-    const pub = rec.current!
+    const pub = await madeKey(me)
     expect(pub).toMatch(/^[0-9a-f]{64}$/)
     expect(pub).not.toBe(me)
     expect(owedBuilderTags(me)).toEqual([['builder', pub], ['b', pub]])
@@ -59,9 +72,9 @@ describe('the builder tag rides on the next movement action', () => {
     expect(withBuilderTags(other, me)).toBe(other)
   })
 
-  it('every naming carries the b index tag beside its builder tag, exactly once, with the same key (§4.2, cyberspace #142)', () => {
+  it('every naming carries the b index tag beside its builder tag, exactly once, with the same key (§4.2, cyberspace #142)', async () => {
     const me = getPublicKey(generateSecretKey())
-    const pub = ensureBuilderKey(me).current!
+    const pub = await madeKey(me)
     // The first naming.
     const first = withBuilderTags(move(), me)
     expect(first.tags.filter((t) => t[0] === 'builder')).toEqual([['builder', pub]])
@@ -76,7 +89,7 @@ describe('the builder tag rides on the next movement action', () => {
     // The new key named on a retirement's action carries it too; the retired key gets R, never b.
     noteActionSigned({ id: 'd'.repeat(64), pubkey: me, kind: 3333, tags: first.tags })
     noteFound(me, new Set(['d'.repeat(64)]))
-    retireCurrent(me)
+    await retireStored(me)
     const fresh = builderRecord(me)!.current!
     const owed = owedTags(builderRecord(me))
     expect(owed.filter((t) => t[0] === 'b')).toEqual([['b', fresh]])
@@ -89,12 +102,12 @@ describe('the builder tag rides on the next movement action', () => {
     expect(t.tags).toHaveLength(1)
   })
 
-  it('retiring: builder-retire for the old key and builder for a new one, on the same next action', () => {
+  it('retiring: builder-retire for the old key and builder for a new one, on the same next action', async () => {
     const me = getPublicKey(generateSecretKey())
-    const old = ensureBuilderKey(me).current!
+    const old = await madeKey(me)
     noteActionSigned({ id: 'b'.repeat(64), pubkey: me, kind: 3333, tags: [['builder', old]] })
     noteFound(me, new Set(['b'.repeat(64)]))
-    retireCurrent(me)
+    await retireStored(me)
     const rec = builderRecord(me)!
     const fresh = rec.current!
     expect(fresh).not.toBe(old)
@@ -117,16 +130,16 @@ describe('named again when its naming falls behind (bug #67)', () => {
   afterEach(() => { vi.restoreAllMocks() })
 
   /** A key named on the relay by an action made at `at`. */
-  function namedAt(me: string, at = 1_790_000_000): string {
-    const pub = ensureBuilderKey(me).current!
+  async function namedAt(me: string, at = 1_790_000_000): Promise<string> {
+    const pub = await madeKey(me)
     noteSigned({ id: '1'.repeat(64), pubkey: me, kind: 3333, created_at: at, tags: [['builder', pub]] } as never)
     noteFound(me, new Set(['1'.repeat(64)]))
     return pub
   }
 
-  it('is owed only when asked, on the next move once, then waits to be found; found, its date moves on', () => {
+  it('is owed only when asked, on the next move once, then waits to be found; found, its date moves on', async () => {
     const me = getPublicKey(generateSecretKey())
-    const pub = namedAt(me)
+    const pub = await namedAt(me)
     expect(namedKey(me)?.namedAt).toBe(1_790_000_000)
     // Never owed on its own: only checkRename (store/terrainShare.ts) asks, when the naming fell behind.
     expect(owedTags(builderRecord(me))).toEqual([])
@@ -156,18 +169,18 @@ describe('named again when its naming falls behind (bug #67)', () => {
     expect(renameCandidate(me, t0 + 1 + RENAME_RETRY_MS)?.pub).toBe(pub)
   })
 
-  it('a naming again the relay never shows is owed again only after RENAME_RETRY_MS', () => {
+  it('a naming again the relay never shows is owed again only after RENAME_RETRY_MS', async () => {
     const me = getPublicKey(generateSecretKey())
-    const pub = namedAt(me)
+    const pub = await namedAt(me)
     oweRename(me, pub, clock)
     noteSigned({ id: '3'.repeat(64), pubkey: me, kind: 3333, created_at: 1_790_100_000, tags: [['builder', pub]] } as never, clock)
     expect(renameCandidate(me, clock + RENAME_RETRY_MS - 1)).toBeNull()
     expect(renameCandidate(me, clock + RENAME_RETRY_MS)?.pub).toBe(pub)
   })
 
-  it('the tag goes on a move only within RENAME_CLEAR_MS of the relay showing no retirement, and an owed one lapses unsigned', () => {
+  it('the tag goes on a move only within RENAME_CLEAR_MS of the relay showing no retirement, and an owed one lapses unsigned', async () => {
     const me = getPublicKey(generateSecretKey())
-    const pub = namedAt(me)
+    const pub = await namedAt(me)
     oweRename(me, pub, clock)
     expect(renameOwed(me, clock)?.pub).toBe(pub)
     clock += RENAME_CLEAR_MS
@@ -184,9 +197,9 @@ describe('named again when its naming falls behind (bug #67)', () => {
     expect(renameCandidate(me, clock)?.pub).toBe(pub)
   })
 
-  it('a key the relay shows retired is never named again, nor asked about again', () => {
+  it('a key the relay shows retired is never named again, nor asked about again', async () => {
     const me = getPublicKey(generateSecretKey())
-    const pub = namedAt(me)
+    const pub = await namedAt(me)
     oweRename(me, pub, clock)
     noteVoidOnRelay(me, pub, 'f'.repeat(64))
     expect(owedTags(builderRecord(me))).toEqual([])
@@ -196,47 +209,57 @@ describe('named again when its naming falls behind (bug #67)', () => {
   })
 
   it('an owed naming again is never carried over a load (it is decided afresh, retirements read again)', async () => {
-    ;(globalThis as { indexedDB: IDBFactory }).indexedDB = new IDBFactory()
-    const db = await openTerrainDb()
     const me = getPublicKey(generateSecretKey())
-    await loadBuilder(db, me)
-    const pub = namedAt(me)
+    const pub = await namedAt(me)
     oweRename(me, pub, clock)
     expect(owedTags(builderRecord(me))).toEqual([['builder', pub], ['b', pub]])
-    await new Promise((r) => setTimeout(r, 30))
+    await settle()
     forgetBuilderRecords()
     const rec = await loadBuilder(db, me)
     expect(rec?.current).toBe(pub)
     expect(namedKey(me)?.namedAt).toBe(1_790_000_000)
     expect(owedTags(rec)).toEqual([])
     expect(renameOwed(me, clock)).toBeNull()
-    db.close()
   })
 
-  it('never for a retired key, nor one not named yet', () => {
+  it('with no database at hand nothing is retired, and what is learned meanwhile is stored once there is one', async () => {
     const me = getPublicKey(generateSecretKey())
-    const fresh = ensureBuilderKey(me).current!
+    const pub = await namedAt(me)
+    await settle()
+    releaseBuilderDb(me, db)
+    expect(await retireStored(me)).toBeNull()
+    expect(builderRecord(me)?.keys).toHaveLength(1)
+    noteVoidOnRelay(me, pub, 'f'.repeat(64))
+    await loadBuilder(db, me)
+    await settle()
+    forgetBuilderRecords()
+    expect((await loadBuilder(db, me))?.keys).toMatchObject([{ pub, named: '1'.repeat(64), voidOnRelay: 'f'.repeat(64) }])
+  })
+
+  it('never for a retired key, nor one not named yet', async () => {
+    const me = getPublicKey(generateSecretKey())
+    const fresh = await madeKey(me)
     // Not named: the first naming is owed as ever, and no naming again.
     expect(oweRename(me, fresh, 1)).toBe(false)
     expect(renameCandidate(me, 1)).toBeNull()
-    const old = namedAt(me)
-    retireCurrent(me)
+    const old = await namedAt(me)
+    await retireStored(me)
     expect(oweRename(me, old, 1)).toBe(false)
     const rec = builderRecord(me)!
     // Only the retirement and the new key's first naming: the old key is never named again.
     expect(owedTags(rec).filter((t) => t[0] === 'builder' && t[1] === old)).toEqual([])
     // A key owed again and then retired is never named again either.
     const me2 = getPublicKey(generateSecretKey())
-    const k2 = namedAt(me2)
+    const k2 = await namedAt(me2)
     oweRename(me2, k2, 1)
-    retireCurrent(me2)
+    await retireStored(me2)
     expect(owedTags(builderRecord(me2)).filter((t) => t[0] === 'builder' && t[1] === k2)).toEqual([])
   })
 
-  it('a move carrying the naming again is as valid a link in the chain as the same move without it (§4.5)', () => {
+  it('a move carrying the naming again is as valid a link in the chain as the same move without it (§4.5)', async () => {
     const sk = generateSecretKey()
     const me = getPublicKey(sk)
-    const pub = namedAt(me)
+    const pub = await namedAt(me)
     oweRename(me, pub, clock)
     const spawn = finalizeEvent(spawnTemplate(me, 1_000), sk) as unknown as NostrEvent
     const home = coordToXyz(hexToCoord(me))
@@ -250,5 +273,83 @@ describe('named again when its naming falls behind (bug #67)', () => {
     expect(firstBreak(withTag)).toBe(firstBreak(without))
     expect(withTag.map((r) => [r.type, r.breaks ?? null])).toEqual(without.map((r) => [r.type, r.breaks ?? null]))
     expect(withTag[1].breaks ?? null).toBeNull()
+  })
+})
+
+describe('two tabs of one device', () => {
+  type Tab = typeof import('../terrain/builderKey')
+  /** Another tab: its own copy of what a page holds, over the same storage. */
+  async function tab(): Promise<Tab & { me: string; stored: () => Promise<{ current: string; retired: string[]; keys: string[] }> }> {
+    vi.resetModules()
+    const m = await import('../terrain/builderKey')
+    const d = await openTerrainDb()
+    tabs.push(d)
+    await m.loadBuilder(d, me)
+    return { ...m, me, stored: async () => {
+      vi.resetModules()
+      const rec = (await (await import('../terrain/builderKey')).loadBuilder(d, me))!
+      return { current: rec.current!, retired: rec.keys.filter((k) => k.retire).map((k) => k.pub), keys: rec.keys.map((k) => k.pub) }
+    } }
+  }
+  let me = ''
+  let tabs: IDBDatabase[] = []
+  beforeEach(() => { me = getPublicKey(generateSecretKey()); tabs = [] })
+  afterEach(() => { for (const d of tabs) d.close() })
+  const names = (m: Tab, pub: string, id: string): void => {
+    m.noteSigned({ id: id.repeat(64), pubkey: me, created_at: 1_790_000_000, tags: [['builder', pub]] })
+    m.noteFound(me, new Set([id.repeat(64)]))
+  }
+
+  it('both open before the first key is made: one key, and both use it', async () => {
+    const a = await tab(), b = await tab()
+    const [ka, kb] = await Promise.all([a.ensureBuilderKey(me), b.ensureBuilderKey(me)])
+    expect(kb!.current).toBe(ka!.current)
+    expect(b.builderRecord(me)!.keys).toEqual(a.builderRecord(me)!.keys)
+    expect(await a.stored()).toEqual({ current: ka!.current, retired: [], keys: [ka!.current] })
+  })
+
+  it('a key not stored yet signs nothing, even once a move naming it is on the relay', async () => {
+    const a = await tab()
+    const making = a.ensureBuilderKey(me)
+    const pub = a.builderRecord(me)!.current!
+    names(a, pub, '1')
+    expect(a.namedKey(me)).toBeNull()
+    await making
+    expect(a.namedKey(me)?.pub).toBe(pub)
+  })
+
+  it('RETIRE in one, then the other stores something: the retirement and the new key stay, and the other uses the new key', async () => {
+    const a = await tab()
+    const old = (await a.ensureBuilderKey(me))!.current!
+    names(a, old, '1')
+    await settle()
+    const b = await tab()
+    expect(b.namedKey(me)?.pub).toBe(old)
+    const fresh = (await a.retireStored(me))!.current!
+    names(a, fresh, '2')
+    await settle()
+    let told = 0
+    b.onBuilderChange(() => { told++ })
+    b.noteNamedAt(me, old, 1_790_000_001)
+    await settle()
+    expect(await a.stored()).toEqual({ current: fresh, retired: [old], keys: [old, fresh] })
+    expect(b.namedKey(me)?.pub).toBe(fresh)
+    // Once for what it learned, once for the key it moved to.
+    expect(told).toBe(2)
+  })
+
+  it('RETIRE in both at once: no key is lost, and both end on one', async () => {
+    const a = await tab()
+    const old = (await a.ensureBuilderKey(me))!.current!
+    await settle()
+    const b = await tab()
+    const [ra, rb] = await Promise.all([a.retireStored(me), b.retireStored(me)])
+    const made = [ra!.current!, rb!.current!]
+    const kept = await a.stored()
+    expect([...kept.keys].sort()).toEqual([old, ...new Set(made)].sort())
+    expect(kept.retired).toContain(old)
+    expect(kept.keys.filter((k) => !kept.retired.includes(k))).toEqual([kept.current])
+    await Promise.all([a.rereadBuilder(me), b.rereadBuilder(me)])
+    expect([a.builderRecord(me)!.current, b.builderRecord(me)!.current]).toEqual([kept.current, kept.current])
   })
 })

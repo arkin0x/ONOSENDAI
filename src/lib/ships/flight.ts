@@ -7,6 +7,9 @@
  * Every speed is gibsons a second. Turn rates are radians a second.
  */
 
+import type { Cockpit } from './look/cockpit'
+import type { ShipFlightState } from './look/shipFlightState'
+
 export interface ShipFlight {
   /** In the ship now. */
   seated: boolean
@@ -32,6 +35,8 @@ export interface ShipFlight {
   lift: number
   /** Back thrust held. */
   reverse: boolean
+  /** Seated, but away from the controls in a free VIEW, the throttle at zero (store/useShip.ts shipParked). */
+  parked?: boolean
   /** What is left in the tank, 0 to 1 (store/shipFuel.ts): always 1 in a ship that never runs out. */
   fuel: number
   /** The tank is low: a fifth or less. */
@@ -60,6 +65,9 @@ export interface ShipSound {
 export interface ShipLook {
   /** It has a cockpit of its own, drawn in the scene (scene/ShipCockpitLayer.tsx): no plain frame over it. */
   cockpit?: boolean
+  /** That cockpit's builder, with its display and its lights, and the flight as it reads it (lib/ships/looks.ts fills it every frame while seated). */
+  buildCockpit?: () => Cockpit
+  state?: ShipFlightState
   sound?: ShipSound
   /** The ship as a model made in code, in render axes, the nose toward -Z: its prize toy and its cards' pictures. */
   geometry?: () => { positions: Float32Array; colors: Float32Array; index: number[] }

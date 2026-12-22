@@ -17,7 +17,6 @@
  * The reasoning for the Skiff's numbers is onosendai/ships/DESIGN.md.
  */
 
-import { arrangementFrom } from '../blueprint/arrangement'
 import type { Arrangement } from '../blueprint/format'
 import type { ShipPower } from './fuel'
 
@@ -30,11 +29,14 @@ export interface ShipKind {
   itemId: number
   /** Its blueprint's card id in BLUEPRINTS. */
   cardId: string
-  /** The arrangement that compiles into it. */
-  recipe: Arrangement
-  /** The recipe's key and lookup (PBKDF2-SHA256, checked by test against the real derivation). */
-  keyHex: string
-  lookup: string
+  /**
+   * The arrangement that compiles into it, with its key and lookup (PBKDF2-SHA256, checked by test against the real
+   * derivation). Left out for a ship whose recipe this code does not hold: a hidden one is known here by its lookup
+   * alone (lib/blueprint/hiddenRecipes.ts), and it is nobody's blueprint until it is found.
+   */
+  recipe?: Arrangement
+  keyHex?: string
+  lookup?: string
   /** The block types that show its blueprint: the first time you hold one. */
   unlock: readonly number[]
   /** The throttle's steps, gibsons a second, the first always 0 (stationary). A step holds its speed with nothing held. */
@@ -52,53 +54,21 @@ export interface ShipKind {
   power?: ShipPower
 }
 
-const UMBERSLATE = 2
-const RUSTBAND = 5
-const FROSTSHALE = 6
-const RIMEGLASS = 10
-const MAGMAFLOW = 12
-const CANOPY_GLASS = 14
-const COBALTINE = 41
 /** The Singularity core (lib/terrain/blocks.ts id 196). */
 export const SINGULARITY_CORE = 196
 
 /**
- * The Skiff (owner's layers of 2026-12-21, onosendai/ships/owner-first-ship-2026-12-21: Y4, Y5 and Y6 of his 16 by 16
- * grid are the whole ship), in world axes, +Y up and +Z the nose: 9 wide (X) by 3 tall (Y) by 8 deep (Z), 46 blocks,
- * the same across X. Every block was read from his pictures against the tiles the code draws (lib/terrain/tiles.ts),
- * never by eye.
- *
- * - Bottom: two Rustband rails the whole length, the nose forked open between them; three Frostshale between the
- *   rails amidships, an Umberslate and a Cobaltine behind them (the tail); a swept wing of five Canopy glass each side.
- * - Middle: the Singularity core at the centre with an empty cell in front of it and a Rimeglass ahead of that; a
- *   Frostshale either side of the core and of the empty cell; behind the core two Magmaflow in line (the drive),
- *   an Umberslate then a Cobaltine either side of them.
- * - Top: a spine of five over the centre line, nose to tail Rimeglass, Rimeglass, Frostshale, Umberslate, Cobaltine.
- *
- * Rustband 14, Canopy glass 10, Frostshale 8, Umberslate 4, Cobaltine 4, Rimeglass 3, Magmaflow 2, Singularity core 1.
- *
- * The rows below are his layers bottom to top, each listed nose (+Z) first, x left to right.
+ * The Skiff. Its recipe is hidden in the world and is not in this code (owner, 2026-12-22: "a ship blueprint exists for
+ * a player only once they've found it"): it is known by its lookup alone, in the list of hidden recipes, and is
+ * nobody's blueprint until they hold its found card. The old recipe of 46 blocks is gone for good and makes nothing.
  */
-const SKIFF_KEY: Record<string, number> = { R: RUSTBAND, F: FROSTSHALE, G: CANOPY_GLASS, U: UMBERSLATE, C: COBALTINE, I: RIMEGLASS, M: MAGMAFLOW, S: SINGULARITY_CORE }
-const SKIFF_LAYERS: readonly (readonly string[])[] = [
-  ['...R.R...', '...R.R...', '...R.R...', '...RFR...', '...RFR...', '.GGRFRGG.', 'GGGRURGGG', '....C....'],
-  ['.........', '.........', '.........', '....I....', '...F.F...', '...FSF...', '...UMU...', '...CMC...'],
-  ['.........', '.........', '.........', '....I....', '....I....', '....F....', '....U....', '....C....'],
-]
-export const SKIFF_RECIPE: Arrangement = arrangementFrom(SKIFF_LAYERS.flatMap((rows, y) => rows.flatMap((row, i) =>
-  [...row].flatMap((ch, x) => (ch === '.' ? [] : [{ at: [x, y, rows.length - 1 - i] as [number, number, number], id: SKIFF_KEY[ch] }])))))!
-
 export const SKIFF: ShipKind = {
   id: 'skiff',
   name: 'The Skiff',
   itemId: 1100,
   cardId: 'game:ship-skiff',
-  recipe: SKIFF_RECIPE,
-  keyHex: 'a12f7de039182030dca6ecdf4c77e7d47a5493dfa7d9e87227f29aa0e10b4371',
-  lookup: '2021a1babeda9bd0aadad51fb0a1823801c7291fc7b6c9efe8017dfb0e1231ef',
-  // Shown once you hold a Singularity core, its one crown block (as the Swarm Pod's is shown by its Chronite): Rustband
-  // and Frostshale are everywhere, so "any of its blocks" would show it to everyone at once.
-  unlock: [SINGULARITY_CORE],
+  // Nothing held shows it: it is found.
+  unlock: [],
   steps: [0, 16, 24, 32],
   burn: 64,
   accel: 48,
@@ -107,8 +77,42 @@ export const SKIFF: ShipKind = {
   burnEase: 0.35,
 }
 
-/** Every kind of ship, in the order their blueprints are listed. */
-export const SHIP_KINDS: readonly ShipKind[] = [SKIFF]
+/**
+ * The Sailfin, the starter ship (owner, 2026-12-22): light and lively on a cyan Glowcore, two round engines and a blade
+ * of a fin. Slower than the Skiff everywhere (cruising 14, 18 and 22, the afterburner 36: its fastest step is under
+ * the Skiff's second), but quicker to turn its speed up and down, and its afterburner comes on more softly. Its side
+ * thrusters are a little weaker. It is the one ship that runs out: a Glowcore is its tank (lib/ships/fuel.ts).
+ *
+ * Its recipe is not here yet: until its blueprint is given (shown by crafting any of the materials it uses), it is
+ * held only where ships are granted for trying (lib/ships/shipGrant.ts).
+ */
+export const SAILFIN: ShipKind = {
+  id: 'sailfin',
+  name: 'The Sailfin',
+  itemId: 1101,
+  cardId: 'game:ship-sailfin',
+  unlock: [],
+  steps: [0, 14, 18, 22],
+  burn: 36,
+  accel: 60,
+  decel: 72,
+  thrust: 10,
+  burnEase: 0.5,
+  power: 'glowcore',
+}
+
+/** Every kind of ship, in the order their blueprints are listed: the starter first. */
+export const SHIP_KINDS: readonly ShipKind[] = [SAILFIN, SKIFF]
+
+/** A kind whose recipe this code holds: one with a blueprint to show and to build. */
+export type BlueprintShip = ShipKind & { recipe: Arrangement; keyHex: string; lookup: string }
+const hasRecipe = (k: ShipKind): k is BlueprintShip => !!k.recipe && !!k.keyHex && !!k.lookup
+
+/**
+ * The kinds whose blueprint this code can show and build: those whose recipe it holds. None today: the Skiff's is
+ * hidden, and the Sailfin's is not given yet.
+ */
+export const BLUEPRINT_SHIPS: readonly BlueprintShip[] = SHIP_KINDS.filter(hasRecipe)
 
 /** The lowest hotbar id a ship takes: each kind's `itemId` is at or past it, and under SHIP_ID_END. */
 export const SHIP_ID_BASE = 1100

@@ -13,15 +13,18 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import type { PerspectiveCamera } from 'three'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
-import { buildCockpit } from '../../lib/ships/look/cockpit'
+import { buildCockpit, type Cockpit } from '../../lib/ships/look/cockpit'
 import { FIRST_SHIP_LOOK, type ShipLook } from '../../lib/ships/look/firstShip'
 import type { ShipFlightState } from '../../lib/ships/look/shipFlightState'
+import { makeSenses } from '../../lib/ships/look/senses'
 
 interface Props {
   /** The flight, written by the flight side every frame; read here, never written. */
   state: ShipFlightState
   /** Which ship's cockpit: the first ship's when left out. */
   look?: ShipLook
+  /** A cockpit with a builder of its own (the Skiff's, lib/ships/skiff/skiffCockpit.ts), in place of the block one. */
+  build?: () => Cockpit
 }
 
 /**
@@ -38,10 +41,11 @@ function bottomControlsShare(): number {
   return top > 0 && top < h ? (h - top) / h : 0
 }
 
-export function ShipCockpit({ state, look = FIRST_SHIP_LOOK }: Props): JSX.Element {
-  const cockpit = useMemo(() => buildCockpit(look), [look])
+export function ShipCockpit({ state, look = FIRST_SHIP_LOOK, build }: Props): JSX.Element {
+  const cockpit = useMemo(() => (build ? build() : buildCockpit(look)), [build, look])
   useEffect(() => () => cockpit.dispose(), [cockpit])
   const still = useReducedMotion()
+  const senses = useMemo(() => makeSenses(), [])
   // Asked every frame, since the camera's angle and the controls along the bottom can change with no resize; it costs
   // nothing when nothing changed. The controls' top edge is read from the page twice a second.
   const clear = useRef({ at: -1, share: 0 })
@@ -52,6 +56,8 @@ export function ShipCockpit({ state, look = FIRST_SHIP_LOOK }: Props): JSX.Eleme
     const cam = three.camera as PerspectiveCamera
     const tan = cam.isPerspectiveCamera ? Math.tan((cam.fov * Math.PI) / 360) : 0
     if (height > 0) cockpit.layout(width / height, { tanHalfFov: tan, clearBottom: clear.current.share })
+    // The senses every ship shares (lib/ships/look/senses.ts): the look side's own fields of the state, written here.
+    senses(state, cam)
     cockpit.update(state, dt, still)
   })
   return <primitive object={cockpit.group} />

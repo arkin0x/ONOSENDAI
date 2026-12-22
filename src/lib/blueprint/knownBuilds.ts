@@ -20,7 +20,7 @@
  * you follow, then everyone else, newest first).
  */
 
-import { SHIP_KINDS } from '../ships/shipDef'
+import { BLUEPRINT_SHIPS } from '../ships/shipDef'
 import type { BlueprintCard } from './blueprintDb'
 import { arrangementFrom } from './arrangement'
 import { cellsFromBytes, fromBase64, readRecord, type Arrangement } from './format'
@@ -73,7 +73,7 @@ export const GAME_BUILDS: ReadonlyArray<GameBuild> = [
   { makes: MISSILE_NAME, name: MISSILE_NAME, arrangement: MISSILE_RECIPE },
   { name: BATTERY_NAME, arrangement: MISSILE_BATTERY_RECIPE },
   // A ship's, one per kind (lib/ships/shipDef.ts).
-  ...SHIP_KINDS.map((k) => ({ name: k.name, arrangement: k.recipe })),
+  ...BLUEPRINT_SHIPS.map((k) => ({ name: k.name, arrangement: k.recipe })),
 ]
 
 /** Every build the game knows on this page, all of them public. */

@@ -141,13 +141,13 @@ for (const size of [{ w: 1440, h: 900, touch: false }, { w: 390, h: 844, touch: 
     return { ms: Math.round(t.sort((a, b) => a - b)[3] * 10) / 10, corners }
   }, put)
   if (does('hall')) {
-    await stand(HALL, { far: 15, down: 4, side: 1, pitch: -0.12 }); await page.waitForTimeout(8000); await shot('hall')
+    await stand(HALL, { far: 15, down: 4, side: 1, pitch: -0.12 }); await page.waitForTimeout(14000); await shot('hall')
     console.log(s, 'hall', JSON.stringify(await costs()), 'frame ms', await frameMs(), 'build', JSON.stringify(await buildMs(HALL.map(([x, y, z, v]) => [x + 12, y, z + 8, v]))))
     await stand(HALL, { far: 9, down: 2, side: -2, yaw: 0.25, pitch: 0 }); await page.waitForTimeout(6000); await shot('hall-near')
   }
   if (does('alone')) for (const id of IDS) {
     // One alone from near, and beside it a row of four.
-    await stand(cells((box) => { box(0, 1, 0, 0, 1, 0, id); box(2, 1, 1, 5, 1, 1, id) }), { far: 7, down: 3, side: 2, pitch: -0.28 }); await page.waitForTimeout(4500); await shot(`alone-${NAMES[id]}`)
+    await stand(cells((box) => { box(1, 1, 0, 1, 1, 0, id); box(-1, 1, -3, 2, 1, -3, id); if (id === 70) { box(4, 1, 0, 4, 1, 0, 42); box(4, 2, 0, 4, 2, 0, id) } }), { far: 5, down: 2, side: 1, pitch: -0.42 }); await page.waitForTimeout(6000); await shot(`alone-${NAMES[id]}`)
   }
   if (does('walls')) for (const id of IDS) {
     await stand(wall32(id), { far: 26, down: 14 }); await page.waitForTimeout(9000); await shot(`wall32-${NAMES[id]}`)

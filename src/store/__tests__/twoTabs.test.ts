@@ -1,0 +1,295 @@
+/**
+ * twoTabs.test.ts: one device with the app open in two tabs, in the same chunk (lib/terrain/chunkStore.ts). Each tab is
+ * the app loaded for itself; they share one storage, one localStorage and one relay. What either builds stays, and
+ * nothing is paid twice, whichever writes first, with the note between the tabs or without it, and with storage slow.
+ */
+
+import 'fake-indexeddb/auto'
+import { IDBFactory } from 'fake-indexeddb'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { generateSecretKey, nip19 } from 'nostr-tools'
+
+interface Disk { ls: Map<string, string>; idb: IDBFactory }
+const h = vi.hoisted(() => {
+  const state = { ls: new Map<string, string>() }
+  const page = globalThis as { window?: unknown; addEventListener?: unknown; removeEventListener?: unknown }
+  page.window ??= globalThis
+  page.addEventListener ??= () => {}
+  page.removeEventListener ??= () => {}
+  ;(globalThis as { localStorage?: unknown }).localStorage = {
+    get length() { return state.ls.size },
+    key: (i: number) => [...state.ls.keys()][i] ?? null,
+    getItem: (k: string) => state.ls.get(k) ?? null,
+    setItem: (k: string, v: string) => { state.ls.set(k, String(v)) },
+    removeItem: (k: string) => { state.ls.delete(k) },
+    clear: () => { state.ls.clear() },
+  }
+  type Ev = { id: string; pubkey: string; kind: number; created_at: number; tags: string[][]; content: string; sig: string }
+  type F = { ids?: string[]; kinds?: number[]; authors?: string[]; [tag: `#${string}`]: string[] | undefined }
+  const events: Ev[] = []
+  /** Everything ever sent, replaced or not. */
+  const sent: Ev[] = []
+  const address = (e: Ev): string => (e.kind >= 30000 && e.kind < 40000 ? `${e.kind}:${e.pubkey}:${e.tags.find((t) => t[0] === 'd')?.[1] ?? ''}` : e.kind >= 10000 && e.kind < 20000 ? `${e.kind}:${e.pubkey}` : e.id)
+  const fits = (f: F, e: Ev): boolean => (!f.ids || f.ids.includes(e.id)) && (!f.kinds || f.kinds.includes(e.kind)) && (!f.authors || f.authors.includes(e.pubkey))
+    && Object.entries(f).every(([k, v]) => !k.startsWith('#') || !v || e.tags.some((t) => t[0] === k.slice(1) && (v as string[]).includes(t[1])))
+  return {
+    state, events, sent,
+    ask: (f: F): Ev[] => events.filter((e) => fits(f, e)),
+    take: (e: Ev): void => {
+      sent.push(e)
+      const i = events.findIndex((x) => address(x) === address(e))
+      if (i >= 0) { if (events[i].created_at > e.created_at) return; events.splice(i, 1) }
+      events.push(e)
+    },
+  }
+})
+
+vi.mock('../../lib/relay', async (orig) => {
+  const real = await orig<typeof import('../../lib/relay')>()
+  const url = real.CYBERSPACE_RELAY
+  return {
+    ...real, ...(await import('../../test/offlineRelay')).offlineRelay,
+    relaySet: () => [url], readRelaySet: () => [url],
+    publish: async (e: never) => { h.take(e); return { ok: true } },
+    publishMany: async (_: string[], e: never) => { h.take(e); return { ok: true, accepted: [url] } },
+    query: async (f: never) => h.ask(f), queryAny: async (_: string[], f: never) => h.ask(f),
+    queryChecked: async (f: never) => ({ events: h.ask(f), trouble: null, whole: true }),
+    queryEach: async (f: never) => [{ url, outcome: 'answered', events: h.ask(f) }],
+  }
+})
+
+const PLACE = { x: 0x1234567890abcdef12350n, y: 0xfedcba0987654321fed90n, z: 0x0f0f0f0f0f0f0f0f0f0f0n }
+const newDisk = (sk = generateSecretKey()): Disk => ({ ls: new Map([['onosendai:nsec', nip19.nsecEncode(sk)]]), idb: new IDBFactory() })
+const Channel = globalThis.BroadcastChannel
+type Cell = [number, number, number]
+const open: Array<() => Promise<void>> = []
+
+/** One more tab on this disk, standing in TERRAIN, the ones before it still open. */
+async function tab(disk: Disk) {
+  vi.resetModules()
+  h.state.ls = disk.ls
+  ;(globalThis as { indexedDB: unknown }).indexedDB = disk.idb
+  const { useCyberspace, chainReadyToDraw, chainStand } = await import('../useCyberspace'), terrain = await import('../useTerrain'), sync = await import('../inventorySync')
+  const { startInventorySync } = await import('../inventorySyncLive'), { chunkKey, chunkOf } = await import('../../lib/terrain/coords')
+  ;(await import('../useWalk')).useWalk.setState({ gravity: false })
+  await chainReadyToDraw()
+  await vi.waitFor(() => expect(chainStand()).not.toBe('reading'), { timeout: 20_000 })
+  useCyberspace.setState({ position: { ...PLACE }, cursor: { ...PLACE }, anchor: { ...PLACE }, plane: 0, headPlane: 0, walking: false, spectate: null, exploreIndex: null, transit: null, live: true })
+  startInventorySync()
+  const T = terrain.useTerrain.getState
+  // Blocks go to the relay and come from it (store/terrainShare.ts); no worker and no network here.
+  const share = await import('../terrainShare'), { verifyEvent } = await import('nostr-tools'), { generate } = await import('../../lib/terrain/generate'), { builderKeyValid } = await import('../../lib/terrain/blockLayer'), { spawnTemplate } = await import('../../lib/events')
+  share.sceneDraws(true)
+  share.setShareDeps({
+    live: () => true, publish: async (e) => { h.take(e as never); return { ok: true } }, query: async (f) => h.ask(f as never) as never,
+    keyStatus: async (author, keys) => new Map(keys.map((k) => [k, builderKeyValid(k, h.events.filter((e) => e.pubkey === author && e.kind === 3333) as never) ? 'valid' : 'void'] as const)),
+    ground: async (b, r) => generate(b, null, r).blocks, muted: () => new Set(), follows: async () => [], othersNear: () => false, verify: (e) => verifyEvent(e as never), now: () => Date.now(),
+  })
+  await T().enter()
+  // This device's own builder key is named by the next move signed on it.
+  const me = useCyberspace.getState().identity.pubkey
+  h.take(await useCyberspace.getState().signEvent(spawnTemplate(me, Math.floor(Date.now() / 1000))) as never)
+  await share.confirmTags()
+  await vi.waitFor(() => expect(terrain.terrainSession?.kept).toBe('ready'), { timeout: 20_000 })
+  const key = chunkKey(chunkOf(PLACE.x, PLACE.y, PLACE.z, 0)), s = terrain.terrainSession!
+  if (!s.world.slotByKey(key)?.surveyed) await T().survey(key)
+  await sync.syncInventory()
+  await sync.inventorySettled()
+  const close = async (): Promise<void> => {
+    await share.flush('test')
+    await T().exit()
+    await vi.waitFor(() => expect(terrain.terrainSession?.pending.size ?? 0).toBe(0), { timeout: 20_000 })
+    await sync.syncInventory().catch(() => {})
+    await sync.inventorySettled()
+    await new Promise((r) => setTimeout(r, 60))
+    sync.resetInventorySync()
+  }
+  open.push(close)
+  const w = s.world
+  return {
+    T, w, key, terrain, close,
+    held: (id: number): number => T().inventory.counts[id] ?? 0,
+    at: (c: Cell): number => w.blockCs(...c),
+    send: () => share.flush('test'),
+    settle: () => vi.waitFor(() => expect([...(terrain.terrainSession?.pending.values() ?? [])].flat().some((p) => p.state)).toBe(false), { timeout: 20_000 }),
+    mine: (c: Cell): boolean => T().mine({ cell: c, normal: [0, 1, 0], distance: 1 }),
+    place: (c: Cell, id: number): boolean => {
+      if (!T().inventory.hotbar.includes(id)) T().assignSlot(id, 8)
+      T().selectSlot(T().inventory.hotbar.indexOf(id))
+      return T().place(null, { cell: c, eye: null })
+    },
+  }
+}
+type Tab = Awaited<ReturnType<typeof tab>>
+
+/** Both tabs closed, and the app opened again on the same disk. */
+async function reload(disk: Disk): Promise<Tab> {
+  for (const close of open.splice(0)) await close()
+  return tab(disk)
+}
+
+/** Storage that answers nothing until let go: what is asked meanwhile waits in line, as behind another tab's long write. */
+async function slowStorage(disk: Disk): Promise<() => Promise<void>> {
+  const db = await new Promise<IDBDatabase>((ok, no) => { const q = disk.idb.open('onosendai:terrain'); q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error) })
+  const tx = db.transaction(['ops', 'layers', 'meta'], 'readwrite')
+  const done = new Promise<void>((r) => { tx.oncomplete = () => { db.close(); r() } })
+  let held = true
+  const spin = (): void => { const q = tx.objectStore('meta').get('none'); q.onsuccess = () => { if (held) spin() } }
+  spin()
+  return async () => { held = false; await done }
+}
+
+/** Four open cells in the chunk stood in, and one of ground. */
+const A: Cell = [18, 20, 18], B: Cell = [19, 20, 18], C: Cell = [20, 20, 18], D: Cell = [21, 20, 18]
+const emptied = async (t: Tab): Promise<void> => { for (const c of [A, B, C, D]) if (t.at(c)) t.mine(c); await t.settle() }
+
+beforeEach(() => { h.events.length = 0; h.sent.length = 0 })
+afterEach(async () => { for (const close of open.splice(0)) await close(); globalThis.BroadcastChannel = Channel })
+
+describe.each([['Glowcore', 42], ['a Genesis shard', 197], ['a material', 64]])('%s', (_, id) => {
+  describe.each([['the note comes', true], ['no note comes', false]])('%s', (__, notes) => {
+    /** Two tabs, the first with `n` of it in the bag, and both on the same chunk. */
+    async function two(n: number, before?: (t: Tab) => void): Promise<{ disk: Disk; one: Tab; two: Tab }> {
+      if (!notes) (globalThis as { BroadcastChannel?: unknown }).BroadcastChannel = undefined
+      const disk = newDisk()
+      const first = await tab(disk)
+      await emptied(first)
+      first.T().carry(id, n)
+      before?.(first)
+      await first.settle()
+      const one = await reload(disk)
+      return { disk, one, two: await tab(disk) }
+    }
+    /** After a reload: what stands in these cells, and how many are in the bag. */
+    const after = async (disk: Disk, cells: Cell[]): Promise<[number[], number]> => {
+      const t = await reload(disk)
+      return [cells.map((c) => t.at(c)), t.held(id)]
+    }
+
+    it('placed in one tab stays when the other, opened before, builds elsewhere: both orders', async () => {
+      const { disk, one, two: other } = await two(3)
+      expect(one.place(A, id)).toBe(true)
+      await one.settle()
+      expect(other.place(B, id)).toBe(true)
+      await other.settle()
+      expect(one.place(C, id)).toBe(true)
+      expect(await after(disk, [A, B, C])).toEqual([[id, id, id], 0])
+    }, 120_000)
+
+    it('both in the same moment, storage slow', async () => {
+      const { disk, one, two: other } = await two(2)
+      const go = await slowStorage(disk)
+      expect(one.place(A, id)).toBe(true)
+      expect(other.place(B, id)).toBe(true)
+      await go()
+      expect(await after(disk, [A, B])).toEqual([[id, id], 0])
+    }, 120_000)
+
+    it('mined in both before either knows: in the bag once', async () => {
+      const { disk, one, two: other } = await two(1, (t) => { t.place(A, id) })
+      const go = await slowStorage(disk)
+      expect([one.mine(A), other.mine(A)]).toEqual([true, true])
+      await go(); await one.settle(); await other.settle()
+      expect(await after(disk, [A])).toEqual([[0], 1])
+    }, 120_000)
+
+    it('mined in both, and built with at once in both: one stands', async () => {
+      const { disk, one, two: other } = await two(1, (t) => { t.place(A, id) })
+      const go = await slowStorage(disk)
+      expect([one.mine(A), other.mine(A), one.place(B, id), other.place(C, id)]).toEqual([true, true, true, true])
+      await go(); await one.settle(); await other.settle()
+      const [stand, bag] = await after(disk, [A, B, C])
+      expect(stand.filter((v) => v === id).length + bag).toBe(1)
+      expect(stand[0]).toBe(0)
+    }, 120_000)
+
+    it('placed in both in one cell: one stands, the other is back in the bag', async () => {
+      const { disk, one, two: other } = await two(2)
+      const go = await slowStorage(disk)
+      expect([one.place(A, id), other.place(A, id)]).toEqual([true, true])
+      await go(); await one.settle(); await other.settle()
+      expect(await after(disk, [A])).toEqual([[id], 1])
+    }, 120_000)
+
+    it('a blast in one and mining in the other: carried once', async () => {
+      const { disk, one, two: other } = await two(2, (t) => { t.place(A, id); t.place(B, id) })
+      const go = await slowStorage(disk)
+      expect(one.mine(A)).toBe(true)
+      const taken = other.T().blast([A, B])
+      expect(taken.map((t) => t.carry)).toEqual([id, id])
+      const first = other.terrain.alreadyTaken(taken)
+      await go()
+      expect([...(await first)!]).toEqual([0])
+      expect(await after(disk, [A, B])).toEqual([[0, 0], 1])
+    }, 120_000)
+
+    it('a group struck in both: one of them has it, whole', async () => {
+      const { disk, one, two: other } = await two(2, (t) => { t.place(A, id); t.place(B, id) })
+      const go = await slowStorage(disk)
+      const cells: Cell[] = [A, B], again: Cell[] = [A, B]
+      expect([one.T().clear(cells), other.T().clear(again)]).toEqual([null, null])
+      const said = [one.terrain.alreadyTaken(cells)!, other.terrain.alreadyTaken(again)!]
+      await go()
+      expect((await Promise.all(said)).map((no) => no.size)).toEqual([0, 2])
+      expect(await after(disk, [A, B])).toEqual([[0, 0], 0])
+    }, 120_000)
+
+    it('a block of the group mined in the other tab first: nothing of the group goes', async () => {
+      const { disk, one, two: other } = await two(2, (t) => { t.place(A, id); t.place(B, id) })
+      const go = await slowStorage(disk)
+      expect(one.mine(A)).toBe(true)
+      const cells: Cell[] = [A, B]
+      expect(other.T().clear(cells)).toBe(null)
+      const said = other.terrain.alreadyTaken(cells)!
+      await go()
+      expect((await said).size).toBe(2)
+      expect(await after(disk, [A, B])).toEqual([[0, id], 1])
+    }, 120_000)
+  })
+})
+
+it('the other tab shows what this one built, and what it took', async () => {
+  const disk = newDisk()
+  const one = await tab(disk)
+  await emptied(one)
+  one.T().carry(197, 1)
+  const other = await tab(disk)
+  one.place(A, 197)
+  await vi.waitFor(() => expect(other.at(A)).toBe(197), { timeout: 20_000 })
+  expect(other.mine(A)).toBe(true)
+  await vi.waitFor(() => expect(one.at(A)).toBe(0), { timeout: 20_000 })
+}, 120_000)
+
+it('what goes to the relay last holds what both tabs built', async () => {
+  const disk = newDisk()
+  const one = await tab(disk)
+  await emptied(one)
+  one.T().carry(197, 1); one.T().carry(42, 1)
+  await one.send()
+  const other = await tab(disk)
+  one.place(A, 197); other.place(B, 42)
+  await Promise.all([one.send(), other.send()])
+  for (const close of open.splice(0)) await close()
+  // A device of the same player that has nothing but the relay.
+  const fresh = await tab({ ls: new Map([...disk.ls].filter(([k]) => k === 'onosendai:nsec')), idb: new IDBFactory() })
+  await vi.waitFor(() => expect([fresh.at(A), fresh.at(B)]).toEqual([197, 42]), { timeout: 40_000 })
+}, 180_000)
+
+it('more changes than one log holds, from both tabs in turn', async () => {
+  const disk = newDisk()
+  const one = await tab(disk)
+  await emptied(one)
+  one.T().carry(1, 1)
+  const other = await tab(disk)
+  one.T().carry(197, 1)
+  one.place(A, 197)
+  for (let i = 0; i < 230; i++) {
+    const t = i % 40 < 20 ? one : other
+    if (i % 20 === 0) { await one.settle(); await other.settle() }
+    if (t.at(D)) t.mine(D); else t.place(D, 1)
+  }
+  await one.settle(); await other.settle()
+  const t = await reload(disk)
+  expect(t.at(A)).toBe(197)
+  expect(t.held(197)).toBe(0)
+}, 180_000)

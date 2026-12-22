@@ -128,6 +128,12 @@ function developOf(v: unknown): DevelopRow | null {
   return { surveyed: r.surveyed, t: typeof r.t === 'number' ? r.t : 0 }
 }
 
+/** A chunk's claim from its two rows (a develop goes before a survey, as readOwner reads them), or null for none this build knows. */
+export function claimOf(surveyed: unknown, develop: unknown): ChunkSurvey | null {
+  const d = developOf(develop)
+  return d ? { revision: OPEN_GROUND, surveyed: d.surveyed } : surveyed ? surveyedOf(surveyed as SurveyedRow) : null
+}
+
 /**
  * What a builder carries, kept on this device: counts by block id, the nine
  * hotbar slots (a block id, COMPILER_ID, QUARRY_ID, or 0), and the chosen slot.

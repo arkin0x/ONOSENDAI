@@ -35,7 +35,7 @@
  */
 
 import { create } from 'zustand'
-import { blastReady, fieldLoaded, headNow, offsetOf, syncTerrain, terrainSession, useTerrain, type TerrainSession } from './useTerrain'
+import { blastReady, fieldLoaded, headNow, offsetOf, syncTerrain, terrainSession, alreadyTaken, useTerrain, type TerrainSession } from './useTerrain'
 import { quarryHooks } from './quarryHooks'
 import { useCyberspace } from './useCyberspace'
 import { useSmashFx } from './useSmashFx'
@@ -413,8 +413,10 @@ export const useQuarry = create<QuarryState>((set, get) => ({
     try { navigator.vibrate?.([40, 30, 80]) } catch { /* no buzz here */ }
     // What mining would have carried floats where it was, for the walk to collect.
     const now = Date.now()
+    // Not what another tab of this device had taken first (useTerrain.ts alreadyTaken): it has it.
+    const theirs = await alreadyTaken(taken)
     const made: Drop[] = []
-    for (const t of taken) if (t.carry > 0) made.push(makeDrop(o.x + BigInt(t.at[0]), o.y + BigInt(t.at[1]), o.z + BigInt(t.at[2]), s.plane, t.carry, now))
+    for (const [i, t] of taken.entries()) if (t.carry > 0 && !theirs?.has(i)) made.push(makeDrop(o.x + BigInt(t.at[0]), o.y + BigInt(t.at[1]), o.z + BigInt(t.at[2]), s.plane, t.carry, now))
     const st = get()
     const drops = st.owner === s.owner ? [...st.drops, ...made] : made
     set({ owner: s.owner, drops, version: st.version + 1, tally: { ...st.tally, quarried: st.tally.quarried + taken.length } })

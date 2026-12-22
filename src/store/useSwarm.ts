@@ -42,7 +42,7 @@
  */
 
 import { create } from 'zustand'
-import { useTerrain, terrainSession, missilesInHand, strikeGate, strikeResists, podInHand, type TerrainSession } from './useTerrain'
+import { useTerrain, terrainSession, alreadyTaken, missilesInHand, strikeGate, strikeResists, podInHand, type TerrainSession } from './useTerrain'
 import { useCyberspace } from './useCyberspace'
 import { useQuarry } from './useQuarry'
 import { noteMining } from './miningStats'
@@ -530,16 +530,22 @@ export function flushStrikes(): void {
   if (real) noteMining({ type: 'strike', cells: real }, s.owner)
   const o = s.world.origin
   const now = Date.now()
-  const made: Drop[] = []
-  for (const t of taken) {
-    if (!t.loose || t.carry <= 0) continue
-    const d = makeDrop(o.x + BigInt(t.at[0]), o.y + BigInt(t.at[1]), o.z + BigInt(t.at[2]), s.plane, t.carry, now)
-    // A test drop (the WALL's) floats and carries nothing (lib/terrain/quarry.ts Drop.test). A grant strike's drop on
-    // the ground is an ordinary one, carried when picked up (owner, 2026-12-17).
-    if (t.test) d.test = true
-    made.push(d)
+  const float = (first: ReadonlySet<number> | null): void => {
+    const made: Drop[] = []
+    for (const [i, t] of taken.entries()) {
+      if (!t.loose || t.carry <= 0 || first?.has(i)) continue
+      const d = makeDrop(o.x + BigInt(t.at[0]), o.y + BigInt(t.at[1]), o.z + BigInt(t.at[2]), s.plane, t.carry, now)
+      // A test drop (the WALL's) floats and carries nothing (lib/terrain/quarry.ts Drop.test). A grant strike's drop on
+      // the ground is an ordinary one, carried when picked up (owner, 2026-12-17).
+      if (t.test) d.test = true
+      made.push(d)
+    }
+    if (made.length) useQuarry.getState().addLoose(s.owner, made)
   }
-  if (made.length) useQuarry.getState().addLoose(s.owner, made)
+  // Not what another tab of this device had taken first (useTerrain.ts alreadyTaken): it has it.
+  const first = alreadyTaken(taken)
+  if (first) void first.then(float)
+  else float(null)
 }
 
 /** For tests: everything back to rest, the pool emptied. */

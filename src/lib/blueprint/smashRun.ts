@@ -17,7 +17,7 @@ import { useSmashPreview } from './smashPreview'
 import { knownNow } from '../../store/knownBuildsNow'
 import { knownName } from './knownBuilds'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { useTerrain, terrainSession, cellInReach, compilerInHand, fieldLoaded, podInHand } from '../../store/useTerrain'
+import { useTerrain, terrainSession, alreadyTaken, cellInReach, compilerInHand, fieldLoaded, podInHand } from '../../store/useTerrain'
 import { holdLaunch, releaseLaunch, useSwarm } from '../../store/useSwarm'
 import { useSmashFx } from '../../store/useSmashFx'
 import { setVerifyBusy, useBlueprints } from '../../store/useBlueprints'
@@ -214,6 +214,9 @@ export async function strike(target: readonly [number, number, number], bare: bo
     useTerrain.getState().say(miss ? nearMissLine(miss) : tooBig ? TOO_BIG_LINE : missLine(compiles(g.arrangement), offline, unknown > 0))
     return
   }
+  // Another tab of this device took a block of it, or struck it, first: its blocks are as that tab left them, and nothing
+  // is made of them here (useTerrain.ts alreadyTaken).
+  if ((await alreadyTaken(g.smash))?.size) { useSmashFx.getState().resolve(id, 'miss'); return }
   useSmashFx.getState().resolve(id, 'match')
   noteMining({ type: 'compile' }, s.owner)
   const owner = striker

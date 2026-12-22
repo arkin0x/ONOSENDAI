@@ -521,12 +521,14 @@ describe('bags there is not room for all of (lib/placeRoom.ts)', () => {
     const a = await boot()
     const { outer, items } = await findLarge(a, 'first', 60, hider)
     const kept = a.found.loadedRows()[0].refs
-    // Read again in part, without the first of them.
+    // Read again in part, without the first of them and with one more.
     const { refName } = await import('../../lib/hidden')
-    const without = Object.fromEntries(Object.entries(kept).filter(([name]) => name !== refName(items[0].ref!)))
+    const first = refName(items[0].ref!)
+    expect(kept[first]).toBeDefined()
+    const without = { ...Object.fromEntries(Object.entries(kept).filter(([name]) => name !== first)), 'a:one more': large('one more', hider) }
     a.cache.rememberBag(outer, rk.key, items.slice(1), without, 6, origin, false, true)
     await a.found.flushFound()
-    expect(Object.keys(a.found.loadedRows()[0].refs)).toHaveLength(items.length - 1)
+    expect(Object.keys(a.found.loadedRows()[0].refs).sort()).toEqual(Object.keys(without).sort())
     held = { k: { id: items[0].eventId } }
     await a.found.enforceBudgetForTests(0)
     expect(a.found.loadedRows()).toHaveLength(1)

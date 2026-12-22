@@ -11,8 +11,8 @@
  * - The bags of people you follow have an allowance (PLACE_CHARS), and
  *   everyone else shares a second one, of which cubes above 2^SMALL_HEIGHT
  *   take no more than WIDE_CHARS, so there is room for what is close by.
- * - Of each, KEPT_BACK is only for authors who hold less than their share
- *   (1 / AUTHOR_SHARES), so none fills a place alone.
+ * - Of each, KEPT_BACK is for authors who hold less than their share
+ *   (1 / AUTHOR_SHARES), so there is room for a newcomer.
  * - Bags are read in turn (openInTurn): yours, those of people you follow,
  *   then the smallest cube first, each author held to a share while several
  *   have bags there, and what nobody used given back at the end. Within a

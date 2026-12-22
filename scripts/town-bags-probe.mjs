@@ -1,6 +1,6 @@
 /**
  * town-bags-probe.mjs: a made-up place, opened from its bags in a fresh browser: the list of what is found and drawn,
- * a picture, and the page's memory.
+ * and a picture.
  *
  * The place is a town: 40 pieces of some 60 KB placed 850 times by reference, a lantern sealed as an entry of
  * its own in each of 24 places, and signs inline, over three bags by two builders. It prints the count and a digest of
@@ -77,12 +77,6 @@ seed.push(...pieces, ...lanterns,
   await bagOf(pieces.slice(0, 5).map((p, i) => referenceTo(p, ahead(i * 8 - 16, 0, 8), plane, '')), 7, neighbour))
 
 const { browser, page, errors } = await launch({ phone: false, url: BASE, sk: visitor, seed })
-let crashed = false
-page.on('crash', () => { crashed = true })
-const cdp = await page.context().newCDPSession(page)
-const mb = (n) => `${Math.round(n / 1e6)} MB`
-let peak = 0
-const watch = setInterval(() => { void cdp.send('Runtime.getHeapUsage').then((u) => { peak = Math.max(peak, u.usedSize) }, () => {}) }, 200)
 const found = () => page.evaluate(async () => {
   const s = (await import('/src/store/useShards.ts')).useShards.getState()
   const row = (h) => [h.eventId, h.type, h.shard?.name ?? h.text ?? '', String(h.at.x), String(h.at.y), String(h.at.z), h.plane, h.author, h.bagId, h.shard ? [h.shard.vertices.length, h.shard.faces.length] : null]
@@ -92,7 +86,7 @@ let last = { found: [], drawn: [], scanning: true }
 try {
   await page.goto(`${BASE}C/${positionHex(centre, plane)}?mode=view`)
   const until = Date.now() + WAIT_S * 1000
-  for (let same = 0; Date.now() < until && same < 4 && !crashed;) {
+  for (let same = 0; Date.now() < until && same < 4;) {
     await page.waitForTimeout(3000)
     // Null: the dev server reloaded the page under it.
     const now = await found().catch(() => null)
@@ -104,14 +98,10 @@ try {
   await page.setViewportSize({ width: 1000, height: 600 })
   await page.waitForTimeout(8000)
   await page.screenshot({ path: `${OUT}/${LABEL}-town.png`, timeout: 480000 })
-  await cdp.send('HeapProfiler.collectGarbage')
-  const { usedSize } = await cdp.send('Runtime.getHeapUsage')
-  console.log(`[${LABEL}] heap after a collection ${mb(usedSize)}, peak ${mb(peak)}`)
-} catch (e) { console.log(`[${LABEL}] the page stopped: ${String(e.message).split('\n')[0]}; heap peak ${mb(peak)}`) }
-clearInterval(watch)
+} catch (e) { console.log(`[${LABEL}] the page stopped: ${String(e.message).split('\n')[0]}`) }
 // Without the ids: what is sealed is sealed anew in every run, so they never match between two.
 const digest = (x) => createHash('sha256').update(JSON.stringify(x.map((r) => r.filter((v) => !/^[0-9a-f]{64}/.test(String(v)) || v === r[7])).map((r) => JSON.stringify(r)).sort())).digest('hex').slice(0, 16)
-console.log(`[${LABEL}] ${crashed ? 'the page crashed; ' : ''}found ${last.found.length} (${digest(last.found)}), drawn ${last.drawn.length} (${digest(last.drawn)})`)
+console.log(`[${LABEL}] found ${last.found.length} (${digest(last.found)}), drawn ${last.drawn.length} (${digest(last.drawn)})`)
 writeFileSync(`${OUT}/${LABEL}-town.json`, JSON.stringify({ found: last.found, drawn: last.drawn }))
 for (const e of errors.slice(0, 5)) console.log(`[${LABEL}] ${e}`)
 await browser.close()

@@ -32,17 +32,17 @@ const at = { x: 90_000n, y: 4_000n, z: 71n }
 const rk = regionKeyAt(at, 6, 20)
 const shard: ShardModel = { ...newShard('cistern'), mode: 'points', unit: 4, vertices: [{ p: [0, 0, 0], c: [1, 0, 0] }, { p: [1, 2, 3], c: [0, 1, 1] }], faces: [] }
 
-async function bag(entries: (NostrEvent | Reference)[], createdAt = 100, key = rk): Promise<NostrEvent> {
-  return finalizeEvent(await bagTemplate(entries, key.key, key.lookupId, 6, createdAt), hider)
+async function bag(entries: (NostrEvent | Reference)[], createdAt = 100, key = rk, by = hider): Promise<NostrEvent> {
+  return finalizeEvent(await bagTemplate(entries, key.key, key.lookupId, 6, createdAt), by)
 }
 
 /** A bag as the city's are: shards and a message inside it, no references. */
-async function cityBag(createdAt = 100): Promise<NostrEvent> {
+async function cityBag(createdAt = 100, by = hider): Promise<NostrEvent> {
   return bag([
-    finalizeEvent(shardInnerTemplate(shard, at, 0, 5), hider),
-    finalizeEvent(shardInnerTemplate({ ...shard, name: 'baths' }, { ...at, x: at.x + 3n }, 0, 6), hider),
-    finalizeEvent(messageInnerTemplate('the stairway down', at, 0, 7), hider),
-  ], createdAt)
+    finalizeEvent(shardInnerTemplate(shard, at, 0, 5), by),
+    finalizeEvent(shardInnerTemplate({ ...shard, name: 'baths' }, { ...at, x: at.x + 3n }, 0, 6), by),
+    finalizeEvent(messageInnerTemplate('the stairway down', at, 0, 7), by),
+  ], createdAt, rk, by)
 }
 
 const origin = { at: { x: 89_984n, y: 3_968n, z: 64n }, plane: 0 as const }
@@ -101,14 +101,15 @@ describe('a scan does not open again what it already opened', () => {
 
   it('holds no more than its budget, the least recently opened going first', async () => {
     const a = await cityBag(100)
-    const b = await cityBag(101)
-    const c = await cityBag(102)
+    const b = await cityBag(101, generateSecretKey())
+    const c = await cityBag(102, generateSecretKey())
     // Room for two bags of this size, not three.
     expect(openedSize(a)).toBeGreaterThan(OPENED_MIN_CHARS)
     expect(openedSize(b)).toBe(openedSize(a))
     forgetOpened(openedSize(a) * 2 + 10)
     const a1 = await unbagRemembered(a, rk.key, undefined, origin, 6)
     const b1 = await unbagRemembered(b, rk.key, undefined, origin, 6)
+    expect([a1.length, b1.length]).toEqual([3, 3])
     // a is opened again from memory, which makes b the least recent.
     expect((await unbagRemembered(a, rk.key, undefined, origin, 6))[0]).toBe(a1[0])
     await unbagRemembered(c, rk.key, undefined, origin, 6)
@@ -118,21 +119,22 @@ describe('a scan does not open again what it already opened', () => {
 
   it('two scans opening the same bag at once share one opening, and count it once', async () => {
     const a = await cityBag(100)
-    const b = await cityBag(101)
-    const c = await cityBag(102)
+    const b = await cityBag(101, generateSecretKey())
+    const c = await cityBag(102, generateSecretKey())
     // Room for three.
     forgetOpened(openedSize(a) * 3 + 10)
     const [x, y] = await Promise.all([unbagRemembered(a, rk.key, undefined, origin, 6), unbagRemembered(a, rk.key, undefined, origin, 6)])
     expect(y[0]).toBe(x[0])
     const b1 = await unbagRemembered(b, rk.key, undefined, origin, 6)
     const c1 = await unbagRemembered(c, rk.key, undefined, origin, 6)
+    expect([x, b1, c1].map((o) => o.length)).toEqual([3, 3, 3])
     expect((await unbagRemembered(b, rk.key, undefined, origin, 6))[0]).toBe(b1[0])
     expect((await unbagRemembered(c, rk.key, undefined, origin, 6))[0]).toBe(c1[0])
     expect((await unbagRemembered(a, rk.key, undefined, origin, 6))[0]).toBe(x[0])
   })
 
   it('overlapping scans, again and again, never wear the budget away', async () => {
-    const bags = await Promise.all(Array.from({ length: 6 }, (_, i) => cityBag(200 + i)))
+    const bags = await Promise.all(Array.from({ length: 6 }, (_, i) => cityBag(200 + i, generateSecretKey())))
     forgetOpened(openedSize(bags[0]) * 4 + 10)
     for (let r = 0; r < 4; r++) for (const x of bags) await Promise.all([unbagRemembered(x, rk.key, undefined, origin, 6), unbagRemembered(x, rk.key, undefined, origin, 6)])
     const fresh = await cityBag(300)

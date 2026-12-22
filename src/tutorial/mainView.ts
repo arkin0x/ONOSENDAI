@@ -221,7 +221,10 @@ registerTutorialHome('view', () => { standInView() })
  * cube of this height of the place, a hop anyone's device proves in seconds. Past it they have gone travelling.
  */
 const LINE_UP_HEIGHT = 16
-/** How long after a hop is lined up a move of the cursor is a tap meant for the step before, ms (the view has just changed under the finger). */
+/**
+ * How long after a hop is lined up a move of the cursor is a tap meant for the step before, ms (the view has just
+ * changed under the finger). Counted from when the new view is first drawn: a slow phone shows it late.
+ */
 export const STRAY_TAP_MS = 3000
 
 /**
@@ -264,6 +267,12 @@ export function watchShortHolds(tell: (short: boolean) => void): () => void {
 /** The way to HOP HERE from MAIN, in first person or with VIEW behind you. */
 export const hopFromMain = (): string => (following() ? HOP_FROM_BEHIND : hopFromMainNote(touchCapable()))
 
+/** Once what has just changed is on the screen: the frame after the next one. At once where nothing draws. */
+function onceDrawn(then: () => void): void {
+  if (typeof requestAnimationFrame !== 'function') { then(); return }
+  requestAnimationFrame(() => requestAnimationFrame(then))
+}
+
 /**
  * A hop step's effect: VIEW opens on a place of the layout as soon as it can (the stage in, the player at their head in
  * the cover: aimInView), and HOP HERE is kept ready there for as long as the step waits. The cursor back on the avatar
@@ -299,7 +308,7 @@ export function lineUpInView(place: (layout: TutorialLayout) => Position | null)
       // The step before ends by itself (the third block down), and its button's next tap finds the scene there instead.
       const stray = aimed && inView() && !samePosition(cs.cursor, at ?? cs.cursor) && Date.now() - aimedAt < STRAY_TAP_MS
       if (layout && at && !busy && !samePosition(at, cs.position) && (!aimed || stray || (home && !inMain())) && aimInView(at, layout)) {
-        if (!aimed || home) aimedAt = Date.now()
+        if (!aimed || home) { aimedAt = Infinity; onceDrawn(() => { aimedAt = Date.now() }) }
         aimed = true
       }
       say()

@@ -674,6 +674,30 @@ describe('HOP HERE kept ready on a hop step', () => {
   const HOP: TutorialStep[] = [{ id: 'out', title: 'O', caption: 'o', home: 'view', effect: 'view-aim-chunk', wait: 'test-never' as never }]
   const cursor = (): Position => useCyberspace.getState().cursor
 
+  it('a phone that draws the new view late still has the tap for the step before put right', async () => {
+    const frames: FrameRequestCallback[] = []
+    const draw = (): void => { for (const f of frames.splice(0)) f(0) }
+    vi.stubGlobal('requestAnimationFrame', (f: FrameRequestCallback) => frames.push(f))
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() })
+    try {
+      runHere(HOP)
+      await settle(0)
+      const stand = digChunk(layout)!.stand
+      const tap = async (): Promise<void> => { useCyberspace.setState({ cursor: { ...stand, y: stand.y + 9n } }); await settle(0) }
+      // Nothing drawn for longer than the time given: the player still sees PLACE there.
+      vi.setSystemTime(Date.now() + STRAY_TAP_MS * 2)
+      await tap()
+      expect(cursor()).toEqual(stand)
+      draw(); draw()
+      vi.setSystemTime(Date.now() + STRAY_TAP_MS - 1)
+      await tap()
+      expect(cursor()).toEqual(stand)
+      vi.setSystemTime(Date.now() + 1)
+      await tap()
+      expect(cursor()).not.toEqual(stand)
+    } finally { vi.useRealTimers(); vi.unstubAllGlobals() }
+  })
+
   it('RECALL, or a hop that landed somewhere else, lines it up again; a cursor the player moved is theirs', async () => {
     runHere(HOP)
     await settle(0)

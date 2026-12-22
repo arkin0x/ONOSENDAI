@@ -408,15 +408,15 @@ async function walk(name) {
         await run(page, `
           const cs = (await m('/src/store/useCyberspace.ts')).useCyberspace
           window.__cursors = []
-          cs.subscribe((now, was) => { if (now.cursor !== was.cursor) window.__cursors.push(['x', 'y', 'z'].map((k) => String(now.cursor[k])).join()) })`)
+          cs.subscribe((now, was) => { if (now.cursor !== was.cursor) window.__cursors.push(['x', 'y', 'z'].map((k) => String(now.cursor[k])).join() + ' ' + Date.now()) })`)
         const cursorNow = () => run(page, `const c = (await m('/src/store/useCyberspace.ts')).useCyberspace.getState().cursor; return ['x', 'y', 'z'].map((k) => String(c[k])).join()`)
         const lined = await until(async () => { const t = await tut(page); return t.step === 'back-to-course' && t.mode === 'view' && await cursorNow() !== t.pos.join() }, 10_000, 50)
         const before = await cursorNow()
-        await page.evaluate(() => { window.__cursors = [] })
+        const t0 = await page.evaluate(() => { window.__cursors = []; return Date.now() })
         if (check(!!placeAt && !!lined, 'the hop back is lined up as the blocks step ends')) {
           await tapAt(placeAt); await sleep(1500)
-          const moved = (await page.evaluate(() => window.__cursors)).some((c) => c !== before)
-          console.log(`${name}: one tap on PLACE too many ${moved ? 'moved the cursor' : 'moved nothing'}`)
+          const moves = (await page.evaluate(() => window.__cursors)).map((c) => c.split(' ')), away = moves.find(([c]) => c !== before)
+          console.log(`${name}: one tap on PLACE too many ${away ? `moved the cursor, ${away[1] - t0} ms after the hop was seen lined up; back ${moves.at(-1)[0] === before ? `${moves.at(-1)[1] - away[1]} ms later` : 'never'}` : 'moved nothing'}`)
           check(await cursorNow() === before, 'after a tap on PLACE too many the cursor is on the course')
         }
       }

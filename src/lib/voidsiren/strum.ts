@@ -3,28 +3,29 @@
  *
  * | | What sounds |
  * |---|---|
- * | pressed on a tine | the one nearest, over its whole length; a sharp only where there is a sharp |
- * | drawn across them | each one as it is crossed, in order, at whatever height; every one on the way from one place to the next, however far apart the two are |
+ * | pressed on a tine | the one nearest, over its whole length |
+ * | drawn across them | each one as it is crossed, in the order they hang; every one on the way from one place to the next, however far apart the two are |
+ * | either, past the sharps' points | naturals only |
  * | drawn back | each again |
  * | resting | nothing more |
  *
  * Each finger is on its own. A sweep may begin beside the tines, or end there.
  */
 
-/** One tine as it is seen: from under the bridge to its point, px. */
-export interface TineLine { sharp: boolean; x0: number; y0: number; x1: number; y1: number }
+/** One tine as it is seen, from under the bridge to its point, px, and its note (model.ts HANG). A row of them goes from left to right. */
+export interface TineLine { note: number; sharp: boolean; x0: number; y0: number; x1: number; y1: number }
 export interface Point { x: number; y: number }
-/** A note of a sweep: the tine, and how far along the way it was crossed (0 to 1). */
-export interface Crossed { index: number; at: number }
+/** A note of a sweep: which, and how far along the way it was crossed (0 to 1). */
+export interface Crossed { note: number; at: number }
 
-/** The room beside the outer tines, and over and under them, px. */
-const ROOM = 14, PAST = 18
+/** The room beside the outer tines, over them all and under a natural, and under a sharp, px. */
+const ROOM = 14, PAST = 18, SHORT = 4
 /** How far a finger goes past the border of two tines before it is on the other one, in tines: resting on it is one note. */
 const LEAN = 0.18
 
 const xAt = (t: TineLine, y: number): number => t.x0 + ((t.x1 - t.x0) * (y - t.y0)) / (t.y1 - t.y0)
 
-/** Where a point is among the tines, counted in tines: 0 on the first, 18 on the last, past -0.5 and 18.5 beside them. */
+/** Where a point is among the tines, counted in tines from the left: 0 on the first, 18 on the last, past -0.5 and 18.5 beside them. */
 export function along(lines: readonly TineLine[], p: Point): number {
   const last = lines.length - 1, first = xAt(lines[0], p.y), end = xAt(lines[last], p.y)
   if (p.x <= first) return (p.x - first) / (2 * ROOM)
@@ -35,20 +36,17 @@ export function along(lines: readonly TineLine[], p: Point): number {
   return i + (p.x - a) / (xAt(lines[i + 1], p.y) - a)
 }
 
-/** Whether tine `i` can be crossed at height `y`: a sharp's place goes on to its neighbours' points, so a sweep down there misses none. */
-function reaches(lines: readonly TineLine[], i: number, y: number): boolean {
-  const foot = lines[i].sharp ? Math.max(lines[i - 1].y1, lines[i + 1].y1) : lines[i].y1
-  return y >= lines[i].y0 - PAST && y <= foot + PAST
-}
+/** Whether a tine is there at height `y`. */
+const there = (t: TineLine, y: number): boolean => y >= t.y0 - PAST && y <= t.y1 + (t.sharp ? SHORT : PAST)
 
-/** The tine a press is on, or -1. */
+/** The tine a press is on, counted from the left, or -1. */
 export function tineUnder(lines: readonly TineLine[], p: Point): number {
   const u = along(lines, p)
   if (u < -0.5 || u > lines.length - 0.5) return -1
   let best = -1, off = Infinity
   for (let i = 0; i < lines.length; i++) {
     const t = lines[i], d = Math.abs(xAt(t, p.y) - p.x)
-    if (d < off && p.y >= t.y0 - PAST && p.y <= t.y1 + (t.sharp ? 4 : PAST)) { off = d; best = i }
+    if (d < off && there(t, p.y)) { off = d; best = i }
   }
   return best
 }
@@ -59,13 +57,13 @@ interface Finger { u: number; y: number; on: number; low: number; high: number }
 export class Strum {
   private fingers = new Map<number, Finger>()
 
-  /** A finger down: the tine it plays, or -1. */
+  /** A finger down: the note it plays, or -1. */
   down(id: number, lines: readonly TineLine[], p: Point): number {
     const hit = tineUnder(lines, p), u = along(lines, p)
     // Between two tines, or under a sharp's point, it is on the one it played till it is drawn away.
     const on = hit >= 0 ? hit : Math.max(-1, Math.min(lines.length, Math.round(u)))
     this.fingers.set(id, { u, y: p.y, on, low: Math.min(on - 0.5, u) - LEAN, high: Math.max(on + 0.5, u) + LEAN })
-    return hit
+    return hit >= 0 ? lines[hit].note : -1
   }
 
   /** It moved: every tine crossed on the way, in order. */
@@ -80,7 +78,7 @@ export class Strum {
       f.on = i
       if (i < 0 || i >= lines.length) continue
       const at = u === from ? 1 : Math.max(0, Math.min(1, (i - step * 0.5 - from) / (u - from)))
-      if (reaches(lines, i, y0 + (p.y - y0) * at)) out.push({ index: i, at })
+      if (there(lines[i], y0 + (p.y - y0) * at)) out.push({ note: lines[i].note, at })
     }
     f.low = f.on - 0.5 - LEAN; f.high = f.on + 0.5 + LEAN
     return out

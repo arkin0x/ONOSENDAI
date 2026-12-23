@@ -204,7 +204,7 @@ function useStrum(box: Box | null, el: Element | null, light: (midi: number) => 
   const lines = useMemo(() => box && tineLines(box), [box])
   const strum = useRef<Strum>()
   strum.current ??= new Strum()
-  const s = strum.current, was = useRef(new Map<number, { at: number; on: (x: number, y: number) => Point }>()).current
+  const s = strum.current, was = useRef(new Map<number, { at: number; last: number; on: (x: number, y: number) => Point }>()).current
   const play = (index: number, later = 0): void => { pluck(index, later); light(PADS[0].midi + index) }
   const lift = (e: ReactPointerEvent): void => { e.stopPropagation(); s.up(e.pointerId); was.delete(e.pointerId) }
   return {
@@ -213,18 +213,21 @@ function useStrum(box: Box | null, el: Element | null, light: (midi: number) => 
       if (e.target !== e.currentTarget || e.button !== 0 || !lines || !box || !el) return
       try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* it is followed while it is over the pane */ }
       const on = ontoBox(el, box), hit = s.down(e.pointerId, lines, on(e.clientX, e.clientY))
-      was.set(e.pointerId, { at: e.timeStamp, on })
+      was.set(e.pointerId, { at: e.timeStamp, last: 0, on })
       if (hit >= 0) play(hit)
     },
     onPointerMove: (e) => {
       const f = was.get(e.pointerId)
       if (!f || !lines) return
+      // A mouse let go where nobody told of it (another window): it is up.
+      if (e.pointerType === 'mouse' && !(e.buttons & 1)) { lift(e); return }
       // A quick finger is told of in jumps: the places in between where the browser has them, and every tine between two places.
       const all = e.nativeEvent.getCoalescedEvents?.() ?? [], places = all.length ? all : [e.nativeEvent]
-      const crossed = places.flatMap((p, i) => s.move(e.pointerId, lines, f.on(p.clientX, p.clientY)).map((c) => ({ index: c.index, at: (i + c.at) / places.length })))
-      const over = Math.min(SPREAD_MS, Math.max(0, e.timeStamp - f.at))
+      const crossed = places.flatMap((p, i) => s.move(e.pointerId, lines, f.on(p.clientX, p.clientY)).map((c) => ({ note: c.note, at: (i + c.at) / places.length })))
+      const over = Math.min(SPREAD_MS, Math.max(0, e.timeStamp - f.at)), now = performance.now()
       f.at = e.timeStamp
-      for (const c of crossed) play(c.index, c.at * over)
+      // Never before the last one planned for this finger: a flick after a rest keeps its order.
+      for (const c of crossed) { f.last = Math.max(f.last, now + c.at * over); play(c.note, f.last - now) }
     },
     onPointerUp: lift,
     onPointerCancel: lift,

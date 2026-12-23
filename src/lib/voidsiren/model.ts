@@ -573,18 +573,31 @@ function floral(k: Kit, far: boolean): void {
 /** Where one tine hangs: its middle, its length from under the tailpiece to its point, how wide it is. */
 export interface Tine { x: number; root: number; len: number; w: number; sharp: boolean; y: number }
 
+/** How long a sharp is beside its natural. */
+const SHARP_LEN = 0.9
 /** The bridge's place along the instrument, and where the tines start under the tailpiece behind it. */
 const BRIDGE_Z = -3.55, ROOT_Z = BRIDGE_Z - 0.16
 
-/** The nineteen tines as played, low to high from left to right: the plain ones in an even row, longest in the middle, each sharp over the gap it belongs to. */
+/**
+ * Which note hangs where, from left to right: 0 is B4, the lowest, and each number a semitone up. As on a kalimba the
+ * lowest hangs in the middle and they go up outward, one to the left, one to the right, so the longest are the lowest;
+ * a sharp hangs beside its own natural, on the outer side. All else reads this: the shape, the strum, the light.
+ */
+export const HANG: readonly number[] = [17, 14, 13, 11, 10, 7, 6, 4, 3, 0, 1, 2, 5, 8, 9, 12, 15, 16, 18]
+
+/** Every tine by its note. With the same clear space between any two, each has its share of the row for a thumb. */
 export const TINE_ROW: readonly Tine[] = (() => {
-  const xOf = (n: number): number => (n - 5.5) * 0.072 + (n < 6 ? -0.03 : 0.03)
-  const lenOf = (n: number): number => 3.89 - Math.abs(n - 5.5) * 0.12
+  /** From a natural to a sharp's middle, and to the next natural's where none hangs between. */
+  const WITH = 0.0566, PLAIN = 0.068
+  const at: number[] = [0]
+  for (let k = 1; k < TINES; k++) at.push(at[k - 1] + (isSharp(HANG[k]) || isSharp(HANG[k - 1]) ? WITH : PLAIN))
+  const middle = at[TINES - 1] / 2, x = (i: number): number => at[HANG.indexOf(i)] - middle
+  /** The naturals, the lowest first; a sharp is half way to the next, and ends a little short of its neighbours. */
+  const lenOf = (n: number): number => 3.83 - n * 0.0545
   let plain = 0
   return Array.from({ length: TINES }, (_, i) => {
-    if (isSharp(i)) return { x: ((xOf(plain - 1) + xOf(plain)) / 2) * TINE_SPREAD, root: ROOT_Z, len: lenOf(plain - 0.5) - 1.05, w: 0.02 * 1.15 * TINE_SPREAD, sharp: true, y: DECK + 0.085 }
-    const n = plain++
-    return { x: xOf(n) * TINE_SPREAD, root: ROOT_Z, len: lenOf(n), w: 0.036 * 1.15 * TINE_SPREAD, sharp: false, y: DECK + 0.05 }
+    if (isSharp(i)) return { x: x(i), root: ROOT_Z, len: lenOf(plain - 0.5) * SHARP_LEN, w: 0.02 * 1.15 * TINE_SPREAD, sharp: true, y: DECK + 0.085 }
+    return { x: x(i), root: ROOT_Z, len: lenOf(plain++), w: 0.036 * 1.15 * TINE_SPREAD, sharp: false, y: DECK + 0.05 }
   })
 })()
 /** How high a tine is, `t` along it: it lifts a little toward its point. */

@@ -274,14 +274,14 @@ for (const size of process.env.MEASURE || process.env.SEAT ? [] : SIZES) {
   check(size.name, 'no melody lock hears any of it', (await page.evaluate(() => window.__locks)) === 0)
 
   // Its own tines: a quick sweep each way, a rest, and pads and strum together; each tine's pad lights with it.
-  const strung = await page.evaluate(() => { const b = document.querySelector('.terrain-held--voidsiren').getBoundingClientRect(); return { x0: b.left - 4, x1: b.right + 4, y: b.top + b.height * 0.6 } }), across = strung.x1 - strung.x0
+  const strung = await page.evaluate(() => { const b = document.querySelector('.terrain-held--voidsiren').getBoundingClientRect(); return { x0: b.left - 4, x1: b.right + 4, y: b.top + b.height * 0.55 } }), across = strung.x1 - strung.x0
   const sweep = async (from, to, n, hold = false) => {
     if (size.touch) { await fingers('touchStart', [[5, from, strung.y]]); for (let i = 1; i <= n; i++) await fingers('touchMove', [[5, from + ((to - from) * i) / n, strung.y]]); if (!hold) await fingers('touchEnd', []) }
     else { await page.mouse.move(from, strung.y); await page.mouse.down(); await page.mouse.move(to, strung.y, { steps: n }); if (!hold) await page.mouse.up() }
     await page.waitForTimeout(250)
     return tines(page)
   }
-  const every = Array.from({ length: 19 }, (_, i) => i), back = [...every].reverse(), same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+  const every = await page.evaluate(async () => [...(await import('/src/lib/voidsiren/model.ts')).HANG]), back = [...every].reverse(), same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
   const over1 = await sweep(strung.x0, strung.x1, 6), lights = await page.locator('.voidsiren__pads .mpad__light').count(), over2 = await sweep(strung.x1, strung.x0, 6), slow = await sweep(strung.x0, strung.x1, 60)
   check(size.name, 'a sweep over the tines plays all nineteen in order, each way, quick or slow', same(over1, every) && same(over2, back) && same(slow, every), `${over1.length} ${over2.length} ${slow.length}`)
   check(size.name, 'every pad has lit with them', lights === 12, `${lights}`)

@@ -11,7 +11,7 @@
  */
 
 import { Euler, Vector3, type PerspectiveCamera } from 'three'
-import { TINE_ROW, tineY } from './model'
+import { HANG, TINE_ROW, tineY } from './model'
 import type { TineLine } from './strum'
 
 /** The lens. */
@@ -133,7 +133,7 @@ function laid(box: Box, open: boolean): { p: Pose; l: Laid } {
   return at
 }
 
-/** The tines as they are seen on the box while it is played, low to high, px from its top left. */
+/** The tines as they are seen on the box while it is played, left to right, px from its top left. */
 export function tineLines(box: Box): TineLine[] {
   const { p, l } = laid(box, true), turn = new Euler(p.tilt, p.yaw, p.roll, POSE_ORDER), v = new Vector3()
   const on = (x: number, y: number, z: number): [number, number] => {
@@ -141,7 +141,7 @@ export function tineLines(box: Box): TineLine[] {
     const k = ((H / 2) * l.s) / -(v.z + p.z) / TAN
     return [(v.x + p.x) * k + l.x, l.y - (v.y + p.y) * k]
   }
-  return TINE_ROW.map((t) => { const [x0, y0] = on(t.x, t.y, t.root), [x1, y1] = on(t.x, tineY(t, 1), t.root + t.len); return { sharp: t.sharp, x0, y0, x1, y1 } })
+  return HANG.map((note) => { const t = TINE_ROW[note], [x0, y0] = on(t.x, t.y, t.root), [x1, y1] = on(t.x, tineY(t, 1), t.root + t.len); return { note, sharp: t.sharp, x0, y0, x1, y1 } })
 }
 
 /** Where the model is on this box, in the hand or played, and the camera pointed so the drawing lies where it should. */

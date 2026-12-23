@@ -23,7 +23,7 @@ import { mount, settled, type Host, type Mounted } from '../../../test/elementRo
 import { escapeTop, modalUp } from '../../../hooks/useEscape'
 import { noteKeyDown, noteKeyUp } from '../../../hud/melody/keyboard'
 import { PADS, noteName, padNote } from '../../../lib/melody/keys'
-import { TINES, isSharp } from '../../../lib/voidsiren/model'
+import { HANG, TINES, isSharp } from '../../../lib/voidsiren/model'
 import { hz } from '../../../lib/voidsiren/voidVoice'
 import { useCyberspace } from '../../../store/useCyberspace'
 import { raiseVoidsiren, useVoidsiren, voidsirenPlaying } from '../../../store/useVoidsiren'
@@ -97,9 +97,9 @@ describe('its own tines, strummed', () => {
   const pane = (): Host => at.all().find((h) => h.props.className === 'voidsiren__play')!
   const say = (what: 'Down' | 'Move' | 'Up', id: number, x: number, places: number[] = [], button = 0): void => {
     const el = { setPointerCapture() {} }, nativeEvent = { clientX: x, clientY: y, getCoalescedEvents: () => places.map((p) => ({ clientX: p, clientY: y })) }
-    ;(pane().props[`onPointer${what}`] as (e: unknown) => void)({ stopPropagation() {}, target: el, currentTarget: el, pointerId: id, button, clientX: x, clientY: y, timeStamp: 0, nativeEvent })
+    ;(pane().props[`onPointer${what}`] as (e: unknown) => void)({ stopPropagation() {}, target: el, currentTarget: el, pointerId: id, pointerType: what === 'Move' && button ? 'mouse' : 'touch', buttons: 0, button, clientX: x, clientY: y, timeStamp: 0, nativeEvent })
   }
-  const ALL = Array.from({ length: TINES }, (_, i) => i)
+  const ALL = [...HANG]
   it('one swipe told of in a single jump, and back in a few places: all nineteen each way, and their pads light', async () => {
     say('Down', 7, 45)
     say('Move', 7, 345)
@@ -116,6 +116,12 @@ describe('its own tines, strummed', () => {
   it('a mouse only passing over plays nothing, nor does its other button', () => {
     say('Move', 1, 45); say('Move', 1, 345)
     say('Down', 1, 45, [], 2); say('Move', 1, 345)
+    expect(heard.tines).toEqual([])
+  })
+  it('a mouse let go in another window strums no more', () => {
+    say('Down', 1, 45)
+    say('Move', 1, 345, [], 1)
+    say('Move', 1, 45)
     expect(heard.tines).toEqual([])
   })
   it('a chord on the pads while the other hand strums', async () => {

@@ -23,6 +23,7 @@
 
 import { bytesToHex } from '../events'
 import { isMade } from '../terrain/blocks'
+import { pictureFits } from './pictureSize'
 
 /** The domain label and version (§3.3): also the PBKDF2 salt. */
 export const DOMAIN = 'CYBERSPACE_BLUEPRINT_V1'
@@ -443,7 +444,7 @@ export interface RecordView {
   cells: Array<number | null>
   /** The sealed prize (the `encrypted` tag's payload). */
   sealed: string
-  /** The prize's views that keep the rules (a broken one reads as absent). */
+  /** The prize's views that keep the rules and are of a size to show (pictureSize.ts); any other reads as absent. */
   views: Partial<Record<PrizeView, string>>
   /** The prize's name, only when its maker chose to show it. */
   prizeName: string | null
@@ -455,7 +456,7 @@ export function readRecord(ev: RecordEvent): RecordView | null {
   const sheet = JSON.parse(ev.content) as Sheet
   const cells = readSheetShape(sheet)!
   const views: Partial<Record<PrizeView, string>> = {}
-  for (const [k, uri] of Object.entries(sheet.prize.views ?? {})) if (typeof uri === 'string' && uri.length <= VIEW_MAX_CHARS && DATA_URI.test(uri)) views[k as PrizeView] = uri
+  for (const [k, uri] of Object.entries(sheet.prize.views ?? {})) if (typeof uri === 'string' && uri.length <= VIEW_MAX_CHARS && DATA_URI.test(uri) && pictureFits(uri)) views[k as PrizeView] = uri
   // Shown trimmed, with runs of whitespace as one space (§5.3); a record with an empty one never got this far.
   const prizeName = typeof sheet.prize.name === 'string' ? sheet.prize.name.trim().replace(/\s+/g, ' ') : null
   return { lookup: ev.tags.find((t) => t[0] === 'd')![1], title: recordTitle(ev), sheet, cells, sealed: ev.tags.find((t) => t[0] === 'encrypted')![2], views, prizeName }

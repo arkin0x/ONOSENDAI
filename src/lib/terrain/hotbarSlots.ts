@@ -354,3 +354,8 @@ export function shiftWithHeld(inv: Inventory, shift: (inv: Inventory) => Invento
   })
   return settle({ ...out, hotbar }, held)
 }
+
+/** The shard a slot points at, by id, from the workshop's state; null when it is gone. */
+export function heldShard<T extends { id: string }>(w: { shards: readonly T[] }, id: string): T | null {
+  return w.shards.find((x) => x.id === id) ?? null
+}

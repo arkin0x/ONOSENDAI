@@ -175,6 +175,18 @@ export function isShipCard(rowKey: string): boolean {
   return SHIP_KINDS.some((k) => k.cardId === id)
 }
 
+/**
+ * What an obtained blueprint makes, as BLUEPRINTS' tabs sort it (owner, 2026-12-23: "all other blueprints
+ * created by users will yield shards"): a tool or a material only for
+ * the game's own (isGameCard), by its card's id, never by a title or a maker's words; every player's is a shard's,
+ * whatever it shows of its prize. Null for a game card this version does not know: it says nothing of its kind.
+ */
+export function makesOf(card: { source?: string; rowKey: string; record: { id: string } }): 'tools' | 'materials' | 'shards' | null {
+  if (!isGameCard(card)) return 'shards'
+  if (materialByCard(card.record.id)) return 'materials'
+  return toolRank(card.rowKey) >= 0 || isShipCard(card.rowKey) ? 'tools' : null
+}
+
 /** A card's place among the tools by its row key, or -1 for every other blueprint. */
 export function toolRank(rowKey: string): number {
   return TOOL_CARD_ORDER.indexOf(rowKey.slice(rowKey.indexOf('/') + 1))

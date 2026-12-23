@@ -13373,6 +13373,12 @@ a.feed__act { text-decoration: none; }
   -webkit-user-select: none;
 }
 .walkside .touchpad__key { position: absolute; touch-action: none; }
+/* While the ghost block's distance shows (terrain/AirStepper.tsx), the box's foot, empty under DOWN, lets go of the
+   touches there: on a phone held upright it lay over the distance's own (owner, 2026-12-23: "I have to touch in the
+   corner of the air place button to turn it on or off"). The rest of the box still takes the touches that miss a key. */
+.app:has(.terrain-tools__slot--air:not(.is-off)) .walkside { pointer-events: none; }
+.app:has(.terrain-tools__slot--air:not(.is-off)) .walkside::before { content: ''; position: absolute; inset: 0 0 calc(var(--gravity-h) + var(--arc-gap)); pointer-events: auto; }
+:where(.walkside > .touchpad__key) { pointer-events: auto; }
 .walkside .touchpad__key:not(:active) {
   background-image: linear-gradient(rgba(255, 59, 107, 0.18), rgba(255, 59, 107, 0.18));
   border-color: rgba(255, 59, 107, 0.4);
@@ -19379,8 +19385,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   cursor: pointer;
 }
 .terrain-air__btn:active { background: rgba(124, 255, 196, 0.22); }
-.terrain-air__btn:disabled { opacity: 0.35; cursor: default; }
-.terrain-air__btn:disabled:active { background: transparent; }
+/* At its nearest or farthest, or with air placing off: dimmed, never `disabled`, which swallows the touch (AirStepper.tsx). */
+.terrain-air__btn.is-dim { opacity: 0.35; }
+.terrain-air__btn.is-dim:active { background: transparent; }
 /* The distance in blocks, with a hairline either side, like an inlay. */
 .terrain-air__value {
   display: inline-flex;
@@ -19410,7 +19417,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 /* The wheel's hint, where there is a wheel: under the frame with a clear gap (SURVEY stands beside it, the hotbar
    further under), dimmer than the number, never in its cell. */
-.terrain-tools__slot--air { position: relative; }
+.terrain-tools__slot--air { position: relative; touch-action: none; cursor: pointer; }
 .terrain-air__hint {
   position: absolute;
   left: 0;

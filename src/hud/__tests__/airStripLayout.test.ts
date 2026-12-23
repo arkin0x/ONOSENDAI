@@ -115,6 +115,39 @@ describe.skipIf(!HAVE_CHROMIUM)('the ghost block\'s distance in MAIN, in a real 
     }, 30_000)
   }
 
+  it('every point of its box is its own, the cut corners too, the distance at least 44px wide; hidden, it takes none, and JUMP and DOWN\'s box keeps the rest of its own', async () => {
+    for (const [w, h] of [[412, 915], [390, 844], [360, 740], [844, 390], [928, 969]] as const) {
+      const ctx = await browser.newContext({ viewport: { width: w, height: h }, isMobile: true, hasTouch: true })
+      try {
+        const p = await ctx.newPage()
+        await p.route('**/*', (r) => r.abort())
+        await p.setContent(page(true, false))
+        const seen = await p.evaluate(() => {
+          const strip = document.querySelector('.terrain-air')!.getBoundingClientRect()
+          const own = (): number[] => {
+            let mine = 0, all = 0
+            for (let y = strip.top + 0.5; y < strip.bottom; y += 4) for (let x = strip.left + 0.5; x < strip.right; x += 4) { all++; if (document.elementFromPoint(x, y)?.closest('.terrain-tools__slot--air')) mine++ }
+            return [mine, all]
+          }
+          const jump = document.querySelector('.touchpad__key--jump')!.getBoundingClientRect(), down = document.querySelector('.touchpad__key--down')!.getBoundingClientRect()
+          const on = (b: DOMRect): string => document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)?.closest('button')?.className ?? ''
+          const near = (): string => document.elementFromPoint(down.right - 2, jump.top + 2)?.className ?? ''
+          const shown = own(), keys = [on(jump), on(down)], miss = near()
+          const cells = Array.from(document.querySelectorAll('.terrain-air > button')).map((b) => b.getBoundingClientRect()).map((b) => [b.width, b.height])
+          document.querySelector('.terrain-tools__slot--air')!.classList.add('is-off')
+          return { shown, keys, miss, cells, hidden: own()[0], keysOff: [on(jump), on(down)] }
+        })
+        expect(seen.shown[0], `${w}x${h}`).toBe(seen.shown[1])
+        expect(seen.hidden, `${w}x${h}`).toBe(0)
+        for (const [cw, ch] of seen.cells) { expect(cw, `${w}x${h}`).toBeGreaterThanOrEqual(43.9); expect(ch, `${w}x${h}`).toBeGreaterThanOrEqual(43.9) }
+        for (const k of [seen.keys, seen.keysOff]) { expect(k[0]).toContain('--jump'); expect(k[1]).toContain('--down') }
+        expect(seen.miss, `${w}x${h}`).toBe('walkside')
+      } finally {
+        await ctx.close()
+      }
+    }
+  }, 60_000)
+
   it('where it goes: on the row on the owner\'s tablet (928x969), a desktop-sized touch screen and a phone on its side; under DOWN on narrow phones', async () => {
     for (const [w, h, row] of [[928, 969, true], [1280, 800, true], [844, 390, true], [412, 915, false], [360, 800, false]] as const) {
       const seen = await look(w, h, true)

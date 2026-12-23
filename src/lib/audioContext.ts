@@ -29,10 +29,12 @@ function notify(): void {
   for (const l of listeners) l()
 }
 
-/** To compare by ear on a phone, on a preview build only (`?sound=b`): more sound kept ready ahead, s, than the browser
- *  does by itself. Every sound comes a little later for it. */
+/** How much sound is kept ready ahead, everywhere: 'a' as the browser does by itself, 'b' LARGER_RESERVE, so every sound
+ *  comes a little later. 'ask': 'a', and on a preview build `?sound=b` gives 'b', to compare by ear on a phone. */
+const SOUND = 'ask' as 'a' | 'b' | 'ask'
 export const LARGER_RESERVE = 0.02
 export function largerReserve(): boolean {
+  if (SOUND !== 'ask') return SOUND === 'b'
   try { return previewHost() && new URLSearchParams(window.location.search).get('sound') === 'b' } catch { return false }
 }
 

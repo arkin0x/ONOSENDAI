@@ -139,8 +139,10 @@ export function useMelodyLock(at: MelodyAt, show: MelodyShow): MelodyPlayed {
     // asks for its melody again after a reload (hud/ItemRows.tsx asksMelody).
     void commitMelodies(me, { [made.lock.pubkey]: { key: made.keyHex, salt: at.ask.salt, at: Math.floor(Date.now() / 1000), ...(at.mine ? { notes: tune, ...(gaps ? { gaps } : {}) } : {}) } }).catch(() => undefined)
     owed.current = () => { void at.open(key).catch((err: unknown) => useToast.getState().show({ label: 'IT DID NOT OPEN', meta: err instanceof Error ? err.message : String(err), mark: 'build' })) }
-    // A page closed before the last note finds it open the next time.
-    keepOpened(me, at.id, at.ask.lock)
+    // A page closed before the last note finds it open the next time; a door only with its room's key, or it would stand
+    // open with nothing behind it. Not kept: it asks for its melody again.
+    if (at.keep) void at.keep(made.lock.secretHex).then(() => keepOpened(me, at.id, at.ask.lock)).catch(() => undefined)
+    else keepOpened(me, at.id, at.ask.lock)
     const step = answerStepMs(tune.length)
     const times = known ? playbackTimes(tune.length, known) : tune.map((_, i) => i * step)
     playback.start(tune, times.map((t) => ANSWER_AFTER_MS + t), (midi, last) => { lightAt(at.id, midi); how.current.answer(midi, last, tune) }, () => {

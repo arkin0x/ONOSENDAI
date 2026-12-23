@@ -61,6 +61,7 @@ import { useCeremony } from '../store/useCeremony'
 import { isDoor, lookOf } from '../lib/looks'
 import { doorSecretWithKey, doorSecretWithSigner } from '../lib/doors'
 import { closeDoor, doorAsFound, doorSecret, fillRoom, ownOpenOwed, openDoorNow, reopenClosedDoor } from '../store/rooms'
+import { commitDoorSecret } from '../store/doorSecrets'
 import { breatheDoorRoom } from '../store/useRoomOutline'
 import { useToast } from '../store/useToast'
 import { closedByMe } from '../store/closedDoors'
@@ -503,6 +504,7 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
       },
       here: () => onSite(id, place),
       rhythm: (secret) => rhythmWithSecret(chest, secret),
+      ...(door ? { keep: async (secret: string) => { const room = doorSecretWithKey(chest, secret); if (!room) throw new Error('It holds no room.'); await commitDoorSecret(me, id, room) } } : {}),
       open: async (key) => { const why = await openWith({ by: 'key', key }); if (why) throw new Error(why) },
       ...(back ? { back: () => useShards.getState().selectSecret(back) } : {}),
     })

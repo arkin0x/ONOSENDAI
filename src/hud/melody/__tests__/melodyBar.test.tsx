@@ -41,10 +41,12 @@ vi.mock('../../../lib/melody/keyClient', async (importOriginal) => {
 import { nip19 } from 'nostr-tools'
 import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure'
 import { hexToBytes, type NostrEvent } from '../../../lib/events'
-import { forgeKey, sealEntries } from '../../../lib/chests'
+import { forgeKey, plaintextWithSecret, sealEntries } from '../../../lib/chests'
+import { roomEntries } from '../../../lib/doors'
+import { lockOfHex } from '../../../lib/locks'
 import { chestInnerTemplate, chestItemOf, messageInnerTemplate, type BagEntry } from '../../../lib/hidden'
 import { newMelodyLock } from '../../../lib/melody/keyClient'
-import { rhythmEntry } from '../../../lib/melody/rhythm'
+import { RHYTHM_BYTES, rhythmEntry, rhythmText } from '../../../lib/melody/rhythm'
 import { LOWEST } from '../../../lib/voidsiren/notes'
 import { forgetPublicSongs } from '../../../lib/melody/songs'
 import { publish, publishLight, publishMany } from '../../../lib/relay'
@@ -52,6 +54,7 @@ import type { Position } from '../../../lib/space'
 import { mount, settled, textOf, type Mounted } from '../../../test/elementRoot'
 import { standAt } from '../../../test/standAt'
 import { forceMelodySealing } from '../../../store/melodySeal'
+import { SECRETS_KEY } from '../../../store/hiddenStorage'
 import { keptMelody, MELODIES_PREFIX } from '../../../store/melodyKept'
 import { useCyberspace } from '../../../store/useCyberspace'
 import { useInventory } from '../../../store/useInventory'
@@ -77,12 +80,12 @@ const until = async (ok: () => boolean, ms = 8000): Promise<void> => { const end
 const tap = { preventDefault: () => undefined, stopPropagation: () => undefined, target: {}, currentTarget: {}, pointerId: 1, detail: 1 }
 
 /** A chest somebody else hid, locked to TUNE where it stands. */
-async function theirs(gaps?: number[]): Promise<{ id: string; lock: string; event: NostrEvent }> {
+async function theirs(gaps?: number[], room?: string): Promise<{ id: string; lock: string; event: NostrEvent }> {
   const sk = generateSecretKey()
   const made = await newMelodyLock(TUNE, hexToBytes(KEY))
   const inside = finalizeEvent(messageInnerTemplate('well played', AT, 0, 1), sk) as BagEntry
-  const sealed = sealEntries([inside], made.lock.pubkey, gaps && rhythmEntry(TUNE.length, gaps))
-  const event = finalizeEvent(chestInnerTemplate({ name: 'Tune', lockPubkey: made.lock.pubkey, senderPubkey: sealed.senderPubkey, requires: 'hum it', payload: sealed.payload, melody: { count: TUNE.length, salt: made.salt, lock: made.lock.pubkey } }, AT, 0, 1), sk) as NostrEvent
+  const sealed = sealEntries(room ? (roomEntries(room) as BagEntry[]) : [inside], made.lock.pubkey, gaps && rhythmEntry(TUNE.length, gaps))
+  const event = finalizeEvent(chestInnerTemplate({ name: 'Tune', lockPubkey: made.lock.pubkey, senderPubkey: sealed.senderPubkey, requires: 'hum it', payload: sealed.payload, melody: { count: TUNE.length, salt: made.salt, lock: made.lock.pubkey }, ...(room ? { door: 4 } : {}) }, AT, 0, 1), sk) as NostrEvent
   useShards.setState({ discovered: { [event.id]: { eventId: event.id, inner: event, type: 'chest', chest: chestItemOf(event)!, keyHex: KEY, bagId: 'b', lookupId: 'l', author: event.pubkey, at: AT, plane: 0, height: 4, createdAt: 1 } } })
   return { id: event.id, lock: made.lock.pubkey, event }
 }
@@ -181,6 +184,32 @@ describe('OPEN on somebody’s melody chest', () => {
     expect(heard.map((h) => h.midi)).toEqual(TUNE)
     const steps = heard.slice(1).map((h, i) => h.at - heard[i].at)
     for (const [i, want] of [600, 150, 450].entries()) expect(Math.abs(steps[i] - want)).toBeLessThan(90)
+    sentNothing()
+  }, 20_000)
+
+  it('a page closed in the middle of a door’s answer finds it open, its room’s key kept; and never open without that key', async () => {
+    const room = 'ab'.repeat(32)
+    for (const full of [false, true]) {
+      localStorage.clear()
+      const c = await theirs([1200, 1200, 1200], room)
+      const at = await card(c)
+      ;(button(at, 'OPEN')!.props.onClick as () => void)()
+      await settled()
+      const bar = await mount(<PlainMelody />)
+      const set = localStorage.setItem.bind(localStorage)
+      const spy = vi.spyOn(localStorage, 'setItem').mockImplementation((k, v) => { if (full && k === SECRETS_KEY) throw new DOMException('full', 'QuotaExceededError'); set(k, v) })
+      heard.length = 0
+      await press(bar, TUNE)
+      await until(() => heard.length > 0)
+      expect(openedByHand(me(), c.id, c.lock)).toBe(false)
+      // The page read again, now.
+      const [opened, secrets] = [localStorage.getItem('onosendai:chests-opened') ?? '', localStorage.getItem(SECRETS_KEY) ?? '']
+      expect(opened.includes(`${c.id}:${c.lock}`)).toBe(!full)
+      expect(secrets.includes(room)).toBe(!full)
+      spy.mockRestore()
+      await bar.unmount()
+      await at.unmount()
+    }
     sentNothing()
   }, 20_000)
 
@@ -325,15 +354,22 @@ describe('MELODY in the LOCK block', () => {
 
   it('seals from three notes on, eight marks waiting, and asks relays for every song alike', async () => {
     const m = await compose()
+    const meter = (): number => Number(/([\d,]+)\/131,072 B/.exec(m.all().map(textOf).join(' '))![1].replace(/,/g, ''))
+    const empty = meter()
     expect(marks(m)).toBe('0 of 8 notes')
     await press(m, TUNE.slice(0, 2))
     expect(go(m).props.disabled).toBe(true)
     await press(m, TUNE.slice(2, 3))
     expect(go(m).props.disabled).toBe(false)
     expect(songs.asked).toEqual([{ kinds: [1853], limit: 1000 }])
+    // The meter counts what is sealed, the time between the notes with it.
+    expect(meter()).toBe(empty + RHYTHM_BYTES)
+    const said = meter()
     ;(go(m).props.onClick as () => void)()
     await until(() => useShards.getState().mine.length > 0)
-    expect(useShards.getState().mine[0].chest?.melody).toMatchObject({ count: 3 })
+    const chest = useShards.getState().mine[0].chest!
+    expect(plaintextWithSecret(chest, lockOfHex(keptMelody(me(), chest.lockPubkey)!.key)!.secretHex).length).toBeLessThanOrEqual(said)
+    expect(chest.melody).toMatchObject({ count: 3 })
     expect(useShards.getState().mine[0].chest?.requires).toBe('a melody')
   }, 20_000)
 
@@ -383,6 +419,10 @@ describe('MELODY in the LOCK block', () => {
 })
 
 describe('playing back', () => {
+  it('takes the same room whatever its times: what the composer’s meter counts for it', () => {
+    for (const gaps of [undefined, [90, 90, 90], [1200, 1200, 1200]]) expect(rhythmText([['a']], rhythmEntry(4, gaps)).length - JSON.stringify([['a']]).length).toBe(RHYTHM_BYTES)
+  })
+
   it('keeps the rhythm, within bounds, and is even without one', () => {
     expect(playbackTimes(4, [200, 5000, 10])).toEqual([0, 200, 1400, 1490])
     expect(playbackTimes(3)).toEqual([0, 300, 600])
@@ -444,10 +484,13 @@ describe('with the rule that a melody is played on a Voidsiren', () => {
     const without = await lock()
     expect(all(without)).toContain('REQUIRES: The Voidsiren')
     expect(without.all().filter((h) => h.props['data-pad'] !== undefined)).toHaveLength(0)
+    const sealing = (m: Mounted) => m.all().find((h) => h.type === 'button' && textOf(h).startsWith('SEAL'))!.props
+    expect([sealing(without).disabled, sealing(without).title]).toEqual([true, 'Requires The Voidsiren'])
     await without.unmount()
     setVoidsirenLent(true)
     const held = await lock()
     expect(all(held)).not.toContain('The Voidsiren')
+    expect(sealing(held).title).toBe('Play at least three notes')
     expect(held.all().filter((h) => h.props['data-pad'] !== undefined)).toHaveLength(26)
   })
 })

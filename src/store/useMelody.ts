@@ -23,6 +23,8 @@ export interface MelodyAt {
   here: () => boolean
   /** The time between its notes, ms, from inside what it seals, for the secret the melody made; null when it holds none. */
   rhythm?: (secretHex: string) => number[] | null
+  /** A door's: its room's key, found with the secret the melody made, saved before the door opens. Rejects when it is not. */
+  keep?: (secretHex: string) => Promise<void>
   /** Open it with the key the melody made. */
   open: (key: OpeningKey) => Promise<void>
   /** Its card, to come back to when the notes are put away unplayed. */

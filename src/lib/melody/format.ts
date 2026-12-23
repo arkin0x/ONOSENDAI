@@ -2,9 +2,9 @@
  * format.ts: a melody lock, as bytes and as a tag (DECK-0004 §3.8.7, draft;
  * plan of 2026-12-21).
  *
- * A melody is 3 to 16 notes, in order, each a MIDI note number from 71 (B4)
- * to 89 (F6): the limits of a kind 1853 song, so any valid one is a valid
- * melody. Only which notes, in which order. Rhythm, tempo and sound are never
+ * A melody is 3 to 16 notes, in order, each a MIDI note number from 72 (C5)
+ * to 96 (C7): the notes of the Voidsiren it is played on. A kind 1853 song
+ * goes a note lower, so one with that note is no melody. Only which notes, in which order. Rhythm, tempo and sound are never
  * part of it, and two notes an octave apart are two different notes.
  *
  *   melody_key = PBKDF2-HMAC-SHA256(
@@ -32,9 +32,9 @@ export const MELODY_TAG = 'melody'
 export const MELODY_REQUIRES = 'a melody'
 export const MIN_NOTES = 3
 export const MAX_NOTES = 16
-/** B4 and F6. */
-export const LOWEST = 71
-export const HIGHEST = 89
+/** C5 and C7, the Voidsiren's own (lib/voidsiren/notes.ts). */
+export const LOWEST = 72
+export const HIGHEST = 96
 export const MELODY_VERSION = '1'
 export const MELODY_DOMAIN = 'cyberspace:melody:1'
 export const MELODY_ROUNDS = 500_000
@@ -51,6 +51,11 @@ export const isNote = (n: unknown): n is number => typeof n === 'number' && Numb
 /** Whether these notes can be a lock's melody. */
 export function isMelody(notes: readonly number[]): boolean {
   return notes.length >= MIN_NOTES && notes.length <= MAX_NOTES && notes.every(isNote)
+}
+
+/** Whether a lock's key can be made of them: the notes of a melody, and the one below, which locks made before had. */
+export function makesKey(notes: readonly unknown[]): notes is number[] {
+  return notes.length >= MIN_NOTES && notes.length <= MAX_NOTES && notes.every((n) => n === LOWEST - 1 || isNote(n))
 }
 
 /** What a chest's tags ask for: exactly one well-formed `melody` tag of the version known here, else null. */
@@ -74,7 +79,7 @@ export function newMelodySalt(): string {
 
 /** What the slow derivation is given. */
 export function melodyInputs(notes: readonly number[], locationKey: Uint8Array, saltHex: string): { password: Uint8Array; salt: Uint8Array } {
-  if (!isMelody(notes)) throw new Error('A melody is 3 to 16 notes, from B4 to F6.')
+  if (!makesKey(notes)) throw new Error('A melody is 3 to 16 notes, from C5 to C7.')
   const own = hexToBytes(saltHex)
   if (locationKey.length !== 32 || own.length !== SALT_BYTES) throw new Error('A melody lock needs a 32-byte location key and a 16-byte salt.')
   const domain = new TextEncoder().encode(MELODY_DOMAIN)

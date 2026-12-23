@@ -21,9 +21,9 @@ const h = vi.hoisted(() => ({ drawn: [] as Array<{ name: string; views: readonly
 vi.mock('../../blueprint/prizeViews', () => ({
   prizeImagesWhole: async (m: { name?: string }, _how: string, views: readonly string[]) => {
     h.drawn.push({ name: m.name ?? '', views })
-    return Object.fromEntries(views.map((v) => [v, `data:image/webp;base64,${v}`]))
+    return Object.fromEntries(views.map((v) => [v, uriOf(png(256, 256, chunk('tEXt', [...v].map((c) => c.charCodeAt(0)))))]))
   },
-  geometryImages: (_g: unknown, _how: string, views: readonly string[]) => Object.fromEntries(views.map((v) => [v, `data:image/webp;base64,${v}`])),
+  geometryImages: (_g: unknown, _how: string, views: readonly string[]) => Object.fromEntries(views.map((v) => [v, uriOf(png(256, 256, chunk('tEXt', [...v].map((c) => c.charCodeAt(0)))))])),
 }))
 
 import auroraJson from '../auroraSkyProjector.sno.json'
@@ -37,6 +37,7 @@ import { AURORA_CARD_ID } from '../../blueprint/gameCard'
 import { readRecord } from '../../blueprint/format'
 import { useBlueprints } from '../../../store/useBlueprints'
 import { useCyberspace } from '../../../store/useCyberspace'
+import { PIC, chunk, png, uriOf } from '../../../test/pictures'
 
 describe('the Sky Projector model', () => {
   it('reads once, its lights carried inside it under the zero key (no fetch)', async () => {
@@ -99,7 +100,7 @@ describe('the Aurora\'s blueprint card', () => {
     useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: pk } })
     await useBlueprints.getState().load(pk)
     // A card as #1324 granted it: the crystal's pictures, dated 1_795_000_000.
-    const crystal = { iso: 'data:image/webp;base64,crystal' }
+    const crystal = { iso: PIC }
     const old = { ...(await giftRecord({ ...AURORA_GIFT, lookAt: undefined }, crystal)), created_at: 1_795_000_000 }
     expect(staleLook(AURORA_GIFT, old)).toBe(true)
     useBlueprints.getState().addGame({ lookup: AURORA_GIFT.lookup, record: old as never })

@@ -76,8 +76,9 @@ import { hiddenCount } from '../../lib/blueprint/draw'
 import { REVEAL_MS, REVEAL_STEPS, assembledView, assemblyOrder, firstStep } from '../../lib/blueprint/unlockReveal'
 import { sfx } from '../../lib/sfx'
 import { BlueprintUnlockExamine, BlueprintUnlockLine, NEW_BLUEPRINT_LABEL, OPEN_LABEL, bagOpenedByChip, closeBagOpenedByChip, openOfferedByKey, openUnlockByKey, resetUnlockAnnounced, unlockName, useBlueprintUnlockWatch } from '../BlueprintUnlockChip'
+import { PIC } from '../../test/pictures'
 
-const pic = 'data:image/png;base64,iVBORw0KGgo='
+const pic = PIC
 const draw = async () => ({ iso: pic, z: pic })
 let n = 0
 const fresh = (): string => (++n).toString(16).padStart(64, 'b')

@@ -104,7 +104,7 @@ function blueprint(title: string, signer: Uint8Array, me: string, at: number, so
 const SHOTS = process.env.BAG_LAYOUT2_SHOTS === '1' ? '/data/Sync/agents/claude/onosendai/bag-layout-2/shots' : null
 
 const SIZES: Array<[string, number, number, boolean]> = [
-  ['360x800-touch', 360, 800, true], ['412x915-touch', 412, 915, true], ['844x390-touch', 844, 390, true], ['740x360-touch', 740, 360, true], ['1280x800-mouse', 1280, 800, false],
+  ['320x568-touch', 320, 568, true], ['360x800-touch', 360, 800, true], ['412x915-touch', 412, 915, true], ['844x390-touch', 844, 390, true], ['740x360-touch', 740, 360, true], ['1280x800-mouse', 1280, 800, false],
 ]
 
 let browser: Browser | null = null
@@ -253,7 +253,7 @@ afterAll(async () => { setTerrainSession(null); await browser?.close() })
 
 describe.skipIf(!HAVE_CHROMIUM)('the BAG, round 2, in a real browser', () => {
   for (const [name, w, h, touch] of SIZES) {
-    it(`${name}: no row of tabs wraps, sub-tabs as wide as their words, pictures 8px in, the card still on every tab and sub-tab`, async () => {
+    it(`${name}: no row of tabs wraps but BLUEPRINTS' on a phone, sub-tabs as wide as their words, pictures 8px in, the card still on every tab and sub-tab`, async () => {
       let first: Box | null = null
       for (const [view, html] of Object.entries(views)) {
         const m = await measure(html, w, h, touch, SHOTS ? `${SHOTS}/after-${view}-${name}.png` : null)
@@ -262,10 +262,19 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG, round 2, in a real browser', () => {
         first ??= m.card
         expect(m.card, `${t}: the card`).toEqual(first)
         // No row of tabs wraps.
-        for (const r of m.rows) expect(r.oneLine, `${t}: ${r.row} on one line (tops ${r.tops.join(', ')})`).toBe(true)
+        // BLUEPRINTS' six tabs alone stand in two rows of three on a phone's width (owner, 2026-12-23).
+        const phone = w < 520
+        for (const r of m.rows) if (phone && r.row === 'Blueprints to show') expect(r.tops.length, `${t}: two rows`).toBe(2); else expect(r.oneLine, `${t}: ${r.row} on one line (tops ${r.tops.join(', ')})`).toBe(true)
         // Sub-tabs: their words whole, no wider than words and padding need.
         for (const f of m.fit) {
           expect(f.whole, `${t}: ${f.words} whole`).toBe(true)
+          if (view.startsWith('blueprints')) {
+            // BLUEPRINTS' share the card's width: three of one width to a row on a phone, never narrower than their words.
+            expect(f.w, `${t}: ${f.words} as wide as its words`).toBeGreaterThanOrEqual(f.need - 1)
+            if (phone) expect(Math.abs(f.w - m.fit[0].w), `${t}: ${f.words} one width`).toBeLessThan(1)
+            expect([Math.round(f.h), f.fs], `${t}: ${f.words} size`).toEqual([32, w < 360 ? '10px' : '11px'])
+            continue
+          }
           // SHARDS' MINE and FEED are one width (.bagshards__source min-width), so no wider than that or their words.
           expect(f.w, `${t}: ${f.words} no wider than its words`).toBeLessThanOrEqual(Math.max(f.need, f.min) + 1)
           expect(f.w, `${t}: ${f.words} as wide as its words`).toBeGreaterThanOrEqual(f.need - 1)

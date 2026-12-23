@@ -19,8 +19,9 @@
  * | VIEW, behind you | GO |
  * | RECALL, free | VIEW, behind you |
  *
- * Turning: the captured mouse turns you, as in GO. A finger's drag on the scene is the way out, so on a phone the stick
- * pushed sideways turns you (steerNow; in GO it steps sideways) and LOOK turns and tilts, as it does in GO.
+ * Moving is GO's own, sideways too: the stick, W A S D, JUMP and DOWN step you the way you look, which is the way the
+ * camera behind you looks. Turning: the captured mouse turns you, as in GO. A finger's drag on the scene is the way out,
+ * so on a phone it is LOOK that turns and tilts, as it does in GO, and it is always there (hud/WalkLookSphere.tsx).
  *
  * Nothing here moves you, and nothing is published by going in, out or between them.
  *
@@ -31,6 +32,7 @@
 import { create } from 'zustand'
 import { clearFollowLook } from '../lib/followLook'
 import { FOLLOW_STICK, FOLLOW_ZOOM_MAX, FOLLOW_ZOOM_MIN } from '../lib/followSettings'
+import { shipDrive } from '../lib/ships/drive'
 import { customModesApply } from './modeOrder'
 import { useCyberspace } from './useCyberspace'
 import { useDemo } from './useDemo'
@@ -56,6 +58,24 @@ export const followZoom = { value: 1 }
 /** RECALL asked: the next frame of the walk takes the camera from where it is to behind you, not through your eyes (scene/Scene.tsx). */
 export const followRecall = { asked: false }
 
+let crossings = 0
+/**
+ * Between GO and a free VIEW (store/viewToggle.ts openFreeView, RECALL, the way back to GO): for a moment you are in
+ * neither, and what sits you down (store/useShip.ts) must not take that for leaving. All of it is one call.
+ */
+export function crossing<T>(f: () => T): T {
+  crossings++
+  try { return f() } finally { crossings--; if (crossings === 0) for (const l of [...crossed]) l() }
+}
+export function crossingNow(): boolean {
+  return crossings > 0
+}
+const crossed = new Set<() => void>()
+/** Hear each crossing's end. */
+export function onCrossed(l: () => void): void {
+  crossed.add(l)
+}
+
 /** GO, at your own head: the only place VIEW opens behind you from. */
 function inGo(): boolean {
   const cs = useCyberspace.getState()
@@ -80,8 +100,10 @@ export function toolsRest(): boolean {
  * Whether you are being carried or are in the air: on a moving object or landing the steps of one, in a jump or a fall,
  * off a gravity well's ground.
  * Letting go of you now would end it (a ride goes back to where it was boarded), so a gesture waits (viewToggle letGo).
+ * Never in a ship: it lands nowhere, and letting go of it parks it where it is (store/useShip.ts).
  */
 export function aloft(): boolean {
+  if (shipDrive.seated) return false
   const w = useWalk.getState()
   return w.riding || w.rideHops !== 0 || w.falling || (wellHold.active && !wellWalker.grounded)
 }
@@ -118,7 +140,7 @@ function stickTurns(): boolean {
   return FOLLOW_STICK.turns && following()
 }
 
-/** How hard the stick steers now, -1 (left) to 1 (right): 0 but behind you (store/walkHold.ts stickHold). */
+/** How hard the stick steers now, -1 (left) to 1 (right): 0 but behind you with FOLLOW_STICK turning you (store/walkHold.ts stickHold). */
 export function steerNow(): number {
   return stickTurns() ? stickSteer() : 0
 }

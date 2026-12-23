@@ -65,6 +65,7 @@ import { RING, TerrainWorld, REACH, type Change, type ChunkSlot } from '../lib/t
 import { applyLayer, encodeLayer, layerRevision, rebaseBlocks, type Layer } from '../lib/terrain/layer'
 import type { GroundFacts } from '../lib/terrain/assay'
 import { generateChunk } from '../lib/terrain/blocksClient'
+import { workersNow } from '../lib/terrain/fieldWorkers'
 import type { GroundAnswer } from '../lib/terrain/makeBlocksClient'
 import { hardnessFolded } from '../lib/terrain/generate'
 import { OPEN_GROUND, groundWriteRevision, isGroundRevision, type BaseGround, type GroundRevision } from '../lib/terrain/groundRevision'
@@ -74,14 +75,18 @@ import { MATERIALS_RELEASED, materialsSwitched } from '../lib/materials/released
 import { withMaterialKit } from '../lib/materials/materialGrant'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isQuarry, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall,
+  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withOwnVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isQuarry, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { foldStored, onChunkNote, readChunk, writeEdits, type CellEdit, type ChunkEdits, type EditsKept, type FoldAsk } from '../lib/terrain/chunkStore'
-import { attachHeld, emptiedSlot, freeSlot, movedSlot, slotEmpty, slotOf, withHeld, withSlotId, type HeldEntry } from '../lib/terrain/hotbarSlots'
+import { attachHeld, emptiedSlot, freeSlot, movedSlot, slotForShip, slotEmpty, slotOf, withHeld, withSlotId, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { compilerGranted, previewHost } from '../lib/blueprint/devGrant'
+import { shipGranted } from '../lib/ships/shipGrant'
+import { shipReleased } from '../lib/ships/released'
+import { SHIP_KINDS, shipByItem, type ShipKind } from '../lib/ships/shipDef'
 import { TEST_MISSILES, markSwarmHeld, whenSwarmScanned, noteForcedLocal, noteGrantBar, swarmAskedThisVisit, swarmGranted, swarmLocalDone, takeForcedLocal, takeGrantBar } from '../lib/swarm/swarmGrant'
 import { flareBlockOfSlot, flareSlotOf, isFlareSlot } from '../lib/flare/flareItem'
+import { VOIDSIREN_ID, isVoidsiren, noteVoidsirenBar, withCovered, withVoidsiren, withoutCovered } from '../lib/voidsiren/item'
 import { flaresHeld } from '../lib/flare/flareGrant'
 import { lightFlare, ownFlareAt, putOutFlare, setFlareSay } from './useFlares'
 import { ownAuroraStandingAt, pickUpAurora, placeAurora, setAuroraSay } from './useAuroras'
@@ -92,8 +97,8 @@ import type { Position, ViewAxes } from '../lib/space'
 import type { RayHit } from '../lib/terrain/raycast'
 import { airProblem, bodyCells, placeTarget, type Cell } from '../lib/terrain/airPlace'
 import {
-  addExplicit, applyCarried, connectShareHost, explicitAfter, explicitCells, explicitKnown, fieldClosing, liveChanged, noteChange, noteChanges, noteMove, othersRevision, othersSurveys, planeLocked, prepareChunk, publishedPlane, rereadRow, READ_RING, identityLeaving,
-  drawLook, readNear, sharedKeys, shownFromBase, shownRevision, surveyedForYou, terrainClosed, terrainOpened, viewOf, NEWER_NEEDED,
+  addExplicit, applyCarried, connectShareHost, explicitCells, fieldClosing, liveChanged, noteChange, noteChanges, noteMove, othersRevision, othersSurveys, planeLocked, prepareChunk, publishedPlane, READ_RING, identityLeaving, explicitAfter, explicitKnown, rereadRow,
+  drawAhead, drawLook, readNear, sharedKeys, shownFromBase, shownRevision, surveyedForYou, terrainClosed, terrainOpened, viewOf, NEWER_NEEDED,
   authorClaims, chunkRead, homeOwnerHere, rewrittenDevelop, shownFromCopy, cellAuthor, othersHomeHere,
 } from './terrainShare'
 import { loadBuilder, releaseBuilderDb } from '../lib/terrain/builderKey'
@@ -108,6 +113,8 @@ import { flushInventorySoon, loadedInventory, noteInventory, nudgeInventory, onI
 import { LOOK_LINGER_MS, lookCentre, lookKeeps, lookRing, type LookHeld } from '../terrain/lookCentre'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
 import { pulseSlot } from '../terrain/slotPulse'
+import { ahead, beside, chunkRank, FOOT_LEAN, fullOffsets, fullRank, keptMax } from '../terrain/ahead'
+import { wallsNear, wallsStillHold, type WallsGiven } from '../terrain/wallsHold'
 import { fieldRing } from '../terrain/fieldRing'
 import { preloadSfx, sfx } from '../lib/sfx'
 import { rareSoundOf } from '../lib/sfxFiles'
@@ -293,6 +300,10 @@ export interface TerrainState {
   gainCharges: (n: number) => void
   /** The swarm pod is yours (made from its recipe: lib/blueprint/smash.ts): built once; made again while off the bar, it comes back to the first empty slot. */
   gainPod: () => void
+  /** One more ship of this kind is yours (made from its recipe: lib/blueprint/smash.ts), once for each `build` (lib/ships/count.ts); made while its kind is off the bar, it comes back to the first empty slot. */
+  gainShip: (kind: ShipKind, build: string) => void
+  /** The Voidsiren is yours (made from its recipe: lib/voidsiren/recipe.ts): built once; made again while off the bar, it comes back to a free slot. */
+  gainVoidsiren: () => void
   /** One more Aurora (DECK-0010 §8.8): on the bar in the first empty slot when it is not there yet. */
   gainAurora: () => void
   /** A Salvage taken (lib/salvage/salvage.ts), into the bag, on no tool yet: the prize `prize` makes one however often it is taken. */
@@ -391,6 +402,24 @@ export function grantedSwarm(inv: Inventory, owner = ''): Inventory {
   return out
 }
 
+/**
+ * Every kind of ship to fly on a preview build (lib/ships/shipGrant.ts): granted while the grant is on, taken away
+ * where it is off (production always). A ship made from its recipe is never touched.
+ */
+export function grantedShips(inv: Inventory): Inventory {
+  // One made while its kind was shut comes out the day the kind opens; one whose kind is shut goes aside (terrainDb.ts shipsOpened).
+  if (!shipGranted()) return withoutGrantedShips(shipsOpened(inv))
+  let out = shipsOpened(inv)
+  for (const k of SHIP_KINDS) out = withShip(out, k, 'granted')
+  return out
+}
+
+/** The kind of ship in the chosen slot, when you own it; else null (store/useShip.ts sits in it). */
+export function shipInHand(inv: Pick<Inventory, 'hotbar' | 'slot' | 'ships'> = useTerrain.getState().inventory): ShipKind | null {
+  const k = shipByItem(inv.hotbar[inv.slot] ?? 0)
+  return k && ownsShip(inv, k.id) ? k : null
+}
+
 /** Whether the swarm pod is the chosen slot: SMASH reads LAUNCH (store/useSwarm.ts). */
 export function podInHand(inv: Pick<Inventory, 'hotbar' | 'slot' | 'pod'> = useTerrain.getState().inventory): boolean {
   return isPod(inv.hotbar[inv.slot]) && ownsPod(inv)
@@ -439,7 +468,7 @@ export function compilerInHand(): boolean {
 export function pickUpHand(inv: Pick<Inventory, 'counts'>, id: number | undefined): boolean {
   if (!id) return true
   if (isFlareSlot(id) || isAurora(id)) return true
-  if (isCompiler(id) || isQuarry(id) || isPod(id)) return false
+  if (isCompiler(id) || isQuarry(id) || isPod(id) || isShip(id) || isVoidsiren(id)) return false
   return !((inv.counts[id] ?? 0) > 0)
 }
 
@@ -888,6 +917,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const target = placeTarget(hit, hit ? null : air?.cell ?? null)
     let inv = get().inventory
     let id = inv.hotbar[inv.slot]
+    // The Voidsiren is played, never placed (store/useVoidsiren.ts).
+    if (isVoidsiren(id)) return false
     if (!target) {
       // Nothing at the cross with air placing switched off (store/airSwitch.ts): nothing happens, and the first time a
       // page, one quiet word on turning it back on, never a message at every press.
@@ -921,9 +952,11 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     }
     // PLACE with the Compiler in hand places the first block you carry, its slot chosen, rather than a word about
     // choosing one (owner, 2026-12-05: no line explaining a dead end a button can fix).
+    // A ship in hand places nothing, and never changes the slot under you (store/useShip.ts: another slot is the way out).
+    if (isShip(id)) return false
     if (isCompiler(id) || isPod(id)) {
       // Never Singularity cores: they open the well's card, which only cores chosen in the hand do (DECK-0010 §8.12.3).
-      const at = inv.hotbar.findIndex((h, i) => i !== inv.slot && !!h && !isCompiler(h) && !isQuarry(h) && !isPod(h) && h !== CORE_BLOCK && (inv.counts[h] ?? 0) > 0)
+      const at = inv.hotbar.findIndex((h, i) => i !== inv.slot && !!h && !isCompiler(h) && !isQuarry(h) && !isPod(h) && !isShip(h) && h !== CORE_BLOCK && (inv.counts[h] ?? 0) > 0)
       if (at < 0) { get().say('Nothing to place: mine a block.'); return false }
       inv = { ...inv, slot: at }
       id = inv.hotbar[at]
@@ -1066,6 +1099,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const s = terrainSession
     if (at < 0 || !s || s.owner !== owner || !fieldLoaded(s) || slotsFromNewer(owner)) return false
     const inv = get().inventory
+    const under = withCovered(inv, entry, at)
+    if (under !== inv) { saveInventory(under); return true }
     if (!slotEmpty(inv, at) || slotOf(inv, entry) >= 0) return false
     const next = withHeld(inv, entry, at)
     if (next === inv) return false
@@ -1113,6 +1148,30 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const had = inv.pod === 'made' || inv.pod === 'granted'
     let next = withPod(inv, 'made')
     if (had && !next.hotbar.some(isPod)) next = backOnBar(next, POD_ID)
+    if (next !== inv) saveInventory(next)
+  },
+
+  gainShip: (kind, build) => {
+    const inv = get().inventory
+    const had = ownsShip(inv, kind.id)
+    // A kind not out yet, built where only the grant opens it: the grant's ship, as it already is. Nothing for the record.
+    let next = shipReleased(kind.id) ? withBuiltShip(inv, kind, build, Math.floor(Date.now() / 1000)) : withShip(inv, kind, 'granted')
+    // Made again while off the bar: back on, in the first empty slot (as the pod, above).
+    if (had && !next.hotbar.includes(kind.itemId)) {
+      const at = slotForShip(next)
+      if (at >= 0) { const hotbar = [...next.hotbar]; hotbar[at] = kind.itemId; next = { ...next, hotbar, slot: slotEmpty(next, next.slot) ? at : next.slot } }
+    }
+    if (next !== inv) saveInventory(next)
+  },
+
+  gainVoidsiren: () => {
+    const inv = get().inventory
+    const had = inv.voidsiren === 'made'
+    let next = withOwnVoidsiren(inv)
+    if (had && !next.hotbar.includes(VOIDSIREN_ID)) {
+      const at = slotForShip(next)
+      if (at >= 0) { const hotbar = [...next.hotbar]; hotbar[at] = VOIDSIREN_ID; next = { ...next, hotbar, slot: slotEmpty(next, next.slot) ? at : next.slot } }
+    }
     if (next !== inv) saveInventory(next)
   },
 
@@ -1755,7 +1814,8 @@ function readKeptDestroyed(s: TerrainSession, db: IDBDatabase, chunk: string, se
   destroyedReads.set(s, reads)
   const had = reads.get(chunk)
   if (had) return had
-  const p = readDestroyedRow(db, s.owner, chunk).then((k) => { for (const c of k.cells) set.add(c); if (k.grant) grantedOf(s).add(chunk) }, () => undefined)
+  // One that fails is read again the next time it is asked for.
+  const p = readDestroyedRow(db, s.owner, chunk).then((k) => { for (const c of k.cells) set.add(c); if (k.grant) grantedOf(s).add(chunk) }, () => { reads.delete(chunk) })
   reads.set(chunk, p)
   return p
 }
@@ -1769,7 +1829,7 @@ function noteDestroyed(s: TerrainSession, chunk: string, cells: readonly number[
   const set = all.get(chunk) ?? new Set<number>()
   for (const c of cells) set.add(c)
   all.set(chunk, set)
-  // Read what was kept before the first write, so nothing kept is written over (its grant tag included).
+  // Read what was kept too, for the card; the write itself keeps it (writeDestroyed), its grant tag included.
   const db = s.db
   if (!db) return
   void readKeptDestroyed(s, db, chunk, set)
@@ -1782,9 +1842,8 @@ export async function destroyedIn(key: string, s: TerrainSession | null = terrai
   const all = destroyedOf.get(s) ?? new Map<string, Set<number>>()
   destroyedOf.set(s, all)
   const had = all.get(key)
-  if (had) return had
-  const set = new Set<number>()
-  all.set(key, set)
+  const set = had ?? new Set<number>()
+  if (!had) all.set(key, set)
   // Read with its grant tag: a later strike in the chunk keeps the row tagged (review of 6ff6703e).
   if (s.db) await readKeptDestroyed(s, s.db, key, set)
   return set
@@ -1854,7 +1913,13 @@ const forgetKey = (e: Pick<HeldEntry, 'kind' | 'id'>, owner: string): string => 
 function emptyWhere(entry: Pick<HeldEntry, 'kind' | 'id'>): number {
   const inv = useTerrain.getState().inventory
   const at = slotOf(inv, entry)
-  if (at < 0) return -1
+  if (at < 0) {
+    // Under a lent Voidsiren (lib/voidsiren/item.ts): gone from there too.
+    const under = withoutCovered(inv, entry)
+    if (under === inv) return -1
+    saveInventory(under)
+    return inv.hotbar.indexOf(VOIDSIREN_ID)
+  }
   const next = emptiedSlot(inv, at)
   if (next !== inv) saveInventory(next)
   return at
@@ -1900,7 +1965,9 @@ function saveInventory(given: Inventory, soon = false): void {
   const s = terrainSession
   // Recorded for sync once the field's saved inventory is read (store/inventorySync.ts): the counts come back as the
   // totals across your devices. Before that, the read overwrites whatever this was (#960).
-  const kept = s && fieldLoaded(s) ? noteInventory(s.owner, useTerrain.getState().inventory, inv) : inv
+  const was = useTerrain.getState().inventory
+  const kept = s && fieldLoaded(s) ? noteInventory(s.owner, was, inv) : inv
+  noteVoidsirenBar(was, kept)
   useTerrain.setState({ inventory: kept })
   if (!s?.db) return
   // A barrage's spends (`soon`): one write of the latest inventory after INVENTORY_WRITE_MS, never one per missile; any
@@ -2054,6 +2121,7 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
       for (const k of kept.unknown) s.unknown.add(k)
       s.nextSeq = Math.max(s.nextSeq, kept.nextSeq)
       s.db = db
+      // One that cannot be read is read again when TERRAIN opens (terrainShare.ts ownKey).
       await loadBuilder(db, owner).catch(() => undefined)
       // The preview grant's wall as kept in IndexedDB too, before anything can be mined (review of 475faa81).
       await loadWall(s, db).catch(() => undefined)
@@ -2064,6 +2132,8 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
       else if (!compilerGranted() && inventory.compiler === 'granted') inventory = withoutCompiler(inventory)
       // A preview build's swarm pod and test missiles (lib/swarm/swarmGrant.ts), the same way: never on production.
       inventory = grantedSwarm(inventory, owner)
+      // A preview build's ships to fly (lib/ships/shipGrant.ts), the same way: never on production.
+      inventory = grantedShips(inventory)
       // A preview build's Singularity cores to test gravity wells with (terrainDb.ts withCoreGrant): topped up to 32 on each
       // load, never synced. Production never grants, and takes any away.
       inventory = withCoreGrant(inventory)
@@ -2074,7 +2144,8 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
       holdMade(inventory, s)
       const kit = withMaterialKit(inventory)
       if (kit !== inventory) inventory = noteInventory(owner, inventory, kit)
-      useTerrain.setState({ inventory })
+      // A lent Voidsiren (lib/voidsiren/item.ts), in the slot it was in when the field is only made again: in memory, never kept.
+      useTerrain.setState({ inventory: withVoidsiren(inventory, useTerrain.getState().inventory.hotbar.indexOf(VOIDSIREN_ID)) })
       // What the load changed (this device's entry beside the counts, the totals across your devices) is kept in the row at
       // once, not only at the next change: the entry is what stops a lost sync record from counting the bag twice (review of #972).
       if (inventory !== kept.inventory) keep(writeInventory(db, owner, inventory))
@@ -2088,7 +2159,9 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
         s.kept = 'memory'
         // Only when this device's record already holds what it kept (store/inventorySync.ts loadedInventory).
         const synced = loadedInventory(owner, null)
-        if (synced) useTerrain.setState({ inventory: synced })
+        const inv = useTerrain.getState().inventory
+        const now = withVoidsiren(synced ?? inv, inv.hotbar.indexOf(VOIDSIREN_ID))
+        if (now !== inv) useTerrain.setState({ inventory: now })
       }
     }
   })()
@@ -2170,6 +2243,16 @@ export function lookMoved(): void {
   }, LOOK_FOLLOW_MS)
 }
 
+/**
+ * The way ahead turned, started or ended, or you went on some way (scene/TerrainLayer.tsx, terrain/ahead.ts): the field
+ * holds what is wanted now, the first wanted first; what others built there and this device kept is drawn, the relay
+ * never asked for it.
+ */
+export function aheadTurned(turned: boolean): void {
+  if (turned && ahead.on) void drawAhead()
+  if (terrainSession) void syncTerrain()
+}
+
 /** For tests: the chunks held for the look centre. */
 export function lookHeldKeys(): string[] {
   return [...lookHeld.keys()]
@@ -2223,7 +2306,14 @@ async function syncOnce(): Promise<TerrainSession | null> {
   }
   // The device's ring (terrain/fieldRing.ts): the chunks past DRAW_RING, the relay's, come from the device alone.
   const drawRing = fieldRing()
-  for (let cy = -drawRing; cy <= drawRing; cy++) for (let cz = -drawRing; cz <= drawRing; cz++) for (let cx = -drawRing; cx <= drawRing; cx++) {
+  // While you walk or fly in first person: as many, leaning the way you go (terrain/ahead.ts).
+  const leaning = ahead.on && useCyberspace.getState().walking
+  if (leaning) for (const off of fullOffsets()) {
+    const o = world.origin
+    const k = chunkKey({ x: o.x + BigInt(32 * off[0]), y: o.y + BigInt(32 * off[1]), z: o.z + BigInt(32 * off[2]), plane })
+    if (s.surveyedKeys.has(k) || shared.has(k)) want.add(world.slotAt(off[0], off[1], off[2], true)!)
+  }
+  else for (let cy = -drawRing; cy <= drawRing; cy++) for (let cz = -drawRing; cz <= drawRing; cz++) for (let cx = -drawRing; cx <= drawRing; cx++) {
     const o = world.origin
     const base: ChunkBase = { x: o.x + BigInt(32 * (centre[0] + cx)), y: o.y + BigInt(32 * (centre[1] + cy)), z: o.z + BigInt(32 * (centre[2] + cz)), plane }
     const k = chunkKey(base)
@@ -2258,9 +2348,16 @@ async function syncOnce(): Promise<TerrainSession | null> {
   // Held for the look centre and not wanted now: kept a while (the give on the way out, terrain/lookCentre.ts).
   const keepLook = lookKeeps(lookHeld, wantedLook, lc, now, drawRing)
   if (keepLook.size && !lookLinger) lookLinger = setTimeout(() => { lookLinger = null; void syncTerrain() }, LOOK_LINGER_MS + 100)
+  // Leaning ahead: what is no longer drawn stays made, hidden (scene/TerrainLayer.tsx), the last wanted let go first past keptMax.
+  const kept = new Set<ChunkSlot>()
+  if (leaning) {
+    const spare = world.slots.filter((sl) => sl.blocks && !want.has(sl)).sort((a, b) => chunkRank(a.off, FOOT_LEAN) - chunkRank(b.off, FOOT_LEAN))
+    // Kept by a rounder measure than they are drawn by: a look aside or back finds them.
+    for (const sl of spare.slice(0, Math.max(0, keptMax() - want.size))) if (chunkRank(sl.off, FOOT_LEAN) <= KEPT_RANK * fullRank()) kept.add(sl)
+  }
   // Far chunks folded and let go; a chunk being built stays until it lands.
   for (const slot of world.slots) {
-    if (want.has(slot) || keepLook.has(slot.key) || s.building.has(slot.key)) continue
+    if (want.has(slot) || kept.has(slot) || keepLook.has(slot.key) || s.building.has(slot.key)) continue
     lookHeld.delete(slot.key)
     await foldKey(s, slot.key)
     world.drop(slot)
@@ -2275,10 +2372,24 @@ async function syncOnce(): Promise<TerrainSession | null> {
   // Not built yet; or built for the look centre and round you now (its kept changes wait to be published, as on any arrival).
   const order = [...want].filter((sl) => (!sl.blocks || (lookBuilt.has(sl.key) && near(sl))) && (s!.surveyedKeys.has(sl.key) || shared.has(sl.key)))
   const rank = (sl: ChunkSlot): number => (round(sl) ? dist(sl.off, centre) : drawRing + 1 + (lc ? dist(sl.off, lc) : 0))
-  order.sort((a, b) => rank(a) - rank(b))
+  if (leaning) {
+    const by = new Map(order.map((sl) => [sl, chunkRank(sl.off) - (beside(sl.off) ? 100 : 0)] as const))
+    order.sort((a, b) => by.get(a)! - by.get(b)!)
+  } else order.sort((a, b) => rank(a) - rank(b))
+  // Leaning ahead: as many at once as there are workers.
+  if (leaning && workersNow() > 1) {
+    let i = 0
+    const one = async (): Promise<void> => {
+      while (i < order.length && !again && terrainSession === s) { const slot = order[i++]; await build(s!, slot, !near(slot)).catch(() => { /* the next sync tries again */ }) }
+    }
+    await Promise.all(Array.from({ length: workersNow() }, one))
+    return terrainSession === s ? s : null
+  }
   for (const slot of order) {
     await build(s, slot, !near(slot)).catch(() => { /* drawn empty; the next sync tries again */ })
     if (terrainSession !== s) return null
+    // Leaning ahead: the order is of now, never of when these were asked for.
+    if (again && ahead.on) break
     // You, or the look centre, moved to another chunk meanwhile and a sync waits: it goes now, so the chunks round
     // where you are now (or look now) are not held behind the rest of these.
     if (again && (TerrainWorld.chunkOf(...offsetOf(s, headNow())).some((v, i) => v !== centre[i]) || lookChunkMoved(s, plane, lc))) break
@@ -2295,10 +2406,43 @@ function lookChunkMoved(s: TerrainSession, plane: number, lc: readonly number[] 
   return now.some((v, i) => v !== lc[i])
 }
 
+/** Chunks made and no longer drawn are kept out to this many times the rank drawn in full. */
+const KEPT_RANK = 2.5
+
 const dist = (a: readonly number[], b: readonly number[]): number => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2]))
 
 /** The walls last published, and what they were made from: the field, and each generated chunk's key and version, in the chunks map's order. */
 let wallMemo: { world: TerrainWorld | null; keys: string[]; versions: number[]; items: ReturnType<typeof terrainWallItems> } = { world: null, keys: [], versions: [], items: [] }
+/** Chunks far ahead whose walls are not made (wallsCanWait): the chunk you were in, and when the last was made (Infinity: none has a turn from there); null when every one is. */
+let wallsOwed: { at: string; when: number } | null = null
+/** One chunk's walls at most this often, ms: every other frame, as each list that comes is sorted into WALK's index again. */
+const WALLS_EVERY_MS = 33
+
+/** The walls given to WALK last (terrain/wallsHold.ts). */
+let wallsGiven: WallsGiven | null = null
+/** How fast you travel, blocks a second. */
+const travelSpeed = (): number => 32 * Math.hypot(ahead.vel[0], ahead.vel[1], ahead.vel[2])
+
+/**
+ * Whether a chunk's walls can wait their turn: only while the field leans ahead (terrain/ahead.ts), and only for one you
+ * could not be at within WALLS_NEAR_S (terrain/wallsHold.ts), so what you may touch holds you from the moment it is there, as ever. Its rank
+ * then, the nearest first, or null for one that cannot wait. Past the ring the field had before (terrain/fieldRing.ts)
+ * Infinity: none yet, as none were held there before, and each neighbour that came would have them made again. Once it
+ * leans no more, every one still owed has its turn. `cell` is where you are, in blocks from the field's origin.
+ */
+function wallsCanWait(cell: readonly number[], leaning: boolean): (slot: ChunkSlot) => number | null {
+  const ring = fieldRing(), at = cell.map((v) => Math.floor(v / 32))
+  const near = wallsNear(travelSpeed())
+  return (slot) => {
+    let chunks = 0, blocks = 0
+    for (let i = 0; i < 3; i++) {
+      const low = 32 * slot.off[i]
+      chunks = Math.max(chunks, Math.abs(slot.off[i] - at[i]))
+      blocks = Math.max(blocks, low - cell[i] - 1, cell[i] - low - 32)
+    }
+    return blocks <= near ? null : leaning && chunks > ring ? Infinity : blocks
+  }
+}
 
 /** Whether the field or any generated chunk's key or version changed since the walls were made: compared in place, so a frame makes no garbage. */
 function wallsStale(world: TerrainWorld): boolean {
@@ -2325,10 +2469,24 @@ function publishWalls(): void {
     const s = terrainSession
     if (!s || s.plane !== plane) return []
     // Keyed by the field too: another identity's field has its own blocks under the same keys and versions (review of #916).
-    if (wallsStale(s.world)) {
+    const cell = ahead.on || wallsOwed ? offsetOf(s, headNow()) : null, here = cell ? TerrainWorld.chunkOf(...cell).join(',') : ''
+    if (wallsStale(s.world) || (wallsOwed && (here !== wallsOwed.at || (!ahead.on && wallsOwed.when === Infinity) || performance.now() - wallsOwed.when >= WALLS_EVERY_MS))) {
       const keys: string[] = [], versions: number[] = []
       for (const sl of s.world.chunks.values()) if (sl.blocks) { keys.push(sl.key); versions.push(sl.version) }
-      wallMemo = { world: s.world, keys, versions, items: terrainWallItems(s.world) }
+      const had = wallMemo.world === s.world ? wallMemo.items : null
+      wallMemo = { world: s.world, keys, versions, items: [] }
+      let must = !cell
+      const can = cell ? wallsCanWait(cell, ahead.on) : undefined
+      const wait = can && ((slot: ChunkSlot): number | null => { const r = can(slot); if (r === null) must = true; return r })
+      wallsOwed = null
+      wallMemo.items = terrainWallItems(s.world, wait, (more) => { wallsOwed = { at: here, when: more ? performance.now() : Infinity } })
+      // The same walls, the same list: WALK sorts a new one into its index again.
+      const made = wallMemo.items
+      if (had && had.length === made.length && had.every((w, i) => w === made[i])) wallMemo.items = had
+      else if (had && cell && ahead.on && !must && wallsStillHold(wallsGiven, cell, travelSpeed(), performance.now())) {
+        wallMemo.items = had
+        wallsOwed = { at: here, when: performance.now() }
+      } else wallsGiven = cell && ahead.on ? { at: performance.now(), cell, near: wallsNear(travelSpeed()) } : null
     }
     const stay = useTerrain.getState().active ? stayWallFor(s.owner, plane) : null
     if (!stay) return wallMemo.items

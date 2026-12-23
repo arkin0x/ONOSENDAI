@@ -23,6 +23,7 @@
 
 import { bytesToHex } from '../events'
 import { isMade } from '../terrain/blocks'
+import { pictureFits } from './pictureSize'
 
 /** The domain label and version (§3.3): also the PBKDF2 salt. */
 export const DOMAIN = 'CYBERSPACE_BLUEPRINT_V1'
@@ -118,8 +119,12 @@ export type Prize = { type: 'sno'; payload: Record<string, unknown> } | { type: 
   | { type: 'tool'; tool: 'beacon-flare'; block: number; count?: number }
   /** The Aurora (DECK-0010 §8.7, §8.8): a game recipe's prize only, never sealed in a record. */
   | { type: 'tool'; tool: 'aurora'; count?: number }
+  /** A ship of the kind `ship` (lib/ships/shipDef.ts): a game recipe's prize only, never sealed in a record. */
+  | { type: 'tool'; tool: 'ship'; ship: string; count?: number }
   /** A Salvage of `tier` 1, 2 or 3 (lib/salvage/salvage.ts): a game recipe's prize only, never sealed in a record. */
   | { type: 'tool'; tool: 'salvage'; tier: 1 | 2 | 3; count?: number }
+  /** The Voidsiren (lib/voidsiren/recipe.ts): a game recipe's prize only, never sealed in a record. */
+  | { type: 'tool'; tool: 'voidsiren'; count?: number }
   /** Blocks of one made kind (DECK-0009 ids 64 to 191): a game recipe's prize only, never sealed in a record (lib/materials/materialRecipes.ts). */
   | { type: 'block'; block: number; count?: number }
 
@@ -134,8 +139,9 @@ export function isPrize(v: unknown): v is Prize {
   const p = v as Prize | null
   if (!p || typeof p !== 'object') return false
   if (p.type === 'tool' && p.tool === 'beacon-flare') return Number.isInteger(p.block) && p.block >= 1 && p.block <= 254 && (p.count === undefined || (Number.isInteger(p.count) && p.count >= 1))
+  if (p.type === 'tool' && p.tool === 'ship') return typeof p.ship === 'string' && /^[a-z]{1,24}$/.test(p.ship) && (p.count === undefined || (Number.isInteger(p.count) && p.count >= 1))
   if (p.type === 'tool' && p.tool === 'salvage') return p.tier === 1 || p.tier === 2 || p.tier === 3
-  if (p.type === 'tool') return (p.tool === 'compiler' || p.tool === 'quarry-charge' || p.tool === 'swarm-pod' || p.tool === 'missile' || p.tool === 'aurora') && (p.count === undefined || (Number.isInteger(p.count) && p.count >= 1))
+  if (p.type === 'tool') return (p.tool === 'compiler' || p.tool === 'quarry-charge' || p.tool === 'swarm-pod' || p.tool === 'missile' || p.tool === 'aurora' || p.tool === 'voidsiren') && (p.count === undefined || (Number.isInteger(p.count) && p.count >= 1))
   if (p.type === 'block') return Number.isInteger(p.block) && isMade(p.block) && (p.count === undefined || (Number.isInteger(p.count) && p.count >= 1))
   return p.type === 'sno' && !!p.payload && typeof p.payload === 'object' && !Array.isArray(p.payload)
 }
@@ -440,7 +446,7 @@ export interface RecordView {
   cells: Array<number | null>
   /** The sealed prize (the `encrypted` tag's payload). */
   sealed: string
-  /** The prize's views that keep the rules (a broken one reads as absent). */
+  /** The prize's views that keep the rules and are of a size to show (pictureSize.ts); any other reads as absent. */
   views: Partial<Record<PrizeView, string>>
   /** The prize's name, only when its maker chose to show it. */
   prizeName: string | null
@@ -452,7 +458,7 @@ export function readRecord(ev: RecordEvent): RecordView | null {
   const sheet = JSON.parse(ev.content) as Sheet
   const cells = readSheetShape(sheet)!
   const views: Partial<Record<PrizeView, string>> = {}
-  for (const [k, uri] of Object.entries(sheet.prize.views ?? {})) if (typeof uri === 'string' && uri.length <= VIEW_MAX_CHARS && DATA_URI.test(uri)) views[k as PrizeView] = uri
+  for (const [k, uri] of Object.entries(sheet.prize.views ?? {})) if (typeof uri === 'string' && uri.length <= VIEW_MAX_CHARS && DATA_URI.test(uri) && pictureFits(uri)) views[k as PrizeView] = uri
   // Shown trimmed, with runs of whitespace as one space (§5.3); a record with an empty one never got this far.
   const prizeName = typeof sheet.prize.name === 'string' ? sheet.prize.name.trim().replace(/\s+/g, ' ') : null
   return { lookup: ev.tags.find((t) => t[0] === 'd')![1], title: recordTitle(ev), sheet, cells, sealed: ev.tags.find((t) => t[0] === 'encrypted')![2], views, prizeName }

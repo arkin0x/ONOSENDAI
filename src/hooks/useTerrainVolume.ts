@@ -46,6 +46,9 @@ export const VOLUME_SIZE = VOLUME_RADIUS * 2 + 1
 /** Rebuilds are throttled to this, so a burst of arrivals cannot rescan per frame. */
 const FLUSH_MS = 120
 
+/** What a volume that is off or suspended hands back: one array, never written to, so an idle volume makes nothing while the terrain's data goes by. */
+const NOTHING = new Uint8Array(VOLUME_SIZE ** 3).fill(UNKNOWN)
+
 export interface TerrainVolume {
   /** VOLUME_SIZE^3 values, indexed ((d+R)*N + (r+R))*N + (c+R). */
   values: Uint8Array
@@ -351,7 +354,7 @@ export function useTerrainVolume(win: ViewWindow, axes: ViewAxes, suspend = fals
 
   return useMemo(() => {
     if (!layout) {
-      return { values: new Uint8Array(VOLUME_SIZE ** 3).fill(UNKNOWN), radius: VOLUME_RADIUS, centre, axes, scaleExp }
+      return { values: NOTHING, radius: VOLUME_RADIUS, centre, axes, scaleExp }
     }
     const t0 = performance.now()
     const R = VOLUME_RADIUS

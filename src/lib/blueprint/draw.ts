@@ -273,10 +273,13 @@ export function isoOrder(view: FinderView, cutaway = false): number[] {
   return out.sort((a, b) => sum[a] - sum[b] || ys[a] - ys[b] || a - b)
 }
 
+/** Whether cell `i` is drawn as smoke: a block stands there and which one is not known. The one rule for the drawings' squares and the counts of them. */
+export const isSmoke = (view: FinderView, i: number): boolean => view.occupied[i] && !view.revealed.has(i)
+
 /** How many occupied cells the finder sees as smoke. */
 export function hiddenCount(view: FinderView): number {
   let n = 0
-  view.occupied.forEach((occ, i) => { if (occ && !view.revealed.has(i)) n++ })
+  view.occupied.forEach((occ, i) => { if (occ && isSmoke(view, i)) n++ })
   return n
 }
 
@@ -584,8 +587,8 @@ function gridEdge(ctx: CanvasRenderingContext2D, ox: number, oy: number, w: numb
 
 /** One square cell: the block's own picture, solid (or its flat colour) if revealed, smoke if hidden. */
 function flatCell(ctx: CanvasRenderingContext2D, view: FinderView, index: number, px: number, py: number, c: number, phase: number, tiles: TileImages, seed: number): void {
-  const id = view.revealed.get(index)
-  if (id === undefined) { smokeFace(ctx, [px, py], [c, 0], [0, c], 0, phase, seed); return }
+  if (isSmoke(view, index)) { smokeFace(ctx, [px, py], [c, 0], [0, c], 0, phase, seed); return }
+  const id = view.revealed.get(index)!
   const kind = blockKind(id)
   if (kind) tileFace(ctx, tiles.get(id, FLAT_FACE), kind, [px, py], [c, 0], [0, c], 0, true)
 }

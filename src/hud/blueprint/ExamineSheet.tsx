@@ -62,6 +62,7 @@ import {
   drawUpright,
   enclosedEmpty,
   hiddenCount,
+  isSmoke,
   isoCanvas,
   isoPad,
   middleCuts,
@@ -275,7 +276,7 @@ export const NO_PICTURES = 'The pictures did not come with this copy.'
 
 /**
  * What one layer takes: its known blocks by kind, in KNOWN MATERIALS' order (`order`, partsOf's), and how many of its
- * blocks are not known, the ones its own drawing shows as smoke. Over every layer they add up to KNOWN MATERIALS.
+ * blocks are not known: the smoke squares of its own drawing, counted by the same rule that draws them (draw.ts isSmoke). Over every layer they add up to KNOWN MATERIALS.
  */
 export function layerParts(view: FinderView, layer: number, order: ReadonlyArray<[number, number]>): { parts: Array<[number, number]>; hidden: number } {
   const [sx, , sz] = view.size
@@ -285,7 +286,7 @@ export function layerParts(view: FinderView, layer: number, order: ReadonlyArray
     for (let x = 0; x < sx; x++) {
       const i = cellIndex(view.size, x, layer, z), id = view.revealed.get(i)
       if (id !== undefined) byId.set(id, (byId.get(id) ?? 0) + 1)
-      else if (view.occupied[i]) hidden++
+      else if (isSmoke(view, i)) hidden++
     }
   }
   return { parts: order.filter(([id]) => byId.has(id)).map(([id]) => [id, byId.get(id)!]), hidden }

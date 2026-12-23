@@ -26,7 +26,7 @@
 
 import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { create } from 'zustand'
-import { HeldFace } from './HeldFace'
+import { HeldFace, SLOT_ART_PX } from './HeldFace'
 import { ItemFace } from './ItemFace'
 import { fieldLoaded, terrainSession, useTerrain } from '../store/useTerrain'
 import { isAurora, isCompiler, isPod, isQuarry, isShip, type Inventory } from '../lib/terrain/terrainDb'
@@ -37,7 +37,7 @@ import { freeSlot, heldAt, slotOf, tidyHeldEntry, type HeldEntry } from '../lib/
 import { resolveHeld } from '../store/hotbarPlace'
 import { slotKey } from './terrainInput'
 
-export { HeldFace }
+export { HeldFace, SLOT_ART_PX }
 
 /** The drag's own type, so nothing else dropped on a slot is read as one of ours. */
 export const SLOT_DRAG_TYPE = 'application/x-onosendai-slot'

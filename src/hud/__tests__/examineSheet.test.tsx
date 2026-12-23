@@ -194,8 +194,8 @@ describe('one sheet for every blueprint (owner, 2026-12-23: "Every layer having 
   it('the layers\' lists add up to KNOWN MATERIALS exactly, in its order, the unknown ones as smoke', async () => {
     const views: Array<[string, FinderView]> = [...SHAPES]
     for (const [n, v] of SHAPES) views.push([`${n}, some hidden`, { ...v, revealed: new Map([...v.revealed].filter(([i]) => i % 3 !== 1)) }])
-    for (const [, view] of views) {
-      const m = await mount(createElement(ExamineSheet, { bp: { ...blueprint('render'), view }, onClose: noop }))
+    for (const [, view] of views) for (const game of [true, false]) {
+      const m = await mount(createElement(ExamineSheet, { bp: { ...blueprint('render'), view, game }, onClose: noop }))
       const title = m.all().find((h) => h.type === 'section')!
       const known = listed(title)
       const sums = new Map<string, number>()

@@ -26,6 +26,9 @@ import type { BlueprintCard } from '../../lib/blueprint/blueprintDb'
 import { SHIP_GIFTS, giftRecord, gameGifts, type GameGift } from '../../lib/blueprint/gameBlueprint'
 import { FLARE_CARD_ID, gameNoDeploy, gamePrizeName } from '../../lib/blueprint/gameCard'
 import { recordTemplate, sheetShape, type PrizeReveal, type Sheet } from '../../lib/blueprint/format'
+import { drawAxisView, drawIso, drawSection, drawUpright, middleCuts, turnView } from '../../lib/blueprint/draw'
+import { blockKind } from '../../lib/terrain/blocks'
+import { tileUrl } from '../../lib/terrain/tiles'
 import { BLUEPRINT_MARKS, blueprintMark } from '../../lib/blueprint/itemMark'
 import { MATERIAL_RECIPES } from '../../lib/materials/materialRecipes'
 import { MATERIAL_GIFTS } from '../../lib/materials/materialGifts'
@@ -35,7 +38,7 @@ import { mount, textOf, type Host } from '../../test/elementRoot'
 import { BlueprintExamine, BlueprintRow, cardViews } from '../blueprint/BlueprintsModal'
 import { IN_THE_HOTBAR, IN_THE_WORLD } from '../blueprint/ExamineSheet'
 import { SlotFace } from '../../terrain/SlotStrip'
-import { UNKNOWN_FACE, PrizeCorner, prizeFaces, type PrizeFace } from '../../terrain/PrizeIcon'
+import { UNKNOWN_FACE, PrizeCorner, prizeFaces, shownFace, type PrizeFace } from '../../terrain/PrizeIcon'
 import { useBlueprints } from '../../store/useBlueprints'
 import { useInventory } from '../../store/useInventory'
 import { useWorkshop } from '../../store/useWorkshop'
@@ -140,6 +143,18 @@ describe('a player\'s blueprint: its shard in the slot, unless that is secret', 
     expect(marks.size).toBe(1)
   })
 
+  it('an outline stands in the corner only where the maker chose an outline, never for a hidden or a described prize, whatever pictures came with it', async () => {
+    for (const reveal of REVEALS) {
+      const face = shownFace(reveal, VIEWS)
+      expect(face.kind === 'picture' && face.outline, reveal).toBe(reveal === 'silhouette')
+      if (reveal === 'hidden' || reveal === 'description') expect(face).toBe(UNKNOWN_FACE)
+      const m = await mount(createElement(PrizeCorner, { face, size: 80 }))
+      const srcs = m.all().filter((h) => h.type === 'img').map((h) => String(h.props.src))
+      expect(srcs.includes(PIC), reveal).toBe(reveal === 'silhouette' || reveal === 'render')
+      await m.unmount()
+    }
+  })
+
   it('a finder\'s secret stays secret beside things of the same blocks: another record\'s prize never stands for it', () => {
     const card = playerCard('hidden')
     const read = cardViews(card)!.record
@@ -234,5 +249,67 @@ describe('what the prize does, up front (owner, 2026-12-23: "we need to show tha
     expect(s.all().some((h) => h.props.className === 'bp-ex__what')).toBe(false)
     expect(s.says('Small and bright.')).toBe(true)
     await s.unmount()
+  })
+})
+
+describe('an unknown block stays unknown on the whole sheet', () => {
+  /** Everything on screen: every element, its words and every attribute, labels, tips, pictures and styles included. */
+  const everything = (m: M): string => {
+    const seen = new WeakSet<object>()
+    return JSON.stringify(m.all().filter((h) => h.type !== '#text').map((h) => [h.type, textOf(h), Object.entries(h.props).filter(([k]) => k !== 'children')]), (_k, v: unknown) => {
+      if (typeof v === 'function') return 'fn'
+      if (v && typeof v === 'object') { if (seen.has(v)) return 'again'; seen.add(v) }
+      return v
+    })
+  }
+  const KNOWN = 1
+  // Two of them, so the same sheet must come of either.
+  const SECRET = [42, 5]
+  const SIZE: [number, number, number] = [3, 2, 3]
+  /** A 3 by 2 by 3 box of Gridstone with `id` at four places its maker keeps unknown: a corner, an edge, the back and underneath. */
+  const HIDE = [0, 4, 8, 17]
+  const recordOf = (id: number): Sheet => {
+    const cells = Uint16Array.from({ length: 18 }, (_, i) => (HIDE.includes(i) ? id : KNOWN))
+    return { ...sheetShape({ size: SIZE, cells }, (i) => !HIDE.includes(i)), lock: 'standard', prize: { reveal: 'hidden' } } as Sheet
+  }
+  const cardOf = (id: number): BlueprintCard => {
+    const t = recordTemplate({ lookup: '7'.repeat(64), sheet: recordOf(id), sealed: 'AAAA', title: 'Sky Shrine', createdAt: 1_800_000_000 })
+    return { rowKey: `${me}/y`, owner: me, lookup: '7'.repeat(64), record: { ...t, id: '9'.repeat(64), pubkey: 'b'.repeat(64), sig: '' }, source: 'found', at: 1 } as unknown as BlueprintCard
+  }
+
+  it('no name, number, colour or picture of it is in any word, label or attribute, and the sheet is the same whichever block it is', async () => {
+    const sheets: string[] = []
+    for (const id of SECRET) {
+      const card = cardOf(id)
+      const m = await sheet(card)
+      const all = everything(m)
+      sheets.push(all)
+      const kind = blockKind(id)!
+      expect(all).toContain(blockKind(KNOWN)!.name)
+      for (const tell of [kind.name, kind.color, kind.edge, ...[0, 1, 2].map((f) => tileUrl(kind, f))]) if (tell) expect(all.toLowerCase()).not.toContain(String(tell).toLowerCase())
+      expect(all).toContain('Still hidden')
+      await m.unmount()
+    }
+    expect(sheets[0]).toBe(sheets[1])
+  })
+
+  it('every drawing of it is smoke: no picture of it is asked for, and none of its colours is used', () => {
+    const view = cardViews(cardOf(SECRET[0]!))!.finder
+    const asked = new Set<number>(), styles = new Set<string>()
+    const tiles = { get: (id: number) => { asked.add(id); return null } }
+    const own: Record<string, unknown> = {}
+    const ctx = new Proxy(own, {
+      get: (t, k: string) => (k in t ? t[k] : () => ({ addColorStop: (_: number, c: string) => { styles.add(c.toLowerCase()) } })),
+      set: (t, k: string, v) => { t[k] = v; if (typeof v === 'string') styles.add(v.toLowerCase()); return true },
+    }) as unknown as CanvasRenderingContext2D
+    const at = { x: 0, y: 0, size: 300, height: 300, tiles }
+    for (const v of [view, turnView(view)]) for (const cutaway of [false, true]) drawIso(ctx, v, { ...at, cutaway })
+    for (const axis of ['x', '-x', 'y', '-y', 'z', '-z'] as const) drawAxisView(ctx, view, axis, at)
+    for (let y = 0; y < SIZE[1]; y++) drawSection(ctx, view, y, at)
+    for (const cut of Object.values(middleCuts(view.size))) drawUpright(ctx, view, cut, at)
+    expect([...asked]).toEqual([KNOWN])
+    const kind = blockKind(SECRET[0]!)!
+    expect(styles.has(kind.color.toLowerCase())).toBe(false)
+    expect(styles.has(blockKind(KNOWN)!.color.toLowerCase())).toBe(true)
   })
 })

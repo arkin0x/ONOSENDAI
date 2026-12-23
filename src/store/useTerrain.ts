@@ -2198,9 +2198,10 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
   if (was?.owner !== owner) useTerrain.setState({ inventory: emptyInventory() })
   s.ready = (async () => {
     let db: IDBDatabase | null = null
-    // This identity's changes going into storage just now: read once they are there.
-    await savingLate.get(owner)
-    if (terrainSession !== s) return
+    // This identity's changes going into storage just now: read once they are there. With none, nothing waits: a bag put
+    // right without storage must be there before anything done next (its slots, a ship's seat).
+    const going = savingLate.get(owner)
+    if (going) { await going; if (terrainSession !== s) return }
     // Those storage has not opened for yet: this field goes on with them, and storage opens for both at once.
     const waiting = unsavedFields.get(owner)
     if (waiting?.unsaved) { takeOver(s, waiting, waiting.unsaved); return }

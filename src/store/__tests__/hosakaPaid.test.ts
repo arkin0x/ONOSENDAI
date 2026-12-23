@@ -33,7 +33,7 @@ import { bytesToHex, computeHopProofV2, deriveRegionKeys } from 'cyberspace-core
 import { finalizeEvent, generateSecretKey, getPublicKey, type EventTemplate } from 'nostr-tools/pure'
 import { nip19 } from 'nostr-tools'
 import { useCalibration } from '../../lib/calibration'
-import { clearCloudDeposit, loadCloudJob, openCloudDeposits, saveCloudDeposit } from '../../lib/cloud'
+import { clearCloudDeposit, depositDone, endCloudDeposit, loadCloudJob, openCloudDeposits, saveCloudDeposit } from '../../lib/cloud'
 import { hopTemplate } from '../../lib/events'
 import type { HosakaLimits } from '../../lib/hosaka'
 import type { Position } from '../../lib/space'
@@ -48,6 +48,9 @@ const COST = 62_000
 
 interface Row { deposit_id: string; pubkey: string; amount_msats: number; status: 'pending' | 'settled' | 'expired'; expires_at: number; paid: boolean }
 
+/** Ids are never used twice, as at HOSAKA. */
+let made = 0
+
 /** The stand-in HOSAKA. */
 class Hosaka {
   seen = new Set<string>()
@@ -58,13 +61,18 @@ class Hosaka {
   /** Requests whose answer is lost and which reach HOSAKA a second time: the next one that matches. */
   twice: RegExp[] = []
   refuse: { path: RegExp; status: number; detail: unknown }[] = []
+  /** Requests HOSAKA takes while its answer never arrives: how often, and what it says to the next one like it. */
+  lose: { path: RegExp; times: number; then?: { status: number; detail: unknown } }[] = []
+  /** Deposits it cannot look up. */
+  broken = new Set<string>()
+  /** Whether it says it keeps an order's key. */
+  keeps = true
   charges = 0
-  n = 0
 
   bal = (pk: string): number => this.balances.get(pk) ?? 0
   view = (r: Row) => ({ deposit_id: r.deposit_id, status: r.status === 'pending' && Date.now() / 1000 > r.expires_at ? 'expired' : r.status, amount_msats: r.amount_msats, bolt11: `lnbc-${r.deposit_id}`, payment_hash: 'h', created_at: 1, expires_at: r.expires_at, settled_at: null, settled_msats: r.status === 'settled' ? r.amount_msats : null, preimage: null })
   make = (pubkey: string, amount_msats: number, o: Partial<Row> = {}): Row => {
-    const r: Row = { deposit_id: `d${++this.n}`, pubkey, amount_msats, status: 'pending', expires_at: Math.floor(Date.now() / 1000) + 3600, paid: false, ...o }
+    const r: Row = { deposit_id: `d${++made}`, pubkey, amount_msats, status: 'pending', expires_at: Math.floor(Date.now() / 1000) + 3600, paid: false, ...o }
     this.rows.unshift(r)
     return r
   }
@@ -89,12 +97,13 @@ class Hosaka {
     for (const [i, r] of this.refuse.entries()) if (r.path.test(path)) { this.refuse.splice(i, 1); return [r.status, { detail: r.detail }] }
     let m: RegExpExecArray | null
     if (path === '/api/v1/limits') return [200, LIMITS]
-    if (path === '/api/v1/provider') return [200, { name: 'HOSAKA', idempotency: { field: 'idempotency_key' } }]
+    if (path === '/api/v1/provider') return [200, { name: 'HOSAKA', ...(this.keeps ? { idempotency: { field: 'idempotency_key' } } : {}) }]
     if (path === '/api/v1/quote') return [200, { action: body.action, cost_msats: COST, within_cap: true, cap: 25, max_height: 13, per_axis_heights: { x: 13, y: 0, z: 0 }, K: 7, tier: 'trivial', est_time: '1 s', est_seconds: 1 }]
     if (path === '/api/v1/balance') return [200, { pubkey: pk, balance_msats: this.bal(pk!), ledger: [] }]
     if (path === '/api/v1/deposits') { const d = this.rows.filter((r) => r.pubkey === pk).map(this.view); return [200, { deposits: d, count: d.length }] }
     if (path === '/api/v1/deposit') return [201, this.view(this.make(pk!, body.amount_msats as number))]
     if ((m = /^\/api\/v1\/deposit\/(.+)\/claim$/.exec(path))) {
+      if (this.broken.has(m[1])) return [503, { detail: { error: 'payments_unavailable', message: 'no answer' } }]
       const r = this.rows.find((x) => x.deposit_id === m![1] && x.pubkey === pk)
       return r ? [200, this.claim(r)] : [404, { detail: 'Deposit not found' }]
     }
@@ -127,6 +136,12 @@ class Hosaka {
       }
       this.log.push(`${init?.method ?? 'GET'} ${path}`)
       return this.route(init?.method ?? 'GET', path, pk, init?.body ? (JSON.parse(init.body) as Record<string, unknown>) : {})
+    }
+    const gone = this.lose.find((l) => l.times > 0 && l.path.test(path))
+    if (gone) {
+      once()
+      if (--gone.times === 0 && gone.then) this.refuse.push({ path: gone.path, ...gone.then })
+      throw new TypeError('Failed to fetch')
     }
     const i = this.twice.findIndex((r) => r.test(path))
     if (i >= 0) { this.twice.splice(i, 1); once() }
@@ -303,7 +318,7 @@ describe('a payment to HOSAKA always reaches the balance', () => {
   })
 
   it('reloaded after its invoice ran out, a paid one is still credited; an unpaid one goes', async () => {
-    const past = Math.floor(Date.now() / 1000) - 60
+    const past = Math.floor(Date.now() / 1000) - 600
     for (const paid of [true, false]) {
       const r = hosaka.make(me(), COST, { paid, expires_at: past })
       saveCloudDeposit({ depositId: r.deposit_id, pubkey: me(), amountMsats: COST, expiresAt: past, bolt11: 'x' })
@@ -355,6 +370,102 @@ describe('a payment to HOSAKA always reaches the balance', () => {
     await vi.waitFor(() => { expect(S().position).toEqual(to) }, { timeout: 5000 })
     expect(hosaka.jobs.size).toBe(1)
     expect(hosaka.charges).toBe(1)
+  })
+
+  const said = (): string => useToast.getState().toast?.meta ?? ''
+
+  it('a move whose order was not answered: the toast says to do the same again, and it costs once', async () => {
+    for (const then of [{ status: 429, detail: 'slow down' }, { status: 401, detail: 'Authentication failed: Invalid event signature' }]) {
+      await identity()
+      const to = await lineUp()
+      hosaka.balances.set(me(), COST * 3)
+      hosaka.lose = [{ path: /\/hop$/, times: 1, then }]
+      const before = hosaka.charges
+      useToast.setState({ toast: null })
+      await S().commit()
+      await vi.waitFor(() => { expect(useToast.getState().toast?.label).toBe('YOUR MOVE DID NOT HAPPEN') })
+      expect(hosaka.charges).toBe(before + 1)
+      expect(said()).toContain('Do the same again to go on: it is not charged twice.')
+      await S().commit()
+      await vi.waitFor(() => { expect(S().position).toEqual(to) }, { timeout: 5000 })
+      expect(hosaka.charges).toBe(before + 1)
+    }
+  })
+
+  it('a HOSAKA that does not say it keeps orders: look at the balance first', async () => {
+    await lineUp()
+    hosaka.balances.set(me(), COST * 3)
+    hosaka.keeps = false
+    hosaka.lose = [{ path: /\/hop$/, times: 1 }]
+    await S().commit()
+    await vi.waitFor(() => { expect(said()).not.toBe('') })
+    expect(hosaka.count(/\/hop$/)).toBe(1)
+    expect(said()).toContain('look at your HOSAKA balance before you try again')
+    expect(said()).not.toContain('not charged twice')
+  })
+
+  it('an order refused outright: nothing was taken, and no other payment is spoken of', async () => {
+    await lineUp()
+    hosaka.balances.set(me(), COST * 3)
+    // An open payment of another day, which the balance made it needless to ask about.
+    saveCloudDeposit({ depositId: hosaka.make(me(), 5000).deposit_id, pubkey: me(), amountMsats: 5000, expiresAt: Math.floor(Date.now() / 1000) + 600, bolt11: 'x' })
+    hosaka.refuse = [{ path: /\/hop$/, status: 429, detail: 'slow down' }]
+    await S().commit()
+    await vi.waitFor(() => { expect(said()).not.toBe('') })
+    expect(hosaka.charges).toBe(0)
+    expect(said()).toContain('Nothing was taken from your HOSAKA balance.')
+    expect(said()).not.toContain('If you paid')
+  })
+
+  it('an old payment HOSAKA cannot look up stops no top-up and no move', async () => {
+    const past = Math.floor(Date.now() / 1000) - 7200
+    hosaka.broken.add(hosaka.make(me(), 7000, { expires_at: past }).deposit_id)
+    const mine = hosaka.make(me(), 8000, { expires_at: past })
+    hosaka.broken.add(mine.deposit_id)
+    saveCloudDeposit({ depositId: mine.deposit_id, pubkey: me(), amountMsats: 8000, expiresAt: past, bolt11: 'x' })
+    const top = S().topUp(62)
+    await paying()
+    S().cancelCloud()
+    await top
+    const to = await lineUp()
+    const done = S().commit()
+    await paying()
+    pay()
+    await done
+    await vi.waitFor(() => { expect(S().position).toEqual(to) }, { timeout: 5000 })
+    // Both are still kept, and credited the day HOSAKA can look them up.
+    expect(open()).toEqual(expect.arrayContaining([mine.deposit_id]))
+    hosaka.broken.clear()
+    mine.paid = true
+    await S().refreshBalance()
+    expect(mine.status).toBe('settled')
+  })
+
+  it('a key whose start was not answered may have been paid from the balance, and that is said', async () => {
+    const first = S().buyRegionKey({ ...S().position }, 0, 13)
+    await paying()
+    hosaka.lose = [{ path: /start$/, times: 20 }]
+    pay()
+    expect((await first).ok).toBe(false)
+    expect(hosaka.charges).toBe(1)
+    expect(said()).toContain('or was spent on this job')
+  })
+
+  it('with this device\'s clock ahead, a job HOSAKA still waits for is kept', async () => {
+    const to = await lineUp()
+    const wire = (p: Position) => ({ x: String(p.x), y: String(p.y), z: String(p.z) })
+    const row = hosaka.make(me(), COST)
+    hosaka.jobs.set('job-7', { id: 'job-7', body: { v1: {} }, started: false, charged: 0, depositId: row.deposit_id })
+    storage.setItem('onosendai:cloudJob', JSON.stringify({ version: 2, jobs: { [me()]: {
+      version: 1, jobId: 'job-7', pollToken: 't', action: 'hop', pubkey: me(), from: wire(asked!.from), to: wire(to), plane: asked!.plane, prevEventId: asked!.prev,
+      costMsats: COST, createdAt: Date.now(), stage: 'awaiting_payment', deposit: { depositId: row.deposit_id, bolt11: 'x', amountMsats: COST, expiresAt: Math.floor(Date.now() / 1000) - 60, paymentHash: 'h' },
+    } } }))
+    await S().resumeCloudJob()
+    expect(loadCloudJob(me())?.jobId).toBe('job-7')
+    expect(S().cloud.message).not.toMatch(/expired|dropped/)
+    row.paid = true
+    await S().resumeCloudJob()
+    await vi.waitFor(() => { expect(S().position).toEqual(to) }, { timeout: 5000 })
   })
 
   it('a region key bought again takes the payment already made', async () => {
@@ -463,11 +574,11 @@ describe('the open deposits on this device', () => {
   })
 
   it('the one record of an earlier build is carried over, from every shape it had', () => {
-    storage.setItem(KEY, JSON.stringify(dep('A', '1')))
-    expect(ids('A')).toEqual(['1'])
+    storage.setItem(KEY, JSON.stringify(dep('A', '4')))
+    expect(ids('A')).toEqual(['4'])
     storage.clear()
-    olderSaves(dep('A', '2'))
-    expect(ids('A')).toEqual(['2'])
+    olderSaves(dep('A', '5'))
+    expect(ids('A')).toEqual(['5'])
   })
 
   it('an older tab beside this one: neither loses the other\'s, and a finished one does not come back', () => {
@@ -487,6 +598,32 @@ describe('the open deposits on this device', () => {
     try { saveCloudDeposit(dep('A', 'q')) } finally { storage.setItem = set }
     expect(ids('A')).toEqual(['q'])
     expect(clearCloudDeposit('A', 'q')).toBe(true)
+    expect(ids('A')).toEqual([])
+  })
+
+  it('storage with no room for more: a finished one goes for good, and is told once', () => {
+    saveCloudDeposit(dep('A', 'full', 100))
+    const set = storage.setItem
+    storage.setItem = (k: string, v: string) => {
+      if (v.length > (storage.getItem(k) ?? '').length) throw new Error('QuotaExceededError')
+      set(k, v)
+    }
+    try {
+      expect(clearCloudDeposit('A', 'full')).toBe(true)
+      expect(clearCloudDeposit('A', 'full')).toBe(false)
+    } finally { storage.setItem = set }
+    expect(ids('A')).toEqual([])
+    expect(storage.getItem(KEY) ?? '').not.toContain('full')
+    expect(depositDone('full')).toBe(true)
+  })
+
+  it('an invoice that ran out a moment ago is asked about once more: a payment can still be on its way', () => {
+    const now = Math.floor(Date.now() / 1000)
+    saveCloudDeposit(dep('A', 'late', now - 10)); saveCloudDeposit(dep('A', 'gone', now - 900))
+    expect(endCloudDeposit('A', { deposit_id: 'late', status: 'expired', expires_at: now - 10 })).toBe(false)
+    expect(endCloudDeposit('A', { deposit_id: 'gone', status: 'expired', expires_at: now - 900 })).toBe(false)
+    expect(ids('A')).toEqual(['late'])
+    expect(endCloudDeposit('A', { deposit_id: 'late', status: 'settled', expires_at: now - 10 })).toBe(true)
     expect(ids('A')).toEqual([])
   })
 })

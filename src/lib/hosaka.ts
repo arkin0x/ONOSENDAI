@@ -398,6 +398,13 @@ export class HosakaError extends Error {
   /** Seconds the server asked to wait (Retry-After, or the body's retry_after_seconds); null when it named none. */
   retryAfterSeconds: number | null = null
 
+  /**
+   * Set on a priced order that failed after HOSAKA may have taken it (submitPriced): the last failure's own words do not
+   * say whether it was charged. 'repeat' when HOSAKA keeps keys, so the same order again names the same job; 'unsure'
+   * when that is not known, so another could be charged as well.
+   */
+  orderOut: 'repeat' | 'unsure' | null = null
+
   constructor(status: number, code: string | null, message: string, detail?: unknown) {
     super(message)
     this.name = 'HosakaError'
@@ -933,6 +940,13 @@ export function createHosaka(opts: HosakaClientOptions): HosakaClient {
    */
   const submitPriced = async (action: HosakaAction, body: Record<string, unknown>, signal?: AbortSignal, identity?: Record<string, unknown>, onSent?: () => void, mayAsk?: () => boolean): Promise<HosakaJob> => {
     const key = idempotencyKeyFor(action, identity ?? body)
+    // Once an answer was lost, or a 409 named a job, HOSAKA may hold this order, whatever the next try fails with.
+    let mayBeOut = false
+    let honored = false
+    const failed = (err: unknown): unknown => {
+      if (mayBeOut && err instanceof HosakaError && err.code !== 'aborted') err.orderOut = honored ? 'repeat' : 'unsure'
+      return err
+    }
     /**
      * The job a 409 names: its key already holds a job made from a different
      * request (the cube setting changed since it was sent). Followed, never
@@ -957,6 +971,7 @@ export function createHosaka(opts: HosakaClientOptions): HosakaClient {
       } catch (err) {
         if (err instanceof HosakaError && err.status === 409 && err.code === 'idempotency_key_reused') {
           lastAnswerEchoed = true // only a server that keeps keys answers this
+          mayBeOut = honored = true
           const followed = await followExisting(err)
           if (followed) return followed
         }
@@ -967,25 +982,27 @@ export function createHosaka(opts: HosakaClientOptions): HosakaClient {
     try {
       return await once()
     } catch (err) {
-      if (!(err instanceof HosakaError && err.answerLost)) throw err
+      if (!(err instanceof HosakaError && err.answerLost)) throw failed(err)
       lost = err
+      mayBeOut = true
     }
     for (const delay of lostAnswerDelays) {
       if (lastAnswerEchoed === false) break
       await sleep(delay, signal)
       if (signal?.aborted) throw abortError()
       const honors = await providerHonorsKeysNow(signal)
+      honored = honors === 'yes'
       if (honors === 'no') break
       if (honors === 'unknown') continue
       if (signal?.aborted) throw abortError()
       try {
         return await once()
       } catch (err) {
-        if (!(err instanceof HosakaError && err.answerLost)) throw err
+        if (!(err instanceof HosakaError && err.answerLost)) throw failed(err)
         lost = err
       }
     }
-    throw lost
+    throw failed(lost)
   }
 
   const submit = (action: HosakaAction, v1: HosakaCoord, v2: HosakaCoord, previousEventId: string, signal?: AbortSignal, wants?: HopWants): Promise<HosakaJob> =>

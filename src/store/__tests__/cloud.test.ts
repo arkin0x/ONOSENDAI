@@ -588,7 +588,7 @@ describe('cloud routes', () => {
     await S().resumeCloudJob()
     expect(fake.claimDeposit.mock.calls.map((c) => c[0])).toEqual(['d9'])
     expect(storage.getItem('onosendai:cloudDeposit')).toBeNull()
-    expect(S().cloud.message).toMatch(/1 sat route deposit .* credited/)
+    expect(S().cloud.message).toMatch(/An earlier payment of 1 sat was credited/)
   })
 
   it('beyond the cloud hop cap: a local hop to the boundary, a cloud sidestep through it, a local hop on, one commit each', async () => {

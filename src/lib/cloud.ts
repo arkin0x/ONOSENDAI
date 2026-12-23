@@ -682,7 +682,7 @@ export async function driveCloudJob(
         onPoll: hooks.onDepositPoll,
         onPollError: hooks.onDepositPollError,
       })
-      if (dep.status !== 'pending') clearCloudDeposit(record.pubkey, record.deposit.depositId)
+      endCloudDeposit(record.pubkey, dep)
       if (dep.status !== 'settled') throw new CloudFlowError('invoice_expired', invoiceOverWords(dep))
       record = { ...record, stage: 'paid' }
       hooks.onRecord(record)
@@ -872,6 +872,8 @@ export interface PendingCloudDeposit {
   found?: true
   /** HOSAKA did not know it when last asked (404): kept, and asked about only when the balance is looked at. */
   unknown?: true
+  /** When HOSAKA last could not say how it stands: the others go first. */
+  triedAt?: number
 }
 
 /**
@@ -895,6 +897,9 @@ const depositSlot = (d: Pick<PendingCloudDeposit, 'pubkey' | 'depositId'>): stri
 /** Deposits this page could not write to disk (storage full or refused): open all the same while it lives. */
 const unwritten = new Map<string, PendingCloudDeposit>()
 
+/** Deposits HOSAKA ended while this page lives: told once, also when storage has no room to remember them. */
+const ended = new Set<string>()
+
 /** The ids HOSAKA has said settled or expired to, the latest last: not asked about again when its list is read. */
 const DEPOSITS_DONE_KEY = 'onosendai:cloudDepositsDone'
 const DEPOSITS_DONE_MAX = 400
@@ -910,7 +915,7 @@ function depositsDone(): string[] {
 
 /** Whether HOSAKA already said settled or expired to this deposit, on this device. */
 export function depositDone(depositId: string): boolean {
-  return depositsDone().includes(depositId)
+  return ended.has(depositId) || depositsDone().includes(depositId)
 }
 
 /** The table, with a place of its own for each deposit an earlier build wrote under its bare pubkey. */
@@ -946,11 +951,12 @@ export function loadCloudDeposit(pubkey: string): PendingCloudDeposit | null {
 
 /** Kept beside this identity's others and any other identity's. */
 export function saveCloudDeposit(d: PendingCloudDeposit): void {
+  ended.delete(d.depositId)
   try {
     const all = readDeposits()
     all.entries[depositSlot(d)] = d
     // Where an older build looks, for one made here: it shows the newest.
-    if (!d.found && !d.unknown) all.entries[d.pubkey] = d
+    if (!d.found && !d.unknown && d.triedAt === undefined) all.entries[d.pubkey] = d
     writeKept(DEPOSITS, all)
     unwritten.delete(depositSlot(d))
     const done = depositsDone()
@@ -960,20 +966,34 @@ export function saveCloudDeposit(d: PendingCloudDeposit): void {
   }
 }
 
-/** HOSAKA said settled or expired: this deposit is over. True when it was still open here, so its credit is told once. */
+/** This deposit is over. True when it was still open here, and only the first time, so its credit is told once. */
 export function clearCloudDeposit(pubkey: string, depositId: string): boolean {
   const slot = depositSlot({ pubkey, depositId })
   let was = unwritten.delete(slot)
+  // Taken out first: that needs no room, and storage may be full.
   try {
     const all = readDeposits()
     was = slot in all.entries || was
-    // Remembered before it goes: an older tab may write its own copy back.
-    localStorage.setItem(DEPOSITS_DONE_KEY, JSON.stringify([...depositsDone().filter((x) => x !== depositId), depositId].slice(-DEPOSITS_DONE_MAX)))
     delete all.entries[slot]
     if ((all.entries[pubkey] as { depositId?: unknown } | undefined)?.depositId === depositId) delete all.entries[pubkey]
     writeKept(DEPOSITS, all)
   } catch { /* storage unavailable, or a record that cannot be read */ }
-  return was
+  try {
+    localStorage.setItem(DEPOSITS_DONE_KEY, JSON.stringify([...depositsDone().filter((x) => x !== depositId), depositId].slice(-DEPOSITS_DONE_MAX)))
+  } catch { /* storage full: HOSAKA is asked about it once more at most, on another page */ }
+  const first = !ended.has(depositId)
+  ended.add(depositId)
+  return was && first
+}
+
+/** A payment can still be on its way when its invoice runs out: HOSAKA's "expired" is taken as the last word this long after. */
+const LAST_PAYMENT_MS = 5 * 60_000
+
+/** What HOSAKA just said of a deposit: over when settled, or expired a while ago. True when it was settled and not told before. */
+export function endCloudDeposit(pubkey: string, dep: Pick<HosakaDeposit, 'deposit_id' | 'status' | 'expires_at'>): boolean {
+  if (dep.status === 'pending') return false
+  if (dep.status === 'expired' && Math.abs(Date.now() - dep.expires_at * 1000) < LAST_PAYMENT_MS) return false
+  return clearCloudDeposit(pubkey, dep.deposit_id) && dep.status === 'settled'
 }
 
 /** Another tab wrote the deposits: one an older build put under its bare pubkey is given its own place before the next replaces it. */

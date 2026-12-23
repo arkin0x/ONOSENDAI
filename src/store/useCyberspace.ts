@@ -204,7 +204,7 @@ import {
   openCloudDeposits,
   type PendingCloudDeposit,
   saveCloudDeposit,
-  clearCloudDeposit,
+  endCloudDeposit,
   loadBalance,
   saveBalance,
   type KnownBalance,
@@ -4398,6 +4398,12 @@ async function wholeChainInHand(pubkey: string): Promise<boolean> {
 
 /** After a paid step that never got as far as a charge. */
 const NOTHING_CHARGED = 'Nothing was charged.'
+/** While an invoice made here may have been paid. */
+const PAYMENT_SAFE = 'If you paid, your payment is safe: it will be credited.'
+/** The job was charged, and what it gave could not be used. */
+const PAID_JOB = 'HOSAKA was paid for this job.'
+/** HOSAKA will not run the job, and gave back what it had taken. */
+const ON_BALANCE = 'Your sats are on your HOSAKA balance.'
 /** What a new paid cloud job is refused with while a kept one would be written over. */
 const KEPT_JOB_MESSAGE = 'A HOSAKA job is kept in the Cloud compute panel. RESUME or DISCARD it first.'
 
@@ -5631,7 +5637,10 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   }
 
   /** The most deposits asked about at a time: each is a signature, and a remote signer asks the person for every one. */
-  const claimsAtOnce = (): number => (currentSigner.kind === 'local' ? 10 : 3)
+  const claimsAtOnce = (looking: boolean): number => (looking && currentSigner.kind === 'local' ? 10 : 3)
+
+  /** One made here whose invoice can still be paid: it may be paid already, so no new invoice is shown until HOSAKA has said. */
+  const stillPayable = (d: PendingCloudDeposit): boolean => !d.found && !d.unknown && d.expiresAt * 1000 > Date.now()
 
   interface OpenDepositsAsk {
     /** Asked before every request: false ends it (the flow is over, or another identity is signed in). */
@@ -5656,33 +5665,40 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   /**
    * Every deposit still open is asked about, newest first, so that what was paid reaches the balance. One goes when
    * HOSAKA says settled or expired; pending, unknown to HOSAKA or unanswered, it stays for the next time. Throws when
-   * HOSAKA cannot be asked: whoever was about to show a new invoice must not, since one of these may be paid.
+   * HOSAKA cannot say how one stands that can still be paid (stillPayable), or cannot be reached: whoever was about to
+   * show a new invoice must not. An old one HOSAKA has no answer for is passed by, and stops nothing.
    */
   const claimOpenDeposits = async (client: HosakaClient, owner: string, ask: OpenDepositsAsk): Promise<{ balance: number | null; credited: number; waiting: PendingCloudDeposit[] }> => {
     let balance: number | null = null
     let credited = 0
     const waiting: PendingCloudDeposit[] = []
     const asked = new Set<string>()
-    const most = ask.own ?? claimsAtOnce()
+    let counted = 0
+    const most = ask.own ?? claimsAtOnce(ask.unknown === true)
     const claimEach = async (): Promise<void> => {
-      for (const d of openCloudDeposits(owner)) {
+      // Those HOSAKA had no answer for lately go last.
+      for (const d of openCloudDeposits(owner).sort((a, b) => (a.triedAt ?? 0) - (b.triedAt ?? 0))) {
         if (asked.has(d.depositId) || d.depositId === ask.except) continue
         if (d.apiUrl !== undefined && d.apiUrl !== client.apiUrl) continue
         if ((d.unknown && !ask.unknown) || (d.found && ask.own !== undefined)) continue
-        if (asked.size >= most || ask.enough?.(balance, credited)) return
+        if (d.found && !ask.unknown && d.triedAt !== undefined && Date.now() - d.triedAt < 3_600_000) continue
+        if (ask.enough?.(balance, credited)) return
+        // A local key signs without asking anyone, so every one that can still be paid is asked about.
+        if (counted >= most && !(currentSigner.kind === 'local' && stillPayable(d))) continue
+        counted++
         asked.add(d.depositId)
         let dep: HosakaDeposit
         try {
           dep = await client.claimDeposit(d.depositId, undefined, ask.mayAsk)
         } catch (err) {
-          if (!(err instanceof HosakaError) || err.status !== 404) throw err
-          if (get().identity.pubkey === owner) saveCloudDeposit({ ...d, unknown: true })
+          if (!(err instanceof HosakaError) || err.status === 0) throw err
+          if (err.status !== 404 && stillPayable(d)) throw err
+          if (get().identity.pubkey === owner) saveCloudDeposit(err.status === 404 ? { ...d, unknown: true } : { ...d, triedAt: Date.now() })
           continue
         }
         if (typeof dep.balance_msats === 'number') { balance = dep.balance_msats; get().noteBalance(balance, owner) }
         if (dep.status === 'pending') { waiting.push(d); continue }
-        const first = clearCloudDeposit(owner, d.depositId)
-        if (dep.status === 'settled' && first) credited += dep.settled_msats ?? d.amountMsats
+        if (endCloudDeposit(owner, dep)) credited += dep.settled_msats ?? d.amountMsats
       }
     }
     try {
@@ -5714,7 +5730,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   const sayCredited = (msats: number, owner: string, notice: boolean): void => {
     if (get().identity.pubkey !== owner) return
     useToast.getState().show({ label: `${satsOf(msats)} SATS CREDITED`, meta: 'An earlier payment is on your HOSAKA balance.', mark: 'hosaka' })
-    if (notice) set({ cloud: { ...get().cloud, message: `A ${satsOf(msats)} sat route deposit from an interrupted commit was credited to your HOSAKA balance.`, credited: { msats, at: Date.now() } } })
+    if (notice) set({ cloud: { ...get().cloud, message: `An earlier payment of ${satsOf(msats)} ${satsOf(msats) === 1 ? 'sat' : 'sats'} was credited to your HOSAKA balance.`, credited: { msats, at: Date.now() } } })
   }
 
   /**
@@ -5733,40 +5749,48 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     return got.credited > 0 ? { ...record, stage: 'paid' } : record
   }
 
-  /**
-   * A paid step that did not finish, said where it is seen with every panel shut (owner, 2026-12-23). `money` is where
-   * the money is when no deposit is open; an open one may be paid, and HOSAKA credits it then.
-   */
+  /** A paid step that did not finish, said where it is seen with every panel shut (owner, 2026-12-23). `money` says where the money is. */
   const sayUnfinished = (what: 'MOVE' | 'RIDE' | 'KEY', err: unknown, money: string, owner: string): void => {
     if (get().identity.pubkey !== owner) return
-    const open = openCloudDeposits(owner).some((d) => !d.unknown && !d.found)
-    const why = err instanceof HosakaError && err.code === 'network' ? 'HOSAKA could not be reached.' : 'HOSAKA did not finish it.'
+    const code = err instanceof HosakaError || err instanceof CloudFlowError ? err.code : null
+    const why = code === 'network' ? 'HOSAKA could not be reached.'
+      : code === 'sign_failed' || code === 'sign_timeout' ? 'Your signer did not sign for it.'
+        : code === 'invoice_expired' ? 'The invoice ran out.' : 'HOSAKA did not finish it.'
     useToast.getState().show({
       label: what === 'KEY' ? 'THE KEY WAS NOT BOUGHT' : `YOUR ${what} DID NOT HAPPEN`,
-      meta: `${why} ${open ? 'If you paid, your payment is safe: it will be credited.' : money}`,
+      meta: `${why} ${money}`,
       mark: 'hosaka',
       ms: 30_000,
     })
   }
 
-  /** A top-up that failed: said the same way, when its invoice may have been paid. */
+  /** A top-up that failed: said the same way, when an invoice may have been paid. */
   const sayTopUpUnfinished = (owner: string): void => {
-    if (get().identity.pubkey !== owner || !openCloudDeposits(owner).some((d) => !d.unknown && !d.found)) return
-    useToast.getState().show({ label: 'YOUR SATS ARE NOT ON YOUR BALANCE YET', meta: 'If you paid, your payment is safe: it will be credited.', mark: 'hosaka', ms: 30_000 })
+    if (get().identity.pubkey !== owner || moneyBeforeInvoice(owner) !== PAYMENT_SAFE) return
+    useToast.getState().show({ label: 'YOUR SATS ARE NOT ON YOUR BALANCE YET', meta: PAYMENT_SAFE, mark: 'hosaka', ms: 30_000 })
   }
 
-  /** Where the money is after a job stopped, from how far it had come. */
-  const moneyAfter = (err: unknown, stage: PendingCloudJob['stage'], kept: boolean): string => {
+  /** Where the money is while a route or a top-up is being paid for: nothing is charged yet, and an open payment made here is still to be credited. */
+  const moneyBeforeInvoice = (owner: string): string =>
+    openCloudDeposits(owner).some((d) => !d.unknown && !d.found) ? PAYMENT_SAFE : NOTHING_CHARGED
+
+  /** Where the money is after a job stopped, from how far that job had come: no other payment of theirs is spoken of. */
+  const moneyAfter = (err: unknown, at: PendingCloudJob, kept: boolean): string => {
+    if (err instanceof HosakaError && err.jobNotRunnable) return ON_BALANCE
+    if (at.stage === 'awaiting_payment') return openCloudDeposits(at.pubkey).some((d) => d.depositId === at.deposit?.depositId) ? PAYMENT_SAFE : NOTHING_CHARGED
     if (kept) return 'The job is kept: RESUME in CLOUD COMPUTE finishes it.'
-    if (err instanceof HosakaError && err.jobNotRunnable) return 'What it cost is back on your HOSAKA balance.'
-    if (stage === 'awaiting_payment') return NOTHING_CHARGED
-    return stage === 'paid' ? 'What you paid is on your HOSAKA balance.' : 'HOSAKA was paid for this job.'
+    // The order to start may have been taken although its answer was not a yes.
+    return at.stage === 'paid' ? 'What you paid is on your HOSAKA balance or was spent on this job.' : PAID_JOB
   }
 
-  /** Where the money is when a submit failed: refused, nothing was taken; unanswered, the same request names the same job. */
-  const moneyAfterSubmit = (err: unknown): string =>
-    err instanceof HosakaError && err.answerLost ? 'Do the same again to go on: a job is never charged twice.'
-      : err instanceof HosakaError && err.jobNotRunnable ? 'What it cost is back on your HOSAKA balance.' : NOTHING_CHARGED
+  /** Where the money is when an order failed: refused, nothing was taken; once it may be with HOSAKA, only what is sure is said. */
+  const moneyAfterSubmit = (err: unknown): string => {
+    if (!(err instanceof HosakaError)) return NOTHING_CHARGED
+    if (err.jobNotRunnable) return ON_BALANCE
+    if (err.orderOut === 'repeat') return 'Do the same again to go on: it is not charged twice.'
+    if (err.orderOut === 'unsure') return 'It may have been charged: look at your HOSAKA balance before you try again.'
+    return 'Nothing was taken from your HOSAKA balance.'
+  }
 
   /** What a refusal that returned money left in the balance (400 job_not_runnable), noted at once. */
   const noteRefusalBalance = (err: unknown, owner: string): void => {
@@ -5849,18 +5873,18 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
           onPollError: () => { if (id === requestId) set({ cloud: { ...get().cloud, checking: false } }) },
         })
         if (typeof settled.balance_msats === 'number') get().noteBalance(settled.balance_msats, owner)
-        if (settled.status !== 'pending') clearCloudDeposit(owner, invoice.depositId)
+        endCloudDeposit(owner, settled)
         if (id !== requestId) return
         if (settled.status !== 'settled') {
           routeFail(invoiceOverWords(settled))
-          sayUnfinished('MOVE', null, NOTHING_CHARGED, owner)
+          sayUnfinished('MOVE', new CloudFlowError('invoice_expired', ''), moneyBeforeInvoice(owner), owner)
           return
         }
       }
     } catch (err) {
       if (id !== requestId || abort.signal.aborted) return
       routeFail(describeCloudError(err))
-      sayUnfinished('MOVE', err, NOTHING_CHARGED, owner)
+      sayUnfinished('MOVE', err, moneyBeforeInvoice(owner), owner)
       return
     } finally {
       if (cloudAbort === abort) { cloudAbort = null; cloudWaker = null }
@@ -5997,15 +6021,15 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     cloudAbort = abort
     cloudWaker = waker
     let outcome: { job: HosakaJob; record: PendingCloudJob }
-    let stage = record.stage
+    let at = record
     try {
       const from = fresh ? await creditBeforeInvoice(client, record, id) : record
       if (from !== record) saveCloudJob(from)
-      stage = from.stage
+      at = from
       outcome = await driveCloudJob(client, from, {
         claimIntervalMs: claimIntervalFor(currentSigner.kind),
         onRecord: (r) => {
-          stage = r.stage
+          at = r
           saveCloudJob(r)
           if (id === requestId) set({ cloud: { ...get().cloud, job: r } })
         },
@@ -6044,7 +6068,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       const keep = retainsRecord(err)
       if (!keep) clearCloudJob(record.pubkey, record.jobId)
       cloudFail(describeCloudError(err), keep)
-      sayUnfinished('MOVE', err, moneyAfter(err, stage, keep), record.pubkey)
+      sayUnfinished('MOVE', err, moneyAfter(err, at, keep), record.pubkey)
       return
     } finally {
       if (cloudAbort === abort) { cloudAbort = null; cloudWaker = null }
@@ -6073,7 +6097,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (straddled) {
       clearCloudJob(final.pubkey, final.jobId)
       cloudFail(straddled, false)
-      sayUnfinished('MOVE', null, moneyAfter(null, 'computing', false), final.pubkey)
+      sayUnfinished('MOVE', null, PAID_JOB, final.pubkey)
       return
     }
 
@@ -6089,7 +6113,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (failed.length > 0) {
       clearCloudJob(final.pubkey, final.jobId)
       cloudFail(`Cloud proof rejected: ${failed.join(', ')}. Nothing was signed.`, false)
-      sayUnfinished('MOVE', null, moneyAfter(null, 'computing', false), final.pubkey)
+      sayUnfinished('MOVE', null, PAID_JOB, final.pubkey)
       return
     }
     // The proof binds to the head it was quoted against (spec 5.3). A head
@@ -6097,7 +6121,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (get().prevEventId !== final.prevEventId) {
       clearCloudJob(final.pubkey, final.jobId)
       cloudFail('The chain head moved while HOSAKA was computing; the cloud proof was discarded.', false)
-      sayUnfinished('MOVE', null, moneyAfter(null, 'computing', false), final.pubkey)
+      sayUnfinished('MOVE', null, PAID_JOB, final.pubkey)
       return
     }
 
@@ -6321,15 +6345,15 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     cloudAbort = abort
     cloudWaker = waker
     let outcome: { job: HosakaJob; record: PendingCloudJob }
-    let stage = record.stage
+    let at = record
     try {
       const from = fresh ? await creditBeforeInvoice(client, record, id) : record
       if (from !== record) saveCloudJob(from)
-      stage = from.stage
+      at = from
       outcome = await driveCloudJob(client, from, {
         claimIntervalMs: claimIntervalFor(currentSigner.kind),
         onRecord: (r) => {
-          stage = r.stage
+          at = r
           saveCloudJob(r)
           if (id === requestId) set({ cloud: { ...get().cloud, job: r } })
         },
@@ -6362,7 +6386,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       const keep = retainsRecord(err)
       if (!keep) clearCloudJob(record.pubkey, record.jobId)
       rideFail(describeCloudError(err), keep)
-      sayUnfinished('RIDE', err, moneyAfter(err, stage, keep), record.pubkey)
+      sayUnfinished('RIDE', err, moneyAfter(err, at, keep), record.pubkey)
       return false
     } finally {
       if (cloudAbort === abort) { cloudAbort = null; cloudWaker = null }
@@ -6406,7 +6430,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (failed.length > 0) {
       clearCloudJob(final.pubkey, final.jobId)
       rideFail(`HOSAKA's ride proof failed this device's check (${failed.join('; ')}), so nothing was signed and you did not move. Quote job ${final.jobId.slice(0, 8)} to HOSAKA for a refund.`, false)
-      sayUnfinished('RIDE', null, moneyAfter(null, 'computing', false), record.pubkey)
+      sayUnfinished('RIDE', null, PAID_JOB, record.pubkey)
       return false
     }
     // Bound to the head it was computed from (§5.3): a head that moved
@@ -6414,7 +6438,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (get().prevEventId !== final.prevEventId) {
       clearCloudJob(final.pubkey, final.jobId)
       rideFail('Your chain moved while HOSAKA was computing the ride, and the proof is bound to where it started, so it was discarded.', false)
-      sayUnfinished('RIDE', null, moneyAfter(null, 'computing', false), record.pubkey)
+      sayUnfinished('RIDE', null, PAID_JOB, record.pubkey)
       return false
     }
 
@@ -9417,7 +9441,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
         onPollError: () => { if (id === requestId) set({ cloud: { ...get().cloud, checking: false } }) },
       })
       if (typeof settled.balance_msats === 'number') get().noteBalance(settled.balance_msats, owner)
-      if (settled.status !== 'pending') clearCloudDeposit(owner, invoice.depositId)
+      endCloudDeposit(owner, settled)
       if (id !== requestId) return
       if (settled.status !== 'settled') {
         set({ cloud: { ...get().cloud, status: 'idle', invoice: null, invoiceOpen: false, message: null, balanceError: settled.status === 'pending' ? 'HOSAKA has seen no payment yet. If you paid, it will be credited.' : 'The invoice expired unpaid. Nothing was charged.' } })
@@ -9455,7 +9479,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     cloudAbort = abort
     cloudWaker = waker
     const idle = { status: 'idle' as const, invoice: null, invoiceOpen: false, job: null, progress: null, message: null }
-    let stage: PendingCloudJob['stage'] | null = null
+    let bought: PendingCloudJob | null = null
     try {
       set({ cloud: { ...get().cloud, status: 'quoting', invoice: null, invoiceOpen: false, job: null, progress: null, message: currentSigner.kind === 'local' ? 'Asking HOSAKA for the key.' : 'Waiting for your signer to approve the HOSAKA request.' } })
       const job = await client.submitRegionKey(at, height, abort.signal)
@@ -9479,9 +9503,10 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
         estSeconds: regionKeyQuote(height, get().cloud.provider)?.seconds ?? undefined,
       }
       set({ cloud: { ...get().cloud, job: record, message: null } })
-      stage = record.stage
-      const outcome = await driveCloudJob(client, await creditBeforeInvoice(client, record, id), {
-        onRecord: (r) => { stage = r.stage; if (id === requestId) set({ cloud: { ...get().cloud, job: r } }) },
+      bought = record
+      bought = await creditBeforeInvoice(client, record, id)
+      const outcome = await driveCloudJob(client, bought, {
+        onRecord: (r) => { bought = r; if (id === requestId) set({ cloud: { ...get().cloud, job: r } }) },
         onDepositPoll: (d) => { if (id === requestId) set({ cloud: { ...get().cloud, checking: false, lastCheck: { at: Date.now(), status: d.status } } }) },
         onDepositPollError: () => { if (id === requestId) set({ cloud: { ...get().cloud, checking: false } }) },
         onStage: (stage, d) => {
@@ -9519,7 +9544,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       if (abort.signal.aborted) { set({ cloud: { ...get().cloud, ...idle } }); return { ok: false, error: 'Cancelled.' } }
       if (id === requestId) {
         set({ cloud: { ...get().cloud, ...idle } })
-        sayUnfinished('KEY', err, stage === null ? moneyAfterSubmit(err) : moneyAfter(err, stage, false), owner)
+        sayUnfinished('KEY', err, bought === null ? moneyAfterSubmit(err) : moneyAfter(err, bought, false), owner)
       }
       return { ok: false, error: describeCloudError(err) }
     } finally {
@@ -9836,13 +9861,15 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
         if (get().cloud.status === 'checking' && get().cloud.job?.jobId === kept.jobId) settle(get().identity.pubkey === identity.pubkey ? record : null, 'A pending cloud job was kept: HOSAKA could not be asked about its invoice. RESUME tries again.')
         return
       }
-      if (dep.status !== 'pending') clearCloudDeposit(record.pubkey, record.deposit.depositId)
+      endCloudDeposit(record.pubkey, dep)
       if (typeof dep.balance_msats === 'number') get().noteBalance(dep.balance_msats, record.pubkey)
       if (dep.status === 'settled') { record = { ...record, stage: 'paid' }; saveCloudJob(record) }
-      else clearCloudJob(record.pubkey, record.jobId)
+      else if (dep.status === 'expired') clearCloudJob(record.pubkey, record.jobId)
       if (get().cloud.status !== 'checking' || get().cloud.job?.jobId !== kept.jobId) return
       if (get().identity.pubkey !== identity.pubkey) { settle(null, null); return }
-      if (dep.status !== 'settled') { settle(null, 'A pending cloud job was dropped: its invoice expired.'); return }
+      if (dep.status === 'expired') { settle(null, 'A pending cloud job was dropped: its invoice expired.'); return }
+      // Over by this device's clock only: HOSAKA still waits for the payment, so the job waits too.
+      if (dep.status !== 'settled') { settle(record, 'A pending cloud job was kept: HOSAKA has seen no payment yet. RESUME asks again.'); return }
     }
     // A ride kept from before this browser's check existed: following it would
     // pay an open invoice or start the job from the balance for a proof that

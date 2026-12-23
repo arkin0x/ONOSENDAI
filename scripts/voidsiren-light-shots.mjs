@@ -1,7 +1,8 @@
 /**
  * voidsiren-light-shots.mjs: the light the Voidsiren's notes open behind it (terrain/voidsiren/VoidsirenLight.tsx), at
  * 390x844 and 1440x900: at rest, one low note, one high note, a chord, right after a strum, and half faded. With FILM=1
- * instead: the frames of a slow tune and a strum at 390x844, 15 a second for 8 seconds (film/0000.jpg ...).
+ * instead: the frames of a slow tune and a strum at 390x844, 15 a second for 8 seconds (film/0000.jpg ...); FROM=<n>
+ * takes them from frame n on, for a machine too slow to take them all in one go.
  *
  * Notes are played with the real keys; the light's clock is held and stepped (window.__voidsirenLightNow), so each
  * picture is the same every time. On a fixed throwaway key in LOCAL mode; every other host is refused: nothing is sent.
@@ -73,6 +74,7 @@ for (const size of SIZES) {
       while (tune.length && tune[0][0] <= t) { await to(tune[0][0]); await note(tune.shift()[1]) }
       if (!strummed && t >= 5000) { strummed = true; await to(5000); await strum() }
       if (t > now) await to(t)
+      if (f < Number(process.env.FROM ?? 0)) continue
       await settled()
       await page.screenshot({ path: `${OUT}/film/${String(f).padStart(4, '0')}.jpg`, type: 'jpeg', quality: 92, timeout: 180_000 })
     }

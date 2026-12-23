@@ -27,6 +27,7 @@ uniform vec2 uScale;   // the screen in the picture's own measure: as wide times
 uniform vec2 uMid;     // the instrument's middle, in that measure
 uniform float uDeep;   // how far the world has sunk back
 uniform float uSpin;   // the whole's slow turning, an angle kept small
+uniform float uGain;   // less from each when many sound together, so a strum is no brighter than a chord
 uniform float uStill;  // 1 with "reduce motion": soft colour, no turning
 uniform vec4 uNote[8]; // where it was born (x, y), its age in seconds, how bright it is now
 uniform vec4 uHue[8];  // its colour, and where it stands from low (0) to high (1)
@@ -54,15 +55,15 @@ void main() {
     float rr = r * (1.0 + wob * (1.0 - uStill));
     float reach = mix(0.95, 0.5, pitch);
     float front = mix(reach * (1.0 - exp(-age * mix(0.9, 2.2, pitch))) + 0.03, reach * 0.45, uStill);
-    float wide = mix(mix(0.2, 0.075, pitch) * (0.6 + 0.7 * t), 0.4, uStill);
-    float x = (rr - front) / wide, x2 = (rr - front * 0.55) / (wide * 0.8);
-    float body = exp(-x * x) + 0.45 * exp(-x2 * x2) + 0.14 * (1.0 - smoothstep(0.0, front + wide, rr));
+    float wide = mix(mix(0.105, 0.045, pitch) * (0.6 + 0.8 * t), 0.4, uStill);
+    float x = (rr - front) / wide, x2 = (rr - front * 0.58) / (wide * 0.7), x3 = (rr - front * 0.27) / (wide * 0.55);
+    float body = exp(-x * x) + 0.42 * exp(-x2 * x2) + 0.2 * exp(-x3 * x3) + 0.05 * (1.0 - smoothstep(0.0, front + wide, rr));
     float c = 0.5 + 0.5 * sin(a - 0.8 * turn + 1.3 * sin(2.0 * a + turn));
     float glint = c * c * c * (1.0 - 0.75 * uStill);
-    vec3 prism = rainbow(clamp(0.5 + 0.42 * x, 0.0, 1.0) * 0.83) * exp(-1.8 * x * x);
-    light += b * (uHue[i].rgb * body * 0.55 + prism * glint * 0.9);
+    vec3 prism = rainbow(clamp(0.5 + 0.36 * x, 0.0, 1.0) * 0.83) * (exp(-1.3 * x * x) + 0.35 * exp(-1.6 * x2 * x2));
+    light += b * uGain * (uHue[i].rgb * body * (0.3 + 0.25 * c) + prism * glint * 1.05);
   }
-  light = 1.0 - exp(-1.25 * light);
+  light = 0.92 * (1.0 - exp(-1.15 * light));
   float cover = uDeep * 0.88, top = max(light.r, max(light.g, light.b));
   gl_FragColor = vec4(deep * cover + light, clamp(cover + (1.0 - cover) * top * 0.6, 0.0, 1.0));
 }

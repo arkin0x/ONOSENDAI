@@ -78,7 +78,7 @@ export default function VoidsirenLight({ low, high }: { low: number; high: numbe
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
     gl.clearColor(0, 0, 0, 0)
     const u = (name: string): WebGLUniformLocation | null => gl.getUniformLocation(prog, name)
-    const at = { scale: u('uScale'), mid: u('uMid'), deep: u('uDeep'), spin: u('uSpin'), still: u('uStill'), note: u('uNote[0]'), hue: u('uHue[0]'), life: u('uLife[0]') }
+    const at = { scale: u('uScale'), mid: u('uMid'), deep: u('uDeep'), spin: u('uSpin'), still: u('uStill'), gain: u('uGain'), note: u('uNote[0]'), hue: u('uHue[0]'), life: u('uLife[0]') }
     const note = new Float32Array(RIPPLES * 4), hue = new Float32Array(RIPPLES * 4), life = new Float32Array(RIPPLES * 2)
     let sx = 1, sy = 1, mx = 0, my = 0, raf = 0, last = 0, deep = 0, spin = 0, lost = false, odd = false
 
@@ -100,13 +100,15 @@ export default function VoidsirenLight({ low, high }: { low: number; high: numbe
       deep = sink(deep, ripples.length > 0, dt)
       if (!still) spin = (spin + SPIN * dt) % (Math.PI * 2)
       note.fill(0); hue.fill(0); life.fill(0)
+      let sum = 0
       ripples.slice(-RIPPLES).forEach((r, i) => {
-        const age = Math.max(0, (now - r.at) / 1000), c = colourOf(r.midi, low, high)
-        note.set([(r.x - 0.5) * sx, (0.5 - r.y) * sy, age, brightness(r, now)], i * 4)
+        const age = Math.max(0, (now - r.at) / 1000), c = colourOf(r.midi, low, high), b = brightness(r, now)
+        sum += b
+        note.set([(r.x - 0.5) * sx, (0.5 - r.y) * sy, age, b], i * 4)
         hue.set([c[0], c[1], c[2], pitchOf(r.midi, low, high)], i * 4)
         life.set([Math.min(1, age / lifeOf(r)), ((r.at * 0.000618) % 1) * Math.PI * 2], i * 2)
       })
-      gl.uniform2f(at.scale, sx, sy); gl.uniform2f(at.mid, mx, my); gl.uniform1f(at.deep, deep); gl.uniform1f(at.spin, spin); gl.uniform1f(at.still, still ? 1 : 0)
+      gl.uniform2f(at.scale, sx, sy); gl.uniform2f(at.mid, mx, my); gl.uniform1f(at.deep, deep); gl.uniform1f(at.spin, spin); gl.uniform1f(at.still, still ? 1 : 0); gl.uniform1f(at.gain, 1 / Math.max(1, Math.pow(sum, 0.62)))
       gl.uniform4fv(at.note, note); gl.uniform4fv(at.hue, hue); gl.uniform2fv(at.life, life)
       gl.clear(gl.COLOR_BUFFER_BIT)
       if (deep > 0 || ripples.length > 0) gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)

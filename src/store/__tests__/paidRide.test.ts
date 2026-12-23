@@ -137,7 +137,6 @@ beforeAll(() => {
 })
 
 const realSign = S().signEvent
-const me = S().identity
 beforeEach(async () => {
   for (const f of Object.values(api)) if (typeof f === 'function') f.mockReset()
   hosaka.jobs.clear(); hosaka.charged = 0; hosaka.refunded = 0; left = 0
@@ -166,8 +165,6 @@ beforeEach(async () => {
   useWalk.getState().exit()
   useRideRun.setState({ error: null, progress: null, hosaka: false, path: null, boarding: false })
   useCyberspace.setState({
-    // One test signs another identity in.
-    identity: me,
     events: [], transit: null, plan: null, scaleExp: 0, focus: null, spectate: null, exploreIndex: null, chainConflict: null, signEvent: realSign,
     cloudPrefs: { mode: 'auto', autoMaxSats: 0, apiUrl: 'http://fake', profile: 'time' },
     proof: { ...S().proof, status: 'idle', message: null },
@@ -961,8 +958,12 @@ describe('RIDE PAID, the bar of a ride kept', () => {
     await chained()
     S().cancelCloud()
     useRideRun.setState({ hosaka: true })
-    useCyberspace.setState({ identity: { pubkey: 'b'.repeat(64), npub: '' } as never })
-    expect(useRideRun.getState().hosaka).toBe(false)
+    // The signer stays the real one's, so the name goes back too: the tests after this one sign.
+    const { identity } = S()
+    try {
+      useCyberspace.setState({ identity: { pubkey: 'b'.repeat(64), npub: '' } as never })
+      expect(useRideRun.getState().hosaka).toBe(false)
+    } finally { useCyberspace.setState({ identity }) }
   })
 })
 

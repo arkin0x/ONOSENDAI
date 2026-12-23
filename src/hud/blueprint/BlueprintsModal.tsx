@@ -6,13 +6,17 @@
  * the menu's third button or one of its tiles (BlueprintsGrid) on that tab.
  *
  * Tabs, as the design page has them (FEED comes later):
- * - CREATED: the blueprints you made. The picture shows the whole arrangement;
+ * - TOOLS, MATERIALS, SHARDS: the blueprints you obtained, by what they make (gameCard.ts makesOf): the game's own are
+ *   tools and materials, every player's is a shard's (owner, 2026-12-23: "I want the new tabs to be thus: Tools,
+ *   materials, shards, obtained, my designs (created), built").
+ * - OBTAINED: all of them, the game's own and those you found, in the world, a chest or behind a door.
+ * - MY DESIGNS: the blueprints you made. The picture shows the whole arrangement;
  *   EXAMINE opens on what a finder gets, with a switch to every block.
- * - OBTAINED: the blueprints you found, in the world, a chest or behind a door.
- *   (Owner, 2026-12-10: "MINE > CREATED / HELD > OBTAINED". The ids stay 'mine' and 'held'.)
+ *   (The ids stay 'held' and 'mine'.)
  * - BUILT: prizes from your smashes still waiting to be taken, each with
  *   TAKE, then the blueprints you have built and how many times.
- * - ARCHIVED, once something is filed away: UNARCHIVE brings it back, and
+ * - ARCHIVED, once something is filed away, at the left of the line under the tabs, so the tabs stay two rows of three
+ *   on a phone and nothing moves as it comes and goes: UNARCHIVE brings it back, and
  *   DELETE, red, deletes it (owner, 2026-12-03: "a proper way to delete a
  *   blueprint out of the archive"). DELETE is only ever on an ARCHIVED row
  *   and asks first: a confirmation naming the blueprint and saying what is
@@ -59,7 +63,7 @@ import {
   type FinderView, type RecordView,
 } from '../../lib/blueprint/format'
 import { takeToy } from '../../lib/blueprint/smashRun'
-import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, isGameCard, isAuroraPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPrize, isSalvagePrize, toolWhat, toolsFirst } from '../../lib/blueprint/gameCard'
+import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, isGameCard, makesOf, isAuroraPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPrize, isSalvagePrize, toolWhat, toolsFirst } from '../../lib/blueprint/gameCard'
 import { flareModel } from '../../lib/flare/flareModel'
 import { quarryModelNow, useQuarryModel } from '../../lib/blueprint/quarryModel'
 import { podModelNow, usePodModel } from '../../lib/blueprint/podModel'
@@ -67,7 +71,7 @@ import { salvageArt } from '../../terrain/salvageArt'
 import { auroraModelNow, useAuroraModel } from '../../lib/aurora/auroraModel'
 import { BLUEPRINT_MARKS, blueprintMark, type BlueprintMark } from '../../lib/blueprint/itemMark'
 import type { HeldEntry } from '../../lib/terrain/hotbarSlots'
-import { useBagOpen } from '../../terrain/bagOpen'
+import { useBagOpen, type BlueprintsList } from '../../terrain/bagOpen'
 import { BAG_ARCHIVED, putBlueprintInChestFromBag, useBagRow, useRowGrab } from '../../terrain/bagPlace'
 import { BagPick } from '../../terrain/BagPick'
 import { ChipTabs, type ChipTab } from '../ui/ChipTabs'
@@ -97,7 +101,7 @@ export const NO_MINE = 'None of your own yet. Make one in BUILD with the BLUEPRI
 export const NO_HELD = 'None found yet. Blueprints wait in the world, in chests and behind doors.'
 export const NO_BUILT = 'Nothing built yet. Build a blueprint and smash it.'
 
-export type BlueprintsTab = 'mine' | 'held' | 'built' | 'archived'
+export type BlueprintsTab = BlueprintsList
 
 /** A card read for drawing: its record, what a finder sees, and for its maker the whole arrangement. */
 export interface CardViews {
@@ -151,11 +155,21 @@ export function settingsLine(v: Pick<CardViews, 'record' | 'finder'>, game = fal
   return settingsParts(v, game, gamePrize, requires).map(([k, w]) => `${k} ${w}`).join(' · ')
 }
 
-/** Which tab a card is listed under. */
-export function tabOf(card: Pick<BlueprintCard, 'source' | 'archived'>): BlueprintsTab {
+/** Which tab a card is looked for under: an obtained one by what it makes, or OBTAINED, which has them all, where that is not known. */
+export function tabOf(card: Pick<BlueprintCard, 'source' | 'archived' | 'rowKey' | 'record'>): BlueprintsTab {
   if (card.archived) return 'archived'
-  return card.source === 'made' ? 'mine' : 'held'
+  return card.source === 'made' ? 'mine' : makesOf(card) ?? 'held'
 }
+
+/** The tabs in their order (owner, 2026-12-23), and what each says when it is empty. BUILT has its own words. */
+const LISTS: ReadonlyArray<{ id: Exclude<BlueprintsTab, 'archived'>; label: string; none: string }> = [
+  { id: 'tools', label: 'TOOLS', none: NO_BLUEPRINTS },
+  { id: 'materials', label: 'MATERIALS', none: NO_BLUEPRINTS },
+  { id: 'shards', label: 'SHARDS', none: NO_HELD },
+  { id: 'held', label: 'OBTAINED', none: NO_HELD },
+  { id: 'mine', label: 'MY DESIGNS', none: NO_MINE },
+  { id: 'built', label: 'BUILT', none: NO_BUILT },
+]
 
 /** How the game is named as a blueprint's maker. */
 export const GAME_MAKER_NAME = 'ONOSENDAI'
@@ -500,9 +514,10 @@ export function useListedCards(order: 'tools' | 'newest' = 'tools'): Listed[] {
 }
 
 /**
- * The BAG's BLUEPRINTS tab: CREATED, OBTAINED, BUILT and ARCHIVED, then the list. The list chosen stays while the bag is open
- * and comes back with it after a placement (terrain/bagOpen.ts `blueprintsList`); otherwise it opens on the list a
- * menu tile's card is in, else the first with a NEW card, else the first with something in it. In each list the NEW ones
+ * The BAG's BLUEPRINTS tab: its tabs (LISTS), then the list. The list chosen stays while the bag is open and comes back
+ * with it after a placement (terrain/bagOpen.ts `blueprintsList`); otherwise it opens on the list with the card a menu
+ * tile or a NEW BLUEPRINT chip was tapped for, or the one picked before a placement, else your own design just made, else
+ * the first with a NEW card, else the first with something in it. In each list the NEW ones
  * stand first for that visit, so several earned at once are found together. Lent to the bag (terrain/bagPanels.ts).
  */
 export function BagBlueprints(): JSX.Element {
@@ -510,30 +525,32 @@ export function BagBlueprints(): JSX.Element {
   const toys = useBlueprints((s) => s.toys)
   const owner = useBlueprints((s) => s.owner)
   const by = useMemo(() => {
-    const t: Record<BlueprintsTab, Listed[]> = { mine: [], held: [], built: [], archived: [] }
+    const t: Record<BlueprintsTab, Listed[]> = { tools: [], materials: [], shards: [], held: [], mine: [], built: [], archived: [] }
     for (const l of listed) {
-      t[tabOf(l.card)].push(l)
+      const tab = tabOf(l.card)
+      t[tab].push(l)
+      // OBTAINED has every one obtained, whatever tab it stands in by what it makes.
+      if (tab !== 'held' && tab !== 'mine' && tab !== 'archived') t.held.push(l)
       if (!l.card.archived && l.card.built) t.built.push(l)
     }
     return t
   }, [listed])
   // A tile tapped for one card: asked once (terrain/bagOpen.ts `focus`).
   const [focus] = useState(() => useBagOpen.getState().focus ?? null)
+  // The row whose list it opens on: that tile's, or the one still picked on the way back from a placement.
+  const [aim] = useState(() => { const { pick } = useBagOpen.getState(); return focus ?? (pick?.tab === 'blueprints' ? pick.key : null) })
   const chosen = useBagOpen((s) => s.blueprintsList)
   const [first] = useState<BlueprintsTab>(() => {
     const s = useItemsSeen.getState(), isNew = (l: Listed): boolean => s.ready && s.owner === owner && isNewBlueprint(s.seen, l.card)
     if (by.mine.some(isNew)) return 'mine'
-    if (by.held.some(isNew)) return 'held'
-    if (by.mine.length) return 'mine'
-    if (by.held.length) return 'held'
-    if (toys.length || by.built.length) return 'built'
-    return 'mine'
+    const order = LISTS.map((t) => t.id)
+    return order.find((t) => t !== 'built' && by[t].some(isNew)) ?? order.find((t) => by[t].length > 0 || (t === 'built' && toys.length > 0)) ?? 'tools'
   })
   // The tile's card's list, looked for until it is found (a card read a moment after the bag opens still gets its
   // list), then kept: a card archived from there does not take the list with it.
   const focusTab = useRef<BlueprintsTab | null>(null)
-  if (focus && focusTab.current === null) {
-    const f = listed.find((l) => l.card.rowKey === focus)
+  if (aim && focusTab.current === null) {
+    const f = listed.find((l) => l.card.rowKey === aim)
     if (f) focusTab.current = tabOf(f.card)
   }
   const tab = chosen ?? focusTab.current ?? first
@@ -544,7 +561,11 @@ export function BagBlueprints(): JSX.Element {
   const undo = undoKept && undoKept.owner === owner ? undoKept : null
   // The last archived card deleted: ARCHIVED stays while its UNDO line is up, so nothing jumps away under the finger.
   const deleting = !!undo?.removed && undo.list === 'archived'
-  const showing: BlueprintsTab = tab === 'archived' && by.archived.length === 0 && !deleting ? 'mine' : tab
+  // ARCHIVED emptied while shown: the list its last card went back to.
+  const lastFiled = useRef<string | null>(null)
+  if (by.archived.length > 0) lastFiled.current = by.archived[0].card.rowKey
+  const back = listed.find((l) => l.card.rowKey === lastFiled.current)
+  const showing: BlueprintsTab = tab === 'archived' && by.archived.length === 0 && !deleting ? (back ? tabOf(back.card) : 'tools') : tab
 
   // Opening the list is looking at it: every card is seen, once this identity's record has been read.
   const me = owner || useCyberspace.getState().identity.pubkey
@@ -600,20 +621,19 @@ export function BagBlueprints(): JSX.Element {
     }
     return out
   }
-  // CREATED, OBTAINED, BUILT and ARCHIVED as buttons acting as tabs, in SHARDS' MINE and FEED look, as ITEMS' rows are
-  // (hud/ui/ChipTabs.tsx; owner, 2026-12-10: "on blueprints, convert CREATED, OBTAINED, BUILT tabs to buttons like on
-  // SHARDS' MINE and FEED buttons").
-  const lists: Array<ChipTab<BlueprintsTab>> = [
-    { id: 'mine', label: 'CREATED', count: by.mine.length },
-    { id: 'held', label: 'OBTAINED', count: by.held.length },
-    { id: 'built', label: 'BUILT', count: toys.length + by.built.length },
-    ...(by.archived.length > 0 || deleting ? [{ id: 'archived' as const, label: 'ARCHIVED', count: by.archived.length }] : []),
-  ]
+  // Buttons acting as tabs, in SHARDS' MINE and FEED look, as ITEMS' rows are (hud/ui/ChipTabs.tsx; owner, 2026-12-10:
+  // "convert CREATED, OBTAINED, BUILT tabs to buttons like on SHARDS' MINE and FEED buttons").
+  const lists: Array<ChipTab<BlueprintsTab>> = LISTS.map(({ id, label }) => ({ id, label, count: by[id].length + (id === 'built' ? toys.length : 0) }))
+  const filed = by.archived.length > 0 || deleting ? (
+    <button type="button" id="bp-lists-tab-archived" className={`bagshards__chip chiptabs__tab chamfered bp-lists__tab${showing === 'archived' ? ' is-on' : ''}`} aria-pressed={showing === 'archived'} onClick={() => setTab('archived')}>
+      <span className="chiptabs__word">ARCHIVED</span>{' '}<span className="chiptabs__count">{by.archived.length}</span>
+    </button>
+  ) : undefined
   return (
     <div className="bagitems bagitems--blueprints items-modal items-modal--blueprints" aria-label="Blueprints">
-      <ChipTabs tabs={lists} value={showing} onChange={setTab} label="Blueprints to show" idBase="bp-lists" className="items-modal__views" />
+      <ChipTabs tabs={lists} value={showing} onChange={setTab} label="Blueprints to show" idBase="bp-lists" className="items-modal__views bp-lists" tabClass="bp-lists__tab" />
       {/* EQUIP and PLACE for the row picked, right over the rows. */}
-      <BagPick tab="blueprints" shown={(key) => by[showing].some((l) => l.card.rowKey === key)} />
+      <BagPick tab="blueprints" lead={filed} shown={(key) => by[showing].some((l) => l.card.rowKey === key)} />
       <div className="items-modal__scroll" id="bp-lists-panel" role="tabpanel" aria-labelledby={`bp-lists-tab-${showing}`}>
         {showing === 'built' ? (
           <>
@@ -627,7 +647,7 @@ export function BagBlueprints(): JSX.Element {
           </>
         ) : (
           <ul className="secrets__list held__list">
-            {by[showing].length === 0 && !(undo && undo.list === showing) && <li className="secrets__empty">{showing === 'held' ? NO_HELD : NO_MINE}</li>}
+            {by[showing].length === 0 && !(undo && undo.list === showing) && <li className="secrets__empty">{LISTS.find((t) => t.id === showing)?.none ?? NO_BLUEPRINTS}</li>}
             {rowsOf(showing)}
           </ul>
         )}

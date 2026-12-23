@@ -4,7 +4,7 @@
  * that looks like an undo button that lets you go back to the blueprint you were on. This stack could go deep, so make
  * sure that the undo works no matter how many layers you go"). Every place that opens a sheet opens it here.
  *
- * Each sheet on the way is only its card and its place (scroll, view, whether its layers have settled); the one in
+ * Each sheet on the way is only its card and its place (scroll, view, the tile it was left by, whether its layers have settled); the one in
  * sight is the only one drawn. A card is looked up as it is shown, so one changed meanwhile is shown as it is now, and
  * one no longer held is stepped over. Closing closes them all, and the next opening starts anew.
  */
@@ -19,11 +19,11 @@ import { cardViews, useCardSheet, type CardViews } from './cardSheet'
 import { ExamineSheet, type ExamineBlueprint, type ExamineMaker, type KeptScroll, type SheetSteps } from './ExamineSheet'
 
 /** A sheet's place while another is over it. */
-type Place = Pick<KeptScroll, 'at' | 'view'> & { clock: { current: number | null } }
+type Place = Pick<KeptScroll, 'at' | 'view'> & Required<Pick<KeptScroll, 'clock' | 'tile'>>
 /** A sheet stepped to. */
 interface Step { n: number; rowKey: string; place: Place }
 
-const newPlace = (keep?: KeptScroll): Place => ({ at: keep?.at ?? null, view: keep?.view, clock: { current: null } })
+const newPlace = (keep?: KeptScroll): Place => ({ at: keep?.at ?? null, view: keep?.view, clock: { current: null }, tile: { current: -1 } })
 const keepIn = (place: Place, keep?: KeptScroll): KeptScroll => ({
   ...place,
   save: (at) => { place.at = at; keep?.save(at) },

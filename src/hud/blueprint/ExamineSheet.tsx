@@ -312,7 +312,7 @@ export type SheetView = 'finder' | 'maker'
  * A sheet whose place is kept by its holder (the pinned blueprint, store/pinnedBlueprint.ts): where it opens, scrolled
  * and in which view, and told of every scroll and every switch from then on.
  */
-export interface KeptScroll { at: StripScroll | null; save: (at: StripScroll) => void; view?: SheetView; saveView?: (view: SheetView) => void; /** When its layers began to settle, kept so they settle once. */ clock?: { current: number | null } }
+export interface KeptScroll { at: StripScroll | null; save: (at: StripScroll) => void; view?: SheetView; saveView?: (view: SheetView) => void; /** When its layers began to settle, kept so they settle once. */ clock?: { current: number | null }; /** Which of its tiles it was left by, for the focus on the way back; -1 for none. */ tile?: { current: number } }
 
 /** The way from sheet to sheet (ExamineSteps.tsx). */
 export interface SheetSteps {
@@ -320,7 +320,7 @@ export interface SheetSteps {
   open: (block: number) => (() => void) | null
   /** Back to the sheet before; absent on the first. */
   back?: () => void
-  /** Whether any step was taken: the sheet then takes the focus the one before it had. */
+  /** Whether any step was taken: the sheet then takes the focus, on the tile it was left by where it has one. */
   taken: boolean
 }
 
@@ -545,11 +545,16 @@ export function ExamineSheet({ bp, maker, onClose, keep, steps }: { bp: ExamineB
     ro.observe(w)
     return () => ro.disconnect()
   }, [])
-  useEffect(() => { if (steps?.taken) wrap.current?.focus?.({ preventScroll: true }) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!steps?.taken) return
+    const w = wrap.current, tile = w?.querySelectorAll?.<HTMLElement>('.bp-ex__part')[keep?.tile?.current ?? -1]
+    ;(tile?.tagName === 'BUTTON' ? tile : w)?.focus?.({ preventScroll: true })
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
   /** Off to another sheet, this one's place noted as it stands. */
-  const leave = (go: () => void) => (): void => {
+  const leave = (go: () => void) => (e?: { currentTarget: Element }): void => {
     const w = wrap.current
     if (w) keepRef.current?.save({ left: w.scrollLeft, top: w.scrollTop })
+    if (w?.querySelectorAll && e && keep?.tile) keep.tile.current = [...w.querySelectorAll('.bp-ex__part')].indexOf(e.currentTarget)
     go()
   }
   const hint = coarse && more
@@ -719,7 +724,7 @@ export function ExamineSheet({ bp, maker, onClose, keep, steps }: { bp: ExamineB
               <button type="button" role="radio" aria-checked={asMaker} className={`bp-ex__asbtn${asMaker ? ' is-on' : ''}`} onClick={() => setAs('maker')} title="Every block and the prize, as you made it"><PencilRuler size={13} strokeWidth={2.25} aria-hidden /><b>MAKER:</b> everything</button>
             </div>
           )}
-          <div className={`bp-ex__wrap${pan.panning ? ' is-panning' : ''}`} ref={wrap} tabIndex={-1} onScroll={onScroll} {...pan.handlers}
+          <div className={`bp-ex__wrap${pan.panning ? ' is-panning' : ''}`} ref={wrap} tabIndex={steps?.taken ? -1 : undefined} onScroll={onScroll} {...pan.handlers}
             // The player's own move ends a landing under way: from then on, where they scroll is what is kept.
             onPointerDownCapture={() => { settleLanding(); pan.handlers.onPointerDownCapture() }}
             onKeyDownCapture={() => { settleLanding(); pan.handlers.onKeyDownCapture() }}

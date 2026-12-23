@@ -18401,7 +18401,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bp-ex__part { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; text-align: center; }
 /* A block with a blueprint of its own, held here: its line lit and the sheet's own mark in the picture's square corner,
    the whole tile its button. Every other tile stays as it was. */
-.bp-ex__part--go { position: relative; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.bp-ex__part--go { position: relative; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-shadow: inherit; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 .bp-ex__part--go .chamfer { --chamfer-line: var(--bp-cyan); }
 .bp-ex__part--go:active .chamfer, .bp-ex__part--go:focus-visible .chamfer { --chamfer-line: #fff; }
 .bp-ex__part--go:focus-visible { outline: none; }

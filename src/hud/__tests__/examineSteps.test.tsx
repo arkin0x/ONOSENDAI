@@ -131,6 +131,34 @@ describe('the way back', () => {
     await m.unmount()
   })
 
+  it('the focus lands on the tile it was left by, in the list or in a layer; on none where that tile opens nothing any more', async () => {
+    // The strip's own search, which a host here has not: its tiles in order, each telling when it takes the focus.
+    let focused: Host | null = null
+    const under = (h: Host): Host[] => h.children.flatMap((c) => (typeof c === 'string' ? [] : [c, ...under(c)]))
+    Object.defineProperty(Object.prototype, 'querySelectorAll', { configurable: true, value(this: Host) {
+      return under(this).filter((h) => /^bp-ex__part( |$)/.test(String(h.props.className))).map((h) => Object.assign(h, { tagName: h.type.toUpperCase(), focus: () => { focused = h } }))
+    } })
+    try {
+      const ship = await card(SAILFIN.cardId), coil = await card('game:coil'), thruster = await card('game:thruster')
+      hold(ship, coil, thruster)
+      const m = await open(ship)
+      const leaveBy = async (t: Host): Promise<void> => { (t.props.onClick as (e: unknown) => void)({ currentTarget: t }); await settled() }
+      for (const n of [0, 1]) {
+        await leaveBy(parts(m, 'Thruster')[n]!)
+        expect(focused).toBeNull()
+        await press(back(m))
+        expect(focused).toBe(parts(m, 'Thruster')[n])
+        focused = null
+      }
+      await leaveBy(parts(m, 'Thruster')[0]!)
+      hold(ship, coil)
+      await settled()
+      expect(titles(m)).toEqual(['The Sailfin'])
+      expect(focused).toBeNull()
+      await m.unmount()
+    } finally { delete (Object.prototype as { querySelectorAll?: unknown }).querySelectorAll }
+  })
+
   it('your own blueprint comes back in the view it was left in, MAKER or FINDER', async () => {
     const coil = await card('game:coil'), arr = one(COIL, 42)
     const mine = { ...(await card('game:strut', arr)), rowKey: `${me}/mine`, source: 'made', secret: makerSecret(arr, new Uint8Array(32)) } as BlueprintCard

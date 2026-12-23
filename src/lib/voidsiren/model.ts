@@ -458,7 +458,9 @@ function floral(k: Kit, far: boolean): void {
   // ---- the plant. One stem a side: it coils at the foot, runs up the long side in a slow wave, climbs past the head
   // and arches over to meet its twin in the middle, where the hand takes it ----
   const per = far ? 2 : lush ? 4 : 5, sides = far ? 4 : 6
-  const R = 0.15, cz = -4.14, PX = [-0.43, 0, 0.43], CY = 0.2
+  const R = 0.15, cz = -4.14, CY = 0.2
+  // The three pearls stand as a triangle on its point, every side the same. The low notes light the left one, the middle ones the point, the high ones the right (the notes, not where they hang).
+  const SIDE = 0.5, PZ = cz - SIDE * Math.sqrt(3) / 2, PEARLS: P2[] = [[-SIDE / 2, PZ], [0, cz], [SIDE / 2, PZ]]
   const stems: Vector3[][] = []
   for (const sx of [-1, 1]) {
     const P = (x: number, y: number, z: number): Vector3 => V(sx * x, y, z)
@@ -551,17 +553,20 @@ function floral(k: Kit, far: boolean): void {
         archLeaf(p, bi, 0.62, 0.17, 0.034, sd, PV(0.5 + f * 2)) }
       for (const [f, sz] of [[0.55, 0.9]]) { const { p } = along(climb, f); bloom(p.add(V(0, 0.02, 0)), sz, f * 7) }
     }
-    // The garland: a branch leaves the stem beside the head and runs in under the three blossoms.
-    const gi = iAt(-4.75), g0 = stem[gi], g1 = stem[iAt(-4.52)]
-    vine(k, [g0, g1, P(0.76, 0.17, -4.3), P(0.52, CY - 0.03, -4.15), P(0.22, CY - 0.03, -4.18), P(0, CY - 0.03, -4.2)], (t) => 0.04 - 0.008 * t, 7, PV(0.6), per)
+    // The garland: a branch leaves the stem beside the head, runs in under the blossom on its side and on down the
+    // triangle's side to the one at the point, where it meets its twin.
+    const g0 = stem[iAt(-4.75)], g1 = stem[iAt(-4.52)]
+    vine(k, [g0, g1, P(0.76, 0.17, -4.32), P(0.56, CY - 0.03, -4.36), P(0.36, CY - 0.03, -4.5), P(0.2, CY - 0.03, -4.5), P(0.08, CY - 0.03, -4.36), P(0.02, CY - 0.03, -4.22), P(0, CY - 0.03, cz)], (t) => 0.04 - 0.008 * t, 7, PV(0.6), per)
   }
   stoneHandle(k, 0.98, -5.74, stems, far)
 
   // ---- the pearls belong to the plant: each sits in an open blossom on the garland ----
-  PX.forEach((x, i) => {
-    const c = V(x, CY, cz)
-    const py = blossom(k, c, R, lush ? 10 : 6, lush ? 0.6 : 0.5, 0.2 + i * 0.3, i * 0.26)
-    k.add(new SphereGeometry(R, far ? 10 : 20, far ? 7 : 12), { c: [0.95, 0.925, 0.89], rough: 0.04, kind: 1, phase: 0.2 + i * 0.3, emit: 0.1 }, T(x, py, cz), PART.pearl + i)
+  PEARLS.forEach(([x, z], i) => {
+    const c = V(x, CY, z), n = lush ? 10 : 6
+    // Each blossom turns a short petal to the middle of the three, so the long ones never pile up there.
+    const spin = Math.atan2(cz - SIDE / Math.sqrt(3) - z, -x) - Math.PI / 2 - (Math.PI * 2) / n
+    const py = blossom(k, c, R, n, lush ? 0.6 : 0.5, 0.2 + i * 0.3, spin)
+    k.add(new SphereGeometry(R, far ? 10 : 20, far ? 7 : 12), { c: [0.95, 0.925, 0.89], rough: 0.04, kind: 1, phase: 0.2 + i * 0.3, emit: 0.1 }, T(x, py, z), PART.pearl + i)
   })
 }
 

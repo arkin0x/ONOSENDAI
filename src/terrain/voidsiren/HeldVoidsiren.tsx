@@ -36,9 +36,9 @@ import { KEYS, LOWEST, TINES } from '../../lib/voidsiren/notes'
 import { bakeSky, glowMaterial, newMoving, noiseTexture, voidsirenMaterials } from '../../lib/voidsiren/material'
 import { VOIDSIREN_CAMERA, aimCamera, swayAt, tineLines, type Box, type Room } from '../../lib/voidsiren/pose'
 import { Strum, type Point } from '../../lib/voidsiren/strum'
-import { hush, pluckTine, voiceOpen, wakeVoice } from '../../lib/voidsiren/voice'
+import { hush, keepVoice, pluckTine, voiceOpen } from '../../lib/voidsiren/voice'
 import VoidsirenLight, { lightNote, lightOut } from './VoidsirenLight'
-import { VoidsirenPads } from './VoidsirenPads'
+import { VoidsirenPads, nextFrame } from './VoidsirenPads'
 import './voidsiren.css'
 
 /** How fast a tine's light goes, a second: gone in about two. */
@@ -60,12 +60,13 @@ const ROW_END = Math.max(...TINE_ROW.map((t) => Math.abs(t.x)))
 /** How long a note can be heard, echo and all, s: the lowest and the highest. */
 const HEARD = [2.9, 1.6] as const
 
-/** Pluck a tine: heard, lit and trembling, now or `later` ms from now. */
+/** Pluck a tine: heard, lit and trembling, now or `later` ms from now. The sound goes first and alone: a phone at rest
+ *  has only so much ready, so everything drawn for it waits for the next frame. */
 function pluck(index: number, later = 0): void {
+  pluckTine(index, later / 1000)
   rung[index] = performance.now() + later
   rings++
-  pluckTine(index, later / 1000)
-  lightNote(LOWEST + index, TINE_ROW[index].x / ROW_END, HEARD[0] + ((HEARD[1] - HEARD[0]) * index) / (TINES - 1))
+  nextFrame(() => { if (useVoidsiren.getState().playing) lightNote(LOWEST + index, TINE_ROW[index].x / ROW_END, HEARD[0] + ((HEARD[1] - HEARD[0]) * index) / (TINES - 1)) })
 }
 
 /** The glows' quads: one along each tine, one round each small light. */
@@ -254,7 +255,7 @@ function Playing({ box, el, near, onNear }: { box: Box | null; el: Element | nul
   const close = useCallback(() => raiseVoidsiren(false), [])
   // As a modal: walking stops as it opens, and the keys and the controls stand down (hooks/useEscape.ts, store/walkInput.ts).
   useEscape('modal', true, close)
-  useEffect(() => { wakeVoice() }, [])
+  useEffect(() => keepVoice(), [])
   // A thumb on the tines is never the phone's to scroll or go back a page with.
   const pane = useRef<HTMLDivElement>(null)
   useEffect(() => {

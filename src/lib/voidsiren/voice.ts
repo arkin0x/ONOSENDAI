@@ -38,6 +38,8 @@ const OWN_VOICE: TineVoice = firstVoiceAsked ? FIRST_VOICE : VOID_VOICE
 let voice = OWN_VOICE
 let open: { ac: AudioContext; v: OpenVoice; until: number } | null = null
 let look: ReturnType<typeof setInterval> | null = null
+/** Whether it is being played on: then it stays open between notes, so a note after a rest finds everything running. */
+let kept = false
 /** How many times it has been hushed: a note still waiting for the browser to let sound out is not played after one. */
 let hushes = 0
 
@@ -50,7 +52,7 @@ function ready(ac: AudioContext): NonNullable<typeof open> {
   if (open && open.ac !== ac) hush()
   if (!open) {
     open = { ac, v: voice.open(ac, ac.destination), until: 0 }
-    look = setInterval(() => { if (!sfxAllowed() || (open && open.until > 0 && open.ac.currentTime > open.until)) hush() }, LOOK_MS)
+    look = setInterval(() => { if (!sfxAllowed() || (!kept && open && open.until > 0 && open.ac.currentTime > open.until)) hush() }, LOOK_MS)
     if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', hiddenPage)
   }
   return open
@@ -66,6 +68,13 @@ export function wakeVoice(): void {
     const o = ready(ac)
     o.until = Math.max(o.until, ac.currentTime + voice.tail)
   } catch { /* no audio here */ }
+}
+
+/** Open for as long as it is played on; what is returned lets it go again, once its last note has rung out. */
+export function keepVoice(): () => void {
+  kept = true
+  wakeVoice()
+  return () => { kept = false }
 }
 
 /** Pluck one tine now, or `later` seconds from now (the tines of a strum come one after another). Each note comes a hair different in loudness and time, as a thumb plays it. */

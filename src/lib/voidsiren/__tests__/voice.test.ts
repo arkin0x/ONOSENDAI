@@ -14,7 +14,7 @@ vi.mock('../../audioWake', () => ({
 }))
 vi.mock('../../sfx', () => ({ sfxAllowed: () => gate.allowed }))
 
-import { hush, pluckTine, setTineVoice, voiceOpen, wakeVoice } from '../voice'
+import { hush, keepVoice, pluckTine, setTineVoice, voiceOpen, wakeVoice } from '../voice'
 
 const plucked: number[] = []
 let closed = 0
@@ -61,6 +61,17 @@ describe('when the Voidsiren may be heard', () => {
     wakeVoice()
     expect(voiceOpen()).toBe(true)
     ac.currentTime = 12.5
+    vi.advanceTimersByTime(300)
+    expect(closed).toBe(1)
+    expect(voiceOpen()).toBe(false)
+  })
+  it('played on: open through a long rest, let go of once it is put down and has rung out', () => {
+    const down = keepVoice()
+    pluckTine(4)
+    ac.currentTime = 60
+    vi.advanceTimersByTime(300)
+    expect(voiceOpen()).toBe(true)
+    down()
     vi.advanceTimersByTime(300)
     expect(closed).toBe(1)
     expect(voiceOpen()).toBe(false)

@@ -21,11 +21,14 @@ const PADS: readonly Pad[] = [false, true].flatMap((upper) => {
   })
 })
 
+/** What is drawn for a note, once its sound is on its way. */
+export const nextFrame = (draw: () => void): void => { if (typeof requestAnimationFrame === 'function') requestAnimationFrame(draw); else draw() }
+
 /** `light` is given the way to light a note's pads, for one played on its tines or with a key. */
 export function VoidsirenPads({ onNote, light }: { onNote: (note: number) => void; light: MutableRefObject<((note: number) => void) | null> }): JSX.Element {
   // How often each note was struck, so its light starts over each time.
   const [struck, setStruck] = useState<readonly number[]>(() => new Array<number>(TINES).fill(0))
-  const strike = useCallback((note: number): void => setStruck((s) => s.map((n, i) => (i === note ? n + 1 : n))), [])
+  const strike = useCallback((note: number): void => nextFrame(() => setStruck((s) => s.map((n, i) => (i === note ? n + 1 : n)))), [])
   useEffect(() => { light.current = strike; return () => { light.current = null } }, [light, strike])
   const play = (note: number): void => { onNote(note); strike(note) }
   return (

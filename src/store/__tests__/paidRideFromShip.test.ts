@@ -186,16 +186,20 @@ describe('a ride paid with an invoice, begun in a ship\'s seat', () => {
     useCyberspace.setState({ signEvent: async () => { throw new Error('user rejected') } })
     try {
       press(100, 105)
-      await soon(() => expect(useToast.getState().failure).toMatchObject({ label: 'YOUR RIDE DID NOT HAPPEN', meta: 'It was not signed. It is paid for and kept: RESUME finishes it.' }))
+      await soon(() => expect(useToast.getState().failure).toMatchObject({ label: 'NOT SIGNED', meta: 'It is paid for and kept.' }))
     } finally { useCyberspace.setState({ signEvent: real }) }
     resumePaidRide()
     await soon(() => expect(rides()).toBe(1))
     expect({ said: useToast.getState().failure, charged: hosaka.charges }).toEqual({ said: null, charged: 1 })
   })
 
-  it('a ride proved here that fails is said', () => {
+  it('a ride proved here that fails once it has begun is said', () => {
     useRideRun.setState({ error: 'The line is not synced past the destination yet.' })
-    expect(useToast.getState().failure).toMatchObject({ label: 'YOUR RIDE DID NOT HAPPEN' })
+    expect(useToast.getState().failure).toBeNull()
+    useRideRun.setState({ error: null, progress: { done: 1, total: 5, etaMs: null, price: null } as never })
+    useRideRun.setState({ error: 'a worker stopped' })
+    expect(useToast.getState().failure).toMatchObject({ label: 'YOUR RIDE DID NOT HAPPEN', meta: 'This device did not finish it. Nothing was charged.' })
+    useRideRun.setState({ error: null, progress: null })
   })
 
   it('CANCEL while an earlier payment is being credited: the bar says BOARDED, and the ride costs sats only when RIDE is pressed again', async () => {

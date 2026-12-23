@@ -79,16 +79,36 @@ for (const { name, ...opts } of SCREENS) {
 
   const read = () => page.evaluate((sels) => {
     const seen = (e) => { const c = getComputedStyle(e), r = e.getBoundingClientRect(); return c.visibility !== 'hidden' && c.display !== 'none' && Number(c.opacity) > 0.05 && r.width > 0 && r.height > 0 }
-    const line = document.querySelector('.failureline .hyperbar')
+    const line = document.querySelector('.failurecard')
     if (!line || !seen(line)) return { words: null, over: [], cut: false }
     const a = line.getBoundingClientRect()
     const over = sels.filter((s) => [...document.querySelectorAll(s)].filter(seen).some((e) => { const b = e.getBoundingClientRect(); return Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1 }))
     // What a finger would touch in the middle of it: the words themselves, nothing laid over them.
+    const mid = a.left < innerWidth / 2 + 20 && a.right > innerWidth / 2 - 20 && a.top < innerHeight / 2 + 20 && a.bottom > innerHeight / 2 - 20
+    if (mid) over.push('the middle of the screen')
+    const text = line.querySelector('.failurecard__text')
+    if (text.scrollHeight > line.clientHeight - 8 || text.scrollWidth > text.clientWidth + 1) over.push('its own edge')
     const top = document.elementFromPoint((a.left + a.right) / 2, (a.top + a.bottom) / 2)
     return { words: line.innerText.replace(/\s+/g, ' '), over, cut: a.left < 0 || a.top < 0 || a.right > innerWidth || a.bottom > innerHeight, covered: !line.contains(top), box: [a.left, a.top, a.width, a.height].map(Math.round) }
   }, CONTROLS)
+  /** Where every control and chip stands: the same with the card up and away. */
+  const places = () => page.evaluate((sels) => sels.flatMap((s) => [...document.querySelectorAll(s)].map((e) => { const r = e.getBoundingClientRect(); return `${s} ${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)}x${Math.round(r.height)}` })), CONTROLS)
+  /** Read once nothing slides any more: the browser here draws a frame or two a second. */
+  const settled = async () => {
+    let was = ''
+    for (let i = 0; i < 12; i++) { const now = JSON.stringify([await places(), (await read()).box]); if (now === was) return; was = now; await page.waitForTimeout(700) }
+  }
   const shot = async (label, want) => {
+    await settled()
     const r = await read()
+    const up = await places()
+    const held = await page.evaluate(() => { const t = window.__m.toast, f = t.getState().failure; t.setState({ failure: null }); return f })
+    await settled()
+    const away = await places()
+    // Put back as it came, its 30 s from now: a picture here can take that long.
+    await page.evaluate((f) => window.__m.toast.setState({ failure: f }), held)
+    await settled()
+    say(JSON.stringify(up) === JSON.stringify(away), `${label}: nothing moves as it comes and goes ${up.filter((x) => !away.includes(x)).join(' | ')}`)
     await page.screenshot({ path: `${OUT}/${name}-${label}.png`, timeout: 120000 })
     say(want.test(r.words ?? ''), `${label}: "${r.words}" ${JSON.stringify(r.box)}`)
     say(!r.cut && !r.covered && r.over.length === 0, `${label}: whole, and on nothing else ${r.over.join(' ')}${r.cut ? ' cut' : ''}${r.covered ? ' covered' : ''}`)
@@ -100,7 +120,8 @@ for (const { name, ...opts } of SCREENS) {
     return s.rideViaHosaka({ previousId: s.prevEventId, fromHeight: 100, toHeight: 105, toCoordHex: s.coordHex(), estSeconds: null })
   })
 
-  const RIDE = /^YOUR RIDE DID NOT HAPPEN.*back on your HOSAKA balance/i
+  if (!process.env.NO_RIDE) {
+  const RIDE = /^YOUR RIDE DID NOT HAPPEN.*Your sats are back on your HOSAKA balance/i
   say((await ride()) === false, 'the ride failed at HOSAKA')
   await page.waitForTimeout(2000); await shot('ride-1-after-2s', RIDE)
   await page.waitForTimeout(4000); await shot('ride-2-after-6s', RIDE)
@@ -113,18 +134,32 @@ for (const { name, ...opts } of SCREENS) {
   await ride()
   await page.waitForTimeout(2000); await shot('ride-5-chips-folded', RIDE)
   await page.locator('.chipfold').first().click()
+  }
   const fresh = () => page.evaluate(() => { const M = window.__m; M.toast.setState({ toast: null, failure: null }); const c = M.cs.getState(); M.cs.setState({ plan: null, pendingTarget: null, cloud: { ...c.cloud, status: 'idle', job: null, message: null, rideError: null } }) })
 
   await fresh()
-  await page.evaluate(() => { const M = window.__m; M.view.openFreeView(); const s = M.cs.getState(); M.cs.setState({ cursor: { ...s.position, x: s.position.x ^ (1n << 12n) }, plane: s.headPlane }) })
+  // Beside a wall only HOSAKA crosses, as the tests' lineUp: the very next move is a paid one.
+  await page.evaluate(async () => {
+    const M = window.__m
+    M.view.openFreeView()
+    M.cal.setState({ status: 'measured', hopHeight: 12, sidestepHeight: 12 })
+    const s = M.cs.getState(), from = { ...s.position, x: ((s.position.x >> 13n) << 13n) + 4095n }
+    // Nothing signed yet, so the move starts here.
+    M.cs.setState({ position: from, cursor: { ...from, x: from.x ^ (1n << 12n) }, plane: s.headPlane })
+  })
   await page.waitForTimeout(4000)
-  await page.evaluate(() => window.__m.cs.getState().commit())
+  // The full bar of HOP HERE opens HOSAKA's card; PAY there is this commit.
+  console.log(JSON.stringify(await page.evaluate(async () => { window.__m.cal.setState({ status: 'measured', hopHeight: 12, sidestepHeight: 12 }); const s = window.__m.cs.getState(); await s.commit(); const n = window.__m.cs.getState(); return { plan: n.plan && { status: n.plan.status, message: n.plan.message, cloud: n.plan.summary.cloudSteps }, cloud: n.cloud.status, said: n.cloud.message, proof: n.proof.status, why: n.proof.message, hop: window.__m.cal.getState().hopHeight } })))
   await page.waitForFunction(() => window.__m.toast.getState().failure !== null || window.__m.cs.getState().plan?.status === 'failed', null, { timeout: 30000 }).catch(() => {})
-  await page.waitForTimeout(2000); await shot('hop-here', /^YOUR MOVE DID NOT HAPPEN.*back on your HOSAKA balance/i)
+  await page.waitForTimeout(2000); await shot('hop-here', /^YOUR MOVE DID NOT HAPPEN.*Your sats are back on your HOSAKA balance/i)
 
   await fresh()
   await page.evaluate(() => { const M = window.__m, s = M.cs.getState(); return s.buyRegionKey({ ...s.position }, s.headPlane, 13).then((r) => r.ok) })
-  await page.waitForTimeout(2000); await shot('region-key', /^THE KEY WAS NOT BOUGHT.*back on your HOSAKA balance/i)
+  await page.waitForTimeout(2000); await shot('region-key', /^THE KEY WAS NOT BOUGHT.*Your sats are back on your HOSAKA balance/i)
+  // The quiet line of a signature you declined yourself: its words are the tests' (hosakaPaid.test.ts), drawn here only for its look.
+  await fresh()
+  await page.evaluate(() => window.__m.toast.getState().fail({ about: 'move', label: 'NOT SIGNED', meta: 'It is paid for and kept.', mark: 'hosaka', ms: 60000, resume: true }))
+  await page.waitForTimeout(1000); await shot('not-signed-drawn', /^NOT SIGNED It is paid for and kept. RESUME/)
   await ctx.close()
 }
 await browser.close()

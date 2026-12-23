@@ -87,15 +87,14 @@ function RideBar(): JSX.Element | null {
   const path = useRideRun((s) => s.path)
   // Being planned or sent to HOSAKA, before there is a job.
   const hosaka = useRideRun((s) => s.hosaka)
-  // A ride that failed leaves you boarded: its reason, in the words the panel uses.
-  const runError = useRideRun((s) => s.error)
   const kept = useRideKept()
   const line = rideLineOf({ transit, cloud }, { progress, path, hosaka }, kept)
   const paid = line.end === 'FORFEIT'
   // One button, EXIT then CANCEL as a ride starts: an EXIT? armed before is forgotten, never a one-press CANCEL.
   const { armed, press } = useTwoPress(endRide, undefined, line.end)
   if (!line.moving && transit === null && !paid) return null
-  const why = line.moving ? null : (paid ? rideCapabilityIssue() : null) ?? runError ?? cloud.rideError
+  // Why it stopped is the card's to say (hud/FailureLine.tsx): one failure, one message. Here only what keeps RESUME from working.
+  const why = paid ? rideCapabilityIssue() : null
   const pct = line.share === null ? null : Math.round(line.share * 100)
   return (
     <div className="ridebar-line">
@@ -109,7 +108,6 @@ function RideBar(): JSX.Element | null {
               <span className="hyperbar__fill" style={line.share === null ? undefined : { transform: `scaleX(${line.share})` }} />
             </span>
           )}
-          {!paid && why && <span className="hyperbar__meta is-why">{why}</span>}
         </span>
         {paid && <button className="hyperbar__end chamfered" onClick={resumePaidRide}>RESUME</button>}
         <button className={`hyperbar__end${paid ? ' is-quiet chamfered' : ''}${armed ? ' is-armed' : ''}`} title={line.moving && cloud.job?.action === 'ride' ? 'Unpaid, nothing is charged; paid, the job is kept for RESUME' : undefined} onClick={press}>{line.end}{armed ? '?' : ''}</button>

@@ -20747,16 +20747,56 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    The stack's own 8px alone would put the chip's top inside that tap area. */
 .shardoffer-line,
 .ridebar-line,
-.failureline,
 .blockchip-line {
   display: flex;
   margin-top: 7px;
   pointer-events: none;
   max-width: min(320px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px)));
 }
-/* What did not happen, and where the money is: whole sentences, on as many lines as they take. */
-.failureline .hyperbar { pointer-events: auto; min-width: 0; }
-.failureline .hyperbar__meta { white-space: normal; color: #fff; }
+/* ---------- What did not happen (hud/FailureLine.tsx) ----------
+   No room of its own in the stack: nothing moves for it. Its box is one of cardPlace's sizes, whatever the words. */
+.failureline {
+  display: flex;
+  width: 0;
+  height: 0;
+  /* Less the stack's gap (8px): what follows stands where it did without this line. */
+  margin: 7px 0 -15px;
+  pointer-events: none;
+}
+.instruments > .failureline.is-moved { translate: none; transition: none; }
+.failureline.is-moved > .failurecard { translate: var(--card-dx) var(--card-dy); }
+.failurecard {
+  box-sizing: border-box;
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: var(--card-w);
+  height: var(--card-h);
+  padding: 8px 10px;
+  letter-spacing: 0.02em;
+  pointer-events: auto;
+}
+.failurecard__mark { flex: none; width: 18px; height: auto; }
+.failurecard__text { flex: 1 1 auto; min-width: 0; padding-right: 32px; }
+.failurecard__text > p { margin: 0; color: #fff; }
+.failurecard__what { font-size: 10px; font-weight: 700; letter-spacing: 0.06em; line-height: 14px; }
+.failurecard__why { margin-top: 3px; font-size: 11px; line-height: 14px; }
+.failurecard .modal-close { position: absolute; top: 8px; right: 8px; color: #fff; }
+.failurecard__act {
+  --chamfer: 6px;
+  --fill: #dfe7ee;
+  margin-top: 6px;
+  min-height: 26px;
+  padding: 0 12px;
+  border: 0;
+  font: 700 10px/1 var(--mono);
+  letter-spacing: 0.14em;
+  color: #04101a;
+  background: #dfe7ee;
+  cursor: pointer;
+}
 /* ---------- Sprites: the OPEN chip's dot and a sprite's card (hud/SpriteOfferChip.tsx, hud/SpriteModal.tsx) ----------
    A sprite is a light, so its mark is one: a dot of its own colour (--sprite, hud/spriteLook.ts) with a soft halo, the
    ember the scene draws (scene/sprites/spriteLights.ts). On the chip it stands where a shard's pyramid does. */

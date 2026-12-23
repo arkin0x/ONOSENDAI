@@ -87,7 +87,8 @@ import { isBroadcast, reloadBroadcast } from './lib/tv/broadcast'
 import { parseDemoRoute } from './lib/demoRoute'
 import { startWorkshopRoute } from './lib/workshopRoute'
 import { restoreAfterUnfinishedTour, useDemo } from './store/useDemo'
-import { FailureLine, ToastChip } from './hud/ToastChip'
+import { FailureLine } from './hud/FailureLine'
+import { ToastChip } from './hud/ToastChip'
 import './store/saidFailure'
 import { BlueprintUnlockExamine, BlueprintUnlockLine, useBlueprintUnlockWatch } from './hud/BlueprintUnlockChip'
 import { PinnedBlueprint } from './hud/blueprint/PinnedBlueprint'
@@ -737,8 +738,6 @@ export default function App(): JSX.Element {
           )}
           {/* A ride of yours: how far it is, or RIDE PAID, with its ways out (hud/HyperspaceBar.tsx). Folded or not. */}
           <RideBarLine />
-          {/* A ride, a paid move or a key that did not happen. Folded or not, and no other toast takes its place. */}
-          <FailureLine />
           {/* OPEN and a shard's name after a tap on it (hud/ShardOfferChip.tsx): the stack's last line, under the arrow,
               folded or not, where its coming and going moves nothing. */}
           <ShardOfferLine />
@@ -746,6 +745,8 @@ export default function App(): JSX.Element {
               foot, as the OPEN chip, so its coming and going moves nothing (hud/LineScrubber.tsx BlockHyperspaceLine).
               Where the line scrubber is drawn: not in BUILD, the /demo tour, region mode or the tutorial. */}
           {!building && !touring && !regionOn && !tutorialActive && <BlockHyperspaceLine />}
+          {/* A ride, a paid move or a key that did not happen. Folded or not, and it moves nothing (hud/FailureLine.tsx). */}
+          <FailureLine />
           {/* A blueprint just earned: its picture, its name and OPEN, until opened or put away (hud/BlueprintUnlockChip.tsx).
               The stack's very last line, under the arrow and both lines above, folded or not: its coming and going
               moves no chip, arrow or line (owner rule: no layout jumps). */}

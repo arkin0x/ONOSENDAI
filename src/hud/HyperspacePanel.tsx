@@ -14,6 +14,7 @@
  * HyperspaceBar subscribe to it.
  */
 
+import { useToast } from '../store/useToast'
 import { useEffect, useMemo, useState } from 'react'
 import { Cloud, Cpu } from 'lucide-react'
 import { PayTerms } from './ui/PayTerms'
@@ -641,6 +642,8 @@ export function RideHosakaButton({ c, held = false }: { c: RideControls; held?: 
  */
 export function RideReasons({ c, compact = false }: { c: RideControls; compact?: boolean }): JSX.Element {
   const { inGame, noMove, progress, rideIssue, zeroRide, onLine, ready, sync, destination, tapPicks, ownChain, atStop, line, rideError, hosakaRiding, cloud } = c
+  // While the card says it (hud/FailureLine.tsx), it is not said here too.
+  const said = useToast((s) => s.failure?.about === 'ride')
   return (
     <>
       {/* A dead button that never says why reads as broken. One line names
@@ -685,8 +688,8 @@ export function RideReasons({ c, compact = false }: { c: RideControls; compact?:
         <p className="hyper__why">ON THE LINE AT BLOCK {line!.fromHeight}: PICK A BLOCK AND RIDE, OR HOP TO LEAVE</p>
       )}
       {sync.error && <p className="notice">{sync.error}</p>}
-      {rideError && <p className="notice">{rideError}</p>}
-      {!hosakaRiding && cloud.rideError && <p className="notice">{cloud.rideError}</p>}
+      {!said && rideError && <p className="notice">{rideError}</p>}
+      {!said && !hosakaRiding && cloud.rideError && <p className="notice">{cloud.rideError}</p>}
     </>
   )
 }

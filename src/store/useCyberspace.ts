@@ -221,7 +221,7 @@ import { chainStopOf, onV1HopList, relayFreezeOf, respawnPointOf } from '../lib/
 import { moveStepOf } from '../lib/buildCursor'
 import { targetColor, type CyberTarget } from '../lib/targets'
 import { useSecrets } from './useSecrets'
-import { BRIEF_TOAST_MS, useToast } from './useToast'
+import { BRIEF_TOAST_MS, KEY_FAILED, MOVE_FAILED, NOT_SIGNED, PAID_KEPT, QUIET_MS, RIDE_FAILED, UNUSED_SATS, useToast } from './useToast'
 import { useChainUi } from './useChainUi'
 import type { SelfCrypto } from '../lib/muteList'
 import { forgetUnsent, grownFrom, unsentOf } from '../lib/unsent'
@@ -4404,9 +4404,13 @@ const NOTHING_CHARGED = 'Nothing was charged.'
 /** While an invoice made here may have been paid. */
 const PAYMENT_SAFE = 'If you paid, your payment is safe: it will be credited.'
 /** The job was charged, and what it gave could not be used. */
-const PAID_JOB = 'HOSAKA was paid for this job.'
-/** A paid ride whose proof is good, and still waits for you. */
-const RIDE_KEPT = 'It is paid for and kept: RESUME finishes it.'
+const PAID_JOB = 'Your sats were spent on it.'
+/** The job failed, and HOSAKA gave back what it took. */
+const SATS_BACK = 'Your sats are back on your HOSAKA balance.'
+/** The signer did not sign. */
+class UnsignedError extends Error {}
+/** Why nothing came of it: you, or your signer, did not sign. */
+const UNSIGNED = 'unsigned'
 /** HOSAKA will not run the job, and gave back what it had taken. */
 const ON_BALANCE = 'Your sats are on your HOSAKA balance.'
 /** What a new paid cloud job is refused with while a kept one would be written over. */
@@ -5757,24 +5761,30 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     return got.credited > 0 && id === requestId ? again() : job
   }
 
-  /** A paid step that did not finish, said where it is seen with every panel shut (owner, 2026-12-23). `money` says where the money is. */
+  /** A paid step that did not finish, said where it is seen with every panel shut (owner, 2026-12-23; hud/FailureLine.tsx). `money` says where the money is. */
   const sayUnfinished = (what: 'MOVE' | 'RIDE' | 'KEY', err: unknown, money: string, owner: string): void => {
     if (get().identity.pubkey !== owner) return
     const code = err instanceof HosakaError || err instanceof CloudFlowError ? err.code : null
+    const unsigned = err === UNSIGNED || code === 'sign_failed'
     const why = typeof err === 'string' ? err : code === 'network' ? 'HOSAKA could not be reached.'
-      : code === 'sign_failed' || code === 'sign_timeout' ? 'Your signer did not sign for it.'
-        : code === 'invoice_expired' ? 'The invoice ran out.' : 'HOSAKA did not finish it.'
+      : code === 'sign_timeout' ? 'Your signer did not answer.'
+        : code === 'invoice_expired' ? 'The invoice ran out.'
+          : code === 'head_moved' ? 'Your chain moved first.' : 'HOSAKA did not finish it.'
     useToast.getState().fail({
-      label: what === 'KEY' ? 'THE KEY WAS NOT BOUGHT' : `YOUR ${what} DID NOT HAPPEN`,
-      meta: `${why} ${money}`,
+      about: what === 'RIDE' ? 'ride' : what === 'KEY' ? 'key' : 'move',
+      label: unsigned ? NOT_SIGNED : what === 'KEY' ? KEY_FAILED : what === 'RIDE' ? RIDE_FAILED : MOVE_FAILED,
+      meta: unsigned ? money : `${why} ${money}`,
       mark: 'hosaka',
+      ...(unsigned ? { ms: QUIET_MS } : {}),
+      // A ride's RESUME is on its bar (hud/HyperspaceBar.tsx).
+      resume: what === 'MOVE' && money === PAID_KEPT,
     })
   }
 
   /** A top-up that failed: said the same way, when an invoice may have been paid. */
   const sayTopUpUnfinished = (owner: string): void => {
     if (get().identity.pubkey !== owner || moneyBeforeInvoice(owner) !== PAYMENT_SAFE) return
-    useToast.getState().fail({ label: 'YOUR SATS ARE NOT ON YOUR BALANCE YET', meta: PAYMENT_SAFE, mark: 'hosaka' })
+    useToast.getState().fail({ about: 'balance', label: 'YOUR SATS ARE NOT ON YOUR BALANCE YET', meta: PAYMENT_SAFE, mark: 'hosaka' })
   }
 
   /** Where the money is while a route or a top-up is being paid for: nothing is charged yet, and an open payment made here is still to be credited. */
@@ -5783,20 +5793,24 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
 
   /** Where the money is after a job stopped, from how far that job had come: no other payment of theirs is spoken of. */
   const moneyAfter = (err: unknown, at: PendingCloudJob, kept: boolean): string => {
+    // Its invoice came in after your chain had moved: it was not started.
+    if (err instanceof CloudFlowError && err.code === 'head_moved') return ON_BALANCE
     if (err instanceof HosakaError && err.jobNotRunnable) return ON_BALANCE
     if (at.stage === 'awaiting_payment') return openCloudDeposits(at.pubkey).some((d) => d.depositId === at.deposit?.depositId) ? PAYMENT_SAFE : NOTHING_CHARGED
-    if (kept) return 'The job is kept: RESUME in CLOUD COMPUTE finishes it.'
+    if (kept) return PAID_KEPT
     // The order to start may have been taken although its answer was not a yes.
-    return at.stage === 'paid' ? 'What you paid is on your HOSAKA balance or was spent on this job.' : PAID_JOB
+    return at.stage === 'paid' ? 'Your sats are on your HOSAKA balance, or were spent on it.' : PAID_JOB
   }
 
   /** Where the money is when an order failed: refused, nothing was taken; once it may be with HOSAKA, only what is sure is said. */
   const moneyAfterSubmit = (err: unknown): string => {
+    // Your chain moved just after an earlier payment of yours came in: that is on the balance, and the ride was not started.
+    if (err instanceof CloudFlowError && err.code === 'head_moved') return ON_BALANCE
     if (!(err instanceof HosakaError)) return NOTHING_CHARGED
     if (err.jobNotRunnable) return ON_BALANCE
-    if (err.orderOut === 'repeat') return 'Do the same again to go on: it is not charged twice.'
-    if (err.orderOut === 'unsure') return 'It may have been charged: look at your HOSAKA balance before you try again.'
-    return 'Nothing was taken from your HOSAKA balance.'
+    if (err.orderOut === 'repeat') return 'Do it again: you are not charged twice.'
+    if (err.orderOut === 'unsure') return 'Look at your HOSAKA balance before you try again: it may be charged.'
+    return NOTHING_CHARGED
   }
 
   /** What a refusal that returned money left in the balance (400 job_not_runnable), noted at once. */
@@ -5986,7 +6000,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       if (err instanceof HosakaError && err.hopPaused) { routePause(describeCloudError(err), false, false); return }
       noteRefusalBalance(err, identity.pubkey)
       routeFail(describeCloudError(err))
-      sayUnfinished('MOVE', err, moneyAfterSubmit(err), identity.pubkey)
+      const money = moneyAfterSubmit(err)
+      sayUnfinished('MOVE', err, money === NOTHING_CHARGED && get().plan ? UNUSED_SATS : money, identity.pubkey)
       return
     } finally {
       if (cloudAbort === abort) cloudAbort = null
@@ -6089,7 +6104,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (job.status !== 'completed' && !keysPending(job)) {
       clearCloudJob(final.pubkey, final.jobId)
       cloudFail(`HOSAKA job failed: ${job.error ?? 'no reason given'}. The charge was refunded to your HOSAKA balance.`, false)
-      sayUnfinished('MOVE', null, 'What it cost is back on your HOSAKA balance.', final.pubkey)
+      sayUnfinished('MOVE', null, SATS_BACK, final.pubkey)
       return
     }
     // What it actually took, against what was estimated: TIME learns from it.
@@ -6181,6 +6196,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       const onDisk = loadCloudJob(final.pubkey)
       if (onDisk?.jobId === final.jobId) saveCloudJob({ ...onDisk, keysPending: true })
     }
+    const declines = signFailures.seq
     await get().finishProof(msg)
     if (!proofOnChain(get().events, msg)) {
       // Another identity is in hand now (a switch while the signer was
@@ -6190,10 +6206,15 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       // Refused because the head moved: the result is bound to a head that is
       // gone, so it is worthless and its record goes (the route, if any, was
       // planned again by finishProof).
-      if (get().prevEventId !== final.prevEventId) { cloudProofOrphaned(final.jobId, id === requestId); return }
+      if (get().prevEventId !== final.prevEventId) {
+        cloudProofOrphaned(final.jobId, id === requestId)
+        if (id === requestId && get().plan?.status !== 'running') sayUnfinished('MOVE', 'Your chain moved first.', PAID_JOB, final.pubkey)
+        return
+      }
       if (id !== requestId) return
       // The signer refused. The verified result is still good, so the record stays for RESUME.
       set({ cloud: { ...get().cloud, status: 'error', message: `${get().plan?.message ?? get().proof.message ?? 'Signing failed.'} The verified cloud result is kept.` } })
+      sayUnfinished('MOVE', signFailures.seq !== declines ? UNSIGNED : 'It could not be signed yet.', PAID_KEPT, final.pubkey)
       return
     }
     useToast.getState().show({ label: `CLOUD COMPUTE JOB COMPLETE - ${final.jobId.slice(0, 8)}`, meta: 'Thanks for using HOSAKA!', mark: 'hosaka' })
@@ -6403,7 +6424,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       // again names a new job under the same key, paid from that refund.
       clearCloudJob(final.pubkey, final.jobId)
       rideFail(`HOSAKA could not finish the ride: ${job.error ?? 'no reason given'}. The charge was refunded to your HOSAKA balance.`, false)
-      sayUnfinished('RIDE', null, 'What it cost is back on your HOSAKA balance.', record.pubkey)
+      sayUnfinished('RIDE', null, SATS_BACK, record.pubkey)
       return false
     }
 
@@ -6416,7 +6437,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       // broke): kept, never signed unchecked and never thrown away paid.
       if (id !== requestId) return false
       rideFail(`HOSAKA's ride proof could not be checked yet (${err instanceof Error ? err.message : String(err)}). It is kept: RESUME in the Cloud compute panel checks it and signs it once the line has synced.`, true)
-      sayUnfinished('RIDE', 'Its proof could not be checked yet.', RIDE_KEPT, record.pubkey)
+      sayUnfinished('RIDE', 'It could not be checked yet.', PAID_KEPT, record.pubkey)
       return false
     }
     if (id !== requestId) return false
@@ -6428,7 +6449,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       // height wins, and they persist across reloads), so it reads the same
       // copy and fails the same way until that copy is corrected.
       rideFail(`HOSAKA's ride proof disagrees with this device's copy of block ${check.disagreesAt}, so nothing was signed and you did not move, and the proof is kept. RESUME fails the same way until this device's copy of that block is corrected. Quote job ${final.jobId.slice(0, 8)} to HOSAKA for a refund.`, true)
-      sayUnfinished('RIDE', `Its proof and this device disagree about block ${check.disagreesAt}.`, 'It is paid for, and kept.', record.pubkey)
+      sayUnfinished('RIDE', 'It could not be checked on this device.', PAID_KEPT, record.pubkey)
       return false
     }
     if (failed.length > 0) {
@@ -6452,6 +6473,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     set({ proof: IDLE_PROOF, cloud: { ...get().cloud, message: 'Signing the hyperjump.' } })
     let landed = false
     let refusal: string | null = null
+    let unsigned = false
     try {
       landed = await get().completeRide({
         previousId: final.prevEventId,
@@ -6464,6 +6486,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
         mnHex: r.mn,
       }, () => id === requestId)
     } catch (err) {
+      unsigned = err instanceof UnsignedError
       refusal = err instanceof Error ? err.message : String(err)
     }
     if (!landed) {
@@ -6473,7 +6496,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       const moved = get().prevEventId !== final.prevEventId
       if (moved) clearCloudJob(final.pubkey, final.jobId)
       rideFail(`${refusal ?? 'The hyperjump was not signed.'}${moved ? '' : ' The checked ride proof is kept: RESUME in the Cloud compute panel signs it.'}`, !moved)
-      sayUnfinished('RIDE', moved ? 'Your chain moved first.' : 'It was not signed.', moved ? PAID_JOB : RIDE_KEPT, record.pubkey)
+      sayUnfinished('RIDE', moved ? 'Your chain moved first.' : unsigned ? UNSIGNED : 'It could not be signed yet.', moved ? PAID_JOB : PAID_KEPT, record.pubkey)
       return false
     }
     clearCloudJob(final.pubkey, final.jobId)
@@ -8721,7 +8744,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       // verify: no ride. Thrown with the words a hop's refusal uses, so the
       // Hyperspace panel shows it where the ride ran and keeps the
       // destination, instead of clearing it as if the ride had gone.
-      throw new Error(signingFailed(err, currentSigner.kind))
+      throw new UnsignedError(signingFailed(err, currentSigner.kind))
     }
     // A signature that comes after CANCEL or LEAVE moves nobody: a paid ride is still kept for RESUME.
     if (get().prevEventId !== prevEventId || !still()) return false
@@ -9497,11 +9520,11 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       const job = await creditThenOrder(client, await order(), owner, id, order)
       if (id !== requestId) return { ok: false, error: 'Superseded by another cloud job.' }
       if (typeof job.new_balance_msats === 'number') get().noteBalance(job.new_balance_msats, owner)
-      if (!job.poll_token) { set({ cloud: { ...get().cloud, ...idle } }); sayUnfinished('KEY', 'HOSAKA gave no way to follow it.', PAID_JOB, owner); return { ok: false, error: 'HOSAKA took the job but gave no way to follow it.' } }
+      if (!job.poll_token) { set({ cloud: { ...get().cloud, ...idle } }); sayUnfinished('KEY', null, 'Buy it again: you are not charged twice.', owner); return { ok: false, error: 'HOSAKA took the job but gave no way to follow it.' } }
       const paying = job.payment_required === true && job.deposit !== undefined
       if (job.payment_required === true && !paying) {
         set({ cloud: { ...get().cloud, ...idle } })
-        sayUnfinished('KEY', 'HOSAKA issued no invoice.', NOTHING_CHARGED, owner)
+        sayUnfinished('KEY', 'HOSAKA sent no invoice.', NOTHING_CHARGED, owner)
         return { ok: false, error: `HOSAKA wants ${Math.ceil((job.amount_due_msats ?? job.cost_msats) / 1000)} sats more than your balance holds and issued no invoice.` }
       }
       // Not persisted: a reload mid-purchase loses the job, not the money. A
@@ -9531,9 +9554,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       const done = outcome.job
       if (typeof done.new_balance_msats === 'number') get().noteBalance(done.new_balance_msats, owner)
       set({ cloud: { ...get().cloud, ...idle } })
-      const useless = (why: string, money: string): void => sayUnfinished('KEY', why, money, owner)
+      const useless = (why: string | null, money: string): void => sayUnfinished('KEY', why, money, owner)
       if (done.status !== 'completed' || !done.result) {
-        useless('HOSAKA could not compute it.', done.status === 'failed' ? 'What it cost is back on your HOSAKA balance.' : PAID_JOB)
+        useless(null, done.status === 'failed' ? SATS_BACK : PAID_JOB)
         return { ok: false, error: done.error ? `HOSAKA could not compute it: ${done.error}` : 'HOSAKA could not compute it.' }
       }
       recordJobExperience(outcome.record, height)
@@ -9698,11 +9721,13 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (typeof balanceNow === 'number') get().noteBalance(balanceNow, identity.pubkey)
     if (!job.poll_token) {
       rideFail('HOSAKA took the ride but gave no way to follow it. Ride again: the same ride names the same job.', false)
+      sayUnfinished('RIDE', null, 'Ride again: you are not charged twice.', identity.pubkey)
       return false
     }
     const paying = job.payment_required === true && job.deposit !== undefined
     if (job.payment_required === true && !paying) {
       rideFail(`HOSAKA wants ${satsOf(job.amount_due_msats ?? job.cost_msats)} sats more than your balance holds and issued no invoice.`, false)
+      sayUnfinished('RIDE', 'HOSAKA sent no invoice.', NOTHING_CHARGED, identity.pubkey)
       return false
     }
     const record = recordOf(job, job.poll_token)

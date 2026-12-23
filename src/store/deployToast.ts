@@ -17,7 +17,7 @@
  * stays. App installs it once (watchDeployToast).
  */
 
-import { BRIEF_TOAST_MS, useToast } from './useToast'
+import { BRIEF_TOAST_MS, keyFailedSince, useToast } from './useToast'
 import { movingId, useShards, type DeployPending } from './useShards'
 
 /** What a deploy is called while it works, once it is done, and when it is not. */
@@ -42,6 +42,7 @@ export function watchDeployToast(): () => void {
   let mine: string | null = null
   // The words of the deploy that is working, kept from its start: once it is done, what was lined up is gone or lined up again.
   let words = deployWords(useShards.getState().pending)
+  let since = 0
   const show = (t: Parameters<ReturnType<typeof useToast.getState>['show']>[0]): void => {
     useToast.getState().show(t)
     mine = useToast.getState().toast?.id ?? null
@@ -53,13 +54,16 @@ export function watchDeployToast(): () => void {
   return useShards.subscribe((s, prev) => {
     if (s.deployStatus === prev.deployStatus && s.deployNote === prev.deployNote && s.deployError === prev.deployError) return
     if (s.deployStatus === 'working') {
-      if (prev.deployStatus !== 'working') words = deployWords(s.pending ?? prev.pending)
+      if (prev.deployStatus !== 'working') { words = deployWords(s.pending ?? prev.pending); since = Date.now() }
       show({ label: words.working, meta: stepLine(s.deployNote), mark: 'hiding', held: true })
       return
     }
     if (s.deployError !== null) {
       if (s.deployError !== prev.deployError || prev.deployStatus === 'working') {
         if (prev.deployStatus !== 'working') words = deployWords(s.pending ?? prev.pending)
+        // Its key was not bought: one message, the one that says where the sats are (hud/FailureLine.tsx).
+        const { failure, fail } = useToast.getState()
+        if (failure && prev.deployStatus === 'working' && keyFailedSince(since)) { putAway(); fail({ ...failure, label: words.failed }); return }
         show({ label: words.failed, meta: s.deployError, mark: 'unhidden', sticky: true })
       }
       return

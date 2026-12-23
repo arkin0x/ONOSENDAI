@@ -351,12 +351,13 @@ describe('the ride\'s bar', () => {
     expect(html(RideBarLine)).toContain('block 12 of 35')
   })
 
-  it('boarded: says so with no instruction line, and why a ride failed', () => {
+  it('boarded: says so with no instruction line; why a ride failed is the card\'s to say, once', () => {
     board()
     expect(html(RideBarLine)).toMatch(/>BOARDED<.*EXIT/)
     expect(html(RideBarLine)).not.toContain('PICK A BLOCK')
     useRideRun.setState({ error: 'The signer refused' })
-    expect(html(RideBarLine)).toContain('The signer refused')
+    expect(html(RideBarLine)).not.toContain('The signer refused')
+    expect(html(RideBarLine)).toMatch(/>BOARDED<.*EXIT/)
   })
 
   it('in the tutorial it is the tour\'s own bar, whatever pad the tutorial has, and never both', () => {

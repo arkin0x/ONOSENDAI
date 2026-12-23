@@ -18,29 +18,20 @@
 import { useCyberspace } from '../store/useCyberspace'
 import { useEffect } from 'react'
 import { Ban, Check, Footprints, Goal, HardDrive, LoaderCircle, MapPin, Star, TriangleAlert, UserX, Wrench } from 'lucide-react'
-import { toastClockMs, useToast, type Toast } from '../store/useToast'
+import { toastClockMs, useToast } from '../store/useToast'
 
 export function ToastChip(): JSX.Element | null {
-  const toast = useToast((s) => s.toast)
-  return toast && <Chip toast={toast} dismiss={useToast.getState().dismiss} />
-}
-
-/** What you asked for and did not get (store/useToast.ts `failure`): a line under the arrow, there with the chips folded too. */
-export function FailureLine(): JSX.Element | null {
-  const failure = useToast((s) => s.failure)
-  return failure && <div className="failureline" role="alert"><Chip toast={failure} dismiss={useToast.getState().dismissFailure} /></div>
-}
-
-function Chip({ toast, dismiss }: { toast: Toast; dismiss: () => void }): JSX.Element {
   const provider = useCyberspace((s) => s.cloud.provider)
+  const toast = useToast((s) => s.toast)
 
   useEffect(() => {
-    const ms = toastClockMs(toast)
+    const ms = toast ? toastClockMs(toast) : null
     if (ms === null) return
-    const timer = window.setTimeout(dismiss, ms)
+    const timer = window.setTimeout(() => useToast.getState().dismiss(), ms)
     return () => window.clearTimeout(timer)
-  }, [toast, dismiss])
+  }, [toast])
 
+  if (!toast) return null
   return (
     <div className={`hyperbar hyperbar--found hyperbar--toast${toast.mark === 'build' ? ' hyperbar--buildtoast' : toast.mark === 'walk' ? ' hyperbar--buildtoast hyperbar--walktoast' : toast.mark === 'place' || toast.mark === 'goal' || toast.mark === 'block' || toast.mark === 'device' || toast.mark === 'hiding' || toast.mark === 'hidden' ? ' hyperbar--buildtoast' : toast.mark === 'unhidden' ? ' hyperbar--buildtoast hyperbar--unhiddentoast' : toast.mark === 'signer' ? ' hyperbar--buildtoast hyperbar--signertoast' : ''}`} data-mark={toast.mark} role={toast.held ? undefined : 'status'} aria-live={toast.held ? 'off' : undefined} onClick={() => useToast.getState().dismiss()} title="Tap to dismiss">
       {toast.mark === 'build'

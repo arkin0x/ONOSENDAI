@@ -300,7 +300,8 @@ export function mergeRow<P extends Published>(
       const said = <T extends number[]>(now: T[], a: T[], b: T[]): T[] => {
         const before = new Map(a.map((t) => [t[0], String(t)])), after = new Set(b.map((t) => t[0])), map = new Map(now.map((t) => [t[0], t]))
         for (const t of b) if (before.get(t[0]) !== String(t)) map.set(t[0], t)
-        for (const c of before.keys()) if (!after.has(c)) map.delete(c)
+        // Only what this tab had itself: what another noted of the cell since stays.
+        for (const [c, t] of before) if (!after.has(c) && String(map.get(c)) === t) map.delete(c)
         return [...map.values()]
       }
       const had = new Map(kept.taken.map((t) => [t[0], t[1]])), knewOf = new Map(was.taken.map((t) => [t[0], t[1]]))

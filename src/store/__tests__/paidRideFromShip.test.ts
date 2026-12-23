@@ -47,8 +47,9 @@ vi.mock('../useHyperspace', async (o) => ({
 
 import { bytesToHex, sha256 } from 'cyberspace-core'
 import { buildRideProof, computeRideLeaf, lineTerrainK, rideBlocks } from '../../lib/hyperspace/ride'
-import { loadCloudJob, openCloudDeposits } from '../../lib/cloud'
+import { loadCloudJob, openCloudDeposits, saveCloudDeposit } from '../../lib/cloud'
 import { boardFromAnywhere, startHosakaRide, useRideRun } from '../../hud/HyperspacePanel'
+import { rideLineOf } from '../../hud/rideLine'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { COST, Hosaka, LIMITS } from '../fixtures/fakeHosaka'
 import { flying, seat, sit } from '../fixtures/inShip'
@@ -56,9 +57,9 @@ import { placeSpawn } from '../fixtures/placeSpawn'
 import { provedFor } from '../fixtures/provedHop'
 import { watchMainOrView } from '../mainOrView'
 import { currentPadMode } from '../padMode'
-import { resumePaidRide } from '../paidRide'
+import { paidRideKept, resumePaidRide } from '../paidRide'
 import { rideUnderWay } from '../rideRun'
-import '../rideScreen'
+import { rideKept } from '../rideScreen'
 import { useCyberspace } from '../useCyberspace'
 import { useHyperspace } from '../useHyperspace'
 import { useTutorial } from '../useTutorial'
@@ -173,5 +174,29 @@ describe('a ride paid with an invoice, begun in a ship\'s seat', () => {
     press(105, 107)
     await paidStoppedOpenedAgainRidden(0)
     expect(hosaka.charges).toBe(2)
+  })
+
+  it('CANCEL while an earlier payment is being credited: the bar says BOARDED, and the ride costs sats only when RIDE is pressed again', async () => {
+    const me = S().identity.pubkey
+    await boardFromAnywhere()
+    const old = hosaka.make(me, COST, { paid: true })
+    saveCloudDeposit({ depositId: old.deposit_id, pubkey: me, amountMsats: COST, expiresAt: old.expires_at, bolt11: 'x' })
+    let answer = (): void => {}
+    const out = new Promise<void>((at) => { hosaka.holds = [{ path: /claim$/, until: new Promise<void>((r) => { answer = r }), at }] })
+    press(100, 105)
+    await out
+    S().cancelCloud()
+    answer()
+    await soon(() => expect(hosaka.bal(me)).toBe(COST))
+    await quiet()
+    const bar = (): string => rideLineOf(S(), useRideRun.getState(), rideKept()).name
+    expect({ bar: bar(), paid: paidRideKept(), disk: loadCloudJob(me), charged: hosaka.charges }).toEqual({ bar: 'BOARDED', paid: false, disk: null, charged: 0 })
+    resumePaidRide()
+    await S().resumeCloudJob()
+    await quiet()
+    expect({ charged: hosaka.charges, balance: hosaka.bal(me), rides: rides() }).toEqual({ charged: 0, balance: COST, rides: 0 })
+    press(100, 105)
+    await soon(() => expect(rides()).toBe(1))
+    expect({ charged: hosaka.charges, balance: hosaka.bal(me), jobs: hosaka.jobs.size }).toEqual({ charged: 1, balance: 0, jobs: 1 })
   })
 })

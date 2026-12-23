@@ -31,10 +31,11 @@ import { bytesToHex, computeHopProofV2, deriveRegionKeys } from 'cyberspace-core
 import { finalizeEvent, generateSecretKey, getPublicKey, type EventTemplate } from 'nostr-tools/pure'
 import { nip19 } from 'nostr-tools'
 import { useCalibration } from '../../lib/calibration'
-import { clearCloudDeposit, depositDone, endCloudDeposit, loadCloudJob, openCloudDeposits, saveCloudDeposit } from '../../lib/cloud'
-import { hopTemplate } from '../../lib/events'
+import { clearCloudDeposit, depositDone, endCloudDeposit, loadCloudJob, openCloudDeposits, saveCloudDeposit, saveCloudJob } from '../../lib/cloud'
+import { enterHyperspaceTemplate, hopTemplate } from '../../lib/events'
 import type { Position } from '../../lib/space'
-import { useCyberspace } from '../useCyberspace'
+import { paidRideHere } from '../paidRide'
+import { paidMoveKept, useCyberspace } from '../useCyberspace'
 import { hopRefusal } from '../hopHold'
 import { placeSpawn } from '../fixtures/placeSpawn'
 import { COST, Hosaka, LIMITS } from '../fixtures/fakeHosaka'
@@ -440,6 +441,194 @@ describe('a payment to HOSAKA always reaches the balance', () => {
     await vi.waitFor(() => { expect(S().position).toEqual(to) }, { timeout: 5000 })
     expect(row.status).toBe('settled')
     expect(open()).toEqual([])
+  })
+})
+
+describe('paid means paid', () => {
+  beforeAll(placeSpawn)
+  beforeEach(async () => {
+    storage.clear()
+    hosaka = new Hosaka()
+    hosaka.result = (order) => (order.v1 ? hopResult(order) : { secret_key: 'a', lookup_id: 'b' })
+    vi.stubGlobal('fetch', hosaka.fetch)
+    useCalibration.setState({ status: 'measured', hopHeight: 12, sidestepHeight: 12 })
+    await identity()
+    useCyberspace.setState({ cloud: { ...S().cloud, limits: LIMITS, status: 'idle', job: null, message: null, credited: null, balance: null } })
+    useToast.setState({ toast: null })
+    hosaka.log = []
+  })
+  afterEach(() => { S().cancelPlan(); S().cancelCloud(); S().discardCloudJob(); vi.unstubAllGlobals() })
+
+  /** The next answer to a request like `path` waits for the function this resolves to, once that request is with HOSAKA. */
+  const hold = (path: RegExp): { out: Promise<void>; answer: () => void } => {
+    let answer = (): void => {}, at = (): void => {}
+    const until = new Promise<void>((r) => { answer = r })
+    const out = new Promise<void>((r) => { at = r })
+    hosaka.holds.push({ path, until, at })
+    return { out, answer }
+  }
+  const settle = (ms = 60): Promise<void> => new Promise((r) => setTimeout(r, ms))
+  /** Paid once, never credited: only HOSAKA's own list knows it. */
+  const old = (sats = COST): ReturnType<Hosaka['make']> => hosaka.make(me(), sats, { paid: true, expires_at: Math.floor(Date.now() / 1000) - 7200 })
+  /** On the line, as after BOARD: a ride can be signed from here. */
+  const board = async (): Promise<void> => {
+    const s = S(), last = s.events[s.events.length - 1]
+    const ev = await s.signEvent(enterHyperspaceTemplate({ createdAt: last.created_at + 1, genesisId: s.genesisId, previousId: s.prevEventId, coordHex: s.coordHex(), proofHash: '0'.repeat(64) }))
+    useCyberspace.setState({ events: [...S().events, ev], prevEventId: ev.id, published: { ...S().published, [ev.id]: 'ok' } })
+  }
+  const ride = () => ({ previousId: S().prevEventId, fromHeight: 100, toHeight: 105, toCoordHex: S().coordHex(), estSeconds: null })
+  /** Nothing is kept, on disk or on screen, and RESUME finds nothing to take sats for. */
+  const nothingKept = async (balance: number): Promise<void> => {
+    expect({ disk: loadCloudJob(me()), job: S().cloud.job, charged: hosaka.charges }).toEqual({ disk: null, job: null, charged: 0 })
+    await S().resumeCloudJob()
+    await settle()
+    expect({ charged: hosaka.charges, balance: hosaka.bal(me()) }).toEqual({ charged: 0, balance })
+  }
+
+  it('a ride cancelled while an earlier payment is being credited is not a paid ride', async () => {
+    await board()
+    const lost = old()
+    const claim = hold(/claim$/)
+    const done = S().rideViaHosaka(ride())
+    await claim.out
+    S().cancelCloud()
+    claim.answer()
+    expect(await done).toBe(false)
+    await settle()
+    expect(lost.status).toBe('settled')
+    expect(paidRideHere()).toBeNull()
+    await nothingKept(COST)
+  })
+
+  it('a move cancelled while an earlier payment is being credited is not a paid move', async () => {
+    await lineUp()
+    // Enough when the route is planned, short by the time its hop is ordered.
+    hosaka.balances.set(me(), COST)
+    const look = hold(/balance$/)
+    const done = S().commit()
+    await look.out
+    hosaka.balances.set(me(), 0)
+    const lost = old()
+    const claim = hold(/claim$/)
+    look.answer()
+    await claim.out
+    expect(hosaka.jobs.size).toBe(1)
+    S().cancelCloud()
+    claim.answer()
+    await done
+    await settle()
+    expect(lost.status).toBe('settled')
+    expect(paidMoveKept()).toBe(false)
+    await nothingKept(COST)
+  })
+
+  it('a move cancelled before its order, while an earlier payment is being credited, is not a paid move', async () => {
+    await lineUp()
+    old()
+    const claim = hold(/claim$/)
+    const done = S().commit()
+    await claim.out
+    S().cancelCloud()
+    claim.answer()
+    await done
+    await settle()
+    expect(hosaka.jobs.size).toBe(0)
+    await nothingKept(COST)
+  })
+
+  it('a region key cancelled while an earlier payment is being credited is not bought', async () => {
+    old()
+    const claim = hold(/claim$/)
+    const done = S().buyRegionKey({ ...S().position }, 0, 13)
+    await claim.out
+    S().cancelCloud()
+    claim.answer()
+    expect((await done).ok).toBe(false)
+    await settle()
+    await nothingKept(COST)
+  })
+
+  it('credited but not charged yet, a ride is not kept as paid: the app closed then has nothing to resume', async () => {
+    await board()
+    old()
+    const claim = hold(/claim$/)
+    const stages: (string | null)[] = []
+    const seen = useCyberspace.subscribe(() => { if (hosaka.charges === 0) stages.push(loadCloudJob(me())?.stage ?? null) })
+    void S().rideViaHosaka(ride())
+    await claim.out
+    claim.answer()
+    await vi.waitFor(() => expect(hosaka.charges).toBe(1))
+    seen()
+    expect(stages).not.toContain('paid')
+  })
+
+  it('a ride cancelled once HOSAKA has charged for it is a paid ride, and RESUME charges nothing more', async () => {
+    await board()
+    old()
+    hosaka.working = true
+    // The order that was short, then the one after the credit.
+    let order: { out: Promise<void>; answer: () => void } | null = null
+    const claim = hold(/claim$/)
+    const done = S().rideViaHosaka(ride())
+    await claim.out
+    order = hold(/ride$|start$/)
+    claim.answer()
+    await order.out
+    expect(hosaka.charges).toBe(1)
+    S().cancelCloud()
+    order.answer()
+    expect(await done).toBe(false)
+    await vi.waitFor(() => expect(loadCloudJob(me())?.stage).toBe('computing'))
+    expect(paidRideHere()?.action).toBe('ride')
+    void S().resumeCloudJob()
+    await vi.waitFor(() => expect(S().cloud.status).toBe('computing'))
+    expect({ charged: hosaka.charges, balance: hosaka.bal(me()), jobs: hosaka.jobs.size }).toEqual({ charged: 1, balance: 0, jobs: 1 })
+  })
+
+  it('a ride whose order HOSAKA would not take after the credit is not a paid ride, and goes when asked for again', async () => {
+    await board()
+    old()
+    const claim = hold(/claim$/)
+    const done = S().rideViaHosaka(ride())
+    await claim.out
+    hosaka.refuse = [{ path: /ride$|start$/, status: 429, detail: { error: 'too_many_active_jobs', message: 'later' } }]
+    claim.answer()
+    expect(await done).toBe(false)
+    expect(paidRideHere()).toBeNull()
+    expect(hosaka.charges).toBe(0)
+    void S().rideViaHosaka(ride())
+    await vi.waitFor(() => expect(hosaka.charges).toBe(1))
+    expect({ jobs: hosaka.jobs.size, asked: hosaka.count(/POST \/api\/v1\/deposit$/) }).toEqual({ jobs: 1, asked: 0 })
+  })
+
+  it('an earlier payment that covers a part: the ride still asks for its invoice, and is paid once that is', async () => {
+    await board()
+    old(COST - 10_000)
+    void S().rideViaHosaka(ride())
+    await paying()
+    expect({ stage: loadCloudJob(me())?.stage, paid: paidRideHere(), charged: hosaka.charges }).toEqual({ stage: 'awaiting_payment', paid: null, charged: 0 })
+    hosaka.working = true
+    pay()
+    await vi.waitFor(() => expect(paidRideHere()?.stage).toBe('computing'))
+    expect(hosaka.charges).toBe(1)
+  })
+
+  it('a ride kept as paid by the build before, its own invoice never paid: not a paid ride, and RESUME takes nothing', async () => {
+    await board()
+    const row = hosaka.make(me(), COST)
+    hosaka.balances.set(me(), COST)
+    hosaka.jobs.set('job-5', { id: 'job-5', body: {}, started: false, charged: 0, depositId: row.deposit_id })
+    const { previousId, fromHeight, toHeight, toCoordHex } = ride()
+    const at = { x: String(S().position.x), y: String(S().position.y), z: String(S().position.z) }
+    saveCloudJob({
+      version: 1, jobId: 'job-5', pollToken: 't', action: 'ride', pubkey: me(), from: at, to: at, plane: 0, prevEventId: previousId,
+      costMsats: COST, createdAt: Date.now(), stage: 'paid', deposit: { depositId: row.deposit_id, bolt11: 'x', amountMsats: COST, expiresAt: row.expires_at, paymentHash: 'h' },
+      ride: { fromHeight, toHeight, toCoordHex },
+    })
+    expect(paidRideHere()).toBeNull()
+    void S().resumeCloudJob()
+    await settle(200)
+    expect({ charged: hosaka.charges, balance: hosaka.bal(me()) }).toEqual({ charged: 0, balance: COST })
   })
 })
 

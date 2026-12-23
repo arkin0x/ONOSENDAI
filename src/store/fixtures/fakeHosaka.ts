@@ -32,6 +32,8 @@ export class Hosaka {
   refuse: { path: RegExp; status: number; detail: unknown }[] = []
   /** Requests HOSAKA takes while its answer never arrives: how often, and what it says to the next one like it. */
   lose: { path: RegExp; times: number; then?: { status: number; detail: unknown } }[] = []
+  /** Answers held back: HOSAKA has done what the next request like it asked, and says so once `until` is over. */
+  holds: { path: RegExp; until: Promise<unknown>; at?: () => void }[] = []
   /** Deposits it cannot look up. */
   broken = new Set<string>()
   /** Whether it says it keeps an order's key. */
@@ -114,7 +116,10 @@ export class Hosaka {
     }
     const i = this.twice.findIndex((r) => r.test(path))
     if (i >= 0) { this.twice.splice(i, 1); once() }
-    return answer(...once())
+    const said = once()
+    const held = this.holds.findIndex((h) => h.path.test(path))
+    if (held >= 0) { const [h] = this.holds.splice(held, 1); h.at?.(); await h.until }
+    return answer(...said)
   }
 
   count = (re: RegExp): number => this.log.filter((l) => re.test(l)).length

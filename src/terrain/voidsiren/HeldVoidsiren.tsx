@@ -110,7 +110,7 @@ function Instrument({ parts, shown, playing, near, frame }: { parts: VoidsirenPa
     let raf = 0, skipped = 0, last = performance.now(), swayed = 0, box: Box | null = null, heard = -1, drawnRinging = false
     const loop = (now: number): void => {
       raf = requestAnimationFrame(loop)
-      const goal = { open: playing ? 1 : 0, near: near && playing ? 1 : 0 }, by = still ? 1 : Math.min(50, Math.max(0, now - last)) / GLIDE_MS
+      const goal = { open: playing ? 1 : 0, near: near && playing ? 1 : 0 }, by = still ? 1 : Math.min(100, Math.max(0, now - last)) / GLIDE_MS
       const moving = way.open !== goal.open || way.near !== goal.near || (!still && now - swayed >= SWAY_EVERY[playing ? 1 : 0])
       last = now
       for (const k of ['open', 'near'] as const) way[k] = goal[k] ? Math.min(1, way[k] + by) : Math.max(0, way[k] - by)

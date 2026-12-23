@@ -28,7 +28,7 @@
    tall the pads stand. */
 .terrain-held--voidsiren, .voidsiren__play { --rows: 34px 46px 2px 34px 46px; --pads: 186px; --pads-foot: max(4px, env(safe-area-inset-bottom, 0px)); --void-top: calc(env(safe-area-inset-top, 0px) + 12px); }
 .terrain-held.terrain-held--voidsiren.is-raised { z-index: 100; }
-.voidsiren__mark--room { --w: min(100vw - 20px, (100dvh - var(--void-top) - var(--pads-foot) - var(--pads) - 12px) * 0.52); top: calc(var(--past) + var(--void-top)); bottom: calc(var(--past) + var(--pads-foot) + var(--pads) + 12px); height: auto; width: var(--w); left: calc((100% - var(--w)) / 2); }
+.voidsiren__mark--room { --w: min(100vw - 20px, (100dvh - var(--void-top) - var(--pads-foot) - var(--pads) - 12px) * 0.5); top: calc(var(--past) + var(--void-top)); bottom: calc(var(--past) + var(--pads-foot) + var(--pads) + 12px); height: auto; width: var(--w); left: calc((100% - var(--w)) / 2); }
 /* Close up: how wide the row of points is, and how far the lowest is from the screen's foot: where two thumbs rest. */
 .voidsiren__mark--near { width: min(100vw - 22px, 95dvh, 560px); bottom: calc(var(--past) + max(16px, 10dvh)); }
 

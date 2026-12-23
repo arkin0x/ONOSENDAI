@@ -37,7 +37,7 @@ async function open(size, query, sharp = 2) {
   const sent = []
   await ctx.routeWebSocket(/.*/, (ws) => { if (/^wss?:\/\/(localhost|127\.0\.0\.1)/.test(ws.url())) { ws.connectToServer(); return } ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') { sent.push(m[1]); ws.send(JSON.stringify(['OK', m[1].id, false, 'blocked: probe'])) } }) })
   const page = await ctx.newPage(), fetched = [], errors = []
-  page.on('request', (r) => { if (/voidsiren/i.test(r.url()) && !/voidsiren\.png|voidsiren\/item\.ts|useVoidsiren\.ts|VoidsirenHand\.tsx|voidVoiceKeeper\.ts|voidsiren=1/.test(r.url())) fetched.push(r.url().replace(/^https?:\/\/[^/]+/, '')) })
+  page.on('request', (r) => { if (/voidsiren/i.test(r.url()) && !/voidsiren\.png|voidsiren\/item\.ts|voidsirenRule\.ts|useVoidsiren\.ts|VoidsirenHand\.tsx|voidVoiceKeeper\.ts|voidsiren=1/.test(r.url())) fetched.push(r.url().replace(/^https?:\/\/[^/]+/, '')) })
   page.on('pageerror', (e) => { errors.push(e.message); console.log(`${size.name} page error: ${e.message}`) })
   page.on('console', (m) => { if (m.type() === 'error' && /held|WebGL|shader|R3F|three|voidsiren/i.test(m.text())) { errors.push(m.text()); console.log(`${size.name} console: ${m.text().slice(0, 1500)}`) } })
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [PK, NS])
@@ -227,13 +227,14 @@ for (const size of process.env.MEASURE || process.env.SEAT ? [] : SIZES) {
     await page.keyboard.press(`${at + 1}`)
   }
   await page.waitForSelector('.voidsiren__pads .mpad', { timeout: 20_000 })
-  const spots = await padAt(page)
+  let spots = await padAt(page)
   await press(spots[5].x, spots[5].y)
   await page.waitForTimeout(300)
   const first = await tines(page)
   check(size.name, `${size.touch ? 'its slot tapped' : 'its number'} opens it at once, sounding nothing, and the first ${size.touch ? 'touch' : 'click'} on a pad plays`, await isOpen() && first.length === 1 && first[0] === spots[5].note, JSON.stringify(first))
   if (!size.touch) check(size.name, 'the mouse is free', !(await locked()))
   await page.waitForTimeout(2600)
+  spots = await padAt(page)
   if (process.env.LOOK) {
     // Its turning, furthest each way.
     for (const [name, k] of [['sway-a', 0.25], ['sway-b', 0.75]]) { await page.evaluate((k) => { const real = window.__real ??= performance.now.bind(performance), stop = (Math.floor(real() / 7300) + 1 + k) * 7300; performance.now = () => Math.min(real(), stop) }, k); await page.waitForTimeout(12500); await still(page); await page.screenshot({ path: `${OUT}/${size.name}-${name}.png`, timeout: 180_000 }); await page.evaluate(() => { performance.now = window.__real }) }
@@ -345,7 +346,7 @@ for (const size of process.env.MEASURE || process.env.SEAT ? [] : SIZES) {
   const missed = []
   for (const l of L) { const y = l.y1 - 14; await press(xOn(l, y), y); await page.waitForTimeout(130); const got = await tines(page); if (!same(got, [l.note])) missed.push(`${l.note}: ${got}`) }
   check(size.name, 'close up: every tine pressed near its point plays its own note', missed.length === 0, missed.join('; '))
-  const w0 = L[0].x1 - 12, w1 = L[24].x1 + 12, whole = await draw([[[w0, high], [size.w / 2, high], [w1, high]]]), ends = await draw([[[L[0].x1 - 8, L[0].y1 - 3], ...plain.map((l) => [l.x1, l.y1 - 3])]])
+  const w0 = Math.max(2, L[0].x1 - 12), w1 = Math.min(size.w - 3, L[24].x1 + 12), whole = await draw([[[w0, high], [size.w / 2, high], [w1, high]]]), ends = await draw([[[Math.max(2, L[0].x1 - 8), L[0].y1 - 3], ...plain.map((l) => [l.x1, l.y1 - 3])]])
   check(size.name, 'close up: across them every one; right at the ends the naturals only', same(whole, every) && same(ends, plain.map((l) => l.note)), `${whole} | ${ends}`)
   if (size.touch) {
     const mid = xOn(L[12], high), two = await draw([[[w0, high], [(w0 + mid) / 2, high], [mid, high]], [[w1, high], [(w1 + mid) / 2, high], [mid, high]]])
@@ -360,8 +361,10 @@ for (const size of process.env.MEASURE || process.env.SEAT ? [] : SIZES) {
   await page.screenshot({ path: `${OUT}/${size.name}-thumbs.png`, timeout: 180_000 })
   await thaw(page)
   await push('.voidsiren__nearer'); await page.waitForTimeout(1500)
+  for (let i = 0; i < 20 && JSON.stringify(await padAt(page)) !== padsWere; i++) await page.waitForTimeout(400)
   check(size.name, 'its button brings the pads back where they were', JSON.stringify(await padAt(page)) === padsWere && await page.evaluate(() => getComputedStyle(document.querySelector('.voidsiren__pads')).visibility) === 'visible' && await isOpen())
   await tines(page)
+  if (!size.touch) await page.waitForTimeout(6000)
   // A note as it rings, caught 90 ms after the press.
   await freeze(page)
   await press(spots[7].x, spots[7].y); await holdLights(page); await page.waitForTimeout(1200)

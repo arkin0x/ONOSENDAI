@@ -571,7 +571,8 @@ export function ExamineSheet({ bp, maker, onClose, keep }: { bp: ExamineBlueprin
 
   // How the prize looks in the world, when its maker shows it as it is, beside the icon its hotbar slot has (owner,
   // 2026-12-23): each only where there is one, never an empty box. A prize not
-  // known has the slot's question mark alone, with no word. The other views follow, small.
+  // known has the slot's question mark alone, with no word; one with no slot of its own its picture, with no word either.
+  // The other views follow, small.
   const look = bp.prize.reveal === 'render' ? bp.prize.views.iso : undefined
   const looksWith = (slot: PrizeFace | null | undefined): ReactNode => (look || slot) && (
     <div className="bp-ex__looks">
@@ -584,7 +585,7 @@ export function ExamineSheet({ bp, maker, onClose, keep }: { bp: ExamineBlueprin
       {slot && (
         <figure className="bp-ex__look">
           <SlotIcon face={slot} size={LOOK_PX} />
-          {slot.kind !== 'unknown' && <figcaption>{IN_THE_HOTBAR}</figcaption>}
+          {slot.kind !== 'unknown' && slot.kind !== 'slotless' && <figcaption>{IN_THE_HOTBAR}</figcaption>}
         </figure>
       )}
     </div>

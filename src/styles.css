@@ -18539,6 +18539,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .terrain-slot__unknown { width: 32px; height: 32px; pointer-events: none; }
 /* On a blueprint's picture: what it makes, in the corner the build leaves free, inside the picture's outline. */
 .slot-icon--corner { position: absolute; right: 3px; bottom: 3px; z-index: 1; }
+/* The missiles' and a Salvage's picture, which has no slot of its own: inside the line, so it reads as large as a tool's. */
+.terrain-slot__slotless { width: 35px; height: 35px; object-fit: contain; pointer-events: none; }
 /* The build stands a little smaller and up to the left on every such picture, icon or not, so both read well and all rows match. */
 .bp-items__thumb .bp-model, .bp-items__tile .bp-model, .bp-land__pic .bp-model, .bp-unlock__thumb .bp-model, .bp-place__thumb .bp-model { transform: translate(-7%, -6%) scale(0.86); }
 /* The Quarry Charges' slot, whichever slot it is in: the same orange; at 0 greyed out (DECK-0010 §8.6), its place and

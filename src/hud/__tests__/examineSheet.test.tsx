@@ -18,8 +18,10 @@ import { mount, textOf, type Host } from '../../test/elementRoot'
 import { COMPILER_CARD_ID, FLARE_CARD_ID, GAME_CONSTRUCTION, GAME_CONSTRUCTION_SHEET, GAME_CONSTRUCTION_SHORT, GAME_NO_DEPLOY, MISSILE_CARD_ID, POD_CARD_ID, QUARRY_CARD_ID, QUARRY_NO_DEPLOY, gamePrizeName, gameRequires } from '../../lib/blueprint/gameCard'
 import { MISSILE_COUNT } from '../../lib/swarm/swarmRules'
 import { GAME_GIFTS } from '../../lib/blueprint/gameBlueprint'
+import { COMPILER_GIFT, SHIP_GIFTS } from '../../lib/blueprint/gameBlueprint'
+import { SAILFIN } from '../../lib/ships/shipDef'
 import { MISSILE_BATTERY_RECIPE } from '../../lib/blueprint/recipes'
-import { ExamineSheet, MYSTERY_PRIZE, NAME_HIDDEN, NO_PICTURES, constructionShort, constructionWords, materialsWords, prizeShort, prizeWords, type ExamineBlueprint, type ExamineMaker } from '../blueprint/ExamineSheet'
+import { BLOCK_PX, ExamineSheet, MYSTERY_PRIZE, NAME_HIDDEN, NO_PICTURES, constructionShort, constructionWords, materialsWords, prizeShort, prizeWords, type ExamineBlueprint, type ExamineMaker } from '../blueprint/ExamineSheet'
 
 /** Two blocks side by side, a Gridstone and a Glowcore; a finder is shown the Glowcore alone. */
 const FULL: FinderView = fullView({ size: [2, 1, 1], cells: Uint16Array.from([1, 42]) })
@@ -68,6 +70,57 @@ describe('the cutaway', () => {
     expect(hasCut(m)).toBe(false)
     expect(layerLabels(m)).toEqual([])
     await m.unmount()
+  })
+})
+
+describe('a block is the same readable size whatever the recipe (owner, 2026-12-22: "the block layout is too small")', () => {
+  const SAILFIN_VIEW = fullView(SHIP_GIFTS.find((g) => g.cardId === SAILFIN.cardId)!.recipe)
+  const w = window as unknown as { matchMedia?: (q: string) => { matches: boolean } }
+  const drawn = (m: { all: () => Host[] }, label: RegExp): Array<[number, number]> => m.all()
+    .filter((h) => h.type === 'canvas' && label.test(String(h.props['aria-label'])))
+    .map((h) => { const st = h.props.style as { width: number; height: number }; return [st.width, st.height] })
+
+  it('28 px on a phone and 32 px on a wide screen, in the three views and every layer, for a small build and a big one', async () => {
+    const had = w.matchMedia
+    try {
+      for (const [phone, px] of [[true, 28], [false, 32]] as const) {
+        expect(BLOCK_PX[phone ? 'phone' : 'wide']).toBe(px)
+        w.matchMedia = (q: string) => ({ matches: phone && q === '(max-width: 520px)' })
+        for (const view of [fullView(COMPILER_GIFT.recipe), SAILFIN_VIEW]) {
+          const [sx, sy, sz] = view.size
+          const m = await mount(createElement(ExamineSheet, { bp: { ...blueprint('render'), view, game: true }, onClose: noop }))
+          expect(drawn(m, /^The build seen/)).toEqual([[sx * px, sy * px], [sx * px, sz * px], [sz * px, sy * px]])
+          expect(drawn(m, /^Layer \d+/)).toEqual(Array.from({ length: sy }, () => [sx * px, sz * px]))
+          await m.unmount()
+        }
+      }
+    } finally { w.matchMedia = had }
+  })
+
+  it('every layer has its name and its compass before its drawing, from the bottom up', async () => {
+    const m = await mount(createElement(ExamineSheet, { bp: { ...blueprint('render'), view: SAILFIN_VIEW, game: true }, onClose: noop }))
+    const slices = m.all().filter((h) => h.props.className === 'bp-ex__slice')
+    expect(slices).toHaveLength(SAILFIN_VIEW.size[1])
+    slices.forEach((h, y) => {
+      expect(textOf(h)).toBe(`LAYER Y${y}`)
+      expect(under(h, (n) => n.type === 'canvas').map((n) => String(n.props['aria-label']).split(/[:,]/)[0])).toEqual(['Compass', `Layer ${y}`])
+    })
+    await m.unmount()
+  })
+
+  it('hidden blocks change no size on the sheet, are counted as hidden, and none is named', async () => {
+    const some: FinderView = { ...SAILFIN_VIEW, revealed: new Map([...SAILFIN_VIEW.revealed].filter(([, id]) => id === 64)) }
+    const sizes: unknown[] = []
+    for (const view of [SAILFIN_VIEW, some]) {
+      const m = await mount(createElement(ExamineSheet, { bp: { ...blueprint('render'), view, game: true }, onClose: noop }))
+      sizes.push(drawn(m, /./))
+      if (view === some) {
+        expect(m.all().filter((h) => h.props.className === 'bp-ex__pname').map(textOf)).toEqual(['Hullplate', 'Still hidden'])
+        expect(m.says(`× ${SAILFIN_VIEW.revealed.size - some.revealed.size}`)).toBe(true)
+      }
+      await m.unmount()
+    }
+    expect(sizes[1]).toEqual(sizes[0])
   })
 })
 

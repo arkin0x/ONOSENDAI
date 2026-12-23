@@ -70,10 +70,11 @@ export interface TileImages {
 }
 
 export interface IsoOpts {
-  /** The square box to draw into, in the context's units. */
+  /** The box to draw into, in the context's units: `size` wide and `height` (default `size`) tall. */
   x: number
   y: number
   size: number
+  height?: number
   /** The smoke's drift, in seconds of slow motion. */
   smokePhase?: number
   /**
@@ -113,26 +114,57 @@ function isoRaw(X: number, Y: number, Z: number): Pt {
   return [(X + Z) * ISO_C, (X - Z) / 2 - Y]
 }
 
-/** The scale and placement that fit the box (and its floor and exploded room) into the square. */
-export function isoLayout(size: Size, opts: Pick<IsoOpts, 'x' | 'y' | 'size' | 'exploded' | 'floor' | 'compass'>): IsoLayout {
-  const [sx, sy, sz] = size
-  const gap = opts.exploded === undefined ? 0 : EXPLODE_GAP
+/** The box's corners in raw units, with the room its layers need fully apart. */
+function isoBox([sx, sy, sz]: Size, gap: number): Pt[] {
   const top = sy + Math.max(0, sy - 1) * gap
   const box: Pt[] = []
   for (const X of [0, sx]) for (const Y of [0, top]) for (const Z of [0, sz]) box.push(isoRaw(X, Y, Z))
-  const pad = Math.max(1, opts.size * 0.05)
+  return box
+}
+
+/** What the box, and the black sun with its label if drawn, take up in raw units. */
+function isoExtent(box: Pt[], sun?: SunPlace): { minX: number; minY: number; w: number; h: number } {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+  const take = (px: number, py: number): void => { minX = Math.min(minX, px); maxX = Math.max(maxX, px); minY = Math.min(minY, py); maxY = Math.max(maxY, py) }
+  for (const [px, py] of box) take(px, py)
+  if (sun) {
+    const g = sun.r * SUN_HALO
+    take(sun.s[0] - g, sun.s[1] - g); take(sun.s[0] + g, sun.s[1] + g)
+    // The "+Z" label to the sun's right: two characters of the label's font.
+    take(sun.s[0] + sun.r * 1.8 + sun.font * 1.4, sun.s[1] + sun.font * 0.6)
+  }
+  return { minX, minY, w: maxX - minX, h: maxY - minY }
+}
+
+/** The margin kept round an isometric drawing. */
+export const isoPad = (w: number, h = w): number => Math.max(1, Math.min(w, h) * 0.05)
+
+/**
+ * The canvas for an isometric drawing whose build (its layers apart when `exploded` is given) fills `room`, at `maxU`
+ * pixels to a block's edge at most: the black sun and the compass get room of their own beyond it.
+ */
+export function isoCanvas(size: Size, room: { w: number; h: number; maxU: number }, opts: Pick<IsoOpts, 'exploded' | 'floor' | 'compass'>): { w: number; h: number } {
+  const box = isoBox(size, opts.exploded === undefined ? 0 : EXPLODE_GAP)
+  const b = isoExtent(box)
+  const u = Math.min(room.maxU, room.w / b.w, room.h / b.h)
+  const e = isoExtent(box, opts.floor ? placeSun(size, box, u) : undefined)
+  // isoPad's margin, 5% of the shorter side with the margin counted in, is an eighteenth of what is drawn.
+  const pad = (Math.min(e.w, e.h) * u) / 18
+  let w = Math.ceil(e.w * u + 2 * pad), h = Math.ceil(e.h * u + 2 * pad)
+  for (let k = 0; k < 40 && isoLayout(size, { ...opts, x: 0, y: 0, size: w, height: h }).u < u * 0.99; k++) { w += 6; h += 6 }
+  return { w, h }
+}
+
+/** The scale and placement that fit the box (and its floor and exploded room) into the drawing's room. */
+export function isoLayout(size: Size, opts: Pick<IsoOpts, 'x' | 'y' | 'size' | 'height' | 'exploded' | 'floor' | 'compass'>): IsoLayout {
+  const sz = size[2]
+  const gap = opts.exploded === undefined ? 0 : EXPLODE_GAP
+  const box = isoBox(size, gap)
+  const height = opts.height ?? opts.size
+  const pad = isoPad(opts.size, height)
   const fit = (sun?: SunPlace, shrink = 1): { u: number; minX: number; minY: number; w: number; h: number } => {
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
-    const take = (px: number, py: number): void => { minX = Math.min(minX, px); maxX = Math.max(maxX, px); minY = Math.min(minY, py); maxY = Math.max(maxY, py) }
-    for (const [px, py] of box) take(px, py)
-    if (sun) {
-      const g = sun.r * SUN_HALO
-      take(sun.s[0] - g, sun.s[1] - g); take(sun.s[0] + g, sun.s[1] + g)
-      // The "+Z" label to the sun's right: two characters of the label's font.
-      take(sun.s[0] + sun.r * 1.8 + sun.font * 1.4, sun.s[1] + sun.font * 0.6)
-    }
-    const w = maxX - minX, h = maxY - minY
-    return { u: Math.max(0.01, shrink * Math.min((opts.size - 2 * pad) / w, (opts.size - 2 * pad) / h)), minX, minY, w, h }
+    const b = isoExtent(box, sun)
+    return { u: Math.max(0.01, shrink * Math.min((opts.size - 2 * pad) / b.w, (height - 2 * pad) / b.h)), ...b }
   }
   let f = fit()
   let sun: SunPlace | undefined
@@ -148,7 +180,7 @@ export function isoLayout(size: Size, opts: Pick<IsoOpts, 'x' | 'y' | 'size' | '
     const H = hull(box)
     for (let shrink = 1; shrink > 0.5; shrink -= 0.03) {
       const g = fit(sun, shrink)
-      const ox = opts.x + (opts.size - g.w * g.u) / 2 - g.minX * g.u, oy = opts.y + (opts.size - g.h * g.u) / 2 - g.minY * g.u
+      const ox = opts.x + (opts.size - g.w * g.u) / 2 - g.minX * g.u, oy = opts.y + (height - g.h * g.u) / 2 - g.minY * g.u
       const local: Pt = [(c[0] - ox) / g.u, (c[1] - oy) / g.u]
       f = g
       if (!inConvex(H, local[0], local[1]) && distToPolygon(H, local) * g.u >= R) break
@@ -158,7 +190,7 @@ export function isoLayout(size: Size, opts: Pick<IsoOpts, 'x' | 'y' | 'size' | '
   return {
     u,
     ox: opts.x + (opts.size - w * u) / 2 - minX * u,
-    oy: opts.y + (opts.size - h * u) / 2 - minY * u,
+    oy: opts.y + (height - h * u) / 2 - minY * u,
     gap,
     sz,
     sun,
@@ -291,10 +323,10 @@ function smokeFace(ctx: CanvasRenderingContext2D, o: Pt, e1: Pt, e2: Pt, shade: 
 }
 
 /** One face of a revealed block: its tile, or its flat colour until the tile loads, darkened by `shade`. */
-function tileFace(ctx: CanvasRenderingContext2D, img: CanvasImageSource | null, kind: BlockKind, o: Pt, e1: Pt, e2: Pt, shade: number): void {
+function tileFace(ctx: CanvasRenderingContext2D, img: CanvasImageSource | null, kind: BlockKind, o: Pt, e1: Pt, e2: Pt, shade: number, solid = false): void {
   ctx.save()
   ctx.transform(e1[0], e1[1], e2[0], e2[1], o[0], o[1])
-  if (kind.clear) ctx.globalAlpha = 0.74
+  if (kind.clear && !solid) ctx.globalAlpha = 0.74
   // A material's picture is smooth lines, not the 16 by 16 pixels rock is.
   if (isMade(kind.id)) ctx.imageSmoothingEnabled = true
   if (img) ctx.drawImage(img, -0.01, -0.01, 1.02, 1.02)
@@ -521,12 +553,24 @@ function flatLayout(cols: number, rows: number, opts: FlatOpts): { c: number; ox
   return { c, ox: opts.x + (opts.size - c * cols) / 2, oy: opts.y + (h - c * rows) / 2 }
 }
 
-/** One square cell: the tile (or flat colour) if revealed, smoke if hidden. */
-function flatCell(ctx: CanvasRenderingContext2D, view: FinderView, index: number, face: number, px: number, py: number, c: number, phase: number, tiles: TileImages, seed: number): void {
+/** The face every flat drawing shows, from above too: the picture the parts list and the bag have (tileUrl). */
+const FLAT_FACE = 1
+/** How dark the deepest block of a view along an axis is drawn: light enough that each block keeps its own look. */
+const DEEPEST_SHADE = 0.3
+
+/** The edge of a flat drawing's grid, so where a block sits in it can be counted from the side. */
+function gridEdge(ctx: CanvasRenderingContext2D, ox: number, oy: number, w: number, h: number): void {
+  ctx.strokeStyle = 'rgba(160, 220, 255, 0.5)'
+  ctx.lineWidth = 1
+  ctx.strokeRect(ox + 0.5, oy + 0.5, w - 1, h - 1)
+}
+
+/** One square cell: the block's own picture, solid (or its flat colour) if revealed, smoke if hidden. */
+function flatCell(ctx: CanvasRenderingContext2D, view: FinderView, index: number, px: number, py: number, c: number, phase: number, tiles: TileImages, seed: number): void {
   const id = view.revealed.get(index)
   if (id === undefined) { smokeFace(ctx, [px, py], [c, 0], [0, c], 0, phase, seed); return }
   const kind = blockKind(id)
-  if (kind) tileFace(ctx, tiles.get(id, face), kind, [px, py], [c, 0], [0, c], 0)
+  if (kind) tileFace(ctx, tiles.get(id, FLAT_FACE), kind, [px, py], [c, 0], [0, c], 0, true)
 }
 
 /** The view along an axis (axisGrid): each cell the first block met, darker the deeper it sits. */
@@ -534,20 +578,22 @@ export function drawAxisView(ctx: CanvasRenderingContext2D, view: FinderView, ax
   const g = axisGrid(view, axis)
   const { c, ox, oy } = flatLayout(g.cols, g.rows, opts)
   const tiles = opts.tiles ?? TILE_IMAGES
-  const face = axis === 'y' ? 0 : 1
+  const [sx, sy, sz] = view.size
+  const deepest = Math.max(1, (axis === 'y' ? sy : axis === 'z' ? sz : sx) - 1)
   ctx.save()
   ctx.imageSmoothingEnabled = false
   g.cells.forEach((cell, k) => {
     const col = k % g.cols, row = Math.floor(k / g.cols)
     const px = ox + col * c, py = oy + row * c
     if (cell) {
-      flatCell(ctx, view, cell.index, face, px, py, c, (opts.smokePhase ?? 0) + col * 0.7 + row * 1.3, tiles, col * 5 + row * 11)
-      if (cell.depth) { ctx.fillStyle = `rgba(2, 10, 24, ${Math.min(0.55, cell.depth * 0.13)})`; ctx.fillRect(px, py, c, c) }
+      flatCell(ctx, view, cell.index, px, py, c, (opts.smokePhase ?? 0) + col * 0.7 + row * 1.3, tiles, col * 5 + row * 11)
+      if (cell.depth) { ctx.fillStyle = `rgba(2, 10, 24, ${DEEPEST_SHADE * Math.sqrt(cell.depth / deepest)})`; ctx.fillRect(px, py, c, c) }
     }
-    ctx.strokeStyle = cell ? 'rgba(234, 246, 255, 0.55)' : 'rgba(160, 220, 255, 0.14)'
+    ctx.strokeStyle = cell ? 'rgba(234, 246, 255, 0.55)' : 'rgba(160, 220, 255, 0.2)'
     ctx.lineWidth = 1
     ctx.strokeRect(px + 0.5, py + 0.5, c - 1, c - 1)
   })
+  gridEdge(ctx, ox, oy, g.cols * c, g.rows * c)
   ctx.restore()
 }
 
@@ -566,7 +612,7 @@ export function drawSection(ctx: CanvasRenderingContext2D, view: FinderView, lay
     for (let x = 0; x < sx; x++) {
       const i = cellIndex(view.size, x, layer, z)
       const px = ox + x * c, py = oy + (sz - 1 - z) * c
-      if (view.occupied[i]) flatCell(ctx, view, i, 0, px, py, c, (opts.smokePhase ?? 0) + x + z, tiles, x * 3 + z * 7 + layer * 13)
+      if (view.occupied[i]) flatCell(ctx, view, i, px, py, c, (opts.smokePhase ?? 0) + x + z, tiles, x * 3 + z * 7 + layer * 13)
       else if (opts.hollow?.has(i)) {
         ctx.strokeStyle = 'rgba(255, 90, 126, 0.75)'
         ctx.lineWidth = 1
@@ -575,11 +621,12 @@ export function drawSection(ctx: CanvasRenderingContext2D, view: FinderView, lay
         ctx.strokeRect(px + inset, py + inset, c - 2 * inset, c - 2 * inset)
         ctx.setLineDash([])
       }
-      ctx.strokeStyle = view.occupied[i] ? 'rgba(234, 246, 255, 0.5)' : 'rgba(160, 220, 255, 0.14)'
+      ctx.strokeStyle = view.occupied[i] ? 'rgba(234, 246, 255, 0.5)' : 'rgba(160, 220, 255, 0.2)'
       ctx.lineWidth = 1
       ctx.strokeRect(px + 0.5, py + 0.5, c - 1, c - 1)
     }
   }
+  gridEdge(ctx, ox, oy, sx * c, sz * c)
   ctx.restore()
 }
 

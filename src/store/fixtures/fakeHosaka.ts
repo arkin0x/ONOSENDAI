@@ -22,6 +22,9 @@ export class Hosaka {
   result: (order: Record<string, unknown>) => unknown = () => ({ secret_key: 'a', lookup_id: 'b' })
   /** Whether jobs are still being computed. */
   working = false
+  /** Why every job fails, or null: what it cost goes back to the balance, once. */
+  fails: string | null = null
+  refunded = new Set<string>()
   seen = new Set<string>()
   rows: Row[] = []
   balances = new Map<string, number>()
@@ -37,6 +40,7 @@ export class Hosaka {
   /** Whether it says it keeps an order's key. */
   keeps = true
   charges = 0
+  owners = new Map<string, string>()
 
   bal = (pk: string): number => this.balances.get(pk) ?? 0
   view = (r: Row) => ({ deposit_id: r.deposit_id, status: r.status === 'pending' && Date.now() / 1000 > r.expires_at ? 'expired' : r.status, amount_msats: r.amount_msats, bolt11: `lnbc-${r.deposit_id}`, payment_hash: 'h', created_at: 1, expires_at: r.expires_at, settled_at: null, settled_msats: r.status === 'settled' ? r.amount_msats : null, preimage: null })
@@ -54,7 +58,7 @@ export class Hosaka {
   }
   start = (pk: string, id: string) => {
     const j = this.jobs.get(id)!
-    if (!j.started && this.bal(pk) >= COST) { this.balances.set(pk, this.bal(pk) - COST); j.started = true; j.charged++; this.charges++ }
+    if (!j.started && this.bal(pk) >= COST) { this.balances.set(pk, this.bal(pk) - COST); j.started = true; j.charged++; this.charges++; this.owners.set(id, pk) }
     const base = { id, status: j.started ? 'computing' : 'pending', cost_msats: COST, poll_token: `tok-${id}`, result: null, error: null, idempotency_key: j.body.idempotency_key }
     if (j.started) return { ...base, payment_required: false, new_balance_msats: this.bal(pk) }
     let row = this.rows.find((r) => r.deposit_id === j.depositId)
@@ -79,6 +83,10 @@ export class Hosaka {
     if ((m = /^\/api\/v1\/jobs\/([^/]+)\/start$/.exec(path))) return [200, this.start(pk!, m[1])]
     if ((m = /^\/api\/v1\/jobs\/([^/]+)$/.exec(path)) && method === 'GET') {
       const j = this.jobs.get(m[1])!
+      if (this.fails !== null) {
+        if (j.started && !this.refunded.has(j.id)) { this.refunded.add(j.id); const whose = this.owners.get(j.id)!; this.balances.set(whose, this.bal(whose) + COST) }
+        return [200, { id: m[1], status: 'failed', cost_msats: COST, result: null, error: this.fails }]
+      }
       return [200, { id: m[1], status: this.working ? 'computing' : 'completed', cost_msats: COST, result: this.working ? null : this.result(j.body), error: null }]
     }
     if (/^\/api\/v1\/(hop|sidestep|region_key|ride)$/.test(path)) {

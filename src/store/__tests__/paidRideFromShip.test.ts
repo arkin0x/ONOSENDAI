@@ -59,8 +59,10 @@ import { currentPadMode } from '../padMode'
 import { resumePaidRide } from '../paidRide'
 import { rideUnderWay } from '../rideRun'
 import '../rideScreen'
+import '../saidFailure'
 import { useCyberspace } from '../useCyberspace'
 import { useHyperspace } from '../useHyperspace'
+import { useToast } from '../useToast'
 import { useTutorial } from '../useTutorial'
 import { useWalk } from '../useWalk'
 
@@ -134,6 +136,7 @@ describe('a ride paid with an invoice, begun in a ship\'s seat', () => {
     }
     useNewcomer.setState({ record: { seen: [] } })
     useTutorial.setState({ active: false })
+    useToast.setState({ toast: null, failure: null })
     useWalk.getState().exit()
     useRideRun.setState({ error: null, progress: null, hosaka: false, path: null, boarding: false })
     useCyberspace.setState({
@@ -173,5 +176,24 @@ describe('a ride paid with an invoice, begun in a ship\'s seat', () => {
     press(105, 107)
     await paidStoppedOpenedAgainRidden(0)
     expect(hosaka.charges).toBe(2)
+  })
+
+  it('a paid ride you did not sign is said, and kept', async () => {
+    await boardFromAnywhere()
+    hosaka.balances.set(S().identity.pubkey, COST)
+    const real = S().signEvent
+    useCyberspace.setState({ signEvent: async () => { throw new Error('user rejected') } })
+    try {
+      press(100, 105)
+      await soon(() => expect(useToast.getState().failure).toMatchObject({ label: 'YOUR RIDE DID NOT HAPPEN', meta: 'It was not signed. It is paid for and kept: RESUME finishes it.' }))
+    } finally { useCyberspace.setState({ signEvent: real }) }
+    resumePaidRide()
+    await soon(() => expect(rides()).toBe(1))
+    expect({ said: useToast.getState().failure, charged: hosaka.charges }).toEqual({ said: null, charged: 1 })
+  })
+
+  it('a ride proved here that fails is said', () => {
+    useRideRun.setState({ error: 'The line is not synced past the destination yet.' })
+    expect(useToast.getState().failure).toMatchObject({ label: 'YOUR RIDE DID NOT HAPPEN' })
   })
 })

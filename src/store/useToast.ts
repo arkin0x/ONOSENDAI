@@ -36,6 +36,13 @@ export interface Toast {
 
 interface ToastState {
   toast: Toast | null
+  /**
+   * Something you asked for that did not happen (a ride, a paid move, a key): a line of its own under the arrow, chips
+   * folded or not (hud/ToastChip.tsx FailureLine), so no other toast takes its place or keeps it waiting.
+   */
+  failure: Toast | null
+  fail: (toast: Omit<Toast, 'id' | 'at'>) => void
+  dismissFailure: () => void
   show: (toast: Omit<Toast, 'id' | 'at'>) => void
   dismiss: () => void
 }
@@ -54,11 +61,19 @@ export function toastClockMs(toast: Pick<Toast, 'ms' | 'sticky' | 'held'>): numb
 /** Counts the toasts shown, so two in the same millisecond still have ids of their own (store/deployToast.ts tells its own by id). */
 let shown = 0
 
+/** How long a failure stays up once on screen: there is something to read, and maybe money in it. */
+export const FAILURE_MS = 30_000
+
+const stamped = (toast: Omit<Toast, 'id' | 'at'>): Toast => {
+  const now = Date.now()
+  return { ...toast, id: `${now}-${++shown}`, at: now }
+}
+
 export const useToast = create<ToastState>((set) => ({
   toast: null,
-  show: (toast) => {
-    const now = Date.now()
-    set({ toast: { ...toast, id: `${now}-${++shown}`, at: now } })
-  },
+  failure: null,
+  show: (toast) => set({ toast: stamped(toast) }),
+  fail: (toast) => set({ failure: stamped({ ms: FAILURE_MS, ...toast }) }),
+  dismissFailure: () => set({ failure: null }),
   dismiss: () => set({ toast: null }),
 }))

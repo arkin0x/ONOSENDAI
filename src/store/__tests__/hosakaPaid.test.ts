@@ -34,6 +34,7 @@ import { useCalibration } from '../../lib/calibration'
 import { clearCloudDeposit, depositDone, endCloudDeposit, loadCloudJob, openCloudDeposits, saveCloudDeposit } from '../../lib/cloud'
 import { hopTemplate } from '../../lib/events'
 import type { Position } from '../../lib/space'
+import '../saidFailure'
 import { useCyberspace } from '../useCyberspace'
 import { hopRefusal } from '../hopHold'
 import { placeSpawn } from '../fixtures/placeSpawn'
@@ -107,7 +108,7 @@ describe('a payment to HOSAKA always reaches the balance', () => {
     // A new identity for each: HOSAKA's list is read once per identity.
     await identity()
     useCyberspace.setState({ cloud: { ...S().cloud, limits: LIMITS, status: 'idle', job: null, message: null, credited: null, balance: null } })
-    useToast.setState({ toast: null })
+    useToast.setState({ toast: null, failure: null })
     hosaka.log = []
   })
   afterEach(() => { S().cancelPlan(); S().cancelCloud(); vi.unstubAllGlobals() })
@@ -136,8 +137,8 @@ describe('a payment to HOSAKA always reaches the balance', () => {
     await done
     expect(S().plan?.status).toBe('failed')
     expect(open()).toHaveLength(1)
-    expect(useToast.getState().toast).toMatchObject({ label: 'YOUR MOVE DID NOT HAPPEN', mark: 'hosaka' })
-    expect(useToast.getState().toast?.meta).toContain('If you paid, your payment is safe: it will be credited.')
+    expect(useToast.getState().failure).toMatchObject({ label: 'YOUR MOVE DID NOT HAPPEN', mark: 'hosaka' })
+    expect(useToast.getState().failure?.meta).toContain('If you paid, your payment is safe: it will be credited.')
     // The target card has nothing being proved to speak of, and the same move goes again.
     expect(hopRefusal()).toBeNull()
     await S().commit()
@@ -227,7 +228,7 @@ describe('a payment to HOSAKA always reaches the balance', () => {
     pay()
     await done
     expect(open()).toHaveLength(1)
-    expect(useToast.getState().toast?.meta).toContain('your payment is safe')
+    expect(useToast.getState().failure?.meta).toContain('your payment is safe')
     await S().topUp(62)
     expect(hosaka.rows).toHaveLength(1)
     expect(S().cloud.credited?.msats).toBe(COST)
@@ -263,7 +264,7 @@ describe('a payment to HOSAKA always reaches the balance', () => {
     expect(hosaka.charges).toBe(1)
   })
 
-  const said = (): string => useToast.getState().toast?.meta ?? ''
+  const said = (): string => useToast.getState().failure?.meta ?? ''
 
   it('a move whose order was not answered: the toast says to do the same again, and it costs once', async () => {
     for (const then of [{ status: 429, detail: 'slow down' }, { status: 401, detail: 'Authentication failed: Invalid event signature' }]) {
@@ -272,9 +273,9 @@ describe('a payment to HOSAKA always reaches the balance', () => {
       hosaka.balances.set(me(), COST * 3)
       hosaka.lose = [{ path: /\/hop$/, times: 1, then }]
       const before = hosaka.charges
-      useToast.setState({ toast: null })
+      useToast.setState({ toast: null, failure: null })
       await S().commit()
-      await vi.waitFor(() => { expect(useToast.getState().toast?.label).toBe('YOUR MOVE DID NOT HAPPEN') })
+      await vi.waitFor(() => { expect(useToast.getState().failure?.label).toBe('YOUR MOVE DID NOT HAPPEN') })
       expect(hosaka.charges).toBe(before + 1)
       expect(said()).toContain('Do the same again to go on: it is not charged twice.')
       await S().commit()
@@ -367,7 +368,7 @@ describe('a payment to HOSAKA always reaches the balance', () => {
     pay()
     expect((await first).ok).toBe(false)
     expect(open()).toHaveLength(1)
-    expect(useToast.getState().toast?.label).toBe('THE KEY WAS NOT BOUGHT')
+    expect(useToast.getState().failure?.label).toBe('THE KEY WAS NOT BOUGHT')
     await S().buyRegionKey(at, 0, 13)
     expect(hosaka.rows).toHaveLength(1)
     expect(hosaka.jobs.size).toBe(1)
@@ -382,8 +383,8 @@ describe('a payment to HOSAKA always reaches the balance', () => {
     pay()
     expect(await first).toBe(false)
     expect(open()).toHaveLength(1)
-    expect(useToast.getState().toast?.label).toBe('YOUR RIDE DID NOT HAPPEN')
-    expect(useToast.getState().toast?.meta).toContain('your payment is safe')
+    expect(useToast.getState().failure?.label).toBe('YOUR RIDE DID NOT HAPPEN')
+    expect(useToast.getState().failure?.meta).toContain('your payment is safe')
     // This stand-in has no ride to prove, so it ends at the check; what is asked here is only who pays.
     void S().rideViaHosaka(ride)
     await vi.waitFor(() => { expect(hosaka.charges).toBe(1) })
@@ -440,6 +441,91 @@ describe('a payment to HOSAKA always reaches the balance', () => {
     await vi.waitFor(() => { expect(S().position).toEqual(to) }, { timeout: 5000 })
     expect(row.status).toBe('settled')
     expect(open()).toEqual([])
+  })
+})
+
+describe('what did not happen is said', () => {
+  beforeAll(placeSpawn)
+  beforeEach(async () => {
+    storage.clear()
+    hosaka = new Hosaka()
+    hosaka.result = (order) => (order.v1 ? hopResult(order) : { secret_key: 'a', lookup_id: 'b' })
+    vi.stubGlobal('fetch', hosaka.fetch)
+    useCalibration.setState({ status: 'measured', hopHeight: 12, sidestepHeight: 12 })
+    await identity()
+    hosaka.balances.set(me(), COST)
+    useCyberspace.setState({ cloud: { ...S().cloud, limits: LIMITS, status: 'idle', job: null, message: null, rideError: null, credited: null, balance: null } })
+    useToast.setState({ toast: null, failure: null })
+  })
+  afterEach(() => { S().cancelPlan(); S().cancelCloud(); S().discardCloudJob(); vi.unstubAllGlobals() })
+
+  /** Said, and still said once another toast has come up. */
+  const said = (label: string, meta: RegExp): void => {
+    useToast.getState().show({ label: 'GRAVITY', meta: 'ON', mark: 'walk' })
+    expect(useToast.getState().failure?.label).toBe(label)
+    expect(useToast.getState().failure?.meta).toMatch(meta)
+  }
+  const ride = () => ({ previousId: S().prevEventId, fromHeight: 100, toHeight: 105, toCoordHex: S().coordHex(), estSeconds: null })
+
+  it('a move HOSAKA could not finish', async () => {
+    await lineUp()
+    hosaka.fails = 'out of memory'
+    await S().commit()
+    await vi.waitFor(() => said('YOUR MOVE DID NOT HAPPEN', /back on your HOSAKA balance/))
+    expect(hosaka.bal(me())).toBe(COST)
+  })
+
+  it('a ride HOSAKA could not finish', async () => {
+    hosaka.fails = 'out of memory'
+    expect(await S().rideViaHosaka(ride())).toBe(false)
+    said('YOUR RIDE DID NOT HAPPEN', /back on your HOSAKA balance/)
+  })
+
+  it('a ride whose proof does not check out here', async () => {
+    expect(await S().rideViaHosaka(ride())).toBe(false)
+    said('YOUR RIDE DID NOT HAPPEN', /HOSAKA was paid for this job|kept/)
+  })
+
+  it('a ride refused before anything is paid', async () => {
+    expect(await S().rideViaHosaka({ ...ride(), previousId: 'f'.repeat(64) })).toBe(false)
+    said('YOUR RIDE DID NOT HAPPEN', /Your chain moved/)
+  })
+
+  it('a region key HOSAKA could not finish, and one that does not fit', async () => {
+    hosaka.fails = 'out of memory'
+    expect((await S().buyRegionKey({ ...S().position }, 0, 13)).ok).toBe(false)
+    said('THE KEY WAS NOT BOUGHT', /back on your HOSAKA balance/)
+    hosaka.fails = null
+    expect((await S().buyRegionKey({ ...S().position }, 0, 14)).ok).toBe(false)
+    said('THE KEY WAS NOT BOUGHT', /does not fit/)
+  })
+
+  it('a paid move you did not sign, and the words go when it is made again', async () => {
+    const to = await lineUp()
+    const real = S().signEvent
+    useCyberspace.setState({ signEvent: async () => { throw new Error('user rejected') } })
+    try {
+      await S().commit()
+      await vi.waitFor(() => said('YOUR MOVE DID NOT HAPPEN', /declined/))
+    } finally { useCyberspace.setState({ signEvent: real }) }
+    S().resumePlan()
+    await vi.waitFor(() => { expect(S().position).toEqual(to) }, { timeout: 5000 })
+    expect(useToast.getState().failure).toBeNull()
+  })
+
+  it('hops paused at HOSAKA after you paid for the route', async () => {
+    await lineUp()
+    hosaka.refuse = [{ path: /hop$/, status: 503, detail: { error: 'hop_paused', hint: 'Cloud hops are paused.' } }]
+    await S().commit()
+    await vi.waitFor(() => said('YOUR MOVE DID NOT HAPPEN', /./))
+  })
+
+  it('another identity signed in: nothing of it is said to them', async () => {
+    hosaka.fails = 'out of memory'
+    await S().rideViaHosaka(ride())
+    expect(useToast.getState().failure).not.toBeNull()
+    await identity()
+    expect(useToast.getState().failure).toBeNull()
   })
 })
 

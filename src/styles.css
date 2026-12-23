@@ -1086,18 +1086,22 @@ body {
 /* The OPEN chip under the arrow (hud/ShardOfferChip.tsx) never folds: it glides with the arrow, as the working bars do. */
 .instruments--leaving .shardoffer-line,
 .instruments--leaving .ridebar-line,
+.instruments--leaving .failureline,
 .instruments--leaving .blockchip-line,
 .instruments--leaving .bpunlock-line,
 .instruments--arriving .shardoffer-line,
 .instruments--arriving .ridebar-line,
+.instruments--arriving .failureline,
 .instruments--arriving .blockchip-line,
 .instruments--arriving .bpunlock-line { translate: 0 var(--fold-dy, 0px); }
 .instruments--leaving .shardoffer-line,
 .instruments--leaving .ridebar-line,
+.instruments--leaving .failureline,
 .instruments--leaving .blockchip-line,
 .instruments--leaving .bpunlock-line { transition: translate 300ms var(--fold-glide) 40ms; }
 .instruments--entering .shardoffer-line,
 .instruments--entering .ridebar-line,
+.instruments--entering .failureline,
 .instruments--entering .blockchip-line,
 .instruments--entering .bpunlock-line { transition: translate 320ms var(--fold-glide); }
 
@@ -1179,10 +1183,12 @@ body {
   .chipfold__icon { transition: none; }
   .instruments--leaving .shardoffer-line,
   .instruments--leaving .ridebar-line,
+  .instruments--leaving .failureline,
   .instruments--leaving .blockchip-line,
   .instruments--leaving .bpunlock-line,
   .instruments--arriving .shardoffer-line,
   .instruments--arriving .ridebar-line,
+  .instruments--arriving .failureline,
   .instruments--arriving .blockchip-line,
   .instruments--arriving .bpunlock-line { translate: none; }
 }
@@ -20741,12 +20747,16 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    The stack's own 8px alone would put the chip's top inside that tap area. */
 .shardoffer-line,
 .ridebar-line,
+.failureline,
 .blockchip-line {
   display: flex;
   margin-top: 7px;
   pointer-events: none;
   max-width: min(320px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px)));
 }
+/* What did not happen, and where the money is: whole sentences, on as many lines as they take. */
+.failureline .hyperbar { pointer-events: auto; min-width: 0; }
+.failureline .hyperbar__meta { white-space: normal; color: #fff; }
 /* ---------- Sprites: the OPEN chip's dot and a sprite's card (hud/SpriteOfferChip.tsx, hud/SpriteModal.tsx) ----------
    A sprite is a light, so its mark is one: a dot of its own colour (--sprite, hud/spriteLook.ts) with a soft halo, the
    ember the scene draws (scene/sprites/spriteLights.ts). On the chip it stands where a shard's pyramid does. */
@@ -21744,6 +21754,7 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
      stands there; with the chips folded the arrow is back in the corner and the chip under it with it. */
   .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out), > .foldrow > .chipfold:not(.chipfold--out)) > .shardoffer-line,
   .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out), > .foldrow > .chipfold:not(.chipfold--out)) > .ridebar-line,
+  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out), > .foldrow > .chipfold:not(.chipfold--out)) > .failureline,
   .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out), > .foldrow > .chipfold:not(.chipfold--out)) > .blockchip-line,
   .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out), > .foldrow > .chipfold:not(.chipfold--out)) > .bpunlock-line {
     --offer-indent: max(0px, calc(var(--walkpad-left) + var(--walkside-width) + 8px - var(--instruments-x)));

@@ -149,8 +149,16 @@ async function slowStorage(disk: Disk): Promise<() => Promise<void>> {
 const A: Cell = [18, 20, 18], B: Cell = [19, 20, 18], C: Cell = [20, 20, 18], D: Cell = [21, 20, 18]
 const emptied = async (t: Tab): Promise<void> => { for (const c of [A, B, C, D]) if (t.at(c)) t.mine(c); await t.settle() }
 
+/** Every timer started here. A page that is closed takes its timers with it; the pages of a test end with the test, or they would work on beside every later one. */
+const timers = new Set<ReturnType<typeof setTimeout>>()
+for (const name of ['setTimeout', 'setInterval'] as const) {
+  const start = globalThis[name] as (...a: unknown[]) => ReturnType<typeof setTimeout>
+  globalThis[name] = ((...a: unknown[]) => { const t = start(...a); timers.add(t); return t }) as never
+}
+const endPages = (): void => { for (const t of timers) clearTimeout(t); timers.clear() }
+
 beforeEach(() => { h.events.length = 0; h.sent.length = 0 })
-afterEach(async () => { vi.restoreAllMocks(); for (const close of open.splice(0)) await close(); globalThis.BroadcastChannel = Channel })
+afterEach(async () => { vi.restoreAllMocks(); for (const close of open.splice(0)) await close(); endPages(); globalThis.BroadcastChannel = Channel })
 
 describe.each([['one kind', 42], ['another kind', 197], ['a third kind', 64]])('%s of block', (_, id) => {
   describe.each([['the note comes', true], ['no note comes', false]])('%s', (__, notes) => {

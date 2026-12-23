@@ -71,7 +71,7 @@ const sheet = (card: BlueprintCard): Promise<M> => mount(createElement(Blueprint
 const SLOTLESS = new Set(['game:missile', 'game:missile-battery', 'game:salvage-1', 'game:salvage-2', 'game:salvage-3'])
 
 describe('the hotbar icon on a blueprint', () => {
-  it('every game blueprint carries what it makes, in the list and on the sheet; IN THE HOTBAR only where it has a slot there', async () => {
+  it('every game blueprint carries what it makes, in the list and on the sheet; one with no hotbar slot is on the sheet IN THE WORLD alone', async () => {
     const seen: string[] = []
     for (const gift of gifts()) {
       const card = await gameCard(gift)
@@ -84,7 +84,8 @@ describe('the hotbar icon on a blueprint', () => {
       expect(icons(r), gift.cardId).toEqual([id])
       await r.unmount()
       const s = await sheet(card)
-      expect(icons(s), gift.cardId).toEqual([id])
+      expect(icons(s), gift.cardId).toEqual(slotless ? [] : [id])
+      if (slotless) expect(captions(s), gift.cardId).toEqual([IN_THE_WORLD, 'facing the sun', 'from above', 'from +X'])
       expect(s.says(IN_THE_HOTBAR)).toBe(!slotless && !flare)
       expect(s.says(IN_THE_WORLD)).toBe(!gift.hidePrize)
       // The count stays on it: "7 Quarry Charges".

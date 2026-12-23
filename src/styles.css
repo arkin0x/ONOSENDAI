@@ -17078,10 +17078,9 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .items-modal__lead { margin: 0; font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: #fff; }
 /* A row's picture stands off the row's left line by the row's own inner padding (owner, 2026-12-05 evening: "the left
    side of the item picture is touching the left side of the row line"; "blueprints tab - the preview image needs a
-   left padding"): ITEMS' rows and BLUEPRINTS' rows alike. */
-.bagitems .held__list > .held__row { padding-left: 8px; }
-/* A blueprint row's words and buttons keep as far from its right edge, so a picked one's frame touches neither. */
-.bagitems .held__list > .bp-row { padding-right: 8px; }
+   left padding"): ITEMS' rows and BLUEPRINTS' rows alike. Their words and buttons keep as
+   far from the right edge, so a picked row's frame touches neither. */
+.bagitems .held__list > .held__row { padding-left: 8px; padding-right: 8px; }
 /* White names, as every word in the bag is (owner: white text); the line under a name in the bag's pale white. */
 .bagitems .item__name { color: #fff; }
 .bagitems .item__meta { color: rgba(230, 251, 255, 0.82); }

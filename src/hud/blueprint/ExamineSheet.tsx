@@ -571,25 +571,28 @@ export function ExamineSheet({ bp, maker, onClose, keep }: { bp: ExamineBlueprin
 
   // How the prize looks in the world, when its maker shows it as it is, beside the icon its hotbar slot has (owner,
   // 2026-12-23): each only where there is one, never an empty box. A prize not
-  // known has the slot's question mark alone, with no word; one with no slot of its own its picture, with no word either.
-  // The other views follow, small.
+  // known has the slot's question mark alone, with no word; one with no slot of its own is shown in the world alone, or by
+  // its picture where there is no such view. The other views follow, small.
   const look = bp.prize.reveal === 'render' ? bp.prize.views.iso : undefined
-  const looksWith = (slot: PrizeFace | null | undefined): ReactNode => (look || slot) && (
-    <div className="bp-ex__looks">
-      {look && (
-        <figure className="bp-ex__look">
-          <Chamfer decorative={false}><img className="bp-ex__pic" src={look} alt="The prize in the world" /></Chamfer>
-          <figcaption>{IN_THE_WORLD}</figcaption>
-        </figure>
-      )}
-      {slot && (
-        <figure className="bp-ex__look">
-          <SlotIcon face={slot} size={LOOK_PX} />
-          {slot.kind !== 'unknown' && slot.kind !== 'slotless' && <figcaption>{IN_THE_HOTBAR}</figcaption>}
-        </figure>
-      )}
-    </div>
-  )
+  const looksWith = (face: PrizeFace | null | undefined): ReactNode => {
+    const slot = look && face?.kind === 'slotless' ? null : face
+    return (look || slot) && (
+      <div className="bp-ex__looks">
+        {look && (
+          <figure className="bp-ex__look">
+            <Chamfer decorative={false}><img className="bp-ex__pic" src={look} alt="The prize in the world" /></Chamfer>
+            <figcaption>{IN_THE_WORLD}</figcaption>
+          </figure>
+        )}
+        {slot && (
+          <figure className="bp-ex__look">
+            <SlotIcon face={slot} size={LOOK_PX} />
+            {slot.kind !== 'unknown' && slot.kind !== 'slotless' && <figcaption>{IN_THE_HOTBAR}</figcaption>}
+          </figure>
+        )}
+      </div>
+    )
+  }
   const small = look ? prizeViews.filter((v) => v !== 'iso') : prizeViews
   const frames = small.length > 0 && (
     <div className="bp-ex__frames">

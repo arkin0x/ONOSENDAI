@@ -332,8 +332,8 @@ describe('ITEMS and BLUEPRINTS: sub-tabs right under the tabs, all one pattern',
     expect(top, 'the top padding covers the whole fade').toBeGreaterThanOrEqual(fade)
   })
 
-  it('a row\'s picture stands off its left line by the row\'s own inner padding, ITEMS and BLUEPRINTS alike', () => {
-    expect(CSS).toMatch(/\.bagitems \.held__list > \.held__row \{ padding-left: 8px; \}/)
+  it('a row\'s picture stands off its left line by the row\'s own inner padding, its words and buttons as far off its right, ITEMS and BLUEPRINTS alike', () => {
+    expect(CSS).toMatch(/\.bagitems \.held__list > \.held__row \{ padding-left: 8px; padding-right: 8px; \}/)
     // The row's own inner padding: 8px (.items-modal .held__list > .held__row).
     expect(CSS).toMatch(/\.items-modal \.held__list > \.held__row \{ padding: 8px 0; \}/)
     // A short screen closes rows up top and bottom only: the left padding stays.

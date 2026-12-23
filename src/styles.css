@@ -13377,9 +13377,9 @@ a.feed__act { text-decoration: none; }
    upright its foot, empty under DOWN, lay over the distance's own (owner, 2026-12-23: "I have to touch in the corner of
    the air place button to turn it on or off"). The distance is as wide as the box or wider, so only its top edge counts
    (--air-over: how far that stands over the box's own bottom; its places are at .terrain-tools__slot--air, below). All
-   over it the box still takes the touches that miss a key. */
-.app:has(.terrain-tools__slot--air:not(.is-off)) .walkside { pointer-events: none; }
-.app:has(.terrain-tools__slot--air:not(.is-off)) .walkside::before { content: ''; position: absolute; inset: 0 0 var(--air-over); pointer-events: auto;
+   over it the box still takes the touches that miss a key, and with No HUD on, the distance not there, the whole box does. */
+.app:not(.app--nohud):has(.terrain-tools__slot--air:not(.is-off)) .walkside { pointer-events: none; }
+.app:not(.app--nohud):has(.terrain-tools__slot--air:not(.is-off)) .walkside::before { content: ''; position: absolute; inset: 0 0 var(--air-over); pointer-events: auto;
   --air-over: max(0px, var(--tools-bottom, 0px) + 44px - clamp(0px, 1000 * var(--air-room, -1px), var(--tools-bottom, 0px) - var(--hotbar-bottom, 0px)) - var(--walkside-bottom) - var(--walkside-lift) - var(--air-raise, 0px));
 }
 :where(.walkside > .touchpad__key) { pointer-events: auto; }

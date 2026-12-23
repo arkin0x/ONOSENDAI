@@ -15,14 +15,15 @@
  *    right, the black sun beyond the build. The build opens as an exploded
  *    view whose layers settle together (on first sight and on REPLAY;
  *    assembled under reduced motion), with a compass in the corner. Beside
- *    it on a wide screen, under it on a phone, the three views in one
- *    compact column, each row the view, its compass and its label: facing
+ *    it the three views side by side, each with its compass and its label
+ *    on its left, every block BLOCK_PX wide whatever the recipe: facing
  *    the sun (looking along +Z from the -Z side, X right, Y up, the sun
  *    behind the build), from above (+Z up, the sun at the top edge) and
  *    from +X (+Z on the right);
  * 4. cutaway, when the build has an inside and on every game blueprint
- *    (draw.ts showsCutaway): a section through every layer and the
- *    isometric with the front quarter cut away;
+ *    (draw.ts showsCutaway): a section through every layer from the bottom
+ *    up, its blocks BLOCK_PX wide too, then the isometric with the front
+ *    quarter cut away;
  * 5. the blocks shown, by kind, and the prize as far as it is revealed:
  *    its name only when its maker chose to show it, never the blueprint's;
  * 6. the title block: a scale bar in gibsons, the name, maker, date, sheet,
@@ -56,6 +57,8 @@ import {
   drawSection,
   enclosedEmpty,
   hiddenCount,
+  isoCanvas,
+  isoPad,
   showsCutaway,
   type AxisView,
   type CompassOrientation,
@@ -110,14 +113,33 @@ export interface ExamineMaker {
 /** The layers settle over this long, after a short pause, from when the isometric panel is first seen. */
 const EXPLODE_DELAY_S = 0.45
 const EXPLODE_S = 1.7
-/** The isometric panel's drawing, in CSS pixels. */
-const ISO_PX = 320
-const CUT_PX = 220
+/**
+ * A block's side in the three views and the layers, CSS pixels, the same for every recipe (owner, 2026-12-22: "the block
+ * layout is too small. use more horizontal space if needed"): a big build makes the sheet wider, never its blocks smaller.
+ */
+export const BLOCK_PX = { phone: 28, wide: 32 } as const
+/** The room the build itself fills in the two isometric drawings, CSS pixels; the black sun stands beyond it. */
+const ISO_ROOM = { phone: { w: 320, h: 400, maxU: 40 }, wide: { w: 460, h: 400, maxU: 44 } } as const
+const CUT_ROOM = { phone: { w: 320, h: 300, maxU: 40 }, wide: { w: 400, h: 300, maxU: 44 } } as const
+/** The isometric drawing's compass, its radius. */
+const ISO_COMPASS_R = 24
 const COMPASS_PX = 54
-/** A view's compass in the three views' column. */
+/** A view's or a layer's compass, beside its drawing. */
 const VIEW_COMPASS_PX = 40
 
 const VIEW_LABEL: Record<PrizeView, string> = { x: 'from +X', y: 'from above', z: 'facing the sun', iso: 'isometric' }
+
+/** How much of what can be in sight at once of the isometric drawing (it may be larger than the strip) starts the layers settling. */
+const SEEN_SHARE = 0.25
+/** The observer answers only where it is told to: every twentieth of a drawing. */
+const SEEN_STEPS = Array.from({ length: 21 }, (_, i) => i / 20)
+
+type Sides = Pick<DOMRectReadOnly, 'width' | 'height'>
+/** The part in sight of a drawing, as a share of the most the strip can show of it at once: 1 on any screen when it is as far in as it goes. */
+export function shareInSight(seen: Sides, drawing: Sides, strip: Sides): number {
+  const most = Math.min(drawing.width, strip.width) * Math.min(drawing.height, strip.height)
+  return most > 0 ? (seen.width * seen.height) / most : 0
+}
 
 /** A frame of the sheet's one clock. */
 interface Frame {
@@ -336,10 +358,10 @@ export function ExamineSheet({ bp, maker, onClose, keep }: { bp: ExamineBlueprin
         if (!e) continue
         e.visible = en.isIntersecting
         // The layers start to settle once the isometric drawing is well in sight.
-        if (e.explodes && start.current === null && en.intersectionRatio >= 0.5) start.current = now
+        if (e.explodes && start.current === null && shareInSight(en.intersectionRect, en.boundingClientRect, en.rootBounds ?? en.boundingClientRect) >= SEEN_SHARE) start.current = now
       }
       runRef.current()
-    }, { root: wrap.current, threshold: [0, 0.5] })
+    }, { root: wrap.current, threshold: SEEN_STEPS })
     io.current = obs
     for (const cv of entries.current.keys()) obs.observe(cv)
     return () => { obs.disconnect(); io.current = null }
@@ -436,25 +458,24 @@ export function ExamineSheet({ bp, maker, onClose, keep }: { bp: ExamineBlueprin
   const onNext = (): void => { settleLanding(); wrap.current?.scrollBy?.({ left: nextStep(wrap.current), behavior: reducedRef.current ? 'auto' : 'smooth' }) }
 
   /* ---------- the drawings ---------- */
+  const isoOpts = useMemo(() => ({ exploded: 0, floor: true, compass: ISO_COMPASS_R }), [])
+  const room = phone ? ISO_ROOM.phone : ISO_ROOM.wide
+  const iso = useMemo(() => isoCanvas([sx, sy, sz], room, isoOpts), [sx, sy, sz, room, isoOpts])
+  const cut = useMemo(() => isoCanvas([sx, sy, sz], phone ? CUT_ROOM.phone : CUT_ROOM.wide, { floor: true }), [sx, sy, sz, phone])
   const paintIso = useCallback<Paint>((ctx, f) => {
     // The compass in the top-left corner, opposite the black sun (up and to the right); the drawing keeps clear of it.
-    drawIso(ctx, view, { x: 0, y: 0, size: ISO_PX, smokePhase: f.phase, exploded: f.exploded, floor: true, compass: 24, ...tiles })
-    const pad = Math.max(1, ISO_PX * 0.05)
-    drawCompass(ctx, pad + 24, pad + 24, 24, 'iso')
-  }, [view, tiles])
-  const paintCut = useCallback<Paint>((ctx, f) => drawIso(ctx, view, { x: 0, y: 0, size: CUT_PX, smokePhase: f.phase, cutaway: true, floor: true, ...tiles }), [view, tiles])
+    drawIso(ctx, view, { ...isoOpts, x: 0, y: 0, size: iso.w, height: iso.h, smokePhase: f.phase, exploded: f.exploded, ...tiles })
+    const at = isoPad(iso.w, iso.h) + ISO_COMPASS_R
+    drawCompass(ctx, at, at, ISO_COMPASS_R, 'iso')
+  }, [view, tiles, iso, isoOpts])
+  const paintCut = useCallback<Paint>((ctx, f) => drawIso(ctx, view, { x: 0, y: 0, size: cut.w, height: cut.h, smokePhase: f.phase, cutaway: true, floor: true, ...tiles }), [view, tiles, cut])
 
-  const longest = Math.max(sx, sy, sz)
-  // The three views share one cell size, kept small so the column stays compact.
-  const viewCell = Math.max(6, Math.min(22, Math.floor(120 / longest)))
-  const sliceCell = Math.max(6, Math.min(17, Math.floor(110 / Math.max(sx, sz))))
-
+  const cell = phone ? BLOCK_PX.phone : BLOCK_PX.wide
   // The views' sizes come from the shape alone, the same in FINDER and MAKER, so switching moves nothing.
   const axisSize = (axis: AxisView): { w: number; h: number } => {
     const g = axisGrid(view, axis)
-    return { w: g.cols * viewCell, h: g.rows * viewCell }
+    return { w: g.cols * cell, h: g.rows * cell }
   }
-  const viewsCol = Math.max(...(['z', 'y', 'x'] as const).map((a) => axisSize(a).w))
   const axisRows: Array<{ axis: AxisView; name: string; dims: string; caption: string }> = [
     { axis: 'z', name: 'FACING THE SUN', dims: `${sx} X × ${sy} Y`, caption: 'X right · Y up · the sun behind the build' },
     { axis: 'y', name: 'FROM ABOVE', dims: `${sx} X × ${sz} Z`, caption: '+Z up · the sun at the top edge' },
@@ -545,6 +566,8 @@ export function ExamineSheet({ bp, maker, onClose, keep }: { bp: ExamineBlueprin
           <div className="bp-ex__head">
             <span className="bp-ex__badge"><DraftingCompass size={12} strokeWidth={2.25} aria-hidden />EXAMINE</span>
             <span className="bp-ex__headname">{bp.name}</span>
+            {/* The › beside the ✕, off the sheet, so it lies over nothing; its place is kept when it goes. */}
+            {coarse && <span className="bp-ex__next">{hint && <button type="button" className={`bp-ex__hint${still ? ' is-still' : ''}`} onClick={onNext} onAnimationIteration={() => { if (moved) setStill(true) }} aria-label="Move the sheet on to the right"><ChevronRight size={18} strokeWidth={2.25} aria-hidden /></button>}</span>}
             <ModalClose onClose={onClose} />
           </div>
           {maker && (
@@ -593,32 +616,34 @@ export function ExamineSheet({ bp, maker, onClose, keep }: { bp: ExamineBlueprin
                 <div className="bp-ex__stamps"><div className="bp-ex__stamp"><b>REV {rev}</b><span>{bp.drawnAt ? `DRAWN ${date}` : 'DRAFT'}</span></div></div>
               </section>
 
-              {/* 2. Isometric, and the three views in a column beside it (under it on a phone) */}
+              {/* 2. Isometric, and the three views side by side after it */}
               <section className="bp-ex__panel bp-ex__panel--iso">
                 <div className="bp-ex__isocol">
                   <div className="bp-ex__ph">
                     <span>ISOMETRIC VIEW</span>
                     <button type="button" className="bp-ex__replay" onClick={replay} title="Watch the layers come together again"><RotateCcw size={12} strokeWidth={2.25} aria-hidden />REPLAY</button>
                   </div>
-                  <SheetCanvas w={ISO_PX} h={ISO_PX} paint={paintIso} reg={reg} explodes className="bp-ex__isocv" label={`${asMaker ? `Isometric model: all ${total} blocks, as you made it` : `Isometric model: ${shown} of ${total} blocks shown, the rest as smoke`}. Seen from behind and to the right of a player facing the sun: +X runs down to the right, +Z up to the right, the black sun beyond the build`} />
+                  <SheetCanvas w={iso.w} h={iso.h} paint={paintIso} reg={reg} explodes label={`${asMaker ? `Isometric model: all ${total} blocks, as you made it` : `Isometric model: ${shown} of ${total} blocks shown, the rest as smoke`}. Seen from behind and to the right of a player facing the sun: +X runs down to the right, +Z up to the right, the black sun beyond the build`} />
                   <div className="bp-ex__foot">1 block = 1 gibson · volume {sx} × {sy} × {sz}</div>
                 </div>
-                <div className="bp-ex__views" style={{ '--bp-vw': `${viewsCol}px` } as CSSProperties}>
+                <div className="bp-ex__views">
                   <div className="bp-ex__ph"><span>THREE VIEWS · ONE ALONG EACH AXIS</span></div>
-                  {axisRows.map((r) => {
-                    const { w, h } = axisSize(r.axis)
-                    return (
-                      <div className={`bp-ex__vrow bp-ex__vrow--${r.axis}`} key={r.axis}>
-                        <div className="bp-ex__vpic"><AxisCanvas view={view} axis={r.axis} w={w} h={h} reg={reg} /></div>
-                        <Compass reg={reg} orientation={r.axis} px={VIEW_COMPASS_PX} />
-                        <div className="bp-ex__vl">
-                          <b>{r.name}</b>
-                          <span className="bp-ex__vdims">{r.dims}</span>
-                          <span className="bp-ex__oh">{r.caption}</span>
+                  <div className="bp-ex__vrows">
+                    {axisRows.map((r) => {
+                      const { w, h } = axisSize(r.axis)
+                      return (
+                        <div className={`bp-ex__vrow bp-ex__vrow--${r.axis}`} key={r.axis}>
+                          <div className="bp-ex__vl">
+                            <Compass reg={reg} orientation={r.axis} px={VIEW_COMPASS_PX} />
+                            <b>{r.name}</b>
+                            <span className="bp-ex__vdims">{r.dims}</span>
+                            <span className="bp-ex__oh">{r.caption}</span>
+                          </div>
+                          <AxisCanvas view={view} axis={r.axis} w={w} h={h} reg={reg} />
                         </div>
-                      </div>
-                    )
-                  })}
+                      )
+                    })}
+                  </div>
                   <div className="bp-ex__foot">Each square shows the first block met looking in: darker the deeper it sits.</div>
                 </div>
               </section>
@@ -628,17 +653,20 @@ export function ExamineSheet({ bp, maker, onClose, keep }: { bp: ExamineBlueprin
                 <section className="bp-ex__panel bp-ex__panel--cut">
                   <div className="bp-ex__ph"><span>CUTAWAY · THE INSIDE</span></div>
                   <div className="bp-ex__slices">
+                    {/* From the bottom up, each with its name and which way is which on its left, before its drawing. */}
                     {Array.from({ length: sy }, (_, y) => (
                       <div className="bp-ex__slice" key={y}>
-                        <SliceCanvas view={view} layer={y} w={sx * sliceCell} h={sz * sliceCell} hollow={hollow} reg={reg} />
-                        <span>LAYER Y{y}</span>
+                        <div className="bp-ex__slabel">
+                          <span>LAYER Y{y}</span>
+                          <Compass reg={reg} orientation="y" px={VIEW_COMPASS_PX} />
+                        </div>
+                        <SliceCanvas view={view} layer={y} w={sx * cell} h={sz * cell} hollow={hollow} reg={reg} />
                       </div>
                     ))}
-                    <Compass reg={reg} orientation="y" px={46} />
-                  </div>
-                  <div className="bp-ex__cutiso">
-                    <SheetCanvas w={CUT_PX} h={CUT_PX} paint={paintCut} reg={reg} label="The model with its front quarter cut away" />
-                    <span>FRONT QUARTER CUT AWAY</span>
+                    <div className="bp-ex__cutiso">
+                      <span>FRONT QUARTER CUT AWAY</span>
+                      <SheetCanvas w={cut.w} h={cut.h} paint={paintCut} reg={reg} label="The model with its front quarter cut away" />
+                    </div>
                   </div>
                   {hollow.size > 0 && <div className="bp-ex__foot"><i className="bp-ex__hollow" aria-hidden />A hollow sealed inside the build: {hollow.size} empty cell{hollow.size === 1 ? '' : 's'}.</div>}
                 </section>
@@ -683,7 +711,6 @@ export function ExamineSheet({ bp, maker, onClose, keep }: { bp: ExamineBlueprin
               </section>
             </div>
           </div>
-          {hint && <button type="button" className={`bp-ex__hint${still ? ' is-still' : ''}`} onClick={onNext} onAnimationIteration={() => { if (moved) setStill(true) }} aria-label="Move the sheet on to the right"><ChevronRight size={18} strokeWidth={2.25} aria-hidden /></button>}
         </div>
       </div>
     </Stacked>

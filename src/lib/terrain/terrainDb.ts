@@ -908,6 +908,10 @@ export function writeSurveyed(db: IDBDatabase, owner: string, chunk: string, t: 
 export function writeInventory(db: IDBDatabase, owner: string, inv: Inventory): Promise<void> {
   return putMany(db, META, inventoryRows(owner, inv))
 }
+/** The same, in a step under way (`meta` is its store): the bag is stored with what changed it, or neither is. */
+export function putInventory(meta: IDBObjectStore, owner: string, inv: Inventory): void {
+  for (const row of inventoryRows(owner, inv)) meta.put(row)
+}
 
 /** What a drop row needs of a drop: its cell's key, its kind and when it evaporates (lib/terrain/quarry.ts Drop). */
 interface DropLike { key: string; id: number; expires: number }

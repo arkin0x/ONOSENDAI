@@ -70,16 +70,22 @@ let shut: (() => Promise<void>) | null = null
 
 /** What a page's storage refuses: nothing, any change of a block, or every write. */
 type Full = false | 'changes' | 'all'
-/** A disk as one page has it: its database can refuse this page's writes, and no other page's. */
-function pageOf(idb: IDBFactory): { idb: IDBFactory; full: Full } {
-  const page = { idb, full: false as Full }
+/** A disk as one page has it: its database can refuse this page's writes, and no other page's. `last`: the next change of a block stored is the last thing it stores, as when it is closed just then. */
+function pageOf(idb: IDBFactory): { idb: IDBFactory; full: Full; last: boolean } {
+  const page = { idb, full: false as Full, last: false }, open = new Set<IDBTransaction>()
   const quota = (): never => { throw new DOMException('storage is full', 'QuotaExceededError') }
   const opened = (db: IDBDatabase): void => {
     const real = db.transaction.bind(db)
     db.transaction = ((names: string[], mode?: IDBTransactionMode) => {
       if (page.full === 'all' && mode === 'readwrite') quota()
       const tx = real(names, mode), store = tx.objectStore.bind(tx)
-      tx.objectStore = (name: string) => { const st = store(name); if (name === 'ops' && page.full) st.put = quota; return st }
+      if (mode === 'readwrite') { open.add(tx); for (const over of ['complete', 'abort']) tx.addEventListener(over, () => { open.delete(tx) }) }
+      tx.objectStore = (name: string) => {
+        const st = store(name)
+        if (name === 'ops' && page.full) st.put = quota
+        else if (name === 'ops' && page.last) tx.addEventListener('complete', () => { page.full = 'all'; for (const t of open) { try { t.abort() } catch { /* over already */ } } })
+        return st
+      }
       return tx
     }) as typeof db.transaction
   }
@@ -1037,4 +1043,33 @@ it('a build of one device smashed on the other: the blocks are used up and the p
   for (const c of cellsOf) await shows(app, c, 0)
   expect(cellsOf.map((c) => mine(app, c)).some(Boolean)).toBe(false)
   expect([bag(), app.held(HULLPLATE)]).toEqual([left, 8])
+}, 180_000)
+
+it.each([['on one device alone', false], ['with another device that builds there too', true]] as const)('mined, and the page closed the moment that is stored: the block is in the bag, %s', async (_, both) => {
+  let app = await boot(two)
+  const cell = cells(app).air
+  used.add(`${cell}`)
+  app.T().carry(GLOWCORE, 1)
+  place(app, cell, GLOWCORE)
+  if (both) {
+    app = await boot(one, 20); await app.hear()
+    expect(mine(app, cells(app).ground)).toBe(true)
+  }
+  app = await boot(two, 60); await app.hear()
+  await shows(app, cell, GLOWCORE)
+  // The synced count is kept elsewhere, after the bag: it never gets that far.
+  const ls = new Map(two.ls)
+  app.page.last = true
+  expect(mine(app, cell)).toBe(true)
+  await vi.waitFor(() => expect(app.page.full).toBe('all'), { timeout: 20_000 })
+  await app.settle()
+  ;(await import('../useTerrain')).setTerrainSession(null)
+  ;(await import('../inventorySync')).resetInventorySync()
+  shut = null
+  two.ls = ls
+  for (const [disk, t] of [[two, 120], ...(both ? [[one, 180], [two, 240]] as const : [])] as const) {
+    app = await boot(disk, t); await app.hear()
+    await vi.waitFor(() => expect([app.w.blockCs(...cell), app.held(GLOWCORE)]).toEqual([0, 1]), { timeout: 20_000 })
+    expect(mine(app, cell)).toBe(false)
+  }
 }, 180_000)

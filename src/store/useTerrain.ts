@@ -75,7 +75,7 @@ import { MATERIALS_RELEASED, materialsSwitched } from '../lib/materials/released
 import { withMaterialKit } from '../lib/materials/materialGrant'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withOwnVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isQuarry, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall,
+  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withOwnVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isQuarry, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, putInventory, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { foldStored, onChunkNote, readChunk, writeEdits, type CellEdit, type ChunkEdits, type EditsKept, type FoldAsk, type Owed } from '../lib/terrain/chunkStore'
@@ -905,7 +905,9 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (!change) return false
     // What it carries as: its own id, a later revision's too (blocks.ts kindId). Only the extension marker is carried as nothing.
     const was = yours > EMPTY ? kindId(yours) : EMPTY
-    record(s, change, was <= EMPTY || was === 255 ? null : [was, 1])
+    // What comes into the bag is stored in the same step: a page closed the moment after has both, never the hole alone.
+    if (was <= EMPTY || was === 255) record(s, change, null)
+    else record(s, change, [was, 1], (meta) => { if (terrainSession === s && fieldLoaded(s)) putInventory(meta, s.owner, get().inventory) })
     noteDug(s.owner, change.chunk)
     count('mined')
     noteMining({ type: 'mine', kind: kindId(id) }, s.owner)
@@ -1647,8 +1649,8 @@ async function store(s: TerrainSession, fresh: ReadonlyMap<string, PendingChange
 }
 
 /** Record a change: the log in memory and on the device, the layer folded when the log is long. */
-function record(s: TerrainSession, change: Change, bag?: PendingChange['bag']): void {
-  recordMany(s, [change], bag ? () => bag : undefined)
+function record(s: TerrainSession, change: Change, bag?: PendingChange['bag'], also?: CellEdit['also']): void {
+  recordMany(s, [change], bag ? () => bag : undefined, false, also)
 }
 
 /**

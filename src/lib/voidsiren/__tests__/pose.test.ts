@@ -19,10 +19,10 @@ function drawn(box: Box, way: Way): { x0: number; x1: number; y0: number; y1: nu
 /** Boxes as voidsiren.css lays them out, near enough (its 16 px past every edge left out). */
 const box = (width: number, height: number, hand: Box['hand'], room: Box['room'], near: Box['near']): Box => ({ width, height, hand, room, near })
 const SIZES: [string, Box][] = [
-  ['390x844', box(390, 844, { x: 296, y: 448, long: 538 }, { x: 31, y: 12, w: 328, h: 630 }, { w: 368, foot: 84 })],
-  ['320x568', box(320, 568, { x: 243, y: 310, long: 442 }, { x: 62, y: 12, w: 196, h: 378 }, { w: 298, foot: 57 })],
-  ['844x390', box(844, 390, { x: 794, y: 122, long: 375 }, { x: 353, y: 12, w: 138, h: 265 }, { w: 370, foot: 14 })],
-  ['1440x900', box(1440, 900, { x: 1250, y: 504, long: 828 }, { x: 518, y: 12, w: 398, h: 761 }, { w: 486, foot: 40 })],
+  ['390x844', box(390, 844, { x: 338, y: 547, long: 304 }, { x: 31, y: 12, w: 328, h: 630 }, { w: 368, foot: 84 })],
+  ['320x568', box(320, 568, { x: 285, y: 368, long: 204 }, { x: 62, y: 12, w: 196, h: 378 }, { w: 298, foot: 57 })],
+  ['844x390', box(844, 390, { x: 809, y: 262, long: 156 }, { x: 353, y: 12, w: 138, h: 265 }, { w: 370, foot: 14 })],
+  ['1440x900', box(1440, 900, { x: 1360, y: 583, long: 360 }, { x: 518, y: 12, w: 398, h: 761 }, { w: 486, foot: 40 })],
 ]
 
 for (const [name, b] of SIZES) describe(name, () => {

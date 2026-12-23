@@ -1,24 +1,28 @@
 /* The Voidsiren in your hand and as it is played (terrain/voidsiren/HeldVoidsiren.tsx). Fetched with it, the first time
-   it is held. Its box is the whole screen and --past more on every side, so it comes up out of the hand in one
-   movement and its floating never shows an edge; in the hand it is under every control, as the Compiler is. The carried block's own hiding rules (.terrain-held) hold. */
+   it is held. In the hand its box is the corner it hangs in; from the moment it opens until it is back in the hand
+   (.is-out) it is the whole screen, so it comes up in one movement. Either goes --past the screen's edges, so its
+   floating never shows one. In the hand it is under every control, as the Compiler is. The carried block's own hiding rules (.terrain-held) hold. */
 .terrain-held.terrain-held--voidsiren {
   --past: 16px;
   position: fixed;
-  inset: calc(-1 * var(--past));
-  width: auto;
-  height: auto;
+  inset: auto calc(-1 * var(--past)) calc(-1 * var(--past)) auto;
+  width: calc(var(--hand-r) + var(--past) + var(--long) * 0.28);
+  height: calc(var(--hand-b) + var(--past) + var(--long) * 0.2);
   perspective: none;
   overflow: hidden;
   animation: voidsiren-held 160ms ease-out;
 }
+.terrain-held.terrain-held--voidsiren.is-out { inset: calc(-1 * var(--past)); width: auto; height: auto; }
 .voidsiren__view { width: 100%; height: 100%; }
 .voidsiren__mark { position: absolute; left: 0; width: 1px; height: 0; visibility: hidden; }
-/* Where its handle is held, and how long it is, handle to point: from there it hangs down behind the controls and off
-   the screen. */
-.terrain-held--voidsiren { --long: min(540px, 138vw); --hand-x: calc(100% - var(--past) - min(24vw, 94px)); --hand-y: max(100% - var(--past) - 400px, 50% + 26px); }
+/* Where its handle is held, from the screen's right and bottom, and how long it is, handle to point: from there it hangs
+   down behind the controls and off the screen. As large as the Compiler beside it and no higher, whose place goes by the
+   screen's height too (terrain/HeldCompiler.tsx). */
+.terrain-held--voidsiren { --long: 36dvh; --hand-r: 6.2dvh; --hand-b: 35.2dvh; --hand-x: calc(100% - var(--past) - var(--hand-r)); --hand-y: calc(100% - var(--past) - var(--hand-b)); }
+@media (min-aspect-ratio: 1/1) { .terrain-held--voidsiren { --long: 40dvh; --hand-r: 8.9dvh; } }
 .voidsiren__mark--hand { left: var(--hand-x); top: var(--hand-y); height: var(--long); }
-/* It floats at rest, and swings from its handle with a walk, no further than the Compiler bobs. */
-.voidsiren__sway { width: 100%; height: 100%; animation: voidsiren-float 5.2s ease-in-out infinite alternate; }
+/* It floats at rest, about the screen's middle whichever its box, and swings from its handle with a walk, no further than the Compiler bobs. */
+.voidsiren__sway { width: 100%; height: 100%; transform-origin: calc(100% - var(--past) - 50vw) calc(100% - var(--past) - 50dvh); animation: voidsiren-float 5.2s ease-in-out infinite alternate; }
 .terrain-held--voidsiren.is-walking .voidsiren__sway { transform-origin: var(--hand-x) var(--hand-y); animation: voidsiren-swing 620ms ease-in-out infinite alternate; }
 @keyframes voidsiren-held { from { opacity: 0; } }
 @keyframes voidsiren-float { from { transform: translateY(-4px) rotate(-0.35deg); } to { transform: translateY(5px) rotate(0.4deg); } }
@@ -58,10 +62,9 @@
 @media (min-width: 600px) and (max-height: 500px) {
   .terrain-held--voidsiren, .voidsiren__play { --rows: 29px 43px; --pads: 87px; }
   .voidsiren__mark--near { bottom: calc(var(--past) + max(14px, env(safe-area-inset-bottom, 0px))); }
-  .terrain-held--voidsiren { --long: 375px; --hand-x: calc(100% - var(--past) - env(safe-area-inset-right, 0px) - 50px); --hand-y: calc(100% - var(--past) - 268px); }
+  .terrain-held--voidsiren { --hand-b: 32.8dvh; }
 }
 @media (hover: hover) and (pointer: fine) {
-  .terrain-held--voidsiren { --long: 92dvh; --hand-x: calc(100% - var(--past) - 190px); --hand-y: calc(var(--past) + 56dvh); }
   .vpads .mpad__key { right: 4px; top: 3px; }
   .vpads .vpad--sharp .mpad__key { right: 3px; top: 2px; font-size: 8px; }
   /* A mouse has no thumb buttons: PLAY stays, with its key on it (styles.css hides the rest). */

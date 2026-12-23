@@ -17,6 +17,9 @@ export function VoidsirenHand({ covered }: { covered: boolean }): JSX.Element | 
   const shown = useTerrain((s) => isVoidsiren(s.inventory.hotbar[s.inventory.slot]))
   const [held, setHeld] = useState(shown)
   useEffect(() => { if (shown) { setHeld(true); return forgetVoidsiren } }, [shown])
+  // The bag opened before it was there to be played: it does not open by itself when the bag is closed.
+  const bag = useTerrain((s) => s.sheet)
+  useEffect(() => { if (bag) forgetVoidsiren() }, [bag])
   useEffect(keepVoidVoice, [])
   return held ? <Suspense fallback={null}><Held shown={shown} covered={covered} /></Suspense> : null
 }

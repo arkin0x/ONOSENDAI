@@ -17,7 +17,7 @@
 import { useFrame, useThree } from '@react-three/fiber'
 import { ZoomIn, ZoomOut } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type SyntheticEvent } from 'react'
-import { BufferGeometry, Float32BufferAttribute, Matrix4, Quaternion, type Group, type PerspectiveCamera } from 'three'
+import { BufferGeometry, Float32BufferAttribute, Matrix4, Quaternion, Vector2, type Group, type PerspectiveCamera } from 'three'
 import { HeldView } from '../../scene/heldStage'
 import { touchScreen } from '../../scene/renderBudget'
 import { cameraPose } from '../../lib/cameraPose'
@@ -34,7 +34,7 @@ import { loadVoidsiren } from '../../lib/voidsiren/loadModel'
 import { TINE_ROW, tineY, voidsirenGeometry, type VoidsirenParts } from '../../lib/voidsiren/model'
 import { KEYS, LOWEST, TINES } from '../../lib/voidsiren/notes'
 import { bakeSky, glowMaterial, newMoving, noiseTexture, voidsirenMaterials } from '../../lib/voidsiren/material'
-import { VOIDSIREN_CAMERA, aimCamera, swayAt, tineLines, type Box, type Room } from '../../lib/voidsiren/pose'
+import { VOIDSIREN_CAMERA, aimCamera, swayAt, tineLines, type Box, type Room, type Way } from '../../lib/voidsiren/pose'
 import { Strum, type Point } from '../../lib/voidsiren/strum'
 import { hush, keepVoice, pluckTine, voiceOpen } from '../../lib/voidsiren/voice'
 import VoidsirenLight, { lightNote, lightOut } from './VoidsirenLight'
@@ -95,9 +95,13 @@ const ease = (k: number): number => k * k * (3 - 2 * k)
 /** Whether the box can be seen: not hidden by its own style or by the page's (the bag open, the pad put away). */
 const seen = (el: Element | null): boolean => !el || getComputedStyle(el).visibility !== 'hidden'
 
+/** What the drawing shares with its box: where it goes in it; reading that again now; and being back in the hand. */
+interface Frame { box: Box | null; el: Element | null; read: () => Box | null; home: () => void }
+const drawnSize = new Vector2()
+
 /** The instrument in the held things' canvas. */
-function Instrument({ parts, shown, playing, near, frame }: { parts: VoidsirenParts; shown: boolean; playing: boolean; near: boolean; frame: { box: Box | null; el: Element | null } }): JSX.Element {
-  const invalidate = useThree((s) => s.invalidate), gl = useThree((s) => s.gl), camera = useThree((s) => s.camera) as PerspectiveCamera
+function Instrument({ parts, shown, playing, near, frame }: { parts: VoidsirenParts; shown: boolean; playing: boolean; near: boolean; frame: Frame }): JSX.Element {
+  const invalidate = useThree((s) => s.invalidate), scene = useThree((s) => s.scene), gl = useThree((s) => s.gl), camera = useThree((s) => s.camera) as PerspectiveCamera
   const still = useReducedMotion()
   const group = useRef<Group>(null)
   const made = useMemo(() => {
@@ -109,10 +113,22 @@ function Instrument({ parts, shown, playing, near, frame }: { parts: VoidsirenPa
   const turn = useRef(new Matrix4())
   // How far it is on its way from the hand to upright, and from there to the thumbs, 0 to 1 each.
   const way = useRef({ open: 0, near: 0 }).current
+  const wayNow = useCallback((): Way => ({ open: ease(way.open), near: ease(way.near), sway: still ? 0 : swayAt(performance.now()) }), [way, still])
+  // Its box grown for the playing, or small again: the canvas is drawn at once in its new size, so it is aimed anew too.
+  useLayoutEffect(() => {
+    scene.onBeforeRender = (r) => {
+      r.getSize(drawnSize)
+      const was = frame.box
+      if (!was || (Math.abs(was.width - drawnSize.x) < 1 && Math.abs(was.height - drawnSize.y) < 1)) return
+      const now = frame.read()
+      if (now) { frame.box = now; aimCamera(camera, now, wayNow()) }
+    }
+    return () => { scene.onBeforeRender = () => undefined }
+  }, [scene, camera, frame, wayNow])
 
   // Asked for a frame only while something moves.
   useEffect(() => {
-    if (!shown) { way.open = way.near = 0; return }
+    if (!shown) { way.open = way.near = 0; frame.home(); return }
     const pose = new Quaternion(0, 0, 0, 0)
     let raf = 0, skipped = 0, last = performance.now(), swayed = 0, box: Box | null = null, heard = -1, drawnRinging = false
     const loop = (now: number): void => {
@@ -121,6 +137,7 @@ function Instrument({ parts, shown, playing, near, frame }: { parts: VoidsirenPa
       const moving = way.open !== goal.open || way.near !== goal.near || (!still && now - swayed >= SWAY_EVERY[playing ? 1 : 0])
       last = now
       for (const k of ['open', 'near'] as const) way[k] = goal[k] ? Math.min(1, way[k] + by) : Math.max(0, way[k] - by)
+      if (!playing && way.open === 0) frame.home()
       const ringing = rung.some((at) => now - at < 2200), same = !moving && !ringing && !drawnRinging && heard === rings && box === frame.box
       // Only turning: its light runs over it, which half the frames show as well.
       if (same && (pose.equals(cameraPose) || skipped++ < 1)) return
@@ -140,12 +157,12 @@ function Instrument({ parts, shown, playing, near, frame }: { parts: VoidsirenPa
   useFrame(() => {
     const g = group.current
     if (!g || !frame.box) return
-    const m = made.moving, now = performance.now(), open = ease(way.open)
-    const { q, at } = aimCamera(camera, frame.box, { open, near: ease(way.near), sway: still ? 0 : swayAt(now) })
+    const m = made.moving, now = performance.now(), to = wayNow()
+    const { q, at } = aimCamera(camera, frame.box, to)
     g.position.copy(at)
     g.quaternion.copy(q)
     m.uTurn.value.setFromMatrix4(turn.current.makeRotationFromQuaternion(cameraPose))
-    m.uUp.value = open
+    m.uUp.value = to.open
     m.uPearl.value.set(0, 0, 0)
     for (let i = 0; i < TINES; i++) {
       const age = (now - rung[i]) / 1000, a = age < 2.2 ? Math.exp(-FADE * Math.max(0, age)) : 0
@@ -166,12 +183,13 @@ function Instrument({ parts, shown, playing, near, frame }: { parts: VoidsirenPa
 }
 
 /** The box it is drawn in, as laid out, and where it goes in it, held and played (voidsiren.css). */
-function useBox(): { ref: (el: HTMLDivElement | null) => void; box: Box | null; el: HTMLDivElement | null } {
+function useBox(): { ref: (el: HTMLDivElement | null) => void; box: Box | null; el: HTMLDivElement | null; read: () => Box | null } {
   const [el, ref] = useState<HTMLDivElement | null>(null)
   const [box, setBox] = useState<Box | null>(null)
+  const again = useRef<() => Box | null>(() => null)
   useLayoutEffect(() => {
     if (!el) return
-    const read = (): void => {
+    const read = (): Box | null => {
       const cs = getComputedStyle(el), px = (v: string): number => parseFloat(v) || 0
       const width = px(cs.width), height = px(cs.height)
       const mark = (which: string): Room & { foot: number } => {
@@ -181,21 +199,23 @@ function useBox(): { ref: (el: HTMLDivElement | null) => void; box: Box | null; 
       const hand = mark('hand'), { foot: _, ...room } = mark('room'), close = mark('near')
       const now: Box = { width, height, hand: { x: hand.x, y: hand.y, long: hand.h }, room, near: { w: close.w, foot: close.foot } }
       setBox((was) => (width <= 0 || height <= 0 || (was && JSON.stringify(was) === JSON.stringify(now)) ? was : now))
+      return width > 0 && height > 0 ? now : null
     }
+    again.current = read
     read()
     if (typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(read)
+    const ro = new ResizeObserver(() => { read() })
     ro.observe(el)
     for (const f of el.querySelectorAll('.voidsiren__mark')) ro.observe(f)
     return () => ro.disconnect()
   }, [el])
-  return { ref, box, el }
+  return { ref, box, el, read: useCallback(() => again.current(), []) }
 }
 
 const stop = (e: SyntheticEvent): void => e.stopPropagation()
 
-/** Whether a key is for a dialog that has opened over it, a field, or the browser. */
-const theirs = (e: KeyboardEvent): boolean => e.code === 'Escape' || /^F\d+$/.test(e.key) || !!document.querySelector('[aria-modal="true"]')
+/** Whether a key is for a dialog that has opened over it, the button it is on, or the browser. */
+const theirs = (e: KeyboardEvent): boolean => e.code === 'Escape' || e.code === 'Tab' || (/^(Enter|NumpadEnter|Space)$/.test(e.code) && !!document.activeElement?.closest?.('.voidsiren__play button')) || /^F\d+$/.test(e.key) || !!document.querySelector('[aria-modal="true"]')
 
 /** The longest the tines one movement crossed are spread over, ms: a strum, never a chord, and never late. */
 const SPREAD_MS = 40
@@ -295,7 +315,11 @@ export default function HeldVoidsiren({ shown, covered }: { shown: boolean; cove
   const free = shown && !covered && !away && !bag
   const ready = free && parts !== null
   const playing = raised && ready
-  const { ref, box, el } = useBox()
+  const { ref, box, el, read } = useBox()
+  // From the moment it opens until it is back in the hand it has the whole screen to be drawn on, else its corner.
+  const [out, setOut] = useState(false)
+  useLayoutEffect(() => { if (playing) setOut(true) }, [playing])
+  const home = useCallback(() => setOut(false), [])
   // It opens over the pads each time.
   const [near, setNear] = useState(false)
   useEffect(() => { if (!playing) setNear(false) }, [playing])
@@ -310,14 +334,14 @@ export default function HeldVoidsiren({ shown, covered }: { shown: boolean; cove
     const off = [useTerrain.subscribe(look), useFollowView.subscribe(look)]
     return () => { for (const f of off) f(); voidsirenReady(false); hush(); lightOut() }
   }, [])
-  const frame = useRef<{ box: Box | null; el: Element | null }>({ box: null, el: null }).current
+  const frame = useRef<Frame>({ box: null, el: null, read, home }).current
   frame.box = box
   frame.el = el
   // As sharp as a phone's own picture, up to twice over: its tines are a few pixels wide.
   const dpr = touchScreen() ? Math.min(2, Math.max(1, window.devicePixelRatio || 1)) : undefined
   return (
     <>
-      <div ref={ref} className={`terrain-held terrain-held--voidsiren${walking && !playing ? ' is-walking' : ''}${playing ? ' is-raised' : ''}${playing && near ? ' is-near' : ''}${shown ? ' is-shown' : ''}`} style={shown ? undefined : { visibility: 'hidden' }} aria-hidden>
+      <div ref={ref} className={`terrain-held terrain-held--voidsiren${walking && !playing ? ' is-walking' : ''}${playing || out ? ' is-out' : ''}${playing ? ' is-raised' : ''}${playing && near ? ' is-near' : ''}${shown ? ' is-shown' : ''}`} style={shown ? undefined : { visibility: 'hidden' }} aria-hidden>
         {playing && <VoidsirenLight low={LOWEST} high={LOWEST + TINES - 1} near={near} />}
         <span className="voidsiren__mark voidsiren__mark--hand" />
         <span className="voidsiren__mark voidsiren__mark--room" />

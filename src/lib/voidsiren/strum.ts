@@ -25,7 +25,7 @@ const LEAN = 0.18
 
 const xAt = (t: TineLine, y: number): number => t.x0 + ((t.x1 - t.x0) * (y - t.y0)) / (t.y1 - t.y0)
 
-/** Where a point is among the tines, counted in tines from the left: 0 on the first, 18 on the last, past -0.5 and 18.5 beside them. */
+/** Where a point is among the tines, counted in tines from the left: 0 on the first, 24 on the last, past -0.5 and 24.5 beside them. */
 export function along(lines: readonly TineLine[], p: Point): number {
   const last = lines.length - 1, first = xAt(lines[0], p.y), end = xAt(lines[last], p.y)
   if (p.x <= first) return (p.x - first) / (2 * ROOM)

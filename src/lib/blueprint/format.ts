@@ -122,6 +122,8 @@ export type Prize = { type: 'sno'; payload: Record<string, unknown> } | { type: 
   | { type: 'tool'; tool: 'ship'; ship: string; count?: number }
   /** A Salvage of `tier` 1, 2 or 3 (lib/salvage/salvage.ts): a game recipe's prize only, never sealed in a record. */
   | { type: 'tool'; tool: 'salvage'; tier: 1 | 2 | 3; count?: number }
+  /** The Voidsiren (lib/voidsiren/recipe.ts): a game recipe's prize only, never sealed in a record. */
+  | { type: 'tool'; tool: 'voidsiren'; count?: number }
   /** Blocks of one made kind (DECK-0009 ids 64 to 191): a game recipe's prize only, never sealed in a record (lib/materials/materialRecipes.ts). */
   | { type: 'block'; block: number; count?: number }
 
@@ -138,7 +140,7 @@ export function isPrize(v: unknown): v is Prize {
   if (p.type === 'tool' && p.tool === 'beacon-flare') return Number.isInteger(p.block) && p.block >= 1 && p.block <= 254 && (p.count === undefined || (Number.isInteger(p.count) && p.count >= 1))
   if (p.type === 'tool' && p.tool === 'ship') return typeof p.ship === 'string' && /^[a-z]{1,24}$/.test(p.ship) && (p.count === undefined || (Number.isInteger(p.count) && p.count >= 1))
   if (p.type === 'tool' && p.tool === 'salvage') return p.tier === 1 || p.tier === 2 || p.tier === 3
-  if (p.type === 'tool') return (p.tool === 'compiler' || p.tool === 'quarry-charge' || p.tool === 'swarm-pod' || p.tool === 'missile' || p.tool === 'aurora') && (p.count === undefined || (Number.isInteger(p.count) && p.count >= 1))
+  if (p.type === 'tool') return (p.tool === 'compiler' || p.tool === 'quarry-charge' || p.tool === 'swarm-pod' || p.tool === 'missile' || p.tool === 'aurora' || p.tool === 'voidsiren') && (p.count === undefined || (Number.isInteger(p.count) && p.count >= 1))
   if (p.type === 'block') return Number.isInteger(p.block) && isMade(p.block) && (p.count === undefined || (Number.isInteger(p.count) && p.count >= 1))
   return p.type === 'sno' && !!p.payload && typeof p.payload === 'object' && !Array.isArray(p.payload)
 }

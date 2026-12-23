@@ -1,10 +1,10 @@
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { emptyInventory, META, openTerrainDb, placeable, writeInventory, type Inventory } from '../../terrain/terrainDb'
+import { emptyInventory, META, openTerrainDb, placeable, tidyInventory, withOwnVoidsiren, writeInventory, type Inventory } from '../../terrain/terrainDb'
 import { emptiedSlot, freeSlot, movedSlot, ownsTool, withHeld, withSlotId, type HeldEntry } from '../../terrain/hotbarSlots'
 import { syncedInventory } from '../../../store/inventorySync'
 import { request } from '../../idb'
-import { VOIDSIREN_ID, setVoidsirenLent, withVoidsiren, withoutVoidsiren } from '../item'
+import { VOIDSIREN_ID, setVoidsirenLent, voidsirenOwned, withVoidsiren, withoutVoidsiren } from '../item'
 import { setTerrainSession, useTerrain, type TerrainSession } from '../../../store/useTerrain'
 
 const lantern: HeldEntry = { kind: 'shard', id: 'design-1', name: 'Lantern' }
@@ -112,5 +112,41 @@ describe('a lent Voidsiren', () => {
   it('totals from your other devices leave it where it is', () => {
     const a = withVoidsiren(inv([5], { counts: { 5: 2 } }))
     expect(syncedInventory('nobody', a).hotbar.indexOf(VOIDSIREN_ID)).toBe(a.hotbar.indexOf(VOIDSIREN_ID))
+  })
+})
+
+describe('a Voidsiren of your own', () => {
+  afterEach(() => setVoidsirenLent(false))
+  const mine = (): Inventory => withOwnVoidsiren(inv([5]))
+
+  it('is kept as any tool is: read back it is yours, in its slot; put away, still yours', async () => {
+    const a = mine()
+    expect([a.voidsiren, a.hotbar.indexOf(VOIDSIREN_ID)]).toEqual(['made', 1])
+    expect(await written(a)).toMatch(/"voidsiren":"made"/)
+    expect(tidyInventory(JSON.parse(JSON.stringify(a)))).toMatchObject({ voidsiren: 'made', hotbar: a.hotbar })
+    const away = emptiedSlot(a, 1)
+    expect([away.hotbar.includes(VOIDSIREN_ID), voidsirenOwned(away), ownsTool(away, VOIDSIREN_ID)]).toEqual([false, true, true])
+    expect(withSlotId(away, VOIDSIREN_ID, 4).hotbar[4]).toBe(VOIDSIREN_ID)
+  })
+  it('a slot that says so with none of your own is empty', () => {
+    expect(tidyInventory({ ...inv([VOIDSIREN_ID, 5]) }).hotbar).toEqual(inv([0, 5]).hotbar)
+  })
+  it('made while one is lent: the loan is over, and what it stood over is back', () => {
+    setVoidsirenLent(true)
+    const lent = withVoidsiren(inv(FULL, { counts: { ...SOME, 3: 0 } })), a = withOwnVoidsiren(lent)
+    expect(lent.covered?.id).toBe(3)
+    expect([a.covered, a.voidsiren, a.hotbar.filter((id) => id === VOIDSIREN_ID).length]).toEqual([undefined, 'made', 1])
+    expect(withVoidsiren(a)).toBe(a)
+    expect(withoutVoidsiren(a)).toBe(a)
+  })
+  it('with every slot in use it waits in the bag, and nothing leaves the bar', () => {
+    const a = withOwnVoidsiren(inv(FULL, { counts: SOME }))
+    expect([a.voidsiren, a.hotbar]).toEqual(['made', FULL])
+  })
+  it('with a loan on a preview, putting your own away puts nothing in its place', () => {
+    setVoidsirenLent(true)
+    const a = emptiedSlot(mine(), 1)
+    expect(a.hotbar).toEqual(inv([5]).hotbar)
+    expect(withVoidsiren(a)).toBe(a)
   })
 })

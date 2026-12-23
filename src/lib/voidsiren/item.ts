@@ -1,5 +1,9 @@
 /**
- * item.ts: the Voidsiren on the hotbar, lent for one visit on a preview build (lib/blueprint/devGrant.ts previewHost).
+ * item.ts: the Voidsiren on the hotbar: your own, built from its blueprint (recipe.ts), or one lent for one visit on a
+ * preview build (lib/blueprint/devGrant.ts previewHost).
+ *
+ * Your own is kept and synced as any tool is (Inventory.voidsiren), and once you have one nothing is lent to you: all of
+ * what follows is about a loan.
  *
  * `?voidsiren=1` puts one on the bar of whoever opens the link. It is in the inventory in memory only: every write of
  * the inventory goes through withoutVoidsiren (lib/terrain/terrainDb.ts inventoryRows), and the synced record never
@@ -14,7 +18,7 @@ import { sameEntry, type HeldEntry } from '../terrain/hotbarSlots'
 
 /** Its slot id, past every block kind, in the tools' range. */
 export const VOIDSIREN_ID = 1010
-export const VOIDSIREN_NAME = 'The Voidsiren'
+export { VOIDSIREN_NAME } from './recipe'
 export const isVoidsiren = (id: number | undefined): boolean => id === VOIDSIREN_ID
 
 /** What the slot it stands in held: kept in memory beside it, and written in its place. */
@@ -37,11 +41,11 @@ export const voidsirenLent = (): boolean => lent
 export function setVoidsirenLent(on: boolean): void { lent = on; away = false }
 /** The bar changed by the player from `was` to `now` (store/useTerrain.ts saveInventory): whether it was put away. */
 export function noteVoidsirenBar(was: Inventory, now: Inventory): void {
-  if (was.hotbar.includes(VOIDSIREN_ID) && !now.hotbar.includes(VOIDSIREN_ID)) away = true
+  if (now.voidsiren !== 'made' && was.hotbar.includes(VOIDSIREN_ID) && !now.hotbar.includes(VOIDSIREN_ID)) away = true
 }
 
-/** Whether you have one: on the bar, or lent for the visit and not put away. */
-export const voidsirenOwned = (inv: Inventory): boolean => inv.hotbar.includes(VOIDSIREN_ID) || (lent && !away)
+/** Whether you have one: your own, on the bar or not, or one lent for the visit and not put away. */
+export const voidsirenOwned = (inv: Inventory): boolean => inv.voidsiren === 'made' || inv.hotbar.includes(VOIDSIREN_ID) || (lent && !away)
 
 /** Its slot: the first empty one; else the first whose block has run out; else the last that holds no tool. */
 function slotFor(inv: Inventory): number {
@@ -56,7 +60,7 @@ function slotFor(inv: Inventory): number {
 
 /** The bar with one on it, in slot `at` when that is given (where it was a moment ago, as the field is made again). */
 export function withVoidsiren(inv: Inventory, at = -1): Inventory {
-  if (!lent || away || inv.hotbar.includes(VOIDSIREN_ID)) return inv
+  if (!lent || away || inv.voidsiren === 'made' || inv.hotbar.includes(VOIDSIREN_ID)) return inv
   const i = at >= 0 && at < inv.hotbar.length ? at : slotFor(inv)
   const covered: Covered = { id: inv.hotbar[i] ?? 0, held: inv.held?.[i] ?? null }
   const out: Inventory = { ...inv, hotbar: inv.hotbar.map((id, j) => (j === i ? VOIDSIREN_ID : id)), covered }
@@ -64,10 +68,10 @@ export function withVoidsiren(inv: Inventory, at = -1): Inventory {
   return out
 }
 
-/** The bar as it is kept: without one, what it stood over back in its slot unless that has joined the bar elsewhere since. */
+/** The bar as it is kept: without a lent one (your own stays), what it stood over back in its slot unless that has joined the bar elsewhere since. */
 export function withoutVoidsiren(inv: Inventory): Inventory {
   const { covered, ...rest } = inv
-  const i = rest.hotbar.indexOf(VOIDSIREN_ID)
+  const i = inv.voidsiren === 'made' ? -1 : rest.hotbar.indexOf(VOIDSIREN_ID)
   if (i < 0) return covered ? rest : inv
   const id = covered && !rest.hotbar.includes(covered.id) ? covered.id : 0
   const e = !id && covered?.held && !rest.held?.some((h) => h?.kind === covered.held!.kind && h.id === covered.held!.id) ? covered.held : null

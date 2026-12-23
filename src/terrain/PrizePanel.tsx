@@ -22,10 +22,11 @@
 
 import { ITEM_ORANGE, isItemPrize } from '../lib/blueprint/itemMark'
 import { useEffect, useMemo, useState } from 'react'
-import { Bomb, Boxes, Hammer, PackageCheck, Rocket, Sparkles } from 'lucide-react'
+import { Bomb, Boxes, Hammer, Music, PackageCheck, Rocket, Sparkles } from 'lucide-react'
 import { isShipPrize } from '../lib/ships/shipDef'
-import { isAuroraPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPrize, isSalvagePrize, toolWhat } from '../lib/blueprint/gameCard'
+import { isAuroraPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPrize, isSalvagePrize, isVoidsirenPrize, toolWhat } from '../lib/blueprint/gameCard'
 import { salvageArt } from './salvageArt'
+import voidsirenIcon from '../assets/voidsiren.png'
 import { Chamfer } from '../hud/ui/Chamfer'
 import { flareModel } from '../lib/flare/flareModel'
 import { quarryModelNow, useQuarryModel } from '../lib/blueprint/quarryModel'
@@ -179,12 +180,12 @@ export function PrizeCard(): JSX.Element | null {
       <div className="modal prize-modal" role="dialog" aria-modal="true" aria-label={prizeName(toy)} onPointerDown={close}>
         <div className="modal__card prize-card" onPointerDown={(e) => e.stopPropagation()} style={{ ['--prize-glow' as string]: toy.maker === 'game' ? '#ff9a3c' : authorColour(toy.maker) }}>
           <div className="prize-card__head">
-            {isBlockPrize(toy.prize) ? <Swatch id={toy.prize.block} size={18} /> : isQuarryPrize(toy.prize) ? <Bomb size={16} strokeWidth={2} aria-hidden /> : isAuroraPrize(toy.prize) ? <Sparkles size={16} strokeWidth={2} aria-hidden /> : isPodPrize(toy.prize) || isMissilePrize(toy.prize) || isShipPrize(toy.prize) ? <Rocket size={16} strokeWidth={2} aria-hidden /> : toy.prize.type === 'tool' ? <Hammer size={16} strokeWidth={2} aria-hidden /> : <Boxes size={16} strokeWidth={2} aria-hidden />}
+            {isBlockPrize(toy.prize) ? <Swatch id={toy.prize.block} size={18} /> : isQuarryPrize(toy.prize) ? <Bomb size={16} strokeWidth={2} aria-hidden /> : isAuroraPrize(toy.prize) ? <Sparkles size={16} strokeWidth={2} aria-hidden /> : isVoidsirenPrize(toy.prize) ? <Music size={16} strokeWidth={2} aria-hidden /> : isPodPrize(toy.prize) || isMissilePrize(toy.prize) || isShipPrize(toy.prize) ? <Rocket size={16} strokeWidth={2} aria-hidden /> : toy.prize.type === 'tool' ? <Hammer size={16} strokeWidth={2} aria-hidden /> : <Boxes size={16} strokeWidth={2} aria-hidden />}
             <h2>{prizeName(toy)}</h2>
             {isItemPrize(toy.prize) && <span className="item-chip" style={{ ['--item' as string]: ITEM_ORANGE }}>ITEM</span>}
             <ModalClose onClose={close} />
           </div>
-          <div className="prize-card__spin">{isBlockPrize(toy.prize) ? <Swatch id={toy.prize.block} size={120} /> : shard ? <CardSpin shard={shard} size={180} /> : isSalvagePrize(toy.prize) ? <img className="prize-card__art" src={salvageArt(toy.prize.tier)} alt="" aria-hidden draggable={false} /> : isAuroraPrize(toy.prize) ? <Sparkles size={64} strokeWidth={1.25} aria-hidden /> : isPodPrize(toy.prize) || isMissilePrize(toy.prize) || isShipPrize(toy.prize) ? <Rocket size={64} strokeWidth={1.25} aria-hidden /> : <Hammer size={64} strokeWidth={1.25} aria-hidden />}</div>
+          <div className="prize-card__spin">{isBlockPrize(toy.prize) ? <Swatch id={toy.prize.block} size={120} /> : shard ? <CardSpin shard={shard} size={180} /> : isSalvagePrize(toy.prize) ? <img className="prize-card__art" src={salvageArt(toy.prize.tier)} alt="" aria-hidden draggable={false} /> : isVoidsirenPrize(toy.prize) ? <img className="prize-card__art" src={voidsirenIcon} alt="" aria-hidden draggable={false} /> : isAuroraPrize(toy.prize) ? <Sparkles size={64} strokeWidth={1.25} aria-hidden /> : isPodPrize(toy.prize) || isMissilePrize(toy.prize) || isShipPrize(toy.prize) ? <Rocket size={64} strokeWidth={1.25} aria-hidden /> : <Hammer size={64} strokeWidth={1.25} aria-hidden />}</div>
           <p className="prize-card__by">{toy.maker === 'game' ? 'From its own recipe' : <>From {toy.name}, by <MakerName maker={toy.maker} /></>}</p>
           <p className="prize-card__what">{toy.prize.type !== 'sno' ? toolWhat(toy.prize) : 'A shard: ITEMS, OTHER LOOT.'}</p>
           <button className="prize-card__take" onClick={() => void takeWithFlight(toy.rowKey)}><PackageCheck size={15} strokeWidth={2.25} aria-hidden />TAKE</button>
@@ -222,7 +223,7 @@ export function PrizePicker({ here }: { here: ToyRow[] }): JSX.Element | null {
               return (
                 <li key={t.rowKey} className={`prize-row${isItemPrize(t.prize) ? ' is-item' : ''}`} style={{ ['--item' as string]: ITEM_ORANGE }}>
                   <span className="prize-row__thumb">
-                    {isBlockPrize(t.prize) ? <Swatch id={t.prize.block} size={52} /> : isSalvagePrize(t.prize) ? <Chamfer size={80}><img className="terrain-kind__salvage-art" src={salvageArt(t.prize.tier)} alt="" aria-hidden draggable={false} /></Chamfer> : <ItemThumb type="shard" shard={shard ?? undefined} size={80} />}
+                    {isBlockPrize(t.prize) ? <Swatch id={t.prize.block} size={52} /> : isSalvagePrize(t.prize) ? <Chamfer size={80}><img className="terrain-kind__salvage-art" src={salvageArt(t.prize.tier)} alt="" aria-hidden draggable={false} /></Chamfer> : isVoidsirenPrize(t.prize) ? <Chamfer size={80}><img className="terrain-kind__salvage-art" src={voidsirenIcon} alt="" aria-hidden draggable={false} /></Chamfer> : <ItemThumb type="shard" shard={shard ?? undefined} size={80} />}
                     {isItemPrize(t.prize) && <span className="item-tab" aria-label="Item"><Hammer size={11} strokeWidth={2.5} aria-hidden /></span>}
                   </span>
                   <span className="prize-row__text">

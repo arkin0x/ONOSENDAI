@@ -53,7 +53,7 @@ import { previewHost } from '../blueprint/devGrant'
 import { CORE_BLOCK } from '../gravityWell/wellRules'
 import { shipOpen } from '../ships/released'
 import { SHIP_KINDS, isShipItem, shipByItem, shipKind, type ShipKind } from '../ships/shipDef'
-import { isVoidsiren, withoutVoidsiren, type Covered } from '../voidsiren/item'
+import { VOIDSIREN_ID, isVoidsiren, withoutVoidsiren, type Covered } from '../voidsiren/item'
 import { attachHeld, freeSlot, slotForShip, heldFromNewer, heldRow, keptTools, shiftWithHeld, slotEmpty, tidyHeld, type HeldEntry } from './hotbarSlots'
 
 export const TERRAIN_DB = 'onosendai:terrain'
@@ -179,6 +179,8 @@ export interface Inventory {
   held?: Array<HeldEntry | null>
   /** In memory only: what the slot a lent Voidsiren stands in held (lib/voidsiren/item.ts). Never kept (inventoryRows). */
   covered?: Covered
+  /** The Voidsiren (lib/voidsiren/item.ts): 'made' when this identity compiled its blueprint. Once, never spent; one lent for a visit is never written here. */
+  voidsiren?: 'made'
   /**
    * Beacon flares held, by the block that colours each (lib/flare/flareItem.ts): synced as `flare_<id>`, one a
    * compile, never spent by a lighting. Absent until the first one.
@@ -332,6 +334,20 @@ export function withShip(inv: Inventory, kind: ShipKind, how: 'made' | 'granted'
   const hotbar = [...inv.hotbar]
   hotbar[free] = kind.itemId
   return { ...inv, ships, hotbar, slot: slotEmpty(inv, inv.slot) ? free : inv.slot }
+}
+
+/**
+ * The Voidsiren is yours. Made for the first time it joins the bar as a ship does (with no slot for it, it waits in the
+ * bag); already yours, nothing changes. One lent for this visit goes first, what it stood over back in its slot.
+ */
+export function withOwnVoidsiren(given: Inventory): Inventory {
+  if (given.voidsiren === 'made') return given
+  const inv: Inventory = { ...withoutVoidsiren(given), voidsiren: 'made' }
+  const free = slotForShip(inv)
+  if (free < 0) return inv
+  const hotbar = [...inv.hotbar]
+  hotbar[free] = VOIDSIREN_ID
+  return { ...inv, hotbar, slot: slotEmpty(inv, inv.slot) ? free : inv.slot }
 }
 
 /**
@@ -715,7 +731,7 @@ export function tidyInventory(v: unknown): Inventory {
     else if (how === 'granted' && previewHost()) ships[k.id] = how
   }
   const shipNames = shipNamesOf(v.shipNames && typeof v.shipNames === 'object' ? v.shipNames as Record<string, number> : undefined)
-  const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, charges: charges !== null, flare: (b) => flaresHeld({ flares }, b) > 0, pod: pod !== null, aurora: auroras !== null || aurorasGranted() > 0, ship: (id) => ownsShipItem({ ships, shipNames }, id) })
+  const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, charges: charges !== null, flare: (b) => flaresHeld({ flares }, b) > 0, pod: pod !== null, aurora: auroras !== null || aurorasGranted() > 0, ship: (id) => ownsShipItem({ ships, shipNames }, id), voidsiren: v.voidsiren === 'made' })
   const slot = Number.isInteger(v.slot) && v.slot >= 0 && v.slot < HOTBAR_SLOTS ? v.slot : 0
   const out: Inventory = { counts, hotbar, slot }
   if (flares) out.flares = flares
@@ -726,6 +742,7 @@ export function tidyInventory(v: unknown): Inventory {
   if (testMissiles !== null) out.testMissiles = testMissiles
   if (testCores !== null) out.testCores = testCores
   if (auroras !== null) out.auroras = auroras
+  if (v.voidsiren === 'made') out.voidsiren = 'made'
   if (Object.keys(ships).length) out.ships = ships
   if (Object.keys(shipsShut).length) out.shipsShut = shipsShut
   const salvage = salvageOf(v.salvage && typeof v.salvage === 'object' ? v.salvage as Record<string, number> : undefined)

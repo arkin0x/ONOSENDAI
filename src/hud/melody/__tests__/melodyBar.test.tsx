@@ -58,6 +58,7 @@ import { useInventory } from '../../../store/useInventory'
 import { useMelody } from '../../../store/useMelody'
 import { openedByHand, resetOpenedChests, useOpenedChests } from '../../../store/useOpenedChests'
 import { useShards } from '../../../store/useShards'
+import { useTerrain } from '../../../store/useTerrain'
 import { useToast } from '../../../store/useToast'
 import { ChestCompose } from '../../ChestCompose'
 import { ChestBlock } from '../../ItemRows'
@@ -401,7 +402,21 @@ describe('with the rule that a melody is played on a Voidsiren', () => {
   }
   afterEach(() => { setVoidsirenLent(false); forceVoidsirenRule(null) })
 
-  it('is off on the live site for now: locks already out open to anybody who can play', () => { expect(MELODY_NEEDS_VOIDSIREN).toBe(false) })
+  it('holds everywhere, now that one can be built', () => { expect(MELODY_NEEDS_VOIDSIREN).toBe(true) })
+
+  it('your own counts in the bag as on the bar, with no loan', async () => {
+    forceVoidsirenRule(null)
+    const was = useTerrain.getState().inventory
+    const shut = await card(await theirs())
+    expect(button(shut, 'OPEN')!.props.disabled).toBe(true)
+    await shut.unmount()
+    useTerrain.setState({ inventory: { ...was, voidsiren: 'made' } })
+    const open = await card(await theirs())
+    expect(button(open, 'OPEN')!.props.disabled).toBe(false)
+    expect(all(open)).not.toContain('The Voidsiren')
+    await open.unmount()
+    useTerrain.setState({ inventory: was })
+  })
 
   it('without one OPEN stays where it is and does nothing, and the card names it; with one it is as ever', async () => {
     const at = await card(await theirs())

@@ -143,15 +143,18 @@ for (const { name, ...opts } of SCREENS) {
     const M = window.__m
     M.view.openFreeView()
     M.cal.setState({ status: 'measured', hopHeight: 12, sidestepHeight: 12 })
-    const s = M.cs.getState(), from = { ...s.position, x: ((s.position.x >> 13n) << 13n) + 4095n }
-    // Nothing signed yet, so the move starts here.
-    M.cs.setState({ position: from, cursor: { ...from, x: from.x ^ (1n << 12n) }, plane: s.headPlane })
+    await (await import('/src/store/fixtures/placeSpawn.ts')).placeSpawn()
+    const { hopTemplate } = await import('/src/lib/events.ts')
+    const s = M.cs.getState(), from = { ...s.position, x: ((s.position.x >> 13n) << 13n) + 4095n }, last = s.events[s.events.length - 1]
+    const ev = await s.signEvent(hopTemplate({ createdAt: last.created_at + 1, genesisId: s.genesisId, previousId: s.prevEventId, prevCoordHex: s.coordHex(), to: from, plane: s.headPlane, proofHash: '0'.repeat(64), mn: '0'.repeat(16), mp: '00' }))
+    M.cs.setState({ events: [...M.cs.getState().events, ev], prevEventId: ev.id, published: { ...M.cs.getState().published, [ev.id]: 'ok' }, position: from, cursor: { ...from, x: from.x ^ (1n << 12n) }, plane: s.headPlane })
   })
   await page.waitForTimeout(4000)
   // The full bar of HOP HERE opens HOSAKA's card; PAY there is this commit.
   console.log(JSON.stringify(await page.evaluate(async () => { window.__m.cal.setState({ status: 'measured', hopHeight: 12, sidestepHeight: 12 }); const s = window.__m.cs.getState(); await s.commit(); const n = window.__m.cs.getState(); return { plan: n.plan && { status: n.plan.status, message: n.plan.message, cloud: n.plan.summary.cloudSteps }, cloud: n.cloud.status, said: n.cloud.message, proof: n.proof.status, why: n.proof.message, hop: window.__m.cal.getState().hopHeight } })))
-  await page.waitForFunction(() => window.__m.toast.getState().failure !== null || window.__m.cs.getState().plan?.status === 'failed', null, { timeout: 30000 }).catch(() => {})
-  await page.waitForTimeout(2000); await shot('hop-here', /^YOUR MOVE DID NOT HAPPEN.*Your sats are back on your HOSAKA balance/i)
+  await page.waitForFunction(() => window.__m.toast.getState().failure !== null || window.__m.cs.getState().plan?.status === 'failed', null, { timeout: 45000 }).catch(() => {})
+  console.log(JSON.stringify(await page.evaluate(() => { const n = window.__m.cs.getState(); return { plan: n.plan && { status: n.plan.status, message: n.plan.message, cloud: n.plan.summary.cloudSteps }, proof: { status: n.proof.status, message: n.proof.message }, cloud: n.cloud.status, events: n.events.length } })))
+  await page.waitForTimeout(1500); await shot('hop-here', /^YOUR MOVE DID NOT HAPPEN.*Your sats are back on your HOSAKA balance/i)
 
   await fresh()
   await page.evaluate(() => { const M = window.__m, s = M.cs.getState(); return s.buyRegionKey({ ...s.position }, s.headPlane, 13).then((r) => r.ok) })

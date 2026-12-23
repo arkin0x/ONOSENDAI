@@ -13377,9 +13377,9 @@ a.feed__act { text-decoration: none; }
    upright its foot, empty under DOWN, lay over the distance's own (owner, 2026-12-23: "I have to touch in the corner of
    the air place button to turn it on or off"). The distance is as wide as the box or wider, so only its top edge counts
    (--air-over: how far that stands over the box's own bottom; its places are at .terrain-tools__slot--air, below). All
-   over it the box still takes the touches that miss a key. */
-.app:has(.terrain-tools__slot--air:not(.is-off)) .walkside { pointer-events: none; }
-.app:has(.terrain-tools__slot--air:not(.is-off)) .walkside::before { content: ''; position: absolute; inset: 0 0 var(--air-over); pointer-events: auto;
+   over it the box still takes the touches that miss a key, and with No HUD on, the distance not there, the whole box does. */
+.app:not(.app--nohud):has(.terrain-tools__slot--air:not(.is-off)) .walkside { pointer-events: none; }
+.app:not(.app--nohud):has(.terrain-tools__slot--air:not(.is-off)) .walkside::before { content: ''; position: absolute; inset: 0 0 var(--air-over); pointer-events: auto;
   --air-over: max(0px, var(--tools-bottom, 0px) + 44px - clamp(0px, 1000 * var(--air-room, -1px), var(--tools-bottom, 0px) - var(--hotbar-bottom, 0px)) - var(--walkside-bottom) - var(--walkside-lift) - var(--air-raise, 0px));
 }
 :where(.walkside > .touchpad__key) { pointer-events: auto; }
@@ -17078,8 +17078,9 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .items-modal__lead { margin: 0; font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: #fff; }
 /* A row's picture stands off the row's left line by the row's own inner padding (owner, 2026-12-05 evening: "the left
    side of the item picture is touching the left side of the row line"; "blueprints tab - the preview image needs a
-   left padding"): ITEMS' rows and BLUEPRINTS' rows alike. */
-.bagitems .held__list > .held__row { padding-left: 8px; }
+   left padding"): ITEMS' rows and BLUEPRINTS' rows alike. Their words and buttons keep as
+   far from the right edge, so a picked row's frame touches neither. */
+.bagitems .held__list > .held__row { padding-left: 8px; padding-right: 8px; }
 /* White names, as every word in the bag is (owner: white text); the line under a name in the bag's pale white. */
 .bagitems .item__name { color: #fff; }
 .bagitems .item__meta { color: rgba(230, 251, 255, 0.82); }
@@ -18537,6 +18538,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 /* A prize not known: the question mark, one picture for every one of them, as large as a tool's in its slot. */
 .terrain-slot__unknown { width: 32px; height: 32px; pointer-events: none; }
+/* The missiles' and a Salvage's picture, which has no slot of its own: inside the line, so it reads as large as a tool's. */
+.terrain-slot__slotless { width: 35px; height: 35px; object-fit: contain; pointer-events: none; }
 /* On a blueprint's picture: what it makes, in the corner the build leaves free, inside the picture's outline. */
 .slot-icon--corner { position: absolute; right: 3px; bottom: 3px; z-index: 1; }
 /* The build stands a little smaller and up to the left on every such picture, icon or not, so both read well and all rows match. */

@@ -64,6 +64,11 @@ export interface BlueprintCard {
    */
   prizeKind?: 'sno' | 'tool' | 'item' | 'block'
   /**
+   * The maker's own: the shard that was sealed in it, where it is kept here (the workshop or ITEMS), noted when it was
+   * sealed, for its icon alone (terrain/PrizeIcon.tsx). Never in the record. Absent on cards sealed before 2026-12-23.
+   */
+  prizeFrom?: { kind: 'shard' | 'item'; id: string }
+  /**
    * A held card whose record reveals every block: whether those blocks were checked against its lookup (their key made
    * in the worker, the prize never opened): true they are the blueprint's, false they are not (a record that lies),
    * absent not checked yet (knownBuilds.ts). Only a checked card is a known build.

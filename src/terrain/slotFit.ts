@@ -21,6 +21,13 @@ const MOST = 3
 const ALPHA = 12
 
 const kept = new Map<string, SlotFit | null>()
+/** How much of a square on the shape's longest side the shape itself fills, by picture address. */
+const ink = new Map<string, number>()
+/** Under this a shape is a hair or a few specks in a slot: nobody could read it there. */
+const LEAST_INK = 0.1
+
+/** Whether a flat shape can be made out in a slot, once its picture was measured (measureFit); true until then. */
+export const readsInSlot = (src: string): boolean => (ink.get(src) ?? 1) >= LEAST_INK
 
 /** How to fit the shape in an image of `w` by `h` whose opaque pixels span the box [x0, x1) x [y0, y1); null for none. */
 export function fitOf(w: number, h: number, x0: number, y0: number, x1: number, y1: number): SlotFit | null {
@@ -44,16 +51,18 @@ export function measureFit(img: HTMLImageElement): SlotFit | null {
     if (!g) return null
     g.drawImage(img, 0, 0)
     const px = g.getImageData(0, 0, w, h).data
-    let x0 = w, y0 = h, x1 = 0, y1 = 0
+    let x0 = w, y0 = h, x1 = 0, y1 = 0, n = 0
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         if (px[(y * w + x) * 4 + 3] < ALPHA) continue
+        n++
         if (x < x0) x0 = x
         if (x >= x1) x1 = x + 1
         if (y < y0) y0 = y
         if (y >= y1) y1 = y + 1
       }
     }
+    if (n > 0) ink.set(img.src, n / Math.max(x1 - x0, y1 - y0) ** 2)
     return fitOf(w, h, x0, y0, x1, y1)
   } catch {
     return null

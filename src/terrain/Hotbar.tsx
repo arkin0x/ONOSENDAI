@@ -45,6 +45,7 @@ import { useShards } from '../store/useShards'
 import { useWorkshop } from '../store/useWorkshop'
 import { slotKey } from './terrainInput'
 import { Key } from './TerrainKey'
+import { slotKind } from './ItemFace'
 import { SlotFace, slotDropProps, slotWords, useSlotPick } from './SlotStrip'
 import { useGuard } from '../hooks/useCover'
 import { noCallout } from '../hooks/useRepeatable'
@@ -193,14 +194,9 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
     if (p && Math.hypot(ev.clientX - p.x, ev.clientY - p.y) > PRESS_SLOP) { clearTimeout(p.timer); press.current = null }
   }
   const endPress = (): void => { if (press.current && !press.current.long) clearTimeout(press.current.timer) }
-  const cls = ['terrain-slot']
-  if (isCompiler(id)) cls.push('terrain-slot--compiler')
-  if (isQuarry(id) || isPod(id) || aurora) cls.push('terrain-slot--quarry')
-  if (aurora) cls.push('terrain-slot--aurora')
-  if (flareBlock !== null) cls.push('terrain-slot--flare')
+  const cls = ['terrain-slot', ...slotKind(id)]
   if (e) cls.push('terrain-slot--held')
   if (i === inv.slot) cls.push('is-on')
-  if (ship) cls.push('terrain-slot--ship')
   if (seated) cls.push('is-seated')
   if ((id && !tool && n === 0) || ((isQuarry(id) || isPod(id) || aurora || flareBlock !== null) && left === 0) || thing?.missing) cls.push('is-out')
   if (crossed) cls.push('is-view-off')

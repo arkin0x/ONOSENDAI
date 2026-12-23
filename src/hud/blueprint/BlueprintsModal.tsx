@@ -65,7 +65,7 @@ import { quarryModelNow, useQuarryModel } from '../../lib/blueprint/quarryModel'
 import { podModelNow, usePodModel } from '../../lib/blueprint/podModel'
 import { salvageArt } from '../../terrain/salvageArt'
 import { auroraModelNow, useAuroraModel } from '../../lib/aurora/auroraModel'
-import { ITEM_ORANGE, isItemBlueprint } from '../../lib/blueprint/itemMark'
+import { BLUEPRINT_MARKS, blueprintMark, type BlueprintMark } from '../../lib/blueprint/itemMark'
 import type { HeldEntry } from '../../lib/terrain/hotbarSlots'
 import { useBagOpen } from '../../terrain/bagOpen'
 import { BAG_ARCHIVED, putBlueprintInChestFromBag, useBagRow, useRowGrab } from '../../terrain/bagPlace'
@@ -78,6 +78,7 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { useItemsSeen } from '../../store/useItemsSeen'
 import { ItemThumb } from '../ItemThumb'
 import { Swatch } from '../../terrain/Swatch'
+import { CardPrizeCorner, usePrizeFaces } from '../../terrain/PrizeIcon'
 import { NewChip, useOpenActions, useRowActions } from '../InventoryPanel'
 import { Chamfer, THUMB_PX } from '../ui/Chamfer'
 import { BlueprintModel } from './BlueprintModel'
@@ -172,22 +173,24 @@ export function Who({ pubkey }: { pubkey: string }): JSX.Element {
 }
 
 /**
- * The orange mark of an item blueprint (lib/blueprint/itemMark): a small
- * chamfered tab with a hammer in the picture's top right corner, inside the
- * Chamfer. Its picture's outline turns orange by `itemChamfer`.
+ * The mark of a blueprint that makes a tool or a material (lib/blueprint/itemMark BLUEPRINT_MARKS): a small chamfered
+ * tab with its icon in the picture's top right corner, inside the Chamfer: an orange hammer, or a material's own.
+ * Its picture's outline takes the same colour by `itemChamfer`.
  */
-export function ItemTab(): JSX.Element {
-  return <span className="bp-item-tab" aria-hidden="true"><Hammer size={11} strokeWidth={2.5} /></span>
+export function ItemTab({ mark }: { mark: BlueprintMark | null }): JSX.Element | null {
+  if (!mark) return null
+  const { Icon } = BLUEPRINT_MARKS[mark]
+  return <span className="bp-item-tab" aria-hidden="true"><Icon size={11} strokeWidth={2.5} /></span>
 }
 
-/** The Chamfer class and style for a blueprint's picture: orange outline for an item blueprint. */
-export function itemChamfer(card: Pick<BlueprintCard, 'prizeKind' | 'source'>, className = ''): { className: string; item: boolean } {
-  const item = isItemBlueprint(card)
-  return { className: `${className}${item ? ' bp-item' : ''}`.trim(), item }
+/** What a blueprint's picture and its row wear for its mark: the outline's class, the colour for the CSS, and how it is said. */
+export function itemChamfer(card: Pick<BlueprintCard, 'prizeKind' | 'source'>, className = ''): { className: string; mark: BlueprintMark | null; item: boolean; said: string; style: CSSProperties } {
+  const mark = blueprintMark(card)
+  return {
+    className: `${className}${mark ? ' bp-item' : ''}`.trim(), mark, item: mark === 'tool', said: mark ? `, ${BLUEPRINT_MARKS[mark].said}` : '',
+    style: { '--bp-mark': BLUEPRINT_MARKS[mark ?? 'tool'].color } as CSSProperties,
+  }
 }
-
-/** The orange the item mark draws in, for the CSS (lib/blueprint/itemMark ITEM_ORANGE). */
-export const ITEM_STYLE = { '--bp-item-orange': ITEM_ORANGE } as CSSProperties
 
 /** Below this width a row's actions fold behind one ACTIONS button. */
 export const NARROW_QUERY = '(max-width: 519.98px)'
@@ -221,21 +224,25 @@ export function BlueprintExamine({ card, views, onClose, keep }: { card: Bluepri
   const makerName = useProfile(card.record.pubkey === GAME_MAKER ? null : card.record.pubkey)?.name
   const me = useCyberspace((s) => s.identity.pubkey)
   const prize = views.record.sheet.prize
+  const faces = usePrizeFaces(card, views.record)
+  // FINDER on your own shows what a finder gets, MAKER what you have.
+  const isMine = !!views.full
   return (
     <ExamineSheet
       onClose={onClose}
       keep={keep}
-      maker={views.full ? { view: views.full, prizeName: views.record.prizeName } : undefined}
+      maker={views.full ? { view: views.full, prizeName: views.record.prizeName, slot: faces.holder } : undefined}
       bp={{
         name: views.record.title,
         maker: makerLabel(card.record.pubkey, me, makerName),
-        item: isItemBlueprint(card),
+        mark: blueprintMark(card),
         game: isGameCard(card),
         gamePrize: isGameCard(card) ? gamePrizeName(card.record.id) : undefined,
+        what: isGameCard(card) ? gameNoDeploy(card) : undefined,
         requires: isGameCard(card) ? gameRequires(card.record.id) : undefined,
         description: prize.text ?? '',
         view: views.finder,
-        prize: { reveal: prize.reveal, text: prize.text, views: views.record.views, name: views.record.prizeName },
+        prize: { reveal: prize.reveal, text: prize.text, views: views.record.views, name: views.record.prizeName, slot: isMine ? faces.finder : faces.holder },
         lock: views.record.sheet.lock,
         height: views.record.sheet.height,
         drawnAt: card.record.created_at,
@@ -358,8 +365,6 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
           {pinned ? <PinOff size={12} strokeWidth={2.25} aria-hidden /> : <Pin size={12} strokeWidth={2.25} aria-hidden />}{pinned ? 'UNPIN' : 'PIN'}
         </button>
       )}
-      {/* The game's own is never placed: a plain line where PUT IN A CHEST would be. */}
-      {!card.archived && game && <span className="bp-items__gameline">{gameNoDeploy(card)}</span>}
       {!card.archived && !game && <button className="chest__act" onClick={putInChest} title="Put a copy in a new chest of yours">PUT IN A CHEST</button>}
       {/* The game's own is never deleted (it would only come back): a plain line says so where DELETE would be. */}
       {card.archived && game && <span className="bp-items__gameline">{GAME_NOT_DELETED}</span>}
@@ -370,13 +375,16 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
     </>
   )
   return (
-    <li ref={ref} className={`secrets__row held__row held__row--loot bp-items__row bp-row${focused ? ' held__row--focus' : ''}${bag.picked ? ' is-picked' : ''}`} style={ITEM_STYLE} data-actions-row={card.rowKey} data-blueprint={card.rowKey} data-item={thumb.item || undefined} role="button" aria-pressed={bag.picked} tabIndex={0} onClick={bag.onClick} onKeyDown={bag.onKeyDown}>
+    <li ref={ref} className={`secrets__row held__row held__row--loot bp-items__row bp-row${focused ? ' held__row--focus' : ''}${bag.picked ? ' is-picked' : ''}`} style={thumb.style} data-actions-row={card.rowKey} data-blueprint={card.rowKey} data-item={thumb.item || undefined} data-mark={thumb.mark ?? undefined} role="button" aria-pressed={bag.picked} tabIndex={0} onClick={bag.onClick} onKeyDown={bag.onKeyDown}>
       <Chamfer className={thumb.className} decorative={false} {...grab.props}>
-        <BlueprintModel view={view} size={THUMB_PX} label={`${views.full ? `${name}: every block, as you made it` : `${name}: as a finder sees it`}${thumb.item ? ', an item blueprint' : ''}`} />
-        {thumb.item && <ItemTab />}
+        <BlueprintModel view={view} size={THUMB_PX} label={`${views.full ? `${name}: every block, as you made it` : `${name}: as a finder sees it`}${thumb.said}`} />
+        <ItemTab mark={thumb.mark} />
+        <CardPrizeCorner card={card} record={views.record} size={THUMB_PX} />
       </Chamfer>
       <span className="item__line held__line">
         <span className="item__name" title={name}>{name}</span>
+        {/* What its prize does, on the game's own, from the start and whole (owner, 2026-12-23: "we need to show that up front right away"). */}
+        {game && <span className="bp-items__what">{gameNoDeploy(card)}</span>}
         <span className="item__meta held__meta">
           <span className="held__src"><BlueprintKind />{' · '}by <Who pubkey={card.record.pubkey} /></span>
           <span className="held__age">{' · '}<span title={formatStamp(card.at)}>{formatAgo(card.at)}</span></span>

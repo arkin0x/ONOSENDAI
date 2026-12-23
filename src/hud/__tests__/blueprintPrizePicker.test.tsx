@@ -10,6 +10,10 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+// The sealed blueprint's row draws its shard's picture (terrain/PrizeIcon.tsx), which waits on window's clock.
+;(globalThis as { window?: unknown }).window ??= globalThis
+
 import { createElement, type ReactNode } from 'react'
 
 vi.hoisted(() => {

@@ -43,7 +43,7 @@ vi.mock('../blueprint/ExamineSheet', async (importOriginal) => {
   return {
     ...(await importOriginal<typeof import('../blueprint/ExamineSheet')>()),
     ExamineSheet: ({ bp, maker }: { bp: { name: string }; maker?: unknown }) =>
-      createElement('div', { role: 'dialog', 'aria-label': `Examine blueprint ${bp.name}`, 'data-maker': maker ? 'yes' : 'no', 'data-item': (bp as { item?: boolean }).item ? 'yes' : 'no' }, `by ${(bp as { maker?: string }).maker}`),
+      createElement('div', { role: 'dialog', 'aria-label': `Examine blueprint ${bp.name}`, 'data-maker': maker ? 'yes' : 'no', 'data-item': (bp as { mark?: string | null }).mark === 'tool' ? 'yes' : 'no' }, `by ${(bp as { maker?: string }).maker}`),
   }
 })
 const placed = vi.hoisted(() => ({ calls: [] as Array<[string, string]>, refuse: null as string | null }))

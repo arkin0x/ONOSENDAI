@@ -20,30 +20,26 @@
  * - A long press on a hotbar slot offers EMPTY SLOT and MOVE (TerrainView's
  *   Hotbar); the thing stays where it is kept, nothing is lost.
  *
- * The strip and the hotbar draw a slot the same way (SlotFace).
+ * The strip and the hotbar draw a slot the same way (SlotFace; ItemFace.tsx for
+ * a block, a tool or a ship, which a blueprint's corner draws too).
  */
 
 import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { create } from 'zustand'
-import quarryIcon from '../assets/quarry-charge.png'
-import auroraIcon from '../assets/aurora.png'
-import { compilerArt, podArt } from './salvageArt'
+import { ItemFace } from './ItemFace'
 import { MessageFace } from '../hud/MessageThumb'
 import { fieldLoaded, terrainSession, useTerrain } from '../store/useTerrain'
 import { useWorkshop } from '../store/useWorkshop'
 import { useInventory } from '../store/useInventory'
 import { isAurora, isCompiler, isPod, isQuarry, isShip, type Inventory } from '../lib/terrain/terrainDb'
 import { shipByItem } from '../lib/ships/shipDef'
-import { ShipFace } from './ShipFace'
 import { flareBlockOfSlot, isFlareSlot } from '../lib/flare/flareItem'
 import { blockName } from '../lib/terrain/blocks'
-import { FlareFace } from '../hud/flare/FlareFace'
 import { freeSlot, heldAt, slotOf, tidyHeldEntry, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { heldShard, resolveHeld } from '../store/hotbarPlace'
 import { slotKey } from './terrainInput'
 import { useSlotArt } from './bagPanels'
 import { fitStyle, useSlotFit } from './slotFit'
-import { Swatch } from './Swatch'
 import { ShardThumb } from '../hud/ShardThumb'
 import { ownThumbKey } from '../store/localObjects'
 import { ItemIcon } from '../hud/ItemIcon'
@@ -120,17 +116,7 @@ export function HeldFace({ e, size = SLOT_ART_PX }: { e: HeldEntry; size?: numbe
 /** What slot `i` shows: a block's swatch, the Compiler's head, the charges, a typed thing's face, or nothing. */
 export function SlotFace({ inv, i, size }: { inv: Inventory; i: number; size?: number }): JSX.Element | null {
   const id = inv.hotbar[i]
-  // The Compiler's head close up, filling the slot inside its line, the handle running down and to the left out of the
-  // frame (owner, 2026-12-06): a picture drawn once from its model, as the charges' is (styles.css .terrain-slot__compiler).
-  if (isCompiler(id)) return <img className="terrain-slot__compiler" src={compilerArt(inv)} alt="" aria-hidden draggable={false} />
-  if (isQuarry(id)) return <img className="terrain-slot__charge" src={quarryIcon} alt="" aria-hidden draggable={false} />
-  // The Hex Hive launcher, drawn once from the pod's model (assets/swarm-pod.png, by scripts/swarm-pod-icon.mjs), as the charges' picture is.
-  if (isPod(id)) return <img className="terrain-slot__pod-art" src={podArt(inv)} alt="" aria-hidden draggable={false} />
-  if (isShip(id)) return <ShipFace id={id} />
-  if (isFlareSlot(id)) return <FlareFace block={flareBlockOfSlot(id)} size={size ?? 34} />
-  // The Aurora: the Sky Projector, drawn once from its model (assets/aurora.png, by scripts/aurora-icon.mjs), as the pod's picture is.
-  if (isAurora(id)) return <img className="terrain-slot__aurora-art" src={auroraIcon} alt="" aria-hidden draggable={false} />
-  if (id) return <Swatch id={id} />
+  if (id) return <ItemFace id={id} inv={inv} size={size} />
   const e = heldAt(inv, i)
   return e ? <HeldFace e={e} size={size} /> : null
 }

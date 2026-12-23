@@ -36,6 +36,7 @@ import { useBlueprints } from '../../../store/useBlueprints'
 import { useCyberspace } from '../../../store/useCyberspace'
 import { keyOf } from '../keyClient'
 import { bytesToHex, hexToBytes } from '../../events'
+import { PIC } from '../../../test/pictures'
 
 const deps = (): SmashDeps => ({
   known: async () => [], relay: async () => null, remember: () => {}, me: () => 'a'.repeat(64), follows: () => new Set(), muted: () => new Set(), lockHeights: () => [], regionKey: () => null,
@@ -178,7 +179,7 @@ describe('the Missile Battery card', () => {
   })
 
   it('its record shows every block and its pictures, and its prize opens with its key: 400 missiles', async () => {
-    const pic = 'data:image/png;base64,iVBORw0KGgo='
+    const pic = PIC
     const rec = await giftRecord(BATTERY_GIFT, { iso: pic, z: pic, y: pic, x: pic })
     expect(rec.id).toBe(BATTERY_CARD_ID)
     const view = readRecord(rec)!

@@ -44,11 +44,12 @@ export const MELODY_KEEPS_BAG = 'Something here opens to a melody, and stays on 
 /** Why a chest or door on the relays cannot take a melody. */
 export const MELODY_NOT_ON_RELAYS = 'This is on the relays, and melody locks stay on this device until they go live.'
 
-/** The tune of the preview's test chest (store/melodyStart.ts), made up for it. No sharps, so it is easy to pick up by ear. */
-export const START_TUNE: Tune = { notes: [72, 79, 77, 81, 84], gaps: [320, 320, 320, 480] }
-/** Whether these are the notes of the test chest, on a page that makes one: never production. */
+/** The tunes of the preview's test chest and test door (store/melodyStart.ts), made up for them. No sharps, so they are easy to pick up by ear; long and short notes, so the time they come back in can be heard. */
+export const START_TUNE: Tune = { notes: [72, 79, 77, 81, 84], gaps: [680, 220, 220, 680] }
+export const START_DOOR_TUNE: Tune = { notes: [76, 79, 84, 83, 79], gaps: [200, 200, 720, 360] }
+/** Whether these are the notes of the test chest or the test door, on a page that makes them: never production. */
 export function isTestTune(notes: readonly number[] | undefined): boolean {
-  return !!notes && notes.join() === START_TUNE.notes.join() && previewHost()
+  return !!notes && [START_TUNE, START_DOOR_TUNE].some((t) => t.notes.join() === notes.join()) && previewHost()
 }
 /** Whether a new lock for these notes stays on this device, LIVE or not. */
 export function tuneStays(notes: readonly number[] | undefined): boolean { return !melodyGoesOut() || isTestTune(notes) }

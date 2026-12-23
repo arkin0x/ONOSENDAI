@@ -584,6 +584,7 @@ export const PUFF_VERTEX = /* glsl */ `
   uniform vec2 uFog;
   uniform float uFogLate;
   uniform vec2 uDistance;
+  uniform vec2 uFarHold;
   uniform float uFarKeep;
   uniform float uFade;
   uniform vec3 uNearFade;
@@ -620,6 +621,9 @@ ${CHUNK_MASK_HEAD}
     // Farther than the volume round you, darker with distance (owner, 2026-12-16: a dark fade that keeps the hue): the
     // far levels' cloud, dense as the near one, would otherwise fill the sky with as much light as the cloud beside you.
     fade *= pow(min(1.0, uDistance.x / max(rim, 1e-3)), uDistance.y);
+    // With levels past the usual four (terrain/farTerrain.ts nebulaExtraLevels): from where the cloud used to end, it
+    // darkens more slowly, so a cloud a long way off still shows, dimly. With none, uFarHold.x is beyond anything.
+    fade *= pow(max(1.0, rim / uFarHold.x), uFarHold.y);
     // A far level going out while you are inside a strong nebula, and coming back as you leave it (nebulaDraw INSIDE).
     fade *= uFade;
     // Inside a chunk that holds blocks, CHUNK_DIM of it, eased across the chunk's wall and in time (nebulaChunkMask):
@@ -757,6 +761,7 @@ export const COMPOSITE_FRAGMENT = /* glsl */ `
   uniform float uLevel;
   uniform float uOn;
   uniform float uKeep;
+  uniform vec2 uBehind;
   uniform vec2 uResolution;
   uniform vec3 uFloor;
   uniform vec3 uFloorEdge;
@@ -778,7 +783,9 @@ ${SHOWN_GLSL};
 ${FOG_GLSL}
 ${CHUNK_GLSL}
     // uKeep: what the front composite does not add back in the open (1 - NEBULA_FRONT; 1 where there is no front composite).
-    shown *= fogged * kept * uOn * uKeep;
+    // uBehind: cloud that far off is all laid here, behind the far terrain fading in over it (terrain/farTerrain.ts farBand).
+    float behind = uKeep < 1.0 && c.a > 0.0 ? smoothstep(uBehind.x, uBehind.y, (c.r + c.g + c.b) / c.a) : 0.0;
+    shown *= fogged * kept * uOn * mix(uKeep, 1.0, behind);
     float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
     shown = max(shown + grain * (1.0 / 255.0) * step(0.004, max(shown.r, max(shown.g, shown.b))), 0.0);
     // Its alpha: a mark too small for the bloom to see (it reads alpha under
@@ -817,6 +824,7 @@ export const COMPOSITE_FRONT_FRAGMENT = /* glsl */ `
   uniform float uLevel;
   uniform float uOn;
   uniform float uFront;
+  uniform vec2 uBehind;
   uniform vec2 uResolution;
   uniform vec2 uFog;
   uniform float uFogLate;
@@ -835,7 +843,7 @@ ${CHUNK_MASK_HEAD}
     gl_FragDepth = clamp((z / w) * 0.5 + 0.5, 0.0, 1.0);
 ${FOG_GLSL}
 ${CHUNK_GLSL}
-${SHOWN_GLSL} * fogged * kept * uFront;
+${SHOWN_GLSL} * fogged * kept * uFront * (1.0 - smoothstep(uBehind.x, uBehind.y, depth));
     gl_FragColor = vec4(shown, 0.0);
   }
 `

@@ -1,5 +1,5 @@
 // node .github/suite/times.mjs <summary.json>: writes times.json from a run's own times, for share.mjs.
-//   gh run download <run id> -n summary -D /tmp/run && node .github/suite/times.mjs /tmp/run/summary.json
+//   gh run download <run id> -n summary-<attempt> -D /tmp/run && node .github/suite/times.mjs /tmp/run/summary.json
 // Worth doing when the shards of a run end more than a minute apart. An old list only makes them less even: no test is lost.
 import { readFileSync, writeFileSync } from 'node:fs'
 

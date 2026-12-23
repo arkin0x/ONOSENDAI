@@ -18,6 +18,7 @@
  */
 
 import { resetAudioWake, watchAudio } from './audioWake'
+import { previewHost } from './blueprint/devGrant'
 
 let ctx: AudioContext | null = null
 const listeners = new Set<() => void>()
@@ -28,6 +29,15 @@ function notify(): void {
   for (const l of listeners) l()
 }
 
+/** How much sound is kept ready ahead, everywhere: 'a' as the browser does by itself, 'b' LARGER_RESERVE, so every sound
+ *  comes a little later. 'ask': 'a', and on a preview build `?sound=b` gives 'b', to compare by ear on a phone. */
+const SOUND = 'ask' as 'a' | 'b' | 'ask'
+export const LARGER_RESERVE = 0.02
+export function largerReserve(): boolean {
+  if (SOUND !== 'ask') return SOUND === 'b'
+  try { return previewHost() && new URLSearchParams(window.location.search).get('sound') === 'b' } catch { return false }
+}
+
 /** The context, made on first use; null where there is no Web Audio. */
 export function audioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null
@@ -35,7 +45,7 @@ export function audioContext(): AudioContext | null {
   const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
   if (!Ctor) return null
   try {
-    ctx = new Ctor()
+    ctx = largerReserve() ? new Ctor({ latencyHint: LARGER_RESERVE }) : new Ctor()
   } catch {
     return null
   }

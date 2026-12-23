@@ -54,9 +54,10 @@ export const FOLLOW_DRAG_BUSY_PX = 90
 /** The same for the mouse with a button held. The captured mouse with none held only turns you, as in GO. */
 export const FOLLOW_DRAG_MOUSE_PX = 24
 /**
- * On foot, behind you: the stick pushed sideways turns you (true), or steps you sideways as it does in GO (false), when
- * only LOOK and the mouse turn you. This one word is the whole choice (the owner's, asked 2026-12-22).
+ * On foot, behind you: the stick pushed sideways steps you sideways as it does in GO (false; only LOOK and the mouse turn
+ * you), or turns you (true). The owner's choice (2026-12-23: "the movement pad in third person doesn't strafe left and
+ * right. It turns you left and right. It should strafe you").
  */
-export const FOLLOW_STICK = { turns: true }
-/** The stick pushed all the way sideways turns you this fast behind you, in degrees a second (it steps sideways in GO). */
+export const FOLLOW_STICK = { turns: false }
+/** Were FOLLOW_STICK to turn you: the stick pushed all the way sideways turns you this fast, in degrees a second. */
 export const FOLLOW_STEER_DEG_S = 150

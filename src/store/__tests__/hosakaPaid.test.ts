@@ -31,7 +31,7 @@ import { bytesToHex, computeHopProofV2, deriveRegionKeys } from 'cyberspace-core
 import { finalizeEvent, generateSecretKey, getPublicKey, type EventTemplate } from 'nostr-tools/pure'
 import { nip19 } from 'nostr-tools'
 import { useCalibration } from '../../lib/calibration'
-import { clearCloudDeposit, depositDone, endCloudDeposit, loadCloudJob, openCloudDeposits, saveCloudDeposit, saveCloudJob } from '../../lib/cloud'
+import { balanceLabel, clearCloudDeposit, depositDone, endCloudDeposit, loadCloudJob, openCloudDeposits, saveCloudDeposit, saveCloudJob } from '../../lib/cloud'
 import { enterHyperspaceTemplate, hopTemplate } from '../../lib/events'
 import type { Position } from '../../lib/space'
 import '../saidFailure'
@@ -294,8 +294,9 @@ describe('a payment to HOSAKA always reaches the balance', () => {
     await S().commit()
     await vi.waitFor(() => { expect(said()).not.toBe('') })
     expect(hosaka.count(/\/hop$/)).toBe(1)
-    expect(said()).toContain('Look at your HOSAKA balance before you try again')
     expect(said()).not.toContain('not charged twice')
+    // Known the moment HOSAKA answers: the balance itself, on the same card.
+    await vi.waitFor(() => { expect(said()).toBe(`HOSAKA could not be reached. Your HOSAKA balance is ${balanceLabel(hosaka.bal(me()))}.`) })
   })
 
   it('an order refused outright: nothing was taken, and no other payment is spoken of', async () => {
@@ -342,8 +343,32 @@ describe('a payment to HOSAKA always reaches the balance', () => {
     pay()
     expect((await first).ok).toBe(false)
     expect(hosaka.charges).toBe(1)
-    expect(said()).toContain('or were spent on it')
+    await vi.waitFor(() => { expect(said()).toMatch(/Your HOSAKA balance is \d+ sats?\.$/) })
   })
+
+  for (const kind of ['local', 'nip07'] as const) {
+    it(`whether it was charged is not known: check the balance (${kind === 'local' ? 'HOSAKA does not answer' : 'no signer is opened to ask'})`, async () => {
+      await lineUp()
+      hosaka.balances.set(me(), COST * 3)
+      hosaka.keeps = false
+      hosaka.lose = [{ path: /\/hop$/, times: 1 }]
+      let asked = -1
+      vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+        if (/\/hop$/.test(url)) {
+          asked = hosaka.count(/balance$/)
+          useCyberspace.setState({ signerKind: kind })
+          hosaka.refuse = [{ path: /balance$/, status: 400, detail: 'not now' }]
+        }
+        return hosaka.fetch(url, init)
+      })
+      await S().commit()
+      await vi.waitFor(() => { expect(said()).not.toBe('') })
+      await new Promise((r) => setTimeout(r, 80))
+      expect(said()).toBe('HOSAKA could not be reached. Check your HOSAKA balance before you try again.')
+      expect(hosaka.count(/balance$/)).toBe(kind === 'local' ? asked + 1 : asked)
+      useCyberspace.setState({ signerKind: 'local' })
+    })
+  }
 
   it('with this device\'s clock ahead, a job HOSAKA still waits for is kept', async () => {
     const to = await lineUp()

@@ -18417,6 +18417,15 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bp-ex__parts { --bp-tile: min(80px, calc((min(340px, 100vw - 56px) - 72px) / 3)); display: grid; grid-template-columns: repeat(3, var(--bp-tile)); justify-content: space-between; gap: 8px; padding: 8px; }
 .bp-ex__box--parts .bp-ex__part .chamfer { --chamfer-size: var(--bp-tile) !important; }
 .bp-ex__part { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; text-align: center; }
+/* A block with a blueprint of its own, held here: its line lit and the sheet's own mark in the picture's square corner,
+   the whole tile its button. Every other tile stays as it was. */
+.bp-ex__part--go { position: relative; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-shadow: inherit; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.bp-ex__part--go .chamfer { --chamfer-line: var(--bp-cyan); }
+.bp-ex__part--go:active .chamfer, .bp-ex__part--go:focus-visible .chamfer { --chamfer-line: #fff; }
+.bp-ex__part--go:focus-visible { outline: none; }
+@media (hover: hover) { .bp-ex__part--go:hover .chamfer { --chamfer-line: #fff; } }
+.bp-ex__go { position: absolute; top: 0; right: 0; display: grid; place-items: center; width: 18px; height: 18px; color: #03141f; background: var(--bp-cyan); clip-path: polygon(0 0, 100% 0, 100% 100%, 6px 100%, 0 calc(100% - 6px)); pointer-events: none; }
+.bp-ex__sbody .bp-ex__go { right: 10px; width: 16px; height: 16px; }
 /* A slot kept for the other view's longer list, so switching views keeps the box's height. */
 .bp-ex__part--pad { visibility: hidden; }
 /* Both prize boxes in one cell, the one not shown hidden: the box is as tall as the taller. */
@@ -18474,6 +18483,10 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .bp-ex__smoke { animation: bp-ex-drift 14s linear infinite; }
 }
 @keyframes bp-ex-nudge { 50% { transform: translateX(6px); } }
+/* Back to the blueprint before (ExamineSteps.tsx): the ›'s size and look, at the header's left, a finger's 44px round it. */
+.bp-ex__back { position: relative; z-index: 1; flex: none; width: 34px; height: 34px; margin: -4px 0 -4px -6px; padding: 0; border-radius: 50%; display: grid; place-items: center; background: rgba(5, 12, 24, 0.85); border: 1px solid var(--bp-cyan); color: var(--bp-cyan); box-shadow: 0 0 14px rgba(0, 229, 255, 0.3); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.bp-ex__back::before { content: ''; position: absolute; inset: -5px -6px -7px; border-radius: 50%; }
+.bp-ex__wrap:focus { outline: none; }
 /* Once the strip has moved, the › sits still: the swipe has been found. */
 .bp-ex__hint.is-still { animation: none; }
 /* A mouse dragging the strip (ExamineSheet useMousePan) selects no text, and never lifts a copy of a picture. */

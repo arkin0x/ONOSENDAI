@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { raiseVoidsiren, useVoidsiren, voidsirenPlaying, voidsirenReady } from '../../../store/useVoidsiren'
+import { forgetVoidsiren, playVoidsiren, raiseVoidsiren, useVoidsiren, voidsirenPlaying, voidsirenReady } from '../../../store/useVoidsiren'
 
 describe('raising the Voidsiren', () => {
   beforeEach(() => useVoidsiren.setState({ playing: false, ready: false }))
@@ -32,6 +32,20 @@ describe('raising the Voidsiren', () => {
     voidsirenReady(false)
     expect(voidsirenPlaying()).toBe(false)
     voidsirenReady(true)
+    expect(voidsirenPlaying()).toBe(false)
+  })
+  it('its slot chosen opens it: at once in hand, else the moment it is drawn, and only that once', () => {
+    playVoidsiren()
+    expect(voidsirenPlaying()).toBe(false)
+    voidsirenReady(true)
+    expect(voidsirenPlaying()).toBe(true)
+    raiseVoidsiren(false); voidsirenReady(false); voidsirenReady(true)
+    expect(voidsirenPlaying()).toBe(false)
+    playVoidsiren()
+    expect(voidsirenPlaying()).toBe(true)
+  })
+  it('another slot chosen before it was drawn: it does not open by itself later', () => {
+    playVoidsiren(); forgetVoidsiren(); voidsirenReady(true)
     expect(voidsirenPlaying()).toBe(false)
   })
 })

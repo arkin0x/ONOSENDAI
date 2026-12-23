@@ -6,6 +6,8 @@
 
 import { create } from 'zustand'
 import { freeMouse, recaptureSoon } from '../hooks/useMouseLock'
+import { resumeAudio } from '../lib/audioContext'
+import { sfxAllowed } from '../lib/sfx'
 
 /** `ready`: it is in your hand, drawn, and nothing covers it (HeldVoidsiren.tsx says so). Only then can it be played. */
 export const useVoidsiren = create<{ playing: boolean; ready: boolean }>(() => ({ playing: false, ready: false }))
@@ -23,8 +25,23 @@ export function raiseVoidsiren(up: boolean = !voidsirenPlaying()): void {
   else recaptureSoon()
 }
 
+/** When its slot was chosen to play it, before it was there to be played. */
+let asked = -Infinity
+/** How long that holds, ms: a slow phone may take a while to fetch and draw it the first time. */
+const ASKED_MS = 15_000
+
+/** Its slot tapped, clicked or its number pressed: it opens, at once or as soon as it is drawn. The press lets sound out too. */
+export function playVoidsiren(): void {
+  if (sfxAllowed()) resumeAudio()
+  asked = performance.now()
+  if (useVoidsiren.getState().ready) { asked = -Infinity; raiseVoidsiren(true) }
+}
+/** Out of the hand before it was there: it does not open by itself later. */
+export function forgetVoidsiren(): void { asked = -Infinity }
+
 /** Whether it can be played. No longer: closed, whatever took its place. */
 export function voidsirenReady(on: boolean): void {
   if (!on) raiseVoidsiren(false)
   if (useVoidsiren.getState().ready !== on) useVoidsiren.setState({ ready: on })
+  if (on && performance.now() - asked < ASKED_MS) { asked = -Infinity; raiseVoidsiren(true) }
 }

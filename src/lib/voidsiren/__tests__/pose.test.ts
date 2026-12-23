@@ -1,72 +1,63 @@
 import { describe, expect, it } from 'vitest'
-import { Euler, PerspectiveCamera, Vector3 } from 'three'
-import { voidsirenGeometry, voidsirenParts } from '../model'
-import { ACROSS, HALF, OPEN, POSE_ORDER, UPRIGHT, aimCamera, type Box } from '../pose'
+import { PerspectiveCamera, Vector3 } from 'three'
+import { TINE_ROW, tineY, voidsirenGeometry, voidsirenParts } from '../model'
+import { aimCamera, swayAt, tineLines, type Box, type Way } from '../pose'
 
-const DESK: Box = { width: 1440, height: 436, heldFoot: 101, sizeFoot: 77 }
-
-/** A touch phone's box as voidsiren.css marks it: the stick's ring, and the right thumb's column. */
-const touch = (w: number, h: number): Box => {
-  const height = h / 2 - 12, col = w < 400 ? 54 : 62
-  return { width: w, height, heldFoot: 101, sizeFoot: 61, stick: { x: 73, y: height - 193, r: 49 }, column: { x: w - 14 - 122 - 8 - col, y: height - 107 - 154 } }
-}
-const PHONES = [[320, 568], [360, 640], [375, 667], [390, 844], [412, 915], [430, 932]] as const
 const model = voidsirenGeometry(voidsirenParts()).getAttribute('position')
-/** Every corner of the model on the box, px, as the camera draws it. */
-function drawn(box: Box, up = false): [number, number][] {
-  const cam = new PerspectiveCamera(50, 1, 0.05, 40), p = aimCamera(cam, box, up), turn = new Euler(p.tilt, p.yaw, p.roll, POSE_ORDER), v = new Vector3(), out: [number, number][] = []
+const cam = new PerspectiveCamera(50, 1, 0.05, 40)
+/** A point of the model on the box, px, as the camera draws it. */
+function drawer(box: Box, way: Way): (v: Vector3) => [number, number] {
+  const { q, at } = aimCamera(cam, box, way)
   cam.updateMatrixWorld()
-  for (let i = 0; i < model.count; i++) {
-    v.fromBufferAttribute(model, i).applyEuler(turn); v.x += p.x; v.y += p.y; v.z += p.z
-    v.project(cam); out.push([(v.x + 1) / 2 * box.width, (1 - v.y) / 2 * box.height])
-  }
+  return (v) => { v.applyQuaternion(q).add(at).project(cam); return [(v.x + 1) / 2 * box.width, (1 - v.y) / 2 * box.height] }
+}
+function drawn(box: Box, way: Way): { x0: number; x1: number; y0: number; y1: number } {
+  const on = drawer(box, way), v = new Vector3(), out = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity }
+  for (let i = 0; i < model.count; i++) { const [x, y] = on(v.fromBufferAttribute(model, i)); out.x0 = Math.min(out.x0, x); out.x1 = Math.max(out.x1, x); out.y0 = Math.min(out.y0, y); out.y1 = Math.max(out.y1, y) }
   return out
 }
+/** Boxes as voidsiren.css lays them out, near enough (its 16 px past every edge left out). */
+const box = (width: number, height: number, hand: Box['hand'], room: Box['room'], near: Box['near']): Box => ({ width, height, hand, room, near })
+const SIZES: [string, Box][] = [
+  ['390x844', box(390, 844, { x: 296, y: 448, long: 538 }, { x: 31, y: 12, w: 328, h: 630 }, { w: 368, foot: 84 })],
+  ['320x568', box(320, 568, { x: 243, y: 310, long: 442 }, { x: 62, y: 12, w: 196, h: 378 }, { w: 298, foot: 57 })],
+  ['844x390', box(844, 390, { x: 794, y: 122, long: 375 }, { x: 353, y: 12, w: 138, h: 265 }, { w: 370, foot: 14 })],
+  ['1440x900', box(1440, 900, { x: 1250, y: 504, long: 828 }, { x: 518, y: 12, w: 398, h: 761 }, { w: 486, foot: 40 })],
+]
 
-describe('beside a phone\'s controls', () => {
-  for (const [w, h] of PHONES) {
-    const box = touch(w, h)
-    it(`${w}x${h}, held: all of it on the screen, clear of the column and the hotbar, and big`, () => {
-      const at = drawn(box), xs = at.map((p) => p[0]), ys = at.map((p) => p[1])
-      expect(Math.min(...xs)).toBeGreaterThan(0); expect(Math.max(...xs)).toBeLessThan(w)
-      expect(Math.min(...ys)).toBeGreaterThan(0); expect(Math.max(...ys)).toBeLessThan(box.height - box.heldFoot + 3)
-      expect(at.filter(([x, y]) => x > box.column!.x && y > box.column!.y)).toEqual([])
-      expect(Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys))).toBeGreaterThan(w * 0.55)
-      expect(at.filter(([x, y]) => Math.hypot(x - w / 2, y + 12) < 48)).toEqual([])
-      // A tall phone has room for it over the stick as well.
-      if (h > 800) expect(at.filter(([x, y]) => Math.hypot(x - box.stick!.x, y - box.stick!.y) < box.stick!.r)).toEqual([])
-    })
-  }
-  it('where there is room it stays in the middle', () => {
-    const at = drawn({ ...DESK, column: { x: 1236, y: 175 }, stick: { x: 73, y: 243, r: 49 } }), xs = at.map((p) => p[0])
-    expect((Math.min(...xs) + Math.max(...xs)) / 2).toBeCloseTo(720, 0)
-    // Whether there is room is reckoned from its half width in the drawing.
-    const s = (DESK.height - DESK.sizeFoot) / 340, half = Math.max(...xs.map((x) => Math.abs(x - 720))) / s
-    expect(half).toBeLessThanOrEqual(HALF)
-    expect(half).toBeGreaterThan(HALF - 6)
-  })
-  it('the outlines it is placed by are the model\'s own', () => {
-    for (const a of [ACROSS, UPRIGHT, OPEN]) {
-      const e = new Euler(a.pose.tilt, a.pose.yaw, a.pose.roll, POSE_ORDER), v = new Vector3(), k = 422 / Math.tan(25 * Math.PI / 180)
-      let out = 0
-      for (let i = 0; i < model.count; i++) {
-        v.fromBufferAttribute(model, i).applyEuler(e); v.x += a.pose.x; v.y += a.pose.y; v.z += a.pose.z
-        const x = (v.x / -v.z) * k, y = (-v.y / -v.z) * k
-        a.outline.forEach((p, n) => { const q = a.outline[(n + 1) % a.outline.length], ex = q[0] - p[0], ey = q[1] - p[1]; out = Math.max(out, ((x - p[0]) * ey - (y - p[1]) * ex) / Math.hypot(ex, ey)) })
-      }
-      expect(out).toBeLessThan(3)
+for (const [name, b] of SIZES) describe(name, () => {
+  it('in the hand: held at the right by its handle, clear of the middle, its foot off the screen', () => {
+    for (const sway of [-1, 0, 1]) {
+      const d = drawn(b, { open: 0, near: 0, sway })
+      expect(d.y1).toBeGreaterThan(b.height)
+      expect(d.y0).toBeGreaterThan(0)
+      expect(d.x0).toBeGreaterThan(b.width / 2 - 20)
+      // All of it beside the cross or under it.
+      expect(d.x0 > b.width / 2 + 40 || d.y0 > b.height / 2 - 40).toBe(true)
     }
   })
-})
-
-describe('played', () => {
-  // The room over the pads as voidsiren.css leaves it, 390x844, 320x568, 667x375, 1366x600 and 1440x900, near enough.
-  for (const [width, height] of [[312, 597], [170, 321], [136, 263], [250, 482], [370, 782]] as const) it(`in ${width}x${height}: whole, upright, and as large as it goes`, () => {
-    const at = drawn({ width, height, heldFoot: 101, sizeFoot: 61 }, true), xs = at.map((p) => p[0]), ys = at.map((p) => p[1])
-    const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys)
-    expect(Math.min(...xs)).toBeGreaterThan(-0.5); expect(Math.max(...xs)).toBeLessThan(width + 0.5)
-    expect(Math.min(...ys)).toBeGreaterThan(-0.5); expect(Math.max(...ys)).toBeLessThan(height + 0.5)
-    expect(Math.max(w / width, h / height)).toBeGreaterThan(0.99)
-    expect(h).toBeGreaterThan(w * 1.8)
+  it('played: whole in the room over the pads wherever its turning has it, and as large as it goes', () => {
+    for (const sway of [-1, -0.5, 0, 0.5, 1]) {
+      const d = drawn(b, { open: 1, near: 0, sway }), r = b.room
+      expect(d.x0).toBeGreaterThan(r.x - 1); expect(d.x1).toBeLessThan(r.x + r.w + 1)
+      expect(d.y0).toBeGreaterThan(r.y - 1); expect(d.y1).toBeLessThan(r.y + r.h + 1)
+      expect(Math.max((d.x1 - d.x0) / r.w, (d.y1 - d.y0) / r.h)).toBeGreaterThan(0.93)
+    }
   })
+  it('a tine is looked for where it is drawn, over the pads and close up, at every moment of its turning', () => {
+    for (const near of [0, 1]) for (const sway of [-1, 0.4, 1]) {
+      const way = { open: 1, near, sway }, lines = tineLines(b, way), on = drawer(b, way)
+      for (const l of lines) { const t = TINE_ROW[l.note], [x, y] = on(new Vector3(t.x, tineY(t, 1), t.root + t.len)); expect(l.x1).toBeCloseTo(x, 3); expect(l.y1).toBeCloseTo(y, 3) }
+    }
+  })
+  it('it turns enough over the pads for its depth to show, and close up hardly at all', () => {
+    const tip = (near: number, sway: number): number => tineLines(b, { open: 1, near, sway })[12].x1
+    expect(Math.abs(tip(0, 1) - tip(0, -1)) / b.room.w).toBeGreaterThan(0.02)
+    expect(Math.abs(tip(1, 1) - tip(1, -1))).toBeLessThan(8)
+  })
+})
+it('its turning is slow, there and back', () => {
+  const t = Array.from({ length: 74 }, (_, i) => swayAt(i * 100))
+  expect(Math.max(...t)).toBeGreaterThan(0.99); expect(Math.min(...t)).toBeLessThan(-0.99)
+  expect(Math.max(...t.slice(1).map((v, i) => Math.abs(v - t[i])))).toBeLessThan(0.1)
 })

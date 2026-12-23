@@ -14,7 +14,8 @@
  */
 
 import { AddEquation, ClampToEdgeWrapping, CustomBlending, DataTexture, DoubleSide, LinearFilter, Matrix3, Mesh, NoBlending, OneFactor, OrthographicCamera, PlaneGeometry, RGBAFormat, RepeatWrapping, Scene, ShaderMaterial, UnsignedByteType, Vector3, WebGLRenderTarget, ZeroFactor, type WebGLRenderer } from 'three'
-import { BRIDGE_SPREAD, PART, STUFFS, TINES, TINE_SPREAD } from './model'
+import { BRIDGE_SPREAD, PART, STUFFS, TINE_SPREAD } from './model'
+import { TINES } from './notes'
 
 const SKY_W = 384, SKY_H = 384
 /** How blurred each row of the sky's picture is. */

@@ -1,8 +1,8 @@
 /**
  * voidVoice.ts: the Voidsiren's third voice, "into the void", made for the game.
  *
- * The pluck of the first voice, ringing longer, in a very long echo (about eleven seconds); the tines in tune with it
- * answer softly, a hollow body rings under it, an octave blooms late in the echo, and two slow waves that never line
+ * The pluck of the first voice, ringing longer, in a short, quiet echo; the tines in tune with it
+ * answer softly, a hollow body rings under it, and two slow waves that never line
  * up keep it changing: one opens and closes the brightness, one drifts the pitch by a few cents and the sound from
  * side to side. Made here on the spot, no file, nothing sent anywhere.
  *
@@ -14,16 +14,17 @@
  * The way in is the first voice's: VOID_VOICE.open(ac, out) gives { pluck, close }. Two more calls say when the
  * prepared sound may take up room:
  *   holdVoidVoice()      the Voidsiren is in the hotbar: prepare (or go on preparing) in the background.
- *   releaseVoidVoice()   it is not: stop preparing and give the room back (about 23 MB with all nineteen tines).
+ *   releaseVoidVoice()   it is not: stop preparing and give the room back (about 17 MB with every tine).
  * open() holds too, so a voice opened without either call still prepares. A tine played before it is prepared is made
- * live for that one note, without the long echo, and jumps the line.
+ * live for that one note, without the echo, and jumps the line.
  */
 
+import { TINES, hz } from './notes'
 import type { OpenVoice, TineVoice } from './voice'
 
 // ---------------- the voice's numbers ----------------
-const RING = 1.6, TRIM = 1.2, SEND = 0.7, CENTS = 4.5, SWAY = 0.46, BRIGHT = 0.95, SHIMMER = 0.095, BLOOM = 0.05
-const ECHO = { secs: 11.2, pre: 0.07, top: [800, 3900, 0.6], level: 0.25, f: 2100, open: 1100, pan: 0.42 }
+const RING = 1.6, TRIM = 1.2, SEND = 0.7, CENTS = 4.5, SWAY = 0.46, BRIGHT = 0.95, SHIMMER = 0.095
+const ECHO = { secs: 1.3, pre: 0.03, top: [800, 3900, 0.6], level: 0.1, f: 2100, open: 1100, pan: 0.42 }
 const BODY: ReadonlyArray<readonly [number, number]> = [[262, 26], [415, 30], [660, 34]]
 const ANSWERS: ReadonlyArray<readonly [number, number]> = [[12, 0.04], [-12, 0.036], [7, 0.024], [-7, 0.02], [-5, 0.014]]
 const WAVE_A = 0.13, WAVE_B = 0.31           // turns a second
@@ -48,8 +49,8 @@ const KERNEL = 48
 const PIECE = 33200
 /** How many tines are prepared together: a few first, so there is something to play soon. */
 const FIRST_LOT = 5, LOT = 7
-/** How long a note feeds its echo, seconds (the late octave ends at 4.8). */
-const IN_SECS = 4.9
+/** How long a note feeds its echo, and how long its echo is kept from the pluck on, seconds: by then it is far under the note's own end. */
+const IN_SECS = 3.3, WET_SECS = 3
 /** A recording slower than the sound it is played into is filled in by straight lines, which dulls its top a little:
  *  the echo is brightened by as much beforehand (within 0.3 dB up to 2.8 kHz). */
 const LIFT = 0.129
@@ -60,8 +61,8 @@ export function letDown(d: Float32Array, n: number): void {
   for (let i = 0; i < n && i < d.length; i++) d[d.length - 1 - i] *= i / n
 }
 
-/** What tine `index` sounds: B4 and up a semitone each. */
-export const hz = (index: number): number => 440 * 2 ** ((71 + index - 69) / 12)
+/** How high a tine is among them, 0 to 1. */
+const place = (index: number): number => index / (TINES - 1)
 const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now())
 // ---------------- giving way to the page ----------------
 /** How long this may work at one go, ms, before the page gets its turn: SLICE where the page answers at once, more
@@ -121,7 +122,8 @@ const thumbs = new Map<number, AudioBuffer>()
 export function holdVoidVoice(): void {
   held = true
   if (cannot) return
-  for (const i of [9, 8, 10, 7, 11, 6, 12, 5, 13, 4, 14, 3, 15, 2, 16, 1, 17, 0, 18]) if (!prepared[i] && !queue.includes(i) && !making.includes(i)) queue.push(i)
+  const from = Array.from({ length: TINES }, (_, i) => i).sort((a, b) => Math.abs(a - 12) - Math.abs(b - 12))
+  for (const i of from) if (!prepared[i] && !queue.includes(i) && !making.includes(i)) queue.push(i)
   if (!working) void work()
 }
 /** It is not: stop preparing and give the room back. Notes still ringing ring out. */
@@ -180,13 +182,13 @@ const everyNth = (d: Float32Array, n: number): Float32Array => {
   return o
 }
 
-/** One side of the long echo: a short breath of silence, then noise that fades for many seconds, losing its top as it
+/** One side of the echo: a short breath of silence, then noise that fades, losing its top as it
  *  goes; the two sides are different noise (so it is wide) and swell against each other slowly (so it moves). Plain
  *  numbers, the same every time, made a piece at a time. */
 async function echoSide(ch: number, mine: number): Promise<Float32Array | null> {
   const sr = NOTE_SR, pre = Math.floor(sr * ECHO.pre), len = pre + Math.floor(sr * ECHO.secs), d = new Float32Array(len)
   let lp = 0, lp2 = 0, seed = 4321 + 3 * 131 + ch * 977, k = 0, sway = 1, energy = 0, amp = 1
-  const fall = Math.exp(-6.2 / (ECHO.secs * sr)), fadeLen = Math.floor(sr * 0.5)
+  const fall = Math.exp(-6.2 / (ECHO.secs * sr)), fadeLen = Math.floor(sr * 0.3)
   for (let i = pre; i < len; i++) {
     const n = i - pre
     if ((n & 63) === 0) {
@@ -258,7 +260,7 @@ function bodyOf(bus: Bus): AudioNode {
   return into
 }
 function strike(bus: Bus, index: number, when: number, vel: number): Struck {
-  const ac = bus.ac, f = hz(index), pos = index / 18, ring = (1.8 - 0.9 * pos) * RING
+  const ac = bus.ac, f = hz(index), pos = place(index), ring = (1.8 - 0.9 * pos) * RING
   const out = ac.createGain(), send = ac.createGain()
   out.gain.value = vel * TRIM; send.gain.value = SEND * (0.5 + 0.5 * pos)      // low notes send less into the echo
   const me: Struck = { out, sources: [], all: [out, send], fed: [], last: null }
@@ -317,17 +319,8 @@ function strike(bus: Bus, index: number, when: number, vel: number): Struck {
   let answers = 0
   for (const [d, a] of ANSWERS) {
     const j = index + d
-    if (j < 0 || j > 18 || answers === 2) continue
-    answers++; tone(hz(j) * 1.0004, a, 0.32, (1.8 - 0.9 * j / 18) * RING, out, true)
-  }
-  if (bus.echoIn) {
-    // A faint octave above that is not in the note at all, only in its echo, and only late.
-    const o = ac.createOscillator(), g = ac.createGain()
-    o.frequency.value = f * 2
-    g.gain.setValueAtTime(0, when + 1.7); g.gain.linearRampToValueAtTime(BLOOM, when + 3.2); g.gain.exponentialRampToValueAtTime(BLOOM * 0.01, when + 4.7); g.gain.linearRampToValueAtTime(0, when + 4.8)
-    o.connect(g); g.connect(bus.echoIn); o.start(when + 1.7); o.stop(when + 4.85)
-    drift.connect(slow(o.detune)); me.sources.push(o); me.all.push(o, g)
-    if (when + 4.8 > lastStop) { lastStop = when + 4.8; me.last = o }
+    if (j < 0 || j >= TINES || answers === 2) continue
+    answers++; tone(hz(j) * 1.0004, a, 0.32, (1.8 - 0.9 * place(j)) * RING, out, true)
   }
   return me
 }
@@ -376,10 +369,10 @@ async function prepareSome(indices: number[], mine: number): Promise<Prepared[] 
   }
 
   // Their echoes: the inputs one after another, far enough apart that no echo runs into the next, through the echo once.
-  // The fast way works at a fifth of the note's speed (an eleven-second echo is twenty-five times less work there);
+  // The fast way works at a fifth of the note's speed (twenty-five times less work there);
   // a browser that cannot make sound that slow in the background works at the note's speed and thins the result.
   const rate = fast ? WET_SR : NOTE_SR, by = rate / WET_SR
-  const wetLen = Math.floor(WET_SR * (ECHO.pre + ECHO.secs + 0.2)), slot = wetLen + Math.ceil(WET_SR * IN_SECS) + 8
+  const wetLen = Math.floor(WET_SR * WET_SECS), slot = wetLen + Math.ceil(WET_SR * IN_SECS) + 8
   const c = offline(2, indices.length * slot * by + (fast ? 0 : KERNEL), rate), line = c.createBuffer(1, indices.length * slot * by, rate), src = c.createBufferSource()
   { const d = line.getChannelData(0); for (let k = 0; k < inputs.length; k++) { d.set(inputs[k].subarray(0, Math.min(inputs[k].length, slot * by)), k * slot * by); await breath() } }
   src.buffer = line
@@ -466,7 +459,7 @@ function openVoid(ac: BaseAudioContext, dest: AudioNode): OpenVoice {
   }
 
   const playPrepared = (P: Prepared, index: number, when: number, vel: number): void => {
-    const pos = index / 18, ringS = (1.8 - 0.9 * pos) * RING
+    const pos = place(index), ringS = (1.8 - 0.9 * pos) * RING
     const out = ac.createGain(); out.gain.value = vel
     // The note: one recording, its pitch drifting by its speed (so many cents, as a share of the speed).
     const note = ac.createBufferSource(); note.buffer = P.note
@@ -504,7 +497,7 @@ function openVoid(ac: BaseAudioContext, dest: AudioNode): OpenVoice {
     ring({ rung: when + 0.24 + ringS * 0.84, cut: (t) => { out.gain.cancelScheduledValues(t); out.gain.setTargetAtTime(0, t, 0.03); for (const s of [note, sh]) { try { s.stop(t + 0.25) } catch { /* over */ } } } }, when)
   }
   const playLive = (index: number, when: number, vel: number): void => {
-    const s = strike(live, index, when, vel), ringS = (1.8 - 0.9 * index / 18) * RING
+    const s = strike(live, index, when, vel), ringS = (1.8 - 0.9 * place(index)) * RING
     for (const x of s.sources) sounding.add(x)
     if (s.last) s.last.onended = (): void => { for (const x of s.sources) sounding.delete(x); gone(...s.all); for (const [w, g] of s.fed) { try { w.disconnect(g) } catch { /* gone */ } } }
     ring({ rung: when + 0.24 + ringS * 0.84, cut: (t) => { s.out.gain.cancelScheduledValues(t); s.out.gain.setTargetAtTime(0, t, 0.03); for (const o of s.sources) { try { o.stop(t + 0.25) } catch { /* over */ } } } }, when)
@@ -512,7 +505,7 @@ function openVoid(ac: BaseAudioContext, dest: AudioNode): OpenVoice {
 
   return {
     pluck(index, when, vel) {
-      if (closed || index < 0 || index > 18) return
+      if (closed || index < 0 || index >= TINES) return
       const P = prepared[index]
       if (P) playPrepared(P, index, when, vel)
       else { hurry(index); playLive(index, when, vel) }
@@ -529,5 +522,5 @@ function openVoid(ac: BaseAudioContext, dest: AudioNode): OpenVoice {
   }
 }
 
-/** The third voice. `tail`: a note's echo is heard for about eleven seconds. */
-export const VOID_VOICE: TineVoice = { open: openVoid, tail: 12 }
+/** The third voice. */
+export const VOID_VOICE: TineVoice = { open: openVoid, tail: 4 }

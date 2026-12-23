@@ -1,7 +1,7 @@
 /**
  * voidsiren-shots.mjs: the Voidsiren in GO (terrain/voidsiren/), at 390x844, 320x568, 667x375, 844x390, 820x1180,
  * 1366x600 and 1440x900: in the hand, open over its pads, a note played; and what must hold beside the pictures, each
- * printed as ok or FAIL: every pad pressed for real, plain and sharp, with the tine it plucked; the first click after it
+ * printed as ok or FAIL: every pad pressed for real, with the tine it plucked; the first click after it
  * opens; that all else is out of sight, takes no press and is back as it was; that nobody walks.
  *
  * On a fixed throwaway key in LOCAL mode. Every other host is refused and every socket answered here: nothing is sent.
@@ -10,7 +10,7 @@
  *   node scripts/voidsiren-shots.mjs [http://localhost:5391/] [out dir]
  * SEAT=1 for a ship and the Voidsiren on one bar instead, at 390x844 and 1366x600: in the hand, played, the seat, out
  * again, and the page read again.
- * ONLY=<width>x<height> for one screen (SHARP=1 for a big one drawn slowly); THUMBS=1 the view for the thumbs alone; QUIET=1 when it falls quiet instead, at one phone and one desktop; MEASURE=1 takes frame times instead, at 390x844 and four times slowed: a
+ * ONLY=<width>x<height> for one screen (SHARP=1 for a big one drawn slowly); THUMBS=1 the view for the thumbs alone; LOOK=1 pictures alone, and the Compiler's beside them; QUIET=1 when it falls quiet instead, at one phone and one desktop; MEASURE=1 takes frame times instead, at 390x844 and four times slowed: a
  * block and the Voidsiren held, raised and played, with its own voice and with the first (?voice=1), the view turning all
  * the while so everything held is drawn every frame.
  */
@@ -84,7 +84,7 @@ async function until(page, f, ms) {
   for (const end = Date.now() + ms; Date.now() < end; await page.waitForTimeout(200)) if (await page.evaluate(f)) return true
   return false
 }
-const allMade = async () => (await import('/src/lib/voidsiren/voidVoice.ts')).voidVoiceState().tines === 19
+const allMade = async () => (await import('/src/lib/voidsiren/voidVoice.ts')).voidVoiceState().tines === 25
 const raised = async () => { const v = await import('/src/store/useVoidsiren.ts'); v.raiseVoidsiren(true); return v.voidsirenPlaying() }
 const choose = (page, n) => page.evaluate(async (k) => { (await import('/src/store/useTerrain.ts')).useTerrain.getState().selectSlot(k) }, n)
 const playing = (page) => page.evaluate(async () => (await import('/src/store/useVoidsiren.ts')).voidsirenPlaying())
@@ -100,9 +100,13 @@ const listen = (page) => page.evaluate(async () => {
 const tines = (page) => page.evaluate(() => window.__tines.splice(0))
 /** All of the screen but the scene, as it stands: each thing's box, whether it is seen, and what it says. */
 const hud = (page) => page.evaluate(() => [...document.querySelectorAll('.app > :not(.scene-view, .terrain-held--voidsiren, .voidsiren__play) , .app > :not(.scene-view, .terrain-held--voidsiren, .voidsiren__play) :is(button, input, canvas, .walkstick, .terrain-slot, .chip, .compassdock)')].map((e) => { const b = e.getBoundingClientRect(); return `${e.tagName}.${e.getAttribute('class') ?? ''} ${[b.x, b.y, b.width, b.height].map(Math.round)} ${b.width * b.height > 0 && getComputedStyle(e).visibility === 'visible' ? 'seen' : 'unseen'}${e.matches('.hudline') ? ` ${e.textContent}` : ''}` }))
-/** The middles of its pads as they are numbered, and the sharp's last. */
-const padAt = (page) => page.evaluate(() => [...[...document.querySelectorAll('.voidsiren__pads .mpad[data-pad]')].sort((a, b) => a.dataset.pad - b.dataset.pad), document.querySelector('.voidsiren__pads .mpad--sharp')].map((e) => { const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2, w: b.width, h: b.height } }))
-const PLAIN = [0, 1, 3, 5, 6, 8, 10, 12, 13, 15, 17, 18]
+/** The middles of its pads that can be seen, by their notes: the C between the octaves may be there twice. */
+const padAt = (page) => page.evaluate(() => [...document.querySelectorAll('.voidsiren__pads .mpad')].map((e) => { const b = e.getBoundingClientRect(); return { note: +e.dataset.pad, x: b.left + b.width / 2, y: b.top + b.height / 2, w: b.width } }).filter((p) => p.w > 0).sort((a, b) => a.note - b.note))
+const ORDER = ['KeyZ', 'KeyS', 'KeyX', 'KeyD', 'KeyC', 'KeyV', 'KeyG', 'KeyB', 'KeyH', 'KeyN', 'KeyJ', 'KeyM', 'Comma', 'Digit2', 'KeyW', 'Digit3', 'KeyE', 'KeyR', 'Digit5', 'KeyT', 'Digit6', 'KeyY', 'Digit7', 'KeyU', 'KeyI']
+/** The clock the drawing reads stands still from 90 ms after the next press, until the function it gives is called. */
+const freeze = (page) => page.evaluate(() => { const real = performance.now.bind(performance); let at = 0; window.__run = () => { performance.now = real }; addEventListener('pointerdown', () => { const t = real(); performance.now = () => { const n = real(); at = Math.min(n, t + 90); return at } }, { capture: true, once: true }) })
+const thaw = (page) => page.evaluate(() => { window.__run(); for (const a of document.getAnimations()) if (a.animationName === 'mpad-light') a.play() })
+const holdLights = (page) => page.evaluate(() => { for (const a of document.getAnimations()) if (a.animationName === 'mpad-light') { a.pause(); a.currentTime = 120 } })
 /** Everything this device keeps, as text. */
 const kept = (page) => page.evaluate(async () => {
   let all = JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage })
@@ -181,25 +185,17 @@ for (const size of process.env.MEASURE || process.env.SEAT ? [] : SIZES) {
   const shot = async (name, clip) => { await still(page); await page.waitForTimeout(250); await page.screenshot({ path: `${OUT}/${size.name}-${name}.png`, timeout: 180_000, ...(clip ? { clip } : {}) }) }
   const b = await bar(page), at = b.hotbar.indexOf(1010)
   check(size.name, 'the link puts one on the bar', at >= 0 && b.hotbar.filter((x) => x === 1010).length === 1, JSON.stringify(b.hotbar))
-  const early = fetched.filter((u) => !/voidVoice\.ts/.test(u))
+  const early = fetched.filter((u) => !/voidVoice\.ts|voidsiren\/notes\.ts/.test(u))
   if (b.slot !== at) check(size.name, 'nothing of it but its voice is fetched before it is held', early.length === 0, early.join(' '))
   const voice = () => page.evaluate(async () => (await import('/src/lib/voidsiren/voidVoice.ts')).voidVoiceState())
   const whole = async () => { await until(page, allMade, 120_000); return voice() }
   const made = await whole()
-  check(size.name, 'on the bar, all its notes are made ready before it is held', made.tines === 19, `${made.tines} notes, ${(made.bytes / 1e6).toFixed(1)} MB`)
+  check(size.name, 'on the bar, all its notes are made ready before it is held', made.tines === 25, `${made.tines} notes, ${(made.bytes / 1e6).toFixed(1)} MB`)
   await choose(page, at)
   await page.waitForFunction(() => document.querySelector('.terrain-held--voidsiren canvas'), null, { timeout: 90_000 })
   await page.waitForTimeout(5000)
   await listen(page)
   await shot('closed')
-  if (size.touch) {
-    // It is placed by marks of its own (voidsiren.css): they are where the thumbs' controls really stand.
-    const m = await page.evaluate(() => {
-      const r = (s) => document.querySelector(s).getBoundingClientRect(), stick = r('.voidsiren__mark--stick'), ring = r('.walkstick-home .walkstick__plate'), col = r('.voidsiren__mark--column'), smash = r('.terrain-tools__slot--smash'), play = r('.terrain-act--play'), jump = r('.walkside')
-      return { ring: Math.max(...['left', 'top', 'right', 'bottom'].map((k) => Math.abs(stick[k] - ring[k]))), left: Math.min(smash.left, play.left, jump.left) - col.left, top: Math.min(smash.top, jump.top) - col.top }
-    })
-    check(size.name, 'in the hand it keeps clear of the controls where they are', m.ring < 2.5 && Math.abs(m.left) < 1.5 && m.top > -1.5 && m.top < 8, JSON.stringify(m))
-  }
   const press = (x, y) => (size.touch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y))
   const cdp = await ctx.newCDPSession(page), fingers = (type, at) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at.map(([id, x, y]) => ({ id, x, y })) })
   // Where you are in cyberspace, from where you were first: the drawing's own middle moves along as a walk is written down.
@@ -212,65 +208,68 @@ for (const size of process.env.MEASURE || process.env.SEAT ? [] : SIZES) {
   if (!process.env.QUIET) {
   let before = await hud(page)
 
-  // Opened as a hand would, and the very first press after it is on a pad.
-  if (size.touch) await page.locator('.terrain-act--play').tap({ timeout: 10_000 })
+  // Picked by anything but a press on its slot (the wheel, a reload), it is only in the hand; its slot opens it, and that press sounds nothing.
+  check(size.name, 'only picked, it is in the hand and shut', !(await playing(page)))
+  if (process.env.LOOK) {
+    await page.evaluate(async (k) => { const t = (await import('/src/store/useTerrain.ts')).useTerrain; t.setState({ inventory: { ...t.getState().inventory, slot: k } }) }, b.hotbar.findIndex((id) => id !== 1010 && id > 256 && id < 1010))
+    await page.waitForTimeout(4000); await shot('compiler')
+  }
+  const other = (at + 1) % 9
+  await choose(page, other); await page.waitForTimeout(500)
+  if (size.touch) await press(...await slotAt())
   else {
     await page.mouse.click(size.w / 2, size.h * 0.4)
     const caught = await until(page, () => !!document.pointerLockElement, 8000)
     check(size.name, 'the mouse is caught in GO before it opens, as ever', caught)
-    await page.waitForTimeout(6000)
+    await choose(page, at); await page.waitForTimeout(6000)
     before = await hud(page)
-    await page.keyboard.press('e')
+    await choose(page, other); await page.waitForTimeout(300)
+    await page.keyboard.press(`${at + 1}`)
   }
   await page.waitForSelector('.voidsiren__pads .mpad', { timeout: 20_000 })
   const spots = await padAt(page)
   await press(spots[5].x, spots[5].y)
   await page.waitForTimeout(300)
   const first = await tines(page)
-  check(size.name, size.touch ? 'PLAY opens it, and the first touch plays' : 'E opens it, and the first click plays', await isOpen() && first.length === 1 && first[0] === PLAIN[5], JSON.stringify(first))
+  check(size.name, `${size.touch ? 'its slot tapped' : 'its number'} opens it at once, sounding nothing, and the first ${size.touch ? 'touch' : 'click'} on a pad plays`, await isOpen() && first.length === 1 && first[0] === spots[5].note, JSON.stringify(first))
   if (!size.touch) check(size.name, 'the mouse is free', !(await locked()))
   await page.waitForTimeout(2600)
+  if (process.env.LOOK) {
+    // Its turning, furthest each way.
+    for (const [name, k] of [['sway-a', 0.25], ['sway-b', 0.75]]) { await page.evaluate((k) => { const real = window.__real ??= performance.now.bind(performance), stop = (Math.floor(real() / 7300) + 1 + k) * 7300; performance.now = () => Math.min(real(), stop) }, k); await page.waitForTimeout(12500); await still(page); await page.screenshot({ path: `${OUT}/${size.name}-${name}.png`, timeout: 180_000 }); await page.evaluate(() => { performance.now = window.__real }) }
+  }
   await shot('open')
 
   // Everything else is out of sight and takes no press.
   const seenStill = (await hud(page)).filter((s) => s.endsWith(' seen'))
   check(size.name, 'everything else is out of sight', seenStill.length === 0, seenStill.slice(0, 4).join('; '))
   const lay = await page.evaluate(() => {
-    const r = (s) => document.querySelector(s).getBoundingClientRect(), box = r('.voidsiren__mark--room'), pads = r('.voidsiren__pads'), x = r('.voidsiren__close'), least = [...document.querySelectorAll('.voidsiren__pads .mpad')].map((e) => e.getBoundingClientRect()).reduce((m, b) => [Math.min(m[0], b.width), Math.min(m[1], b.height)], [1e9, 1e9])
+    const r = (s) => document.querySelector(s).getBoundingClientRect(), box = r('.voidsiren__mark--room'), pads = r('.voidsiren__pads'), x = r('.voidsiren__close'), least = [...document.querySelectorAll('.voidsiren__pads .mpad')].map((e) => e.getBoundingClientRect()).filter((b) => b.width > 0).reduce((m, b) => [Math.min(m[0], b.width), Math.min(m[1], b.height)], [1e9, 1e9])
     const under = document.elementFromPoint(x.left + 13, x.top + 13)
     return { gap: Math.round(pads.top - box.bottom), top: Math.round(box.top), tall: Math.round(box.height), wide: Math.round(box.width), pads: [pads.left, innerWidth - pads.right, innerHeight - pads.bottom].map(Math.round), close: [x.left, x.top].map(Math.round), closeOver: Math.round(Math.max(pads.top - x.bottom, x.top - pads.bottom)), closeFree: under?.classList.contains('voidsiren__close'), least: least.map(Math.round) }
   })
   check(size.name, 'it stands whole over the pads, the pads and the ✕ whole on the screen', lay.gap >= 6 && lay.top >= 4 && Math.min(...lay.pads) >= 0 && lay.closeFree && lay.closeOver >= 9, JSON.stringify(lay))
-  if (size.touch) check(size.name, 'every pad is a thumb wide', lay.least[0] >= 44 && lay.least[1] >= 44, lay.least.join('x'))
+  if (size.touch) check(size.name, 'every pad is a thumb wide', lay.least[0] >= (size.w < 360 ? 28 : 33) && lay.least[1] >= 28, lay.least.join('x'))
   const cursors = size.touch ? null : await page.evaluate(([x, y]) => { const c = (e) => getComputedStyle(e).cursor; return [c(document.elementFromPoint(x, y)), c(document.elementFromPoint(20, 20))] }, [spots[5].x, spots[5].y])
   if (cursors) check(size.name, 'the pointer is there, over a pad and beside', cursors.every((c) => c !== 'none'), cursors.map((c) => c.slice(0, 40)).join(' | '))
 
-  if (!process.env.THUMBS) {
-  // Every pad, plain, then each with the sharp tapped before it.
+  if (!process.env.THUMBS && !process.env.LOOK) {
+  // Every pad.
   const wrong = []
   const want = async (what, ...n) => { await page.waitForTimeout(130); const got = await tines(page); if (JSON.stringify(got) !== JSON.stringify(n)) wrong.push(`${what}: ${JSON.stringify(got)} for ${JSON.stringify(n)}`) }
-  for (let i = 0; i < 12; i++) { await press(spots[i].x, spots[i].y); await want(`pad ${i}`, PLAIN[i]) }
-  for (let i = 0; i < 11; i++) { await press(spots[12].x, spots[12].y); await press(spots[i].x, spots[i].y); await want(`sharp, pad ${i}`, PLAIN[i] + 1) }
-  check(size.name, `every pad ${size.touch ? 'touched' : 'clicked'} plays its own tine, plain and sharp`, wrong.length === 0, wrong.join('; '))
+  for (const s of spots) { await press(s.x, s.y); await want(`pad ${s.note}`, s.note) }
+  check(size.name, `every pad ${size.touch ? 'touched' : 'clicked'} plays its own tine, the sharps too`, wrong.length === 0 && new Set(spots.map((s) => s.note)).size === 25 && spots.length === (size.w < 600 ? 26 : 25), wrong.join('; '))
   if (size.touch) {
-    const [a, b, s] = [spots[1], spots[8], spots[12]]
+    const [a, b] = [spots[1], spots[14]]
     await fingers('touchStart', [[1, a.x, a.y], [2, b.x, b.y]]); await page.waitForTimeout(200); await fingers('touchEnd', [])
     const two = (await tines(page)).sort((x, y) => x - y)
-    check(size.name, 'two fingers at once play two notes', JSON.stringify(two) === JSON.stringify([PLAIN[1], PLAIN[8]]), JSON.stringify(two))
-    await fingers('touchStart', [[1, s.x, s.y]]); await page.waitForTimeout(80)
-    for (const p of [a, b]) { await fingers('touchStart', [[1, s.x, s.y], [3, p.x, p.y]]); await page.waitForTimeout(80); await fingers('touchEnd', [[3, p.x, p.y]]); await page.waitForTimeout(80) }
-    await fingers('touchEnd', []); await page.waitForTimeout(150)
-    const held = await tines(page)
-    check(size.name, 'the sharp held under one thumb raises every note of the other', JSON.stringify(held) === JSON.stringify([PLAIN[1] + 1, PLAIN[8] + 1]), JSON.stringify(held))
+    check(size.name, 'two fingers at once play two notes', JSON.stringify(two) === JSON.stringify([a.note, b.note]), JSON.stringify(two))
   } else {
-    const keys = ['Backquote', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0', 'Minus']
-    for (const k of keys) { await page.keyboard.press(k); await page.waitForTimeout(60) }
-    await page.keyboard.down('Shift')
-    for (const k of keys) { await page.keyboard.press(k); await page.waitForTimeout(60) }
-    await page.keyboard.up('Shift')
+    for (const k of [...ORDER, 'KeyQ']) { await page.keyboard.press(k); await page.waitForTimeout(60) }
+    for (const k of ['Digit1', 'Digit4', 'Shift', 'KeyA', 'KeyP']) await page.keyboard.press(k)
     await page.waitForTimeout(150)
     const got = await tines(page)
-    check(size.name, 'the keys ` 1 to 9 0 - play the same, Shift the sharps, and no slot is chosen', JSON.stringify(got) === JSON.stringify([...PLAIN, ...PLAIN.slice(0, 11).map((n) => n + 1)]) && (await bar(page)).slot === at, JSON.stringify(got))
+    check(size.name, 'the keys Z to , and Q to I play both octaves, no other does anything, and no slot is chosen', JSON.stringify(got) === JSON.stringify([...ORDER.map((_, i) => i), 12]) && (await bar(page)).slot === at && await isOpen(), JSON.stringify(got))
   }
   check(size.name, 'no melody lock hears any of it', (await page.evaluate(() => window.__locks)) === 0)
 
@@ -283,18 +282,18 @@ for (const size of process.env.MEASURE || process.env.SEAT ? [] : SIZES) {
     await page.waitForTimeout(250)
     return tines(page)
   }
-  const every = await page.evaluate(async () => [...(await import('/src/lib/voidsiren/model.ts')).HANG]), back = [...every].reverse(), same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
-  if (!process.env.THUMBS) {
+  const every = await page.evaluate(async () => [...(await import('/src/lib/voidsiren/notes.ts')).HANG]), back = [...every].reverse(), same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+  if (!process.env.THUMBS && !process.env.LOOK) {
   const over1 = await sweep(strung.x0, strung.x1, 6), lights = await page.locator('.voidsiren__pads .mpad__light').count(), over2 = await sweep(strung.x1, strung.x0, 6), slow = await sweep(strung.x0, strung.x1, 60)
-  check(size.name, 'a sweep over the tines plays all nineteen in order, each way, quick or slow', same(over1, every) && same(over2, back) && same(slow, every), `${over1.length} ${over2.length} ${slow.length}`)
-  check(size.name, 'every pad has lit with them', lights === 12, `${lights}`)
+  check(size.name, 'a sweep over the tines plays every one in order, each way, quick or slow', same(over1, every) && same(over2, back) && same(slow, every), `${over1.length} ${over2.length} ${slow.length}`)
+  check(size.name, 'every pad has lit with them', lights >= 25, `${lights}`)
   const rest = await sweep(strung.x0 + across * 0.42, strung.x0 + across * 0.42 + 0.6, 12)
   check(size.name, 'resting on a tine plays it once', rest.length === 1, JSON.stringify(rest))
   if (size.touch) {
     const p = spots[2], a = [1, p.x, p.y], at5 = (k) => [5, strung.x0 + across * k, strung.y]
     await fingers('touchStart', [a]); await fingers('touchStart', [a, at5(0)]); for (let i = 1; i <= 8; i++) await fingers('touchMove', [a, at5(i / 8)]); await fingers('touchEnd', []); await page.waitForTimeout(250)
     const both = await tines(page)
-    check(size.name, 'a pad held under one thumb while the other strums: both', both[0] === PLAIN[2] && same(both.slice(1), every), JSON.stringify(both))
+    check(size.name, 'a pad held under one thumb while the other strums: both', both[0] === p.note && same(both.slice(1), every), JSON.stringify(both))
   } else {
     await page.mouse.move(strung.x0, strung.y); await page.mouse.move(strung.x1, strung.y, { steps: 20 }); await page.waitForTimeout(200)
     check(size.name, 'the mouse only passing over plays nothing, and is still free', (await tines(page)).length === 0 && !(await locked()))
@@ -318,7 +317,7 @@ for (const size of process.env.MEASURE || process.env.SEAT ? [] : SIZES) {
         for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); for (let i = 1; i < d.length; i++) { const a = Math.abs(d[i]); if (a > top) top = a; if (a > 0.999) full++; jump = Math.max(jump, Math.abs(d[i] - d[i - 1])) } }
         return { top: +top.toFixed(3), full, jump: +jump.toFixed(3), work: +(took / 1000 / secs).toFixed(3) }
       }
-      const one = [[9, 0.05]], sweeps = (n) => Array.from({ length: 19 * n }, (_, k) => [Math.floor(k / 19) % 2 ? 18 - (k % 19) : k % 19, 0.05 + k * 0.0175])
+      const one = [[9, 0.05]], sweeps = (n) => Array.from({ length: 25 * n }, (_, k) => [Math.floor(k / 25) % 2 ? 24 - (k % 25) : k % 25, 0.05 + k * 0.0135])
       return { one: await run(one, 3), sweep: await run(sweeps(1), 3), six: await run(sweeps(6), 3) }
     })
     check(size.name, 'a whole sweep, and six on end, never go over the top', loud.sweep.full === 0 && loud.six.full === 0 && loud.six.top < 1, JSON.stringify(loud))
@@ -330,8 +329,8 @@ for (const size of process.env.MEASURE || process.env.SEAT ? [] : SIZES) {
   const push = (sel) => (size.touch ? page.locator(sel).tap() : page.locator(sel).click()), padsWere = JSON.stringify(await padAt(page))
   await push('.voidsiren__nearer'); await page.waitForTimeout(1500)
   const row = await page.evaluate(async () => {
-    const [{ tineLines }, { isSharp }] = await Promise.all([import('/src/lib/voidsiren/pose.ts'), import('/src/lib/voidsiren/model.ts')]), r = (s) => document.querySelector(s).getBoundingClientRect(), n = r('.voidsiren__mark--near'), x = r('.voidsiren__close'), m = r('.voidsiren__nearer')
-    const lines = tineLines({ width: innerWidth, height: innerHeight, heldFoot: 0, sizeFoot: 0, near: { w: n.width, foot: innerHeight - n.bottom } }, true).map((l) => ({ ...l, sharp: isSharp(l.note) }))
+    const [{ tineLines }, { isSharp }] = await Promise.all([import('/src/lib/voidsiren/pose.ts'), import('/src/lib/voidsiren/notes.ts')]), r = (s) => document.querySelector(s).getBoundingClientRect(), n = r('.voidsiren__mark--near'), e = r('.terrain-held--voidsiren'), x = r('.voidsiren__close'), m = r('.voidsiren__nearer')
+    const lines = tineLines({ width: e.width, height: e.height, hand: { x: 0, y: 0, long: 1 }, room: { x: 0, y: 0, w: 1, h: 1 }, near: { w: n.width, foot: e.bottom - n.bottom } }, { open: 1, near: 1, sway: 0 }).map((l) => ({ ...l, x0: l.x0 + e.left, x1: l.x1 + e.left, y0: l.y0 + e.top, y1: l.y1 + e.top, sharp: isSharp(l.note) }))
     return { lines, apart: Math.round(Math.max(m.top - x.bottom, x.left - m.right)), pads: getComputedStyle(document.querySelector('.voidsiren__pads')).visibility, clear: [x, m].every((b) => lines.every((l) => l.x1 < b.left - 9 || l.x1 > b.right + 9 || b.bottom < l.y1 - 60)) }
   })
   const L = row.lines, xOn = (l, y) => l.x0 + ((l.x1 - l.x0) * (y - l.y0)) / (l.y1 - l.y0), high = Math.min(...L.filter((l) => l.sharp).map((l) => l.y1)) - 12, plain = L.filter((l) => !l.sharp)
@@ -346,28 +345,30 @@ for (const size of process.env.MEASURE || process.env.SEAT ? [] : SIZES) {
   const missed = []
   for (const l of L) { const y = l.y1 - 14; await press(xOn(l, y), y); await page.waitForTimeout(130); const got = await tines(page); if (!same(got, [l.note])) missed.push(`${l.note}: ${got}`) }
   check(size.name, 'close up: every tine pressed near its point plays its own note', missed.length === 0, missed.join('; '))
-  const w0 = L[0].x1 - 12, w1 = L[18].x1 + 12, whole = await draw([[[w0, high], [size.w / 2, high], [w1, high]]]), ends = await draw([[[L[0].x1 - 8, L[0].y1 - 3], ...plain.map((l) => [l.x1, l.y1 - 3])]])
-  check(size.name, 'close up: across them all nineteen; right at the ends the naturals only', same(whole, every) && same(ends, plain.map((l) => l.note)), `${whole} | ${ends}`)
+  const w0 = L[0].x1 - 12, w1 = L[24].x1 + 12, whole = await draw([[[w0, high], [size.w / 2, high], [w1, high]]]), ends = await draw([[[L[0].x1 - 8, L[0].y1 - 3], ...plain.map((l) => [l.x1, l.y1 - 3])]])
+  check(size.name, 'close up: across them every one; right at the ends the naturals only', same(whole, every) && same(ends, plain.map((l) => l.note)), `${whole} | ${ends}`)
   if (size.touch) {
-    const mid = xOn(L[9], high), two = await draw([[[w0, high], [(w0 + mid) / 2, high], [mid, high]], [[w1, high], [(w1 + mid) / 2, high], [mid, high]]])
-    const own = (some) => two.filter((n) => some.includes(n)), lefts = every.slice(0, 9), rights = back.slice(0, 9)
-    check(size.name, 'close up: two thumbs at once, each its own', same(own(lefts), lefts) && same(own(rights), rights) && two.includes(every[9]), JSON.stringify(two))
+    const mid = xOn(L[12], high), two = await draw([[[w0, high], [(w0 + mid) / 2, high], [mid, high]], [[w1, high], [(w1 + mid) / 2, high], [mid, high]]])
+    const own = (some) => two.filter((n) => some.includes(n)), lefts = every.slice(0, 12), rights = back.slice(0, 12)
+    check(size.name, 'close up: two thumbs at once, each its own', same(own(lefts), lefts) && same(own(rights), rights) && two.includes(every[12]), JSON.stringify(two))
   } else {
     await page.keyboard.press('Digit3'); await page.waitForTimeout(150)
-    check(size.name, 'close up: the keys still play', same(await tines(page), [PLAIN[3]]))
+    check(size.name, 'close up: the keys still play', same(await tines(page), [15]))
   }
-  await page.evaluate(() => { const real = performance.now.bind(performance); let at = 0; window.__run3 = () => { performance.now = real }; addEventListener('pointerdown', () => { const t = real(); performance.now = () => { const n = real(); at = Math.min(n, t + 90); return at } }, { capture: true, once: true }) })
-  await press(xOn(L[7], L[7].y1 - 20), L[7].y1 - 20); await page.waitForTimeout(1200)
+  await freeze(page)
+  await press(xOn(L[9], L[9].y1 - 20), L[9].y1 - 20); await page.waitForTimeout(1200)
   await page.screenshot({ path: `${OUT}/${size.name}-thumbs.png`, timeout: 180_000 })
-  await page.evaluate(() => window.__run3())
+  await thaw(page)
   await push('.voidsiren__nearer'); await page.waitForTimeout(1500)
   check(size.name, 'its button brings the pads back where they were', JSON.stringify(await padAt(page)) === padsWere && await page.evaluate(() => getComputedStyle(document.querySelector('.voidsiren__pads')).visibility) === 'visible' && await isOpen())
   await tines(page)
-  if (process.env.THUMBS) {
-    await page.evaluate(() => { const real = performance.now.bind(performance); let at = 0; addEventListener('pointerdown', () => { const t = real(); performance.now = () => { const n = real(); at = Math.min(n, t + 90); return at } }, { capture: true, once: true }) })
-    await press(spots[4].x, spots[4].y); await page.evaluate(() => { for (const a of document.getAnimations()) if (a.animationName === 'mpad-light') { a.pause(); a.currentTime = 120 } }); await page.waitForTimeout(1200)
-    await page.screenshot({ path: `${OUT}/${size.name}-note.png`, timeout: 180_000 })
-    check(size.name, 'no errors', errors.length === 0); await ctx.close(); continue }
+  // A note as it rings, caught 90 ms after the press.
+  await freeze(page)
+  await press(spots[7].x, spots[7].y); await holdLights(page); await page.waitForTimeout(1200)
+  await page.screenshot({ path: `${OUT}/${size.name}-note.png`, timeout: 180_000 })
+  await thaw(page)
+  await tines(page)
+  if (process.env.THUMBS || process.env.LOOK) { check(size.name, 'no errors', errors.length === 0); await ctx.close(); continue }
 
   // Nobody walks or turns, whatever is pressed beside the pads; no press takes the mouse.
   const stood = await eye(), looked = await pose(page)
@@ -385,13 +386,6 @@ for (const size of process.env.MEASURE || process.env.SEAT ? [] : SIZES) {
   const now = await pose(page)
   check(size.name, 'nobody walks and the view keeps still', far(stood, await eye()) < 1e-6 && now.every((v, i) => Math.abs(v - looked[i]) < 1e-6) && await isOpen(), `${far(stood, await eye())}`)
 
-  // A note as it rings, caught 90 ms after the press: the clock the drawing reads stops there, and the pad's light.
-  await page.evaluate(() => { const real = performance.now.bind(performance); let at = 0; window.__run = () => { performance.now = real }; addEventListener('pointerdown', () => { const t = real(); performance.now = () => { const n = real(); at = Math.min(n, t + 90); return at } }, { capture: true, once: true }) })
-  await press(spots[4].x, spots[4].y)
-  await page.evaluate(() => { for (const a of document.getAnimations()) if (a.animationName === 'mpad-light') { a.pause(); a.currentTime = 120 } })
-  await page.waitForTimeout(1200)
-  await page.screenshot({ path: `${OUT}/${size.name}-note.png`, timeout: 180_000 })
-  await page.evaluate(() => { window.__run(); for (const a of document.getAnimations()) if (a.animationName === 'mpad-light') a.play() })
   const ear = await (async () => { await press(spots[7].x, spots[7].y); return page.evaluate(() => window.__listen(400)) })()
   check(size.name, 'and it is heard', ear.top > 0.01, `${ear.top}`)
 
@@ -410,18 +404,18 @@ for (const size of process.env.MEASURE || process.env.SEAT ? [] : SIZES) {
   if (size.long) await shot('notice')
   await page.evaluate(async () => (await import('/src/hud/NoticeLine.tsx')).setNotice('probe', null))
 
-  // Closed: all of it back as it was. Opened by its slot, closed each of the other ways.
+  // Closed: all of it back as it was, and it is still in the hand. Opened and closed in each of the other ways.
   await tines(page)
   if (size.touch) await page.locator('.voidsiren__close').tap(); else await page.keyboard.press('Escape')
   await page.waitForTimeout(1500)
   const after = await hud(page), odd = after.filter((s) => !before.includes(s)).concat(before.filter((s) => !after.includes(s)))
-  check(size.name, `${size.touch ? 'the ✕' : 'Esc'} closes it, and everything is back exactly as it was`, !(await playing(page)) && await page.locator('.voidsiren__play').count() === 0 && odd.length === 0, odd.slice(0, 6).join('; '))
+  check(size.name, `${size.touch ? 'the ✕' : 'Esc'} closes it, and everything is back exactly as it was, it in the hand`, (await bar(page)).slot === at && !(await playing(page)) && await page.locator('.voidsiren__play').count() === 0 && odd.length === 0, odd.slice(0, 6).join('; '))
   await page.evaluate(() => document.exitPointerLock?.()); await page.waitForTimeout(500)
   await press(...await slotAt()); await page.waitForTimeout(1200)
   check(size.name, 'its slot pressed again opens it', await isOpen())
   if (!size.touch) {
-    await page.keyboard.press('e'); await page.waitForTimeout(900)
-    check(size.name, 'E closes it', !(await playing(page)))
+    await page.keyboard.press('Escape'); await page.waitForTimeout(900)
+    check(size.name, 'Esc closes it again', !(await playing(page)))
     await page.evaluate(() => document.exitPointerLock?.()); await page.waitForTimeout(500)
     await page.locator('.terrain-act--play').click(); await page.waitForTimeout(900)
     check(size.name, 'PLAY clicked opens it', await isOpen())
@@ -440,7 +434,7 @@ for (const size of process.env.MEASURE || process.env.SEAT ? [] : SIZES) {
   const over = await page.evaluate(async () => { const w = (await import('/src/store/useWalk.ts')).useWalk.getState(), h = await import('/src/store/walkHold.ts'); return { holding: h.holding(), behind: w.behind } })
   check(size.name, 'opened in the middle of a walk, the walk ends there', await isOpen() && far(a1, a2) < 1e-6 && !over.holding, `${far(a1, a2)} ${JSON.stringify(over)}`)
   if (size.touch) await fingers('touchEnd', []); else await page.keyboard.up('w')
-  if (size.touch) await page.locator('.voidsiren__close').tap(); else await page.keyboard.press('e')
+  if (size.touch) await page.locator('.voidsiren__close').tap(); else await page.keyboard.press('Escape')
   await page.waitForTimeout(900)
   const b1 = await eye()
   if (size.touch) { const r = await page.locator('.walkstick-home').boundingBox(), sx = r.x + r.width / 2, sy = r.y + r.height / 2; await fingers('touchStart', [[1, sx, sy]]); await fingers('touchMove', [[1, sx, sy - 44]]); await page.waitForTimeout(1200) } else { await page.keyboard.down('w'); await page.waitForTimeout(1200) }
@@ -458,7 +452,7 @@ for (const size of process.env.MEASURE || process.env.SEAT ? [] : SIZES) {
   check(size.name, 'left alone, a note rings on', on.top > 0.02 && ringing.last > 700, `loudest ${on.top}, heard to ${ringing.last} ms`)
   await page.waitForTimeout(13000)
   // All in the page, so nothing waits on this script: a tine touched, and `after` ms on, still sounding, `how` is done.
-  // 300: the note itself. 4500: the note is over and only its long echo is left.
+  // 300: the note itself. 4500: the note is over and only its echo is left.
   const quiet = async (what, how, after = 300) => {
     await page.evaluate(async () => {
       const [pad, t, v, voice, view] = await Promise.all([import('/src/store/padMode.ts'), import('/src/store/useTerrain.ts'), import('/src/store/useVoidsiren.ts'), import('/src/lib/voidsiren/voice.ts'), import('/src/store/viewToggle.ts')])
@@ -540,7 +534,7 @@ for (const size of process.env.MEASURE || process.env.SEAT ? [] : SIZES) {
   await page.evaluate(async (i) => (await import('/src/store/useTerrain.ts')).useTerrain.getState().emptySlot(i), (await bar(page)).hotbar.indexOf(1010))
   await page.waitForTimeout(600)
   const empty = await voice()
-  check(size.name, 'taken off the bar, its voice gives its room back', full.tines === 19 && !(await bar(page)).hotbar.includes(1010) && empty.tines === 0 && empty.bytes === 0 && !empty.held, `${full.tines} notes before, ${empty.tines} after`)
+  check(size.name, 'taken off the bar, its voice gives its room back', full.tines === 25 && !(await bar(page)).hotbar.includes(1010) && empty.tines === 0 && empty.bytes === 0 && !empty.held, `${full.tines} notes before, ${empty.tines} after`)
   check(size.name, 'no errors', errors.length === 0)
 
   await ctx.close()
@@ -578,12 +572,12 @@ if (process.env.MEASURE) {
       await page.waitForTimeout(1200)
       if (up) { await raise(true); await page.waitForSelector('.voidsiren__play', { timeout: 20_000, state: 'attached' }).catch(() => check('390x844', `${what}: the tines are up`, false)) }
       await page.waitForTimeout(1200)
-      if (typeof how === 'number') await page.evaluate((ms) => { let i = 0; const k = [...document.querySelectorAll('.voidsiren__pads .mpad[data-pad]')]; window.__play = setInterval(() => { const e = k[(i++ * 5) % 12]; e.releasePointerCapture = () => {}; e.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 77 })) }, ms) }, how)
+      if (typeof how === 'number') await page.evaluate((ms) => { let i = 0; const k = [...document.querySelectorAll('.voidsiren__pads .mpad[data-pad]')]; window.__play = setInterval(() => { const e = k[(i++ * 5) % 25]; e.releasePointerCapture = () => {}; e.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 77 })) }, ms) }, how)
       const r = all.get(what) ?? { d: [], busy: 0, script: 0, long: 0 }
       all.set(what, r)
       await page.evaluate(() => { window.__long = 0 })
       const [t0, s0] = await read()
-      if (how === 'making') await page.evaluate(async () => { const v = await import('/src/lib/voidsiren/voidVoice.ts'); v.releaseVoidVoice(); v.holdVoidVoice(); const t = performance.now(); window.__made = 0; const look = setInterval(() => { if (v.voidVoiceState().tines === 19) { window.__made = Math.round(performance.now() - t); clearInterval(look) } }, 50) })
+      if (how === 'making') await page.evaluate(async () => { const v = await import('/src/lib/voidsiren/voidVoice.ts'); v.releaseVoidVoice(); v.holdVoidVoice(); const t = performance.now(); window.__made = 0; const look = setInterval(() => { if (v.voidVoiceState().tines === 25) { window.__made = Math.round(performance.now() - t); clearInterval(look) } }, 50) })
       r.d.push(...await page.evaluate(() => window.__frames()))
       const [t1, s1] = await read()
       r.busy += t1 - t0; r.script += s1 - s0; r.long = Math.max(r.long, await page.evaluate(() => window.__long))

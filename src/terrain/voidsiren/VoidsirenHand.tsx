@@ -7,6 +7,7 @@
 import { Suspense, lazy, useEffect, useState } from 'react'
 import { isVoidsiren } from '../../lib/voidsiren/item'
 import { useTerrain } from '../../store/useTerrain'
+import { forgetVoidsiren } from '../../store/useVoidsiren'
 import { keepVoidVoice } from '../../store/voidVoiceKeeper'
 
 // Not fetched (no network): nothing in the hand, never a broken screen.
@@ -15,7 +16,7 @@ const Held = lazy((): Promise<{ default: (p: { shown: boolean; covered: boolean 
 export function VoidsirenHand({ covered }: { covered: boolean }): JSX.Element | null {
   const shown = useTerrain((s) => isVoidsiren(s.inventory.hotbar[s.inventory.slot]))
   const [held, setHeld] = useState(shown)
-  useEffect(() => { if (shown) setHeld(true) }, [shown])
+  useEffect(() => { if (shown) { setHeld(true); return forgetVoidsiren } }, [shown])
   useEffect(keepVoidVoice, [])
   return held ? <Suspense fallback={null}><Held shown={shown} covered={covered} /></Suspense> : null
 }

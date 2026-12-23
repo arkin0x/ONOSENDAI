@@ -184,16 +184,28 @@ describe('sitting down while the Voidsiren is played', () => {
     expect(voidsirenPlaying()).toBe(false)
     expect(terrainInput.action).toBeNull()
   })
-  it('its own slot chosen again: out of the ship, the Voidsiren in hand, and closed till it is played', async () => {
+  it('its own slot chosen from the seat: out of the ship, and it opens; closed it stays in the hand, and its slot opens it again', async () => {
     tapSlot(1)
     expect(useShip.getState().seated?.id).toBe('sailfin')
     await settled()
     tapSlot(2)
     expect(useShip.getState().seated).toBeNull()
     await settled()
-    expect(voidsirenPlaying()).toBe(false)
-    press('KeyE')
     expect(voidsirenPlaying()).toBe(true)
+    raiseVoidsiren(false)
+    await settled()
+    expect(T().inventory.slot).toBe(2)
+    tapSlot(2)
+    expect(voidsirenPlaying()).toBe(true)
+  })
+  it('only picked, as the wheel does, it is in the hand and shut; so it is from a VIEW, and by a key held down', async () => {
+    raiseVoidsiren(false)
+    for (const pick of [() => T().selectSlot(2), () => tapSlot(2, true), () => tapSlot(2, false, true)]) {
+      T().selectSlot(0); await settled()
+      pick(); await settled()
+      expect(T().inventory.slot).toBe(2)
+      expect(voidsirenPlaying()).toBe(false)
+    }
   })
 })
 

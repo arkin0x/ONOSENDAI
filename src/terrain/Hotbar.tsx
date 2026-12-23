@@ -31,7 +31,7 @@ import { useTerrain } from '../store/useTerrain'
 import { aurorasHeld, isAurora, isCompiler, isPod, isQuarry, isShip, missilesHeld, shipsHeld } from '../lib/terrain/terrainDb'
 import { shipByItem } from '../lib/ships/shipDef'
 import { toggleShip, useShip } from '../store/useShip'
-import { raiseVoidsiren } from '../store/useVoidsiren'
+import { playVoidsiren } from '../store/useVoidsiren'
 import { following } from '../store/followView'
 import { aurorasFree, useAuroras } from '../store/useAuroras'
 import { flareBlockOfSlot, isFlareSlot } from '../lib/flare/flareItem'
@@ -90,7 +90,7 @@ export function tapSlot(i: number, view = false, repeat = false): void {
     return
   }
   if (m.open !== null) useSlotMenu.setState({ open: null })
-  const again = useTerrain.getState().inventory.slot === i
+  const behind = following()
   useTerrain.getState().selectSlot(i)
   showSlotName(i)
   // A ship's slot (store/useShip.ts; owner, 2026-12-21: "getting in and out of a ship will be a simple tapping the hotbar
@@ -99,8 +99,10 @@ export function tapSlot(i: number, view = false, repeat = false): void {
   // the bag open (the tap picks a slot there), and never a held key's repeats.
   const t = useTerrain.getState()
   if ((!view || following()) && !repeat && !t.sheet && isShip(t.inventory.hotbar[i]) && t.inventory.slot === i) toggleShip()
-  // The Voidsiren's slot, in hand already: it is played (store/useVoidsiren.ts).
-  if (again && !view && !repeat && !t.sheet && isVoidsiren(t.inventory.hotbar[i])) raiseVoidsiren(true)
+  // The Voidsiren's slot: it is in hand and opens to be played at once (owner, 2026-12-23: "I would like it to go straight
+  // into play mode. And then when you exit, it can remain in your hand"). Never from a VIEW, but out of a ship seen from
+  // behind. The wheel, a reload or a new slot only put it in hand.
+  if ((!view || (behind && !following())) && !repeat && !t.sheet && t.inventory.slot === i && isVoidsiren(t.inventory.hotbar[i])) playVoidsiren()
 }
 
 /**

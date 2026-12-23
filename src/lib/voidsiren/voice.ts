@@ -18,7 +18,7 @@ import { VOID_VOICE } from './voidVoice'
 
 /** A voice opened: its echo and whatever else every note shares. */
 export interface OpenVoice {
-  /** Pluck tine `index` (0 to 18, B4 up a semitone each) at `when` on the context's clock, `vel` about 0.86 to 1. */
+  /** Pluck tine `index` (notes.ts) at `when` on the context's clock, `vel` about 0.86 to 1. */
   pluck: (index: number, when: number, vel: number) => void
   /** Fade out within CLOSE_S, then stop and let go of everything. */
   close: () => void

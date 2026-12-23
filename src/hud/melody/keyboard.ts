@@ -3,8 +3,7 @@
  * play, Shift is the sharp (lib/melody/keys.ts), and those keys do nothing
  * else: no slot is chosen, no blueprint shown, nobody runs. Every other key is
  * left alone, so you still walk, and Esc puts the notes away as it does
- * anything (hooks/useEscape.ts); unless the instrument has the screen to
- * itself (the Voidsiren), which hears every other key and says which it took.
+ * anything (hooks/useEscape.ts).
  *
  * The listener goes up as this file loads, ahead of the ones the HUD puts up
  * as it mounts (terrain/Hotbar.tsx, terrain/TerrainView.tsx,
@@ -29,13 +28,13 @@ export function holdNoteKeys(keys: NoteKeys): () => void {
   }
 }
 
-const others: Array<(e: KeyboardEvent) => boolean> = []
-/** Hear every key that is no note while the notes are out too, until the returned function: true from `other` takes the key. */
-export function holdOtherKeys(other: (e: KeyboardEvent) => boolean): () => void {
-  others.push(other)
+const whole: Array<(e: KeyboardEvent) => boolean> = []
+/** An instrument with the screen to itself (the Voidsiren) hears every key first, until the returned function: true from `down` takes it. */
+export function holdEveryKey(down: (e: KeyboardEvent) => boolean): () => void {
+  whole.push(down)
   return () => {
-    const i = others.indexOf(other)
-    if (i >= 0) others.splice(i, 1)
+    const i = whole.indexOf(down)
+    if (i >= 0) whole.splice(i, 1)
   }
 }
 
@@ -47,10 +46,12 @@ const isShift = (code: string): boolean => code === 'ShiftLeft' || code === 'Shi
 const swallow = (e: Event): void => { e.preventDefault(); e.stopImmediatePropagation() }
 
 export function noteKeyDown(e: KeyboardEvent): void {
+  const all = whole[whole.length - 1]
+  if (all) { if (!(e.ctrlKey || e.metaKey || e.altKey || inField(e)) && all(e)) swallow(e); return }
   const keys = out[out.length - 1]
   if (!keys || e.ctrlKey || e.metaKey || e.altKey || inField(e)) return
   const pad = PADS.findIndex((p) => p.code === e.code)
-  if (pad < 0 && !isShift(e.code)) { if (others[others.length - 1]?.(e)) swallow(e); return }
+  if (pad < 0 && !isShift(e.code)) return
   swallow(e)
   if (e.repeat) return
   taken.add(e.code)

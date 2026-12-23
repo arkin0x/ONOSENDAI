@@ -7,6 +7,7 @@
  * chord never clips.
  */
 
+import { TINES, hz } from './notes'
 import type { OpenVoice, TineVoice } from './voice'
 
 /** At most this many notes ring at once: the oldest makes room. */
@@ -60,7 +61,7 @@ function openFirst(ac: AudioContext, dest: AudioNode): OpenVoice {
     pluck(index, when, vel) {
       if (closed) return
       while (ringing.length >= MOST) { const oldest = ringing.shift()!; cut(oldest, ac.currentTime) }
-      const f = 440 * 2 ** ((71 + index - 69) / 12), pos = index / 18, ring = 1.8 - 0.9 * pos
+      const f = hz(index), pos = index / (TINES - 1), ring = 1.8 - 0.9 * pos
       const out = ac.createGain(), send = ac.createGain()
       out.gain.value = vel; send.gain.value = 0.55
       out.connect(limit); out.connect(send); send.connect(echo)

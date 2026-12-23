@@ -32,11 +32,12 @@ import { raiseVoidsiren, useVoidsiren, voidsirenReady } from '../../store/useVoi
 import { isVoidsiren } from '../../lib/voidsiren/item'
 import { loadVoidsiren } from '../../lib/voidsiren/loadModel'
 import { TINE_ROW, tineY, voidsirenGeometry, type VoidsirenParts } from '../../lib/voidsiren/model'
-import { KEYS, TINES } from '../../lib/voidsiren/notes'
+import { KEYS, LOWEST, TINES } from '../../lib/voidsiren/notes'
 import { bakeSky, glowMaterial, newMoving, noiseTexture, voidsirenMaterials } from '../../lib/voidsiren/material'
 import { VOIDSIREN_CAMERA, aimCamera, swayAt, tineLines, type Box, type Room } from '../../lib/voidsiren/pose'
 import { Strum, type Point } from '../../lib/voidsiren/strum'
 import { hush, pluckTine, voiceOpen, wakeVoice } from '../../lib/voidsiren/voice'
+import VoidsirenLight, { lightNote, lightOut } from './VoidsirenLight'
 import { VoidsirenPads } from './VoidsirenPads'
 import './voidsiren.css'
 
@@ -54,12 +55,17 @@ const rung = new Array<number>(TINES).fill(-1e9)
 /** How far along its tine a note is plucked: near the point, where a thumb is. */
 const TOUCH = 0.8
 let rings = 0
+/** The row's end, for where in it a tine hangs. */
+const ROW_END = Math.max(...TINE_ROW.map((t) => Math.abs(t.x)))
+/** How long a note can be heard, echo and all, s: the lowest and the highest. */
+const HEARD = [2.9, 1.6] as const
 
 /** Pluck a tine: heard, lit and trembling, now or `later` ms from now. */
 function pluck(index: number, later = 0): void {
   rung[index] = performance.now() + later
   rings++
   pluckTine(index, later / 1000)
+  lightNote(LOWEST + index, TINE_ROW[index].x / ROW_END, HEARD[0] + ((HEARD[1] - HEARD[0]) * index) / (TINES - 1))
 }
 
 /** The glows' quads: one along each tine, one round each small light. */
@@ -298,10 +304,10 @@ export default function HeldVoidsiren({ shown, covered }: { shown: boolean; cove
   useEffect(() => {
     const look = (): void => {
       const t = useTerrain.getState(), v = useFollowView.getState()
-      if (voiceOpen() && (!t.active || v.on || v.away || !isVoidsiren(t.inventory.hotbar[t.inventory.slot]))) hush()
+      if (voiceOpen() && (!t.active || v.on || v.away || !isVoidsiren(t.inventory.hotbar[t.inventory.slot]))) { hush(); lightOut() }
     }
     const off = [useTerrain.subscribe(look), useFollowView.subscribe(look)]
-    return () => { for (const f of off) f(); voidsirenReady(false); hush() }
+    return () => { for (const f of off) f(); voidsirenReady(false); hush(); lightOut() }
   }, [])
   const frame = useRef<{ box: Box | null; el: Element | null }>({ box: null, el: null }).current
   frame.box = box
@@ -311,6 +317,7 @@ export default function HeldVoidsiren({ shown, covered }: { shown: boolean; cove
   return (
     <>
       <div ref={ref} className={`terrain-held terrain-held--voidsiren${walking && !playing ? ' is-walking' : ''}${playing ? ' is-raised' : ''}${playing && near ? ' is-near' : ''}${shown ? ' is-shown' : ''}`} style={shown ? undefined : { visibility: 'hidden' }} aria-hidden>
+        {playing && <VoidsirenLight low={LOWEST} high={LOWEST + TINES - 1} near={near} />}
         <span className="voidsiren__mark voidsiren__mark--hand" />
         <span className="voidsiren__mark voidsiren__mark--room" />
         <span className="voidsiren__mark voidsiren__mark--near" />

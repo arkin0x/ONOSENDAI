@@ -35,11 +35,17 @@ export function noteBegan(note: LightNote): void {
   for (const f of woken) f()
 }
 
+/** Where the instrument stands on the screen: its room over the pads, or close up all of it; and how far the row's end is from its middle, of its width. */
+function stands(): { x: number; y: number; w: number; h: number; row: number } | null {
+  const near = document.querySelector('.terrain-held--voidsiren.is-near'), r = (near ?? document.querySelector('.terrain-held--voidsiren .voidsiren__mark--room'))?.getBoundingClientRect()
+  return r && r.width > 0 && r.height > 0 ? { x: r.left + r.width / 2, y: r.top, w: r.width, h: r.height, row: near ? 0.42 : 0.17 } : null
+}
+
 /** A tine began to sound: `across` is where it hangs in the row, -1 at the left end to 1 at the right; `lasts` in seconds. */
 export function lightNote(midi: number, across: number, lasts = 2.2): void {
   if (typeof window === 'undefined' || typeof document === 'undefined') return
-  const box = document.querySelector('.terrain-held--voidsiren')?.getBoundingClientRect(), w = window.innerWidth || 1, h = window.innerHeight || 1
-  const x = box ? (box.left + box.width * (0.5 + 0.17 * across)) / w : 0.5, y = box ? (box.top + box.height * 0.5) / h : 0.4
+  const box = stands(), w = window.innerWidth || 1, h = window.innerHeight || 1
+  const x = box ? (box.x + box.w * box.row * across) / w : 0.5, y = box ? (box.y + box.h * 0.5) / h : 0.4
   noteBegan({ midi, at: lightClock(), x, y, lasts })
 }
 
@@ -62,16 +68,19 @@ function program(gl: WebGLRenderingContext): WebGLProgram | null {
 
 /** `low` and `high`: the instrument's lowest and highest note, for the colours' run and the ripples' shapes. Put it first
  *  inside the instrument's raised box (.terrain-held--voidsiren.is-raised), only while it is played. */
-export default function VoidsirenLight({ low, high }: { low: number; high: number }): JSX.Element {
+export default function VoidsirenLight({ low, high, near }: { low: number; high: number; near: boolean }): JSX.Element {
   const ref = useRef<HTMLCanvasElement>(null)
   const still = useReducedMotion()
+  // Brought close or back while it is lit: its middle goes along, gently.
+  const moved = useRef<() => void>()
+  useEffect(() => { moved.current?.() }, [near])
   useEffect(() => {
     const canvas = ref.current
     // No picture where there is no WebGL: the instrument plays on without it.
     let gl: WebGLRenderingContext | null = null
     try { gl = canvas?.getContext?.('webgl', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, powerPreference: 'low-power' }) ?? null } catch { gl = null }
     const prog = gl && program(gl)
-    if (!canvas || !gl || !prog) return
+    if (!canvas || !gl || !prog) { gl?.getExtension('WEBGL_lose_context')?.loseContext(); return }
     gl.useProgram(prog)
     const quad = gl.createBuffer()
     gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW)
@@ -80,7 +89,7 @@ export default function VoidsirenLight({ low, high }: { low: number; high: numbe
     const u = (name: string): WebGLUniformLocation | null => gl.getUniformLocation(prog, name)
     const at = { scale: u('uScale'), mid: u('uMid'), deep: u('uDeep'), spin: u('uSpin'), still: u('uStill'), gain: u('uGain'), note: u('uNote[0]'), hue: u('uHue[0]'), life: u('uLife[0]') }
     const note = new Float32Array(RIPPLES * 4), hue = new Float32Array(RIPPLES * 4), life = new Float32Array(RIPPLES * 2)
-    let sx = 1, sy = 1, mx = 0, my = 0, raf = 0, last = 0, deep = 0, spin = 0, lost = false, odd = false
+    let sx = 1, sy = 1, mx = 0, my = 0, tx = 0, ty = 0, raf = 0, last = 0, deep = 0, spin = 0, lost = false, odd = false
 
     // Laid over the whole screen from inside the instrument's box, wherever that stands.
     const lay = (): void => {
@@ -90,7 +99,9 @@ export default function VoidsirenLight({ low, high }: { low: number; high: numbe
       if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; gl.viewport(0, 0, cw, ch) }
       const unit = Math.sqrt(w * h)
       sx = w / unit; sy = h / unit
-      mx = box ? ((box.left + box.width / 2) / w - 0.5) * sx : 0; my = box ? (0.5 - (box.top + box.height * 0.45) / h) * sy : 0
+      const at = stands()
+      tx = at ? (at.x / w - 0.5) * sx : 0; ty = at ? (0.5 - (at.y + at.h * 0.45) / h) * sy : 0
+      if (deep === 0) { mx = tx; my = ty }
     }
 
     const draw = (now: number): void => {
@@ -98,6 +109,8 @@ export default function VoidsirenLight({ low, high }: { low: number; high: numbe
       last = now
       ripples = ripples.filter((r) => alive(r, now))
       deep = sink(deep, ripples.length > 0, dt)
+      const come = 1 - Math.exp(-4 * dt)
+      mx += (tx - mx) * come; my += (ty - my) * come
       if (!still) spin = (spin + SPIN * dt) % (Math.PI * 2)
       note.fill(0); hue.fill(0); life.fill(0)
       let sum = 0
@@ -126,6 +139,7 @@ export default function VoidsirenLight({ low, high }: { low: number; high: numbe
     const gone = (e: Event): void => { e.preventDefault(); lost = true; canvas.style.visibility = 'hidden' }
 
     lay()
+    moved.current = lay
     woken.add(wake)
     window.addEventListener('resize', lay)
     canvas.addEventListener('webglcontextlost', gone)
@@ -133,6 +147,7 @@ export default function VoidsirenLight({ low, high }: { low: number; high: numbe
     if (ripples.length > 0) wake()
     return () => {
       woken.delete(wake)
+      moved.current = undefined
       window.removeEventListener('resize', lay)
       canvas.removeEventListener('webglcontextlost', gone)
       if (raf > 0) cancelAnimationFrame(raf)

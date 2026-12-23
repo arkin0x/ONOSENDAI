@@ -1,6 +1,6 @@
 /**
  * model.ts: the Voidsiren's shape, made here and not loaded: the owner's approved design, point for point. A dark
- * stone bed with nineteen crystal tines hung off its near end, a flowering pearl vine up each side, three pearls in
+ * stone bed with twenty-five crystal tines hung off its near end, a flowering pearl vine up each side, three pearls in
  * open blossoms across the head, and a carved stone yoke to hold it by.
  *
  * In its own lengths it is about 6 long: the yoke at -z, the tines' points at +z, up is +y. It is one mesh. Each

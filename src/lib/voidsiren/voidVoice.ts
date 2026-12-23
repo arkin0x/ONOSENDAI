@@ -31,6 +31,8 @@ const WAVE_A = 0.13, WAVE_B = 0.31           // turns a second
 const MOST = 8
 /** Echoes held at once: past WETS the oldest fade once they are WET_YOUNG seconds old; never more than WETS_MOST. */
 const WETS = 8, WETS_MOST = 14, WET_YOUNG = 2.5
+/** Strummed there and back, a new echo comes every few hundredths of a second: past this many, fading or not, the oldest is gone at once. */
+const WETS_EVER = 24
 const CLOSE = 0.06
 /** How long a note's slow movement is written out for, and in how many steps. */
 const CURVE = 48, CURVE_SECS = 3.3
@@ -447,7 +449,7 @@ function openVoid(ac: BaseAudioContext, dest: AudioNode): OpenVoice {
   const live: Bus = { ac, dry: limit, echoIn: null, waveA, waveB, bake: false, body: null }
 
   interface Note { rung: number; cut: (t: number) => void }
-  interface Wet { from: number; until: number; fading: boolean; fade: (t: number) => void }
+  interface Wet { from: number; until: number; fading: boolean; fade: (t: number) => void; end: (t: number) => void }
   let ringing: Note[] = [], wets: Wet[] = [], closed = false
   const sounding = new Set<AudioScheduledSourceNode>()
   const gone = (...xs: AudioNode[]): void => { for (const x of xs) { try { x.disconnect() } catch { /* gone */ } } }
@@ -494,8 +496,9 @@ function openVoid(ac: BaseAudioContext, dest: AudioNode): OpenVoice {
     note.onended = done(note); sh.onended = done(sh)
     tail.onended = (): void => { sounding.delete(tail); gone(tail, wet) }
     // Only so many echoes are held at once: past that the oldest (far down in its fall by then) fades away.
-    const mine: Wet = { from: when, until: when + P.wet.duration, fading: false, fade: (t) => { mine.fading = true; mine.until = t + 2; wet.gain.setTargetAtTime(0, t, 0.35); try { tail.stop(t + 2) } catch { /* over */ } } }
+    const mine: Wet = { from: when, until: when + P.wet.duration, fading: false, fade: (t) => { mine.fading = true; mine.until = t + 2; wet.gain.setTargetAtTime(0, t, 0.35); try { tail.stop(t + 2) } catch { /* over */ } }, end: (t) => { mine.fading = true; mine.until = t; wet.gain.cancelScheduledValues(t); wet.gain.setTargetAtTime(0, t, 0.08); try { tail.stop(t + 0.5) } catch { /* over */ } } }
     wets = wets.filter((x) => x.until > when); wets.push(mine)
+    while (wets.length > WETS_EVER) wets.shift()!.end(when)
     const on = wets.filter((x) => !x.fading)
     for (let k = 0; k < on.length - WETS; k++) on[k].fade(k < on.length - WETS_MOST ? when : Math.max(when, on[k].from + WET_YOUNG))
     ring({ rung: when + 0.24 + ringS * 0.84, cut: (t) => { out.gain.cancelScheduledValues(t); out.gain.setTargetAtTime(0, t, 0.03); for (const s of [note, sh]) { try { s.stop(t + 0.25) } catch { /* over */ } } } }, when)

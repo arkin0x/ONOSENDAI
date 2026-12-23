@@ -3,7 +3,7 @@
  *
  * In your hand it hangs low, clear of the controls, and everything works as with anything else in hand. PLAY, E or a tap
  * on its slot again opens it: it floats upright over the pads the melody locks are played on (hud/melody/MelodyPads.tsx),
- * a pad for each of its tines, and has the screen to itself until the ✕, E or Esc closes it. Everything else is out of
+ * a pad for each of its tines; the tines themselves can be pressed and strummed too (lib/voidsiren/strum.ts). It has the screen to itself until the ✕, E or Esc closes it. Everything else is out of
  * sight in its place (voidsiren.css), nobody walks, no key does anything but play, and the mouse is free. The menu, the
  * bag, VIEW, another slot or leaving GO closes it too. Put away or out of GO, it is quiet at once; closed, its last notes
  * ring out. Nothing played here is kept or sent.
@@ -13,7 +13,7 @@
  */
 
 import { useFrame, useThree } from '@react-three/fiber'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type SyntheticEvent } from 'react'
 import { BufferGeometry, Float32BufferAttribute, Matrix4, Quaternion, type Group, type PerspectiveCamera } from 'three'
 import { HeldView } from '../../scene/heldStage'
 import { touchScreen } from '../../scene/renderBudget'
@@ -32,7 +32,8 @@ import { isVoidsiren } from '../../lib/voidsiren/item'
 import { loadVoidsiren } from '../../lib/voidsiren/loadModel'
 import { TINES, TINE_ROW, tineY, voidsirenGeometry, type VoidsirenParts } from '../../lib/voidsiren/model'
 import { bakeSky, glowMaterial, newMoving, noiseTexture, voidsirenMaterials } from '../../lib/voidsiren/material'
-import { POSE_ORDER, VOIDSIREN_CAMERA, aimCamera, type Box } from '../../lib/voidsiren/pose'
+import { POSE_ORDER, VOIDSIREN_CAMERA, aimCamera, tineLines, type Box } from '../../lib/voidsiren/pose'
+import { Strum, type Point } from '../../lib/voidsiren/strum'
 import { hush, pluckTine, voiceOpen, wakeVoice } from '../../lib/voidsiren/voice'
 import './voidsiren.css'
 
@@ -50,11 +51,11 @@ let rings = 0
 /** The tine a pad's note is: they begin on the same one and go up together, a semitone each. */
 export const tineOf = (midi: number): number => midi - PADS[0].midi
 
-/** Pluck a tine: heard, lit and trembling. */
-function pluck(index: number): void {
-  rung[index] = performance.now()
+/** Pluck a tine: heard, lit and trembling, now or `later` ms from now. */
+function pluck(index: number, later = 0): void {
+  rung[index] = performance.now() + later
   rings++
-  pluckTine(index)
+  pluckTine(index, later / 1000)
 }
 
 /** The glows' quads: one along each tine, one round each small light. */
@@ -184,8 +185,56 @@ const stop = (e: SyntheticEvent): void => e.stopPropagation()
 /** Whether a key is for a dialog that has opened over it, a field, or the browser. */
 const theirs = (e: KeyboardEvent): boolean => e.code === 'Escape' || /^F\d+$/.test(e.key) || !!document.querySelector('[aria-modal="true"]')
 
+/** The longest the tines one movement crossed are spread over, ms: a strum, never a chord, and never late. */
+const SPREAD_MS = 40
+
+/** How a place on the screen is a place on the instrument's box, floating as it is this moment. */
+function ontoBox(el: Element, box: Box): (x: number, y: number) => Point {
+  const r = el.getBoundingClientRect(), sway = el.querySelector('.voidsiren__sway'), how = sway && getComputedStyle(sway).transform
+  const back = how && how !== 'none' && typeof DOMMatrixReadOnly !== 'undefined' ? new DOMMatrixReadOnly(how).inverse() : null
+  const mx = box.width / 2, my = box.height / 2
+  return (sx, sy) => {
+    const x = sx - r.left - mx, y = sy - r.top - my
+    return back ? { x: back.a * x + back.c * y + back.e + mx, y: back.b * x + back.d * y + back.f + my } : { x: x + mx, y: y + my }
+  }
+}
+
+/** Its own tines under fingers or a mouse held down, for the pane that takes every press beside the pads and the ✕. `light` lights a note's pad. */
+function useStrum(box: Box | null, el: Element | null, light: (midi: number) => void): Pick<React.DOMAttributes<HTMLDivElement>, 'onPointerDown' | 'onPointerMove' | 'onPointerUp' | 'onPointerCancel'> {
+  const lines = useMemo(() => box && tineLines(box), [box])
+  const strum = useRef<Strum>()
+  strum.current ??= new Strum()
+  const s = strum.current, was = useRef(new Map<number, { at: number; on: (x: number, y: number) => Point }>()).current
+  const play = (index: number, later = 0): void => { pluck(index, later); light(PADS[0].midi + index) }
+  const lift = (e: ReactPointerEvent): void => { e.stopPropagation(); s.up(e.pointerId); was.delete(e.pointerId) }
+  return {
+    onPointerDown: (e) => {
+      e.stopPropagation()
+      if (e.target !== e.currentTarget || e.button !== 0 || !lines || !box || !el) return
+      try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* it is followed while it is over the pane */ }
+      const on = ontoBox(el, box), hit = s.down(e.pointerId, lines, on(e.clientX, e.clientY))
+      was.set(e.pointerId, { at: e.timeStamp, on })
+      if (hit >= 0) play(hit)
+    },
+    onPointerMove: (e) => {
+      const f = was.get(e.pointerId)
+      if (!f || !lines) return
+      // A quick finger is told of in jumps: the places in between where the browser has them, and every tine between two places.
+      const all = e.nativeEvent.getCoalescedEvents?.() ?? [], places = all.length ? all : [e.nativeEvent]
+      const crossed = places.flatMap((p, i) => s.move(e.pointerId, lines, f.on(p.clientX, p.clientY)).map((c) => ({ index: c.index, at: (i + c.at) / places.length })))
+      const over = Math.min(SPREAD_MS, Math.max(0, e.timeStamp - f.at))
+      f.at = e.timeStamp
+      for (const c of crossed) play(c.index, c.at * over)
+    },
+    onPointerUp: lift,
+    onPointerCancel: lift,
+  }
+}
+
 /** The pads it is played on and the ✕, on a pane over the whole scene: no press gets through to it, so none takes the mouse. */
-function Playing(): JSX.Element {
+function Playing({ box, el }: { box: Box | null; el: Element | null }): JSX.Element {
+  const light = useRef<((midi: number) => void) | null>(null)
+  const tines = useStrum(box, el, (midi) => light.current?.(midi))
   const close = useCallback(() => raiseVoidsiren(false), [])
   // As a modal: walking stops as it opens, and the keys and the controls stand down (hooks/useEscape.ts, store/walkInput.ts).
   useEscape('modal', true, close)
@@ -197,9 +246,9 @@ function Playing(): JSX.Element {
     return true
   }), [close])
   return (
-    <div className="voidsiren__play" role="group" aria-label="The Voidsiren" onPointerDown={stop} onPointerUp={stop} onClick={stop} onWheel={stop} onContextMenu={(e) => e.preventDefault()}>
+    <div className="voidsiren__play" role="group" aria-label="The Voidsiren" {...tines} onClick={stop} onWheel={stop} onContextMenu={(e) => e.preventDefault()}>
       <div className="mbar chamfered voidsiren__pads">
-        <MelodyPads onNote={(midi) => pluck(tineOf(midi))} sound={null} bar />
+        <MelodyPads onNote={(midi) => pluck(tineOf(midi))} sound={null} light={light} bar />
       </div>
       <ModalClose className="voidsiren__close" onClose={close} title="Close (E or Esc)" />
     </div>
@@ -250,7 +299,7 @@ export default function HeldVoidsiren({ shown, covered }: { shown: boolean; cove
           </HeldView>
         </div>
       </div>
-      {playing && <Playing />}
+      {playing && <Playing box={box} el={el} />}
     </>
   )
 }

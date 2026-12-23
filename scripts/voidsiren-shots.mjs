@@ -273,6 +273,55 @@ for (const size of process.env.MEASURE || process.env.SEAT ? [] : SIZES) {
   }
   check(size.name, 'no melody lock hears any of it', (await page.evaluate(() => window.__locks)) === 0)
 
+  // Its own tines: a quick sweep each way, a rest, and pads and strum together; each tine's pad lights with it.
+  const strung = await page.evaluate(() => { const b = document.querySelector('.terrain-held--voidsiren').getBoundingClientRect(); return { x0: b.left - 4, x1: b.right + 4, y: b.top + b.height * 0.6 } }), across = strung.x1 - strung.x0
+  const sweep = async (from, to, n, hold = false) => {
+    if (size.touch) { await fingers('touchStart', [[5, from, strung.y]]); for (let i = 1; i <= n; i++) await fingers('touchMove', [[5, from + ((to - from) * i) / n, strung.y]]); if (!hold) await fingers('touchEnd', []) }
+    else { await page.mouse.move(from, strung.y); await page.mouse.down(); await page.mouse.move(to, strung.y, { steps: n }); if (!hold) await page.mouse.up() }
+    await page.waitForTimeout(250)
+    return tines(page)
+  }
+  const every = Array.from({ length: 19 }, (_, i) => i), back = [...every].reverse(), same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+  const over1 = await sweep(strung.x0, strung.x1, 6), lights = await page.locator('.voidsiren__pads .mpad__light').count(), over2 = await sweep(strung.x1, strung.x0, 6), slow = await sweep(strung.x0, strung.x1, 60)
+  check(size.name, 'a sweep over the tines plays all nineteen in order, each way, quick or slow', same(over1, every) && same(over2, back) && same(slow, every), `${over1.length} ${over2.length} ${slow.length}`)
+  check(size.name, 'every pad has lit with them', lights === 12, `${lights}`)
+  const rest = await sweep(strung.x0 + across * 0.42, strung.x0 + across * 0.42 + 0.6, 12)
+  check(size.name, 'resting on a tine plays it once', rest.length === 1, JSON.stringify(rest))
+  if (size.touch) {
+    const p = spots[2], a = [1, p.x, p.y], at5 = (k) => [5, strung.x0 + across * k, strung.y]
+    await fingers('touchStart', [a]); await fingers('touchStart', [a, at5(0)]); for (let i = 1; i <= 8; i++) await fingers('touchMove', [a, at5(i / 8)]); await fingers('touchEnd', []); await page.waitForTimeout(250)
+    const both = await tines(page)
+    check(size.name, 'a pad held under one thumb while the other strums: both', both[0] === PLAIN[2] && same(both.slice(1), every), JSON.stringify(both))
+  } else {
+    await page.mouse.move(strung.x0, strung.y); await page.mouse.move(strung.x1, strung.y, { steps: 20 }); await page.waitForTimeout(200)
+    check(size.name, 'the mouse only passing over plays nothing, and is still free', (await tines(page)).length === 0 && !(await locked()))
+  }
+  if (size.long) {
+    // A picture in the middle of one, its light held as it was 60 ms after the last.
+    await page.evaluate(() => { const real = performance.now.bind(performance); let last = 0, hold = 0; window.__run2 = () => { performance.now = real }; addEventListener('pointermove', () => { last = real() }, { capture: true }); performance.now = () => (last && real() > last + 90 ? (hold ||= last + 90) : real()) })
+    await sweep(strung.x0, strung.x0 + across * 0.6, 9, true)
+    await page.evaluate(() => { for (const a of document.getAnimations()) if (a.animationName === 'mpad-light') { a.pause(); a.currentTime = 120 } })
+    await page.waitForTimeout(900)
+    await page.screenshot({ path: `${OUT}/${size.name}-strum.png`, timeout: 180_000 })
+    await page.evaluate(() => { window.__run2(); for (const a of document.getAnimations()) if (a.animationName === 'mpad-light') a.play() })
+    if (size.touch) await fingers('touchEnd', []); else await page.mouse.up()
+    // How it sounds: the voice itself, sweeps there and back in a third of a second each, worked out off the page.
+    const loud = await page.evaluate(async () => {
+      const { VOID_VOICE } = await import('/src/lib/voidsiren/voidVoice.ts'), run = async (notes, secs) => {
+        const ac = new OfflineAudioContext(2, 48000 * secs, 48000), v = VOID_VOICE.open(ac, ac.destination)
+        for (const [i, t] of notes) v.pluck(i, t, 0.95)
+        const t0 = performance.now(), b = await ac.startRendering(), took = performance.now() - t0
+        let top = 0, jump = 0, full = 0
+        for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); for (let i = 1; i < d.length; i++) { const a = Math.abs(d[i]); if (a > top) top = a; if (a > 0.999) full++; jump = Math.max(jump, Math.abs(d[i] - d[i - 1])) } }
+        return { top: +top.toFixed(3), full, jump: +jump.toFixed(3), work: +(took / 1000 / secs).toFixed(3) }
+      }
+      const one = [[9, 0.05]], sweeps = (n) => Array.from({ length: 19 * n }, (_, k) => [Math.floor(k / 19) % 2 ? 18 - (k % 19) : k % 19, 0.05 + k * 0.0175])
+      return { one: await run(one, 3), sweep: await run(sweeps(1), 3), six: await run(sweeps(6), 3) }
+    })
+    check(size.name, 'a whole sweep, and six on end, never go over the top', loud.sweep.full === 0 && loud.six.full === 0 && loud.six.top < 1, JSON.stringify(loud))
+  }
+  await tines(page)
+
   // Nobody walks or turns, whatever is pressed beside the pads; no press takes the mouse.
   const stood = await eye(), looked = await pose(page)
   if (size.touch) {

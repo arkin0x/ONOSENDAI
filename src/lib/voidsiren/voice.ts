@@ -68,8 +68,8 @@ export function wakeVoice(): void {
   } catch { /* no audio here */ }
 }
 
-/** Pluck one tine now. Each note comes a hair different in loudness and time, as a thumb plays it. */
-export function pluckTine(index: number): void {
+/** Pluck one tine now, or `later` seconds from now (the tines of a strum come one after another). Each note comes a hair different in loudness and time, as a thumb plays it. */
+export function pluckTine(index: number, later = 0): void {
   if (!sfxAllowed()) return
   try {
     const ac = audioContext()
@@ -78,8 +78,8 @@ export function pluckTine(index: number): void {
     const asked = hushes
     whenRunning(ac, (c, t0) => {
       const o = ready(c)
-      o.until = t0 + voice.tail
-      o.v.pluck(index, t0 + 0.004 + Math.random() * 0.004, 0.86 + Math.random() * 0.12)
+      o.until = t0 + later + voice.tail
+      o.v.pluck(index, t0 + 0.004 + later + Math.random() * 0.004, 0.86 + Math.random() * 0.12)
     }, { still: () => asked === hushes && sfxAllowed() })
   } catch { /* no audio here */ }
 }

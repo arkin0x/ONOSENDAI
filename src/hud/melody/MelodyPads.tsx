@@ -3,10 +3,11 @@
  * and a sharp (lib/melody/keys.ts), big enough for a thumb, each with its own
  * light, sounding the moment it is touched (pointerdown, never a click). Two
  * fingers play two notes. Nothing played here leaves the device. The Voidsiren
- * is played on the same pads, silent of their own (`sound` null; terrain/voidsiren/).
+ * is played on the same pads, silent of their own (`sound` null), and `light`
+ * is given the way to light the pad of a note played on its tines (terrain/voidsiren/).
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react'
 import { playNote } from '../../lib/melody/voice'
 import { NO_SHARP, PADS, noteColour, noteName, padNote, padOf, sharpDown, sharpOn, sharpPlayed, sharpUp, shiftUp, type Sharp } from '../../lib/melody/keys'
 import { holdNoteKeys } from './keyboard'
@@ -14,7 +15,7 @@ import { holdNoteKeys } from './keyboard'
 /** A note lit from outside, as a melody is played back; `n` moves with each one, so the same note twice lights twice. */
 export interface Lit { midi: number; n: number }
 
-export function MelodyPads({ onNote, lit, disabled = false, bar = false, sound = playNote }: { onNote: (midi: number) => void; lit?: Lit | null; disabled?: boolean; bar?: boolean; sound?: ((midi: number) => void) | null }): JSX.Element {
+export function MelodyPads({ onNote, lit, disabled = false, bar = false, sound = playNote, light }: { onNote: (midi: number) => void; lit?: Lit | null; disabled?: boolean; bar?: boolean; sound?: ((midi: number) => void) | null; light?: MutableRefObject<((midi: number) => void) | null> }): JSX.Element {
   const [sharp, setSharp] = useState<Sharp>(NO_SHARP)
   // The sharp as it is this instant: two keys inside one frame must both read it right.
   const now = useRef(sharp)
@@ -38,6 +39,11 @@ export function MelodyPads({ onNote, lit, disabled = false, bar = false, sound =
 
   useEffect(() => holdNoteKeys({ pad: play, sharp: (down) => setNow(down ? sharpDown(now.current) : shiftUp(now.current)) }), [play, setNow])
   useEffect(() => { if (lit) strike(padOf(lit.midi).pad, lit.midi) }, [lit, strike])
+  useEffect(() => {
+    if (!light) return
+    light.current = (midi) => strike(padOf(midi).pad, midi)
+    return () => { light.current = null }
+  }, [light, strike])
 
   const on = sharpOn(sharp)
   return (

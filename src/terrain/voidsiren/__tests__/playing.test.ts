@@ -28,6 +28,7 @@ import { hz } from '../../../lib/voidsiren/voidVoice'
 import { useCyberspace } from '../../../store/useCyberspace'
 import { raiseVoidsiren, useVoidsiren, voidsirenPlaying } from '../../../store/useVoidsiren'
 import { walkInputOpen } from '../../../store/walkInput'
+import { tineLines } from '../../../lib/voidsiren/pose'
 import HeldVoidsiren, { tineOf } from '../HeldVoidsiren'
 
 let at: Mounted
@@ -48,7 +49,7 @@ const press = async (h: Host): Promise<void> => {
 beforeEach(async () => {
   dialog = false
   vi.stubGlobal('document', { addEventListener() {}, removeEventListener() {}, querySelector: () => (dialog ? {} : null), pointerLockElement: null, exitPointerLock() {}, hidden: false, documentElement: { setAttribute() {}, removeAttribute() {} } })
-  vi.stubGlobal('getComputedStyle', (el: { querySelector?: unknown }) => { el.querySelector = () => null; return { width: '0px', height: '0px' } })
+  vi.stubGlobal('getComputedStyle', (el: { querySelector?: unknown; getBoundingClientRect?: unknown }) => { el.querySelector = () => null; el.getBoundingClientRect = () => ({ left: 40, top: 12 }); return { width: '310px', height: '597px' } })
   at = await mount(createElement(HeldVoidsiren, { shown: true, covered: false }))
   await settled()
   heard.tines.length = 0
@@ -88,6 +89,44 @@ describe('the pads and the tines', () => {
     key('ShiftLeft'); key('Digit1'); lift('Digit1'); lift('ShiftLeft')
     expect(heard.tines.at(-1)).toBe(2)
     expect(heard.locks).toEqual([])
+  })
+})
+
+describe('its own tines, strummed', () => {
+  const lines = tineLines({ width: 310, height: 597, heldFoot: 0, sizeFoot: 0 }), y = (lines[0].y0 + lines[0].y1) / 2 + 12
+  const pane = (): Host => at.all().find((h) => h.props.className === 'voidsiren__play')!
+  const say = (what: 'Down' | 'Move' | 'Up', id: number, x: number, places: number[] = [], button = 0): void => {
+    const el = { setPointerCapture() {} }, nativeEvent = { clientX: x, clientY: y, getCoalescedEvents: () => places.map((p) => ({ clientX: p, clientY: y })) }
+    ;(pane().props[`onPointer${what}`] as (e: unknown) => void)({ stopPropagation() {}, target: el, currentTarget: el, pointerId: id, button, clientX: x, clientY: y, timeStamp: 0, nativeEvent })
+  }
+  const ALL = Array.from({ length: TINES }, (_, i) => i)
+  it('one swipe told of in a single jump, and back in a few places: all nineteen each way, and their pads light', async () => {
+    say('Down', 7, 45)
+    say('Move', 7, 345)
+    expect(heard.tines).toEqual(ALL)
+    say('Move', 7, 45, [300, 210, 120, 45])
+    expect(heard.tines).toEqual([...ALL, ...[...ALL].reverse()])
+    say('Up', 7, 45)
+    say('Move', 7, 345)
+    expect(heard.tines).toHaveLength(38)
+    await settled(2)
+    expect(at.all().filter((h) => h.props.className === 'mpad__light')).toHaveLength(12)
+    expect(heard.locks).toEqual([])
+  })
+  it('a mouse only passing over plays nothing, nor does its other button', () => {
+    say('Move', 1, 45); say('Move', 1, 345)
+    say('Down', 1, 45, [], 2); say('Move', 1, 345)
+    expect(heard.tines).toEqual([])
+  })
+  it('a chord on the pads while the other hand strums', async () => {
+    say('Down', 3, 45)
+    say('Move', 3, 190)
+    const some = heard.tines.length
+    expect(some).toBeGreaterThan(3)
+    await press(pads().filter((h) => h.props['data-pad'] !== undefined)[2])
+    expect(heard.tines[some]).toBe(3)
+    say('Move', 3, 345)
+    expect(heard.tines.filter((_, i) => i !== some)).toEqual(ALL)
   })
 })
 

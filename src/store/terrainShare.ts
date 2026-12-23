@@ -81,7 +81,7 @@ import { putMany, request } from '../lib/idb'
 import { localSigner } from '../lib/signers'
 import { isRateLimited } from '../lib/rateLimit'
 import { META } from '../lib/terrain/terrainDb'
-import { KNEW_NOT, keptShare, mergeRow, noteEdit, owedList, owedRowKey, shareRowKey, type CellEdit, type KeptShare, type Owed, type Taken } from '../lib/terrain/chunkStore'
+import { keepsTaken, KNEW_NOT, keptShare, mergeRow, noteEdit, owedList, owedRowKey, shareRowKey, type CellEdit, type KeptShare, type Owed, type Taken } from '../lib/terrain/chunkStore'
 import type { CachedVerdict, ChunkWrite, LayerCacheLike, Verdict } from '../lib/terrain/layerCache'
 import { chunkCacheRecord } from '../lib/terrain/chunkCacheStats'
 import type { NostrEvent } from '../lib/events'
@@ -1667,7 +1667,7 @@ export function noteChanges(key: string, changes: ReadonlyArray<CellChange | und
       if (theirs !== null) knew.set(change.cell, theirs)
       else knew.delete(change.cell)
       const took = change.taken === undefined ? takenBy({ ...change, theirs }) : change.taken
-      if (took) taken.set(change.cell, took)
+      if (took && !keepsTaken(taken.get(change.cell), took, theirs)) taken.set(change.cell, took)
       uncarried.add(change.cell)
     }
     const explicit = touched ? [...set] : row.explicit

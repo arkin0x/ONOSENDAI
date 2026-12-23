@@ -142,10 +142,13 @@ async function boot(disk: Disk, ahead = 0, only: typeof h.events | null = null, 
     await sync.inventorySettled()
     await settle()
     sync.resetInventorySync()
+    // Closed for good: it reads and settles nothing any more.
+    terrain.setTerrainSession(null)
   }
   const hear = async (): Promise<void> => { h.state.silent = false; for (let i = 0; i < 3; i++) { await share.readNear(true); await settle() } }
   const unstored = (): number => [...s.pending.values()].flat().filter((p) => p.state).length
-  return { T, page, unstored, w: s.world, hear, me, send, settle, share, key, held: (id: number): number => T().inventory.counts[id] ?? 0 }
+  const quarry = await import('../useQuarry'), { makeDrop } = await import('../../lib/terrain/quarry')
+  return { T, page, unstored, quarry, makeDrop, session: s, w: s.world, hear, me, send, settle, share, key, held: (id: number): number => T().inventory.counts[id] ?? 0 }
 }
 type App = Awaited<ReturnType<typeof boot>>
 type Cell = [number, number, number]
@@ -877,6 +880,67 @@ describe('storage takes nothing for a while', () => {
       seen.push(app.w.blockCs(...at))
     }
     expect(seen).toEqual([0, 0, 0, 0])
+  }, 180_000)
+
+  it('a charge in one tab, stored only after another tab had mined the block: its drop goes, one block in all', async () => {
+    const { air } = await seenOnTwo()
+    const a = await boot(two, 120), closeA = shut!
+    shut = null
+    const b = await boot(two, 121)
+    await a.hear(); await b.hear()
+    await shows(a, air, GLOWCORE); await shows(b, air, GLOWCORE)
+    const had = a.held(GLOWCORE)
+    a.page.full = 'changes'
+    const taken = a.T().blast([air]), o = a.w.origin
+    expect(taken.map((d) => d.carry)).toEqual([GLOWCORE])
+    const drops = taken.map((d) => a.makeDrop(o.x + BigInt(d.at[0]), o.y + BigInt(d.at[1]), o.z + BigInt(d.at[2]), 0, d.carry, Date.now()))
+    a.T().carry(GLOWCORE)
+    a.quarry.takeBackTaken(a.session, taken, drops, [0])
+    await a.settle()
+    expect(mine(b, air)).toBe(true)
+    await b.settle()
+    a.page.full = false
+    await vi.waitFor(() => expect(a.unstored()).toBe(0), { timeout: 40_000, interval: 200 })
+    for (let i = 0; i < 2; i++) { await b.hear(); await b.send(); await a.hear(); await a.send() }
+    await closeA()
+    for (const [disk, t] of [[one, 200], [two, 300]] as const) {
+      const app = await boot(disk, t)
+      await app.hear()
+      expect([app.w.blockCs(...air), app.held(GLOWCORE)]).toEqual([0, had + 1])
+    }
+  }, 180_000)
+
+  it('built in one tab, mined in another and not stored yet, as the block your other device built there comes in: one of each in all', async () => {
+    let app = await boot(two)
+    mine(app, cells(app).ground)
+    app = await boot(one, 20)
+    await app.hear()
+    const before = now(), { air } = cells(app)
+    used.add(`${air}`)
+    app.T().carry(GLOWCORE, 1)
+    place(app, air, GLOWCORE)
+    const a = await boot(two, 120, before), closeA = shut!
+    shut = null
+    const b = await boot(two, 121, before)
+    await a.hear(); await b.hear()
+    b.T().carry(GENESIS, 1)
+    place(b, air, GENESIS)
+    await shows(a, air, GENESIS)
+    a.page.full = 'changes'
+    expect(mine(a, air)).toBe(true)
+    await a.settle()
+    h.state.only = null
+    for (let i = 0; i < 2; i++) { await b.hear(); await b.send(); await a.hear(); await a.send() }
+    a.page.full = false
+    await vi.waitFor(() => expect(a.unstored()).toBe(0), { timeout: 40_000, interval: 200 })
+    for (let i = 0; i < 2; i++) { await a.hear(); await a.send(); await b.hear(); await b.send() }
+    await closeA()
+    for (const [disk, t] of [[one, 200], [two, 300], [one, 400]] as const) {
+      app = await boot(disk, t)
+      await app.hear(); await app.send(); await app.hear()
+      const at = app.w.blockCs(...air)
+      expect([app.held(GLOWCORE) + +(at === GLOWCORE), app.held(GENESIS) + +(at === GENESIS)]).toEqual([1, 1])
+    }
   }, 180_000)
 
   it.each([['no change of a block', 'changes', false], ['no change of a block, the relay silent', 'changes', true], ['nothing', 'all', false]] as const)('%s: a block mined meanwhile is given once, and gone once it is stored', async (_, full, silent) => {

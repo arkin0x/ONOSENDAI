@@ -150,6 +150,8 @@ interface PendingChange {
   paid?: boolean
   /** What the change did to the bag, `[block, n]`: undone when it is refused. */
   bag?: readonly [number, number] | null
+  /** Told when it is refused only once storage works again (lateTaken). */
+  late?: () => void
 }
 
 /** The blocks this device holds for the identity on screen. */
@@ -1620,6 +1622,7 @@ async function store(s: TerrainSession, fresh: ReadonlyMap<string, PendingChange
   // One refused never lands: nobody waits for it any more.
   if (s.landing) s.landing = s.landing.filter(([all, done]) => { if (all.some((p) => refused.has(p))) return false; if (all.some((p) => p.state)) return true; done(); return false })
   putBagRight(s, bag)
+  for (const p of refused) p.late?.()
   useTerrain.setState({ waiting: countWaiting(s) })
   for (const chunk of again) await reread(s, chunk).catch(() => undefined)
   return refused
@@ -1710,6 +1713,7 @@ function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: num
   if ((s.storeFails ?? 0) < STORE_FAILS) for (const chunk of full) void foldFull(s, chunk)
   if (!stored) return null
   const first = stored.then((no) => new Set(all.flatMap((p, i) => (no.has(p) ? [i] : []))))
+  batchOf.set(first, all)
   landed.set(first, stored.then(() => (all.some((p) => p.state) ? new Promise<void>((done) => { (s.landing ??= []).push([all, done]) }) : undefined)))
   return first
 }
@@ -1717,6 +1721,12 @@ function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: num
 /** For a batch taken from the field (a blast, a strike, a smash's blocks): which of it another tab had taken first. */
 const takenFirst = new WeakMap<object, Promise<ReadonlySet<number>>>()
 const landed = new WeakMap<object, Promise<void>>()
+const batchOf = new WeakMap<object, PendingChange[]>()
+/** After alreadyTaken answered: `back` is told each place in `taken` whose change storage has not taken yet and later refuses. */
+export function lateTaken(taken: object, back: (place: number) => void): void {
+  const first = takenFirst.get(taken)
+  ;(first ? batchOf.get(first) : undefined)?.forEach((p, i) => { if (p.state) p.late = () => back(i) })
+}
 /** Resolves once a batch's changes are stored: at once as a rule, later where storage did not take them, never where they were refused. Null where nothing is stored. */
 export const blocksStored = (taken: object): Promise<void> | null => { const first = takenFirst.get(taken); return (first && landed.get(first)) ?? null }
 /** The places in `taken` (as blast and strike returned it) another tab of this device had taken first, already put back; null where nothing is stored. */

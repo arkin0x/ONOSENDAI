@@ -81,8 +81,10 @@ export function noteEdit(e: CellEdit, to: { explicit: Set<number>; carried: Set<
   if (!e.noted) return
   if (e.noted.theirs !== null) to.knew.set(e.cell, e.noted.theirs)
   else to.knew.delete(e.cell)
-  if (e.noted.taken) to.taken.set(e.cell, e.noted.taken)
+  if (e.noted.taken && !keepsTaken(to.taken.get(e.cell), e.noted.taken, e.noted.theirs)) to.taken.set(e.cell, e.noted.taken)
 }
+/** Whether what was noted as taken from another device of yours outlives this change, which knew nothing of their word: forgotten, their block would stand again. */
+export const keepsTaken = (had: Taken | undefined, taken: Taken, theirs: number | null): boolean => !!had && theirs === null && had[1] !== taken[1]
 export interface ChunkEdits {
   chunk: string
   /** The chunk's ground as the tab drew it, at its revision; null when it is not known, and then nothing is refused. */

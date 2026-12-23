@@ -35,7 +35,7 @@
  */
 
 import { create } from 'zustand'
-import { blastReady, fieldLoaded, headNow, offsetOf, syncTerrain, terrainSession, alreadyTaken, putBagRight, useTerrain, type TerrainSession } from './useTerrain'
+import { blastReady, fieldLoaded, headNow, offsetOf, syncTerrain, terrainSession, alreadyTaken, lateTaken, putBagRight, useTerrain, type TerrainSession } from './useTerrain'
 import { quarryHooks } from './quarryHooks'
 import { useCyberspace } from './useCyberspace'
 import { useSmashFx } from './useSmashFx'
@@ -309,7 +309,11 @@ export function takeBack(s: TerrainSession, drops: readonly Drop[]): void {
 }
 /** The drops a blast or a strike left, `places` where in `taken` each comes from: those another tab was first at taken back. */
 export function takeBackTaken(s: TerrainSession, taken: object, drops: readonly Drop[], places: readonly number[]): void {
-  void alreadyTaken(taken)?.then((no) => { if (no.size) takeBack(s, drops.filter((_, i) => no.has(places[i]))) })
+  const back = (no: (place: number) => boolean): void => takeBack(s, drops.filter((_, i) => no(places[i])))
+  void alreadyTaken(taken)?.then((no) => {
+    if (no.size) back((p) => no.has(p))
+    lateTaken(taken, (at) => back((p) => p === at))
+  })
 }
 
 /* ---- What a smash brings back (Salvage: lib/blueprint/smashRun.ts) ---- */

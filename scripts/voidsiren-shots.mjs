@@ -185,8 +185,8 @@ for (const size of process.env.MEASURE || process.env.SEAT ? [] : SIZES) {
   const shot = async (name, clip) => { await still(page); await page.waitForTimeout(250); await page.screenshot({ path: `${OUT}/${size.name}-${name}.png`, timeout: 180_000, ...(clip ? { clip } : {}) }) }
   const b = await bar(page), at = b.hotbar.indexOf(1010)
   check(size.name, 'the link puts one on the bar', at >= 0 && b.hotbar.filter((x) => x === 1010).length === 1, JSON.stringify(b.hotbar))
-  const early = fetched.filter((u) => !/voidVoice\.ts|voidsiren\/notes\.ts/.test(u))
-  if (b.slot !== at) check(size.name, 'nothing of it but its voice is fetched before it is held', early.length === 0, early.join(' '))
+  const early = fetched.filter((u) => !/voidVoice\.ts|voidsiren\/notes\.ts|VoidsirenPads\.tsx/.test(u))
+  if (b.slot !== at) check(size.name, 'nothing of it but its voice and the pads the MELODY block shares is fetched before it is held', early.length === 0, early.join(' '))
   const voice = () => page.evaluate(async () => (await import('/src/lib/voidsiren/voidVoice.ts')).voidVoiceState())
   const whole = async () => { await until(page, allMade, 120_000); return voice() }
   const made = await whole()

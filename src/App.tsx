@@ -74,7 +74,7 @@ import { GameView } from './game/GameView'
 import { useGuard } from './hooks/useCover'
 import { InventorySheet, TerrainView } from './terrain/TerrainView'
 import { ViewHotbar } from './terrain/Hotbar'
-import { MelodyBar } from './hud/melody/MelodyBar'
+import { VoidsirenAtLock } from './terrain/voidsiren/VoidsirenHand'
 import { SlotPulse } from './terrain/SlotPulse'
 import { useViewBag } from './terrain/TerrainDock'
 import { useTerrain } from './store/useTerrain'
@@ -826,8 +826,8 @@ export default function App(): JSX.Element {
       <RideDock covered={menuCrowded} />
       {/* The hotbar stays in a VIEW opened from MAIN: a typed slot places at the cursor (terrain/Hotbar.tsx ViewHotbar). */}
       {!menuCrowded && <ViewHotbar />}
-      {/* The music bar OPEN brings up on a chest or a door that opens to a melody (hud/melody/MelodyBar.tsx). */}
-      <MelodyBar />
+      {/* The Voidsiren OPEN brings up at a chest or a door that opens to a melody, outside GO (in GO it comes from the hand, terrain/TerrainView.tsx). */}
+      <VoidsirenAtLock covered={menuCrowded} />
       {/* The outline that closes in on a hotbar slot as it takes something (terrain/SlotPulse.tsx), over whichever bar is drawn. */}
       <SlotPulse />
       {/* The bag anywhere MAIN and VIEW's hotbar are not (bagAlone above): the same card, in a room of its own. */}

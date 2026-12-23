@@ -43,7 +43,7 @@ vi.mock('../blueprint/ExamineSheet', async (importOriginal) => {
   return {
     ...(await importOriginal<typeof import('../blueprint/ExamineSheet')>()),
     ExamineSheet: ({ bp, maker }: { bp: { name: string }; maker?: unknown }) =>
-      createElement('div', { role: 'dialog', 'aria-label': `Examine blueprint ${bp.name}`, 'data-maker': maker ? 'yes' : 'no', 'data-item': (bp as { item?: boolean }).item ? 'yes' : 'no' }, `by ${(bp as { maker?: string }).maker}`),
+      createElement('div', { role: 'dialog', 'aria-label': `Examine blueprint ${bp.name}`, 'data-maker': maker ? 'yes' : 'no', 'data-item': (bp as { mark?: string | null }).mark === 'tool' ? 'yes' : 'no' }, `by ${(bp as { maker?: string }).maker}`),
   }
 })
 const placed = vi.hoisted(() => ({ calls: [] as Array<[string, string]>, refuse: null as string | null }))
@@ -128,7 +128,7 @@ describe('the BLUEPRINT tool\'s first page', () => {
     await m.unmount()
   })
 
-  it('lists CREATED and OBTAINED, not archived, newest first, the one just made first with NEW; yours shows every block', async () => {
+  it('lists MY DESIGNS and OBTAINED, not archived, newest first, the one just made first with NEW; yours shows every block', async () => {
     const old = made('Old Shrine', SEEN_SINCE + 1)
     const cipher = found('Pocket Cipher', SEEN_SINCE + 9)
     const filed = made('Filed Away', SEEN_SINCE + 5, { archived: SEEN_SINCE + 6 })

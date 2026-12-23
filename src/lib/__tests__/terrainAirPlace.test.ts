@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from 'vitest'
 import {
-  AIR_DEFAULT, AIR_MAX, AIR_MIN, AIR_OCCUPIED, AIR_TOO_CLOSE, airCell, airCellInto, airProblem, bodyCells, clampAirDistance, placeTarget,
+  AIR_DEFAULT, AIR_MAX, AIR_MIN, AIR_OCCUPIED, AIR_TOO_CLOSE, BODY_REACH, airCell, airCellInto, airProblem, bodyCells, clampAirDistance, placeTarget,
 } from '../terrain/airPlace'
 import { CURSOR_REACH } from '../terrain/world'
 import { raycast } from '../terrain/raycast'
@@ -96,5 +96,12 @@ describe('a cell refused', () => {
     expect(bodyCells([2, 2, 2], null)).toEqual([[2, 2, 2]])
     // The camera still where you were as you land far away (a ride): no line of a billion cells, which froze the page.
     expect(bodyCells([2 ** 30, 0, 0], [0, 1.6, 0])).toEqual([[2 ** 30, 0, 0]])
+  })
+  it('an eye too far off to be yours: the cell you stand in, at any distance', () => {
+    expect(bodyCells([0, 0, 0], [0, BODY_REACH, 0])).toHaveLength(BODY_REACH + 1)
+    for (const d of [BODY_REACH + 1, 1e4, 2 ** 40, 1e25, Infinity, NaN]) {
+      expect(bodyCells([2, 2, 2], [0, 2 + d, 0])).toEqual([[2, 2, 2]])
+      expect(bodyCells([d, 2, 2], [0, 2, 0])).toEqual([[d, 2, 2]])
+    }
   })
 })

@@ -17,7 +17,7 @@
  * and ends; at rest nothing animates. Under reduced motion none of it runs.
  */
 .bp-unlock {
-  --bpu: var(--bp-item-orange, #f47000);
+  --bpu: var(--bp-mark, #f47000);
   position: relative;
   pointer-events: auto;
   /* One width for every blueprint, so the next one waiting never moves its right edge. Where that would lie on the
@@ -37,8 +37,8 @@
 /* Moved off a control, from its own place (hud/cardPlace.ts). It is there already, so the fold's glide is not for it. */
 .instruments > .bpunlock-line.is-moved { translate: none; transition: none; }
 .bpunlock-line.is-moved > .bp-unlock { translate: var(--card-dx) var(--card-dy); }
-/* A blueprint that makes no item: the house cyan. */
-.bp-unlock:not([data-item]) { --bpu: var(--accent, #00e5ff); }
+/* A blueprint that makes neither a tool nor a material: the house cyan. */
+.bp-unlock:not([data-item], [data-mark]) { --bpu: var(--accent, #00e5ff); }
 
 .bp-unlock__plate {
   --chamfer: 12px;

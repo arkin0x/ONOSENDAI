@@ -76,7 +76,7 @@ import { MATERIALS_RELEASED, materialsSwitched } from '../lib/materials/released
 import { withMaterialKit } from '../lib/materials/materialGrant'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isQuarry, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall,
+  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withOwnVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isQuarry, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { foldStored, onChunkNote, readChunk, writeEdits, type CellEdit, type ChunkEdits, type EditsKept, type FoldAsk } from '../lib/terrain/chunkStore'
@@ -87,6 +87,7 @@ import { shipReleased } from '../lib/ships/released'
 import { SHIP_KINDS, shipByItem, type ShipKind } from '../lib/ships/shipDef'
 import { TEST_MISSILES, markSwarmHeld, whenSwarmScanned, noteForcedLocal, noteGrantBar, swarmAskedThisVisit, swarmGranted, swarmLocalDone, takeForcedLocal, takeGrantBar } from '../lib/swarm/swarmGrant'
 import { flareBlockOfSlot, flareSlotOf, isFlareSlot } from '../lib/flare/flareItem'
+import { VOIDSIREN_ID, isVoidsiren, noteVoidsirenBar, withCovered, withVoidsiren, withoutCovered } from '../lib/voidsiren/item'
 import { flaresHeld } from '../lib/flare/flareGrant'
 import { lightFlare, ownFlareAt, putOutFlare, setFlareSay } from './useFlares'
 import { ownAuroraStandingAt, pickUpAurora, placeAurora, setAuroraSay } from './useAuroras'
@@ -302,6 +303,8 @@ export interface TerrainState {
   gainPod: () => void
   /** One more ship of this kind is yours (made from its recipe: lib/blueprint/smash.ts), once for each `build` (lib/ships/count.ts); made while its kind is off the bar, it comes back to the first empty slot. */
   gainShip: (kind: ShipKind, build: string) => void
+  /** The Voidsiren is yours (made from its recipe: lib/voidsiren/recipe.ts): built once; made again while off the bar, it comes back to a free slot. */
+  gainVoidsiren: () => void
   /** One more Aurora (DECK-0010 §8.8): on the bar in the first empty slot when it is not there yet. */
   gainAurora: () => void
   /** A Salvage taken (lib/salvage/salvage.ts), into the bag, on no tool yet: the prize `prize` makes one however often it is taken. */
@@ -466,7 +469,7 @@ export function compilerInHand(): boolean {
 export function pickUpHand(inv: Pick<Inventory, 'counts'>, id: number | undefined): boolean {
   if (!id) return true
   if (isFlareSlot(id) || isAurora(id)) return true
-  if (isCompiler(id) || isQuarry(id) || isPod(id) || isShip(id)) return false
+  if (isCompiler(id) || isQuarry(id) || isPod(id) || isShip(id) || isVoidsiren(id)) return false
   return !((inv.counts[id] ?? 0) > 0)
 }
 
@@ -915,6 +918,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const target = placeTarget(hit, hit ? null : air?.cell ?? null)
     let inv = get().inventory
     let id = inv.hotbar[inv.slot]
+    // The Voidsiren is played, never placed (store/useVoidsiren.ts).
+    if (isVoidsiren(id)) return false
     if (!target) {
       // Nothing at the cross with air placing switched off (store/airSwitch.ts): nothing happens, and the first time a
       // page, one quiet word on turning it back on, never a message at every press.
@@ -1095,6 +1100,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const s = terrainSession
     if (at < 0 || !s || s.owner !== owner || !fieldLoaded(s) || slotsFromNewer(owner)) return false
     const inv = get().inventory
+    const under = withCovered(inv, entry, at)
+    if (under !== inv) { saveInventory(under); return true }
     if (!slotEmpty(inv, at) || slotOf(inv, entry) >= 0) return false
     const next = withHeld(inv, entry, at)
     if (next === inv) return false
@@ -1154,6 +1161,17 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (had && !next.hotbar.includes(kind.itemId)) {
       const at = slotForShip(next)
       if (at >= 0) { const hotbar = [...next.hotbar]; hotbar[at] = kind.itemId; next = { ...next, hotbar, slot: slotEmpty(next, next.slot) ? at : next.slot } }
+    }
+    if (next !== inv) saveInventory(next)
+  },
+
+  gainVoidsiren: () => {
+    const inv = get().inventory
+    const had = inv.voidsiren === 'made'
+    let next = withOwnVoidsiren(inv)
+    if (had && !next.hotbar.includes(VOIDSIREN_ID)) {
+      const at = slotForShip(next)
+      if (at >= 0) { const hotbar = [...next.hotbar]; hotbar[at] = VOIDSIREN_ID; next = { ...next, hotbar, slot: slotEmpty(next, next.slot) ? at : next.slot } }
     }
     if (next !== inv) saveInventory(next)
   },
@@ -1896,7 +1914,13 @@ const forgetKey = (e: Pick<HeldEntry, 'kind' | 'id'>, owner: string): string => 
 function emptyWhere(entry: Pick<HeldEntry, 'kind' | 'id'>): number {
   const inv = useTerrain.getState().inventory
   const at = slotOf(inv, entry)
-  if (at < 0) return -1
+  if (at < 0) {
+    // Under a lent Voidsiren (lib/voidsiren/item.ts): gone from there too.
+    const under = withoutCovered(inv, entry)
+    if (under === inv) return -1
+    saveInventory(under)
+    return inv.hotbar.indexOf(VOIDSIREN_ID)
+  }
   const next = emptiedSlot(inv, at)
   if (next !== inv) saveInventory(next)
   return at
@@ -1942,7 +1966,9 @@ function saveInventory(given: Inventory, soon = false): void {
   const s = terrainSession
   // Recorded for sync once the field's saved inventory is read (store/inventorySync.ts): the counts come back as the
   // totals across your devices. Before that, the read overwrites whatever this was (#960).
-  const kept = s && fieldLoaded(s) ? noteInventory(s.owner, useTerrain.getState().inventory, inv) : inv
+  const was = useTerrain.getState().inventory
+  const kept = s && fieldLoaded(s) ? noteInventory(s.owner, was, inv) : inv
+  noteVoidsirenBar(was, kept)
   useTerrain.setState({ inventory: kept })
   if (!s?.db) return
   // A barrage's spends (`soon`): one write of the latest inventory after INVENTORY_WRITE_MS, never one per missile; any
@@ -2119,7 +2145,8 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
       holdMade(inventory, s)
       const kit = withMaterialKit(inventory)
       if (kit !== inventory) inventory = noteInventory(owner, inventory, kit)
-      useTerrain.setState({ inventory })
+      // A lent Voidsiren (lib/voidsiren/item.ts), in the slot it was in when the field is only made again: in memory, never kept.
+      useTerrain.setState({ inventory: withVoidsiren(inventory, useTerrain.getState().inventory.hotbar.indexOf(VOIDSIREN_ID)) })
       // What the load changed (this device's entry beside the counts, the totals across your devices) is kept in the row at
       // once, not only at the next change: the entry is what stops a lost sync record from counting the bag twice (review of #972).
       if (inventory !== kept.inventory) keep(writeInventory(db, owner, inventory))
@@ -2133,7 +2160,9 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
         s.kept = 'memory'
         // Only when this device's record already holds what it kept (store/inventorySync.ts loadedInventory).
         const synced = loadedInventory(owner, null)
-        if (synced) useTerrain.setState({ inventory: synced })
+        const inv = useTerrain.getState().inventory
+        const now = withVoidsiren(synced ?? inv, inv.hotbar.indexOf(VOIDSIREN_ID))
+        if (now !== inv) useTerrain.setState({ inventory: now })
       }
     }
   })()

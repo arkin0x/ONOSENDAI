@@ -37,7 +37,7 @@ import { hidesThing } from '../lib/muteList'
 import { useInventory } from '../store/useInventory'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import { MelodyLight } from './MelodyLight'
-import { LookMark, type LookFrame } from './LookMark'
+import { LookMark, lookBounds, type LookFrame } from './LookMark'
 import { sameBox, samePose } from './WorldShards'
 import { placedPose } from '../lib/pose'
 import { trueScale } from '../lib/itemModel'
@@ -200,7 +200,7 @@ export function ChestLooks({ axes }: { axes: ViewAxes }): JSX.Element | null {
             {({ dim }) => (
               <>
                 <LookBody look={w.look} opened={w.opened} ceremony={ceremony} loot={w.loot} frame={w.frame} dim={dim} still={still} />
-                <MelodyLight id={w.key} />
+                <MelodyLight id={w.key} foot={lookBounds(w.look.closed).min[1]} head={lookBounds(w.look.closed).max[1]} />
               </>
             )}
           </LookMark>

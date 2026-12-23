@@ -43,7 +43,7 @@ import { takeWithFlight } from '../terrain/PrizePanel'
 import { keepOwnTable } from '../lib/carried'
 import { authorColour } from '../lib/authorColour'
 import '../lib/ships/looks'
-import { geometryFrame, toyGeometryFor, toyModelFor, type ToyGeometry } from '../lib/blueprint/toyModel'
+import { geometryFrame, toyGeometryFor, toyGeometryLater, toyModelFor, type ToyGeometry } from '../lib/blueprint/toyModel'
 import { isBlockPrize, isFlarePrize } from '../lib/blueprint/gameCard'
 import { flareModel } from '../lib/flare/flareModel'
 import { RING_MAX } from '../lib/blueprint/smash'
@@ -127,11 +127,19 @@ function useToyModel(toy: ToyRow): ShardModel | null {
 
 /** A toy made in code, not read from a shard (toyModel.ts toyGeometryFor: the missiles' dart), made once per toy. */
 function useToyGeometry(toy: ToyRow): ToyGeometry | null {
-  return useMemo(() => {
+  const now = useMemo(() => {
     if (toy.prize.type === 'sno') return null
     const make = toyGeometryFor(toy.prize)
     return make ? make() : null
   }, [toy])
+  // The Voidsiren's shape takes a moment, off the page's thread.
+  const [later, setLater] = useState<ToyGeometry | null>(null)
+  useEffect(() => {
+    let live = true
+    toyGeometryLater(toy.prize)?.().then((g) => { if (live) setLater(g) }, () => { /* its name and its glow stand alone */ })
+    return () => { live = false }
+  }, [toy])
+  return now ?? later
 }
 
 /**
@@ -274,7 +282,7 @@ function Toy({ toy, index, count, centre, calm }: { toy: ToyRow; index: number; 
           </group>
         )}
       </group>
-      {name && <WorldLabel text={name} color="#ffffff" at={[0, TOY_SIDE * 0.9, 0]} px={13} align="center" sub={toy.maker !== 'game' ? undefined : toy.prize.type === 'tool' && toy.prize.tool === 'ship' ? 'a ship' : 'a starter recipe'} />}
+      {name && <WorldLabel text={name} color="#ffffff" at={[0, TOY_SIDE * 0.9, 0]} px={13} align="center" sub={toy.maker !== 'game' ? undefined : toy.prize.type === 'tool' && toy.prize.tool === 'ship' ? 'a ship' : toy.prize.type === 'tool' && toy.prize.tool === 'voidsiren' ? 'an instrument' : 'a starter recipe'} />}
     </group>
   )
 }

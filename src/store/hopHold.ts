@@ -35,7 +35,7 @@
 
 import { rideUnderWay } from './rideRun'
 import { create } from 'zustand'
-import { hopHome, hopLinedUp, hopPlane, samePosition, useCyberspace, shownProof, shownPlan } from './useCyberspace'
+import { hopHome, hopLinedUp, hopPlane, samePosition, useCyberspace, shownProof, routeStands } from './useCyberspace'
 import type { Position } from '../lib/space'
 import { nextAction, useOffer } from './useOffer'
 import { bringCursorDown, bringCursorUp, bringingCursor } from '../lib/viewFly'
@@ -123,7 +123,7 @@ export const HOP_REFUSED_MS = 5000
 export function hopRefusal(): HopRefusal | null {
   const s = useCyberspace.getState()
   // Mid-ride nothing moves you (store/rideScreen.ts): a ride proved here or HOSAKA's, boarded or not, holds the hop.
-  if (shownProof(s).status === 'computing' || shownPlan(s) !== null || rideUnderWay(s)) return 'busy'
+  if (shownProof(s).status === 'computing' || routeStands(s) || rideUnderWay(s)) return 'busy'
   if (!hopHome(s)) return 'none'
   if (!hopLinedUp(s)) return 'home'
   const next = nextAction()
@@ -208,7 +208,7 @@ export function commitHopHoldNow(): boolean {
 export function pressHopHold(now: number = Date.now(), via: HopVia = 'pointer'): boolean {
   // A move being proved, or a route stepping: the press says so (startHopHold) and the cursor stays where it is.
   const cs = useCyberspace.getState()
-  if (shownProof(cs).status !== 'computing' && shownPlan(cs) === null) bringCursorDown(via)
+  if (shownProof(cs).status !== 'computing' && !routeStands(cs)) bringCursorDown(via)
   return startHopHold(now, via)
 }
 

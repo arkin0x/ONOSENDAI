@@ -29,8 +29,9 @@ import { CINDERROCK, COMPILER_RECIPE, FERROVEIN, GLOWCORE, QUARRY_CHARGE_RECIPE,
 import { openPrize } from '../format'
 import { hexToBytes } from '../../events'
 import { bytesToHex } from '../../events'
+import { PIC } from '../../../test/pictures'
 
-const pic = 'data:image/png;base64,iVBORw0KGgo='
+const pic = PIC
 const draw = async () => ({ iso: pic, z: pic })
 let n = 0
 const fresh = (): string => (++n).toString(16).padStart(64, 'a')

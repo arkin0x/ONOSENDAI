@@ -31,9 +31,11 @@ import { useTerrain } from '../store/useTerrain'
 import { aurorasHeld, isAurora, isCompiler, isPod, isQuarry, isShip, missilesHeld, shipsHeld } from '../lib/terrain/terrainDb'
 import { shipByItem } from '../lib/ships/shipDef'
 import { toggleShip, useShip } from '../store/useShip'
+import { playVoidsiren } from '../store/useVoidsiren'
 import { following } from '../store/followView'
 import { aurorasFree, useAuroras } from '../store/useAuroras'
 import { flareBlockOfSlot, isFlareSlot } from '../lib/flare/flareItem'
+import { VOIDSIREN_NAME, isVoidsiren } from '../lib/voidsiren/item'
 import { flaresHeld } from '../lib/flare/flareGrant'
 import { flareWorking, useFlares } from '../store/useFlares'
 import { FlareWork } from '../hud/flare/FlareWork'
@@ -45,6 +47,7 @@ import { useShards } from '../store/useShards'
 import { useWorkshop } from '../store/useWorkshop'
 import { slotKey } from './terrainInput'
 import { Key } from './TerrainKey'
+import { slotKind } from './ItemFace'
 import { SlotFace, slotDropProps, slotWords, useSlotPick } from './SlotStrip'
 import { useGuard } from '../hooks/useCover'
 import { noCallout } from '../hooks/useRepeatable'
@@ -88,6 +91,7 @@ export function tapSlot(i: number, view = false, repeat = false): void {
     return
   }
   if (m.open !== null) useSlotMenu.setState({ open: null })
+  const behind = following()
   useTerrain.getState().selectSlot(i)
   showSlotName(i)
   // A ship's slot (store/useShip.ts; owner, 2026-12-21: "getting in and out of a ship will be a simple tapping the hotbar
@@ -96,6 +100,10 @@ export function tapSlot(i: number, view = false, repeat = false): void {
   // the bag open (the tap picks a slot there), and never a held key's repeats.
   const t = useTerrain.getState()
   if ((!view || following()) && !repeat && !t.sheet && isShip(t.inventory.hotbar[i]) && t.inventory.slot === i) toggleShip()
+  // The Voidsiren's slot: it is in hand and opens to be played at once (owner, 2026-12-23: "I would like it to go straight
+  // into play mode. And then when you exit, it can remain in your hand"). Never from a VIEW, but out of a ship seen from
+  // behind. The wheel, a reload or a new slot only put it in hand.
+  if ((!view || (behind && !following())) && !repeat && !t.sheet && t.inventory.slot === i && isVoidsiren(t.inventory.hotbar[i])) playVoidsiren()
 }
 
 /**
@@ -169,15 +177,17 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
     : isQuarry(id) ? `Quarry Charges, ${left} left, slot ${i + 1}`
     : isPod(id) ? `The Swarm Pod, ${left} missiles, slot ${i + 1}`
     : aurora ? `The Aurora, ${left} free, slot ${i + 1}`
+    : isVoidsiren(id) ? `${VOIDSIREN_NAME}, slot ${i + 1}`
     : flareBlock !== null ? `${flareName}, ${left === 0 ? 'lit' : `${left} free`}, slot ${i + 1}`
       : id ? `${blockName(id)}, ${n} carried, slot ${i + 1}`
         : thing ? `${thing.name}, slot ${i + 1}` : `Empty slot ${i + 1}: open the bag to equip something`
   const title = ship && !offInView ? `${ship.name}: ${seated ? 'tap to get out' : 'tap to get in'} (${i + 1}). Hold for EMPTY SLOT or MOVE`
-    : offInView && tool ? `${ship ? ship.name : isCompiler(id) ? 'The Compiler' : isPod(id) ? 'The Swarm Pod' : aurora ? 'The Aurora' : flareBlock !== null ? flareName : 'Quarry Charges'}: works in MAIN, VIEW takes you back there (${i + 1})`
+    : offInView && tool ? `${ship ? ship.name : isCompiler(id) ? 'The Compiler' : isPod(id) ? 'The Swarm Pod' : aurora ? 'The Aurora' : isVoidsiren(id) ? VOIDSIREN_NAME : flareBlock !== null ? flareName : 'Quarry Charges'}: works in MAIN, VIEW takes you back there (${i + 1})`
     : flareBlock !== null ? `${flareName} (${i + 1}). Hold for EMPTY SLOT or MOVE`
     : isCompiler(id) ? `The Compiler: hold SMASH (${i + 1}). Hold for EMPTY SLOT or MOVE`
     : isPod(id) ? `The Swarm Pod: ${left} missiles (${i + 1}). Hold for EMPTY SLOT or MOVE`
     : aurora ? `The Aurora: ${left} free (${i + 1}). Hold for EMPTY SLOT or MOVE`
+    : isVoidsiren(id) ? `${VOIDSIREN_NAME}: play it with E (${i + 1}). Hold for EMPTY SLOT or MOVE`
     : isQuarry(id) ? (left ? `Quarry Charges: ${left}. PLACE one to loosen a 7x7x7 area (${i + 1}). Hold for EMPTY SLOT or MOVE` : `No Quarry Charges left: compile more (${i + 1}). Hold for EMPTY SLOT or MOVE`)
       : offInView ? `${blockName(id)}: places in MAIN, VIEW takes you back there (${i + 1})`
         : id ? `${blockName(id)}: ${n} (${i + 1})`
@@ -193,14 +203,9 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
     if (p && Math.hypot(ev.clientX - p.x, ev.clientY - p.y) > PRESS_SLOP) { clearTimeout(p.timer); press.current = null }
   }
   const endPress = (): void => { if (press.current && !press.current.long) clearTimeout(press.current.timer) }
-  const cls = ['terrain-slot']
-  if (isCompiler(id)) cls.push('terrain-slot--compiler')
-  if (isQuarry(id) || isPod(id) || aurora) cls.push('terrain-slot--quarry')
-  if (aurora) cls.push('terrain-slot--aurora')
-  if (flareBlock !== null) cls.push('terrain-slot--flare')
+  const cls = ['terrain-slot', ...slotKind(id)]
   if (e) cls.push('terrain-slot--held')
   if (i === inv.slot) cls.push('is-on')
-  if (ship) cls.push('terrain-slot--ship')
   if (seated) cls.push('is-seated')
   if ((id && !tool && n === 0) || ((isQuarry(id) || isPod(id) || aurora || flareBlock !== null) && left === 0) || thing?.missing) cls.push('is-out')
   if (crossed) cls.push('is-view-off')

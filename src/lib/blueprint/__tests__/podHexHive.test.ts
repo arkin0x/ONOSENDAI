@@ -25,11 +25,11 @@ const h = vi.hoisted(() => ({ drawn: [] as Array<{ name: string; views: readonly
 vi.mock('../prizeViews', () => ({
   prizeImagesWhole: async (m: { name?: string }, _how: string, views: readonly string[]) => {
     h.drawn.push({ name: m.name ?? '', views })
-    return Object.fromEntries(views.map((v) => [v, `data:image/webp;base64,${v}`]))
+    return Object.fromEntries(views.map((v) => [v, uriOf(png(256, 256, chunk('tEXt', [...v].map((c) => c.charCodeAt(0)))))]))
   },
   geometryImages: (g: { positions: ArrayLike<number> }, _how: string, views: readonly string[]) => {
     h.drawn.push({ name: `geometry of ${g.positions.length / 3} corners`, views })
-    return Object.fromEntries(views.map((v) => [v, `data:image/webp;base64,${v}`]))
+    return Object.fromEntries(views.map((v) => [v, uriOf(png(256, 256, chunk('tEXt', [...v].map((c) => c.charCodeAt(0)))))]))
   },
 }))
 
@@ -47,6 +47,7 @@ import { prizeShort } from '../../../hud/blueprint/ExamineSheet'
 import { readRecord } from '../format'
 import { useBlueprints } from '../../../store/useBlueprints'
 import { useCyberspace } from '../../../store/useCyberspace'
+import { PIC, chunk, png, uriOf } from '../../../test/pictures'
 import { CHRONITE } from '../recipes'
 
 describe('the Hex Hive model', () => {
@@ -106,7 +107,7 @@ describe('the pod\'s blueprint card', () => {
   })
 
   it('a card granted with no pictures (its model not read) is dated before its look, and drawn on the next check that can draw; every gift with a model (review of #1317)', async () => {
-    const pic = 'data:image/png;base64,iVBORw0KGgo='
+    const pic = PIC
     const four = async (): Promise<Record<string, string>> => ({ iso: pic, z: pic, y: pic, x: pic })
     for (const [i, gift] of [COMPILER_GIFT, QUARRY_GIFT, POD_GIFT, MISSILE_GIFT].entries()) {
       const counts = { [gift.types[0]!]: 1 }

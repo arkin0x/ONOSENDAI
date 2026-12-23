@@ -53,6 +53,7 @@ import { previewHost } from '../blueprint/devGrant'
 import { CORE_BLOCK } from '../gravityWell/wellRules'
 import { shipOpen } from '../ships/released'
 import { SHIP_KINDS, isShipItem, shipByItem, shipKind, type ShipKind } from '../ships/shipDef'
+import { VOIDSIREN_ID, isVoidsiren, withoutVoidsiren, type Covered } from '../voidsiren/item'
 import { attachHeld, freeSlot, slotForShip, heldFromNewer, heldRow, keptTools, shiftWithHeld, slotEmpty, tidyHeld, type HeldEntry } from './hotbarSlots'
 
 export const TERRAIN_DB = 'onosendai:terrain'
@@ -176,6 +177,10 @@ export interface Inventory {
    * Kept under its own key (`<owner>|slots`), never in the inventory row.
    */
   held?: Array<HeldEntry | null>
+  /** In memory only: what the slot a lent Voidsiren stands in held (lib/voidsiren/item.ts). Never kept (inventoryRows). */
+  covered?: Covered
+  /** The Voidsiren (lib/voidsiren/item.ts): 'made' when this identity compiled its blueprint. Once, never spent; one lent for a visit is never written here. */
+  voidsiren?: 'made'
   /**
    * Beacon flares held, by the block that colours each (lib/flare/flareItem.ts): synced as `flare_<id>`, one a
    * compile, never spent by a lighting. Absent until the first one.
@@ -332,6 +337,20 @@ export function withShip(inv: Inventory, kind: ShipKind, how: 'made' | 'granted'
 }
 
 /**
+ * The Voidsiren is yours. Made for the first time it joins the bar as a ship does (with no slot for it, it waits in the
+ * bag); already yours, nothing changes. One lent for this visit goes first, what it stood over back in its slot.
+ */
+export function withOwnVoidsiren(given: Inventory): Inventory {
+  if (given.voidsiren === 'made') return given
+  const inv: Inventory = { ...withoutVoidsiren(given), voidsiren: 'made' }
+  const free = slotForShip(inv)
+  if (free < 0) return inv
+  const hotbar = [...inv.hotbar]
+  hotbar[free] = VOIDSIREN_ID
+  return { ...inv, hotbar, slot: slotEmpty(inv, inv.slot) ? free : inv.slot }
+}
+
+/**
  * One more ship of yours, built: `build` is its prize's own row, and the same one again is no other ship. In one change
  * with the kind becoming yours, so the two are never stored apart (lib/ships/count.ts). `at`: now, seconds.
  */
@@ -468,7 +487,7 @@ export function spentMissile(inv: Inventory): Inventory {
 /** What PLACE would put down from the chosen slot: a block with some left, the charges with some left, or null. */
 export function placeable(inv: Inventory): number | null {
   const id = inv.hotbar[inv.slot]
-  if (!id || isCompiler(id) || isPod(id) || isShip(id)) return null
+  if (!id || isCompiler(id) || isPod(id) || isShip(id) || isVoidsiren(id)) return null
   if (isQuarry(id)) return (inv.charges ?? 0) > 0 ? id : null
   if (isFlareSlot(id)) return flaresHeld(inv, flareBlockOfSlot(id)) > 0 ? id : null
   if (isAurora(id)) return aurorasHeld(inv) > 0 ? id : null
@@ -490,7 +509,7 @@ function fitBar(list: Shifted[]): Shifted[] {
   const out = [...list]
   while (out.length > HOTBAR_SLOTS) {
     let k = out.length - 1
-    while (k >= 0 && (isCompiler(out[k].id) || isQuarry(out[k].id) || isPod(out[k].id) || isShip(out[k].id))) k--
+    while (k >= 0 && (isCompiler(out[k].id) || isQuarry(out[k].id) || isPod(out[k].id) || isShip(out[k].id) || isVoidsiren(out[k].id))) k--
     out.splice(k < 0 ? out.length - 1 : k, 1)
   }
   while (out.length < HOTBAR_SLOTS) out.push({ id: 0, from: -1 })
@@ -712,7 +731,7 @@ export function tidyInventory(v: unknown): Inventory {
     else if (how === 'granted' && previewHost()) ships[k.id] = how
   }
   const shipNames = shipNamesOf(v.shipNames && typeof v.shipNames === 'object' ? v.shipNames as Record<string, number> : undefined)
-  const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, charges: charges !== null, flare: (b) => flaresHeld({ flares }, b) > 0, pod: pod !== null, aurora: auroras !== null || aurorasGranted() > 0, ship: (id) => ownsShipItem({ ships, shipNames }, id) })
+  const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, charges: charges !== null, flare: (b) => flaresHeld({ flares }, b) > 0, pod: pod !== null, aurora: auroras !== null || aurorasGranted() > 0, ship: (id) => ownsShipItem({ ships, shipNames }, id), voidsiren: v.voidsiren === 'made' })
   const slot = Number.isInteger(v.slot) && v.slot >= 0 && v.slot < HOTBAR_SLOTS ? v.slot : 0
   const out: Inventory = { counts, hotbar, slot }
   if (flares) out.flares = flares
@@ -723,6 +742,7 @@ export function tidyInventory(v: unknown): Inventory {
   if (testMissiles !== null) out.testMissiles = testMissiles
   if (testCores !== null) out.testCores = testCores
   if (auroras !== null) out.auroras = auroras
+  if (v.voidsiren === 'made') out.voidsiren = 'made'
   if (Object.keys(ships).length) out.ships = ships
   if (Object.keys(shipsShut).length) out.shipsShut = shipsShut
   const salvage = salvageOf(v.salvage && typeof v.salvage === 'object' ? v.salvage as Record<string, number> : undefined)
@@ -757,8 +777,12 @@ function noteSlots(owner: string, slots: unknown): void {
   else newerSlots.delete(owner)
 }
 
-/** The meta rows an inventory is kept as: the old row in its old shape (no typed slots in it), and the typed slots' own row when there are any (never over a later build's). */
-function inventoryRows(owner: string, inv: Inventory): Array<{ key: string; value: unknown }> {
+/**
+ * The meta rows an inventory is kept as: the old row in its old shape (no typed slots in it), and the typed slots' own
+ * row when there are any (never over a later build's). Every write goes through here, so a lent Voidsiren is never in one.
+ */
+function inventoryRows(owner: string, given: Inventory): Array<{ key: string; value: unknown }> {
+  const inv = withoutVoidsiren(given)
   const { held: _held, ...row } = inv
   void _held
   const slots = newerSlots.has(owner) ? null : heldRow(inv)
@@ -1000,21 +1024,29 @@ export function carryDrops(db: IDBDatabase, owner: string, gone: readonly DropLi
   })
 }
 
-/** What a smash brings back, kept while its answer is worked out (store/useQuarry.ts holdReturns): one row, never drops yet. */
-interface ReturnsRow { at: number; drops: Drop[] }
+/**
+ * What a smash brings back, kept while its answer is worked out (store/useQuarry.ts holdBack): one row, never drops yet.
+ * `named`: its page holds its name (lib/claimRow.ts) for as long as it lives, so with the name free nobody waits for it
+ * any more. An older app writes no such mark, and leaves it as it is.
+ */
+interface ReturnsRow { at: number; drops: Drop[]; named?: true }
 const returnsKey = (owner: string, key: string): string => `${owner}|returns|${key}`
 const returnsRange = (owner: string): IDBKeyRange => IDBKeyRange.bound(`${owner}|returns|`, `${owner}|returns|\uffff`)
 
-/** Keep a smash's returns until its answer: landDrops floats them, letGoReturns forgets them. */
-export function holdReturns(db: IDBDatabase, owner: string, key: string, drops: readonly Drop[], at: number): Promise<void> {
-  return inMeta(db, (store) => { store.put({ key: returnsKey(owner, key), value: { at, drops: [...drops] } satisfies ReturnsRow }) })
+/** Keep a smash's returns until its answer, in the step that takes its blocks away: landDrops floats them, letGoReturns forgets them. */
+export function putReturns(meta: IDBObjectStore, owner: string, key: string, drops: readonly Drop[], at: number, named: boolean): void {
+  meta.put({ key: returnsKey(owner, key), value: { at, drops: [...drops], ...(named ? { named: true as const } : {}) } satisfies ReturnsRow })
+}
+/** The same in a step of its own, for a field that stores no blocks. */
+export function holdReturns(db: IDBDatabase, owner: string, key: string, drops: readonly Drop[], at: number, named = false): Promise<void> {
+  return inMeta(db, (store) => putReturns(store, owner, key, drops, at, named))
 }
 
-/** Returns still waiting for their answer at `at`, the page that asked still open: no other page takes them for left (floatOldReturns). */
-export function keepReturns(db: IDBDatabase, owner: string, key: string, at: number): Promise<void> {
+/** Returns still waiting for their answer at `at`, the page that asked still open: no other page takes them for left (floatOldReturns). `named`: it holds their name now (ReturnsRow). */
+export function keepReturns(db: IDBDatabase, owner: string, key: string, at: number, named = false): Promise<void> {
   return inMeta(db, (store) => {
     const get = store.get(returnsKey(owner, key))
-    get.onsuccess = () => { const row = get.result as { key: string; value: ReturnsRow } | undefined; if (row) store.put({ ...row, value: { ...row.value, at } }) }
+    get.onsuccess = () => { const row = get.result as { key: string; value: ReturnsRow } | undefined; if (row) store.put({ ...row, value: { ...row.value, at, ...(named ? { named: true } : {}) } }) }
   })
 }
 
@@ -1062,12 +1094,13 @@ export function settleSmash(db: IDBDatabase, n: SmashNote, won: boolean): Promis
 
 /**
  * Returns kept by `before` or earlier whose answer never came (the page closed first), floated: their drops become
- * rows in the same transaction. `mine` names those this page still works on. Gives the drops floated, and when the
- * oldest one left was kept (null with none).
+ * rows in the same transaction. `mine` names those this page still works on, `left` those whose page is known to be
+ * gone, however lately they were kept. Gives the drops floated, when the oldest one left was kept (null with none), and
+ * which of those left have a page that holds their name (ReturnsRow).
  */
-export function floatOldReturns(db: IDBDatabase, owner: string, before: number, now: number, mine: ReadonlySet<string>): Promise<{ drops: Drop[]; next: number | null }> {
+export function floatOldReturns(db: IDBDatabase, owner: string, before: number, now: number, mine: ReadonlySet<string>, left?: ReadonlySet<string>): Promise<{ drops: Drop[]; next: number | null; named: string[] }> {
   return inMeta(db, (store) => {
-    const out: { drops: Drop[]; next: number | null } = { drops: [], next: null }
+    const out: { drops: Drop[]; next: number | null; named: string[] } = { drops: [], next: null, named: [] }
     // Those of a smash still to be answered wait for it.
     const asked = new Set<string | undefined>()
     const notes = store.getAll(smashRange(owner))
@@ -1079,7 +1112,7 @@ export function floatOldReturns(db: IDBDatabase, owner: string, before: number, 
         if (mine.has(key)) continue
         if (asked.has(key)) { out.next = Math.min(out.next ?? now, now); continue }
         const at = typeof r.value?.at === 'number' ? r.value.at : 0
-        if (at > before) { out.next = Math.min(out.next ?? at, at); continue }
+        if (at > before && !left?.has(key)) { out.next = Math.min(out.next ?? at, at); if (r.value?.named === true) out.named.push(key); continue }
         for (const d of tidyDrops(r.value?.drops, now)) { store.put({ key: dropRowKey(owner, d), value: d }); out.drops.push(d) }
         store.delete(r.key)
       }

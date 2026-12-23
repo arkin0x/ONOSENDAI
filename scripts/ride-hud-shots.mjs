@@ -20,7 +20,9 @@ mkdirSync(OUT, { recursive: true })
 const phone = { hasTouch: true, isMobile: true, deviceScaleFactor: 2 }
 const SCREENS = [
   { name: '390x844', viewport: { width: 390, height: 844 }, ...phone },
+  { name: '412x915', viewport: { width: 412, height: 915 }, ...phone },
   { name: '360x800', viewport: { width: 360, height: 800 }, ...phone },
+  { name: '915x412', viewport: { width: 915, height: 412 }, ...phone },
   { name: '844x390', viewport: { width: 844, height: 390 }, ...phone },
   // A foldable, open: nearly square.
   { name: '700x815', viewport: { width: 700, height: 815 }, ...phone },

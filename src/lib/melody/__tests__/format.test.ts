@@ -1,13 +1,14 @@
 /**
- * format.test.ts: a melody's bytes, its tag, a song read as one, and the
- * nineteen notes under a hand (DECK-0004 §3.8.7, draft). The test tunes are
+ * format.test.ts: a melody's bytes, its tag, a song read as one, and its
+ * notes' names (DECK-0004 §3.8.7, draft). The test tunes are
  * made up for these tests.
  */
 import { describe, expect, it } from 'vitest'
 import { bytesToHex, hexToBytes } from '../../events'
-import { HIGHEST, LOWEST, deriveMelodyKey, isMelody, melodyAskOf, melodyInputs, melodyLockOf, melodyTag, songMelody } from '../format'
+import { HIGHEST, LOWEST, deriveMelodyKey, isMelody, makesKey, melodyAskOf, melodyInputs, melodyLockOf, melodyTag, songMelody } from '../format'
 import { melodyLock, newMelodyLock } from '../keyClient'
-import { NO_SHARP, PADS, noteName, padNote, padOf, sharpDown, sharpOn, sharpPlayed, sharpUp, shiftUp } from '../keys'
+import { noteColour, noteName } from '../keys'
+import { LOWEST as TINE, TINES, colourOf } from '../../voidsiren/notes'
 
 const LOCK = 'a'.repeat(64)
 const SALT = '22'.repeat(16)
@@ -46,10 +47,13 @@ describe('the melody key', () => {
     expect(a.lock.pubkey).not.toBe(b.lock.pubkey)
   })
 
-  it('takes 3 to 16 whole notes from B4 to F6 and nothing else', () => {
-    expect(isMelody([71, 80, 89])).toBe(true)
+  it('takes 3 to 16 whole notes from C5 to C7 and nothing else', () => {
+    expect(isMelody([72, 80, 96])).toBe(true)
     expect(isMelody(Array(16).fill(80))).toBe(true)
-    for (const bad of [[], [80, 80], Array(17).fill(80), [70, 80, 80], [80, 80, 90], [80, 80, 80.5], [80, 80, NaN]]) expect(isMelody(bad)).toBe(false)
+    for (const bad of [[], [80, 80], Array(17).fill(80), [71, 80, 80], [80, 80, 97], [80, 80, 80.5], [80, 80, NaN]]) expect(isMelody(bad)).toBe(false)
+    // A lock made before with the note below it keeps its key.
+    expect(makesKey([71, 80, 80])).toBe(true)
+    expect(makesKey([70, 80, 80])).toBe(false)
     expect(() => melodyInputs([80, 80], PLACE, SALT)).toThrow()
   })
 })
@@ -70,37 +74,21 @@ describe('the tag', () => {
 describe('a song', () => {
   const song = (...notes: string[][]): { kind: number; tags: string[][] } => ({ kind: 1853, tags: [...notes, ['bpm', '100'], ['title', 'a made up one']] })
   it('is its pitches in order, whatever its rhythm', () => {
-    expect(songMelody(song(['note', '71', '1'], ['note', '89', '0.5'], ['note', '73', '4']))).toEqual([71, 89, 73])
+    expect(songMelody(song(['note', '72', '1'], ['note', '96', '0.5'], ['note', '73', '4']))).toEqual([72, 96, 73])
   })
   it('is no melody with a note out of range, too few or too many', () => {
-    expect(songMelody(song(['note', '71', '1'], ['note', '90', '1'], ['note', '73', '1']))).toBeNull()
-    expect(songMelody(song(['note', '71', '1']))).toBeNull()
+    expect(songMelody(song(['note', '71', '1'], ['note', '80', '1'], ['note', '73', '1']))).toBeNull()
+    expect(songMelody(song(['note', '72', '1'], ['note', '97', '1'], ['note', '73', '1']))).toBeNull()
+    expect(songMelody(song(['note', '72', '1']))).toBeNull()
     expect(songMelody(song(...Array.from({ length: 17 }, () => ['note', '80', '1'])))).toBeNull()
-    expect(songMelody({ ...song(['note', '71', '1'], ['note', '72', '1'], ['note', '73', '1']), kind: 1 })).toBeNull()
+    expect(songMelody({ ...song(['note', '74', '1'], ['note', '72', '1'], ['note', '73', '1']), kind: 1 })).toBeNull()
   })
 })
 
-describe('the notes under a hand', () => {
-  it('reach all nineteen, each on one pad with or without the sharp', () => {
-    const reached = new Set(PADS.flatMap((p) => [padNote(p, false), padNote(p, true)]).filter((n) => n !== null))
-    expect([...reached].sort((a, b) => a - b)).toEqual(Array.from({ length: HIGHEST - LOWEST + 1 }, (_, i) => LOWEST + i))
-    for (let n = LOWEST; n <= HIGHEST; n++) { const { pad, sharp } = padOf(n); expect(padNote(PADS[pad], sharp)).toBe(n) }
-    // E sharp is F, B sharp is C, and there is no F sharp 6.
-    expect(padNote(PADS[3], true)).toBe(PADS[4].midi)
-    expect(padNote(PADS[7], true)).toBe(PADS[8].midi)
-    expect(padNote(PADS[11], true)).toBeNull()
-    expect([71, 73, 89].map(noteName)).toEqual(['B4', 'C♯5', 'F6'])
-  })
-
-  it('the sharp raises one note when tapped, every note while held, and none when tapped twice', () => {
-    const tapped = sharpUp(sharpDown(NO_SHARP))
-    expect(sharpOn(tapped)).toBe(true)
-    expect(sharpOn(sharpPlayed(tapped))).toBe(false)
-    expect(sharpOn(sharpUp(sharpDown(tapped)))).toBe(false)
-    const held = sharpPlayed(sharpPlayed(sharpDown(NO_SHARP)))
-    expect(sharpOn(held)).toBe(true)
-    expect(sharpOn(sharpUp(held))).toBe(false)
-    // Shift, held and let go with nothing played, leaves nothing on.
-    expect(sharpOn(shiftUp(sharpDown(NO_SHARP)))).toBe(false)
+describe('its notes', () => {
+  it('are the Voidsiren’s twenty-five, named and coloured as they are there', () => {
+    expect([LOWEST, HIGHEST]).toEqual([TINE, TINE + TINES - 1])
+    expect([72, 73, 96].map(noteName)).toEqual(['C5', 'C♯5', 'C7'])
+    for (let n = LOWEST; n <= HIGHEST; n++) expect(noteColour(n)).toBe(colourOf(n - TINE))
   })
 })

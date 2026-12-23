@@ -20,11 +20,14 @@ import { Delete, Eraser, ListMusic, Volume2 } from 'lucide-react'
 import { resumeAudio } from '../../lib/audioContext'
 import { MAX_NOTES, MELODY_REQUIRES, MIN_NOTES, melodyText } from '../../lib/melody/format'
 import { melodiesOf, publicSongs, songIdIn } from '../../lib/melody/songs'
-import { playNote } from '../../lib/melody/voice'
 import { melodySealing } from '../../store/melodySeal'
 import type { KeptMelody } from '../../store/melodyKept'
 import type { ChestLock } from '../../store/useShards'
-import { MelodyMarks, MelodyPads } from './MelodyPads'
+import { LOWEST } from '../../lib/voidsiren/notes'
+import { VoidsirenPads } from '../../terrain/voidsiren/VoidsirenPads'
+import { useNoteKeys } from './keyboard'
+import { MelodyMarks } from './MelodyMarks'
+import { playTine, useTines } from './tines'
 import { playbackTimes, usePlayback } from './usePlayback'
 import { tuneLine } from './tuneLine'
 
@@ -37,7 +40,9 @@ export const PUBLIC_LINE = 'This song is public. Others may know it.'
 export const NO_SONG = 'No song at that link.'
 export const NO_SONGS = 'The songs did not load. Try again.'
 
-export function MelodyLockPicker({ lock, kept, holds, onLock }: {
+export function MelodyLockPicker({ playable = true, lock, kept, holds, onLock }: {
+  /** Whether a new tune can be played here (store/voidsirenRule.ts). */
+  playable?: boolean
   /** The tune in the draft, or the melody lock it stands under. */
   lock: ChestLock | null
   /** What this device keeps of the lock it stands under, when it stands under one. */
@@ -60,6 +65,8 @@ export function MelodyLockPicker({ lock, kept, holds, onLock }: {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const playback = usePlayback()
   const { stop } = playback
+  const light = useRef<((note: number) => void) | null>(null)
+  useTines()
 
   useEffect(() => {
     let on = true
@@ -74,7 +81,7 @@ export function MelodyLockPicker({ lock, kept, holds, onLock }: {
   }
   const hear = (n: readonly number[], g?: readonly number[]): void => {
     resumeAudio()
-    playback.start(n, playbackTimes(n.length, g), (midi) => playNote(midi))
+    playback.start(n, playbackTimes(n.length, g), (midi) => { playTine(midi); light.current?.(midi - LOWEST) })
   }
   const quiet = (): void => {
     if (timer.current) clearTimeout(timer.current)
@@ -94,6 +101,10 @@ export function MelodyLockPicker({ lock, kept, holds, onLock }: {
     // Stopped: heard back once, as it will open.
     if (n.length >= MIN_NOTES) timer.current = setTimeout(() => hear(n, g), PLAY_BACK_AFTER_MS)
   }
+  // The keys play the pads that show.
+  const full = notes.length >= MAX_NOTES
+  const play = (tine: number): void => { if (!full) { playTine(LOWEST + tine); note(LOWEST + tine) } }
+  useNoteKeys((tine) => { if (!full) { play(tine); light.current?.(tine) } }, fresh || !standing)
   const takeBack = (): void => { quiet(); give(notes.slice(0, -1), gaps.slice(0, -1)) }
   const clear = (): void => { quiet(); give([], []) }
 
@@ -129,7 +140,7 @@ export function MelodyLockPicker({ lock, kept, holds, onLock }: {
         {tune && <MelodyMarks notes={tune} places={tune.length} sounding={playback.index} />}
         <div className="compose__row">
           {tune && <button type="button" className="chest__act" onClick={() => hear(tune, kept?.gaps)}><Volume2 size={12} aria-hidden="true" /> HEAR IT</button>}
-          {melodySealing() && <button type="button" className="chest__act" onClick={() => { quiet(); setFresh(true); onLock(null) }}>NEW MELODY</button>}
+          {melodySealing() && <button type="button" className="chest__act" disabled={!playable} onClick={() => { quiet(); setFresh(true); onLock(null) }}>NEW MELODY</button>}
         </div>
       </div>
     )
@@ -149,7 +160,7 @@ export function MelodyLockPicker({ lock, kept, holds, onLock }: {
           {standing && <button type="button" className="chest__act" onClick={() => { quiet(); setNotes([]); setGaps([]); setFresh(false); onLock(standing) }}>KEEP THE OLD ONE</button>}
         </span>
       </div>
-      <MelodyPads onNote={note} lit={playback.lit} disabled={notes.length >= MAX_NOTES} />
+      <VoidsirenPads onNote={play} light={light} disabled={full} />
       {/* Always its height, so a line that comes or goes moves nothing. */}
       <span className="lock__melody-line" role="status">{line ?? '\u00a0'}</span>
     </div>

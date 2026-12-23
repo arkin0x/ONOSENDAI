@@ -175,6 +175,25 @@ export function openedContents(opened: Record<string, ChestEntry[]>, me: string,
   return openedByHand(me, chestId, lock) ? opened[openedKey(me, chestId)] ?? null : null
 }
 
+/**
+ * What opens it was found (a melody played right), and it opens in a moment: kept now, so a page closed before then
+ * finds it open. On the disk only: here it is still shut, and its first opening still to be seen (rememberOpened).
+ */
+export function keepOpened(me: string, chestId: string, lock: string): void {
+  keptIds()
+  const all = readStored()
+  if ((all[me] ?? []).includes(keptAs(chestId, lock))) return
+  all[me] = [...(all[me] ?? []).filter((e) => !keptFor(e, chestId)), keptAs(chestId, lock)].slice(-OPENED_MAX)
+  try { localStorage.setItem(OPENED_KEY, JSON.stringify(all)) } catch { /* no room: its melody is asked for again */ }
+}
+
+/** Shut to this identity again, as if it was never opened here: the preview's test chest and test door, at each visit (store/melodyStart.ts). */
+export function forgetOpened(me: string, chestId: string, lock: string): void {
+  change(me, (ids) => ids.filter((e) => !keptFor(e, chestId)))
+  shutInSession(me, [chestId])
+  if (closedByMe(me, chestId, lock)) { const { shut: _shut, ...open } = closedRecord(me, chestId)!; void writeClosed([open]) }
+}
+
 /** OPEN opened it: what was inside, for the session, and its id with its lock, kept, so a reload opens it again. A close before is undone. */
 export function rememberOpened(me: string, chestId: string, lock: string, contents: ChestEntry[]): void {
   // Closed with CLOSE before: open now. What is still to close below it stays so (store/closedDoors).

@@ -33,7 +33,7 @@ export function ToastChip(): JSX.Element | null {
 
   if (!toast) return null
   return (
-    <div className={`hyperbar hyperbar--found hyperbar--toast${toast.mark === 'build' ? ' hyperbar--buildtoast' : toast.mark === 'walk' ? ' hyperbar--buildtoast hyperbar--walktoast' : toast.mark === 'place' || toast.mark === 'goal' || toast.mark === 'block' || toast.mark === 'device' || toast.mark === 'hiding' || toast.mark === 'hidden' ? ' hyperbar--buildtoast' : toast.mark === 'unhidden' ? ' hyperbar--buildtoast hyperbar--unhiddentoast' : toast.mark === 'signer' ? ' hyperbar--buildtoast hyperbar--signertoast' : ''}`} role={toast.held ? undefined : 'status'} aria-live={toast.held ? 'off' : undefined} onClick={() => useToast.getState().dismiss()} title="Tap to dismiss">
+    <div className={`hyperbar hyperbar--found hyperbar--toast${toast.mark === 'build' ? ' hyperbar--buildtoast' : toast.mark === 'walk' ? ' hyperbar--buildtoast hyperbar--walktoast' : toast.mark === 'place' || toast.mark === 'goal' || toast.mark === 'block' || toast.mark === 'device' || toast.mark === 'hiding' || toast.mark === 'hidden' ? ' hyperbar--buildtoast' : toast.mark === 'unhidden' ? ' hyperbar--buildtoast hyperbar--unhiddentoast' : toast.mark === 'signer' ? ' hyperbar--buildtoast hyperbar--signertoast' : ''}`} data-mark={toast.mark} role={toast.held ? undefined : 'status'} aria-live={toast.held ? 'off' : undefined} onClick={() => useToast.getState().dismiss()} title="Tap to dismiss">
       {toast.mark === 'build'
         ? <Wrench className="toast__build" size={16} strokeWidth={2.25} aria-hidden />
         : toast.mark === 'walk'

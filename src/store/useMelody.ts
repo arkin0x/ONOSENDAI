@@ -1,6 +1,6 @@
 /**
  * useMelody.ts: the melody lock being played at, if any: OPEN on such a chest
- * or door puts its card away and brings the notes up (hud/melody/MelodyBar).
+ * or door puts its card away and brings the notes up (hud/melody/MelodyBar.tsx).
  *
  * What is played there stays there. Nothing in this file, the bar or the keys
  * sends an event, and the notes are not kept unless they open the lock.
@@ -21,6 +21,10 @@ export interface MelodyAt {
   locationKey: () => Promise<Uint8Array>
   /** Whether you stand where it answers. Asked before every try. */
   here: () => boolean
+  /** The time between its notes, ms, from inside what it seals, for the secret the melody made; null when it holds none. */
+  rhythm?: (secretHex: string) => number[] | null
+  /** A door's: its room's key, found with the secret the melody made, saved before the door opens. Rejects when it is not. */
+  keep?: (secretHex: string) => Promise<void>
   /** Open it with the key the melody made. */
   open: (key: OpeningKey) => Promise<void>
   /** Its card, to come back to when the notes are put away unplayed. */

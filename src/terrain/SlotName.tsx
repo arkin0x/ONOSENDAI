@@ -20,6 +20,7 @@ import { useShards } from '../store/useShards'
 import { heldAt } from '../lib/terrain/hotbarSlots'
 import { isAurora, isCompiler, isPod, isQuarry, type Inventory } from '../lib/terrain/terrainDb'
 import { flareBlockOfSlot, isFlareSlot } from '../lib/flare/flareItem'
+import { VOIDSIREN_NAME, isVoidsiren } from '../lib/voidsiren/item'
 import { blockName } from '../lib/terrain/blocks'
 import { shipByItem } from '../lib/ships/shipDef'
 import { resolveHeld } from '../store/hotbarPlace'
@@ -40,6 +41,7 @@ export function slotName(inv: Inventory, i: number): string | null {
   if (isQuarry(id)) return 'Quarry Charges'
   if (isPod(id)) return 'The Swarm Pod'
   if (isAurora(id)) return 'The Aurora'
+  if (isVoidsiren(id)) return VOIDSIREN_NAME
   // A ship by its own name alone (owner, 2026-12-22: "it should say Sailfin or Skiff").
   const ship = shipByItem(id)
   if (ship) return ship.name.replace(/^The /, '')

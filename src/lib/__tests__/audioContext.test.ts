@@ -6,13 +6,14 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { audioContext, audioRunning, forgetAudioContext, onAudioContext, wantSound } from '../audioContext'
+import { LARGER_RESERVE, audioContext, audioRunning, forgetAudioContext, onAudioContext, wantSound } from '../audioContext'
 
 class FakeContext extends EventTarget {
   static made = 0
   state: 'suspended' | 'running' = 'suspended'
   resumes = 0
-  constructor() { super(); FakeContext.made++ }
+  static asked: unknown[] = []
+  constructor(...a: unknown[]) { super(); FakeContext.made++; FakeContext.asked = a }
   async resume(): Promise<void> { this.resumes++; this.state = 'running'; this.dispatchEvent(new Event('statechange')) }
 }
 
@@ -33,6 +34,23 @@ describe('the one audio context', () => {
     FakeContext.made = 0
     expect(audioContext()).toBe(audioContext())
     expect(FakeContext.made).toBe(1)
+  })
+
+  it('keeps the browser\'s own reserve, but for the test on a preview build', () => {
+    const at = (host: string, env: string, search: string): unknown[] => {
+      forgetAudioContext()
+      vi.stubEnv('DEV', false); vi.stubEnv('VITE_VERCEL_ENV', env)
+      const location = { hostname: host, search }
+      vi.stubGlobal('location', location)
+      vi.stubGlobal('window', Object.assign(fakeWindow(), { location }))
+      audioContext()
+      vi.unstubAllEnvs()
+      return FakeContext.asked
+    }
+    expect(at('localhost', 'preview', '?voidsiren=1&sound=b')).toEqual([{ latencyHint: LARGER_RESERVE }])
+    expect(at('localhost', 'preview', '?voidsiren=1&sound=a')).toEqual([])
+    expect(at('localhost', 'preview', '')).toEqual([])
+    expect(at('www.onosendai.tech', 'production', '?sound=b')).toEqual([])
   })
 
   it('is resumed by the next tap after sound is wanted, never by typing in a field, and then stops listening', async () => {

@@ -6,15 +6,10 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Lit } from './MelodyPads'
-
-/** A note's length when no rhythm was kept, and the bounds a kept one is played within: a long think is not a rest. */
-const EVEN_MS = 300
-const MIN_GAP_MS = 90
-const MAX_GAP_MS = 1200
+import { EVEN_MS, MAX_GAP_MS, MIN_GAP_MS } from '../../lib/melody/rhythm'
 
 /** When each note sounds, ms from the first. */
-export function playbackTimes(count: number, gaps?: readonly number[]): number[] {
+export function playbackTimes(count: number, gaps?: readonly number[] | null): number[] {
   const out = [0]
   for (let i = 1; i < count; i++) {
     const g = gaps && gaps.length === count - 1 ? Math.min(MAX_GAP_MS, Math.max(MIN_GAP_MS, gaps[i - 1])) : EVEN_MS
@@ -22,6 +17,9 @@ export function playbackTimes(count: number, gaps?: readonly number[]): number[]
   }
   return out.slice(0, count)
 }
+
+/** A note lit as a melody is played back; `n` moves with each one, so the same note twice lights twice. */
+export interface Lit { midi: number; n: number }
 
 export interface Playback {
   /** The note sounding now, for the pads. */

@@ -17,6 +17,7 @@ import { AddEquation, CanvasTexture, Color, ConstantAlphaFactor, CustomBlending,
 import { noteHue } from '../lib/melody/keys'
 import { useMelody } from '../store/useMelody'
 import { noteLight } from '../store/melodyLight'
+import { lockStands } from './lockFrame'
 
 /** How long a note's light lasts, ms: about the glass tone's own length. */
 export const LIGHT_MS = 900
@@ -56,18 +57,20 @@ function softTexture(): Texture | null {
   return soft
 }
 
-export function MelodyLight({ id }: { id: string }): JSX.Element | null {
+/** `foot` and `head`: how low and how high it reaches while it is shut. */
+export function MelodyLight({ id, foot, head }: { id: string; foot: number; head: number }): JSX.Element | null {
   const on = useMelody((s) => s.at?.id === id)
-  return on ? <Light id={id} /> : null
+  return on ? <Light id={id} foot={foot} head={head} /> : null
 }
 
-function Light({ id }: { id: string }): JSX.Element {
+function Light({ id, foot, head }: { id: string; foot: number; head: number }): JSX.Element {
   const sprite = useRef<Sprite>(null)
   const map = useMemo(() => softTexture() ?? undefined, [])
   const colour = useMemo(() => new Color(), [])
   useFrame(() => {
     const s = sprite.current
     if (!s) return
+    if (s.parent) lockStands(s.parent, foot, head)
     const l = noteLight()
     const level = l && l.id === id ? lightLevel(performance.now() - l.at) : 0
     s.visible = level > 0

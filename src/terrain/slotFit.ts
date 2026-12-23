@@ -21,6 +21,13 @@ const MOST = 3
 const ALPHA = 12
 
 const kept = new Map<string, SlotFit | null>()
+/** How much of a square on the shape's longest side the shape itself fills, by picture address. */
+const ink = new Map<string, number>()
+/** Under this a shape is a hair or a few specks in a slot: nobody could read it there. */
+const LEAST_INK = 0.1
+
+/** Whether a flat shape can be made out in a slot, once its picture was measured (measureFit); true until then. */
+export const readsInSlot = (src: string): boolean => (ink.get(src) ?? 1) >= LEAST_INK
 
 /** How to fit the shape in an image of `w` by `h` whose opaque pixels span the box [x0, x1) x [y0, y1); null for none. */
 export function fitOf(w: number, h: number, x0: number, y0: number, x1: number, y1: number): SlotFit | null {
@@ -31,29 +38,38 @@ export function fitOf(w: number, h: number, x0: number, y0: number, x1: number, 
   return { scale, x: ((w / 2 - (x0 + x1) / 2) / w) * 100, y: ((h / 2 - (y0 + y1) / 2) / h) * 100 }
 }
 
-/** The fit of a loaded image, from its opaque pixels; null when it cannot be read or holds nothing. */
+/** The side of the small copy a picture is measured on. */
+const MEASURE_PX = 64
+
+/** The fit of a loaded image, from its opaque pixels on a small copy; null when it cannot be read or holds nothing. */
 export function measureFit(img: HTMLImageElement): SlotFit | null {
-  const w = img.naturalWidth
-  const h = img.naturalHeight
-  if (!w || !h) return null
+  if (!img.naturalWidth || !img.naturalHeight) return null
+  const small = Math.min(1, MEASURE_PX / Math.max(img.naturalWidth, img.naturalHeight))
+  const w = Math.max(1, Math.round(img.naturalWidth * small))
+  const h = Math.max(1, Math.round(img.naturalHeight * small))
   try {
     const c = document.createElement('canvas')
     c.width = w
     c.height = h
     const g = c.getContext('2d', { willReadFrequently: true })
     if (!g) return null
-    g.drawImage(img, 0, 0)
+    g.imageSmoothingQuality = 'high'
+    g.drawImage(img, 0, 0, w, h)
     const px = g.getImageData(0, 0, w, h).data
-    let x0 = w, y0 = h, x1 = 0, y1 = 0
+    let x0 = w, y0 = h, x1 = 0, y1 = 0, n = 0
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
-        if (px[(y * w + x) * 4 + 3] < ALPHA) continue
+        const a = px[(y * w + x) * 4 + 3]
+        if (a < ALPHA) continue
+        // By how opaque it is: on the small copy a hair is a faint pixel, not a whole one.
+        n += a / 255
         if (x < x0) x0 = x
         if (x >= x1) x1 = x + 1
         if (y < y0) y0 = y
         if (y >= y1) y1 = y + 1
       }
     }
+    if (n > 0) ink.set(img.src, n / Math.max(x1 - x0, y1 - y0) ** 2)
     return fitOf(w, h, x0, y0, x1, y1)
   } catch {
     return null

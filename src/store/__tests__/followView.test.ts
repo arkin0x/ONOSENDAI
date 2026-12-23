@@ -47,6 +47,12 @@ import { applyArrivalMode } from '../arrivalMode'
 import { heldLevel, holdReleaseAll, holdStart, holding, stickHold } from '../walkHold'
 import { walkInputOpen } from '../walkInput'
 import { FOLLOW_STICK, FOLLOW_ZOOM_MAX } from '../../lib/followSettings'
+import { walkFacing } from '../../lib/walkEye'
+import { takeWalkLookRad } from '../../lib/walkLook'
+import { StickTracker } from '../../lib/walkStick'
+import { walkKeyDown } from '../../hooks/useKeyboard'
+import { useFluidWalk } from '../fluidSwitch'
+import { resetFluid, tickFluid } from '../walkFluid'
 
 const S = () => useCyberspace.getState()
 const chain = () => ({ events: S().events.length, position: { ...S().position }, cursor: { ...S().cursor } })
@@ -71,7 +77,7 @@ beforeEach(async () => {
   vi.mocked(postProof).mockClear()
   vi.mocked(publishMany).mockClear()
 })
-afterEach(() => { holdReleaseAll(); useFollowView.setState({ on: false, outside: false, away: false }); FOLLOW_STICK.turns = true; useWalk.setState({ riding: false, falling: false, rideHops: 0 }) })
+afterEach(() => { holdReleaseAll(); useFollowView.setState({ on: false, outside: false, away: false }); FOLLOW_STICK.turns = false; useWalk.setState({ riding: false, falling: false, rideHops: 0 }) })
 
 describe('in', () => {
   it('VIEW from GO is behind you: GO goes on, at the controls, and nothing is moved or sent', () => {
@@ -331,32 +337,121 @@ describe('RECALL', () => {
 })
 
 describe('the stick', () => {
-  it('sideways steps you in GO, and turns you from behind, the walk keeping its forward share', () => {
+  it('sideways steps you from behind as it does in GO, and turns nobody; a still thumb goes on through VIEW', () => {
     stickHold({ fwd: 0.6, strafe: 0.8, mag: 1 }, { fwd: 1, strafe: 1 })
-    expect(heldLevel().strafe).toBeGreaterThan(0)
-    expect(steerNow()).toBe(0)
-    // A still thumb goes on as what sideways now is.
+    const go = heldLevel()
+    expect(go.strafe).toBeGreaterThan(0)
     pressView()
+    expect(following()).toBe(true)
+    expect(heldLevel()).toEqual(go)
+    expect(steerNow()).toBe(0)
+    pressView()
+    expect(heldLevel()).toEqual(go)
+  })
+  it('or turns you from behind, the walk keeping its forward share, by its one setting', () => {
+    FOLLOW_STICK.turns = true
+    pressView()
+    stickHold({ fwd: 0.6, strafe: 0.8, mag: 1 }, { fwd: 1, strafe: 1 })
     expect(heldLevel().strafe).toBe(0)
     expect(heldLevel().fwd).toBeGreaterThan(0)
     expect(steerNow()).toBeCloseTo(0.8)
-    pressView()
-    expect(heldLevel().strafe).toBeGreaterThan(0)
-    expect(steerNow()).toBe(0)
-  })
-  it('or steps you sideways from behind too, by its one setting', () => {
-    FOLLOW_STICK.turns = false
-    pressView()
-    stickHold({ fwd: 0, strafe: 1, mag: 1 }, { fwd: 0, strafe: 1 })
-    expect(heldLevel().strafe).toBeGreaterThan(0)
-    expect(steerNow()).toBe(0)
-  })
-  it('straight sideways turns in place', () => {
-    pressView()
     stickHold({ fwd: 0, strafe: -1, mag: 1 }, { fwd: 0, strafe: -1 })
     expect(steerNow()).toBe(-1)
     expect(holding()).toBe(false)
     stickHold({ fwd: 0, strafe: 0, mag: 0 }, null)
     expect(steerNow()).toBe(0)
   })
+})
+
+/**
+ * Owner, 2026-12-23: "the movement pad in third person doesn't strafe left and right. It turns you left and right. It
+ * should strafe you." One push of the pad, or one key, takes you the same way at the same speed in GO and in VIEW.
+ */
+describe('a push of the pad moves you the same in GO and behind you in VIEW', () => {
+  const DEGREES = [0, 30, 45, 90, 135, 200, 315]
+  /** Pushes from the pad's middle, in its pixels (down is +y), its reach 50. */
+  const PUSHES: Array<[string, number, number]> = [
+    ['left', -50, 0], ['right', 50, 0], ['forward and left', -36, -36], ['forward and right', 36, -36], ['back and left', -36, 36], ['back and right', 36, 36], ['a little left', -20, 0],
+  ]
+  let clock = 5_000_000
+
+  function face(deg: number): void {
+    const r = (deg * Math.PI) / 180
+    walkFacing.forward = { x: Math.sin(r), y: 0, z: -Math.cos(r) }
+    walkFacing.right = { x: Math.cos(r), y: 0, z: Math.sin(r) }
+    walkFacing.valid = true
+  }
+  /** A second of `hold` from the spawn, looking `deg`, in GO or VIEW: how far it took you, in gibsons, forward and right of where you look. */
+  async function gone(behind: boolean, deg: number, hold: () => void): Promise<{ fwd: number; right: number }> {
+    holdReleaseAll()
+    useWalk.getState().exit()
+    await placeSpawn()
+    S().cancel()
+    enterTerrainMode({ noFall: true })
+    useWalk.getState().setGravity(false)
+    if (behind !== following()) pressView()
+    expect(following()).toBe(behind)
+    resetFluid()
+    face(deg)
+    const from = { ...S().cursor }
+    const looked = JSON.stringify(walkFacing)
+    hold()
+    for (let t = 0; t < 1000; t += 20) { clock += 20; vi.advanceTimersByTime(20); tickFluid(clock) }
+    // Nothing of it turned you.
+    expect(steerNow()).toBe(0)
+    expect(takeWalkLookRad(1)).toEqual([0, 0])
+    expect(JSON.stringify(walkFacing)).toBe(looked)
+    holdReleaseAll()
+    const to = S().cursor
+    const x = Number(to.x - from.x), z = Number(to.z - from.z)
+    expect(to.y).toBe(from.y)
+    const { forward: f, right: r } = walkFacing
+    return { fwd: x * f.x + z * f.z, right: x * r.x + z * r.z }
+  }
+  const push = (dx: number, dy: number) => (): void => {
+    const pad = new StickTracker(() => 50)
+    pad.down(1, 100, 100)
+    const s = pad.move(1, 100 + dx, 100 + dy)!
+    stickHold(s.vec, s.dir)
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+    vi.spyOn(performance, 'now').mockImplementation(() => clock)
+  })
+  afterEach(() => {
+    holdReleaseAll()
+    useWalk.getState().exit()
+    useFluidWalk.setState({ on: true, paused: false })
+    walkFacing.valid = false
+    resetFluid()
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  for (const fluid of [true, false]) {
+    it.each(PUSHES)(`%s, ${fluid ? 'gliding' : 'a step at a time'}`, async (_what, dx, dy) => {
+      useFluidWalk.setState({ on: fluid, paused: false })
+      for (const deg of DEGREES) {
+        const go = await gone(false, deg, push(dx, dy))
+        const view = await gone(true, deg, push(dx, dy))
+        expect(view, `looking ${deg}`).toEqual(go)
+        // And that is sideways, the way the pad was pushed.
+        expect(Math.sign(Math.round(view.right)), `looking ${deg}`).toBe(Math.sign(dx))
+        if (dy !== 0) expect(Math.sign(Math.round(view.fwd)), `looking ${deg}`).toBe(Math.sign(-dy))
+        // A step at a time goes along the nearest axis (lib/walkSlide.ts), so up to 45 degrees off the pure side.
+        else expect(Math.abs(view.fwd), `looking ${deg}`).toBeLessThan(fluid ? 1.5 : Math.abs(view.right) + 0.01)
+      }
+    })
+    it.each([['KeyA', -1], ['KeyD', 1]] as const)(`%s, ${fluid ? 'gliding' : 'a step at a time'}`, async (code, side) => {
+      useFluidWalk.setState({ on: fluid, paused: false })
+      const press = (): void => { walkKeyDown({ code, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, preventDefault: () => {} }) }
+      for (const deg of DEGREES) {
+        const go = await gone(false, deg, press)
+        const view = await gone(true, deg, press)
+        expect(view, `looking ${deg}`).toEqual(go)
+        expect(Math.sign(Math.round(view.right)), `looking ${deg}`).toBe(side)
+      }
+    })
+  }
 })

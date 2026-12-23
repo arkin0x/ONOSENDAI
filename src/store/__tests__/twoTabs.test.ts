@@ -152,7 +152,7 @@ const emptied = async (t: Tab): Promise<void> => { for (const c of [A, B, C, D])
 /** Every timer started here. A page that is closed takes its timers with it; the pages of a test end with the test, or they would work on beside every later one. */
 const timers = new Set<ReturnType<typeof setTimeout>>()
 for (const name of ['setTimeout', 'setInterval'] as const) {
-  const start = globalThis[name] as (...a: unknown[]) => ReturnType<typeof setTimeout>
+  const start = globalThis[name] as unknown as (...a: unknown[]) => ReturnType<typeof setTimeout>
   globalThis[name] = ((...a: unknown[]) => { const t = start(...a); timers.add(t); return t }) as never
 }
 const endPages = (): void => { for (const t of timers) clearTimeout(t); timers.clear() }

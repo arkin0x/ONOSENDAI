@@ -13373,11 +13373,15 @@ a.feed__act { text-decoration: none; }
   -webkit-user-select: none;
 }
 .walkside .touchpad__key { position: absolute; touch-action: none; }
-/* While the ghost block's distance shows (terrain/AirStepper.tsx), the box's foot, empty under DOWN, lets go of the
-   touches there: on a phone held upright it lay over the distance's own (owner, 2026-12-23: "I have to touch in the
-   corner of the air place button to turn it on or off"). The rest of the box still takes the touches that miss a key. */
+/* While the ghost block's distance shows (terrain/AirStepper.tsx), the box lets go of the touches on it: on a phone held
+   upright its foot, empty under DOWN, lay over the distance's own (owner, 2026-12-23: "I have to touch in the corner of
+   the air place button to turn it on or off"). The distance is as wide as the box or wider, so only its top edge counts
+   (--air-over: how far that stands over the box's own bottom; its places are at .terrain-tools__slot--air, below). All
+   over it the box still takes the touches that miss a key. */
 .app:has(.terrain-tools__slot--air:not(.is-off)) .walkside { pointer-events: none; }
-.app:has(.terrain-tools__slot--air:not(.is-off)) .walkside::before { content: ''; position: absolute; inset: 0 0 calc(var(--gravity-h) + var(--arc-gap)); pointer-events: auto; }
+.app:has(.terrain-tools__slot--air:not(.is-off)) .walkside::before { content: ''; position: absolute; inset: 0 0 var(--air-over); pointer-events: auto;
+  --air-over: max(0px, var(--tools-bottom, 0px) + 44px - clamp(0px, 1000 * var(--air-room, -1px), var(--tools-bottom, 0px) - var(--hotbar-bottom, 0px)) - var(--walkside-bottom) - var(--walkside-lift) - var(--air-raise, 0px));
+}
 :where(.walkside > .touchpad__key) { pointer-events: auto; }
 .walkside .touchpad__key:not(:active) {
   background-image: linear-gradient(rgba(255, 59, 107, 0.18), rgba(255, 59, 107, 0.18));

@@ -44,8 +44,8 @@ export type FillTab = Extract<BagTab, 'resources' | 'shards' | 'items' | 'bluepr
 /** ITEMS' two chips: the key items (first, and where ITEMS opens), and what was taken from chests. */
 export type ItemsChip = 'loot' | 'keys'
 
-/** BLUEPRINTS' lists. */
-export type BlueprintsList = 'mine' | 'held' | 'built' | 'archived'
+/** BLUEPRINTS' lists: what the obtained ones make, all the obtained ones, your own designs, those built, those filed away. */
+export type BlueprintsList = 'tools' | 'materials' | 'shards' | 'held' | 'mine' | 'built' | 'archived'
 
 /** SHARDS' two chips: your workshop's shards, and everyone's published ones (the feed). */
 export type ShardsSource = 'mine' | 'feed'

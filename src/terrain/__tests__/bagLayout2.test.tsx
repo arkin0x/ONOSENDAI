@@ -5,7 +5,7 @@
  * - the tabs: MINING, BLUEPRINTS, SHARDS, ITEMS, then MAKE; RESOURCES is MINING wherever it shows;
  * - MINING: TOOLS (the Compiler and the Quarry Charges, always, on the hotbar or not) over BLOCKS, each a heading;
  * - ITEMS: KEY ITEMS first, then OTHER LOOT, right under the tabs; KEY ITEMS' MINE / FEED, OTHER LOOT's kinds and
- *   BLUEPRINTS' CREATED / OBTAINED / BUILT / ARCHIVED are buttons acting as tabs in SHARDS' MINE / FEED look (ChipTabs);
+ *   BLUEPRINTS' TOOLS / MATERIALS / SHARDS / OBTAINED / MY DESIGNS / BUILT are buttons acting as tabs in SHARDS' MINE / FEED look (ChipTabs);
  * - the words gone: no "Tap a ... to equip it in slot n" or "... to place or equip it" on any tab, no name repeated
  *   and no "You didn't make this." when something is picked (the reason is PLACE's tooltip), no fade over KEY ITEMS'
  *   line;
@@ -293,7 +293,7 @@ describe('ITEMS and BLUEPRINTS: sub-tabs right under the tabs, all one pattern',
       expect(stripTabs(m, 'Kinds of loot').map(textOf)).toEqual(['ALL 2', 'MESSAGES 2'])
       expect(chipRow(m, 'Kinds of loot')).toBe(true)
       await m.press(/^BLUEPRINTS$/)
-      expect(stripTabs(m, 'Blueprints to show').map(textOf)).toEqual(['CREATED 0', 'OBTAINED 0', 'BUILT 0'])
+      expect(stripTabs(m, 'Blueprints to show').map(textOf)).toEqual(['TOOLS 0', 'MATERIALS 0', 'SHARDS 0', 'OBTAINED 0', 'MY DESIGNS 0', 'BUILT 0'])
       expect(chipRow(m, 'Blueprints to show')).toBe(true)
       await m.press(/^SHARDS$/)
       expect(chipRow(m, 'Whose shards')).toBe(true)

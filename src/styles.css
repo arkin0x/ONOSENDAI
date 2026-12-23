@@ -16834,6 +16834,18 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .chiptabs__tab > svg { flex: none; }
 .chiptabs__count { font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.6); }
 .chiptabs__tab.is-on .chiptabs__count { color: inherit; }
+/* BLUEPRINTS' six tabs (hud/blueprint/BlueprintsModal.tsx; owner, 2026-12-23): one row across the card, or on a phone two
+   rows of three of one width; never a sideways scroll. The chip's height and look, its words closer to its edges. */
+.bp-lists__tab { gap: 4px; padding: 0 2px; letter-spacing: 0; }
+.bp-lists > .bp-lists__tab { flex: 1 1 auto; }
+.bagpick > .bp-lists__tab { flex: none; padding: 0 8px; }
+@media (max-width: 519.98px) {
+  .bp-lists { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .bp-lists__tab { letter-spacing: 0.04em; }
+}
+@media (max-width: 359.98px) {
+  .bp-lists__tab { padding: 0 1px; font-size: 10px; letter-spacing: 0; }
+}
 /* FEED (hud/StashModals.tsx BagFeed, the Shard Feed's body): the feed's own list is what scrolls, filling the room under
    the bar (its observer reads more as its end comes near), its REFRESH and EXPLAIN under it. */
 .bagshards--feed .bagshards__scroll { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; -webkit-mask-image: none; mask-image: none; }

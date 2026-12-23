@@ -194,7 +194,7 @@ afterEach(() => {
 })
 
 describe('DELETE is only on an archived row, and refused when the row is not archived', () => {
-  it('CREATED, OBTAINED and BUILT rows have no DELETE; an archived row has EXAMINE, UNARCHIVE and a red DELETE', async () => {
+  it('MY DESIGNS, OBTAINED and BUILT rows have no DELETE; an archived row has EXAMINE, UNARCHIVE and a red DELETE', async () => {
     const shrine = made('Sky Shrine', SEEN_SINCE + 5, { built: 1 })
     const filed = made('Low Gate', SEEN_SINCE + 4, { archived: ARCHIVED_AT })
     hold([shrine, filed])
@@ -276,7 +276,7 @@ describe('the game\'s own cards are never deleted', () => {
 })
 
 describe('the confirmation names the blueprint and says what is lost', () => {
-  it('your own (CREATED), made in LOCAL: its arrangement and key go, copies in the world stay, this is the only copy', async () => {
+  it('your own (MY DESIGNS), made in LOCAL: its arrangement and key go, copies in the world stay, this is the only copy', async () => {
     const filed = made('Watchtower', SEEN_SINCE + 4, { archived: ARCHIVED_AT, published: false })
     hold([filed])
     const m = await openArchived()
@@ -362,7 +362,7 @@ describe('DELETE FOREVER', () => {
     await settled()
     expect(m.buttons(/^UNDO$/)).toHaveLength(0)
     expect(m.buttons(/^ARCHIVED/)).toHaveLength(0)
-    expect(m.buttons(/^CREATED 1$/)).toHaveLength(1)
+    expect(m.buttons(/^MY DESIGNS 1$/)).toHaveLength(1)
     await m.unmount()
   })
 

@@ -11,7 +11,7 @@
  * - the compass turned to look from the sun puts the black sun at its centre.
  */
 import { describe, expect, it } from 'vitest'
-import { axisGrid, buriedCells, drawCompass, drawIso, drawSection, enclosedEmpty, hasInterior, isoHit, isoLayout, isoOrder, isoPoint, showsCutaway, SUN_CORE, type TileImages } from '../draw'
+import { axisGrid, buriedCells, drawCompass, drawIso, drawSection, enclosedEmpty, hasInterior, isoCanvas, isoHit, isoLayout, isoPad, isoOrder, isoPoint, showsCutaway, SUN_CORE, type TileImages } from '../draw'
 import { cellAt, cellIndex, fullView, type FinderView } from '../format'
 import { AURORA_RECIPE, GLOWCORE } from '../../aurora/auroraRecipe'
 import { GAME_GIFTS } from '../gameBlueprint'
@@ -320,5 +320,27 @@ describe('the black sun beside the isometric drawing', () => {
   it('the sun is the same size, against the drawing, for a tiny build and a big one', () => {
     const r = (s: readonly [number, number, number]): number => { const L = isoLayout(s, { x: 0, y: 0, size: 320, floor: true }); return L.sun!.r * L.u }
     expect(Math.abs(r([1, 1, 1]) - r([16, 16, 16]))).toBeLessThan(3)
+  })
+})
+
+describe('isoCanvas: the room an isometric drawing needs', () => {
+  it('keeps the build at the promised scale, inside the canvas and clear of the compass, for flat, long, tall and full shapes', () => {
+    const room = { w: 320, h: 400, maxU: 40 }, compass = 24
+    for (const size of [[1, 1, 1], [3, 3, 1], [9, 6, 14], [16, 1, 16], [16, 1, 1], [1, 1, 16], [1, 16, 1], [16, 16, 16]] as Array<[number, number, number]>) {
+      const { w, h } = isoCanvas(size, room, { exploded: 0, floor: true, compass })
+      const L = isoLayout(size, { x: 0, y: 0, size: w, height: h, exploded: 0, floor: true, compass })
+      const [sx, sy, sz] = size
+      const top = sy + (sy - 1) * L.gap
+      const pts = [0, sx].flatMap((X) => [0, top].flatMap((Y) => [0, sz].map((Z) => isoPoint(L, X, Y, Z))))
+      const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1])
+      const bw = (Math.max(...xs) - Math.min(...xs)) / L.u, bh = (Math.max(...ys) - Math.min(...ys)) / L.u
+      const promised = Math.min(room.maxU, room.w / bw, room.h / bh)
+      expect(L.u).toBeGreaterThanOrEqual(promised * 0.98)
+      expect(Math.min(...xs, ...ys)).toBeGreaterThanOrEqual(0)
+      expect(Math.max(...xs)).toBeLessThanOrEqual(w)
+      expect(Math.max(...ys)).toBeLessThanOrEqual(h)
+      const at = isoPad(w, h) + compass
+      for (const [x, y] of pts) expect(Math.hypot(x - at, y - at)).toBeGreaterThanOrEqual(compass)
+    }
   })
 })

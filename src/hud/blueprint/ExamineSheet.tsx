@@ -129,8 +129,17 @@ const VIEW_COMPASS_PX = 40
 
 const VIEW_LABEL: Record<PrizeView, string> = { x: 'from +X', y: 'from above', z: 'facing the sun', iso: 'isometric' }
 
-/** How much of the isometric drawing counts as well in sight: it may be wider than a phone. */
-const SEEN_SHARE = 0.3
+/** How much of what can be in sight at once of the isometric drawing (it may be larger than the strip) starts the layers settling. */
+const SEEN_SHARE = 0.25
+/** The observer answers only where it is told to: every twentieth of a drawing. */
+const SEEN_STEPS = Array.from({ length: 21 }, (_, i) => i / 20)
+
+type Sides = Pick<DOMRectReadOnly, 'width' | 'height'>
+/** The part in sight of a drawing, as a share of the most the strip can show of it at once: 1 on any screen when it is as far in as it goes. */
+export function shareInSight(seen: Sides, drawing: Sides, strip: Sides): number {
+  const most = Math.min(drawing.width, strip.width) * Math.min(drawing.height, strip.height)
+  return most > 0 ? (seen.width * seen.height) / most : 0
+}
 
 /** A frame of the sheet's one clock. */
 interface Frame {
@@ -349,10 +358,10 @@ export function ExamineSheet({ bp, maker, onClose, keep }: { bp: ExamineBlueprin
         if (!e) continue
         e.visible = en.isIntersecting
         // The layers start to settle once the isometric drawing is well in sight.
-        if (e.explodes && start.current === null && en.intersectionRatio >= SEEN_SHARE) start.current = now
+        if (e.explodes && start.current === null && shareInSight(en.intersectionRect, en.boundingClientRect, en.rootBounds ?? en.boundingClientRect) >= SEEN_SHARE) start.current = now
       }
       runRef.current()
-    }, { root: wrap.current, threshold: [0, SEEN_SHARE] })
+    }, { root: wrap.current, threshold: SEEN_STEPS })
     io.current = obs
     for (const cv of entries.current.keys()) obs.observe(cv)
     return () => { obs.disconnect(); io.current = null }
@@ -607,7 +616,7 @@ export function ExamineSheet({ bp, maker, onClose, keep }: { bp: ExamineBlueprin
                 <div className="bp-ex__stamps"><div className="bp-ex__stamp"><b>REV {rev}</b><span>{bp.drawnAt ? `DRAWN ${date}` : 'DRAFT'}</span></div></div>
               </section>
 
-              {/* 2. Isometric, and the three views in a column beside it (under it on a phone) */}
+              {/* 2. Isometric, and the three views side by side after it */}
               <section className="bp-ex__panel bp-ex__panel--iso">
                 <div className="bp-ex__isocol">
                   <div className="bp-ex__ph">

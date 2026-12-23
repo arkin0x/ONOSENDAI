@@ -21,7 +21,7 @@ import { GAME_GIFTS } from '../../lib/blueprint/gameBlueprint'
 import { COMPILER_GIFT, SHIP_GIFTS } from '../../lib/blueprint/gameBlueprint'
 import { SAILFIN } from '../../lib/ships/shipDef'
 import { MISSILE_BATTERY_RECIPE } from '../../lib/blueprint/recipes'
-import { BLOCK_PX, ExamineSheet, MYSTERY_PRIZE, NAME_HIDDEN, NO_PICTURES, constructionShort, constructionWords, materialsWords, prizeShort, prizeWords, type ExamineBlueprint, type ExamineMaker } from '../blueprint/ExamineSheet'
+import { BLOCK_PX, ExamineSheet, MYSTERY_PRIZE, NAME_HIDDEN, NO_PICTURES, constructionShort, constructionWords, materialsWords, prizeShort, prizeWords, shareInSight, type ExamineBlueprint, type ExamineMaker } from '../blueprint/ExamineSheet'
 
 /** Two blocks side by side, a Gridstone and a Glowcore; a finder is shown the Glowcore alone. */
 const FULL: FinderView = fullView({ size: [2, 1, 1], cells: Uint16Array.from([1, 42]) })
@@ -121,6 +121,18 @@ describe('a block is the same readable size whatever the recipe (owner, 2026-12-
       await m.unmount()
     }
     expect(sizes[1]).toEqual(sizes[0])
+  })
+})
+
+describe('the layers settle once the drawing is well in sight, on any screen', () => {
+  it('as far in as it goes counts as all of it, also where the strip is smaller than the drawing', () => {
+    const drawing = { width: 900, height: 540 }
+    for (const strip of [{ width: 552, height: 250 }, { width: 358, height: 726 }, { width: 1180, height: 525 }]) {
+      const most = { width: Math.min(drawing.width, strip.width), height: Math.min(drawing.height, strip.height) }
+      expect(shareInSight(most, drawing, strip)).toBe(1)
+      expect(shareInSight({ width: most.width / 4, height: most.height }, drawing, strip)).toBe(0.25)
+    }
+    expect(shareInSight({ width: 0, height: 0 }, { width: 0, height: 0 }, { width: 0, height: 0 })).toBe(0)
   })
 })
 

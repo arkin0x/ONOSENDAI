@@ -1028,21 +1028,29 @@ export function carryDrops(db: IDBDatabase, owner: string, gone: readonly DropLi
   })
 }
 
-/** What a smash brings back, kept while its answer is worked out (store/useQuarry.ts holdReturns): one row, never drops yet. */
-interface ReturnsRow { at: number; drops: Drop[] }
+/**
+ * What a smash brings back, kept while its answer is worked out (store/useQuarry.ts holdBack): one row, never drops yet.
+ * `named`: its page holds its name (lib/claimRow.ts) for as long as it lives, so with the name free nobody waits for it
+ * any more. An older app writes no such mark, and leaves it as it is.
+ */
+interface ReturnsRow { at: number; drops: Drop[]; named?: true }
 const returnsKey = (owner: string, key: string): string => `${owner}|returns|${key}`
 const returnsRange = (owner: string): IDBKeyRange => IDBKeyRange.bound(`${owner}|returns|`, `${owner}|returns|\uffff`)
 
-/** Keep a smash's returns until its answer: landDrops floats them, letGoReturns forgets them. */
-export function holdReturns(db: IDBDatabase, owner: string, key: string, drops: readonly Drop[], at: number): Promise<void> {
-  return inMeta(db, (store) => { store.put({ key: returnsKey(owner, key), value: { at, drops: [...drops] } satisfies ReturnsRow }) })
+/** Keep a smash's returns until its answer, in the step that takes its blocks away: landDrops floats them, letGoReturns forgets them. */
+export function putReturns(meta: IDBObjectStore, owner: string, key: string, drops: readonly Drop[], at: number, named: boolean): void {
+  meta.put({ key: returnsKey(owner, key), value: { at, drops: [...drops], ...(named ? { named: true as const } : {}) } satisfies ReturnsRow })
+}
+/** The same in a step of its own, for a field that stores no blocks. */
+export function holdReturns(db: IDBDatabase, owner: string, key: string, drops: readonly Drop[], at: number, named = false): Promise<void> {
+  return inMeta(db, (store) => putReturns(store, owner, key, drops, at, named))
 }
 
-/** Returns still waiting for their answer at `at`, the page that asked still open: no other page takes them for left (floatOldReturns). */
-export function keepReturns(db: IDBDatabase, owner: string, key: string, at: number): Promise<void> {
+/** Returns still waiting for their answer at `at`, the page that asked still open: no other page takes them for left (floatOldReturns). `named`: it holds their name now (ReturnsRow). */
+export function keepReturns(db: IDBDatabase, owner: string, key: string, at: number, named = false): Promise<void> {
   return inMeta(db, (store) => {
     const get = store.get(returnsKey(owner, key))
-    get.onsuccess = () => { const row = get.result as { key: string; value: ReturnsRow } | undefined; if (row) store.put({ ...row, value: { ...row.value, at } }) }
+    get.onsuccess = () => { const row = get.result as { key: string; value: ReturnsRow } | undefined; if (row) store.put({ ...row, value: { ...row.value, at, ...(named ? { named: true } : {}) } }) }
   })
 }
 
@@ -1090,12 +1098,13 @@ export function settleSmash(db: IDBDatabase, n: SmashNote, won: boolean): Promis
 
 /**
  * Returns kept by `before` or earlier whose answer never came (the page closed first), floated: their drops become
- * rows in the same transaction. `mine` names those this page still works on. Gives the drops floated, and when the
- * oldest one left was kept (null with none).
+ * rows in the same transaction. `mine` names those this page still works on, `left` those whose page is known to be
+ * gone, however lately they were kept. Gives the drops floated, when the oldest one left was kept (null with none), and
+ * which of those left have a page that holds their name (ReturnsRow).
  */
-export function floatOldReturns(db: IDBDatabase, owner: string, before: number, now: number, mine: ReadonlySet<string>): Promise<{ drops: Drop[]; next: number | null }> {
+export function floatOldReturns(db: IDBDatabase, owner: string, before: number, now: number, mine: ReadonlySet<string>, left?: ReadonlySet<string>): Promise<{ drops: Drop[]; next: number | null; named: string[] }> {
   return inMeta(db, (store) => {
-    const out: { drops: Drop[]; next: number | null } = { drops: [], next: null }
+    const out: { drops: Drop[]; next: number | null; named: string[] } = { drops: [], next: null, named: [] }
     // Those of a smash still to be answered wait for it.
     const asked = new Set<string | undefined>()
     const notes = store.getAll(smashRange(owner))
@@ -1107,7 +1116,7 @@ export function floatOldReturns(db: IDBDatabase, owner: string, before: number, 
         if (mine.has(key)) continue
         if (asked.has(key)) { out.next = Math.min(out.next ?? now, now); continue }
         const at = typeof r.value?.at === 'number' ? r.value.at : 0
-        if (at > before) { out.next = Math.min(out.next ?? at, at); continue }
+        if (at > before && !left?.has(key)) { out.next = Math.min(out.next ?? at, at); if (r.value?.named === true) out.named.push(key); continue }
         for (const d of tidyDrops(r.value?.drops, now)) { store.put({ key: dropRowKey(owner, d), value: d }); out.drops.push(d) }
         store.delete(r.key)
       }

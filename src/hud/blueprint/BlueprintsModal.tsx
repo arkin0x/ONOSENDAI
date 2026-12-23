@@ -63,11 +63,12 @@ import {
   type FinderView, type RecordView,
 } from '../../lib/blueprint/format'
 import { takeToy } from '../../lib/blueprint/smashRun'
-import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, isGameCard, makesOf, isAuroraPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPrize, isSalvagePrize, toolWhat, toolsFirst } from '../../lib/blueprint/gameCard'
+import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, isGameCard, makesOf, isAuroraPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPrize, isSalvagePrize, isVoidsirenPrize, toolWhat, toolsFirst } from '../../lib/blueprint/gameCard'
 import { flareModel } from '../../lib/flare/flareModel'
 import { quarryModelNow, useQuarryModel } from '../../lib/blueprint/quarryModel'
 import { podModelNow, usePodModel } from '../../lib/blueprint/podModel'
 import { salvageArt } from '../../terrain/salvageArt'
+import voidsirenIcon from '../../assets/voidsiren.png'
 import { auroraModelNow, useAuroraModel } from '../../lib/aurora/auroraModel'
 import { BLUEPRINT_MARKS, blueprintMark, type BlueprintMark } from '../../lib/blueprint/itemMark'
 import type { HeldEntry } from '../../lib/terrain/hotbarSlots'
@@ -456,7 +457,7 @@ export function PrizeRow({ toy }: { toy: ToyRow }): JSX.Element {
     <li className="secrets__row held__row held__row--loot bp-items__row bp-items__row--prize" data-prize={toy.rowKey}>
       {shard
         ? <ItemThumb type="shard" shard={shard} />
-        : <Chamfer className="bp-items__thumb">{isBlockPrize(toy.prize) ? <Swatch id={toy.prize.block} size={44} /> : isSalvagePrize(toy.prize) ? <img className="terrain-kind__salvage-art" src={salvageArt(toy.prize.tier)} alt="" aria-hidden draggable={false} /> : isAuroraPrize(toy.prize) ? <Sparkles className="bp-items__tool" size={34} strokeWidth={1.5} aria-hidden /> : isPodPrize(toy.prize) || isMissilePrize(toy.prize) || isShipPrize(toy.prize) ? <Rocket className="bp-items__tool" size={34} strokeWidth={1.5} aria-hidden /> : <Hammer className="bp-items__tool" size={34} strokeWidth={1.5} aria-hidden />}</Chamfer>}
+        : <Chamfer className="bp-items__thumb">{isBlockPrize(toy.prize) ? <Swatch id={toy.prize.block} size={44} /> : isSalvagePrize(toy.prize) ? <img className="terrain-kind__salvage-art" src={salvageArt(toy.prize.tier)} alt="" aria-hidden draggable={false} /> : isVoidsirenPrize(toy.prize) ? <img className="terrain-kind__salvage-art" src={voidsirenIcon} alt="" aria-hidden draggable={false} /> : isAuroraPrize(toy.prize) ? <Sparkles className="bp-items__tool" size={34} strokeWidth={1.5} aria-hidden /> : isPodPrize(toy.prize) || isMissilePrize(toy.prize) || isShipPrize(toy.prize) ? <Rocket className="bp-items__tool" size={34} strokeWidth={1.5} aria-hidden /> : <Hammer className="bp-items__tool" size={34} strokeWidth={1.5} aria-hidden />}</Chamfer>}
       <span className="item__line held__line">
         <span className="item__name" title={toy.name}>{toy.name}</span>
         <span className="item__meta held__meta">

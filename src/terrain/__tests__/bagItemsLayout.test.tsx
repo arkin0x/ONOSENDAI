@@ -276,6 +276,33 @@ beforeAll(async () => {
 afterAll(async () => { setTerrainSession(null); await browser?.close() })
 
 describe.skipIf(!HAVE_CHROMIUM)('the BAG with its five tabs in a real browser', () => {
+  for (const [w, h] of [[390, 844], [320, 640]] as const) {
+    it(`${w}x${h}: a picked row's words and buttons, a blueprint's, a key item's and found loot's, stand as far off its right edge as its picture off its left`, async () => {
+      for (const [what, html] of [['blueprint', picked.blueprints!], ['key item', picked.items!], ['loot', refusedPick]] as const) {
+        const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true })
+        const tab = await ctx.newPage()
+        await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
+        await tab.setContent(page(html))
+        const seen = await tab.evaluate(() => {
+          const row = document.querySelector('.held__row.is-picked')!, R = row.getBoundingClientRect(), words = document.createRange()
+          const walk = document.createTreeWalker(row, NodeFilter.SHOW_TEXT), ends: number[] = []
+          while (walk.nextNode()) {
+            // A name too long for its line is cut by its own box: counted to there.
+            const own = walk.currentNode.parentElement!, cut = getComputedStyle(own).overflowX === 'hidden' ? own.getBoundingClientRect().right : Infinity
+            words.selectNodeContents(walk.currentNode)
+            for (const b of words.getClientRects()) if (b.width) ends.push(R.right - Math.min(b.right, cut))
+          }
+          const buttons = [...row.querySelectorAll('button')].map((b) => R.right - b.getBoundingClientRect().right)
+          return { left: row.querySelector('.chamfer')!.getBoundingClientRect().left - R.left, words: Math.min(...ends), buttons: Math.min(...buttons) }
+        })
+        await ctx.close()
+        expect(seen.left, `${what}: left`).toBeCloseTo(8, 0)
+        expect(seen.words, `${what}: words`).toBeGreaterThanOrEqual(7.5)
+        expect(seen.buttons, `${what}: buttons`).toBeCloseTo(8, 0)
+      }
+    }, 60_000)
+  }
+
   for (const [name, w, h, touch] of SIZES) {
     it(`${name}: five worded tabs on one line, each word whole; CREW and ADVANCED icons beside the ✕; the card still across tabs, above the hotbar`, async () => {
       const seen: Measure[] = []

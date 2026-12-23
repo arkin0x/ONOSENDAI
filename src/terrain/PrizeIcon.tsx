@@ -5,8 +5,9 @@
  * prize looks in the world (hud/blueprint/ExamineSheet.tsx). The slot is the hotbar's own, drawn small and still.
  *
  * WHAT IT SHOWS (prizeFaces), and only from what this device already has: nothing is fetched, opened or unsealed for it.
- * - The game's own: the block, tool or ship in its slot. Missiles sit on the Swarm Pod's slot and a Salvage in the bag,
- *   so neither has an icon of its own.
+ * - The game's own: the block, tool or ship in its slot. Missiles sit on the Swarm Pod's slot and a Salvage in the bag, so
+ *   neither has a slot of its own: the same frame holds the picture each already has, the missiles' from their card and a
+ *   Salvage's from the bag (owner, 2026-12-23: every blueprint shows what it makes).
  * - A shard you have by building it: that very item, as its slot shows it.
  * - A prize its maker shows in pictures: the picture in the record. An outline stays that outline, where it can be read
  *   so small.
@@ -27,23 +28,27 @@ import type { NostrEvent } from '../lib/events'
 import type { HeldItem } from '../lib/inventory'
 import type { BlueprintCard, ToyRow } from '../lib/blueprint/blueprintDb'
 import { PRIZE_VIEWS_SHOWN, type PrizeReveal, type RecordView } from '../lib/blueprint/format'
-import { AURORA_CARD_ID, COMPILER_CARD_ID, POD_CARD_ID, QUARRY_CARD_ID, isGameCard } from '../lib/blueprint/gameCard'
+import { AURORA_CARD_ID, BATTERY_CARD_ID, COMPILER_CARD_ID, MISSILE_CARD_ID, POD_CARD_ID, QUARRY_CARD_ID, SALVAGE_CARD_IDS, VOIDSIREN_CARD_ID, isGameCard } from '../lib/blueprint/gameCard'
 import { materialByCard } from '../lib/materials/materialRecipes'
 import { shipByCard } from '../lib/ships/shipDef'
+import { SALVAGE_TIERS } from '../lib/salvage/salvage'
 import { AURORA_ID, COMPILER_ID, POD_ID, QUARRY_ID } from '../lib/terrain/terrainDb'
+import { VOIDSIREN_ID } from '../lib/voidsiren/item'
 import type { HeldEntry } from '../lib/terrain/hotbarSlots'
 import { useWorkshop } from '../store/useWorkshop'
 import { ShardThumb } from '../hud/ShardThumb'
 import { ItemFace, slotKind } from './ItemFace'
 import { HeldFace, SLOT_ART_PX } from './HeldFace'
+import { salvageArt } from './salvageArt'
 import { fitStyle, readsInSlot, useSlotFit } from './slotFit'
 
-/** What stands in a prize's slot: a hotbar entry, something held, a shard waiting to be taken, the maker's own picture of it (`outline`: its silhouette alone), or not known. */
+/** What stands in a prize's slot: a hotbar entry, something held, a shard waiting to be taken, the maker's own picture of it (`outline`: its silhouette alone), the game's picture of what has no slot of its own, or not known. */
 export type PrizeFace =
   | { kind: 'entry'; id: number }
   | { kind: 'held'; e: HeldEntry }
   | { kind: 'shard'; shard: ShardModel }
   | { kind: 'picture'; src: string; outline: boolean }
+  | { kind: 'slotless'; src: string }
   | { kind: 'unknown' }
 
 /** The one face of every prize not known. */
@@ -69,6 +74,7 @@ function Face({ face }: { face: PrizeFace }): JSX.Element {
   if (face.kind === 'held') return <HeldFace e={face.e} />
   if (face.kind === 'shard') return <SlotArt of={face.shard}><ShardThumb shard={face.shard} size={SLOT_ART_PX} className="terrain-slot__thumb" /></SlotArt>
   if (face.kind === 'unknown') return <Unknown />
+  if (face.kind === 'slotless') return <img className="terrain-slot__slotless" src={face.src} alt="" draggable={false} />
   return <SlotArt of={face.outline ? face.src : face}><span className="shardthumb terrain-slot__thumb"><img src={face.src} alt="" draggable={false} /></span></SlotArt>
 }
 
@@ -77,7 +83,7 @@ function Face({ face }: { face: PrizeFace }): JSX.Element {
  * hotbar lays them out and scaled as one, with no number and no count.
  */
 export function SlotIcon({ face, size, className }: { face: PrizeFace; size: number; className?: string }): JSX.Element {
-  const kind = face.kind === 'entry' ? slotKind(face.id) : face.kind === 'unknown' ? [] : ['terrain-slot--held']
+  const kind = face.kind === 'entry' ? slotKind(face.id) : face.kind === 'unknown' ? [] : face.kind === 'slotless' ? ['terrain-slot--quarry'] : ['terrain-slot--held']
   return (
     <span className={`slot-icon${className ? ` ${className}` : ''}`} data-slot-icon={face.kind === 'entry' ? face.id : face.kind} style={{ width: size, height: size, '--slot-icon-k': size / SLOT_PX } as CSSProperties} aria-hidden>
       <span className={['terrain-slot', ...kind].join(' ')}><Face face={face} /></span>
@@ -91,7 +97,15 @@ function gameEntry(id: string | undefined): number | null {
   if (id === QUARRY_CARD_ID) return QUARRY_ID
   if (id === POD_CARD_ID) return POD_ID
   if (id === AURORA_CARD_ID) return AURORA_ID
+  if (id === VOIDSIREN_CARD_ID) return VOIDSIREN_ID
   return materialByCard(id)?.id ?? shipByCard(id)?.itemId ?? null
+}
+
+/** The picture of a game prize that has no slot of its own, by its card, or null: a Salvage's from the bag, the missiles' as their card shows them. */
+function slotlessFace(id: string, views: RecordView['views']): PrizeFace | null {
+  const tier = SALVAGE_TIERS.find((t) => SALVAGE_CARD_IDS[t] === id)
+  const src = tier ? salvageArt(tier) : id === MISSILE_CARD_ID || id === BATTERY_CARD_ID ? views.iso : undefined
+  return src ? { kind: 'slotless', src } : null
 }
 
 /** What a record itself shows of its prize: the maker's picture or outline, the corner view first; not known for a hidden or a described one. */
@@ -135,7 +149,7 @@ function builtFace(card: Pick<BlueprintCard, 'lookup' | 'record'>, items: Record
   return shard ? { kind: 'shard', shard } : null
 }
 
-/** What a card's prize is in the hotbar: for whoever holds it, and as the record alone shows it to a finder; null where a known prize has no slot of its own. */
+/** What a card's prize is in the hotbar: for whoever holds it, and as the record alone shows it to a finder; null where a known prize has no picture yet. */
 export interface PrizeFaces { holder: PrizeFace | null; finder: PrizeFace | null }
 
 export function prizeFaces(card: Pick<BlueprintCard, 'source' | 'lookup' | 'record' | 'prizeFrom'>, record: RecordView, have: { items: Record<string, HeldItem>; toys: readonly ToyRow[]; shards: ReadonlyArray<{ id: string }> }): PrizeFaces {
@@ -143,7 +157,7 @@ export function prizeFaces(card: Pick<BlueprintCard, 'source' | 'lookup' | 'reco
   if (isGameCard(card)) {
     // The beacon flare's guide keeps its prize hidden: its centre block decides which flare it is.
     const id = gameEntry(card.record.id)
-    const face: PrizeFace | null = reveal === 'hidden' ? UNKNOWN_FACE : id === null ? null : { kind: 'entry', id }
+    const face: PrizeFace | null = reveal === 'hidden' ? UNKNOWN_FACE : id === null ? slotlessFace(card.record.id, record.views) : { kind: 'entry', id }
     return { holder: face, finder: face }
   }
   const finder = shownFace(reveal, record.views)
@@ -172,7 +186,7 @@ export function useRecordFace(record: NostrEvent | undefined, read: RecordView |
   return prizeFaces(held ?? { source: 'found', lookup: read.lookup, record }, read, { items, toys, shards }).holder
 }
 
-/** The slot icon in the bottom right corner of a blueprint's picture, about a third of its side; nothing where a known prize has no slot of its own. */
+/** The slot icon in the bottom right corner of a blueprint's picture, about a third of its side; nothing where a known prize has no picture yet. */
 export function PrizeCorner({ face, size }: { face: PrizeFace | null; size: number }): JSX.Element | null {
   return face && <SlotIcon face={face} size={Math.max(16, Math.round(size * 0.36))} className="slot-icon--corner" />
 }

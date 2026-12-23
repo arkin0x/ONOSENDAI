@@ -38,6 +38,7 @@ import { mount, textOf, type Host } from '../../test/elementRoot'
 import { BlueprintExamine, BlueprintRow, cardViews } from '../blueprint/BlueprintsModal'
 import { IN_THE_HOTBAR, IN_THE_WORLD } from '../blueprint/ExamineSheet'
 import { SlotFace } from '../../terrain/SlotStrip'
+import { salvageArt } from '../../terrain/salvageArt'
 import { UNKNOWN_FACE, PrizeCorner, prizeFaces, shownFace, type PrizeFace } from '../../terrain/PrizeIcon'
 import { useBlueprints } from '../../store/useBlueprints'
 import { useInventory } from '../../store/useInventory'
@@ -66,25 +67,26 @@ const captions = (m: M): string[] => m.all().filter((h) => h.type === 'figcaptio
 const row = (card: BlueprintCard): Promise<M> => mount(createElement(BlueprintRow, { card, views: cardViews(card)! } as Parameters<typeof BlueprintRow>[0]))
 const sheet = (card: BlueprintCard): Promise<M> => mount(createElement(BlueprintExamine, { card, views: cardViews(card)!, onClose: () => {} }))
 
-/** Known prizes with no slot of their own: missiles sit on the Swarm Pod's, a Salvage in the bag. */
-const NONE = new Set(['game:missile', 'game:missile-battery', 'game:salvage-1', 'game:salvage-2', 'game:salvage-3'])
+/** Known prizes with no slot of their own: missiles sit on the Swarm Pod's, a Salvage in the bag. Each shows the picture it has. */
+const SLOTLESS = new Set(['game:missile', 'game:missile-battery', 'game:salvage-1', 'game:salvage-2', 'game:salvage-3'])
 
 describe('the hotbar icon on a blueprint', () => {
-  it('every game blueprint whose prize has a slot carries it, in the list and on the sheet; the rest carry none', async () => {
+  it('every game blueprint carries what it makes, in the list and on the sheet; one with no hotbar slot is on the sheet IN THE WORLD alone', async () => {
     const seen: string[] = []
     for (const gift of gifts()) {
       const card = await gameCard(gift)
       // The beacon flare's guide keeps its prize hidden (its centre block decides the flare): the question mark.
       const flare = gift.cardId === FLARE_CARD_ID
-      const id = flare ? 'unknown' : entryOf(card)
-      expect(id === null, gift.cardId).toBe(NONE.has(gift.cardId))
-      if (id !== null) seen.push(gift.cardId)
+      const slotless = SLOTLESS.has(gift.cardId), id = flare ? 'unknown' : slotless ? 'slotless' : entryOf(card)
+      expect(id, gift.cardId).not.toBeNull()
+      seen.push(gift.cardId)
       const r = await row(card)
-      expect(icons(r), gift.cardId).toEqual(id === null ? [] : [id])
+      expect(icons(r), gift.cardId).toEqual([id])
       await r.unmount()
       const s = await sheet(card)
-      expect(icons(s), gift.cardId).toEqual(id === null ? [] : [id])
-      expect(s.says(IN_THE_HOTBAR)).toBe(id !== null && !flare)
+      expect(icons(s), gift.cardId).toEqual(slotless ? [] : [id])
+      if (slotless) expect(captions(s), gift.cardId).toEqual([IN_THE_WORLD, 'facing the sun', 'from above', 'from +X'])
+      expect(s.says(IN_THE_HOTBAR)).toBe(!slotless && !flare)
       expect(s.says(IN_THE_WORLD)).toBe(!gift.hidePrize)
       // The count stays on it: "7 Quarry Charges".
       expect(s.says(gamePrizeName(gift.cardId))).toBe(true)
@@ -92,6 +94,16 @@ describe('the hotbar icon on a blueprint', () => {
     }
     for (const id of ['game:compiler', 'game:quarry-charge', 'game:swarm-pod', 'game:aurora', ...MATERIAL_RECIPES.map((m) => m.cardId)]) expect(seen).toContain(id)
     expect(entryOf(await gameCard(SHIP_GIFTS.find((g) => g.cardId === SAILFIN.cardId)!))).toBe(SAILFIN.itemId)
+  })
+
+  it('missiles show as their card does, a Salvage as the bag shows it, each tier its own; no pictures yet, no empty slot', async () => {
+    const face = async (id: string, views?: object): Promise<PrizeFace | null> => { const card = await gameCard(gifts().find((g) => g.cardId === id)!, views); return prizeFaces(card, cardViews(card)!.record, NOTHING).holder }
+    for (const id of ['game:missile', 'game:missile-battery']) {
+      expect(await face(id)).toEqual({ kind: 'slotless', src: PIC })
+      expect(await face(id, {})).toBeNull()
+    }
+    for (const t of [1, 2, 3] as const) expect(await face(`game:salvage-${t}`)).toEqual({ kind: 'slotless', src: salvageArt(t) })
+    expect(new Set([1, 2, 3].map((t) => salvageArt(t as 1))).size).toBe(3)
   })
 
   it('it is the hotbar\'s own picture and frame, for each of them', async () => {

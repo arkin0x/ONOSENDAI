@@ -6,9 +6,11 @@
 
 import quarryIcon from '../assets/quarry-charge.png'
 import auroraIcon from '../assets/aurora.png'
+import voidsirenIcon from '../assets/voidsiren.png'
 import { compilerArt, podArt } from './salvageArt'
 import { isAurora, isCompiler, isPod, isQuarry, isShip, type Inventory } from '../lib/terrain/terrainDb'
 import { ShipFace } from './ShipFace'
+import { isVoidsiren } from '../lib/voidsiren/item'
 import { flareBlockOfSlot, isFlareSlot } from '../lib/flare/flareItem'
 import { FlareFace } from '../hud/flare/FlareFace'
 import { Swatch } from './Swatch'
@@ -25,6 +27,8 @@ export function ItemFace({ id, inv, size }: { id: number; inv: Inventory; size?:
   if (isFlareSlot(id)) return <FlareFace block={flareBlockOfSlot(id)} size={size ?? 34} />
   // The Aurora: the Sky Projector, drawn once from its model (assets/aurora.png, by scripts/aurora-icon.mjs), as the pod's picture is.
   if (isAurora(id)) return <img className="terrain-slot__aurora-art" src={auroraIcon} alt="" aria-hidden draggable={false} />
+  // The Voidsiren, drawn once from its model (assets/voidsiren.png, by scripts/voidsiren-icon.mjs).
+  if (isVoidsiren(id)) return <img className="terrain-slot__aurora-art" src={voidsirenIcon} alt="" aria-hidden draggable={false} />
   return <Swatch id={id} />
 }
 

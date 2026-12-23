@@ -32,6 +32,7 @@ import { fieldLoaded, terrainSession, useTerrain } from '../store/useTerrain'
 import { isAurora, isCompiler, isPod, isQuarry, isShip, type Inventory } from '../lib/terrain/terrainDb'
 import { shipByItem } from '../lib/ships/shipDef'
 import { flareBlockOfSlot, isFlareSlot } from '../lib/flare/flareItem'
+import { isVoidsiren } from '../lib/voidsiren/item'
 import { blockName } from '../lib/terrain/blocks'
 import { freeSlot, heldAt, slotOf, tidyHeldEntry, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { resolveHeld } from '../store/hotbarPlace'
@@ -84,6 +85,7 @@ export function slotWords(inv: Inventory, i: number): string {
   if (isPod(id)) return 'the Swarm Pod'
   if (isShip(id)) return shipByItem(id)?.name ?? 'a ship'
   if (isAurora(id)) return 'the Aurora'
+  if (isVoidsiren(id)) return 'the Voidsiren'
   if (isFlareSlot(id)) return `the ${blockName(flareBlockOfSlot(id))} Beacon Flare`
   if (id) return 'blocks'
   const e = heldAt(inv, i)

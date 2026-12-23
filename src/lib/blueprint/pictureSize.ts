@@ -34,19 +34,29 @@ function pngSides(b: Uint8Array): Sides {
   return out
 }
 
-/** A JPEG: its frame header, past the parts before it, each stepped over whole (a small picture inside one is not it). */
+/** A JPEG: its frame header, the only one it has, past the parts around it, each stepped over whole (a small picture inside one is not it). */
 function jpegSides(b: Uint8Array): Sides {
+  let out: Sides = null
   for (let at = 2; at + 4 <= b.length;) {
     if (b[at] !== 0xff) return null
     if (b[at + 1] === 0xff) { at++; continue }
     const mark = b[at + 1], len = u16(b, at + 2)
+    if (mark === 0xd9) break
+    // A mark with no length has no place here, and the two that would say a height again (DC) or another frame's (DE) none either.
+    if (mark < 0xc0 || (mark >= 0xd0 && mark <= 0xd8) || mark === 0xdc || mark === 0xde || len < 2) return null
     // A frame header: C0 to CF, but for the tables and the reserved one among them.
-    if (mark >= 0xc0 && mark <= 0xcf && mark !== 0xc4 && mark !== 0xc8 && mark !== 0xcc) return len >= 8 && at + 9 <= b.length ? [u16(b, at + 7), u16(b, at + 5)] : null
-    // The picture's own data, its end, or a mark with no length: no frame header came first.
-    if (mark < 0xc0 || (mark >= 0xd0 && mark <= 0xda) || len < 2) return null
+    if (mark <= 0xcf && mark !== 0xc4 && mark !== 0xc8 && mark !== 0xcc) {
+      if (out || len < 8 || at + 9 > b.length) return null
+      out = [u16(b, at + 7), u16(b, at + 5)]
+    }
     at += 2 + len
+    // A scan: its data follows it, up to the next mark that is neither a stuffed byte's nor a restart's.
+    if (mark === 0xda) {
+      if (!out) return null
+      while (at + 1 < b.length && !(b[at] === 0xff && b[at + 1] !== 0 && !(b[at + 1] >= 0xd0 && b[at + 1] <= 0xd7))) at++
+    }
   }
-  return null
+  return out
 }
 
 /** A WebP: its canvas, every picture in it and every frame where it moves. */

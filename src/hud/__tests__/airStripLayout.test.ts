@@ -181,6 +181,29 @@ describe.skipIf(!HAVE_CHROMIUM)('the ghost block\'s distance in MAIN, in a real 
     }
   }, 60_000)
 
+  it('with No HUD on, where the distance is not there, JUMP and DOWN\'s box takes every touch in it', async () => {
+    for (const [w, h] of [[412, 915], [390, 844], [360, 740], [844, 390], [820, 1180]] as const) {
+      const ctx = await browser.newContext({ viewport: { width: w, height: h }, isMobile: true, hasTouch: true })
+      try {
+        const p = await ctx.newPage()
+        await p.route('**/*', (r) => r.abort())
+        // The controls' box as the app has it (App.tsx .hudpad).
+        await p.setContent(page(true, false).replace('<div class="app">', '<div class="app app--nohud">').replace('<div><div class="walkside">', '<div class="hudpad"><div class="walkside">'))
+        const seen = await p.evaluate(() => {
+          const box = document.querySelector('.walkside')!.getBoundingClientRect()
+          let mine = 0, all = 0
+          for (let y = box.top + 0.5; y < box.bottom; y += 2) for (let x = box.left + 0.5; x < box.right; x += 2) { all++; if (document.elementFromPoint(x, y)?.closest('.walkside')) mine++ }
+          return { mine, all, air: document.querySelector('.terrain-air')!.getClientRects().length }
+        })
+        expect(seen.all, `${w}x${h}`).toBeGreaterThan(2_000)
+        expect(seen.mine, `${w}x${h}`).toBe(seen.all)
+        expect(seen.air, `${w}x${h}`).toBe(0)
+      } finally {
+        await ctx.close()
+      }
+    }
+  }, 60_000)
+
   it('where it goes: on the row on the owner\'s tablet (928x969), a desktop-sized touch screen and a phone on its side; under DOWN on narrow phones', async () => {
     for (const [w, h, row] of [[928, 969, true], [1280, 800, true], [844, 390, true], [412, 915, false], [360, 800, false]] as const) {
       const seen = await look(w, h, true)

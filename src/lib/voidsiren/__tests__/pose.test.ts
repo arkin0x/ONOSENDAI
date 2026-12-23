@@ -50,6 +50,16 @@ for (const [name, b] of SIZES) describe(name, () => {
       for (const l of lines) { const t = TINE_ROW[l.note], [x, y] = on(new Vector3(t.x, tineY(t, 1), t.root + t.len)); expect(l.x1).toBeCloseTo(x, 3); expect(l.y1).toBeCloseTo(y, 3) }
     }
   })
+  it('held up, a lock opened: it rises, over the pads and on the screen all of the way, in no jump', () => {
+    // An upright phone has the lock's line over it (voidsiren.css --line).
+    const line = b.height > b.width ? 46 : 0, { w, h } = b.room, room = { x: b.room.x + (w - (w * (h - line)) / h) / 2, y: b.room.y + line, w: (w * (h - line)) / h, h: h - line }
+    const middle = (won: number): number => { const d = drawn({ ...b, room }, { open: 1, near: 0, sway: 0, won }); expect(d.y1).toBeLessThan(b.room.y + b.room.h + 12); expect(d.y0).toBeGreaterThan(-b.height * 0.03); expect(d.x0).toBeGreaterThan(0); expect(d.x1).toBeLessThan(b.width); return (d.y0 + d.y1) / 2 }
+    const at = Array.from({ length: 21 }, (_, i) => middle(i / 20))
+    expect(at[20]).toBeLessThan(at[0] - b.room.h * 0.015)
+    for (let i = 1; i < at.length; i++) expect(Math.abs(at[i] - at[i - 1])).toBeLessThan(b.room.h * 0.02)
+    // Put away meanwhile: in the hand nothing of it is left.
+    expect(drawn(b, { open: 0, near: 0, sway: 0, won: 1 })).toEqual(drawn(b, { open: 0, near: 0, sway: 0 }))
+  })
   it('it turns enough over the pads for its depth to show, and close up hardly at all', () => {
     const tip = (near: number, sway: number): number => tineLines(b, { open: 1, near, sway })[12].x1
     expect(Math.abs(tip(0, 1) - tip(0, -1)) / b.room.w).toBeGreaterThan(0.02)

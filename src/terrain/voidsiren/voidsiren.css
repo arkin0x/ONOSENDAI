@@ -20,6 +20,13 @@
    screen's height too (terrain/HeldCompiler.tsx). */
 .terrain-held--voidsiren { --long: 36dvh; --hand-r: 6.2dvh; --hand-b: 35.2dvh; --hand-x: calc(100% - var(--past) - var(--hand-r)); --hand-y: calc(100% - var(--past) - var(--hand-b)); }
 @media (min-aspect-ratio: 1/1) { .terrain-held--voidsiren { --long: 40dvh; --hand-r: 8.9dvh; } }
+/* On an upright phone the hotbar and GO lie across it: it fades out over them, so its bright tines never shine through.
+   Back from being played it fades there as it sinks. */
+@property --void-foot { syntax: '<number>'; inherits: true; initial-value: 0; }
+@media (max-aspect-ratio: 1/1) {
+  .terrain-held--voidsiren { --void-foot: 0; --bar-top: calc(var(--past) + var(--dock-top, 99px)); transition: --void-foot 260ms ease-in; -webkit-mask-image: linear-gradient(to top, rgb(0 0 0 / var(--void-foot)) calc(var(--bar-top) + 3px), #000 calc(var(--bar-top) + 46px)); mask-image: linear-gradient(to top, rgb(0 0 0 / var(--void-foot)) calc(var(--bar-top) + 3px), #000 calc(var(--bar-top) + 46px)); }
+  .terrain-held--voidsiren.is-raised { --void-foot: 1; transition: none; -webkit-mask-image: none; mask-image: none; }
+}
 .voidsiren__mark--hand { left: var(--hand-x); top: var(--hand-y); height: var(--long); }
 /* It floats at rest, about the screen's middle whichever its box, and swings from its handle with a walk, no further than the Compiler bobs. */
 .voidsiren__sway { width: 100%; height: 100%; transform-origin: calc(100% - var(--past) - 50vw) calc(100% - var(--past) - 50dvh); animation: voidsiren-float 5.2s ease-in-out infinite alternate; }
@@ -32,7 +39,7 @@
    tall the pads stand. */
 .terrain-held--voidsiren, .voidsiren__play { --rows: 34px 46px 2px 34px 46px; --pads: 186px; --pads-foot: max(4px, env(safe-area-inset-bottom, 0px)); --void-top: calc(env(safe-area-inset-top, 0px) + 12px); }
 .terrain-held.terrain-held--voidsiren.is-raised { z-index: 100; }
-.voidsiren__mark--room { --w: min(100vw - 20px, (100dvh - var(--void-top) - var(--pads-foot) - var(--pads) - 12px) * 0.5); top: calc(var(--past) + var(--void-top)); bottom: calc(var(--past) + var(--pads-foot) + var(--pads) + 12px); height: auto; width: var(--w); left: calc((100% - var(--w)) / 2); }
+.voidsiren__mark--room { --w: min(100vw - 20px, (100dvh - var(--void-top) - var(--line, 0px) - var(--pads-foot) - var(--pads) - 12px) * 0.5); top: calc(var(--past) + var(--void-top) + var(--line, 0px)); bottom: calc(var(--past) + var(--pads-foot) + var(--pads) + 12px); height: auto; width: var(--w); left: calc((100% - var(--w)) / 2); }
 /* Close up: how wide the row of points is, and how far the lowest is from the screen's foot: where two thumbs rest. */
 .voidsiren__mark--near { width: min(100vw - 22px, 95dvh, 560px); bottom: calc(var(--past) + max(16px, 10dvh)); }
 
@@ -44,19 +51,28 @@
 .voidsiren__close, .voidsiren__nearer { position: absolute; right: calc(env(safe-area-inset-right, 0px) + 14px); top: var(--void-top); color: #fff; border-color: rgba(200, 245, 255, 0.45); background: rgba(3, 10, 16, 0.6); }
 .voidsiren__nearer { top: calc(var(--void-top) + 48px); }
 
-/* The pads (VoidsirenPads.tsx): one octave over the other, or with room one long row. */
-.vpads { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); grid-template-rows: var(--rows); gap: 3px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-.vpads > .mpad.vpad { grid-area: var(--two); --chamfer: 7px; }
-.vpads > .mpad.vpad--sharp { margin-inline: 3px; --fill: linear-gradient(170deg, rgba(9, 18, 30, 0.95), rgba(2, 6, 12, 0.97)); }
-.vpads > .vpad--sharp > .mpad__name { font-size: 12px; }
-.vpads > .vpad--sharp::after { left: 8px; right: 10px; bottom: 4px; }
+/* At a chest or a door that opens to a melody: its name, a mark for each note and HEAR IT on one line. On an upright phone
+   over the instrument, which makes room for it; else beside it, where there is room anyway. */
+.terrain-held--voidsiren.is-lock { --line: 46px; }
+.voidsiren__play > .mline { position: absolute; left: calc(env(safe-area-inset-left, 0px) + 14px); top: var(--void-top); width: calc(100vw - 88px); min-height: 40px; padding: 0; color: #fff; pointer-events: none; }
+.voidsiren__play > .mline > .mbar__name { font-size: 12px; text-shadow: 0 0 4px #000, 0 0 10px #000; }
+.voidsiren__play > .mline > .mmarks { justify-content: flex-start; }
+.voidsiren__play > .mline > .mbar__hear { grid-column: 2; grid-row: 1 / 3; pointer-events: auto; background: rgba(3, 10, 16, 0.6); }
+@media (min-aspect-ratio: 1/1) {
+  .terrain-held--voidsiren.is-lock { --line: 0px; }
+  .voidsiren__play > .mline { width: min(290px, 29vw); }
+}
+/* The light goes quietly; and raised with something else in the hand, it is gone before it gets there. */
+.terrain-held--voidsiren.is-over .voidsiren__light { opacity: 0; transition: opacity 850ms ease-in-out; }
+.terrain-held.terrain-held--voidsiren.is-going { opacity: 0; transition: opacity 260ms ease-in; }
+
 @media (max-height: 600px) { .terrain-held--voidsiren, .voidsiren__play { --rows: 28px 40px 2px 28px 40px; --pads: 162px; } }
 @media (min-width: 600px) {
   .terrain-held--voidsiren, .voidsiren__play { --rows: 40px 56px; --pads: 111px; }
   .voidsiren__pads.mbar { width: min(840px, calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 8px)); }
-  .vpads { grid-template-columns: repeat(30, minmax(0, 1fr)); }
-  .vpads > .mpad.vpad { grid-area: var(--one); }
-  .vpads > .mpad.vpad--again { display: none; }
+  .voidsiren__pads .vpads { grid-template-columns: repeat(30, minmax(0, 1fr)); }
+  .voidsiren__pads .vpads > .mpad.vpad { grid-area: var(--one); }
+  .voidsiren__pads .vpads > .mpad.vpad--again { display: none; }
 }
 /* A phone on its side has no height to spare. */
 @media (min-width: 600px) and (max-height: 500px) {
@@ -65,8 +81,6 @@
   .terrain-held--voidsiren { --hand-b: 32.8dvh; }
 }
 @media (hover: hover) and (pointer: fine) {
-  .vpads .mpad__key { right: 4px; top: 3px; }
-  .vpads .vpad--sharp .mpad__key { right: 3px; top: 2px; font-size: 8px; }
   /* A mouse has no thumb buttons: PLAY stays, with its key on it (styles.css hides the rest). */
   .app:not(:has(.voidsiren__play)) .terrain-tools.terrain-tools > .terrain-act--play.terrain-act--play { visibility: visible; pointer-events: auto; }
 }
@@ -74,6 +88,7 @@
   /* By the pads, where the melody locks' own is. */
   .voidsiren__close { right: calc(50% - 420px); top: auto; bottom: calc(var(--pads-foot) + var(--pads) + 12px); }
   .voidsiren__nearer { right: calc(50% - 420px + 48px); top: auto; bottom: calc(var(--pads-foot) + var(--pads) + 12px); }
+  .voidsiren__play > .mline { left: max(14px, calc(50% - 420px)); top: auto; bottom: calc(var(--pads-foot) + var(--pads) + 12px); width: 215px; }
   /* A mouse has no thumbs to reach with: all of the tines, bridge and points. */
   .voidsiren__mark--near { width: min(54dvh, 600px); bottom: calc(var(--past) + 40px); }
 }

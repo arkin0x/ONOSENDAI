@@ -6,10 +6,11 @@
  */
 
 /** A note that began: `at` in ms (performance.now), `x` `y` its place on the screen from 0 to 1 (left to right, top to
- *  bottom), `lasts` how long it sounds, in seconds. */
-export interface LightNote { midi: number; at: number; x: number; y: number; lasts: number }
-/** A ripple alive: the note, and when it was told to give way to a newer one (ms), if it was. */
-export interface Ripple extends LightNote { gone: number | null }
+ *  bottom), `lasts` how long it sounds, in seconds; `size` how large it opens, 1 as it is played. */
+export interface LightNote { midi: number; at: number; x: number; y: number; lasts: number; size?: number }
+/** A ripple alive: the note, and when it was told to give way to a newer one (ms), if it was. `held`: brought up with all
+ *  the others and kept so (swell): since when, how bright it was then, and until when. */
+export interface Ripple extends LightNote { gone: number | null; held?: { at: number; from: number; until: number } }
 
 /** How many ripples are drawn at once. */
 export const RIPPLES = 8
@@ -17,6 +18,8 @@ export const RIPPLES = 8
 export const SWELL = 0.22
 /** One that gives way to a newer note is gone in this long (s). */
 export const GIVE_WAY = 0.35
+/** All of them held swell up over this long, and go again over this long (s). */
+const HOLD_UP = 0.7, HOLD_AWAY = 1
 /** The light lingers a little past the sound. */
 const LINGER = 1.25
 
@@ -30,13 +33,26 @@ export const lifeOf = (n: LightNote): number => Math.max(0.4, n.lasts) * LINGER
 export function brightness(r: Ripple, now: number): number {
   const age = (now - r.at) / 1000
   if (!(age >= 0)) return 0
+  if (r.held && now >= r.held.at) return (r.held.from + (1 - r.held.from) * smooth((now - r.held.at) / 1000 / HOLD_UP)) * (1 - smooth((now - r.held.until) / 1000 / HOLD_AWAY))
   const t = clamp01(age / lifeOf(r)), fade = (1 - t) * (1 - t) * (1 - 0.35 * t)
   const leave = r.gone === null ? 1 : 1 - smooth((now - r.gone) / 1000 / GIVE_WAY)
   return smooth(age / SWELL) * fade * leave
 }
 
+/** How old a ripple looks, in seconds: its age. Held, it draws in around the instrument with all the others (the higher
+ *  the note the nearer in, `pitch` 0 to 1) and opens slowly from there. */
+export function looksOld(r: Ripple, now: number, pitch: number): number {
+  const age = Math.max(0, (now - r.at) / 1000)
+  if (!r.held || now < r.held.at) return age
+  const since = (now - r.held.at) / 1000, to = (0.62 - 0.36 * pitch) * (1 + 0.3 * since)
+  return age + (to - age) * smooth(since / HOLD_UP)
+}
+
+/** How much more light there may be at once: 0, or up to 1 while all of them are held. */
+export const heldUp = (list: readonly Ripple[], now: number): number => list.reduce((m, r) => (r.held ? Math.max(m, smooth((now - r.held.at) / 1000 / HOLD_UP)) : m), 0)
+
 /** Whether a ripple can still be seen. */
-export const alive = (r: Ripple, now: number): boolean => now - r.at < lifeOf(r) * 1000 && (r.gone === null || now - r.gone < GIVE_WAY * 1000)
+export const alive = (r: Ripple, now: number): boolean => (r.held ? now < r.held.until + HOLD_AWAY * 1000 : now - r.at < lifeOf(r) * 1000 && (r.gone === null || now - r.gone < GIVE_WAY * 1000))
 
 /** The ripples after a note began: never more than eight. As the eighth comes the oldest starts to give way softly, so
  *  there is room for the next; in a run faster than that, the faintest one makes room. */
@@ -55,6 +71,14 @@ export function began(list: readonly Ripple[], note: LightNote, now = note.at): 
   return next
 }
 
+/** Every ripple there is brought up together, with one for each of these notes that has none, and held until `until` (ms):
+ *  each from as bright as it is, so nothing jumps. */
+export function swell(list: readonly Ripple[], notes: readonly LightNote[], now: number, until: number): Ripple[] {
+  const next: Ripple[] = list.filter((r) => alive(r, now)).map((r) => ({ ...r, held: { at: now, from: brightness(r, now), until } }))
+  for (const n of notes) if (next.length < RIPPLES && !next.some((r) => r.midi === n.midi)) next.push({ ...n, at: now, gone: null, held: { at: now, from: 0, until } })
+  return next
+}
+
 /** Where a note stands in the instrument's range, 0 at the lowest to 1 at the highest. */
 export const pitchOf = (midi: number, low: number, high: number): number => clamp01((midi - low) / Math.max(1, high - low))
 
@@ -67,9 +91,9 @@ export function colourOf(midi: number, low: number, high: number): [number, numb
   return [ch(h + 1 / 3), ch(h), ch(h - 1 / 3)]
 }
 
-/** How far the world has sunk back, 0 to 1, a step of `dt` seconds on: down with the first notes, back gently after the last. */
-export function sink(was: number, sounding: boolean, dt: number): number {
-  const to = sounding ? 1 : 0, rate = sounding ? 2.6 : 0.9, k = 1 - Math.exp(-rate * Math.max(0, Math.min(0.25, dt)))
+/** How far the world has sunk back, 0 to 1, a step of `dt` seconds on: down with the first notes (`far`: how far), back gently after the last. */
+export function sink(was: number, sounding: boolean, dt: number, far = 1): number {
+  const to = sounding ? far : 0, rate = sounding ? 2.6 : 0.9, k = 1 - Math.exp(-rate * Math.max(0, Math.min(0.25, dt)))
   const v = was + (to - was) * k
   return !sounding && v < 0.004 ? 0 : v
 }

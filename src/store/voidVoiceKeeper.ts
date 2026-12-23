@@ -12,6 +12,8 @@ import { useTerrain } from './useTerrain'
 
 /** How long the page is hidden before the room is given back, ms. */
 export const HIDDEN_MS = 60_000
+/** How long the last note may still be heard after it is put down, ms. */
+const RING_OUT_MS = 5000
 
 let voice: Promise<typeof import('../lib/voidsiren/voidVoice') | null> | null = null
 let wanted = false
@@ -25,19 +27,32 @@ function want(on: boolean): void {
   void voice.then((v) => { if (wanted) v?.holdVoidVoice(); else v?.releaseVoidVoice() })
 }
 
+/** Others who play on it with none on the bar: a lock's notes being made or played. */
+let borrowed = 0
+let look: () => void = () => want(borrowed > 0)
+
+/** Its notes wanted for as long as something plays them, whatever is on the bar; what is returned gives them back. */
+export function borrowVoidVoice(): () => void {
+  if (firstVoiceAsked) return () => {}
+  borrowed++
+  look()
+  let over = false
+  return () => { if (over) return; over = true; borrowed--; setTimeout(() => look(), RING_OUT_MS) }
+}
+
 /** Watch the bar and the page, for the rest of the visit. */
 export function keepVoidVoice(): void {
   if (started || firstVoiceAsked) return
   started = true
   let gone = false, timer: ReturnType<typeof setTimeout> | null = null
-  const look = (): void => want(!gone && useTerrain.getState().inventory.hotbar.includes(VOIDSIREN_ID))
+  look = () => want(!gone && (borrowed > 0 || useTerrain.getState().inventory.hotbar.includes(VOIDSIREN_ID)))
   const seen = (): void => {
     if (timer !== null) clearTimeout(timer)
     timer = null
     if (document.visibilityState === 'hidden') timer = setTimeout(() => { gone = true; look() }, HIDDEN_MS)
     else { gone = false; look() }
   }
-  useTerrain.subscribe(look)
+  useTerrain.subscribe(() => look())
   document.addEventListener('visibilitychange', seen)
   seen()
   look()

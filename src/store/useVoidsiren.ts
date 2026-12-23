@@ -9,17 +9,21 @@ import { freeMouse, recaptureSoon } from '../hooks/useMouseLock'
 import { resumeAudio } from '../lib/audioContext'
 import { sfxAllowed } from '../lib/sfx'
 
-/** `ready`: it is in your hand, drawn, and nothing covers it (HeldVoidsiren.tsx says so). Only then can it be played. */
-export const useVoidsiren = create<{ playing: boolean; ready: boolean }>(() => ({ playing: false, ready: false }))
+/**
+ * `ready`: it is in your hand, drawn, and nothing covers it (HeldVoidsiren.tsx says so). Only then can it be played.
+ * `lock`: raised in front of a chest or a door that opens to a melody (store/useMelody.ts), whatever is in your hand.
+ * `hand`: what draws it in GO is there (VoidsirenHand.tsx), so it raises it from the hand at a lock too.
+ */
+export const useVoidsiren = create<{ playing: boolean; ready: boolean; lock: boolean; hand: boolean }>(() => ({ playing: false, ready: false, lock: false, hand: false }))
 
-export const voidsirenPlaying = (): boolean => useVoidsiren.getState().playing
+export const voidsirenPlaying = (): boolean => { const s = useVoidsiren.getState(); return s.playing || s.lock }
 
 /**
  * Open it to be played, or close it. Opened, a desktop's mouse is let go at once, not a drawn frame later, so the first
  * click is on a pad. Closed by a key or a tap, it goes back to looking.
  */
-export function raiseVoidsiren(up: boolean = !voidsirenPlaying()): void {
-  if (up === voidsirenPlaying() || (up && !useVoidsiren.getState().ready)) return
+export function raiseVoidsiren(up: boolean = !useVoidsiren.getState().playing): void {
+  if (up === useVoidsiren.getState().playing || (up && !useVoidsiren.getState().ready)) return
   useVoidsiren.setState({ playing: up })
   if (up) freeMouse()
   else recaptureSoon()

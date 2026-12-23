@@ -34,7 +34,7 @@ import { useProfile } from '../hooks/useProfile'
 import { nameLabel } from '../lib/nameLabel'
 import { isGuideAuthor } from '../tutorial/guideBags'
 import { cashuLabel, readCashuToken } from '../lib/cashu'
-import { BIG_CHEST_SIGNER_WORDS, chestSealer, openWithSecret, usesExtendedLength, openWithSigner, openerFor, readContents, requiresLabel, revealedIn, type ChestEntry, type Opener } from '../lib/chests'
+import { BIG_CHEST_SIGNER_WORDS, chestSealer, rhythmWithSecret, openWithSecret, usesExtendedLength, openWithSigner, openerFor, readContents, requiresLabel, revealedIn, type ChestEntry, type Opener } from '../lib/chests'
 import { positionOf, useShards } from '../store/useShards'
 import { wearOf } from '../lib/itemModel'
 import { BagUnreadable, hiddenLabel, itemLineage, keyItemOf, type ChestItem, type Hidden } from '../lib/hidden'
@@ -52,7 +52,7 @@ import { useMelodyPlayable } from '../store/voidsirenRule'
 import { VOIDSIREN_NAME } from '../lib/voidsiren/item'
 import { regionKeyOffThread } from '../lib/regionKeyOffThread'
 import { usePlayback, playbackTimes } from './melody/usePlayback'
-import { playNote } from '../lib/melody/voice'
+import { playTine, useTines } from './melody/tines'
 import { useInventory } from '../store/useInventory'
 import { forgetRefusal, openedByHand, openedContents, openedKey, readRefused, refuseRead, rememberOpened, useOpenedChests } from '../store/useOpenedChests'
 import { celebrateClose, celebrateOpen, celebrateReopen, takeAndVanish, yieldToWorld } from '../store/useOpenCeremony'
@@ -373,6 +373,7 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
   const wanted = mineOwn && !!chest.melody && !!place && !melody?.notes
   useEffect(() => { if (wanted) void recoverMelodies(me) }, [wanted, me])
   const playback = usePlayback()
+  useTines(!!melody?.notes)
   // Open only because another door of its room was, and its own key is here now (§3.7.5).
   const owed = door && handOpened && ownOpenOwed(me, id, chest, opener)
   // The door secrets and closes are read from the hidden store, which may still be loading: drawn again when it is.
@@ -496,6 +497,7 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
         return (await regionKeyOffThread({ x: BigInt(at.at.x), y: BigInt(at.at.y), z: BigInt(at.at.z) }, at.height, MAX_COMPUTE_HEIGHT)).key
       },
       here: () => onSite(id, place),
+      rhythm: (secret) => rhythmWithSecret(chest, secret),
       open: async (key) => { const why = await openWith({ by: 'key', key }); if (why) throw new Error(why) },
       ...(back ? { back: () => useShards.getState().selectSecret(back) } : {}),
     })
@@ -586,7 +588,7 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
       {actsBelow && (offerOpen || canClose || melody?.notes) && (
         <div className="chest__below">
           {acts}
-          {melody?.notes && <button className="chest__act" onClick={() => { resumeAudio(); playback.start(melody.notes!, playbackTimes(melody.notes!.length, melody.gaps), (midi) => playNote(midi)) }} title="Your own melody, for you only">HEAR IT</button>}
+          {melody?.notes && <button className="chest__act" onClick={() => { resumeAudio(); playback.start(melody.notes!, playbackTimes(melody.notes!.length, melody.gaps ?? (opener?.by === 'key' && isMelodyKey(opener.key) ? rhythmWithSecret(chest, opener.key.secretHex) : null)), playTine) }} title="Your own melody, for you only">HEAR IT</button>}
         </div>
       )}
       {/* A DISCOVERED NEARBY row draws what is inside across its whole width, under its words and VIEW (contentsIn). */}

@@ -31,6 +31,7 @@ import { WorldBloom, resolveColourOnly } from './worldBloom'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { BackSide, Quaternion, Spherical, Vector3, type Fog, type Mesh, type PerspectiveCamera } from 'three'
+import { lockShift } from './lockFrame'
 import { applyLensShift, lensShift, stepShift, uncoveredBand, type Cover } from '../lib/coverBand'
 import { readCovers, setCoverWatch } from '../hooks/useCover'
 import { useBuilder } from '../store/useBuilder'
@@ -677,6 +678,8 @@ function LensShift(): null {
         aim.current = { covers, size: state.size, target }
       }
     }
+    // The Voidsiren raised at a chest or a door: that is seen beside it, or in its arch (lockFrame.ts).
+    if (!tv) target = lockShift(cam, state.size) ?? target
     const s = shift.current
     if (tv) { s.x = 0; s.y = 0 } else stepShift(s, target, dt, LENS_TAU, dragging.current.size > 0)
     applyLensShift(cam, width, height, s)

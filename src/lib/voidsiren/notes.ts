@@ -1,6 +1,6 @@
 /**
- * notes.ts: the Voidsiren's notes, two octaves from C5 to C7, every semitone: 0 is the low C, 24 the high one. Its own:
- * the melody locks have theirs (lib/melody/keys.ts). All of it reads these: the shape, the pads, the keys, the strum,
+ * notes.ts: the Voidsiren's notes, two octaves from C5 to C7, every semitone: 0 is the low C, 24 the high one. The
+ * melody locks open to these too (lib/melody/format.ts). All of it reads these: the shape, the pads, the keys, the strum,
  * the light, the voices.
  */
 

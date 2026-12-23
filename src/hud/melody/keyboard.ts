@@ -1,9 +1,9 @@
 /**
- * keyboard.ts: the keys of the notes while an instrument is out: ` 1 to 9 0 -
- * play, Shift is the sharp (lib/melody/keys.ts), and those keys do nothing
- * else: no slot is chosen, no blueprint shown, nobody runs. Every other key is
- * left alone, so you still walk, and Esc puts the notes away as it does
- * anything (hooks/useEscape.ts).
+ * keyboard.ts: the keys of the notes while an instrument is out, as music
+ * programs have them (lib/voidsiren/notes.ts KEYS), and those keys do nothing
+ * else: no slot is chosen, no blueprint shown, nobody walks. Every other key is
+ * left alone, and Esc puts the notes away as it does anything
+ * (hooks/useEscape.ts).
  *
  * The listener goes up as this file loads, ahead of the ones the HUD puts up
  * as it mounts (terrain/Hotbar.tsx, terrain/TerrainView.tsx,
@@ -11,9 +11,11 @@
  * among listeners of one kind on one target, the first one added hears first.
  */
 
-import { PADS } from '../../lib/melody/keys'
+import { useEffect, useRef } from 'react'
+import { KEYS } from '../../lib/voidsiren/notes'
 
-export interface NoteKeys { pad: (index: number) => void; sharp: (down: boolean) => void }
+/** A note's key pressed: 0 is the lowest note. */
+export type NoteKeys = (note: number) => void
 
 const out: NoteKeys[] = []
 /** Keys whose press was a note's here, so their release is too, and no other's. */
@@ -26,6 +28,13 @@ export function holdNoteKeys(keys: NoteKeys): () => void {
     const i = out.indexOf(keys)
     if (i >= 0) out.splice(i, 1)
   }
+}
+
+/** The same for as long as something is on screen (and `on`). */
+export function useNoteKeys(play: NoteKeys, on = true): void {
+  const now = useRef(play)
+  now.current = play
+  useEffect(() => (on ? holdNoteKeys((note) => now.current(note)) : undefined), [on])
 }
 
 const whole: Array<(e: KeyboardEvent) => boolean> = []
@@ -42,7 +51,6 @@ const inField = (e: Event): boolean => {
   const t = e.target as HTMLElement | null
   return !!t && (t.isContentEditable === true || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName ?? ''))
 }
-const isShift = (code: string): boolean => code === 'ShiftLeft' || code === 'ShiftRight'
 const swallow = (e: Event): void => { e.preventDefault(); e.stopImmediatePropagation() }
 
 export function noteKeyDown(e: KeyboardEvent): void {
@@ -50,23 +58,21 @@ export function noteKeyDown(e: KeyboardEvent): void {
   if (all) { if (!(e.ctrlKey || e.metaKey || e.altKey || inField(e)) && all(e)) swallow(e); return }
   const keys = out[out.length - 1]
   if (!keys || e.ctrlKey || e.metaKey || e.altKey || inField(e)) return
-  const pad = PADS.findIndex((p) => p.code === e.code)
-  if (pad < 0 && !isShift(e.code)) return
+  const note = KEYS[e.code]
+  if (note === undefined) return
   swallow(e)
   if (e.repeat) return
   taken.add(e.code)
-  if (pad >= 0) keys.pad(pad)
-  else keys.sharp(true)
+  keys(note)
 }
 
 export function noteKeyUp(e: KeyboardEvent): void {
   if (!taken.delete(e.code)) return
   swallow(e)
-  if (isShift(e.code)) out[out.length - 1]?.sharp(false)
 }
 
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('keydown', noteKeyDown, true)
   window.addEventListener('keyup', noteKeyUp, true)
-  window.addEventListener('blur', () => { taken.clear(); out[out.length - 1]?.sharp(false) })
+  window.addEventListener('blur', () => { taken.clear() })
 }

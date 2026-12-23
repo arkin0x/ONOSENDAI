@@ -10,25 +10,37 @@
  * closes it too. Put away or out of GO, it is quiet at once; closed, its last notes ring out. Nothing played here is kept
  * or sent.
  *
+ * At a chest or a door that opens to a melody (store/useMelody.ts) it comes up the same way in front of it, whatever is in
+ * your hand, with one line for the lock: its name, a mark for each note, HEAR IT for its maker (hud/melody/
+ * useMelodyLock.ts has what is played there). Played right, the place's answer lights each note's tine and pad and opens a
+ * larger light behind it; it rises and turns, all the colours come up together on the last note, as the lid or the door
+ * opens, and hold; then the light goes and it sinks back into the hand.
+ *
  * It is drawn in the one canvas every held thing shares (scene/heldStage.tsx), the whole screen wide: often while a tine
  * rings, it moves or you turn; a few times a second for its slow turning. The floating is the box's own (CSS).
  */
 
 import { useFrame, useThree } from '@react-three/fiber'
 import { ZoomIn, ZoomOut } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type PointerEvent as ReactPointerEvent, type ReactNode, type SyntheticEvent } from 'react'
 import { BufferGeometry, Float32BufferAttribute, Matrix4, Quaternion, Vector2, type Group, type PerspectiveCamera } from 'three'
 import { HeldView } from '../../scene/heldStage'
 import { touchScreen } from '../../scene/renderBudget'
 import { cameraPose } from '../../lib/cameraPose'
 import { holdEveryKey } from '../../hud/melody/keyboard'
+import { MelodyLine } from '../../hud/melody/MelodyBar'
+import { playTine } from '../../hud/melody/tines'
+import { useMelodyLock, type MelodyPhase, type MelodyShow } from '../../hud/melody/useMelodyLock'
 import { ModalClose } from '../../hud/ui/ModalClose'
 import { useEscape } from '../../hooks/useEscape'
+import { freeMouse, recaptureSoon } from '../../hooks/useMouseLock'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
+import { playAnswer } from '../../lib/melody/voice'
 import { useFollowView } from '../../store/followView'
+import { useMelody, type MelodyAt } from '../../store/useMelody'
 import { useTerrain } from '../../store/useTerrain'
 import { useWalk } from '../../store/useWalk'
-import { raiseVoidsiren, useVoidsiren, voidsirenReady } from '../../store/useVoidsiren'
+import { raiseVoidsiren, useVoidsiren, voidsirenPlaying, voidsirenReady } from '../../store/useVoidsiren'
 import { isVoidsiren } from '../../lib/voidsiren/item'
 import { loadVoidsiren } from '../../lib/voidsiren/loadModel'
 import { TINE_ROW, tineY, voidsirenGeometry, type VoidsirenParts } from '../../lib/voidsiren/model'
@@ -37,7 +49,7 @@ import { bakeSky, glowMaterial, newMoving, noiseTexture, voidsirenMaterials } fr
 import { VOIDSIREN_CAMERA, aimCamera, swayAt, tineLines, type Box, type Room, type Way } from '../../lib/voidsiren/pose'
 import { Strum, type Point } from '../../lib/voidsiren/strum'
 import { hush, keepVoice, pluckTine, voiceOpen } from '../../lib/voidsiren/voice'
-import VoidsirenLight, { lightNote, lightOut } from './VoidsirenLight'
+import VoidsirenLight, { lightAll, lightNote, lightOut } from './VoidsirenLight'
 import { VoidsirenPads, nextFrame } from './VoidsirenPads'
 import './voidsiren.css'
 
@@ -47,6 +59,12 @@ const FADE = 2.76
 const TREMBLE = 0.0062, TREMBLE_HZ = 13.5
 /** How long it takes to come up from the hand, or close, or to go back, ms. */
 const GLIDE_MS = 280
+/** How fast it goes into the pose it holds once a lock has opened, a second. */
+const WON_RATE = 2.6
+/** How long it holds it, all its colours up, and how long the light then takes to go, ms. */
+const HOLD_MS = 2200, OVER_MS = 900
+/** How much larger the light of a note the place plays back is than one you play. */
+const ANSWER_SIZE = 1.35
 /** How often its slow turning is drawn while nothing else moves, ms: in the hand, and as it is played. */
 const SWAY_EVERY = [66, 30] as const
 
@@ -64,10 +82,21 @@ const HEARD = [2.9, 1.6] as const
  *  has only so much ready, so everything drawn for it waits for the next frame. */
 function pluck(index: number, later = 0): void {
   pluckTine(index, later / 1000)
+  glow(index, later)
+}
+/** Its tine lit and trembling, and its light behind it, `size` times as large as it is played. */
+function glow(index: number, later = 0, size = 1): void {
   rung[index] = performance.now() + later
   rings++
-  nextFrame(() => { if (useVoidsiren.getState().playing) lightNote(LOWEST + index, TINE_ROW[index].x / ROW_END, HEARD[0] + ((HEARD[1] - HEARD[0]) * index) / (TINES - 1)) })
+  nextFrame(() => { if (voidsirenPlaying()) lightNote(LOWEST + index, across(index), HEARD[0] + ((HEARD[1] - HEARD[0]) * index) / (TINES - 1), size) })
 }
+/** Where in the row a tine hangs, -1 to 1. */
+const across = (index: number): number => TINE_ROW[index].x / ROW_END
+/** A note's tine; one under the lowest, of a lock made before, is lit as the lowest. */
+const tineOf = (midi: number): number => Math.min(TINES - 1, Math.max(0, midi - LOWEST))
+
+/** Tines from the lowest to the highest, whose colours join the tune's own when all of them come up together. */
+const EVERY_COLOUR = [0, 0.33, 0.66, 1].map((t) => Math.round(t * (TINES - 1)))
 
 /** The glows' quads: one along each tine, one round each small light. */
 function glowGeometry(parts: VoidsirenParts): BufferGeometry {
@@ -100,7 +129,7 @@ interface Frame { box: Box | null; el: Element | null; read: () => Box | null; h
 const drawnSize = new Vector2()
 
 /** The instrument in the held things' canvas. */
-function Instrument({ parts, shown, playing, near, frame }: { parts: VoidsirenParts; shown: boolean; playing: boolean; near: boolean; frame: Frame }): JSX.Element {
+function Instrument({ parts, shown, playing, near, won, frame }: { parts: VoidsirenParts; shown: boolean; playing: boolean; near: boolean; won: number; frame: Frame }): JSX.Element {
   const invalidate = useThree((s) => s.invalidate), scene = useThree((s) => s.scene), gl = useThree((s) => s.gl), camera = useThree((s) => s.camera) as PerspectiveCamera
   const still = useReducedMotion()
   const group = useRef<Group>(null)
@@ -111,9 +140,9 @@ function Instrument({ parts, shown, playing, near, frame }: { parts: VoidsirenPa
   }, [parts, gl])
   useEffect(() => made.dispose, [made])
   const turn = useRef(new Matrix4())
-  // How far it is on its way from the hand to upright, and from there to the thumbs, 0 to 1 each.
-  const way = useRef({ open: 0, near: 0 }).current
-  const wayNow = useCallback((): Way => ({ open: ease(way.open), near: ease(way.near), sway: still ? 0 : swayAt(performance.now()) }), [way, still])
+  // How far it is on its way from the hand to upright, from there to the thumbs, and to how it is held when a lock has opened, 0 to 1 each.
+  const way = useRef({ open: 0, near: 0, won: 0 }).current
+  const wayNow = useCallback((): Way => ({ open: ease(way.open), near: ease(way.near), won: still ? 0 : way.won, sway: still ? 0 : swayAt(performance.now()) }), [way, still])
   // Its box grown for the playing, or small again: the canvas is drawn at once in its new size, so it is aimed anew too.
   useLayoutEffect(() => {
     scene.onBeforeRender = (r) => {
@@ -128,17 +157,19 @@ function Instrument({ parts, shown, playing, near, frame }: { parts: VoidsirenPa
 
   // Asked for a frame only while something moves.
   useEffect(() => {
-    if (!shown) { way.open = way.near = 0; frame.home(); return }
+    if (!shown) { way.open = way.near = way.won = 0; frame.home(); return }
     const pose = new Quaternion(0, 0, 0, 0)
     let raf = 0, skipped = 0, last = performance.now(), swayed = 0, box: Box | null = null, heard = -1, drawnRinging = false
     const loop = (now: number): void => {
       raf = requestAnimationFrame(loop)
       const goal = { open: playing ? 1 : 0, near: near && playing ? 1 : 0 }, by = still ? 1 : Math.min(100, Math.max(0, now - last)) / GLIDE_MS
       const moving = way.open !== goal.open || way.near !== goal.near || (!still && now - swayed >= SWAY_EVERY[playing ? 1 : 0])
+      const up = playing ? won : 0, rising = Math.abs(up - way.won) > 0.002
+      way.won = rising ? way.won + (up - way.won) * (1 - Math.exp((-WON_RATE * Math.min(100, Math.max(0, now - last))) / 1000)) : up
       last = now
       for (const k of ['open', 'near'] as const) way[k] = goal[k] ? Math.min(1, way[k] + by) : Math.max(0, way[k] - by)
       if (!playing && way.open === 0) frame.home()
-      const ringing = rung.some((at) => now - at < 2200), same = !moving && !ringing && !drawnRinging && heard === rings && box === frame.box
+      const ringing = rung.some((at) => now - at < 2200), same = !moving && !rising && !ringing && !drawnRinging && heard === rings && box === frame.box
       // Only turning: its light runs over it, which half the frames show as well.
       if (same && (pose.equals(cameraPose) || skipped++ < 1)) return
       swayed = now
@@ -152,7 +183,7 @@ function Instrument({ parts, shown, playing, near, frame }: { parts: VoidsirenPa
     }
     raf = requestAnimationFrame(loop)
     return () => cancelAnimationFrame(raf)
-  }, [shown, playing, near, still, invalidate, frame, made, way])
+  }, [shown, playing, near, won, still, invalidate, frame, made, way])
 
   useFrame(() => {
     const g = group.current
@@ -163,7 +194,8 @@ function Instrument({ parts, shown, playing, near, frame }: { parts: VoidsirenPa
     g.quaternion.copy(q)
     m.uTurn.value.setFromMatrix4(turn.current.makeRotationFromQuaternion(cameraPose))
     m.uUp.value = to.open
-    m.uPearl.value.set(0, 0, 0)
+    const lit = way.won * (still ? 0.85 : 0.8 + 0.12 * Math.sin(now / 260))
+    m.uPearl.value.set(lit, lit, lit)
     for (let i = 0; i < TINES; i++) {
       const age = (now - rung[i]) / 1000, a = age < 2.2 ? Math.exp(-FADE * Math.max(0, age)) : 0
       m.uGlow.value[i] = a
@@ -231,15 +263,14 @@ function ontoBox(el: Element, box: Box): (x: number, y: number) => Point {
   }
 }
 
-/** Its own tines under fingers or a mouse held down, for the pane that takes every press beside the pads and the ✕. `light` lights a note's pad. */
-function useStrum(box: Box | null, el: Element | null, near: boolean, light: (note: number) => void): Pick<React.DOMAttributes<HTMLDivElement>, 'onPointerDown' | 'onPointerMove' | 'onPointerUp' | 'onPointerCancel'> {
+/** Its own tines under fingers or a mouse held down, for the pane that takes every press beside the pads and the ✕. */
+function useStrum(box: Box | null, el: Element | null, near: boolean, play: (note: number, later?: number) => void): Pick<React.DOMAttributes<HTMLDivElement>, 'onPointerDown' | 'onPointerMove' | 'onPointerUp' | 'onPointerCancel'> {
   const still = useReducedMotion()
   // Where they are this very moment, turning as they do.
   const lines = box && (() => tineLines(box, { open: 1, near: near ? 1 : 0, sway: still ? 0 : swayAt(performance.now()) }))
   const strum = useRef<Strum>()
   strum.current ??= new Strum()
   const s = strum.current, was = useRef(new Map<number, { at: number; last: number; on: (x: number, y: number) => Point }>()).current
-  const play = (index: number, later = 0): void => { pluck(index, later); light(index) }
   const lift = (e: ReactPointerEvent): void => { e.stopPropagation(); s.up(e.pointerId); was.delete(e.pointerId) }
   return {
     onPointerDown: (e) => {
@@ -268,13 +299,18 @@ function useStrum(box: Box | null, el: Element | null, near: boolean, light: (no
   }
 }
 
-/** The pads it is played on and the ✕, on a pane over the whole scene: no press gets through to it, so none takes the mouse. */
-function Playing({ box, el, near, onNear }: { box: Box | null; el: Element | null; near: boolean; onNear: (on: boolean) => void }): JSX.Element {
-  const light = useRef<((note: number) => void) | null>(null)
-  const tines = useStrum(box, el, near, (note) => light.current?.(note))
-  const close = useCallback(() => raiseVoidsiren(false), [])
+/** What the pane it is played on needs to know of where it is drawn. */
+interface Where { box: Box | null; el: Element | null; near: boolean; onNear: (on: boolean) => void }
+
+/** The pads it is played on and the ✕, on a pane over the whole scene: no press gets through to it, so none takes the
+ *  mouse. `play` is a note pressed, on a pad, a tine or a key; false: it was not taken. */
+function Pane({ box, el, near, onNear, light, play, onClose, onTap, className = '', children }: Where & { light: MutableRefObject<((note: number) => void) | null>; play: (note: number, later?: number) => boolean; onClose: () => void; onTap?: () => void; className?: string; children?: ReactNode }): JSX.Element {
+  const both = (note: number, later = 0): void => { if (play(note, later)) light.current?.(note) }
+  const tines = useStrum(box, el, near, both)
+  const key = useRef(both)
+  key.current = both
   // As a modal: walking stops as it opens, and the keys and the controls stand down (hooks/useEscape.ts, store/walkInput.ts).
-  useEscape('modal', true, close)
+  useEscape('modal', true, onClose)
   useEffect(() => keepVoice(), [])
   // A thumb on the tines is never the phone's to scroll or go back a page with.
   const pane = useRef<HTMLDivElement>(null)
@@ -287,17 +323,61 @@ function Playing({ box, el, near, onNear }: { box: Box | null; el: Element | nul
   useEffect(() => holdEveryKey((e) => {
     if (theirs(e)) return false
     const note = e.repeat ? undefined : KEYS[e.code]
-    if (note !== undefined) { pluck(note); light.current?.(note) }
+    if (note !== undefined) key.current(note)
     return true
   }), [])
   return (
-    <div ref={pane} className={`voidsiren__play${near ? ' is-near' : ''}`} role="group" aria-label="The Voidsiren" {...tines} onClick={stop} onWheel={stop} onContextMenu={(e) => e.preventDefault()}>
+    <div ref={pane} className={`voidsiren__play${near ? ' is-near' : ''}${className}`} role="group" aria-label="The Voidsiren" {...tines} onPointerDownCapture={onTap} onClick={stop} onWheel={stop} onContextMenu={(e) => e.preventDefault()}>
+      {children}
       <div className="mbar chamfered voidsiren__pads">
-        <VoidsirenPads onNote={pluck} light={light} />
+        <VoidsirenPads onNote={(note) => play(note)} light={light} />
       </div>
       <button type="button" className="modal-close voidsiren__nearer" aria-label={near ? 'Pads' : 'Close up'} title={near ? 'Pads' : 'Close up'} onClick={() => onNear(!near)}>{near ? <ZoomOut size={14} aria-hidden /> : <ZoomIn size={14} aria-hidden />}</button>
-      <ModalClose className="voidsiren__close" onClose={close} title="Close (Esc)" />
+      <ModalClose className="voidsiren__close" onClose={onClose} title="Close (Esc)" />
     </div>
+  )
+}
+
+/** Played for itself. */
+function Playing(where: Where): JSX.Element {
+  const light = useRef<((note: number) => void) | null>(null)
+  const close = useCallback(() => raiseVoidsiren(false), [])
+  return <Pane {...where} light={light} play={(note, later) => { pluck(note, later); return true }} onClose={close} />
+}
+
+/** How long after the answer begins a tap may end it, ms: the last taps of a quick hand are still notes. */
+const TAP_AFTER_MS = 900
+
+/** Played at a chest or a door that opens to a melody. */
+function PlayingAt({ at, onPhase, ...where }: Where & { at: MelodyAt; onPhase: (phase: MelodyPhase) => void }): JSX.Element {
+  const light = useRef<((note: number) => void) | null>(null)
+  const lit = (midi: number): void => { if (midi >= LOWEST) light.current?.(midi - LOWEST) }
+  const show: MelodyShow = {
+    hear: (midi) => { playTine(midi); glow(tineOf(midi)); lit(midi) },
+    answer: (midi, last, tune) => {
+      playAnswer(midi, last)
+      glow(tineOf(midi), 0, ANSWER_SIZE)
+      lit(midi)
+      if (last) nextFrame(() => { if (voidsirenPlaying()) lightAll([...tune.map(tineOf), ...EVERY_COLOUR].map((i) => ({ midi: LOWEST + i, across: across(i) })), HOLD_MS + OVER_MS, ANSWER_SIZE) })
+    },
+    hold: HOLD_MS, over: OVER_MS,
+  }
+  const p = useMelodyLock(at, show), since = useRef(0), { onNear } = where
+  useLayoutEffect(() => {
+    onPhase(p.phase)
+    // The answer is seen with all of it in front of you.
+    if (p.phase === 'answer') { since.current = performance.now(); onNear(false) }
+  }, [p.phase, onPhase, onNear])
+  const play = (note: number, later = 0): boolean => {
+    if (p.phase !== 'play') return false
+    pluck(note, later)
+    p.note(LOWEST + note)
+    return true
+  }
+  return (
+    <Pane {...where} light={light} play={play} onClose={p.putAway} onTap={p.phase === 'play' ? undefined : () => { if (performance.now() - since.current > TAP_AFTER_MS) p.skip() }} className={` is-lock${p.phase === 'play' ? '' : ' is-won'}`}>
+      <MelodyLine at={at} played={p} />
+    </Pane>
   )
 }
 
@@ -312,24 +392,39 @@ export default function HeldVoidsiren({ shown, covered }: { shown: boolean; cove
   const away = useFollowView((s) => s.on || s.away)
   const bag = useTerrain((s) => s.sheet)
   const raised = useVoidsiren((s) => s.playing)
-  const free = shown && !covered && !away && !bag
-  const ready = free && parts !== null
-  const playing = raised && ready
+  const ready = shown && !covered && !away && !bag && parts !== null
+  // A lock is played wherever you stand by it, in GO or not; its pads are there before the instrument is.
+  const at = useMelody((s) => s.at)
+  const lock = at !== null && !covered
+  const [phase, setPhase] = useState<MelodyPhase>('play')
+  const playing = lock || (raised && ready)
   const { ref, box, el, read } = useBox()
   // From the moment it opens until it is back in the hand it has the whole screen to be drawn on, else its corner.
   const [out, setOut] = useState(false)
   useLayoutEffect(() => { if (playing) setOut(true) }, [playing])
   const home = useCallback(() => setOut(false), [])
+  // Raised at a lock with something else in the hand: there until it has sunk away again.
+  const there = shown || playing || out
   // It opens over the pads each time.
   const [near, setNear] = useState(false)
   useEffect(() => { if (!playing) setNear(false) }, [playing])
   // Whatever takes the screen closes it; put away or out of GO, it is quiet too.
   useEffect(() => { voidsirenReady(ready) }, [ready])
+  // At a lock the mouse is free at once; the lock open and nothing in the way, it goes back to looking.
+  useLayoutEffect(() => {
+    if (!lock) return
+    useVoidsiren.setState({ lock: true })
+    freeMouse()
+    return () => { useVoidsiren.setState({ lock: false }); setPhase('play'); lightOut() }
+  }, [lock])
+  const won = useRef(false)
+  if (lock) won.current = phase !== 'play'
+  useEffect(() => { if (!lock && won.current) { won.current = false; recaptureSoon() } }, [lock])
   // The very moment it is, not once the screen has caught up: a slow phone may take a while to draw what comes next.
   useEffect(() => {
     const look = (): void => {
       const t = useTerrain.getState(), v = useFollowView.getState()
-      if (voiceOpen() && (!t.active || v.on || v.away || !isVoidsiren(t.inventory.hotbar[t.inventory.slot]))) { hush(); lightOut() }
+      if (voiceOpen() && !useVoidsiren.getState().lock && (!t.active || v.on || v.away || !isVoidsiren(t.inventory.hotbar[t.inventory.slot]))) { hush(); lightOut() }
     }
     const off = [useTerrain.subscribe(look), useFollowView.subscribe(look)]
     return () => { for (const f of off) f(); voidsirenReady(false); hush(); lightOut() }
@@ -341,18 +436,18 @@ export default function HeldVoidsiren({ shown, covered }: { shown: boolean; cove
   const dpr = touchScreen() ? Math.min(2, Math.max(1, window.devicePixelRatio || 1)) : undefined
   return (
     <>
-      <div ref={ref} className={`terrain-held terrain-held--voidsiren${walking && !playing ? ' is-walking' : ''}${playing || out ? ' is-out' : ''}${playing ? ' is-raised' : ''}${playing && near ? ' is-near' : ''}${shown ? ' is-shown' : ''}`} style={shown ? undefined : { visibility: 'hidden' }} aria-hidden>
-        {playing && <VoidsirenLight low={LOWEST} high={LOWEST + TINES - 1} near={near} />}
+      <div ref={ref} className={`terrain-held terrain-held--voidsiren${walking && !playing ? ' is-walking' : ''}${playing || out ? ' is-out' : ''}${playing ? ' is-raised' : ''}${playing && near ? ' is-near' : ''}${there ? ' is-shown' : ''}${there && !shown && !playing ? ' is-going' : ''}${lock ? ' is-lock' : ''}${lock && phase === 'over' ? ' is-over' : ''}`} style={there ? undefined : { visibility: 'hidden' }} aria-hidden>
+        {playing && <VoidsirenLight low={LOWEST} high={LOWEST + TINES - 1} near={near} back={lock ? 0.8 : 1} />}
         <span className="voidsiren__mark voidsiren__mark--hand" />
         <span className="voidsiren__mark voidsiren__mark--room" />
         <span className="voidsiren__mark voidsiren__mark--near" />
         <div className="voidsiren__sway">
-          <HeldView shown={shown && parts !== null} camera={VOIDSIREN_CAMERA} className="voidsiren__view" dpr={dpr}>
-            {parts && <Instrument parts={parts} shown={shown} playing={playing} near={near} frame={frame} />}
+          <HeldView shown={there && parts !== null} camera={VOIDSIREN_CAMERA} className="voidsiren__view" dpr={dpr}>
+            {parts && <Instrument parts={parts} shown={there} playing={playing} near={near} won={!lock || phase === 'play' || phase === 'over' ? 0 : phase === 'answer' ? 0.55 : 1} frame={frame} />}
           </HeldView>
         </div>
       </div>
-      {playing && <Playing box={box} el={el} near={near} onNear={setNear} />}
+      {playing && (lock && at ? <PlayingAt key={at.id} at={at} onPhase={setPhase} box={box} el={el} near={near} onNear={setNear} /> : <Playing box={box} el={el} near={near} onNear={setNear} />)}
     </>
   )
 }

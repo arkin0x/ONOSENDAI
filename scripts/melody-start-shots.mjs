@@ -19,7 +19,6 @@ const SCREENS = [
   { name: '390x844', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
   { name: '1440x900', viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
 ]
-let pads = null
 // A posted song, made up here: nine notes, the longest row of marks a phone has to fold.
 const SONG = finalizeEvent({ kind: 1853, created_at: 1766000000, content: '', tags: [['title', 'Pocket Lantern'], ['bpm', '140'], ...[74, 81, 76, 84, 79, 77, 86, 72, 83].map((n) => ['note', String(n), '1'])] }, generateSecretKey())
 let bad = 0
@@ -47,11 +46,10 @@ try {
     say(row.published === false, `[${name}] app is ${row.live ? 'LIVE' : 'LOCAL'}, the chest is on this device only: ${JSON.stringify(row.tag)}`)
     await press(page.locator('.pubswitch__go')); await page.waitForTimeout(400); await shot('start-live-refused')
     await press(open); await page.waitForTimeout(900); await shot('start-bar')
-    await press(page.locator('.mbar button', { hasText: /HEAR IT/ })); await page.waitForTimeout(700); await shot('start-hear')
+    await press(page.locator('.voidsiren__play button', { hasText: /HEAR IT/ })); await page.waitForTimeout(700); await shot('start-hear')
     await page.waitForTimeout(2600)
-    pads ??= await page.evaluate(async () => (await import('/src/lib/melody/keys.ts')).PADS.map((p) => p.midi))
-    for (const midi of [72, 79, 77, 81, 84]) { await press(page.locator(`.mbar .mpad[data-pad="${pads.indexOf(midi)}"]`)); await page.waitForTimeout(250) }
-    await page.waitForFunction(() => !document.querySelector('.mbar'), null, { timeout: 30000 }).catch(() => undefined)
+    for (const midi of [72, 79, 77, 81, 84]) { await press(page.locator(`.voidsiren__pads .mpad[data-pad="${midi - 72}"]`)); await page.waitForTimeout(250) }
+    await page.waitForFunction(() => !document.querySelector('.voidsiren__play'), null, { timeout: 30000 }).catch(() => undefined)
     await page.waitForTimeout(900); await shot('start-opened')
     say(await page.evaluate(async (id) => { const o = await import('/src/store/useOpenedChests.ts'); return o.openedByHand(window.__store.getState().identity.pubkey, id, window.__shards.getState().mine.find((m) => m.eventId === id).chest.lockPubkey) }, row.id), `[${name}] played, it opened`)
     // A new one from the composer, LIVE: its words and its button.

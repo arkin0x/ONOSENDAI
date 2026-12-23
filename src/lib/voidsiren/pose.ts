@@ -27,6 +27,10 @@ const MIDDLE = [0, 0.41, -2.88] as const, FAR = 9
 const HAND: Pose = { tilt: 1.3, yaw: 0, roll: 0.06, turn: -0.62 }
 /** Played: upright, leaning back a little and turned a little. */
 const OPEN: Pose = { tilt: 1.15, yaw: -0.16, roll: 0.05, turn: 0 }
+/** Held up, a lock opened with it: risen a little, leaning back and turned proudly to one side. */
+const WON: Pose = { tilt: 1.02, yaw: -0.3, roll: -0.07, turn: 0.3 }
+/** How far it rises then, of the room it has, and how much nearer it comes. */
+const WON_RISE = 0.03, WON_NEARER = 0.05
 /** Played with the thumbs: square on, seen from its player's end. */
 const NEAR: Pose = { tilt: 0.5, yaw: 0, roll: 0, turn: 0 }
 /** Around it all as it is played, px from the drawing's middle, wherever its turning has it. */
@@ -48,8 +52,8 @@ export interface Room { x: number; y: number; w: number; h: number }
  * room over the pads. `near`: with the thumbs, how wide the row of points is and how far its lowest is over the bottom.
  */
 export interface Box { width: number; height: number; hand: { x: number; y: number; long: number }; room: Room; near: { w: number; foot: number } }
-/** How far it is on its way: from the hand to upright (`open`), from there to the thumbs (`near`), 0 to 1 each; and where it is in its turning. */
-export interface Way { open: number; near: number; sway: number }
+/** How far it is on its way: from the hand to upright (`open`), from there to the thumbs (`near`), and from upright to held up (`won`), 0 to 1 each; and where it is in its turning. */
+export interface Way { open: number; near: number; sway: number; won?: number }
 
 /** Where the drawing (844 px tall, its middle at 0) lies on the box: its scale, and where its middle is. */
 interface Laid { s: number; x: number; y: number }
@@ -90,12 +94,13 @@ function nearOn(box: Box): Laid {
 /** The last box laid out: a box is looked at every frame, and changes when the phone is turned. */
 let known: { box: Box; at: readonly Laid[] } | null = null
 const mix = (a: number, b: number, k: number): number => a + (b - a) * k
-function laid(box: Box, { open, near, sway }: Way): { p: Pose; l: Laid } {
+function laid(box: Box, { open, near, sway, won = 0 }: Way): { p: Pose; l: Laid } {
   if (known?.box !== box) known = { box, at: [handOn(box), openOn(box), nearOn(box)] }
-  const [h, o, n] = known.at, way = (a: number, b: number, c: number): number => mix(a, mix(b, c, near), open)
+  const [h, o, n] = known.at, way = (a: number, b: number, c: number): number => mix(a, mix(b, c, near), open), up = won * open
+  const turned = (k: keyof Pose): number => mix(way(HAND[k], OPEN[k], NEAR[k]), WON[k], up)
   return {
-    p: { tilt: way(HAND.tilt, OPEN.tilt, NEAR.tilt), yaw: way(HAND.yaw, OPEN.yaw, NEAR.yaw), roll: way(HAND.roll, OPEN.roll, NEAR.roll), turn: way(HAND.turn, OPEN.turn, NEAR.turn) + sway * way(...SWAY) },
-    l: { s: way(h.s, o.s, n.s), x: way(h.x, o.x, n.x), y: way(h.y, o.y, n.y) },
+    p: { tilt: turned('tilt'), yaw: turned('yaw'), roll: turned('roll'), turn: turned('turn') + sway * way(...SWAY) },
+    l: { s: way(h.s, o.s, n.s) * (1 + WON_NEARER * up), x: way(h.x, o.x, n.x), y: way(h.y, o.y, n.y) - WON_RISE * box.room.h * up },
   }
 }
 

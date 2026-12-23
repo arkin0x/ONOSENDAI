@@ -7,7 +7,7 @@
  * lays the canvas over the world.
  *
  * Safe for phones: no pow, no sqrt of a difference, no normalize, no texture; the only divisions are by widths that are
- * never under 0.04, atan never sees (0, 0), and the loop is the eight ripples and no more.
+ * never under 0.04 and a size never under 0.25, atan never sees (0, 0), and the loop is the eight ripples and no more.
  */
 
 export const LIGHT_VERTEX = /* glsl */ `
@@ -25,13 +25,14 @@ precision mediump float;
 varying vec2 vUv;
 uniform vec2 uScale;   // the screen in the picture's own measure: as wide times as high is 1
 uniform vec2 uMid;     // the instrument's middle, in that measure
+uniform vec3 uCalm;    // where the light leaves room for what stands there (x, y), and how much
 uniform float uDeep;   // how far the world has sunk back
 uniform float uSpin;   // the whole's slow turning, an angle kept small
 uniform float uGain;   // less from each when many sound together, so a strum is no brighter than a chord
 uniform float uStill;  // 1 with "reduce motion": soft colour, no turning
 uniform vec4 uNote[8]; // where it was born (x, y), its age in seconds, how bright it is now
 uniform vec4 uHue[8];  // its colour, and where it stands from low (0) to high (1)
-uniform vec2 uLife[8]; // how far through its life it is (0 to 1), and a turn of its own
+uniform vec3 uLife[8]; // how far through its life it is (0 to 1), a turn of its own, and how large it is
 
 float angle(vec2 d) { return atan(d.y, abs(d.x) < 1e-4 ? (d.x < 0.0 ? -1e-4 : 1e-4) : d.x); }
 vec3 rainbow(float t) { return clamp(vec3(abs(t * 6.0 - 3.0) - 1.0, 2.0 - abs(t * 6.0 - 2.0), 2.0 - abs(t * 6.0 - 4.0)), 0.0, 1.0); }
@@ -49,7 +50,7 @@ void main() {
     float b = uNote[i].w;
     if (b <= 0.002) continue;
     vec2 d = p - uNote[i].xy;
-    float r = length(d), a = angle(d), pitch = uHue[i].w, age = uNote[i].z, t = uLife[i].x;
+    float r = length(d) / max(uLife[i].z, 0.25), a = angle(d), pitch = uHue[i].w, age = uNote[i].z, t = uLife[i].x;
     float lobes = floor(2.5 + 4.0 * pitch), turn = uSpin * (1.2 + pitch) + uLife[i].y;
     float wob = (0.17 - 0.07 * pitch) * sin(lobes * a + turn + 3.0 * r) + 0.06 * sin((lobes + 3.0) * a - 1.7 * turn - 6.0 * r);
     float rr = r * (1.0 + wob * (1.0 - uStill));
@@ -64,7 +65,10 @@ void main() {
     light += b * uGain * (uHue[i].rgb * body * (0.3 + 0.25 * c) + prism * glint * 1.05);
   }
   light = 0.92 * (1.0 - exp(-1.15 * light));
-  float cover = uDeep * 0.88, top = max(light.r, max(light.g, light.b));
+  vec2 e = (p - uCalm.xy) * vec2(6.4, 4.6);
+  float open = 1.0 - uCalm.z * exp(-dot(e, e));
+  light *= open;
+  float cover = uDeep * 0.88 * open, top = max(light.r, max(light.g, light.b));
   gl_FragColor = vec4(deep * cover + light, clamp(cover + (1.0 - cover) * top * 0.6, 0.0, 1.0));
 }
 `

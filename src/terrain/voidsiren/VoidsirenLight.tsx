@@ -14,11 +14,16 @@
 
 import { useEffect, useRef } from 'react'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
-import { RIPPLES, alive, began, brightness, colourOf, lifeOf, pitchOf, sink, type LightNote, type Ripple } from './lightNotes'
+import { lockSeen } from '../../scene/lockFrame'
+import { RIPPLES, alive, began, brightness, colourOf, heldUp, lifeOf, looksOld, pitchOf, sink, swell, type LightNote, type Ripple } from './lightNotes'
 import { LIGHT_FRAGMENT, LIGHT_VERTEX } from './lightShader'
 
 /** About this many pixels are drawn, whatever the screen. */
 const PIXELS = 200_000
+/** How far the world stays back while all the colours are held: what opened behind the instrument is seen. */
+const HELD_BACK = 0.62
+/** How much of the light stays away from the chest or the door it is played at, and how far over its middle: a lid opens upward. */
+const CALM = 0.78, CALM_UP = 0.05
 /** The whole turns this fast, radians a second. */
 const SPIN = 0.21
 
@@ -41,12 +46,23 @@ function stands(): { x: number; y: number; w: number; h: number; row: number } |
   return r && r.width > 0 && r.height > 0 ? { x: r.left + r.width / 2, y: r.top, w: r.width, h: r.height, row: near ? 0.42 : 0.17 } : null
 }
 
-/** A tine began to sound: `across` is where it hangs in the row, -1 at the left end to 1 at the right; `lasts` in seconds. */
-export function lightNote(midi: number, across: number, lasts = 2.2): void {
+/** A tine began to sound: `across` is where it hangs in the row, -1 at the left end to 1 at the right; `lasts` in seconds; `size` how large its light is. */
+export function lightNote(midi: number, across: number, lasts = 2.2, size = 1): void {
   if (typeof window === 'undefined' || typeof document === 'undefined') return
+  noteBegan({ midi, at: lightClock(), ...placeOf(across), lasts, size })
+}
+/** Where a note's light begins on the screen, 0 to 1. */
+function placeOf(across: number): { x: number; y: number } {
   const box = stands(), w = window.innerWidth || 1, h = window.innerHeight || 1
-  const x = box ? (box.x + box.w * box.row * across) / w : 0.5, y = box ? (box.y + box.h * 0.5) / h : 0.4
-  noteBegan({ midi, at: lightClock(), x, y, lasts })
+  return { x: box ? (box.x + box.w * box.row * across) / w : 0.5, y: box ? (box.y + box.h * 0.5) / h : 0.4 }
+}
+
+/** All the colours of a melody brought up together behind it, and held this long (ms). */
+export function lightAll(notes: ReadonlyArray<{ midi: number; across: number }>, hold: number, size = 1): void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return
+  const at = lightClock()
+  ripples = swell(ripples, notes.map((n) => ({ midi: n.midi, at, ...placeOf(n.across), lasts: 3, size })), at, at + hold)
+  for (const f of woken) f()
 }
 
 /** No light at all, at once: the instrument is put away. */
@@ -67,8 +83,8 @@ function program(gl: WebGLRenderingContext): WebGLProgram | null {
 }
 
 /** `low` and `high`: the instrument's lowest and highest note, for the colours' run and the ripples' shapes. Put it first
- *  inside the instrument's raised box (.terrain-held--voidsiren.is-raised), only while it is played. */
-export default function VoidsirenLight({ low, high, near }: { low: number; high: number; near: boolean }): JSX.Element {
+ *  inside the instrument's raised box (.terrain-held--voidsiren.is-raised), only while it is played. `back`: how far the world sinks behind the light, 1 all of it. */
+export default function VoidsirenLight({ low, high, near, back = 1 }: { low: number; high: number; near: boolean; back?: number }): JSX.Element {
   const ref = useRef<HTMLCanvasElement>(null)
   const still = useReducedMotion()
   // Brought close or back while it is lit: its middle goes along, gently.
@@ -87,9 +103,9 @@ export default function VoidsirenLight({ low, high, near }: { low: number; high:
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
     gl.clearColor(0, 0, 0, 0)
     const u = (name: string): WebGLUniformLocation | null => gl.getUniformLocation(prog, name)
-    const at = { scale: u('uScale'), mid: u('uMid'), deep: u('uDeep'), spin: u('uSpin'), still: u('uStill'), gain: u('uGain'), note: u('uNote[0]'), hue: u('uHue[0]'), life: u('uLife[0]') }
-    const note = new Float32Array(RIPPLES * 4), hue = new Float32Array(RIPPLES * 4), life = new Float32Array(RIPPLES * 2)
-    let sx = 1, sy = 1, mx = 0, my = 0, tx = 0, ty = 0, raf = 0, last = 0, deep = 0, spin = 0, lost = false, odd = false
+    const at = { scale: u('uScale'), mid: u('uMid'), deep: u('uDeep'), calm: u('uCalm'), spin: u('uSpin'), still: u('uStill'), gain: u('uGain'), note: u('uNote[0]'), hue: u('uHue[0]'), life: u('uLife[0]') }
+    const note = new Float32Array(RIPPLES * 4), hue = new Float32Array(RIPPLES * 4), life = new Float32Array(RIPPLES * 3)
+    let sx = 1, sy = 1, mx = 0, my = 0, tx = 0, ty = 0, raf = 0, last = 0, deep = 0, spin = 0, lost = false, odd = false, cx = 0, cy = 0, calm = 0
 
     // Laid over the whole screen from inside the instrument's box, wherever that stands.
     const lay = (): void => {
@@ -108,21 +124,24 @@ export default function VoidsirenLight({ low, high, near }: { low: number; high:
       const dt = last ? Math.max(0, Math.min(0.25, (now - last) / 1000)) : 0
       last = now
       ripples = ripples.filter((r) => alive(r, now))
-      deep = sink(deep, ripples.length > 0, dt)
+      deep = sink(deep, ripples.length > 0, dt, ripples.some((r) => r.held) ? HELD_BACK : back)
       const come = 1 - Math.exp(-4 * dt)
       mx += (tx - mx) * come; my += (ty - my) * come
+      const lock = lockSeen()
+      if (lock) { cx = (lock.x / (window.innerWidth || 1) - 0.5) * sx; cy = (0.5 - lock.y / (window.innerHeight || 1)) * sy + CALM_UP }
+      calm += ((lock ? CALM : 0) - calm) * come
       if (!still) spin = (spin + SPIN * dt) % (Math.PI * 2)
       note.fill(0); hue.fill(0); life.fill(0)
       let sum = 0
       ripples.slice(-RIPPLES).forEach((r, i) => {
         const age = Math.max(0, (now - r.at) / 1000), c = colourOf(r.midi, low, high), b = brightness(r, now)
         sum += b
-        note.set([(r.x - 0.5) * sx, (0.5 - r.y) * sy, age, b], i * 4)
+        note.set([(r.x - 0.5) * sx, (0.5 - r.y) * sy, looksOld(r, now, pitchOf(r.midi, low, high)), b], i * 4)
         hue.set([c[0], c[1], c[2], pitchOf(r.midi, low, high)], i * 4)
-        life.set([Math.min(1, age / lifeOf(r)), ((r.at * 0.000618) % 1) * Math.PI * 2], i * 2)
+        life.set([Math.min(1, age / lifeOf(r)), ((r.at * 0.000618) % 1) * Math.PI * 2, r.size ?? 1], i * 3)
       })
-      gl.uniform2f(at.scale, sx, sy); gl.uniform2f(at.mid, mx, my); gl.uniform1f(at.deep, deep); gl.uniform1f(at.spin, spin); gl.uniform1f(at.still, still ? 1 : 0); gl.uniform1f(at.gain, 1 / Math.max(1, Math.pow(sum, 0.62)))
-      gl.uniform4fv(at.note, note); gl.uniform4fv(at.hue, hue); gl.uniform2fv(at.life, life)
+      gl.uniform2f(at.scale, sx, sy); gl.uniform2f(at.mid, mx, my); gl.uniform1f(at.deep, deep); gl.uniform3f(at.calm, cx, cy, calm); gl.uniform1f(at.spin, spin); gl.uniform1f(at.still, still ? 1 : 0); gl.uniform1f(at.gain, 1 / Math.max(1, Math.pow(sum, 0.62 - 0.22 * heldUp(ripples, now))))
+      gl.uniform4fv(at.note, note); gl.uniform4fv(at.hue, hue); gl.uniform3fv(at.life, life)
       gl.clear(gl.COLOR_BUFFER_BIT)
       if (deep > 0 || ripples.length > 0) gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
     }
@@ -156,6 +175,6 @@ export default function VoidsirenLight({ low, high, near }: { low: number; high:
       const mine = gl
       setTimeout(() => { if (!canvas.isConnected) mine.getExtension('WEBGL_lose_context')?.loseContext() }, 0)
     }
-  }, [low, high, still])
+  }, [low, high, still, back])
   return <canvas ref={ref} className="voidsiren__light" aria-hidden style={{ position: 'absolute', zIndex: -1, pointerEvents: 'none', visibility: 'hidden' }} />
 }

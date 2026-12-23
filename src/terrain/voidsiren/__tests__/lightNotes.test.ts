@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { GIVE_WAY, RIPPLES, alive, began, brightness, colourOf, lifeOf, pitchOf, sink, type LightNote, type Ripple } from '../lightNotes'
+import { GIVE_WAY, RIPPLES, alive, began, brightness, colourOf, lifeOf, looksOld, pitchOf, sink, swell, type LightNote, type Ripple } from '../lightNotes'
 
 const note = (at: number, midi = 71): LightNote => ({ midi, at, x: 0.5, y: 0.4, lasts: 2 })
 
@@ -23,6 +23,24 @@ describe('the light of the Voidsiren\'s notes', () => {
     const t = oldest.gone as number
     expect(brightness(oldest, t + 20)).toBeGreaterThan(0.5 * brightness({ ...oldest, gone: null }, t + 20))
     expect(brightness(oldest, t + GIVE_WAY * 1000)).toBe(0)
+  })
+  it('all brought up together rise from where they were, hold, and go: nothing jumps, never more than eight', () => {
+    let list: Ripple[] = []
+    for (const [i, m] of [72, 76, 79, 84].entries()) list = began(list, note(i * 300, m))
+    const now = 1500, was = list.map((r) => brightness(r, now)), all = swell(list, [72, 76, 79, 84, 88, 91, 93, 95, 96].map((m) => note(now, m)), now, now + 3000)
+    expect(all).toHaveLength(RIPPLES)
+    expect(all.slice(0, 4).map((r) => brightness(r, now))).toEqual(was)
+    for (const r of all.slice(4)) expect(brightness(r, now)).toBe(0)
+    let before = all.map((r) => brightness(r, now))
+    for (let t = now; t < now + 4000; t += 33) { const b = all.map((r) => brightness(r, t)); b.forEach((v, i) => expect(Math.abs(v - before[i])).toBeLessThan(0.1)); before = b }
+    for (const r of all) { expect(brightness(r, now + 2500)).toBe(1); expect(alive(r, now + 4001)).toBe(false) }
+    expect(sink(1, true, 10, 0.6)).toBeLessThan(1)
+    // They draw in around the instrument without a jump, then open slowly.
+    for (const r of all) {
+      expect(looksOld(r, now, 0.5)).toBeCloseTo((now - r.at) / 1000, 5)
+      for (let t = now; t < now + 3000; t += 33) expect(Math.abs(looksOld(r, t + 33, 0.5) - looksOld(r, t, 0.5))).toBeLessThan(0.12)
+      expect(looksOld(r, now + 2500, 0.5)).toBeGreaterThan(looksOld(r, now + 1200, 0.5))
+    }
   })
   it('every number it hands the picture is finite, whatever it is given', () => {
     const odd = began([], { midi: NaN, at: 0, x: 0.5, y: 0.5, lasts: 0 })[0]

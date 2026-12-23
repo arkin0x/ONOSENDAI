@@ -38,24 +38,31 @@ export function fitOf(w: number, h: number, x0: number, y0: number, x1: number, 
   return { scale, x: ((w / 2 - (x0 + x1) / 2) / w) * 100, y: ((h / 2 - (y0 + y1) / 2) / h) * 100 }
 }
 
-/** The fit of a loaded image, from its opaque pixels; null when it cannot be read or holds nothing. */
+/** The side of the small copy a picture is measured on. */
+const MEASURE_PX = 64
+
+/** The fit of a loaded image, from its opaque pixels on a small copy; null when it cannot be read or holds nothing. */
 export function measureFit(img: HTMLImageElement): SlotFit | null {
-  const w = img.naturalWidth
-  const h = img.naturalHeight
-  if (!w || !h) return null
+  if (!img.naturalWidth || !img.naturalHeight) return null
+  const small = Math.min(1, MEASURE_PX / Math.max(img.naturalWidth, img.naturalHeight))
+  const w = Math.max(1, Math.round(img.naturalWidth * small))
+  const h = Math.max(1, Math.round(img.naturalHeight * small))
   try {
     const c = document.createElement('canvas')
     c.width = w
     c.height = h
     const g = c.getContext('2d', { willReadFrequently: true })
     if (!g) return null
-    g.drawImage(img, 0, 0)
+    g.imageSmoothingQuality = 'high'
+    g.drawImage(img, 0, 0, w, h)
     const px = g.getImageData(0, 0, w, h).data
     let x0 = w, y0 = h, x1 = 0, y1 = 0, n = 0
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
-        if (px[(y * w + x) * 4 + 3] < ALPHA) continue
-        n++
+        const a = px[(y * w + x) * 4 + 3]
+        if (a < ALPHA) continue
+        // By how opaque it is: on the small copy a hair is a faint pixel, not a whole one.
+        n += a / 255
         if (x < x0) x0 = x
         if (x >= x1) x1 = x + 1
         if (y < y0) y0 = y

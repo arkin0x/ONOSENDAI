@@ -42,9 +42,9 @@ import { UNKNOWN_FACE, PrizeCorner, prizeFaces, shownFace, type PrizeFace } from
 import { useBlueprints } from '../../store/useBlueprints'
 import { useInventory } from '../../store/useInventory'
 import { useWorkshop } from '../../store/useWorkshop'
+import { PIC } from '../../test/pictures'
 
 const me = 'a'.repeat(64)
-const PIC = 'data:image/png;base64,AAAA'
 const VIEWS = { iso: PIC, z: PIC, y: PIC, x: PIC }
 const gifts = (): GameGift[] => [...new Map([...gameGifts(), ...SHIP_GIFTS, ...MATERIAL_GIFTS].map((g) => [g.cardId, g])).values()]
 const gameCard = async (gift: GameGift, views: Partial<typeof VIEWS> = VIEWS): Promise<BlueprintCard> => {

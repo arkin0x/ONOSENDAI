@@ -27,6 +27,7 @@ import { useBlueprints } from '../../../store/useBlueprints'
 import { useCyberspace } from '../../../store/useCyberspace'
 import { QUARRY_CARD_ID, QUARRY_GIFT, giftRecord, grantQuarryIfDue, redrawIfStale, staleLook } from '../gameBlueprint'
 import { readRecord } from '../format'
+import { PIC } from '../../../test/pictures'
 
 type Obj = { mode: string; glow?: [string, number, number]; anim?: unknown[]; vertices: number[][]; ticks: number[][] }
 const parts = (j: unknown): Record<string, Obj> => Object.fromEntries(Object.entries((j as { objects: Record<string, Obj> }).objects).map(([k, v]) => [k.split('/').pop()!, v]))
@@ -83,7 +84,7 @@ describe('the fuse speeds the ring up', () => {
 })
 
 describe('the blueprint drawn again with the Tri-Pack', () => {
-  const pic = 'data:image/png;base64,iVBORw0KGgo='
+  const pic = PIC
   it('a card from the box look is drawn again once, its record dated for the Tri-Pack, archived as it was', async () => {
     const pk = 'ab'.repeat(32)
     useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: pk } })

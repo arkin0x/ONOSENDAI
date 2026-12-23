@@ -28,6 +28,7 @@ import { useCyberspace } from '../../../store/useCyberspace'
 import { keyOf } from '../keyClient'
 import { bytesToHex, hexToBytes } from '../../events'
 import { MISSILE_COUNT } from '../../swarm/swarmRules'
+import { PIC } from '../../../test/pictures'
 
 const deps = (): SmashDeps => ({
   known: async () => [], relay: async () => null, remember: () => {}, me: () => 'a'.repeat(64), follows: () => new Set(), muted: () => new Set(), lockHeights: () => [], regionKey: () => null,
@@ -121,7 +122,7 @@ describe('the missile recipe', () => {
 
   it('a missile card saved when a compile made ten is made again once, with the missile\'s pictures, its prize 50 (owner, 2026-12-17)', async () => {
     const pk = 'cd'.repeat(32)
-    const pic = 'data:image/png;base64,iVBORw0KGgo='
+    const pic = PIC
     useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: pk } })
     await useBlueprints.getState().load(pk)
     const old = await giftRecord({ ...MISSILE_GIFT, lookAt: undefined, text: 'Ten missiles for the Swarm Pod.', prize: { type: 'tool', tool: 'missile', count: 10 } }, {})

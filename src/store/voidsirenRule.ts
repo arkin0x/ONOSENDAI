@@ -1,7 +1,8 @@
 /**
  * voidsirenRule.ts: a melody at a chest or a door is played on a Voidsiren of your own, and so is one that is to seal it
  * (owner, 2026-12-23). Without one the card and the LOCK block name it, as they name any key item that is missing. A
- * chest already sealed can still be heard, edited and moved by its maker, and one a kept key opens still opens.
+ * chest already sealed can still be heard, edited and moved by its maker, and one opened here before stays open. One not
+ * opened yet asks for its melody, and so for a Voidsiren, even where a key an earlier playing made is still kept.
  * Your own counts wherever it is, on the bar or in the bag, and from any of your devices; one lent on a preview counts
  * while it is there.
  */

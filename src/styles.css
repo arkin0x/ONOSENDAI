@@ -18515,7 +18515,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .terrain-kind--compiler { color: #ffb36b; }
 .terrain-kind--compiler .chamfer { --chamfer-line: rgba(255, 154, 60, 0.7); }
 .terrain-kind--compiler.is-on .chamfer { --chamfer-line: #ff9a3c; }
-/* MINING's TOOLS and BLOCKS (terrain/TerrainView.tsx BagSection): a small spaced word in white and a thin mint line
+/* MINING's TOOLS, BLOCKS and MATERIALS (terrain/TerrainView.tsx BagSection): a small spaced word in white and a thin mint line
    running on to the card's edge, as a drafting sheet's section marks; a refusal for a moment at its end, in white, in
    the heading's own height, so the tiles under it never move. */
 .bagsection {
@@ -18529,6 +18529,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   letter-spacing: 0.18em;
   color: var(--terrain, #7cffc4);
 }
+/* MATERIALS under BLOCKS' tiles: the room BLOCKS has under TOOLS'. */
+.terrain-sheet__grid + .bagsection { margin-top: 14px; }
 .bagsection__word { flex: none; color: #fff; }
 .bagsection__rule { flex: 1 1 auto; min-width: 16px; height: 1px; background: linear-gradient(90deg, rgba(124, 255, 196, 0.55), rgba(124, 255, 196, 0.08)); }
 .bagsection__status { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; letter-spacing: 0.02em; font-size: 11px; color: #fff; }

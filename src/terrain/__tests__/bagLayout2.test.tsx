@@ -59,7 +59,7 @@ import { EMPTY_TREE } from '../../lib/shardFolders'
 import { COMPILER_ID, QUARRY_ID, emptyInventory, type Inventory } from '../../lib/terrain/terrainDb'
 import { heldAt } from '../../lib/terrain/hotbarSlots'
 import { blockName } from '../../lib/terrain/blocks'
-import { BAG_TABS, InventorySheet, MINING_BLOCKS, MINING_TOOLS } from '../TerrainView'
+import { BAG_TABS, InventorySheet, MINING_BLOCKS, MINING_MATERIALS, MINING_TOOLS, heldKinds } from '../TerrainView'
 import { bagClosed, useBagOpen } from '../bagOpen'
 import { HeldFace, ToSlotButton, sendByKey, slotDropProps, SLOT_DRAG_TYPE } from '../SlotStrip'
 import { NOTHING_PICKED } from '../BagPick'
@@ -191,6 +191,55 @@ describe('MINING', () => {
       const status = m.all().find((h) => has(h, 'bagsection__status'))!
       expect(textOf(status)).toBe('Your hotbar is still loading.')
     } finally { await m.unmount() }
+  })
+
+  // Owner, 2026-12-23: "Materials should get their own separate category below the blocks section here."
+  /** MINING from the top: each heading, each tile's words, and the sync line, in the order drawn. */
+  const drawn = (m: Mounted): string[] => m.all().flatMap((h) => (
+    has(h, 'bagsection') ? [`# ${textOf(h)}`]
+      : h.type === 'button' && has(h, 'terrain-kind') ? [textOf(h).replace(/\s+/g, ' ').trim()]
+        : has(h, 'terrain-invsync-wrap') ? ['sync'] : []))
+  const GIBSONITE = 43
+  const COIL = 68
+  const VOIDPEARL = 193
+
+  it('MATERIALS under BLOCKS: the materials held, in it alone, in the same tiles; the sync line last', async () => {
+    useTerrain.setState({ inventory: { ...bar([5]), counts: { 5: 3, [GIBSONITE]: 7, 64: 40, [COIL]: 3, 70: 0, [VOIDPEARL]: 12 } } })
+    const m = await mount(createElement(InventorySheet))
+    try {
+      expect(drawn(m)).toEqual([
+        `# ${MINING_BLOCKS}`, `${blockName(5)}3`, `${blockName(GIBSONITE)}7`, `${blockName(VOIDPEARL)}12`,
+        `# ${MINING_MATERIALS}`, 'Hullplate40', 'Coil3', 'sync',
+      ])
+      const tiles = m.all().filter((h) => h.type === 'button' && has(h, 'terrain-kind'))
+      const handlers = (h: Host): string[] => Object.keys(h.props).filter((k) => k.startsWith('on')).sort()
+      expect(new Set(tiles.map((h) => handlers(h).join())).size).toBe(1)
+      // A tap on a material equips it in the chosen slot, as a block's does.
+      useTerrain.getState().selectSlot(7)
+      await settled()
+      await pressNamed(m, 'Coil, 3: equip it')
+      expect(useTerrain.getState().inventory.hotbar[7]).toBe(COIL)
+    } finally { await m.unmount() }
+  })
+
+  it('no material held, no MATERIALS; only materials held, BLOCKS says it is empty', async () => {
+    useTerrain.setState({ inventory: { ...bar([5]), counts: { 5: 3, [COIL]: 0 } } })
+    const m = await mount(createElement(InventorySheet))
+    try {
+      expect(drawn(m)).toEqual([`# ${MINING_BLOCKS}`, `${blockName(5)}3`, 'sync'])
+      useTerrain.setState({ inventory: { ...bar([]), counts: { [COIL]: 3 } } })
+      await settled()
+      expect(drawn(m)).toEqual([`# ${MINING_BLOCKS}`, `# ${MINING_MATERIALS}`, 'Coil3', 'sync'])
+      expect(m.says('Nothing yet: mine a block to carry it.')).toBe(true)
+    } finally { await m.unmount() }
+  })
+
+  it('every kind held is in one of the two, a later revision\'s included', () => {
+    const counts = Object.fromEntries(Array.from({ length: 254 }, (_, i) => [i + 1, i + 1]))
+    const { blocks, materials } = heldKinds(counts)
+    expect([...blocks, ...materials].map(([id]) => id).sort((a, b) => a - b)).toEqual(Array.from({ length: 254 }, (_, i) => i + 1))
+    expect(materials.map(([id]) => id).filter((id) => id <= 70)).toEqual([64, 65, 66, 67, 68, 69, 70])
+    expect(blocks.some(([id]) => id >= 64 && id <= 70)).toBe(false)
   })
 })
 

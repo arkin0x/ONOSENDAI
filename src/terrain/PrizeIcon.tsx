@@ -35,7 +35,7 @@ import type { HeldEntry } from '../lib/terrain/hotbarSlots'
 import { useWorkshop } from '../store/useWorkshop'
 import { ShardThumb } from '../hud/ShardThumb'
 import { ItemFace, slotKind } from './ItemFace'
-import { HeldFace, SLOT_ART_PX } from './SlotStrip'
+import { HeldFace, SLOT_ART_PX } from './HeldFace'
 import { fitStyle, readsInSlot, useSlotFit } from './slotFit'
 
 /** What stands in a prize's slot: a hotbar entry, something held, a shard waiting to be taken, the maker's own picture of it (`outline`: its silhouette alone), or not known. */

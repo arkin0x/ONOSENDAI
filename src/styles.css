@@ -22016,7 +22016,7 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
    as BUILD names what it places. A long press opens EMPTY SLOT and MOVE over the bar. In VIEW a block slot is greyed with
    a thin amber slash, in place. Past 16 the cross rings amber and PLACE dims, in place. */
 .terrain-slot--held { color: #ffd27d; }
-/* A typed slot's picture (terrain/SlotStrip.tsx HeldFace; owner, 2026-12-05: "can we make the shard image area inside
+/* A typed slot's picture (terrain/HeldFace.tsx; owner, 2026-12-05: "can we make the shard image area inside
    the hotbar larger?"): the block tile's box (.terrain-slot .terrain-swatch, 56% of the slot), centred as the tile is,
    and the picture fills it: a shard's or a model's own picture drawn a quarter larger, so its frame's empty margin
    goes past the edges and the shape itself reaches them as a tile does; a key's pixel art, a blueprint's model, a

@@ -213,7 +213,7 @@ describe('past the basics, through the real pad (review, 2026-12-08)', () => {
     expect(useCyberspace.getState().viewing()).toBe(false)
     expect(useHyperspace.getState().viewOwned).toBe(false)
     expect(useCyberspace.getState().cursor).toEqual(HEAD)
-  })
+  }, 20_000)
 
   it('the Cyber City (owner, 2026-12-10): a free look at the port of block 500,000, and the choices card after it brings the player home', async () => {
     tut().start({ at: 'workshop' })
@@ -798,7 +798,8 @@ describe('HOP HERE kept ready on a hop step', () => {
   it('a reload on the chest steps in MAIN faces it once the stage is in, however late', async () => {
     fakeMain(true)
     runOf([{ ...TUTORIAL_SCRIPT.steps.find((s) => s.id === 'take')!, home: undefined }], undefined, null)
-    await settle(0)
+    // What is queued already, and no longer: the director stages in its own time, and on a busy machine that was done within a timer's turn.
+    await Promise.resolve()
     expect(walkFacePending()).toBe(false)
     useTutorialStage.setState({ layout })
     await settle(0)

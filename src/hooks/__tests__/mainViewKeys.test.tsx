@@ -79,6 +79,8 @@ import { useBagOpen } from '../../terrain/bagOpen'
 import { postProof } from '../../lib/workers'
 import { setFlyStopper, useViewFly } from '../../lib/viewFly'
 import { useNudge } from '../../store/nudge'
+import { voidsirenPlaying, voidsirenReady } from '../../store/useVoidsiren'
+import { VOIDSIREN_ID } from '../../lib/voidsiren/item'
 import { usePortalDraft } from '../../store/portalDraft'
 import { useSmashHold } from '../../terrain/smashHold'
 import { useChat } from '../../store/useChat'
@@ -1257,6 +1259,49 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, R, F and C fl
     expect(fly().vert).toBe(-1)
     fire('keyup', 'KeyC')
     toggleScanVisor()
+  })
+})
+
+describe('E in GO', () => {
+  /** How many places are asked for while `f` runs. */
+  function placed(f: () => void): number {
+    let n = 0, held: typeof terrainInput.action = null
+    Object.defineProperty(terrainInput, 'action', { configurable: true, enumerable: true, get: () => held, set: (a: typeof terrainInput.action) => { held = a; if (a?.kind === 'place') { expect(a.at).toBeNull(); n++ } } })
+    try { f() } finally { Object.defineProperty(terrainInput, 'action', { configurable: true, enumerable: true, writable: true, value: null }) }
+    return n
+  }
+
+  it('places once, where you look; held down it places no more; with NUDGE open it places nothing (owner, 2026-12-15)', () => {
+    inMain()
+    const stop = terrainKeys(window)
+    try {
+      expect(placed(() => press('KeyE'))).toBe(1)
+      expect(placed(() => { for (let i = 0; i < 4; i++) fire('keydown', 'KeyE', true); fire('keyup', 'KeyE') })).toBe(0)
+      useNudge.setState({ open: true })
+      expect(placed(() => { press('KeyE'); fire('keyup', 'KeyE') })).toBe(0)
+      useNudge.setState({ open: false })
+      expect(placed(() => press('KeyE'))).toBe(1)
+    } finally { useNudge.setState({ open: false }); stop() }
+  })
+
+  it('with the Voidsiren in hand it raises it, and lowers it again, and never places; not while NUDGE is open, nor held down', () => {
+    inMain()
+    const stop = terrainKeys(window), before = useTerrain.getState().inventory
+    try {
+      useTerrain.setState({ inventory: { ...before, hotbar: before.hotbar.map((id, i) => (i === before.slot ? VOIDSIREN_ID : id)) } })
+      voidsirenReady(true)
+      expect(placed(() => {
+        press('KeyE')
+        expect(voidsirenPlaying()).toBe(true)
+        fire('keydown', 'KeyE', true)
+        expect(voidsirenPlaying()).toBe(true)
+        press('KeyE')
+        expect(voidsirenPlaying()).toBe(false)
+        useNudge.setState({ open: true })
+        press('KeyE')
+        expect(voidsirenPlaying()).toBe(false)
+      })).toBe(0)
+    } finally { useNudge.setState({ open: false }); voidsirenReady(false); useTerrain.setState({ inventory: before }); stop() }
   })
 })
 

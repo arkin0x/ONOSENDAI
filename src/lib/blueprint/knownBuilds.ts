@@ -20,15 +20,18 @@
  * you follow, then everyone else, newest first).
  */
 
+import { BLUEPRINT_SHIPS } from '../ships/shipDef'
+import { shipOpen } from '../ships/released'
 import type { BlueprintCard } from './blueprintDb'
 import { arrangementFrom } from './arrangement'
-import { cellsFromBytes, fromBase64, readRecord, type Arrangement } from './format'
+import { cellsFromBytes, fromBase64, readRecord, type Arrangement, type Prize } from './format'
 import { keyOf } from './keyClient'
 import { COMPILER_RECIPE, MISSILE_BATTERY_RECIPE, MISSILE_RECIPE, QUARRY_CHARGE_RECIPE, SALVAGE_1_RECIPE, SALVAGE_2_RECIPE, SALVAGE_3_RECIPE, SWARM_POD_RECIPE, sameArrangement } from './recipes'
-import { AURORA_NAME, BATTERY_NAME, MISSILE_NAME, POD_NAME, QUARRY_NAME, SALVAGE_CARD_IDS } from './gameCard'
-import { SALVAGE_TIERS, salvageName, type SalvageTier } from '../salvage/salvage'
+import { AURORA_NAME, BATTERY_NAME, MISSILE_NAME, POD_NAME, QUARRY_NAME, SALVAGE_CARD_IDS, SALVAGE_KEYS, VOIDSIREN_CARD_ID } from './gameCard'
+import { SALVAGE_TIERS, salvageName } from '../salvage/salvage'
 import { flareOf } from '../flare/flareRecipe'
 import { AURORA_RECIPE } from '../aurora/auroraRecipe'
+import { VOIDSIREN_LOOKUP, VOIDSIREN_NAME, VOIDSIREN_RECIPE } from '../voidsiren/recipe'
 import { MATERIAL_RECIPES } from '../materials/materialRecipes'
 import { materialsOn } from '../materials/released'
 import { isMade } from '../terrain/blocks'
@@ -83,17 +86,30 @@ export const GAME_BUILDS: ReadonlyArray<GameBuild> = [
 
 const MATERIAL_BUILDS: ReadonlyArray<GameBuild> = MATERIAL_RECIPES.map((m) => ({ name: m.title, makes: m.title, one: m.title, arrangement: m.recipe }))
 
-/** Every build the game knows on this page, all of them public: its recipes, and the materials' where they can be made. */
-export const gameBuilds = (): ReadonlyArray<GameBuild> => (materialsOn() ? [...GAME_BUILDS, ...MATERIAL_BUILDS] : GAME_BUILDS)
+/** A ship's, one per kind whose recipe the code holds and that is out (lib/ships/released.ts): a ship not out yet is no build the game knows. */
+// Known where its kind is open and the materials it is built of exist (as its blueprint: gameBlueprint.ts shipGifts).
+const shipBuilds = (): GameBuild[] => !materialsOn() ? [] : BLUEPRINT_SHIPS.filter((k) => shipOpen(k.id)).map((k) => ({ name: k.name, one: k.name.replace(/^The /, ''), arrangement: k.recipe }))
+
+/** Every build the game knows on this page, all of them public: its recipes, a ship's once it is out, and the materials' where they can be made. */
+export const gameBuilds = (): ReadonlyArray<GameBuild> => {
+  const more = [...shipBuilds(), ...(materialsOn() ? MATERIAL_BUILDS : [])]
+  // With nothing more it is the game's own list, itself.
+  return more.length ? [...GAME_BUILDS, ...more] : GAME_BUILDS
+}
 
 /**
- * The game's recipes that come later, one at a time, each on its own card (gameBlueprint.ts SALVAGE_GIFTS). The smash
+ * The game's recipes that are told only once their own card is held: Salvage's three, which come one at a time
+ * (gameBlueprint.ts SALVAGE_GIFTS), and the Voidsiren's, which comes with a Voidpearl (VOIDSIREN_GIFT). The smash
  * compiles them for anyone (smash.ts), but nothing names one or warns about one until its card is held
- * (cardBuildsOf): a build of a tier not reached yet looks like any build at all.
+ * (cardBuildsOf): a build of one not found yet looks like any build at all. `prize` is what it makes, under `lookup`.
  */
-export const CARD_BUILDS: ReadonlyArray<GameBuild & { cardId: string; tier: SalvageTier }> = SALVAGE_TIERS.map((tier) => ({
-  name: salvageName(tier), makes: salvageName(tier), one: salvageName(tier), cardId: SALVAGE_CARD_IDS[tier], tier, arrangement: [SALVAGE_1_RECIPE, SALVAGE_2_RECIPE, SALVAGE_3_RECIPE][tier - 1],
-}))
+export const CARD_BUILDS: ReadonlyArray<GameBuild & { cardId: string; lookup: string; prize: Prize }> = [
+  ...SALVAGE_TIERS.map((tier) => ({
+    name: salvageName(tier), makes: salvageName(tier), one: salvageName(tier), cardId: SALVAGE_CARD_IDS[tier], arrangement: [SALVAGE_1_RECIPE, SALVAGE_2_RECIPE, SALVAGE_3_RECIPE][tier - 1],
+    lookup: SALVAGE_KEYS[tier].lookup, prize: { type: 'tool' as const, tool: 'salvage' as const, tier },
+  })),
+  { name: VOIDSIREN_NAME, one: 'Voidsiren', cardId: VOIDSIREN_CARD_ID, arrangement: VOIDSIREN_RECIPE, lookup: VOIDSIREN_LOOKUP, prize: { type: 'tool', tool: 'voidsiren' } },
+]
 
 /** The ones of CARD_BUILDS whose card the player holds, as builds they know. */
 export function cardBuildsOf(cards: ReadonlyArray<BlueprintCard>): GameBuild[] {

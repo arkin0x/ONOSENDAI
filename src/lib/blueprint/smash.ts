@@ -43,7 +43,9 @@ import { gather, smashCells, type Cell } from './arrangement'
 import { BLUEPRINT_RECORD_KIND, BLUEPRINT_RELAY_READY, WINDOW_ABOVE, WINDOW_BELOW, gameOnlyPrize, isPrize, openPrize, readRecord, type Arrangement, type Prize, type RecordEvent } from './format'
 import { keyOf } from './keyClient'
 import { COMPILER_RECIPE, MISSILE_BATTERY_RECIPE, MISSILE_RECIPE, QUARRY_CHARGE_COUNT, QUARRY_CHARGE_RECIPE, SWARM_POD_RECIPE, sameArrangement } from './recipes'
-import { AURORA_NAME, BATTERY_LOOKUP, BATTERY_NAME, MISSILE_LOOKUP, MISSILE_NAME, POD_LOOKUP, POD_NAME, QUARRY_LOOKUP, QUARRY_NAME, SALVAGE_KEYS } from './gameCard'
+import { BLUEPRINT_SHIPS } from '../ships/shipDef'
+import { shipOpen } from '../ships/released'
+import { AURORA_NAME, BATTERY_LOOKUP, BATTERY_NAME, MISSILE_LOOKUP, MISSILE_NAME, POD_LOOKUP, POD_NAME, QUARRY_LOOKUP, QUARRY_NAME } from './gameCard'
 import { CARD_BUILDS } from './knownBuilds'
 import { salvagePick } from '../salvage/salvage'
 import { AURORA_LOOKUP, AURORA_RECIPE } from '../aurora/auroraRecipe'
@@ -199,12 +201,12 @@ export async function compile(a: Arrangement, deps: SmashDeps): Promise<{ lookup
   if (sameArrangement(a, MISSILE_BATTERY_RECIPE)) return { lookup: BATTERY_LOOKUP, found: [{ prize: { type: 'tool', tool: 'missile', count: MISSILE_BATTERY_COUNT }, name: BATTERY_NAME, maker: 'game', lookup: BATTERY_LOOKUP, record: null }], offline: false, unknown: 0, more: false }
   // The Aurora's recipe (DECK-0010 §8.7) yields one Aurora from the client's own copy; records under its lookup are never read.
   if (sameArrangement(a, AURORA_RECIPE)) return { lookup: AURORA_LOOKUP, found: [{ prize: { type: 'tool', tool: 'aurora' }, name: AURORA_NAME, maker: 'game', lookup: AURORA_LOOKUP, record: null }], offline: false, unknown: 0, more: false }
-  // A Salvage's three (lib/salvage/salvage.ts), each its own tier from the client's own copy, whether or not its blueprint
-  // has come yet; records under their lookups are never read.
-  for (const b of CARD_BUILDS) if (sameArrangement(a, b.arrangement)) {
-    const { lookup } = SALVAGE_KEYS[b.tier]
-    return { lookup, found: [{ prize: { type: 'tool', tool: 'salvage', tier: b.tier }, name: b.name, maker: 'game', lookup, record: null }], offline: false, unknown: 0, more: false }
-  }
+  // A ship's recipe (lib/ships/shipDef.ts) yields that ship from the client's own copy, once that ship is out
+  // (lib/ships/released.ts); records under its lookup are never read.
+  for (const k of BLUEPRINT_SHIPS) if (shipOpen(k.id) && sameArrangement(a, k.recipe)) return { lookup: k.lookup, found: [{ prize: { type: 'tool', tool: 'ship', ship: k.id }, name: k.name, maker: 'game', lookup: k.lookup, record: null }], offline: false, unknown: 0, more: false }
+  // A Salvage's three (lib/salvage/salvage.ts) and the Voidsiren's (lib/voidsiren/recipe.ts), each its own prize from the
+  // client's own copy, whether or not its blueprint has come yet; records under their lookups are never read.
+  for (const b of CARD_BUILDS) if (sameArrangement(a, b.arrangement)) return { lookup: b.lookup, found: [{ prize: b.prize, name: b.name, maker: 'game', lookup: b.lookup, record: null }], offline: false, unknown: 0, more: false }
   // A material's recipe yields its blocks, from the client's own copy as the others do.
   const material = materialsOn() ? materialRecipeOf(a) : null
   if (material) return { lookup: material.lookup, found: [{ prize: { type: 'block', block: material.id, count: material.count }, name: material.title, maker: 'game', lookup: material.lookup, record: null }], offline: false, unknown: 0, more: false }

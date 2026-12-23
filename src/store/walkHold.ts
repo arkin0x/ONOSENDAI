@@ -304,7 +304,8 @@ export function stickHold(vec: { fwd: number; strafe: number; mag: number }, dir
   pushed.dir = dir
   steer = 0
   if (dir && steers()) {
-    // VIEW behind you: sideways turns you (steer), and the walk is the push's forward or back share alone.
+    // VIEW behind you, were FOLLOW_STICK (lib/followSettings.ts) to turn you: sideways steers, and the walk is the push's
+    // forward or back share alone.
     steer = vec.strafe
     const mag = Math.abs(vec.fwd)
     vec = { fwd: vec.fwd, strafe: 0, mag }
@@ -349,7 +350,7 @@ export function stickHold(vec: { fwd: number; strafe: number; mag: number }, dir
 const pushed: { vec: { fwd: number; strafe: number; mag: number }; dir: Dir8 | null } = { vec: { fwd: 0, strafe: 0, mag: 0 }, dir: null }
 /** The sideways push while it steers, -1 to 1. */
 let steer = 0
-/** Whether the stick's sideways push turns you now, not steps (store/followView.ts, VIEW behind you). */
+/** Whether the stick's sideways push turns you now, not steps (store/followView.ts stickTurns). */
 let steers: () => boolean = () => false
 export function setStickSteers(f: () => boolean): void {
   steers = f

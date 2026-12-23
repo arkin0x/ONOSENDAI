@@ -31,6 +31,7 @@ import { WorldBloom, resolveColourOnly } from './worldBloom'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { BackSide, Quaternion, Spherical, Vector3, type Fog, type Mesh, type PerspectiveCamera } from 'three'
+import { lockShift } from './lockFrame'
 import { applyLensShift, lensShift, stepShift, uncoveredBand, type Cover } from '../lib/coverBand'
 import { readCovers, setCoverWatch } from '../hooks/useCover'
 import { useBuilder } from '../store/useBuilder'
@@ -111,6 +112,8 @@ import { RegionSelectBox } from './RegionSelectBox'
 import { Rooms } from './Rooms'
 import { SectorBox } from './SectorBox'
 import { ShaderPointField } from './ShaderPointField'
+import { FollowDots } from './FollowDots'
+import { DOT_LOOK } from './dotLooks'
 import { TerrainNebula } from './TerrainNebula'
 import { Sprites } from './Sprites'
 import { SpriteTrails } from './SpriteTrails'
@@ -122,6 +125,9 @@ import { PresenceAvatars } from './PresenceAvatars'
 import { PortalMirrors } from './PortalMirrors'
 import { WorldShards } from './WorldShards'
 import { TerrainLayer } from './TerrainLayer'
+import { ShipCockpitLayer } from './ShipCockpitLayer'
+import { shipThumb, useShip } from '../store/useShip'
+import { shipReach, shipViewShare } from '../lib/ships/outside'
 import { FarTerrain } from './FarTerrain'
 import { HxWall } from './HxWall'
 import { PrizeToys } from './PrizeToys'
@@ -222,12 +228,12 @@ function FrameCommit(): null {
  */
 function TerrainField({ axes, idle, dots, nebulas, sprites }: { axes: ViewAxes; idle: boolean; dots: boolean; nebulas: boolean; sprites: boolean }): JSX.Element | null {
   const win = useViewWindow()
-  // With the dots off the nebula reads its own volume (NebulaField), and this one reads nothing.
-  const volume = useTerrainVolume(win, axes, idle, false, !dots)
+  // With the dots off the nebula reads its own volume (NebulaField), and this one reads nothing; nor does it for the dots that follow you (FollowDots), which ask for themselves.
+  const volume = useTerrainVolume(win, axes, idle, false, !dots || DOT_LOOK !== null)
   if (idle && !sprites) return null
   return (
     <>
-      {!idle && dots && <ShaderPointField volume={volume} win={win} />}
+      {!idle && dots && (DOT_LOOK ? <FollowDots axes={axes} look={DOT_LOOK} /> : <ShaderPointField volume={volume} win={win} />)}
       {/* Clouds where K is extreme (Settings > Nebulas). */}
       {!idle && nebulas && <NebulaField axes={axes} />}
       {/* The wildlife of cyberspace (Settings > Sprites; DECK-0011). They read no terrain volume, so they stay with the dots and the nebulas off. */}
@@ -349,6 +355,8 @@ export function World(): JSX.Element {
       <PortalMirrors axes={axes} />
       {/* The blocks of the chunks you surveyed, in every mode, and TERRAIN's marks (TerrainLayer). */}
       <TerrainLayer axes={axes} />
+      {/* The cockpit of the ship you sit in (store/useShip.ts), drawn last, over the world. */}
+      <ShipCockpitLayer />
       {/* A far focus (spectating someone, or VIEW away from your field): the blocks round it as of now, where your own field holds none (FarTerrain). */}
       <FarTerrain axes={axes} />
       {/* In first person, a wall at each nearby 2^X line above h12, in its hX box's colour and named by its height (Settings > hX boundaries). */}
@@ -670,6 +678,8 @@ function LensShift(): null {
         aim.current = { covers, size: state.size, target }
       }
     }
+    // The Voidsiren raised at a chest or a door: that is seen beside it, or in its arch (lockFrame.ts).
+    if (!tv) target = lockShift(cam, state.size) ?? target
     const s = shift.current
     if (tv) { s.x = 0; s.y = 0 } else stepShift(s, target, dt, LENS_TAU, dragging.current.size > 0)
     applyLensShift(cam, width, height, s)
@@ -1097,7 +1107,7 @@ export function Rig(): JSX.Element {
         const dx = locked ? e.movementX ?? 0 : e.clientX - at.x, dy = locked ? e.movementY ?? 0 : e.clientY - at.y
         if (e.pointerType === 'mouse' && e.buttons === 0) { leaveDrag.bare(dx, dy, locked); return }
         if (!locked) at = { x: e.clientX, y: e.clientY }
-        if (!leaveDrag.move(e.pointerId, dx, dy, holding() || steerNow() !== 0)) return
+        if (!leaveDrag.move(e.pointerId, dx, dy, holding() || steerNow() !== 0 || shipThumb.on)) return
         // The right button's drag is the free camera's pan, which hears it for itself (ViewFly.ts).
         // Mid-ride or mid-jump it only looks round you, and lets go if it is still held as you land (store/viewToggle.ts letGo).
         const own = (e.buttons & 2) === 0
@@ -1596,10 +1606,10 @@ export function Rig(): JSX.Element {
         if (turn) turnAbout(along, s.axes(), turn.axis, turn.rad)
         const [lx, ly] = takeWalkLook(handDt)
         if (lx !== 0 || ly !== 0) along.copy(orbitOffset(along, lx, ly, lookRadPerPx(state.size.width)))
-        // LOOK's drags (hud/WalkLookSphere.tsx), already in radians.
-        // The stick pushed sideways behind you in VIEW (store/followView.ts): it turns you, gently at first.
+        // The stick pushed sideways behind you in VIEW, only were it to turn you (lib/followSettings.ts FOLLOW_STICK).
         const st = steerNow()
         if (st !== 0) walkSteerBy(st * Math.abs(st) * ((FOLLOW_STEER_DEG_S * Math.PI) / 180) * handDt)
+        // LOOK's drags (hud/WalkLookSphere.tsx), already in radians.
         const [rx, ry] = takeWalkLookRad(handDt)
         if (rx !== 0 || ry !== 0) along.copy(orbitOffset(along, rx, ry, 1))
       }
@@ -1788,6 +1798,7 @@ export function Rig(): JSX.Element {
     rollCamera(state.camera, smooth.current, s.axes(), walkBody, s.walking ? walkLook.current : null)
     // VIEW behind you, last of all (followCam.ts): a picture of the frame above, nothing more.
     const b = behind.current
+    const ship = useShip.getState().seated
     b.valid = false
     if (s.walking) {
       if (walkLook.current) {
@@ -1800,15 +1811,19 @@ export function Rig(): JSX.Element {
         recallFrom.asked = false
         if (on) followCam.recall(recallFrom.near ? recallFrom.pos.sub(state.camera.position) : null, recallFrom.quat)
       }
+      const body = Math.max(ship ? shipReach(ship.id) : 0, avatarReach(tryEyeFor(s.focusPubkey()) ?? useAvatars.getState().shards[s.focusPubkey()] ?? null) / 2 ** s.scaleExp)
       room.frame(s.axes(), s.plane, s.cursor, [gx, gy, gz])
       followCam.apply(state.camera, {
         on,
         dt: handDt,
         shift: continuous,
         up: walkerUp(followUp),
-        body: avatarReach(tryEyeFor(s.focusPubkey()) ?? useAvatars.getState().shards[s.focusPubkey()] ?? null) / 2 ** s.scaleExp,
-        zoom: followZoom.value,
-        slidesIn: false,
+        body,
+        // Seated, on a screen taller than wide, the camera comes in until the ship fills about half the width, and eases
+        // back on the afterburner (lib/ships/outside.ts shipViewShare). 1 on foot and on a wide screen.
+        zoom: followZoom.value * (ship ? shipViewShare(ship.id, state.size.width / Math.max(1, state.size.height), Math.tan((rigCamera.fov * Math.PI) / 360)) : 1),
+        // Only a ship may slide into first person where it is tight (owner, 2026-12-21).
+        slidesIn: ship !== null,
         free: room.free,
       })
       if (followCam.applied && followUp.y > 0.999) {
@@ -1823,7 +1838,7 @@ export function Rig(): JSX.Element {
     }
     if (s.walking || continuous === null) freeGlide.end()
     // The whole of you is drawn once the camera is clear of you, and only then (scene/Avatar.tsx).
-    const reach = 0.6 * avatarReach(useAvatars.getState().shards[s.focusPubkey()] ?? null) + 0.25
+    const reach = 0.6 * Math.max(ship ? shipReach(ship.id) : 0, avatarReach(useAvatars.getState().shards[s.focusPubkey()] ?? null)) + 0.25
     const was2 = useFollowView.getState().outside
     const outside = followCam.applied && followCam.distance > (was2 ? reach * 0.85 : reach)
     // Away from your eye as drawn: the tools, which aim through the camera, rest till it is home (store/followView.ts toolsRest).

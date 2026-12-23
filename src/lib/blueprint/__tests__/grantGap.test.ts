@@ -17,8 +17,9 @@ if (typeof localStorage === 'undefined') {
 }
 
 import { RUSTBAND } from '../recipes'
+import { PIC } from '../../../test/pictures'
 
-const pic = 'data:image/png;base64,iVBORw0KGgo='
+const pic = PIC
 const four = async (): Promise<Record<string, string>> => ({ iso: pic, z: pic, y: pic, x: pic })
 const never = (): Promise<Record<string, string>> => new Promise(() => { /* the page is closed before they come */ })
 let n = 0

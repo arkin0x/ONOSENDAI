@@ -41,6 +41,7 @@
  */
 
 import { salvageOf } from '../salvage/salvage'
+import { shipNamesOf, shipsOf, withBuild } from '../ships/count'
 import { openDatabase, putMany, request } from '../idb'
 import { isLayer, type Layer } from './layer'
 import { OPEN_GROUND, storedRevision, type BaseGround } from './groundRevision'
@@ -50,7 +51,10 @@ import { flaresHeld } from '../flare/flareGrant'
 import { aurorasGranted } from '../aurora/auroraGrant'
 import { previewHost } from '../blueprint/devGrant'
 import { CORE_BLOCK } from '../gravityWell/wellRules'
-import { attachHeld, freeSlot, heldFromNewer, heldRow, keptTools, shiftWithHeld, slotEmpty, tidyHeld, type HeldEntry } from './hotbarSlots'
+import { shipOpen } from '../ships/released'
+import { SHIP_KINDS, isShipItem, shipByItem, shipKind, type ShipKind } from '../ships/shipDef'
+import { VOIDSIREN_ID, isVoidsiren, withoutVoidsiren, type Covered } from '../voidsiren/item'
+import { attachHeld, freeSlot, slotForShip, heldFromNewer, heldRow, keptTools, shiftWithHeld, slotEmpty, tidyHeld, type HeldEntry } from './hotbarSlots'
 
 export const TERRAIN_DB = 'onosendai:terrain'
 export const DB_VERSION = 1
@@ -173,6 +177,10 @@ export interface Inventory {
    * Kept under its own key (`<owner>|slots`), never in the inventory row.
    */
   held?: Array<HeldEntry | null>
+  /** In memory only: what the slot a lent Voidsiren stands in held (lib/voidsiren/item.ts). Never kept (inventoryRows). */
+  covered?: Covered
+  /** The Voidsiren (lib/voidsiren/item.ts): 'made' when this identity compiled its blueprint. Once, never spent; one lent for a visit is never written here. */
+  voidsiren?: 'made'
   /**
    * Beacon flares held, by the block that colours each (lib/flare/flareItem.ts): synced as `flare_<id>`, one a
    * compile, never spent by a lighting. Absent until the first one.
@@ -209,6 +217,19 @@ export interface Inventory {
    * production host (tidyInventory takes them out of the counts there).
    */
   testCores?: number
+  /**
+   * The ships you own, by kind (lib/ships/shipDef.ts): 'made' when this identity compiled its blueprint, 'granted' when
+   * a preview build handed it one to fly (lib/ships/shipGrant.ts; production never does, and only 'made' is synced, as
+   * `ship_<kind>`). Built once, never spent. On the bar as the kind's itemId: an older build reads that slot as 0.
+   */
+  ships?: Record<string, 'made' | 'granted'>
+  /**
+   * Ships made whose kind is not open on this page (lib/ships/released.ts): kept, and that is all. Nothing owns, shows,
+   * counts or flies one. The day its kind opens it joins `ships` and the bar as one made that moment (shipsOpened).
+   */
+  shipsShut?: Record<string, 'made'>
+  /** What happened to your ships, by their names in the synced record, each with its date: how many you have is worked out from them (lib/ships/count.ts, shipsHeld). */
+  shipNames?: Record<string, number>
 }
 
 /** A device's entry in the synced inventory, as the TERRAIN row keeps it (lib/inventoryRecord.ts DeviceInventory). */
@@ -271,6 +292,107 @@ export const isQuarry = (id: number): boolean => id === QUARRY_ID
 
 /** Whether a hotbar entry is the swarm pod. */
 export const isPod = (id: number): boolean => id === POD_ID
+/** Whether a hotbar entry is a ship (lib/ships/shipDef.ts). */
+export const isShip = (id: number): boolean => isShipItem(id)
+/** Whether an inventory owns the ship `kind`: made, one of them at least still yours, where its kind is open (lib/ships/released.ts), or granted on a preview build. */
+export const ownsShip = (inv: Pick<Inventory, 'ships' | 'shipNames'>, kind: string): boolean => (shipsHeld(inv, kind) > 0 && shipOpen(kind)) || (inv.ships?.[kind] === 'granted' && previewHost())
+/**
+ * How many ships of `kind` are yours: 0 for one only granted (it is lent), and one for a made one no name of which is
+ * known here yet (another version's row, before the record is read).
+ */
+export function shipsHeld(inv: Pick<Inventory, 'ships' | 'shipNames'>, kind: string): number {
+  if (inv.ships?.[kind] !== 'made') return 0
+  return inv.shipNames?.[`ship_${kind}`] === undefined ? Math.max(1, shipsOf(inv.shipNames ?? {}, kind)) : shipsOf(inv.shipNames, kind)
+}
+/** Whether an inventory owns the ship on the bar as `id`. */
+export const ownsShipItem = (inv: Pick<Inventory, 'ships' | 'shipNames'>, id: number): boolean => { const k = shipByItem(id); return !!k && ownsShip(inv, k.id) }
+
+/**
+ * A ship is yours. Made (or granted) for the first time it joins the bar in the first slot holding nothing, as an
+ * Aurora does (with the bar full it waits in the bag); already yours, only how it came changes (made beats granted),
+ * its slot left as it is.
+ */
+export function withShip(inv: Inventory, kind: ShipKind, how: 'made' | 'granted' = 'made'): Inventory {
+  // Made, of a kind not open here (another device's, in the synced record): kept aside, owned by nothing.
+  if (how === 'made' && !shipOpen(kind.id)) return inv.shipsShut?.[kind.id] ? inv : { ...inv, shipsShut: { ...(inv.shipsShut ?? {}), [kind.id]: 'made' } }
+  const had = inv.ships?.[kind.id]
+  const now = had === 'made' ? 'made' : how
+  if (had === now) return inv
+  const ships = { ...(inv.ships ?? {}), [kind.id]: now }
+  // Made now, so no longer aside.
+  if (now === 'made' && inv.shipsShut?.[kind.id]) {
+    const { [kind.id]: _k, ...shut } = inv.shipsShut
+    void _k
+    const { shipsShut: _s, ...rest } = inv
+    void _s
+    inv = Object.keys(shut).length ? { ...rest, shipsShut: shut } : rest
+  }
+  if (had || inv.hotbar.includes(kind.itemId)) return { ...inv, ships }
+  // An empty slot, else one whose block has run out; with neither it waits in the bag (hotbarSlots.ts slotForShip).
+  const free = slotForShip(inv)
+  if (free < 0) return { ...inv, ships }
+  const hotbar = [...inv.hotbar]
+  hotbar[free] = kind.itemId
+  return { ...inv, ships, hotbar, slot: slotEmpty(inv, inv.slot) ? free : inv.slot }
+}
+
+/**
+ * The Voidsiren is yours. Made for the first time it joins the bar as a ship does (with no slot for it, it waits in the
+ * bag); already yours, nothing changes. One lent for this visit goes first, what it stood over back in its slot.
+ */
+export function withOwnVoidsiren(given: Inventory): Inventory {
+  if (given.voidsiren === 'made') return given
+  const inv: Inventory = { ...withoutVoidsiren(given), voidsiren: 'made' }
+  const free = slotForShip(inv)
+  if (free < 0) return inv
+  const hotbar = [...inv.hotbar]
+  hotbar[free] = VOIDSIREN_ID
+  return { ...inv, hotbar, slot: slotEmpty(inv, inv.slot) ? free : inv.slot }
+}
+
+/**
+ * One more ship of yours, built: `build` is its prize's own row, and the same one again is no other ship. In one change
+ * with the kind becoming yours, so the two are never stored apart (lib/ships/count.ts). `at`: now, seconds.
+ */
+export function withBuiltShip(inv: Inventory, kind: ShipKind, build: string, at: number): Inventory {
+  const names = withBuild(inv.shipNames, kind.id, build, at, inv.ships?.[kind.id] === 'made')
+  const next = withShip(inv, kind, 'made')
+  return names === inv.shipNames ? next : { ...next, shipNames: names }
+}
+
+/**
+ * The ships kept aside whose kind is open now: each joins the bar as one made this moment. And the other way, should a
+ * kind ever close again: a made one goes aside and its slot empties.
+ */
+export function shipsOpened(inv: Inventory): Inventory {
+  let out = inv
+  for (const k of SHIP_KINDS) {
+    const open = shipOpen(k.id)
+    if (open && out.shipsShut?.[k.id] && out.ships?.[k.id] !== 'made') {
+      out = withShip(out, k, 'made')
+    } else if (!open && out.ships?.[k.id] === 'made') {
+      const { [k.id]: _k, ...ships } = out.ships
+      void _k
+      const { ships: _s, ...rest } = out
+      void _s
+      out = { ...rest, ...(Object.keys(ships).length ? { ships } : {}), shipsShut: { ...(out.shipsShut ?? {}), [k.id]: 'made' }, hotbar: out.hotbar.map((id) => (id === k.itemId ? 0 : id)) }
+    }
+  }
+  return out
+}
+
+/** Every granted ship gone (a preview's grant switched off, or a production page): its slot empties. One made stays. */
+export function withoutGrantedShips(inv: Inventory): Inventory {
+  const granted = Object.entries(inv.ships ?? {}).filter(([, how]) => how === 'granted').map(([k]) => k)
+  if (!granted.length) return inv
+  const ships = { ...(inv.ships ?? {}) }
+  for (const k of granted) delete ships[k]
+  const gone = new Set(granted.map((k) => shipKind(k)?.itemId ?? -1))
+  const { ships: _s, ...rest } = inv
+  void _s
+  return { ...rest, ...(Object.keys(ships).length ? { ships } : {}), hotbar: inv.hotbar.map((id) => (gone.has(id) ? 0 : id)) }
+}
+
 /** Whether a hotbar entry is the Aurora. */
 export const isAurora = (id: number): boolean => id === AURORA_ID
 /** Auroras an inventory holds, placed ones included: its own, and on a preview build those granted to test with. */
@@ -365,7 +487,7 @@ export function spentMissile(inv: Inventory): Inventory {
 /** What PLACE would put down from the chosen slot: a block with some left, the charges with some left, or null. */
 export function placeable(inv: Inventory): number | null {
   const id = inv.hotbar[inv.slot]
-  if (!id || isCompiler(id) || isPod(id)) return null
+  if (!id || isCompiler(id) || isPod(id) || isShip(id) || isVoidsiren(id)) return null
   if (isQuarry(id)) return (inv.charges ?? 0) > 0 ? id : null
   if (isFlareSlot(id)) return flaresHeld(inv, flareBlockOfSlot(id)) > 0 ? id : null
   if (isAurora(id)) return aurorasHeld(inv) > 0 ? id : null
@@ -387,7 +509,7 @@ function fitBar(list: Shifted[]): Shifted[] {
   const out = [...list]
   while (out.length > HOTBAR_SLOTS) {
     let k = out.length - 1
-    while (k >= 0 && (isCompiler(out[k].id) || isQuarry(out[k].id) || isPod(out[k].id))) k--
+    while (k >= 0 && (isCompiler(out[k].id) || isQuarry(out[k].id) || isPod(out[k].id) || isShip(out[k].id) || isVoidsiren(out[k].id))) k--
     out.splice(k < 0 ? out.length - 1 : k, 1)
   }
   while (out.length < HOTBAR_SLOTS) out.push({ id: 0, from: -1 })
@@ -597,7 +719,19 @@ export function tidyInventory(v: unknown): Inventory {
     else delete counts[CORE_BLOCK]
   }
   const auroras = Number.isInteger(v.auroras) && (v.auroras as number) > 0 ? v.auroras as number : null
-  const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, charges: charges !== null, flare: (b) => flaresHeld({ flares }, b) > 0, pod: pod !== null, aurora: auroras !== null || aurorasGranted() > 0 })
+  // The ships: a kind this build knows, made or (on a preview build only) granted. One made whose kind is not open on
+  // this page is kept aside, off the bar, and stays there until shipsOpened finds its kind open.
+  const ships: Record<string, 'made' | 'granted'> = {}
+  const shipsShut: Record<string, 'made'> = {}
+  const shut = v.shipsShut && typeof v.shipsShut === 'object' ? v.shipsShut as Record<string, unknown> : {}
+  for (const k of SHIP_KINDS) {
+    const how = v.ships && typeof v.ships === 'object' ? (v.ships as Record<string, unknown>)[k.id] : undefined
+    if (how === 'made' && shipOpen(k.id)) ships[k.id] = how
+    else if (how === 'made' || shut[k.id] === 'made') shipsShut[k.id] = 'made'
+    else if (how === 'granted' && previewHost()) ships[k.id] = how
+  }
+  const shipNames = shipNamesOf(v.shipNames && typeof v.shipNames === 'object' ? v.shipNames as Record<string, number> : undefined)
+  const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, charges: charges !== null, flare: (b) => flaresHeld({ flares }, b) > 0, pod: pod !== null, aurora: auroras !== null || aurorasGranted() > 0, ship: (id) => ownsShipItem({ ships, shipNames }, id), voidsiren: v.voidsiren === 'made' })
   const slot = Number.isInteger(v.slot) && v.slot >= 0 && v.slot < HOTBAR_SLOTS ? v.slot : 0
   const out: Inventory = { counts, hotbar, slot }
   if (flares) out.flares = flares
@@ -608,8 +742,12 @@ export function tidyInventory(v: unknown): Inventory {
   if (testMissiles !== null) out.testMissiles = testMissiles
   if (testCores !== null) out.testCores = testCores
   if (auroras !== null) out.auroras = auroras
+  if (v.voidsiren === 'made') out.voidsiren = 'made'
+  if (Object.keys(ships).length) out.ships = ships
+  if (Object.keys(shipsShut).length) out.shipsShut = shipsShut
   const salvage = salvageOf(v.salvage && typeof v.salvage === 'object' ? v.salvage as Record<string, number> : undefined)
   if (salvage) out.salvage = salvage
+  if (shipNames) out.shipNames = shipNames
   // The synced inventory's entry for this device, when kept.
   const own = tidyOwn(v.own)
   return own ? { ...out, own } : out
@@ -639,8 +777,12 @@ function noteSlots(owner: string, slots: unknown): void {
   else newerSlots.delete(owner)
 }
 
-/** The meta rows an inventory is kept as: the old row in its old shape (no typed slots in it), and the typed slots' own row when there are any (never over a later build's). */
-function inventoryRows(owner: string, inv: Inventory): Array<{ key: string; value: unknown }> {
+/**
+ * The meta rows an inventory is kept as: the old row in its old shape (no typed slots in it), and the typed slots' own
+ * row when there are any (never over a later build's). Every write goes through here, so a lent Voidsiren is never in one.
+ */
+function inventoryRows(owner: string, given: Inventory): Array<{ key: string; value: unknown }> {
+  const inv = withoutVoidsiren(given)
   const { held: _held, ...row } = inv
   void _held
   const slots = newerSlots.has(owner) ? null : heldRow(inv)
@@ -686,6 +828,20 @@ export async function readKept(db: IDBDatabase, owner: string, chunks: readonly 
  * surveyed row of the same chunk: a claim never changes (§3.10a rule 3), and
  * such a row can only be an earlier build's survey over the plot.
  */
+/**
+ * One chunk's layer and log for an identity, and nothing else: read only, with no effect on anything kept or in
+ * memory (readKept also reads the inventory and notes the slots). For a far chunk's copy (store/farBuild.ts), which
+ * is drawn and never built in.
+ */
+export async function readChunkKept(db: IDBDatabase, owner: string, chunk: string): Promise<{ layer: Layer | null; ops: OpRow[] }> {
+  const tx = db.transaction([OPS, LAYERS], 'readonly')
+  const [ops, row] = await Promise.all([
+    request(tx.objectStore(OPS).index(BY_OWNER_CHUNK).getAll([owner, chunk])) as Promise<OpRow[]>,
+    request(tx.objectStore(LAYERS).get(chunkRowKey(owner, chunk))) as Promise<LayerRow | undefined>,
+  ])
+  return { layer: row && isLayer(row.layer) ? row.layer : null, ops: ops.sort((a, b) => a.seq - b.seq) }
+}
+
 export async function readOwner(db: IDBDatabase, owner: string): Promise<{ surveyed: string[]; revisions: Map<string, ChunkSurvey>; unknown: string[]; inventory: Inventory; nextSeq: number }> {
   const tx = db.transaction([OPS, SURVEYED, META], 'readonly')
   const [rows, develops, inv, slots, last] = await Promise.all([
@@ -1083,7 +1239,10 @@ export const destroyedKey = (owner: string, chunk: string): string => `${owner}|
 /** The destroyed cells kept for a chunk, or an empty list; and whether a strike under the preview grant made any. */
 export async function readDestroyedRow(db: IDBDatabase, owner: string, chunk: string): Promise<{ cells: number[]; grant: boolean }> {
   const row = await request(db.transaction(META, 'readonly').objectStore(META).get(destroyedKey(owner, chunk))) as { value?: unknown } | undefined
-  const v = row?.value
+  return destroyedRow(row?.value)
+}
+
+function destroyedRow(v: unknown): { cells: number[]; grant: boolean } {
   const list = Array.isArray(v) ? v : v && typeof v === 'object' && Array.isArray((v as { cells?: unknown }).cells) ? (v as { cells: unknown[] }).cells : []
   const grant = !!v && typeof v === 'object' && !Array.isArray(v) && (v as { grant?: unknown }).grant === true
   return { cells: list.filter((c): c is number => Number.isInteger(c) && c >= 0 && c < 32768), grant }
@@ -1147,7 +1306,17 @@ export async function anyDestroyedKept(timeoutMs: number = OPEN_TIMEOUT_MS): Pro
   } finally { db.close() }
 }
 
-/** Keep a chunk's destroyed cells (the whole list, as it now stands); `grant` when a strike under the preview grant made any. */
+/** Keep these destroyed cells of a chunk, with those kept already; `grant` when a strike under the preview grant made any (a row that has it keeps it). */
 export function writeDestroyed(db: IDBDatabase, owner: string, chunk: string, cells: Iterable<number>, grant = false): Promise<void> {
-  return putMany(db, META, [{ key: destroyedKey(owner, chunk), value: grant ? { cells: [...cells], real: true, grant: true } : { cells: [...cells], real: true } }])
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([META], 'readwrite'), meta = tx.objectStore(META), key = destroyedKey(owner, chunk)
+    const got = meta.get(key)
+    got.onsuccess = () => {
+      const kept = destroyedRow((got.result as { value?: unknown } | undefined)?.value)
+      const all = [...new Set([...kept.cells, ...cells])]
+      meta.put({ key, value: grant || kept.grant ? { cells: all, real: true, grant: true } : { cells: all, real: true } })
+    }
+    tx.oncomplete = () => resolve()
+    tx.onerror = tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write failed'))
+  })
 }

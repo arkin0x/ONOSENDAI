@@ -203,7 +203,7 @@ export function ChestLooks({ axes }: { axes: ViewAxes }): JSX.Element | null {
             {({ dim }) => (
               <>
                 <LookBody look={w.look} opened={w.opened} ceremony={ceremony} loot={w.loot} frame={w.frame} dim={dim} still={still} />
-                <MelodyLight id={w.key} />
+                <MelodyLight id={w.key} foot={lookBounds(w.look.closed).min[1]} head={lookBounds(w.look.closed).max[1]} />
                 {w.key === finishChest && <FinishChestBox bounds={[w.look.closed, ...(model ? [model] : [])].map(lookBounds)} loot={loot ? { top: LOOT_TOP, side: (w.loot.length * LOOT_SIDE) / 2 + LOOT_SIDE } : { top: 0, side: 0 }} />}
               </>
             )}

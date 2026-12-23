@@ -353,7 +353,7 @@ describe('a payment to HOSAKA always reaches the balance', () => {
       hosaka.keeps = false
       hosaka.lose = [{ path: /\/hop$/, times: 1 }]
       let asked = -1
-      vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+      vi.stubGlobal('fetch', (url: string, init?: Parameters<Hosaka['fetch']>[1]) => {
         if (/\/hop$/.test(url)) {
           asked = hosaka.count(/balance$/)
           useCyberspace.setState({ signerKind: kind })
@@ -555,6 +555,38 @@ describe('what did not happen is said', () => {
     expect(keyFailedSince(Date.now() + 1000)).toBe(false)
   })
 
+  it('CANCEL while HOSAKA works is your own choice: nothing is said to have failed', async () => {
+    hosaka.working = true
+    const done = S().rideViaHosaka(ride())
+    await vi.waitFor(() => { expect(hosaka.charges).toBe(1) })
+    S().cancelCloud()
+    await done
+    await new Promise((r) => setTimeout(r, 80))
+    expect(useToast.getState().failure).toBeNull()
+  })
+
+  it('CANCEL of a paid move while HOSAKA works: the same', async () => {
+    hosaka.working = true
+    await lineUp()
+    void S().commit()
+    await vi.waitFor(() => { expect(hosaka.charges).toBe(1) })
+    S().cancelPlan()
+    S().cancelCloud()
+    await new Promise((r) => setTimeout(r, 80))
+    expect(useToast.getState().failure).toBeNull()
+  })
+
+  it('another identity signs in while HOSAKA works, and it fails: they are told nothing', async () => {
+    hosaka.working = true
+    const done = S().rideViaHosaka(ride())
+    await vi.waitFor(() => { expect(hosaka.charges).toBe(1) })
+    await identity()
+    hosaka.fails = 'out of memory'
+    await done
+    await new Promise((r) => setTimeout(r, 80))
+    expect(useToast.getState().failure).toBeNull()
+  })
+
   it('another identity signed in: nothing of it is said to them', async () => {
     hosaka.fails = 'out of memory'
     await S().rideViaHosaka(ride())
@@ -618,6 +650,7 @@ describe('paid means paid', () => {
     expect(lost.status).toBe('settled')
     expect(paidRideHere()).toBeNull()
     await nothingKept(COST)
+    expect(useToast.getState().failure).toBeNull()
   })
 
   it('your chain moves while an earlier payment is being credited: not started, and told the sats are on the balance', async () => {
@@ -653,6 +686,7 @@ describe('paid means paid', () => {
     expect(lost.status).toBe('settled')
     expect(paidMoveKept()).toBe(false)
     await nothingKept(COST)
+    expect(useToast.getState().failure).toBeNull()
   })
 
   it('a move cancelled before its order, while an earlier payment is being credited, is not a paid move', async () => {
@@ -667,6 +701,7 @@ describe('paid means paid', () => {
     await settle()
     expect(hosaka.jobs.size).toBe(0)
     await nothingKept(COST)
+    expect(useToast.getState().failure).toBeNull()
   })
 
   it('a region key cancelled while an earlier payment is being credited is not bought', async () => {
@@ -679,6 +714,7 @@ describe('paid means paid', () => {
     expect((await done).ok).toBe(false)
     await settle()
     await nothingKept(COST)
+    expect(useToast.getState().failure).toBeNull()
   })
 
   it('credited but not charged yet, a ride is not kept as paid: the app closed then has nothing to resume', async () => {

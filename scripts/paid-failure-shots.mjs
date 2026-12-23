@@ -44,6 +44,7 @@ for (const { name, ...opts } of SCREENS) {
     if (path.endsWith('/balance')) return json({ balance_msats: COST * 9, ledger: [] })
     if (path.endsWith('/deposits')) return json({ deposits: [], count: 0 })
     if (/\/(hop|sidestep|region_key|ride)$/.test(path)) return json({ id: `job-${++made}`, status: 'computing', cost_msats: COST, poll_token: 't', result: null, error: null, payment_required: false, new_balance_msats: COST * 8, idempotency_key: JSON.parse(req.postData() ?? '{}').idempotency_key }, 201)
+    if (process.env.ONLY_KEPT && /\/jobs\//.test(path)) return r.abort()
     if (/\/jobs\//.test(path)) return json({ id: path.split('/').at(-1), status: 'failed', cost_msats: COST, result: null, error: 'the worker ran out of memory' })
     return json({ detail: 'Not Found' }, 404)
   })
@@ -120,6 +121,24 @@ for (const { name, ...opts } of SCREENS) {
     return s.rideViaHosaka({ previousId: s.prevEventId, fromHeight: 100, toHeight: 105, toCoordHex: s.coordHex(), estSeconds: null })
   })
 
+  // A ride that is paid and stays yours: HOSAKA cannot be reached after it was charged. The card, and RIDE PAID with its buttons.
+  if (process.env.ONLY_KEPT) {
+    await page.evaluate(async () => {
+      await (await import('/src/store/fixtures/placeSpawn.ts')).placeSpawn()
+      const { enterHyperspaceTemplate } = await import('/src/lib/events.ts')
+      const cs = window.__m.cs, s = cs.getState(), last = s.events[s.events.length - 1]
+      const ev = await s.signEvent(enterHyperspaceTemplate({ createdAt: last.created_at + 1, genesisId: s.genesisId, previousId: s.prevEventId, coordHex: s.coordHex(), proofHash: '0'.repeat(64) }))
+      cs.setState({ events: [...cs.getState().events, ev], prevEventId: ev.id, published: { ...cs.getState().published, [ev.id]: 'ok' } })
+    })
+    void ride().catch(() => {})
+    await page.waitForFunction(() => window.__m.toast.getState().failure !== null, null, { timeout: 80000 }).catch(() => {})
+    await page.waitForTimeout(1500)
+    await shot('ride-paid-and-kept', /^YOUR RIDE DID NOT HAPPEN HOSAKA could not be reached. It is paid for and kept/)
+    const bar = await page.evaluate(() => { const b = document.querySelector('.ridebar-line'), c = document.querySelector('.failurecard'); if (!b || !c) return null; const x = b.firstElementChild.getBoundingClientRect(), y = c.getBoundingClientRect(); return { words: b.innerText.replace(/\s+/g, ' '), apart: x.bottom <= y.top || y.bottom <= x.top || x.right <= y.left || y.right <= x.left } })
+    say(/RIDE PAID.*RESUME/.test(bar?.words ?? '') && bar.apart, `RIDE PAID beside it, apart: ${JSON.stringify(bar)}`)
+    await ctx.close()
+    continue
+  }
   if (!process.env.NO_RIDE) {
   const RIDE = /^YOUR RIDE DID NOT HAPPEN.*Your sats are back on your HOSAKA balance/i
   say((await ride()) === false, 'the ride failed at HOSAKA')

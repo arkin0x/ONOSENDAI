@@ -96,6 +96,7 @@ import { melodyGoesOut, melodySealing, MELODY_LOCAL_NOTE } from '../store/melody
 import { keptMelody } from '../store/melodyKept'
 import { useMelodyPlayable } from '../store/voidsirenRule'
 import { VOIDSIREN_NAME } from '../lib/voidsiren/item'
+import { RHYTHM_BYTES } from '../lib/melody/rhythm'
 import { resumeAudio } from '../lib/audioContext'
 
 /** What opens it, as the LOCK block offers (arkinox, 2026-11-10): a key item, a person, a region, a room; a melody (owner, 2026-12-21). */
@@ -415,7 +416,7 @@ export function ChestCompose({ onDone, target = { mode: 'place' } }: { onDone: (
   // becomes, built the way sealChest builds it (useShards), each template
   // attributed with the client tag the signer adds, a created_at as wide as
   // the real one; a kept entry as it is.
-  const bytes = useMemo(() => {
+  const contentBytes = useMemo(() => {
     const at = { x: 0n, y: 0n, z: 0n }
     const kept = contents.filter((c): c is Extract<ChestContent, { kind: 'sealed' }> => c.kind === 'sealed').map((c) => c.entry)
     const templates = contents.flatMap((c) => {
@@ -436,6 +437,8 @@ export function ChestCompose({ onDone, target = { mode: 'place' } }: { onDone: (
     const old = new TextEncoder().encode(JSON.stringify(kept)).length
     return templates.length === 0 ? old : old + fresh - 1
   }, [contents, models, me])
+  // The time between a melody's notes is sealed in with them (lib/melody/rhythm.ts).
+  const bytes = contentBytes + (lock?.kind === 'melody' ? RHYTHM_BYTES : 0)
   const refusal = sizeRefusal(bytes)
 
   const add = (c: ChestContent): void => { setContents((list) => [...list, c]); setAdding(null); setText(''); setForging(null) }
@@ -680,7 +683,7 @@ export function ChestCompose({ onDone, target = { mode: 'place' } }: { onDone: (
         <div className="shards__actions">
           <button className="avatars__go" onClick={cancel} disabled={working}>CANCEL</button>
           {!editing && <button className="avatars__go" onClick={move} disabled={working || midAdd} title={midAdd ? MID_ADD : 'Back to the hide bar, to place it somewhere else'}>MOVE</button>}
-          <button className="avatars__go" disabled={!ready || working} onClick={seal} title={midAdd ? MID_ADD : refusal ?? (!lock ? (mode === 'melody' ? 'Play at least three notes' : 'Pick what opens it') : !isDoor && contents.length === 0 ? 'Put something in it first' : editing ? 'Seal it again where it stands' : undefined)}>
+          <button className="avatars__go" disabled={!ready || working} onClick={seal} title={midAdd ? MID_ADD : refusal ?? (!lock ? (mode === 'melody' ? (playable ? 'Play at least three notes' : `Requires ${VOIDSIREN_NAME}`) : 'Pick what opens it') : !isDoor && contents.length === 0 ? 'Put something in it first' : editing ? 'Seal it again where it stands' : undefined)}>
             {working ? (deployNote && !editing ? `${deployNote.toUpperCase()}…` : 'SEALING…') : editing ? 'SAVE' : live && !localNote ? 'SEAL & PUBLISH' : 'SEAL (LOCAL)'}
           </button>
         </div>

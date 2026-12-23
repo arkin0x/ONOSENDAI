@@ -22,6 +22,9 @@ export const MAX_GAP_MS = 1200
 /** The longest one ever is, as text. */
 const ROOM = JSON.stringify([RHYTHM, ...new Array<number>(VALUES).fill(MAX_GAP_MS)]).length
 
+/** How much longer a sealed list is with one in it, bytes: itself and the comma before it (rhythmText). */
+export const RHYTHM_BYTES = ROOM + 1
+
 export const isRhythm = (e: unknown): boolean => Array.isArray(e) && e[0] === RHYTHM
 const bounded = (ms: number): number => Math.round(Math.min(MAX_GAP_MS, Math.max(MIN_GAP_MS, ms)))
 

@@ -15,8 +15,10 @@
  * prepared sound may take up room:
  *   holdVoidVoice()      the Voidsiren is in the hotbar: prepare (or go on preparing) in the background.
  *   releaseVoidVoice()   it is not: stop preparing and give the room back (about 17 MB with every tine).
- * open() holds too, so a voice opened without either call still prepares. A tine played before it is prepared is made
- * live for that one note, without the echo, and jumps the line.
+ * open() holds too, so a voice opened without either call still prepares. The first few prepared are spread over the
+ * whole instrument, so a tine played before its own is ready sounds by its nearest neighbour's, a little faster or
+ * slower, and jumps the line. Only before those is a note made live, without the echo: ten tones at once while the
+ * others are still being prepared is what a phone's sound breaks up under.
  */
 
 import { TINES, hz } from './notes'
@@ -49,6 +51,10 @@ const KERNEL = 48
 const PIECE = 33200
 /** How many tines are prepared together: a few first, so there is something to play soon. */
 const FIRST_LOT = 5, LOT = 7
+/** Those first few, spread so that every tine is at most NEAR from one of them: near enough to sound by it until its own is ready. */
+const FIRST: readonly number[] = [12, 3, 21, 8, 17], NEAR = 3
+/** A note made live never begins in the past: it would start partway up its attack, which clicks. How far ahead, s, leaves room to build it. */
+const AHEAD = 0.012
 /** How long a note feeds its echo, and how long its echo is kept from the pluck on, seconds: by then it is far under the note's own end. */
 const IN_SECS = 3.3, WET_SECS = 3
 /** A recording slower than the sound it is played into is filled in by straight lines, which dulls its top a little:
@@ -118,12 +124,22 @@ let lowSpeeds: boolean | null = null
 const kernels = new Map<string, AudioBuffer>()
 const thumbs = new Map<number, AudioBuffer>()
 
-/** The Voidsiren is in the hotbar: prepare its tines in the background, the middle ones first. */
+/** The prepared tine nearest this one, itself if it can: the one it may sound by; none if all are too far. */
+export function nearestReady(index: number, ready: (i: number) => boolean): number | null {
+  for (let d = 0; d <= NEAR; d++) for (const i of [index - d, index + d]) if (i >= 0 && i < TINES && ready(i)) return i
+  return null
+}
+/** The order they are prepared in: the spread few, then from the middle outwards. */
+export function preparingOrder(): number[] {
+  const rest = Array.from({ length: TINES }, (_, i) => i).filter((i) => !FIRST.includes(i))
+  return [...FIRST, ...rest.sort((a, b) => Math.abs(a - 12) - Math.abs(b - 12))]
+}
+
+/** The Voidsiren is in the hotbar: prepare its tines in the background, a few spread over all of them first. */
 export function holdVoidVoice(): void {
   held = true
   if (cannot) return
-  const from = Array.from({ length: TINES }, (_, i) => i).sort((a, b) => Math.abs(a - 12) - Math.abs(b - 12))
-  for (const i of from) if (!prepared[i] && !queue.includes(i) && !making.includes(i)) queue.push(i)
+  for (const i of preparingOrder()) if (!prepared[i] && !queue.includes(i) && !making.includes(i)) queue.push(i)
   if (!working) void work()
 }
 /** It is not: stop preparing and give the room back. Notes still ringing ring out. */
@@ -142,7 +158,7 @@ async function work(): Promise<void> {
   working = true
   try {
     while (held && queue.length) {
-      // The first few (the middle of the instrument, or the tines just touched) are ready soonest; the rest follow in two lots.
+      // The first few (spread over the instrument, or the tines just touched) are ready soonest; the rest follow in two lots.
       const mine = age, some = queue.splice(0, prepared.some((p) => p) ? LOT : FIRST_LOT)
       making = some
       let ps: Prepared[] | null = null
@@ -305,7 +321,7 @@ function strike(bus: Bus, index: number, when: number, vel: number): Struck {
   const n = ac.createBufferSource(), bp = ac.createBiquadFilter(), ng = ac.createGain()
   n.buffer = thumbNoise(ac)
   bp.type = 'bandpass'; bp.frequency.value = 2300 + 900 * pos; bp.Q.value = 1.1
-  ng.gain.setValueAtTime(0.16, when); ng.gain.exponentialRampToValueAtTime(0.0005, when + 0.018)
+  ng.gain.setValueAtTime(0, when); ng.gain.linearRampToValueAtTime(0.16, when + 0.0004); ng.gain.exponentialRampToValueAtTime(0.0005, when + 0.018)
   n.connect(bp); bp.connect(ng); ng.connect(out); n.start(when); n.stop(when + 0.03)
   me.sources.push(n); me.all.push(n, bp, ng)
   // The shimmer: a soft octave that comes in after the pluck and breathes with the first wave.
@@ -458,12 +474,13 @@ function openVoid(ac: BaseAudioContext, dest: AudioNode): OpenVoice {
     slow(param); param.setValueAtTime(rest, Math.max(0, when)); param.setValueCurveAtTime(c, t0, CURVE_SECS)
   }
 
-  const playPrepared = (P: Prepared, index: number, when: number, vel: number): void => {
+  /** `by`: how much faster the recording runs, when it is a neighbour's. */
+  const playPrepared = (P: Prepared, index: number, when: number, vel: number, by = 1): void => {
     const pos = place(index), ringS = (1.8 - 0.9 * pos) * RING
     const out = ac.createGain(); out.gain.value = vel
     // The note: one recording, its pitch drifting by its speed (so many cents, as a share of the speed).
     const note = ac.createBufferSource(); note.buffer = P.note
-    write(note.playbackRate, 1, WAVE_B, CENTS * 0.00057779, when)
+    write(note.playbackRate, by, WAVE_B, CENTS * 0.00057779 * by, when)
     note.connect(out)
     // The shimmer beside it: a soft octave that comes in after the pluck, drifts with the note and breathes with the first wave.
     const sh = ac.createOscillator(), env = ac.createGain(), air = ac.createGain(), peak = SHIMMER * TRIM
@@ -481,7 +498,7 @@ function openVoid(ac: BaseAudioContext, dest: AudioNode): OpenVoice {
     } else out.connect(limit)
     // Its echo: one recording, two sides.
     const tail = ac.createBufferSource(), wet = ac.createGain()
-    tail.buffer = P.wet; wet.gain.value = vel; tail.connect(wet); wet.connect(top)
+    tail.buffer = P.wet; tail.playbackRate.value = by; wet.gain.value = vel; tail.connect(wet); wet.connect(top)
     note.start(when); sh.start(when); sh.stop(over + 0.05); tail.start(when)
     sounding.add(note); sounding.add(sh); sounding.add(tail)
     let left = 2
@@ -489,14 +506,15 @@ function openVoid(ac: BaseAudioContext, dest: AudioNode): OpenVoice {
     note.onended = done(note); sh.onended = done(sh)
     tail.onended = (): void => { sounding.delete(tail); gone(tail, wet) }
     // Only so many echoes are held at once: past that the oldest (far down in its fall by then) fades away.
-    const mine: Wet = { from: when, until: when + P.wet.duration, fading: false, fade: (t) => { mine.fading = true; mine.until = t + 2; wet.gain.setTargetAtTime(0, t, 0.35); try { tail.stop(t + 2) } catch { /* over */ } }, end: (t) => { mine.fading = true; mine.until = t; wet.gain.cancelScheduledValues(t); wet.gain.setTargetAtTime(0, t, 0.08); try { tail.stop(t + 0.5) } catch { /* over */ } } }
+    const mine: Wet = { from: when, until: when + P.wet.duration / by, fading: false, fade: (t) => { mine.fading = true; mine.until = t + 2; wet.gain.setTargetAtTime(0, t, 0.35); try { tail.stop(t + 2) } catch { /* over */ } }, end: (t) => { mine.fading = true; mine.until = t; wet.gain.cancelScheduledValues(t); wet.gain.setTargetAtTime(0, t, 0.08); try { tail.stop(t + 0.5) } catch { /* over */ } } }
     wets = wets.filter((x) => x.until > when); wets.push(mine)
     while (wets.length > WETS_EVER) wets.shift()!.end(when)
     const on = wets.filter((x) => !x.fading)
     for (let k = 0; k < on.length - WETS; k++) on[k].fade(k < on.length - WETS_MOST ? when : Math.max(when, on[k].from + WET_YOUNG))
     ring({ rung: when + 0.24 + ringS * 0.84, cut: (t) => { out.gain.cancelScheduledValues(t); out.gain.setTargetAtTime(0, t, 0.03); for (const s of [note, sh]) { try { s.stop(t + 0.25) } catch { /* over */ } } } }, when)
   }
-  const playLive = (index: number, when: number, vel: number): void => {
+  const playLive = (index: number, at: number, vel: number): void => {
+    const when = Math.max(at, ac.currentTime + AHEAD)
     const s = strike(live, index, when, vel), ringS = (1.8 - 0.9 * place(index)) * RING
     for (const x of s.sources) sounding.add(x)
     if (s.last) s.last.onended = (): void => { for (const x of s.sources) sounding.delete(x); gone(...s.all); for (const [w, g] of s.fed) { try { w.disconnect(g) } catch { /* gone */ } } }
@@ -506,9 +524,12 @@ function openVoid(ac: BaseAudioContext, dest: AudioNode): OpenVoice {
   return {
     pluck(index, when, vel) {
       if (closed || index < 0 || index >= TINES) return
-      const P = prepared[index]
-      if (P) playPrepared(P, index, when, vel)
-      else { hurry(index); playLive(index, when, vel) }
+      const own = prepared[index]
+      if (own) { playPrepared(own, index, when, vel); return }
+      hurry(index)
+      const by = nearestReady(index, (i) => prepared[i] !== undefined)
+      if (by !== null) playPrepared(prepared[by]!, index, when, vel, hz(index) / hz(by))
+      else playLive(index, when, vel)
     },
     close() {
       if (closed) return

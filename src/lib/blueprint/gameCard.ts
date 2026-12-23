@@ -57,7 +57,7 @@ export const AURORA_NO_DEPLOY = 'Everyone gets this one. Place the Aurora and it
 /** The Voidsiren's card id in BLUEPRINTS: one per identity. Its recipe, key and lookup: lib/voidsiren/recipe.ts. */
 export const VOIDSIREN_CARD_ID = 'game:voidsiren'
 /** What the Voidsiren's blueprint says where DEPLOY would be. */
-export const VOIDSIREN_NO_DEPLOY = 'Everyone gets this one. An instrument you play. Its melodies lock chests and doors, and open them.'
+export const VOIDSIREN_NO_DEPLOY = 'A kalimba grown in the void. Play it anywhere, or open what a melody has locked.'
 /** What their prizes are called. */
 export const POD_NAME = 'The Swarm Pod'
 export const MISSILE_NAME = 'Missiles'

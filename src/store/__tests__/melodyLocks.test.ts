@@ -42,8 +42,8 @@ import { melodyLock } from '../../lib/melody/keyClient'
 import { regionKeyOffThread } from '../../lib/regionKeyOffThread'
 import type { Position } from '../../lib/space'
 import { doorSecret, resetDoorSecrets } from '../doorSecrets'
-import { forceMelodyRelay, forceMelodySealing, melodyGoesOut, melodySealing, MELODY_KEEPS_BAG, MELODY_LIVE_BAG, MELODY_LOCAL_NOTE, MELODY_NOT_ON_RELAYS, MELODY_NOT_YET, MELODY_RELAY_READY, melodyWords, START_TUNE } from '../melodySeal'
-import { melodyStartAsked, melodyStartIn, startAtMelodyChest } from '../melodyStart'
+import { forceMelodyRelay, forceMelodySealing, melodyGoesOut, melodySealing, MELODY_KEEPS_BAG, MELODY_LIVE_BAG, MELODY_LOCAL_NOTE, MELODY_NOT_ON_RELAYS, MELODY_NOT_YET, MELODY_RELAY_READY, melodyWords, START_DOOR_TUNE, START_TUNE } from '../melodySeal'
+import { melodyStartAsked, melodyStartIn, START_DOOR_NAME, START_NAME, startAtMelodyChest } from '../melodyStart'
 import { bytesToHex, hexToBytes, type NostrEvent } from '../../lib/events'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { newRecordKey, openShard, sealShard, shardContent } from '../../lib/hidesRecord'
@@ -54,7 +54,7 @@ import { decodeMelodies, LATEST_MS, MELODIES_D, planOf, recordOf, RECORD_CHARS, 
 import { useBuilder } from '../useBuilder'
 import { useCyberspace } from '../useCyberspace'
 import { useInventory } from '../useInventory'
-import { resetOpenedChests } from '../useOpenedChests'
+import { openedByHand, rememberOpened, resetOpenedChests } from '../useOpenedChests'
 import { useStash } from '../../hud/stash'
 import { MELODY_STAYS, positionOf, storedMine, useShards, type ChestLock, type MyDeployment } from '../useShards'
 
@@ -128,7 +128,7 @@ describe('melody locks are on', () => {
     expect(id).not.toBeNull()
     await new Promise((r) => setTimeout(r, 200))
     expect(C().live).toBe(false)
-    expect(chests().map((d) => d.published)).toEqual([false])
+    expect(chests().map((d) => [d.chest!.name, d.chest!.door !== undefined, d.published])).toEqual([[START_NAME, false, false], [START_DOOR_NAME, true, false]])
     expect(relay.events.filter((e) => e.kind === HIDDEN_KIND || e.tags.some((t) => t[1] === MELODIES_D))).toEqual([])
   })
 
@@ -749,6 +749,7 @@ describe('the preview’s test chest never goes to a relay, LIVE on or not', () 
 
   it('not with something placed beside it, nor renamed or moved', async () => {
     const d = await placed()
+    goTo(positionOf(d))
     await seal('Beside', { pubkey: forgeKey('Key').itemPubkey, label: 'Key' })
     expect(S().deployError).toBe(melodyWords().keepsBag)
     S().cancelDeploy()
@@ -758,7 +759,7 @@ describe('the preview’s test chest never goes to a relay, LIVE on or not', () 
     await S().deploy()
     expect(S().deployError).toBeNull()
     expect(await played(named('Renamed'), START_TUNE.notes)).toEqual(['x'])
-    expect(chests().map((c) => c.published)).toEqual([false])
+    expect(chests().map((c) => c.published)).toEqual([false, false])
     expect(relay.events).toEqual([])
   })
 
@@ -862,14 +863,18 @@ describe('switched off, a melody lock stays on this device, LIVE or not', () => 
     expect([page('www.onosendai.tech', 'production'), page('onosendai.tech', 'production'), page('www.onosendai.tech', 'preview'), page('onosendai-abc.vercel.app', 'production')]).toEqual([false, false, false, false])
   })
 
-  it('?melody=1 stands you by one, its card up, and never makes a second', async () => {
+  it('?melody=1 stands you by a chest and a door, the chest\'s card up, never makes a second, and shuts them again at the next visit', async () => {
     expect([melodyStartIn('?melody=1'), melodyStartIn('?melody=0'), melodyStartIn('')]).toEqual([true, false, false])
     const id = await startAtMelodyChest(me())
     expect(S().selectedSecret).toBe(id)
-    expect(await played(chests()[0], START_TUNE.notes)).toEqual(['Well played.'])
+    expect(id).toBe(named(START_NAME).eventId)
+    expect(await played(named(START_NAME), START_TUNE.notes)).toEqual(['Well played.'])
+    expect(await played(named(START_DOOR_NAME), START_DOOR_TUNE.notes)).not.toBeNull()
+    for (const d of chests()) { rememberOpened(me(), d.eventId, d.chest!.lockPubkey, []); expect(openedByHand(me(), d.eventId, d.chest!.lockPubkey)).toBe(true) }
     S().selectSecret(null)
     expect(await startAtMelodyChest(me())).toBe(id)
-    expect(chests()).toHaveLength(1)
+    expect(chests()).toHaveLength(2)
+    for (const d of chests()) expect(openedByHand(me(), d.eventId, d.chest!.lockPubkey)).toBe(false)
     expect(S().selectedSecret).toBe(id)
     expect(melodyOut()).toBe(false)
   })

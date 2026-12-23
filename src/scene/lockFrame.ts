@@ -19,11 +19,12 @@ export function lockSpot(room: Rect, tall: boolean, y: number, half: number): { 
 }
 
 const at = new Vector3(), top = new Vector3(), seenFrom = new Vector3(), tip = new Vector3()
-let told = -Infinity
+/** Drawn frames it is still known for, after it was last said: none is missed however slowly they come. */
+let told = 0
 /** Where it stands in the scene, shut, from its foot to its head in the look's own measure; said each frame it is drawn (scene/MelodyLight.tsx). */
 export function lockStands(look: Object3D, foot: number, head: number): void {
   look.localToWorld(at.set(0, (foot + head) / 2, 0)); look.localToWorld(top.set(0, head, 0))
-  told = performance.now()
+  told = 3
 }
 
 /** Where it is on the screen now, in CSS pixels, or null: the light behind the instrument is calmer there (VoidsirenLight.tsx). */
@@ -33,7 +34,8 @@ export const lockSeen = (): { x: number; y: number } | null => (useVoidsiren.get
 /** How far the lens is to shift for it, or null: no lock is being played, or it cannot be shown. */
 export function lockShift(cam: PerspectiveCamera, size: { width: number; height: number; left: number; top: number }): { x: number; y: number } | null {
   seen = null
-  if (!useVoidsiren.getState().lock || performance.now() - told > 500) return null
+  if (!useVoidsiren.getState().lock || told <= 0) return null
+  told--
   const room = document.querySelector('.voidsiren__mark--room')?.getBoundingClientRect()
   if (!room || room.width <= 0) return null
   if (seenFrom.copy(at).applyMatrix4(cam.matrixWorldInverse).z >= 0) return null

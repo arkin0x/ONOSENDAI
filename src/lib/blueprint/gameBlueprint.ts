@@ -306,7 +306,7 @@ export const VOIDSIREN_FOUND = 'You found the Voidsiren blueprint'
  * about, only for somebody who has it (knownBuilds.ts CARD_BUILDS). Its pictures are the instrument itself.
  */
 export const VOIDSIREN_GIFT: GameGift = {
-  cardId: VOIDSIREN_CARD_ID, title: VOIDSIREN_NAME, text: 'The Voidsiren: an instrument you play. Its melodies lock chests and doors, and open them.',
+  cardId: VOIDSIREN_CARD_ID, title: VOIDSIREN_NAME, text: 'A kalimba grown in the void. Play it anywhere, or open what a melody has locked.',
   recipe: VOIDSIREN_RECIPE, keyHex: VOIDSIREN_KEY_HEX, lookup: VOIDSIREN_LOOKUP, prize: { type: 'tool', tool: 'voidsiren' },
   types: [VOIDPEARL], found: VOIDSIREN_FOUND, lookAt: 1_798_000_000,
   draw: async () => { try { return await (await import('../voidsiren/pictures')).voidsirenPictures() } catch { return {} } },

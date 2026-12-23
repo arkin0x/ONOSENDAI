@@ -47,6 +47,7 @@ import { MAX_COMPUTE_HEIGHT, useCyberspace } from '../store/useCyberspace'
 import { onSite, useReach, type Reach, type TakenFrom } from '../store/onSite'
 import { useMelody } from '../store/useMelody'
 import { isMelodyKey, keptMelody, useMelodyKept } from '../store/melodyKept'
+import { isTestTune } from '../store/melodySeal'
 import { recoverMelodies } from '../store/melodySync'
 import { useMelodyPlayable } from '../store/voidsirenRule'
 import { VOIDSIREN_NAME } from '../lib/voidsiren/item'
@@ -432,7 +433,8 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
     if (opened === null) return
     // The relays have the room, but its bag does not open with its key: not missing, so not "may only be missing".
     if (unreadable) { useToast.getState().show({ label: 'THE ROOM WILL NOT OPEN', meta: `${chest.name} is open. The room behind it is unreadable.`, mark: 'build' }); return }
-    if (!opened?.found) useToast.getState().show({ label: 'THE ROOM COULD NOT BE RETRIEVED', meta: `${chest.name} is open, but what is behind it did not come back from your relays. It may only be missing from them.`, mark: 'build' })
+    // The preview's test door has nothing behind it (store/melodyStart.ts).
+    if (!opened?.found && !isTestTune(melody?.notes)) useToast.getState().show({ label: 'THE ROOM COULD NOT BE RETRIEVED', meta: `${chest.name} is open, but what is behind it did not come back from your relays. It may only be missing from them.`, mark: 'build' })
   }
 
   // OPEN on a door closed with CLOSE: no key (its secret is kept), at once, and the short reveal.

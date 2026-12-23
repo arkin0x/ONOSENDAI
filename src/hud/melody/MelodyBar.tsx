@@ -51,7 +51,7 @@ export function MelodyLine({ at, played: p }: { at: MelodyAt; played: ReturnType
     <div className="mline">
       <span className="mbar__name">{at.name}</span>
       <MelodyMarks notes={p.notes} places={at.ask.count} fading={p.fading || p.phase === 'over'} sounding={p.phase === 'play' ? null : p.index} />
-      {p.hear && <button type="button" className="chest__act mbar__hear" onClick={p.hear} disabled={p.phase !== 'play'} title="Your own melody, for you only"><Volume2 size={12} aria-hidden="true" />HEAR IT</button>}
+      {p.hear && p.phase === 'play' && <button type="button" className="chest__act mbar__hear" onClick={p.hear} title="Your own melody, for you only"><Volume2 size={12} aria-hidden="true" />HEAR IT</button>}
     </div>
   )
 }

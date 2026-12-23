@@ -727,7 +727,7 @@ describe('two identities on one device, each buying a HOSAKA step (review of #58
     // Back to the first identity: its deposit is claimed onto its balance.
     fake.claimDeposit.mockResolvedValue(depositOf('dep-a', 'settled'))
     await S().useNsec(nip19.nsecEncode(skA))
-    await vi.waitFor(() => { expect(fake.claimDeposit).toHaveBeenCalledWith('dep-a') })
+    await vi.waitFor(() => { expect(fake.claimDeposit.mock.calls.map((c) => c[0])).toContain('dep-a') })
     await vi.waitFor(() => { expect(S().cloud.message ?? '').toMatch(/15 sat route deposit/) })
     expect(loadCloudDeposit(A)).toBeNull()
   })

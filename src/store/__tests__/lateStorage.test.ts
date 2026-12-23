@@ -7,6 +7,7 @@
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { INVENTORY_KIND } from '../../lib/inventoryRecord'
 import { VOIDSIREN_ID } from '../../lib/voidsiren/item'
 import { SAILFIN } from '../../lib/ships/shipDef'
 import { shipsHeld } from '../../lib/terrain/terrainDb'
@@ -455,6 +456,46 @@ describe('storage opens late', () => {
     expect([kept, app.sync.prizeNoted(app.me, 'toy'), bagOf(app)]).toEqual([true, 'stored', bag])
     app = await boot(one)
     expect([app.sync.prizeNoted(app.me, 'toy'), bagOf(app)]).toEqual(['stored', bag])
+  })
+
+  it('the bar keeps its order, with a block mined meanwhile', async () => {
+    const v = await firstVisit()
+    v.app.T().carry(HULLPLATE, 3)
+    v.app.T().assignSlot(HULLPLATE, 6)
+    await v.app.settle()
+    const bar = [...v.app.T().inventory.hotbar], had = bagOf(v.app)
+    expect(bar[6]).toBe(HULLPLATE)
+    const door = gate(one)
+    let app = await boot(one, door)
+    expect(mine(app, v.next.ground)).toBe(true)
+    door.open()
+    await app.stored()
+    await app.settle()
+    expect([app.T().inventory.hotbar, bagOf(app)]).toEqual([bar, plus(had, [v.under, 1])])
+    app = await boot(one)
+    expect([app.T().inventory.hotbar, bagOf(app)]).toEqual([bar, plus(had, [v.under, 1])])
+  })
+
+  it('the bag\'s record is gone: all that was kept is there at once, with what was mined meanwhile', async () => {
+    const v = await firstVisit()
+    v.app.T().carry(HULLPLATE, 3)
+    await v.app.settle()
+    const had = bagOf(v.app)
+    for (const shut of open.splice(0)) await shut()
+    const records = [...one.ls.keys()].filter((k) => /invent/i.test(k))
+    expect(records.length).toBeGreaterThan(0)
+    for (const k of records) one.ls.delete(k)
+    for (let i = h.events.length - 1; i >= 0; i--) if (h.events[i].kind === INVENTORY_KIND) h.events.splice(i, 1)
+    const door = gate(one)
+    let app = await boot(one, door)
+    expect(mine(app, v.next.ground)).toBe(true)
+    door.open()
+    await app.stored()
+    await app.settle()
+    expect(bagOf(app)).toEqual(plus(had, [v.under, 1]))
+    app = await boot(one)
+    await app.settle()
+    expect(bagOf(app)).toEqual(plus(had, [v.under, 1]))
   })
 
   it('a Voidsiren built meanwhile is yours, and stays on the bar', async () => {

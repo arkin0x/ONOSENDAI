@@ -81,6 +81,7 @@ describe('a switch of identity while HOSAKA answers a balance question', () => {
     fake.balance.mockReturnValue(answer.promise)
     const a = S().identity.pubkey
     const asking = S().refreshBalance()
+    await vi.waitFor(() => { expect(fake.balance).toHaveBeenCalled() })
     const b = await signInFresh()
     answer.resolve({ pubkey: a, balance_msats: 7000, ledger: [] })
     await asking
@@ -130,6 +131,7 @@ describe('a switch of identity while HOSAKA answers a balance question', () => {
     const late = deferred<{ pubkey: string; balance_msats: number; ledger: [] }>()
     fake.balance.mockReturnValueOnce(late.promise)
     const asking = S().refreshBalance()
+    await vi.waitFor(() => { expect(fake.balance).toHaveBeenCalled() })
     await signInFresh()
     const mine = deferred<{ pubkey: string; balance_msats: number; ledger: [] }>()
     fake.balance.mockReturnValueOnce(mine.promise)

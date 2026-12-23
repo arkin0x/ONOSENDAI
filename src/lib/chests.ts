@@ -33,6 +33,7 @@ import { coordToXyz, hexToCoord, type Plane } from 'cyberspace-core'
 import { fromPayload } from 'sno-core/shards'
 import { doorRefusal, inRoom } from './doors'
 import { CHEST_KIND, entryKey, innerAuthentic, isReference, readItem, sealedAsRumor, type BagEntry, type ChestItem, type Hidden, type ItemBody, type KeyItem } from './hidden'
+import { rhythmIn, rhythmText } from './melody/rhythm'
 import { reachGibsons, type FitPoint } from './deployFit'
 import type { Position } from './space'
 import type { CarriedKey } from './keyringLocks'
@@ -115,12 +116,13 @@ export interface Sealed {
 /**
  * Seal a list of entries to a public key with a one-time sender key. Throws
  * with sizeRefusal's words when the list is too large, before any key is
- * made, so the composer and the deploy refuse the same way.
+ * made, so the composer and the deploy refuse the same way. To a melody lock,
+ * the time between its notes goes in with them (lib/melody/rhythm.ts).
  */
-export function sealEntries(entries: BagEntry[], lockPubkey: string): Sealed {
-  const refusal = sizeRefusal(plaintextBytes(entries))
+export function sealEntries(entries: BagEntry[], lockPubkey: string, rhythm?: readonly unknown[]): Sealed {
+  const plaintext = rhythm ? rhythmText(entries, rhythm) : JSON.stringify(entries)
+  const refusal = sizeRefusal(new TextEncoder().encode(plaintext).length)
   if (refusal) throw new Error(refusal)
-  const plaintext = JSON.stringify(entries)
   const senderSecret = generateSecretKey()
   const senderPubkey = getPublicKey(senderSecret)
   const payload = nip44.encrypt(plaintext, nip44.utils.getConversationKey(senderSecret, lockPubkey))
@@ -171,6 +173,12 @@ export function plaintextWithSecret(chest: Pick<ChestItem, 'senderPubkey' | 'pay
 /** Open a chest with an item's secret: the holder's half of the conversation key. Throws on the wrong key. */
 export function openWithSecret(chest: Pick<ChestItem, 'senderPubkey' | 'payload'>, secretHex: string): BagEntry[] {
   return parseChestPlaintext(plaintextWithSecret(chest, secretHex))
+}
+
+/** The time between a melody's notes, from inside what its lock holds; null when it holds none, or this secret does not open it. */
+export function rhythmWithSecret(chest: Pick<ChestItem, 'senderPubkey' | 'payload' | 'melody'>, secretHex: string): number[] | null {
+  if (!chest.melody) return null
+  try { return rhythmIn(JSON.parse(plaintextWithSecret(chest, secretHex)), chest.melody.count) } catch { return null }
 }
 
 /** What a person's identity offers: NIP-44 decrypt of a payload from a sender, as NIP-07 and NIP-46 both phrase it. */
@@ -487,9 +495,9 @@ export function revealedIn(chest: Pick<Hidden, 'eventId' | 'bagId' | 'lookupId' 
  * inside has that id. An emptied chest is sealed as empty: it still stands
  * where it was hidden, and says so when opened.
  */
-export function resealWithout(chest: ChestItem, raw: BagEntry[], id: string): { chest: ChestItem; left: BagEntry[] } | null {
+export function resealWithout(chest: ChestItem, raw: BagEntry[], id: string, rhythm?: readonly unknown[]): { chest: ChestItem; left: BagEntry[] } | null {
   const left = raw.filter((e) => entryKey(e) !== id)
   if (left.length === raw.length) return null
-  const sealed = sealEntries(left, chest.lockPubkey)
+  const sealed = sealEntries(left, chest.lockPubkey, rhythm)
   return { chest: { ...chest, senderPubkey: sealed.senderPubkey, payload: sealed.payload }, left }
 }

@@ -88,7 +88,7 @@ import { bytesToHex, hexToBytes, type EventTemplate, type NostrEvent } from '../
 import { kvMode, kvStorage, kvUpdate } from '../lib/kvStore'
 import {
   INVENTORY_D, INVENTORY_KIND, collectedKinds, decodeRecord, deltaFromInventory, deltaOf, emptyDelta, emptyRecord, heldAfter, inventoryFrom, isDeviceId, isRetired,
-  mergeRecords, newDeviceId, newRecordKey, newestRecord, openRecord, planRecord, recordContent, recordTemplate, sameRecord, sealRecord, validDevice, validRecord, withDelta,
+  mergeRecords, newDeviceId, newRecordKey, newestRecord, openRecord, planRecord, recordContent, recordTemplate, sameRecord, sealRecord, validDevice, validRecord, withDelta, VOIDSIREN,
   type DeviceInventory, type InventoryDelta, type InventoryRecord,
 } from '../lib/inventoryRecord'
 import { emptyInventory, type Inventory, type OwnEntry } from '../lib/terrain/terrainDb'
@@ -586,7 +586,7 @@ export function loadedInventory(owner: string, kept: Inventory | null): Inventor
   if (own && (!l0.migrated || own.d === l0.device)) {
     // An entry with nothing in it is none: kept as one, it differed from the relay's record and was written for nothing.
     const counted = Object.keys(own.a).length + Object.keys(own.s).length > 0
-    const entry: InventoryRecord = { devices: counted ? { [own.d]: { a: own.a, s: own.s, u: own.u } } : {}, tools: { ...salvageOf(kept.salvage), ...shipNamesOf(kept.shipNames), ...(kept.compiler === 'made' ? { compiler: Math.min(crafted ?? nowS, nowS) } : {}) } }
+    const entry: InventoryRecord = { devices: counted ? { [own.d]: { a: own.a, s: own.s, u: own.u } } : {}, tools: { ...salvageOf(kept.salvage), ...shipNamesOf(kept.shipNames), ...(kept.compiler === 'made' ? { compiler: Math.min(crafted ?? nowS, nowS) } : {}), ...(kept.voidsiren === 'made' ? { [VOIDSIREN]: nowS } : {}) } }
     // The prizes it was given come back with what they gave.
     const noted = (l: InventoryLocal): { given?: string[] } => (own.given?.length ? { given: withGiven(own.given, l.given ?? []) } : {})
     void change(owner, (l) => {

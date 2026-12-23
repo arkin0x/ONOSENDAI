@@ -80,8 +80,7 @@ describe('one placing flow from MAIN and from VIEW (owner, 2026-12-05: "as unifo
     // No key printed twice (review of #1348): none of the MOVE card's keys while the cards' NUDGE pad, which prints them,
     // is open, or over MAIN; HIDE's E gone while NUDGE is open.
     expect(BAR).toContain('const moveHints = !overMain && !padKeys')
-    // E in GO with NUDGE open places nothing (owner, 2026-12-15: with NUDGE open E only zooms).
-    expect(readFileSync(join(__dirname, '..', '..', 'terrain', 'TerrainView.tsx'), 'utf8')).toContain("if (!e.repeat && !useNudge.getState().open) terrainInput.action = { kind: 'place', at: null }")
+    // What E does in GO is pressed for real in hooks/__tests__/mainViewKeys.test.tsx.
     expect(BAR).toContain('{placeKey && !working && <Key desktop>{placeKey}</Key>}')
   })
 })

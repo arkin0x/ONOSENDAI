@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="f" x1="14" y1="6" x2="48" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f1f7fc"/><stop offset=".42" stop-color="#a9bfd2"/><stop offset="1" stop-color="#61788d"/>
+    </linearGradient>
+    <radialGradient id="s"><stop offset="0" stop-color="#8fa9c0" stop-opacity=".55"/><stop offset=".55" stop-color="#6f8aa3" stop-opacity=".22"/><stop offset="1" stop-color="#6f8aa3" stop-opacity="0"/></radialGradient>
+  </defs>
+  <g fill="url(#s)">
+    <ellipse cx="22" cy="44" rx="20" ry="15"/><ellipse cx="45" cy="40" rx="18" ry="17"/><ellipse cx="34" cy="20" rx="25" ry="18"/><ellipse cx="33" cy="54" rx="26" ry="9"/>
+  </g>
+  <!-- the hook, one bevelled bar folded at its corners; the point, a cut stone -->
+  <path d="M15 25V16L24 7H40L49 16V25L36 35.500V43H28V31.500L41 21.500V19.300L36.700 15H27.300L23 19.300V25Z" fill="url(#f)"/>
+  <path d="M15 25V16L24 7H40L49 16V25L36 35.500V43H33V34L46 24V17.200L38.800 10H25.200L18 17.200V25Z" fill="#fff" opacity=".34"/>
+  <path d="M28 31.500L41 21.500V19.300L36.700 15H27.300L23 19.300V25" fill="none" stroke="#2c3d4d" stroke-width="1.200" opacity=".7"/>
+  <path d="M32 47L38.500 53.500L32 60L25.500 53.500Z" fill="#7e97ad"/>
+  <path d="M32 47L38.500 53.500H25.500Z" fill="#eef5fb"/><path d="M32 47V53.500H25.500Z" fill="#bccfdf"/>
+</svg>

@@ -586,9 +586,9 @@ describe('cloud routes', () => {
     saveCloudDeposit({ depositId: 'd9', pubkey: S().identity.pubkey, amountMsats: 1000, expiresAt: Math.floor(Date.now() / 1000) + 600, bolt11: 'lnbc-d9' })
     fake.claimDeposit.mockResolvedValue({ ...deposit('d9', 'settled'), settled_msats: 1000 })
     await S().resumeCloudJob()
-    expect(fake.claimDeposit).toHaveBeenCalledWith('d9')
+    expect(fake.claimDeposit.mock.calls.map((c) => c[0])).toEqual(['d9'])
     expect(storage.getItem('onosendai:cloudDeposit')).toBeNull()
-    expect(S().cloud.message).toMatch(/1 sat route deposit .* credited/)
+    expect(S().cloud.message).toMatch(/An earlier payment of 1 sat was credited/)
   })
 
   it('beyond the cloud hop cap: a local hop to the boundary, a cloud sidestep through it, a local hop on, one commit each', async () => {
@@ -721,7 +721,7 @@ describe('cloud routes', () => {
     saveCloudDeposit({ depositId: 'dep-away', pubkey: S().identity.pubkey, amountMsats: 15000, expiresAt: Math.floor(Date.now() / 1000) + 3600, bolt11: 'lnbc-dep-away' })
     fake.claimDeposit.mockResolvedValue({ ...deposit('dep-away', 'settled'), settled_msats: 15000 })
     await S().resumeCloudJob()
-    expect(fake.claimDeposit).toHaveBeenCalledWith('dep-away')
+    expect(fake.claimDeposit.mock.calls.map((c) => c[0])).toEqual(['dep-away'])
     expect(S().cloud.credited?.msats).toBe(15000)
     expect(S().cloud.message).toMatch(/15 sat/)
     S().dismissCredited()

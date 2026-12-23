@@ -7,6 +7,7 @@
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { VOIDSIREN_ID } from '../../lib/voidsiren/item'
 import { SAILFIN } from '../../lib/ships/shipDef'
 import { shipsHeld } from '../../lib/terrain/terrainDb'
 import { generateSecretKey, nip19 } from 'nostr-tools'
@@ -454,6 +455,19 @@ describe('storage opens late', () => {
     expect([kept, app.sync.prizeNoted(app.me, 'toy'), bagOf(app)]).toEqual([true, 'stored', bag])
     app = await boot(one)
     expect([app.sync.prizeNoted(app.me, 'toy'), bagOf(app)]).toEqual(['stored', bag])
+  })
+
+  it('a Voidsiren built meanwhile is yours, and stays on the bar', async () => {
+    await firstVisit()
+    const door = gate(one)
+    let app = await boot(one, door)
+    app.T().gainVoidsiren()
+    door.open()
+    await app.stored()
+    expect([app.T().inventory.voidsiren, app.T().inventory.hotbar.includes(VOIDSIREN_ID)]).toEqual(['made', true])
+    await app.settle()
+    app = await boot(one)
+    expect([app.T().inventory.voidsiren, app.T().inventory.hotbar.includes(VOIDSIREN_ID)]).toEqual(['made', true])
   })
 
   it('two ships built meanwhile are two, and stay', async () => {

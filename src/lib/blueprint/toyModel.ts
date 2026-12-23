@@ -17,7 +17,7 @@ import { isBatteryPrize, isBlockPrize, isMissilePrize, isPodPrize, isQuarryPrize
 import { salvageGeometry } from '../salvage/salvageModel'
 import { materialShape } from '../materials/materialShape'
 import { batteryGeometry, missileGeometry } from '../swarm/missileModel'
-import { isAuroraPrize } from './gameCard'
+import { isAuroraPrize, isVoidsirenPrize } from './gameCard'
 import { isShipPrize, shipOfPrize } from '../ships/shipDef'
 import { shipToyGeometry } from '../ships/shipToy'
 import { shipLook } from '../ships/flight'
@@ -32,7 +32,7 @@ export interface ToyGeometry {
 
 /** The reader of a tool prize's toy model, or null where it has none (the missiles, whose toy is a geometry: toyGeometryFor). */
 export function toyModelFor(prize: { type: string; tool?: string }): (() => Promise<ShardModel | null>) | null {
-  if (isMissilePrize(prize) || isShipPrize(prize) || isBlockPrize(prize) || isSalvagePrize(prize)) return null
+  if (isMissilePrize(prize) || isShipPrize(prize) || isBlockPrize(prize) || isSalvagePrize(prize) || isVoidsirenPrize(prize)) return null
   // The Aurora's Sky Projector, the machine that stands in the room (lib/aurora/auroraModel.ts).
   if (isAuroraPrize(prize)) return auroraModel
   if (isPodPrize(prize)) return podModel
@@ -52,6 +52,11 @@ export function toyGeometryFor(prize: { type: string; tool?: string; count?: num
   if (isBatteryPrize(prize)) return batteryGeometry
   if (isBlockPrize(prize)) { const shape = materialShape(prize.block); return shape && (() => shape) }
   return isMissilePrize(prize) ? missileGeometry : null
+}
+
+/** The maker of a toy geometry that takes a moment, off the page's thread: the Voidsiren's (lib/voidsiren/toy.ts); null for the rest. */
+export function toyGeometryLater(prize: { type: string; tool?: string }): (() => Promise<ToyGeometry>) | null {
+  return isVoidsirenPrize(prize) ? async () => (await import('../voidsiren/toy')).voidsirenToy() : null
 }
 
 /** A geometry's frame, as a shard's (scene/ThumbStage.tsx frameOfBounds): the centre of its box and the half diagonal. */

@@ -75,7 +75,7 @@ import { MATERIALS_RELEASED, materialsSwitched } from '../lib/materials/released
 import { withMaterialKit } from '../lib/materials/materialGrant'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isQuarry, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall,
+  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withOwnVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isQuarry, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { foldStored, onChunkNote, readChunk, writeEdits, type CellEdit, type ChunkEdits, type EditsKept, type FoldAsk } from '../lib/terrain/chunkStore'
@@ -302,6 +302,8 @@ export interface TerrainState {
   gainPod: () => void
   /** One more ship of this kind is yours (made from its recipe: lib/blueprint/smash.ts), once for each `build` (lib/ships/count.ts); made while its kind is off the bar, it comes back to the first empty slot. */
   gainShip: (kind: ShipKind, build: string) => void
+  /** The Voidsiren is yours (made from its recipe: lib/voidsiren/recipe.ts): built once; made again while off the bar, it comes back to a free slot. */
+  gainVoidsiren: () => void
   /** One more Aurora (DECK-0010 §8.8): on the bar in the first empty slot when it is not there yet. */
   gainAurora: () => void
   /** A Salvage taken (lib/salvage/salvage.ts), into the bag, on no tool yet: the prize `prize` makes one however often it is taken. */
@@ -1158,6 +1160,17 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (had && !next.hotbar.includes(kind.itemId)) {
       const at = slotForShip(next)
       if (at >= 0) { const hotbar = [...next.hotbar]; hotbar[at] = kind.itemId; next = { ...next, hotbar, slot: slotEmpty(next, next.slot) ? at : next.slot } }
+    }
+    if (next !== inv) saveInventory(next)
+  },
+
+  gainVoidsiren: () => {
+    const inv = get().inventory
+    const had = inv.voidsiren === 'made'
+    let next = withOwnVoidsiren(inv)
+    if (had && !next.hotbar.includes(VOIDSIREN_ID)) {
+      const at = slotForShip(next)
+      if (at >= 0) { const hotbar = [...next.hotbar]; hotbar[at] = VOIDSIREN_ID; next = { ...next, hotbar, slot: slotEmpty(next, next.slot) ? at : next.slot } }
     }
     if (next !== inv) saveInventory(next)
   },

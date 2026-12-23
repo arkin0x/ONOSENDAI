@@ -4,6 +4,7 @@
  * Run a dev server (npm run dev), then: node scripts/voidsiren-icon.mjs http://127.0.0.1:5173/ [out.png] [query]
  * The drawing itself is scripts/voidsiren-icon.entry.tsx, served by the dev server; `query` passes it another view
  * (yaw=, tilt=, roll= how it is turned, k= how close, x=, y= the picture's middle moved, size=, far=1 the simple shape) to try.
+ * The blueprint card's four pictures: query view=iso, x, y or z, into src/assets/voidsiren-card-<view>.webp.
  */
 import { writeFileSync } from 'node:fs'
 import { chromium } from 'playwright'

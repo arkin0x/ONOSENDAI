@@ -94,6 +94,8 @@ import { MelodyLockPicker } from './melody/MelodyLockPicker'
 import { MELODY_REQUIRES } from '../lib/melody/format'
 import { melodyGoesOut, melodySealing, MELODY_LOCAL_NOTE } from '../store/melodySeal'
 import { keptMelody } from '../store/melodyKept'
+import { useMelodyPlayable } from '../store/voidsirenRule'
+import { VOIDSIREN_NAME } from '../lib/voidsiren/item'
 import { resumeAudio } from '../lib/audioContext'
 
 /** What opens it, as the LOCK block offers (arkinox, 2026-11-10): a key item, a person, a region, a room; a melody (owner, 2026-12-21). */
@@ -314,6 +316,7 @@ export function ChestCompose({ onDone, target = { mode: 'place' } }: { onDone: (
   // REGION's lock, computed by its picker; ROOM's choice, by room bag `d`.
   const [regionLock, setRegionLock] = useState<ChestLock | null>(kept?.kind === 'region' ? kept : null)
   // MELODY's lock: the tune it is to open to, or the one it stands under (hud/melody/MelodyLockPicker.tsx).
+  const playable = useMelodyPlayable()
   const [melodyLock, setMelodyLock] = useState<ChestLock | null>(kept?.kind === 'melody' ? kept : null)
   const [roomId, setRoomId] = useState(kept?.kind === 'room' ? kept.room?.lookupId ?? '' : '')
   // The room keys you carry, for ROOM: read again as the keyring changes.
@@ -387,7 +390,7 @@ export function ChestCompose({ onDone, target = { mode: 'place' } }: { onDone: (
     return l ? { pubkey: l.pubkey, label: room.kind === 'room' && room.name ? `the room ${room.name}` : 'a room', kind: 'room', room: { lookupId: room.lookupId } } : null
   }, [room, roomId, kept])
   const lock: ChestLock | null = mode === 'region' ? regionLock
-    : mode === 'melody' ? melodyLock
+    : mode === 'melody' ? (playable || !melodyLock?.melody ? melodyLock : null)
     : mode === 'room' ? roomLock
       : mode === 'person' ? parsePerson(person)
         : heldLock?.key ? { pubkey: heldLock.key.itemPubkey, label: heldLock.name } : feedLock ?? parseLock(pasted)
@@ -548,8 +551,9 @@ export function ChestCompose({ onDone, target = { mode: 'place' } }: { onDone: (
       {fields && mode === 'room' && (
         <RoomLockSelect rooms={rooms} value={room?.lookupId ?? roomId} keptLabel={!room && kept?.kind === 'room' ? kept.label : null} onPick={(id) => { setLockTouched(true); setRoomId(id) }} />
       )}
-      {fields && mode === 'melody' && (
-        <MelodyLockPicker lock={melodyLock} kept={kept?.kind === 'melody' && kept.pubkey ? keptMelody(me, kept.pubkey) : null} holds={holdsValue(contents)} onLock={(l) => { setLockTouched(true); setMelodyLock(l) }} />
+      {fields && mode === 'melody' && !playable && !(melodyLock && !melodyLock.melody) && <span className="item__meta">REQUIRES: {VOIDSIREN_NAME}</span>}
+      {fields && mode === 'melody' && (playable || (melodyLock && !melodyLock.melody)) && (
+        <MelodyLockPicker playable={playable} lock={melodyLock} kept={kept?.kind === 'melody' && kept.pubkey ? keptMelody(me, kept.pubkey) : null} holds={holdsValue(contents)} onLock={(l) => { setLockTouched(true); setMelodyLock(l) }} />
       )}
       {fields && lockedInOwnRoom && <span className="chest__status" role="status">This {isDoor ? 'door' : 'chest'} stands in that room. Whoever opens the room opens it.</span>}
       {fields && <input className="avatars__input" value={requires} onChange={(e) => { setRequires(e.target.value.slice(0, MAX_ITEM_NAME)); setRequiresTouched(true) }} placeholder="What opens it, for those who cannot" maxLength={MAX_ITEM_NAME} aria-label="Requires" title={`Shown to anyone who finds the ${isDoor ? 'door' : 'chest'} without its key`} />}

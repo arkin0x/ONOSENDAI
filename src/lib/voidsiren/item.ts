@@ -40,6 +40,9 @@ export function noteVoidsirenBar(was: Inventory, now: Inventory): void {
   if (was.hotbar.includes(VOIDSIREN_ID) && !now.hotbar.includes(VOIDSIREN_ID)) away = true
 }
 
+/** Whether you have one: on the bar, or lent for the visit and not put away. */
+export const voidsirenOwned = (inv: Inventory): boolean => inv.hotbar.includes(VOIDSIREN_ID) || (lent && !away)
+
 /** Its slot: the first empty one; else the first whose block has run out; else the last that holds no tool. */
 function slotFor(inv: Inventory): number {
   const { hotbar, held, counts } = inv

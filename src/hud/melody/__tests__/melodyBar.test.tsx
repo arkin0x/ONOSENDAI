@@ -4,7 +4,7 @@
  * chest, a miss says nothing, nothing is tried from afar, and no event leaves
  * the device. Then the composer's MELODY. The tunes are made up for this.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 if (typeof localStorage === 'undefined') {
   const mem = new Map<string, string>()
@@ -59,6 +59,8 @@ import { useToast } from '../../../store/useToast'
 import { ChestCompose } from '../../ChestCompose'
 import { ChestBlock } from '../../ItemRows'
 import { MelodyBar } from '../MelodyBar'
+import { forceVoidsirenRule, MELODY_NEEDS_VOIDSIREN } from '../../../store/voidsirenRule'
+import { setVoidsirenLent } from '../../../lib/voidsiren/item'
 import { NO_SONG, PUBLIC_LINE } from '../MelodyLockPicker'
 import { playbackTimes } from '../usePlayback'
 
@@ -101,6 +103,7 @@ beforeEach(() => {
   melodyLockSpy.fail = false
   forgetPublicSongs()
   forceMelodySealing(true)
+  forceVoidsirenRule(false)
   resetOpenedChests()
   useMelody.getState().close()
   useInventory.setState({ owner: me(), items: {}, storage: 'memory' })
@@ -347,5 +350,54 @@ describe('playing back', () => {
     expect(playbackTimes(4, [200, 5000, 10])).toEqual([0, 200, 1400, 1490])
     expect(playbackTimes(3)).toEqual([0, 300, 600])
     expect(PADS).toHaveLength(12)
+  })
+})
+
+describe('with the rule that a melody is played on a Voidsiren', () => {
+  const all = (m: Mounted): string => m.all().map((h) => textOf(h)).join(' ')
+  const lock = async (): Promise<Mounted> => {
+    useShards.getState().startPlaceChest({ name: 'Grate', lock: null, requires: '', contents: [{ kind: 'message', text: 'behind it' }] })
+    useShards.getState().setDeployHeight(4)
+    useShards.getState().placeChest()
+    const m = await mount(<ChestCompose onDone={() => undefined} />)
+    ;(button(m, 'MELODY')!.props.onClick as () => void)()
+    await settled()
+    return m
+  }
+  afterEach(() => { setVoidsirenLent(false); forceVoidsirenRule(null) })
+
+  it('is off on the live site for now: locks already out open to anybody who can play', () => { expect(MELODY_NEEDS_VOIDSIREN).toBe(false) })
+
+  it('without one OPEN stays where it is and does nothing, and the card names it; with one it is as ever', async () => {
+    const at = await card(await theirs())
+    expect(button(at, 'OPEN')!.props.disabled).toBe(false)
+    await at.unmount()
+    forceVoidsirenRule(true)
+    const shut = await card(await theirs())
+    expect(button(shut, 'OPEN')!.props.disabled).toBe(true)
+    expect(all(shut)).toContain('REQUIRES: The Voidsiren')
+    ;(button(shut, 'OPEN')!.props.onClick as () => void)()
+    await settled()
+    expect(useMelody.getState().at).toBeNull()
+    await shut.unmount()
+    setVoidsirenLent(true)
+    const held = await card(await theirs())
+    expect(button(held, 'OPEN')!.props.disabled).toBe(false)
+    expect(all(held)).not.toContain('The Voidsiren')
+    ;(button(held, 'OPEN')!.props.onClick as () => void)()
+    await settled()
+    expect(useMelody.getState().at).not.toBeNull()
+  })
+
+  it('MELODY in LOCK names it and has no pads without one; with one it has them', async () => {
+    forceVoidsirenRule(true)
+    const without = await lock()
+    expect(all(without)).toContain('REQUIRES: The Voidsiren')
+    expect(without.all().filter((h) => h.props['data-pad'] !== undefined)).toHaveLength(0)
+    await without.unmount()
+    setVoidsirenLent(true)
+    const held = await lock()
+    expect(all(held)).not.toContain('The Voidsiren')
+    expect(held.all().filter((h) => h.props['data-pad'] !== undefined)).toHaveLength(12)
   })
 })

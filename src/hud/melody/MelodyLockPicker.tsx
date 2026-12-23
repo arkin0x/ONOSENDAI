@@ -37,7 +37,9 @@ export const PUBLIC_LINE = 'This song is public. Others may know it.'
 export const NO_SONG = 'No song at that link.'
 export const NO_SONGS = 'The songs did not load. Try again.'
 
-export function MelodyLockPicker({ lock, kept, holds, onLock }: {
+export function MelodyLockPicker({ playable = true, lock, kept, holds, onLock }: {
+  /** Whether a new tune can be played here (store/voidsirenRule.ts). */
+  playable?: boolean
   /** The tune in the draft, or the melody lock it stands under. */
   lock: ChestLock | null
   /** What this device keeps of the lock it stands under, when it stands under one. */
@@ -129,7 +131,7 @@ export function MelodyLockPicker({ lock, kept, holds, onLock }: {
         {tune && <MelodyMarks notes={tune} places={tune.length} sounding={playback.index} />}
         <div className="compose__row">
           {tune && <button type="button" className="chest__act" onClick={() => hear(tune, kept?.gaps)}><Volume2 size={12} aria-hidden="true" /> HEAR IT</button>}
-          {melodySealing() && <button type="button" className="chest__act" onClick={() => { quiet(); setFresh(true); onLock(null) }}>NEW MELODY</button>}
+          {melodySealing() && <button type="button" className="chest__act" disabled={!playable} onClick={() => { quiet(); setFresh(true); onLock(null) }}>NEW MELODY</button>}
         </div>
       </div>
     )

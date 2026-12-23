@@ -48,6 +48,8 @@ import { onSite, useReach, type Reach, type TakenFrom } from '../store/onSite'
 import { useMelody } from '../store/useMelody'
 import { isMelodyKey, keptMelody, useMelodyKept } from '../store/melodyKept'
 import { recoverMelodies } from '../store/melodySync'
+import { useMelodyPlayable } from '../store/voidsirenRule'
+import { VOIDSIREN_NAME } from '../lib/voidsiren/item'
 import { regionKeyOffThread } from '../lib/regionKeyOffThread'
 import { usePlayback, playbackTimes } from './melody/usePlayback'
 import { playNote } from '../lib/melody/voice'
@@ -364,6 +366,8 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
   const mineOwn = (found?.inner ?? ownInner)?.pubkey === me
   const byItsTune = opener === null || (!handOpened && opener.by === 'key' && isMelodyKey(opener.key))
   const asksMelody = !!chest.melody && byItsTune && !entries && !inChest && (!!found || !!ownInner) && !found?.chestId
+  // It is played on a Voidsiren of your own (store/voidsirenRule.ts).
+  const playable = useMelodyPlayable(), lacksIt = asksMelody && !playable
   const melody = mineOwn && chest.melody ? keptMelody(me, chest.lockPubkey) : null
   // Yours, made on another device: its notes come from there once, while this is on screen.
   const wanted = mineOwn && !!chest.melody && !!place && !melody?.notes
@@ -470,6 +474,7 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
     }
     // Inside the tap, so a phone lets the ceremony's sound out (lib/audioContext), and the notes'.
     resumeAudio()
+    if (lacksIt) return
     if (asksMelody && chest.melody) { playMelody(chest.melody); return }
     if (opener) await openWith(opener)
   }
@@ -549,7 +554,7 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
         <button className="chest__act" onClick={() => void shut()} disabled={busy} title="Close it here. Nothing is sent.">CLOSE</button>
       )}
       {offerOpen && (
-        <button className="chest__act" onClick={() => void open()} disabled={busy || rereading || at !== 'here'} title={titleAt(at, closedHere ? 'Open it again here. Its secret is kept on this device.' : asksMelody ? 'Play its melody' : `Decrypt it here with ${opensWith}`)}>{busy || rereading ? 'OPENING' : 'OPEN'}</button>
+        <button className="chest__act" onClick={() => void open()} disabled={busy || rereading || at !== 'here' || (lacksIt && !closedHere)} title={titleAt(at, closedHere ? 'Open it again here. Its secret is kept on this device.' : lacksIt ? `Requires ${VOIDSIREN_NAME}` : asksMelody ? 'Play its melody' : `Decrypt it here with ${opensWith}`)}>{busy || rereading ? 'OPENING' : 'OPEN'}</button>
       )}
       {actionsIn !== undefined && door && !opener && !asksMelody && !handOpened && !closedHere && (
         <button className="chest__act" disabled title={`Requires ${requiresLabel(chest)}`}>OPEN</button>
@@ -557,7 +562,7 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
     </>
   )
   const line = (words: string): JSX.Element => <>{words} · hidden by {who}{!verified && <> · <Unsigned /></>}</>
-  const says = closedHere ? 'CLOSED' : !locked ? 'OPEN' : `REQUIRES: ${requiresLabel(chest)}`
+  const says = closedHere ? 'CLOSED' : !locked ? 'OPEN' : `REQUIRES: ${lacksIt ? VOIDSIREN_NAME : requiresLabel(chest)}`
   return (
     <div className="chest">
       <div className="chest__head">

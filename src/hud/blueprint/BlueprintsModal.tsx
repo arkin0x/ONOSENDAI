@@ -54,14 +54,9 @@ import { isShipPrize } from '../../lib/ships/shipDef'
 import { fromPayload } from 'sno-core/shards'
 import { useProfile } from '../../hooks/useProfile'
 import { keepOwnTable } from '../../lib/carried'
-import { nameLabel } from '../../lib/nameLabel'
 import { formatAgo, formatStamp } from '../../lib/time'
 import { blueprintSeenAs, isNewBlueprint } from '../../lib/itemsSeen'
 import type { BlueprintCard, ToyRow } from '../../lib/blueprint/blueprintDb'
-import {
-  cellsFromBytes, finderView, fromBase64, fullView, readRecord,
-  type FinderView, type RecordView,
-} from '../../lib/blueprint/format'
 import { takeToy } from '../../lib/blueprint/smashRun'
 import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, isGameCard, makesOf, isAuroraPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPrize, isSalvagePrize, isVoidsirenPrize, toolWhat, toolsFirst } from '../../lib/blueprint/gameCard'
 import { flareModel } from '../../lib/flare/flareModel'
@@ -83,13 +78,17 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { useItemsSeen } from '../../store/useItemsSeen'
 import { ItemThumb } from '../ItemThumb'
 import { Swatch } from '../../terrain/Swatch'
-import { CardPrizeCorner, usePrizeFaces } from '../../terrain/PrizeIcon'
+import { CardPrizeCorner } from '../../terrain/PrizeIcon'
 import { NewChip, useOpenActions, useRowActions } from '../InventoryPanel'
 import { Chamfer, THUMB_PX } from '../ui/Chamfer'
 import { BlueprintModel } from './BlueprintModel'
 import { BlueprintGrid, BlueprintKind } from '../ItemRows'
-import { ExamineSheet, constructionWords, materialsWords, prizeShort, type KeptScroll } from './ExamineSheet'
+import { constructionWords, materialsWords, prizeShort, type KeptScroll } from './ExamineSheet'
+import { Examine } from './ExamineSteps'
+import { cardViews, makerLabel, useCardSheet, type CardViews } from './cardSheet'
 import { pinBlueprint, unpinBlueprint, usePinnedBlueprint } from '../../store/pinnedBlueprint'
+
+export { GAME_MAKER_NAME, cardViews, makerView, type CardViews } from './cardSheet'
 
 /** Why the game's own blueprint is not placed, in the bag's line (its row says the whole of it). */
 const BAG_GAME_CARD = "Everyone has this one: it isn't placed."
@@ -103,37 +102,6 @@ export const NO_HELD = 'None found yet. Blueprints wait in the world, in chests 
 export const NO_BUILT = 'Nothing built yet. Build a blueprint and smash it.'
 
 export type BlueprintsTab = BlueprintsList
-
-/** A card read for drawing: its record, what a finder sees, and for its maker the whole arrangement. */
-export interface CardViews {
-  record: RecordView
-  finder: FinderView
-  /** The maker's own view, every block shown; null for a card you found. */
-  full: FinderView | null
-}
-
-/** The whole arrangement from the maker's secret, or null when there is none or it does not fit its box. */
-export function makerView(secret: BlueprintCard['secret']): FinderView | null {
-  if (!secret) return null
-  const bytes = fromBase64(secret.cells)
-  if (!bytes) return null
-  const cells = cellsFromBytes(bytes)
-  const [x, y, z] = secret.size
-  if (cells.length !== x * y * z || !cells.some((id) => id > 0)) return null
-  return fullView({ size: [x, y, z], cells })
-}
-
-/** Each card's views, read once per card (a card changed is a new object, read again): the list and a hotbar slot share them. */
-const viewsKept = new WeakMap<BlueprintCard, CardViews | null>()
-
-/** A card as the rows, tiles and hotbar slots draw it, or null when its record does not read (it is then not listed). */
-export function cardViews(card: BlueprintCard): CardViews | null {
-  if (viewsKept.has(card)) return viewsKept.get(card)!
-  const record = readRecord(card.record)
-  const views = record ? { record, finder: finderView(record), full: card.source === 'made' ? makerView(card.secret) : null } : null
-  viewsKept.set(card, views)
-  return views
-}
 
 /**
  * A card's summary as a finder sees it, in the sheet's words and order:
@@ -171,14 +139,6 @@ const LISTS: ReadonlyArray<{ id: Exclude<BlueprintsTab, 'archived'>; label: stri
   { id: 'mine', label: 'MY DESIGNS', none: NO_MINE },
   { id: 'built', label: 'BUILT', none: NO_BUILT },
 ]
-
-/** How the game is named as a blueprint's maker. */
-export const GAME_MAKER_NAME = 'ONOSENDAI'
-
-/** A maker's name as words: the game, "you", their display name, or a short npub. */
-function makerLabel(pubkey: string, me: string, name: string | null | undefined): string {
-  return pubkey === GAME_MAKER ? GAME_MAKER_NAME : nameLabel(pubkey, me, name ?? undefined)
-}
 
 /** A person's name over a blueprint: ONOSENDAI for the game's own (no profile is looked up), "you", their display name, or a short npub. */
 export function Who({ pubkey }: { pubkey: string }): JSX.Element {
@@ -236,35 +196,7 @@ export function useNarrow(): boolean {
  * every block. BLUEPRINTS' rows and the BLUEPRINT tool's first page open this.
  */
 export function BlueprintExamine({ card, views, onClose, keep }: { card: BlueprintCard; views: CardViews; onClose: () => void; keep?: KeptScroll }): JSX.Element {
-  const makerName = useProfile(card.record.pubkey === GAME_MAKER ? null : card.record.pubkey)?.name
-  const me = useCyberspace((s) => s.identity.pubkey)
-  const prize = views.record.sheet.prize
-  const faces = usePrizeFaces(card, views.record)
-  // FINDER on your own shows what a finder gets, MAKER what you have.
-  const isMine = !!views.full
-  return (
-    <ExamineSheet
-      onClose={onClose}
-      keep={keep}
-      maker={views.full ? { view: views.full, prizeName: views.record.prizeName, slot: faces.holder } : undefined}
-      bp={{
-        name: views.record.title,
-        maker: makerLabel(card.record.pubkey, me, makerName),
-        mark: blueprintMark(card),
-        game: isGameCard(card),
-        gamePrize: isGameCard(card) ? gamePrizeName(card.record.id) : undefined,
-        what: isGameCard(card) ? gameNoDeploy(card) : undefined,
-        requires: isGameCard(card) ? gameRequires(card.record.id) : undefined,
-        description: prize.text ?? '',
-        view: views.finder,
-        prize: { reveal: prize.reveal, text: prize.text, views: views.record.views, name: views.record.prizeName, slot: isMine ? faces.finder : faces.holder },
-        lock: views.record.sheet.lock,
-        height: views.record.sheet.height,
-        drawnAt: card.record.created_at,
-        revision: 1,
-      }}
-    />
-  )
+  return <Examine onClose={onClose} keep={keep} {...useCardSheet(card, views)} />
 }
 
 /** Where your own blueprint's record is, in the DELETE confirmation: on the relays, only here, or not known (sealed before this was kept). */

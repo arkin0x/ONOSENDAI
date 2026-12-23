@@ -45,11 +45,13 @@
  * out and the one not shown is hidden, and the parts list keeps as many
  * slots as the longer of the two, so nothing on the sheet moves.
  *
+ * A block with a blueprint of its own, held here, opens it, and an arrow in the header goes back (ExamineSteps.tsx).
+ *
  * Closed by the shared ✕, a tap outside or Escape (modalStack).
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { ChevronRight, DraftingCompass, Eye, PencilRuler, RotateCcw } from 'lucide-react'
+import { ChevronRight, DraftingCompass, Eye, PencilRuler, RotateCcw, Undo2 } from 'lucide-react'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
 import {
   CYCLING_TILES,
@@ -310,10 +312,21 @@ export type SheetView = 'finder' | 'maker'
  * A sheet whose place is kept by its holder (the pinned blueprint, store/pinnedBlueprint.ts): where it opens, scrolled
  * and in which view, and told of every scroll and every switch from then on.
  */
-export interface KeptScroll { at: StripScroll | null; save: (at: StripScroll) => void; view?: SheetView; saveView?: (view: SheetView) => void }
+export interface KeptScroll { at: StripScroll | null; save: (at: StripScroll) => void; view?: SheetView; saveView?: (view: SheetView) => void; /** When its layers began to settle, kept so they settle once. */ clock?: { current: number | null } }
 
-export function ExamineSheet({ bp, maker, onClose, keep }: { bp: ExamineBlueprint; maker?: ExamineMaker; onClose: () => void; keep?: KeptScroll }): JSX.Element {
-  useModalStack(true, onClose)
+/** The way from sheet to sheet (ExamineSteps.tsx). */
+export interface SheetSteps {
+  /** What a tap on this block's tile opens: its own blueprint, or null where there is none held. */
+  open: (block: number) => (() => void) | null
+  /** Back to the sheet before; absent on the first. */
+  back?: () => void
+  /** Whether any step was taken: the sheet then takes the focus the one before it had. */
+  taken: boolean
+}
+
+export function ExamineSheet({ bp, maker, onClose, keep, steps }: { bp: ExamineBlueprint; maker?: ExamineMaker; onClose: () => void; keep?: KeptScroll; steps?: SheetSteps }): JSX.Element {
+  // Stepped between, it is one window for them all (ExamineSteps.tsx).
+  useModalStack(!steps, onClose)
   const reduced = useReducedMotion()
   const [as, setAsHere] = useState<SheetView>(() => keep?.view ?? 'finder')
   const setAs = (v: SheetView): void => { setAsHere(v); keep?.saveView?.(v) }
@@ -352,7 +365,8 @@ export function ExamineSheet({ bp, maker, onClose, keep }: { bp: ExamineBlueprin
 
   /* ---------- the one clock ---------- */
   const entries = useRef(new Map<HTMLCanvasElement, Entry>())
-  const start = useRef<number | null>(null)
+  const ownStart = useRef<number | null>(null)
+  const start = keep?.clock ?? ownStart
   const raf = useRef(0)
   const io = useRef<IntersectionObserver | null>(null)
   const nearIo = useRef<IntersectionObserver | null>(null)
@@ -531,6 +545,13 @@ export function ExamineSheet({ bp, maker, onClose, keep }: { bp: ExamineBlueprin
     ro.observe(w)
     return () => ro.disconnect()
   }, [])
+  useEffect(() => { if (steps?.taken) wrap.current?.focus?.({ preventScroll: true }) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  /** Off to another sheet, this one's place noted as it stands. */
+  const leave = (go: () => void) => (): void => {
+    const w = wrap.current
+    if (w) keepRef.current?.save({ left: w.scrollLeft, top: w.scrollTop })
+    go()
+  }
   const hint = coarse && more
   const pan = useMousePan(wrap)
   const onNext = (): void => { settleLanding(); wrap.current?.scrollBy?.({ left: toNextSection(wrap.current) ?? nextStep(wrap.current), behavior: reducedRef.current ? 'auto' : 'smooth' }) }
@@ -643,13 +664,15 @@ export function ExamineSheet({ bp, maker, onClose, keep }: { bp: ExamineBlueprin
         {parts.map(([id, n]) => {
           const kind = blockKind(id)
           if (!kind) return null
+          const go = steps?.open(id), Part = go ? 'button' : 'div'
           return (
-            <div className="bp-ex__part" key={id}>
+            <Part className={`bp-ex__part${go ? ' bp-ex__part--go' : ''}`} key={id} {...(go ? { type: 'button', onClick: leave(go), title: `${kind.name}'s blueprint` } : {})}>
               <Chamfer><img className="bp-ex__tile" src={tileUrl(kind, 1)} alt="" /></Chamfer>
               {/* On the beacon flare's guide the unknown block is the cell that takes any block (lib/flare/flareRecipe.ts). */}
               <span className="bp-ex__pname">{kind.id === 255 && guide ? 'Any block' : kind.name}</span>
               <span className="bp-ex__pcount">× {n}</span>
-            </div>
+              {go && <span className="bp-ex__go" aria-hidden><DraftingCompass size={11} strokeWidth={2.5} /></span>}
+            </Part>
           )
         })}
         {hidden > 0 && (
@@ -683,6 +706,7 @@ export function ExamineSheet({ bp, maker, onClose, keep }: { bp: ExamineBlueprin
       <div className="modal modal--top bp-ex" role="dialog" aria-modal="true" aria-label={`Examine blueprint ${bp.name}`} data-as={asMaker ? 'maker' : 'finder'} data-shown={shown} onPointerDown={(e) => { e.stopPropagation(); onClose() }} onClick={(e) => e.stopPropagation()}>
         <div className="bp-ex__card" onPointerDown={(e) => e.stopPropagation()}>
           <div className="bp-ex__head">
+            {steps?.back && <button type="button" className="bp-ex__back" onClick={steps.back} aria-label="Back to the blueprint before"><Undo2 size={18} strokeWidth={2.25} aria-hidden /></button>}
             <span className="bp-ex__badge"><DraftingCompass size={12} strokeWidth={2.25} aria-hidden />EXAMINE</span>
             <span className="bp-ex__headname">{bp.name}</span>
             {/* The › beside the ✕, off the sheet, so it lies over nothing; its place is kept when it goes. */}
@@ -695,7 +719,7 @@ export function ExamineSheet({ bp, maker, onClose, keep }: { bp: ExamineBlueprin
               <button type="button" role="radio" aria-checked={asMaker} className={`bp-ex__asbtn${asMaker ? ' is-on' : ''}`} onClick={() => setAs('maker')} title="Every block and the prize, as you made it"><PencilRuler size={13} strokeWidth={2.25} aria-hidden /><b>MAKER:</b> everything</button>
             </div>
           )}
-          <div className={`bp-ex__wrap${pan.panning ? ' is-panning' : ''}`} ref={wrap} onScroll={onScroll} {...pan.handlers}
+          <div className={`bp-ex__wrap${pan.panning ? ' is-panning' : ''}`} ref={wrap} tabIndex={-1} onScroll={onScroll} {...pan.handlers}
             // The player's own move ends a landing under way: from then on, where they scroll is what is kept.
             onPointerDownCapture={() => { settleLanding(); pan.handlers.onPointerDownCapture() }}
             onKeyDownCapture={() => { settleLanding(); pan.handlers.onKeyDownCapture() }}
@@ -913,7 +937,7 @@ function clearSelection(): void {
 /**
  * A mouse drags the strip as a finger swipes it (owner, 2026-12-17: "I can't drag"): the sheet hides its scrollbar,
  * so without this a mouse had no way to move it sideways but a sideways wheel. A finger and a pen are the browser's
- * own (its native scroll); a press on a button is the button's. A drag past PAN_SLOP_PX is not a click, selects no
+ * own (its native scroll); a press on a button is the button's, but for a block's tile, which it can be dragged by too. A drag past PAN_SLOP_PX is not a click, selects no
  * text (`panning` marks the strip for it, and what it began to select is let go), and never picks up a picture.
  */
 export function useMousePan(wrap: { current: (Strip & { scrollTop: number }) | null }): MousePan {
@@ -930,7 +954,7 @@ export function useMousePan(wrap: { current: (Strip & { scrollTop: number }) | n
       onPointerDown: (e) => {
         const w = wrap.current
         if (!w || e.pointerType !== 'mouse' || e.button !== 0) return
-        if ((e.target as Element | null)?.closest?.('button, a, input, select, textarea')) return
+        if ((e.target as Element | null)?.closest?.('button:not(.bp-ex__part), a, input, select, textarea')) return
         drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, left: w.scrollLeft, top: w.scrollTop, moved: false }
       },
       onPointerMove: (e) => {

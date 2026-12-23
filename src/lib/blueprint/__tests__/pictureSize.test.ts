@@ -42,6 +42,17 @@ describe('a picture\'s size, by its own bytes', () => {
     expect(pictureSides(Uint8Array.from(jpeg(5000, 4000, [0xff, 0xe1, n >> 8, n & 255, ...inside])))).toEqual([5000, 4000])
   })
 
+  it('a JPEG has one frame header, before its scans or between them; its data and what follows its end are not read as one', () => {
+    const head = (w: number, h: number): number[] => jpeg(w, h).slice(20), scan = [0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0]
+    const data = [1, 2, 0xff, 0, 0xff, 0xd0, 3, 0xff, 0], end = [0xff, 0xd9], table = [0xff, 0xc4, 0, 4, 0, 0]
+    const one = [...jpeg(256, 256), ...table, ...scan, ...data]
+    expect(pictureSides(Uint8Array.from([...one, ...table, ...scan, ...data, ...end, ...head(5000, 5000)]))).toEqual([256, 256])
+    for (const again of [head(5000, 5000), head(256, 256), [0xff, 0xff, ...head(5000, 5000)], [0xff, 0xdc, 0, 4, 0x20, 0], [0xff, 0xde, ...head(256, 256).slice(2)]]) {
+      expect(pictureFits(uriOf([...jpeg(256, 256), ...again, ...scan, ...data, ...end], 'jpeg'))).toBe(false)
+      expect(pictureFits(uriOf([...one, ...again, ...scan, ...data, ...end], 'jpeg'))).toBe(false)
+    }
+  })
+
   it('one that cannot be read is not shown', () => {
     const gif = [...'GIF89a'].map((c) => c.charCodeAt(0)).concat([16, 0, 16, 0, 0, 0, 0, 0, 0, 0])
     const parts: number[][] = [[], [1, 2, 3], gif, png(256, 256).slice(0, 20), png(0, 16), jpeg(256, 0), jpeg(256, 256).slice(0, 8), [0xff, 0xd8, 0x00, ...jpeg(16, 16).slice(2)],

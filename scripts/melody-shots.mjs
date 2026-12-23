@@ -20,8 +20,7 @@ const SCREENS = [
 ]
 // Made up for this script.
 const TUNE = [72, 79, 77, 80, 84]
-const PADS = [71, 72, 74, 76, 77, 79, 81, 83, 84, 86, 88, 89]
-const CODES = ['Backquote', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0', 'Minus']
+const LOWEST = 72
 let bad = 0
 const say = (ok, words) => { if (!ok) bad++; console.log(`${ok ? 'ok  ' : 'BAD '} ${words}`) }
 
@@ -49,13 +48,8 @@ try {
     const shot = (what) => page.screenshot({ path: `${OUT}/${name}-${what}.png` })
     const press = async (loc) => { const r = await loc.boundingBox(); await (opts.hasTouch ? page.touchscreen.tap(r.x + r.width / 2, r.y + r.height / 2) : page.mouse.click(r.x + r.width / 2, r.y + r.height / 2)); await page.waitForTimeout(150) }
     const boxes = (sel) => page.evaluate((sel) => [...document.querySelectorAll(sel)].map((b) => { const r = b.getBoundingClientRect(); return `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)}x${Math.round(r.height)}` }).join(' '), sel)
-    const play = async (notes, root, keys = false) => {
-      for (const n of notes) {
-        const pad = PADS.includes(n) ? PADS.indexOf(n) : PADS.indexOf(n - 1), sharp = !PADS.includes(n)
-        if (keys) { if (sharp) await page.keyboard.down('ShiftLeft'); await page.keyboard.press(CODES[pad]); if (sharp) await page.keyboard.up('ShiftLeft') }
-        else { if (sharp) await press(page.locator(`${root} .mpad--sharp`)); await press(page.locator(`${root} .mpad[data-pad="${pad}"]`)) }
-        await page.waitForTimeout(80)
-      }
+    const play = async (notes, root) => {
+      for (const n of notes) { await press(page.locator(`${root} .mpad[data-pad="${n - LOWEST}"]`)); await page.waitForTimeout(80) }
     }
 
     // The composer, a chest placed where you stand: first as production has it.
@@ -90,18 +84,15 @@ try {
       const held = sent.length
       await press(page.locator('.modal .chest__below button', { hasText: /^OPEN$/ }))
       await page.waitForTimeout(900); await shot('bar-empty')
-      const still = await boxes('.mbar, .mbar .mpad, .mmark')
-      await play([...TUNE.slice(0, -1), 86], '.mbar', !opts.hasTouch); await shot('bar-miss')
-      say(await boxes('.mbar, .mbar .mpad, .mmark') === still, `[${name}] bar: nothing moved while playing`)
+      const still = await boxes('.voidsiren__pads, .voidsiren__pads .mpad, .mmark')
+      await play([...TUNE.slice(0, -1), 86], '.voidsiren__pads'); await shot('bar-miss')
+      say(await boxes('.voidsiren__pads, .voidsiren__pads .mpad, .mmark') === still, `[${name}] bar: nothing moved while playing`)
       await page.waitForTimeout(2600)
       say(await page.locator('.mmark.is-on').count() === 0, `[${name}] a miss: the marks are empty again`)
-      if (opts.hasTouch) await press(page.locator('.mbar .mpad--sharp')); else await page.keyboard.down('ShiftLeft')
-      await page.waitForTimeout(200); await shot('bar-sharp')
-      if (opts.hasTouch) await press(page.locator('.mbar .mpad--sharp')); else await page.keyboard.up('ShiftLeft')
-      await play(TUNE.slice(0, 3), '.mbar', !opts.hasTouch); await shot('bar-playing')
-      await play(TUNE.slice(3), '.mbar', !opts.hasTouch)
+      await play(TUNE.slice(0, 3), '.voidsiren__pads'); await shot('bar-playing')
+      await play(TUNE.slice(3), '.voidsiren__pads')
       await page.waitForTimeout(1100); await shot('bar-answer')
-      await page.waitForFunction(() => !document.querySelector('.mbar'), null, { timeout: 30000 }).catch(() => undefined)
+      await page.waitForFunction(() => !document.querySelector('.voidsiren__play'), null, { timeout: 30000 }).catch(() => undefined)
       await page.waitForTimeout(700); await shot('opened')
       const open = await page.evaluate(async (id) => { const o = await import('/src/store/useOpenedChests.ts'); return o.openedByHand(window.__store.getState().identity.pubkey, id, window.__shards.getState().mine.find((m) => m.eventId === id).chest.lockPubkey) }, made.id)
       say(open, `[${name}] the melody opened it`)

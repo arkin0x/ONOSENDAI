@@ -73,8 +73,9 @@ import { useBagOpen } from '../terrain/bagOpen'
 import { foundWords, useBlueprints } from '../store/useBlueprints'
 import { useCyberspace } from '../store/useCyberspace'
 import { closeBagByHand, openBagOn } from '../terrain/openBag'
+import { CardPrizeCorner } from '../terrain/PrizeIcon'
 import { BlueprintModel } from './blueprint/BlueprintModel'
-import { BlueprintExamine, ITEM_STYLE, ItemTab, cardViews, itemChamfer, type CardViews } from './blueprint/BlueprintsModal'
+import { BlueprintExamine, ItemTab, cardViews, itemChamfer, type CardViews } from './blueprint/BlueprintsModal'
 import { SHARD_OFFER_KEY, isShardOfferKey } from './shardOffer'
 import { CARD_SIZES, useCardPlace } from './cardPlace'
 import { lendUnlockOpener, noteUnlockChipShown, openOfferedByKey } from './blueprintUnlockKey'
@@ -423,7 +424,7 @@ function UnlockPlate({ unlock, card, views, names, size }: { unlock: BlueprintUn
   // Live: the keycap comes and goes with the key (the tour, /demo, the newcomer view).
   const keyed = useCustomModesApply()
   return (
-    <div className={`bp-unlock${size > 0 ? ' bp-unlock--small' : ''}${revealing && !reduced ? ' is-revealing' : ''}`} style={ITEM_STYLE} {...hands} data-unlock={unlock.rowKey} data-item={thumb.item || undefined} data-many={many || undefined}>
+    <div className={`bp-unlock${size > 0 ? ' bp-unlock--small' : ''}${revealing && !reduced ? ' is-revealing' : ''}`} style={thumb.style} {...hands} data-unlock={unlock.rowKey} data-item={thumb.item || undefined} data-mark={thumb.mark ?? undefined} data-many={many || undefined}>
       <div className="bp-unlock__plate chamfered">
         <button type="button" className="bp-unlock__open" onClick={(e) => { if (mine(e)) openBlueprintUnlock(unlock.rowKey, many) }} aria-label={many ? `${names.length} new blueprints, ${names.join(', ')}: open them in your bag` : `${name}, a new blueprint: open it in your bag`} aria-keyshortcuts={keyed ? SHARD_OFFER_KEY : undefined}>
           <span className="bp-unlock__thumb">
@@ -433,7 +434,8 @@ function UnlockPlate({ unlock, card, views, names, size }: { unlock: BlueprintUn
             <Chamfer size={px} className={thumb.className || undefined}>
               {/* Still once whole: drawn once, no smoke drifting and nothing cycling while the chip waits. */}
               <BlueprintModel view={assembledView(whole, at)} size={px} label={name} still={at >= REVEAL_STEPS} />
-              {thumb.item && <ItemTab />}
+              <ItemTab mark={thumb.mark} />
+              <CardPrizeCorner card={card} record={views.record} size={px} />
             </Chamfer>
           </span>
           <span className="bp-unlock__text">

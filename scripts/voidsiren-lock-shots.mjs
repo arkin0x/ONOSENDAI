@@ -95,10 +95,32 @@ async function run(size, what) {
   await page.waitForTimeout(2500)
   if (process.env.PEEK) { await page.evaluate(async () => (await import('/src/store/useShards.ts')).useShards.getState().selectSecret(null)); await page.waitForTimeout(3000); await page.screenshot({ path: `${OUT}/${tag}-peek-${process.env.AHEAD}.png` }); await ctx.close(); return }
   const shot = (name) => page.screenshot({ path: `${OUT}/${tag}-${name}.png` })
-  const press = async (loc) => { const r = await loc.boundingBox(); if (!r) throw new Error(`nothing to press: ${loc}`); await (size.touch ? page.touchscreen.tap(r.x + r.width / 2, r.y + r.height / 2) : page.mouse.click(r.x + r.width / 2, r.y + r.height / 2)) }
+  // With the mouse caught in GO a card has the app's own pointer (hooks/virtualCursor.ts), steered by how far the mouse goes: a click lands where that is.
+  const steer = async (x, y) => {
+    for (let i = 0; i < 6; i++) {
+      const at = await page.evaluate(async () => { const m = await import('/src/hooks/virtualCursor.ts'); return document.pointerLockElement && m.virtualCursorOn() ? m.virtualCursorAt() : null })
+      if (!at) return false
+      if (Math.hypot(at.x - x, at.y - y) < 3) { await page.mouse.down(); await page.mouse.up(); return true }
+      // A headless browser says 0 for how far a caught mouse went: said here. The press itself is the browser's own.
+      await page.evaluate(([dx, dy]) => { const c = document.pointerLockElement; for (const [E, t] of [[PointerEvent, 'pointermove'], [MouseEvent, 'mousemove']]) c.dispatchEvent(new E(t, { bubbles: true, cancelable: true, pointerType: 'mouse', pointerId: 1, movementX: dx, movementY: dy })) }, [x - at.x, y - at.y]); await page.waitForTimeout(300)
+    }
+    throw new Error(`the pointer did not get there: ${await page.evaluate(async () => JSON.stringify((await import("/src/hooks/virtualCursor.ts")).virtualCursorAt()))} for ${x},${y}`)
+  }
+  const press = async (loc) => { const r = await loc.boundingBox(); if (!r) throw new Error(`nothing to press: ${loc}`); if (!size.touch && await steer(r.x + r.width / 2, r.y + r.height / 2)) return; await (size.touch ? page.touchscreen.tap(r.x + r.width / 2, r.y + r.height / 2) : page.mouse.click(r.x + r.width / 2, r.y + r.height / 2)) }
   if (FILM) mkdirSync(`${OUT}/film-${tag}`, { recursive: true })
   // Its first showing is fetched and drawn before the clock is held, then put away.
-  await press(open); await page.locator('.voidsiren__pads .mpad:visible').first().waitFor({ timeout: 60_000 }); await page.waitForTimeout(9000)
+  if (process.env.CARD) { const b = await open.boundingBox(); await shot('0-card'); check(tag, 'OPEN stays where it is', JSON.stringify(b) === JSON.stringify(await open.boundingBox()), JSON.stringify([b, await open.boundingBox(), await open.count()])) }
+  if (process.env.CARD) await page.evaluate(async () => {
+    window.__did = []
+    const why = () => (new Error().stack ?? '').split('\n').slice(3, 9).map((l) => l.trim().replace(/https?:\/\/[^/]*/, '').replace(/\?[^:)]*/, '')).join(' < ')
+    for (const t of ['pointerdown', 'pointerup', 'mousedown', 'click']) window.addEventListener(t, (e) => window.__did.push(`${t} ${e.target.tagName}.${String(e.target.className).slice(0, 40)} ${e.clientX},${e.clientY} lock=${!!document.pointerLockElement}`), true)
+    const { useShards } = await import('/src/store/useShards.ts'), { useMelody } = await import('/src/store/useMelody.ts')
+    useShards.subscribe((n, w) => { if (n.selectedSecret !== w.selectedSecret) window.__did.push(`card ${n.selectedSecret} ${why()}`) })
+    useMelody.subscribe((n) => window.__did.push(`melody ${!!n.at} ${why()}`))
+  })
+  await press(open)
+  if (!await page.locator('.voidsiren__pads .mpad:visible').first().waitFor({ timeout: 60_000 }).then(() => true, () => false)) { await shot('0-no-pads'); check(tag, 'OPEN brought up the pads', false, await page.evaluate(() => [...(window.__did ?? []), document.querySelector('.modal')?.innerText.slice(0, 200), document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.className].join('\n     '))); await ctx.close(); return }
+  await page.waitForTimeout(9000)
   await press(page.locator('.voidsiren__close')); await page.waitForTimeout(2500)
   check(tag, 'put away unplayed, its card is back', await open.isVisible())
   let n = 0, clock = 0

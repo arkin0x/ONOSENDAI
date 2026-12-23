@@ -34,9 +34,10 @@ vi.mock('../../lib/relay', () => {
   }
 })
 
-import { forgeKey, openWithSecret, readContents } from '../../lib/chests'
+import { forgeKey, openWithSecret, plaintextWithSecret, readContents, rhythmWithSecret, sealEntries } from '../../lib/chests'
 import { bagEntries, chestItemOf, HIDDEN_KIND } from '../../lib/hidden'
 import { doorSecretWithKey } from '../../lib/doors'
+import { lockOfHex } from '../../lib/locks'
 import { melodyLock } from '../../lib/melody/keyClient'
 import { regionKeyOffThread } from '../../lib/regionKeyOffThread'
 import type { Position } from '../../lib/space'
@@ -333,6 +334,94 @@ describe('changing one of yours, with no playing', () => {
   })
 })
 
+describe('its rhythm, for who plays it open', () => {
+  /** What somebody with only the notes finds of its time, where it stands. */
+  const heard = async (d: MyDeployment, notes: number[]): Promise<number[] | null> => {
+    const chest = chestItemOf(d.inner)!
+    const made = await melodyLock(notes, (await regionKeyOffThread(positionOf(d), d.height, 20)).key, chest.melody!.salt)
+    return rhythmWithSecret(chest, made!.lock.secretHex)
+  }
+  /** The chest as an app that knows no rhythm sealed it: the same lock, the same contents. */
+  const without = async (d: MyDeployment): Promise<MyDeployment> => {
+    const key = lockOfHex(keptMelody(me(), d.chest!.lockPubkey)!.key)!
+    const list = (JSON.parse(plaintextWithSecret(d.chest!, key.secretHex)) as unknown[]).filter((e) => (e as unknown[])[0] !== 'rhythm')
+    const again = sealEntries(list as never, d.chest!.lockPubkey)
+    const inner = await C().signEvent({ kind: d.inner.kind, created_at: d.inner.created_at, content: again.payload, tags: d.inner.tags.map((t) => (t[0] === 'lock' ? ['lock', t[1], again.senderPubkey, ...t.slice(3)] : t)) })
+    const next: MyDeployment = { ...d, eventId: inner.id, inner, chest: chestItemOf(inner)!, sealed: undefined }
+    useShards.setState({ mine: S().mine.map((m) => (m.eventId === d.eventId ? next : m)) })
+    return next
+  }
+
+  it('a chest and a door say it to the right notes, and the size of what is sealed says nothing', async () => {
+    const chest = (await seal('Tune', melody()))!
+    const even = (await seal('Even', melody(TUNE, [])))!
+    const long = (await seal('Long', melody(TUNE, [1200, 1200, 1200])))!
+    expect(await heard(chest, TUNE)).toEqual(GAPS)
+    expect(await heard(even, TUNE)).toEqual([300, 300, 300])
+    expect(await heard(chest, [...TUNE.slice(0, 3), 89])).toBeNull()
+    expect(new Set([chest, even, long].map((d) => d.chest!.payload.length)).size).toBe(1)
+    S().cancelDeploy()
+    goTo({ ...CURSOR, x: CURSOR.x + (1n << 20n) })
+    const door = (await seal('Door', melody(), true))!
+    expect(await heard(door, TUNE)).toEqual(GAPS)
+    // It is no thing: the maker's card and a finder's list what they did.
+    expect(await S().chestEntries(chest.eventId)).toHaveLength(1)
+  })
+
+  it('MOVE to another region carries it along', async () => {
+    await seal('Tune', melody())
+    goTo({ ...CURSOR, x: CURSOR.x + (1n << 20n) })
+    S().startMoveChest(named('Tune').eventId)
+    await S().deploy()
+    expect(S().deployError).toBeNull()
+    expect(await heard(named('Tune'), TUNE)).toEqual(GAPS)
+  })
+
+  it('EDIT, a thing taken out, CONVERT TO DOOR and a new tune all carry it along', async () => {
+    const d = (await seal('Tune', melody()))!
+    useShards.setState({ mine: S().mine.map((m) => ({ ...m, sealed: undefined })) })
+    const inside = await S().chestEntries(d.eventId) as never[]
+    expect(await S().resealChest(d.eventId, { name: 'Tune', requires: '', lock: keep(d), contents: [...inside.map((entry) => ({ kind: 'sealed' as const, entry, label: 'x', type: 'message' as const })), { kind: 'message', text: 'more' }] })).toBeNull()
+    expect(await heard(named('Tune'), TUNE)).toEqual(GAPS)
+    // A thing taken out of it by its maker.
+    const gone = ((await S().chestEntries(named('Tune').eventId)) as Array<{ id: string }>)[1].id
+    useShards.setState({ discovered: { [gone]: { eventId: gone, chestId: named('Tune').eventId } as never } })
+    expect(await S().removeFromChest(gone)).toBeNull()
+    expect(await played(named('Tune'), TUNE)).toEqual(['inside'])
+    expect(await heard(named('Tune'), TUNE)).toEqual(GAPS)
+    expect(await S().convertToDoor(named('Tune').eventId)).toBeNull()
+    expect(await heard(named('Tune'), TUNE)).toEqual(GAPS)
+    expect(await S().resealDoor(named('Tune').eventId, { name: 'Tune', requires: '', lock: melody(OTHER, [500, 120]) })).toBeNull()
+    expect(await heard(named('Tune'), OTHER)).toEqual([500, 120])
+  })
+
+  it('one sealed by an app that knows no rhythm: read as ever, and given one at the next EDIT', async () => {
+    const d = await without((await seal('Tune', melody()))!)
+    expect(await heard(d, TUNE)).toBeNull()
+    expect(await played(d, TUNE)).toEqual(['inside'])
+    const inside = await S().chestEntries(d.eventId) as never[]
+    expect(await S().resealChest(d.eventId, { name: 'Tune', requires: '', lock: keep(d), contents: inside.map((entry) => ({ kind: 'sealed' as const, entry, label: 'x', type: 'message' as const })) })).toBeNull()
+    expect(await heard(named('Tune'), TUNE)).toEqual(GAPS)
+  })
+
+  it('a device that keeps only its key takes the rhythm from inside, and keeps it at the next EDIT', async () => {
+    const d = (await seal('Tune', melody()))!
+    const lock = d.chest!.lockPubkey, all = JSON.parse(localStorage.getItem(MELODIES_PREFIX + me())!)
+    delete all.m[lock].gaps
+    localStorage.setItem(MELODIES_PREFIX + me(), JSON.stringify(all))
+    useShards.setState({ mine: S().mine.map((m) => ({ ...m, sealed: undefined })) })
+    const inside = await S().chestEntries(d.eventId) as never[]
+    expect(await S().resealChest(d.eventId, { name: 'Tune', requires: '', lock: keep(d), contents: inside.map((entry) => ({ kind: 'sealed' as const, entry, label: 'x', type: 'message' as const })) })).toBeNull()
+    expect(await heard(named('Tune'), TUNE)).toEqual(GAPS)
+  })
+
+  it('a chest locked to a key item has none', async () => {
+    const key = forgeKey('Key')
+    const d = (await seal('Plain', { pubkey: key.itemPubkey, label: 'Key' }))!
+    expect(plaintextWithSecret(d.chest!, key.secretHex)).not.toContain('rhythm')
+  })
+})
+
 describe('your melodies on your other devices', () => {
   it('go as one sealed record with no note readable, and come back where they are missing', async () => {
     useCyberspace.setState({ live: true })
@@ -363,7 +452,7 @@ const writes = (): number => vi.mocked(publishMany).mock.calls.filter(([, e]) =>
 /** Melodies made up by the number, the first the oldest. */
 const many = (n: number): Melodies => Object.fromEntries(Array.from({ length: n }, (_, i) => {
   const hex = (seed: number, chars: number): string => bytesToHex(sha256(new TextEncoder().encode(`${seed}:${i}`))).slice(0, chars)
-  return [hex(1, 64), { key: hex(2, 64), salt: hex(3, 32), notes: Array.from({ length: 16 }, (_x, j) => 71 + ((i * 31 + j * 17) % 19)), gaps: Array.from({ length: 15 }, (_x, j) => 100 + ((i * 131 + j * 977) % 900)), at: 1000 + i }]
+  return [hex(1, 64), { key: hex(2, 64), salt: hex(3, 32), notes: Array.from({ length: 16 }, (_x, j) => 72 + ((i * 31 + j * 17) % 25)), gaps: Array.from({ length: 15 }, (_x, j) => 100 + ((i * 131 + j * 977) % 900)), at: 1000 + i }]
 }))
 
 describe('what the record gives away', () => {

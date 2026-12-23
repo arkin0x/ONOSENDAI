@@ -64,7 +64,8 @@ import { BLUEPRINT_RELAY_READY, finderView, readRecord } from '../lib/blueprint/
 import { blockCount, hiddenCount } from '../lib/blueprint/draw'
 import { BlueprintModel } from './blueprint/BlueprintModel'
 import { ExamineSheet, ItemChip, constructionWords, materialsWords, prizeShort } from './blueprint/ExamineSheet'
-import { isItemBlueprint } from '../lib/blueprint/itemMark'
+import { blueprintMark } from '../lib/blueprint/itemMark'
+import { PrizeCorner, useRecordFace } from '../terrain/PrizeIcon'
 import { useBlueprints } from '../store/useBlueprints'
 import { Chamfer } from './ui/Chamfer'
 import { ConfirmModal } from './ConfirmModal'
@@ -108,8 +109,9 @@ export function BlueprintCardBody({ item, placer }: { item: WorldItem; placer: s
   const itemMark = useBlueprints((s) => {
     const id = card?.record.id
     const held = id ? s.cards.find((c) => c.record.id === id) : undefined
-    return !!held && isItemBlueprint(held)
+    return held ? blueprintMark(held) : null
   })
+  const face = useRecordFace(card?.record, read)
   if (!card || !read || !view) return <p className="secret__status" role="status">A blueprint was found here and could not be read.</p>
   const total = blockCount(view)
   const shown = total - hiddenCount(view)
@@ -120,11 +122,12 @@ export function BlueprintCardBody({ item, placer }: { item: WorldItem; placer: s
     <div className="bp-place__card">
       <div className="bp-place__titlerow">
         <h3 className="secret__look-name">{card.title}</h3>
-        {itemMark && <ItemChip />}
+        {itemMark && <ItemChip mark={itemMark} />}
       </div>
       <div className="bp-place__model">
         <Chamfer size={CARD_MODEL_PX} decorative={false}>
           <BlueprintModel view={view} size={CARD_MODEL_PX} label={`${card.title}: ${shown} of ${total} blocks shown, the rest as smoke`} />
+          <PrizeCorner face={face} size={CARD_MODEL_PX} />
         </Chamfer>
       </div>
       <div className="bp-place__who"><BlueprintLine maker={card.record.pubkey} placer={placer} from={{ id: item.key, place: item, record: card.record.id }} /></div>
@@ -145,7 +148,7 @@ export function BlueprintCardBody({ item, placer }: { item: WorldItem; placer: s
       </div>
       {examining && (
         <ExamineSheet
-          bp={{ name: card.title, maker: makerName, description: prize.text ?? '', view, prize: { reveal: prize.reveal, text: prize.text, views: read.views, name: read.prizeName }, lock: read.sheet.lock, height: read.sheet.height, drawnAt: card.record.created_at, item: itemMark }}
+          bp={{ name: card.title, maker: makerName, description: prize.text ?? '', view, prize: { reveal: prize.reveal, text: prize.text, views: read.views, name: read.prizeName, slot: face }, lock: read.sheet.lock, height: read.sheet.height, drawnAt: card.record.created_at, mark: itemMark }}
           onClose={() => setExamining(false)}
         />
       )}

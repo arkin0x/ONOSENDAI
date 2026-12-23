@@ -1606,10 +1606,10 @@ export function Rig(): JSX.Element {
         if (turn) turnAbout(along, s.axes(), turn.axis, turn.rad)
         const [lx, ly] = takeWalkLook(handDt)
         if (lx !== 0 || ly !== 0) along.copy(orbitOffset(along, lx, ly, lookRadPerPx(state.size.width)))
-        // LOOK's drags (hud/WalkLookSphere.tsx), already in radians.
-        // The stick pushed sideways behind you in VIEW (store/followView.ts): it turns you, gently at first.
+        // The stick pushed sideways behind you in VIEW, only were it to turn you (lib/followSettings.ts FOLLOW_STICK).
         const st = steerNow()
         if (st !== 0) walkSteerBy(st * Math.abs(st) * ((FOLLOW_STEER_DEG_S * Math.PI) / 180) * handDt)
+        // LOOK's drags (hud/WalkLookSphere.tsx), already in radians.
         const [rx, ry] = takeWalkLookRad(handDt)
         if (rx !== 0 || ry !== 0) along.copy(orbitOffset(along, rx, ry, 1))
       }

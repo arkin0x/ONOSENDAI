@@ -13373,6 +13373,16 @@ a.feed__act { text-decoration: none; }
   -webkit-user-select: none;
 }
 .walkside .touchpad__key { position: absolute; touch-action: none; }
+/* While the ghost block's distance shows (terrain/AirStepper.tsx), the box lets go of the touches on it: on a phone held
+   upright its foot, empty under DOWN, lay over the distance's own (owner, 2026-12-23: "I have to touch in the corner of
+   the air place button to turn it on or off"). The distance is as wide as the box or wider, so only its top edge counts
+   (--air-over: how far that stands over the box's own bottom; its places are at .terrain-tools__slot--air, below). All
+   over it the box still takes the touches that miss a key. */
+.app:has(.terrain-tools__slot--air:not(.is-off)) .walkside { pointer-events: none; }
+.app:has(.terrain-tools__slot--air:not(.is-off)) .walkside::before { content: ''; position: absolute; inset: 0 0 var(--air-over); pointer-events: auto;
+  --air-over: max(0px, var(--tools-bottom, 0px) + 44px - clamp(0px, 1000 * var(--air-room, -1px), var(--tools-bottom, 0px) - var(--hotbar-bottom, 0px)) - var(--walkside-bottom) - var(--walkside-lift) - var(--air-raise, 0px));
+}
+:where(.walkside > .touchpad__key) { pointer-events: auto; }
 .walkside .touchpad__key:not(:active) {
   background-image: linear-gradient(rgba(255, 59, 107, 0.18), rgba(255, 59, 107, 0.18));
   border-color: rgba(255, 59, 107, 0.4);
@@ -16834,6 +16844,18 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .chiptabs__tab > svg { flex: none; }
 .chiptabs__count { font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.6); }
 .chiptabs__tab.is-on .chiptabs__count { color: inherit; }
+/* BLUEPRINTS' six tabs (hud/blueprint/BlueprintsModal.tsx; owner, 2026-12-23): one row across the card, or on a phone two
+   rows of three of one width; never a sideways scroll. The chip's height and look, its words closer to its edges. */
+.bp-lists__tab { gap: 4px; padding: 0 2px; letter-spacing: 0; }
+.bp-lists > .bp-lists__tab { flex: 1 1 auto; }
+.bagpick > .bp-lists__tab { flex: none; padding: 0 8px; }
+@media (max-width: 519.98px) {
+  .bp-lists { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .bp-lists__tab { letter-spacing: 0.04em; }
+}
+@media (max-width: 359.98px) {
+  .bp-lists__tab { padding: 0 1px; font-size: 10px; letter-spacing: 0; }
+}
 /* FEED (hud/StashModals.tsx BagFeed, the Shard Feed's body): the feed's own list is what scrolls, filling the room under
    the bar (its observer reads more as its end comes near), its REFRESH and EXPLAIN under it. */
 .bagshards--feed .bagshards__scroll { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; -webkit-mask-image: none; mask-image: none; }
@@ -18306,23 +18328,24 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bp-ex__asbtn:hover, .bp-ex__asbtn:focus-visible { color: var(--bp-ink); border-color: rgba(127, 240, 255, 0.55); }
 .bp-ex__asbtn.is-on { color: var(--bp-cyan); border-color: var(--bp-cyan); background: rgba(127, 240, 255, 0.12); box-shadow: 0 0 12px rgba(0, 229, 255, 0.25), inset 0 0 0 1px rgba(127, 240, 255, 0.2); }
 .bp-ex__asbtn:last-child.is-on { color: #f7c66b; border-color: #f7c66b; background: rgba(247, 198, 107, 0.1); box-shadow: 0 0 12px rgba(247, 198, 107, 0.22), inset 0 0 0 1px rgba(247, 198, 107, 0.2); }
-.bp-ex__panel { flex: none; display: flex; flex-direction: column; gap: 12px; padding: 26px 24px 28px; border-right: 1px dashed rgba(234, 246, 255, 0.2); }
+.bp-ex__panel { flex: none; display: flex; flex-direction: column; gap: 12px; padding: 22px 18px 24px; border-right: 1px dashed rgba(234, 246, 255, 0.2); }
 .bp-ex__panel:last-child { border-right: 0; }
 .bp-ex__panel canvas { display: block; max-width: none; }
-.bp-ex__panel--title { width: 292px; }
-.bp-ex__panel--bom { width: 340px; }
+/* One arrangement for a phone and a wide screen: only a block's size differs (ExamineSheet BLOCK_PX). */
+.bp-ex__panel--title { width: min(340px, calc(100vw - 56px)); }
+.bp-ex__panel--prize { width: 340px; }
 .bp-ex__panel--tb { width: 300px; justify-content: flex-end; }
-/* The isometric, then the three views side by side: the sheet grows sideways, its blocks never shrink. */
+/* The isometric drawings side by side: the sheet grows sideways, its blocks never shrink. */
 .bp-ex__panel--iso { flex-direction: row; align-items: flex-start; gap: 28px; }
 .bp-ex__isocol { flex: none; display: flex; flex-direction: column; align-items: center; gap: 12px; }
 /* REPLAY beside its heading, in sight on a phone narrower than the drawing. */
 .bp-ex__isocol > .bp-ex__ph { justify-content: flex-start; gap: 18px; }
-.bp-ex__views { flex: none; display: flex; flex-direction: column; gap: 12px; }
 .bp-ex__kicker { display: flex; align-items: center; gap: 10px; min-width: 0; font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.14em; color: var(--bp-cyan); }
 /* The ONOSENDAI wordmark, drawn at a fixed height from its full-size file so it stays crisp. */
 .bp-ex__wordmark { display: block; flex: none; height: 26px; width: auto; max-width: 100%; }
 .bp-ex__titlerow { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-width: 0; }
 .bp-ex__name { margin: 0; font-family: var(--mono); font-weight: 700; font-size: 26px; line-height: 1.05; letter-spacing: 0.08em; text-transform: uppercase; overflow-wrap: anywhere; }
+.bp-ex__what { margin: 0; font-size: 13.5px; line-height: 1.45; color: #fff; overflow-wrap: anywhere; }
 .bp-ex__settings { margin: 0; display: grid; gap: 6px; }
 .bp-ex__settings div { display: grid; grid-template-columns: 92px 1fr; gap: 8px; align-items: baseline; }
 .bp-ex__settings dt { font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.08em; color: var(--bp-cyan); }
@@ -18346,7 +18369,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bp-ex__replay { display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em; color: var(--bp-cyan); background: rgba(2, 10, 24, 0.4); border: 1px solid var(--bp-cyan); padding: 5px 9px; min-height: 28px; cursor: pointer; text-shadow: inherit; }
 .bp-ex__replay:hover, .bp-ex__replay:focus-visible { background: rgba(127, 240, 255, 0.14); }
 .bp-ex__foot { font-family: var(--mono); font-size: 9.5px; color: rgba(234, 246, 255, 0.6); align-self: stretch; }
-/* The three views: each its compass, name, size and which way it looks, then the drawing on their right. */
+/* The six views and the upright cuts: each its compass, name, size and which way it looks, then the drawing on their right. */
 .bp-ex__vrows { display: flex; align-items: flex-start; gap: 32px; }
 .bp-ex__vrow { flex: none; display: flex; align-items: flex-start; gap: 10px; }
 .bp-ex__vl { flex: none; width: 104px; display: flex; flex-direction: column; gap: 4px; }
@@ -18354,18 +18377,27 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bp-ex__vdims { font-family: var(--mono); font-size: 9.5px; color: var(--bp-cyan); }
 /* Which way a view looks: where +Z and the sun are. */
 .bp-ex__oh { font-family: var(--mono); font-size: 9px; line-height: 1.35; letter-spacing: 0.04em; color: rgba(234, 246, 255, 0.72); overflow-wrap: anywhere; }
-/* The layers from the bottom up: each its name and compass, then the drawing on their right. */
+/* The layers from the bottom up: each its name and compass, then on their right the drawing over the blocks it takes, a
+   row as long as it needs, in KNOWN MATERIALS' style. */
 .bp-ex__slices { display: flex; flex-wrap: nowrap; gap: 32px; align-items: flex-start; }
 .bp-ex__slice { flex: none; display: flex; align-items: flex-start; gap: 10px; }
 .bp-ex__slabel { flex: none; display: flex; flex-direction: column; align-items: center; gap: 8px; }
-.bp-ex__slice span, .bp-ex__cutiso span { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.05em; white-space: nowrap; color: var(--bp-ink); }
+.bp-ex__sbody { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.bp-ex__sbody > .bp-ex__parts { display: flex; gap: 10px; padding: 0; }
+.bp-ex__sbody .bp-ex__part { flex: none; width: 72px; }
+.bp-ex__sbody .bp-ex__part .chamfer { --chamfer-size: 52px !important; }
+.bp-ex__slabel span, .bp-ex__cutiso span { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.05em; white-space: nowrap; color: var(--bp-ink); }
 .bp-ex__cutiso { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .bp-ex__hollow { display: inline-block; width: 10px; height: 10px; border: 1.5px dashed rgba(255, 90, 126, 0.85); vertical-align: -1px; margin-right: 6px; }
 .bp-ex__box { border: 1px solid rgba(234, 246, 255, 0.5); background: rgba(2, 10, 24, 0.22); }
 .bp-ex__bh { display: flex; justify-content: space-between; gap: 8px; padding: 5px 9px; background: rgba(234, 246, 255, 0.08); font-family: var(--mono); font-size: 10px; letter-spacing: 0.1em; }
 .bp-ex__bh b { color: var(--bp-cyan); font-weight: 400; }
-.bp-ex__parts { display: grid; grid-template-columns: repeat(3, 80px); justify-content: space-between; gap: 12px 8px; padding: 10px; }
-.bp-ex__part { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; text-align: center; }
+/* Three tiles a row in the first panel's own width. The tile's side: what the panel leaves for three with 8px between them
+   (its own 36px of padding, the box's line and 8px of padding each side, two gaps), 72px at most. The frame's size is set
+   on the element (ui/Chamfer.tsx), hence !important. */
+.bp-ex__parts { --bp-tile: min(80px, calc((min(340px, 100vw - 56px) - 72px) / 3)); display: grid; grid-template-columns: repeat(3, var(--bp-tile)); justify-content: space-between; gap: 8px; padding: 8px; }
+.bp-ex__box--parts .bp-ex__part .chamfer { --chamfer-size: var(--bp-tile) !important; }
+.bp-ex__part { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; text-align: center; }
 /* A slot kept for the other view's longer list, so switching views keeps the box's height. */
 .bp-ex__part--pad { visibility: hidden; }
 /* Both prize boxes in one cell, the one not shown hidden: the box is as tall as the taller. */
@@ -18390,6 +18422,10 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bp-ex__ptext--dim { color: rgba(234, 246, 255, 0.58); font-family: var(--mono); font-size: 10px; }
 .bp-ex__redact { padding: 4px 10px 0; }
 .bp-ex__redact i { display: block; height: 10px; margin: 3px 0; background: repeating-linear-gradient(-45deg, rgba(2, 10, 24, 0.85) 0 5px, rgba(30, 40, 56, 0.85) 5px 8px); }
+.bp-ex__looks { display: flex; justify-content: center; gap: 22px; padding: 10px 10px 8px; }
+.bp-ex__look { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.bp-ex__look > .chamfer { width: 120px; height: 120px; }
+.bp-ex__look figcaption { font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em; color: var(--bp-cyan); }
 .bp-ex__frames { display: grid; grid-template-columns: repeat(3, 80px); justify-content: space-between; gap: 10px 8px; padding: 6px 10px 10px; }
 .bp-ex__frame { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .bp-ex__frame figcaption { font-family: var(--mono); font-size: 9px; letter-spacing: 0.04em; color: var(--bp-cyan); }
@@ -18428,15 +18464,6 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 @media (max-width: 520px) {
   .bp-ex { padding: 8px; }
   .bp-ex__card { max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); }
-  .bp-ex__panel { padding: 22px 18px 24px; }
-  .bp-ex__panel--title { width: min(292px, calc(100vw - 56px)); }
-  /* The parts list in the first panel (ExamineSheet): three tiles a row in the panel's own width, so seven parts stand
-     over the stamp without scrolling at 390x844. */
-  /* The tile's side: what the panel leaves for three with 8px between them (its own 36px of padding, the box's line and
-     8px of padding each side, two gaps), 72px at most. The frame's size is set on the element (ui/Chamfer.tsx), hence !important. */
-  .bp-ex__panel--title .bp-ex__parts { --bp-tile: min(72px, calc((min(292px, 100vw - 56px) - 72px) / 3)); grid-template-columns: repeat(3, var(--bp-tile)); justify-content: space-between; gap: 8px; padding: 8px; }
-  .bp-ex__panel--title .bp-ex__part { gap: 2px; }
-  .bp-ex__panel--title .bp-ex__part .chamfer { --chamfer-size: var(--bp-tile) !important; }
   .bp-ex__as { gap: 6px; padding: 8px 8px 0; }
   .bp-ex__asbtn { padding: 6px 8px; font-size: 9.5px; letter-spacing: 0.05em; }
 }
@@ -18493,6 +18520,27 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   z-index: -2;
   pointer-events: none;
 }
+/* A slot as a still picture (terrain/PrizeIcon.tsx SlotIcon): the hotbar's own slot laid out at a wide screen's 40px and
+   scaled whole, so its frame and its icon are the hotbar's at any size and on any screen. */
+.slot-icon { position: relative; display: block; flex: none; pointer-events: none; }
+.slot-icon > .terrain-slot {
+  --terrain: #7cffc4;
+  --terrain-slot: 40px;
+  --terrain-fill: #05090d;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 40px !important;
+  height: 40px !important;
+  transform: scale(var(--slot-icon-k));
+  transform-origin: 0 0;
+}
+/* A prize not known: the question mark, one picture for every one of them, as large as a tool's in its slot. */
+.terrain-slot__unknown { width: 32px; height: 32px; pointer-events: none; }
+/* On a blueprint's picture: what it makes, in the corner the build leaves free, inside the picture's outline. */
+.slot-icon--corner { position: absolute; right: 3px; bottom: 3px; z-index: 1; }
+/* The build stands a little smaller and up to the left on every such picture, icon or not, so both read well and all rows match. */
+.bp-items__thumb .bp-model, .bp-items__tile .bp-model, .bp-land__pic .bp-model, .bp-unlock__thumb .bp-model, .bp-place__thumb .bp-model { transform: translate(-7%, -6%) scale(0.86); }
 /* The Quarry Charges' slot, whichever slot it is in: the same orange; at 0 greyed out (DECK-0010 §8.6), its place and
    its count kept so nothing moves, and still a slot to choose, empty or move (owner, 2026-12-05). */
 .terrain-slot--quarry,
@@ -18515,7 +18563,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .terrain-kind--compiler { color: #ffb36b; }
 .terrain-kind--compiler .chamfer { --chamfer-line: rgba(255, 154, 60, 0.7); }
 .terrain-kind--compiler.is-on .chamfer { --chamfer-line: #ff9a3c; }
-/* MINING's TOOLS and BLOCKS (terrain/TerrainView.tsx BagSection): a small spaced word in white and a thin mint line
+/* MINING's TOOLS, BLOCKS and MATERIALS (terrain/TerrainView.tsx BagSection): a small spaced word in white and a thin mint line
    running on to the card's edge, as a drafting sheet's section marks; a refusal for a moment at its end, in white, in
    the heading's own height, so the tiles under it never move. */
 .bagsection {
@@ -18529,6 +18577,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   letter-spacing: 0.18em;
   color: var(--terrain, #7cffc4);
 }
+/* MATERIALS under BLOCKS' tiles: the room BLOCKS has under TOOLS'. */
+.terrain-sheet__grid + .bagsection { margin-top: 14px; }
 .bagsection__word { flex: none; color: #fff; }
 .bagsection__rule { flex: 1 1 auto; min-width: 16px; height: 1px; background: linear-gradient(90deg, rgba(124, 255, 196, 0.55), rgba(124, 255, 196, 0.08)); }
 .bagsection__status { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; letter-spacing: 0.02em; font-size: 11px; color: #fff; }
@@ -18871,6 +18921,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bp-items__thumb { --chamfer-line: rgba(120, 200, 255, 0.55); }
 .bp-items__thumb .bp-model { width: 100% !important; height: 100% !important; }
 .bp-items__tool { color: var(--accent); filter: drop-shadow(0 0 4px rgba(0, 229, 255, 0.45)); }
+/* What the game's own makes and does, right under its name: whole, white, never cut. */
+.bp-items__what { display: block; font-size: 11.5px; line-height: 1.4; color: #fff; text-shadow: 0 1px 2px #000; white-space: normal; overflow-wrap: anywhere; }
 /* A row's three settings, under who made it: plain words, white on the dark card, wrapping rather than cut. */
 .bp-items__settings {
   font-size: 10px;
@@ -18927,8 +18979,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .bp-items__undo-icon { margin: 0 12px 0 6px; }
 }
 /* Item blueprints (lib/blueprint/itemMark): the picture's outline in the Compiler's orange and a small
-   chamfered tab with a hammer in its top right corner; the orange comes from ITEM_ORANGE (--bp-item-orange). */
-.chamfer.bp-item { --chamfer-line: var(--bp-item-orange, #f47000) !important; }
+   chamfered tab with a hammer in its top right corner; a material's wears its own colour and
+   icon the same way. The colour comes from BLUEPRINT_MARKS (--bp-mark). */
+.chamfer.bp-item { --chamfer-line: var(--bp-mark, #f47000) !important; }
 .bp-item-tab {
   position: absolute;
   top: 0;
@@ -18939,7 +18992,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   width: max(16px, 24%);
   height: max(16px, 24%);
   color: #120700;
-  background: var(--bp-item-orange, #f47000);
+  background: var(--bp-mark, #f47000);
   clip-path: polygon(0 0, 100% 0, 100% 100%, 6px 100%, 0 calc(100% - 6px));
   box-shadow: 0 0 6px rgba(244, 112, 0, 0.5);
   pointer-events: none;
@@ -18957,7 +19010,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   line-height: 18px;
   letter-spacing: 0.14em;
   color: #120700;
-  background: var(--bp-item-orange, #f47000);
+  background: var(--bp-mark, #f47000);
   border-radius: 2px;
   text-shadow: none;
 }
@@ -19336,8 +19389,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   cursor: pointer;
 }
 .terrain-air__btn:active { background: rgba(124, 255, 196, 0.22); }
-.terrain-air__btn:disabled { opacity: 0.35; cursor: default; }
-.terrain-air__btn:disabled:active { background: transparent; }
+/* At its nearest or farthest, or with air placing off: dimmed, never `disabled`, which swallows the touch (AirStepper.tsx). */
+.terrain-air__btn.is-dim { opacity: 0.35; }
+.terrain-air__btn.is-dim:active { background: transparent; }
 /* The distance in blocks, with a hairline either side, like an inlay. */
 .terrain-air__value {
   display: inline-flex;
@@ -19367,7 +19421,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 /* The wheel's hint, where there is a wheel: under the frame with a clear gap (SURVEY stands beside it, the hotbar
    further under), dimmer than the number, never in its cell. */
-.terrain-tools__slot--air { position: relative; }
+.terrain-tools__slot--air { position: relative; touch-action: none; cursor: pointer; }
 .terrain-air__hint {
   position: absolute;
   left: 0;
@@ -21987,7 +22041,7 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
    as BUILD names what it places. A long press opens EMPTY SLOT and MOVE over the bar. In VIEW a block slot is greyed with
    a thin amber slash, in place. Past 16 the cross rings amber and PLACE dims, in place. */
 .terrain-slot--held { color: #ffd27d; }
-/* A typed slot's picture (terrain/SlotStrip.tsx HeldFace; owner, 2026-12-05: "can we make the shard image area inside
+/* A typed slot's picture (terrain/HeldFace.tsx; owner, 2026-12-05: "can we make the shard image area inside
    the hotbar larger?"): the block tile's box (.terrain-slot .terrain-swatch, 56% of the slot), centred as the tile is,
    and the picture fills it: a shard's or a model's own picture drawn a quarter larger, so its frame's empty margin
    goes past the edges and the shape itself reaches them as a tile does; a key's pixel art, a blueprint's model, a
@@ -23603,7 +23657,7 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   letter-spacing: 0.12em;
   color: rgba(255, 255, 255, 0.78);
 }
-.badges__prize svg { flex: none; color: var(--bp-item-orange, #f47000); }
+.badges__prize svg { flex: none; color: var(--bp-mark, #f47000); }
 .badges__row--later .badges__prize { color: rgba(255, 255, 255, 0.55); }
 .badges__date { flex: none; font-family: var(--mono); font-size: 10px; letter-spacing: 0.06em; color: rgba(255, 255, 255, 0.82); font-variant-numeric: tabular-nums; }
 .badges__next { flex: none; color: var(--accent); border-color: rgba(0, 229, 255, 0.6); }

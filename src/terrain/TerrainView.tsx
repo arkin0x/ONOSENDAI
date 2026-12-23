@@ -73,7 +73,7 @@ import { useTutorial } from '../store/useTutorial'
 import { useDemo } from '../store/useDemo'
 import { usePad } from '../store/usePad'
 import { resetTerrainInput, slotKey, terrainInput } from './terrainInput'
-import { blockKind, blockName } from '../lib/terrain/blocks'
+import { blockKind, blockName, isMade } from '../lib/terrain/blocks'
 import { tileUrl } from '../lib/terrain/tiles'
 import { tapTarget } from '../lib/terrain/hotbarSlots'
 import { placingOverBar } from '../store/hotbarPlace'
@@ -386,7 +386,7 @@ function InventorySync(): JSX.Element {
 }
 
 /**
- * A section's heading in the bag (MINING's TOOLS and BLOCKS): its word and a thin line running on to the card's edge,
+ * A section's heading in the bag (MINING's TOOLS, BLOCKS and MATERIALS): its word and a thin line running on to the card's edge,
  * in the house look. `status` stands at the line's end for a moment: why a tap did not go in a slot (a tool's slot,
  * the hotbar still loading), in the heading's own height, so nothing under it moves.
  */
@@ -400,15 +400,40 @@ export function BagSection({ word, status }: { word: string; status?: string | n
   )
 }
 
-/** MINING's two sections. */
+/** MINING's sections. */
 export const MINING_TOOLS = 'TOOLS'
 export const MINING_BLOCKS = 'BLOCKS'
+export const MINING_MATERIALS = 'MATERIALS'
+
+/** The blocks held, by id: those the ground gives, and the materials (isMade), each held kind in exactly one. */
+export function heldKinds(counts: Readonly<Record<number, number>>): { blocks: Array<readonly [id: number, n: number]>; materials: Array<readonly [id: number, n: number]> } {
+  const held = Object.entries(counts).map(([id, n]) => [Number(id), n] as const).filter(([, n]) => n > 0).sort((a, b) => a[0] - b[0])
+  return { blocks: held.filter(([id]) => !isMade(id)), materials: held.filter(([id]) => isMade(id)) }
+}
+
+/** Held kinds as tiles, in BLOCKS and in MATERIALS alike: a tap equips one, a drag takes it to a slot. */
+function KindTiles({ kinds }: { kinds: ReadonlyArray<readonly [id: number, n: number]> }): JSX.Element {
+  const chosen = useTerrain((s) => s.inventory.hotbar[s.inventory.slot])
+  const lifted = useBagDrag((d) => (d.phase === 'dragging' && d.load?.kind === 'block' ? d.load.id : null))
+  return (
+    <div className="terrain-sheet__grid">
+      {kinds.map(([id, n]) => (
+        <button key={id} className={`terrain-kind${chosen === id ? ' is-on' : ''}${lifted === id ? ' is-lifted' : ''}`} onClick={() => blockToSlot(id)} {...bagDragProps({ kind: 'block', id }, (at) => blockToSlot(id, at), () => blockToSlot(id))} aria-label={`${blockName(id)}, ${n}: equip it`}>
+          <Chamfer size={64}><Swatch id={id} size={34} /></Chamfer>
+          <span className="terrain-kind__name">{blockName(id)}</span>
+          <span className="terrain-kind__count">{n}</span>
+        </button>
+      ))}
+    </div>
+  )
+}
 
 /**
  * MINING (owner, 2026-12-05 evening: "RESOURCES should be renamed MINING"; "The Compiler and Quarry Charge should
  * always be at the top of the RESOURCES tab so you can put them into your hotbar again later"; "could use a nice
  * separation between TOOLS and BLOCKS"): TOOLS, the Compiler and the Quarry Charges, always shown, on the hotbar or
- * not; then BLOCKS, the blocks you carry; then where they are kept. A tap on a tool on the bar chooses its slot, on a
+ * not; then BLOCKS, the blocks you carry; then MATERIALS while you hold any (owner, 2026-12-23: "Materials should get
+ * their own separate category below the blocks section"); then where they are kept. A tap on a tool on the bar chooses its slot, on a
  * tool off the bar puts it back on (the charges at 0 too), a tap on a block puts it in the bag's slot, never pushing a
  * tool off the bar by surprise (tileToSlot), and the slot's outline closes in on it (terrain/SlotPulse.tsx). A block
  * or a tool held (or dragged with a mouse) and let go over a hotbar slot goes there, by the same function
@@ -416,10 +441,9 @@ export const MINING_BLOCKS = 'BLOCKS'
  */
 function BagResources(): JSX.Element {
   const inv = useTerrain((s) => s.inventory)
-  const kinds = Object.entries(inv.counts).map(([id, n]) => [Number(id), n] as const).filter(([, n]) => n > 0).sort((a, b) => a[0] - b[0])
+  const { blocks, materials } = heldKinds(inv.counts)
   const chargesUp = useLifted((l) => l.kind === 'charges')
   const compilerUp = useLifted((l) => l.kind === 'compiler')
-  const liftedBlock = useBagDrag((d) => (d.phase === 'dragging' && d.load?.kind === 'block' ? d.load.id : null))
   const refusal = useBagOpen((s) => s.refusal)
   const compiler = !!inv.compiler
   const charges = inv.charges !== undefined
@@ -506,19 +530,13 @@ function BagResources(): JSX.Element {
         </>
       )}
       <BagSection word={MINING_BLOCKS} status={tools ? undefined : refusal} />
-      {kinds.length === 0
-        ? <p className="terrain-sheet__empty">Nothing yet: mine a block to carry it.</p>
-        : (
-          <div className="terrain-sheet__grid">
-            {kinds.map(([id, n]) => (
-              <button key={id} className={`terrain-kind${inv.hotbar[inv.slot] === id ? ' is-on' : ''}${liftedBlock === id ? ' is-lifted' : ''}`} onClick={() => blockToSlot(id)} {...bagDragProps({ kind: 'block', id }, (at) => blockToSlot(id, at), () => blockToSlot(id))} aria-label={`${blockName(id)}, ${n}: equip it`}>
-                <Chamfer size={64}><Swatch id={id} size={34} /></Chamfer>
-                <span className="terrain-kind__name">{blockName(id)}</span>
-                <span className="terrain-kind__count">{n}</span>
-              </button>
-            ))}
-          </div>
-        )}
+      {blocks.length === 0 ? <p className="terrain-sheet__empty">Nothing yet: mine a block to carry it.</p> : <KindTiles kinds={blocks} />}
+      {materials.length > 0 && (
+        <>
+          <BagSection word={MINING_MATERIALS} />
+          <KindTiles kinds={materials} />
+        </>
+      )}
       <InventorySync />
     </>
   )

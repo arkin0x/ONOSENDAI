@@ -77,6 +77,7 @@ import { batchBlueprintUnlocks } from '../store/blueprintUnlock'
 import { finderView, readRecord } from '../lib/blueprint/format'
 import { hexToBytes, type NostrEvent } from '../lib/events'
 import { BlueprintModel } from './blueprint/BlueprintModel'
+import { PrizeCorner, useRecordFace } from '../terrain/PrizeIcon'
 import { Chamfer, THUMB_PX } from './ui/Chamfer'
 import { OrTooFar, titleAt } from './ui/TooFar'
 import { ItemIcon } from './ItemIcon'
@@ -86,12 +87,14 @@ export function useHoldsCard(recordId: string | undefined): boolean {
   return useBlueprints((s) => !!recordId && s.cards.some((c) => c.record.id === recordId))
 }
 
-/** A card's picture in the chamfered frame: the shape as smoke with its revealed blocks, as a finder sees it. */
+/** A card's picture in the chamfered frame: the shape as smoke with its revealed blocks, as a finder sees it, and its prize in its slot, or the question mark. */
 export function BlueprintThumb({ record, size = THUMB_PX }: { record: NostrEvent; size?: number }): JSX.Element {
-  const view = useMemo(() => { const r = readRecord(record); return r ? finderView(r) : null }, [record])
+  const read = useMemo(() => { const r = readRecord(record); return r ? { record: r, view: finderView(r) } : null }, [record])
+  const face = useRecordFace(record, read?.record ?? null)
   return (
     <Chamfer className="itemthumb bp-place__thumb" size={size}>
-      {view ? <BlueprintModel view={view} size={size} /> : <ItemIcon type="blueprint" size={36} />}
+      {read ? <BlueprintModel view={read.view} size={size} /> : <ItemIcon type="blueprint" size={36} />}
+      <PrizeCorner face={face} size={size} />
     </Chamfer>
   )
 }

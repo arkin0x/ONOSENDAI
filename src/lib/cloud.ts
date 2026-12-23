@@ -305,7 +305,9 @@ export function loadCloudJob(pubkey: string): PendingCloudJob | null {
       prevEventId: r.prevEventId,
       costMsats: typeof r.costMsats === 'number' ? r.costMsats : 0,
       createdAt: typeof r.createdAt === 'number' ? r.createdAt : Date.now(),
-      stage: r.stage,
+      // Paid only when its own invoice was. 2.22.1 also said so of a job it had only credited an earlier payment for:
+      // that one still waits on its invoice, and RESUME asks HOSAKA about it before it starts anything.
+      stage: r.stage === 'paid' && r.deposit && !depositDone(r.deposit.depositId) ? 'awaiting_payment' : r.stage,
       deposit: r.deposit ?? null,
       // Kept across a reload: the patience a long job is polled with, and
       // when it began computing (arkinox, 2026-10-11; a ride is ten minutes).

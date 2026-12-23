@@ -94,7 +94,7 @@ describe('the pads and the tines', () => {
 
 describe('its own tines, strummed', () => {
   const lines = tineLines({ width: 310, height: 597, heldFoot: 0, sizeFoot: 0 }), y = (lines[0].y0 + lines[0].y1) / 2 + 12
-  const pane = (): Host => at.all().find((h) => h.props.className === 'voidsiren__play')!
+  const pane = (): Host => at.all().find((h) => /^voidsiren__play\b/.test(String(h.props.className)))!
   const say = (what: 'Down' | 'Move' | 'Up', id: number, x: number, places: number[] = [], button = 0): void => {
     const el = { setPointerCapture() {} }, nativeEvent = { clientX: x, clientY: y, getCoalescedEvents: () => places.map((p) => ({ clientX: p, clientY: y })) }
     ;(pane().props[`onPointer${what}`] as (e: unknown) => void)({ stopPropagation() {}, target: el, currentTarget: el, pointerId: id, pointerType: what === 'Move' && button ? 'mouse' : 'touch', buttons: 0, button, clientX: x, clientY: y, timeStamp: 0, nativeEvent })
@@ -136,6 +136,23 @@ describe('its own tines, strummed', () => {
   })
 })
 
+describe('close up, for the thumbs', () => {
+  const nearer = (): Host => at.all().find((h) => /voidsiren__nearer/.test(String(h.props.className)))!
+  const near = (): boolean => at.all().some((h) => /voidsiren__play is-near/.test(String(h.props.className)))
+  it('its button brings it close and back; it opens over the pads each time; the keys play in both', async () => {
+    expect(near()).toBe(false)
+    ;(nearer().props.onClick as () => void)(); await settled()
+    expect(near()).toBe(true)
+    key('Digit1'); lift('Digit1')
+    expect(heard.tines).toEqual([1])
+    ;(nearer().props.onClick as () => void)(); await settled()
+    expect(near()).toBe(false)
+    ;(nearer().props.onClick as () => void)(); await settled()
+    raiseVoidsiren(false); await settled(); raiseVoidsiren(true); await settled()
+    expect(near()).toBe(false)
+  })
+})
+
 describe('while it is open', () => {
   it('nobody walks and no other key is heard; closed, both are back', async () => {
     useCyberspace.setState({ walking: true })
@@ -163,7 +180,7 @@ describe('while it is open', () => {
     escapeTop()
     expect(voidsirenPlaying()).toBe(false)
     raiseVoidsiren(true); await settled()
-    ;(at.all().find((h) => /modal-close/.test(String(h.props.className)))!.props.onClick as () => void)()
+    ;(at.all().find((h) => /voidsiren__close/.test(String(h.props.className)))!.props.onClick as () => void)()
     expect(voidsirenPlaying()).toBe(false)
     await settled()
     expect(pads()).toHaveLength(0)

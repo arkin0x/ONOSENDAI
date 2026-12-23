@@ -7,7 +7,8 @@
  * |---|---|
  * | in your hand, where there is room | in the middle, on the controls' top edge |
  * | in your hand, beside a thumb's controls | whole, clear of the right thumb's column: across the hand over the stick on a tall phone, else upright beside the column |
- * | played | upright, its face to you, whole and as large as its box (terrain/voidsiren/voidsiren.css: the room over the pads) |
+ * | played | upright, its face to you, whole and as large as the room over the pads (terrain/voidsiren/voidsiren.css) |
+ * | played with the thumbs | close up and leaning back, the tines' points toward you and low on the screen, their row as wide as the thumbs can use |
  */
 
 import { Euler, Vector3, type PerspectiveCamera } from 'three'
@@ -37,13 +38,18 @@ export const UPRIGHT = aside(0.65, -0.1, -0.15, [[-194.45, 135.12], [-54.9, -191
 
 /** Played: upright, leaning back a little and turned a little, so its depth reads. */
 export const OPEN = aside(1.15, -0.16, 0.05, [[-156.88, -285.3], [150.67, -285.3], [150.67, 319.63], [-156.88, 319.63]])
+/** Played with the thumbs: square on, seen from its player's end. */
+const NEAR = aside(0.5, 0, 0, []).pose
 
 /**
  * The box it is drawn in: its size, how far over its bottom edge the lowest point stands in the hand, and `sizeFoot`,
  * the foot its size there is reckoned from, px. With fingers, also the walk stick's resting ring, and the top left
- * corner of the right thumb's column, which goes on to the box's right and bottom edges.
+ * corner of the right thumb's column, which goes on to the box's right and bottom edges. Played: the `room` over the
+ * pads (else all of it), and for the thumbs how wide the tines' row is and how far its lowest point is over the bottom.
  */
-export interface Box { width: number; height: number; heldFoot: number; sizeFoot: number; stick?: { x: number; y: number; r: number } | null; column?: { x: number; y: number } | null }
+export interface Box { width: number; height: number; heldFoot: number; sizeFoot: number; stick?: { x: number; y: number; r: number } | null; column?: { x: number; y: number } | null; room?: Room | null; near?: { w: number; foot: number } | null }
+/** The part of the box over the pads, px from its top left. */
+export interface Room { x: number; y: number; w: number; h: number }
 
 /** A point of the model in the drawing, px from its top left (only ever of a pose with no yaw or roll). */
 function inDrawing(p: Pose, x: number, y: number, z: number): [number, number] {
@@ -119,23 +125,13 @@ function heldOn(box: Box): { pose: Pose; laid: Laid } | null {
 
 /** Played, on a box: whole, in its middle, as large as it goes. */
 function openOn(box: Box): Laid {
-  const [[x0, y0], , [x1, y1]] = OPEN.outline, s = Math.min(box.width / (x1 - x0), box.height / (y1 - y0))
-  return { s, x: box.width / 2 - ((x0 + x1) / 2) * s, y: box.height / 2 - ((y0 + y1) / 2) * s }
+  const [[x0, y0], , [x1, y1]] = OPEN.outline, r = box.room ?? { x: 0, y: 0, w: box.width, h: box.height }, s = Math.min(r.w / (x1 - x0), r.h / (y1 - y0))
+  return { s, x: r.x + r.w / 2 - ((x0 + x1) / 2) * s, y: r.y + r.h / 2 - ((y0 + y1) / 2) * s }
 }
 
-/** The last box laid out: a box is looked at every frame, and changes when the phone is turned. */
-let known: { box: Box; open: boolean; at: { p: Pose; l: Laid } } | null = null
-function laid(box: Box, open: boolean): { p: Pose; l: Laid } {
-  if (known?.box === box && known.open === open) return known.at
-  const held = open ? { pose: OPEN.pose, laid: openOn(box) } : heldOn(box), s = heldMiddle(box)
-  const at = held ? { p: held.pose, l: held.laid } : { p: HELD, l: { s, x: box.width / 2, y: box.height - box.heldFoot - (footOf(HELD) - H / 2) * s } }
-  known = { box, open, at }
-  return at
-}
-
-/** The tines as they are seen on the box while it is played, left to right, px from its top left. */
-export function tineLines(box: Box): TineLine[] {
-  const { p, l } = laid(box, true), turn = new Euler(p.tilt, p.yaw, p.roll, POSE_ORDER), v = new Vector3()
+/** The tines from left to right as a pose lies on the box. */
+function linesOf(p: Pose, l: Laid): TineLine[] {
+  const turn = new Euler(p.tilt, p.yaw, p.roll, POSE_ORDER), v = new Vector3()
   const on = (x: number, y: number, z: number): [number, number] => {
     v.set(x, y, z).applyEuler(turn)
     const k = ((H / 2) * l.s) / -(v.z + p.z) / TAN
@@ -144,9 +140,40 @@ export function tineLines(box: Box): TineLine[] {
   return HANG.map((note) => { const t = TINE_ROW[note], [x0, y0] = on(t.x, t.y, t.root), [x1, y1] = on(t.x, tineY(t, 1), t.root + t.len); return { note, sharp: t.sharp, x0, y0, x1, y1 } })
 }
 
-/** Where the model is on this box, in the hand or played, and the camera pointed so the drawing lies where it should. */
-export function aimCamera(cam: PerspectiveCamera, box: Box, open: boolean): Pose {
-  const { p, l } = laid(box, open), fullH = H * l.s, fullW = (fullH * box.width) / box.height
+/** Played with the thumbs, on a box: the row of points as wide as it is asked to be, in the middle. */
+function nearOn(box: Box): Laid {
+  const at = linesOf(NEAR, { s: 1, x: 0, y: 0 }), a = at[0].x1, b = at[at.length - 1].x1, { w, foot } = box.near ?? { w: box.width - 32, foot: box.height * 0.1 }
+  const s = w / (b - a)
+  return { s, x: box.width / 2 - ((a + b) / 2) * s, y: box.height - foot - Math.max(...at.map((t) => t.y1)) * s }
+}
+
+/** The last box laid out: a box is looked at every frame, and changes when the phone is turned. */
+let known: { box: Box; open: boolean; at: { p: Pose; l: Laid }; near: Laid | null } | null = null
+function laid(box: Box, open: boolean, near = 0): { p: Pose; l: Laid } {
+  if (known?.box !== box || known.open !== open) known = { box, open, at: layOut(box, open), near: open ? nearOn(box) : null }
+  const { at, near: n } = known
+  if (!n || near <= 0) return at
+  if (near >= 1) return { p: NEAR, l: n }
+  // On the way from one to the other.
+  const mix = (a: number, b: number): number => a + (b - a) * near, p = { ...NEAR }, l = { ...n }
+  for (const k of ['x', 'y', 'z', 'tilt', 'yaw', 'roll'] as const) p[k] = mix(at.p[k], NEAR[k])
+  for (const k of ['s', 'x', 'y'] as const) l[k] = mix(at.l[k], n[k])
+  return { p, l }
+}
+function layOut(box: Box, open: boolean): { p: Pose; l: Laid } {
+  const held = open ? { pose: OPEN.pose, laid: openOn(box) } : heldOn(box), s = heldMiddle(box)
+  return held ? { p: held.pose, l: held.laid } : { p: HELD, l: { s, x: box.width / 2, y: box.height - box.heldFoot - (footOf(HELD) - H / 2) * s } }
+}
+
+/** The tines as they are seen on the box while it is played, left to right, px from its top left; `near`, as the thumbs have them. */
+export function tineLines(box: Box, near = false): TineLine[] {
+  const { p, l } = laid(box, true, near ? 1 : 0)
+  return linesOf(p, l)
+}
+
+/** Where the model is on this box, in the hand or played (`near` 1 with the thumbs, 0 over the pads), and the camera pointed so the drawing lies where it should. */
+export function aimCamera(cam: PerspectiveCamera, box: Box, open: boolean, near = 0): Pose {
+  const { p, l } = laid(box, open, near), fullH = H * l.s, fullW = (fullH * box.width) / box.height
   cam.aspect = box.width / box.height
   cam.setViewOffset(fullW, fullH, fullW / 2 - l.x, fullH / 2 - l.y, box.width, box.height)
   // setViewOffset takes the whole drawing's shape for the camera's; the view is the box.

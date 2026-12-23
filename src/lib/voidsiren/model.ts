@@ -574,7 +574,7 @@ function floral(k: Kit, far: boolean): void {
 export interface Tine { x: number; root: number; len: number; w: number; sharp: boolean; y: number }
 
 /** How long a sharp is beside its natural. */
-const SHARP_LEN = 0.9
+const SHARP_LEN = 0.945
 /** The bridge's place along the instrument, and where the tines start under the tailpiece behind it. */
 const BRIDGE_Z = -3.55, ROOT_Z = BRIDGE_Z - 0.16
 

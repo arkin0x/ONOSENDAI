@@ -33,30 +33,34 @@
    foot (a tablet), the ring at rest is over the instrument's scroll, to be seen. */
 .app:has(.terrain-held--voidsiren.is-shown:not(.is-raised)) .touchpad--mode-walk { z-index: 0; }
 
-/* Played: it floats upright over the pads, as large as the room there lets it be. --pads: how tall the pads stand. */
+/* Played: its box is the whole screen. It floats upright in the room over the pads, as large as it goes there; or close
+   up, for two thumbs. --pads: how tall the pads stand. */
 .terrain-held--voidsiren.is-raised, .voidsiren__play { --pads: 219px; --pads-foot: max(4px, env(safe-area-inset-bottom, 0px)); --void-top: calc(env(safe-area-inset-top, 0px) + 12px); }
 .terrain-held.terrain-held--voidsiren.is-raised {
-  top: var(--void-top);
-  bottom: calc(var(--pads-foot) + var(--pads) + 12px);
-  height: auto;
-  width: min(100vw - 20px, (100dvh - var(--void-top) - var(--pads-foot) - var(--pads) - 12px) * 0.52);
-  margin-inline: auto;
+  height: 100dvh;
   z-index: 100;
-  overflow: visible;
   animation: voidsiren-open 240ms cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 .terrain-held--voidsiren.is-raised .voidsiren__sway { animation: voidsiren-float 5.2s ease-in-out infinite alternate; }
+.is-raised > .voidsiren__mark--room { --w: min(100vw - 20px, (100dvh - var(--void-top) - var(--pads-foot) - var(--pads) - 12px) * 0.52); top: var(--void-top); bottom: calc(var(--pads-foot) + var(--pads) + 12px); height: auto; width: var(--w); left: calc((100vw - var(--w)) / 2); }
+/* Close up: how wide the row of points is, and how far the lowest is from the screen's foot: where two thumbs rest. */
+.is-raised > .voidsiren__mark--near { width: min(100vw - 32px, 95dvh, 560px); bottom: max(16px, 10dvh); }
+.terrain-held--voidsiren.is-near .voidsiren__sway { animation: none; }
 @keyframes voidsiren-open { from { opacity: 0; translate: 0 26px; } }
 @keyframes voidsiren-float { from { transform: translateY(-4px) rotate(-0.35deg); } to { transform: translateY(5px) rotate(0.4deg); } }
 
 /* The pane over the scene: it takes every press the pads and the close do not. */
 .voidsiren__play { position: fixed; inset: 0; z-index: 101; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .voidsiren__pads { bottom: var(--pads-foot); }
+.voidsiren__pads { transition: translate 240ms cubic-bezier(0.2, 0.7, 0.2, 1), visibility 0s; }
+.is-near > .voidsiren__pads { translate: 0 calc(100% + 16px); visibility: hidden; pointer-events: none; transition: translate 240ms cubic-bezier(0.5, 0, 0.8, 0.4), visibility 0s 240ms; }
+.voidsiren__nearer { position: absolute; right: calc(env(safe-area-inset-right, 0px) + 14px); top: calc(var(--void-top) + 48px); color: #fff; border-color: rgba(200, 245, 255, 0.45); background: rgba(3, 10, 16, 0.6); }
 .voidsiren__close { position: absolute; right: calc(env(safe-area-inset-right, 0px) + 14px); top: var(--void-top); color: #fff; border-color: rgba(200, 245, 255, 0.45); background: rgba(3, 10, 16, 0.6); }
 
 /* A phone on its side has no height to spare: the pads in one row, low to high, as with a keyboard. */
 @media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
   .terrain-held--voidsiren.is-raised, .voidsiren__play { --pads: 84px; }
+  .is-raised > .voidsiren__mark--near { bottom: max(14px, env(safe-area-inset-bottom, 0px)); }
   .voidsiren__pads { width: min(800px, calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 8px)); }
   .voidsiren__pads .mpads--bar { grid-template-columns: repeat(13, 1fr); grid-template-rows: 64px; gap: 4px; }
   .voidsiren__pads .mpads--bar .mpad[data-pad] { grid-area: auto; }
@@ -73,9 +77,13 @@
   .terrain-held--voidsiren.is-raised, .voidsiren__play { --pads: 94px; }
   /* By the pads, where the melody locks' own is. */
   .voidsiren__close { right: calc(50% - 400px); top: auto; bottom: calc(var(--pads-foot) + var(--pads) + 12px); }
+  .voidsiren__nearer { right: calc(50% - 400px + 48px); top: auto; bottom: calc(var(--pads-foot) + var(--pads) + 12px); }
+  /* A mouse has no thumbs to reach with: all of the tines, bridge and points. */
+  .is-raised > .voidsiren__mark--near { width: min(54dvh, 600px); bottom: 40px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .terrain-held.terrain-held--voidsiren, .terrain-held.terrain-held--voidsiren.is-raised, .terrain-held--voidsiren .voidsiren__sway, .terrain-held--voidsiren.is-raised .voidsiren__sway { animation: none; }
+  .voidsiren__pads, .is-near > .voidsiren__pads { transition: none; }
 }
 
 /* While it is played, everything else of the screen is out of sight in its place, so all of it is back as it was: but

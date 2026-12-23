@@ -46,14 +46,6 @@ for (const [name, box] of [['a phone', PHONE], ['a desktop', DESK], ['a small ph
       expect(sweep(left, right, places, y - 15, y + 15)).toEqual(ALL)
     }
   })
-  it('right at the ends, along their points: naturals only, neighbours a third apart', () => {
-    // As the row is cut: down one side of the point and up the other.
-    const s = new Strum(), got: number[] = []
-    s.down(1, lines, { x: left, y: lines[0].y1 })
-    for (const t of lines.filter((l) => !l.sharp)) got.push(...s.move(1, lines, { x: t.x1, y: t.y1 - 3 }).map((c) => c.note))
-    expect(got).toEqual(PLAIN)
-    for (const side of [PLAIN.slice(0, 6), PLAIN.slice(6)]) for (let i = 1; i < 6; i++) expect([3, 4]).toContain(Math.abs(side[i] - side[i - 1]))
-  })
   it('there and back in one go: each sounds again, the last ones too', () => {
     const s = new Strum(), got: number[] = []
     s.down(1, lines, { x: left, y })
@@ -104,6 +96,44 @@ describe('which note hangs where', () => {
   })
   it('the lower the longer, naturals and sharps each; a sharp a little short of both its neighbours', () => {
     for (const some of [EACH.filter(isSharp), EACH.filter((n) => !isSharp(n))]) for (let i = 1; i < some.length; i++) expect(TINE_ROW[some[i]].len).toBeLessThan(TINE_ROW[some[i - 1]].len)
-    for (const n of EACH.filter(isSharp)) { const k = HANG.indexOf(n); for (const o of [HANG[k - 1], HANG[k + 1]]) { const part = TINE_ROW[n].len / TINE_ROW[o].len; expect(part).toBeGreaterThan(0.84); expect(part).toBeLessThan(0.95) } }
+    for (const n of EACH.filter(isSharp)) { const k = HANG.indexOf(n); for (const o of [HANG[k - 1], HANG[k + 1]]) { const part = TINE_ROW[n].len / TINE_ROW[o].len; expect(part).toBeGreaterThan(0.9); expect(part).toBeLessThan(0.975) } }
+  })
+})
+
+for (const [name, box] of [
+  ['a phone', { width: 390, height: 844, heldFoot: 0, sizeFoot: 0, near: { w: 358, foot: 84 } }], ['a small phone', { width: 320, height: 568, heldFoot: 0, sizeFoot: 0, near: { w: 288, foot: 57 } }],
+  ['a phone on its side', { width: 844, height: 390, heldFoot: 0, sizeFoot: 0, near: { w: 370, foot: 16 } }], ['a desktop', { width: 1440, height: 900, heldFoot: 0, sizeFoot: 0, near: { w: 486, foot: 40 } }],
+] as const) describe(`with the thumbs, on ${name}`, () => {
+  const lines = tineLines(box, true), naturals = lines.filter((l) => !l.sharp), sharps = lines.filter((l) => l.sharp), y = Math.min(...sharps.map((t) => t.y1)) - 10, left = 0, right = box.width
+  it('the row is as wide as asked, in the middle, its lowest point where asked, every point on the screen', () => {
+    expect(lines[18].x1 - lines[0].x1).toBeCloseTo(box.near.w, 3)
+    expect((lines[18].x1 + lines[0].x1) / 2).toBeCloseTo(box.width / 2, 3)
+    expect(Math.max(...lines.map((l) => l.y1))).toBeCloseTo(box.height - box.near.foot, 3)
+    expect(Math.min(...lines.map((l) => l.y1))).toBeGreaterThan(box.height * 0.4)
+  })
+  it('where the sharps are, all nineteen, each with its fair share of the width', () => {
+    const at = lines.map((l) => xAt(l, y)), fair = (at[18] - at[0]) / 18
+    for (let i = 1; i < 19; i++) expect((at[i] - at[i - 1]) / fair).toBeGreaterThan(0.85)
+    const s = new Strum(); s.down(1, lines, { x: left, y })
+    expect(s.move(1, lines, { x: right, y }).map((c) => c.note)).toEqual(ALL)
+  })
+  it('under the sharps\' points there is a thumb\'s room of naturals', () => {
+    const room = sharps.map((l) => { const i = lines.indexOf(l), own = Math.min(lines[i - 1].y1, lines[i + 1].y1); return own - l.y1 })
+    expect(Math.min(...room) / box.near.w).toBeGreaterThan(0.06)
+    expect(room.reduce((a, b) => a + b) / room.length / box.near.w).toBeLessThan(0.2)
+  })
+  it('right at the ends, along their points: naturals only, neighbours a third apart', () => {
+    // As the row is cut: down one side of the point and up the other.
+    const s = new Strum(), got: number[] = []
+    s.down(1, lines, { x: left, y: lines[0].y1 })
+    for (const t of naturals) got.push(...s.move(1, lines, { x: t.x1, y: t.y1 - 3 }).map((c) => c.note))
+    expect(got).toEqual(PLAIN)
+    for (const side of [PLAIN.slice(0, 6), PLAIN.slice(6)]) for (let i = 1; i < 6; i++) expect([3, 4]).toContain(Math.abs(side[i] - side[i - 1]))
+  })
+  it('two thumbs at once, each from its side to the middle', () => {
+    const s = new Strum(), a: number[] = [], b: number[] = [], mid = xAt(lines[9], y)
+    s.down(1, lines, { x: left, y }); s.down(2, lines, { x: right, y })
+    for (const k of [0.3, 0.7, 1]) { a.push(...s.move(1, lines, { x: left + (mid - left) * k, y }).map((c) => c.note)); b.push(...s.move(2, lines, { x: right - (right - mid) * k, y }).map((c) => c.note)) }
+    expect(a).toEqual(ALL.slice(0, 10)); expect(b).toEqual(BACK.slice(0, 10))
   })
 })

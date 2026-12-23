@@ -140,7 +140,7 @@ export default function VoidsirenLight({ low, high, near, back = 1 }: { low: num
         hue.set([c[0], c[1], c[2], pitchOf(r.midi, low, high)], i * 4)
         life.set([Math.min(1, age / lifeOf(r)), ((r.at * 0.000618) % 1) * Math.PI * 2, r.size ?? 1], i * 3)
       })
-      gl.uniform2f(at.scale, sx, sy); gl.uniform2f(at.mid, mx, my); gl.uniform1f(at.deep, deep); gl.uniform3f(at.calm, cx, cy, calm); gl.uniform1f(at.spin, spin); gl.uniform1f(at.still, still ? 1 : 0); gl.uniform1f(at.gain, 1 / Math.max(1, Math.pow(sum, 0.62 - 0.22 * heldUp(ripples, now))))
+      gl.uniform2f(at.scale, sx, sy); gl.uniform2f(at.mid, mx, my); gl.uniform1f(at.deep, deep); gl.uniform3f(at.calm, cx, cy, calm); gl.uniform1f(at.spin, spin); gl.uniform1f(at.still, still ? 1 : 0); gl.uniform1f(at.gain, 1 / Math.max(1, Math.pow(sum, 0.62 + (still ? 0.25 : -0.22) * heldUp(ripples, now))))
       gl.uniform4fv(at.note, note); gl.uniform4fv(at.hue, hue); gl.uniform3fv(at.life, life)
       gl.clear(gl.COLOR_BUFFER_BIT)
       if (deep > 0 || ripples.length > 0) gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)

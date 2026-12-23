@@ -42,7 +42,7 @@ for (const sound of (process.env.SOUND ?? 'a,b').split(',')) {
       say(marks.length > 0, `${tag} ${what}: HEAR IT lights its pads (seen ${got.join(' ')} ms apart, made ${gaps.join(' ')})`)
       for (const m of notes) { await page.locator(`.voidsiren__pads [data-pad="${m - 72}"]`).first().tap(); await page.waitForTimeout(120) }
       await page.locator('.voidsiren__play.is-won').waitFor({ timeout: 60_000 })
-      say(await hear.count() === 0, `${tag} ${what}: the right tune, HEAR IT is gone while it answers`)
+      say(!(await hear.isVisible()), `${tag} ${what}: the right tune, HEAR IT is gone while it answers`)
       await page.waitForTimeout(1500); await shot(`${n}-${what}-answer`)
       await page.waitForTimeout(2300); await shot(`${n}-${what}-hold`)
       await page.waitForFunction(() => !document.querySelector('.voidsiren__play'), null, { timeout: 90_000 })

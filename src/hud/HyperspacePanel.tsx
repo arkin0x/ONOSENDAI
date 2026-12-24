@@ -329,7 +329,9 @@ export async function startRide(): Promise<void> {
   // Another RIDE may have started while this one waited on THE DRAIN, or CANCEL or EXIT was pressed.
   if (!planned || stops !== asked || riding || useRideRun.getState().hosaka) return
   const { previousId, fromHeight, asOf, destination, destStop } = planned
-  const kept = keptRide && keptRide.previousId === previousId && keptRide.fromHeight === fromHeight && keptRide.toHeight === destination ? keptRide : null
+  /** The proof kept, if it is this very ride's: one to another block is no help here. */
+  const keptHere = (): CompletedRide | null => keptRide && keptRide.previousId === previousId && keptRide.fromHeight === fromHeight && keptRide.toHeight === destination ? keptRide : null
+  const kept = keptHere()
   // Only a proof still to compute needs every block's hash.
   let blocks: Array<{ height: number; blockHash: string }> = []
   if (!kept) {
@@ -388,7 +390,7 @@ export async function startRide(): Promise<void> {
     // An abort is the user's own hand; only a real failure is worth a notice.
     if (!controller.signal.aborted) {
       const moved = useCyberspace.getState().prevEventId !== previousId
-      useRideRun.setState({ error: err instanceof Error ? err.message : String(err), stopped: moved ? 'moved' : err instanceof UnsignedError ? 'unsigned' : keptRide?.previousId === previousId ? 'kept' : 'device' })
+      useRideRun.setState({ error: err instanceof Error ? err.message : String(err), stopped: moved ? 'moved' : err instanceof UnsignedError ? 'unsigned' : keptHere() ? 'kept' : 'device' })
     }
   } finally {
     riding = false

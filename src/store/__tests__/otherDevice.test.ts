@@ -722,11 +722,22 @@ it.each([['Glowcore', GLOWCORE], ['Hullplate', HULLPLATE]])('a visit whose stora
   app = await boot(one, 60, null, false, 0n, false)
   mine(app, air)
   await app.settle()
-  const bag = app.held(id)
+  // Your own block, seen from the relay: in the bag at once, for this visit, which keeps nothing.
+  expect(app.held(id)).toBe(4)
   app = await boot(one, 200)
   await app.hear(); await app.send(); await app.hear()
-  if (app.w.blockCs(...air) === id) { mine(app, air); await app.settle() }
-  expect([bag, app.held(id)]).toEqual([3, 4])
+  // As before that visit: the block stands, and is not in the bag as well.
+  expect([app.w.blockCs(...air), app.held(id)]).toEqual([id, 3])
+  expect(mine(app, air)).toBe(true)
+  await app.settle(); await app.send()
+  expect(app.held(id)).toBe(4)
+  // Given once and gone, on your other device and on this one again.
+  for (const [disk, t] of [[two, 260], [one, 320]] as const) {
+    app = await boot(disk, t)
+    await app.hear()
+    await shows(app, air, 0)
+    expect([app.held(id), mine(app, air)]).toEqual([4, false])
+  }
 }, 170_000)
 
 it.each([['the relay has answered', false], ['before it has', true]])('two tabs of the other device mine one block, %s', async (_, silent) => {

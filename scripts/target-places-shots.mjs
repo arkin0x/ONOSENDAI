@@ -6,7 +6,7 @@
  * with a throwaway key; every socket is answered here. A ship not on the bar is left out and said so.
  *
  * Usage: start the dev server, then node scripts/target-places-shots.mjs [http://localhost:5311/] [out dir]
- * ONLY=412x915 for one size; PART=list,overlay,clash,sailfin,skiff for some of it.
+ * ONLY=412x915 for one size; PART=list,overlay,clash,sailfin for some of it. The Skiff only when PART asks for it.
  */
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
@@ -15,7 +15,7 @@ import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 const URL = (process.argv[2] ?? 'http://localhost:5311/').replace(/\/?$/, '/')
 const OUT = process.argv[3] ?? '/tmp/target-places-shots'
 mkdirSync(OUT, { recursive: true })
-const PARTS = (process.env.PART ?? 'list,overlay,clash,sailfin,skiff').split(',')
+const PARTS = (process.env.PART ?? 'list,overlay,clash,sailfin').split(',')
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 const SCREENS = [
   { name: '412x915', viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 },

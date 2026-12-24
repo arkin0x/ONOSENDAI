@@ -204,7 +204,7 @@ export async function compile(a: Arrangement, deps: SmashDeps): Promise<{ lookup
   // A ship's recipe (lib/ships/shipDef.ts) yields that ship from the client's own copy, once that ship is out
   // (lib/ships/released.ts); records under its lookup are never read.
   for (const k of BLUEPRINT_SHIPS) if (shipOpen(k.id) && sameArrangement(a, k.recipe)) return { lookup: k.lookup, found: [{ prize: { type: 'tool', tool: 'ship', ship: k.id }, name: k.name, maker: 'game', lookup: k.lookup, record: null }], offline: false, unknown: 0, more: false }
-  // A Salvage's three (lib/salvage/salvage.ts) and the Voidsiren's (lib/voidsiren/recipe.ts), each its own prize from the
+  // A Salvage's three (lib/salvage/salvage.ts), the Voidsiren's (lib/voidsiren/recipe.ts) and the Quarry Charge+'s, each its own prize from the
   // client's own copy, whether or not its blueprint has come yet; records under their lookups are never read.
   for (const b of CARD_BUILDS) if (sameArrangement(a, b.arrangement)) return { lookup: b.lookup, found: [{ prize: b.prize, name: b.name, maker: 'game', lookup: b.lookup, record: null }], offline: false, unknown: 0, more: false }
   // A material's recipe yields its blocks, from the client's own copy as the others do.

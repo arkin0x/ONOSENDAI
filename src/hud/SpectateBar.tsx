@@ -23,6 +23,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { stopSpectating } from '../lib/spectator'
 import { formatAgo, formatStamp } from '../lib/time'
 import { useCyberspace } from '../store/useCyberspace'
+import { viewHere } from '../store/viewToggle'
 import { useBuilder } from '../store/useBuilder'
 import { ProfileBadge } from './ProfileBadge'
 import { everyWhileVisible } from '../lib/whileVisible'
@@ -78,7 +79,7 @@ export function SpectateBar(): JSX.Element | null {
         </span>
       </span>
       {/* VIEW HERE: where they are on screen becomes your VIEW (arkinox, 2026-11-11). Not in BUILD. */}
-      {!building && <button className="spectate__end spectate__end--view" title="VIEW from here: move the cursor, pick a region; RECALL goes home" onClick={() => useCyberspace.getState().viewHere()}>VIEW HERE</button>}
+      {!building && <button className="spectate__end spectate__end--view" title="VIEW from here: move the cursor, pick a region; RECALL goes home" onClick={viewHere}>VIEW HERE</button>}
       <button className="spectate__end" onClick={stopSpectating}>END SPECTATION</button>
     </div>
   )

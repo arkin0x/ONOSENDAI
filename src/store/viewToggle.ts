@@ -344,6 +344,19 @@ function claimMainView(): void {
 }
 
 /**
+ * VIEW HERE, on the SPECTATING bar and on an action in the CHAIN chip (hud/SpectateBar.tsx, hud/ChainExplorer.tsx): that
+ * place becomes your VIEW (useCyberspace viewHere). Watching someone closes MAIN, so the pad is the old HOP's when it is
+ * pressed there, and the VIEW it opens is MAIN's VIEW all the same, with its hotbar, BAG and PLACE HERE (claimMainView;
+ * owner, 2026-12-24: "when i slectated an avatar then pressed "view here" my ui did not have the hotbar or bag or a
+ * "place here" button"). From MAIN's own history MAIN's VIEW is remembered as it always was (notePadMode).
+ */
+export function viewHere(): void {
+  const fromMain = currentPadMode() === 'terrain'
+  useCyberspace.getState().viewHere()
+  if (!fromMain) claimMainView()
+}
+
+/**
  * RETURN TO AVATAR, the one way back from any look (owner, 2026-12-14: "RETURN TO AVATAR from ANY view state always
  * restores the full interface and the mode the player was in"): the VIEWING bar's RETURN and its Escape, the ride's
  * look's RETURN, and V under a look over your history (viewKey). A hyperspace view lets go, the look ends with any history

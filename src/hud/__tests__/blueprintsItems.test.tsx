@@ -424,12 +424,20 @@ describe('the bag\'s BLUEPRINTS', () => {
 
   it('BUILT lists the prizes waiting, each with TAKE, then the blueprints built and how often', async () => {
     const shrine = made('Sky Shrine', SEEN_SINCE + 5, { built: 2 })
-    holdBlueprints([shrine], [toy('Compiler')])
+    // Quarry Charge+, a ship and the Voidsiren are earned, not starter recipes.
+    const plus: ToyRow = { ...toy('Quarry Charge+'), prize: { type: 'tool', tool: 'quarry-charge-plus', count: 7 } }
+    const siren: ToyRow = { ...toy('Voidsiren'), prize: { type: 'tool', tool: 'voidsiren' } }, ship: ToyRow = { ...toy('Sailfin'), prize: { type: 'tool', tool: 'ship', ship: 'sailfin' } }
+    holdBlueprints([shrine], [toy('Compiler'), plus, siren, ship])
     const m = await mountItemsAndBag()
     await m.press(/^BLUEPRINTS · 1$/)
-    await m.press(/^BUILT 2$/)
+    await m.press(/^BUILT 5$/)
     expect(m.says('WAITING TO BE TAKEN')).toBe(true)
-    const prize = rows(m).find((r) => r.props['data-prize'] !== undefined)!
+    const prizes = rows(m).filter((r) => r.props['data-prize'] !== undefined), prize = prizes.find((r) => textOf(r).includes('Compiler'))!
+    for (const name of ['Quarry Charge+', 'Voidsiren', 'Sailfin']) {
+      const earned = textOf(prizes.find((r) => textOf(r).includes(name))!)
+      expect(earned, name).toContain('from its own recipe')
+      expect(earned, name).not.toContain('starter')
+    }
     expect(textOf(prize)).toContain('Compiler')
     expect(textOf(prize)).toContain('by a starter recipe')
     expect(under(prize, (n) => n.type === 'button').map(textOf)).toEqual(['TAKE'])

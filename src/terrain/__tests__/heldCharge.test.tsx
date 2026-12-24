@@ -21,6 +21,7 @@ vi.mock('../../scene/ShardMesh', () => ({ ShardMesh: () => null }))
 vi.mock('../../scene/shardLight', () => ({ ShardLights: () => null }))
 vi.mock('../../lib/blueprint/quarryModel', () => ({
   QUARRY_BOX: { min: [-2.08, -3, -2.32], max: [2.08, 3.6, 1.61] },
+  QUARRY_FRAMES: { charge: { box: { min: [-2.08, -3, -2.32], max: [2.08, 3.6, 1.61] }, lamp: [0, 3.5, 0] }, plus: { box: { min: [-2.08, -3, -2.32], max: [2.08, 3.6, 1.61] }, lamp: [0, 3.5, 0] } },
   quarryArmedModel: async () => null,
   useQuarryModel: () => ({ shards: [] }),
 }))

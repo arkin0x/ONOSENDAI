@@ -230,6 +230,11 @@ export interface ShareHost {
   active: () => boolean
   /** Fold a chunk's log into its layer on the device (before it is published), other tabs' changes with it. Resolves to its count of changes as folded (chunkStore.ts KeptShare `n`), where it is stored. */
   fold: (key: string) => Promise<number | undefined | void>
+  /**
+   * Whether what this device keeps of a chunk is in its blocks here, read again if it was not: no layer goes out before,
+   * or it would take the place of the one published with those blocks in it. 'newer': this build cannot read them.
+   */
+  read?: (key: string) => Promise<'yes' | 'no' | 'newer'>
   /** A chunk's drawn blocks changed: draw it again (and load it, when it is not). */
   redisplay: (key: string) => void
   /** Take these cells (cell to value) as your own in a chunk, kept on the device: another key's blocks a new key started from (§5.6). */
@@ -659,7 +664,8 @@ async function rowOf(s: Session, key: string, wait = true): Promise<ShareRow> {
  */
 async function freshRow(s: Session, key: string): Promise<ShareRow> {
   const row = await rowOf(s, key)
-  await rereadRow(key)
+  // Not read: what was published here is not known, and a version made without it would undo it.
+  if (!(await rereadRow(key)) && db()) throw new Held('Sharing again soon.')
   return s.rows.get(key) ?? row
 }
 
@@ -1162,7 +1168,9 @@ function owedChunks(s: Session): Promise<Set<string>> {
   let p = owedIn.get(s)
   if (!p) {
     const d = db(), from = owedRowKey(s.owner, '')
-    p = d ? request(d.transaction([META], 'readonly').objectStore(META).getAllKeys(IDBKeyRange.bound(from, `${from}~`))).then((ks) => new Set(ks.map((k) => String(k).slice(from.length))), () => new Set<string>()) : Promise.resolve(new Set<string>())
+    // Storage has not opened: asked again once it has.
+    if (!d) return Promise.resolve(new Set())
+    p = request(d.transaction([META], 'readonly').objectStore(META).getAllKeys(IDBKeyRange.bound(from, `${from}~`))).then((ks) => new Set(ks.map((k) => String(k).slice(from.length))), () => new Set<string>())
     owedIn.set(s, p)
   }
   return p
@@ -1347,6 +1355,8 @@ function unsettled(s: Session, key: string): boolean {
 async function letGoNow(s: Session, key: string): Promise<void> {
   // Heard, but whether a layer signed as yours is yours is not known yet: nothing is settled or let go on that.
   if (s.unsure.has(key) || !builderKnown(s.owner)) return
+  // Nor on blocks drawn without what this device keeps of them, or a bag not read yet.
+  if ((await host?.read?.(key) ?? 'yes') !== 'yes' || s.closed) return
   await settleOwed(s, key).catch(() => undefined)
   if (!s.others.get(key)?.layers.some((l) => l.author === s.owner) && !s.rows.get(key)?.taken.length) return
   const row = await rowOf(s, key)
@@ -2149,22 +2159,40 @@ async function hearFirst(s: Session, key: string, base: ChunkBase): Promise<void
   await letGo(s, key)
 }
 
-/** A chunk's row as stored now, into this tab's: another tab of this device changed the chunk. `after`: what this tab changed in the explicit cells and has not stored yet, over it. */
-export async function rereadRow(key: string): Promise<void> {
+/** A chunk's row as stored now, into this tab's: another tab of this device changed the chunk. What this tab changed and has not stored yet is over it. False when it was not read. */
+export async function rereadRow(key: string): Promise<boolean> {
   const s = sessionFor()
   const d = db()
-  if (!s || !d || !s.rows.has(key)) return
+  if (!s || !d || !s.rows.has(key)) return false
   try {
     const [mine, pub] = await readRow(d, s.owner, key)
     const have = s.rows.get(key)
-    if (!have || s.closed) return
+    if (!have || s.closed) return false
     const now = { explicit: new Set(mine.explicit), carried: new Set(mine.carried), taken: new Map(mine.taken.map((t) => [t[0], t])), knew: new Map(mine.knew) }
     for (const e of host?.unstored?.(key) ?? []) noteEdit(e, now)
     // Whether it waits stays this tab's own: the tab that changed it shares it. Here it is drawn as of now (viewOf).
     if (mine.dirty) s.unshared.set(key, Math.floor(current().now() / 1000))
     else s.unshared.delete(key)
     s.rows.set(key, { ...have, ...(pub.createdAt > have.createdAt ? pub : {}), explicit: [...now.explicit], carried: [...now.carried], taken: [...now.taken.values()], knew: [...now.knew] })
-  } catch { /* as this tab has it */ }
+    return true
+  } catch { return false /* as this tab has it */ }
+}
+
+/**
+ * Storage opened after all, and what the field changed meanwhile is in it (store/useTerrain.ts). The rows read before
+ * that say nothing of what was kept: a chunk on screen reads its own again as it is built, any other the next time it
+ * is asked for.
+ */
+export function fieldKept(onScreen: (key: string) => boolean): void {
+  const s = sessionFor()
+  if (!s) return
+  for (const key of [...s.rows.keys()]) if (!onScreen(key)) { s.rows.delete(key); s.loading.delete(key) }
+  // Which layers are this device's own was not known: your other devices are heard again before anything is settled on their word.
+  s.stacked.clear()
+  s.unsure.clear()
+  s.heardAt.clear()
+  owedIn.delete(s)
+  if (host?.active()) void terrainOpened()
 }
 
 async function publishChunk(s: Session, key: string): Promise<void> {
@@ -2179,6 +2207,8 @@ async function publishChunk(s: Session, key: string): Promise<void> {
   if (!s.crewKept) throw new Held('Sharing again soon.')
   // Named again on your next move (checkRename): until then, as before the first naming.
   if (renameOwed(s.owner, d.now())) throw new Held('Shared after your next move.')
+  const read = await host?.read?.(key) ?? 'yes'
+  if (read !== 'yes') throw new Held(read === 'newer' ? NEWER_NEEDED : 'Sharing again soon.')
   await hearFirst(s, key, slot.base)
   if (s.closed) return
   if (!f.slot(key)?.own) { s.waiting.delete(key); return }

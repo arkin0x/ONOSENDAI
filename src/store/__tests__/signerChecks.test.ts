@@ -154,6 +154,8 @@ describe('a stored chain is checked once a session (review of #236, item 2)', ()
     await S().useExtension()
     expect(S().loginError).toBeNull()
     expect(S().events).toHaveLength(stored.length)
+    // The check is not part of the switch: one that starts goes on after it, and a move waits for its end (confirmHeadNow).
+    await S().confirmHeadNow()
     expect(mine()).toBe(0)
   })
 })

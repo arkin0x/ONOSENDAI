@@ -26,8 +26,8 @@ import type { BlueprintCard } from './blueprintDb'
 import { arrangementFrom } from './arrangement'
 import { cellsFromBytes, fromBase64, readRecord, type Arrangement, type Prize } from './format'
 import { keyOf } from './keyClient'
-import { COMPILER_RECIPE, MISSILE_BATTERY_RECIPE, MISSILE_RECIPE, QUARRY_CHARGE_RECIPE, SALVAGE_1_RECIPE, SALVAGE_2_RECIPE, SALVAGE_3_RECIPE, SWARM_POD_RECIPE, sameArrangement } from './recipes'
-import { AURORA_NAME, BATTERY_NAME, MISSILE_NAME, POD_NAME, QUARRY_NAME, SALVAGE_CARD_IDS, SALVAGE_KEYS, VOIDSIREN_CARD_ID } from './gameCard'
+import { COMPILER_RECIPE, MISSILE_BATTERY_RECIPE, MISSILE_RECIPE, QUARRY_CHARGE_RECIPE, QUARRY_PLUS_COUNT, QUARRY_PLUS_RECIPE, SALVAGE_1_RECIPE, SALVAGE_2_RECIPE, SALVAGE_3_RECIPE, SWARM_POD_RECIPE, sameArrangement } from './recipes'
+import { AURORA_NAME, BATTERY_NAME, MISSILE_NAME, POD_NAME, QUARRY_NAME, QUARRY_PLUS_CARD_ID, QUARRY_PLUS_LOOKUP, QUARRY_PLUS_NAME, SALVAGE_CARD_IDS, SALVAGE_KEYS, VOIDSIREN_CARD_ID } from './gameCard'
 import { SALVAGE_TIERS, salvageName } from '../salvage/salvage'
 import { flareOf } from '../flare/flareRecipe'
 import { AURORA_RECIPE } from '../aurora/auroraRecipe'
@@ -99,7 +99,8 @@ export const gameBuilds = (): ReadonlyArray<GameBuild> => {
 
 /**
  * The game's recipes that are told only once their own card is held: Salvage's three, which come one at a time
- * (gameBlueprint.ts SALVAGE_GIFTS), and the Voidsiren's, which comes with a Voidpearl (VOIDSIREN_GIFT). The smash
+ * (gameBlueprint.ts SALVAGE_GIFTS), the Voidsiren's, which comes with a Voidpearl (VOIDSIREN_GIFT), and the Quarry
+ * Charge+'s, which comes with the hundredth charge placed (QUARRY_PLUS_GIFT). The smash
  * compiles them for anyone (smash.ts), but nothing names one or warns about one until its card is held
  * (cardBuildsOf): a build of one not found yet looks like any build at all. `prize` is what it makes, under `lookup`.
  */
@@ -109,6 +110,7 @@ export const CARD_BUILDS: ReadonlyArray<GameBuild & { cardId: string; lookup: st
     lookup: SALVAGE_KEYS[tier].lookup, prize: { type: 'tool' as const, tool: 'salvage' as const, tier },
   })),
   { name: VOIDSIREN_NAME, one: 'Voidsiren', cardId: VOIDSIREN_CARD_ID, arrangement: VOIDSIREN_RECIPE, lookup: VOIDSIREN_LOOKUP, prize: { type: 'tool', tool: 'voidsiren' } },
+  { name: QUARRY_PLUS_NAME, makes: QUARRY_PLUS_NAME, one: QUARRY_PLUS_NAME, cardId: QUARRY_PLUS_CARD_ID, arrangement: QUARRY_PLUS_RECIPE, lookup: QUARRY_PLUS_LOOKUP, prize: { type: 'tool', tool: 'quarry-charge-plus', count: QUARRY_PLUS_COUNT } },
 ]
 
 /** The ones of CARD_BUILDS whose card the player holds, as builds they know. */

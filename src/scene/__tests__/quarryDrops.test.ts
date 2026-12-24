@@ -13,7 +13,7 @@ import { InstancedMesh } from 'three'
 import { DropField, secondsOf } from '../quarryDrops'
 import type { Flight } from '../../store/quarryHoming'
 import { COUNTDOWN, DIGIT_SIZE, DIGIT_SIZE_FINAL, digitSize } from '../QuarryFx'
-import { BLAST_HALF, BLAST_SIDE, DROP_FADE_MS, DROP_LIFE_MS, FUSE_BEEPS, FUSE_FINAL_MS, FUSE_MS, HOME_ACCEL, HOME_MAX_SPEED, HOME_REDUCED_MS, beepTimes, blastCells, blinkLit, bodyAt, dropLevel, makeDrop, secondsLeft, stepCells, tidyDrops, type Drop } from '../../lib/terrain/quarry'
+import { BLAST_SIDE, DROP_FADE_MS, DROP_LIFE_MS, FUSE_BEEPS, FUSE_FINAL_MS, FUSE_MS, HOME_ACCEL, HOME_MAX_SPEED, HOME_REDUCED_MS, beepTimes, blastCells, blinkLit, bodyAt, dropLevel, makeDrop, secondsLeft, stepCells, tidyDrops, type Drop } from '../../lib/terrain/quarry'
 import { afterFirst } from '../../test/leastOf'
 
 const post = <T>(s: inspector.Session, method: string, params?: object): Promise<T> =>
@@ -44,8 +44,8 @@ describe('the rules', () => {
     for (let a = 0; a < 3; a++) {
       const v = cells.map((c) => c[a])
       const at = [10, -4, 3][a]
-      expect(Math.min(...v)).toBe(at - BLAST_HALF)
-      expect(Math.max(...v)).toBe(at + BLAST_HALF)
+      expect(Math.min(...v)).toBe(at - (BLAST_SIDE - 1) / 2)
+      expect(Math.max(...v)).toBe(at + (BLAST_SIDE - 1) / 2)
     }
   })
 

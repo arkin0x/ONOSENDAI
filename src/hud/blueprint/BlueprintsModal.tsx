@@ -58,7 +58,7 @@ import { formatAgo, formatStamp } from '../../lib/time'
 import { blueprintSeenAs, isNewBlueprint } from '../../lib/itemsSeen'
 import type { BlueprintCard, ToyRow } from '../../lib/blueprint/blueprintDb'
 import { takeToy } from '../../lib/blueprint/smashRun'
-import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, isGameCard, makesOf, isAuroraPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPrize, isSalvagePrize, isVoidsirenPrize, toolWhat, toolsFirst } from '../../lib/blueprint/gameCard'
+import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, isGameCard, makesOf, isAuroraPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPlusPrize, isQuarryPrize, isSalvagePrize, isVoidsirenPrize, toolWhat, toolsFirst } from '../../lib/blueprint/gameCard'
 import { flareModel } from '../../lib/flare/flareModel'
 import { quarryModelNow, useQuarryModel } from '../../lib/blueprint/quarryModel'
 import { podModelNow, usePodModel } from '../../lib/blueprint/podModel'
@@ -366,6 +366,7 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
 /** A prize's model, when it is a shard. */
 function prizeModel(toy: ToyRow): ReturnType<typeof fromPayload> | null {
   if (isQuarryPrize(toy.prize)) return quarryModelNow()
+  if (isQuarryPlusPrize(toy.prize)) return quarryModelNow('rest', 'plus')
   if (isPodPrize(toy.prize)) return podModelNow()
   if (isAuroraPrize(toy.prize)) return auroraModelNow()
   if (isFlarePrize(toy.prize)) return flareModel(toy.prize.block)
@@ -378,11 +379,12 @@ function prizeModel(toy: ToyRow): ReturnType<typeof fromPayload> | null {
 export function PrizeRow({ toy }: { toy: ToyRow }): JSX.Element {
   // The Quarry Charge's model is read on first use: drawn once it is in (quarryModel.ts).
   const quarry = useQuarryModel(isQuarryPrize(toy.prize))
+  const quarryPlus = useQuarryModel(isQuarryPlusPrize(toy.prize), 'rest', 'plus')
   // The Swarm Pod's Hex Hive the same way (podModel.ts).
   const pod = usePodModel(isPodPrize(toy.prize))
   // And the Aurora's Sky Projector (lib/aurora/auroraModel.ts).
   const aurora = useAuroraModel(isAuroraPrize(toy.prize))
-  const shard = useMemo(() => prizeModel(toy), [toy, quarry, pod, aurora])
+  const shard = useMemo(() => prizeModel(toy), [toy, quarry, quarryPlus, pod, aurora])
   const [refusal, setRefusal] = useState<string | null>(null)
   const tool = toy.prize.type !== 'sno'
   return (
@@ -393,7 +395,7 @@ export function PrizeRow({ toy }: { toy: ToyRow }): JSX.Element {
       <span className="item__line held__line">
         <span className="item__name" title={toy.name}>{toy.name}</span>
         <span className="item__meta held__meta">
-          <span className="held__src">by {toy.maker === 'game' ? 'a starter recipe' : <Who pubkey={toy.maker} />}</span>
+          <span className="held__src">{isQuarryPlusPrize(toy.prize) || isVoidsirenPrize(toy.prize) || isShipPrize(toy.prize) ? 'from its own recipe' : <>by {toy.maker === 'game' ? 'a starter recipe' : <Who pubkey={toy.maker} />}</>}</span>
           <span className="held__age">{' · built '}<span title={formatStamp(toy.made)}>{formatAgo(toy.made)}</span></span>
         </span>
         <span className="bp-items__settings">{tool ? toolWhat(toy.prize) : 'A shard. TAKE puts it in OTHER LOOT.'}</span>

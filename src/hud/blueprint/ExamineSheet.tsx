@@ -469,7 +469,8 @@ export function ExamineSheet({ bp, maker, onClose, keep, steps }: { bp: ExamineB
     return TILE_IMAGES.onLoad(() => { paintAllRef.current(performance.now(), false); runRef.current() })
   }, [reduced, view])
 
-  useEffect(() => () => { if (raf.current) cancelAnimationFrame(raf.current) }, [])
+  // The frame is forgotten as well as cancelled: mounted again, the clock asks for a new one.
+  useEffect(() => () => { if (raf.current) cancelAnimationFrame(raf.current); raf.current = 0 }, [])
 
   const replay = (): void => {
     start.current = performance.now()

@@ -27,6 +27,9 @@ export const RUSTBAND = 5
 export const CINDERROCK = 7
 export const FERROVEIN = 40
 export const GLOWCORE = 42
+export const DRIFTSILT = 3
+export const MOSSVEIL = 4
+export const LUMENWOOD = 13
 export const FROSTSHALE = 6
 export const PRISMITE = 8
 export const BASALTINE = 9
@@ -67,6 +70,20 @@ export const QUARRY_CHARGE_RECIPE: Arrangement = arrangementFrom([
 
 /** How many Quarry Charges one compile of its recipe gives (DECK-0010 §8.5: its prize's count). */
 export const QUARRY_CHARGE_COUNT = 7
+
+/**
+ * The Quarry Charge+ (owner, 2026-12-24): the Quarry Charge's cross of seven, unchanged, in the middle of a full cube of
+ * 27. Mossveil on its 8 corners, Lumenwood on its 4 upright edges, Driftsilt on the 8 that lie. Its facing and its
+ * mirrors are the cross's own. Two layers alike below and above, and the middle one; each lists its rows from -Z to +Z, a
+ * row reading -X to +X.
+ */
+const PLUS_KEY: Record<string, number> = { M: MOSSVEIL, D: DRIFTSILT, L: LUMENWOOD, U: UMBERSLATE, R: RUSTBAND, F: FERROVEIN, C: CINDERROCK }
+const PLUS_LAYERS: readonly (readonly string[])[] = [['MDM', 'DUD', 'MDM'], ['LRL', 'RFC', 'LRL'], ['MDM', 'DUD', 'MDM']]
+export const QUARRY_PLUS_RECIPE: Arrangement = arrangementFrom(PLUS_LAYERS.flatMap((rows, y) => rows.flatMap((row, z) =>
+  [...row].map((ch, x) => ({ at: [x, y, z] as [number, number, number], id: PLUS_KEY[ch] })))))!
+
+/** How many one compile of its recipe gives. */
+export const QUARRY_PLUS_COUNT = 7
 
 /**
  * The swarm pod's arrangement (owner, 2026-12-14, v2: POD-BLUEPRINT-v2), in world axes: 11 wide (X) by 4 tall (Y) by

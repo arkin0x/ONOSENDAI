@@ -23785,7 +23785,7 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   text-overflow: ellipsis;
 }
 .badges__row--later .badges__name { color: rgba(255, 255, 255, 0.6); }
-.badges__goal { font-size: 11px; line-height: 1.4; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9); }
+.badges__goal, .feats__goal { font-size: 11px; line-height: 1.4; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9); }
 .badges__row--earned .badges__goal { color: rgba(255, 255, 255, 0.86); }
 .badges__row--later .badges__goal { color: rgba(255, 255, 255, 0.6); }
 .badges__prize {
@@ -23799,6 +23799,51 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .badges__prize svg { flex: none; color: var(--bp-mark, #f47000); }
 .badges__row--later .badges__prize { color: rgba(255, 255, 255, 0.55); }
 .badges__date { flex: none; font-family: var(--mono); font-size: 10px; letter-spacing: 0.06em; color: rgba(255, 255, 255, 0.82); font-variant-numeric: tabular-nums; }
+/* FEATS (hud/FeatsPanel.tsx): the badges outside the ladder, in their own group under its rows: the app's violet
+   (--sidestep) where the ladder has gold. A feat with no tier yet is dimmed as a later rung is. The tier points are
+   drawn over the picture, on its own 64-unit grid. The number is one mono line, so a row never changes height. */
+/* The switch (hud/BadgesPanel.tsx BagBadges): BADGES and FEATS side by side on the heading's one line, in its height,
+   each a word and its count over a line: gold or violet and bright for the list shown, quiet for the other. The tap
+   reaches past the line's 22 px above and below it, without moving anything. */
+.bagbadges__switch { gap: 12px; color: #fff; }
+.bagbadges__tab {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 0;
+  padding: 0 1px;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid rgba(200, 245, 255, 0.16);
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.bagbadges__tab::after { content: ''; position: absolute; inset: -9px -4px; }
+.bagbadges__tab .bagbadges__word, .bagbadges__tab .codex__count { color: rgba(255, 255, 255, 0.55); white-space: nowrap; }
+.bagbadges__tab.is-on .bagbadges__word, .bagbadges__tab.is-on .codex__count { color: #fff; }
+.bagbadges__tab--badges.is-on { border-bottom-color: #ffd84d; box-shadow: inset 0 -1px 0 #ffd84d; }
+.bagbadges__tab--feats.is-on { border-bottom-color: #c07dff; box-shadow: inset 0 -1px 0 #c07dff; }
+.bagbadges__tab:focus-visible { outline: 1px solid var(--accent); outline-offset: 3px; }
+.bagbadges__word { position: relative; }
+.notif__dot.bagbadges__dot { top: -3px; right: -9px; width: 6px; height: 6px; }
+.feats__row { --border-c: rgba(192, 125, 255, 0.18); }
+.feats__row--earned { --border-c: rgba(192, 125, 255, 0.4); }
+.feats__medal { position: relative; }
+.feats__points { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.feats__row--earned .feats__medal .badges__art { filter: drop-shadow(0 0 4px rgba(192, 125, 255, 0.5)); }
+.feats__medal--none { filter: grayscale(1) brightness(0.5); }
+.feats__row--earned .feats__goal { color: rgba(255, 255, 255, 0.86); }
+.feats__row--none .badges__name, .feats__row--none .feats__goal { color: rgba(255, 255, 255, 0.6); }
+.feats__count { font-family: var(--mono); font-size: 10px; letter-spacing: 0.06em; color: rgba(255, 255, 255, 0.82); font-variant-numeric: tabular-nums; }
+.feats__row--none .feats__count { color: rgba(255, 255, 255, 0.55); }
 .badges__next { flex: none; color: var(--accent); border-color: rgba(0, 229, 255, 0.6); }
 /* BADGES' button on the bag's title line: the dot while a badge is new, on its corner as the notices' bell has it. */
 .notif__dot.terrain-sheet__icondot { top: -4px; right: -4px; width: 8px; height: 8px; }

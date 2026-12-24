@@ -110,6 +110,7 @@ import { blastChunkBases, exactOffset } from '../lib/terrain/quarry'
 import './terrainShareLive'
 import { noteMining } from './miningStats'
 import { noteDug, stayWallFor } from '../terrain/stayLock'
+import { rareKindsIn, sweptBy } from '../lib/feats/ground'
 import { flushInventorySoon, loadedInventory, noteInventory, nudgeInventory, onInventoryMerged, syncedInventory } from './inventorySync'
 import { LOOK_LINGER_MS, lookCentre, lookKeeps, lookRing, type LookHeld } from '../terrain/lookCentre'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
@@ -777,7 +778,7 @@ async function claimChunk(key: string, choice: 'survey' | 'develop', taken?: () 
     clearWalker(s, key)
     // A develop is its own count: never a survey in the MINING numbers, nor the tour's "surveyed".
     if (at.revision === OPEN_GROUND) noteMining({ type: 'develop', chunk: key }, s.owner)
-    else { count('surveyed'); noteMining({ type: 'survey', chunk: key }, s.owner) }
+    else { count('surveyed'); noteMining({ type: 'survey', chunk: key, rare: rareKindsIn(slot.generated) }, s.owner) }
     useTerrain.getState().say(at.revision === OPEN_GROUND ? DEVELOPED_WORDS : 'Terrain revealed from cyberspace\'s structure.')
   } catch {
     s.surveyedKeys.delete(key)
@@ -888,6 +889,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const was = yours > EMPTY ? kindId(yours) : EMPTY
     record(s, change, was <= EMPTY || was === 255 ? null : [was, 1])
     noteDug(s.owner, change.chunk)
+    noteSweeps(s, [change])
     count('mined')
     noteMining({ type: 'mine', kind: kindId(id) }, s.owner)
     // Your own block taken out: its sound (lib/sfx.ts gates it), a rare tier's in place of the clink when the block
@@ -1255,6 +1257,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const gone = new Map<string, number[]>()
     // The cells the grant's strikes destroyed, kept apart: their rows are tagged, so the device stays held (review of 475faa81).
     const goneGrant = new Map<string, number[]>()
+    const mined: Change[] = []
     for (const { at: c, loose } of cells) {
       const id = s.world.blockCs(c[0], c[1], c[2])
       if (id <= EMPTY) continue
@@ -1270,6 +1273,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       if (!change) continue
       changes.push(change)
       noteDug(s.owner, change.chunk)
+      // CLEAN SWEEP: a missile is your tool as the hammer and the charge are. Never the grant's strikes, which count in no stat.
+      if (!left && !grant) mined.push(change)
       if (left) {
         const k = kindId(id)
         out.push({ at: [c[0], c[1], c[2]], id, carry: k === 255 ? 0 : k, loose, natural: false, test: true })
@@ -1287,6 +1292,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     }
     const first = recordMany(s, changes)
     if (first) takenFirst.set(out, first)
+    noteSweeps(s, mined)
     for (const [chunk, list] of gone) noteDestroyed(s, chunk, list)
     for (const [chunk, list] of goneGrant) noteDestroyed(s, chunk, list, true)
     return out
@@ -1323,6 +1329,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     }
     const first = recordMany(s, changes)
     if (first) takenFirst.set(out, first)
+    noteSweeps(s, changes)
     return out
   },
 
@@ -1348,6 +1355,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     // All of it or none: a group another tab took a block of meanwhile is no longer the group that was struck.
     const first = recordMany(s, changes, undefined, true, also)
     if (first) takenFirst.set(cells, first)
+    // No sweep: a smash spends its blocks, it does not mine them (CLEAN SWEEP counts what your tools mined).
     return null
   },
 
@@ -1623,6 +1631,23 @@ async function store(s: TerrainSession, fresh: ReadonlyMap<string, PendingChange
   useTerrain.setState({ waiting: countWaiting(s) })
   for (const chunk of again) await reread(s, chunk).catch(() => undefined)
   return refused
+}
+
+/**
+ * CLEAN SWEEP (lib/feats/ground.ts sweptBy): after your own tool's digging is recorded (a mine, a Quarry Charge's
+ * blast, a missile's strike; never a smash, which spends blocks without mining them), each chunk
+ * it left mined out is told once to MINING's listeners (store/useFeats.ts counts a chunk once). One scan a chunk at
+ * most, and only when a block of the ground itself was dug.
+ */
+function noteSweeps(s: TerrainSession, changes: readonly Change[]): void {
+  const done = new Set<string>()
+  for (const change of changes) {
+    if (change.id !== EMPTY || done.has(change.chunk)) continue
+    const slot = s.world.slotByKey(change.chunk)
+    if (!slot?.generated || slot.generated[change.cell] !== change.was) continue
+    done.add(change.chunk)
+    if (sweptBy(slot, change.cell, change.was)) noteMining({ type: 'sweep', chunk: change.chunk }, s.owner)
+  }
 }
 
 /** Record a change: the log in memory and on the device, the layer folded when the log is long. */

@@ -8991,6 +8991,11 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .hyperbar--toast .hyperbar__label {
   color: var(--accent);
 }
+/* Its second line as bright as the words of the card under it (hud/blueprint/unlock.css), to read over the scene (2026-12-22). */
+.hyperbar--toast .hyperbar__meta {
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 6px rgba(0, 0, 0, 0.7);
+}
 
 /* The breath is the chamfer's line, never brighter than the line it had (0.6): a glow would be clipped at the plate's
    edge. Still with reduced motion. */

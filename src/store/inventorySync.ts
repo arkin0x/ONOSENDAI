@@ -491,11 +491,26 @@ export function givingPrize(key: string, give: () => void): void {
   try { give() } finally { giving = null }
 }
 
+/** Prizes given while what they were made of is not stored yet: recorded with it, and until then as good as never given on this device (store/useTerrain.ts noteBag). */
+const heldPrizes = new Map<string, { saved: Promise<void>; free: () => void }>()
+export function holdPrize(key: string): void {
+  if (heldPrizes.has(key)) return
+  let free = (): void => {}
+  const saved = new Promise<void>((r) => { free = r })
+  heldPrizes.set(key, { saved, free })
+}
+/** One held until now, recorded with its note. */
+export function recordHeldPrize(owner: string, key: string, delta: InventoryDelta): void {
+  givingPrize(key, () => noteDelta(owner, delta))
+  heldPrizes.get(key)?.free()
+  heldPrizes.delete(key)
+}
+
 /** Whether a prize was given into this identity's inventory: `stored` on this device, only `here` in this tab so far, `no`, or `unread` when what is stored cannot be read just now. */
 export function prizeNoted(me: string, key: string): 'stored' | 'here' | 'no' | 'unread' {
   if (!isPubkey(me)) return 'no'
   if (storedFor(me, deps)?.given?.includes(key)) return 'stored'
-  if (localFor(me).given?.includes(key)) return 'here'
+  if (heldPrizes.has(key) || localFor(me).given?.includes(key)) return 'here'
   return deps.blind() ? 'unread' : 'no'
 }
 
@@ -509,6 +524,7 @@ const KEEP_AGAIN_MS = 5000
 const KEEP_TRIES = 12
 /** Whether what a prize gave is stored, tried again for a minute; true at once when it gave nothing to store. */
 export async function prizeKept(me: string, key: string): Promise<boolean> {
+  await heldPrizes.get(key)?.saved
   if (prizeNoted(me, key) !== 'here' || !deps.storage) return true
   await inventorySettled(me)
   for (let n = 0; prizeNoted(me, key) !== 'stored'; n++) {
@@ -555,10 +571,23 @@ function withOwn(l: InventoryLocal, inv: Inventory): Inventory {
  * blocks that count toward the next Salvage recipe (lib/salvage/salvage.ts).
  */
 export function noteInventory(owner: string, prev: Inventory, next: Inventory, salvaged: readonly SalvagedAt[] = [], tied?: Tied): Inventory {
-  const D = deps
-  if (!isPubkey(owner)) return next
   const delta = deltaOf(prev, next)
-  if (emptyDelta(delta)) return next
+  if (!isPubkey(owner) || emptyDelta(delta)) return next
+  noteDelta(owner, delta, salvaged, tied)
+  const local = localFor(owner)
+  return withOwn(local, drives(local) ? heldAfter(next, local.rec, delta) : next)
+}
+
+/** The prize being given now (givingPrize). */
+export const prizeGiven = (): string | null => giving
+
+/** Whether the record says what the bag of `owner` holds. */
+export const recordDrives = (owner: string): boolean => isPubkey(owner) && drives(localFor(owner))
+
+/** Gains and spends recorded as this device's (noteInventory). */
+export function noteDelta(owner: string, delta: InventoryDelta, salvaged: readonly SalvagedAt[] = [], tied?: Tied): void {
+  const D = deps
+  if (!isPubkey(owner) || emptyDelta(delta)) return
   const nowS = Math.floor(D.now() / 1000)
   const important = gainedCrafted(delta), prize = giving
   // Worked out from the record as stored then, so two tabs never count into the same place.
@@ -572,8 +601,6 @@ export function noteInventory(owner: string, prev: Inventory, next: Inventory, s
   if (onlyMissileSpend(delta) || (!important && !prize && batching(owner, D))) changeSoon(owner, f, D)
   else void change(owner, f, D)
   if (useInventorySync.getState().enabled && owner === D.self()) schedule(important ? OWN_QUIET_MS : QUIET_MS)
-  const local = localFor(owner, D)
-  return withOwn(local, drives(local) ? heldAfter(next, local.rec, delta) : next)
 }
 
 /**
@@ -1084,6 +1111,7 @@ export function resetInventorySync(): void {
   failed.clear()
   aheadOf.clear()
   made = null
+  heldPrizes.clear()
   stored.clear()
   unstored.clear()
   landing.clear()

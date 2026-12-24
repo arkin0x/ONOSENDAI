@@ -121,6 +121,19 @@ export function targetDistance(gibsons: bigint): string {
 }
 
 /**
+ * Standing on a targeted place (owner's ruling, 2026-12-24): within PLACE_HERE gibsons of it, on the longest axis as
+ * its distance is told, its marker and the ship's pointer go away; from PLACE_AWAY they are back. Between the two it
+ * stays as it was, so it never flickers. The target itself stays on.
+ */
+export const PLACE_HERE = 3n, PLACE_AWAY = 4n
+export function placeReached(was: boolean, from: { x: bigint; y: bigint; z: bigint }, at: { x: bigint; y: bigint; z: bigint }): boolean {
+  const gap = (a: bigint, b: bigint): bigint => (a > b ? a - b : b - a)
+  const dx = gap(from.x, at.x), dy = gap(from.y, at.y), dz = gap(from.z, at.z)
+  const far = dx > dy ? (dx > dz ? dx : dz) : dy > dz ? dy : dz
+  return far <= PLACE_HERE ? true : far >= PLACE_AWAY ? false : was
+}
+
+/**
  * Whether the player chose this target, and as what: the saved chunk or place they set as the HUD target, or a player on their
  * targets list (the only targets whose id is a pubkey and that are not a `presence` marker). Everything else the HUD
  * marks was not chosen: Earth, YOU, someone in the sector, a flare standing for its lighter.

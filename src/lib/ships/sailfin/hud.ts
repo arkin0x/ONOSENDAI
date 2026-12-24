@@ -51,6 +51,20 @@ export const SHORT_TO = 580, SHORT_NEVER = 480
 export const SIDEWAYS = { h: 0.28, y: -0.32 }
 /** There the fins that say the target is above or below (the shader's uFin) are this much larger: the whole display is small. */
 export const SIDEWAYS_FIN = 1.4
+/**
+ * The wide display's panel, in its own heights. Wide enough for the target's kite lying at the arc's end with a fin
+ * outside it (markReach): at 3.2 the outer fin and the kite's point fell off the panel's edge (review of #1509).
+ */
+export const WIDE_RATIO = 3.6
+/**
+ * How far from the panel's middle, in its heights, the target's mark reaches when it lies at the arc's end: the kite on
+ * its side, the outer fin beyond it and the fin's soft shade. The numbers are the shader's own (the kite at RAD + 0.19,
+ * its point 0.06 long, the fin 0.092 out and 0.019 wide, both by uFin).
+ */
+export function markReach(half: number, fin = 1): number {
+  const kite = Math.sin(half) * (WAKE_RAD + 0.19)
+  return Math.max(kite + 0.06, kite + 0.092 + 0.019 * (fin - 1) + 0.019 * fin) + 0.02
+}
 
 /** `width`: the screen's width in CSS pixels, when known: upright, the arc's tips are then held between the throttle and JUMP. */
 export function sailfinHudLayout(aspect: number, layout: WakeLayout = WAKE_LAYOUT, width?: number): { wake: HudPanel; half: number; thin?: boolean; keel?: number; lift?: number; fin?: number } {
@@ -112,7 +126,7 @@ export function sailfinHudLayout(aspect: number, layout: WakeLayout = WAKE_LAYOU
   // arc's right end and then the fuel's line. Under SHORT_FROM px of height the display stands higher by SHORT_SHARE of
   // what is missing: whatever of it lies in the lowest SHORT_SHARE of the window keeps at least the room over the
   // controls that it has at SHORT_FROM. From SHORT_FROM up nothing moves.
-  const wake: HudPanel = { x: 0, y: -0.475, h: 0.34, depth: 2.4, ratio: 3.2, turn: 0 }
+  const wake: HudPanel = { x: 0, y: -0.475, h: 0.34, depth: 2.4, ratio: WIDE_RATIO, turn: 0 }
   let fin = 1
   if (width !== undefined && Number.isFinite(width) && width > 0) {
     const high = width / aspect
@@ -414,7 +428,7 @@ export function buildSailfinHud(layout: WakeLayout = WAKE_LAYOUT): SailfinHud | 
   const move = new Matrix4()
   const blend = { transparent: true, depthTest: false, depthWrite: false, side: DoubleSide, forceSinglePass: true, blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor } as const
   const uniforms: Record<string, IUniform> = {
-    uMove: { value: move }, face: { value: face }, uGain: { value: 0 }, uRatio: { value: 3.2 }, uHeading: { value: 0 }, uShare: { value: 0 }, uBurn: { value: 0 },
+    uMove: { value: move }, face: { value: face }, uGain: { value: 0 }, uRatio: { value: WIDE_RATIO }, uHeading: { value: 0 }, uShare: { value: 0 }, uBurn: { value: 0 },
     uSteps: { value: new Vector4() }, uStep: { value: 0 }, uTarget: { value: 0 }, uShow: { value: 0 }, uAbove: { value: 0 }, uFin: { value: 1 }, uFuel: { value: 1 }, uLow: { value: 0 }, uSwell: { value: 0 }, uHalf: { value: 0.384 }, uThin: { value: 0 }, uKeel: { value: 0.11 },
   }
   const geo = new BufferGeometry()

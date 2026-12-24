@@ -6,7 +6,7 @@
  * with a throwaway key; every socket is answered here. A ship not on the bar is left out and said so.
  *
  * Usage: start the dev server, then node scripts/target-places-shots.mjs [http://localhost:5311/] [out dir]
- * ONLY=412x915 for one size; PART=list,overlay,clash,sailfin for some of it. The Skiff only when PART asks for it.
+ * ONLY=412x915 for one size; PART=list,overlay,clash,here,sailfin for some of it; 360x740 only when ONLY asks. The Skiff only when PART asks for it.
  */
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
@@ -15,13 +15,14 @@ import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 const URL = (process.argv[2] ?? 'http://localhost:5311/').replace(/\/?$/, '/')
 const OUT = process.argv[3] ?? '/tmp/target-places-shots'
 mkdirSync(OUT, { recursive: true })
-const PARTS = (process.env.PART ?? 'list,overlay,clash,sailfin').split(',')
+const PARTS = (process.env.PART ?? 'list,overlay,clash,here,sailfin').split(',')
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 const SCREENS = [
   { name: '412x915', viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 },
   { name: '915x412', viewport: { width: 915, height: 412 }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 },
   { name: '1440x900', viewport: { width: 1440, height: 900 }, hasTouch: false, isMobile: false, deviceScaleFactor: 1 },
-].filter((s) => (process.env.ONLY ? process.env.ONLY.split(',').includes(s.name) : true))
+  { name: '360x740', viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, deviceScaleFactor: 1, asked: true },
+].filter((s) => (process.env.ONLY ? process.env.ONLY.split(',').includes(s.name) : !s.asked)).map(({ asked, ...s }) => s)
 let bad = 0, sent = 0
 const check = (screen, what, ok, extra = '') => { if (!ok) bad++; console.log(`[${screen}] ${ok ? 'ok  ' : 'FAIL'} ${what}${extra ? ` ${extra}` : ''}`) }
 
@@ -109,7 +110,9 @@ for (const screen of SCREENS) {
   })
   const frameOnce = async () => {
     const M = []
-    let was = ''
+    // What stands in the projector's table now is an older reading (the last probe's, at the same distance).
+    const old = await seen()
+    let was = old ? `${old.vx},${old.vy},${old.vz}` : ''
     for (const axis of [[4096, 0, 0], [0, 4096, 0], [0, 0, 4096]]) {
       await place(axis, 'PROBE')
       // Until the projector has written this very place: the right distance, and not the reading before it.
@@ -137,8 +140,19 @@ for (const screen of SCREENS) {
     const t = (turn * Math.PI) / 180, a = (above * Math.PI) / 180
     const cam = [Math.sin(t) * Math.cos(a), Math.sin(a), -Math.cos(t) * Math.cos(a)]
     const off = M.map((col) => Math.round((col[0] * cam[0] + col[1] * cam[1] + col[2] * cam[2]) * far))
+    // Until the projector's record of it stands still at the new place (a slow machine draws few frames).
+    const key = (r) => (r ? `${r.vx.toFixed(4)},${r.vy.toFixed(4)},${r.vz.toFixed(4)},${r.d}` : '')
+    const before = key(await seen())
     await place(off, nickname); await page.waitForTimeout(900)
-    return seen()
+    let last = await seen()
+    for (let i = 0; i < 16; i++) {
+      await page.waitForTimeout(400)
+      const next = await seen()
+      const still = key(next) === key(last)
+      last = next
+      if (still && key(next) !== before) break
+    }
+    return last
   }
   const label = () => page.evaluate(() => { const m = document.querySelector('.target[data-target="starred-place"], .target[data-target="starred-chunk"]'); return m ? { id: m.getAttribute('data-target'), mode: m.getAttribute('data-mode'), name: m.querySelector('.target__label')?.textContent, dist: m.querySelector('.target__dist')?.textContent, box: (() => { const r = m.querySelector('.target__body').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right)] })() } : null })
 
@@ -225,6 +239,20 @@ for (const screen of SCREENS) {
     await page.waitForTimeout(500)
   }
 
+  // Standing on the targeted place: no marker, the target still on; a few gibsons off, the marker is back.
+  const marked = () => page.evaluate(async () => ({ marker: !!document.querySelector('.target[data-target="starred-place"]'), target: (await import('/src/store/starredChunks.ts')).useStarredChunks.getState().place }))
+  if (M && PARTS.includes('here')) {
+    await place([0, 0, 0], 'THE WELL'); await page.waitForTimeout(1200)
+    let m = await marked()
+    check(name, 'standing on the targeted place: no marker, and it is still the target', !m.marker && !!m.target, JSON.stringify(m))
+    await shot('7-standing-on-it')
+    await place([2, -3, 1], 'THE WELL'); await page.waitForTimeout(1200)
+    m = await marked(); check(name, 'three gibsons off: still none', !m.marker && !!m.target, JSON.stringify(m))
+    await place([0, 0, 0], 'THE WELL'); await page.waitForTimeout(600)
+    await aim(M, 8, 4, 40, 'THE WELL'); await page.waitForTimeout(600)
+    m = await marked(); check(name, 'forty gibsons off: the marker is back', m.marker && !!m.target, JSON.stringify(m))
+  }
+
   const sit = (id) => page.evaluate(async (id) => {
     const t = (await import('/src/store/useTerrain.ts')).useTerrain
     const { shipKind } = await import('/src/lib/ships/shipDef.ts')
@@ -254,6 +282,14 @@ for (const screen of SCREENS) {
     // Further round than the display shows, and above: the mark at the end keeps saying up.
     await aim(M, 100, 28, 7904, 'THE WELL'); await page.waitForTimeout(500)
     await shot(`6-${id}-far-round-above`, folder)
+    await aim(M, -100, -28, 7904, 'THE WELL'); await page.waitForTimeout(500)
+    await shot(`6-${id}-far-round-left-below`, folder)
+    if (PARTS.includes('here')) {
+      await place([0, 0, 0], 'THE WELL'); await page.waitForTimeout(1500)
+      const m = await marked()
+      check(name, `${id}, on the targeted place: no marker, still the target`, !m.marker && !!m.target, JSON.stringify(m))
+      await shot(`7-${id}-on-the-place`, folder)
+    }
     await sit(id); await page.waitForTimeout(800)
   }
   await page.close(); await ctx.close()

@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { PHONE_CONTROLS, SHORT_FROM, SHORT_NEVER, SHORT_SHARE, SHORT_TO, SIDEWAYS, SIDEWAYS_FIN, clearWindow, sailfinHudLayout, wakeQuietBand } from '../hud'
+import { PHONE_CONTROLS, SHORT_FROM, SHORT_NEVER, SHORT_SHARE, SHORT_TO, SIDEWAYS, SIDEWAYS_FIN, WIDE_RATIO, clearWindow, markReach, sailfinHudLayout, wakeQuietBand } from '../hud'
 import { GLOW_FROM, HEART_BREATH_S, HEART_SOFT, buildSailfinLights } from '../lights'
 import { sailfinParts } from '../model'
 import { luminanceTagAware } from '../../look/hudGlow'
@@ -204,5 +204,21 @@ describe('the console\'s amber strip behind the upright display', () => {
     const at = LIGHTS.indexOf('if (uQuiet.z > 0.0)'), spine = LIGHTS.indexOf('else if (vKind > 0.5) {'), after = LIGHTS.indexOf('// Woken from the core outwards')
     expect(at).toBeGreaterThan(spine)
     expect(at).toBeLessThan(after)
+  })
+})
+
+describe('the target\'s mark at the arc\'s end stays on the panel', () => {
+  // Review of #1509: on wide screens the outer fin and the kite's point were drawn past the panel's edge.
+  const WIDE: Array<[number, number]> = [[1440, 900], [1920, 1080], [1366, 650], [1280, 720], [1024, 768], [2560, 1440]]
+  const SIDE: Array<[number, number]> = [[915, 412], [844, 390], [667, 375], [667, 331], [932, 430], [740, 360]]
+  it('wide, and with no width known', () => {
+    for (const [w, h] of WIDE) { const lay = sailfinHudLayout(w / h, 'low', w); expect(lay.wake.ratio).toBe(WIDE_RATIO); expect(markReach(lay.half, lay.fin)).toBeLessThan(lay.wake.ratio / 2) }
+    const plain = sailfinHudLayout(1.6, 'low'); expect(markReach(plain.half, plain.fin)).toBeLessThan(plain.wake.ratio / 2)
+  })
+  it('a phone on its side, with its larger fins', () => {
+    for (const [w, h] of SIDE) { const lay = sailfinHudLayout(w / h, 'low', w); expect(lay.fin).toBe(SIDEWAYS_FIN); expect(markReach(lay.half, lay.fin)).toBeLessThan(lay.wake.ratio / 2) }
+  })
+  it('upright', () => {
+    for (const [w, h] of PHONES) { const lay = sailfinHudLayout(w / h, 'low', w); expect(markReach(lay.half, lay.fin), `${w}x${h}`).toBeLessThan(lay.wake.ratio / 2) }
   })
 })

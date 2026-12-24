@@ -10,9 +10,9 @@
 
 import { beforeEach, describe, expect, it } from 'vitest'
 import { guideTo, identityChanged, resetStarredChunks, setHudTarget, setPlaceTarget, setWaypoint, useStarredChunks } from '../starredChunks'
-import { useStarred } from '../useStarred'
+import { showPlaces, useStarred } from '../useStarred'
 import { placeKey, type StarredPlace } from '../../lib/starred'
-import { STARRED_CHUNK_TARGET, STARRED_PLACE_TARGET, chosenKind, targetDistance, type TargetScreen } from '../../lib/targets'
+import { STARRED_CHUNK_TARGET, STARRED_PLACE_TARGET, PLACE_AWAY, PLACE_HERE, chosenKind, placeReached, targetDistance, type TargetScreen } from '../../lib/targets'
 import { aboveOf, nearestTarget, targetWay } from '../../lib/ships/look/senses'
 import { SIDE_HOLD, labelLeft } from '../../lib/behindMarker'
 
@@ -159,5 +159,33 @@ describe('the target\'s name keeps clear: the other side of its circle', () => {
     expect(labelLeft(true, 200, 200, reach, clear, W)).toBe(false)
     // Left and now blocked there, the right free: back at once.
     expect(labelLeft(true, 200, 200, reach, [...near, box(80, 150)], W)).toBe(false)
+  })
+})
+
+describe('standing on the targeted place', () => {
+  const at = { x: 1000n, y: 2000n, z: 3000n }
+  const off = (d: bigint, axis: 'x' | 'y' | 'z' = 'x') => ({ ...at, [axis]: at[axis] + d })
+  it('within three gibsons on every axis the marker goes; from four it is back', () => {
+    expect(PLACE_HERE).toBe(3n); expect(PLACE_AWAY).toBe(4n)
+    expect(placeReached(false, at, at)).toBe(true)
+    expect(placeReached(false, off(3n), at)).toBe(true)
+    expect(placeReached(false, off(-3n, 'y'), at)).toBe(true)
+    expect(placeReached(true, off(4n, 'z'), at)).toBe(false)
+    expect(placeReached(true, off(-4000n), at)).toBe(false)
+    // The longest axis decides, as it does for the distance told.
+    expect(placeReached(false, { x: at.x + 2n, y: at.y - 3n, z: at.z + 1n }, at)).toBe(true)
+    expect(placeReached(true, { x: at.x + 2n, y: at.y - 3n, z: at.z + 5n }, at)).toBe(false)
+  })
+  it('the target itself stays on: nothing in the store changes by arriving', () => {
+    setPlaceTarget(placeKey(A), true)
+    placeReached(false, at, at)
+    expect(now().place).toBe(placeKey(A))
+  })
+  it('a place gone from the list on another device takes its target with it; the list read again keeps it', () => {
+    setPlaceTarget(placeKey(A), true)
+    showPlaces([A, B], 'me')
+    expect(now().place).toBe(placeKey(A))
+    showPlaces([B], 'me')
+    expect(now().place).toBe(null)
   })
 })

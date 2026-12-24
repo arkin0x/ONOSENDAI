@@ -13,7 +13,7 @@
  *
  * Usage: start the dev server, then node scripts/quarry-plus-shots.mjs [http://localhost:5297/] [out dir] [measure | icon | close | glow | charge]
  * `charge`: one placed, the page closed and opened again, where the charge is (KIND=charge for the original).
- * ONLY=412,1440 in the environment for some of the sizes. Exit 1 if a step did not happen.
+ * TOAST=1: only the toast, three times as it comes up. ONLY=412,1440 in the environment for some of the sizes. Exit 1 if a step did not happen.
  */
 import { chromium } from 'playwright'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -86,6 +86,14 @@ for (const [w, h, touch] of SIZES) {
     const came = await page.waitForFunction((pk) => m.bp.useBlueprints.getState().cards.some((c) => c.rowKey === `${pk}/game:quarry-charge-plus`), pk, { timeout: 60_000 }).then(() => true, () => false)
     need(came, 'the blueprint did not come at 100')
     await page.waitForTimeout(1200)
+    if (process.env.TOAST) {
+      for (const ms of [0, 3000, 6000]) {
+        await page.waitForTimeout(ms)
+        console.log(`${w} toast`, JSON.stringify(await page.evaluate(() => { const e = document.querySelector('.bp-unlock'), p = e?.querySelector('.bp-unlock__plate'), r = e?.getBoundingClientRect(); return { line: !!document.querySelector('.bpunlock-line'), box: r && [r.left, r.top, r.width, r.height].map(Math.round), opacity: p && getComputedStyle(p).opacity, waiting: m.unlock.useBlueprintUnlock.getState().queue.length } })))
+        await shot(`1-toast-${ms}`)
+      }
+      await page.close(); continue
+    }
     await shot('1-toast')
     // 2. The sheet, end to end.
     await page.evaluate(() => { m.unlock.useBlueprintUnlock.setState({ queue: [] }); m.terrain.useTerrain.setState({ sheet: true }) }); await page.waitForTimeout(500)

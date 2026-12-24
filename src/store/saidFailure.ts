@@ -3,10 +3,11 @@
  * it: read from the state every ending leaves, so an ending added later is said as well. In plain words: the panels keep
  * the technical ones. HOSAKA's rides, moves and keys say it where they end (useCyberspace sayUnfinished), over these.
  *
- * A new try, RESUME included, or another identity takes the card away.
+ * A new ride, hop or key takes the card away as it begins, RESUME included, whether HOSAKA or this device computes it; a
+ * step of a walk does not. Another identity takes it away too.
  */
 
-import { rideUnderWay, useRideRun, type RideRun } from './rideRun'
+import { useRideRun, type RideRun } from './rideRun'
 import { cloudBusy, useCyberspace, type MovePlan } from './useCyberspace'
 import { MOVE_FAILED, NOT_SIGNED, PAID_KEPT, QUIET_MS, RIDE_FAILED, UNUSED_SATS, useToast, type FailureWords } from './useToast'
 
@@ -34,19 +35,21 @@ export const RIDE_STOPPED: Record<NonNullable<RideRun['stopped']>, FailureWords>
 }
 
 useCyberspace.subscribe((s, was) => {
-  if (s.cloud === was.cloud && s.plan === was.plan && s.identity === was.identity) return
+  if (s.cloud === was.cloud && s.plan === was.plan && s.proof === was.proof && s.identity === was.identity) return
   const { failure, fail, dismissFailure } = useToast.getState()
   if (s.identity.pubkey !== was.identity.pubkey) { if (failure) dismissFailure(); return }
   // THE DRAIN's own step, and the route from before it put back: nothing of yours stopped.
   if (s.quietProof !== null || was.quietProof !== null) return
   const now = stopped(s.plan), before = stopped(was.plan)
   if (now && !before) { fail(routeWords(now, !now.requote && (was.plan?.status === 'running' || was.plan?.status === 'funding'))); return }
-  if (failure && ((cloudBusy(s) && !cloudBusy(was)) || (before && !now && s.plan))) dismissFailure()
+  const begins = (cloudBusy(s) && !cloudBusy(was)) || (!s.walking && s.proof.status === 'computing' && was.proof.status !== 'computing')
+  if (failure && (begins || (before && !now && s.plan))) dismissFailure()
 })
 
 useRideRun.subscribe((s, was) => {
-  const cs = useCyberspace.getState(), { failure, fail, dismissFailure } = useToast.getState()
-  if (failure && rideUnderWay(cs, s) && !rideUnderWay(cs, was)) dismissFailure()
+  const { failure, fail, dismissFailure } = useToast.getState()
+  // The ride itself, not the boarding: on the line a ride counts as under way before RIDE is pressed.
+  if (failure && ((s.progress !== null && was.progress === null) || (s.hosaka && !was.hosaka))) dismissFailure()
   // Only one that had begun: why RIDE did not start is said beside RIDE.
   if (s.stopped !== null && s.stopped !== was.stopped) fail(RIDE_STOPPED[s.stopped])
 })

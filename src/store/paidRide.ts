@@ -111,6 +111,8 @@ function resume(): void {
   if (order) {
     const me = useCyberspace.getState().identity.pubkey
     void order.settled.then(() => {
+      // Given up before HOSAKA answered (FORFEIT): nothing to go on with, and nothing failed.
+      if (order.abort.signal.aborted) return
       // Kept, though another line is in hand while the relays are asked which goes on: RESUME says so.
       if (paidRideHere() || (askingRelays(me) && loadCloudJob(me)?.action === 'ride')) void useCyberspace.getState().resumeCloudJob(true)
       else if (useCyberspace.getState().identity.pubkey === me) useToast.getState().fail({ about: 'ride', label: RIDE_FAILED, meta: `HOSAKA did not finish it. ${CHECK_BALANCE}`, mark: 'hosaka' })

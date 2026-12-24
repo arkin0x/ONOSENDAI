@@ -667,6 +667,9 @@ describe('storage that comes late, or goes', () => {
     await settle(200)
     const got = t.held() - had
     host.open = null
+    // What came back is written with the blocks it came from, never before them: both are there once storage takes them.
+    await vi.waitFor(() => expect(t.field().kept).toBe('ready'), { timeout: 20_000 })
+    await settle(200)
     const now = Date.now
     vi.spyOn(Date, 'now').mockImplementation(() => now() + 30_000)
     const later = await tab()
@@ -903,6 +906,34 @@ describe('the page opened again right after a smash', () => {
     await settle(300)
     expect(t.held() - had[0] + last.held() - had[1]).toBe(3)
     expect(await rows()).toEqual([])
+  }, 30_000)
+
+  it.each([['the mined block', 1], ['the smash too', 2]] as const)('a block mined and a build smashed at once, closed as soon as %s is stored: nothing of either is lost, and nothing is there twice', async (_, writes) => {
+    const t = await page()
+    t.fit(3)
+    host.asked = never()
+    ;(await import('../../blueprint/smash')).resetRecipeCache()
+    const single = t.build([12, 16, 16], [1, 1, 1], () => 7), at = small(t), count = `onosendai:inventory:${A}`
+    await settle()
+    // The count kept beside the bag lands after it: here it never does.
+    const had = t.T().inventory.counts[7] ?? 0, before = localStorage.getItem(count)
+    let left: number = writes
+    const closed = new Promise<void>((resolve) => { host.landed = () => { if (--left) return; host.landed = null; gone(t); resolve() } })
+    expect(t.T().mine({ cell: single, normal: [0, 1, 0], distance: 1 })).toBe(true)
+    void t.strike(at, false)
+    await closed
+    await settle(200)
+    host.asked = null
+    if (before === null) localStorage.removeItem(count)
+    else localStorage.setItem(count, before)
+    const next = await opened(), stands = (c: readonly number[]): number => next.field().world.blockCs(c[0], c[1], c[2])
+    expect([(next.T().inventory.counts[7] ?? 0) - had, stands(single)]).toEqual([1, 0])
+    expect([0, 1, 2].map((i) => stands([at[0] + i, at[1], at[2]]))).toEqual(writes === 1 ? [1, 1, 1] : [0, 0, 0])
+    if (writes === 2) await three(next)
+    else {
+      await settle(300)
+      expect([next.drops(), await rows()]).toEqual([[], []])
+    }
   }, 30_000)
 
   it('two tabs opened together after it: carried once', async () => {

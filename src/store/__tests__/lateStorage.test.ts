@@ -196,7 +196,8 @@ async function firstVisit() {
   app.T().carry(GLOWCORE, 5)
   place(app, was.air, GLOWCORE)
   await app.settle()
-  return { app, was, next, third, id, under, bag: app.bag() }
+  const cell = [...app.terrain.terrainSession!.pending.values()].flat().find((p) => p.change.id === GLOWCORE)!.change.cell
+  return { app, was, next, third, id, under, cell, bag: app.bag() }
 }
 /** A bag with `n` more of a block in it (less, below zero). */
 const plus = (bag: Record<string, number>, ...by: Array<[number, number]>): Record<string, number> => {
@@ -428,7 +429,7 @@ describe('storage opens late', () => {
     const v = await firstVisit()
     for (const shut of open.splice(0)) await shut()
     const door = gate(two)
-    const app = await boot(two, door)
+    let app = await boot(two, door)
     await shows(app, v.was.air, GLOWCORE)
     expect(mine(app, v.was.air)).toBe(true)
     door.open()
@@ -436,6 +437,57 @@ describe('storage opens late', () => {
     await shows(app, v.was.air, GLOWCORE)
     // The bag is the one you have on both, as it was.
     await vi.waitFor(() => expect(bagOf(app)).toEqual(plus(v.bag)))
+    // On the next visit it is mined as any block of yours is, once.
+    app = await boot(two)
+    await shows(app, v.was.air, GLOWCORE)
+    expect(mine(app, v.was.air)).toBe(true)
+    const bag = plus(v.bag, [GLOWCORE, 1])
+    await vi.waitFor(() => expect(bagOf(app)).toEqual(bag), { timeout: 20_000 })
+    await app.send()
+    const first = await boot(one)
+    await shows(first, v.was.air, 0)
+    expect([mine(first, v.was.air), bagOf(first)]).toEqual([false, bag])
+  })
+
+  it('a block of yours that your other device sees too, mined before storage opens: gone on both, in the bag once', async () => {
+    const v = await firstVisit()
+    const seen = await boot(two)
+    await shows(seen, v.was.air, GLOWCORE)
+    for (const shut of open.splice(0)) await shut()
+    const door = gate(one)
+    let app = await boot(one, door)
+    await shows(app, v.was.air, GLOWCORE)
+    expect(mine(app, v.was.air)).toBe(true)
+    door.open()
+    await app.stored()
+    await app.send()
+    const bag = plus(v.bag, [GLOWCORE, 1])
+    for (const disk of [two, one]) {
+      app = await boot(disk)
+      await shows(app, v.was.air, 0)
+      await app.send()
+      expect([mine(app, v.was.air), bagOf(app)]).toEqual([false, bag])
+    }
+  })
+
+  it('a block still owed to you from a visit before is given once storage opens, once', async () => {
+    const v = await firstVisit()
+    for (const shut of open.splice(0)) await shut()
+    const disk = await import('../../lib/terrain/terrainDb'), { owedRowKey } = await import('../../lib/terrain/chunkStore'), { putMany } = await import('../../lib/idb')
+    ;(globalThis as { indexedDB: unknown }).indexedDB = two.idb
+    const db = await disk.openTerrainDb()
+    await putMany(db, disk.META, [{ key: owedRowKey(v.app.me, v.app.key), value: [[v.cell, GLOWCORE, 0]] }])
+    db.close()
+    const door = gate(two)
+    let app = await boot(two, door)
+    await shows(app, v.was.air, GLOWCORE)
+    door.open()
+    await app.stored()
+    const bag = plus(v.bag, [GLOWCORE, 1])
+    await vi.waitFor(() => expect(bagOf(app)).toEqual(bag), { timeout: 20_000 })
+    app = await boot(two)
+    await app.send()
+    expect(bagOf(app)).toEqual(bag)
   })
 
   it('a prize taken meanwhile is kept with what it was made of, once', async () => {

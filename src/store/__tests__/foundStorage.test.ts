@@ -13,6 +13,8 @@ import { finalizeEvent, generateSecretKey, type NostrEvent } from 'nostr-tools/p
 import { regionKeyAt } from '../../lib/shardCrypto'
 import { bagTemplate, messageInnerTemplate, referenceTo, type Hidden } from '../../lib/hidden'
 import { newShard, toPayload } from 'sno-core/shards'
+import { staleFinds } from '../../lib/bagVersions'
+import { BAGS_STORE, FOUND_DB } from '../../lib/foundDb'
 
 const ME = 'ee'.repeat(32)
 const OTHER = 'dd'.repeat(32)
@@ -551,23 +553,51 @@ describe('bags there is not room for all of (lib/placeRoom.ts)', () => {
 })
 
 describe('a saved find a scan has since read (lib/placeRoom.ts)', () => {
+  /** Another connection holds a write on the kept bags: a load's read of them waits behind it until `release`. */
+  async function holdTheRows(): Promise<{ release: () => void }> {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open(FOUND_DB)
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => reject(req.error)
+    })
+    return new Promise((on) => {
+      const tx = db.transaction([BAGS_STORE], 'readwrite')
+      const os = tx.objectStore(BAGS_STORE)
+      tx.oncomplete = () => db.close()
+      let held = true
+      let first = true
+      const spin = (): void => {
+        os.get('nobody').onsuccess = () => {
+          if (first) { first = false; on({ release: () => { held = false } }) }
+          if (held) spin()
+        }
+      }
+      spin()
+    })
+  }
+
   it('is not opened when a newer version of its bag stands already, and takes nothing of its room', async () => {
     const a = await boot()
-    await find(a.cache, a.found, await bagOf('v1', 100))
+    const older = await bagOf('v1', 100)
+    await find(a.cache, a.found, older)
     discovered = {}
+    const newer = await bagOf('v2', 200)
     vi.resetModules()
     identityListeners = []
     const found = await import('../useFound')
     const cache = await import('../../lib/foundCache')
-    const loading = found.useFound.getState().load(ME)
-    // The scan is first: the rows are still being read.
-    const newer = await bagOf('v2', 200)
-    const items = await cache.unbagRemembered(newer, rk.key, undefined, undefined, 6)
-    for (const h of items) discovered[h.eventId] = h
     const opens = vi.spyOn(await import('../../lib/hidden'), 'unbag')
+    // The scan is first: the load has begun, and its read of the rows waits.
+    const rows = await holdTheRows()
+    const loading = found.useFound.getState().load(ME)
+    const items = await cache.unbagRemembered(newer, rk.key, undefined, undefined, 6)
+    // Filed as a scan files it (useShards dropStale): what an older version of the bag placed goes first.
+    for (const id of staleFinds(discovered, [newer], [], new Set(items.map((h) => h.eventId)))) delete discovered[id]
+    for (const h of items) discovered[h.eventId] = h
+    rows.release()
     await loading
     await found.flushFound()
-    expect(opens).not.toHaveBeenCalled()
+    expect(opens.mock.calls.map((c) => c[0].id)).not.toContain(older.id)
     expect(texts()).toEqual(['v2'])
     expect(found.loadedRows().map((r) => r.outer.id)).toEqual([newer.id])
   })

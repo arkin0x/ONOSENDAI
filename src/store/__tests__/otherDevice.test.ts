@@ -1217,6 +1217,29 @@ it.each([['mined', true], ['placed', false]] as const)('a block %s while storage
   await vi.waitFor(() => expect([app.w.blockCs(...air), app.held(GLOWCORE)]).toEqual(mined ? [GLOWCORE, 0] : [0, 1]), { timeout: 20_000 })
 }, 180_000)
 
+it('a drop picked up in one tab while storage takes nothing from it, then in another: one block in all', async () => {
+  let app = await boot(two)
+  const { makeDrop } = await import('../../lib/terrain/quarry'), o = app.w.origin
+  ;(await import('../useQuarry')).useQuarry.getState().addLoose((await import('../useTerrain')).terrainSession!.owner, [makeDrop(o.x + 15n, o.y + 25n, o.z + 15n, 0, GLOWCORE, Date.now())])
+  await app.settle()
+  const a = await boot(two, 60), qa = (await import('../useQuarry')).useQuarry.getState, closeA = shut!
+  await vi.waitFor(() => expect(qa().drops).toHaveLength(1), { timeout: 20_000 })
+  shut = null
+  app = await boot(two, 61)
+  const qb = (await import('../useQuarry')).useQuarry.getState
+  await vi.waitFor(() => expect(qb().drops).toHaveLength(1), { timeout: 20_000 })
+  a.page.full = 'all'
+  qa().collectDrops(qa().drops)
+  await a.settle()
+  qb().collectDrops(qb().drops)
+  await vi.waitFor(() => expect(app.held(GLOWCORE)).toBe(1), { timeout: 20_000 })
+  a.page.full = false
+  await new Promise((r) => setTimeout(r, 6000))
+  await closeA(); await shut!(); shut = null
+  app = await boot(two, 120); await app.hear()
+  expect([app.held(GLOWCORE), (await import('../useQuarry')).useQuarry.getState().drops.length]).toEqual([1, 0])
+}, 180_000)
+
 /** The page is gone once its last change is stored: nothing of it is written after. */
 async function closedNow(app: App): Promise<void> {
   await vi.waitFor(() => expect(app.page.full).toBe('all'), { timeout: 20_000 })

@@ -589,9 +589,11 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
   if (kept.length) {
     let there: Drop[] | null = null
     let into: InventoryDelta | null = null, landed = false
+    const had = new Set<Drop>()
     const carry = (rows: unknown[]): (() => Inventory) | 'rows' | null => {
       // Its field gone meanwhile (another identity's inventory is on screen): none carried, all still there for next time.
       if (terrainSession !== s) return null
+      for (const [i, d] of kept.entries()) if (rows[i]) had.add(d)
       there = kept.flatMap((d, i) => (rows[i] ? tidyDrops([rows[i]], now) : stored.has(d) ? [] : [d]))
       if (!there.length) return null
       const before = useTerrain.getState().inventory
@@ -610,7 +612,13 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
     const settled = (): void => { landed = true; if (into) s.apart?.delete(into); untied(st.owner) }
     // In the bag, and their rows not gone: until they are, neither the bag's row nor the count has them.
     const again = (): void => { setTimeout(() => {
-      if (terrainSession === s) void withDb(st.owner, (db) => carryDrops(db, st.owner, kept, () => () => bagFor(s, useTerrain.getState().inventory, undefined, into!))).then(settled, again)
+      if (terrainSession !== s) return
+      // One whose row went meanwhile is in another tab's bag: out of this one again.
+      let theirs: Drop[] = []
+      void withDb(st.owner, (db) => carryDrops(db, st.owner, kept, (rows) => {
+        theirs = kept.filter((d, i) => !rows[i] && had.has(d))
+        return () => bagFor(s, useTerrain.getState().inventory, undefined, into!)
+      })).then(() => { settled(); takeBack(s, theirs) }, again)
     }, CARRY_AGAIN_MS) }
     void withDb(st.owner, (db) => carryDrops(db, st.owner, kept, carry)).then(settled, () => {
       if (into) again()

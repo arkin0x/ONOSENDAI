@@ -18,6 +18,9 @@
  *                                            1: a bump is blocked by any open tab of an
  *                                            older build, which never lets go.
  *
+ * `meta` also keeps `aside\0...`: what a session without this database changed and that did
+ * not go in (lib/shutLog.ts), with the row it was for. Never listed, never deleted.
+ *
  * What the move from localStorage puts here is `pending` until it has been read back
  * and compared (addMissing, confirm). A pending record has not been changed by any
  * session, so localStorage still has the word: the next load puts it here again
@@ -28,6 +31,7 @@
  */
 
 import { META_STORE, openDatabase, request } from './idb'
+import { play, type ShutLog } from './shutLog'
 
 export const HIDDEN_DB = 'onosendai:hidden'
 const DB_VERSION = 1
@@ -41,9 +45,10 @@ const OPEN_TIMEOUT_MS = 8000
 /** Committed means on disk, not in a cache: a door's secret waits on this before the door goes out. */
 const STRICT = { durability: 'strict' } as IDBTransactionOptions
 
-export interface RowRecord { bucket: string; key: string; seq: number; json: string }
+/** `times`: when each field was last changed here, and the row put on the list (absent: never, or by a build from before it was kept). */
+export interface RowRecord { bucket: string; key: string; seq: number; json: string; times?: Record<string, number> }
 export const rowId = (r: { bucket: string; key: string }): string => `${r.bucket}\0${r.key}`
-export interface SecretRecord { owner: string; doorId: string; secret: string; onlySaid?: true }
+export interface SecretRecord { owner: string; doorId: string; secret: string; onlySaid?: true; at?: number }
 /**
  * A door this identity closed with CLOSE, by id, under `lock`, standing in `room`
  * (store/rooms roomKeyOf; '' when not known). `shut`: closed now. `below`: the doors
@@ -93,9 +98,12 @@ export async function probe(db: IDBDatabase): Promise<void> {
   await finished
 }
 
-/** A record as the app knows it, without the move's mark. */
-function unmarked<T extends object>(rec: T & { pending?: true }): T {
-  const { pending: _mark, ...own } = rec
+/** What a played row was before (playShut), until it has been read back: null when it was not here. */
+type Played = RowRecord & { pending?: true; before?: Pick<RowRecord, 'json' | 'times'> | null }
+
+/** A record as the app knows it, without the marks of a move or a play. */
+function unmarked<T extends object>(rec: T & { pending?: true; before?: unknown }): T {
+  const { pending: _mark, before: _before, ...own } = rec
   return own as unknown as T
 }
 
@@ -151,8 +159,10 @@ export async function addMissing(db: IDBDatabase, rows: Array<{ record: RowRecor
   const open = (here: { pending?: true } | undefined): boolean => here === undefined || here.pending === true
   const goneNow = new Set(gone.map(rowId))
   const stays = (off: { pending?: true } | undefined, g: { bucket: string; key: string }): boolean => goneNow.has(rowId(g)) || (off !== undefined && !off.pending)
-  for (const { bucket, key } of gone) { t.put({ bucket, key, at: Date.now(), pending: true }); r.delete([bucket, key]) }
+  for (const { bucket, key } of gone) r.delete([bucket, key])
   await Promise.all([
+    // Taken off before the first move, and nobody noted when: anything the log says of it is newer. One already off here keeps its time.
+    ...gone.map(async ({ bucket, key }) => { if (open(await request(t.get([bucket, key])))) t.put({ bucket, key, at: 0, pending: true }) }),
     ...onePerKey(rows).map(async ({ record, alsoGoneFrom }) => {
       const key = [record.bucket, record.key]
       const [here, off, offThere] = await Promise.all([
@@ -176,18 +186,68 @@ export async function addMissing(db: IDBDatabase, rows: Array<{ record: RowRecor
   return added
 }
 
+/**
+ * What a session without this database changed (lib/shutLog.ts), played onto the rows in
+ * one transaction. Each keeps what it was until confirm, so playing it again starts from
+ * there, not from a copy that did not read back. `listed` is what the old lists say now of the doors
+ * it names: a secret it replaces is set aside. Resolves with what must now read back.
+ */
+export async function playShut(db: IDBDatabase, log: ShutLog, deleted: ReadonlySet<unknown>, listed: { closed: readonly ClosedRecord[]; secrets: readonly SecretRecord[] }, sigOf: (s: string) => string): Promise<{ rows: Map<string, string | null>; secrets: SecretRecord[] }> {
+  const now = Date.now()
+  const expected = new Map<string, string | null>()
+  const tx = db.transaction([ROWS, TOMBSTONES, SECRETS, META_STORE], 'readwrite', STRICT)
+  const finished = done(tx)
+  const r = tx.objectStore(ROWS)
+  const t = tx.objectStore(TOMBSTONES)
+  const s = tx.objectStore(SECRETS)
+  const m = tx.objectStore(META_STORE)
+  const secrets = listed.secrets.filter((x) => log.secrets[`${x.owner}\0${x.doorId}`] !== undefined)
+  const put: SecretRecord[] = []
+  await Promise.all(secrets.map(async (x) => {
+    const here = await request(s.get([x.owner, x.doorId])) as SecretRecord | undefined
+    // What another door of its room said never goes over a door's own.
+    const at = log.secrets[`${x.owner}\0${x.doorId}`]
+    const loses = !!here && (!!here.onlySaid !== !!x.onlySaid ? !!x.onlySaid : here.at !== undefined && (here.at >= at || at > now))
+    if (here && here.secret !== x.secret) m.put({ key: `aside\0${x.owner}\0${x.doorId}\0secret\0${now}`, value: loses ? x : here })
+    if (loses) return
+    s.put({ ...x, at: Math.min(at, now) })
+    put.push(x)
+  }))
+  await Promise.all(Object.values(log.rows).map(async (e) => {
+    const key = [e.bucket, e.key]
+    const [here, off] = await Promise.all([request(r.get(key)) as Promise<Played | undefined>, request(t.get(key)) as Promise<{ at: number } | undefined>])
+    const rec = !here || here.before === null ? undefined : { ...unmarked<RowRecord>(here), ...here.before }
+    const out = play(rec, off?.at, e, now, sigOf, deleted.has(e.key))
+    if (out.put) { r.put({ ...out.put, before: rec ? { json: rec.json, times: rec.times } : null }); t.delete(key); expected.set(rowId(e), out.put.json) }
+    // Here only from a play that never got to be compared, and not wanted now: off again.
+    if (here && !rec && !out.put) { r.delete(key); if (e.gone) t.put({ bucket: e.bucket, key: e.key, at: e.gone.at }); expected.set(rowId(e), null) }
+    // As it was: written again if a play that was not compared left another copy, and read back like the rest.
+    if (rec && !out.put && !out.del) { if (here!.before !== undefined) r.put({ ...rec, before: here!.before }); expected.set(rowId(e), rec.json) }
+    if (out.del) { r.delete(key); t.put({ bucket: e.bucket, key: e.key, at: e.gone!.at }); expected.set(rowId(e), null) }
+    if (out.aside) m.put({ key: `aside\0${rowId(e)}\0${e.gone?.at ?? Math.max(0, ...Object.values(e.set ?? {}).map((f) => f.at))}`, value: { edits: e, row: rec } })
+  }))
+  for (const id of Object.keys(log.closed)) {
+    const [owner, doorId] = id.split('\0')
+    const rec = listed.closed.find((c) => c.owner === owner && c.doorId === doorId)
+    if (rec) m.put({ key: closedKey(owner, doorId), value: rec })
+    else m.delete(closedKey(owner, doorId))
+  }
+  await finished
+  return { rows: expected, secrets: put }
+}
+
 /** What a move added, and what it took off. */
 export interface Added { rows: RowRecord[]; secrets: SecretRecord[]; closed: ClosedRecord[]; gone: Array<{ bucket: string; key: string }> }
 
 /** Read back and compared: these are the record from now on, and never put here from localStorage again. Only what is still pending is touched. */
-export async function confirm(db: IDBDatabase, added: Added): Promise<void> {
+export async function confirm(db: IDBDatabase, added: Omit<Added, 'rows'> & { rows: Array<Pick<RowRecord, 'bucket' | 'key'>> }): Promise<void> {
   if (added.rows.length + added.secrets.length + added.closed.length + added.gone.length === 0) return
   const tx = db.transaction([ROWS, TOMBSTONES, SECRETS, META_STORE], 'readwrite', STRICT)
   const finished = done(tx)
   const settle = async (name: string, key: IDBValidKey): Promise<void> => {
     const os = tx.objectStore(name)
-    const rec = await request(os.get(key)) as { pending?: true } | undefined
-    if (rec?.pending) os.put(unmarked(rec))
+    const rec = await request(os.get(key)) as { pending?: true; before?: unknown } | undefined
+    if (rec?.pending || rec?.before !== undefined) os.put(unmarked(rec!))
   }
   await Promise.all([
     ...added.rows.map((rec) => settle(ROWS, [rec.bucket, rec.key])),

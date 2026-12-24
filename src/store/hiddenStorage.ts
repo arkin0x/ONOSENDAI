@@ -27,7 +27,8 @@
 
 import type { MyDeployment } from './useShards'
 import { kvGet, kvKeys, kvRemove, kvSet } from '../lib/kvStore'
-import { addMissing, commit, confirm, HIDDEN_DB, openHiddenDb, probe, readClosed, readEverything, readSome, rowId, type Change, type ClosedRecord, type RowRecord, type SecretRecord } from '../lib/hiddenDb'
+import { changedFields, noteEdit, noteGone, SHUT_KEY, WHOLE, type ShutLog } from '../lib/shutLog'
+import { addMissing, commit, confirm, HIDDEN_DB, openHiddenDb, playShut, probe, readClosed, readEverything, readSome, rowId, type Change, type ClosedRecord, type RowRecord, type SecretRecord } from '../lib/hiddenDb'
 
 export const BARE_KEY = 'onosendai:deployments'
 const DELETED_KEY = 'onosendai:deployments-deleted'
@@ -68,6 +69,8 @@ export interface SaveResult { ok: boolean; trouble?: SaveTrouble; late?: Promise
 const SAVED: SaveResult = { ok: true }
 export const localKey = (bucket: string): string => (bucket === UNCLAIMED ? UNCLAIMED_KEY : `${BARE_KEY}:${bucket}`)
 const goneKey = (bucket: string): string => `onosendai:deployments-gone:${bucket}`
+/** The same with a log (lib/shutLog.ts), which says by its own rules what goes from the database: this only keeps them off the list of a session without it. */
+const offKey = (bucket: string): string => `onosendai:deployments-off:${bucket}`
 
 /** A sealed object counts as placed by its signer: a ruling, not a proof (hidden.ts fromReference allows another's). A LIVE LINK proves nothing. */
 function isSealedRef(d: MyDeployment): boolean {
@@ -94,7 +97,7 @@ export const rowKey = (d: MyDeployment | null | undefined): string => d?.eventId
  * in a seeded copy of arkinox's spot, 25 MB for 120 hides, held for the life
  * of the page (2026-11-18). The JSON is made when a row is written, and let go.
  */
-interface Entry { key: string; seq: number; sig: string; row: MyDeployment | null }
+interface Entry { key: string; seq: number; sig: string; row: MyDeployment | null; times?: Record<string, number> }
 
 /**
  * What a row's JSON is, in a few dozen characters: its length and two
@@ -197,7 +200,7 @@ function localView(): Map<string, Map<string, Entry>> {
   })
   for (const name of localBuckets()) {
     const b = at(name)
-    for (const k of readArray(goneKey(name)) as unknown as string[]) b.delete(k)
+    for (const k of [...readArray(goneKey(name)), ...readArray(offKey(name))] as unknown as string[]) b.delete(k)
     let last = Math.max(0, ...[...b.values()].map((e) => e.seq))
     for (const d of readArray(localKey(name))) {
       const key = rowKey(d)
@@ -207,13 +210,94 @@ function localView(): Map<string, Map<string, Entry>> {
   return view
 }
 
+const entryOf = (r: RowRecord): Entry => ({ key: r.key, seq: r.seq, sig: sigOf(r.json), row: parsed(r.json), ...(r.times ? { times: r.times } : {}) })
+
 /** A bucket's rows, in order, each with the signature of the JSON it is stored as. A row that did not parse is null: kept, listed by nobody. */
 export function entriesIn(name: string): Array<{ row: MyDeployment | null; sig: string }> {
   return [...bucketOf(name).values()].sort((a, b) => a.seq - b.seq || (a.key < b.key ? -1 : 1))
 }
 
-/** Say this row object is what the JSON with this signature was read as, so saving it unchanged writes nothing. */
-export function noteStored(row: MyDeployment, sig: string): void { storedAs.set(row, sig) }
+/** Say this row object is what the JSON with this signature was read as, so saving it unchanged writes nothing, and its list's own `name` compares with it. */
+export function noteStored(row: MyDeployment, sig: string, name?: string): void {
+  storedAs.set(row, sig)
+  const e = name === undefined ? undefined : bucketOf(name).get(rowKey(row))
+  if (e?.sig === sig) e.row = row
+}
+
+// -- what a session without the database changed (lib/shutLog.ts) ---------------
+
+/** Set once the database has opened here: before that, the old lists are all there is, and the move brings them. */
+const MOVED_KEY = 'onosendai:deployments-moved'
+/** The changes in hand that are in the log too: once it is played, they are done. */
+const logged = new WeakSet<Change>()
+/** Changes not in the log on disk yet, in order. */
+let edits: Array<(log: ShutLog) => void> = []
+
+function logs(): boolean {
+  if (mode === 'indexeddb') return false
+  try { return !!localStorage.getItem(MOVED_KEY) } catch { return false }
+}
+
+/** While the load is deciding, all of it: whether the log is wanted is known only once the database has opened, or has not. */
+function noted(): boolean { return mode === 'pending' || logs() }
+
+function readShut(): ShutLog {
+  let log: Partial<ShutLog> | null = null
+  try { log = JSON.parse(localStorage.getItem(SHUT_KEY) ?? 'null') as ShutLog | null } catch { /* none that can be read */ }
+  return { rows: log?.rows ?? {}, closed: log?.closed ?? {}, secrets: log?.secrets ?? {} }
+}
+
+/** The log on disk, read fresh so another tab's part stays, with this session's changes. They stay in hand until it is written. */
+function writeShut(onError?: (err: unknown) => void): boolean {
+  // Never moved: the old lists are all there is, and say it.
+  if (!logs()) edits = []
+  if (edits.length === 0) return true
+  const log = readShut()
+  for (const f of edits) f(log)
+  try { localStorage.setItem(SHUT_KEY, JSON.stringify(log)); edits = []; return true } catch (err) { onError?.(err); return false }
+}
+
+/** A door closed or opened again, or its secret kept, without the database: closedDoors.ts and doorSecrets.ts hold what it is now. True once noted on disk. */
+export function noteDoorShut(what: 'closed' | 'secrets', owner: string, doorId: string): boolean {
+  if (!logs()) return true
+  const at = Date.now()
+  edits.push((log) => { const id = `${owner}\0${doorId}`; log[what][id] = Math.max(at, log[what][id] ?? 0) })
+  return writeShut()
+}
+
+const sizeOf = (log: ShutLog): number => Object.keys(log.rows).length + Object.keys(log.closed).length + Object.keys(log.secrets).length
+
+/** Play the log onto the database, read it back, and only then clear what was played. Resolves with what it named, for the other tabs. */
+async function playLog(d: IDBDatabase): Promise<ShutLog> {
+  const played: ShutLog = { rows: {}, closed: {}, secrets: {} }
+  // Again for what was written while this ran, by this tab or another; what is left after that waits for the next load.
+  for (let i = 0; i < 3; i++) {
+    const disk = readShut()
+    const log = readShut()
+    const mine = [...edits]
+    for (const f of mine) f(log)
+    if (sizeOf(log) === 0) break
+    for (const part of ['rows', 'closed', 'secrets'] as const) Object.assign(played[part], log[part])
+    const expected = await playShut(d, log, deletedIds(), { closed: closedFromLocalStorage(), secrets: fromLocalStorage().secrets }, sigOf)
+    const all = await readEverything(d)
+    const held = new Map(all.rows.map((r) => [rowId(r), r.json]))
+    for (const s of expected.secrets) if (!all.secrets.some((x) => x.owner === s.owner && x.doorId === s.doorId && x.secret === s.secret)) throw new Error('a door secret did not read back')
+    for (const [id, json] of expected.rows) if ((held.get(id) ?? null) !== json) throw new Error('a change did not read back')
+    await confirm(d, { rows: Object.values(log.rows), secrets: [], closed: [], gone: [] })
+    // Another tab open on the database would save its old whole row over what was just played.
+    const doors = (part: Record<string, number>): Array<[string, string]> => Object.keys(part).map((id) => id.split('\0') as [string, string])
+    tell(Object.values(log.rows).map((r) => [r.bucket, r.key]), doors(log.secrets), doors(log.closed))
+    // Put back: an old list of what was taken off, still waiting, must not take it off again once the log no longer says so.
+    for (const r of Object.values(log.rows)) if (r.whole && held.has(rowId(r))) notTakenOff(r.bucket, (k) => k === r.key)
+    // What was on disk when it was read, without this tab's own changes, or an entry of both would be played again without them.
+    const left = readShut()
+    for (const part of ['rows', 'closed', 'secrets'] as const) for (const id of Object.keys(log[part])) if (JSON.stringify(left[part][id]) === JSON.stringify(disk[part][id])) delete left[part][id]
+    edits = edits.filter((f) => !mine.includes(f))
+    if (sizeOf(left) === 0) localStorage.removeItem(SHUT_KEY)
+    else localStorage.setItem(SHUT_KEY, JSON.stringify(left))
+  }
+  return played
+}
 
 function seqFor(rows: readonly MyDeployment[], i: number, b: Map<string, Entry>): number {
   const prev = i > 0 ? b.get(rowKey(rows[i - 1]))?.seq : undefined
@@ -254,18 +338,36 @@ export function saveRowsResult(name: string, rows: readonly MyDeployment[], stor
       if (e?.sig === sig) { e.row = row; return }
     }
     const seq = e?.seq ?? seqFor(rows, i, b)
-    if (!e && mode === 'indexeddb') notTakenOff(name, key)
-    b.set(key, { key, seq, sig, row })
-    dirty.set(`r\0${name}\0${key}`, { put: { bucket: name, key, seq, json } })
+    if (!e && mode === 'indexeddb') notTakenOff(name, (k) => k === key)
+    const at = Date.now()
+    const id = `r\0${name}\0${key}`
+    const times = mode !== 'indexeddb' ? e?.times : e ? { ...e.times, ...Object.fromEntries(changedFields(e.row, row).map((f) => [f, at])) } : { [WHOLE]: at }
+    b.set(key, { key, seq, sig, row, ...(times ? { times } : {}) })
+    const change: Change = { put: { bucket: name, key, seq, json, ...(times ? { times } : {}) } }
+    if (noted()) {
+      const before = e?.row ? stored(e.row) : null
+      const after = json
+      edits.push((log) => noteEdit(log, rowId({ bucket: name, key }), { bucket: name, key, seq }, before, after, at, sigOf))
+      const last = dirty.get(id)
+      if (!last || logged.has(last)) logged.add(change)
+    }
+    dirty.set(id, change)
     any = true
   })
   for (const e of [...b.values()]) {
     if (present.has(e.key) || keep(e.row)) continue
     b.delete(e.key)
-    dirty.set(`r\0${name}\0${e.key}`, { del: { bucket: name, key: e.key } })
+    const change: Change = { del: { bucket: name, key: e.key } }
+    if (noted()) {
+      const at = Date.now()
+      const before = e.row ? stored(e.row) : null
+      edits.push((log) => noteGone(log, rowId(change.del), { ...change.del, seq: e.seq }, before, at, sigOf))
+      logged.add(change)
+    }
+    dirty.set(`r\0${name}\0${e.key}`, change)
     any = true
   }
-  if (!any && dirty.size === 0) return Promise.resolve(SAVED)
+  if (!any && dirty.size === 0 && edits.length === 0) return Promise.resolve(SAVED)
   return afterDecided(() => (mode === 'indexeddb' ? flush() : writeLocalResult()))
 }
 
@@ -315,10 +417,10 @@ export async function troubleOf(err: unknown, where: 'indexeddb' | 'local'): Pro
 let takenOff = new Map<string, Set<string>>()
 
 /** A row put back: a list of what local mode took off that is still waiting (its marks did not come off) must not take it off again. */
-function notTakenOff(name: string, key: string): void {
+function notTakenOff(name: string, back: (key: string) => boolean): void {
   const list = readArray(goneKey(name)) as unknown as string[]
-  if (!list.includes(key)) return
-  try { kvSet(goneKey(name), JSON.stringify(list.filter((k) => k !== key))) } catch { /* full, yet shorter than it was */ }
+  if (!list.some(back)) return
+  try { kvSet(goneKey(name), JSON.stringify(list.filter((k) => !back(k)))) } catch { /* full, yet shorter than it was */ }
 }
 
 /** The rows that differ from the frozen list, and every row taken off (until a load that opens the database keeps it off there): enough to rebuild each list, and small. */
@@ -329,15 +431,16 @@ function writeLocal(onError?: (err: unknown) => void): boolean {
   const deleted = deletedIds()
   const bare = new Map<string, { name: string; sig: string }>()
   for (const d of readArray(BARE_KEY)) bare.set(rowKey(d), { name: bareBucket(d, deleted), sig: sigOf(JSON.stringify(d)) })
-  let ok = true
+  let ok = writeShut(onError)
   for (const name of names) {
     const b = bucketOf(name)
     const own = [...b.values()].sort((x, y) => x.seq - y.seq).filter((e) => bare.get(e.key)?.sig !== e.sig || bare.get(e.key)?.name !== name).map((e) => e.row)
-    const off = [...[...bare].filter(([, v]) => v.name === name).map(([k]) => k), ...(readArray(goneKey(name)) as unknown as string[]), ...(takenOff.get(name) ?? [])]
+    const off = [...[...bare].filter(([, v]) => v.name === name).map(([k]) => k), ...([...readArray(goneKey(name)), ...readArray(offKey(name))] as unknown as string[]), ...(takenOff.get(name) ?? [])]
     const gone = [...new Set(off)].filter((k) => !b.has(k))
     try {
       kvSet(localKey(name), JSON.stringify(own))
-      kvSet(goneKey(name), JSON.stringify(gone))
+      kvSet(logs() ? offKey(name) : goneKey(name), JSON.stringify(gone))
+      if (logs()) notTakenOff(name, (k) => b.has(k))
     } catch (err) { ok = false; onError?.(err) }
   }
   return ok
@@ -469,7 +572,16 @@ function announce(batch: Map<string, Change>): void {
     else if ('unclosed' in c) shut.push([c.unclosed.owner, c.unclosed.doorId])
     else said.push([c.secret.owner, c.secret.doorId])
   }
-  try { channel?.postMessage({ rows, secrets: said, closed: shut }) } catch { /* a closed channel: the next load reads it */ }
+  tell(rows, said, shut)
+}
+
+/** Name what changed to the other tabs, also before this one listens itself. */
+function tell(rows: Array<[string, string]>, said: Array<[string, string]>, shut: Array<[string, string]>): void {
+  try {
+    const c = channel ?? new BroadcastChannel(CHANNEL)
+    c.postMessage({ rows, secrets: said, closed: shut })
+    if (c !== channel) c.close()
+  } catch { /* none, or a closed one: the next load reads it */ }
 }
 
 function listen(): void {
@@ -512,7 +624,7 @@ async function heard(m: { rows: Array<[string, string]>; secrets: Array<[string,
     m.rows.forEach(([name, key], i) => {
       if (dirty.has(`r\0${name}\0${key}`)) return
       const rec = got.rows[i]
-      if (rec) bucketOf(name).set(key, { key, seq: rec.seq, sig: sigOf(rec.json), row: parsed(rec.json) })
+      if (rec) bucketOf(name).set(key, entryOf(rec))
       else bucketOf(name).delete(key)
     })
     for (const rec of got.secrets) if (rec) (secrets[rec.owner] ??= {})[rec.doorId] = rec
@@ -538,6 +650,7 @@ export function putSecret(rec: SecretRecord): Promise<boolean> {
 
 /** putSecret, saying why when it did not reach disk (SaveTrouble). */
 export function putSecretResult(rec: SecretRecord): Promise<SaveResult> {
+  rec = { ...rec, at: Date.now() };
   (secrets[rec.owner] ??= {})[rec.doorId] = rec
   dirty.set(`s\0${rec.owner}\0${rec.doorId}`, { secret: rec })
   return flush()
@@ -662,24 +775,42 @@ async function decide(): Promise<HiddenStorage> {
   } catch { return 'local' }
   try {
     askToPersist()
+    // Before the old lists are read: what any tab changes in them from here on is in the log too.
+    try { localStorage.setItem(MOVED_KEY, '1') } catch { /* no room: the next load */ }
     const from = fromLocalStorage()
     const goneLists = localBuckets().map((name) => [goneKey(name), kvGet(goneKey(name))] as const)
     const added = await addMissing(d, from.rows, from.secrets, from.gone, closedFromLocalStorage())
-    const all = await readEverything(d)
+    let all = await readEverything(d)
     // Read back and compared, byte for byte, before anything is read from here.
     // A row no longer pending is another tab's: compared, and perhaps changed since, there.
-    const held = new Map(all.rows.map((r) => [rowId(r), r.json]))
-    const heldSecrets = new Map(all.secrets.map((r) => [`${r.owner}\0${r.doorId}`, r.secret]))
-    for (const r of added.rows) if (held.get(rowId(r)) !== r.json && (all.pending.has(rowId(r)) || !held.has(rowId(r)))) throw new Error('a row did not read back')
-    for (const r of added.secrets) if (heldSecrets.get(`${r.owner}\0${r.doorId}`) !== r.secret) throw new Error('a door secret did not read back')
-    const heldClosed = new Set(all.closed.map((r) => `${r.owner}\0${r.doorId}`))
-    for (const r of added.closed) if (!heldClosed.has(`${r.owner}\0${r.doorId}`)) throw new Error('a closed door did not read back')
+    const compare = (played: ShutLog): void => {
+      const held = new Map(all.rows.map((r) => [rowId(r), r.json]))
+      const heldSecrets = new Map(all.secrets.map((r) => [`${r.owner}\0${r.doorId}`, r.secret]))
+      for (const r of added.rows) if (!played.rows[rowId(r)] && held.get(rowId(r)) !== r.json && (all.pending.has(rowId(r)) || !held.has(rowId(r)))) throw new Error('a row did not read back')
+      for (const r of added.secrets) if (!played.secrets[`${r.owner}\0${r.doorId}`] && heldSecrets.get(`${r.owner}\0${r.doorId}`) !== r.secret) throw new Error('a door secret did not read back')
+      const heldClosed = new Set(all.closed.map((r) => `${r.owner}\0${r.doorId}`))
+      for (const r of added.closed) if (!played.closed[`${r.owner}\0${r.doorId}`] && !heldClosed.has(`${r.owner}\0${r.doorId}`)) throw new Error('a closed door did not read back')
+    }
+    compare({ rows: {}, closed: {}, secrets: {} })
     if (expired) { d.close(); return 'local' }
+    // More than once only when something is changed here meanwhile: what any round played is compared there, not with what was added.
+    const played: ShutLog = { rows: {}, closed: {}, secrets: {} }
+    for (let i = 0; i < 3 && (edits.length > 0 || localStorage.getItem(SHUT_KEY) !== null); i++) {
+      const round = await playLog(d)
+      for (const part of ['rows', 'closed', 'secrets'] as const) Object.assign(played[part], round[part])
+      all = await readEverything(d)
+      // This read is the one the session goes on with, so it is compared too; what was played was, there.
+      compare(played)
+      if (expired) { d.close(); return 'local' }
+    }
+    if (edits.length > 0) throw new Error('changed while it was read')
+    // Rows changed here meanwhile are in what was played: only what they changed goes in, not the old row they were seen as.
+    for (const [k, c] of [...dirty]) if (k.startsWith('r\0') && logged.has(c)) dirty.delete(k)
     const view = new Map<string, Map<string, Entry>>()
     for (const r of all.rows) {
       let b = view.get(r.bucket)
       if (!b) view.set(r.bucket, b = new Map())
-      b.set(r.key, { key: r.key, seq: r.seq, sig: sigOf(r.json), row: parsed(r.json) })
+      b.set(r.key, entryOf(r))
     }
     secrets = {}
     for (const s of all.secrets) (secrets[s.owner] ??= {})[s.doorId] = s
@@ -687,7 +818,7 @@ async function decide(): Promise<HiddenStorage> {
     for (const c of all.closed) (closed[c.owner] ??= {})[c.doorId] = c
     // What the session changed while this was deciding goes on top, and is written next.
     for (const c of dirty.values()) {
-      if ('put' in c) { let b = view.get(c.put.bucket); if (!b) view.set(c.put.bucket, b = new Map()); b.set(c.put.key, { key: c.put.key, seq: c.put.seq, sig: sigOf(c.put.json), row: parsed(c.put.json) }) }
+      if ('put' in c) { let b = view.get(c.put.bucket); if (!b) view.set(c.put.bucket, b = new Map()); b.set(c.put.key, entryOf(c.put)) }
       else if ('del' in c) view.get(c.del.bucket)?.delete(c.del.key)
       else if ('closed' in c) (closed[c.closed.owner] ??= {})[c.closed.doorId] = c.closed
       else if ('unclosed' in c) delete closed[c.unclosed.owner]?.[c.unclosed.doorId]
@@ -746,6 +877,6 @@ export function resetHiddenForTests(): void {
   if (retryTimer !== null) clearTimeout(retryTimer)
   retryTimer = null; retries = 0; heardWhileHidden = null; landed = new WeakSet()
   try { if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onShown) } catch { /* no document */ }
-  channel = null; db = null; ready = null; expired = false; takenOff = new Map(); buckets = null; secrets = {}; closed = {}; dirty = new Map(); mode = 'local'; chain = Promise.resolve(SAVED)
+  channel = null; db = null; ready = null; expired = false; edits = []; takenOff = new Map(); buckets = null; secrets = {}; closed = {}; dirty = new Map(); mode = 'local'; chain = Promise.resolve(SAVED)
   listeners.clear()
 }

@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const h = vi.hoisted(() => {
   const mem = new Map<string, string>()
-  const state = { full: false, failCommit: false, failProbe: false, failAdd: false, hangProbe: false, commitErrors: [] as unknown[], hangCommit: false, slowCommitMs: 0, commits: 0, badRead: null as null | 'rows' | 'secrets' | 'closed' }
+  const state = { full: false, failCommit: false, failProbe: false, failAdd: false, hangProbe: false, commitErrors: [] as unknown[], hangCommit: false, slowCommitMs: 0, commits: 0, badRead: null as null | 'rows' | 'secrets' | 'closed', failConfirm: false, confirms: 0, holdConfirm: null as null | Promise<void> }
   ;(globalThis as { localStorage?: unknown }).localStorage = {
     get length() { return mem.size },
     key: (i: number) => [...mem.keys()][i] ?? null,
@@ -58,7 +58,14 @@ vi.mock('../../lib/hiddenDb', async (orig) => {
       return real.commit(...a)
     },
     probe: (...a: Parameters<typeof real.probe>) => (h.state.hangProbe ? new Promise<void>(() => {}) : h.state.failProbe ? Promise.reject(new Error('private mode')) : real.probe(...a)),
-    addMissing: (...a: Parameters<typeof real.addMissing>) => (h.state.failAdd ? Promise.reject(new Error('crash')) : real.addMissing(...a)),
+    addMissing: vi.fn((...a: Parameters<typeof real.addMissing>) => (h.state.failAdd ? Promise.reject(new Error('crash')) : real.addMissing(...a))),
+    // Done on disk, and answered only when the test says so.
+    confirm: async (...a: Parameters<typeof real.confirm>) => {
+      if (h.state.failConfirm) throw new Error('refused')
+      await real.confirm(...a)
+      h.state.confirms++
+      await h.state.holdConfirm
+    },
     // The disk giving back less than was written: the row cut short, the secret or the closed door not there.
     readEverything: async (...a: Parameters<typeof real.readEverything>) => {
       const all = await real.readEverything(...a)
@@ -80,6 +87,7 @@ function row(author: string, id: string, extra: Record<string, unknown> = {}): R
 }
 
 type Page = Awaited<ReturnType<typeof page>>
+type MineRow = ReturnType<Page['useShards']['getState']>['mine'][number]
 let last: { st: { resetHiddenForTests: () => void } } | null = null
 
 /** A page load: the last page gone, the modules fresh, the read before the first draw done. */
@@ -133,7 +141,7 @@ beforeEach(() => {
   h.mem.clear()
   h.events = []
   h.sent = []
-  Object.assign(h.state, { full: false, failCommit: false, failProbe: false, failAdd: false, hangProbe: false, commitErrors: [], hangCommit: false, slowCommitMs: 0, commits: 0, badRead: null })
+  Object.assign(h.state, { full: false, failCommit: false, failProbe: false, failAdd: false, hangProbe: false, commitErrors: [], hangCommit: false, slowCommitMs: 0, commits: 0, badRead: null, failConfirm: false, confirms: 0, holdConfirm: null })
   vi.unstubAllGlobals()
 })
 
@@ -311,6 +319,221 @@ describe('the move', () => {
     const rows = await dbRows()
     expect(rows.filter((r) => r.bucket === X).map((r) => r.key).sort()).toEqual(['bad', 'x1'])
     expect(rows.filter((r) => r.bucket === p.st.UNCLAIMED).length).toBe(2)
+  })
+})
+
+describe('a move that did not compare the same', { timeout: 40_000 }, () => {
+  const CLOSED = 'onosendai:doors-closed'
+  const seed = (): void => {
+    h.mem.set(BARE, JSON.stringify([row(X, 'x1'), row(X, 'x2')]))
+    h.mem.set(SECRETS, JSON.stringify({ [X]: { d1: 'a'.repeat(64) } }))
+    h.mem.set(CLOSED, JSON.stringify({ [X]: { d2: { lock: 'c'.repeat(64), room: 'r', shut: true } } }))
+  }
+  const list = (p: Page): string[] => { p.signIn(X); return p.useShards.getState().mine.map((d) => `${d.eventId} ${d.text}`) }
+  /** x1's words changed and saved by this page. */
+  const edit = async (p: Page, text: string): Promise<void> => {
+    p.signIn(X)
+    const rows = p.useShards.getState().mine.map((d) => (d.eventId === 'x1' ? { ...d, text } : d))
+    expect(await p.st.saveRows(X, rows, (d) => JSON.stringify(d), () => false)).toBe(true)
+  }
+  /** What the disk really holds, past this file's stand-ins, and a change to it. */
+  const disk = async <T,>(f: (d: IDBDatabase, m: typeof import('../../lib/hiddenDb')) => Promise<T>): Promise<T> => {
+    const m = await vi.importActual<typeof import('../../lib/hiddenDb')>('../../lib/hiddenDb')
+    const d = await m.openHiddenDb()
+    try { return await f(d, m) } finally { d.close() }
+  }
+  const stores = (names: string[], f: (tx: IDBTransaction) => void): Promise<void> => disk((d) => new Promise((resolve, reject) => {
+    const tx = d.transaction(names, 'readwrite')
+    f(tx)
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error)
+  }))
+  const pending = (): Promise<string[]> => disk(async (d) => {
+    const all = (name: string): Promise<Array<{ pending?: true; key?: string; doorId?: string }>> => new Promise((resolve, reject) => { const r = d.transaction(name).objectStore(name).getAll(); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error) })
+    return [...await all('rows'), ...await all('secrets'), ...await all('meta')].filter((r) => r.pending).map((r) => r.doorId ?? r.key!)
+  })
+
+  it('is compared again at the next load: what was damaged on disk is put right from the old list, never trusted', async () => {
+    seed()
+    h.state.badRead = 'rows'
+    expect((await page()).st.storageMode()).toBe('local')
+    h.state.badRead = null
+    expect((await pending()).length).toBe(4)
+    // The row, the secret and the closed door, each damaged where it lies.
+    await stores(['rows', 'secrets', 'meta'], (tx) => {
+      for (const [name, change] of [['rows', { json: '{"cut' }], ['secrets', { secret: 'wrong' }], ['meta', { value: { owner: X, doorId: 'd2', lock: 'wrong', room: '' } }]] as const) {
+        const os = tx.objectStore(name)
+        const r = os.openCursor()
+        r.onsuccess = () => { const c = r.result; if (!c) return; if ((c.value as { pending?: true }).pending) c.update({ ...c.value, ...change }); c.continue() }
+      }
+    })
+    const next = await page()
+    expect(next.st.storageMode()).toBe('indexeddb')
+    expect(list(next)).toEqual(['x1 hello', 'x2 hello'])
+    expect(next.secrets.doorSecret(X, 'd1')).toBe('a'.repeat(64))
+    expect((await import('../closedDoors')).closedByMe(X, 'd2', 'c'.repeat(64))).toBe(true)
+    expect(await pending()).toEqual([])
+  })
+
+  it('keeps an edit made in the session after it', async () => {
+    seed()
+    h.state.badRead = 'rows'
+    await edit(await page(), 'edited')
+    h.state.badRead = null
+    const next = await page()
+    expect(next.st.storageMode()).toBe('indexeddb')
+    expect(list(next)).toEqual(['x1 edited', 'x2 hello'])
+  })
+
+  it('stays on the old list, with every row in it, for as many loads as it fails', async () => {
+    seed()
+    const bare = h.mem.get(BARE)
+    h.state.badRead = 'rows'
+    for (let i = 0; i < 3; i++) {
+      const p = await page()
+      expect(p.st.storageMode()).toBe('local')
+      expect(list(p)).toEqual(['x1 hello', 'x2 hello'])
+      expect(h.mem.get(BARE)).toBe(bare)
+    }
+  })
+
+  it('a row the old list and its own later change both name is one row, the change, in its place: no failure', async () => {
+    seed()
+    h.state.failProbe = true
+    await edit(await page(), 'edited')
+    h.state.failProbe = false
+    const next = await page()
+    expect(next.st.storageMode()).toBe('indexeddb')
+    expect(list(next)).toEqual(['x1 edited', 'x2 hello'])
+  })
+
+  it('once compared, the old list never writes over a row again, not even when the mark could not be taken off', async () => {
+    seed()
+    h.state.failConfirm = true
+    const p = await page()
+    expect(p.st.storageMode()).toBe('indexeddb')
+    await edit(p, 'edited')
+    expect((await pending()).sort()).toEqual([expect.stringContaining('d2'), 'd1', 'x2'].sort())
+    h.state.failConfirm = false
+    expect(list(await page())).toEqual(['x1 edited', 'x2 hello'])
+    await edit(last as Page, 'edited twice')
+    expect(list(await page())).toEqual(['x1 edited twice', 'x2 hello'])
+  })
+
+  it('taking the marks off holds nothing up: the session is on the database by then, and what is changed in it is kept', async () => {
+    seed()
+    h.state.holdConfirm = new Promise(() => {})
+    const p = await page()
+    expect(p.st.storageMode()).toBe('indexeddb')
+    await edit(p, 'edited')
+    p.secrets.keepDoorSecret(X, 'd1', 'b'.repeat(64))
+    await tick(100)
+    const next = await page()
+    expect(list(next)).toEqual(['x1 edited', 'x2 hello'])
+    expect(next.secrets.doorSecret(X, 'd1')).toBe('b'.repeat(64))
+  })
+
+  it('a row another tab takes off while the marks come off stays off, after a save here too', async () => {
+    seed()
+    const a = await page()
+    h.mem.set(BARE, JSON.stringify([row(X, 'x1'), row(X, 'x2'), row(X, 'x3')]))
+    let go = (): void => {}
+    h.state.holdConfirm = new Promise((r) => { go = r })
+    const before = h.state.confirms
+    const loading = page({ keepLast: true })
+    await vi.waitFor(() => expect(h.state.confirms).toBeGreaterThan(before), { timeout: 20_000 })
+    a.signIn(X)
+    await a.st.saveRows(X, a.useShards.getState().mine.filter((d) => d.eventId !== 'x2'), (d) => JSON.stringify(d), () => false)
+    go()
+    const b = await loading
+    await tick(100)
+    expect(list(b)).toEqual(['x1 hello', 'x3 hello'])
+    await edit(b, 'edited')
+    b.st.resetHiddenForTests()
+    a.st.resetHiddenForTests()
+    expect(list(await page())).toEqual(['x1 edited', 'x3 hello'])
+  })
+
+  it('a row hidden in a failed session and taken off in the next stays off, and one put back stays', async () => {
+    seed()
+    h.state.badRead = 'rows'
+    const save = async (p: Page, f: (ids: MineRow[]) => unknown[]): Promise<void> => { p.signIn(X); expect(await p.st.saveRows(X, f(p.useShards.getState().mine) as never, (d) => JSON.stringify(d), () => false)).toBe(true) }
+    await save(await page(), (r) => [...r, row(X, 'n1'), row(X, 'n2')])
+    await save(await page(), (r) => r.filter((d) => d.eventId !== 'n1' && d.eventId !== 'n2'))
+    expect(list(await page())).toEqual(['x1 hello', 'x2 hello'])
+    await save(last as Page, (r) => [...r, row(X, 'n2')])
+    h.state.badRead = null
+    const next = await page()
+    expect(next.st.storageMode()).toBe('indexeddb')
+    expect(list(next)).toEqual(['x1 hello', 'x2 hello', 'n2 hello'])
+    expect(list(await page())).toEqual(['x1 hello', 'x2 hello', 'n2 hello'])
+  })
+
+  it('what a session without the database took off stays off though the marks did not come off, and what another tab took off meanwhile is not forgotten', async () => {
+    seed()
+    const GONE = `onosendai:deployments-gone:${X}`
+    const off = async (p: Page, id: string): Promise<void> => { p.signIn(X); await p.st.saveRows(X, p.useShards.getState().mine.filter((d) => d.eventId !== id), (d) => JSON.stringify(d), () => false) }
+    h.state.failProbe = true
+    await off(await page(), 'x1')
+    h.state.failProbe = false
+    h.state.failConfirm = true
+    for (let i = 0; i < 2; i++) expect(list(await page())).toEqual(['x2 hello'])
+    h.state.failConfirm = false
+    let go = (): void => {}
+    h.state.holdConfirm = new Promise((r) => { go = r })
+    await page()
+    h.mem.set(GONE, JSON.stringify(['x1', 'x2']))
+    go()
+    await tick(50)
+    expect(list(await page())).toEqual([])
+    await tick(50)
+    expect(h.mem.has(GONE)).toBe(false)
+    expect(list(await page())).toEqual([])
+  })
+
+  it('a row put back on the database stays, though the list of what was taken off without it is still waiting', async () => {
+    seed()
+    const save = async (p: Page, f: (r: MineRow[]) => MineRow[]): Promise<void> => { p.signIn(X); await p.st.saveRows(X, f(p.useShards.getState().mine), (d) => JSON.stringify(d), () => false) }
+    h.state.failProbe = true
+    const p = await page()
+    p.signIn(X)
+    const x1 = p.useShards.getState().mine.find((d) => d.eventId === 'x1')!
+    await save(p, (r) => r.filter((d) => d.eventId !== 'x1'))
+    h.state.failProbe = false
+    h.state.failConfirm = true
+    await save(await page(), (r) => [x1, ...r])
+    h.state.failConfirm = false
+    for (let i = 0; i < 2; i++) expect(list(await page()).sort()).toEqual(['x1 hello', 'x2 hello'])
+  })
+
+  it('a door opened again in a failed session may close once more, and opened after that it stays open', async () => {
+    seed()
+    const doors = (): Promise<typeof import('../closedDoors')> => import('../closedDoors')
+    const reopen = async (): Promise<void> => { expect(await (await doors()).writeClosed([{ owner: X, doorId: 'd2', lock: 'c'.repeat(64), room: 'r' }])).toBe(true) }
+    h.state.badRead = 'closed'
+    await page()
+    await reopen()
+    h.state.badRead = null
+    await page()
+    expect((await doors()).closedByMe(X, 'd2')).toBe(true)
+    await reopen()
+    for (let i = 0; i < 2; i++) { await page(); expect((await doors()).closedByMe(X, 'd2')).toBe(false) }
+  })
+
+  it('a row another tab compared and changed meanwhile is not a failure', async () => {
+    seed()
+    const real = await vi.importActual<typeof import('../../lib/hiddenDb')>('../../lib/hiddenDb')
+    const p = await page({ hydrate: false })
+    const { addMissing } = await import('../../lib/hiddenDb')
+    vi.mocked(addMissing).mockImplementationOnce(async (d, ...rest) => {
+      const added = await real.addMissing(d, ...rest)
+      const x1 = added.rows.find((r) => r.key === 'x1')!
+      await real.commit(d, [{ put: { ...x1, json: x1.json.replace('hello', 'other tab') } }])
+      return added
+    })
+    await p.st.hydrateHidden()
+    expect(p.st.storageMode()).toBe('indexeddb')
+    expect(list(p)).toEqual(['x1 other tab', 'x2 hello'])
   })
 })
 

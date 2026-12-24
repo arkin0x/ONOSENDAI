@@ -62,6 +62,14 @@ async function page() {
     /** A field of its own whose storage refuses every write, until it is told to work again. */
     refuses: () => { const d = s().db!, real = d.transaction.bind(d); d.transaction = ((n: string[], m?: IDBTransactionMode) => { if (m === 'readwrite' && n.includes('ops')) throw new DOMException('full', 'QuotaExceededError'); return real(n, m) }) as never; return () => { d.transaction = real as never } },
     session: s, terrain,
+    /** To the other plane or back: the field is made anew. */
+    toPlane: async (plane: 0 | 1) => {
+      useCyberspace.setState({ plane, headPlane: plane } as never)
+      await terrain.syncTerrain()
+      await vi.waitFor(() => expect([terrain.terrainSession?.plane, terrain.terrainSession?.kept]).toEqual([plane, 'ready']), { timeout: 20_000 })
+      if (plane === 0) await vi.waitFor(() => expect(s().world.slotByKey(key)?.blocks).toBeTruthy(), { timeout: 10_000 })
+      await new Promise((r) => setTimeout(r, 100))
+    },
     settled: () => vi.waitFor(() => expect([...s().pending.values()].flat().some((p) => p.state)).toBe(false), { timeout: 20_000 }),
     kept: async () => { const d = await db.openTerrainDb(); try { return q.tidyKeptCharges(await db.readCharges(d, A), Date.now()).length } finally { d.close() } },
   }
@@ -160,6 +168,26 @@ describe.each(['charge', 'plus'] as const)('%s', (kind) => {
     await vi.waitFor(() => expect(three.floats()).toBe(took))
     expect(three.stands(box)).toBe(0)
   }, 60_000)
+
+  it.each([false, true])('storage refuses its blast until the plane is changed (working again just before: %s): there it is stored, or it burns again on the way back; once', async (works) => {
+    const one = await page(), box = await one.armed(), took = one.stands(box)
+    const again = one.refuses()
+    await one.Q().detonate(one.Q().charges[0].id)
+    await new Promise((r) => setTimeout(r, 300))
+    expect([one.floats(), await one.kept()]).toEqual([took, 1])
+    if (works) again()
+    await one.toPlane(1)
+    // Never its drops without its holes, nor the charge gone without either.
+    expect([await one.kept(), one.floats()]).toEqual(works ? [0, took] : [1, 0])
+    await one.toPlane(0)
+    if (!works) await vi.waitFor(() => expect(one.Q().charges).toHaveLength(1))
+    await one.over()
+    await vi.waitFor(() => expect(one.stands(box)).toBe(0), { timeout: 10_000 })
+    expect([one.floats(), await one.kept()]).toEqual([took, 0])
+    const two = await page()
+    await vi.waitFor(() => expect(two.floats()).toBe(took))
+    expect([two.stands(box), two.Q().charges.length]).toEqual([0, 0])
+  }, 90_000)
 
   it('its box empty: it is gone all the same', async () => {
     const one = await page(), box = await one.armed()

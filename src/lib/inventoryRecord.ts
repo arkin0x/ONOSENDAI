@@ -509,8 +509,9 @@ export function withoutDelta(inv: Inventory, delta: InventoryDelta): Inventory {
     if (now > 0) counts[Number(item)] = now
     else delete counts[Number(item)]
   }
-  for (const [item, n] of Object.entries(delta.add)) back(item, n, own?.a, -1)
+  // What was spent back first: a block mined and placed again leaves none to take out before.
   for (const [item, n] of Object.entries(delta.spend)) back(item, n, own?.s, 1)
+  for (const [item, n] of Object.entries(delta.add)) back(item, n, own?.a, -1)
   return { ...inv, counts, ...(charges === undefined ? {} : { charges }), ...(plus === undefined ? {} : { chargesPlus: plus }), ...(own ? { own } : {}) }
 }
 

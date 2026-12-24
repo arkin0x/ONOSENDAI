@@ -57,6 +57,7 @@ import { CELLS_NEEDED, ROOMS_NEEDED, salvageName, salvageProgress, type SalvageT
 import { BLUEPRINT_SHIPS, type BlueprintShip, type ShipKind } from '../ships/shipDef'
 import { shipOpen } from '../ships/released'
 import { craftAny, unlocked, type UnlockRule } from './unlockRules'
+import type { ShardModel } from 'sno-core/shards'
 import { MATERIAL_GIFTS } from '../materials/materialGifts'
 import { materialsOn } from '../materials/released'
 
@@ -113,8 +114,11 @@ const FIRST_LOOK = 1_795_000_000
 /** A gift's look, as its records' created_at. */
 const lookOf = (gift: Pick<GameGift, 'lookAt'>): number => gift.lookAt ?? FIRST_LOOK
 
+/** A model's colours lifted for its pictures, its darks the most: near-black faces, clear in the world's light and glow, are lost on the sheet's dark frames. */
+export const liftDark = (m: ShardModel): ShardModel => ({ ...m, facecolors: m.facecolors?.map((c) => c.map((v) => Math.max(0, v) ** 0.55) as typeof c) })
+
 /** The pictures of a model, as a render (empty where there is no canvas). */
-async function drawModel(load: () => Promise<import('sno-core/shards').ShardModel | null>): Promise<Pictures> {
+async function drawModel(load: () => Promise<ShardModel | null>): Promise<Pictures> {
   try {
     const [m, { prizeImagesWhole }] = await Promise.all([load(), import('./prizeViews')])
     return m ? await prizeImagesWhole(m, 'render', ['iso', 'z', 'y', 'x']) : {}
@@ -166,7 +170,7 @@ export const QUARRY_PLUS_GIFT: GameGift = {
   cardId: QUARRY_PLUS_CARD_ID, title: QUARRY_PLUS_NAME, text: `Seven ${QUARRY_PLUS_NAME}: place one and it clears a 14x14x14 area.`,
   recipe: QUARRY_PLUS_RECIPE, keyHex: QUARRY_PLUS_KEY_HEX, lookup: QUARRY_PLUS_LOOKUP, prize: { type: 'tool', tool: 'quarry-charge-plus', count: QUARRY_PLUS_COUNT },
   types: [], unlock: { kind: 'counted', stat: 'charges', min: QUARRY_PLUS_AFTER }, found: QUARRY_PLUS_FOUND, lookAt: 1_798_100_000,
-  draw: () => drawModel(async () => (await import('./quarryModel')).quarryModel('plus')),
+  draw: () => drawModel(async () => { const m = await (await import('./quarryModel')).quarryModel('plus'); return m && liftDark(m) }),
 }
 
 /** The block types that earn the beacon flare's blueprint: any one of its four fixed ones. */

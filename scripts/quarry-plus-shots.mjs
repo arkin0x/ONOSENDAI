@@ -95,8 +95,20 @@ for (const [w, h, touch] of SIZES) {
     await shot('2-blueprints')
     await row.locator('button', { hasText: 'EXAMINE' }).click()
     await page.waitForSelector('.bp-ex'); await page.waitForTimeout(2500)
+    // The whole sheet in strips that fit together, then as its arrow steps through it.
+    const wrap = page.locator('.bp-ex__wrap')
+    for (let i = 0; i < 24; i++) {
+      const at = await page.evaluate((i) => { const e = document.querySelector('.bp-ex__wrap'); e.style.scrollBehavior = 'auto'; e.scrollLeft = i * e.clientWidth; return [Math.round(e.scrollLeft), e.clientWidth, e.scrollWidth] }, i)
+      await page.waitForTimeout(500)
+      await wrap.screenshot({ path: `${OUT}/${w}x${h}-strip-${String(i).padStart(2, '0')}.png`, timeout: 150_000 })
+      console.log('strip', i, at.join(' '))
+      if (at[0] + at[1] >= at[2] - 1) break
+    }
+    await page.evaluate(() => { document.querySelector('.bp-ex__wrap').scrollLeft = 0 }); await page.waitForTimeout(800)
     for (let i = 0; i < 18; i++) {
-      await shot(`3-sheet-${i}`)
+      await shot(`3-sheet-${String(i).padStart(2, '0')}`)
+      const next = page.locator('.bp-ex__next button')
+      if (await next.count()) { const was = await page.evaluate(() => document.querySelector('.bp-ex__wrap').scrollLeft); await next.first().click(); await page.waitForTimeout(1800); if (await page.evaluate((l) => document.querySelector('.bp-ex__wrap').scrollLeft > l + 2, was)) continue; break }
       const more = await page.evaluate(() => { const e = document.querySelector('.bp-ex__wrap'), l = e.scrollLeft, t = e.scrollTop; e.scrollBy({ left: e.clientWidth * 0.9, top: e.scrollWidth > e.clientWidth + 4 ? 0 : e.clientHeight * 0.9, behavior: 'instant' }); return e.scrollLeft !== l || e.scrollTop !== t })
       if (!more) break
       await page.waitForTimeout(700)
@@ -248,9 +260,12 @@ for (const [w, h, touch] of SIZES) {
     const last = await count()
     console.log('opened again', JSON.stringify(last)); need(last.all === first.all && last.floats === 0, 'the walk was not kept')
   } else if (!MEASURE) {
+    /** The scene alone, without the buttons over it. */
+    const bare = async (on) => { await page.evaluate((on) => { document.getElementById('bare')?.remove(); if (on) { const s = document.createElement('style'); s.id = 'bare'; s.textContent = 'body * { visibility: hidden !important } canvas { visibility: visible !important }'; document.head.append(s) } }, on); await page.waitForTimeout(500) }
     // The hand with each kind, looking a little up so no ghost stands in the way.
     await face(0, 0.25, 1); await choose('QUARRY_PLUS_ID'); await quiet(); await page.waitForTimeout(3000); await quiet(); await page.waitForTimeout(400)
     await shot('4-hotbar-and-hand')
+    await bare(true); await shot('4-in-the-hand'); await bare(false)
     await choose('QUARRY_ID'); await page.waitForTimeout(1500); await shot('4-hand-of-a-quarry-charge')
     await choose('QUARRY_PLUS_ID')
     await page.evaluate(() => { m.terrain.useTerrain.setState({ sheet: true }); m.bag.useBagOpen.setState({ tab: 'resources' }) }); await page.waitForTimeout(1200)
@@ -274,8 +289,8 @@ for (const [w, h, touch] of SIZES) {
     const left = await page.evaluate(() => ({ drops: m.quarry.useQuarry.getState().drops.length, blocks: m.quarry.useQuarry.getState().drops.reduce((n, d) => n + m.q.dropBlocks(d), 0) }))
     console.log(w, 'after', JSON.stringify(left))
     // 5. The two craters side by side: the next chunk's floor the same way, one of each set off apart, seen from above.
-    const above = async (n) => { await page.evaluate(([top, tall]) => window.go(16, top + (tall ? 26 : 22), tall ? 12 : 14), [top, h > w]); await face(0, -1, 0.12); await page.waitForTimeout(3000); await quiet(); await page.waitForTimeout(400); await shot(n) }
-    const aside = async (n) => { await page.evaluate(([top, tall]) => window.go(tall ? 27 : 16, top + 12, tall ? 16 : -3), [top, h > w]); await face(h > w ? -1 : 0, -0.75, h > w ? 0 : 1); await page.waitForTimeout(2500); await quiet(); await page.waitForTimeout(300); await shot(n) }
+    const above = async (n) => { await page.evaluate(([top, tall]) => window.go(16, top + (tall ? 28 : 22), tall ? 13 : 14), [top, h > w]); await face(0, -1, 0.06); await choose(null); await bare(true); await page.waitForTimeout(3000); await quiet(); await page.waitForTimeout(400); await shot(n); await bare(false) }
+    const aside = async (n) => { await page.evaluate(([top, tall]) => window.go(tall ? 27 : 16, top + 12, tall ? 16 : -3), [top, h > w]); await face(h > w ? -1 : 0, -0.75, h > w ? 0 : 1); await choose(null); await bare(true); await page.waitForTimeout(2500); await quiet(); await page.waitForTimeout(300); await shot(n); await bare(false) }
     await page.evaluate(async (top) => {
       const T = m.terrain.useTerrain, s = m.terrain.terrainSession, wait = (ms) => new Promise((ok) => setTimeout(ok, ms))
       window.base = [window.base[0] + 32, window.base[1], window.base[2]]
@@ -285,6 +300,17 @@ for (const [w, h, touch] of SIZES) {
       const cells = []
       for (let y = top + 1; y < 50; y++) for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) cells.push(window.cell(x, y, z))
       T.getState().blast(cells)
+      // Solid ground in bands, so a crater shows how deep it is: natural chunks are full of hollows. Kept in memory alone.
+      while ([...s.pending.values()].flat().some((p) => p.state)) await wait(50)
+      s.db = null
+      const band = (y) => (top - y < 4 ? 1 : top - y < 8 ? 2 : top - y < 11 ? 3 : 1)
+      for (let y = Math.max(0, top - 17); y <= top + 1; y++) for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) {
+        if (y > top && (x || z)) continue
+        const c = window.cell(x, y, z), { slot, cell } = s.world.locate(...c)
+        s.world.setCs(...c, band(y)); if (slot?.own) slot.own[cell] = band(y)
+      }
+      T.getState().blast([window.cell(0, top + 1, 0)])
+      await wait(1500)
     }, top)
     await above('9-before'); await aside('9-before-from-the-side')
     const dug = await page.evaluate(async ([top, tall]) => {

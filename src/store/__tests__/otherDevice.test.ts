@@ -1547,3 +1547,24 @@ it.each(['missiles', 'a blast', 'a big blast'] as const)('ground dug by %s where
   const now = await after(box)
   expect([now.whole, now.stands, now.floats]).toEqual([had, 0, 0])
 }, 180_000)
+
+it('a smash gives blocks back where a big blast is not stored yet and another tab was first at some of it: all of it once', async () => {
+  const { app: a, box, q, had, go } = await dug('a big blast'), closeA = shut!
+  shut = null
+  const b = await boot(two, 61)
+  await b.hear()
+  let dugByB = 0
+  for (let i = 0; i < box.length; i += 7) if (mine(b, box[i])) dugByB++
+  expect(dugByB).toBeGreaterThan(20)
+  go()
+  const far = q().drops.filter((d) => Number(BigInt(d.y) - a.w.origin.y) < 6)
+  expect(far.length).toBeGreaterThan(20)
+  const o = a.w.origin
+  a.quarry.floatReturns(a.session.owner, far.map((d) => a.makeDrop(BigInt(d.x), BigInt(d.y), BigInt(d.z), 0, d.id, Date.now())), { x: o.x + 14n, y: o.y + 3n, z: o.z + 14n, plane: 0 })
+  await a.settle(); await b.settle()
+  await vi.waitFor(() => expect([a.unstored(), b.unstored(), a.session.open?.size ?? 0]).toEqual([0, 0, 0]), { timeout: 40_000, interval: 200 })
+  expect(whole(a, box)).toBe(had - dugByB + far.length)
+  await closeA(); await shut!(); shut = null
+  const now = await after(box)
+  expect([now.whole, now.stands]).toEqual([had + far.length, 0])
+}, 180_000)

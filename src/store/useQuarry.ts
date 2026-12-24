@@ -260,8 +260,6 @@ function keepDrops(owner: string, made: readonly Drop[]): void {
   void addDrops(db, owner, made).then(() => noteStored(made), () => { /* kept in memory */ })
 }
 
-/** Joined to another before a row was written for it: a write that comes later leaves it out. */
-const spent = new WeakSet<Drop>()
 /** A blast's drops whose row was written in the step that took their blocks, so for the blocks this tab was first at alone. */
 const rowed = new WeakSet<Drop>()
 
@@ -291,7 +289,7 @@ export function dropRows(owner: string, made: readonly Drop[], blocks: readonly 
     for (const [i, count] of n) {
       const d = made[i]
       // One picked up meanwhile gets its row all the same: the pickup takes it from there.
-      if (d.test || spent.has(d) || (d.expires <= now && !picked.has(d))) continue
+      if (d.test || (d.expires <= now && !picked.has(d))) continue
       const { n: _all, ...one } = d
       meta.put({ key: dropRowKey(owner, d), value: count > 1 ? { ...one, n: count } : one })
       put.push(d)
@@ -359,9 +357,10 @@ export function takeBack(s: TerrainSession, drops: readonly Drop[]): void {
     useQuarry.setState({ drops: st.drops.filter((d) => !away.has(d)), version: st.version + 1 })
     forgetDrops(s.owner, here)
   }
-  for (const d of drops) if (rowOf.has(d)) rowOf.set(d, 'never')
   const by = new Map<number, number>()
-  for (const d of gone) if (!picked.has(d)) by.set(d.id, (by.get(d.id) ?? 0) + dropBlocks(d))
+  // Never stored and not picked up, it only went from view: it is in no bag.
+  for (const d of gone) if (!picked.has(d) && !rowOf.has(d)) by.set(d.id, (by.get(d.id) ?? 0) + dropBlocks(d))
+  for (const d of drops) if (rowOf.has(d)) rowOf.set(d, 'never')
   putBagRight(s, by)
 }
 /** The same for a blast's, `blocks` the places in `taken` of each one's: one left with some of its blocks floats on for those. `never`: told when none of it was stored, nor will be. */
@@ -475,7 +474,8 @@ function floatingNear(s: TerrainSession, at: Spot): Drop[] {
   const x = Number(at.x - o.x), y = Number(at.y - o.y), z = Number(at.z - o.z)
   const [bx, by, bz] = offsetOf(s, headNow())
   return st.drops.filter((d) => {
-    if (d.test || d.plane !== at.plane || d.expires <= now) return false
+    // One whose hole is not stored yet joins nothing: some of its blocks may still turn out to be another tab's.
+    if (d.test || rowOf.has(d) || d.plane !== at.plane || d.expires <= now) return false
     const p = dropPlace(d, o)
     if (Math.abs(p.x - x) > JOIN_REACH || Math.abs(p.y - y) > JOIN_REACH || Math.abs(p.z - z) > JOIN_REACH) return false
     return homeDistance(p.x - bx - 0.5, p.y - by - 1, p.z - bz - 0.5) > HOME_RADIUS + 1
@@ -501,7 +501,6 @@ export function floatReturns(owner: string, drops: Drop[], at: Spot, held?: Held
     useQuarry.setState({ owner, drops: [...others, ...joined, ...add], version: st.version + 1 })
   }
   for (const d of [...add, ...joined]) written.add(d)
-  for (const j of joins) spent.add(j.was)
   void withDb(owner, (db) => landDrops(db, owner, add, joins, (d) => stored.has(d), held && { key: held.key, saved: () => held.saved })).then(() => {
     noteStored(add); noteStored(joined)
     // Back on screen while they were written: shown now, or read with the rest of its drops.
@@ -712,6 +711,7 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
       // A field with no storage never read the inventory kept there: its rows are not this one's to write.
       if (!s.db) {
         give(rowed, true)
+        for (const d of alone) rowOf.delete(d)
         if (alone.length) give(alone)
         return 'rows'
       }
@@ -763,6 +763,7 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
       // Storage gone again. One with a row floats on, to be picked up with it; the rest never had one.
       const rowed = kept.filter((d) => stored.has(d))
       const none = kept.filter((d) => !rowed.includes(d))
+      for (const d of none) rowOf.delete(d)
       if (none.length) { there = none; give(none) }
       for (const d of rowed) rest(d)
       if (rowed.length) useQuarry.setState((q) => ({ drops: [...q.drops, ...rowed], version: q.version + 1 }))

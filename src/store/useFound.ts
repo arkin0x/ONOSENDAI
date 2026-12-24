@@ -127,6 +127,13 @@ export function savedBag(author: string, lookupId: string): FoundBag | undefined
   return owner === useCyberspace.getState().identity.pubkey ? rows.get(`${owner}/${author}:${lookupId}`) : undefined
 }
 
+/** These of a load's finds are not handed over: what came out of a chest or stands behind a door stays, as lib/bagVersions.ts staleFinds keeps it. */
+function notHanded(items: readonly Hidden[]): void {
+  const of = new Set(items.filter((h) => !h.chestId && !h.room))
+  if (of.size === 0) return
+  onTheWay = { found: onTheWay.found.filter((h) => !of.has(h)), watched: onTheWay.watched.filter((h) => !of.has(h)) }
+}
+
 /** What gave way to something nearer (lib/placeRoom.ts): off the screen and out of memory. The rows stay. */
 function letGo(gone: readonly GaveWay[]): void {
   const stays = (h: Hidden): boolean => !gaveWay(h, gone)
@@ -225,6 +232,8 @@ function remember(outer: NostrEvent, keyHex: string, items: Hidden[], refs: Reco
   // And what is not in this part is still in the bag (exempt).
   if (part && had && had.outer.id === outer.id) row.itemIds = [...new Set([...row.itemIds, ...had.itemIds])]
   if (!origin && had?.origin) row.origin = had.origin
+  // A newer version: what a load opened of the older one and has not handed over yet stays off the screen, as a scan's dropStale took it off.
+  if (loaded && had && had.outer.id !== outer.id) notHanded(opened.get(key) ?? [])
   if (loaded) { rows.set(key, row); opened.set(key, items); if (part) partly.add(key); else partly.delete(key) }
   void serial(async (d) => {
     await writeFound(d, [row])

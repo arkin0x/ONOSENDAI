@@ -26,7 +26,7 @@ const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=sw
 if (process.argv[4] === 'icon') {
   const base = URL.replace(/\/$/, ''), page = await (await browser.newContext({ viewport: { width: 900, height: 900 }, deviceScaleFactor: 1 })).newPage()
   page.on('pageerror', (e) => console.log('page error', e.message))
-  await page.route(`${base}/__icon?*`, (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><html><body><script type="module" src="/scripts/swarm-pod-icon.entry.tsx"></script></body></html>' }))
+  await page.route(`${base}/__icon?*`, (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><html><body><script type="module">import R from "/@react-refresh"; R.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => (t) => t; window.__vite_plugin_react_preamble_installed__ = true</script><script type="module" src="/scripts/swarm-pod-icon.entry.tsx"></script></body></html>' }))
   for (const [model, dir, k] of [['quarry-charge-plus', '0.35,0.4,1', 0.8], ['quarry-charge-plus', '0.6,0.55,1', 0.8], ['quarry-charge-plus', '0.9,0.35,0.9', 0.8], ['quarry-charge-plus', '0,0.6,1', 0.8], ['quarry-charge', '0.35,0.4,1', 0.8]]) {
     await page.goto(`${base}/__icon?model=${model}&dir=${dir}&k=${k}&size=160`)
     await page.waitForFunction(() => typeof window.__icon === 'string' || window.__err, null, { timeout: 120_000 })

@@ -2562,7 +2562,7 @@ async function saveLate(s: TerrainSession, db: IDBDatabase): Promise<boolean> {
     unsavedFields.delete(s.owner)
     s.unsaved = undefined
     s.kept = 'ready'
-    if (!live()) { await writeBag(db, s.owner, () => inventory); return false }
+    if (!live()) { await writeBag(db, s.owner, () => inventory); await quarryHooks.leftStored?.(s.owner, db).catch(() => undefined); return false }
     s.db = db
     // Drawn without what is kept, until each is read again (afterLate).
     for (const sl of s.world.slots) if (sl.blocks || s.building.has(sl.key)) (s.unread ??= new Set()).add(sl.key)

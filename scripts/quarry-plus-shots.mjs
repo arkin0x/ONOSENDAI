@@ -70,10 +70,10 @@ for (const [w, h, touch] of SIZES) {
   await page.evaluate(() => { m.terrain.useTerrain.setState({ hint: 3, message: null }); [...document.querySelectorAll('button')].find((b) => /^\s*LATER\s*$/.test(b.textContent ?? ''))?.click() })
   // Places in the chunk stood in, by their cells from its corner.
   await page.evaluate(() => {
-    const s = m.terrain.terrainSession, C = m.cyber.useCyberspace, o = s.world.origin
+    const s = m.terrain.terrainSession, C = m.cyber.useCyberspace
     window.base = m.terrain.offsetOf(s, m.terrain.headNow()).map((v) => Math.floor(v / 32) * 32)
     window.cell = (x, y, z) => [window.base[0] + x, window.base[1] + y, window.base[2] + z]
-    window.go = (x, y, z) => { const c = window.cell(x, y, z), at = { x: o.x + BigInt(c[0]), y: o.y + BigInt(c[1]), z: o.z + BigInt(c[2]) }; C.setState({ cursor: at, position: { ...C.getState().position, ...at } }) }
+    window.go = (x, y, z) => { const o = m.terrain.terrainSession.world.origin, c = window.cell(x, y, z), at = { x: o.x + BigInt(c[0]), y: o.y + BigInt(c[1]), z: o.z + BigInt(c[2]) }; C.setState({ cursor: at, position: { ...C.getState().position, ...at } }) }
   })
   }
   const shot = (n) => page.screenshot({ timeout: 150_000, path: `${OUT}/${w}x${h}-${n}.png` })
@@ -94,7 +94,7 @@ for (const [w, h, touch] of SIZES) {
     await shot('2-blueprints')
     await row.locator('button', { hasText: 'EXAMINE' }).click()
     await page.waitForSelector('.bp-ex'); await page.waitForTimeout(2500)
-    for (let i = 0; i < 9; i++) {
+    for (let i = 0; i < 18; i++) {
       await shot(`3-sheet-${i}`)
       const more = await page.evaluate(() => { const e = document.querySelector('.bp-ex__wrap'), l = e.scrollLeft, t = e.scrollTop; e.scrollBy({ left: e.clientWidth * 0.9, top: e.scrollWidth > e.clientWidth + 4 ? 0 : e.clientHeight * 0.9, behavior: 'instant' }); return e.scrollLeft !== l || e.scrollTop !== t })
       if (!more) break
@@ -104,9 +104,10 @@ for (const [w, h, touch] of SIZES) {
   }
   // 3. A level floor to stand on: the first layer with nothing but ground for thirteen under it, all over it cleared.
   const top = await page.evaluate(async () => {
-    const T = m.terrain.useTerrain, s = m.terrain.terrainSession, wait = (ms) => new Promise((ok) => setTimeout(ok, ms))
+    const T = m.terrain.useTerrain, wait = (ms) => new Promise((ok) => setTimeout(ok, ms))
     // Of every chunk loaded round you, the one with the fullest fourteen layers; deeper is looked at too.
     const look = () => {
+      const s = m.terrain.terrainSession
       let best = null
       for (const sl of s.world.slots) {
         if (!sl.blocks) continue
@@ -117,12 +118,19 @@ for (const [w, h, touch] of SIZES) {
       return best
     }
     let best = look()
-    for (let i = 0; i < 6 && best.worst < 0.97; i++) { window.base = best.at; window.go(16, 16, 16); await wait(2500); const next = look(); if (next.worst <= best.worst) { window.base = [best.at[0], best.at[1] - 32, best.at[2]]; window.go(16, 16, 16); await wait(2500); const deep = look(); if (deep.worst > best.worst) best = deep; else break } else best = next }
+    // Thin ground here: some other places, always the same ones, until one is full.
+    for (let i = 1; i <= 16 && (!best || best.worst < 0.97); i++) {
+      window.base = m.terrain.offsetOf(m.terrain.terrainSession, m.terrain.headNow()).map((v, k) => Math.floor(v / 32) * 32 + (k === 0 ? 320 : 0))
+      window.go(16, 16, 16)
+      await wait(3500)
+      const next = look()
+      if (next) best = next
+    }
     window.base = best.at
     window.go(16, best.y + 3, 3)
     await wait(2500)
     // What stands over it goes too, a chunk up.
-    for (const up of [0, 32]) { const slot = s.world.slotAtCs(...window.cell(1, 1 + up, 1)); if (slot && !slot.surveyed) { await T.getState().survey(slot.key); for (let i = 0; i < 40 && !(slot.surveyed && slot.blocks); i++) await wait(250) } }
+    for (const up of [0, 32]) { const slot = m.terrain.terrainSession.world.slotAtCs(...window.cell(1, 1 + up, 1)); if (slot && !slot.surveyed) { await T.getState().survey(slot.key); for (let i = 0; i < 40 && !(slot.surveyed && slot.blocks); i++) await wait(250) } }
     const cells = []
     for (let y = best.y + 1; y < 50; y++) for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) cells.push(window.cell(x, y, z))
     T.getState().blast(cells)
@@ -173,7 +181,7 @@ for (const [w, h, touch] of SIZES) {
       return { stands, floats, bag, all: stands + floats + bag, drops: m.quarry.useQuarry.getState().drops.length }
     }, AT)
     const settle = () => page.evaluate(async () => { const s = m.terrain.terrainSession; while ([...s.pending.values()].flat().some((p) => p.state)) await new Promise((ok) => setTimeout(ok, 20)) })
-    const again = async () => { await page.close(); await start(); await page.evaluate((b) => { window.base = m.terrain.offsetOf(m.terrain.terrainSession, { x: BigInt(b[0]), y: BigInt(b[1]), z: BigInt(b[2]) }); m.walk.useWalk.getState().setGravity(false) }, where); await page.waitForTimeout(2500) }
+    const again = async () => { await page.close(); await start(); await page.evaluate(([b, top]) => { window.base = m.terrain.offsetOf(m.terrain.terrainSession, { x: BigInt(b[0]), y: BigInt(b[1]), z: BigInt(b[2]) }); m.walk.useWalk.getState().setGravity(false); window.go(16, top + 3, -3) }, [where, top]); await page.waitForTimeout(4000) }
     await settle()
     const first = await count()
     console.log('before', JSON.stringify(first))

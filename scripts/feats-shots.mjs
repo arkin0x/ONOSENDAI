@@ -1,15 +1,16 @@
 /**
- * feats-shots.mjs: FEATS, the badges outside the ladder, in the Bag's BADGES (hud/FeatsPanel.tsx), at a phone
- * narrow phone (320x568), a phone (390x844) and a desktop (1440x900), in three states: nothing earned, a few, and all. Each state is a new identity
+ * feats-shots.mjs: FEATS, the badges outside the ladder, in the Bag's BADGES (hud/FeatsPanel.tsx), at a
+ * narrow phone (320x568), two phones (390x844, 412x915) and a desktop (1440x900), in four states: nothing earned, a few,
+ * a mix (not started, part of the way and every tier, side by side) and all. Each state is a new identity
  * whose own records are written on the device before BADGES is opened (MINING's totals and FEATS' record), so the
- * rows, the tier points, the numbers and the count are the app's own. Also checks what the rows say: no CLAIM, the
- * count in the heading, the tiers lit, and that not one event was sent.
+ * rows, the rank bars, the numbers and the count are the app's own. Also checks what the rows say: no CLAIM, the
+ * count in the heading, the rank bar's segments lit and its words, and that not one event was sent.
  *
  * Nothing reaches a relay: every non-localhost request is refused and every socket is answered here; LOCAL is set
  * before load. An EVENT any socket is handed fails the run.
  *
  * Usage: start the dev server (npx vite --port 5391), then
- *   node scripts/feats-shots.mjs [http://localhost:5391/] [out dir]
+ *   node scripts/feats-shots.mjs [http://localhost:5391/] [out dir] [sizes, e.g. 412,1440] [states, e.g. mix,none]
  */
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
@@ -18,13 +19,17 @@ import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 const URL = process.argv[2] ?? 'http://localhost:5391/'
 const OUT = process.argv[3] ?? '/tmp/feats-shots'
 mkdirSync(OUT, { recursive: true })
-const SIZES = [
+const only = (arg, all, key) => (arg ? all.filter((x) => arg.split(',').includes(String(x[key]))) : all)
+const SIZES = only(process.argv[4], [
   { name: '320x568', w: 320, h: 568, touch: true },
   { name: '390x844', w: 390, h: 844, touch: true },
+  { name: '412x915', w: 412, h: 915, touch: true },
   { name: '1440x900', w: 1440, h: 900, touch: false },
-]
+], 'w')
+/** The tiers each feat has (lib/feats/feats.ts FEATS), for the rank's words. */
+const OF = { 'clean-sweep': 3, 'double-find': 2, salvo: 4, compiled: 3, 'hot-streak': 2, demolition: 3, hoard: 3, surveyor: 3, 'deep-dig': 3, daily: 3, 'full-band': 1, chain: 3 }
 /** Each state: MINING's totals (c), blocks mined by kind (k), days in a row, and FEATS' own numbers (n). */
-const STATES = [
+const STATES = only(process.argv[5], [
   { name: 'none', c: {}, k: {}, days: 0, n: {}, earned: 0, tiers: {} },
   {
     name: 'few', c: { missiles: 1240, compiles: 37, chunks: 212, mined: 8100, smashed: 2600, quarried: 950, charges: 58 }, k: { 193: 3, 194: 1 }, days: 9,
@@ -36,7 +41,13 @@ const STATES = [
     n: { sweeps: 27, double: 3, run: 0, bestRun: 3, blast0: 900, blasts: 312, hoard: 1204000, chain: 5120 }, begun: true,
     earned: 12, tiers: { 'clean-sweep': 3, 'double-find': 2, salvo: 4, compiled: 3, 'hot-streak': 2, demolition: 3, hoard: 3, surveyor: 3, 'deep-dig': 3, daily: 3, 'full-band': 1, chain: 3 },
   },
-]
+  {
+    // Not started, part of the way and every tier, side by side.
+    name: 'mix', c: { missiles: 104300, compiles: 37, chunks: 725, mined: 121000, smashed: 30000, quarried: 8172, charges: 300 }, k: { 43: 2, 192: 1, 193: 40, 194: 22, 195: 9, 196: 5, 197: 1 }, days: 15,
+    n: { sweeps: 0, double: 0, run: 0, bestRun: 0, blast0: 200, blasts: 43, hoard: 77290, chain: 36441 }, begun: true,
+    earned: 9, tiers: { 'clean-sweep': 0, 'double-find': 0, salvo: 4, compiled: 1, 'hot-streak': 0, demolition: 2, hoard: 1, surveyor: 1, 'deep-dig': 2, daily: 1, 'full-band': 1, chain: 3 },
+  },
+], 'name')
 const problems = []
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 
@@ -122,6 +133,33 @@ for (const size of SIZES) {
     await page.evaluate(() => { const sc = document.querySelector('.bagbadges__scroll'); sc.scrollTop = sc.scrollHeight })
     await page.waitForTimeout(500)
     await shot('3-feats-end')
+    // LOOKS=1: the same list with the bar under the badge's picture, and with the survey card's heat, to compare.
+    // Drawn by this script alone (the app has neither): the bar moved in the page, or its colours overridden.
+    if (process.env.LOOKS === '1') {
+      await page.evaluate(() => { document.querySelector('.bagbadges__scroll').scrollTop = 0 })
+      const heat = await page.addStyleTag({ content: '.feats__meter .survey-meter__cell { background: rgba(211, 154, 60, 0.13) !important; } .feats__meter .survey-meter__cell.is-on { background: #c8703a !important; box-shadow: none !important; } .feats__meter .survey-meter__cell.is-on:nth-child(2) { background: #e08a3a !important; } .feats__meter .survey-meter__cell.is-on:nth-child(3) { background: #ffb547 !important; } .feats__meter .survey-meter__cell.is-on:nth-child(4), .feats__row--complete .feats__meter .survey-meter__cell.is-on:last-child { background: #ffd98a !important; box-shadow: 0 0 6px rgba(255, 217, 138, 0.6) !important; }' })
+      await page.waitForTimeout(300)
+      await shot('4-look-heat')
+      await page.evaluate(() => { const sc = document.querySelector('.bagbadges__scroll'); sc.scrollTop = sc.scrollHeight })
+      await page.waitForTimeout(300)
+      await shot('4-look-heat-end')
+      await heat.evaluate((el) => el.remove())
+      await page.evaluate(() => {
+        for (const r of document.querySelectorAll('li.feats__row')) {
+          const col = document.createElement('span'); col.className = 'look-col'
+          const medal = r.querySelector('.feats__medal'); medal.before(col); col.append(medal, r.querySelector('.feats__meter'))
+        }
+        document.querySelector('.bagbadges__scroll').scrollTop = 0
+      })
+      await page.addStyleTag({ content: '.look-col { flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; }' })
+      await page.waitForTimeout(300)
+      await shot('5-look-under-badge')
+      await page.evaluate(() => { const sc = document.querySelector('.bagbadges__scroll'); sc.scrollTop = sc.scrollHeight })
+      await page.waitForTimeout(300)
+      await shot('5-look-under-badge-end')
+      await ctx.close()
+      continue
+    }
     const featsAt = await page.evaluate(() => document.querySelector('.bagbadges__scroll').scrollTop)
     await page.click('.bagbadges__tab--badges')
     await page.waitForTimeout(500)
@@ -145,7 +183,13 @@ for (const size of SIZES) {
       return {
         count: document.querySelector('.bagbadges__tab--feats .codex__count')?.textContent,
         tiers: Object.fromEntries(rows.map((r) => [r.getAttribute('data-feat'), Number(r.getAttribute('data-tier'))])),
-        lit: Object.fromEntries(rows.map((r) => [r.getAttribute('data-feat'), [...r.querySelectorAll('.feats__points polygon')].filter((p) => p.getAttribute('fill') === '#ead9ff').length])),
+        lit: Object.fromEntries(rows.map((r) => [r.getAttribute('data-feat'), r.querySelectorAll('.feats__meter .survey-meter__cell.is-on').length])),
+        segments: Object.fromEntries(rows.map((r) => [r.getAttribute('data-feat'), r.querySelectorAll('.feats__meter .survey-meter__cell').length])),
+        ranks: Object.fromEntries(rows.map((r) => [r.getAttribute('data-feat'), r.querySelector('.feats__rankword')?.textContent])),
+        // The bar's own look, as drawn: a segment's size, and the colours of a lit and an unlit one.
+        bar: (() => { const c = document.querySelector('.feats__meter .survey-meter__cell'); const on = document.querySelector('.feats__meter .survey-meter__cell.is-on'); const b = c?.getBoundingClientRect(); return { w: b && Math.round(b.width), h: b && Math.round(b.height), unlit: [...document.querySelectorAll('.feats__meter .survey-meter__cell:not(.is-on)')].map((x) => getComputedStyle(x).backgroundColor)[0], lit: on && getComputedStyle(on).backgroundColor } })(),
+        // The rank stays inside its row, and never lies over the number.
+        rankOut: rows.some((r) => { const k = r.querySelector('.feats__rank').getBoundingClientRect(); const b = r.getBoundingClientRect(); const n = r.querySelector('.feats__count').getBoundingClientRect(); return k.right > b.right - 4 || k.bottom > b.bottom || (k.top < n.bottom - 1 && k.left < n.right + 2) }),
         counts: Object.fromEntries(rows.map((r) => [r.getAttribute('data-feat'), r.querySelector('.feats__count')?.textContent])),
         pictures: rows.filter((r) => { const i = r.querySelector('img.badges__art'); return i && i.complete && i.naturalWidth > 0 }).length,
         medal: rows.map((r) => Math.round(r.querySelector('.feats__medal').getBoundingClientRect().width))[0],
@@ -159,7 +203,14 @@ for (const size of SIZES) {
     if (said.count !== `${state.earned} / 12`) problems.push(`${tag}: heading says ${said.count}`)
     for (const [id, t] of Object.entries(state.tiers)) if (said.tiers[id] !== t) problems.push(`${tag}: ${id} at tier ${said.tiers[id]}, expected ${t}`)
     if (state.name === 'none' && Object.values(said.tiers).some((t) => t !== 0)) problems.push(`${tag}: a tier earned with nothing done`)
-    for (const [id, t] of Object.entries(said.tiers)) if (id !== 'full-band' && said.lit[id] !== t) problems.push(`${tag}: ${id} shows ${said.lit[id]} points lit at tier ${t}`)
+    for (const [id, t] of Object.entries(said.tiers)) {
+      if (said.lit[id] !== t || said.segments[id] !== OF[id]) problems.push(`${tag}: ${id} shows ${said.lit[id]} of ${said.segments[id]} segments lit at tier ${t} of ${OF[id]}`)
+      if (said.ranks[id] !== `RANK ${t} OF ${OF[id]}`) problems.push(`${tag}: ${id} says ${said.ranks[id]}`)
+    }
+    if (said.bar.w !== 8 || said.bar.h !== 12) problems.push(`${tag}: a segment is ${said.bar.w} by ${said.bar.h} px`)
+    if (said.bar.lit && said.bar.lit !== 'rgb(234, 217, 255)') problems.push(`${tag}: a lit segment is ${said.bar.lit}`)
+    if (said.bar.unlit && said.bar.unlit !== 'rgb(74, 42, 120)') problems.push(`${tag}: an unlit segment is ${said.bar.unlit}`)
+    if (said.rankOut) problems.push(`${tag}: a rank leaves its row or lies over the number`)
     if (said.pictures !== 12) problems.push(`${tag}: ${said.pictures} of 12 pictures drawn`)
     if (said.medal !== 36) problems.push(`${tag}: the medal is ${said.medal} px`)
     if (said.wide) problems.push(`${tag}: a row is wider than its place`)

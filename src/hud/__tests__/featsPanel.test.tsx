@@ -10,7 +10,7 @@ import { BagBadges, useBadgesUnseen } from '../BadgesPanel'
 import { FeatsList, featCount, featRank } from '../FeatsPanel'
 import { keepBadgesScroll, showBadgesView, useBadgesView } from '../badgesView'
 import { FEATS, NO_FEATS, NO_NUMBERS, type FeatFacts, type FeatProgress } from '../../lib/feats/feats'
-import { featArtUrl } from '../../lib/feats/featArt'
+import { FEAT_LIT, FEAT_UNLIT, featArtUrl } from '../../lib/feats/featArt'
 import { useFeats } from '../../store/useFeats'
 import { useLadder } from '../../store/useLadder'
 import { useCyberspace } from '../../store/useCyberspace'
@@ -92,6 +92,8 @@ describe('FEATS in the Bag', () => {
     expect(textOf(inside(row(m, 'chain'), 'feats__rankword')[0])).toBe('RANK 3 OF 3')
     expect(segments(row(m, 'full-band'))).toEqual([false])
     expect(textOf(inside(row(m, 'full-band'), 'feats__rankword')[0])).toBe('RANK 0 OF 1')
+    // In the feats' own colours, never the survey card's heat.
+    expect(inside(row(m, 'chain'), 'feats__meter')[0].props.style).toMatchObject({ '--feat-lit': FEAT_LIT, '--feat-unlit': FEAT_UNLIT })
     // Every tier earned is its own state, for the row's look.
     expect(String(row(m, 'chain').props.className)).toContain('feats__row--complete')
     expect(String(row(m, 'demolition').props.className)).not.toContain('feats__row--complete')

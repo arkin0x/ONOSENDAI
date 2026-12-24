@@ -2490,6 +2490,9 @@ function keepOpening(): void {
 
 /** A new field of an identity whose last one still waits for storage: it goes on with what that one changed. */
 function takeOver(s: TerrainSession, from: TerrainSession, u: Unsaved): void {
+  // The one before tries nothing more by itself: what it waited with, this one stores.
+  if (from.storeTimer) clearTimeout(from.storeTimer.id)
+  from.storeTimer = undefined
   Object.assign(s, { pending: from.pending, surveyedKeys: from.surveyedKeys, revisions: from.revisions, debt: from.debt, landing: from.landing, watching: from.watching, unsaved: u, nextSeq: from.nextSeq })
   const destroyed = destroyedOf.get(from), granted = grantDestroyedOf.get(from)
   if (destroyed) destroyedOf.set(s, destroyed)
@@ -2562,7 +2565,8 @@ async function saveLate(s: TerrainSession, db: IDBDatabase): Promise<boolean> {
     unsavedFields.delete(s.owner)
     s.unsaved = undefined
     s.kept = 'ready'
-    if (!live()) { await writeBag(db, s.owner, () => inventory); await quarryHooks.leftStored?.(s.owner, db).catch(() => undefined); return false }
+    // What floats for it goes in with the bag, in one step: a page closed right after has both.
+    if (!live()) { const left = quarryHooks.leftDrops?.(s.owner); await writeBag(db, s.owner, () => inventory, left?.drops); left?.stored(); return false }
     s.db = db
     // Drawn without what is kept, until each is read again (afterLate).
     for (const sl of s.world.slots) if (sl.blocks || s.building.has(sl.key)) (s.unread ??= new Set()).add(sl.key)

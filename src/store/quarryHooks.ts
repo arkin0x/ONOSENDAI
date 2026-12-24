@@ -9,8 +9,9 @@
  * known it cannot be); `chargeAt`
  * says whether one is armed there; `fieldReady` hears each field once what
  * it kept is read (its owner and database); `burning` names where the charges
- * of the identity on screen stand and how far each blasts, so the chunks their blasts reach stay loaded; `leftStored`
- * hears that the late changes of an identity no longer on screen are stored, with its database, before that closes.
+ * of the identity on screen stand and how far each blasts, so the chunks their blasts reach stay loaded; `leftDrops`
+ * names what floats for an identity no longer on screen whose late changes are stored, to go in with its bag in one
+ * step, and `stored` is told once they are.
  */
 
 import type { TerrainSession } from './useTerrain'
@@ -25,5 +26,5 @@ export const quarryHooks: {
   chargeAt: ((cell: readonly [number, number, number]) => boolean) | null
   fieldReady: Array<(s: TerrainSession) => void>
   burning: (() => ReadonlyArray<Spot & { box: BlastBox }>) | null
-  leftStored: ((owner: string, db: IDBDatabase) => Promise<void>) | null
-} = { arm: null, chargeAt: null, fieldReady: [], burning: null, leftStored: null }
+  leftDrops: ((owner: string) => { drops: ReadonlyArray<{ key: string; id: number; expires: number }>; stored: () => void }) | null
+} = { arm: null, chargeAt: null, fieldReady: [], burning: null, leftDrops: null }

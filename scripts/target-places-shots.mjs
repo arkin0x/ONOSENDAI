@@ -7,6 +7,7 @@
  *
  * Usage: start the dev server, then node scripts/target-places-shots.mjs [http://localhost:5311/] [out dir]
  * ONLY=412x915 for one size; PART=list,overlay,clash,here,sailfin for some of it; 360x740 only when ONLY asks. The Skiff only when PART asks for it.
+ * PART=lever: seated on a phone (360x800 when ONLY asks), the marker at the left edge, ahead and behind you: clear of the throttle and the refuel plate.
  */
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
@@ -22,6 +23,7 @@ const SCREENS = [
   { name: '915x412', viewport: { width: 915, height: 412 }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 },
   { name: '1440x900', viewport: { width: 1440, height: 900 }, hasTouch: false, isMobile: false, deviceScaleFactor: 1 },
   { name: '360x740', viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, deviceScaleFactor: 1, asked: true },
+  { name: '360x800', viewport: { width: 360, height: 800 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, asked: true },
 ].filter((s) => (process.env.ONLY ? process.env.ONLY.split(',').includes(s.name) : !s.asked)).map(({ asked, ...s }) => s)
 let bad = 0, sent = 0
 const check = (screen, what, ok, extra = '') => { if (!ok) bad++; console.log(`[${screen}] ${ok ? 'ok  ' : 'FAIL'} ${what}${extra ? ` ${extra}` : ''}`) }
@@ -291,6 +293,27 @@ for (const screen of SCREENS) {
       await shot(`7-${id}-on-the-place`, folder)
     }
     await sit(id); await page.waitForTimeout(800)
+  }
+  if (PARTS.includes('lever')) {
+    const sat = await sit('sailfin')
+    check(name, 'lever: seated in the Sailfin', sat === 'sailfin', sat)
+    await page.waitForTimeout(3000)
+    M = await frame()
+    check(name, 'lever: the projector marks the place from the seat', !!M)
+    for (const [word, turn, above] of M ? [['ahead-low', -70, -22], ['ahead-lower', -70, -40], ['level', -80, 0], ['behind-low', -130, -25], ['behind-lower', -130, -40]] : []) {
+      await aim(M, turn, above, 7904, 'THE WELL'); await page.waitForTimeout(700)
+      const r = await page.evaluate(() => {
+        const box = (e) => { if (!e) return null; const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(Math.round) }
+        const m = document.querySelector('.target[data-target="starred-place"]')
+        const meets = (a, b) => !!a && !!b && a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+        const lever = box(document.querySelector('.ship-throttle')), plate = box(document.querySelector('.ship-refuel')), body = box(m?.querySelector('.target__body')), arrow = box(m?.querySelector('.target__arrow'))
+        // What else the name lies under, told and not judged here.
+        const under = [...document.querySelectorAll('button, .terrain-hotbar, .ship-speed, .compass-3d')].filter((e) => !m?.contains(e) && e.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) && meets(box(e), body)).map((e) => String(e.className).slice(0, 60))
+        return { mode: m?.dataset.mode, lever, body, arrow, name: meets(body, lever) || meets(body, plate), chevron: meets(arrow, lever) || meets(arrow, plate), plate, under }
+      })
+      await shot(`8-lever-${word}`)
+      check(name, `lever, ${word}: the marker and its name clear of the throttle and the refuel plate, inside the window`, !!r.lever && !!r.body && !r.name && !r.chevron && r.body[0] >= 0 && r.body[2] <= screen.viewport.width, JSON.stringify(r))
+    }
   }
   await page.close(); await ctx.close()
 }

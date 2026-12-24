@@ -3359,11 +3359,15 @@ export const OTHER_TAB_FIRST_MESSAGE = 'Another tab of yours moved first. This m
  * A relay brought another tab's move before the store had said that it goes on, and the player was asked to choose. With
  * that tab's moves in hand there is nothing left to choose, unless the relays have others too (lib/branchConflict.ts).
  */
-function endChoice(): void {
+function endChoice(pubkey: string): void {
   const { chainConflict: asked, events, published } = useCyberspace.getState()
-  if (asked?.kind !== 'branch' || findDivergence(events, published, asked.relayEvents)) return
+  if (asked?.kind !== 'branch') return
+  // This tab's own move that lost is no part of it: folded in, its mark would keep the take-back from ending, and what
+  // it means that a relay has it too is said there (endTakeBack).
+  const brought = asked.relayEvents.filter((e) => !chainLost(pubkey, e.id))
+  if (findDivergence(events, published, brought)) return
   useCyberspace.setState({ chainConflict: null })
-  useCyberspace.getState().adoptChain(asked.relayEvents)
+  useCyberspace.getState().adoptChain(brought)
 }
 
 /**
@@ -3432,7 +3436,7 @@ function reconcileWithRows(pubkey: string, read: ChainRead): { taken: boolean; m
   putInHand(pubkey, fromDb, have)
   for (const e of fromDb.events) if (!have.has(e.id) && useCyberspace.getState().published[e.id] !== 'ok') otherTabUnsent.add(e.id)
   chainAt.delete(pubkey)
-  endChoice()
+  endChoice(pubkey)
   // A lost action is not folded back before the take-back is over: its mark would keep that from ending.
   foldNow(ours.filter((e) => s.published[e.id] === 'ok' && !chainLost(pubkey, e.id)))
   if (endTakeBack(pubkey, read, mayBeOut)) return { taken: true, message: CHAIN_HELD_MESSAGE }
@@ -4477,7 +4481,10 @@ function putLineInHand(pubkey: string, chain: ChainRead): void {
   const brought = s.events.filter((e) => !goes.has(e.id) && s.published[e.id] === 'ok')
   // A choice between these very lines, asked of the person meanwhile, is answered.
   if (s.chainConflict?.kind === 'branch') useCyberspace.setState({ chainConflict: null })
-  putInHand(pubkey, line, new Set(s.events.map((e) => e.id)))
+  const had = new Set(s.events.map((e) => e.id))
+  putInHand(pubkey, line, had)
+  const { published } = useCyberspace.getState()
+  for (const e of line.events) if (!had.has(e.id) && published[e.id] !== 'ok') otherTabUnsent.add(e.id)
   foldNow(brought)
 }
 

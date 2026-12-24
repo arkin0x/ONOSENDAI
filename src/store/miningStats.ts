@@ -221,7 +221,8 @@ export function miningRecordFor(me: string): MiningRecord {
 
 /** One thing done, as the code paths report it. */
 export type MiningEvent =
-  | { type: 'survey'; chunk: string }
+  /** `rare`: how many different rare blocks the chunk's ground holds (lib/feats/ground.ts), when the caller knows. */
+  | { type: 'survey'; chunk: string; rare?: number }
   | { type: 'develop'; chunk: string }
   | { type: 'mine'; kind: number }
   | { type: 'place'; air: boolean }
@@ -237,6 +238,50 @@ export type MiningEvent =
   /** A swarm pod missile launched, and the cells a strike emptied: their own stats, never mining (DESIGN-2026-12-16 §1.5). */
   | { type: 'missile' }
   | { type: 'strike'; cells: number }
+  /**
+   * Heard by onMining's listeners only (FEATS, store/useFeats.ts): never counted here, so the record is not written
+   * and nothing is signed for them. A Quarry Charge that went off, whatever it took (`burning`: how many more of
+   * that identity's are still to go off); and a chunk whose surveyed ground
+   * was mined out to the last block.
+   */
+  | { type: 'detonate'; burning?: number }
+  | { type: 'sweep'; chunk: string }
+
+/** What a listener is told beside the event: for a survey, whether the chunk was new to this device. */
+export interface MiningHeard { fresh?: boolean }
+type MiningListener = (ev: MiningEvent, me: string, heard: MiningHeard) => void
+const listeners = new Set<MiningListener>()
+
+/**
+ * Hear everything counted, once per event and for the identity it was counted for, just before the record that counts
+ * it is kept; never during a tutorial run, as nothing is counted then. A listener must not call noteMining itself:
+ * what it counted would be written over by the record being kept. Returns the way to stop.
+ */
+export function onMining(f: MiningListener): () => void {
+  listeners.add(f)
+  return () => { listeners.delete(f) }
+}
+
+/**
+ * What rides in the record beside MINING's own numbers (FEATS, lib/feats/feats.ts ridersOf): counters of this device
+ * under names MINING does not count itself, and bests. Asked only when the record is being written for something
+ * counted anyway, so a rider never costs a write or a signature of its own. A counter only ever rises; a best is the
+ * larger. A name of MINING's own (COUNTERS, the streak) is never a rider's to set. A rider is told the device id its
+ * counters are written under.
+ */
+export type MiningRider = (me: string, device: string) => { c?: Readonly<Record<string, number>>; best?: Readonly<Record<string, number>> } | null
+const riders = new Set<MiningRider>()
+export function onMiningWrite(f: MiningRider): () => void {
+  riders.add(f)
+  return () => { riders.delete(f) }
+}
+
+const RIDER_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/
+const rides = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0
+
+function tell(ev: MiningEvent, me: string, heard: MiningHeard): void {
+  for (const f of [...listeners]) { try { f(ev, me, heard) } catch { /* a listener's trouble is its own */ } }
+}
 
 /** Whether a chunk is new to this device's dedupe set (and adds it): one small record per chunk, salted, never published. */
 function newChunk(me: string, salt: string, chunk: string, D: MiningDeps): boolean {
@@ -251,7 +296,9 @@ export function noteMining(ev: MiningEvent, who?: string): void {
   const D = deps
   const me = who ?? D.self()
   if (!me || D.tutorial(me)) return
+  if (ev.type === 'detonate' || ev.type === 'sweep') { tell(ev, me, {}); return }
   const local = localFor(me, D)
+  const heard: MiningHeard = {}
   const dev = { ...(local.rec.devices[local.device] ?? emptyDevice()) }
   const c = { ...dev.c }
   const k = { ...dev.k }
@@ -261,7 +308,8 @@ export function noteMining(ev: MiningEvent, who?: string): void {
   switch (ev.type) {
     case 'survey':
       add('surveys')
-      if (newChunk(me, local.salt, ev.chunk, D)) add('chunks')
+      heard.fresh = newChunk(me, local.salt, ev.chunk, D)
+      if (heard.fresh) add('chunks')
       first.survey = Math.min(first.survey ?? nowS, nowS)
       break
     // A develop is its own count (DECK-0009 §3.10a): never a survey, never a chunk surveyed.
@@ -292,6 +340,15 @@ export function noteMining(ev: MiningEvent, who?: string): void {
   const rec: MiningRecord = { ...local.rec, devices: { ...local.rec.devices, [local.device]: { c, k, u: nowS } }, first, days }
   rec.best = { ...rec.best, streak: Math.max(rec.best.streak ?? 0, longestStreak(rec)) || undefined }
   if (!rec.best.streak) delete rec.best.streak
+  // Heard first, so what a listener counts for this very thing rides in this write.
+  tell(ev, me, heard)
+  for (const f of [...riders]) {
+    let ride: ReturnType<MiningRider> = null
+    try { ride = f(me, local.device) } catch { /* a rider's trouble is its own */ }
+    if (!ride) continue
+    for (const [name, n] of Object.entries(ride.c ?? {})) if (RIDER_NAME.test(name) && !(COUNTERS as readonly string[]).includes(name) && rides(n) && n > (c[name] ?? 0)) c[name] = n
+    for (const [name, n] of Object.entries(ride.best ?? {})) if (RIDER_NAME.test(name) && name !== 'streak' && rides(n) && n > (rec.best[name] ?? 0)) rec.best[name] = n
+  }
   changed(me, { ...local, rec, rev: local.rev + 1, real: local.real + 1 }, D, true)
 }
 

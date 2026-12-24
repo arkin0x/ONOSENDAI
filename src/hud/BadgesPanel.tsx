@@ -17,16 +17,23 @@
  *
  * Device-local: nothing here is published, and there is no CLAIM yet (decisions 2 to 4 are open).
  *
+ * FEATS, the badges outside the ladder (hud/FeatsPanel.tsx), are the other list: the two headings at the top are the
+ * switch between them (BagBadges). A tier earned there puts the same dot on the Award button, and on the FEATS heading.
+ *
  * The look: the house chamfer on every badge, white text, lucide icons, the bag's own section heading (drawn from the
  * FUI achievement lists and augmented-ui's cut corners the owner likes; no dependency).
  */
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { DraftingCompass } from 'lucide-react'
 import { currentRung, earnedCount, hasUnseen } from '../lib/ladder/ladder'
 import type { LadderRung } from '../lib/ladder/rungs'
 import { giftByCard } from '../lib/blueprint/gameBlueprint'
 import { ladderRungs, markBadgesSeen, useLadder } from '../store/useLadder'
+import { featsEarned, featsUnseen } from '../lib/feats/feats'
+import { featTable, useFeats } from '../store/useFeats'
+import { FeatsList } from './FeatsPanel'
+import { keepBadgesScroll, showBadgesView, useBadgesView, type BadgesView } from './badgesView'
 import { useCyberspace } from '../store/useCyberspace'
 import { Explanation } from './Explanation'
 import { BadgeMedal } from './BadgeMedal'
@@ -50,7 +57,9 @@ export function useBadgesUnseen(): boolean {
   const me = useCyberspace((s) => s.identity.pubkey)
   const owner = useLadder((s) => s.owner)
   const progress = useLadder((s) => s.progress)
-  return !!owner && owner === me && hasUnseen(progress)
+  const featsOwner = useFeats((s) => s.owner)
+  const feats = useFeats((s) => s.progress)
+  return (!!owner && owner === me && hasUnseen(progress)) || (!!featsOwner && featsOwner === me && featsUnseen(feats))
 }
 
 function Row({ rung, at, isGoal }: { rung: LadderRung; at: number | undefined; isGoal: boolean }): JSX.Element {
@@ -109,23 +118,61 @@ export function BadgesList(): JSX.Element {
   )
 }
 
-/** BADGES in the Bag: the heading and its count, the rows scrolling under it, what it is folded behind EXPLAIN. */
+/** Whether a feat's tier was earned that FEATS has not shown yet: the dot on the FEATS heading. */
+export function useFeatsUnseen(): boolean {
+  const me = useCyberspace((s) => s.identity.pubkey)
+  const owner = useFeats((s) => s.owner)
+  const progress = useFeats((s) => s.progress)
+  return !!owner && owner === me && featsUnseen(progress)
+}
+
+/**
+ * BADGES in the Bag: the two headings side by side on one line, each with its count, as the switch between the two
+ * lists (BADGES, the ladder's rungs, its line in gold; FEATS, its line in violet). The chosen one is bright, the other
+ * quiet; the line is the height the one heading was, so nothing moves. One list at a time under it, each scrolled
+ * where it was left (hud/badgesView.ts). A feat's tier not yet seen puts the dot on the FEATS heading too, so it can
+ * be found. What the lists are is folded behind EXPLAIN.
+ */
 export function BagBadges(): JSX.Element {
   const me = useCyberspace((s) => s.identity.pubkey)
   const owner = useLadder((s) => s.owner)
   const progress = useLadder((s) => s.progress)
   const rungs = ladderRungs()
   const count = owner === me ? earnedCount(rungs, progress) : 0
+  const featsOwner = useFeats((s) => s.owner)
+  const featsProgress = useFeats((s) => s.progress)
+  const feats = featTable()
+  const featCount = featsOwner === me ? featsEarned(feats, featsProgress) : 0
+  const featsNew = useFeatsUnseen()
+  const view = useBadgesView((s) => s.view)
+
+  // Each list is scrolled where it was left: kept as it scrolls, put back as it is shown (the other list chosen, or the
+  // Bag opened again).
+  const scroller = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (el) el.scrollTop = useBadgesView.getState().scroll[view]
+  }, [view])
+  const show = (next: BadgesView): void => { if (next !== view) showBadgesView(next, Number(scroller.current?.scrollTop) || 0) }
+
+  const tab = (id: BadgesView, word: string, n: number, of: number, dot: boolean): JSX.Element => (
+    <button type="button" aria-pressed={view === id} data-view={id} className={`bagbadges__tab bagbadges__tab--${id}${view === id ? ' is-on' : ''}`} onClick={() => show(id)}>
+      <span className="bagsection__word bagbadges__word">
+        {word}
+        {dot && <span className="notif__dot bagbadges__dot" role="img" aria-label="New" />}
+      </span>
+      <span className="codex__count" aria-label={`${n} of ${of} earned`}>{n} / {of}</span>
+    </button>
+  )
   return (
     <div className="bagbadges">
-      <h3 className="bagsection bagbadges__head">
-        <span className="bagsection__word">BADGES</span>
-        <span className="bagsection__rule" aria-hidden="true" />
-        <span className="codex__count" aria-label={`${count} of ${rungs.length} earned`}>{count} / {rungs.length}</span>
-      </h3>
-      <div className="bagbadges__scroll">
-        <BadgesList />
-        <Explanation pillClassName="chamfered">Kept on this device. Each badge counts once and stays.</Explanation>
+      <div className="bagsection bagbadges__head bagbadges__switch" role="group" aria-label="Badges and feats">
+        {tab('badges', 'BADGES', count, rungs.length, owner === me && hasUnseen(progress))}
+        {tab('feats', 'FEATS', featCount, feats.length, featsNew)}
+      </div>
+      <div className="bagbadges__scroll" ref={scroller} onScroll={(e) => keepBadgesScroll(Number(e.currentTarget.scrollTop) || 0)}>
+        {view === 'feats' ? <FeatsList /> : <BadgesList />}
+        <Explanation pillClassName="chamfered">Each badge counts once and stays.</Explanation>
       </div>
     </div>
   )

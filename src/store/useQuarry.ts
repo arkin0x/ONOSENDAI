@@ -975,6 +975,8 @@ export const useQuarry = create<QuarryState>((set, get) => ({
     // A blast never stored (its field closed first) left the row: the charge burns again with the next field of its plane.
     const spends = kept ? chargeSpent(charge.owner, charge.key, THIS_TAB) : undefined
     if (!blastAt(s, centre, box, charge.from, spends, () => { ended.delete(charge.key) }) && kept) forget(charge.owner, charge.key)
+    // It went off, whatever it took (FEATS' DEMOLITION, store/useFeats.ts): heard by MINING's listeners, never counted there.
+    noteMining({ type: 'detonate', burning: get().charges.filter((c) => c.owner === s.owner).length }, s.owner)
   },
 
   collect: (keys) => (keys.size ? take((d) => keys.has(d.key), false) : 0),

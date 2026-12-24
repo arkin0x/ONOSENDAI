@@ -38,7 +38,7 @@ function clear(i: CoachPlaceInput): void {
   expect(moved.top, why).toBeLessThan(i.viewportHeight)
 }
 
-describe('an upright phone with the menu open (2026-12-22: the card lay on TV)', () => {
+describe('a phone with the menu open (2026-12-22: the card lay on TV)', () => {
   it('the steps about the menu keep their card open: these five and no other', () => {
     expect(TUTORIAL_SCRIPT.steps.filter(pointsIntoMenu).map((s) => s.id).sort()).toEqual(['agents', 'earth-board', 'earth-ride', 'friend', 'inventory'])
   })

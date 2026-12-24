@@ -37,6 +37,7 @@
  * region mode and a game; on TV and in the no-HUD mode the whole stack is. Once every rung is earned it is gone for good.
  */
 
+import { showBadgesView } from './badgesView'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Award } from 'lucide-react'
 import { decodeText, seedOf, TEXT_DECODE_MS } from '../lib/decode'
@@ -84,6 +85,8 @@ const closeCard = (): void => setStatusPanel('next', false)
 /** OPEN BADGES: the card closed and the Bag opened on BADGES. */
 export function openBadges(): void {
   closeCard()
+  // The ladder's list, whichever of the two was left showing (hud/badgesView.ts).
+  showBadgesView('badges')
   openBagOn('badges')
 }
 

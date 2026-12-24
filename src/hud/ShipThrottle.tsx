@@ -12,13 +12,16 @@
  * | a mouse or keys | TERRAIN draws no walk pad there: the throttle is the chip beside the hotbar, with its keys printed (terrain/TerrainView.tsx ShipKeysChip; hooks/useKeyboard.ts walkKeyDown) |
  *
  * It stands on the walk pad's box, the same width, rising above it; nothing
- * else moves when you sit down or get out.
+ * else moves when you sit down or get out. It never folds with a tap on the
+ * scene as the pad does, so the target markers stop beside it, as beside a
+ * panel (hooks/useCover): a name at the left edge is never behind it.
  */
 
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { DETENT_PX, ThrottleDrag, type ThrottleAsk } from '../lib/ships/throttleDrag'
 import { allStop, holdBurn, holdReverse, pushSide, setThrottle, shipThumb, useShip } from '../store/useShip'
 import { noCallout } from '../hooks/useRepeatable'
+import { useCover } from '../hooks/useCover'
 
 const W = 122
 /** The afterburner's cell, then the top step: y of each centre in the lever's box. */
@@ -83,9 +86,11 @@ export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: bo
   const empty = useShip((s) => s.empty)
   const [side, setSide] = useState(0)
   // A phone on its side: the chips at the top left come and go, so the room under them is looked at now and then.
-  const box = useRef<HTMLDivElement>(null)
+  const box = useRef<HTMLDivElement | null>(null)
   const [room, setRoom] = useState(Infinity)
   const on = !!kind && finger
+  const cover = useCover('left', on)
+  const hold = useCallback((el: HTMLDivElement | null) => { box.current = el; cover(el) }, [cover])
   useEffect(() => {
     if (!on) return
     const look = (): void => { const el = box.current; if (el) setRoom(Math.round(roomUnderChips(el))) }
@@ -159,7 +164,7 @@ export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: bo
   const cls = `ship-throttle${terrain ? ' is-terrain' : ''}${burn ? ' is-burn' : ''}${reverse ? ' is-reverse' : ''}${empty ? ' is-empty' : ''}`
   return (
     <div
-      ref={box} className={cls} style={{ height: H }} role="slider" aria-orientation="vertical" aria-label="Throttle"
+      ref={hold} className={cls} style={{ height: H }} role="slider" aria-orientation="vertical" aria-label="Throttle"
       aria-valuemin={0} aria-valuemax={n - 1} aria-valuenow={step} aria-valuetext={burn ? 'Afterburner' : reverse ? 'Back' : step === 0 ? 'Stopped' : `Step ${step}`}
       data-step={step} data-burn={burn ? '1' : undefined}
       {...noCallout} onPointerDown={down} onPointerMove={move} onDoubleClick={() => allStop()}

@@ -1,7 +1,8 @@
 /**
  * chargeGoesOff.test.ts - A charge goes off once, whenever the page stops (coordinator, 2026-12-24): the page closed after
  * each of the steps it stores as the fuse ends. Opened again, it burns and goes off, or it has gone off; never neither.
- * And with two tabs, or storage that refuses for a while: once all the same, and shown in one.
+ * And with two tabs, or storage that refuses for a while: once all the same, and shown in one. Counted once too, when
+ * its blast is stored: that it went off (FEATS' DEMOLITION) and the blocks it took (MINING's quarried).
  */
 
 import 'fake-indexeddb/auto'
@@ -26,6 +27,10 @@ const CENTRE: Cell = [14, 10, 14]
 let run = 0
 let A = ''
 let kindNow: 'charge' | 'plus' = 'charge'
+/** What every page still open counted of charges going off. */
+let heard: Array<{ type: string; blocks?: number }> = []
+/** How often a charge was counted going off, and the blocks counted taken by blasts. */
+const counted = () => ({ wentOff: heard.filter((e) => e.type === 'detonate').length, blocks: heard.reduce((n, e) => n + (e.type === 'blast' ? e.blocks ?? 0 : 0), 0) })
 
 /** A page of its own on the shared storage: the app loaded anew, standing in the field. */
 async function page() {
@@ -40,8 +45,12 @@ async function page() {
   if (!s().world.slotByKey(key)?.surveyed) await terrain.useTerrain.getState().survey(key)
   await vi.waitFor(() => expect(s().world.slotByKey(key)?.blocks).toBeTruthy(), { timeout: 10_000 })
   const Q = () => useQuarry.getState()
+  let open = true
+  ;(await import('../miningStats')).onMining((ev) => { if (open && (ev.type === 'detonate' || ev.type === 'blast')) heard.push(ev) })
   return {
     Q,
+    /** Gone for good: nothing it counts from now on is kept anywhere. */
+    shut: () => { open = false },
     /** The blocks standing in a box, in the chunk you can build in. */
     stands: (cells: readonly Cell[]) => cells.filter((c) => c.every((v) => v >= 0 && v < 32) && s().world.blockCs(...c) !== EMPTY).length,
     box: () => q.blastCells(CENTRE, q.boxOf(Q().charges[0])) as Cell[],
@@ -99,7 +108,7 @@ function stopAfter(steps: number): () => void {
   return () => { for (const db of its) db.transaction = refuse; vi.restoreAllMocks() }
 }
 
-beforeEach(() => { run++; A = run.toString(16).padStart(64, 'c') })
+beforeEach(() => { run++; A = run.toString(16).padStart(64, 'c'); heard = [] })
 afterEach(() => { vi.restoreAllMocks() })
 
 describe.each(['charge', 'plus'] as const)('%s', (kind) => {
@@ -116,6 +125,7 @@ describe.each(['charge', 'plus'] as const)('%s', (kind) => {
     await one.Q().detonate(one.Q().charges[0].id)
     await new Promise((r) => setTimeout(r, 400))
     close()
+    one.shut()
 
     // Burning still: its fuse ends, once the claim of the page that is gone is over.
     const two = await page()
@@ -126,6 +136,16 @@ describe.each(['charge', 'plus'] as const)('%s', (kind) => {
     const three = await page()
     await new Promise((r) => setTimeout(r, 100))
     expect({ burning: three.Q().charges.length, stands: three.stands(box), floats: three.floats() }).toEqual({ burning: 0, stands: 0, floats: took })
+    expect(counted()).toEqual({ wentOff: 1, blocks: took })
+  }, 60_000)
+
+  it('its blast stored: counted at once, once', async () => {
+    const one = await page(), box = await one.armed(), took = one.stands(box)
+    await one.Q().detonate(one.Q().charges[0].id)
+    await one.settled()
+    expect(counted()).toEqual({ wentOff: 1, blocks: took })
+    await new Promise((r) => setTimeout(r, 500))
+    expect(counted()).toEqual({ wentOff: 1, blocks: took })
   }, 60_000)
 
   it('two tabs, both at its fuse\'s end in the same moment: it goes off in one, and the other has none of its blocks', async () => {
@@ -139,6 +159,7 @@ describe.each(['charge', 'plus'] as const)('%s', (kind) => {
     const three = await page()
     await vi.waitFor(() => expect(three.floats()).toBe(took))
     expect([three.Q().charges.length, three.stands(box), await three.kept()]).toEqual([0, 0, 0])
+    expect(counted()).toEqual({ wentOff: 1, blocks: took })
   }, 60_000)
 
   it('storage refuses its blast for a while: the charge stays kept until the blast is stored, then it is gone', async () => {
@@ -147,9 +168,11 @@ describe.each(['charge', 'plus'] as const)('%s', (kind) => {
     await one.Q().detonate(one.Q().charges[0].id)
     await new Promise((r) => setTimeout(r, 300))
     expect([one.floats(), await one.kept()]).toEqual([took, 1])
+    expect(counted()).toEqual({ wentOff: 0, blocks: 0 })
     works()
     await one.settled()
     expect([one.stands(box), one.floats(), await one.kept()]).toEqual([0, took, 0])
+    expect(counted()).toEqual({ wentOff: 1, blocks: took })
   }, 60_000)
 
   it('storage refuses its blast, and another tab sets it off meanwhile: the first shows none of it any more', async () => {
@@ -167,6 +190,7 @@ describe.each(['charge', 'plus'] as const)('%s', (kind) => {
     const three = await page()
     await vi.waitFor(() => expect(three.floats()).toBe(took))
     expect(three.stands(box)).toBe(0)
+    expect(counted()).toEqual({ wentOff: 1, blocks: took })
   }, 60_000)
 
   it.each([false, true])('storage refuses its blast until the plane is changed (working again just before: %s): there it is stored, or it burns again on the way back; once', async (works) => {
@@ -187,6 +211,7 @@ describe.each(['charge', 'plus'] as const)('%s', (kind) => {
     const two = await page()
     await vi.waitFor(() => expect(two.floats()).toBe(took))
     expect([two.stands(box), two.Q().charges.length]).toEqual([0, 0])
+    expect(counted()).toEqual({ wentOff: 1, blocks: took })
   }, 90_000)
 
   it('its box empty: it is gone all the same', async () => {
@@ -198,5 +223,6 @@ describe.each(['charge', 'plus'] as const)('%s', (kind) => {
     const two = await page()
     await new Promise((r) => setTimeout(r, 100))
     expect(two.Q().charges).toEqual([])
+    expect(counted()).toEqual({ wentOff: 1, blocks: 0 })
   }, 60_000)
 })

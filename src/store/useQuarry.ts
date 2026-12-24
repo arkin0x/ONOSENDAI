@@ -856,11 +856,22 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
  * A blast in a field: the blocks of `box` round `centre` taken as mining would from `from`, with the smash's shatter and
  * sound, and what mining would have carried floating where it was. `spends`: the charge's row, gone in the step that
  * stores it; `never`: told when storage took none of it for good. False where no change is on its way to storage.
+ * `stored`: told once, when the first of it is stored (at once where nothing of it goes to storage), and never where none is.
  */
-export function blastAt(s: TerrainSession, centre: [number, number, number], box: BlastBox, from: ArmedCharge['from'], spends?: StepRow, never?: () => void): boolean {
+export function blastAt(s: TerrainSession, centre: [number, number, number], box: BlastBox, from: ArmedCharge['from'], spends?: StepRow, never?: () => void, stored?: () => void): boolean {
   // Its drops go into storage with its holes: worked out below, before storage asks for them.
   let rows: ReturnType<typeof dropRows> | undefined
-  const taken = useTerrain.getState().blast(blastCells(centre, box), from, (meta, places) => rows?.(meta, places), spends)
+  // Counted as it is stored, so a charge that burns again (none of its blast stored) is counted once, when it is: the
+  // blocks it took, for the identity whose layer it wrote, as a smash counts the blocks it cleared. A field with no
+  // storage counts them at once, and a write that comes later counts nothing again.
+  const atOnce = !s.db
+  let told = false
+  const tell = (): void => { if (!told) { told = true; stored?.() } }
+  const taken = useTerrain.getState().blast(blastCells(centre, box), from, (meta, places) => {
+    const done = rows?.(meta, places)
+    if (atOnce) return done
+    return () => { done?.(); noteMining({ type: 'blast', blocks: places.length }, s.owner); tell() }
+  }, spends)
   // The smash's shatter and sound, scaled to the whole box (store/useSmashFx.ts minRadius).
   const fx = useSmashFx.getState()
   const show = fx.start({ blocks: taken.map((t) => ({ at: t.at, id: t.id })), centre: blastMiddle(centre, box), struck: performance.now(), minRadius: (box.side + 1) / 2 })
@@ -872,13 +883,25 @@ export function blastAt(s: TerrainSession, centre: [number, number, number], box
   showDropsOf(s.owner)
   const st = useQuarry.getState()
   useQuarry.setState({ drops: [...st.drops, ...made], version: st.version + 1, tally: { ...st.tally, quarried: st.tally.quarried + taken.length } })
-  // As a smash counts the blocks it cleared: the blocks this blast took, for the identity whose layer it wrote.
-  if (taken.length) noteMining({ type: 'blast', blocks: taken.length }, s.owner)
+  const going = !!alreadyTaken(taken)
+  if (atOnce || !going) {
+    if (taken.length) noteMining({ type: 'blast', blocks: taken.length }, s.owner)
+    tell()
+  }
   schedulePrune()
   // Standing in the blast: what is round you now is collected at once.
   collectWhereYouAre(null)
   takeBackBlast(s, taken, made, blocks, never)
-  return !!alreadyTaken(taken)
+  return going
+}
+
+/** Charges gone off whose blast is on its way to storage, by key (blastAt `stored`): still to be counted, as those burning are. */
+const uncounted = new Map<string, string>()
+/** How many more of an identity's charges are still to be counted going off: burning, or gone off and not stored yet. */
+function stillToCount(owner: string): number {
+  const keys = new Set(useQuarry.getState().charges.filter((c) => c.owner === owner).map((c) => c.key))
+  for (const [key, whose] of uncounted) if (whose === owner) keys.add(key)
+  return keys.size
 }
 
 export const useQuarry = create<QuarryState>((set, get) => ({
@@ -974,9 +997,12 @@ export const useQuarry = create<QuarryState>((set, get) => ({
     // One that changed no block has no step to go in: its row goes by itself.
     // A blast never stored (its field closed first) left the row: the charge burns again with the next field of its plane.
     const spends = kept ? chargeSpent(charge.owner, charge.key, THIS_TAB) : undefined
-    if (!blastAt(s, centre, box, charge.from, spends, () => { ended.delete(charge.key) }) && kept) forget(charge.owner, charge.key)
-    // It went off, whatever it took (FEATS' DEMOLITION, store/useFeats.ts): heard by MINING's listeners, never counted there.
-    noteMining({ type: 'detonate', burning: get().charges.filter((c) => c.owner === s.owner).length }, s.owner)
+    // It went off, whatever it took (FEATS' DEMOLITION, store/useFeats.ts): heard by MINING's listeners, never counted
+    // there. Once its blast is stored: one that burns again is counted when it goes off for good.
+    // Back to burning where none of it was stored: counted as burning again once it is read back.
+    uncounted.set(charge.key, s.owner)
+    const wentOff = (): void => { uncounted.delete(charge.key); noteMining({ type: 'detonate', burning: stillToCount(s.owner) }, s.owner) }
+    if (!blastAt(s, centre, box, charge.from, spends, () => { ended.delete(charge.key); uncounted.delete(charge.key) }, wentOff) && kept) forget(charge.owner, charge.key)
   },
 
   collect: (keys) => (keys.size ? take((d) => keys.has(d.key), false) : 0),

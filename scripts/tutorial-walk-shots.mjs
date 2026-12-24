@@ -14,7 +14,7 @@
  * Nothing reaches a relay: every request but the dev server's is refused, every socket is answered here (EOSE, and a
  * refusal for anything sent), and LOCAL is set before the page loads.
  *
- *   node scripts/tutorial-walk-shots.mjs [url] [out dir] [prefix]     SIZE=phone|side|desktop  JUMP=1  FROM=<step id>  AWAY=1 (TV and the tour from the items step, and back)  TOUR=1 (only the tour's cards on a phone on its side)  MENU=1 (only the open menu under every step's card, on upright phones, or on their side with SIZE=side, and a phone turned with it open; ONLY=<step,step> just those steps, and the turns)
+ *   node scripts/tutorial-walk-shots.mjs [url] [out dir] [prefix]     SIZE=phone|side|desktop  JUMP=1  FROM=<step id>  AWAY=1 (TV and the tour from the items step, and back)  TOUR=1 (only the tour's cards on a phone on its side)  MENU=1 (only the open menu under every step's card, on upright phones, or on their side with SIZE=side, and a phone turned with it open; ONLY=<step,step> just those steps, and the turns; AT=915x320,... just those sizes)
  */
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
@@ -159,7 +159,7 @@ async function jump(name) {
   await h.ctx.close()
 }
 
-/** MENU=1: every step where the menu can be opened, at 390 and 320 wide, or 667 and 844 on its side: the card and the menu never meet, all that can be tapped in the menu is reached, and the card is as it was once the menu is shut. */
+/** MENU=1: every step where the menu can be opened, at 390, 320 and 412 wide, or 667, 844 and 915 on its side: the card and the menu never meet, all that can be tapped in the menu is reached, and the card is as it was once the menu is shut. */
 async function menuOpen(name) {
   const h = harness(await open(name)), { page, check, shot, seen, tapAt } = h
   const setMenu = (open) => run(page, `(await m('/src/hooks/useMenuOpen.ts')).setMenuOpen(arg)`, open)
@@ -184,8 +184,8 @@ async function menuOpen(name) {
   })
   const only = process.env.ONLY?.split(',')
   const clear = (s) => !!s.menu && !!s.card && (s.card.b <= s.menu.t || s.card.t >= s.menu.b)
-  for (const [w, t] of name === 'side' ? [[667, 375], [844, 390], [915, 412]] : [[390, 844], [320, 568]]) {
-    if (process.env.AT && Number(process.env.AT) !== w) continue
+  for (const [w, t] of name === 'side' ? [[667, 375], [844, 390], [915, 412], [915, 320]] : [[390, 844], [320, 568], [412, 915]]) {
+    if (process.env.AT && !process.env.AT.split(',').includes(`${w}x${t}`)) continue
     await page.setViewportSize({ width: w, height: t })
     let opened = 0
     for (const id of [...ORDER, ...ROUTES].filter((s) => !only || only.includes(s))) {
@@ -201,7 +201,7 @@ async function menuOpen(name) {
       opened++
       const got = await taps()
       check(clear(up) && up.menu.b - up.menu.t > t / 3 && got.n > 0 && !got.bad.length, `${w} ${id}: the card (${up.folded ? 'folded' : 'open'}${up.foot ? ', at the foot' : ''}) and the menu never meet, ${got.n} things in it reached ${JSON.stringify([up, got.bad.slice(0, 5)])}`)
-      await shot(`menu-${w}-${id}`)
+      await shot(`menu-${w}x${t}-${id}`)
       await setMenu(false); await sleep(1000)
       const after = await look()
       check(!!after.card && !after.folded && !after.menu && (!before || JSON.stringify(after) === JSON.stringify(before)), `${w} ${id}: the menu shut, the card is open${before ? ' and where it was' : ''} ${JSON.stringify(after)}`)
@@ -217,7 +217,7 @@ async function menuOpen(name) {
         const s = await look()
         const points = await page.evaluate(() => { const m = document.querySelector('.hud--menu')?.getBoundingClientRect(), e = document.querySelector('.hud--menu .demo-pulse')?.getBoundingClientRect(); return !e || !m ? null : e.top >= m.top && e.bottom <= m.bottom })
         check(clear(s) && points === (id === 'city' ? null : true), `${w} ${id}: turned to ${a}x${b} with the menu open, the card and the menu never meet${id === 'city' ? '' : ' and what the step points at is in view'} ${JSON.stringify([s, points])}`)
-        await shot(`turned-${w}-${id}-${a}`)
+        await shot(`turned-${w}x${t}-${id}-${a}`)
       }
       if (id !== 'agents') continue
       for (const p of ['SKIP', 'JOIN THE COMMUNITY']) { await page.evaluate((label) => [...document.querySelectorAll('.demo button, .tutorial-modal button, .tutorial-card button')].find((e) => e.textContent.includes(label))?.click(), p); await sleep(2500) }
@@ -246,7 +246,7 @@ async function menuOpen(name) {
       for (const p of presses) await words(p)
       const now = await look()
       check(!!was.menu && !!now.card && now.title !== was.title && !now.menu && !now.folded, `${w} ${from} > ${presses.join(' > ')}: the next card's words show, the menu shut ${JSON.stringify([was.title, now])}`)
-      await shot(`onward-${w}-${from}-${presses.at(-1).split(' ')[0].toLowerCase()}`)
+      await shot(`onward-${w}x${t}-${from}-${presses.at(-1).split(' ')[0].toLowerCase()}`)
     }
   }
   check(h.sent() === 0, 'nothing was sent to a relay (but the count of TV viewers)')

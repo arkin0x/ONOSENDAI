@@ -26,6 +26,7 @@ import { DROP_GROUP } from '../lib/terrain/mesh'
 import { DITHER_GLSL } from '../game/occlusion'
 import { DISTANCE_FLOOR, FALL_SHARE, NEAR_SHARE } from '../scene/headlamp'
 import { BYTES, EMIT_SCALE, FLOATS, LAMP_REACH, LAMP_SCALE, SIGNED, type CraftFacets } from '../lib/materials/craft/kit'
+import { CUBE_CUT, CUBE_DUSK, CUBE_SIDE } from '../lib/materials/craft/forms'
 import type { CraftPiece } from '../lib/materials/craft/build'
 import { bakeSky, releaseSky } from '../lib/ships/skiff/sky'
 import { skiffQuality, skiffStruggles } from '../lib/ships/skiff/quality'
@@ -64,6 +65,10 @@ void main() {
   vEdge = min(max(e1.x, max(e1.y, e1.z)), max(e2.x, max(e2.y, e2.z)));
 #endif
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
+#ifdef GLASSY
+  // The Darkglass cube's dusk lies flat on the rock: drawn a hair nearer the eye, by a share of its distance, so the two never flicker.
+  if (aFx.y - 8.0 * gz > 5.5) mv.xyz *= 0.997;
+#endif
 #ifdef FIELD
   vDist = length(mv.xyz);
 #ifdef TV_CUTAWAY
@@ -189,15 +194,16 @@ const METAL = /* glsl */ `
 ${COMMON}
 #define SLP(j) ((hash1((j) * 5.1 + idv * 3.3 + 2.0) - 0.5) * 1.7)
 #define CUT(j) (((j) + 0.55 * (hash1((j) * 1.3 + idv * 7.7) - 0.5)) / f + SLP(j) * off)
-// Chrome's own picture, worked out in a few lines: black ground, a hard white horizon, the sky falling quickly to a
-// deep dark blue, one thin bright bar high up. Contrast is what makes a mirror read as chrome.
+// Chrome's own picture, worked out in a few lines, for Chromeblade alone (nothing else is this mirror): a dim
+// blue-violet ground, a soft bright horizon, the sky falling to a deep blue, one thin bright bar high up. No face of a
+// mirror is ever flat black or flat white in it.
 vec3 chrome(vec3 d) {
   float y = d.y + 0.04 * sin(atan(d.z, abs(d.x) + abs(d.z) < 1e-5 ? 1.0 : d.x) * 2.0 + 1.0);
-  vec3 up = mix(vec3(0.02, 0.035, 0.1), vec3(0.003, 0.006, 0.025), smoothstep(0.03, 0.7, y)) + vec3(1.3, 1.36, 1.5) * exp(-max(y, 0.0) / 0.055);
+  vec3 up = mix(vec3(0.02, 0.035, 0.1), vec3(0.012, 0.016, 0.055), smoothstep(0.03, 0.7, y)) + vec3(0.5, 0.54, 0.68) * exp(-max(y, 0.0) / 0.09);
   float bar = (y - 0.6) / 0.03;
   up += vec3(0.75, 0.85, 1.0) * exp(-bar * bar) * 0.6;
-  vec3 dn = mix(vec3(0.0015, 0.002, 0.003), vec3(0.03, 0.032, 0.04), down(-1.0, -0.05, y));
-  return mix(dn, up, smoothstep(-0.005, 0.005, y)) + sky0(d) * uEnv * smoothstep(0.0, 0.12, d.y);
+  vec3 dn = mix(vec3(0.075, 0.07, 0.16), vec3(0.018, 0.017, 0.05), smoothstep(0.0, 0.7, -y)) + vec3(0.3, 0.3, 0.5) * exp(-max(-y, 0.0) / 0.06);
+  return mix(dn, up, smoothstep(-0.04, 0.04, y)) + sky0(d) * uEnv * smoothstep(0.0, 0.12, d.y);
 }
 vec3 lampAt(vec3 L, vec4 c, vec3 n, vec3 r, float rough) {
   float dd = dot(L, L); vec3 l = L * inversesqrt(dd + 1e-6);
@@ -276,6 +282,11 @@ void main() {
     n = dirOf(n + tV * sign(fract(vU.y) - 0.5) * 0.4);
   } else if (mode == 6) {
     n = dirOf(n + tU * sign(fract(vU.x) - 0.5) * 0.4);
+  } else if (mode == 7) {
+    // A curve on flat facets: the two numbers are how far the true surface leans from the facet here, each along the
+    // way it grows, or against it where 4 was added (lib/materials/craft/forms.ts sq).
+    float cu = step(2.0, vU.x), cv = step(2.0, vU.y), fl = dot(dirOf(vN), v) < 0.0 ? -1.0 : 1.0;
+    n = dirOf(n + fl * (tU * (vU.x - 4.0 * cu) * (1.0 - 2.0 * cu) + tV * (vU.y - 4.0 * cv) * (1.0 - 2.0 * cv)));
   }
   rough = clamp(rough, 0.03, 1.0);
   vec3 r = reflect(-v, n);
@@ -315,6 +326,110 @@ void main() {
 
 const GLASS = /* glsl */ `
 ${COMMON}
+// ---- The lone Darkglass cube (lib/materials/craft/forms.ts glassCube): one pass over its front faces. For every pixel
+// the ray is bent into the glass and followed to the face it leaves by (a box and one more plane, so a few lines), and
+// three things are added: what the outer face mirrors, what the far face mirrors from inside, and the smoke the ray
+// crossed. What is behind shows through by how little glass was in the way. Nothing is drawn twice.
+#define CUBE_H ${(CUBE_SIDE / 2).toFixed(4)}
+#define CUBE_GAIN 2.3
+// Rock as a mirror low down sees it: flat tiles in the terrain's greys at the height the cube stands on, fading to haze.
+vec3 rockBelow(vec3 d, vec3 from, float floorY) {
+  float h = max(from.y - floorY, 0.02);
+  vec2 run = d.xz * (h / max(-d.y, 0.02));
+  vec2 p = from.xz + run; vec2 c = floor(p), f = fract(p);
+  float k = hash2(c), k2 = hash2(c + 17.0);
+  vec3 tile = k < 0.42 ? vec3(0.19, 0.2, 0.215) : k < 0.7 ? vec3(0.085, 0.135, 0.17) : k < 0.9 ? vec3(0.075, 0.075, 0.095) : vec3(0.13, 0.135, 0.15);
+  tile *= 0.8 + 0.4 * k2;
+  float far = clamp(dot(run, run) * 0.02, 0.0, 1.0);
+  float seam = (1.0 - smoothstep(0.0, 0.035, min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)))) * (1.0 - far);
+  tile = mix(tile * (1.0 - 0.55 * seam), vec3(0.13, 0.14, 0.155), far);
+  return uGround * 1.6 * mix(tile, vec3(0.03, 0.035, 0.05), 1.0 - exp(-sqrt(max(dot(run, run), 0.0)) * 0.1));
+}
+vec3 cubeEnv(vec3 d, vec3 from, float floorY, float r) {
+  vec3 c = env(seen(d), r) * CUBE_GAIN;
+#ifdef FIELD
+  c = mix(c, rockBelow(d, from, floorY), 1.0 - smoothstep(-0.05, 0.02, d.y));
+#endif
+  return c;
+}
+float bar(float x, float w) { float q = x / w; return exp(-min(q * q, 40.0)); }
+// The light of the lattice at large, as polished glass shows it: crisp bars, a bright horizon, and (for the cut) a pale
+// glow overhead, so the cut is bright from wherever a walker sees it.
+vec3 lattice(vec3 d, float soft) {
+  float y = d.y;
+  vec3 up = soft * mix(vec3(0.035, 0.05, 0.11), vec3(0.62, 0.7, 0.86), smoothstep(0.1, 0.95, y));
+  up += vec3(0.9, 0.95, 1.0) * bar(y - 0.62 - 0.22 * d.x, 0.03) * 1.1;
+  up += vec3(0.7, 0.8, 1.0) * bar(y - 0.27 + 0.3 * d.z, 0.018) * 0.7;
+  up += vec3(0.75, 0.82, 1.0) * bar(y - 0.86 + 0.5 * d.z - 0.2 * d.x, 0.02) * 0.9;
+  up += vec3(0.6, 0.66, 0.8) * exp(-max(y, 0.0) / 0.05) * 0.7;
+  up += vec3(0.8, 0.86, 1.0) * bar(y - 0.5 + 0.4 * d.x + 0.16 * d.z, 0.045) * 0.55;
+  return up * smoothstep(-0.01, 0.02, y);
+}
+void cube() {
+  vec3 cell = floor(vC.rgb * 255.0 + 0.5) - 16.0;
+  vec3 P = clamp(vLocal - (cell + vec3(0.5, CUBE_H, 0.5)), vec3(-CUBE_H), vec3(CUBE_H));
+  vec3 d = dirOf(vP), n = dirOf(vN);
+  // Front faces alone: the far ones are worked out, not drawn.
+  if (dot(n, d) > 0.0) discard;
+  float ndv = clamp(dot(n, -d), 0.0, 1.0), polish = clamp(vF.x, 0.0, 1.0);
+  // The outer face as a mirror: weak head on, strong at a glance; the cut is polished far brighter.
+  float f0 = mix(0.14, 0.6, polish), F = f0 + (1.0 - f0) * pow5(1.0 - ndv);
+  // A polished cut is a hair domed, as a hand-polished face is: its mirror sweeps a width of sky, not one point of it.
+  vec3 nr = dirOf(n + step(0.9, polish) * 0.5 * (P - n * dot(P, n)));
+  vec3 rl = reflect(d, nr);
+  vec3 refl = cubeEnv(rl, vLocal, cell.y, 0.02) + lattice(seen(rl), polish) * mix(0.8, 1.0, polish);
+  // Into the glass, and to the face the ray leaves by.
+  vec3 di = refract(d, n, 1.0 / 1.47);
+  if (dot(di, di) < 0.5) di = d;
+  vec3 sd = vec3(di.x < 0.0 ? -1.0 : 1.0, di.y < 0.0 ? -1.0 : 1.0, di.z < 0.0 ? -1.0 : 1.0);
+  vec3 tb = max(vec3(CUBE_H) - sd * P, 0.0) / max(abs(di), 1e-5);
+  float t = tb.x; vec3 ne = vec3(sd.x, 0.0, 0.0); float idx = sd.x < 0.0 ? 1.0 : 0.0;
+  if (tb.y < t) { t = tb.y; ne = vec3(0.0, sd.y, 0.0); idx = sd.y < 0.0 ? 3.0 : 2.0; }
+  if (tb.z < t) { t = tb.z; ne = vec3(0.0, 0.0, sd.z); idx = sd.z < 0.0 ? 5.0 : 4.0; }
+  // A face that stands on rock is open: seen straight through.
+  float through = mod(floor(vC.a * 255.0 / exp2(idx) + 0.001), 2.0), cutOut = 0.0;
+  vec4 cut = vec4(0.57735, 0.57735, 0.57735, ${((CUBE_SIDE * 1.5 - CUBE_CUT) / Math.sqrt(3)).toFixed(5)});
+  float dc = dot(cut.xyz, di);
+  if (dc > 1e-4) { float tc = (cut.w - dot(cut.xyz, P)) / dc; if (tc < t) { t = max(tc, 0.0); ne = cut.xyz; through = 0.0; cutOut = 1.0; } }
+  t = clamp(t, 0.0, 2.0);
+  // Leaving too flat, the face is a perfect mirror from inside; otherwise a weak one.
+  float ce = clamp(dot(di, ne), 0.0, 1.0);
+  float tir = 1.0 - smoothstep(0.7, 0.76, ce);
+  float weak = 0.05 + 0.95 * pow5(1.0 - clamp((ce - 0.733) / 0.267, 0.0, 1.0));
+  float back = max((1.0 - through) * max(tir, weak), cutOut * 0.5);
+  vec3 inner = cubeEnv(reflect(di, ne), vLocal + di * t, cell.y, 0.05);
+  // Smoke: grey that takes more blue than red, so thin glass is warm and thick glass is night.
+  vec3 K = 1.8 * vec3(1.1, 1.0, 0.86);
+  vec3 T = 0.62 * exp(-K * t), T2 = 0.62 * exp(-K * (t + 0.45));
+  vec3 haze = (cubeEnv(vec3(0.0, 1.0, 0.0), vLocal, cell.y, 1.0) + vec3(0.012, 0.013, 0.016)) * (vec3(1.0) - T) * 0.0425;
+  vec3 col = refl * F + (1.0 - F) * (inner * back * T2 + haze);
+  // Blended over what is behind by how much of it the glass lets through.
+  float a = clamp(1.0 - (1.0 - F) * (1.0 - back) * dot(T, vec3(0.3333)), 0.03, 1.0);
+  col = clamp(col, 0.0, 64.0) / a;
+#ifdef FIELD
+  col = mix(col * lit(n), bg, fogAt());
+#endif
+#ifdef DIRECT
+  col = pow(clamp(col * 2.6 + 0.012, 1e-5, 1.0), vec3(1.0 / 2.2));
+#endif
+#ifdef GHOST
+  a *= uGhost;
+#endif
+  gl_FragColor = vec4(sound(col), sound(a));
+}
+// What lies on the rock under the cube: the dusk a block of smoked glass throws, darkest at its foot.
+void dusk() {
+  vec3 cell = floor(vC.rgb * 255.0 + 0.5) - 16.0;
+  vec2 e = abs(vLocal.xz - (cell.xz + 0.5)) - CUBE_H;
+  float s = 1.0 - smoothstep(0.0, ${CUBE_DUSK.toFixed(2)}, length(max(e, 0.0))), a = 0.5 * s * s;
+#ifdef FIELD
+  a *= 1.0 - fogAt();
+#endif
+#ifdef GHOST
+  a *= uGhost;
+#endif
+  gl_FragColor = vec4(0.0, 0.0, 0.0, sound(a));
+}
 void main() {
 #ifdef FIELD
   cutaway();
@@ -322,6 +437,8 @@ void main() {
 #ifdef GHOST
   if (any(greaterThan(abs(vLocal - uCell.xyz), vec3(uCell.w)))) discard;
 #endif
+  if (vF.y > 5.5) { dusk(); return; }
+  if (vF.y > 4.5) { cube(); return; }
   vec3 v = dirOf(-vP);
   vec3 n = dirOf(vN); if (dot(n, v) < 0.0) n = -n;
   vec3 side = n;
@@ -419,7 +536,7 @@ function pair(uniforms: Record<string, IUniform>, defines: Record<string, string
   const kept = { blendSrcAlpha: blend.direct ? OneFactor : ZeroFactor, blendDstAlpha: blend.direct ? OneMinusSrcAlphaFactor : OneFactor }
   const solid = new ShaderMaterial({ ...base, fragmentShader: METAL, ...(blend.ghost ? { ...over, ...kept } : { blending: NoBlending }) })
   if (!blend.ghost && !blend.direct) Object.assign(solid, STENCIL_MARK)
-  const glass = new ShaderMaterial({ ...base, fragmentShader: GLASS, ...over, ...kept, depthWrite: false })
+  const glass = new ShaderMaterial({ ...base, defines: { ...defines, GLASSY: '' }, fragmentShader: GLASS, ...over, ...kept, depthWrite: false })
   return { solid, glass }
 }
 

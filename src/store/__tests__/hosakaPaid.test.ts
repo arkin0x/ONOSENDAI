@@ -6,6 +6,7 @@
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { movedOn } from '../../test/movedOn'
 
 const { storage } = vi.hoisted(() => {
   const m = new Map<string, string>()
@@ -520,10 +521,57 @@ describe('what did not happen is said', () => {
     const out = new Promise<void>((at) => { hosaka.holds.push({ path: /\/jobs\/[^/]+$/, until: new Promise<void>((r) => { answer = r }), at }) })
     const done = S().commit()
     await out
-    useCyberspace.setState({ prevEventId: 'e'.repeat(64) })
+    await movedOn(useCyberspace)
     answer()
     await done
     await vi.waitFor(() => said('YOUR MOVE DID NOT HAPPEN', 'Your chain moved first. Your sats were spent on it.'))
+  })
+
+  describe('an old card goes as soon as something new is tried', () => {
+    const old = (): void => useToast.getState().fail({ about: 'ride', label: 'YOUR RIDE DID NOT HAPPEN', meta: 'It could not be checked yet.', mark: 'hosaka' })
+    const card = () => useToast.getState().failure?.label ?? null
+    /** A neighbouring cell: this device computes that itself. */
+    const near = (): Position => ({ ...S().position, x: S().position.x ^ 1n })
+
+    it.each<[string, () => Promise<unknown>]>([
+      ['a hop this device computes', async () => { useCyberspace.setState({ cursor: near() }); return S().commit() }],
+      ['a portal\'s hop', async () => S().hopTo(near(), S().headPlane)],
+      ['a hop HOSAKA computes', async () => { await lineUp(); old(); return S().commit() }],
+      ['a ride HOSAKA computes', async () => S().rideViaHosaka(ride())],
+      ['a key HOSAKA computes', async () => S().buyRegionKey({ ...S().position }, 0, 13)],
+    ])('%s', async (_, start) => {
+      // Looked at as it begins: no answer of HOSAKA's has come yet.
+      let answer = (): void => {}
+      hosaka.holds.push({ path: /./, until: new Promise<void>((r) => { answer = r }), at: () => {} })
+      old()
+      const done = start()
+      await vi.waitFor(() => { expect(S().proof.status === 'computing' || S().cloud.status !== 'idle').toBe(true) })
+      expect(card()).toBeNull()
+      answer()
+      S().cancel()
+      S().cancelCloud()
+      await done
+    })
+
+    it('a step of a walk leaves it: you walk on while you read', async () => {
+      old()
+      useCyberspace.setState({ walking: true })
+      try {
+        void S().walkTo(near(), () => true)
+        await vi.waitFor(() => { expect(S().proof.status).toBe('computing') })
+        expect(card()).toBe('YOUR RIDE DID NOT HAPPEN')
+      } finally {
+        S().cancel()
+        useCyberspace.setState({ walking: false })
+      }
+    })
+
+    it('a move that is refused before it begins leaves it', async () => {
+      old()
+      useCyberspace.setState({ cursor: { ...S().position } })
+      await S().commit()
+      expect(card()).toBe('YOUR RIDE DID NOT HAPPEN')
+    })
   })
 
   describe('RESUME that goes no further says why', () => {
@@ -538,7 +586,7 @@ describe('what did not happen is said', () => {
     }
 
     it('your chain has moved since', async () => {
-      keep({ prevEventId: 'f'.repeat(64), stage: 'computing' })
+      keep({ prevEventId: await movedOn(useCyberspace), stage: 'computing' })
       await S().resumeCloudJob(true)
       said('YOUR MOVE DID NOT HAPPEN', 'Your chain moved first. Your sats were spent on it.')
     })

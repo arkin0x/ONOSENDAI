@@ -65,7 +65,7 @@ vi.mock('../../lib/references', () => ({ resolveReference: async () => null, tal
 const asked: { id?: number; listener?: (e: { data: unknown }) => void } = {}
 class FakeWorker {
   addEventListener(_t: string, l: (e: { data: unknown }) => void): void { asked.listener = l }
-  removeEventListener(): void {}
+  removeEventListener(): void { asked.listener = undefined }
   postMessage(m: { id: number }): void { asked.id = m.id }
   terminate(): void {}
 }
@@ -98,6 +98,20 @@ describe('the background scan and the tutorial guide\'s bags', () => {
     expect(calls.remembered).toBe(0)
     expect(calls.plain).toBe(2)
     expect(JSON.stringify(calls.queries)).not.toContain(GUIDE)
+    setGuideBags(null)
+  })
+
+  // The tutorial's first hop (2026-12-22): VIEW comes home as the hop lands, which sets the anchor again where it is.
+  it('the anchor set again on the same gibson while a scan is under way: the scan goes on and finds what is there', async () => {
+    cs.anchor = { x: 2000n, y: 5n, z: 7n }
+    setGuideBags([guideBag as never])
+    render()
+    shards.addDiscovered.mockClear()
+    cs.anchor = { ...cs.anchor }
+    render()
+    asked.listener?.({ data: { id: asked.id, type: 'key', key: { lookupId: LOOKUP, keyHex: 'e'.repeat(64), height: 6 } } })
+    asked.listener?.({ data: { id: asked.id, type: 'done' } })
+    await vi.waitFor(() => { expect(shards.addDiscovered).toHaveBeenCalledWith(found) })
     setGuideBags(null)
   })
 })

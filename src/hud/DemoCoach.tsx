@@ -361,7 +361,7 @@ export function DemoCoach(): JSX.Element | null {
 
   if (minimized) {
     return (
-      <div className="demo demo--min" ref={ref} role="region" aria-label="Tour">
+      <div className="demo tour demo--min" ref={ref} role="region" aria-label="Tour">
         <button className="demo__bar" onClick={() => d.setMinimized(false)} title="Show the caption">
           <span className="demo__tag">TOUR</span>
           <span className="demo__bartitle">{chapter?.title}: {step.title}</span>
@@ -374,7 +374,7 @@ export function DemoCoach(): JSX.Element | null {
   }
 
   return (
-    <div className="demo" ref={panelRef} role="region" aria-label="Tour">
+    <div className="demo tour" ref={panelRef} role="region" aria-label="Tour">
       <div className="demo__head">
         <span className="demo__tag">TOUR</span>
         <span className="demo__chapter">{chapter?.title}</span>

@@ -61,7 +61,7 @@ beforeEach(() => {
 afterEach(() => { useTutorial.getState().pause(); resetHopStage() })
 
 describe('the first hop, shown', () => {
-  it('on COMMIT stops the spin, frames the hop from start to end, and holds the avatar for the camera', async () => {
+  it('on the hop stops the spin, frames the hop from start to end, and holds the avatar for the camera', async () => {
     await atBox()
     expect(useTutorialCam.getState().spin).toBe(true)
     const from = { ...useCyberspace.getState().position }

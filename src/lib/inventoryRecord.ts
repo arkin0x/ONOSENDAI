@@ -493,6 +493,24 @@ export function deltaOf(prev: Inventory, next: Inventory): InventoryDelta {
   return out
 }
 
+/** `inv` as if `delta` had not happened to it: its blocks and charges, and this device's own entry with them. */
+export function withoutDelta(inv: Inventory, delta: InventoryDelta): Inventory {
+  const counts = { ...inv.counts }, own = inv.own ? { ...inv.own, a: { ...inv.own.a }, s: { ...inv.own.s } } : undefined
+  let charges = inv.charges
+  const back = (item: string, n: number, entry: Record<string, number> | undefined, by: number): void => {
+    if (entry) { const left = (entry[item] ?? 0) - n; if (left > 0) entry[item] = left; else delete entry[item] }
+    if (item === CHARGE) { charges = Math.max(0, (charges ?? 0) + by * n); return }
+    if (!BLOCK_KEY.test(item)) return
+    const now = (counts[Number(item)] ?? 0) + by * n
+    if (now > 0) counts[Number(item)] = now
+    else delete counts[Number(item)]
+  }
+  // What was spent back first: a block mined and placed again leaves none to take out before.
+  for (const [item, n] of Object.entries(delta.spend)) back(item, n, own?.s, 1)
+  for (const [item, n] of Object.entries(delta.add)) back(item, n, own?.a, -1)
+  return { ...inv, counts, ...(charges === undefined ? {} : { charges }), ...(own ? { own } : {}) }
+}
+
 export const emptyDelta = (d: InventoryDelta): boolean => !d.compiler && !d.pod && !d.tools?.length && !d.salvage && !d.shipNames && !Object.keys(d.add).length && !Object.keys(d.spend).length
 
 /** Whether a few tools more still fit the record: a reader keeps the first MAX_ITEMS, so a writer stops short of that. */

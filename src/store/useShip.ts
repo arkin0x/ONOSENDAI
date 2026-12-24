@@ -80,6 +80,12 @@ export function gravityChoice(): boolean {
   return useShip.getState().seated ? gravityWas : useWalk.getState().gravity
 }
 
+/** GRAVITY switched by what is not the player's switch (the tutorial's hold: tutorial/terrainRoute.ts): in a ship the choice kept for getting out, so it never pulls the ship. */
+export function setGravityChoice(on: boolean): void {
+  if (useShip.getState().seated) gravityWas = on
+  else useWalk.setState({ gravity: on })
+}
+
 /** What the store asks, written to the drive. */
 function apply(): void {
   const s = useShip.getState()

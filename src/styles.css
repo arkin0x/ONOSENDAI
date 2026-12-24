@@ -5564,6 +5564,11 @@ select.avatars__input option:checked {
 .hud--menu {
   pointer-events: auto;
 }
+/* On an upright phone the open menu keeps to the room the tutorial's card leaves, so nothing in it is ever under the
+   card (hud/TutorialCoach.tsx sets both; the query is tutorial/coachPlace.ts MENU_UNDER_CARD). */
+@media (max-width: 1100px) and (orientation: portrait) {
+  .hud--menu { top: var(--menu-top, 0px); bottom: var(--menu-foot, 0px); }
+}
 
 /* ---------- Links panel ---------- */
 
@@ -8985,6 +8990,11 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 }
 .hyperbar--toast .hyperbar__label {
   color: var(--accent);
+}
+/* Its second line as bright as the words of the card under it (hud/blueprint/unlock.css), to read over the scene (2026-12-22). */
+.hyperbar--toast .hyperbar__meta {
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 6px rgba(0, 0, 0, 0.7);
 }
 
 /* The breath is the chamfer's line, never brighter than the line it had (0.6): a glow would be clipped at the plate's
@@ -14414,6 +14424,9 @@ html.tv-broadcast body { overflow: hidden; }
 /* The first-arrival tutorial (hud/TutorialCoach.tsx): the /demo coach's look,
    a centered card for the welcome, and RESUME and RESTART TUTORIAL in its menu panel. */
 .modal__card.tutorial-card { max-width: 380px; border-color: rgba(0, 229, 255, 0.55); display: flex; flex-direction: column; gap: 10px; font-family: var(--mono); }
+/* The choices are taller than a phone held sideways: they scroll inside the card, or DONE and the ✕ are out of reach. */
+.modal__card.tutorial-card { max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow-y: auto; overscroll-behavior: contain; }
+.tutorial-card > * { flex-shrink: 0; }
 .tutorial-card .modal__title { margin: 0; }
 .tutorial-card__go { flex: 0 0 auto; align-self: stretch; justify-content: center; min-height: 40px; }
 .tutorial__explain { color: var(--dim); font-size: 12px; }
@@ -14435,7 +14448,7 @@ html.tv-broadcast body { overflow: hidden; }
 .tutorial__loading.is-busy > .demo__caption { visibility: hidden; }
 .tutorial__loading-spin { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff; pointer-events: none; }
 .tutorial__spin { animation: spin 0.9s linear infinite; }
-.demo__wait.is-loading > span { visibility: hidden; }
+.demo__wait.is-loading > span, .demo__wait.is-inseat > span { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) { .tutorial__spin { animation: none; } }
 .tutorial-card__go--done { background: none; color: var(--dim); border-color: var(--border); }
 .tutorial__note { margin: 0; color: var(--warn); font-size: 12px; }
@@ -14692,9 +14705,10 @@ html.tv-broadcast body { overflow: hidden; }
    the box starts 8px down and the cross 8px over the middle, so it ends 6px short of it; more words scroll inside.
    Never on the tools either: it ends 8px short of the column with SURVEY (.terrain-tools), which a step says to hold,
    and from 740px wide it leaves MOVE's ring clear as well. It starts right of the LIVE chip (44px, the stack's one chip
-   in the tutorial): under it, the stack is pushed down (hud/DemoCoach.tsx useCoachOffsets), and the chip lay on MOVE. */
+   in the tutorial): under it, the stack is pushed down (hud/DemoCoach.tsx useCoachOffsets), and the chip lay on MOVE.
+   The tour's box (hud/DemoCoach.tsx) the same: its first words were cut to a line. */
 @media (orientation: landscape) and (max-height: 520px) {
-  .demo.tutorial {
+  .demo:is(.tutorial, .tour) {
     --coach-r: calc(var(--controls-right, 16px) + var(--walkside-width, 122px) + 78px);
     --coach-w: min(460px, calc(100vw - var(--coach-r) - var(--instruments-x) - 48px), max(400px, calc(100vw - var(--coach-r) - 124px)));
     left: min(calc(50vw - var(--coach-w) / 2), calc(100vw - var(--coach-r) - var(--coach-w)));
@@ -14702,25 +14716,59 @@ html.tv-broadcast body { overflow: hidden; }
     width: var(--coach-w);
   }
   /* VIEW: right of NUDGE's open pad (three 44px keys from the dock's left edge), so the arrows a step asks for are
-     never under it; the compass steps down under the box itself (hud/DemoCoach.tsx useCoachOffsets). */
-  .app:has(.terraindock--view) .demo.tutorial {
+     never under it; the compass steps down under the box itself (hud/DemoCoach.tsx useCoachOffsets). The tour's box is
+     there in a look somewhere else too, so NEXT stays under the thumb: only MAIN, with its tools on the right, moves it. */
+  .app:has(.terraindock--view) .demo:is(.tutorial, .tour), .app:not(:has(.terrainview)) .demo.tour {
     --coach-l: calc(50vw - var(--dock-w, 394px) / 2 + 152px);
     --coach-w: min(460px, calc(100vw - var(--coach-l) - 8px - env(safe-area-inset-right, 0px)));
     left: var(--coach-l);
   }
-  .demo.tutorial:not(.demo--min) { max-height: calc(50vh - 22px - env(safe-area-inset-top, 0px)); max-height: calc(50dvh - 22px - env(safe-area-inset-top, 0px)); padding: 7px 12px; gap: 5px; }
-  .demo.tutorial > .demo__head { position: absolute; top: 7px; right: 12px; width: 64px; flex-wrap: wrap; justify-content: flex-end; gap: 6px 8px; }
-  .demo.tutorial > .demo__head > .demo__chapter { display: none; }
-  .demo.tutorial > .demo__head > .demo__tag { order: 1; padding: 1px 4px; }
-  .demo.tutorial > .demo__bar-track { position: absolute; top: 0; left: 0; right: 0; }
-  .demo.tutorial > .demo__body { min-height: 48px; margin-right: 76px; gap: 4px; }
-  .demo.tutorial > .demo__body .demo__title { line-height: 18px; }
-  .demo.tutorial > .demo__body .demo__caption { line-height: 1.35; }
+  .demo:is(.tutorial, .tour):not(.demo--min) { max-height: calc(50vh - 22px - env(safe-area-inset-top, 0px)); max-height: calc(50dvh - 22px - env(safe-area-inset-top, 0px)); padding: 7px 12px; gap: 5px; }
+  .demo:is(.tutorial, .tour) > .demo__head { position: absolute; top: 7px; right: 12px; width: 64px; flex-wrap: wrap; justify-content: flex-end; gap: 6px 8px; }
+  .demo:is(.tutorial, .tour) > .demo__head > .demo__chapter { display: none; }
+  .demo:is(.tutorial, .tour) > .demo__head > .demo__tag { order: 1; padding: 1px 4px; }
+  .demo:is(.tutorial, .tour) > .demo__bar-track { position: absolute; top: 0; left: 0; right: 0; }
+  .demo:is(.tutorial, .tour) > .demo__body { min-height: 48px; margin-right: 76px; gap: 4px; }
+  .demo:is(.tutorial, .tour) > .demo__body .demo__title { line-height: 18px; }
+  .demo:is(.tutorial, .tour) > .demo__body .demo__caption { line-height: 1.35; }
 }
 /* The narrowest of them: a sentence takes three lines there, and the rows close up for the third. */
 @media (orientation: landscape) and (max-height: 520px) and (max-width: 600px) {
-  .demo.tutorial:not(.demo--min) { padding: 5px 12px; gap: 3px; }
-  .demo.tutorial > .demo__body { gap: 2px; }
+  .demo:is(.tutorial, .tour):not(.demo--min) { padding: 5px 12px; gap: 3px; }
+  .demo:is(.tutorial, .tour) > .demo__body { gap: 2px; }
+}
+/* The tour says more on a card than the tutorial does (its first one four or five lines). It stands where the tutorial's
+   does, right of NUDGE's pad whether that is open or shut, so its box never moves or changes width; its words take the
+   whole width of it instead, under a top line with the tag, the title and the two buttons, and are smaller on a short
+   screen. The counter shows where there is room for it: the line along the top edge says the same. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .demo.tour:not(.demo--min) { max-height: calc(50vh - 14px - env(safe-area-inset-top, 0px)); max-height: calc(50dvh - 14px - env(safe-area-inset-top, 0px)); }
+  .demo.tour > .demo__head { z-index: 2; left: 12px; width: auto; flex-wrap: nowrap; height: 26px; pointer-events: none; }
+  .demo.tour > .demo__head > * { pointer-events: auto; }
+  .demo.tour > .demo__head > .demo__tag { order: 0; margin-right: auto; }
+  .demo.tour > .demo__body { margin-right: 0; }
+  /* More words than fit scroll under the top line, never through it. */
+  .demo.tour .demo__titlerow { flex: none; position: sticky; top: 0; z-index: 1; background: rgb(6, 14, 22); min-height: 26px; align-items: center; padding: 0 72px 0 44px; }
+  .demo.tour .demo__progress { padding-top: 0; }
+}
+/* With a mouse VIEW's dock is wider (nine slots of 48px, 4px between), and the box stands from its left edge: in a look,
+   which has no dock, the same. */
+@media (hover: hover) and (pointer: fine) and (orientation: landscape) and (max-height: 520px) {
+  .app:not(:has(.terrainview, .terraindock--view)) .demo.tour { --dock-w: 464px; }
+}
+/* In a look somewhere else the compass steps down under that box, to where the zoom keys stand: nothing is under them
+   there, so the keys go down to the bottom, clear of both. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .app:has(.demo.tour):not(:has(.terraindock--view, .terrainview, .touchops)) .touchpad--scale { bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
+}
+@media (orientation: landscape) and (max-height: 520px) and (max-width: 800px) { .demo.tour .demo__progress { display: none; } }
+@media (orientation: landscape) and (max-height: 380px) { .demo.tour .demo__caption { font-size: 12px; } }
+@media (orientation: landscape) and (max-height: 350px) {
+  .demo.tour:not(.demo--min) { padding: 5px 12px; gap: 3px; }
+  .demo.tour > .demo__head { top: 5px; }
+  .demo.tour > .demo__body { gap: 2px; }
+  .demo.tour .demo__caption { font-size: 11px; }
+  .demo.tour .demo__foot { --tour-row-h: 28px; }
 }
 .demo.tutorial:has(.straylight-id) { max-height: 56vh; max-height: 56dvh; }
 
@@ -14889,6 +14937,7 @@ button.items-tile:active > .chamfer { --chamfer-line: #fff; }
 .items-res__grid { grid-template-columns: repeat(8, minmax(0, 1fr)); }
 .items-res__tile > .chamfer { --chamfer-cut: 7px; }
 .items-res__tile .terrain-swatch { width: 58% !important; height: 58% !important; }
+.items-res__tile .terrain-swatch--piece:not(.is-tinted) { width: 82% !important; height: 82% !important; }
 .items-res__charge { width: 82%; height: 82%; pointer-events: none; }
 .items-res__tile.is-out .items-res__charge { filter: grayscale(1) brightness(1.2); opacity: 0.28; }
 .items-res__count {
@@ -15415,6 +15464,15 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   visibility: hidden !important;
   pointer-events: none !important;
 }
+.app[data-veil~="tools"] .terrain-tools,
+.app[data-veil~="hotbar"] .terrain-hotbar,
+.app[data-veil~="gravity"] .terrain-gravity,
+.app[data-veil~="bag"] .terraindock__btn--bag,
+.app[data-veil~="saved"] :is(.terraindock__btn--star, .viewstar, .terraindock__plate--star),
+.app[data-veil~="scan"] .scanvisor {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
 .nc-arrive { animation: nc-arrive 1.4s cubic-bezier(0.2, 0.7, 0.2, 1) backwards; }
 @keyframes nc-arrive {
   0% { opacity: 0; transform: translateY(6px); box-shadow: 0 0 0 0 rgba(0, 229, 255, 0); }
@@ -15424,6 +15482,16 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 /* A control that arrives on the very step that points at it keeps the tour's
  * pulse: both run, the pulse last so its ring is the one seen. */
 .nc-arrive.demo-pulse { animation: nc-arrive 1.4s cubic-bezier(0.2, 0.7, 0.2, 1) backwards, demo-pulse 1.4s ease-out infinite; }
+/* The same on MAIN's and VIEW's chamfered buttons, whose clip-path cuts the ring away: the plate itself lights up and its
+ * line goes white. Blocks' own buttons have theirs (terrain-pulse). */
+.chamfered.demo-pulse:not(.terrain-act, .terrain-slot) { animation: plate-pulse 1.4s ease-in-out infinite; }
+@keyframes plate-pulse {
+  0%, 70%, 100% { filter: none; }
+  30% { filter: brightness(1.5) saturate(0.45); --border-c: #fff; --border-w: 2px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chamfered.demo-pulse:not(.terrain-act, .terrain-slot) { animation: none; --border-c: #fff; --border-w: 2px; }
+}
 /* A menu panel only fades and rises: its frame is its own. */
 .slot.nc-arrive { animation-name: nc-arrive-panel; }
 @keyframes nc-arrive-panel {
@@ -15863,6 +15931,26 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 @keyframes terrain-pulse { 25% { --terrain-line: rgb(0, 229, 255); --terrain-face: rgba(0, 120, 140, 0.9); } }
 @media (prefers-reduced-motion: reduce) {
   .terrain-act.demo-pulse, .terrain-slot.demo-pulse { animation: none; box-shadow: none; --terrain-line: rgb(0, 229, 255); }
+}
+
+/* The ship's slot while you sit in it, pointed at by the tutorial: the ring the round buttons get (.demo-pulse, on DOWN),
+   drawn by a box of its own over the slot (terrain/Hotbar.tsx SeatRing), over its neighbours and the row under the bar.
+   Its corners are rounded just enough to touch the slot's cut ones. */
+.terrain-seatring {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--seat) * (var(--terrain-slot) + var(--dock-gap, 3px)));
+  width: var(--terrain-slot);
+  border-radius: 10px;
+  pointer-events: none;
+  visibility: hidden;
+}
+.terrain-slot.is-seated.demo-pulse ~ .terrain-seatring { visibility: inherit; animation: demo-pulse 1.4s ease-out infinite; }
+.terrain-hotbar:has(> .terrain-slot.is-seated.demo-pulse) { z-index: 4; }
+@media (prefers-reduced-motion: reduce) {
+  .terrain-slot.is-seated.demo-pulse ~ .terrain-seatring { animation: none; box-shadow: 0 0 0 3px rgba(0, 229, 255, 0.85); }
 }
 
 /* Centred at the top, clear of the instrument chips on the left and the compass on the right. */
@@ -16338,7 +16426,13 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   --chamfer: 4px;
 }
 .terrain-swatch--glow { filter: drop-shadow(0 0 4px var(--sw-edge)); }
+/* A crafted material: the real piece's picture, smooth and whole; on its tint with a thin edge in its colour, or plain. */
+.terrain-swatch--piece { image-rendering: auto; background-size: contain; background-repeat: no-repeat; background-position: center; }
+.terrain-swatch--piece.is-tinted { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sw-edge) 65%, transparent); }
 .terrain-slot .terrain-swatch { width: calc(var(--terrain-slot) * 0.56) !important; height: calc(var(--terrain-slot) * 0.56) !important; }
+/* A crafted piece is dark on a dark slot: it fills the slot as a ship's icon does (28 of 34), the number and the count over it. */
+.terrain-slot .terrain-swatch--piece:not(.is-tinted) { width: calc(var(--terrain-slot) * 0.82) !important; height: calc(var(--terrain-slot) * 0.82) !important; }
+.terrain-slot:has(.terrain-swatch--piece) .terrain-slot__num, .terrain-slot:has(.terrain-swatch--piece) .terrain-slot__count { z-index: 1; text-shadow: 0 0 2px #000, 0 1px 2px #000; }
 
 /* TERRAIN's few controls fit WALK's own layout (owner, 2026-11-24: "it should just borrow walk's layout"):
    PLACE, and SURVEY while one is offered, in a column just left of WALK's LOOK ball, at the ball's height;
@@ -18436,6 +18530,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bp-ex__pstack > * { grid-area: 1 / 1; min-width: 0; }
 .bp-ex__pstack > .is-off { visibility: hidden; }
 .bp-ex__tile { display: block; width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
+/* A crafted material: the real piece's picture, smooth, on its tint in the drawing (lib/materials/materialTints.ts). */
+.bp-ex__tile--piece { object-fit: contain; image-rendering: auto; box-sizing: border-box; border: 1px solid; }
 .bp-ex__smoke {
   display: block; width: 100%; height: 100%;
   background:
@@ -19202,6 +19298,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bpt-field input, .bpt-text { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid rgba(143, 233, 255, 0.35); border-radius: 0; background: #030a16; color: #fff; font: inherit; font-size: 12px; letter-spacing: 0; color-scheme: dark; }
 .bpt-swatch { display: inline-block; flex: none; background-size: 100% 100%; image-rendering: pixelated; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.4); }
 .bpt-swatch.is-glow { box-shadow: 0 0 6px rgba(143, 233, 255, 0.6); }
+.bpt-swatch.is-piece { image-rendering: auto; background-size: contain; background-repeat: no-repeat; background-position: center; }
 /* Model previews stand on their own dark plate, so the paper's grid never runs through a drawing. */
 .bpt .bp-model { background: #02050b; outline: 1px solid rgba(143, 233, 255, 0.22); }
 
@@ -22268,6 +22365,8 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .slotstrip__slot:focus-visible .slotstrip__face { --border-w: 2px; --border-c: #fff; }
 .slotstrip__num { position: absolute; top: 0; left: 2px; font-size: 7px; opacity: 0.75; }
 .slotstrip__slot .terrain-swatch { width: 13px !important; height: 13px !important; }
+/* A crafted piece fills the face as it fills its hotbar slot. */
+.slotstrip__slot .terrain-swatch--piece:not(.is-tinted) { width: 22px !important; height: 22px !important; }
 .slotstrip__slot .terrain-slot__charge { width: 16px; height: 16px; margin: 0; }
 .slotstrip__slot .terrain-slot__art { width: 16px; height: 16px; }
 

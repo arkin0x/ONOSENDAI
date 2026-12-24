@@ -8,7 +8,8 @@ import { startCodexFinds } from './store/codexFinds'
 import { startSpriteWatch } from './store/spriteWatch'
 import { startSeekTraveller } from './scene/sprites/seekTraveller'
 import { NextChip } from './hud/NextChip'
-import { useRevealClass, watchNewcomer } from './newcomer/useNewcomer'
+import { useRevealClass, useRevealState, watchNewcomer } from './newcomer/useNewcomer'
+import { rootVeil } from './newcomer/reveal'
 import { BitReadout } from './hud/BitReadout'
 import { CrashNote } from './hud/CrashNote'
 import { ChainExplorer } from './hud/ChainExplorer'
@@ -65,7 +66,7 @@ import './tutorial/director'
 import './tutorial/earthRoute'
 import './tutorial/buildRoute'
 import './tutorial/terrainRoute'
-// The tour's pieces for MAIN and VIEW: its waits, homes, VIEW aim and the box's facing (used by no step yet).
+// The tour's pieces for MAIN and VIEW: its waits, homes, VIEW aim and the box's facing.
 import './tutorial/mainView'
 // The Straylight route's OPEN STRAYLIGHT CAFE: the invite in a new tab.
 import './tutorial/straylight'
@@ -340,6 +341,7 @@ export default function App(): JSX.Element {
   // The newcomer view keeps the menu, and each part below, out of sight until
   // the tour reaches it (newcomer/reveal.ts); outside it everything shows.
   const veil = useRevealClass()
+  const veiledParts = rootVeil(useRevealState())
   const shows = (id: Parameters<typeof veil>[0]): boolean => veil(id) !== ' nc-veiled'
   const showPanels = panelsOpen && !spectating && shows('menu')
   // M opens and shuts the menu only where the hamburger can (hooks/useMenuOpen.ts toggleMenuOpen).
@@ -636,7 +638,7 @@ export default function App(): JSX.Element {
   }
 
   return (
-    <div className={`app${bagOpen ? ' app--bag' : ''}${noHudHides ? ' app--nohud' : ''}${noHudHides && menuShown ? ' app--nohud-shown' : ''}`}>
+    <div className={`app${bagOpen ? ' app--bag' : ''}${noHudHides ? ' app--nohud' : ''}${noHudHides && menuShown ? ' app--nohud-shown' : ''}`} data-veil={veiledParts}>
       <WorldScans />
       <OfferWatch hidden={crowded || secretOpen} onChange={setOfferUp} />
       {/* A 3D view that cannot start (no WebGL 2 context on an old iPad, say)

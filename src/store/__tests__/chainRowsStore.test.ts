@@ -47,7 +47,7 @@ vi.mock('../../lib/chains', async (importOriginal) => {
 /** What the relays were sent, by id: every publish is taken. */
 vi.mock('../../lib/relay', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/relay')>()),
-  publish: (e: { id: string }) => { sent.push({ id: e.id }); return Promise.resolve({ ok: true as const }) },
+  publish: (e: { id: string }) => { sent.push(e); return Promise.resolve({ ok: true as const }) },
   publishMany: (urls: string[]) => Promise.resolve({ ok: true as const, accepted: urls }),
 }))
 
@@ -479,6 +479,68 @@ describe('two tabs, one chain', () => {
     await press(b)
     expect(posted).toHaveLength(1)
     expect((posted[0] as { prevEventId: string }).prevEventId).toBe(moved)
+  })
+
+  it('the other tab\'s move, met here before a relay had it, is shown as sent once a relay brings it', async () => {
+    const chain = chainOf(12)
+    await seedOldStores(chain)
+    await openTab()
+    const a = await openTab()
+    const b = await openTab()
+    const moved = await signMove(a)
+    await a.rows.chainRowsSettled()
+    await press(b)
+    expect(b.S().prevEventId).toBe(moved)
+    expect(b.S().published[moved]).toBe('queued')
+    b.S().adoptChain([a.S().events.find((e) => e.id === moved)!])
+    expect(b.S().published[moved]).toBe('ok')
+    // Only what the relay brought.
+    expect(b.S().published[chain[11].id]).toBe('queued')
+  })
+
+  it('asks nothing any more once the other tab\'s move, brought by a relay, is the one that goes on', async () => {
+    const chain = chainOf(12)
+    await seedOldStores(chain)
+    await openTab()
+    const a = await openTab()
+    const b = await openTab()
+    const moveA = await signMove(a)
+    await a.rows.chainRowsSettled()
+    const see = blindTheLook()
+    const moveB = await signMove(b, 'y')
+    see()
+    expect(b.S().prevEventId).toBe(moveB)
+    // The relay's copy is here before the store has said which of the two goes on.
+    b.S().adoptChain([a.S().events.find((e) => e.id === moveA)!])
+    expect(b.S().chainConflict?.kind).toBe('branch')
+    await vi.waitFor(() => expect(b.S().prevEventId).toBe(moveA), SOON)
+    expect(b.S().chainConflict).toBeNull()
+    expect(b.S().published[moveA]).toBe('ok')
+    b.store.useCyberspace.setState({ proof: { ...b.S().proof, status: 'idle', message: null } })
+    const next = await signMove(b)
+    await b.rows.chainRowsSettled()
+    expect((await rowsNow())!.events.map((e) => e.id)).toEqual([...chain.map((e) => e.id), moveA, next])
+  })
+
+  it('goes on asking while the relays have a move that is in neither tab', async () => {
+    const chain = chainOf(12)
+    await seedOldStores(chain)
+    await openTab()
+    const a = await openTab()
+    const b = await openTab()
+    const moveA = await signMove(a)
+    await a.rows.chainRowsSettled()
+    const see = blindTheLook()
+    await signMove(b, 'y')
+    see()
+    const elsewhere = finalizeEvent(hopTemplate({
+      createdAt: 1_100, genesisId: chain[0].id, previousId: chain[11].id,
+      prevCoordHex: positionHex(at(11), home.plane), to: { ...at(11), z: home.z + 1n }, plane: home.plane, proofHash: '0'.repeat(64), mn: '0'.repeat(16), mp: '00',
+    }), sk) as NostrEvent
+    b.S().adoptChain([elsewhere])
+    expect(b.S().chainConflict?.kind).toBe('branch')
+    await vi.waitFor(() => expect(b.S().prevEventId).toBe(moveA), SOON)
+    expect(b.S().chainConflict?.kind).toBe('branch')
   })
 
   it('a tab with no chain record left to compare still moves: an identity\'s second tab, both before any action', async () => {
@@ -1464,6 +1526,38 @@ describe('after a lost commit (review of 2026-11-04, F1, F1b, F4)', () => {
     expect(sent.length).toBe(before)
   })
 
+  for (const has of ['only its own move', 'both moves'] as const) {
+    it(`a paid job bought from the move that went out waits while the chain is held and over a reload; a relay with ${has} decides`, async () => {
+      const { a, b, moveA, moveB } = await race({ live: true, land: 20, busy: 400 })
+      const evB = sent.find((e) => e.id === moveB) as NostrEvent
+      const cloud = await import('../../lib/cloud')
+      const at = { x: '0', y: '0', z: '0' }
+      const record = { version: 1 as const, jobId: 'job-held', pollToken: 't', action: 'hop' as const, pubkey: pk, from: at, to: at, plane: 0 as const, prevEventId: moveB, costMsats: 21_000, createdAt: Date.now(), stage: 'computing' as const, deposit: null,
+        boughtAt: { genesisId: a.S().genesisId!, at: evB.created_at, line: [moveB, evB.tags.find((t) => t[0] === 'e' && t[3] === 'previous')![1]] } }
+      cloud.saveCloudJob(record)
+      const kept = (): string | null => cloud.loadCloudJob(pk)?.jobId ?? null
+      await vi.waitFor(() => expect(b.rows.chainHeld(pk)).toBe(true), { timeout: 5_000, interval: 20 })
+      expect(b.S().prevEventId).toBe(moveA)
+      await b.S().resumeCloudJob(true)
+      expect(kept()).toBe('job-held')
+      // Loaded again: the rows come first, with the other tab's move, and the relays after.
+      const c = await openTab()
+      await c.S().resumeCloudJob()
+      expect(c.S().prevEventId).toBe(moveA)
+      expect(kept()).toBe('job-held')
+      if (has === 'both moves') c.S().setPublishStatuses([[moveA, 'ok']])
+      c.S().adoptChain([...c.S().events.filter((e) => e.id !== moveA), evB])
+      if (has === 'only its own move') {
+        await vi.waitFor(() => expect(c.S().prevEventId).toBe(moveB), { timeout: 5_000, interval: 20 })
+        expect(kept()).toBe('job-held')
+      } else {
+        await tick(300)
+        await c.S().resumeCloudJob(true)
+        expect(kept()).toBeNull()
+      }
+    })
+  }
+
   it('a slow commit that lands is no fork: nothing is held', async () => {
     const chain = chainOf(6)
     await seedOldStores(chain)
@@ -1623,14 +1717,17 @@ describe('a paid cloud job and the head it is held against (J1 to J3)', () => {
     expect(store.useCyberspace.getState().cloud.message).toContain('was kept')
   })
 
-  it('a job whose head really moved is still dropped, once the rows are read', async () => {
+  it('a job whose head really moved is still dropped, once a relay has the move after it', async () => {
     const chain = chainOf(6)
     await seedOldStores(chain, { localToo: true })
     const a = await openTab()
     const cloud = await import('../../lib/cloud')
     cloud.saveCloudJob(jobAt(chain[5].id))
-    await signMove(a)
+    const next = await signMove(a)
     await a.rows.chainRowsSettled()
+    await a.S().resumeCloudJob()
+    expect(cloud.loadCloudJob(pk)?.jobId).toBe('paid-job')
+    a.S().setPublishStatuses([[next, 'ok']])
     await a.S().resumeCloudJob()
     expect(a.S().cloud.message).toMatch(/chain head moved/)
     expect(cloud.loadCloudJob(pk)).toBeNull()

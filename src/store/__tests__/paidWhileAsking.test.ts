@@ -15,8 +15,8 @@ import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const sent = vi.hoisted(() => [] as string[])
-/** What the relays answer a look with (null: nobody answered), what they say to a move, and to the canonical relay's second send. */
-const relays = vi.hoisted(() => ({ answer: [] as unknown[] | null, asked: 0, ok: true }))
+/** What the relays answer a look with (null: nobody answered), what they say to a move, and to the canonical relay's second send. `silent`: one of them says nothing when all are asked for a move by its id, which `looks` counts. */
+const relays = vi.hoisted(() => ({ answer: [] as unknown[] | null, asked: 0, ok: true, silent: false, looks: 0 }))
 /** A test's hands on localStorage: `beforeSet` runs as a write of the spare key begins, and may refuse it. */
 const hooks = vi.hoisted(() => ({ beforeSet: null as ((key: string) => void) | null }))
 vi.hoisted(() => {
@@ -49,6 +49,11 @@ vi.mock('../../lib/relay', async (importOriginal) => ({
   publish: (e: { id: string }) => { sent.push(e.id); return Promise.resolve(relays.ok ? { ok: true as const } : { ok: false as const, reason: 'no answer' }) },
   countRelay: async () => 0,
   askRelay: async () => ({ outcome: 'answered', events: [] }),
+  queryEachSettled: async (urls: string[], filter: { ids?: string[] }) => {
+    relays.looks++
+    const has = (relays.answer ?? []).filter((e) => filter.ids?.includes((e as { id: string }).id))
+    return urls.map((url, i) => (relays.silent && i === urls.length - 1 ? { url, outcome: 'unreachable', reason: 'no answer in time', events: [] } : { url, outcome: 'answered', events: has }))
+  },
   publishOnceTo: (_: string, e: { id: string }) => { sent.push(e.id); return Promise.resolve({ ok: true as const }) },
   publishMany: (urls: string[]) => Promise.resolve({ ok: true as const, accepted: urls }),
 }))
@@ -154,7 +159,7 @@ const SOON = { timeout: 3_000, interval: 20 }
 const putBack: Array<() => void> = []
 beforeEach(async () => {
   sent.length = 0
-  Object.assign(relays, { answer: [], asked: 0, ok: true })
+  Object.assign(relays, { answer: [], asked: 0, ok: true, silent: false, looks: 0 })
   hooks.beforeSet = null
   localStorage.clear()
   localStorage.setItem('onosendai:live', '0')
@@ -209,7 +214,10 @@ async function jobFrom(kind: Kind, tab: Tab, x: NostrEvent): Promise<{ record: P
   const at = tab.S().position
   const to = { ...at, x: at.x ^ (1n << 12n) }
   const plane = tab.S().headPlane
+  const { events, published } = tab.S()
+  const { boughtAt } = await import('../../lib/paidHead')
   const record: PendingCloudJob = {
+    boughtAt: boughtAt(events, x.id, (id) => published[id] === 'ok'),
     version: 1, jobId: 'job-paid', pollToken: 'tok', action: kind, pubkey: me.pk, from: wirePosition(at), to: wirePosition(to), plane,
     prevEventId: x.id, costMsats: 21_000, createdAt: Date.now(), stage: 'computing', deposit: null,
     ...(kind === 'ride' ? { ride: { fromHeight: 100, toHeight: 105, toCoordHex: positionHex(to, plane) } } : {}),
@@ -458,4 +466,137 @@ describe('a chain held because it may have forked', () => {
       expect(c.S().events[0].id).toBe(me.chain[0].id)
     })
   }
+})
+
+/** Its move is not in hand, and nothing proves yet that it lost: the record waits. */
+describe('a paid job whose move is not the one you stand at', () => {
+  const job = (tab: Tab): string | null => tab.S().cloud.job?.jobId ?? null
+  const card = (tab: Tab): string | undefined => tab.toasts.useToast.getState().failure?.meta
+  const pressResume = async (tab: Tab): Promise<void> => { await tab.S().resumeCloudJob(true); await vi.waitFor(() => expect(['idle', 'error']).toContain(tab.S().cloud.status), LATER) }
+
+  for (const how of ['open all the time', 'loaded again', 'loaded again, with no room for the other move'] as const) {
+    it(`another tab on the other line, ${how}, leaves it alone, and the tab that asks goes on with it`, async () => {
+      const s = await paidAtX('hop')
+      // Then the first tab alone has the move, in hand.
+      if (how.endsWith('move')) hooks.beforeSet = (k) => { if (!k.includes(':aside.') && !k.includes(':sent.')) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError') }
+      s.done()
+      await asking(s)
+      await settled(s)
+      const other = how === 'open all the time' ? opened[2] : await openTab()
+      expect(other.S().prevEventId).not.toBe(s.x.id)
+      await pressResume(other)
+      expect(s.record()?.jobId).toBe('job-paid')
+      expect(job(other)).toBe('job-paid')
+      expect(card(other)).toMatch(/It is paid for and kept\.$/)
+      hooks.beforeSet = null
+      makeRoom()
+      // With no room its move is in hand already while the relays are asked: signed then, it is refused, and kept.
+      if (s.c.S().prevEventId === s.x.id) { await pressResume(s.c); expect(s.record()?.jobId).toBe('job-paid') }
+      relays.answer = [s.x]
+      await vi.waitFor(() => expect(s.c.rows.askingRelays(me.pk)).toBe(false), LATER)
+      await vi.waitFor(() => expect(s.c.S().prevEventId).toBe(s.x.id), LATER)
+      expect(said(s)).not.toMatch(/Moves wait until|Signing failed/)
+      expect(s.record()?.jobId).toBe('job-paid')
+      await pressResume(s.c)
+      await vi.waitFor(() => expect(signedOn(s)).toHaveLength(1), LATER)
+      await vi.waitFor(() => expect(s.record()).toBeNull(), SOON)
+    })
+  }
+
+  it('a relay that says nothing is no proof: the record waits, and goes once all of them have answered', async () => {
+    const s = await askedAndOver('hop', 'its own end asks')
+    relays.silent = true
+    makeRoom()
+    relays.answer = [s.y]
+    await vi.waitFor(() => expect(s.c.rows.askingRelays(me.pk)).toBe(false), LATER)
+    await vi.waitFor(() => expect(relays.looks).toBeGreaterThan(0), LATER)
+    await tick(200)
+    expect(s.record()?.jobId).toBe('job-paid')
+    await pressResume(s.c)
+    expect(s.record()?.jobId).toBe('job-paid')
+    expect(card(s.c)).toMatch(/It is paid for and kept\.$/)
+    relays.silent = false
+    await pressResume(s.c)
+    expect(s.record()).toBeNull()
+    expect(card(s.c)).toMatch(/^Your chain moved first\./)
+    expect(signedOn(s).filter((e) => e.tags.some((t) => t[1] === s.x.id))).toEqual([])
+  })
+
+  /** C stands at x, never sent, and only the spare key has it. Another tab stands at y, from the same place, which a relay has. */
+  async function neverSent(old = false): Promise<{ other: Tab; x: NostrEvent; record: () => PendingCloudJob | null }> {
+    const cloud = await import('../../lib/cloud')
+    const c = await openTab()
+    saveAnAnswer(c)
+    await c.rows.chainRowsSettled()
+    const other = await openTab()
+    await other.rows.chainRowsSettled()
+    const room = noRoomForMoves(me)
+    const x = eventOf(c, await signMove(c, 'x'))
+    await c.rows.chainRowsSettled()
+    const { record } = await jobFrom('hop', c, x)
+    cloud.saveCloudJob(old ? { ...record, boughtAt: undefined } : record)
+    room()
+    const y = await signMove(other, 'y')
+    await other.rows.chainRowsSettled()
+    other.S().setPublishStatuses([[y, 'ok']])
+    expect(other.S().prevEventId).toBe(y)
+    return { other, x, record: () => cloud.loadCloudJob(me.pk) }
+  }
+
+  it('a move still waiting to be sent has not lost, though every relay answers that it has none; set aside, it has', async () => {
+    const s = await neverSent()
+    await pressResume(s.other)
+    expect(s.record()?.jobId).toBe('job-paid')
+    expect(relays.looks).toBe(0)
+    // Nor does another purchase write over it, with the panel empty.
+    hosaka.submitRide.mockClear()
+    s.other.store.useCyberspace.setState({ cloud: { ...s.other.S().cloud, job: null } })
+    await s.other.S().rideViaHosaka({ previousId: s.other.S().prevEventId!, fromHeight: 100, toHeight: 105, toCoordHex: positionHex(s.other.S().position, s.other.S().headPlane), estSeconds: null })
+    expect(hosaka.submitRide).not.toHaveBeenCalled()
+    expect(s.record()?.jobId).toBe('job-paid')
+    s.other.rows.markAside(me.pk, [s.x], true)
+    await pressResume(s.other)
+    expect(relays.looks).toBeGreaterThan(0)
+    expect(s.record()).toBeNull()
+    expect(card(s.other)).toMatch(/^Your chain moved first\./)
+  })
+
+  it('a record of before, without its place, waits; DISCARD still takes it away', async () => {
+    const s = await neverSent(true)
+    s.other.rows.markAside(me.pk, [s.x], true)
+    await pressResume(s.other)
+    expect(s.record()?.jobId).toBe('job-paid')
+    expect(card(s.other)).toMatch(/It is paid for and kept\.$/)
+    s.other.S().discardCloudJob()
+    expect(s.record()).toBeNull()
+  })
+
+  it('no store had room, and the other tab handed its move over: the record goes, and it is said, once a relay has that move', async () => {
+    const cloud = await import('../../lib/cloud')
+    const c = await openTab()
+    saveAnAnswer(c)
+    await c.rows.chainRowsSettled()
+    const other = await openTab()
+    await other.rows.chainRowsSettled()
+    noRoomForMoves(me)
+    const x = eventOf(c, await signMove(c, 'x'))
+    const y = eventOf(other, await signMove(other, 'y'))
+    await tick(300)
+    relays.ok = false
+    goLive(other)
+    await vi.waitFor(() => expect(other.S().published[y.id]).toBe('failed'), SOON)
+    other.store.useCyberspace.setState({ live: false })
+    cloud.saveCloudJob((await jobFrom('hop', c, x)).record)
+    hosaka.waitForJob.mockReset().mockImplementation(() => new Promise(() => {}))
+    relays.answer = null
+    goLive(c)
+    await vi.waitFor(() => expect(c.S().prevEventId).toBe(y.id), LATER)
+    c.store.useCyberspace.setState({ live: false })
+    await pressResume(c)
+    expect(cloud.loadCloudJob(me.pk)?.jobId).toBe('job-paid')
+    c.S().setPublishStatuses([[y.id, 'ok']])
+    await vi.waitFor(() => expect(cloud.loadCloudJob(me.pk)).toBeNull(), LATER)
+    expect(card(c)).toMatch(/^Your chain moved first\./)
+    expect(sent).not.toContain(x.id)
+  })
 })

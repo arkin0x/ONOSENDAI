@@ -778,6 +778,9 @@ export function clearSentNotes(pubkey: string): void {
   if (t) clearNotes(pubkey, (id) => t.acked.has(id), (id) => t.committedIds.has(id))
 }
 
+/** Whether this move was set aside, here or by another tab: no tab sends it any more. */
+export const setAsideHere = isAside
+
 /** Whether this move of the chain in hand was set aside, here or by another tab: it is taken back then, as one that lost. */
 export function takenBackAsAside(pubkey: string, id: string): boolean {
   if (!isAside(pubkey, id)) return false

@@ -22,6 +22,7 @@
  */
 
 import { create } from 'zustand'
+import { askingRelays } from '../lib/chainStore'
 import { clearCloudJob, loadCloudJob, type PendingCloudJob } from '../lib/cloud'
 import { HosakaError } from '../lib/hosaka'
 import { lineStateOf } from '../lib/hyperspace/ride'
@@ -110,7 +111,8 @@ function resume(): void {
   if (order) {
     const me = useCyberspace.getState().identity.pubkey
     void order.settled.then(() => {
-      if (paidRideHere()) void useCyberspace.getState().resumeCloudJob(true)
+      // Kept, though another line is in hand while the relays are asked which goes on: RESUME says so.
+      if (paidRideHere() || (askingRelays(me) && loadCloudJob(me)?.action === 'ride')) void useCyberspace.getState().resumeCloudJob(true)
       else if (useCyberspace.getState().identity.pubkey === me) useToast.getState().fail({ about: 'ride', label: RIDE_FAILED, meta: `HOSAKA did not finish it. ${CHECK_BALANCE}`, mark: 'hosaka' })
     })
     return

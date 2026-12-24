@@ -221,6 +221,9 @@ export function bottomChip(s: StarSource & { walking?: boolean }): 'star' | 'cha
   return !s.walking && spotAt(s) ? 'star' : 'chat'
 }
 
+/** A place's key, by its plane and its text as the list matches them: what SAVED's rows and the HUD target name it by. */
+export const placeKey = (p: Pick<RecentView, 'plane' | 'input'>): string => `${p.plane}:${p.input}`
+
 /** Whether `entry` (by its text and plane, as RECENT matches) is in the list. */
 export function isStarred(list: StarredPlace[], entry: Pick<RecentView, 'input' | 'plane'>): boolean {
   return list.some((p) => p.input === entry.input && p.plane === entry.plane)

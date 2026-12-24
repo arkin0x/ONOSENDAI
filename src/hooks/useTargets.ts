@@ -7,13 +7,16 @@
  * it", which is identical whether the thing is a planet or a person.
  */
 
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
 import { EARTH } from '../lib/palette'
-import { STARRED_CHUNK_TARGET, targetColor, type CyberTarget } from '../lib/targets'
+import { STARRED_CHUNK_TARGET, STARRED_PLACE_TARGET, placeReached, targetColor, type CyberTarget } from '../lib/targets'
 import { usePresence } from '../store/usePresence'
 import { useCyberspace } from '../store/useCyberspace'
 import { useMutes } from '../store/useMutes'
 import { useStarredChunks } from '../store/starredChunks'
+import { useStarred } from '../store/useStarred'
+import { placeKey, placeName } from '../lib/starred'
+import { parseViewAt } from '../lib/viewAt'
 import { parseChunkKey } from '../lib/terrain/coords'
 import { STAR_GOLD, chunkCentre, chunkName } from '../lib/terrain/starredChunk'
 import { AVATAR_REACH, avatarDrawnInView } from '../scene/avatarInView'
@@ -68,6 +71,17 @@ export function useTargets(): CyberTarget[] {
   const blocked = useMutes((s) => s.muted.pubkeys)
   // A saved chunk set as the HUD TARGET (terrain/SavedChunks.tsx): its key and name.
   const chunkTarget = useStarredChunks((s) => (s.guide?.hud ? s.guide.key : null))
+  // A saved place set as the HUD TARGET (terrain/SavedPlaces.tsx): the place itself, while it is on the list.
+  const placeTarget = useStarredChunks((s) => s.place)
+  const places = useStarred((s) => s.places)
+  const spot = useMemo(() => {
+    const place = placeTarget ? places.find((p) => placeKey(p) === placeTarget) : undefined
+    const at = place ? parseViewAt(place.input, place.plane) : null
+    return place && at ? { name: placeName(place), plane: at.plane, position: at.position } : null
+  }, [placeTarget, places])
+  // Standing on it, it has no marker (lib/targets.ts placeReached): from where the scene is.
+  const reached = useRef(false)
+  const onSpot = useCyberspace((s) => (reached.current = spot !== null && spot.plane === s.anchorPlane && placeReached(reached.current, s.anchor, spot.position)))
   // Beacon flares burning, and where the view is to a few thousand gibsons (whether a flare's marker needs its line).
   const flaresLive = useFlares((s) => s.live)
   const ownFlare = useFlares((s) => s.own)
@@ -124,6 +138,9 @@ export function useTargets(): CyberTarget[] {
     // The saved chunk you set as the HUD TARGET: its centre, in gold, in its own plane only.
     const chunk = chunkTarget ? parseChunkKey(chunkTarget) : null
     if (chunk && chunk.plane === plane) out.push({ id: STARRED_CHUNK_TARGET, label: (chunkLabel || 'SAVED CHUNK').toUpperCase(), color: STAR_GOLD, at: chunkCentre(chunk) })
+    // The saved place you set as the HUD TARGET: the coordinate itself, as the chunk's marker, in its own plane only.
+    // Standing on it, none.
+    if (spot && spot.plane === plane && !onSpot) out.push({ id: STARRED_PLACE_TARGET, label: spot.name.toUpperCase(), color: STAR_GOLD, at: spot.position })
     // Ideaspace has no physical mapping, so there is no planet in it to point at.
     if (plane === 0) {
       out.push({
@@ -137,5 +154,5 @@ export function useTargets(): CyberTarget[] {
     return out
     // tracked is what targetList reads; listed so the memo follows it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [plane, headPlane, spectating, focused, youDrawn, position, tracked, focus, people, me, viewingEarth, blocked, chunkTarget, chunkLabel, flaresLive, ownFlare, anchorCoarse])
+  }, [plane, headPlane, spectating, focused, youDrawn, position, tracked, focus, people, me, viewingEarth, blocked, chunkTarget, chunkLabel, spot, onSpot, flaresLive, ownFlare, anchorCoarse])
 }

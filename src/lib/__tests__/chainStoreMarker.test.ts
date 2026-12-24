@@ -39,6 +39,8 @@ const pk = getPublicKey(sk)
 const action = (n: number): NostrEvent => finalizeEvent({ kind: 3333, created_at: 1000 + n, tags: [['A', 'hop']], content: '' }, sk) as NostrEvent
 
 beforeEach(() => {
+  // One identity for the whole file: what a test left in the spare key is not the next one's.
+  localStorage.clear()
   ;(globalThis as { indexedDB?: IDBFactory }).indexedDB = new IDBFactory()
   vi.resetModules()
 })

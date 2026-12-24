@@ -908,9 +908,30 @@ export function writeSurveyed(db: IDBDatabase, owner: string, chunk: string, t: 
 export function writeInventory(db: IDBDatabase, owner: string, inv: Inventory): Promise<void> {
   return putMany(db, META, inventoryRows(owner, inv))
 }
-/** The same, in a step under way (`meta` is its store): the bag is stored with what changed it, or neither is. */
-export function putInventory(meta: IDBObjectStore, owner: string, inv: Inventory): void {
-  for (const row of inventoryRows(owner, inv)) meta.put(row)
+/**
+ * The bag in a step under way (`meta` is its store): stored with what changed it, or neither is. `make` is asked once
+ * storage's turn has come, for the bag as it may be stored then; null writes none. This device's entry never goes back
+ * on what the row says (another tab may have counted since): its numbers only rise.
+ */
+export function putInventory(meta: IDBObjectStore, owner: string, make: () => Inventory | null): void {
+  const had = meta.get(metaKey(owner, 'inventory'))
+  had.onsuccess = () => {
+    const inv = make()
+    if (inv) for (const row of inventoryRows(owner, withOwnOf(inv, ((had.result as { value?: unknown } | undefined)?.value as Inventory | undefined)?.own))) meta.put(row)
+  }
+}
+function withOwnOf(inv: Inventory, was: OwnEntry | undefined): Inventory {
+  if (!inv.own || !was || was.d !== inv.own.d) return inv
+  const most = (a: Record<string, number>, b: Record<string, number> | undefined): Record<string, number> => {
+    const out = { ...a }
+    for (const [k, n] of Object.entries(b ?? {})) if (typeof n === 'number' && n > (out[k] ?? 0)) out[k] = n
+    return out
+  }
+  return { ...inv, own: { ...inv.own, a: most(inv.own.a, was.a), s: most(inv.own.s, was.s), u: Math.max(inv.own.u, was.u || 0) } }
+}
+/** The bag alone, in a step of its own (putInventory). */
+export function writeBag(db: IDBDatabase, owner: string, make: () => Inventory | null): Promise<void> {
+  return inMeta(db, (meta) => putInventory(meta, owner, make))
 }
 
 /** What a drop row needs of a drop: its cell's key, its kind and when it evaporates (lib/terrain/quarry.ts Drop). */
@@ -1009,7 +1030,7 @@ export function removeDrops(db: IDBDatabase, owner: string, drops: readonly Drop
  * nothing is written then; 'rows' to let only the rows go, for a field whose inventory is not this storage's to write
  * (it never read it). Touches only the drops named.
  */
-export function carryDrops(db: IDBDatabase, owner: string, gone: readonly DropLike[], carry: (rows: unknown[]) => Inventory | 'rows' | null): Promise<void> {
+export function carryDrops(db: IDBDatabase, owner: string, gone: readonly DropLike[], carry: (rows: unknown[]) => (() => Inventory) | 'rows' | null): Promise<void> {
   if (!gone.length) return Promise.resolve()
   return inMeta(db, (store, tx) => {
     const rows: unknown[] = gone.map(() => null)
@@ -1022,7 +1043,7 @@ export function carryDrops(db: IDBDatabase, owner: string, gone: readonly DropLi
         const inv = carry(rows)
         if (!inv) { tx.abort(); return }
         for (const g of gone) store.delete(dropRowKey(owner, g))
-        if (inv !== 'rows') for (const row of inventoryRows(owner, inv)) store.put(row)
+        if (inv !== 'rows') putInventory(store, owner, inv)
       }
     })
   })
@@ -1184,7 +1205,7 @@ export async function readCharges(db: IDBDatabase, owner: string): Promise<unkno
  * Change the charges row in one transaction, from the row as stored now (another tab may have written it since this one
  * read it). `f` gets the stored list and gives the new one, or null to leave it. Resolves to what `f` returned.
  */
-function updateCharges<T>(db: IDBDatabase, owner: string, f: (stored: unknown[]) => { next: unknown[] | null; out: T }): Promise<T> {
+function updateCharges<T>(db: IDBDatabase, owner: string, f: (stored: unknown[]) => { next: unknown[] | null; out: T }, bag?: () => Inventory | null): Promise<T> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(META, 'readwrite')
     const store = tx.objectStore(META)
@@ -1196,6 +1217,7 @@ function updateCharges<T>(db: IDBDatabase, owner: string, f: (stored: unknown[])
       const r = f(Array.isArray(v) ? v : [])
       out = r.out
       if (r.next) store.put({ key, value: r.next })
+      if (bag) putInventory(store, owner, bag)
     }
     tx.oncomplete = () => resolve(out)
     tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'))
@@ -1203,9 +1225,9 @@ function updateCharges<T>(db: IDBDatabase, owner: string, f: (stored: unknown[])
   })
 }
 
-/** Keep a charge just armed beside the others burning. */
-export function addCharge(db: IDBDatabase, owner: string, charge: KeptCharge): Promise<void> {
-  return updateCharges(db, owner, (stored) => ({ next: [...stored.filter((c) => (c as KeptCharge | null)?.key !== charge.key), charge], out: undefined }))
+/** Keep a charge just armed beside the others burning, and in the same step the bag without it (`bag`, putInventory). */
+export function addCharge(db: IDBDatabase, owner: string, charge: KeptCharge, bag?: () => Inventory | null): Promise<void> {
+  return updateCharges(db, owner, (stored) => ({ next: [...stored.filter((c) => (c as KeptCharge | null)?.key !== charge.key), charge], out: undefined }), bag)
 }
 
 /**

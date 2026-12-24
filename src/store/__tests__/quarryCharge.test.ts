@@ -689,7 +689,7 @@ describe('the drops', () => {
     const owner = 'e'.repeat(64)
     const ds = [0, 1, 2, 3].map((i) => makeDrop(10n + BigInt(i), 0n, 0n, 0, 5, now))
     await addDrops(db, owner, ds)
-    await carryDrops(db, owner, [ds[1]], (rows) => (rows[0] ? emptyInventory() : null))
+    await carryDrops(db, owner, [ds[1]], (rows) => (rows[0] ? emptyInventory : null))
     expect(tidyDrops(await readDrops(db, owner), now).map((d) => d.key).sort()).toEqual([ds[0], ds[2], ds[3]].map((d) => d.key).sort())
     // An earlier build's one row of them all.
     const older = 'f'.repeat(64)

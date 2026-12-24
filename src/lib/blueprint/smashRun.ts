@@ -17,7 +17,7 @@ import { useSmashPreview } from './smashPreview'
 import { knownNow } from '../../store/knownBuildsNow'
 import { knownName } from './knownBuilds'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { useTerrain, terrainSession, alreadyTaken, blocksStored, cellInReach, compilerInHand, fieldLoaded, podInHand, salvageTierNow, yieldsAt } from '../../store/useTerrain'
+import { useTerrain, terrainSession, alreadyTaken, blocksStored, cellInReach, compilerInHand, fieldLoaded, podInHand, salvageTierNow, whenTaken, yieldsAt } from '../../store/useTerrain'
 import { floatReturns, forgetReturns, holdBack, takeBack, writeHeld, type HeldReturns } from '../../store/useQuarry'
 import { inventoryRecordFor } from '../../store/inventorySync'
 import { roomForTools } from '../inventoryRecord'
@@ -45,7 +45,7 @@ import { readItem, SHARD_KIND } from '../hidden'
 import { heldFromEntry } from '../inventory'
 import { BARE_HOLD_MS, COMPILER_HOLD_MS, RESOLVE_AFTER_MS, SWING_MS, compile, compiles, dropStep, missLine, relayAsker, smashGroup, type Found, type SmashDeps } from './smash'
 import { isPrize, readRecord, toolCount, type Arrangement, type Prize, type RecordEvent } from './format'
-import { isAurora, isCompiler, isPod, isQuarry, putSmash, shipsHeld, type SmashNote } from '../terrain/terrainDb'
+import { QUARRY_ID, QUARRY_PLUS_ID, isAurora, isCompiler, isPod, putSmash, shipsHeld, type SmashNote } from '../terrain/terrainDb'
 import { shipOpen, shipReleased } from '../ships/released'
 import { shipKind } from '../ships/shipDef'
 import { blockName } from '../terrain/blocks'
@@ -57,7 +57,7 @@ import { flareSlotOf } from '../flare/flareItem'
 import { prizesWon, smashAnswered, smashBegun, startSmashesLeft } from './smashLeft'
 import { noteMining } from '../../store/miningStats'
 import { MISSILE_BATTERY_MARK, noteCraft } from '../../store/craftMarks'
-import { isBatteryPrize, isVoidsirenPrize } from './gameCard'
+import { QUARRY_PLUS_NAME, isBatteryPrize, isVoidsirenPrize } from './gameCard'
 import { VOIDSIREN_ID, VOIDSIREN_NAME } from '../voidsiren/item'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from '../../store/tourBuilds'
 import { TOO_BIG_LINE, nearMiss, nearMissLine, naturalOf, tooBigBare } from './nearMiss'
@@ -240,10 +240,10 @@ export async function strike(target: readonly [number, number, number], bare: bo
   }
   if (!waits) floatReturns(s.owner, back, { ...at, plane: s.plane })
   // Another tab of this device took a block of it, or struck it, first: its blocks are as that tab left them, and nothing
-  // comes of them here, neither a prize nor a return (useTerrain.ts alreadyTaken).
+  // comes of them here, neither a prize nor a return (useTerrain.ts whenTaken).
   const theirs = alreadyTaken(g.smash)
   let floats = !waits, lost = false
-  void theirs?.then((no) => { lost = no.size > 0; if (lost && floats) takeBack(s, back) })
+  whenTaken(s, g.smash, (no) => { lost = no.size > 0; if (lost && floats) takeBack(s, back) })
   let found: Found[] = []
   let offline = false
   let unknown = 0
@@ -255,7 +255,7 @@ export async function strike(target: readonly [number, number, number], bare: bo
   // Only once it is known whose its blocks were: another tab's, and nothing is won here, nor comes back.
   if (found.length) await theirs
   const asked = note as SmashNote | null
-  if (!found.length || lost) { note = null; if (asked) smashAnswered(asked, unknown > 0 && !lost, !!blocksStored(g.smash)) }
+  if (!found.length || lost) { note = null; if (asked) smashAnswered(asked, unknown > 0 && !lost, blocksStored(g.smash)) }
   const notOurs = (): void => {
     if (held) forgetReturns(held)
     useSmashFx.getState().resolve(id, 'miss')
@@ -266,7 +266,10 @@ export async function strike(target: readonly [number, number, number], bare: bo
   // as the compile answers, the striker's own, and is shown (and can be taken) only once the effect has ended, below.
   // Stored once: showing it writes nothing again.
   const toys = asked ? prizesWon(asked, found) : []
-  if (asked && toys.length) void useBlueprints.getState().keepToys(toys, blocksStored(g.smash) ?? undefined).then((ok) => { if (ok) smashAnswered(asked, true, !!blocksStored(g.smash)) })
+  if (asked && toys.length) void useBlueprints.getState().keepToys(toys, blocksStored(g.smash) ?? undefined).then(async (ok) => {
+    // One taken already is in the bag as stored first: until then the note is what brings it back.
+    if (ok && (await Promise.all(toys.map((t) => prizeKept(t.owner, t.rowKey)))).every(Boolean)) smashAnswered(asked, true, blocksStored(g.smash))
+  })
   // Compiled into something, one this client cannot open included: nothing comes back. Let go of with the prize's own
   // write, not after the effect, so the two are never both there after a reload.
   const compiled = found.length > 0 || unknown > 0
@@ -439,7 +442,11 @@ async function takeNow(rowKey: string): Promise<boolean> {
       // slot takes anything: owner, 2026-12-05), or none when every slot is full and they are off the bar.
       const n = toolCount(toy.prize)
       useTerrain.getState().gainCharges(n)
-      useTerrain.getState().say(`+${n} Quarry Charges${slotWord(useTerrain.getState().inventory.hotbar.findIndex(isQuarry))}.`)
+      useTerrain.getState().say(`+${n} Quarry Charges${slotWord(useTerrain.getState().inventory.hotbar.indexOf(QUARRY_ID))}.`)
+    } else if (toy.prize.type === 'tool' && toy.prize.tool === 'quarry-charge-plus') {
+      const n = toolCount(toy.prize)
+      useTerrain.getState().gainChargesPlus(n)
+      useTerrain.getState().say(`+${n} ${QUARRY_PLUS_NAME}${slotWord(useTerrain.getState().inventory.hotbar.indexOf(QUARRY_PLUS_ID))}.`)
     } else if (toy.prize.type === 'tool' && toy.prize.tool === 'compiler') {
       const had = useTerrain.getState().inventory.compiler === 'made'
       useTerrain.getState().gainCompiler()

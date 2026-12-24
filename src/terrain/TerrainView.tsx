@@ -50,6 +50,7 @@ import { crafted } from '../lib/materials/craft/cells'
 import { DIP_MS, useThrottledBump } from './heldDip'
 import { GOLD_BLOCK_ID, GOLD_TILE } from './terrainMaterial'
 import quarryIcon from '../assets/quarry-charge.png'
+import quarryPlusIcon from '../assets/quarry-charge-plus.png'
 import { compilerArt, podArt, salvageArt } from './salvageArt'
 import { SalvageCard, openSalvageCard, salvageFace } from './SalvageCard'
 import { salvageName } from '../lib/salvage/salvage'
@@ -84,7 +85,8 @@ import { useGuard } from '../hooks/useCover'
 import { ShareLine } from './ShareLine'
 import { TerrainCrew, crewChipAsking } from './TerrainCrew'
 import { CrewLayer, CrewPanel, closeCrewLayer } from './CrewPanel'
-import { AURORA_ID, COMPILER_ID, POD_ID, QUARRY_ID, aurorasHeld, isAurora, isCompiler, isPod, isQuarry, isShip, missilesHeld, ownsPod as ownsPodOf, ownsShip, shipsHeld } from '../lib/terrain/terrainDb'
+import { QUARRY_PLUS_NAME } from '../lib/blueprint/gameCard'
+import { AURORA_ID, COMPILER_ID, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, aurorasHeld, isAurora, isCompiler, isPod, isQuarry, isShip, missilesHeld, ownsPod as ownsPodOf, ownsShip, shipsHeld } from '../lib/terrain/terrainDb'
 import { SHIP_KINDS } from '../lib/ships/shipDef'
 import { ShipFace } from './ShipFace'
 import { ShipCockpit } from './ShipCockpit'
@@ -420,7 +422,8 @@ function KindTiles({ kinds }: { kinds: ReadonlyArray<readonly [id: number, n: nu
     <div className="terrain-sheet__grid">
       {kinds.map(([id, n]) => (
         <button key={id} className={`terrain-kind${chosen === id ? ' is-on' : ''}${lifted === id ? ' is-lifted' : ''}`} onClick={() => blockToSlot(id)} {...bagDragProps({ kind: 'block', id }, (at) => blockToSlot(id, at), () => blockToSlot(id))} aria-label={`${blockName(id)}, ${n}: equip it`}>
-          <Chamfer size={64}><Swatch id={id} size={34} /></Chamfer>
+          {/* A crafted piece is dark on a dark tile: it fills the tile as it fills its hotbar slot (28 of 34). */}
+          <Chamfer size={64}><Swatch id={id} size={isMade(id) ? 52 : 34} /></Chamfer>
           <span className="terrain-kind__name">{blockName(id)}</span>
           <span className="terrain-kind__count">{n}</span>
         </button>
@@ -443,11 +446,13 @@ function KindTiles({ kinds }: { kinds: ReadonlyArray<readonly [id: number, n: nu
 function BagResources(): JSX.Element {
   const inv = useTerrain((s) => s.inventory)
   const { blocks, materials } = heldKinds(inv.counts)
-  const chargesUp = useLifted((l) => l.kind === 'charges')
+  const chargesUp = useLifted((l) => l.kind === 'charges' && !l.plus)
+  const plusUp = useLifted((l) => l.kind === 'charges' && !!l.plus)
   const compilerUp = useLifted((l) => l.kind === 'compiler')
   const refusal = useBagOpen((s) => s.refusal)
   const compiler = !!inv.compiler
   const charges = inv.charges !== undefined
+  const plus = inv.chargesPlus !== undefined
   // Beacon flares, one tile per colour held (lib/flare/flareItem.ts), with a preview's granted ones (lib/flare/flareGrant.ts).
   const flareBlocks = heldFlareBlocks(inv)
   const me = useCyberspace((s) => s.identity.pubkey)
@@ -460,7 +465,7 @@ function BagResources(): JSX.Element {
   const auroraFree = aurorasFree(auroraHeld, useCyberspace.getState().identity.pubkey)
   const ships = SHIP_KINDS.filter((k) => ownsShip(inv, k.id))
   const siren = inv.voidsiren === 'made'
-  const tools = compiler || charges || pod || !!salvage || flareBlocks.length > 0 || auroraHeld > 0 || ships.length > 0 || siren
+  const tools = compiler || charges || plus || pod || !!salvage || flareBlocks.length > 0 || auroraHeld > 0 || ships.length > 0 || siren
   return (
     <>
       {tools && (
@@ -475,10 +480,17 @@ function BagResources(): JSX.Element {
               </button>
             )}
             {charges && (
-              <button className={`terrain-kind terrain-kind--quarry${inv.charges === 0 ? ' is-out' : ''}${isQuarry(inv.hotbar[inv.slot]) ? ' is-on' : ''}${chargesUp ? ' is-lifted' : ''}`} onClick={() => chooseCharges()} {...bagDragProps(CHARGES, chooseCharges, () => chooseCharges())} aria-label={`Quarry Charges, ${inv.charges}: ${inv.hotbar.some(isQuarry) ? 'choose them' : 'equip them'}`}>
+              <button className={`terrain-kind terrain-kind--quarry${inv.charges === 0 ? ' is-out' : ''}${inv.hotbar[inv.slot] === QUARRY_ID ? ' is-on' : ''}${chargesUp ? ' is-lifted' : ''}`} onClick={() => chooseCharges()} {...bagDragProps(CHARGES, chooseCharges, () => chooseCharges())} aria-label={`Quarry Charges, ${inv.charges}: ${inv.hotbar.includes(QUARRY_ID) ? 'choose them' : 'equip them'}`}>
                 <Chamfer size={64}><img className="terrain-kind__charge" src={quarryIcon} alt="" aria-hidden draggable={false} /></Chamfer>
                 <span className="terrain-kind__name">Quarry Charge</span>
                 <span className="terrain-kind__count">{inv.charges}</span>
+              </button>
+            )}
+            {plus && (
+              <button className={`terrain-kind terrain-kind--quarry${inv.chargesPlus === 0 ? ' is-out' : ''}${inv.hotbar[inv.slot] === QUARRY_PLUS_ID ? ' is-on' : ''}${plusUp ? ' is-lifted' : ''}`} onClick={() => chooseChargesPlus()} {...bagDragProps(CHARGES_PLUS, chooseChargesPlus, () => chooseChargesPlus())} aria-label={`${QUARRY_PLUS_NAME}, ${inv.chargesPlus}: ${inv.hotbar.includes(QUARRY_PLUS_ID) ? 'choose them' : 'equip them'}`}>
+                <Chamfer size={64}><img className="terrain-kind__charge" src={quarryPlusIcon} alt="" aria-hidden draggable={false} /></Chamfer>
+                <span className="terrain-kind__name">{QUARRY_PLUS_NAME}</span>
+                <span className="terrain-kind__count">{inv.chargesPlus}</span>
               </button>
             )}
             {pod && (
@@ -619,6 +631,7 @@ function tileToSlot(id: number, slot?: number): void {
 
 /** What the Quarry Charges' tile carries when it is picked up. */
 const CHARGES: BagLoad = { kind: 'charges' }
+const CHARGES_PLUS: BagLoad = { kind: 'charges', plus: true }
 /** What the Compiler's tile carries when it is picked up. */
 const COMPILER = { kind: 'compiler' } as const satisfies BagLoad
 
@@ -630,6 +643,10 @@ const COMPILER = { kind: 'compiler' } as const satisfies BagLoad
  */
 function chooseCharges(slot?: number): void {
   tileToSlot(QUARRY_ID, slot)
+}
+/** Quarry Charge+'s, the same way. */
+function chooseChargesPlus(slot?: number): void {
+  tileToSlot(QUARRY_PLUS_ID, slot)
 }
 
 /** The Compiler's tile, the same way (tileToSlot): its slot chosen while on the bar, back on the bar while off it. */
@@ -792,7 +809,7 @@ export function TerrainView({ covered = false }: { covered?: boolean }): JSX.Ele
   const compiler = useTerrain((s) => isCompiler(s.inventory.hotbar[s.inventory.slot]))
   const charge = useTerrain((s) => isQuarry(s.inventory.hotbar[s.inventory.slot]))
   const owns = useTerrain((s) => !!s.inventory.compiler)
-  const ownsCharges = useTerrain((s) => s.inventory.charges !== undefined)
+  const ownsCharges = useTerrain((s) => s.inventory.charges !== undefined || s.inventory.chargesPlus !== undefined)
   const pod = useTerrain((s) => isPod(s.inventory.hotbar[s.inventory.slot]))
   const ownsPod = useTerrain((s) => ownsPodOf(s.inventory))
   // The Genesis shard in hand (HeldGenesis.tsx): mounted from the first time you own one this visit, only hidden for

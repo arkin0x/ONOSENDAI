@@ -338,6 +338,8 @@ function holdGravity(on: boolean): void {
  */
 function leaveShip(): void {
   if (!useShip.getState().seated) return
+  // Held already, but switched on in the seat since: held anew.
+  if (gravityChoice()) gravityHeld = false
   holdGravity(true)
   exitShip()
   queueMicrotask(() => {

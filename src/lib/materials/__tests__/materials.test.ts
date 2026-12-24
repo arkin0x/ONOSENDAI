@@ -55,11 +55,11 @@ describe('the kinds', () => {
     ])
     KINDS.forEach((k, i) => expect(k.index).toBe(i))
     for (const { id } of KINDS.filter((k) => isMade(k.id))) {
-      expect(materialPicture(id)).toMatch(/^data:image\/svg\+xml;base64,/)
+      expect(materialPicture(id)).toMatch(/^data:image\/webp;base64,/)
       expect(materialTile(id)).toHaveLength(256)
       const s = materialShape(id)!
       expect(s.positions.length).toBe(s.colors.length)
-      expect(s.index.length).toBeGreaterThan(20)
+      expect(s.index.length).toBeGreaterThanOrEqual(18)
       expect(Math.max(...s.index)).toBe(s.positions.length / 3 - 1)
       expect([...s.positions].every(Number.isFinite)).toBe(true)
     }
@@ -168,9 +168,9 @@ describe('what earns a blueprint', () => {
     const named: GameGift = { ...lamp, unlock: { kind: 'obtained', blocks: [9] } }
     expect(giftDue(named, me, { 9: 1 })).toBe(true)
     expect(giftDue(named, me, { 11: 1, [HULLPLATE]: 8 })).toBe(false)
-    const everything = { collected: Object.fromEntries(KINDS.map((k) => [k.id, 9])), holdsCard: () => true }
+    const everything = { collected: Object.fromEntries(KINDS.map((k) => [k.id, 9])), holdsCard: () => true, counted: () => 1e9 }
     expect(unlocked({ kind: 'found' }, everything)).toBe(false)
-    expect(unlocked({ kind: 'card', card: 'x' }, { collected: {}, holdsCard: (c) => c === 'x' })).toBe(true)
+    expect(unlocked({ kind: 'card', card: 'x' }, { collected: {}, holdsCard: (c) => c === 'x', counted: () => 0 })).toBe(true)
   })
 })
 

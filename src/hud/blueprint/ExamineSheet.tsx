@@ -79,6 +79,7 @@ import { BLUEPRINT_MARKS, type BlueprintMark } from '../../lib/blueprint/itemMar
 import { blockKind } from '../../lib/terrain/blocks'
 import { GAME_CONSTRUCTION, GAME_CONSTRUCTION_SHEET } from '../../lib/blueprint/gameCard'
 import { tileUrl } from '../../lib/terrain/tiles'
+import { materialTint } from '../../lib/materials/materialTints'
 import { isFlareGuideView } from '../../lib/flare/flareRecipe'
 import { Chamfer } from '../ui/Chamfer'
 import { ModalClose } from '../ui/ModalClose'
@@ -468,7 +469,8 @@ export function ExamineSheet({ bp, maker, onClose, keep, steps }: { bp: ExamineB
     return TILE_IMAGES.onLoad(() => { paintAllRef.current(performance.now(), false); runRef.current() })
   }, [reduced, view])
 
-  useEffect(() => () => { if (raf.current) cancelAnimationFrame(raf.current) }, [])
+  // The frame is forgotten as well as cancelled: mounted again, the clock asks for a new one.
+  useEffect(() => () => { if (raf.current) cancelAnimationFrame(raf.current); raf.current = 0 }, [])
 
   const replay = (): void => {
     start.current = performance.now()
@@ -669,10 +671,12 @@ export function ExamineSheet({ bp, maker, onClose, keep, steps }: { bp: ExamineB
         {parts.map(([id, n]) => {
           const kind = blockKind(id)
           if (!kind) return null
+          // A crafted material's picture stands on its tint in the drawing above, so picture and colour are one thing.
+          const tint = materialTint(id)
           const go = steps?.open(id), Part = go ? 'button' : 'div'
           return (
             <Part className={`bp-ex__part${go ? ' bp-ex__part--go' : ''}`} key={id} {...(go ? { type: 'button', onClick: leave(go), title: `${kind.name}'s blueprint` } : {})}>
-              <Chamfer><img className="bp-ex__tile" src={tileUrl(kind, 1)} alt="" /></Chamfer>
+              <Chamfer><img className={`bp-ex__tile${tint ? ' bp-ex__tile--piece' : ''}`} style={tint ? { background: tint.face, borderColor: tint.edge } : undefined} src={tileUrl(kind, 1)} alt="" /></Chamfer>
               {/* On the beacon flare's guide the unknown block is the cell that takes any block (lib/flare/flareRecipe.ts). */}
               <span className="bp-ex__pname">{kind.id === 255 && guide ? 'Any block' : kind.name}</span>
               <span className="bp-ex__pcount">× {n}</span>

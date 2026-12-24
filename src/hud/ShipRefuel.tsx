@@ -21,6 +21,7 @@ import { GLOWCORE } from '../lib/ships/fuel'
 import { useFollowView } from '../store/followView'
 import { refuel, shipFuel, useFuelPlate } from '../store/shipFuel'
 import { useShip } from '../store/useShip'
+import { useCover } from '../hooks/useCover'
 import { noCallout } from '../hooks/useRepeatable'
 import { Swatch } from '../terrain/Swatch'
 import { Key } from '../terrain/TerrainKey'
@@ -44,9 +45,12 @@ export function ShipRefuel({ chip = false }: { chip?: boolean }): JSX.Element | 
   const { on, cores, ready, low } = useFuelPlate()
   const steps = useShip((s) => s.seated?.steps.length ?? 0)
   const behind = useFollowView((s) => s.on && s.outside)
+  // Over the lever, a target marker stops beside it as beside the lever (hud/ShipThrottle.tsx).
+  const cover = useCover('left', on && !chip)
   if (!on) return null
   return (
     <button
+      ref={cover}
       type="button"
       className={`ship-refuel chamfered${chip ? ' ship-refuel--chip' : ''}${low ? ' is-low' : ''}`}
       style={chip ? undefined : { '--lever': `${heightFor(steps)}px` } as CSSProperties}

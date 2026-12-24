@@ -30,20 +30,24 @@
  *
  * The Missile Battery's (DECK-0010 §8.13) is not earned by a block: it is due
  * once the identity holds the Missile's blueprint (due). Nor are Salvage's
- * three (SALVAGE_GIFTS): each is due once the one before it has done its part.
+ * three (SALVAGE_GIFTS): each is due once the one before it has done its part. The Quarry Charge+'s (QUARRY_PLUS_GIFT)
+ * is due once a hundred charges were placed, on all your devices together.
  */
 
 import type { NostrEvent } from '../events'
-import { gameCardKept, gameCardMissing, useBlueprints } from '../../store/useBlueprints'
+import { gameCardKept, gameCardMissing, gameCardThere, useBlueprints } from '../../store/useBlueprints'
 import { useCyberspace } from '../../store/useCyberspace'
 import { terrainSession, useTerrain } from '../../store/useTerrain'
 import { holdBlueprintUnlocks, newUnlockBatch, raiseBlueprintUnlock } from '../../store/blueprintUnlock'
 import { collectedFor, inventoryRecordFor, useInventorySync } from '../../store/inventorySync'
+import { miningRecordFor, useMiningStats } from '../../store/miningStats'
+import { totalsOf as miningTotals } from '../miningRecord'
+import { inTurn } from '../claimRow'
 import { bytesFromCells, recordTemplate, sealPrize, sheetShape, toBase64, type Arrangement, type Prize, type PrizeView, type RecordEvent } from './format'
 import { hexToBytes } from '../events'
 import { yieldTask } from '../hopStage'
-import { BASALTINE, CHRONITE, CINDERROCK, COMPILER_RECIPE, FERROVEIN, FROSTSHALE, GLOWCORE, MISSILE_BATTERY_RECIPE, MISSILE_RECIPE, PRISMITE, QUARRY_CHARGE_COUNT, QUARRY_CHARGE_RECIPE, RUSTBAND, SALVAGE_1_RECIPE, SALVAGE_2_RECIPE, SALVAGE_3_RECIPE, SWARM_POD_RECIPE, UMBERSLATE } from './recipes'
-import { BATTERY_CARD_ID, BATTERY_KEY_HEX, BATTERY_LOOKUP, BATTERY_NAME, COMPILER_CARD_ID, FLARE_CARD_ID, FLARE_KEY_HEX, FLARE_LOOKUP, GAME_MAKER, MISSILE_CARD_ID, MISSILE_KEY_HEX, MISSILE_LOOKUP, POD_CARD_ID, POD_KEY_HEX, POD_LOOKUP, POD_NAME, QUARRY_CARD_ID, QUARRY_KEY_HEX, QUARRY_LOOKUP } from './gameCard'
+import { BASALTINE, CHRONITE, CINDERROCK, COMPILER_RECIPE, FERROVEIN, FROSTSHALE, GLOWCORE, MISSILE_BATTERY_RECIPE, MISSILE_RECIPE, PRISMITE, QUARRY_CHARGE_COUNT, QUARRY_CHARGE_RECIPE, QUARRY_PLUS_COUNT, QUARRY_PLUS_RECIPE, RUSTBAND, SALVAGE_1_RECIPE, SALVAGE_2_RECIPE, SALVAGE_3_RECIPE, SWARM_POD_RECIPE, UMBERSLATE } from './recipes'
+import { BATTERY_CARD_ID, BATTERY_KEY_HEX, BATTERY_LOOKUP, BATTERY_NAME, COMPILER_CARD_ID, FLARE_CARD_ID, FLARE_KEY_HEX, FLARE_LOOKUP, GAME_MAKER, MISSILE_CARD_ID, MISSILE_KEY_HEX, MISSILE_LOOKUP, POD_CARD_ID, POD_KEY_HEX, POD_LOOKUP, POD_NAME, QUARRY_CARD_ID, QUARRY_KEY_HEX, QUARRY_LOOKUP, QUARRY_PLUS_CARD_ID, QUARRY_PLUS_KEY_HEX, QUARRY_PLUS_LOOKUP, QUARRY_PLUS_NAME } from './gameCard'
 import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
 import { CANOPY_GLASS, COBALTINE, FLARE_RECIPE, LUMENWOOD, GLOWCORE as FLARE_GLOWCORE } from '../flare/flareRecipe'
 import { AURORA_KEY_HEX, AURORA_LOOKUP, AURORA_RECIPE, AURORA_TYPES } from '../aurora/auroraRecipe'
@@ -53,6 +57,7 @@ import { CELLS_NEEDED, ROOMS_NEEDED, salvageName, salvageProgress, type SalvageT
 import { BLUEPRINT_SHIPS, type BlueprintShip, type ShipKind } from '../ships/shipDef'
 import { shipOpen } from '../ships/released'
 import { craftAny, unlocked, type UnlockRule } from './unlockRules'
+import type { ShardModel } from 'sno-core/shards'
 import { MATERIAL_GIFTS } from '../materials/materialGifts'
 import { materialsOn } from '../materials/released'
 
@@ -109,8 +114,11 @@ const FIRST_LOOK = 1_795_000_000
 /** A gift's look, as its records' created_at. */
 const lookOf = (gift: Pick<GameGift, 'lookAt'>): number => gift.lookAt ?? FIRST_LOOK
 
+/** A model's colours lifted for its pictures, its darks the most: near-black faces, clear in the world's light and glow, are lost on the sheet's dark frames. */
+export const liftDark = (m: ShardModel): ShardModel => ({ ...m, facecolors: m.facecolors?.map((c) => c.map((v) => Math.max(0, v) ** 0.55) as typeof c) })
+
 /** The pictures of a model, as a render (empty where there is no canvas). */
-async function drawModel(load: () => Promise<import('sno-core/shards').ShardModel | null>): Promise<Pictures> {
+async function drawModel(load: () => Promise<ShardModel | null>): Promise<Pictures> {
   try {
     const [m, { prizeImagesWhole }] = await Promise.all([load(), import('./prizeViews')])
     return m ? await prizeImagesWhole(m, 'render', ['iso', 'z', 'y', 'x']) : {}
@@ -146,6 +154,23 @@ export const QUARRY_GIFT: GameGift = {
   // The Tri-Pack (owner, 2026-11-28); the box of #952 was drawn at 1_795_000_000.
   types: QUARRY_TYPES, found: QUARRY_FOUND, lookAt: 1_795_000_001,
   draw: () => drawModel(async () => (await import('./quarryModel')).quarryModel()),
+}
+
+/** How many charges placed earn the Quarry Charge+'s blueprint. */
+export const QUARRY_PLUS_AFTER = 100
+/** What a screen reader hears when it arrives. */
+export const QUARRY_PLUS_FOUND = 'You found the Quarry Charge+ blueprint'
+
+/**
+ * The Quarry Charge+'s (owner, 2026-12-24: "you obtain it once when you use 100 quarry charges or more"): due once
+ * MINING counts a hundred charges placed over all your devices, the ones from before it existed too. Not among
+ * GAME_GIFTS, as the Voidsiren's is not: its build is named, and warned about, only for somebody who has it.
+ */
+export const QUARRY_PLUS_GIFT: GameGift = {
+  cardId: QUARRY_PLUS_CARD_ID, title: QUARRY_PLUS_NAME, text: `Seven ${QUARRY_PLUS_NAME}: place one and it clears a 14x14x14 area.`,
+  recipe: QUARRY_PLUS_RECIPE, keyHex: QUARRY_PLUS_KEY_HEX, lookup: QUARRY_PLUS_LOOKUP, prize: { type: 'tool', tool: 'quarry-charge-plus', count: QUARRY_PLUS_COUNT },
+  types: [], unlock: { kind: 'counted', stat: 'charges', min: QUARRY_PLUS_AFTER }, found: QUARRY_PLUS_FOUND, lookAt: 1_798_100_000,
+  draw: () => drawModel(async () => { const m = await (await import('./quarryModel')).quarryModel('plus'); return m && liftDark(m) }),
 }
 
 /** The block types that earn the beacon flare's blueprint: any one of its four fixed ones. */
@@ -312,8 +337,8 @@ export const VOIDSIREN_GIFT: GameGift = {
   draw: async () => { try { return await (await import('../voidsiren/pictures')).voidsirenPictures() } catch { return {} } },
 }
 
-/** Every gift given on this page, in the order they are checked: the game's, a ship's once it is out, the materials' where they can be made, the Voidsiren's, and Salvage's. */
-export const gameGifts = (): readonly GameGift[] => [...GAME_GIFTS, ...shipGifts(), ...(materialsOn() ? MATERIAL_GIFTS : []), VOIDSIREN_GIFT, ...SALVAGE_GIFTS]
+/** Every gift given on this page, in the order they are checked: the game's, a ship's once it is out, the materials' where they can be made, the Voidsiren's, the Quarry Charge+'s, and Salvage's. */
+export const gameGifts = (): readonly GameGift[] => [...GAME_GIFTS, ...shipGifts(), ...(materialsOn() ? MATERIAL_GIFTS : []), VOIDSIREN_GIFT, QUARRY_PLUS_GIFT, ...SALVAGE_GIFTS]
 
 /**
  * A game blueprint's record: every block shown, the prize public with its pictures (or described, with none). A record
@@ -350,7 +375,7 @@ export const holdsTypeOf = (gift: GameGift, counts: Readonly<Record<number, numb
 /** Whether `owner` holds the game's blueprint `cardId`, archived or not. */
 const holdsGameCard = (owner: string, cardId: string): boolean => useBlueprints.getState().cards.some((c) => c.rowKey === `${owner}/${cardId}`)
 /** Whether a gift is due for `owner` holding `counts`: its own rule (unlock, or due), or else a block of its recipe held. */
-export const giftDue = (gift: GameGift, owner: string, counts: Readonly<Record<number, number>>): boolean => (gift.unlock ? unlocked(gift.unlock, { collected: counts, holdsCard: (c) => holdsGameCard(owner, c) }) : gift.due ? gift.due(owner, counts) : holdsTypeOf(gift, counts))
+export const giftDue = (gift: GameGift, owner: string, counts: Readonly<Record<number, number>>): boolean => (gift.unlock ? unlocked(gift.unlock, { collected: counts, holdsCard: (c) => holdsGameCard(owner, c), counted: (stat) => miningTotals(miningRecordFor(owner)).c[stat] }) : gift.due ? gift.due(owner, counts) : holdsTypeOf(gift, counts))
 /** Whether `counts` holds at least one block of a type in the Compiler's recipe. */
 export const holdsRecipeType = (counts: Readonly<Record<number, number>>): boolean => holdsTypeOf(COMPILER_GIFT, counts)
 
@@ -371,7 +396,14 @@ export async function grantGiftIfDue(gift: GameGift, owner: string, counts: Read
   // Already granted: drawn again if its pictures show an older look, and never granted twice.
   if (had) { if (staleLook(gift, had.record)) drawSoon(gift, owner, draw); return false }
   if (!giftDue(gift, owner, counts)) return false
-  return grantNow(gift, owner, draw, batch)
+  if (gift.unlock?.kind !== 'counted') return grantNow(gift, owner, draw, batch)
+  // Counted for every tab at once: one of them has the notice, and the others take the card quietly.
+  granting.add(busy)
+  return inTurn(`onosendai:gift:${rowKey}`, async () => {
+    const got = await grantNow(gift, owner, draw, batch, await gameCardThere(rowKey))
+    if (got) await gameCardKept(rowKey)
+    return got
+  }).finally(() => granting.delete(busy))
 }
 
 /**
@@ -518,6 +550,14 @@ export function startCompilerGrant(draw?: () => Promise<Pictures>): void {
   useTerrain.subscribe((t, prev) => { if (t.inventory.counts !== prev.inventory.counts) check() })
   useBlueprints.subscribe((b, prev) => { if (b.loadedFor !== prev.loadedFor) check() })
   useInventorySync.subscribe((v, prev) => { if (v.flips !== prev.flips) check() })
+  // MINING changes with every block; only a charge placed can make a gift due.
+  const placed = (): string => { const me = useCyberspace.getState().identity.pubkey; return `${me}|${miningTotals(miningRecordFor(me)).c.charges}` }
+  let had = placed()
+  useMiningStats.subscribe((v, prev) => {
+    if (v.flips === prev.flips) return
+    const now = placed()
+    if (now !== had) { had = now; check() }
+  })
   check()
 }
 /** The same watch, by what it does now: every game blueprint. */

@@ -5564,9 +5564,9 @@ select.avatars__input option:checked {
 .hud--menu {
   pointer-events: auto;
 }
-/* On an upright phone the open menu keeps to the room the tutorial's card leaves, so nothing in it is ever under the
-   card (hud/TutorialCoach.tsx sets both; the query is tutorial/coachPlace.ts MENU_UNDER_CARD). */
-@media (max-width: 1100px) and (orientation: portrait) {
+/* On a phone the open menu keeps to the room the tutorial's card leaves, so nothing in it is ever under the card
+   (hud/TutorialCoach.tsx sets both; the query is tutorial/coachPlace.ts MENU_UNDER_CARD). */
+@media (max-width: 1100px) {
   .hud--menu { top: var(--menu-top, 0px); bottom: var(--menu-foot, 0px); }
 }
 
@@ -8990,6 +8990,11 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 }
 .hyperbar--toast .hyperbar__label {
   color: var(--accent);
+}
+/* Its second line as bright as the words of the card under it (hud/blueprint/unlock.css), to read over the scene (2026-12-22). */
+.hyperbar--toast .hyperbar__meta {
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 6px rgba(0, 0, 0, 0.7);
 }
 
 /* The breath is the chamfer's line, never brighter than the line it had (0.6): a glow would be clipped at the plate's
@@ -14727,6 +14732,13 @@ html.tv-broadcast body { overflow: hidden; }
   .demo:is(.tutorial, .tour) > .demo__body .demo__title { line-height: 18px; }
   .demo:is(.tutorial, .tour) > .demo__body .demo__caption { line-height: 1.35; }
 }
+/* At the foot of an open menu (hud/TutorialCoach.tsx): beside the menu button, not over it, so the menu keeps the height. */
+@media (orientation: landscape) and (max-height: 520px) and (max-width: 1100px) {
+  .app .demo.tutorial.demo--bottom {
+    left: calc(var(--menu-left) + var(--menu-size) + 8px);
+    width: calc(100vw - var(--menu-left) - var(--menu-size) - 16px - env(safe-area-inset-right, 0px));
+  }
+}
 /* The narrowest of them: a sentence takes three lines there, and the rows close up for the third. */
 @media (orientation: landscape) and (max-height: 520px) and (max-width: 600px) {
   .demo:is(.tutorial, .tour):not(.demo--min) { padding: 5px 12px; gap: 3px; }
@@ -14757,7 +14769,7 @@ html.tv-broadcast body { overflow: hidden; }
   .app:has(.demo.tour):not(:has(.terraindock--view, .terrainview, .touchops)) .touchpad--scale { bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
 }
 @media (orientation: landscape) and (max-height: 520px) and (max-width: 800px) { .demo.tour .demo__progress { display: none; } }
-@media (orientation: landscape) and (max-height: 380px) { .demo.tour .demo__caption { font-size: 12px; } }
+@media (orientation: landscape) and (max-height: 380px) { .demo:is(.tutorial, .tour) .demo__caption { font-size: 12px; } }
 @media (orientation: landscape) and (max-height: 350px) {
   .demo.tour:not(.demo--min) { padding: 5px 12px; gap: 3px; }
   .demo.tour > .demo__head { top: 5px; }
@@ -14932,6 +14944,7 @@ button.items-tile:active > .chamfer { --chamfer-line: #fff; }
 .items-res__grid { grid-template-columns: repeat(8, minmax(0, 1fr)); }
 .items-res__tile > .chamfer { --chamfer-cut: 7px; }
 .items-res__tile .terrain-swatch { width: 58% !important; height: 58% !important; }
+.items-res__tile .terrain-swatch--piece:not(.is-tinted) { width: 82% !important; height: 82% !important; }
 .items-res__charge { width: 82%; height: 82%; pointer-events: none; }
 .items-res__tile.is-out .items-res__charge { filter: grayscale(1) brightness(1.2); opacity: 0.28; }
 .items-res__count {
@@ -16420,7 +16433,13 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   --chamfer: 4px;
 }
 .terrain-swatch--glow { filter: drop-shadow(0 0 4px var(--sw-edge)); }
+/* A crafted material: the real piece's picture, smooth and whole; on its tint with a thin edge in its colour, or plain. */
+.terrain-swatch--piece { image-rendering: auto; background-size: contain; background-repeat: no-repeat; background-position: center; }
+.terrain-swatch--piece.is-tinted { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sw-edge) 65%, transparent); }
 .terrain-slot .terrain-swatch { width: calc(var(--terrain-slot) * 0.56) !important; height: calc(var(--terrain-slot) * 0.56) !important; }
+/* A crafted piece is dark on a dark slot: it fills the slot as a ship's icon does (28 of 34), the number and the count over it. */
+.terrain-slot .terrain-swatch--piece:not(.is-tinted) { width: calc(var(--terrain-slot) * 0.82) !important; height: calc(var(--terrain-slot) * 0.82) !important; }
+.terrain-slot:has(.terrain-swatch--piece) .terrain-slot__num, .terrain-slot:has(.terrain-swatch--piece) .terrain-slot__count { z-index: 1; text-shadow: 0 0 2px #000, 0 1px 2px #000; }
 
 /* TERRAIN's few controls fit WALK's own layout (owner, 2026-11-24: "it should just borrow walk's layout"):
    PLACE, and SURVEY while one is offered, in a column just left of WALK's LOOK ball, at the ball's height;
@@ -18518,6 +18537,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bp-ex__pstack > * { grid-area: 1 / 1; min-width: 0; }
 .bp-ex__pstack > .is-off { visibility: hidden; }
 .bp-ex__tile { display: block; width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
+/* A crafted material: the real piece's picture, smooth, on its tint in the drawing (lib/materials/materialTints.ts). */
+.bp-ex__tile--piece { object-fit: contain; image-rendering: auto; box-sizing: border-box; border: 1px solid; }
 .bp-ex__smoke {
   display: block; width: 100%; height: 100%;
   background:
@@ -19284,6 +19305,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bpt-field input, .bpt-text { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid rgba(143, 233, 255, 0.35); border-radius: 0; background: #030a16; color: #fff; font: inherit; font-size: 12px; letter-spacing: 0; color-scheme: dark; }
 .bpt-swatch { display: inline-block; flex: none; background-size: 100% 100%; image-rendering: pixelated; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.4); }
 .bpt-swatch.is-glow { box-shadow: 0 0 6px rgba(143, 233, 255, 0.6); }
+.bpt-swatch.is-piece { image-rendering: auto; background-size: contain; background-repeat: no-repeat; background-position: center; }
 /* Model previews stand on their own dark plate, so the paper's grid never runs through a drawing. */
 .bpt .bp-model { background: #02050b; outline: 1px solid rgba(143, 233, 255, 0.22); }
 
@@ -22350,6 +22372,8 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .slotstrip__slot:focus-visible .slotstrip__face { --border-w: 2px; --border-c: #fff; }
 .slotstrip__num { position: absolute; top: 0; left: 2px; font-size: 7px; opacity: 0.75; }
 .slotstrip__slot .terrain-swatch { width: 13px !important; height: 13px !important; }
+/* A crafted piece fills the face as it fills its hotbar slot. */
+.slotstrip__slot .terrain-swatch--piece:not(.is-tinted) { width: 22px !important; height: 22px !important; }
 .slotstrip__slot .terrain-slot__charge { width: 16px; height: 16px; margin: 0; }
 .slotstrip__slot .terrain-slot__art { width: 16px; height: 16px; }
 
@@ -23870,7 +23894,7 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   text-overflow: ellipsis;
 }
 .badges__row--later .badges__name { color: rgba(255, 255, 255, 0.6); }
-.badges__goal { font-size: 11px; line-height: 1.4; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9); }
+.badges__goal, .feats__goal { font-size: 11px; line-height: 1.4; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9); }
 .badges__row--earned .badges__goal { color: rgba(255, 255, 255, 0.86); }
 .badges__row--later .badges__goal { color: rgba(255, 255, 255, 0.6); }
 .badges__prize {
@@ -23884,6 +23908,51 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .badges__prize svg { flex: none; color: var(--bp-mark, #f47000); }
 .badges__row--later .badges__prize { color: rgba(255, 255, 255, 0.55); }
 .badges__date { flex: none; font-family: var(--mono); font-size: 10px; letter-spacing: 0.06em; color: rgba(255, 255, 255, 0.82); font-variant-numeric: tabular-nums; }
+/* FEATS (hud/FeatsPanel.tsx): the badges outside the ladder, in their own group under its rows: the app's violet
+   (--sidestep) where the ladder has gold. A feat with no tier yet is dimmed as a later rung is. The tier points are
+   drawn over the picture, on its own 64-unit grid. The number is one mono line, so a row never changes height. */
+/* The switch (hud/BadgesPanel.tsx BagBadges): BADGES and FEATS side by side on the heading's one line, in its height,
+   each a word and its count over a line: gold or violet and bright for the list shown, quiet for the other. The tap
+   reaches past the line's 22 px above and below it, without moving anything. */
+.bagbadges__switch { gap: 12px; color: #fff; }
+.bagbadges__tab {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 0;
+  padding: 0 1px;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid rgba(200, 245, 255, 0.16);
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.bagbadges__tab::after { content: ''; position: absolute; inset: -9px -4px; }
+.bagbadges__tab .bagbadges__word, .bagbadges__tab .codex__count { color: rgba(255, 255, 255, 0.55); white-space: nowrap; }
+.bagbadges__tab.is-on .bagbadges__word, .bagbadges__tab.is-on .codex__count { color: #fff; }
+.bagbadges__tab--badges.is-on { border-bottom-color: #ffd84d; box-shadow: inset 0 -1px 0 #ffd84d; }
+.bagbadges__tab--feats.is-on { border-bottom-color: #c07dff; box-shadow: inset 0 -1px 0 #c07dff; }
+.bagbadges__tab:focus-visible { outline: 1px solid var(--accent); outline-offset: 3px; }
+.bagbadges__word { position: relative; }
+.notif__dot.bagbadges__dot { top: -3px; right: -9px; width: 6px; height: 6px; }
+.feats__row { --border-c: rgba(192, 125, 255, 0.18); }
+.feats__row--earned { --border-c: rgba(192, 125, 255, 0.4); }
+.feats__medal { position: relative; }
+.feats__points { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.feats__row--earned .feats__medal .badges__art { filter: drop-shadow(0 0 4px rgba(192, 125, 255, 0.5)); }
+.feats__medal--none { filter: grayscale(1) brightness(0.5); }
+.feats__row--earned .feats__goal { color: rgba(255, 255, 255, 0.86); }
+.feats__row--none .badges__name, .feats__row--none .feats__goal { color: rgba(255, 255, 255, 0.6); }
+.feats__count { font-family: var(--mono); font-size: 10px; letter-spacing: 0.06em; color: rgba(255, 255, 255, 0.82); font-variant-numeric: tabular-nums; }
+.feats__row--none .feats__count { color: rgba(255, 255, 255, 0.55); }
 .badges__next { flex: none; color: var(--accent); border-color: rgba(0, 229, 255, 0.6); }
 /* BADGES' button on the bag's title line: the dot while a badge is new, on its corner as the notices' bell has it. */
 .notif__dot.terrain-sheet__icondot { top: -4px; right: -4px; width: 8px; height: 8px; }
@@ -24036,9 +24105,10 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 @media (max-height: 480px) {
   .ship-refuel:not(.ship-refuel--chip) { left: calc(100% + 2px); bottom: 56px; }
 }
-/* Lower still (a small phone on its side with the browser's bars, 667x331): a step down, clear of NEXT above it. */
-@media (max-height: 350px) {
-  .ship-refuel:not(.ship-refuel--chip) { bottom: 42px; }
+/* Lower still (a phone on its side with the browser's bars): a step down, clear of NEXT above it (667x331) and of the
+ * tutorial's box, which ends 14px over the middle (915x320). */
+@media (max-height: 360px) {
+  .ship-refuel:not(.ship-refuel--chip) { bottom: 30px; }
 }
 .ship-refuel.is-low { --fuel: 255, 92, 74; --border-w: 2px; }
 .ship-refuel:active:not(:disabled) { --fill: rgba(var(--fuel), 0.32); }

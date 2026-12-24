@@ -48,9 +48,11 @@ export const BURST_CELLS = 256
 export const GHOST_CELLS = 512
 /** How far after tape time a layer's cells ghost, seconds: the reader's own look-back. */
 export const GHOST_AHEAD_S = NB_LOOKBACK_S
-/** A mined-out box this big or bigger, within BLAST_SPAN cells on every axis, plays as a Quarry blast. */
+/** A mined-out box this big or bigger, within BLAST_SPAN cells on every axis, plays as a Quarry blast; so does PLUS_BLAST_MIN of them within a Quarry Charge+'s box. */
 export const BLAST_MIN = 120
 export const BLAST_SPAN = 9
+export const PLUS_BLAST_MIN = 600
+export const PLUS_BLAST_SPAN = 14
 
 /** Cells as packed pairs: (cell index, block id), `count` of them. */
 export interface CellList {
@@ -116,7 +118,8 @@ export function diffBlocks(before: Uint8Array, after: Uint8Array): BlockDiff {
       }
     }
   }
-  const blast = cleared >= BLAST_MIN && x1 - x0 < BLAST_SPAN && y1 - y0 < BLAST_SPAN && z1 - z0 < BLAST_SPAN
+  const within = (span: number): boolean => x1 - x0 < span && y1 - y0 < span && z1 - z0 < span
+  const blast = (cleared >= BLAST_MIN && within(BLAST_SPAN)) || (cleared >= PLUS_BLAST_MIN && within(PLUS_BLAST_SPAN))
   return { placed: sample(placed, after, BURST_CELLS), removed: sample(removed, before, BURST_CELLS), placedAll: placed.length, removedAll: removed.length, blast }
 }
 

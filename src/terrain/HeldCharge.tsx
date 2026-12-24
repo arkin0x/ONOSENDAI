@@ -28,8 +28,10 @@ import { useEffect, useRef, useState } from 'react'
 import type { ShardModel } from 'sno-core/shards'
 import { ShardMesh } from '../scene/ShardMesh'
 import { ShardLights } from '../scene/shardLight'
-import { QUARRY_BOX, quarryArmedModel, useQuarryModel } from '../lib/blueprint/quarryModel'
+import { QUARRY_BOX, QUARRY_FRAMES, quarryArmedModel, useQuarryModel } from '../lib/blueprint/quarryModel'
 import { useTerrain } from '../store/useTerrain'
+import { QUARRY_ID, QUARRY_PLUS_ID, chargesOf } from '../lib/terrain/terrainDb'
+import type { ChargeKind } from '../lib/terrain/quarry'
 import { useWalk } from '../store/useWalk'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 
@@ -81,13 +83,13 @@ function Pacer({ shown, still }: { shown: boolean; still: boolean }): null {
   return null
 }
 
-const FIT = heldChargeFit()
+const FITS: Record<ChargeKind, ReturnType<typeof heldChargeFit>> = { charge: heldChargeFit(QUARRY_FRAMES.charge.box), plus: heldChargeFit(QUARRY_FRAMES.plus.box) }
 
-function Held({ shard, still }: { shard: ShardModel; still: boolean }): JSX.Element {
+function Held({ shard, still, fit }: { shard: ShardModel; still: boolean; fit: ReturnType<typeof heldChargeFit> }): JSX.Element {
   return (
-    <group position={[0, 0, -FIT.depth]} rotation={[TILT, TURN, LEAN, 'XYZ']}>
-      <group scale={FIT.scale}>
-        <group position={[-FIT.centre[0], -FIT.centre[1], -FIT.centre[2]]}>
+    <group position={[0, 0, -fit.depth]} rotation={[TILT, TURN, LEAN, 'XYZ']}>
+      <group scale={fit.scale}>
+        <group position={[-fit.centre[0], -fit.centre[1], -fit.centre[2]]}>
           <ShardMesh shard={shard} lit still={still} />
         </group>
       </group>
@@ -95,23 +97,24 @@ function Held({ shard, still }: { shard: ShardModel; still: boolean }): JSX.Elem
   )
 }
 
-/** The held Quarry Charge's canvas (TerrainView.tsx mounts it while the charges are owned). */
+/** The held charge's canvas, of the kind in the chosen slot (TerrainView.tsx mounts it while either is owned). */
 export function HeldCharge({ shown = true }: { shown?: boolean }): JSX.Element | null {
-  const left = useTerrain((s) => s.inventory.charges ?? 0)
+  const kind = useTerrain((s): ChargeKind => (s.inventory.hotbar[s.inventory.slot] === QUARRY_PLUS_ID ? 'plus' : 'charge'))
+  const left = useTerrain((s) => chargesOf(s.inventory, kind === 'plus' ? QUARRY_PLUS_ID : QUARRY_ID))
   const walking = useWalk((w) => w.behind > 0 || w.open !== null)
   const still = useReducedMotion()
-  const shard = useQuarryModel(true)
+  const shard = useQuarryModel(true, 'rest', kind)
   const on = shown && left > 0
   // The armed look is read now, so a charge placed draws it at once (scene/QuarryFx.tsx).
-  useEffect(() => { void quarryArmedModel() }, [])
+  useEffect(() => { void quarryArmedModel(kind) }, [kind])
   // A dip each time one is placed (the count goes down): the carried block's dip, its two names taking turns so it
   // starts again without making the canvas again.
   const [dip, setDip] = useState(0)
-  const was = useRef(left)
+  const was = useRef({ kind, left })
   useEffect(() => {
-    if (left < was.current) setDip((d) => d + 1)
-    was.current = left
-  }, [left])
+    if (kind === was.current.kind && left < was.current.left) setDip((d) => d + 1)
+    was.current = { kind, left }
+  }, [kind, left])
   if (!shard) return null
   return (
     <div className={`terrain-held terrain-held--charge${walking ? ' is-walking' : ''}`} aria-hidden style={on ? undefined : { visibility: 'hidden' }}>
@@ -121,7 +124,7 @@ export function HeldCharge({ shown = true }: { shown?: boolean }): JSX.Element |
           <HeldView shown={on} camera={HELD_CAMERA} className="terrain-held-charge__view">
             <Pacer shown={on} still={still} />
             <ShardLights />
-            <Held shard={shard} still={still} />
+            <Held shard={shard} still={still} fit={FITS[kind]} />
           </HeldView>
         </div>
       </div>

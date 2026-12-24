@@ -5,10 +5,11 @@
  */
 
 import quarryIcon from '../assets/quarry-charge.png'
+import quarryPlusIcon from '../assets/quarry-charge-plus.png'
 import auroraIcon from '../assets/aurora.png'
 import voidsirenIcon from '../assets/voidsiren.png'
 import { compilerArt, podArt } from './salvageArt'
-import { isAurora, isCompiler, isPod, isQuarry, isShip, type Inventory } from '../lib/terrain/terrainDb'
+import { QUARRY_PLUS_ID, isAurora, isCompiler, isPod, isQuarry, isShip, type Inventory } from '../lib/terrain/terrainDb'
 import { ShipFace } from './ShipFace'
 import { isVoidsiren } from '../lib/voidsiren/item'
 import { flareBlockOfSlot, isFlareSlot } from '../lib/flare/flareItem'
@@ -20,7 +21,7 @@ export function ItemFace({ id, inv, size }: { id: number; inv: Inventory; size?:
   // The Compiler's head close up, filling the slot inside its line, the handle running down and to the left out of the
   // frame (owner, 2026-12-06): a picture drawn once from its model, as the charges' is (styles.css .terrain-slot__compiler).
   if (isCompiler(id)) return <img className="terrain-slot__compiler" src={compilerArt(inv)} alt="" aria-hidden draggable={false} />
-  if (isQuarry(id)) return <img className="terrain-slot__charge" src={quarryIcon} alt="" aria-hidden draggable={false} />
+  if (isQuarry(id)) return <img className="terrain-slot__charge" src={id === QUARRY_PLUS_ID ? quarryPlusIcon : quarryIcon} alt="" aria-hidden draggable={false} />
   // The Hex Hive launcher, drawn once from the pod's model (assets/swarm-pod.png, by scripts/swarm-pod-icon.mjs), as the charges' picture is.
   if (isPod(id)) return <img className="terrain-slot__pod-art" src={podArt(inv)} alt="" aria-hidden draggable={false} />
   if (isShip(id)) return <ShipFace id={id} />

@@ -24,7 +24,7 @@ import { ITEM_ORANGE, isItemPrize } from '../lib/blueprint/itemMark'
 import { useEffect, useMemo, useState } from 'react'
 import { Bomb, Boxes, Hammer, Music, PackageCheck, Rocket, Sparkles } from 'lucide-react'
 import { isShipPrize } from '../lib/ships/shipDef'
-import { isAuroraPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPrize, isSalvagePrize, isVoidsirenPrize, toolWhat } from '../lib/blueprint/gameCard'
+import { isAuroraPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPlusPrize, isQuarryPrize, isSalvagePrize, isVoidsirenPrize, toolWhat } from '../lib/blueprint/gameCard'
 import { salvageArt } from './salvageArt'
 import voidsirenIcon from '../assets/voidsiren.png'
 import { Chamfer } from '../hud/ui/Chamfer'
@@ -123,7 +123,7 @@ export async function takeWithFlight(key: string): Promise<void> {
 
 /** Take every prize in the list: shards first, then the Compiler, then Quarry Charges, so the last line said is the charges' slot. */
 export async function takeAllWithFlight(toys: ToyRow[]): Promise<void> {
-  const rank = (t: ToyRow): number => (t.prize.type !== 'tool' ? 0 : t.prize.tool === 'quarry-charge' ? 2 : 1)
+  const rank = (t: ToyRow): number => (t.prize.type !== 'tool' ? 0 : isQuarryPrize(t.prize) || isQuarryPlusPrize(t.prize) ? 2 : 1)
   for (const t of [...toys].sort((a, b) => rank(a) - rank(b))) await takeWithFlight(t.rowKey)
 }
 
@@ -150,6 +150,7 @@ export function PrizeStrip({ here }: { here: ToyRow[] }): JSX.Element | null {
 
 function prizeModel(toy: ToyRow): ReturnType<typeof fromPayload> | null {
   if (isQuarryPrize(toy.prize)) return quarryModelNow()
+  if (isQuarryPlusPrize(toy.prize)) return quarryModelNow('rest', 'plus')
   if (isPodPrize(toy.prize)) return podModelNow()
   if (isAuroraPrize(toy.prize)) return auroraModelNow()
   if (isFlarePrize(toy.prize)) return flareModel(toy.prize.block)
@@ -169,11 +170,12 @@ export function PrizeCard(): JSX.Element | null {
   useFreshPress('.prize-card', !!toy)
   // The Quarry Charge's model is read on first use: drawn once it is in (quarryModel.ts).
   const quarry = useQuarryModel(!!toy && isQuarryPrize(toy.prize))
+  const quarryPlus = useQuarryModel(!!toy && isQuarryPlusPrize(toy.prize), 'rest', 'plus')
   // The Swarm Pod's Hex Hive the same way (podModel.ts).
   const pod = usePodModel(!!toy && isPodPrize(toy.prize))
   // And the Aurora's Sky Projector (lib/aurora/auroraModel.ts).
   const aurora = useAuroraModel(!!toy && isAuroraPrize(toy.prize))
-  const shard = useMemo(() => (toy ? prizeModel(toy) : null), [toy, quarry, pod, aurora])
+  const shard = useMemo(() => (toy ? prizeModel(toy) : null), [toy, quarry, quarryPlus, pod, aurora])
   if (!toy) return null
   return (
     <Stacked>

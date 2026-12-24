@@ -83,7 +83,7 @@ import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate'
 import type { EventTemplate, NostrEvent } from './events'
 import { fromBase64, newRecordKey, openShard, sealShard, shardContent, toBase64 } from './hidesRecord'
 import { extrasOf, flatOf, isDeviceId, mergeExtra, newDeviceId, type Extra } from './miningRecord'
-import { HOTBAR_SLOTS, realCoresOf, testCoresOf, withAuroras, withCharges, withCompiler, withMissiles, withPod, withShip, withOwnVoidsiren, type Inventory } from './terrain/terrainDb'
+import { HOTBAR_SLOTS, realCoresOf, testCoresOf, withAuroras, withCharges, withChargesPlus, withCompiler, withMissiles, withPod, withShip, withOwnVoidsiren, type Inventory } from './terrain/terrainDb'
 import { SHIP_KINDS, shipToolName } from './ships/shipDef'
 import { isShipName, shipNamesOf } from './ships/count'
 import { CORE_BLOCK } from './gravityWell/wellRules'
@@ -100,6 +100,8 @@ export const INVENTORY_D = 'onosendai/inventory'
 export const MAX_RECORD_CHARS = 40_000
 /** The Quarry Charges, as an item. */
 export const CHARGE = 'charge'
+/** Quarry Charge+, as an item. An older client carries it through. */
+export const CHARGE_PLUS = 'charge_plus'
 /** The Compiler, as a tool. */
 export const COMPILER = 'compiler'
 /** The swarm pod, as a tool (DESIGN-2026-12-16 §1.1): owned once any device made it. An older client carries it through. */
@@ -485,6 +487,7 @@ export function deltaOf(prev: Inventory, next: Inventory): InventoryDelta {
   const held = (inv: Inventory, id: number): number => (id === CORE_BLOCK ? realCoresOf(inv) : inv.counts[id] ?? 0)
   for (const id of new Set([...Object.keys(prev.counts), ...Object.keys(next.counts)])) note(id, held(next, Number(id)) - held(prev, Number(id)))
   note(CHARGE, (next.charges ?? 0) - (prev.charges ?? 0))
+  note(CHARGE_PLUS, (next.chargesPlus ?? 0) - (prev.chargesPlus ?? 0))
   // Missiles: only real ones; a preview's test missiles (Inventory.testMissiles) are never counted.
   note(MISSILE, (next.missiles ?? 0) - (prev.missiles ?? 0))
   note(AURORA, (next.auroras ?? 0) - (prev.auroras ?? 0))
@@ -558,6 +561,7 @@ export function inventoryFrom(inv: Inventory, r: InventoryRecord): Inventory {
   if (r.tools[COMPILER] !== undefined && out.compiler !== 'made') out = withCompiler(out, 'made')
   // The charges once any device had any, or this one shows them: on the bar the first time, then only the count (terrainDb.ts withCharges).
   if (out.charges !== undefined || knowsItem(r, CHARGE)) out = withCharges(out, heldOf(totals, CHARGE))
+  if (out.chargesPlus !== undefined || knowsItem(r, CHARGE_PLUS)) out = withChargesPlus(out, heldOf(totals, CHARGE_PLUS))
   // The swarm pod once any device made it (joining the bar the first time, terrainDb.ts withPod), and its missiles.
   if (r.tools[SWARM_POD] !== undefined && out.pod !== 'made') out = withPod(out, 'made')
   if (out.missiles !== undefined || knowsItem(r, MISSILE)) out = withMissiles(out, heldOf(totals, MISSILE))
@@ -601,6 +605,10 @@ export function heldAfter(next: Inventory, r: InventoryRecord, delta: InventoryD
   for (const k of new Set([...Object.keys(delta.add), ...Object.keys(delta.spend)])) {
     if (k === CHARGE) {
       if (out.charges !== undefined && out.charges !== heldOf(totals, CHARGE)) out = withCharges(out, heldOf(totals, CHARGE))
+      continue
+    }
+    if (k === CHARGE_PLUS) {
+      if (out.chargesPlus !== undefined) out = withChargesPlus(out, heldOf(totals, CHARGE_PLUS))
       continue
     }
     if (k === MISSILE) {

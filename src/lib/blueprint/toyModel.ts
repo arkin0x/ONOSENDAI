@@ -13,7 +13,7 @@ import type { ShardModel } from 'sno-core/shards'
 import { compilerModel } from './compilerModel'
 import { quarryModel } from './quarryModel'
 import { podModel } from './podModel'
-import { isBatteryPrize, isBlockPrize, isMissilePrize, isPodPrize, isQuarryPrize, isSalvagePrize } from './gameCard'
+import { isBatteryPrize, isBlockPrize, isMissilePrize, isPodPrize, isQuarryPlusPrize, isQuarryPrize, isSalvagePrize } from './gameCard'
 import { salvageGeometry } from '../salvage/salvageModel'
 import { materialShape } from '../materials/materialShape'
 import { batteryGeometry, missileGeometry } from '../swarm/missileModel'
@@ -30,6 +30,7 @@ export interface ToyGeometry {
   index: number[]
 }
 
+const plusModel = (): Promise<ShardModel | null> => quarryModel('plus')
 /** The reader of a tool prize's toy model, or null where it has none (the missiles, whose toy is a geometry: toyGeometryFor). */
 export function toyModelFor(prize: { type: string; tool?: string }): (() => Promise<ShardModel | null>) | null {
   if (isMissilePrize(prize) || isShipPrize(prize) || isBlockPrize(prize) || isSalvagePrize(prize) || isVoidsirenPrize(prize)) return null
@@ -37,6 +38,7 @@ export function toyModelFor(prize: { type: string; tool?: string }): (() => Prom
   if (isAuroraPrize(prize)) return auroraModel
   if (isPodPrize(prize)) return podModel
   if (isQuarryPrize(prize)) return quarryModel
+  if (isQuarryPlusPrize(prize)) return plusModel
   return compilerModel
 }
 

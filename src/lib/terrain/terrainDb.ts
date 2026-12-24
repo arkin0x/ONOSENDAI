@@ -162,6 +162,8 @@ export interface Inventory {
   slot: number
   compiler?: 'made' | 'granted'
   charges?: number
+  /** Quarry Charge+, once any was compiled: a count like the charges', with a slot of its own (withChargesPlus). */
+  chargesPlus?: number
   /**
    * This device's own entry in the synced inventory (store/inventorySync.ts):
    * its id for this identity and what it added and spent, kept beside the
@@ -261,6 +263,8 @@ export const HOTBAR_SLOTS = 9
 export const COMPILER_ID = 1000
 /** The Quarry Charges' place in the hotbar: never a block id either. */
 export const QUARRY_ID = 1001
+/** Quarry Charge+'s place in the hotbar: a slot of its own beside the charges'. */
+export const QUARRY_PLUS_ID = 1004
 /** The swarm pod's place in the hotbar (DESIGN-2026-12-16 §1.1): after the Compiler's and the charges'. */
 export const POD_ID = 1002
 /** The Aurora's place in the hotbar (DECK-0010 §8.8): never a block id. */
@@ -287,8 +291,10 @@ export function carriedInto(inv: Inventory, id: number, n = 1): Inventory {
 
 /** Whether a hotbar entry is the Compiler. */
 export const isCompiler = (id: number): boolean => id === COMPILER_ID
-/** Whether a hotbar entry is the Quarry Charges. */
-export const isQuarry = (id: number): boolean => id === QUARRY_ID
+/** Whether a hotbar entry is a charge: the Quarry Charges, or Quarry Charge+. */
+export const isQuarry = (id: number): boolean => id === QUARRY_ID || id === QUARRY_PLUS_ID
+/** How many of the charge `id` (isQuarry) are left. */
+export const chargesOf = (inv: Pick<Inventory, 'charges' | 'chargesPlus'>, id: number): number => (id === QUARRY_PLUS_ID ? inv.chargesPlus : inv.charges) ?? 0
 
 /** Whether a hotbar entry is the swarm pod. */
 export const isPod = (id: number): boolean => id === POD_ID
@@ -488,7 +494,7 @@ export function spentMissile(inv: Inventory): Inventory {
 export function placeable(inv: Inventory): number | null {
   const id = inv.hotbar[inv.slot]
   if (!id || isCompiler(id) || isPod(id) || isShip(id) || isVoidsiren(id)) return null
-  if (isQuarry(id)) return (inv.charges ?? 0) > 0 ? id : null
+  if (isQuarry(id)) return chargesOf(inv, id) > 0 ? id : null
   if (isFlareSlot(id)) return flaresHeld(inv, flareBlockOfSlot(id)) > 0 ? id : null
   if (isAurora(id)) return aurorasHeld(inv) > 0 ? id : null
   return (inv.counts[id] ?? 0) > 0 ? id : null
@@ -578,12 +584,31 @@ function withChargesIds(inv: Inventory, n: number): Inventory {
   const at = c >= 0 && c < HOTBAR_SLOTS - 1 ? c + 1 : 0
   if (inv.hotbar[at] === QUARRY_ID && inv.hotbar.indexOf(QUARRY_ID) === at && inv.hotbar.lastIndexOf(QUARRY_ID) === at) return { ...inv, charges: n }
   const slots = inv.hotbar.map((id, from) => ({ id, from }))
-  const before = slots.slice(0, at).map((x) => (isQuarry(x.id) ? { id: 0, from: -1 } : x))
-  const after = slots.slice(at).filter((x) => !isQuarry(x.id))
+  const before = slots.slice(0, at).map((x) => (x.id === QUARRY_ID ? { id: 0, from: -1 } : x))
+  const after = slots.slice(at).filter((x) => x.id !== QUARRY_ID)
   // The chosen slot follows what it held; with the charges in hand, their new slot.
-  const chosen = isQuarry(inv.hotbar[inv.slot]) ? -1 : inv.slot
+  const chosen = inv.hotbar[inv.slot] === QUARRY_ID ? -1 : inv.slot
   const { hotbar, slot } = settleShift(inv, [...before, { id: QUARRY_ID, from: -1 }, ...after], chosen)
   return { ...inv, hotbar, slot: chosen < 0 ? at : slot, charges: n }
+}
+
+/**
+ * Quarry Charge+, `charges` of them. The first joins the bar as a ship does (with no slot for it, it waits in the bag);
+ * after that only the count changes.
+ */
+export function withChargesPlus(inv: Inventory, charges: number): Inventory {
+  const n = Math.max(0, Math.floor(charges))
+  if (inv.chargesPlus === n) return inv
+  const next = { ...inv, chargesPlus: n }
+  return inv.chargesPlus !== undefined || inv.hotbar.includes(QUARRY_PLUS_ID) ? next : chargesPlusOnBar(next)
+}
+/** Quarry Charge+ on the bar, in the slot a ship would take; as it was with none. */
+export function chargesPlusOnBar(inv: Inventory): Inventory {
+  const free = slotForShip(inv)
+  if (free < 0) return inv
+  const hotbar = [...inv.hotbar]
+  hotbar[free] = QUARRY_PLUS_ID
+  return { ...inv, hotbar, slot: slotEmpty(inv, inv.slot) ? free : inv.slot }
 }
 
 /**
@@ -701,6 +726,7 @@ export function tidyInventory(v: unknown): Inventory {
   }
   // The charges, once any were compiled: a whole count, 0 or more (DECK-0010 §8.6).
   const charges = Number.isInteger(v.charges) && (v.charges as number) >= 0 ? v.charges as number : null
+  const chargesPlus = Number.isInteger(v.chargesPlus) && (v.chargesPlus as number) >= 0 ? v.chargesPlus as number : null
   const compiler = v.compiler === 'made' || v.compiler === 'granted' ? v.compiler : null
   // Blocks, and each tool you own kept where it was saved (hotbarSlots.ts keptTools): every build before the tools were
   // unpinned saved the Compiler in slot 1 and the charges after it, so an old bar reads exactly as it was, and nothing
@@ -731,12 +757,13 @@ export function tidyInventory(v: unknown): Inventory {
     else if (how === 'granted' && previewHost()) ships[k.id] = how
   }
   const shipNames = shipNamesOf(v.shipNames && typeof v.shipNames === 'object' ? v.shipNames as Record<string, number> : undefined)
-  const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, charges: charges !== null, flare: (b) => flaresHeld({ flares }, b) > 0, pod: pod !== null, aurora: auroras !== null || aurorasGranted() > 0, ship: (id) => ownsShipItem({ ships, shipNames }, id), voidsiren: v.voidsiren === 'made' })
+  const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, charges: charges !== null, chargesPlus: chargesPlus !== null, flare: (b) => flaresHeld({ flares }, b) > 0, pod: pod !== null, aurora: auroras !== null || aurorasGranted() > 0, ship: (id) => ownsShipItem({ ships, shipNames }, id), voidsiren: v.voidsiren === 'made' })
   const slot = Number.isInteger(v.slot) && v.slot >= 0 && v.slot < HOTBAR_SLOTS ? v.slot : 0
   const out: Inventory = { counts, hotbar, slot }
   if (flares) out.flares = flares
   if (compiler) out.compiler = compiler
   if (charges !== null) out.charges = charges
+  if (chargesPlus !== null) out.chargesPlus = chargesPlus
   if (pod) out.pod = pod
   if (missiles !== null) out.missiles = missiles
   if (testMissiles !== null) out.testMissiles = testMissiles

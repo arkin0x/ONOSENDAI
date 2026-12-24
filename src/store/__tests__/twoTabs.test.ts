@@ -280,6 +280,33 @@ describe.each([['one kind', 42], ['another kind', 197], ['a third kind', 64]])('
   })
 })
 
+it.each([['still floating', false], ['picked up at once', true]])('a Quarry Charge+ in one tab over blocks the other mines, its drops %s: each block is carried once', async (_what, picked) => {
+  const disk = newDisk()
+  await tab(disk)
+  const one = await reload(disk), other = await tab(disk)
+  const { blastCells, dropBlocks } = await import('../../lib/terrain/quarry')
+  const centre: Cell = [14, 6, 14], box = { side: 14, far: [1, 1, 1] } as const, Q = other.quarry.useQuarry
+  const cells = blastCells(centre, box), solid = cells.filter((c) => other.at(c)), mined = solid.slice(0, 5)
+  const count = (t: Tab): number => Object.values(t.T().inventory.counts).reduce((a, b) => a + b, 0)
+  const floats = (): number => Q.getState().drops.reduce((n, d) => n + dropBlocks(d), 0)
+  const had = count(other), go = await slowStorage(disk)
+  for (const c of mined) expect(one.mine(c)).toBe(true)
+  other.quarry.blastAt(other.session, centre, box, PLACE)
+  expect(floats()).toBe(solid.length)
+  // Several blocks to a drop, so some hold a block of the other tab's beside this one's.
+  expect(Q.getState().drops.length).toBeLessThan(solid.length / 2)
+  if (picked) Q.getState().collectDrops([...Q.getState().drops])
+  await go()
+  await one.settle(); await other.settle()
+  if (!picked) await vi.waitFor(() => expect(floats()).toBe(solid.length - 5), { timeout: 20_000 })
+  Q.getState().collectDrops([...Q.getState().drops])
+  await new Promise((r) => setTimeout(r, 1500))
+  expect(floats()).toBe(0)
+  const again = await reload(disk)
+  expect(solid.filter((c) => again.at(c))).toEqual([])
+  expect(count(again)).toBe(had + solid.length)
+}, 120_000)
+
 it('the other tab shows what this one built, and what it took', async () => {
   const disk = newDisk()
   const one = await tab(disk)

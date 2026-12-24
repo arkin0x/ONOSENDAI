@@ -597,6 +597,8 @@ describe('a saved find a scan has since read (lib/placeRoom.ts)', () => {
     rows.release()
     await loading
     await found.flushFound()
+    // It saw the scan open the newer one, so it would have seen the older one opened.
+    expect(opens.mock.calls.map((c) => c[0].id)).toContain(newer.id)
     expect(opens.mock.calls.map((c) => c[0].id)).not.toContain(older.id)
     expect(texts()).toEqual(['v2'])
     expect(found.loadedRows().map((r) => r.outer.id)).toEqual([newer.id])

@@ -1672,14 +1672,20 @@ function record(s: TerrainSession, change: Change, bag?: PendingChange['bag']): 
  * changes going in with this very step; `but`: the drops or the charge that are.
  */
 export function bagFor(s: TerrainSession, inv: Inventory, stored?: ReadonlySet<CellEdit>, but?: InventoryDelta): Inventory {
-  let out = inv
+  // Summed first and taken out at once: a smash can leave thousands of them.
+  const add: Record<string, number> = {}, spend: Record<string, number> = {}
+  let any = false
+  const sum = (into: Record<string, number>, item: string | number, n: number): void => { into[item] = (into[item] ?? 0) + n; any = true }
   for (const list of s.pending.values()) for (const p of list) {
     if (!p.state || !p.bag || (p.edit && stored?.has(p.edit))) continue
     const [id, n] = p.bag
-    out = withoutDelta(out, { add: n > 0 ? { [id]: n } : {}, spend: n < 0 ? { [id]: -n } : {}, compiler: false })
+    if (n) sum(n > 0 ? add : spend, id, Math.abs(n))
   }
-  for (const d of s.apart ?? []) if (d !== but) out = withoutDelta(out, d)
-  return out
+  for (const d of s.apart ?? []) if (d !== but) {
+    for (const [item, n] of Object.entries(d.add)) sum(add, item, n)
+    for (const [item, n] of Object.entries(d.spend)) sum(spend, item, n)
+  }
+  return any ? withoutDelta(inv, { add, spend, compiler: false }) : inv
 }
 /** Whether the bag on screen is this field's, read from storage, and so may be written there. */
 export const bagReady = (s: TerrainSession): boolean => terrainSession === s && s.kept === 'ready' && fieldLoaded(s)

@@ -1309,6 +1309,26 @@ it.each([['mined', true], ['mined', false], ['placed', true], ['placed', false],
   else await vi.waitFor(() => expect(app.w.blockCs(...air)).toBe((what === 'mined') === back ? 0 : GLOWCORE), { timeout: 20_000 })
 }, 180_000)
 
+it('a drop picked up as the field opens, storage taking nothing any more: the bag stored just then is whole', async () => {
+  const app = await boot(two)
+  app.T().carry(GLOWCORE, 3 - app.held(GLOWCORE))
+  app.quarry.useQuarry.getState().addLoose(app.session.owner, [app.makeDrop(app.w.origin.x + 15n, app.w.origin.y + 25n, app.w.origin.z + 15n, 0, GLOWCORE, Date.now())])
+  await app.settle()
+  await toPlane(1)
+  const { quarryHooks } = await import('../quarryHooks'), drops = app.quarry.useQuarry.getState, had = app.held(GLOWCORE)
+  let took = -1
+  quarryHooks.fieldReady.push(() => { if (took >= 0) return; app.page.full = 'all'; took = drops().collectDrops(drops().drops) })
+  await toPlane(0)
+  expect([took, app.held(GLOWCORE)]).toEqual([1, had + 1])
+  const row = await new Promise<{ counts: Record<string, number> }>((done, no) => {
+    const q = two.idb.open('onosendai:terrain')
+    q.onerror = () => no(q.error)
+    q.onsuccess = () => { const all = q.result.transaction(['meta'], 'readonly').objectStore('meta').getAll(); all.onsuccess = () => { q.result.close(); done((all.result as Array<{ key: string; value: { counts: Record<string, number> } }>).find((r) => r.key.endsWith('|inventory'))!.value) } }
+  })
+  expect(row.counts[GLOWCORE]).toBe(had)
+  await closedNow(app)
+}, 180_000)
+
 /** The page is gone once its last change is stored: nothing of it is written after. */
 async function closedNow(app: App): Promise<void> {
   await vi.waitFor(() => expect(app.page.full).toBe('all'), { timeout: 20_000 })

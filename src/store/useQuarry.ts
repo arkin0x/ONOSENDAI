@@ -277,7 +277,7 @@ const stored = new WeakSet<Drop>()
 const noteStored = (drops: readonly Drop[]): void => { for (const d of drops) { stored.add(d); written.add(d) } }
 /** The drops a row was ever asked for, whether it is there yet or not: none of these is carried without asking storage (take). */
 const written = new WeakSet<Drop>()
-/** Asked for, and the write failed: still to be stored once storage is there (fieldReady, leftStored). */
+/** Asked for, and the write failed: still to be stored once storage is there (fieldReady, leftDrops). */
 const rowLost = new WeakSet<Drop>()
 /** Whether a drop floating here has no row and none on its way. */
 const rowless = (d: Drop): boolean => !stored.has(d) && (!written.has(d) || rowLost.has(d))
@@ -539,10 +539,13 @@ export function floatReturns(owner: string, drops: Drop[], at: Spot, held?: Held
     // Kept in memory, unless they are still written down as held: those float from there (floatLeftReturns), so not here
     // too, and none of them is carried meanwhile.
     // Not written, and not written down as held either: the field that has storage stores them (fieldReady,
-    // leftStored). One joined to a stored drop keeps that one's row.
+    // leftDrops). One joined to a stored drop floats as that drop again, as its row still has it, and what joined it
+    // by itself beside it, to be stored so.
     if (!held?.saved) {
       for (const d of add) rowLost.add(d)
-      joins.forEach((j, i) => { if (!stored.has(j.was)) rowLost.add(joined[i]) })
+      const apart = new Map<Drop, readonly Drop[]>()
+      joins.forEach((j, i) => { if (!stored.has(j.was)) rowLost.add(joined[i]); else apart.set(joined[i], [j.was, ...j.more]) })
+      if (apart.size) setDropsOf(owner, dropsOf(owner).flatMap((d) => apart.get(d) ?? [d]))
       // Nor lost with someone else on screen: they float when that identity is back.
       if (!here) setDropsOf(owner, [...dropsOf(owner), ...add])
     }
@@ -1171,11 +1174,9 @@ function goStale(s: TerrainSession, key: string): void {
 // Another identity on screen: its own drops float there, and those of the one before wait for it.
 useCyberspace.subscribe((c, prev) => { if (c.identity.pubkey !== prev.identity.pubkey) showDropsOf(onScreen()) })
 /** The holes of an identity not on screen are stored, by storage that opened late: what floats for it is too, or a page closed before it is back would lose it. */
-quarryHooks.leftStored = async (owner, db) => {
+quarryHooks.leftDrops = (owner) => {
   const now = Date.now(), made = dropsOf(owner).filter((d) => !d.test && rowless(d) && d.expires > now)
-  if (!made.length) return
-  await addDrops(db, owner, made)
-  noteStored(made)
+  return { drops: made, stored: () => noteStored(made) }
 }
 
 // A switch of identity during a fuse fizzles it at once, its beeps with it (review of #952): it never clears another identity's layer.

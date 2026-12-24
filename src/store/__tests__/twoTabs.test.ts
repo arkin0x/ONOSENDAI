@@ -115,7 +115,7 @@ async function tab(disk: Disk, stored = true) {
   open.push(close)
   const w = s.world, quarry = await import('../useQuarry'), smash = await import('../../lib/blueprint/smashRun'), { makeDrop } = await import('../../lib/terrain/quarry')
   return {
-    T, w, quarry, smash, makeDrop, session: s, key, terrain, close,
+    T, w, quarry, smash, makeDrop, session: s, key, terrain, sync, close,
     held: (id: number): number => T().inventory.counts[id] ?? 0,
     at: (c: Cell): number => w.blockCs(...c),
     send: () => share.flush('test'),
@@ -584,6 +584,30 @@ it('both tabs strike one build that makes nothing', async () => {
   await Promise.all(struck)
   expect([one, other].map((t) => t.T().message === t.smash.OTHER_TAB_LINE).sort(), JSON.stringify([one, other].map((t) => t.T().message))).toEqual([false, true])
 }, 120_000)
+
+describe('what the other tab did to the bag, shown here', () => {
+  // A kind only the other tab changed is shown as stored once this tab's own next change is stored, not only after a reload.
+  it.each([['spent', false], ['took in', true]])('the other tab %s a kind this one never touches', async (_, gain) => {
+    const disk = newDisk(), first = await tab(disk)
+    await emptied(first)
+    first.T().carry(42, 3)
+    first.T().carry(197, 3)
+    if (gain) expect(first.place(A, 197)).toBe(true)
+    await first.settle()
+    const one = await reload(disk), other = await tab(disk), had = one.held(197)
+    expect(gain ? other.mine(A) : other.place(A, 197)).toBe(true)
+    await other.settle()
+    await other.sync.inventorySettled()
+    expect(one.place(B, 42)).toBe(true)
+    await one.settle()
+    await one.sync.inventorySettled()
+    await new Promise((r) => setTimeout(r, 50))
+    const want = had + (gain ? 1 : -1)
+    expect([one.held(197), one.held(42)]).toEqual([want, 2])
+    const last = await reload(disk)
+    expect([last.held(197), last.held(42)]).toEqual([want, 2])
+  }, 120_000)
+})
 
 describe('one tab, whatever its storage does', () => {
   /** Writes that fail as on a full disk: the next `n` of these stores. Returns what ends it. */

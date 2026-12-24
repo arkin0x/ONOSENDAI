@@ -959,9 +959,12 @@ function withOwnOf(inv: Inventory, was: OwnEntry | undefined): Inventory {
   const given = Array.isArray(was.given) ? [...new Set([...was.given.filter((k) => typeof k === 'string'), ...inv.own.given ?? []])] : inv.own.given
   return { ...inv, own: { ...inv.own, a: most(inv.own.a, was.a), s: most(inv.own.s, was.s), u: Math.max(inv.own.u, was.u || 0), ...(given ? { given } : {}) } }
 }
-/** The bag alone, in a step of its own (putInventory). */
-export function writeBag(db: IDBDatabase, owner: string, make: () => Inventory | null): Promise<void> {
-  return inMeta(db, (meta) => putInventory(meta, owner, make))
+/** The bag in a step of its own (putInventory), with `drops` floating for the same identity, if any, a row each: both or neither. */
+export function writeBag(db: IDBDatabase, owner: string, make: () => Inventory | null, drops: readonly DropLike[] = []): Promise<void> {
+  return inMeta(db, (meta) => {
+    putInventory(meta, owner, make)
+    for (const d of drops) meta.put({ key: dropRowKey(owner, d), value: d })
+  })
 }
 
 /** What a drop row needs of a drop: its cell's key, its kind and when it evaporates (lib/terrain/quarry.ts Drop). */

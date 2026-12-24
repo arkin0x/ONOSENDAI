@@ -36,6 +36,8 @@
  * right side its name stands left of the chevron, on the screen. Chevrons
  * for targets in front are placed exactly as before: none of this moves
  * them, so a toast in the chip stack or the chat opening never slides one.
+ * (A toast on the top line in a ship on a phone on its side is a cover, so a
+ * chevron heading up stops short of it: hud/ToastChip.tsx placeToast.)
  * Only another chevron in the same place does: the later one stands clear of
  * it, up or down the screen toward the middle (lib/markerClear stackClear).
  */

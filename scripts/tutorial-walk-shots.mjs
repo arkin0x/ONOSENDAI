@@ -14,7 +14,7 @@
  * Nothing reaches a relay: every request but the dev server's is refused, every socket is answered here (EOSE, and a
  * refusal for anything sent), and LOCAL is set before the page loads.
  *
- *   node scripts/tutorial-walk-shots.mjs [url] [out dir] [prefix]     SIZE=phone|side|desktop  JUMP=1  FROM=<step id>  AWAY=1 (TV and the tour from the items step, and back)  TOUR=1 (only the tour's cards on a phone on its side)  MENU=1 (only the open menu under every step's card, on upright phones)
+ *   node scripts/tutorial-walk-shots.mjs [url] [out dir] [prefix]     SIZE=phone|side|desktop  JUMP=1  FROM=<step id>  AWAY=1 (TV and the tour from the items step, and back)  TOUR=1 (only the tour's cards on a phone on its side)  MENU=1 (only the open menu under every step's card, on upright phones, or on their side with SIZE=side, and a phone turned with it open; ONLY=<step,step> just those steps, and the turns)
  */
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
@@ -159,7 +159,7 @@ async function jump(name) {
   await h.ctx.close()
 }
 
-/** MENU=1: every step where the menu can be opened, at 390 and 320 wide: the card and the menu never meet, all that can be tapped in the menu is reached, and the card is as it was once the menu is shut. */
+/** MENU=1: every step where the menu can be opened, at 390 and 320 wide, or 667 and 844 on its side: the card and the menu never meet, all that can be tapped in the menu is reached, and the card is as it was once the menu is shut. */
 async function menuOpen(name) {
   const h = harness(await open(name)), { page, check, shot, seen, tapAt } = h
   const setMenu = (open) => run(page, `(await m('/src/hooks/useMenuOpen.ts')).setMenuOpen(arg)`, open)
@@ -182,10 +182,13 @@ async function menuOpen(name) {
     hud.scrollTop = was
     return { n, bad }
   })
-  for (const [w, t] of [[390, 844], [320, 568]]) {
+  const only = process.env.ONLY?.split(',')
+  const clear = (s) => !!s.menu && !!s.card && (s.card.b <= s.menu.t || s.card.t >= s.menu.b)
+  for (const [w, t] of name === 'side' ? [[667, 375], [844, 390], [915, 412]] : [[390, 844], [320, 568]]) {
+    if (process.env.AT && Number(process.env.AT) !== w) continue
     await page.setViewportSize({ width: w, height: t })
     let opened = 0
-    for (const id of [...ORDER, ...ROUTES]) {
+    for (const id of [...ORDER, ...ROUTES].filter((s) => !only || only.includes(s))) {
       await setMenu(false)
       await run(page, `(await m('/src/store/useTutorial.ts')).useTutorial.getState().goTo(arg)`, id)
       await sleep(3000)
@@ -197,13 +200,31 @@ async function menuOpen(name) {
       if (!up.menu || !up.card) { console.log(`${name}: ${w} ${id}: menu ${!!up.menu}, card ${!!up.card}`); continue }
       opened++
       const got = await taps()
-      check((up.card.b <= up.menu.t || up.card.t >= up.menu.b) && up.menu.b - up.menu.t > t / 3 && got.n > 0 && !got.bad.length, `${w} ${id}: the card (${up.folded ? 'folded' : 'open'}${up.foot ? ', at the foot' : ''}) and the menu never meet, ${got.n} things in it reached ${JSON.stringify([up, got.bad.slice(0, 5)])}`)
+      check(clear(up) && up.menu.b - up.menu.t > t / 3 && got.n > 0 && !got.bad.length, `${w} ${id}: the card (${up.folded ? 'folded' : 'open'}${up.foot ? ', at the foot' : ''}) and the menu never meet, ${got.n} things in it reached ${JSON.stringify([up, got.bad.slice(0, 5)])}`)
       await shot(`menu-${w}-${id}`)
       await setMenu(false); await sleep(1000)
       const after = await look()
       check(!!after.card && !after.folded && !after.menu && (!before || JSON.stringify(after) === JSON.stringify(before)), `${w} ${id}: the menu shut, the card is open${before ? ' and where it was' : ''} ${JSON.stringify(after)}`)
     }
-    check(opened >= 10, `${w}: the menu was opened at ${opened} steps`)
+    check(opened >= (only ? 1 : 10), `${w}: the menu was opened at ${opened} steps`)
+    // The phone turned with the menu open, and turned back: clear of the card each way, what the step points at in view, and the next card's words after it.
+    for (const id of ['agents', 'friend', 'city']) {
+      await setMenu(false)
+      await run(page, `(await m('/src/store/useTutorial.ts')).useTutorial.getState().goTo(arg)`, id); await sleep(3000)
+      await setMenu(true); await sleep(1500)
+      for (const [a, b] of [[t, w], [w, t]]) {
+        await page.setViewportSize({ width: a, height: b }); await sleep(2500)
+        const s = await look()
+        const points = await page.evaluate(() => { const m = document.querySelector('.hud--menu')?.getBoundingClientRect(), e = document.querySelector('.hud--menu .demo-pulse')?.getBoundingClientRect(); return !e || !m ? null : e.top >= m.top && e.bottom <= m.bottom })
+        check(clear(s) && points === (id === 'city' ? null : true), `${w} ${id}: turned to ${a}x${b} with the menu open, the card and the menu never meet${id === 'city' ? '' : ' and what the step points at is in view'} ${JSON.stringify([s, points])}`)
+        await shot(`turned-${w}-${id}-${a}`)
+      }
+      if (id !== 'agents') continue
+      for (const p of ['SKIP', 'JOIN THE COMMUNITY']) { await page.evaluate((label) => [...document.querySelectorAll('.demo button, .tutorial-modal button, .tutorial-card button')].find((e) => e.textContent.includes(label))?.click(), p); await sleep(2500) }
+      const now = await look()
+      check(now.title === 'Straylight Cafe' && !now.menu && !now.folded, `${w} ${id}: turned and turned back, the next card's words show ${JSON.stringify(now)}`)
+    }
+    if (only) continue
     // The city: folded by the player, it stays folded; its folded bar over the menu shuts the menu and shows the words.
     await run(page, `(await m('/src/store/useTutorial.ts')).useTutorial.getState().goTo('city')`); await sleep(3000)
     const press = async (sel) => { const at = await seen(sel); if (check(!!at?.clear, `${w} city: ${sel} is clear to press`)) { await tapAt(at); await sleep(1500) } }

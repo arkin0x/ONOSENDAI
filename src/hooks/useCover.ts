@@ -101,7 +101,7 @@ function remeasure(): void {
 }
 
 /** Whether `el` is out of sight while it keeps its box: visibility hidden, or faded out. */
-function unseen(el: HTMLElement): boolean {
+export function unseen(el: HTMLElement): boolean {
   const check = (el as HTMLElement & { checkVisibility?: (o: object) => boolean }).checkVisibility
   if (typeof check === 'function') return !check.call(el, { visibilityProperty: true, opacityProperty: true })
   if (typeof getComputedStyle !== 'function') return false

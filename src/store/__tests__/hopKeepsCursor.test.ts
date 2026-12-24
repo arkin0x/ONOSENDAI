@@ -50,7 +50,7 @@ vi.mock('../../lib/chains', async (importOriginal) => ({
 }))
 
 import { samePosition, useCyberspace } from '../useCyberspace'
-import { resetModes, setModeOn, updateModes } from '../modeOrder'
+import { useTeachingList, resetModes, setModeOn, updateModes } from '../modeOrder'
 import { useBuilder } from '../useBuilder'
 import { useShards } from '../useShards'
 import { useWalk } from '../useWalk'
@@ -91,7 +91,7 @@ beforeEach(async () => {
   stopSpectating()
   // BUILD as a mode, with its old ways out, is the teaching list's (the newcomer view): past the tour, leaving BUILD
   // lands in MAIN (store/hotbarPlace.ts).
-  useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+  useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }); useTeachingList.setState({ on: true })
   useShards.setState({ pending: null, placedLast: null, deployStatus: 'idle', deployError: null, deployInto: null })
   useWalk.getState().exit()
   B().exit()

@@ -25,7 +25,7 @@ import { doorHeightOf } from '../lib/looks'
 import { roomKeyOf } from '../lib/doors'
 import { doorSecret } from './doorSecrets'
 import { openedByHand } from './useOpenedChests'
-import { CLOSED_KEY, closedFromLocalStorage, closedOf, dropClosed, hiddenDecided, hiddenVersion, putClosed, refreshClosed, storageMode } from './hiddenStorage'
+import { CLOSED_KEY, closedFromLocalStorage, closedOf, dropClosed, hiddenDecided, hiddenVersion, noteDoorShut, putClosed, refreshClosed, storageMode } from './hiddenStorage'
 import { useToast } from './useToast'
 
 export type { ClosedRecord } from '../lib/hiddenDb'
@@ -176,7 +176,7 @@ export async function writeClosed(recs: ClosedRecord[]): Promise<boolean> {
   const copied = writeLocal(current.map(([r, keep]) => [r.owner, r.doorId, keep]))
   const results = await Promise.all(current.map(async ([r, keep]) => {
     const k = keyOf(r.owner, r.doorId)
-    const ok = storageMode() === 'indexeddb' ? await (keep ? putClosed(keep) : dropClosed(r.owner, r.doorId)) : copied
+    const ok = storageMode() === 'indexeddb' ? await (keep ? putClosed(keep) : dropClosed(r.owner, r.doorId)) : copied && noteDoorShut('closed', r.owner, r.doorId)
     if (ok && unconfirmed.get(k) === keep) { unconfirmed.delete(k); bump() }
     // Only a close lost matters: an OPEN not kept closes the door again after a reload, which
     // opens nothing. A close the database missed but the copy kept joins it at the next load.

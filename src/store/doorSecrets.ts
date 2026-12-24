@@ -9,12 +9,9 @@
  * knowledge, as an item is, and never leaves this device.
  */
 
-import { hiddenDecided, ONLY_SAID_KEY, putSecretResult, secretRecord, SECRETS_KEY, storageMode, troubleOf, type SaveResult, type SaveTrouble } from './hiddenStorage'
+import { hiddenDecided, noteDoorShut, ONLY_SAID_KEY, putSecretResult, secretRecord, SECRETS_KEY, storageMode, troubleOf, type SaveResult, type SaveTrouble } from './hiddenStorage'
 import { useToast } from './useToast'
 import { useCyberspace } from './useCyberspace'
-
-/** In local mode only (store/hiddenStorage.ts): the database has no such limit. The oldest fall off past it. */
-const SECRETS_MAX = 2000
 
 let kept: Record<string, Record<string, string>> | null = null
 
@@ -95,19 +92,20 @@ async function saidNotKept(r: SaveResult | Promise<SaveTrouble>, me: string): Pr
 /** As it always was, for local mode: whether it reached localStorage. */
 function keepLocally(me: string, doorId: string, secretHex: string, how?: { onlySaid: true }): boolean {
   let ok = true
+  // Read fresh, so what another tab learned since stays, with what this one knows and could not save.
+  const known = { secrets: all()[me], said: saidByAll()[me] }
+  resetDoorSecrets()
   const said = saidByAll()
-  const marks = { ...(said[me] ?? {}) }
+  const marks = { ...known.said, ...said[me] }
   if (how?.onlySaid) marks[doorId] = true
   else delete marks[doorId]
   said[me] = marks
   try { localStorage.setItem(ONLY_SAID_KEY, JSON.stringify(said)) } catch { ok = false }
   const a = all()
-  const mine = { ...(a[me] ?? {}), [doorId]: secretHex }
-  const ids = Object.keys(mine)
-  if (ids.length > SECRETS_MAX) for (const id of ids.slice(0, ids.length - SECRETS_MAX)) delete mine[id]
-  a[me] = mine
+  const same = a[me]?.[doorId] === secretHex && !!known.said?.[doorId] === !!how?.onlySaid
+  a[me] = { ...known.secrets, ...a[me], [doorId]: secretHex }
   try { localStorage.setItem(SECRETS_KEY, JSON.stringify(a)) } catch { ok = false }
-  return ok
+  return ok && (same || noteDoorShut('secrets', me, doorId))
 }
 
 function record(me: string, doorId: string, secretHex: string, how?: { onlySaid: true }): { owner: string; doorId: string; secret: string; onlySaid?: true } {

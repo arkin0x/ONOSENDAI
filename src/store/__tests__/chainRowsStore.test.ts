@@ -47,7 +47,7 @@ vi.mock('../../lib/chains', async (importOriginal) => {
 /** What the relays were sent, by id: every publish is taken. */
 vi.mock('../../lib/relay', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/relay')>()),
-  publish: (e: { id: string }) => { sent.push({ id: e.id }); return Promise.resolve({ ok: true as const }) },
+  publish: (e: { id: string }) => { sent.push(e); return Promise.resolve({ ok: true as const }) },
   publishMany: (urls: string[]) => Promise.resolve({ ok: true as const, accepted: urls }),
 }))
 
@@ -1464,6 +1464,38 @@ describe('after a lost commit (review of 2026-11-04, F1, F1b, F4)', () => {
     expect(sent.length).toBe(before)
   })
 
+  for (const has of ['only its own move', 'both moves'] as const) {
+    it(`a paid job bought from the move that went out waits while the chain is held and over a reload; a relay with ${has} decides`, async () => {
+      const { a, b, moveA, moveB } = await race({ live: true, land: 20, busy: 400 })
+      const evB = sent.find((e) => e.id === moveB) as NostrEvent
+      const cloud = await import('../../lib/cloud')
+      const at = { x: '0', y: '0', z: '0' }
+      const record = { version: 1 as const, jobId: 'job-held', pollToken: 't', action: 'hop' as const, pubkey: pk, from: at, to: at, plane: 0 as const, prevEventId: moveB, costMsats: 21_000, createdAt: Date.now(), stage: 'computing' as const, deposit: null,
+        boughtAt: { genesisId: a.S().genesisId!, at: evB.created_at, line: [moveB, evB.tags.find((t) => t[0] === 'e' && t[3] === 'previous')![1]] } }
+      cloud.saveCloudJob(record)
+      const kept = (): string | null => cloud.loadCloudJob(pk)?.jobId ?? null
+      await vi.waitFor(() => expect(b.rows.chainHeld(pk)).toBe(true), { timeout: 5_000, interval: 20 })
+      expect(b.S().prevEventId).toBe(moveA)
+      await b.S().resumeCloudJob(true)
+      expect(kept()).toBe('job-held')
+      // Loaded again: the rows come first, with the other tab's move, and the relays after.
+      const c = await openTab()
+      await c.S().resumeCloudJob()
+      expect(c.S().prevEventId).toBe(moveA)
+      expect(kept()).toBe('job-held')
+      if (has === 'both moves') c.S().setPublishStatuses([[moveA, 'ok']])
+      c.S().adoptChain([...c.S().events.filter((e) => e.id !== moveA), evB])
+      if (has === 'only its own move') {
+        await vi.waitFor(() => expect(c.S().prevEventId).toBe(moveB), { timeout: 5_000, interval: 20 })
+        expect(kept()).toBe('job-held')
+      } else {
+        await tick(300)
+        await c.S().resumeCloudJob(true)
+        expect(kept()).toBeNull()
+      }
+    })
+  }
+
   it('a slow commit that lands is no fork: nothing is held', async () => {
     const chain = chainOf(6)
     await seedOldStores(chain)
@@ -1623,14 +1655,17 @@ describe('a paid cloud job and the head it is held against (J1 to J3)', () => {
     expect(store.useCyberspace.getState().cloud.message).toContain('was kept')
   })
 
-  it('a job whose head really moved is still dropped, once the rows are read', async () => {
+  it('a job whose head really moved is still dropped, once a relay has the move after it', async () => {
     const chain = chainOf(6)
     await seedOldStores(chain, { localToo: true })
     const a = await openTab()
     const cloud = await import('../../lib/cloud')
     cloud.saveCloudJob(jobAt(chain[5].id))
-    await signMove(a)
+    const next = await signMove(a)
     await a.rows.chainRowsSettled()
+    await a.S().resumeCloudJob()
+    expect(cloud.loadCloudJob(pk)?.jobId).toBe('paid-job')
+    a.S().setPublishStatuses([[next, 'ok']])
     await a.S().resumeCloudJob()
     expect(a.S().cloud.message).toMatch(/chain head moved/)
     expect(cloud.loadCloudJob(pk)).toBeNull()

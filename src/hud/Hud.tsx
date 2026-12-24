@@ -781,9 +781,8 @@ export function Controls(): JSX.Element {
       </dl>
       <Explanation>
         These are the keys for the mode you are in; the pad and its buttons do
-        the same on a touch screen. {hint} Tab goes back to the view before, C
-        faces the black sun, and P switches the plane. H opens the hyperspace
-        line scrubber. [ and ] step through your chain, Home and End jump to its
+        the same on a touch screen. {hint} P switches the plane, and L opens
+        the hyperspace line scrubber. [ and ] step through your chain, Home and End jump to its
         spawn and live head. A pan (two fingers, or a right or Shift drag)
         stays while you move; 0, or the crosshair button by the compass (under
         it, or beside it on a phone held sideways), centres the view again. Esc closes the topmost thing: a dialog, then the

@@ -25,7 +25,8 @@
  *
  * Nothing here moves you, and nothing is published by going in, out or between them.
  *
- * Only past the tour and outside /demo: their steps teach VIEW as a look at a place, and still open it so.
+ * Not in /demo, whose steps teach VIEW as a look at a place and still open it so. The tutorial opens a free VIEW on the place
+ * a step is about, and teaches RECALL and VIEW as the way back (tutorial/mainView.ts).
  */
 
 import { create } from 'zustand'

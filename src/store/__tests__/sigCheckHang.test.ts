@@ -7,7 +7,7 @@
  * a respawn's new chain included, for the rest of the page.
  */
 
-import { describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 
 const { storage, posted } = vi.hoisted(() => {
   const m = new Map<string, string>()
@@ -39,6 +39,14 @@ const pk = getPublicKey(sk)
 const home = coordToXyz(hexToCoord(pk))
 const sign = (t: Parameters<typeof finalizeEvent>[0]): NostrEvent => JSON.parse(JSON.stringify(finalizeEvent(t, sk))) as NostrEvent
 const within = <T>(p: Promise<T>, ms: number): Promise<T | 'still waiting'> => Promise.race([p, new Promise<'still waiting'>((r) => setTimeout(() => r('still waiting'), ms))])
+
+// The app is loaded once before the test, in time of its own: the test's limit is for what it tests. It loads a fresh
+// copy from its own storage, as a page opened again does.
+beforeAll(async () => {
+  await import('../useCyberspace')
+  vi.resetModules()
+  storage.clear()
+}, 60_000)
 
 describe('a signature check that never answers', () => {
   it('holds the old chain\'s moves, saying so, but a respawn stops waiting on it', async () => {

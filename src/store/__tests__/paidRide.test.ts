@@ -62,6 +62,7 @@ import { provedFor } from '../fixtures/provedHop'
 import { placeSpawn } from '../fixtures/placeSpawn'
 import { useCyberspace } from '../useCyberspace'
 import { useHyperspace } from '../useHyperspace'
+import { useToast } from '../useToast'
 import { useWalk } from '../useWalk'
 import { askPaidRide, forfeitPaidRide, LOOK_MS, paidRideHere, resumePaidRide, usePaidRideAsk, type PaidRideAnswer } from '../paidRide'
 import { rideUnderWay } from '../rideRun'
@@ -218,6 +219,8 @@ async function hop(): Promise<void> {
 const quiet = (ms = 150): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
 const asking = () => usePaidRideAsk.getState().ask
+/** The card of what failed, as it is read. */
+const card = () => { const f = useToast.getState().failure; return f && { label: f.label, meta: f.meta } }
 /** The question comes up; answer it, and let what follows run. Giving a paid ride up is written in the books. */
 async function answer(a: PaidRideAnswer): Promise<void> {
   await vi.waitFor(() => expect(asking()).not.toBeNull())
@@ -236,7 +239,7 @@ const slowSigner = (): { yes: () => Promise<void>; no: () => void; asked: () => 
 }
 
 /** An order that left and is not answered: HOSAKA has charged for it, and says so only on `say`. */
-async function orderOut(): Promise<() => void> {
+async function orderOut(paid = true): Promise<() => void> {
   await board()
   let say: () => void = () => {}
   const real = api.submitRide.getMockImplementation()!
@@ -244,7 +247,7 @@ async function orderOut(): Promise<() => void> {
     const answered = await real(...a)
     ;(a[4] as () => void)()
     await new Promise<void>((r) => { say = r })
-    return answered
+    return paid ? answered : { ...answered, balance_debited: false, payment_required: true }
   })
   useHyperspace.setState({ destination: 105, tipHeight: 110 })
   void startHosakaRide({ fromHeight: 100, toHeight: 105, costMsats: COST, estSeconds: 60, estTime: '' } as never)
@@ -538,7 +541,8 @@ describe('the question never traps anyone', () => {
         const was = useNewcomer.getState().record
         on()
         try {
-          expect(customModesApply()).toBe(false)
+          // MAIN and VIEW here too, as everywhere (store/modeOrder.ts).
+          expect(customModesApply()).toBe(true)
           await move()
           await vi.waitFor(() => expect(asking()).not.toBeNull())
           expect({ moves: moves(), kept: kept(), lost: lost() }).toEqual({ moves: 0, kept: 1, lost: 0 })
@@ -640,6 +644,30 @@ describe('around it', () => {
     await quiet()
     expect({ record: loadCloudJob(S().identity.pubkey), lost: lost() }).toEqual({ record: null, lost: 0 })
   }, 10_000)
+
+  it('RESUME with the order out, and it comes back unpaid: said, and what to look at', async () => {
+    const say = await orderOut(false)
+    S().cancelCloud()
+    useToast.setState({ failure: null })
+    resumePaidRide()
+    await quiet(20)
+    expect(card()).toBeNull()
+    say()
+    await vi.waitFor(() => expect(card()).toEqual({ label: 'YOUR RIDE DID NOT HAPPEN', meta: 'HOSAKA did not finish it. Check your HOSAKA balance before you try again.' }))
+    expect(kept()).toBe(0)
+  })
+
+  it('RESUME with the order out, then FORFEIT: nothing failed, so nothing is said', async () => {
+    const say = await orderOut()
+    S().cancelCloud()
+    useToast.setState({ failure: null })
+    resumePaidRide()
+    forfeitPaidRide()
+    left++
+    say()
+    await quiet()
+    expect({ card: card(), record: loadCloudJob(S().identity.pubkey), lost: lost() }).toEqual({ card: null, record: null, lost: 0 })
+  })
 
   it('the answer comes while you look at another player: the ride is kept, nothing asked, and the step let go', async () => {
     const say = await orderOut()

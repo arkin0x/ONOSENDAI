@@ -187,7 +187,7 @@ export const DEMO_SCRIPT: DemoScript = {
       wait: 'hop',
       gate: true,
       gateUnlessHadHops: true,
-      hint: 'Move the cursor (W A S D), then hold HOP HERE (or Space).',
+      hint: 'Click where to go, or use NUDGE (Z). Then hold HOP HERE (or Space).',
       hintFinger: 'Tap where to go, or use NUDGE. Then hold HOP HERE.',
     },
     {

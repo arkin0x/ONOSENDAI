@@ -61,3 +61,13 @@ export const FOLLOW_DRAG_MOUSE_PX = 24
 export const FOLLOW_STICK = { turns: false }
 /** Were FOLLOW_STICK to turn you: the stick pushed all the way sideways turns you this fast, in degrees a second. */
 export const FOLLOW_STEER_DEG_S = 150
+
+/**
+ * Closer than FOLLOW_NEAREST, where what holds you up keeps it so (looking up from the ground or a well's core), the camera
+ * looks past you, not through you (scene/followCam.ts overGround): with FOLLOW_OVER_AT cells left behind you the middle of
+ * the picture is FOLLOW_OVER times your avatar's reach from its middle, and in between a share of that.
+ */
+export const FOLLOW_OVER = 1.2
+export const FOLLOW_OVER_AT = 1
+/** How long it takes to go back behind you from there, in seconds. */
+export const FOLLOW_OVER_S = 0.12

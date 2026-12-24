@@ -1825,6 +1825,8 @@ export function Rig(): JSX.Element {
         // Only a ship may slide into first person where it is tight (owner, 2026-12-21).
         slidesIn: ship !== null,
         free: room.free,
+        ground: room.ground,
+        falling: useWalk.getState().falling,
       })
       if (followCam.applied && followUp.y > 0.999) {
         b.valid = true

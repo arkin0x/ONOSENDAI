@@ -191,4 +191,33 @@ describe('no block is lost, whenever the page stops', () => {
     await settled()
     expect(await storedDrops()).toEqual([])
   }, 30_000)
+
+  /** The page gone at this moment, nothing said: what its storage was already asked still happens, nothing after. */
+  const gone = async (): Promise<void> => { s().db = null; setTerrainSession(null); useTerrain.setState({ active: false }); await open() }
+  const carried = (): number => Object.values(T().inventory.counts).reduce((a, b) => a + b, 0)
+
+  it('floating, and the page closed: every one of them floats when it opens again, for the same time', async () => {
+    const { took } = await blast()
+    await settled()
+    const was = new Map(Q().drops.map((d) => [d.key, [dropBlocks(d), d.expires]]))
+    await gone()
+    await vi.waitFor(() => expect(floating(Q().drops)).toBe(took))
+    expect(new Map(Q().drops.map((d) => [d.key, [dropBlocks(d), d.expires]]))).toEqual(was)
+  })
+
+  it.each([0, 1, 2, 5])('walked through and collected in parts, the page closed %i ms after a part: all of them carried, each once', async (ms) => {
+    const { took } = await blast()
+    await settled()
+    const had = carried()
+    for (let part = 0; Q().drops.length && part < 40; part++) {
+      Q().collectDrops(Q().drops.slice(0, 40))
+      if (part % 3 !== 1) { await vi.waitFor(() => expect(carried() + floating(Q().drops)).toBe(had + took)); continue }
+      if (ms) await new Promise((r) => setTimeout(r, ms))
+      await gone()
+      await vi.waitFor(() => expect(carried() + floating(Q().drops)).toBe(had + took))
+    }
+    expect([Q().drops.length, carried()]).toEqual([0, had + took])
+    await gone()
+    expect([Q().drops.length, carried()]).toEqual([0, had + took])
+  }, 60_000)
 })

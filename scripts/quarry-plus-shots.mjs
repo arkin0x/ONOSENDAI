@@ -6,9 +6,10 @@
  *
  * Nothing reaches a relay: every request but localhost's is refused, every socket is answered here, LOCAL is set before load.
  *
- * With `icon`: the hotbar's picture (src/assets/quarry-charge-plus.png) from the model, from a few sides to choose from.
+ * With `close`: the page closed at moments round a blast and while its blocks are picked up, and all of them counted when it
+ * opens again; then the crater walked until nothing floats. With `icon`: the hotbar's picture (src/assets/quarry-charge-plus.png) from the model, from a few sides to choose from.
  *
- * Usage: start the dev server, then node scripts/quarry-plus-shots.mjs [http://localhost:5297/] [out dir] [measure | icon]
+ * Usage: start the dev server, then node scripts/quarry-plus-shots.mjs [http://localhost:5297/] [out dir] [measure | icon | close]
  * ONLY=412,1440 in the environment for some of the sizes. Exit 1 if a step did not happen.
  */
 import { chromium } from 'playwright'
@@ -17,7 +18,8 @@ import { getPublicKey, nip19 } from 'nostr-tools'
 
 const URL = process.argv[2] ?? 'http://localhost:5297/', OUT = process.argv[3] ?? '/tmp/quarry-plus-shots', MEASURE = process.argv[4] === 'measure'
 mkdirSync(OUT, { recursive: true })
-const SIZES = MEASURE ? [[412, 915, true]] : [[412, 915, true], [915, 412, true], [1440, 900, false]].filter((s) => !process.env.ONLY || process.env.ONLY.split(',').includes(String(s[0])))
+const CLOSE = process.argv[4] === 'close'
+const SIZES = MEASURE || CLOSE ? [[412, 915, true]] : [[412, 915, true], [915, 412, true], [1440, 900, false]].filter((s) => !process.env.ONLY || process.env.ONLY.split(',').includes(String(s[0])))
 const problems = []
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
 
@@ -39,14 +41,15 @@ for (const [w, h, touch] of SIZES) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
   await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
   await ctx.routeWebSocket((u) => !/localhost|127\.0\.0\.1/.test(u.toString()), (ws) => { ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1].id, false, 'blocked: local'])) }) })
-  const page = await ctx.newPage(), sk = new Uint8Array(32).fill(7), pk = getPublicKey(sk) // one identity, so every size stands on the same ground
+  const sk = new Uint8Array(32).fill(7), pk = getPublicKey(sk) // one identity, so every size stands on the same ground
+  let page = null
+  const start = async () => {
+  page = await ctx.newPage()
   page.on('pageerror', (e) => { console.log(`${w} page error: ${e.message}`); problems.push(`${w}: ${e.message}`) })
   await page.addInitScript(([pk, ns]) => { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:tutorial:off', '1'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) }, [pk, nip19.nsecEncode(sk)])
   await page.goto(URL, { waitUntil: 'domcontentloaded', timeout: 180_000 })
   await page.waitForFunction(() => !!window.__store, null, { timeout: 180_000 })
   await page.waitForTimeout(9000)
-  const shot = (n) => page.screenshot({ timeout: 150_000, path: `${OUT}/${w}x${h}-${n}.png` })
-  const need = (ok, what) => { if (!ok) problems.push(`${w}: ${what}`) }
   /** Run in the page with the app's own modules: `m.name` by the paths below. */
   await page.evaluate(async () => {
     const at = {
@@ -69,7 +72,11 @@ for (const [w, h, touch] of SIZES) {
     window.cell = (x, y, z) => [window.base[0] + x, window.base[1] + y, window.base[2] + z]
     window.go = (x, y, z) => { const c = window.cell(x, y, z), at = { x: o.x + BigInt(c[0]), y: o.y + BigInt(c[1]), z: o.z + BigInt(c[2]) }; C.setState({ cursor: at, position: { ...C.getState().position, ...at } }) }
   })
-  if (!MEASURE) {
+  }
+  const shot = (n) => page.screenshot({ timeout: 150_000, path: `${OUT}/${w}x${h}-${n}.png` })
+  const need = (ok, what) => { if (!ok) problems.push(`${w}: ${what}`) }
+  await start()
+  if (!MEASURE && !CLOSE) {
     // 1. The toast, as the hundredth is placed.
     await page.evaluate((pk) => { for (let i = 0; i < 100; i++) m.mining.noteMining({ type: 'charge' }, pk) }, pk)
     const came = await page.waitForFunction((pk) => m.bp.useBlueprints.getState().cards.some((c) => c.rowKey === `${pk}/game:quarry-charge-plus`), pk, { timeout: 60_000 }).then(() => true, () => false)
@@ -123,7 +130,44 @@ for (const [w, h, touch] of SIZES) {
   const face = (x, y, z) => page.evaluate((d) => m.look.faceWalkToward({ x: d[0], y: d[1], z: d[2] }), [x, y, z])
   const quiet = () => page.evaluate(() => { m.unlock.useBlueprintUnlock.setState({ queue: [] }); m.terrain.useTerrain.setState({ message: null }) })
   await page.waitForTimeout(2500)
-  if (!MEASURE) {
+  if (CLOSE) {
+    // Every block counted: standing in the box, floating, or carried.
+    const AT = [12, top - 6, 16], where = await page.evaluate(() => { const o = m.terrain.terrainSession.world.origin; return [o.x + BigInt(window.base[0]), o.y + BigInt(window.base[1]), o.z + BigInt(window.base[2])].map(String) })
+    const count = () => page.evaluate((at) => {
+      const s = m.terrain.terrainSession, box = m.q.blastCells(window.cell(...at), { side: 14, far: [1, 1, 1] }).concat(m.q.blastCells(window.cell(...at), { side: 14, far: [-1, -1, -1] }))
+      const stands = new Set(box.filter((c) => s.world.blockCs(...c) !== m.blocks.EMPTY).map(String)).size, floats = m.quarry.useQuarry.getState().drops.reduce((n, d) => n + m.q.dropBlocks(d), 0)
+      const bag = Object.values(m.terrain.useTerrain.getState().inventory.counts).reduce((a, b) => a + b, 0)
+      return { stands, floats, bag, all: stands + floats + bag, drops: m.quarry.useQuarry.getState().drops.length }
+    }, AT)
+    const settle = () => page.evaluate(async () => { const s = m.terrain.terrainSession; while ([...s.pending.values()].flat().some((p) => p.state)) await new Promise((ok) => setTimeout(ok, 20)) })
+    const again = async () => { await page.close(); await start(); await page.evaluate((b) => { window.base = m.terrain.offsetOf(m.terrain.terrainSession, { x: BigInt(b[0]), y: BigInt(b[1]), z: BigInt(b[2]) }); m.walk.useWalk.getState().setGravity(false) }, where); await page.waitForTimeout(2500) }
+    await settle()
+    const first = await count()
+    console.log('before', JSON.stringify(first))
+    // Closed `ms` after the blast; then, once it floats, after picking up a part. Each time a new blast is made when none floats.
+    for (const ms of [0, 0, 3, 10, 30, 100]) {
+      const at = await count()
+      const what = await page.evaluate(async ([at, ms, floats]) => {
+        const Q = m.quarry.useQuarry, s = m.terrain.terrainSession
+        if (floats) { Q.getState().collectDrops(Q.getState().drops.slice(0, 120)) } else m.quarry.blastAt(s, window.cell(...at), { side: 14, far: [-1, -1, -1] }, m.terrain.headNow())
+        if (ms) await new Promise((ok) => setTimeout(ok, ms))
+        return floats ? 'a part picked up' : 'a blast'
+      }, [AT, ms, at.floats])
+      await again()
+      const now = await count()
+      console.log(`${what}, closed after ${ms} ms`, JSON.stringify(now)); need(now.all === first.all, `${what}, closed after ${ms} ms: ${now.all} blocks of ${first.all}`)
+    }
+    // Walked: across the crater and back, a layer at a time, until nothing floats.
+    if (!(await count()).floats) { await page.evaluate((at) => m.quarry.blastAt(m.terrain.terrainSession, window.cell(...at), { side: 14, far: [-1, -1, -1] }, m.terrain.headNow()), AT); await settle() }
+    console.log('to walk', JSON.stringify(await count()))
+    for (const y of [top + 1, top - 4, top - 9, top - 13]) for (const z of [9, 13, 17, 21]) for (const x of [5, 10, 15, 20]) { await page.evaluate((c) => window.go(...c), [x, y, z]); await page.waitForTimeout(350) }
+    await page.waitForTimeout(4000)
+    const walked = await count()
+    console.log('walked', JSON.stringify(walked)); need(walked.floats === 0, `${walked.floats} blocks still float after the walk`); need(walked.all === first.all, `walked: ${walked.all} blocks of ${first.all}`)
+    await again()
+    const last = await count()
+    console.log('opened again', JSON.stringify(last)); need(last.all === first.all && last.floats === 0, 'the walk was not kept')
+  } else if (!MEASURE) {
     // The hand with each kind, looking a little up so no ghost stands in the way.
     await face(0, 0.25, 1); await choose('QUARRY_PLUS_ID'); await page.waitForTimeout(2500); await quiet(); await page.waitForTimeout(400)
     await shot('4-hotbar-and-hand')

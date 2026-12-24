@@ -12,7 +12,8 @@
  * three times as strong as on a real screen). With `icon`: the hotbar's picture (src/assets/quarry-charge-plus.png) from the model, from a few sides to choose from.
  *
  * Usage: start the dev server, then node scripts/quarry-plus-shots.mjs [http://localhost:5297/] [out dir] [measure | icon | close | glow | charge]
- * `charge`: one placed, the page closed and opened again, where the charge is (KIND=charge for the original).
+ * `charge`: one placed, the page closed and opened again, where the charge is, and every block
+ * standing, floating or carried (KIND=charge for the original).
  * TOAST=1: only the toast, three times as it comes up. ONLY=412,1440 in the environment for some of the sizes. Exit 1 if a step did not happen.
  */
 import { chromium } from 'playwright'
@@ -200,9 +201,11 @@ for (const [w, h, touch] of SIZES) {
     const again = async () => { await page.close(); await start(); await page.evaluate(([b, top]) => { window.base = m.terrain.offsetOf(m.terrain.terrainSession, { x: BigInt(b[0]), y: BigInt(b[1]), z: BigInt(b[2]) }); m.walk.useWalk.getState().setGravity(false); window.go(16, top + 14, 16) }, [where, top]) }
     const settle = () => page.evaluate(async () => { const s = m.terrain.terrainSession; while ([...s.pending.values()].flat().some((p) => p.state)) await new Promise((ok) => setTimeout(ok, 20)) })
     const look = (at) => page.evaluate(async ([at, id, kind]) => {
-      const s = m.terrain.terrainSession, Q = m.quarry.useQuarry.getState(), box = [[1, 1, 1], [-1, -1, -1]].flatMap((far) => m.q.blastCells(window.cell(...at), { side: kind === 'plus' ? 14 : 7, far }))
+      const s = m.terrain.terrainSession, Q = m.quarry.useQuarry.getState(), box = [1, -1].flatMap((x) => [1, -1].flatMap((y) => [1, -1].flatMap((z) => m.q.blastCells(window.cell(...at), { side: kind === 'plus' ? 14 : 7, far: [x, y, z] }))))
       const kept = s.db ? m.q.tidyKeptCharges(await m.db.readCharges(s.db, s.owner), Date.now()).length : null
-      return { bag: m.db.chargesOf(m.terrain.useTerrain.getState().inventory, m.db[id]), burning: Q.charges.length, kept, stands: new Set(box.filter((c) => s.world.blockCs(...c) !== m.blocks.EMPTY).map(String)).size, floats: Q.drops.reduce((n, d) => n + m.q.dropBlocks(d), 0) }
+      const inv = m.terrain.useTerrain.getState().inventory
+      const stands = new Set(box.filter((c) => s.world.blockCs(...c) !== m.blocks.EMPTY).map(String)).size, floats = [...Q.drops, ...Q.landing].reduce((n, d) => n + m.q.dropBlocks(d), 0), carried = Object.values(inv.counts).reduce((a, b) => a + b, 0)
+      return { bag: m.db.chargesOf(inv, m.db[id]), burning: Q.charges.length, kept, stands, floats, carried, all: stands + floats + carried }
     }, [at, slot, kind])
     // `gone`: that long after it left the ground, which is when its blast begins. Else: that long after it was placed.
     for (const [x, z, gone, ms] of [[8, 8, false, 0], [24, 8, false, 4000], [8, 24, true, 0], [24, 24, true, 1500]]) {
@@ -227,6 +230,7 @@ for (const [w, h, touch] of SIZES) {
       console.log(name, JSON.stringify({ before, opened, after, last, wentOff: went, used }))
       need(used === (went ? 1 : 0), `${name}: ${used} used, ${went ? 'gone off' : 'not gone off'}`)
       need(last.stands === after.stands, `${name}: went off again`)
+      for (const [when, now] of Object.entries({ opened, after, last })) need(now.all === before.all, `${name}, ${when}: ${now.all} blocks of ${before.all}`)
     }
   } else if (CLOSE) {
     // Every block counted: standing in the box, floating, or carried.

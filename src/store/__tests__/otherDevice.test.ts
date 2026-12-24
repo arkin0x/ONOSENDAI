@@ -62,7 +62,7 @@ vi.mock('../../lib/materials/released', async (orig) => ({ ...(await orig<object
 vi.mock('../../lib/terrain/terrainDb', async (orig) => {
   const real = await orig<typeof import('../../lib/terrain/terrainDb')>()
   return { ...real, openTerrainDb: (ms?: number) => real.openTerrainDb(h.state.opens ? 60_000 : ms),
-    carryDrops: async (...a: Parameters<typeof real.carryDrops>) => { if (h.state.slow) await new Promise((r) => setTimeout(r, h.state.slow)); return real.carryDrops(...a) } }
+    carryDrops: async (...a: Parameters<typeof real.carryDrops>) => { if (h.state.slow > 0) await new Promise((r) => setTimeout(r, h.state.slow)); const done = await real.carryDrops(...a); if (h.state.slow < 0) await new Promise((r) => setTimeout(r, -h.state.slow)); return done } }
 })
 
 const PLACE = { x: 0x1234567890abcdef12350n, y: 0xfedcba0987654321fed90n, z: 0x0f0f0f0f0f0f0f0f0f0f0n }
@@ -1567,4 +1567,21 @@ it('a smash gives blocks back where a big blast is not stored yet and another ta
   await closeA(); await shut!(); shut = null
   const now = await after(box)
   expect([now.whole, now.stands]).toEqual([had + far.length, 0])
+}, 180_000)
+
+it.each([['at once', 0, 0, false], ['at once', 0, 0, true], ['before its pickup is stored', 200, 1000, false], ['before its pickup is stored', 200, 1000, true], ['as its pickup is being stored', 200, -1000, true], ['once its pickup is stored', 1500, 0, true]] as const)('what a smash gave back is picked up, and taken back again %s (after %i ms, storage %i ms slow, some in the bag: %s): none of it is left', async (_, ms, slow, rich) => {
+  let app = await boot(two)
+  if (rich) app.T().carry(GLOWCORE, 50)
+  await app.settle()
+  const had = app.held(GLOWCORE), o = app.w.origin, q = app.quarry.useQuarry.getState
+  const drops = [0n, 1n, 2n].map((i) => app.makeDrop(o.x + 14n + i, o.y + 25n, o.z + 14n, 0, GLOWCORE, Date.now()))
+  h.state.slow = slow
+  app.quarry.floatReturns(app.session.owner, drops, { x: o.x + 14n, y: o.y + 25n, z: o.z + 14n, plane: 0 })
+  q().collectDrops(q().drops.filter((d) => drops.includes(d)))
+  await new Promise((r) => setTimeout(r, ms))
+  app.quarry.takeBack(app.session, drops)
+  await new Promise((r) => setTimeout(r, 1500))
+  expect([app.held(GLOWCORE), q().drops.length]).toEqual([had, 0])
+  app = await boot(two, 60); await app.hear()
+  expect([app.held(GLOWCORE), app.quarry.useQuarry.getState().drops.length]).toEqual([had, 0])
 }, 180_000)

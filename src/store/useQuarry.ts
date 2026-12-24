@@ -265,6 +265,7 @@ const rowed = new WeakSet<Drop>()
 
 /**
  * The row of a drop that gets it with its hole: still to come, or never to (its blocks stand, or another tab has them).
+ * Never too for any drop taken back while a pickup of it was under way: one that has a row all the same is let go with it.
  * Until it is there the drop is in no stored bag either, so in storage its blocks are always in one place.
  */
 const rowOf = new WeakMap<Drop, 'due' | 'never'>()
@@ -360,7 +361,7 @@ export function takeBack(s: TerrainSession, drops: readonly Drop[]): void {
   const by = new Map<number, number>()
   // Never stored and not picked up, it only went from view: it is in no bag.
   for (const d of gone) if (!picked.has(d) && !rowOf.has(d)) by.set(d.id, (by.get(d.id) ?? 0) + dropBlocks(d))
-  for (const d of drops) if (rowOf.has(d)) rowOf.set(d, 'never')
+  for (const d of drops) if (rowOf.has(d) || picked.has(d)) rowOf.set(d, 'never')
   putBagRight(s, by)
 }
 /** The same for a blast's, `blocks` the places in `taken` of each one's: one left with some of its blocks floats on for those. `never`: told when none of it was stored, nor will be. */
@@ -681,7 +682,8 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
     let held = false
     const stop = (): null => { held = true; return null }
     const carried = (): void => { if (held) { held = false; throw new Error('not to be carried yet') } }
-    const elsewhere = (d: Drop): boolean => stored.has(d) || rowOf.get(d) === 'never'
+    const back = (d: Drop): boolean => rowOf.get(d) === 'never'
+    const elsewhere = (d: Drop): boolean => stored.has(d) || back(d)
     for (const d of kept) picked.add(d)
     /** These in the bag now; stored there, and counted, only with their rows gone. */
     const tied: Tied = { waits: () => !landed }
@@ -699,7 +701,7 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
         if (!rows[i]) return []
         noteStored([d])
         const [row] = tidyDrops([rows[i]], now)
-        if (!row) return []
+        if (!row || back(d)) return []
         had.set(d, row)
         return [row]
       })
@@ -707,7 +709,7 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
       const alone = kept.filter((d, i) => !rows[i] && !elsewhere(d))
       for (const d of alone) had.set(d, { ...d })
       there = [...rowed, ...alone]
-      if (!there.length) return null
+      if (!there.length) return kept.some((d, i) => rows[i] && back(d)) ? 'rows' : null
       // A field with no storage never read the inventory kept there: its rows are not this one's to write.
       if (!s.db) {
         give(rowed, true)
@@ -725,11 +727,21 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
       const q = useQuarry.getState()
       if (terrainSession === s && q.owner === s.owner) useQuarry.setState({ landing: [...q.landing, ...kept], version: q.version + 1 })
     }, LAND_SHOW_MS)
-    // One whose row went meanwhile is in another tab's bag: out of this one again.
-    const settled = (theirs: readonly Drop[] = []): void => { landed = true; for (const d of kept) picked.delete(d); s.open?.delete(refused); if (into) s.apart?.delete(into); takeBack(s, theirs); untied(st.owner) }
+    // One whose row went meanwhile is in another tab's bag: out of this one again. So is one taken back while the step
+    // that carried it was ending; `off`: left out in that step already.
+    const settled = (less: readonly Drop[] = [], off?: ReadonlySet<Drop>): void => {
+      const theirs = [...less, ...kept.flatMap((d) => (had.has(d) && back(d) && !off?.has(d) ? [had.get(d)!] : []))]
+      landed = true
+      for (const d of kept) picked.delete(d)
+      s.open?.delete(refused)
+      if (into) s.apart?.delete(into)
+      takeBack(s, theirs)
+      untied(st.owner)
+    }
     // In the bag, and their rows not gone: until they are, neither the bag's row nor the count has them.
     const last = (): Promise<void> => {
       let theirs: Drop[] = []
+      const off = new Set<Drop>()
       return withDb(st.owner, (db) => carryDrops(db, st.owner, kept, (rows) => {
         if (!bagOf(s) || kept.some((d, i) => !rows[i] && due(d))) return stop()
         // A row gone, or never to come, is in another tab's bag; one with fewer blocks than went into this bag, the rest is.
@@ -737,11 +749,12 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
           const went = had.get(d)
           if (!went) return []
           const [row] = rows[i] ? tidyDrops([rows[i]], now) : []
-          const n = dropBlocks(went) - (rows[i] ? (row ? dropBlocks(row) : 0) : elsewhere(d) ? 0 : dropBlocks(went))
+          const n = dropBlocks(went) - (rows[i] && !back(d) ? (row ? dropBlocks(row) : 0) : elsewhere(d) ? 0 : dropBlocks(went))
+          if (back(d)) off.add(d)
           return n > 0 ? [{ ...went, n }] : []
         })
         return () => withoutDelta(bagFor(s, bagOf(s)!, undefined, into!), { add: blocksOf(theirs), spend: {}, compiler: false })
-      })).then(carried).then(() => settled(theirs))
+      })).then(carried).then(() => settled(theirs, off))
     }
     const again = (): void => { setTimeout(() => { if (terrainSession === s) underWay(s, last()).catch(again) }, CARRY_AGAIN_MS) }
     // Its field closed with their rows still there: they were never picked up.
@@ -751,7 +764,7 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
       if (into) s.apart?.delete(into)
       for (const d of kept) gone.delete(dropId(d))
       // The next field reads those with a row; the rest are this page's alone.
-      const alone = kept.filter((d) => !stored.has(d) && rowOf.get(d) !== 'never')
+      const alone = kept.filter((d) => !stored.has(d) && !back(d))
       if (alone.length && useQuarry.getState().owner === st.owner) useQuarry.setState((q) => ({ drops: [...q.drops, ...alone], version: q.version + 1 }))
     }
     const refused = { last, never }
@@ -759,10 +772,10 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
       if (into) again()
       if (there || terrainSession !== s) return
       // Refused before their rows were read: the same, their rows still to go.
-      if (s.db) { there = kept; for (const d of kept) had.set(d, { ...d }); hold(kept); again(); return }
+      if (s.db) { there = kept.filter((d) => !back(d)); for (const d of there) had.set(d, { ...d }); hold(there); again(); return }
       // Storage gone again. One with a row floats on, to be picked up with it; the rest never had one.
-      const rowed = kept.filter((d) => stored.has(d))
-      const none = kept.filter((d) => !rowed.includes(d))
+      const rowed = kept.filter((d) => stored.has(d) && !back(d))
+      const none = kept.filter((d) => !stored.has(d) && !back(d))
       for (const d of none) rowOf.delete(d)
       if (none.length) { there = none; give(none) }
       for (const d of rowed) rest(d)
@@ -775,7 +788,7 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
       else if (terrainSession !== s) {
         for (const d of kept) gone.delete(dropId(d))
         // Those that never got a row are this page's alone: they float on in the field that came.
-        const alone = there ? [] : kept.filter((d) => waits.has(d) && !stored.has(d) && rowOf.get(d) !== 'never')
+        const alone = there ? [] : kept.filter((d) => waits.has(d) && !stored.has(d) && !back(d))
         if (alone.length && useQuarry.getState().owner === st.owner) useQuarry.setState((q) => ({ drops: [...q.drops, ...alone], version: q.version + 1 }))
       }
       const q = useQuarry.getState()

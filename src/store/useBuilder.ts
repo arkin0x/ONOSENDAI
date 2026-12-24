@@ -253,10 +253,22 @@ function viewStands(s: ReturnType<typeof useCyberspace.getState>): boolean {
 /** The center of all cyberspace, where HyperspacePanel's EARTH, CYBERSPACE and THE RIDE views point. */
 const CUBE_CENTER = 1n << 84n
 
-/** A view of the whole cube (EARTH, CYBERSPACE, THE RIDE), not of a place in it: its cursor, or a plain look, still on the centre. */
+/**
+ * The looks at the whole cube, by their labels: HyperspacePanel's EARTH and CYBERSPACE, and THE RIDE (store/rideScreen.ts
+ * RIDE_LOOK_LABEL; not imported, which would be a cycle: rideScreen imports this file).
+ */
+const WHOLE_CUBE_LOOKS: ReadonlySet<string> = new Set(['EARTH', 'CYBERSPACE', 'THE RIDE'])
+
+/**
+ * A view of the whole cube (EARTH, CYBERSPACE, THE RIDE), not of a place in it: one of those looks, its cursor, or a
+ * plain look, still on the centre. A VIEW that came to the centre as a place (the View panel's coordinate, a /C/ link,
+ * VIEW HERE, a drag, a nudge) is a view of that place like any other: PLACE HERE places there (owner, 2026-12-24: "the
+ * PLACE HERE should always place at the currently viewed coord").
+ */
 function wholeCube(s: ReturnType<typeof useCyberspace.getState>): boolean {
-  const at = s.focus?.drive ? s.cursor : s.focus?.position
-  return at !== undefined && at.x === CUBE_CENTER && at.y === CUBE_CENTER && at.z === CUBE_CENTER
+  if (!s.focus || !WHOLE_CUBE_LOOKS.has(s.focus.label)) return false
+  const at = s.focus.drive ? s.cursor : s.focus.position
+  return at.x === CUBE_CENTER && at.y === CUBE_CENTER && at.z === CUBE_CENTER
 }
 
 /** The build cursor sits on your avatar, in the plane your head shows: the pad's RECALL slot is WALK then (hud/TouchControls). */

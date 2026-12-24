@@ -19897,6 +19897,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   gap: 10px;
   margin-top: 14px;
 }
+/* Also the feats' rank bar (.feats__meter, hud/FeatsPanel.tsx): a change of shape here changes it too. */
 .survey-meter { display: flex; gap: 2px; height: 12px; }
 .survey-meter__cell {
   position: relative;
@@ -23950,14 +23951,26 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .notif__dot.bagbadges__dot { top: -3px; right: -9px; width: 6px; height: 6px; }
 .feats__row { --border-c: rgba(192, 125, 255, 0.18); }
 .feats__row--earned { --border-c: rgba(192, 125, 255, 0.4); }
+/* Every tier earned: the frame at its full violet. */
+.feats__row--complete { --border-c: rgba(192, 125, 255, 0.8); }
 .feats__medal { position: relative; }
-.feats__points { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .feats__row--earned .feats__medal .badges__art { filter: drop-shadow(0 0 4px rgba(192, 125, 255, 0.5)); }
 .feats__medal--none { filter: grayscale(1) brightness(0.5); }
 .feats__row--earned .feats__goal { color: rgba(255, 255, 255, 0.86); }
 .feats__row--none .badges__name, .feats__row--none .feats__goal { color: rgba(255, 255, 255, 0.6); }
 .feats__count { font-family: var(--mono); font-size: 10px; letter-spacing: 0.06em; color: rgba(255, 255, 255, 0.82); font-variant-numeric: tabular-nums; }
 .feats__row--none .feats__count { color: rgba(255, 255, 255, 0.55); }
+/* The rank: the survey card's meter (.survey-meter, its shape and gaps), one segment a tier, in the feats' violet
+   (lib/feats/featArt.ts FEAT_LIT, FEAT_UNLIT), and "RANK 2 OF 3", in the row's lower right corner. */
+.feats__foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 8px; min-width: 0; }
+.feats__rank { flex: none; display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+/* An unlit segment is dim, as the hardness bar's is: a lit one is the only bright thing in the bar. */
+.feats__meter .survey-meter__cell { flex: 0 0 8px; background: var(--feat-unlit); opacity: 0.4; }
+.feats__meter .survey-meter__cell.is-on { opacity: 1; background: var(--feat-lit); box-shadow: 0 0 5px rgba(192, 125, 255, 0.7); }
+.feats__rankword { font-family: var(--mono); font-size: 10px; letter-spacing: 0.06em; color: rgba(234, 217, 255, 0.95); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.feats__row--none .feats__rankword { color: rgba(255, 255, 255, 0.55); }
+/* A narrow phone: the rank has a line of its own on every row, so no row grows as its number does. */
+@media (max-width: 379px) { .feats__rank { flex-basis: 100%; justify-content: flex-end; } }
 .badges__next { flex: none; color: var(--accent); border-color: rgba(0, 229, 255, 0.6); }
 /* BADGES' button on the bag's title line: the dot while a badge is new, on its corner as the notices' bell has it. */
 .notif__dot.terrain-sheet__icondot { top: -4px; right: -4px; width: 8px; height: 8px; }

@@ -422,6 +422,49 @@ describe('on load, the nearest first and handed over as they open', () => {
     expect(texts()).toHaveLength(n)
   })
 
+  it('a row a scan replaced while it waited for its piece is not handed over: only the newer version is in the world', async () => {
+    await keepBags(3)
+    const a = await boot()
+    // Another hider's bag where the first of those stands.
+    const builder = generateSecretKey()
+    const version = async (text: string, createdAt: number): Promise<NostrEvent> =>
+      finalizeEvent(await bagTemplate([finalizeEvent(messageInnerTemplate(text, at, 0, 5), builder)], rk.key, rk.lookupId, 6, createdAt), builder)
+    const older = await version('v1', 100)
+    // Kept with where its region is, as a scan keeps it: among the nearest rows.
+    await a.cache.unbagRemembered(older, rk.key, undefined, { at: { x: (at.x >> 6n) << 6n, y: (at.y >> 6n) << 6n, z: (at.z >> 6n) << 6n }, plane: 0 }, 6)
+    await a.found.flushFound()
+    discovered = {}
+    added.length = 0
+    const newer = await version('v2', 200)
+    // Standing at it: it is the first row opened, and waits for the piece.
+    standing = at
+    vi.resetModules()
+    identityListeners = []
+    const found = await import('../useFound')
+    const cache = await import('../../lib/foundCache')
+    const hidden = await import('../../lib/hidden')
+    const real = hidden.unbag
+    let [openedOlder, scanned] = [false, false]
+    // The scan lands as the next row opens: after the older version was opened, before the piece is handed over.
+    vi.spyOn(hidden, 'unbag').mockImplementation(async (...args: Parameters<typeof real>) => {
+      if (args[0].id === older.id) openedOlder = true
+      else if (openedOlder && !scanned && args[0].id !== newer.id) {
+        scanned = true
+        const items = await cache.unbagRemembered(newer, rk.key, undefined, undefined, 6)
+        // Filed as a scan files it (useShards dropStale): what an older version of the bag placed goes first.
+        for (const id of staleFinds(discovered, [newer], [], new Set(items.map((h) => h.eventId)))) delete discovered[id]
+        for (const h of items) discovered[h.eventId] = h
+      }
+      return real(...args)
+    })
+    await found.useFound.getState().load(ME)
+    await found.flushFound()
+    expect([openedOlder, scanned]).toEqual([true, true])
+    expect(texts()).toEqual(['bag 0', 'bag 1', 'bag 2', 'v2'])
+    expect(found.loadedRows().map((r) => r.outer.id)).toContain(newer.id)
+    expect(found.loadedRows().map((r) => r.outer.id)).not.toContain(older.id)
+  })
+
   it('the bags nearest where you stand are in the first piece', async () => {
     await keepBags(12)
     // Standing at the last bag's place: bags 11 down to 4 are the nearest eight.
@@ -597,6 +640,8 @@ describe('a saved find a scan has since read (lib/placeRoom.ts)', () => {
     rows.release()
     await loading
     await found.flushFound()
+    // It saw the scan open the newer one, so it would have seen the older one opened.
+    expect(opens.mock.calls.map((c) => c[0].id)).toContain(newer.id)
     expect(opens.mock.calls.map((c) => c[0].id)).not.toContain(older.id)
     expect(texts()).toEqual(['v2'])
     expect(found.loadedRows().map((r) => r.outer.id)).toEqual([newer.id])

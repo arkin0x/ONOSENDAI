@@ -10,9 +10,9 @@
  *   on its own cell (blastCells), as mining those cells would (store/
  *   useTerrain.ts blast): your own layer only, the reach and the chunks you
  *   can build in respected, published like mining.
- * - Quarry Charge+ (owner, 2026-12-24) is the same with a box of 14: 6 cells
- *   on the side you placed it from and 7 on the far side of every axis
- *   (awayFrom), fixed as it is placed.
+ * - Quarry Charge+ (owner, 2026-12-24) is the same with a box of 15, centred
+ *   on it too: 7 cells on each side of every axis (owner, 2026-12-24: "a 14
+ *   by 14 by 14 area can't be centered on the quarry charge +").
  * - Each block it takes that mining would have carried becomes a drop: a
  *   small floating copy of the block in its own cell, for DROP_LIFE_MS, kept
  *   on this device only (never published), fading out over its last
@@ -37,8 +37,8 @@ export const FUSE_MS = 10_000
 export const FUSE_FINAL_MS = 3000
 /** The blast's box: this many cells on every axis, centred on the charge. */
 export const BLAST_SIDE = 7
-/** Quarry Charge+'s: 14 has no middle cell, so its far side reaches one further (awayFrom). */
-export const PLUS_BLAST_SIDE = 14
+/** Quarry Charge+'s, centred on it as well. */
+export const PLUS_BLAST_SIDE = 15
 /** How long a drop floats before it evaporates, in milliseconds. */
 export const DROP_LIFE_MS = 10 * 60 * 1000
 /** Over how much of the end of its life a drop fades out, in milliseconds. */
@@ -58,23 +58,17 @@ export const HOME_REDUCED_MS = 160
 
 /** The two charges: Quarry Charge, and Quarry Charge+. */
 export type ChargeKind = 'charge' | 'plus'
-/** Which way a blast's longer side lies on each axis, 1 or -1. Only a box with no middle cell has one. */
-export type Far = readonly [number, number, number]
-/** A blast's box: how many cells on every axis, and its longer sides. */
-export interface BlastBox { side: number; far: Far }
-const FAR: Far = [1, 1, 1]
-const CHARGE_BOX: BlastBox = { side: BLAST_SIDE, far: FAR }
-export const boxOf = (c: { kind?: ChargeKind; far?: Far }): BlastBox => (c.kind === 'plus' ? { side: PLUS_BLAST_SIDE, far: c.far ?? FAR } : CHARGE_BOX)
+/** A blast's box: how many cells on every axis, an odd number, centred on its charge's own cell. */
+export interface BlastBox { side: number }
+const CHARGE_BOX: BlastBox = { side: BLAST_SIDE }
+const PLUS_BOX: BlastBox = { side: PLUS_BLAST_SIDE }
+export const boxOf = (c: { kind?: ChargeKind }): BlastBox => (c.kind === 'plus' ? PLUS_BOX : CHARGE_BOX)
 
-/** How many cells a box reaches below and above its charge's own cell on one axis. */
-function spans({ side, far }: BlastBox, axis: 0 | 1 | 2): [number, number] {
-  const near = Math.floor((side - 1) / 2), long = side - 1 - near
-  return far[axis] < 0 ? [long, near] : [near, long]
+/** How many cells a box reaches below and above its charge's own cell on one axis: the same both ways. */
+function spans({ side }: BlastBox, _axis: 0 | 1 | 2): [number, number] {
+  const half = Math.floor(side / 2)
+  return [half, half]
 }
-
-/** The longer sides of a charge placed in `cell` by someone standing in `feet`: away from them. Level with the feet or lower is down, with the head or higher up. */
-export const awayFrom = (cell: readonly [number, number, number], feet: readonly [number, number, number]): Far =>
-  [cell[0] < feet[0] ? -1 : 1, cell[1] <= feet[1] ? -1 : 1, cell[2] < feet[2] ? -1 : 1]
 
 /** Every cell the blast of a charge at `centre` reaches, the centre's own first. */
 export function blastCells(centre: readonly [number, number, number], box: BlastBox = CHARGE_BOX): Cell[] {
@@ -361,9 +355,8 @@ export interface KeptCharge {
   plane: number
   armedWall: number
   from: { x: string; y: string; z: string }
-  /** Quarry Charge+, and its longer sides; absent for a Quarry Charge. */
+  /** Quarry Charge+; absent for a Quarry Charge. */
   kind?: 'plus'
-  far?: Far
 }
 
 /**
@@ -399,11 +392,12 @@ export function tidyKeptCharges(v: unknown, now: number): KeptCharge[] {
   const int = (n: unknown): n is string => typeof n === 'string' && INT.test(n)
   for (const c of v as Array<Partial<KeptCharge> | null>) {
     if (!c || typeof c !== 'object') continue
-    const { key, x, y, z, plane, armedWall, from, kind, far } = c
+    const { key, x, y, z, plane, armedWall, from, kind } = c
     if (typeof key !== 'string' || !key || key.length > 80 || !int(x) || !int(y) || !int(z) || (plane !== 0 && plane !== 1)) continue
     if (typeof armedWall !== 'number' || !Number.isFinite(armedWall) || armedWall > now + DROP_LIFE_MS) continue
     if (!from || typeof from !== 'object' || !int(from.x) || !int(from.y) || !int(from.z)) continue
-    const plus = kind === 'plus' ? { kind, far: (Array.isArray(far) && far.length === 3 && far.every((v) => v === 1 || v === -1) ? [...far] : FAR) as Far } : {}
+    // A row an earlier version kept says which side its box of 14 reached further: the box is centred now.
+    const plus = kind === 'plus' ? { kind } : {}
     out.push({ key, x, y, z, plane, armedWall, from: { x: from.x, y: from.y, z: from.z }, ...plus })
   }
   return out

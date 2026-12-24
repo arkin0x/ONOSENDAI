@@ -191,7 +191,7 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
     : isPod(id) ? `The Swarm Pod: ${left} missiles (${i + 1}). Hold for EMPTY SLOT or MOVE`
     : aurora ? `The Aurora: ${left} free (${i + 1}). Hold for EMPTY SLOT or MOVE`
     : isVoidsiren(id) ? `${VOIDSIREN_NAME}: play it with E (${i + 1}). Hold for EMPTY SLOT or MOVE`
-    : isQuarry(id) ? (left ? `${charges}: ${left}. PLACE one to loosen a ${plus ? '14x14x14' : '7x7x7'} area (${i + 1}). Hold for EMPTY SLOT or MOVE` : `No ${charges} left: compile more (${i + 1}). Hold for EMPTY SLOT or MOVE`)
+    : isQuarry(id) ? (left ? `${charges}: ${left}. PLACE one to loosen a ${plus ? '15x15x15' : '7x7x7'} area (${i + 1}). Hold for EMPTY SLOT or MOVE` : `No ${charges} left: compile more (${i + 1}). Hold for EMPTY SLOT or MOVE`)
       : offInView ? `${blockName(id)}: places in MAIN, VIEW takes you back there (${i + 1})`
         : id ? `${blockName(id)}: ${n} (${i + 1})`
           : thing ? `${thing.name}${thing.missing ? ': gone from where it was kept' : ''}. PLACE puts it where you aim (${i + 1}). Hold for EMPTY SLOT or MOVE`

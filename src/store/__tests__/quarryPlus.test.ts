@@ -1,6 +1,6 @@
 /**
  * quarryPlus.test.ts - Quarry Charge+ in play (owner, 2026-12-24): placed as a Quarry Charge is, from a count of its own;
- * its blast of 14 by 14 by 14 with the longer side away from you, the same after a reload; and its blocks, each of them
+ * its blast of 15 by 15 by 15 centred on it, the same after a reload; and its blocks, each of them
  * in the ground, floating or in the bag whenever the page stops.
  */
 
@@ -111,7 +111,9 @@ describe('the blast', () => {
     for (let y = 0; y < 32; y++) for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) all.push([x, y, z])
     const before = new Map(all.map((c) => [String(c), s().world.blockCs(...c)]))
     const { box, took } = await blast()
-    expect(box).toHaveLength(2744)
+    expect(box).toHaveLength(3375)
+    // Centred on the charge: seven cells on each side of its own on every axis.
+    for (const a of [0, 1, 2]) expect([Math.min(...box.map((c) => c[a])), Math.max(...box.map((c) => c[a]))]).toEqual([CENTRE[a] - 7, CENTRE[a] + 7])
     expect(took).toBeGreaterThan(DROPS_MOST)
     const inBox = new Set(box.map(String))
     for (const c of all) expect(s().world.blockCs(...c), String(c)).toBe(inBox.has(String(c)) ? EMPTY : before.get(String(c)))
@@ -130,17 +132,16 @@ describe('the blast', () => {
 
   it('a page closed as it burns: the next one has it with the same box, wherever you stand', async () => {
     expect(Q().arm(CENTRE, undefined, 'plus')).toBe(true)
-    const { far, key } = Q().charges[0], stood = { ...HEAD }
-    expect(far).toEqual([-1, -1, -1])
+    const { key } = Q().charges[0], stood = { ...HEAD }
     const db = await openTerrainDb()
     await vi.waitFor(async () => expect(tidyKeptCharges(await readCharges(db, A), Date.now())).toHaveLength(1))
     db.close()
     // The other side of it.
     useCyberspace.setState({ position: { x: stood.x - 8n, y: stood.y, z: stood.z - 8n }, cursor: { x: stood.x - 8n, y: stood.y, z: stood.z - 8n } })
     await open()
-    await vi.waitFor(() => expect(Q().charges.map((c) => [c.key, c.kind, c.far])).toEqual([[key, 'plus', far]]))
+    await vi.waitFor(() => expect(Q().charges.map((c) => [c.key, c.kind])).toEqual([[key, 'plus']]))
     await Q().detonate(Q().charges[0].id)
-    expect(solid(blastCells(CENTRE, boxOf({ kind: 'plus', far })).filter(inChunk))).toBe(0)
+    expect(solid(blastCells(CENTRE, boxOf({ kind: 'plus' })).filter(inChunk))).toBe(0)
   })
 })
 

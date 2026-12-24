@@ -96,7 +96,7 @@ export const GAME_NO_DEPLOY = 'Everyone gets this one. The Compiler can smash a 
 /** What the Quarry Charge's blueprint says there. */
 export const QUARRY_NO_DEPLOY = 'Everyone gets this one. Quarry Charges loosen all blocks in a 7x7x7 area so you can easily collect them.'
 /** What the Quarry Charge+'s says there. */
-export const QUARRY_PLUS_NO_DEPLOY = 'Quarry Charge+ loosens all blocks in a 14x14x14 area so you can easily collect them.'
+export const QUARRY_PLUS_NO_DEPLOY = 'Quarry Charge+ loosens all blocks in a 15x15x15 area so you can easily collect them.'
 /** CONSTRUCTION on a game blueprint's card row (owner's wording, 2026-11-28), in place of "May be built anywhere". */
 export const GAME_CONSTRUCTION = 'Air gapped.'
 /** CONSTRUCTION on a game blueprint's examine sheet, after its label (owner's wording, 2026-11-28). */
@@ -174,7 +174,7 @@ export function toolWhat(p: { type: string; tool?: string; tier?: number; count?
   // What a compile makes now (MISSILE_COUNT), whatever count a card saved before the owner's 50 (2026-12-17) carries.
   if (isMissilePrize(p)) return `${MISSILE_COUNT === 50 ? 'Fifty' : MISSILE_COUNT} missiles. They show on the Swarm Pod's slot.`
   if (isCompilerPrize(p)) return 'A tool. It joins your hotbar: hold SMASH with it.'
-  if (isQuarryPlusPrize(p)) return `${p.count === 7 ? 'Seven' : p.count ?? 1} ${QUARRY_PLUS_NAME}. They join your hotbar: PLACE one and it clears a 14x14x14 area.`
+  if (isQuarryPlusPrize(p)) return `${p.count === 7 ? 'Seven' : p.count ?? 1} ${QUARRY_PLUS_NAME}. They join your hotbar: PLACE one and it clears a 15x15x15 area.`
   if (!isQuarryPrize(p)) return LATER_WHAT
   const n = p.count ?? 1
   return `${n === 7 ? 'Seven' : n} Quarry Charges. They join your hotbar: PLACE one and it clears the blocks round it.`

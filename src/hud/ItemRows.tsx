@@ -37,7 +37,7 @@ import { cashuLabel, readCashuToken } from '../lib/cashu'
 import { BIG_CHEST_SIGNER_WORDS, chestSealer, rhythmWithSecret, openWithSecret, usesExtendedLength, openWithSigner, openerFor, readContents, requiresLabel, revealedIn, type ChestEntry, type Opener } from '../lib/chests'
 import { positionOf, useShards } from '../store/useShards'
 import { wearOf } from '../lib/itemModel'
-import { BagUnreadable, hiddenLabel, itemLineage, keyItemOf, type ChestItem, type Hidden } from '../lib/hidden'
+import { BagLeftOut, BagUnreadable, hiddenLabel, itemLineage, keyItemOf, type ChestItem, type Hidden } from '../lib/hidden'
 import { ItemThumb } from './ItemThumb'
 import { OpensWith } from './KeyListingRow'
 import { holdsEntry, holdsItem, openingKeys, type HeldFrom, type HeldItem, type HeldPlace } from '../lib/inventory'
@@ -430,8 +430,10 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
    */
   const enterTheRoom = async (at: Hidden, secret: string, mark?: (items: Hidden[]) => void): Promise<void> => {
     let unreadable = false
-    const opened = await fillRoom(at, secret, mark).catch((err: unknown) => { unreadable = err instanceof BagUnreadable; return undefined })
-    if (opened === null) return
+    // No room for it here (lib/placeRoom.ts): the list of what is here says so (NearbyLootModal), and it is not missing.
+    let leftOut = false
+    const opened = await fillRoom(at, secret, mark).catch((err: unknown) => { unreadable = err instanceof BagUnreadable; leftOut = err instanceof BagLeftOut; return undefined })
+    if (opened === null || leftOut) return
     // The relays have the room, but its bag does not open with its key: not missing, so not "may only be missing".
     if (unreadable) { useToast.getState().show({ label: 'THE ROOM WILL NOT OPEN', meta: `${chest.name} is open. The room behind it is unreadable.`, mark: 'build' }); return }
     // The preview's test door has nothing behind it (store/melodyStart.ts).

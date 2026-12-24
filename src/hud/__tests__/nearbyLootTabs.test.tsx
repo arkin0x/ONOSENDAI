@@ -29,6 +29,7 @@ import { useInventory } from '../../store/useInventory'
 import { useShards } from '../../store/useShards'
 import { rememberOpened, resetOpenedChests } from '../../store/useOpenedChests'
 import { keepDoorSecret } from '../../store/doorSecrets'
+import { forgetPlaceRoom, roomFor, setRoomHost } from '../../lib/placeRoom'
 import type { NearbyItem } from '../../hooks/useNearbyLoot'
 import type { HeldItem } from '../../lib/inventory'
 
@@ -141,5 +142,24 @@ describe('DELETE', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     await useInventory.getState().remove(held.id)
     expect(useInventory.getState().items[held.id]).toBeUndefined()
+  })
+})
+
+describe('what there was no room for', () => {
+  const line = '<li class="secrets__empty">Some things here were not loaded.</li></ul>'
+
+  it('is one plain line at the end of the list, only where you stand', () => {
+    const here = { position: { x: 1n, y: 2n, z: 3n }, plane: 0 }
+    setRoomHost({ me: () => ME, trusts: () => false, at: () => here })
+    list.items = [key]
+    expect(renderToStaticMarkup(<NearbyList />)).not.toContain('not loaded')
+    const room = roomFor({ id: 'e'.repeat(64), pubkey: 'f'.repeat(64), created_at: 1, tags: [['d', '9'.repeat(64)]] }, { at: { x: 0n, y: 0n, z: 0n }, plane: 0 }, 6)
+    room.leaveOut('a:33331:x:y', 3)
+    room.keep()
+    expect(renderToStaticMarkup(<NearbyList />)).toContain(line)
+    here.position = { x: 900n, y: 2n, z: 3n }
+    expect(renderToStaticMarkup(<NearbyList />)).not.toContain('not loaded')
+    forgetPlaceRoom()
+    setRoomHost(null)
   })
 })

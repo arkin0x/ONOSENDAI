@@ -60,7 +60,8 @@ import { publishMany as relayPublishMany, query, queryChecked, queryEach, readRe
 import { forgetRegionAsks, freshRescan, noteRescan } from '../lib/regionAsks'
 import { forgetReference, resolveReference, resolveReferenceSure, UNSURE_MISS_MS } from '../lib/references'
 import { heardDeletions, unbagRemembered } from '../lib/foundCache'
-import { bagAddressOf, bagsToOpen, retractedAt, staleFinds } from '../lib/bagVersions'
+import { openInTurn } from '../lib/placeRoom'
+import { bagAddressOf, bagsToOpen, retractedAt, staleFinds, withContents } from '../lib/bagVersions'
 import { itemTargetOf, type ItemTarget } from '../lib/comments'
 import { bytesToHex, hexToBytes, positionHex, type EventTemplate, type NostrEvent } from '../lib/events'
 import { getEventHash } from 'nostr-tools/pure'
@@ -2284,6 +2285,8 @@ interface ShardsState {
    * still holds keeps what is in it.
    */
   dropStale: (bags: readonly NostrEvent[], deletions: readonly NostrEvent[], refiled: readonly Hidden[]) => void
+  /** Take these finds off the screen, with what came out of the chests and stood behind the doors among them. */
+  dropFinds: (which: (h: Hidden) => boolean) => void
   /**
    * Take one content out of a chest of yours that this device opened: the
    * chest is sealed again without it and the bag rewritten with the new chest
@@ -3005,14 +3008,11 @@ export const useShards = create<ShardsState>((set, get) => {
       const held = useSecrets.getState().keys[lookupId]
       const cube = held && (!held.heights || (held.heights.x === held.heights.y && held.heights.y === held.heights.z)) ? held.height : undefined
       const height = cube ?? get().mine.find((d) => d.lookupId === lookupId)?.height
-      const found: Hidden[] = []
       // A bag that does not open with this key is not current: what an older
       // version of it gave stays, and the rest still open (lib/hidden.ts BagUnreadable).
-      const read: NostrEvent[] = []
-      for (const ev of events) {
-        try { found.push(...await unbagRemembered(ev, hexToBytes(keyHex), resolveReference, undefined, height)) } catch { continue }
-        read.push(ev)
-      }
+      const opened = await openInTurn(events, (ev) => ({ author: ev.pubkey, height: height ?? 0 }), (ev, turn) => unbagRemembered(ev, hexToBytes(keyHex), resolveReference, undefined, height, turn).catch(() => null))
+      const found = opened.flatMap((items) => items ?? [])
+      const read = events.filter((_, i) => opened[i] !== null)
       // What this scan opened for the first time gets the ceremony: the
       // decode in the scene and the chip that says how many.
       const fresh = get().freshOf(found)
@@ -6928,6 +6928,15 @@ export const useShards = create<ShardsState>((set, get) => {
       }
       // And out of storage (store/useFound.ts): a kept copy of a bag these confirm deleted would open again at the next load.
       heardDeletions(deletions)
+    },
+
+    dropFinds: (which) => {
+      const discovered = get().discovered
+      const gone = withContents(discovered, Object.values(discovered).filter(which).map((h) => h.eventId))
+      if (gone.size === 0) return
+      const next = { ...discovered }
+      for (const id of gone) delete next[id]
+      set({ discovered: next })
     },
 
     honorRetractions: (lookupIds, bags, deletions) => {

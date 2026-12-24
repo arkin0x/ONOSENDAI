@@ -11871,6 +11871,19 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   white-space: normal;
   max-width: 320px;
 }
+/* In a ship on a phone on its side the throttle rises over the toast's line in the stack: the toast stands on the top
+   line instead, right after the status row (hud/InstrumentStack.tsx --statusrow-w). With a coach's card up, only where
+   the throttle reaches that line and the card leaves the room (915x320), and no wider than that room. */
+@media (orientation: landscape) and (max-height: 480px) {
+  .app:has(.ship-throttle):not(:has(.demo)) .instruments[style*="--statusrow-w"] .hyperbar--found.hyperbar--toast {
+    position: absolute; top: 4px; left: calc(var(--statusrow-w) + 8px); width: max-content;
+  }
+}
+@media (orientation: landscape) and (max-height: 372px) and (min-width: 900px) {
+  .app:has(.ship-throttle):has(.demo) .instruments[style*="--statusrow-w"] .hyperbar--found.hyperbar--toast {
+    position: absolute; top: 4px; left: calc(var(--statusrow-w) + 8px); width: max-content; max-width: 160px;
+  }
+}
 /* A hide that did not happen (store/deployToast.ts): a warning, on the Builder's chip. */
 .hyperbar--unhiddentoast .hyperbar__label,
 .toast__unhidden {

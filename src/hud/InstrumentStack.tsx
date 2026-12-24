@@ -224,6 +224,16 @@ export function fitRowNow(row: HTMLElement): void {
   row.style.minHeight = fit.reserve > 0 ? `${fit.reserve}px` : ''
 }
 
+/** The drawn status row's size, written on the stack for the styles (useStatusRowHeight); gone while there is no row. Self-contained, as fitStatusRow. */
+export function noteRowSize(stack: HTMLElement, row: HTMLElement | null): void {
+  const drawn = row !== null && row.offsetHeight > 0
+  // The row's width too: in a ship on a short screen the toast stands right after it (styles.css .hyperbar--toast).
+  for (const [name, px] of [['--statusrow-h', row?.offsetHeight], ['--statusrow-w', row?.offsetWidth]] as const) {
+    if (drawn) stack.style.setProperty(name, `${px}px`)
+    else stack.style.removeProperty(name)
+  }
+}
+
 /**
  * The status row's real height on the stack, as `--statusrow-h` (the row wraps beside TERRAIN's big compass on a
  * narrow phone): the panels it opens lie under all of it, and their height cap counts it (styles.css .hudpanel).
@@ -240,8 +250,7 @@ export function useStatusRowHeight(): (el: HTMLElement | null) => void {
     const measure = (): void => {
       const row = el.querySelector<HTMLElement>('.statusrow')
       if (row) fitRowNow(row)
-      if (row && row.offsetHeight > 0) el.style.setProperty('--statusrow-h', `${row.offsetHeight}px`)
-      else el.style.removeProperty('--statusrow-h')
+      noteRowSize(el, row)
       // A chip in the row growing (a count's third figure) can wrap the next onto a second line inside the held room,
       // which neither resizes the stack nor adds a node: each chip in the row is watched too, for the arrow's place.
       const chips = new Set<Element>(row ? boxesIn(row) : [])

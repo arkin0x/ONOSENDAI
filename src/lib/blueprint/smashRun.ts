@@ -17,7 +17,7 @@ import { useSmashPreview } from './smashPreview'
 import { knownNow } from '../../store/knownBuildsNow'
 import { knownName } from './knownBuilds'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { useTerrain, terrainSession, alreadyTaken, blocksStored, cellInReach, compilerInHand, fieldLoaded, podInHand, salvageTierNow, yieldsAt } from '../../store/useTerrain'
+import { useTerrain, terrainSession, alreadyTaken, blocksStored, cellInReach, compilerInHand, fieldLoaded, podInHand, salvageTierNow, whenTaken, yieldsAt } from '../../store/useTerrain'
 import { floatReturns, forgetReturns, holdBack, takeBack, writeHeld, type HeldReturns } from '../../store/useQuarry'
 import { inventoryRecordFor } from '../../store/inventorySync'
 import { roomForTools } from '../inventoryRecord'
@@ -240,10 +240,10 @@ export async function strike(target: readonly [number, number, number], bare: bo
   }
   if (!waits) floatReturns(s.owner, back, { ...at, plane: s.plane })
   // Another tab of this device took a block of it, or struck it, first: its blocks are as that tab left them, and nothing
-  // comes of them here, neither a prize nor a return (useTerrain.ts alreadyTaken).
+  // comes of them here, neither a prize nor a return (useTerrain.ts whenTaken).
   const theirs = alreadyTaken(g.smash)
   let floats = !waits, lost = false
-  void theirs?.then((no) => { lost = no.size > 0; if (lost && floats) takeBack(s, back) })
+  whenTaken(s, g.smash, (no) => { lost = no.size > 0; if (lost && floats) takeBack(s, back) })
   let found: Found[] = []
   let offline = false
   let unknown = 0
@@ -255,7 +255,7 @@ export async function strike(target: readonly [number, number, number], bare: bo
   // Only once it is known whose its blocks were: another tab's, and nothing is won here, nor comes back.
   if (found.length) await theirs
   const asked = note as SmashNote | null
-  if (!found.length || lost) { note = null; if (asked) smashAnswered(asked, unknown > 0 && !lost, !!blocksStored(g.smash)) }
+  if (!found.length || lost) { note = null; if (asked) smashAnswered(asked, unknown > 0 && !lost, blocksStored(g.smash)) }
   const notOurs = (): void => {
     if (held) forgetReturns(held)
     useSmashFx.getState().resolve(id, 'miss')
@@ -266,7 +266,10 @@ export async function strike(target: readonly [number, number, number], bare: bo
   // as the compile answers, the striker's own, and is shown (and can be taken) only once the effect has ended, below.
   // Stored once: showing it writes nothing again.
   const toys = asked ? prizesWon(asked, found) : []
-  if (asked && toys.length) void useBlueprints.getState().keepToys(toys, blocksStored(g.smash) ?? undefined).then((ok) => { if (ok) smashAnswered(asked, true, !!blocksStored(g.smash)) })
+  if (asked && toys.length) void useBlueprints.getState().keepToys(toys, blocksStored(g.smash) ?? undefined).then(async (ok) => {
+    // One taken already is in the bag as stored first: until then the note is what brings it back.
+    if (ok && (await Promise.all(toys.map((t) => prizeKept(t.owner, t.rowKey)))).every(Boolean)) smashAnswered(asked, true, blocksStored(g.smash))
+  })
   // Compiled into something, one this client cannot open included: nothing comes back. Let go of with the prize's own
   // write, not after the effect, so the two are never both there after a reload.
   const compiled = found.length > 0 || unknown > 0

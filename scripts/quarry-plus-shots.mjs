@@ -7,9 +7,11 @@
  * Nothing reaches a relay: every request but localhost's is refused, every socket is answered here, LOCAL is set before load.
  *
  * With `close`: the page closed at moments round a blast and while its blocks are picked up, and all of them counted when it
- * opens again; then the crater walked until nothing floats. With `icon`: the hotbar's picture (src/assets/quarry-charge-plus.png) from the model, from a few sides to choose from.
+ * opens again; then the crater walked until nothing floats. With `glow`: both charges
+ * close by, at rest, burning and in the hand, with the bloom as it is and at BLOOM=1 (drawn in software it comes out about
+ * three times as strong as on a real screen). With `icon`: the hotbar's picture (src/assets/quarry-charge-plus.png) from the model, from a few sides to choose from.
  *
- * Usage: start the dev server, then node scripts/quarry-plus-shots.mjs [http://localhost:5297/] [out dir] [measure | icon | close]
+ * Usage: start the dev server, then node scripts/quarry-plus-shots.mjs [http://localhost:5297/] [out dir] [measure | icon | close | glow]
  * ONLY=412,1440 in the environment for some of the sizes. Exit 1 if a step did not happen.
  */
 import { chromium } from 'playwright'
@@ -18,8 +20,8 @@ import { getPublicKey, nip19 } from 'nostr-tools'
 
 const URL = process.argv[2] ?? 'http://localhost:5297/', OUT = process.argv[3] ?? '/tmp/quarry-plus-shots', MEASURE = process.argv[4] === 'measure'
 mkdirSync(OUT, { recursive: true })
-const CLOSE = process.argv[4] === 'close'
-const SIZES = MEASURE || CLOSE ? [[412, 915, true]] : [[412, 915, true], [915, 412, true], [1440, 900, false]].filter((s) => !process.env.ONLY || process.env.ONLY.split(',').includes(String(s[0])))
+const CLOSE = process.argv[4] === 'close', GLOW = process.argv[4] === 'glow'
+const SIZES = MEASURE || CLOSE || GLOW ? [[412, 915, true]] : [[412, 915, true], [915, 412, true], [1440, 900, false]].filter((s) => !process.env.ONLY || process.env.ONLY.split(',').includes(String(s[0])))
 const problems = []
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
 
@@ -38,8 +40,9 @@ if (process.argv[4] === 'icon') {
 }
 
 for (const [w, h, touch] of SIZES) {
-  const ctx = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
+  const ctx = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch, deviceScaleFactor: GLOW ? 2 : 1 })
   await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
+  if (process.env.BLOOM) await ctx.route(/worldBloom\.tsx/, async (r) => { const res = await r.fetch(), was = await res.text(), now = was.replace(/intensity:\s*2\.6/, `intensity: ${process.env.BLOOM}`); if (now === was) problems.push('the bloom was not found'); await r.fulfill({ response: res, body: now }) })
   await ctx.routeWebSocket((u) => !/localhost|127\.0\.0\.1/.test(u.toString()), (ws) => { ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1].id, false, 'blocked: local'])) }) })
   const sk = new Uint8Array(32).fill(7), pk = getPublicKey(sk) // one identity, so every size stands on the same ground
   let page = null
@@ -76,7 +79,7 @@ for (const [w, h, touch] of SIZES) {
   const shot = (n) => page.screenshot({ timeout: 150_000, path: `${OUT}/${w}x${h}-${n}.png` })
   const need = (ok, what) => { if (!ok) problems.push(`${w}: ${what}`) }
   await start()
-  if (!MEASURE && !CLOSE) {
+  if (!MEASURE && !CLOSE && !GLOW) {
     // 1. The toast, as the hundredth is placed.
     await page.evaluate((pk) => { for (let i = 0; i < 100; i++) m.mining.noteMining({ type: 'charge' }, pk) }, pk)
     const came = await page.waitForFunction((pk) => m.bp.useBlueprints.getState().cards.some((c) => c.rowKey === `${pk}/game:quarry-charge-plus`), pk, { timeout: 60_000 }).then(() => true, () => false)
@@ -102,21 +105,26 @@ for (const [w, h, touch] of SIZES) {
   // 3. A level floor to stand on: the first layer with nothing but ground for thirteen under it, all over it cleared.
   const top = await page.evaluate(async () => {
     const T = m.terrain.useTerrain, s = m.terrain.terrainSession, wait = (ms) => new Promise((ok) => setTimeout(ok, ms))
-    const T0 = window.base[1]
-    let best = null
-    for (const down of [0, 1]) {
-      window.base = [window.base[0], T0 - 32 * down, window.base[2]]
-      const slot = s.world.slotAtCs(...window.cell(1, 1, 1))
-      if (!slot) continue
-      if (!slot.surveyed) { await T.getState().survey(slot.key); for (let i = 0; i < 40 && !(slot.surveyed && slot.blocks); i++) await wait(250) }
-      const full = []
-      for (let y = 0; y < 32; y++) { let n = 0; for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) if (s.world.blockCs(...window.cell(x, y, z)) !== m.blocks.EMPTY) n++; full[y] = n / 1024 }
-      for (let y = 19; y >= 13; y--) { const worst = Math.min(...full.slice(y - 13, y + 1)); if (!best || worst > best.worst + 0.02) best = { down, y, worst } }
-      if (best && best.worst > 0.97) break
+    // Of every chunk loaded round you, the one with the fullest fourteen layers; deeper is looked at too.
+    const look = () => {
+      let best = null
+      for (const sl of s.world.slots) {
+        if (!sl.blocks) continue
+        const at = sl.off.map((v) => 32 * v), full = []
+        for (let y = 0; y < 32; y++) { let n = 0; for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) if (s.world.blockCs(at[0] + x, at[1] + y, at[2] + z) !== m.blocks.EMPTY) n++; full[y] = n / 1024 }
+        for (let y = 19; y >= 13; y--) { const worst = Math.min(...full.slice(y - 13, y + 1)); if (!best || worst > best.worst + 0.02) best = { at, y, worst } }
+      }
+      return best
     }
-    window.base = [window.base[0], T0 - 32 * best.down, window.base[2]]
+    let best = look()
+    for (let i = 0; i < 6 && best.worst < 0.97; i++) { window.base = best.at; window.go(16, 16, 16); await wait(2500); const next = look(); if (next.worst <= best.worst) { window.base = [best.at[0], best.at[1] - 32, best.at[2]]; window.go(16, 16, 16); await wait(2500); const deep = look(); if (deep.worst > best.worst) best = deep; else break } else best = next }
+    window.base = best.at
+    window.go(16, best.y + 3, 3)
+    await wait(2500)
+    // What stands over it goes too, a chunk up.
+    for (const up of [0, 32]) { const slot = s.world.slotAtCs(...window.cell(1, 1 + up, 1)); if (slot && !slot.surveyed) { await T.getState().survey(slot.key); for (let i = 0; i < 40 && !(slot.surveyed && slot.blocks); i++) await wait(250) } }
     const cells = []
-    for (let y = best.y + 1; y < 32 * (1 + best.down); y++) for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) cells.push(window.cell(x, y, z))
+    for (let y = best.y + 1; y < 50; y++) for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) cells.push(window.cell(x, y, z))
     T.getState().blast(cells)
     m.walk.useWalk.getState().setGravity(false)
     window.go(16, best.y + 3, 3)
@@ -128,9 +136,34 @@ for (const [w, h, touch] of SIZES) {
   console.log(w, 'floor', JSON.stringify(await page.evaluate(() => window.best)))
   const choose = (id) => page.evaluate((id) => { const T = m.terrain.useTerrain, bar = T.getState().inventory.hotbar; T.getState().selectSlot(id === null ? bar.lastIndexOf(0) : bar.indexOf(m.db[id])) }, id)
   const face = (x, y, z) => page.evaluate((d) => m.look.faceWalkToward({ x: d[0], y: d[1], z: d[2] }), [x, y, z])
-  const quiet = () => page.evaluate(() => { m.unlock.useBlueprintUnlock.setState({ queue: [] }); m.terrain.useTerrain.setState({ message: null }) })
+  const quiet = () => page.evaluate(() => { m.terrain.useTerrain.setState({ sheet: false }); m.unlock.useBlueprintUnlock.setState({ queue: [] }); m.terrain.useTerrain.setState({ message: null }) })
   await page.waitForTimeout(2500)
-  if (CLOSE) {
+  /** A compile's prize of each kind, side by side on the floor. */
+  const toys = (x1, x2, z) => page.evaluate(([top, pk, x1, x2, z]) => {
+    const o = m.terrain.terrainSession.world.origin, plane = m.terrain.terrainSession.plane
+    const toy = (x, tool, name) => { const c = window.cell(x, top + 1, z); return { rowKey: `${pk}/shot/${tool}`, owner: pk, prize: { type: 'tool', tool, count: 7 }, name, maker: 'game', lookup: tool, at: { x: String(o.x + BigInt(c[0])), y: String(o.y + BigInt(c[1])), z: String(o.z + BigInt(c[2])), plane }, made: Date.now() } }
+    m.bp.useBlueprints.setState({ toys: [toy(x1, 'quarry-charge-plus', 'Quarry Charge+'), toy(x2, 'quarry-charge', 'The Quarry Charge')] })
+  }, [top, pk, x1, x2, z])
+  /** One of each burning, held `ms` into the fuse (no fuse runs, so neither goes off); null: gone. */
+  const burning = (x1, x2, z, ms) => page.evaluate(([top, x1, x2, z, ms]) => {
+    clearInterval(window.hold)
+    const Q = m.quarry.useQuarry, s = m.terrain.terrainSession, o = s.world.origin
+    if (ms === null) { Q.setState({ charges: [] }); return }
+    const one = (id, x, kind) => { const c = window.cell(x, top + 1, z), at = { x: o.x + BigInt(c[0]), y: o.y + BigInt(c[1]), z: o.z + BigInt(c[2]) }; return { id, kind, far: [1, -1, 1], key: `shot${id}`, owner: s.owner, plane: s.plane, ...at, armedWall: Date.now(), from: at, armedAt: performance.now() - ms } }
+    const list = [one(90001, x1, 'plus'), one(90002, x2, 'charge')]
+    Q.setState({ owner: s.owner, charges: list })
+    // Its moment held: the same objects, their start moved on with the clock.
+    window.hold = setInterval(() => { for (const c of list) c.armedAt = performance.now() - ms }, 8)
+  }, [top, x1, x2, z, ms])
+  if (GLOW) {
+    await quiet(); await choose('QUARRY_PLUS_ID'); await face(0, 0.25, 1); await page.waitForTimeout(3000); await quiet(); await shot('hand-plus')
+    await choose('QUARRY_ID'); await page.waitForTimeout(1500); await shot('hand-charge')
+    await choose(null); await page.evaluate((top) => window.go(15, top + 1, 8), top); await toys(15, 16, 10); await face(0.2, -0.25, 1); await page.waitForTimeout(3500); await quiet(); await shot('rest')
+    await page.evaluate(() => m.bp.useBlueprints.setState({ toys: [] }))
+    // Between two beeps, on a beep, and near the end.
+    for (const ms of [600, 1060, 9300]) { await burning(15, 16, 10, ms); await page.waitForTimeout(1500); await shot(`armed-${ms}`) }
+    await burning(0, 0, 0, null)
+  } else if (CLOSE) {
     // Every block counted: standing in the box, floating, or carried.
     const AT = [12, top - 6, 16], where = await page.evaluate(() => { const o = m.terrain.terrainSession.world.origin; return [o.x + BigInt(window.base[0]), o.y + BigInt(window.base[1]), o.z + BigInt(window.base[2])].map(String) })
     const count = () => page.evaluate((at) => {
@@ -169,30 +202,26 @@ for (const [w, h, touch] of SIZES) {
     console.log('opened again', JSON.stringify(last)); need(last.all === first.all && last.floats === 0, 'the walk was not kept')
   } else if (!MEASURE) {
     // The hand with each kind, looking a little up so no ghost stands in the way.
-    await face(0, 0.25, 1); await choose('QUARRY_PLUS_ID'); await page.waitForTimeout(2500); await quiet(); await page.waitForTimeout(400)
+    await face(0, 0.25, 1); await choose('QUARRY_PLUS_ID'); await quiet(); await page.waitForTimeout(3000); await quiet(); await page.waitForTimeout(400)
     await shot('4-hotbar-and-hand')
     await choose('QUARRY_ID'); await page.waitForTimeout(1500); await shot('4-hand-of-a-quarry-charge')
     await choose('QUARRY_PLUS_ID')
-    await page.evaluate(() => m.terrain.useTerrain.setState({ sheet: true })); await page.evaluate(() => m.bag.useBagOpen.setState({ tab: 'resources' })); await page.waitForTimeout(1200)
+    await page.evaluate(() => { m.terrain.useTerrain.setState({ sheet: true }); m.bag.useBagOpen.setState({ tab: 'resources' }) }); await page.waitForTimeout(1200)
     await shot('5-bag')
     await page.evaluate(() => m.terrain.useTerrain.setState({ sheet: false })); await choose(null); await page.waitForTimeout(500)
     // At rest: a compile's prize of each, side by side on the floor.
-    await page.evaluate(([top, pk]) => {
-      const o = m.terrain.terrainSession.world.origin, plane = m.terrain.terrainSession.plane
-      const toy = (x, tool, name) => { const c = window.cell(x, top + 1, 11); return { rowKey: `${pk}/shot/${tool}`, owner: pk, prize: { type: 'tool', tool, count: 7 }, name, maker: 'game', lookup: tool, at: { x: String(o.x + BigInt(c[0])), y: String(o.y + BigInt(c[1])), z: String(o.z + BigInt(c[2])), plane }, made: Date.now() } }
-      m.bp.useBlueprints.setState({ toys: [toy(15, 'quarry-charge-plus', 'Quarry Charge+'), toy(17, 'quarry-charge', 'The Quarry Charge')] })
-      window.go(16, top + 2, 7)
-    }, [top, pk])
+    await toys(15, 17, 9); await page.evaluate((top) => window.go(16, top + 1, 6), top)
     await face(0, -0.3, 1); await page.waitForTimeout(3500); await quiet(); await page.waitForTimeout(400)
     await shot('6-at-rest')
     await page.evaluate(() => m.bp.useBlueprints.setState({ toys: [] }))
-    // 4. One of each placed ahead, burning.
+    for (const ms of [600, 9300]) { await burning(15, 17, 9, ms); await page.waitForTimeout(1500); await shot(`7-burning-${ms}`) }
+    await burning(0, 0, 0, null)
+    // 4. One of each placed ahead, and their fuses run.
     const placed = await page.evaluate((top) => {
       const Q = m.quarry.useQuarry
-      return { ok: [Q.getState().arm(window.cell(15, top + 1, 10), 'plus'), Q.getState().arm(window.cell(17, top + 1, 10), 'charge')], far: Q.getState().charges.map((c) => [c.kind, c.far]) }
+      return { ok: [Q.getState().arm(window.cell(15, top + 1, 9), 'plus'), Q.getState().arm(window.cell(17, top + 1, 9), 'charge')], far: Q.getState().charges.map((c) => [c.kind, c.far]) }
     }, top)
     console.log(w, 'placed', JSON.stringify(placed)); need(placed.far.length === 2, 'the charges were not placed')
-    await page.waitForTimeout(900); await shot('7-armed'); await page.waitForTimeout(3500); await shot('7-armed-later')
     await page.waitForFunction(() => m.quarry.useQuarry.getState().charges.length === 0, null, { timeout: 60_000 }).catch(() => problems.push(`${w}: they never went off`))
     await shot('8-just-after')
     const left = await page.evaluate(() => ({ drops: m.quarry.useQuarry.getState().drops.length, blocks: m.quarry.useQuarry.getState().drops.reduce((n, d) => n + m.q.dropBlocks(d), 0) }))

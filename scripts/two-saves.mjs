@@ -39,7 +39,7 @@ async function device(name) {
       const tx = real.apply(this, a)
       if (a[1] === 'readwrite') {
         what.set(tx, new Set())
-        tx.addEventListener('complete', () => { for (const x of what.get(tx)) { w.__at[x] ??= performance.now(); if (w.__freeze === x && (x === 'count' ? !w.__at.change : x === 'change' ? !w.__at.row && !w.__at.count : !w.__at.count)) for (;;); } })
+        tx.addEventListener('complete', () => { for (const x of what.get(tx)) { w.__at[x] ??= performance.now(); if (w.__freeze === x && (x === 'count' ? !w.__at.change : x === 'change' ? !w.__at.count : !w.__at.count)) for (;;); } })
       }
       return tx
     }
@@ -163,14 +163,14 @@ for (let k = 0; k < KILLS; k++) for (const how of ['mine', 'place']) {
   const a = list[how][next[how]++]
   if (!a) continue
   const was = await at(p2, a)
-  const went = doOne(p2, a, how, 1500, 'count').then((r) => r, () => 'gone')
+  const went = doOne(p2, a, how, 1500, process.env.FREEZE ?? 'count').then((r) => r, () => 'gone')
   await new Promise((r) => setTimeout(r, 900))
   const cdp = await two.ctx.newCDPSession(p2).catch(() => null)
   const answered = await Promise.race([went, new Promise((r) => setTimeout(() => r('frozen'), 50))])
   cdp?.send('Page.crash').catch(() => {}); await new Promise((r) => setTimeout(r, 1500)); await Promise.race([p2.close().catch(() => {}), new Promise((r) => setTimeout(r, 5000))])
   p2 = await open(two)
   const now = await at(p2, a), off = now.bag + +(now.block === GLOW) - was.bag - +(was.block === GLOW)
-  say(`GONE ${how}, page gone once the count was stored and the block not: ${answered === 'frozen' ? 'happened' : 'not sure it happened'} | before ${JSON.stringify(was)} after ${JSON.stringify(now)} ${off === 0 ? 'kept' : off > 0 ? 'ONE TOO MANY' : 'LOST'}`)
+  say(`GONE ${how}, page gone once the ${process.env.FREEZE ?? 'count'} was stored: ${answered === 'frozen' ? 'happened' : 'not sure it happened'} | before ${JSON.stringify(was)} after ${JSON.stringify(now)} ${off === 0 ? 'kept' : off > 0 ? 'ONE TOO MANY' : 'LOST'}`)
 }
 await two.ctx.close()
 process.exit(0)

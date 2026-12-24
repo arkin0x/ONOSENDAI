@@ -296,9 +296,9 @@ function storedFor(me: string, D: InventoryDeps): InventoryLocal | null {
   return local
 }
 /**
- * Another tab changed the record: the whole bag shown again from it, once what is running now (a change being saved) is
- * done. A change made here shows only the kinds it touched as the record says, and the rest would stay as they were
- * until a reload.
+ * Another tab changed the record: the whole bag shown again from it, a moment later (a change being saved may finish
+ * before or after; either way each kind ends as the record says). A change made here shows only the kinds it touched as
+ * the record says, and the rest would stay as they were until a reload.
  */
 function heard(me: string): void {
   if (hearing.has(me)) return

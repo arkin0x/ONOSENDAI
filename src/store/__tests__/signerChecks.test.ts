@@ -12,7 +12,7 @@
  * switch back to the same identity.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { storage, checked } = vi.hoisted(() => {
   const m = new Map<string, string>()
@@ -129,6 +129,10 @@ async function boot(): Promise<typeof import('../useCyberspace')['useCyberspace'
   const { useCyberspace } = await import('../useCyberspace')
   return useCyberspace.getState
 }
+
+// The app is loaded once before the first test, in time of its own: a test's limit is for what it tests. Nothing is
+// stored yet, so this copy checks no signature of the chain; each boot loads a fresh one.
+beforeAll(async () => { await import('../useCyberspace') }, 60_000)
 
 describe('a stored chain is checked once a session (review of #236, item 2)', () => {
   beforeEach(() => { ext.spoil = false })

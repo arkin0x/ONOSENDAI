@@ -1,11 +1,11 @@
 /**
- * coachOverMenu.test.tsx - on an upright phone the tutorial's card never lies on the open menu (2026-12-22: it lay on TV).
+ * coachOverMenu.test.tsx - on a phone, upright or on its side, the tutorial's card never lies on the open menu (2026-12-22: it lay on TV).
  *
  * - the card folds while the menu is open and unfolds as it shuts, unless the player folded it;
  * - on a step about the menu it stays open, at the foot;
  * - its folded bar pressed over the menu shuts the menu and shows the words, and NEXT on it the next step's;
  * - a menu a step left open shuts as the next card comes; one the player opened stays while steps move on by themselves;
- * - on a wide or sideways screen nothing changes.
+ * - on a wide screen, whose menu stands at the sides, nothing changes.
  * Where the boxes really stand is measured by scripts/tutorial-walk-shots.mjs MENU=1. No network.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -33,7 +33,7 @@ vi.mock('../../lib/relay', async (importOriginal) => ({
   relaySet: () => ['wss://relay.test'],
 }))
 vi.mock('react-dom', async (importOriginal) => ({ ...(await importOriginal<typeof import('react-dom')>()), createPortal: (el: unknown) => el }))
-vi.mock('../../hooks/useCover', () => ({ useCover: () => () => undefined }))
+vi.mock('../../hooks/useCover', async (orig) => ({ ...(await orig<typeof import('../../hooks/useCover')>()), useCover: () => () => undefined }))
 vi.mock('../../hooks/useEscape', () => ({ useEscape: () => undefined }))
 vi.mock('../../hooks/useProfile', () => ({ useProfile: () => null }))
 
@@ -57,25 +57,28 @@ function App(): JSX.Element {
   return <TutorialCoach />
 }
 
-let upright = true
+let narrow = true
 let card: Mounted | null = null
 const vars = new Map<string, string>()
+/** What stands at the foot of the screen. */
+let docked: unknown[] = []
 /** Every element's box: the test's elements are plain records (test/elementRoot.ts), so it is lent to them all, unlisted. */
 const BOX = { top: 8, bottom: 208, left: 8, right: 382, width: 374, height: 200 }
 beforeEach(() => {
-  upright = true
+  narrow = true
+  docked = []
   vars.clear()
   localStorage.clear()
   Object.defineProperty(Object.prototype, 'getBoundingClientRect', { configurable: true, enumerable: false, writable: true, value: () => BOX })
   const listens = { addEventListener: () => undefined, removeEventListener: () => undefined }
-  vi.stubGlobal('window', { ...listens, setTimeout, clearTimeout, setInterval, clearInterval, innerWidth: 390, innerHeight: 844, matchMedia: (q: string) => ({ ...listens, matches: q === MENU_UNDER_CARD && upright }) })
+  vi.stubGlobal('window', { ...listens, setTimeout, clearTimeout, setInterval, clearInterval, innerWidth: 390, innerHeight: 844, matchMedia: (q: string) => ({ ...listens, matches: q === MENU_UNDER_CARD && narrow }) })
   vi.stubGlobal('document', {
     ...listens,
     body: { nodeType: 1, appendChild: () => undefined },
     documentElement: { style: { setProperty: (k: string, v: string) => { vars.set(k, v) }, removeProperty: (k: string) => { vars.delete(k) } } },
     createElement: () => ({ style: {}, remove: () => undefined }),
     querySelector: () => null,
-    querySelectorAll: () => [],
+    querySelectorAll: (q: string) => (q.includes('.terrain-hotbar') ? docked : []),
   })
   vi.stubGlobal('getComputedStyle', () => ({ paddingTop: '0px', paddingBottom: '0px' }))
   vi.stubGlobal('MutationObserver', class { observe(): void {} disconnect(): void {} })
@@ -92,7 +95,7 @@ afterEach(async () => {
 
 const cards = TUTORIAL_SCRIPT.steps.filter((s) => !s.modal)
 
-describe('the card over the menu of an upright phone', () => {
+describe('the card over the menu of a phone', () => {
   it.each(cards.map((s) => s.id))('%s: never open over the menu, and open again as it shuts', async (id) => {
     at(id)
     card = await mount(<App />)
@@ -107,6 +110,14 @@ describe('the card over the menu of an upright phone', () => {
     await menu(false)
     expect(folded(card)).toBe(false)
     expect(vars.size).toBe(0)
+  })
+
+  it.each([['hidden under it: the card is at the very foot', false, '208px'], ['in sight: the card stands on it', true, '352px']])('the hotbar %s', async (_, seen, foot) => {
+    docked = [{ checkVisibility: () => seen, getBoundingClientRect: () => ({ top: 700, bottom: 830, left: 0, right: 390, width: 390, height: 130 }) }]
+    at('agents')
+    card = await mount(<App />)
+    await menu(true)
+    expect(vars.get('--menu-foot')).toBe(foot)
   })
 
   it('its folded bar pressed over the menu shuts the menu and shows the words', async () => {
@@ -174,8 +185,8 @@ describe('the card over the menu of an upright phone', () => {
     expect(folded(card)).toBe(false)
   })
 
-  it('a wide or sideways screen is as it was', async () => {
-    upright = false
+  it('a wide screen is as it was', async () => {
+    narrow = false
     at('city')
     card = await mount(<App />)
     await menu(true)

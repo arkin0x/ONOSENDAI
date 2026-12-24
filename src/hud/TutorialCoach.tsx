@@ -9,7 +9,7 @@
  * reads SKIP while a step waits, and the X is SKIP TUTORIAL, on every step.
  * No keys of its own: the player's keys are the scene's (WASD, Space).
  *
- * On an upright phone the open menu is the whole screen, and the card lay on what is in it (TV, 2026-12-22). So while
+ * On a phone the open menu is the whole screen, and the card lay on what is in it (TV, 2026-12-22). So while
  * the menu is open the card folds, and unfolds as the menu shuts, unless the player folded it; on a step about the menu
  * it stays open, at the foot. Either way the menu has the rest of the screen and scrolls there, so nothing in it is
  * ever under the card.
@@ -23,7 +23,7 @@ import { useWorkshop } from '../store/useWorkshop'
 import { useShip } from '../store/useShip'
 import { useCyberspace } from '../store/useCyberspace'
 import { useDemo } from '../store/useDemo'
-import { useCover } from '../hooks/useCover'
+import { unseen, useCover } from '../hooks/useCover'
 import { useEscape } from '../hooks/useEscape'
 import { setMenuOpen, useMenuIsOpen } from '../hooks/useMenuOpen'
 import { CaptionText, useCoachOffsets } from './DemoCoach'
@@ -116,32 +116,36 @@ function safeArea(): { top: number; bottom: number } {
   return area
 }
 
-/** How far up from the screen's foot a coach there sits: above the safe area, and above whatever is docked there under it. */
-function footInset(coach: DOMRect, safeBottom: number): number {
+/**
+ * How far up from the screen's foot a coach there sits: above the safe area, and above whatever is docked there under it.
+ * `overMenu`: only what is in sight counts. The hotbar and the pad keep their boxes, hidden, under a phone's open menu.
+ */
+function footInset(coach: DOMRect, safeBottom: number, overMenu = false): number {
   const vh = window.innerHeight
   let inset = COACH_GAP + safeBottom
-  for (const el of document.querySelectorAll(DOCKED_AT_FOOT)) {
+  for (const el of document.querySelectorAll<HTMLElement>(DOCKED_AT_FOOT)) {
+    if (overMenu && unseen(el)) continue
     const r = el.getBoundingClientRect()
     if (r.width > 0 && r.height > 0 && r.bottom > vh / 2 && r.left < coach.right && coach.left < r.right) inset = Math.max(inset, vh - r.top + COACH_GAP)
   }
   return inset
 }
 
-/** Whether the menu is open and is the whole screen, upright (MENU_UNDER_CARD). */
+/** Whether the menu is open and is the whole screen (MENU_UNDER_CARD). */
 function useMenuUnderCard(): boolean {
   // Open but not drawn while a friend is watched, and in the newcomer view before the menu is shown (App.tsx showPanels).
   const open = useMenuIsOpen((s) => s.open && s.toggleable)
   const query = (): MediaQueryList | undefined => (typeof window === 'undefined' ? undefined : window.matchMedia?.(MENU_UNDER_CARD))
-  const [upright, setUpright] = useState(() => query()?.matches === true)
+  const [stacked, setStacked] = useState(() => query()?.matches === true)
   useEffect(() => {
     const mq = query()
     if (!mq?.addEventListener) return
-    const on = (): void => setUpright(mq.matches)
+    const on = (): void => setStacked(mq.matches)
     on()
     mq.addEventListener('change', on)
     return () => mq.removeEventListener('change', on)
   }, [])
-  return open && upright
+  return open && stacked
 }
 
 /** The nearest ancestor of `el` that scrolls it up and down: a phone's menu (.hud), a desktop column (.hud__col). */
@@ -177,7 +181,7 @@ export function TutorialCoach(): JSX.Element | null {
   const ref = useRef<HTMLDivElement | null>(null)
   // Top, or the foot while the top would cover the menu panel the step points at (below).
   const [placed, setSpot] = useState<CoachSpot>(AT_TOP)
-  // Over an upright phone's open menu (above): at the foot on a step about the menu, else folded at the top.
+  // Over a phone's open menu (above): at the foot on a step about the menu, else folded at the top.
   const underCard = useMenuUnderCard()
   const overMenu = underCard && shown && !modal
   const atFoot = overMenu && pointsIntoMenu(step)
@@ -200,7 +204,7 @@ export function TutorialCoach(): JSX.Element | null {
     const put = (): void => {
       const r = el.getBoundingClientRect()
       if (atFoot) {
-        const bottom = footInset(r, safe.bottom)
+        const bottom = footInset(r, safe.bottom, true)
         setFootBottom(bottom)
         root.style.setProperty('--menu-foot', `${Math.ceil(bottom + r.height)}px`)
       } else root.style.setProperty('--menu-top', `${Math.ceil(r.bottom)}px`)
@@ -271,7 +275,7 @@ export function TutorialCoach(): JSX.Element | null {
       for (const el of inPanel) ro?.observe(el)
       const c = coach.getBoundingClientRect()
       const vh = window.innerHeight
-      const bottomInset = footInset(c, safe.bottom)
+      const bottomInset = footInset(c, safe.bottom, atFoot)
       const scroller = scrollerOf(inPanel[0])
       const index = useTutorial.getState().index
       const canScroll = scroller !== null && scrolledFor.current !== index
@@ -304,7 +308,13 @@ export function TutorialCoach(): JSX.Element | null {
     // pulse; marking again puts it back, and finds nothing to change after.
     mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] })
     // A turn of the phone changes the safe area: read again (outside place, whose probe the observer would see).
-    const resized = (): void => { safe = safeArea(); update() }
+    // Turned, the menu is another length: what the step points at is scrolled to again.
+    let wide = window.innerWidth
+    const resized = (): void => {
+      safe = safeArea()
+      if (window.innerWidth !== wide) { wide = window.innerWidth; scrolledFor.current = -1 }
+      update()
+    }
     window.addEventListener('resize', resized)
     document.addEventListener('scroll', update, { capture: true, passive: true })
     return () => {

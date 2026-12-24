@@ -1198,6 +1198,182 @@ describe('a tab that waited for its turn asks the relays again once it has it', 
   }, 40_000)
 })
 
+describe('a full disk is not a fork: a chain is said to have forked only when two moves from one place may be out', () => {
+  const FORKED = 'CHAIN MAY HAVE FORKED'
+  /** A tab that was told to wait tries again some seconds later. */
+  const LATER = { timeout: 12_000, interval: 50 }
+  /** Both tabs signed from one head with no room to save. A sent `x`; B was told to wait and never sent `y`. No note of `x` can be read. */
+  async function oneSent(): Promise<{ a: Tab; b: Tab; x: string; y: string; room: () => void }> {
+    const all = webLocks()
+    vi.stubGlobal('navigator', { locks: all.tab().locks })
+    const { a, b, x, y, room } = await twoLines(1, 1)
+    goLive(a)
+    await vi.waitFor(() => expect(a.S().published[x[0]]).toBe('ok'), SOON)
+    hooks.late = (k, v) => k.startsWith(oldKey(me.pk)) && (k.includes(x[0]) || v.includes(`"id":"${x[0]}"`))
+    vi.stubGlobal('navigator', { locks: all.tab().locks })
+    goLive(b)
+    await tick(500)
+    expect(sent).toContain(x[0])
+    expect(sent).not.toContain(y[0])
+    return { a, b, x: x[0], y: y[0], room }
+  }
+  const save = async (t: Tab): Promise<void> => { saveAnAnswer(t); await t.rows.chainRowsSettled(); await tick(100) }
+
+  it('the move that waited loses to the one that went out: it is set aside, and the tab moves on', async () => {
+    const { a, b, x, y, room } = await oneSent()
+    room()
+    await save(a)
+    await save(b)
+    await vi.waitFor(() => expect(b.S().prevEventId).toBe(x), SOON)
+    expect(b.rows.chainHeld(me.pk)).toBe(false)
+    expect(b.toast()?.label).not.toBe(FORKED)
+    expect(await asideIds(b)).toContain(y)
+    b.store.useCyberspace.setState({ proof: { ...b.S().proof, status: 'idle', message: null } })
+    const next = await signMove(b)
+    await vi.waitFor(() => expect(sent).toContain(next), LATER)
+    expect(sent).not.toContain(y)
+  }, 30_000)
+
+  it('the move that waited is saved first: the one that went out goes on, in its tab and in the rows', async () => {
+    const { a, b, x, y, room } = await oneSent()
+    relays.answer = [eventOf(a, x)]
+    room()
+    // B is gone before it has asked the relays, and its move is in the rows.
+    b.store.useCyberspace.setState({ live: false })
+    await save(b)
+    expect(await rowIds()).toContain(y)
+    // A reads its own notes, whatever B could not.
+    hooks.late = null
+    await save(a)
+    await vi.waitFor(async () => expect(await rowIds()).toEqual([...me.chain.map((e) => e.id), x]), SOON)
+    expect(a.S().prevEventId).toBe(x)
+    expect(a.rows.chainHeld(me.pk)).toBe(false)
+    expect(a.toast()?.label).not.toBe(FORKED)
+    expect(await asideIds(a)).toContain(y)
+    const next = await signMove(a)
+    await vi.waitFor(() => expect(sent).toContain(next), LATER)
+    expect(sent).not.toContain(y)
+  }, 30_000)
+
+  it.each(['the first saves first', 'the second saves first'])('both went out: it is still shown (%s)', async (order) => {
+    // No Web Locks and no note that can be read: nothing stops the second.
+    const { a, b, x, y, room } = await twoLines(1, 1)
+    goLive(a)
+    await vi.waitFor(() => expect(sent).toContain(x[0]), SOON)
+    hooks.late = (k, v) => k.startsWith(oldKey(me.pk)) && (k.includes(x[0]) || v.includes(`"id":"${x[0]}"`))
+    goLive(b)
+    await vi.waitFor(() => expect(sent).toContain(y[0]), SOON)
+    relays.answer = [eventOf(a, x[0]), eventOf(b, y[0])]
+    room()
+    const [first, second] = order === 'the first saves first' ? [a, b] : [b, a]
+    await save(first)
+    await save(second)
+    await vi.waitFor(() => expect(second.rows.chainHeld(me.pk) || second.S().actions()[0].fork !== undefined).toBe(true), SOON)
+    const before = sent.length
+    second.S().publishNow()
+    await tick(300)
+    expect(sent.length).toBe(before)
+  }, 30_000)
+
+  it.each([['never arrived', false], ['arrived after all', true]] as const)('a move handed over without an answer, that %s, against one the relays have', async (_, arrived) => {
+    // No Web Locks and no note that can be read: nothing stops the second.
+    const { a, b, x, y, room } = await twoLines(1, 1)
+    saveAnAnswer(a)
+    saveAnAnswer(b)
+    relays.ok = false
+    goLive(a)
+    await vi.waitFor(() => expect(sent).toContain(x[0]), SOON)
+    await tick(200)
+    expect(a.S().published[x[0]]).not.toBe('ok')
+    hooks.late = (k, v) => k.startsWith(oldKey(me.pk)) && (k.includes(x[0]) || v.includes(`"id":"${x[0]}"`))
+    relays.ok = true
+    goLive(b)
+    await vi.waitFor(() => expect(b.S().published[y[0]]).toBe('ok'), SOON)
+    relays.answer = arrived ? [eventOf(a, x[0]), eventOf(b, y[0])] : [eventOf(b, y[0])]
+    // What A tried until the choice is made is all of it.
+    a.store.useCyberspace.setState({ live: false })
+    const tries = sent.filter((id) => id === x[0]).length
+    room()
+    await save(b)
+    // A reads its own notes, whatever B could not.
+    hooks.late = null
+    await save(a)
+    if (arrived) {
+      await vi.waitFor(() => expect(a.rows.chainHeld(me.pk) || a.S().actions()[0].fork !== undefined).toBe(true), LATER)
+      return
+    }
+    await vi.waitFor(() => expect(a.S().prevEventId).toBe(y[0]), LATER)
+    expect(a.rows.chainHeld(me.pk)).toBe(false)
+    expect(a.toast()?.label).not.toBe(FORKED)
+    await vi.waitFor(async () => expect(await asideIds(a)).toContain(x[0]), SOON)
+    a.store.useCyberspace.setState({ proof: { ...a.S().proof, status: 'idle', message: null } })
+    goLive(a)
+    const next = await signMove(a)
+    await vi.waitFor(() => expect(sent).toContain(next), LATER)
+    expect(sent.filter((id) => id === x[0])).toHaveLength(tries)
+  }, 30_000)
+
+  it.each([
+    ['answered, against one that never went out', true, false],
+    ['handed over and never arrived, against one the relays have', false, true],
+    ['answered, against one the relays have too', true, true],
+  ] as const)('no room for a note either: a move %s', async (_, arrived, other) => {
+    // localStorage takes no new record from the first move on, and no Web Locks.
+    hooks.beforeSet = (k) => { if (localStorage.getItem(k) === null) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError') }
+    const { a, b, x: [x], y: [y], room } = await twoLines(1, 1)
+    saveAnAnswer(a)
+    saveAnAnswer(b)
+    relays.ok = arrived
+    goLive(a)
+    await vi.waitFor(() => expect(sent).toContain(x), SOON)
+    await tick(200)
+    a.store.useCyberspace.setState({ live: false })
+    relays.ok = true
+    if (other) {
+      goLive(b)
+      await vi.waitFor(() => expect(b.S().published[y]).toBe('ok'), SOON)
+      b.store.useCyberspace.setState({ live: false })
+    }
+    relays.answer = [...(arrived ? [eventOf(a, x)] : []), ...(other ? [eventOf(b, y)] : [])]
+    room()
+    saveAnAnswer(b)
+    await b.rows.chainRowsSettled()
+    // Looked at once: the other tab may answer it by itself.
+    expect(await rowIds()).toContain(y)
+    await save(a)
+    if (arrived && other) {
+      await vi.waitFor(() => expect(a.rows.chainHeld(me.pk) || a.S().actions()[0].fork !== undefined).toBe(true), LATER)
+      return
+    }
+    const [goes, aside] = arrived ? [x, y] : [y, x]
+    // Neither is lost: one goes on, in the rows too, and the other is set aside.
+    await vi.waitFor(async () => expect(await asideIds(a)).toContain(aside), SOON)
+    await vi.waitFor(async () => expect((await rowIds()).at(-1)).toBe(goes), SOON)
+    expect(a.S().prevEventId).toBe(goes)
+    expect(a.S().chainConflict).toBeNull()
+    expect(a.rows.chainHeld(me.pk)).toBe(false)
+    expect(a.toast()?.label).not.toBe(FORKED)
+  }, 30_000)
+
+  it('one tab alone never says so, with room, without, and with room again', async () => {
+    vi.stubGlobal('navigator', { locks: webLocks().tab().locks })
+    const a = await openTab()
+    const room = noRoomForMoves(me)
+    goLive(a)
+    const moves: string[] = []
+    for (let i = 0; i < 3; i++) moves.push(await signMove(a, i % 2 ? 'y' : 'x'))
+    await a.rows.chainRowsSettled()
+    await vi.waitFor(() => expect(sent).toEqual(expect.arrayContaining(moves)), SOON)
+    room()
+    await save(a)
+    moves.push(await signMove(a))
+    await a.rows.chainRowsSettled()
+    expect(a.rows.chainHeld(me.pk)).toBe(false)
+    expect(a.toast()?.label).not.toBe(FORKED)
+    expect(await rowIds()).toEqual([...me.chain.map((e) => e.id), ...moves])
+  }, 30_000)
+})
+
 describe('a line that was set aside is never sent', () => {
   /** `b` still has its line in hand, unsent, when another tab's load sets it aside. */
   async function setAsideUnderIt(): Promise<{ b: Tab; c: Tab; x: string[]; y: string[]; room: () => void }> {

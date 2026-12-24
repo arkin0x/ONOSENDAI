@@ -94,6 +94,7 @@ afterEach(() => {
   useTerrain.setState({ active: false, inventory: emptyInventory() })
   useMouseLock.setState(useMouseLock.getInitialState())
   saveGravity(false)
+  useWalk.setState({ hardGravity: false })
   useTutorial.setState({ script: TUTORIAL_SCRIPT })
 })
 
@@ -147,6 +148,27 @@ describe('gravity', () => {
     expect(gravityChoice()).toBe(true)
     useCyberspace.setState({ walking: false })
     out()
+    expect(useWalk.getState().gravity).toBe(true)
+  })
+
+  it.each([['gravity on before the tutorial', true, false], ['gravity on, Hard Mode', true, true], ['gravity off before it', false, false]])('%s, switched on in the seat on a card that holds it, then started again: held as you get out, no fall', async (_, before, hardGravity) => {
+    saveGravity(before)
+    useWalk.setState({ gravity: before, hardGravity })
+    runOf([plain('one', { holdsGravity: true }), plain('two', { holdsGravity: true }), plain('three')])
+    tut().next()
+    await sit()
+    // The player's own switch, as the key and the button press it.
+    useWalk.getState().setGravity(true)
+    expect(gravityChoice()).toBe(true)
+    tut().start({ restart: true })
+    expect(seated()).toBe(null)
+    expect([useWalk.getState().gravity, useWalk.getState().falling]).toEqual([false, false])
+    await settle()
+    expect([useWalk.getState().gravity, useWalk.getState().falling]).toEqual([false, false])
+    // Their choice is kept, and is back on the first card that holds nothing.
+    expect(loadGravity()).toBe(true)
+    out()
+    tut().goTo('three')
     expect(useWalk.getState().gravity).toBe(true)
   })
 

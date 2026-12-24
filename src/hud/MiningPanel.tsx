@@ -32,6 +32,7 @@ import { WRITE_EVERY_MS, isDirty, localFor, miningRecordFor, nudgeMining, useMin
 import { currentStreak, dayNumber, daysActive, longestStreak, rarestMined, topMined, totalsOf } from '../lib/miningRecord'
 import { blockKind, blockName } from '../lib/terrain/blocks'
 import { tileUrl } from '../lib/terrain/tiles'
+import { SLOT_ON_TINT, materialTint } from '../lib/materials/materialTints'
 import { Explanation } from './Explanation'
 
 /** How many of the kinds mined most are shown. */
@@ -67,8 +68,10 @@ export function syncedWords(ms: number, now: number): string {
 function Swatch({ id, size = 22 }: { id: number; size?: number }): JSX.Element {
   const k = blockKind(id)
   const url = k ? tileUrl(k) : ''
-  const style = { '--sw-face': k?.color ?? 'transparent', '--sw-edge': k?.edge ?? 'transparent', width: size, height: size, ...(url ? { backgroundImage: `url(${url})` } : {}) } as CSSProperties
-  return <span className={`terrain-swatch${k?.glow ? ' terrain-swatch--glow' : ''}`} style={style} aria-hidden />
+  // A crafted material: the real piece's picture, clear behind, on its tint (lib/materials/materialTints.ts) or plain.
+  const tint = k ? materialTint(k.id) : null
+  const style = { '--sw-face': tint ? (SLOT_ON_TINT ? tint.face : 'transparent') : k?.color ?? 'transparent', '--sw-edge': tint?.edge ?? k?.edge ?? 'transparent', width: size, height: size, ...(url ? { backgroundImage: `url(${url})` } : {}) } as CSSProperties
+  return <span className={`terrain-swatch${k?.glow ? ' terrain-swatch--glow' : ''}${tint ? ` terrain-swatch--piece${SLOT_ON_TINT ? ' is-tinted' : ''}` : ''}`} style={style} aria-hidden />
 }
 
 /** The foot's words: whether the stats are synced, kept here, or failed to sync, and what to know about it. */

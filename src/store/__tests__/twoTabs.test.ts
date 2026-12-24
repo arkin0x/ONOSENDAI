@@ -104,11 +104,13 @@ async function tab(disk: Disk, stored = true) {
   const close = async (): Promise<void> => {
     await share.flush('test')
     await T().exit()
-    await vi.waitFor(() => expect(terrain.terrainSession?.pending.size ?? 0).toBe(0), { timeout: 20_000 })
+    // With no storage they wait for it, as long as the page is open.
+    if (stored) await vi.waitFor(() => expect(terrain.terrainSession?.pending.size ?? 0).toBe(0), { timeout: 20_000 })
     await sync.syncInventory().catch(() => {})
     await sync.inventorySettled()
     await new Promise((r) => setTimeout(r, 60))
     sync.resetInventorySync()
+    if (!stored) terrain.setTerrainSession(null)
   }
   open.push(close)
   const w = s.world, quarry = await import('../useQuarry'), smash = await import('../../lib/blueprint/smashRun'), { makeDrop } = await import('../../lib/terrain/quarry')
@@ -706,7 +708,7 @@ describe('one tab, whatever its storage does', () => {
     const t = await tab(newDisk(), false)
     for (const c of [A, B, C, D]) if (t.at(c)) t.mine(c)
     t.T().carry(64, 3 - t.held(64))
-    expect(t.terrain.alreadyTaken(plays(t))).toBeNull()
+    expect((await t.terrain.alreadyTaken(plays(t))!).size).toBe(0)
     expect([t.at(A), t.at(B), t.at(C), t.held(64)]).toEqual([0, 0, 0, 0])
   }, 120_000)
 })

@@ -1,15 +1,16 @@
 /**
  * featsPanel.test.tsx - FEATS in the Bag's BADGES (hud/FeatsPanel.tsx): the other list behind the two headings'
- * switch, a row a feat with its tier points, what counts and the number now; nothing earned shown dimmed; no CLAIM.
+ * switch, a row a feat with its rank (a bar of one segment a tier, and "RANK 2 OF 3"), what counts and the number now;
+ * nothing earned shown dimmed; no CLAIM.
  */
 
 import { afterEach, describe, expect, it } from 'vitest'
 import { mount, settled, textOf, type Host, type Mounted } from '../../test/elementRoot'
 import { BagBadges, useBadgesUnseen } from '../BadgesPanel'
-import { FeatsList, featCount } from '../FeatsPanel'
+import { FeatsList, featCount, featRank } from '../FeatsPanel'
 import { keepBadgesScroll, showBadgesView, useBadgesView } from '../badgesView'
 import { FEATS, NO_FEATS, NO_NUMBERS, type FeatFacts, type FeatProgress } from '../../lib/feats/feats'
-import { FEAT_LIT, featArtUrl } from '../../lib/feats/featArt'
+import { featArtUrl } from '../../lib/feats/featArt'
 import { useFeats } from '../../store/useFeats'
 import { useLadder } from '../../store/useLadder'
 import { useCyberspace } from '../../store/useCyberspace'
@@ -30,6 +31,8 @@ const inside = (h: Host, name: string): Host[] => {
   walk(h)
   return out
 }
+/** A row's rank bar: one entry a segment, true where it is lit. */
+const segments = (h: Host): boolean[] => inside(h, 'survey-meter__cell').map((c) => String(c.props.className).split(/\s+/).includes('is-on'))
 let open: Mounted | null = null
 const show = async (el: JSX.Element): Promise<Mounted> => { open = await mount(el); return open }
 
@@ -64,13 +67,41 @@ describe('FEATS in the Bag', () => {
     expect(String(salvo.props.className)).toContain('feats__row--earned')
     expect(textOf(salvo)).toContain('1,240 / 10,000')
     expect(textOf(salvo)).toContain(new Date(1_797_090_000 * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }))
-    const points = m.all().filter((h) => h.type === 'polygon')
-    // Four points on SALVO, two of them lit; a feat with one tier draws none.
-    const lit = points.filter((h) => h.props.fill === FEAT_LIT)
-    expect(lit).toHaveLength(2)
-    expect(inside(row(m, 'full-band'), 'feats__points')).toHaveLength(0)
+    // SALVO has four tiers, two of them earned: four segments, two lit, and the words.
+    expect(segments(salvo)).toEqual([true, true, false, false])
+    expect(textOf(salvo)).toContain('RANK 2 OF 4')
+    // A feat with one tier: one segment.
+    expect(segments(row(m, 'full-band'))).toEqual([true])
+    expect(textOf(row(m, 'full-band'))).toContain('RANK 1 OF 1')
+    // The tier points over the picture are gone: the bar says it.
+    expect(m.all().filter((h) => h.type === 'polygon')).toHaveLength(0)
     expect(textOf(row(m, 'full-band'))).toContain('7')
-    expect(textOf(row(m, 'full-band'))).not.toContain('/')
+    expect(textOf(inside(row(m, 'full-band'), 'feats__count')[0])).toBe('7')
+  })
+  it('the rank: one segment a tier, the earned ones lit, and "RANK n OF m" on every row', async () => {
+    // Not started, part of the way, and every tier.
+    at({ ...NO_FEATS, earned: { 'demolition:1': 5, 'demolition:2': 6, 'chain:1': 5, 'chain:2': 6, 'chain:3': 7 } }, { stats: { charges: 300 } })
+    const m = await show(<FeatsList />)
+    expect(withClass(m, 'feats__rank')).toHaveLength(12)
+    for (const f of FEATS) expect(segments(row(m, f.id)), f.id).toHaveLength(f.tiers.length)
+    expect(segments(row(m, 'hoard'))).toEqual([false, false, false])
+    expect(textOf(inside(row(m, 'hoard'), 'feats__rankword')[0])).toBe('RANK 0 OF 3')
+    expect(segments(row(m, 'demolition'))).toEqual([true, true, false])
+    expect(textOf(inside(row(m, 'demolition'), 'feats__rankword')[0])).toBe('RANK 2 OF 3')
+    expect(segments(row(m, 'chain'))).toEqual([true, true, true])
+    expect(textOf(inside(row(m, 'chain'), 'feats__rankword')[0])).toBe('RANK 3 OF 3')
+    expect(segments(row(m, 'full-band'))).toEqual([false])
+    expect(textOf(inside(row(m, 'full-band'), 'feats__rankword')[0])).toBe('RANK 0 OF 1')
+    // Every tier earned is its own state, for the row's look.
+    expect(String(row(m, 'chain').props.className)).toContain('feats__row--complete')
+    expect(String(row(m, 'demolition').props.className)).not.toContain('feats__row--complete')
+  })
+  it('featRank: the words', () => {
+    const salvo = FEATS.find((f) => f.id === 'salvo')!
+    const band = FEATS.find((f) => f.id === 'full-band')!
+    expect(featRank(salvo, 0)).toBe('RANK 0 OF 4')
+    expect(featRank(salvo, 4)).toBe('RANK 4 OF 4')
+    expect(featRank(band, 1)).toBe('RANK 1 OF 1')
   })
   it('a tier once earned stays shown when the number has fallen, and the number runs toward the tier after it', async () => {
     at({ ...NO_FEATS, earned: { 'hoard:1': 5 } }, { n: { ...NO_NUMBERS, hoard: 10000 } })

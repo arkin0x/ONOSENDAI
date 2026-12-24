@@ -76,7 +76,7 @@ afterEach(() => { vi.restoreAllMocks(); setMiningDeps(null) })
 /** One placed in the ground near you and set off; its box, and how many blocks it took. */
 const CENTRE: Cell = [14, 10, 14]
 async function blast(): Promise<{ box: Cell[]; took: number }> {
-  expect(Q().arm(CENTRE, 'plus')).toBe(true)
+  expect(Q().arm(CENTRE, undefined, 'plus')).toBe(true)
   const c = Q().charges[0], box = blastCells(CENTRE, boxOf(c)), took = solid(box.filter(inChunk))
   await Q().detonate(c.id)
   return { box, took }
@@ -129,7 +129,7 @@ describe('the blast', () => {
   })
 
   it('a page closed as it burns: the next one has it with the same box, wherever you stand', async () => {
-    expect(Q().arm(CENTRE, 'plus')).toBe(true)
+    expect(Q().arm(CENTRE, undefined, 'plus')).toBe(true)
     const { far, key } = Q().charges[0], stood = { ...HEAD }
     expect(far).toEqual([-1, -1, -1])
     const db = await openTerrainDb()

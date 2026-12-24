@@ -26,14 +26,24 @@ export interface KeptShare {
   dirty: boolean
   explicit: number[]
   carried: number[]
+  taken: Taken[]
+  knew: Array<[cell: number, value: number]>
   n: number
 }
+export type Taken = [cell: number, value: number, at: number]
+/** A block taken before the relay had answered: its cell, what was shown, and what the cell gives if that was not yours. */
+export type Owed = [cell: number, shown: number, instead: number]
+/** Kept from before this was noted: what was known of the cells waiting to go out cannot be told. */
+export const KNEW_NOT: [number, number] = [-1, 0]
+const numbers = <T extends number[]>(v: unknown, n: number): T[] => (Array.isArray(v) ? v.filter((t): t is T => Array.isArray(t) && t.length === n && t.every((x) => Number.isInteger(x))) : [])
+export const owedList = (v: unknown): Owed[] => numbers<Owed>(v, 3)
+export const owedRowKey = (owner: string, chunk: string): string => `${owner}|owed|${chunk}`
 export const shareRowKey = (owner: string, chunk: string): string => `${owner}|share|${chunk}`
 
 const cellList = (v: unknown): number[] => (Array.isArray(v) ? v.filter((c): c is number => Number.isInteger(c) && (c as number) >= 0 && (c as number) < CELLS) : [])
 export function keptShare(v: unknown): KeptShare {
   const r = (v ?? {}) as Partial<KeptShare>
-  return { dirty: r.dirty === true, explicit: cellList(r.explicit), carried: cellList(r.carried), n: Number.isSafeInteger(r.n) ? r.n as number : 0 }
+  return { dirty: r.dirty === true, explicit: cellList(r.explicit), carried: cellList(r.carried), taken: numbers<Taken>(r.taken, 3), knew: r.dirty === true && r.knew === undefined ? [KNEW_NOT] : numbers<[number, number]>(r.knew, 2), n: Number.isSafeInteger(r.n) ? r.n as number : 0 }
 }
 
 /** A layer row with its writer's mark, so a tab knows whether it is the one it read. */
@@ -51,6 +61,10 @@ export interface CellEdit {
   explicit?: boolean
   /** Whether it is one after the change, from whether it was before (terrainShare.ts explicitAfter); absent where nothing is shared. */
   explicitAfter?: (was: boolean) => boolean
+  /** Owed for what it took, once your other devices were heard (terrainShare.ts settleOwed): written with it. */
+  owe?: Owed
+  /** What is remembered of the cell once it is stored, and never without it: what your other devices said of it (null: nothing), and what was taken out of it. */
+  noted?: { theirs: number | null; taken: Taken | null; /** When they last said so (Unix seconds). */ at?: number }
   /** Asked as it is written: false refuses it, whatever is stored. */
   allowed?: () => boolean
   /** The group it is one of: one refused refuses all of it, in every chunk. */
@@ -59,7 +73,32 @@ export interface CellEdit {
   also?: (meta: IDBObjectStore) => void
   /** Its batch's own rows for what is stored of it: `put` gets the places (`place`) of all this chunk's that were, in the same step. */
   rows?: { put: (meta: IDBObjectStore, places: readonly number[]) => void; place: number }
+  /** The row its whole batch goes in with, the same object in each of its changes. */
+  spends?: StepRow
 }
+/**
+ * A row spent in the very step that first stores something of a batch (a charge, by its blast). `take` is given what
+ * the row holds then: what it holds after, or null when it is not there to spend, and nothing of the batch goes in.
+ */
+export interface StepRow {
+  key: string
+  take: (value: unknown) => { next: unknown } | null
+  /** Spent, and stored so: what is left of its batch goes in without it. */
+  spent?: boolean
+}
+/** What a stored change does to what is kept of its chunk for sharing: the same over the row in storage and over the one a tab holds. */
+export function noteEdit(e: CellEdit, to: { explicit: Set<number>; carried: Set<number>; taken: Map<number, Taken>; knew: Map<number, number> }): void {
+  if (!e.explicitAfter) return
+  if (e.explicitAfter(to.explicit.has(e.cell))) to.explicit.add(e.cell)
+  else to.explicit.delete(e.cell)
+  to.carried.delete(e.cell)
+  if (!e.noted) return
+  if (e.noted.theirs !== null) to.knew.set(e.cell, e.noted.theirs)
+  else to.knew.delete(e.cell)
+  if (e.noted.taken && !keepsTaken(to.taken.get(e.cell), e.noted.taken, e.noted.theirs)) to.taken.set(e.cell, e.noted.taken)
+}
+/** Whether what was noted as taken from another device of yours outlives this change, which knew nothing of their word: forgotten, their block would stand again. */
+export const keepsTaken = (had: Taken | undefined, taken: Taken, theirs: number | null): boolean => !!had && theirs === null && had[1] !== taken[1]
 export interface ChunkEdits {
   chunk: string
   /** The chunk's ground as the tab drew it, at its revision; null when it is not known, and then nothing is refused. */
@@ -101,17 +140,18 @@ function layerCells(layer: Layer | undefined, over: BaseGround): ((cell: number)
  * Changes in these chunks into the log, in one transaction with the check that each cell is still what the tab took it
  * for. The transaction is asked for before this returns, so a page going away has it queued. `changes` is asked once
  * its turn has come: every write before it has ended by then, and what one failed to store goes in with these.
+ * `bag` is asked last, with the changes that go in, to write what they did to the bag in the same step.
  */
-export function writeEdits(db: IDBDatabase, owner: string, chunks: readonly string[], changes: () => readonly ChunkEdits[], t: number): Promise<EditsKept> {
+export function writeEdits(db: IDBDatabase, owner: string, chunks: readonly string[], changes: () => readonly ChunkEdits[], t: number, bag?: (meta: IDBObjectStore, stored: ReadonlySet<CellEdit>) => void): Promise<EditsKept> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction([OPS, LAYERS, META], 'readwrite')
     const ops = tx.objectStore(OPS), layers = tx.objectStore(LAYERS), meta = tx.objectStore(META)
     const out: EditsKept = { refused: new Map(), chunks: new Map() }
     const last = ops.openCursor(IDBKeyRange.bound(`${owner}|`, `${owner}|~`), 'prev')
-    const asked = chunks.map((chunk) => ({ log: ops.index(BY_OWNER_CHUNK).getAll([owner, chunk]), layer: layers.get(chunkRowKey(owner, chunk)), share: meta.get(shareRowKey(owner, chunk)) }))
+    const asked = chunks.map((chunk) => ({ owed: meta.get(owedRowKey(owner, chunk)), log: ops.index(BY_OWNER_CHUNK).getAll([owner, chunk]), layer: layers.get(chunkRowKey(owner, chunk)), share: meta.get(shareRowKey(owner, chunk)) }))
     const wrote = new Set<string>()
-    const decide = (): void => {
-      const list = changes()
+    const spending: StepRow[] = []
+    const decide = (list: readonly ChunkEdits[], unspent: ReadonlySet<StepRow>): void => {
       const top = last.result?.value as OpRow | undefined
       let seq = Number.isInteger(top?.seq) ? (top as OpRow).seq : 0
       const plan = ({ chunk, ground, revision, edits }: ChunkEdits, i: number, not: ReadonlySet<number>) => {
@@ -121,25 +161,28 @@ export function writeEdits(db: IDBDatabase, owner: string, chunks: readonly stri
         const under = ground ? layerCells(row?.layer, revision) : null
         const now = new Map(log.map((o) => [o.cell, o.id]))
         const explicit = new Set(share.explicit), carried = new Set(share.carried)
-        const no = new Set<number>(), rows: OpRow[] = []
+        const taken = new Map(share.taken.map((t) => [t[0], t])), knew = new Map(share.knew)
+        const no = new Set<number>(), rows: OpRow[] = [], owe: Owed[] = []
         let shared = false
         edits.forEach((e, k) => {
-          if (e.group !== undefined && not.has(e.group)) { no.add(k); return }
+          if ((e.group !== undefined && not.has(e.group)) || (e.spends && unspent.has(e.spends))) { no.add(k); return }
           const said = now.has(e.cell) ? now.get(e.cell) : under?.(e.cell)
           const stored = said === undefined ? e.before : said ?? ground?.[e.cell]
           // A cell carried in from another key's layer (terrainShare.ts applyCarried) is yours without being in the layer.
           const same = !ground || !under || carried.has(e.cell) || (stored === e.before && (e.explicit === undefined || e.explicit === explicit.has(e.cell)))
-          if (!same || e.allowed?.() === false) { no.add(k); return }
+          // A block of another device of yours this one had taken already, their word of it no newer than that: only drawn there still.
+          const got = e.noted?.taken, had = got && got[1] === e.noted!.theirs && e.before !== got[1] ? taken.get(e.cell) : undefined
+          const again = !!had && had[1] === got![1] && e.noted!.at !== undefined && had[2] >= e.noted!.at
+          if (!same || again || e.allowed?.() === false) { no.add(k); return }
           now.set(e.cell, e.id)
+          if (e.owe) owe.push(e.owe)
           if (e.explicitAfter) {
             shared = true
-            if (e.explicitAfter(explicit.has(e.cell))) explicit.add(e.cell)
-            else explicit.delete(e.cell)
-            carried.delete(e.cell)
+            noteEdit(e, { explicit, carried, taken, knew })
           }
           rows.push({ rowKey: '', owner, chunk, seq: 0, cell: e.cell, id: e.id, t })
         })
-        return { chunk, log, row, share, no, rows, next: shared ? { dirty: true, explicit: [...explicit], carried: [...carried], n: share.n + 1 } : { ...share, n: share.n + 1 } }
+        return { chunk, log, row, share, no, rows, owe, next: shared ? { ...share, dirty: true, explicit: [...explicit], carried: [...carried], taken: [...taken.values()], knew: [...knew], n: share.n + 1 } : { ...share, n: share.n + 1 } }
       }
       const not = new Set<number>()
       let plans = list.map((l, i) => plan(l, i, not))
@@ -149,22 +192,44 @@ export function writeEdits(db: IDBDatabase, owner: string, chunks: readonly stri
         if (not.size === had) break
         plans = list.map((l, i) => plan(l, i, not))
       }
-      for (const p of plans) {
+      for (const [i, p] of plans.entries()) {
         for (const r of p.rows) { r.seq = ++seq; r.rowKey = opKey(owner, seq); ops.put(r) }
-        list[plans.indexOf(p)].edits.forEach((e, k) => { if (!p.no.has(k)) e.also?.(meta) })
+        list[i].edits.forEach((e, k) => { if (!p.no.has(k)) e.also?.(meta) })
         const batches = new Map<NonNullable<CellEdit['rows']>['put'], number[]>()
-        list[plans.indexOf(p)].edits.forEach((e, k) => { if (e.rows && !p.no.has(k)) { const l = batches.get(e.rows.put); if (l) l.push(e.rows.place); else batches.set(e.rows.put, [e.rows.place]) } })
+        list[i].edits.forEach((e, k) => { if (e.rows && !p.no.has(k)) { const l = batches.get(e.rows.put); if (l) l.push(e.rows.place); else batches.set(e.rows.put, [e.rows.place]) } })
         for (const [put, places] of batches) put(meta, places)
         if (p.rows.length) { wrote.add(p.chunk); meta.put({ key: shareRowKey(owner, p.chunk), value: p.next }) }
+        if (p.owe.length) meta.put({ key: owedRowKey(owner, p.chunk), value: [...owedList((asked[i].owed.result as { value?: unknown } | undefined)?.value), ...p.owe] })
         out.refused.set(p.chunk, p.no)
         out.chunks.set(p.chunk, { ops: [...p.log, ...p.rows], stamp: stampOf(p.row), share: p.rows.length ? p.next : p.share })
       }
+      bag?.(meta, new Set(plans.flatMap((p, i) => list[i].edits.filter((_, k) => !p.no.has(k)))))
     }
+    // What each batch goes in with is read first, once it is known which batches these are.
+    const begin = (): void => {
+      const list = changes()
+      const asks = [...new Set(list.flatMap((c) => c.edits.flatMap((e) => (e.spends && !e.spends.spent ? [e.spends] : []))))]
+      if (!asks.length) { decide(list, new Set()); return }
+      const rows = new Map([...new Set(asks.map((a) => a.key))].map((key) => [key, meta.get(key)] as const))
+      ;[...rows.values()][rows.size - 1].onsuccess = () => tried(() => {
+        const now = new Map([...rows].map(([key, r]) => [key, (r.result as { value?: unknown } | undefined)?.value]))
+        const none = new Set<StepRow>()
+        for (const a of asks) {
+          const got = a.take(now.get(a.key))
+          if (!got) { none.add(a); continue }
+          now.set(a.key, got.next)
+          meta.put({ key: a.key, value: got.next })
+          spending.push(a)
+        }
+        decide(list, none)
+      })
+    }
+    const tried = (f: () => void): void => { try { f() } catch (e) { fault = e; tx.abort() } }
     // Requests answer in the order they were made: at the last one, all are read.
     const end = asked.length ? asked[asked.length - 1].share : last
-    end.onsuccess = () => { try { decide() } catch (e) { fault = e; tx.abort() } }
     let fault: unknown = null
-    tx.oncomplete = () => { for (const chunk of out.refused.keys()) if (wrote.has(chunk)) postChunkNote(owner, chunk); resolve(out) }
+    end.onsuccess = () => tried(begin)
+    tx.oncomplete = () => { for (const a of spending) a.spent = true; for (const chunk of out.refused.keys()) if (wrote.has(chunk)) postChunkNote(owner, chunk); resolve(out) }
     tx.onerror = tx.onabort = () => reject(fault ?? tx.error ?? new Error('IndexedDB write failed'))
   })
 }
@@ -255,14 +320,14 @@ interface Published { createdAt: number }
  * version another tab sent beside it, leaves the chunk waiting to go out again. Returns the row as it now stands.
  */
 export function mergeRow<P extends Published>(
-  db: IDBDatabase, owner: string, chunk: string, was: Pick<KeptShare, 'explicit' | 'carried'>, row: Pick<KeptShare, 'dirty' | 'explicit' | 'carried'>,
+  db: IDBDatabase, owner: string, chunk: string, was: Omit<KeptShare, 'dirty' | 'n'>, row: Omit<KeptShare, 'n'>,
   pub: { key: string; row: P } | null, published?: number,
-): Promise<{ share: KeptShare; pub: P | null }> {
+): Promise<{ share: KeptShare; pub: P | null; took: number[] }> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction([META], 'readwrite')
     const meta = tx.objectStore(META)
     const mine = meta.get(shareRowKey(owner, chunk)), theirs = pub ? meta.get(pub.key) : mine
-    let out: { share: KeptShare; pub: P | null } = { share: keptShare(null), pub: null }
+    let out: { share: KeptShare; pub: P | null; took: number[] } = { share: keptShare(null), pub: null, took: [] }
     theirs.onsuccess = () => {
       const kept = keptShare((mine.result as { value?: unknown } | undefined)?.value)
       const list = (now: number[], a: number[], b: number[]): number[] => {
@@ -271,13 +336,22 @@ export function mergeRow<P extends Published>(
         for (const c of before) if (!after.has(c)) set.delete(c)
         return [...set]
       }
+      const said = <T extends number[]>(now: T[], a: T[], b: T[]): T[] => {
+        const before = new Map(a.map((t) => [t[0], String(t)])), after = new Set(b.map((t) => t[0])), map = new Map(now.map((t) => [t[0], t]))
+        for (const t of b) if (before.get(t[0]) !== String(t)) map.set(t[0], t)
+        // Only what this tab had itself: what another noted of the cell since stays.
+        for (const [c, t] of before) if (!after.has(c) && String(map.get(c)) === t) map.delete(c)
+        return [...map.values()]
+      }
+      const had = new Map(kept.taken.map((t) => [t[0], t[1]])), knewOf = new Map(was.taken.map((t) => [t[0], t[1]]))
+      const took = row.taken.filter(([c, v]) => knewOf.get(c) !== v && had.get(c) !== v).map(([c]) => c)
       const sent = pub ? (theirs.result as { value?: P } | undefined)?.value ?? null : null
       const older = !!pub && !!sent && sent.createdAt >= pub.row.createdAt && published !== undefined
       const dirty = published === undefined ? row.dirty || kept.dirty : older || kept.n !== published
-      const share: KeptShare = { dirty, explicit: list(kept.explicit, was.explicit, row.explicit), carried: list(kept.carried, was.carried, row.carried), n: kept.n }
+      const share: KeptShare = { dirty, explicit: list(kept.explicit, was.explicit, row.explicit), carried: list(kept.carried, was.carried, row.carried), taken: said(kept.taken, was.taken, row.taken), knew: said(kept.knew, was.knew, row.knew), n: kept.n }
       meta.put({ key: shareRowKey(owner, chunk), value: share })
       if (pub && !(sent && sent.createdAt > pub.row.createdAt) && !older) meta.put({ key: pub.key, value: pub.row })
-      out = { share, pub: pub ? (older || (sent && sent.createdAt > pub.row.createdAt) ? sent : pub.row) : null }
+      out = { share, took, pub: pub ? (older || (sent && sent.createdAt > pub.row.createdAt) ? sent : pub.row) : null }
     }
     tx.oncomplete = () => resolve(out)
     tx.onerror = tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write failed'))

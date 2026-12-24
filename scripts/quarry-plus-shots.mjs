@@ -30,7 +30,7 @@ if (process.argv[4] === 'icon') {
   const base = URL.replace(/\/$/, ''), page = await (await browser.newContext({ viewport: { width: 900, height: 900 }, deviceScaleFactor: 1 })).newPage()
   page.on('pageerror', (e) => console.log('page error', e.message))
   await page.route(`${base}/__icon?*`, (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><html><body><script type="module">import R from "/@react-refresh"; R.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => (t) => t; window.__vite_plugin_react_preamble_installed__ = true</script><script type="module" src="/scripts/swarm-pod-icon.entry.tsx"></script></body></html>' }))
-  for (const [model, dir, k] of [['quarry-charge-plus', '0.35,0.4,1', 0.8], ['quarry-charge-plus', '0.6,0.55,1', 0.8], ['quarry-charge-plus', '0.9,0.35,0.9', 0.8], ['quarry-charge-plus', '0,0.6,1', 0.8], ['quarry-charge', '0.35,0.4,1', 0.8]]) {
+  for (const [model, dir, k] of [['quarry-charge-plus', '0.35,0.4,1', 0.95], ['quarry-charge-plus', '0.6,0.55,1', 0.95], ['quarry-charge', '0.35,0.4,1', 0.8]]) {
     await page.goto(`${base}/__icon?model=${model}&dir=${dir}&k=${k}&size=160`)
     await page.waitForFunction(() => typeof window.__icon === 'string' || window.__err, null, { timeout: 120_000 })
     const url = await page.evaluate(() => { if (window.__err) throw new Error(window.__err); return window.__icon })
@@ -266,7 +266,7 @@ for (const [w, h, touch] of SIZES) {
     // 4. One of each placed ahead, and their fuses run.
     const placed = await page.evaluate((top) => {
       const Q = m.quarry.useQuarry
-      return { ok: [Q.getState().arm(window.cell(15, top + 1, 9), 'plus'), Q.getState().arm(window.cell(17, top + 1, 9), 'charge')], far: Q.getState().charges.map((c) => [c.kind, c.far]) }
+      return { ok: [Q.getState().arm(window.cell(15, top + 1, 9), undefined, 'plus'), Q.getState().arm(window.cell(17, top + 1, 9), undefined, 'charge')], far: Q.getState().charges.map((c) => [c.kind, c.far]) }
     }, top)
     console.log(w, 'placed', JSON.stringify(placed)); need(placed.far.length === 2, 'the charges were not placed')
     await page.waitForFunction(() => m.quarry.useQuarry.getState().charges.length === 0, null, { timeout: 60_000 }).catch(() => problems.push(`${w}: they never went off`))
@@ -286,7 +286,7 @@ for (const [w, h, touch] of SIZES) {
       const out = []
       for (const [a, kind] of [[9, 'plus'], [25, 'charge']]) {
         const n = m.q.dropBlocks, before = Q.getState().drops.length
-        Q.getState().arm(tall ? window.cell(16, top + 1, a) : window.cell(a, top + 1, 16), kind)
+        Q.getState().arm(tall ? window.cell(16, top + 1, a) : window.cell(a, top + 1, 16), undefined, kind)
         const c = Q.getState().charges.at(-1); await Q.getState().detonate(c.id)
         const made = Q.getState().drops.slice(before); out.push([kind, c.far, made.length, made.reduce((k, d) => k + n(d), 0)])
       }
@@ -340,7 +340,7 @@ for (const [w, h, touch] of SIZES) {
         const Q = m.quarry.useQuarry, s = m.terrain.terrainSession
         const calm = window.frames_.slice(-20).reduce((a, b) => a + b, 0) / 20
         window.frames_.length = 0
-        Q.getState().arm(window.cell(...at), kind)
+        Q.getState().arm(window.cell(...at), undefined, kind)
         const c = Q.getState().charges.at(-1), n0 = Q.getState().drops.length
         window.long.length = 0
         const box = m.q.boxOf(c), centre = window.cell(...at)

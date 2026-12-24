@@ -236,6 +236,11 @@ function flip(): void { useInventorySync.setState((s) => ({ flips: s.flips + 1 }
 // -- this device's side --------------------------------------------------------
 
 type Change = (l: InventoryLocal) => InventoryLocal
+/** A change of the bag that came with one in the world (a block, a drop, a charge): `waits` until that one is stored. */
+export interface Tied { waits: () => boolean }
+/** What each such change is tied to. Shown at once, it is stored, and sent, only once it waits no more: a page gone before that has neither. */
+const tiedTo = new WeakMap<Change, Tied>()
+const waits = (f: Change): boolean => tiedTo.get(f)?.waits() ?? false
 
 function fresh(): InventoryLocal {
   return { v: 1, device: newDeviceId(), rec: emptyRecord(), migrated: false, restored: false, real: 0, syncedReal: 0, own: 0, syncedOwn: 0, ownTried: 0, triedAt: 0, syncedAt: 0, wroteAt: 0 }
@@ -264,9 +269,9 @@ const unstored = new Map<string, InventoryLocal>()
 const pending = new Map<string, Change[]>()
 /** The stored record with them applied, while it and they are the same. */
 const view = new Map<string, { base: InventoryLocal; n: number; local: InventoryLocal }>()
-/** The text a store has just put down and how many of the waiting changes are in it, until they leave `pending`: a read
+/** The text a store has just put down and which of the waiting changes are in it, until they leave `pending`: a read
  *  between the two never counts them twice. */
-const landing = new Map<string, { raw: string; n: number }>()
+const landing = new Map<string, { raw: string; in: ReadonlySet<Change> }>()
 /** Each identity's stores, one after another. */
 const chains = new Map<string, Promise<unknown>>()
 
@@ -288,11 +293,27 @@ function baseFor(me: string, D: InventoryDeps): InventoryLocal {
   return u
 }
 
+/** This tab's changes that are not in the stored record. */
+function notIn(me: string): Change[] | undefined {
+  const landed = landing.get(me), list = pending.get(me)
+  return landed && landed.raw === stored.get(me)?.raw ? list?.filter((f) => !landed.in.has(f)) : list
+}
+/** The same without the changes that still wait (Tied): what may leave this device. */
+function readyFor(me: string, D: InventoryDeps): InventoryLocal {
+  const base = baseFor(me, D)
+  return (notIn(me) ?? []).filter((f) => !waits(f)).reduce((l, f) => f(l), base)
+}
+/** What some changes were tied to is stored, or never will be: they are stored now, and sent. */
+export function untied(me: string): void {
+  if (!pending.get(me)?.some((f) => tiedTo.has(f) && !waits(f))) return
+  void change(me, (l) => l)
+  if (useInventorySync.getState().enabled && me === deps.self() && isDirty(me)) schedule()
+}
+
 /** This identity's side: the stored record with this tab's changes not stored yet applied. The third argument is kept for callers; nothing is stored by reading. */
 export function localFor(me: string, D: InventoryDeps = deps, _create = true): InventoryLocal {
   const base = baseFor(me, D)
-  const landed = landing.get(me)
-  const list = pending.get(me)?.slice(landed && landed.raw === stored.get(me)?.raw ? landed.n : 0)
+  const list = notIn(me)
   if (!list?.length) return base
   const v = view.get(me)
   if (v && v.base === base && v.n === list.length) return v.local
@@ -315,13 +336,15 @@ function change(me: string, f: Change, D: InventoryDeps = deps): Promise<void> {
   const held = soon.get(me)
   if (held) { clearTimeout(held.timer); soon.delete(me) }
   const run = async (): Promise<void> => {
+    // Its block is not stored yet: it goes in when that is (untied).
+    if (waits(f)) return
     const seen = stored.get(me)?.raw ?? null
     let other = false
     let unread: string | null = null
     const fallback = baseFor(me, D)
-    // Every change still waiting (a store that failed before, and this one), applied to the record as stored now.
-    const upto = list.indexOf(f) + 1
-    const todo = list.slice(0, upto)
+    // Every change still waiting (a store that failed before, and this one), applied to the record as stored now, but
+    // for those whose block is not stored yet (Tied).
+    const todo = list.slice(0, list.indexOf(f) + 1).filter((g) => !waits(g))
     await D.update(recordKey(me), (raw) => {
       other = raw !== seen
       const read = parse(raw)
@@ -329,11 +352,12 @@ function change(me: string, f: Change, D: InventoryDeps = deps): Promise<void> {
       if (raw && !read) unread = raw
       const start = read ?? (raw === null ? { ...fallback } : fresh())
       const next = JSON.stringify(todo.reduce((l, g) => g(l), start))
-      landing.set(me, { raw: next, n: upto })
+      landing.set(me, { raw: next, in: new Set(todo) })
       return next
     })
     if (unread) try { D.storage?.setItem(`${recordKey(me)}:unread:${D.now()}`, unread) } catch { /* full */ }
-    list.splice(0, upto)
+    const done = new Set(todo)
+    list.splice(0, list.length, ...list.filter((g) => !done.has(g)))
     landing.delete(me)
     unstored.delete(me)
     view.delete(me)
@@ -515,10 +539,10 @@ function withOwn(l: InventoryLocal, inv: Inventory): Inventory {
  * recorded as this device's gains and spends, and the inventory to keep back,
  * what it touched shown as the record's totals (a debt shows 0), carrying
  * this device's entry. Before this device migrated (a field kept in memory
- * only), it records and keeps `next` as it is. `salvaged` are the picked up
+ * only), it records and keeps `next` as it is. `tied`: what it waits for before it is stored. `salvaged` are the picked up
  * blocks that count toward the next Salvage recipe (lib/salvage/salvage.ts).
  */
-export function noteInventory(owner: string, prev: Inventory, next: Inventory, salvaged: readonly SalvagedAt[] = []): Inventory {
+export function noteInventory(owner: string, prev: Inventory, next: Inventory, salvaged: readonly SalvagedAt[] = [], tied?: Tied): Inventory {
   const D = deps
   if (!isPubkey(owner)) return next
   const delta = deltaOf(prev, next)
@@ -530,6 +554,7 @@ export function noteInventory(owner: string, prev: Inventory, next: Inventory, s
     const add = salvaged.length ? salvageAdds(l.rec, l.device, owner, salvaged) : {}
     return recordInto(l, Object.keys(add).length ? { ...delta, add: { ...delta.add, ...add } } : delta, nowS, undefined, prize)
   }
+  if (tied) tiedTo.set(f, tied)
   // A barrage's spends wait for their batch, and so does an ordinary change while one waits (a strike's drops picked
   // up): one store a SPEND_BATCH_MS at most. The Compiler, a pod, charges or missiles gained are stored at once.
   if (onlyMissileSpend(delta) || (!important && !prize && batching(owner, D))) changeSoon(owner, f, D)
@@ -787,8 +812,8 @@ async function syncOnce(D: InventoryDeps, write: boolean, throttled: boolean): P
   // Every other device's numbers, folded in, into the record as stored: a change made meanwhile, here or in another tab, is in it.
   const before = localFor(me, D)
   await change(me, mergeIn(remote.rec, D.now()), D)
-  let local = localFor(me, D)
-  if (!sameRecord(local.rec, before.rec) || before.restored) tellMerged(me)
+  if (!sameRecord(localFor(me, D).rec, before.rec) || before.restored) tellMerged(me)
+  let local = readyFor(me, D)
   if (sameRecord(local.rec, remote.rec)) return done('synced')
   if (local.real <= local.syncedReal) return done('synced')
   if (prizeUnstored(me, local, D)) return done('error', PRIZE_UNSTORED)
@@ -808,7 +833,7 @@ async function syncOnce(D: InventoryDeps, write: boolean, throttled: boolean): P
   // The throttle counts tries, so a refusal is not asked again until the next window (and the fast one is spent).
   const triedAt = D.now()
   await change(me, (l) => ({ ...l, triedAt, ownTried: Math.max(l.ownTried, own) }), D)
-  local = localFor(me, D)
+  local = readyFor(me, D)
   let key = remote.key
   if (!key && made && made.me === me) key = { wrapped: made.wrapped, key: made.key }
   if (!key) {

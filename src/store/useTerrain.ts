@@ -76,7 +76,7 @@ import { MATERIALS_RELEASED, materialsSwitched } from '../lib/materials/released
 import { withMaterialKit } from '../lib/materials/materialGrant'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withOwnVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isQuarry, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeBag, putInventory, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall,
+  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withOwnVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isQuarry, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeBag, putInventory, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { foldStored, onChunkNote, readChunk, writeEdits, type CellEdit, type ChunkEdits, type EditsKept, type FoldAsk, type Owed } from '../lib/terrain/chunkStore'
@@ -1612,7 +1612,7 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
  * refused, already drawn back and the bag put right. What an earlier write failed to store goes in with them, in the
  * order it was made: the check is only against what other tabs did, never against what is missing of this one's.
  */
-const store = (s: TerrainSession, fresh: ReadonlyMap<string, PendingChange[]>, force = false): Promise<ReadonlySet<PendingChange>> => flying(s, storing(s, fresh, force))
+const store = (s: TerrainSession, fresh: ReadonlyMap<string, PendingChange[]>, force = false): Promise<ReadonlySet<PendingChange>> => underWay(s, storing(s, fresh, force))
 async function storing(s: TerrainSession, fresh: ReadonlyMap<string, PendingChange[]>, force: boolean): Promise<ReadonlySet<PendingChange>> {
   const refused = new Set<PendingChange>()
   let by = fresh as Map<string, PendingChange[]>
@@ -1703,7 +1703,7 @@ const bagReady = (s: TerrainSession): boolean => terrainSession === s && s.kept 
 export const bagOf = (s: TerrainSession): Inventory | null => (bagReady(s) ? useTerrain.getState().inventory : s.bag ?? null)
 
 /** A write under way that something in the bag waits for: a field closing waits for it too. */
-export function flying<T>(s: TerrainSession, p: Promise<T>): Promise<T> {
+export function underWay<T>(s: TerrainSession, p: Promise<T>): Promise<T> {
   const all = (s.flying ??= new Set()), done = (): void => { all.delete(p) }
   all.add(p)
   p.then(done, done)
@@ -2286,7 +2286,7 @@ async function settleField(s: TerrainSession): Promise<void> {
   const landed = async (): Promise<void> => { while (s.flying?.size) await Promise.allSettled([...s.flying]) }
   await landed()
   await storeLost(s)
-  for (const o of [...s.open ?? []]) await flying(s, o.last()).catch(() => undefined)
+  for (const o of [...s.open ?? []]) await underWay(s, o.last()).catch(() => undefined)
   await landed()
   if (s.storeTimer) clearTimeout(s.storeTimer.id)
   s.storeTimer = undefined

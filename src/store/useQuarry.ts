@@ -35,7 +35,7 @@
  */
 
 import { create } from 'zustand'
-import { bagFor, bagOf, flying, blastReady, fieldLoaded, headNow, offsetOf, syncTerrain, terrainSession, alreadyTaken, lateTaken, putBagRight, useTerrain, type TerrainSession } from './useTerrain'
+import { bagFor, bagOf, underWay, blastReady, fieldLoaded, headNow, offsetOf, syncTerrain, terrainSession, alreadyTaken, lateTaken, putBagRight, useTerrain, type TerrainSession } from './useTerrain'
 import { quarryHooks, type ChargePrice } from './quarryHooks'
 import { useCyberspace } from './useCyberspace'
 import { useSmashFx } from './useSmashFx'
@@ -636,7 +636,7 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
         return () => withoutDelta(bagFor(s, bagOf(s)!, undefined, into!), { add: blocksOf(theirs), spend: {}, compiler: false })
       })).then(() => settled(theirs))
     }
-    const again = (): void => { setTimeout(() => { if (terrainSession === s) flying(s, last()).catch(again) }, CARRY_AGAIN_MS) }
+    const again = (): void => { setTimeout(() => { if (terrainSession === s) underWay(s, last()).catch(again) }, CARRY_AGAIN_MS) }
     // Its field closed with their rows still there: they were never picked up.
     const never = (): void => {
       tied.never = true
@@ -648,7 +648,7 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
       if (alone.length && useQuarry.getState().owner === st.owner) useQuarry.setState((q) => ({ drops: [...q.drops, ...alone], version: q.version + 1 }))
     }
     const refused = { last, never }
-    void flying(s, withDb(st.owner, (db) => carryDrops(db, st.owner, kept, carry)).then(() => settled(), () => {
+    void underWay(s, withDb(st.owner, (db) => carryDrops(db, st.owner, kept, carry)).then(() => settled(), () => {
       if (into) again()
       if (there || terrainSession !== s) return
       // Refused before their rows were read: the same, their rows still to go.
@@ -718,7 +718,7 @@ export const useQuarry = create<QuarryState>((set, get) => ({
       return kept
     }
     keeping.set(charge.key, s.db
-      ? flying(s, addCharge(s.db, s.owner, keptOf(charge), price && (() => { const bag = bagOf(s); return bag && bagFor(s, bag, undefined, price.delta) })).then(() => paid(true), () => paid(false)))
+      ? underWay(s, addCharge(s.db, s.owner, keptOf(charge), price && (() => { const bag = bagOf(s); return bag && bagFor(s, bag, undefined, price.delta) })).then(() => paid(true), () => paid(false)))
       : Promise.resolve(false))
     light(charge, FUSE_MS, FUSE_BEEPS)
     return true

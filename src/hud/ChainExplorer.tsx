@@ -75,6 +75,7 @@ import { keyPress, noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { CopyValue } from './ui/CopyValue'
 import { formatAgo, formatStamp, shortHex } from '../lib/time'
 import { useCyberspace, type CyberspaceState } from '../store/useCyberspace'
+import { viewHere } from '../store/viewToggle'
 import { useReleaseGate } from '../lib/release'
 import { unsentOf } from '../lib/unsent'
 import { actionKind, actionLabel } from '../lib/events'
@@ -725,7 +726,7 @@ function ChainExplorerChip({ beside, quiet }: { beside: ReactNode; quiet: boolea
               <>
                 {/* VIEW HERE: this action's place becomes your VIEW (arkinox, 2026-11-11). */}
                 {!building && <button className="explorer__return" title="VIEW from here: move the cursor, pick a region; RECALL goes home" {...noCallout}
-                  onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); useCyberspace.getState().viewHere() }}>VIEW HERE</button>}
+                  onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); viewHere() }}>VIEW HERE</button>}
                 <button className="explorer__return" {...noCallout}
                   onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); go(null) }}>{spectate ? 'TO THEIR HEAD' : 'RETURN TO LATEST'}</button>
               </>

@@ -10,6 +10,10 @@
  *   its light hotter and more of it, the hub ring turning faster
  *   (scene/QuarryFx.tsx speeds it up again as the fuse runs out).
  *
+ * Quarry Charge+ (owner, 2026-12-24) has two of its own the same way, the
+ * Six-Crown: six charges round one mast (quarryChargePlus.sno.json, and
+ * quarryChargePlusArmed.sno.json).
+ *
  * Original models made for the app, bundled as built-in objects like the
  * Compiler (compilerModel.ts), never one of the owner's private kits. Their
  * parts travel inside them (DECK-0003 §1.10), keyed under the zero pubkey,
@@ -30,15 +34,15 @@ export const QUARRY_LAMP: readonly [number, number, number] = [0, 3.5, 0]
 /** The model's box in its own units (both looks): the feet at y -3, the lamp at the top. */
 export const QUARRY_BOX = { min: [-2.08, -3, -2.32], max: [2.08, 3.6, 1.61] } as const
 
-/** Each charge's two looks, where they are read from. Quarry Charge+ stands as the Tri-Pack until it has its own. */
+/** Each charge's two looks, where they are read from. */
 const LOOKS: Record<ChargeKind, Record<Look, [name: string, read: () => Promise<unknown>]>> = {
   charge: { rest: ['quarry-tri-pack', () => import('./quarryTriPack.sno.json')], armed: ['quarry-tri-pack-armed', () => import('./quarryTriPackArmed.sno.json')] },
-  plus: { rest: ['quarry-tri-pack', () => import('./quarryTriPack.sno.json')], armed: ['quarry-tri-pack-armed', () => import('./quarryTriPackArmed.sno.json')] },
+  plus: { rest: ['quarry-charge-plus', () => import('./quarryChargePlus.sno.json')], armed: ['quarry-charge-plus-armed', () => import('./quarryChargePlusArmed.sno.json')] },
 }
 /** Each charge's box and lamp, in its model's own units. */
 export const QUARRY_FRAMES: Record<ChargeKind, { box: { min: readonly [number, number, number]; max: readonly [number, number, number] }; lamp: readonly [number, number, number] }> = {
   charge: { box: QUARRY_BOX, lamp: QUARRY_LAMP },
-  plus: { box: QUARRY_BOX, lamp: QUARRY_LAMP },
+  plus: { box: { min: [-2.06, -3, -1.78], max: [2.06, 3.52, 1.78] }, lamp: QUARRY_LAMP },
 }
 
 type Look = 'rest' | 'armed'

@@ -1072,6 +1072,24 @@ describe('and the note of the one that went first reaches the other tab late, as
     expect(b.S().actions()[0].fork).toBeUndefined()
   })
 
+  it('and that move, with no answer yet when it was taken in, is shown as sent once a relay brings it', async () => {
+    const { a, b, x: [x], y: [y] } = await twoLines(1, 1)
+    saveAnAnswer(a)
+    saveAnAnswer(b)
+    relays.ok = false
+    goLive(a)
+    await vi.waitFor(() => expect(sent).toContain(x), SOON)
+    await tick(200)
+    expect(a.S().published[x]).not.toBe('ok')
+    a.store.useCyberspace.setState({ live: false })
+    // As lib/publisher.ts does it before y would go: B stays LOCAL, so it sends nothing itself.
+    expect(b.rows.goingOut({ ...eventOf(b, y) })).toBe(false)
+    await vi.waitFor(() => expect(b.S().prevEventId).toBe(x), SOON)
+    expect(b.S().published[x]).toBe('queued')
+    b.S().adoptChain([eventOf(a, x)])
+    expect(b.S().published[x]).toBe('ok')
+  })
+
   it('and when it never comes, nothing goes out before the relays are asked, which have that move', async () => {
     const { a, b, x, y } = await firstWithLateNote()
     const asked = relays.asked

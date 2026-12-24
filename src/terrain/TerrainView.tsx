@@ -422,7 +422,8 @@ function KindTiles({ kinds }: { kinds: ReadonlyArray<readonly [id: number, n: nu
     <div className="terrain-sheet__grid">
       {kinds.map(([id, n]) => (
         <button key={id} className={`terrain-kind${chosen === id ? ' is-on' : ''}${lifted === id ? ' is-lifted' : ''}`} onClick={() => blockToSlot(id)} {...bagDragProps({ kind: 'block', id }, (at) => blockToSlot(id, at), () => blockToSlot(id))} aria-label={`${blockName(id)}, ${n}: equip it`}>
-          <Chamfer size={64}><Swatch id={id} size={34} /></Chamfer>
+          {/* A crafted piece is dark on a dark tile: it fills the tile as it fills its hotbar slot (28 of 34). */}
+          <Chamfer size={64}><Swatch id={id} size={isMade(id) ? 52 : 34} /></Chamfer>
           <span className="terrain-kind__name">{blockName(id)}</span>
           <span className="terrain-kind__count">{n}</span>
         </button>

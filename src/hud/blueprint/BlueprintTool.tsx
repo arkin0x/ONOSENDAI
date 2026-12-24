@@ -30,6 +30,7 @@ import { enterTerrainMode } from '../../store/padMode'
 import { KINDS, blockKind, blockName, isMade } from '../../lib/terrain/blocks'
 import { MATERIALS_RELEASED, materialsOn } from '../../lib/materials/released'
 import { tileUrl } from '../../lib/terrain/tiles'
+import { materialTint } from '../../lib/materials/materialTints'
 import { MAX_SIDE, PRIZE_VIEWS_SHOWN, fullView, type PrizeReveal, type PrizeView } from '../../lib/blueprint/format'
 import { blockCount } from '../../lib/blueprint/arrangement'
 import { SEALED_WORDS, makeBlueprint, makeRefusal, makerSecret, publishRecord } from '../../lib/blueprint/make'
@@ -68,8 +69,10 @@ const REVEAL_WORDS: Record<PrizeReveal, string> = { hidden: 'HIDDEN', descriptio
 
 function Swatch({ id, size = 20 }: { id: number; size?: number }): JSX.Element {
   const k = blockKind(id)
-  const style: CSSProperties = { width: size, height: size, backgroundColor: k?.color ?? 'transparent', ...(k ? { backgroundImage: `url(${tileUrl(k)})` } : {}) }
-  return <span className={`bpt-swatch${k?.glow ? ' is-glow' : ''}`} style={style} aria-hidden />
+  // A crafted material's picture is clear behind and stands on its tint, as in the drawing.
+  const tint = k ? materialTint(k.id) : null
+  const style: CSSProperties = { width: size, height: size, backgroundColor: tint?.face ?? k?.color ?? 'transparent', ...(k ? { backgroundImage: `url(${tileUrl(k)})` } : {}) }
+  return <span className={`bpt-swatch${k?.glow ? ' is-glow' : ''}${tint ? ' is-piece' : ''}`} style={style} aria-hidden />
 }
 
 /** The build cursor's place (BUILD rides the view's cursor): where a composed blueprint is built for a location lock. */

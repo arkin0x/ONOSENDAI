@@ -57,6 +57,8 @@ export interface CellEdit {
   id: number
   /** The tab's own value there before (its ground where it had changed nothing). */
   before: number
+  /** What stood there on screen, where what is kept had not been read: your own from a layer you shared, which the relay still has. */
+  shown?: number
   /** Whether the tab had it as an explicit change at its ground; undefined when it does not know. */
   explicit?: boolean
   /** Whether it is one after the change, from whether it was before (terrainShare.ts explicitAfter); absent where nothing is shared. */
@@ -169,7 +171,7 @@ export function writeEdits(db: IDBDatabase, owner: string, chunks: readonly stri
           const said = now.has(e.cell) ? now.get(e.cell) : under?.(e.cell)
           const stored = said === undefined ? e.before : said ?? ground?.[e.cell]
           // A cell carried in from another key's layer (terrainShare.ts applyCarried) is yours without being in the layer.
-          const same = !ground || !under || carried.has(e.cell) || (stored === e.before && (e.explicit === undefined || e.explicit === explicit.has(e.cell)))
+          const same = !ground || !under || carried.has(e.cell) || ((stored === e.before || (e.shown !== undefined && stored === e.shown)) && (e.explicit === undefined || e.explicit === explicit.has(e.cell)))
           // A block of another device of yours this one had taken already, their word of it no newer than that: only drawn there still.
           const got = e.noted?.taken, had = got && got[1] === e.noted!.theirs && e.before !== got[1] ? taken.get(e.cell) : undefined
           const again = !!had && had[1] === got![1] && e.noted!.at !== undefined && had[2] >= e.noted!.at

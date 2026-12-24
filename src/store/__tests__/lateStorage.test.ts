@@ -476,6 +476,63 @@ describe('storage opens late', () => {
     await vi.waitFor(() => expect([f.floats(), f.all()]).toEqual([theirFloats, theirs]), { timeout: 20_000 })
   })
 
+  it('the same with storage open all along: each has its own blocks and drops, once', async () => {
+    let app = await boot(one)
+    let f = await floating(app), to = switching(app)
+    const at = cells(app).ground
+    // Outside the first blast's box, still within reach.
+    let near: Cell | null = null
+    for (let y = at[1]; y > at[1] - 8 && !near; y--) for (const [dx, dz] of [[9, 0], [-9, 0], [0, 9], [0, -9], [9, 9], [-9, -9]]) {
+      const c: Cell = [at[0] + dx, y, at[2] + dz]
+      if (!near && app.at(c) > 0 && app.terrain.cellInReach(app.terrain.terrainSession!, c)) near = c
+    }
+    expect(near).not.toBeNull()
+    await goesOff(app, at)
+    const [yourFloats, yours] = [f.floats(), f.all()]
+    expect(yourFloats).toBeGreaterThan(3)
+    await to.other()
+    expect([f.floats(), sum(f.all())]).toEqual([0, 0])
+    // Elsewhere: your blocks there are someone else's to this identity, and give it nothing.
+    await goesOff(app, near!)
+    const [theirFloats, theirs] = [f.floats(), f.all()]
+    expect(theirFloats).toBeGreaterThan(3)
+    const both = async (): Promise<void> => {
+      await to.you()
+      await vi.waitFor(() => expect([f.floats(), f.all()]).toEqual([yourFloats, yours]), { timeout: 20_000 })
+      await to.other()
+      await vi.waitFor(() => expect([f.floats(), f.all()]).toEqual([theirFloats, theirs]), { timeout: 20_000 })
+    }
+    await both()
+    app = await boot(one)
+    f = await floating(app); to = switching(app)
+    await again(app)
+    await both()
+  })
+
+  it.each([['with someone else on screen', true], ['left lying', false]])('what a smash of yours gives back %s, storage opening only after the wait for it: it floats, once, and stays', async (_, away) => {
+    await firstVisit()
+    const door = gate(one)
+    let app = await boot(one, door)
+    let f = await floating(app)
+    const to = switching(app), o = app.terrain.terrainSession!.world.origin, before = f.all(), me = app.me
+    if (away) await to.other()
+    const at = { x: o.x + 3n, y: o.y + 900n, z: o.z, plane: 0 }
+    app.quarry.floatReturns(me, [app.makeDrop(at.x, at.y, at.z, 0, HULLPLATE, Date.now())], at)
+    // Storage is waited for, and then not any more.
+    await app.settle((await import('../../lib/terrain/terrainDb')).OPEN_TIMEOUT_MS + 1000)
+    expect(f.floats()).toBe(away ? 0 : 1)
+    if (away) await to.you()
+    expect(f.all()).toEqual(plus(before, [HULLPLATE, 1]))
+    door.open()
+    await app.stored()
+    await app.settle(500)
+    app = await boot(one)
+    f = await floating(app)
+    await again(app)
+    await vi.waitFor(() => expect(f.drops().map((d) => d.id)).toEqual([HULLPLATE]), { timeout: 20_000 })
+    expect(f.all()).toEqual(plus(before, [HULLPLATE, 1]))
+  })
+
   it('a charge goes off meanwhile over a block mined before, and its drops evaporate before storage opens: the bag is as it was', async () => {
     const v = await firstVisit()
     const door = gate(one)

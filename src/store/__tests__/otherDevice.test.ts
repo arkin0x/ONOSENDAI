@@ -1219,6 +1219,15 @@ it.each([['mined', true], ['placed', false]] as const)('a block %s while storage
   await vi.waitFor(() => expect([app.w.blockCs(...air), app.held(GLOWCORE)]).toEqual(mined ? [GLOWCORE, 0] : [0, 1]), { timeout: 20_000 })
 }, 180_000)
 
+it('a block mined and one of its kind placed before either is stored: the stored bag has neither', async () => {
+  const { bagFor } = await import('../useTerrain'), { emptyInventory } = await import('../../lib/terrain/terrainDb')
+  const change = (n: number): object => ({ state: 'waiting', bag: [GLOWCORE, n] })
+  const s = { pending: new Map([['here', [change(1), change(-1)]]]) } as unknown as Parameters<typeof bagFor>[0]
+  expect(bagFor(s, emptyInventory()).counts).toEqual({})
+  const placedOnly = { pending: new Map([['here', [change(-1), change(-1)]]]) } as unknown as Parameters<typeof bagFor>[0]
+  expect(bagFor(placedOnly, emptyInventory()).counts).toEqual({ [GLOWCORE]: 2 })
+})
+
 it('a drop picked up in one tab while storage takes nothing from it, then in another: one block in all', async () => {
   let app = await boot(two)
   const { makeDrop } = await import('../../lib/terrain/quarry'), o = app.w.origin

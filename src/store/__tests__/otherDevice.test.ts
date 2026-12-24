@@ -1183,12 +1183,14 @@ it('a block mined right after drops are picked up, and all of it stored: the bag
   await vi.waitFor(() => expect([app.w.blockCs(...air), app.held(GLOWCORE), app.held(HULLPLATE)]).toEqual([0, 1, 1]), { timeout: 20_000 })
 }, 180_000)
 
-it('a Quarry Charge armed, and the page closed the moment it is stored: it is kept, and not in the bag', async () => {
+it.each(['Quarry Charge', 'Quarry Charge+'])('a %s armed, and the page closed the moment it is stored: it is kept, and not in the bag', async (what) => {
+  const plus = what === 'Quarry Charge+', count = (a: Awaited<ReturnType<typeof boot>>): number => (plus ? a.T().inventory.chargesPlus : a.T().inventory.charges) ?? 0
   let app = await boot(two)
-  const { air } = cells(app), { QUARRY_ID, openTerrainDb, readCharges } = await import('../../lib/terrain/terrainDb')
-  app.T().gainCharges(1); await app.settle()
-  if (!app.T().inventory.hotbar.includes(QUARRY_ID)) app.T().assignSlot(QUARRY_ID, 7)
-  app.T().selectSlot(app.T().inventory.hotbar.indexOf(QUARRY_ID)); await app.settle()
+  const { air } = cells(app), { QUARRY_ID, QUARRY_PLUS_ID, openTerrainDb, readCharges } = await import('../../lib/terrain/terrainDb'), id = plus ? QUARRY_PLUS_ID : QUARRY_ID
+  if (plus) app.T().gainChargesPlus(1); else app.T().gainCharges(1)
+  await app.settle()
+  if (!app.T().inventory.hotbar.includes(id)) app.T().assignSlot(id, 7)
+  app.T().selectSlot(app.T().inventory.hotbar.indexOf(id)); await app.settle()
   const ls = new Map(two.ls), me = (await import('../useTerrain')).terrainSession!.owner
   app.page.last = 'charge'
   expect(app.T().place(null, { cell: air, eye: null })).toBe(true)
@@ -1198,7 +1200,8 @@ it('a Quarry Charge armed, and the page closed the moment it is stored: it is ke
   const db = await openTerrainDb(), kept = await readCharges(db, me) as unknown[]
   db.close()
   app = await boot(two, 0)
-  expect([kept.length, app.T().inventory.charges ?? 0]).toEqual([1, 0])
+  expect([kept.length, count(app)]).toEqual([1, 0])
+  expect((kept as Array<{ kind?: string }>)[0].kind).toBe(plus ? 'plus' : undefined)
 }, 180_000)
 
 it.each([['mined', true], ['placed', false]] as const)('a block %s while storage takes nothing, and the page closed: all as it was', async (_, mined) => {

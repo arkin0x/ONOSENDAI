@@ -280,7 +280,7 @@ describe.each([['one kind', 42], ['another kind', 197], ['a third kind', 64]])('
   })
 })
 
-it.each([['still floating', false], ['picked up at once', true]])('a Quarry Charge+ in one tab over blocks the other mines, its drops %s: each block is carried once', async (_what, picked) => {
+it.each([['still floating', false, false], ['picked up at once', true, false], ['still floating, stored only later', false, true], ['picked up at once, stored only later', true, true]])('a Quarry Charge+ in one tab over blocks the other mines, its drops %s: each block is carried once', async (_what, picked, later) => {
   const disk = newDisk()
   await tab(disk)
   const one = await reload(disk), other = await tab(disk)
@@ -291,13 +291,18 @@ it.each([['still floating', false], ['picked up at once', true]])('a Quarry Char
   const floats = (): number => Q.getState().drops.reduce((n, d) => n + dropBlocks(d), 0)
   const had = count(other), go = await slowStorage(disk)
   for (const c of mined) expect(one.mine(c)).toBe(true)
+  // This tab's storage takes no change of a block at first: refused only when it does.
+  const db = other.session.db!, real = db.transaction.bind(db)
+  if (later) db.transaction = ((n: string[], m?: IDBTransactionMode) => { if (m === 'readwrite' && n.includes('ops')) throw new DOMException('full', 'QuotaExceededError'); return real(n, m) }) as never
   other.quarry.blastAt(other.session, centre, box, PLACE)
   expect(floats()).toBe(solid.length)
   // Several blocks to a drop, so some hold a block of the other tab's beside this one's.
   expect(Q.getState().drops.length).toBeLessThan(solid.length / 2)
   if (picked) Q.getState().collectDrops([...Q.getState().drops])
   await go()
-  await one.settle(); await other.settle()
+  await one.settle()
+  if (later) { await new Promise((r) => setTimeout(r, 400)); db.transaction = real as never }
+  await other.settle()
   if (!picked) await vi.waitFor(() => expect(floats()).toBe(solid.length - 5), { timeout: 20_000 })
   Q.getState().collectDrops([...Q.getState().drops])
   await new Promise((r) => setTimeout(r, 1500))

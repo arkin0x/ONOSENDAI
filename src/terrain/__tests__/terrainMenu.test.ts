@@ -28,7 +28,7 @@ function rule(sel: string): string {
 
 describe('with the menu open', () => {
   it('TERRAIN\'s controls hide under it on a phone, exactly where WALK\'s pad does', () => {
-    expect(APP).toContain('const showPad = padOpen && !menuCrowded')
+    expect(APP).toContain('const showPad = padShows({ open: padOpen, menuCrowded')
     expect(APP).toContain('<TerrainView covered={menuCrowded} />')
     expect(rule('.terrainview.is-covered')).toContain('visibility: hidden;')
   })

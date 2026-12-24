@@ -31,7 +31,7 @@ import { mount } from '../../test/elementRoot'
 import { useCyberspace } from '../../store/useCyberspace'
 import { getStopByHeight, stopScale, useHyperspace } from '../../store/useHyperspace'
 import { selectStopInScene, stopPosition, viewStop } from '../HyperspacePanel'
-import { viewToAvatar } from '../../store/padMode'
+import { setRecallBehind, viewToAvatar } from '../../store/padMode'
 import { LineScrubber } from '../LineScrubber'
 
 ;(globalThis as { window?: unknown }).window ??= globalThis
@@ -41,6 +41,9 @@ const READY = { status: 'ready' as const, loaded: 900000, total: 900000, error: 
 const cs = () => useCyberspace.getState()
 const hs = () => useHyperspace.getState()
 const settle = () => new Promise((r) => setTimeout(r, 5))
+
+// RECALL that stays in VIEW, as it does wherever it is not the way back behind you (store/viewToggle.ts, with its own tests).
+setRecallBehind(() => false)
 
 beforeEach(() => {
   cs().endSpectate()

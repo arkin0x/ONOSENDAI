@@ -26,7 +26,8 @@ import { useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
 import { headNow, terrainSession, useTerrain } from './useTerrain'
 import { currentPadMode } from './padMode'
 import { customModesApply } from './modeOrder'
-import { openFreeView, openViewAt, pressView } from './viewToggle'
+import { openFreeView, openRideView, openViewAt, pressView } from './viewToggle'
+import { rideScreenOn } from './rideScreen'
 import { following } from './followView'
 import { crosshairSpot } from '../lib/terrain/terrainCursor'
 import { onTourStandDown } from './tourBuilds'
@@ -76,7 +77,9 @@ export function openPlacingView(at?: Position, plane?: Plane, label: string = VI
   }
   if (at && plane !== undefined) cs.viewAt(at, plane, label, scaleExp)
   // Neither MAIN nor VIEW (the old HOP, a plain look): VIEW at your head, where the session's cursor starts. Spectating
-  // keeps its own view, which the session rides (useBuilder enter).
+  // keeps its own view, which the session rides (useBuilder enter). Mid-ride (the bag's PLACE on the ride screen), VIEW over
+  // the ride at your avatar (store/rideScreen.ts): placing signs no chain event, so it never touches the ride.
+  else if (!cs.viewing() && rideScreenOn()) openRideView()
   else if (!cs.viewing() && cs.spectate === null && !cs.walking && cs.transit === null) cs.viewHere()
   return useCyberspace.getState().viewing()
 }

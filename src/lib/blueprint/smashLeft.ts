@@ -11,7 +11,7 @@ import { queryChecked, type CheckedRead } from '../relay'
 import { useBlueprints } from '../../store/useBlueprints'
 import { useCyberspace } from '../../store/useCyberspace'
 import { BLUEPRINT_RECORD_KIND } from './format'
-import { withDb } from '../../store/useQuarry'
+import { floatAnswered, withDb } from '../../store/useQuarry'
 import { compile, type Found, type SmashDeps } from './smash'
 import type { ToyRow } from './blueprintDb'
 
@@ -71,6 +71,7 @@ async function answerLeft(owner: string, depsFor: LeftDeps): Promise<boolean> {
         if ((!got || (!got.found.length && got.offline)) && !old) { all = false; continue }
         if (got?.found.length && !await useBlueprints.getState().addLeft(owner, prizesWon(n, got.found))) { all = false; continue }
         await settleSmash(db, n, !!got && (got.found.length > 0 || got.unknown > 0))
+        floatAnswered(owner)
       } catch { all = false } finally { letGoOf(lockOf(id)) }
     }
   } finally { db.close() }

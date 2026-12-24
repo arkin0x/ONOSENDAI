@@ -1085,15 +1085,23 @@ body {
 .instruments--entering .chipfold { transition: translate 320ms var(--fold-glide); }
 /* The OPEN chip under the arrow (hud/ShardOfferChip.tsx) never folds: it glides with the arrow, as the working bars do. */
 .instruments--leaving .shardoffer-line,
+.instruments--leaving .ridebar-line,
+.instruments--leaving .failureline,
 .instruments--leaving .blockchip-line,
 .instruments--leaving .bpunlock-line,
 .instruments--arriving .shardoffer-line,
+.instruments--arriving .ridebar-line,
+.instruments--arriving .failureline,
 .instruments--arriving .blockchip-line,
 .instruments--arriving .bpunlock-line { translate: 0 var(--fold-dy, 0px); }
 .instruments--leaving .shardoffer-line,
+.instruments--leaving .ridebar-line,
+.instruments--leaving .failureline,
 .instruments--leaving .blockchip-line,
 .instruments--leaving .bpunlock-line { transition: translate 300ms var(--fold-glide) 40ms; }
 .instruments--entering .shardoffer-line,
+.instruments--entering .ridebar-line,
+.instruments--entering .failureline,
 .instruments--entering .blockchip-line,
 .instruments--entering .bpunlock-line { transition: translate 320ms var(--fold-glide); }
 
@@ -1174,9 +1182,13 @@ body {
   .instruments--entering .chipfold { transition: opacity 180ms ease; }
   .chipfold__icon { transition: none; }
   .instruments--leaving .shardoffer-line,
+  .instruments--leaving .ridebar-line,
+  .instruments--leaving .failureline,
   .instruments--leaving .blockchip-line,
   .instruments--leaving .bpunlock-line,
   .instruments--arriving .shardoffer-line,
+  .instruments--arriving .ridebar-line,
+  .instruments--arriving .failureline,
   .instruments--arriving .blockchip-line,
   .instruments--arriving .bpunlock-line { translate: none; }
 }
@@ -2618,6 +2630,8 @@ select.avatars__input option:checked {
   border-color: rgba(255, 59, 107, 0.5);
   background: rgba(255, 59, 107, 0.08);
 }
+/* CANCEL? waiting for its second press mid-ride (hud/twoPress.tsx): lit. */
+.secret__act--danger.is-armed { color: #05070d; background: var(--danger); border-color: var(--danger); font-weight: 700; }
 
 /* ---------- Shards panel sections ---------- */
 .shards__section + .shards__section {
@@ -8266,6 +8280,8 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .hyperbar__end:hover {
   background: #ffb04d;
 }
+/* Waiting for CANCEL's second press (past the tour, hud/HyperspaceBar.tsx): lit brighter, ringed in white. */
+.hyperbar__end.is-armed { background: #ffb020; border-color: #fff; box-shadow: 0 0 10px rgba(255, 176, 32, 0.75); }
 
 @media (max-width: 1100px) {
   /* No margin here. The bar floated on its own once and needed the nudge;
@@ -8642,6 +8658,8 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   border-color: var(--danger);
   font-weight: 700;
 }
+/* CANCEL? or ABORT? waiting for its second press (hud/twoPress.tsx): ringed in white and glowing. */
+.hyper__btn--abort.is-armed { border-color: #fff; box-shadow: 0 0 10px rgba(255, 59, 107, 0.75); }
 
 .hyper__btn--earth {
   display: inline-flex;
@@ -18404,6 +18422,15 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bp-ex__parts { --bp-tile: min(80px, calc((min(340px, 100vw - 56px) - 72px) / 3)); display: grid; grid-template-columns: repeat(3, var(--bp-tile)); justify-content: space-between; gap: 8px; padding: 8px; }
 .bp-ex__box--parts .bp-ex__part .chamfer { --chamfer-size: var(--bp-tile) !important; }
 .bp-ex__part { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; text-align: center; }
+/* A block with a blueprint of its own, held here: its line lit and the sheet's own mark in the picture's square corner,
+   the whole tile its button. Every other tile stays as it was. */
+.bp-ex__part--go { position: relative; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-shadow: inherit; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.bp-ex__part--go .chamfer { --chamfer-line: var(--bp-cyan); }
+.bp-ex__part--go:active .chamfer, .bp-ex__part--go:focus-visible .chamfer { --chamfer-line: #fff; }
+.bp-ex__part--go:focus-visible { outline: none; }
+@media (hover: hover) { .bp-ex__part--go:hover .chamfer { --chamfer-line: #fff; } }
+.bp-ex__go { position: absolute; top: 0; right: 0; display: grid; place-items: center; width: 18px; height: 18px; color: #03141f; background: var(--bp-cyan); clip-path: polygon(0 0, 100% 0, 100% 100%, 6px 100%, 0 calc(100% - 6px)); pointer-events: none; }
+.bp-ex__sbody .bp-ex__go { right: 10px; width: 16px; height: 16px; }
 /* A slot kept for the other view's longer list, so switching views keeps the box's height. */
 .bp-ex__part--pad { visibility: hidden; }
 /* Both prize boxes in one cell, the one not shown hidden: the box is as tall as the taller. */
@@ -18461,6 +18488,10 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .bp-ex__smoke { animation: bp-ex-drift 14s linear infinite; }
 }
 @keyframes bp-ex-nudge { 50% { transform: translateX(6px); } }
+/* Back to the blueprint before (ExamineSteps.tsx): the ›'s size and look, at the header's left, a finger's 44px round it. */
+.bp-ex__back { position: relative; z-index: 1; flex: none; width: 34px; height: 34px; margin: -4px 0 -4px -6px; padding: 0; border-radius: 50%; display: grid; place-items: center; background: rgba(5, 12, 24, 0.85); border: 1px solid var(--bp-cyan); color: var(--bp-cyan); box-shadow: 0 0 14px rgba(0, 229, 255, 0.3); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.bp-ex__back::before { content: ''; position: absolute; inset: -5px -6px -7px; border-radius: 50%; }
+.bp-ex__wrap:focus { outline: none; }
 /* Once the strip has moved, the › sits still: the swipe has been found. */
 .bp-ex__hint.is-still { animation: none; }
 /* A mouse dragging the strip (ExamineSheet useMousePan) selects no text, and never lifts a copy of a picture. */
@@ -20733,11 +20764,56 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    (.chipfold::after reaches 11px under the plate): a press just under the arrow folds, one just over the chip opens.
    The stack's own 8px alone would put the chip's top inside that tap area. */
 .shardoffer-line,
+.ridebar-line,
 .blockchip-line {
   display: flex;
   margin-top: 7px;
   pointer-events: none;
   max-width: min(320px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px)));
+}
+/* ---------- What did not happen (hud/FailureLine.tsx) ----------
+   No room of its own in the stack: nothing moves for it. Its box is one of cardPlace's sizes, whatever the words. */
+.failureline {
+  display: flex;
+  width: 0;
+  height: 0;
+  /* Less the stack's gap (8px): what follows stands where it did without this line. */
+  margin: 7px 0 -15px;
+  pointer-events: none;
+}
+.instruments > .failureline.is-moved { translate: none; transition: none; }
+.failureline.is-moved > .failurecard { translate: var(--card-dx) var(--card-dy); }
+.failurecard {
+  box-sizing: border-box;
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: var(--card-w);
+  height: var(--card-h);
+  padding: 8px 10px;
+  letter-spacing: 0.02em;
+  pointer-events: auto;
+}
+.failurecard__mark { flex: none; width: 18px; height: auto; }
+.failurecard__text { flex: 1 1 auto; min-width: 0; padding-right: 32px; }
+.failurecard__text > p { margin: 0; color: #fff; }
+.failurecard__what { font-size: 10px; font-weight: 700; letter-spacing: 0.06em; line-height: 14px; }
+.failurecard__why { margin-top: 3px; font-size: 11px; line-height: 14px; }
+.failurecard .modal-close { position: absolute; top: 8px; right: 8px; color: #fff; }
+.failurecard__act {
+  --chamfer: 6px;
+  --fill: #dfe7ee;
+  margin-top: 6px;
+  min-height: 26px;
+  padding: 0 12px;
+  border: 0;
+  font: 700 10px/1 var(--mono);
+  letter-spacing: 0.14em;
+  color: #04101a;
+  background: #dfe7ee;
+  cursor: pointer;
 }
 /* ---------- Sprites: the OPEN chip's dot and a sprite's card (hud/SpriteOfferChip.tsx, hud/SpriteModal.tsx) ----------
    A sprite is a light, so its mark is one: a dot of its own colour (--sprite, hud/spriteLook.ts) with a soft halo, the
@@ -21735,6 +21811,8 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   /* The OPEN chip under the arrow (hud/ShardOfferChip.tsx) keeps the arrow's column, clear of the ring, while the arrow
      stands there; with the chips folded the arrow is back in the corner and the chip under it with it. */
   .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out), > .foldrow > .chipfold:not(.chipfold--out)) > .shardoffer-line,
+  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out), > .foldrow > .chipfold:not(.chipfold--out)) > .ridebar-line,
+  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out), > .foldrow > .chipfold:not(.chipfold--out)) > .failureline,
   .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out), > .foldrow > .chipfold:not(.chipfold--out)) > .blockchip-line,
   .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out), > .foldrow > .chipfold:not(.chipfold--out)) > .bpunlock-line {
     --offer-indent: max(0px, calc(var(--walkpad-left) + var(--walkside-width) + 8px - var(--instruments-x)));
@@ -23437,6 +23515,64 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .terrain-kind--pod.is-out .terrain-kind__pod-art { filter: grayscale(1) brightness(1.2); opacity: 0.28; }
 /* LAUNCH with no missiles: dimmed, still holdable (the cover opens, nothing fires). */
 .terrain-act--smash.is-launch.is-out { opacity: 0.5; }
+
+/* ---- During a ride (hud/RideDock.tsx, store/rideScreen.ts; owner, 2026-12-18 and 12-19) ----
+   The HUD is the mode's you rode from, in its own places (.terrainview, .terraindock and the rest, above), so only two
+   things are said here: what rests, and where the HOSAKA mark stands. */
+/* At rest: the same faces dimmed in their places, taking no touch. */
+.terrainview.is-riding .terrain-tools,
+.terrainview.is-riding .terrain-gravity,
+.orbsquare.walklook.is-riding { opacity: 0.38; }
+.touchpad.is-riding .walkstick-home { opacity: 0.32; }
+.terrainview.is-riding .terrain-tools *,
+.terrainview.is-riding .terrain-gravity,
+.walkside.is-riding .touchpad__key,
+.orbsquare.walklook.is-riding,
+.orbsquare.walklook.is-riding * { pointer-events: none; cursor: default; }
+/* MOVE never steps aside for the HOSAKA mark, which comes and goes with the ride: the mark stands just over MOVE instead,
+   clear of the hotbar and the row, or beside it on a phone on its side. With a mouse there is no stick, and it keeps its
+   corner. */
+.app:has(.terrainview.is-riding) { --walkpad-left: var(--menu-left); }
+@media (hover: none), (pointer: coarse) {
+  .app:has(.terrainview.is-riding) .hosaka-pulse { bottom: calc(var(--walkside-bottom) + var(--walkside-width) + 6px); }
+}
+@media (hover: none) and (max-height: 520px), (pointer: coarse) and (max-height: 520px) {
+  .app:has(.terrainview.is-riding) .hosaka-pulse { left: calc(var(--menu-left) + var(--walkside-width) + 8px); bottom: var(--walkside-bottom); width: 44px; }
+}
+/* The ride's bar: CANCEL holds the room CANCEL? takes, so its first press moves nothing. */
+.hyperbar--ride .hyperbar__end { min-width: 74px; }
+/* RIDE PAID's two buttons have the HUD's small cut corners (hud/ui/chamfer.css). FORFEIT is an outline, never the button a
+ * thumb goes to first: after its first press too, when the outline and the words turn amber and RESUME stays the filled one. */
+.hyperbar--paid .hyperbar__end.chamfered { --chamfer: 6px; --border-c: #f7931a; border: 0; border-radius: 0; }
+.hyperbar--paid .hyperbar__end.chamfered.is-quiet { --border-c: rgba(255, 255, 255, 0.4); color: #fff; background: transparent; }
+.hyperbar--paid .hyperbar__end.chamfered.is-quiet.is-armed { --border-c: #ffb020; color: #ffb020; box-shadow: none; }
+.hyperbar--paid .hyperbar__end.chamfered:focus-visible { --border-w: 2px; --border-c: #fff; outline: none; }
+/* One line and a slim bar in the same orange, the bar no taller than the chips above it (owner's round, 2026-12-22).
+ * The words keep room for the longest of them, so a number coming or growing never moves CANCEL. */
+.hyperbar--ride .hyperbar__text { min-width: 80px; gap: 6px; }
+.hyperbar--ride .hyperbar__label { display: flex; justify-content: space-between; gap: 6px; line-height: 1; white-space: nowrap; }
+.hyperbar--ride .hyperbar__pct { font-variant-numeric: tabular-nums; }
+.hyperbar__track { position: relative; display: block; height: 3px; overflow: hidden; background: rgba(247, 147, 26, 0.24); }
+.hyperbar__fill { position: absolute; inset: 0; background: #f7931a; transform-origin: 0 50%; transition: transform 1s linear; }
+/* How far is not known: a quiet light runs along the bar. */
+.hyperbar__track.is-unknown .hyperbar__fill { right: 65%; opacity: 0.7; transition: none; background: linear-gradient(90deg, transparent, #f7931a, transparent); animation: ride-light 2.4s linear infinite; }
+@keyframes ride-light { from { transform: translateX(-100%); } to { transform: translateX(286%); } }
+@media (prefers-reduced-motion: reduce) {
+  .hyperbar__fill { transition: none; }
+  .hyperbar__track.is-unknown .hyperbar__fill { right: 0; opacity: 0.4; background: #f7931a; animation: none; }
+}
+.hyperbar--ride .hyperbar__meta.is-why { white-space: normal; color: #fff; }
+/* RIDE PAID holds two buttons beside the compass: on a phone they are as wide as their words, FORFEIT with room for its
+ * question mark, so its first press moves nothing. A reason takes a line of its own under them. */
+.hyperbar--paid { flex-wrap: wrap; }
+.hyperbar--paid .hyperbar__text { min-width: 0; }
+.hyperbar--paid > .is-why { flex: 1 0 100%; }
+@media (max-width: 480px) {
+  .hyperbar--paid { gap: 5px; padding: 7px; }
+  .hyperbar--paid .hyperbar__glyph { display: none; }
+  .hyperbar--paid .hyperbar__end { min-width: 0; padding: 0 8px; }
+  .hyperbar--paid .hyperbar__end.is-quiet { min-width: 65px; }
+}
 
 /* NEXT, the milestone ladder's goal (hud/NextChip.tsx; owner, 2026-12-19: "i want the next chip to be the same size
  * vertically as the fold chip and I want the next chip to sit left of the fold chip. the text should match the CHAIN text

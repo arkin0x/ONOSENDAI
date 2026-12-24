@@ -39,6 +39,7 @@ import { useTutorial } from '../useTutorial'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { currentPadMode, enterTerrainMode, recall } from '../padMode'
 import { resetModes } from '../modeOrder'
+import { rideScreenNow } from '../rideScreen'
 import { letGo, letGoLanded, lineUpHop, openFreeView, openViewAt, pressView, pressViewInGo, toggleScanVisor, viewKey, viewSlotRecalls } from '../viewToggle'
 import { aloft, followZoom, following, steerNow, toolsRest, useFollowView, zoomFollow } from '../followView'
 import { followLook } from '../../lib/followLook'
@@ -291,13 +292,16 @@ describe('the tools rest until the camera is home', () => {
 })
 
 describe('RECALL', () => {
-  it('mid-ride says what VIEW says there', () => {
+  it('mid-ride goes back to the ride, moving nobody and never refused', () => {
     pressView(); openFreeView()
     useCyberspace.setState({ transit: {} as never })
     try {
       useToast.setState({ toast: null } as never)
       recall()
-      expect(JSON.stringify(useToast.getState())).toContain('Wait until the ride lands')
+      expect(useToast.getState().toast).toBe(null)
+      expect(useCyberspace.getState().viewing()).toBe(false)
+      expect(rideScreenNow()).toBe('home')
+      expect(useCyberspace.getState().transit).not.toBe(null)
       expect(following()).toBe(false)
     } finally { useCyberspace.setState({ transit: null }) }
   })

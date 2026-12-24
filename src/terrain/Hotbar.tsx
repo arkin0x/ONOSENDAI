@@ -327,6 +327,30 @@ function PlaceHere(): JSX.Element {
   )
 }
 
+/** The hotbar's and the bag's keys outside MAIN: in VIEW (ViewHotbar) and mid-ride (hud/RideDock.tsx). True when it took the key. */
+export function barKey(ev: KeyboardEvent): boolean {
+  const take = (): true => { ev.preventDefault(); ev.stopImmediatePropagation(); return true }
+  // I opens the bag and shuts it, as in MAIN (the BAG button prints it); Esc shuts it.
+  const sheet = useTerrain.getState().sheet
+  if (ev.code === 'KeyI' && (sheet || (!modalUp() && !document.querySelector('[aria-modal="true"]')))) {
+    take()
+    if (!ev.repeat) { if (sheet) closeBag(); else useTerrain.getState().setSheet(true) }
+    return true
+  }
+  // Esc, as in MAIN: a bag tile up is put down first, and only that (terrain/bagDrag.ts); then what is on top (a row's
+  // ACTIONS, the Crew picker, what is picked); then the bag.
+  if (ev.code === 'Escape' && escapeBagDrag()) return take()
+  if (ev.code === 'Escape' && sheet) { take(); if (!closeCrewLayer() && !escapeTop()) closeBag(); return true }
+  // B with the bag open: MAKE shown, or the bag closed from MAKE, as in MAIN (terrain/openBag.ts buildKey); not
+  // under a window opened over the bag. Shut, B is hooks/useKeyboard.ts's, which opens the bag on MAKE.
+  if (ev.code === 'KeyB' && sheet) { take(); if (!ev.repeat && !overBag()) buildKey(); return true }
+  const i = slotKey(ev.code)
+  if (i === null || document.querySelector('[aria-modal="true"]')) return false
+  take()
+  if (!ev.repeat) tapSlot(i, true)
+  return true
+}
+
 /**
  * The hotbar in a VIEW opened from MAIN (store/viewToggle.ts): the same nine
  * slots in the same places, 1 to 9 choosing, E placing a typed slot at the
@@ -345,23 +369,8 @@ export function ViewHotbar(): JSX.Element | null {
       if (ev.metaKey || ev.ctrlKey || ev.altKey || useWorkshop.getState().open) return
       const t = ev.target as HTMLElement | null
       if (t?.closest?.('input, textarea, select, [contenteditable="true"]')) return
-      // I opens the bag and shuts it, as in MAIN (the BAG button prints it); Esc shuts it.
-      const sheet = useTerrain.getState().sheet
-      if (ev.code === 'KeyI' && (sheet || (!modalUp() && !document.querySelector('[aria-modal="true"]')))) {
-        ev.preventDefault(); ev.stopImmediatePropagation()
-        if (!ev.repeat) { if (sheet) closeBag(); else useTerrain.getState().setSheet(true) }
-        return
-      }
-      // Esc, as in MAIN: a bag tile up is put down first, and only that (terrain/bagDrag.ts); then what is on top (a row's
-      // ACTIONS, the Crew picker, what is picked); then the bag.
-      if (ev.code === 'Escape' && escapeBagDrag()) { ev.preventDefault(); ev.stopImmediatePropagation(); return }
-      if (ev.code === 'Escape' && sheet) { ev.preventDefault(); ev.stopImmediatePropagation(); if (!closeCrewLayer() && !escapeTop()) closeBag(); return }
-      // B with the bag open: MAKE shown, or the bag closed from MAKE, as in MAIN (terrain/openBag.ts buildKey); not
-      // under a window opened over the bag. Shut, B is hooks/useKeyboard.ts's, which opens the bag on MAKE.
-      if (ev.code === 'KeyB' && sheet) { ev.preventDefault(); ev.stopImmediatePropagation(); if (!ev.repeat && !overBag()) buildKey(); return }
+      if (barKey(ev)) return
       if (document.querySelector('[aria-modal="true"]')) return
-      const i = slotKey(ev.code)
-      if (i !== null) { ev.preventDefault(); ev.stopImmediatePropagation(); if (!ev.repeat) tapSlot(i, true); return }
       // E places a typed slot at the cursor; with a block or nothing in hand it is left to VIEW's zoom, as before.
       // With cards up, E is VIEW's zoom again (owner, 2026-12-20). With NUDGE open E only zooms, never
       // places (owner, 2026-12-15: "if the nudge panel is open, E should only reduce zoom, not activate PLACE").

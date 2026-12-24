@@ -342,7 +342,7 @@ describe('a tap never folds VIEW\'s row', () => {
     expect(viewDockNow()).toBe(false)
     useBuilder.setState({ active: false, quiet: false })
     const app = readFileSync(new URL('../../App.tsx', import.meta.url), 'utf8')
-    expect(app).toContain('tapScene(!fingerInput() || viewDockNow())')
+    expect(app).toContain('tapScene(!fingerInput() || viewDockNow() ||')
   })
 })
 

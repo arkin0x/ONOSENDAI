@@ -6,6 +6,7 @@
  * - seated, nothing says you are pulled (no hold, so no streaks; no well told to the chip, none warned of), even with
  *   the GRAVITY switch left on; the moment you are out and on foot, the well takes hold and the chip is told.
  */
+import '../../test/steadySpawn'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.hoisted(() => {

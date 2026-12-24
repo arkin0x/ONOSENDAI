@@ -44,6 +44,7 @@ import { useGuard } from '../hooks/useCover'
 import { useViewDock } from '../hooks/useViewTouch'
 import { bottomChip } from '../lib/starred'
 import { StarGoalGroup } from './GoalButton'
+import { useRideScreen } from '../store/rideScreen'
 import { useMainHistory } from '../store/mainHistory'
 import { useBuilder } from '../store/useBuilder'
 import { usePresence } from '../store/usePresence'
@@ -318,7 +319,10 @@ export function ChatDock(): JSX.Element {
   }, [open, tight])
 
   // The star and GOAL beside it, one centered group (arkinox, 2026-10-14).
-  const starHere = !open && chip === 'star' && !building
+  // The ride screen keeps CHAT on its plate: its row has MAIN's own star (SAVED) in the star's column, and GOAL would aim a
+  // route the ride cannot take (hud/RideDock.tsx).
+  const rideHome = useRideScreen() === 'home'
+  const starHere = !open && chip === 'star' && !building && !rideHome
   if (starHere && !viewDock) return <StarGoalGroup guardRef={guardRef} />
   if (!open) {
     const chatChip = (

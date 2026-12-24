@@ -17,7 +17,10 @@ import { rideFraction } from '../lib/hyperspace/ridePool'
 import { abortRide, useRideRun } from './HyperspacePanel'
 import { useEscape } from '../hooks/useEscape'
 import { returnToAvatar } from '../store/viewToggle'
-import { paidRideKept } from '../store/paidRide'
+import { endRide, rideLineOf } from './rideLine'
+import { paidRideKept, resumePaidRide } from '../store/paidRide'
+import { useRideHudApplies, useRideKept } from '../store/rideScreen'
+import { rideCapabilityIssue } from '../lib/proofCapability'
 import { useTwoPress } from './twoPress'
 
 /**
@@ -71,7 +74,65 @@ export function HyperspaceViewBar(): JSX.Element | null {
   )
 }
 
+/**
+ * A ride of yours past the tour: its name, how far it is, and its way out in two presses. One line and a slim bar, as
+ * tall as the chips above it (owner's round, 2026-12-22); a screen reader hears the whole sentence. A paid ride that
+ * stopped short of landing is RIDE PAID, with RESUME and a quiet FORFEIT in two presses, whatever the mode. The one sign of the
+ * ride on the HUD, which is otherwise the mode's you rode from (hud/RideDock.tsx, store/rideScreen.ts).
+ */
+function RideBar(): JSX.Element | null {
+  const transit = useCyberspace((s) => s.transit)
+  const cloud = useCyberspace((s) => s.cloud)
+  const progress = useRideRun((s) => s.progress)
+  const path = useRideRun((s) => s.path)
+  // Being planned or sent to HOSAKA, before there is a job.
+  const hosaka = useRideRun((s) => s.hosaka)
+  const kept = useRideKept()
+  const line = rideLineOf({ transit, cloud }, { progress, path, hosaka }, kept)
+  const paid = line.end === 'FORFEIT'
+  // One button, EXIT then CANCEL as a ride starts: an EXIT? armed before is forgotten, never a one-press CANCEL.
+  const { armed, press } = useTwoPress(endRide, undefined, line.end)
+  if (!line.moving && transit === null && !paid) return null
+  // Why it stopped is the card's to say (hud/FailureLine.tsx): one failure, one message. Here only what keeps RESUME from working.
+  const why = paid ? rideCapabilityIssue() : null
+  const pct = line.share === null ? null : Math.round(line.share * 100)
+  return (
+    <div className="ridebar-line">
+      <div className={`hyperbar hyperbar--ride${paid ? ' hyperbar--paid' : ''}`}>
+        <span className="hyperbar__glyph" aria-hidden="true">◆</span>
+        <span className="sr-only" role="status">{line.said}</span>
+        <span className="hyperbar__text">
+          <span className="hyperbar__label" aria-hidden="true">{line.name}{pct !== null && <span className="hyperbar__pct">{pct}%</span>}</span>
+          {line.moving && (
+            <span className={`hyperbar__track${line.share === null ? ' is-unknown' : ''}`} aria-hidden="true">
+              <span className="hyperbar__fill" style={line.share === null ? undefined : { transform: `scaleX(${line.share})` }} />
+            </span>
+          )}
+        </span>
+        {paid && <button className="hyperbar__end chamfered" onClick={resumePaidRide}>RESUME</button>}
+        <button className={`hyperbar__end${paid ? ' is-quiet chamfered' : ''}${armed ? ' is-armed' : ''}`} title={line.moving && cloud.job?.action === 'ride' ? 'Unpaid, nothing is charged; paid, the job is kept for RESUME' : undefined} onClick={press}>{line.end}{armed ? '?' : ''}</button>
+        {paid && why && <span className="hyperbar__meta is-why">{why}</span>}
+      </div>
+    </div>
+  )
+}
+
 export function HyperspaceBar(): JSX.Element | null {
+  const modes = useRideHudApplies()
+  return modes ? null : <TourRideBar />
+}
+
+/**
+ * A ride's bar past the tour, on a line of its own under the stack's arrow (App.tsx), as the OPEN chip: a ride starting,
+ * waiting paid for or ending moves no chip, NEXT or arrow, and it stays in sight with the chips folded.
+ */
+export function RideBarLine(): JSX.Element | null {
+  const modes = useRideHudApplies()
+  return modes ? <RideBar /> : null
+}
+
+/** The tour's bar (tutorial/script.ts EARTH_RIDE): one press on EXIT, over the tour's own pad. */
+function TourRideBar(): JSX.Element | null {
   const transit = useCyberspace((s) => s.transit)
   const progress = useRideRun((s) => s.progress)
   // A ride HOSAKA is computing (arkinox, 2026-10-11): ten minutes with the

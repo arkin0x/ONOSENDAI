@@ -35,7 +35,7 @@
  */
 
 import { create } from 'zustand'
-import { bagFor, bagReady, blastReady, fieldLoaded, headNow, offsetOf, syncTerrain, terrainSession, alreadyTaken, lateTaken, putBagRight, useTerrain, type TerrainSession } from './useTerrain'
+import { bagFor, bagOf, underWay, blastReady, fieldLoaded, headNow, offsetOf, syncTerrain, terrainSession, alreadyTaken, lateTaken, putBagRight, useTerrain, type TerrainSession } from './useTerrain'
 import { quarryHooks, type ChargePrice } from './quarryHooks'
 import { useCyberspace } from './useCyberspace'
 import { useSmashFx } from './useSmashFx'
@@ -598,9 +598,11 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
     /** What each row held when it went into the bag here. */
     const had = new Map<Drop, Drop[]>()
     /** These in the bag now; stored there, and counted, only with their rows gone. */
+    const tied: Tied = { waits: () => !landed }
     const hold = (before: Inventory, drops: readonly Drop[]): void => {
-      into = deltaOf(before, give(drops, { waits: () => !landed }))
+      into = deltaOf(before, give(drops, tied))
       ;(s.apart ??= new Set()).add(into)
+      ;(s.open ??= new Set()).add(refused)
     }
     const carry = (rows: unknown[]): (() => Inventory) | 'rows' | null => {
       // Its field gone meanwhile (another identity's inventory is on screen): none carried, all still there for next time.
@@ -624,17 +626,29 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
       if (terrainSession === s && q.owner === s.owner) useQuarry.setState({ landing: [...q.landing, ...kept], version: q.version + 1 })
     }, LAND_SHOW_MS)
     // One whose row went meanwhile is in another tab's bag: out of this one again.
-    const settled = (theirs: readonly Drop[] = []): void => { landed = true; if (into) s.apart?.delete(into); takeBack(s, theirs); untied(st.owner) }
+    const settled = (theirs: readonly Drop[] = []): void => { landed = true; s.open?.delete(refused); if (into) s.apart?.delete(into); takeBack(s, theirs); untied(st.owner) }
     // In the bag, and their rows not gone: until they are, neither the bag's row nor the count has them.
-    const again = (): void => { setTimeout(() => {
-      if (terrainSession !== s) return
+    const last = (): Promise<void> => {
       let theirs: Drop[] = []
-      void withDb(st.owner, (db) => carryDrops(db, st.owner, kept, (rows) => {
+      return withDb(st.owner, (db) => carryDrops(db, st.owner, kept, (rows) => {
+        if (!bagOf(s)) return null
         theirs = kept.flatMap((d, i) => (rows[i] ? [] : had.get(d) ?? (stored.has(d) ? [d] : [])))
-        return () => withoutDelta(bagFor(s, useTerrain.getState().inventory, undefined, into!), { add: blocksOf(theirs), spend: {}, compiler: false })
-      })).then(() => settled(theirs), again)
-    }, CARRY_AGAIN_MS) }
-    void withDb(st.owner, (db) => carryDrops(db, st.owner, kept, carry)).then(() => settled(), () => {
+        return () => withoutDelta(bagFor(s, bagOf(s)!, undefined, into!), { add: blocksOf(theirs), spend: {}, compiler: false })
+      })).then(() => settled(theirs))
+    }
+    const again = (): void => { setTimeout(() => { if (terrainSession === s) underWay(s, last()).catch(again) }, CARRY_AGAIN_MS) }
+    // Its field closed with their rows still there: they were never picked up.
+    const never = (): void => {
+      tied.never = true
+      s.open?.delete(refused)
+      if (into) s.apart?.delete(into)
+      for (const d of kept) gone.delete(dropId(d))
+      // The next field reads those with a row; the rest are this page's alone.
+      const alone = kept.filter((d) => !stored.has(d) && !had.has(d))
+      if (alone.length && useQuarry.getState().owner === st.owner) useQuarry.setState((q) => ({ drops: [...q.drops, ...alone], version: q.version + 1 }))
+    }
+    const refused = { last, never }
+    void underWay(s, withDb(st.owner, (db) => carryDrops(db, st.owner, kept, carry)).then(() => settled(), () => {
       if (into) again()
       if (there || terrainSession !== s) return
       // Refused before their rows were read: the same, their rows still to go.
@@ -645,7 +659,7 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
       if (none.length) { there = none; give(none) }
       for (const d of rowed) rest(d)
       if (rowed.length) useQuarry.setState((q) => ({ drops: [...q.drops, ...rowed], version: q.version + 1 }))
-    }).then(() => {
+    })).then(() => {
       clearTimeout(late)
       if (there?.length) noteGone(kept.filter((d) => waits.has(d) && !useQuarry.getState().drops.includes(d)))
       else if (terrainSession !== s) {
@@ -704,7 +718,7 @@ export const useQuarry = create<QuarryState>((set, get) => ({
       return kept
     }
     keeping.set(charge.key, s.db
-      ? addCharge(s.db, s.owner, keptOf(charge), price && (() => (bagReady(s) ? bagFor(s, useTerrain.getState().inventory, undefined, price.delta) : null))).then(() => paid(true), () => paid(false))
+      ? underWay(s, addCharge(s.db, s.owner, keptOf(charge), price && (() => { const bag = bagOf(s); return bag && bagFor(s, bag, undefined, price.delta) })).then(() => paid(true), () => paid(false)))
       : Promise.resolve(false))
     light(charge, FUSE_MS, FUSE_BEEPS)
     return true

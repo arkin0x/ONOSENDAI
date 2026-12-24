@@ -401,6 +401,102 @@ describe('storage opens late', () => {
     expect([Q().drops.length, Q().charges.length, bagOf(app)]).toEqual([0, 0, plus(bag)])
   })
 
+  /** Someone else on screen, or you again, in GO: a switch leaves it. */
+  const switching = (app: App) => {
+    const you = app.useCyberspace.getState().identity, other = { ...you, pubkey: 'b'.repeat(64) }
+    const as = async (identity: typeof you): Promise<void> => {
+      app.useCyberspace.setState({ identity })
+      await app.go(0n)
+      if (!app.T().active) await app.T().enter()
+      await app.survey()
+      await vi.waitFor(() => expect(app.terrain.terrainSession!.world.slotByKey(app.key)?.blocks).toBeTruthy(), { timeout: 20_000 })
+      await app.settle()
+    }
+    return { you: (): Promise<void> => as(you), other: (): Promise<void> => as(other) }
+  }
+  const sum = (b: Record<string, number>): number => Object.values(b).reduce((n, m) => n + m, 0)
+  /** What the identity on screen has floating, and all its blocks by kind, floating or in the bag. */
+  const floating = async (app: App) => {
+    const { dropBlocks } = await import('../../lib/terrain/quarry'), Q = app.quarry.useQuarry.getState
+    const drops = () => (Q().owner === app.terrain.terrainSession!.owner ? Q().drops : [])
+    return { Q, drops, floats: (): number => drops().reduce((n, d) => n + dropBlocks(d), 0), all: (): Record<string, number> => plus(app.bag(), ...drops().map((d): [number, number] => [d.id, dropBlocks(d)])) }
+  }
+  const goesOff = async (app: App, cell: Cell): Promise<void> => {
+    const Q = app.quarry.useQuarry.getState
+    expect(Q().arm(cell)).toBe(true)
+    await Q().detonate(Q().charges[0].id)
+    expect(app.at(cell)).toBe(0)
+  }
+
+  it.each([
+    ['you are back before storage opens', 'back', false], ['you are back before storage opens, half of yours picked up', 'back', true],
+    ['storage opens before you are back', 'away', false], ['storage opens before you are back, half of yours picked up', 'away', true],
+    ['the page closes before you are back', 'closed', false], ['the page closes before you are back, half of yours picked up', 'closed', true],
+  ] as const)('you and another identity each set off a charge meanwhile, %s: each has its own blocks and drops, once', async (_, when, picked) => {
+    const v = await firstVisit()
+    const door = gate(one)
+    h.state.silent = true
+    let app = await boot(one, door)
+    let f = await floating(app), to = switching(app)
+    await goesOff(app, v.was.ground)
+    const shown = f.floats()
+    expect(shown).toBeGreaterThan(3)
+    if (picked) expect(f.Q().collectDrops(f.drops().filter((_d, i) => i % 2 === 0))).toBeGreaterThan(0)
+    const left = f.floats(), mineNow = f.all()
+    await to.other()
+    expect([f.floats(), sum(f.all())]).toEqual([0, 0])
+    await goesOff(app, v.next.ground)
+    const theirs = f.all(), theirFloats = f.floats()
+    expect(theirFloats).toBeGreaterThan(3)
+    if (when === 'back') {
+      await to.you()
+      expect([f.floats(), f.all()]).toEqual([left, mineNow])
+    }
+    door.open()
+    await app.stored()
+    await app.settle(500)
+    // All of yours but the one mined on the visit before.
+    const yours = sum(plus(v.bag)) + shown - 1
+    if (when === 'away') { expect([f.floats(), f.all()]).toEqual([theirFloats, theirs]); await to.you() }
+    if (when !== 'closed') {
+      await vi.waitFor(() => expect(sum(f.all())).toBe(yours), { timeout: 20_000 })
+      expect(f.floats()).toBeGreaterThan(0)
+      await to.other()
+      await vi.waitFor(() => expect([f.floats(), f.all()]).toEqual([theirFloats, theirs]), { timeout: 20_000 })
+      await to.you()
+      await vi.waitFor(() => expect(sum(f.all())).toBe(yours), { timeout: 20_000 })
+    }
+    app = await boot(one)
+    f = await floating(app); to = switching(app)
+    await again(app)
+    await vi.waitFor(() => expect(sum(f.all())).toBe(yours), { timeout: 20_000 })
+    expect(f.floats()).toBeGreaterThan(0)
+    await shows(app, v.was.ground, 0); await shows(app, v.was.air, GLOWCORE)
+    await to.other()
+    await vi.waitFor(() => expect([f.floats(), f.all()]).toEqual([theirFloats, theirs]), { timeout: 20_000 })
+  })
+
+  it('a charge goes off meanwhile over a block mined before, and its drops evaporate before storage opens: the bag is as it was', async () => {
+    const v = await firstVisit()
+    const door = gate(one)
+    h.state.silent = true
+    let app = await boot(one, door)
+    const f = await floating(app)
+    await goesOff(app, v.was.ground)
+    // What was near came into the bag at once.
+    const had = app.bag(), soon = f.drops().map((d) => d.expires)
+    f.Q().prune(Math.max(...soon) + 1)
+    expect(f.floats()).toBe(0)
+    door.open()
+    await app.stored()
+    await app.settle(300)
+    const bag = bagOf(app)
+    expect(sum(bag)).toBeGreaterThanOrEqual(sum(plus(had)) - 1)
+    expect(sum(bag)).toBeGreaterThanOrEqual(sum(plus(v.bag)))
+    app = await boot(one)
+    expect(bagOf(app)).toEqual(bag)
+  })
+
   it('another tab mines the same block first: it is in the bag once, and what else each did stays', async () => {
     const v = await firstVisit()
     const door = gate(one)

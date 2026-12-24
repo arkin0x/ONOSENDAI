@@ -72,7 +72,9 @@ export interface CellEdit {
   /** The group it is one of: one refused refuses all of it, in every chunk. */
   group?: number
   /** Written in the same step as the change, and only with it: nothing where it was refused. */
-  also?: (meta: IDBObjectStore) => void
+  also?: (meta: IDBObjectStore, again: boolean) => void
+  /** A write of it failed before: what `also` stores may have changed since it was made. */
+  again?: boolean
 }
 /** What a stored change does to what is kept of its chunk for sharing: the same over the row in storage and over the one a tab holds. */
 export function noteEdit(e: CellEdit, to: { explicit: Set<number>; carried: Set<number>; taken: Map<number, Taken>; knew: Map<number, number> }): void {
@@ -181,7 +183,7 @@ export function writeEdits(db: IDBDatabase, owner: string, chunks: readonly stri
       }
       for (const [i, p] of plans.entries()) {
         for (const r of p.rows) { r.seq = ++seq; r.rowKey = opKey(owner, seq); ops.put(r) }
-        list[i].edits.forEach((e, k) => { if (!p.no.has(k)) e.also?.(meta) })
+        list[i].edits.forEach((e, k) => { if (!p.no.has(k)) e.also?.(meta, !!e.again) })
         if (p.rows.length) { wrote.add(p.chunk); meta.put({ key: shareRowKey(owner, p.chunk), value: p.next }) }
         if (p.owe.length) meta.put({ key: owedRowKey(owner, p.chunk), value: [...owedList((asked[i].owed.result as { value?: unknown } | undefined)?.value), ...p.owe] })
         out.refused.set(p.chunk, p.no)

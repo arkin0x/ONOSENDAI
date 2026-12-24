@@ -944,8 +944,11 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const was = yours > EMPTY ? kindId(yours) : EMPTY
     // What comes into the bag is stored in the same step: a page closed the moment after has both, never the hole alone.
     // Not while storage has not opened: the bag on screen is not the one kept then (saveLate).
+    // The bag as it is with this block in: by the time it is stored more may be in it, whose own changes are not stored
+    // yet. Stored late, after a write that failed, it is the bag of that moment: some of it may have been placed since.
+    let bag: Inventory | null = null
     if (was <= EMPTY || was === 255) record(s, change, null)
-    else record(s, change, [was, 1], (meta) => { if (terrainSession === s && s.kept === 'ready') putInventory(meta, s.owner, get().inventory) })
+    else record(s, change, [was, 1], (meta, again) => { if (terrainSession === s && s.kept === 'ready') putInventory(meta, s.owner, again ? get().inventory : bag ?? get().inventory) })
     noteDug(s.owner, change.chunk)
     count('mined')
     noteMining({ type: 'mine', kind: kindId(id) }, s.owner)
@@ -957,6 +960,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     sfx.play(rareSoundOf(was) ?? (isMade(was) ? 'madeMine' : 'mine'))
     if (was <= EMPTY || was === 255) return true
     get().carry(was)
+    bag = get().inventory
     return true
   },
 
@@ -1645,7 +1649,7 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 async function store(s: TerrainSession, fresh: ReadonlyMap<string, PendingChange[]>, force = false): Promise<ReadonlySet<PendingChange>> {
   const refused = new Set<PendingChange>()
   let by = fresh as Map<string, PendingChange[]>
-  const lost = (): ReadonlySet<PendingChange> => { for (const l of by.values()) for (const p of l) p.state = 'lost'; return refused }
+  const lost = (): ReadonlySet<PendingChange> => { for (const l of by.values()) for (const p of l) { p.state = 'lost'; if (p.edit) p.edit.again = true } return refused }
   const db = s.db ?? (force ? s.unsaved?.db : undefined)
   if (!db) { sayUnsaved(s); return lost() }
   if (!force && (s.storeFails ?? 0) >= STORE_FAILS) { tryAgain(s, true); return lost() }

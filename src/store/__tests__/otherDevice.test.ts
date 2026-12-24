@@ -1108,3 +1108,60 @@ it.each([['on one device alone', false], ['with another device that builds there
     expect(mine(app, cell)).toBe(false)
   }
 }, 180_000)
+
+it('two blocks mined at once, and the page closed when the first is stored: that one is in the bag, the other stands', async () => {
+  let app = await boot(two)
+  const one = cells(app).air
+  used.add(`${one}`)
+  const other = cells(app).air
+  used.add(`${other}`)
+  app.T().carry(GLOWCORE, 2)
+  place(app, one, GLOWCORE); place(app, other, GLOWCORE)
+  app = await boot(two, 60); await app.hear()
+  await shows(app, one, GLOWCORE); await shows(app, other, GLOWCORE)
+  // As above: the synced count never gets that far.
+  const ls = new Map(two.ls)
+  app.page.last = true
+  expect([mine(app, one), mine(app, other)]).toEqual([true, true])
+  await closedNow(app)
+  two.ls = ls
+  app = await boot(two, 120); await app.hear()
+  await vi.waitFor(() => expect([app.w.blockCs(...one), app.w.blockCs(...other), app.held(GLOWCORE)]).toEqual([0, GLOWCORE, 1]), { timeout: 20_000 })
+  expect(mine(app, other)).toBe(true)
+  await app.settle()
+  app = await boot(two, 180); await app.hear()
+  expect([app.w.blockCs(...one), app.w.blockCs(...other), app.held(GLOWCORE)]).toEqual([0, 0, 2])
+}, 180_000)
+
+it('a block mined while storage takes nothing, then placed, and the page closed when both are stored: it stands, and the bag is empty', async () => {
+  let app = await boot(two)
+  const one = cells(app).air
+  used.add(`${one}`)
+  const other = cells(app).air
+  used.add(`${other}`)
+  app.T().carry(GLOWCORE, 1)
+  place(app, one, GLOWCORE)
+  app = await boot(two, 60); await app.hear()
+  await shows(app, one, GLOWCORE)
+  const ls = new Map(two.ls)
+  app.page.full = 'all'
+  expect(mine(app, one)).toBe(true)
+  await app.settle()
+  place(app, other, GLOWCORE)
+  expect(app.held(GLOWCORE)).toBe(0)
+  app.page.last = true
+  app.page.full = false
+  await closedNow(app)
+  two.ls = ls
+  app = await boot(two, 120); await app.hear()
+  await vi.waitFor(() => expect([app.w.blockCs(...one), app.w.blockCs(...other), app.held(GLOWCORE)]).toEqual([0, GLOWCORE, 0]), { timeout: 20_000 })
+}, 180_000)
+
+/** The page is gone once its last change is stored: nothing of it is written after. */
+async function closedNow(app: App): Promise<void> {
+  await vi.waitFor(() => expect(app.page.full).toBe('all'), { timeout: 20_000 })
+  await app.settle()
+  ;(await import('../useTerrain')).setTerrainSession(null)
+  ;(await import('../inventorySync')).resetInventorySync()
+  shut = null
+}

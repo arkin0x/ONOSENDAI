@@ -13,10 +13,10 @@ interface Disk { ls: Map<string, string>; idb: IDBFactory }
 const h = vi.hoisted(() => {
   type Ev = { id: string; pubkey: string; kind: number; created_at: number; tags: string[][]; content: string; sig: string }
   /** `only`: the block layers this device hears of, all when null. `ahead`: its clock, seconds. `silent`: the relay does not answer. `unchecked`: it does, but not on whose key signed what. */
-  const state = { ls: new Map<string, string>(), only: null as Ev[] | null, ahead: 0, silent: false, unchecked: false, opens: true }
+  const state = { ls: new Map<string, string>(), only: null as Ev[] | null, ahead: 0, silent: false, unchecked: false, opens: true, slow: 0, hide: [] as Array<() => void> }
   const page = globalThis as { window?: unknown; addEventListener?: unknown; removeEventListener?: unknown }
   page.window ??= globalThis
-  page.addEventListener ??= () => {}
+  page.addEventListener ??= (what: string, f: () => void) => { if (what === 'pagehide') state.hide.push(f) }
   page.removeEventListener ??= () => {}
   ;(globalThis as { localStorage?: unknown }).localStorage = {
     get length() { return state.ls.size },
@@ -61,7 +61,8 @@ vi.mock('../../lib/materials/released', async (orig) => ({ ...(await orig<object
 // Storage that opens is waited for however busy this machine is: a slow one has tests of its own.
 vi.mock('../../lib/terrain/terrainDb', async (orig) => {
   const real = await orig<typeof import('../../lib/terrain/terrainDb')>()
-  return { ...real, openTerrainDb: (ms?: number) => real.openTerrainDb(h.state.opens ? 60_000 : ms) }
+  return { ...real, openTerrainDb: (ms?: number) => real.openTerrainDb(h.state.opens ? 60_000 : ms),
+    carryDrops: async (...a: Parameters<typeof real.carryDrops>) => { if (h.state.slow) await new Promise((r) => setTimeout(r, h.state.slow)); return real.carryDrops(...a) } }
 })
 
 const PLACE = { x: 0x1234567890abcdef12350n, y: 0xfedcba0987654321fed90n, z: 0x0f0f0f0f0f0f0f0f0f0f0n }
@@ -114,6 +115,8 @@ async function boot(disk: Disk, ahead = 0, only: typeof h.events | null = null, 
   h.state.silent = silent
   h.state.ahead = ahead
   h.state.opens = stored
+  h.state.hide = []
+  h.state.slow = 0
   // Not `stored`: the terrain database never answers when it is opened, so this visit keeps nothing.
   const never = (t: IDBFactory, k: string | symbol): unknown => (k === 'open' ? (name: string, v?: number) => (/terrain/i.test(name) ? {} : t.open(name, v)) : typeof Reflect.get(t, k) === 'function' ? (Reflect.get(t, k) as () => void).bind(t) : Reflect.get(t, k))
   const page = pageOf(disk.idb)
@@ -1375,3 +1378,134 @@ async function closedNow(app: App): Promise<void> {
   ;(await import('../inventorySync')).resetInventorySync()
   shut = null
 }
+
+/** What a box of ground holds, floats and carries, all kinds together: the same however it was dug, and whatever was stored of it. */
+const whole = (app: App, box: readonly Cell[]): number => box.filter((c) => app.w.blockCs(...c) > 0).length
+  + app.quarry.useQuarry.getState().drops.reduce((n, d) => n + (d.n ?? 1), 0) + Object.values(app.T().inventory.counts).reduce((n, c) => n + c, 0)
+const CENTRE: Cell = [14, 8, 14]
+/** A page with ground of its own round CENTRE, seen to be stored, and how a blast or missiles take it there. */
+async function dug(how: 'a blast' | 'a big blast' | 'missiles', at = 60) {
+  const app = await boot(two, at)
+  await app.hear()
+  const { blastCells, boxOf } = await import('../../lib/terrain/quarry'), size = boxOf({ kind: how === 'a big blast' ? 'plus' : 'charge' } as never)
+  const box = (blastCells(CENTRE, size) as Cell[]).filter((c) => c.every((v) => v >= 0 && v < 32) && app.w.blockCs(...c) > 0)
+  expect(box.length).toBeGreaterThan(9)
+  const { strikeCells } = await import('../useSwarm')
+  const q = app.quarry.useQuarry.getState
+  return {
+    app, box, q, had: whole(app, box),
+    go: () => {
+      if (how === 'missiles') strikeCells(app.session, box.map((c) => ({ at: c, loose: true })))
+      else app.quarry.blastAt(app.session, CENTRE, size, { ...PLACE } as never)
+      expect(box.filter((c) => app.w.blockCs(...c) > 0)).toEqual([])
+    },
+  }
+}
+/** Opened again: what stands, floats and is carried. */
+async function after(box: readonly Cell[], at = 120) {
+  const app = await boot(two, at)
+  await app.hear()
+  await app.settle()
+  return { app, whole: whole(app, box), stands: box.filter((c) => app.w.blockCs(...c) > 0).length, floats: app.quarry.useQuarry.getState().drops.length }
+}
+
+describe.each(['missiles', 'a blast'] as const)('ground dug by %s', (how) => {
+  it.each(['the page is closed', 'the plane changes'])('storage takes no change of a block, then %s: the ground is whole and nothing floats', async (then) => {
+    const { app, box, had, go } = await dug(how)
+    app.page.full = 'changes'
+    go()
+    await app.settle()
+    if (then === 'the page is closed') { app.page.full = 'all'; await closedNow(app) }
+    else {
+      await toPlane(1)
+      app.page.full = false
+      await toPlane(0)
+      expect(app.quarry.useQuarry.getState().drops).toEqual([])
+    }
+    const now = await after(box)
+    expect([now.whole, now.stands, now.floats]).toEqual([had, box.length, 0])
+  }, 180_000)
+
+  it.each(['the page is hidden', 'a moment passes'])('picked up while storage takes nothing, storage back, %s and it is closed as the holes are stored: all of it is there', async (then) => {
+    const { app, box, q, had, go } = await dug(how)
+    app.page.full = 'all'
+    go()
+    q().collectDrops(q().drops)
+    await app.settle()
+    expect(whole(app, box)).toBe(had)
+    app.page.full = false
+    app.page.last = true
+    if (then === 'the page is hidden') for (const f of h.state.hide) f()
+    await closedNow(app)
+    const now = await after(box)
+    expect([now.whole, now.stands]).toEqual([had, 0])
+  }, 180_000)
+
+  it('picked up while storage takes no change of a block, and the page closed: nothing is there twice', async () => {
+    const { app, box, q, had, go } = await dug(how)
+    app.page.full = 'changes'
+    go()
+    q().collectDrops(q().drops)
+    await app.settle()
+    await new Promise((r) => setTimeout(r, 3000))
+    app.page.full = 'all'
+    await closedNow(app)
+    const now = await after(box)
+    expect([now.whole, now.stands]).toEqual([had, box.length])
+  }, 180_000)
+
+  it('picked up while storage takes nothing for a while: in the bag once it does, and gone from the ground', async () => {
+    const { app, box, q, had, go } = await dug(how)
+    app.page.full = 'all'
+    go()
+    q().collectDrops(q().drops)
+    await app.settle()
+    app.page.full = false
+    await vi.waitFor(() => expect([app.unstored(), app.session.open?.size ?? 0]).toEqual([0, 0]), { timeout: 40_000, interval: 200 })
+    expect([whole(app, box), q().drops.length]).toEqual([had, 0])
+    app.page.full = 'all'
+    await closedNow(app)
+    const now = await after(box)
+    expect([now.whole, now.stands, now.floats]).toEqual([had, 0, 0])
+  }, 180_000)
+})
+
+it.each([['both at once', 'all'], ['the ground alone', 'changes']] as const)('a big blast picked up while storage takes nothing from its tab, another tab digging there meanwhile (%s): all of it once', async (_, full) => {
+  const { app: a, box, q, had, go } = await dug('a big blast'), closeA = shut!
+  shut = null
+  const b = await boot(two, 61)
+  await b.hear()
+  a.page.full = full
+  go()
+  // More blocks than drops: some hold several.
+  expect(q().drops.some((d) => (d.n ?? 1) > 1)).toBe(true)
+  q().collectDrops(q().drops)
+  await a.settle()
+  let dugByB = 0
+  for (let i = 0; i < box.length; i += 5) if (mine(b, box[i])) dugByB++
+  expect(dugByB).toBeGreaterThan(100)
+  await b.settle()
+  a.page.full = false
+  await vi.waitFor(() => expect([a.unstored(), a.session.open?.size ?? 0]).toEqual([0, 0]), { timeout: 60_000, interval: 200 })
+  await closeA(); await shut!(); shut = null
+  const now = await after(box)
+  expect([now.whole, now.stands, now.floats]).toEqual([had, 0, 0])
+}, 180_000)
+
+it.each(['missiles', 'a blast', 'a big blast'] as const)('ground dug by %s where another tab was first, and picked up before that is known: all of it once', async (how) => {
+  const { app: a, box, q, had, go } = await dug(how), closeA = shut!
+  shut = null
+  const b = await boot(two, 61)
+  await b.hear()
+  h.state.slow = 1000
+  for (let i = 0; i < 5; i++) expect(mine(b, box[i])).toBe(true)
+  go()
+  expect(q().collectDrops(q().drops)).toBe(box.length)
+  await new Promise((r) => setTimeout(r, 1500))
+  h.state.slow = 0
+  await vi.waitFor(() => expect([a.unstored(), b.unstored(), a.session.open?.size ?? 0]).toEqual([0, 0, 0]), { timeout: 40_000, interval: 200 })
+  expect(whole(a, box)).toBe(had - 5)
+  await closeA(); await shut!(); shut = null
+  const now = await after(box)
+  expect([now.whole, now.stands, now.floats]).toEqual([had, 0, 0])
+}, 180_000)

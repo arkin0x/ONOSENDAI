@@ -178,7 +178,8 @@ describe('no block is lost, whenever the page stops', () => {
     await vi.waitFor(() => expect(held()).toBe(had + n))
     full = false
     await settled()
-    expect(floating(await storedDrops())).toBe(took - n)
+    // Stored with the holes, and let go by the pickup's next try.
+    await vi.waitFor(async () => expect(floating(await storedDrops())).toBe(took - n), { timeout: 10_000 })
     expect(floating(Q().drops)).toBe(took - n)
     expect(held()).toBe(had + n)
   }, 30_000)

@@ -348,7 +348,7 @@ export interface TerrainState {
    * cells kept as the wall's: never carried, never smashed into a prize. Returns how many blocks it set.
    */
   testWall: (ahead?: number) => number
-  strike: (cells: ReadonlyArray<{ at: readonly [number, number, number]; loose: boolean }>) => Array<{ at: [number, number, number]; id: number; carry: number; loose: boolean; natural: boolean; test?: boolean; grant?: boolean }>
+  strike: (cells: ReadonlyArray<{ at: readonly [number, number, number]; loose: boolean }>, rows?: (meta: IDBObjectStore, places: readonly number[]) => void) => Array<{ at: [number, number, number]; id: number; carry: number; loose: boolean; natural: boolean; test?: boolean; grant?: boolean }>
   /** One more beacon flare of `block` (lib/flare/flareItem.ts): on the bar in the first empty slot when it is not there yet. */
   gainFlare: (block: number) => void
   /** `n` more blocks of kind `id` carried (a drop picked up: store/useQuarry.ts), as mining carries them. */
@@ -1286,7 +1286,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     return changes.length
   },
 
-  strike: (cells) => {
+  strike: (cells, rows) => {
     const s = terrainSession
     const out: Array<{ at: [number, number, number]; id: number; carry: number; loose: boolean; natural: boolean; test?: boolean; grant?: boolean }> = []
     if (!s || tourBuildsNothing()) return out
@@ -1334,7 +1334,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       const into = grant ? goneGrant : destroyed ? gone : null
       if (into) { const l = into.get(change.chunk) ?? []; if (destroyed) l.push(change.cell); into.set(change.chunk, l) }
     }
-    const first = recordMany(s, changes)
+    const first = recordMany(s, changes, undefined, false, undefined, rows)
     if (first) takenFirst.set(out, first)
     for (const [chunk, list] of gone) noteDestroyed(s, chunk, list)
     for (const [chunk, list] of goneGrant) noteDestroyed(s, chunk, list, true)

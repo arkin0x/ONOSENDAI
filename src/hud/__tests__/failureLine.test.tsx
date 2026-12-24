@@ -5,6 +5,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it } from 'vitest'
 import { FailureCard, failureSizes, linesOf } from '../FailureLine'
+import { RideReasons } from '../HyperspacePanel'
 import { FAILURE_MS, toastClockMs, useToast, type FailureWords } from '../../store/useToast'
 
 const RIDE: FailureWords = { about: 'ride', label: 'YOUR RIDE DID NOT HAPPEN', meta: 'HOSAKA did not finish it. Your sats are back on your HOSAKA balance.', mark: 'hosaka' }
@@ -33,5 +34,18 @@ describe('the card of what did not happen', () => {
     const [wide, narrow] = failureSizes(RIDE)
     expect({ wide, narrow }).toEqual({ wide: { w: 280, h: 75 }, narrow: { w: 236, h: 103 } })
     expect(failureSizes({ ...RIDE, resume: true })[0]!.h).toBe(wide!.h + 32)
+  })
+
+  it('the ride\'s panel leaves it to the card while that is on the page, and says it under an open menu', () => {
+    const c = { inGame: false, noMove: null, progress: null, rideIssue: null, zeroRide: null, onLine: true, ready: true, sync: { error: null }, destination: 5, tapPicks: 0, ownChain: true, atStop: false, line: null, rideError: 'the reason', hosakaRiding: false, cloud: { rideError: null } } as never
+    // Static markup reads the store's first state.
+    const was = { ...useToast.getInitialState() }
+    const panel = (cardOnPage: boolean): string => {
+      useToast.getState().fail(RIDE)
+      Object.assign(useToast.getInitialState(), { failure: useToast.getState().failure, cardOnPage })
+      try { return renderToStaticMarkup(<RideReasons c={c} />) } finally { Object.assign(useToast.getInitialState(), was) }
+    }
+    expect(panel(true)).not.toContain('the reason')
+    expect(panel(false)).toContain('the reason')
   })
 })

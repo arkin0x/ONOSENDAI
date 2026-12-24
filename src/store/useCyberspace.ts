@@ -222,7 +222,7 @@ import { chainStopOf, onV1HopList, relayFreezeOf, respawnPointOf } from '../lib/
 import { moveStepOf } from '../lib/buildCursor'
 import { targetColor, type CyberTarget } from '../lib/targets'
 import { useSecrets } from './useSecrets'
-import { BRIEF_TOAST_MS, KEY_FAILED, MOVE_FAILED, NOT_SIGNED, PAID_KEPT, QUIET_MS, RIDE_FAILED, UNUSED_SATS, useToast } from './useToast'
+import { BRIEF_TOAST_MS, CHECK_BALANCE, KEY_FAILED, MOVE_FAILED, NOT_SIGNED, PAID_KEPT, QUIET_MS, RIDE_FAILED, UNUSED_SATS, useToast } from './useToast'
 import { useChainUi } from './useChainUi'
 import type { SelfCrypto } from '../lib/muteList'
 import { forgetUnsent, grownFrom, unsentOf } from '../lib/unsent'
@@ -1663,7 +1663,7 @@ export interface CyberspaceState {
    * panel) when its chain head is still ours; drop it when the head moved or
    * its invoice expired. Also fetches the caps when cloud mode is on.
    */
-  resumeCloudJob: () => Promise<void>
+  resumeCloudJob: (pressed?: boolean) => Promise<void>
   /** HOSAKA's caps and provider (its price ladders), fetched if not known, and nothing else: no kept job resumed, no deposit claimed. SCAN's stepper asks this. */
   fetchCloudLimits: () => Promise<void>
   /** Collect the destination cubes of a staged hop whose move has already landed. */
@@ -4406,16 +4406,18 @@ const NOTHING_CHARGED = 'Nothing was charged.'
 const PAYMENT_SAFE = 'If you paid, your payment is safe: it will be credited.'
 /** The job was charged, and what it gave could not be used. */
 const PAID_JOB = 'Your sats were spent on it.'
+/** Why nothing came of a job HOSAKA finished: its proof did not pass this device's check. */
+const BAD_PROOF = 'HOSAKA sent a proof that does not fit.'
+const HEAD_MOVED = 'Your chain moved first.'
+const HOPS_PAUSED = 'HOSAKA takes no hops right now.'
 /** The job failed, and HOSAKA gave back what it took. */
 const SATS_BACK = 'Your sats are back on your HOSAKA balance.'
 /** The signer did not sign. */
-class UnsignedError extends Error {}
+export class UnsignedError extends Error {}
 /** Why nothing came of it: you, or your signer, did not sign. */
 const UNSIGNED = 'unsigned'
 /** HOSAKA will not run the job, and gave back what it had taken. */
 const ON_BALANCE = 'Your sats are on your HOSAKA balance.'
-/** Whether it was charged is not known. */
-const CHECK_BALANCE = 'Check your HOSAKA balance before you try again.'
 /** What a new paid cloud job is refused with while a kept one would be written over. */
 const KEPT_JOB_MESSAGE = 'A HOSAKA job is kept in the Cloud compute panel. RESUME or DISCARD it first.'
 
@@ -5772,7 +5774,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const why = typeof err === 'string' ? err : code === 'network' ? 'HOSAKA could not be reached.'
       : code === 'sign_timeout' ? 'Your signer did not answer.'
         : code === 'invoice_expired' ? 'The invoice ran out.'
-          : code === 'head_moved' ? 'Your chain moved first.' : 'HOSAKA did not finish it.'
+          : code === 'head_moved' ? HEAD_MOVED : 'HOSAKA did not finish it.'
     useToast.getState().fail({
       about: what === 'RIDE' ? 'ride' : what === 'KEY' ? 'key' : 'move',
       label: unsigned ? NOT_SIGNED : what === 'KEY' ? KEY_FAILED : what === 'RIDE' ? RIDE_FAILED : MOVE_FAILED,
@@ -6000,7 +6002,11 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       const order = (): Promise<HosakaJob> => step.kind === 'hop'
         ? client.submitHop(v1, v2, prevEventId, abort.signal, hopWants('hop'))
         : client.submitSidestep(v1, v2, prevEventId, abort.signal)
-      job = await creditThenOrder(client, await order(), identity.pubkey, id, order)
+      job = await creditThenOrder(client, await order(), identity.pubkey, id, () => {
+        // Another tab moved you meanwhile: started, the move would be charged for a proof nobody can sign.
+        if (get().prevEventId !== prevEventId) throw new CloudFlowError('head_moved', 'Your chain moved before the move began, so it was not started. What you paid is on your HOSAKA balance.')
+        return order()
+      })
       const after = job.new_balance_msats ?? job.current_balance_msats
       if (typeof after === 'number') get().noteBalance(after, identity.pubkey)
       if (job.followed_existing) {
@@ -6099,7 +6105,11 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       // A paid job HOSAKA will not start while hops are paused: it stays
       // pending and uncharged, so its record is kept and RESUME starts it
       // once they reopen.
-      if (err instanceof HosakaError && err.hopPaused) { routePause(describeCloudError(err), false, true); return }
+      if (err instanceof HosakaError && err.hopPaused) {
+        routePause(describeCloudError(err), false, true)
+        sayUnfinished('MOVE', HOPS_PAUSED, UNUSED_SATS, record.pubkey)
+        return
+      }
       // job_not_runnable: failed, refunded to the balance, and the record
       // is worthless (retainsRecord drops it).
       noteRefusalBalance(err, record.pubkey)
@@ -6135,7 +6145,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (straddled) {
       clearCloudJob(final.pubkey, final.jobId)
       cloudFail(straddled, false)
-      sayUnfinished('MOVE', null, PAID_JOB, final.pubkey)
+      sayUnfinished('MOVE', BAD_PROOF, PAID_JOB, final.pubkey)
       return
     }
 
@@ -6151,7 +6161,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (failed.length > 0) {
       clearCloudJob(final.pubkey, final.jobId)
       cloudFail(`Cloud proof rejected: ${failed.join(', ')}. Nothing was signed.`, false)
-      sayUnfinished('MOVE', null, PAID_JOB, final.pubkey)
+      sayUnfinished('MOVE', BAD_PROOF, PAID_JOB, final.pubkey)
       return
     }
     // The proof binds to the head it was quoted against (spec 5.3). A head
@@ -6159,7 +6169,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (get().prevEventId !== final.prevEventId) {
       clearCloudJob(final.pubkey, final.jobId)
       cloudFail('The chain head moved while HOSAKA was computing; the cloud proof was discarded.', false)
-      sayUnfinished('MOVE', null, PAID_JOB, final.pubkey)
+      sayUnfinished('MOVE', HEAD_MOVED, PAID_JOB, final.pubkey)
       return
     }
 
@@ -6226,7 +6236,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       // planned again by finishProof).
       if (get().prevEventId !== final.prevEventId) {
         cloudProofOrphaned(final.jobId, id === requestId)
-        if (id === requestId && get().plan?.status !== 'running') sayUnfinished('MOVE', 'Your chain moved first.', PAID_JOB, final.pubkey)
+        if (id === requestId && get().plan?.status !== 'running') sayUnfinished('MOVE', HEAD_MOVED, PAID_JOB, final.pubkey)
         return
       }
       if (id !== requestId) return
@@ -6473,7 +6483,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (failed.length > 0) {
       clearCloudJob(final.pubkey, final.jobId)
       rideFail(`HOSAKA's ride proof failed this device's check (${failed.join('; ')}), so nothing was signed and you did not move. Quote job ${final.jobId.slice(0, 8)} to HOSAKA for a refund.`, false)
-      sayUnfinished('RIDE', null, PAID_JOB, record.pubkey)
+      sayUnfinished('RIDE', BAD_PROOF, PAID_JOB, record.pubkey)
       return false
     }
     // Bound to the head it was computed from (§5.3): a head that moved
@@ -6481,7 +6491,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (get().prevEventId !== final.prevEventId) {
       clearCloudJob(final.pubkey, final.jobId)
       rideFail('Your chain moved while HOSAKA was computing the ride, and the proof is bound to where it started, so it was discarded.', false)
-      sayUnfinished('RIDE', null, PAID_JOB, record.pubkey)
+      sayUnfinished('RIDE', HEAD_MOVED, PAID_JOB, record.pubkey)
       return false
     }
 
@@ -6514,7 +6524,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       const moved = get().prevEventId !== final.prevEventId
       if (moved) clearCloudJob(final.pubkey, final.jobId)
       rideFail(`${refusal ?? 'The hyperjump was not signed.'}${moved ? '' : ' The checked ride proof is kept: RESUME in the Cloud compute panel signs it.'}`, !moved)
-      sayUnfinished('RIDE', moved ? 'Your chain moved first.' : unsigned ? UNSIGNED : 'It could not be signed yet.', moved ? PAID_JOB : PAID_KEPT, record.pubkey)
+      sayUnfinished('RIDE', moved ? HEAD_MOVED : unsigned ? UNSIGNED : 'It could not be signed yet.', moved ? PAID_JOB : PAID_KEPT, record.pubkey)
       return false
     }
     clearCloudJob(final.pubkey, final.jobId)
@@ -9868,7 +9878,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     await ensureCloudLimits()
   },
 
-  resumeCloudJob: async () => {
+  resumeCloudJob: async (pressed = false) => {
     const { cloudPrefs, identity } = get()
     if (cloudPrefs.mode !== 'off') void ensureCloudLimits()
     const client = cloudClient(cloudPrefs.apiUrl)
@@ -9910,6 +9920,10 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const settle = (job: PendingCloudJob | null, message: string | null): void => {
       set({ cloud: { ...get().cloud, status: 'idle', job, message } })
     }
+    /** RESUME pressed over the scene, where the panel's words are not seen: the card says why it went no further. */
+    const say = (why: string, money: string): void => {
+      if (pressed) sayUnfinished(kept.action === 'ride' ? 'RIDE' : 'MOVE', why, money, identity.pubkey)
+    }
     // Switched meanwhile: the record waits on disk for that identity.
     if (get().identity.pubkey !== identity.pubkey) { settle(null, null); return }
     let record = loadCloudJob(identity.pubkey)
@@ -9920,10 +9934,12 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
         // Nothing proves the head moved: a paid record is never dropped on that.
         const why = onlyOlderSaveUnread(identity.pubkey) ? 'an older save of your chain could not be read' : 'your saved chain did not load'
         settle(record, `A pending cloud job was kept: ${why}, so its head could not be checked. RESUME or reload to try again.`)
+        say('It could not be checked yet.', moneyAfter(null, record, record.stage !== 'awaiting_payment'))
         return
       }
       clearCloudJob(record.pubkey, record.jobId)
       settle(null, 'A pending cloud job was dropped: the chain head moved since it was created.')
+      say(HEAD_MOVED, moneyAfter(null, record, false))
       if (jobInvoice) await claimOwn(null)
       return
     }
@@ -9933,7 +9949,10 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       try {
         dep = await client.claimDeposit(record.deposit.depositId, undefined, () => get().identity.pubkey === identity.pubkey)
       } catch {
-        if (get().cloud.status === 'checking' && get().cloud.job?.jobId === kept.jobId) settle(get().identity.pubkey === identity.pubkey ? record : null, 'A pending cloud job was kept: HOSAKA could not be asked about its invoice. RESUME tries again.')
+        if (get().cloud.status === 'checking' && get().cloud.job?.jobId === kept.jobId) {
+          settle(get().identity.pubkey === identity.pubkey ? record : null, 'A pending cloud job was kept: HOSAKA could not be asked about its invoice. RESUME tries again.')
+          say('HOSAKA could not be reached.', moneyAfter(null, record, false))
+        }
         return
       }
       endCloudDeposit(record.pubkey, dep)
@@ -9942,9 +9961,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       else if (dep.status === 'expired') clearCloudJob(record.pubkey, record.jobId)
       if (get().cloud.status !== 'checking' || get().cloud.job?.jobId !== kept.jobId) return
       if (get().identity.pubkey !== identity.pubkey) { settle(null, null); return }
-      if (dep.status === 'expired') { settle(null, 'A pending cloud job was dropped: its invoice expired.'); return }
+      if (dep.status === 'expired') { settle(null, 'A pending cloud job was dropped: its invoice expired.'); say('The invoice ran out.', NOTHING_CHARGED); return }
       // Over by this device's clock only: HOSAKA still waits for the payment, so the job waits too.
-      if (dep.status !== 'settled') { settle(record, 'A pending cloud job was kept: HOSAKA has seen no payment yet. RESUME asks again.'); return }
+      if (dep.status !== 'settled') { settle(record, 'A pending cloud job was kept: HOSAKA has seen no payment yet. RESUME asks again.'); say('HOSAKA has seen no payment yet.', PAYMENT_SAFE); return }
     }
     // A ride kept from before this browser's check existed: following it would
     // pay an open invoice or start the job from the balance for a proof that

@@ -20,11 +20,13 @@ export interface RideRun {
   path: { fromHeight: number; toHeight: number } | null
   /** Why the last attempt did not produce a signed hyperjump, or a BOARD that did not board. */
   error: string | null
+  /** What stopped a ride proved here once it had begun (store/saidFailure.ts), or null. `kept`: its proof is whole, and RIDE signs it. */
+  stopped: 'device' | 'moved' | 'unsigned' | 'kept' | null
   /** True from a press of BOARD until it boarded or said why not. */
   boarding: boolean
 }
 
-export const useRideRun = create<RideRun>(() => ({ progress: null, hosaka: false, path: null, error: null, boarding: false }))
+export const useRideRun = create<RideRun>(() => ({ progress: null, hosaka: false, path: null, error: null, stopped: null, boarding: false }))
 
 /** The parts of the identity's state a ride under way is read from (store/useCyberspace.ts). */
 export interface RideSource {

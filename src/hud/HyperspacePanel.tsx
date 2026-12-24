@@ -50,7 +50,7 @@ function formatDuration(ms: number): string {
   if (h < 48) return `${h.toFixed(1)} h`
   return `${(h / 24).toFixed(1)} d`
 }
-import { GAME_HOLDS_MESSAGE, IN_GAME_HERE_MESSAGE, RELAY_STOPPED_MESSAGE, STALE_CONFIRMATION, useCyberspace, whyNoMove, type CompletedRide, afterDrainStep, cloudBusy, mayLeaveRide } from '../store/useCyberspace'
+import { GAME_HOLDS_MESSAGE, IN_GAME_HERE_MESSAGE, RELAY_STOPPED_MESSAGE, STALE_CONFIRMATION, UnsignedError, useCyberspace, whyNoMove, type CompletedRide, afterDrainStep, cloudBusy, mayLeaveRide } from '../store/useCyberspace'
 import { useV1HopList } from '../hooks/useChainStop'
 import { closeScrubber, exitHyperspaceView, firstUnhashedHeight, getBlockHash, getStopByHeight, getStopIndex, stopCount, stopScale, useHyperspace, viewHyperspace } from '../store/useHyperspace'
 import { Explanation } from './Explanation'
@@ -354,6 +354,7 @@ export async function startRide(): Promise<void> {
   if (useCyberspace.getState().cloud.rideError !== null) useCyberspace.setState({ cloud: { ...useCyberspace.getState().cloud, rideError: null } })
   useRideRun.setState({
     error: null,
+    stopped: null,
     progress: { done: 0, total: Math.abs(destination - fromHeight), etaMs: null, price: null },
     path: { fromHeight, toHeight: destination },
   })
@@ -377,14 +378,17 @@ export async function startRide(): Promise<void> {
         }
     keptRide = ride
     // CANCEL while the signer was asked: a signature that comes after it moves nobody, and RIDE again asks for it anew.
-    await useCyberspace.getState().completeRide(ride, () => !controller.signal.aborted)
+    const landed = await useCyberspace.getState().completeRide(ride, () => !controller.signal.aborted)
     if (controller.signal.aborted) return
+    // Your chain moved while the signer was asked, or the relays could not say: nothing was signed, and that is said.
+    if (!landed) throw new Error(useCyberspace.getState().prevEventId === previousId ? 'The ride could not be signed yet. Its proof is kept: RIDE signs it.' : 'Your chain moved before the ride was signed. Ride again from here.')
     keptRide = null
     useHyperspace.getState().setDestination(null)
   } catch (err) {
     // An abort is the user's own hand; only a real failure is worth a notice.
     if (!controller.signal.aborted) {
-      useRideRun.setState({ error: err instanceof Error ? err.message : String(err) })
+      const moved = useCyberspace.getState().prevEventId !== previousId
+      useRideRun.setState({ error: err instanceof Error ? err.message : String(err), stopped: moved ? 'moved' : err instanceof UnsignedError ? 'unsigned' : keptRide?.previousId === previousId ? 'kept' : 'device' })
     }
   } finally {
     riding = false
@@ -643,7 +647,7 @@ export function RideHosakaButton({ c, held = false }: { c: RideControls; held?: 
 export function RideReasons({ c, compact = false }: { c: RideControls; compact?: boolean }): JSX.Element {
   const { inGame, noMove, progress, rideIssue, zeroRide, onLine, ready, sync, destination, tapPicks, ownChain, atStop, line, rideError, hosakaRiding, cloud } = c
   // While the card says it (hud/FailureLine.tsx), it is not said here too.
-  const said = useToast((s) => s.failure?.about === 'ride')
+  const said = useToast((s) => s.cardOnPage && s.failure?.about === 'ride')
   return (
     <>
       {/* A dead button that never says why reads as broken. One line names

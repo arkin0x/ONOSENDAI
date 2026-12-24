@@ -510,7 +510,66 @@ describe('what did not happen is said', () => {
 
   it('a ride whose proof does not check out here', async () => {
     expect(await S().rideViaHosaka(ride())).toBe(false)
-    said('YOUR RIDE DID NOT HAPPEN', 'HOSAKA did not finish it. Your sats were spent on it.')
+    said('YOUR RIDE DID NOT HAPPEN', 'HOSAKA sent a proof that does not fit. Your sats were spent on it.')
+  })
+
+  it('your chain moves while HOSAKA works on your move', async () => {
+    await lineUp()
+    hosaka.balances.set(me(), COST)
+    let answer = (): void => {}
+    const out = new Promise<void>((at) => { hosaka.holds.push({ path: /\/jobs\/[^/]+$/, until: new Promise<void>((r) => { answer = r }), at }) })
+    const done = S().commit()
+    await out
+    useCyberspace.setState({ prevEventId: 'e'.repeat(64) })
+    answer()
+    await done
+    await vi.waitFor(() => said('YOUR MOVE DID NOT HAPPEN', 'Your chain moved first. Your sats were spent on it.'))
+  })
+
+  describe('RESUME that goes no further says why', () => {
+    const keep = (over: Record<string, unknown>): void => {
+      const at = { x: String(S().position.x), y: String(S().position.y), z: String(S().position.z) }
+      saveCloudJob({ version: 1, jobId: 'job-9', pollToken: 't', action: 'hop', pubkey: me(), from: at, to: at, plane: 0, prevEventId: S().prevEventId, costMsats: COST, createdAt: Date.now(), stage: 'paid', deposit: null, ...over } as never)
+    }
+    /** An invoice whose time ran out here. */
+    const invoice = (paid = false, over: Record<string, unknown> = {}): Record<string, unknown> => {
+      const row = hosaka.make(me(), COST, { paid, expires_at: Math.floor(Date.now() / 1000) - 60, ...over })
+      return { stage: 'awaiting_payment', deposit: { depositId: row.deposit_id, bolt11: 'x', amountMsats: COST, expiresAt: Math.floor(Date.now() / 1000) - 60, paymentHash: 'h' } }
+    }
+
+    it('your chain has moved since', async () => {
+      keep({ prevEventId: 'f'.repeat(64), stage: 'computing' })
+      await S().resumeCloudJob(true)
+      said('YOUR MOVE DID NOT HAPPEN', 'Your chain moved first. Your sats were spent on it.')
+    })
+
+    it('HOSAKA is out of reach', async () => {
+      const kept = invoice()
+      keep(kept)
+      hosaka.broken.add((kept.deposit as { depositId: string }).depositId)
+      await S().resumeCloudJob(true)
+      expect(useToast.getState().failure?.meta).toMatch(/^HOSAKA could not be reached\./)
+    })
+
+    it('its invoice ran out', async () => {
+      keep(invoice(false, { status: 'expired' }))
+      await S().resumeCloudJob(true)
+      said('YOUR MOVE DID NOT HAPPEN', 'The invoice ran out. Nothing was charged.')
+    })
+
+    it('hops paused at HOSAKA, with no route', async () => {
+      hosaka.balances.set(me(), COST)
+      keep({})
+      hosaka.refuse = [{ path: /start$/, status: 503, detail: { error: 'hop_paused', hint: 'Cloud hops are paused.' } }]
+      await S().resumeCloudJob(true)
+      await vi.waitFor(() => said('YOUR MOVE DID NOT HAPPEN', 'HOSAKA takes no hops right now. Your unused sats are on your HOSAKA balance.'))
+    })
+
+    it('picked up by the page itself, nothing is said: you pressed nothing', async () => {
+      keep({ prevEventId: 'f'.repeat(64), stage: 'computing' })
+      await S().resumeCloudJob()
+      expect(useToast.getState().failure).toBeNull()
+    })
   })
 
   it('a ride refused before it began is said beside RIDE, and only there', async () => {
@@ -663,6 +722,24 @@ describe('paid means paid', () => {
     claim.answer()
     expect(await done).toBe(false)
     expect(useToast.getState().failure).toMatchObject({ label: 'YOUR RIDE DID NOT HAPPEN', meta: 'Your chain moved first. Your sats are on your HOSAKA balance.' })
+    expect({ charged: hosaka.charges, balance: hosaka.bal(me()) }).toEqual({ charged: 0, balance: COST })
+  })
+
+  it('the same for a move: not bought once your chain has moved', async () => {
+    await lineUp()
+    hosaka.balances.set(me(), COST)
+    const look = hold(/balance$/)
+    const done = S().commit()
+    await look.out
+    hosaka.balances.set(me(), 0)
+    old()
+    const claim = hold(/claim$/)
+    look.answer()
+    await claim.out
+    useCyberspace.setState({ prevEventId: 'e'.repeat(64) })
+    claim.answer()
+    await done
+    await vi.waitFor(() => { expect(useToast.getState().failure).toMatchObject({ label: 'YOUR MOVE DID NOT HAPPEN', meta: 'Your chain moved first. Your sats are on your HOSAKA balance.' }) })
     expect({ charged: hosaka.charges, balance: hosaka.bal(me()) }).toEqual({ charged: 0, balance: COST })
   })
 

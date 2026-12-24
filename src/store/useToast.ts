@@ -48,6 +48,8 @@ export const KEY_FAILED = 'THE KEY WAS NOT BOUGHT'
 /** You declined it yourself: that, and no more. */
 export const NOT_SIGNED = 'NOT SIGNED'
 export const PAID_KEPT = 'It is paid for and kept.'
+/** Whether it was charged is not known. */
+export const CHECK_BALANCE = 'Check your HOSAKA balance before you try again.'
 /** A route that had its sats together when it stopped. */
 export const UNUSED_SATS = 'Your unused sats are on your HOSAKA balance.'
 
@@ -58,6 +60,8 @@ interface ToastState {
    * (hud/FailureLine.tsx), so no other toast takes its place or keeps it waiting. One failure, one message.
    */
   failure: Failure | null
+  /** The card's line is on the page (not under an open menu): what a panel would say of the same failure, it leaves to the card. */
+  cardOnPage: boolean
   fail: (words: FailureWords) => void
   dismissFailure: () => void
   show: (toast: Omit<Toast, 'id' | 'at'>) => void
@@ -91,6 +95,7 @@ const stamped = <T extends Omit<Toast, 'id' | 'at'>>(toast: T): T & Pick<Toast, 
 export const useToast = create<ToastState>((set) => ({
   toast: null,
   failure: null,
+  cardOnPage: false,
   show: (toast) => set({ toast: stamped(toast) }),
   fail: (words) => set({ failure: stamped({ ...words, ms: words.ms ?? FAILURE_MS }) }),
   dismissFailure: () => set({ failure: null }),

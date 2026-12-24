@@ -136,6 +136,14 @@ for (const { name, ...opts } of SCREENS) {
     await shot('ride-paid-and-kept', /^YOUR RIDE DID NOT HAPPEN HOSAKA could not be reached. It is paid for and kept/)
     const bar = await page.evaluate(() => { const b = document.querySelector('.ridebar-line'), c = document.querySelector('.failurecard'); if (!b || !c) return null; const x = b.firstElementChild.getBoundingClientRect(), y = c.getBoundingClientRect(); return { words: b.innerText.replace(/\s+/g, ' '), apart: x.bottom <= y.top || y.bottom <= x.top || x.right <= y.left || y.right <= x.left } })
     say(/RIDE PAID.*RESUME/.test(bar?.words ?? '') && bar.apart, `RIDE PAID beside it, apart: ${JSON.stringify(bar)}`)
+    // Under an open menu the card is not on the page, so the ride's panel says it; it is there again once the menu closes.
+    const onPage = () => page.evaluate(() => [window.__m.toast.getState().cardOnPage, document.querySelector('.failurecard') !== null])
+    const before = await onPage()
+    await page.evaluate(() => window.__m.menu.setMenuOpen(true)); await page.waitForTimeout(1500)
+    const menu = await onPage()
+    await page.evaluate(() => window.__m.menu.setMenuOpen(false)); await page.waitForTimeout(1500)
+    const after = await onPage()
+    say(JSON.stringify([before, menu, after]) === JSON.stringify([[true, true], [false, false], [true, true]]), `the card and what the app knows of it, menu shut, open, shut: ${JSON.stringify([before, menu, after])}`)
     await ctx.close()
     continue
   }

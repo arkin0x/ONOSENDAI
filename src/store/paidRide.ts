@@ -27,6 +27,7 @@ import { HosakaError } from '../lib/hosaka'
 import { lineStateOf } from '../lib/hyperspace/ride'
 import { awaitsKeptJob, cloudBusy, cloudClient, paidMoveKept, rideOrderOut, setRideGate, useCyberspace, whyNoMove, type RideAnswer } from './useCyberspace'
 import { useDemo } from './useDemo'
+import { CHECK_BALANCE, RIDE_FAILED, useToast } from './useToast'
 import { useWalk } from './useWalk'
 
 /** How long HOSAKA has to say what became of the job before the question comes up without it, ms. */
@@ -106,8 +107,15 @@ function resume(): void {
     useCyberspace.getState().cancelPlan()
   }
   const order = orderHere()
-  if (order) { void order.settled.then(() => { if (paidRideHere()) void useCyberspace.getState().resumeCloudJob() }); return }
-  if (!cloudBusy(useCyberspace.getState())) void useCyberspace.getState().resumeCloudJob()
+  if (order) {
+    const me = useCyberspace.getState().identity.pubkey
+    void order.settled.then(() => {
+      if (paidRideHere()) void useCyberspace.getState().resumeCloudJob(true)
+      else if (useCyberspace.getState().identity.pubkey === me) useToast.getState().fail({ about: 'ride', label: RIDE_FAILED, meta: `HOSAKA did not finish it. ${CHECK_BALANCE}`, mark: 'hosaka' })
+    })
+    return
+  }
+  if (!cloudBusy(useCyberspace.getState())) void useCyberspace.getState().resumeCloudJob(true)
 }
 
 /** RESUME on the ride's bar (hud/HyperspaceBar.tsx): the kept ride goes on. */

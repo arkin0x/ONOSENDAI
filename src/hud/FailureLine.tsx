@@ -36,7 +36,7 @@ function resume(): void {
   useToast.getState().dismissFailure()
   const cs = useCyberspace.getState()
   if (cs.plan?.status === 'paused') cs.resumePlan()
-  else if (!cloudBusy(cs)) void cs.resumeCloudJob()
+  else if (!cloudBusy(cs)) void cs.resumeCloudJob(true)
 }
 
 export function FailureLine(): JSX.Element | null {
@@ -44,6 +44,10 @@ export function FailureLine(): JSX.Element | null {
   const line = useRef<HTMLDivElement>(null)
   // The middle of the screen is kept clear outright.
   const plan = useMemo<CardPlan>(() => ({ sizes: failure ? failureSizes(failure) : [], middle: 28, yields: '.bp-unlock' }), [failure])
+  useEffect(() => {
+    useToast.setState({ cardOnPage: true })
+    return () => useToast.setState({ cardOnPage: false })
+  }, [])
   const { spot, dx, dy } = useCardPlace(line, failure !== null, plan)
   if (!failure) return null
   const size = plan.sizes[spot?.size ?? 0]!

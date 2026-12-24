@@ -196,10 +196,9 @@ describe('a ride paid with an invoice, begun in a ship\'s seat', () => {
   it('a ride proved here that fails once it has begun is said', () => {
     useRideRun.setState({ error: 'The line is not synced past the destination yet.' })
     expect(useToast.getState().failure).toBeNull()
-    useRideRun.setState({ error: null, progress: { done: 1, total: 5, etaMs: null, price: null } as never })
-    useRideRun.setState({ error: 'a worker stopped' })
+    useRideRun.setState({ error: 'a worker stopped', stopped: 'device' })
     expect(useToast.getState().failure).toMatchObject({ label: 'YOUR RIDE DID NOT HAPPEN', meta: 'This device did not finish it. Nothing was charged.' })
-    useRideRun.setState({ error: null, progress: null })
+    useRideRun.setState({ error: null, stopped: null })
   })
 
   it('CANCEL while an earlier payment is being credited: the bar says BOARDED, and the ride costs sats only when RIDE is pressed again', async () => {

@@ -30,6 +30,7 @@
  * | VIEW behind you (store/followView.ts) | nothing: seated, at the controls, cruising |
  * | the camera lets go of you, or a VIEW of somewhere else | the throttle goes to zero; still seated, parked where you are until RECALL or GO (`parked`) |
  * | TERRAIN left, WALK ended, a spectation, history, a ride: anything else that takes your head or the hotbar away | out |
+ * | BOARD or RIDE pressed | the throttle goes to zero, so nothing flies on from where you ride; out once the ride is under way, still seated if it is refused |
  * | a derez or another identity | out |
  * | the device goes offline | out |
  * | the page hidden, the window loses focus, WALK's input closes (a modal, the menu) | the throttle goes to zero; still seated |
@@ -46,6 +47,7 @@ import type { ShipKind } from '../lib/ships/shipDef'
 import type { Position } from '../lib/space'
 import { walkFacing } from '../lib/walkEye'
 import { useCyberspace } from './useCyberspace'
+import { rideUnderWay } from './rideRun'
 import { shipGravityHold, useWalk } from './useWalk'
 import { shipInHand, useTerrain } from './useTerrain'
 import { fluidMotion } from './walkFluid'
@@ -207,6 +209,25 @@ export function allStop(): void {
   if (s.step !== 0 || s.burn || s.reverse) { useShip.setState({ step: 0, burn: false, reverse: false }); apply() }
 }
 
+/**
+ * The ship you sit in stopped, and standing still: resolves then (at once with none), or after `ms` whatever happens. It
+ * brakes for up to half a second, and what it still flies is a move of yours like any other: what must be signed from
+ * where you stand waits for it. Until then the throttle stays at zero; got out of meanwhile, you slow down on foot first.
+ */
+export function shipAtRest(ms = 5000): Promise<void> {
+  if (!useShip.getState().seated) return Promise.resolve()
+  const till = performance.now() + ms
+  return new Promise((resolve) => {
+    const look = (): void => {
+      allStop()
+      const { anchor, velocity: v } = fluidMotion()
+      if (!anchor || (v.x === 0 && v.y === 0 && v.z === 0) || performance.now() >= till) { resolve(); return }
+      setTimeout(look, 16)
+    }
+    look()
+  })
+}
+
 /** What a ship that met a grid line it cannot cross says (the toast's second line). */
 export const SHIP_LINE_MESSAGE = 'A grid line this device cannot cross. HOP takes you over it.'
 
@@ -326,7 +347,8 @@ export function shipParked(): boolean {
 /** Whether you may stay in the seat, away from the controls: in a VIEW of your own, nobody watched, no history, no ride. */
 function mayPark(): boolean {
   const cs = useCyberspace.getState()
-  return cs.viewing() && cs.spectate === null && cs.exploreIndex === null && cs.transit === null
+  // A ride chained from a stop has no boarding, so it is asked by name (store/rideRun.ts).
+  return cs.viewing() && cs.spectate === null && cs.exploreIndex === null && !rideUnderWay(cs)
 }
 
 /** At the controls, parked, or out: asked at every change that could take you from them, and as a crossing ends. */

@@ -9,7 +9,7 @@
  *   3. else the clear place nearest its own, at its full size, off the middle of the screen if there is one;
  *   4. else the same at a small size (picture, name, OPEN and ✕), for a short screen with the tutorial up;
  *   5. else nowhere: it waits, and has its moment once there is room.
- * The tutorial's finish chest counts as one of the controls, where it is on the screen (store/finishChestBox.ts).
+ * For the blueprint card the tutorial's finish chest counts as one of the controls, where it is on the screen (store/finishChestBox.ts).
  * It is moved by a translate from its own place, so its coming and going lays out nothing else.
  */
 import { useLayoutEffect, useRef, useState } from 'react'
@@ -67,11 +67,20 @@ export function planCard(
   return null
 }
 
-/** The boxes on the page now that the card stands clear of, `line` (its own) left out. Self-contained, as planCard. */
-export function readCard(doc: Document, win: Window, line: Element | null, sel: string): LineBox[] {
+/**
+ * A card's sizes, best first, how far from the middle of the screen it always keeps, and what gives way to it: that it
+ * stands clear of as it comes, so it moves nothing, and no longer once it stands, so two cards never chase each other.
+ * `chest`: it keeps clear of the tutorial's finish chest too, and waits when that leaves no room. Never a card that must
+ * be read at once (FailureLine.tsx).
+ */
+export interface CardPlan { sizes: readonly CardSize[]; middle?: number; yields?: string; chest?: boolean }
+const BLUEPRINT_CARD: CardPlan = { sizes: CARD_SIZES, chest: true }
+
+/** The boxes on the page now that the card stands clear of, `line` (its own) and what is in a `not` left out. Self-contained, as planCard. */
+export function readCard(doc: Document, win: Window, line: Element | null, sel: string, not: string | null = null): LineBox[] {
   const out: LineBox[] = []
   for (const el of doc.querySelectorAll(sel)) {
-    if (line?.contains(el)) continue
+    if (line?.contains(el) || (not !== null && el.closest(not))) continue
     const r = el.getBoundingClientRect()
     if (r.width <= 0 || r.height <= 0 || r.right <= 0 || r.bottom <= 0 || r.left >= win.innerWidth || r.top >= win.innerHeight) continue
     // A layer over the whole screen is no control.
@@ -88,7 +97,7 @@ export function readCard(doc: Document, win: Window, line: Element | null, sel: 
  * The card's spot, and how far that is from its own place. `line` is the stack's last line, on the page while a card is
  * due. Read again when something that takes room comes, goes or changes size, and when a slide or a fade ends: no timer.
  */
-export function useCardPlace(line: { current: HTMLElement | null }, due: boolean): { spot: CardSpot | null; dx: number; dy: number } {
+export function useCardPlace(line: { current: HTMLElement | null }, due: boolean, plan: CardPlan = BLUEPRINT_CARD): { spot: CardSpot | null; dx: number; dy: number } {
   const [at, setAt] = useState<{ spot: CardSpot | null; dx: number; dy: number }>({ spot: null, dx: 0, dy: 0 })
   const was = useRef<CardSpot | null>(null)
   useLayoutEffect(() => {
@@ -107,9 +116,12 @@ export function useCardPlace(line: { current: HTMLElement | null }, due: boolean
       // Its own place as laid out: the line may be gliding with the fold arrow (a translate).
       const s = stack.getBoundingClientRect()
       const home = { left: s.left + el.offsetLeft, top: s.top + el.offsetTop }
-      const chest = finishChestBox()
-      const boxes = readCard(document, window, el, CARD_CLEAR)
-      const spot = planCard({ vw: window.innerWidth, vh: window.innerHeight }, home, chest ? [...boxes, chest] : boxes, was.current, { sizes: CARD_SIZES, gap: CARD_GAP, tight: CARD_TIGHT, middle: CARD_MIDDLE, edge: CARD_EDGE })
+      const boxes = readCard(document, window, el, CARD_CLEAR, was.current ? plan.yields : null)
+      const cx = window.innerWidth / 2, cy = window.innerHeight / 2, m = plan.middle
+      if (m !== undefined) boxes.push({ left: cx - m, top: cy - m, right: cx + m, bottom: cy + m })
+      const chest = plan.chest ? finishChestBox() : null
+      if (chest) boxes.push(chest)
+      const spot = planCard({ vw: window.innerWidth, vh: window.innerHeight }, home, boxes, was.current, { sizes: plan.sizes, gap: CARD_GAP, tight: CARD_TIGHT, middle: CARD_MIDDLE, edge: CARD_EDGE })
       was.current = spot
       const next = { spot, dx: spot && !spot.home ? spot.left - home.left : 0, dy: spot && !spot.home ? spot.top - home.top : 0 }
       setAt((p) => (p.dx === next.dx && p.dy === next.dy && !p.spot === !spot && p.spot?.size === spot?.size && p.spot?.home === spot?.home ? p : next))
@@ -121,13 +133,15 @@ export function useCardPlace(line: { current: HTMLElement | null }, due: boolean
     const comings = typeof MutationObserver === 'function' ? new MutationObserver(soon) : null
     const app = el.closest('.app')
     if (app) comings?.observe(app, { childList: true })
+    // A line of the stack, or another card moved.
+    comings?.observe(stack, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] })
     for (const e of document.querySelectorAll('.hudpad, .terrainview')) comings?.observe(e, { childList: true, subtree: true })
     // The chest moves on the screen with every look round: read again only as it comes to where the card stands, or while
     // the card waits for room.
-    const offChest = onFinishChestBox(() => {
+    const offChest = !plan.chest ? undefined : onFinishChestBox(() => {
       const c = finishChestBox(), s = was.current
       if (!s) { soon(); return }
-      const z = CARD_SIZES[s.size]!
+      const z = plan.sizes[s.size]!
       if (c && s.left < c.right && s.left + z.w > c.left && s.top < c.bottom && s.top + z.h > c.top) soon()
     })
     measure()
@@ -138,11 +152,11 @@ export function useCardPlace(line: { current: HTMLElement | null }, due: boolean
       if (frame) cancelAnimationFrame(frame)
       sizes?.disconnect()
       comings?.disconnect()
-      offChest()
+      offChest?.()
       window.removeEventListener('resize', soon)
       document.removeEventListener('transitionend', moved, true)
       document.removeEventListener('animationend', moved, true)
     }
-  }, [due, line])
+  }, [due, line, plan])
   return at
 }

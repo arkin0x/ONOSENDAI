@@ -70,9 +70,11 @@ let shut: (() => Promise<void>) | null = null
 
 /** What a page's storage refuses: nothing, any change of a block, or every write. */
 type Full = false | 'changes' | 'all'
-/** A disk as one page has it: its database can refuse this page's writes, and no other page's. `last`: the next change of a block stored is the last thing it stores, as when it is closed just then. */
-function pageOf(idb: IDBFactory): { idb: IDBFactory; full: Full; last: boolean } {
-  const page = { idb, full: false as Full, last: false }, open = new Set<IDBTransaction>()
+/** What is the last thing a page stores: nothing so far, the next change of a block, the next drop let go, or the next charge armed. */
+type Last = boolean | 'drop' | 'charge'
+/** A disk as one page has it: its database can refuse this page's writes, and no other page's. `last`: it stores nothing after that, as when it is closed just then. */
+function pageOf(idb: IDBFactory): { idb: IDBFactory; full: Full; last: Last } {
+  const page = { idb, full: false as Full, last: false as Last }, open = new Set<IDBTransaction>()
   const quota = (): never => { throw new DOMException('storage is full', 'QuotaExceededError') }
   const opened = (db: IDBDatabase): void => {
     const real = db.transaction.bind(db)
@@ -82,8 +84,14 @@ function pageOf(idb: IDBFactory): { idb: IDBFactory; full: Full; last: boolean }
       if (mode === 'readwrite') { open.add(tx); for (const over of ['complete', 'abort']) tx.addEventListener(over, () => { open.delete(tx) }) }
       tx.objectStore = (name: string) => {
         const st = store(name)
+        const end = (): void => { page.last = false; tx.addEventListener('complete', () => { page.full = 'all'; for (const t of open) { try { t.abort() } catch { /* over already */ } } }) }
         if (name === 'ops' && page.full) st.put = quota
-        else if (name === 'ops' && page.last) tx.addEventListener('complete', () => { page.full = 'all'; for (const t of open) { try { t.abort() } catch { /* over already */ } } })
+        else if (name === 'ops' && page.last === true) end()
+        else if (name === 'meta' && mode === 'readwrite' && typeof page.last === 'string') {
+          const what = page.last, del = st.delete.bind(st), put = st.put.bind(st)
+          st.delete = (k) => { if (what === 'drop' && page.last === what && String(k).includes('|drop|')) end(); return del(k) }
+          st.put = (v: { key?: string }) => { if (what === 'charge' && page.last === what && String(v.key).endsWith('|charges')) end(); return put(v) }
+        }
         return st
       }
       return tx
@@ -1155,6 +1163,93 @@ it('a block mined while storage takes nothing, then placed, and the page closed 
   two.ls = ls
   app = await boot(two, 120); await app.hear()
   await vi.waitFor(() => expect([app.w.blockCs(...one), app.w.blockCs(...other), app.held(GLOWCORE)]).toEqual([0, GLOWCORE, 0]), { timeout: 20_000 })
+}, 180_000)
+
+it('a block placed, and the page closed the moment it is stored: it stands, and the bag is empty', async () => {
+  let app = await boot(two)
+  const { air } = cells(app)
+  used.add(`${air}`)
+  app.T().carry(GLOWCORE, 1); await app.settle()
+  const ls = new Map(two.ls)
+  app.page.last = true
+  place(app, air, GLOWCORE)
+  await closedNow(app)
+  two.ls = ls
+  app = await boot(two, 60); await app.hear()
+  await vi.waitFor(() => expect([app.w.blockCs(...air), app.held(GLOWCORE)]).toEqual([GLOWCORE, 0]), { timeout: 20_000 })
+}, 180_000)
+
+it('drops picked up and a block mined at once, the page closed the moment the drops are stored: the block stands, the bag has the drops', async () => {
+  let app = await boot(two)
+  const { air } = cells(app)
+  used.add(`${air}`)
+  app.T().carry(GLOWCORE, 1); place(app, air, GLOWCORE); await app.settle()
+  const { useQuarry } = await import('../useQuarry'), { makeDrop } = await import('../../lib/terrain/quarry'), o = app.w.origin, now = Date.now()
+  const drop = (x: bigint, id: number): ReturnType<typeof makeDrop> => makeDrop(o.x + x, o.y + 25n, o.z + 15n, 0, id, now)
+  useQuarry.getState().addLoose((await import('../useTerrain')).terrainSession!.owner, [drop(15n, HULLPLATE), drop(16n, GLOWCORE)])
+  await app.settle()
+  const ls = new Map(two.ls)
+  app.page.last = 'drop'
+  expect(useQuarry.getState().collectDrops(useQuarry.getState().drops)).toBe(2)
+  expect(mine(app, air)).toBe(true)
+  await closedNow(app)
+  two.ls = ls
+  app = await boot(two, 60); await app.hear()
+  await vi.waitFor(() => expect([app.w.blockCs(...air), app.held(GLOWCORE), app.held(HULLPLATE)]).toEqual([GLOWCORE, 1, 1]), { timeout: 20_000 })
+}, 180_000)
+
+it('a block mined right after drops are picked up, and all of it stored: the bag has both', async () => {
+  let app = await boot(two)
+  const { air } = cells(app)
+  used.add(`${air}`)
+  app.T().carry(GLOWCORE, 1); place(app, air, GLOWCORE); await app.settle()
+  const { useQuarry } = await import('../useQuarry'), { makeDrop } = await import('../../lib/terrain/quarry'), o = app.w.origin
+  useQuarry.getState().addLoose((await import('../useTerrain')).terrainSession!.owner, [makeDrop(o.x + 15n, o.y + 25n, o.z + 15n, 0, HULLPLATE, Date.now())])
+  await app.settle()
+  const ls = new Map(two.ls)
+  app.page.last = true
+  useQuarry.getState().collectDrops(useQuarry.getState().drops)
+  expect(mine(app, air)).toBe(true)
+  await closedNow(app)
+  two.ls = ls
+  app = await boot(two, 60); await app.hear()
+  await vi.waitFor(() => expect([app.w.blockCs(...air), app.held(GLOWCORE), app.held(HULLPLATE)]).toEqual([0, 1, 1]), { timeout: 20_000 })
+}, 180_000)
+
+it('a Quarry Charge armed, and the page closed the moment it is stored: it is kept, and not in the bag', async () => {
+  let app = await boot(two)
+  const { air } = cells(app), { QUARRY_ID, openTerrainDb, readCharges } = await import('../../lib/terrain/terrainDb')
+  app.T().gainCharges(1); await app.settle()
+  if (!app.T().inventory.hotbar.includes(QUARRY_ID)) app.T().assignSlot(QUARRY_ID, 7)
+  app.T().selectSlot(app.T().inventory.hotbar.indexOf(QUARRY_ID)); await app.settle()
+  const ls = new Map(two.ls), me = (await import('../useTerrain')).terrainSession!.owner
+  app.page.last = 'charge'
+  expect(app.T().place(null, { cell: air, eye: null })).toBe(true)
+  await closedNow(app)
+  two.ls = ls
+  ;(globalThis as { indexedDB: unknown }).indexedDB = two.idb
+  const db = await openTerrainDb(), kept = await readCharges(db, me) as unknown[]
+  db.close()
+  app = await boot(two, 0)
+  expect([kept.length, app.T().inventory.charges ?? 0]).toEqual([1, 0])
+}, 180_000)
+
+it.each([['mined', true], ['placed', false]] as const)('a block %s while storage takes nothing, and the page closed: all as it was', async (_, mined) => {
+  let app = await boot(two)
+  const { air } = cells(app)
+  used.add(`${air}`)
+  app.T().carry(GLOWCORE, 1)
+  if (mined) place(app, air, GLOWCORE)
+  app = await boot(two, 60); await app.hear()
+  if (mined) await shows(app, air, GLOWCORE)
+  app.page.full = 'all'
+  if (mined) expect(mine(app, air)).toBe(true)
+  else place(app, air, GLOWCORE)
+  expect(app.held(GLOWCORE)).toBe(mined ? 1 : 0)
+  await app.settle()
+  await closedNow(app)
+  app = await boot(two, 120); await app.hear()
+  await vi.waitFor(() => expect([app.w.blockCs(...air), app.held(GLOWCORE)]).toEqual(mined ? [GLOWCORE, 0] : [0, 1]), { timeout: 20_000 })
 }, 180_000)
 
 /** The page is gone once its last change is stored: nothing of it is written after. */

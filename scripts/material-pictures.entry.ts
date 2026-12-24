@@ -59,7 +59,7 @@ const KEY_AT = new Vector3(-0.5016, 0.622, 0.6019)
 /** The side of a prize view's picture, and how finely it is kept. */
 /** How much of its picture a hair fills, from the end of one arm to the end of the one across. */
 const HAIR_FILL = Number(q.get('hairfill') ?? 0.92)
-const VIEW = Number(q.get('view') ?? 96), VIEW_QUALITY = Number(q.get('viewquality') ?? 0.62)
+const VIEW = Number(q.get('view') ?? 256), VIEW_QUALITY = Number(q.get('viewquality') ?? 0.62)
 
 const frame = (): Promise<void> => new Promise((r) => requestAnimationFrame(() => r()))
 
@@ -198,7 +198,7 @@ async function main(): Promise<void> {
         shown = craftMeshes(cross, wear); for (const m of shown) scene.add(m)
         look = new Matrix4().lookAt(eye, new Vector3(0, 0, 0), new Vector3(0, 1, 0)).invert()
         // Its picture is the middle one alone, as it stands among the others: the joint and every arm to its own end at
-        // the cell's face, all inside the picture. (The prize's views keep the whole crossing, seen from close.)
+        // the cell's face, all inside the picture. (The prize's views show the same middle one, whole.)
         const middle = craftMeshes(cross, wear)
         let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity
         const v = new Vector3(), e = 0.02, inCell = (n: number): boolean => n >= 1 - e && n <= 2 + e
@@ -220,19 +220,28 @@ async function main(): Promise<void> {
     }
     if (hairPic) { for (const m of shown) scene.remove(m); for (const m of hairPic) scene.add(m) }
     const picUrl = await shot(SIDE, SIDE, pic, hairPic ?? shown, 3)
-    if (hairPic) { for (const m of hairPic) { scene.remove(m); m.geometry.dispose() } for (const m of shown) scene.add(m) }
     turned[kind.id] = Math.round((yaw * 180) / Math.PI)
 
     // views: the prize as its blueprint's sheet looks at it, the rows of each the picture's right, up and nearness in the piece's axes.
-    // A hair is shown as its crossing here too, seen from close.
+    // A hair is the middle one of its crossing here too, whole: the joint and every arm to its own end, inside each view.
     const views: Record<string, string> = {}, c = Math.cos(Math.PI / 6), hair = shown !== meshes
     for (const [name, rows] of [['z', [1, 0, 0, 0, 1, 0, 0, 0, -1]], ['y', [1, 0, 0, 0, 0, 1, 0, 1, 0]], ['x', [0, 0, 1, 0, 1, 0, 1, 0, 0]], ['iso', [c, 0, c, -0.5, 1, 0.5, d, d, -d]]] as const) {
       const r = rows as readonly number[]
       const look = new Matrix4().set(r[0], r[1], r[2], 0, r[3], r[4], r[5], 0, r[6], r[7], r[8], 0, 0, 0, 0, 1)
       let at = fitted(piece, look, VIEW)
-      if (hair) { const mid = new Vector3(1.5, 1.5, 1.5).applyMatrix4(look), k = VIEW / (CLOSE * (name === 'iso' ? 1.5 : 1.2)); at = new Matrix4().makeTranslation(VIEW / 2, VIEW / 2, 0).multiply(new Matrix4().makeScale(k, k, k)).multiply(new Matrix4().makeTranslation(-mid.x, -mid.y, 0)).multiply(look) }
-      views[name] = await shot(VIEW, VIEW, at, shown, 3, VIEW_QUALITY)
+      if (hairPic) {
+        let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity
+        const v = new Vector3()
+        for (const m of hairPic) {
+          const pos = m.geometry.getAttribute('position'), index = m.geometry.index!
+          for (let t = 0; t < index.count; t++) { v.fromBufferAttribute(pos, index.getX(t)).applyMatrix4(look); x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y) }
+        }
+        const k = (VIEW * FILL) / Math.max(x1 - x0, y1 - y0)
+        at = new Matrix4().makeTranslation(VIEW / 2, VIEW / 2, 0).multiply(new Matrix4().makeScale(k, k, k)).multiply(new Matrix4().makeTranslation(-(x0 + x1) / 2, -(y0 + y1) / 2, 0)).multiply(look)
+      }
+      views[name] = await shot(VIEW, VIEW, at, hairPic ?? shown, 3, VIEW_QUALITY)
     }
+    if (hairPic) for (const m of hairPic) { scene.remove(m); m.geometry.dispose() }
     if (hair) for (const m of shown) { scene.remove(m); m.geometry.dispose() }
     out.push({ id: kind.id, name: kind.name, iso: isoUrl, picture: picUrl, views, triangles })
     for (const m of meshes) { scene.remove(m); m.geometry.dispose() }

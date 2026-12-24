@@ -9,7 +9,8 @@
  *   - a blueprint's row and card say who made it and its name whole, and a row of cards keeps its buttons at one height;
  *   - the placing panel gives the name of what is placed its whole line, and SECTOR HINT's raised figures are not cut.
  * On a phone on its side, down to 310px tall: the tutorial box ends over the cross and short of SURVEY, with a step's title and first
- * sentence in sight and the rest (EXPLAIN) a scroll away, clear of its tag and buttons.
+ * sentence in sight and the rest (EXPLAIN) a scroll away, clear of its tag and buttons; on a wide one 320px tall Survey's words are whole, and in a
+ * ship the box is clear of the fuel beside the throttle.
  * scripts/text-fit-sweep.mjs looks for the same over the whole app. Skipped, saying so, without Playwright's Chromium.
  */
 
@@ -19,6 +20,7 @@ import { chromium, type Browser } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { layoutBrowser } from '../../test/layoutBrowser'
 import { DEMO_SCRIPT } from '../../demo/script'
+import { SURVEY } from '../../tutorial/script'
 
 const read = (p: string): string => readFileSync(fileURLToPath(new URL(p, import.meta.url)), 'utf8')
 const CSS = [read('../ui/chamfer.css'), read('../../styles.css'), read('../blueprint/unlock.css')].join('\n')
@@ -37,6 +39,11 @@ const STEP = (explain: string): string => '<div class="demo tutorial"><div class
   + '<p class="demo__caption"><span id="first">Hold SURVEY (G) for 5 seconds to reveal the ground.</span> Everyone who comes here sees the same ground.</p>' + explain + '</div><div class="demo__wait"><span>Hold SURVEY (G) until the bar fills.</span></div>'
   + '<div class="demo__foot"><button class="demo__btn">EXPLAIN</button><button class="demo__btn tutorial__back">&lt; BACK</button><button class="demo__btn demo__btn--next tutorial__next">SKIP &gt;</button></div></div>'
   + '<div class="terrain-tools"><div class="terrain-tools__slot terrain-tools__slot--survey"><button class="terrain-act">SURVEY</button></div></div>'
+/** The Survey step's card with a finger, its own words, over a ship's throttle and its fuel (hud/TouchControls.tsx). */
+const SEATED = `<div class="demo tutorial"><div class="demo__head"><span class="demo__tag">TUTORIAL</span><span class="demo__chapter"></span><button class="demo__icon">^</button><button class="modal-close">✕</button></div><div class="demo__bar-track"></div>`
+  + `<div class="demo__body"><div class="demo__titlerow"><h2 class="demo__title">${SURVEY.title}</h2></div><p class="demo__caption">${SURVEY.captionFinger}</p></div><div class="demo__wait"><span>${SURVEY.hintFinger}</span></div>`
+  + '<div class="demo__foot"><button class="demo__btn">EXPLAIN</button><button class="demo__btn tutorial__back">&lt; BACK</button><button class="demo__btn demo__btn--next tutorial__next">SKIP &gt;</button></div></div>'
+  + '<div><div class="touchpad touchpad--mode-walk touchpad--terrain"><span class="walkstick-slot"><div class="ship-throttle is-terrain" style="height:168px"></div><button class="ship-refuel chamfered" style="--lever:168px"><span>0</span></button></span></div></div>'
 /** A card of the tour as hud/DemoCoach.tsx draws it: in VIEW with NUDGE's pad open or shut, or, `pad` null, in a look somewhere else, which has the zoom keys alone. */
 const TOUR = (o: { title: string; words: string; hint?: string; panel?: boolean; pad: boolean | null }): string => (o.pad === null ? '<div class="touchpad touchpad--mode-hop touchpad--scale"><button style="grid-area:hub"></button></div>' : `<div class="terraindock terraindock--view"></div><div class="touchpad touchpad--mode-view touchpad--nudge${o.pad ? ' is-open' : ''}"><button style="grid-area:up"></button></div>`)
   + '<div class="demo tour"><div class="demo__head"><span class="demo__tag">TOUR</span><span class="demo__chapter">Distance costs work</span><button class="demo__icon">^</button><button class="modal-close">✕</button></div>'
@@ -138,6 +145,21 @@ describe.skipIf(!HAVE_CHROMIUM)('words that were cut on real phones', () => {
       expect(at.tag.t).toBeGreaterThanOrEqual(at.close.b)
       expect(at.icon.t, 'its two buttons on one line').toBeCloseTo(at.close.t, 0)
       expect(at.close.l - 9, "the ✕'s fingertip margin clear of the fold button").toBeGreaterThanOrEqual(at.icon.r)
+    }, 60_000)
+  }
+
+  // 2026-12-24: a phone on its side with the browser's bars. The last word of the step was cut in half, and the box's corner lay on the fuel.
+  for (const [w, h] of [[915, 320], [844, 320], [740, 310], [667, 331], [800, 352], [800, 360], [915, 412]] as const) {
+    it(`the Survey step in a ship at ${w}x${h}`, async () => {
+      const at = await measure(w, h, SEATED, () => {
+        const box = (e: Element) => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom } }
+        const body = document.querySelector('.demo__body')!
+        return { card: box(document.querySelector('.demo')!), fuel: box(document.querySelector('.ship-refuel')!), lever: box(document.querySelector('.ship-throttle')!), cut: body.scrollHeight - body.clientHeight }
+      }, true, true)
+      const clear = (a: typeof at.card, b: typeof at.card): boolean => a.r <= b.l || b.r <= a.l || a.b + 2 <= b.t || b.b <= a.t
+      expect(clear(at.card, at.fuel), `the box ${JSON.stringify(at.card)} clear of the fuel ${JSON.stringify(at.fuel)}`).toBe(true)
+      expect(at.fuel.b, 'the fuel over the foot of the lever').toBeLessThan(at.lever.b)
+      if (w >= 844) expect(at.cut, 'its words whole').toBeLessThanOrEqual(0)
     }, 60_000)
   }
 

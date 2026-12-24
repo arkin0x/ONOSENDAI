@@ -14764,7 +14764,7 @@ html.tv-broadcast body { overflow: hidden; }
   .app:has(.demo.tour):not(:has(.terraindock--view, .terrainview, .touchops)) .touchpad--scale { bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
 }
 @media (orientation: landscape) and (max-height: 520px) and (max-width: 800px) { .demo.tour .demo__progress { display: none; } }
-@media (orientation: landscape) and (max-height: 380px) { .demo.tour .demo__caption { font-size: 12px; } }
+@media (orientation: landscape) and (max-height: 380px) { .demo:is(.tutorial, .tour) .demo__caption { font-size: 12px; } }
 @media (orientation: landscape) and (max-height: 350px) {
   .demo.tour:not(.demo--min) { padding: 5px 12px; gap: 3px; }
   .demo.tour > .demo__head { top: 5px; }
@@ -24043,9 +24043,10 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 @media (max-height: 480px) {
   .ship-refuel:not(.ship-refuel--chip) { left: calc(100% + 2px); bottom: 56px; }
 }
-/* Lower still (a small phone on its side with the browser's bars, 667x331): a step down, clear of NEXT above it. */
-@media (max-height: 350px) {
-  .ship-refuel:not(.ship-refuel--chip) { bottom: 42px; }
+/* Lower still (a phone on its side with the browser's bars): a step down, clear of NEXT above it (667x331) and of the
+ * tutorial's box, which ends 14px over the middle (915x320). */
+@media (max-height: 360px) {
+  .ship-refuel:not(.ship-refuel--chip) { bottom: 30px; }
 }
 .ship-refuel.is-low { --fuel: 255, 92, 74; --border-w: 2px; }
 .ship-refuel:active:not(:disabled) { --fill: rgba(var(--fuel), 0.32); }

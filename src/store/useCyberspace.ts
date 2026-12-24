@@ -4453,8 +4453,24 @@ async function askWhichWentOut(pubkey: string, shared: NostrEvent[], moves: Nost
   paidAfterAnswer(pubkey)
 }
 
+/** Nothing says any more that moves wait for the relays, or for the chain to be read again: what was said with it (that it is kept) stays. */
+function asksNoMore(pubkey: string): void {
+  const { proof, plan, cloud } = useCyberspace.getState()
+  const gone = takingBack(pubkey) ? [ASKING_RELAYS_MESSAGE] : [ASKING_RELAYS_MESSAGE, TAKING_BACK_MESSAGE]
+  const over = (said: string | null): string | null => {
+    const words = gone.find((w) => said?.includes(w))
+    return said !== null && words !== undefined ? said.replace(words, '').trim() || null : said
+  }
+  useCyberspace.setState({
+    ...(proof.message !== over(proof.message) ? { proof: proof.status === 'infeasible' ? IDLE_PROOF : { ...proof, message: over(proof.message) } } : {}),
+    ...(plan && plan.message !== over(plan.message) ? { plan: { ...plan, message: over(plan.message) } } : {}),
+    ...(cloud.message !== over(cloud.message) || cloud.rideError !== over(cloud.rideError) ? { cloud: { ...cloud, message: over(cloud.message), rideError: over(cloud.rideError) } } : {}),
+  })
+}
+
 /** The relays have answered: what was paid for from a line that does not go on is let go of, and said. From the one that does, it waits for RESUME. */
 function paidAfterAnswer(pubkey: string): void {
+  if (useCyberspace.getState().identity.pubkey === pubkey) asksNoMore(pubkey)
   const s = useCyberspace.getState()
   const kept = loadCloudJob(pubkey)
   if (s.identity.pubkey === pubkey && kept !== null && kept.pubkey === pubkey && paidHeadGone(pubkey, kept.prevEventId)) void s.resumeCloudJob(true)
@@ -8416,9 +8432,11 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       throw new Error(VERSION_BLOCKED_MESSAGE)
     }
     // Its spawn would be refused at the signer (lostRefusal): said before a paid job is let go of for nothing.
-    if (askingRelays(forKey)) {
-      set({ proof: { ...IDLE_PROOF, status: 'infeasible', message: ASKING_RELAYS_MESSAGE } })
-      throw new Error(ASKING_RELAYS_MESSAGE)
+    // Not while a chain is only read again (takingBack): that is over before the signer is asked.
+    const refused = askingRelays(forKey) || chainHeld(forKey) ? lostRefusal(forKey) : null
+    if (refused) {
+      set({ proof: { ...IDLE_PROOF, status: 'infeasible', message: refused } })
+      throw new Error(refused)
     }
     const headAsked = get().prevEventId
     const may = mayLeaveRide()

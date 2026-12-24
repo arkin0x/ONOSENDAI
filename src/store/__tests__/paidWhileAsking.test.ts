@@ -267,6 +267,9 @@ async function paidAtX(kind: Kind, buy?: (c: Tab, x: NostrEvent) => Promise<void
 const makeRoom = (): void => { while (putBack.length > 0) putBack.pop()!() }
 const asking = (s: Scene): Promise<void> => vi.waitFor(() => expect(s.c.rows.askingRelays(me.pk)).toBe(true), SOON)
 const settled = (s: Scene): Promise<void> => vi.waitFor(() => expect(['idle', 'error']).toContain(s.c.S().cloud.status), LATER)
+/** Everything the panels would say: once the relays have answered, none of it says that moves still wait for them. */
+const said = (s: Scene): string => { const { proof, plan, cloud } = s.c.S(); return JSON.stringify([proof.message, plan?.message ?? null, cloud.message, cloud.rideError]) }
+const WAITS = /Moves wait until the relays say|The chain is being read again/
 /** What this tab signed since: on x or on y. */
 const signedOn = (s: Scene): NostrEvent[] => s.c.S().events.filter((e) => e.id !== s.after && e.tags.some((t) => t[0] === 'e' && t[3] === 'previous' && (t[1] === s.x.id || t[1] === s.y.id)))
 
@@ -291,6 +294,7 @@ for (const kind of ['hop', 'ride'] as const) {
         expect(s.c.S().cloud.job?.jobId).toBe('job-paid')
         expect(signedOn(s)).toEqual([])
         expect(s.c.S().cloud.message).not.toMatch(/discarded|dropped/)
+        expect(said(s)).toMatch(WAITS)
       })
 
       it(`${how}: they have the move it was paid from, so it is still there to go on with`, async () => {
@@ -302,6 +306,8 @@ for (const kind of ['hop', 'ride'] as const) {
         await tick(200)
         expect(s.record()?.jobId).toBe('job-paid')
         expect(signedOn(s)).toEqual([])
+        expect(said(s)).not.toMatch(WAITS)
+        expect(s.c.S().cloud.message).toMatch(/is kept/)
         await s.c.S().resumeCloudJob(true)
         await vi.waitFor(() => expect(signedOn(s)).toHaveLength(1), LATER)
         expect(signedOn(s)[0].tags.some((t) => t[0] === 'e' && t[1] === s.x.id && t[3] === 'previous')).toBe(true)
@@ -315,6 +321,7 @@ for (const kind of ['hop', 'ride'] as const) {
         relays.answer = [s.y]
         await vi.waitFor(() => expect(s.c.rows.askingRelays(me.pk)).toBe(false), LATER)
         await vi.waitFor(() => expect(s.record()).toBeNull(), SOON)
+        expect(said(s)).not.toMatch(WAITS)
         expect(s.c.S().events.map((e) => e.id)).toContain(s.y.id)
         expect(signedOn(s).every((e) => e.pubkey === me.pk && !e.tags.some((t) => t[1] === s.x.id))).toBe(true)
         expect(s.c.toasts.useToast.getState().failure?.meta).toMatch(/^Your chain moved first\./)
@@ -395,6 +402,8 @@ describe('a route whose paid step ends while the relays are asked', () => {
     makeRoom()
     relays.answer = [move]
     await vi.waitFor(() => expect(s.c.rows.askingRelays(me.pk)).toBe(false), LATER)
+    await vi.waitFor(() => expect(said(s)).not.toMatch(WAITS), SOON)
+    expect(s.c.S().plan?.status).toBe('paused')
   }
 
   it('they have the move it was paid from: RESUME signs the step, and nothing is bought again', async () => {
@@ -431,4 +440,22 @@ describe('a route whose paid step ends while the relays are asked', () => {
     expect(signedOn(s)).toEqual([])
     expect(s.c.S().plan?.awaiting ?? null).toBeNull()
   })
+})
+
+describe('a chain held because it may have forked', () => {
+  for (const kind of ['hop', 'ride'] as const) {
+    it(`a respawn is refused before the paid ${kind} from here is given up, whatever the question would be answered`, async () => {
+      const c = await openTab()
+      await c.rows.chainRowsSettled()
+      const { saveCloudJob, loadCloudJob } = await import('../../lib/cloud')
+      const { record } = await jobFrom(kind, c, me.chain[5])
+      saveCloudJob(record)
+      c.rows.holdChain(me.pk)
+      const off = c.paid.usePaidRideAsk.subscribe((s) => { s.ask?.answer('leave') })
+      putBack.push(off)
+      await expect(c.S().respawn()).rejects.toThrow(/may have forked/)
+      expect(loadCloudJob(me.pk)?.jobId).toBe('job-paid')
+      expect(c.S().events[0].id).toBe(me.chain[0].id)
+    })
+  }
 })

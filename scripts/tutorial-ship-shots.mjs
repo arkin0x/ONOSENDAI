@@ -136,8 +136,13 @@ for (const screen of SCREENS) {
     const flying = await shot('a1-flying')
     check(name, 'flying', flying.speed > 0)
     // GRAVITY=1: gravity on for getting out, and an earlier run left on a card that does not hold it off. GRAVITY=seat: on a card that does, switched on in the seat.
-    if (process.env.GRAVITY === 'seat') await page.evaluate(async () => (await import('/src/store/useWalk.ts')).useWalk.getState().setGravity(true))
-    else if (process.env.GRAVITY) await page.evaluate(async () => {
+    if (process.env.GRAVITY === 'seat') {
+      await page.evaluate(async () => (await import('/src/store/useWalk.ts')).useWalk.getState().setGravity(true))
+      // The card's own cross: the menu has RESTART TUTORIAL only once the run is put away.
+      await page.evaluate(() => document.querySelector('.demo.tutorial .modal-close').click()); await sleep(1500)
+      const put = await say()
+      check(name, 'the card closed in the seat, gravity on for getting out', put.step === null && put.seated === 'sailfin' && put.choice, JSON.stringify([put.step, put.seated, put.choice]))
+    } else if (process.env.GRAVITY) await page.evaluate(async () => {
       const t = (await import('/src/store/useTutorial.ts')).useTutorial, { holdsGravity } = await import('/src/tutorial/terrainRoute.ts')
       ;(await import('/src/store/walkGravity.ts')).saveGravity(true); (await import('/src/store/useShip.ts')).setGravityChoice(true)
       t.setState({ index: t.getState().script.steps.findIndex((st) => !holdsGravity(st)) })

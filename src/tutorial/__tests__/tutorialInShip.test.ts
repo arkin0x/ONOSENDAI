@@ -172,6 +172,20 @@ describe('gravity', () => {
     expect(useWalk.getState().gravity).toBe(true)
   })
 
+  it.each([['', false], [', Hard Mode', true]])('switched on in the seat, the card closed, then RESTART TUTORIAL as the menu has it%s: held as you get out, no fall', async (_, hardGravity) => {
+    saveGravity(true)
+    useWalk.setState({ gravity: true, hardGravity })
+    runOf([plain('one', { holdsGravity: true }), plain('two', { holdsGravity: true })])
+    await sit()
+    useWalk.getState().setGravity(true)
+    tut().end('skipped')
+    expect(gravityChoice()).toBe(true)
+    tut().start({ restart: true })
+    expect(seated()).toBe(null)
+    await settle()
+    expect([useWalk.getState().gravity, useWalk.getState().falling, loadGravity()]).toEqual([false, false, true])
+  })
+
   it('BACK in the seat to a card that holds it: off when you get out, and back after', async () => {
     runOf([plain('one', { holdsGravity: true }), plain('two')])
     tut().next()

@@ -19,10 +19,10 @@
  */
 
 import { create } from 'zustand'
-import { addPlace, cleanNickname, cleanPlaces, isStarred, legacyPlaces, removePlace, unionPlaces, withGlyph, type StarredPlace, type StarSpot } from '../lib/starred'
+import { addPlace, cleanNickname, cleanPlaces, isStarred, legacyPlaces, placeKey, removePlace, unionPlaces, withGlyph, type StarredPlace, type StarSpot } from '../lib/starred'
 import { personalList } from './personalLists'
 import type { RecentView } from '../lib/viewAt'
-import { UNDO_MS } from './starredChunks'
+import { UNDO_MS, setPlaceTarget } from './starredChunks'
 
 type PlaceRef = Pick<RecentView, 'input' | 'plane'>
 
@@ -72,6 +72,8 @@ export const useStarred = create<StarredState>((set, get) => {
     },
     remove: (entry) => {
       commit(removePlace(get().places, entry))
+      // The HUD target on a place that left the list ends, as a removed chunk's does: nothing would be left to switch it off.
+      setPlaceTarget(placeKey(entry), false)
       const { selected } = get()
       if (selected && selected.input === entry.input && selected.plane === entry.plane) set({ selected: null })
     },

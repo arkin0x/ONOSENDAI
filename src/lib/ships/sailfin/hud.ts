@@ -5,7 +5,8 @@
  *   the burn is a second, hotter arc outside it
  *   the way to the target is a small kite that sits on the arc at the target's own bearing, a thin leader running to it
  *     from the middle: turn until it comes to the middle. Further round than the arc shows, it lies on its side at that
- *     end, pointing out. Dead ahead, it fills.
+ *     end, pointing out. Dead ahead, it fills. Above or below the nose, it grows a fin on each side, both pointing up
+ *     or both down, taller the steeper: pitch until they are gone.
  *   the fuel (the Glowcore's; this ship runs out) is a shorter arc under the speed, the keel of the figure: full, it
  *     reaches both its ends; it drains toward the middle, so its length says how much is left. Green with plenty, red
  *     in the last fifth, eased between, one soft swell as it turns.
@@ -23,6 +24,7 @@ import {
 import { hudFont, speedText, type HudPanel, type HudValues } from '../skiff/hud'
 import { SOUND } from '../skiff/sound'
 import { HUD_TAG, HUD_TAG_BLEND } from '../look/hudGlow'
+import { ABOVE_FULL, ABOVE_LEVEL, aboveMark } from '../look/senses'
 
 /** Which arrangement: 'low' the whole arc under the clear window, over the nose; 'open' the arc parted and swept round the window. */
 export type WakeLayout = 'low' | 'open'
@@ -169,7 +171,7 @@ const keyOf = (v: HudValues): string => `${Math.round(v.heading) % 360}|${speedT
 const VERT = /* glsl */ `uniform mat4 uMove; varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * uMove * vec4(position, 1.0); }`
 const FRAG = /* glsl */ `
 uniform sampler2D face; uniform float uGain; uniform float uRatio; uniform float uHeading; uniform float uShare; uniform float uBurn;
-uniform vec4 uSteps; uniform float uStep; uniform float uTarget; uniform float uShow; uniform float uFuel; uniform float uLow; uniform float uSwell; uniform float uHalf; uniform float uThin; uniform float uKeel;
+uniform vec4 uSteps; uniform float uStep; uniform float uTarget; uniform float uShow; uniform float uAbove; uniform float uMark; uniform float uFuel; uniform float uLow; uniform float uSwell; uniform float uHalf; uniform float uThin; uniform float uKeel;
 varying vec2 vUv;
 ${SOUND}${HUD_TAG}
 const float RAD = ${WAKE_RAD.toFixed(1)}; const float APEX = ${WAKE_APEX.toFixed(2)}; const float PI = 3.14159265;
@@ -331,6 +333,27 @@ void main() {
   col += amber * (kite * 1.2 + lead * 0.6 * uShow); solid = max(solid, max(kite, lead * 0.6 * uShow));
   shade = max(shade, (1.0 - smoothstep(0.0, kpx * 5.0, kd)) * uShow);
 
+  // The target above or below the nose (uAbove, degrees, in the ship's own frame as the turn is): the kite grows a fin
+  // on each side, both pointing up or both down, taller the steeper it is; level, the kite alone. Pitch until they are
+  // gone. Upright on the screen wherever the kite sits. (uMark 1: the ladder instead, a short scale at the kite's
+  // right, its bar sliding up and down from the middle mark.)
+  float upward = uAbove < 0.0 ? -1.0 : 1.0;
+  float steep = clamp(abs(uAbove) / ${ABOVE_FULL.toFixed(1)}, 0.0, 1.0);
+  float tilted = smoothstep(${ABOVE_LEVEL.toFixed(1)}, ${(ABOVE_LEVEL + 3).toFixed(1)}, abs(uAbove)) * uShow;
+  vec2 ku = p - kc - vec2(0.0, 0.012);
+  float finH = mix(0.03, 0.075, steep), finW = 0.019;
+  vec2 fq = vec2(abs(ku.x) - mix(0.056, 0.092, far), ku.y * upward + finH * 0.5);
+  float fd = max(-fq.y / finH, abs(fq.x) / finW + fq.y / finH - 1.0);
+  float fins = (1.0 - smoothstep(0.0, px / finW, fd)) * tilted * (1.0 - uMark);
+  float lx = ku.x - 0.066;
+  float stem = ln(lx, px * 0.4, px) * step(abs(ku.y), 0.066);
+  float level = ln(ku.y, px * 0.4, px) * step(abs(lx), 0.013);
+  float bar = ln(ku.y - clamp(uAbove / ${ABOVE_FULL.toFixed(1)}, -1.0, 1.0) * 0.062, px * 1.3, px) * step(abs(lx), 0.022);
+  float ladder = max(max(stem, level) * 0.6, bar) * uShow * uMark;
+  float above = max(fins, ladder);
+  col += amber * above * 1.2; solid = max(solid, above);
+  shade = max(shade, (1.0 - smoothstep(0.0, px * 5.0 / finW, fd)) * tilted * (1.0 - uMark));
+
   // The fuel: a keel under the speed. A faint track its whole length with a mark at each end and at the low line; the
   // light on it runs from the middle out to the fuel's share. Green, easing to red when low.
   float keelR = RAD - 0.63, keelHalf = uKeel;
@@ -395,7 +418,7 @@ export function buildSailfinHud(layout: WakeLayout = WAKE_LAYOUT): SailfinHud | 
   const blend = { transparent: true, depthTest: false, depthWrite: false, side: DoubleSide, forceSinglePass: true, blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor } as const
   const uniforms: Record<string, IUniform> = {
     uMove: { value: move }, face: { value: face }, uGain: { value: 0 }, uRatio: { value: 3.2 }, uHeading: { value: 0 }, uShare: { value: 0 }, uBurn: { value: 0 },
-    uSteps: { value: new Vector4() }, uStep: { value: 0 }, uTarget: { value: 0 }, uShow: { value: 0 }, uFuel: { value: 1 }, uLow: { value: 0 }, uSwell: { value: 0 }, uHalf: { value: 0.384 }, uThin: { value: 0 }, uKeel: { value: 0.11 },
+    uSteps: { value: new Vector4() }, uStep: { value: 0 }, uTarget: { value: 0 }, uShow: { value: 0 }, uAbove: { value: 0 }, uMark: { value: 0 }, uFuel: { value: 1 }, uLow: { value: 0 }, uSwell: { value: 0 }, uHalf: { value: 0.384 }, uThin: { value: 0 }, uKeel: { value: 0.11 },
   }
   const geo = new BufferGeometry()
   geo.setAttribute('position', new Float32BufferAttribute(new Float32Array(12), 3))
@@ -411,7 +434,7 @@ export function buildSailfinHud(layout: WakeLayout = WAKE_LAYOUT): SailfinHud | 
   for (const m of meshes) { m.frustumCulled = false; m.matrixAutoUpdate = false }
   const corner = new Vector3(), place = new Matrix4(), turn = new Matrix4()
   let laid = '', key = '', wait = 0, first = true, hadFont = false
-  let heading = 0, share = 0, burn = 0, target = 0, show = 0, gain = 0, left = 1, low = 0, swell = 0, wasLow = false
+  let heading = 0, share = 0, burn = 0, target = 0, above = 0, show = 0, gain = 0, left = 1, low = 0, swell = 0, wasLow = false
   return {
     meshes, move, bytes: NUM_W * NUM_H * 4,
     layout(aspect, tanHalfFov, width) {
@@ -440,6 +463,8 @@ export function buildSailfinHud(layout: WakeLayout = WAKE_LAYOUT): SailfinHud | 
       share = ease(share, cruise > 0 ? Math.min(1, Math.max(0, v.speed) / cruise) : 0, 14)
       burn = ease(burn, Math.min(1, Math.max(0, v.burn)), 12)
       if (v.target !== null && Number.isFinite(v.target)) { const t = Math.max(-180, Math.min(180, v.target)); target = show < 0.05 ? t : ease(target, t, 18) }
+      // How far above the nose it stands glides as the turn does; with nothing said, level.
+      { const up = v.target !== null && v.above !== null && v.above !== undefined && Number.isFinite(v.above) ? Math.max(-90, Math.min(90, v.above)) : 0; above = show < 0.05 ? up : ease(above, up, 18) }
       show = ease(show, v.target === null ? 0 : 1, 8)
       const s = v.steps, at = (i: number): number => (cruise > 0 && s[i] > 0 ? Math.min(1, s[i] / cruise) : 0)
       ;(uniforms.uSteps.value as Vector4).set(at(0), at(1), at(2), 0)
@@ -451,7 +476,7 @@ export function buildSailfinHud(layout: WakeLayout = WAKE_LAYOUT): SailfinHud | 
       wasLow = isLow; swell = Math.max(0, swell - step * 1.4)
       uniforms.uFuel.value = left; uniforms.uLow.value = low; uniforms.uSwell.value = Math.sin(swell * Math.PI)
       uniforms.uStep.value = v.step; uniforms.uGain.value = gain; uniforms.uHeading.value = heading; uniforms.uShare.value = share
-      uniforms.uBurn.value = burn; uniforms.uTarget.value = target; uniforms.uShow.value = show
+      uniforms.uBurn.value = burn; uniforms.uTarget.value = target; uniforms.uShow.value = show; uniforms.uAbove.value = above; uniforms.uMark.value = aboveMark.ladder ? 1 : 0
       wait -= dt
       const k = keyOf(v)
       // Drawn again when a number changes, and once more when its font comes in.

@@ -27,6 +27,7 @@ import {
 } from 'three'
 import { SOUND } from './sound'
 import { HUD_TAG, HUD_TAG_BLEND, hudGlow } from '../look/hudGlow'
+import { ABOVE_FULL, ABOVE_LEVEL, aboveMark } from '../look/senses'
 
 export interface HudValues {
   seated: boolean
@@ -44,6 +45,8 @@ export interface HudValues {
   heading: number
   /** The way to the target from the nose, degrees, above zero to the right; null with nothing marked. */
   target: number | null
+  /** How far above the nose the target stands, degrees, below zero under it (look/senses.ts aboveOf); left out or null, level. */
+  above?: number | null
 }
 
 /** Where a panel hangs: its middle as a share of the half screen (x right, y up), its height as a share of the half height, how far off, its width over its height, its turn toward the pilot. */
@@ -259,7 +262,7 @@ void main() {
 }`
 const lin = (hex: string): string => `vec3(${[1, 3, 5].map((i) => Math.pow(parseInt(hex.slice(i, i + 2), 16) / 255, 2.2).toFixed(4)).join(', ')})`
 const TAPE_FRAG = /* glsl */ `
-uniform float uGain; uniform float uHeading; uniform float uTarget; uniform float uShow; uniform float uRatio; uniform float uPip; varying vec2 vUv;
+uniform float uGain; uniform float uHeading; uniform float uTarget; uniform float uShow; uniform float uAbove; uniform float uMark; uniform float uRatio; uniform float uPip; varying vec2 vUv;
 ${SOUND}${TAG_OUT}
 float band(float d, float w) { return 1.0 - smoothstep(w, w + 0.07, d); }
 void main() {
@@ -291,7 +294,26 @@ void main() {
   float head = band(max(abs(q.y) - (0.2 - q.x) * 0.95, -q.x - 0.24), 0.0);
   float tail = band(abs(abs(q.y) * 1.05 + q.x + 0.42), 0.04) * step(abs(q.y), 0.36);
   float there = max(head, tail * uPip);
-  float on = mix(here, there, off) * uShow;
+  // The target above or below the nose (uAbove, degrees, in the ship's own frame as the turn is): the ring fills from
+  // its top when the target is above, from its bottom when below, a thin cap at a few degrees and the whole half at
+  // the steepest; level, the ring is empty as ever: pitch until it empties. Off the tape's end a solid caret stands
+  // behind the arrowhead, pointing up or down. (uMark 1: the ladder instead, a short scale right of the ring, its bar sliding.)
+  float upward = uAbove < 0.0 ? -1.0 : 1.0;
+  float steep = clamp(abs(uAbove) / ${ABOVE_FULL.toFixed(1)}, 0.0, 1.0);
+  float tilted = smoothstep(${ABOVE_LEVEL.toFixed(1)}, ${(ABOVE_LEVEL + 3).toFixed(1)}, abs(uAbove));
+  float capFrom = mix(0.2, 0.0, steep);
+  float within = mix(1.0 - smoothstep(0.3, 0.33, r), step(abs(q.x), 0.36) * step(abs(q.y), 0.385), uPip);
+  float cap = within * smoothstep(capFrom, capFrom + 0.05, q.y * upward) * (1.0 - off);
+  vec2 cq = vec2(q.x + (0.6 + 0.3 * uPip), q.y);
+  float ch = mix(0.3, 0.5, steep), cw = mix(0.16, 0.24, steep);
+  float cy = cq.y * upward + ch * 0.5;
+  float caret = max(cap, band(max(-cy / ch, abs(cq.x) / cw + cy / ch - 1.0), 0.0) * off) * tilted;
+  float xs = q.x * side - 0.52;
+  float stem = band(abs(xs), 0.02) * step(abs(q.y), 0.42);
+  float level = band(abs(q.y), 0.02) * step(abs(xs), 0.07);
+  float bar = band(abs(q.y - clamp(uAbove / ${ABOVE_FULL.toFixed(1)}, -1.0, 1.0) * 0.36), 0.045) * step(abs(xs), 0.12);
+  float ladder = max(max(stem, level) * 0.55, bar);
+  float on = max(mix(here, there, off), mix(caret, ladder, uMark)) * uShow;
   float halo = (1.0 - smoothstep(0.3, 0.62, off > 0.5 ? length(q + vec2(0.2, 0.0)) * 0.8 : r * mix(1.0, 0.85, uPip))) * uShow * 0.28;
   o = mix(o, vec4(0.0, 0.0, 0.0, 0.3), halo * (1.0 - on));
   o = mix(o, vec4(vec3(0.82), 0.95), on);
@@ -334,7 +356,7 @@ export function buildHud(look: HudLook = HUD_LOOK): SkiffHud | null {
   const blend = { transparent: true, depthTest: false, depthWrite: false, side: DoubleSide, forceSinglePass: true, blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor } as const
   const uGain = { value: 1 }
   const faceUniforms: Record<string, IUniform> = { uMove: { value: move }, face: { value: face }, uGain }
-  const tapeUniforms: Record<string, IUniform> = { uMove: { value: move }, uGain, uHeading: { value: 0 }, uTarget: { value: 0 }, uShow: { value: 0 }, uRatio: { value: 9 }, uPip: { value: look.pip === 'bracket' ? 1 : 0 } }
+  const tapeUniforms: Record<string, IUniform> = { uMove: { value: move }, uGain, uHeading: { value: 0 }, uTarget: { value: 0 }, uShow: { value: 0 }, uAbove: { value: 0 }, uMark: { value: 0 }, uRatio: { value: 9 }, uPip: { value: look.pip === 'bracket' ? 1 : 0 } }
   const faceGeo = new BufferGeometry(), tapeGeo = new BufferGeometry()
   const uvOf = (p: readonly [number, number, number, number]): number[] => { const u0 = p[0] / HUD_W, u1 = (p[0] + p[2]) / HUD_W, v0 = 1 - (p[1] + p[3]) / HUD_H, v1 = 1 - p[1] / HUD_H; return [u0, v0, u1, v0, u1, v1, u0, v1] }
   faceGeo.setAttribute('position', new Float32BufferAttribute(new Float32Array(36), 3))
@@ -364,7 +386,7 @@ export function buildHud(look: HudLook = HUD_LOOK): SkiffHud | null {
     ;[[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]].forEach(([x, y], i) => { corner.set(x * ww, y * hh, 0).applyMatrix4(place); pos.setXYZ(at + i, corner.x, corner.y, corner.z) })
     pos.needsUpdate = true
   }
-  let laid = '', key = '', wait = 0, shownHeading = 0, first = true, tick = -1
+  let laid = '', key = '', wait = 0, shownHeading = 0, shownAbove = 0, first = true, tick = -1
   return {
     meshes, move, bytes: HUD_W * HUD_H * 4,
     layout(aspect, tanHalfFov) {
@@ -385,6 +407,9 @@ export function buildHud(look: HudLook = HUD_LOOK): SkiffHud | null {
       tapeUniforms.uHeading.value = shownHeading
       tapeUniforms.uShow.value = v.target === null ? 0 : 1
       if (v.target !== null) tapeUniforms.uTarget.value = v.target
+      // How far above the nose it stands, gliding; with nothing said, level.
+      { const up = v.target !== null && v.above !== null && v.above !== undefined && Number.isFinite(v.above) ? Math.max(-90, Math.min(90, v.above)) : 0; shownAbove = first ? up : shownAbove + (up - shownAbove) * (1 - Math.exp(-Math.min(0.1, Math.max(0, dt)) * 18)) }
+      tapeUniforms.uAbove.value = shownAbove; tapeUniforms.uMark.value = aboveMark.ladder ? 1 : 0
       wait -= dt
       const k = hudKey(v)
       // Drawn again when its font comes in, whatever the numbers say.

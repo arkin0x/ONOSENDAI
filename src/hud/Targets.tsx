@@ -42,7 +42,7 @@
 
 import { useEffect, useRef } from 'react'
 import { formatDistance } from 'sno-core/scale'
-import { targetScreens, viewAxis, viewLens, type CyberTarget, type TargetScreen } from '../lib/targets'
+import { targetDistance, targetScreens, viewAxis, viewLens, type CyberTarget, type TargetScreen } from '../lib/targets'
 import { labelDrop } from '../lib/avatarLabel'
 import { Flame } from 'lucide-react'
 import { edgePlace, hiddenByCover, markerBox, stackClear, type Reach } from '../lib/markerClear'
@@ -476,7 +476,8 @@ export function Targets({ targets }: Props): JSX.Element {
           }
         }
         if (dist) {
-          const text = formatDistance(s.distance)
+          // The HUD target (a saved chunk or place) is told in chunks as well (lib/targets.ts targetDistance).
+          const text = s.chosen === 'chunk' || s.chosen === 'place' ? targetDistance(s.distance) : formatDistance(s.distance)
           if (last.dist !== text) {
             last.dist = text
             dist.textContent = text

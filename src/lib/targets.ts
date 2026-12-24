@@ -20,6 +20,7 @@
  */
 
 import type { Object3D } from 'three'
+import { formatDistance } from 'sno-core/scale'
 import type { LabelAnchor } from './avatarLabel'
 import type { Position } from './space'
 
@@ -87,23 +88,46 @@ export interface TargetScreen {
    */
   avatar?: LabelAnchor
   /**
-   * Set only on what the player chose to be pointed at: the saved chunk set as the HUD target, or a player on their
-   * targets list (chosenKind). Earth, YOU, a stranger in the sector and a flare have none. A ship's target mark reads
-   * only these (lib/ships/look/senses.ts).
+   * Set only on what the player chose to be pointed at: the saved chunk or the saved place set as the HUD target, or
+   * a player on their targets list (chosenKind). Earth, YOU, a stranger in the sector and a flare have none. A ship's
+   * target mark reads only these (lib/ships/look/senses.ts).
    */
-  chosen?: 'chunk' | 'player'
+  chosen?: Chosen
 }
+
+/** What the player chose to be pointed at: the saved chunk or the saved place set as the HUD target (one of the two at most), or a player. */
+export type Chosen = 'chunk' | 'place' | 'player'
 
 /** The id of the saved chunk set as the HUD target, as a target (hooks/useTargets.ts). */
 export const STARRED_CHUNK_TARGET = 'starred-chunk'
+/** The id of the saved place set as the HUD target, as a target: the same marker, at the coordinate itself. */
+export const STARRED_PLACE_TARGET = 'starred-place'
+
+/** A chunk's edge in gibsons, and the most chunks a distance is still told in ("131,072 chunks": lib/terrain/starredChunk.ts PLAIN_COUNT_MAX). */
+const CHUNK_EDGE = 32n, CHUNKS_TOLD = 1n << 17n
 
 /**
- * Whether the player chose this target, and as what: the saved chunk they set as the HUD target, or a player on their
+ * How far the HUD target is, as its marker says it: the distance as every marker gives it, then the same length in
+ * chunk edges, rounded ("6.29 nm - 247 chunks", "3.73 nm - 1 chunk", "4.49 \u03bcm - 1,204 chunks"; owner, 2026-12-24:
+ * "another cyberspace unit to feel the distance by"). The distance alone under one chunk, and past CHUNKS_TOLD, where
+ * the count would say nothing.
+ */
+export function targetDistance(gibsons: bigint): string {
+  const first = formatDistance(gibsons)
+  if (gibsons < CHUNK_EDGE) return first
+  const chunks = (gibsons + CHUNK_EDGE / 2n) / CHUNK_EDGE
+  if (chunks > CHUNKS_TOLD) return first
+  return `${first} - ${chunks.toLocaleString('en-US')} ${chunks === 1n ? 'chunk' : 'chunks'}`
+}
+
+/**
+ * Whether the player chose this target, and as what: the saved chunk or place they set as the HUD target, or a player on their
  * targets list (the only targets whose id is a pubkey and that are not a `presence` marker). Everything else the HUD
  * marks was not chosen: Earth, YOU, someone in the sector, a flare standing for its lighter.
  */
-export function chosenKind(t: Pick<CyberTarget, 'id' | 'presence'>): 'chunk' | 'player' | undefined {
+export function chosenKind(t: Pick<CyberTarget, 'id' | 'presence'>): Chosen | undefined {
   if (t.id === STARRED_CHUNK_TARGET) return 'chunk'
+  if (t.id === STARRED_PLACE_TARGET) return 'place'
   if (t.presence) return undefined
   return /^[0-9a-f]{64}$/.test(t.id) ? 'player' : undefined
 }

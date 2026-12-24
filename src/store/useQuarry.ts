@@ -279,6 +279,10 @@ const stored = new WeakSet<Drop>()
 const noteStored = (drops: readonly Drop[]): void => { for (const d of drops) { stored.add(d); written.add(d) } }
 /** The drops a row was ever asked for, whether it is there yet or not: none of these is carried without asking storage (take). */
 const written = new WeakSet<Drop>()
+/** Asked for, and the write failed: still to be stored once storage is there (fieldReady, leftStored). */
+const rowLost = new WeakSet<Drop>()
+/** Whether a drop floating here has no row and none on its way. */
+const rowless = (d: Drop): boolean => !stored.has(d) && (!written.has(d) || rowLost.has(d))
 
 /** Keep new drops, one row each (never published). A failed write keeps them in memory for this page. */
 function keepDrops(owner: string, made: readonly Drop[]): void {
@@ -536,11 +540,11 @@ export function floatReturns(owner: string, drops: Drop[], at: Spot, held?: Held
   }, () => {
     // Kept in memory, unless they are still written down as held: those float from there (floatLeftReturns), so not here
     // too, and none of them is carried meanwhile.
-    // Not written, and not written down as held either: this page's alone, as if no row had been asked for, so the
-    // field that has storage stores them (fieldReady, leftStored). One joined to a stored drop keeps that one's row.
+    // Not written, and not written down as held either: the field that has storage stores them (fieldReady,
+    // leftStored). One joined to a stored drop keeps that one's row.
     if (!held?.saved) {
-      for (const d of add) written.delete(d)
-      joins.forEach((j, i) => { if (!stored.has(j.was)) written.delete(joined[i]) })
+      for (const d of add) rowLost.add(d)
+      joins.forEach((j, i) => { if (!stored.has(j.was)) rowLost.add(joined[i]) })
       // Nor lost with someone else on screen: they float when that identity is back.
       if (!here) setDropsOf(owner, [...dropsOf(owner), ...add])
     }
@@ -1059,7 +1063,7 @@ quarryHooks.fieldReady.push((s) => {
     const drops = [...kept, ...fresh]
     useQuarry.setState({ drops, version: useQuarry.getState().version + 1 })
     // Left while storage had not opened: kept from now on.
-    keepDrops(owner, fresh.filter((d) => !written.has(d)))
+    keepDrops(owner, fresh.filter(rowless))
     // What is stored follows: every row the tidy lets go (evaporated, malformed, or collected while the read was under
     // way) is deleted, so nothing lingers in storage past its ten minutes; what floats, here or in another tab, stays.
     void letGoDrops(db, owner, (row) => { const [d] = tidyDrops([row], now); return !d || !!gone?.has(dropId(d)) }).catch(() => { /* tidied again next time */ })
@@ -1142,7 +1146,7 @@ function goStale(s: TerrainSession, key: string): void {
 useCyberspace.subscribe((c, prev) => { if (c.identity.pubkey !== prev.identity.pubkey) showDropsOf(onScreen()) })
 /** The holes of an identity not on screen are stored, by storage that opened late: what floats for it is too, or a page closed before it is back would lose it. */
 quarryHooks.leftStored = async (owner, db) => {
-  const now = Date.now(), made = dropsOf(owner).filter((d) => !d.test && !written.has(d) && d.expires > now)
+  const now = Date.now(), made = dropsOf(owner).filter((d) => !d.test && rowless(d) && d.expires > now)
   if (!made.length) return
   await addDrops(db, owner, made)
   noteStored(made)

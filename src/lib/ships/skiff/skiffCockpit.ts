@@ -16,7 +16,7 @@ import { COCKPIT_ORDER, type Cockpit } from '../look/cockpit'
 import { hullOnce } from '../look/hullOnce'
 import { clampTo, speedShare, type ShipFlightState } from '../look/shipFlightState'
 import { targetScreens, type TargetScreen } from '../../targets'
-import { nearestTarget } from '../look/senses'
+import { nearestTarget, targetWay } from '../look/senses'
 import { buildHud, headingOf, type HudLook, type HudValues } from './hud'
 import { skiffMetal } from './metal'
 import { SKIFF_EYE, skiffParts } from './model'
@@ -28,7 +28,7 @@ const DIP = 0.03
 
 const ease = (now: number, to: number, dt: number, rate: number): number => now + (to - now) * (1 - Math.exp(-dt * rate))
 
-export { nearestTarget }
+export { nearestTarget, targetWay }
 
 export interface SkiffCockpitOptions { quality?: SkiffQuality; /** The display's look, for pictures of the choices; the shipped one when left out. */ hud?: HudLook }
 
@@ -49,7 +49,7 @@ export function buildSkiffCockpit(opts: SkiffCockpitOptions = {}): Cockpit {
   group.add(once.depth)
 
   // What the camera says, kept for the display: which way the nose points, and the way to the nearest marked thing.
-  let heading = 0, target: number | null = null
+  let heading = 0, target: number | null = null, above: number | null = null
   const lastScreens = new Map<string, TargetScreen>()
   // Drawn over the world whatever is near the eye: the depth so far is forgotten before the first of them (hullOnce).
   let frames = 0
@@ -78,7 +78,8 @@ export function buildSkiffCockpit(opts: SkiffCockpitOptions = {}): Cockpit {
     cam.setFromMatrix4(camera.matrixWorld)
     const e = camera.matrixWorld.elements
     heading = headingOf(-e[8], -e[10])
-    target = nearestTarget(targetScreens, lastScreens)
+    const way = targetWay(targetScreens, lastScreens)
+    target = way ? way.turn : null; above = way ? way.above : null
   }
 
   const values: HudValues = { seated: false, speed: 0, top: 1, steps: [], step: 0, burn: 0, heading: 0, target: null }
@@ -139,7 +140,7 @@ export function buildSkiffCockpit(opts: SkiffCockpitOptions = {}): Cockpit {
         // The rungs: the ship's steps above stopped, kept until the ship hands over a different list.
         if (state.steps !== stepsFrom) { stepsFrom = state.steps; steps = (state.steps ?? []).filter((s) => s > 0) }
         values.seated = state.seated; values.speed = state.speed; values.top = state.topSpeed; values.steps = steps
-        values.step = state.step; values.burn = burn; values.heading = heading; values.target = target
+        values.step = state.step; values.burn = burn; values.heading = heading; values.target = target; values.above = above
         hud.update(values, still ? 1 : step)
       }
     },

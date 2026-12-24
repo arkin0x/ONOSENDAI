@@ -213,11 +213,11 @@ describe('a saved place\'s row', () => {
     try {
       for (const item of find(m, 'saved-item')) {
         const acts = under(item).filter((h) => h.type === 'button' && has(h, 'saved-act--row'))
-        expect(acts.map((h) => textOf(h))).toEqual(['GLYPH', 'VIEW'])
-        expect(label(acts[0])).toMatch(/^Make glyphs for /)
+        expect(acts.map((h) => textOf(h))).toEqual(['TARGET', 'GLYPH', 'VIEW'])
+        expect(label(acts[1])).toMatch(/^Make glyphs for /)
         // It shows and hides its strip: aria-expanded says which, never aria-pressed.
-        expect(acts[0].props['aria-pressed']).toBeUndefined()
-        expect(acts[0].props['aria-expanded']).toBe(false)
+        expect(acts[1].props['aria-pressed']).toBeUndefined()
+        expect(acts[1].props['aria-expanded']).toBe(false)
       }
       expect(find(m, 'saved-glyph')).toEqual([])
     } finally { await m.unmount() }
@@ -256,9 +256,9 @@ describe('GLYPH on a saved place', () => {
       expect(save.props.disabled).toBe(false)
       // GLYPH, still left of VIEW, wears the pressed look while its strip is shown.
       const acts = (): Host[] => under(find(m, 'saved-item').find((i) => textOf(i).includes('Old rig'))!).filter((h) => h.type === 'button' && has(h, 'saved-act--row'))
-      expect(acts().map(label)).toEqual(['Hide the glyphs for Old rig', 'View Old rig'])
-      expect(acts()[0].props['aria-expanded']).toBe(true)
-      expect(has(acts()[0], 'is-on')).toBe(true)
+      expect(acts().map(label)).toEqual(['Target Old rig', 'Hide the glyphs for Old rig', 'View Old rig'])
+      expect(acts()[1].props['aria-expanded']).toBe(true)
+      expect(has(acts()[1], 'is-on')).toBe(true)
       // A tap on the glyphs copies the /G/ link on the canonical site; the bytes' line says so, then the bytes are back.
       expect(copy.props.disabled).toBe(false)
       ;(copy.props.onClick as () => void)()
@@ -280,10 +280,10 @@ describe('GLYPH on a saved place', () => {
       expect(find(m, 'saved-glyph')).toEqual([])
       expect(find(m, 'has-glyph')).toEqual([])
       expect(useStarred.getState().places[0].glyph).toBe(older.id)
-      expect(acts().map(label)).toEqual(['Show the glyphs for Old rig', 'View Old rig'])
-      expect(acts()[0].props['aria-expanded']).toBe(false)
-      expect(has(acts()[0], 'is-on')).toBe(false)
-      expect(has(acts()[0], 'is-kept')).toBe(true)
+      expect(acts().map(label)).toEqual(['Target Old rig', 'Show the glyphs for Old rig', 'View Old rig'])
+      expect(acts()[1].props['aria-expanded']).toBe(false)
+      expect(has(acts()[1], 'is-on')).toBe(false)
+      expect(has(acts()[1], 'is-kept')).toBe(true)
       // And again shows the same cairn: nothing looked for, nothing signed, nothing sent.
       await tap(m, /^Show the glyphs for Old rig$/)
       expect(label(find(m, 'saved-glyph')[0])).toBe(`Glyphs for Old rig: ${older.id.slice(0, 12)}`)
@@ -299,7 +299,7 @@ describe('GLYPH on a saved place', () => {
       openSaved('places')
       await settled()
       expect(find(m, 'saved-glyph')).toEqual([])
-      expect(acts().map(label)).toEqual(['Show the glyphs for Old rig', 'View Old rig'])
+      expect(acts().map(label)).toEqual(['Target Old rig', 'Show the glyphs for Old rig', 'View Old rig'])
       expect(useStarred.getState().places[0].glyph).toBe(older.id)
     } finally { await m.unmount() }
   })

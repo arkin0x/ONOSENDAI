@@ -1361,6 +1361,15 @@ describe('the probe decides before anything is written', () => {
  * on, with what resolves when it lets go.
  */
 async function holdTheDatabase(ms: number): Promise<{ released: Promise<void> }> {
+  const hold = await holdTheDatabaseUntil(ms)
+  return { released: hold.released }
+}
+
+/**
+ * The same, held until `letGo` or `ms` at most: for a test whose move must go out while its commit waits. A hold of a
+ * fixed time was passed on a loaded machine before the move was even signed, and the commit answered first.
+ */
+async function holdTheDatabaseUntil(ms = 10_000): Promise<{ released: Promise<void>; letGo: () => Promise<void> }> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open('onosendai:events')
     req.onsuccess = () => resolve(req.result)
@@ -1369,12 +1378,15 @@ async function holdTheDatabase(ms: number): Promise<{ released: Promise<void> }>
   return new Promise((on) => {
     const tx = db.transaction(['events'], 'readwrite')
     const os = tx.objectStore('events')
-    const until = Date.now() + ms
+    let until = Date.now() + ms
     const released = new Promise<void>((done) => { tx.oncomplete = () => { db.close(); done() } })
+    const letGo = (): Promise<void> => { until = 0; return released }
+    // A test that fails while it holds never leaves the hold to the next one.
+    putBack.push(() => { until = 0 })
     let first = true
     const spin = (): void => {
       os.get('nobody').onsuccess = () => {
-        if (first) { first = false; on({ released }) }
+        if (first) { first = false; on({ released, letGo }) }
         if (Date.now() < until) spin()
       }
     }
@@ -1397,7 +1409,7 @@ describe('after a lost commit (review of 2026-11-04, F1, F1b, F4)', () => {
     return mend
   }
 
-  async function race(opts: { live?: boolean; reads?: 'broken'; land?: number; busy?: number } = {}): Promise<{ a: Tab; b: Tab; moveA: string; moveB: string; chain: NostrEvent[]; mend: () => void }> {
+  async function race(opts: { live?: boolean; reads?: 'broken'; land?: number; busy?: boolean } = {}): Promise<{ a: Tab; b: Tab; moveA: string; moveB: string; chain: NostrEvent[]; mend: () => void }> {
     const chain = chainOf(12)
     // On the relays already when LIVE, so B's publisher has only B's move to send.
     await seedOldStores(chain, opts.live ? { published: chain.map((e) => e.id) } : {})
@@ -1413,10 +1425,13 @@ describe('after a lost commit (review of 2026-11-04, F1, F1b, F4)', () => {
     const mend = opts.reads === 'broken' ? breakReads() : () => {}
     if (opts.land !== undefined) b.rows.setRowsPatience({ land: opts.land })
     const see = blindTheLook()
-    const busy = opts.busy ? (await holdTheDatabase(opts.busy)).released : Promise.resolve()
+    // Busy: the commit is held until B's move has gone out, however long the signing takes.
+    const hold = opts.busy ? await holdTheDatabaseUntil() : null
     let moveB: string
     try { moveB = await signMove(b, 'y') } finally { see() }
-    await busy
+    if (hold) {
+      try { await vi.waitFor(() => expect(sent.map((s) => s.id)).toContain(moveB), { timeout: 5_000, interval: 5 }) } finally { await hold.letGo() }
+    }
     return { a, b, moveA, moveB, chain, mend }
   }
 
@@ -1513,7 +1528,7 @@ describe('after a lost commit (review of 2026-11-04, F1, F1b, F4)', () => {
   })
 
   it('a commit slower than the land patience: the move goes out, and when it then loses, the chain is held and the person told', async () => {
-    const { b, moveB } = await race({ live: true, land: 20, busy: 400 })
+    const { b, moveB } = await race({ live: true, land: 20, busy: true })
     await vi.waitFor(() => expect(sent.map((s) => s.id)).toContain(moveB), { timeout: 5_000, interval: 20 })
     await b.rows.chainRowsSettled()
     await vi.waitFor(() => expect(b.rows.chainHeld(pk)).toBe(true), { timeout: 5_000, interval: 20 })
@@ -1540,7 +1555,7 @@ describe('after a lost commit (review of 2026-11-04, F1, F1b, F4)', () => {
     b.store.useCyberspace.setState({ live: true })
     b.rows.setRowsPatience({ land: 20 })
     const see = blindTheLook()
-    const { released } = await holdTheDatabase(600)
+    const { letGo } = await holdTheDatabaseUntil()
     relays.answers = false
     let moveB: string
     try { moveB = await signMove(b, 'y') } finally { see() }
@@ -1551,7 +1566,7 @@ describe('after a lost commit (review of 2026-11-04, F1, F1b, F4)', () => {
     const said: Array<string | null> = []
     const { useToast } = await import('../useToast')
     const stop = [b.store.useCyberspace.subscribe((s) => { said.push(s.proof.message) }), useToast.subscribe((s) => { said.push(s.toast?.meta ?? null) })]
-    await released
+    await letGo()
     await vi.waitFor(() => expect(b.rows.chainHeld(pk)).toBe(true), { timeout: 5_000, interval: 20 })
     for (const f of stop) f()
     expect(said).not.toContain(b.store.TAKING_BACK_MESSAGE)
@@ -1564,7 +1579,7 @@ describe('after a lost commit (review of 2026-11-04, F1, F1b, F4)', () => {
 
   for (const has of ['only its own move', 'both moves'] as const) {
     it(`a paid job bought from the move that went out waits while the chain is held and over a reload; a relay with ${has} decides`, async () => {
-      const { a, b, moveA, moveB } = await race({ live: true, land: 20, busy: 400 })
+      const { a, b, moveA, moveB } = await race({ live: true, land: 20, busy: true })
       const evB = sent.find((e) => e.id === moveB) as NostrEvent
       const cloud = await import('../../lib/cloud')
       const at = { x: '0', y: '0', z: '0' }

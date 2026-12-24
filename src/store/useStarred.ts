@@ -19,10 +19,10 @@
  */
 
 import { create } from 'zustand'
-import { addPlace, cleanNickname, cleanPlaces, isStarred, legacyPlaces, removePlace, unionPlaces, withGlyph, type StarredPlace, type StarSpot } from '../lib/starred'
+import { addPlace, cleanNickname, cleanPlaces, isStarred, legacyPlaces, placeKey, removePlace, unionPlaces, withGlyph, type StarredPlace, type StarSpot } from '../lib/starred'
 import { personalList } from './personalLists'
 import type { RecentView } from '../lib/viewAt'
-import { UNDO_MS } from './starredChunks'
+import { UNDO_MS, setPlaceTarget, useStarredChunks } from './starredChunks'
 
 type PlaceRef = Pick<RecentView, 'input' | 'plane'>
 
@@ -72,6 +72,8 @@ export const useStarred = create<StarredState>((set, get) => {
     },
     remove: (entry) => {
       commit(removePlace(get().places, entry))
+      // The HUD target on a place that left the list ends, as a removed chunk's does: nothing would be left to switch it off.
+      setPlaceTarget(placeKey(entry), false)
       const { selected } = get()
       if (selected && selected.input === entry.input && selected.plane === entry.plane) set({ selected: null })
     },
@@ -123,6 +125,23 @@ export const useStarred = create<StarredState>((set, get) => {
 /** Whose list the store shows now: an UNDO lasts across a re-read of the same identity's list, never a switch. */
 let shownOwner = ''
 
+/** The list of an identity put on screen: read from the device, or arrived from another one. */
+export function showPlaces(places: StarredPlace[], owner: string): void {
+  const { selected, removed } = useStarred.getState()
+  // Another identity's list: the last one's UNDO is not for it. The same identity's list read again (another tab, a
+  // reload of the stored list) keeps it (review of #1095).
+  const same = owner === shownOwner
+  shownOwner = owner
+  // A place that was the HUD target and is gone from the list (removed on another device): its target goes with it.
+  const target = useStarredChunks.getState().place
+  if (target && !places.some((p) => placeKey(p) === target)) setPlaceTarget(target, false)
+  useStarred.setState({
+    places,
+    removed: same ? removed : null,
+    selected: selected && find(places, selected) ? selected : null,
+  })
+}
+
 /**
  * Whose list is shown follows the identity (store/personalStart.ts). A
  * card stays up only while its place is on the list
@@ -134,16 +153,5 @@ export const starredList = personalList<StarredPlace[]>({
   clean: cleanPlaces,
   empty: [],
   merge: unionPlaces,
-  show: (places, owner) => {
-    const { selected, removed } = useStarred.getState()
-    // Another identity's list: the last one's UNDO is not for it. The same identity's list read again (another tab, a
-    // reload of the stored list) keeps it (review of #1095).
-    const same = owner === shownOwner
-    shownOwner = owner
-    useStarred.setState({
-      places,
-      removed: same ? removed : null,
-      selected: selected && find(places, selected) ? selected : null,
-    })
-  },
+  show: showPlaces,
 })

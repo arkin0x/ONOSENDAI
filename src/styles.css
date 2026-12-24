@@ -7570,6 +7570,9 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   will-change: transform;
 }
 
+/* The HUD target (a saved chunk or place) is drawn over the other markers: where two meet, its name is the one read. */
+.target[data-target^='starred-'] { z-index: 1; }
+
 /* Everything hangs off the marker's own centre. */
 .target > * {
   position: absolute;

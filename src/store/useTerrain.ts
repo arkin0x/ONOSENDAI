@@ -76,10 +76,10 @@ import { MATERIALS_RELEASED, materialsSwitched } from '../lib/materials/released
 import { withMaterialKit } from '../lib/materials/materialGrant'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withOwnVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isQuarry, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall,
+  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withOwnVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isQuarry, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, putInventory, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
-import { foldStored, onChunkNote, readChunk, writeEdits, type CellEdit, type ChunkEdits, type EditsKept, type FoldAsk } from '../lib/terrain/chunkStore'
+import { foldStored, onChunkNote, readChunk, writeEdits, type CellEdit, type ChunkEdits, type EditsKept, type FoldAsk, type Owed } from '../lib/terrain/chunkStore'
 import { attachHeld, emptiedSlot, freeSlot, movedSlot, slotForShip, slotEmpty, slotOf, withHeld, withSlotId, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { compilerGranted, previewHost } from '../lib/blueprint/devGrant'
 import { shipGranted } from '../lib/ships/shipGrant'
@@ -98,9 +98,9 @@ import type { Position, ViewAxes } from '../lib/space'
 import type { RayHit } from '../lib/terrain/raycast'
 import { airProblem, bodyCells, placeTarget, type Cell } from '../lib/terrain/airPlace'
 import {
-  addExplicit, applyCarried, connectShareHost, explicitCells, fieldClosing, liveChanged, noteChange, noteChanges, noteMove, othersRevision, othersSurveys, planeLocked, prepareChunk, publishedPlane, READ_RING, identityLeaving, explicitAfter, explicitKnown, rereadRow,
-  drawAhead, drawLook, readNear, sharedKeys, shownFromBase, shownRevision, surveyedForYou, terrainClosed, terrainOpened, viewOf, NEWER_NEEDED,
-  authorClaims, chunkRead, homeOwnerHere, rewrittenDevelop, shownFromCopy, cellAuthor, othersHomeHere,
+  aboutToLetGo, addExplicit, applyCarried, connectShareHost, explicitAfter, explicitCells, explicitKnown, fieldClosing, liveChanged, noteChange, noteChanges, noteMove, owesShown, oweStored, othersRevision, othersSurveys, planeLocked, prepareChunk, publishedPlane, rereadRow, READ_RING, identityLeaving,
+  drawAhead, drawLook, readNear, sharedKeys, shownFromBase, shownFromYourOtherDevice, shownRevision, surveyedForYou, terrainClosed, terrainOpened, viewOf, NEWER_NEEDED,
+  authorClaims, chunkRead, homeOwnerHere, rewrittenDevelop, saidAtByYourOthers, saidByYourOthers, takenBy, shownFromCopy, cellAuthor, othersHomeHere,
 } from './terrainShare'
 import { loadBuilder, releaseBuilderDb } from '../lib/terrain/builderKey'
 import { quarryHooks } from './quarryHooks'
@@ -153,6 +153,8 @@ interface PendingChange {
   paid?: boolean
   /** What the change did to the bag, `[block, n]`: undone when it is refused. */
   bag?: readonly [number, number] | null
+  /** Told when it is refused only once storage works again (lateTaken). */
+  late?: () => void
 }
 
 /** The blocks this device holds for the identity on screen. */
@@ -570,7 +572,9 @@ function builtBlocks(s: TerrainSession, key: string, generated: Uint8Array, revi
  */
 function yieldOf(slot: ChunkSlot & { own: Uint8Array }, cell: number, shown: number): number {
   const yours = slot.own[cell]
-  // The common case first: a cell you changed gives your own block.
+  // One you placed on another device of yours, in a cell this one never changed or is about to let go of: yours here too.
+  if (slot.generated && shownFromYourOtherDevice(slot.key, cell) && !keepsCell(slot, cell)) return shown
+  // The common case: a cell you changed gives your own block.
   if (!slot.generated || yours !== slot.generated[cell]) return yours
   const base = shownRevision(slot.key)
   // Open ground (DECK-0009 §3.10a rule 5): never a block of a generated ground, only one placed. The ground under your
@@ -579,6 +583,22 @@ function yieldOf(slot: ChunkSlot & { own: Uint8Array }, cell: number, shown: num
   // A base at your own revision gives your own block.
   if (base === (slot.revision ?? 2)) return yours
   return shownFromBase(slot.key, cell) && !explicitCells(slot.key).has(cell) ? shown : yours
+}
+
+/** Whether this device changed a cell and stands by it: not where a newer word of another device of yours is about to replace it (terrainShare.ts letGo). */
+const keepsCell = (slot: ChunkSlot & { own: Uint8Array }, cell: number): boolean =>
+  (slot.own[cell] !== slot.generated?.[cell] || explicitCells(slot.key).has(cell)) && !aboutToLetGo(slot.key, cell)
+
+/** What is owed for blocks being taken, until their change is recorded (recordMany). */
+const owing = new Map<string, Owed>()
+
+/** What taking a block gives now: yieldOf, but nothing yet for one that may be yours from another device, settled once the relay has answered (terrainShare.ts owesShown). */
+function takeYield(slot: ChunkSlot & { own: Uint8Array }, cell: number, shown: number): number {
+  const yours = yieldOf(slot, cell, shown)
+  owing.delete(`${slot.key}|${cell}`)
+  if (!slot.generated || keepsCell(slot, cell) || !owesShown(slot.key, cell)) return yours
+  owing.set(`${slot.key}|${cell}`, [cell, shown, Math.max(yours, 0)])
+  return EMPTY
 }
 
 /** The revision a chunk's ground is generated at for a base (§3.10a): open ground generates nothing, so under a plot the ground a survey would reveal now is made, never drawn (composeView draws the plot empty). */
@@ -882,12 +902,17 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       return !!gone
     }
     // What is yours in that cell: someone else's block mined is gone for you (and for whoever ranks you first), never carried; the base you were shown is.
-    const yours = yieldOf(at.slot, at.cell, id)
+    const yours = takeYield(at.slot, at.cell, id)
     const change = s.world.setCs(dx, dy, dz, EMPTY)
     if (!change) return false
     // What it carries as: its own id, a later revision's too (blocks.ts kindId). Only the extension marker is carried as nothing.
     const was = yours > EMPTY ? kindId(yours) : EMPTY
-    record(s, change, was <= EMPTY || was === 255 ? null : [was, 1])
+    // What comes into the bag is stored in the same step: a page closed the moment after has both, never the hole alone.
+    // The bag as it is with this block in: by the time it is stored more may be in it, whose own changes are not stored
+    // yet. Stored late, after a write that failed, it is the bag of that moment: some of it may have been placed since.
+    let bag: Inventory | null = null
+    if (was <= EMPTY || was === 255) record(s, change, null)
+    else record(s, change, [was, 1], (meta, again) => { if (terrainSession === s && fieldLoaded(s)) putInventory(meta, s.owner, again ? get().inventory : bag ?? get().inventory) })
     noteDug(s.owner, change.chunk)
     noteSweeps(s, [change])
     count('mined')
@@ -900,6 +925,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     sfx.play(rareSoundOf(was) ?? (isMade(was) ? 'madeMine' : 'mine'))
     if (was <= EMPTY || was === 255) return true
     get().carry(was)
+    bag = get().inventory
     return true
   },
 
@@ -1267,7 +1293,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       // Written now: a chunk shown to you becomes yours with it.
       if (!surveyShown(s, at.slot)) continue
       const left = sandboxed(s, c)
-      const yours = yieldOf(at.slot, at.cell, id)
+      // One destroyed gives nothing, whoever's it was.
+      const yours = loose && !left ? takeYield(at.slot, at.cell, id) : yieldOf(at.slot, at.cell, id)
       const natural = s.world.naturalCs(c[0], c[1], c[2])
       const change = s.world.setCs(c[0], c[1], c[2], EMPTY)
       if (!change) continue
@@ -1319,7 +1346,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
         continue
       }
       // What is yours in that cell: someone else's block taken is gone for you, never carried; the base you were shown is.
-      const yours = yieldOf(at.slot, at.cell, id)
+      const yours = takeYield(at.slot, at.cell, id)
       const change = s.world.setCs(c[0], c[1], c[2], EMPTY)
       if (!change) continue
       changes.push(change)
@@ -1586,7 +1613,7 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 async function store(s: TerrainSession, fresh: ReadonlyMap<string, PendingChange[]>, force = false): Promise<ReadonlySet<PendingChange>> {
   const refused = new Set<PendingChange>()
   let by = fresh as Map<string, PendingChange[]>
-  const lost = (): ReadonlySet<PendingChange> => { for (const l of by.values()) for (const p of l) p.state = 'lost'; return refused }
+  const lost = (): ReadonlySet<PendingChange> => { for (const l of by.values()) for (const p of l) { p.state = 'lost'; if (p.edit) p.edit.again = true } return refused }
   if (!force && (s.storeFails ?? 0) >= STORE_FAILS) { tryAgain(s, true); return lost() }
   for (const l of fresh.values()) for (const p of l) p.state = 'flight'
   const changes = (): ChunkEdits[] => {
@@ -1628,6 +1655,7 @@ async function store(s: TerrainSession, fresh: ReadonlyMap<string, PendingChange
   // One refused never lands: nobody waits for it any more.
   if (s.landing) s.landing = s.landing.filter(([all, done]) => { if (all.some((p) => refused.has(p))) return false; if (all.some((p) => p.state)) return true; done(); return false })
   putBagRight(s, bag)
+  for (const p of refused) p.late?.()
   useTerrain.setState({ waiting: countWaiting(s) })
   for (const chunk of again) await reread(s, chunk).catch(() => undefined)
   return refused
@@ -1651,8 +1679,8 @@ function noteSweeps(s: TerrainSession, changes: readonly Change[]): void {
 }
 
 /** Record a change: the log in memory and on the device, the layer folded when the log is long. */
-function record(s: TerrainSession, change: Change, bag?: PendingChange['bag']): void {
-  recordMany(s, [change], bag ? () => bag : undefined)
+function record(s: TerrainSession, change: Change, bag?: PendingChange['bag'], also?: CellEdit['also']): void {
+  recordMany(s, [change], bag ? () => bag : undefined, false, also)
 }
 
 /**
@@ -1671,6 +1699,10 @@ function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: num
   const full = new Set<string>()
   const noted = new Map<string, Array<Parameters<typeof noteChange>[1]>>()
   const knew = new Map<string, Set<number> | null>()
+  const said = new Map<string, (cell: number) => number | null>()
+  const owes: Array<[string, PendingChange]> = []
+  const when = new Map<string, (cell: number) => number>()
+  const saidWhen = (chunk: string): ((cell: number) => number) => { const w = when.get(chunk) ?? saidAtByYourOthers(chunk); when.set(chunk, w); return w }
   const group = groups++
   changes.forEach((change, i) => {
     const slot = s.world.slotByKey(change.chunk)
@@ -1678,17 +1710,21 @@ function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: num
     if (slot?.own) slot.own[change.cell] = change.id
     // What it was, for the layer: setting a cell to its ground over someone else's block is written as a change (DECK-0009 §5.4).
     const notes = noted.get(change.chunk) ?? []
-    const note = slot?.generated ? { cell: change.cell, ownBefore, ownAfter: change.id, shownBefore: change.was, ground: slot.generated[change.cell] } : undefined
+    if (!said.has(change.chunk)) said.set(change.chunk, saidByYourOthers(change.chunk))
+    const note: Parameters<typeof noteChange>[1] = slot?.generated ? { cell: change.cell, ownBefore, ownAfter: change.id, shownBefore: change.was, ground: slot.generated[change.cell], theirs: said.get(change.chunk)!(change.cell) } : undefined
+    if (note) note.taken = takenBy(note)
     notes.push(note)
     noted.set(change.chunk, notes)
     if (!knew.has(change.chunk)) knew.set(change.chunk, explicitKnown(change.chunk))
     const explicit = knew.get(change.chunk)
     const id = change.id
+    const owe = owing.get(`${change.chunk}|${change.cell}`)
     const p: PendingChange = {
       seq: s.nextSeq++, change, state: s.db ? 'flight' : 'lost', bag: bag?.(i),
       edit: {
         cell: change.cell, id, before: ownBefore, explicit: explicit?.has(change.cell),
-        ...(note && explicit ? { explicitAfter: (was: boolean) => explicitAfter(was, note) } : {}),
+        ...(owe ? { owe } : {}),
+        ...(note && explicit ? { explicitAfter: (was: boolean) => explicitAfter(was, note), noted: { theirs: note.theirs ?? null, taken: note.taken ?? null, ...(note.taken && note.taken[1] === note.theirs ? { at: saidWhen(change.chunk)(change.cell) } : {}) } } : {}),
         // A block owed (putBagRight): the one placed next pays, and is not placed.
         ...(whole ? { group } : {}),
         ...(also && i === 0 ? { also } : {}),
@@ -1703,6 +1739,7 @@ function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: num
       },
     }
     all.push(p)
+    if (owe) owes.push([change.chunk, p])
     const list = s.pending.get(change.chunk) ?? []
     list.push(p)
     s.pending.set(change.chunk, list)
@@ -1714,12 +1751,19 @@ function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: num
     // What the next change in this batch finds in the same cell.
     if (note && explicit) { if (explicitAfter(explicit.has(change.cell), note)) explicit.add(change.cell); else explicit.delete(change.cell) }
   })
+  owing.clear()
   const stored = s.db ? store(s, made) : null
+  if (owes.length) void stored?.then(() => {
+    // Settled once stored: those storage did not take yet, when it does.
+    for (const [chunk, p] of owes) if (p.state === 'lost') (s.landing ??= []).push([[p], () => { void oweStored([chunk]) }])
+    return oweStored([...new Set(owes.filter(([, p]) => !p.state).map(([chunk]) => chunk))])
+  })
   for (const [chunk, notes] of noted) noteChanges(chunk, notes, !!stored)
   useTerrain.setState({ waiting: countWaiting(s) })
   if ((s.storeFails ?? 0) < STORE_FAILS) for (const chunk of full) void foldFull(s, chunk)
   if (!stored) return null
   const first = stored.then((no) => new Set(all.flatMap((p, i) => (no.has(p) ? [i] : []))))
+  batchOf.set(first, all)
   landed.set(first, stored.then(() => (all.some((p) => p.state) ? new Promise<void>((done) => { (s.landing ??= []).push([all, done]) }) : undefined)))
   return first
 }
@@ -1727,6 +1771,12 @@ function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: num
 /** For a batch taken from the field (a blast, a strike, a smash's blocks): which of it another tab had taken first. */
 const takenFirst = new WeakMap<object, Promise<ReadonlySet<number>>>()
 const landed = new WeakMap<object, Promise<void>>()
+const batchOf = new WeakMap<object, PendingChange[]>()
+/** After alreadyTaken answered: `back` is told each place in `taken` whose change storage has not taken yet and later refuses. */
+export function lateTaken(taken: object, back: (place: number) => void): void {
+  const first = takenFirst.get(taken)
+  ;(first ? batchOf.get(first) : undefined)?.forEach((p, i) => { if (p.state) p.late = () => back(i) })
+}
 /** Resolves once a batch's changes are stored: at once as a rule, later where storage did not take them, never where they were refused. Null where nothing is stored. */
 export const blocksStored = (taken: object): Promise<void> | null => { const first = takenFirst.get(taken); return (first && landed.get(first)) ?? null }
 /** The places in `taken` (as blast and strike returned it) another tab of this device had taken first, already put back; null where nothing is stored. */
@@ -2086,9 +2136,7 @@ async function buildNow(s: TerrainSession, slot: ChunkSlot, forLook: boolean): P
         // Claimed in another tab meanwhile.
         if (kept.claim && !s.surveyedKeys.has(slot.key)) { s.surveyedKeys.add(slot.key); s.revisions.set(slot.key, kept.claim) }
       }
-      await rereadRow(slot.key, (explicit) => {
-        for (const { state, edit } of s.pending.get(slot.key) ?? []) if (state && edit?.explicitAfter) { if (edit.explicitAfter(explicit.has(edit.cell))) explicit.add(edit.cell); else explicit.delete(edit.cell) }
-      })
+      await rereadRow(slot.key)
     }
     // What your published layer names here is read first: the revision it names is the chunk's (§3.10). Changes kept
     // from before wait to be published again only where you are, never round the look centre.
@@ -2759,6 +2807,12 @@ export const terrainShareHost: Parameters<typeof connectShareHost>[0] & object =
   active: () => useTerrain.getState().active,
   fold: async (key) => { const s = terrainSession; return s ? foldKey(s, key, true) : undefined },
   redisplay,
+  unstored: (key) => (terrainSession?.pending.get(key) ?? []).flatMap((p) => (p.state && p.edit ? [p.edit] : [])),
+  give: (owner, blocks) => {
+    if (terrainSession?.owner !== owner) return
+    // As mining carries them (mine): the extension marker is carried as nothing.
+    for (const [id, n] of blocks) if (kindId(id) !== 255) useTerrain.getState().carry(kindId(id), n)
+  },
   adopt: async (owner, key, cells) => {
     const s = terrainSession
     const slot = s?.world.slotByKey(key)

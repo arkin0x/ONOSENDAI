@@ -82,6 +82,8 @@ async function tab(disk: Disk, stored = true) {
   const { useCyberspace, chainReadyToDraw, chainStand } = await import('../useCyberspace'), terrain = await import('../useTerrain'), sync = await import('../inventorySync')
   const { startInventorySync } = await import('../inventorySyncLive'), { chunkKey, chunkOf } = await import('../../lib/terrain/coords')
   ;(await import('../useWalk')).useWalk.setState({ gravity: false })
+  // Loaded with the scene, before any field, as in the app: it reads what floats as each field is ready.
+  await import('../useQuarry')
   await chainReadyToDraw()
   await vi.waitFor(() => expect(chainStand()).not.toBe('reading'), { timeout: 20_000 })
   useCyberspace.setState({ position: { ...PLACE }, cursor: { ...PLACE }, anchor: { ...PLACE }, plane: 0, headPlane: 0, walking: false, spectate: null, exploreIndex: null, transit: null, live: true })
@@ -114,7 +116,9 @@ async function tab(disk: Disk, stored = true) {
     await sync.inventorySettled()
     await new Promise((r) => setTimeout(r, 60))
     sync.resetInventorySync()
-    if (!stored) terrain.setTerrainSession(null)
+    // Gone, as a closed page is: what it still had in mind (a pickup to try again) finds no field of its own, and does
+    // nothing. Without storage its changes are this page's alone, and go with it.
+    terrain.setTerrainSession(null)
     for (const db of dbs) { const real = db.transaction.bind(db); db.transaction = ((n: string[], m?: IDBTransactionMode) => { if (m === 'readwrite') closedWrote.n++; return real(n, m) }) as never }
   }
   open.push(close)

@@ -28,11 +28,12 @@ async function device(name) {
     try { localStorage.setItem('onosendai:live', '1'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch { /* not this page */ }
     const w = window
     w.__at = {}; w.__freeze = null
+    w.__net = (raw) => { try { const l = JSON.parse(raw), d = l.rec.devices[l.device] ?? {}; return (d.a?.[42] ?? 0) - (d.s?.[42] ?? 0) } catch { return NaN } }
     const real = IDBDatabase.prototype.transaction
     const put = IDBObjectStore.prototype.put, what = new WeakMap()
     IDBObjectStore.prototype.put = function (v, k) {
       const l = what.get(this.transaction)
-      if (l) { const key = String(v?.key ?? ''); if (this.name === 'ops') l.add('change'); else if (key.startsWith('onosendai:inventory:')) l.add('count'); else if (/\|(inventory|bag|counts)/.test(key)) l.add('row') }
+      if (l) { const key = String(v?.key ?? ''); if (this.name === 'ops') l.add('change'); else if (key.startsWith('onosendai:inventory:')) l.add(w.__want !== undefined && w.__net(v.value) === w.__want ? 'count' : 'other'); else if (/\|(inventory|bag|counts)/.test(key)) l.add('row') }
       return k === undefined ? put.call(this, v) : put.call(this, v, k)
     }
     IDBDatabase.prototype.transaction = function (...a) {
@@ -127,16 +128,18 @@ const doOne = (page, a, how, load, freeze = null) => page.evaluate(async ([a, ho
     const again = () => { if (performance.now() < end) st.get('nothing').onsuccess = again }
     again()
   }
-  window.__at = {}; window.__freeze = freeze
+  const sync = await import('/src/store/inventorySync.ts'), me = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState().identity.pubkey
+  window.__want = undefined; window.__at = {}; window.__freeze = freeze
   // The load's own change is not the one asked for: only what is stored once this one was made.
   const seen = window.__at, t0 = performance.now()
   const did = how === 'place' ? T().place(null, { cell: c, eye: null }) : T().mine({ cell: c, normal: [0, 1, 0], distance: 1 })
+  window.__want = window.__net(JSON.stringify(sync.localFor(me)))
   const done = performance.now(), k = s.world.locate(...c).cell
   const p = [...s.pending.values()].flat().find((q) => q.change.cell === k && q.state)
   let hole = null
   for (let i = 0; i < 900 && !((hole !== null || !p) && (seen.count || performance.now() - t0 > 4000)); i++) { await new Promise((r) => setTimeout(r, 1)); if (p && !p.state && hole === null) hole = performance.now() }
   const n = (x) => (x ? +(x - t0).toFixed(1) : null)
-  return { did, said: did ? '' : T().message, blasted, tap: +(done - t0).toFixed(1), hole: n(hole), count: n(seen.count) }
+  return { did, said: did ? '' : T().message, blasted, tap: +(done - t0).toFixed(1), hole: n(hole), count: n(seen.count), other: n(seen.other) }
 }, [a, how, load, freeze])
 const pct = (l, q) => { const s = l.filter((x) => x !== null).sort((x, y) => x - y); return s.length ? s[Math.min(s.length - 1, Math.floor(q * s.length))] : null }
 const sum = (l) => `median ${pct(l, 0.5)}, 90% ${pct(l, 0.9)}, most ${pct(l, 1)} (${l.filter((x) => x !== null).length} of ${l.length})`
@@ -157,20 +160,23 @@ if (!KILLS) for (const load of [0, 'blast', 300]) for (const how of ['mine', 'pl
   for (let i = 0; i < (load === 'blast' ? 1 : N) && next[how] < list[how].length; i++) { got.push(await doOne(p2, list[how][next[how]++], how, load)); await p2.waitForTimeout(700) }
   const first = got.filter((g) => g.hole !== null && g.count !== null && g.count < g.hole).length
   say(`TIMES ${how}, load ${load}, cpu ${RATE}x: done ${got.filter((g) => g.did).length}/${got.length}, blasted ${got[0]?.blasted} | block stored ${sum(got.map((g) => g.hole))} | count stored ${sum(got.map((g) => g.count))} | COUNT FIRST ${first} times`)
-  say('  each', got.map((g) => [g.tap, g.hole, g.count, g.said]))
+  say('  each', got.map((g) => [g.tap, g.hole, g.count, g.other, g.said]))
 }
 for (let k = 0; k < KILLS; k++) for (const how of ['mine', 'place']) {
   const a = list[how][next[how]++]
   if (!a) continue
   const was = await at(p2, a)
-  const went = doOne(p2, a, how, 1500, process.env.FREEZE ?? 'count').then((r) => r, () => 'gone')
-  await new Promise((r) => setTimeout(r, 900))
+  const mode = process.env.FREEZE ?? 'count'
+  // held: closed while the database is still busy. count, change: closed the moment that is stored and the other is not.
+  const went = doOne(p2, a, how, mode === 'held' ? 1500 : 300, mode === 'held' ? null : mode).then((r) => r, () => 'gone')
+  if (mode === 'held') await new Promise((r) => setTimeout(r, 900))
+  const answered = mode === 'held' ? 'held' : await Promise.race([went, new Promise((r) => setTimeout(() => r('frozen'), 12_000))])
   const cdp = await two.ctx.newCDPSession(p2).catch(() => null)
-  const answered = await Promise.race([went, new Promise((r) => setTimeout(() => r('frozen'), 50))])
   cdp?.send('Page.crash').catch(() => {}); await new Promise((r) => setTimeout(r, 1500)); await Promise.race([p2.close().catch(() => {}), new Promise((r) => setTimeout(r, 5000))])
   p2 = await open(two)
   const now = await at(p2, a), off = now.bag + +(now.block === GLOW) - was.bag - +(was.block === GLOW)
-  say(`GONE ${how}, page gone once the ${process.env.FREEZE ?? 'count'} was stored: ${answered === 'frozen' ? 'happened' : 'not sure it happened'} | before ${JSON.stringify(was)} after ${JSON.stringify(now)} ${off === 0 ? 'kept' : off > 0 ? 'ONE TOO MANY' : 'LOST'}`)
+  const moved = now.block !== was.block
+  say(`GONE ${how}, ${mode}: ${typeof answered === 'string' ? answered : 'NEVER ONLY ONE STORED ' + JSON.stringify(answered)} | before ${JSON.stringify(was)} after ${JSON.stringify(now)} | the change ${moved ? 'stands' : 'is undone'} | ${off === 0 ? 'right' : off > 0 ? 'ONE TOO MANY' : 'LOST'}`)
 }
 await two.ctx.close()
 process.exit(0)

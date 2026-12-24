@@ -207,7 +207,8 @@ describe('TERRAIN counts for MINING', () => {
     const before = new Set<string>()
     for (let dy = -2; dy <= 4; dy++) for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) if (s.world.blockCs(6 + dx, g![1] + dy, 6 + dz) !== EMPTY) before.add(`${dx},${dy},${dz}`)
     await useQuarry.getState().detonate(useQuarry.getState().charges[0].id)
-    expect(totals().quarried).toBe(before.size)
+    // Counted once its blast is stored.
+    await vi.waitFor(() => expect(totals().quarried).toBe(before.size))
     expect(before.size).toBeGreaterThan(0)
   })
 

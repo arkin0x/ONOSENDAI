@@ -337,6 +337,9 @@ describe('storage opens late', () => {
     h.state.silent = true
     let app = await boot(one, door)
     const { dropBlocks } = await import('../../lib/terrain/quarry')
+    // Counted as it goes off, with no storage to wait for; and not again when storage opens.
+    const heard: string[] = []
+    ;(await import('../miningStats')).onMining((ev) => { if (ev.type === 'detonate' || ev.type === 'blast') heard.push(ev.type) })
     const Q = () => app.quarry.useQuarry.getState(), floats = (): number => Q().drops.reduce((n, d) => n + dropBlocks(d), 0)
     const charges = (): number[] => [app.T().inventory.charges ?? 0, app.T().inventory.chargesPlus ?? 0]
     /** Every block of the blast, by kind: floating or in the bag. */
@@ -348,6 +351,7 @@ describe('storage opens late', () => {
     expect(Q().arm(v.was.ground, undefined, kind)).toBe(true)
     await Q().detonate(Q().charges[0].id)
     expect(app.at(v.was.ground)).toBe(0)
+    expect(heard).toEqual(['blast', 'detonate'])
     const shown = floats(), made = Q().drops
     expect(shown).toBeGreaterThan(1)
     if (picked) expect(Q().collectDrops(made.filter((_, i) => i % 2 === 0))).toBeGreaterThan(0)
@@ -360,6 +364,7 @@ describe('storage opens late', () => {
     await app.settle()
     if (picked) expect(floats()).toBeLessThan(shown - 1)
     expect(charges()).toEqual(had)
+    expect(heard).toEqual(['blast', 'detonate'])
     const then = all()
     app = await boot(one)
     await again(app)

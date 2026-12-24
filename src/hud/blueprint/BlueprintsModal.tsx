@@ -395,7 +395,7 @@ export function PrizeRow({ toy }: { toy: ToyRow }): JSX.Element {
       <span className="item__line held__line">
         <span className="item__name" title={toy.name}>{toy.name}</span>
         <span className="item__meta held__meta">
-          <span className="held__src">by {toy.maker === 'game' ? 'a starter recipe' : <Who pubkey={toy.maker} />}</span>
+          <span className="held__src">{isQuarryPlusPrize(toy.prize) || isVoidsirenPrize(toy.prize) || isShipPrize(toy.prize) ? 'from its own recipe' : <>by {toy.maker === 'game' ? 'a starter recipe' : <Who pubkey={toy.maker} />}</>}</span>
           <span className="held__age">{' · built '}<span title={formatStamp(toy.made)}>{formatAgo(toy.made)}</span></span>
         </span>
         <span className="bp-items__settings">{tool ? toolWhat(toy.prize) : 'A shard. TAKE puts it in OTHER LOOT.'}</span>

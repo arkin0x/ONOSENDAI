@@ -5,7 +5,7 @@
  * it's hX box color would be, and the wall should be clearly labeled with its
  * height value ... under a new setting, "hX boundaries", on by default"):
  * on by default and off hides it; only for a 2^X line with X above 12, and
- * only in first person; the hX box's colour; its height on it; one mesh made
+ * only in first person or your own VIEW, where you stand; the hX box's colour; its height on it; one mesh made
  * once, one draw, a frame writing uniforms only.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -187,7 +187,7 @@ describe('the hX wall in the scene', () => {
   afterEach(async () => {
     await root?.unmount()
     useLayers.setState({ hxWalls: true })
-    useCyberspace.setState({ walking: false })
+    useCyberspace.setState({ walking: false, focus: null, spectate: null })
   })
 
   it('hidden far from any line above h12; one step from the 2^17 line it shows that line, clear, on its plane', async () => {
@@ -218,12 +218,49 @@ describe('the hX wall in the scene', () => {
     expect(wall().visible).toBe(false)
   })
 
-  it('only in first person', async () => {
+  it('not out of first person with no VIEW of your own', async () => {
     const p = at((1n << 17n) - 1n, B + 4096n, B + 4096n)
     await stand(p, false)
     expect(wall().visible).toBe(false)
     await stand(p, true)
     expect(wall().visible).toBe(true)
+  })
+
+  // Owner, 2026-12-24, in a Sailfin: "When I go into View mode and I drag the screen to get the cursor, the H18 boundary
+  // in front of me disappears, I think it should stay there." VIEW free of you is no longer first person, and the wall
+  // went with it; it stays where you stand, as MAIN drew it, wherever VIEW's cursor and centre go.
+  it('stays in your own VIEW where you stand, as MAIN drew it, wherever the view\'s cursor goes', async () => {
+    const p = at((1n << 18n) - 2n, B + 4096n, B + 4096n)
+    await stand(p)
+    expect(wall().visible).toBe(true)
+    const shown = { strength: strengths(), centre: (u().uCentre.value as Vector3[])[0].toArray(), height: (u().uHeights.value as number[])[0] }
+    const s = useCyberspace.getState()
+    const far = at(p.x - 40n, p.y + 25n, p.z + 30n)
+    // A drag lets go of you: free VIEW, the walk stopped, the cursor and the view's centre off with the camera.
+    useCyberspace.setState({ walking: false, position: p, standing: null, cursor: far, anchor: far, anchorPlane: s.headPlane, exploreIndex: null, spectate: null, focus: { position: far, plane: s.headPlane, label: 'VIEW', drive: true, view: true } })
+    for (let i = 0; i < 3; i++) await root.frame()
+    expect(wall().visible).toBe(true)
+    expect(strengths()).toEqual(shown.strength)
+    expect((u().uHeights.value as number[])[0]).toBe(shown.height)
+    expect((u().uCentre.value as Vector3[])[0].toArray()).toEqual(shown.centre)
+  })
+
+  it('not in a VIEW of somebody else\'s, nor of the other plane', async () => {
+    const p = at((1n << 18n) - 2n, B + 4096n, B + 4096n)
+    await stand(p)
+    const s = useCyberspace.getState()
+    const view = { position: p, plane: s.headPlane, label: 'VIEW', drive: true, view: true }
+    useCyberspace.setState({ walking: false, position: p, standing: null, cursor: p, anchor: p, anchorPlane: s.headPlane, exploreIndex: null, focus: view, spectate: { pubkey: 'c'.repeat(64) } as never })
+    await root.frame()
+    expect(wall().visible).toBe(false)
+    const other = s.headPlane === 0 ? 1 : 0
+    useCyberspace.setState({ spectate: null, anchorPlane: other, focus: { ...view, plane: other } })
+    await root.frame()
+    expect(wall().visible).toBe(false)
+    useCyberspace.setState({ anchorPlane: s.headPlane, focus: view })
+    await root.frame()
+    expect(wall().visible).toBe(true)
+    useCyberspace.setState({ focus: null })
   })
 
   it('Settings > hX boundaries off hides it, on brings it back', async () => {

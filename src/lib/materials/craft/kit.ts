@@ -31,6 +31,10 @@ export function H(x: number, y: number, z: number, s = 0): number {
 
 /** The patterns the shader draws (terrain/craftMaterial.ts): none, hull panels, diamond cut, glass facets, a coil's turns, a ridge along u, a ridge along v. */
 export const PLAIN = 0, PANELS = 1, DIAMOND = 2, FACETS = 3, WINDING = 4, RIDGE_U = 5, RIDGE_V = 6
+/** A curve on flat facets: a corner's two pattern numbers are how far the true surface leans from the facet there, along the way each grows; 4 is added where it falls instead (forms.ts sq). */
+export const SMOOTH = 7
+/** In the glass only: a face of the lone Darkglass cube, and the dusk it throws on the rock under it. Their colour bytes carry the cell (forms.ts glassCube). */
+export const CUBE = 5, SHADE = 6
 
 export interface Mat { c: V; rough: number; emit?: number; mode?: number; sat?: number }
 export const BLACK: Mat = { c: [0.62, 0.64, 0.68], rough: 0.14 }

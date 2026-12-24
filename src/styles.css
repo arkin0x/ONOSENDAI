@@ -14932,6 +14932,7 @@ button.items-tile:active > .chamfer { --chamfer-line: #fff; }
 .items-res__grid { grid-template-columns: repeat(8, minmax(0, 1fr)); }
 .items-res__tile > .chamfer { --chamfer-cut: 7px; }
 .items-res__tile .terrain-swatch { width: 58% !important; height: 58% !important; }
+.items-res__tile .terrain-swatch--piece:not(.is-tinted) { width: 82% !important; height: 82% !important; }
 .items-res__charge { width: 82%; height: 82%; pointer-events: none; }
 .items-res__tile.is-out .items-res__charge { filter: grayscale(1) brightness(1.2); opacity: 0.28; }
 .items-res__count {
@@ -16420,7 +16421,13 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   --chamfer: 4px;
 }
 .terrain-swatch--glow { filter: drop-shadow(0 0 4px var(--sw-edge)); }
+/* A crafted material: the real piece's picture, smooth and whole; on its tint with a thin edge in its colour, or plain. */
+.terrain-swatch--piece { image-rendering: auto; background-size: contain; background-repeat: no-repeat; background-position: center; }
+.terrain-swatch--piece.is-tinted { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sw-edge) 65%, transparent); }
 .terrain-slot .terrain-swatch { width: calc(var(--terrain-slot) * 0.56) !important; height: calc(var(--terrain-slot) * 0.56) !important; }
+/* A crafted piece is dark on a dark slot: it fills the slot as a ship's icon does (28 of 34), the number and the count over it. */
+.terrain-slot .terrain-swatch--piece:not(.is-tinted) { width: calc(var(--terrain-slot) * 0.82) !important; height: calc(var(--terrain-slot) * 0.82) !important; }
+.terrain-slot:has(.terrain-swatch--piece) .terrain-slot__num, .terrain-slot:has(.terrain-swatch--piece) .terrain-slot__count { z-index: 1; text-shadow: 0 0 2px #000, 0 1px 2px #000; }
 
 /* TERRAIN's few controls fit WALK's own layout (owner, 2026-11-24: "it should just borrow walk's layout"):
    PLACE, and SURVEY while one is offered, in a column just left of WALK's LOOK ball, at the ball's height;
@@ -18518,6 +18525,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bp-ex__pstack > * { grid-area: 1 / 1; min-width: 0; }
 .bp-ex__pstack > .is-off { visibility: hidden; }
 .bp-ex__tile { display: block; width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
+/* A crafted material: the real piece's picture, smooth, on its tint in the drawing (lib/materials/materialTints.ts). */
+.bp-ex__tile--piece { object-fit: contain; image-rendering: auto; box-sizing: border-box; border: 1px solid; }
 .bp-ex__smoke {
   display: block; width: 100%; height: 100%;
   background:
@@ -19284,6 +19293,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bpt-field input, .bpt-text { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid rgba(143, 233, 255, 0.35); border-radius: 0; background: #030a16; color: #fff; font: inherit; font-size: 12px; letter-spacing: 0; color-scheme: dark; }
 .bpt-swatch { display: inline-block; flex: none; background-size: 100% 100%; image-rendering: pixelated; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.4); }
 .bpt-swatch.is-glow { box-shadow: 0 0 6px rgba(143, 233, 255, 0.6); }
+.bpt-swatch.is-piece { image-rendering: auto; background-size: contain; background-repeat: no-repeat; background-position: center; }
 /* Model previews stand on their own dark plate, so the paper's grid never runs through a drawing. */
 .bpt .bp-model { background: #02050b; outline: 1px solid rgba(143, 233, 255, 0.22); }
 
@@ -22350,6 +22360,8 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .slotstrip__slot:focus-visible .slotstrip__face { --border-w: 2px; --border-c: #fff; }
 .slotstrip__num { position: absolute; top: 0; left: 2px; font-size: 7px; opacity: 0.75; }
 .slotstrip__slot .terrain-swatch { width: 13px !important; height: 13px !important; }
+/* A crafted piece fills the face as it fills its hotbar slot. */
+.slotstrip__slot .terrain-swatch--piece:not(.is-tinted) { width: 22px !important; height: 22px !important; }
 .slotstrip__slot .terrain-slot__charge { width: 16px; height: 16px; margin: 0; }
 .slotstrip__slot .terrain-slot__art { width: 16px; height: 16px; }
 

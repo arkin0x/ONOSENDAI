@@ -29,6 +29,8 @@ export interface CraftField {
   at: V
   /** How it is asked for: 'far' the solid part for the middle distance (no threads, fittings or cuts), 'plain' sealed blocks alone. Its whole shapes when absent. */
   look?: 'far' | 'plain'
+  /** Cells (their index in `blocks`) of Coil runs that are sounding now: the light stands along a run that holds one. Nothing sets it yet. */
+  sounding?: readonly number[]
 }
 
 export const fieldSide = (side: number): number => side + 2 * PAD

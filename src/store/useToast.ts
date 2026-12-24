@@ -34,8 +34,36 @@ export interface Toast {
   at: number
 }
 
+/** What a failure is said with. */
+export interface FailureWords extends Omit<Toast, 'id' | 'at'> {
+  about: 'ride' | 'move' | 'key' | 'balance'
+  /** RESUME on it: what was paid for only waits for you, and going on takes no sats. */
+  resume?: boolean
+}
+export type Failure = FailureWords & Pick<Toast, 'id' | 'at'>
+
+export const RIDE_FAILED = 'YOUR RIDE DID NOT HAPPEN'
+export const MOVE_FAILED = 'YOUR MOVE DID NOT HAPPEN'
+export const KEY_FAILED = 'THE KEY WAS NOT BOUGHT'
+/** You declined it yourself: that, and no more. */
+export const NOT_SIGNED = 'NOT SIGNED'
+export const PAID_KEPT = 'It is paid for and kept.'
+/** Whether it was charged is not known. */
+export const CHECK_BALANCE = 'Check your HOSAKA balance before you try again.'
+/** A route that had its sats together when it stopped. */
+export const UNUSED_SATS = 'Your unused sats are on your HOSAKA balance.'
+
 interface ToastState {
   toast: Toast | null
+  /**
+   * Something you asked for that did not happen (a ride, a paid move, a key): a card of its own, chips folded or not
+   * (hud/FailureLine.tsx), so no other toast takes its place or keeps it waiting. One failure, one message.
+   */
+  failure: Failure | null
+  /** The card's line is on the page (not under an open menu): what a panel would say of the same failure, it leaves to the card. */
+  cardOnPage: boolean
+  fail: (words: FailureWords) => void
+  dismissFailure: () => void
   show: (toast: Omit<Toast, 'id' | 'at'>) => void
   dismiss: () => void
 }
@@ -54,11 +82,28 @@ export function toastClockMs(toast: Pick<Toast, 'ms' | 'sticky' | 'held'>): numb
 /** Counts the toasts shown, so two in the same millisecond still have ids of their own (store/deployToast.ts tells its own by id). */
 let shown = 0
 
+/** How long a failure stays up once on screen: there is something to read, and maybe money in it. */
+export const FAILURE_MS = 30_000
+/** The same when you declined it yourself. */
+export const QUIET_MS = 8_000
+
+const stamped = <T extends Omit<Toast, 'id' | 'at'>>(toast: T): T & Pick<Toast, 'id' | 'at'> => {
+  const now = Date.now()
+  return { ...toast, id: `${now}-${++shown}`, at: now }
+}
+
 export const useToast = create<ToastState>((set) => ({
   toast: null,
-  show: (toast) => {
-    const now = Date.now()
-    set({ toast: { ...toast, id: `${now}-${++shown}`, at: now } })
-  },
+  failure: null,
+  cardOnPage: false,
+  show: (toast) => set({ toast: stamped(toast) }),
+  fail: (words) => set({ failure: stamped({ ...words, ms: words.ms ?? FAILURE_MS }) }),
+  dismissFailure: () => set({ failure: null }),
   dismiss: () => set({ toast: null }),
 }))
+
+/** Whether a key's failure has been said since `at`, and still stands: whoever asked for the key does not say it again. */
+export function keyFailedSince(at: number): boolean {
+  const f = useToast.getState().failure
+  return f?.about === 'key' && f.at >= at
+}

@@ -9,6 +9,8 @@
  * elsewhere, which can be resumed while the chain head still matches it.
  */
 
+import { TwoPressButton } from './twoPress'
+import { useRideHudApplies, useRideNow } from '../store/rideScreen'
 import { CheckPaymentButton } from './InvoiceModal'
 import { PayTerms } from './ui/PayTerms'
 import { useEffect, useState } from 'react'
@@ -73,6 +75,10 @@ export function CloudPanel(): JSX.Element {
   const [topUpSats, setTopUpSats] = useState('1000')
   const [urlDraft, setUrlDraft] = useState(prefs.apiUrl)
   const store = useCyberspace.getState
+  // Mid-ride past the tour, cancelling HOSAKA's work here takes two presses, as the ride's bar does (hud/twoPress.tsx).
+  const modes = useRideHudApplies()
+  const riding = useRideNow()
+  const twice = modes && riding
 
   const active = cloud.status !== 'idle' && cloud.status !== 'error'
   const job = cloud.job
@@ -316,7 +322,7 @@ export function CloudPanel(): JSX.Element {
           <div className="secret__actions">
             {!cloud.invoiceOpen && <button className="secret__act" onClick={() => store().setInvoiceOpen(true)}>SHOW INVOICE</button>}
             <CheckPaymentButton />
-            <button className="secret__act secret__act--danger" onClick={() => store().cancelCloud()}>CANCEL</button>
+            <TwoPressButton twice={twice} className="secret__act secret__act--danger" word="CANCEL" act={() => store().cancelCloud()} />
           </div>
           <p className="legend__note">One invoice funds the whole route; the steps start the moment your node reports it paid.</p>
         </div>
@@ -352,7 +358,7 @@ export function CloudPanel(): JSX.Element {
               <button className="secret__act" onClick={() => store().setInvoiceOpen(true)}>SHOW INVOICE</button>
             )}
             {cloud.status === 'awaiting_payment' && <CheckPaymentButton />}
-            {active && <button className="secret__act secret__act--danger" onClick={() => store().cancelCloud()}>CANCEL</button>}
+            {active && <TwoPressButton twice={twice} className="secret__act secret__act--danger" word="CANCEL" act={() => store().cancelCloud()} />}
             {!active && <button className="secret__act" onClick={() => void store().resumeCloudJob()}>RESUME</button>}
             {!active && <button className="secret__act secret__act--danger" onClick={() => store().discardCloudJob()}>DISCARD</button>}
           </div>

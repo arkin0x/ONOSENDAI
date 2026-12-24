@@ -29,6 +29,8 @@ vi.mock('../../lib/relay', async (orig) => {
   const { offlineRelay } = await import('../../test/offlineRelay')
   return { ...(await orig() as object), ...offlineRelay, publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), queryAny: vi.fn(async () => []) }
 })
+// A ship is granted only on a preview host: this is one.
+vi.mock('../../lib/blueprint/devGrant', async (o) => ({ ...(await o() as object), previewHost: () => true }))
 vi.mock('../../lib/chains', async (o) => ({ ...(await o() as object), fetchChainEvents: vi.fn(async () => []), confirmChainEvents: vi.fn(async () => []) }))
 
 import { bytesToHex, computeHopProofV2, deriveRegionKeys } from 'cyberspace-core'
@@ -42,6 +44,13 @@ import { provedFor } from '../fixtures/provedHop'
 import { usePaidRideAsk, type PaidRideAnswer } from '../paidRide'
 import { useCyberspace } from '../useCyberspace'
 import { useWalk, walkDraining } from '../useWalk'
+import { useNewcomer } from '../../newcomer/useNewcomer'
+import { useTutorial } from '../useTutorial'
+import { flying, seat, sit } from '../fixtures/inShip'
+import { openFreeView } from '../viewToggle'
+import { recall } from '../padMode'
+import { setThrottle } from '../useShip'
+import { addWalkInputCloser } from '../walkInput'
 
 vi.setConfig({ testTimeout: 30_000 })
 const S = () => useCyberspace.getState()
@@ -322,5 +331,64 @@ describe('steps on their way ask about a hop you paid for', () => {
       await quiet()
       expect(S().prevEventId).toBe(head)
     })
+  }
+})
+
+// The question is a modal (hud/PaidRideAsk.tsx), and a modal closes the controls.
+addWalkInputCloser(() => usePaidRideAsk.getState().ask !== null)
+
+describe('a paid hop from a ship, parked in a free VIEW', () => {
+  let stop: () => void = () => {}
+  beforeEach(() => {
+    worker.hold = false
+    useNewcomer.setState({ record: { seen: [] } })
+    useTutorial.setState({ active: false })
+    stop = flying()
+    sit(1)
+    openFreeView()
+    expect(seat()).toBe('parked')
+    useCyberspace.setState({ cursor: { ...to } })
+  })
+  afterEach(() => stop())
+  const flies = async (): Promise<void> => {
+    setThrottle(1)
+    await quiet(300)
+    const z = S().cursor.z
+    await quiet(300)
+    expect(Math.abs(Number(z - S().cursor.z))).toBeGreaterThan(1)
+  }
+
+  it('it lands, paid once; you are parked where you landed, and RECALL is the controls', async () => {
+    api.waitForJob.mockResolvedValue(hopJob(from, to, S().prevEventId))
+    void S().commit()
+    await vi.waitFor(() => expect(S().position).toEqual(to), { timeout: 10_000 })
+    await quiet()
+    expect({ seat: seat(), charged: api.submitHop.mock.calls.length, kept: kept() }).toEqual({ seat: 'parked', charged: 1, kept: 0 })
+    recall()
+    expect({ seat: seat(), at: S().cursor }).toEqual({ seat: 'step 0', at: to })
+    await flies()
+  })
+
+  for (const [how, halt] of Object.entries(STOPS)) {
+    for (const a of ['aside', 'leave', 'resume'] as const) {
+      it(`${how}, then flying off: asked, stopped, nothing signed; ${a}`, async () => {
+        const head = S().prevEventId
+        await halt()
+        await vi.waitFor(() => expect(['idle', 'error']).toContain(S().cloud.status))
+        recall()
+        if (seat() !== 'step 0') recall()
+        await flies()
+        await vi.waitFor(() => expect(asking()).not.toBeNull(), { timeout: 20_000 })
+        await quiet(100)
+        expect({ seat: seat(), moved: S().prevEventId !== head, kept: kept() }).toEqual({ seat: 'step 0', moved: false, kept: 1 })
+        api.waitForJob.mockReset()
+        api.waitForJob.mockResolvedValue(hopJob(from, to, head))
+        await answer(a)
+        if (a === 'resume') await vi.waitFor(() => expect(S().position).toEqual(to), { timeout: 10_000 })
+        if (a === 'leave') await vi.waitFor(() => expect(S().prevEventId).not.toBe(head), { timeout: 10_000 })
+        expect({ seat: seat(), charged: api.submitHop.mock.calls.length, kept: kept() }).toEqual({ seat: 'step 0', charged: 1, kept: a === 'aside' ? 1 : 0 })
+        await flies()
+      })
+    }
   }
 })

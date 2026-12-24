@@ -44,6 +44,7 @@ import { create } from 'zustand'
 import { MAX_COMPUTE_HEIGHT, useCyberspace, type CyberspaceState } from './useCyberspace'
 import { useBuilder } from './useBuilder'
 import { useRegion } from './useRegion'
+import { keyFailedSince } from './useToast'
 import { useSecrets } from './useSecrets'
 import { useShards } from './useShards'
 import { localKeyCeiling, needsAsk, regionKeyQuote } from '../lib/deployPlan'
@@ -388,9 +389,12 @@ export const useScan = create<ScanState>((set, get) => ({
 
     // HOSAKA: the keyring's purchase as it stands, which holds the key as
     // bought and asks the relays with it. Asked again here for the count.
+    const asked = Date.now()
     const bought = await useSecrets.getState().buy(at, plane, height)
     if (id !== serial) return
     if (!bought) {
+      // Said already, with where the sats are (hud/FailureLine.tsx).
+      if (keyFailedSince(asked)) { set({ job: null, result: null }); return }
       set({ job: null, result: { kind: 'failed', height, message: useSecrets.getState().buyError ?? 'HOSAKA could not compute it.' } })
       return
     }

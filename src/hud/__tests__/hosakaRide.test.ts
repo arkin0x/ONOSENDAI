@@ -63,6 +63,7 @@ import type { HosakaDeposit, HosakaJob } from '../../lib/hosaka'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useHyperspace } from '../../store/useHyperspace'
 import { startHosakaRide, startRide, useRideRun } from '../HyperspacePanel'
+import { endRide } from '../rideLine'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 
 const OFFER = { fromHeight: 100, toHeight: 105, costMsats: 6_000, estSeconds: 60, estTime: '~1 min' }
@@ -287,6 +288,36 @@ describe('RIDE VIA HOSAKA', () => {
     job.resolve(completed(prev))
     await run
     expect(tag(head(), 'A')).toBe('hyperjump')
+  })
+
+  it('CANCEL as the ride is still being planned buys nothing', async () => {
+    await boarded()
+    const run = startHosakaRide(OFFER)
+    endRide()
+    await run
+    expect(fake.submitRide).not.toHaveBeenCalled()
+    expect(useCyberspace.getState().cloud.status).toBe('idle')
+    expect(useCyberspace.getState().transit).toBeNull()
+  })
+
+  it('CANCEL on a paid ride keeps the job, off the line, and RESUME lands it without paying again', async () => {
+    const prev = await boarded()
+    const before = useCyberspace.getState().events.length
+    fake.submitRide.mockResolvedValue({ id: 'job-ride', status: 'computing', cost_msats: 6_000, poll_token: 'tok', result: null, error: null, balance_debited: true })
+    fake.waitForJob.mockReturnValueOnce(new Promise(() => {}))
+    void startHosakaRide(OFFER)
+    await vi.waitFor(() => expect(fake.waitForJob).toHaveBeenCalledTimes(1))
+    endRide()
+    expect(useCyberspace.getState().cloud).toMatchObject({ status: 'idle', job: { jobId: 'job-ride' } })
+    expect(loadCloudJob(useCyberspace.getState().identity.pubkey)?.jobId).toBe('job-ride')
+    expect(useCyberspace.getState().transit).toBeNull()
+    fake.waitForJob.mockResolvedValue(completed(prev))
+    fake.limits.mockResolvedValue({ max_hop_height: 25, max_sidestep_height: 29, hop_min_msats: 1000, deposit_min_msats: 1000, deposit_max_msats: 5e9, invoice_ttl_seconds: 3600 })
+    fake.provider.mockResolvedValue({ version: 1, name: 'HOSAKA' })
+    await useCyberspace.getState().resumeCloudJob()
+    expect(useCyberspace.getState().events).toHaveLength(before + 1)
+    expect(tag(head(), 'A')).toBe('hyperjump')
+    expect(fake.submitRide).toHaveBeenCalledTimes(1)
   })
 
   it('a head that moved while HOSAKA computed refuses the proof', async () => {

@@ -15,8 +15,8 @@ import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const sent = vi.hoisted(() => [] as string[])
-/** What the relays answer a look with (null: nobody answered), what they say to a move, and to the canonical relay's second send. `silent`: one of them says nothing when all are asked for a move by its id, which `looks` counts. */
-const relays = vi.hoisted(() => ({ answer: [] as unknown[] | null, asked: 0, ok: true, silent: false, looks: 0 }))
+/** What the relays answer a look with (null: nobody answered), what they say to a move, and to the canonical relay's second send. */
+const relays = vi.hoisted(() => ({ answer: [] as unknown[] | null, asked: 0, ok: true }))
 /** A test's hands on localStorage: `beforeSet` runs as a write of the spare key begins, and may refuse it. */
 const hooks = vi.hoisted(() => ({ beforeSet: null as ((key: string) => void) | null }))
 vi.hoisted(() => {
@@ -49,11 +49,6 @@ vi.mock('../../lib/relay', async (importOriginal) => ({
   publish: (e: { id: string }) => { sent.push(e.id); return Promise.resolve(relays.ok ? { ok: true as const } : { ok: false as const, reason: 'no answer' }) },
   countRelay: async () => 0,
   askRelay: async () => ({ outcome: 'answered', events: [] }),
-  queryEachSettled: async (urls: string[], filter: { ids?: string[] }) => {
-    relays.looks++
-    const has = (relays.answer ?? []).filter((e) => filter.ids?.includes((e as { id: string }).id))
-    return urls.map((url, i) => (relays.silent && i === urls.length - 1 ? { url, outcome: 'unreachable', reason: 'no answer in time', events: [] } : { url, outcome: 'answered', events: has }))
-  },
   publishOnceTo: (_: string, e: { id: string }) => { sent.push(e.id); return Promise.resolve({ ok: true as const }) },
   publishMany: (urls: string[]) => Promise.resolve({ ok: true as const, accepted: urls }),
 }))
@@ -159,7 +154,7 @@ const SOON = { timeout: 3_000, interval: 20 }
 const putBack: Array<() => void> = []
 beforeEach(async () => {
   sent.length = 0
-  Object.assign(relays, { answer: [], asked: 0, ok: true, silent: false, looks: 0 })
+  Object.assign(relays, { answer: [], asked: 0, ok: true })
   hooks.beforeSet = null
   localStorage.clear()
   localStorage.setItem('onosendai:live', '0')
@@ -503,27 +498,8 @@ describe('a paid job whose move is not the one you stand at', () => {
     })
   }
 
-  it('a relay that says nothing is no proof: the record waits, and goes once all of them have answered', async () => {
-    const s = await askedAndOver('hop', 'its own end asks')
-    relays.silent = true
-    makeRoom()
-    relays.answer = [s.y]
-    await vi.waitFor(() => expect(s.c.rows.askingRelays(me.pk)).toBe(false), LATER)
-    await vi.waitFor(() => expect(relays.looks).toBeGreaterThan(0), LATER)
-    await tick(200)
-    expect(s.record()?.jobId).toBe('job-paid')
-    await pressResume(s.c)
-    expect(s.record()?.jobId).toBe('job-paid')
-    expect(card(s.c)).toMatch(/It is paid for and kept\.$/)
-    relays.silent = false
-    await pressResume(s.c)
-    expect(s.record()).toBeNull()
-    expect(card(s.c)).toMatch(/^Your chain moved first\./)
-    expect(signedOn(s).filter((e) => e.tags.some((t) => t[1] === s.x.id))).toEqual([])
-  })
-
-  /** C stands at x, never sent, and only the spare key has it. Another tab stands at y, from the same place, which a relay has. */
-  async function neverSent(old = false): Promise<{ other: Tab; x: NostrEvent; record: () => PendingCloudJob | null }> {
+  /** C stands at x, never sent, and only the spare key has it. Another tab stands at y, from the same place, which is not known to be on a relay. */
+  async function neverSent(old = false): Promise<{ other: Tab; y: string; record: () => PendingCloudJob | null }> {
     const cloud = await import('../../lib/cloud')
     const c = await openTab()
     saveAnAnswer(c)
@@ -538,32 +514,31 @@ describe('a paid job whose move is not the one you stand at', () => {
     room()
     const y = await signMove(other, 'y')
     await other.rows.chainRowsSettled()
-    other.S().setPublishStatuses([[y, 'ok']])
     expect(other.S().prevEventId).toBe(y)
-    return { other, x, record: () => cloud.loadCloudJob(me.pk) }
+    return { other, y, record: () => cloud.loadCloudJob(me.pk) }
   }
 
-  it('a move still waiting to be sent has not lost, though every relay answers that it has none; set aside, it has', async () => {
+  it('silence is no proof: it waits while no relay is known to have the other move, no purchase writes over it, and it goes as soon as one has', async () => {
     const s = await neverSent()
     await pressResume(s.other)
     expect(s.record()?.jobId).toBe('job-paid')
-    expect(relays.looks).toBe(0)
+    expect(card(s.other)).toMatch(/It is paid for and kept\.$/)
     // Nor does another purchase write over it, with the panel empty.
     hosaka.submitRide.mockClear()
     s.other.store.useCyberspace.setState({ cloud: { ...s.other.S().cloud, job: null } })
     await s.other.S().rideViaHosaka({ previousId: s.other.S().prevEventId!, fromHeight: 100, toHeight: 105, toCoordHex: positionHex(s.other.S().position, s.other.S().headPlane), estSeconds: null })
     expect(hosaka.submitRide).not.toHaveBeenCalled()
+    await tick(800)
     expect(s.record()?.jobId).toBe('job-paid')
-    s.other.rows.markAside(me.pk, [s.x], true)
-    await pressResume(s.other)
-    expect(relays.looks).toBeGreaterThan(0)
-    expect(s.record()).toBeNull()
+    // By itself, with nothing pressed.
+    s.other.S().setPublishStatuses([[s.y, 'ok']])
+    await vi.waitFor(() => expect(s.record()).toBeNull(), SOON)
     expect(card(s.other)).toMatch(/^Your chain moved first\./)
   })
 
   it('a record of before, without its place, waits; DISCARD still takes it away', async () => {
     const s = await neverSent(true)
-    s.other.rows.markAside(me.pk, [s.x], true)
+    s.other.S().setPublishStatuses([[s.y, 'ok']])
     await pressResume(s.other)
     expect(s.record()?.jobId).toBe('job-paid')
     expect(card(s.other)).toMatch(/It is paid for and kept\.$/)
@@ -599,4 +574,34 @@ describe('a paid job whose move is not the one you stand at', () => {
     expect(card(c)).toMatch(/^Your chain moved first\./)
     expect(sent).not.toContain(x.id)
   })
+
+  for (const where of ['on this device', 'in the panel'] as const) {
+    it(`a job nobody paid for, ${where}, bought from a move you have left since, keeps no other from being bought`, async () => {
+      const cloud = await import('../../lib/cloud')
+      const c = await openTab()
+      const unpaid = { ...(await jobFrom('ride', c, me.chain[5])).record, stage: 'awaiting_payment' as const }
+      cloud.saveCloudJob(unpaid)
+      const next = await signMove(c, 'x')
+      if (where === 'in the panel') c.store.useCyberspace.setState({ cloud: { ...c.S().cloud, job: unpaid } })
+      hosaka.submitRide.mockReset().mockImplementation(() => new Promise(() => {}))
+      void c.S().rideViaHosaka({ previousId: next, fromHeight: 100, toHeight: 105, toCoordHex: positionHex(c.S().position, c.S().headPlane), estSeconds: null })
+      await vi.waitFor(() => expect(hosaka.submitRide).toHaveBeenCalledTimes(1), SOON)
+      c.S().cancelCloud()
+    })
+  }
+
+  for (const onRelay of [false, true]) {
+    it(`a record left behind by a step that was signed goes without a word${onRelay ? ', once a relay has the step too' : ''}`, async () => {
+      const cloud = await import('../../lib/cloud')
+      const c = await openTab()
+      const { record } = await jobFrom('hop', c, me.chain[5])
+      const step = await signMove(c, 'x')
+      cloud.saveCloudJob({ ...record, to: cloud.wirePosition(c.S().position) })
+      if (onRelay) c.S().setPublishStatuses([[step, 'ok']])
+      await pressResume(c)
+      expect(cloud.loadCloudJob(me.pk)).toBeNull()
+      expect(card(c)).toBeUndefined()
+      expect(c.S().cloud.message).toBeNull()
+    })
+  }
 })

@@ -106,9 +106,8 @@ import {
 import { confirmChainEvents } from '../lib/chains'
 import { chainDbAvailable, chainWritePause, readStoredChain, setAsideChains, setAsideStoredChain, writeStoredChain, type StoredChain } from '../lib/chainDb'
 import { CHAIN_RULES_EPOCH } from '../lib/chainRulesEpoch'
-import { boughtAt, headFate, type HeadFate } from '../lib/paidHead'
-import { movesOnRelays } from '../lib/relayLacks'
-import { askingRelays, chainHeld, chainLost, clearSentNotes, checkRowsInTime, clearMarker, clearTail, committedHead, anyUnvouched, chainStuck, deployAllowsMove, holdChain, holdUntilVouched, inRows, keepInHand, lineChosen, markAside, markVerdicts, markerValue, migrateToRows, noteCommitted, noteWentOut, onChainLost, onChainRefused, onChainResave, onChainStuck, onRival, wentOut, probePassedBefore, readRows, readTail, rowsHead, rowsLength, rowsMarked, rowsWanted, saveRows, setAskingRelays, setAsideByChoice, setAsideHere, setAsideRows, slimRows, compactionAllowed, compactionKnownAllowed, rehydrate, relayHas, takeNeedsWhole, setMarker, storeTrial, storeWorksHere, tailOnSave, takenBackAsAside, takingBack, tookBack, tookTail, turnRowsOff, vouch, whatWentOut, winsOverRows, writeTail } from '../lib/chainStore'
+import { boughtAt, headLost } from '../lib/paidHead'
+import { askingRelays, chainHeld, chainLost, clearSentNotes, checkRowsInTime, clearMarker, clearTail, committedHead, anyUnvouched, chainStuck, deployAllowsMove, holdChain, holdUntilVouched, inRows, keepInHand, lineChosen, markAside, markVerdicts, markerValue, migrateToRows, noteCommitted, noteWentOut, onChainLost, onChainRefused, onChainResave, onChainStuck, onRival, wentOut, probePassedBefore, readRows, readTail, rowsHead, rowsLength, rowsMarked, rowsWanted, saveRows, setAskingRelays, setAsideByChoice, setAsideRows, slimRows, compactionAllowed, compactionKnownAllowed, rehydrate, relayHas, takeNeedsWhole, setMarker, storeTrial, storeWorksHere, tailOnSave, takenBackAsAside, takingBack, tookBack, tookTail, turnRowsOff, vouch, whatWentOut, winsOverRows, writeTail } from '../lib/chainStore'
 import { eventDbAvailable } from '../lib/eventDb/client'
 import type { ChainRead, ChainSource } from '../lib/eventDb/chainRows'
 import { checkSignatures } from '../lib/sigCheck'
@@ -2253,13 +2252,6 @@ function movesARelayHas(pubkey: string): (id: string) => boolean {
   return (id) => published[id] === 'ok' || noted(id) === 'confirmed'
 }
 
-/** What is known here of the move `record` was bought from (lib/paidHead.ts). A record of an older build is placed by the chain in hand, while that has the move. */
-function paidFate(record: PendingCloudJob): HeadFate {
-  const { events } = useCyberspace.getState()
-  const onRelay = movesARelayHas(record.pubkey)
-  return headFate(record.pubkey, record.prevEventId, record.boughtAt ?? boughtAt(events, record.prevEventId, onRelay), events, onRelay)
-}
-
 /**
  * Whether the head something was paid for from is proven gone, by what is known here. That another one is in hand proves
  * nothing: another tab may hold it, the relays' answer may be still to come (askWhichWentOut, a load, a chain held as
@@ -2269,10 +2261,16 @@ function paidHeadGone(pubkey: string, head: string): boolean {
   const s = useCyberspace.getState()
   if (s.identity.pubkey !== pubkey || s.prevEventId === head || askingRelays(pubkey)) return false
   const record = [loadCloudJob(pubkey), s.cloud.job].find((r) => r?.pubkey === pubkey && r.prevEventId === head)
-  return record ? provenLost.has(head) || paidFate(record) === 'lost' : true
+  if (!record) return true
+  const onRelay = movesARelayHas(pubkey)
+  // A record of an older build is placed by the chain in hand, while that has the move.
+  return headLost(pubkey, head, record.boughtAt ?? boughtAt(s.events, head, onRelay), s.events, onRelay)
 }
-/** The moves the relays, asked, have proven lost on this page. */
-const provenLost = new Set<string>()
+/** Whether what `record` paid for is signed: the move after its head lands where the job goes. Its record was only left behind. */
+function resultSigned(record: PendingCloudJob): boolean {
+  const lands = positionHex(positionFromWire(record.to), record.plane)
+  return useCyberspace.getState().events.some((e) => actionLink(e)?.previousId === record.prevEventId && e.tags.some((t) => t[0] === 'C' && t[1] === lands))
+}
 
 /** Where the move a job is bought from stands, for its record. */
 function placeOf(head: string): Pick<PendingCloudJob, 'boughtAt'> {
@@ -2281,63 +2279,15 @@ function placeOf(head: string): Pick<PendingCloudJob, 'boughtAt'> {
   return at ? { boughtAt: at } : {}
 }
 
-/**
- * The same, asking the relays for the moves another one took the place of. That none has them says something only once
- * this device will not send them any more: until then they may be on their way, from this tab or another.
- */
-async function paidHeadLost(record: PendingCloudJob): Promise<boolean> {
-  const { pubkey } = record
-  if (paidHeadGone(pubkey, record.prevEventId)) return true
-  const fate = paidFate(record)
-  if (fate === 'open' || fate === 'lost' || askingRelays(pubkey)) return false
-  const { ask } = fate
-  const given = (): boolean => ask.every((id) => setAsideHere(pubkey, id) && useCyberspace.getState().published[id] !== 'sending')
-  if (!given()) return false
-  paidAskedAt = Date.now()
-  const got = await movesOnRelays(pubkey, ask).catch(() => null)
+/** The record kept while you stand somewhere else: once its move is proven lost it goes, and it is said. Until then nothing is said, and it waits. */
+function lookAtPaid(pubkey: string): void {
   const s = useCyberspace.getState()
-  if (got === null || s.identity.pubkey !== pubkey || s.prevEventId === record.prevEventId || askingRelays(pubkey)) return false
-  // One of them has it after all: the chain forked there. None has any: it lost, unless it is being sent again.
-  const lost = got.some((e) => e.id === ask[ask.length - 1]) || (got.length === 0 && given() && paidFate(record) !== 'open')
-  if (lost) provenLost.add(record.prevEventId)
-  return lost
-}
-
-/** How soon a kept record is looked at again after something changed, and after relays that did not all answer, ms. */
-const PAID_LOOK_MS = 3_000
-const PAID_ASK_MS = 60_000
-let paidLook: { at: number; timer: ReturnType<typeof setTimeout> } | null = null
-let paidAskedAt = 0
-
-/** The record kept for `pubkey` while you stand somewhere else: once its move is proven lost it goes, and it is said. Until then nothing is said, and it waits. */
-async function lookAtPaid(pubkey: string): Promise<void> {
   const kept = loadCloudJob(pubkey)
-  const standing = (): boolean => {
-    const s = useCyberspace.getState()
-    return s.identity.pubkey === pubkey && kept !== null && s.prevEventId !== kept.prevEventId && !cloudBusy(s) && s.proof.status !== 'computing' && !askingRelays(pubkey)
-  }
-  if (!kept || !standing()) return
+  if (!kept || s.identity.pubkey !== pubkey || s.prevEventId === kept.prevEventId || cloudBusy(s) || s.proof.status === 'computing' || askingRelays(pubkey)) return
   // Not paid yet: as ever, it goes, and an invoice that was paid reaches the balance.
-  const lost = kept.stage === 'awaiting_payment' || await paidHeadLost(kept)
-  if (!standing() || loadCloudJob(pubkey)?.jobId !== kept.jobId) return
-  if (lost) void useCyberspace.getState().resumeCloudJob(true)
-  else if (typeof paidFate(kept) === 'object') lookAtPaidIn(PAID_ASK_MS)
+  if (kept.stage === 'awaiting_payment' || resultSigned(kept) || paidHeadGone(pubkey, kept.prevEventId)) void s.resumeCloudJob(true)
 }
-
-function lookAtPaidIn(ms: number): void {
-  const at = Date.now() + ms
-  if (paidLook !== null && paidLook.at <= at) return
-  if (paidLook !== null) clearTimeout(paidLook.timer)
-  paidLook = { at, timer: setTimeout(() => {
-    paidLook = null
-    const s = useCyberspace.getState()
-    const job = s.cloud.job
-    if (!job || job.stage === 'awaiting_payment' || job.pubkey !== s.identity.pubkey) return
-    // The relays are asked once a minute at most; what is known here already is looked at each time.
-    if (paidHeadGone(job.pubkey, job.prevEventId) || Date.now() - paidAskedAt >= PAID_ASK_MS) void lookAtPaid(job.pubkey)
-    else if (typeof paidFate(job) === 'object') lookAtPaidIn(PAID_ASK_MS)
-  }, ms) }
-}
+let paidLook: ReturnType<typeof setTimeout> | null = null
 
 /** The words a kind 3333 is refused with after a commit lost, or null. */
 function lostRefusal(pubkey: string): string | null {
@@ -4560,7 +4510,7 @@ function paidAfterAnswer(pubkey: string): void {
   // Asked again at once: nothing is decided yet.
   if (useCyberspace.getState().identity.pubkey !== pubkey || askingRelays(pubkey)) return
   asksNoMore(pubkey)
-  void lookAtPaid(pubkey)
+  lookAtPaid(pubkey)
 }
 
 /**
@@ -4795,16 +4745,15 @@ const KEPT_JOB_MESSAGE = 'A HOSAKA job is kept in the Cloud compute panel. RESUM
  * to the head in hand, or to a head not in hand (the saved chain may not be
  * read yet). A record whose result is signed is spent, and bars nothing: a
  * route's step that just landed leaves its record a moment after the next
- * step starts (runCloud). Nor does one whose head is proven gone.
+ * step starts (runCloud). Nor does one whose head is proven gone, or one not
+ * paid yet that the chain in hand has moved past.
  */
 function liveKeptJob(): PendingCloudJob | null {
-  const { identity, events, prevEventId } = useCyberspace.getState()
+  const { identity, prevEventId } = useCyberspace.getState()
   const r = loadCloudJob(identity.pubkey)
   if (!r) return null
   if (r.prevEventId === prevEventId) return r
-  const next = events.find((e) => actionLink(e)?.previousId === r.prevEventId)
-  const lands = positionHex(positionFromWire(r.to), r.plane)
-  if (next?.tags.some((t) => t[0] === 'C' && t[1] === lands)) return null
+  if (r.stage === 'awaiting_payment' || resultSigned(r)) return null
   return paidHeadGone(identity.pubkey, r.prevEventId) ? null : r
 }
 
@@ -4815,7 +4764,8 @@ function liveKeptJob(): PendingCloudJob | null {
  */
 function refusesOverKeptJob(): boolean {
   const s = useCyberspace.getState()
-  if (s.cloud.job !== null) return true
+  const held = s.cloud.job
+  if (held !== null && (cloudBusy(s) || held.stage !== 'awaiting_payment' || held.prevEventId === s.prevEventId)) return true
   const kept = liveKeptJob()
   if (!kept) return false
   if (s.cloud.status === 'idle' || s.cloud.status === 'error') useCyberspace.setState({ cloud: { ...s.cloud, job: kept } })
@@ -6541,9 +6491,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     }
     // The proof binds to the head it was quoted against (spec 5.3). A head
     // that moved since makes it worthless, so it is refused, not appended.
-    const lost = get().prevEventId !== final.prevEventId && await paidHeadLost(final)
-    if (id !== requestId) return
-    if (lost) {
+    if (paidHeadGone(final.pubkey, final.prevEventId)) {
       clearCloudJob(final.pubkey, final.jobId)
       cloudFail('The chain head moved while HOSAKA was computing; the cloud proof was discarded.', false)
       sayUnfinished('MOVE', HEAD_MOVED, PAID_JOB, final.pubkey)
@@ -6865,9 +6813,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     }
     // Bound to the head it was computed from (§5.3): a head that moved
     // makes it worthless, so it is refused, not signed.
-    const lost = get().prevEventId !== final.prevEventId && await paidHeadLost(final)
-    if (id !== requestId) return false
-    if (lost) {
+    if (paidHeadGone(final.pubkey, final.prevEventId)) {
       clearCloudJob(final.pubkey, final.jobId)
       rideFail('Your chain moved while HOSAKA was computing the ride, and the proof is bound to where it started, so it was discarded.', false)
       sayUnfinished('RIDE', HEAD_MOVED, PAID_JOB, record.pubkey)
@@ -10348,17 +10294,16 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
         say('It could not be checked yet.', moneyAfter(null, record, record.stage !== 'awaiting_payment'))
         return
       }
-      if (record.stage !== 'awaiting_payment') {
-        const lost = await paidHeadLost(record)
-        if (get().cloud.status !== 'checking' || get().cloud.job?.jobId !== kept.jobId) return
-        if (get().identity.pubkey !== identity.pubkey) { settle(null, null); return }
-        // Back in hand meanwhile: RESUME goes on with it.
-        if (record.prevEventId === get().prevEventId) { settle(record, null); return }
-        if (!lost) {
-          settle(record, lostRefusal(identity.pubkey) ?? HEAD_UNCONFIRMED_MESSAGE)
-          say('It could not be checked yet.', PAID_KEPT)
-          return
-        }
+      // Signed already, and only its record was left: it goes without a word.
+      if (record.stage !== 'awaiting_payment' && resultSigned(record)) {
+        clearCloudJob(record.pubkey, record.jobId)
+        settle(null, null)
+        return
+      }
+      if (record.stage !== 'awaiting_payment' && !paidHeadGone(identity.pubkey, record.prevEventId)) {
+        settle(record, lostRefusal(identity.pubkey) ?? HEAD_UNCONFIRMED_MESSAGE)
+        say('It could not be checked yet.', PAID_KEPT)
+        return
       }
       clearCloudJob(record.pubkey, record.jobId)
       settle(null, 'A pending cloud job was dropped: the chain head moved since it was created.')
@@ -10645,7 +10590,9 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 useCyberspace.subscribe((s, prev) => {
   const job = s.cloud.job
   if (job === null || job.stage === 'awaiting_payment' || job.prevEventId === s.prevEventId || cloudBusy(s)) return
-  if (s.events !== prev.events || s.published !== prev.published || s.cloud.job !== prev.cloud.job || s.cloud.status !== prev.cloud.status) lookAtPaidIn(PAID_LOOK_MS)
+  if (paidLook !== null || (s.events === prev.events && s.published === prev.published && s.cloud.job === prev.cloud.job && s.cloud.status === prev.cloud.status)) return
+  // Several changes come together (a fold, its marks): looked at once.
+  paidLook = setTimeout(() => { paidLook = null; lookAtPaid(useCyberspace.getState().identity.pubkey) }, 500)
 })
 
 // A proof that ends any way but signing (cancelled, refused, failed) folds

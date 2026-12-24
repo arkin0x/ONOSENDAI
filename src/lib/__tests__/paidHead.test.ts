@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { coordToXyz, hexToCoord } from 'cyberspace-core'
 import { hopTemplate, spawnTemplate, type NostrEvent } from '../events'
-import { boughtAt, headFate, readBoughtAt } from '../paidHead'
+import { boughtAt, headLost, readBoughtAt } from '../paidHead'
 
 const sk = generateSecretKey()
 const pk = getPublicKey(sk)
@@ -42,34 +42,39 @@ describe('where a job was bought', () => {
 })
 
 describe('whether it has lost its place', () => {
-  const fate = (events: NostrEvent[], has: (id: string) => boolean, at: typeof bought | null = bought) => headFate(pk, x2.id, at ?? undefined, events, has)
+  const lost = (events: NostrEvent[], has: (id: string) => boolean, at: typeof bought | null = bought): boolean => headLost(pk, x2.id, at ?? undefined, events, has)
 
   it('another line in hand proves nothing while no relay has it', () => {
-    expect(fate([spawn, base, y, y2], on(spawn, base))).toBe('open')
-    expect(fate([spawn, base], () => true)).toBe('open')
-    expect(fate([], () => true)).toBe('open')
+    expect(lost([spawn, base, y, y2], on(spawn, base))).toBe(false)
+    expect(lost([spawn, base], () => true)).toBe(false)
+    expect(lost([], () => true)).toBe(false)
+  })
+  it('its own line on the relays proves nothing against it', () => {
+    expect(lost([spawn, base, x1, x2], () => true)).toBe(false)
   })
   it('a relay has the move after it: your chain went on', () => {
-    expect(fate([spawn, base, x1, x2, next], on(next))).toBe('lost')
-    expect(fate([spawn, base, x1, x2, next], on(spawn, base, x1, x2))).toBe('open')
+    expect(lost([spawn, base, x1, x2, next], on(next))).toBe(true)
+    expect(lost([spawn, base, x1, x2, next], on(spawn, base, x1, x2))).toBe(false)
     // Told without the place too.
-    expect(fate([spawn, base, x1, x2, next], on(next), null)).toBe('lost')
+    expect(lost([spawn, base, x1, x2, next], on(next), null)).toBe(true)
   })
   it('a relay has a newer spawn: that chain ended', () => {
     const later = spawnOf(2_000)
-    expect(fate([later], on(later))).toBe('lost')
-    expect(fate([later], () => false)).toBe('open')
+    expect(lost([later], on(later))).toBe(true)
+    expect(lost([later], () => false)).toBe(false)
     // An older one ends nothing, nor does somebody else's.
     const older = spawnOf(900), other = spawnOf(2_000, generateSecretKey())
-    expect(fate([older, other], () => true)).toBe('open')
+    expect(lost([older, other], () => true)).toBe(false)
   })
-  it('a relay has another move from a place on its line: the relays are to be asked for the move there and all after it', () => {
-    expect(fate([spawn, base, y, y2], on(spawn, base, y))).toEqual({ ask: [x2.id, x1.id] })
-  })
-  it('and it has this line\'s move from there too: the chain forked', () => {
-    expect(fate([spawn, base, y], on(y, x1))).toBe('lost')
+  it('a relay has another move from the same place, or from one before it on its line, whether or not it has this one', () => {
+    const beside = moveAfter(spawn, x1, 1_003, 9n)
+    for (const other of [y, beside]) {
+      expect(lost([spawn, base, other], on(other))).toBe(true)
+      expect(lost([spawn, base, x1, x2, other], on(other, x1, x2))).toBe(true)
+      expect(lost([spawn, base, other], on(spawn, base))).toBe(false)
+    }
   })
   it('a record without its place waits', () => {
-    expect(fate([spawn, base, y, y2], () => true, null)).toBe('open')
+    expect(lost([spawn, base, y, y2], () => true, null)).toBe(false)
   })
 })

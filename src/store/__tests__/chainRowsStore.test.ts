@@ -7,6 +7,7 @@
  */
 
 import { provedHop } from '../fixtures/provedHop'
+import { spareMoves } from '../fixtures/spareMoves'
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -600,14 +601,14 @@ describe('when storage will not take it', () => {
     } finally { proto.put = real }
     expect(a.S().events.map((e) => e.id).slice(-2)).toEqual([m1, m2])
     expect(toast.getState().toast?.label).toBe('STORAGE FULL')
-    const tail = JSON.parse(localStorage.getItem(`onosendai:chain-unsaved:${pk}`)!) as NostrEvent[]
+    const tail = spareMoves(pk)
     expect(tail.map((e) => e.id)).toEqual([m1, m2])
     expect((await rowsNow())!.events).toHaveLength(6)
     // Room again: the next save carries everything that had not landed.
     const m3 = await signMove(a)
     await a.rows.chainRowsSettled()
     expect((await rowsNow())!.events.map((e) => e.id).slice(-3)).toEqual([m1, m2, m3])
-    expect(localStorage.getItem(`onosendai:chain-unsaved:${pk}`)).toBeNull()
+    expect(spareMoves(pk)).toEqual([])
   })
 
   it('a reload after a full disk brings back what never reached the rows, and writes it', async () => {
@@ -629,7 +630,7 @@ describe('when storage will not take it', () => {
     expect(b.S().prevEventId).toBe(m1)
     await b.rows.chainRowsSettled()
     expect((await rowsNow())!.events.map((e) => e.id)).toContain(m1)
-    expect(localStorage.getItem(`onosendai:chain-unsaved:${pk}`)).toBeNull()
+    expect(spareMoves(pk)).toEqual([])
   })
 
   it('a page closed with a write on its way: what had not landed is kept before it goes', async () => {
@@ -638,11 +639,11 @@ describe('when storage will not take it', () => {
     const a = await openTab()
     const m1 = await signMove(a)
     a.rows.flushRowsToTail()
-    const tail = JSON.parse(localStorage.getItem(`onosendai:chain-unsaved:${pk}`) ?? '[]') as NostrEvent[]
+    const tail = spareMoves(pk)
     expect(tail.map((e) => e.id)).toEqual([m1])
     await a.rows.chainRowsSettled()
     // The write did land after all: the key was only ever a spare, and is gone.
-    expect(localStorage.getItem(`onosendai:chain-unsaved:${pk}`)).toBeNull()
+    expect(spareMoves(pk)).toEqual([])
   })
 
   it('tail actions that no longer reassemble are set aside, never in the chain, and the chain stands', async () => {
@@ -679,7 +680,7 @@ describe('when storage will not take it', () => {
     expect(c.S().events.map((e) => e.id)).not.toContain(lost)
     expect(c.S().forkNotice).toBeNull()
     await vi.waitFor(async () => expect((await c.rows.rowsSetAside(pk)).flatMap((p) => p.events.map((e) => e.id))).toContain(lost), SOON)
-    expect(localStorage.getItem(`onosendai:chain-unsaved:${pk}`)).toBeNull()
+    await vi.waitFor(() => expect(spareMoves(pk)).toEqual([]), SOON)
   })
 
   it('rows that stay unreadable across reloads: unsent moves are kept, and come back in hand each time', async () => {
@@ -695,11 +696,11 @@ describe('when storage will not take it', () => {
     closeEventDb()
     const b = await openTab()
     const m1 = await signMove(b)
-    expect(JSON.parse(localStorage.getItem(`onosendai:chain-unsaved:${pk}`)!).map((e: NostrEvent) => e.id)).toContain(m1)
+    expect(spareMoves(pk).map((e) => e.id)).toContain(m1)
     const c = await openTab()
     expect(c.S().prevEventId).toBe(m1)
     const m2 = await signMove(c)
-    expect(JSON.parse(localStorage.getItem(`onosendai:chain-unsaved:${pk}`)!).map((e: NostrEvent) => e.id)).toEqual(expect.arrayContaining([m1, m2]))
+    expect(spareMoves(pk).map((e) => e.id)).toEqual(expect.arrayContaining([m1, m2]))
   })
 
   it('private mode, no IndexedDB at all: localStorage as ever, the chain whole in hand', async () => {
@@ -1131,7 +1132,7 @@ describe('a switched device whose rows fail', () => {
     const m = await signMove(b)
     expect(m).not.toBe(head)
     // It went nowhere over the frozen copy, and is kept until the rows are back.
-    expect(JSON.parse(localStorage.getItem(`onosendai:chain-unsaved:${pk}`)!).map((e: NostrEvent) => e.id)).toContain(m)
+    expect(spareMoves(pk).map((e) => e.id)).toContain(m)
   })
 
   it('no frozen copy and no relays: no new spawn over a chain nobody can see', async () => {
@@ -1223,7 +1224,7 @@ describe('WebKit', () => {
     await a.rows.chainRowsSettled()
     // Committed, and still in the key, because no relay has them.
     expect((await rowsNow())!.events.map((e) => e.id)).toContain(m2)
-    const tail = (): string[] => (JSON.parse(localStorage.getItem(`onosendai:chain-unsaved:${pk}`) ?? '[]') as NostrEvent[]).map((e) => e.id)
+    const tail = (): string[] => spareMoves(pk).map((e) => e.id)
     expect(tail()).toEqual(expect.arrayContaining([m1, m2]))
     // A relay takes the first: only the second stays.
     a.S().setPublishStatus(m1, 'ok')
@@ -2161,7 +2162,7 @@ describe('follow-ups of #574', () => {
 })
 
 function readTailIds(): string[] {
-  return (JSON.parse(localStorage.getItem(`onosendai:chain-unsaved:${pk}`) ?? '[]') as NostrEvent[]).map((e) => e.id)
+  return spareMoves(pk).map((e) => e.id)
 }
 
 describe('follow-ups of #576', () => {

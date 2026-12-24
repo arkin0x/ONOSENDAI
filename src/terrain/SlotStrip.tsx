@@ -29,7 +29,8 @@ import { create } from 'zustand'
 import { HeldFace, SLOT_ART_PX } from './HeldFace'
 import { ItemFace } from './ItemFace'
 import { fieldLoaded, terrainSession, useTerrain } from '../store/useTerrain'
-import { isAurora, isCompiler, isPod, isQuarry, isShip, type Inventory } from '../lib/terrain/terrainDb'
+import { QUARRY_PLUS_NAME } from '../lib/blueprint/gameCard'
+import { QUARRY_PLUS_ID, isAurora, isCompiler, isPod, isQuarry, isShip, type Inventory } from '../lib/terrain/terrainDb'
 import { shipByItem } from '../lib/ships/shipDef'
 import { flareBlockOfSlot, isFlareSlot } from '../lib/flare/flareItem'
 import { isVoidsiren } from '../lib/voidsiren/item'
@@ -81,7 +82,7 @@ export function SlotFace({ inv, i, size }: { inv: Inventory; i: number; size?: n
 export function slotWords(inv: Inventory, i: number): string {
   const id = inv.hotbar[i]
   if (isCompiler(id)) return 'the Compiler'
-  if (isQuarry(id)) return 'the Quarry Charges'
+  if (isQuarry(id)) return id === QUARRY_PLUS_ID ? `the ${QUARRY_PLUS_NAME}` : 'the Quarry Charges'
   if (isPod(id)) return 'the Swarm Pod'
   if (isShip(id)) return shipByItem(id)?.name ?? 'a ship'
   if (isAurora(id)) return 'the Aurora'

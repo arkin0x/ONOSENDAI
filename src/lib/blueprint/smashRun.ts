@@ -45,7 +45,7 @@ import { readItem, SHARD_KIND } from '../hidden'
 import { heldFromEntry } from '../inventory'
 import { BARE_HOLD_MS, COMPILER_HOLD_MS, RESOLVE_AFTER_MS, SWING_MS, compile, compiles, dropStep, missLine, relayAsker, smashGroup, type Found, type SmashDeps } from './smash'
 import { isPrize, readRecord, toolCount, type Arrangement, type Prize, type RecordEvent } from './format'
-import { isAurora, isCompiler, isPod, isQuarry, putSmash, shipsHeld, type SmashNote } from '../terrain/terrainDb'
+import { QUARRY_ID, QUARRY_PLUS_ID, isAurora, isCompiler, isPod, putSmash, shipsHeld, type SmashNote } from '../terrain/terrainDb'
 import { shipOpen, shipReleased } from '../ships/released'
 import { shipKind } from '../ships/shipDef'
 import { blockName } from '../terrain/blocks'
@@ -57,7 +57,7 @@ import { flareSlotOf } from '../flare/flareItem'
 import { prizesWon, smashAnswered, smashBegun, startSmashesLeft } from './smashLeft'
 import { noteMining } from '../../store/miningStats'
 import { MISSILE_BATTERY_MARK, noteCraft } from '../../store/craftMarks'
-import { isBatteryPrize, isVoidsirenPrize } from './gameCard'
+import { QUARRY_PLUS_NAME, isBatteryPrize, isVoidsirenPrize } from './gameCard'
 import { VOIDSIREN_ID, VOIDSIREN_NAME } from '../voidsiren/item'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from '../../store/tourBuilds'
 import { TOO_BIG_LINE, nearMiss, nearMissLine, naturalOf, tooBigBare } from './nearMiss'
@@ -442,7 +442,11 @@ async function takeNow(rowKey: string): Promise<boolean> {
       // slot takes anything: owner, 2026-12-05), or none when every slot is full and they are off the bar.
       const n = toolCount(toy.prize)
       useTerrain.getState().gainCharges(n)
-      useTerrain.getState().say(`+${n} Quarry Charges${slotWord(useTerrain.getState().inventory.hotbar.findIndex(isQuarry))}.`)
+      useTerrain.getState().say(`+${n} Quarry Charges${slotWord(useTerrain.getState().inventory.hotbar.indexOf(QUARRY_ID))}.`)
+    } else if (toy.prize.type === 'tool' && toy.prize.tool === 'quarry-charge-plus') {
+      const n = toolCount(toy.prize)
+      useTerrain.getState().gainChargesPlus(n)
+      useTerrain.getState().say(`+${n} ${QUARRY_PLUS_NAME}${slotWord(useTerrain.getState().inventory.hotbar.indexOf(QUARRY_PLUS_ID))}.`)
     } else if (toy.prize.type === 'tool' && toy.prize.tool === 'compiler') {
       const had = useTerrain.getState().inventory.compiler === 'made'
       useTerrain.getState().gainCompiler()

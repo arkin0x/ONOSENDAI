@@ -192,7 +192,8 @@ describe('FEATS hears TERRAIN', () => {
     expect(placeCharge()).toBe(true)
     expect(heard.some((e) => e.type === 'detonate')).toBe(false)
     await useQuarry.getState().detonate(useQuarry.getState().charges[0].id)
-    expect(heard.filter((e) => e.type === 'detonate')).toHaveLength(1)
+    // Heard once its blast is stored.
+    await vi.waitFor(() => expect(heard.filter((e) => e.type === 'detonate')).toHaveLength(1))
     expect(featsFor(A).n).toMatchObject({ blast0: 0, blasts: 1 })
     expect(Object.keys(totalsOf(miningRecordFor(A)).c)).not.toContain('detonate')
     expect(publishMany).not.toHaveBeenCalled()

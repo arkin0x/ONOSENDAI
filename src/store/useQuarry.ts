@@ -15,13 +15,18 @@
  *   never vanishes for distance. A charge whose identity or plane is no
  *   longer on screen fizzles, in words: it never clears another identity's
  *   layer.
+ * - QUARRY CHARGE+ (owner, 2026-12-24) is a charge of another kind: a box of
+ *   14 a side in place of 7, everything else the same.
  * - KEPT. Each charge burning is kept per npub in IndexedDB (terrainDb.ts
  *   addCharge, never published), so a reload mid-fuse lights it again with
- *   the time it had left. Its blast first takes its row in one transaction
- *   (takeCharge): of two tabs holding it, exactly one blasts it.
+ *   the time it had left. Its fuse over, one tab claims it (claimCharge), and
+ *   its row goes in the step that stores the blast (chargeSpent): it goes off
+ *   exactly once, whichever tab holds it and whenever a page closes.
  * - DROPS. Every block the blast took that mining would have carried floats
  *   in its own cell as a small copy of itself for ten minutes, then
- *   evaporates. Walking into its cell (the walk's gibson and the cell over
+ *   evaporates. They are stored in the step that stores the holes, never one
+ *   without the other; a blast of more blocks than DROPS_MOST floats a few
+ *   to a drop (lib/terrain/quarry.ts blastDrops). Walking into its cell (the walk's gibson and the cell over
  *   it, along the whole step) collects it, with a soft sound, and so does
  *   coming within 7 gibsons of it: it flies to you (store/quarryHoming.ts;
  *   owner, 2026-11-28). Either way it is carried once (collectDrops). Drops are this
@@ -35,12 +40,12 @@
  */
 
 import { create } from 'zustand'
-import { bagFor, bagOf, underWay, blastReady, fieldLoaded, headNow, offsetOf, syncTerrain, terrainSession, noteBag, putBagRight, storageAnswers, whenTaken, useTerrain, type TerrainSession } from './useTerrain'
+import { bagFor, bagOf, underWay, blastReady, fieldLoaded, headNow, offsetOf, syncTerrain, terrainSession, noteBag, putBagRight, storageAnswers, alreadyTaken, whenTaken, useTerrain, type TerrainSession } from './useTerrain'
 import { quarryHooks, type ChargePrice } from './quarryHooks'
 import { useCyberspace } from './useCyberspace'
 import { useSmashFx } from './useSmashFx'
-import { addCharge, addDrops, carriedInto, carryDrops, floatOldReturns, holdReturns, keepReturns, landDrops, letGoDrops, letGoReturns, openTerrainDb, putReturns, readCharges, readDrops, removeDrops, takeCharge } from '../lib/terrain/terrainDb'
-import { BLAST_HALF, FUSE_BEEPS, FUSE_MS, HOME_RADIUS, JOIN_REACH, RESTORE_GRACE_MS, bodyAt, blastCells, cellKey, dropBlocks, dropPlace, exactOffset, homeDistance, joinDrops, joinNear, keptStale, makeDrop, salvagedCells, stepCells, tidyDrops, tidyKeptCharges, type Drop, type KeptCharge, type Spot } from '../lib/terrain/quarry'
+import { addCharge, addDrops, carriedInto, dropRowKey, carryDrops, floatOldReturns, holdReturns, keepReturns, landDrops, letGoDrops, letGoReturns, openTerrainDb, putReturns, readCharges, readDrops, removeDrops, chargeSpent, claimCharge, takeCharge } from '../lib/terrain/terrainDb'
+import { FUSE_BEEPS, FUSE_MS, HOME_RADIUS, JOIN_REACH, RESTORE_GRACE_MS, awayFrom, blastCells, blastDrops, blastMiddle, bodyAt, boxOf, cellKey, dropBlocks, dropPlace, exactOffset, homeDistance, joinDrops, joinNear, keptStale, salvagedCells, stepCells, tidyDrops, tidyKeptCharges, type BlastBox, type ChargeKind, type Drop, type Far, type KeptCharge, type Spot } from '../lib/terrain/quarry'
 import { blastSound, fuseBeeps, pickupSound } from '../lib/blueprint/smashSound'
 import { sfx } from '../lib/sfx'
 import { RARE_TIERS, rareTierOf } from '../lib/sfxFiles'
@@ -49,11 +54,15 @@ import { untied, type Tied } from './inventorySync'
 import { withoutDelta, type InventoryDelta } from '../lib/inventoryRecord'
 import { holdName, letGoOf, namesTell } from '../lib/claimRow'
 import type { Inventory } from '../lib/terrain/terrainDb'
+import type { PutRows, StepRow } from '../lib/terrain/chunkStore'
 
 /** One charge burning: where it stands in cyberspace, whose it is, and when it was placed. */
 export interface ArmedCharge {
   id: number
-  /** Its name across tabs and reloads (the stored row's key: lib/terrain/terrainDb.ts takeCharge). */
+  kind: ChargeKind
+  /** Which way its blast's longer sides lie, away from whoever placed it (lib/terrain/quarry.ts awayFrom). */
+  far: Far
+  /** Its name across tabs and reloads (the stored row's key: lib/terrain/terrainDb.ts claimCharge). */
   key: string
   owner: string
   plane: number
@@ -98,7 +107,7 @@ export interface QuarryState {
   /** Charges placed and blocks quarried on this page. */
   tally: { placed: number; quarried: number }
   /** Arm a charge in a cell of the field (cs offsets). True when it was armed. */
-  arm: (cell: readonly [number, number, number], price?: ChargePrice) => boolean
+  arm: (cell: readonly [number, number, number], price?: ChargePrice, kind?: ChargeKind) => boolean
   /**
    * The blast of a charge, by id (its fuse calls it). Resolves once it blasted, fizzled, was found blasted by another
    * tab, or was put off until the chunks it reaches are loaded (then tried again by itself).
@@ -130,7 +139,7 @@ let nextId = 0
 const fuses = new Map<number, { timer: ReturnType<typeof setTimeout>; stop: () => void }>()
 /**
  * Whether each charge burning is kept in storage, by key: true once its row is written (or it was read from one),
- * false when it could not be. A kept charge blasts only once its row is taken (terrainDb.ts takeCharge), so of two tabs
+ * false when it could not be. A kept charge blasts only once it is claimed (terrainDb.ts claimCharge), so of two tabs
  * holding it exactly one blasts it.
  */
 const keeping = new Map<string, Promise<boolean>>()
@@ -144,7 +153,8 @@ const waiting = new Map<number, number>()
 /**
  * The keys of charges that ended on this page (blasted, fizzled, gone stale, or found blasted by another tab): a read
  * of storage, now or later, never lights one again here (no countdown for a charge already gone, nor for one this tab
- * let go: a fizzle here leaves the stored copy for the tab that armed it, but this tab is done with it).
+ * let go: a fizzle here leaves the stored copy for the tab that armed it, but this tab is done with it). One
+ * whose blast was never stored is taken out of it, and burns again.
  */
 const ended = new Set<string>()
 
@@ -154,10 +164,14 @@ function newKey(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
 }
 
+/** This page among the tabs of this device, for the charges it sets off (terrainDb.ts claimCharge). */
+const THIS_TAB = newKey()
+
 /** A charge as its row keeps it (lib/terrain/terrainDb.ts addCharge). */
 const keptOf = (c: ArmedCharge): KeptCharge => ({
   key: c.key, x: c.x.toString(), y: c.y.toString(), z: c.z.toString(), plane: c.plane, armedWall: c.armedWall,
   from: { x: c.from.x.toString(), y: c.from.y.toString(), z: c.from.z.toString() },
+  ...(c.kind === 'plus' ? { kind: c.kind, far: c.far } : {}),
 })
 
 /** A fizzled charge's row let go, through a database of its own (the field it was armed in may be closed by now). */
@@ -246,6 +260,45 @@ function keepDrops(owner: string, made: readonly Drop[]): void {
   void addDrops(db, owner, made).then(() => noteStored(made), () => { /* kept in memory */ })
 }
 
+/** A blast's drops whose row was written in the step that took their blocks, so for the blocks this tab was first at alone. */
+const rowed = new WeakSet<Drop>()
+
+/**
+ * The row of a drop that gets it with its hole: still to come, or never to (its blocks stand, or another tab has them).
+ * Never too for any drop taken back while a pickup of it was under way: one that has a row all the same is let go with it.
+ * Until it is there the drop is in no stored bag either, so in storage its blocks are always in one place.
+ */
+const rowOf = new WeakMap<Drop, 'due' | 'never'>()
+/** Picked up, and storage has not let it go yet. What becomes of it is settled there (take). */
+const picked = new WeakSet<Drop>()
+
+/**
+ * A blast's drops written in the very step that stores its holes (useTerrain blast), each for the blocks stored of it:
+ * the page closed at any moment, a block stands where it stood or floats. `blocks`: the places of each drop's blocks.
+ * Asked again for what an earlier write failed to store.
+ */
+export function dropRows(owner: string, made: readonly Drop[], blocks: readonly number[][]): PutRows {
+  const of = new Map<number, number>()
+  blocks.forEach((l, i) => { for (const p of l) of.set(p, i) })
+  // Of a preview test drop nothing is kept.
+  for (const d of made) if (!d.test) { written.add(d); rowOf.set(d, 'due') }
+  return (meta, places) => {
+    const n = new Map<number, number>()
+    for (const p of places) { const i = of.get(p); if (i !== undefined) n.set(i, (n.get(i) ?? 0) + 1) }
+    const now = Date.now()
+    const put: Drop[] = []
+    for (const [i, count] of n) {
+      const d = made[i]
+      // One picked up meanwhile gets its row all the same: the pickup takes it from there.
+      if (d.test || (d.expires <= now && !picked.has(d))) continue
+      const { n: _all, ...one } = d
+      meta.put({ key: dropRowKey(owner, d), value: count > 1 ? { ...one, n: count } : one })
+      put.push(d)
+    }
+    return () => { noteStored(put); for (const d of put) { rowed.add(d); rowOf.delete(d) } }
+  }
+}
+
 /** How long a drop storage would not let go of floats before it can be picked up again, ms: twice as long each time, a minute at most. */
 export const REST_MS = 5000
 const REST_MOST_MS = 60_000
@@ -306,8 +359,35 @@ export function takeBack(s: TerrainSession, drops: readonly Drop[]): void {
     forgetDrops(s.owner, here)
   }
   const by = new Map<number, number>()
-  for (const d of gone) by.set(d.id, (by.get(d.id) ?? 0) + dropBlocks(d))
+  // Never stored and not picked up, it only went from view: it is in no bag.
+  for (const d of gone) if (!picked.has(d) && !rowOf.has(d)) by.set(d.id, (by.get(d.id) ?? 0) + dropBlocks(d))
+  for (const d of drops) if (rowOf.has(d) || picked.has(d)) rowOf.set(d, 'never')
   putBagRight(s, by)
+}
+/** The same for a blast's, `blocks` the places in `taken` of each one's: one left with some of its blocks floats on for those. `never`: told when none of it was stored, nor will be. */
+function takeBackBlast(s: TerrainSession, taken: readonly unknown[], drops: readonly Drop[], blocks: readonly number[][], never?: () => void): void {
+  const of = new Map<number, number>(), left = blocks.map((l) => l.length), refused = new Set<number>()
+  blocks.forEach((l, i) => { for (const p of l) of.set(p, i) })
+  whenTaken(s, taken, (places) => {
+    const lost = new Map<number, number>()
+    for (const p of places) refused.add(p)
+    if (refused.size === taken.length) never?.()
+    for (const p of places) { const i = of.get(p); if (i !== undefined) lost.set(i, (lost.get(i) ?? 0) + 1) }
+    if (!lost.size) return
+    const st = useQuarry.getState()
+    const floating = new Set(st.owner === s.owner ? st.drops : [])
+    const none: Drop[] = [], owed = new Map<number, number>()
+    for (const [i, n] of lost) {
+      const d = drops[i]
+      left[i] -= n
+      if (left[i] <= 0) { none.push(d); continue }
+      // Picked up already: with a row it was carried for what the row said, the blocks that were this tab's.
+      if (!floating.has(d) && !rowed.has(d) && !picked.has(d)) owed.set(d.id, (owed.get(d.id) ?? 0) + n)
+      d.n = left[i]
+    }
+    putBagRight(s, owed)
+    takeBack(s, none)
+  })
 }
 /** The drops a blast or a strike left, `places` where in `taken` each comes from: those another tab was first at taken back. */
 export function takeBackTaken(s: TerrainSession, taken: object, drops: readonly Drop[], places: readonly number[]): void {
@@ -395,7 +475,8 @@ function floatingNear(s: TerrainSession, at: Spot): Drop[] {
   const x = Number(at.x - o.x), y = Number(at.y - o.y), z = Number(at.z - o.z)
   const [bx, by, bz] = offsetOf(s, headNow())
   return st.drops.filter((d) => {
-    if (d.test || d.plane !== at.plane || d.expires <= now) return false
+    // One whose hole is not stored yet joins nothing: some of its blocks may still turn out to be another tab's.
+    if (d.test || rowOf.has(d) || d.plane !== at.plane || d.expires <= now) return false
     const p = dropPlace(d, o)
     if (Math.abs(p.x - x) > JOIN_REACH || Math.abs(p.y - y) > JOIN_REACH || Math.abs(p.z - z) > JOIN_REACH) return false
     return homeDistance(p.x - bx - 0.5, p.y - by - 1, p.z - bz - 0.5) > HOME_RADIUS + 1
@@ -594,8 +675,16 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
   if (kept.length) {
     let there: Drop[] | null = null
     let into: InventoryDelta | null = null, landed = false
-    /** What each row held when it went into the bag here. */
-    const had = new Map<Drop, Drop[]>()
+    /** Each as it went into the bag here. */
+    const had = new Map<Drop, Drop>()
+    const due = (d: Drop): boolean => !!s.db && rowOf.get(d) === 'due'
+    // Asked and held back is not carried: said so, or an empty step would count as one that was stored.
+    let held = false
+    const stop = (): null => { held = true; return null }
+    const carried = (): void => { if (held) { held = false; throw new Error('not to be carried yet') } }
+    const back = (d: Drop): boolean => rowOf.get(d) === 'never'
+    const elsewhere = (d: Drop): boolean => stored.has(d) || back(d)
+    for (const d of kept) picked.add(d)
     /** These in the bag now; stored there, and counted, only with their rows gone. */
     const tied: Tied = { waits: () => !landed }
     const hold = (drops: readonly Drop[]): void => {
@@ -610,21 +699,27 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
       if (terrainSession !== s) return null
       const rowed = kept.flatMap((d, i) => {
         if (!rows[i]) return []
-        const row = tidyDrops([rows[i]], now)
+        noteStored([d])
+        const [row] = tidyDrops([rows[i]], now)
+        if (!row || back(d)) return []
         had.set(d, row)
-        return row
+        return [row]
       })
       // Never in storage: this page's alone, as safe as the blocks they came from.
-      const alone = kept.filter((d, i) => !rows[i] && !stored.has(d))
+      const alone = kept.filter((d, i) => !rows[i] && !elsewhere(d))
+      for (const d of alone) had.set(d, { ...d })
       there = [...rowed, ...alone]
-      if (!there.length) return null
+      if (!there.length) return kept.some((d, i) => rows[i] && back(d)) ? 'rows' : null
       // A field with no storage never read the inventory kept there: its rows are not this one's to write.
       if (!s.db) {
         give(rowed, true)
+        for (const d of alone) rowOf.delete(d)
         if (alone.length) give(alone)
         return 'rows'
       }
       hold(there)
+      // The hole of one of them is not stored yet: neither is this, until it is.
+      if (kept.some((d, i) => !rows[i] && due(d))) return stop()
       return () => bagFor(s, useTerrain.getState().inventory, undefined, into!)
     }
     // Still not in the bag a moment later: back in view until they are.
@@ -632,16 +727,34 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
       const q = useQuarry.getState()
       if (terrainSession === s && q.owner === s.owner) useQuarry.setState({ landing: [...q.landing, ...kept], version: q.version + 1 })
     }, LAND_SHOW_MS)
-    // One whose row went meanwhile is in another tab's bag: out of this one again.
-    const settled = (theirs: readonly Drop[] = []): void => { landed = true; s.open?.delete(refused); if (into) s.apart?.delete(into); takeBack(s, theirs); untied(st.owner) }
+    // One whose row went meanwhile is in another tab's bag: out of this one again. So is one taken back while the step
+    // that carried it was ending; `off`: left out in that step already.
+    const settled = (less: readonly Drop[] = [], off?: ReadonlySet<Drop>): void => {
+      const theirs = [...less, ...kept.flatMap((d) => (had.has(d) && back(d) && !off?.has(d) ? [had.get(d)!] : []))]
+      landed = true
+      for (const d of kept) picked.delete(d)
+      s.open?.delete(refused)
+      if (into) s.apart?.delete(into)
+      takeBack(s, theirs)
+      untied(st.owner)
+    }
     // In the bag, and their rows not gone: until they are, neither the bag's row nor the count has them.
     const last = (): Promise<void> => {
       let theirs: Drop[] = []
+      const off = new Set<Drop>()
       return withDb(st.owner, (db) => carryDrops(db, st.owner, kept, (rows) => {
-        if (!bagOf(s)) return null
-        theirs = kept.flatMap((d, i) => (rows[i] ? [] : had.get(d) ?? (stored.has(d) ? [d] : [])))
+        if (!bagOf(s) || kept.some((d, i) => !rows[i] && due(d))) return stop()
+        // A row gone, or never to come, is in another tab's bag; one with fewer blocks than went into this bag, the rest is.
+        theirs = kept.flatMap((d, i) => {
+          const went = had.get(d)
+          if (!went) return []
+          const [row] = rows[i] ? tidyDrops([rows[i]], now) : []
+          const n = dropBlocks(went) - (rows[i] && !back(d) ? (row ? dropBlocks(row) : 0) : elsewhere(d) ? 0 : dropBlocks(went))
+          if (back(d)) off.add(d)
+          return n > 0 ? [{ ...went, n }] : []
+        })
         return () => withoutDelta(bagFor(s, bagOf(s)!, undefined, into!), { add: blocksOf(theirs), spend: {}, compiler: false })
-      })).then(() => settled(theirs))
+      })).then(carried).then(() => settled(theirs, off))
     }
     const again = (): void => { setTimeout(() => { if (terrainSession === s) underWay(s, last()).catch(again) }, CARRY_AGAIN_MS) }
     // Its field closed with their rows still there: they were never picked up.
@@ -651,28 +764,31 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
       if (into) s.apart?.delete(into)
       for (const d of kept) gone.delete(dropId(d))
       // The next field reads those with a row; the rest are this page's alone.
-      const alone = kept.filter((d) => !stored.has(d) && !had.has(d))
+      const alone = kept.filter((d) => !stored.has(d) && !back(d))
       if (alone.length && useQuarry.getState().owner === st.owner) useQuarry.setState((q) => ({ drops: [...q.drops, ...alone], version: q.version + 1 }))
     }
     const refused = { last, never }
-    void underWay(s, withDb(st.owner, (db) => carryDrops(db, st.owner, kept, carry)).then(() => settled(), () => {
+    void underWay(s, withDb(st.owner, (db) => carryDrops(db, st.owner, kept, carry)).then(carried).then(() => settled(), () => {
       if (into) again()
       if (there || terrainSession !== s) return
       // Refused before their rows were read: the same, their rows still to go.
-      if (s.db) { there = kept; hold(kept); again(); return }
+      if (s.db) { there = kept.filter((d) => !back(d)); for (const d of there) had.set(d, { ...d }); hold(there); again(); return }
       // Storage gone again. One with a row floats on, to be picked up with it; the rest never had one.
-      const rowed = kept.filter((d) => stored.has(d))
-      const none = kept.filter((d) => !rowed.includes(d))
+      const rowed = kept.filter((d) => stored.has(d) && !back(d))
+      const none = kept.filter((d) => !stored.has(d) && !back(d))
+      for (const d of none) rowOf.delete(d)
       if (none.length) { there = none; give(none) }
       for (const d of rowed) rest(d)
       if (rowed.length) useQuarry.setState((q) => ({ drops: [...q.drops, ...rowed], version: q.version + 1 }))
     })).then(() => {
       clearTimeout(late)
+      // One whose hole is still to be stored, or taken back, stays marked: it is not in the bag to be taken out.
+      if (!into) for (const d of kept) if (!rowOf.has(d)) picked.delete(d)
       if (there?.length) noteGone(kept.filter((d) => waits.has(d) && !useQuarry.getState().drops.includes(d)))
       else if (terrainSession !== s) {
         for (const d of kept) gone.delete(dropId(d))
         // Those that never got a row are this page's alone: they float on in the field that came.
-        const alone = there ? [] : kept.filter((d) => waits.has(d) && !stored.has(d))
+        const alone = there ? [] : kept.filter((d) => waits.has(d) && !stored.has(d) && !back(d))
         if (alone.length && useQuarry.getState().owner === st.owner) useQuarry.setState((q) => ({ drops: [...q.drops, ...alone], version: q.version + 1 }))
       }
       const q = useQuarry.getState()
@@ -697,6 +813,58 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
   return n
 }
 
+/**
+ * A blast in a field: the blocks of `box` round `centre` taken as mining would from `from`, with the smash's shatter and
+ * sound, and what mining would have carried floating where it was. `spends`: the charge's row, gone in the step that
+ * stores it; `never`: told when storage took none of it for good. False where no change is on its way to storage.
+ * `stored`: told once, when the first of it is stored (at once where nothing of it goes to storage), and never where none is.
+ */
+export function blastAt(s: TerrainSession, centre: [number, number, number], box: BlastBox, from: ArmedCharge['from'], spends?: StepRow, never?: () => void, stored?: () => void): boolean {
+  // Its drops go into storage with its holes: worked out below, before storage asks for them.
+  let rows: ReturnType<typeof dropRows> | undefined
+  // Counted as it is stored, so a charge that burns again (none of its blast stored) is counted once, when it is: the
+  // blocks it took, for the identity whose layer it wrote, as a smash counts the blocks it cleared. A field with no
+  // storage counts them at once, and a write that comes later counts nothing again.
+  const atOnce = !s.db
+  let told = false
+  const tell = (): void => { if (!told) { told = true; stored?.() } }
+  const taken = useTerrain.getState().blast(blastCells(centre, box), from, (meta, places) => {
+    const done = rows?.(meta, places)
+    if (atOnce) return done
+    return () => { done?.(); noteMining({ type: 'blast', blocks: places.length }, s.owner); tell() }
+  }, spends)
+  // The smash's shatter and sound, scaled to the whole box (store/useSmashFx.ts minRadius).
+  const fx = useSmashFx.getState()
+  const show = fx.start({ blocks: taken.map((t) => ({ at: t.at, id: t.id })), centre: blastMiddle(centre, box), struck: performance.now(), minRadius: (box.side + 1) / 2 })
+  fx.resolve(show, 'match')
+  blastSound(taken.length)
+  try { navigator.vibrate?.([40, 30, 80]) } catch { /* no buzz here */ }
+  const { drops: made, blocks } = blastDrops(taken, s.world.origin, s.plane, Date.now())
+  if (s.db) rows = dropRows(s.owner, made, blocks)
+  const st = useQuarry.getState()
+  const drops = st.owner === s.owner ? [...st.drops, ...made] : made
+  useQuarry.setState({ owner: s.owner, drops, version: st.version + 1, tally: { ...st.tally, quarried: st.tally.quarried + taken.length } })
+  const going = !!alreadyTaken(taken)
+  if (atOnce || !going) {
+    if (taken.length) noteMining({ type: 'blast', blocks: taken.length }, s.owner)
+    tell()
+  }
+  schedulePrune()
+  // Standing in the blast: what is round you now is collected at once.
+  collectWhereYouAre(null)
+  takeBackBlast(s, taken, made, blocks, never)
+  return going
+}
+
+/** Charges gone off whose blast is on its way to storage, by key (blastAt `stored`): still to be counted, as those burning are. */
+const uncounted = new Map<string, string>()
+/** How many more of an identity's charges are still to be counted going off: burning, or gone off and not stored yet. */
+function stillToCount(owner: string): number {
+  const keys = new Set(useQuarry.getState().charges.filter((c) => c.owner === owner).map((c) => c.key))
+  for (const [key, whose] of uncounted) if (whose === owner) keys.add(key)
+  return keys.size
+}
+
 export const useQuarry = create<QuarryState>((set, get) => ({
   charges: [],
   owner: '',
@@ -705,13 +873,13 @@ export const useQuarry = create<QuarryState>((set, get) => ({
   version: 0,
   tally: { placed: 0, quarried: 0 },
 
-  arm: (cell, price) => {
+  arm: (cell, price, kind = 'charge') => {
     const s = terrainSession
     if (!s) return false
     const o = s.world.origin
     const head = headNow()
     const charge: ArmedCharge = {
-      id: ++nextId, key: newKey(), owner: s.owner, plane: s.plane, x: o.x + BigInt(cell[0]), y: o.y + BigInt(cell[1]), z: o.z + BigInt(cell[2]),
+      id: ++nextId, kind, far: awayFrom(cell, offsetOf(s, head)), key: newKey(), owner: s.owner, plane: s.plane, x: o.x + BigInt(cell[0]), y: o.y + BigInt(cell[1]), z: o.z + BigInt(cell[2]),
       armedAt: performance.now(), armedWall: Date.now(), from: { x: head.x, y: head.y, z: head.z },
     }
     set({ charges: [...get().charges, charge], tally: { ...get().tally, placed: get().tally.placed + 1 } })
@@ -761,52 +929,41 @@ export const useQuarry = create<QuarryState>((set, get) => ({
       const x = exactOffset(charge.x, o.x), y = exactOffset(charge.y, o.y), z = exactOffset(charge.z, o.z)
       return x === null || y === null || z === null ? null : [x, y, z]
     }
-    const far = (): void => { fuse?.stop(); gone(); fizzle(charge); useTerrain.getState().say(FIZZLED_FAR) }
+    const box = boxOf(charge)
+    const tooFar = (): void => { fuse?.stop(); gone(); fizzle(charge); useTerrain.getState().say(FIZZLED_FAR) }
     const first = centreIn(terrainSession)
-    if (!first) { far(); return }
-    if (!blastReady(terrainSession, blastCells(first))) { putOff(charge); return }
-    // Kept in storage: its row taken first, in one step, so another tab holding it (one reloaded mid-fuse) never blasts it too.
+    if (!first) { tooFar(); return }
+    if (!blastReady(terrainSession, blastCells(first, box))) { putOff(charge); return }
+    // Kept in storage: claimed first, so another tab holding it (one reloaded mid-fuse) leaves it to this one. Its row goes
+    // in the step that stores the blast (chargeSpent): the page closed before that, it burns again when it opens.
     const kept = await (keeping.get(charge.key) ?? Promise.resolve(false))
     const held = terrainSession
     if (kept && held?.db && mine(held)) {
-      let took: boolean
-      try { took = await takeCharge(held.db, charge.owner, charge.key) } catch { putOff(charge); return }
+      let whose: Awaited<ReturnType<typeof claimCharge>>
+      try { whose = await claimCharge(held.db, charge.owner, charge.key, THIS_TAB, Date.now()) } catch { putOff(charge); return }
+      // Another tab is at it: asked again shortly, since that tab may go before its blast is stored.
+      if (whose === 'theirs') { putOff(charge); return }
       // Another tab blasted it: gone here too, quietly (its blocks are that tab's to show).
-      if (!took) { keeping.delete(charge.key); gone(); return }
+      if (whose === 'gone') { keeping.delete(charge.key); gone(); return }
     }
     keeping.delete(charge.key)
     if (!get().charges.some((c) => c.id === id)) return
     gone()
     const s = terrainSession
-    if (!mine(s)) { useTerrain.getState().say(FIZZLED); return }
-    const o = s.world.origin
+    const out = (word: string): void => { if (kept) forget(charge.owner, charge.key); useTerrain.getState().say(word) }
+    if (!mine(s)) { out(FIZZLED); return }
     const centre = centreIn(s)
-    if (!centre) { useTerrain.getState().say(FIZZLED_FAR); return }
+    if (!centre) { out(FIZZLED_FAR); return }
     // Reach from where you stood when it was armed, as PLACE asked it then (DECK-0009 §6.2): not from where you are now.
-    const taken = useTerrain.getState().blast(blastCells(centre), charge.from)
-    // It went off, whatever it took (FEATS' DEMOLITION, store/useFeats.ts): heard by MINING's listeners, never counted there.
-    noteMining({ type: 'detonate', burning: get().charges.filter((c) => c.owner === s.owner).length }, s.owner)
-    // The smash's shatter and sound, scaled to the whole box (store/useSmashFx.ts minRadius).
-    const fx = useSmashFx.getState()
-    const show = fx.start({ blocks: taken.map((t) => ({ at: t.at, id: t.id })), centre: [centre[0] + 0.5, centre[1] + 0.5, centre[2] + 0.5], struck: performance.now(), minRadius: BLAST_HALF + 1 })
-    fx.resolve(show, 'match')
-    blastSound(taken.length)
-    try { navigator.vibrate?.([40, 30, 80]) } catch { /* no buzz here */ }
-    // What mining would have carried floats where it was, for the walk to collect.
-    const now = Date.now()
-    const made: Drop[] = []
-    const places: number[] = []
-    for (const [i, t] of taken.entries()) if (t.carry > 0) { places.push(i); made.push(makeDrop(o.x + BigInt(t.at[0]), o.y + BigInt(t.at[1]), o.z + BigInt(t.at[2]), s.plane, t.carry, now)) }
-    const st = get()
-    const drops = st.owner === s.owner ? [...st.drops, ...made] : made
-    set({ owner: s.owner, drops, version: st.version + 1, tally: { ...st.tally, quarried: st.tally.quarried + taken.length } })
-    // As a smash counts the blocks it cleared: the blocks this blast took, for the identity whose layer it wrote.
-    if (taken.length) noteMining({ type: 'blast', blocks: taken.length }, s.owner)
-    keepDrops(s.owner, made)
-    schedulePrune()
-    // Standing in the blast: what is round you now is collected at once.
-    collectWhereYouAre(null)
-    takeBackTaken(s, taken, made, places)
+    // One that changed no block has no step to go in: its row goes by itself.
+    // A blast never stored (its field closed first) left the row: the charge burns again with the next field of its plane.
+    const spends = kept ? chargeSpent(charge.owner, charge.key, THIS_TAB) : undefined
+    // It went off, whatever it took (FEATS' DEMOLITION, store/useFeats.ts): heard by MINING's listeners, never counted
+    // there. Once its blast is stored: one that burns again is counted when it goes off for good.
+    // Back to burning where none of it was stored: counted as burning again once it is read back.
+    uncounted.set(charge.key, s.owner)
+    const wentOff = (): void => { uncounted.delete(charge.key); noteMining({ type: 'detonate', burning: stillToCount(s.owner) }, s.owner) }
+    if (!blastAt(s, centre, box, charge.from, spends, () => { ended.delete(charge.key); uncounted.delete(charge.key) }, wentOff) && kept) forget(charge.owner, charge.key)
   },
 
   collect: (keys) => (keys.size ? take((d) => keys.has(d.key), false) : 0),
@@ -816,8 +973,8 @@ export const useQuarry = create<QuarryState>((set, get) => ({
     const st = get()
     const drops = st.owner === owner ? [...st.drops, ...made] : [...made]
     set({ owner, drops, version: st.version + 1 })
-    // Test drops (the preview WALL's) are never kept on the device.
-    keepDrops(owner, made.filter((d) => !d.test))
+    // Test drops (the preview WALL's) are never kept on the device; a strike's are kept with its holes.
+    keepDrops(owner, made.filter((d) => !d.test && !rowOf.has(d)))
     schedulePrune()
     collectWhereYouAre(null)
   },
@@ -927,7 +1084,7 @@ function restoreCharges(s: TerrainSession, raw: unknown): void {
     if (keptStale(k.armedWall, now)) { goStale(s, k.key); continue }
     const since = Math.max(0, now - k.armedWall)
     add.push({
-      id: ++nextId, key: k.key, owner: s.owner, plane: k.plane, x: BigInt(k.x), y: BigInt(k.y), z: BigInt(k.z),
+      id: ++nextId, kind: k.kind ?? 'charge', far: k.far ?? [1, 1, 1], key: k.key, owner: s.owner, plane: k.plane, x: BigInt(k.x), y: BigInt(k.y), z: BigInt(k.z),
       armedAt: t - since, armedWall: k.armedWall, from: { x: BigInt(k.from.x), y: BigInt(k.from.y), z: BigInt(k.from.z) },
       restored: true,
     })
@@ -984,11 +1141,11 @@ useCyberspace.subscribe((c, prev) => {
   useTerrain.getState().say(FIZZLED)
 })
 
-quarryHooks.arm = (cell, price) => useQuarry.getState().arm(cell, price)
+quarryHooks.arm = (cell, price, kind) => useQuarry.getState().arm(cell, price, kind)
 quarryHooks.burning = () => {
   const me = onScreen()
-  const out: Spot[] = []
-  for (const c of useQuarry.getState().charges) if (c.owner === me) out.push({ x: c.x, y: c.y, z: c.z, plane: c.plane })
+  const out: Array<Spot & { box: BlastBox }> = []
+  for (const c of useQuarry.getState().charges) if (c.owner === me) out.push({ x: c.x, y: c.y, z: c.z, plane: c.plane, box: boxOf(c) })
   return out
 }
 quarryHooks.chargeAt = (cell) => {

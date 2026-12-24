@@ -19,7 +19,7 @@ const quota = vi.hoisted(() => ({ chainChars: Infinity }))
 /** What the deploy's /version.json answers: a value, or nothing at all (offline). */
 const deploy = vi.hoisted(() => ({ answer: null as unknown }))
 /** What the relays answer a head confirmation: the events, or null when nobody counted. */
-const relays = vi.hoisted(() => ({ confirm: [] as unknown, asked: 0 }))
+const relays = vi.hoisted(() => ({ confirm: [] as unknown, asked: 0, answers: true }))
 vi.hoisted(() => {
   const m = new Map<string, string>()
   const storage: Storage = {
@@ -44,10 +44,10 @@ vi.mock('../../lib/chains', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/chains')>()
   return { ...actual, fetchChainEvents: vi.fn(async () => []), confirmChainEvents: vi.fn(async () => { relays.asked++; return relays.confirm }) }
 })
-/** What the relays were sent, by id: every publish is taken. */
+/** What the relays were sent, by id: every publish is taken, with no answer while `answers` is off. */
 vi.mock('../../lib/relay', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/relay')>()),
-  publish: (e: { id: string }) => { sent.push(e); return Promise.resolve({ ok: true as const }) },
+  publish: (e: { id: string }) => { sent.push(e); return relays.answers ? Promise.resolve({ ok: true as const }) : new Promise<never>(() => {}) },
   publishMany: (urls: string[]) => Promise.resolve({ ok: true as const, accepted: urls }),
 }))
 
@@ -200,6 +200,7 @@ beforeEach(() => {
   posted.length = 0
   sent.length = 0
   relays.confirm = []
+  relays.answers = true
   version.v = 2
   deploy.answer = { build: 'deployed', minChainEpoch: 2, chainStore: 2 }
   vi.stubGlobal('fetch', async (url: unknown) => {
@@ -1524,6 +1525,41 @@ describe('after a lost commit (review of 2026-11-04, F1, F1b, F4)', () => {
     b.S().publishNow()
     await tick(300)
     expect(sent.length).toBe(before)
+  })
+
+  it('the same when the relays bring both moves before the store has answered: held and told so at once', async () => {
+    const chain = chainOf(12)
+    await seedOldStores(chain, { published: chain.map((e) => e.id) })
+    await openTab()
+    const a = await openTab()
+    const b = await openTab()
+    const moveA = await signMove(a)
+    a.S().setPublishStatuses([[moveA, 'ok']])
+    await a.rows.chainRowsSettled()
+    ;(await import('../../lib/publisher')).startPublisher()
+    b.store.useCyberspace.setState({ live: true })
+    b.rows.setRowsPatience({ land: 20 })
+    const see = blindTheLook()
+    const { released } = await holdTheDatabase(600)
+    relays.answers = false
+    let moveB: string
+    try { moveB = await signMove(b, 'y') } finally { see() }
+    // It is out, and no relay has said so yet.
+    await vi.waitFor(() => expect(sent.map((s) => s.id)).toContain(moveB), { timeout: 5_000, interval: 5 })
+    b.S().adoptChain([a, b].map((t, i) => t.S().events.find((e) => e.id === [moveA, moveB][i])!))
+    expect(b.S().chainConflict?.kind).toBe('branch')
+    const said: Array<string | null> = []
+    const { useToast } = await import('../useToast')
+    const stop = [b.store.useCyberspace.subscribe((s) => { said.push(s.proof.message) }), useToast.subscribe((s) => { said.push(s.toast?.meta ?? null) })]
+    await released
+    await vi.waitFor(() => expect(b.rows.chainHeld(pk)).toBe(true), { timeout: 5_000, interval: 20 })
+    for (const f of stop) f()
+    expect(said).not.toContain(b.store.TAKING_BACK_MESSAGE)
+    expect(b.rows.takingBack(pk)).toBe(false)
+    expect(b.S().chainConflict).toBeNull()
+    expect(b.S().prevEventId).toBe(moveA)
+    expect(useToast.getState().toast).toMatchObject({ label: 'CHAIN MAY HAVE FORKED', reload: true })
+    expect(b.S().proof.message).toBe(b.store.CHAIN_HELD_MESSAGE)
   })
 
   for (const has of ['only its own move', 'both moves'] as const) {

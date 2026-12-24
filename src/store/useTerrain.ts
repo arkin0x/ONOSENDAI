@@ -76,10 +76,10 @@ import { MATERIALS_RELEASED, materialsSwitched } from '../lib/materials/released
 import { withMaterialKit } from '../lib/materials/materialGrant'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withOwnVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isQuarry, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeBag, putInventory, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall,
+  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, chargesOf, chargesPlusOnBar, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withOwnVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isQuarry, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withChargesPlus, withCompiler, withoutCompiler, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall, writeBag, putInventory,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
-import { foldStored, onChunkNote, readChunk, writeEdits, type CellEdit, type ChunkEdits, type EditsKept, type FoldAsk, type Owed } from '../lib/terrain/chunkStore'
+import { foldStored, onChunkNote, readChunk, writeEdits, type CellEdit, type ChunkEdits, type EditsKept, type FoldAsk, type Owed, type PutRows, type StepRow } from '../lib/terrain/chunkStore'
 import { attachHeld, emptiedSlot, freeSlot, movedSlot, slotForShip, slotEmpty, slotOf, withHeld, withSlotId, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { compilerGranted, previewHost } from '../lib/blueprint/devGrant'
 import { shipGranted } from '../lib/ships/shipGrant'
@@ -338,6 +338,8 @@ export interface TerrainState {
   gainCompiler: () => void
   /** `n` more Quarry Charges (a compile of its recipe gives 7: lib/blueprint/smash.ts); the first compile puts them on the bar after the Compiler, a later one while they are off the bar in the first empty slot. */
   gainCharges: (n: number) => void
+  /** `n` more Quarry Charge+, the same way: the first, and a later one while they are off the bar, takes the slot a ship would (terrainDb.ts withChargesPlus). */
+  gainChargesPlus: (n: number) => void
   /** The swarm pod is yours (made from its recipe: lib/blueprint/smash.ts): built once; made again while off the bar, it comes back to the first empty slot. */
   gainPod: () => void
   /** One more ship of this kind is yours (made from its recipe: lib/blueprint/smash.ts), once for each `build` (lib/ships/count.ts); made while its kind is off the bar, it comes back to the first empty slot. */
@@ -370,7 +372,7 @@ export interface TerrainState {
    * cells kept as the wall's: never carried, never smashed into a prize. Returns how many blocks it set.
    */
   testWall: (ahead?: number) => number
-  strike: (cells: ReadonlyArray<{ at: readonly [number, number, number]; loose: boolean }>) => Array<{ at: [number, number, number]; id: number; carry: number; loose: boolean; natural: boolean; test?: boolean; grant?: boolean }>
+  strike: (cells: ReadonlyArray<{ at: readonly [number, number, number]; loose: boolean }>, rows?: PutRows) => Array<{ at: [number, number, number]; id: number; carry: number; loose: boolean; natural: boolean; test?: boolean; grant?: boolean }>
   /** One more beacon flare of `block` (lib/flare/flareItem.ts): on the bar in the first empty slot when it is not there yet. */
   gainFlare: (block: number) => void
   /** `n` more blocks of kind `id` carried (a drop picked up: store/useQuarry.ts), as mining carries them. */
@@ -384,9 +386,10 @@ export interface TerrainState {
    * for the drops. `id` is the block as it was drawn, for the shatter.
    * Reach is measured from `from` when given: where you stood when the
    * charge was armed, so it blasts wherever you have gone since (owner,
-   * 2026-12-03); from where you are now otherwise.
+   * 2026-12-03); from where you are now otherwise. `rows` writes the drops in the step that stores the holes, by the
+   * places in what is returned (chunkStore.ts CellEdit).
    */
-  blast: (cells: ReadonlyArray<readonly [number, number, number]>, from?: Position) => Array<{ at: [number, number, number]; id: number; carry: number }>
+  blast: (cells: ReadonlyArray<readonly [number, number, number]>, from?: Position, rows?: PutRows, spends?: StepRow) => Array<{ at: [number, number, number]; id: number; carry: number }>
   /**
    * Clear cells (cs offsets) to open space as edits in your own layer, as
    * mining would but carrying nothing: a smash spends its blocks (lib/blueprint/smash.ts).
@@ -562,6 +565,7 @@ export function blastReady(s: TerrainSession, cells: ReadonlyArray<readonly [num
 
 /** The plain words for PLACE with the charges chosen and none left. */
 export const NO_CHARGES = 'No Quarry Charges left: compile more.'
+export const NO_CHARGES_PLUS = 'No Quarry Charge+ left: compile more.'
 
 // Where a Quarry Charge is armed (store/quarryHooks.ts; store/useQuarry.ts sets it).
 export { quarryHooks } from './quarryHooks'
@@ -1033,7 +1037,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       inv = { ...inv, slot: at }
       id = inv.hotbar[at]
     }
-    if (isQuarry(id) && !((inv.charges ?? 0) > 0)) { get().say(NO_CHARGES); return false }
+    if (isQuarry(id) && chargesOf(inv, id) <= 0) { get().say(id === QUARRY_PLUS_ID ? NO_CHARGES_PLUS : NO_CHARGES); return false }
     if (isFlareSlot(id) && flaresHeld(inv, flareBlockOfSlot(id)) <= 0) return false
     if (isAurora(id) && aurorasHeld(inv) <= 0) return false
     if (!isQuarry(id) && !isFlareSlot(id) && !isAurora(id) && (!id || !(inv.counts[id] > 0))) { get().say(id ? `No ${blockName(id)} left.` : 'Nothing to place: mine a block.'); return false }
@@ -1085,8 +1089,9 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (isQuarry(id)) {
       // A charge is placed like a block but is not one: it arms where it stands and writes nothing until its blast (store/useQuarry.ts).
       if (quarryHooks.chargeAt?.(cell)) { get().say('A charge is already there.'); return false }
-      const left = withCharges(inv, (inv.charges ?? 0) - 1), price = { delta: deltaOf(inv, left), stored: false }
-      if (!quarryHooks.arm?.(cell, price)) return false
+      const plus = id === QUARRY_PLUS_ID
+      const left = plus ? withChargesPlus(inv, chargesOf(inv, id) - 1) : withCharges(inv, chargesOf(inv, id) - 1), price = { delta: deltaOf(inv, left), stored: false }
+      if (!quarryHooks.arm?.(cell, price, plus ? 'plus' : 'charge')) return false
       saveInventory(left, false, false, s.db ? { waits: () => !price.stored } : undefined)
       return true
     }
@@ -1212,7 +1217,15 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const had = inv.charges !== undefined
     let next = withCharges(inv, (inv.charges ?? 0) + Math.max(0, Math.floor(n)))
     // Compiled again while off the bar: back on, in the first empty slot (as the Compiler, above).
-    if (had && n > 0 && !next.hotbar.some(isQuarry)) next = backOnBar(next, QUARRY_ID)
+    if (had && n > 0 && !next.hotbar.includes(QUARRY_ID)) next = backOnBar(next, QUARRY_ID)
+    if (next !== inv) saveInventory(next)
+  },
+
+  gainChargesPlus: (n) => {
+    const inv = get().inventory
+    const had = inv.chargesPlus !== undefined
+    let next = withChargesPlus(inv, (inv.chargesPlus ?? 0) + Math.max(0, Math.floor(n)))
+    if (had && n > 0 && !next.hotbar.includes(QUARRY_PLUS_ID)) next = chargesPlusOnBar(next)
     if (next !== inv) saveInventory(next)
   },
 
@@ -1310,7 +1323,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     return changes.length
   },
 
-  strike: (cells) => {
+  strike: (cells, rows) => {
     const s = terrainSession
     const out: Array<{ at: [number, number, number]; id: number; carry: number; loose: boolean; natural: boolean; test?: boolean; grant?: boolean }> = []
     if (!s || tourBuildsNothing()) return out
@@ -1361,7 +1374,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       const into = grant ? goneGrant : destroyed ? gone : null
       if (into) { const l = into.get(change.chunk) ?? []; if (destroyed) l.push(change.cell); into.set(change.chunk, l) }
     }
-    const first = recordMany(s, changes)
+    const first = recordMany(s, changes, undefined, false, undefined, rows)
     if (first) takenFirst.set(out, first)
     noteSweeps(s, mined)
     for (const [chunk, list] of gone) noteDestroyed(s, chunk, list)
@@ -1369,7 +1382,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     return out
   },
 
-  blast: (cells, from) => {
+  blast: (cells, from, rows, spends) => {
     const s = terrainSession
     const out: Array<{ at: [number, number, number]; id: number; carry: number }> = []
     // The tour builds nothing (store/tourBuilds.ts): a charge armed before it takes nothing while it runs.
@@ -1398,7 +1411,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       const carry = yours > EMPTY ? kindId(yours) : 0
       out.push({ at: [c[0], c[1], c[2]], id, carry: carry === 255 ? 0 : carry })
     }
-    const first = recordMany(s, changes)
+    const first = recordMany(s, changes, undefined, false, undefined, rows, spends)
     if (first) takenFirst.set(out, first)
     noteSweeps(s, changes)
     return out
@@ -1793,9 +1806,10 @@ export function underWay<T>(s: TerrainSession, p: Promise<T>): Promise<T> {
  * #943), and each chunk past FOLD_AT folded once. `bag`: what each did to the
  * bag. Resolves to the places of those another tab had been before (`whole`:
  * all of them, when one was); null where nothing is stored, and none can be.
- * `also` is written in the same step (chunkStore.ts CellEdit).
+ * `also` is written in the same step, and `rows` for what of each chunk was stored; `spends` is the row they all go
+ * in with, or not at all (chunkStore.ts CellEdit).
  */
-function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: number) => PendingChange['bag'], whole = false, also?: CellEdit['also']): Promise<ReadonlySet<number>> | null {
+function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: number) => PendingChange['bag'], whole = false, also?: CellEdit['also'], rows?: NonNullable<CellEdit['rows']>['put'], spends?: StepRow): Promise<ReadonlySet<number>> | null {
   if (!changes.length) return null
   unsandbox(s, changes)
   const made = new Map<string, PendingChange[]>()
@@ -1834,6 +1848,8 @@ function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: num
         // A block owed (putBagRight): the one placed next pays, and is not placed.
         ...(whole ? { group } : {}),
         ...(also && i === 0 ? { also } : {}),
+        ...(rows ? { rows: { put: rows, place: i } } : {}),
+        ...(spends ? { spends } : {}),
         allowed: () => {
           if (p.paid) return false
           const owed = p.bag && p.bag[1] < 0 ? s.debt?.get(id) ?? 0 : 0
@@ -2793,7 +2809,7 @@ async function syncOnce(): Promise<TerrainSession | null> {
   // fuse's end (store/useQuarry.ts; owner, 2026-12-03: "It would simply disappear without blowing up").
   for (const c of quarryHooks.burning?.() ?? []) {
     if (c.plane !== plane) continue
-    for (const b of blastChunkBases(c)) {
+    for (const b of blastChunkBases(c, c.box)) {
       const k = chunkKey(b)
       if (!s.surveyedKeys.has(k) && !shared.has(k)) continue
       // Too far from this field to be a number exactly (a jump of trillions of gibsons): never kept; it fizzles instead.

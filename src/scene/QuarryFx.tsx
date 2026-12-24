@@ -30,10 +30,10 @@ import type { ShardModel } from 'sno-core/shards'
 import { terrainSession, type TerrainSession } from '../store/useTerrain'
 import { useCyberspace } from '../store/useCyberspace'
 import { drawnDrops, useQuarry, type ArmedCharge } from '../store/useQuarry'
-import { FUSE_FINAL_MS, FUSE_MS, blinkLit, secondsLeft } from '../lib/terrain/quarry'
+import { FUSE_FINAL_MS, FUSE_MS, blinkLit, secondsLeft, type ChargeKind } from '../lib/terrain/quarry'
 import { bodyPoint, flights, homing, idleHoming, tickHoming } from '../store/quarryHoming'
 import { ITEM_ORANGE } from '../lib/blueprint/itemMark'
-import { QUARRY_BOX, QUARRY_LAMP, useQuarryModel } from '../lib/blueprint/quarryModel'
+import { QUARRY_FRAMES, useQuarryModel } from '../lib/blueprint/quarryModel'
 import { DropField } from './quarryDrops'
 import { ShardMesh } from './ShardMesh'
 import { AnimClock, type ClockOverride } from './animMotion'
@@ -87,9 +87,12 @@ export const digitSize = (ms: number): number => (FUSE_MS - ms <= FUSE_FINAL_MS 
 const CHARGES_DRAWN = 8
 /** How tall a charge stands in its cell, in blocks. */
 const STANDS = 0.92
-/** The model's scale in the cell, and how far up its feet are lifted so they stand on the cell's floor. */
-const SCALE = STANDS / (QUARRY_BOX.max[1] - QUARRY_BOX.min[1])
-const LIFT = -QUARRY_BOX.min[1] * SCALE
+/** Each model's scale in the cell, how far up its feet are lifted so they stand on the cell's floor, and where its lamp is. */
+const standing = ({ box, lamp }: (typeof QUARRY_FRAMES)[ChargeKind]): { scale: number; lift: number; lamp: [number, number, number] } => {
+  const scale = STANDS / (box.max[1] - box.min[1]), lift = -box.min[1] * scale
+  return { scale, lift, lamp: [lamp[0] * scale, lift + lamp[1] * scale, lamp[2] * scale] }
+}
+const STANDING: Record<ChargeKind, ReturnType<typeof standing>> = { charge: standing(QUARRY_FRAMES.charge), plus: standing(QUARRY_FRAMES.plus) }
 /** How much faster than its own the hub ring turns at the fuse's very end (it starts at its own speed). */
 export const FUSE_SPIN_GAIN = 5
 
@@ -132,6 +135,7 @@ function PlacedCharge({ charge, model, standIn, glow, digits }: { charge: ArmedC
   const lamp = useRef<Sprite>(null)
   const digit = useRef<Sprite>(null)
   const clock = useMemo(() => fuseClock(charge.armedAt), [charge.armedAt])
+  const stands = STANDING[charge.kind]
   /** Where it stands in the field, worked out again only when the field changes. */
   const at = useRef<{ field: TerrainSession | null }>({ field: null })
   useFrame(() => {
@@ -157,7 +161,7 @@ function PlacedCharge({ charge, model, standIn, glow, digits }: { charge: ArmedC
   return (
     <group ref={group}>
       {model ? (
-        <group position={[0, LIFT, 0]} scale={SCALE}>
+        <group position={[0, stands.lift, 0]} scale={stands.scale}>
           <AnimClock.Provider value={clock}>
             <ShardMesh shard={model} world lit />
           </AnimClock.Provider>
@@ -168,7 +172,7 @@ function PlacedCharge({ charge, model, standIn, glow, digits }: { charge: ArmedC
           <mesh geometry={STAND_IN} material={standIn.band} scale={[0.52, 0.12, 0.52]} raycast={() => {}} />
         </group>
       )}
-      <sprite ref={lamp} material={glow} scale={[0.9, 0.9, 1]} position={[QUARRY_LAMP[0] * SCALE, LIFT + QUARRY_LAMP[1] * SCALE, QUARRY_LAMP[2] * SCALE]} renderOrder={15} visible={false} raycast={() => {}} />
+      <sprite ref={lamp} material={glow} scale={[0.9, 0.9, 1]} position={stands.lamp} renderOrder={15} visible={false} raycast={() => {}} />
       <sprite ref={digit} material={digits[digits.length - 1]} scale={[DIGIT_SIZE, DIGIT_SIZE, 1]} position={[0, STANDS + 0.45, 0]} renderOrder={16} visible={false} raycast={() => {}} />
     </group>
   )
@@ -178,7 +182,8 @@ export function QuarryFx({ axes }: { axes: ViewAxes }): JSX.Element {
   const frame = useRef<Group>(null)
   // The charges burning (only an arm or a blast draws this again), and the armed model, read once any burns.
   const charges = useQuarry((s) => s.charges)
-  const model = useQuarryModel(charges.length > 0, 'armed')
+  const model = useQuarryModel(charges.some((c) => c.kind === 'charge'), 'armed')
+  const plus = useQuarryModel(charges.some((c) => c.kind === 'plus'), 'armed', 'plus')
   // The drops (scene/quarryDrops.ts): one instanced mesh per block kind, made as kinds come, let go with the scene.
   const drops = useMemo(() => new DropField(), [])
   useEffect(() => () => drops.dispose(), [drops])
@@ -224,7 +229,7 @@ export function QuarryFx({ axes }: { axes: ViewAxes }): JSX.Element {
 
   return (
     <group ref={frame} name="quarry-fx" visible={false} matrixAutoUpdate={false}>
-      {shownCharges(charges, terrainSession).map((c) => <PlacedCharge key={c.id} charge={c} model={model} standIn={look.standIn} glow={look.glow} digits={look.digits} />)}
+      {shownCharges(charges, terrainSession).map((c) => <PlacedCharge key={c.id} charge={c} model={c.kind === 'plus' ? plus : model} standIn={look.standIn} glow={look.glow} digits={look.digits} />)}
       <primitive object={drops.group} />
     </group>
   )

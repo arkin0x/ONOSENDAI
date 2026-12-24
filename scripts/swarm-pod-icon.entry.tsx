@@ -12,6 +12,7 @@ import { useEffect, useRef } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import type { ShardModel } from 'sno-core/shards'
 import { podModel } from '../src/lib/blueprint/podModel'
+import { quarryModel } from '../src/lib/blueprint/quarryModel'
 import { prizeGeometry } from '../src/lib/blueprint/prizeViews'
 import { ShardMesh } from '../src/scene/ShardMesh'
 import { ShardLights } from '../src/scene/shardLight'
@@ -71,8 +72,10 @@ function Stage({ m, b }: { m: ShardModel; b: Bounds }): JSX.Element {
 }
 
 async function main(): Promise<void> {
-  const m = await podModel()
-  if (!m) throw new Error('the pod\'s model did not read')
+  // `model`: another tool's picture the same way (scripts/quarry-plus-shots.mjs icon).
+  const which = q.get('model')
+  const m = await (which === 'quarry-charge-plus' ? quarryModel('plus') : which === 'quarry-charge' ? quarryModel() : podModel())
+  if (!m) throw new Error('the model did not read')
   const b = await bounds(m)
   const root = document.createElement('div')
   root.style.cssText = `width:${SIZE * OVER}px;height:${SIZE * OVER}px`

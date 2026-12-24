@@ -18,7 +18,8 @@ import { create } from 'zustand'
 import { useTerrain } from '../store/useTerrain'
 import { useShards } from '../store/useShards'
 import { heldAt } from '../lib/terrain/hotbarSlots'
-import { isAurora, isCompiler, isPod, isQuarry, type Inventory } from '../lib/terrain/terrainDb'
+import { QUARRY_PLUS_ID, isAurora, isCompiler, isPod, isQuarry, type Inventory } from '../lib/terrain/terrainDb'
+import { QUARRY_NAME, QUARRY_PLUS_NAME } from '../lib/blueprint/gameCard'
 import { flareBlockOfSlot, isFlareSlot } from '../lib/flare/flareItem'
 import { VOIDSIREN_NAME, isVoidsiren } from '../lib/voidsiren/item'
 import { blockName } from '../lib/terrain/blocks'
@@ -38,7 +39,7 @@ export const SLOT_NAME_UNDER = `${HUD_LINE_UNDER.split(', ').filter((s) => s !==
 export function slotName(inv: Inventory, i: number): string | null {
   const id = inv.hotbar[i]
   if (isCompiler(id)) return 'The Compiler'
-  if (isQuarry(id)) return 'Quarry Charges'
+  if (isQuarry(id)) return id === QUARRY_PLUS_ID ? QUARRY_PLUS_NAME : QUARRY_NAME
   if (isPod(id)) return 'The Swarm Pod'
   if (isAurora(id)) return 'The Aurora'
   if (isVoidsiren(id)) return VOIDSIREN_NAME

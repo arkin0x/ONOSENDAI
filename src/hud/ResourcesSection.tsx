@@ -31,12 +31,14 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Pickaxe } from 'lucide-react'
 import quarryIcon from '../assets/quarry-charge.png'
+import quarryPlusIcon from '../assets/quarry-charge-plus.png'
 import { compilerArt } from '../terrain/salvageArt'
 import { blockName } from '../lib/terrain/blocks'
 import type { Inventory } from '../lib/terrain/terrainDb'
 import { Swatch } from '../terrain/Swatch'
 import { useCyberspace } from '../store/useCyberspace'
-import { NO_CHARGES, fieldLoaded, terrainSession, useTerrain } from '../store/useTerrain'
+import { QUARRY_PLUS_NAME } from '../lib/blueprint/gameCard'
+import { NO_CHARGES, NO_CHARGES_PLUS, fieldLoaded, terrainSession, useTerrain } from '../store/useTerrain'
 import { openBagOn } from '../terrain/openBag'
 import { Chamfer } from './ui/Chamfer'
 
@@ -68,13 +70,17 @@ export const blockNote = (name: string, n: number): string => `${name}: ${n}. Eq
 /** What a tile says of the Compiler. */
 export const COMPILER_NOTE = 'Compiler: hold SMASH in MAIN.'
 
-/** The tiles for an inventory, in TERRAIN's order: the Compiler, the Quarry Charges, then the blocks held by DECK id (the bag's). */
+/** The tiles for an inventory, in TERRAIN's order: the Compiler, the Quarry Charges, Quarry Charge+, then the blocks held by DECK id (the bag's). */
 export function resourcesOf(inv: Inventory): Resource[] {
   const out: Resource[] = []
   if (inv.compiler) out.push({ key: 'compiler', id: null, name: 'Compiler', count: null, note: COMPILER_NOTE })
   if (inv.charges !== undefined) {
     const n = inv.charges
     out.push({ key: 'quarry', id: null, name: 'Quarry Charges', count: n, note: n > 0 ? `Quarry Charges: ${n}. Equip them in your BAG.` : NO_CHARGES, out: n === 0 })
+  }
+  if (inv.chargesPlus !== undefined) {
+    const n = inv.chargesPlus
+    out.push({ key: 'quarry-plus', id: null, name: QUARRY_PLUS_NAME, count: n, note: n > 0 ? `${QUARRY_PLUS_NAME}: ${n}. Equip them in your BAG.` : NO_CHARGES_PLUS, out: n === 0 })
   }
   const kinds = Object.entries(inv.counts).map(([id, n]) => [Number(id), n] as const).filter(([, n]) => n > 0).sort((a, b) => a[0] - b[0])
   for (const [id, n] of kinds) out.push({ key: `b${id}`, id, name: blockName(id), count: n, note: blockNote(blockName(id), n) })
@@ -116,7 +122,7 @@ function ResourceTile({ r }: { r: Resource }): JSX.Element {
           ? <Swatch id={r.id} />
           : r.key === 'compiler'
             ? <img className="compiler-art" src={compilerArt(useTerrain.getState().inventory)} alt="" aria-hidden draggable={false} />
-            : <img className="items-res__charge" src={quarryIcon} alt="" aria-hidden draggable={false} />}
+            : <img className="items-res__charge" src={r.key === 'quarry-plus' ? quarryPlusIcon : quarryIcon} alt="" aria-hidden draggable={false} />}
       </Chamfer>
       {r.count !== null && <span className="items-res__count" aria-hidden="true">{r.count}</span>}
     </button>

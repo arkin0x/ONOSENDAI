@@ -28,11 +28,11 @@ import type { NostrEvent } from '../lib/events'
 import type { HeldItem } from '../lib/inventory'
 import type { BlueprintCard, ToyRow } from '../lib/blueprint/blueprintDb'
 import { PRIZE_VIEWS_SHOWN, type PrizeReveal, type RecordView } from '../lib/blueprint/format'
-import { AURORA_CARD_ID, BATTERY_CARD_ID, COMPILER_CARD_ID, MISSILE_CARD_ID, POD_CARD_ID, QUARRY_CARD_ID, SALVAGE_CARD_IDS, VOIDSIREN_CARD_ID, isGameCard } from '../lib/blueprint/gameCard'
+import { AURORA_CARD_ID, BATTERY_CARD_ID, COMPILER_CARD_ID, MISSILE_CARD_ID, POD_CARD_ID, QUARRY_CARD_ID, QUARRY_PLUS_CARD_ID, SALVAGE_CARD_IDS, VOIDSIREN_CARD_ID, isGameCard } from '../lib/blueprint/gameCard'
 import { materialByCard } from '../lib/materials/materialRecipes'
 import { shipByCard } from '../lib/ships/shipDef'
 import { SALVAGE_TIERS } from '../lib/salvage/salvage'
-import { AURORA_ID, COMPILER_ID, POD_ID, QUARRY_ID } from '../lib/terrain/terrainDb'
+import { AURORA_ID, COMPILER_ID, POD_ID, QUARRY_ID, QUARRY_PLUS_ID } from '../lib/terrain/terrainDb'
 import { VOIDSIREN_ID } from '../lib/voidsiren/item'
 import type { HeldEntry } from '../lib/terrain/hotbarSlots'
 import { useWorkshop } from '../store/useWorkshop'
@@ -95,6 +95,7 @@ export function SlotIcon({ face, size, className }: { face: PrizeFace; size: num
 function gameEntry(id: string | undefined): number | null {
   if (id === COMPILER_CARD_ID) return COMPILER_ID
   if (id === QUARRY_CARD_ID) return QUARRY_ID
+  if (id === QUARRY_PLUS_CARD_ID) return QUARRY_PLUS_ID
   if (id === POD_CARD_ID) return POD_ID
   if (id === AURORA_CARD_ID) return AURORA_ID
   if (id === VOIDSIREN_CARD_ID) return VOIDSIREN_ID

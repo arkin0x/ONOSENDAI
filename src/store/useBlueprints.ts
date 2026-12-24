@@ -245,6 +245,9 @@ export async function gameCardMissing(rowKey: string): Promise<boolean> {
   return onDb((d) => hasCardRow(d, rowKey)).then((there) => !there, () => false)
 }
 
+/** Whether a game card is on this device, given in another tab maybe. False while the device does not answer. */
+export const gameCardThere = (rowKey: string): Promise<boolean> => onDb((d) => hasCardRow(d, rowKey)).catch(() => false)
+
 /** Prizes known to be in this device's storage, where another tab may show them too. */
 const stored = new Set<string>()
 /** Whether a prize that goes into TERRAIN's inventory is noted there as given (inventorySync.ts); a shard goes to ITEMS, which holds one of it however often it is given. */

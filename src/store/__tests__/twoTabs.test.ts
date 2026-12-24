@@ -282,6 +282,9 @@ describe.each([['one kind', 42], ['another kind', 197], ['a third kind', 64]])('
   })
 })
 
+// Not to be relied on for the order of things once a save is done: the fake database tells every listener of its end first
+// and then whoever waits for the promise, a browser the promise's followers between two listeners (chunkStore.ts PutRows).
+// Two tabs in a real browser show that.
 it.each([['still floating', false, false], ['picked up at once', true, false], ['still floating, stored only later', false, true], ['picked up at once, stored only later', true, true]])('a Quarry Charge+ in one tab over blocks the other mines, its drops %s: each block is carried once', async (_what, picked, later) => {
   const disk = newDisk()
   await tab(disk)

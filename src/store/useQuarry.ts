@@ -54,7 +54,7 @@ import { untied, type Tied } from './inventorySync'
 import { withoutDelta, type InventoryDelta } from '../lib/inventoryRecord'
 import { holdName, letGoOf, namesTell } from '../lib/claimRow'
 import type { Inventory } from '../lib/terrain/terrainDb'
-import type { StepRow } from '../lib/terrain/chunkStore'
+import type { PutRows, StepRow } from '../lib/terrain/chunkStore'
 
 /** One charge burning: where it stands in cyberspace, whose it is, and when it was placed. */
 export interface ArmedCharge {
@@ -278,7 +278,7 @@ const picked = new WeakSet<Drop>()
  * the page closed at any moment, a block stands where it stood or floats. `blocks`: the places of each drop's blocks.
  * Asked again for what an earlier write failed to store.
  */
-export function dropRows(owner: string, made: readonly Drop[], blocks: readonly number[][]): (meta: IDBObjectStore, places: readonly number[]) => void {
+export function dropRows(owner: string, made: readonly Drop[], blocks: readonly number[][]): PutRows {
   const of = new Map<number, number>()
   blocks.forEach((l, i) => { for (const p of l) of.set(p, i) })
   // Of a preview test drop nothing is kept.
@@ -296,7 +296,7 @@ export function dropRows(owner: string, made: readonly Drop[], blocks: readonly 
       meta.put({ key: dropRowKey(owner, d), value: count > 1 ? { ...one, n: count } : one })
       put.push(d)
     }
-    if (put.length) meta.transaction.addEventListener('complete', () => { noteStored(put); for (const d of put) { rowed.add(d); rowOf.delete(d) } })
+    return () => { noteStored(put); for (const d of put) { rowed.add(d); rowOf.delete(d) } }
   }
 }
 

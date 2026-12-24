@@ -74,10 +74,12 @@ export interface CellEdit {
   /** Written in the same step as the change, and only with it: nothing where it was refused. */
   also?: (meta: IDBObjectStore) => void
   /** Its batch's own rows for what is stored of it: `put` gets the places (`place`) of all this chunk's that were, in the same step. */
-  rows?: { put: (meta: IDBObjectStore, places: readonly number[]) => void; place: number }
+  rows?: { put: PutRows; place: number }
   /** The row its whole batch goes in with, the same object in each of its changes. */
   spends?: StepRow
 }
+/** Writes a batch's own rows. What it returns is done once they are stored, before anyone hears that they are: a listener of its own on the step would come after that in a browser. */
+export type PutRows = (meta: IDBObjectStore, places: readonly number[]) => (() => void) | void
 /**
  * A row spent in the very step that first stores something of a batch (a charge, by its blast). `take` is given what
  * the row holds then: what it holds after, or null when it is not there to spend, and nothing of the batch goes in.
@@ -153,6 +155,7 @@ export function writeEdits(db: IDBDatabase, owner: string, chunks: readonly stri
     const asked = chunks.map((chunk) => ({ owed: meta.get(owedRowKey(owner, chunk)), log: ops.index(BY_OWNER_CHUNK).getAll([owner, chunk]), layer: layers.get(chunkRowKey(owner, chunk)), share: meta.get(shareRowKey(owner, chunk)) }))
     const wrote = new Set<string>()
     const spending: StepRow[] = []
+    const then: Array<() => void> = []
     const decide = (list: readonly ChunkEdits[], unspent: ReadonlySet<StepRow>): void => {
       const top = last.result?.value as OpRow | undefined
       let seq = Number.isInteger(top?.seq) ? (top as OpRow).seq : 0
@@ -199,7 +202,7 @@ export function writeEdits(db: IDBDatabase, owner: string, chunks: readonly stri
         list[i].edits.forEach((e, k) => { if (!p.no.has(k)) e.also?.(meta) })
         const batches = new Map<NonNullable<CellEdit['rows']>['put'], number[]>()
         list[i].edits.forEach((e, k) => { if (e.rows && !p.no.has(k)) { const l = batches.get(e.rows.put); if (l) l.push(e.rows.place); else batches.set(e.rows.put, [e.rows.place]) } })
-        for (const [put, places] of batches) put(meta, places)
+        for (const [put, places] of batches) { const done = put(meta, places); if (done) then.push(done) }
         if (p.rows.length) { wrote.add(p.chunk); meta.put({ key: shareRowKey(owner, p.chunk), value: p.next }) }
         if (p.owe.length) meta.put({ key: owedRowKey(owner, p.chunk), value: [...owedList((asked[i].owed.result as { value?: unknown } | undefined)?.value), ...p.owe] })
         out.refused.set(p.chunk, p.no)
@@ -231,7 +234,7 @@ export function writeEdits(db: IDBDatabase, owner: string, chunks: readonly stri
     const end = asked.length ? asked[asked.length - 1].share : last
     let fault: unknown = null
     end.onsuccess = () => tried(begin)
-    tx.oncomplete = () => { for (const a of spending) a.spent = true; for (const chunk of out.refused.keys()) if (wrote.has(chunk)) postChunkNote(owner, chunk); resolve(out) }
+    tx.oncomplete = () => { for (const a of spending) a.spent = true; for (const f of then) f(); for (const chunk of out.refused.keys()) if (wrote.has(chunk)) postChunkNote(owner, chunk); resolve(out) }
     tx.onerror = tx.onabort = () => reject(fault ?? tx.error ?? new Error('IndexedDB write failed'))
   })
 }

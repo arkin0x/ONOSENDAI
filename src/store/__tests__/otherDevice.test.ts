@@ -1505,6 +1505,9 @@ describe.each(['missiles', 'a blast'] as const)('ground dug by %s', (how) => {
   }, 180_000)
 })
 
+// Not to be relied on for the order of things once a save is done: the fake database tells every listener of its end first
+// and then whoever waits for the promise, a browser the promise's followers between two listeners (chunkStore.ts PutRows).
+// Two tabs in a real browser show that.
 it.each([['both at once', 'all'], ['the ground alone', 'changes']] as const)('a big blast picked up while storage takes nothing from its tab, another tab digging there meanwhile (%s): all of it once', async (_, full) => {
   const { app: a, box, q, had, go } = await dug('a big blast'), closeA = shut!
   shut = null

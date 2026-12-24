@@ -79,7 +79,7 @@ import {
   coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, chargesOf, chargesPlusOnBar, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withOwnVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isQuarry, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withChargesPlus, withCompiler, withoutCompiler, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall, writeBag, putInventory,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
-import { foldStored, onChunkNote, readChunk, writeEdits, type CellEdit, type ChunkEdits, type EditsKept, type FoldAsk, type Owed, type StepRow } from '../lib/terrain/chunkStore'
+import { foldStored, onChunkNote, readChunk, writeEdits, type CellEdit, type ChunkEdits, type EditsKept, type FoldAsk, type Owed, type PutRows, type StepRow } from '../lib/terrain/chunkStore'
 import { attachHeld, emptiedSlot, freeSlot, movedSlot, slotForShip, slotEmpty, slotOf, withHeld, withSlotId, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { compilerGranted, previewHost } from '../lib/blueprint/devGrant'
 import { shipGranted } from '../lib/ships/shipGrant'
@@ -371,7 +371,7 @@ export interface TerrainState {
    * cells kept as the wall's: never carried, never smashed into a prize. Returns how many blocks it set.
    */
   testWall: (ahead?: number) => number
-  strike: (cells: ReadonlyArray<{ at: readonly [number, number, number]; loose: boolean }>, rows?: (meta: IDBObjectStore, places: readonly number[]) => void) => Array<{ at: [number, number, number]; id: number; carry: number; loose: boolean; natural: boolean; test?: boolean; grant?: boolean }>
+  strike: (cells: ReadonlyArray<{ at: readonly [number, number, number]; loose: boolean }>, rows?: PutRows) => Array<{ at: [number, number, number]; id: number; carry: number; loose: boolean; natural: boolean; test?: boolean; grant?: boolean }>
   /** One more beacon flare of `block` (lib/flare/flareItem.ts): on the bar in the first empty slot when it is not there yet. */
   gainFlare: (block: number) => void
   /** `n` more blocks of kind `id` carried (a drop picked up: store/useQuarry.ts), as mining carries them. */
@@ -388,7 +388,7 @@ export interface TerrainState {
    * 2026-12-03); from where you are now otherwise. `rows` writes the drops in the step that stores the holes, by the
    * places in what is returned (chunkStore.ts CellEdit).
    */
-  blast: (cells: ReadonlyArray<readonly [number, number, number]>, from?: Position, rows?: (meta: IDBObjectStore, places: readonly number[]) => void, spends?: StepRow) => Array<{ at: [number, number, number]; id: number; carry: number }>
+  blast: (cells: ReadonlyArray<readonly [number, number, number]>, from?: Position, rows?: PutRows, spends?: StepRow) => Array<{ at: [number, number, number]; id: number; carry: number }>
   /**
    * Clear cells (cs offsets) to open space as edits in your own layer, as
    * mining would but carrying nothing: a smash spends its blocks (lib/blueprint/smash.ts).

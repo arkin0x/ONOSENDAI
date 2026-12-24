@@ -187,7 +187,7 @@ for (const size of SIZES) {
         segments: Object.fromEntries(rows.map((r) => [r.getAttribute('data-feat'), r.querySelectorAll('.feats__meter .survey-meter__cell').length])),
         ranks: Object.fromEntries(rows.map((r) => [r.getAttribute('data-feat'), r.querySelector('.feats__rankword')?.textContent])),
         // The bar's own look, as drawn: a segment's size, and the colours of a lit and an unlit one.
-        bar: (() => { const c = document.querySelector('.feats__meter .survey-meter__cell'); const on = document.querySelector('.feats__meter .survey-meter__cell.is-on'); const b = c?.getBoundingClientRect(); return { w: b && Math.round(b.width), h: b && Math.round(b.height), unlit: [...document.querySelectorAll('.feats__meter .survey-meter__cell:not(.is-on)')].map((x) => getComputedStyle(x).backgroundColor)[0], lit: on && getComputedStyle(on).backgroundColor } })(),
+        bar: (() => { const c = document.querySelector('.feats__meter .survey-meter__cell'); const on = document.querySelector('.feats__meter .survey-meter__cell.is-on'); const b = c?.getBoundingClientRect(); return { w: b && Math.round(b.width), h: b && Math.round(b.height), unlit: [...document.querySelectorAll('.feats__meter .survey-meter__cell:not(.is-on)')].map((x) => getComputedStyle(x).backgroundColor)[0], dim: [...document.querySelectorAll('.feats__meter .survey-meter__cell:not(.is-on)')].map((x) => Number(getComputedStyle(x).opacity))[0], bright: on && Number(getComputedStyle(on).opacity), lit: on && getComputedStyle(on).backgroundColor } })(),
         // The rank stays inside its row, and never lies over the number.
         rankOut: rows.some((r) => { const k = r.querySelector('.feats__rank').getBoundingClientRect(); const b = r.getBoundingClientRect(); const n = r.querySelector('.feats__count').getBoundingClientRect(); return k.right > b.right - 4 || k.bottom > b.bottom || (k.top < n.bottom - 1 && k.left < n.right + 2) }),
         counts: Object.fromEntries(rows.map((r) => [r.getAttribute('data-feat'), r.querySelector('.feats__count')?.textContent])),
@@ -210,6 +210,7 @@ for (const size of SIZES) {
     if (said.bar.w !== 8 || said.bar.h !== 12) problems.push(`${tag}: a segment is ${said.bar.w} by ${said.bar.h} px`)
     if (said.bar.lit && said.bar.lit !== 'rgb(234, 217, 255)') problems.push(`${tag}: a lit segment is ${said.bar.lit}`)
     if (said.bar.unlit && said.bar.unlit !== 'rgb(74, 42, 120)') problems.push(`${tag}: an unlit segment is ${said.bar.unlit}`)
+    if ((said.bar.dim !== undefined && said.bar.dim > 0.5) || (said.bar.bright != null && said.bar.bright !== 1)) problems.push(`${tag}: an unlit segment is not dimmer than a lit one: ${said.bar.dim} and ${said.bar.bright}`)
     if (said.rankOut) problems.push(`${tag}: a rank leaves its row or lies over the number`)
     if (said.pictures !== 12) problems.push(`${tag}: ${said.pictures} of 12 pictures drawn`)
     if (said.medal !== 36) problems.push(`${tag}: the medal is ${said.medal} px`)

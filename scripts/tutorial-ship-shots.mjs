@@ -5,11 +5,11 @@
  *   a2-restarted  RESTART TUTORIAL pressed in the menu
  *   b1-<step>     a step on foot, the ship boarded there: the card, the throttle and the fuel
  *   b2-<step>     the same, once the player is out again
- *   c-…           (BAG=1; GLOW=1 only what glows in the seat; GRAVITY=1 for a player with gravity on) the bag, its MINING and ITEMS as the cards name them, and the Voidsiren in hand and played
+ *   c-…           (BAG=1; GLOW=1 only what glows in the seat; GRAVITY=1 for a player with gravity on, GRAVITY=seat for one who switches it on in the seat) the bag, its MINING and ITEMS as the cards name them, and the Voidsiren in hand and played
  *
  * Nothing reaches a relay: every request but the dev server's is refused, every socket is answered here, and LOCAL is set.
  *
- * Usage: start the dev server, then node scripts/tutorial-ship-shots.mjs [http://localhost:5311/] [out dir]   ONLY=412x915|915x412|1440x900|390x844|1366x600
+ * Usage: start the dev server, then node scripts/tutorial-ship-shots.mjs [http://localhost:5311/] [out dir]   ONLY=412x915,915x412,915x320,1440x900,390x844,1366x600 (some of them)
  */
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
@@ -22,13 +22,36 @@ const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=sw
 const phone = (width, height) => ({ name: `${width}x${height}`, viewport: { width, height }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 })
 const desktop = (width, height) => ({ name: `${width}x${height}`, viewport: { width, height }, hasTouch: false, isMobile: false, deviceScaleFactor: 1 })
 const SCREENS = [
-  phone(412, 915), phone(915, 412), desktop(1440, 900), phone(390, 844), desktop(1366, 600),
-].filter((s) => !process.env.ONLY || s.name === process.env.ONLY)
+  phone(412, 915), phone(915, 412), phone(915, 320), desktop(1440, 900), phone(390, 844), desktop(1366, 600),
+].filter((s) => !process.env.ONLY || process.env.ONLY.split(',').includes(s.name))
+if (!SCREENS.length) { console.log(`no size ${process.env.ONLY}`); process.exit(1) }
 /** Steps boarded on: the walk steps, and two that hold gravity off. */
 const STEPS = (process.env.STEPS ?? 'open-terrain,survey,walk,gravity,run').split(',')
 let bad = 0
 const check = (screen, what, ok, extra = '') => { if (!ok) bad++; console.log(`[${screen}] ${ok ? 'ok  ' : 'FAIL'} ${what}${extra ? ` ${extra}` : ''}`) }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+// The dev server finds its packages as pages ask for them and then loads the page again: all done here first, tutorial and TERRAIN with it.
+for (let i = 0; i < 2; i++) {
+  const ctx = await browser.newContext({ serviceWorkers: 'block' })
+  await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
+  await ctx.routeWebSocket(/.*/, (ws) => { if (/^wss?:\/\/(localhost|127\.0\.0\.1)/.test(ws.url())) ws.connectToServer() })
+  const page = await ctx.newPage()
+  await page.addInitScript(() => { try { localStorage.setItem('onosendai:live', '0') } catch {} })
+  await page.goto(URL, { timeout: 120_000 })
+  await sleep(20_000)
+  await page.evaluate(async () => {
+    const tu = (await import('/src/store/useTutorial.ts')).useTutorial
+    if (tu.getState().active) tu.getState().end('skipped')
+    ;(await import('/src/store/padMode.ts')).enterTerrainMode({ noFall: true })
+    const t = (await import('/src/store/useTerrain.ts')).useTerrain
+    if (!t.getState().active) await t.getState().enter()
+    await new Promise((r) => setTimeout(r, 8000))
+    tu.getState().start({ restart: true })
+  }).catch((e) => console.log(`warming up: ${e.message.split('\n')[0]}`))
+  await sleep(12_000)
+  await ctx.close()
+}
 
 for (const screen of SCREENS) {
   const { name, ...opts } = screen
@@ -41,9 +64,11 @@ for (const screen of SCREENS) {
   })
   const page = await ctx.newPage()
   page.on('pageerror', (e) => { bad++; console.log(`[${name}] page error: ${e.message}`) })
+  let loads = 0
+  page.on('framenavigated', (f) => { if (f === page.mainFrame() && ++loads > 1) { bad++; console.log(`[${name}] FAIL the page loaded again by itself (${loads})`) } })
   const sk = generateSecretKey(), pk = getPublicKey(sk), ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
-  await page.goto(`${URL}?ship=1`, { timeout: 120_000 })
+  await page.goto(URL, { timeout: 120_000 })
   await sleep(12_000)
   await page.evaluate(async () => {
     const tu = (await import('/src/store/useTutorial.ts')).useTutorial
@@ -84,15 +109,35 @@ for (const screen of SCREENS) {
     return t.useTerrain.getState().active && !!t.terrainSession
   })
   check(name, 'GO opened', entered)
+  // The ship these pictures are about, and no other.
+  const ships = await page.evaluate(async () => {
+    const t = (await import('/src/store/useTerrain.ts')).useTerrain, { withShip } = await import('/src/lib/terrain/terrainDb.ts'), { SAILFIN } = await import('/src/lib/ships/shipDef.ts')
+    let inv = withShip(t.getState().inventory, SAILFIN)
+    if (!inv.hotbar.includes(SAILFIN.itemId)) { const hotbar = [...inv.hotbar]; const free = hotbar.indexOf(0); hotbar[free < 0 ? 8 : free] = SAILFIN.itemId; inv = { ...inv, hotbar } }
+    t.setState({ inventory: inv })
+    return { ids: Object.keys(t.getState().inventory.ships ?? {}), granted: (await import('/src/lib/ships/shipGrant.ts')).shipGranted(), bar: t.getState().inventory.hotbar }
+  })
+  check(name, 'the Sailfin alone', ships.ids.join() === 'sailfin' && !ships.granted, JSON.stringify(ships))
+  if (ships.ids.join() !== 'sailfin' || ships.granted) { console.log('stopped before any picture'); process.exit(1) }
   await sleep(5000); await later()
 
   if (!process.env.STEPS_ONLY) {
+    // GRAVITY=seat: a player with gravity on, the tutorial up and holding it off, who boards.
+    if (process.env.GRAVITY === 'seat') {
+      await page.evaluate(async () => {
+        ;(await import('/src/store/walkGravity.ts')).saveGravity(true); (await import('/src/store/useWalk.ts')).useWalk.setState({ gravity: true })
+        const t = (await import('/src/store/useTutorial.ts')).useTutorial
+        t.getState().start({ restart: true }); t.getState().goTo('survey')
+      })
+      await sleep(3000); await main(); await sleep(400)
+    }
     check(name, 'in the seat', (await slot()) === 'sailfin')
     await throttle(2); await sleep(3500)
     const flying = await shot('a1-flying')
     check(name, 'flying', flying.speed > 0)
-    // GRAVITY=1: gravity on for getting out, and an earlier run left on a card that does not hold it off.
-    if (process.env.GRAVITY) await page.evaluate(async () => {
+    // GRAVITY=1: gravity on for getting out, and an earlier run left on a card that does not hold it off. GRAVITY=seat: on a card that does, switched on in the seat.
+    if (process.env.GRAVITY === 'seat') await page.evaluate(async () => (await import('/src/store/useWalk.ts')).useWalk.getState().setGravity(true))
+    else if (process.env.GRAVITY) await page.evaluate(async () => {
       const t = (await import('/src/store/useTutorial.ts')).useTutorial, { holdsGravity } = await import('/src/tutorial/terrainRoute.ts')
       ;(await import('/src/store/walkGravity.ts')).saveGravity(true); (await import('/src/store/useShip.ts')).setGravityChoice(true)
       t.setState({ index: t.getState().script.steps.findIndex((st) => !holdsGravity(st)) })
@@ -131,6 +176,8 @@ for (const screen of SCREENS) {
     const on = await shot(`b1-${id}`)
     check(name, `${id}: boarded, seated, the step waits`, seated === 'sailfin' && on.seated === 'sailfin' && on.step === id && !on.done, JSON.stringify([seated, on.step, on.done]))
     check(name, `${id}: the card is clear of the throttle and the fuel, and nothing pulls the ship`, !!on.card && !meet(on.card, on.lever) && !meet(on.card, on.refuel) && !on.gravity, JSON.stringify([on.card, on.lever, on.refuel, on.gravity]))
+    const cut = await page.evaluate(() => { const b = document.querySelector('.demo.tutorial .demo__body'); return b ? b.scrollHeight - b.clientHeight : null })
+    check(name, `${id}: its words are whole`, cut !== null && cut <= 0, String(cut))
     // On a step done on foot the ship's slot glows, nothing else does, and the line under the caption keeps its room unseen.
     if (['open-terrain', 'survey', 'mine', 'place-blocks', 'walk', 'gravity', 'run'].includes(id)) {
       const seat = await page.evaluate(() => {

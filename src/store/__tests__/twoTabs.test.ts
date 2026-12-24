@@ -290,7 +290,7 @@ it.each([['still floating', false, false], ['picked up at once', true, false], [
   await tab(disk)
   const one = await reload(disk), other = await tab(disk)
   const { blastCells, dropBlocks } = await import('../../lib/terrain/quarry')
-  const centre: Cell = [14, 6, 14], box = { side: 14, far: [1, 1, 1] } as const, Q = other.quarry.useQuarry
+  const centre: Cell = [14, 6, 14], box = { side: 15 } as const, Q = other.quarry.useQuarry
   const cells = blastCells(centre, box), solid = cells.filter((c) => other.at(c)), mined = solid.slice(0, 5)
   const count = (t: Tab): number => Object.values(t.T().inventory.counts).reduce((a, b) => a + b, 0)
   const floats = (): number => Q.getState().drops.reduce((n, d) => n + dropBlocks(d), 0)

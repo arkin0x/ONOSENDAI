@@ -52,7 +52,7 @@ export const GHOST_AHEAD_S = NB_LOOKBACK_S
 export const BLAST_MIN = 120
 export const BLAST_SPAN = 9
 export const PLUS_BLAST_MIN = 600
-export const PLUS_BLAST_SPAN = 14
+export const PLUS_BLAST_SPAN = 15
 
 /** Cells as packed pairs: (cell index, block id), `count` of them. */
 export interface CellList {

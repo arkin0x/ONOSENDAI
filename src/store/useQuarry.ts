@@ -45,7 +45,7 @@ import { quarryHooks, type ChargePrice } from './quarryHooks'
 import { useCyberspace } from './useCyberspace'
 import { useSmashFx } from './useSmashFx'
 import { addCharge, addDrops, carriedInto, dropRowKey, carryDrops, floatOldReturns, holdReturns, keepReturns, landDrops, letGoDrops, letGoReturns, openTerrainDb, putReturns, readCharges, readDrops, removeDrops, chargeSpent, claimCharge, takeCharge } from '../lib/terrain/terrainDb'
-import { FUSE_BEEPS, FUSE_MS, HOME_RADIUS, JOIN_REACH, RESTORE_GRACE_MS, awayFrom, blastCells, blastDrops, blastMiddle, bodyAt, boxOf, cellKey, dropBlocks, dropPlace, exactOffset, homeDistance, joinDrops, joinNear, keptStale, salvagedCells, stepCells, tidyDrops, tidyKeptCharges, type BlastBox, type ChargeKind, type Drop, type Far, type KeptCharge, type Spot } from '../lib/terrain/quarry'
+import { FUSE_BEEPS, FUSE_MS, HOME_RADIUS, JOIN_REACH, RESTORE_GRACE_MS, blastCells, blastDrops, blastMiddle, bodyAt, boxOf, cellKey, dropBlocks, dropPlace, exactOffset, homeDistance, joinDrops, joinNear, keptStale, salvagedCells, stepCells, tidyDrops, tidyKeptCharges, type BlastBox, type ChargeKind, type Drop, type KeptCharge, type Spot } from '../lib/terrain/quarry'
 import { blastSound, fuseBeeps, pickupSound } from '../lib/blueprint/smashSound'
 import { sfx } from '../lib/sfx'
 import { RARE_TIERS, rareTierOf } from '../lib/sfxFiles'
@@ -60,8 +60,6 @@ import type { PutRows, StepRow } from '../lib/terrain/chunkStore'
 export interface ArmedCharge {
   id: number
   kind: ChargeKind
-  /** Which way its blast's longer sides lie, away from whoever placed it (lib/terrain/quarry.ts awayFrom). */
-  far: Far
   /** Its name across tabs and reloads (the stored row's key: lib/terrain/terrainDb.ts claimCharge). */
   key: string
   owner: string
@@ -171,7 +169,7 @@ const THIS_TAB = newKey()
 const keptOf = (c: ArmedCharge): KeptCharge => ({
   key: c.key, x: c.x.toString(), y: c.y.toString(), z: c.z.toString(), plane: c.plane, armedWall: c.armedWall,
   from: { x: c.from.x.toString(), y: c.from.y.toString(), z: c.from.z.toString() },
-  ...(c.kind === 'plus' ? { kind: c.kind, far: c.far } : {}),
+  ...(c.kind === 'plus' ? { kind: c.kind } : {}),
 })
 
 /** A fizzled charge's row let go, through a database of its own (the field it was armed in may be closed by now). */
@@ -918,7 +916,7 @@ export const useQuarry = create<QuarryState>((set, get) => ({
     const o = s.world.origin
     const head = headNow()
     const charge: ArmedCharge = {
-      id: ++nextId, kind, far: awayFrom(cell, offsetOf(s, head)), key: newKey(), owner: s.owner, plane: s.plane, x: o.x + BigInt(cell[0]), y: o.y + BigInt(cell[1]), z: o.z + BigInt(cell[2]),
+      id: ++nextId, kind, key: newKey(), owner: s.owner, plane: s.plane, x: o.x + BigInt(cell[0]), y: o.y + BigInt(cell[1]), z: o.z + BigInt(cell[2]),
       armedAt: performance.now(), armedWall: Date.now(), from: { x: head.x, y: head.y, z: head.z },
     }
     set({ charges: [...get().charges, charge], tally: { ...get().tally, placed: get().tally.placed + 1 } })
@@ -1124,7 +1122,7 @@ function restoreCharges(s: TerrainSession, raw: unknown): void {
     if (keptStale(k.armedWall, now)) { goStale(s, k.key); continue }
     const since = Math.max(0, now - k.armedWall)
     add.push({
-      id: ++nextId, kind: k.kind ?? 'charge', far: k.far ?? [1, 1, 1], key: k.key, owner: s.owner, plane: k.plane, x: BigInt(k.x), y: BigInt(k.y), z: BigInt(k.z),
+      id: ++nextId, kind: k.kind ?? 'charge', key: k.key, owner: s.owner, plane: k.plane, x: BigInt(k.x), y: BigInt(k.y), z: BigInt(k.z),
       armedAt: t - since, armedWall: k.armedWall, from: { x: BigInt(k.from.x), y: BigInt(k.from.y), z: BigInt(k.from.z) },
       restored: true,
     })

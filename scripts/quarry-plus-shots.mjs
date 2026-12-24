@@ -1,7 +1,7 @@
 /**
  * quarry-plus-shots.mjs: Quarry Charge+ on screen (owner, 2026-12-24), at 412x915, 915x412 and 1440x900: its toast as
  * the hundredth Quarry Charge is placed, its blueprint's sheet from end to end, the hotbar and the bag with both charges,
- * one placed, and its crater beside a Quarry Charge's. With `measure`, on a slowed phone: what a blast of 2,744 cells
+ * one placed, and its crater beside a Quarry Charge's. With `measure`, on a slowed phone: what a blast of 3,375 cells
  * costs beside one of 343, and its drops as they are drawn against one drop a block.
  *
  * Nothing reaches a relay: every request but localhost's is refused, every socket is answered here, LOCAL is set before load.
@@ -11,7 +11,10 @@
  * close by, at rest, burning and in the hand, with the bloom as it is and at BLOOM=1 (drawn in software it comes out about
  * three times as strong as on a real screen). With `icon`: the hotbar's picture (src/assets/quarry-charge-plus.png) from the model, from a few sides to choose from.
  *
- * Usage: start the dev server, then node scripts/quarry-plus-shots.mjs [http://localhost:5297/] [out dir] [measure | icon | close | glow | charge | tabs]
+ * With `centre`: the box centred on the charge, seen in section: ground on one side of a straight face, the charge set in
+ * the face, then the hole it leaves with the charge's own cell marked by a Glowcore (1440x900 and 915x412).
+ *
+ * Usage: start the dev server, then node scripts/quarry-plus-shots.mjs [http://localhost:5297/] [out dir] [measure | icon | close | glow | charge | tabs | centre]
  * `charge`: one placed, the page closed and opened again, where the charge is, and every block
  * standing, floating or carried (KIND=charge for the original). `tabs`: the same with a second tab open that takes some of its
  * blocks first, all its drops picked up at once.
@@ -23,8 +26,8 @@ import { getPublicKey, nip19 } from 'nostr-tools'
 
 const URL = process.argv[2] ?? 'http://localhost:5297/', OUT = process.argv[3] ?? '/tmp/quarry-plus-shots', MEASURE = process.argv[4] === 'measure'
 mkdirSync(OUT, { recursive: true })
-const CLOSE = process.argv[4] === 'close', GLOW = process.argv[4] === 'glow', CHARGE = process.argv[4] === 'charge', TABS = process.argv[4] === 'tabs'
-const SIZES = MEASURE || CLOSE || GLOW || CHARGE || TABS ? [[412, 915, true]] : [[412, 915, true], [915, 412, true], [1440, 900, false]].filter((s) => !process.env.ONLY || process.env.ONLY.split(',').includes(String(s[0])))
+const CLOSE = process.argv[4] === 'close', GLOW = process.argv[4] === 'glow', CHARGE = process.argv[4] === 'charge', TABS = process.argv[4] === 'tabs', CENTRE = process.argv[4] === 'centre'
+const SIZES = CENTRE ? [[1440, 900, false], [915, 412, true]] : MEASURE || CLOSE || GLOW || CHARGE || TABS ? [[412, 915, true]] : [[412, 915, true], [915, 412, true], [1440, 900, false]].filter((s) => !process.env.ONLY || process.env.ONLY.split(',').includes(String(s[0])))
 const problems = []
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
 
@@ -82,7 +85,7 @@ for (const [w, h, touch] of SIZES) {
   const shot = (n) => page.screenshot({ timeout: 150_000, path: `${OUT}/${w}x${h}-${n}.png` })
   const need = (ok, what) => { if (!ok) problems.push(`${w}: ${what}`) }
   await start()
-  if (!MEASURE && !CLOSE && !GLOW && !CHARGE && !TABS) {
+  if (!MEASURE && !CLOSE && !GLOW && !CHARGE && !TABS && !CENTRE) {
     // 1. The toast, as the hundredth is placed.
     await page.evaluate((pk) => { for (let i = 0; i < 100; i++) m.mining.noteMining({ type: 'charge' }, pk) }, pk)
     const came = await page.waitForFunction((pk) => m.bp.useBlueprints.getState().cards.some((c) => c.rowKey === `${pk}/game:quarry-charge-plus`), pk, { timeout: 60_000 }).then(() => true, () => false)
@@ -180,13 +183,66 @@ for (const [w, h, touch] of SIZES) {
     clearInterval(window.hold)
     const Q = m.quarry.useQuarry, s = m.terrain.terrainSession, o = s.world.origin
     if (ms === null) { Q.setState({ charges: [] }); return }
-    const one = (id, x, kind) => { const c = window.cell(x, top + 1, z), at = { x: o.x + BigInt(c[0]), y: o.y + BigInt(c[1]), z: o.z + BigInt(c[2]) }; return { id, kind, far: [1, -1, 1], key: `shot${id}`, owner: s.owner, plane: s.plane, ...at, armedWall: Date.now(), from: at, armedAt: performance.now() - ms } }
+    const one = (id, x, kind) => { const c = window.cell(x, top + 1, z), at = { x: o.x + BigInt(c[0]), y: o.y + BigInt(c[1]), z: o.z + BigInt(c[2]) }; return { id, kind, key: `shot${id}`, owner: s.owner, plane: s.plane, ...at, armedWall: Date.now(), from: at, armedAt: performance.now() - ms } }
     const list = [one(90001, x1, 'plus'), one(90002, x2, 'charge')]
     Q.setState({ owner: s.owner, charges: list })
     // Its moment held: the same objects, their start moved on with the clock.
     window.hold = setInterval(() => { for (const c of list) c.armedAt = performance.now() - ms }, 8)
   }, [top, x1, x2, z, ms])
-  if (GLOW) {
+  if (CENTRE) {
+    // The next chunk along: solid ground in bands behind a straight face at z = 16, air in front of it. Kept in memory alone.
+    const AT = [16, 15, 16]
+    const ready = await page.evaluate(async ([AT]) => {
+      const T = m.terrain.useTerrain, s = m.terrain.terrainSession, wait = (ms) => new Promise((ok) => setTimeout(ok, ms))
+      window.base = [window.base[0] + 32, window.base[1], window.base[2]]
+      window.go(16, AT[1], 2)
+      await wait(3000)
+      for (const up of [0, 32]) { const slot = s.world.slotAtCs(...window.cell(1, 1 + up, 1)); if (slot && !slot.surveyed) { await T.getState().survey(slot.key); for (let i = 0; i < 40 && !(slot.surveyed && slot.blocks); i++) await wait(250) } }
+      const above = []
+      for (let y = 32; y < 50; y++) for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) above.push(window.cell(x, y, z))
+      T.getState().blast(above)
+      while ([...s.pending.values()].flat().some((p) => p.state)) await wait(50)
+      s.db = null
+      const band = (y) => (y % 9 < 3 ? 1 : y % 9 < 6 ? 2 : 3)
+      for (let y = 0; y < 32; y++) for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) {
+        const c = window.cell(x, y, z), { slot, cell } = s.world.locate(...c), id = z >= 16 && y <= 29 && String([x, y, z]) !== String(AT) ? band(y) : m.blocks.EMPTY
+        s.world.setCs(...c, id); if (slot?.own) slot.own[cell] = id
+      }
+      T.getState().blast([window.cell(0, 31, 0)])
+      await wait(1500)
+      m.walk.useWalk.getState().setGravity(false)
+      window.go(16, AT[1], 2)
+      return s.world.blockCs(...window.cell(16, 15, 20)) !== m.blocks.EMPTY
+    }, [AT])
+    need(ready, 'the ground was not set')
+    const bare = async (on) => { await page.evaluate((on) => { document.getElementById('bare')?.remove(); if (on) { const s = document.createElement('style'); s.id = 'bare'; s.textContent = 'body * { visibility: hidden !important } canvas { visibility: visible !important }'; document.head.append(s) } }, on); await page.waitForTimeout(500) }
+    const look = async (n) => { await face(0, 0, 1); await choose(null); await bare(true); await page.waitForTimeout(3000); await quiet(); await page.waitForTimeout(400); await shot(n); await bare(false) }
+    // Set in the face, burning: held in the middle of its fuse.
+    await page.evaluate(([AT]) => {
+      const Q = m.quarry.useQuarry
+      Q.getState().arm(window.cell(...AT), undefined, 'plus')
+      const c = Q.getState().charges.at(-1)
+      window.hold = setInterval(() => { c.armedAt = performance.now() - 4000 }, 8)
+    }, [AT])
+    await look('centre-1-set-in-the-face')
+    const dug = await page.evaluate(async ([AT]) => {
+      clearInterval(window.hold)
+      const Q = m.quarry.useQuarry, s = m.terrain.terrainSession, T = m.terrain.useTerrain
+      await Q.getState().detonate(Q.getState().charges.at(-1).id)
+      Q.setState({ drops: [], version: Q.getState().version + 1 })
+      // Where the charge was: a Glowcore in its own cell, alone in the hole.
+      const c = window.cell(...AT), { slot, cell } = s.world.locate(...c)
+      s.world.setCs(...c, 42); if (slot?.own) slot.own[cell] = 42
+      T.getState().blast([window.cell(0, 31, 0)])
+      const gone = (dx, dy, dz) => s.world.blockCs(c[0] + dx, c[1] + dy, c[2] + dz) === m.blocks.EMPTY
+      // Seven gone on each side of it on every axis (the face is its own layer), and the eighth still there.
+      return { x: [gone(-7, 0, 1), gone(7, 0, 1), !gone(-8, 0, 1), !gone(8, 0, 1)], y: [gone(0, -7, 1), gone(0, 7, 1), !gone(0, -8, 1), !gone(0, 8, 1)], z: [gone(0, 0, 7), !gone(0, 0, 8)] }
+    }, [AT])
+    console.log(w, 'centred', JSON.stringify(dug))
+    need(Object.values(dug).flat().every(Boolean), `not centred: ${JSON.stringify(dug)}`)
+    await page.waitForTimeout(1500)
+    await look('centre-2-the-hole')
+  } else if (GLOW) {
     await quiet(); await choose('QUARRY_PLUS_ID'); await face(0, 0.25, 1); await page.waitForTimeout(3000); await quiet(); await shot('hand-plus')
     await choose('QUARRY_ID'); await page.waitForTimeout(1500); await shot('hand-charge')
     await choose(null); await page.evaluate((top) => window.go(15, top + 1, 8), top); await toys(15, 16, 10); await face(0.2, -0.25, 1); await page.waitForTimeout(3500); await quiet(); await shot('rest')
@@ -202,7 +258,7 @@ for (const [w, h, touch] of SIZES) {
     const again = async () => { await page.close(); await start(); await page.evaluate(([b, top]) => { window.base = m.terrain.offsetOf(m.terrain.terrainSession, { x: BigInt(b[0]), y: BigInt(b[1]), z: BigInt(b[2]) }); m.walk.useWalk.getState().setGravity(false); window.go(16, top + 14, 16) }, [where, top]) }
     const settle = () => page.evaluate(async () => { const s = m.terrain.terrainSession; while ([...s.pending.values()].flat().some((p) => p.state)) await new Promise((ok) => setTimeout(ok, 20)) })
     const look = (at) => page.evaluate(async ([at, id, kind]) => {
-      const s = m.terrain.terrainSession, Q = m.quarry.useQuarry.getState(), box = [1, -1].flatMap((x) => [1, -1].flatMap((y) => [1, -1].flatMap((z) => m.q.blastCells(window.cell(...at), { side: kind === 'plus' ? 14 : 7, far: [x, y, z] }))))
+      const s = m.terrain.terrainSession, Q = m.quarry.useQuarry.getState(), box = m.q.blastCells(window.cell(...at), { side: kind === 'plus' ? 15 : 7 })
       const kept = s.db ? m.q.tidyKeptCharges(await m.db.readCharges(s.db, s.owner), Date.now()).length : null
       const inv = m.terrain.useTerrain.getState().inventory
       const stands = new Set(box.filter((c) => s.world.blockCs(...c) !== m.blocks.EMPTY).map(String)).size, floats = [...Q.drops, ...Q.landing].reduce((n, d) => n + m.q.dropBlocks(d), 0), carried = Object.values(inv.counts).reduce((a, b) => a + b, 0)
@@ -235,11 +291,11 @@ for (const [w, h, touch] of SIZES) {
         const s = m.terrain.terrainSession, tx = s.db.transaction(['ops', 'layers', 'meta'], 'readwrite'), st = tx.objectStore('meta'), end = performance.now() + 6000
         const more = () => { if (performance.now() < end) st.get('nothing').onsuccess = more }
         more()
-        const box = m.q.blastCells(window.cell(...at), { side, far: [1, 1, 1] }).filter((c) => s.world.blockCs(...c) !== m.blocks.EMPTY)
+        const box = m.q.blastCells(window.cell(...at), { side }).filter((c) => s.world.blockCs(...c) !== m.blocks.EMPTY)
         let n = 0
-        for (let i = 0; i < box.length && n < 40; i += side === 14 ? 7 : 3) if (m.terrain.useTerrain.getState().mine({ cell: box[i], normal: [0, 1, 0], distance: 1 })) n++
+        for (let i = 0; i < box.length && n < 40; i += side === 15 ? 7 : 3) if (m.terrain.useTerrain.getState().mine({ cell: box[i], normal: [0, 1, 0], distance: 1 })) n++
         return n
-      }, [at, kind === 'plus' ? 14 : 7])
+      }, [at, kind === 'plus' ? 15 : 7])
       await one.waitForFunction(() => window.took, null, { timeout: 60_000 }).catch(() => need(false, `${name}: no drops`))
       await one.waitForTimeout(14_000); await settle()
       const took = await one.evaluate(() => window.took), after = await look(at)
@@ -283,7 +339,7 @@ for (const [w, h, touch] of SIZES) {
     // Every block counted: standing in the box, floating, or carried.
     const AT = [12, top - 6, 16], where = await page.evaluate(() => { const o = m.terrain.terrainSession.world.origin; return [o.x + BigInt(window.base[0]), o.y + BigInt(window.base[1]), o.z + BigInt(window.base[2])].map(String) })
     const count = () => page.evaluate((at) => {
-      const s = m.terrain.terrainSession, box = m.q.blastCells(window.cell(...at), { side: 14, far: [1, 1, 1] }).concat(m.q.blastCells(window.cell(...at), { side: 14, far: [-1, -1, -1] }))
+      const s = m.terrain.terrainSession, box = m.q.blastCells(window.cell(...at), { side: 15 })
       const stands = new Set(box.filter((c) => s.world.blockCs(...c) !== m.blocks.EMPTY).map(String)).size, floats = m.quarry.useQuarry.getState().drops.reduce((n, d) => n + m.q.dropBlocks(d), 0)
       const bag = Object.values(m.terrain.useTerrain.getState().inventory.counts).reduce((a, b) => a + b, 0)
       return { stands, floats, bag, all: stands + floats + bag, drops: m.quarry.useQuarry.getState().drops.length }
@@ -303,7 +359,7 @@ for (const [w, h, touch] of SIZES) {
       return now
     }
     for (const ms of [0, 30, 300, 800, 1500, 2500, 4000, null]) {
-      const now = await step('a blast', ms, ([at]) => { m.quarry.blastAt(m.terrain.terrainSession, window.cell(...at), { side: 14, far: [-1, -1, -1] }, m.terrain.headNow()) })
+      const now = await step('a blast', ms, ([at]) => { m.quarry.blastAt(m.terrain.terrainSession, window.cell(...at), { side: 15 }, m.terrain.headNow()) })
       if (now.floats) break
     }
     need((await count()).floats > 0, 'no blast was stored')
@@ -340,9 +396,9 @@ for (const [w, h, touch] of SIZES) {
     // 4. One of each placed ahead, and their fuses run.
     const placed = await page.evaluate((top) => {
       const Q = m.quarry.useQuarry
-      return { ok: [Q.getState().arm(window.cell(15, top + 1, 9), undefined, 'plus'), Q.getState().arm(window.cell(17, top + 1, 9), undefined, 'charge')], far: Q.getState().charges.map((c) => [c.kind, c.far]) }
+      return { ok: [Q.getState().arm(window.cell(15, top + 1, 9), undefined, 'plus'), Q.getState().arm(window.cell(17, top + 1, 9), undefined, 'charge')], kinds: Q.getState().charges.map((c) => c.kind) }
     }, top)
-    console.log(w, 'placed', JSON.stringify(placed)); need(placed.far.length === 2, 'the charges were not placed')
+    console.log(w, 'placed', JSON.stringify(placed)); need(placed.kinds.length === 2, 'the charges were not placed')
     await page.waitForFunction(() => m.quarry.useQuarry.getState().charges.length === 0, null, { timeout: 60_000 }).catch(() => problems.push(`${w}: they never went off`))
     await shot('8-just-after')
     const left = await page.evaluate(() => ({ drops: m.quarry.useQuarry.getState().drops.length, blocks: m.quarry.useQuarry.getState().drops.reduce((n, d) => n + m.q.dropBlocks(d), 0) }))
@@ -378,7 +434,7 @@ for (const [w, h, touch] of SIZES) {
         const n = m.q.dropBlocks, before = Q.getState().drops.length
         Q.getState().arm(tall ? window.cell(16, top + 1, a) : window.cell(a, top + 1, 16), undefined, kind)
         const c = Q.getState().charges.at(-1); await Q.getState().detonate(c.id)
-        const made = Q.getState().drops.slice(before); out.push([kind, c.far, made.length, made.reduce((k, d) => k + n(d), 0)])
+        const made = Q.getState().drops.slice(before); out.push([kind, made.length, made.reduce((k, d) => k + n(d), 0)])
       }
       return out
     }, [top, h > w])
@@ -410,7 +466,7 @@ for (const [w, h, touch] of SIZES) {
           await new Promise((ok) => setTimeout(ok, 1500))
           if (!T.getState().inventory.hotbar.includes(1)) T.getState().assignSlot(1, 8)
           T.getState().selectSlot(T.getState().inventory.hotbar.indexOf(1))
-          const cells = m.q.blastCells(window.cell(...at), { side: 14, far: [-1, -1, -1] }).concat(m.q.blastCells(window.cell(...at), { side: 14, far: [1, 1, 1] })).sort((a, b) => a[1] - b[1])
+          const cells = m.q.blastCells(window.cell(...at), { side: 15 }).sort((a, b) => a[1] - b[1])
           const t0 = performance.now()
           let placed = 0, i = 0
           for (const c of cells) { if (s.world.blockCs(...c) === m.blocks.EMPTY && T.getState().place(null, { cell: c, eye: null })) placed++; if (++i % 100 === 0) await new Promise((ok) => setTimeout(ok, 0)) }
@@ -450,7 +506,7 @@ for (const [w, h, touch] of SIZES) {
       if (most === 'none') { await page.evaluate(() => { const Q = m.quarry.useQuarry; Q.setState({ drops: [], version: Q.getState().version + 1 }) }); await page.waitForTimeout(1500) }
       const before = await spent()
       const r = await page.evaluate(async (most) => {
-        const Q = m.quarry.useQuarry, s = m.terrain.terrainSession, taken = m.q.blastCells(window.cell(12, best.y - 6, 16), { side: 14, far: [1, 1, 1] }).map((at, i) => ({ at, carry: 1 + ((at[0] + at[1]) % 3 + 3) % 3, i }))
+        const Q = m.quarry.useQuarry, s = m.terrain.terrainSession, taken = m.q.blastCells(window.cell(12, best.y - 6, 16), { side: 15 }).map((at, i) => ({ at, carry: 1 + ((at[0] + at[1]) % 3 + 3) % 3, i }))
         const { drops } = most === 'none' ? { drops: [] } : m.q.blastDrops(taken, s.world.origin, s.plane, Date.now(), most === 'merged' ? undefined : 1e9)
         const t0 = performance.now()
         Q.setState({ drops, version: Q.getState().version + 1 })

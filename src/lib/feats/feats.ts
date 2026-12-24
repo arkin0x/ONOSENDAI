@@ -23,9 +23,16 @@
  * streak broken). Every feat is checked every time, so a player whose lifetime numbers already pass a tier has it at
  * the first check.
  *
- * THIS RECORD'S NUMBERS are kept per identity on this device and never published. Two copies of one identity's record
- * (two tabs) become one by the HIGHER value of each number, never their sum (mergeFeats). MINING's numbers follow the
- * player between devices as they always did (lib/miningRecord.ts).
+ * THIS RECORD'S NUMBERS are kept per identity on this device. Two copies of one identity's record (two tabs) become
+ * one by the HIGHER value of each number, never their sum (mergeFeats). MINING's numbers follow the player between
+ * devices as they always did (lib/miningRecord.ts).
+ *
+ * BETWEEN DEVICES the numbers ride in MINING's sealed record (ridersOf), written only when that record is written
+ * anyway: the two counts (charges gone off, chunks swept) as this device's own counters there, which only it raises
+ * and which add up across devices as MINING's do; the bests (the longest run, the double find, the most carried, the
+ * longest chain) among its bests, where the larger stands. Where DEMOLITION starts is per device, beside its counts. A client that does not know
+ * these names carries them through untouched (lib/miningRecord.ts: unknown counters and bests are kept and merged by
+ * the larger). The run as it stands and which chunks were swept stay on the device.
  *
  * NOT CLAIMABLE YET: nothing here is sent anywhere, and there is no CLAIM. Only CHAIN could be checked by an issuer.
  */
@@ -85,7 +92,7 @@ const stat = (f: FeatFacts, name: string): number => f.stats[name] ?? 0
 
 /** The feats, in the order BADGES lists them. */
 export const FEATS: readonly Feat[] = [
-  { id: 'clean-sweep', title: 'CLEAN SWEEP', goal: 'Mine every block out of a chunk.', tiers: [1, 5, 25], value: (f) => f.n.sweeps },
+  { id: 'clean-sweep', title: 'CLEAN SWEEP', goal: 'Mine every block out of a chunk.', tiers: [1, 5, 25], value: (f) => f.n.sweeps + (f.elsewhere?.sweeps ?? 0) },
   { id: 'double-find', title: 'DOUBLE FIND', goal: 'Survey a chunk that holds different rare blocks.', tiers: [2, 3], value: (f) => f.n.double },
   { id: 'salvo', title: 'SALVO', goal: 'Launch missiles.', tiers: [100, 1000, 10000, 100000], value: (f) => stat(f, 'missiles') },
   { id: 'compiled', title: 'COMPILED', goal: 'Compile blueprints.', tiers: [10, 100, 1000], value: (f) => stat(f, 'compiles') },
@@ -122,6 +129,12 @@ export interface FeatProgress {
   earned: Readonly<Record<string, number>>
   /** When BADGES was last seen: a tier earned after it puts the dot on the Bag's BADGES button. */
   seen: number
+  /**
+   * The device id in MINING's record that this device's own counts (`blasts`, `sweeps`, `blast0`, `begun`, `swept`)
+   * are written under (ridersOf). Absent until first written. When MINING gives this device a new id, the old id's
+   * counts are still in the record and are added from there, so here they start again (onDevice).
+   */
+  dev?: string
 }
 
 export const NO_FEATS: FeatProgress = { n: NO_NUMBERS, runAt: 0, begun: false, swept: [], earned: {}, seen: 0 }
@@ -200,19 +213,83 @@ export function withMarks(p: FeatProgress, now: { carried: number; chain: number
   return { ...p, n: { ...p.n, hoard, chain } }
 }
 
+const count = (x: unknown): number => (typeof x === 'number' && Number.isFinite(x) && x > 0 ? x : 0)
+
+// -- between devices: the names in MINING's record -----------------------------------
+
 /**
- * What the player's other devices add: for DEMOLITION, the Quarry Charges each of them placed (MINING's own counter,
- * per device). Each device's start is its own charges only, so two devices never count the same charge.
+ * This device's own counters in MINING's record: a charge gone off, a chunk swept, and where its DEMOLITION starts
+ * (`from`: the start plus one, so a start of 0 is still written; set once). Only this device raises them. The start
+ * is per device, from that device's own charges, so no order of release or sync lets two devices count one charge.
  */
+export const RIDE_COUNTS = { blasts: 'blasts', sweeps: 'sweeps', from: 'blastFrom' } as const
+/** The bests in MINING's record, where the larger stands. */
+export const RIDE_BESTS = { run: 'featRun', double: 'featDouble', hoard: 'featHoard', chain: 'featChain' } as const
+
+/** What rides in MINING's record for `p`: whole numbers, a zero left out. */
+export function ridersOf(p: FeatProgress): { c: Record<string, number>; best: Record<string, number> } {
+  const c: Record<string, number> = {}
+  const best: Record<string, number> = {}
+  const put = (o: Record<string, number>, name: string, n: number): void => { const v = Math.floor(n); if (Number.isSafeInteger(v) && v > 0) o[name] = v }
+  put(c, RIDE_COUNTS.blasts, p.n.blasts)
+  put(c, RIDE_COUNTS.sweeps, p.n.sweeps)
+  put(best, RIDE_BESTS.run, p.n.bestRun)
+  put(best, RIDE_BESTS.double, p.n.double)
+  put(best, RIDE_BESTS.hoard, p.n.hoard)
+  put(best, RIDE_BESTS.chain, p.n.chain)
+  if (p.begun) put(c, RIDE_COUNTS.from, p.n.blast0 + 1)
+  return { c, best }
+}
+
+/**
+ * `p` with what MINING's record holds read in, each by the higher value: the bests (from any device), and this
+ * device's own two counts as the record has them (`own`), so a device whose FEATS record was lost counts on from what
+ * it had written. The same object back when nothing is higher.
+ */
+export function adoptRiders(p: FeatProgress, best: Readonly<Record<string, number | undefined>>, own: Readonly<Record<string, number | undefined>> = {}): FeatProgress {
+  const at = (o: Readonly<Record<string, number | undefined>>, name: string): number => count(o[name])
+  const n: FeatNumbers = {
+    ...p.n,
+    bestRun: Math.max(p.n.bestRun, at(best, RIDE_BESTS.run)),
+    double: Math.max(p.n.double, at(best, RIDE_BESTS.double)),
+    hoard: Math.max(p.n.hoard, at(best, RIDE_BESTS.hoard)),
+    chain: Math.max(p.n.chain, at(best, RIDE_BESTS.chain)),
+    blasts: Math.max(p.n.blasts, at(own, RIDE_COUNTS.blasts)),
+    sweeps: Math.max(p.n.sweeps, at(own, RIDE_COUNTS.sweeps)),
+  }
+  const from = at(own, RIDE_COUNTS.from)
+  const begun = p.begun || from > 0
+  if (from > 0) n.blast0 = p.begun ? Math.max(p.n.blast0, from - 1) : from - 1
+  const same = begun === p.begun && (Object.keys(n) as Array<keyof FeatNumbers>).every((k) => n[k] === p.n[k])
+  return same ? p : { ...p, begun, n }
+}
+
+/**
+ * `p` as the record of the device MINING knows as `device`: marked with it the first time; and when it was another
+ * id's, this device's own counts start again (the old id's are still in MINING's record and are added from there as
+ * another device's, so keeping them here would count them twice, for good). Bests and tiers stay.
+ */
+export function onDevice(p: FeatProgress, device: string): FeatProgress {
+  if (!device || p.dev === device) return p
+  if (!p.dev) return { ...p, dev: device }
+  return { ...p, dev: device, begun: false, swept: [], n: { ...p.n, blasts: 0, sweeps: 0, blast0: 0 } }
+}
+
+/** What the player's other devices counted: every device's two counts in MINING's record but `ownId`'s. */
 export function elsewhereOf(devices: Readonly<Record<string, { c: Readonly<Record<string, number | undefined>> }>>, ownId: string): { blasts: number; sweeps: number } {
   let blasts = 0
-  for (const [id, d] of Object.entries(devices)) if (id !== ownId) blasts += count(d.c.charges)
-  return { blasts, sweeps: 0 }
+  let sweeps = 0
+  for (const [id, d] of Object.entries(devices)) {
+    if (id === ownId) continue
+    // A device that counts its own: its start and what went off since. One that does not yet: the charges it placed.
+    const from = count(d.c[RIDE_COUNTS.from])
+    blasts += from > 0 ? from - 1 + count(d.c[RIDE_COUNTS.blasts]) : count(d.c.charges)
+    sweeps += count(d.c[RIDE_COUNTS.sweeps])
+  }
+  return { blasts, sweeps }
 }
 
 // -- kept, read back, merged -----------------------------------------------------
-
-const count = (x: unknown): number => (typeof x === 'number' && Number.isFinite(x) && x > 0 ? x : 0)
 
 /** A stored record read back: anything not in its shape is read as nothing, and unknown fields are dropped. */
 export function readFeats(raw: string | null): FeatProgress {
@@ -227,12 +304,13 @@ export function readFeats(raw: string | null): FeatProgress {
   const earned: Record<string, number> = {}
   if (o.earned && typeof o.earned === 'object') for (const [k, t] of Object.entries(o.earned as Record<string, unknown>)) if (count(t) > 0) earned[k] = Math.floor(count(t))
   const swept = Array.isArray(o.swept) ? [...new Set(o.swept.filter((s): s is string => typeof s === 'string' && s.length > 0 && s.length <= 64))].slice(-MAX_SWEPT) : []
-  return { n, runAt: count(o.runAt), begun: o.begun === true, swept, earned, seen: Math.floor(count(o.seen)) }
+  const dev = typeof o.dev === 'string' && /^[0-9a-f]{16}$/.test(o.dev) ? { dev: o.dev } : {}
+  return { n, runAt: count(o.runAt), begun: o.begun === true, swept, earned, seen: Math.floor(count(o.seen)), ...dev }
 }
 
 /** A record as it is stored. */
 export function writeFeats(p: FeatProgress): string {
-  return JSON.stringify({ v: 1, n: p.n, runAt: p.runAt, begun: p.begun, swept: p.swept, earned: p.earned, seen: p.seen })
+  return JSON.stringify({ v: 1, n: p.n, runAt: p.runAt, begun: p.begun, swept: p.swept, earned: p.earned, seen: p.seen, ...(p.dev ? { dev: p.dev } : {}) })
 }
 
 /**
@@ -240,7 +318,14 @@ export function writeFeats(p: FeatProgress): string {
  * never the sum; the run as it stands from whichever changed it last; every swept chunk of either; every tier earned in
  * either, at the earlier time; the later panel view.
  */
-export function mergeFeats(a: FeatProgress, b: FeatProgress): FeatProgress {
+export function mergeFeats(a: FeatProgress, b: FeatProgress, own = ''): FeatProgress {
+  // Two copies written under different device ids: this device's own counts are not one number seen twice. Those of
+  // the copy under this device's id now (`own`) stand, or the first's; everything else merges as ever.
+  if (a.dev && b.dev && a.dev !== b.dev) {
+    const [mine, other] = b.dev === own ? [b, a] : [a, b]
+    return mergeFeats(mine, onDevice(other, mine.dev!), own)
+  }
+  const dev = a.dev ?? b.dev
   const n: FeatNumbers = { ...NO_NUMBERS }
   for (const k of Object.keys(NO_NUMBERS) as Array<keyof FeatNumbers>) n[k] = Math.max(a.n[k], b.n[k])
   n.run = a.runAt >= b.runAt ? a.n.run : b.n.run
@@ -249,5 +334,5 @@ export function mergeFeats(a: FeatProgress, b: FeatProgress): FeatProgress {
   n.sweeps = Math.max(n.sweeps, swept.length)
   const earned: Record<string, number> = { ...a.earned }
   for (const [k, t] of Object.entries(b.earned)) earned[k] = earned[k] === undefined ? t : Math.min(earned[k], t)
-  return { n, runAt: Math.max(a.runAt, b.runAt), begun: a.begun || b.begun, swept, earned, seen: Math.max(a.seen, b.seen) }
+  return { n, runAt: Math.max(a.runAt, b.runAt), begun: a.begun || b.begun, swept, earned, seen: Math.max(a.seen, b.seen), ...(dev ? { dev } : {}) }
 }

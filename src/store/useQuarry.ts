@@ -35,17 +35,18 @@
  */
 
 import { create } from 'zustand'
-import { blastReady, fieldLoaded, headNow, offsetOf, syncTerrain, terrainSession, useTerrain, type TerrainSession } from './useTerrain'
+import { blastReady, fieldLoaded, headNow, offsetOf, syncTerrain, terrainSession, alreadyTaken, lateTaken, putBagRight, useTerrain, type TerrainSession } from './useTerrain'
 import { quarryHooks } from './quarryHooks'
 import { useCyberspace } from './useCyberspace'
 import { useSmashFx } from './useSmashFx'
-import { addCharge, addDrops, carriedInto, carryDrops, floatOldReturns, holdReturns, keepReturns, landDrops, letGoDrops, letGoReturns, openTerrainDb, readCharges, readDrops, removeDrops, takeCharge } from '../lib/terrain/terrainDb'
+import { addCharge, addDrops, carriedInto, carryDrops, floatOldReturns, holdReturns, keepReturns, landDrops, letGoDrops, letGoReturns, openTerrainDb, putReturns, readCharges, readDrops, removeDrops, takeCharge } from '../lib/terrain/terrainDb'
 import { BLAST_HALF, FUSE_BEEPS, FUSE_MS, HOME_RADIUS, JOIN_REACH, RESTORE_GRACE_MS, bodyAt, blastCells, cellKey, dropBlocks, dropPlace, exactOffset, homeDistance, joinDrops, joinNear, keptStale, makeDrop, salvagedCells, stepCells, tidyDrops, tidyKeptCharges, type Drop, type KeptCharge, type Spot } from '../lib/terrain/quarry'
 import { blastSound, fuseBeeps, pickupSound } from '../lib/blueprint/smashSound'
 import { sfx } from '../lib/sfx'
 import { RARE_TIERS, rareTierOf } from '../lib/sfxFiles'
 import { noteMining } from './miningStats'
 import { noteInventory } from './inventorySync'
+import { holdName, letGoOf, namesTell } from '../lib/claimRow'
 import type { Inventory } from '../lib/terrain/terrainDb'
 
 /** One charge burning: where it stands in cyberspace, whose it is, and when it was placed. */
@@ -263,7 +264,7 @@ let turns = 0
  * none (storage opened too late for it, or could not be read then). Those run one after another, and anything asked
  * while one waits runs after it: a pickup never comes before the write of what it picks up.
  */
-function withDb<T>(owner: string, f: (db: IDBDatabase) => Promise<T>): Promise<T> {
+export function withDb<T>(owner: string, f: (db: IDBDatabase) => Promise<T>): Promise<T> {
   const db = dbOf(owner)
   if (db && !turns) return f(db)
   turns++
@@ -289,17 +290,62 @@ function showDrops(owner: string, found: readonly Drop[]): void {
   collectWhereYouAre(null)
 }
 
+/**
+ * Drops of blocks another tab of this device had taken first, gone again: that tab has them (useTerrain.ts alreadyTaken).
+ * Picked up already, or joined to another drop, their blocks go out of the bag instead.
+ */
+export function takeBack(s: TerrainSession, drops: readonly Drop[]): void {
+  if (!drops.length) return
+  const st = useQuarry.getState()
+  const floating = new Set(st.owner === s.owner ? st.drops : [])
+  const here = drops.filter((d) => floating.has(d)), gone = drops.filter((d) => !floating.has(d) && !d.test)
+  if (here.length) {
+    const away = new Set(here)
+    useQuarry.setState({ drops: st.drops.filter((d) => !away.has(d)), version: st.version + 1 })
+    forgetDrops(s.owner, here)
+  }
+  const by = new Map<number, number>()
+  for (const d of gone) by.set(d.id, (by.get(d.id) ?? 0) + dropBlocks(d))
+  putBagRight(s, by)
+}
+/** The drops a blast or a strike left, `places` where in `taken` each comes from: those another tab was first at taken back. */
+export function takeBackTaken(s: TerrainSession, taken: object, drops: readonly Drop[], places: readonly number[]): void {
+  const back = (no: (place: number) => boolean): void => takeBack(s, drops.filter((_, i) => no(places[i])))
+  void alreadyTaken(taken)?.then((no) => {
+    if (no.size) back((p) => no.has(p))
+    lateTaken(taken, (at) => back((p) => p === at))
+  })
+}
+
 /* ---- What a smash brings back (Salvage: lib/blueprint/smashRun.ts) ---- */
 
 /** A smash's returns waiting for its answer: whose, what, and whether they are written down. */
-export interface HeldReturns { owner: string; key: string; drops: Drop[]; saved: boolean; beat: ReturnType<typeof setInterval> }
+export interface HeldReturns {
+  owner: string
+  key: string
+  drops: Drop[]
+  saved: boolean
+  beat: ReturnType<typeof setInterval>
+  /** This page holds their name (returnsName), and a free one tells (lib/claimRow.ts). */
+  named: boolean
+  /** The write that takes the blocks away had them in it (writeHeld), the last time it was tried. */
+  put: boolean
+  /** Floated, or forgotten: a write of the blocks tried again only now leaves them out. */
+  over: boolean
+}
 /** The returns this page is working out the answer for, by key. */
 const answering = new Set<string>()
 /** How long returns wait for their answer before another page takes it for never coming (their page closed), ms. */
 export const RETURNS_WAIT_MS = 20_000
+/** The name a page holds while it works out what becomes of these returns: free, that page is gone and nobody waits for them. */
+const returnsName = (key: string): string => `onosendai:returns:${key}`
 
-/** Write a smash's returns down before its answer is known: the page closed meanwhile, they float when it opens again. */
-export function holdBack(owner: string, drops: Drop[]): HeldReturns {
+/**
+ * A smash's returns written down before its answer is known: the page closed meanwhile, they float when it opens again.
+ * They go into the very write that takes the blocks away (writeHeld), whose end is `stored`; a field that stores no
+ * blocks (null) writes them on their own.
+ */
+export function holdBack(owner: string, drops: Drop[], stored: Promise<void> | null): HeldReturns {
   const key = newKey()
   // However late the answer is, no other page takes them for left while this one waits for it.
   // One at a time: with storage gone each takes longer to give up than the next takes to come, and pickups wait behind them.
@@ -309,15 +355,33 @@ export function holdBack(owner: string, drops: Drop[]): HeldReturns {
     asking = true
     void withDb(owner, (db) => keepReturns(db, owner, key, Date.now())).catch(() => { /* asked again */ }).finally(() => { asking = false })
   }, RETURNS_WAIT_MS / 4)
-  const held: HeldReturns = { owner, key, drops, saved: false, beat }
+  const held: HeldReturns = { owner, key, drops, saved: false, beat, named: false, put: false, over: false }
   answering.add(held.key)
-  void withDb(owner, (db) => holdReturns(db, owner, held.key, drops, Date.now())).then(() => { held.saved = true }, () => { /* in memory only */ })
+  void holdName(returnsName(key)).then((ok) => {
+    held.named = ok && namesTell()
+    // A browser gives the name a moment after the blocks' write as a rule: said there now, never before it is held.
+    if (held.named && held.put && !held.over) void withDb(owner, (db) => keepReturns(db, owner, key, Date.now(), true)).catch(() => { /* they wait RETURNS_WAIT_MS */ })
+  })
+  if (stored) void stored.then(() => { held.saved = held.put })
+  else void withDb(owner, (db) => holdReturns(db, owner, held.key, drops, Date.now(), held.named)).then(() => { held.saved = true }, () => { /* in memory only */ })
   return held
+}
+/** Put them in the write that takes their blocks away, as its turn comes (lib/terrain/chunkStore.ts CellEdit `also`). */
+export function writeHeld(meta: IDBObjectStore, held: HeldReturns): void {
+  held.put = !held.over
+  if (held.put) putReturns(meta, held.owner, held.key, held.drops, Date.now(), held.named)
+}
+/** Nothing waits for them on this page any more. */
+function heldDone(held: HeldReturns): void {
+  held.over = true
+  answering.delete(held.key)
+  letGoOf(returnsName(held.key))
 }
 
 /** The answer: it compiled, so nothing comes back. */
 export function forgetReturns(held: HeldReturns): void {
-  const done = (): void => { clearInterval(held.beat); answering.delete(held.key) }
+  held.over = true
+  const done = (): void => { clearInterval(held.beat); heldDone(held) }
   void withDb(held.owner, (db) => letGoReturns(db, held.owner, held.key, held.drops)).then(done, () => {
     // Written down, and storage does not answer now: asked until it does, or they would float after a reload.
     if (held.saved) setTimeout(() => forgetReturns(held), RETURNS_WAIT_MS / 4)
@@ -373,20 +437,40 @@ export function floatReturns(owner: string, drops: Drop[], at: Spot, held?: Held
     const now = terrainSession
     if (useQuarry.getState().owner === owner) useQuarry.setState((q) => ({ drops: [...q.drops.filter((d) => !mine.has(d)), ...joins.filter((_, i) => q.drops.includes(joined[i])).map((j) => j.was)], version: q.version + 1 }))
     if (now?.owner === owner && now.db) floatLeftReturns(now, now.db, true)
-  }).finally(() => { if (held) answering.delete(held.key) })
+  }).finally(() => { if (held) heldDone(held) })
   if (!here) return
   schedulePrune()
   collectWhereYouAre(null)
 }
 
-/** Returns whose page closed before the answer: floated, now for those kept long enough, later for the rest. */
+/** The next look at returns that still wait (floatLeftReturns): one at a time. */
+let nextLook: ReturnType<typeof setTimeout> | undefined
+/**
+ * Returns whose page closed before the answer: floated, now for those whose page is known to be gone (its name is free)
+ * and those kept long enough, later for the rest.
+ */
 function floatLeftReturns(s: TerrainSession, db: IDBDatabase, show: boolean): void {
-  const now = Date.now()
-  void floatOldReturns(db, s.owner, now - RETURNS_WAIT_MS, now, answering).then(({ drops, next }) => {
-    if (terrainSession !== s) return
-    if (show && drops.length) showDrops(s.owner, drops)
-    if (next !== null) setTimeout(() => { if (terrainSession === s && s.db) floatLeftReturns(s, s.db, true) }, Math.max(0, next + RETURNS_WAIT_MS - Date.now()) + 50)
-  }, () => { /* read next time */ })
+  const look = async (left?: ReadonlySet<string>): Promise<void> => {
+    const now = Date.now()
+    const { drops, next, named } = await floatOldReturns(db, s.owner, now - RETURNS_WAIT_MS, now, answering, left)
+    // The first look's are read with the rest of the drops where that read comes after it (fieldReady, below).
+    if ((show || left) && drops.length) showDrops(s.owner, drops)
+    if (!left && named.length && namesTell()) {
+      const free = new Set<string>()
+      try {
+        for (const key of named) if (!answering.has(key) && await holdName(returnsName(key))) free.add(key)
+        if (free.size) { await look(free); return }
+      } finally { for (const key of free) letGoOf(returnsName(key)) }
+    }
+    if (next === null || terrainSession !== s) return
+    clearTimeout(nextLook)
+    nextLook = setTimeout(() => { if (terrainSession === s && s.db) floatLeftReturns(s, s.db, true) }, Math.max(0, next + RETURNS_WAIT_MS - Date.now()) + 50)
+  }
+  void look().catch(() => { /* read next time */ })
+}
+/** A smash another page left was answered (lib/blueprint/smashLeft.ts): what it brings back need not wait for the next look. */
+export function floatAnswered(owner: string): void {
+  if (terrainSession?.owner === owner && terrainSession.db) floatLeftReturns(terrainSession, terrainSession.db, true)
 }
 
 /** Let drops go from storage (evaporated, or found collected), their rows alone. */
@@ -641,7 +725,8 @@ export const useQuarry = create<QuarryState>((set, get) => ({
     // What mining would have carried floats where it was, for the walk to collect.
     const now = Date.now()
     const made: Drop[] = []
-    for (const t of taken) if (t.carry > 0) made.push(makeDrop(o.x + BigInt(t.at[0]), o.y + BigInt(t.at[1]), o.z + BigInt(t.at[2]), s.plane, t.carry, now))
+    const places: number[] = []
+    for (const [i, t] of taken.entries()) if (t.carry > 0) { places.push(i); made.push(makeDrop(o.x + BigInt(t.at[0]), o.y + BigInt(t.at[1]), o.z + BigInt(t.at[2]), s.plane, t.carry, now)) }
     const st = get()
     const drops = st.owner === s.owner ? [...st.drops, ...made] : made
     set({ owner: s.owner, drops, version: st.version + 1, tally: { ...st.tally, quarried: st.tally.quarried + taken.length } })
@@ -651,6 +736,7 @@ export const useQuarry = create<QuarryState>((set, get) => ({
     schedulePrune()
     // Standing in the blast: what is round you now is collected at once.
     collectWhereYouAre(null)
+    takeBackTaken(s, taken, made, places)
   },
 
   collect: (keys) => (keys.size ? take((d) => keys.has(d.key), false) : 0),

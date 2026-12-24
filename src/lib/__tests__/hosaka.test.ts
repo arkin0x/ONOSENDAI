@@ -201,7 +201,7 @@ describe('createHosaka requests', () => {
   it('maps server refusals to HosakaError with the machine code', async () => {
     const { fetch } = scripted({
       'POST /api/v1/hop': () => ({ status: 400, body: { detail: { error: 'height_exceeds_hosaka_cap', hint: 'quote a sidestep' } } }),
-      'GET /api/v1/balance': () => ({ status: 401, body: { detail: 'Authentication failed: Auth event already used' } }),
+      'GET /api/v1/balance': () => ({ status: 401, body: { detail: 'Authentication failed: Invalid event signature' } }),
       'POST /api/v1/sidestep': () => ({ status: 429, body: { detail: { error: 'service_busy', hint: 'retry' } } }),
     })
     const c = createHosaka({ apiUrl: API, sign, fetch })
@@ -213,7 +213,8 @@ describe('createHosaka requests', () => {
 
     const replayed = await rejection(c.balance())
     expect(replayed.status).toBe(401)
-    expect(replayed.message).toBe('Authentication failed: Auth event already used')
+    expect(replayed.message).toBe('Authentication failed: Invalid event signature')
+    expect(replayed.transient).toBe(false)
 
     const busy = await rejection(c.submitSidestep(V1, V2, PREV))
     expect(busy.code).toBe('service_busy')
@@ -303,6 +304,41 @@ describe('polling', () => {
     await vi.advanceTimersByTimeAsync(CLAIM_INTERVAL_MS)
     expect(calls).toHaveLength(2)
     expect((await done).status).toBe('settled')
+  })
+
+  it('a request HOSAKA had already is asked again under a new signature, never taken for a refusal', async () => {
+    let n = 0
+    const { fetch, calls } = scripted({
+      'GET /api/v1/balance': () => (++n < 3 ? { status: 401, body: { detail: 'Authentication failed: Auth event already used' } } : { body: { pubkey: 'p', balance_msats: 7, ledger: [] } }),
+      'POST /api/v1/jobs/j1/start': () => ({ status: 401, body: { detail: 'Authentication failed: Invalid event signature' } }),
+    })
+    const c = createHosaka({ apiUrl: API, sign, fetch })
+    const done = c.balance()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect((await done).balance_msats).toBe(7)
+    expect(calls).toHaveLength(3)
+    // Any other 401 is a refusal: asked once.
+    const err = await rejection(c.startJob('j1'))
+    expect(err.transient).toBe(false)
+    expect(calls).toHaveLength(4)
+  })
+
+  it('a signer that answers with an event it gave before: that one is not sent a second time', async () => {
+    let old: Awaited<ReturnType<typeof sign>> | null = null
+    const stuck: typeof sign = async (t) => (old ??= await sign(t))
+    const { fetch, calls } = scripted({ 'GET /api/v1/balance': () => ({ body: { pubkey: 'p', balance_msats: 7, ledger: [] } }) })
+    const c = createHosaka({ apiUrl: API, sign: stuck, fetch })
+    await c.balance()
+    expect((await rejection(c.balance())).code).toBe('sign_failed')
+    expect(calls).toHaveLength(1)
+  })
+
+  it('past the invoice\'s time by this device\'s clock, a payment HOSAKA still calls pending is not called over', async () => {
+    const { fetch } = scripted({ 'POST /api/v1/deposit/d1/claim': () => ({ body: pending }) })
+    const c = createHosaka({ apiUrl: API, sign, fetch })
+    const done = c.waitForDeposit('d1', { expiresAt: Math.floor(Date.now() / 1000) - 3600 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect((await done).status).toBe('pending')
   })
 
   it('an abort stops a claim poll with code aborted', async () => {

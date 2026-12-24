@@ -3,8 +3,8 @@
  * (terrain/AirStepper.tsx): its slot is always there, hidden while no ghost
  * belongs, so nothing round it moves; while the ghost shows, − and + move it
  * a block nearer or farther, stopping at the ends; a tap on the number turns
- * air placing off (an eye struck through, − and + dimmed and dead) and the
- * next on again (owner, 2026-11-27), Enter and Space too, never twice for one
+ * air placing off (an eye struck through, − and + dimmed) and the next,
+ * anywhere on it, on again (owner, 2026-11-27 and 2026-12-23), Enter and Space too, never twice for one
  * tap, and no letter key (H is HOP's); and the tools stand two by two on every
  * screen, the stepper under PLACE and SURVEY under SMASH.
  */
@@ -49,12 +49,12 @@ describe('the ghost block\'s distance', () => {
     await tap(btn(m.all(), 'Farther'))
     expect(useAirPlace.getState().distance).toBe(AIR_DEFAULT + 1)
     expect(m.says(String(AIR_DEFAULT + 1))).toBe(true)
-    for (let i = 0; i < 10 && !btn(m.all(), 'Farther').props.disabled; i++) await tap(btn(m.all(), 'Farther'))
+    for (let i = 0; i < 10 && !btn(m.all(), 'Farther').props['aria-disabled']; i++) await tap(btn(m.all(), 'Farther'))
     expect(useAirPlace.getState().distance).toBe(AIR_MAX)
-    expect(btn(m.all(), 'Farther').props.disabled).toBe(true)
-    for (let i = 0; i < 10 && !btn(m.all(), 'Nearer').props.disabled; i++) await tap(btn(m.all(), 'Nearer'))
+    expect(btn(m.all(), 'Farther').props['aria-disabled']).toBe(true)
+    for (let i = 0; i < 10 && !btn(m.all(), 'Nearer').props['aria-disabled']; i++) await tap(btn(m.all(), 'Nearer'))
     expect(useAirPlace.getState().distance).toBe(AIR_MIN)
-    expect(btn(m.all(), 'Nearer').props.disabled).toBe(true)
+    expect(btn(m.all(), 'Nearer').props['aria-disabled']).toBe(true)
     await m.unmount()
   })
 
@@ -106,7 +106,7 @@ describe('the ghost block\'s distance', () => {
     expect(css).toMatch(/@media \(hover: hover\) and \(pointer: fine\) and \(max-height: 520px\) \{\s*\.terrain-air__hint \{ display: none; \}/)
   })
 
-  it('a tap on the number turns air placing off: an eye struck through over the number, − and + dimmed and dead', async () => {
+  it('a tap on the number turns air placing off: an eye struck through over the number, − and + dimmed', async () => {
     useAirPlace.setState({ ghost: 'ok', distance: 4 })
     const m = await mount(createElement(AirStepper))
     expect(middle(m.all()).props['aria-pressed']).toBe(true)
@@ -121,12 +121,8 @@ describe('the ghost block\'s distance', () => {
     expect(m.all().some((h) => h.props['data-icon'] === 'eye-off')).toBe(true)
     const struck = m.all().find((h) => h.type === 's')!
     expect(textOf(struck)).toBe('4')
-    expect(btn(m.all(), 'Nearer').props.disabled).toBe(true)
-    expect(btn(m.all(), 'Farther').props.disabled).toBe(true)
-    // − and + do nothing while off, even pressed.
-    await tap(btn(m.all(), 'Farther'))
-    expect(useAirPlace.getState().distance).toBe(4)
-    expect(airPlacing()).toBe(false)
+    expect(btn(m.all(), 'Nearer').props['aria-disabled']).toBe(true)
+    expect(btn(m.all(), 'Farther').props['aria-disabled']).toBe(true)
     // No wheel hint while off (the wheel leaves the distance alone), and no key offered: the number is the way back.
     const hint = m.all().find((h) => h.props.className === 'terrain-air__hint')!
     expect(textOf(hint)).toBe('')
@@ -137,7 +133,47 @@ describe('the ghost block\'s distance', () => {
     useAirPlace.setState({ ghost: 'ok' })
     await settled()
     expect(m.says('4')).toBe(true)
-    expect(btn(m.all(), 'Farther').props.disabled).toBe(false)
+    expect(btn(m.all(), 'Farther').props['aria-disabled']).toBe(false)
+    await m.unmount()
+  })
+
+  it('off, a touch anywhere on it turns it on, once, the distance as it was: − and +, at an end too, and the cut corners', async () => {
+    const slot = { getBoundingClientRect: () => ({ left: 100, width: 132 }) }
+    const at = (x: number) => ({ clientX: x, currentTarget: slot, preventDefault: () => {}, stopPropagation: () => {} })
+    const corner = async (m: Awaited<ReturnType<typeof mount>>, x: number): Promise<void> => {
+      ;(slotOf(m.all()).props.onPointerDown as (e: unknown) => void)(at(x))
+      await settled()
+    }
+    for (const distance of [AIR_MIN, 4, AIR_MAX]) {
+      for (const where of ['Nearer', 'middle', 'Farther', 'top left', 'bottom right']) {
+        setAirPlacing(false)
+        useAirPlace.setState({ ghost: 'hidden', distance })
+        const m = await mount(createElement(AirStepper))
+        if (where === 'top left') await corner(m, 101)
+        else if (where === 'bottom right') await corner(m, 231)
+        else {
+          const b = where === 'middle' ? middle(m.all()) : btn(m.all(), where)
+          // A disabled button swallows the touch.
+          expect(b.props.disabled, where).toBe(false)
+          let stopped = false
+          ;(b.props.onPointerDown as (e: unknown) => void)({ preventDefault: () => {}, stopPropagation: () => { stopped = true } })
+          await settled()
+          // The slot under it never hears it: once, not twice.
+          expect(stopped, where).toBe(true)
+        }
+        expect(airPlacing(), `${where} at ${distance}`).toBe(true)
+        expect(useAirPlace.getState().distance, `${where} at ${distance}`).toBe(distance)
+        await m.unmount()
+      }
+    }
+    // On, the corners are − and +.
+    useAirPlace.setState({ ghost: 'ok', distance: 4 })
+    const m = await mount(createElement(AirStepper))
+    await corner(m, 101)
+    expect(useAirPlace.getState().distance).toBe(3)
+    await corner(m, 231)
+    expect(useAirPlace.getState().distance).toBe(4)
+    expect(airPlacing()).toBe(true)
     await m.unmount()
   })
 

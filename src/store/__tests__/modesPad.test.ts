@@ -59,7 +59,7 @@ import { useScan } from '../useScan'
 import { useTutorial } from '../useTutorial'
 import { useTv } from '../useTv'
 import { currentPadMode, cycleMode, pressSecond, watchLastRing } from '../padMode'
-import { modeRoles, resetModes, setModeOn, updateModes, useModes, type ModeId, type ModeSettings } from '../modeOrder'
+import { useTeachingList, modeRoles, resetModes, setModeOn, updateModes, useModes, type ModeId, type ModeSettings } from '../modeOrder'
 import { applyStartMode, headSettled, untouchedStart, worldSettled } from '../startMode'
 import { stopSpectating } from '../../lib/spectator'
 import { applyArrivalMode } from '../arrivalMode'
@@ -92,7 +92,7 @@ beforeEach(async () => {
   S().clearFocus()
   useTutorial.setState({ active: false })
   useTv.setState({ on: false })
-  useNewcomer.setState({ record: { seen: [] } })
+  useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false })
   await placeSpawn()
   S().cancel()
   useCyberspace.setState({ scaleExp: 0 })
@@ -184,7 +184,7 @@ describe('the mode the app starts in', () => {
 describe('the newcomer view', () => {
   it('keeps the default ring and WALK as the second button, whatever the list says', () => {
     setList(['build', 'walk', 'scan', 'view', 'hop'], ['view'])
-    useNewcomer.setState({ record: { stage: 'newcomer', seen: [] } })
+    useNewcomer.setState({ record: { stage: 'newcomer', seen: [] } }); useTeachingList.setState({ on: true })
     expect(modeRoles()).toEqual({ start: 'hop', second: 'walk', ring: ['hop', 'view', 'build', 'scan'] })
     for (const mode of ['view', 'build', 'scan', 'hop'] as const) {
       cycleMode()
@@ -199,7 +199,7 @@ describe('the newcomer view', () => {
 
 describe('never stuck, on the teaching list (rewritten, review of #1093)', () => {
   it('WALK will not open in hyperspace transit: the second button leaves the pad where it was, and the ring goes on', () => {
-    useNewcomer.setState({ record: { stage: 'newcomer', seen: [] } })
+    useNewcomer.setState({ record: { stage: 'newcomer', seen: [] } }); useTeachingList.setState({ on: true })
     expect(modeRoles().second).toBe('walk')
     cycleMode()
     expect(currentPadMode()).toBe('view')

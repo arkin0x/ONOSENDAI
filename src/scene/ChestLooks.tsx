@@ -37,7 +37,9 @@ import { hidesThing } from '../lib/muteList'
 import { useInventory } from '../store/useInventory'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import { MelodyLight } from './MelodyLight'
-import { LookMark, type LookFrame } from './LookMark'
+import { LookMark, lookBounds, type LookFrame } from './LookMark'
+import { FinishChestBox } from './FinishChestBox'
+import { useTutorialStage } from '../tutorial/director'
 import { sameBox, samePose } from './WorldShards'
 import { placedPose } from '../lib/pose'
 import { trueScale } from '../lib/itemModel'
@@ -125,6 +127,7 @@ export function ChestLooks({ axes }: { axes: ViewAxes }): JSX.Element | null {
   // what you hold would float out for a moment after an identity switch.
   const itemsReady = useInventory((s) => s.owner === me && s.storage !== 'loading')
   const still = useReducedMotion()
+  const finishChest = useTutorialStage((s) => s.stage?.ids.finishChest ?? null)
   // Whom you follow decides what a look's placed objects may spend.
   const follows = useSyncExternalStore(onFollows, followsVersion)
   // A sealed look landing (DECK-0004 §3.6): the chest drawn without it until then is drawn with it now.
@@ -200,7 +203,8 @@ export function ChestLooks({ axes }: { axes: ViewAxes }): JSX.Element | null {
             {({ dim }) => (
               <>
                 <LookBody look={w.look} opened={w.opened} ceremony={ceremony} loot={w.loot} frame={w.frame} dim={dim} still={still} />
-                <MelodyLight id={w.key} />
+                <MelodyLight id={w.key} foot={lookBounds(w.look.closed).min[1]} head={lookBounds(w.look.closed).max[1]} />
+                {w.key === finishChest && <FinishChestBox bounds={[w.look.closed, ...(model ? [model] : [])].map(lookBounds)} loot={loot ? { top: LOOT_TOP, side: (w.loot.length * LOOT_SIDE) / 2 + LOOT_SIDE } : { top: 0, side: 0 }} />}
               </>
             )}
           </LookMark>

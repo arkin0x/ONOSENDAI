@@ -109,6 +109,7 @@ import { mainReachable, notePadMode, pressView, recallsBehind, toggleScanVisor, 
 import { HOP_HOLD_EASE, HOP_HOLD_MS, liftHopHold, pressHopHold, useHopHold } from '../store/hopHold'
 import { mainPlacing } from '../store/mainPlace'
 import { toggleRoutePlan, useRoutePlan } from '../store/routePlan'
+import { useRideNow } from '../store/rideScreen'
 import { busyLabel, hopLinedUp, samePosition, useCyberspace, walkBusyLabel, shownProof, shownPlan } from '../store/useCyberspace'
 import type { MoveName } from '../lib/moves'
 import { MAX_SCALE_EXP } from '../lib/space'
@@ -131,6 +132,9 @@ import { useCover, useGuard, type GuardFolds } from '../hooks/useCover'
 import { VIEW_PAD_KEYS, cursorMoveKeys } from './cursorMoves'
 import { stepCursor } from '../store/cursorStep'
 import { WalkStickHome, WalkStickZone } from './WalkStick'
+import { ShipThrottle } from './ShipThrottle'
+import { ShipRefuel } from './ShipRefuel'
+import { useShip } from '../store/useShip'
 import { useFingerInput } from '../hooks/useFingerInput'
 import { regionAtOriginalSize, toggleRegion, useRegion } from '../store/useRegion'
 import { holdEnd, holdEndAll, holdStart } from '../store/walkHold'
@@ -412,6 +416,8 @@ export function TouchControls(): JSX.Element {
   const finger = useFingerInput()
   // The stick held: its resting ring steps back (hud/WalkStick.tsx).
   const [stickHeld, setStickHeld] = useState(false)
+  // In a ship the throttle stands where the stick does (hud/ShipThrottle.tsx).
+  const seated = useShip((st) => st.seated !== null)
   const building = useBuilder((s) => s.active)
   // A placing session past the tour (store/placeSession.ts): the Builder works under the cards, but the pad is VIEW's.
   const placing = useBuilder((s) => s.active && s.quiet)
@@ -484,7 +490,10 @@ export function TouchControls(): JSX.Element {
   const modeKey = (m: PadMode): { 'data-key'?: string } => { const k = modeInfo(m).key; return k ? { 'data-key': k } : {} }
   const opsUp = home || viewing || (building && !spectating)
 
-  const computing = proof.status === 'computing'
+  // Mid-ride (store/rideScreen.ts) the proof running is the ride's, HOSAKA's included: its CANCEL is its bar's,
+  // two presses (hud/HyperspaceBar.tsx), so nothing here shows STOP for it; and nothing here moves you (HOP HERE, ROUTE).
+  const rideOn = useRideNow()
+  const computing = proof.status === 'computing' && !rideOn
   const armed = !(position.x === cursor.x && position.y === cursor.y && position.z === cursor.z)
   // RECALL's slot (arkinox, 2026-11-12; store/padMode.ts): WALK, dim, with
   // the cursor on your avatar and nothing under way, in HOP, VIEW (not over a
@@ -648,7 +657,7 @@ export function TouchControls(): JSX.Element {
   // is GO (store/followView.ts). A placement's cards keep the rule above.
   const touring = useDemo((s) => s.active)
   const recallInViewSlot = viewFromMain && !walking && (!cursorHome || (!building && !touring && recallsBehind()))
-  const stopInView = !recallInViewSlot && (computing || stopping || !resting || (regionActive && regionGrown))
+  const stopInView = !recallInViewSlot && (computing || stopping || (!resting && !rideOn) || (regionActive && regionGrown))
   const viewOnButton = (
     <button
       key="mode-view"
@@ -663,7 +672,7 @@ export function TouchControls(): JSX.Element {
       {...noCallout}
       onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressView() }}
     >{/* In MAIN's GO button's slot (terrain/TerrainDock.tsx DockView), lit in VIEW's yellow: the eye, the word, the boxed V. */}
-      {viewDock && !plain ? <><Eye size={16} strokeWidth={2} aria-hidden /><span className="touchops__word">VIEW</span><Key desktop>V</Key></> : say('VIEW', plain)}</button>
+      {viewDock ? <><Eye size={16} strokeWidth={2} aria-hidden /><span className="touchops__word">VIEW</span><Key desktop>V</Key></> : say('VIEW', plain)}</button>
   )
   // HOP HERE (owner, 2026-12-03: "Hop mode shouldn't be a separate mode. It should just be the current view mode, but
   // there's a commit button to travel to where that view cursor is"; PROPOSAL-v2.md 2.1, a press and hold): where
@@ -676,7 +685,7 @@ export function TouchControls(): JSX.Element {
   // instruction word anywhere). One signal picks between them (the last input, hooks/useFingerInput.ts), never a media
   // query, so an iPad with a trackpad shows the key and exactly one of the two always shows. Held, a bar along its foot fills over the hold (HOP_HOLD_MS, the panel's
   // own ease), as MAIN's SURVEY and SMASH fill theirs.
-  const hopInView = viewing && !building && !scanning && !spectating
+  const hopInView = viewing && !building && !scanning && !spectating && !rideOn
   // Lined up: the cursor off your avatar, or on it in the other plane (a plane switch: the view turned with P hops to
   // the plane it shows, store/useCyberspace.ts hopPlane).
   const hopArmed = useCyberspace(hopLinedUp)
@@ -795,7 +804,7 @@ export function TouchControls(): JSX.Element {
         recall()
       }}
     >
-      {viewDock && !plain && !walking
+      {viewDock && !walking
         // On VIEW's row, one column wide (MAIN's STOP column): its icon and its key, as BAG and the star beside it
         // show theirs; the word stays for a screen reader (review of #1133). In VIEW's slot, VIEW's face: the icon at
         // the eye's size, the word and the key.
@@ -805,7 +814,7 @@ export function TouchControls(): JSX.Element {
         : withKey(computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : say('RECALL', plain), 'X')}
       {/* Its key boxed, as MAIN prints keys (terrain/TerrainKey.tsx), on VIEW's row with a mouse; unseen in its place
           while X is the 2^x's (is-keyless), so the icon and the word never move. */}
-      {viewDock && !plain && !walking && <Key desktop>X</Key>}
+      {viewDock && !walking && <Key desktop>X</Key>}
     </button>
   )
 
@@ -880,7 +889,7 @@ export function TouchControls(): JSX.Element {
                 (useRegion toggleRegion; owner, 2026-11-13). */}
             {viewing && !building && !scanning && (
               <button
-                className={`touchpad__key touchpad__key--region${plated ? ' chamfered' : ''}${regionActive ? ' is-on' : ''}${veil('pad.modes')}`}
+                className={`touchpad__key touchpad__key--region${plated ? ' chamfered' : ''}${regionActive ? ' is-on' : ''}${veil('pad.jumps')}`}
                 title="Region: pick a region for a private speakeasy"
                 aria-label="Region selector"
                 aria-pressed={regionActive}
@@ -899,7 +908,7 @@ export function TouchControls(): JSX.Element {
           </>
         )}
         {/* WALK's left: the stick's resting place, or W A S D with a mouse or keys (hud/WalkStick.tsx). */}
-        {walking && atHead && <span className={`walkstick-slot${veil('pad.arrows')}`}><WalkStickHome finger={finger} held={stickHeld} terrain={terrainOn} /></span>}
+        {walking && atHead && <span className={`walkstick-slot${veil('pad.arrows')}`}>{seated ? <><ShipThrottle finger={finger} terrain={terrainOn} />{finger && <ShipRefuel />}</> : <WalkStickHome finger={finger} held={stickHeld} terrain={terrainOn} />}</span>}
         {!walking && pad.map(padKey)}
         {/* The hub doubles as the scale readout and its reset: a tap returns
             to 2^0, the finest scale. Hiding the pad lives on the canvas tap,
@@ -918,7 +927,7 @@ export function TouchControls(): JSX.Element {
       {/* The stick's zone: the lower left, under every button, a finger's only (hud/WalkStick.tsx). With the menu
           open on a wide screen it works too (owner, 2026-11-29: "the move joystick doesnt work with the menu open"),
           kept to the scene between the panels (styles.css .walkstick); on a phone the open menu hides the pad and this. */}
-      {walking && atHead && finger && <WalkStickZone terrain={terrainOn} onHeld={setStickHeld} veil={veil('pad.arrows')} onLand={backToLatest} />}
+      {walking && atHead && finger && !seated && <WalkStickZone terrain={terrainOn} onHeld={setStickHeld} veil={veil('pad.arrows')} onLand={backToLatest} />}
 
       {/* WALK's right: JUMP and DOWN, round, on a thumb's arc (owner, 2026-11-28), where they always stood. GRAVITY is
           DOWN's other face now (owner, 2026-12-03: store/downGravity.ts), so the chip that stood under them is gone and
@@ -978,7 +987,7 @@ export function TouchControls(): JSX.Element {
       {nudgeShown && routeButton}
       {hopButton}
 
-      {opsUp && <div ref={opsRef} className={`touchops touchops--mode-${mode}${terrainOn ? ' touchops--terrain' : ''}${plain ? ' touchops--plain' : ''}${viewDock ? ' touchops--viewdock' : ''}`}>
+      {opsUp && <div ref={opsRef} className={`touchops touchops--mode-${mode}${terrainOn ? ' touchops--terrain' : ''}${plain && !viewDock && !terrainOn ? ' touchops--plain' : ''}${viewDock ? ' touchops--viewdock' : ''}`}>
         {/* RECALL is RESET while a grown region is up (store/useRegion.ts): it
             returns the region to the size it had when region mode started.
             With the cursor on your avatar the slot is WALK, dim, and lit in

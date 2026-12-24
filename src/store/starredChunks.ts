@@ -142,6 +142,11 @@ interface StarredState {
   keys: ReadonlySet<string>
   /** The saved chunk being guided to, or null. */
   guide: ChunkGuide | null
+  /**
+   * The saved place set as the HUD TARGET (lib/starred.ts placeKey), or null. There is one target: a chunk's
+   * (`guide.hud`) or a place's, never both; setting one takes the other off (setHudTarget, setPlaceTarget).
+   */
+  place: string | null
   /** The chunk just removed, for UNDO, until `until` (ms). */
   removed: { entry: StarEntry; until: number } | null
   setEnabled: (on: boolean) => void
@@ -158,6 +163,7 @@ export const useStarredChunks = create<StarredState>((set) => ({
   entries: [],
   keys: new Set(),
   guide: null,
+  place: null,
   removed: null,
   setEnabled: (on) => {
     try { deps.prefs?.setItem(SETTING_KEY, on ? '1' : '0') } catch { /* private mode */ }
@@ -423,7 +429,8 @@ function setGuide(key: string, part: 'waypoint' | 'hud', on: boolean): void {
   const g = useStarredChunks.getState().guide
   const base: ChunkGuide = g && g.key === key ? g : { key, waypoint: false, hud: false }
   const next = { ...base, [part]: on }
-  useStarredChunks.setState({ guide: next.waypoint || next.hud ? next : null })
+  // A chunk taken as the target takes a place's target off: there is one.
+  useStarredChunks.setState({ guide: next.waypoint || next.hud ? next : null, ...(next.hud ? { place: null } : {}) })
 }
 
 /** SET WAYPOINT: the gold beacon over the chunk `key`, on or off. Picking another chunk moves the guide to it. */
@@ -431,7 +438,18 @@ export function setWaypoint(key: string, on: boolean): void { setGuide(key, 'way
 /** HUD TARGET: the marker on screen for the chunk `key`, on or off. Picking another chunk moves the guide to it. */
 export function setHudTarget(key: string, on: boolean): void { setGuide(key, 'hud', on) }
 /** Both on: NAVIGATE's way to point at it. */
-export function guideTo(key: string): void { useStarredChunks.setState({ guide: { key, waypoint: true, hud: true } }) }
+export function guideTo(key: string): void { useStarredChunks.setState({ guide: { key, waypoint: true, hud: true }, place: null }) }
+/**
+ * HUD TARGET for a saved place (`key`: lib/starred.ts placeKey), on or off: the same marker a chunk's TARGET puts on
+ * screen. On, it takes a chunk's target off (its beacon, a thing of the chunk's own, stays); picking another place
+ * moves it; off only when `key` is the place targeted.
+ */
+export function setPlaceTarget(key: string, on: boolean): void {
+  const s = useStarredChunks.getState()
+  if (!on) { if (s.place === key) useStarredChunks.setState({ place: null }); return }
+  const g = s.guide
+  useStarredChunks.setState({ place: key, guide: g && g.waypoint ? { ...g, hud: false } : null })
+}
 export function endGuide(): void { if (useStarredChunks.getState().guide) useStarredChunks.setState({ guide: null }) }
 
 // -- the relay's side ----------------------------------------------------------
@@ -669,7 +687,7 @@ export function nudgeStarred(why: 'hide' | 'panel'): void {
 /** Another identity on screen: its own list, its own timer, and no guide carried over. */
 export function identityChanged(): void {
   cancelTimer()
-  useStarredChunks.setState({ status: 'idle', note: null, guide: null, removed: null })
+  useStarredChunks.setState({ status: 'idle', note: null, guide: null, place: null, removed: null })
   publishList()
   schedule()
 }
@@ -734,5 +752,5 @@ export function resetStarredChunks(): void {
   verifyTimer = null
   queue = Promise.resolve()
   writes = Promise.resolve()
-  useStarredChunks.setState({ status: 'idle', note: null, entries: [], keys: new Set(), guide: null, removed: null })
+  useStarredChunks.setState({ status: 'idle', note: null, entries: [], keys: new Set(), guide: null, place: null, removed: null })
 }

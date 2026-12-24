@@ -22,7 +22,10 @@
  * plane, the name (nickname, else the label it was starred under), when, and
  * on the right the arrow and how many chunks away (lib/terrain/starredChunk.ts
  * whereAt, from the live camera). The place where you are wears the gold
- * outline. Two actions on the right, GLYPH then VIEW. GLYPH (owner, 2026-12-19;
+ * outline. Three actions on the right, TARGET, GLYPH then VIEW. TARGET (owner,
+ * 2026-12-24) is a chunk's own button: the marker on screen at the coordinate,
+ * with the distance, on and off; there is one target, so it takes a chunk's
+ * off and a chunk's takes it off (store/starredChunks.ts). GLYPH (owner, 2026-12-19;
  * terrain/SavedGlyph.tsx) finds or makes the place's cairn, signed by a key of
  * its own and never by you, keeps it with the place, and shows its six glyphs
  * in a strip under the row (a tap on them copies their /G/ link) with a
@@ -46,8 +49,8 @@ import { Chamfer } from '../hud/ui/Chamfer'
 import { useCyberspace } from '../store/useCyberspace'
 import { useStarred } from '../store/useStarred'
 import { BRIEF_TOAST_MS, useToast } from '../store/useToast'
-import { refreshSnapshot, starChunkWhy, unstarChunk, useStarredChunks } from '../store/starredChunks'
-import { NICKNAME_MAX, isStarred, placeName, starredWhen, type StarredPlace } from '../lib/starred'
+import { refreshSnapshot, setPlaceTarget, starChunkWhy, unstarChunk, useStarredChunks } from '../store/starredChunks'
+import { NICKNAME_MAX, isStarred, placeKey, placeName, starredWhen, type StarredPlace } from '../lib/starred'
 import { addRecentView, canonicalViewAt, parseViewAt } from '../lib/viewAt'
 import { useViewDraft } from '../store/viewDraft'
 import { chunkOf } from '../lib/terrain/coords'
@@ -56,12 +59,12 @@ import { cardFor } from './surveyCard'
 import { showSavedTab } from './savedChunksUi'
 import { viewThere } from './savedActs'
 import { hereOf, useHere } from './savedHere'
-import { Arrow, GlyphAct, ViewAct, rowDistance } from './SavedChunks'
+import { Arrow, GlyphAct, TargetAct, ViewAct, rowDistance } from './SavedChunks'
 import { GlyphStrip, placeGlyphUrl, pressGlyphPlace, useGlyph } from './SavedGlyph'
 
 type Head = { x: bigint; y: bigint; z: bigint }
 
-const keyOf = (p: Pick<StarredPlace, 'plane' | 'input'>): string => `${p.plane}:${p.input}`
+const keyOf = placeKey
 
 /** Where a saved place is from you, as a saved chunk's whereabouts are told. */
 export function placeWhere(p: StarredPlace, head: Head, plane: number, facing?: Facing): Where | null {
@@ -148,7 +151,7 @@ export function SaveHere({ onAdded }: { onAdded: (key: string) => void }): JSX.E
  * name are gone (owner, 2026-12-19: "the 3 sets of abbreviated numbers in the saved place row - this is useless,
  * remove it to free up space"). The whole coordinate is still the row's hover text.
  */
-function PlaceRow({ p, w, here, when, onRename, onView, onGlyph }: { p: StarredPlace; w: Where | null; here: boolean; when: string; onRename: () => void; onView: () => void; onGlyph: () => void }): JSX.Element {
+function PlaceRow({ p, w, here, when, targeted, onRename, onView, onGlyph, onTarget }: { p: StarredPlace; w: Where | null; here: boolean; when: string; targeted: boolean; onRename: () => void; onView: () => void; onGlyph: () => void; onTarget: () => void }): JSX.Element {
   const name = placeName(p)
   const url = placeGlyphUrl(p)
   const glyph = useGlyph(url)
@@ -158,7 +161,7 @@ function PlaceRow({ p, w, here, when, onRename, onView, onGlyph }: { p: StarredP
   const shown = !!p.glyph && glyph.open
   return (
     <li className={`saved-item${shown ? ' has-glyph' : ''}`}>
-      <button type="button" className={`saved-row saved-row--place${here ? ' is-here' : ''}`} onClick={onRename} title={`${p.input}\nRename, or remove`} aria-label={`${name}: ${rowDistance(w)}. Rename or remove it`}>
+      <button type="button" className={`saved-row saved-row--place${targeted ? ' is-guided' : ''}${here ? ' is-here' : ''}`} onClick={onRename} title={`${p.input}\nRename, or remove`} aria-label={`${name}: ${rowDistance(w)}. Rename or remove it`}>
         <Chamfer size={44}><MapPin size={20} strokeWidth={1.75} aria-hidden /></Chamfer>
         <span className="saved-row__text">
           <span className="saved-row__name">
@@ -172,8 +175,10 @@ function PlaceRow({ p, w, here, when, onRename, onView, onGlyph }: { p: StarredP
           <span className="saved-row__dist">{rowDistance(w)}</span>
         </span>
       </button>
-      {/* GLYPH, then VIEW as on a chunk's row (owner, 2026-12-19: "a GLYPH button left of the VIEW button"). */}
-      <span className="saved-acts saved-acts--two">
+      {/* TARGET, GLYPH, then VIEW, as on a chunk's row and with its very button (owner, 2026-12-24: "the saved places
+          have an identical target button to the chunk target button"; 2026-12-19: "a GLYPH button left of the VIEW button"). */}
+      <span className="saved-acts saved-acts--three">
+        <TargetAct name={name} row on={targeted} onPress={onTarget} />
         <GlyphAct name={name} kept={!!p.glyph} open={shown} busy={glyph.busy} disabled={!url || (glyph.anyBusy && !glyph.open)} onPress={onGlyph} />
         <ViewAct name={name} row onPress={onView} />
       </span>
@@ -186,6 +191,8 @@ function PlaceRow({ p, w, here, when, onRename, onView, onGlyph }: { p: StarredP
 export function PlacesList({ head, plane, facing, naming, onNamed }: { head: Head; plane: number; facing: Facing; naming: string | null; onNamed: () => void }): JSX.Element {
   const places = useStarred((s) => s.places)
   const removed = useStarred((s) => s.removed)
+  // The place set as the HUD TARGET (store/starredChunks.ts: one target, a chunk's or a place's).
+  const target = useStarredChunks((s) => s.place)
   // The place where you are, outlined in gold (owner, 2026-12-03).
   const here = useHere().spot
   const [editing, setEditing] = useState<string | null>(null)
@@ -266,6 +273,8 @@ export function PlacesList({ head, plane, facing, naming, onNamed }: { head: Hea
             w={w}
             here={p.input === here.input && p.plane === here.plane}
             when={starredWhen(p.at, now)}
+            targeted={target === keyOf(p)}
+            onTarget={() => { settleNaming(); setPlaceTarget(keyOf(p), target !== keyOf(p)) }}
             onRename={() => { settleNaming(); setDraft(p.nickname ?? ''); setEditing(keyOf(p)) }}
             onView={() => { settleNaming(); goToPlace(p) }}
             onGlyph={() => { settleNaming(); void pressGlyphPlace(p) }}

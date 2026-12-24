@@ -34,7 +34,7 @@ import { useProfile } from '../hooks/useProfile'
 import { nameLabel } from '../lib/nameLabel'
 import { isGuideAuthor } from '../tutorial/guideBags'
 import { cashuLabel, readCashuToken } from '../lib/cashu'
-import { BIG_CHEST_SIGNER_WORDS, chestSealer, openWithSecret, usesExtendedLength, openWithSigner, openerFor, readContents, requiresLabel, revealedIn, type ChestEntry, type Opener } from '../lib/chests'
+import { BIG_CHEST_SIGNER_WORDS, chestSealer, rhythmWithSecret, openWithSecret, usesExtendedLength, openWithSigner, openerFor, readContents, requiresLabel, revealedIn, type ChestEntry, type Opener } from '../lib/chests'
 import { positionOf, useShards } from '../store/useShards'
 import { wearOf } from '../lib/itemModel'
 import { BagLeftOut, BagUnreadable, hiddenLabel, itemLineage, keyItemOf, type ChestItem, type Hidden } from '../lib/hidden'
@@ -47,10 +47,13 @@ import { MAX_COMPUTE_HEIGHT, useCyberspace } from '../store/useCyberspace'
 import { onSite, useReach, type Reach, type TakenFrom } from '../store/onSite'
 import { useMelody } from '../store/useMelody'
 import { isMelodyKey, keptMelody, useMelodyKept } from '../store/melodyKept'
+import { isTestTune } from '../store/melodySeal'
 import { recoverMelodies } from '../store/melodySync'
+import { useMelodyPlayable } from '../store/voidsirenRule'
+import { VOIDSIREN_NAME } from '../lib/voidsiren/item'
 import { regionKeyOffThread } from '../lib/regionKeyOffThread'
 import { usePlayback, playbackTimes } from './melody/usePlayback'
-import { playNote } from '../lib/melody/voice'
+import { playTine, useTines } from './melody/tines'
 import { useInventory } from '../store/useInventory'
 import { forgetRefusal, openedByHand, openedContents, openedKey, readRefused, refuseRead, rememberOpened, useOpenedChests } from '../store/useOpenedChests'
 import { celebrateClose, celebrateOpen, celebrateReopen, takeAndVanish, yieldToWorld } from '../store/useOpenCeremony'
@@ -58,6 +61,7 @@ import { useCeremony } from '../store/useCeremony'
 import { isDoor, lookOf } from '../lib/looks'
 import { doorSecretWithKey, doorSecretWithSigner } from '../lib/doors'
 import { closeDoor, doorAsFound, doorSecret, fillRoom, ownOpenOwed, openDoorNow, reopenClosedDoor } from '../store/rooms'
+import { commitDoorSecret } from '../store/doorSecrets'
 import { breatheDoorRoom } from '../store/useRoomOutline'
 import { useToast } from '../store/useToast'
 import { closedByMe } from '../store/closedDoors'
@@ -75,6 +79,7 @@ import { batchBlueprintUnlocks } from '../store/blueprintUnlock'
 import { finderView, readRecord } from '../lib/blueprint/format'
 import { hexToBytes, type NostrEvent } from '../lib/events'
 import { BlueprintModel } from './blueprint/BlueprintModel'
+import { PrizeCorner, useRecordFace } from '../terrain/PrizeIcon'
 import { Chamfer, THUMB_PX } from './ui/Chamfer'
 import { OrTooFar, titleAt } from './ui/TooFar'
 import { ItemIcon } from './ItemIcon'
@@ -84,12 +89,14 @@ export function useHoldsCard(recordId: string | undefined): boolean {
   return useBlueprints((s) => !!recordId && s.cards.some((c) => c.record.id === recordId))
 }
 
-/** A card's picture in the chamfered frame: the shape as smoke with its revealed blocks, as a finder sees it. */
+/** A card's picture in the chamfered frame: the shape as smoke with its revealed blocks, as a finder sees it, and its prize in its slot, or the question mark. */
 export function BlueprintThumb({ record, size = THUMB_PX }: { record: NostrEvent; size?: number }): JSX.Element {
-  const view = useMemo(() => { const r = readRecord(record); return r ? finderView(r) : null }, [record])
+  const read = useMemo(() => { const r = readRecord(record); return r ? { record: r, view: finderView(r) } : null }, [record])
+  const face = useRecordFace(record, read?.record ?? null)
   return (
     <Chamfer className="itemthumb bp-place__thumb" size={size}>
-      {view ? <BlueprintModel view={view} size={size} /> : <ItemIcon type="blueprint" size={36} />}
+      {read ? <BlueprintModel view={read.view} size={size} /> : <ItemIcon type="blueprint" size={36} />}
+      <PrizeCorner face={face} size={size} />
     </Chamfer>
   )
 }
@@ -364,11 +371,14 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
   const mineOwn = (found?.inner ?? ownInner)?.pubkey === me
   const byItsTune = opener === null || (!handOpened && opener.by === 'key' && isMelodyKey(opener.key))
   const asksMelody = !!chest.melody && byItsTune && !entries && !inChest && (!!found || !!ownInner) && !found?.chestId
+  // It is played on a Voidsiren of your own (store/voidsirenRule.ts).
+  const playable = useMelodyPlayable(), lacksIt = asksMelody && !playable
   const melody = mineOwn && chest.melody ? keptMelody(me, chest.lockPubkey) : null
   // Yours, made on another device: its notes come from there once, while this is on screen.
   const wanted = mineOwn && !!chest.melody && !!place && !melody?.notes
   useEffect(() => { if (wanted) void recoverMelodies(me) }, [wanted, me])
   const playback = usePlayback()
+  useTines(!!melody?.notes)
   // Open only because another door of its room was, and its own key is here now (§3.7.5).
   const owed = door && handOpened && ownOpenOwed(me, id, chest, opener)
   // The door secrets and closes are read from the hidden store, which may still be loading: drawn again when it is.
@@ -426,7 +436,8 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
     if (opened === null || leftOut) return
     // The relays have the room, but its bag does not open with its key: not missing, so not "may only be missing".
     if (unreadable) { useToast.getState().show({ label: 'THE ROOM WILL NOT OPEN', meta: `${chest.name} is open. The room behind it is unreadable.`, mark: 'build' }); return }
-    if (!opened?.found) useToast.getState().show({ label: 'THE ROOM COULD NOT BE RETRIEVED', meta: `${chest.name} is open, but what is behind it did not come back from your relays. It may only be missing from them.`, mark: 'build' })
+    // The preview's test door has nothing behind it (store/melodyStart.ts).
+    if (!opened?.found && !isTestTune(melody?.notes)) useToast.getState().show({ label: 'THE ROOM COULD NOT BE RETRIEVED', meta: `${chest.name} is open, but what is behind it did not come back from your relays. It may only be missing from them.`, mark: 'build' })
   }
 
   // OPEN on a door closed with CLOSE: no key (its secret is kept), at once, and the short reveal.
@@ -472,6 +483,7 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
     }
     // Inside the tap, so a phone lets the ceremony's sound out (lib/audioContext), and the notes'.
     resumeAudio()
+    if (lacksIt) return
     if (asksMelody && chest.melody) { playMelody(chest.melody); return }
     if (opener) await openWith(opener)
   }
@@ -493,6 +505,8 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
         return (await regionKeyOffThread({ x: BigInt(at.at.x), y: BigInt(at.at.y), z: BigInt(at.at.z) }, at.height, MAX_COMPUTE_HEIGHT)).key
       },
       here: () => onSite(id, place),
+      rhythm: (secret) => rhythmWithSecret(chest, secret),
+      ...(door ? { keep: async (secret: string) => { const room = doorSecretWithKey(chest, secret); if (!room) throw new Error('It holds no room.'); await commitDoorSecret(me, id, room) } } : {}),
       open: async (key) => { const why = await openWith({ by: 'key', key }); if (why) throw new Error(why) },
       ...(back ? { back: () => useShards.getState().selectSecret(back) } : {}),
     })
@@ -551,7 +565,7 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
         <button className="chest__act" onClick={() => void shut()} disabled={busy} title="Close it here. Nothing is sent.">CLOSE</button>
       )}
       {offerOpen && (
-        <button className="chest__act" onClick={() => void open()} disabled={busy || rereading || at !== 'here'} title={titleAt(at, closedHere ? 'Open it again here. Its secret is kept on this device.' : asksMelody ? 'Play its melody' : `Decrypt it here with ${opensWith}`)}>{busy || rereading ? 'OPENING' : 'OPEN'}</button>
+        <button className="chest__act" onClick={() => void open()} disabled={busy || rereading || at !== 'here' || (lacksIt && !closedHere)} title={titleAt(at, closedHere ? 'Open it again here. Its secret is kept on this device.' : lacksIt ? `Requires ${VOIDSIREN_NAME}` : asksMelody ? 'Play its melody' : `Decrypt it here with ${opensWith}`)}>{busy || rereading ? 'OPENING' : 'OPEN'}</button>
       )}
       {actionsIn !== undefined && door && !opener && !asksMelody && !handOpened && !closedHere && (
         <button className="chest__act" disabled title={`Requires ${requiresLabel(chest)}`}>OPEN</button>
@@ -559,7 +573,7 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
     </>
   )
   const line = (words: string): JSX.Element => <>{words} · hidden by {who}{!verified && <> · <Unsigned /></>}</>
-  const says = closedHere ? 'CLOSED' : !locked ? 'OPEN' : `REQUIRES: ${requiresLabel(chest)}`
+  const says = closedHere ? 'CLOSED' : !locked ? 'OPEN' : `REQUIRES: ${lacksIt ? VOIDSIREN_NAME : requiresLabel(chest)}`
   return (
     <div className="chest">
       <div className="chest__head">
@@ -583,7 +597,7 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
       {actsBelow && (offerOpen || canClose || melody?.notes) && (
         <div className="chest__below">
           {acts}
-          {melody?.notes && <button className="chest__act" onClick={() => { resumeAudio(); playback.start(melody.notes!, playbackTimes(melody.notes!.length, melody.gaps), (midi) => playNote(midi)) }} title="Your own melody, for you only">HEAR IT</button>}
+          {melody?.notes && <button className="chest__act" onClick={() => { resumeAudio(); playback.start(melody.notes!, playbackTimes(melody.notes!.length, melody.gaps ?? (opener?.by === 'key' && isMelodyKey(opener.key) ? rhythmWithSecret(chest, opener.key.secretHex) : null)), playTine) }} title="Your own melody, for you only">HEAR IT</button>}
         </div>
       )}
       {/* A DISCOVERED NEARBY row draws what is inside across its whole width, under its words and VIEW (contentsIn). */}

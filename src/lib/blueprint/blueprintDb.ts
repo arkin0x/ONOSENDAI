@@ -64,6 +64,11 @@ export interface BlueprintCard {
    */
   prizeKind?: 'sno' | 'tool' | 'item' | 'block'
   /**
+   * The maker's own: the shard that was sealed in it, where it is kept here (the workshop or ITEMS), noted when it was
+   * sealed, for its icon alone (terrain/PrizeIcon.tsx). Never in the record. Absent on cards sealed before 2026-12-23.
+   */
+  prizeFrom?: { kind: 'shard' | 'item'; id: string }
+  /**
    * A held card whose record reveals every block: whether those blocks were checked against its lookup (their key made
    * in the worker, the prize never opened): true they are the blueprint's, false they are not (a record that lies),
    * absent not checked yet (knownBuilds.ts). Only a checked card is a known build.
@@ -170,6 +175,16 @@ export async function readToys(db: IDBDatabase, owner: string): Promise<ToyRow[]
 
 export function writeToys(db: IDBDatabase, rows: ToyRow[]): Promise<void> {
   return rows.length ? putMany(db, TOYS, rows) : Promise.resolve()
+}
+
+/** Rows for prizes that have none yet; one there already stays as it is, its mark too. */
+export function addToysNew(db: IDBDatabase, rows: ToyRow[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(TOYS, 'readwrite'), store = tx.objectStore(TOYS)
+    for (const r of rows) { const there = store.count(r.rowKey); there.onsuccess = () => { if (!there.result) store.put(r) } }
+    tx.oncomplete = () => resolve()
+    tx.onerror = tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write failed'))
+  })
 }
 
 /** Take a waiting prize's row for this tab, `seen` the mark it was read with (lib/claimRow.ts). */

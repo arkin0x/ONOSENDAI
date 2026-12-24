@@ -8,7 +8,7 @@
  * (IndexedDB, localStorage before it hydrates).
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.hoisted(() => {
   const m = new Map<string, string>()
@@ -32,7 +32,7 @@ import { useNewcomer } from '../../newcomer/useNewcomer'
 import {
   canSwitchOff, DEFAULT_AT, DEFAULT_MODE_ORDER, DEFAULT_MODES, fromV1, MODES_PREFIX, mergeModes,
   moveModeBy, moveModeTo, nextInRing, readModes, resetModes, rolesOf, setModeOn, storedModes, TOGGLE_AT, updateModes, useModes,
-  customModesApply, effectiveModes, MAIN_VIEW_MODES, TEACHING_MODES,
+  customModesApply, effectiveModes, MAIN_VIEW_MODES, TEACHING_MODES, useTeachingList,
   type ModeId, type ModeSettings,
 } from '../modeOrder'
 
@@ -307,8 +307,9 @@ describe('kept per identity', () => {
 
 
 describe('who gets which list (rewritten for MAIN and VIEW, review of #1093)', () => {
-  // Past the tour the pad is MAIN and VIEW whatever a player kept in MODES; the newcomer view, a tour run, the /demo
-  // tour and Cyberspace TV keep the teaching list, as they kept the default pad before.
+  // The pad is MAIN and VIEW whatever a player kept in MODES, for a newcomer and in the tutorial too (owner, 2026-12-22:
+  // "the tutorial has controls/ui that isnt in the app anymore"). Nothing in the app asks for the teaching list now.
+  afterEach(() => { useTeachingList.setState({ on: false }); useTutorial.setState({ active: false }); useNewcomer.setState({ record: { seen: [] } }) })
   beforeEach(() => { updateModes(() => ({ order: ['build', 'walk', 'hop', 'view', 'scan'], off: [] })) })
 
   it('the player, with nothing else on: MAIN and VIEW, the kept list unread', () => {
@@ -316,17 +317,18 @@ describe('who gets which list (rewritten for MAIN and VIEW, review of #1093)', (
     expect(effectiveModes()).toBe(MAIN_VIEW_MODES)
   })
 
-  it('the newcomer view keeps the teaching list, and MAIN and VIEW apply once it ends', () => {
+  it('a newcomer has MAIN and VIEW, and the same list once they are done', () => {
     useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
-    expect(customModesApply()).toBe(false)
-    expect(effectiveModes()).toEqual(TEACHING_MODES)
+    expect(customModesApply()).toBe(true)
+    expect(effectiveModes()).toBe(MAIN_VIEW_MODES)
     useNewcomer.setState({ record: { stage: 'graduated', seen: [] } })
     expect(effectiveModes()).toBe(MAIN_VIEW_MODES)
   })
 
-  it('a tour run keeps the teaching list; Cyberspace TV and the /demo tour leave the list as it was (tour-main-view PRs 1 and 2)', () => {
+  it('a tutorial run, Cyberspace TV and the /demo tour leave the list as it was', () => {
     useTutorial.setState({ active: true })
-    expect(effectiveModes()).toEqual(TEACHING_MODES)
+    expect(customModesApply()).toBe(true)
+    expect(effectiveModes()).toBe(MAIN_VIEW_MODES)
     useTutorial.setState({ active: false })
     useTv.setState({ on: true })
     expect(effectiveModes()).toBe(MAIN_VIEW_MODES)
@@ -335,6 +337,14 @@ describe('who gets which list (rewritten for MAIN and VIEW, review of #1093)', (
     expect(customModesApply()).toBe(true)
     expect(effectiveModes()).toBe(MAIN_VIEW_MODES)
     useDemo.setState({ active: false })
+    expect(effectiveModes()).toBe(MAIN_VIEW_MODES)
+  })
+
+  it('the retired teaching list answers only to its own switch', () => {
+    useTeachingList.setState({ on: true })
+    expect(customModesApply()).toBe(false)
+    expect(effectiveModes()).toEqual(TEACHING_MODES)
+    useTeachingList.setState({ on: false })
     expect(effectiveModes()).toBe(MAIN_VIEW_MODES)
   })
 })

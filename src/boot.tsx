@@ -27,6 +27,8 @@ import { takeArrivalMode } from './store/arrivalMode'
 import { inject } from '@vercel/analytics'
 import { startAnalytics } from './lib/analytics'
 import { ringFor, setFieldRing } from './terrain/fieldRing'
+import { startFarTerrain } from './terrain/farTerrain'
+import { startAhead } from './terrain/ahead'
 import { touchScreen } from './scene/renderBudget'
 import { takeCyberspaceLinkRoute } from './lib/cyberspaceLink'
 
@@ -38,6 +40,10 @@ markReticleEngine()
 installTapGuard(window)
 // How many chunks round you your field draws in full: by device: more with a mouse, a touch screen as before (terrain/fieldRing.ts).
 setFieldRing(ringFor(touchScreen()))
+// How far terrain is drawn as its simplified copy (terrain/farTerrain.ts): ?far=N, the device's kept choice, or its default.
+startFarTerrain(touchScreen())
+// Real blocks further ahead than aside (terrain/ahead.ts); ?chunks=old as before.
+startAhead()
 // /link?u=web+cyberspace:<hex>, a link the browser or the installed app handed over (lib/cyberspaceLink.ts):
 // the address becomes /C/<hex> in place, before anything reads it, so the app opens exactly as on the /C/ link.
 takeCyberspaceLinkRoute()

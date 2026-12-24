@@ -22,10 +22,10 @@ if (typeof localStorage === 'undefined') {
   }
 }
 
-const calls = vi.hoisted(() => ({ retired: 0 }))
+const calls = vi.hoisted(() => ({ retired: 0, works: true, wait: null as Promise<void> | null }))
 vi.mock('../../store/terrainShare', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../store/terrainShare')>()
-  return { ...real, retireDeviceKey: vi.fn(() => { calls.retired++; return true }) }
+  return { ...real, retireDeviceKey: vi.fn(async () => { calls.retired++; await calls.wait; return calls.works }) }
 })
 vi.mock('../../lib/contacts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/contacts')>()),
@@ -52,7 +52,7 @@ const tabs = (m: Mounted): Host[] => m.all().filter((h) => h.type === 'button' &
 const selected = (m: Mounted): string[] => tabs(m).filter((h) => h.props['aria-selected'] === true).map(textOf)
 
 beforeEach(() => {
-  calls.retired = 0
+  Object.assign(calls, { retired: 0, works: true, wait: null })
   useShare.setState({ crew: [], crewOf: [] })
   useTerrain.setState({ sheet: true, inventory: { ...emptyInventory(), counts: { 1: 12 } } })
 })
@@ -119,6 +119,33 @@ describe('the bag\'s tabs', () => {
       await m.press('TAP AGAIN TO RETIRE IT')
       expect(calls.retired).toBe(1)
       expect(m.says('RETIRE THIS DEVICE\'S BUILDER KEY')).toBe(true)
+      expect(m.says('Could not retire the key')).toBe(false)
+    } finally {
+      await m.unmount()
+    }
+  })
+
+  it('RETIRE that cannot be done says so; a tap while it waits asks for no second one', async () => {
+    const m = await mount(createElement(InventorySheet))
+    try {
+      let go = (): void => undefined
+      Object.assign(calls, { works: false, wait: new Promise<void>((r) => { go = r }) })
+      await m.press('ADVANCED')
+      await m.press('RETIRE THIS DEVICE\'S BUILDER KEY')
+      await m.press('TAP AGAIN TO RETIRE IT')
+      await m.press('RETIRING IT')
+      expect(calls.retired).toBe(1)
+      expect(m.says('Could not retire the key')).toBe(false)
+      go()
+      await vi.waitFor(() => expect(m.says('Could not retire the key. Try again.')).toBe(true))
+      // Tried again: the words go, and it works this time.
+      Object.assign(calls, { works: true, wait: null })
+      await m.press('RETIRE THIS DEVICE\'S BUILDER KEY')
+      expect(m.says('Could not retire the key')).toBe(false)
+      await m.press('TAP AGAIN TO RETIRE IT')
+      await vi.waitFor(() => expect(m.says('RETIRE THIS DEVICE\'S BUILDER KEY')).toBe(true))
+      expect(calls.retired).toBe(2)
+      expect(m.says('Could not retire the key')).toBe(false)
     } finally {
       await m.unmount()
     }

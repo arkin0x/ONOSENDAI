@@ -157,6 +157,7 @@
  * open segment with the queue.
  */
 
+import { rideUnderWay } from './rideRun'
 import { create } from 'zustand'
 import { estimateHopCost } from 'cyberspace-core'
 import { HOP_AXIS_BUDGET_MS, projectCantorMs, recommendedHopHeight, useCalibration } from '../lib/calibration'
@@ -165,7 +166,7 @@ import { moveDirection, type MoveName } from '../lib/moves'
 import { verticalAlong } from '../lib/walkKeys'
 import { clampAxis, stepFor, type AxisDirection, type AxisName, type Position } from '../lib/space'
 import { WORLD_DOWN, atHeight, heightOf, raised, sameDir, upOf, viewDown } from '../lib/walkDown'
-import { cloudHoldsSteps, mayLeaveRide, paidMoveKept, SIGNER_ASKS_SPENT_MESSAGE, abortQuietStep, cancelWaitingMoves, capSignerAsks, drainShouldYield, drainSignerAsks, drainYieldOver, lastSigningFailure, quietStepAborts, type MovePlan } from './useCyberspace'
+import { cloudBusy, mayLeaveRide, paidMoveBusy, paidWaits, SIGNER_ASKS_SPENT_MESSAGE, abortQuietStep, cancelWaitingMoves, capSignerAsks, drainShouldYield, drainSignerAsks, drainYieldOver, lastSigningFailure, quietStepAborts, type MovePlan } from './useCyberspace'
 import { AIM_CHANGED_MESSAGE, CATCHING_UP_MESSAGE, CATCH_UP_STUCK_MESSAGE, CHAIN_SYNC_MESSAGE, CHECKING_RELAYS_MESSAGE, HEAD_RETRYING_MESSAGE, HEAD_UNCONFIRMED_MESSAGE, HEAD_UNCONFIRMED_SIGNER_MESSAGE, MAX_COMPUTE_HEIGHT, OTHER_TAB_SAVING_MESSAGE, PLANE_WAITS_FALL, PLANE_WAITS_STEP, ROWS_DOWN_MESSAGE, ROWS_WIPED_MESSAGE, WAITING_SIGNER_MESSAGE, checkWalkLanes, dropWalkLanes, samePosition, setPlaneGuard, setWalkLaneHooks, useCyberspace, type ProofState } from './useCyberspace'
 import { SIGNER_GONE_MESSAGE, SIGNER_STUCK_MESSAGE, SIGNING_FAILED_PREFIX, bigSilenceWords, signerOtherAccount, signerRefused } from '../lib/signWithin'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
@@ -189,6 +190,7 @@ import { walkNow } from '../lib/stallDt'
 import { RAMP_MS } from '../lib/gravityWell/wellField'
 import { wellHold } from './wellHold'
 import { ANCHOR_EVERY_MS, anchorPath, noteAnchorMiss, splitStep, type Clear } from '../lib/walkAnchor'
+import { shipDrive } from '../lib/ships/drive'
 
 /**
  * The first count of events ahead (store/walkAhead.ts) at which the LOSING
@@ -423,6 +425,29 @@ export interface WalkState {
   settle: () => void
 }
 
+/**
+ * GRAVITY held off while you sit in a ship (store/useShip.ts), and given back when you get out, without changing what
+ * this device saved (as the tutorial's blocks cards hold it: tutorial/terrainRoute.ts). A ship flies as WALK does
+ * with gravity off: the way you look, held by walls alone. `hold`: off now, a fall or a ride ended where it is, as
+ * the switch ends them. Not `hold`, with `back` true: on again, and a walker in the air falls, as the switch does.
+ */
+export function shipGravityHold(hold: boolean, back = false): void {
+  if (hold) {
+    // Sitting down is a press: the wait before a first press (walkPressed) is over, or getting out in the air would hang there.
+    walkPressed()
+    if (!useWalk.getState().gravity) return
+    useWalk.setState({ gravity: false })
+    if (!useCyberspace.getState().walking) return
+    if (fall) endFall(reachedPoint(fall, nowMs())); else if (ride) endRide(bodyCell(ride))
+    return
+  }
+  if (!back || useWalk.getState().gravity) return
+  useWalk.setState({ gravity: true })
+  if (!useCyberspace.getState().walking) return
+  refreshDown()
+  fallIfAirborne()
+}
+
 /** Why WALK stopped when the plane on screen changed before a step was signed: nothing was sent. */
 export const WALK_AIM_CHANGED_MESSAGE = 'WALK stopped: the plane on screen changed before that step was signed, so it was not sent. Step again to walk on from here.'
 
@@ -433,13 +458,24 @@ function moveBusy(): boolean {
 }
 
 /**
+ * The walk is over: what is under way ends with it, but never a ride's work. GO ends as a ride chained from a stop begins
+ * or a kept one goes on (store/mainOrView.ts), and that ride is HOSAKA's by then, or still being planned. A proof or a
+ * route with no HOSAKA flow behind it is the walk's own step: it ends too, or nobody would be left to answer it.
+ */
+function endWalkMove(how: 'cancel' | 'cancelPlan'): void {
+  const cs = useCyberspace.getState()
+  if (!rideUnderWay(cs)) cs[how]()
+  else if (!cloudBusy(cs) && cs.quietProof === null && (cs.plan || cs.proof.status === 'computing')) cs.cancelPlan()
+}
+
+/**
  * moveBusy for a step that waits its turn. A HOSAKA job that failed is over (its words stay in the panel): counted as
- * busy, a walk after it queued steps that never went, with nothing said. One that stopped with a paid hop or sidestep
- * kept for where you stand still holds them (cloudHoldsSteps).
+ * busy, a walk after it queued steps that never went, with nothing said. One kept for where you stand is asked about
+ * by the step's own commit (mayLeaveRide).
  */
 function stepWaits(): boolean {
   const s = useCyberspace.getState()
-  return s.proof.status === 'computing' || s.plan?.status === 'running' || cloudHoldsSteps(s)
+  return s.proof.status === 'computing' || s.plan?.status === 'running' || cloudBusy(s)
 }
 
 export const useWalk = create<WalkState>((set, get) => ({
@@ -457,6 +493,8 @@ export const useWalk = create<WalkState>((set, get) => ({
 
   setGravity: (on) => {
     walkPressed()
+    // In a ship gravity is held off (shipGravityHold): the switch is kept for when you get out, and nothing falls now.
+    if (shipDrive.seated && shipDrive.onGravity) { saveGravity(on); shipDrive.onGravity(on); return }
     if (get().gravity === on) return
     saveGravity(on)
     set({ gravity: on })
@@ -536,6 +574,8 @@ export const useWalk = create<WalkState>((set, get) => ({
     // Whatever is held stops walking too (review of #651): a STOP, or a step
     // that did not land, is never walked on by a held key or pad key.
     holdReleaseAll()
+    // Nor flown on by a ship's throttle (lib/ships/drive.ts): it goes to zero.
+    shipDrive.onStop?.()
     // A fall not yet resolved has made nothing: it goes with the queue. So
     // does a ride: you are back where the chain has you, the boarding spot.
     dropFall()
@@ -545,7 +585,7 @@ export const useWalk = create<WalkState>((set, get) => ({
     // abandoned, a cloud flow ended the way X ends it (cancel). What was
     // signed and landed stays.
     dropWalkLanes()
-    if (moveBusy() || cs.plan) cs.cancel()
+    if (moveBusy() || cs.plan) endWalkMove('cancel')
     const now = useCyberspace.getState()
     useCyberspace.setState({
       cursor: { ...now.position },
@@ -698,8 +738,12 @@ export type FluidCross = { kind: 'moved'; from: Position; to: Position } | { kin
  * WALL chip aside, which is the walker reaching the wall): the smooth
  * position asks before it gets near the edge of its gibson, so it slows to a
  * wall's face instead of passing it and being put back.
+ *
+ * `off`: under the wells, the ground the walker just stepped up off
+ * (store/walkFluid.ts stepOver): its body stays along that ground's own down,
+ * as clearOver asked it, not the world's.
  */
-export function fluidCross(main: AxisDirection, side: AxisDirection | null, edgeSafe = false, probe = false): FluidCross {
+export function fluidCross(main: AxisDirection, side: AxisDirection | null, edgeSafe = false, probe = false, off: Readonly<AxisDirection> | null = null): FluidCross {
   const cs = useCyberspace.getState()
   if (!cs.walking || !cs.atHead()) return { kind: 'held', by: false }
   if (againWhenBuilt) return { kind: 'wait' }
@@ -718,7 +762,7 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
   const gravity = useWalk.getState().gravity && !wellHold.active
   const stand = wellHold.active ? wellHold.stand : null
   const stairs = gravity || stand !== null
-  const g = stand ?? (gravity ? down : WORLD_DOWN)
+  const g = off ?? stand ?? (gravity ? down : WORLD_DOWN)
   const { open } = useWalk.getState()
   const from = walkFrom()
   const items = wallItemsAt(cs.plane, from)
@@ -772,6 +816,18 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
   if (gravity) fallIfAirborne()
   if (gravity && !fall) padLaunch(next, heightOf(next, g) > heightOf(from, g), items)
   return { kind: 'moved', from, to: next }
+}
+
+/** Whether a gibson off its ground `d` the way along `main` is clear for the walker: up and over, whatever it lands on. Asked, nothing changed. */
+export function clearOver(d: Readonly<AxisDirection>, main: AxisDirection): boolean {
+  const cs = useCyberspace.getState()
+  const from = walkFrom()
+  const length = stepFor(cs.scaleExp)
+  takeWallWait()
+  const step = stepperFor(wallItemsAt(cs.plane, from), false, d)
+  const up = planWalkMove(from, { main: upOf(d), side: null, lean: null }, length, step, { down: d })
+  const over = up.along && planWalkMove(up.to, { main, side: null, lean: null }, length, step, { down: d }).along
+  return !takeWallWait() && !!over
 }
 
 /** Whether the walker's gibson stands on a face less than a gibson along `d` (store/walkStep.ts standing): asked, nothing changed. */
@@ -3440,7 +3496,7 @@ useCyberspace.subscribe((s, prev) => {
     dropRide()
     useWalk.setState({ queue: [], open: null, running: null, handed: 0, behind: 0 })
     dropWalkLanes()
-    if (moveBusy() || useCyberspace.getState().plan) useCyberspace.getState().cancelPlan()
+    if (moveBusy() || useCyberspace.getState().plan) endWalkMove('cancelPlan')
     if (owed) drainOwed(owed)
     return
   }
@@ -3716,21 +3772,15 @@ async function runDrain(start: Owed, my: number): Promise<void> {
     if (!tailMine(owed)) return
     // Never quiet over a move already under way: that one is yours, and shows.
     if (stepWaits()) continue
-    // A paid hop or sidestep is kept for where you stand: a step of the drain's never goes out over it. It waits until
-    // that is signed, or discarded.
-    if (paidMoveKept()) {
-      await storeUntil(() => !alive() || !paidMoveKept() || useCyberspace.getState().prevEventId !== owed.head, over)
-      continue
-    }
-    // A paid ride is kept for where you stand (store/paidRide.ts): asked first. Resumed, the drain waits for it as for
-    // any move; put aside, it waits until you have been away and come back, or the ride is gone; answered in another
-    // tab, the rest of the walk is let go.
+    // A paid ride or hop is kept for where you stand (store/paidRide.ts): asked first. Resumed, the drain waits for it
+    // as for any move; put aside, it waits until you have been away and come back, or what was paid for is gone
+    // (signed, or discarded); answered in another tab, the rest of the walk is let go.
     const may = mayLeaveRide()
     if (may !== true) {
       const said = await may
       if (over()) return
       if (said === 'drop') { if (tailMine(owed)) dropTail(tailKey(owed.pubkey, owed.genesisId)); return }
-      if (said === 'stay' && !stepWaits()) await storeUntil(() => !alive() || stepWaits() || useCyberspace.getState().prevEventId !== owed.head, over)
+      if (said === 'stay' && !stepWaits()) await storeUntil(() => !alive() || stepWaits() || !paidWaits() || useCyberspace.getState().prevEventId !== owed.head, over)
       continue
     }
     cs = useCyberspace.getState()
@@ -4174,8 +4224,8 @@ function resumeTail(): void {
   if (!Array.isArray(tail?.targets) || typeof tail.t !== 'number') { dropTail(key); return }
   // Another tab of this key, alive, is landing it: left to that tab, never landed twice (a fork).
   if (typeof tail.tab === 'string' && tail.tab !== TAB_ID && tabAlive(tail.tab)) return
-  // A paid hop or sidestep is kept for where you stand: what was owed stays kept beside it, and GO opens without it.
-  if (paidMoveKept()) return
+  // A paid hop is under way from here: what was owed stays kept beside it, for if it does not land.
+  if (paidMoveBusy()) return
   dropTail(key)
   // Held by a tab that is gone, and not stamped by it for long (TAIL_RESUME_MS): the chain head stands, and no move
   // comes back to be signed out of the blue. This tab's own is never too old: it was alive all along.
@@ -4201,7 +4251,7 @@ useWalk.subscribe(() => {
   const cs = useCyberspace.getState()
   if (!cs.walking || !cs.genesisId || walkUnlanded()) return
   const key = tailKey(cs.identity.pubkey, cs.genesisId)
-  if (written.has(key) && !paidMoveKept()) dropTail(key)
+  if (written.has(key) && !paidMoveBusy()) dropTail(key)
 })
 
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {

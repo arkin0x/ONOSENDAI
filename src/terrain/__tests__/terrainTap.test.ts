@@ -14,6 +14,8 @@ import { terrainPointer } from '../TerrainView'
 import { terrainInput } from '../terrainInput'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useFollowView } from '../../store/followView'
+import { voidsirenPlaying, voidsirenReady } from '../../store/useVoidsiren'
+import { VOIDSIREN_ID } from '../../lib/voidsiren/item'
 
 /** A stand-in for the scene's canvas: what the handler reads of an event's target. */
 class FakeCanvas extends EventTarget {
@@ -99,6 +101,23 @@ describe('a tap on the scene', () => {
       useCyberspace.setState({ placeAim: null })
       useTerrain.setState({ active: false })
     }
+  })
+
+  it('a right click with the mouse free places under it; with the Voidsiren in hand it raises that instead, and places nothing', () => {
+    const before = useTerrain.getState().inventory, canvas = new FakeCanvas(), stop = terrainPointer(canvas)
+    const right = (): void => { const e = new Event('pointerdown', { bubbles: true, cancelable: true }); Object.assign(e, { pointerId: 1, pointerType: 'mouse', button: 2, clientX: 300, clientY: 400, movementX: 0, movementY: 0 }); canvas.dispatchEvent(e) }
+    try {
+      useTerrain.setState({ active: true, sheet: false })
+      right()
+      expect(terrainInput.action).toMatchObject({ kind: 'place' })
+      expect(terrainInput.action?.at?.x).toBeCloseTo(0.5)
+      terrainInput.action = null
+      useTerrain.setState({ inventory: { ...before, hotbar: before.hotbar.map((id, i) => (i === before.slot ? VOIDSIREN_ID : id)) } })
+      voidsirenReady(true)
+      right()
+      expect(terrainInput.action).toBeNull()
+      expect(voidsirenPlaying()).toBe(true)
+    } finally { voidsirenReady(false); useTerrain.setState({ active: false, inventory: before }); stop() }
   })
 
   it('in WALK still folds the controls, and the next tap brings them back', () => {

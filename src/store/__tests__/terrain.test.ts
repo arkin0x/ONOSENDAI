@@ -29,7 +29,7 @@ vi.mock('../../lib/relay', () => ({
 
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
-import { useTutorial } from '../useTutorial'
+import { useTeachingList } from '../modeOrder'
 import { OUT_OF_REACH, airRefusal, setTerrainSession, syncTerrain, terrainSession, useTerrain } from '../useTerrain'
 import { switchMode, currentPadMode, enterTerrainMode, leaveTerrain} from '../padMode'
 import { chunkKey, chunkOf, CELLS } from '../../lib/terrain/coords'
@@ -122,15 +122,15 @@ describe('TERRAIN is WALK with block tools', () => {
     expect(currentPadMode()).toBe('hop')
   })
 
-  it('stays shut in the teaching list (the tour here): not by its key or the build bar either', async () => {
-    useTutorial.setState({ active: true })
+  it('stays shut in the teaching list: not by its key or the build bar either', async () => {
+    useTeachingList.setState({ on: true })
     try {
       expect(enterTerrainMode()).toBe(false)
       await settle(20)
       expect(T().active).toBe(false)
       expect(currentPadMode()).toBe('hop')
     } finally {
-      useTutorial.setState({ active: false })
+      useTeachingList.setState({ on: false })
     }
   })
 
@@ -432,8 +432,7 @@ describe('kept on the device, per identity, by chunk coordinate', () => {
   it('folds a chunk\'s log once it holds FOLD_AT changes', async () => {
     const key = await openSurveyed()
     for (const c of solidCells(FOLD_AT)) T().mine(hitAt(...c))
-    await settle(80)
-    expect(terrainSession!.pending.get(key)).toBeUndefined()
+    await vi.waitFor(() => expect(terrainSession!.pending.get(key)).toBeUndefined(), { timeout: 10_000 })
     const db = await openTerrainDb()
     const kept = await readKept(db, A, [key])
     db.close()

@@ -69,6 +69,7 @@ import { useNewcomer } from '../../newcomer/useNewcomer'
 import { useNudge } from '../../store/nudge'
 import { useToast } from '../../store/useToast'
 import { useRoutePlan } from '../../store/routePlan'
+import { useRideRun } from '../../store/rideRun'
 import { useViewToggle } from '../../store/viewToggle'
 import { currentPadMode, watchLastRing } from '../../store/padMode'
 import { resetModes, useModes } from '../../store/modeOrder'
@@ -280,6 +281,18 @@ describe('G, V and Tab in VIEW', () => {
     S().clearFocus()
     press('KeyG')
     expect(route()).toBe(false)
+  })
+
+  it('G mid-ride does nothing: ROUTE is hidden until the ride lands, and its key with it', () => {
+    S().viewHere()
+    away()
+    useRideRun.setState({ progress: { done: 1, total: 9, etaMs: null, price: null } })
+    try {
+      press('KeyG')
+      expect(route()).toBe(false)
+    } finally { useRideRun.setState({ progress: null }) }
+    press('KeyG')
+    expect(route()).toBe(true)
   })
 
   it('V and Tab mid-hop with the cursor away do nothing: STOP is the button\'s own press (review 2 of #1212)', () => {

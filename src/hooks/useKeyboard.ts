@@ -45,6 +45,8 @@
  * (hud/deploy/DeployCards.tsx), and Shift+Space is HOP HERE at once (Shift+Enter on the teaching list).
  */
 
+import { rideUnderWay } from '../store/rideRun'
+import { rideScreenOn } from '../store/rideScreen'
 import { recentreView } from '../hud/RecentreButton'
 import { useEffect } from 'react'
 import { escapeTop, modalUp } from './useEscape'
@@ -67,7 +69,9 @@ import { useWalk } from '../store/useWalk'
 import { viewVerticalKey, walkHeldDir, walkMove, type WalkKeyEvent } from '../lib/walkKeys'
 import { otherPadPress, pressDown, pressDownUnderGravity } from '../store/downGravity'
 import { holdEnd, holdReleaseAll, holdStart, setRunKey } from '../store/walkHold'
-import { addWalkInputCloser, setWalkMenuCovering, walkMenuCovering } from '../store/walkInput'
+import { addWalkInputCloser, setWalkMenuCovering, walkInputOpen, walkMenuCovering } from '../store/walkInput'
+import { allStop, gravityChoice, holdBurn, holdReverse, stepThrottle, useShip, shipParked } from '../store/useShip'
+import { refuel, useFuelPlate } from '../store/shipFuel'
 import { canFly, stopFlyHere, useViewFly, type FlyDir } from '../lib/viewFly'
 import { useRegion } from '../store/useRegion'
 import { buildToScan, currentPadMode, hotkeyMode, inRing, leaveWalk, MODE_HOTKEYS, viewToAvatar } from '../store/padMode'
@@ -80,6 +84,7 @@ import { toggleScanVisor, viewKey } from '../store/viewToggle'
 import { buildKey } from '../terrain/openBag'
 import { savedByKey } from '../terrain/savedActs'
 import { customModesApply } from '../store/modeOrder'
+import { revealedNow } from '../newcomer/useNewcomer'
 import { commitHopHoldNow, liftHopHold, pressHopHold, useHopHold } from '../store/hopHold'
 import { chipsFoldOffered, toggleChipsFolded } from '../store/chipsFold'
 import { showRoomHere } from '../store/useRoomOutline'
@@ -209,8 +214,26 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
     return true
   }
   if (!useCyberspace.getState().walking) return false
-  // Not with Cmd: that lets everything go (walkMetaRelease), the run too.
-  if (!event.metaKey) setRunKey(event.shiftKey || isShift(event.code))
+  // In a ship (store/useShip.ts) W and S are the throttle, a step a press, and Shift is the afterburner while held;
+  // S held at a standstill is back thrust. A and D, Space and C are the thrusters, as WALK's own keys below.
+  if (useShip.getState().seated && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    setRunKey(false)
+    if (isShift(event.code)) { event.preventDefault(); if (!event.repeat && walkInputOpen(true)) holdBurn(true); return true }
+    const up = event.code === 'KeyW' || event.code === 'ArrowUp', down = event.code === 'KeyS' || event.code === 'ArrowDown'
+    if (up || down) {
+      event.preventDefault()
+      if (event.repeat || !walkInputOpen(true)) return true
+      if (up) stepThrottle(1)
+      else if (useShip.getState().step === 0) holdReverse(true)
+      else stepThrottle(-1)
+      return true
+    }
+    if (event.code === 'KeyX') { event.preventDefault(); if (!event.repeat) allStop(); return true }
+    // R, which does nothing else in MAIN: a Glowcore into the tank of a ship that has one (hud/ShipRefuel.tsx). Never a held key's repeats.
+    if (event.code === 'KeyR' && useFuelPlate.getState().on && !shipParked()) { event.preventDefault(); if (!event.repeat && walkInputOpen(true)) void refuel(); return true }
+  }
+  // Not with Cmd: that lets everything go (walkMetaRelease), the run too. Never in a ship: it has no run.
+  if (!event.metaKey && !useShip.getState().seated) setRunKey(event.shiftKey || isShift(event.code))
   // Shift itself: the run, and nothing else (never VIEW's fly back or a turn of the view).
   if (isShift(event.code)) { event.preventDefault(); return true }
   const step = walkStep(event)
@@ -242,7 +265,8 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
     // Z breaks a C double press, as Space does: C, Z, C is two Cs apart, never a second gravity switch.
     otherPadPress()
     const walk = useWalk.getState()
-    walk.setGravity(!walk.gravity)
+    // In a ship gravity is held off, so the switch turns the choice kept for getting out (store/useShip.ts).
+    walk.setGravity(!gravityChoice())
     return true
   }
   return false
@@ -254,6 +278,10 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
  * ends the run.
  */
 export function walkKeyUp(code: string, shiftKey = false): void {
+  if (useShip.getState().seated) {
+    if (isShift(code)) holdBurn(false)
+    if (code === 'KeyS' || code === 'ArrowDown') holdReverse(false)
+  }
   holdEnd(`key:${code}`)
   if (isShift(code) || !shiftKey) setRunKey(false)
 }
@@ -638,7 +666,8 @@ export function useKeyboard(): void {
       // #1212: a key printed on it). G is MAIN's SURVEY, heard by TERRAIN's own keys there (terrain/TerrainView.tsx),
       // which are off in VIEW: nothing else in VIEW hears it.
       if (event.code === 'KeyG' && !event.shiftKey && viewKeys && viewDockNow() && !building && !scanning) {
-        if (!hopLinedUp(store) || shownProof(store).status === 'computing' || modalUp()) return
+        // Mid-ride ROUTE is hidden (nothing moves you until the ride lands), and so is its key.
+        if (!hopLinedUp(store) || shownProof(store).status === 'computing' || rideUnderWay(store) || modalUp()) return
         event.preventDefault()
         if (!event.repeat) toggleRoutePlan()
         return
@@ -648,11 +677,12 @@ export function useKeyboard(): void {
       // need a keyboard shortcut for SAVED modal ... I suggest T"; terrain/savedActs.ts savedByKey). TERRAIN's own keys
       // leave T to this past the tour, unless a blueprint is recording (terrain/TerrainView.tsx terrainKeys).
       if (event.code === 'KeyT' && customModesApply()) {
-        // In MAIN and VIEW it is SAVED; caught anywhere else (the old HOP for a moment, WALK left by a portal) it is MAIN.
+        // In MAIN and VIEW it is SAVED, and on the ride screen, whose row has the star (hud/RideDock.tsx); caught anywhere
+        // else (the old HOP for a moment, WALK left by a portal) it is MAIN.
         event.preventDefault()
         if (event.repeat) return
         const now = currentPadMode()
-        if (now === 'terrain' || now === 'view' || now === 'scan') savedByKey()
+        if (now === 'terrain' || now === 'view' || now === 'scan' || rideScreenOn()) savedByKey()
         else enterTerrainMode()
         return
       }
@@ -746,7 +776,8 @@ export function useKeyboard(): void {
       // message field immediately ... Not on mobile/touch"): this Enter is prevented here, so it never sends the line.
       // With a finger the line waits for its tap, as ever, so no phone keyboard springs up.
       if (isEnter(event) && customModesApply()) {
-        if (modalUp()) return
+        // Nor before the tutorial has brought the CHAT in: it would stand open, unseen, until then.
+        if (modalUp() || !revealedNow('chat')) return
         event.preventDefault()
         if (!event.repeat) {
           // Already open with nothing typed (the caret out of its line): Enter folds it, its toggle (owner, 2026-12-16:
@@ -886,10 +917,12 @@ export function useKeyboard(): void {
         // In SCAN, X stops a scan under way first, as STOP stops a proof.
         if (scanning && (useScan.getState().job || useScan.getState().confirm)) { useScan.getState().cancel(); return }
         // A SCAN's HOSAKA purchase is no move: X leaves it to finish (store/useScan.ts).
-        const idle = shownProof(store).status !== 'computing' && (store.cloud.status === 'idle' || scanBuying()) && shownPlan(store) === null
+        // A ride's work is the ride's own: X never cancels it (its bar's CANCEL takes two presses, hud/HyperspaceBar.tsx).
+        const ride = rideUnderWay(store)
+        const idle = ride || (shownProof(store).status !== 'computing' && (store.cloud.status === 'idle' || scanBuying()) && shownPlan(store) === null)
         if (building && idle) useBuilder.getState().toAvatar()
         else if (idle && store.viewing()) viewToAvatar()
-        else store.cancel()
+        else if (!ride) store.cancel()
         return
       }
 

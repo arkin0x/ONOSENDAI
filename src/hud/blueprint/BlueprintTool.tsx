@@ -20,7 +20,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { ArrowLeft, ArrowRight, Boxes, Check, DraftingCompass, Eraser, Eye, EyeOff, Lock, MapPin, Minus, Plus, Radar, RotateCcw, ScanSearch, Stamp, Undo2 } from 'lucide-react'
 import { toPayload, type ShardModel } from 'sno-core/shards'
-import { useBlueprintTool, partsList, revealSummary, shownCell, type ToolStep } from '../../store/useBlueprintTool'
+import { useBlueprintTool, partsList, revealSummary, shownCell, type ToolPrize, type ToolStep } from '../../store/useBlueprintTool'
 import { useBlueprints } from '../../store/useBlueprints'
 import { useWorkshop } from '../../store/useWorkshop'
 import { useInventory } from '../../store/useInventory'
@@ -51,9 +51,12 @@ import { modelEditedAt, modelRef, useNewestFirst } from '../ShardFolders'
 import { useShardFolders } from '../../store/useShardFolders'
 import { FolderChips, chipWhileRead, folderFilter } from '../FolderChips'
 import { Stacked, useModalStack } from '../modalStack'
+import { shownFace } from '../../terrain/PrizeIcon'
+import type { BlueprintCard } from '../../lib/blueprint/blueprintDb'
 import { BlueprintModel } from './BlueprintModel'
 import { BlueprintLanding } from './BlueprintLanding'
-import { ExamineSheet, constructionWords, materialsWords, prizeShort } from './ExamineSheet'
+import { constructionWords, materialsWords, prizeShort } from './ExamineSheet'
+import { Examine } from './ExamineSteps'
 import type { Position } from '../../lib/space'
 import type { NostrEvent } from '../../lib/events'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from '../../store/tourBuilds'
@@ -440,6 +443,13 @@ function SettingsStep({ onExamine }: { onExamine: () => void }): JSX.Element {
   )
 }
 
+/** Where the shard just sealed is kept here, for its blueprint's icon (blueprintDb.ts prizeFrom); nothing when it is not found. */
+function prizeFromOf(p: ToolPrize): Pick<BlueprintCard, 'prizeFrom'> {
+  if (p.from === 'workshop') return { prizeFrom: { kind: 'shard', id: p.shard.id } }
+  const item = Object.entries(useInventory.getState().items).find(([, it]) => it.shard?.id === p.shard.id)
+  return item ? { prizeFrom: { kind: 'item', id: item[0] } } : {}
+}
+
 function SealStep(): JSX.Element {
   const st = useBlueprintTool()
   const a = st.arrangement!
@@ -473,7 +483,7 @@ function SealStep(): JSX.Element {
         reveal: st.reveal, text: st.text, views, lock: st.lock, height: st.height, regionKey, prizeName: st.showName ? st.prize.name : null,
       }, (t) => useCyberspace.getState().signEvent(t))
       if ('refused' in made) { st.set({ sealing: false, error: made.refused }); return }
-      const card = useBlueprints.getState().addMade({ lookup: made.lookup, record: made.record as NostrEvent, secret: makerSecret(a, made.key), prizeKind: 'sno' })
+      const card = useBlueprints.getState().addMade({ lookup: made.lookup, record: made.record as NostrEvent, secret: makerSecret(a, made.key), prizeKind: 'sno', ...prizeFromOf(st.prize) })
       // LIVE, the record goes to the relays too, so a smash anywhere finds it.
       // One that uses a material stays here where materials are not released, and one on the never-sent list always does:
       // locked to a place it has another lookup, so it is known by the one its blocks have without the lock.
@@ -553,8 +563,8 @@ export function BlueprintTool(): JSX.Element | null {
         </div>
       </div>
       {examine && a && (
-        <ExamineSheet
-          bp={{ name: st.title.trim() || 'blueprint', maker: 'you', description: st.text, view: fullView(a, (i) => shownCell(st, i)), prize: { reveal: st.reveal, text: st.text || undefined, views: preview, name: st.showName ? st.prize?.name ?? null : null }, lock: st.lock, height: st.lock === 'location' ? st.height : undefined }}
+        <Examine
+          bp={{ name: st.title.trim() || 'blueprint', maker: 'you', description: st.text, view: fullView(a, (i) => shownCell(st, i)), prize: { reveal: st.reveal, text: st.text || undefined, views: preview, name: st.showName ? st.prize?.name ?? null : null, slot: shownFace(st.reveal, preview) }, lock: st.lock, height: st.lock === 'location' ? st.height : undefined }}
           onClose={() => setExamine(false)}
         />
       )}

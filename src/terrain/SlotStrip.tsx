@@ -20,33 +20,25 @@
  * - A long press on a hotbar slot offers EMPTY SLOT and MOVE (TerrainView's
  *   Hotbar); the thing stays where it is kept, nothing is lost.
  *
- * The strip and the hotbar draw a slot the same way (SlotFace).
+ * The strip and the hotbar draw a slot the same way (SlotFace; ItemFace.tsx for
+ * a block, a tool or a ship, which a blueprint's corner draws too).
  */
 
 import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { create } from 'zustand'
-import quarryIcon from '../assets/quarry-charge.png'
-import auroraIcon from '../assets/aurora.png'
-import { compilerArt, podArt } from './salvageArt'
-import { MessageFace } from '../hud/MessageThumb'
+import { HeldFace, SLOT_ART_PX } from './HeldFace'
+import { ItemFace } from './ItemFace'
 import { fieldLoaded, terrainSession, useTerrain } from '../store/useTerrain'
-import { useWorkshop } from '../store/useWorkshop'
-import { useInventory } from '../store/useInventory'
-import { isAurora, isCompiler, isPod, isQuarry, type Inventory } from '../lib/terrain/terrainDb'
+import { isAurora, isCompiler, isPod, isQuarry, isShip, type Inventory } from '../lib/terrain/terrainDb'
+import { shipByItem } from '../lib/ships/shipDef'
 import { flareBlockOfSlot, isFlareSlot } from '../lib/flare/flareItem'
+import { isVoidsiren } from '../lib/voidsiren/item'
 import { blockName } from '../lib/terrain/blocks'
-import { FlareFace } from '../hud/flare/FlareFace'
 import { freeSlot, heldAt, slotOf, tidyHeldEntry, type HeldEntry } from '../lib/terrain/hotbarSlots'
-import { heldShard, resolveHeld } from '../store/hotbarPlace'
+import { resolveHeld } from '../store/hotbarPlace'
 import { slotKey } from './terrainInput'
-import { useSlotArt } from './bagPanels'
-import { fitStyle, useSlotFit } from './slotFit'
-import { Swatch } from './Swatch'
-import { ShardThumb } from '../hud/ShardThumb'
-import { ownThumbKey } from '../store/localObjects'
-import { ItemIcon } from '../hud/ItemIcon'
-import type { HiddenType } from '../lib/hidden'
-import { needWorkshop } from '../store/workshopStorage'
+
+export { HeldFace, SLOT_ART_PX }
 
 /** The drag's own type, so nothing else dropped on a slot is read as one of ours. */
 export const SLOT_DRAG_TYPE = 'application/x-onosendai-slot'
@@ -77,57 +69,10 @@ export function useReceivingSlot(e?: Pick<HeldEntry, 'kind' | 'id'>): number {
   return picked !== null ? picked : suggestSlot(inv, e)
 }
 
-/** The kind an ITEMS row's icon is drawn as. */
-function itemType(id: string): HiddenType {
-  return (useInventory.getState().items[id]?.type ?? 'key') as HiddenType
-}
-
-/** The side, in CSS pixels, a typed slot's picture is drawn at (sharp in the largest slot on a 2x screen); the stylesheet fits it to the slot's art area. */
-export const SLOT_ART_PX = 64
-
-/**
- * A typed slot's picture, the one its row shows (owner, 2026-12-05): a shard's own thumbnail; an item's or a
- * blueprint's picture as its ITEMS or BLUEPRINTS row draws it, lent by that row's module (terrain/bagPanels.ts
- * lendSlotArt), so the hotbar loads no renderer of its own; a seed, or anything before its picture is lent, the kind's
- * icon (lucide, never an emoji). Drawn inside .terrain-slot__art, the block tile's box (styles.css).
- */
-export function HeldFace({ e, size = SLOT_ART_PX }: { e: HeldEntry; size?: number }): JSX.Element {
-  // One shard looked up by id for its picture (never a list of them, which draws through ShardFolders).
-  const shard = useWorkshop((s) => (e.kind === 'shard' ? heldShard(s, e.id) : null))
-  // The picture's key follows your pieces' versions (store/localObjects.ts ownThumbKey): read here, as a string, so a
-  // piece edited in the workshop draws the slot again, not only the shard itself (review, 2026-12-16).
-  useWorkshop(() => (shard ? ownThumbKey(shard) : ''))
-  // The library is read when something shows it: this slot's picture (boot.tsx).
-  useEffect(() => { if (e.kind === 'shard') needWorkshop() }, [e.kind])
-  const Art = useSlotArt((s) => (e.kind === 'item' || e.kind === 'blueprint' ? s[e.kind] : undefined))
-  const type: HiddenType = e.kind === 'item' ? itemType(e.id) : e.kind === 'seed' ? 'seed' : e.kind === 'blueprint' ? 'blueprint' : 'shard'
-  // A shard's picture is fitted by the shape's longest side once its picture is in (slotFit.ts).
-  const box = useRef<HTMLSpanElement>(null)
-  const fit = useSlotFit(box, shard)
-  // A message: the world's sealed letter, the small one (the letter alone: a slot is small whatever size it is drawn
-  // at), as ITEMS' rows show it (hud/MessageThumb.tsx, #1156); a coin is drawn by the lent picture, as its row is.
-  const icon = type === 'message' ? <MessageFace size={size} small className="terrain-slot__thumb" /> : <ItemIcon type={type} size={size} className="terrain-slot__icon" />
-  // Your own shard, so its pieces come from your workshop first, as the workshop's MENU draws them: a composite whose
-  // pieces no relay holds showed only placeholder boxes here (owner, 2026-12-15).
-  const face = shard ? <ShardThumb shard={shard} size={size} className="terrain-slot__thumb" own />
-    : Art ? <Art id={e.id} size={size} fallback={icon} />
-      : icon
-  return <span ref={box} className={fit ? 'terrain-slot__art is-fitted' : 'terrain-slot__art'} data-art={e.kind} style={fitStyle(fit)}>{face}</span>
-}
-
 /** What slot `i` shows: a block's swatch, the Compiler's head, the charges, a typed thing's face, or nothing. */
 export function SlotFace({ inv, i, size }: { inv: Inventory; i: number; size?: number }): JSX.Element | null {
   const id = inv.hotbar[i]
-  // The Compiler's head close up, filling the slot inside its line, the handle running down and to the left out of the
-  // frame (owner, 2026-12-06): a picture drawn once from its model, as the charges' is (styles.css .terrain-slot__compiler).
-  if (isCompiler(id)) return <img className="terrain-slot__compiler" src={compilerArt(inv)} alt="" aria-hidden draggable={false} />
-  if (isQuarry(id)) return <img className="terrain-slot__charge" src={quarryIcon} alt="" aria-hidden draggable={false} />
-  // The Hex Hive launcher, drawn once from the pod's model (assets/swarm-pod.png, by scripts/swarm-pod-icon.mjs), as the charges' picture is.
-  if (isPod(id)) return <img className="terrain-slot__pod-art" src={podArt(inv)} alt="" aria-hidden draggable={false} />
-  if (isFlareSlot(id)) return <FlareFace block={flareBlockOfSlot(id)} size={size ?? 34} />
-  // The Aurora: the Sky Projector, drawn once from its model (assets/aurora.png, by scripts/aurora-icon.mjs), as the pod's picture is.
-  if (isAurora(id)) return <img className="terrain-slot__aurora-art" src={auroraIcon} alt="" aria-hidden draggable={false} />
-  if (id) return <Swatch id={id} />
+  if (id) return <ItemFace id={id} inv={inv} size={size} />
   const e = heldAt(inv, i)
   return e ? <HeldFace e={e} size={size} /> : null
 }
@@ -138,7 +83,9 @@ export function slotWords(inv: Inventory, i: number): string {
   if (isCompiler(id)) return 'the Compiler'
   if (isQuarry(id)) return 'the Quarry Charges'
   if (isPod(id)) return 'the Swarm Pod'
+  if (isShip(id)) return shipByItem(id)?.name ?? 'a ship'
   if (isAurora(id)) return 'the Aurora'
+  if (isVoidsiren(id)) return 'the Voidsiren'
   if (isFlareSlot(id)) return `the ${blockName(flareBlockOfSlot(id))} Beacon Flare`
   if (id) return 'blocks'
   const e = heldAt(inv, i)

@@ -139,14 +139,16 @@ import { loadLedger, retractionTemplate, type Ledger } from '../lib/published'
 import { sealedAsPiece } from '../lib/partForm'
 import { audioInnerTemplate, deployFadeEnd, fadeAt, sphereTags, type AudioItem } from '../lib/audioItem'
 import { resealCopy } from '../lib/audioFile'
-import { movableIntoRoom, openWithSecret, openWithSigner, openerFor, placeOf as eventPlace, plaintextWithSecret, readContents, resealWithout, revealedIn, sealEntries, sealedInside, sealerOf, sealsLooksFor, type ChestEntry, type OpeningKey } from '../lib/chests'
+import { movableIntoRoom, openWithSecret, openWithSigner, openerFor, placeOf as eventPlace, plaintextWithSecret, readContents, resealWithout, rhythmWithSecret, revealedIn, sealEntries, sealedInside, sealerOf, sealsLooksFor, type ChestEntry, type OpeningKey } from '../lib/chests'
 import { carryOpened, openedByHand, openedVersion, restoreOpened } from './useOpenedChests'
 import { carryClosed, closeArriving, closedByMe, closedDoorIds, closedSignature, closedVersion } from './closedDoors'
 import { hiderKeys, madeKeys, openingKeys, placeOf, type HeldItem, type HeldPlace, type InChest } from '../lib/inventory'
 import { lookupLock, startKeyring } from './useKeyring'
 import { keptMelody, melodyKeys } from './melodyKept'
 import { lockStays, makeMelodyLock, melodySealing, melodyWords, tuneStays, type Tune } from './melodySeal'
+import { lockOfHex } from '../lib/locks'
 import type { MelodyAsk } from '../lib/melody/format'
+import { isRhythm, rhythmEntry } from '../lib/melody/rhythm'
 import { useInventory } from './useInventory'
 import { useShardFolders } from './useShardFolders'
 import { creditOf, useWorkshop } from './useWorkshop'
@@ -2447,7 +2449,7 @@ function loadMine(owner: string): MyDeployment[] {
   for (const { row, sig } of entriesIn(owner)) {
     if (!isListed(row) || unreadable(row)) continue
     const d = normalizedRow(row)
-    noteStored(d, sig)
+    noteStored(d, sig, owner)
     out.push(d)
   }
   return out
@@ -3892,7 +3894,7 @@ export const useShards = create<ShardsState>((set, get) => {
    * Returns the chest item for the inner template and the keys forged inside,
    * each with its signed event, for the inventory.
    */
-  async function sealChest(draft: ChestDraft, at: Position, plane: Plane, createdAt: number, owner = cyber().identity.pubkey): Promise<{ chest: ChestItem; forged: Array<{ event: NostrEvent; key: KeyItem }>; entries: BagEntry[] }> {
+  async function sealChest(draft: ChestDraft, at: Position, plane: Plane, createdAt: number, owner = cyber().identity.pubkey, was?: ChestItem): Promise<{ chest: ChestItem; forged: Array<{ event: NostrEvent; key: KeyItem }>; entries: BagEntry[] }> {
     const cs = cyber()
     /** Before each signature: one signed in since never signs the chest's contents (review of #599). */
     const signAsOwner = (t: EventTemplate): Promise<NostrEvent> => {
@@ -3948,7 +3950,7 @@ export const useShards = create<ShardsState>((set, get) => {
       }
     }
     if (signed.length === 0) throw new Error('The chest is empty.')
-    const sealed = sealEntries(signed, draft.lock.pubkey)
+    const sealed = sealEntries(signed, draft.lock.pubkey, rhythmFor(owner, draft.lock.pubkey, was))
     // A chest that holds a card is known by its payload, so every bag that carries it stays LOCAL (holdsCards).
     const cards = signed.filter((e) => !isReference(e) && e.kind === BLUEPRINT_KIND).length
     if (cards > 0) cardPayloads.set(sealed.payload, cards)
@@ -3959,6 +3961,18 @@ export const useShards = create<ShardsState>((set, get) => {
   async function locationKeyOf(d: MyDeployment): Promise<Uint8Array> {
     return d.room ? (await regionKeyOffThread(positionOf(d), d.height, MAX_COMPUTE_HEIGHT)).key : hexToBytes(d.keyHex)
   }
+
+  /**
+   * The time between a melody lock's notes, for whatever is sealed to it (lib/melody/rhythm.ts); none for any other lock.
+   * As this device kept it, else as `was`, sealed to the same lock before, has it inside, else even steps.
+   */
+  function rhythmFor(owner: string, lockPubkey: string, was?: ChestItem): readonly unknown[] | undefined {
+    const kept = keptMelody(owner, lockPubkey)
+    const count = kept?.notes?.length ?? (was?.lockPubkey === lockPubkey ? was.melody?.count : undefined)
+    return kept && count ? rhythmEntry(count, kept.gaps ?? (was?.lockPubkey === lockPubkey ? rhythmOf(was, kept.key) : null)) : undefined
+  }
+  /** What a melody's key finds of its rhythm inside a chest or door. */
+  const rhythmOf = (chest: ChestItem, keyHex: string): number[] | null => { const lock = lockOfHex(keyHex); return lock ? rhythmWithSecret(chest, lock.secretHex) : null }
 
   /** A draft's lock as it is sealed to: a new melody's is made now, at its place, and kept on this device first; any other is what it was. */
   async function readyLock(lock: ChestLock, location: () => Promise<Uint8Array>, owner: string): Promise<{ lock: ChestLock; melody?: MelodyAsk }> {
@@ -3977,8 +3991,8 @@ export const useShards = create<ShardsState>((set, get) => {
     if (!d.chest || d.chest.door !== undefined || !kept?.notes) throw new Error(MELODY_STAYS)
     const inside = await get().chestEntries(d.eventId)
     if (typeof inside === 'string') throw new Error(inside)
-    const melody = await makeMelodyLock({ notes: kept.notes, gaps: kept.gaps ?? [] }, locationKey, owner)
-    const sealed = sealEntries(inside, melody.lock)
+    const melody = await makeMelodyLock({ notes: kept.notes, gaps: kept.gaps ?? rhythmOf(d.chest, kept.key) ?? [] }, locationKey, owner)
+    const sealed = sealEntries(inside, melody.lock, rhythmFor(owner, melody.lock))
     const cards = cardsAmong(inside)
     if (cards > 0) cardPayloads.set(sealed.payload, cards)
     return { chest: { ...d.chest, lockPubkey: melody.lock, senderPubkey: sealed.senderPubkey, payload: sealed.payload, melody }, sealed: inside }
@@ -5296,7 +5310,7 @@ export const useShards = create<ShardsState>((set, get) => {
       try {
         const createdAt = Math.floor(Date.now() / 1000)
         const ready = await readyLock(draft.lock, () => locationKeyOf(d), d.inner.pubkey)
-        const sealed = await sealChest({ ...draft, lock: ready.lock }, positionOf(d), d.plane, createdAt)
+        const sealed = await sealChest({ ...draft, lock: ready.lock }, positionOf(d), d.plane, createdAt, d.inner.pubkey, d.chest)
         // Its look, and everything else it carried, stay as they were.
         await replaceChest(d, { ...sealed.chest, ...(d.chest.look ? { look: d.chest.look } : {}), ...(ready.melody ? { melody: ready.melody } : {}) }, sealed.entries)
         // A key forged inside it is not held until it is taken out (arkinox, 2026-11-06).
@@ -5372,7 +5386,7 @@ export const useShards = create<ShardsState>((set, get) => {
         const signed = new Map<string, { row: MyDeployment; next: ChestItem; inner: NostrEvent; createdAt: number }>()
         for (const door of doorRows) {
           const lockPubkey = door.eventId === eventId ? ready.lock.pubkey : door.chest!.lockPubkey
-          const sealed = sealEntries(roomEntries(nextSecret) as BagEntry[], lockPubkey)
+          const sealed = sealEntries(roomEntries(nextSecret) as BagEntry[], lockPubkey, rhythmFor(me, lockPubkey, door.chest))
           // Each door keeps its own melody; the edited one has its new lock's, or none.
           const { melody: asked, ...own } = door.eventId === eventId ? named : door.chest!
           const melody = asked?.lock === lockPubkey ? asked : door.eventId === eventId ? ready.melody : undefined
@@ -5535,7 +5549,8 @@ export const useShards = create<ShardsState>((set, get) => {
       // Anything that could not stand in the room refuses the whole conversion:
       // the chest stays exactly as it was, and nothing has been signed or sent.
       const here = positionOf(d)
-      const { movable, blocked } = movableIntoRoom(list, me, here, d.plane, d.height)
+      // Its melody's rhythm is no thing: it is sealed into the door again (rhythmFor).
+      const { movable, blocked } = movableIntoRoom(list.filter((e) => !isRhythm(e)), me, here, d.plane, d.height)
       if (blocked > 0) return cantMove(blocked)
       // One secret per room (§3.7.5): a door of yours already in this room hands
       // this one its secret, and what the chest held joins that room.
@@ -5610,7 +5625,7 @@ export const useShards = create<ShardsState>((set, get) => {
             return cantMove(missing)
           }
         }
-        const sealed = sealEntries(roomEntries(secret) as BagEntry[], d.chest.lockPubkey)
+        const sealed = sealEntries(roomEntries(secret) as BagEntry[], d.chest.lockPubkey, rhythmFor(me, d.chest.lockPubkey, d.chest))
         const look = builtInLookTags('door', { unit: 0, turn: [0, 0, 0], constrain: 'all' })
         // Only now does the chest go, in one rewrite with the door in its place.
         let row: MyDeployment
@@ -6202,7 +6217,7 @@ export const useShards = create<ShardsState>((set, get) => {
             if (standing.some((d) => !d.secret) || (await unseenDoorHere(at, plane, doorHeight))) throw new Error('A door of yours already stands in this room. Open it first, and this one joins it.')
             doorSecretHex = standing[0]?.secret ?? newDoorSecret()
             const { lock, melody } = await readyLock(pending.lock!, location, owner)
-            const sealed = sealEntries(roomEntries(doorSecretHex) as BagEntry[], lock.pubkey)
+            const sealed = sealEntries(roomEntries(doorSecretHex) as BagEntry[], lock.pubkey, rhythmFor(owner, lock.pubkey))
             chest = { name: pending.name.trim(), lockPubkey: lock.pubkey, senderPubkey: sealed.senderPubkey, requires: pending.requires.trim(), payload: sealed.payload, look, door: doorHeight, ...(melody ? { melody } : {}) }
           } else {
             const { lock, melody } = await readyLock(pending.lock!, location, owner)
@@ -7074,7 +7089,7 @@ export const useShards = create<ShardsState>((set, get) => {
       } catch (err) {
         return `The chest did not open: ${err instanceof Error ? err.message : String(err)}`
       }
-      const resealed = resealWithout(chest.chest, raw, eventId)
+      const resealed = resealWithout(chest.chest, raw, eventId, rhythmFor(me, chest.chest.lockPubkey, chest.chest))
       if (!resealed) return 'That is no longer inside this chest.'
       // Taking out the last copy of a key something of yours is sealed to is refused (keysLost), with ARCHIVE offered.
       const leftIds = new Set(resealed.left.map(entryKey))

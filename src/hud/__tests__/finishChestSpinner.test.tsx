@@ -52,7 +52,8 @@ import { MESSAGE_SCALE_MAX } from '../../lib/worldMarks'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useShards } from '../../store/useShards'
 import { setDrawnLooks } from '../../store/useOpenCeremony'
-import { FINISH, RUN } from '../../tutorial/script'
+import { FINISH, RUN, TUTORIAL_SCRIPT } from '../../tutorial/script'
+import { FREE_MOUSE_NEXT } from '../../tutorial/controls'
 import { FINISH_WAIT_MAX_MS, finishChestWaiting, useTutorialStage } from '../../tutorial/director'
 import { tutorialLayout } from '../../tutorial/layout'
 import { courseToWorld } from '../../tutorial/course'
@@ -107,6 +108,19 @@ describe('finishChestWaiting', () => {
     expect(finishChestWaiting({ ...base, staged: false })).toBe(false)
     expect(finishChestWaiting({ ...base, waitedMs: FINISH_WAIT_MAX_MS - 1 })).toBe(true)
     expect(finishChestWaiting({ ...base, waitedMs: FINISH_WAIT_MAX_MS })).toBe(false)
+  })
+})
+
+describe('a card that waits on nothing', () => {
+  it('draws what is in the way of NEXT over its hint, and its hint again after', async () => {
+    const items = TUTORIAL_SCRIPT.steps.find((s) => s.id === 'inventory')!
+    expect(items.wait).toBeUndefined()
+    useTutorial.setState({ script: { steps: [{ ...items, scene: undefined }] }, stepNote: FREE_MOUSE_NEXT })
+    card = await mount(<TutorialCoach />)
+    expect(textOf(waitLine(card))).toBe(FREE_MOUSE_NEXT)
+    useTutorial.setState({ stepNote: null })
+    await settled()
+    expect(textOf(waitLine(card))).toBe(items.hint)
   })
 })
 

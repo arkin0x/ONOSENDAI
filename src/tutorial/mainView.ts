@@ -32,6 +32,7 @@ import { openFreeView, openViewAt, pressView } from '../store/viewToggle'
 import { closeFollow, following, useFollowView } from '../store/followView'
 import { ownStand, samePosition, useCyberspace, VIEW_FOCUS_LABEL, shownProof } from '../store/useCyberspace'
 import { useTerrain } from '../store/useTerrain'
+import { useShip } from '../store/useShip'
 import { useScan } from '../store/useScan'
 import { useBuilder } from '../store/useBuilder'
 import { useShards } from '../store/useShards'
@@ -57,6 +58,9 @@ export function inMain(): boolean {
 
 /** In MAIN through your own eyes, where its tools work: not with VIEW behind you (store/followView.ts), which MAIN goes on under. */
 export const ownEyes = (): boolean => inMain() && !following()
+
+/** On foot, not in a ship: MAIN's arrows are the ship's throttle in the seat, so a card about walking waits for you to get out. */
+export const onFoot = (): boolean => useShip.getState().seated === null
 
 /** In a free VIEW: the pad mode `view`, or `scan`, which is VIEW with its visor on. */
 export function inView(): boolean {
@@ -92,13 +96,15 @@ senseTutorialMain({ inMain, subscribe: onModes })
 // --- the waits -------------------------------------------------------------------------------------------------
 
 /**
- * Calls `then` once the player is in first person, now or later. RECALL opens MAIN and only then puts VIEW behind you
+ * Calls `then` once the player is in first person on foot, now or later. RECALL opens MAIN and only then puts VIEW behind you
  * (store/viewToggle.ts recallBehindYou), so a change is read once the press that made it is over.
  */
 export function whenOwnEyes(then: () => void): () => void {
   let over = false
-  const check = (): void => { if (!over && ownEyes()) { over = true; off(); then() } }
-  const off = onModes(() => queueMicrotask(check))
+  const check = (): void => { if (!over && ownEyes() && onFoot()) { over = true; off(); then() } }
+  const later = (): void => queueMicrotask(check)
+  const offs = [onModes(later), useShip.subscribe((s, prev) => { if (s.seated !== prev.seated) later() })]
+  const off = (): void => { for (const o of offs.splice(0)) o() }
   check()
   return () => { over = true; off() }
 }

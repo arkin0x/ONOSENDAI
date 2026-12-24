@@ -286,6 +286,19 @@ function SlotMenu(): JSX.Element | null {
   )
 }
 
+/**
+ * The tutorial's ring round the slot of the ship you sit in (hud/TutorialCoach.tsx inSeat): the slot's cut corners would
+ * cut it away, so it is drawn by a box of its own over the slot, unseen until the slot is pointed at (styles.css). Last in
+ * the bar: the tutorial counts the slots by their place in it.
+ */
+function SeatRing(): JSX.Element | null {
+  const seat = useShip((s) => s.seated?.id ?? null)
+  const i = useTerrain((s) => s.inventory.slot)
+  const here = useTerrain((s) => shipByItem(s.inventory.hotbar[s.inventory.slot])?.id ?? null)
+  if (seat === null || here !== seat) return null
+  return <span className="terrain-seatring" style={{ ['--seat' as string]: i }} aria-hidden />
+}
+
 /** The bar: nine slots, the slot menu over it, and whatever sits beside it (`after`: GRAVITY in MAIN). */
 export function HotbarSlots({ view = false, after }: { view?: boolean; after?: JSX.Element }): JSX.Element {
   const n = useTerrain((s) => s.inventory.hotbar.length)
@@ -299,6 +312,7 @@ export function HotbarSlots({ view = false, after }: { view?: boolean; after?: J
       <SlotName />
       {Array.from({ length: n }, (_, i) => <Slot key={i} i={i} view={view} />)}
       {after}
+      <SeatRing />
     </div>
   )
 }

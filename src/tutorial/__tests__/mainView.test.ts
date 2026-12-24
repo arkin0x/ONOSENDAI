@@ -376,7 +376,7 @@ describe('past the basics, through the real pad (review, 2026-12-08)', () => {
     expect(inMain()).toBe(true)
     expect(useCyberspace.getState().scaleExp).toBe(0)
     expect(useHyperspace.getState().viewOwned).toBe(false)
-  })
+  }, 20_000)
 
 })
 

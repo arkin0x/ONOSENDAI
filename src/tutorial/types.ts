@@ -178,6 +178,12 @@ export interface TutorialStep {
    * there is no ground, until the GRAVITY card.
    */
   holdsGravity?: boolean
+  /**
+   * Done on foot, with what a ship hides or uses for itself (the tools, the way back to MAIN, GRAVITY, JUMP): while the
+   * player sits at a ship's controls its slot glows in place of the step's own, and the hint is not shown
+   * (coordinator, 2026-12-23; hud/TutorialCoach.tsx).
+   */
+  onFoot?: true
   /** A registered effect run as the step comes up (store/useTutorial.ts registerTutorialEffect). */
   effect?: string
   /**

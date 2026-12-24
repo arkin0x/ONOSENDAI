@@ -45,6 +45,9 @@ export const PAD_ARROWS = ['away', 'up', 'toward', 'left', 'right', 'down'].map(
 /** NUDGE's finer-scale key: back down to 2^0. */
 export const FINER_KEY = '.touchpad__key--zoomin'
 
+/** The hotbar slot of the ship you sit in: a tap gets you out (terrain/Hotbar.tsx). */
+export const SEAT_SLOT = '.terrain-slot.is-seated'
+
 /** The way back to first person, whichever of the two stands there: RECALL in a free VIEW, then VIEW behind you. */
 export const VIEW_SLOT = `${CONTROLS.view.at}, ${CONTROLS.recall.at}`
 

@@ -39,7 +39,7 @@ import { guardClaims, hereSurveyedBy, terrainSession, useTerrain } from '../stor
 import { parseChunkKey } from '../lib/terrain/coords'
 import { CORE_BLOCK } from '../lib/gravityWell/wellRules'
 import { useCyberspace } from '../store/useCyberspace'
-import { useWalk } from '../store/useWalk'
+import { exitShip, gravityChoice, setGravityChoice, useShip } from '../store/useShip'
 import { loadGravity } from '../store/walkGravity'
 import { OPEN_TERRAIN, TERRAIN_BLOCKS, TO_CHUNK } from './script'
 import { CROSS, MINE_KEY } from './controls'
@@ -284,9 +284,9 @@ registerTutorialEffect('terrain-step', () => {
 
 // --- the cards as a whole -------------------------------------------------------------------------------------
 
-/** A run starting or stopping forgets where the cards were. */
+/** A run starting or stopping forgets where the cards were, and one starting is on foot (leaveShip). */
 onTutorialLifecycle({
-  start: () => { returnTo = null; alreadyBy = null },
+  start: () => { returnTo = null; alreadyBy = null; leaveShip() },
   stop: () => { returnTo = null },
 })
 
@@ -317,16 +317,33 @@ export function holdsGravity(step: TutorialStep | undefined): boolean {
  * player may have changed meanwhile. A step flagged `holdsGravity` holds it
  * the same (holdsGravity): the tour on MAIN walks from the first card, with
  * no ground until the course. From one holding step to the next it stays held.
+ * In a ship, which holds gravity off itself, it is what getting out gives back (store/useShip.ts setGravityChoice).
  */
 let gravityHeld = false
 function holdGravity(on: boolean): void {
-  if (on && !gravityHeld && useWalk.getState().gravity) {
+  if (on && !gravityHeld && gravityChoice()) {
     gravityHeld = true
-    useWalk.setState({ gravity: false })
+    setGravityChoice(false)
   } else if (!on && gravityHeld) {
     gravityHeld = false
-    if (!useWalk.getState().gravity && loadGravity()) useWalk.setState({ gravity: true })
+    if (!gravityChoice() && loadGravity()) setGravityChoice(true)
   }
+}
+
+/**
+ * A run starts on foot, a RESTART or a RESUME pressed in flight too: out, as the ship's slot tapped takes you
+ * (store/useShip.ts exitShip). The run before's card is still the one up here, so gravity is held as you get out and
+ * the first card, up once this press is over, holds it or gives it back: let go of in between, high up, it would
+ * switch itself off for good.
+ */
+function leaveShip(): void {
+  if (!useShip.getState().seated) return
+  holdGravity(true)
+  exitShip()
+  queueMicrotask(() => {
+    const t = useTutorial.getState()
+    holdGravity(t.active && holdsGravity(t.script.steps[t.index]))
+  })
 }
 
 /**

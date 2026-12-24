@@ -14443,7 +14443,7 @@ html.tv-broadcast body { overflow: hidden; }
 .tutorial__loading.is-busy > .demo__caption { visibility: hidden; }
 .tutorial__loading-spin { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff; pointer-events: none; }
 .tutorial__spin { animation: spin 0.9s linear infinite; }
-.demo__wait.is-loading > span { visibility: hidden; }
+.demo__wait.is-loading > span, .demo__wait.is-inseat > span { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) { .tutorial__spin { animation: none; } }
 .tutorial-card__go--done { background: none; color: var(--dim); border-color: var(--border); }
 .tutorial__note { margin: 0; color: var(--warn); font-size: 12px; }
@@ -15925,6 +15925,26 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 @keyframes terrain-pulse { 25% { --terrain-line: rgb(0, 229, 255); --terrain-face: rgba(0, 120, 140, 0.9); } }
 @media (prefers-reduced-motion: reduce) {
   .terrain-act.demo-pulse, .terrain-slot.demo-pulse { animation: none; box-shadow: none; --terrain-line: rgb(0, 229, 255); }
+}
+
+/* The ship's slot while you sit in it, pointed at by the tutorial: the ring the round buttons get (.demo-pulse, on DOWN),
+   drawn by a box of its own over the slot (terrain/Hotbar.tsx SeatRing), over its neighbours and the row under the bar.
+   Its corners are rounded just enough to touch the slot's cut ones. */
+.terrain-seatring {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--seat) * (var(--terrain-slot) + var(--dock-gap, 3px)));
+  width: var(--terrain-slot);
+  border-radius: 10px;
+  pointer-events: none;
+  visibility: hidden;
+}
+.terrain-slot.is-seated.demo-pulse ~ .terrain-seatring { visibility: inherit; animation: demo-pulse 1.4s ease-out infinite; }
+.terrain-hotbar:has(> .terrain-slot.is-seated.demo-pulse) { z-index: 4; }
+@media (prefers-reduced-motion: reduce) {
+  .terrain-slot.is-seated.demo-pulse ~ .terrain-seatring { animation: none; box-shadow: 0 0 0 3px rgba(0, 229, 255, 0.85); }
 }
 
 /* Centred at the top, clear of the instrument chips on the left and the compass on the right. */

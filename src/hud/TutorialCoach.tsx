@@ -20,12 +20,15 @@ import { createPortal } from 'react-dom'
 import { Bot, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Coffee, Earth, Gamepad2, LoaderCircle, Target, Wrench, type LucideIcon } from 'lucide-react'
 import { choiceOffered, runTutorialEffect, useTutorial } from '../store/useTutorial'
 import { useWorkshop } from '../store/useWorkshop'
+import { useShip } from '../store/useShip'
+import { useCyberspace } from '../store/useCyberspace'
 import { useDemo } from '../store/useDemo'
 import { useCover } from '../hooks/useCover'
 import { useEscape } from '../hooks/useEscape'
 import { setMenuOpen, useMenuIsOpen } from '../hooks/useMenuOpen'
 import { CaptionText, useCoachOffsets } from './DemoCoach'
 import { useTutorialStage } from '../tutorial/director'
+import { SEAT_SLOT } from '../tutorial/controls'
 import { MENU_UNDER_CARD, placeCoach, pointsIntoMenu, type Box, type CoachSide } from '../tutorial/coachPlace'
 import { ProfilePic } from './ProfileBadge'
 import { StraylightIdentity } from './StraylightIdentity'
@@ -241,7 +244,12 @@ export function TutorialCoach(): JSX.Element | null {
   // The control a step points at wears the /demo tour's pulsing ring
   // (styles.css .demo-pulse) while the step waits; nothing is clicked.
   // A step with no wait points for as long as it is up; one that waits, until it is done.
-  const highlight = shown && (!done || !step?.wait) ? stepHighlight ?? step?.scene?.highlight : undefined
+  // At a ship's controls on a step done on foot (TutorialStep onFoot): its slot, the way out. Parked in a free VIEW, the
+  // step's own: RECALL is on screen there.
+  const atControls = useShip((s) => s.seated !== null)
+  const walking = useCyberspace((s) => s.walking)
+  const inSeat = atControls && walking && step?.onFoot === true && !done
+  const highlight = shown && (!done || !step?.wait) ? inSeat ? SEAT_SLOT : stepHighlight ?? step?.scene?.highlight : undefined
   useEffect(() => {
     if (!highlight) { setSpot(AT_TOP); return }
     let marked: Element[] = []
@@ -423,7 +431,8 @@ export function TutorialCoach(): JSX.Element | null {
         {step.explain && explaining && <p className="demo__caption tutorial__explain">{plainText(step.explain, plain)}</p>}
       </div>
       {step.wait ? (
-        <div className={`demo__wait ${done ? 'is-done' : ''}${chestWait ? ' is-loading' : ''}`} aria-live="polite" aria-busy={chestWait || undefined}>
+        // In a ship the line keeps its room, unseen: what it names is not on screen there (inSeat).
+        <div className={`demo__wait ${done ? 'is-done' : ''}${chestWait ? ' is-loading' : ''}${inSeat && !stageError ? ' is-inseat' : ''}`} aria-live="polite" aria-busy={chestWait || undefined}>
           <span>{done ? '✓ Done' : stageError ?? note ?? hint ?? 'Your turn.'}</span>
         </div>
       ) : (note ?? hint) && (

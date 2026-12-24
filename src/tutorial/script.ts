@@ -127,6 +127,7 @@ export const TO_CHUNK: TutorialStep = {
  */
 export const OPEN_TERRAIN: TutorialStep = {
   id: 'open-terrain',
+  onFoot: true,
   title: 'Block tools',
   caption: 'Get your block tools out. You can still walk while you hold them.',
   captionDone: 'Ready to dig.',
@@ -143,6 +144,7 @@ export const OPEN_TERRAIN: TutorialStep = {
 
 export const SURVEY: TutorialStep = {
   id: 'survey',
+  onFoot: true,
   title: 'Survey',
   // With a mouse MAIN has no SURVEY button, only its key.
   caption: `Hold ${C.survey.key} for 5 seconds to reveal the ground. Everyone who comes here sees the same ground.`,
@@ -161,6 +163,7 @@ export const SURVEY: TutorialStep = {
 
 export const MINE: TutorialStep = {
   id: 'mine',
+  onFoot: true,
   title: 'Mine',
   caption: `Click a block to mine it (or ${MINE_KEY}). Mine ${TERRAIN_BLOCKS}.`,
   captionFinger: `Tap a block to mine it. Mine ${TERRAIN_BLOCKS}.`,
@@ -177,6 +180,7 @@ export const MINE: TutorialStep = {
 
 export const PLACE_BLOCKS: TutorialStep = {
   id: 'place-blocks',
+  onFoot: true,
   title: 'Place them',
   // With a mouse MAIN has no PLACE button: a right click, or its key.
   caption: `Place your ${TERRAIN_BLOCKS} blocks with a right click (or ${C.place.key}). Make a step, a wall or a tower.`,
@@ -267,6 +271,7 @@ export const TO_COURSE: TutorialStep = {
 /** Walking is MAIN's: the lit VIEW goes back to it. */
 export const WALK: TutorialStep = {
   id: 'walk',
+  onFoot: true,
   title: 'Walk',
   caption: 'Now walk. Every step you take is a real move.',
   ...TAP_VIEW,
@@ -281,6 +286,7 @@ export const WALK: TutorialStep = {
 /** GRAVITY in MAIN: fall, land, jump. */
 export const GRAVITY: TutorialStep = {
   id: 'gravity',
+  onFoot: true,
   title: 'Gravity',
   // DOWN doubles as GRAVITY (store/downGravity.ts): with gravity off the button reads DOWN, and a double tap turns it on.
   // With a mouse there is no DOWN, and GRAVITY stands beside the hotbar.
@@ -297,6 +303,7 @@ export const GRAVITY: TutorialStep = {
 /** The run: three gaps and the trampoline up to the finish deck. */
 export const RUN: TutorialStep = {
   id: 'run',
+  onFoot: true,
   title: 'Run it',
   caption: 'Jump the gaps to the trampoline. It throws you up to the finish.',
   hint: `${C.jump.key} to jump, again in the air to jump higher.`,

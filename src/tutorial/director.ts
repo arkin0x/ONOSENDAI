@@ -50,6 +50,7 @@ import { openFreeView } from '../store/viewToggle'
 import { useFollowView } from '../store/followView'
 import { useNudge } from '../store/nudge'
 import { useTerrain } from '../store/useTerrain'
+import { useShip } from '../store/useShip'
 import { FINISH_CHEST, atStart, courseToFrame, onDeck, onPlot, onTarget, targetAt } from './course'
 import { regionKeyOffThread } from '../lib/regionKeyOffThread'
 import type { Position } from '../lib/space'
@@ -58,7 +59,7 @@ import { readProgress, type TutorialAnchor } from './gate'
 import { OWNER_PUBKEY } from './script'
 import { CONTROLS, FINER_KEY, FREE_MOUSE, FREE_MOUSE_NEXT, KEEP_HOLDING, PAD_ARROWS } from './controls'
 // A cycle with mainView.ts, which reads the stage from here: each reads the other only once the app runs, never as it loads.
-import { hopFromMain, inMain, keepChestInSight, lineUpInView, ownEyes, saysOwnEyes, watchShortHolds } from './mainView'
+import { hopFromMain, inMain, keepChestInSight, lineUpInView, onFoot, ownEyes, saysOwnEyes, watchShortHolds } from './mainView'
 import { BOX_HEIGHT, arrivalCell, chestCell, digChunk, inDigChunk, inRegion, regionBase, toWorld, type TutorialLayout } from './layout'
 import type { Stage } from './stage'
 import { HOP_FRAME_MS, setTutorialFrame, setTutorialRestore, setTutorialShot, setTutorialSpin, setTutorialZoom, useTutorialCam, type HopFrame, type TutorialShot } from '../store/useTutorialCam'
@@ -563,14 +564,14 @@ registerTutorialWatcher('gravity', (onDone) => watchUntil(
  * past it; and a walker still running lands on the deck's edge and runs on
  * off it. "You made it" came up there, with the chest twelve gibsons
  * overhead and behind the coach (arkinox, 2026-11-13: "having a lot of
- * trouble tapping on the chest").
+ * trouble tapping on the chest"). And on foot: flown there, the card waits for you to get out.
  */
 registerTutorialWatcher('see-finish', (onDone) => watchUntil(() => {
   const { stage, layout } = useTutorialStage.getState()
   const walk = useWalk.getState()
   const landed = !walk.falling && walk.behind === 0 && walk.running === null && walk.open === null
-  return !!stage && landed && headOnDeck(useCyberspace.getState(), layout)
-}, onDone, [onStage, (l) => useCyberspace.subscribe((s, prev) => { if (s.position !== prev.position || s.headPlane !== prev.headPlane) l() }), (l) => useWalk.subscribe((s, prev) => { if (s.falling !== prev.falling || s.behind !== prev.behind || s.running !== prev.running || s.open !== prev.open) l() })]))
+  return !!stage && landed && onFoot() && headOnDeck(useCyberspace.getState(), layout)
+}, onDone, [onStage, (l) => useShip.subscribe((s, prev) => { if (s.seated !== prev.seated) l() }), (l) => useCyberspace.subscribe((s, prev) => { if (s.position !== prev.position || s.headPlane !== prev.headPlane) l() }), (l) => useWalk.subscribe((s, prev) => { if (s.falling !== prev.falling || s.behind !== prev.behind || s.running !== prev.running || s.open !== prev.open) l() })]))
 
 /** Whether the player's head stands on the finish deck, in the layout's plane: pure, so a store selector can use it. */
 export function headOnDeck(cs: { events: readonly unknown[]; headPlane: Plane; position: Position }, layout: TutorialLayout | null): boolean {

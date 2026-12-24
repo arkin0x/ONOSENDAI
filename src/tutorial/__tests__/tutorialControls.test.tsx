@@ -47,19 +47,21 @@ import { TerrainDock } from '../../terrain/TerrainDock'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useTerrain } from '../../store/useTerrain'
 import { useNudge } from '../../store/nudge'
+import { useShip } from '../../store/useShip'
+import { SAILFIN } from '../../lib/ships/shipDef'
 import { useFollowView } from '../../store/followView'
 import { useWalk } from '../../store/useWalk'
 import { useSurveyHold } from '../../terrain/surveyHold'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
-import { emptyInventory } from '../../lib/terrain/terrainDb'
+import { emptyInventory, withShip } from '../../lib/terrain/terrainDb'
 import { TUTORIAL_SCRIPT } from '../script'
 import { DEMO_SCRIPT } from '../../demo/script'
 import * as controls from '../controls'
 import { alreadyNote, outOfBlocks, pickABlock } from '../terrainRoute'
 import { BUILD_STAGE_IDS, buildPointer } from '../buildRoute'
 
-const { CONTROLS, CROSS, FINER_KEY, MINE_KEY, PAD_ARROWS } = controls
+const { CONTROLS, CROSS, FINER_KEY, MINE_KEY, PAD_ARROWS, SEAT_SLOT } = controls
 type Name = keyof typeof CONTROLS
 
 const S = () => useCyberspace.getState()
@@ -165,6 +167,27 @@ describe('every control the tutorial names is on the app\'s own page', () => {
     S().clearFocus()
     await inMain(createElement(TerrainView))
     expect(find(CROSS)).toHaveLength(1)
+  })
+
+  it('the slot of the ship you sit in, and the ring over that same slot, last in the bar', async () => {
+    const was = useTerrain.getState().inventory
+    useTerrain.setState({ inventory: { ...withShip({ ...emptyInventory(), hotbar: [0, 0, 5, 0, 0, 0, 0, 0, 0] }, SAILFIN), slot: 0 } })
+    const i = useTerrain.getState().inventory.hotbar.indexOf(SAILFIN.itemId)
+    useTerrain.setState((t) => ({ inventory: { ...t.inventory, slot: i } }))
+    try {
+      await inMain(createElement(TerrainView))
+      expect([find(SEAT_SLOT).length, find('.terrain-seatring').length]).toEqual([0, 0])
+      await on!.unmount()
+      useShip.setState({ seated: SAILFIN })
+      await inMain(createElement(TerrainView))
+      expect(find(SEAT_SLOT).map((h) => h.props['data-hotbar-slot'])).toEqual([i])
+      const [ring] = find('.terrain-seatring')
+      expect(ring!.props.style).toEqual({ '--seat': i })
+      expect(find('.terrain-hotbar')[0]!.children.at(-1)).toBe(ring)
+    } finally {
+      useShip.setState({ seated: null })
+      useTerrain.setState({ inventory: was })
+    }
   })
 
   it('Q mines, as the tutorial says', () => {

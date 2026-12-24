@@ -740,6 +740,30 @@ it.each([['Glowcore', GLOWCORE], ['Hullplate', HULLPLATE]])('a visit whose stora
   }
 }, 170_000)
 
+it('a visit whose storage does not open: all of the bag placed there is seen by nobody, and none of it is left over', async () => {
+  let { app, air, ground } = await build(GLOWCORE)
+  await app.send()
+  const layers = (): string => h.events.filter((e) => e.kind === 33339).map((e) => e.id).join()
+  const was = layers()
+  expect(was).not.toBe('')
+  app = await boot(one, 60, null, false, 0n, false)
+  await shows(app, air, GLOWCORE)
+  expect(mine(app, air)).toBe(true)
+  expect(app.held(GLOWCORE)).toBe(4)
+  const placed: Cell[] = []
+  for (let i = 0; i < 4; i++) { const cell = cells(app).air; used.add(`${cell}`); place(app, cell, GLOWCORE); placed.push(cell) }
+  expect(app.held(GLOWCORE)).toBe(0)
+  await app.send(); await app.hear(); await app.send()
+  expect(layers()).toBe(was)
+  // Five in all, on either device: two standing where they were built, three in the bag.
+  for (const [disk, t] of [[two, 120], [one, 180], [two, 240]] as const) {
+    app = await boot(disk, t)
+    await app.hear(); await app.send(); await app.hear()
+    await shows(app, air, GLOWCORE); await shows(app, ground, GLOWCORE)
+    expect([app.held(GLOWCORE), placed.map((c) => app.w.blockCs(...c))]).toEqual([3, [0, 0, 0, 0]])
+  }
+}, 170_000)
+
 it.each([['the relay has answered', false], ['before it has', true]])('two tabs of the other device mine one block, %s', async (_, silent) => {
   const { air } = await seenOnTwo()
   const a = await boot(two, 120, null, silent), closeA = shut!

@@ -26,6 +26,17 @@
  * faces of the next chunk's blocks on the line included. One mesh, made once
  * for the page: three quads in one geometry, placed by the vertex shader from
  * uniforms. A frame writes uniforms only; nothing is made.
+ *
+ * Small numbers on the GPU. The mesh stands at the chunk's low corner (its
+ * position, which three turns into the view's matrix in doubles), and every
+ * uniform is from that corner, 0 to CHUNK_SIDE give or take the patch: the
+ * field's origin can be up to 2^30 gibsons away (store/useTerrain.ts FAR),
+ * and a float32 there keeps only a tenth of a gibson or worse, which drew
+ * the grid and the locks with saw teeth when you stood close (the owner's
+ * clip of 2026-12-15, onosendai/glitches-2026-12-17.md). The chunk's blocks
+ * are placed the same way (TerrainLayer fieldMatrix's shift). A chunk's
+ * corner is a whole number of chunks from the origin, so the gibson grid and
+ * the locks' checker fall where they did.
  */
 
 import { useEffect, useMemo, useRef } from 'react'
@@ -283,19 +294,23 @@ export function ChunkWall({ session = () => terrainSession }: ChunkWallProps): J
     if (shown === 0) { m.visible = false; return }
     const u = material.uniforms
     const strength = u.uStrength.value as number[]
+    // The mesh at the chunk's low corner, the uniforms from it (see "Small numbers on the GPU" above).
+    m.position.set(k.lo[0], k.lo[1], k.lo[2])
+    // The patch's centre from the corner, unclamped (k.local is clamped to the chunk): subtracted in doubles, so exact.
+    const rx = k.at[0] - k.lo[0], ry = k.at[1] - k.lo[1], rz = k.at[2] - k.lo[2]
     for (let f = 0; f < 3; f++) {
       const face = k.faces[f]
       strength[f] = face.strength
       if (face.strength <= 0) continue
       const axes = FACE_AXES[face.axis]
       const ua = axes[0], va = axes[1]
-      const plane = k.lo[face.axis] + (face.side < 0 ? 0 : CHUNK_SIDE)
+      const plane = face.side < 0 ? 0 : CHUNK_SIDE
       const c = (u.uCentre.value as Vector3[])[f]
-      c.set(k.at[0], k.at[1], k.at[2]).setComponent(face.axis, plane)
+      c.set(rx, ry, rz).setComponent(face.axis, plane)
       ;(u.uU.value as Vector3[])[f].set(0, 0, 0).setComponent(ua, 1)
       ;(u.uV.value as Vector3[])[f].set(0, 0, 0).setComponent(va, 1)
-      ;(u.uAt.value as Vector2[])[f].set(k.at[ua], k.at[va])
-      ;(u.uRect.value as Vector4[])[f].set(k.lo[ua], k.lo[va], k.lo[ua] + CHUNK_SIDE, k.lo[va] + CHUNK_SIDE)
+      ;(u.uAt.value as Vector2[])[f].set(c.getComponent(ua), c.getComponent(va))
+      ;(u.uRect.value as Vector4[])[f].set(0, 0, CHUNK_SIDE, CHUNK_SIDE)
     }
     k.time += dt
     u.uTime.value = k.time

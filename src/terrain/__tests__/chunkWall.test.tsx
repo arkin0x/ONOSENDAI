@@ -15,7 +15,7 @@ let reducedMotion = false
 ;(globalThis as { matchMedia?: unknown }).matchMedia = (q: string) => ({ matches: q.includes('reduce') && reducedMotion, media: q, addEventListener: () => {}, removeEventListener: () => {} })
 
 import { createElement } from 'react'
-import type { BufferGeometry, Mesh, ShaderMaterial, Vector3 } from 'three'
+import type { BufferGeometry, Mesh, ShaderMaterial, Vector2, Vector3, Vector4 } from 'three'
 import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
 import { ChunkWall, WALL_FILL, WALL_FILL_LOCKED } from '../../scene/ChunkWall'
 import { CHUNK_SIDE, WALL_FAR, WALL_NEAR, makeFaces, nearFaces, wallStrength } from '../../lib/terrain/chunkWall'
@@ -92,6 +92,8 @@ describe('the wall in the scene', () => {
   const u = (): ShaderMaterial['uniforms'] => (wall().material as ShaderMaterial).uniforms
   const strengths = (): number[] => [...(u().uStrength.value as number[])]
   const stand = async (p: Position): Promise<void> => { useCyberspace.setState({ walking: true, position: p, cursor: p }); await root.frame() }
+  /** Face f's patch centre in the field's frame: the mesh stands at the chunk's corner, the uniform is from it. */
+  const centre = (f: number): number[] => (u().uCentre.value as Vector3[])[f].clone().add(wall().position).toArray()
 
   beforeEach(async () => {
     drawn = true
@@ -119,18 +121,18 @@ describe('the wall in the scene', () => {
     await stand(cell(0, 16, 16))
     expect(wall().visible).toBe(true)
     expect(strengths()).toEqual([1, 0, 0])
-    const c = (u().uCentre.value as Vector3[])[0]
     // The low x face, in the field's frame: the chunk's low corner is x 32; the patch round your gibson's middle.
-    expect(c.toArray()).toEqual([32, 32 + 16.5, 16.5])
+    expect(centre(0)).toEqual([32, 32 + 16.5, 16.5])
+    // On the GPU, from the chunk's corner.
+    expect((u().uCentre.value as Vector3[])[0].toArray()).toEqual([0, 16.5, 16.5])
   })
 
   it('at a corner, the three faces that meet there', async () => {
     await stand(cell(31, 0, 31))
     expect(strengths()).toEqual([1, 1, 1])
-    const c = u().uCentre.value as Vector3[]
-    expect(c[0].x).toBe(32 + CHUNK_SIDE)
-    expect(c[1].y).toBe(32)
-    expect(c[2].z).toBe(CHUNK_SIDE)
+    expect(centre(0)[0]).toBe(32 + CHUNK_SIDE)
+    expect(centre(1)[1]).toBe(32)
+    expect(centre(2)[2]).toBe(CHUNK_SIDE)
   })
 
   it('only for a chunk drawn for you, unless you stay in it; never out of TERRAIN', async () => {
@@ -174,13 +176,39 @@ describe('the wall in the scene', () => {
     root = await r3fRoot()
     await root.render(createElement(ChunkWall, { session: () => now }))
     await stand(cell(0, 16, 16))
-    expect((u().uCentre.value as Vector3[])[0].x).toBe(32)
+    expect(centre(0)[0]).toBe(32)
     // The same chunk and the same place, in a field whose origin is a chunk further west and lower: 32 more along x and y in its frame.
     const west = { ...origin, x: origin.x - 32n, y: origin.y - 32n }
     now = { plane: 0, world: { origin: west, slotByKey: field.world.slotByKey } } as unknown as TerrainSession
     await root.frame()
-    expect((u().uCentre.value as Vector3[])[0].x).toBe(64)
-    expect((u().uCentre.value as Vector3[])[0].y).toBe(64 + 16.5)
+    expect(centre(0)[0]).toBe(64)
+    expect(centre(0)[1]).toBe(64 + 16.5)
+  })
+
+  it('a field whose origin is far off: every number the shader is given stays small, so the grid and the locks keep their shape (clip of 2026-12-15)', async () => {
+    // The chunk 2^24 gibsons from the field's origin on each axis (FAR in store/useTerrain.ts allows up to 2^30), where a
+    // float32 keeps whole gibsons only: in the field's frame the grid and the locks were drawn with saw teeth.
+    const far = { ...origin, x: origin.x - (1n << 24n), y: origin.y - (1n << 24n), z: origin.z - (1n << 24n) }
+    const now = { plane: 0, world: { origin: far, slotByKey: field.world.slotByKey } } as unknown as TerrainSession
+    await root.unmount()
+    root = await r3fRoot()
+    await root.render(createElement(ChunkWall, { session: () => now }))
+    setLock(useCyberspace.getState().identity.pubkey || 'local', KEY)
+    await stand(cell(31, 0, 31))
+    expect(strengths()).toEqual([1, 1, 1])
+    // Where it is drawn is unchanged: the mesh carries the chunk's corner, as a double.
+    const lo = 2 ** 24
+    expect(wall().position.toArray()).toEqual([lo + 32, lo + 32, lo])
+    expect(centre(0)).toEqual([lo + 32 + CHUNK_SIDE, lo + 32 + 0.5, lo + 31.5])
+    // Every place the shader reads is within the chunk and the patch round it, each exact in a float32.
+    const small = (v: number): void => { expect(Math.abs(v)).toBeLessThanOrEqual(CHUNK_SIDE + 8); expect(Math.fround(v)).toBe(v) }
+    for (const f of [0, 1, 2]) {
+      for (const v of (u().uCentre.value as Vector3[])[f].toArray()) small(v)
+      for (const v of (u().uAt.value as Vector2[])[f].toArray()) small(v)
+      for (const v of (u().uRect.value as Vector4[])[f].toArray()) small(v)
+    }
+    // The locks' checker and the grid fall where they did: the patch's middle is the gibson's middle, half a gibson in.
+    expect((u().uAt.value as Vector2[])[0].toArray()).toEqual([31.5, 0.5])
   })
 
   it('one mesh, made once: the same geometry, material and uniforms every frame', async () => {

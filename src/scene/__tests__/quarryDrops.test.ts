@@ -10,7 +10,7 @@
 import inspector from 'node:inspector'
 import { describe, expect, it } from 'vitest'
 import { InstancedMesh } from 'three'
-import { DropField, secondsOf } from '../quarryDrops'
+import { ANCHOR_REACH, DropField, secondsOf } from '../quarryDrops'
 import type { Flight } from '../../store/quarryHoming'
 import { COUNTDOWN, DIGIT_SIZE, DIGIT_SIZE_FINAL, digitSize } from '../QuarryFx'
 import { BLAST_HALF, BLAST_SIDE, DROP_FADE_MS, DROP_LIFE_MS, FUSE_BEEPS, FUSE_FINAL_MS, FUSE_MS, HOME_ACCEL, HOME_MAX_SPEED, HOME_REDUCED_MS, beepTimes, blastCells, blinkLit, bodyAt, dropLevel, makeDrop, secondsLeft, stepCells, tidyDrops, type Drop } from '../../lib/terrain/quarry'
@@ -227,6 +227,40 @@ describe('the drops on the GPU', () => {
     const now = Date.now()
     expect(f.update(field, left, 2, new Map([[left[10], { start: now, arrive: now + 500, len: 4, side: 0.2, reduced: false }]]), 1)).toBe(true)
     expect(f.instancesWritten - before).toBe(1)
+    f.dispose()
+  })
+
+  it('a field whose origin is far off: every place the shader is given stays small, so a drop keeps its shape (clip of 2026-12-15)', () => {
+    // A blast 2^24 cells from the field's origin (FAR in store/useTerrain.ts allows up to 2^30), where a float32 keeps
+    // whole cells only: written in the field's frame, the drops were drawn as torn wedges and slivers.
+    const far = 1n << 24n
+    const f = new DropField()
+    const drops: Drop[] = []
+    for (let i = 0; i < 27; i++) drops.push(makeDrop(1000n + far + BigInt(i % 3), 2000n + far + BigInt(Math.floor(i / 9)), 3000n - far + BigInt(Math.floor(i / 3) % 3), 0, 1, Date.now()))
+    f.update(field, drops, 1)
+    // The group stands at the anchor, in the field's frame, as a double; the instances are from it.
+    expect(f.group.position.toArray()).toEqual([2 ** 24, 2 ** 24, -(2 ** 24)])
+    const k = f.kinds.get(1)!
+    const e = k.mesh.instanceMatrix.array
+    const drawn: string[] = []
+    for (let i = 0; i < k.mesh.count; i++) {
+      for (const v of [e[i * 16 + 12], e[i * 16 + 13], e[i * 16 + 14]]) expect(Math.abs(v)).toBeLessThan(ANCHOR_REACH)
+      drawn.push(`${e[i * 16 + 12] + f.group.position.x},${e[i * 16 + 13] + f.group.position.y},${e[i * 16 + 14] + f.group.position.z}`)
+    }
+    // Where each floats is unchanged: its cell's middle in the field's frame.
+    const want = drops.map((d) => `${Number(BigInt(d.x) - 1000n) + 0.5},${Number(BigInt(d.y) - 2000n) + 0.5},${Number(BigInt(d.z) - 3000n) + 0.5}`)
+    expect(drawn.sort()).toEqual(want.sort())
+    // The body a drop flies to is from the anchor too.
+    f.tick(Date.now(), { x: 2 ** 24 + 3, y: 2 ** 24 + 1.5, z: -(2 ** 24) + 2 })
+    expect(f.body.value.toArray()).toEqual([3, 1.5, 2])
+    // A later blast far from this one moves the anchor to it (the newest drops, the ones near you), and the body with it.
+    const there = makeDrop(1000n, 2000n, 3000n, 0, 1, Date.now() + 1000)
+    expect(f.update(field, [...drops, there], 2)).toBe(true)
+    expect(f.group.position.toArray()).toEqual([0, 0, 0])
+    expect(f.body.value.toArray()).toEqual([2 ** 24 + 3, 2 ** 24 + 1.5, -(2 ** 24) + 2])
+    expect(k.mesh.count).toBe(28)
+    const n = 16 * 27
+    expect([e[n + 12], e[n + 13], e[n + 14]]).toEqual([0.5, 0.5, 0.5])
     f.dispose()
   })
 

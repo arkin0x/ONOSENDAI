@@ -1,8 +1,8 @@
 /**
  * sideways-corners-shots.mjs: the two top corners of a phone on its side. On the right the compass, clear of JUMP and
- * DOWN, with the tutorial's card up in MAIN, in VIEW and in MAIN again. On the left, in a ship, the toast (WALL) clear
+ * DOWN, with the tutorial's card up as VIEW gives way to MAIN. On the left, in a ship, the toast (WALL) clear
  * of the throttle, the LIVE chip and the fuel, with the card and without.
- *   a1-main, a2-view, a3-main-again     b1-wall-card, b2-wall
+ *   a1-view, a2-main-soon, a3-main     b1-wall-card, b2-wall, b3-wall-notice
  * Upright and on a desktop nothing is asked of them: their boxes are logged ("boxes"), to hold two versions side by side.
  *
  * Nothing reaches a relay: every request but the dev server's is refused, every socket is answered here, and LOCAL is set.
@@ -99,25 +99,32 @@ for (const s of SCREENS) {
     if (at) await page.touchscreen.tap(...at); else console.log(`[${name}] no VIEW button`)
   }
 
-  await page.evaluate(async () => {
-    const t = (await import('/src/store/useTutorial.ts')).useTutorial
-    t.getState().start({ restart: true }); t.getState().goTo('survey')
-  })
-  await sleep(4000)
-  await page.evaluate(async () => (await import('/src/tutorial/mainView.ts')).standInMain())
-  await sleep(4000)
-  const first = await shot('a1-main')
-  await view(); await sleep(4000)
-  const viewing = await shot('a2-view')
-  await view(); await sleep(4000)
-  const again = await shot('a3-main-again')
+  /** Up in its corner, clear of the card; or, where the card shares its column, right under it. */
+  const placed = (at) => !!at.compass && !meet(at.compass, at.card) && (at.card && at.card[2] > at.compass[0] || at.compass[1] === 12)
+  const goTo = (id) => page.evaluate(async (id) => (await import('/src/store/useTutorial.ts')).useTutorial.getState().goTo(id), id)
+  await page.evaluate(async () => (await import('/src/store/useTutorial.ts')).useTutorial.getState().start({ restart: true }))
+  await sleep(3000)
+  // As a player goes: out in VIEW the card says to tap VIEW, which opens MAIN with the block tools out, and the next card comes.
+  await goTo('to-chunk'); await sleep(3500); await goTo('open-terrain'); await sleep(4000)
+  const viewing = await shot('a1-view')
+  await view(); await sleep(1500)
+  const soon = await shot('a2-main-soon'); await sleep(6000)
+  const main = await shot('a3-main')
   if (sideways) {
-    check('VIEW, and back in MAIN, on the same card', viewing.mode !== first.mode && again.mode === first.mode && again.step === first.step, JSON.stringify([first.mode, viewing.mode, again.mode, again.step]))
-    check('in VIEW the compass is clear of the card', !meet(viewing.compass, viewing.card), JSON.stringify([viewing.compass, viewing.card]))
-    for (const [when, at] of [['in MAIN', first], ['back in MAIN', again]]) {
-      check(`${when} the compass is up in its corner, clear of the card`, !!at.compass && at.compass[1] === 12 && !meet(at.compass, at.card), JSON.stringify([at.compass, at.card, at.jump, at.down]))
+    check('VIEW tapped opens MAIN', viewing.mode === 'view' && main.mode === 'terrain', JSON.stringify([viewing.mode, main.mode, main.step]))
+    for (const [when, at] of [['in VIEW', viewing], ['just in MAIN', soon], ['in MAIN', main]]) check(`${when} the compass is in its place`, placed(at), JSON.stringify([at.step, at.compass, at.card, at.jump, at.down]))
+    // Every other card that can be up as MAIN opens.
+    for (const id of ['survey', 'mine', 'place-blocks', 'back-to-course', 'to-course', 'walk', 'gravity', 'run', 'finish', 'city', 'build-place']) {
+      await goTo('to-chunk'); await sleep(2500); await goTo(id); await sleep(700)
+      const was = await look()
+      await page.evaluate(async () => (await import('/src/tutorial/mainView.ts')).standInMain()); await sleep(2500)
+      const now = await look()
+      check(`${id}, up as MAIN opens: the compass is in its place`, placed(now), JSON.stringify([was.mode, now.mode, now.step, was.card, now.card, now.compass]))
+      if (!placed(now)) await shot(`x-${id}`)
     }
-  }
+    await goTo('survey'); await sleep(2500)
+    await page.evaluate(async () => (await import('/src/tutorial/mainView.ts')).standInMain()); await sleep(2500)
+  } else { await goTo('survey'); await sleep(3000); await shot('a4-survey') }
 
   // Into the ship, and the toast a wall gives, held up for the picture.
   await page.evaluate(async () => {
@@ -126,8 +133,13 @@ for (const s of SCREENS) {
   })
   await sleep(4000)
   const wall = () => page.evaluate(async () => (await import('/src/store/useToast.ts')).useToast.getState().show({ label: 'WALL', meta: 'Platform 4', mark: 'walk', ms: 60_000 }))
-  for (const what of ['b1-wall-card', 'b2-wall']) {
+  for (const what of ['b1-wall-card', 'b2-wall', 'b3-wall-notice']) {
     if (what === 'b2-wall') await page.evaluate(async () => (await import('/src/store/useTutorial.ts')).useTutorial.getState().end('skipped'))
+    // The notice line empty, as on a phone that is online; then with one on it.
+    if (what !== 'b1-wall-card') await page.evaluate(async (on) => {
+      const N = await import('/src/hud/NoticeLine.tsx'), was = window.__notice ??= Object.values(N.useNotices.getState().items)[0]
+      N.useNotices.setState({ items: on && was ? { probe: was } : {} })
+    }, what === 'b3-wall-notice')
     await wall(); await sleep(3000)
     const at = await shot(what)
     if (sideways) check(`${what}: the toast is clear of the throttle, the LIVE chip, the fuel and the card`, at.seated && !!at.toast && !!at.throttle && !['throttle', 'row', 'fuel', 'card'].some((k) => meet(at.toast, at[k])), JSON.stringify([at.toast, at.throttle, at.row, at.fuel, at.card]))

@@ -18,14 +18,35 @@ export function headingOf(x: number, z: number): number {
 
 /**
  * The way from the nose to what the player chose to be pointed at, degrees, above zero to the right; null with nothing
- * chosen, and then a ship shows no mark at all. Only what they chose (lib/targets.ts `chosen`): the saved chunk set as
- * the HUD target first, else the nearest player on their targets list. Never Earth, YOU, a stranger in the sector or a
+ * chosen, and then a ship shows no mark at all. Only what they chose (lib/targets.ts `chosen`): the saved chunk or place
+ * set as the HUD target first, else the nearest player on their targets list. Never Earth, YOU, a stranger in the sector or a
  * flare (owner, 2026-12-22: the mark pointed at Earth and nobody could tell what it meant).
  *
  * Read from what the scene's projector wrote this frame (lib/targets.ts targetScreens); a record it did not write
  * again since the last look is one whose target is gone.
  */
 export function nearestTarget(screens: Record<string, TargetScreen>, last: Map<string, TargetScreen>): number | null {
+  const way = targetWay(screens, last)
+  return way ? way.turn : null
+}
+
+/**
+ * How far above the nose a target stands, degrees, below zero under it: 0 level with the nose, 90 straight overhead.
+ * In the ship's own frame as it is tilted, as the turn to it is (the camera's: lib/targets.ts vx, vy, vz), so the two
+ * are followed the same way: turn until the mark is in the middle, pitch until it is level, and the target is dead ahead.
+ */
+export function aboveOf(s: Pick<TargetScreen, 'vx' | 'vy' | 'vz'>): number {
+  const level = Math.hypot(s.vx, s.vz)
+  if (!Number.isFinite(s.vy) || !Number.isFinite(level) || (level === 0 && s.vy === 0)) return 0
+  return (Math.atan2(s.vy, level) * 180) / Math.PI
+}
+
+/**
+ * The way to what the player chose, as nearestTarget picks it: the `turn` from the nose (degrees, above zero to the
+ * right) and how far `above` it (aboveOf); null with nothing chosen. A saved place set as the HUD target ranks as the
+ * saved chunk does: there is one of the two at most (store/starredChunks.ts).
+ */
+export function targetWay(screens: Record<string, TargetScreen>, last: Map<string, TargetScreen>): { turn: number; above: number } | null {
   let chunk: TargetScreen | null = null, player: TargetScreen | null = null
   for (const id in screens) {
     const s = screens[id]
@@ -33,12 +54,15 @@ export function nearestTarget(screens: Record<string, TargetScreen>, last: Map<s
     last.set(id, s)
     if (!fresh || !s.chosen || s.distance <= 1n) continue
     if (!Number.isFinite(s.vx) || !Number.isFinite(s.vz) || (s.vx === 0 && s.vz === 0)) continue
-    if (s.chosen === 'chunk') { if (!chunk || s.distance < chunk.distance) chunk = s }
+    if (s.chosen === 'chunk' || s.chosen === 'place') { if (!chunk || s.distance < chunk.distance) chunk = s }
     else if (!player || s.distance < player.distance) player = s
   }
   const best = chunk ?? player
-  return best ? (Math.atan2(best.vx, -best.vz) * 180) / Math.PI : null
+  return best ? { turn: (Math.atan2(best.vx, -best.vz) * 180) / Math.PI, above: aboveOf(best) } : null
 }
+
+/** The share of the steepest a display tells, 0 level to 1 at 45 degrees and beyond; and under how many degrees it reads as level and shows nothing. */
+export const ABOVE_FULL = 45, ABOVE_LEVEL = 2
 
 /** Something that keeps a ship's senses: call it each frame with the camera, and it writes the state's heading and target. */
 export function makeSenses(): (state: ShipFlightState, camera: Camera) => void {
@@ -46,7 +70,9 @@ export function makeSenses(): (state: ShipFlightState, camera: Camera) => void {
   return (state, camera) => {
     const e = camera.matrixWorld.elements
     state.heading = headingOf(-e[8], -e[10])
-    const t = nearestTarget(targetScreens, last)
+    const way = targetWay(targetScreens, last)
+    const t = way ? way.turn : null
     state.target = t === null || !Number.isFinite(t) ? null : Math.min(180, Math.max(-180, t))
+    state.targetAbove = state.target === null || !way || !Number.isFinite(way.above) ? null : Math.min(90, Math.max(-90, way.above))
   }
 }

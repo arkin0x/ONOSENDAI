@@ -40,6 +40,8 @@ export interface ShipFlightState {
   heading?: number
   /** The way to the nearest marked thing from the nose, degrees, above zero to the right; null with nothing marked. */
   target?: number | null
+  /** How far above the nose that thing stands, degrees, below zero under it, in the ship's own frame as it is tilted (look/senses.ts aboveOf); null with nothing marked. */
+  targetAbove?: number | null
   /** Gibsons to the nearest terrain below the hull; null when none is near, or not known (always null for now: nothing measures it yet). */
   ground?: number | null
   /** How far the ship leans into a slide or a turn, -1 (left) to 1 (right): for its look from outside. */
@@ -54,7 +56,7 @@ export interface ShipFlightState {
 
 /** A ship at rest with nobody in it. */
 export function makeShipFlightState(topSpeed = 1): ShipFlightState {
-  return { step: 0, speed: 0, speedAsked: 0, topSpeed, burn: 0, yawRate: 0, pitchRate: 0, strafe: 0, lift: 0, seated: false, brake: 0, heading: 0, target: null, ground: null, lean: 0, fuel: 1, fuelLow: false, fuelEmpty: false }
+  return { step: 0, speed: 0, speedAsked: 0, topSpeed, burn: 0, yawRate: 0, pitchRate: 0, strafe: 0, lift: 0, seated: false, brake: 0, heading: 0, target: null, targetAbove: null, ground: null, lean: 0, fuel: 1, fuelLow: false, fuelEmpty: false }
 }
 
 const share = (v: number, top: number): number => (top > 0 && Number.isFinite(v) ? Math.min(1, Math.max(0, v / top)) : 0)

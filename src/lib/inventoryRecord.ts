@@ -136,8 +136,29 @@ export interface InventoryRecord {
   tools: Record<string, number>
   /** Devices folded together, by the id of the device that folded them; absent until a record first nears the size limit. */
   retired?: Record<string, RetiredDevices>
+  /** Folded devices' own fields from a newer version (FOLDED FIELDS below); absent when there are none. */
+  folded?: FoldedFields
   /** Any other top-level field, carried through. */
   x?: Extra
+}
+
+/**
+ * FOLDED FIELDS. A device's entry may hold fields from a newer version beside its numbers (`x`). Folding sums the
+ * numbers and drops the entry, so those fields are kept here, at the top of the record, for all folded devices
+ * together: `x` the fields, `t` for each field when the device it came from last changed.
+ *
+ * Two folded devices with the same field and different values: THE DEVICE THAT WROTE LAST WINS, and nothing is ever
+ * added up, because this version does not know what the field means. Decided per field, by `t`; at the very same
+ * second, the value whose JSON sorts later, so that two copies merge to the same thing either way round.
+ *
+ * They never stop a save: when the record would be too large to write, they give way, the largest first (planRecord).
+ *
+ * At the top of the record and not inside a fold's entry, because a version before this one keeps a top-level field
+ * it does not read and hands it on unchanged, and keeps nothing it does not read inside a fold.
+ */
+export interface FoldedFields {
+  x: Extra
+  t: Record<string, number>
 }
 
 /** A record's text past this many characters folds the idlest devices (RETIRED DEVICES above), */
@@ -155,7 +176,8 @@ const BLOCK_KEY = /^(?:[1-9]\d?|1\d\d|2[0-4]\d|25[0-5])$/
 const NAME_KEY = /^[a-z][a-z0-9_]{0,31}$/
 /** The most items kept per device and number, and tools per record, so a record never swells. */
 const MAX_ITEMS = 512
-const RECORD_FIELDS = new Set(['v', 'devices', 'tools', 'retired'])
+const RECORD_FIELDS = new Set(['v', 'devices', 'tools', 'retired', 'folded'])
+const NO_FIELDS: ReadonlySet<string> = new Set()
 const DEVICE_FIELDS = new Set(['a', 's', 'u'])
 
 export const isItem = (k: string): boolean => BLOCK_KEY.test(k) || NAME_KEY.test(k)
@@ -182,6 +204,44 @@ function validFold(o: unknown): RetiredDevices | undefined {
   if (v.ids && typeof v.ids === 'object') for (const [id, t] of Object.entries(v.ids as Record<string, unknown>)) if (isDeviceId(id) && okCount(t)) ids[id] = t
   if (!Object.keys(ids).length) return undefined
   return { ids, a: countsOf(v.a), s: countsOf(v.s) }
+}
+
+/** Folded fields as read, or undefined when there are none. */
+function validFolded(o: unknown): FoldedFields | undefined {
+  if (!o || typeof o !== 'object') return undefined
+  const v = o as Record<string, unknown>
+  const x = v.x && typeof v.x === 'object' && !Array.isArray(v.x) ? extrasOf(v.x as Record<string, unknown>, NO_FIELDS) : undefined
+  if (!x) return undefined
+  const times = (v.t && typeof v.t === 'object' ? v.t : {}) as Record<string, unknown>
+  const t: Record<string, number> = {}
+  for (const name of Object.keys(x)) t[name] = okCount(times[name]) ? (times[name] as number) : 0
+  return { x, t }
+}
+
+/** Whether a field written at `t` with `value` stands over the one held: the later one; at the same second, the one whose JSON sorts later. */
+function fieldStands(value: unknown, t: number, held: unknown, heldT: number): boolean {
+  if (t !== heldT) return t > heldT
+  return JSON.stringify(value) > JSON.stringify(held)
+}
+
+/** `into` with `fields`, written at `t` each by name, put in where they stand (FOLDED FIELDS). */
+function foldFields(into: FoldedFields | undefined, fields: Extra | undefined, t: (name: string) => number): FoldedFields | undefined {
+  if (!fields) return into
+  const out: FoldedFields = into ? { x: { ...into.x }, t: { ...into.t } } : { x: {}, t: {} }
+  for (const [name, value] of Object.entries(fields)) {
+    if (value === undefined) continue
+    const at = t(name)
+    if (Object.hasOwn(out.x, name) && !fieldStands(value, at, out.x[name], out.t[name] ?? 0)) continue
+    out.x[name] = value
+    out.t[name] = at
+  }
+  return Object.keys(out.x).length ? out : undefined
+}
+
+/** Two copies' folded fields as one: per field, the one that stands (FOLDED FIELDS). */
+export function mergeFolded(a: FoldedFields | undefined, b: FoldedFields | undefined): FoldedFields | undefined {
+  if (!a || !b) return a ?? b
+  return foldFields(a, b.x, (name) => b.t[name] ?? 0)
 }
 
 function validRetired(o: unknown): Record<string, RetiredDevices> | undefined {
@@ -275,6 +335,8 @@ export function validRecord(o: unknown): InventoryRecord {
   }
   const retired = validRetired(v.retired)
   if (retired) { out.retired = retired; out.devices = withoutRetired(out.devices, retired) }
+  const folded = validFolded(v.folded)
+  if (folded) out.folded = folded
   const x = extrasOf(v, RECORD_FIELDS)
   if (x) out.x = x
   return out
@@ -312,6 +374,8 @@ export function mergeRecords(a: InventoryRecord, b: InventoryRecord): InventoryR
   }
   const retired = mergeRetired(a.retired, b.retired)
   if (retired) { out.retired = retired; out.devices = withoutRetired(out.devices, retired) }
+  const folded = mergeFolded(a.folded, b.folded)
+  if (folded) out.folded = folded
   const x = mergeExtra(a.x, b.x)
   if (x) out.x = x
   return out
@@ -335,13 +399,16 @@ export function foldIdle(r: InventoryRecord, folder: string, nowS: number, to = 
     const was = out.retired?.[folder]
     const fold: RetiredDevices = was ? { ids: { ...was.ids }, a: { ...was.a }, s: { ...was.s } } : { ids: {}, a: {}, s: {} }
     const devices = { ...out.devices }
+    let folded = out.folded
     for (const [id, d] of idle.slice(i, i + step)) {
+      // Its own fields from a newer version are kept apart: the device that wrote last wins (FOLDED FIELDS).
+      folded = foldFields(folded, d.x, () => d.u)
       fold.ids[id] = d.u
       for (const [k, n] of Object.entries(d.a)) fold.a[k] = (fold.a[k] ?? 0) + n
       for (const [k, n] of Object.entries(d.s)) fold.s[k] = (fold.s[k] ?? 0) + n
       delete devices[id]
     }
-    out = { ...out, devices, retired: { ...out.retired, [folder]: fold } }
+    out = { ...out, devices, retired: { ...out.retired, [folder]: fold }, ...(folded ? { folded } : {}) }
     if (encodeRecord(out).length <= to) break
   }
   return out
@@ -354,7 +421,8 @@ function canonical(r: InventoryRecord): string {
   const sorted = (o: Record<string, unknown> | undefined): Array<[string, unknown]> => (o ? Object.keys(o).sort().map((k) => [k, o[k]]) : [])
   const devices = Object.keys(r.devices).sort().map((id) => [id, sorted(r.devices[id].a), sorted(r.devices[id].s), r.devices[id].u, JSON.stringify(sorted(r.devices[id].x))])
   const retired = r.retired ? Object.keys(r.retired).sort().map((f) => [f, sorted(r.retired![f].ids), sorted(r.retired![f].a), sorted(r.retired![f].s)]) : null
-  return JSON.stringify([devices, sorted(r.tools), retired, JSON.stringify(sorted(r.x))])
+  const folded = r.folded ? [JSON.stringify(sorted(r.folded.x)), sorted(r.folded.t)] : null
+  return JSON.stringify(folded ? [devices, sorted(r.tools), retired, JSON.stringify(sorted(r.x)), folded] : [devices, sorted(r.tools), retired, JSON.stringify(sorted(r.x))])
 }
 
 /** Whether two records say the same thing. */
@@ -581,7 +649,7 @@ export function encodeRecord(r: InventoryRecord): string {
     return [id, { ...x, ...d, a: countersLast(d.a) }]
   }))
   const retired = r.retired && Object.fromEntries(Object.entries(r.retired).map(([id, f]) => [id, { ...f, a: countersLast(f.a) }]))
-  return toBase64(deflateSync(strToU8(JSON.stringify({ ...r.x, v: 1, devices, tools: r.tools, ...(retired ? { retired } : {}) })), { level: 9 }))
+  return toBase64(deflateSync(strToU8(JSON.stringify({ ...r.x, v: 1, devices, tools: r.tools, ...(retired ? { retired } : {}), ...(r.folded ? { folded: r.folded } : {}) })), { level: 9 }))
 }
 
 /** The record's text, read back. Throws when it is not an inventory record at all. */
@@ -598,12 +666,30 @@ export class InventoryTooLarge extends Error {
 /**
  * The record's text to write, and the record it says: past RETIRE_AT, the
  * idlest devices folded first into `folder`'s entry (the device writing).
- * Throws only when even then it is past MAX_RECORD_CHARS.
+ * Folded devices' kept fields give way before a save fails (largest first). Throws only when even then it is past
+ * MAX_RECORD_CHARS.
  */
 export function planRecord(r: InventoryRecord, folder = '', nowS = Math.floor(Date.now() / 1000)): { text: string; rec: InventoryRecord } {
   let rec = r
   let text = encodeRecord(rec)
   if (text.length > RETIRE_AT) { rec = foldIdle(rec, folder, nowS); text = encodeRecord(rec) }
+  // A save never fails because of something this version does not even read: the folded devices' kept fields give
+  // way, the largest first, until the record fits (FOLDED FIELDS).
+  if (text.length > MAX_RECORD_CHARS && rec.folded) {
+    const size = (name: string): number => JSON.stringify(rec.folded!.x[name]).length
+    const names = Object.keys(rec.folded.x).sort((p, q) => size(q) - size(p) || (p < q ? -1 : 1))
+    for (const name of names) {
+      const x = { ...rec.folded!.x }
+      const t = { ...rec.folded!.t }
+      delete x[name]
+      delete t[name]
+      const rest = { ...rec }
+      delete rest.folded
+      rec = Object.keys(x).length ? { ...rest, folded: { x, t } } : rest
+      text = encodeRecord(rec)
+      if (text.length <= MAX_RECORD_CHARS) break
+    }
+  }
   if (text.length > MAX_RECORD_CHARS) throw new InventoryTooLarge()
   return { text, rec }
 }

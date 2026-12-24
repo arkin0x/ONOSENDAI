@@ -368,3 +368,67 @@ describe('a ride ordered, let go before HOSAKA answered, and taken up again with
     expect(s.record()?.jobId).toBe('job-paid')
   })
 })
+
+describe('a route whose paid step ends while the relays are asked', () => {
+  /** The route's only step is the paid hop. It ends, the relays are asked, and the route waits with the proof in hand. */
+  async function routeAsked(): Promise<Scene> {
+    const s = await paidAtX('hop')
+    const at = s.c.S().position
+    const target = { ...at, x: at.x ^ (1n << 12n) }
+    s.c.store.useCyberspace.setState({ plan: {
+      target,
+      ceilings: { hop: 5, sidestep: 5, cloudHop: 25, cloudSidestep: 25 },
+      summary: { steps: 1, hops: 1, sidesteps: 0, tallestWall: 13, capped: false, cloudSteps: 1, infeasibleAt: null },
+      done: 0,
+      step: { kind: 'hop', from: at, to: target, maxHeight: 13, heights: { x: 13, y: 0, z: 0 }, source: 'cloud' },
+      status: 'running', message: null, awaiting: null, startedAt: Date.now(),
+    } })
+    s.done()
+    await asking(s)
+    await settled(s)
+    expect(s.c.S().plan?.status).toBe('paused')
+    expect(s.c.S().plan?.awaiting).not.toBeNull()
+    expect(s.record()?.jobId).toBe('job-paid')
+    return s
+  }
+  const answered = async (s: Scene, move: NostrEvent): Promise<void> => {
+    makeRoom()
+    relays.answer = [move]
+    await vi.waitFor(() => expect(s.c.rows.askingRelays(me.pk)).toBe(false), LATER)
+  }
+
+  it('they have the move it was paid from: RESUME signs the step, and nothing is bought again', async () => {
+    const s = await routeAsked()
+    await answered(s, s.x)
+    await vi.waitFor(() => expect(s.c.S().prevEventId).toBe(s.x.id), SOON)
+    s.c.S().resumePlan()
+    await vi.waitFor(() => expect(signedOn(s)).toHaveLength(1), LATER)
+    await vi.waitFor(() => expect(s.record()).toBeNull(), SOON)
+    expect(hosaka.submitHop).not.toHaveBeenCalled()
+  })
+
+  it('RESUME while nobody has answered keeps both, the step and the record', async () => {
+    const s = await routeAsked()
+    s.c.S().resumePlan()
+    await tick(500)
+    expect(s.c.S().plan?.awaiting).not.toBeNull()
+    expect(s.record()?.jobId).toBe('job-paid')
+    expect(signedOn(s)).toEqual([])
+    expect(hosaka.submitHop).not.toHaveBeenCalled()
+  })
+
+  it('they have the other move: the record goes, it is said, and nothing is bought by itself', async () => {
+    const s = await routeAsked()
+    await answered(s, s.y)
+    await vi.waitFor(() => expect(s.record()).toBeNull(), SOON)
+    expect(s.c.toasts.useToast.getState().failure?.meta).toMatch(/^Your chain moved first\./)
+    await tick(300)
+    expect(hosaka.submitHop).not.toHaveBeenCalled()
+    expect(signedOn(s)).toEqual([])
+    // Pressed, it goes on from where the chain stands: never the old proof.
+    s.c.S().resumePlan()
+    await tick(500)
+    expect(signedOn(s)).toEqual([])
+    expect(s.c.S().plan?.awaiting ?? null).toBeNull()
+  })
+})

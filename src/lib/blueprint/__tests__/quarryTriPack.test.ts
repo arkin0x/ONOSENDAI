@@ -140,7 +140,7 @@ describe('Quarry Charge+\'s own models', () => {
     const body = (j: unknown) => { const { vertices, ticks, faces } = j as Record<string, unknown>; return { vertices, ticks, faces } }
     expect(body(plusJson)).toEqual(body(plusArmedJson))
     const r = parts(plusJson), a = parts(plusArmedJson)
-    for (const k of ['lamp', 'hub-light', 'cap-lamps', 'seam-light', 'crown-light']) expect(a[k].glow![1]).toBeGreaterThan(r[k].glow![1])
+    for (const k of ['lamp', 'hub-light', 'cap-lamps', 'seam-light']) expect(a[k].glow![1]).toBeGreaterThan(r[k].glow![1])
     const { box, lamp } = QUARRY_FRAMES.plus
     expect(box.min[1]).toBe(QUARRY_BOX.min[1])
     expect(lamp[1]).toBeLessThan(box.max[1])

@@ -927,7 +927,9 @@ function withOwnOf(inv: Inventory, was: OwnEntry | undefined): Inventory {
     for (const [k, n] of Object.entries(b ?? {})) if (typeof n === 'number' && n > (out[k] ?? 0)) out[k] = n
     return out
   }
-  return { ...inv, own: { ...inv.own, a: most(inv.own.a, was.a), s: most(inv.own.s, was.s), u: Math.max(inv.own.u, was.u || 0) } }
+  // With their numbers, the prizes another tab was given meanwhile: one without the other could be given again.
+  const given = Array.isArray(was.given) ? [...new Set([...was.given.filter((k) => typeof k === 'string'), ...inv.own.given ?? []])] : inv.own.given
+  return { ...inv, own: { ...inv.own, a: most(inv.own.a, was.a), s: most(inv.own.s, was.s), u: Math.max(inv.own.u, was.u || 0), ...(given ? { given } : {}) } }
 }
 /** The bag alone, in a step of its own (putInventory). */
 export function writeBag(db: IDBDatabase, owner: string, make: () => Inventory | null): Promise<void> {

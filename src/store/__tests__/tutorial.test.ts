@@ -162,6 +162,48 @@ describe('first arrival', () => {
     stop()
   })
 
+  it('the tour or TV puts the card away, and it is back on its step as either ends, folded if it was', async () => {
+    const stop = watchFirstArrival()
+    await flush()
+    const t = () => useTutorial.getState()
+    const at = () => t().script.steps[t().index].id
+    for (const [on, off, folded] of [
+      [() => useDemo.setState({ active: true }), () => useDemo.setState({ active: false }), false],
+      [() => useTv.setState({ on: true }), () => useTv.setState({ on: false }), true],
+    ] as const) {
+      t().goTo('inventory')
+      t().setMinimized(folded)
+      on()
+      expect(t().active).toBe(false)
+      await flush()
+      expect(t().active).toBe(false)
+      off()
+      await flush()
+      expect({ active: t().active, at: at(), folded: t().minimized }).toEqual({ active: true, at: 'inventory', folded })
+      t().setMinimized(false)
+    }
+    // Ended by hand: nothing left to bring back.
+    t().end('skipped')
+    useTv.setState({ on: true })
+    useTv.setState({ on: false })
+    await flush()
+    expect(t().active).toBe(false)
+    stop()
+  })
+
+  it('a card put away for TV is not brought back for somebody else', async () => {
+    const stop = watchFirstArrival()
+    await flush()
+    const me = useCyberspace.getState().identity
+    useTv.setState({ on: true })
+    useCyberspace.setState({ identity: { pubkey: '7'.repeat(64), npub: '' }, signerKind: 'nip07' })
+    useTv.setState({ on: false })
+    await flush()
+    expect(useTutorial.getState().active).toBe(false)
+    useCyberspace.setState({ identity: me, signerKind: 'local' })
+    stop()
+  })
+
   it('is not for an identity with a chain, an imported key, another address, or under the tour or TV', async () => {
     switchOn()
     useCyberspace.setState({ selfCheck: { pubkey: pubkey(), status: 'found' } })

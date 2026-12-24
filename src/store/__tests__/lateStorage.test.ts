@@ -155,6 +155,8 @@ async function boot(disk: Disk, door: Gate | null = null, beside = false) {
   return { T, terrain, sync, gone, me, quarry, makeDrop, useCyberspace, toast: (await import('../useToast')).useToast.getState, at: (c: Cell): number => terrain.terrainSession!.world.blockCs(...c), go, survey, stored, send, settle, key, held: (id: number): number => T().inventory.counts[id] ?? 0, bag: () => ({ ...T().inventory.counts }) }
 }
 type App = Awaited<ReturnType<typeof boot>>
+/** The field made anew with the quarry's part of the app loaded, so it reads what floats and burns. */
+const again = async (app: App): Promise<void> => { await app.go(1n << 60n); await app.go(0n) }
 type Cell = [number, number, number]
 
 const place = (app: App, cell: Cell, id: number): void => {
@@ -327,6 +329,76 @@ describe('storage opens late', () => {
     app = await boot(one)
     await shows(app, v.was.ground, 0); await shows(app, v.next.ground, 0)
     expect(bagOf(app)).toEqual(bag)
+  })
+
+  it.each([['charge', false], ['charge', true], ['plus', false], ['plus', true]] as const)('a %s goes off meanwhile over a block mined before (half its drops picked up: %s): that one is not given again, every other is there once', async (kind, picked) => {
+    const v = await firstVisit()
+    const door = gate(one)
+    h.state.silent = true
+    let app = await boot(one, door)
+    const { dropBlocks } = await import('../../lib/terrain/quarry')
+    const Q = () => app.quarry.useQuarry.getState(), floats = (): number => Q().drops.reduce((n, d) => n + dropBlocks(d), 0)
+    const charges = (): number[] => [app.T().inventory.charges ?? 0, app.T().inventory.chargesPlus ?? 0]
+    /** Every block of the blast, by kind: floating or in the bag. */
+    const all = (): Record<string, number> => plus(app.bag(), ...Q().drops.map((d): [number, number] => [d.id, dropBlocks(d)]))
+    app.T().gainCharges(3); app.T().gainChargesPlus(4)
+    const had = charges()
+    expect(app.at(v.was.ground)).toBe(v.id)
+    const before = app.bag()
+    expect(Q().arm(v.was.ground, undefined, kind)).toBe(true)
+    await Q().detonate(Q().charges[0].id)
+    expect(app.at(v.was.ground)).toBe(0)
+    const shown = floats(), made = Q().drops
+    expect(shown).toBeGreaterThan(1)
+    if (picked) expect(Q().collectDrops(made.filter((_, i) => i % 2 === 0))).toBeGreaterThan(0)
+    const got = all(), sum = (b: Record<string, number>): number => Object.values(b).reduce((n, m) => n + m, 0)
+    expect(sum(got) - sum(before)).toBe(shown)
+    door.open()
+    await app.stored()
+    // All of it but the one mined on the visit before, whichever way it was held.
+    await vi.waitFor(() => expect(sum(all())).toBe(sum(plus(v.bag)) + shown - 1), { timeout: 20_000 })
+    await app.settle()
+    if (picked) expect(floats()).toBeLessThan(shown - 1)
+    expect(charges()).toEqual(had)
+    const then = all()
+    app = await boot(one)
+    await again(app)
+    await shows(app, v.was.ground, 0); await shows(app, v.was.air, GLOWCORE)
+    await vi.waitFor(() => expect(all()).toEqual(then), { timeout: 20_000 })
+    expect([Q().charges.length, charges()]).toEqual([0, had])
+  })
+
+  it.each(['charge', 'plus'] as const)('a %s placed with storage open goes off in a field without it, and another tab sets it off first: nothing of it stays here', async (kind) => {
+    let app = await boot(one)
+    const at = cells(app).ground, id = app.at(at)
+    await app.settle()
+    const db = await import('../../lib/terrain/terrainDb'), Q = () => app.quarry.useQuarry.getState(), bag = app.bag()
+    expect(Q().arm(at, undefined, kind)).toBe(true)
+    const own = await db.openTerrainDb()
+    await vi.waitFor(async () => expect(await db.readCharges(own, app.me)).toHaveLength(1))
+    // Storage opens no more: away and back, the field goes on without it.
+    const door = gate(one)
+    ;(globalThis as { indexedDB: unknown }).indexedDB = door.idb
+    await app.go(1n << 60n)
+    await vi.waitFor(() => expect(app.terrain.terrainSession?.kept).toBe('memory'), { timeout: 20_000 })
+    await app.go(0n)
+    await vi.waitFor(() => expect(app.terrain.terrainSession?.kept).toBe('memory'), { timeout: 20_000 })
+    await app.survey()
+    await shows(app, at, id)
+    expect(await db.takeCharge(own, app.me, Q().charges[0].key)).toBe(true)
+    own.close()
+    await Q().detonate(Q().charges[0].id)
+    expect(app.at(at)).toBe(0)
+    expect(Q().collectDrops(Q().drops.filter((_, i) => i % 2 === 0))).toBeGreaterThan(0)
+    door.open()
+    await app.stored()
+    await vi.waitFor(() => expect([Q().drops.length, bagOf(app)]).toEqual([0, plus(bag)]), { timeout: 20_000 })
+    await shows(app, at, id)
+    app = await boot(one)
+    await again(app)
+    await shows(app, at, id)
+    await app.settle(500)
+    expect([Q().drops.length, Q().charges.length, bagOf(app)]).toEqual([0, 0, plus(bag)])
   })
 
   it('another tab mines the same block first: it is in the bag once, and what else each did stays', async () => {

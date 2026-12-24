@@ -40,4 +40,9 @@ export function holdName(name: string): Promise<boolean> {
     }).catch(() => resolve(true))
   })
 }
+/** Run `job` while no other tab runs one of this name; at once where there are no locks. */
+export function inTurn<T>(name: string, job: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== 'undefined' ? (navigator as Navigator & { locks?: LockManager }).locks : undefined
+  return locks?.request ? locks.request(name, job) as Promise<T> : job()
+}
 export function letGoOf(name: string): void { held.get(name)?.(); held.delete(name) }

@@ -44,7 +44,7 @@
 import { create } from 'zustand'
 import { useTerrain, terrainSession, missilesInHand, salvageTierNow, strikeGate, strikeResists, podInHand, type TerrainSession } from './useTerrain'
 import { useCyberspace } from './useCyberspace'
-import { takeBackTaken, useQuarry } from './useQuarry'
+import { dropRows, takeBackTaken, useQuarry } from './useQuarry'
 import { noteMining } from './miningStats'
 import { tourBuildsNothing } from './tourBuilds'
 import { cancelSmashHold as cancelHold, startSmashHold, useSmashHold } from '../terrain/smashHold'
@@ -516,7 +516,7 @@ export function flushStrikes(): void {
   if (!s || !list.length) return
   const cells: StrikePlan['cells'] = []
   for (const q of list) cells.push(...q.plan.cells)
-  const taken = useTerrain.getState().strike(cells)
+  const taken = strikeCells(s, cells)
   const byCell = new Map<string, (typeof taken)[number]>()
   for (const t of taken) byCell.set(cellKey(t.at), t)
   const t0 = swarmClock()
@@ -526,7 +526,14 @@ export function flushStrikes(): void {
     noteImpact({ at: q.point, blocks, t: t0, burst: q.plan.burst })
     noteLanded(blocks.length, blocks.length ? null : q.plan.why ?? 'other')
   }
-  if (!taken.length) return
+}
+
+/** The cells of a batch of strikes taken, and what comes loose floating. Exported for tests. */
+export function strikeCells(s: TerrainSession, cells: StrikePlan['cells']): ReturnType<ReturnType<typeof useTerrain.getState>['strike']> {
+  // What comes loose goes into storage with the holes, as a blast's drops do: worked out below, before storage asks for it.
+  let rows: ReturnType<typeof dropRows> | undefined
+  const taken = useTerrain.getState().strike(cells, (meta, at) => rows?.(meta, at))
+  if (!taken.length) return taken
   // The preview grant's strikes, and the WALL's, count for nothing in MINING (review of #1301).
   const real = taken.filter((t) => !t.test && !t.grant).length
   if (real) noteMining({ type: 'strike', cells: real }, s.owner)
@@ -547,8 +554,10 @@ export function flushStrikes(): void {
     made.push(d)
     places.push(i)
   }
+  if (s.db) rows = dropRows(s.owner, made, places.map((p) => [p]))
   if (made.length) useQuarry.getState().addLoose(s.owner, made)
   takeBackTaken(s, taken, made, places)
+  return taken
 }
 
 /** For tests: everything back to rest, the pool emptied. */

@@ -44,7 +44,7 @@ import { keepOwnTable } from '../lib/carried'
 import { authorColour } from '../lib/authorColour'
 import '../lib/ships/looks'
 import { geometryFrame, toyGeometryFor, toyGeometryLater, toyModelFor, type ToyGeometry } from '../lib/blueprint/toyModel'
-import { isBlockPrize, isFlarePrize } from '../lib/blueprint/gameCard'
+import { isBlockPrize, isFlarePrize, isQuarryPlusPrize } from '../lib/blueprint/gameCard'
 import { flareModel } from '../lib/flare/flareModel'
 import { RING_MAX } from '../lib/blueprint/smash'
 import { prizeChime } from '../lib/blueprint/smashSound'
@@ -282,7 +282,7 @@ function Toy({ toy, index, count, centre, calm }: { toy: ToyRow; index: number; 
           </group>
         )}
       </group>
-      {name && <WorldLabel text={name} color="#ffffff" at={[0, TOY_SIDE * 0.9, 0]} px={13} align="center" sub={toy.maker !== 'game' ? undefined : toy.prize.type === 'tool' && toy.prize.tool === 'ship' ? 'a ship' : toy.prize.type === 'tool' && toy.prize.tool === 'voidsiren' ? 'an instrument' : 'a starter recipe'} />}
+      {name && <WorldLabel text={name} color="#ffffff" at={[0, TOY_SIDE * 0.9, 0]} px={13} align="center" sub={toy.maker !== 'game' ? undefined : toy.prize.type === 'tool' && toy.prize.tool === 'ship' ? 'a ship' : toy.prize.type === 'tool' && toy.prize.tool === 'voidsiren' ? 'an instrument' : isQuarryPlusPrize(toy.prize) ? 'a charge' : 'a starter recipe'} />}
     </group>
   )
 }

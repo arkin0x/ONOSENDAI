@@ -18,12 +18,12 @@ vi.hoisted(() => {
     removeItem: (k: string) => { mem.delete(k) }, clear: () => { mem.clear() },
   }
 })
-const calls = vi.hoisted(() => ({ fails: false, proofs: 0, confirms: 0, answers: [] as Array<unknown[] | null>, clock: Date.now() }))
+const calls = vi.hoisted(() => ({ fails: false, proving: null as (() => void) | null, proofs: 0, confirms: 0, answers: [] as Array<unknown[] | null>, clock: Date.now() }))
 vi.mock('../../lib/hyperspace/station', async (o) => ({ ...(await o() as object), findStation: () => ({ stop: { height: 4 } }) }))
 vi.mock('../../lib/hyperspace/ridePool', async (o) => ({
   ...(await o() as object),
   // A ride proof takes long: long enough that the head is asked about again at signing.
-  computeRideProof: async () => { if (calls.fails) throw new Error('a worker stopped'); calls.proofs++; calls.clock += 60_000; vi.setSystemTime(calls.clock); return { rootHex: '0'.repeat(64), mp: 'ab', mnHex: '0'.repeat(16) } },
+  computeRideProof: async () => { calls.proving?.(); if (calls.fails) throw new Error('a worker stopped'); calls.proofs++; calls.clock += 60_000; vi.setSystemTime(calls.clock); return { rootHex: '0'.repeat(64), mp: 'ab', mnHex: '0'.repeat(16) } },
 }))
 vi.mock('../../store/useHyperspace', async (o) => ({
   ...(await o() as object),
@@ -65,6 +65,7 @@ describe('a ride and the head check', () => {
     calls.clock += 60_000
     vi.setSystemTime(calls.clock)
     calls.fails = false
+    calls.proving = null
     calls.proofs = 0
     calls.confirms = 0
     calls.answers = []
@@ -127,10 +128,27 @@ describe('a ride and the head check', () => {
     useHyperspace.setState({ destination: 6 })
     await startRide()
     expect(said()).toEqual({ label: 'YOUR RIDE DID NOT HAPPEN', meta: 'This device did not finish it. Nothing was charged.' })
-    // The first one is still kept: back to its block, and it is signed as it is.
+    // The first one is still kept: back to its block, and it is signed as it is. The card goes as RIDE is pressed, and stays gone.
     useHyperspace.setState({ destination: 5 })
+    let asked: unknown = 'not asked'
+    useCyberspace.setState({ signEvent: async (t) => { asked = said(); return real(t) } })
     await startRide()
+    useCyberspace.setState({ signEvent: real })
+    expect([asked, said()]).toEqual([null, null])
     expect({ proofs: calls.proofs, landed: useCyberspace.getState().events.at(-1)!.tags.some((t) => t[0] === 'A' && t[1] === 'hyperjump') }).toEqual({ proofs: 1, landed: true })
+  })
+
+  it('RIDE again from the boarding, proved here: the old card goes as it begins, and stays gone once you have landed', async () => {
+    await boarded()
+    useToast.setState({ failure: null })
+    calls.fails = true
+    await startRide()
+    expect(said()).toEqual({ label: 'YOUR RIDE DID NOT HAPPEN', meta: 'This device did not finish it. Nothing was charged.' })
+    calls.fails = false
+    const seen: unknown[] = []
+    calls.proving = () => { seen.push(said()) }
+    await startRide()
+    expect([seen, said(), useCyberspace.getState().transit]).toEqual([[null], null, null])
   })
 
   it('CANCEL while your signer is asked is not a failure', async () => {

@@ -42,7 +42,7 @@ import { emptyInventory } from '../../lib/terrain/terrainDb'
 import { TerrainWorld } from '../../lib/terrain/world'
 import { CELLS, idx, type ChunkBase } from '../../lib/terrain/coords'
 import { forgetAssays } from '../../lib/terrain/assay'
-import { cardFor, openSurveyCard, resetSurveyCards } from '../surveyCard'
+import { cardFor, openSurveyCard, resetSurveyCards } from '../surveyCardState'
 
 const BASE: ChunkBase = { x: 0x1234567890abcdef12340n, y: 0xfedcba0987654321fed80n, z: 0x0f0f0f0f0f0f0f0f0f0e0n, plane: 0 }
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))

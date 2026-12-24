@@ -63,7 +63,7 @@ for (const screen of SCREENS) {
   await page.evaluate(async () => {
     const t = await import('/src/store/useTerrain.ts')
     for (let i = 0; i < 4; i++) { const key = t.surveyTarget(); if (!key) break; await t.useTerrain.getState().survey(key) }
-    const c = await import('/src/terrain/surveyCard.ts')
+    const c = await import('/src/terrain/surveyCardState.ts')
     setTimeout(() => c.closeSurveyCard(), 1500)
   })
   await page.waitForTimeout(4000)
@@ -202,7 +202,7 @@ for (const screen of SCREENS) {
       await frame()
       out.seated = !!ship.useShip.getState().seated
       out.home = [cam.applied, ...acts()]
-      await frame(); (await import('/src/terrain/surveyCard.ts')).closeSurveyCard()
+      await frame(); (await import('/src/terrain/surveyCardState.ts')).closeSurveyCard()
       return out
     }, outToo)
     const want = outToo ? !way.seated && way.home.includes('KeyQ') : way.seated && way.home.length === 1

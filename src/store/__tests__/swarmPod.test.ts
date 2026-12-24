@@ -77,7 +77,7 @@ import { PROFILE_KEY, SWARM_PROFILES, useSwarmProfile } from '../../lib/swarm/sw
 import { flightTime } from '../../lib/swarm/swarmFlight'
 import { perMissile, resetSwarmStats, useSwarmStats } from '../../lib/swarm/swarmStats'
 import { scanSwarmLeftovers, setSwarmGrantForTest, swarmHeld } from '../../lib/swarm/swarmGrant'
-import { cardFor } from '../../terrain/surveyCard'
+import { cardFor } from '../../terrain/surveyCardState'
 import { solid } from '../../lib/terrain/blocks'
 import type { Position } from '../../lib/space'
 

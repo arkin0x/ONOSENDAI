@@ -95,8 +95,6 @@ beforeAll(async () => {
             .replace(/import\.meta\.glob<[^>]+>\('\.\.\/lib\/shardFolders\.ts'[^)]*\)/, '({ l: __lib })')}`,
           loader: 'ts',
         }))
-        // terrain/slotPulse.ts beside terrain/SlotPulse.tsx: esbuild's lookup would take the other one.
-        b.onResolve({ filter: /\/slotPulse$/ }, (a) => ({ path: fileURLToPath(new URL(`${a.path}.ts`, `file://${a.resolveDir}/`)) }))
       },
     }],
     logLevel: 'silent',

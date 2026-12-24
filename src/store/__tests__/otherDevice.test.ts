@@ -121,6 +121,8 @@ async function boot(disk: Disk, ahead = 0, only: typeof h.events | null = null, 
   const { useCyberspace, chainReadyToDraw, chainStand } = await import('../useCyberspace'), terrain = await import('../useTerrain'), sync = await import('../inventorySync')
   const { startInventorySync } = await import('../inventorySyncLive'), { chunkKey, chunkOf } = await import('../../lib/terrain/coords')
   ;(await import('../useWalk')).useWalk.setState({ gravity: false })
+  // Loaded before the field opens, as with the scene: it reads the drops kept here once the field is ready.
+  await import('../useQuarry')
   // Before anything can read: a first read through the real relay code would hear an empty answer, which is an answer.
   const share = await import('../terrainShare'), { verifyEvent } = await import('nostr-tools'), { generate } = await import('../../lib/terrain/generate'), { builderKeyValid } = await import('../../lib/terrain/blockLayer'), { spawnTemplate } = await import('../../lib/events')
   share.sceneDraws(true)
@@ -1250,6 +1252,44 @@ it.each([['mined', true], ['placed', false]] as const)('a block %s while storage
   await closedNow(app)
   app = await boot(two, 120); await app.hear()
   await vi.waitFor(() => expect([app.w.blockCs(...air), app.held(GLOWCORE)]).toEqual(mined ? [GLOWCORE, 0] : [0, 1]), { timeout: 20_000 })
+}, 180_000)
+
+it('a drop picked up in one tab while storage takes nothing from it, then in another: one block in all', async () => {
+  let app = await boot(two)
+  const { makeDrop } = await import('../../lib/terrain/quarry'), o = app.w.origin
+  ;(await import('../useQuarry')).useQuarry.getState().addLoose((await import('../useTerrain')).terrainSession!.owner, [makeDrop(o.x + 15n, o.y + 25n, o.z + 15n, 0, GLOWCORE, Date.now())])
+  await app.settle()
+  const a = await boot(two, 60), qa = (await import('../useQuarry')).useQuarry.getState, closeA = shut!
+  await vi.waitFor(() => expect(qa().drops).toHaveLength(1), { timeout: 20_000 })
+  shut = null
+  app = await boot(two, 61)
+  const qb = (await import('../useQuarry')).useQuarry.getState
+  await vi.waitFor(() => expect(qb().drops).toHaveLength(1), { timeout: 20_000 })
+  a.page.full = 'all'
+  qa().collectDrops(qa().drops)
+  await a.settle()
+  qb().collectDrops(qb().drops)
+  await vi.waitFor(() => expect(app.held(GLOWCORE)).toBe(1), { timeout: 20_000 })
+  a.page.full = false
+  await new Promise((r) => setTimeout(r, 6000))
+  await closeA(); await shut!(); shut = null
+  app = await boot(two, 120); await app.hear()
+  expect([app.held(GLOWCORE), (await import('../useQuarry')).useQuarry.getState().drops.length]).toEqual([1, 0])
+}, 180_000)
+
+it.each([true, false])('a drop picked up while storage takes nothing, and the page closed (storage back first: %s): it is in the bag or still floats', async (back) => {
+  let app = await boot(two)
+  app.quarry.useQuarry.getState().addLoose(app.session.owner, [app.makeDrop(app.w.origin.x + 15n, app.w.origin.y + 25n, app.w.origin.z + 15n, 0, GLOWCORE, Date.now())])
+  await app.settle()
+  const had = app.held(GLOWCORE)
+  app.page.full = 'all'
+  expect(app.quarry.useQuarry.getState().collectDrops(app.quarry.useQuarry.getState().drops)).toBe(1)
+  await app.settle()
+  expect(app.held(GLOWCORE)).toBe(had + 1)
+  if (back) { app.page.full = false; await new Promise((r) => setTimeout(r, 4500)); app.page.full = 'all' }
+  await closedNow(app)
+  app = await boot(two, 60); await app.hear()
+  await vi.waitFor(() => expect([app.held(GLOWCORE), app.quarry.useQuarry.getState().drops.length]).toEqual(back ? [had + 1, 0] : [had, 1]), { timeout: 20_000 })
 }, 180_000)
 
 /** The page is gone once its last change is stored: nothing of it is written after. */

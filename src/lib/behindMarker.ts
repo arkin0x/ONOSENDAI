@@ -33,7 +33,7 @@
  */
 
 import type { Box } from './coverBand'
-import type { Reach } from './markerClear'
+import { markerBox, type Reach } from './markerClear'
 
 export type BackSide = 'left' | 'right'
 
@@ -92,6 +92,27 @@ export function backDirection(
 /** A marker's reach turned round, for one whose name stands left of the chevron. */
 export function mirrorReach(r: Reach): Reach {
   return { left: -r.right, top: r.top, right: -r.left, bottom: r.bottom }
+}
+
+/** How much clearer than "not touching" the other side must be before the HUD target's name goes back to it, px (labelLeft). */
+export const SIDE_HOLD = 24
+
+/**
+ * Which side of its circle the HUD target's name stands on while the target is on screen: true, left of it. It stands
+ * right, as every marker's does, and goes left when it would touch another marker (`others`: their boxes, names
+ * included) or run off the screen's right side, provided the left is clear by SIDE_HOLD. Once left it stays until the
+ * right is clear by SIDE_HOLD, so a marker drifting past while you fly does not send it back and forth; it also
+ * returns if the left gets blocked and the right is free (owner's coordinator, 2026-12-24: the target's label must
+ * stay readable). `reach` is the marker's unflipped reach; `was`, the side it stood on last.
+ */
+export function labelLeft(was: boolean, x: number, y: number, reach: Reach, others: readonly Box[], width: number): boolean {
+  const right = markerBox(x, y, reach), left = markerBox(x, y, mirrorReach(reach))
+  const hit = (b: Box, pad: number): boolean => others.some((o) => b.left - pad < o.right && o.left < b.right + pad && b.top - pad < o.bottom && o.top < b.bottom + pad)
+  const rightBlocked = (pad: number): boolean => right.right + pad > width - 2 || hit(right, pad)
+  const leftBlocked = (pad: number): boolean => left.left - pad < 2 || hit(left, pad)
+  if (!was) return rightBlocked(0) && !leftBlocked(SIDE_HOLD)
+  if (!rightBlocked(SIDE_HOLD)) return false
+  return !(leftBlocked(0) && !rightBlocked(0))
 }
 
 /**

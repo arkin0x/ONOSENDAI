@@ -459,7 +459,7 @@ describe('SAVED: CHUNKS and PLACES', () => {
     }
   })
 
-  it('off your avatar: SAVE THIS COORD saves the spot, asks its nickname in place, and its row has GLYPH and VIEW', async () => {
+  it('off your avatar: SAVE THIS COORD saves the spot, asks its nickname in place, and its row has TARGET, GLYPH and VIEW', async () => {
     useTerrain.setState({ active: false })
     const head = useCyberspace.getState().position
     const spot = { ...head, z: head.z + 96n }
@@ -489,8 +489,8 @@ describe('SAVED: CHUNKS and PLACES', () => {
       await m.press(/UNDO/)
       expect(useStarred.getState().places.map((p) => p.nickname)).toEqual(['Quiet corner'])
       expect(useStarred.getState().removed).toBeNull()
-      // GLYPH, then VIEW, on its row (PLOT gone, owner, 2026-12-06; GLYPH left of VIEW, owner, 2026-12-19).
-      expect(m.all().filter((h) => h.type === 'button' && cls(h).includes('saved-act--row')).map((h) => String(h.props['aria-label']))).toEqual(['Make glyphs for Quiet corner', 'View Quiet corner'])
+      // TARGET (owner, 2026-12-24), GLYPH, then VIEW, on its row (PLOT gone, owner, 2026-12-06; GLYPH left of VIEW, owner, 2026-12-19).
+      expect(m.all().filter((h) => h.type === 'button' && cls(h).includes('saved-act--row')).map((h) => String(h.props['aria-label']))).toEqual(['Target Quiet corner', 'Make glyphs for Quiet corner', 'View Quiet corner'])
     } finally {
       await m.unmount()
     }
@@ -509,9 +509,9 @@ describe('SAVED: CHUNKS and PLACES', () => {
       expect(m.buttons('SAVE THIS COORD')).toHaveLength(1)
       expect(m.buttons('SAVE THIS COORD')[0].props.disabled).toBeFalsy()
       const p = useStarred.getState().places[0]
-      // Two actions on the row: GLYPH, then VIEW, the eye (owner, 2026-12-03; PLOT gone, 2026-12-06; GLYPH, 2026-12-19).
-      expect(m.all().filter((h) => h.type === 'button' && cls(h).includes('saved-act--row')).map(textOf)).toEqual(['GLYPH', 'VIEW'])
-      expect(m.all().filter((h) => h.type === 'button' && cls(h).includes('saved-act--row')).map((h) => String(h.props['aria-label']))).toEqual([expect.stringMatching(/^Make glyphs for /), expect.stringMatching(/^View /)])
+      // Three actions on the row: TARGET (the chunk's own button; owner, 2026-12-24), GLYPH, then VIEW, the eye (owner, 2026-12-03; PLOT gone, 2026-12-06; GLYPH, 2026-12-19).
+      expect(m.all().filter((h) => h.type === 'button' && cls(h).includes('saved-act--row')).map(textOf)).toEqual(['TARGET', 'GLYPH', 'VIEW'])
+      expect(m.all().filter((h) => h.type === 'button' && cls(h).includes('saved-act--row')).map((h) => String(h.props['aria-label']))).toEqual([expect.stringMatching(/^Target /), expect.stringMatching(/^Make glyphs for /), expect.stringMatching(/^View /)])
       await tap(byLabel(m, /Rename or remove it$/))
       // REMOVE stands first in the rename row, away from keep and cancel.
       const edit = m.all().filter((h) => h.type === 'button' && cls(h).includes('saved-act--row')).map((h) => String(h.props['aria-label']))

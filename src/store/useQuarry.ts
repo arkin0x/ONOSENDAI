@@ -46,7 +46,7 @@ import { sfx } from '../lib/sfx'
 import { RARE_TIERS, rareTierOf } from '../lib/sfxFiles'
 import { noteMining } from './miningStats'
 import { untied, type Tied } from './inventorySync'
-import { deltaOf, type InventoryDelta } from '../lib/inventoryRecord'
+import { deltaOf, withoutDelta, type InventoryDelta } from '../lib/inventoryRecord'
 import { holdName, letGoOf, namesTell } from '../lib/claimRow'
 import type { Inventory } from '../lib/terrain/terrainDb'
 
@@ -535,6 +535,12 @@ function blastTierSound(taken: readonly Drop[], left: readonly Drop[]): number {
  */
 /** From a pickup storage did not take to the next try, ms. */
 const CARRY_AGAIN_MS = 2000
+/** How many blocks of each kind some drops hold. */
+const blocksOf = (drops: readonly Drop[]): Record<string, number> => {
+  const out: Record<string, number> = {}
+  for (const d of drops) out[d.id] = (out[d.id] ?? 0) + dropBlocks(d)
+  return out
+}
 
 function take(match: (d: Drop) => boolean, flying: boolean): number {
   const st = useQuarry.getState()
@@ -588,10 +594,22 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
   if (kept.length) {
     let there: Drop[] | null = null
     let into: InventoryDelta | null = null, landed = false
+    /** What each row held when it went into the bag here. */
+    const had = new Map<Drop, Drop[]>()
+    /** These in the bag now; stored there, and counted, only with their rows gone. */
+    const hold = (before: Inventory, drops: readonly Drop[]): void => {
+      into = deltaOf(before, give(drops, false, { waits: () => !landed }))
+      ;(s.apart ??= new Set()).add(into)
+    }
     const carry = (rows: unknown[]): (() => Inventory) | 'rows' | null => {
       // Its field gone meanwhile (another identity's inventory is on screen): none carried, all still there for next time.
       if (terrainSession !== s) return null
-      const rowed = kept.flatMap((_, i) => (rows[i] ? tidyDrops([rows[i]], now) : []))
+      const rowed = kept.flatMap((d, i) => {
+        if (!rows[i]) return []
+        const row = tidyDrops([rows[i]], now)
+        had.set(d, row)
+        return row
+      })
       // Never in storage: this page's alone, as safe as the blocks they came from.
       const alone = kept.filter((d, i) => !rows[i] && !stored.has(d))
       there = [...rowed, ...alone]
@@ -603,9 +621,7 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
         if (alone.length) give(alone)
         return 'rows'
       }
-      // In the bag now; stored there, and counted, only with their rows gone.
-      into = deltaOf(before, give(there, false, { waits: () => !landed }))
-      ;(s.apart ??= new Set()).add(into)
+      hold(before, there)
       return () => bagFor(s, useTerrain.getState().inventory, undefined, into!)
     }
     // Still not in the bag a moment later: back in view until they are.
@@ -613,16 +629,24 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
       const q = useQuarry.getState()
       if (terrainSession === s && q.owner === s.owner) useQuarry.setState({ landing: [...q.landing, ...kept], version: q.version + 1 })
     }, LAND_SHOW_MS)
-    const settled = (): void => { landed = true; if (into) s.apart?.delete(into); untied(st.owner) }
+    // One whose row went meanwhile is in another tab's bag: out of this one again.
+    const settled = (theirs: readonly Drop[] = []): void => { landed = true; if (into) s.apart?.delete(into); takeBack(s, theirs); untied(st.owner) }
     // In the bag, and their rows not gone: until they are, neither the bag's row nor the count has them.
     const again = (): void => { setTimeout(() => {
-      if (terrainSession === s) void withDb(st.owner, (db) => carryDrops(db, st.owner, kept, () => () => bagFor(s, useTerrain.getState().inventory, undefined, into!))).then(settled, again)
+      if (terrainSession !== s) return
+      let theirs: Drop[] = []
+      void withDb(st.owner, (db) => carryDrops(db, st.owner, kept, (rows) => {
+        theirs = kept.flatMap((d, i) => (rows[i] ? [] : had.get(d) ?? (stored.has(d) ? [d] : [])))
+        return () => withoutDelta(bagFor(s, useTerrain.getState().inventory, undefined, into!), { add: blocksOf(theirs), spend: {}, compiler: false })
+      })).then(() => settled(theirs), again)
     }, CARRY_AGAIN_MS) }
-    void withDb(st.owner, (db) => carryDrops(db, st.owner, kept, carry)).then(settled, () => {
+    void withDb(st.owner, (db) => carryDrops(db, st.owner, kept, carry)).then(() => settled(), () => {
       if (into) again()
       if (there || terrainSession !== s) return
+      // Refused before their rows were read: the same, their rows still to go.
+      if (s.db) { there = kept; hold(useTerrain.getState().inventory, kept); again(); return }
       // Storage gone again. One with a row floats on, to be picked up with it; the rest never had one.
-      const rowed = s.db ? [] : kept.filter((d) => stored.has(d))
+      const rowed = kept.filter((d) => stored.has(d))
       const none = kept.filter((d) => !rowed.includes(d))
       if (none.length) { there = none; give(none) }
       for (const d of rowed) rest(d)

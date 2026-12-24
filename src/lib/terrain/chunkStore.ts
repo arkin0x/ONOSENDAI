@@ -70,9 +70,7 @@ export interface CellEdit {
   /** The group it is one of: one refused refuses all of it, in every chunk. */
   group?: number
   /** Written in the same step as the change, and only with it: nothing where it was refused. */
-  also?: (meta: IDBObjectStore, again: boolean) => void
-  /** A write of it failed before: what `also` stores may have changed since it was made. */
-  again?: boolean
+  also?: (meta: IDBObjectStore) => void
 }
 /** What a stored change does to what is kept of its chunk for sharing: the same over the row in storage and over the one a tab holds. */
 export function noteEdit(e: CellEdit, to: { explicit: Set<number>; carried: Set<number>; taken: Map<number, Taken>; knew: Map<number, number> }): void {
@@ -128,8 +126,9 @@ function layerCells(layer: Layer | undefined, over: BaseGround): ((cell: number)
  * Changes in these chunks into the log, in one transaction with the check that each cell is still what the tab took it
  * for. The transaction is asked for before this returns, so a page going away has it queued. `changes` is asked once
  * its turn has come: every write before it has ended by then, and what one failed to store goes in with these.
+ * `bag` is asked last, with the changes that go in, to write what they did to the bag in the same step.
  */
-export function writeEdits(db: IDBDatabase, owner: string, chunks: readonly string[], changes: () => readonly ChunkEdits[], t: number): Promise<EditsKept> {
+export function writeEdits(db: IDBDatabase, owner: string, chunks: readonly string[], changes: () => readonly ChunkEdits[], t: number, bag?: (meta: IDBObjectStore, stored: ReadonlySet<CellEdit>) => void): Promise<EditsKept> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction([OPS, LAYERS, META], 'readwrite')
     const ops = tx.objectStore(OPS), layers = tx.objectStore(LAYERS), meta = tx.objectStore(META)
@@ -181,12 +180,13 @@ export function writeEdits(db: IDBDatabase, owner: string, chunks: readonly stri
       }
       for (const [i, p] of plans.entries()) {
         for (const r of p.rows) { r.seq = ++seq; r.rowKey = opKey(owner, seq); ops.put(r) }
-        list[i].edits.forEach((e, k) => { if (!p.no.has(k)) e.also?.(meta, !!e.again) })
+        list[i].edits.forEach((e, k) => { if (!p.no.has(k)) e.also?.(meta) })
         if (p.rows.length) { wrote.add(p.chunk); meta.put({ key: shareRowKey(owner, p.chunk), value: p.next }) }
         if (p.owe.length) meta.put({ key: owedRowKey(owner, p.chunk), value: [...owedList((asked[i].owed.result as { value?: unknown } | undefined)?.value), ...p.owe] })
         out.refused.set(p.chunk, p.no)
         out.chunks.set(p.chunk, { ops: [...p.log, ...p.rows], stamp: stampOf(p.row), share: p.rows.length ? p.next : p.share })
       }
+      bag?.(meta, new Set(plans.flatMap((p, i) => list[i].edits.filter((_, k) => !p.no.has(k)))))
     }
     // Requests answer in the order they were made: at the last one, all are read.
     const end = asked.length ? asked[asked.length - 1].share : last

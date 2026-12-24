@@ -6,7 +6,7 @@
  */
 
 import 'fake-indexeddb/auto'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 if (typeof localStorage === 'undefined') {
   const mem = new Map<string, string>()
@@ -132,6 +132,14 @@ let A = '', B = ''
 let open: Tab[] = []
 const tab = async (me = A, at = HEAD): Promise<Tab> => { const t = await openTab(me, at); open.push(t); return t }
 
+// The app is loaded once before the first test, in time of its own: a test's limit is for what it tests. Each tab still
+// loads a fresh copy.
+beforeAll(async () => {
+  await import('../../../store/useWalk')
+  await import('../../../store/useQuarry')
+  await import('../../../store/useBlueprints')
+  await import('../../blueprint/smashRun')
+}, 60_000)
 beforeEach(() => {
   run++
   A = run.toString(16).padStart(64, 'e')

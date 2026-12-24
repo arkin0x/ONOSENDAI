@@ -185,21 +185,23 @@ for (const [w, h, touch] of SIZES) {
     await settle()
     const first = await count()
     console.log('before', JSON.stringify(first))
-    // Closed `ms` after the blast; then, once it floats, after picking up a part. Each time a new blast is made when none floats.
-    for (const ms of [0, 0, 3, 10, 30, 100]) {
-      const at = await count()
-      const what = await page.evaluate(async ([at, ms, floats]) => {
-        const Q = m.quarry.useQuarry, s = m.terrain.terrainSession
-        if (floats) { Q.getState().collectDrops(Q.getState().drops.slice(0, 120)) } else m.quarry.blastAt(s, window.cell(...at), { side: 14, far: [-1, -1, -1] }, m.terrain.headNow())
-        if (ms) await new Promise((ok) => setTimeout(ok, ms))
-        return floats ? 'a part picked up' : 'a blast'
-      }, [AT, ms, at.floats])
+    // Closed `ms` after the blast, later each time, until one is stored (ms null: the store waited for); then, while it floats,
+    // closed at rest and after picking up a part.
+    const step = async (what, ms, act) => {
+      await page.evaluate(act, [AT, ms]); if (ms === null) await settle(); else if (ms) await page.waitForTimeout(ms)
       await again()
-      const now = await count()
-      console.log(`${what}, closed after ${ms} ms`, JSON.stringify(now)); need(now.all === first.all, `${what}, closed after ${ms} ms: ${now.all} blocks of ${first.all}`)
+      const now = await count(), name = `${what}, closed ${ms === null ? 'once stored' : `after ${ms} ms`}`
+      console.log(name, JSON.stringify(now)); need(now.all === first.all, `${name}: ${now.all} blocks of ${first.all}`)
+      return now
     }
+    for (const ms of [0, 30, 300, 800, 1500, 2500, 4000, null]) {
+      const now = await step('a blast', ms, ([at]) => { m.quarry.blastAt(m.terrain.terrainSession, window.cell(...at), { side: 14, far: [-1, -1, -1] }, m.terrain.headNow()) })
+      if (now.floats) break
+    }
+    need((await count()).floats > 0, 'no blast was stored')
+    await step('floating', 0, () => {})
+    for (const ms of [0, 0, 5, 30, 200, 1000, null]) await step('40 picked up', ms, () => { const Q = m.quarry.useQuarry; Q.getState().collectDrops(Q.getState().drops.slice(0, 40)) })
     // Walked: across the crater and back, a layer at a time, until nothing floats.
-    if (!(await count()).floats) { await page.evaluate((at) => m.quarry.blastAt(m.terrain.terrainSession, window.cell(...at), { side: 14, far: [-1, -1, -1] }, m.terrain.headNow()), AT); await settle() }
     console.log('to walk', JSON.stringify(await count()))
     for (const y of [top + 1, top - 4, top - 9, top - 13]) for (const z of [9, 13, 17, 21]) for (const x of [5, 10, 15, 20]) { await page.evaluate((c) => window.go(...c), [x, y, z]); await page.waitForTimeout(350) }
     await page.waitForTimeout(4000)

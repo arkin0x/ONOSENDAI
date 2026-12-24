@@ -86,12 +86,13 @@ import { BlackSun } from './BlackSun'
 import { AuroraSky, AuroraStones } from './AuroraSky'
 import { CoveringBox } from './CoveringBox'
 import { CrossingFlash } from './CrossingFlash'
-import { Earth } from './Earth'
+import { Earth, earthInRender } from './Earth'
 import { EarthPatch } from './EarthPatch'
 import { EarthHorizon } from './EarthHorizon'
 import { SphereOfInterest } from './SphereOfInterest'
 import { EarthPin } from './EarthPin'
 import { interestSphere, sphereFrameDistance } from '../lib/hyperspace/interest'
+import { groundRadiusCells, reframeOffset, surfaceUp, zoomGroundClamp } from '../lib/hyperspace/landfallCamera'
 import { Cursor } from './Cursor'
 import { HyperspaceCone } from './HyperspaceCone'
 import { CyberspaceLattice } from './CyberspaceLattice'
@@ -1052,7 +1053,11 @@ export function Rig(): JSX.Element {
     const [x, y, z] = s.cursorOffset()
     smooth.current.set(x, y, z)
     c.target.copy(smooth.current)
-    c.object.position.set(x, y, z + startDistance(interestSphere(s.focus, s.scaleExp) !== null, (c.object as { fov?: number }).fov))
+    // Straight on along the screen's out axis, or, for a point on Earth's
+    // surface, up from the ground at a 3/4 lean (lib/hyperspace/landfallCamera.ts):
+    // straight on put a stop link's camera across or inside the planet.
+    const [ox, oy, oz] = reframeOffset(s.focus, s.axes(), startDistance(interestSphere(s.focus, s.scaleExp) !== null, (c.object as { fov?: number }).fov))
+    c.object.position.set(x + ox, y + oy, z + oz)
     prevOrigin.current = null
     c.update()
     reposeTour(arrived)
@@ -1481,6 +1486,16 @@ export function Rig(): JSX.Element {
       )
       c.object.position.set(x, y, z)
       smooth.current.set(tx, ty, tz)
+      // Looking at a point on Earth's surface, the carried orbit may now be
+      // inside the planet (a larger planet in cells round the same offset):
+      // only then the camera keeps its distance and bearing and rises above
+      // the ground under the target; an orbit outside keeps its angle
+      // (lib/hyperspace/landfallCamera.ts). WALK's eye owns its own camera.
+      if (!s.walking && !eye.current && s.focus !== null && surfaceUp(s.focus) !== null) {
+        const earth = earthInRender(drawnAnchor, s.scaleExp, s.anchorPlane, s.axes())
+        const raised = earth && zoomGroundClamp([x, y, z], [tx, ty, tz], earth.centre, groundRadiusCells(s.focus.position, s.scaleExp))
+        if (raised) c.object.position.set(raised[0], raised[1], raised[2])
+      }
     }
 
     prevOrigin.current = origin

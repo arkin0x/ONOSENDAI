@@ -6,7 +6,7 @@
  * /C/ link named (store/useCoordRoute.ts), or that the signer is on another
  * account than the identity on screen (store/useCyberspace.ts), or how a
  * hide is going (store/deployToast.ts). One at a time; a new one replaces
- * the last.
+ * the last, but for one that must be read (keep), which waits its turn.
  */
 
 import { create } from 'zustand'
@@ -29,6 +29,11 @@ export interface Toast {
    * it stays while the work goes on, the next word replaces it, and a tap still puts it away.
    */
   held?: boolean
+  /**
+   * Must be read: said nowhere else and never again. It waits its turn while another toast is up, and one that comes
+   * over it puts it back in line. The others are replaced, as ever.
+   */
+  keep?: boolean
   /** A RELOAD button: for a state only a fresh load gets out of (a chain held, a saved chain cleared). */
   reload?: boolean
   at: number
@@ -55,6 +60,8 @@ export const UNUSED_SATS = 'Your unused sats are on your HOSAKA balance.'
 
 interface ToastState {
   toast: Toast | null
+  /** Toasts to keep that wait for the one that is up (Toast.keep). */
+  waiting: Toast[]
   /**
    * Something you asked for that did not happen (a ride, a paid move, a key): a card of its own, chips folded or not
    * (hud/FailureLine.tsx), so no other toast takes its place or keeps it waiting. One failure, one message.
@@ -94,12 +101,19 @@ const stamped = <T extends Omit<Toast, 'id' | 'at'>>(toast: T): T & Pick<Toast, 
 
 export const useToast = create<ToastState>((set) => ({
   toast: null,
+  waiting: [],
   failure: null,
   cardOnPage: false,
-  show: (toast) => set({ toast: stamped(toast) }),
+  show: (toast) => {
+    const next = stamped(toast)
+    set((s) => {
+      if (s.toast && next.keep) return { waiting: [...s.waiting, next] }
+      return s.toast?.keep ? { toast: next, waiting: [s.toast, ...s.waiting] } : { toast: next }
+    })
+  },
   fail: (words) => set({ failure: stamped({ ...words, ms: words.ms ?? FAILURE_MS }) }),
   dismissFailure: () => set({ failure: null }),
-  dismiss: () => set({ toast: null }),
+  dismiss: () => set((s) => ({ toast: s.waiting[0] ?? null, waiting: s.waiting.slice(1) })),
 }))
 
 /** Whether a key's failure has been said since `at`, and still stands: whoever asked for the key does not say it again. */

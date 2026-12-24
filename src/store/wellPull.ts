@@ -114,8 +114,8 @@ export function noPull(): void {
 }
 
 /**
- * You sat down in a ship: wells do not pull ships yet (store/walkFluid.ts, at the wells' frame), so nothing says one
- * does, from this very frame. The warning goes out with no linger. When wells pull ships (#1430), this goes with it.
+ * You sat down in a ship: on foot is over, and nothing says a well pulls you, from this very frame. The warning goes out
+ * with no linger. Where wells pull ships (store/shipWells.ts, ?shipwells=1), it is lit again by the first frame one does.
  */
 export function pullOut(): void {
   if (lingers !== null) { clearTimeout(lingers); lingers = null }

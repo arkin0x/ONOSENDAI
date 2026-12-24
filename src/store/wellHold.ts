@@ -22,6 +22,8 @@ export const wellField = new WellField()
  */
 export const wellHold = {
   active: false,
+  /** Wells pull the ship you sit in, this frame (store/shipWells.ts): never with that switched off, and never together with `active`, which is the walker's. */
+  ship: false,
   /**
    * The way the pull presses the walker into the face it stands on, the ground's own down (walkFluid.ts standOn), or
    * null in the air and on a core. A step across that ground goes up a riser and down one as an ordinary step does
@@ -71,6 +73,7 @@ export const wellView = { turned: false, up: vec3(0, 1, 0) }
 /** Forget the walker's state: out of WALK, or a test's start. The field is the wells' store's. */
 export function resetWellHold(): void {
   wellHold.active = false
+  wellHold.ship = false
   wellHold.stand = null
   const b = wellWalker
   b.p.fill(0)

@@ -481,6 +481,68 @@ describe('two tabs, one chain', () => {
     expect((posted[0] as { prevEventId: string }).prevEventId).toBe(moved)
   })
 
+  it('the other tab\'s move, met here before a relay had it, is shown as sent once a relay brings it', async () => {
+    const chain = chainOf(12)
+    await seedOldStores(chain)
+    await openTab()
+    const a = await openTab()
+    const b = await openTab()
+    const moved = await signMove(a)
+    await a.rows.chainRowsSettled()
+    await press(b)
+    expect(b.S().prevEventId).toBe(moved)
+    expect(b.S().published[moved]).toBe('queued')
+    b.S().adoptChain([a.S().events.find((e) => e.id === moved)!])
+    expect(b.S().published[moved]).toBe('ok')
+    // Only what the relay brought.
+    expect(b.S().published[chain[11].id]).toBe('queued')
+  })
+
+  it('asks nothing any more once the other tab\'s move, brought by a relay, is the one that goes on', async () => {
+    const chain = chainOf(12)
+    await seedOldStores(chain)
+    await openTab()
+    const a = await openTab()
+    const b = await openTab()
+    const moveA = await signMove(a)
+    await a.rows.chainRowsSettled()
+    const see = blindTheLook()
+    const moveB = await signMove(b, 'y')
+    see()
+    expect(b.S().prevEventId).toBe(moveB)
+    // The relay's copy is here before the store has said which of the two goes on.
+    b.S().adoptChain([a.S().events.find((e) => e.id === moveA)!])
+    expect(b.S().chainConflict?.kind).toBe('branch')
+    await vi.waitFor(() => expect(b.S().prevEventId).toBe(moveA), SOON)
+    expect(b.S().chainConflict).toBeNull()
+    expect(b.S().published[moveA]).toBe('ok')
+    b.store.useCyberspace.setState({ proof: { ...b.S().proof, status: 'idle', message: null } })
+    const next = await signMove(b)
+    await b.rows.chainRowsSettled()
+    expect((await rowsNow())!.events.map((e) => e.id)).toEqual([...chain.map((e) => e.id), moveA, next])
+  })
+
+  it('goes on asking while the relays have a move that is in neither tab', async () => {
+    const chain = chainOf(12)
+    await seedOldStores(chain)
+    await openTab()
+    const a = await openTab()
+    const b = await openTab()
+    const moveA = await signMove(a)
+    await a.rows.chainRowsSettled()
+    const see = blindTheLook()
+    await signMove(b, 'y')
+    see()
+    const elsewhere = finalizeEvent(hopTemplate({
+      createdAt: 1_100, genesisId: chain[0].id, previousId: chain[11].id,
+      prevCoordHex: positionHex(at(11), home.plane), to: { ...at(11), z: home.z + 1n }, plane: home.plane, proofHash: '0'.repeat(64), mn: '0'.repeat(16), mp: '00',
+    }), sk) as NostrEvent
+    b.S().adoptChain([elsewhere])
+    expect(b.S().chainConflict?.kind).toBe('branch')
+    await vi.waitFor(() => expect(b.S().prevEventId).toBe(moveA), SOON)
+    expect(b.S().chainConflict?.kind).toBe('branch')
+  })
+
   it('a tab with no chain record left to compare still moves: an identity\'s second tab, both before any action', async () => {
     const a = await openTab()
     const b = await openTab()

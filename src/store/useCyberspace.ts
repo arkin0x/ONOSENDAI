@@ -3310,6 +3310,12 @@ async function foldStaleBuildNow(pubkey: string): Promise<void> {
   setMarker(pubkey, mark)
 }
 
+/**
+ * Another tab's moves this one took from the store before any relay had them. That tab sends them, and this one hears no
+ * answer: a relay bringing one is how it learns that it went out (adoptChain).
+ */
+const otherTabUnsent = new Set<string>()
+
 /** Take in what storage holds beyond the chain in hand. True when it was something another tab can have done. */
 function takeInStored(pubkey: string, stored: { events: NostrEvent[]; published: string[] }): boolean {
   const s = useCyberspace.getState()
@@ -3338,6 +3344,7 @@ function takeInStored(pubkey: string, stored: { events: NostrEvent[]; published:
   // What no relay has goes back to 'queued' here: the kept unsent list must be read again (lib/unsent.ts).
   forgetUnsent()
   if (queued.length > 0) useCyberspace.setState({ published })
+  for (const e of queued) otherTabUnsent.add(e.id)
   if (now.events[0]?.pubkey === pubkey) saveChain(now.events, published, now.chain)
   return true
 }
@@ -3347,6 +3354,17 @@ const foldingStored = new Set<string>()
 
 /** Said when another tab's move committed first, and this tab's move was taken back before anything was sent. */
 export const OTHER_TAB_FIRST_MESSAGE = 'Another tab of yours moved first. This move was not sent. Re-aim from where you are now.'
+
+/**
+ * A relay brought another tab's move before the store had said that it goes on, and the player was asked to choose. With
+ * that tab's moves in hand there is nothing left to choose, unless the relays have others too (lib/branchConflict.ts).
+ */
+function endChoice(): void {
+  const { chainConflict: asked, events, published } = useCyberspace.getState()
+  if (asked?.kind !== 'branch' || findDivergence(events, published, asked.relayEvents)) return
+  useCyberspace.setState({ chainConflict: null })
+  useCyberspace.getState().adoptChain(asked.relayEvents)
+}
 
 /**
  * The rows and the chain in hand disagree, and the rows are the order things
@@ -3412,7 +3430,9 @@ function reconcileWithRows(pubkey: string, read: ChainRead): { taken: boolean; m
   for (const e of ours) if (s.published[e.id] === 'ok' && actionLink(e)?.previousId === (goOn.at(-1) ?? read.events.at(-1))?.id) goOn.push(e)
   if (unsent.length > 0) void setAsideRows(pubkey, { events: s.events, published: s.events.filter((e) => s.published[e.id] === 'ok').map((e) => e.id), stats: { ...s.chain }, held: s.held, savedAt: chainAt.get(pubkey)?.at ?? 0 }, false, new Set(goOn.map((e) => e.id)))
   putInHand(pubkey, fromDb, have)
+  for (const e of fromDb.events) if (!have.has(e.id) && useCyberspace.getState().published[e.id] !== 'ok') otherTabUnsent.add(e.id)
   chainAt.delete(pubkey)
+  endChoice()
   // A lost action is not folded back before the take-back is over: its mark would keep that from ending.
   foldNow(ours.filter((e) => s.published[e.id] === 'ok' && !chainLost(pubkey, e.id)))
   if (endTakeBack(pubkey, read, mayBeOut)) return { taken: true, message: CHAIN_HELD_MESSAGE }
@@ -9290,7 +9310,12 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
         if (mine.length === 0) return
       }
     }
-    if (mine.every((e) => inHand.has(e.id)) && settledChain(cur.events, cur.prevEventId, me)) return
+    if (mine.every((e) => inHand.has(e.id)) && settledChain(cur.events, cur.prevEventId, me)) {
+      // But another tab's move, shown here as unsent, is sent after all.
+      const sent = foldingStored.has(me) ? [] : mine.filter((e) => otherTabUnsent.delete(e.id))
+      if (sent.length > 0) get().setPublishStatuses(sent.map((e) => [e.id, 'ok'] as const))
+      return
+    }
     // This device's unpublished moves fork against moves the relays already
     // hold (another device of yours moved on while this one was LOCAL or
     // offline). Folding now would decide in silence, and publishing this

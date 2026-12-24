@@ -24,7 +24,7 @@ import {
 import { hudFont, speedText, type HudPanel, type HudValues } from '../skiff/hud'
 import { SOUND } from '../skiff/sound'
 import { HUD_TAG, HUD_TAG_BLEND } from '../look/hudGlow'
-import { ABOVE_FULL, ABOVE_LEVEL, aboveMark } from '../look/senses'
+import { ABOVE_FULL, ABOVE_LEVEL } from '../look/senses'
 
 /** Which arrangement: 'low' the whole arc under the clear window, over the nose; 'open' the arc parted and swept round the window. */
 export type WakeLayout = 'low' | 'open'
@@ -49,9 +49,11 @@ export const SHORT_FROM = 720, SHORT_SHARE = 0.27
 export const SHORT_TO = 580, SHORT_NEVER = 480
 /** The display on a phone on its side (SHORT_NEVER px high and under): its height and its middle. */
 export const SIDEWAYS = { h: 0.28, y: -0.32 }
+/** There the fins that say the target is above or below (the shader's uFin) are this much larger: the whole display is small. */
+export const SIDEWAYS_FIN = 1.4
 
 /** `width`: the screen's width in CSS pixels, when known: upright, the arc's tips are then held between the throttle and JUMP. */
-export function sailfinHudLayout(aspect: number, layout: WakeLayout = WAKE_LAYOUT, width?: number): { wake: HudPanel; half: number; thin?: boolean; keel?: number; lift?: number } {
+export function sailfinHudLayout(aspect: number, layout: WakeLayout = WAKE_LAYOUT, width?: number): { wake: HudPanel; half: number; thin?: boolean; keel?: number; lift?: number; fin?: number } {
   if (layout === 'open') {
     // A square about the flight point, 1.8 clear windows each way: the arms stand just outside the window.
     const h = 2 * clearWindow(aspect) * 1.8 * 2
@@ -111,17 +113,18 @@ export function sailfinHudLayout(aspect: number, layout: WakeLayout = WAKE_LAYOU
   // what is missing: whatever of it lies in the lowest SHORT_SHARE of the window keeps at least the room over the
   // controls that it has at SHORT_FROM. From SHORT_FROM up nothing moves.
   const wake: HudPanel = { x: 0, y: -0.475, h: 0.34, depth: 2.4, ratio: 3.2, turn: 0 }
+  let fin = 1
   if (width !== undefined && Number.isFinite(width) && width > 0) {
     const high = width / aspect
     // Fitted and pictured from SHORT_TO up: under it the display stands at the same share of the height as at SHORT_TO, and a phone on its side (SHORT_NEVER and under)
     // is not lifted at all, where the display would climb onto the aiming point. It stands there as it always did.
     // A phone on its side: the hotbar stood over the speed and the fuel's line. There the display is smaller and stands
     // in the gap over the hotbar, its top at the edge of the clear window and its fuel line some 6 to 10 px over the bar.
-    if (high <= SHORT_NEVER) { wake.h = SIDEWAYS.h; wake.y = SIDEWAYS.y }
+    if (high <= SHORT_NEVER) { wake.h = SIDEWAYS.h; wake.y = SIDEWAYS.y; fin = SIDEWAYS_FIN }
     const h = Math.max(high, SHORT_TO)
     if (high < SHORT_FROM && high > SHORT_NEVER) wake.y += (SHORT_SHARE * (SHORT_FROM - h)) / (h / 2)
   }
-  return { wake, half: 0.384 }
+  return { wake, half: 0.384, fin }
 }
 
 /**
@@ -171,7 +174,7 @@ const keyOf = (v: HudValues): string => `${Math.round(v.heading) % 360}|${speedT
 const VERT = /* glsl */ `uniform mat4 uMove; varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * uMove * vec4(position, 1.0); }`
 const FRAG = /* glsl */ `
 uniform sampler2D face; uniform float uGain; uniform float uRatio; uniform float uHeading; uniform float uShare; uniform float uBurn;
-uniform vec4 uSteps; uniform float uStep; uniform float uTarget; uniform float uShow; uniform float uAbove; uniform float uMark; uniform float uFuel; uniform float uLow; uniform float uSwell; uniform float uHalf; uniform float uThin; uniform float uKeel;
+uniform vec4 uSteps; uniform float uStep; uniform float uTarget; uniform float uShow; uniform float uAbove; uniform float uFin; uniform float uFuel; uniform float uLow; uniform float uSwell; uniform float uHalf; uniform float uThin; uniform float uKeel;
 varying vec2 vUv;
 ${SOUND}${HUD_TAG}
 const float RAD = ${WAKE_RAD.toFixed(1)}; const float APEX = ${WAKE_APEX.toFixed(2)}; const float PI = 3.14159265;
@@ -335,24 +338,18 @@ void main() {
 
   // The target above or below the nose (uAbove, degrees, in the ship's own frame as the turn is): the kite grows a fin
   // on each side, both pointing up or both down, taller the steeper it is; level, the kite alone. Pitch until they are
-  // gone. Upright on the screen wherever the kite sits. (uMark 1: the ladder instead, a short scale at the kite's
-  // right, its bar sliding up and down from the middle mark.)
+  // gone. Upright on the screen wherever the kite sits. uFin: their size, larger where the whole display is small (a
+  // phone on its side).
   float upward = uAbove < 0.0 ? -1.0 : 1.0;
   float steep = clamp(abs(uAbove) / ${ABOVE_FULL.toFixed(1)}, 0.0, 1.0);
   float tilted = smoothstep(${ABOVE_LEVEL.toFixed(1)}, ${(ABOVE_LEVEL + 3).toFixed(1)}, abs(uAbove)) * uShow;
   vec2 ku = p - kc - vec2(0.0, 0.012);
-  float finH = mix(0.03, 0.075, steep), finW = 0.019;
-  vec2 fq = vec2(abs(ku.x) - mix(0.056, 0.092, far), ku.y * upward + finH * 0.5);
+  float finH = mix(0.03, 0.075, steep) * uFin, finW = 0.019 * uFin;
+  vec2 fq = vec2(abs(ku.x) - mix(0.056, 0.092, far) - 0.019 * (uFin - 1.0), ku.y * upward + finH * 0.5);
   float fd = max(-fq.y / finH, abs(fq.x) / finW + fq.y / finH - 1.0);
-  float fins = (1.0 - smoothstep(0.0, px / finW, fd)) * tilted * (1.0 - uMark);
-  float lx = ku.x - 0.066;
-  float stem = ln(lx, px * 0.4, px) * step(abs(ku.y), 0.066);
-  float level = ln(ku.y, px * 0.4, px) * step(abs(lx), 0.013);
-  float bar = ln(ku.y - clamp(uAbove / ${ABOVE_FULL.toFixed(1)}, -1.0, 1.0) * 0.062, px * 1.3, px) * step(abs(lx), 0.022);
-  float ladder = max(max(stem, level) * 0.6, bar) * uShow * uMark;
-  float above = max(fins, ladder);
-  col += amber * above * 1.2; solid = max(solid, above);
-  shade = max(shade, (1.0 - smoothstep(0.0, px * 5.0 / finW, fd)) * tilted * (1.0 - uMark));
+  float fins = (1.0 - smoothstep(0.0, px / finW, fd)) * tilted;
+  col += amber * fins * 1.2; solid = max(solid, fins);
+  shade = max(shade, (1.0 - smoothstep(0.0, px * 5.0 / finW, fd)) * tilted);
 
   // The fuel: a keel under the speed. A faint track its whole length with a mark at each end and at the low line; the
   // light on it runs from the middle out to the fuel's share. Green, easing to red when low.
@@ -418,7 +415,7 @@ export function buildSailfinHud(layout: WakeLayout = WAKE_LAYOUT): SailfinHud | 
   const blend = { transparent: true, depthTest: false, depthWrite: false, side: DoubleSide, forceSinglePass: true, blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor } as const
   const uniforms: Record<string, IUniform> = {
     uMove: { value: move }, face: { value: face }, uGain: { value: 0 }, uRatio: { value: 3.2 }, uHeading: { value: 0 }, uShare: { value: 0 }, uBurn: { value: 0 },
-    uSteps: { value: new Vector4() }, uStep: { value: 0 }, uTarget: { value: 0 }, uShow: { value: 0 }, uAbove: { value: 0 }, uMark: { value: 0 }, uFuel: { value: 1 }, uLow: { value: 0 }, uSwell: { value: 0 }, uHalf: { value: 0.384 }, uThin: { value: 0 }, uKeel: { value: 0.11 },
+    uSteps: { value: new Vector4() }, uStep: { value: 0 }, uTarget: { value: 0 }, uShow: { value: 0 }, uAbove: { value: 0 }, uFin: { value: 1 }, uFuel: { value: 1 }, uLow: { value: 0 }, uSwell: { value: 0 }, uHalf: { value: 0.384 }, uThin: { value: 0 }, uKeel: { value: 0.11 },
   }
   const geo = new BufferGeometry()
   geo.setAttribute('position', new Float32BufferAttribute(new Float32Array(12), 3))
@@ -443,7 +440,7 @@ export function buildSailfinHud(layout: WakeLayout = WAKE_LAYOUT): SailfinHud | 
       if (now === laid) return
       laid = now
       const lay = sailfinHudLayout(aspect, layout, width), p = lay.wake
-      uniforms.uHalf.value = lay.half; uniforms.uThin.value = lay.thin ? 1 : 0
+      uniforms.uHalf.value = lay.half; uniforms.uThin.value = lay.thin ? 1 : 0; uniforms.uFin.value = lay.fin ?? 1
       uniforms.uKeel.value = lay.keel ?? Math.min(lay.half * 0.5, 0.11)
       const hh = p.h * p.depth * tan, ww = hh * p.ratio
       place.makeTranslation(p.x * p.depth * tan * aspect, p.y * p.depth * tan, -p.depth).multiply(turn.makeRotationY(p.turn))
@@ -476,7 +473,7 @@ export function buildSailfinHud(layout: WakeLayout = WAKE_LAYOUT): SailfinHud | 
       wasLow = isLow; swell = Math.max(0, swell - step * 1.4)
       uniforms.uFuel.value = left; uniforms.uLow.value = low; uniforms.uSwell.value = Math.sin(swell * Math.PI)
       uniforms.uStep.value = v.step; uniforms.uGain.value = gain; uniforms.uHeading.value = heading; uniforms.uShare.value = share
-      uniforms.uBurn.value = burn; uniforms.uTarget.value = target; uniforms.uShow.value = show; uniforms.uAbove.value = above; uniforms.uMark.value = aboveMark.ladder ? 1 : 0
+      uniforms.uBurn.value = burn; uniforms.uTarget.value = target; uniforms.uShow.value = show; uniforms.uAbove.value = above
       wait -= dt
       const k = keyOf(v)
       // Drawn again when a number changes, and once more when its font comes in.

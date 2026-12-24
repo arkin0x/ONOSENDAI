@@ -14,6 +14,7 @@ import { useStarred } from '../useStarred'
 import { placeKey, type StarredPlace } from '../../lib/starred'
 import { STARRED_CHUNK_TARGET, STARRED_PLACE_TARGET, chosenKind, targetDistance, type TargetScreen } from '../../lib/targets'
 import { aboveOf, nearestTarget, targetWay } from '../../lib/ships/look/senses'
+import { SIDE_HOLD, labelLeft } from '../../lib/behindMarker'
 
 const CHUNK = '0:10:20:30', OTHER = '0:11:20:30'
 const place = (input: string, nickname?: string): StarredPlace => ({ input, label: input, plane: 0, at: 1, ...(nickname ? { nickname } : {}) })
@@ -130,5 +131,33 @@ describe('a ship\'s mark says above or below', () => {
     expect(targetWay({}, new Map())).toBeNull()
     expect(aboveOf({ vx: 0, vy: 0, vz: 0 })).toBe(0)
     expect(aboveOf({ vx: 0, vy: Number.NaN, vz: -1 })).toBe(0)
+  })
+})
+
+describe('the target\'s name keeps clear: the other side of its circle', () => {
+  // A marker's reach as the HUD measures it: the chevron about the point, the name 14px to its right.
+  const reach = { left: -10, top: -12, right: 130, bottom: 12 }
+  const W = 412
+  const box = (left: number, right: number, top = -12, bottom = 12): { left: number; top: number; right: number; bottom: number } => ({ left, top: 200 + top, right, bottom: 200 + bottom })
+  it('right of the circle with nothing in the way, as every marker\'s', () => {
+    expect(labelLeft(false, 150, 200, reach, [], W)).toBe(false)
+    expect(labelLeft(false, 150, 200, reach, [box(300, 400)], W)).toBe(false)
+  })
+  it('left of it when the right would touch another marker\'s name, or run off the screen\'s side', () => {
+    expect(labelLeft(false, 200, 200, reach, [box(300, 400)], W)).toBe(true)
+    expect(labelLeft(false, 330, 200, reach, [], W)).toBe(true)
+    // Nothing gained by moving onto another marker on the left, or off the left side: it stays.
+    expect(labelLeft(false, 200, 200, reach, [box(300, 400), box(80, 150)], W)).toBe(false)
+    expect(labelLeft(false, 100, 200, reach, [box(200, 300)], W)).toBe(false)
+  })
+  it('no flicker: once left it comes back only when the right is clear by a margin', () => {
+    // The other marker's name starts 5px past the right side's end: free, but not by SIDE_HOLD.
+    const near = [box(200 + reach.right + 5, 400)]
+    expect(labelLeft(false, 200, 200, reach, near, W)).toBe(false)
+    expect(labelLeft(true, 200, 200, reach, near, W)).toBe(true)
+    const clear = [box(200 + reach.right + SIDE_HOLD + 1, 400)]
+    expect(labelLeft(true, 200, 200, reach, clear, W)).toBe(false)
+    // Left and now blocked there, the right free: back at once.
+    expect(labelLeft(true, 200, 200, reach, [...near, box(80, 150)], W)).toBe(false)
   })
 })

@@ -61,13 +61,6 @@ export function targetWay(screens: Record<string, TargetScreen>, last: Map<strin
   return best ? { turn: (Math.atan2(best.vx, -best.vz) * 180) / Math.PI, above: aboveOf(best) } : null
 }
 
-/**
- * How a ship's display says the target is above or below the nose. Two were drawn for the owner to pick from
- * (2026-12-24): the pointer, a mark on the target's own that points up or down and grows with the angle, and the
- * ladder, a short scale beside it with a bar that slides. Each ship draws either in its own style; this says which.
- */
-export const aboveMark: { ladder: boolean } = { ladder: false }
-
 /** The share of the steepest a display tells, 0 level to 1 at 45 degrees and beyond; and under how many degrees it reads as level and shows nothing. */
 export const ABOVE_FULL = 45, ABOVE_LEVEL = 2
 

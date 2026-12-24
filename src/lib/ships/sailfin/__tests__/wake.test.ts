@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { PHONE_CONTROLS, SHORT_FROM, SHORT_NEVER, SHORT_SHARE, SHORT_TO, SIDEWAYS, clearWindow, sailfinHudLayout, wakeQuietBand } from '../hud'
+import { PHONE_CONTROLS, SHORT_FROM, SHORT_NEVER, SHORT_SHARE, SHORT_TO, SIDEWAYS, SIDEWAYS_FIN, clearWindow, sailfinHudLayout, wakeQuietBand } from '../hud'
 import { GLOW_FROM, HEART_BREATH_S, HEART_SOFT, buildSailfinLights } from '../lights'
 import { sailfinParts } from '../model'
 import { luminanceTagAware } from '../../look/hudGlow'
@@ -80,7 +80,7 @@ describe('the Sailfin\'s display in a short wide window', () => {
   it('a phone on its side has the lift of no window: a smaller display in the gap over the hotbar, clear of the aiming point (ruled 2026-12-22)', () => {
     for (const [w, h] of [[844, 390], [667, 375], [667, 331], [915, 412], [932, 430], [800, 360], [1024, SHORT_NEVER]]) {
       const lay = at(w, h)
-      expect(lay).toEqual({ ...plain, wake: { ...plain.wake, h: SIDEWAYS.h, y: SIDEWAYS.y } })
+      expect(lay).toEqual({ ...plain, wake: { ...plain.wake, h: SIDEWAYS.h, y: SIDEWAYS.y }, fin: SIDEWAYS_FIN })
       // Its top is not inside the clear window around the aim (18% of the half height), and it is smaller than the wide one.
       expect(lay.wake.y + lay.wake.h / 2).toBeLessThanOrEqual(-0.18 + 1e-9)
       expect(lay.wake.h).toBeLessThan(plain.wake.h)

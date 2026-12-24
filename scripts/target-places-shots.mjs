@@ -1,12 +1,12 @@
 /**
  * target-places-shots.mjs: the HUD target on a saved place (owner, 2026-12-24), in pictures at 412x915, 915x412 and
  * 1440x900: SAVED's PLACES with the TARGET button, the marker on screen and off it with the distance in chunks beside
- * it, a chunk's marker with the same, and each ship's display with the target above, level and below the nose, in the
- * two ways drawn for the owner to pick from (the pointer and the ladder). In LOCAL with a throwaway key; every socket
- * is answered here. A ship not on the bar is left out and said so.
+ * it, a chunk's marker with the same, and each ship's display with the target above, level and below the
+ * nose, and the target's name standing on the other side of its circle where EARTH's would be in its way. In LOCAL
+ * with a throwaway key; every socket is answered here. A ship not on the bar is left out and said so.
  *
  * Usage: start the dev server, then node scripts/target-places-shots.mjs [http://localhost:5311/] [out dir]
- * ONLY=412x915 for one size; PART=list,overlay,sailfin,skiff for some of it.
+ * ONLY=412x915 for one size; PART=list,overlay,clash,sailfin,skiff for some of it.
  */
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
@@ -15,7 +15,7 @@ import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 const URL = (process.argv[2] ?? 'http://localhost:5311/').replace(/\/?$/, '/')
 const OUT = process.argv[3] ?? '/tmp/target-places-shots'
 mkdirSync(OUT, { recursive: true })
-const PARTS = (process.env.PART ?? 'list,overlay,sailfin,skiff').split(',')
+const PARTS = (process.env.PART ?? 'list,overlay,clash,sailfin,skiff').split(',')
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 const SCREENS = [
   { name: '412x915', viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 },
@@ -37,7 +37,26 @@ for (const screen of SCREENS) {
   page.setDefaultTimeout(120_000); page.setDefaultNavigationTimeout(120_000)
   page.on('pageerror', (e) => { bad++; console.log(`[${name}] page error: ${e.message}`) })
   page.on('console', (m) => { if (m.type() === 'error' && /shader|WebGL|GLSL|program/i.test(m.text())) { bad++; console.log(`[${name}] console: ${m.text().slice(0, 600)}`) } })
-  const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
+  // A key that starts in dataspace with EARTH ahead and to the right, where its marker is on screen for the target's
+  // name to meet: asked of the app's own code on a first page, then the app is opened with it.
+  let sk = generateSecretKey(), pk = getPublicKey(sk)
+  if (PARTS.includes('clash')) {
+    const keys = Array.from({ length: 64 }, () => { const k = generateSecretKey(); return { k, pk: getPublicKey(k) } })
+    const ask = await ctx.newPage()
+    await ask.goto(URL); await ask.waitForTimeout(6000)
+    let pick = -1
+    for (let i = 0; i < 12 && pick < 0; i++) {
+      pick = await ask.evaluate(async (pks) => {
+        const { spawnPlace } = await import('/src/store/useDemo.ts')
+        const mid = 1n << 84n
+        return pks.findIndex((p) => { const c = spawnPlace(p); return c.plane === 0 && c.x < mid && c.z < mid && c.y < mid })
+      }, keys.map((x) => x.pk)).catch(() => -1)
+      if (pick < 0) await ask.waitForTimeout(4000)
+    }
+    await ask.close()
+    if (pick >= 0) { sk = keys[pick].k; pk = keys[pick].pk } else console.log(`[${name}] no key with EARTH ahead found; any key`)
+  }
+  const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
   await page.goto(`${URL}?ship=1`)
   await page.waitForTimeout(9000)
@@ -69,8 +88,8 @@ for (const screen of SCREENS) {
   // camera's frame, so a place can then be put at a chosen turn and height from the nose.
   const place = (off, nickname) => page.evaluate(async ([off, nickname]) => {
     const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState()
-    const { ownStand } = await import('/src/store/useCyberspace.ts')
-    const at = ownStand ? ownStand(cs) : cs.position
+    // From where the view is anchored, which is what the projector measures from (in a ship, not where you stood).
+    const at = cs.anchor
     const p = { x: at.x + BigInt(off[0]), y: at.y + BigInt(off[1]), z: at.z + BigInt(off[2]) }
     const input = `${p.x}, ${p.y}, ${p.z}`
     const st = (await import('/src/store/useStarred.ts')).useStarred
@@ -88,10 +107,30 @@ for (const screen of SCREENS) {
     const t = (await import('/src/lib/targets.ts')).targetScreens['starred-place']
     return t ? { vx: t.vx, vy: t.vy, vz: t.vz, on: t.onScreen, d: String(t.distance) } : null
   })
-  const frame = async () => {
+  const frameOnce = async () => {
     const M = []
-    for (const axis of [[4096, 0, 0], [0, 4096, 0], [0, 0, 4096]]) { await place(axis, 'PROBE'); await page.waitForTimeout(700); const s = await seen(); if (!s) return null; M.push([s.vx, s.vy, s.vz]) }
+    let was = ''
+    for (const axis of [[4096, 0, 0], [0, 4096, 0], [0, 0, 4096]]) {
+      await place(axis, 'PROBE')
+      // Until the projector has written this very place: the right distance, and not the reading before it.
+      let s = null
+      for (let i = 0; i < 12; i++) { await page.waitForTimeout(350); s = await seen(); const now = s ? `${s.vx},${s.vy},${s.vz}` : ''; if (s && s.d === '4096' && now !== was) { was = now; break } }
+      if (!s) return null
+      M.push([s.vx, s.vy, s.vz])
+    }
     return M
+  }
+  // Read until two readings agree: the view may still be settling (into GO, into a seat).
+  const frame = async () => {
+    let last = await frameOnce()
+    for (let i = 0; i < 4 && last; i++) {
+      const next = await frameOnce()
+      if (!next) return null
+      const same = next.every((c, j) => c.every((v, k) => Math.abs(v - last[j][k]) < 0.01))
+      last = next
+      if (same) return last
+    }
+    return last
   }
   // A place `turn` degrees right of the nose and `above` degrees over it, `far` gibsons off.
   const aim = async (M, turn, above, far, nickname) => {
@@ -134,6 +173,31 @@ for (const screen of SCREENS) {
     l = await label()
     await shot('4-overlay-chunk')
     check(name, 'a chunk taken as the target: one marker, the chunk\'s, with chunks beside the distance', both.saved && both.place === null && both.marks.join() === 'starred-chunk' && /- [\d,]+ chunks$/.test(l?.dist ?? ''), JSON.stringify({ both, l }))
+  }
+  if (M && PARTS.includes('clash')) {
+    // The target's circle put just left of EARTH's name: its own name would lie on EARTH's, so it stands left of the circle.
+    const mark = (id) => page.evaluate((id) => { const m = document.querySelector(`.target[data-target="${id}"]`); if (!m) return null; const b = m.querySelector('.target__body').getBoundingClientRect(), t = new DOMMatrix(getComputedStyle(m).transform); return { x: t.m41, y: t.m42, mode: m.dataset.mode, flip: m.dataset.flip, body: [b.left, b.top, b.right, b.bottom].map(Math.round) } }, id)
+    const plane = await page.evaluate(async () => (await import('/src/store/useCyberspace.ts')).useCyberspace.getState().headPlane)
+    const earth = await mark('earth')
+    if (!earth) console.log(`[${name}] clash: no EARTH marker here (plane ${plane}), left out`)
+    else if (earth.body[0] < 240) console.log(`[${name}] clash: EARTH's name stands at the left side here ${JSON.stringify(earth)}, left out`)
+    else {
+      const want = { x: earth.body[0] - 78, y: (earth.body[1] + earth.body[3]) / 2 }
+      // The place put where that pixel looks: through the projector's own lens.
+      const lens = await page.evaluate(async () => { const t = await import('/src/lib/targets.ts'); return { x: t.viewLens.x, y: t.viewLens.y, ax: t.viewAxis.x, ay: t.viewAxis.y } })
+      const nx = (2 * want.x) / screen.viewport.width - 1, ny = 1 - (2 * want.y) / screen.viewport.height
+      const dir = [nx / lens.x, ny / lens.y, -1], len = Math.hypot(...dir)
+      const off = M.map((col) => Math.round(((col[0] * dir[0] + col[1] * dir[1] + col[2] * dir[2]) / len) * 7904))
+      await place(off, 'THE WELL'); await page.waitForTimeout(1500)
+      const me = await mark('starred-place'), e2 = await mark('earth')
+      await shot('2c-overlay-beside-earth')
+      const apart = me && e2 ? (me.body[2] <= e2.body[0] || e2.body[2] <= me.body[0] || me.body[3] <= e2.body[1] || e2.body[3] <= me.body[1]) : false
+      check(name, 'beside EARTH: the target\'s name stands left of its circle, clear of EARTH\'s and inside the window', !!me && me.mode === 'on' && me.flip === 'yes' && apart && me.body[0] >= 0, JSON.stringify({ me, earth: e2, want }))
+      // Well clear of everything again, it goes back to the right.
+      await aim(M, -12, -6, 7904, 'THE WELL'); await page.waitForTimeout(600)
+      const back = await mark('starred-place')
+      check(name, 'well clear again: the name is back on the right', !!back && back.flip === 'no', JSON.stringify(back))
+    }
   }
   if (M && PARTS.includes('list')) {
     await aim(M, 10, 6, 7904, 'THE WELL')
@@ -185,16 +249,11 @@ for (const screen of SCREENS) {
       // What the ship's senses make of the place's own record (an older marker's record may still lie in the projector's table).
       const way = await page.evaluate(async () => { const { targetWay } = await import('/src/lib/ships/look/senses.ts'); const { targetScreens } = await import('/src/lib/targets.ts'); const t = targetScreens['starred-place']; return t ? targetWay({ t }, new Map()) : null })
       check(name, `${id}, ${word}: the ship reads it ${word}`, !!way && Math.abs(way.above - above) < 4 && Math.abs(way.turn - 14) < 6, JSON.stringify({ way, s }))
-      for (const mark of ['pointer', 'ladder']) {
-        await page.evaluate(async (ladder) => { (await import('/src/lib/ships/look/senses.ts')).aboveMark.ladder = ladder }, mark === 'ladder')
-        await page.waitForTimeout(700)
-        await shot(`5-${id}-${word}-${mark}`, folder)
-      }
+      await shot(`5-${id}-${word}`, folder)
     }
     // Further round than the display shows, and above: the mark at the end keeps saying up.
-    await page.evaluate(async () => { (await import('/src/lib/ships/look/senses.ts')).aboveMark.ladder = false })
     await aim(M, 100, 28, 7904, 'THE WELL'); await page.waitForTimeout(500)
-    await shot(`6-${id}-far-round-above-pointer`, folder)
+    await shot(`6-${id}-far-round-above`, folder)
     await sit(id); await page.waitForTimeout(800)
   }
   await page.close(); await ctx.close()

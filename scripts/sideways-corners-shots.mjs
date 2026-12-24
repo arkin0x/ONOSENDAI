@@ -2,7 +2,7 @@
  * sideways-corners-shots.mjs: the two top corners of a phone on its side. On the right the compass, clear of JUMP and
  * DOWN, with the tutorial's card up as VIEW gives way to MAIN. On the left, in a ship, the toast (WALL) clear
  * of the throttle, the LIVE chip and the fuel, with the card and without.
- *   a1-view, a2-main-soon, a3-main     b1-wall-card, b2-wall, b3-wall-notice
+ *   a1-view, a2-recalled, a3-main     b1-wall-card, b2-wall, b3-wall-notice
  * Upright and on a desktop nothing is asked of them: their boxes are logged ("boxes"), to hold two versions side by side.
  *
  * Nothing reaches a relay: every request but the dev server's is refused, every socket is answered here, and LOCAL is set.
@@ -92,27 +92,28 @@ for (const s of SCREENS) {
   // Drawn, not only laid out: DOWN and JUMP are round, so a corner of their boxes is nobody's.
   const meet = (a, b) => !!a && !!b && a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
   const shot = async (what) => { await page.screenshot({ path: `${OUT}/${what}-${name}.png`, timeout: 90_000 }).catch((e) => console.log(`[${name}] no picture ${what}: ${e.message.split('\n')[0]}`)); const now = await look(); console.log(`[${name}] boxes ${what} ${JSON.stringify(now)}`); return now }
-  /** VIEW pressed as a player does: the button, or its key. */
-  const view = async () => {
-    if (!s.hasTouch) { await page.keyboard.press('KeyV'); return }
-    const at = await page.evaluate(() => { const b = document.querySelector('.terraindock__btn--view')?.getBoundingClientRect(); return b ? [b.left + b.width / 2, b.top + b.height / 2] : null })
-    if (at) await page.touchscreen.tap(...at); else console.log(`[${name}] no VIEW button`)
+  /** RECALL, then VIEW, as the card says: their buttons, or their keys. */
+  const tap = async (sel, key) => {
+    if (!s.hasTouch) { await page.keyboard.press(key); return }
+    const at = await page.evaluate((sel) => { const b = document.querySelector(sel)?.getBoundingClientRect(); return b && b.width ? [b.left + b.width / 2, b.top + b.height / 2] : null }, sel)
+    if (at) await page.touchscreen.tap(...at); else check(`${sel} is on the page`, false)
   }
 
   /** Up in its corner, clear of the card; or, where the card shares its column, right under it. */
   const placed = (at) => !!at.compass && !meet(at.compass, at.card) && (at.card && at.card[2] > at.compass[0] || at.compass[1] === 12)
-  const goTo = (id) => page.evaluate(async (id) => (await import('/src/store/useTutorial.ts')).useTutorial.getState().goTo(id), id)
+  const goTo = async (id) => { for (let i = 0; ; i++) try { await page.evaluate(async (id) => { (await import('/src/store/useTutorial.ts')).useTutorial.getState().goTo(id) }, id); return } catch (e) { if (i > 2) throw e; await sleep(1500) } }
   await page.evaluate(async () => (await import('/src/store/useTutorial.ts')).useTutorial.getState().start({ restart: true }))
   await sleep(3000)
-  // As a player goes: out in VIEW the card says to tap VIEW, which opens MAIN with the block tools out, and the next card comes.
+  // As a player goes: out in VIEW the card says RECALL, which brings the camera behind you, then VIEW, which opens MAIN, and the next card comes.
   await goTo('to-chunk'); await sleep(3500); await goTo('open-terrain'); await sleep(4000)
   const viewing = await shot('a1-view')
-  await view(); await sleep(1500)
-  const soon = await shot('a2-main-soon'); await sleep(6000)
+  await tap('.touchops__recall', 'KeyX'); await sleep(2500)
+  const behind = await shot('a2-recalled')
+  await tap('.terraindock__btn--viewing', 'KeyV'); await sleep(4000)
   const main = await shot('a3-main')
   if (sideways) {
-    check('VIEW tapped opens MAIN', viewing.mode === 'view' && main.mode === 'terrain', JSON.stringify([viewing.mode, main.mode, main.step]))
-    for (const [when, at] of [['in VIEW', viewing], ['just in MAIN', soon], ['in MAIN', main]]) check(`${when} the compass is in its place`, placed(at), JSON.stringify([at.step, at.compass, at.card, at.jump, at.down]))
+    check('RECALL, then VIEW opens MAIN', viewing.mode === 'view' && main.mode === 'terrain' && main.step !== viewing.step, JSON.stringify([viewing.mode, behind.mode, main.mode, main.step]))
+    for (const [when, at] of [['in VIEW', viewing], ['after RECALL', behind], ['in MAIN', main]]) check(`${when} the compass is in its place`, placed(at), JSON.stringify([at.step, at.compass, at.card, at.jump, at.down]))
     // Every other card that can be up as MAIN opens.
     for (const id of ['survey', 'mine', 'place-blocks', 'back-to-course', 'to-course', 'walk', 'gravity', 'run', 'finish', 'city', 'build-place']) {
       await goTo('to-chunk'); await sleep(2500); await goTo(id); await sleep(700)

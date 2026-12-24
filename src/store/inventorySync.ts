@@ -237,7 +237,11 @@ function flip(): void { useInventorySync.setState((s) => ({ flips: s.flips + 1 }
 
 type Change = (l: InventoryLocal) => InventoryLocal
 /** A change of the bag that came with one in the world (a block, a drop, a charge): `waits` until that one is stored. */
-export interface Tied { waits: () => boolean }
+export interface Tied {
+  waits: () => boolean
+  /** It never will be stored: the change goes out again, as if it had not been made (untied). */
+  never?: boolean
+}
 /** What each such change is tied to. Shown at once, it is stored, and sent, only once it waits no more: a page gone before that has neither. */
 const tiedTo = new WeakMap<Change, Tied>()
 const waits = (f: Change): boolean => tiedTo.get(f)?.waits() ?? false
@@ -305,6 +309,12 @@ function readyFor(me: string, D: InventoryDeps): InventoryLocal {
 }
 /** What some changes were tied to is stored, or never will be: they are stored now, and sent. */
 export function untied(me: string): void {
+  const list = pending.get(me)
+  if (list?.some((f) => tiedTo.get(f)?.never)) {
+    list.splice(0, list.length, ...list.filter((f) => !tiedTo.get(f)?.never))
+    view.delete(me)
+    flip()
+  }
   if (!pending.get(me)?.some((f) => tiedTo.has(f) && !waits(f))) return
   void change(me, (l) => l)
   if (useInventorySync.getState().enabled && me === deps.self() && isDirty(me)) schedule()
@@ -337,7 +347,7 @@ function change(me: string, f: Change, D: InventoryDeps = deps): Promise<void> {
   if (held) { clearTimeout(held.timer); soon.delete(me) }
   const run = async (): Promise<void> => {
     // Its block is not stored yet: it goes in when that is (untied).
-    if (waits(f)) return
+    if (waits(f) || tiedTo.get(f)?.never) return
     const seen = stored.get(me)?.raw ?? null
     let other = false
     let unread: string | null = null
@@ -417,7 +427,7 @@ function refresh(me: string, D: InventoryDeps): Promise<void> {
 /** Whether this identity has changes the relay does not hold yet. */
 export function isDirty(me: string, D: InventoryDeps = deps): boolean {
   if (!me || !isPubkey(me)) return false
-  const l = localFor(me, D, false)
+  const l = readyFor(me, D)
   return l.real > l.syncedReal
 }
 

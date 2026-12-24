@@ -76,7 +76,7 @@ import { MATERIALS_RELEASED, materialsSwitched } from '../lib/materials/released
 import { withMaterialKit } from '../lib/materials/materialGrant'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withOwnVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isQuarry, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeBag, putInventory, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall,
+  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withOwnVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isQuarry, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeBag, putInventory, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { foldStored, onChunkNote, readChunk, writeEdits, type CellEdit, type ChunkEdits, type EditsKept, type FoldAsk, type Owed } from '../lib/terrain/chunkStore'
@@ -155,6 +155,8 @@ interface PendingChange {
   bag?: readonly [number, number] | null
   /** Refused: it is never stored. */
   out?: boolean
+  /** The count of what it did to the bag, which waits for it. */
+  tied?: Tied
 }
 
 /** The blocks this device holds for the identity on screen. */
@@ -168,6 +170,12 @@ export interface TerrainSession {
   stamps?: Map<string, string>
   /** What else came into the bag or went out of it with something not stored yet: drops picked up, a charge armed (bagFor). */
   apart?: Set<InventoryDelta>
+  /** The bag as another field took this one's place: what this one still stores goes in with it (settleField). */
+  bag?: Inventory
+  /** Writes under way that something in the bag waits for. */
+  flying?: Set<Promise<unknown>>
+  /** Pickups storage refused so far: `last` tries once more as the field closes, `never` puts the drops back where they were. */
+  open?: Set<{ last: () => Promise<unknown>; never: () => void }>
   /** Blocks a refused change still owes, when they were gone from the bag already: the next one placed pays (putBagRight). */
   debt?: Map<number, number>
   /** How many writes failed in a row, and the next try after one (tryAgain). */
@@ -1591,7 +1599,7 @@ export function putBagRight(s: TerrainSession, by: ReadonlyMap<number, number>):
   const undo = [...by].filter(([, n]) => n !== 0)
   if (!undo.length) return
   const here = terrainSession?.owner === s.owner && fieldLoaded(terrainSession)
-  let inv = here ? useTerrain.getState().inventory : s.unsaved?.left ?? { ...emptyInventory(), counts: Object.fromEntries(undo.map(([id, n]) => [id, Math.max(n, 0)])) }
+  let inv = here ? useTerrain.getState().inventory : s.bag ?? s.unsaved?.left ?? { ...emptyInventory(), counts: Object.fromEntries(undo.map(([id, n]) => [id, Math.max(n, 0)])) }
   const from = inv
   for (const [id, n] of undo) {
     if (n < 0) { inv = carriedInto(inv, id, -n); continue }
@@ -1602,11 +1610,10 @@ export function putBagRight(s: TerrainSession, by: ReadonlyMap<number, number>):
     else delete counts[id]
     inv = { ...inv, counts }
   }
-  if (here) saveInventory(inv, false, true)
-  else {
-    noteBag(s, from, inv, true)
-    if (s.unsaved?.left) s.unsaved.left = inv
-  }
+  if (here) { saveInventory(inv, false, true); return }
+  const kept = noteBag(s, from, inv, true)
+  if (s.unsaved?.left) s.unsaved.left = inv
+  if (s.bag) { s.bag = kept; saveBag(s) }
 }
 
 /** Each group of changes that goes in whole or not at all has a number of its own. */
@@ -1645,7 +1652,8 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
  * refused, already drawn back and the bag put right. What an earlier write failed to store goes in with them, in the
  * order it was made: the check is only against what other tabs did, never against what is missing of this one's.
  */
-async function store(s: TerrainSession, fresh: ReadonlyMap<string, PendingChange[]>, force = false): Promise<ReadonlySet<PendingChange>> {
+const store = (s: TerrainSession, fresh: ReadonlyMap<string, PendingChange[]>, force = false): Promise<ReadonlySet<PendingChange>> => underWay(s, storing(s, fresh, force))
+async function storing(s: TerrainSession, fresh: ReadonlyMap<string, PendingChange[]>, force: boolean): Promise<ReadonlySet<PendingChange>> {
   const refused = new Set<PendingChange>()
   let by = fresh as Map<string, PendingChange[]>
   const lost = (): ReadonlySet<PendingChange> => { for (const l of by.values()) for (const p of l) p.state = 'lost'; return refused }
@@ -1668,7 +1676,7 @@ async function store(s: TerrainSession, fresh: ReadonlyMap<string, PendingChange
   let got: EditsKept
   // What these did to the bag goes in with them.
   const bagToo = (meta: IDBObjectStore, stored: ReadonlySet<CellEdit>): void => {
-    if (bagReady(s) && [...by.values()].some((l) => l.some((p) => p.bag))) putInventory(meta, s.owner, () => bagFor(s, useTerrain.getState().inventory, stored))
+    if (bagOf(s) && [...by.values()].some((l) => l.some((p) => p.bag))) putInventory(meta, s.owner, () => { const bag = bagOf(s); return bag && bagFor(s, bag, stored) })
   }
   try { got = await writeEdits(db, s.owner, [...fresh.keys()], changes, Date.now(), bagToo) } catch {
     // Kept in memory for this session, and tried again (tryAgain): with the next change too, unless it keeps failing.
@@ -1698,21 +1706,26 @@ async function store(s: TerrainSession, fresh: ReadonlyMap<string, PendingChange
   if (s.landing) s.landing = s.landing.filter(([all, done]) => { if (all.some((p) => refused.has(p))) return false; if (all.some((p) => p.state)) return true; done(); return false })
   putBagRight(s, bag)
   untied(s.owner)
+  tellOut(s, refused)
+  useTerrain.setState({ waiting: countWaiting(s) })
+  for (const chunk of again) await reread(s, chunk).catch(() => undefined)
+  return refused
+}
+
+/** Whoever listens to a batch (whenTaken) hears which of it is never stored. */
+function tellOut(s: TerrainSession, refused: ReadonlySet<PendingChange>): void {
   if (s.watching) s.watching = s.watching.filter(([all, tell]) => {
     const no = new Set(all.flatMap((p, i) => (refused.has(p) ? [i] : [])))
     if (no.size) tell(no)
     return all.some((p) => p.state && !refused.has(p))
   })
-  useTerrain.setState({ waiting: countWaiting(s) })
-  for (const chunk of again) await reread(s, chunk).catch(() => undefined)
-  return refused
 }
 
 /** Record a change: the log in memory and on the device, the layer folded when the log is long. Returns what a count of it waits for: until it is stored, or refused. */
 function record(s: TerrainSession, change: Change, bag?: PendingChange['bag']): Tied | undefined {
   const stored = recordMany(s, [change], bag ? () => bag : undefined)
   const p = stored && batches.get(stored)?.[0]
-  return p ? { waits: () => !!p.state && !p.out } : undefined
+  return p ? (p.tied = { waits: () => !!p.state && !p.out }) : undefined
 }
 
 /**
@@ -1721,17 +1734,33 @@ function record(s: TerrainSession, change: Change, bag?: PendingChange['bag']): 
  * changes going in with this very step; `but`: the drops or the charge that are.
  */
 export function bagFor(s: TerrainSession, inv: Inventory, stored?: ReadonlySet<CellEdit>, but?: InventoryDelta): Inventory {
-  let out = inv
+  // Summed first and taken out at once: a smash can leave thousands of them.
+  const add: Record<string, number> = {}, spend: Record<string, number> = {}
+  let any = false
+  const sum = (into: Record<string, number>, item: string | number, n: number): void => { into[item] = (into[item] ?? 0) + n; any = true }
   for (const list of s.pending.values()) for (const p of list) {
     if (!p.state || !p.bag || (p.edit && stored?.has(p.edit))) continue
     const [id, n] = p.bag
-    out = withoutDelta(out, { add: n > 0 ? { [id]: n } : {}, spend: n < 0 ? { [id]: -n } : {}, compiler: false })
+    if (n) sum(n > 0 ? add : spend, id, Math.abs(n))
   }
-  for (const d of s.apart ?? []) if (d !== but) out = withoutDelta(out, d)
-  return out
+  for (const d of s.apart ?? []) if (d !== but) {
+    for (const [item, n] of Object.entries(d.add)) sum(add, item, n)
+    for (const [item, n] of Object.entries(d.spend)) sum(spend, item, n)
+  }
+  return any ? withoutDelta(inv, { add, spend, compiler: false }) : inv
 }
 /** Whether the bag on screen is this field's, read from storage, and so may be written there. */
-export const bagReady = (s: TerrainSession): boolean => terrainSession === s && s.kept === 'ready' && fieldLoaded(s)
+const bagReady = (s: TerrainSession): boolean => terrainSession === s && s.kept === 'ready' && fieldLoaded(s)
+/** The bag this field's writes go in with: the one on screen, or the one it closed with; null where it is not to be written. */
+export const bagOf = (s: TerrainSession): Inventory | null => (bagReady(s) ? useTerrain.getState().inventory : s.bag ?? null)
+
+/** A write under way that something in the bag waits for: a field closing waits for it too. */
+export function underWay<T>(s: TerrainSession, p: Promise<T>): Promise<T> {
+  const all = (s.flying ??= new Set()), done = (): void => { all.delete(p) }
+  all.add(p)
+  p.then(done, done)
+  return p
+}
 
 /**
  * Changes kept as one batch: one database write and one state update for
@@ -2165,7 +2194,7 @@ function saveInventory(given: Inventory, soon = false, blocks = false, tied?: Ti
 
 /** The bag as it is when storage's turn comes, or `inv` where another field is on screen by then (bagFor). */
 function saveBag(s: TerrainSession, inv = useTerrain.getState().inventory): void {
-  if (s.db) keep(writeBag(s.db, s.owner, () => bagFor(s, terrainSession === s ? useTerrain.getState().inventory : inv)))
+  if (s.db) keep(writeBag(s.db, s.owner, () => bagFor(s, terrainSession === s ? useTerrain.getState().inventory : s.bag ?? inv)))
 }
 
 /**
@@ -2280,8 +2309,8 @@ async function buildNow(s: TerrainSession, slot: ChunkSlot, forLook: boolean): P
   }
 }
 
-/** Make a field for the identity and plane on screen, round `at`; what it kept is read in the background (`ready`). */
-function makeField(owner: string, plane: number, at: Position): TerrainSession {
+/** Make a field for the identity and plane on screen, round `at`; what it kept is read in the background (`ready`), once the one `before` it has settled. */
+function makeField(owner: string, plane: number, at: Position, before: Promise<void> | null = null): TerrainSession {
   const world = new TerrainWorld(chunkOf(at.x, at.y, at.z, plane), CS_AXES)
   const s: TerrainSession = {
     owner, plane, world, pending: new Map(), layers: new Map(), surveyedKeys: new Set(), revisions: new Map(), unreadable: new Set(), unknown: new Set(), building: new Set(),
@@ -2294,6 +2323,7 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
   if (was?.unsaved) was.unsaved.left = useTerrain.getState().inventory
   if (was?.owner !== owner) useTerrain.setState({ inventory: emptyInventory() })
   s.ready = (async () => {
+    if (before) await before.catch(() => undefined)
     let db: IDBDatabase | null = null
     // This identity's changes going into storage just now: read once they are there. With none, nothing waits: a bag put
     // right without storage must be there before anything done next (its slots, a ship's seat).
@@ -2317,7 +2347,7 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
       // The preview grant's wall as kept in IndexedDB too, before anything can be mined (review of 475faa81).
       await loadWall(s, db).catch(() => undefined)
       // The record across your devices (store/inventorySync.ts): what this device held counted once, the totals shown.
-      showBag(s, db, kept.inventory, loadedInventory(owner, kept.inventory) ?? kept.inventory)
+      showBag(s, kept.inventory, loadedInventory(owner, kept.inventory) ?? kept.inventory)
       s.kept = 'ready'
       nudgeInventory('read')
       for (const f of quarryHooks.fieldReady) { try { f(s) } catch { /* one listener failing never stops the field */ } }
@@ -2344,7 +2374,7 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
 }
 
 /** A field's bag as read (`row`) and as the record says (`inventory`), on screen, with what a preview build grants. */
-function showBag(s: TerrainSession, db: IDBDatabase, row: Inventory, inventory: Inventory): void {
+function showBag(s: TerrainSession, row: Inventory, inventory: Inventory): void {
   const owner = s.owner
   // A preview build's Compiler to test with (lib/blueprint/devGrant.ts): on when the preview grants it, off again when not. Production never grants.
   if (compilerGranted() && !inventory.compiler) inventory = withCompiler(inventory, 'granted')
@@ -2367,7 +2397,7 @@ function showBag(s: TerrainSession, db: IDBDatabase, row: Inventory, inventory: 
   useTerrain.setState({ inventory: withVoidsiren(inventory, useTerrain.getState().inventory.hotbar.indexOf(VOIDSIREN_ID)) })
   // What the load changed (this device's entry beside the counts, the totals across your devices) is kept in the row at
   // once, not only at the next change: the entry is what stops a lost sync record from counting the bag twice (review of #972).
-  if (inventory !== row) keep(writeInventory(db, owner, inventory))
+  if (inventory !== row) saveBag(s, inventory)
 }
 
 /* ---- STORAGE THAT OPENS LATE ----
@@ -2491,11 +2521,11 @@ async function saveLate(s: TerrainSession, db: IDBDatabase): Promise<boolean> {
     unsavedFields.delete(s.owner)
     s.unsaved = undefined
     s.kept = 'ready'
-    if (!live()) { await writeInventory(db, s.owner, inventory); return false }
+    if (!live()) { await writeBag(db, s.owner, () => inventory); return false }
     s.db = db
     // Drawn without what is kept, until each is read again (afterLate).
     for (const sl of s.world.slots) if (sl.blocks || s.building.has(sl.key)) (s.unread ??= new Set()).add(sl.key)
-    showBag(s, db, row, inventory)
+    showBag(s, row, inventory)
     // Changed since the last of them went in.
     void storeLost(s)
     void afterLate(s, new Set(grounds.keys()))
@@ -2580,11 +2610,38 @@ function saidUnsaved(s: TerrainSession): void {
   if (up) useToast.getState().dismiss()
 }
 
-/** Close a field: everything waiting folded, the database let go. */
+/**
+ * A field about to close: what storage did not take yet is tried once more, and then it is stored or it never was, in
+ * the world and in the bag alike. The next field reads the bag only after that, so nothing waits past its own field and
+ * is counted again in the next. Called while the field is still on screen.
+ */
+async function settleField(s: TerrainSession): Promise<void> {
+  if (!s.db) return
+  s.bag = bagOf(s) ?? undefined
+  const landed = async (): Promise<void> => { while (s.flying?.size) await Promise.allSettled([...s.flying]) }
+  await landed()
+  await storeLost(s)
+  for (const o of [...s.open ?? []]) await underWay(s, o.last()).catch(() => undefined)
+  await landed()
+  if (s.storeTimer) clearTimeout(s.storeTimer.id)
+  s.storeTimer = undefined
+  const never = [...s.pending.values()].flat().filter((p) => p.state)
+  if (never.length || s.open?.size) {
+    // The bag on screen is still this field's until the next one has read its own.
+    if (terrainSession?.owner === s.owner && !fieldLoaded(terrainSession)) useTerrain.setState({ inventory: bagFor(s, useTerrain.getState().inventory) })
+    for (const o of [...s.open ?? []]) o.never()
+    for (const p of never) { p.out = true; if (p.tied) p.tied.never = true }
+    for (const [chunk, l] of [...s.pending]) { const have = l.filter((p) => !p.state); if (have.length) s.pending.set(chunk, have); else s.pending.delete(chunk) }
+    untied(s.owner)
+    tellOut(s, new Set(never))
+  }
+  s.bag = undefined
+}
+
+/** Close a field that has settled: everything waiting folded, the database let go. */
 async function closeField(s: TerrainSession): Promise<void> {
   // Not stored yet: it waits for storage, whichever field is on screen by then (STORAGE THAT OPENS LATE above).
   if (s.kept === 'memory') { if (unsavedFields.get(s.owner) === s && !anyUnsaved(s)) unsavedFields.delete(s.owner); return }
-  await storeLost(s)
   for (const key of [...s.pending.keys()]) await foldKey(s, key)
   if (s.db) releaseBuilderDb(s.owner, s.db)
   s.db?.close()
@@ -2686,10 +2743,12 @@ async function syncOnce(): Promise<TerrainSession | null> {
     // LIVE as it was in memory while that identity was on screen, never read back from storage (a save that failed would read LIVE); unknown is LOCAL.
     if (old && old.owner !== owner && old.owner !== 'local') await identityLeaving(old.owner, liveSeen.get(old.owner) ?? false).catch(() => undefined)
     if (old) fieldClosing()
-    s = makeField(owner, plane, at)
+    // One without storage has nothing to settle, and the next goes on with it at once (takeOver).
+    const settled = old?.db ? settleField(old) : null
+    s = makeField(owner, plane, at, settled)
     terrainSession = s
     lookHeld.clear()
-    if (old) await closeField(old)
+    if (old) { await settled?.catch(() => undefined); await closeField(old) }
     publishWalls()
     made = true
   }

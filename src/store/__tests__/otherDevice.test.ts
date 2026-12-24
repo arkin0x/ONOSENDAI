@@ -1254,6 +1254,15 @@ it.each([['mined', true], ['placed', false]] as const)('a block %s while storage
   await vi.waitFor(() => expect([app.w.blockCs(...air), app.held(GLOWCORE)]).toEqual(mined ? [GLOWCORE, 0] : [0, 1]), { timeout: 20_000 })
 }, 180_000)
 
+it('a block mined and one of its kind placed before either is stored: the stored bag has neither', async () => {
+  const { bagFor } = await import('../useTerrain'), { emptyInventory } = await import('../../lib/terrain/terrainDb')
+  const change = (n: number): object => ({ state: 'waiting', bag: [GLOWCORE, n] })
+  const s = { pending: new Map([['here', [change(1), change(-1)]]]) } as unknown as Parameters<typeof bagFor>[0]
+  expect(bagFor(s, emptyInventory()).counts).toEqual({})
+  const placedOnly = { pending: new Map([['here', [change(-1), change(-1)]]]) } as unknown as Parameters<typeof bagFor>[0]
+  expect(bagFor(placedOnly, emptyInventory()).counts).toEqual({ [GLOWCORE]: 2 })
+}, 180_000)
+
 it('a drop picked up in one tab while storage takes nothing from it, then in another: one block in all', async () => {
   let app = await boot(two)
   const { makeDrop } = await import('../../lib/terrain/quarry'), o = app.w.origin
@@ -1290,6 +1299,49 @@ it.each([true, false])('a drop picked up while storage takes nothing, and the pa
   await closedNow(app)
   app = await boot(two, 60); await app.hear()
   await vi.waitFor(() => expect([app.held(GLOWCORE), app.quarry.useQuarry.getState().drops.length]).toEqual(back ? [had + 1, 0] : [had, 1]), { timeout: 20_000 })
+}, 180_000)
+
+/** To the other plane and back again: the field is made anew each time. */
+async function toPlane(plane: 0 | 1): Promise<void> {
+  const { useCyberspace } = await import('../useCyberspace'), t = await import('../useTerrain')
+  useCyberspace.setState({ plane, headPlane: plane } as never)
+  await t.syncTerrain()
+  await vi.waitFor(() => expect([t.terrainSession?.plane, t.terrainSession?.kept]).toEqual([plane, 'ready']), { timeout: 20_000 })
+  await new Promise((r) => setTimeout(r, 400))
+}
+it.each([['mined', true], ['mined', false], ['placed', true], ['placed', false], ['picked up', true], ['picked up', false]] as const)('a block %s while storage takes nothing, then plane after plane (storage back first: %s): the bag stays the same', async (what, back) => {
+  let app = await boot(two)
+  const { air } = cells(app)
+  used.add(`${air}`)
+  app.T().carry(GLOWCORE, 3 - app.held(GLOWCORE))
+  if (what === 'mined') place(app, air, GLOWCORE)
+  if (what === 'picked up') app.quarry.useQuarry.getState().addLoose(app.session.owner, [app.makeDrop(app.w.origin.x + 15n, app.w.origin.y + 25n, app.w.origin.z + 15n, 0, GLOWCORE, Date.now())])
+  app = await boot(two, 60); await app.hear()
+  if (what === 'mined') await shows(app, air, GLOWCORE)
+  const floats = (): number => app.quarry.useQuarry.getState().drops.length
+  if (what === 'picked up') await vi.waitFor(() => expect(floats()).toBe(1), { timeout: 20_000 })
+  const had = app.held(GLOWCORE)
+  app.page.full = 'all'
+  if (what === 'mined') expect(mine(app, air)).toBe(true)
+  else if (what === 'placed') place(app, air, GLOWCORE)
+  else expect(app.quarry.useQuarry.getState().collectDrops(app.quarry.useQuarry.getState().drops)).toBe(1)
+  await app.settle()
+  const now = had + (what === 'placed' ? -1 : 1)
+  expect(app.held(GLOWCORE)).toBe(now)
+  if (back) app.page.full = false
+  await toPlane(1)
+  app.page.full = false
+  // Stored as the field closed, or never: from then on it is one or the other, everywhere.
+  const held = [app.held(GLOWCORE)]
+  for (const plane of [0, 1, 0, 1, 0] as const) { await toPlane(plane); held.push(app.held(GLOWCORE)) }
+  expect(held).toEqual(held.map(() => (back ? now : had)))
+  const { terrainSession } = await import('../useTerrain')
+  const stands = (): Promise<void> => vi.waitFor(() => expect(what === 'picked up' ? floats() : terrainSession!.world.blockCs(...air)).toBe(what === 'picked up' ? (back ? 0 : 1) : (what === 'mined') === back ? 0 : GLOWCORE), { timeout: 20_000 })
+  await stands()
+  app = await boot(two, 120); await app.hear()
+  expect(app.held(GLOWCORE)).toBe(back ? now : had)
+  if (what === 'picked up') await stands()
+  else await vi.waitFor(() => expect(app.w.blockCs(...air)).toBe((what === 'mined') === back ? 0 : GLOWCORE), { timeout: 20_000 })
 }, 180_000)
 
 /** The page is gone once its last change is stored: nothing of it is written after. */

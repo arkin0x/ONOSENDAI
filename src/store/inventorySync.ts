@@ -279,6 +279,11 @@ const landing = new Map<string, { raw: string; in: ReadonlySet<Change> }>()
 /** Each identity's stores, one after another. */
 const chains = new Map<string, Promise<unknown>>()
 
+/** The text this tab itself last stored, per identity: any other read in its place another tab wrote. */
+const wrote = new Map<string, string>()
+/** Identities whose bag is shown again once what runs now is done (heard). */
+const hearing = new Set<string>()
+
 function storedFor(me: string, D: InventoryDeps): InventoryLocal | null {
   let raw: string | null = null
   try { raw = D.storage?.getItem(recordKey(me)) ?? null } catch { /* unreadable: as new */ }
@@ -286,7 +291,19 @@ function storedFor(me: string, D: InventoryDeps): InventoryLocal | null {
   if (was && was.raw === raw) return was.local
   const local = parse(raw)
   stored.set(me, { raw, local })
+  // Another tab's change, read here before a store of this tab's could see it (change's `other` is false then).
+  if (was && raw !== wrote.get(me)) heard(me)
   return local
+}
+/**
+ * Another tab changed the record: the whole bag shown again from it, once what is running now (a change being saved) is
+ * done. A change made here shows only the kinds it touched as the record says, and the rest would stay as they were
+ * until a reload.
+ */
+function heard(me: string): void {
+  if (hearing.has(me)) return
+  hearing.add(me)
+  queueMicrotask(() => { if (hearing.delete(me)) tellMerged(me) })
 }
 
 function baseFor(me: string, D: InventoryDeps): InventoryLocal {
@@ -365,6 +382,7 @@ function change(me: string, f: Change, D: InventoryDeps = deps): Promise<void> {
       const start = read ?? (raw === null ? { ...fallback } : fresh())
       const next = JSON.stringify(todo.reduce((l, g) => g(l), start))
       landing.set(me, { raw: next, in: new Set(todo) })
+      wrote.set(me, next)
       return next
     })
     if (unread) try { D.storage?.setItem(`${recordKey(me)}:unread:${D.now()}`, unread) } catch { /* full */ }
@@ -695,7 +713,9 @@ export async function decideInventory(me: string, make: (r: InventoryRecord) => 
       const d = make(l.rec)
       if (nothing(d)) return raw
       did = d
-      return JSON.stringify(recordInto(l, d, Math.floor(D.now() / 1000)))
+      const next = JSON.stringify(recordInto(l, d, Math.floor(D.now() / 1000)))
+      wrote.set(me, next)
+      return next
     })
     view.delete(me)
     flip()
@@ -1113,6 +1133,8 @@ export function resetInventorySync(): void {
   made = null
   heldPrizes.clear()
   stored.clear()
+  wrote.clear()
+  hearing.clear()
   unstored.clear()
   landing.clear()
   pending.clear()

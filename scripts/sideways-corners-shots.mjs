@@ -56,6 +56,8 @@ for (const s of SCREENS) {
     ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); if (m[0] === 'EVENT') { sent++; ws.send(JSON.stringify(['OK', m[1]?.id ?? '', false, 'blocked: probe'])) } })
   })
   const page = await ctx.newPage()
+  // A call into the page, again if the browser dropped its answer under load ("Resulting promise was garbage collected").
+  const ev = async (fn, arg) => { for (let i = 0; ; i++) try { return await page.evaluate(fn, arg) } catch (e) { if (i > 2 || !/garbage collected/.test(e.message)) throw e; await sleep(1500) } }
   page.on('pageerror', (e) => { bad++; console.log(`[${name}] page error: ${e.message}`) })
   page.on('framenavigated', (f) => { if (f === page.mainFrame() && ++loads > 1) { bad++; console.log(`[${name}] FAIL the page loaded again by itself (${loads})`) } })
   const sk = generateSecretKey(), pk = getPublicKey(sk), ns = nip19.nsecEncode(sk)
@@ -63,7 +65,7 @@ for (const s of SCREENS) {
   await page.goto(URL, { timeout: 120_000 })
   await sleep(12_000)
   // A returning player, in MAIN, with the Sailfin.
-  const ships = await page.evaluate(async () => {
+  const ships = await ev(async () => {
     const tu = (await import('/src/store/useTutorial.ts')).useTutorial
     if (tu.getState().active) tu.getState().end('skipped')
     const nc = (await import('/src/newcomer/useNewcomer.ts')).useNewcomer
@@ -81,9 +83,9 @@ for (const s of SCREENS) {
   })
   if (ships.join() !== 'sailfin') { console.log(`[${name}] stopped before any picture`); process.exit(1) }
   await sleep(5000)
-  await page.evaluate(() => { for (const b of document.querySelectorAll('button')) if (/^\s*(LATER|GOT IT|OK)\s*$/.test(b.textContent ?? '')) b.click() })
+  await ev(() => { for (const b of document.querySelectorAll('button')) if (/^\s*(LATER|GOT IT|OK)\s*$/.test(b.textContent ?? '')) b.click() })
   /** What stands where: the boxes of the corners and what is beside them. */
-  const look = () => page.evaluate(async () => {
+  const look = () => ev(async () => {
     const r = (sel) => { const e = document.querySelector(sel), b = e?.getBoundingClientRect(); return b && b.width && getComputedStyle(e).visibility === 'visible' ? [b.left, b.top, b.right, b.bottom].map(Math.round) : null }
     const t = (await import('/src/store/useTutorial.ts')).useTutorial.getState()
     return { step: t.active ? t.script.steps[t.index].id : null, mode: (await import('/src/store/padMode.ts')).currentPadMode(), seated: !!(await import('/src/store/useShip.ts')).useShip.getState().seated,
@@ -95,14 +97,14 @@ for (const s of SCREENS) {
   /** RECALL, then VIEW, as the card says: their buttons, or their keys. */
   const tap = async (sel, key) => {
     if (!s.hasTouch) { await page.keyboard.press(key); return }
-    const at = await page.evaluate((sel) => { const b = document.querySelector(sel)?.getBoundingClientRect(); return b && b.width ? [b.left + b.width / 2, b.top + b.height / 2] : null }, sel)
+    const at = await ev((sel) => { const b = document.querySelector(sel)?.getBoundingClientRect(); return b && b.width ? [b.left + b.width / 2, b.top + b.height / 2] : null }, sel)
     if (at) await page.touchscreen.tap(...at); else check(`${sel} is on the page`, false)
   }
 
   /** Up in its corner, clear of the card; or, where the card shares its column, right under it. */
   const placed = (at) => !!at.compass && !meet(at.compass, at.card) && (at.card && at.card[2] > at.compass[0] || at.compass[1] === 12)
-  const goTo = async (id) => { for (let i = 0; ; i++) try { await page.evaluate(async (id) => { (await import('/src/store/useTutorial.ts')).useTutorial.getState().goTo(id) }, id); return } catch (e) { if (i > 2) throw e; await sleep(1500) } }
-  await page.evaluate(async () => (await import('/src/store/useTutorial.ts')).useTutorial.getState().start({ restart: true }))
+  const goTo = (id) => ev(async (id) => { (await import('/src/store/useTutorial.ts')).useTutorial.getState().goTo(id) }, id)
+  await ev(async () => (await import('/src/store/useTutorial.ts')).useTutorial.getState().start({ restart: true }))
   await sleep(3000)
   // As a player goes: out in VIEW the card says RECALL, which brings the camera behind you, then VIEW, which opens MAIN, and the next card comes.
   await goTo('to-chunk'); await sleep(3500); await goTo('open-terrain'); await sleep(4000)
@@ -118,26 +120,26 @@ for (const s of SCREENS) {
     for (const id of ['survey', 'mine', 'place-blocks', 'back-to-course', 'to-course', 'walk', 'gravity', 'run', 'finish', 'city', 'build-place']) {
       await goTo('to-chunk'); await sleep(2500); await goTo(id); await sleep(700)
       const was = await look()
-      await page.evaluate(async () => (await import('/src/tutorial/mainView.ts')).standInMain()); await sleep(2500)
+      await ev(async () => (await import('/src/tutorial/mainView.ts')).standInMain()); await sleep(2500)
       const now = await look()
       check(`${id}, up as MAIN opens: the compass is in its place`, placed(now), JSON.stringify([was.mode, now.mode, now.step, was.card, now.card, now.compass]))
       if (!placed(now)) await shot(`x-${id}`)
     }
     await goTo('survey'); await sleep(2500)
-    await page.evaluate(async () => (await import('/src/tutorial/mainView.ts')).standInMain()); await sleep(2500)
+    await ev(async () => (await import('/src/tutorial/mainView.ts')).standInMain()); await sleep(2500)
   } else { await goTo('survey'); await sleep(3000); await shot('a4-survey') }
 
   // Into the ship, and the toast a wall gives, held up for the picture.
-  await page.evaluate(async () => {
+  await ev(async () => {
     const t = (await import('/src/store/useTerrain.ts')).useTerrain
     ;(await import('/src/terrain/Hotbar.tsx')).pressSlot(t.getState().inventory.hotbar.indexOf(1101))
   })
   await sleep(4000)
-  const wall = () => page.evaluate(async () => (await import('/src/store/useToast.ts')).useToast.getState().show({ label: 'WALL', meta: 'Platform 4', mark: 'walk', ms: 60_000 }))
+  const wall = () => ev(async () => (await import('/src/store/useToast.ts')).useToast.getState().show({ label: 'WALL', meta: 'Platform 4', mark: 'walk', ms: 60_000 }))
   for (const what of ['b1-wall-card', 'b2-wall', 'b3-wall-notice']) {
-    if (what === 'b2-wall') await page.evaluate(async () => (await import('/src/store/useTutorial.ts')).useTutorial.getState().end('skipped'))
+    if (what === 'b2-wall') await ev(async () => (await import('/src/store/useTutorial.ts')).useTutorial.getState().end('skipped'))
     // The notice line empty, as on a phone that is online; then with one on it.
-    if (what !== 'b1-wall-card') await page.evaluate(async (on) => {
+    if (what !== 'b1-wall-card') await ev(async (on) => {
       const N = await import('/src/hud/NoticeLine.tsx'), was = window.__notice ??= Object.values(N.useNotices.getState().items)[0]
       N.useNotices.setState({ items: on && was ? { probe: was } : {} })
     }, what === 'b3-wall-notice')

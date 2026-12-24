@@ -17,7 +17,7 @@
  * Playwright's Chromium is not installed (set PLAYWRIGHT_BROWSERS_PATH to where it is).
  *
  * Since the owner's list of 2026-12-19 (terrain/SavedGlyph.tsx): GLYPH stands left of VIEW (TARGET, GLYPH, VIEW on a
- * chunk; GLYPH, VIEW on a place); a row with a cairn carries its glyphs in a 56px strip, the last piece of its group
+ * chunk and, since 2026-12-24, on a place); a row with a cairn carries its glyphs in a 56px strip, the last piece of its group
  * (under the row and its actions, on a phone too, so no button moves when it arrives), its bytes under its glyphs and the download mark at its right; a place's
  * row has no shortened axes; and at 1440x900, 390x844 and 360x740 the saves stand in a band of their own over the tabs,
  * nothing overlapping. The picture the download makes is drawn here too, by lib/glyphCard.ts in the same browser, and
@@ -278,8 +278,8 @@ describe.skipIf(!HAVE_CHROMIUM)('SAVED\'s rows in a real browser', () => {
         expect(seen.plot).toBe(false)
         expect(seen.rowLine).not.toBe('')
         expect(seen.items.length).toBeGreaterThanOrEqual(name === 'renaming' ? 2 : 3)
-        // TARGET, GLYPH, VIEW on a chunk; GLYPH, VIEW on a place (owner, 2026-12-19).
-        const n = name === 'chunks' ? 3 : 2
+        // TARGET, GLYPH, VIEW on a chunk and, since the owner's word of 2026-12-24, on a place too.
+        const n = 3
         if (name !== 'renaming') expect(seen.items.filter((it) => it.glyph).length).toBe(2)
         for (const it of seen.items) {
           const { row, acts } = it
@@ -353,7 +353,7 @@ describe.skipIf(!HAVE_CHROMIUM)('SAVED\'s rows in a real browser', () => {
         expect(seen.items.filter((it) => it.glyph).length).toBe(2)
         for (const it of seen.items) {
           expect(near(it.row.h, 64)).toBe(true)
-          expect(it.acts).toHaveLength(name === 'chunks' ? 3 : 2)
+          expect(it.acts).toHaveLength(3)
           // A place's row: no shortened axes under its name (owner, 2026-12-19).
           if (name !== 'chunks') expect(it.sub).toBe(false)
           for (const [i, a] of it.acts.entries()) {

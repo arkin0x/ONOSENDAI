@@ -14,7 +14,7 @@
  * Nothing reaches a relay: every request but the dev server's is refused, every socket is answered here (EOSE, and a
  * refusal for anything sent), and LOCAL is set before the page loads.
  *
- *   node scripts/tutorial-walk-shots.mjs [url] [out dir] [prefix]     SIZE=phone|side|desktop  JUMP=1  FROM=<step id>  AWAY=1 (TV and the tour from the items step, and back)  TOUR=1 (only the tour's cards on a phone on its side)
+ *   node scripts/tutorial-walk-shots.mjs [url] [out dir] [prefix]     SIZE=phone|side|desktop  JUMP=1  FROM=<step id>  AWAY=1 (TV and the tour from the items step, and back)  TOUR=1 (only the tour's cards on a phone on its side)  MENU=1 (only the open menu under every step's card, on upright phones)
  */
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
@@ -156,6 +156,79 @@ async function jump(name) {
     await h.shot(`${String([...ORDER, ...ROUTES].indexOf(id) + 1).padStart(2, '0')}-${id}`)
     console.log(`${name}: ${id}: ${JSON.stringify(await tut(h.page))}`)
   }
+  await h.ctx.close()
+}
+
+/** MENU=1: every step where the menu can be opened, at 390 and 320 wide: the card and the menu never meet, all that can be tapped in the menu is reached, and the card is as it was once the menu is shut. */
+async function menuOpen(name) {
+  const h = harness(await open(name)), { page, check, shot, seen, tapAt } = h
+  const setMenu = (open) => run(page, `(await m('/src/hooks/useMenuOpen.ts')).setMenuOpen(arg)`, open)
+  const look = () => page.evaluate(() => {
+    const r = (e) => { const b = e?.getBoundingClientRect(); return b && b.width ? { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) } : null }
+    const card = document.querySelector('.demo.tutorial'), hud = document.querySelector('.hud--menu')
+    return { card: r(card), menu: r(hud), folded: !!card?.classList.contains('demo--min'), foot: !!card?.classList.contains('demo--bottom'), title: card?.querySelector('.demo__title, .demo__bartitle')?.textContent }
+  })
+  /** Everything in the menu that can be tapped, each scrolled to: how many, and those the card or the screen's edge has. */
+  const taps = () => page.evaluate(() => {
+    const hud = document.querySelector('.hud--menu'), was = hud.scrollTop, bad = []
+    let n = 0
+    for (const e of hud.querySelectorAll('button, a[href], input, select, textarea, [role="button"], [role="switch"], [tabindex="0"]')) {
+      if (!e.getClientRects().length || getComputedStyle(e).visibility !== 'visible') continue
+      e.scrollIntoView({ block: 'center' })
+      const b = e.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2, top = document.elementFromPoint(x, y)
+      n++
+      if (top?.closest('.demo') || y < 0 || y > innerHeight) bad.push(`${e.className || e.tagName} "${e.textContent.trim().slice(0, 20)}"`)
+    }
+    hud.scrollTop = was
+    return { n, bad }
+  })
+  for (const [w, t] of [[390, 844], [320, 568]]) {
+    await page.setViewportSize({ width: w, height: t })
+    let opened = 0
+    for (const id of [...ORDER, ...ROUTES]) {
+      await setMenu(false)
+      await run(page, `(await m('/src/store/useTutorial.ts')).useTutorial.getState().goTo(arg)`, id)
+      await sleep(3000)
+      if (await page.locator('.tutorial-modal').isVisible().catch(() => false)) continue
+      // The step's own menu (Your items, the AI, a friend) is up already; any other is opened as a player opens it.
+      const self = !!(await look()).menu, before = self ? null : await look()
+      if (!self) { const at = await seen('.hamburger-menu'); if (!at) { console.log(`${name}: ${w} ${id}: no menu button yet`); continue } await tapAt(at); await sleep(1500) }
+      const up = await look()
+      if (!up.menu || !up.card) { console.log(`${name}: ${w} ${id}: menu ${!!up.menu}, card ${!!up.card}`); continue }
+      opened++
+      const got = await taps()
+      check((up.card.b <= up.menu.t || up.card.t >= up.menu.b) && up.menu.b - up.menu.t > t / 3 && got.n > 0 && !got.bad.length, `${w} ${id}: the card (${up.folded ? 'folded' : 'open'}${up.foot ? ', at the foot' : ''}) and the menu never meet, ${got.n} things in it reached ${JSON.stringify([up, got.bad.slice(0, 5)])}`)
+      await shot(`menu-${w}-${id}`)
+      await setMenu(false); await sleep(1000)
+      const after = await look()
+      check(!!after.card && !after.folded && !after.menu && (!before || JSON.stringify(after) === JSON.stringify(before)), `${w} ${id}: the menu shut, the card is open${before ? ' and where it was' : ''} ${JSON.stringify(after)}`)
+    }
+    check(opened >= 10, `${w}: the menu was opened at ${opened} steps`)
+    // The city: folded by the player, it stays folded; its folded bar over the menu shuts the menu and shows the words.
+    await run(page, `(await m('/src/store/useTutorial.ts')).useTutorial.getState().goTo('city')`); await sleep(3000)
+    const press = async (sel) => { const at = await seen(sel); if (check(!!at?.clear, `${w} city: ${sel} is clear to press`)) { await tapAt(at); await sleep(1500) } }
+    await press('.demo.tutorial .demo__icon'); await press('.hamburger-menu'); await setMenu(false); await sleep(1000)
+    check((await look()).folded, `${w} city: a card the player folded stays folded`)
+    await press('.hamburger-menu'); await press('.demo.tutorial .demo__bar')
+    { const now = await look(); check(!now.folded && !now.menu, `${w} city: the folded bar pressed over the menu shows the words and shuts the menu`) }
+    await press('.hamburger-menu'); await press('.ask-tv'); await sleep(3000)
+    check(!!await seen('.tv__off'), `${w} city: TV opens from the menu`)
+    await page.evaluate(() => document.querySelector('.tv__off')?.click()); await sleep(4000)
+    { const now = await look(); check(now.title === 'The Cyber City', `${w} city: and the card is back after it ${JSON.stringify(now)}`) }
+    // From one step to the next as a player goes, the menu never shut in between: the next card's words show.
+    const words = async (label) => { const ok = await page.evaluate((label) => { const b = [...document.querySelectorAll('.demo button, .tutorial-modal button, .tutorial-card button')].find((e) => e.textContent.includes(label) || e.getAttribute('aria-label') === label); b?.click(); return !!b }, label); check(ok, `${w}: ${label} is there to press`); await sleep(2500) }
+    for (const [from, ...presses] of [['agents', 'SKIP', 'JOIN THE COMMUNITY'], ['agents', 'SKIP', 'BUILD SOMETHING'], ['friend', 'SKIP', 'JOIN THE COMMUNITY'], ['inventory', 'BACK'], ['earth-board', 'BACK']]) {
+      await setMenu(false)
+      await run(page, `(await m('/src/store/useTutorial.ts')).useTutorial.getState().goTo(arg)`, from); await sleep(3000)
+      if (!(await look()).menu) { const at = await seen('.hamburger-menu'); if (at) await tapAt(at); await sleep(1500) }
+      const was = await look()
+      for (const p of presses) await words(p)
+      const now = await look()
+      check(!!was.menu && !!now.card && now.title !== was.title && !now.menu && !now.folded, `${w} ${from} > ${presses.join(' > ')}: the next card's words show, the menu shut ${JSON.stringify([was.title, now])}`)
+      await shot(`onward-${w}-${from}-${presses.at(-1).split(' ')[0].toLowerCase()}`)
+    }
+  }
+  check(h.sent() === 0, 'nothing was sent to a relay (but the count of TV viewers)')
   await h.ctx.close()
 }
 
@@ -720,7 +793,7 @@ async function runCourse(h, attempt) {
 
 try {
   await warmUp()
-  for (const name of (process.env.SIZE ?? 'phone,side,desktop').split(',')) await (JUMP ? jump : process.env.TOUR ? tour : walk)(name)
+  for (const name of (process.env.SIZE ?? 'phone,side,desktop').split(',')) await (JUMP ? jump : process.env.TOUR ? tour : process.env.MENU ? menuOpen : walk)(name)
 } finally {
   await browser.close()
 }

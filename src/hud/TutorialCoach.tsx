@@ -8,9 +8,14 @@
  * (the welcome). A longer explanation waits behind an EXPLAIN pill. NEXT
  * reads SKIP while a step waits, and the X is SKIP TUTORIAL, on every step.
  * No keys of its own: the player's keys are the scene's (WASD, Space).
+ *
+ * On an upright phone the open menu is the whole screen, and the card lay on what is in it (TV, 2026-12-22). So while
+ * the menu is open the card folds, and unfolds as the menu shuts, unless the player folded it; on a step about the menu
+ * it stays open, at the foot. Either way the menu has the rest of the screen and scrolls there, so nothing in it is
+ * ever under the card.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Bot, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Coffee, Earth, Gamepad2, LoaderCircle, Target, Wrench, type LucideIcon } from 'lucide-react'
 import { choiceOffered, runTutorialEffect, useTutorial } from '../store/useTutorial'
@@ -18,9 +23,10 @@ import { useWorkshop } from '../store/useWorkshop'
 import { useDemo } from '../store/useDemo'
 import { useCover } from '../hooks/useCover'
 import { useEscape } from '../hooks/useEscape'
+import { setMenuOpen, useMenuIsOpen } from '../hooks/useMenuOpen'
 import { CaptionText, useCoachOffsets } from './DemoCoach'
 import { useTutorialStage } from '../tutorial/director'
-import { placeCoach, type Box, type CoachSide } from '../tutorial/coachPlace'
+import { MENU_UNDER_CARD, placeCoach, pointsIntoMenu, type Box, type CoachSide } from '../tutorial/coachPlace'
 import { ProfilePic } from './ProfileBadge'
 import { StraylightIdentity } from './StraylightIdentity'
 import { EarthTrips } from './EarthTrips'
@@ -107,6 +113,34 @@ function safeArea(): { top: number; bottom: number } {
   return area
 }
 
+/** How far up from the screen's foot a coach there sits: above the safe area, and above whatever is docked there under it. */
+function footInset(coach: DOMRect, safeBottom: number): number {
+  const vh = window.innerHeight
+  let inset = COACH_GAP + safeBottom
+  for (const el of document.querySelectorAll(DOCKED_AT_FOOT)) {
+    const r = el.getBoundingClientRect()
+    if (r.width > 0 && r.height > 0 && r.bottom > vh / 2 && r.left < coach.right && coach.left < r.right) inset = Math.max(inset, vh - r.top + COACH_GAP)
+  }
+  return inset
+}
+
+/** Whether the menu is open and is the whole screen, upright (MENU_UNDER_CARD). */
+function useMenuUnderCard(): boolean {
+  // Open but not drawn while a friend is watched, and in the newcomer view before the menu is shown (App.tsx showPanels).
+  const open = useMenuIsOpen((s) => s.open && s.toggleable)
+  const query = (): MediaQueryList | undefined => (typeof window === 'undefined' ? undefined : window.matchMedia?.(MENU_UNDER_CARD))
+  const [upright, setUpright] = useState(() => query()?.matches === true)
+  useEffect(() => {
+    const mq = query()
+    if (!mq?.addEventListener) return
+    const on = (): void => setUpright(mq.matches)
+    on()
+    mq.addEventListener('change', on)
+    return () => mq.removeEventListener('change', on)
+  }, [])
+  return open && upright
+}
+
 /** The nearest ancestor of `el` that scrolls it up and down: a phone's menu (.hud), a desktop column (.hud__col). */
 function scrollerOf(el: Element): Element | null {
   for (let p = el.parentElement; p; p = p.parentElement) {
@@ -139,14 +173,52 @@ export function TutorialCoach(): JSX.Element | null {
   const shown = active && !touring && !workshop && !!step
   const ref = useRef<HTMLDivElement | null>(null)
   // Top, or the foot while the top would cover the menu panel the step points at (below).
-  const [spot, setSpot] = useState<CoachSpot>(AT_TOP)
+  const [placed, setSpot] = useState<CoachSpot>(AT_TOP)
+  // Over an upright phone's open menu (above): at the foot on a step about the menu, else folded at the top.
+  const underCard = useMenuUnderCard()
+  const overMenu = underCard && shown && !modal
+  const atFoot = overMenu && pointsIntoMenu(step)
+  const [footBottom, setFootBottom] = useState(COACH_GAP)
+  const spot: CoachSpot = !overMenu ? placed : atFoot ? { side: 'bottom', bottom: footBottom } : AT_TOP
+  const folded = minimized || (overMenu && !atFoot)
   const atTop = spot.side === 'top'
   // The step the menu was last scrolled for: once a step, so the player can scroll it afterwards.
   const scrolledFor = useRef(-1)
-  const coverRef = useCover(spot.side, shown && !modal && !minimized)
+  const coverRef = useCover(spot.side, shown && !modal && !folded)
   const panelRef = useCallback((el: HTMLDivElement | null) => { ref.current = el; coverRef(el) }, [coverRef])
   // The instruments make room under the coach only while it is at the top.
-  useCoachOffsets(ref, shown && !modal && atTop, minimized)
+  useCoachOffsets(ref, shown && !modal && atTop, folded)
+  // The menu keeps to the rest of the screen (styles.css .hud--menu), so whatever is in it scrolls clear of the card.
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!overMenu || !el) return
+    const root = document.documentElement
+    let safe = safeArea()
+    const put = (): void => {
+      const r = el.getBoundingClientRect()
+      if (atFoot) {
+        const bottom = footInset(r, safe.bottom)
+        setFootBottom(bottom)
+        root.style.setProperty('--menu-foot', `${Math.ceil(bottom + r.height)}px`)
+      } else root.style.setProperty('--menu-top', `${Math.ceil(r.bottom)}px`)
+    }
+    put()
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(put)
+    ro?.observe(el)
+    const resized = (): void => { safe = safeArea(); put() }
+    window.addEventListener('resize', resized)
+    return () => { ro?.disconnect(); window.removeEventListener('resize', resized); root.style.removeProperty('--menu-foot'); root.style.removeProperty('--menu-top') }
+  }, [overMenu, atFoot, folded])
+  // A menu still open from a step about it, or from under a modal card (Your AI, then a route picked), shuts as the next
+  // card comes: folded over a menu the player did not open there, its words would never be seen. One the player opens
+  // on a step stays open if that step moves on by itself.
+  const leftOpen = useRef(false)
+  useLayoutEffect(() => {
+    if (!underCard) { leftOpen.current = false; return }
+    if (!shown) return
+    if (modal || atFoot) { leftOpen.current = true; return }
+    if (leftOpen.current) { leftOpen.current = false; setMenuOpen(false) }
+  }, [underCard, shown, modal, atFoot])
   // The welcome is a modal like any other: Escape answers it (FIND IT), the
   // pad steps aside while it is up (useModalUp), and its button has the
   // focus, so Space presses it rather than committing a first move behind it.
@@ -191,12 +263,7 @@ export function TutorialCoach(): JSX.Element | null {
       for (const el of inPanel) ro?.observe(el)
       const c = coach.getBoundingClientRect()
       const vh = window.innerHeight
-      // At the foot: above the safe area, and above whatever is docked there under the coach.
-      let bottomInset = COACH_GAP + safe.bottom
-      for (const el of document.querySelectorAll(DOCKED_AT_FOOT)) {
-        const r = el.getBoundingClientRect()
-        if (r.width > 0 && r.height > 0 && r.bottom > vh / 2 && r.left < c.right && c.left < r.right) bottomInset = Math.max(bottomInset, vh - r.top + COACH_GAP)
-      }
+      const bottomInset = footInset(c, safe.bottom)
       const scroller = scrollerOf(inPanel[0])
       const index = useTutorial.getState().index
       const canScroll = scroller !== null && scrolledFor.current !== index
@@ -205,6 +272,7 @@ export function TutorialCoach(): JSX.Element | null {
         topInset: COACH_GAP + safe.top, bottomInset, gap: COACH_GAP,
         canScrollUp: canScroll ? scroller.scrollTop : 0,
         canScrollDown: canScroll ? scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop : 0,
+        foot: atFoot,
       })
       if (canScroll && at.scroll !== 0) {
         scrolledFor.current = index
@@ -239,7 +307,7 @@ export function TutorialCoach(): JSX.Element | null {
       if (frame) cancelAnimationFrame(frame)
       for (const el of marked) el.classList.remove('demo-pulse')
     }
-  }, [highlight, minimized])
+  }, [highlight, folded, atFoot])
 
   const spotClass = atTop ? '' : ' demo--bottom'
   const spotStyle = atTop ? undefined : { bottom: `${spot.bottom}px` }
@@ -302,15 +370,18 @@ export function TutorialCoach(): JSX.Element | null {
     )
   }
 
-  if (minimized) {
+  if (folded) {
+    // Over the menu the words have no room: the menu shuts for them, and for the next step's.
+    const unfold = (): void => { t.setMinimized(false); if (overMenu && !atFoot) setMenuOpen(false) }
+    const onward = (): void => { if (overMenu && !minimized) setMenuOpen(false); t.next() }
     return (
       <div className={`demo demo--min tutorial${spotClass}`} style={spotStyle} ref={ref} role="region" aria-label="Tutorial">
-        <button className="demo__bar" onClick={() => t.setMinimized(false)} title="Show the caption">
+        <button className="demo__bar" onClick={unfold} title="Show the caption">
           <span className="demo__tag">TUTORIAL</span>
           <span className="demo__bartitle">{title}</span>
           <ChevronDown size={14} aria-hidden />
         </button>
-        <button className="demo__icon" onClick={t.next} disabled={held} aria-label={(last || (step.branch && !step.then)) ? 'Finish' : waiting ? 'Skip this step' : 'Next'}><ChevronRight size={14} /></button>
+        <button className="demo__icon" onClick={onward} disabled={held} aria-label={(last || (step.branch && !step.then)) ? 'Finish' : waiting ? 'Skip this step' : 'Next'}><ChevronRight size={14} /></button>
       </div>
     )
   }

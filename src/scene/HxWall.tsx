@@ -33,6 +33,16 @@
  * the page: three quads in one geometry (ChunkWall's), placed by the vertex
  * shader from uniforms; the labels come from one glyph texture made once. One
  * draw call. A frame writes uniforms only; nothing is made.
+ *
+ * Small numbers on the GPU, as ChunkWall.tsx. The frame's origin moves to
+ * you only past REBASE (2^20 gibsons), and a float32 there keeps an eighth
+ * of a gibson: the grid and the labels were drawn with saw teeth after a
+ * hop. So the mesh stands at an anchor near you (scene/nearAnchor.ts, a
+ * lattice point from the frame's origin: 0 near it, as before), added to
+ * the frame's matrix in whole gibsons (originMatrix's shift), and every
+ * place the shader reads is from it. The labels' grid and the shimmer read
+ * the anchor's phase (uPhase: the anchor along the wall, modulo the label
+ * tile and two rows, and its shimmer angle), so they fall where they did.
  */
 
 import { useEffect, useMemo, useRef } from 'react'
@@ -44,6 +54,7 @@ import { useReducedMotion } from '../hooks/useReducedMotion'
 import { WORLD_FONT } from '../lib/font'
 import { ADD_NO_BLOOM, FACE_AXES, wallGeometry } from './ChunkWall'
 import { drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
+import { anchorOf } from './nearAnchor'
 import { HX_PATCH_RADIUS, HX_PATCH_SOFT_FROM, LABEL_CLEAR_ANGLE, LABEL_FADE_TO, aimOnPlane, hxColour, makeHxFaces, nearHxFaces } from '../lib/hxWall'
 import type { Position, ViewAxes } from '../lib/space'
 
@@ -84,6 +95,12 @@ const FOLLOW_CUT = 6
 /** Past this far from the frame's origin (gibsons, on any axis) the origin moves to you, so a float stays exact. */
 const REBASE = 1n << 20n
 const KEYS = ['x', 'y', 'z'] as const
+/** The shimmer's angle a gibson along the wall, radians (the fragment shader's). */
+export const SHIMMER_K = 0.55
+/** A number as a GLSL float literal: a whole number keeps its point (1 is an int in GLSL, 1.0 a float). */
+export const glslFloat = (v: number): string => (Number.isInteger(v) ? v.toFixed(1) : String(v))
+/** `v` modulo `m`, from 0 up to m: a small number for the shader. */
+const phase = (v: number, m: number): number => ((v % m) + m) % m
 
 const VERTEX = /* glsl */ `
   attribute vec2 aCorner;
@@ -97,7 +114,9 @@ const VERTEX = /* glsl */ `
   uniform float uHeights[3];
   uniform vec2 uAim[3];
   uniform vec2 uFlip[3];
+  uniform vec3 uPhase[3];
   uniform float uRadius;
+  varying vec3 vPhase;
   varying vec3 vPos;
   varying vec3 vU;
   varying vec3 vV;
@@ -122,6 +141,7 @@ const VERTEX = /* glsl */ `
     vV = uV[f];
     vAim = uAim[f];
     vFlip = uFlip[f];
+    vPhase = uPhase[f];
     // A face not showing draws nothing (all its corners at one point).
     gl_Position = vStrength > 0.001 ? projectionMatrix * modelViewMatrix * vec4(p, 1.0) : vec4(0.0, 0.0, 2.0, 1.0);
   }
@@ -143,6 +163,7 @@ const FRAGMENT = /* glsl */ `
   uniform float uFadeFrom;
   uniform float uFadeTo;
   uniform sampler2D uGlyphs;
+  varying vec3 vPhase;
   varying vec3 vPos;
   varying vec3 vU;
   varying vec3 vV;
@@ -158,9 +179,11 @@ const FRAGMENT = /* glsl */ `
     float r = length(vLocal);
     float fall = 1.0 - smoothstep(uSoftFrom, uRadius, r);
     // The label in this cell of the label grid (each other row shifted half a cell along): its box, 0 to 1 across, read left to right and upright.
-    float row = floor(vGrid.y / uTile.y);
+    // The grid is laid from the frame's origin: vGrid is from the anchor, so the anchor's phase is added, and the label's centre brought back.
+    vec2 g = vGrid + vPhase.xy;
+    float row = floor(g.y / uTile.y);
     float shift = mod(row, 2.0) * 0.5 * uTile.x;
-    vec2 centre = vec2((floor((vGrid.x - shift) / uTile.x) + 0.5) * uTile.x + shift, (row + 0.5) * uTile.y);
+    vec2 centre = vec2((floor((g.x - shift) / uTile.x) + 0.5) * uTile.x + shift, (row + 0.5) * uTile.y) - vPhase.xy;
     vec2 t = (vGrid - centre) / uBox + 0.5;
     t.x = mix(t.x, 1.0 - t.x, vFlip.x);
     t.y = mix(t.y, 1.0 - t.y, vFlip.y);
@@ -199,7 +222,7 @@ const FRAGMENT = /* glsl */ `
     vec2 toLine = abs(fract(vGrid + 0.5) - 0.5);
     vec2 line = 1.0 - smoothstep(w * 0.5, w * 1.6, toLine);
     float grid = max(line.x, line.y) * (1.0 - smoothstep(0.0, 0.1, halo));
-    float shimmer = 1.0 + uShimmer * 0.28 * sin(uTime * 1.9 + (vGrid.x + vGrid.y) * 0.55);
+    float shimmer = 1.0 + uShimmer * 0.28 * sin(uTime * 1.9 + (vGrid.x + vGrid.y) * ${glslFloat(SHIMMER_K)} + vPhase.z);
     float wallA = (uFill + grid * uGrid) * shimmer;
     float glowA = halo * 0.6;
     float a = max(wallA + glowA, core) * fall;
@@ -306,6 +329,7 @@ export function makeHxMaterial(): ShaderMaterial {
       uClear: { value: LABEL_CLEAR },
       uAim: { value: [new Vector2(1e9, 1e9), new Vector2(1e9, 1e9), new Vector2(1e9, 1e9)] },
       uFlip: { value: [new Vector2(), new Vector2(), new Vector2()] },
+      uPhase: { value: [new Vector3(), new Vector3(), new Vector3()] },
       uEye: { value: new Vector3() },
       uLook: { value: new Vector3(0, 0, -1) },
       uFadeFrom: { value: LABEL_CLEAR_ANGLE },
@@ -350,6 +374,8 @@ export function HxWall({ axes }: { axes: ViewAxes }): JSX.Element {
     origin: null as Position | null, madeFor: [null, -1, null, null] as [unknown, number, unknown, unknown],
     cursor: null as Position | null, shown: 0, target: [0, 0, 0] as [number, number, number], at: [0, 0, 0] as [number, number, number],
     placed: false, faces: makeHxFaces(), time: 0,
+    // The anchor near you, gibsons from the frame's origin (see "Small numbers on the GPU"), and the one the matrix was made with.
+    shift: [0, 0, 0] as [number, number, number], madeShift: [NaN, NaN, NaN] as [number, number, number],
   }), [])
   // Scratch for the line of sight and the walls' facing, made once.
   const sight = useMemo(() => ({
@@ -369,15 +395,18 @@ export function HxWall({ axes }: { axes: ViewAxes }): JSX.Element {
       if (!o || [at.x - o.x, at.y - o.y, at.z - o.z].some((d) => d > REBASE || d < -REBASE)) { k.origin = { x: at.x, y: at.y, z: at.z }; k.placed = false }
       const og = k.origin!
       k.target[0] = Number(at.x - og.x) + 0.5; k.target[1] = Number(at.y - og.y) + 0.5; k.target[2] = Number(at.z - og.z) + 0.5
+      for (let a = 0; a < 3; a++) k.shift[a] = anchorOf(k.target[a])
       k.shown = nearHxFaces(at, k.faces)
     }
     if (k.shown === 0) { m.visible = false; k.placed = false; return }
     const o = k.origin!
-    // The frame's matrix, made again only when the anchor, the zoom, the view's axes or the origin changed.
-    const anchor = drawnAnchor(), scale = drawnScale(), mf = k.madeFor
-    if (mf[0] !== anchor || mf[1] !== scale || mf[2] !== axes || mf[3] !== o) {
+    // The frame's matrix, made again only when the anchor, the zoom, the view's axes, the origin or the anchor near you changed.
+    const anchor = drawnAnchor(), scale = drawnScale(), mf = k.madeFor, sh = k.shift, ms = k.madeShift
+    if (mf[0] !== anchor || mf[1] !== scale || mf[2] !== axes || mf[3] !== o || ms[0] !== sh[0] || ms[1] !== sh[1] || ms[2] !== sh[2]) {
       mf[0] = anchor; mf[1] = scale; mf[2] = axes; mf[3] = o
-      originMatrix(o, axes, scale, m.matrix)
+      ms[0] = sh[0]; ms[1] = sh[1]; ms[2] = sh[2]
+      // At the anchor near you: added in whole gibsons, as bigints, so exact.
+      originMatrix(o, axes, scale, m.matrix, sh)
       m.matrixWorldNeedsUpdate = true
     }
     const dt = Math.min(Math.max(delta, 0), 0.1)
@@ -411,11 +440,14 @@ export function HxWall({ axes }: { axes: ViewAxes }): JSX.Element {
       if (face.strength <= 0) continue
       const axes2 = FACE_AXES[face.axis]
       const ua = axes2[0], va = axes2[1]
-      const plane = Number(face.line - o[KEYS[face.axis]])
-      ;(u.uCentre.value as Vector3[])[f].set(k.at[0], k.at[1], k.at[2]).setComponent(face.axis, plane)
+      // Every place from the anchor near you: doubles subtracted, so exact, and small.
+      const plane = Number(face.line - o[KEYS[face.axis]]) - sh[face.axis]
+      ;(u.uCentre.value as Vector3[])[f].set(k.at[0] - sh[0], k.at[1] - sh[1], k.at[2] - sh[2]).setComponent(face.axis, plane)
       ;(u.uU.value as Vector3[])[f].set(0, 0, 0).setComponent(ua, 1)
       ;(u.uV.value as Vector3[])[f].set(0, 0, 0).setComponent(va, 1)
-      ;(u.uAt.value as Vector2[])[f].set(k.at[ua], k.at[va])
+      ;(u.uAt.value as Vector2[])[f].set(k.at[ua] - sh[ua], k.at[va] - sh[va])
+      // The anchor's phase along the wall, so the labels and the shimmer fall where they did (0 at the frame's origin).
+      ;(u.uPhase.value as Vector3[])[f].set(phase(sh[ua], LABEL_TILE[0]), phase(sh[va], 2 * LABEL_TILE[1]), phase((sh[ua] + sh[va]) * SHIMMER_K, 2 * Math.PI))
       aimOnPlane(sg.eye, sg.look, face.axis, plane, ua, va, sg.aim)
       ;(u.uAim.value as Vector2[])[f].set(sg.aim[0], sg.aim[1])
       // Which way the words read on this wall: along its u as the screen's right shows it, up its v as the screen's up; turned over only past the hysteresis.

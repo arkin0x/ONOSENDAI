@@ -995,6 +995,13 @@ const CHUNK_EDGE_POINTS = (UNIT_EDGES.getAttribute('position').array as Float32A
  * one LineSegments a chunk, eight draws for what is one colour and one material.
  * Drawn the same: the same edges, in the same order, so where two chunks share
  * an edge it is drawn twice, as before.
+ *
+ * Small numbers on the GPU, as ChunkWall.tsx: the lines stand at the first
+ * chunk's low corner (their position, which three composes with the field's
+ * matrix in doubles), and every point is from it, within the 2 by 2 by 2
+ * chunks in reach. The field's origin can be up to 2^30 gibsons away
+ * (store/useTerrain.ts FAR); points written from it were taken off the
+ * view's translation in float32, which keeps whole gibsons or worse there.
  */
 export function makeReachBoxes(): BufferGeometry {
   const g = new BufferGeometry()
@@ -1006,7 +1013,7 @@ export function makeReachBoxes(): BufferGeometry {
 }
 
 /** Put the outlines on these chunks (their `off`, in chunks), only when the set changed; hidden when there are none. */
-export function placeReachBoxes(lines: { geometry: BufferGeometry; visible: boolean }, offs: ReadonlyArray<readonly number[]>): void {
+export function placeReachBoxes(lines: { geometry: BufferGeometry; visible: boolean; position: Vector3 }, offs: ReadonlyArray<readonly number[]>): void {
   const g = lines.geometry
   const key = offs.map((o) => o.join(',')).join(';')
   lines.visible = offs.length > 0
@@ -1015,8 +1022,11 @@ export function placeReachBoxes(lines: { geometry: BufferGeometry; visible: bool
   const pos = g.getAttribute('position') as BufferAttribute
   const a = pos.array as Float32Array
   const per = CHUNK_EDGE_POINTS.length
+  // The first chunk's low corner: the lines stand there, each point from it.
+  const o = offs[0] ?? [0, 0, 0]
+  lines.position.set(32 * o[0], 32 * o[1], 32 * o[2])
   for (let b = 0; b < offs.length; b++) {
-    const cx = 32 * offs[b][0] + 16, cy = 32 * offs[b][1] + 16, cz = 32 * offs[b][2] + 16
+    const cx = 32 * (offs[b][0] - o[0]) + 16, cy = 32 * (offs[b][1] - o[1]) + 16, cz = 32 * (offs[b][2] - o[2]) + 16
     for (let i = 0; i < per; i += 3) {
       a[b * per + i] = CHUNK_EDGE_POINTS[i] + cx
       a[b * per + i + 1] = CHUNK_EDGE_POINTS[i + 1] + cy

@@ -272,7 +272,7 @@ const unstored = new Map<string, InventoryLocal>()
 /** This tab's changes not stored yet, in order, per identity. */
 const pending = new Map<string, Change[]>()
 /** The stored record with them applied, while it and they are the same. */
-const view = new Map<string, { base: InventoryLocal; n: number; local: InventoryLocal }>()
+const view = new Map<string, { base: InventoryLocal; n: number; last: Change; local: InventoryLocal }>()
 /** The text a store has just put down and which of the waiting changes are in it, until they leave `pending`: a read
  *  between the two never counts them twice. */
 const landing = new Map<string, { raw: string; in: ReadonlySet<Change> }>()
@@ -326,9 +326,11 @@ export function localFor(me: string, D: InventoryDeps = deps, _create = true): I
   const list = notIn(me)
   if (!list?.length) return base
   const v = view.get(me)
-  if (v && v.base === base && v.n === list.length) return v.local
+  // As many, and the same last one: as many alone may be others, where a store that changed nothing took one of them.
+  const last = list[list.length - 1]
+  if (v && v.base === base && v.n === list.length && v.last === last) return v.local
   const local = list.reduce((l, f) => f(l), base)
-  view.set(me, { base, n: list.length, local })
+  view.set(me, { base, n: list.length, last, local })
   return local
 }
 

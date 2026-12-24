@@ -2271,7 +2271,7 @@ function makeField(owner: string, plane: number, at: Position, before: Promise<v
       useTerrain.setState({ inventory: withVoidsiren(inventory, useTerrain.getState().inventory.hotbar.indexOf(VOIDSIREN_ID)) })
       // What the load changed (this device's entry beside the counts, the totals across your devices) is kept in the row at
       // once, not only at the next change: the entry is what stops a lost sync record from counting the bag twice (review of #972).
-      if (inventory !== kept.inventory) keep(writeBag(db, owner, () => bagFor(s, inventory)))
+      if (inventory !== kept.inventory) saveBag(s, inventory)
       s.kept = 'ready'
       nudgeInventory('read')
       for (const f of quarryHooks.fieldReady) { try { f(s) } catch { /* one listener failing never stops the field */ } }
@@ -2422,11 +2422,11 @@ async function syncOnce(): Promise<TerrainSession | null> {
     // LIVE as it was in memory while that identity was on screen, never read back from storage (a save that failed would read LIVE); unknown is LOCAL.
     if (old && old.owner !== owner && old.owner !== 'local') await identityLeaving(old.owner, liveSeen.get(old.owner) ?? false).catch(() => undefined)
     if (old) fieldClosing()
-    const settled = old && settleField(old)
+    const settled = old?.db ? settleField(old) : null
     s = makeField(owner, plane, at, settled)
     terrainSession = s
     lookHeld.clear()
-    if (old) { await settled!.catch(() => undefined); await closeField(old) }
+    if (old) { await settled?.catch(() => undefined); await closeField(old) }
     publishWalls()
     made = true
   }

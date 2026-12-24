@@ -51,7 +51,7 @@ import { sfx } from '../lib/sfx'
 import { RARE_TIERS, rareTierOf } from '../lib/sfxFiles'
 import { noteMining } from './miningStats'
 import { noteInventory, untied, type Tied } from './inventorySync'
-import { deltaOf, withoutDelta, type InventoryDelta } from '../lib/inventoryRecord'
+import { withoutDelta, type InventoryDelta } from '../lib/inventoryRecord'
 import { holdName, letGoOf, namesTell } from '../lib/claimRow'
 import type { Inventory } from '../lib/terrain/terrainDb'
 import type { StepRow } from '../lib/terrain/chunkStore'
@@ -674,8 +674,10 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
     const had = new Map<Drop, Drop[]>()
     /** These in the bag now; stored there, and counted, only with their rows gone. */
     const tied: Tied = { waits: () => !landed }
-    const hold = (before: Inventory, drops: readonly Drop[]): void => {
-      into = deltaOf(before, give(drops, tied))
+    const hold = (drops: readonly Drop[]): void => {
+      give(drops, tied)
+      // What was picked up, not by how much the bag shows more: overspent across your devices, that is less.
+      into = { add: blocksOf(drops), spend: {}, compiler: false }
       ;(s.apart ??= new Set()).add(into)
       ;(s.open ??= new Set()).add(refused)
     }
@@ -690,10 +692,9 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
       })
       if (!there.length) return null
       for (const d of kept) spent.add(d)
-      const before = useTerrain.getState().inventory
       // A field with no storage never read the inventory kept there: its rows are not this one's to write.
       if (!s.db) { give(there); return 'rows' }
-      hold(before, there)
+      hold(there)
       return () => bagFor(s, useTerrain.getState().inventory, undefined, into!)
     }
     // Still not in the bag a moment later: back in view until they are.
@@ -728,7 +729,7 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
       if (into) again()
       if (there || terrainSession !== s) return
       // Refused before their rows were read: the same, their rows still to go.
-      if (s.db) { there = kept; for (const d of kept) spent.add(d); hold(useTerrain.getState().inventory, kept); again(); return }
+      if (s.db) { there = kept; for (const d of kept) spent.add(d); hold(kept); again(); return }
       // Storage gone again. One with a row floats on, to be picked up with it; the rest never had one.
       const rowed = kept.filter((d) => stored.has(d))
       const none = kept.filter((d) => !rowed.includes(d))

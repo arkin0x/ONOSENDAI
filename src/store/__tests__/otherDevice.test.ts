@@ -1266,6 +1266,12 @@ it.each([true, false])('a drop picked up while storage takes nothing, and the pa
   await vi.waitFor(() => expect([app.held(GLOWCORE), app.quarry.useQuarry.getState().drops.length]).toEqual(back ? [had + 1, 0] : [had, 1]), { timeout: 20_000 })
 }, 180_000)
 
+/** How many of a kind the stored bag has. */
+const storedBag = (id: number): Promise<number> => new Promise((done, no) => {
+  const q = two.idb.open('onosendai:terrain')
+  q.onerror = () => no(q.error)
+  q.onsuccess = () => { const all = q.result.transaction(['meta'], 'readonly').objectStore('meta').getAll(); all.onsuccess = () => { q.result.close(); done((all.result as Array<{ key: string; value: { counts: Record<string, number> } }>).find((r) => r.key.endsWith('|inventory'))!.value.counts[id] ?? 0) } }
+})
 /** To the other plane and back again: the field is made anew each time. */
 async function toPlane(plane: 0 | 1): Promise<void> {
   const { useCyberspace } = await import('../useCyberspace'), t = await import('../useTerrain')
@@ -1307,6 +1313,55 @@ it.each([['mined', true], ['mined', false], ['placed', true], ['placed', false],
   expect(app.held(GLOWCORE)).toBe(back ? now : had)
   if (what === 'picked up') await stands()
   else await vi.waitFor(() => expect(app.w.blockCs(...air)).toBe((what === 'mined') === back ? 0 : GLOWCORE), { timeout: 20_000 })
+}, 180_000)
+
+it('a drop picked up as the field opens, storage taking nothing any more: the bag stored just then is whole', async () => {
+  const app = await boot(two)
+  app.T().carry(GLOWCORE, 3 - app.held(GLOWCORE))
+  app.quarry.useQuarry.getState().addLoose(app.session.owner, [app.makeDrop(app.w.origin.x + 15n, app.w.origin.y + 25n, app.w.origin.z + 15n, 0, GLOWCORE, Date.now())])
+  await app.settle()
+  await toPlane(1)
+  const { quarryHooks } = await import('../quarryHooks'), drops = app.quarry.useQuarry.getState, had = app.held(GLOWCORE)
+  // Something the stored bag does not know yet, so it is written as the field opens.
+  await (await import('../inventorySync')).applyInventory(app.me, () => ({ add: { [HULLPLATE]: 1 }, spend: {}, compiler: false }), true)
+  let took = -1
+  quarryHooks.fieldReady.push(() => { if (took >= 0) return; app.page.full = 'all'; took = drops().collectDrops(drops().drops) })
+  await toPlane(0)
+  expect([took, app.held(GLOWCORE)]).toEqual([1, had + 1])
+  expect(await storedBag(GLOWCORE)).toBe(had)
+  // Saved again with storage back, the drop's own row still there: without it still.
+  app.page.full = false
+  app.T().carry(HULLPLATE, 1)
+  await app.settle()
+  expect(await storedBag(GLOWCORE)).toBe(had)
+  app.page.full = 'all'
+  await closedNow(app)
+}, 180_000)
+
+it('a drop picked up while storage takes nothing, of a kind overspent across your devices: it counts once', async () => {
+  let app = await boot(two)
+  app.quarry.useQuarry.getState().addLoose(app.session.owner, [app.makeDrop(app.w.origin.x + 15n, app.w.origin.y + 25n, app.w.origin.z + 15n, 0, GLOWCORE, Date.now())])
+  const sync = await import('../inventorySync'), more = app.held(GLOWCORE) + 1
+  await sync.applyInventory(app.me, () => ({ add: {}, spend: { [GLOWCORE]: more }, compiler: false }))
+  await app.settle()
+  expect(app.held(GLOWCORE)).toBe(0)
+  app.page.full = 'all'
+  expect(app.quarry.useQuarry.getState().collectDrops(app.quarry.useQuarry.getState().drops)).toBe(1)
+  await app.settle()
+  app.page.full = false
+  app.T().carry(HULLPLATE, 1)
+  await app.settle()
+  app.page.full = 'all'
+  await closedNow(app)
+  app = await boot(two, 60); await app.hear()
+  const q = app.quarry.useQuarry.getState
+  await vi.waitFor(() => expect(q().drops).toHaveLength(1), { timeout: 20_000 })
+  expect(q().collectDrops(q().drops)).toBe(1)
+  await app.settle()
+  // One short before, none short now, and none too many.
+  expect(app.held(GLOWCORE)).toBe(0)
+  app.T().carry(GLOWCORE, 1)
+  expect(app.held(GLOWCORE)).toBe(1)
 }, 180_000)
 
 /** The page is gone once its last change is stored: nothing of it is written after. */

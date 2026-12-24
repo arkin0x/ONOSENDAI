@@ -30,7 +30,7 @@ if (process.argv[4] === 'icon') {
   const base = URL.replace(/\/$/, ''), page = await (await browser.newContext({ viewport: { width: 900, height: 900 }, deviceScaleFactor: 1 })).newPage()
   page.on('pageerror', (e) => console.log('page error', e.message))
   await page.route(`${base}/__icon?*`, (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><html><body><script type="module">import R from "/@react-refresh"; R.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => (t) => t; window.__vite_plugin_react_preamble_installed__ = true</script><script type="module" src="/scripts/swarm-pod-icon.entry.tsx"></script></body></html>' }))
-  for (const [model, dir, k] of [['quarry-charge-plus', '0.35,0.4,1', 0.8], ['quarry-charge-plus', '0.6,0.55,1', 0.8], ['quarry-charge-plus', '0.9,0.35,0.9', 0.8], ['quarry-charge-plus', '0,0.6,1', 0.8], ['quarry-charge', '0.35,0.4,1', 0.8]]) {
+  for (const [model, dir, k] of [['quarry-charge-plus', '0.35,0.4,1', 0.95], ['quarry-charge-plus', '0.6,0.55,1', 0.95], ['quarry-charge', '0.35,0.4,1', 0.8]]) {
     await page.goto(`${base}/__icon?model=${model}&dir=${dir}&k=${k}&size=160`)
     await page.waitForFunction(() => typeof window.__icon === 'string' || window.__err, null, { timeout: 120_000 })
     const url = await page.evaluate(() => { if (window.__err) throw new Error(window.__err); return window.__icon })
@@ -274,8 +274,10 @@ for (const [w, h, touch] of SIZES) {
     const left = await page.evaluate(() => ({ drops: m.quarry.useQuarry.getState().drops.length, blocks: m.quarry.useQuarry.getState().drops.reduce((n, d) => n + m.q.dropBlocks(d), 0) }))
     console.log(w, 'after', JSON.stringify(left))
     // 5. The two craters side by side: the next chunk's floor the same way, one of each set off apart, seen from above.
-    const dug = await page.evaluate(async ([top, tall]) => {
-      const Q = m.quarry.useQuarry, T = m.terrain.useTerrain, s = m.terrain.terrainSession, wait = (ms) => new Promise((ok) => setTimeout(ok, ms))
+    const above = async (n) => { await page.evaluate(([top, tall]) => window.go(16, top + (tall ? 26 : 22), tall ? 12 : 14), [top, h > w]); await face(0, -1, 0.12); await page.waitForTimeout(3000); await quiet(); await page.waitForTimeout(400); await shot(n) }
+    const aside = async (n) => { await page.evaluate(([top, tall]) => window.go(tall ? 27 : 16, top + 12, tall ? 16 : -3), [top, h > w]); await face(h > w ? -1 : 0, -0.75, h > w ? 0 : 1); await page.waitForTimeout(2500); await quiet(); await page.waitForTimeout(300); await shot(n) }
+    await page.evaluate(async (top) => {
+      const T = m.terrain.useTerrain, s = m.terrain.terrainSession, wait = (ms) => new Promise((ok) => setTimeout(ok, ms))
       window.base = [window.base[0] + 32, window.base[1], window.base[2]]
       window.go(16, top + 16, 16)
       await wait(3000)
@@ -283,23 +285,23 @@ for (const [w, h, touch] of SIZES) {
       const cells = []
       for (let y = top + 1; y < 50; y++) for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) cells.push(window.cell(x, y, z))
       T.getState().blast(cells)
-      const out = []
+    }, top)
+    await above('9-before'); await aside('9-before-from-the-side')
+    const dug = await page.evaluate(async ([top, tall]) => {
+      const Q = m.quarry.useQuarry, out = []
       for (const [a, kind] of [[9, 'plus'], [25, 'charge']]) {
         const n = m.q.dropBlocks, before = Q.getState().drops.length
         Q.getState().arm(tall ? window.cell(16, top + 1, a) : window.cell(a, top + 1, 16), kind)
         const c = Q.getState().charges.at(-1); await Q.getState().detonate(c.id)
         const made = Q.getState().drops.slice(before); out.push([kind, c.far, made.length, made.reduce((k, d) => k + n(d), 0)])
       }
-      window.go(16, top + (tall ? 26 : 22), tall ? 12 : 14)
       return out
     }, [top, h > w])
     console.log(w, 'craters', JSON.stringify(dug))
-    await face(0, -1, 0.12); await page.waitForTimeout(3000); await quiet(); await page.waitForTimeout(400)
-    await shot('9-craters-with-drops')
+    await above('10-after-with-drops')
     await page.evaluate(() => { const Q = m.quarry.useQuarry; Q.setState({ drops: [], version: Q.getState().version + 1 }) }); await page.waitForTimeout(1500)
-    await shot('10-craters')
-    await page.evaluate(([top, tall]) => window.go(tall ? 27 : 16, top + 12, tall ? 16 : -3), [top, h > w]); await face(h > w ? -1 : 0, -0.75, h > w ? 0 : 1); await page.waitForTimeout(2500); await quiet(); await page.waitForTimeout(300)
-    await shot('11-craters-from-the-side')
+    await above('11-after')
+    await aside('11-after-from-the-side')
   } else {
     await page.evaluate((top) => window.go(16, top + 3, -3), top)
     await face(0, -0.25, 1); await choose(null); await page.waitForTimeout(1500)

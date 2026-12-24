@@ -12,6 +12,7 @@
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { movedOn } from '../../test/movedOn'
 
 vi.hoisted(() => {
   const mem = new Map<string, string>()
@@ -328,10 +329,10 @@ describe('RIDE VIA HOSAKA', () => {
     fake.waitForJob.mockReturnValue(job.promise)
     const run = startHosakaRide(OFFER)
     await vi.waitFor(() => expect(useCyberspace.getState().cloud.status).toBe('computing'))
-    useCyberspace.setState({ prevEventId: 'ee'.repeat(32) })
+    await movedOn(useCyberspace)
     job.resolve(completed(prev))
     await run
-    expect(useCyberspace.getState().events).toHaveLength(before)
+    expect(useCyberspace.getState().events).toHaveLength(before + 1)
     expect(useCyberspace.getState().cloud.rideError).toMatch(/chain moved/)
   })
 
@@ -424,11 +425,12 @@ describe('a reload while HOSAKA computes', () => {
 
   it('a record whose head has moved is dropped, never signed', async () => {
     await boarded()
+    const from = await movedOn(useCyberspace)
     const before = useCyberspace.getState().events.length
     saveCloudJob({
       version: 1, jobId: 'job-ride', pollToken: 'tok', action: 'ride', pubkey: useCyberspace.getState().identity.pubkey,
       from: wirePosition({ x: 0n, y: 0n, z: 0n }), to: wirePosition({ x: 1n, y: 2n, z: 3n }), plane: 1,
-      prevEventId: 'ee'.repeat(32), costMsats: 6_000, createdAt: Date.now(), stage: 'computing', deposit: null,
+      prevEventId: from, costMsats: 6_000, createdAt: Date.now(), stage: 'computing', deposit: null,
       ride: { fromHeight: 100, toHeight: 105, toCoordHex: 'cd'.repeat(32) },
     })
     await useCyberspace.getState().resumeCloudJob()

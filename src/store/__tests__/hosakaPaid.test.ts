@@ -6,6 +6,7 @@
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { movedOn } from '../../test/movedOn'
 
 const { storage } = vi.hoisted(() => {
   const m = new Map<string, string>()
@@ -520,7 +521,7 @@ describe('what did not happen is said', () => {
     const out = new Promise<void>((at) => { hosaka.holds.push({ path: /\/jobs\/[^/]+$/, until: new Promise<void>((r) => { answer = r }), at }) })
     const done = S().commit()
     await out
-    useCyberspace.setState({ prevEventId: 'e'.repeat(64) })
+    await movedOn(useCyberspace)
     answer()
     await done
     await vi.waitFor(() => said('YOUR MOVE DID NOT HAPPEN', 'Your chain moved first. Your sats were spent on it.'))
@@ -585,7 +586,7 @@ describe('what did not happen is said', () => {
     }
 
     it('your chain has moved since', async () => {
-      keep({ prevEventId: 'f'.repeat(64), stage: 'computing' })
+      keep({ prevEventId: await movedOn(useCyberspace), stage: 'computing' })
       await S().resumeCloudJob(true)
       said('YOUR MOVE DID NOT HAPPEN', 'Your chain moved first. Your sats were spent on it.')
     })

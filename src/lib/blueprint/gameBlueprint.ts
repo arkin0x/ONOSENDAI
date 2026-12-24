@@ -167,7 +167,7 @@ export const QUARRY_PLUS_FOUND = 'You found the Quarry Charge+ blueprint'
  * GAME_GIFTS, as the Voidsiren's is not: its build is named, and warned about, only for somebody who has it.
  */
 export const QUARRY_PLUS_GIFT: GameGift = {
-  cardId: QUARRY_PLUS_CARD_ID, title: QUARRY_PLUS_NAME, text: `Seven ${QUARRY_PLUS_NAME}: place one and it clears a 14x14x14 area.`,
+  cardId: QUARRY_PLUS_CARD_ID, title: QUARRY_PLUS_NAME, text: `Seven ${QUARRY_PLUS_NAME}: place one and it clears a 15x15x15 area.`,
   recipe: QUARRY_PLUS_RECIPE, keyHex: QUARRY_PLUS_KEY_HEX, lookup: QUARRY_PLUS_LOOKUP, prize: { type: 'tool', tool: 'quarry-charge-plus', count: QUARRY_PLUS_COUNT },
   types: [], unlock: { kind: 'counted', stat: 'charges', min: QUARRY_PLUS_AFTER }, found: QUARRY_PLUS_FOUND, lookAt: 1_798_100_000,
   draw: () => drawModel(async () => { const m = await (await import('./quarryModel')).quarryModel('plus'); return m && liftDark(m) }),

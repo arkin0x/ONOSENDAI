@@ -69,8 +69,8 @@ describe('the recipe', () => {
     const p = { type: 'tool', tool: 'quarry-charge-plus', count: 7 }
     expect(isPrize(p)).toBe(true)
     expect([toolName(p), gamePrizeName(QUARRY_PLUS_CARD_ID)]).toEqual(['Quarry Charge+', '7 Quarry Charge+'])
-    expect(toolWhat(p)).toContain('14x14x14')
-    expect(gameNoDeploy({ record: { id: QUARRY_PLUS_CARD_ID } })).toBe('Quarry Charge+ loosens all blocks in a 14x14x14 area so you can easily collect them.')
+    expect(toolWhat(p)).toContain('15x15x15')
+    expect(gameNoDeploy({ record: { id: QUARRY_PLUS_CARD_ID } })).toBe('Quarry Charge+ loosens all blocks in a 15x15x15 area so you can easily collect them.')
     expect(TOOL_CARD_ORDER.indexOf(QUARRY_PLUS_CARD_ID)).toBe(TOOL_CARD_ORDER.indexOf(QUARRY_CARD_ID) + 1)
   })
 })

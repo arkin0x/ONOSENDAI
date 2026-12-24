@@ -74,7 +74,7 @@ async function builder(name: string, n: number, gone: number, how: { by?: Uint8A
 }
 type Builder = Awaited<ReturnType<typeof builder>>
 /** Walk to it and read its bag, as a scan there does. */
-async function visit(b: Builder, outer = b.outer): Promise<void> {
+async function visit(b: Builder, outer: NostrEvent = b.outer): Promise<void> {
   set({ anchor: b.at })
   const origin = { at: { x: (b.at.x >> 6n) << 6n, y: (b.at.y >> 6n) << 6n, z: (b.at.z >> 6n) << 6n }, plane: 0 as const }
   const items = await unbagRemembered(outer, b.key.key, async (r) => w.relay.objects.get(r[1]) as NostrEvent, origin, 6)
@@ -227,7 +227,7 @@ describe('your own bag', () => {
     await visit(home)
     await visit(shed)
     const first = shown(shed)
-    const yours = (): Array<[string, string]> => [...w.screen.entries()].filter(([, h]) => ['shed 0', 'shed 1', 'shed 2', 'shed 3'].includes((h as Hidden).shard?.name ?? '')).map(([id, h]) => [id, (h as Hidden).inner!.id]).sort()
+    const yours = (): Array<[string, string]> => [...w.screen.entries()].filter(([, h]) => ['shed 0', 'shed 1', 'shed 2', 'shed 3'].includes((h as Hidden).shard?.name ?? '')).map(([id, h]): [string, string] => [id, (h as Hidden).inner!.id]).sort()
     const had = yours()
     expect(had).toHaveLength(4)
     expect(first.length).toBeLessThan(14)

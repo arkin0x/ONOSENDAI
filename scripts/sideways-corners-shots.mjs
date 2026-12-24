@@ -1,8 +1,9 @@
 /**
  * sideways-corners-shots.mjs: the two top corners of a phone on its side. On the right the compass, clear of JUMP and
  * DOWN, with the tutorial's card up as VIEW gives way to MAIN. On the left, in a ship, the toast (WALL) clear
- * of the throttle, the LIVE chip and the fuel, with the card and without.
- *   a1-view, a2-recalled, a3-main     b1-wall-card, b2-wall, b3-wall-notice
+ * of the throttle, the LIVE chip, the fuel and the compass, with the card and without, and of the target markers'
+ * names; then the longest toast there is.
+ *   a1-view, a2-recalled, a3-main     b1-wall-card, b2-wall, b3-wall-notice, b4-long
  * Upright and on a desktop nothing is asked of them: their boxes are logged ("boxes"), to hold two versions side by side.
  *
  * Nothing reaches a relay: every request but the dev server's is refused, every socket is answered here, and LOCAL is set.
@@ -89,7 +90,8 @@ for (const s of SCREENS) {
     const r = (sel) => { const e = document.querySelector(sel), b = e?.getBoundingClientRect(); return b && b.width && getComputedStyle(e).visibility === 'visible' ? [b.left, b.top, b.right, b.bottom].map(Math.round) : null }
     const t = (await import('/src/store/useTutorial.ts')).useTutorial.getState()
     return { step: t.active ? t.script.steps[t.index].id : null, mode: (await import('/src/store/padMode.ts')).currentPadMode(), seated: !!(await import('/src/store/useShip.ts')).useShip.getState().seated,
-      card: r('.demo.tutorial'), compass: r('.compassdock'), jump: r('.touchpad__key--jump'), down: r('.touchpad__key--down'), row: r('.statusrow'), toast: r('.hyperbar--toast'), throttle: r('.ship-throttle'), fuel: r('.ship-refuel'), chip: r('.terrain-shipkeys'), fold: r('.chipfold') }
+      card: r('.demo.tutorial'), compass: r('.compassdock'), jump: r('.touchpad__key--jump'), down: r('.touchpad__key--down'), row: r('.statusrow'), toast: r('.hyperbar--toast'), throttle: r('.ship-throttle'), fuel: r('.ship-refuel'), chip: r('.terrain-shipkeys'), fold: r('.chipfold'),
+      marks: [...document.querySelectorAll('.target')].map((e) => { const b = e.querySelector('.target__body')?.getBoundingClientRect(), a = e.querySelector('.target__arrow')?.getBoundingClientRect(); return [a, b].filter((x) => x && x.width && getComputedStyle(e).visibility !== 'hidden' && getComputedStyle(e).display !== 'none').map((x) => [x.left, x.top, x.right, x.bottom].map(Math.round)) }).flat() }
   })
   // Drawn, not only laid out: DOWN and JUMP are round, so a corner of their boxes is nobody's.
   const meet = (a, b) => !!a && !!b && a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
@@ -135,17 +137,22 @@ for (const s of SCREENS) {
     ;(await import('/src/terrain/Hotbar.tsx')).pressSlot(t.getState().inventory.hotbar.indexOf(1101))
   })
   await sleep(4000)
-  const wall = () => ev(async () => (await import('/src/store/useToast.ts')).useToast.getState().show({ label: 'WALL', meta: 'Platform 4', mark: 'walk', ms: 60_000 }))
-  for (const what of ['b1-wall-card', 'b2-wall', 'b3-wall-notice']) {
+  const wall = (long) => ev(async (long) => (await import('/src/store/useToast.ts')).useToast.getState().show(long
+    ? { label: 'CHAIN MAY HAVE FORKED', meta: 'Another tab moved first while this one was sending. Nothing more goes out from here. Reload.', mark: 'block', sticky: true, reload: true }
+    : { label: 'WALL', meta: 'Platform 4', mark: 'walk', ms: 60_000 }), long)
+  for (const what of ['b1-wall-card', 'b2-wall', 'b3-wall-notice', 'b4-long']) {
     if (what === 'b2-wall') await ev(async () => (await import('/src/store/useTutorial.ts')).useTutorial.getState().end('skipped'))
     // The notice line empty, as on a phone that is online; then with one on it.
     if (what !== 'b1-wall-card') await ev(async (on) => {
       const N = await import('/src/hud/NoticeLine.tsx'), was = window.__notice ??= Object.values(N.useNotices.getState().items)[0]
       N.useNotices.setState({ items: on && was ? { probe: was } : {} })
-    }, what === 'b3-wall-notice')
-    await wall(); await sleep(3000)
+    }, what !== 'b2-wall')
+    await wall(what === 'b4-long'); await sleep(3000)
     const at = await shot(what)
-    if (sideways) check(`${what}: the toast is clear of the throttle, the LIVE chip, the fuel and the card`, at.seated && !!at.toast && !!at.throttle && !['throttle', 'row', 'fuel', 'card'].some((k) => meet(at.toast, at[k])), JSON.stringify([at.toast, at.throttle, at.row, at.fuel, at.card]))
+    if (sideways) {
+      check(`${what}: the toast is clear of the throttle, the LIVE chip, the fuel, the card and the compass`, at.seated && !!at.toast && !!at.throttle && !['throttle', 'row', 'fuel', 'card', 'compass'].some((k) => meet(at.toast, at[k])), JSON.stringify([at.toast, at.throttle, at.row, at.fuel, at.card, at.compass]))
+      check(`${what}: no target marker under the toast`, !at.marks.some((m) => meet(at.toast, m)), JSON.stringify([at.toast, at.marks]))
+    }
   }
   check('nothing was sent to a relay', sent === 0, String(sent))
   await ctx.close()

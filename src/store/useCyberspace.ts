@@ -2244,6 +2244,14 @@ export const CHAIN_HELD_MESSAGE = 'Another tab of yours moved first while this t
 /** Said while the relays are asked which of two tabs' moves went out. */
 export const ASKING_RELAYS_MESSAGE = 'Two tabs moved from the same place. Moves wait until the relays say which one they have.'
 
+/**
+ * Whether the head something was paid for from is gone. Never while the relays are asked which of two lines goes on: the
+ * one in hand is not decided then (askWhichWentOut), so what was paid for is kept until they answer.
+ */
+function paidHeadGone(pubkey: string, head: string): boolean {
+  return useCyberspace.getState().prevEventId !== head && !askingRelays(pubkey)
+}
+
 /** The words a kind 3333 is refused with after a commit lost, or null. */
 function lostRefusal(pubkey: string): string | null {
   if (askingRelays(pubkey)) return ASKING_RELAYS_MESSAGE
@@ -4442,6 +4450,30 @@ async function askWhichWentOut(pubkey: string, shared: NostrEvent[], moves: Nost
   const now = useCyberspace.getState()
   if (now.events[0]?.pubkey === pubkey) saveChain(now.events, now.published, now.chain, now.held)
   foldNow(got)
+  paidAfterAnswer(pubkey)
+}
+
+/** Nothing says any more that moves wait for the relays, or for the chain to be read again: what was said with it (that it is kept) stays. */
+function asksNoMore(pubkey: string): void {
+  const { proof, plan, cloud } = useCyberspace.getState()
+  const gone = takingBack(pubkey) ? [ASKING_RELAYS_MESSAGE] : [ASKING_RELAYS_MESSAGE, TAKING_BACK_MESSAGE]
+  const over = (said: string | null): string | null => {
+    const words = gone.find((w) => said?.includes(w))
+    return said !== null && words !== undefined ? said.replace(words, '').trim() || null : said
+  }
+  useCyberspace.setState({
+    ...(proof.message !== over(proof.message) ? { proof: proof.status === 'infeasible' ? IDLE_PROOF : { ...proof, message: over(proof.message) } } : {}),
+    ...(plan && plan.message !== over(plan.message) ? { plan: { ...plan, message: over(plan.message) } } : {}),
+    ...(cloud.message !== over(cloud.message) || cloud.rideError !== over(cloud.rideError) ? { cloud: { ...cloud, message: over(cloud.message), rideError: over(cloud.rideError) } } : {}),
+  })
+}
+
+/** The relays have answered: what was paid for from a line that does not go on is let go of, and said. From the one that does, it waits for RESUME. */
+function paidAfterAnswer(pubkey: string): void {
+  if (useCyberspace.getState().identity.pubkey === pubkey) asksNoMore(pubkey)
+  const s = useCyberspace.getState()
+  const kept = loadCloudJob(pubkey)
+  if (s.identity.pubkey === pubkey && kept !== null && kept.pubkey === pubkey && paidHeadGone(pubkey, kept.prevEventId)) void s.resumeCloudJob(true)
 }
 
 /**
@@ -4460,6 +4492,7 @@ async function chooseAgain(pubkey: string, attempt: number): Promise<void> {
   takeRows(pubkey, read, null, useCyberspace.getState().events)
   const now = useCyberspace.getState()
   if (now.identity.pubkey === pubkey && now.events[0]?.pubkey === pubkey && !askingRelays(pubkey)) saveChain(now.events, now.published, now.chain, now.held)
+  paidAfterAnswer(pubkey)
 }
 
 /** Moves the player made are not in the chain that goes on: said, and it stays until tapped. */
@@ -6415,7 +6448,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     }
     // The proof binds to the head it was quoted against (spec 5.3). A head
     // that moved since makes it worthless, so it is refused, not appended.
-    if (get().prevEventId !== final.prevEventId) {
+    if (paidHeadGone(final.pubkey, final.prevEventId)) {
       clearCloudJob(final.pubkey, final.jobId)
       cloudFail('The chain head moved while HOSAKA was computing; the cloud proof was discarded.', false)
       sayUnfinished('MOVE', HEAD_MOVED, PAID_JOB, final.pubkey)
@@ -6483,7 +6516,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       // Refused because the head moved: the result is bound to a head that is
       // gone, so it is worthless and its record goes (the route, if any, was
       // planned again by finishProof).
-      if (get().prevEventId !== final.prevEventId) {
+      if (paidHeadGone(final.pubkey, final.prevEventId)) {
         cloudProofOrphaned(final.jobId, id === requestId)
         if (id === requestId && get().plan?.status !== 'running') sayUnfinished('MOVE', HEAD_MOVED, PAID_JOB, final.pubkey)
         return
@@ -6737,7 +6770,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     }
     // Bound to the head it was computed from (§5.3): a head that moved
     // makes it worthless, so it is refused, not signed.
-    if (get().prevEventId !== final.prevEventId) {
+    if (paidHeadGone(final.pubkey, final.prevEventId)) {
       clearCloudJob(final.pubkey, final.jobId)
       rideFail('Your chain moved while HOSAKA was computing the ride, and the proof is bound to where it started, so it was discarded.', false)
       sayUnfinished('RIDE', HEAD_MOVED, PAID_JOB, record.pubkey)
@@ -6770,7 +6803,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       if (id !== requestId) return false
       // Not signed. A moved head makes the proof worthless; anything else
       // (the signer declined, the relays did not answer) keeps it for RESUME.
-      const moved = get().prevEventId !== final.prevEventId
+      const moved = paidHeadGone(final.pubkey, final.prevEventId)
       if (moved) clearCloudJob(final.pubkey, final.jobId)
       rideFail(`${refusal ?? 'The hyperjump was not signed.'}${moved ? '' : ' The checked ride proof is kept: RESUME in the Cloud compute panel signs it.'}`, !moved)
       sayUnfinished('RIDE', moved ? HEAD_MOVED : unsigned ? UNSIGNED : 'It could not be signed yet.', moved ? PAID_JOB : PAID_KEPT, record.pubkey)
@@ -7911,7 +7944,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
         // job stays for when it comes back, and nothing is said to this one.
         if (get().identity.pubkey !== job.pubkey) return
         if (proofOnChain(get().events, msg)) keptCloudStepSigned(job, msg)
-        else if (get().prevEventId !== job.prevEventId) cloudProofOrphaned(job.jobId, msg.id === requestId)
+        else if (paidHeadGone(job.pubkey, job.prevEventId)) cloudProofOrphaned(job.jobId, msg.id === requestId)
       })
       return
     }
@@ -8107,6 +8140,11 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // wait below (arkinox, 2026-11-01). The words say what it waits on now. A
     // WALK step goes without them, or the panel would jump at every step.
     const walking = isWalkProof(msg.id, msg.source)
+    /** Another head in hand than the proof's: it moved, or the relays are still asked which line goes on, and then what was paid for is kept. */
+    const headNotHere = (): void => {
+      if (msg.source === 'cloud' && askingRelays(get().identity.pubkey)) refuseSigning(msg, ASKING_RELAYS_MESSAGE, true)
+      else headMovedUnder(isWalkProof(msg.id, msg.source))
+    }
     // RESUME comes here from a paused route, so the status is said too.
     set({ proof: { ...get().proof, status: 'computing', progress: 1, message: walking ? get().proof.message : CHECKING_RELAYS_MESSAGE } })
 
@@ -8117,7 +8155,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const refusedBefore = whyNoMove(get().actions())
     if (refusedBefore) { refuseSigning(msg, refusedBefore, false); return }
     if (get().chainConflict) { refuseSigning(msg, CHOOSE_FIRST_MESSAGE, true); return }
-    if (msg.prevEventId !== undefined && msg.prevEventId !== get().prevEventId) { headMovedUnder(isWalkProof(msg.id, msg.source)); return }
+    if (msg.prevEventId !== undefined && msg.prevEventId !== get().prevEventId) { headNotHere(); return }
     // Then the head is confirmed immediately before signing, every time
     // (arkinox, 2026-10-08): a silent feed is no proof that nothing moved,
     // since a half-open socket is silent too.
@@ -8132,7 +8170,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const refusal = whyNoMove(get().actions())
     if (refusal) { refuseSigning(msg, refusal, false); return }
     if (get().chainConflict) { refuseSigning(msg, CHOOSE_FIRST_MESSAGE, true); return }
-    if (msg.prevEventId !== undefined && msg.prevEventId !== get().prevEventId) { headMovedUnder(isWalkProof(msg.id, msg.source)); return }
+    if (msg.prevEventId !== undefined && msg.prevEventId !== get().prevEventId) { headNotHere(); return }
     // Capture the chain we are extending. A cancel or a respawn bumps requestId,
     // so for this id events/head stay valid across the await; only `published`
     // moves under us as the publisher drains, so that is re-read after signing.
@@ -8250,7 +8288,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const refusedNow = whyNoMove(get().actions())
     if (refusedNow) { refuseSigning(msg, refusedNow, false); return }
     if (get().chainConflict) { refuseSigning(msg, CHOOSE_FIRST_MESSAGE, true); return }
-    if (get().prevEventId !== prevEventId) { headMovedUnder(isWalkProof(msg.id, msg.source)); return }
+    if (get().prevEventId !== prevEventId) { headNotHere(); return }
 
     // A WALK route's sidestep, for ?diag=1 (lib/walkLaneStats.ts proof:sidestep:hH).
     if (walking && msg.mode === 'sidestep' && msg.source !== 'cloud') laneSidestepDone(msg)
@@ -8392,6 +8430,13 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (!mayMove) {
       set({ proof: { ...IDLE_PROOF, status: 'infeasible', message: VERSION_BLOCKED_MESSAGE } })
       throw new Error(VERSION_BLOCKED_MESSAGE)
+    }
+    // Its spawn would be refused at the signer (lostRefusal): said before a paid job is let go of for nothing.
+    // Not while a chain is only read again (takingBack): that is over before the signer is asked.
+    const refused = askingRelays(forKey) || chainHeld(forKey) ? lostRefusal(forKey) : null
+    if (refused) {
+      set({ proof: { ...IDLE_PROOF, status: 'infeasible', message: refused } })
+      throw new Error(refused)
     }
     const headAsked = get().prevEventId
     const may = mayLeaveRide()
@@ -10189,6 +10234,11 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (!record || record.jobId !== kept.jobId) { settle(record, null); return }
     if (get().proof.status === 'computing') { settle(record, null); return }
     if (record.prevEventId !== get().prevEventId) {
+      if (askingRelays(identity.pubkey)) {
+        settle(record, ASKING_RELAYS_MESSAGE)
+        say('It could not be signed yet.', moneyAfter(null, record, record.stage !== 'awaiting_payment'))
+        return
+      }
       if (!whole) {
         // Nothing proves the head moved: a paid record is never dropped on that.
         const why = onlyOlderSaveUnread(identity.pubkey) ? 'an older save of your chain could not be read' : 'your saved chain did not load'

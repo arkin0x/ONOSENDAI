@@ -17,12 +17,21 @@ import { generateSecretKey, nip19 } from 'nostr-tools'
 const LIMIT = vi.hoisted(() => ({ ms: 400 }))
 /** What is kept is read this many times more, then never again: the page stops there. Null: always read. */
 const STOP = vi.hoisted(() => ({ after: null as number | null }))
+/** The page closes the moment this identity's bag is written into storage that opened late: nothing more goes in. */
+const CUT = vi.hoisted(() => ({ after: null as string | null }))
+/** Storage takes no blocks while on. */
+const NOWRITE = vi.hoisted(() => ({ on: false }))
 vi.mock('../../lib/terrain/terrainDb', async (real) => {
   const m = await real<typeof import('../../lib/terrain/terrainDb')>()
   return {
     ...m, openTerrainDb: (ms: number = LIMIT.ms) => m.openTerrainDb(ms),
     readOwner: async (...a: Parameters<typeof m.readOwner>) => { if (STOP.after !== null && --STOP.after < 0) await new Promise(() => {}); return m.readOwner(...a) },
+    writeBag: async (...a: Parameters<typeof m.writeBag>) => { await m.writeBag(...a); if (CUT.after === a[1]) { CUT.after = null; a[0].close() } },
   }
+})
+vi.mock('../../lib/terrain/chunkStore', async (real) => {
+  const m = await real<typeof import('../../lib/terrain/chunkStore')>()
+  return { ...m, writeEdits: async (...a: Parameters<typeof m.writeEdits>) => { if (NOWRITE.on) throw new Error('storage takes nothing'); return m.writeEdits(...a) } }
 })
 
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 60_000 })
@@ -182,7 +191,7 @@ function cells(app: App): { air: Cell; ground: Cell } {
 const GLOWCORE = 42, HULLPLATE = 64
 const layers = (): number => h.events.filter((e) => e.kind === 33339).length
 let one: Disk, two: Disk
-beforeEach(() => { STOP.after = null; h.events.length = 0; h.state.silent = false; used.clear(); const sk = generateSecretKey(); one = newDisk(sk); two = newDisk(sk) })
+beforeEach(() => { STOP.after = null; CUT.after = null; NOWRITE.on = false; h.events.length = 0; h.state.silent = false; used.clear(); const sk = generateSecretKey(); one = newDisk(sk); two = newDisk(sk) })
 afterEach(async () => { for (const shut of open.splice(0)) await shut() })
 
 /** The first visit: a block mined, and one placed out of five carried. What the next one starts from. */
@@ -512,6 +521,53 @@ describe('storage opens late', () => {
     f = await floating(app); to = switching(app)
     await again(app)
     await both()
+  })
+
+  it('storage opens with someone else on screen, and the page closes as soon as it has your bag: what floats for you is there too', async () => {
+    const v = await firstVisit()
+    const door = gate(one)
+    h.state.silent = true
+    let app = await boot(one, door)
+    let f = await floating(app)
+    const to = switching(app)
+    await goesOff(app, v.was.ground)
+    const shown = f.floats()
+    expect(shown).toBeGreaterThan(3)
+    await to.other()
+    CUT.after = app.me
+    door.open()
+    await vi.waitFor(() => expect(CUT.after).toBeNull(), { timeout: 20_000 })
+    await app.settle(500)
+    app = await boot(one)
+    f = await floating(app)
+    await again(app)
+    // All of yours but the one mined on the visit before.
+    await vi.waitFor(() => expect(sum(f.all())).toBe(sum(plus(v.bag)) + shown - 1), { timeout: 20_000 })
+    expect(f.floats()).toBeGreaterThan(0)
+  })
+
+  it('storage opens but takes nothing, and you go far meanwhile: the field before tries nothing more by itself, and all is kept once', async () => {
+    const v = await firstVisit()
+    const door = gate(one)
+    let app = await boot(one, door)
+    expect(mine(app, v.next.ground)).toBe(true)
+    const before = app.terrain.terrainSession!
+    NOWRITE.on = true
+    door.open()
+    // Tried a few times, each a while after the last.
+    await vi.waitFor(() => expect(before.storeFails ?? 0).toBeGreaterThanOrEqual(4), { timeout: 30_000 })
+    await app.go(1n << 60n)
+    await vi.waitFor(() => expect(app.terrain.terrainSession!.unsaved).toBe(before.unsaved), { timeout: 20_000 })
+    expect(app.terrain.terrainSession).not.toBe(before)
+    expect(before.storeTimer).toBeUndefined()
+    NOWRITE.on = false
+    await app.go(0n)
+    await app.stored()
+    await shows(app, v.next.ground, 0)
+    expect(bagOf(app)).toEqual(plus(v.bag, [v.under, 1]))
+    app = await boot(one)
+    await shows(app, v.next.ground, 0)
+    expect(bagOf(app)).toEqual(plus(v.bag, [v.under, 1]))
   })
 
   it.each([['with someone else on screen', true], ['left lying', false]])('what a smash of yours gives back %s, storage opening only after the wait for it: it floats, once, and stays', async (_, away) => {

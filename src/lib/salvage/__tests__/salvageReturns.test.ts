@@ -351,6 +351,47 @@ describe('a big smash', () => {
     expect(t.drops()).toEqual([])
   }, 60_000)
 
+  it('the next joins drops kept before, its storage opening late: each block floats once, and stays', async () => {
+    const t = await tab()
+    t.fit(3)
+    t.stand(-26)
+    await t.strike(big(t), false)
+    const first = N ** 3 * SHARE
+    await settle(300)
+    // A field of its own whose storage is slow to open: what floated before floats on there.
+    host.open = async () => { throw new Error('did not open in time') }
+    const was = t.field()
+    t.stand(2 ** 60)
+    await t.terrain.syncTerrain()
+    await settle()
+    t.stand(0)
+    await t.terrain.syncTerrain()
+    await vi.waitFor(() => expect(t.field()).not.toBe(was), { timeout: 5000 })
+    t.stand(-26)
+    await vi.waitFor(() => expect(t.field().kept).toBe('memory'), { timeout: 5000 })
+    const key = chunkKey(chunkOf(HEAD.x, HEAD.y, HEAD.z, 0))
+    if (!t.field().world.slotByKey(key)?.surveyed) await t.T().survey(key)
+    await vi.waitFor(() => expect(t.field().world.slotByKey(key)?.blocks).toBeTruthy(), { timeout: 5000 })
+    expect(blocksOf(t.drops())).toBe(first)
+    await t.strike(big(t), false)
+    expect(t.drops().length).toBeLessThanOrEqual(MOST)
+    await settle()
+    expect(blocksOf(t.drops())).toBe(2 * first)
+    host.open = null
+    await vi.waitFor(() => expect(t.field().kept).toBe('ready'), { timeout: 20_000 })
+    await settle(500)
+    expect(blocksOf(t.drops())).toBe(2 * first)
+    const other = await tab(A, { ...HEAD, x: HEAD.x - 26n })
+    await vi.waitFor(() => expect(blocksOf(other.drops())).toBe(2 * first), { timeout: 5000 })
+    const had = other.held()
+    other.Q().collectDrops([...other.drops()])
+    await vi.waitFor(() => expect(other.held() - had).toBe(2 * first), { timeout: 5000 })
+    await settle(300)
+    const after = await tab(A, { ...HEAD, x: HEAD.x - 26n })
+    await settle(300)
+    expect([blocksOf(after.drops()), after.held() - had]).toEqual([0, 2 * first])
+  }, 90_000)
+
   it('a small smash floats each block by itself', async () => {
     const t = await tab()
     t.fit(3)

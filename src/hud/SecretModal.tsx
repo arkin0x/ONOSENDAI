@@ -63,7 +63,8 @@ import { BlueprintLine, ChestBlock, KeyLine, TakeCopy } from './ItemRows'
 import { BLUEPRINT_RELAY_READY, finderView, readRecord } from '../lib/blueprint/format'
 import { blockCount, hiddenCount } from '../lib/blueprint/draw'
 import { BlueprintModel } from './blueprint/BlueprintModel'
-import { ExamineSheet, ItemChip, constructionWords, materialsWords, prizeShort } from './blueprint/ExamineSheet'
+import { ItemChip, constructionWords, materialsWords, prizeShort } from './blueprint/ExamineSheet'
+import { Examine } from './blueprint/ExamineSteps'
 import { blueprintMark } from '../lib/blueprint/itemMark'
 import { PrizeCorner, useRecordFace } from '../terrain/PrizeIcon'
 import { useBlueprints } from '../store/useBlueprints'
@@ -147,7 +148,7 @@ export function BlueprintCardBody({ item, placer }: { item: WorldItem; placer: s
         <button className="secret__act" onClick={() => setExamining(true)} title="Every clue it gives, on one drafting sheet"><DraftingCompass size={ICON} strokeWidth={2.25} aria-hidden />EXAMINE</button>
       </div>
       {examining && (
-        <ExamineSheet
+        <Examine
           bp={{ name: card.title, maker: makerName, description: prize.text ?? '', view, prize: { reveal: prize.reveal, text: prize.text, views: read.views, name: read.prizeName, slot: face }, lock: read.sheet.lock, height: read.sheet.height, drawnAt: card.record.created_at, mark: itemMark }}
           onClose={() => setExamining(false)}
         />

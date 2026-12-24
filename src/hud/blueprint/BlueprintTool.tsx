@@ -55,7 +55,8 @@ import { shownFace } from '../../terrain/PrizeIcon'
 import type { BlueprintCard } from '../../lib/blueprint/blueprintDb'
 import { BlueprintModel } from './BlueprintModel'
 import { BlueprintLanding } from './BlueprintLanding'
-import { ExamineSheet, constructionWords, materialsWords, prizeShort } from './ExamineSheet'
+import { constructionWords, materialsWords, prizeShort } from './ExamineSheet'
+import { Examine } from './ExamineSteps'
 import type { Position } from '../../lib/space'
 import type { NostrEvent } from '../../lib/events'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from '../../store/tourBuilds'
@@ -562,7 +563,7 @@ export function BlueprintTool(): JSX.Element | null {
         </div>
       </div>
       {examine && a && (
-        <ExamineSheet
+        <Examine
           bp={{ name: st.title.trim() || 'blueprint', maker: 'you', description: st.text, view: fullView(a, (i) => shownCell(st, i)), prize: { reveal: st.reveal, text: st.text || undefined, views: preview, name: st.showName ? st.prize?.name ?? null : null, slot: shownFace(st.reveal, preview) }, lock: st.lock, height: st.lock === 'location' ? st.height : undefined }}
           onClose={() => setExamine(false)}
         />

@@ -20,6 +20,7 @@ import { Goal } from 'lucide-react'
 import { starSpot, type StarSource } from '../lib/starred'
 import { samePosition, useCyberspace } from '../store/useCyberspace'
 import { useGoal, type Goal as GoalT } from '../store/useGoal'
+import { useRideNow } from '../store/rideScreen'
 import { useDemo } from '../store/useDemo'
 import { StarChip } from './StarChip'
 
@@ -47,7 +48,9 @@ export function GoalButton({ guardRef }: { guardRef?: GuardRef } = {}): JSX.Elem
   const spotKey = useCyberspace((s) => { if (!s.viewing()) return ''; const sp = starSpot(s); return sp ? `${sp.plane}|${sp.input}` : '' })
   const goal = useGoal((s) => s.goal)
   const touring = useDemo((s) => s.active)
-  if (!spotKey || touring) return null
+  // Mid-ride nothing aims you anywhere (store/rideScreen.ts): the goal waits for the landing.
+  const riding = useRideNow()
+  if (!spotKey || touring || riding) return null
   const state = goalButtonState(useCyberspace.getState(), goal)
   if (!state) return null
   const { set } = state

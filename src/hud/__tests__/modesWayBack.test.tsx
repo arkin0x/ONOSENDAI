@@ -72,7 +72,7 @@ import { useWalk } from '../../store/useWalk'
 import { useShards } from '../../store/useShards'
 import { useTerrain } from '../../store/useTerrain'
 import { currentPadMode, hotkeyMode, recall, switchMode, watchLastRing } from '../../store/padMode'
-import { modeRoles, resetModes, setModeOn, updateModes, useModes, type ModeId, type ModeSettings } from '../../store/modeOrder'
+import { useTeachingList, modeRoles, resetModes, setModeOn, updateModes, useModes, type ModeId, type ModeSettings } from '../../store/modeOrder'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { notePadMode, openFreeView, pressView, useViewToggle, viewKey } from '../../store/viewToggle'
 import { following, useFollowView } from '../../store/followView'
@@ -242,11 +242,11 @@ describe('MAIN\'s VIEW button (owner, 2026-12-03: the decluttered layout; store/
     // Where MAIN will not open (the teaching list), V in a VIEW changes nothing.
     switchMode('hop')
     switchMode('view')
-    useNewcomer.setState({ record: { stage: 'newcomer', seen: [] } })
+    useNewcomer.setState({ record: { stage: 'newcomer', seen: [] } }); useTeachingList.setState({ on: true })
     try {
       viewKey(hotkeyMode)
       expect(currentPadMode()).toBe('view')
-    } finally { useNewcomer.setState({ record: { seen: [] } }) }
+    } finally { useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false }) }
   })
 
   it('no VIEWING A COORD / RETURN TO AVATAR chip in any VIEW (owner, 2026-12-03: "it changes the mode")', () => {

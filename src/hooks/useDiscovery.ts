@@ -76,6 +76,9 @@ export function useDiscovery(): void {
   const reqId = useRef(0)
   // The next try of a scan whose read was not whole (lib/readRetry.ts): let go when a new scan starts, TV starts, or the hook goes.
   const retry = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Stops hearing the scan under way, if one is: a new scan, TV, or the hook going.
+  const unhear = useRef<(() => void) | null>(null)
+  const stopHearing = (): void => { unhear.current?.(); unhear.current = null }
   const stopRetry = (): void => { if (retry.current !== null) { clearTimeout(retry.current); retry.current = null } }
   // When the relays last answered for each region you are in, and for which relays (regionsToAsk).
   // The questions asked lately, running or answered, that a scan shares rather than asks again, are kept in
@@ -90,6 +93,7 @@ export function useDiscovery(): void {
   useEffect(() => {
     worker.current = new Worker(new URL('../workers/region.worker.ts', import.meta.url), { type: 'module' })
     return () => {
+      stopHearing()
       worker.current?.terminate()
       worker.current = null
       // The scan below skips a region it has already asked about. A terminated
@@ -117,6 +121,7 @@ export function useDiscovery(): void {
     // forgotten, as a terminated worker's is above: the view TV puts back is
     // scanned again.
     if (tvOn) {
+      stopHearing()
       lastSig.current = null
       answered.current.at.clear()
       forgetRegionAsks()
@@ -128,8 +133,10 @@ export function useDiscovery(): void {
     const sig = regionSignature(anchor.x, anchor.y, anchor.z)
     if (sig === lastSig.current) return
     lastSig.current = sig
-    // A new cube: the last one's tries end here.
+    // A new cube: the last one's tries end here, and its scan is heard no more. Not before the check above: the anchor
+    // set again on the same gibson (VIEW coming home after a hop) used to cut the scan there off, and nothing asked again.
     stopRetry()
+    stopHearing()
 
     const id = ++reqId.current
     const w = worker.current
@@ -450,15 +457,12 @@ export function useDiscovery(): void {
     // appears after the glide instead of stalling the frames it is drawn in
     // (owner, 2026-11-12). Any other move of the anchor scans at once. A scan
     // superseded or stopped while it waited never starts.
-    let listening = false
     afterHop(() => {
       if (id !== reqId.current || worker.current !== w) return
       useShards.getState().setScanning(true)
       w.addEventListener('message', onMessage)
-      listening = true
+      unhear.current = () => w.removeEventListener('message', onMessage)
       w.postMessage(request)
     })
-
-    return () => { if (listening) w.removeEventListener('message', onMessage) }
   }, [anchor, tvOn, guideVersion])
 }

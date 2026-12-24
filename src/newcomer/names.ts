@@ -13,23 +13,15 @@
  * added it lists every row for the owner's approval.
  */
 
-/** Today's word on a button or a label, and what a newcomer sees instead. */
+/**
+ * Today's word on a button or a label, and what a newcomer sees instead. None on the pad: MAIN's and VIEW's buttons read
+ * for a newcomer as they do for everyone, so nothing changes its name as the tutorial ends (2026-12-22; COMMIT as GO,
+ * VIEW as LOOK AROUND and the rest went with the old pad, and GO is MAIN's own button now).
+ */
 export const NEWCOMER_NAMES: Readonly<Record<string, string>> = {
-  // The pad's commit slot (hud/TouchControls.tsx, store/useOffer.ts ACTION_LABEL).
-  COMMIT: 'GO',
-  'HOP TO BOUNDARY': 'GO',
-  SIDESTEP: 'GO',
-  OFFLOAD: 'NEEDS HOSAKA',
-  // The slot beside it.
-  RECALL: 'BACK TO ME',
-  // The publishing switch under them, and the Identity panel's tag.
+  // The publishing switch over the menu button, and the Identity panel's tag.
   LOCAL: 'ON THIS DEVICE',
   LIVE: 'ONLINE',
-  // The mode button's ring (store/padMode.ts).
-  HOP: 'MOVE',
-  VIEW: 'LOOK AROUND',
-  BUILD: 'BUILD',
-  SCAN: 'FIND HIDDEN',
   // The HYPERSPACE panel (hud/HyperspacePanel.tsx).
   BOARD: 'GET ON',
   BOARDING: 'GETTING ON',
@@ -58,12 +50,11 @@ export function say(word: string, newcomer: boolean): string {
 
 /**
  * The button words a tour caption may name, swapped whole in the newcomer
- * view: "Tap COMMIT to move into the box." reads "Tap GO to move into the
- * box." Capitals only, whole words only, so "HOPs" or "commit" in a sentence
- * stay as written (a step whose sentence needs more has its own line in
- * NEWCOMER_CAPTIONS).
+ * view: "Tap BOARD." reads "Tap GET ON." Capitals only, whole words only, so
+ * "board" in a sentence stays as written (a step whose sentence needs more
+ * has its own line in NEWCOMER_CAPTIONS).
  */
-const CAPTION_WORDS = ['COMMIT', 'RECALL', 'BOARD', 'HOP', 'LOCAL', 'LIVE', 'SCAN']
+const CAPTION_WORDS = ['BOARD', 'LOCAL', 'LIVE']
 const CAPTION_RE = new RegExp(`\\b(${CAPTION_WORDS.join('|')})\\b`, 'g')
 
 /** A caption, hint or note with the button words a newcomer sees. Unchanged outside the newcomer view. */
@@ -76,12 +67,8 @@ export function plainText(text: string | undefined, newcomer: boolean): string |
 
 /**
  * Tour lines a newcomer reads in place of the step's own, by step id, where
- * swapping a button word is not enough (the course step's "HOPs").
+ * swapping a button word is not enough.
  */
 export const NEWCOMER_CAPTIONS: Readonly<Record<string, { title?: string; caption?: string; hint?: string }>> = {
-  'to-course': {
-    caption: 'GO moves you a jump at a time, but running and jumping is more fun! See the platform course? Use the arrows to move your cursor onto the target above it.',
-    hint: "The arrows move your cursor. When it's on the target, tap GO.",
-  },
   'earth-board': { title: 'Get on' },
 }

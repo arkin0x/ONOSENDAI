@@ -71,6 +71,13 @@ export interface TutorialStep {
   /** Shown instead of `caption` once the step's `wait` has happened. */
   captionDone?: string
   /**
+   * `caption` and `hint` for a screen fingers can reach (terrain/TerrainDock.tsx touchCapable, the rule that puts the
+   * thumb buttons on screen): the buttons, and no keys. `caption` and `hint` are the mouse and keyboard's. Left out,
+   * both read the same words.
+   */
+  captionFinger?: string
+  hintFinger?: string
+  /**
    * A centered card instead of the top panel, with one button (`go`): the
    * welcome. The card has no SKIP of its own beyond SKIP TUTORIAL, so a
    * modal step never has a `wait` or a `gate` (tested on the script).
@@ -126,17 +133,14 @@ export interface TutorialStep {
    */
   skipTo?: string
   /**
-   * Modes the teaching list lets through while this step is up (it has
-   * TERRAIN off otherwise: store/modeOrder.ts TEACHING_MODES): the blocks
-   * steps open TERRAIN by its key, the mode button and the card's button.
+   * A blocks card (tutorial/terrainRoute.ts inTerrainRoute): MAIN's block tools are what it teaches, gravity is held
+   * off, and DEVELOP is refused. It also let TERRAIN through the retired teaching list (store/modeOrder.ts
+   * useTeachingList).
    */
   allows?: Array<'terrain'>
   /**
-   * Past the basics (the choices, every route, the last word; owner, 2026-12-08): MAIN (TERRAIN, with the hotbar and
-   * PLACE) is let through as `allows` lets it, and kept. The pad stays the tour's (TERRAIN_TEACHING_MODES): the whole
-   * MAIN and VIEW layout, keys and watchers with it, comes with the tour's move onto MAIN and VIEW (plan tour-main-view). Not a blocks card: no
-   * gravity held, no DEVELOP refused (tutorial/terrainRoute.ts inTerrainRoute reads `allows` only). Leaving for a
-   * step with neither (BACK to the workshop) shuts TERRAIN, as leaving the blocks cards does.
+   * Past the basics (the choices, every route, the last word; owner, 2026-12-08). Read only by the retired teaching
+   * list (store/modeOrder.ts terrainTaught), which let MAIN through on these; every step has MAIN now.
    */
   onMain?: true
   /** The one-line instruction shown while waiting. */
@@ -147,7 +151,7 @@ export interface TutorialStep {
   aim?: DemoStep['aim']
   /**
    * The step needs WALK: shown while not walking (a reload, which never
-   * keeps WALK; the lit WALK or the dim mode button; leaving WALK mid-run), the tutorial goes back to the
+   * keeps WALK; leaving WALK mid-run), the tutorial goes back to the
    * step with this id instead. Passed by SKIP on that step, the steps that
    * need WALK are passed over too.
    */

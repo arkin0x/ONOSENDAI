@@ -29,6 +29,7 @@ import { mount, type Host, type Mounted } from '../../test/elementRoot'
 import { ViewMenu } from '../ViewMenu'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useNewcomer } from '../../newcomer/useNewcomer'
+import { useTeachingList } from '../../store/modeOrder'
 
 ;(globalThis as { window?: unknown }).window ??= globalThis
 
@@ -39,7 +40,7 @@ const press = (h: Host): void => { (h.props.onPointerDown as (e: unknown) => voi
 const realViewing = useCyberspace.getState().viewing
 afterEach(() => {
   useCyberspace.setState({ viewing: realViewing } as never)
-  useNewcomer.setState({ record: { seen: [] } })
+  useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false })
   calls.placing = 0
   calls.closed = 0
   calls.modes = []
@@ -60,7 +61,7 @@ describe('the view menu in VIEW', () => {
   })
 
   it('on the teaching list: BUILD, as before', async () => {
-    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }); useTeachingList.setState({ on: true })
     useCyberspace.setState({ viewing: () => true } as never)
     const m = await mount(<ViewMenu onClose={() => {}} />)
     const b = buildBtn(m)!

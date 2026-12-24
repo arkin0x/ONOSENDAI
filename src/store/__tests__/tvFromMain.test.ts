@@ -83,7 +83,7 @@ import { useDemo } from '../useDemo'
 import { useTutorial } from '../useTutorial'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { currentPadMode } from '../padMode'
-import { customModesApply } from '../modeOrder'
+import { useTeachingList, customModesApply } from '../modeOrder'
 import { hopInProgress, strandedInHop, watchMainOrView } from '../mainOrView'
 import { NEXT_START_KEY, TV_FOCUS_LABEL, setTvAsk, tvBlocked, useTv } from '../useTv'
 import { useHopHold } from '../hopHold'
@@ -148,7 +148,7 @@ beforeEach(() => {
   setTvAsk(ask)
   // MAIN closing as useTerrain `exit` closes it, at once: TERRAIN off, the walk ended (its own exit), the zoom kept.
   useTerrain.setState({ exit: async () => { useTerrain.setState({ active: false }); useWalk.getState().exit() } })
-  useNewcomer.setState({ record: { seen: [] } })
+  useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false })
   useTutorial.setState({ active: false })
   useDemo.setState({ active: false })
   useShards.setState({ pending: null, deployStatus: 'idle' })
@@ -301,16 +301,14 @@ describe('TV from VIEW', () => {
 })
 
 describe('unchanged', () => {
-  it('the teaching list keeps WALK and a tour step\'s TERRAIN blocked, and /demo blocks TV', () => {
-    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+  it('the teaching list keeps WALK and TERRAIN blocked, and /demo blocks TV', () => {
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }); useTeachingList.setState({ on: true })
     useCyberspace.setState({ walking: true })
     expect(tvBlocked()).toBe('Not during WALK')
-    useNewcomer.setState({ record: { seen: [] } })
-    useTutorial.setState({ active: true })
     inMain()
     expect(tvBlocked()).toBe('Not during WALK')
     expect(useTv.getState().start()).toBe(false)
-    useTutorial.setState({ active: false })
+    useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false })
     useTerrain.setState({ active: false })
     useCyberspace.setState({ walking: false })
     useDemo.setState({ active: true })
@@ -333,10 +331,10 @@ describe('unchanged', () => {
   })
 
   it('a newcomer\'s TV stays on the teaching list it was on; past the tour TV no longer moves the list', () => {
-    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }); useTeachingList.setState({ on: true })
     useTv.setState({ on: true })
     expect(customModesApply()).toBe(false)
-    useNewcomer.setState({ record: { seen: [] } })
+    useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false })
     expect(customModesApply()).toBe(true)
     useTv.setState({ on: false })
   })

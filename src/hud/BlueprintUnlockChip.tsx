@@ -72,6 +72,8 @@ import { useTerrain } from '../store/useTerrain'
 import { useBagOpen } from '../terrain/bagOpen'
 import { foundWords, useBlueprints } from '../store/useBlueprints'
 import { useCyberspace } from '../store/useCyberspace'
+import { useTutorial } from '../store/useTutorial'
+import { useNewcomerView } from '../newcomer/useNewcomer'
 import { closeBagByHand, openBagOn } from '../terrain/openBag'
 import { CardPrizeCorner } from '../terrain/PrizeIcon'
 import { BlueprintModel } from './blueprint/BlueprintModel'
@@ -271,9 +273,12 @@ export function useBlueprintUnlockWatch(): void {
   // The catch-up, once for this identity on this device, in normal play: not the tour, /demo or the newcomer view.
   const loadedFor = useBlueprints((s) => s.loadedFor)
   const demo = useDemo((d) => d.active)
+  const touring = useTutorial((t) => t.active)
+  const newcomer = useNewcomerView()
+  const quiet = demo || touring || newcomer || !keyed
   useEffect(() => {
-    if (me && loadedFor === me && keyed && !demo) runBlueprintCatchUp(me, useBlueprints.getState().cards, (c) => foundWords(recordTitle(c.record)))
-  }, [me, loadedFor, keyed, demo])
+    if (me && loadedFor === me && !quiet) runBlueprintCatchUp(me, useBlueprints.getState().cards, (c) => foundWords(recordTitle(c.record)))
+  }, [me, loadedFor, quiet])
   const close = useCallback(() => { closeBagOpenedByChip() }, [])
   useCloseByKey(stillThat && keyed, close)
 }
@@ -421,7 +426,7 @@ function UnlockPlate({ unlock, card, views, names, size }: { unlock: BlueprintUn
   const at = reduced ? REVEAL_STEPS : step
   const thumb = itemChamfer(card)
   const px = CARD_THUMB[size] ?? THUMB_PX
-  // Live: the keycap comes and goes with the key (the tour, /demo, the newcomer view).
+  // Live: the keycap comes and goes with the key (store/modeOrder.ts).
   const keyed = useCustomModesApply()
   return (
     <div className={`bp-unlock${size > 0 ? ' bp-unlock--small' : ''}${revealing && !reduced ? ' is-revealing' : ''}`} style={thumb.style} {...hands} data-unlock={unlock.rowKey} data-item={thumb.item || undefined} data-mark={thumb.mark ?? undefined} data-many={many || undefined}>

@@ -113,14 +113,15 @@ describe('one press sets the destination', () => {
 
   it('on the teaching list the cursor lines up at your head, HOP\'s way, as before', async () => {
     const { useNewcomer } = await import('../../newcomer/useNewcomer')
-    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+    const { useTeachingList } = await import('../modeOrder')
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }); useTeachingList.setState({ on: true })
     try {
       synced()
       useGoal.getState().planTo(target(), 0, 'There')
       expect(useCyberspace.getState().cursor).toEqual(target())
       expect(useCyberspace.getState().focus).toBeNull()
     } finally {
-      useNewcomer.setState({ record: { seen: [] } })
+      useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false })
     }
   })
 

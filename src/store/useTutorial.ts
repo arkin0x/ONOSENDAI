@@ -327,7 +327,7 @@ interface TutorialState {
   /**
    * What the step on screen points at instead of its scene's `highlight`, a
    * CSS selector, or null for the scene's own; cleared on every step change.
-   * The course step points at the pad's arrows, then at COMMIT once the
+   * The course step points at NUDGE and its arrows, then at HOP HERE once the
    * cursor is on its target (tutorial/director.ts to-course; owner, 2026-11-13).
    */
   stepHighlight: string | null

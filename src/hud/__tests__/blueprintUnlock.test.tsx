@@ -55,6 +55,7 @@ import { useDemo } from '../../store/useDemo'
 import { useItemsSeen } from '../../store/useItemsSeen'
 import { useShards } from '../../store/useShards'
 import { useTutorial } from '../../store/useTutorial'
+import { useTeachingList } from '../../store/modeOrder'
 import { clearShardOffer, offerShard, useShardOffer } from '../shardOffer'
 import { PortalChip } from '../PortalChip'
 import { usePortals } from '../../store/usePortals'
@@ -612,7 +613,7 @@ describe('the NEW BLUEPRINT chip', () => {
     useShards.setState({ secretByEvent: was.secretByEvent, selectSecret: was.selectSecret })
   })
 
-  it('the keycap follows the modes live: printed while the key is the offer\'s, gone while the tour runs', async () => {
+  it('the keycap follows the modes live: printed while the key is the offer\'s, the tutorial\'s too, gone on the teaching list', async () => {
     const pk = fresh()
     await as(pk)
     await grantCompilerIfDue(pk, { [FERROVEIN]: 1 }, draw)
@@ -620,14 +621,18 @@ describe('the NEW BLUEPRINT chip', () => {
     useDemo.setState({ active: true })
     const m = await mount(createElement(Stack))
     expect(textOf(keycap(m)!)).toBe('Y')
-    // The tour running: Y is WALK's on the teaching list, so no keycap, with no remount.
+    // The tutorial running: the same keys (2026-12-22).
     useDemo.setState({ active: false })
     useTutorial.setState({ active: true })
     await settled()
+    expect(textOf(keycap(m)!)).toBe('Y')
+    useTutorial.setState({ active: false })
+    // Y is WALK's on the teaching list, so no keycap, with no remount.
+    useTeachingList.setState({ on: true })
+    await settled()
     expect(chip(m)).toBeDefined()
     expect(keycap(m)).toBeUndefined()
-    useTutorial.setState({ active: false })
-    useDemo.setState({ active: true })
+    useTeachingList.setState({ on: false })
     await settled()
     expect(textOf(keycap(m)!)).toBe('Y')
     await m.unmount()

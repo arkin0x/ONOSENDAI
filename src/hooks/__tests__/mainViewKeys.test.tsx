@@ -63,7 +63,7 @@ import { useTv } from '../../store/useTv'
 import { useWorkshop } from '../../store/useWorkshop'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { currentPadMode, enterTerrainMode, switchMode } from '../../store/padMode'
-import { MAIN_VIEW_MODES, customModesApply, effectiveModes, resetModes } from '../../store/modeOrder'
+import { useTeachingList, MAIN_VIEW_MODES, customModesApply, effectiveModes, resetModes } from '../../store/modeOrder'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { useToast } from '../../store/useToast'
 import { openFreeView, pressView, toggleScanVisor } from '../../store/viewToggle'
@@ -124,6 +124,7 @@ beforeEach(async () => {
   useScan.getState().exit()
   S().clearFocus()
   useTutorial.setState({ active: false })
+  useTeachingList.setState({ on: false })
   useTv.setState({ on: false })
   useWorkshop.setState({ open: false })
   useNewcomer.setState({ record: { seen: [] } })
@@ -263,6 +264,28 @@ describe('Space held in VIEW: HOP HERE (owner, 2026-12-15: "Instead of Enter for
     useChat.setState({ open: false })
   })
 
+  it('Enter does nothing while the tutorial has not brought the CHAT in yet, and opens it once it has', () => {
+    inMain()
+    const { pubkey, record } = useNewcomer.getState()
+    const me = S().identity.pubkey
+    useChat.setState({ open: false, draft: '' })
+    useTutorial.setState({ active: true, pubkey: me })
+    try {
+      useNewcomer.setState({ pubkey: me, record: { stage: 'newcomer', seen: ['welcome', 'box'] } })
+      expect(press('Enter').defaultPrevented).toBe(false)
+      fire('keyup', 'Enter')
+      expect(useChat.getState().open).toBe(false)
+      useNewcomer.setState({ record: { stage: 'newcomer', seen: ['welcome', 'box', 'choice'] } })
+      press('Enter')
+      fire('keyup', 'Enter')
+      expect(useChat.getState().open).toBe(true)
+    } finally {
+      useChat.setState({ open: false })
+      useTutorial.setState({ active: false, pubkey: null })
+      useNewcomer.setState({ pubkey, record })
+    }
+  })
+
   it('Enter toggles the CHAT: open with nothing typed (the caret out of its line), Enter folds it; with a line typed it stays open (owner, 2026-12-16)', () => {
     inMain()
     useChat.setState({ open: false, draft: '' })
@@ -289,8 +312,8 @@ describe('Space held in VIEW: HOP HERE (owner, 2026-12-15: "Instead of Enter for
     expect(S().cursor).not.toEqual(from)
   })
 
-  it('in the tour\'s VIEW Enter is still HOP HERE\'s hold, and Space still flies forward', () => {
-    useTutorial.setState({ active: true })
+  it('on the teaching list Enter is still HOP HERE\'s hold, and Space still flies forward', () => {
+    useTeachingList.setState({ on: true })
     try {
       S().viewHere()
       S().moveCursor(moveDirection(S().axes(), 'right'))
@@ -304,7 +327,7 @@ describe('Space held in VIEW: HOP HERE (owner, 2026-12-15: "Instead of Enter for
       expect(useHopHold.getState().phase).toBeNull()
       expect(useViewFly.getState().key).toBe(1)
       fire('keyup', 'Space')
-    } finally { useTutorial.setState({ active: false }) }
+    } finally { useTeachingList.setState({ on: false }) }
   })
 
   it('nothing while a dialog or sheet is over the scene, or under NO HUD (review of #1093)', () => {
@@ -503,8 +526,8 @@ describe('Space held in VIEW: HOP HERE (owner, 2026-12-15: "Instead of Enter for
     fire('keyup', 'ShiftLeft')
   })
 
-  it('in the tour\'s VIEW, W held then Shift flies back too: Shift with W A S D no longer rotates (owner, 2026-12-01: the arrows do)', () => {
-    useTutorial.setState({ active: true })
+  it('on the teaching list, W held then Shift flies back too: Shift with W A S D no longer rotates (owner, 2026-12-01: the arrows do)', () => {
+    useTeachingList.setState({ on: true })
     try {
       S().viewHere()
       press('KeyW')
@@ -515,11 +538,11 @@ describe('Space held in VIEW: HOP HERE (owner, 2026-12-15: "Instead of Enter for
       fire('keydown', 'ShiftLeft', false, true)
       expect(useViewFly.getState().key).toBe(-1)
       fire('keyup', 'ShiftLeft')
-    } finally { useTutorial.setState({ active: false }) }
+    } finally { useTeachingList.setState({ on: false }) }
   })
 
-  it('in the tour\'s VIEW Shift still flies back and Space forward, as taught', () => {
-    useTutorial.setState({ active: true })
+  it('on the teaching list Shift still flies back and Space forward', () => {
+    useTeachingList.setState({ on: true })
     try {
       S().viewHere()
       fire('keydown', 'ShiftLeft', false, true)
@@ -530,7 +553,7 @@ describe('Space held in VIEW: HOP HERE (owner, 2026-12-15: "Instead of Enter for
       expect(useViewFly.getState().key).toBe(1)
       fire('keyup', 'Space')
       expect(useViewFly.getState().key).toBe(0)
-    } finally { useTutorial.setState({ active: false }) }
+    } finally { useTeachingList.setState({ on: false }) }
   })
 
   it('Shift+Space under a dialog, or on your avatar, sends nothing', async () => {
@@ -1107,8 +1130,8 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, R, F and C fl
     }
   })
 
-  it('in the tour\'s VIEW R and F are still FAR and NEAR, a cell at a time', () => {
-    useTutorial.setState({ active: true })
+  it('on the teaching list R and F are still FAR and NEAR, a cell at a time', () => {
+    useTeachingList.setState({ on: true })
     try {
       S().viewHere()
       for (const [code, name] of [['KeyR', 'away'], ['KeyF', 'toward']] as const) {
@@ -1118,7 +1141,7 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, R, F and C fl
         expect(S().cursor[d.axis] - from[d.axis], code).toBe(BigInt(d.dir) * (1n << BigInt(S().scaleExp)))
         expect(fly().vert, code).toBe(0)
       }
-    } finally { useTutorial.setState({ active: false }) }
+    } finally { useTeachingList.setState({ on: false }) }
   })
 
   it('the arrow keys step the cursor on screen, NUDGE open or shut, and never fly', () => {
@@ -1800,8 +1823,8 @@ describe('Y opens the OPEN chip\'s shard past the tour (owner, 2026-12-14: "let\
     expect(currentPadMode()).toBe('terrain')
   })
 
-  it('on the teaching list Y is not the chip\'s: the tour keeps its own Y', async () => {
-    useTutorial.setState({ active: true })
+  it('on the teaching list Y is not the chip\'s', async () => {
+    useTeachingList.setState({ on: true })
     expect(customModesApply()).toBe(false)
     await offer('tower', 'Tower')
     const stop = terrainKeys(window as unknown as EventTarget)
@@ -1927,7 +1950,7 @@ describe('Y uses the portal you stand in, as USE does (owner, 2026-12-17: "need 
     fire('keyup', 'KeyY')
   })
 
-  it('never from a field with the caret, never with Ctrl, Cmd or Alt held, and the tour keeps its own Y', async () => {
+  it('never from a field with the caret, never with Ctrl, Cmd or Alt held, and the teaching list keeps its own Y', async () => {
     inMain()
     await offerPortal()
     const stop = terrainKeys(window as unknown as EventTarget)
@@ -1939,7 +1962,7 @@ describe('Y uses the portal you stand in, as USE does (owner, 2026-12-17: "need 
     keyWith('KeyY', { field: true })
     keyWith('KeyY', { ctrlKey: true })
     expect(used).toEqual([])
-    useTutorial.setState({ active: true })
+    useTeachingList.setState({ on: true })
     expect(customModesApply()).toBe(false)
     const stop2 = terrainKeys(window as unknown as EventTarget)
     try { press('KeyY'); fire('keyup', 'KeyY') } finally { stop2() }

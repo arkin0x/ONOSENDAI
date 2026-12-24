@@ -12,24 +12,19 @@
  *
  *   0. to-chunk       a hop into the dig chunk (tutorial/layout.ts digChunk,
  *                     tutorial/director.ts): never the course's own chunks;
- *   1. open-terrain   the block tools on (the card's button, T, or the mode
- *                     button);
+ *   1. open-terrain   back to MAIN, which has the block tools (the lit VIEW);
  *   2. survey         a chunk surveyed, or the ground here surveyed already
  *                     (by you before, or by someone else), which the next
  *                     card then says;
  *   3. mine           BLOCKS mined;
  *   4. place-blocks   BLOCKS placed, counted on the card, with a word to pick
  *                     another block or mine more when the hand is empty;
- *   5. back-to-course one COMMIT back to the plot by the course
- *                     (tutorial/director.ts aim-plot), and on to WALK.
+ *   5. back-to-course one held HOP HERE back to the plot by the course
+ *                     (tutorial/mainView.ts view-aim-plot), and on to WALK.
  *
- * TERRAIN is off in the teaching list, so cards 1 to 4 let it through
- * (TutorialStep `allows`: store/modeOrder.ts terrainTaught). Cards 2 to 4
- * need it open: shown with it shut (a reload resumes on the card itself,
- * `resumes`; T or Esc mid-way), the run goes back to card 1, and on to the
- * card it was on once TERRAIN opens. Leaving the four cards (on to the course,
- * BACK, a restart) shuts TERRAIN, so the next card starts from the pad it
- * knows.
+ * Cards 2 to 4 need MAIN (the store calls it TERRAIN): shown with it shut (a
+ * reload resumes on the card itself, `resumes`; GO or V into VIEW mid-way),
+ * the run goes back to card 1, and on to the card it was on once MAIN is back.
  *
  * While the run is up, no chunk that holds the tutorial's footprint can be
  * surveyed or developed (store/useTerrain.ts guardClaims): a survey there
@@ -41,12 +36,16 @@
 
 import { onTutorialLifecycle, registerTutorialEffect, registerTutorialWatcher, tutorialRunFor, useTutorial } from '../store/useTutorial'
 import { guardClaims, hereSurveyedBy, terrainSession, useTerrain } from '../store/useTerrain'
-import { enterTerrainMode, leaveTerrain } from '../store/padMode'
 import { parseChunkKey } from '../lib/terrain/coords'
+import { CORE_BLOCK } from '../lib/gravityWell/wellRules'
 import { useCyberspace } from '../store/useCyberspace'
 import { useWalk } from '../store/useWalk'
 import { loadGravity } from '../store/walkGravity'
 import { OPEN_TERRAIN, TERRAIN_BLOCKS, TO_CHUNK } from './script'
+import { CROSS, MINE_KEY } from './controls'
+import { saysOwnEyes, sayViewNext, whenOwnEyes } from './mainView'
+import { useFollowView } from '../store/followView'
+import { touchCapable } from '../terrain/TerrainDock'
 import type { TutorialStep } from './types'
 import { digChunk, holdsTutorial, inDigChunk } from './layout'
 import { useTutorialStage } from './director'
@@ -54,15 +53,19 @@ import { useTutorialStage } from './director'
 /** How many blocks the mine and place cards ask for. */
 export const BLOCKS = TERRAIN_BLOCKS
 
-/** The mine card's line when the survey card found the ground surveyed already. */
-export const ALREADY_NOTE: Readonly<Record<'you' | 'someone', string>> = {
-  you: `You surveyed the ground here before. Tap or click a block to mine it (Q). Mine ${BLOCKS}.`,
-  someone: `Someone already surveyed the ground here. Tap or click a block to mine it (Q). Mine ${BLOCKS}.`,
+/** The mine card's line when the survey card found the ground surveyed already, in a finger's words or a mouse and keyboard's. */
+export function alreadyNote(by: 'you' | 'someone', touch: boolean = touchCapable()): string {
+  const who = by === 'you' ? 'You surveyed the ground here before.' : 'Someone already surveyed the ground here.'
+  return `${who} ${touch ? 'Tap a block to mine it.' : `Click a block to mine it (or ${MINE_KEY}).`} Mine ${BLOCKS}.`
 }
 
 /** The place card's lines while the hand is empty. */
-export const OUT_OF_BLOCKS = 'Out of blocks: mine a few more (Q).'
-export const PICK_A_BLOCK = 'Pick a block from the hotbar (1 to 9).'
+export function outOfBlocks(touch: boolean = touchCapable()): string {
+  return touch ? 'Out of blocks: mine a few more.' : `Out of blocks: mine a few more (${MINE_KEY}).`
+}
+export function pickABlock(touch: boolean = touchCapable()): string {
+  return touch ? 'Pick a block from the hotbar.' : 'Pick a block from the hotbar (1 to 9).'
+}
 export const minedNote = (n: number): string => `${n} of ${BLOCKS} mined.`
 export const placedNote = (n: number): string => `${n} of ${BLOCKS} placed.`
 
@@ -86,36 +89,27 @@ export function inTerrainRoute(step: TutorialStep | undefined): boolean {
   return step?.allows?.includes('terrain') ?? false
 }
 
-/** Whether a step lets TERRAIN through at all: a blocks card, or MAIN past the basics (TutorialStep `onMain`). */
-function letsTerrain(step: TutorialStep | undefined): boolean {
-  return inTerrainRoute(step) || step?.onMain === true
-}
+type Hand = { hotbar: readonly number[]; counts: Readonly<Record<number, number>>; slot: number }
+/** Whether a slot holds a block PLACE sets down. Singularity cores are carried as blocks are, but PLACE opens the GRAVITY WELL card for them. */
+const carries = (inv: Hand, i: number): boolean => { const id = inv.hotbar[i]; return !!id && id !== CORE_BLOCK && (inv.counts[id] ?? 0) > 0 }
 
 /** The hotbar slot to pick: the one in hand when it holds a block, else the first that does; -1 for none. */
-export function slotToPick(inv: { hotbar: readonly number[]; counts: Readonly<Record<number, number>>; slot: number }): number {
-  const carries = (i: number): boolean => { const id = inv.hotbar[i]; return !!id && (inv.counts[id] ?? 0) > 0 }
-  if (carries(inv.slot)) return inv.slot
-  return inv.hotbar.findIndex((_, i) => carries(i))
+export function slotToPick(inv: Hand): number {
+  return carries(inv, inv.slot) ? inv.slot : inv.hotbar.findIndex((_, i) => carries(inv, i))
 }
 
 /** The block in hand is one carried. */
 function holding(): boolean {
   const inv = useTerrain.getState().inventory
-  const id = inv.hotbar[inv.slot]
-  return !!id && (inv.counts[id] ?? 0) > 0
+  return carries(inv, inv.slot)
 }
 
 const tally = (): ReturnType<typeof useTerrain.getState>['tally'] => useTerrain.getState().tally
 
 // --- what each card waits for -------------------------------------------------------------------------------
 
-registerTutorialWatcher('terrain-open', (onDone) => {
-  let fired = false
-  const check = (): void => { if (!fired && useTerrain.getState().active) { fired = true; onDone() } }
-  const off = useTerrain.subscribe(check)
-  check()
-  return off
-})
+// Through your own eyes: behind you the tools rest (store/followView.ts).
+registerTutorialWatcher('terrain-open', whenOwnEyes)
 
 /**
  * A survey since the card came up, or the chunk you stand in surveyed
@@ -178,9 +172,6 @@ registerTutorialWatcher('terrain-place', countWatcher('placed', BLOCKS))
 
 // --- what each card does while it is up ----------------------------------------------------------------------
 
-/** The card's button: the pad's own way into TERRAIN (store/padMode.ts), which says why when it cannot. */
-registerTutorialEffect('open-terrain', () => { enterTerrainMode() })
-
 /** The step on screen, and whether it still is. */
 function stepUp(): { index: number; id: string | undefined; still: () => boolean } {
   const t = useTutorial.getState()
@@ -219,13 +210,14 @@ registerTutorialEffect('terrain-open-step', () => {
   const { still } = stepUp()
   if (awayFromDig()) { hopBack(still); return }
   const onward = (): void => {
-    if (!returnTo || !useTerrain.getState().active || !still()) return
+    if (!returnTo || !still()) return
     const to = returnTo
     returnTo = null
     queueMicrotask(() => { if (still()) useTutorial.getState().goTo(to) })
   }
-  onward()
-  return useTerrain.subscribe((s, prev) => { if (s.active !== prev.active) onward() })
+  const offSay = sayViewNext()
+  const offMain = whenOwnEyes(onward)
+  return () => { offSay(); offMain() }
 })
 
 /**
@@ -253,30 +245,38 @@ registerTutorialEffect('terrain-step', () => {
   back()
   const offs: Array<() => void> = [useTerrain.subscribe((s, prev) => { if (prev.active && !s.active) back() })]
 
+  if (step?.wait === 'terrain-survey') {
+    const say = (): void => { if (!saysOwnEyes(index)) useTutorial.getState().noteStep(index, null) }
+    say()
+    offs.push(useFollowView.subscribe(say))
+  }
+
   if (step?.wait === 'terrain-mine') {
     const before = tally().mined
     const say = (): void => {
+      if (saysOwnEyes(index)) return
       const n = Math.min(BLOCKS, tally().mined - before)
-      useTutorial.getState().noteStep(index, n > 0 ? minedNote(n) : alreadyBy ? ALREADY_NOTE[alreadyBy] : null)
+      useTutorial.getState().noteStep(index, n > 0 ? minedNote(n) : alreadyBy ? alreadyNote(alreadyBy) : null)
     }
     say()
-    offs.push(useTerrain.subscribe((s, prev) => { if (s.tally !== prev.tally) say() }))
+    offs.push(useTerrain.subscribe((s, prev) => { if (s.tally !== prev.tally) say() }), useFollowView.subscribe(say))
   }
 
   if (step?.wait === 'terrain-place') {
     const before = tally().placed
     const say = (): void => {
+      if (saysOwnEyes(index)) return
       const n = Math.min(BLOCKS, tally().placed - before)
       const at = slotToPick(useTerrain.getState().inventory)
       const empty = !holding()
       // How many so far, and what to do when the hand is empty: pick another kind, or mine more.
-      const lines = [n > 0 ? placedNote(n) : null, empty ? (at >= 0 ? PICK_A_BLOCK : OUT_OF_BLOCKS) : null].filter((l): l is string => l !== null)
+      const lines = [n > 0 ? placedNote(n) : null, empty ? (at >= 0 ? pickABlock() : outOfBlocks()) : null].filter((l): l is string => l !== null)
       useTutorial.getState().noteStep(index, lines.length ? lines.join(' ') : null)
       // The slot to pick glows while the hand is empty; the scene's own (PLACE) otherwise.
-      useTutorial.getState().highlightStep(index, empty ? (at >= 0 ? `.terrain-hotbar > .terrain-slot:nth-child(${at + 1})` : '.terrain-crosshair') : null)
+      useTutorial.getState().highlightStep(index, empty ? (at >= 0 ? `.terrain-hotbar > .terrain-slot:nth-child(${at + 1})` : CROSS) : null)
     }
     say()
-    offs.push(useTerrain.subscribe((s, prev) => { if (s.tally !== prev.tally || s.inventory !== prev.inventory) say() }))
+    offs.push(useTerrain.subscribe((s, prev) => { if (s.tally !== prev.tally || s.inventory !== prev.inventory) say() }), useFollowView.subscribe(say))
   }
 
   return () => { for (const off of offs) off() }
@@ -292,9 +292,8 @@ onTutorialLifecycle({
 
 /**
  * Off the cards while the run goes on (on to the course, BACK, a restart):
- * TERRAIN shuts, so the next card starts from the pad it knows, and where the
- * cards were is forgotten. Ending the run leaves TERRAIN as it is: the player
- * has the whole pad then.
+ * where the cards were is forgotten. MAIN stays or goes as the next step's home
+ * says (TutorialStep `home`), and ending the run leaves it as it is.
  */
 useTutorial.subscribe((s, prev) => {
   const was = prev.active ? prev.script.steps[prev.index] : undefined
@@ -302,8 +301,6 @@ useTutorial.subscribe((s, prev) => {
   if (was === now) return
   // The hop out, sent to from a card (awayFromDig), keeps where the cards were.
   if (!inTerrainRoute(now) && !(now?.id === TO_CHUNK.id && inTerrainRoute(was))) { returnTo = null; alreadyBy = null }
-  // Off the cards that let TERRAIN through (the blocks cards, or MAIN past the basics) onto one that does not: TERRAIN shuts.
-  if (s.active && letsTerrain(was) && !letsTerrain(now) && useTerrain.getState().active) leaveTerrain()
   holdGravity(holdsGravity(now))
 })
 

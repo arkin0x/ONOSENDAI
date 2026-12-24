@@ -22,6 +22,7 @@ import { coordToHex, findLcaHeight, terrainK, xyzToCoord, type Plane } from 'cyb
 const positionHexOf = (p: Position, plane: Plane): string => coordToHex(xyzToCoord(p.x, p.y, p.z, plane))
 import type { ProofResponse } from '../workers/proof.worker'
 import type { VerifyRequest, VerifyResponse } from '../workers/verify.worker'
+import { readBoughtAt, type BoughtAt } from './paidHead'
 import { cloudHopShape, verifyCloud, type CloudMove } from './cloudVerify'
 import {
   HosakaError,
@@ -175,6 +176,8 @@ export interface PendingCloudJob {
    * CONTINUE after a declined signature) takes the cubes up as runCloud does.
    */
   keysPending?: true
+  /** Where prevEventId stands in its chain, so that whether it has lost its place can be told without it (lib/paidHead.ts). Absent on a record of a build before 2026-12-24. */
+  boughtAt?: BoughtAt
 }
 
 export interface PendingRide {
@@ -293,6 +296,7 @@ export function loadCloudJob(pubkey: string): PendingCloudJob | null {
     if (!r.from || !r.to || (r.plane !== 0 && r.plane !== 1)) return null
     // A round trip through BigInt proves the positions are integers.
     positionFromWire(r.from); positionFromWire(r.to)
+    const bought = readBoughtAt(r.boughtAt)
     return {
       version: 1,
       jobId: r.jobId,
@@ -315,6 +319,7 @@ export function loadCloudJob(pubkey: string): PendingCloudJob | null {
       ...(typeof r.computingAt === 'number' && Number.isFinite(r.computingAt) ? { computingAt: r.computingAt } : {}),
       ...(ride ? { ride } : {}),
       ...(r.keysPending === true && r.action === 'hop' ? { keysPending: true as const } : {}),
+      ...(bought ? { boughtAt: bought } : {}),
     }
   } catch {
     return null

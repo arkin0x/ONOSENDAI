@@ -18,6 +18,10 @@
  * nearest clear place instead, and only with no room there at its small size: hud/cardPlace.ts. With no room even
  * then it waits, its moment unplayed.
  *
+ * NOT UNDER THE TUTORIAL'S CARD (2026-12-22). While that card is up (store/useTutorial.ts tutorialCardUp) no chip is drawn:
+ * it stood over the course and the chest the steps point at. What is earned meanwhile waits, its moment unplayed, for
+ * the card to finish, be skipped, closed or folded; the bag has the card, marked NEW, all along.
+ *
  * THE MOMENT, once, the first time it is on screen, about a second and a half (lib/blueprint/unlockReveal.ts): the
  * picture starts as smoke, the game's own word for a block not known yet, and its blocks come out of it layer by
  * layer; a light crosses the plate, its line flares white and a glow breathes out once; five soft ticks and a bell
@@ -72,12 +76,15 @@ import { useTerrain } from '../store/useTerrain'
 import { useBagOpen } from '../terrain/bagOpen'
 import { foundWords, useBlueprints } from '../store/useBlueprints'
 import { useCyberspace } from '../store/useCyberspace'
+import { tutorialCardUp, useTutorial } from '../store/useTutorial'
+import { useNewcomerView } from '../newcomer/useNewcomer'
 import { closeBagByHand, openBagOn } from '../terrain/openBag'
 import { CardPrizeCorner } from '../terrain/PrizeIcon'
 import { BlueprintModel } from './blueprint/BlueprintModel'
 import { BlueprintExamine, ItemTab, cardViews, itemChamfer, type CardViews } from './blueprint/BlueprintsModal'
 import { SHARD_OFFER_KEY, isShardOfferKey } from './shardOffer'
 import { CARD_SIZES, useCardPlace } from './cardPlace'
+import { useFinishChestHold } from './useFinishChestHold'
 import { lendUnlockOpener, noteUnlockChipShown, openOfferedByKey } from './blueprintUnlockKey'
 import { Chamfer, THUMB_PX } from './ui/Chamfer'
 
@@ -271,9 +278,12 @@ export function useBlueprintUnlockWatch(): void {
   // The catch-up, once for this identity on this device, in normal play: not the tour, /demo or the newcomer view.
   const loadedFor = useBlueprints((s) => s.loadedFor)
   const demo = useDemo((d) => d.active)
+  const touring = useTutorial((t) => t.active)
+  const newcomer = useNewcomerView()
+  const quiet = demo || touring || newcomer || !keyed
   useEffect(() => {
-    if (me && loadedFor === me && keyed && !demo) runBlueprintCatchUp(me, useBlueprints.getState().cards, (c) => foundWords(recordTitle(c.record)))
-  }, [me, loadedFor, keyed, demo])
+    if (me && loadedFor === me && !quiet) runBlueprintCatchUp(me, useBlueprints.getState().cards, (c) => foundWords(recordTitle(c.record)))
+  }, [me, loadedFor, quiet])
   const close = useCallback(() => { closeBagOpenedByChip() }, [])
   useCloseByKey(stillThat && keyed, close)
 }
@@ -298,7 +308,11 @@ export function BlueprintUnlockLine(): JSX.Element {
   // A dialog up (the chest a card was just taken from, EXAMINE, the bag): the chip waits under none of them, so its
   // moment plays where it is seen, once the dialog is closed.
   const modal = useModalUp()
-  const now = modal || (sheet && tab === 'blueprints') ? null : unlockOnScreen(queue, me, cards, seen)
+  // The tutorial's card up: its steps point into the scene, so the chip waits the same way, until that card is folded or gone.
+  const guided = useTutorial(tutorialCardUp)
+  // The tutorial's finish chest, near and not opened: it is there to be tapped, so nothing comes up beside it yet.
+  const chest = useFinishChestHold()
+  const now = modal || guided || chest || (sheet && tab === 'blueprints') ? null : unlockOnScreen(queue, me, cards, seen)
   const key = now?.unlock.rowKey ?? null
   // The chip drawn: nothing is put ahead of it in the queue, even before its moment has played (store/blueprintUnlock.ts orderQueue).
   useLayoutEffect(() => { noteUnlockOnScreen(key); return () => noteUnlockOnScreen(null) }, [key])
@@ -421,7 +435,7 @@ function UnlockPlate({ unlock, card, views, names, size }: { unlock: BlueprintUn
   const at = reduced ? REVEAL_STEPS : step
   const thumb = itemChamfer(card)
   const px = CARD_THUMB[size] ?? THUMB_PX
-  // Live: the keycap comes and goes with the key (the tour, /demo, the newcomer view).
+  // Live: the keycap comes and goes with the key (store/modeOrder.ts).
   const keyed = useCustomModesApply()
   return (
     <div className={`bp-unlock${size > 0 ? ' bp-unlock--small' : ''}${revealing && !reduced ? ' is-revealing' : ''}`} style={thumb.style} {...hands} data-unlock={unlock.rowKey} data-item={thumb.item || undefined} data-mark={thumb.mark ?? undefined} data-many={many || undefined}>

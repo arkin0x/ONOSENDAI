@@ -34,6 +34,7 @@ vi.mock('../../hooks/useCover', () => ({ useCover: () => () => undefined }))
 import { mount, settled, textOf, type Host, type Mounted } from '../../test/elementRoot'
 import { useBuilder } from '../../store/useBuilder'
 import { useNewcomer } from '../../newcomer/useNewcomer'
+import { useTeachingList } from '../../store/modeOrder'
 import { usePlacing } from '../../store/placeSession'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useShards, type PlacedLast } from '../../store/useShards'
@@ -59,7 +60,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  useNewcomer.setState({ record: { seen: [] } })
+  useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false })
   usePlacing.setState({ fromMain: false })
   useTerrain.setState({ sheet: false })
   bagClosed()
@@ -134,7 +135,7 @@ describe('the BUILD bar: RETURN TO AVATAR beside EXIT', () => {
   // A real session, as BUILD (B) opens one: the build cursor starts on your avatar. BUILD as a mode is the teaching
   // list's (the newcomer view, the tour): past the tour BUILD opens the bag on MAKE (hud/BagMake.tsx).
   const enter = async (): Promise<void> => {
-    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }); useTeachingList.setState({ on: true })
     useBuilder.getState().exit()
     S().clearFocus()
     await placeSpawn()

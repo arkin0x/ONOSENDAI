@@ -61,6 +61,7 @@ import { useFeed } from '../../store/useFeed'
 import { useThumbs } from '../../store/useThumbs'
 import { useBuilder } from '../../store/useBuilder'
 import { useNewcomer } from '../../newcomer/useNewcomer'
+import { useTeachingList } from '../../store/modeOrder'
 import { thumbKeyOf } from '../../lib/thumbKey'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useViewToggle } from '../../store/viewToggle'
@@ -210,9 +211,9 @@ beforeAll(async () => {
   const placedLast = useShards.getState().placedLast
   useShards.setState({ placedLast: null })
   makeNine = main()
-  useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+  useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }); useTeachingList.setState({ on: true })
   makeTeach = main()
-  useNewcomer.setState({ record: { seen: [] } })
+  useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false })
   useShards.setState({ placedLast })
   useBagOpen.setState({ tab: 'resources', forSlot: false })
   resourcesBag = main()
@@ -227,7 +228,7 @@ beforeAll(async () => {
   viewMake = [TouchControls, ViewHotbar, ChatDock].map((c) => renderToString(createElement(c))).join('')
   useTerrain.setState({ sheet: false })
   // The teaching BUILD bar: a newcomer in BUILD mode.
-  useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+  useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }); useTeachingList.setState({ on: true })
   useBuilder.setState({ active: true, quiet: false })
   buildBar = renderToString(createElement(BuildBar))
   // The build cursor off your avatar: RETURN TO AVATAR shows.
@@ -235,7 +236,7 @@ beforeAll(async () => {
   useCyberspace.setState({ cursor: { ...cs.position, x: cs.position.x + 3n } })
   buildBarHome = renderToString(createElement(BuildBar))
   useBuilder.setState({ active: false })
-  useNewcomer.setState({ record: { seen: [] } })
+  useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false })
   useBagOpen.setState({ tab: 'resources' })
   if (HAVE_CHROMIUM) browser = await layoutBrowser()
 }, 60_000)

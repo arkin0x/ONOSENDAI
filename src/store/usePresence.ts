@@ -618,7 +618,7 @@ export async function drainChainChecks(): Promise<void> {
       urgentChecks.delete(pubkey)
       if (actionId === undefined) continue
       try {
-        const v = await readChain(pubkey, actionId)
+        const v = await readChain(pubkey, actionId, proofBroke(pubkey))
         if (v) applyVerdict(pubkey, v)
       } catch { /* the newest action still places them */ }
     }
@@ -648,8 +648,26 @@ function applyVerdict(pubkey: string, v: ChainVerdict): void {
 export async function checkChain(pubkey: string): Promise<void> {
   const person = usePresence.getState().people[pubkey]
   if (!person) return
-  const v = await readChain(pubkey, person.actionId)
+  const v = await readChain(pubkey, person.actionId, proofBroke(pubkey))
   if (v) applyVerdict(pubkey, v)
+}
+
+/**
+ * Told when the background check of a chain read's proofs of work finds a step that fails (lib/neighborChains.ts,
+ * trust then verify step 5): a proven break, found after the read. Their spawn is marked broken; if they still show the
+ * action the read was at they go home now, and if they have moved on since, their newest action is read again, which
+ * the kept failure answers at once.
+ */
+function proofBroke(pubkey: string): (v: ChainVerdict) => void {
+  const gen = generation
+  return (v) => {
+    if (gen !== generation) return
+    markBroken(pubkey, v.spawnId)
+    const person = usePresence.getState().people[pubkey]
+    if (!person) return
+    if (person.actionId === v.actionId) toSpawn(pubkey)
+    else queueChainCheck(pubkey, person.actionId)
+  }
 }
 
 /**

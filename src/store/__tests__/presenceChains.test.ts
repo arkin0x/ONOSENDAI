@@ -11,7 +11,7 @@
  * makes.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /** Each pubkey's events on the relays. */
 const onRelays = new Map<string, NostrEvent[]>()
@@ -57,6 +57,7 @@ import { NEIGHBORS_KEPT, SINCE_MARGIN_S, forgetNeighborChains, heldChain, neighb
 import { useCyberspace } from '../useCyberspace'
 import { checkChain, drainChainChecks, pendingChainChecks, stopPresence, sweep, usePresence } from '../usePresence'
 import { hopEvent } from '../../lib/__tests__/chainFixtures'
+import { chainProofDeps } from '../../lib/chainProofs'
 import type { Position } from '../../lib/space'
 
 /** A neighbor: spawn, a valid hop, then a hop that starts elsewhere (broken), and one more after it. */
@@ -79,6 +80,7 @@ function neighbor() {
 
 const person = (pk: string) => usePresence.getState().people[pk]
 
+const realProofRun = chainProofDeps.run
 beforeEach(() => {
   stopPresence()
   forgetNeighborChains()
@@ -86,7 +88,10 @@ beforeEach(() => {
   fetches.length = 0
   gate = null
   newestOnRelay = null
+  // The fixture hops carry stand-in proofs; checking their work is presenceChainProofs.test.ts's.
+  chainProofDeps.run = async (items) => items.map(() => 'pass' as const)
 })
+afterEach(() => { chainProofDeps.run = realProofRun })
 
 /** A neighbor whose chain is proven broken, back at their spawn (ruling 1 of 12-25; before it, frozen at hop1), with "you" standing at their home. */
 async function frozenNeighbor(): Promise<ReturnType<typeof neighbor>> {

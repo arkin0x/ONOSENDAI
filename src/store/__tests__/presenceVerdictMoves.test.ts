@@ -41,6 +41,7 @@ import { coordToXyz, hexToCoord } from 'cyberspace-core'
 import { positionHex, spawnTemplate, type NostrEvent } from '../../lib/events'
 import { forgetNeighborChains } from '../../lib/neighborChains'
 import { headCheckDeps, resetHeadChecks, type HeadVerdict } from '../../lib/headCheck'
+import { chainProofDeps } from '../../lib/chainProofs'
 import { useCyberspace } from '../useCyberspace'
 import { BROKEN_KEPT, VERDICT_FADE_MS, checkChain, drainChainChecks, stopPresence, usePresence } from '../usePresence'
 import { hopEvent } from '../../lib/__tests__/chainFixtures'
@@ -74,6 +75,9 @@ const fading = (pk: string) => usePresence.getState().fading[pk]
 /** What each event's head check says, by id: pass unless set. */
 const heads = new Map<string, HeadVerdict>()
 const realRun = headCheckDeps.run
+/** What each step's proof check in a chain read says, by id: pass unless set (the fixture proofs are stand-ins). */
+const proofs = new Map<string, HeadVerdict>()
+const realProofRun = chainProofDeps.run
 
 beforeEach(() => {
   stopPresence()
@@ -83,10 +87,17 @@ beforeEach(() => {
   heads.clear()
   // The fixture hops carry stand-in proofs: their head checks say what each test sets.
   headCheckDeps.run = async (c) => heads.get(c.claim.eventId ?? '') ?? 'pass'
+  proofs.clear()
+  chainProofDeps.run = async (items) => {
+    const out: HeadVerdict[] = []
+    for (const i of items) { const v = proofs.get(i.id) ?? 'pass'; out.push(v); if (v !== 'pass') break }
+    return out
+  }
   usePresence.setState({ people: {}, sector: null, loading: false, arrivals: 0, lastArrivalAt: null })
 })
 afterEach(() => {
   headCheckDeps.run = realRun
+  chainProofDeps.run = realProofRun
   vi.useRealTimers()
 })
 
@@ -179,15 +190,29 @@ describe('a proven break sends them back to their spawn', () => {
     expect(fading(n.pk)).toMatchObject({ position: n.at(8n) })
   })
 
-  it('a chain read that finds the misproved hop well formed leaves them where they are, uncounted', async () => {
+  it('a misproved hop with well-formed tags: home once the chain read checks its work and agrees', async () => {
     const n = neighbor()
     useCyberspace.setState({ position: n.home })
     heads.set(n.hop1.id, 'broken')
-    // The relay's rules judge a proof's form, not its work: this chain reads as valid up to hop1.
+    proofs.set(n.hop1.id, 'broken')
+    // The relay's rules judge a proof's form, not its work: this chain reads as valid up to hop1, until its work is checked.
     onRelays.set(n.pk, [n.spawn, n.hop1])
     usePresence.getState().ingest(n.hop1)
     await settle()
     await drainChainChecks()
+    await vi.waitFor(() => expect(person(n.pk)).toMatchObject({ position: n.home, frozen: true }))
+    expect(fading(n.pk)).toMatchObject({ position: n.at(1n) })
+  })
+
+  it("a chain read whose proof checks find nothing wrong leaves a player whose newest action's own check failed where they are, uncounted", async () => {
+    const n = neighbor()
+    useCyberspace.setState({ position: n.home })
+    heads.set(n.hop1.id, 'broken')
+    onRelays.set(n.pk, [n.spawn, n.hop1])
+    usePresence.getState().ingest(n.hop1)
+    await settle()
+    await drainChainChecks()
+    await settle()
     expect(person(n.pk)).toMatchObject({ position: n.at(1n), head: 'broken' })
     expect(person(n.pk).frozen).toBeFalsy()
     expect(fading(n.pk)).toBeUndefined()

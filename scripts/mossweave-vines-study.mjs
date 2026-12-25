@@ -32,6 +32,16 @@ for (const size of SIZES) {
   page.on('console', (m) => { if (m.type() === 'error' && /shader|WebGL|GLSL|program/i.test(m.text())) console.log(`${s} console: ${m.text().slice(0, 900)}`) })
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch { /* none */ } }, [pk, ns])
+  if (MODE === 'demo') {
+    // What the owner sees on opening the preview link, before any input. A new key is a newcomer, whose tour keeps the blocks off: the tour is ended here, and nothing else is touched.
+    await page.goto(`${BASE}/?mosswalls=1&materials=1&mossdemo=1${process.env.VINES ? `&vines=${process.env.VINES}` : ''}`)
+    await page.waitForTimeout(12000)
+    await page.evaluate(async () => { const tu = (await import('/src/store/useTutorial.ts')).useTutorial; if (tu.getState().active) tu.getState().end('skipped') })
+    await page.waitForTimeout(Number(process.env.WAIT ?? 45000))
+    await page.screenshot({ path: `${OUT}/demo-on-opening${process.env.VINES ? `-${process.env.VINES}` : ''}-${s}.png` })
+    console.log(s, 'demo', JSON.stringify(await page.evaluate(async () => { const t = await import('/src/store/useTerrain.ts'); const d = await import('/src/lib/materials/mossDemo.ts'); const ss = t.terrainSession; return { session: !!ss, stands: ss ? d.demoStands(ss.world, t.offsetOf(ss, t.headNow())) : null, vines: (await import('/src/terrain/mossVines.ts')).vineCount() } })))
+    await ctx.close(); continue
+  }
   await page.goto(`${BASE}/?mosswalls=1&vines=e`)
   await page.waitForTimeout(12000)
   await page.evaluate(async () => { const tu = (await import('/src/store/useTutorial.ts')).useTutorial; if (tu.getState().active) tu.getState().end('skipped') })

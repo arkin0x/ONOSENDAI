@@ -46,7 +46,9 @@ export const MARKER_LIFT = AVATAR_MARKER_HALF
  * Depth tested (anyone else's marker), it stays opaque: depth decides who is
  * in front, against shards as against everything else.
  */
-export function markerMaterialProps({ depthTest = true, outline = false }: { depthTest?: boolean; outline?: boolean }): { depthTest: boolean; transparent?: boolean; opacity?: number } {
-  if (outline) return { depthTest, transparent: true, opacity: 0.3 }
+export function markerMaterialProps({ depthTest = true, outline = false, fade = 1 }: { depthTest?: boolean; outline?: boolean; fade?: number }): { depthTest: boolean; transparent?: boolean; opacity?: number } {
+  if (outline) return { depthTest, transparent: true, opacity: 0.3 * fade }
+  // Seen through only while a proven break's move fades it (scene/verdictFade.ts).
+  if (fade < 1) return { depthTest, transparent: true, opacity: fade }
   return depthTest ? { depthTest } : { depthTest, transparent: true, opacity: 1 }
 }

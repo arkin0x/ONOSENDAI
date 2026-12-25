@@ -24,13 +24,13 @@ vi.mock('../../scene/CardSpin', () => ({ CardSpin: () => null }))
 vi.mock('../blueprint/BlueprintModel', () => ({ BlueprintModel: () => null }))
 
 import { useBlueprintTool } from '../../store/useBlueprintTool'
-import { BlueprintTool } from '../blueprint/BlueprintTool'
+import { BlockPicker } from '../blueprint/BlueprintTool'
 import { mount, type Host } from '../../test/elementRoot'
 import { KINDS, isMade } from '../../lib/terrain/blocks'
 
 it('the blocks, ERASE first, then the materials in a group of their own', async () => {
-  useBlueprintTool.setState({ open: true, view: 'make', step: 0, composing: true, error: null })
-  const m = await mount(createElement(BlueprintTool))
+  useBlueprintTool.setState({ brush: 1 })
+  const m = await mount(createElement(BlockPicker))
   const palette = m.all().find((h) => String(h.props.className ?? '').split(' ').includes('bpt-palette'))!
   expect(palette).toBeDefined()
   const groups = palette.children.filter((k): k is Host => typeof k !== 'string')
@@ -44,6 +44,5 @@ it('the blocks, ERASE first, then the materials in a group of their own', async 
   const lens = groups[1].children.find((k): k is Host => typeof k !== 'string' && k.props['aria-label'] === 'Lens')!
   ;(lens.props.onClick as () => void)()
   expect(useBlueprintTool.getState().brush).toBe(70)
-  useBlueprintTool.setState({ open: false, composing: false })
   await m.unmount?.()
 })

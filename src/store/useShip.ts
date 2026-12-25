@@ -19,7 +19,8 @@
  * | A and D, Space and C, the pad's JUMP and DOWN, the throttle's side push | the side and vertical thrusters, at the thrusters' speed, on top of the cruise |
  *
  * GRAVITY is held off while seated and given back on getting out (store/useWalk.ts shipGravityHold): a ship flies as
- * WALK does with gravity off, held by walls alone, so it neither falls nor is taken by a gravity well.
+ * WALK does with gravity off, held by walls alone, so it neither falls nor is taken by a gravity well. One thing more
+ * on getting out: inside a gravity well's field, gravity that was off comes back by itself (exitShip).
  *
  * THE WAYS OUT. Nobody is left seated without a way out, or cruising unseen:
  *
@@ -56,6 +57,8 @@ import { crossingNow, onCrossed } from './followView'
 import { walkInputOpen } from './walkInput'
 import { fuelEnter, fuelExit, fuelFrame, fuelNews, fuelStop, shipFuel } from './shipFuel'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
+import { wellHold } from './wellHold'
+import { saveGravity } from './walkGravity'
 
 export interface ShipState {
   /** The ship you sit in, or null. */
@@ -74,6 +77,11 @@ export const useShip = create<ShipState>(() => ({ seated: null, step: 0, burn: f
 
 /** GRAVITY as it was when you sat down (or as switched since): given back on getting out. */
 let gravityWas = false
+/**
+ * Whether GRAVITY was switched in this seat (yours, or a hold's: setGravityChoice). Not switched, and off, it comes
+ * back by itself where you get out inside a gravity well's field (exitShip); switched off here, it stays off.
+ */
+let gravitySwitched = false
 
 /** GRAVITY as you chose it: the walk's own, or in a ship (where it is held off) the choice kept for getting out. */
 export function gravityChoice(): boolean {
@@ -82,7 +90,7 @@ export function gravityChoice(): boolean {
 
 /** GRAVITY switched by what is not the player's switch (the tutorial's hold: tutorial/terrainRoute.ts): in a ship the choice kept for getting out, so it never pulls the ship. */
 export function setGravityChoice(on: boolean): void {
-  if (useShip.getState().seated) gravityWas = on
+  if (useShip.getState().seated) { gravityWas = on; gravitySwitched = true }
   else useWalk.setState({ gravity: on })
 }
 
@@ -122,6 +130,7 @@ export function enterShip(kind: ShipKind): boolean {
   // Nothing held on foot is flown on: a W still down would otherwise be read as a push.
   holdReleaseAll()
   gravityWas = useWalk.getState().gravity
+  gravitySwitched = false
   shipGravityHold(true)
   pullOut()
   resetShipDrive()
@@ -142,11 +151,19 @@ export function exitShip(): void {
   const kind = useShip.getState().seated
   parked = false
   if (!kind) return
+  // Out inside a gravity well's field with GRAVITY off since before you sat down (the void turns it off: store/useWalk.ts
+  // gravityOffOverVoid): it comes back by itself, kept and said as the switch's own, so the well has you and you do not
+  // hang beside it (owner, 2026-12-25). Switched off in this seat, it is your choice and stays off.
+  const byWell = !gravityWas && !gravitySwitched && !!wellHold.reaches?.()
   fuelExit()
   pushSide(0)
   resetShipDrive()
   useShip.setState({ seated: null, step: 0, burn: false, reverse: false })
-  shipGravityHold(false, gravityWas)
+  shipGravityHold(false, gravityWas || byWell)
+  if (byWell) {
+    saveGravity(true)
+    useToast.getState().show({ label: 'GRAVITY', meta: 'ON', mark: 'walk', ms: BRIEF_TOAST_MS })
+  }
   stopFrames()
   writeFlight(0)
   try { shipLook(kind.id).sound?.exit() } catch { /* nothing to do */ }
@@ -253,6 +270,7 @@ fuelNews.onEmpty = (empty) => {
 }
 shipDrive.onGravity = (on) => {
   gravityWas = on
+  gravitySwitched = true
   useToast.getState().show({ label: 'GRAVITY', meta: on ? 'ON WHEN YOU GET OUT' : 'OFF', mark: 'walk', ms: BRIEF_TOAST_MS })
 }
 

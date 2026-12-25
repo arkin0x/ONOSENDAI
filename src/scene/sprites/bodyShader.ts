@@ -10,22 +10,16 @@
  * Look only (DECK-0011 §6): it reads the genome's look bytes D[20..23] and D[25..29], which nothing places a sprite by.
  * Nothing in it can be not-a-number: every length is floored before a divide, no power has a base under nothing, no
  * arc-tangent is taken at the origin, and the light written is clamped to 0..64 (a NaN pixel spread by the bloom is a
- * black square on a phone, reference_black_squares_nan_shader). Only a body's bright core takes the bloom, a 0.22
- * share through the game's own mark (hudGlow.ts bloomPart, an alpha from -3 to -2), the least alpha
- * winning, so a body's own crossing parts never add to it; the rest leaves the alpha behind it as it was. In a frame that cannot hold that mark (an 8-bit one) the alpha is left as it was (BODY_NO_MARK).
+ * black square on a phone, reference_black_squares_nan_shader). A body's own pass leaves the frame's alpha as it was,
+ * so it takes the bloom of whatever is behind it and is blind to it over the empty sky, as the lights' halos are; its
+ * glow's hot point and halo are its own (a bloom mark of its own cut a hard-edged patch out of what was behind it:
+ * there is no mark that only ever adds). The under-pass (BODY_UNDER, bodyMeshes.ts) keeps it from leaving a texel
+ * with colour and no alpha. BODY_NO_MARK: an 8-bit frame, where the under-pass lays the page's colour instead.
  *
  * Ported from the design lab (lab/src/common.ts) with: a show uniform (uOn: the main view only, never a portal's),
  * the Lamp grid's frames read from a texture the CPU fills (lampFrames.ts) instead of a hash in floating point, which
  * two GPUs need not agree on, and the Lifeship's generations from one the CPU ran (lifeShips.ts).
  */
-
-/**
- * The bloom shares: a core's, and the alpha everything else writes under the least-alpha blend: far above any the
- * frame holds (and well inside a half float), so it leaves the mark of whatever is behind it as it was; over empty
- * space that is nothing, blind to the bloom.
- */
-export const BODY_BLOOM_SHARE = 0.22
-export const BODY_BLIND = 10000
 
 export const BODY_VERT_HEAD = /* glsl */ `
 #define PI 3.14159265
@@ -207,11 +201,9 @@ void main() {
 #elif defined(BODY_UNDER)
   // Under the body in a float frame: the alpha raised to the bloom-blind mark, never lowered (its colour is untouched).
   gl_FragColor = vec4(0.0, 0.0, 0.0, ${BODY_UNDER_ALPHA});
-#elif defined(BODY_NO_MARK)
-  gl_FragColor = vec4(lit, 0.0);
 #else
-  // A core takes a share of the game's bloom (hudGlow.ts bloomPart: an alpha from -3 to -2); the rest leaves the alpha behind it.
-  gl_FragColor = vec4(lit, m > 0.5 ? -2.0 - ${BODY_BLOOM_SHARE} * smoothstep(0.5, 1.0, m) : ${BODY_BLIND.toFixed(1)});
+  // The body's light; its alpha is not written (the blend keeps the frame's).
+  gl_FragColor = vec4(lit, 0.0);
 #endif
 }
 `

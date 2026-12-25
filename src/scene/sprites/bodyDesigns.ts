@@ -702,7 +702,8 @@ const seraph: Design = {
       return vec3(cos(a) * (0.12 + 0.25 * u) + 0.2 * u * sin(u * 6.0 - T * 2.4 + k * 1.9), sin(a) * (0.12 + 0.25 * u) + 0.2 * u * sin(u * 5.0 - T * 2.0 + k), -0.2 - u * L);
     }
     if (part < 30.5) { gLight = 1.1 + 0.4 * sin(T * 1.7 + PH) + CUR; gWhite = 0.85; return vec3(0.0, 0.0, 0.1); }
-    gLight = 1.0; gWhite = 1.0; return vec3(0.0, 0.0, 0.14);
+    // On the outer glow's own point (the lab had it 0.04 ahead): up close the two read as one core, never a pair of eyes.
+    gLight = 1.0; gWhite = 1.0; return vec3(0.0, 0.0, 0.1);
   }`,
 }
 

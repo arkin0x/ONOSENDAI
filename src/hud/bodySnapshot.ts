@@ -190,11 +190,14 @@ export function bodySnapshot(s: SnapshotSprite): string | null {
       ctx.readPixels(0, 0, SNAPSHOT_PX, SNAPSHOT_PX, ctx.RGBA, ctx.UNSIGNED_BYTE, px)
       const fit = snapshotFit(px, SNAPSHOT_PX)
       if (!fit) break
-      k *= fit.k
+      // The overall scale stays within the one fit's bounds, however the two looks multiply.
+      const k0 = k
+      k = Math.min(2.4, Math.max(0.4, k * fit.k))
+      const step = k / k0
       // The lit centre, scaled about the picture's centre with the body, back to the middle (y up in the pixels read).
-      at = (at - fit.cx / perUnit) * fit.k
-      ay = (ay - fit.cy / perUnit) * fit.k
-      if (Math.abs(fit.k - 1) < 0.04 && Math.abs(fit.cx) < 2 && Math.abs(fit.cy) < 2) break
+      at = (at - fit.cx / perUnit) * step
+      ay = (ay - fit.cy / perUnit) * step
+      if (Math.abs(step - 1) < 0.04 && Math.abs(fit.cx) < 2 && Math.abs(fit.cy) < 2) break
       ;(geometry.getAttribute('iState') as InstancedBufferAttribute).setX(0, state[0]).setZ(0, scale * k).needsUpdate = true
       const pos = geometry.getAttribute('iPos') as InstancedBufferAttribute
       pos.setXYZ(0, e[0] * at + e[4] * ay, e[1] * at + e[5] * ay, e[2] * at + e[6] * ay).needsUpdate = true

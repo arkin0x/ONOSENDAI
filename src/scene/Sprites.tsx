@@ -54,7 +54,7 @@ import { useComposerBufferType } from './composerBudget'
 import { QUAD } from './nebulaDraw'
 import { SpriteField, type FieldOut, type FieldSprite, type FieldView } from './sprites/spriteField'
 import { newBodyMeshes } from './sprites/bodyMeshes'
-import { SpriteReactions } from './sprites/reactionInputs'
+import { SpriteReactions, type ReactStage } from './sprites/reactionInputs'
 import { shipFlight } from '../lib/ships/flight'
 import { useHyperspace } from '../store/useHyperspace'
 import { spriteTapTarget, type SpriteTapEvent } from './sprites/spriteTap'
@@ -143,6 +143,8 @@ interface SpritesHook {
   reactions?: boolean
   /** Who follows you now, longest first. */
   followers?: () => string[]
+  /** Stands in for you, your hops and your afterburner, so a check can show feeding, flying alongside and the scatter. */
+  stage?: ReactStage | null
   /** The buffer in use, so a check can time its draw alone. */
   rig: SpriteRig | null
   stats: { state: string; count: number; sprites: number; lights: number; instances: number; tails: number; streaks: number; fading: number; simMs: number; frames: number; direct: boolean; bodies?: number }
@@ -350,7 +352,7 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
       // engine's frame, which cards, WATCH and sightings read, is never changed.
       // A capture's own sprites (dev.source) are drawn on their path alone unless a check asks for reactions.
       const drawnFrame = view && !OPTIONS.reduced && (dev ? (dev.source ? dev.reactions === true : dev.reactions !== false) : true)
-        ? reactions.step(frame, view.at, view.plane, fv, t, dt, t * 1000, shipFlight.burn)
+        ? reactions.step(frame, view.at, view.plane, fv, t, dt, t * 1000, shipFlight.burn, dev?.stage)
         : frame
       n = field.fill(drawnFrame, fv as FieldView, t, dt, OPTIONS, buffers)
       noteDrawn(notice, t, n, field, buffers, mesh, axes, state, reactions.away)

@@ -1,7 +1,8 @@
 /**
  * sprite-reactions-shots.mjs: sprites reacting to you (lib/sprites/reactions.ts), drawn by the page's own renderer: a
  * shy one and a curious one placed near your avatar, as they are first drawn and after a while of you standing near
- * them; the shy one drifts off and dims, the curious one comes nearer and brightens. The sprites are made here and
+ * them; the shy one drifts off and dims, the curious one comes nearer and brightens. Then one fed by your hops comes
+ * to follow you, scatters at the afterburner and comes back, and a curious traveller falls in beside you. The sprites are made here and
  * handed to the scene through its development hook (window.__sprites.source, reactions asked for); none is signed or
  * sent. LOCAL, a throwaway key; every socket is answered here, and nothing is sent anywhere.
  *
@@ -46,7 +47,8 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
     const famOf = (id) => Object.keys(KINDS.find((k) => k.id === id).in)[0]
     const bytes = (seed, n) => { const out = new Uint8Array(n); let x = seed * 2654435761 >>> 0; for (let i = 0; i < n; i++) { x = (Math.imul(x ^ (x >>> 15), 2246822507) + 0x9e3779b9) >>> 0; out[i] = x >>> 24 } return out }
     const A = { x: 0, y: 1, z: 2 }
-    const frame = { state: 'glide', block: 1, count: 0, sprites: [], centre: new Float64Array(0), units: new Float64Array(0), rho: new Float32Array(0) }
+    const frame = { state: 'glide', block: 1, count: 0, sprites: [], centre: new Float64Array(0), units: new Float64Array(0), rho: new Float32Array(0), cls: new Uint8Array(0) }
+    P.frame = frame
     P.set = (list) => {
       const st = window.__store.getState(), axes = st.axes()
       const outAxis = A[axes.out.axis]
@@ -58,7 +60,7 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
         return { ...o, sprite: { id: `body-${o.kind}-${seed}`, idBytes: bytes(seed + 5, 33), lights: 5 + (seed % 17), reachQ: 200, boidSeed: digest.slice(20, 24), side, hardness, hue: digest[19], kindId: o.kind, family: f === 'traveller' ? 'drifter' : f, digest, axis: o.kind === 'tessel' ? outAxis : undefined } }
       })
       frame.sprites = P.list.map((o) => o.sprite)
-      frame.centre = new Float64Array(P.list.length * 3); frame.units = new Float64Array(P.list.length * 3); frame.rho = new Float32Array(P.list.length)
+      frame.centre = new Float64Array(P.list.length * 3); frame.units = new Float64Array(P.list.length * 3); frame.rho = new Float32Array(P.list.length); frame.cls = Uint8Array.from(P.list.map((o) => o.cls ?? 3))
       const c = window.__camera, h = innerHeight; c.updateMatrixWorld()
       const m = c.matrixWorld.elements, fpx = (h / 2) * c.projectionMatrix.elements[5]
       P.world = P.list.map((o) => { const x = (o.px / fpx) * o.ahead, y = (-o.py / fpx) * o.ahead; return [0, 1, 2].map((k) => m[12 + k] + m[k] * x + m[4 + k] * y - m[8 + k] * o.ahead) })
@@ -75,7 +77,7 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
       const t = (performance.now() - P.t0) / 1000
       P.list.forEach((o, i) => {
         // Each drifts a little along the view's right, so a heading shows.
-        const w = P.world[i].map((v, k) => v + (o.drift ?? 0) * Math.sin(t * 0.4 + i) * (k === 0 ? 1 : 0))
+        const w = P.world[i].map((v, k) => v + (o.drift ?? 0) * Math.sin(t * 0.4 + i) * (k === 0 ? 1 : 0) + (o.vel ? o.vel[k] * t : 0))
         const l = [0, 1, 2].map((r) => inv[r] * w[0] + inv[4 + r] * w[1] + inv[8 + r] * w[2] + inv[12 + r])
         ;[axes.right, axes.up, axes.out].forEach((a, j) => { frame.centre[i * 3 + A[a.axis]] = (l[j] * a.dir + 0.5) * cell; frame.units[i * 3 + A[a.axis]] = (w[j] * a.dir * cell + 5000) * 65536 })
         frame.rho[i] = P.size[i] * cell
@@ -109,8 +111,64 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
   await page.evaluate(() => { window.__sprites.reactions = false })
   await page.waitForTimeout(1500)
   await shot('off')
+  await page.evaluate(() => { window.__sprites.reactions = true })
+
+  // Feeding: your hops land by a sprite in three blocks; it comes to follow you, beside your place.
+  await page.evaluate((wide) => window.__bodies.set([
+    { kind: 'gyre', ahead: 26, px: wide ? -260 : -110, py: wide ? -160 : -260, sizePx: wide ? 50 : 36, seed: 21, drift: 0, b18: 250 },
+  ]), wide)
+  await page.waitForTimeout(1500)
+  await shot('feed-before')
+  await page.evaluate(async () => {
+    const P = window.__bodies, F = P.frame
+    for (const b of [2, 3, 4]) {
+      F.block = b
+      window.__sprites.stage = { landed: [{ x: F.centre[0], y: F.centre[1], z: F.centre[2] }] }
+      await new Promise((r) => setTimeout(r, 400))
+    }
+  })
+  await page.waitForTimeout(6000)
+  const fed = await page.evaluate(() => window.__sprites.followers?.() ?? [])
+  console.log(s, 'fed followers', JSON.stringify(fed))
+  if (fed.length !== 1) { wrong++; console.log(s, 'WRONG: the fed sprite does not follow') }
+  await shot('feed-follows')
+
+  // The afterburner: your followers scatter outward; off, they come back.
+  await page.evaluate(() => { window.__sprites.stage = { burn: 1 } })
+  await page.waitForTimeout(1500)
+  await shot('burn-scatter')
+  await page.evaluate(() => { window.__sprites.stage = { burn: 0 } })
+  await page.waitForTimeout(6000)
+  await shot('burn-back')
+
+  // Flying alongside: a curious traveller rides its current along the view's right; you fly beside it, its way.
+  // Twelve blocks on: the fed one lets you go (it goes out where it is).
+  await page.evaluate(() => { window.__bodies.frame.block = 100; window.__sprites.stage = null })
+  await page.waitForTimeout(3000)
+  await page.evaluate((wide) => {
+    const st = window.__store.getState(), axes = st.axes(), A = { x: 0, y: 1, z: 2 }
+    const right = [0, 0, 0]; right[A[axes.right.axis]] = axes.right.dir
+    window.__bodies.set([{ kind: 'dart', ahead: 22, px: wide ? -200 : -120, py: wide ? -150 : -230, sizePx: wide ? 40 : 30, seed: 31, drift: 0, b18: 128, cls: 12, vel: right.map((v) => v * 1.2) }])
+    // You, in the frame's gibsons: just beside it and going its way, as fast.
+    const P = window.__bodies, F = P.frame
+    const tick = () => {
+      if (!window.__sprites.stage || !window.__sprites.stage.flying) return
+      const g = [0, 0, 0]; g[A[axes.right.axis]] = axes.right.dir * 1.2 * (2 ** st.scaleExp)
+      window.__sprites.stage.me = { x: F.centre[0], y: F.centre[1] - 1.5, z: F.centre[2], vx: g[0], vy: g[1], vz: g[2] }
+      requestAnimationFrame(tick)
+    }
+    window.__sprites.stage = { flying: true }
+    requestAnimationFrame(tick)
+  }, wide)
+  await page.waitForTimeout(3000)
+  const formed = await page.evaluate(() => window.__sprites.followers?.() ?? [])
+  console.log(s, 'formation followers', JSON.stringify(formed))
+  if (formed.length !== 1) { wrong++; console.log(s, 'WRONG: the curious traveller does not fall in') }
+  await shot('formation')
+  await page.evaluate(() => { window.__sprites.stage = null })
+
   const st = await stats()
-  if (!st || st.bodies < 2) { wrong++; console.log(s, `WRONG: ${st?.bodies} bodies drawn of 2`) }
+  if (!st || st.bodies < 1) { wrong++; console.log(s, `WRONG: ${st?.bodies} bodies drawn`) }
   if (shaderErrors.length) { wrong++; console.log(s, 'WRONG: shader errors'); for (const e of shaderErrors.slice(0, 4)) console.log(e) }
   await ctx.close()
 }

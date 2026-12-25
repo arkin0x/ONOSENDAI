@@ -128,6 +128,13 @@ export class OthersNear {
   }
 }
 
+/** For development checks only: what stands in for you, your hops and your afterburner (SpriteReactions.step). */
+export interface ReactStage {
+  me?: Point & { vx: number; vy: number; vz: number }
+  landed?: Point[]
+  burn?: number
+}
+
 /** A sprite as reactions read it, with the one drawing reads. */
 interface Reacting extends ReactSprite { src: FieldSprite }
 
@@ -167,7 +174,11 @@ export class SpriteReactions {
   private mood = new Float32Array(0)
 
   /** The frame to draw, for the engine's `frame` seen from the view at `at` in `plane`. */
-  step(frame: ReactableFrame, at: Position, plane: Plane, f: FieldAxes, t: number, dt: number, nowMs: number, burn: number): FieldFrame {
+  /**
+   * `stage`, for development checks only (Sprites.tsx's hook): stands in for you, your hops and your afterburner, in
+   * this frame's gibsons; its `landed` is read once.
+   */
+  step(frame: ReactableFrame, at: Position, plane: Plane, f: FieldAxes, t: number, dt: number, nowMs: number, burn: number, stage?: ReactStage | null): FieldFrame {
     // The view's corner moved: what is held moves with it; a jump too far, or another plane, starts again.
     if (this.corner && this.plane === plane) {
       const dx = at.x - this.corner.x, dy = at.y - this.corner.y, dz = at.z - this.corner.z
@@ -209,8 +220,11 @@ export class SpriteReactions {
       me = this.me
     } else this.meWas = false
 
+    if (stage?.me) me = stage.me
+    if (stage?.burn !== undefined) burn = stage.burn
     const cs = useCyberspace.getState()
-    const landed = this.hops.next(cs.events, at, plane, cs.identity?.pubkey ?? '')
+    let landed = this.hops.next(cs.events, at, plane, cs.identity?.pubkey ?? '')
+    if (stage?.landed) { landed = stage.landed; stage.landed = undefined }
     const others = this.others.read(at, plane, nowMs, cs.identity?.pubkey || null)
     const out = this.r.step(
       { count: frame.count, sprites: this.sprites, centre: frame.centre, rho: frame.rho, block: frame.block },

@@ -283,13 +283,27 @@ export class Reactions<S extends ReactSprite> {
     const wall = h.sprite.wallAxis
     let moodTo = 0
     if ((h.fed || h.formed) && me) {
-      // Its place by you: behind your way (beside it in formation), each follower its own; scattered by the afterburner.
-      const slot = this.followers().indexOf(h.sprite.id)
+      // Its place by you: behind your way (above you while you are still, above you in formation), each follower its own,
+      // and off the line from the camera to you, so never on your own place's ring (input.clear); scattered by the
+      // afterburner.
+      const slot = Math.max(0, this.followers().indexOf(h.sprite.id))
       const sp = Math.hypot(me.vx, me.vy, me.vz)
-      const bx = sp > 1e-3 ? -me.vx / sp : 0, by = sp > 1e-3 ? -me.vy / sp : 0, bz = sp > 1e-3 ? -me.vz / sp : -1
+      const bx = sp > 1e-3 ? -me.vx / sp : 0, by = sp > 1e-3 ? -me.vy / sp : 1, bz = sp > 1e-3 ? -me.vz / sp : 0
       const d = h.sprite.digest && h.sprite.digest.length >= 24 ? h.sprite.digest : NO_DIGEST
-      const side = ((d[19] / 255) * 2 - 1) * (2 + slot)
-      const back = h.formed ? 0.5 : 3 + 2.5 * Math.max(0, slot)
+      const sign = d[19] >= 128 ? 1 : -1
+      const c = input.clear ?? 0, reach = (h.sprite.extent ?? 1) * h.rho
+      let along: number, across: number, up: number, scatterBy: number
+      if (c > 0) {
+        along = h.formed ? 0 : c * 0.5 + reach * 1.3 + slot * reach * 2.4
+        across = h.formed ? 0 : sign * (c + reach * 1.3 + slot * reach * 1.2)
+        up = h.formed ? c + reach * 1.3 : 0
+        scatterBy = 4 * c + 2 * reach
+      } else {
+        along = h.formed ? 0.5 : 3 + 2.5 * slot
+        across = h.formed ? 2 + 4 * h.rho : ((d[19] / 255) * 2 - 1) * (2 + slot)
+        up = 0
+        scatterBy = SCATTER
+      }
       // Across your way: perpendicular to it in the horizontal as far as there is one.
       let sx = -bz, sz = bx
       const sl = Math.hypot(sx, sz)
@@ -299,10 +313,10 @@ export class Reactions<S extends ReactSprite> {
       else if (input.t >= h.backAt) h.scatter = Math.max(0, h.scatter - dt / 2)
       const ux = (d[21] / 255) * 2 - 1, uy = (d[22] / 255) * 2 - 1, uz = (d[23] / 255) * 2 - 1
       const ul = Math.max(1e-6, Math.hypot(ux, uy, uz))
-      const sc = SCATTER * h.scatter * Math.max(input.burn, h.scatter > 0 ? 0.5 : 0)
-      const tx = me.x + bx * back + sx * (h.formed ? 2 + 4 * h.rho : side) + (ux / ul) * sc
-      const ty = me.y + by * back + (uy / ul) * sc
-      const tz = me.z + bz * back + sz * (h.formed ? 2 + 4 * h.rho : side) + (uz / ul) * sc
+      const sc = scatterBy * h.scatter * Math.max(input.burn, h.scatter > 0 ? 0.5 : 0)
+      const tx = me.x + bx * along + sx * across + (ux / ul) * sc
+      const ty = me.y + by * along + up + (uy / ul) * sc
+      const tz = me.z + bz * along + sz * across + (uz / ul) * sc
       const k = 1 - decay(dt, FOLLOW_EASE_S)
       h.x += (tx - h.x) * k; h.y += (ty - h.y) * k; h.z += (tz - h.z) * k
       h.ox = h.x - h.ax; h.oy = h.y - h.ay; h.oz = h.z - h.az

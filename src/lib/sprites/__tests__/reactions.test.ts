@@ -184,6 +184,18 @@ describe('feeding and following', () => {
     expect(out.strays).toEqual([])
   })
 
+  it('a follower keeps off your own place\'s ring: outside it, and off the line from the camera to you', () => {
+    const r = new Reactions<ReactSprite>()
+    const s = [{ id: 'a', cls: 3, digest: dna(IGNORES_B), extent: 1.5 }]
+    for (const b of [100, 101, 102]) r.step(frameOf(s, [[0, 0, 0]], b), input(still(0, 0, 0), { landed: hop(1), clear: 3 }))
+    // You fly straight away from the camera (+z): behind you is toward it.
+    let out = r.step(frameOf(s, [[0, 0, 0]], 102), input({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 5 }, { clear: 3 }))
+    for (let k = 0; k < 300; k++) out = r.step(frameOf(s, [[0, 0, 0]], 102), input({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 5 }, { clear: 3 }))
+    // Sideways of the camera line by the ring and its own reach.
+    expect(Math.hypot(out.offset[0], out.offset[1])).toBeGreaterThanOrEqual(3 + 1.5 - 0.1)
+    expect(out.offset[2]).toBeLessThan(0)
+  })
+
   it('blocks more than 6 apart do not add up', () => {
     const r = new Reactions<ReactSprite>()
     const s = [{ id: 'a', cls: 3, digest: dna(IGNORES_B) }]

@@ -86,12 +86,12 @@ export const V_ODDS_SHIFT = 13
  * habitat of a resident or a traveller; and the populations added after them, each a family of its own: visitors
  * (§3.9). A family is a name for the codex and a hint for drawing; within one, a sprite's KIND is kinds.ts's.
  */
-export type SpriteFamily = 'drifter' | 'nebula' | 'core' | 'visitor' | 'swarm' | 'wall'
+export type SpriteFamily = 'drifter' | 'nebula' | 'core' | 'visitor' | 'swarm' | 'wall' | 'trail'
 /** The side of the nebulas its habitat lies in (§3.4). */
 export type SpriteSide = 'pale' | 'blue' | 'red'
 
 /** Family and side as small numbers, for the per-frame arrays: index into these. */
-export const FAMILIES: readonly SpriteFamily[] = ['drifter', 'nebula', 'core', 'visitor', 'swarm', 'wall']
+export const FAMILIES: readonly SpriteFamily[] = ['drifter', 'nebula', 'core', 'visitor', 'swarm', 'wall', 'trail']
 export const SIDES: readonly SpriteSide[] = ['pale', 'blue', 'red']
 
 /** Hash domain of a landfall swarm's genome (§3.10). */
@@ -118,3 +118,24 @@ export const W_ODDS_SHIFT = 8
 export const WALL_CLASS = 6
 /** How far off a wall dweller is within sight, on every axis, gibsons (§3.11): spread on its wall, it is seen from further than a resident. */
 export const WALL_SIGHT = 256
+
+/**
+ * Trail followers (§3.12, local detail): drawn from the public hops a device holds, so two devices that have heard of
+ * different hops can see different ones. Hash domain of a follower's genome, from its hop's event id.
+ */
+export const TRAIL_DOMAIN = enc.encode('CYBERSPACE_SPRITE_TRAIL_LOCAL')
+/** A trail follower's class: one nobody else has, for its size and how far off it is seen. */
+export const TRAIL_CLASS = 9
+/** Hops this long ago or newer make trails: a day. */
+export const TRAIL_DAY_S = 24 * 60 * 60
+/** The longest leg a follower follows, as a power of two gibsons: longer travel (a hyperjump's) leaves no trail here. */
+export const TRAIL_LEG_BITS = 20
+/** A busy route: a chunk of 2^TRAIL_CHUNK_BITS gibsons where TRAIL_BUSY or more held hops land in a day. */
+export const TRAIL_CHUNK_BITS = 10
+export const TRAIL_BUSY = 3
+/** One hop in 2^TRAIL_ODDS_SHIFT on a busy route has a follower. */
+export const TRAIL_ODDS_SHIFT = 2
+/** How far off a trail follower is within sight, gibsons, from anywhere on its leg. */
+export const TRAIL_SIGHT = 256
+/** The id the CODEX keeps for having seen a trail follower: they have no ids of their own. */
+export const TRAIL_SEEN_ID = 'trail'

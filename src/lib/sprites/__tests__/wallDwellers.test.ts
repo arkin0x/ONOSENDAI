@@ -68,7 +68,7 @@ describe('a wall dweller', () => {
     expect(bytesToHex(s.digest)).toBe(bytesToHex(sha256(new Uint8Array([...WALL_DOMAIN, ...wallBytes(0, s.bx, s.by, s.bz, 0)]))))
     expect(s.roll).toBeLessThan(W_THRESHOLD)
     expect(W_THRESHOLD).toBe(2 ** (32 - W_ODDS_SHIFT))
-    expect([s.kind, s.family, s.kindId, s.n, s.axis, s.height]).toEqual(['wall', 'wall', 'wall-dweller', WALL_CLASS, 0, 11])
+    expect([s.kind, s.family, s.kindId, s.n, s.axis, s.height]).toEqual(['wall', 'wall', 'tessel', WALL_CLASS, 0, 11])
     expect(s.id).toMatch(/^[0-9a-f]{64}:W0$/)
     // No wall under height 8: a patch base off the 128 grid is refused, and a low wall holds none.
     expect(() => wallDwellerOf(0, 1000n, 0n, 0n, 0, flat)).toThrow()
@@ -120,7 +120,7 @@ describe('a wall dweller', () => {
     const real = spriteOfId(s.id) as WallDweller
     const d = spriteDetail(s.id, null, { wallMs: V.sprites[1].positions[1].t_ms, clock: 970600, time, hash })!
     expect(d.wall).toEqual({ axis: 0, height: 11 })
-    expect(d.name).toBe('Wall dweller')
+    expect(d.name).toBe('Tessel')
     expect(d.homePoint).toEqual({ x: real.bx, y: real.by + 64n, z: real.bz + 64n })
     expect(d.now!.at.x).toBe(real.bx)
     expect(d.ground.oneIn).toBe(2 ** W_ODDS_SHIFT)

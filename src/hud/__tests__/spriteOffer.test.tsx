@@ -298,17 +298,17 @@ describe('the card', () => {
     const m = await mount(createElement(SpriteCardView, { detail: d, yourPlane: 0, onClose: () => {}, onView: () => {} }))
     const dialog = m.all().find((h) => h.props.role === 'dialog')!
     expect(dialog.props['aria-modal']).toBe('true')
-    expect(dialog.props['aria-label']).toBe('Sprite: Drifter')
+    expect(dialog.props['aria-label']).toBe('Sprite: Wire jelly')
     // The shared close, and the house chamfer on the card.
     expect(m.all().some((h) => h.props.className === 'modal-close')).toBe(true)
     expect(String(m.all().find((h) => String(h.props.className ?? '').includes('spritecard'))!.props.className)).toContain('chamfered')
-    expect(textOf(m.all().find((h) => h.type === 'h2')!)).toBe('Drifter')
+    expect(textOf(m.all().find((h) => h.type === 'h2')!)).toBe('Wire jelly')
     expect(textOf(m.all().find((h) => h.props.className === 'spritecard__intro')!)).toBe(SPRITE_INTRO)
     expect(SPRITE_INTRO).toMatch(/wildlife of cyberspace/)
     expect(SPRITE_INTRO).toMatch(/terrain and the Bitcoin chain/)
 
     expect(rowsOf(m.all(), 'spritecard__rows')).toEqual({
-      Kind: 'Drifter, class 3 homebody',
+      Kind: 'Wire jelly, class 3 homebody',
       Range: '8 gibsons wide, 1 cube',
       Lights: '8, size 3 of 255',
       Color: 'Pale, from ordinary ground',
@@ -369,7 +369,7 @@ describe('the card', () => {
     const d = spriteDetail(v.id, null, { ...ctx, wallMs: v.positions[1].t_ms })!
     const m = await mount(createElement(SpriteCardView, { detail: d, yourPlane: 0, onClose: () => {}, onView: () => {} }))
     const rows = rowsOf(m.all(), 'spritecard__rows')
-    expect(rows.Kind).toBe('Drifter, class 12 far ranger')
+    expect(rows.Kind).toBe('Dart, class 12 far ranger')
     expect(rows.Range).toBe('4,096 gibsons wide, 128 chunks')
     const words = textOf(m.all().find((h) => h.type === 'details')!)
     expect(words).toContain('one of 48 that run through all of cyberspace')
@@ -398,6 +398,30 @@ describe('the card', () => {
     ;(m.all().find((h) => h.props.role === 'dialog')!.props.onPointerDown as () => void)()
     expect(onClose).toHaveBeenCalledTimes(2)
     await m.unmount()
+  })
+
+  it('ROUTE beside the VIEWs: a press asks for the route; with nowhere known yet it waits as VIEW SPRITE does', async () => {
+    const d = spriteDetail(DRIFTER, you, ctx)!
+    const onRoute = vi.fn()
+    const m = await mount(createElement(SpriteCardView, { detail: d, yourPlane: 0, onClose: () => {}, onView: () => {}, onRoute }))
+    const route = m.buttons('ROUTE')
+    expect(route.map(textOf)).toEqual(['ROUTE'])
+    expect(route[0].props.disabled).toBe(false)
+    ;(route[0].props.onClick as () => void)()
+    expect(onRoute).toHaveBeenCalledTimes(1)
+    await m.unmount()
+    const unknown = await mount(createElement(SpriteCardView, { detail: spriteDetail(DRIFTER, you, { ...ctx, clock: null })!, yourPlane: 0, onClose: () => {}, onView: () => {}, onRoute }))
+    expect(unknown.buttons('ROUTE')[0].props.disabled).toBe(true)
+    await unknown.unmount()
+  })
+
+  it("ROUTE on every sprite's card, a swarm's and a wall dweller's too (owner: ROUTE for all sprites)", async () => {
+    const d = spriteDetail(DRIFTER, you, ctx)!
+    for (const detail of [{ ...d, landfall: { height: 900_000, state: 'here' as const } }, { ...d, wall: { axis: 0, height: 40 } }]) {
+      const m = await mount(createElement(SpriteCardView, { detail, yourPlane: 0, onClose: () => {}, onView: () => {}, onRoute: () => {} }))
+      expect(m.buttons('ROUTE').length).toBe(1)
+      await m.unmount()
+    }
   })
 
   it('with no block known yet it says so in place, every row still there, and VIEW SPRITE waits', async () => {

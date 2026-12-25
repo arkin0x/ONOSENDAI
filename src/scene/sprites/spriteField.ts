@@ -26,10 +26,55 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import type { Sprite } from '../../lib/sprites/resident'
 import { advanceFlock, breath, newFlock, shapeBytes, STIR, type Flock } from './spriteFlock'
 import {
-  GLOW_LIGHT, glowRadius, haloRadius, haloShare, KIND_GLOW, KIND_LIGHT, MAX_INSTANCES, MAX_LIGHTS, MAX_SPRITES, MAX_TAILS, STREAK_MAX, STREAK_S, TAIL_FROM, TAIL_MAX, TAIL_S,
+  GLOW_LIGHT, glowRadius, haloRadius, haloShare, KIND_GLOW, KIND_LIGHT, KIND_TAP, MAX_INSTANCES, MAX_LIGHTS, MAX_SPRITES, MAX_TAILS, STREAK_MAX, STREAK_S, TAIL_FROM, TAIL_MAX, TAIL_S,
 } from './spriteLights'
 import { kindById } from '../../lib/sprites/kinds'
 import { bodyById, type SpriteBody } from './bodies'
+import { BODY_DESIGNS, type BodyDesign } from './bodyDesigns'
+import { LAMP_CELLS, LAMP_FRAMES, lampFrames, lampRung } from './lampFrames'
+
+/**
+ * A designed body (bodies.ts design) is drawn as its mesh from this many pixels of body radius on screen; under it,
+ * as the lights every sprite has (DESIGNS.md: "Under about 14 px a body should fall back to today's single glow"), so
+ * far off a kind costs what a sprite always has and its outline is never a smudge. It changes over FADE_S, as all else.
+ */
+export const BODY_MIN_PX = 14
+/** Bodies kept a design: every sprite the budget draws, and room for those fading. */
+export const BODY_CAP = MAX_SPRITES + 16
+/** Floats a body instance: iPos 3, iFwd 4, iCol 4, iDna 4, iDna2 4, iState 4. */
+export const BODY_FLOATS = { pos: 3, fwd: 4, col: 4, dna: 4, dna2: 4, state: 4 } as const
+/** How fast a body's heading turns toward its way, a second. */
+const HEADING_FOLLOW = 1.5
+/** Slower than this many body radii a second, a body keeps the heading it had. */
+const HEADING_SPEED = 0.05
+
+/** One design's instances this frame (bodyMeshes.ts draws them). */
+export interface BodyBatch {
+  design: BodyDesign
+  n: number
+  pos: Float32Array
+  fwd: Float32Array
+  col: Float32Array
+  dna: Float32Array
+  dna2: Float32Array
+  state: Float32Array
+  /** A Lamp grid's frames, LAMP_FRAMES rows of LAMP_CELLS an instance, and whose they are now. */
+  lamp?: { rows: Uint8Array; ids: (string | null)[]; dirty: boolean }
+}
+
+/** Empty batches for every design, BODY_CAP each. */
+export function newBodyBatches(): Map<string, BodyBatch> {
+  const out = new Map<string, BodyBatch>()
+  for (const design of Object.values(BODY_DESIGNS)) {
+    out.set(design.id, {
+      design, n: 0,
+      pos: new Float32Array(BODY_CAP * 3), fwd: new Float32Array(BODY_CAP * 4), col: new Float32Array(BODY_CAP * 4),
+      dna: new Float32Array(BODY_CAP * 4), dna2: new Float32Array(BODY_CAP * 4), state: new Float32Array(BODY_CAP * 4),
+      lamp: design.id === 'grid' ? { rows: new Uint8Array(BODY_CAP * LAMP_FRAMES * LAMP_CELLS), ids: new Array<string | null>(BODY_CAP).fill(null), dirty: true } : undefined,
+    })
+  }
+  return out
+}
 
 /** Under this many pixels of body radius a sprite is one glow (§10: "less than a few pixels"). */
 export const ONE_GLOW_PX = 4
@@ -61,7 +106,10 @@ export function smallShare(rhoCells: number): number {
 export const RANGE_FADE_FROM = 0.6
 
 /** As much of a sprite as drawing reads: its id and the look bytes of its genome. */
-export type FieldSprite = Pick<Sprite, 'id' | 'idBytes' | 'lights' | 'reachQ' | 'boidSeed' | 'side' | 'hardness' | 'hue'> & Partial<Pick<Sprite, 'kindId' | 'family'>>
+export type FieldSprite = Pick<Sprite, 'id' | 'idBytes' | 'lights' | 'reachQ' | 'boidSeed' | 'side' | 'hardness' | 'hue'> & Partial<Pick<Sprite, 'kindId' | 'family' | 'digest'>> & {
+  /** A wall dweller's wall: the world axis it faces along (wallDweller.ts). */
+  axis?: number
+}
 
 /** As much of the engine's SpriteFrame as drawing reads (lib/sprites/engine.ts). */
 export interface FieldFrame {
@@ -105,6 +153,10 @@ export interface FieldOptions {
   tails: boolean
   /** Seconds a sprite takes to come or go (FADE_S when absent; 0: at once). */
   fadeS?: number
+  /** No designed bodies: every sprite its lights (a browser that cannot draw them, or a test of the lights). */
+  noBodies?: boolean
+  /** Seconds since the newest block came (the Corona's burst); long ago when absent. */
+  sinceBlockS?: number
 }
 
 /** The instance arrays a frame is written into (spriteLights spriteGeometry). */
@@ -113,6 +165,8 @@ export interface FieldOut {
   tail: Float32Array
   look: Float32Array
   seed: Float32Array
+  /** Each design's bodies (newBodyBatches); none: every sprite drawn as its lights. */
+  bodies?: Map<string, BodyBatch>
 }
 
 interface Live {
@@ -138,6 +192,15 @@ interface Live {
   glow: number
   /** The frame its flock was last drawn in with tails on: its tails are under way only from the frame after. */
   flockSeen: number
+  /** Its designed body, if its kind has one; how much of it is drawn as that body (0 to 1, over FADE_S); its heading, world axes. */
+  design: BodyDesign | undefined
+  tone: [number, number, number, number]
+  body: number
+  fx: number
+  fy: number
+  fz: number
+  /** A Lamp grid's frames, worked out once. */
+  lamp: Uint8Array | null
 }
 
 /** The body a sprite is drawn with: its kind's (lib/sprites/kinds.ts -> bodies.ts). */
@@ -145,10 +208,17 @@ export const bodyOf = (s: Pick<FieldSprite, 'kindId'>): SpriteBody => bodyById(s
 
 function makeLive(s: FieldSprite): Live {
   const seed = ((s.boidSeed[0] << 24) | (s.boidSeed[1] << 16) | (s.boidSeed[2] << 8) | s.boidSeed[3]) >>> 0
-  const [r, g, b] = bodyOf(s).colour(s)
+  const body = bodyOf(s)
+  const [r, g, b] = body.colour(s)
+  const design = body.design !== undefined && s.digest && s.digest.length >= 32 ? BODY_DESIGNS[body.design] : undefined
+  // A heading of its own until it moves: from its genome, so the same for everyone.
+  const d = s.digest
+  const yaw = d ? (d[27] / 256) * Math.PI * 2 : 0, pitch = d ? ((d[28] - 128) / 128) * 0.6 : 0
   return {
     flock: newFlock(s.lights, shapeBytes(s.idBytes, s.lights, sha256), s.reachQ, seed, STIR),
     r, g, b, tail: new Float32Array(s.lights * 3), u0: 0, u1: 0, u2: 0, vx: 0, vy: 0, vz: 0, seen: -2, one: false, level: 0, glow: 0, flockSeen: -2,
+    design, tone: design && body.tone ? body.tone(s) : [r, g, b, 1], body: 0,
+    fx: Math.cos(pitch) * Math.cos(yaw), fy: Math.sin(pitch), fz: Math.cos(pitch) * Math.sin(yaw), lamp: null,
   }
 }
 
@@ -162,6 +232,8 @@ export class SpriteField {
   streaks = 0
   /** Sprites drawn that are coming in or going out. */
   fading = 0
+  /** Sprites drawn as a designed body, whole or part. */
+  bodies = 0
 
   private source: readonly FieldSprite[] | null = null
   private lives = new Map<string, Live>()
@@ -262,7 +334,11 @@ export class SpriteField {
     const cls = frame.cls
     const half = v.cell / 2
     const room = H.length / 3
-    let n = 0, lights = 0, budget = 0, shown = 0, drawn = 0, fading = 0, tails = 0, streaks = 0
+    const bodies = opts.noBodies ? undefined : out.bodies
+    if (bodies) for (const b of bodies.values()) b.n = 0
+    const sinceBlockS = opts.sinceBlockS ?? 1e6
+    const source = this.source!
+    let n = 0, lights = 0, budget = 0, shown = 0, drawn = 0, fading = 0, tails = 0, streaks = 0, bodied = 0
     for (let at = 0; at < count; at++) {
       const i = order[at]
       const live = this.list[i]
@@ -298,13 +374,21 @@ export class SpriteField {
       const rhoCells = rhoG * inv
       const one = fits ? key[i] < ONE_GLOW_PX || rhoCells < ONE_GLOW_CELLS || budget + f.n > MAX_LIGHTS : live.one
       live.one = one
-      if (fits && !one) budget += f.n
+      // Its designed body near to (BODY_MIN_PX), its lights far off; one going out stays as it was.
+      const batch = bodies && live.design ? bodies.get(live.design.id) : undefined
+      const wantBody = fits ? !!batch && key[i] >= BODY_MIN_PX : live.body > 0.5
+      if (!batch) live.body = 0
+      else if (!was) live.body = wantBody ? 1 : 0
+      else { const g = (wantBody ? 1 : 0) - live.body; live.body += g > step ? step : g < -step ? -step : g }
+      if (batch && batch.n >= BODY_CAP) live.body = 0
+      const bm = ease(live.body)
+      if (fits && !one && bm < 1) budget += f.n
       if (!was) live.glow = one ? 1 : 0
       else { const g = (one ? 1 : 0) - live.glow; live.glow += g > step ? step : g < -step ? -step : g }
       // Both while it changes, if there is room; else the one it is changing to.
       let glow = live.glow
       if (glow > 0 && glow < 1 && n + 1 + f.n > room) glow = live.glow = one ? 1 : 0
-      if (n + (glow > 0 ? 1 : 0) + (glow < 1 ? f.n : 0) > room) { live.level = 0; continue }
+      if (n + (bm >= 1 ? 0 : (glow > 0 ? 1 : 0) + (glow < 1 ? f.n : 0)) + (bm > 0 ? 1 : 0) > room) { live.level = 0; continue }
 
       // The centre's own movement since the last frame, in gibsons: from its exact units, so a view that moved is not a sprite that did.
       const moved = was && dt > 0
@@ -323,6 +407,65 @@ export class SpriteField {
       drawn++
       if (live.level < target || !fits) fading++
 
+      if (bm > 0 && batch && live.design) {
+        bodied++
+        const sp = source[i]
+        const dna = sp.digest!
+        const design = live.design
+        const k = batch.n++
+        // Where: the field's own cells, then the world (the body's mesh is in the world, bodyMeshes.ts).
+        const hx = cx * inv - 0.5, hy = cy * inv - 0.5, hz = cz * inv - 0.5
+        const qx = pick(hx, hy, hz, a0) * d0, qy = pick(hx, hy, hz, a1) * d1, qz = pick(hx, hy, hz, a2) * d2
+        const px = m[0] * qx + m[4] * qy + m[8] * qz + m[12], py = m[1] * qx + m[5] * qy + m[9] * qz + m[13], pz = m[2] * qx + m[6] * qy + m[10] * qz + m[14]
+        batch.pos[k * 3] = px; batch.pos[k * 3 + 1] = py; batch.pos[k * 3 + 2] = pz
+        // Its heading: a wall dweller faces out of its wall, toward you; anything else along its way, or as it was when it rests.
+        let tx = live.fx, ty = live.fy, tz = live.fz
+        if (sp.axis !== undefined && sp.axis >= 0 && sp.axis <= 2) {
+          const j = v.axis[0] === sp.axis ? 0 : v.axis[1] === sp.axis ? 1 : 2
+          tx = m[j * 4] * v.dir[j]; ty = m[j * 4 + 1] * v.dir[j]; tz = m[j * 4 + 2] * v.dir[j]
+          if (tx * (ex - px) + ty * (ey - py) + tz * (ez - pz) < 0) { tx = -tx; ty = -ty; tz = -tz }
+        } else {
+          const lx = pick(live.vx, live.vy, live.vz, a0) * d0, ly = pick(live.vx, live.vy, live.vz, a1) * d1, lz = pick(live.vx, live.vy, live.vz, a2) * d2
+          const wx = m[0] * lx + m[4] * ly + m[8] * lz, wy = m[1] * lx + m[5] * ly + m[9] * lz, wz = m[2] * lx + m[6] * ly + m[10] * lz
+          const sp2 = Math.sqrt(wx * wx + wy * wy + wz * wz)
+          if (sp2 > HEADING_SPEED * rhoG * scale) { tx = wx / sp2; ty = wy / sp2; tz = wz / sp2 }
+        }
+        const turn = !was ? 1 : Math.min(1, dt * HEADING_FOLLOW)
+        let fx = live.fx + (tx - live.fx) * turn, fy = live.fy + (ty - live.fy) * turn, fz = live.fz + (tz - live.fz) * turn
+        const fl = Math.sqrt(fx * fx + fy * fy + fz * fz)
+        if (fl > 1e-6) { fx /= fl; fy /= fl; fz /= fl } else { fx = tx; fy = ty; fz = tz }
+        live.fx = fx; live.fy = fy; live.fz = fz
+        const k4 = k * 4
+        batch.fwd[k4] = fx; batch.fwd[k4 + 1] = fy; batch.fwd[k4 + 2] = fz; batch.fwd[k4 + 3] = 0
+        const tone = live.tone
+        batch.col[k4] = tone[0]; batch.col[k4 + 1] = tone[1]; batch.col[k4 + 2] = tone[2]; batch.col[k4 + 3] = tone[3] * vis * bm
+        batch.dna[k4] = dna[20] / 255; batch.dna[k4 + 1] = dna[21] / 255; batch.dna[k4 + 2] = dna[22] / 255; batch.dna[k4 + 3] = dna[23] / 255
+        batch.dna2[k4] = dna[25] / 255; batch.dna2[k4 + 1] = dna[26] / 255; batch.dna2[k4 + 2] = dna[27] / 255; batch.dna2[k4 + 3] = dna[28] / 255
+        batch.state[k4] = (dna[29] / 255) * Math.PI * 2
+        batch.state[k4 + 1] = 0
+        batch.state[k4 + 2] = rhoCells * scale * design.size * small
+        batch.state[k4 + 3] = design.extra ? design.extra({ dna, lights: sp.lights, sinceBlockS }) : 0
+        if (batch.lamp) {
+          if (!live.lamp) live.lamp = lampFrames(dna, lampRung(dna[25]))
+          if (batch.lamp.ids[k] !== sp.id) {
+            batch.lamp.rows.set(live.lamp, k * LAMP_FRAMES * LAMP_CELLS)
+            batch.lamp.ids[k] = sp.id
+            batch.lamp.dirty = true
+          }
+        }
+        // Its tap point: never drawn by the lights (KIND_TAP), as wide as the body.
+        const t3 = n * 3, t4 = n * 4
+        H[t3] = qx; H[t3 + 1] = qy; H[t3 + 2] = qz
+        T[t4] = qx; T[t4 + 1] = qy; T[t4 + 2] = qz; T[t4 + 3] = vis
+        L[t4] = live.r; L[t4 + 1] = live.g; L[t4 + 2] = live.b; L[t4 + 3] = rhoCells * design.size * small
+        S[n * 2] = 1; S[n * 2 + 1] = KIND_TAP
+        owner[n] = i
+        n++
+        if (bm >= 1) { live.flockSeen = -2; continue }
+      }
+      // What its lights show: all but what its body has taken.
+      const visL = vis * (1 - bm)
+
       if (glow > 0) {
         // One glow, drawn out the way it came.
         const radius = glowRadius(rhoCells) * small
@@ -338,7 +481,7 @@ export class SpriteField {
         const p = h3
         H[p] = pick(hx, hy, hz, a0) * d0; H[p + 1] = pick(hx, hy, hz, a1) * d1; H[p + 2] = pick(hx, hy, hz, a2) * d2
         T[h4] = pick(hx - bx, hy - by, hz - bz, a0) * d0; T[h4 + 1] = pick(hx - bx, hy - by, hz - bz, a1) * d1; T[h4 + 2] = pick(hx - bx, hy - by, hz - bz, a2) * d2
-        T[h4 + 3] = GLOW_LIGHT * vis * asGlow
+        T[h4 + 3] = GLOW_LIGHT * visL * asGlow
         L[h4] = live.r; L[h4 + 1] = live.g; L[h4 + 2] = live.b; L[h4 + 3] = radius
         S[n * 2] = 1; S[n * 2 + 1] = KIND_GLOW
         owner[n] = i
@@ -352,7 +495,7 @@ export class SpriteField {
         a = advanceFlock(f, dt)
       }
       const radius = haloRadius(rhoCells) * small
-      const light = (f.n === 1 ? (opts.reduced ? STILL_LIGHT : breath(t, f.phase[0])) : 1) * vis * (1 - asGlow)
+      const light = (f.n === 1 ? (opts.reduced ? STILL_LIGHT : breath(t, f.phase[0])) : 1) * visL * (1 - asGlow)
       const share = haloShare(f.n)
       const trail = opts.tails && !opts.reduced
       // Its tails are under way only if its flock was drawn last frame: else they start at the lights.
@@ -399,6 +542,7 @@ export class SpriteField {
     this.tails = tails
     this.streaks = streaks
     this.fading = fading
+    this.bodies = bodied
     return n
   }
 

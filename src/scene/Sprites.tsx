@@ -45,13 +45,16 @@ import { noteMoving } from '../lib/worldClock'
 import { alignTo, stepFor, type Position, type ViewAxes } from '../lib/space'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
 import { offerSprite, spritesListed } from '../hud/spriteOffer'
-import { SWARM_CLASS, SWARM_SIGHT, WALL_CLASS, WALL_SIGHT } from '../lib/sprites/constants'
+import { SWARM_CLASS, SWARM_SIGHT, TRAIL_CLASS, TRAIL_SEEN_ID, TRAIL_SIGHT, WALL_CLASS, WALL_SIGHT } from '../lib/sprites/constants'
+import { isTrailId } from '../lib/sprites/trailFollower'
 import { CLASS_MAX, classReach, familyOf, spritesNear, T_CLASS_MAX, T_CLASS_MIN, travellerReach, viewWidth, type SpriteFrame, type SpriteView } from '../lib/sprites'
 import { useCyberspace } from '../store/useCyberspace'
 import { toolsRest } from '../store/followView'
 import { useComposerBufferType } from './composerBudget'
 import { QUAD } from './nebulaDraw'
 import { SpriteField, type FieldOut, type FieldSprite, type FieldView } from './sprites/spriteField'
+import { newBodyMeshes } from './sprites/bodyMeshes'
+import { useHyperspace } from '../store/useHyperspace'
 import { spriteTapTarget, type SpriteTapEvent } from './sprites/spriteTap'
 import { SpriteNotice } from './sprites/spriteNotice'
 import { noteDrawn } from './spriteNotices'
@@ -121,6 +124,7 @@ export function reachOf(n: number, view: SpriteView): number {
   // The landfall swarm is seen from SWARM_SIGHT whatever the zoom: one in all of cyberspace, met where it is.
   if (n === SWARM_CLASS) return SWARM_SIGHT
   if (n === WALL_CLASS) return WALL_SIGHT
+  if (n === TRAIL_CLASS) return TRAIL_SIGHT
   if (n >= T_CLASS_MIN) return travellerReach(view.width)
   return n <= CLASS_MAX ? classReach(n, view.width, view.range, view.near) : 0
 }
@@ -131,9 +135,11 @@ interface SpritesHook {
   source: ((view: SpriteView) => SpriteFrame) | null
   /** The comet tail on fast lights. */
   tails: boolean
+  /** The designed bodies (off: every sprite its lights, to time one against the other). */
+  bodies?: boolean
   /** The buffer in use, so a check can time its draw alone. */
   rig: SpriteRig | null
-  stats: { state: string; count: number; sprites: number; lights: number; instances: number; tails: number; streaks: number; fading: number; simMs: number; frames: number; direct: boolean }
+  stats: { state: string; count: number; sprites: number; lights: number; instances: number; tails: number; streaks: number; fading: number; simMs: number; frames: number; direct: boolean; bodies?: number }
 }
 
 let hook: SpritesHook | null = null
@@ -153,12 +159,17 @@ function forceDirect(): boolean {
 
 /** The lights mesh rewrites its vertices every frame by design: they do not count as the view moving (lib/frameGate). */
 const AMBIENT = { ambientGeometry: true }
-const OPTIONS = { reduced: false, tails: true }
+const OPTIONS = { reduced: false, tails: true, sinceBlockS: 1e6, noBodies: false }
+/** When the newest block last changed, performance seconds (the Corona's burst): long ago until one comes while the page is open. */
+let tipAt = -1e6
+let tipSeen: number | null = null
+const noteTip = (h: number | null): void => { if (h !== null && tipSeen !== null && h > tipSeen) tipAt = performance.now() / 1000; if (h !== null) tipSeen = h }
 const noRaycast = (): void => {}
 /** The engine's list the offer was last checked against, when it drew none. */
 const NONE: unknown = []
 const tapMain = (): boolean => useTerrain.getState().active
-const offerTapped = (s: FieldSprite): void => offerSprite({ id: s.id, family: s.family ?? familyOf(s.hardness), kindId: s.kindId, side: s.side, hardness: s.hardness, hue: s.hue })
+// A trail follower has no id of its own (lib/sprites/trailFollower.ts): its tap offers the kind's card.
+const offerTapped = (s: FieldSprite): void => offerSprite({ id: isTrailId(s.id) ? TRAIL_SEEN_ID : s.id, family: s.family ?? familyOf(s.hardness), kindId: s.kindId, side: s.side, hardness: s.hardness, hue: s.hue })
 
 /** Whether the mouse was captured as the press now on the scene landed: GO lets it go at the press (hooks/useMouseLock.ts). */
 const pressCaptured = (): boolean => mouseLocked() || lockSwallowedPress()
@@ -212,6 +223,12 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
   useEffect(() => () => disposeSpriteRig(rig), [rig])
   useEffect(() => () => geometry.dispose(), [geometry])
   const field = useMemo(() => new SpriteField(), [])
+  // The designed bodies, one mesh a design, drawn in the world at full resolution (sprites/bodyMeshes.ts).
+  const bodies = useMemo(() => newBodyMeshes(type), [type])
+  useEffect(() => () => bodies.dispose(), [bodies])
+  useEffect(() => { noteTip(useHyperspace.getState().tipHeight); return useHyperspace.subscribe((st) => noteTip(st.tipHeight)) }, [])
+  // The bodies' clock: still with reduced motion, where it stood.
+  const bodyClock = useRef(0)
   const notice = useMemo(() => new SpriteNotice(), [])
   const buffers = useMemo<FieldOut>(() => ({
     head: (geometry.getAttribute('aHead') as InstancedBufferAttribute).array as Float32Array,
@@ -319,6 +336,9 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
       fv.pxPerUnit = state.size.height * state.viewport.dpr * 0.5 * cam.projectionMatrix.elements[5]
       OPTIONS.reduced = reducedMotionNow()
       OPTIONS.tails = dev ? dev.tails : true
+      OPTIONS.noBodies = dev ? dev.bodies === false : false
+      OPTIONS.sinceBlockS = t - tipAt
+      buffers.bodies = bodies.batches
       n = field.fill(frame, fv as FieldView, t, dt, OPTIONS, buffers)
       noteDrawn(notice, t, n, field, buffers, mesh, axes, state)
     }
@@ -331,12 +351,20 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
       geometry.instanceCount = n
     }
     drawSpriteBuffer(rig, state.gl, state.camera, mesh, composite, n, state.scene.fog as Fog | null, floorRef.current)
+    if (n === 0) for (const b of bodies.batches.values()) b.n = 0
+    if (!OPTIONS.reduced) bodyClock.current += dt
+    const fog = state.scene.fog as Fog | null
+    bodies.update({
+      camera: state.camera, width: state.size.width * state.viewport.dpr, height: state.size.height * state.viewport.dpr, dpr: state.viewport.dpr,
+      pxPerUnit: fv.pxPerUnit, t: bodyClock.current, fog: fog && 'near' in fog ? { near: fog.near, far: fog.far } : null,
+    })
     if (dev) {
       const st = dev.stats
       st.state = frame ? frame.state : 'far'
       st.count = frame ? frame.count : 0
       st.sprites = n > 0 ? field.sprites : 0; st.lights = n > 0 ? field.lights : 0; st.instances = n; st.tails = n > 0 ? field.tails : 0; st.streaks = n > 0 ? field.streaks : 0; st.fading = n > 0 ? field.fading : 0
       st.direct = rig.direct
+      st.bodies = n > 0 ? field.bodies : 0
       dev.rig = rig
       st.frames++
       st.simMs += performance.now() - t0
@@ -350,6 +378,8 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
   }, [rig])
 
   return (
+    <>
+    <primitive object={bodies.group} />
     <group position={[right, up, out]}>
       {rig.floor && <mesh ref={floorRef} geometry={geometry} material={rig.floor} frustumCulled={false} renderOrder={SPRITE_ORDER - 0.01} visible={false} raycast={noRaycast} userData={AMBIENT} name="sprite-floor" />}
       <mesh ref={lightsRef} geometry={geometry} material={rig.lights} frustumCulled={false} renderOrder={SPRITE_ORDER} raycast={noRaycast} userData={AMBIENT} name="sprite-lights" />
@@ -357,5 +387,6 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
       {/* Never drawn, only raycast (R3F raycasts an object whatever its `visible`): the tap target of every light. */}
       <mesh name="sprite-tap" raycast={target.raycast} onClick={tap} visible={false} frustumCulled={false} userData={target.userData} />
     </group>
+    </>
   )
 }

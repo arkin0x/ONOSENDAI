@@ -21,9 +21,12 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { AdditiveBlending, BufferAttribute, BufferGeometry, Color, Line, LineBasicMaterial, ShaderMaterial } from 'three'
 import { alignTo, type Position, type ViewAxes } from '../lib/space'
 import { pageBlocks } from '../lib/sprites'
+import type { Sprite } from '../lib/sprites/resident'
 import { LAG } from '../lib/sprites/constants'
 import { MtpBook } from '../lib/sprites/motion'
 import { ROUTE_TURNS } from '../lib/sprites/route'
+import { trailPointAt } from '../lib/sprites/trailFollower'
+import { stirColourOf } from '../lib/sprites/stirring'
 import { isMissing, pathNow } from '../lib/sprites/watch'
 import { worldNow } from '../lib/worldClock'
 import { useSpriteFollow, type SpriteRouteShown } from '../store/spriteFollow'
@@ -47,6 +50,11 @@ export const ROUTE_TOP = 0.5
 const RING_GAIN = 2
 /** The ring's size on the screen, CSS pixels. */
 export const ROUTE_RING_PX = 22
+
+/** The route's colour: the sprite's own, as its trail is; a Stirring's is the colour it is drawn in (lib/sprites/stirring.ts). */
+export function routeColour(s: Sprite): readonly [number, number, number] {
+  return s.kind === 'trail' ? stirColourOf(s.digest[30]).rgb : trailColour(s)
+}
 
 const AXIS = { x: 0, y: 1, z: 2 } as const
 /** The line and the ring move a vertex every frame by design: not the view moving (lib/frameGate). */
@@ -154,7 +162,7 @@ function SpriteRouteDrawn({ axes, route }: { axes: ViewAxes; route: SpriteRouteS
     const p = position.array as Float32Array
     const c = colour.array as Float32Array
     const n = Math.min(shown.points.length / 3, VERTS - 1)
-    const [r0, g0, b0] = trailColour(s)
+    const [r0, g0, b0] = routeColour(s)
     const full = Math.max(r0, g0, b0, 1e-6)
     const r = (r0 / full) * ROUTE_TOP, g = (g0 / full) * ROUTE_TOP, b = (b0 / full) * ROUTE_TOP
     for (let i = 0; i < n; i++) routePlace(p, i * 3, base.current, shown.points, i * 3, f)
@@ -209,12 +217,14 @@ interface Glide { A: ArrayLike<number>; B: ArrayLike<number> | null; m0: number;
 const REREAD_MS = 1000
 
 /** Where the route's sprite is at sprite time `sMs` (sprite units from its base): from the glide it is in, read again from the blocks when it is over. */
-function glideNow(
+export function glideNow(
   shown: SpriteRouteShown,
   sMs: number,
   glide: { current: Glide | null },
   mtp: { current: { book: MtpBook; version: number } | null },
 ): [number, number, number] | null {
+  // A Stirring keeps the wall clock, not the chain's (lib/sprites/trailFollower.ts trailPointAt): where it is now.
+  if (shown.sprite.kind === 'trail') return trailPointAt(shown.sprite, sMs + 1000 * LAG)
   const g = glide.current
   if (!g || sMs > g.m1 || sMs - g.read > REREAD_MS) {
     const b = pageBlocks()

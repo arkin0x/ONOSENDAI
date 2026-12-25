@@ -185,7 +185,7 @@ const tapMain = (): boolean => useTerrain.getState().active
 const offerTapped = (s: FieldSprite): void => {
   const trail = isTrailId(s.id)
   // A Stirring has no id of its own: its card is the kind's, in its colour, and says when it follows your own trail.
-  const stir = trail && s.digest ? { colour: stirColourOf(s.digest[30]).id, own: (s as { own?: boolean }).own === true } : undefined
+  const stir = trail && s.digest ? { colour: stirColourOf(s.digest[30]).id, own: (s as { own?: boolean }).own === true, id: s.id } : undefined
   offerSprite({ id: trail ? TRAIL_SEEN_ID : s.id, family: s.family ?? familyOf(s.hardness), kindId: s.kindId, side: s.side, hardness: s.hardness, hue: s.hue, ...(stir ? { stir } : {}) })
 }
 

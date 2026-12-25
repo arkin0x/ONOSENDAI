@@ -22,7 +22,7 @@ import { FAMILIES, SIDES, type SpriteFamily } from './sprites/constants'
 import { spriteClassName, spriteKindName } from './sprites/detail'
 import { goneSprite, type GoneSprite } from './sprites/gone'
 import { knownSprite } from './sprites/id'
-import { KINDS, type SpriteKind } from './sprites/kinds'
+import { familiesOf, KINDS, type SpriteKind } from './sprites/kinds'
 import type { Sprite } from './sprites/resident'
 import { gibsonsOf, type SpriteRecord, type WatchMark } from './sprites/watch'
 
@@ -44,8 +44,8 @@ export interface KindTile { kind: SpriteKind; count: number; first: number | nul
 export function kindTiles(record: Pick<SpriteRecord, 'seen'>, table: readonly SpriteKind[] = KINDS): KindTile[] {
   // Only a family of two kinds or more is listed (coordinator, 12-25): a family's one kind would only say its heading again.
   const per = new Map<string, number>()
-  for (const k of table) per.set(k.family, (per.get(k.family) ?? 0) + 1)
-  const tiles = table.filter((k) => (per.get(k.family) ?? 0) >= 2).map((kind): KindTile => ({ kind, count: 0, first: null, id: null, sprite: null }))
+  for (const k of table) for (const f of familiesOf(k)) per.set(f, (per.get(f) ?? 0) + 1)
+  const tiles = table.filter((k) => familiesOf(k).some((f) => (per.get(f) ?? 0) >= 2)).map((kind): KindTile => ({ kind, count: 0, first: null, id: null, sprite: null }))
   const at = new Map(tiles.map((t, i) => [t.kind.id, i]))
   for (const [id, first] of Object.entries(record.seen)) {
     const sprite = spriteOf(id)

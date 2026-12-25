@@ -35,7 +35,7 @@ describe('a landfall swarm', () => {
     const pre = new Uint8Array([...SWARM_DOMAIN, ...swarmBytes(coord, 975256)])
     expect(bytesToHex(s.digest)).toBe(bytesToHex(sha256(pre)))
     expect(swarmBytes(coord, 975256).length).toBe(36)
-    expect([s.kind, s.family, s.kindId, s.n, s.lights]).toEqual(['swarm', 'swarm', 'landfall-swarm', SWARM_CLASS, 21])
+    expect([s.kind, s.family, s.kindId, s.n, s.lights]).toEqual(['swarm', 'swarm', 'corona', SWARM_CLASS, 21])
     expect(rhoOf(s)).toBe((128 + s.size) / 16)
   })
 
@@ -135,7 +135,7 @@ describe('the engine draws it', () => {
     const ctx = { wallMs: p.t_ms, clock: 970600, time, hash }
     const here = spriteDetail(s.id, null, { ...ctx, landfall: (h: number) => (h === k ? true : h > k ? false : undefined) })!
     expect(here.landfall).toEqual({ height: k, state: 'here' })
-    expect(here.name).toBe('Landfall swarm')
+    expect(here.name).toBe('Corona')
     expect(here.homePoint).toEqual({ x: s.bx, y: s.by, z: s.bz })
     expect(here.now!.at).toEqual({ x: s.bx, y: s.by, z: s.bz })
     expect(here.ground.oneIn).toBe(1)
@@ -171,6 +171,6 @@ describe('the CODEX', () => {
     const groups = spriteGroups({ watched: {}, seen: { [a.id]: 200, [b.id]: 100 } })
     const g = groups.find((x) => x.family === 'swarm')!
     expect(g.word).toBe('SWARMS')
-    expect(g.tiles.map((t) => [t.id, t.name, t.first])).toEqual([[a.id, 'Landfall swarm', 100]])
+    expect(g.tiles.map((t) => [t.id, t.name, t.first])).toEqual([[a.id, 'Corona', 100]])
   })
 })

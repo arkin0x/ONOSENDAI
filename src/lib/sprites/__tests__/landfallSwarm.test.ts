@@ -13,7 +13,7 @@ import { SWARM_CLASS, SWARM_DOMAIN, SWARM_LOOK_BACK } from '../constants'
 import { SpriteEngine, SWARM_LEAVE_MS } from '../engine'
 import { goneSprite, isSpriteIdEver } from '../gone'
 import { spriteOfId } from '../id'
-import { isSwarmId, newestLandfall, swarmBytes, swarmId, swarmInSight, swarmOf, swarmOfId, swarmStateAt } from '../landfallSwarm'
+import { isSwarmId, newestLandfall, swarmIsReal, swarmBytes, swarmId, swarmInSight, swarmOf, swarmOfId, swarmStateAt } from '../landfallSwarm'
 import { viewWidth } from '../near'
 import { rhoOf } from '../resident'
 import { spriteDetail } from '../detail'
@@ -141,6 +141,26 @@ describe('the engine draws it', () => {
     expect(here.ground.oneIn).toBe(1)
     const gone = spriteDetail(swarmOf(landfallCoord(hash(k - 1)!), k - 1)!.id, null, { ...ctx, landfall: (h: number) => h === k || h === k - 1 })!
     expect(gone.landfall!.state).toBe('left')
+  })
+})
+
+describe('a made-up swarm id', () => {
+  it('names no swarm once its block is known: another place, or a block that is a port', () => {
+    const p = V.sprites[1].positions[1]
+    const k = p.k as number
+    const ctx = { wallMs: p.t_ms, clock: 970600, time, hash, landfall: (h: number) => h === k }
+    const real = swarmOf(landfallCoord(hash(k)!), k)!
+    expect(swarmIsReal(real, hash, ctx.landfall)).toBe(true)
+    expect(spriteDetail(real.id, null, ctx)).not.toBeNull()
+    // The landfall of another block, under this block's height.
+    const elsewhere = swarmOf(landfallCoord(hash(k - 1)!), k)!
+    expect(swarmIsReal(elsewhere, hash, ctx.landfall)).toBe(false)
+    expect(spriteDetail(elsewhere.id, null, ctx)).toBeNull()
+    // A port's block.
+    const port = swarmOf(landfallCoord(hash(k - 1)!), k - 1)!
+    expect(spriteDetail(port.id, null, ctx)).toBeNull()
+    // A block this reader has no header for: nothing said yet.
+    expect(swarmIsReal({ id: real.id, height: 1 }, () => undefined)).toBeUndefined()
   })
 })
 

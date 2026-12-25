@@ -26,7 +26,7 @@ import { spriteOfId } from './id'
 import { homeAt, positionAt, targetAt, targetWork, type BlockHash, type HeaderTime, type Units } from './motion'
 import { rhoOf, type KReader, type Sprite } from './resident'
 import { sightCheck } from './sight'
-import { swarmStateAt } from './landfallSwarm'
+import { swarmIsReal, swarmStateAt } from './landfallSwarm'
 
 /** Where the reader stands. */
 export interface SpriteFrom {
@@ -219,6 +219,9 @@ const abs = (v: bigint): bigint => (v < 0n ? -v : v)
 export function spriteDetail(id: string, at: SpriteFrom | null, ctx: SpriteDetailCtx): SpriteDetail | null {
   const s = spriteOfId(id, ctx.k)
   if (!s) return null
+  // A swarm's id carries its place, so it is checked against its block once the block is known: only the landfall that
+  // block names, and only a block that is a landfall, is a swarm (landfallSwarm.ts swarmIsReal).
+  if (s.kind === 'swarm' && swarmIsReal(s, ctx.hash, ctx.landfall) === false) return null
   const travels = s.kind === 'traveller'
   // A landfall swarm's home is its landfall's one gibson.
   const homeSide = s.kind === 'swarm' ? 1 : 2 ** (travels ? HOME_BITS : s.n)

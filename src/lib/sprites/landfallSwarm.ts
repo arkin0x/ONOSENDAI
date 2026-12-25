@@ -127,6 +127,18 @@ export function swarmStateAt(s: Pick<Swarm, 'height'>, k: number, landfall: (h: 
   return unknown ? null : 'here'
 }
 
+/**
+ * Whether a swarm's id names a real one: its block a landfall, and its place the landfall that block's hash names.
+ * Undefined while the block's hash (or whether it is a landfall) is not known here: a reader says nothing yet.
+ */
+export function swarmIsReal(s: Pick<Swarm, 'height' | 'id'>, hash: (h: number) => string | undefined, landfall?: (h: number) => boolean | undefined): boolean | undefined {
+  if (landfall && landfall(s.height) === false) return false
+  const h = hash(s.height)
+  if (h === undefined) return undefined
+  if (landfallCoord(h).toString(16).padStart(64, '0') !== s.id.slice(0, 64)) return false
+  return landfall ? landfall(s.height) : undefined
+}
+
 /** Whether `at` (in `plane`) is within sight of the swarm: SWARM_SIGHT on every axis, in dataspace. */
 export function swarmInSight(s: Pick<Swarm, 'bx' | 'by' | 'bz' | 'plane'>, at: Position, plane: Plane): boolean {
   if (plane !== s.plane) return false

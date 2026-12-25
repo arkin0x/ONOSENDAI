@@ -17307,9 +17307,10 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   /* The body scrolls as one here: the list as tall as it is, REFRESH and EXPLAIN still on one row under it. */
   .bagfeed { grid-template-rows: auto auto auto; }
   .bagfeed .feed__list { max-height: max(160px, calc(100dvh - 190px)); }
-  /* The card is wide here: the buttons in one line under the words, beside the picture, so the row stays short. */
-  .bagitems .bp-row { grid-template-columns: var(--chamfer-size, 80px) minmax(0, 1fr); }
-  .bagitems .bp-row > .bp-acts { grid-column: 2; grid-row: 2; align-self: end; }
+  /* The card is wide here: the buttons two by two right of the words, one width on every row, so a row stays as short
+     as its picture and two show at once at 360 tall. */
+  .bagitems .bp-row { grid-template-columns: var(--chamfer-size, 80px) minmax(0, 1fr) 200px; }
+  .bagitems .bp-row > .bp-acts { grid-column: 3; grid-row: 1 / span 2; align-self: center; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   /* ITEMS' rows close up to the 80px picture and a pixel of air, so two show under the line at 360 tall. */
   .bagitems .items-modal .held__list > .held__row, .bagitems .held__list > .held__row { padding-top: 1px; padding-bottom: 1px; }
 }
@@ -19098,6 +19099,15 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bp-row > .saved-acts.bp-acts .saved-act--row > svg { flex: none; width: 14px; height: 14px; }
 .bp-row > .saved-acts.bp-acts .saved-act--row.is-on { --cham-line: #ffcf4a; --cham-fill: #2c2008; color: #ffcf4a; }
 .bp-row > .saved-acts.bp-acts .saved-act--row.saved-act--remove { --cham-line: rgba(255, 92, 92, 0.6); color: #ff9a9a; }
+/* Phones on their side: two by two, an odd last button across both. */
+@media (max-height: 520px) {
+  .bagitems .bp-row > .saved-acts.bp-acts .saved-act--row { height: 30px; }
+  .bagitems .bp-row > .saved-acts.bp-acts .saved-act--row:last-of-type:nth-of-type(odd) { grid-column: 1 / -1; }
+}
+/* The narrowest phones: four buttons across leave no room for icon and word side by side, so the icon sits over it. */
+@media (max-width: 359px) and (min-height: 521px) {
+  .bp-row > .saved-acts.bp-acts .saved-act--row { flex-direction: column; gap: 3px; height: 44px; }
+}
 /* ARCHIVE's UNDO: a line as tall as the row it stands in for, with a bar that runs down to when it goes. */
 .items-modal .held__list > .bp-items__undo,
 .bp-items__undo {

@@ -46,9 +46,10 @@ import { EMPTY_CRAWL, EMPTY_DECEL } from '../lib/ships/fuel'
 import type { ShipKind } from '../lib/ships/shipDef'
 import type { Position } from '../lib/space'
 import { walkFacing } from '../lib/walkEye'
+import { upOf } from '../lib/walkDown'
 import { useCyberspace } from './useCyberspace'
 import { rideUnderWay } from './rideRun'
-import { shipGravityHold, useWalk } from './useWalk'
+import { shipGravityHold, useWalk, walkDown } from './useWalk'
 import { shipInHand, useTerrain } from './useTerrain'
 import { fluidMotion } from './walkFluid'
 import { heldLevel, heldNow, holdReleaseAll } from './walkHold'
@@ -306,15 +307,20 @@ function writeFlight(dt: number): void {
   if (s.empty !== shipFuel.empty) useShip.setState({ empty: shipFuel.empty })
   f.thrustShare = Math.min(1, shipDrive.cap / k.burn)
   // The look's turn, read off the walk's own facing (lib/walkEye.ts): how far the level right vector swung since the
-  // last frame (yaw, positive to the right), and the nose's rise against the screen's up (pitch).
-  const up = (useCyberspace.getState().screenAxes ?? useCyberspace.getState().axes()).up
+  // last frame (yaw, positive to the right), and the nose's rise (pitch), both against the walker's up (the view's,
+  // lib/walkDown.ts), the one the eye and the body turn about. Not the screen's up: looking down more steeply than 45
+  // degrees the screen's up is a level axis, and which one changes every quarter turn, so the turn read jumped about
+  // and the ship leaned left and right on its own in a dive (owner, 2026-12-25: "my sail fin seems to want to lean to
+  // the left or the right and I can't get it to just seem level"). The yaw is the turn about the ship's own up, the
+  // share of the turn about up that is not a spin about the nose: all of it level, none looking straight down or up.
+  const up = upOf(walkDown())
   const fw = walkFacing.forward, rt = walkFacing.right
   const pitch = walkFacing.valid ? Math.asin(Math.max(-1, Math.min(1, fw[up.axis] * up.dir))) : 0
   if (dt > 0 && walkFacing.valid && last.valid) {
     // Right swings toward the old back when turning right: the old forward's share of the new right, negated.
     const sin = -(rt.x * last.fx + rt.y * last.fy + rt.z * last.fz)
     const cos = rt.x * last.rx + rt.y * last.ry + rt.z * last.rz
-    f.yawRate = Math.atan2(sin, cos) / dt
+    f.yawRate = (Math.atan2(sin, cos) / dt) * Math.cos(pitch)
     f.pitchRate = (pitch - last.pitch) / dt
   } else { f.yawRate = 0; f.pitchRate = 0 }
   last.valid = walkFacing.valid

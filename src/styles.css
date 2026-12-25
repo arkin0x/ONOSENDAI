@@ -14942,6 +14942,8 @@ button.items-tile:active > .chamfer { --chamfer-line: #fff; }
   text-shadow: 0 1px 2px #000;
 }
 .items-res__head > svg { color: var(--terrain); flex: none; }
+/* MATERIALS over their own well, under the blocks' (ResourcesSection.tsx): the heading's words, no icon, starting in MINING's column (its 12px icon and 6px gap). */
+.items-res__sub { margin: 10px 0 6px; padding-left: 18px; font-size: 10px; font-weight: 600; letter-spacing: 0.2em; line-height: 16px; color: #fff; text-shadow: 0 1px 2px #000; }
 /* MINING's heading opens the bag on MINING (hud/ResourcesSection.tsx), as each tile does. */
 .items-res__open { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; cursor: pointer; }
 .items-res__open > svg { color: var(--terrain); flex: none; }
@@ -19352,6 +19354,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    module) is brighter. */
 .bpt-compose { display: flex; flex-direction: column; gap: 8px; }
 .bpt-palette { display: flex; gap: 4px; overflow-x: auto; padding-bottom: 4px; }
+/* The blocks the ground gives, then the materials, a rule between them (BlueprintTool.tsx; owner, 2026-12-25). */
+.bpt-palette__group { display: flex; gap: 4px; flex: none; }
+.bpt-palette__group--made { margin-left: 6px; padding-left: 10px; border-left: 1px solid rgba(143, 233, 255, 0.35); }
 .bpt-pal { --c-cut: 5px; --c-fill: #050c18; flex: none; width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; font-size: 7px; cursor: pointer; }
 .bpt-layer { display: flex; align-items: center; gap: 8px; font-size: 11px; letter-spacing: 0.1em; }
 .bpt-layer__brush { margin-left: auto; color: rgba(255, 255, 255, 0.75); letter-spacing: 0; }

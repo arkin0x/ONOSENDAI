@@ -291,4 +291,18 @@ describe('a skull where a chain broke', () => {
     expect(person(n.pk)).toMatchObject({ position: n.home, frozen: true })
     expect(skulls()).toEqual([])
   })
+  it('a spawn before the fork rule whose chain forks after it: the fork is theirs, so a skull', async () => {
+    const n = neighbor()
+    useCyberspace.setState({ position: n.home })
+    const sign = n.signer
+    const a = sign(hopEvent({ pubkey: n.pk, createdAt: FORK_ERA + 1_020, genesisId: n.spawn.id, previousId: n.hop1.id, c: n.hex(n.at(1n)), to: n.at(2n), plane: n.plane }))
+    const b = sign(hopEvent({ pubkey: n.pk, createdAt: FORK_ERA + 1_025, genesisId: n.spawn.id, previousId: n.hop1.id, c: n.hex(n.at(1n)), to: n.at(3n), plane: n.plane }))
+    onRelays.set(n.pk, [n.spawn, n.hop1, a, b])
+    usePresence.getState().ingest(a)
+    usePresence.getState().ingest(b)
+    await headPassed()
+    await drainChainChecks()
+    expect(person(n.pk)).toMatchObject({ position: n.home, frozen: true })
+    expect(skulls()).toEqual([expect.objectContaining({ spawnId: n.spawn.id, position: n.at(1n), why: 'fork' })])
+  })
 })

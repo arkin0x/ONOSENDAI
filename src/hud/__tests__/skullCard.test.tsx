@@ -74,6 +74,14 @@ describe('your own skull', () => {
     expect(ownSkullOf(stop, [forked, drawnHome], PK, T)).toMatchObject({ position: hop1.position, why: 'fork' })
   })
 
+  it('a spawn before the fork rule whose chain forked after it: its own skull, the fork dated by its second branch', () => {
+    const forked = act('s0', 0n, { createdAt: 1_000, fork: { previousId: 'h1', branchIds: ['a', 'b'], at: 1_795_000_000 }, breakSince: { effectiveAt: 1_791_435_600 } } as unknown as Partial<ActionEvent>)
+    const stop = { source: 'rules', broken: { index: 0, action: forked, lastValid: null } } as unknown as ChainStop
+    expect(ownSkullOf(stop, [forked, hop1], PK, T)).toMatchObject({ position: hop1.position, why: 'fork' })
+    const old = { ...forked, fork: { previousId: 'h1', branchIds: ['a', 'b'], at: 1_000 } } as ActionEvent
+    expect(ownSkullOf({ source: 'rules', broken: { index: 0, action: old, lastValid: null } } as unknown as ChainStop, [old, hop1], PK, T)).toBeNull()
+  })
+
   it('a proof the relay rejects: at the step before it, as a proof that does not hold', () => {
     const late = act('h2', 2n, { createdAt: 1_800_000_000 } as Partial<ActionEvent>)
     const stop = { source: 'relay', stop: { index: 2, action: late, lastValid: hop1, kind: 'broken', rule: 'v1-sidestep' } } as unknown as ChainStop

@@ -319,7 +319,15 @@ export interface ActionEvent {
    * those actions, oldest first. A fork ends the whole chain, so the spawn
    * carries it and the identity stands at its spawn coordinate.
    */
-  fork?: { previousId: string; branchIds: string[] }
+  fork?: {
+    previousId: string
+    branchIds: string[]
+    /**
+     * When the fork came to be: when the second of its branches was signed (the chain had one next action until then).
+     * The fork rule's apology is owed by this, not by when the spawn was signed (lib/chainBreak.ts breakCause).
+     */
+    at?: number
+  }
   /** Hyperjump only (DECK-0001 v3 §5.2): the boarding and destination heights. */
   fromHeight?: number
   toHeight?: number
@@ -1183,7 +1191,7 @@ export function buildChain(events: NostrEvent[], pubkey?: string): ActionEvent[]
       ...chain[0],
       breaks: `a fork: ${countWord(ids.length)} events (${listed}) ${ids.length === 2 ? 'both name' : 'all name'} row ${shared} (event ${fork.previousId.slice(0, 8)}…) as the action before them. ${FORK_RULE_WORDS}`,
       breakSince: FORK_RULE,
-      fork: { previousId: fork.previousId, branchIds: fork.branches.map((b) => b.id) },
+      fork: { previousId: fork.previousId, branchIds: fork.branches.map((b) => b.id), at: fork.branches.map((b) => b.createdAt).sort((a, b) => a - b)[1] },
     }
   }
   return chain

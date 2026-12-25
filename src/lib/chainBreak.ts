@@ -43,12 +43,13 @@ export type BreakCause =
   | { kind: 'spec-change'; rule: RuleChange }
   | { kind: 'onosendai-bug'; bug: 'plane-bit' | 'zero-length-offered' }
 
-type Broken = Pick<ActionEvent, 'breakSince' | 'breakBug' | 'createdAt'>
+type Broken = Pick<ActionEvent, 'breakSince' | 'breakBug' | 'createdAt'> & Partial<Pick<ActionEvent, 'fork'>>
 
 /** Why a break is not the person's doing, or null when nothing says it is not. */
 export function breakCause(a: Broken): BreakCause | null {
   if (a.breakBug === 'plane-bit' && a.createdAt < PLANE_BIT_APOLOGY_UNTIL) return { kind: 'onosendai-bug', bug: 'plane-bit' }
-  if (a.breakSince && a.createdAt < a.breakSince.effectiveAt) return { kind: 'spec-change', rule: a.breakSince }
+  // A fork is owed the apology by when it came to be, not by when its spawn (the row that carries it) was signed.
+  if (a.breakSince && (a.fork?.at ?? a.createdAt) < a.breakSince.effectiveAt) return { kind: 'spec-change', rule: a.breakSince }
   if (a.breakBug === 'zero-length-offered') return { kind: 'onosendai-bug', bug: 'zero-length-offered' }
   return null
 }
@@ -139,7 +140,7 @@ export function relayStopWords(stop: Pick<RelayStop, 'kind' | 'rule' | 'action' 
  * apologizes for (breakCause, and a version 1 sidestep signed before V1_SIDESTEP_CUTOFF). Such a chain leaves no skull
  * (coordinator's ruling of 12-25 on #1582): a skull means the chain itself failed.
  */
-export function stopIsLaterRule(stop: { source: 'rules'; action: Pick<ActionEvent, 'breakSince' | 'breakBug' | 'createdAt'> } | { source: 'relay'; stop: Pick<RelayStop, 'rule' | 'action'> }): boolean {
+export function stopIsLaterRule(stop: { source: 'rules'; action: Broken } | { source: 'relay'; stop: Pick<RelayStop, 'rule' | 'action'> }): boolean {
   if (stop.source === 'rules') return breakCause(stop.action) !== null
   if (stop.stop.rule === 'v1-sidestep' && stop.stop.action.createdAt < V1_SIDESTEP_CUTOFF) return true
   return breakCause(stop.stop.action) !== null

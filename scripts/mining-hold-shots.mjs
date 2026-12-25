@@ -67,7 +67,7 @@ for (const size of SIZES) {
   await page.evaluate(async () => {
     const t = (await import('/src/store/useTerrain.ts')).useTerrain
     for (const [id, n] of [[1, 40], [2, 12], [5, 7], [9, 3], [64, 6], [65, 3], [67, 9]]) t.getState().carry(id, n)
-    t.setState({ inventory: { ...t.getState().inventory, compiler: 'made', charges: 7, chargesPlus: 2, pod: 'made', missiles: 20 } })
+    t.setState({ inventory: { ...t.getState().inventory, compiler: 'made', charges: 7, chargesPlus: 2, pod: 'made', missiles: 20, voidsiren: 'made' } })
   })
   await page.waitForTimeout(2500)
   await page.evaluate(async () => { (await import('/src/store/blueprintUnlock.ts')).useBlueprintUnlock.setState({ queue: [] }); (await import('/src/store/useTerrain.ts')).useTerrain.setState({ hint: 3, message: null }) }).catch(() => {})
@@ -95,9 +95,19 @@ for (const size of SIZES) {
     await shot('material-card')
     await closeCard()
     await touchHold('.terrain-kind--compiler', 700)
+    await page.waitForTimeout(2500)
     console.log(s, 'compiler', JSON.stringify(await state()))
     await shot('compiler-card')
     await closeCard()
+    for (const [label, name] of [['The Voidsiren', 'voidsiren'], ['The Swarm Pod', 'pod']]) {
+      const sel = `.terrain-kind[aria-label^="${label}"]`
+      if (!(await page.locator(sel).count())) { console.log(s, name, 'no tile'); continue }
+      await touchHold(sel, 700)
+      await page.waitForTimeout(2500)
+      console.log(s, name, JSON.stringify(await state()))
+      await shot(`${name}-card`)
+      await closeCard()
+    }
     // A finger that swipes: no card. A quick tap: equips, no card.
     const p = await box(blockSel)
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] })
@@ -116,7 +126,7 @@ for (const size of SIZES) {
     console.log(s, 'tap', JSON.stringify(await state()))
   } else {
     await page.locator('.terrain-kind--compiler').first().click({ button: 'right' })
-    await page.waitForTimeout(600)
+    await page.waitForTimeout(3000)
     console.log(s, 'compiler, right click', JSON.stringify(await state()))
     await shot('compiler-card')
     await closeCard()

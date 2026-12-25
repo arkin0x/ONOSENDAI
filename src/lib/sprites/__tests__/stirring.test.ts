@@ -163,9 +163,78 @@ describe('a Stirring', () => {
     expect(c.light(i, off - 1)).toBe(1)
     expect(c.light(i, off + STIR_FADE_OFF_MS / 2)).toBeCloseTo(0.5, 5)
     expect(c.light(i, off + STIR_FADE_OFF_MS)).toBe(0)
-    // Reduced motion: on and off at once.
-    expect(c.light(i, w0 + 1, true)).toBe(1)
-    expect(c.light(i, off, true)).toBe(0)
+  })
+
+  it('a cell going off as a tick ends still fades out over the next tick: it is not cut off at the tick\'s edge', () => {
+    const p = leg(100, 0, 50, 3)
+    const c = new StirCells(p)
+    let checked = 0
+    for (let g = 20; g < 80; g++) {
+      // Just before tick g: the cells whose light ends as g begins.
+      const before = atTick(p, g, -1)
+      const n = c.at(before)
+      const ending: string[] = []
+      for (let i = 0; i < n; i++) {
+        if (c.off[i] === g * p.tickMs && c.light(i, before) === 1) ending.push(`${c.xyz[i * 3]},${c.xyz[i * 3 + 1]},${c.xyz[i * 3 + 2]}`)
+      }
+      // 60 ms into tick g: each still there, part way down its fade.
+      const w = atTick(p, g, 60)
+      const m = c.at(w)
+      for (const k of ending) {
+        let j = 0
+        while (j < m && `${c.xyz[j * 3]},${c.xyz[j * 3 + 1]},${c.xyz[j * 3 + 2]}` !== k) j++
+        expect(j).toBeLessThan(m)
+        // Lit again by this tick (its spans touch): still fully lit; else going out.
+        if (c.off[j] > g * p.tickMs) { expect(c.light(j, w)).toBe(1); continue }
+        expect(c.light(j, w)).toBeCloseTo(1 - 60 / STIR_FADE_OFF_MS, 6)
+        checked++
+      }
+    }
+    expect(checked).toBeGreaterThan(20)
+  })
+
+  it('with reduced motion it holds still and lit at the busy end of its leg: the same cells at every moment, never crawling', () => {
+    const p = leg(100, 0, 50, 3)
+    const c = new StirCells(p)
+    const held = (w: number): Map<string, number> => {
+      const out = new Map<string, number>()
+      const n = c.at(w, true)
+      for (let i = 0; i < n; i++) {
+        const l = c.light(i, w)
+        if (l > 0) out.set(`${c.xyz[i * 3]},${c.xyz[i * 3 + 1]},${c.xyz[i * 3 + 2]}`, l)
+      }
+      return out
+    }
+    const first = held(atTick(p, 0))
+    expect(first.size).toBeGreaterThan(3)
+    // Wherever the crawl would be (in a run, resting, another cycle, between frames): the same cells, fully lit.
+    for (const w of [atTick(p, 5, 37), atTick(p, p.ticks + 3), atTick(p, p.cycle * 7 + 11, 120), atTick(p, 40, 199)]) {
+      const now = held(w)
+      expect([...now.keys()].sort()).toEqual([...first.keys()].sort())
+      for (const l of now.values()) expect(l).toBe(1)
+    }
+    // At the busy end: round where the head is as its first run ends.
+    const h = stirHead(p, atTick(p, p.ticks - 1))
+    for (const k of first.keys()) {
+      const [x, y, z] = k.split(',').map(Number)
+      expect(Math.hypot(x - h[0], y - h[1], z - h[2])).toBeLessThan(8)
+    }
+    // And back to the crawl when motion is allowed again.
+    expect(shown(p, atTick(p, 40, 50), c).size).toBeGreaterThan(0)
+    expect([...shown(p, atTick(p, 40, 50), c).keys()].sort()).not.toEqual([...first.keys()].sort())
+  })
+
+  it('lights most of its cells ahead of its head', () => {
+    const p = leg(4000, 0, 0, 5)
+    const out: StirSpark[] = []
+    let sum = 0, count = 0
+    for (let g = 0; g < p.ticks; g++) {
+      const h = stirHead(p, atTick(p, g))
+      for (const s of stirSparks(p, g, out)) { sum += along(p, s.x - h[0], s.y - h[1], s.z - h[2]); count++ }
+    }
+    expect(count).toBeGreaterThan(500)
+    // Leaning ahead (most from the head to STIR_AHEAD in front): well past the middle of where they can be.
+    expect(sum / count).toBeGreaterThan(1.6)
   })
 
   it('takes one colour from its genome, white the commonest, by the shares of one table', () => {

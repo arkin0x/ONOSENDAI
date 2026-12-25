@@ -199,17 +199,22 @@ export class StirCells {
   readonly off = new Float64Array(STIR_CELLS_MAX + STIR_CELLS_TICK)
   count = 0
   private tick = NaN
+  private still = false
   private sparks: StirSpark[] = []
   private runs = new Map<string, { x: number; y: number; z: number; spans: number[] }>()
 
   constructor(readonly plan: StirPlan) {}
 
-  /** Bring the cells to wall time `wallMs`; returns how many are shown. */
-  at(wallMs: number): number {
+  /**
+   * Bring the cells to wall time `wallMs`; returns how many are shown. `still` (reduced motion): it holds, lit, at the
+   * busy end of its leg, as its first run ends there (the same cells at every moment, on every device), and never crawls.
+   */
+  at(wallMs: number, still = false): number {
     const p = this.plan
-    const g = Math.floor((wallMs + p.phaseMs) / p.tickMs)
-    if (g === this.tick) return this.count
+    const g = still ? p.ticks - 1 : Math.floor((wallMs + p.phaseMs) / p.tickMs)
+    if (g === this.tick && still === this.still) return this.count
     this.tick = g
+    this.still = still
     const runs = this.runs
     runs.clear()
     // Every cell lit in the last STIR_LIFE_MAX ticks, and this one: all that can be lit now or have just gone off.
@@ -245,12 +250,16 @@ export class StirCells {
     return n
   }
 
-  /** How lit cell `i` is at wall time `wallMs`, 0 to 1: up over STIR_FADE_ON_MS, down over STIR_FADE_OFF_MS; at once when `still`. */
-  light(i: number, wallMs: number, still = false): number {
+  /**
+   * How lit cell `i` is at wall time `wallMs`, 0 to 1: up over STIR_FADE_ON_MS, down over STIR_FADE_OFF_MS. Held
+   * still (at(wallMs, true)): fully lit while its cell holds the held tick, whatever the time; no fade, as nothing changes.
+   */
+  light(i: number, wallMs: number): number {
+    if (this.still) return this.off[i] > this.tick * this.plan.tickMs ? 1 : 0
     const T = wallMs + this.plan.phaseMs
     const on = this.on[i], off = this.off[i]
     if (T < on) return 0
-    if (T >= off) return still ? 0 : Math.max(0, 1 - (T - off) / STIR_FADE_OFF_MS)
-    return still ? 1 : Math.min(1, (T - on) / STIR_FADE_ON_MS)
+    if (T >= off) return Math.max(0, 1 - (T - off) / STIR_FADE_OFF_MS)
+    return Math.min(1, (T - on) / STIR_FADE_ON_MS)
   }
 }

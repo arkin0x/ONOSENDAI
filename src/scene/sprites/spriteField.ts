@@ -153,7 +153,7 @@ export interface FieldView {
 }
 
 export interface FieldOptions {
-  /** prefers-reduced-motion: no flock, no stir, no breath, no tails and no streaks. Sprites glide only. */
+  /** prefers-reduced-motion: no flock, no stir, no breath, no tails and no streaks. Sprites glide only; a Stirring holds still, lit. */
   reduced: boolean
   /** The comet tail on fast lights. */
   tails: boolean
@@ -392,14 +392,15 @@ export class SpriteField {
         drawn++
         if (live.level < target || !fits) fading++
         const st = live.stir
-        const cells = st.at(wallMs)
+        // Reduced motion: held still and lit at the busy end of its leg (no crawl, nothing coming or going).
+        const cells = st.at(wallMs, opts.reduced)
         const vis = ease(live.level) * STIR_LIGHT
         const radius = stirRadiusCells(v.cell)
         // The leg's start, gibsons from the view's corner: the centre less its own way along.
         const ox = cx - units[i3] / 65536 + 0.5, oy = cy - units[i3 + 1] / 65536 + 0.5, oz = cz - units[i3 + 2] / 65536 + 0.5
         const xyz = st.xyz
         for (let c = 0; c < cells && n < room && budget < MAX_LIGHTS; c++) {
-          const light = st.light(c, wallMs, opts.reduced) * vis
+          const light = st.light(c, wallMs) * vis
           if (light <= 0) continue
           const hx = (ox + xyz[c * 3]) * inv - 0.5, hy = (oy + xyz[c * 3 + 1]) * inv - 0.5, hz = (oz + xyz[c * 3 + 2]) * inv - 0.5
           const h3 = n * 3, h4 = n * 4

@@ -46,7 +46,6 @@ import {
 import { BODY_FRAG, BODY_VERT_HEAD, BODY_VERT_MAIN } from './bodyShader'
 import { bodyTemplate } from './bodyDesigns'
 import { LAMP_CELLS, LAMP_FRAMES } from './lampFrames'
-import { lifeTexture } from './lifeShips'
 import { BODY_CAP, newBodyBatches, type BodyBatch } from './spriteField'
 import { SPRITE_ORDER } from './spriteLights'
 import { pageFloor } from '../nebulaDraw'
@@ -88,10 +87,6 @@ export function newBodyMeshes(type: TextureDataType): BodyMeshes {
   const group = new Group()
   group.name = 'sprite-bodies'
   const batches = newBodyBatches()
-  const life = lifeTexture()
-  const lifeTex = new DataTexture(life.data as Uint8Array<ArrayBuffer>, life.width, life.height, RedFormat, UnsignedByteType)
-  lifeTex.magFilter = lifeTex.minFilter = NearestFilter
-  lifeTex.needsUpdate = true
   const gridBatch = batches.get('grid')
   const gridTex = new DataTexture((gridBatch?.lamp?.rows ?? new Uint8Array(LAMP_CELLS * LAMP_FRAMES)) as Uint8Array<ArrayBuffer>, LAMP_CELLS, gridBatch?.lamp ? BODY_CAP * LAMP_FRAMES : LAMP_FRAMES, RedFormat, UnsignedByteType)
   gridTex.magFilter = gridTex.minFilter = NearestFilter
@@ -99,7 +94,7 @@ export function newBodyMeshes(type: TextureDataType): BodyMeshes {
   const shared = {
     uTime: { value: 0 }, uOn: { value: 0 }, uRes: { value: new Vector2(1, 1) }, uPx: { value: 1 }, uMinPx: { value: 1 },
     uFog: { value: new Vector2(1e9, 2e9) }, uCamR: { value: new Vector3() }, uCamU: { value: new Vector3() }, uCamPos: { value: new Vector3() },
-    uLife: { value: lifeTex }, uGrid: { value: gridTex },
+    uGrid: { value: gridTex },
     uFloor: { value: pageFloor.mid.clone() }, uFloorEdge: { value: pageFloor.edge.clone() },
   }
   const marks = bodyMarks(type)
@@ -193,7 +188,6 @@ export function newBodyMeshes(type: TextureDataType): BodyMeshes {
     },
     dispose() {
       for (const m of meshes) { m.geometry.dispose(); (m.mesh.material as ShaderMaterial).dispose(); (m.under.material as ShaderMaterial).dispose() }
-      lifeTex.dispose()
       gridTex.dispose()
     },
   }

@@ -83,7 +83,8 @@ export const BODIES: Readonly<Record<string, SpriteBody>> = {
   knot: designed('knot'),
   fern: designed('fern'),
   grid: designed('grid'),
-  life: designed('life'),
+  // A Stirring: lights on the gibsons themselves, drawn by the field from its crawl (spriteField.ts, lib/sprites/stirring.ts).
+  stir: { ...EMBER, id: 'stir' },
 }
 
 /** The body a body id names: EMBER for one this table lacks. */

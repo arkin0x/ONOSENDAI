@@ -21001,7 +21001,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   border: 0;
   border-radius: 0;
   background:
-    radial-gradient(120px 70px at 34px 30px, color-mix(in srgb, var(--sprite, #cfe9ff) 22%, transparent), transparent 100%),
+    radial-gradient(150px 90px at 58px 58px, color-mix(in srgb, var(--sprite, #cfe9ff) 18%, transparent), transparent 100%),
     linear-gradient(180deg, rgba(0, 229, 255, 0.06), transparent 110px),
     rgba(6, 14, 22, 0.98);
   box-shadow: none;
@@ -21009,6 +21009,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .spritecard__scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 18px 18px 16px; }
 .spritecard__head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+/* The kind's picture, the CODEX's own (hud/SpriteArt.tsx): one fixed box, so the card never moves while its still is drawn. */
+.spritecard__pic { flex: none; display: block; width: 80px; height: 80px; }
 .spritedot--big {
   width: 12px;
   height: 12px;

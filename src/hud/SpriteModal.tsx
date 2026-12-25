@@ -47,7 +47,7 @@ import { worldNow } from '../lib/worldClock'
 import { shortHex } from '../lib/time'
 import { shortAxis } from '../lib/viewAt'
 import { goneTravel } from '../lib/codexSprites'
-import { spriteClassName, spriteGroundName, spriteKindName } from '../lib/sprites/detail'
+import { spriteClassName, spriteFamilyName, spriteGroundName, spriteKindName } from '../lib/sprites/detail'
 import { goneSprite, type GoneSprite } from '../lib/sprites/gone'
 import { roomToWatch, type WatchMark } from '../lib/sprites/watch'
 import { dateWords } from './MiningPanel'
@@ -57,7 +57,8 @@ import { useCyberspace } from '../store/useCyberspace'
 import { useTerrain } from '../store/useTerrain'
 import { CopyValue } from './ui/CopyValue'
 import { ModalClose } from './ui/ModalClose'
-import { distanceWords, gibsonsWords, sinceWords, spriteCss, spriteSideName, travelWords } from './spriteLook'
+import { SpriteArt } from './SpriteArt'
+import { distanceWords, gibsonsWords, sinceWords, spriteCss, spriteCssOf, spriteSideName, travelWords } from './spriteLook'
 import { closeSpriteCard, useSpriteCard } from './spriteOffer'
 
 /** The one line a newcomer reads first. */
@@ -328,7 +329,7 @@ export function GoneSpriteCardView({ sprite: g, mark, onClose, onUnwatch }: { sp
       <div className="modal__card spritecard is-gone chamfered" style={{ '--sprite': spriteCss(g.side, g.hardness, g.hue) } as CSSProperties} onPointerDown={(e) => e.stopPropagation()}>
         <div className="spritecard__scroll">
           <div className="spritecard__head">
-            <span className="spritedot spritedot--big" aria-hidden />
+            <span className="spritecard__pic"><SpriteArt sprite={g} /></span>
             <div className="spritecard__titles">
               <span className="spritecard__badge">SPRITE, GONE</span>
               <h2 className="spritecard__name">{name}</h2>
@@ -358,28 +359,30 @@ export function GoneSpriteCardView({ sprite: g, mark, onClose, onUnwatch }: { sp
 }
 
 /**
- * The trail follower's card: the kind's, since one has no id of its own (lib/sprites/trailFollower.ts). It says what
- * they are and why someone else may not see the same ones, in a player's words.
+ * A Stirring's card: the kind's, since one has no id of its own (lib/sprites/trailFollower.ts). It names the kind and
+ * its family as the other cards do, says what it is, and why someone else may not see the same ones, in a player's words.
  */
 export function TrailCardView({ onClose }: { onClose: () => void }): JSX.Element {
   const s = trailSpecimen()
+  const name = spriteKindName(s)
   return (
-    <div className="modal modal--top" role="dialog" aria-modal="true" aria-label="Sprite: Trail follower" onPointerDown={onClose}>
-      <div className="modal__card spritecard chamfered" style={{ '--sprite': spriteCss(s.side, s.hardness, s.hue) } as CSSProperties} onPointerDown={(e) => e.stopPropagation()}>
+    <div className="modal modal--top" role="dialog" aria-modal="true" aria-label={`Sprite: ${name}`} onPointerDown={onClose}>
+      <div className="modal__card spritecard chamfered" style={{ '--sprite': spriteCssOf(s) } as CSSProperties} onPointerDown={(e) => e.stopPropagation()}>
         <div className="spritecard__scroll">
           <div className="spritecard__head">
-            <span className="spritedot spritedot--big" aria-hidden />
+            <span className="spritecard__pic"><SpriteArt sprite={s} /></span>
             <div className="spritecard__titles">
               <span className="spritecard__badge">SPRITE</span>
-              <h2 className="spritecard__name">Trail follower</h2>
+              <h2 className="spritecard__name">{name}</h2>
             </div>
             <ModalClose onClose={onClose} />
           </div>
           <p className="spritecard__intro">
-            Trail followers live on busy routes. Where people have hopped again and again in the last day, some of those hops grow one, and it runs that hop end to end and back. They come from the hops your ONOSENDAI has heard of, so someone who has heard of others may see others.
+            Stirrings are lights that crawl along busy routes. Where people have hopped again and again in the last day, some of those hops stir: one gibson after another lights up and dims along the way, and back. They come from the hops your ONOSENDAI has heard of, so someone who has heard of other hops may see others.
           </p>
           <dl className="spritecard__rows">
-            <div><dt>Kind</dt><dd>Trail follower</dd></div>
+            <div><dt>Kind</dt><dd>{name}</dd></div>
+            <div><dt>Family</dt><dd>{spriteFamilyName(s.family)}</dd></div>
             <div><dt>Where</dt><dd>Busy routes</dd></div>
             <div><dt>Stays</dt><dd>A day after the hops</dd></div>
           </dl>
@@ -396,7 +399,7 @@ export function SpriteCardView({ detail: d, yourPlane, onClose, onView, onRoute,
       <div className="modal__card spritecard chamfered" style={{ '--sprite': colour } as CSSProperties} onPointerDown={(e) => e.stopPropagation()}>
         <div className="spritecard__scroll">
           <div className="spritecard__head">
-            <span className="spritedot spritedot--big" aria-hidden />
+            <span className="spritecard__pic"><SpriteArt sprite={d.sprite} /></span>
             <div className="spritecard__titles">
               <span className="spritecard__badge">SPRITE</span>
               <h2 className="spritecard__name">{d.name}</h2>

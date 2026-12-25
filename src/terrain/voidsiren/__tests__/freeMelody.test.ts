@@ -174,9 +174,32 @@ describe('a melody played again', () => {
     expect(at.says('You played')).toBe(false)
     expect(gold()).toBe(false)
   })
+  it('a saved melody of the most notes, then one more note: the frame goes, as for any other', async () => {
+    const notes = Array.from({ length: MAX_SAVED_NOTES }, (_, i) => i)
+    saveMelody(notes.map((n, i) => ({ midi: 72 + n, ms: i * 200 })))
+    for (const n of notes) await tap(n)
+    expect(gold()).toBe(true)
+    await tap(20)
+    expect(gold()).toBe(false)
+    expect(lit()).toBe(MAX_SAVED_NOTES)
+    await press(button('Clear')!)
+    for (const n of notes) await tap(n)
+    expect(gold()).toBe(true)
+  })
   it('notes in another order, or only some of them, are not it', async () => {
     saveMelody([{ midi: 72, ms: 0 }, { midi: 76, ms: 300 }, { midi: 79, ms: 600 }])
     await tap(4); await tap(0); await tap(7)
     expect(gold()).toBe(false)
+  })
+})
+
+describe('the relay', () => {
+  it('playing, saving aside, never reads it, so a signer is asked nothing', async () => {
+    let reads = 0
+    setSavedMelodiesDeps({ self: () => 'ab'.repeat(32), live: () => true, storage: memStorage(), fetch: async () => { reads++; return { events: [], trouble: false } } })
+    raiseVoidsiren(false); await settled(); raiseVoidsiren(true); await settled()
+    await tap(0); await tap(4); await tap(7)
+    await settled()
+    expect(reads).toBe(0)
   })
 })

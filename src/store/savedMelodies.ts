@@ -17,9 +17,9 @@
  * answer or the record on it did not open with your signer, or with a signer without NIP-44. After signing the relays
  * are read again, and if another device wrote meanwhile nothing is sent and the sync runs again.
  *
- * READING. When MELODY is opened or the Voidsiren is played for itself (no more than once a READ_FLOOR_MS), so a melody
- * saved on another device is listed, and known when it is played, here; never at start, so a signer is asked nothing
- * until then.
+ * READING. When MELODY is opened (no more than once a READ_FLOOR_MS), and before each write, so a melody saved on another
+ * device is listed, and known when it is played, here. Never at start and never for playing, so a signer is asked
+ * nothing until you open your melodies or save one.
  */
 
 import { create } from 'zustand'
@@ -447,7 +447,7 @@ export function schedule(wait = QUIET_MS): void {
   timer = setTimeout(() => { timer = null; timerAt = 0; void syncSavedMelodies(true) }, due - now)
 }
 
-/** The page is going: write now when dirty, no sooner than WRITE_EVERY_MS after the last try. MELODY opened or the Voidsiren played: read only, no more than once a READ_FLOOR_MS. */
+/** The page is going: write now when dirty, no sooner than WRITE_EVERY_MS after the last try. MELODY opened: read only, no more than once a READ_FLOOR_MS. */
 export function nudgeSavedMelodies(why: 'hide' | 'panel'): void {
   const D = deps
   const me = D.self()

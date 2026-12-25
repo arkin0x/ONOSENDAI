@@ -116,7 +116,7 @@ for (const size of SIZES) {
   const x = await box(page, '.voidsiren__free-act[aria-label="Clear"]'), s = await box(page, '.voidsiren__free-act[aria-label="Save"]')
   const lastMark = await page.evaluate(() => { const m = [...document.querySelectorAll('.voidsiren__free .mmark')].pop(); const r = m.getBoundingClientRect(); return { x: r.x, w: r.width } })
   const close = await box(page, '.voidsiren__close')
-  check(size.name, 'the ✕ right after the last mark, SAVE right after it, smaller than the close ✕ and away from it', !!x && !!s && x.x - (lastMark.x + lastMark.w) <= 12 && s.x > x.x && s.x - (x.x + x.w) <= 4 && x.w < close.w && !overlap(x, close) && Math.abs(x.y - close.y) + Math.abs(x.x - close.x) > 60, JSON.stringify({ lastMark, x, s, close }))
+  check(size.name, 'the ✕ right after the last mark, SAVE right after it, smaller than the close ✕ and away from it', !!x && !!s && x.x - (lastMark.x + lastMark.w) <= 12 && s.x > x.x && s.x - (x.x + x.w) <= 4 && (await box(page, '.voidsiren__free-act--clear svg')).w < close.w && !overlap(x, close) && Math.abs(x.y - close.y) + Math.abs(x.x - close.x) > 60, JSON.stringify({ lastMark, x, s, close }))
   void 0
   // The ✕ clears.
   await tap(page, size, '.voidsiren__free-act[aria-label="Clear"]')

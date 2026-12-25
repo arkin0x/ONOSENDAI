@@ -346,16 +346,22 @@ function Playing(where: Where): JSX.Element {
   const light = useRef<((note: number) => void) | null>(null)
   const close = useCallback(() => raiseVoidsiren(false), [])
   const [played, setPlayed] = useState<PlayedNote[]>([])
-  const clear = useCallback(() => setPlayed([]), [])
+  // A note played past the most kept: what is shown is no longer all that was played, so it is no saved melody.
+  const [over, setOver] = useState(false)
+  const clear = useCallback(() => { setPlayed([]); setOver(false) }, [])
   const play = (note: number, later = 0): boolean => {
     pluck(note, later)
     const at = { midi: LOWEST + note, ms: performance.now() + later }
-    setPlayed((p) => (p.length >= MAX_SAVED_NOTES ? p : [...p, at]))
+    setPlayed((p) => {
+      if (p.length < MAX_SAVED_NOTES) return [...p, at]
+      setOver(true)
+      return p
+    })
     return true
   }
   return (
     <Pane {...where} light={light} play={play} onClose={close} className=" is-free">
-      <FreeMelodyLine played={played} onClear={clear} />
+      <FreeMelodyLine played={played} over={over} onClear={clear} />
     </Pane>
   )
 }

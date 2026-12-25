@@ -79,9 +79,10 @@
 @keyframes voidsiren-gold-fill { to { fill: rgb(226 190 106 / 0.09); } }
 /* Its title, after it is saved, if you give it one. */
 .voidsiren__name { pointer-events: auto; flex: 0 1 260px; min-width: 0; display: flex; align-items: center; gap: 2px; }
-.voidsiren__title { flex: 1 1 auto; min-width: 0; height: 26px; padding: 0 9px; font: inherit; font-size: 12px; letter-spacing: 0.04em; color: #fff; background: rgba(3, 10, 16, 0.6); border: 1px solid rgba(200, 245, 255, 0.35); border-radius: 0; outline: none; clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px); animation: voidsiren-free-act 200ms ease-out; }
+.voidsiren__title-box { flex: 1 1 auto; min-width: 0; display: flex; --chamfer: 6px; --border-c: rgba(200, 245, 255, 0.35); --fill: rgba(3, 10, 16, 0.6); animation: voidsiren-free-act 200ms ease-out; }
+.voidsiren__title-box:focus-within { --border-c: rgba(200, 245, 255, 0.75); }
+.voidsiren__title { flex: 1 1 auto; min-width: 0; height: 26px; padding: 0 9px; font: inherit; font-size: 12px; letter-spacing: 0.04em; color: #fff; background: none; border: 0; border-radius: 0; outline: none; }
 .voidsiren__title::placeholder { color: rgba(255, 255, 255, 0.42); }
-.voidsiren__title:focus { border-color: rgba(200, 245, 255, 0.75); }
 /* "You played <title>": a lock's name line, just over the marks it names. */
 .voidsiren__play > .mline.voidsiren__played { top: auto; left: 50%; translate: -50% 0; bottom: calc(var(--pads-foot) + var(--pads) + var(--free) + 2px); width: min(440px, calc(100vw - 8px)); min-height: 0; padding: 0 9px; animation: voidsiren-free-act 320ms ease-out; }
 .voidsiren__played > .mbar__name { justify-self: start; max-width: 100%; }
@@ -130,7 +131,7 @@
 @media (prefers-reduced-motion: reduce) {
   .terrain-held.terrain-held--voidsiren, .terrain-held--voidsiren .voidsiren__sway, .terrain-held--voidsiren.is-walking .voidsiren__sway, .voidsiren__pads.mbar { animation: none; }
   .voidsiren__pads.mbar, .is-near > .voidsiren__pads.mbar { transition: none; }
-  .voidsiren__free-act, .voidsiren__title, .voidsiren__played { animation: none; transition: none; }
+  .voidsiren__free-act, .voidsiren__title-box, .voidsiren__played { animation: none; transition: none; }
   .voidsiren__gold-line { animation: none; stroke-dashoffset: 0; opacity: 1; stroke-width: 1.2; }
   .voidsiren__gold-fill { animation: none; fill: rgb(226 190 106 / 0.09); }
 }

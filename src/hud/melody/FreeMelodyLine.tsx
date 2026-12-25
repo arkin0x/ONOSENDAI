@@ -14,12 +14,15 @@
  * "You played <title>". One more note and all of that goes.
  *
  * Its place is kept whether or not anything is played (voidsiren.css), so nothing moves as the first note comes.
+ *
+ * Playing never reads the relay, so a signer is asked nothing for it: a melody is known here from what this device holds,
+ * which has the other devices' melodies once MELODY has been opened or a save has been written.
  */
 
 import { Check, Save, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react'
 import { MAX_SAVED_MELODIES, MAX_TITLE_CHARS, knownMelody } from '../../lib/melody/savedMelodies'
-import { nudgeSavedMelodies, saveMelody, setMelodyTitle, useSavedMelodies } from '../../store/savedMelodies'
+import { saveMelody, setMelodyTitle, useSavedMelodies } from '../../store/savedMelodies'
 import { MelodyMarks } from './MelodyMarks'
 
 /** A note played: its MIDI number and when it sounded, ms (performance.now()). */
@@ -46,7 +49,8 @@ function GoldFrame({ count }: { count: number }): JSX.Element {
   )
 }
 
-export function FreeMelodyLine({ played, onClear }: { played: readonly PlayedNote[]; onClear: () => void }): JSX.Element {
+/** `over`: notes were played past the first MAX_SAVED_NOTES, so the marks are not all that was played. */
+export function FreeMelodyLine({ played, over = false, onClear }: { played: readonly PlayedNote[]; over?: boolean; onClear: () => void }): JSX.Element {
   // The notes just saved, fading where they were, until the next note or SAVED_MS.
   const [ghost, setGhost] = useState<{ notes: number[]; fading: boolean } | null>(null)
   const ghostOf = useRef<number[] | null>(null)
@@ -56,15 +60,13 @@ export function FreeMelodyLine({ played, onClear }: { played: readonly PlayedNot
   const [full, setFull] = useState(false)
   const timers = useRef<Array<ReturnType<typeof setTimeout>>>([])
   useEffect(() => () => { for (const t of timers.current) clearTimeout(t) }, [])
-  // The melodies saved on your other devices, so they are known here too.
-  useEffect(() => { nudgeSavedMelodies('panel') }, [])
   const later = (ms: number, fn: () => void): void => { timers.current.push(setTimeout(fn, ms)) }
   // A note played after saving is a new melody: the faded one and its title field are gone at once.
   const playing = played.length > 0
   useEffect(() => { if (playing) { ghostOf.current = null; setGhost(null); setNaming(null) } }, [playing])
   const saved = useSavedMelodies((s) => s.melodies)
   const notes = useMemo(() => played.map((p) => p.midi), [played])
-  const known = useMemo(() => (playing ? knownMelody(saved, notes) : null), [playing, saved, notes])
+  const known = useMemo(() => (playing && !over ? knownMelody(saved, notes) : null), [playing, over, saved, notes])
   // A button pressed never keeps the keys' focus, so Enter or Space never presses it again.
   const done = (e: MouseEvent<HTMLButtonElement>): void => e.currentTarget.blur()
   const clear = (e: MouseEvent<HTMLButtonElement>): void => { done(e); setFull(false); onClear() }
@@ -108,7 +110,9 @@ export function FreeMelodyLine({ played, onClear }: { played: readonly PlayedNot
       <div className="voidsiren__free">
         {naming && !ghost ? (
           <form className="voidsiren__name" onSubmit={keepTitle}>
-            <input className="voidsiren__title" value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={fieldKey} placeholder="Title" maxLength={MAX_TITLE_CHARS * 2} spellCheck={false} autoComplete="off" enterKeyHint="done" aria-label="Title" />
+            <span className="chamfered voidsiren__title-box">
+              <input className="voidsiren__title" value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={fieldKey} placeholder="Title" maxLength={MAX_TITLE_CHARS * 2} spellCheck={false} autoComplete="off" enterKeyHint="done" aria-label="Title" />
+            </span>
             <button type="submit" className="voidsiren__free-act" disabled={!title.trim()} aria-label="Keep title" title="Keep title"><Check size={16} strokeWidth={2} aria-hidden /></button>
           </form>
         ) : (

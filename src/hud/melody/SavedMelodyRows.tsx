@@ -7,7 +7,7 @@
  * it off, in place. DELETE asks first, and nothing goes until DELETE FOREVER.
  */
 
-import { Music, Play, Square } from 'lucide-react'
+import { Music4, Play, Square } from 'lucide-react'
 import { useEffect, useState, type FormEvent } from 'react'
 import { MAX_TITLE_CHARS, melodyTimes, type SavedMelody } from '../../lib/melody/savedMelodies'
 import { formatAgo, formatStamp } from '../../lib/time'
@@ -38,7 +38,7 @@ function SavedMelodyRow({ melody }: { melody: SavedMelody }): JSX.Element {
   return (
     <li className="secrets__row held__row held__row--loot held__row--melody" data-kind="melody">
       <Chamfer className="itemthumb" size={THUMB_PX}>
-        <Music className="itemthumb__icon itemthumb__icon--melody" size={THUMB_ICON_PX} strokeWidth={1.75} aria-hidden />
+        <Music4 className="itemthumb__icon itemthumb__icon--melody" size={THUMB_ICON_PX} strokeWidth={1.75} aria-hidden />
       </Chamfer>
       <span className="item__line held__line">
         {melody.title && <span className="item__name" title={melody.title}>{melody.title}</span>}

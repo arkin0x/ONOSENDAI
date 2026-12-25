@@ -451,7 +451,7 @@ describe('walls and ceilings (preview)', () => {
   })
 })
 
-describe('face to face (walls and ceilings on): a jump off a face lets go, and another face takes you in the air', () => {
+describe('face to face (walls and ceilings on): a jump off a face comes back to it, and another face met in the jump takes you', () => {
   const up = (): number[] => { const u = viewAxes(h.cs.view as never).up; return [u.axis === 'x' ? u.dir : 0, u.axis === 'y' ? u.dir : 0, u.axis === 'z' ? u.dir : 0] }
   /** A shaft: Mossweave walls at x 4 and x -1 facing each other (you stand at x 3), and one at z 8. Rock floor at y 9. */
   const shaft = (x: number, _y: number, z: number): boolean => x === 4 || x === -1 || z === 8
@@ -459,6 +459,8 @@ describe('face to face (walls and ceilings on): a jump off a face lets go, and a
   /** A jump under way, risen `off` from where it began. */
   const jump = (off: number): void => { h.fall ??= { v0: 25.8, doubled: false, rose: true, met: null }; walkFall.active = true; walkFall.offset = off }
   const land = (at: [number, number, number]): void => { h.fall = null; walkFall.active = false; walkFall.offset = 0; h.at = at }
+  /** The second jump, in the air: the same fall, its double jump spent. */
+  const again = (off: number): void => { h.fall = { v0: 25.8, doubled: true, rose: true, met: null }; walkFall.active = true; walkFall.offset = off }
   /** On the wall at x 4: its way out, -x, is up. */
   const onTheWall = (): void => {
     setMossWallsForTest(true)
@@ -469,23 +471,66 @@ describe('face to face (walls and ceilings on): a jump off a face lets go, and a
     expect([caught(), up()]).toEqual([true, [-1, 0, 0]])
   }
 
-  it('a jump off the wall lets go at once, and the view stays as it is while the jump rises: it goes out from the wall', () => {
+  // The owner, 2026-12-25, on his phone: "when I jump on the lower walls, I don't come back and just at the apex of the
+  // jump, I lose my caught. i should come back down onto the wall i was on".
+  for (const [name, tall] of [['one block tall', 1], ['two blocks tall', 2], ['three blocks tall', 3], ['a tall wall', 40]] as const) {
+    it(`a jump off a wall ${name === 'a tall wall' ? 'forty blocks tall' : name} comes back down onto it: caught and the view as it was, up, at the top and down`, () => {
+      setMossWallsForTest(true)
+      // The wall at x 4 from the floor (y 9) up `tall` blocks; nothing across, nothing above it.
+      h.moss = (x, y) => x === 4 && y >= 10 && y < 10 + tall
+      push('x+')
+      mossCaughtFrame()
+      h.held.clear()
+      expect([caught(), up()]).toEqual([true, [-1, 0, 0]])
+      h.played.length = 0
+      // Out from the wall, past its top edge's height, at rest at the top, and back.
+      for (const off of [0, 1, 2.6, 3.3, 3.3, 2.1, 0.4]) {
+        jump(off)
+        mossCaughtFrame()
+        expect([off, caught(), up(), h.down, stepUpMax()]).toEqual([off, true, [-1, 0, 0], { axis: 'x', dir: 1 }, 1n])
+      }
+      land([3, 10, 5])
+      mossCaughtFrame()
+      expect([caught(), up()]).toEqual([true, [-1, 0, 0]])
+      // Never let go, never taken anew: the jump and its landing are all you hear.
+      expect(h.played).toEqual(['mossJump', 'mossLand'])
+    })
+  }
+
+  it('at rest in the air (the rise met rock): it still has you, and the view stays', () => {
     onTheWall()
+    h.moss = (x) => x === 4
     jump(0)
     mossCaughtFrame()
-    expect([caught(), up(), stepUpMax()]).toEqual([false, [-1, 0, 0], 2n])
     jump(1)
+    mossCaughtFrame()
+    h.fall = { v0: 0, doubled: false, rose: true, met: null }
+    mossCaughtFrame()
+    expect([caught(), up()]).toEqual([true, [-1, 0, 0]])
+  })
+
+  it('the second jump lets go at once, and the view stays as it is while that jump rises', () => {
+    onTheWall()
+    h.moss = (x) => x === 4
+    jump(0)
+    mossCaughtFrame()
+    again(1)
+    mossCaughtFrame()
+    expect([caught(), up(), stepUpMax()]).toEqual([false, [-1, 0, 0], 2n])
+    again(1.6)
     mossCaughtFrame()
     expect([caught(), up()]).toEqual([false, [-1, 0, 0]])
   })
 
-  it('the rise over with no face met: the view comes upright and the world\'s gravity has you', () => {
+  it('the second jump\'s rise over with no face met: the view comes upright and the world\'s gravity has you', () => {
     onTheWall()
     // No wall opposite here.
     h.moss = (x) => x === 4
-    for (const off of [0, 1, 1.6]) { jump(off); mossCaughtFrame() }
+    jump(0)
+    mossCaughtFrame()
+    for (const off of [1, 1.6]) { again(off); mossCaughtFrame() }
     expect(up()).toEqual([-1, 0, 0])
-    jump(1.2)
+    again(1.2)
     mossCaughtFrame()
     expect([caught(), up(), h.down]).toEqual([false, [0, 1, 0], { axis: 'y', dir: -1 }])
   })
@@ -503,35 +548,25 @@ describe('face to face (walls and ceilings on): a jump off a face lets go, and a
     expect([caught(), up()]).toEqual([true, [1, 0, 0]])
   })
 
-  it('after the rise the jump is no longer its own arc: coming down upright, Mossweave overhead does not take you', () => {
+  it('let go by the second jump, after its rise the jump is no longer its own arc: coming down upright, Mossweave overhead does not take you', () => {
     onTheWall()
     // The wall you are on, and Mossweave three over the floor you will come down to (y 13; you are at y 10).
     h.moss = (x, y) => x === 4 || y === 13
-    for (const off of [0, 1, 1.6]) { jump(off); mossCaughtFrame() }
-    jump(1.2)
+    jump(0)
+    mossCaughtFrame()
+    for (const off of [1, 1.6]) { again(off); mossCaughtFrame() }
+    again(1.2)
     mossCaughtFrame()
     expect(up()).toEqual([0, 1, 0])
     // Still the same fall, measured in the wall's frame: over your head now is y 11, 12, 13.
-    for (const off of [1, 0.6, 0.2]) { jump(off); mossCaughtFrame(); expect([caught(), up()]).toEqual([false, [0, 1, 0]]) }
+    for (const off of [1, 0.6, 0.2]) { again(off); mossCaughtFrame(); expect([caught(), up()]).toEqual([false, [0, 1, 0]]) }
   })
 
-  it('at rest in the air (the rise met rock): the rise is over, and the view comes upright', () => {
-    onTheWall()
-    h.moss = (x) => x === 4
-    jump(0)
-    mossCaughtFrame()
-    jump(1)
-    mossCaughtFrame()
-    expect(up()).toEqual([-1, 0, 0])
-    // The same height, no lower: but the arc has been set at rest there.
-    h.fall = { v0: 0, doubled: false, rose: true, met: null }
-    mossCaughtFrame()
-    expect([caught(), up()]).toEqual([false, [0, 1, 0]])
-  })
-
-  it('a jump that comes straight back down onto the wall it left: it has you again, the view as it was', () => {
+  it('let go by the second jump and straight back down onto the wall it left: it has you again, the view as it was', () => {
     onTheWall()
     jump(0)
+    mossCaughtFrame()
+    again(0.5)
     mossCaughtFrame()
     expect([caught(), up()]).toEqual([false, [-1, 0, 0]])
     h.now += LET_GO_REST_MS + 1
@@ -575,19 +610,28 @@ describe('face to face (walls and ceilings on): a jump off a face lets go, and a
     jump(0)
     mossCaughtFrame()
     // Risen two from x 3: the wall at x -1 is two over your head.
+    expect([caught(), up()]).toEqual([true, [-1, 0, 0]])
+    h.played.length = 0
     jump(2)
     mossCaughtFrame()
-    expect([up(), h.down, caught()]).toEqual([[1, 0, 0], { axis: 'x', dir: -1 }, false])
+    // It has you from the moment you meet it: caught all the way across, and its vines are heard.
+    expect([up(), h.down, caught()]).toEqual([[1, 0, 0], { axis: 'x', dir: -1 }, true])
+    expect(h.played).toEqual(['mossCatch'])
+    // Still in that jump, turned over: the wall you left is behind your head now, and does not take you back.
+    h.now += LET_GO_REST_MS + 50
+    jump(1)
+    mossCaughtFrame()
+    expect([up(), caught()]).toEqual([[1, 0, 0], true])
     land([0, 10, 5])
     mossCaughtFrame()
     expect([caught(), up()]).toEqual([true, [1, 0, 0]])
-    // And off this one, back to the first: well inside the first's 300 ms is no matter, it is not the face just left.
+    // And off this one, back to the first.
     jump(0)
     mossCaughtFrame()
-    expect(caught()).toBe(false)
+    expect([caught(), up()]).toEqual([true, [1, 0, 0]])
     jump(2)
     mossCaughtFrame()
-    expect(up()).toEqual([-1, 0, 0])
+    expect([up(), caught()]).toEqual([[-1, 0, 0], true])
     land([3, 10, 5])
     mossCaughtFrame()
     expect([caught(), up()]).toEqual([true, [-1, 0, 0]])
@@ -597,18 +641,18 @@ describe('face to face (walls and ceilings on): a jump off a face lets go, and a
     expect([caught(), up()]).toEqual([false, [0, 1, 0]])
   })
 
-  it('floor to wall: caught on a Mossweave floor, a jump lets go, and the wall you move into in the air has you', () => {
+  it('floor to wall: caught on a Mossweave floor, a jump keeps you, and the wall you move into in the air has you', () => {
     setMossWallsForTest(true)
     h.moss = (x, y) => x === 4 || y === 9
     mossCaughtFrame()
     expect([caught(), up()]).toEqual([true, [0, 1, 0]])
     jump(0)
     mossCaughtFrame()
-    expect(caught()).toBe(false)
+    expect(caught()).toBe(true)
     jump(2)
     push('x+')
     mossCaughtFrame()
-    expect([up(), h.down]).toEqual([[-1, 0, 0], { axis: 'x', dir: 1 }])
+    expect([up(), h.down, caught()]).toEqual([[-1, 0, 0], { axis: 'x', dir: 1 }, true])
     land([3, 12, 5])
     mossCaughtFrame()
     expect(caught()).toBe(true)
@@ -685,7 +729,7 @@ describe('what you hear (walls and ceilings on)', () => {
     expect(h.played).toEqual(['mossCatch', 'mossLetGo'])
   })
 
-  it('a jump from Mossweave asks for its jump sound, once, with the let-go it makes; the frames after it are silent', () => {
+  it('a jump from Mossweave asks for its jump sound, once, and for nothing else: it still has you', () => {
     setMossWallsForTest(true)
     h.moss = (_x, y) => y === 9
     mossCaughtFrame()
@@ -694,8 +738,7 @@ describe('what you hear (walls and ceilings on)', () => {
     mossCaughtFrame()
     walkFall.offset = 2
     mossCaughtFrame()
-    expect(h.played.filter((n) => n === 'mossJump')).toHaveLength(1)
-    expect(h.played).toContain('mossLetGo')
+    expect(h.played).toEqual(['mossJump'])
   })
 
   it('a jump from Mossweave you stand on after letting go by hand is still a jump from Mossweave', () => {

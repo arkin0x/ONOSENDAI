@@ -83,10 +83,13 @@ for (const size of SIZES) {
   await page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).useTerrain.getState(); t.carry(71, 600); t.carry(1, 1200) })
   const scene = []
   // A rock floor, with a patch of Mossweave in it off to one side (x 6 to 11: wide, a slow machine's walk runs on a step or two) for the jump on the level.
-  for (let z = -6; z <= 6; z++) for (let x = -8; x <= 12; x++) scene.push([x, -1, z, x >= 6 && x <= 11 && z >= -1 && z <= 3 ? 71 : 1])
+  for (let z = -6; z <= 6; z++) for (let x = -17; x <= 12; x++) scene.push([x, -1, z, x >= 6 && x <= 11 && z >= -1 && z <= 3 ? 71 : 1])
   // Two walls of Mossweave facing each other, twelve high: one ahead (z 4), one behind you (z -1). Caught on one, the
   // other is four over your head, as far as a jump goes.
   for (let y = 0; y <= 11; y++) for (let x = -3; x <= 3; x++) { scene.push([x, y, 4, 71]); scene.push([x, y, -1, 71]) }
+  // A low wall of Mossweave off to the other side, three blocks tall (z 5, x -14 to -5: wide, as the patch is): nothing across from it, nothing over it.
+  // Three, not two: off rock the walk's own stair climbs two, so a wall of two is walked up and over, never walked into.
+  for (let y = 0; y <= 2; y++) for (let x = -14; x <= -5; x++) scene.push([x, y, 5, 71])
   check(s, 'the scene was built', (await place(scene)) === scene.length)
   await page.evaluate(async () => { const t = await import('/src/store/useTerrain.ts'); const inv = t.useTerrain.getState().inventory; t.useTerrain.getState().selectSlot(Math.max(0, inv.hotbar.indexOf(1000))) })
   await page.waitForTimeout(5000)
@@ -107,9 +110,30 @@ for (const size of SIZES) {
   const walk = async (key, done, most = 90) => { let st = await state(); for (let i = 0; i < most && !done(st); i++) { await page.keyboard.down(key); await page.waitForTimeout(90); await page.keyboard.up(key); await page.waitForTimeout(260); st = await state() } return st }
   const until = async (done, ms = 10000) => { let x = await state(); for (let t = 0; t < ms && !done(x); t += 50) { await page.waitForTimeout(50); x = await state() } return x }
   const landed = async () => { await until((x) => !x.air); await page.waitForTimeout(1200); return state() }
+  // Standing still, by the page's own frames: on a slow machine a walk still gliding carries a jump off where it began
+  // (a frame can be seconds long there, and a wait by the clock may be less than one of them).
+  const still = () => page.evaluate(async () => {
+    const t = await import('/src/store/useTerrain.ts'), fl = await import('/src/store/walkFluid.ts'), w = await import('/src/store/useWalk.ts')
+    const frame = () => new Promise((r) => requestAnimationFrame(r))
+    const now = () => { const m = fl.fluidMotion(), v = m.velocity; return `${t.offsetOf(t.terrainSession, t.headNow()).join(',')} ${Math.hypot(v.x, v.y, v.z) < 1e-3 ? 'rest' : 'moving'} ${w.fallState() || w.useWalk.getState().falling ? 'air' : 'down'}` }
+    let same = 0, was = '', frames = 0
+    for (const t0 = performance.now(); same < 4 && performance.now() - t0 < 30000; frames++) { await frame(); const is = now(); same = is === was && is.endsWith('rest down') ? same + 1 : 0; was = is }
+    return { still: same >= 4, frames, was }
+  })
   // Let go and brought down: the let-go seen, the fall seen to begin (a slow machine takes a moment), then the landing.
   const broughtDown = async () => { await until((x) => !x.caught && x.up === '+y', 5000); await until((x) => x.air, 3000); return landed() }
   const walls = (on) => page.evaluate(async (on) => (await import('/src/lib/materials/mossWalls.ts')).setMossWallsForTest(on), on)
+  // Which key walks which way is found by trying: the view starts as the page has it, and the jumps across turn it about.
+  const keyTo = async (axis, sign) => {
+    for (const key of ['KeyW', 'KeyS', 'KeyA', 'KeyD']) {
+      // A press at a time until it has gone a block any way: a key that goes another way is not walked far along it.
+      const p0 = rel(await state())
+      const moved = rel(await walk(key, (x) => rel(x).some((v, i) => Math.abs(v - p0[i]) >= 1), 10))[axis] - p0[axis]
+      await still()
+      if (moved * sign >= 1) return key
+    }
+    return null
+  }
   await page.evaluate(async () => { (await import('/src/store/useWalk.ts')).useWalk.getState().setGravity(true); (await import('/src/store/fluidSwitch.ts')).useFluidWalk.setState({ on: true, paused: false }) })
   await page.waitForTimeout(2500)
   await page.locator('canvas').first().click({ position: { x: 5, y: 5 }, force: true }).catch(() => {})
@@ -143,8 +167,8 @@ for (const size of SIZES) {
   await near('0-button-plain')
 
   let heard = []
-  // FLOOR_ONLY=1: straight to part 6, for looking into it alone.
-  if (!process.env.FLOOR_ONLY) {
+  // FLOOR_ONLY=1: straight to part 6, for looking into it alone. LOW_ONLY=1: straight to part 5b.
+  if (!process.env.FLOOR_ONLY && !process.env.LOW_ONLY) {
   // 1. The vines part grown, held at half their 0.6 s, then grown: the button said to be caught, by hand, for the picture.
   const held = await page.evaluate(async () => {
     const m = await import('/src/store/mossCaught.ts')
@@ -185,7 +209,7 @@ for (const size of SIZES) {
   await near('2-vines-stay')
   await played()
 
-  // 3. A jump lets go, and the wall across takes you in the air.
+  // 3. A jump toward the wall across: it takes you in the air, and you are caught all the way.
   // TRACE=1: every frame of the jump, for when it goes wrong.
   if (process.env.TRACE) await page.evaluate(async () => {
     const t = await import('/src/store/useTerrain.ts'), w = await import('/src/store/useWalk.ts'), e = await import('/src/lib/walkEye.ts'), m = await import('/src/store/mossCaught.ts')
@@ -200,32 +224,26 @@ for (const size of SIZES) {
     requestAnimationFrame(tick)
   })
   await page.keyboard.press('Space')
-  const gone = await until((x) => !x.caught || x.down === '-z', 3000)
+  const gone = await until((x) => x.air || x.down === '-z', 3000)
   await shot('3-just-after-the-jump')
-  st = await until((x) => x.caught, 8000)
-  await page.waitForTimeout(1500)
-  st = await state(); b = await settledButton(grownDark)
+  await until((x) => x.down === '-z', 8000)
+  st = await landed(); b = await settledButton(grownDark)
   heard = await played()
   if (process.env.TRACE) for (const line of await page.evaluate(() => window.__trace)) console.log(`${s} trace ${line}`)
-  // On a slow machine the wall across has you before a look can see you free: then the let-go is known by its sound, and by where you are.
-  check(s, 'a jump off the wall lets go', gone.gravity && (!gone.caught || (gone.down === '-z' && heard.includes('mossLetGo'))), gone)
+  check(s, 'a jump off the wall keeps you: still caught in the air', gone.gravity && gone.caught, gone)
   check(s, 'and the wall across takes you in the air: down is into it, the view has come round, the vines are grown again', st.caught && st.down === '-z' && st.up === '+z' && rel(st)[2] === 0 && st.face === 'CAUGHT' && b.grown, { ...st, at: rel(st), b })
-  check(s, 'the jump from Mossweave asks for its jump sound, the let-go and the new catch for theirs', heard.filter((n) => n === 'mossJump').length === 1 && heard.includes('mossLetGo') && heard.includes('mossCatch'), heard)
+  check(s, 'the jump from Mossweave asks for its jump sound and the wall across for its vines, and nothing lets go', heard.filter((n) => n === 'mossJump').length === 1 && !heard.includes('mossLetGo') && heard.includes('mossCatch'), heard)
   await shot('3-on-the-wall-across')
 
   // 4. And back: a chain of jumps, face to face.
   await page.keyboard.press('Space')
-  await until((x) => !x.caught, 3000)
-  st = await until((x) => x.caught, 8000)
-  await page.waitForTimeout(1500)
-  st = await state()
+  await until((x) => x.down === '+z', 8000)
+  st = await landed()
   check(s, 'a jump from there brings you back to the first wall', st.caught && st.down === '+z' && st.up === '-z' && rel(st)[2] === 3, { ...st, at: rel(st) })
   await shot('4-back-on-the-first-wall')
   await page.keyboard.press('Space')
-  await until((x) => !x.caught, 3000)
-  st = await until((x) => x.caught, 8000)
-  await page.waitForTimeout(1500)
-  st = await state()
+  await until((x) => x.down === '-z', 8000)
+  st = await landed()
   check(s, 'and again across: three jumps, three faces', st.caught && st.down === '-z' && rel(st)[2] === 0, { ...st, at: rel(st) })
 
   // 5. A tap on CAUGHT lets go: the vines pull back, and you come down.
@@ -241,6 +259,53 @@ for (const size of SIZES) {
 
   }
 
+  // 5b. The low wall, three blocks tall: a jump off it comes back down onto it, caught all the way (the owner,
+  // 2026-12-25: "when I jump on the lower walls, I don't come back ... i should come back down onto the wall i was on").
+  if (!process.env.FLOOR_ONLY) {
+    // Which key goes which way is found by trying, with the switch off so that no wall met on the way takes you: the
+    // jumps across have turned the view about.
+    await walls(false)
+    const left = await keyTo(0, -1)
+    if (left) await walk(left, (x) => rel(x)[0] <= -8, 60)
+    await still()
+    const ahead = await keyTo(2, 1)
+    const before = await state()
+    check(s, 'stood on the floor before the low wall', left !== null && ahead !== null && before.gravity && rel(before)[0] >= -14 && rel(before)[0] <= -5 && rel(before)[1] === 0 && rel(before)[2] <= 4, { left, ahead, at: rel(before), gravity: before.gravity })
+    await walls(true)
+    if (ahead) await walk(ahead, (x) => x.caught, 40)
+    await page.waitForTimeout(1500)
+    const rest = await still()
+    st = await state(); b = await settledButton(grownDark)
+    const from = rel(st)
+    check(s, 'walked into, the low wall has you', st.caught && st.down === '+z' && from[0] >= -14 && from[0] <= -5 && from[1] <= 1 && from[2] === 4 && rest.still && b !== null && b.grown, { ...st, at: from, ...rest })
+    await shot('6-on-the-low-wall')
+    await played()
+    // Every frame of the jump: whether it has you, and whether you are in the air.
+    await page.evaluate(async () => {
+      const m = await import('/src/store/mossCaught.ts'), w = await import('/src/store/useWalk.ts'), e = await import('/src/lib/walkEye.ts')
+      window.__low = []
+      const tick = () => { window.__low.push([m.useMossCaught.getState().caught, w.fallState() !== null || w.useWalk.getState().falling, e.walkFall.active ? +e.walkFall.offset.toFixed(2) : 0]); if (!window.__lowDone) requestAnimationFrame(tick) }
+      requestAnimationFrame(tick)
+    })
+    await page.keyboard.press('Space')
+    const up = await until((x) => x.air, 3000)
+    await shot('6-low-wall-in-the-jump')
+    st = await landed(); b = await settledButton(grownDark)
+    heard = await played()
+    const low = await page.evaluate(() => { window.__lowDone = true; return window.__low })
+    const air = low.filter((f) => f[1]), high = Math.max(0, ...low.map((f) => f[2]))
+    check(s, 'a jump off the low wall goes out from it, and it has you on every frame of the jump', (air.length > 0 || up.air) && up.caught && low.every((f) => f[0]), { frames: low.length, inTheAir: air.length, lost: low.filter((f) => !f[0]).length, high })
+    check(s, 'and it comes back down onto the same wall: caught, the view as it was, where you stood, the vines still grown', st.caught && st.down === '+z' && st.up === '-z' && rel(st).join() === from.join() && b !== null && b.grown, { ...st, at: rel(st), from })
+    check(s, 'that jump asks for its jump sound and its landing, and for no let-go or new catch', heard.filter((n) => n === 'mossJump').length === 1 && !heard.includes('mossLetGo') && !heard.includes('mossCatch'), heard)
+    await shot('6-back-on-the-low-wall')
+    // Let go, for what follows.
+    if (size.touch) await page.locator('.walkside .touchpad__key--down').first().tap({ force: true })
+    else await page.locator('.terrain-gravity').first().click()
+    st = await broughtDown()
+    check(s, 'a tap on CAUGHT lets go of the low wall', !st.caught && st.gravity && st.up === '+y', st)
+    await played()
+  }
+
   // 6. For everyone, the switch off: a jump from rock is silent, a jump from a Mossweave floor asks for the coil, and
   // landing back on it for the soft landing. Nothing has vines.
   await walls(false)
@@ -251,22 +316,13 @@ for (const size of SIZES) {
   st = await landed()
   heard = await played()
   check(s, 'without the switch, a jump from rock onto rock asks for no Mossweave sound', heard.length === 0, heard)
-  // Which of D and A is +x is found by trying.
-  const x0 = rel(st)[0]
-  st = await walk('KeyD', (x) => Math.abs(rel(x)[0] - x0) >= 2, 12)
-  const key = rel(st)[0] > x0 ? 'KeyD' : 'KeyA'
-  await walk('KeyS', (x) => rel(x)[2] <= 1, 30)
-  st = await walk(key, (x) => rel(x)[0] >= 7, 80)
-  // Standing still before the jump, by the page's own frames: on a slow machine a walk still gliding carries the jump
-  // off the patch (a frame can be seconds long there, and 1.2 s by the clock is less than one of them).
-  const still = () => page.evaluate(async () => {
-    const t = await import('/src/store/useTerrain.ts'), fl = await import('/src/store/walkFluid.ts'), w = await import('/src/store/useWalk.ts')
-    const frame = () => new Promise((r) => requestAnimationFrame(r))
-    const now = () => { const m = fl.fluidMotion(), v = m.velocity; return `${t.offsetOf(t.terrainSession, t.headNow()).join(',')} ${Math.hypot(v.x, v.y, v.z) < 1e-3 ? 'rest' : 'moving'} ${w.fallState() || w.useWalk.getState().falling ? 'air' : 'down'}` }
-    let same = 0, was = '', frames = 0
-    for (const t0 = performance.now(); same < 4 && performance.now() - t0 < 30000; frames++) { await frame(); const is = now(); same = is === was && is.endsWith('rest down') ? same + 1 : 0; was = is }
-    return { still: same >= 4, frames, was }
-  })
+  // To the patch: back between the two tall walls' rows, then along. The keys are found by trying.
+  const back = await keyTo(2, -1), fwd = await keyTo(2, 1), key = await keyTo(0, 1)
+  if (back) await walk(back, (x) => rel(x)[2] <= 2, 30)
+  await still()
+  if (fwd) await walk(fwd, (x) => rel(x)[2] >= 0, 30)
+  await still()
+  if (key) st = await walk(key, (x) => rel(x)[0] >= 7, 120)
   const onPatch = (x) => rel(x)[0] >= 6 && rel(x)[0] <= 11 && rel(x)[2] >= -1 && rel(x)[2] <= 3 && rel(x)[1] === 0
   const rest = await still()
   st = await state()

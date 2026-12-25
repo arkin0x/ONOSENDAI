@@ -11,6 +11,7 @@
  * on the residents' clock (motion.ts), always on the wall's plane. Its id is `<patch base hex>:W<axis>`.
  */
 
+import { AXIS_MAX } from 'cyberspace-core'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import type { Plane } from 'cyberspace-core'
@@ -71,6 +72,8 @@ const at3 = (axis: number, b: [bigint, bigint, bigint]): bigint => b[axis]
 export function wallDwellerOf(axis: number, bx: bigint, by: bigint, bz: bigint, plane: Plane, k: KReader = kAt): WallDweller | null {
   if (!(axis === 0 || axis === 1 || axis === 2)) throw new RangeError(`${axis} is not an axis`)
   if (((bx | by | bz) & MASK) !== 0n || bx < 0n || by < 0n || bz < 0n) throw new RangeError('a patch base must be a non-negative multiple of 2^PATCH_BITS on each axis')
+  // Past the end of an axis there is no wall and no patch: a base there would alias one on the near side in its id.
+  if (bx > AXIS_MAX || by > AXIS_MAX || bz > AXIS_MAX) return null
   const height = wallHeight(at3(axis, [bx, by, bz]))
   if (height < WALL_MIN_HEIGHT) return null
   const idBytes = wallBytes(axis, bx, by, bz, plane)
@@ -144,9 +147,11 @@ export function wallPatchesNear(at: Position, reach: number): Array<[number, big
     const [u, v] = [0, 1, 2].filter((a) => a !== axis)
     // The walls in reach on this axis: every multiple of the patch from c - r (at least 1) to c + r.
     const from = c[axis] - r < 1n ? 1n : c[axis] - r
-    for (let w = (from + MASK) & ~MASK; w <= c[axis] + r; w += PATCH) {
-      for (let pu = lo(c[u]); pu <= c[u] + r; pu += PATCH) {
-        for (let pv = lo(c[v]); pv <= c[v] + r; pv += PATCH) {
+    // Never past the end of an axis (AXIS_MAX): no wall stands there.
+    const hi = (v: bigint): bigint => (v + r > AXIS_MAX ? AXIS_MAX : v + r)
+    for (let w = (from + MASK) & ~MASK; w <= hi(c[axis]); w += PATCH) {
+      for (let pu = lo(c[u]); pu <= hi(c[u]); pu += PATCH) {
+        for (let pv = lo(c[v]); pv <= hi(c[v]); pv += PATCH) {
           const b: [bigint, bigint, bigint] = [0n, 0n, 0n]
           b[axis] = w; b[u] = pu; b[v] = pv
           out.push([axis, b[0], b[1], b[2]])

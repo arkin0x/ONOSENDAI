@@ -194,8 +194,41 @@ export function seasonWords(d: SpriteDetail): string {
   return `Here from block ${num(se.from)} to ${num(se.to)}`
 }
 
-/** Whether the sprite is in cyberspace now: a visitor out of its season is not. */
-const isHere = (d: SpriteDetail): boolean => !d.season || d.season.state === 'here' || d.season.state === null
+/** A landfall swarm's landfall in a line (DECK-0011 §3.10). */
+export function landfallWords(d: SpriteDetail): string {
+  const l = d.landfall
+  if (!l) return ''
+  if (l.state === 'before') return `Gathers at block ${num(l.height)}`
+  if (l.state === 'left') return `Was at the landfall of block ${num(l.height)}`
+  return `At the landfall of block ${num(l.height)}`
+}
+
+/** Whether the sprite is in cyberspace now: a visitor out of its season is not, nor a swarm that has left its landfall. */
+const isHere = (d: SpriteDetail): boolean =>
+  (!d.season || d.season.state === 'here' || d.season.state === null) && (!d.landfall || d.landfall.state === 'here' || d.landfall.state === null)
+
+/** How a landfall swarm is made (§3.10): one in all of cyberspace, at the newest landfall. */
+function MadeSwarm({ d }: { d: SpriteDetail }): JSX.Element {
+  const s = d.sprite
+  return (
+    <>
+      <p>
+        Every Bitcoin block is a landfall or a port: the last bit of its merkle root says which. A landfall has a place on Earth&apos;s surface, drawn from the block&apos;s hash.
+        There is one swarm in all of cyberspace, and it gathers at the newest landfall. When the next landfall comes, it leaves for that one. It runs six hours behind the chain, as every sprite does.
+      </p>
+      <p>
+        Its genome comes from its landfall&apos;s place and block alone. The ground there has terrain K {d.ground.k}, which is hardness {d.ground.hardness}: {d.ground.name}. That makes it {spriteSideName(d.side).toLowerCase()}.
+      </p>
+      <dl className="spritecard__genome">
+        <div><dt>Genome</dt><dd><CopyValue className="spritecard__copy" value={d.digest} shown={shortHex(d.digest, 10, 8)} /></dd></div>
+        <div><dt>Landfall</dt><dd>{d.landfall ? num(d.landfall.height) : 'Not known yet'}</dd></div>
+        <div><dt>Lights</dt><dd>{s.lights}</dd></div>
+        <div><dt>Size</dt><dd>{s.size} of 255</dd></div>
+        <div><dt>Hue</dt><dd>{s.hue} of 255</dd></div>
+      </dl>
+    </>
+  )
+}
 
 /** How a visitor is made (§3.9): a home that rolls once a season for each slow current, and a block that moves the current. */
 function MadeVisitor({ d }: { d: SpriteDetail }): JSX.Element {
@@ -289,23 +322,26 @@ export function SpriteCardView({ detail: d, yourPlane, onClose, onView, watch }:
           <p className="spritecard__intro">{SPRITE_INTRO}</p>
 
           <dl className="spritecard__rows">
-            <div><dt>Kind</dt><dd>{kindWords(d.name, d.cls, d.className)}</dd></div>
-            <div><dt>Range</dt><dd title="It roams this far and never leaves">{gibsons(d.range)} wide, {d.rangeWords}</dd></div>
+            <div><dt>Kind</dt><dd>{d.landfall ? d.name : kindWords(d.name, d.cls, d.className)}</dd></div>
+            {d.landfall
+              ? <div><dt>Landfall</dt><dd>{landfallWords(d)}</dd></div>
+              : <div><dt>Range</dt><dd title="It roams this far and never leaves">{gibsons(d.range)} wide, {d.rangeWords}</dd></div>}
             <div><dt>Lights</dt><dd>{d.lights}, size {d.size} of 255</dd></div>
             <div><dt>Color</dt><dd><span className="spritedot" aria-hidden />{spriteSideName(d.side)}, from {d.ground.name}</dd></div>
-            <div><dt>Home</dt><dd title={d.kind === 'traveller' ? `Where it was born, in ${planeName(d.plane)}. It is seldom there` : `The middle of its home in ${planeName(d.plane)}`}>{place(d.homePoint)}</dd></div>
+            <div><dt>{d.landfall ? 'Where' : 'Home'}</dt><dd title={d.landfall ? `Its landfall, in ${planeName(d.plane)}` : d.kind === 'traveller' ? `Where it was born, in ${planeName(d.plane)}. It is seldom there` : `The middle of its home in ${planeName(d.plane)}`}>{place(d.homePoint)}</dd></div>
             {d.season && <div><dt>Season</dt><dd>{seasonWords(d)}</dd></div>}
-            <div><dt>Now</dt><dd>{!isHere(d) ? 'Not in cyberspace' : d.now ? (d.now.outside ? 'Past the edge of cyberspace' : place(d.now.at)) : 'Not known yet'}</dd></div>
-            <div><dt>Distance</dt><dd>{isHere(d) ? awayWords(d, yourPlane) : 'Not in cyberspace'}</dd></div>
-            <div><dt>Block</dt><dd>{d.now ? `${d.now.state === 'hold' ? 'Resting' : 'Gliding'}, following block ${num(d.now.block)}` : 'Not known yet'}</dd></div>
+            {/* A swarm never moves on its landfall: its LANDFALL row names its block and whether it is there, so no NOW or BLOCK. */}
+            {!d.landfall && <div><dt>Now</dt><dd>{!isHere(d) ? 'Not in cyberspace' : d.now ? (d.now.outside ? 'Past the edge of cyberspace' : place(d.now.at)) : 'Not known yet'}</dd></div>}
+            <div><dt>Distance</dt><dd>{d.landfall?.state === 'left' ? 'Gone to a newer landfall' : d.landfall?.state === 'before' ? 'Not here yet' : isHere(d) ? awayWords(d, yourPlane) : 'Not in cyberspace'}</dd></div>
+            {!d.landfall && <div><dt>Block</dt><dd>{d.now ? `${d.now.state === 'hold' ? 'Resting' : 'Gliding'}, following block ${num(d.now.block)}` : 'Not known yet'}</dd></div>}
             <div><dt>Id</dt><dd><CopyValue className="spritecard__copy" value={d.id} shown={shortHex(d.id, 8, 10)} /></dd></div>
           </dl>
           {/* Two answers, a pair of half-width buttons as every card's (owner taste, 2026-11-15). */}
           <div className="spritecard__acts">
-            <button type="button" className="spritecard__view chamfered" onClick={() => onView(d.homePoint, true)}><Eye size={13} strokeWidth={2.25} aria-hidden />VIEW HOME</button>
+            <button type="button" className="spritecard__view chamfered" onClick={() => onView(d.homePoint, true)}><Eye size={13} strokeWidth={2.25} aria-hidden />{d.landfall ? 'VIEW LANDFALL' : 'VIEW HOME'}</button>
             <button type="button" className="spritecard__view chamfered" disabled={!d.now || d.now.outside || !isHere(d)} onClick={() => { if (d.now) onView(d.now.at, false) }}><Eye size={13} strokeWidth={2.25} aria-hidden />VIEW SPRITE</button>
             {/* WATCH, and beside it what watching shows: its place is kept either way, so nothing moves. */}
-            {watch && (
+            {watch && !d.landfall && (
               <>
                 <button type="button" className={`spritecard__view spritecard__watch chamfered${watch.on ? ' is-on' : ''}`} aria-pressed={watch.on} disabled={!watch.on && !watch.room} onClick={watch.toggle}>
                   <Binoculars size={13} strokeWidth={2.25} aria-hidden />{watch.on ? 'UNWATCH' : 'WATCH'}
@@ -325,7 +361,7 @@ export function SpriteCardView({ detail: d, yourPlane, onClose, onView, watch }:
 
           <details className="spritecard__made">
             <summary><ChevronRight className="spritecard__chev" size={13} strokeWidth={2.5} aria-hidden />HOW IT IS MADE</summary>
-            {d.season ? <MadeVisitor d={d} /> : d.kind === 'traveller' ? <MadeTraveller d={d} /> : <MadeResident d={d} />}
+            {d.landfall ? <MadeSwarm d={d} /> : d.season ? <MadeVisitor d={d} /> : d.kind === 'traveller' ? <MadeTraveller d={d} /> : <MadeResident d={d} />}
           </details>
         </div>
       </div>

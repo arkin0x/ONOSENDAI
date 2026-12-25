@@ -13,7 +13,7 @@
 
 import type { Plane } from 'cyberspace-core'
 import type { Position } from '../space'
-import { BEAT, CURRENTS, HOME_BITS, T_SIGHT } from './constants'
+import { BEAT, CURRENTS, HOME_BITS, SWARM_SIGHT, T_SIGHT } from './constants'
 import { allOffsets } from './currents'
 import { ease } from './fixed'
 import type { KReader, Sprite } from './resident'
@@ -25,7 +25,7 @@ import { hereAt, seasonAt } from './visitor'
 export interface SightCheck { inSight: boolean; delta: [number, number, number] | null }
 
 /** How far off a sprite is within sight, gibsons on every axis (§8.1). */
-export const sightRange = (s: Pick<Sprite, 'kind' | 'n'>): number => (s.kind === 'traveller' ? T_SIGHT : 2 ** s.n)
+export const sightRange = (s: Pick<Sprite, 'kind' | 'n'>): number => (s.kind === 'swarm' ? SWARM_SIGHT : s.kind === 'traveller' ? T_SIGHT : 2 ** s.n)
 
 type Sighted = Pick<Sprite, 'kind' | 'n' | 'bx' | 'by' | 'bz' | 'plane'>
 
@@ -37,7 +37,8 @@ export function sightCheck(s: Sighted, P: ArrayLike<number>, at: Position, plane
   // A coordinate too far from the base on an axis is out of sight on it, and is never made a number: a resident's
   // centre is inside its region and sight reaches one region's width beyond it, so 2^(n + 2) is past that; a
   // traveller's is up to 2^(n - 1) gibsons from its home point, which is in its cell, and sight reaches 192 more.
-  const far = s.kind === 'traveller' ? (1n << BigInt(s.n - 1)) + (1n << BigInt(HOME_BITS)) + BigInt(T_SIGHT + 1) : 1n << BigInt(s.n + 2)
+  // A landfall swarm sits on its base gibson, and sight reaches SWARM_SIGHT from it.
+  const far = s.kind === 'swarm' ? BigInt(SWARM_SIGHT + 1) : s.kind === 'traveller' ? (1n << BigInt(s.n - 1)) + (1n << BigInt(HOME_BITS)) + BigInt(T_SIGHT + 1) : 1n << BigInt(s.n + 2)
   const delta: [number, number, number] = [0, 0, 0]
   let inSight = true
   for (let a = 0; a < 3; a++) {

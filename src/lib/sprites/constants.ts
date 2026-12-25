@@ -86,10 +86,22 @@ export const V_ODDS_SHIFT = 13
  * habitat of a resident or a traveller; and the populations added after them, each a family of its own: visitors
  * (§3.9). A family is a name for the codex and a hint for drawing; within one, a sprite's KIND is kinds.ts's.
  */
-export type SpriteFamily = 'drifter' | 'nebula' | 'core' | 'visitor'
+export type SpriteFamily = 'drifter' | 'nebula' | 'core' | 'visitor' | 'swarm'
 /** The side of the nebulas its habitat lies in (§3.4). */
 export type SpriteSide = 'pale' | 'blue' | 'red'
 
 /** Family and side as small numbers, for the per-frame arrays: index into these. */
-export const FAMILIES: readonly SpriteFamily[] = ['drifter', 'nebula', 'core', 'visitor']
+export const FAMILIES: readonly SpriteFamily[] = ['drifter', 'nebula', 'core', 'visitor', 'swarm']
 export const SIDES: readonly SpriteSide[] = ['pale', 'blue', 'red']
+
+/** Hash domain of a landfall swarm's genome (§3.10). */
+export const SWARM_DOMAIN = enc.encode('CYBERSPACE_SPRITE_LANDFALL_DRAFT')
+/**
+ * A landfall swarm's class (§3.10): not a range it wanders, since it stays on its landfall, but the size of the space it
+ * fills and is seen across. Between the residents' and the travellers', a class nobody else has.
+ */
+export const SWARM_CLASS = 7
+/** How many blocks below the clock are looked through for the newest landfall: at even odds, 2^-48 that none is. */
+export const SWARM_LOOK_BACK = 48
+/** How far off a landfall swarm is within sight, on every axis, gibsons (§3.10): 16 chunks. */
+export const SWARM_SIGHT = 512

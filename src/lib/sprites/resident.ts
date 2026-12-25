@@ -22,6 +22,7 @@ import { hardness as hardnessOf, kAt } from '../terrain/generate'
 import { CLASS_MAX, CLASS_MIN, HABITAT, LIGHTS, ODDS_SHIFT, RESIDENT_DOMAIN, SEASON, type SpriteFamily, type SpriteSide } from './constants'
 import { kindOf } from './kinds'
 import type { Traveller } from './traveller'
+import type { Swarm } from './landfallSwarm'
 
 /** Terrain K at a gibson: kAt by default, a cached reader where one is at hand. */
 export type KReader = (x: bigint, y: bigint, z: bigint, plane: Plane) => number
@@ -82,7 +83,7 @@ export interface Resident extends SpriteBase {
 }
 
 /** A sprite of either population. */
-export type Sprite = Resident | Traveller
+export type Sprite = Resident | Traveller | Swarm
 
 /** byte(n) || coord_bytes(base, plane): 33 bytes (§3.2, §4). */
 export function regionBytes(n: number, bx: bigint, by: bigint, bz: bigint, plane: Plane): Uint8Array {
@@ -164,7 +165,8 @@ export function lookOf(d: Uint8Array, habitatK: number, hard: number, n: number)
 
 /**
  * Body radius in gibsons (§6, look): a resident's `2^(n - 3) x (128 + size) / 384`, a third of a gibson to two; a
- * traveller's `(128 + size) / 64`, 2 to 6 whatever its class, since its speed and its tail tell the class.
+ * traveller's `(128 + size) / 64`, 2 to 6 whatever its class, since its speed and its tail tell the class; a landfall
+ * swarm's `(128 + size) / 16`, 8 to 24, a cloud over its landfall.
  */
 export const rhoOf = (s: Pick<Sprite, 'kind' | 'n' | 'size'>): number =>
-  s.kind === 'traveller' ? (128 + s.size) / 64 : (2 ** (s.n - 3) * (128 + s.size)) / 384
+  s.kind === 'swarm' ? (128 + s.size) / 16 : s.kind === 'traveller' ? (128 + s.size) / 64 : (2 ** (s.n - 3) * (128 + s.size)) / 384

@@ -38,8 +38,8 @@ export const HERD_NEAR = 1.5 * CHUNK
 /** How fast it drifts at the nearest, gibsons a second (none at HERD_NEAR). */
 export const HERD_SPEED = 6
 /** A curious one comes no nearer than this many body radii, and never nearer than CURIOUS_GAP gibsons. */
-export const CURIOUS_RHO = 3
-export const CURIOUS_GAP = 2
+export const CURIOUS_RHO = 6
+export const CURIOUS_GAP = 4
 /** Back to its agreed centre with nobody near: the offset falls by e every HERD_BACK_S seconds, so most of it is gone in about five minutes. */
 export const HERD_BACK_S = 100
 

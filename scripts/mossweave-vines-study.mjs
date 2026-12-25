@@ -64,6 +64,7 @@ for (const size of SIZES) {
     const t = await import('/src/store/useTerrain.ts')
     const [hx, hy, hz] = t.offsetOf(t.terrainSession, t.headNow())
     const st = () => t.useTerrain.getState()
+    globalThis.__head = [hx, hy, hz]
     let n = 0
     for (const [x, y, z, id] of blocks) {
       if (!st().inventory.hotbar.includes(id)) st().assignSlot(id, 8)
@@ -129,13 +130,14 @@ for (const size of SIZES) {
     for (const v of only) { await vines(v); await page.waitForTimeout(1200); await shot(`wall-${v}`) }
   } else {
     const N = Number(process.env.N ?? 50)
-    floor(-14, 14, -2, 8)
+    floor(-14, 14, -2, 10)
     if (N === 50) { for (let y = 0; y < 5; y++) for (let x = -5; x < 5; x++) scene.push([x, y, 4, 71]) }
-    else { for (let y = 0; y < 20; y++) for (let x = -12; x <= 12; x++) scene.push([x, y, 6, 71]) }
+    else { for (let y = 0; y < 20; y++) for (let x = -12; x <= 12; x++) scene.push([x, y, Number(process.env.WIDEZ ?? 6), 71]) }
     console.log(s, 'placed', await place(scene), 'of', scene.length)
     await page.waitForTimeout(8000)
     await quiet()
-    if (N !== 50) await look(0, -20)
+    console.log(s, 'head cell', JSON.stringify(await page.evaluate(() => globalThis.__head)))
+    if (N !== 50) await look(0, Number(process.env.WLOOK ?? -20))
     await clock(null)
     const cdp = await ctx.newCDPSession(page)
     if (!process.env.WIDE) await cdp.send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.RATE ?? 4) })
@@ -153,7 +155,7 @@ for (const size of SIZES) {
       return { frames: d.length, median: d[Math.floor(n / 2)], low: d[Math.floor(n * 0.1)], draw: draw[Math.floor(n / 2)], drawLow: draw[Math.floor(n * 0.1)], calls: window.__m.calls / (n + 1), tris: window.__m.tris / (n + 1), found: !!gl }
     }, ms)
     const rows = []
-    if (process.env.WIDE) { await clock(2.0); for (const v of process.env.WIDE.split(',')) { await vines(v); await page.waitForTimeout(1500); await shot(`wide-${N}-${v}`); console.log(s, v, JSON.stringify(await count())) } }
+    if (process.env.WIDE) { await clock(2.0); for (const v of process.env.WIDE.split(',')) { await vines(v); await page.waitForTimeout(1500); await shot(`${process.env.NAME ?? `wide-${N}`}-${v}`); console.log(s, v, JSON.stringify(await count())) } }
     const MS = Number(process.env.MS ?? 8000)
     // Each variant twice, off between them, so a drift of the machine shows.
     for (const v of (process.env.WIDE ? [] : ['off', 'b', 'd', 'e', 'off', 'b', 'd', 'e', 'off', 'c', 'a'])) {

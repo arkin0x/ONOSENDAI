@@ -39,8 +39,20 @@ function rnd(seed: number, salt: number): number {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296
 }
 const DIRS = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] as const
-/** Where on a face its first few vines stand: apart from one another, each moved a little by its own chance. */
-const SPOTS = [[-0.2, -0.17], [0.21, 0.19], [0.18, -0.23], [-0.22, 0.2]] as const
+/** The highest common factor of two whole numbers. */
+const hcf = (a: number, b: number): number => (b === 0 ? a : hcf(b, a % b))
+/**
+ * How a face's vines are spread over it (the owner, on a wall of them: "the grid seems pretty obvious"): the whole face,
+ * edge to edge, is cut into small squares, one vine anywhere within each, so roots stand right up to a block's edge and
+ * a wall of faces is one even growth with nothing that comes round again every block. `side` squares a side; `step` is
+ * the stride that visits the squares so any first few of them are spread over the whole face (the thinning's order).
+ */
+function spread(most: number): { side: number; step: number } {
+  const side = Math.ceil(Math.sqrt(most)), all = side * side
+  let step = Math.max(1, Math.round(all * 0.618))
+  while (hcf(step, all) !== 1) step++
+  return { side, step }
+}
 
 /** Floats a vine: its foot, its place in the thinning, the way it grows, the way it leans and coils, its shape (stem, loop radius, loops, where the coil begins), and its own chances (phase, hand, lean, shade), and which way its face looks (DIRS). */
 export const VINE_FLOATS = 19
@@ -56,7 +68,7 @@ export function vinesOf(faces: ArrayLike<number>, v: VineVariant): Float32Array 
     const cfg = pad ? PAD : VARIANTS[v]
     const n = DIRS[dir], top = dir === 2
     const t1 = n[0] !== 0 ? [0, 0, 1] : [1, 0, 0], t2 = n[1] !== 0 ? [0, 0, 1] : [0, 1, 0]
-    const turn = Math.floor(rnd(seed, 1) * 4)
+    const { side: G, step } = spread(cfg.most), first = Math.floor(rnd(seed, 20) * G * G), flip = Math.floor(rnd(seed, 21) * 8)
     for (let i = 0; i < cfg.most; i++) {
       if (rnd(seed, 10 + i) > cfg.chance) continue
       const s = seed + 7919 * (i + 1)
@@ -66,10 +78,14 @@ export function vinesOf(faces: ArrayLike<number>, v: VineVariant): Float32Array 
         const ang = (i * 2.39996 + rnd(seed, 22) * 6.2832), rad = 0.24 * Math.sqrt((i + 0.6) / cfg.most)
         a = Math.cos(ang) * rad; b = Math.sin(ang) * rad
       } else {
-        // Past the first few, each stands where a sequence that fills a square evenly puts it, moved for each face.
-        const spot = cfg.most === 1 ? [0, 0] : i < 4 ? SPOTS[(i + turn) % 4] : [frac(rnd(seed, 20) + i * 0.7548777) * 0.74 - 0.37, frac(rnd(seed, 21) + i * 0.5698403) * 0.74 - 0.37]
-        const jit = i < 4 ? 0.26 : 0.1
-        a = spot[0] + (rnd(s, 2) - 0.5) * jit; b = spot[1] + (rnd(s, 3) - 0.5) * jit
+        // Its own small square of the face, and anywhere within it: the squares reach the face's edges, and each face
+        // takes them in its own order and its own way round.
+        const cell = (first + i * step) % (G * G)
+        let ca = cell % G, cb = Math.floor(cell / G)
+        if (flip & 1) ca = G - 1 - ca
+        if (flip & 2) cb = G - 1 - cb
+        if (flip & 4) [ca, cb] = [cb, ca]
+        a = (ca + rnd(s, 2)) / G - 0.5; b = (cb + rnd(s, 3)) / G - 0.5
       }
       // Its place in the thinning: the first three always drawn, the rest let go one by one with distance. A pad keeps all of its own.
       const rank = pad || i < 3 ? 0 : (i - 3 + rnd(s, 13)) / (cfg.most - 3)

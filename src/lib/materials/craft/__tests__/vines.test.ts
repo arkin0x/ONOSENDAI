@@ -41,6 +41,16 @@ describe('Mossweave vines', () => {
       for (let s = 0; s <= 1; s += 0.05) { const p = vinePoint(v, o, s); expect(p.every(Number.isFinite)).toBe(true); expect(Math.hypot(p[0] - v[o], p[1] - v[o + 1], p[2] - v[o + 2])).toBeLessThan(1.6) }
     }
   })
+  it('roots a wall\'s vines evenly over the whole of every face, right up to the block edges', () => {
+    // Where each root stands within its own block, across and up: no band along a block's edge is left bare, at any thinning.
+    for (const most of [1, 0.3]) {
+      const v = each(vinesOf(wall(), 'e')).filter((a) => a[3] <= most), bands = [new Array(10).fill(0), new Array(10).fill(0)]
+      for (const a of v) { bands[0][Math.min(9, Math.floor((a[0] - Math.floor(a[0])) * 10))]++; bands[1][Math.min(9, Math.floor((a[1] - Math.floor(a[1])) * 10))]++ }
+      for (const b of bands) for (const n of b) { expect(n).toBeGreaterThan(v.length / 10 * 0.7); expect(n).toBeLessThan(v.length / 10 * 1.3) }
+    }
+    const far = each(vinesOf(wall(), 'e')).map((a) => Math.abs(a[0] - Math.floor(a[0]) - 0.5))
+    expect(Math.max(...far)).toBeGreaterThan(0.49)
+  })
   it('gives a lone pad the same tuft whatever the variant', () => {
     const pad = [0.5, 0.05, 0.5, 2 + VINE_PAD, 5]
     expect(Array.from(vinesOf(pad, 'b'))).toEqual(Array.from(vinesOf(pad, 'e')))

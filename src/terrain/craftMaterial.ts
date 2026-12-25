@@ -97,6 +97,10 @@ uniform float uGround; uniform float uKey; uniform float uEnv; uniform float uSi
 #ifdef GHOST
 // The ghost's own cell, its middle and half its side: a piece that begins or ends in a neighbour shows only here.
 uniform vec4 uCell;
+#ifdef FIELD
+// Mossweave's lit footfalls: where from you (blocks) and how long ago (seconds); and where you stand on it, 1 or 0 (lib/materials/mossSteps.ts).
+uniform vec4 uSteps[8]; uniform vec4 uStand;
+#endif
 #endif
 uniform samplerCube uSky0; uniform samplerCube uSky1; uniform samplerCube uSky2;
 #ifdef FIELD
@@ -291,6 +295,18 @@ void main() {
     float tip = smoothstep(0.86, 0.97, hair) * (1.0 - smoothstep(0.1, 0.34, abs(fa))) * keep;
     line = vec3(0.49, 1.0, 0.81) * (0.11 * graze * graze * graze + 0.07 * tip * (0.35 + graze));
     seam = 0.35 * keep * smoothstep(0.3, 0.5, abs(fa)) * (1.0 - hair);
+#ifdef FIELD
+    // Your footfalls stay lit a few seconds, brightest at the tips, and a thin ring shows where you stand.
+    vec3 fromYou = chunkRel + vLocal;
+    float foot = 0.0;
+    for (int i = 0; i < 8; i++) {
+      float d = length(fromYou - uSteps[i].xyz), age = uSteps[i].w;
+      foot += (1.0 - smoothstep(0.18, 0.5, d)) * (1.0 - smoothstep(0.0, 4.0, age)) * (0.55 + 0.45 * smoothstep(0.0, 0.25, age));
+    }
+    float ds = length(fromYou - uStand.xyz);
+    foot += uStand.w * 0.7 * (1.0 - smoothstep(0.0, 0.09, abs(ds - 0.55)));
+    line += vec3(0.49, 1.0, 0.81) * min(foot, 1.0) * mix(0.3, 0.16 + 0.5 * hair, keep);
+#endif
   } else if (mode == 4) {
     // A winding: fine round turns, a helix round the part, each catching the light along its crown.
     float t = vU.x * 34.0 + vU.y * 2.0, ft = fract(t) - 0.5, fwt = fwU * 34.0, keep = down(0.25, 0.7, fwt);

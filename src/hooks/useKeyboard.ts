@@ -68,6 +68,7 @@ import { turnByKey } from '../store/buildTurnKey'
 import { useWalk } from '../store/useWalk'
 import { viewVerticalKey, walkHeldDir, walkMove, type WalkKeyEvent } from '../lib/walkKeys'
 import { otherPadPress, pressDown, pressDownUnderGravity } from '../store/downGravity'
+import { mossLetGo } from '../store/mossCaught'
 import { holdEnd, holdReleaseAll, holdStart, setRunKey } from '../store/walkHold'
 import { addWalkInputCloser, setWalkMenuCovering, walkInputOpen, walkMenuCovering } from '../store/walkInput'
 import { allStop, gravityChoice, holdBurn, holdReverse, stepThrottle, useShip, shipParked } from '../store/useShip'
@@ -264,6 +265,8 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
     if (event.repeat) return true
     // Z breaks a C double press, as Space does: C, Z, C is two Cs apart, never a second gravity switch.
     otherPadPress()
+    // Caught by Mossweave, Z lets go and gravity stays on, as a tap on CAUGHT (store/mossCaught.ts).
+    if (mossLetGo()) return true
     const walk = useWalk.getState()
     // In a ship gravity is held off, so the switch turns the choice kept for getting out (store/useShip.ts).
     walk.setGravity(!gravityChoice())

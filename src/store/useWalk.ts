@@ -170,7 +170,7 @@ import { cloudBusy, mayLeaveRide, paidMoveBusy, paidWaits, SIGNER_ASKS_SPENT_MES
 import { AIM_CHANGED_MESSAGE, CATCHING_UP_MESSAGE, CATCH_UP_STUCK_MESSAGE, CHAIN_SYNC_MESSAGE, CHECKING_RELAYS_MESSAGE, HEAD_RETRYING_MESSAGE, HEAD_UNCONFIRMED_MESSAGE, HEAD_UNCONFIRMED_SIGNER_MESSAGE, MAX_COMPUTE_HEIGHT, OTHER_TAB_SAVING_MESSAGE, PLANE_WAITS_FALL, PLANE_WAITS_STEP, ROWS_DOWN_MESSAGE, ROWS_WIPED_MESSAGE, WAITING_SIGNER_MESSAGE, checkWalkLanes, dropWalkLanes, samePosition, setPlaneGuard, setWalkLaneHooks, useCyberspace, type ProofState } from './useCyberspace'
 import { SIGNER_GONE_MESSAGE, SIGNER_STUCK_MESSAGE, SIGNING_FAILED_PREFIX, bigSilenceWords, signerOtherAccount, signerRefused } from '../lib/signWithin'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
-import { STEP_DOWN_MAX, STEP_UP_MAX, bodyRise, standing, walkStep, type WalkStep } from './walkStep'
+import { STEP_DOWN_MAX, bodyRise, standing, stepUpMax, walkStep, type WalkStep } from './walkStep'
 import { walkerBody } from './walkBody'
 import { planWalkMove, walkHeading, type Stepper, type WalkHeading } from '../lib/walkSlide'
 import { WALKER_HALF_WIDTH, anyBounce, bodyItems, bodySweep, sightLine, carEncloses, carMatrix, carMatrixAt, carMotion, carMove, carNear, carOf, carPrevMatrix, floorPad, movesWalkers, movingEncloses, movingNear, pushesAt, setWallTime, stepLimit, takeWallWait, wallBoxes, wallItemsAt, wallMotionGen, wallsBuilt, wallsMove, warmWalls, type Push, type WallItem, type WallSkip } from './walkWalls'
@@ -2965,7 +2965,7 @@ function lipAt(probe: Ride, at: Position, v: readonly number[], by: WallItem, it
  */
 function climbable(probe: Ride, at: Position, v: readonly number[], by: WallItem, items: readonly WallItem[], u: readonly number[], dist: number): boolean {
   if (!lipAt(probe, at, v, by, items, u, dist)) return false
-  const over = -probe.stand + Number(STEP_UP_MAX) + RISER_OVER
+  const over = -probe.stand + Number(stepUpMax()) + RISER_OVER
   for (let n = 0; n < 3; n++) { acrossBody.q[n] = probe.q[n] + u[n] * over; acrossWay[n] = v[n] * (dist + LIP_REACH) }
   const top = bodySweep(at, acrossBody.q as number[], acrossWay, items, null)
   return !top || top.by.key !== by.key
@@ -3046,7 +3046,7 @@ const ACROSS_POINTS = [-BODY_STAND + BODY_KNEE, (-BODY_STAND + BODY_KNEE) / 2, 0
  */
 function climbOnto(from: Position, to: Position, items: readonly WallItem[], g: AxisDirection, qd: readonly number[], stands: ((at: Position) => boolean) | undefined): Position | null {
   if (!stands) return null
-  for (let rise = 1n; rise <= STEP_UP_MAX; rise++) {
+  for (let rise = 1n, most = stepUpMax(); rise <= most; rise++) {
     const at = { ...to }
     at[g.axis] = clampAxis(at[g.axis] - BigInt(g.dir) * rise)
     if (stands(at) && !moverAcross(from, at, items, g, qd)) return at
@@ -3114,7 +3114,7 @@ function riserAcross(from: Position, qd: readonly number[], d: readonly number[]
   if (!lipAt(acrossBody, from, acrossWay, by, items, u, dist)) return false
   // Its top no higher than the move rises to, or than the walk's stair climbs from a level step (STEP_UP_MAX, the next step goes up onto
   // it): over that, it is a wall, met there.
-  const over = -BODY_STAND + Math.max(du, Number(STEP_UP_MAX)) + RISER_OVER
+  const over = -BODY_STAND + Math.max(du, Number(stepUpMax())) + RISER_OVER
   for (let n = 0; n < 3; n++) { acrossBody.q[n] = qd[n] + u[n] * over; acrossWay[n] *= dist + LIP_REACH }
   const top = bodySweep(from, acrossBody.q as number[], acrossWay, items, null)
   return !top || top.by.key !== by.key

@@ -42,6 +42,7 @@ import { walkNow } from '../lib/stallDt'
 import { footPoint, mossStand, noteMossStep } from '../lib/materials/mossSteps'
 import { MOSSWEAVE } from '../lib/materials/materialRecipes'
 import { headNow, offsetOf, terrainSession } from './useTerrain'
+import { mossCaughtFrame } from './mossCaught'
 
 /**
  * Steps of the zoom walked between two footsteps. A gibson is about 15 cm
@@ -215,6 +216,8 @@ export function footstepFrame(now: number = performance.now()): void {
   try {
     if (!preloaded && useCyberspace.getState().walking) preloaded = preloadSfx()
     const frame = readFootstepFrame(now)
+    // Whether Mossweave has you (store/mossCaught.ts): asked every frame, in the air too.
+    mossCaughtFrame()
     // On Mossweave: where you stand is lit, each footfall is soft and leaves its print (lib/materials/mossSteps.ts).
     const foot = frame.onFoot ? onMoss() : null
     mossStand(foot)

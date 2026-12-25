@@ -173,6 +173,13 @@ describe('the WALK pad', () => {
     }
   })
 
+  it('caught by Mossweave, the same button reads CAUGHT, lit as GRAVITY is, with Z as its key; never with gravity off (owner, 2026-12-25)', () => {
+    const down = (gravity: boolean, caught: boolean) => walkPad(gravity, () => () => {}, true, caught).find((k) => k.cell === 'down')!
+    expect([down(true, true).sub, down(true, true).tone, down(true, true).keyHint, down(true, true).single, down(true, true).label]).toEqual(['CAUGHT', 'gravity', 'Z', true, 'Mossweave has you. Tap to let go'])
+    expect(down(true, false).sub).toBe('GRAVITY')
+    expect(down(false, true).sub).toBe('DOWN')
+  })
+
   it('has JUMP and DOWN, no GRAVITY chip (DOWN is its other face), no level keys (the stick took their place, owner 2026-11-28), and no scale keys or readout', () => {
     useWalk.getState().enter()
     expect(cells()).toEqual(['jump', 'down'])

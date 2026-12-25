@@ -158,6 +158,23 @@ const centre = async (page: Page, sel: string): Promise<{ x: number; y: number }
 const log = (page: Page): Promise<string[]> => page.evaluate(() => (window as unknown as { __log: string[] }).__log.slice())
 const clearLog = (page: Page): Promise<void> => page.evaluate(() => { (window as unknown as { __log: string[] }).__log.length = 0 })
 const pause = (page: Page, ms: number): Promise<void> => page.waitForTimeout(ms)
+/**
+ * Until the list has stopped scrolling: its scrollTop the same on two reads about 50 ms apart, for at most 2 s. A swipe
+ * leaves the list coasting, and a tap on a list still coasting only stops it (Chromium sends no click), so a tap after
+ * a swipe waits for this, however long the coast takes on a busy machine. False if it is still moving after 2 s.
+ */
+async function scrollStill(page: Page): Promise<boolean> {
+  const top = (): Promise<number> => page.evaluate(() => (document.querySelector('[data-list]') as HTMLElement).scrollTop)
+  const until = Date.now() + 2000
+  let was = await top()
+  while (Date.now() < until) {
+    await pause(page, 50)
+    const now = await top()
+    if (now === was) return true
+    was = now
+  }
+  return false
+}
 /** What the screen shows mid-drag: the ghost's box, which slots are lit, the list's and the page's scroll, any selection. */
 const seen = (page: Page) => page.evaluate(() => {
   const g = document.querySelector('.bagdrag-ghost .chamfer')?.getBoundingClientRect()
@@ -298,7 +315,7 @@ describe.skipIf(!HAVE_CHROMIUM)('a BAG tile onto the hotbar, by touch at 412x915
       await f.down(tile)
       await glide(f.move, tile, { x: tile.x, y: tile.y - 220 }, 8, page, 8)
       await f.up()
-      await pause(page, 400)
+      expect(await scrollStill(page), 'the list stops scrolling').toBe(true)
       const swiped = await seen(page)
       expect(swiped.listTop).toBeGreaterThan(100)
       expect(swiped.ghost).toBeNull()
@@ -419,7 +436,7 @@ describe.skipIf(!HAVE_CHROMIUM)('a row\'s picture in ITEMS or BLUEPRINTS onto th
       await f.down(q)
       await glide(f.move, q, { x: q.x, y: q.y - 220 }, 8, page, 8)
       await f.up()
-      await pause(page, 400)
+      expect(await scrollStill(page), 'the list stops scrolling').toBe(true)
       const swiped = await seen(page)
       expect(swiped.listTop).toBeGreaterThan(100)
       expect(swiped.ghost).toBeNull()

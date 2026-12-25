@@ -52,6 +52,7 @@ import { STEP_DOWN_MAX, STEP_UP_MAX, standing, stepUpMax, walkStep } from './wal
 import { walkerBody } from './walkBody'
 import { DOUBLE_JUMP_SPEED, JUMP_SPEED, WALK_GRAVITY } from './walkGravity'
 import { shipDrive } from '../lib/ships/drive'
+import { rollOver } from '../lib/materials/mossCorner'
 
 /** How long the eye takes to glide onto a new anchor, in seconds (the time constant): about a third of a second to settle. */
 export const GLIDE_TAU_S = 0.09
@@ -323,7 +324,8 @@ export function tickFluid(now: number = walkNow()): boolean {
   const wish = wishNow(now, gravity, g)
   const level = gravity ? LEVEL[g.axis] : AXES
   // A crossing that pauses fluid (FLUID_PAUSE_AT) ends the frame's walking there: the next frame glides onto the anchor.
-  for (let left = dt; left > 1e-9 && fluidOn(); left -= SUB_DT) substep(Math.min(SUB_DT, left), now, wish, gravity, g, level, length)
+  // Over a Mossweave edge (rolledOver) down has turned: the rest of the frame's walking was asked of the old down, and is left.
+  for (let left = dt; left > 1e-9 && fluidOn() && !(gravity && !sameDir(walkDown(), g)); left -= SUB_DT) substep(Math.min(SUB_DT, left), now, wish, gravity, g, level, length)
   if (dt === 0) substep(0, now, wish, gravity, g, level, length)
   decay(dt)
   st.wasFalling = fallState() !== null
@@ -1017,6 +1019,7 @@ function substep(dt: number, now: number, wish: Vec, gravity: boolean, g: AxisDi
     // and back. Not while the walk waits for the chain.
     if (factor > 0 && now - h.at >= recheck && st.v[a] * dir > 0 && !(ship && shipWall({ axis: a, dir }, null, length))) {
       const res = fluidCross({ axis: a, dir }, null, edgeSafe(a))
+      if (res.kind === 'moved' && res.rolled) { rolledOver(res.rolled); return }
       if (res.kind === 'moved') { moved(res, { axis: a, dir }, null, length, falling ? g.axis : null); continue }
       h.at = now
     }
@@ -1059,6 +1062,7 @@ function substep(dt: number, now: number, wish: Vec, gravity: boolean, g: AxisDi
     if (ship && shipWall(main, side, length)) { holdAt(main, FLUID_WALL_REACH, now, false); shipDrive.onWall?.(); continue }
     const res = fluidCross(main, side, edgeSafe(main.axis))
     fluidCounts[res.kind]++
+    if (res.kind === 'moved' && res.rolled) { rolledOver(res.rolled); return }
     if (res.kind === 'moved') { moved(res, main, side, length, falling ? g.axis : null); continue }
     if (res.kind === 'wait') { holdEdges(); break }
     // Held: by a wall, measured to its face; by the edge safety, near the edge.
@@ -1301,6 +1305,18 @@ function moved(res: { from: Position; to: Position }, main: AxisDirection, side:
     if (a === main.axis || (side && a === side.axis)) { st.frac[a] -= d[a]; prevFrac[a] -= d[a] }
     else st.glide[a] -= d[a]
   }
+  st.anchor = { ...useCyberspace.getState().cursor }
+  clearAsked()
+}
+
+/**
+ * The anchor went over a Mossweave edge (store/useWalk.ts fluidCross, lib/materials/mossCorner.ts): one gibson along
+ * the way walked and one down, and down has turned onto the face round the edge. The drawn point stays where it was
+ * and the speed carries on round the edge, so the walk never stops for it.
+ */
+function rolledOver(r: { along: AxisDirection; down: AxisDirection }): void {
+  rollOver(st.frac, st.glide, st.v, r.along, r.down)
+  for (const a of AXES) prevFrac[a] = st.frac[a]
   st.anchor = { ...useCyberspace.getState().cursor }
   clearAsked()
 }

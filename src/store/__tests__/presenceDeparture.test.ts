@@ -82,6 +82,7 @@ if (typeof localStorage === 'undefined') {
 
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { Quaternion } from 'three'
+import { coordToXyz, hexToCoord } from 'cyberspace-core'
 import { nip19 } from 'nostr-tools'
 import { hopTemplate, parseAction, positionHex, type ActionEvent, type NostrEvent } from '../../lib/events'
 import type { Position } from '../../lib/space'
@@ -194,14 +195,17 @@ describe('a departure is heard while you are there', () => {
 })
 
 describe('a frozen chain still stands where it froze', () => {
-  it('keeps a neighbor whose chain broke here, though their newer broken hop lands far away', async () => {
+  it('a neighbor whose chain broke goes back to their spawn, not where their newer hop lands (ruling 1 of 12-25)', async () => {
     // XOR's chain, as if it broke at the enter-hyperspace: from there on he
-    // stands where it froze, beside you, whatever his hyperjump says.
+    // stands at his own spawn, which is not near you, whatever his hyperjump
+    // says. Before ruling 1 he stood where it froze, beside you.
     frozenAt.set(XOR, enterHyperspace)
     byAuthor = [hop, enterHyperspace, hyperjump, hopThere]
     startPresence()
-    await vi.waitFor(() => expect(authorReads.length).toBeGreaterThan(0))
-    await vi.waitFor(() => expect(xor()).toMatchObject({ actionId: hopThere.id, frozen: true, position: here }))
+    // Drawn here first, then faded out where he stood, and gone.
+    await vi.waitFor(() => expect(usePresence.getState().fading[XOR]).toMatchObject({ position: here }))
+    expect(xor()).toBeUndefined()
+    expect(inNeighborhood(coordToXyz(hexToCoord(XOR)), here)).toBe(false)
   })
 })
 

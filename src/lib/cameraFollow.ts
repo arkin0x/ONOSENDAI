@@ -66,9 +66,13 @@ export const FAR_CELLS = 64
  * scale. Read every frame from what is left, so a far jump starts gliding
  * and its speed only ever falls as it comes in (the distance falls faster
  * than the time constant does).
+ *
+ * `tracking`: the cursor is following a moving sprite (store/spriteFollow.ts), which sets it ahead of the sprite by
+ * FOLLOW_TAU so a crisp ease arrives with it. A gliding ease there would leave a fast sprite a third of the screen off
+ * the middle, so short of a far jump the ease stays crisp.
  */
-export function followTau(cells: number): number {
-  if (!(cells > CRISP_CELLS)) return FOLLOW_TAU
+export function followTau(cells: number, tracking = false): number {
+  if (!(cells > CRISP_CELLS) || (tracking && cells < FAR_CELLS)) return FOLLOW_TAU
   if (cells >= FAR_CELLS) return FAR_FOLLOW_TAU
   const t = Math.log(cells / CRISP_CELLS) / Math.log(FAR_CELLS / CRISP_CELLS)
   const e = t * t * (3 - 2 * t)

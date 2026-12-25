@@ -46,6 +46,7 @@ import { useEffect, useRef } from 'react'
 import { formatDistance } from 'sno-core/scale'
 import { targetDistance, targetScreens, viewAxis, viewLens, type CyberTarget, type TargetScreen } from '../lib/targets'
 import { labelDrop } from '../lib/avatarLabel'
+import { verdictFadeAt } from '../lib/verdictFade'
 import { Flame } from 'lucide-react'
 import { edgePlace, hiddenByCover, markerBox, stackClear, type Reach } from '../lib/markerClear'
 import { backDirection, backMode, edgeRect, flipFrom, labelLeft, mirrorReach, onFrame, perimeterClear, perimeterOf, pickSide, type BackSide } from '../lib/behindMarker'
@@ -134,6 +135,7 @@ interface Written {
     arrow?: string
     ring?: string
     dist?: string
+    opacity?: string
   }
 }
 
@@ -312,6 +314,12 @@ export function Targets({ targets }: Props): JSX.Element {
           }
         }
         const { last } = m
+        // A proven break's move: the marker fades with the avatar (lib/targets.ts `fade`).
+        const opacity = t.fade ? String(verdictFadeAt(t.fade.mode, t.fade.at, Date.now())) : ''
+        if (last.opacity !== opacity) {
+          last.opacity = opacity
+          m.el.style.opacity = opacity
+        }
 
         // The avatar as drawn, when it is drawn and on screen: the marker sits
         // on its middle and the name and picture hang under its lowest point
@@ -530,7 +538,7 @@ export function Targets({ targets }: Props): JSX.Element {
 const IS_PUBKEY = /^[0-9a-f]{64}$/i
 
 function TargetMarker({ target }: { target: CyberTarget }): JSX.Element {
-  const who = target.flare?.pubkey ?? target.id
+  const who = target.flare?.pubkey ?? target.pubkey ?? target.id
   const person = IS_PUBKEY.test(who)
   const profile = useProfile(person ? who : null)
   const name = (person && profile?.name) || target.label

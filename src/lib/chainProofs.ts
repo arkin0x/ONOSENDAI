@@ -18,14 +18,15 @@
  * A step the head check already passed is not checked again.
  *
  * NOT KNOWN YET. A check that could not answer (the exemption list did not load, or a slice ran past
- * PROOF_SLICE_TIMEOUT_MS) stops that player's checks as not known yet, never broken; the next read picks them up,
- * after PROOF_COOLDOWN_MS when a slice ran out of time, so a step too slow for this device is not retried on every read.
+ * PROOF_SLICE_TIMEOUT_MS) stops that player's checks as not known yet, never broken. They are asked again after a
+ * backoff (lib/neighborChains.ts, PROOF_RETRY_MS) or by the next read, never before PROOF_COOLDOWN_MS when a slice ran
+ * out of time (proofsCoolUntil), so a step too slow for this device is not retried on every read.
  *
  * SLICES. The checks run in one worker kept for the page (workers/chainProof.worker.ts), in slices of about
  * PROOF_SLICE_MS, one player per slice. Between slices the player asked for most recently goes next, so someone who just
  * moved near you takes over from a long history at once. One waiting job per player (a newer read takes its place), at
- * most PROOF_JOBS_CAP waiting (past it the oldest is let go). A job let go answers `busy`: nothing is known, and the next
- * read asks again.
+ * most PROOF_JOBS_CAP waiting (past it the oldest is let go). A job let go answers `busy`: nothing is known, and it is
+ * asked again when the queue drains (onProofQueueIdle), or by the next read.
  */
 
 import { coordToXyz, findLcaHeight, hexToCoord } from 'cyberspace-core'
@@ -105,6 +106,12 @@ function memoryOf(pubkey: string, spawnId: string): Memory {
   return m
 }
 
+/** Until when `pubkey`'s checks under `spawnId` wait after a slice ran out of time, ms since the epoch (0: they do not). */
+export function proofsCoolUntil(pubkey: string, spawnId: string): number {
+  const m = memory.get(pubkey)
+  return m && m.spawnId === spawnId ? m.coolUntil : 0
+}
+
 /** The id of the step whose proof failed under this spawn, if one did. */
 export function proofFailureOf(pubkey: string, spawnId: string): string | null {
   const m = memory.get(pubkey)
@@ -152,8 +159,21 @@ function finish(job: Job, o: ProofOutcome): void {
   job.done(o)
 }
 
+/** Told each time the queue drains: nothing waiting, nothing running. */
+const idleListeners = new Set<() => void>()
+
+/** Call `fn` each time the queue drains, so a job let go while it was full can be asked again then. Returns the way to stop. */
+export function onProofQueueIdle(fn: () => void): () => void {
+  idleListeners.add(fn)
+  return () => { idleListeners.delete(fn) }
+}
+
 function pump(): void {
-  if (current || jobs.size === 0) return
+  if (current) return
+  if (jobs.size === 0) {
+    for (const fn of [...idleListeners]) fn()
+    return
+  }
   let job: Job | null = null
   for (const j of jobs.values()) if (!job || j.seq > job.seq) job = j
   const next = job!

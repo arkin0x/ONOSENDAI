@@ -11,7 +11,9 @@
  *   air; a second jump in the air lets go at once (ruling 2).
  * - Walking off it, or off an edge into a fall, lets go.
  * - Let go by hand (a tap on CAUGHT, ruling 6), it does not take you again
- *   until you have left it: off the Mossweave, or into the air and back.
+ *   while you walk on at that height, so the rise of two it held you at can
+ *   be climbed. It takes you again once you have come onto it anew: off the
+ *   Mossweave and back, into the air and back, or up or down a step.
  * - Caught, a step climbs one block and no more (ruling 4): CAUGHT_STEP_UP.
  */
 
@@ -22,7 +24,7 @@ export const CAUGHT_STEP_UP = 1n
 export interface CatchState {
   /** Mossweave has you. */
   caught: boolean
-  /** Let go by hand and still standing where it was: not taken again until left. */
+  /** Let go by hand and still walking where it was: not taken again until you come onto it anew. */
   released: boolean
   /** In the air since the last frame on the ground. */
   air: boolean
@@ -40,6 +42,8 @@ export interface CatchFrame {
   doubled: boolean
   /** The block under the feet is Mossweave (asked only on the ground). */
   moss: boolean
+  /** The feet stand higher or lower than on the last frame on the ground: a step was climbed or settled down. */
+  stepped?: boolean
 }
 
 export function freshCatch(): CatchState {
@@ -63,7 +67,11 @@ export function catchFrame(s: CatchState, f: CatchFrame): boolean {
     if (!f.moss) {
       s.caught = false
       s.released = false
-    } else if (!s.released) s.caught = true
+    } else {
+      // A step up or down is coming onto it anew.
+      if (f.stepped) s.released = false
+      if (!s.released) s.caught = true
+    }
   }
   return s.caught !== was
 }

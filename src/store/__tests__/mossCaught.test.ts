@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
   seated: false,
   well: false,
   asked: [] as number[][],
+  at: [3, 10, 5],
 }))
 
 vi.mock('../useWalk', () => ({
@@ -29,7 +30,7 @@ vi.mock('../useCyberspace', () => ({ useCyberspace: { getState: () => h.cs } }))
 vi.mock('../useTerrain', () => ({
   get terrainSession() { return h.session ? { world: { blockCs: (x: number, y: number, z: number) => { h.asked.push([x, y, z]); return h.under } } } : null },
   headNow: () => ({}),
-  offsetOf: () => [3, 10, 5],
+  offsetOf: () => [...h.at],
 }))
 vi.mock('../../lib/ships/drive', () => ({ shipDrive: { get seated() { return h.seated } } }))
 vi.mock('../wellHold', () => ({ wellHold: { get active() { return h.well } } }))
@@ -42,7 +43,7 @@ const caught = (): boolean => useMossCaught.getState().caught
 
 beforeEach(() => {
   Object.assign(h.walk, { gravity: true, riding: false, falling: false })
-  Object.assign(h, { fall: null, under: 71, session: true, seated: false, well: false, asked: [] })
+  Object.assign(h, { fall: null, under: 71, session: true, seated: false, well: false, asked: [], at: [3, 10, 5] })
   h.cs.walking = true
   resetMossCaught()
   resetDownPresses()
@@ -115,6 +116,16 @@ describe('Mossweave has you', () => {
     expect(caught()).toBe(false)
     expect(pressGravityOff(3000)).toBe(true)
     expect(h.walk.gravity).toBe(false)
+  })
+
+  it('let go by hand, a walk on at the same height stays free (the rise of two can be climbed); up onto the next Mossweave it has you again', () => {
+    mossCaughtFrame()
+    expect(mossLetGo()).toBe(true)
+    for (const z of [6, 7, 8]) { h.at = [3, 10, z]; mossCaughtFrame() }
+    expect([caught(), stepUpMax()]).toEqual([false, STEP_UP_MAX])
+    h.at = [3, 12, 9]
+    mossCaughtFrame()
+    expect([caught(), stepUpMax()]).toEqual([true, 1n])
   })
 
   it('the keyboard lets go the same way: the quick double press leaves gravity on', () => {

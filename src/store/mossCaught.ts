@@ -24,7 +24,9 @@ import { wellHold } from './wellHold'
 export const useMossCaught = create<{ caught: boolean }>(() => ({ caught: false }))
 
 const st = freshCatch()
-const frame: CatchFrame = { able: false, air: false, jumped: false, doubled: false, moss: false }
+const frame: CatchFrame = { able: false, air: false, jumped: false, doubled: false, moss: false, stepped: false }
+/** How high the feet stood on the last frame on the ground, along down; null before one, or after time in the air. */
+let stood: number | null = null
 /** The fall seen last frame, and whether it began as a jump: asked once, as it leaves the ground. */
 let seen: unknown = null
 let jumped = false
@@ -34,13 +36,17 @@ function publish(): void {
   if (useMossCaught.getState().caught !== st.caught) useMossCaught.setState({ caught: st.caught })
 }
 
-/** Whether the block under your feet is Mossweave. */
+/** Whether the block under your feet is Mossweave; and, into `frame.stepped`, whether the feet stand higher or lower than last frame. */
 function mossUnder(): boolean {
   const s = terrainSession
   if (!s) return false
   const down = walkDown()
   const under = offsetOf(s, headNow())
-  under[down.axis === 'x' ? 0 : down.axis === 'y' ? 1 : 2] += down.dir
+  const a = down.axis === 'x' ? 0 : down.axis === 'y' ? 1 : 2
+  const h = under[a] * down.dir
+  frame.stepped = stood !== null && stood !== h
+  stood = h
+  under[a] += down.dir
   return s.world.blockCs(under[0], under[1], under[2]) === MOSSWEAVE
 }
 
@@ -55,6 +61,8 @@ export function mossCaughtFrame(): void {
     if (f === null) { seen = null; jumped = false } else if (seen === null) { seen = f; jumped = f.v0 > 0 && !f.doubled }
     frame.jumped = jumped
     frame.doubled = f !== null && f.doubled
+    frame.stepped = false
+    if (!frame.able || frame.air) stood = null
     frame.moss = frame.able && !frame.air && mossUnder()
     if (catchFrame(st, frame)) publish()
   } catch {
@@ -74,5 +82,6 @@ export function resetMossCaught(): void {
   Object.assign(st, freshCatch())
   seen = null
   jumped = false
+  stood = null
   publish()
 }

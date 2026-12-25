@@ -96,6 +96,20 @@ describe('Mossweave catches you', () => {
     expect(s.caught).toBe(true)
   })
 
+  it('let go by hand, walking on at the same height stays free; a step up or down onto Mossweave takes you again', () => {
+    const s = freshCatch()
+    catchFrame(s, ground(true))
+    letGo(s)
+    for (let i = 0; i < 5; i++) catchFrame(s, ground(true))
+    expect(s.caught).toBe(false)
+    expect(catchFrame(s, { ...ground(true), stepped: true })).toBe(true)
+    expect(s.caught).toBe(true)
+    // A step onto anything else takes nobody.
+    letGo(s)
+    catchFrame(s, { ...ground(false), stepped: true })
+    expect(s.caught).toBe(false)
+  })
+
   it('let go by hand in the air of a jump: the landing on Mossweave takes you again', () => {
     const s = freshCatch()
     catchFrame(s, ground(true))

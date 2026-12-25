@@ -42,6 +42,14 @@
  * to be frozen stays where they froze unless the new action is a spawn. A
  * read is applied only while it is still about the action the person shows
  * (`actionId`), so a slow read never overrides a newer action or a respawn.
+ *
+ * Drawing never waits, but counting does (trust then verify, design step 2,
+ * ruled 12-25): the sector chip and the arrival chime count someone only once
+ * their newest action holds up on its own, its signature and its own proof
+ * (lib/headCheck.ts, `head`). A fresh key that posts a forged hop beside you
+ * is drawn and never counted or chimed for. Someone already counted stays
+ * counted while a new action of theirs is checked, and drops out of the count
+ * if it does not hold.
  */
 
 import { create } from 'zustand'
@@ -59,6 +67,7 @@ import { useChat } from './useChat'
 import { chime } from '../lib/chime'
 import { useMutes } from './useMutes'
 import { startViewPresence, stopViewPresence } from './viewPresence'
+import { headCheck, type HeadVerdict } from '../lib/headCheck'
 
 export interface Person {
   pubkey: string
@@ -76,6 +85,12 @@ export interface Person {
    * stand until they respawn, whatever their newer actions say (checkChain).
    */
   frozen?: boolean
+  /**
+   * The head check of their newest action (lib/headCheck.ts): only `pass` is
+   * counted. Absent while the first check runs. A new action keeps the last
+   * verdict until its own check answers.
+   */
+  head?: HeadVerdict
 }
 
 /** A person not heard from for this long is asked about before being kept. */
@@ -228,6 +243,16 @@ export function sectorPeople(people: Record<string, Person>, me: string, blocked
   return Object.values(people).filter((p) => p.pubkey !== me && !blocked.has(p.pubkey))
 }
 
+/**
+ * Whom the sector chip counts and lists: sectorPeople whose newest action
+ * holds up on its own (lib/headCheck.ts `pass`). Drawing never waits for it;
+ * the crew prompt and live terrain sharing come under it with the background
+ * verifier (trust then verify, design step 7).
+ */
+export function countedPeople(people: Record<string, Person>, me: string, blocked: ReadonlySet<string>): Person[] {
+  return sectorPeople(people, me, blocked).filter((p) => p.head === 'pass')
+}
+
 export const usePresence = create<PresenceState>((set, get) => ({
   people: {},
   sector: null,
@@ -252,7 +277,11 @@ export const usePresence = create<PresenceState>((set, get) => ({
     const gone = departed.get(action.pubkey)
     if (gone !== undefined && gone.createdAt >= action.createdAt) return
     const have = get().people[action.pubkey]
-    if (have && have.lastActive >= action.createdAt) return
+    if (have && have.lastActive >= action.createdAt) {
+      // The same action again for someone not checked yet (kept on the device from before the head check): checked now.
+      if (have.actionId === action.id && have.head === undefined) checkHead(action.pubkey, ev)
+      return
+    }
     const at = standing(action, have)
     // One rule for where anyone stands (lib/neighborChains.ts): where their
     // chain puts the action they show, and not here when that is not in the
@@ -274,6 +303,7 @@ export const usePresence = create<PresenceState>((set, get) => ({
       set({ people: { ...get().people, [action.pubkey]: {
         ...have, lastActive: action.createdAt, type: action.type, actionId: action.id,
       } } })
+      checkHead(action.pubkey, ev)
       queueChainCheck(action.pubkey, action.id, true)
       return
     }
@@ -281,28 +311,60 @@ export const usePresence = create<PresenceState>((set, get) => ({
     // person is new and none of them just arrived. Your targets are not
     // arrivals either; you already know where they are.
     // Nor is anyone blocked: no count, no chime (store/useMutes).
+    // Counted and chimed for only once their newest action holds up (checkHead).
     const arrived = !have && !opts.quiet && !get().loading && !useCyberspace.getState().targets[action.pubkey] && !useMutes.getState().muted.pubkeys.has(action.pubkey)
     set({
       people: { ...get().people, [action.pubkey]: {
         pubkey: action.pubkey, position: at.position, plane: at.plane,
         lastActive: action.createdAt, type: action.type, checkedAt: now, actionId: action.id, frozen: at.frozen,
+        ...(have?.head !== undefined ? { head: have.head } : {}),
       } },
-      ...(arrived ? { arrivals: get().arrivals + 1, lastArrivalAt: Date.now() } : {}),
     })
+    if (arrived) pendingArrivals.add(action.pubkey)
+    checkHead(action.pubkey, ev)
     if (!at.known) queueChainCheck(action.pubkey, action.id)
-    // The chat's mute is the one switch for sounds about other people.
-    if (arrived && !useChat.getState().muted) chime(() => !useChat.getState().muted)
   },
 
   forget: (pubkey) => {
     const people = { ...get().people }
     delete people[pubkey]
     set({ people })
+    pendingArrivals.delete(pubkey)
     forgetNeighborEvents(pubkey)
   },
 
   others: () => sectorPeople(get().people, useCyberspace.getState().identity.pubkey, useMutes.getState().muted.pubkeys),
 }))
+
+/** People first seen after the backfill whose head check has not answered yet: an arrival once it passes. */
+const pendingArrivals = new Set<string>()
+
+/**
+ * The head check of `pubkey`'s newest action `ev` (lib/headCheck.ts). Its
+ * verdict is applied only while that is still the action they show; a newer
+ * one has its own check. A pass makes a waiting arrival an arrival, with the
+ * chime; anything else ends the wait. Not known yet keeps what was known.
+ */
+function checkHead(pubkey: string, ev: NostrEvent): void {
+  const gen = generation
+  void headCheck(ev).then((verdict) => {
+    if (gen !== generation) return
+    const person = usePresence.getState().people[pubkey]
+    if (!person || person.actionId !== ev.id) return
+    if (verdict !== 'unknown' || person.head === undefined) {
+      usePresence.setState((s) => ({ people: { ...s.people, [pubkey]: { ...s.people[pubkey], head: verdict } } }))
+    }
+    if (!pendingArrivals.has(pubkey)) return
+    if (verdict === 'unknown') return
+    pendingArrivals.delete(pubkey)
+    if (verdict !== 'pass') return
+    // Nor a target or anyone blocked since: no count, no chime (store/useMutes).
+    if (useCyberspace.getState().targets[pubkey] || useMutes.getState().muted.pubkeys.has(pubkey)) return
+    usePresence.setState((s) => ({ arrivals: s.arrivals + 1, lastArrivalAt: Date.now() }))
+    // The chat's mute is the one switch for sounds about other people.
+    if (!useChat.getState().muted) chime(() => !useChat.getState().muted)
+  })
+}
 
 let stopLive: (() => void) | null = null
 let started = false
@@ -831,6 +893,7 @@ export function stopPresence(): void {
   watch = null
   started = false
   generation++
+  pendingArrivals.clear()
   chainChecks.clear()
   urgentChecks.clear()
   departed.clear()

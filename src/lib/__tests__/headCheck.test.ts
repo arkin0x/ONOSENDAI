@@ -1,0 +1,109 @@
+/**
+ * headCheck.test.ts - another player's newest action, checked on its own before anything counts them (lib/headCheck.ts;
+ * trust then verify, design step 2): a real hop and a real sidestep pass; a hop whose proof is for another move, or
+ * that carries none, is broken; a junk signature is junk, never broken; a spawn passes on its signature; the exemption
+ * list is asked for only when a hop fails without it, and a list that cannot load is not known yet; each event is
+ * checked once, however many ask.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { bytesToHex, computeHopProofV2, computeSidestepProof, coordToXyz, encodeNonce, encodeOpenings, hexToCoord } from 'cyberspace-core'
+import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
+import { hopTemplate, parseAction, positionHex, sidestepTemplate, spawnTemplate, type NostrEvent } from '../events'
+import { checkHeadClaim, headCheck, headCheckDeps, headClaimOf, headVerdictOf, resetHeadChecks, type HeadClaim } from '../headCheck'
+
+const sk = generateSecretKey()
+const pk = getPublicKey(sk)
+const at = coordToXyz(hexToCoord(pk))
+const spawn = finalizeEvent(spawnTemplate(pk, 1_700_000_000), sk) as NostrEvent
+const to = { x: at.x ^ (1n << 9n), y: at.y, z: at.z }
+const proof = computeHopProofV2(at.x, at.y, at.z, to.x, to.y, to.z, at.plane, spawn.id)
+const link = { createdAt: 1_700_000_010, genesisId: spawn.id, previousId: spawn.id, prevCoordHex: pk, to, plane: at.plane }
+const clone = (e: unknown): NostrEvent => JSON.parse(JSON.stringify(e)) as NostrEvent
+/** A real version 2 hop from the spawn. */
+const hop = clone(finalizeEvent(hopTemplate({ ...link, proofHash: proof.tags.proof, mn: proof.tags.mn, mp: proof.tags.mp }), sk))
+/** The same proof, signed for another destination: validly signed, its proof does not hold for it. */
+const elsewhere = { ...to, y: to.y ^ (1n << 9n) }
+const forged = clone(finalizeEvent(hopTemplate({ ...link, to: elsewhere, proofHash: proof.tags.proof, mn: proof.tags.mn, mp: proof.tags.mp }), sk))
+
+const SPREV = '5a'.repeat(32)
+const sFrom = { x: (1n << 40n) + 31n, y: 5n, z: 9n }
+const sTo = { ...sFrom, x: sFrom.x + 1n }
+function sidestep(provedPrev = SPREV): NostrEvent {
+  const p = computeSidestepProof(sFrom.x, sFrom.y, sFrom.z, sTo.x, sTo.y, sTo.z, 0, provedPrev)
+  return clone(finalizeEvent(sidestepTemplate({
+    createdAt: 1_000, genesisId: 'aa'.repeat(32), previousId: SPREV, prevCoordHex: positionHex(sFrom, 0), to: sTo, plane: 0, proofHash: p.proofHash,
+    merkleRoots: [bytesToHex(p.merkleX), bytesToHex(p.merkleY), bytesToHex(p.merkleZ)],
+    openings: [encodeOpenings(p.openings.x), encodeOpenings(p.openings.y), encodeOpenings(p.openings.z)],
+    mnHex: encodeNonce(p.nonce), lcaHeights: p.lcaHeights,
+  }), sk))
+}
+
+const noList = (): Promise<ReadonlySet<string>> => Promise.resolve(new Set())
+const claim = (ev: NostrEvent): HeadClaim => {
+  const c = headClaimOf(ev, parseAction(ev)!)
+  if (typeof c === 'string') throw new Error(`no claim: ${c}`)
+  return c
+}
+const realRun = headCheckDeps.run
+afterEach(() => { headCheckDeps.run = realRun; resetHeadChecks() })
+
+describe('the head check', () => {
+  it('a real hop passes, and the exemption list is never asked for', async () => {
+    const loadList = vi.fn(noList)
+    expect(await checkHeadClaim(claim(hop), loadList)).toBe('pass')
+    expect(loadList).not.toHaveBeenCalled()
+  })
+
+  it('a validly signed hop whose proof is for another move is broken, after the exemption list too', async () => {
+    const loadList = vi.fn(noList)
+    expect(await checkHeadClaim(claim(forged), loadList)).toBe('broken')
+    expect(loadList).toHaveBeenCalledTimes(1)
+  })
+
+  it('a hop on the version 1 exemption list passes once the list is in', async () => {
+    expect(await checkHeadClaim(claim(forged), () => Promise.resolve(new Set([forged.id])))).toBe('pass')
+  })
+
+  it('when the exemption list cannot load, a hop that needs it is not known yet: not broken', async () => {
+    expect(await checkHeadClaim(claim(forged), () => Promise.reject(new Error('offline')))).toBe('unknown')
+  })
+
+  it('a real sidestep passes; one proved under another previous event is broken', async () => {
+    expect(await checkHeadClaim(claim(sidestep()), noList)).toBe('pass')
+    expect(await checkHeadClaim(claim(sidestep('6b'.repeat(32))), noList)).toBe('broken')
+  })
+
+  it('a hop with no previous event or no starting point is broken without a proof run', () => {
+    const a = parseAction(hop)!
+    expect(headClaimOf(hop, { ...a, prevCoordHex: null })).toBe('broken')
+    expect(headClaimOf(hop, { ...a, previousId: null })).toBe('broken')
+  })
+
+  it('a spawn carries no work: it passes on its signature', async () => {
+    headCheckDeps.run = () => { throw new Error('no proof to run') }
+    expect(await headCheck(clone(spawn))).toBe('pass')
+  })
+
+  it('a junk signature is junk, never broken: anyone can post junk in another\'s name', async () => {
+    const junk = { ...hop, sig: '00'.repeat(64) }
+    expect(await headCheck(junk)).toBe('junk')
+  })
+
+  it('each event is checked once however many ask, and its verdict is kept', async () => {
+    const run = vi.fn((c: HeadClaim) => checkHeadClaim(c, noList))
+    headCheckDeps.run = run
+    const [a, b] = await Promise.all([headCheck(hop), headCheck(hop)])
+    expect([a, b]).toEqual(['pass', 'pass'])
+    expect(await headCheck(hop)).toBe('pass')
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(headVerdictOf(hop.id)).toBe('pass')
+  })
+
+  it('not known yet is not kept: the next ask checks again', async () => {
+    let n = 0
+    headCheckDeps.run = async () => (++n === 1 ? 'unknown' : 'pass')
+    expect(await headCheck(hop)).toBe('unknown')
+    expect(headVerdictOf(hop.id)).toBeUndefined()
+    expect(await headCheck(hop)).toBe('pass')
+  })
+})

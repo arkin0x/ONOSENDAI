@@ -99,15 +99,19 @@ for (const size of SIZES) {
     await new Promise((r) => setTimeout(r, 800))
   })
   const rowsNow = () => page.evaluate(() => [...document.querySelectorAll('.bp-items__row--prize')].map((r) => ({ name: r.querySelector('.item__name')?.textContent ?? '', picture: !!r.querySelector('.shardthumb img'), flat: !!r.querySelector('.bp-items__tool, .terrain-kind__salvage-art') })))
-  // The pictures come from the one thumbnail canvas (scene/ThumbStage): waited for, up to a minute on a software renderer.
-  for (let i = 0; i < 120; i++) { const r = await rowsNow(); if (FLAT || (r.length >= toys.length && r.every((x) => x.picture))) break; await page.waitForTimeout(500) }
+  // The pictures come from the one thumbnail canvas (scene/ThumbStage), each as its row comes into sight: the list is
+  // walked a row at a time, each waited for, up to a minute on a software renderer.
+  await shot('bag-built')
+  const count = await page.evaluate(() => document.querySelectorAll('.bp-items__row--prize').length)
+  let shots = 1
+  for (let i = 0; i < count; i++) {
+    const below = await page.evaluate((i) => { const r = document.querySelectorAll('.bp-items__row--prize')[i]; const b = r.getBoundingClientRect(); const out = b.bottom > window.innerHeight - 8; if (out) r.scrollIntoView({ block: 'end' }); return out }, i)
+    for (let k = 0; k < 120 && !FLAT; k++) { if (await page.evaluate((i) => !!document.querySelectorAll('.bp-items__row--prize')[i]?.querySelector('.shardthumb img'), i)) break; await page.waitForTimeout(500) }
+    if (below && (i === count - 1 || i % 3 === 2)) { await page.waitForTimeout(800); await shot(`bag-built-${++shots}`) }
+  }
   const rows = await rowsNow()
   console.log(`${size.name}: bag rows ${JSON.stringify(rows)}`)
   if (!FLAT && (rows.length < toys.length || rows.some((r) => !r.picture || r.flat))) problems.push(`${size.name}: bag rows ${JSON.stringify(rows)}`)
-  await shot('bag-built')
-  // Further down the list, where it is longer than the screen.
-  const more = await page.evaluate(() => { const r = [...document.querySelectorAll('.bp-items__row--prize')]; if (r.length < 2) return false; const last = r[r.length - 1].getBoundingClientRect(); if (last.bottom <= window.innerHeight) return false; r[r.length - 1].scrollIntoView({ block: 'end' }); return true })
-  if (more) { await page.waitForTimeout(2500); await shot('bag-built-2') }
   await page.keyboard.press('Escape')
 
   // 3. The four pictures the Missile Battery's blueprint card is drawn with.

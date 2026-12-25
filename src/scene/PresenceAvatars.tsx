@@ -58,7 +58,7 @@ function FadingOut({ pubkey, center, position, place, at }: { pubkey: string; ce
   const text = (profile?.name ?? `${pubkey.slice(0, 8)}…`).toUpperCase()
   const fade = useVerdictFade('out', at)
   if (fade <= 0) return null
-  return <OtherAvatar pubkey={pubkey} color={targetColor(pubkey)} center={center} position={position} place={place} spawned label={text} labelOpacity={0.6} fade={fade} tappable={false} register={false} />
+  return <OtherAvatar pubkey={pubkey} color={targetColor(pubkey)} center={center} position={position} place={place} spawned label={text} labelOpacity={0.6} fade={fade} tappable={false} registerAs={`fading:${pubkey}`} />
 }
 
 export function PresenceAvatars({ axes }: { axes: ViewAxes }): JSX.Element | null {

@@ -68,6 +68,7 @@ import { useChat } from './useChat'
 import { chime } from '../lib/chime'
 import { useMutes } from './useMutes'
 import { startViewPresence, stopViewPresence } from './viewPresence'
+import { VERDICT_FADE_MS } from '../lib/verdictFade'
 import { headCheck, headCheckState, onHeadQueueIdle, type HeadAnswer, type HeadVerdict } from '../lib/headCheck'
 
 export interface Person {
@@ -477,7 +478,7 @@ function askHead(pubkey: string, ev: NostrEvent): void {
     // Validly signed, and its own proof fails: a proven break, back to their spawn. Junk in their name moves no one.
     if (verdict === 'broken') {
       const genesis = parseAction(ev)?.genesisId
-      if (genesis) { brokenSpawn.set(pubkey, genesis); toSpawn(pubkey) }
+      if (genesis) { markBroken(pubkey, genesis); toSpawn(pubkey) }
     }
   })
 }
@@ -510,11 +511,18 @@ function leave(pubkey: string, createdAt: number, position: Position): void {
   if (usePresence.getState().people[pubkey]) usePresence.getState().forget(pubkey)
 }
 
-/** How long someone a proven break moves fades out where they were, and then in at their spawn, ms. */
-export const VERDICT_FADE_MS = 600
+export { VERDICT_FADE_MS }
 
 /** Per person, the spawn their chain is proven broken under: every action under it stands at their spawn. */
 const brokenSpawn = new Map<string, string>()
+/** Most broken spawns remembered, the most recent kept: a crowd of fresh keys adds one each. */
+export const BROKEN_KEPT = 500
+
+function markBroken(pubkey: string, spawnId: string): void {
+  brokenSpawn.delete(pubkey)
+  brokenSpawn.set(pubkey, spawnId)
+  while (brokenSpawn.size > BROKEN_KEPT) brokenSpawn.delete(brokenSpawn.keys().next().value as string)
+}
 const fadeTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
 /** Their own key's spawn coordinate (ruling 1 of 12-25: back to spawn). */
@@ -567,7 +575,7 @@ function toSpawn(pubkey: string): void {
  */
 function standing(action: ActionEvent, have: Person | undefined): { position: Position; plane: Plane; frozen: boolean; known: boolean } {
   const v = cachedVerdict(action.pubkey, action.id)
-  if (v?.frozen) brokenSpawn.set(action.pubkey, v.spawnId)
+  if (v?.frozen) markBroken(action.pubkey, v.spawnId)
   // A proven break anywhere under this action's spawn: at their spawn until a new one (ruling 1 of 12-25).
   if (v?.frozen || (action.type !== 'spawn' && action.genesisId !== null && brokenSpawn.get(action.pubkey) === action.genesisId)) {
     return { ...spawnPlaceOf(action.pubkey), frozen: true, known: true }
@@ -633,7 +641,9 @@ export async function drainChainChecks(): Promise<void> {
 function applyVerdict(pubkey: string, v: ChainVerdict): void {
   const person = usePresence.getState().people[pubkey]
   if (!person || person.actionId !== v.actionId) return
-  if (v.frozen) { brokenSpawn.set(pubkey, v.spawnId); toSpawn(pubkey); return }
+  // A break already proven under this spawn (their newest action's own proof failed) holds, whatever the read says:
+  // the relay's rules judge a proof's form, not its work, so a read can find a misproved hop well formed.
+  if (v.frozen || brokenSpawn.get(pubkey) === v.spawnId) { markBroken(pubkey, v.spawnId); toSpawn(pubkey); return }
   if (!inNeighborhood(v.stand.position, useCyberspace.getState().position)) { leave(pubkey, person.lastActive, v.stand.position); return }
   usePresence.setState((s) => ({ people: { ...s.people, [pubkey]: { ...s.people[pubkey], position: v.stand.position, plane: v.stand.plane, frozen: v.frozen } } }))
 }

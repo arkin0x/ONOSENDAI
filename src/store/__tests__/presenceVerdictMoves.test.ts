@@ -40,7 +40,7 @@ import { positionHex, spawnTemplate, type NostrEvent } from '../../lib/events'
 import { forgetNeighborChains } from '../../lib/neighborChains'
 import { headCheckDeps, resetHeadChecks, type HeadVerdict } from '../../lib/headCheck'
 import { useCyberspace } from '../useCyberspace'
-import { VERDICT_FADE_MS, checkChain, drainChainChecks, stopPresence, usePresence } from '../usePresence'
+import { BROKEN_KEPT, VERDICT_FADE_MS, checkChain, drainChainChecks, stopPresence, usePresence } from '../usePresence'
 import { hopEvent } from '../../lib/__tests__/chainFixtures'
 import type { Position } from '../../lib/space'
 
@@ -170,6 +170,38 @@ describe('a proven break sends them back to their spawn', () => {
     expect(person(n.pk)).toMatchObject({ position: n.home, frozen: true, head: 'broken' })
     expect(fading(n.pk)).toMatchObject({ position: n.at(1n) })
   })
+
+  it("a chain read that finds the misproved hop well formed does not bring them back: the proven break holds", async () => {
+    const n = neighbor()
+    useCyberspace.setState({ position: n.home })
+    heads.set(n.hop1.id, 'broken')
+    // The relay's rules judge a proof's form, not its work: this chain reads as valid up to hop1.
+    onRelays.set(n.pk, [n.spawn, n.hop1])
+    usePresence.getState().ingest(n.hop1)
+    await settle()
+    expect(person(n.pk)).toMatchObject({ position: n.home, frozen: true })
+    await drainChainChecks()
+    expect(person(n.pk)).toMatchObject({ position: n.home, frozen: true })
+  })
+
+  it('remembers at most BROKEN_KEPT broken spawns, the most recent', async () => {
+    useCyberspace.setState({ position: { x: 0n, y: 0n, z: 0n } })
+    const first = neighbor()
+    heads.set(first.hop1.id, 'broken')
+    usePresence.getState().ingest(first.hop1)
+    await settle()
+    for (let i = 0; i < BROKEN_KEPT; i++) {
+      const n = neighbor()
+      heads.set(n.hop1.id, 'broken')
+      usePresence.getState().ingest(n.hop1)
+    }
+    await settle()
+    // The first is let go: met again under the same spawn, they stand where the action says until checked.
+    useCyberspace.setState({ position: first.home })
+    heads.set(first.later.id, 'pass')
+    usePresence.getState().ingest(first.later)
+    expect(person(first.pk)).toMatchObject({ position: first.at(9n) })
+  }, 60_000)
 
   it('a newest action signed by someone else (junk) moves no one', async () => {
     const n = neighbor()

@@ -9,8 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('../OtherAvatar', async () => {
   const { createElement } = await import('react')
   return {
-    OtherAvatar: ({ pubkey, center, fade, register, tappable }: { pubkey: string; center: [number, number, number]; fade?: number; register?: boolean; tappable?: boolean }) =>
-      createElement('other', { pubkey, center, fade: fade ?? 1, register: register ?? true, tappable: tappable ?? true }),
+    OtherAvatar: ({ pubkey, center, fade, registerAs, tappable }: { pubkey: string; center: [number, number, number]; fade?: number; registerAs?: string; tappable?: boolean }) =>
+      createElement('other', { pubkey, center, fade: fade ?? 1, register: (registerAs ?? pubkey) === pubkey, registerAs: registerAs ?? pubkey, tappable: tappable ?? true }),
   }
 })
 vi.mock('../../hooks/useProfile', () => ({ useProfile: () => null }))
@@ -66,7 +66,7 @@ describe('the fade of a verdict move', () => {
     usePresence.setState({ people: { [pk]: person(spawn, { frozen: true, verdictAt: now }) }, fading: { [pk]: { position: here, plane: 0, at: now } } })
     await tick(0)
     let [atSpawn, leaving] = (() => { const o = others(m!); return [o.find((x) => x.register)!, o.find((x) => !x.register)!] })()
-    expect(leaving).toMatchObject({ fade: 1, tappable: false })
+    expect(leaving).toMatchObject({ fade: 1, tappable: false, registerAs: `fading:${pk}` })
     expect(leaving.center[0]).toBeCloseTo(0, 0)
     expect(atSpawn.fade).toBe(0)
     expect(atSpawn.center[0]).toBeCloseTo(4, 0)

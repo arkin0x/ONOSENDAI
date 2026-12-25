@@ -201,7 +201,7 @@ export function mossCaughtFrame(): void {
     // `rose` where the fall has it: a ceiling met before the first frame leaves `v0` at rest.
     if (f === null) { seen = null; jumped = false; bent = false; peak = 0 } else if (seen === null) { seen = f; jumped = (f.rose ?? f.v0 > 0) && !f.doubled; bent = false; peak = 0 }
     const walls = mossWallsOn()
-    // A jump from Mossweave (stood on, or caught on any face): the taut coil rubbed (lib/sfx.ts), for everyone. The second jump, in the air, is from nothing.
+    // A jump from Mossweave (stood on, or caught on any face): its fast crinkles that slow (lib/sfxMoss.ts MOSS_JUMP), for everyone. The second jump, in the air, is from nothing.
     if (fresh && jumped && (st.caught || frame.moss)) sfx.play('mossJump')
     // Face to face (walls and ceilings on): a jump off a face lets go, so another face can take you in the air. Without
     // them, one jump comes back caught, as ever.

@@ -207,7 +207,7 @@ for (const size of SIZES) {
   // On a slow machine the wall across has you before a look can see you free: then the let-go is known by its sound, and by where you are.
   check(s, 'a jump off the wall lets go', gone.gravity && (!gone.caught || (gone.down === '-z' && heard.includes('mossLetGo'))), gone)
   check(s, 'and the wall across takes you in the air: down is into it, the view has come round, the vines are grown again', st.caught && st.down === '-z' && st.up === '+z' && rel(st)[2] === 0 && st.face === 'CAUGHT' && b.grown, { ...st, at: rel(st), b })
-  check(s, 'the jump from Mossweave asks for the coil sound, the let-go and the new catch for theirs', heard.filter((n) => n === 'mossJump').length === 1 && heard.includes('mossLetGo') && heard.includes('mossCatch'), heard)
+  check(s, 'the jump from Mossweave asks for its jump sound, the let-go and the new catch for theirs', heard.filter((n) => n === 'mossJump').length === 1 && heard.includes('mossLetGo') && heard.includes('mossCatch'), heard)
   await shot('3-on-the-wall-across')
 
   // 4. And back: a chain of jumps, face to face.
@@ -260,7 +260,7 @@ for (const size of SIZES) {
   await page.waitForTimeout(400)
   st = await landed()
   heard = await played()
-  check(s, 'without the switch, a jump from a Mossweave floor asks for the coil sound and its landing for the soft landing, and for no vines', heard.filter((n) => n === 'mossJump').length === 1 && heard.filter((n) => n === 'mossLand').length === 1 && !heard.includes('mossCatch') && !heard.includes('mossLetGo'), heard)
+  check(s, 'without the switch, a jump from a Mossweave floor asks for its jump sound and its landing for the soft landing, and for no vines', heard.filter((n) => n === 'mossJump').length === 1 && heard.filter((n) => n === 'mossLand').length === 1 && !heard.includes('mossCatch') && !heard.includes('mossLetGo'), heard)
   await ctx.close()
 }
 await browser.close()

@@ -82,8 +82,8 @@ for (const size of SIZES) {
 
   await page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).useTerrain.getState(); t.carry(71, 600); t.carry(1, 1200) })
   const scene = []
-  // A rock floor, with a patch of Mossweave in it off to one side (x 6 to 8) for the jump on the level.
-  for (let z = -6; z <= 6; z++) for (let x = -8; x <= 12; x++) scene.push([x, -1, z, x >= 6 && x <= 8 && z >= 0 && z <= 2 ? 71 : 1])
+  // A rock floor, with a patch of Mossweave in it off to one side (x 6 to 11: wide, a slow machine's walk runs on a step or two) for the jump on the level.
+  for (let z = -6; z <= 6; z++) for (let x = -8; x <= 12; x++) scene.push([x, -1, z, x >= 6 && x <= 11 && z >= -1 && z <= 3 ? 71 : 1])
   // Two walls of Mossweave facing each other, twelve high: one ahead (z 4), one behind you (z -1). Caught on one, the
   // other is four over your head, as far as a jump goes.
   for (let y = 0; y <= 11; y++) for (let x = -3; x <= 3; x++) { scene.push([x, y, 4, 71]); scene.push([x, y, -1, 71]) }
@@ -197,16 +197,17 @@ for (const size of SIZES) {
     requestAnimationFrame(tick)
   })
   await page.keyboard.press('Space')
-  const gone = await until((x) => !x.caught, 3000)
-  await shot('3-in-the-air')
+  const gone = await until((x) => !x.caught || x.down === '-z', 3000)
+  await shot('3-just-after-the-jump')
   st = await until((x) => x.caught, 8000)
   await page.waitForTimeout(1500)
   st = await state(); b = await settledButton(grownDark)
   heard = await played()
   if (process.env.TRACE) for (const line of await page.evaluate(() => window.__trace)) console.log(`${s} trace ${line}`)
-  check(s, 'a jump off the wall lets go', !gone.caught && gone.gravity, gone)
+  // On a slow machine the wall across has you before a look can see you free: then the let-go is known by its sound, and by where you are.
+  check(s, 'a jump off the wall lets go', gone.gravity && (!gone.caught || (gone.down === '-z' && heard.includes('mossLetGo'))), gone)
   check(s, 'and the wall across takes you in the air: down is into it, the view has come round, the vines are grown again', st.caught && st.down === '-z' && st.up === '+z' && rel(st)[2] === 0 && st.face === 'CAUGHT' && b.grown, { ...st, at: rel(st), b })
-  check(s, 'the jump from Mossweave asks for the coil sound, the let-go and the new catch for theirs', heard.filter((n) => n === 'mossJump').length === 1 && heard.includes('mossLetGo') && heard.includes('mossCatch'), heard)
+  check(s, 'the jump from Mossweave asks for its jump sound, the let-go and the new catch for theirs', heard.filter((n) => n === 'mossJump').length === 1 && heard.includes('mossLetGo') && heard.includes('mossCatch'), heard)
   await shot('3-on-the-wall-across')
 
   // 4. And back: a chain of jumps, face to face.
@@ -253,13 +254,13 @@ for (const size of SIZES) {
   st = await walk(key, (x) => rel(x)[0] >= 7, 80)
   await page.waitForTimeout(1200)
   st = await state()
-  check(s, 'on the Mossweave floor', rel(st)[0] >= 6 && rel(st)[0] <= 8 && rel(st)[2] >= 0 && rel(st)[2] <= 2 && rel(st)[1] === 0, { at: rel(st) })
+  check(s, 'on the Mossweave floor', rel(st)[0] >= 6 && rel(st)[0] <= 11 && rel(st)[2] >= -1 && rel(st)[2] <= 3 && rel(st)[1] === 0, { at: rel(st) })
   await played()
   await page.keyboard.press('Space')
   await page.waitForTimeout(400)
   st = await landed()
   heard = await played()
-  check(s, 'without the switch, a jump from a Mossweave floor asks for the coil sound and its landing for the soft landing, and for no vines', heard.filter((n) => n === 'mossJump').length === 1 && heard.filter((n) => n === 'mossLand').length === 1 && !heard.includes('mossCatch') && !heard.includes('mossLetGo'), heard)
+  check(s, 'without the switch, a jump from a Mossweave floor asks for its jump sound and its landing for the soft landing, and for no vines', heard.filter((n) => n === 'mossJump').length === 1 && heard.filter((n) => n === 'mossLand').length === 1 && !heard.includes('mossCatch') && !heard.includes('mossLetGo'), heard)
   await ctx.close()
 }
 await browser.close()

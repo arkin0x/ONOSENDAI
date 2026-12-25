@@ -2,12 +2,12 @@
  * sfx-render.entry.ts - the page scripts/sfx-render.mjs opens: each synthesised Mossweave sound (src/lib/sfxMoss.ts)
  * played into an offline audio context and handed back as 16-bit mono WAV bytes, base64.
  */
-import { COIL_RUB, MOSS_CATCH, MOSS_LAND, MOSS_LET_GO } from '../src/lib/sfxMoss'
+import { MOSS_JUMP, MOSS_CATCH, MOSS_LAND, MOSS_LET_GO } from '../src/lib/sfxMoss'
 import type { SfxVoice } from '../src/lib/sfx'
 
 const RATE = 48000
 const SOUNDS: Record<string, { voice: SfxVoice; seconds: number; strength: number }> = {
-  'mossweave-jump': { voice: COIL_RUB, seconds: 0.9, strength: 1 },
+  'mossweave-jump': { voice: MOSS_JUMP, seconds: 0.8, strength: 1 },
   'mossweave-catch': { voice: MOSS_CATCH, seconds: 1.0, strength: 1 },
   'mossweave-let-go': { voice: MOSS_LET_GO, seconds: 0.6, strength: 1 },
   'mossweave-land': { voice: MOSS_LAND, seconds: 0.6, strength: 0.6 },

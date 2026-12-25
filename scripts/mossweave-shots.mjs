@@ -99,7 +99,7 @@ for (const size of SIZES) {
   for (const [x, y, z] of [[3, 0, 9], [4, 0, 9], [3, 0, 10], [4, 0, 10], [4, 1, 10]]) scene.push([x, y, z, 71])
   scene.push([5, 0, 5, 71])
   // A wall beside the sheet, near enough to see its pile: face on when you turn to it, at a glance as you look along it.
-  for (let y = 0; y <= 3; y++) for (let z = 1; z <= 6; z++) scene.push([-3, y, z, 71])
+  for (let y = 0; y <= 3; y++) for (let z = -3; z <= 3; z++) scene.push([-3, y, z, 71])
   check(s, 'the scene was built', (await place(scene)) === scene.length)
   await page.evaluate(async () => { const t = await import('/src/store/useTerrain.ts'); const inv = t.useTerrain.getState().inventory; t.useTerrain.getState().selectSlot(Math.max(0, inv.hotbar.indexOf(1000))) })
   await page.waitForTimeout(5000)

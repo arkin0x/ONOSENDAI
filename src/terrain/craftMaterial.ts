@@ -292,12 +292,14 @@ void main() {
     float tipness = smoothstep(0.5, 0.92, a);
     // The nap: long soft streaks along the brush where the pile lies a little another way, seen from any distance.
     float nap = 0.5 + 0.5 * sin(q.y * 7.0 + 2.0 * sin(q.x * 0.9) + 1.0);
+    // Locks of it, eight lanes wide and wandering: what still shows of the brush where single needles are too fine to draw.
+    float lock = sin(across * 0.785 + 2.6 * sin(q.x * 2.1)) * down(1.5, 4.0, fwA);
     // Dark seen face on, bright at a glance, brighter looking against the brush; each tip glints at an angle of its own, so a wall shimmers as you turn.
     float face = max(dot(side, v), 0.0), sheen = (1.0 - face) * (1.0 - face);
     float vb = dot(v, tU) * 0.814 + dot(v, tV) * 0.581, vc = dot(v, tV) * 0.814 - dot(v, tU) * 0.581;
     float tw = 0.5 + 0.5 * sin(6.283 * hair + 9.0 * vb + 7.0 * vc); tw *= tw; tw *= tw;
     vec3 bed = vec3(0.004, 0.07, 0.024), mint = vec3(0.205, 1.0, 0.623);
-    vec3 green = vec3(0.0, 0.4, 0.125) * (0.14 + 1.35 * sheen) * (1.0 + 0.35 * vb) * (0.45 + 1.1 * nap);
+    vec3 green = vec3(0.0, 0.4, 0.125) * (0.14 + 1.35 * sheen) * (1.0 + 0.35 * vb) * (0.45 + 1.1 * nap) * (1.0 + 0.4 * lock);
     vec3 tips = mint * (0.2 + 1.4 * sheen);
     tint = mix(mix(bed, green, 0.22) + tips * 0.04, mix(bed, green * (0.55 + 0.9 * hair), body * (0.15 + 0.85 * a)) + tips * body * tipness * (0.25 + 0.9 * tw), keep);
     rough = 0.95;

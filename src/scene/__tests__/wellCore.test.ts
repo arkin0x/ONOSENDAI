@@ -8,7 +8,8 @@
  */
 import { describe, expect, it } from 'vitest'
 import { Vector3 } from 'three'
-import { CORE_MESH_STEPS, CORE_VERTEX, coreFragment, coreGeometry, coreMeshInset, coreQuads, latticeAt, surfaceAmount } from '../wellCore'
+import { CORE_MESH_STEPS, CORE_VERTEX, SUN_OWN, coreFragment, coreGeometry, coreMeshInset, coreQuads, latticeAt, surfaceAmount } from '../wellCore'
+import { SUN_OUTER, SUN_ROUGH_DARK, SUN_ROUGH_HALO } from '../goldEnv'
 import {
   GRAIN_JITTER, GRAIN_REACH, MARK_CELL, MARK_FADE, MARK_KEEP, ROSE_CELL, ROSE_FADE, ROSE_JITTER, ROSE_REACH, ROSE_SMALL, STAR_JITTER, STAR_REACH, STAR_SHARE, WELL_SURFACE, latticeOf,
 } from '../wellSurface'
@@ -277,5 +278,24 @@ describe('the shader keeps to the phones\' rules', () => {
     // The surface is called inside a branch and has branches of its own: it takes no derivative.
     expect(WELL_SURFACE).not.toMatch(/fwidth|dFdx|dFdy/)
     expect(frag.indexOf('float px = clamp(')).toBeLessThan(frag.indexOf('if (amount > 0.0) wellSurface('))
+  })
+})
+
+describe('one black sun in the silver (owner, 2026-12-25: "i see 2 black sun reflections")', () => {
+  const frag = coreFragment(WELL_SURFACE)
+
+  it('the silver\'s own sun is whole under the live reflection over its disc and ring, and the reflection is back over its soft halo', () => {
+    // Whole out past the ring's soft edge (scene/silverEnv.ts: SUN_OUTER and SUN_SOFT, 0.004), gone a little further out.
+    expect(SUN_OWN[0]).toBeGreaterThan(SUN_OUTER + 0.004)
+    expect(SUN_OWN[1]).toBeGreaterThan(SUN_OWN[0] + 0.02)
+    // No wider than that: past the halo the silver draws round its sun (SUN_ROUGH_DARK, SUN_ROUGH_HALO) the reflection
+    // is whole again, so no patch of plain silver shows about the sun.
+    expect(SUN_OWN[0]).toBeLessThan(SUN_ROUGH_DARK[1])
+    expect(SUN_OWN[1]).toBeLessThan(SUN_ROUGH_HALO[0] + 2 * SUN_ROUGH_HALO[1])
+    // By the cosine of the angle from the sun, no trigonometry in a pixel: 1 on the sun, 0 away from it.
+    expect(frag).toContain(`float sun = smoothstep(${Math.cos(SUN_OWN[1]).toFixed(5)}, ${Math.cos(SUN_OWN[0]).toFixed(5)}, normalize(goldSkyFrame * R).z);`)
+    // On the sun: the silver alone, as a core with no reflection shows it. Away from it: the reflection over a sheen of the silver, as before.
+    expect(frag).toContain('c = mix(c, min(c * mix(0.3, 1.0, sun) + mirror * (1.0 - sun), vec3(0.95)), uReflOn);')
+    expect(frag.indexOf('float sun = ')).toBeLessThan(frag.indexOf('c = mix(c, min(c * mix(0.3, 1.0, sun)'))
   })
 })

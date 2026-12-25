@@ -10,6 +10,7 @@
  * | the surface | marks that belong to the metal (WELL_SURFACE below), measured in gibsons on the ball itself, so they pass under a walker at exactly the walker's speed whatever the ball's size (owner, 2026-12-22: "the speckles move much slower than you do walking, so it makes you feel like youre not moving ... we need some texture when near the surface that shows how fast youre moving") |
  */
 import { BufferAttribute, BufferGeometry } from 'three'
+import { SUN_OUTER } from './goldEnv'
 import { SILVER_FUNCTIONS } from './silverEnv'
 
 /** The mesh's steps, largest core radius (gibsons) first come: quads along each of the cube's six faces. */
@@ -147,6 +148,15 @@ void main() {
 }`
 
 /** A core smaller than SMALL_FROM gibsons shows no marks, one of SMALL_FULL or more shows them all: a ball of one or two gibsons is too small to carry them and stays plain silver. */
+/**
+ * How far from the black sun's centre, in radians, the silver's own sun is all that shows under the live reflection,
+ * and by where the reflection is whole again (owner, 2026-12-25, near a large core: "i see 2 black sun reflections").
+ * The silver draws the sun crisp where a mirror shows it (scene/silverEnv.ts); the live reflection leaves it out
+ * (scene/BlackSun.tsx), and here gives way to the silver's over its disc and ring, so they are as dark and as violet
+ * as on a core with no reflection, and comes back over the soft halo round them: no patch of plain silver about the sun.
+ */
+export const SUN_OWN: readonly [number, number] = [SUN_OUTER + 0.006, SUN_OUTER + 0.04]
+
 export const SURFACE_SMALL_FROM = 2
 export const SURFACE_SMALL_FULL = 4
 
@@ -172,7 +182,8 @@ export function surfaceAmount(rc: number): number {
  * (scene/wellMirror.ts): the reflected ray, from the point of the ball it leaves, out to a sphere as far off as you are
  * (uReflD), and what stands that way from the well's centre, so you show at your true size and place and the ground
  * meets the ball where it does. A thin sheen of the silver stays over it: dark space in it is grey metal, never a hole.
- * The view is sampled on every pixel and weighed by uReflOn (no branch round a texture read). The marks lie over both.
+ * The view is sampled on every pixel and weighed by uReflOn (no branch round a texture read). Round the black sun the
+ * silver alone shows (SUN_OWN): one sun in it, the silver's crisp one. The marks lie over both.
  */
 export function coreFragment(surface: string): string {
   return `
@@ -207,7 +218,8 @@ void main() {
   vec3 view = textureLod(uRefl, way, 0.0).rgb;
   float lum = dot(view, vec3(0.299, 0.587, 0.114));
   vec3 mirror = mix(vec3(lum), view, 0.8) * vec3(0.93, 0.95, 0.99);
-  c = mix(c, min(c * 0.3 + mirror, vec3(0.95)), uReflOn);
+  float sun = smoothstep(${Math.cos(SUN_OWN[1]).toFixed(5)}, ${Math.cos(SUN_OWN[0]).toFixed(5)}, normalize(goldSkyFrame * R).z);
+  c = mix(c, min(c * mix(0.3, 1.0, sun) + mirror * (1.0 - sun), vec3(0.95)), uReflOn);
   // The marks, on the true sphere (the mesh's flat facets are a hair inside it), in gibsons.
   highp float rc = pl * uGib;
   highp vec3 p = out3 * rc;

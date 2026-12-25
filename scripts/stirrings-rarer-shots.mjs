@@ -51,44 +51,79 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
   // crawl crosses the screen; the wall clock is held where the drawn one's head is near the end of its leg.
   await page.evaluate(async () => {
     const T = await import('/src/lib/sprites/trailFollower.ts')
-    const { stirHead } = await import('/src/lib/sprites/stirring.ts')
     // A made-up event id per name (FNV-1a, eight ways): any 64 hex will do, its genome is hashed from it.
     const idOf = (s) => Array.from({ length: 8 }, (_, k) => { let h = 0x811c9dc5 ^ k; for (const c of `${k}|${s}`) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193) >>> 0; return h.toString(16).padStart(8, '0') }).join('')
+    await import('/src/scene/Sprites.tsx')
     const st = window.__store.getState()
     const me = st.identity.pubkey
     const at = st.position
-    const axes = st.axes()
     const A = { x: 0, y: 1, z: 2 }
-    const pt = (r, u) => { const v = [at.x, at.y, at.z]; v[A[axes.right.axis]] += BigInt(axes.right.dir * r); v[A[axes.up.axis]] += BigInt(axes.up.dir * u); return { x: v[0], y: v[1], z: v[2] } }
-    const leg = (id, who, r0, r1, u, atS) => ({ id, pubkey: who, from: pt(r0, u), to: pt(r1, u), plane: st.headPlane, at: atS })
-    const R = window.__rarer = { wall: 0, version: 100 }
+    // A leg whose middle shows at (px, py) from the middle of the screen, `ahead` gibsons out, `len` long along the
+    // view's right and a little up: the field's own cells from the camera, then whole gibsons from where you stand.
+    const spot = (px, py, ahead, len, rise = 0.12) => {
+      const axes = st.axes()
+      const mesh = window.__scene.getObjectByName('sprite-lights')
+      mesh.updateWorldMatrix(true, false)
+      const inv = mesh.matrixWorld.clone().invert().elements
+      const c = window.__camera; c.updateMatrixWorld()
+      const m = c.matrixWorld.elements, fpx = (innerHeight / 2) * c.projectionMatrix.elements[5]
+      const x = (px / fpx) * ahead, y = (-py / fpx) * ahead
+      const w = [0, 1, 2].map((q) => m[12 + q] + m[q] * x + m[4 + q] * y - m[8 + q] * ahead)
+      const l = [0, 1, 2].map((r) => inv[r] * w[0] + inv[4 + r] * w[1] + inv[8 + r] * w[2] + inv[12 + r])
+      const off = [0, 0, 0], vec = [0, 0, 0]
+      ;[axes.right, axes.up, axes.out].forEach((a, j) => { off[A[a.axis]] = Math.round(l[j] * a.dir) })
+      vec[A[axes.right.axis]] += axes.right.dir * len
+      vec[A[axes.up.axis]] += axes.up.dir * Math.round(len * rise)
+      const p = (k) => ({ x: at.x + BigInt(off[0] + Math.round(vec[0] * k)), y: at.y + BigInt(off[1] + Math.round(vec[1] * k)), z: at.z + BigInt(off[2] + Math.round(vec[2] * k)) })
+      return { from: p(-0.5), to: p(0.5) }
+    }
+    const where = (wide) => wide ? spot(0, -200, 20, 40) : spot(0, -150, 22, 40)
+    const leg = (id, who, g, atS) => ({ id, pubkey: who, from: g.from, to: g.to, plane: st.headPlane, at: atS })
+    const R = window.__rarer = { wall: 0, version: 100, wide: innerWidth > 800 }
     window.__sprites.wallMs = () => R.wall
     const nowS = Math.floor(Date.now() / 1000)
-    const holdAt = (f) => { R.wall = (f.stir.ticks - 3) * f.stir.tickMs - f.stir.phaseMs + Math.floor(f.stir.tickMs / 2) }
+    // The wall clock held where the drawn one is half way along its run out.
+    const holdAt = (f) => {
+      const g = Math.floor(0.5 * (f.stir.ticks - 1))
+      R.wall = g * f.stir.tickMs - f.stir.phaseMs + Math.round(f.stir.tickMs * 0.55)
+      while (R.wall < 1e9) R.wall += f.stir.cycle * f.stir.tickMs
+    }
+    const far = { x: at.x + 1_000_000n, y: at.y, z: at.z }
+    // Legs moved by whole gibsons so that the middle of the drawn one's crawl is the leg's middle (where it shows).
+    const centred = (hops, f) => {
+      const mid = (k) => (BigInt(Math.round((f.stir.a[k] + f.stir.b[k]) / 2)))
+      const h = hops[0], want = [(h.from.x + h.to.x) / 2n, (h.from.y + h.to.y) / 2n, (h.from.z + h.to.z) / 2n]
+      const d = [want[0] - (f.bx + mid(0)), want[1] - (f.by + mid(1)), want[2] - (f.bz + mid(2))]
+      const mv = (p) => ({ x: p.x + d[0], y: p.y + d[1], z: p.z + d[2] })
+      return hops.map((x) => ({ ...x, from: mv(x.from), to: mv(x.to) }))
+    }
     R.show = (mode) => {
       let held
       if (mode === 'alone') {
         // You, hopping all around here for an hour: a busy route of your own, many times over.
-        const mine = Array.from({ length: 300 }, (_, i) => leg(idOf(`me ${i}`), me, -200 + (i % 7), 4 + (i % 30), 3, nowS - 3000 + i * 10))
+        const g = where(R.wide)
+        const mine = Array.from({ length: 300 }, (_, i) => leg(idOf(`me ${i}`), me, g, nowS - 3000 + i * 10))
         held = { version: ++R.version, hops: mine, nowS, me, clear: [{ at, plane: st.headPlane }], own: null }
         R.wall = 5_000_000
       } else if (mode === 'two') {
         // Ann and Bob, many legs into the same chunk; a day it stirs; you loaded in far from here.
         const ann = 'a'.repeat(64), bob = 'b'.repeat(64)
-        const hops = Array.from({ length: 120 }, (_, i) => leg(idOf(`two ${i}`), i % 2 ? ann : bob, -220, 6 + (i % 5), 4 + (i % 3), nowS - 600))
-        const key = T.trailRouteKey(hops[0])
-        let d = T.trailDay(nowS)
-        while (!T.trailRouteStirs(key, d)) d++
-        const ask = { nowS: d * 86400 + 3600, me }
+        const g = where(R.wide)
+        let hops = Array.from({ length: 120 }, (_, i) => leg(idOf(`two ${i}`), i % 2 ? ann : bob, g, nowS - 600))
+        const stirDay = (hs) => { let d = T.trailDay(nowS); while (!T.trailRouteStirs(T.trailRouteKey(hs[0]), d)) d++; return d }
+        let ask = { nowS: stirDay(hops) * 86400 + 3600, me }
+        hops = centred(hops, T.trailFollowersOf(hops, ask)[0])
+        ask = { nowS: stirDay(hops) * 86400 + 3600, me }
         const all = T.trailFollowersOf(hops, ask)
-        held = { version: ++R.version, hops, nowS: ask.nowS, me, clear: [{ at: { x: at.x + 1_000_000n, y: at.y, z: at.z }, plane: st.headPlane }], own: null }
+        held = { version: ++R.version, hops, nowS: ask.nowS, me, clear: [{ at: far, plane: st.headPlane }], own: null }
         if (all[0]) holdAt(all[0])
         R.rolled = all.length
       } else if (mode === 'own') {
         // Your own trail: a leg of this session's behind you (to your left), followed by chance.
-        const own = leg(idOf('own trail'), me, -230, -12, 3, nowS - 120)
+        let own = leg(idOf('own trail'), me, where(R.wide), nowS - 120)
+        own = centred([own], T.trailOwnFollowerOf(own))[0]
         const f = T.trailOwnFollowerOf(own)
-        held = { version: ++R.version, hops: [], nowS, me, clear: [{ at: { x: at.x + 1_000_000n, y: at.y, z: at.z }, plane: st.headPlane }], own }
+        held = { version: ++R.version, hops: [], nowS, me, clear: [{ at: far, plane: st.headPlane }], own }
         holdAt(f)
         R.ownColour = f.digest[30]
       } else held = { version: ++R.version, hops: [], nowS, me, clear: [], own: null }

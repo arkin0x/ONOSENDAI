@@ -389,7 +389,7 @@ export interface TerrainState {
    * 2026-12-03); from where you are now otherwise. `rows` writes the drops in the step that stores the holes, by the
    * places in what is returned (chunkStore.ts CellEdit).
    */
-  blast: (cells: ReadonlyArray<readonly [number, number, number]>, from?: Position, rows?: PutRows, spends?: StepRow) => Array<{ at: [number, number, number]; id: number; carry: number }>
+  blast: (cells: ReadonlyArray<readonly [number, number, number]>, from?: Position, rows?: PutRows, spends?: StepRow) => Array<{ at: [number, number, number]; id: number; carry: number; natural: boolean }>
   /**
    * Clear cells (cs offsets) to open space as edits in your own layer, as
    * mining would but carrying nothing: a smash spends its blocks (lib/blueprint/smash.ts).
@@ -1384,7 +1384,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
 
   blast: (cells, from, rows, spends) => {
     const s = terrainSession
-    const out: Array<{ at: [number, number, number]; id: number; carry: number }> = []
+    const out: Array<{ at: [number, number, number]; id: number; carry: number; natural: boolean }> = []
     // The tour builds nothing (store/tourBuilds.ts): a charge armed before it takes nothing while it runs.
     if (!s || tourBuildsNothing()) return out
     const changes: Change[] = []
@@ -1399,17 +1399,20 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       // The preview grant's aiming wall: gone, recorded with the rest, carrying nothing (review of #1301, H2).
       if (sandboxed(s, c)) {
         const gone = s.world.setCs(c[0], c[1], c[2], EMPTY)
-        if (gone) { changes.push(gone); out.push({ at: [c[0], c[1], c[2]], id, carry: 0 }) }
+        if (gone) { changes.push(gone); out.push({ at: [c[0], c[1], c[2]], id, carry: 0, natural: false }) }
         continue
       }
       // What is yours in that cell: someone else's block taken is gone for you, never carried; the base you were shown is.
       const yours = takeYield(at.slot, at.cell, id)
+      // Natural ground (the block shown is the one generated), asked before it goes: it counts toward the next Salvage
+      // recipe once picked up (owner, 2026-12-25; lib/salvage/salvage.ts).
+      const natural = s.world.naturalCs(c[0], c[1], c[2])
       const change = s.world.setCs(c[0], c[1], c[2], EMPTY)
       if (!change) continue
       changes.push(change)
       noteDug(s.owner, change.chunk)
       const carry = yours > EMPTY ? kindId(yours) : 0
-      out.push({ at: [c[0], c[1], c[2]], id, carry: carry === 255 ? 0 : carry })
+      out.push({ at: [c[0], c[1], c[2]], id, carry: carry === 255 ? 0 : carry, natural })
     }
     const first = recordMany(s, changes, undefined, false, undefined, rows, spends)
     if (first) takenFirst.set(out, first)

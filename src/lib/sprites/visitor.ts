@@ -121,4 +121,4 @@ export function visitorOf(j: number, p: number, bx: bigint, by: bigint, bz: bigi
 export const isVisitor = (s: { visit?: number }): s is { visit: number } => s.visit !== undefined
 
 /** Whether a visitor is here while its glide heads to block k: k is in its season. Any other sprite always is. */
-export const hereAt = (s: { visit?: number }, k: number): boolean => s.visit === undefined || seasonAt(k) === s.visit
+export const hereAt = (s: { kind: string; visit?: number }, k: number): boolean => s.visit === undefined || seasonAt(k) === s.visit

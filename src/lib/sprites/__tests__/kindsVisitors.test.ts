@@ -10,7 +10,7 @@ import * as C from '../constants'
 import { isSpriteIdEver } from '../gone'
 import { knownSprite, parseSpriteId, spriteBookmarkUrl, spriteOfId } from '../id'
 import { handleTravellers, SpritesCache } from '../job'
-import { fits, KINDS, kindById, kindOf, kindsOf, type SpriteKind } from '../kinds'
+import { fits, KINDS, kindById, kindOf, kindsOf, type Habitat, type SpriteKind } from '../kinds'
 import { MtpBook, positionAt } from '../motion'
 import { travellersNear } from '../near'
 import { offsetsAt, sightCheck } from '../sight'
@@ -52,7 +52,7 @@ describe('kinds: family -> kind -> body', () => {
     ]
     const pale = { hardness: 2, side: 'pale' as const, n: 10 }
     const blue = { hardness: 6, side: 'blue' as const, n: 10 }
-    const count = (h: typeof pale): Record<string, number> => {
+    const count = (h: Habitat): Record<string, number> => {
       const out: Record<string, number> = {}
       for (let b = 0; b < 256; b++) { const id = kindOf('drifter', b, h, table).id; out[id] = (out[id] ?? 0) + 1 }
       return out
@@ -123,7 +123,7 @@ describe('visitors (§3.9)', () => {
     const [from, to] = seasonBlocks(SEASON_NOW)
     expect([seasonAt(from), seasonAt(to), seasonAt(from - 1), seasonAt(to + 1)]).toEqual([SEASON_NOW, SEASON_NOW, SEASON_NOW - 1, SEASON_NOW + 1])
     expect([hereAt(first, from), hereAt(first, to), hereAt(first, from - 1), hereAt(first, to + 1)]).toEqual([true, true, false, false])
-    expect(hereAt({}, 0)).toBe(true)
+    expect(hereAt({ kind: 'traveller' }, 0)).toBe(true)
   })
 
   it('a card says its season: here in it, before, after; and in sight only when here', () => {

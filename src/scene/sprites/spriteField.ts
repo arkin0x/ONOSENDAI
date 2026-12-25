@@ -131,6 +131,8 @@ export interface FieldFrame {
   rho: ArrayLike<number>
   /** Class n per slot, for the reach it fades out by (FieldView reach); none when absent. */
   cls?: ArrayLike<number>
+  /** How it feels about who watches it, -1 (shy, near) to 1 (curious, near, or following you), per slot (lib/sprites/reactions.ts); none, 0. */
+  mood?: ArrayLike<number>
 }
 
 /** Where the frame is drawn from. */
@@ -485,7 +487,7 @@ export class SpriteField {
         batch.dna[k4] = dna[20] / 255; batch.dna[k4 + 1] = dna[21] / 255; batch.dna[k4 + 2] = dna[22] / 255; batch.dna[k4 + 3] = dna[23] / 255
         batch.dna2[k4] = dna[25] / 255; batch.dna2[k4 + 1] = dna[26] / 255; batch.dna2[k4 + 2] = dna[27] / 255; batch.dna2[k4 + 3] = dna[28] / 255
         batch.state[k4] = (dna[29] / 255) * Math.PI * 2
-        batch.state[k4 + 1] = 0
+        batch.state[k4 + 1] = frame.mood ? Math.max(-1, Math.min(1, frame.mood[i] || 0)) : 0
         batch.state[k4 + 2] = rhoCells * scale * design.size * small
         batch.state[k4 + 3] = design.extra ? design.extra({ dna, lights: sp.lights, sinceBlockS }) : 0
         if (batch.lamp) {

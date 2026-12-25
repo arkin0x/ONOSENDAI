@@ -54,6 +54,8 @@ import { useComposerBufferType } from './composerBudget'
 import { QUAD } from './nebulaDraw'
 import { SpriteField, type FieldOut, type FieldSprite, type FieldView } from './sprites/spriteField'
 import { newBodyMeshes } from './sprites/bodyMeshes'
+import { SpriteReactions, type ReactStage } from './sprites/reactionInputs'
+import { shipFlight } from '../lib/ships/flight'
 import { useHyperspace } from '../store/useHyperspace'
 import { spriteTapTarget, type SpriteTapEvent } from './sprites/spriteTap'
 import { SpriteNotice } from './sprites/spriteNotice'
@@ -139,6 +141,14 @@ interface SpritesHook {
   bodies?: boolean
   /** The wall clock, ms, in place of the world's (a check's own, to hold a Stirring's cells at a moment). */
   wallMs?: () => number
+  /** How sprites react to you (off: drawn on the agreed path alone). With `source` set, off unless true. */
+  reactions?: boolean
+  /** Who follows you now, longest first. */
+  followers?: () => string[]
+  /** Where you were last read, in the frame's gibsons. */
+  me?: () => { x: number; y: number; z: number } | null
+  /** Stands in for you, your hops and your afterburner, so a check can show feeding, flying alongside and the scatter. */
+  stage?: ReactStage | null
   /** The buffer in use, so a check can time its draw alone. */
   rig: SpriteRig | null
   stats: { state: string; count: number; sprites: number; lights: number; instances: number; tails: number; streaks: number; fading: number; simMs: number; frames: number; direct: boolean; bodies?: number }
@@ -225,6 +235,7 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
   useEffect(() => () => disposeSpriteRig(rig), [rig])
   useEffect(() => () => geometry.dispose(), [geometry])
   const field = useMemo(() => new SpriteField(), [])
+  const reactions = useMemo(() => new SpriteReactions(), [])
   // The designed bodies, one mesh a design, drawn in the world at full resolution (sprites/bodyMeshes.ts).
   const bodies = useMemo(() => newBodyMeshes(type), [type])
   useEffect(() => () => bodies.dispose(), [bodies])
@@ -239,8 +250,8 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
     seed: (geometry.getAttribute('aSeed') as InstancedBufferAttribute).array as Float32Array,
   }), [geometry])
   // The frame's view, rewritten in place.
-  const fv = useMemo<{ cell: number; axis: [number, number, number]; dir: [number, number, number]; matrix: ArrayLike<number>; eye: [number, number, number]; pxPerUnit: number; reach: Float64Array }>(
-    () => ({ cell: 1, axis: [0, 1, 2], dir: [1, 1, 1], matrix: [], eye: [0, 0, 0], pxPerUnit: 1, reach: new Float64Array(T_CLASS_MAX + 1) }), [])
+  const fv = useMemo<{ cell: number; axis: [number, number, number]; dir: [number, number, number]; matrix: ArrayLike<number>; eye: [number, number, number]; forward: [number, number, number]; pxPerUnit: number; reach: Float64Array }>(
+    () => ({ cell: 1, axis: [0, 1, 2], dir: [1, 1, 1], matrix: [], eye: [0, 0, 0], forward: [0, 0, -1], pxPerUnit: 1, reach: new Float64Array(T_CLASS_MAX + 1) }), [])
   // How far each class is looked for at this zoom: what its sprites fade out toward.
   useLayoutEffect(() => {
     for (let n = 0; n <= T_CLASS_MAX; n++) fv.reach[n] = view ? reachOf(n, view) : 0
@@ -336,6 +347,8 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
       fv.matrix = mesh.matrixWorld.elements
       const e = cam.matrixWorld.elements
       fv.eye[0] = e[12]; fv.eye[1] = e[13]; fv.eye[2] = e[14]
+      // The way it looks: its -Z.
+      { const l = Math.hypot(e[8], e[9], e[10]) || 1; fv.forward[0] = -e[8] / l; fv.forward[1] = -e[9] / l; fv.forward[2] = -e[10] / l }
       // Device pixels a world unit covers at a depth of one: half the view's height over the tangent of half its angle.
       fv.pxPerUnit = state.size.height * state.viewport.dpr * 0.5 * cam.projectionMatrix.elements[5]
       OPTIONS.reduced = reducedMotionNow()
@@ -344,8 +357,14 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
       OPTIONS.sinceBlockS = t - tipAt
       OPTIONS.wallMs = wallMs
       buffers.bodies = bodies.batches
-      n = field.fill(frame, fv as FieldView, t, dt, OPTIONS, buffers)
-      noteDrawn(notice, t, n, field, buffers, mesh, axes, state)
+      // Drawn as you see them: each moved by how it reacts to you and those near (look only, DECK-0011 §6.1); the
+      // engine's frame, which cards, WATCH and sightings read, is never changed.
+      // A capture's own sprites (dev.source) are drawn on their path alone unless a check asks for reactions.
+      const drawnFrame = view && !OPTIONS.reduced && (dev ? (dev.source ? dev.reactions === true : dev.reactions !== false) : true)
+        ? reactions.step(frame, view.at, view.plane, fv, t, dt, t * 1000, shipFlight.burn, dev?.stage)
+        : frame
+      n = field.fill(drawnFrame, fv as FieldView, t, dt, OPTIONS, buffers)
+      noteDrawn(notice, t, n, field, buffers, mesh, axes, state, reactions.away)
     }
     if (n > 0 || geometry.instanceCount > 0) {
       const g = geometry.attributes as Record<string, InstancedBufferAttribute>
@@ -371,6 +390,8 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
       st.direct = rig.direct
       st.bodies = n > 0 ? field.bodies : 0
       dev.rig = rig
+      dev.followers = () => reactions.followers()
+      dev.me = () => reactions.lastMe()
       st.frames++
       st.simMs += performance.now() - t0
     }

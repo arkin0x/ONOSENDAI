@@ -10,7 +10,7 @@ import { bytesToHex, computeHopProofV2, computeSidestepProof, coordToXyz, encode
 import { finalizeEvent, getPublicKey } from 'nostr-tools/pure'
 import { hexToBytes } from '@noble/hashes/utils.js'
 import { hopTemplate, parseAction, positionHex, sidestepTemplate, spawnTemplate, type NostrEvent } from '../events'
-import { checkHeadClaim, headCheck, headCheckDeps, headClaimOf, headVerdictOf, resetHeadChecks, type HeadClaim } from '../headCheck'
+import { HEAD_CHECK_TIMEOUT_MS, checkHeadClaim, headCheck, headCheckDeps, headClaimOf, headVerdictOf, resetHeadChecks, type HeadClaim } from '../headCheck'
 
 // A fixed key: every run checks the same events.
 const sk = hexToBytes('3c'.repeat(32))
@@ -50,7 +50,7 @@ const claim = (ev: NostrEvent): HeadClaim => {
   return c
 }
 const realRun = headCheckDeps.run
-afterEach(() => { headCheckDeps.run = realRun; resetHeadChecks() })
+afterEach(() => { headCheckDeps.run = realRun; resetHeadChecks(); vi.useRealTimers() })
 
 describe('the head check', () => {
   it('a real hop passes, and the exemption list is never asked for', async () => {
@@ -109,6 +109,23 @@ describe('the head check', () => {
     expect(await headCheck(hop)).toBe('pass')
     expect(run).toHaveBeenCalledTimes(1)
     expect(headVerdictOf(hop.id)).toBe('pass')
+  })
+
+  it('a check that never answers is not known yet after HEAD_CHECK_TIMEOUT_MS, and the next ask runs a new check', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let calls = 0
+    headCheckDeps.run = () => { calls++; return new Promise<never>(() => {}) }
+    let got: string | null = null
+    void headCheck(hop).then((v) => { got = v })
+    await vi.advanceTimersByTimeAsync(HEAD_CHECK_TIMEOUT_MS - 1)
+    expect(got).toBeNull()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(got).toBe('unknown')
+    expect(headVerdictOf(hop.id)).toBeUndefined()
+    // The hung run is let go: asked again, a new check runs and its answer is the verdict.
+    headCheckDeps.run = async () => { calls++; return 'pass' }
+    expect(await headCheck(hop)).toBe('pass')
+    expect(calls).toBe(2)
   })
 
   it('not known yet is not kept: the next ask checks again', async () => {

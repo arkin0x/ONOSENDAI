@@ -6,13 +6,16 @@
  * the walk's stair, which climbs one block while caught and no more
  * (store/walkStep.ts setStepUpMax).
  *
- * Caught on a floor only, this part: down is the walk's own, nothing turns,
- * and nothing is published for it. Only your own walk: nobody else is told.
+ * Down is the walk's own, and nothing is published for it. Only your own
+ * walk: nobody else is told. Walls, ceilings, corners and edges are the
+ * preview's (lib/materials/mossWalls.ts, lib/materials/mossCorner.ts).
  */
 
 import { create } from 'zustand'
 import { CAUGHT_STEP_UP, catchFrame, freshCatch, letGo, type CatchFrame } from '../lib/materials/mossCatch'
 import { MOSSWEAVE } from '../lib/materials/materialRecipes'
+import { cornerStep, type Cell } from '../lib/materials/mossCorner'
+import { solid } from '../lib/terrain/blocks'
 import { ARRIVE_MS, LET_GO_DROP, LET_GO_REST_MS, PUSH_FRESH_MS, beginViewTurn, endViewTurn, mossWallsOn, viewWithUp } from '../lib/materials/mossWalls'
 import type { AxisDirection, AxisName } from '../lib/space'
 import { sameDir, upOf } from '../lib/walkDown'
@@ -22,7 +25,7 @@ import { sfx } from '../lib/sfx'
 import { shipDrive } from '../lib/ships/drive'
 import { useCyberspace } from './useCyberspace'
 import { headNow, offsetOf, terrainSession } from './useTerrain'
-import { fallState, useWalk, walkDown } from './useWalk'
+import { fallState, setCornerHook, useWalk, walkDown } from './useWalk'
 import { fluidState } from './walkFluid'
 import { setStepUpMax } from './walkStep'
 import { wellHold } from './wellHold'
@@ -142,6 +145,38 @@ function take(face: AxisDirection): void {
   turnTo(face)
 }
 
+/**
+ * `face` takes you from the face that has you, at a corner or over an edge: you stay caught, and down becomes the new
+ * face. Onto the up the view had before any face took you, you are upright again: the view is its own.
+ */
+function onto(face: AxisDirection): void {
+  if (home && sameDir(face, home)) {
+    home = null
+    arriving = null
+    leaping = false
+    st.released = false
+    turnTo(face)
+  } else take(face)
+}
+
+/**
+ * A step along a wall or a ceiling that has you (store/useWalk.ts fluidCross asks; the rule is
+ * lib/materials/mossCorner.ts): on over Mossweave, over an outer edge onto the face round it, or stopped where the
+ * Mossweave ends. A floor under the view's own up is ordinary ground: asked nothing, you walk off it freely.
+ */
+setCornerHook((from, to, g, floored) => {
+  const s = terrainSession
+  if (!s || !st.caught || home === null || arriving !== null || !mossWallsOn() || fallState()) return 'go'
+  const a = offsetOf(s, from), b = offsetOf(s, to)
+  const block = (c: Cell): number => s.world.blockCs(c[0], c[1], c[2])
+  const step = cornerStep(a, b, g, floored, (c) => block(c) === MOSSWEAVE, (c) => solid(block(c)))
+  if (step !== 'roll') return step
+  // Over the edge the way you walked: that way is your new up.
+  const i = b[0] !== a[0] ? 0 : b[1] !== a[1] ? 1 : 2
+  const up: AxisDirection = { axis: AXES[i], dir: b[i] > a[i] ? 1 : -1 }
+  return () => onto(up)
+})
+
 /** The view back to the up it had before a face took you. */
 function turnHome(): void {
   if (!home) return
@@ -227,6 +262,12 @@ export function mossCaughtFrame(): void {
     if (frame.able && !st.caught && arriving === null && walls) {
       const face = faceMet(frame.air, jumped || frame.doubled)
       if (face) take(face)
+    } else if (frame.able && st.caught && walls && !frame.air && arriving === null && stoodOn !== null && sameDir(stoodOn, upOf(walkDown()))) {
+      // An inner corner: on a Mossweave face, a Mossweave wall you walk into carries you up onto it. You stay caught,
+      // and down becomes the new face (the owner, 2026-12-25: "i should be able to walk up mossweave walls from
+      // another mossweave wall"). Only from the face that had you last frame: a face the compass has just turned you off is let go below.
+      const face = faceMet(false, false)
+      if (face) onto(face)
     } else if (frame.able && st.caught && walls && f !== null && jumped && !f.doubled) {
       // Face to face: in a jump off the face that has you, another face you meet takes you from it, and you are caught
       // all the way across. The one you left rests, as any face left does.

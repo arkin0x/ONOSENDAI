@@ -23,7 +23,7 @@
  * into an ellipse. A distant object does not foreshorten as you turn your head.
  */
 
-import { useLayoutEffect, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { DoubleSide, Group, Vector3 } from 'three'
 import { holdAtBearing } from '../lib/bearing'
@@ -31,6 +31,7 @@ import { BLACK_SUN } from '../lib/palette'
 import { renderDirection, type ViewAxes } from '../lib/space'
 import { WorldLabel } from './WorldLabel'
 import { setGoldSkyAxes } from './goldEnv'
+import { keepOutOfMirror } from './wellMirror'
 
 /**
  * Distance from the camera, in render units.
@@ -76,6 +77,10 @@ export function BlackSun({ axes }: Props): JSX.Element {
   useLayoutEffect(() => setGoldSkyAxes(axes), [axes])
   const group = useRef<Group>(null)
   const face = useRef<Group>(null)
+  // Never in a gravity well's live reflection (scene/wellMirror.ts): the silver draws its own sun, crisp and where a
+  // mirror shows it (scene/silverEnv.ts), and this one drawn into the reflection too made two (owner, 2026-12-25: "i
+  // see 2 black sun reflections").
+  useEffect(() => (group.current ? keepOutOfMirror(group.current) : undefined), [])
   // +Z_cs in render space. Changes only when the view frame does, which is what
   // makes the sun rotate with the scene rather than sticking to the screen.
   const dir = useMemo(() => renderDirection(axes, 'z'), [axes])

@@ -142,6 +142,16 @@ for (const size of SIZES) {
   await page.waitForTimeout(4500)
   await look(0, 85); await shot('9-pair-face-on'); await look(0, -85)
 
+  // The ring where you stand, three ways from one spot with one camera: as it was, as it is, and softer still.
+  await look(0, 85)
+  for (const [name, gain] of [['was', 0.45 / 0.34], ['now', 1], ['softer', 0.24 / 0.34]]) {
+    await page.evaluate(async (gain) => { (await import('/src/lib/materials/mossSteps.ts')).mossRing.gain = gain }, gain)
+    await page.waitForTimeout(1200)
+    await shot(`11-ring-${name}`)
+  }
+  await page.evaluate(async () => { (await import('/src/lib/materials/mossSteps.ts')).mossRing.gain = 1 })
+  await look(0, -85)
+
   // 4. The bag.
   await page.evaluate(async () => (await import('/src/store/useTerrain.ts')).useTerrain.getState().setSheet(true))
   await page.waitForTimeout(1500)

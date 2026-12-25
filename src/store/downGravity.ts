@@ -17,10 +17,15 @@
  * nothing."): gravity off it is pressDown, gravity on pressDownUnderGravity.
  * Since 2026-12-15 that keyboard DOWN is C (owner: "F should be smash. C
  * should be down."), and the double press went with it.
+ *
+ * Caught by Mossweave (owner, 2026-12-25; store/mossCaught.ts) the button
+ * reads CAUGHT, and what would have turned gravity off lets go instead:
+ * gravity stays on.
  */
 
 import { shipDrive } from '../lib/ships/drive'
 import { useWalk } from './useWalk'
+import { mossLetGo } from './mossCaught'
 
 /** How quick the second press of a double press is, from the first press. */
 export const DOUBLE_PRESS_MS = 350
@@ -29,9 +34,9 @@ let lastDown = -Infinity
 /** When a double press last turned gravity on: a GRAVITY press within DOUBLE_PRESS_MS of it is a stray third tap. */
 let turnedOnAt = -Infinity
 
-/** What DOWN's button is now: GRAVITY while gravity is on, else DOWN. */
-export function downFace(gravity: boolean): 'gravity' | 'down' {
-  return gravity ? 'gravity' : 'down'
+/** What DOWN's button is now: CAUGHT while Mossweave has you, GRAVITY while gravity is on, else DOWN. */
+export function downFace(gravity: boolean, caught = false): 'caught' | 'gravity' | 'down' {
+  return gravity ? (caught ? 'caught' : 'gravity') : 'down'
 }
 
 /**
@@ -62,6 +67,8 @@ export function pressDown(now: number = performance.now()): 'gravity' | 'step' {
 export function pressGravityOff(now: number = performance.now()): boolean {
   if (now - turnedOnAt <= DOUBLE_PRESS_MS) return false
   lastDown = -Infinity
+  // Caught by Mossweave the button reads CAUGHT, and the tap lets go: gravity stays on (owner, 2026-12-25).
+  if (mossLetGo()) return true
   useWalk.getState().setGravity(false)
   return true
 }
@@ -76,6 +83,8 @@ export function pressDownUnderGravity(now: number = performance.now()): boolean 
   if (now - turnedOnAt <= DOUBLE_PRESS_MS) { lastDown = -Infinity; return false }
   if (now - lastDown <= DOUBLE_PRESS_MS) {
     lastDown = -Infinity
+    // Caught by Mossweave, the double press lets go, as the tap on CAUGHT does.
+    if (mossLetGo()) return true
     useWalk.getState().setGravity(false)
     return true
   }

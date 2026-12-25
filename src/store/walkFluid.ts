@@ -47,7 +47,7 @@ import { walkLimitsOn, walkSpeedFactor } from './walkLimits'
 import { useLayers } from './useLayers'
 import { walkInputOpen } from './walkInput'
 import { FOOT_SLOPE, REST_FLOOR, bodyWalls, clearShare, faceDistance, footGround, groundUnder, restDrop, steepGround, wallItemsAt, motionKeyAt, type WallItem } from './walkWalls'
-import { STEP_DOWN_MAX, STEP_UP_MAX, standing, walkStep } from './walkStep'
+import { STEP_DOWN_MAX, STEP_UP_MAX, standing, stepUpMax, walkStep } from './walkStep'
 import { walkerBody } from './walkBody'
 import { DOUBLE_JUMP_SPEED, JUMP_SPEED, WALK_GRAVITY } from './walkGravity'
 import { shipDrive } from '../lib/ships/drive'
@@ -602,7 +602,7 @@ function groundWalker(now: number, face: Readonly<AxisDirection> | null = null):
   foot.down = downKey
   const items = fall ? fall.items : itemsNear(cs.plane, cs.cursor, now, stepG)
   const lead: [number, number, number] = [walkGlide.x * stepG, walkGlide.y * stepG, walkGlide.z * stepG]
-  const rise = Number(STEP_UP_MAX) * stepG
+  const rise = Number(stepUpMax()) * stepG
   const drop = Number(STEP_DOWN_MAX + 1n) * stepG
   const was = foot.h
   let h = was
@@ -777,17 +777,17 @@ export function stepFloor(lead: readonly [number, number, number], now: number =
   // at rest asks nothing. Its height matters only to a search that starts under the middle (below).
   const low = height + 1 < 0
   const q = (v: number): number => Math.round(v / GROUND_QUANT)
-  const fk = `${k}|${walkRide.active ? 'ride' : ''}|${g.axis}${g.dir}|${ui === 0 ? '' : q(lead[0])},${ui === 1 ? '' : q(lead[1])},${ui === 2 ? '' : q(lead[2])}|${low ? q(height) : ''}`
+  const fk = `${k}|${stepUpMax()}|${walkRide.active ? 'ride' : ''}|${g.axis}${g.dir}|${ui === 0 ? '' : q(lead[0])},${ui === 1 ? '' : q(lead[1])},${ui === 2 ? '' : q(lead[2])}|${low ? q(height) : ''}`
   if (fk !== stepKeep.floorKey) {
     // Searched from the cursor's middle, which is clear: the eased point may be under the ground.
     const flat: [number, number, number] = [lead[0], lead[1], lead[2]]
     flat[ui] = 0
     const pending = { pending: false }
-    let col = groundUnder(cs.cursor, flat, stepKeep.items, g, Number(STEP_UP_MAX), Number(STEP_DOWN_MAX + 1n), pending)
+    let col = groundUnder(cs.cursor, flat, stepKeep.items, g, Number(stepUpMax()), Number(STEP_DOWN_MAX + 1n), pending)
     // Far under the middle (a fall's last frame, drawn a little past the floor it reaches): searched from a gibson over the point.
     if (col === null && low) {
       flat[ui] = (height + 1) * up.dir
-      col = groundUnder(cs.cursor, flat, stepKeep.items, g, Number(STEP_UP_MAX), Number(STEP_DOWN_MAX + 1n), pending)
+      col = groundUnder(cs.cursor, flat, stepKeep.items, g, Number(stepUpMax()), Number(STEP_DOWN_MAX + 1n), pending)
     }
     stepKeep.floor = col === null ? null : footGround(cs.cursor, flat, col, stepKeep.items, g, pending, undefined, footStill())
     // A shard still being built is asked about again next frame.

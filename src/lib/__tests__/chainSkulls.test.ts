@@ -86,6 +86,26 @@ describe('kept', () => {
     expect(kept()).toEqual([])
   })
 
+  it('one stored entry that does not read is left out, and the rest are kept', () => {
+    addSkull(skull(1), T)
+    const list = JSON.parse(localStorage.getItem('onosendai:chain-skulls')!)
+    list.unshift({ ...list[0], spawnId: 'bad', position: { x: 'not a number', y: '1', z: '1' } }, { ...list[0], spawnId: 'worse', position: null })
+    localStorage.setItem('onosendai:chain-skulls', JSON.stringify(list))
+    reloadSkulls(T + 1000)
+    expect(kept()).toEqual([skull(1)])
+  })
+
+  it('a bad entry in the middle, or one whose place is not text, loses none after it', () => {
+    addSkull(skull(1), T)
+    addSkull(skull(2, { at: T + 1 }), T + 1)
+    const list = JSON.parse(localStorage.getItem('onosendai:chain-skulls')!)
+    const bad = [{ ...list[0], spawnId: 'nopos' }, { ...list[0], spawnId: 'num', position: { x: 1, y: 2, z: 3 } }]
+    delete bad[0].position
+    localStorage.setItem('onosendai:chain-skulls', JSON.stringify([list[0], ...bad, list[1]]))
+    reloadSkulls(T + 1000)
+    expect(kept().map((k) => k.spawnId).sort()).toEqual([skull(1).spawnId, skull(2).spawnId].sort())
+  })
+
   it('open and close a card by spawn', () => {
     addSkull(skull(1), T)
     openSkull(skull(1).spawnId)

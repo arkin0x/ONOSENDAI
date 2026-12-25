@@ -60,7 +60,9 @@ function load(now: number): Record<string, ChainSkull> {
     const list = raw ? (JSON.parse(raw) as Stored[]) : []
     for (const s of Array.isArray(list) ? list : []) {
       if (!s || typeof s.spawnId !== 'string' || typeof s.at !== 'number' || skullShare(s.at, now) <= 0) continue
-      out[s.spawnId] = { ...s, position: { x: BigInt(s.position.x), y: BigInt(s.position.y), z: BigInt(s.position.z) } }
+      if (!s.position || ![s.position.x, s.position.y, s.position.z].every((v) => typeof v === 'string')) continue
+      // One entry that does not read is left out; the rest are kept.
+      try { out[s.spawnId] = { ...s, position: { x: BigInt(s.position.x), y: BigInt(s.position.y), z: BigInt(s.position.z) } } } catch { /* left out */ }
     }
   } catch { /* a store that will not read keeps no skulls */ }
   return out

@@ -8,6 +8,8 @@
  * - Only for a player whose newest action passed its own check: junk keys and unchecked actions leave none.
  * - One per broken spawn, however often it is read again.
  * - Missing is not invalid: a hole, or a valid chain, leaves none.
+ * - A chain stopped only by a rule that took effect after the action was signed leaves none (coordinator's ruling of
+ *   12-25 on #1582): a skull means the chain itself failed.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -42,29 +44,33 @@ import { chainProofDeps } from '../../lib/chainProofs'
 import { useCyberspace } from '../useCyberspace'
 import { checkChain, drainChainChecks, stopPresence, usePresence } from '../usePresence'
 import { clearSkulls, useChainSkulls } from '../../lib/chainSkulls'
-import { hopEvent } from '../../lib/__tests__/chainFixtures'
+import { actionEvent, hopEvent } from '../../lib/__tests__/chainFixtures'
+import { cachedVerdict } from '../../lib/neighborChains'
 import type { Position } from '../../lib/space'
 
 
+/** A time after the fork rule took effect (2026-10-08): a fork then is the player's own, not a later rule's. */
+const FORK_ERA = 1_795_000_000 - 1_000
+
 /** A neighbor: spawn, a valid hop, a hop that starts elsewhere (a proven break), one after it, a respawn and a hop on it. */
-function neighbor() {
+function neighbor(base = 0) {
   const sk = generateSecretKey()
   const pk = getPublicKey(sk)
   const home = coordToXyz(hexToCoord(pk))
   const at = (dy: bigint): Position => ({ x: home.x, y: home.y + dy, z: home.z })
   const hex = (p: Position): string => positionHex(p, home.plane)
   const sign = (e: NostrEvent): NostrEvent => finalizeEvent({ kind: e.kind, created_at: e.created_at, content: '', tags: e.tags }, sk) as NostrEvent
-  const spawn = finalizeEvent(spawnTemplate(pk, 1_000), sk) as NostrEvent
-  const hop1 = sign(hopEvent({ pubkey: pk, createdAt: 1_010, genesisId: spawn.id, previousId: spawn.id, c: pk, to: at(1n), plane: home.plane }))
-  const stray = sign(hopEvent({ pubkey: pk, createdAt: 1_020, genesisId: spawn.id, previousId: hop1.id, c: hex(at(7n)), to: at(8n), plane: home.plane }))
-  const later = sign(hopEvent({ pubkey: pk, createdAt: 1_030, genesisId: spawn.id, previousId: stray.id, c: hex(at(8n)), to: at(9n), plane: home.plane }))
+  const spawn = finalizeEvent(spawnTemplate(pk, base + 1_000), sk) as NostrEvent
+  const hop1 = sign(hopEvent({ pubkey: pk, createdAt: base + 1_010, genesisId: spawn.id, previousId: spawn.id, c: pk, to: at(1n), plane: home.plane }))
+  const stray = sign(hopEvent({ pubkey: pk, createdAt: base + 1_020, genesisId: spawn.id, previousId: hop1.id, c: hex(at(7n)), to: at(8n), plane: home.plane }))
+  const later = sign(hopEvent({ pubkey: pk, createdAt: base + 1_030, genesisId: spawn.id, previousId: stray.id, c: hex(at(8n)), to: at(9n), plane: home.plane }))
   /** A second hop naming the spawn as the action before it: with hop1, a fork. */
-  const branch = sign(hopEvent({ pubkey: pk, createdAt: 1_015, genesisId: spawn.id, previousId: spawn.id, c: pk, to: at(2n), plane: home.plane }))
+  const branch = sign(hopEvent({ pubkey: pk, createdAt: base + 1_015, genesisId: spawn.id, previousId: spawn.id, c: pk, to: at(2n), plane: home.plane }))
   /** A hop whose action before it never reaches the relays. */
-  const afterHole = sign(hopEvent({ pubkey: pk, createdAt: 1_040, genesisId: spawn.id, previousId: 'ee'.repeat(32), c: hex(at(4n)), to: at(5n), plane: home.plane }))
-  const spawn2 = finalizeEvent(spawnTemplate(pk, 2_000), sk) as NostrEvent
-  const hopB = sign(hopEvent({ pubkey: pk, createdAt: 2_010, genesisId: spawn2.id, previousId: spawn2.id, c: pk, to: at(3n), plane: home.plane }))
-  return { signer: sign, hex, pk, home: { x: home.x, y: home.y, z: home.z }, plane: home.plane, at, spawn, hop1, stray, later, branch, afterHole, spawn2, hopB }
+  const afterHole = sign(hopEvent({ pubkey: pk, createdAt: base + 1_040, genesisId: spawn.id, previousId: 'ee'.repeat(32), c: hex(at(4n)), to: at(5n), plane: home.plane }))
+  const spawn2 = finalizeEvent(spawnTemplate(pk, base + 2_000), sk) as NostrEvent
+  const hopB = sign(hopEvent({ pubkey: pk, createdAt: base + 2_010, genesisId: spawn2.id, previousId: spawn2.id, c: pk, to: at(3n), plane: home.plane }))
+  return { base, signer: sign, hex, pk, home: { x: home.x, y: home.y, z: home.z }, plane: home.plane, at, spawn, hop1, stray, later, branch, afterHole, spawn2, hopB }
 }
 
 const person = (pk: string) => usePresence.getState().people[pk]
@@ -119,11 +125,11 @@ describe('a skull where a chain broke', () => {
   })
 
   it('a fork: the skull stands at the step both branches name, and says so', async () => {
-    const n = neighbor()
+    const n = neighbor(FORK_ERA)
     useCyberspace.setState({ position: n.home })
     const sign = n.signer
-    const a = sign(hopEvent({ pubkey: n.pk, createdAt: 1_020, genesisId: n.spawn.id, previousId: n.hop1.id, c: n.hex(n.at(1n)), to: n.at(2n), plane: n.plane }))
-    const b = sign(hopEvent({ pubkey: n.pk, createdAt: 1_025, genesisId: n.spawn.id, previousId: n.hop1.id, c: n.hex(n.at(1n)), to: n.at(3n), plane: n.plane }))
+    const a = sign(hopEvent({ pubkey: n.pk, createdAt: n.base + 1_020, genesisId: n.spawn.id, previousId: n.hop1.id, c: n.hex(n.at(1n)), to: n.at(2n), plane: n.plane }))
+    const b = sign(hopEvent({ pubkey: n.pk, createdAt: n.base + 1_025, genesisId: n.spawn.id, previousId: n.hop1.id, c: n.hex(n.at(1n)), to: n.at(3n), plane: n.plane }))
     onRelays.set(n.pk, [n.spawn, n.hop1, a, b])
     usePresence.getState().ingest(a)
     usePresence.getState().ingest(b)
@@ -224,6 +230,65 @@ describe('a skull where a chain broke', () => {
     usePresence.getState().ingest(v.hop1)
     await headPassed()
     await drainChainChecks()
+    expect(skulls()).toEqual([])
+  })
+  it("a proof in a form the relay's rules reject, not a later rule's: a move its proof does not hold", async () => {
+    const n = neighbor()
+    useCyberspace.setState({ position: n.home })
+    // A hop with only half of the new proof (5.11): rejected for its form, and that rule was there when it was signed.
+    const half = hopEvent({ pubkey: n.pk, createdAt: 1_020, genesisId: n.spawn.id, previousId: n.hop1.id, c: n.hex(n.at(1n)), to: n.at(2n), plane: n.plane })
+    const partial = n.signer({ ...half, tags: half.tags.filter((t) => t[0] !== 'mp') })
+    onRelays.set(n.pk, [n.spawn, n.hop1, partial])
+    usePresence.getState().ingest(partial)
+    await headPassed()
+    await drainChainChecks()
+    expect(person(n.pk)).toMatchObject({ frozen: true })
+    expect(skulls()).toEqual([expect.objectContaining({ spawnId: n.spawn.id, position: n.at(1n), why: 'proof' })])
+  })
+
+  it('a chain stopped only by a rule that came after the move was signed leaves none, though it goes home', async () => {
+    const n = neighbor()
+    useCyberspace.setState({ position: n.home })
+    // A version 1 sidestep (no mn), signed long before those stopped counting on 2026-09-07: the notice apologizes.
+    const old = n.signer(actionEvent({ pubkey: n.pk, createdAt: 1_020, genesisId: n.spawn.id, previousId: n.hop1.id, name: 'sidestep', c: n.hex(n.at(1n)), C: n.at(2n), plane: n.plane, tags: [['proof', '0'.repeat(64)], ['mr', ['1', '2', '3'].map((d) => d.repeat(64)).join(':')], ['mp', '00:00:00'], ['hx', '1'], ['hy', '1'], ['hz', '1']] }))
+    onRelays.set(n.pk, [n.spawn, n.hop1, old])
+    usePresence.getState().ingest(old)
+    await headPassed()
+    await drainChainChecks()
+    expect(person(n.pk)).toMatchObject({ position: n.home, frozen: true })
+    expect(cachedVerdict(n.pk, old.id)).toMatchObject({ frozen: true, laterRule: true })
+    expect(skulls()).toEqual([])
+  })
+
+  it("a fork's verdict names the shared step, not either branch, read at the shared step itself too", async () => {
+    const n = neighbor(FORK_ERA)
+    useCyberspace.setState({ position: n.home })
+    const sign = n.signer
+    const a = sign(hopEvent({ pubkey: n.pk, createdAt: n.base + 1_020, genesisId: n.spawn.id, previousId: n.hop1.id, c: n.hex(n.at(1n)), to: n.at(2n), plane: n.plane }))
+    const b = sign(hopEvent({ pubkey: n.pk, createdAt: n.base + 1_025, genesisId: n.spawn.id, previousId: n.hop1.id, c: n.hex(n.at(1n)), to: n.at(3n), plane: n.plane }))
+    onRelays.set(n.pk, [n.spawn, n.hop1, a, b])
+    // Seen at the shared step: its action is in the rows, so the verdict comes from the rows' path.
+    usePresence.getState().ingest(n.hop1)
+    await headPassed()
+    await drainChainChecks()
+    const v = cachedVerdict(n.pk, n.hop1.id)
+    expect(v).toMatchObject({ frozen: true, why: 'fork' })
+    expect(v?.brokeAt?.position).toEqual(n.at(1n))
+    expect(v?.laterRule).toBeUndefined()
+    expect(skulls()).toEqual([expect.objectContaining({ position: n.at(1n), why: 'fork' })])
+  })
+  it('a fork made before the fork rule took effect is a later rule\'s: none', async () => {
+    const n = neighbor()
+    useCyberspace.setState({ position: n.home })
+    const sign = n.signer
+    const a = sign(hopEvent({ pubkey: n.pk, createdAt: 1_020, genesisId: n.spawn.id, previousId: n.hop1.id, c: n.hex(n.at(1n)), to: n.at(2n), plane: n.plane }))
+    const b = sign(hopEvent({ pubkey: n.pk, createdAt: 1_025, genesisId: n.spawn.id, previousId: n.hop1.id, c: n.hex(n.at(1n)), to: n.at(3n), plane: n.plane }))
+    onRelays.set(n.pk, [n.spawn, n.hop1, a, b])
+    usePresence.getState().ingest(a)
+    usePresence.getState().ingest(b)
+    await headPassed()
+    await drainChainChecks()
+    expect(person(n.pk)).toMatchObject({ position: n.home, frozen: true })
     expect(skulls()).toEqual([])
   })
 })

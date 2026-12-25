@@ -3,29 +3,25 @@
  * 12-25): who, when the break was found, why in plain words, where it stands and how long it has left. VIEW SKULL looks
  * at it; PERSON opens their card. No codes, no rule names.
  *
- * Your own chain leaves one too, when it stops (useOwnSkull): where it last held, or for a fork the step both branches
- * share. The broken chain notice says where others see it, with a VIEW of it (OwnSkullLine; ruling 2).
+ * Your own chain leaves one too, when it stops (hud/ownSkull.tsx, kept light so the broken chain notice can say where
+ * others see it, with a VIEW of it).
  */
 
 import { useEffect, type CSSProperties } from 'react'
 import { Eye, Skull, UserRound } from 'lucide-react'
-import type { Plane } from 'cyberspace-core'
 import { ModalClose } from './ui/ModalClose'
 import { CopyValue } from './ui/CopyValue'
 import { useEscape } from '../hooks/useEscape'
 import { useProfile } from '../hooks/useProfile'
-import { useChainStop } from '../hooks/useChainStop'
 import { useCyberspace } from '../store/useCyberspace'
 import { usePersonCard } from '../store/usePersonCard'
 import { useTerrain } from '../store/useTerrain'
 import { formatAgo, formatStamp } from '../lib/time'
 import { shortAxis } from '../lib/viewAt'
 import { shortNpub, looksLikeNpub } from '../lib/nameLabel'
-import { SKULL_FADE_MS, addSkull, closeSkull, skullWhyWords, useChainSkulls, type ChainSkull } from '../lib/chainSkulls'
-import type { ChainStop } from '../lib/chainStop'
-import type { ActionEvent } from '../lib/events'
+import { SKULL_FADE_MS, closeSkull, skullWhyWords, useChainSkulls, type ChainSkull } from '../lib/chainSkulls'
 import type { Position } from '../lib/space'
-import type { BreakWhy } from '../lib/neighborChains'
+import { useOwnSkull, viewSkullAt } from './ownSkull'
 
 const place = (p: Position): string => `${shortAxis(p.x)}, ${shortAxis(p.y)}, ${shortAxis(p.z)}`
 
@@ -37,10 +33,10 @@ export function fadesWords(at: number, now: number = Date.now()): string {
   return h < 1 ? 'In under an hour' : `In about ${h} h`
 }
 
-/** Look at a skull, from its card or the notice. */
+/** Look at a skull from its card: the terrain sheet out of the way, framed close enough to read (ownSkull.tsx viewSkullAt). */
 export function viewSkull(skull: Pick<ChainSkull, 'position' | 'plane'>): void {
   if (useTerrain.getState().sheet) useTerrain.getState().setSheet(false)
-  useCyberspace.getState().viewAt(skull.position, skull.plane, 'SKULL', 0)
+  viewSkullAt(skull)
   closeSkull()
 }
 
@@ -101,57 +97,6 @@ function SkullCard({ skull }: { skull: ChainSkull }): JSX.Element {
       onView={() => viewSkull(skull)}
       onPerson={() => { closeSkull(); usePersonCard.getState().open(skull.pubkey) }}
     />
-  )
-}
-
-/** Where your own chain's skull stands, from where it stops: null for a chain that stands, or a tall hop the relay leaves unchecked. */
-export function ownSkullOf(stop: ChainStop | null | undefined, actions: ActionEvent[], pubkey: string, now: number): ChainSkull | null {
-  if (!stop || actions.length === 0 || !pubkey) return null
-  const spawn = actions[0]
-  let at: Pick<ActionEvent, 'position' | 'plane'>
-  let why: BreakWhy
-  if (stop.source === 'rules') {
-    const fork = stop.broken.action.fork
-    if (fork) {
-      // Every row of a forked chain is drawn at the spawn: where the shared step claimed to be is its `declared` place.
-      const shared = actions.find((a) => a.id === fork.previousId) ?? actions[actions.length - 1]
-      at = shared.declared ?? shared
-      why = 'fork'
-    } else {
-      at = stop.broken.lastValid ?? spawn
-      why = 'step'
-    }
-  } else {
-    if (stop.stop.kind !== 'broken') return null
-    at = stop.stop.lastValid ?? spawn
-    why = stop.stop.rule === 'chain-rule' ? 'step' : 'proof'
-  }
-  return { spawnId: spawn.id, pubkey, position: at.position, plane: at.plane as Plane, at: now, why }
-}
-
-/** Your own chain's skull, left once when it stops: the first time it is seen to, so its day runs from then. */
-export function useOwnSkull(): ChainSkull | null {
-  const stop = useChainStop()
-  const pubkey = useCyberspace((s) => s.identity.pubkey)
-  const events = useCyberspace((s) => s.events)
-  const spawnId = useCyberspace.getState().actions()[0]?.id
-  const kept = useChainSkulls((s) => (spawnId ? s.skulls[spawnId] : undefined))
-  useEffect(() => {
-    const skull = ownSkullOf(stop, useCyberspace.getState().actions(), pubkey, Date.now())
-    if (skull) addSkull(skull)
-  }, [stop, pubkey, events])
-  return kept && kept.pubkey === pubkey ? kept : null
-}
-
-/** The one line on your own broken chain's notice: where others see your skull, and a VIEW of it (ruling 2). */
-export function OwnSkullLine({ onView }: { onView?: () => void }): JSX.Element | null {
-  const skull = useOwnSkull()
-  if (!skull) return null
-  return (
-    <p className="brokenchain__line skullline">
-      <span><b>Your skull:</b> others see one at {place(skull.position)}, where your chain last held. It fades in a day.</span>
-      <button type="button" className="tag tag--tap" onClick={() => { onView?.(); viewSkull(skull) }}><Eye size={11} strokeWidth={2.25} aria-hidden />VIEW SKULL</button>
-    </p>
   )
 }
 

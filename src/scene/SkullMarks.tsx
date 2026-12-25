@@ -26,10 +26,10 @@ import { ADDITIVE_OFF_FACES } from './shardFaces'
 import { TAP_PX, starShareAt, starShownNext } from '../lib/starMark'
 import { openSkull, skullShare, useChainSkulls, type ChainSkull } from '../lib/chainSkulls'
 
-/** How wide a skull stands, in gibsons, at every zoom. */
-export const SKULL_GIBSONS = 2
-/** How far over the cell it stands, centre to centre, in gibsons: clear of the cell's top, so the cursor on that cell, as VIEW SKULL puts it, never hides it. */
-export const SKULL_LIFT_GIBSONS = 2.4
+/** How wide a skull stands, in gibsons, at every zoom: about 60 px tall on a phone at VIEW SKULL's framing (hud/ownSkull.tsx SKULL_VIEW_DISTANCE; look review of #1582). */
+export const SKULL_GIBSONS = 3
+/** How far over the cell it stands, centre to centre, in gibsons: its own half and clear of the cursor's ring on that cell, as VIEW SKULL puts and frames it (look review of #1582). */
+export const SKULL_LIFT_GIBSONS = 3.4
 /** The skull's light: a pale hologram cyan. */
 export const SKULL_LIGHT = '#9ef7ff'
 const SKULL_REACH = GRID_RADIUS * 8

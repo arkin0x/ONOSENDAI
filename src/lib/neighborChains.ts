@@ -50,6 +50,7 @@ import { countsThrough, v1HopListNow, whenV1HopList } from './chainStop'
 import { moveSize, proofFailureOf, proveChain, resetChainProofs, type ProofItem } from './chainProofs'
 import { actionLink, buildChain, newestSpawn, type ActionEvent, type NostrEvent, type Placed } from './events'
 import { headClaimOf } from './headCheck'
+import { stopIsLaterRule } from './chainBreak'
 
 export interface ChainVerdict {
   /** The newest action the chain was read at. */
@@ -64,6 +65,8 @@ export interface ChainVerdict {
   why?: BreakWhy
   /** Where it broke, when that is not `stand`: a fork's last step before it parts (`stand` is then its spawn). */
   brokeAt?: Placed
+  /** It stopped only by a rule that took effect after the action was signed (lib/chainBreak.ts stopIsLaterRule): no skull. */
+  laterRule?: boolean
 }
 
 /** Why a chain stopped: a fork, a proof that does not hold (its work, or a form the relay's rules reject), or a step that does not follow. */
@@ -144,10 +147,7 @@ export async function readChain(pubkey: string, actionId: string, onProofBreak?:
     const ev = events.find((e) => e.id === actionId)
     if (!chain[0]?.fork || !ev || actionLink(ev)?.genesisId !== chain[0].id) return null
     const home = chain[0]
-    // The walk stops where the chain parts: its last row is the last step both branches share, drawn at the spawn like
-    // every row of a dead chain, so where it claimed to be is its `declared` place.
-    const shared = chain[chain.length - 1]
-    const v: ChainVerdict = { actionId, spawnId: home.id, stand: placeOf(home), frozen: true, why: 'fork', brokeAt: shared.declared ?? placeOf(shared) }
+    const v: ChainVerdict = { actionId, spawnId: home.id, stand: placeOf(home), frozen: true, ...forkBreak(chain) }
     keep(verdicts, pubkey, v)
     return v
   }
@@ -165,8 +165,16 @@ export async function readChain(pubkey: string, actionId: string, onProofBreak?:
     stand: placeOf(shown),
     frozen: at >= end,
   }
-  // A proof the relay's rules reject is a proof that does not hold; its chain rule and every structural break are a step that does not follow.
-  if (v.frozen) v.why = stop && at >= stop.index && stop.rule !== 'chain-rule' ? 'proof' : 'step'
+  if (v.frozen) {
+    if (chain[0].fork) Object.assign(v, forkBreak(chain))
+    else {
+      const byRelay = stop !== null && at >= stop.index ? stop : null
+      // A proof the relay's rules reject is a proof that does not hold; its chain rule and every structural break are a step that does not follow.
+      v.why = byRelay && byRelay.rule !== 'chain-rule' ? 'proof' : 'step'
+      const later = byRelay ? stopIsLaterRule({ source: 'relay', stop: byRelay }) : chain[end] !== undefined && stopIsLaterRule({ source: 'rules', action: chain[end] })
+      if (later) v.laterRule = true
+    }
+  }
   if (!v.frozen) {
     // A step whose work was already found to fail, at or before this action: frozen at the step before it.
     const failed = proofFailureOf(pubkey, v.spawnId)
@@ -180,6 +188,16 @@ export async function readChain(pubkey: string, actionId: string, onProofBreak?:
   keep(verdicts, pubkey, v)
   if (!v.frozen && onProofBreak) void checkProofs(pubkey, v, chain, events, at, onProofBreak)
   return v
+}
+
+/**
+ * A fork's reason and place: the walk stops where the chain parts, so its last row is the last step both branches
+ * share. Every row of a dead chain is drawn at the spawn, so where that step claimed to be is its `declared` place. A
+ * fork made before the fork rule took effect (its spawn row's breakSince) is a later rule's.
+ */
+function forkBreak(chain: ActionEvent[]): Pick<ChainVerdict, 'why' | 'brokeAt' | 'laterRule'> {
+  const shared = chain[chain.length - 1]
+  return { why: 'fork', brokeAt: shared.declared ?? placeOf(shared), ...(stopIsLaterRule({ source: 'rules', action: chain[0] }) ? { laterRule: true } : {}) }
 }
 
 function placeOf(a: ActionEvent): Placed {

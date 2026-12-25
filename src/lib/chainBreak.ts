@@ -134,6 +134,17 @@ export function relayStopWords(stop: Pick<RelayStop, 'kind' | 'rule' | 'action' 
   return { title: `Your chain stops at ${day}`, chip: `CHAIN STOPS AT ${day}`, chipMeta: 'TAP FOR WHY AND RESPAWN', why, sorry, respawnPlace: 'where your chain stops' }
 }
 
+/**
+ * Whether a stop comes only from a rule that took effect after the action was signed: every case the notice
+ * apologizes for (breakCause, and a version 1 sidestep signed before V1_SIDESTEP_CUTOFF). Such a chain leaves no skull
+ * (coordinator's ruling of 12-25 on #1582): a skull means the chain itself failed.
+ */
+export function stopIsLaterRule(stop: { source: 'rules'; action: Pick<ActionEvent, 'breakSince' | 'breakBug' | 'createdAt'> } | { source: 'relay'; stop: Pick<RelayStop, 'rule' | 'action'> }): boolean {
+  if (stop.source === 'rules') return breakCause(stop.action) !== null
+  if (stop.stop.rule === 'v1-sidestep' && stop.stop.action.createdAt < V1_SIDESTEP_CUTOFF) return true
+  return breakCause(stop.stop.action) !== null
+}
+
 /** What a spectator is told about the chain they watch stopping (SpectateBar): neutral, the day only, never a respawn, which is not theirs to do. */
 export function spectatedStopWords(stop: ChainStop): { text: string; title: string } {
   if (stop.source === 'rules' && stop.broken.action.fork) return { text: 'CHAIN FORKED', title: 'Two actions on this chain name the same action before them, so none of it counts.' }

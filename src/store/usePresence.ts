@@ -652,10 +652,11 @@ function applyVerdict(pubkey: string, v: ChainVerdict): void {
 
 /**
  * A skull where their chain broke (lib/chainSkulls.ts; owner's D7): where it last held, or a fork's last shared step.
- * Only for someone whose newest action passed its own check, so fresh keys posting junk never leave any.
+ * Only for someone whose newest action passed its own check, so fresh keys posting junk never leave any; and never for a
+ * chain stopped only by a rule that came after the action was signed (coordinator's ruling of 12-25 on #1582).
  */
 function leaveSkull(person: Person, v: ChainVerdict): void {
-  if (person.head !== 'pass') return
+  if (person.head !== 'pass' || v.laterRule) return
   const at = v.brokeAt ?? v.stand
   addSkull({ spawnId: v.spawnId, pubkey: person.pubkey, position: at.position, plane: at.plane, at: Date.now(), why: v.why ?? 'step' })
 }

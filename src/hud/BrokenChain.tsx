@@ -17,7 +17,7 @@
  *   leaving an "End of Chain" entry in RECENT at the last valid position
  *   (store respawnFromBrokenChain).
  *
- * In the modal the notice also says where others see your skull, with a VIEW of it (hud/SkullCard.tsx OwnSkullLine;
+ * In the modal the notice also says where others see your skull, with a VIEW of it (hud/ownSkull.tsx OwnSkullLine;
  * ruling 2 of 12-25).
  *
  * Three pieces: BrokenChainNotice, the notice itself, in the Proof chain
@@ -40,7 +40,7 @@
 
 import { Fragment, useEffect, useState } from 'react'
 import { Gauge, TriangleAlert } from 'lucide-react'
-import { OwnSkullLine } from './SkullCard'
+import { OwnSkullLine } from './ownSkull'
 import { actionLabel, type ActionEvent, type firstBreak } from '../lib/events'
 import { apologyFor, apologyHeading, breakCause, brokenWords, endOfChainLabel, relayStopWords, stopDay } from '../lib/chainBreak'
 import type { RelayStop } from '../lib/relayPlacement'

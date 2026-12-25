@@ -9,7 +9,8 @@ import { describe, expect, it, vi } from 'vitest'
 ;(globalThis as { window?: unknown }).window ??= globalThis
 import { createElement } from 'react'
 import { mount, textOf } from '../../test/elementRoot'
-import { SkullCardView, fadesWords, ownSkullOf } from '../SkullCard'
+import { SkullCardView, fadesWords } from '../SkullCard'
+import { ownSkullOf } from '../ownSkull'
 import { SKULL_FADE_MS, type ChainSkull } from '../../lib/chainSkulls'
 import type { ActionEvent } from '../../lib/events'
 import type { ChainStop } from '../../lib/chainStop'
@@ -74,8 +75,18 @@ describe('your own skull', () => {
   })
 
   it('a proof the relay rejects: at the step before it, as a proof that does not hold', () => {
-    const stop = { source: 'relay', stop: { index: 2, action: hop2, lastValid: hop1, kind: 'broken', rule: 'v1-sidestep' } } as unknown as ChainStop
-    expect(ownSkullOf(stop, [spawn, hop1, hop2], PK, T)).toMatchObject({ position: hop1.position, why: 'proof' })
+    const late = act('h2', 2n, { createdAt: 1_800_000_000 } as Partial<ActionEvent>)
+    const stop = { source: 'relay', stop: { index: 2, action: late, lastValid: hop1, kind: 'broken', rule: 'v1-sidestep' } } as unknown as ChainStop
+    expect(ownSkullOf(stop, [spawn, hop1, late], PK, T)).toMatchObject({ position: hop1.position, why: 'proof' })
+  })
+
+  it('none for a stop only a later rule makes: an old version 1 sidestep, or a break the notice apologizes for', () => {
+    const oldStep = act('h2', 2n, { createdAt: 1_000 } as Partial<ActionEvent>)
+    const relay = { source: 'relay', stop: { index: 2, action: oldStep, lastValid: hop1, kind: 'broken', rule: 'v1-sidestep' } } as unknown as ChainStop
+    expect(ownSkullOf(relay, [spawn, hop1, oldStep], PK, T)).toBeNull()
+    const ruled = act('h2', 2n, { createdAt: 1_000, breakSince: { effectiveAt: 2_000 } } as unknown as Partial<ActionEvent>)
+    const rules = { source: 'rules', broken: { index: 2, action: ruled, lastValid: hop1 } } as unknown as ChainStop
+    expect(ownSkullOf(rules, [spawn, hop1, ruled], PK, T)).toBeNull()
   })
 
   it('none for a chain that stands, a tall hop, or no key', () => {

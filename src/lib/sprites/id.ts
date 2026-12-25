@@ -24,6 +24,7 @@ import { CLASS_MAX, CLASS_MIN, HOME_BITS, LANES, V_CLASS } from './constants'
 import { residentOf, type KReader, type Sprite } from './resident'
 import { isCurrent, travellerOf } from './traveller'
 import { isSeason, visitorOf } from './visitor'
+import { isSwarmId, swarmOfId } from './landfallSwarm'
 
 /** A valid id taken apart: class, base and plane, and a traveller's lane (absent for a resident). */
 export interface SpriteRef {
@@ -63,6 +64,7 @@ export function parseSpriteId(text: string): SpriteRef | null {
 
 /** The sprite a text id names, or null: invalid, or a valid id of an empty home (a reader says so, rather than drawing anything). */
 export function spriteOfId(text: string, k?: KReader): Sprite | null {
+  if (isSwarmId(text)) return swarmOfId(text, k)
   const ref = parseSpriteId(text)
   if (!ref) return null
   if (ref.visit !== undefined) return visitorOf(ref.lane as number, ref.visit, ref.bx, ref.by, ref.bz, ref.plane, k)

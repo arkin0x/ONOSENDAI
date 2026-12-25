@@ -18,7 +18,7 @@
 
 import type { Plane } from 'cyberspace-core'
 import type { Position } from '../space'
-import { FAMILIES, LAG, SIDES } from './constants'
+import { FAMILIES, LAG, SIDES, SWARM_SIGHT } from './constants'
 import { ease } from './fixed'
 import { findGlide, glideF, MtpBook, type BlockHash, type HeaderTime } from './motion'
 import { viewBoxes, type RegionBox } from './near'
@@ -27,6 +27,8 @@ import { computeSprites, computeTravellers } from './client'
 import type { SpritesRequest, SpritesResponse, TravellersRequest, TravellersResponse } from './job'
 import type { Traveller } from './traveller'
 import { TravellerEngine } from './travellerEngine'
+import { LandfallPlaces, newestLandfall, swarmOf, type Swarm } from './landfallSwarm'
+import { landfallXyzApprox } from '../hyperspace/landfall'
 
 /** The block data sprites read: the clock height (DECK-0008 §4.1) and verified header times and hashes. */
 export interface SpriteBlocks {
@@ -38,6 +40,10 @@ export interface SpriteBlocks {
   version(): number
   /** Ask for these heights' headers (they come in later, raising the version). */
   want(heights: number[]): void
+  /** Whether a block is a landfall (seeds/headerBook.ts landfall), undefined while not known: where the landfall swarm is. None: no swarm. */
+  landfall?(height: number): boolean | undefined
+  /** Ask whether these blocks are landfalls (they come in later). */
+  wantLandfalls?(heights: number[]): void
 }
 
 /** What a view looks at: the gibson at its centre, its plane, and how many gibsons wide it is. */
@@ -111,6 +117,11 @@ type Compute = (req: Omit<SpritesRequest, 'id' | 'type'>) => Promise<SpritesResp
 type ComputeTravellers = (req: Omit<TravellersRequest, 'id' | 'type'>) => Promise<TravellersResponse | null>
 const NOBODY: readonly Traveller[] = []
 const NO_RESIDENTS: readonly Resident[] = []
+const NO_SWARMS: readonly Swarm[] = []
+/** How long a swarm that has left its landfall stays in the frame, not to be seen, so it goes out rather than vanishing. */
+export const SWARM_LEAVE_MS = 4000
+/** Past this many gibsons on an axis by the landfall's float place (about a metre off, 2^33 gibsons), no swarm is near: its exact place is not worked out. */
+const SWARM_FAR = 2n ** 36n
 
 export class SpriteEngine {
   private at: Position | null = null
@@ -135,6 +146,14 @@ export class SpriteEngine {
   private shownTravellers: readonly Traveller[] = NOBODY
   /** Each slot's home base less the view's `at`, gibsons, x y z per slot. */
   private offsets = new Float64Array(0)
+  /** The landfall swarm (landfallSwarm.ts): the one at the newest landfall, one that has just left it, and those in the frame. */
+  private places = new LandfallPlaces()
+  private swarm: Swarm | null = null
+  /** The landfall the swarm was last worked out for, near or not; -1 to work it out again (the view moved while it was far). */
+  private swarmHeight = -1
+  private leaving: { s: Swarm; until: number } | null = null
+  private shownSwarms: readonly Swarm[] = NO_SWARMS
+  private swarmShow: number[] = []
 
   /**
    * One request at the worker at a time: its region set (the key string itself), lowest height and clock. A request
@@ -176,6 +195,8 @@ export class SpriteEngine {
     this.near = view.near ?? 0
     this.reachT = view.travellers ?? 0
     this.travellers.setView(this.at, view.plane, this.reachT)
+    // Far from the swarm's landfall when it was last looked at: looked at again from here.
+    if (this.swarm === null) this.swarmHeight = -1
     this.boxes = viewBoxes(this.at, view.width, this.range, this.near)
     this.boxesKey = `${view.plane}|${this.boxes.map((b) => `${b.n}:${b.x0},${b.y0},${b.z0},${b.nx},${b.ny},${b.nz}`).join('|')}`
     this.placeOffsets()
@@ -223,7 +244,8 @@ export class SpriteEngine {
     }
     const residents = g ? this.residents : NO_RESIDENTS
     const travellers = travelling ? this.travellers.list : NOBODY
-    if (residents !== this.shownResidents || travellers !== this.shownTravellers) this.fill(residents, travellers)
+    const swarms = clock !== null && this.g ? this.swarmsAt(this.g.k, wallMs) : NO_SWARMS
+    if (residents !== this.shownResidents || travellers !== this.shownTravellers || swarms !== this.shownSwarms) this.fill(residents, travellers, swarms)
     const out = this.out
     const n = residents.length
     const off = this.offsets
@@ -257,10 +279,56 @@ export class SpriteEngine {
       }
       show[n + i] = t.show[i]
     }
-    out.count = n + travellers.length
+    const m = n + travellers.length
+    for (let i = 0; i < swarms.length; i++) {
+      const o = (m + i) * 3
+      for (let a = 0; a < 3; a++) { units[o + a] = 0; drawn[o + a] = 0; centre[o + a] = off[o + a] }
+      show[m + i] = this.swarmShow[i]
+    }
+    out.count = m + swarms.length
     out.block = block
     out.state = state
     return out
+  }
+
+  /**
+   * The landfall swarm in the frame at sprite clock block `k`: the one at the newest landfall at or below it, and one
+   * that has just left its landfall (not to be seen, so it goes out), each only near the view. The same array while
+   * nothing changed, so the frame's slots are filled again only when it does. None off dataspace or without landfalls.
+   */
+  private swarmsAt(k: number, wallMs: number): readonly Swarm[] {
+    const landfall = this.blocks.landfall
+    const at = this.at
+    if (!landfall || !at || this.plane !== 0) return NO_SWARMS
+    const r = newestLandfall(k, landfall)
+    if (r && 'missing' in r) this.blocks.wantLandfalls?.(r.missing)
+    else if (r && this.swarmHeight !== r.height) {
+      const hash = this.blocks.hash(r.height)
+      if (hash === undefined) this.ask(r.height)
+      else {
+        const rough = landfallXyzApprox(hash)
+        const far = (a: bigint, b: bigint): boolean => (a > b ? a - b : b - a) > SWARM_FAR
+        // Far from every landfall (nearly always): nothing to work out, and nothing to draw.
+        const next = far(rough.x, at.x) || far(rough.y, at.y) || far(rough.z, at.z) ? null : swarmOf(this.places.coord(hash), r.height)
+        if (this.swarm && (next === null || next.id !== this.swarm.id)) this.leaving = { s: this.swarm, until: wallMs + SWARM_LEAVE_MS }
+        this.swarm = next
+        this.swarmHeight = r.height
+      }
+    }
+    if (this.leaving && wallMs >= this.leaving.until) this.leaving = null
+    const near = (s: Swarm): boolean => {
+      const reach = BigInt(SWARM_SIGHT + Math.ceil(this.width))
+      const d = (a: bigint, b: bigint): bigint => (a > b ? a - b : b - a)
+      return d(s.bx, at.x) <= reach && d(s.by, at.y) <= reach && d(s.bz, at.z) <= reach
+    }
+    const list: Swarm[] = []
+    const shows: number[] = []
+    if (this.swarm && near(this.swarm)) { list.push(this.swarm); shows.push(1) }
+    if (this.leaving && near(this.leaving.s)) { list.push(this.leaving.s); shows.push(0) }
+    const was = this.shownSwarms
+    if (list.length === was.length && list.every((s, i) => s === was[i]) && shows.every((v, i) => v === this.swarmShow[i])) return was
+    this.swarmShow = shows
+    return list.length === 0 ? NO_SWARMS : list
   }
 
   /** Ask the worker for the region set's residents and their targets from `lo` to the clock. */
@@ -327,13 +395,14 @@ export class SpriteEngine {
   }
 
   /** Who the frame's slots are from now, and their fixed fields, the arrays grown if need be: once per worker answer. */
-  private fill(residents: readonly Resident[], travellers: readonly Traveller[]): void {
+  private fill(residents: readonly Resident[], travellers: readonly Traveller[], swarms: readonly Swarm[] = NO_SWARMS): void {
     this.shownResidents = residents
     this.shownTravellers = travellers
-    const n = residents.length + travellers.length
+    this.shownSwarms = swarms
+    const n = residents.length + travellers.length + swarms.length
     if (this.out.rho.length < n) this.out = emptyFrame(Math.max(n, this.out.rho.length * 2, 16))
     const out = this.out
-    out.sprites = [...residents, ...travellers]
+    out.sprites = [...residents, ...travellers, ...swarms]
     for (let i = 0; i < n; i++) {
       const s = out.sprites[i]
       out.rho[i] = rhoOf(s)

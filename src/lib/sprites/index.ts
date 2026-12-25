@@ -52,5 +52,5 @@ export function spritesNear(view: SpriteView, wallMs?: number): SpriteFrame {
  */
 export function spriteDetailNow(id: string, at: SpriteFrom | null, wallMs?: number): SpriteDetail | null {
   const b = pageBlocks()
-  return spriteDetail(id, at, { wallMs: wallMs ?? Math.floor(worldNow() * 1000), clock: b.clock(), time: b.time, hash: b.hash })
+  return spriteDetail(id, at, { wallMs: wallMs ?? Math.floor(worldNow() * 1000), clock: b.clock(), time: b.time, hash: b.hash, landfall: b.landfall })
 }

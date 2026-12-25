@@ -26,6 +26,7 @@ import { spriteOfId } from './id'
 import { homeAt, positionAt, targetAt, targetWork, type BlockHash, type HeaderTime, type Units } from './motion'
 import { rhoOf, type KReader, type Sprite } from './resident'
 import { sightCheck } from './sight'
+import { swarmStateAt } from './landfallSwarm'
 
 /** Where the reader stands. */
 export interface SpriteFrom {
@@ -42,6 +43,15 @@ export interface SpriteDetailCtx {
   time: HeaderTime
   hash: BlockHash
   k?: KReader
+  /** Whether a block is a landfall (seeds/headerBook.ts landfall), for a landfall swarm's card; none known when absent. */
+  landfall?: (height: number) => boolean | undefined
+}
+
+/** A landfall swarm's landfall (landfallSwarm.ts): its block, and whether the swarm is there at the reader's clock. */
+export interface SpriteLandfall {
+  height: number
+  /** 'before' its block, 'here', 'left' once a newer landfall came; null while the clock or a block between is not known. */
+  state: 'before' | 'here' | 'left' | null
 }
 
 /** A sprite's centre at one moment (§5.4 to §5.6). */
@@ -109,6 +119,8 @@ export interface SpriteDetail {
   family: SpriteFamily
   /** A visitor's season, or null for any other sprite. */
   season: SpriteSeason | null
+  /** A landfall swarm's landfall; null for any other sprite. */
+  landfall: SpriteLandfall | null
   /** Whether it stays, or rides a current. */
   kind: Sprite['kind']
   /** The lane of its current, or null for a resident. */
@@ -160,7 +172,7 @@ export interface SpriteDetail {
   step: SpriteStep | null
 }
 
-const FAMILY_NAME: Record<SpriteFamily, string> = { drifter: 'Drifter', nebula: 'Nebula flock', core: 'Core sprite', visitor: 'Visitor' }
+const FAMILY_NAME: Record<SpriteFamily, string> = { drifter: 'Drifter', nebula: 'Nebula flock', core: 'Core sprite', visitor: 'Visitor', swarm: 'Swarm' }
 const GROUND_NAME: readonly string[] = ['ordinary ground', 'ordinary ground', 'ordinary ground', 'ordinary ground', 'ordinary ground', 'a faint nebula', 'a soft nebula', 'a bright nebula', 'a nebula core']
 
 /** The family's name (§3.5): Drifter, Nebula flock, Core sprite, Visitor. */
@@ -208,8 +220,9 @@ export function spriteDetail(id: string, at: SpriteFrom | null, ctx: SpriteDetai
   const s = spriteOfId(id, ctx.k)
   if (!s) return null
   const travels = s.kind === 'traveller'
-  const homeSide = 2 ** (travels ? HOME_BITS : s.n)
-  const half = BigInt(homeSide / 2)
+  // A landfall swarm's home is its landfall's one gibson.
+  const homeSide = s.kind === 'swarm' ? 1 : 2 ** (travels ? HOME_BITS : s.n)
+  const half = s.kind === 'swarm' ? 0n : BigInt(homeSide / 2)
   const habitat = (travels ? T_HABITAT : HABITAT)[s.hardness]
   const visit = s.kind === 'traveller' ? s.visit : undefined
   const p = ctx.clock === null ? null : positionAt(s, ctx.wallMs, ctx.clock, ctx.time, ctx.hash, ctx.k)
@@ -221,19 +234,22 @@ export function spriteDetail(id: string, at: SpriteFrom | null, ctx: SpriteDetai
   if (p) {
     const g = gibsonOf(s, p.P)
     now = { state: p.hold ? 'hold' : 'glide', block: p.k, units: [p.P[0], p.P[1], p.P[2]], at: g, along: p.e16 / 65536, outside: [g.x, g.y, g.z].some((v) => v < 0n || v > AXIS_MAX) }
-    const h = s.kind === 'traveller' ? s.home : homeAt(s, p.k)
+    const h: Units = s.kind === 'traveller' ? s.home : s.kind === 'swarm' ? [0, 0, 0] : homeAt(s, p.k)
     home = { block: p.k, units: h, at: gibsonOf(s, h) }
     const hash = ctx.hash(p.k)
     if (hash !== undefined) {
-      const w = s.kind === 'traveller' ? { T: targetAt(s, p.k, hash), step: currentStep(s.n, s.lane, hash), chosen: 0 } : targetWork(s, p.k, hash, ctx.k)
+      const w = s.kind === 'traveller' ? { T: targetAt(s, p.k, hash), step: currentStep(s.n, s.lane, hash), chosen: 0 } : s.kind === 'swarm' ? { T: [0, 0, 0] as Units, step: new Uint8Array(0), chosen: 0 } : targetWork(s, p.k, hash, ctx.k)
       step = { block: p.k, hash, digest: bytesToHex(w.step), chosen: w.chosen, target: w.T, at: gibsonOf(s, w.T) }
     }
     if (at && at.plane === s.plane && !now.outside) {
       const c = now.at
       const dx = abs(at.position.x - c.x), dy = abs(at.position.y - c.y), dz = abs(at.position.z - c.z)
-      away = { gibsons: dx > dy ? (dx > dz ? dx : dz) : dy > dz ? dy : dz, inSight: hereAt(s, p.k) && sightCheck(s, p.P, at.position, at.plane).inSight }
+      away = { gibsons: dx > dy ? (dx > dz ? dx : dz) : dy > dz ? dy : dz, inSight: hereAt(s, p.k) && (s.kind !== 'swarm' || (ctx.landfall !== undefined && swarmStateAt(s, p.k, ctx.landfall) === 'here')) && sightCheck(s, p.P, at.position, at.plane).inSight }
     }
   }
+
+  const landfall: SpriteLandfall | null = s.kind !== 'swarm' ? null
+    : { height: s.height, state: !p ? null : p.k < s.height ? 'before' : ctx.landfall ? swarmStateAt(s, p.k, ctx.landfall) : null }
 
   let season: SpriteSeason | null = null
   if (visit !== undefined) {
@@ -249,6 +265,7 @@ export function spriteDetail(id: string, at: SpriteFrom | null, ctx: SpriteDetai
     familyName: FAMILY_NAME[s.family],
     family: s.family,
     season,
+    landfall,
     kind: s.kind,
     lane: s.kind === 'traveller' ? s.lane : null,
     cls: s.n,
@@ -273,7 +290,8 @@ export function spriteDetail(id: string, at: SpriteFrom | null, ctx: SpriteDetai
       hardness: s.hardness,
       name: spriteGroundName(s.hardness),
       multiplier: habitat,
-      oneIn: 2 ** (visit !== undefined ? V_ODDS_SHIFT : travels ? T_ODDS_SHIFT : s.n + ODDS_SHIFT) / habitat,
+      // A landfall swarm is never rolled: there is always one.
+      oneIn: s.kind === 'swarm' ? 1 : 2 ** (visit !== undefined ? V_ODDS_SHIFT : travels ? T_ODDS_SHIFT : s.n + ODDS_SHIFT) / habitat,
       roll: s.roll,
       threshold: s.threshold,
     },

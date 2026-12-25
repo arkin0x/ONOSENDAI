@@ -45,6 +45,7 @@ import { noteMoving } from '../lib/worldClock'
 import { alignTo, stepFor, type Position, type ViewAxes } from '../lib/space'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
 import { offerSprite, spritesListed } from '../hud/spriteOffer'
+import { SWARM_CLASS, SWARM_SIGHT } from '../lib/sprites/constants'
 import { CLASS_MAX, classReach, familyOf, spritesNear, T_CLASS_MAX, T_CLASS_MIN, travellerReach, viewWidth, type SpriteFrame, type SpriteView } from '../lib/sprites'
 import { useCyberspace } from '../store/useCyberspace'
 import { toolsRest } from '../store/followView'
@@ -117,6 +118,8 @@ function travellersFrom(scaleExp: number): number {
 
 /** How far class n is looked for in a view, gibsons from the middle of its middle cell, and so what it fades out toward: a resident's classReach, a traveller's one distance. */
 export function reachOf(n: number, view: SpriteView): number {
+  // The landfall swarm is seen from SWARM_SIGHT whatever the zoom: one in all of cyberspace, met where it is.
+  if (n === SWARM_CLASS) return SWARM_SIGHT
   if (n >= T_CLASS_MIN) return travellerReach(view.width)
   return n <= CLASS_MAX ? classReach(n, view.width, view.range, view.near) : 0
 }

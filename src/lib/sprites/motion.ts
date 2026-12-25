@@ -102,6 +102,8 @@ export function targetWork(s: Resident, h: number, blockHashHex: string, k: KRea
  * current's offset (§5.7), and reads no ground at all.
  */
 export function targetAt(s: Sprite, h: number, blockHashHex: string, k: KReader = kAt): Units {
+  // A landfall swarm sits on its landfall's gibson (landfallSwarm.ts): no block moves it.
+  if (s.kind === 'swarm') return [0, 0, 0]
   if (s.kind === 'traveller') {
     const O = offsetOf(s.n, s.lane, h, blockHashHex)
     return [s.home[0] + O[0], s.home[1] + O[1], s.home[2] + O[2]]

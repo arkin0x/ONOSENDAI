@@ -116,7 +116,6 @@ function toSpawn(person: Person): void {
   if (!feed) return
   const home = spawnPlaceOf(person.pubkey)
   const same = person.plane === home.plane && person.position.x === home.position.x && person.position.y === home.position.y && person.position.z === home.position.z
-  if (person.frozen && same) return
   if (!same) fadeFrom(person)
   if (!inNeighborhood(home.position, feed.at)) { drop(person.pubkey, person.lastActive); return }
   useViewPresence.setState((s) => ({ people: { ...s.people, [person.pubkey]: { ...s.people[person.pubkey], ...home, frozen: true, ...(same ? {} : { verdictAt: Date.now() }) } } }))

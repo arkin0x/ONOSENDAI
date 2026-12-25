@@ -617,7 +617,10 @@ function queueChainCheck(pubkey: string, actionId: string, urgent = false): void
   if (started) void drainChainChecks()
 }
 
-/** Read `pubkey`'s chain at `actionId` once presence's own reads are done; the verdict goes to `apply`, a later proof failure to `onBreak`. */
+/**
+ * Read `pubkey`'s chain at `actionId` once presence's own reads are done; the verdict goes to `apply`, a later proof failure to `onBreak`.
+ * Read only while presence runs: VIEW's feed, the one caller, opens and closes with it (store/viewPresence.ts startViewPresence).
+ */
 export function queueLaterCheck(pubkey: string, actionId: string, apply: (v: ChainVerdict) => void, onBreak: (v: ChainVerdict) => void): void {
   laterChecks.set(pubkey, { actionId, apply, onBreak })
   if (started) void drainChainChecks()

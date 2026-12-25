@@ -53,7 +53,7 @@ import { headCheckDeps, resetHeadChecks } from '../../lib/headCheck'
 import { chainProofDeps } from '../../lib/chainProofs'
 import type { HeadVerdict } from '../../lib/headCheck'
 import { useCyberspace } from '../useCyberspace'
-import { pendingLaterChecks, startPresence, stopPresence, usePresence } from '../usePresence'
+import { pendingLaterChecks, queueLaterCheck, startPresence, stopPresence, usePresence } from '../usePresence'
 import { VIEW_PRESENCE_LIMIT, useViewPresence } from '../viewPresence'
 import { useTv } from '../useTv'
 import { hopEvent } from '../../lib/__tests__/chainFixtures'
@@ -235,5 +235,13 @@ describe('the same reader, after the people round you', () => {
     await vi.waitFor(() => expect(viewFeed()).toBeUndefined())
     expect(pendingLaterChecks()).toEqual([])
     release()
+  })
+
+  it('presence stopping forgets the reads still waiting', () => {
+    const n = someone()
+    queueLaterCheck(n.pk, n.hop2.id, () => {}, () => {})
+    expect(pendingLaterChecks()).toEqual([[n.pk, n.hop2.id]])
+    stopPresence()
+    expect(pendingLaterChecks()).toEqual([])
   })
 })

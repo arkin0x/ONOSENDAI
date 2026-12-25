@@ -27,7 +27,8 @@ import { TRAIL_CLASS, TRAIL_SEEN_ID } from '../../lib/sprites/constants'
 import { routeFrame, routeScale } from '../../lib/sprites/route'
 import { setTrailSource, trailFollowerById, trailFollowerOf, trailPointAt, trailRoutePoints, type TrailHop } from '../../lib/sprites/trailFollower'
 import { LAG } from '../../lib/sprites/constants'
-import { glideNow } from '../../scene/SpriteRoute'
+import { glideNow, routeColour } from '../../scene/SpriteRoute'
+import { stirColourOf } from '../../lib/sprites/stirring'
 import { resetSpriteFollowForTest, showSpriteRoute, spriteFollowDeps, useSpriteFollow } from '../spriteFollow'
 import { useCyberspace } from '../useCyberspace'
 import { worldNow } from '../../lib/worldClock'
@@ -123,5 +124,10 @@ describe('ROUTE for a Stirring', () => {
     const shown = { id: f.id, plane: 0 as const, label: 'STIRRING ROUTE', sprite: f, points: trailRoutePoints(f), last: 1 }
     const sMs = Math.floor(worldNow() * 1000) - 1000 * LAG
     expect(glideNow(shown, sMs, { current: null }, { current: null })).toEqual(trailPointAt(f, sMs + 1000 * LAG))
+  })
+
+  it('its route is drawn in the colour it is drawn in', () => {
+    const f = trailFollowerOf(rolledHop(), () => 8)!
+    expect(routeColour(f)).toEqual(stirColourOf(f.digest[30]).rgb)
   })
 })

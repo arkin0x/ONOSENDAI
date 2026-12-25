@@ -21,7 +21,7 @@
  */
 
 import { ITEM_ORANGE, isItemPrize } from '../lib/blueprint/itemMark'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Bomb, Boxes, Hammer, Music, PackageCheck, Rocket, Sparkles } from 'lucide-react'
 import { isShipPrize } from '../lib/ships/shipDef'
 import { isAuroraPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPlusPrize, isQuarryPrize, isSalvagePrize, isVoidsirenPrize, toolWhat } from '../lib/blueprint/gameCard'
@@ -56,6 +56,7 @@ import { CardSpin } from '../scene/CardSpin'
 import { Stacked, useModalStack } from '../hud/modalStack'
 import { useFreshPress } from '../hooks/usePressGuard'
 import type { ToyRow } from '../lib/blueprint/blueprintDb'
+import type { Prize } from '../lib/blueprint/format'
 
 /** How near (gibsons) prizes count as here, for the strip and TAKE ALL. */
 const HERE = 24
@@ -148,16 +149,60 @@ export function PrizeStrip({ here }: { here: ToyRow[] }): JSX.Element | null {
   )
 }
 
-function prizeModel(toy: ToyRow): ReturnType<typeof fromPayload> | null {
-  if (isQuarryPrize(toy.prize)) return quarryModelNow()
-  if (isQuarryPlusPrize(toy.prize)) return quarryModelNow('rest', 'plus')
-  if (isPodPrize(toy.prize)) return podModelNow()
-  if (isAuroraPrize(toy.prize)) return auroraModelNow()
-  if (isFlarePrize(toy.prize)) return flareModel(toy.prize.block)
-  if (toy.prize.type !== 'sno') return null
-  const s = fromPayload(toy.prize.payload, toy.rowKey)
-  return s ? keepOwnTable(s, toy.maker) : null
+/** The glow of the game's own prizes. */
+export const GAME_GLOW = '#ff9a3c'
+
+/** The model a prize's card spins: a tool's own, a flare's, or a shard's (`key` and `maker` are a shard prize's toy's). */
+function prizeModel(prize: Prize, key = '', maker = ''): ReturnType<typeof fromPayload> | null {
+  if (isQuarryPrize(prize)) return quarryModelNow()
+  if (isQuarryPlusPrize(prize)) return quarryModelNow('rest', 'plus')
+  if (isPodPrize(prize)) return podModelNow()
+  if (isAuroraPrize(prize)) return auroraModelNow()
+  if (isFlarePrize(prize)) return flareModel(prize.block)
+  if (prize.type !== 'sno') return null
+  const s = fromPayload(prize.payload, key)
+  return s ? keepOwnTable(s, maker) : null
 }
+
+/** The model a card shows for `prize`, drawn again once a tool's model is read (quarryModel.ts, podModel.ts, auroraModel.ts). */
+function usePrizeModel(prize: Prize | null, key = '', maker = ''): ReturnType<typeof fromPayload> | null {
+  const quarry = useQuarryModel(!!prize && isQuarryPrize(prize))
+  const quarryPlus = useQuarryModel(!!prize && isQuarryPlusPrize(prize), 'rest', 'plus')
+  const pod = usePodModel(!!prize && isPodPrize(prize))
+  const aurora = useAuroraModel(!!prize && isAuroraPrize(prize))
+  return useMemo(() => (prize ? prizeModel(prize, key, maker) : null), [prize, key, maker, quarry, quarryPlus, pod, aurora])
+}
+
+/**
+ * The card itself, as a toy's opens it: its icon and name, its picture, who it is from, what it is, and TAKE. The bag's
+ * MINING opens the same card for what you hold (MiningCard.tsx), with no maker line and no TAKE.
+ */
+export function PrizeCardView({ prize, name, glow, by, what, take, onClose, keyOf = '', maker = '' }: {
+  prize: Prize; name: string; glow: string; by?: ReactNode; what: string; take?: () => void; onClose: () => void; keyOf?: string; maker?: string
+}): JSX.Element {
+  const shard = usePrizeModel(prize, keyOf, maker)
+  return (
+    <Stacked>
+      <div className="modal prize-modal" role="dialog" aria-modal="true" aria-label={name} onPointerDown={onClose}>
+        <div className="modal__card prize-card" onPointerDown={(e) => e.stopPropagation()} style={{ ['--prize-glow' as string]: glow }}>
+          <div className="prize-card__head">
+            {isBlockPrize(prize) ? <Swatch id={prize.block} size={18} /> : isQuarryPrize(prize) ? <Bomb size={16} strokeWidth={2} aria-hidden /> : isAuroraPrize(prize) ? <Sparkles size={16} strokeWidth={2} aria-hidden /> : isVoidsirenPrize(prize) ? <Music size={16} strokeWidth={2} aria-hidden /> : isPodPrize(prize) || isMissilePrize(prize) || isShipPrize(prize) ? <Rocket size={16} strokeWidth={2} aria-hidden /> : prize.type === 'tool' ? <Hammer size={16} strokeWidth={2} aria-hidden /> : <Boxes size={16} strokeWidth={2} aria-hidden />}
+            <h2>{name}</h2>
+            {isItemPrize(prize) && <span className="item-chip" style={{ ['--item' as string]: ITEM_ORANGE }}>ITEM</span>}
+            <ModalClose onClose={onClose} />
+          </div>
+          <div className="prize-card__spin">{isBlockPrize(prize) ? <Swatch id={prize.block} size={120} /> : shard ? <CardSpin shard={shard} size={180} /> : isSalvagePrize(prize) ? <img className="prize-card__art" src={salvageArt(prize.tier)} alt="" aria-hidden draggable={false} /> : isVoidsirenPrize(prize) ? <img className="prize-card__art" src={voidsirenIcon} alt="" aria-hidden draggable={false} /> : isAuroraPrize(prize) ? <Sparkles size={64} strokeWidth={1.25} aria-hidden /> : isPodPrize(prize) || isMissilePrize(prize) || isShipPrize(prize) ? <Rocket size={64} strokeWidth={1.25} aria-hidden /> : <Hammer size={64} strokeWidth={1.25} aria-hidden />}</div>
+          {by !== undefined && <p className="prize-card__by">{by}</p>}
+          <p className="prize-card__what">{what}</p>
+          {take && <button className="prize-card__take" onClick={take}><PackageCheck size={15} strokeWidth={2.25} aria-hidden />TAKE</button>}
+        </div>
+      </div>
+    </Stacked>
+  )
+}
+
+/** What a prize's card says it is. */
+export const prizeWhat = (prize: Prize): string => (prize.type !== 'sno' ? toolWhat(prize) : 'A shard: ITEMS, OTHER LOOT.')
 
 /** A tapped toy's card: its name, its maker, what it is, TAKE. */
 export function PrizeCard(): JSX.Element | null {
@@ -168,32 +213,13 @@ export function PrizeCard(): JSX.Element | null {
   // PLACE and SMASH open it on their pointerdown with a toy at the cross (scene/TerrainLayer.tsx, lib/blueprint/smashRun.ts):
   // that finger's lift never takes the prize (hooks/usePressGuard.ts useFreshPress; owner, 2026-12-19).
   useFreshPress('.prize-card', !!toy)
-  // The Quarry Charge's model is read on first use: drawn once it is in (quarryModel.ts).
-  const quarry = useQuarryModel(!!toy && isQuarryPrize(toy.prize))
-  const quarryPlus = useQuarryModel(!!toy && isQuarryPlusPrize(toy.prize), 'rest', 'plus')
-  // The Swarm Pod's Hex Hive the same way (podModel.ts).
-  const pod = usePodModel(!!toy && isPodPrize(toy.prize))
-  // And the Aurora's Sky Projector (lib/aurora/auroraModel.ts).
-  const aurora = useAuroraModel(!!toy && isAuroraPrize(toy.prize))
-  const shard = useMemo(() => (toy ? prizeModel(toy) : null), [toy, quarry, quarryPlus, pod, aurora])
   if (!toy) return null
   return (
-    <Stacked>
-      <div className="modal prize-modal" role="dialog" aria-modal="true" aria-label={prizeName(toy)} onPointerDown={close}>
-        <div className="modal__card prize-card" onPointerDown={(e) => e.stopPropagation()} style={{ ['--prize-glow' as string]: toy.maker === 'game' ? '#ff9a3c' : authorColour(toy.maker) }}>
-          <div className="prize-card__head">
-            {isBlockPrize(toy.prize) ? <Swatch id={toy.prize.block} size={18} /> : isQuarryPrize(toy.prize) ? <Bomb size={16} strokeWidth={2} aria-hidden /> : isAuroraPrize(toy.prize) ? <Sparkles size={16} strokeWidth={2} aria-hidden /> : isVoidsirenPrize(toy.prize) ? <Music size={16} strokeWidth={2} aria-hidden /> : isPodPrize(toy.prize) || isMissilePrize(toy.prize) || isShipPrize(toy.prize) ? <Rocket size={16} strokeWidth={2} aria-hidden /> : toy.prize.type === 'tool' ? <Hammer size={16} strokeWidth={2} aria-hidden /> : <Boxes size={16} strokeWidth={2} aria-hidden />}
-            <h2>{prizeName(toy)}</h2>
-            {isItemPrize(toy.prize) && <span className="item-chip" style={{ ['--item' as string]: ITEM_ORANGE }}>ITEM</span>}
-            <ModalClose onClose={close} />
-          </div>
-          <div className="prize-card__spin">{isBlockPrize(toy.prize) ? <Swatch id={toy.prize.block} size={120} /> : shard ? <CardSpin shard={shard} size={180} /> : isSalvagePrize(toy.prize) ? <img className="prize-card__art" src={salvageArt(toy.prize.tier)} alt="" aria-hidden draggable={false} /> : isVoidsirenPrize(toy.prize) ? <img className="prize-card__art" src={voidsirenIcon} alt="" aria-hidden draggable={false} /> : isAuroraPrize(toy.prize) ? <Sparkles size={64} strokeWidth={1.25} aria-hidden /> : isPodPrize(toy.prize) || isMissilePrize(toy.prize) || isShipPrize(toy.prize) ? <Rocket size={64} strokeWidth={1.25} aria-hidden /> : <Hammer size={64} strokeWidth={1.25} aria-hidden />}</div>
-          <p className="prize-card__by">{toy.maker === 'game' ? 'From its own recipe' : <>From {toy.name}, by <MakerName maker={toy.maker} /></>}</p>
-          <p className="prize-card__what">{toy.prize.type !== 'sno' ? toolWhat(toy.prize) : 'A shard: ITEMS, OTHER LOOT.'}</p>
-          <button className="prize-card__take" onClick={() => void takeWithFlight(toy.rowKey)}><PackageCheck size={15} strokeWidth={2.25} aria-hidden />TAKE</button>
-        </div>
-      </div>
-    </Stacked>
+    <PrizeCardView
+      prize={toy.prize} name={prizeName(toy)} glow={toy.maker === 'game' ? GAME_GLOW : authorColour(toy.maker)} keyOf={toy.rowKey} maker={toy.maker}
+      by={toy.maker === 'game' ? 'From its own recipe' : <>From {toy.name}, by <MakerName maker={toy.maker} /></>}
+      what={prizeWhat(toy.prize)} take={() => void takeWithFlight(toy.rowKey)} onClose={close}
+    />
   )
 }
 
@@ -221,7 +247,7 @@ export function PrizePicker({ here }: { here: ToyRow[] }): JSX.Element | null {
           </div>
           <ul className="prize-list">
             {here.map((t) => {
-              const shard = prizeModel(t)
+              const shard = prizeModel(t.prize, t.rowKey, t.maker)
               return (
                 <li key={t.rowKey} className={`prize-row${isItemPrize(t.prize) ? ' is-item' : ''}`} style={{ ['--item' as string]: ITEM_ORANGE }}>
                   <span className="prize-row__thumb">

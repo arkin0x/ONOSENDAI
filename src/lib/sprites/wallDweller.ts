@@ -171,3 +171,8 @@ export function wallDwellersNear(at: Position, plane: Plane, reach: number, k: K
   }
   return out
 }
+
+/** A dweller's wall in a player's words (its card): how tall, never a number or an axis (owner: no jargon). */
+export function wallWords(height: number): string {
+  return height >= 16 ? 'On one of the tallest walls' : height >= 12 ? 'On a very tall wall' : 'On a tall wall'
+}

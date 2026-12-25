@@ -143,6 +143,8 @@ interface SpritesHook {
   reactions?: boolean
   /** Who follows you now, longest first. */
   followers?: () => string[]
+  /** Where you were last read, in the frame's gibsons. */
+  me?: () => { x: number; y: number; z: number } | null
   /** Stands in for you, your hops and your afterburner, so a check can show feeding, flying alongside and the scatter. */
   stage?: ReactStage | null
   /** The buffer in use, so a check can time its draw alone. */
@@ -382,6 +384,7 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
       st.bodies = n > 0 ? field.bodies : 0
       dev.rig = rig
       dev.followers = () => reactions.followers()
+      dev.me = () => reactions.lastMe()
       st.frames++
       st.simMs += performance.now() - t0
     }

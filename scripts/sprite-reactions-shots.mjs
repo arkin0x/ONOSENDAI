@@ -126,6 +126,10 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
   ]), wide)
   await page.waitForTimeout(1500)
   await shot('feed-before')
+  console.log(s, 'where', JSON.stringify(await page.evaluate(() => {
+    const P = window.__bodies, c = window.__camera, F = P.frame, r = (v) => Math.round(v * 100) / 100
+    return { avatar: [P.avatar.at.x, P.avatar.at.y, P.avatar.at.z].map(r), stamp: Math.round(performance.now() - P.avatar.stamp), camera: [c.position.x, c.position.y, c.position.z].map(r), world: (P.world[0] ?? []).map(r), centre: Array.from(F.centre.slice(0, 3)).map(r), me: window.__sprites.me?.() }
+  })))
   await page.evaluate(async () => {
     const P = window.__bodies, F = P.frame
     for (const b of [2, 3, 4]) {
@@ -140,6 +144,7 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
   console.log(s, 'fed followers', JSON.stringify(fed))
   if (fed.length !== 1) { wrong++; console.log(s, 'WRONG: the fed sprite does not follow') }
   await shot('feed-follows')
+  console.log(s, 'following', JSON.stringify(await page.evaluate(() => ({ me: window.__sprites.me?.(), centre: Array.from(window.__bodies.frame.centre.slice(0, 3)) }))))
 
   // The afterburner: your followers scatter outward; off, they come back.
   await page.evaluate(() => { window.__sprites.stage = { burn: 1 } })

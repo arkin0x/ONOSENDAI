@@ -237,6 +237,9 @@ export class SpriteReactions {
   readonly away = (id: string): boolean => this.strayIds.has(id)
   private strayIds = new Set<string>()
 
+  /** Where you were last read, in the frame's gibsons, or null (for development checks). */
+  lastMe(): Point | null { return this.meWas ? { x: this.me.x, y: this.me.y, z: this.me.z } : null }
+
   /** Who follows you now, longest first (for tests and the dev hook). */
   followers(): string[] { return this.r.followers() }
 

@@ -579,7 +579,58 @@ describe('what you hear (walls and ceilings on)', () => {
     expect(h.played).toEqual(['mossCatch', 'mossLetGo'])
   })
 
-  it('with walls and ceilings off, none of it is heard', () => {
+  it('a jump from Mossweave is the coil rubbed, once, with the let-go it makes; the frames after it are silent', () => {
+    setMossWallsForTest(true)
+    h.moss = (_x, y) => y === 9
+    mossCaughtFrame()
+    h.played.length = 0
+    jump()
+    mossCaughtFrame()
+    walkFall.offset = 2
+    mossCaughtFrame()
+    expect(h.played.filter((n) => n === 'mossJump')).toHaveLength(1)
+    expect(h.played).toContain('mossLetGo')
+  })
+
+  it('a jump from Mossweave you stand on after letting go by hand is still a jump from Mossweave', () => {
+    setMossWallsForTest(true)
+    h.moss = (_x, y) => y === 9
+    mossCaughtFrame()
+    pressGravityOff(1000)
+    mossCaughtFrame()
+    h.played.length = 0
+    jump()
+    mossCaughtFrame()
+    expect(h.played).toEqual(['mossJump'])
+  })
+
+  it('a jump from rock is not; nor a step off a Mossweave ledge; nor the second jump in the air', () => {
+    setMossWallsForTest(true)
+    h.moss = () => false
+    mossCaughtFrame()
+    jump()
+    mossCaughtFrame()
+    expect(h.played).toEqual([])
+    // Off a Mossweave ledge, from rest.
+    h.fall = null
+    walkFall.active = false
+    h.moss = (_x, y) => y === 9
+    mossCaughtFrame()
+    h.played.length = 0
+    h.fall = { v0: 0, doubled: false, rose: false, met: null }
+    mossCaughtFrame()
+    expect(h.played).not.toContain('mossJump')
+    // The second jump, in the air: the fall first seen already doubled.
+    h.fall = null
+    mossCaughtFrame()
+    mossCaughtFrame()
+    h.played.length = 0
+    h.fall = { v0: 20, doubled: true, rose: true, met: null }
+    mossCaughtFrame()
+    expect(h.played).not.toContain('mossJump')
+  })
+
+  it('with walls and ceilings off: the jump from Mossweave is heard by everyone, the vines by nobody', () => {
     h.moss = (_x, y) => y === 9
     mossCaughtFrame()
     jump()
@@ -588,6 +639,14 @@ describe('what you hear (walls and ceilings on)', () => {
     walkFall.active = false
     mossCaughtFrame()
     pressGravityOff(1000)
+    mossCaughtFrame()
+    expect(h.played).toEqual(['mossJump'])
+  })
+
+  it('with walls and ceilings off, a jump from rock is silent too', () => {
+    h.moss = () => false
+    mossCaughtFrame()
+    jump()
     mossCaughtFrame()
     expect(h.played).toEqual([])
   })

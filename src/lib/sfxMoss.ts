@@ -1,6 +1,6 @@
 /**
  * sfxMoss.ts - Mossweave's sounds, each synthesised on the spot through the one audio context as the bounce is
- * (lib/sfx.ts, which plays them: 'mossCatch', 'mossLetGo'). Our own: no files. Nothing here
+ * (lib/sfx.ts, which plays them: 'mossCatch', 'mossLetGo', 'mossJump'). Our own: no files. Nothing here
  * reads a setting: lib/sfx.ts is the one door, with the mute and the sound settings.
  * scripts/sfx-render.mjs renders each to a WAV to listen to.
  */
@@ -80,6 +80,74 @@ const vines = (back: boolean): SfxVoice => (ac, t0, strength) => {
   ticks.connect(wood)
   osc.start(t0)
   osc.stop(t0 + len + 0.02)
+}
+
+/**
+ * A jump from Mossweave (store/mossCaught.ts; the owner: "a metal coil being rubbed while taut"): a short wiry
+ * scrape along the coil, the rub's ridges heard as a fast flutter, and the coil ringing after it for a moment in a
+ * few thin partials that are not in tune, each wavering as a spring does. Under 0.7 s and quiet. Our own,
+ * synthesised: no file. `strength` is its level.
+ */
+export const COIL_RUB: SfxVoice = (ac, t0, strength) => {
+  const level = Math.max(0, Math.min(1, strength))
+  const tune = 0.96 + 0.08 * Math.random()
+  // The rub: noise through a narrow high band that slides up as the hand runs along, fluttered by the coil's turns.
+  const rubLen = 0.16
+  const band = ac.createBiquadFilter()
+  band.type = 'bandpass'
+  band.Q.setValueAtTime(7, t0)
+  band.frequency.setValueAtTime(2300 * tune, t0)
+  band.frequency.exponentialRampToValueAtTime(4300 * tune, t0 + rubLen)
+  const rub = ac.createGain()
+  rub.gain.setValueAtTime(0.0001, t0)
+  rub.gain.exponentialRampToValueAtTime(Math.max(0.0002, 0.06 * level), t0 + 0.02)
+  rub.gain.exponentialRampToValueAtTime(0.0001, t0 + rubLen)
+  const flutter = ac.createOscillator()
+  flutter.type = 'square'
+  flutter.frequency.setValueAtTime(64, t0)
+  flutter.frequency.exponentialRampToValueAtTime(118, t0 + rubLen)
+  const depth = ac.createGain()
+  depth.gain.setValueAtTime(0.02 * level, t0)
+  depth.gain.exponentialRampToValueAtTime(0.0001, t0 + rubLen)
+  flutter.connect(depth)
+  depth.connect(rub.gain)
+  const src = ac.createBufferSource()
+  src.buffer = noise(ac)
+  src.connect(band)
+  band.connect(rub)
+  rub.connect(ac.destination)
+  src.start(t0, Math.random() * 0.7)
+  src.stop(t0 + rubLen + 0.02)
+  flutter.start(t0)
+  flutter.stop(t0 + rubLen + 0.02)
+  // The ring: thin partials of a spring, the higher gone first, each wavering a little and settling.
+  for (const [mul, share, part] of [[1, 1, 1], [2.32, 0.6, 0.75], [3.87, 0.38, 0.5], [5.9, 0.2, 0.32]] as const) {
+    const f = 640 * tune * mul
+    const from = t0 + 0.03
+    const end = from + 0.55 * part
+    const g = ac.createGain()
+    g.gain.setValueAtTime(0.0001, from)
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, 0.027 * level * share), from + 0.012)
+    g.gain.exponentialRampToValueAtTime(0.0001, end)
+    g.connect(ac.destination)
+    const osc = ac.createOscillator()
+    osc.type = 'sine'
+    osc.frequency.setValueAtTime(f * 0.985, from)
+    osc.frequency.exponentialRampToValueAtTime(f, from + 0.05)
+    const waver = ac.createOscillator()
+    waver.type = 'sine'
+    waver.frequency.setValueAtTime(23, from)
+    const bend = ac.createGain()
+    bend.gain.setValueAtTime(f * 0.012, from)
+    bend.gain.exponentialRampToValueAtTime(Math.max(0.01, f * 0.001), end)
+    waver.connect(bend)
+    bend.connect(osc.frequency)
+    osc.connect(g)
+    osc.start(from)
+    osc.stop(end + 0.02)
+    waver.start(from)
+    waver.stop(end + 0.02)
+  }
 }
 
 /** Mossweave takes you: the vines creeping in. */

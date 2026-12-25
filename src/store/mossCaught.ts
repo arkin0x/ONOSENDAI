@@ -175,8 +175,11 @@ export function mossCaughtFrame(): void {
     frame.able = cs.walking && cs.atHead() && w.gravity && !w.riding && !shipDrive.seated && !wellHold.active && terrainSession !== null
     const f = frame.able ? fallState() : null
     frame.air = f !== null || (frame.able && w.falling)
+    const fresh = f !== null && seen === null
     if (f === null) { seen = null; jumped = false; bent = false; peak = 0 } else if (seen === null) { seen = f; jumped = (f.rose ?? f.v0 > 0) && !f.doubled; bent = false; peak = 0 }
     const walls = mossWallsOn()
+    // A jump from Mossweave (stood on, or caught on any face): the taut coil rubbed (lib/sfx.ts), for everyone. The second jump, in the air, is from nothing.
+    if (fresh && jumped && (st.caught || frame.moss)) sfx.play('mossJump')
     // Face to face (walls and ceilings on): a jump off a face lets go, so another face can take you in the air. Without
     // them, one jump comes back caught, as ever.
     frame.jumped = jumped && !walls

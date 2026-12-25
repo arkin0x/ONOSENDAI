@@ -139,6 +139,18 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
   clip.x = Math.max(0, Math.min(size.w - clip.width, clip.x))
   for (let k = 0; k < 10; k++) { await at(k * 50); await page.waitForTimeout(350); await shot(`fade-${String(k).padStart(2, '0')}`, clip) }
   for (let k = 0; k < 8; k++) { await at(k * 400); await page.waitForTimeout(350); await shot(`crawl-${String(k).padStart(2, '0')}`, clip) }
+  // The same strips with prefers-reduced-motion: the Stirring holds still and lit, nothing coming or going.
+  // Placed with its head where it holds (the busy end of its leg), so it stays in the strip.
+  await page.evaluate(([sx, sy]) => window.__stir.set([{ colour: 'cyan', ahead: 18, px: sx, py: sy, len: 40, at: 1, rise: 0.05 }]), [sx, sy])
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.waitForTimeout(2000)
+  for (let k = 0; k < 10; k++) { await at(k * 50); await page.waitForTimeout(350); await shot(`reduced-fade-${String(k).padStart(2, '0')}`, clip) }
+  for (let k = 0; k < 8; k++) { await at(k * 400); await page.waitForTimeout(350); await shot(`reduced-crawl-${String(k).padStart(2, '0')}`, clip) }
+  const held = await stats()
+  console.log(s, 'reduced', JSON.stringify(held))
+  if (!held || held.lights < 3) { wrong++; console.log(s, 'WRONG: no Stirring held under reduced motion') }
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.waitForTimeout(500)
 
   // The cards: the Stirring's, then other kinds'.
   await page.evaluate(() => { window.__stir.set([]) })

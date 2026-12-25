@@ -97,16 +97,14 @@ uniform float uGround; uniform float uKey; uniform float uEnv; uniform float uSi
 #ifdef GHOST
 // The ghost's own cell, its middle and half its side: a piece that begins or ends in a neighbour shows only here.
 uniform vec4 uCell;
-#ifdef FIELD
-// Mossweave's lit footfalls: where from you (blocks) and how long ago (seconds); and where you stand on it, 1 or 0 (lib/materials/mossSteps.ts).
-uniform vec4 uSteps[8]; uniform vec4 uStand;
-#endif
 #endif
 uniform samplerCube uSky0; uniform samplerCube uSky1; uniform samplerCube uSky2;
 #ifdef FIELD
 precision highp sampler3D;
 uniform sampler3D light; uniform float shading; uniform float eyeLight; uniform float eyeReach;
 uniform sampler3D held; uniform float heldOn; uniform vec3 heldRel; uniform vec3 chunkRel;
+// Mossweave's lit footfalls: where from you (blocks) and how long ago (seconds); and where you stand on it, 1 or 0 (lib/materials/mossSteps.ts).
+uniform vec4 uSteps[8]; uniform vec4 uStand;
 uniform vec3 bg; uniform float fogNear; uniform float fogFar; uniform float unit; uniform float lampReach; uniform float edgeNear; uniform float edgeFar; uniform float glow;
 varying float vDist; varying float vEdge;
 #ifdef TV_CUTAWAY

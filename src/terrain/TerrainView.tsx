@@ -144,7 +144,9 @@ import { HudLine } from './HudLine'
 import { BagShards } from './BagShards'
 import { BagCodex } from './BagCodex'
 import { BagBadges, useBadgesUnseen } from '../hud/BadgesPanel'
-import { bagDragProps, escapeBagDrag, useBagDrag, useBagDragGuards, useLifted, type BagLoad } from './bagDrag'
+import { escapeBagDrag, useBagDragGuards } from './bagDrag'
+import { holdCardProps } from './holdCard'
+import { MiningCard, openMiningCard } from './MiningCard'
 import { BagDragGhost } from './BagDragGhost'
 import { bagClosed, noteFilled, noteRefused, showTab, useBagOpen, type BagTab, type FillTab } from './bagOpen'
 import { pulseSlot } from './slotPulseState'
@@ -414,14 +416,13 @@ export function heldKinds(counts: Readonly<Record<number, number>>): { blocks: A
   return { blocks: held.filter(([id]) => !isMade(id)), materials: held.filter(([id]) => isMade(id)) }
 }
 
-/** Held kinds as tiles, in BLOCKS and in MATERIALS alike: a tap equips one, a drag takes it to a slot. */
+/** Held kinds as tiles, in BLOCKS and in MATERIALS alike: a tap equips one, a hold shows its card (MiningCard.tsx). */
 function KindTiles({ kinds }: { kinds: ReadonlyArray<readonly [id: number, n: number]> }): JSX.Element {
   const chosen = useTerrain((s) => s.inventory.hotbar[s.inventory.slot])
-  const lifted = useBagDrag((d) => (d.phase === 'dragging' && d.load?.kind === 'block' ? d.load.id : null))
   return (
     <div className="terrain-sheet__grid">
       {kinds.map(([id, n]) => (
-        <button key={id} className={`terrain-kind${chosen === id ? ' is-on' : ''}${lifted === id ? ' is-lifted' : ''}`} onClick={() => blockToSlot(id)} {...bagDragProps({ kind: 'block', id }, (at) => blockToSlot(id, at), () => blockToSlot(id))} aria-label={`${blockName(id)}, ${n}: equip it`}>
+        <button key={id} className={`terrain-kind${chosen === id ? ' is-on' : ''}`} onClick={() => blockToSlot(id)} {...holdCardProps(() => openMiningCard({ name: blockName(id), prize: { type: 'block', block: id } }))} aria-label={`${blockName(id)}, ${n}: equip it`}>
           {/* A crafted piece is dark on a dark tile: it fills the tile as it fills its hotbar slot (28 of 34). */}
           <Chamfer size={64}><Swatch id={id} size={isMade(id) ? 52 : 34} /></Chamfer>
           <span className="terrain-kind__name">{blockName(id)}</span>
@@ -439,16 +440,13 @@ function KindTiles({ kinds }: { kinds: ReadonlyArray<readonly [id: number, n: nu
  * not; then BLOCKS, the blocks you carry; then MATERIALS while you hold any (owner, 2026-12-23: "Materials should get
  * their own separate category below the blocks section"); then where they are kept. A tap on a tool on the bar chooses its slot, on a
  * tool off the bar puts it back on (the charges at 0 too), a tap on a block puts it in the bag's slot, never pushing a
- * tool off the bar by surprise (tileToSlot), and the slot's outline closes in on it (terrain/SlotPulse.tsx). A block
- * or a tool held (or dragged with a mouse) and let go over a hotbar slot goes there, by the same function
- * (terrain/bagDrag.ts).
+ * tool off the bar by surprise (tileToSlot), and the slot's outline closes in on it (terrain/SlotPulse.tsx). Touched
+ * and held, or right clicked, any of them shows its card, the one a freshly made prize shows (terrain/MiningCard.tsx,
+ * terrain/holdCard.ts; owner, 2026-12-25); none is picked up for the hotbar any more, the tap being the way on.
  */
 function BagResources(): JSX.Element {
   const inv = useTerrain((s) => s.inventory)
   const { blocks, materials } = heldKinds(inv.counts)
-  const chargesUp = useLifted((l) => l.kind === 'charges' && !l.plus)
-  const plusUp = useLifted((l) => l.kind === 'charges' && !!l.plus)
-  const compilerUp = useLifted((l) => l.kind === 'compiler')
   const refusal = useBagOpen((s) => s.refusal)
   const compiler = !!inv.compiler
   const charges = inv.charges !== undefined
@@ -473,56 +471,56 @@ function BagResources(): JSX.Element {
           <BagSection word={MINING_TOOLS} status={refusal} />
           <div className="terrain-sheet__grid terrain-sheet__grid--tools">
             {compiler && (
-              <button className={`terrain-kind terrain-kind--compiler${isCompiler(inv.hotbar[inv.slot]) ? ' is-on' : ''}${compilerUp ? ' is-lifted' : ''}`} onClick={() => chooseCompiler()} {...bagDragProps({ ...COMPILER, art: compilerArt(inv) }, chooseCompiler, () => chooseCompiler())} aria-label={inv.hotbar.some(isCompiler) ? 'The Compiler: choose it' : 'The Compiler: equip it'}>
+              <button className={`terrain-kind terrain-kind--compiler${isCompiler(inv.hotbar[inv.slot]) ? ' is-on' : ''}`} onClick={() => chooseCompiler()} {...holdCardProps(() => openMiningCard({ name: 'Compiler', prize: { type: 'tool', tool: 'compiler' } }))} aria-label={inv.hotbar.some(isCompiler) ? 'The Compiler: choose it' : 'The Compiler: equip it'}>
                 <Chamfer size={64}><img className="compiler-art" src={compilerArt(inv)} alt="" aria-hidden draggable={false} /></Chamfer>
                 <span className="terrain-kind__name">Compiler</span>
                 <span className="terrain-kind__count" aria-hidden="true">{'\u00a0'}</span>
               </button>
             )}
             {charges && (
-              <button className={`terrain-kind terrain-kind--quarry${inv.charges === 0 ? ' is-out' : ''}${inv.hotbar[inv.slot] === QUARRY_ID ? ' is-on' : ''}${chargesUp ? ' is-lifted' : ''}`} onClick={() => chooseCharges()} {...bagDragProps(CHARGES, chooseCharges, () => chooseCharges())} aria-label={`Quarry Charges, ${inv.charges}: ${inv.hotbar.includes(QUARRY_ID) ? 'choose them' : 'equip them'}`}>
+              <button className={`terrain-kind terrain-kind--quarry${inv.charges === 0 ? ' is-out' : ''}${inv.hotbar[inv.slot] === QUARRY_ID ? ' is-on' : ''}`} onClick={() => chooseCharges()} {...holdCardProps(() => openMiningCard({ name: 'Quarry Charge', prize: { type: 'tool', tool: 'quarry-charge', count: inv.charges } }))} aria-label={`Quarry Charges, ${inv.charges}: ${inv.hotbar.includes(QUARRY_ID) ? 'choose them' : 'equip them'}`}>
                 <Chamfer size={64}><img className="terrain-kind__charge" src={quarryIcon} alt="" aria-hidden draggable={false} /></Chamfer>
                 <span className="terrain-kind__name">Quarry Charge</span>
                 <span className="terrain-kind__count">{inv.charges}</span>
               </button>
             )}
             {plus && (
-              <button className={`terrain-kind terrain-kind--quarry${inv.chargesPlus === 0 ? ' is-out' : ''}${inv.hotbar[inv.slot] === QUARRY_PLUS_ID ? ' is-on' : ''}${plusUp ? ' is-lifted' : ''}`} onClick={() => chooseChargesPlus()} {...bagDragProps(CHARGES_PLUS, chooseChargesPlus, () => chooseChargesPlus())} aria-label={`${QUARRY_PLUS_NAME}, ${inv.chargesPlus}: ${inv.hotbar.includes(QUARRY_PLUS_ID) ? 'choose them' : 'equip them'}`}>
+              <button className={`terrain-kind terrain-kind--quarry${inv.chargesPlus === 0 ? ' is-out' : ''}${inv.hotbar[inv.slot] === QUARRY_PLUS_ID ? ' is-on' : ''}`} onClick={() => chooseChargesPlus()} {...holdCardProps(() => openMiningCard({ name: QUARRY_PLUS_NAME, prize: { type: 'tool', tool: 'quarry-charge-plus', count: inv.chargesPlus } }))} aria-label={`${QUARRY_PLUS_NAME}, ${inv.chargesPlus}: ${inv.hotbar.includes(QUARRY_PLUS_ID) ? 'choose them' : 'equip them'}`}>
                 <Chamfer size={64}><img className="terrain-kind__charge" src={quarryPlusIcon} alt="" aria-hidden draggable={false} /></Chamfer>
                 <span className="terrain-kind__name">{QUARRY_PLUS_NAME}</span>
                 <span className="terrain-kind__count">{inv.chargesPlus}</span>
               </button>
             )}
             {pod && (
-              <button className={`terrain-kind terrain-kind--quarry terrain-kind--pod${missilesHeld(inv) === 0 ? ' is-out' : ''}${isPod(inv.hotbar[inv.slot]) ? ' is-on' : ''}`} onClick={() => tileToSlot(POD_ID)} aria-label={`The Swarm Pod, ${missilesHeld(inv)} missiles: ${inv.hotbar.some(isPod) ? 'choose it' : 'equip it'}`}>
+              <button className={`terrain-kind terrain-kind--quarry terrain-kind--pod${missilesHeld(inv) === 0 ? ' is-out' : ''}${isPod(inv.hotbar[inv.slot]) ? ' is-on' : ''}`} onClick={() => tileToSlot(POD_ID)} {...holdCardProps(() => openMiningCard({ name: 'Swarm Pod', prize: { type: 'tool', tool: 'swarm-pod' } }))} aria-label={`The Swarm Pod, ${missilesHeld(inv)} missiles: ${inv.hotbar.some(isPod) ? 'choose it' : 'equip it'}`}>
                 <Chamfer size={64}><img className="terrain-kind__pod-art" src={podArt(inv)} alt="" aria-hidden draggable={false} /></Chamfer>
                 <span className="terrain-kind__name">Swarm Pod</span>
                 <span className="terrain-kind__count">{missilesHeld(inv)}</span>
               </button>
             )}
             {ships.map((k) => (
-              <button key={k.id} className={`terrain-kind terrain-kind--quarry terrain-kind--ship${inv.hotbar[inv.slot] === k.itemId ? ' is-on' : ''}`} onClick={() => tileToSlot(k.itemId)} aria-label={`${k.name}${shipsHeld(inv, k.id) > 1 ? `, ${shipsHeld(inv, k.id)} of them` : ''}: ${inv.hotbar.includes(k.itemId) ? 'choose it' : 'equip it'}`}>
+              <button key={k.id} className={`terrain-kind terrain-kind--quarry terrain-kind--ship${inv.hotbar[inv.slot] === k.itemId ? ' is-on' : ''}`} onClick={() => tileToSlot(k.itemId)} {...holdCardProps(() => openMiningCard({ name: k.name.replace(/^The /, ''), prize: { type: 'tool', tool: 'ship', ship: k.id } }))} aria-label={`${k.name}${shipsHeld(inv, k.id) > 1 ? `, ${shipsHeld(inv, k.id)} of them` : ''}: ${inv.hotbar.includes(k.itemId) ? 'choose it' : 'equip it'}`}>
                 <Chamfer size={64}><ShipFace id={k.itemId} size={40} /></Chamfer>
                 <span className="terrain-kind__name">{k.name.replace(/^The /, '')}</span>
                 <span className="terrain-kind__count" aria-hidden="true">{shipsHeld(inv, k.id) > 1 ? shipsHeld(inv, k.id) : '\u00a0'}</span>
               </button>
             ))}
             {siren && (
-              <button className={`terrain-kind terrain-kind--aurora${isVoidsiren(inv.hotbar[inv.slot]) ? ' is-on' : ''}`} onClick={() => tileToSlot(VOIDSIREN_ID)} aria-label={`The Voidsiren${sirens > 1 ? `, ${sirens} of them` : ''}: ${inv.hotbar.includes(VOIDSIREN_ID) ? 'choose it' : 'equip it'}`}>
+              <button className={`terrain-kind terrain-kind--aurora${isVoidsiren(inv.hotbar[inv.slot]) ? ' is-on' : ''}`} onClick={() => tileToSlot(VOIDSIREN_ID)} {...holdCardProps(() => openMiningCard({ name: 'Voidsiren', prize: { type: 'tool', tool: 'voidsiren' } }))} aria-label={`The Voidsiren${sirens > 1 ? `, ${sirens} of them` : ''}: ${inv.hotbar.includes(VOIDSIREN_ID) ? 'choose it' : 'equip it'}`}>
                 <Chamfer size={64}><img className="terrain-kind__aurora-art" src={voidsirenIcon} alt="" aria-hidden draggable={false} /></Chamfer>
                 <span className="terrain-kind__name">Voidsiren</span>
                 <span className="terrain-kind__count" aria-hidden="true">{sirens > 1 ? sirens : '\u00a0'}</span>
               </button>
             )}
             {salvage && (
-              <button className="terrain-kind terrain-kind--salvage" onClick={openSalvageCard} aria-haspopup="dialog" aria-label={salvage.count ? `${salvageName(salvage.tier)}, ${salvage.count} to fit` : 'Salvage'} title="Salvage: on the Compiler and the Swarm Pod">
+              <button className="terrain-kind terrain-kind--salvage" onClick={openSalvageCard} {...holdCardProps(() => openMiningCard({ name: salvage.count ? salvageName(salvage.tier) : 'Salvage', prize: { type: 'tool', tool: 'salvage', tier: salvage.tier } }))} aria-haspopup="dialog" aria-label={salvage.count ? `${salvageName(salvage.tier)}, ${salvage.count} to fit` : 'Salvage'} title="Salvage: on the Compiler and the Swarm Pod">
                 <Chamfer size={64}><img className="terrain-kind__salvage-art" src={salvageArt(salvage.tier)} alt="" aria-hidden draggable={false} /></Chamfer>
                 <span className="terrain-kind__name">{salvage.count ? salvageName(salvage.tier) : 'Salvage'}</span>
                 <span className="terrain-kind__count">{salvage.count || '\u00a0'}</span>
               </button>
             )}
             {auroraHeld > 0 && (
-              <button className={`terrain-kind terrain-kind--aurora${auroraFree === 0 ? ' is-out' : ''}${isAurora(inv.hotbar[inv.slot]) ? ' is-on' : ''}`} onClick={() => tileToSlot(AURORA_ID)} aria-label={`The Aurora, ${auroraFree} free: ${inv.hotbar.some(isAurora) ? 'choose it' : 'equip it'}`}>
+              <button className={`terrain-kind terrain-kind--aurora${auroraFree === 0 ? ' is-out' : ''}${isAurora(inv.hotbar[inv.slot]) ? ' is-on' : ''}`} onClick={() => tileToSlot(AURORA_ID)} {...holdCardProps(() => openMiningCard({ name: 'Aurora', prize: { type: 'tool', tool: 'aurora' } }))} aria-label={`The Aurora, ${auroraFree} free: ${inv.hotbar.some(isAurora) ? 'choose it' : 'equip it'}`}>
                 <Chamfer size={64}><img className="terrain-kind__aurora-art" src={auroraIcon} alt="" aria-hidden draggable={false} /></Chamfer>
                 <span className="terrain-kind__name">Aurora</span>
                 <span className="terrain-kind__count">{auroraFree}</span>
@@ -532,7 +530,7 @@ function BagResources(): JSX.Element {
               const id = flareSlotOf(block)
               const free = Math.max(0, flaresHeld(inv, block) - (burningNow === block ? 1 : 0))
               return (
-                <button key={id} className={`terrain-kind terrain-kind--flare${free === 0 ? ' is-out' : ''}${inv.hotbar[inv.slot] === id ? ' is-on' : ''}`} onClick={() => tileToSlot(id)} aria-label={`${blockName(block)} Beacon Flare, ${free}: ${inv.hotbar.includes(id) ? 'choose it' : 'equip it'}`}>
+                <button key={id} className={`terrain-kind terrain-kind--flare${free === 0 ? ' is-out' : ''}${inv.hotbar[inv.slot] === id ? ' is-on' : ''}`} onClick={() => tileToSlot(id)} {...holdCardProps(() => openMiningCard({ name: `${blockName(block)} Flare`, prize: { type: 'tool', tool: 'beacon-flare', block } }))} aria-label={`${blockName(block)} Beacon Flare, ${free}: ${inv.hotbar.includes(id) ? 'choose it' : 'equip it'}`}>
                   <Chamfer size={64}><FlareFace block={block} size={44} lit={burningNow === block} /></Chamfer>
                   <span className="terrain-kind__name">{blockName(block)} Flare</span>
                   <span className="terrain-kind__count">{free}</span>
@@ -629,12 +627,6 @@ function tileToSlot(id: number, slot?: number): void {
   } else noteRefused(useTerrain.getState().message)
 }
 
-/** What the Quarry Charges' tile carries when it is picked up. */
-const CHARGES: BagLoad = { kind: 'charges' }
-const CHARGES_PLUS: BagLoad = { kind: 'charges', plus: true }
-/** What the Compiler's tile carries when it is picked up. */
-const COMPILER = { kind: 'compiler' } as const satisfies BagLoad
-
 /**
   * The Quarry Charges' tile, as a block's (tileToSlot): dropped on a slot, into it (owner, 2026-12-05: "we should be
  * able to put anything in hotbar slot 1 and 2"), the slot they were in left empty; tapped while on the bar, their slot
@@ -728,6 +720,8 @@ function BagCard(): JSX.Element {
       </div>
       <CrewLayer />
       <BagDragGhost />
+      {/* A MINING tile's card, over the bag wherever the bag is open (MiningCard.tsx). */}
+      <MiningCard />
     </div>
   )
 }

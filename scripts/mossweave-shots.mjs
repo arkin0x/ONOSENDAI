@@ -93,7 +93,7 @@ for (const size of SIZES) {
   // 2. In the world: a rock floor with a sheet set in it under you, a wall standing free, a step, and one piece alone.
   await page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).useTerrain.getState(); t.carry(71, 300); t.carry(1, 700) })
   const scene = []
-  const moss = (x, z) => x >= -2 && x <= 2 && z >= -1 && z <= 6
+  const moss = (x, z) => x >= -2 && x <= 2 && z >= -1 && z <= 12
   for (let z = -4; z <= 13; z++) for (let x = -9; x <= 9; x++) scene.push([x, -1, z, moss(x, z) ? 71 : 1])
   for (let y = 0; y <= 3; y++) for (let x = -7; x <= -3; x++) scene.push([x, y, 9, 71])
   for (const [x, y, z] of [[3, 0, 9], [4, 0, 9], [3, 0, 10], [4, 0, 10], [4, 1, 10]]) scene.push([x, y, z, 71])
@@ -131,6 +131,16 @@ for (const size of SIZES) {
   const later = await lit()
   check(s, 'the footfalls faded, and where you stand is still lit', later.lit === 0 && later.standing, later)
   await shot('9-faded')
+
+  // The matched pair: one spot of the floor seen at a low angle from 6 blocks back, then from straight above it.
+  const where = () => page.evaluate(async () => { const t = await import('/src/store/useTerrain.ts'); return t.offsetOf(t.terrainSession, t.headNow()).map(Number) })
+  await look(0, 12); await shot('9-pair-glance'); await look(0, -12)
+  const from = await where()
+  let gone = 0
+  for (let i = 0; i < 60 && gone < 6; i++) { await page.keyboard.down('KeyW'); await page.waitForTimeout(250); await page.keyboard.up('KeyW'); const at = await where(); gone = Math.hypot(at[0] - from[0], at[2] - from[2]) }
+  check(s, 'walked 6 blocks on to the spot', gone >= 6 && gone < 7.5, gone)
+  await page.waitForTimeout(4500)
+  await look(0, 85); await shot('9-pair-face-on'); await look(0, -85)
 
   // 4. The bag.
   await page.evaluate(async () => (await import('/src/store/useTerrain.ts')).useTerrain.getState().setSheet(true))

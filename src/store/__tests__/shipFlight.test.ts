@@ -70,7 +70,7 @@ import { FLUID_PAUSE_AT, FLUID_RUN_SPEED, FLUID_WALK_SPEED, len } from '../../li
 import { canonicalQuaternion, type Position, type ViewAxes } from '../../lib/space'
 import { walkKeyDown, walkKeyUp, walkKeysReleased } from '../../hooks/useKeyboard'
 import { emptyInventory, withShip } from '../../lib/terrain/terrainDb'
-import { SKIFF } from '../../lib/ships/shipDef'
+import { SAILFIN, SKIFF } from '../../lib/ships/shipDef'
 import { shipDrive } from '../../lib/ships/drive'
 import { shipFlight } from '../../lib/ships/flight'
 import { allStop, enterShip, exitShip, holdBurn, pushSide, setThrottle, shipOffline, shipPageAway, tickShip, toggleShip, useShip } from '../useShip'
@@ -797,6 +797,46 @@ describe('VIEW (owner, 2026-12-21)', () => {
     expect(shipDrive.side).toBeCloseTo(0.25)
     pushSide(0)
     expect(shipDrive.side).toBe(0)
+  })
+})
+
+describe('diving and climbing straight (owner, 2026-12-25)', () => {
+  // "When I try to fly straight down or nearly straight down, my sail fin seems to want to lean to the left or the
+  // right and I can't get it to just seem level."
+  /** In the Sailfin, the look turned `deg` degrees right while pitched `pitch` degrees, over one frame: the turn the ship reads, radians a second. */
+  async function turnRead(pitch: number, deg: number): Promise<number> {
+    const inv = withShip({ ...emptyInventory(), hotbar: [0, 0, 0, 0, 0, 0, 0, 0, 0] }, SAILFIN, 'granted')
+    useTerrain.setState({ active: true, sheet: false, inventory: { ...inv, slot: inv.hotbar.indexOf(SAILFIN.itemId) } })
+    walk()
+    await wallsBuilt()
+    expect(enterShip(SAILFIN)).toBe(true)
+    face(30, pitch)
+    frame(16)
+    face(30 + deg, pitch)
+    frame(16)
+    return shipFlight.yawRate
+  }
+  // A turn of the look about up, pitched this near straight, is a spin about the nose: nothing to lean into. Level, a
+  // turn is read as ever, and the ship leans into it.
+  const level = (deg: number): number => ((deg * Math.PI) / 180) / 0.016
+
+  it('straight down, a turn of the look is no turn to lean into', async () => {
+    for (const pitch of [-89.66, -89, -88]) {
+      const r = await turnRead(pitch, 2)
+      expect(Math.abs(r), `pitch ${pitch}`).toBeLessThan(level(2) * 0.05)
+      exitShip()
+    }
+  })
+
+  it('straight up, the same', async () => {
+    const r = await turnRead(89.66, -2)
+    expect(Math.abs(r)).toBeLessThan(level(2) * 0.05)
+  })
+
+  it('level, a turn is read whole, so the lean into it is as it was', async () => {
+    expect(await turnRead(0, 2)).toBeCloseTo(level(2), 1)
+    exitShip()
+    expect(await turnRead(0, -2)).toBeCloseTo(-level(2), 1)
   })
 })
 

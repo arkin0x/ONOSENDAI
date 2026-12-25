@@ -306,7 +306,10 @@ function writeFlight(dt: number): void {
   if (s.empty !== shipFuel.empty) useShip.setState({ empty: shipFuel.empty })
   f.thrustShare = Math.min(1, shipDrive.cap / k.burn)
   // The look's turn, read off the walk's own facing (lib/walkEye.ts): how far the level right vector swung since the
-  // last frame (yaw, positive to the right), and the nose's rise against the screen's up (pitch).
+  // last frame (yaw, positive to the right), and the nose's rise against the screen's up (pitch). The yaw is the turn
+  // about the ship's own up, the share of the turn about the screen's up that is not a spin about the nose: the whole
+  // turn level, none of it looking straight down or up, where a turn of the look only spins the ship about its nose
+  // and there is nothing to lean into (owner, 2026-12-25: "my sail fin seems to want to lean to the left or the right").
   const up = (useCyberspace.getState().screenAxes ?? useCyberspace.getState().axes()).up
   const fw = walkFacing.forward, rt = walkFacing.right
   const pitch = walkFacing.valid ? Math.asin(Math.max(-1, Math.min(1, fw[up.axis] * up.dir))) : 0
@@ -314,7 +317,7 @@ function writeFlight(dt: number): void {
     // Right swings toward the old back when turning right: the old forward's share of the new right, negated.
     const sin = -(rt.x * last.fx + rt.y * last.fy + rt.z * last.fz)
     const cos = rt.x * last.rx + rt.y * last.ry + rt.z * last.rz
-    f.yawRate = Math.atan2(sin, cos) / dt
+    f.yawRate = (Math.atan2(sin, cos) / dt) * Math.cos(pitch)
     f.pitchRate = (pitch - last.pitch) / dt
   } else { f.yawRate = 0; f.pitchRate = 0 }
   last.valid = walkFacing.valid

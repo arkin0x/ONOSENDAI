@@ -80,12 +80,15 @@ describe('a crowd of fresh keys posting sidesteps', () => {
     const countedAfter: Array<number | null> = [null, null]
     const crowd = new Set<string>()
     let crowdEverCounted = 0
+    let drawnLate = 0
     const base = 1_800_000_000
     for (let t = 0; t <= FLOOD_MS; t += STEP_MS) {
       for (let i = 0; i < PER_STEP; i++) {
         const ev = swarmStep(base + Math.floor(t / 1000))
         crowd.add(ev.pubkey)
         usePresence.getState().ingest(ev)
+        // Drawn the moment it arrives: drawing never waits on a check.
+        if (!usePresence.getState().people[ev.pubkey]) drawnLate++
       }
       realAt.forEach((at, i) => { if (t === at) usePresence.getState().ingest(realHop(realKeys[i], base + at / 1000)) })
       await vi.advanceTimersByTimeAsync(STEP_MS)
@@ -108,7 +111,8 @@ describe('a crowd of fresh keys posting sidesteps', () => {
     expect(counted().sort()).toEqual([...real].sort())
     expect(usePresence.getState().arrivals).toBe(2)
     expect(chimes.n).toBe(2)
-    // Drawn all the same: drawing never waits on a check.
-    expect(Object.keys(usePresence.getState().people).length).toBe(crowd.size + 2)
+    expect(drawnLate).toBe(0)
+    // Every crowd sidestep checked went back to its spawn, elsewhere (ruling 1 of 12-25); the real players stay.
+    expect(Object.keys(usePresence.getState().people).filter((pk) => !crowd.has(pk)).sort()).toEqual([...real].sort())
   }, 60_000)
 })

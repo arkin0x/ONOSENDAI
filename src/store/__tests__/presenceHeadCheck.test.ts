@@ -77,13 +77,16 @@ describe('drawing never waits, counting does', () => {
     expect(chimes.n).toBe(1)
   })
 
-  it('a forged head is drawn and never counted or chimed for', async () => {
+  it('a forged head is drawn and never counted or chimed for, and goes back to its spawn', async () => {
     const sk = generateSecretKey()
     const ev = hopAt(here, 100, sk)
     verdicts.set(ev.id, 'broken')
     usePresence.getState().ingest(ev)
+    expect(usePresence.getState().people[getPublicKey(sk)]).toBeDefined()
     await answer(ev)
-    expect(usePresence.getState().people[getPublicKey(sk)]?.head).toBe('broken')
+    // A proven break (ruling 1 of 12-25): back to their spawn, which is not near here, fading out where they were.
+    expect(usePresence.getState().people[getPublicKey(sk)]).toBeUndefined()
+    expect(usePresence.getState().fading[getPublicKey(sk)]).toMatchObject({ position: here })
     expect(counted()).toEqual([])
     expect(usePresence.getState().arrivals).toBe(0)
     expect(chimes.n).toBe(0)
@@ -93,7 +96,8 @@ describe('drawing never waits, counting does', () => {
     headCheckDeps.run = realRun
     const sk = generateSecretKey()
     usePresence.getState().ingest(hopAt(here, 100, sk))
-    await vi.waitFor(() => expect(usePresence.getState().people[getPublicKey(sk)]?.head).toBe('broken'))
+    await vi.waitFor(() => expect(usePresence.getState().fading[getPublicKey(sk)]).toBeDefined())
+    expect(usePresence.getState().people[getPublicKey(sk)]).toBeUndefined()
     expect(counted()).toEqual([])
     expect(chimes.n).toBe(0)
   })
@@ -239,7 +243,8 @@ describe('a check that cannot answer never leaves a real player uncounted', () =
     await vi.advanceTimersByTimeAsync(HEAD_RETRY_MS[1])
     held.get(ev.id)?.()
     await vi.advanceTimersByTimeAsync(0)
-    expect(usePresence.getState().people[getPublicKey(sk)]?.head).toBe('broken')
+    // Back to their spawn, elsewhere: gone from here.
+    expect(usePresence.getState().people[getPublicKey(sk)]).toBeUndefined()
     expect(counted()).toEqual([])
     // An arrival announced is not announced twice.
     expect(chimes.n).toBe(1)

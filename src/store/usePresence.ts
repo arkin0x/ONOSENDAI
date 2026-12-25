@@ -54,7 +54,7 @@
  */
 
 import { create } from 'zustand'
-import { xyzToSectorId } from 'cyberspace-core'
+import { coordToXyz, hexToCoord, xyzToSectorId } from 'cyberspace-core'
 import type { Filter } from 'nostr-tools/filter'
 import { ACTION_KIND, parseAction, type NostrEvent, type ActionType, type ActionEvent } from '../lib/events'
 import type { Plane } from 'cyberspace-core'
@@ -82,10 +82,14 @@ export interface Person {
   /** The id of that newest action: what a chain read must still be about to be applied. */
   actionId: string
   /**
-   * Their chain is broken: `position` is its last valid position, where they
-   * stand until they respawn, whatever their newer actions say (checkChain).
+   * Their chain is proven broken: `position` is their own key's spawn
+   * coordinate, where they stand until they post a new spawn, whatever their
+   * newer actions say (ruling 1 of 12-25, back to spawn; checkChain, and a
+   * newest action whose own proof fails).
    */
   frozen?: boolean
+  /** When a proven break moved them to their spawn, ms since the epoch: they fade in there after VERDICT_FADE_MS. */
+  verdictAt?: number
   /**
    * The head check of their newest action (lib/headCheck.ts): `pass`, and
    * `unknown` (no verdict after HEAD_FALLBACK_MS: counted as before), are
@@ -221,6 +225,11 @@ interface PresenceState {
   /** When the last arrival was noticed, ms since the epoch, or null. */
   lastArrivalAt: number | null
   /**
+   * Where someone a proven break just moved was drawn, and when (ms since the
+   * epoch): drawn there fading out for VERDICT_FADE_MS, then gone.
+   */
+  fading: Record<string, { position: Position; plane: Plane; at: number }>
+  /**
    * Take an action event in: the newest per author wins. `quiet`: someone
    * first seen this way is not an arrival (a spectated chain's head).
    */
@@ -263,6 +272,7 @@ export const usePresence = create<PresenceState>((set, get) => ({
   searchStopped: false,
   arrivals: 0,
   lastArrivalAt: null,
+  fading: {},
 
   ingest: (ev, now = Math.floor(Date.now() / 1000), opts = {}) => {
     const action = parseAction(ev)
@@ -293,6 +303,8 @@ export const usePresence = create<PresenceState>((set, get) => ({
     // backfill and a spectated chain all carry actions that land elsewhere,
     // and such an action is how someone leaves (arkinox, 2026-10-21: XOR
     // hyperjumped away and stayed drawn where he boarded).
+    // A proven break already known for this spawn: they go back to it, fading.
+    if (at.frozen && have && !have.frozen && !samePlace(have, at)) fadeFrom(have)
     if (!inNeighborhood(at.position, useCyberspace.getState().position)) {
       // Their chain says so: they have gone.
       if (at.known) { leave(action.pubkey, action.createdAt, at.position); return }
@@ -321,6 +333,7 @@ export const usePresence = create<PresenceState>((set, get) => ({
         pubkey: action.pubkey, position: at.position, plane: at.plane,
         lastActive: action.createdAt, type: action.type, checkedAt: now, actionId: action.id, frozen: at.frozen,
         ...(have?.head !== undefined ? { head: have.head } : {}),
+        ...(at.frozen && have && !have.frozen && !samePlace(have, at) ? { verdictAt: Date.now() } : at.frozen && have?.verdictAt !== undefined ? { verdictAt: have.verdictAt } : {}),
       } },
     })
     if (arrived) pendingArrivals.add(action.pubkey)
@@ -452,6 +465,11 @@ function askHead(pubkey: string, ev: NostrEvent): void {
     setHead(pubkey, verdict)
     if (verdict === 'pass') announce(pubkey)
     else pendingArrivals.delete(pubkey)
+    // Validly signed, and its own proof fails: a proven break, back to their spawn. Junk in their name moves no one.
+    if (verdict === 'broken') {
+      const genesis = parseAction(ev)?.genesisId
+      if (genesis) { brokenSpawn.set(pubkey, genesis); toSpawn(pubkey) }
+    }
   })
 }
 
@@ -483,6 +501,55 @@ function leave(pubkey: string, createdAt: number, position: Position): void {
   if (usePresence.getState().people[pubkey]) usePresence.getState().forget(pubkey)
 }
 
+/** How long someone a proven break moves fades out where they were, and then in at their spawn, ms. */
+export const VERDICT_FADE_MS = 600
+
+/** Per person, the spawn their chain is proven broken under: every action under it stands at their spawn. */
+const brokenSpawn = new Map<string, string>()
+const fadeTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
+/** Their own key's spawn coordinate (ruling 1 of 12-25: back to spawn). */
+function spawnPlaceOf(pubkey: string): { position: Position; plane: Plane } {
+  const c = coordToXyz(hexToCoord(pubkey))
+  return { position: { x: c.x, y: c.y, z: c.z }, plane: c.plane as Plane }
+}
+
+function samePlace(a: { position: Position; plane: Plane }, b: { position: Position; plane: Plane }): boolean {
+  return a.plane === b.plane && a.position.x === b.position.x && a.position.y === b.position.y && a.position.z === b.position.z
+}
+
+/** Drawn fading out where `was` stands, for VERDICT_FADE_MS. */
+function fadeFrom(was: Person): void {
+  const at = Date.now()
+  usePresence.setState((s) => ({ fading: { ...s.fading, [was.pubkey]: { position: was.position, plane: was.plane, at } } }))
+  const old = fadeTimers.get(was.pubkey)
+  if (old) clearTimeout(old)
+  fadeTimers.set(was.pubkey, setTimeout(() => {
+    fadeTimers.delete(was.pubkey)
+    usePresence.setState((s) => {
+      if (s.fading[was.pubkey]?.at !== at) return {}
+      const fading = { ...s.fading }
+      delete fading[was.pubkey]
+      return { fading }
+    })
+  }, VERDICT_FADE_MS))
+}
+
+/**
+ * A proven break: `pubkey` goes back to their spawn, fading out where they
+ * were drawn and in there, or leaving when their spawn is not near you.
+ */
+function toSpawn(pubkey: string): void {
+  const person = usePresence.getState().people[pubkey]
+  if (!person) return
+  const home = spawnPlaceOf(pubkey)
+  const same = samePlace(person, home)
+  if (person.frozen && same) return
+  if (!same) fadeFrom(person)
+  if (!inNeighborhood(home.position, useCyberspace.getState().position)) { leave(pubkey, person.lastActive, home.position); return }
+  usePresence.setState((s) => ({ people: { ...s.people, [pubkey]: { ...s.people[pubkey], ...home, frozen: true, ...(same ? {} : { verdictAt: Date.now() }) } } }))
+}
+
 /**
  * Where someone stands on their newest action, before or without a chain
  * read: the cached verdict for that action if there is one (`known`); else,
@@ -491,7 +558,12 @@ function leave(pubkey: string, createdAt: number, position: Position): void {
  */
 function standing(action: ActionEvent, have: Person | undefined): { position: Position; plane: Plane; frozen: boolean; known: boolean } {
   const v = cachedVerdict(action.pubkey, action.id)
-  if (v) return { position: v.stand.position, plane: v.stand.plane, frozen: v.frozen, known: true }
+  if (v?.frozen) brokenSpawn.set(action.pubkey, v.spawnId)
+  // A proven break anywhere under this action's spawn: at their spawn until a new one (ruling 1 of 12-25).
+  if (v?.frozen || (action.type !== 'spawn' && action.genesisId !== null && brokenSpawn.get(action.pubkey) === action.genesisId)) {
+    return { ...spawnPlaceOf(action.pubkey), frozen: true, known: true }
+  }
+  if (v) return { position: v.stand.position, plane: v.stand.plane, frozen: false, known: true }
   if (have?.frozen && action.type !== 'spawn') return { position: have.position, plane: have.plane, frozen: true, known: false }
   return { position: action.position, plane: action.plane, frozen: false, known: false }
 }
@@ -552,6 +624,7 @@ export async function drainChainChecks(): Promise<void> {
 function applyVerdict(pubkey: string, v: ChainVerdict): void {
   const person = usePresence.getState().people[pubkey]
   if (!person || person.actionId !== v.actionId) return
+  if (v.frozen) { brokenSpawn.set(pubkey, v.spawnId); toSpawn(pubkey); return }
   if (!inNeighborhood(v.stand.position, useCyberspace.getState().position)) { leave(pubkey, person.lastActive, v.stand.position); return }
   usePresence.setState((s) => ({ people: { ...s.people, [pubkey]: { ...s.people[pubkey], position: v.stand.position, plane: v.stand.plane, frozen: v.frozen } } }))
 }
@@ -864,6 +937,7 @@ async function confirmEach(persons: Person[]): Promise<void> {
       // Frozen on a broken chain: still there until a spawn says otherwise,
       // and the chain is read again at the new action all the same.
       const at = standing(action, person)
+      if (at.frozen && !person.frozen && !samePlace(person, at)) fadeFrom(person)
       if (!inNeighborhood(at.position, here)) { leave(person.pubkey, action.createdAt, at.position); continue }
       usePresence.setState((s) => ({ people: { ...s.people, [person.pubkey]: {
         ...s.people[person.pubkey], position: at.position, plane: at.plane, lastActive: action.createdAt, type: action.type, checkedAt: now, actionId: action.id, frozen: at.frozen,
@@ -984,11 +1058,14 @@ export function stopPresence(): void {
   generation++
   pendingArrivals.clear()
   for (const pk of [...headWaits.keys()]) endHeadWait(pk)
+  brokenSpawn.clear()
+  for (const t of fadeTimers.values()) clearTimeout(t)
+  fadeTimers.clear()
   chainChecks.clear()
   urgentChecks.clear()
   departed.clear()
   forgetNeighborChains()
-  usePresence.setState({ people: {}, sector: null, loading: false, searchStopped: false, arrivals: 0, lastArrivalAt: null })
+  usePresence.setState({ people: {}, sector: null, loading: false, searchStopped: false, arrivals: 0, lastArrivalAt: null, fading: {} })
 }
 
 if (import.meta.env.DEV && typeof window !== 'undefined') {

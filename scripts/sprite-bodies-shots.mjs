@@ -141,7 +141,8 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
   // A body passing in front of bright lights: what is behind it keeps its bloom (no dark hole where its lines cross).
   await page.evaluate((wide) => window.__bodies.set([
     { kind: 'lights', ahead: 34, px: 0, py: wide ? -170 : -250, sizePx: wide ? 150 : 110, seed: 5, drift: 0 },
-    { kind: 'wire-jelly', ahead: 16, px: wide ? 30 : 20, py: wide ? -170 : -250, sizePx: wide ? 120 : 90, seed: 3, drift: 0 },
+    // Its lines across the bright ring of your own place in the middle too, at both sizes.
+    { kind: 'wire-jelly', ahead: 16, px: wide ? 30 : 20, py: wide ? -170 : -70, sizePx: wide ? 120 : 90, seed: 3, drift: 0 },
   ]), wide)
   await page.waitForTimeout(2500)
   await shot('in-front')

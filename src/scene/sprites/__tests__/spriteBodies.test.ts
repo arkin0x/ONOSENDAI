@@ -10,7 +10,7 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { BODIES, bodyTone, GOLD } from '../bodies'
 import { BODY_DESIGNS, bodyTemplate, KNOT_SEGS } from '../bodyDesigns'
 import { newBodyMeshes } from '../bodyMeshes'
-import { BODY_BLIND, BODY_UNDER_ALPHA, BODY_FRAG, BODY_VERT_HEAD, BODY_VERT_MAIN } from '../bodyShader'
+import { BODY_BLIND, BODY_UNDER_ALPHA, HALO_PX, HOT_PX, BODY_FRAG, BODY_VERT_HEAD, BODY_VERT_MAIN } from '../bodyShader'
 import { LAMP_CELLS, LAMP_FRAMES, LAMP_W, lampFrames, lampRung, lampSize } from '../lampFrames'
 import { LIFE_H, LIFE_W, lifeShip, lifeTexture } from '../lifeShips'
 import { BODY_CAP, BODY_MIN_PX, newBodyBatches, SpriteField, type FieldFrame, type FieldSprite, type FieldView } from '../spriteField'
@@ -116,6 +116,29 @@ describe('the cast', () => {
       float.dispose()
       bytes.dispose()
     }
+  })
+
+  it('a glow very near keeps a small hot point that falls off, never a flat white plate (the Seraph up close)', () => {
+    // The fragment's glow, as written: hot point and halo by the glow's radius on the screen (R, device pixels).
+    const minPx = 0.62 * 2
+    const glow = (r: number, R: number): number => {
+      const hot = Math.max(22, (R * R) / ((HOT_PX * minPx) ** 2))
+      const halo = Math.min(1, Math.sqrt((HALO_PX * minPx) / R))
+      return Math.exp(-r * r * hot) * 1.6 + Math.exp(-r * 4.2) * 0.55 * Math.max(0, 1 - r) * halo
+    }
+    // At the size a body is mostly seen, the lab's glow exactly.
+    for (const R of [8, 20, 40]) for (const r of [0, 0.1, 0.3, 0.6]) {
+      expect(glow(r, R)).toBeCloseTo(Math.exp(-r * r * 22) * 1.6 + Math.exp(-r * 4.2) * 0.55 * Math.max(0, 1 - r), 6)
+    }
+    // Filling the screen (a 450 px radius): the light above white (as the Seraph's tone and light take it, x3) spans a
+    // few pixels, not a plate, and the light still falls from the middle out.
+    const R = 450
+    let whitePx = 0
+    for (let px = 0; px < R; px++) if (glow(px / R, R) * 3 >= 1) whitePx = px
+    expect(whitePx).toBeLessThanOrEqual(HOT_PX * minPx * 2) // under 10 CSS px of a 225 CSS px glow
+    expect(glow(0.05, R)).toBeLessThan(glow(0, R))
+    expect(glow(0.3, R)).toBeLessThan(glow(0.05, R))
+    expect(BODY_FRAG).toContain('vE.z') // the radius reaches the fragment
   })
 
   it('a body is coloured by its ground: pale a cool white, a nebula its tier\'s colour at full light, the landfall gold', () => {

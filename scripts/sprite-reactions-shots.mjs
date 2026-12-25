@@ -95,7 +95,8 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
   const place = (wide) => [
     // Your avatar is at the middle of the screen; a shy Ray to its left, a curious Wire jelly to its right, both near.
     { kind: 'ray', ahead: 14, px: wide ? -150 : -90, py: wide ? -60 : -120, sizePx: wide ? 70 : 55, seed: 11, drift: 0, b18: 10 },
-    { kind: 'wire-jelly', ahead: 14, px: wide ? 160 : 100, py: wide ? -60 : -120, sizePx: wide ? 70 : 55, seed: 3, drift: 0, b18: 128 },
+    // The curious one further off, so its coming nearer shows on a phone too.
+    { kind: 'wire-jelly', ahead: wide ? 22 : 26, px: wide ? 220 : 90, py: wide ? -120 : -230, sizePx: wide ? 60 : 42, seed: 3, drift: 0, b18: 128 },
   ]
   await page.evaluate((items) => window.__bodies.set(items), place(wide))
   await page.waitForTimeout(800)

@@ -37,7 +37,10 @@ export const HERD_MAX = 3 * CHUNK
 export const HERD_NEAR = 1.5 * CHUNK
 /** How fast it drifts at the nearest, gibsons a second (none at HERD_NEAR). */
 export const HERD_SPEED = 6
-/** A curious one comes no nearer than this many body radii, and never nearer than CURIOUS_GAP gibsons. */
+/**
+ * A curious one comes no nearer than this many body radii, never nearer than CURIOUS_GAP gibsons, and never onto the
+ * ring of your own place on screen: its drawn body (ReactSprite extent) is kept outside ReactInput.clear.
+ */
 export const CURIOUS_RHO = 6
 export const CURIOUS_GAP = 4
 /** Back to its agreed centre with nobody near: the offset falls by e every HERD_BACK_S seconds, so most of it is gone in about five minutes. */
@@ -61,6 +64,8 @@ export const FORM_TURN = 1.2
 /** Once let go (or peeling away), its offset falls by e every this many seconds. */
 export const LET_GO_S = 6
 
+/** A follower let go where the engine does not list it goes out over this many seconds, where it is. */
+export const LEAVE_S = 2
 /** How far followers scatter at full afterburner, gibsons; and the longest delay before one drifts back, seconds. */
 export const SCATTER = 10
 export const SCATTER_DELAY_S = 2
@@ -77,6 +82,8 @@ export interface ReactSprite {
   swarm?: boolean
   /** A wall dweller's wall: the axis it faces along (0 x, 1 y, 2 z); its reactions keep that component nought. */
   wallAxis?: number
+  /** How far its drawn body reaches, in body radii (its design's size with its limbs); 1 when absent. */
+  extent?: number
 }
 
 export interface ReactFrame<S extends ReactSprite> {
@@ -104,6 +111,8 @@ export interface ReactInput {
   burn: number
   /** Your own hops that landed since the last frame, where they landed. */
   landed: readonly Point[]
+  /** How far round you (gibsons) is your own place's ring on screen: a curious one's body stays outside it. 0 when absent. */
+  clear?: number
 }
 
 /** A follower whose agreed centre the engine no longer lists here: drawn where it follows you all the same. */
@@ -114,6 +123,8 @@ export interface Stray<S extends ReactSprite> {
   z: number
   rho: number
   mood: number
+  /** 1 while it follows you; 0 once let go, going out where it is. */
+  show: number
 }
 
 export interface ReactOut<S extends ReactSprite> {
@@ -146,6 +157,9 @@ interface Held<S extends ReactSprite> {
   ax: number; ay: number; az: number
   rho: number
   seen: number
+  /** Drawn as a stray last; and since when it has been going out (let go while not listed), or -1. */
+  stray: boolean
+  leave: number
 }
 
 const NO_DIGEST = new Uint8Array(32).fill(128)
@@ -193,7 +207,7 @@ export class Reactions<S extends ReactSprite> {
       const ax = frame.centre[i * 3], ay = frame.centre[i * 3 + 1], az = frame.centre[i * 3 + 2]
       let h = this.held.get(s.id)
       if (!h) {
-        h = { sprite: s, temper: temperamentOf(s.digest), ox: 0, oy: 0, oz: 0, mood: 0, feeds: [], since: 0, fed: false, formed: false, lastFeed: -1, peel: -1, scatter: 0, backAt: 0, x: ax, y: ay, z: az, ax, ay, az, rho: frame.rho[i], seen: f }
+        h = { sprite: s, temper: temperamentOf(s.digest), ox: 0, oy: 0, oz: 0, mood: 0, feeds: [], since: 0, fed: false, formed: false, lastFeed: -1, peel: -1, scatter: 0, backAt: 0, x: ax, y: ay, z: az, ax, ay, az, rho: frame.rho[i], seen: f, stray: false, leave: -1 }
         this.held.set(s.id, h)
       }
       // Its heading, from its agreed centre's own movement (a traveller's current).
@@ -206,14 +220,21 @@ export class Reactions<S extends ReactSprite> {
       off[i * 3] = h.ox; off[i * 3 + 1] = h.oy; off[i * 3 + 2] = h.oz
       mood[i] = h.mood
     }
-    // Followers the engine no longer lists here still follow; anything else not listed is let go.
+    // Followers the engine no longer lists here still follow (held where they are while where you are is not known); one
+    // let go goes out where it is, over LEAVE_S (drawn with show 0, so it fades); anything else not listed is let go.
     const strays: Stray<S>[] = []
     for (const [id, h] of this.held) {
-      if (h.seen === f) continue
+      if (h.seen === f) { h.leave = -1; h.stray = false; continue }
       if (h.fed && frame.block >= 0 && frame.block > h.lastFeed + FOLLOW_BLOCKS) h.fed = false
-      if ((h.fed || h.formed) && me) {
-        this.react(h, me, input, dt)
-        strays.push({ sprite: h.sprite, x: h.x, y: h.y, z: h.z, rho: h.rho, mood: h.mood })
+      if (h.fed || h.formed) {
+        if (me) this.react(h, me, input, dt)
+        h.stray = true
+        h.leave = -1
+        strays.push({ sprite: h.sprite, x: h.x, y: h.y, z: h.z, rho: h.rho, mood: h.mood, show: 1 })
+      } else if (h.stray && (h.leave < 0 || input.t - h.leave < LEAVE_S)) {
+        if (h.leave < 0) h.leave = input.t
+        h.mood += (0 - h.mood) * (1 - decay(dt, MOOD_EASE_S))
+        strays.push({ sprite: h.sprite, x: h.x, y: h.y, z: h.z, rho: h.rho, mood: h.mood, show: 0 })
       } else if (f - h.seen > 2) this.held.delete(id)
     }
     this.out.strays = strays
@@ -298,7 +319,9 @@ export class Reactions<S extends ReactSprite> {
       }
       h.scatter = 0
     } else {
-      // Herding: the nearest player within HERD_NEAR of where it is drawn.
+      // Herding: the nearest player within HERD_NEAR of where it is drawn. One let go far from its agreed centre (it
+      // followed you) eases back over LET_GO_S until it is within HERD_MAX: only herding's own push is capped at once.
+      const was = Math.hypot(h.ox, h.oy, h.oz)
       let best: Point | null = null, bd = HERD_NEAR
       const px = h.ax + h.ox, py = h.ay + h.oy, pz = h.az + h.oz
       const consider = (p: Point): void => { const dd = Math.hypot(p.x - px, p.y - py, p.z - pz); if (dd < bd) { bd = dd; best = p } }
@@ -313,7 +336,8 @@ export class Reactions<S extends ReactSprite> {
         const v = HERD_SPEED * close * dt
         if (h.temper === SHY) { h.ox += dx * v; h.oy += dy * v; h.oz += dz * v; moodTo = -close }
         else {
-          if (bd > Math.max(CURIOUS_GAP, CURIOUS_RHO * h.rho)) { h.ox -= dx * v; h.oy -= dy * v; h.oz -= dz * v }
+          const stop = Math.max(CURIOUS_GAP, CURIOUS_RHO * h.rho, (input.clear ?? 0) + (h.sprite.extent ?? 1) * h.rho)
+          if (bd > stop) { h.ox -= dx * v; h.oy -= dy * v; h.oz -= dz * v }
           moodTo = close
         }
       } else {
@@ -321,7 +345,8 @@ export class Reactions<S extends ReactSprite> {
         h.ox *= k; h.oy *= k; h.oz *= k
       }
       const ol = Math.hypot(h.ox, h.oy, h.oz)
-      if (ol > HERD_MAX) { h.ox *= HERD_MAX / ol; h.oy *= HERD_MAX / ol; h.oz *= HERD_MAX / ol }
+      const cap = was > HERD_MAX ? Math.max(HERD_MAX, was * decay(dt, LET_GO_S)) : HERD_MAX
+      if (ol > cap) { h.ox *= cap / ol; h.oy *= cap / ol; h.oz *= cap / ol }
       h.scatter = 0
     }
     if (wall === 0) h.ox = 0

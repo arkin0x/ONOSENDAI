@@ -14,7 +14,8 @@ import { Reactions, type Point, type ReactInput, type ReactOut, type ReactSprite
 import { SWARM_CLASS } from '../../lib/sprites/constants'
 import type { Position } from '../../lib/space'
 import { useCyberspace } from '../../store/useCyberspace'
-import type { FieldFrame, FieldSprite } from './spriteField'
+import { bodyOf, type FieldFrame, type FieldSprite } from './spriteField'
+import { BODY_DESIGNS } from './bodyDesigns'
 
 /** How often other players' places are read again, milliseconds. */
 export const OTHERS_EVERY_MS = 2000
@@ -27,7 +28,15 @@ const inv = new Matrix4()
 const v = new Vector3()
 
 /** The view the field draws in: a field cell is `cell` gibsons; axis k of the field runs along world axis `axis[k]`, `dir[k]` way. */
-export interface FieldAxes { cell: number; axis: readonly number[]; dir: readonly number[]; matrix: ArrayLike<number> }
+export interface FieldAxes { cell: number; axis: readonly number[]; dir: readonly number[]; matrix: ArrayLike<number>; eye?: readonly number[] }
+
+/**
+ * The ring of your own place (BlackSun.tsx: radius 450 at 4000 from the camera) as a share of the distance from the
+ * camera, with a margin: a curious sprite's body stays outside it on screen.
+ */
+export const RING_SHARE = (450 / 4000) * 1.25
+/** A body's reach past its radius, for its limbs (tentacles, wings) beyond the design's size. */
+export const LIMBS = 1.4
 
 /** Where your avatar is drawn, in the engine's frame, into `out`; false when it is not known. */
 export function meInFrame(f: FieldAxes, out: Point, nowMs: number): boolean {
@@ -50,16 +59,38 @@ export function relTo(at: Position, p: { x: bigint; y: bigint; z: bigint }): Poi
   return { x: Number(x) + 0.5, y: Number(y) + 0.5, z: Number(z) + 0.5 }
 }
 
+/** How far round you, gibsons, your own place's ring reaches on screen at the camera's distance from you; 0 when not known. */
+export function ringClear(f: FieldAxes): number {
+  if (!f.eye || avatarDrawn.stamp === 0 || f.matrix.length < 16) return 0
+  const m = f.matrix
+  const perUnit = f.cell / Math.max(1e-12, Math.hypot(m[0], m[1], m[2]))
+  const d = Math.hypot(avatarDrawn.at.x - f.eye[0], avatarDrawn.at.y - f.eye[1], avatarDrawn.at.z - f.eye[2])
+  return RING_SHARE * d * perUnit
+}
+
+/** How far a sprite's drawn body reaches, in its radii: its design's size with its limbs; a sprite of lights, 1. */
+export function extentOf(s: FieldSprite): number {
+  const b = bodyOf(s)
+  const d = b.design !== undefined ? BODY_DESIGNS[b.design] : undefined
+  return d ? d.size * LIMBS : 1
+}
+
 const isHop = (a: ActionEvent): boolean => a.role === 'base' && (a.type === 'hop' || a.type === 'sidestep')
 
-/** Your own hops as they land: each new one since the last call, in the plane looked at. The first call only takes note. */
+/**
+ * Your own hops as they land: each new one since the last call, in the plane looked at. The first call only takes note,
+ * and so does the first after the chain changes (loaded, or another identity): its old hops never count as landing.
+ */
 export class LandedHops {
   private seen = -1
   private lastId = ''
-  next(events: readonly NostrEvent[], at: Position, plane: Plane): Point[] {
+  /** The chain's first event and whose it is: another chain (it loaded, or you are someone else) is taken note of anew. */
+  private chain = ''
+  next(events: readonly NostrEvent[], at: Position, plane: Plane, who = ''): Point[] {
     const n = events.length
     const last = events[n - 1]?.id ?? ''
-    if (this.seen < 0 || n < this.seen) { this.seen = n; this.lastId = last; return [] }
+    const chain = `${who}|${events[0]?.id ?? ''}`
+    if (this.seen < 0 || n < this.seen || chain !== this.chain) { this.seen = n; this.lastId = last; this.chain = chain; return [] }
     if (n === this.seen && last === this.lastId) return []
     const out: Point[] = []
     for (let i = this.seen; i < n; i++) {
@@ -156,7 +187,7 @@ export class SpriteReactions {
       const next = new Map<string, Reacting>()
       this.sprites = frame.sprites.map((s, i) => {
         const was = this.wrap.get(s.id)
-        const w: Reacting = was && was.src === s ? was : { id: s.id, digest: s.digest, cls: frame.cls?.[i] ?? RESIDENT, swarm: frame.cls?.[i] === SWARM_CLASS, wallAxis: s.axis, src: s }
+        const w: Reacting = was && was.src === s ? was : { id: s.id, digest: s.digest, cls: frame.cls?.[i] ?? RESIDENT, swarm: frame.cls?.[i] === SWARM_CLASS, wallAxis: s.axis, extent: extentOf(s), src: s }
         next.set(s.id, w)
         return w
       })
@@ -179,11 +210,11 @@ export class SpriteReactions {
     } else this.meWas = false
 
     const cs = useCyberspace.getState()
-    const landed = this.hops.next(cs.events, at, plane)
+    const landed = this.hops.next(cs.events, at, plane, cs.identity?.pubkey ?? '')
     const others = this.others.read(at, plane, nowMs, cs.identity?.pubkey || null)
     const out = this.r.step(
       { count: frame.count, sprites: this.sprites, centre: frame.centre, rho: frame.rho, block: frame.block },
-      { t, dt, me, others, burn, landed },
+      { t, dt, me, others, burn, landed, clear: me ? ringClear(f) : 0 },
     )
     return this.compose(frame, out)
   }
@@ -240,12 +271,12 @@ export class SpriteReactions {
       this.centre[k3] = s.x; this.centre[k3 + 1] = s.y; this.centre[k3 + 2] = s.z
       this.units[k3] = tr.u[0]; this.units[k3 + 1] = tr.u[1]; this.units[k3 + 2] = tr.u[2]
       this.drawnU[k3] = tr.u[0]; this.drawnU[k3 + 1] = tr.u[1]; this.drawnU[k3 + 2] = tr.u[2]
-      this.show[k] = 1
+      this.show[k] = s.show
       this.rho[k] = s.rho
       this.cls[k] = s.sprite.cls
       this.mood[k] = s.mood
     }
-    for (const id of this.trail.keys()) if (!following.has(id)) this.trail.delete(id)
+    for (const id of this.trail.keys()) if (!following.has(id) && !this.strayIds.has(id)) this.trail.delete(id)
     // The list drawn: the engine's own while no follower strays (so drawing keeps its own list), else with them after.
     let sprites: readonly FieldSprite[] = frame.sprites
     if (m > 0) {

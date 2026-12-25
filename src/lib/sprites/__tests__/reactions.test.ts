@@ -1,7 +1,7 @@
 /** Reactions (DECK-0011 §6.1): look only, on top of the agreed path, for the people who watch. */
 import { describe, expect, it } from 'vitest'
 import {
-  CURIOUS, FEED_NEAR, FOLLOW_BLOCKS, FOLLOWERS_MAX, HERD_MAX, HERD_NEAR, IGNORES, Reactions, SHY, temperamentOf,
+  CURIOUS, FEED_NEAR, FOLLOW_BLOCKS, FOLLOWERS_MAX, HERD_MAX, HERD_NEAR, IGNORES, LEAVE_S, Reactions, SHY, temperamentOf,
   type ReactFrame, type ReactInput, type ReactSprite,
 } from '../reactions'
 
@@ -53,6 +53,16 @@ describe('herding', () => {
     expect(out.mood[0]).toBeLessThan(-0.2)
     expect(out.mood[1]).toBeGreaterThan(0.2)
     expect(out.mood[2]).toBe(0)
+  })
+
+  it('a curious one stops short of you: its drawn body stays outside the ring of your place on screen', () => {
+    const r = new Reactions<ReactSprite>()
+    const f = frameOf([{ id: 'cur', cls: 3, digest: dna(CURIOUS_B), extent: 2 }], [[30, 0, 0]], 100, 1.5)
+    const out = run(r, f, () => input(still(0, 0, 0), { clear: 12 }), 30 * 60)
+    // It came nearer, and no nearer than the ring plus its body's reach.
+    const at = 30 + out.offset[0]
+    expect(at).toBeLessThan(25)
+    expect(at).toBeGreaterThanOrEqual(12 + 2 * 1.5 - 0.2)
   })
 
   it('never more than 3 chunks from its agreed centre, and back toward it over minutes once nobody is near', () => {
@@ -112,6 +122,66 @@ describe('feeding and following', () => {
     expect(r.followers()).toEqual(['a'])
     r.step(frameOf(s, [[0, 0, 0]], 106 + FOLLOW_BLOCKS), input(still(40, 0, 0)))
     expect(r.followers()).toEqual([])
+  })
+
+  it('one let go far from home eases back: never a jump, whether its time runs out, a fourth takes its place, or you go unknown', () => {
+    // Fed, then it follows you 500 gibsons out at 20 a second.
+    const fedFar = (): { r: Reactions<ReactSprite>; s: ReactSprite[]; last: number } => {
+      const r = new Reactions<ReactSprite>()
+      const s = [{ id: 'a', cls: 3, digest: dna(IGNORES_B) }]
+      for (const b of [100, 101, 102]) r.step(frameOf(s, [[0, 0, 0]], b), input(still(0, 0, 0), { landed: hop(1) }))
+      let x = 0, out = r.step(frameOf(s, [[0, 0, 0]], 103), input(still(0, 0, 0)))
+      for (let k = 0; k < 30 * 25; k++) { x += 20 / 30; out = r.step(frameOf(s, [[0, 0, 0]], 103), input({ x, y: 0, z: 0, vx: 20, vy: 0, vz: 0 }, { t: k / 30 })) }
+      expect(out.offset[0]).toBeGreaterThan(400)
+      return { r, s, last: out.offset[0] }
+    }
+    const bounded = (r: Reactions<ReactSprite>, s: ReactSprite[], last: number, block: number, me: ReactInput['me']): void => {
+      let prev = last
+      for (let k = 0; k < 30 * 60; k++) {
+        const out = r.step(frameOf(s, [[0, 0, 0]], block), input(me, { t: 30 + k / 30 }))
+        const now = len(out.offset)
+        // At most a few gibsons a frame, and in toward home.
+        expect(prev - now).toBeLessThan(prev / 30 + 0.5)
+        expect(now).toBeLessThanOrEqual(prev + 1e-9)
+        prev = now
+      }
+      expect(prev).toBeLessThanOrEqual(HERD_MAX + 1e-6)
+    }
+    // Its time runs out.
+    let f = fedFar()
+    bounded(f.r, f.s, f.last, 103 + FOLLOW_BLOCKS + 1, still(500, 0, 0))
+    expect(f.r.followers()).toEqual([])
+    // Where you are is not known.
+    f = fedFar()
+    bounded(f.r, f.s, f.last, 103, null)
+    // A fourth takes its place.
+    f = fedFar()
+    const more = ['b', 'c', 'd'].map((id) => ({ id, cls: 3, digest: dna(IGNORES_B) }))
+    // Each fed far from it, while it is listed and you stay where it follows you.
+    let out = f.r.step(frameOf(f.s, [[0, 0, 0]], 103), input(still(500, 0, 0)))
+    for (const [j, o] of more.entries()) {
+      for (const b of [104, 105, 106]) out = f.r.step(frameOf([...f.s, o], [[0, 0, 0], [1000, 0, 0]], b + j * 3), input(still(500, 0, 0), { landed: hop(1001) }))
+    }
+    expect(f.r.followers()).not.toContain('a')
+    bounded(f.r, f.s, len(out.offset), 113, still(500, 0, 0))
+  })
+
+  it('a follower the engine does not list is held while where you are is not known, and once let go goes out where it is', () => {
+    const r = new Reactions<ReactSprite>()
+    const s = [{ id: 'a', cls: 3, digest: dna(IGNORES_B) }]
+    for (const b of [100, 101, 102]) r.step(frameOf(s, [[0, 0, 0]], b), input(still(0, 0, 0), { landed: hop(1) }))
+    const none = (block: number): ReactFrame<ReactSprite> => ({ count: 0, sprites: [], centre: [], rho: [], block })
+    let out = r.step(none(102), input(still(30, 0, 0)))
+    for (let k = 0; k < 10; k++) out = r.step(none(102), input(null))
+    expect(out.strays.map((x) => [x.sprite.id, x.show])).toEqual([['a', 1]])
+    // Its time runs out: drawn going out where it is for LEAVE_S, then gone.
+    out = r.step(none(102 + FOLLOW_BLOCKS + 1), input(still(30, 0, 0), { t: 100 }))
+    expect(out.strays.map((x) => [x.sprite.id, x.show])).toEqual([['a', 0]])
+    const at = out.strays[0].x
+    out = r.step(none(102 + FOLLOW_BLOCKS + 1), input(still(30, 0, 0), { t: 100 + LEAVE_S / 2 }))
+    expect(out.strays[0].x).toBe(at)
+    out = r.step(none(102 + FOLLOW_BLOCKS + 1), input(still(30, 0, 0), { t: 100 + LEAVE_S + 0.1 }))
+    expect(out.strays).toEqual([])
   })
 
   it('blocks more than 6 apart do not add up', () => {

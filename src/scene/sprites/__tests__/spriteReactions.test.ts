@@ -1,7 +1,7 @@
 /** The sprites' reactions in the scene (reactionInputs.ts): drawn as you see them, the engine's frame never changed. */
 import { describe, expect, it } from 'vitest'
 import { avatarDrawn } from '../../../lib/avatarDrawn'
-import { SpriteReactions, type FieldAxes, type ReactableFrame } from '../reactionInputs'
+import { extentOf, LandedHops, RING_SHARE, ringClear, SpriteReactions, type FieldAxes, type ReactableFrame } from '../reactionInputs'
 import type { FieldSprite } from '../spriteField'
 
 const at = { x: 1000n, y: 2000n, z: 3000n }
@@ -75,5 +75,24 @@ describe('SpriteReactions', () => {
     avatarDrawn.stamp = 0
     out = r.step(f, at, 1, AXES, 3, 1 / 30, 3000, 0)
     expect(out.centre[0]).toBe(20)
+  })
+
+  it('the ring of your place is measured from the camera\'s distance to you, in gibsons; a body reaches past its radius by its design', () => {
+    standAt(10, 0, 0, 1)
+    // The camera 20 render units behind you; a render unit is 4 gibsons here (cell 4, matrix scale 1).
+    const f: FieldAxes = { ...AXES, cell: 4, eye: [9.5, -0.5, 19.5] }
+    expect(ringClear(f)).toBeCloseTo(RING_SHARE * 20 * 4, 6)
+    expect(ringClear({ ...AXES })).toBe(0)
+    expect(extentOf({ ...sprite(0, 0), kindId: undefined })).toBe(1)
+  })
+
+  it('your hops count as landing only once your chain is known: a chain that loads, or another identity, is taken note of anew', () => {
+    const l = new LandedHops()
+    const ev = (id: string): never => ({ id, pubkey: 'p', created_at: 1, kind: 333, tags: [], content: '', sig: '' }) as never
+    expect(l.next([], at, 0, 'me')).toEqual([])
+    // The chain loads: its old events never land.
+    expect(l.next([ev('spawn'), ev('h1'), ev('h2')], at, 0, 'me')).toEqual([])
+    // Another identity with a longer chain: none of it lands either.
+    expect(l.next([ev('s2'), ev('x1'), ev('x2'), ev('x3')], at, 0, 'other')).toEqual([])
   })
 })

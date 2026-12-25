@@ -380,6 +380,9 @@ describe('a big smash', () => {
     await settle()
     expect(blocksOf(t.drops())).toBe(2 * first)
     host.open = null
+    // Storage answers now, as it does a page when it opens for something else (useTerrain.ts storageAnswers): the
+    // field asks again at once, not after a wait that grew the longer storage stayed shut.
+    t.terrain.storageAnswers()
     await vi.waitFor(() => expect(t.field().kept).toBe('ready'), { timeout: 20_000 })
     await settle(500)
     expect(blocksOf(t.drops())).toBe(2 * first)
@@ -392,6 +395,12 @@ describe('a big smash', () => {
     const after = await tab(A, { ...HEAD, x: HEAD.x - 26n })
     await settle(300)
     expect([blocksOf(after.drops()), after.held() - had]).toEqual([0, 2 * first])
+    // The smash made while storage was shut went in late, as changes still to fold into the chunk's layer: thousands
+    // of them, folded when the page closes. Closed here, in this case's own time, and folded whole.
+    const s0 = t.field()
+    expect(s0.pending.get(key)?.length).toBeGreaterThan(1000)
+    await t.T().exit()
+    expect(s0.pending.get(key)?.length ?? 0).toBe(0)
   }, 90_000)
 
   it('a small smash floats each block by itself', async () => {

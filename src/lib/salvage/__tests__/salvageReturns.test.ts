@@ -378,6 +378,9 @@ describe('a big smash', () => {
     await settle()
     expect(blocksOf(t.drops())).toBe(2 * first)
     host.open = null
+    // Storage answers now, as it does a page when it opens for something else (useTerrain.ts storageAnswers): the
+    // field asks again at once, not after a wait that grew the longer storage stayed shut.
+    t.terrain.storageAnswers()
     await vi.waitFor(() => expect(t.field().kept).toBe('ready'), { timeout: 20_000 })
     await settle(500)
     expect(blocksOf(t.drops())).toBe(2 * first)

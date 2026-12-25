@@ -1542,8 +1542,9 @@ it.each(['missiles', 'a blast', 'a big blast'] as const)('ground dug by %s where
   await new Promise((r) => setTimeout(r, 1500))
   h.state.slow = 0
   await vi.waitFor(() => expect([a.unstored(), b.unstored(), a.session.open?.size ?? 0]).toEqual([0, 0, 0]), { timeout: 40_000, interval: 200 })
-  // With its own pickup recorded, this tab shows what the device has: the other tab's five are among them.
-  expect(whole(a, box)).toBe(had)
+  // With its own pickup recorded, this tab shows what the device has: the other tab's five are among them, once its
+  // bag has caught up with the device's (it does so after its changes are stored, not with them).
+  await vi.waitFor(() => expect(whole(a, box)).toBe(had), { timeout: 10_000, interval: 200 })
   await closeA(); await shut!(); shut = null
   const now = await after(box)
   expect([now.whole, now.stands, now.floats]).toEqual([had, 0, 0])

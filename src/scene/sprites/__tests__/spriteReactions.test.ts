@@ -52,6 +52,16 @@ describe('SpriteReactions', () => {
     expect(Array.from(out.centre).slice(0, 6)).toEqual([12, 0, 0, 0, 12, 0])
   })
 
+  it('a trail follower never reacts: its lights sit on fixed cells', () => {
+    const r = new SpriteReactions()
+    const f = frameOf([sprite(0, 10), sprite(1, 10)], [12, 0, 0, 12, 0, 0], [9, 3])
+    let out = r.step(f, at, 0, AXES, 0, 0, 0, 0)
+    for (let k = 1; k <= 30; k++) { standAt(10, 0, 0, k * 33); out = r.step(f, at, 0, AXES, k / 30, 1 / 30, k * 33, 0) }
+    expect(out.centre[0]).toBe(12)
+    // The resident beside it, as shy, moves.
+    expect(out.centre[3]).not.toBe(12)
+  })
+
   it('the view\'s corner moving keeps a moved sprite where it was drawn in the world', () => {
     const r = new SpriteReactions()
     const f = frameOf([sprite(0, 10)], [20, 0, 0], [3])

@@ -151,9 +151,23 @@ describe('feeding and following', () => {
     let f = fedFar()
     bounded(f.r, f.s, f.last, 103 + FOLLOW_BLOCKS + 1, still(500, 0, 0))
     expect(f.r.followers()).toEqual([])
-    // Where you are is not known.
+    // Where you are is not known for a while (your avatar not drawn): it stays exactly where it was, and when you are
+    // known again it goes on following you from there, never a jump.
     f = fedFar()
-    bounded(f.r, f.s, f.last, 103, null)
+    let held = f.r.step(frameOf(f.s, [[0, 0, 0]], 103), input(null, { t: 30 }))
+    expect(held.offset[0]).toBeCloseTo(f.last, 9)
+    for (let k = 1; k < 180; k++) held = f.r.step(frameOf(f.s, [[0, 0, 0]], 103), input(null, { t: 30 + k / 60, dt: 1 / 60 }))
+    expect(held.offset[0]).toBeCloseTo(f.last, 9)
+    let prevAt = held.offset[0]
+    for (let k = 0; k < 120; k++) {
+      const back = f.r.step(frameOf(f.s, [[0, 0, 0]], 103), input(still(f.last + 0.5, 0, 0), { t: 33 + k / 60, dt: 1 / 60 }))
+      expect(Math.abs(back.offset[0] - prevAt)).toBeLessThan(5)
+      prevAt = back.offset[0]
+    }
+    // Still unknown once its time runs out: let go, it eases back.
+    f = fedFar()
+    f.r.step(frameOf(f.s, [[0, 0, 0]], 103), input(null, { t: 30 }))
+    bounded(f.r, f.s, f.last, 103 + FOLLOW_BLOCKS + 1, null)
     // A fourth takes its place.
     f = fedFar()
     const more = ['b', 'c', 'd'].map((id) => ({ id, cls: 3, digest: dna(IGNORES_B) }))

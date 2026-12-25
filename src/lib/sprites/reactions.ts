@@ -78,7 +78,7 @@ export interface ReactSprite {
   digest?: Uint8Array
   /** Class n: 10 and up a traveller. */
   cls: number
-  /** The landfall swarm: never reacts. */
+  /** The landfall swarm and trail followers (fixed cells): never react. */
   swarm?: boolean
   /** A wall dweller's wall: the axis it faces along (0 x, 1 y, 2 z); its reactions keep that component nought. */
   wallAxis?: number
@@ -364,6 +364,10 @@ export class Reactions<S extends ReactSprite> {
       if (input.eye) { const at = { x: h.x, y: h.y, z: h.z }; if (offRing(at, me, input.eye, c, reach * 1.3)) { h.x = at.x; h.y = at.y; h.z = at.z } }
       h.ox = h.x - h.ax; h.oy = h.y - h.ay; h.oz = h.z - h.az
       moodTo = 1
+    } else if (h.fed || h.formed) {
+      // Following you, while where you are is not known (your avatar not drawn): held exactly where it is, to go on
+      // following you from there once you are known again.
+      return
     } else if (h.sprite.cls >= 10) {
       // A traveller: peeling away from you while shy and alongside, else back on its current.
       if (me && h.peel >= input.t) {

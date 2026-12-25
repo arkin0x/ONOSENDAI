@@ -11,7 +11,7 @@ import { avatarDrawn } from '../../lib/avatarDrawn'
 import { parseAction, type ActionEvent, type NostrEvent } from '../../lib/events'
 import { heldChains } from '../../lib/neighborChains'
 import { Reactions, type Point, type ReactInput, type ReactOut, type ReactSprite } from '../../lib/sprites/reactions'
-import { SWARM_CLASS } from '../../lib/sprites/constants'
+import { SWARM_CLASS, TRAIL_CLASS } from '../../lib/sprites/constants'
 import type { Position } from '../../lib/space'
 import { useCyberspace } from '../../store/useCyberspace'
 import { bodyOf, type FieldFrame, type FieldSprite } from './spriteField'
@@ -232,7 +232,7 @@ export class SpriteReactions {
       const next = new Map<string, Reacting>()
       this.sprites = frame.sprites.map((s, i) => {
         const was = this.wrap.get(s.id)
-        const w: Reacting = was && was.src === s ? was : { id: s.id, digest: s.digest, cls: frame.cls?.[i] ?? RESIDENT, swarm: frame.cls?.[i] === SWARM_CLASS, wallAxis: s.axis, extent: extentOf(s), src: s }
+        const w: Reacting = was && was.src === s ? was : { id: s.id, digest: s.digest, cls: frame.cls?.[i] ?? RESIDENT, swarm: frame.cls?.[i] === SWARM_CLASS || frame.cls?.[i] === TRAIL_CLASS, wallAxis: s.axis, extent: extentOf(s), src: s }
         next.set(s.id, w)
         return w
       })

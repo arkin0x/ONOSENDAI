@@ -43,7 +43,7 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
   await page.evaluate(async () => {
     await import('/src/scene/Sprites.tsx')
     const { KINDS } = await import('/src/lib/sprites/kinds.ts')
-    const P = window.__bodies = { list: [], kinds: KINDS.map((k) => k.id) }
+    const P = window.__bodies = { list: [], kinds: KINDS.map((k) => k.id), avatar: (await import('/src/lib/avatarDrawn.ts')).avatarDrawn }
     const famOf = (id) => Object.keys(KINDS.find((k) => k.id === id).in)[0]
     const bytes = (seed, n) => { const out = new Uint8Array(n); let x = seed * 2654435761 >>> 0; for (let i = 0; i < n; i++) { x = (Math.imul(x ^ (x >>> 15), 2246822507) + 0x9e3779b9) >>> 0; out[i] = x >>> 24 } return out }
     const A = { x: 0, y: 1, z: 2 }
@@ -63,8 +63,14 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
       frame.centre = new Float64Array(P.list.length * 3); frame.units = new Float64Array(P.list.length * 3); frame.rho = new Float32Array(P.list.length); frame.cls = Uint8Array.from(P.list.map((o) => o.cls ?? 3))
       const c = window.__camera, h = innerHeight; c.updateMatrixWorld()
       const m = c.matrixWorld.elements, fpx = (h / 2) * c.projectionMatrix.elements[5]
-      P.world = P.list.map((o) => { const x = (o.px / fpx) * o.ahead, y = (-o.py / fpx) * o.ahead; return [0, 1, 2].map((k) => m[12 + k] + m[k] * x + m[4 + k] * y - m[8 + k] * o.ahead) })
-      P.size = P.list.map((o) => (o.sizePx / fpx) * o.ahead)
+      // `nearMe: [right, up]` in render units from where your avatar is drawn, `r` its radius in them; else in front of the camera.
+      const me = P.avatar ? P.avatar.at : null
+      P.world = P.list.map((o) => {
+        if (o.nearMe && me) return [0, 1, 2].map((k) => [me.x, me.y, me.z][k] + m[k] * o.nearMe[0] + m[4 + k] * o.nearMe[1])
+        const x = (o.px / fpx) * o.ahead, y = (-o.py / fpx) * o.ahead
+        return [0, 1, 2].map((k) => m[12 + k] + m[k] * x + m[4 + k] * y - m[8 + k] * o.ahead)
+      })
+      P.size = P.list.map((o) => (o.nearMe ? o.r : (o.sizePx / fpx) * o.ahead))
       P.t0 = performance.now()
     }
     window.__sprites.source = () => {
@@ -115,7 +121,7 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
 
   // Feeding: your hops land by a sprite in three blocks; it comes to follow you, beside your place.
   await page.evaluate((wide) => window.__bodies.set([
-    { kind: 'gyre', ahead: 26, px: wide ? -260 : -110, py: wide ? -160 : -260, sizePx: wide ? 50 : 36, seed: 21, drift: 0, b18: 250 },
+    { kind: 'gyre', ahead: 26, px: wide ? -260 : -110, py: wide ? -160 : -260, sizePx: wide ? 30 : 18, seed: 21, drift: 0, b18: 250 },
   ]), wide)
   await page.waitForTimeout(1500)
   await shot('feed-before')
@@ -124,7 +130,8 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
     for (const b of [2, 3, 4]) {
       F.block = b
       window.__sprites.stage = { landed: [{ x: F.centre[0], y: F.centre[1], z: F.centre[2] }] }
-      await new Promise((r) => setTimeout(r, 400))
+      // Until a frame has read it (a slow frame must not lose a block).
+      for (let n = 0; n < 100 && window.__sprites.stage.landed; n++) await new Promise((r) => setTimeout(r, 100))
     }
   })
   await page.waitForTimeout(6000)
@@ -145,21 +152,29 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
   // Twelve blocks on: the fed one lets you go (it goes out where it is).
   await page.evaluate(() => { window.__bodies.frame.block = 100; window.__sprites.stage = null })
   await page.waitForTimeout(3000)
-  await page.evaluate((wide) => {
+  await page.evaluate(() => {
     const st = window.__store.getState(), axes = st.axes(), A = { x: 0, y: 1, z: 2 }
     const right = [0, 0, 0]; right[A[axes.right.axis]] = axes.right.dir
-    window.__bodies.set([{ kind: 'dart', ahead: 22, px: wide ? -200 : -120, py: wide ? -150 : -230, sizePx: wide ? 40 : 30, seed: 31, drift: 0, b18: 128, cls: 12, vel: right.map((v) => v * 1.2) }])
-    // You, in the frame's gibsons: just beside it and going its way, as fast.
-    const P = window.__bodies, F = P.frame
+    // Beside your place, riding its current along the view's right.
+    window.__bodies.set([{ kind: 'dart', nearMe: [-2.2, 0.9], r: 0.35, seed: 31, drift: 0, b18: 128, cls: 12, vel: right.map((v) => v * 0.6) }])
+    // You, in the frame's gibsons, where your avatar is drawn, flying its way as fast.
+    const P = window.__bodies
     const tick = () => {
       if (!window.__sprites.stage || !window.__sprites.stage.flying) return
-      const g = [0, 0, 0]; g[A[axes.right.axis]] = axes.right.dir * 1.2 * (2 ** st.scaleExp)
-      window.__sprites.stage.me = { x: F.centre[0], y: F.centre[1] - 1.5, z: F.centre[2], vx: g[0], vy: g[1], vz: g[2] }
+      const mesh = window.__scene.getObjectByName('sprite-lights'), cell = 2 ** st.scaleExp
+      if (mesh) {
+        const inv = mesh.matrixWorld.clone().invert().elements, w = P.avatar.at
+        const l = [0, 1, 2].map((r) => inv[r] * w.x + inv[4 + r] * w.y + inv[8 + r] * w.z + inv[12 + r])
+        const g = [0, 0, 0], v = [0, 0, 0]
+        ;[axes.right, axes.up, axes.out].forEach((a, j) => { g[A[a.axis]] = (l[j] * a.dir + 0.5) * cell })
+        v[A[axes.right.axis]] = axes.right.dir * 0.6 * cell
+        window.__sprites.stage.me = { x: g[0], y: g[1], z: g[2], vx: v[0], vy: v[1], vz: v[2] }
+      }
       requestAnimationFrame(tick)
     }
     window.__sprites.stage = { flying: true }
     requestAnimationFrame(tick)
-  }, wide)
+  })
   await page.waitForTimeout(3000)
   const formed = await page.evaluate(() => window.__sprites.followers?.() ?? [])
   console.log(s, 'formation followers', JSON.stringify(formed))

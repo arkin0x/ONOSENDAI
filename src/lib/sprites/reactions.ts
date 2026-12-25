@@ -294,8 +294,10 @@ export class Reactions<S extends ReactSprite> {
       const c = input.clear ?? 0, reach = (h.sprite.extent ?? 1) * h.rho
       let along: number, across: number, up: number, scatterBy: number
       if (c > 0) {
-        along = h.formed ? 0 : c * 0.5 + reach * 1.3 + slot * reach * 2.4
-        across = h.formed ? 0 : sign * (c + reach * 1.3 + slot * reach * 1.2)
+        // Still, you have no way: above you and to one side, as near as clears your ring.
+        const still = sp <= 1e-3, k = still ? 0.72 : 1
+        along = h.formed ? 0 : still ? (c + reach * 1.3 + slot * reach * 2.4) * k : c * 0.5 + reach * 1.3 + slot * reach * 2.4
+        across = h.formed ? 0 : sign * (c + reach * 1.3 + slot * reach * 1.2) * k
         up = h.formed ? c + reach * 1.3 : 0
         scatterBy = 4 * c + 2 * reach
       } else {

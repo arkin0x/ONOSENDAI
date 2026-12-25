@@ -415,6 +415,19 @@ describe('the card', () => {
     await unknown.unmount()
   })
 
+  it("no ROUTE on a swarm's card: its route is its landfall's one gibson, where VIEW SPRITE already goes", async () => {
+    const d = spriteDetail(DRIFTER, you, ctx)!
+    const swarm = { ...d, landfall: { height: 900_000, state: 'here' as const } }
+    const m = await mount(createElement(SpriteCardView, { detail: swarm, yourPlane: 0, onClose: () => {}, onView: () => {}, onRoute: () => {} }))
+    expect(m.buttons('ROUTE')).toEqual([])
+    expect(m.buttons('VIEW LANDFALL').length).toBe(1)
+    await m.unmount()
+    // A wall dweller roams its patch: its card keeps ROUTE.
+    const wall = await mount(createElement(SpriteCardView, { detail: { ...d, wall: { axis: 0, height: 40 } }, yourPlane: 0, onClose: () => {}, onView: () => {}, onRoute: () => {} }))
+    expect(wall.buttons('ROUTE').length).toBe(1)
+    await wall.unmount()
+  })
+
   it('with no block known yet it says so in place, every row still there, and VIEW SPRITE waits', async () => {
     const d = spriteDetail(DRIFTER, you, { ...ctx, clock: null })!
     const m = await mount(createElement(SpriteCardView, { detail: d, yourPlane: 0, onClose: () => {}, onView: () => {} }))

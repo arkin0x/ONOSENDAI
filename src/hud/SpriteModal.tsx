@@ -392,7 +392,8 @@ export function SpriteCardView({ detail: d, yourPlane, onClose, onView, onRoute,
           <div className="spritecard__acts">
             <button type="button" className="spritecard__view chamfered" onClick={() => onView(d.homePoint, true)}><Eye size={13} strokeWidth={2.25} aria-hidden />{d.landfall ? 'VIEW LANDFALL' : 'VIEW HOME'}</button>
             <button type="button" className="spritecard__view chamfered" disabled={!d.now || d.now.outside || !isHere(d)} onClick={() => { if (d.now) onView(d.now.at, false) }}><Eye size={13} strokeWidth={2.25} aria-hidden />VIEW SPRITE</button>
-            <button type="button" className="spritecard__view spritecard__route chamfered" disabled={!onRoute || !d.now || d.now.outside || !isHere(d)} onClick={onRoute}><Route size={13} strokeWidth={2.25} aria-hidden />ROUTE</button>
+            {/* A swarm's route is its landfall's one gibson, where VIEW SPRITE already goes: no ROUTE on its card. */}
+            {!d.landfall && <button type="button" className="spritecard__view spritecard__route chamfered" disabled={!onRoute || !d.now || d.now.outside || !isHere(d)} onClick={onRoute}><Route size={13} strokeWidth={2.25} aria-hidden />ROUTE</button>}
             {/* WATCH, and beside it what watching shows: its place is kept either way, so nothing moves. */}
             {watch && !d.landfall && !d.wall && (
               <>

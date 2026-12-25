@@ -190,6 +190,26 @@ describe('a check that cannot answer never leaves a real player uncounted', () =
     expect(usePresence.getState().arrivals).toBe(1)
   })
 
+  it('a check still waiting its turn behind a stuck one is not counted by the fallback: its own verdict decides', async () => {
+    const skA = generateSecretKey()
+    const skB = generateSecretKey()
+    const b = hopAt(here, 100, skB)
+    usePresence.getState().ingest(hopAt(here, 100, skA))
+    usePresence.getState().ingest(b)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(held.has(b.id)).toBe(false)
+    await vi.advanceTimersByTimeAsync(HEAD_FALLBACK_MS)
+    // The stuck one is let go and counted as before; the one behind it now runs, and is not counted for waiting.
+    expect(counted()).toEqual([getPublicKey(skA)])
+    expect(held.has(b.id)).toBe(true)
+    verdicts.set(b.id, 'broken')
+    held.get(b.id)!()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(counted()).toEqual([getPublicKey(skA)])
+    expect(usePresence.getState().arrivals).toBe(1)
+    expect(chimes.n).toBe(1)
+  })
+
   it('a check that hangs counts them as before after HEAD_FALLBACK_MS, with the chime', async () => {
     const sk = generateSecretKey()
     usePresence.getState().ingest(hopAt(here, 100, sk))

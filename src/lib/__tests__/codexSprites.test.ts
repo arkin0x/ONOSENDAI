@@ -14,7 +14,7 @@ const mark = (at: number): WatchMark => ({ at, block: 970520, from: [0, 0, 0], u
 describe('the CODEX\'s sprites', () => {
   it('every family is always there, in the DECK\'s order, empty until one is seen', () => {
     const g = spriteGroups(NO_SPRITES)
-    expect(g.map((x) => x.word)).toEqual(['DRIFTERS', 'NEBULA FLOCKS', 'CORE SPRITES', 'VISITORS', 'SWARMS'])
+    expect(g.map((x) => x.word)).toEqual(['DRIFTERS', 'NEBULA FLOCKS', 'CORE SPRITES', 'VISITORS', 'SWARMS', 'WALL DWELLERS'])
     expect(g.every((x) => x.tiles.length === 0)).toBe(true)
   })
 

@@ -18,9 +18,9 @@
 
 import type { Plane } from 'cyberspace-core'
 import type { Position } from '../space'
-import { FAMILIES, LAG, SIDES, SWARM_SIGHT } from './constants'
+import { FAMILIES, LAG, SIDES, SWARM_SIGHT, WALL_SIGHT } from './constants'
 import { ease } from './fixed'
-import { findGlide, glideF, MtpBook, type BlockHash, type HeaderTime } from './motion'
+import { findGlide, glideF, MtpBook, type BlockHash, type HeaderTime, type Units } from './motion'
 import { viewBoxes, type RegionBox } from './near'
 import { rhoOf, type Resident, type Sprite } from './resident'
 import { computeSprites, computeTravellers } from './client'
@@ -28,6 +28,7 @@ import type { SpritesRequest, SpritesResponse, TravellersRequest, TravellersResp
 import type { Traveller } from './traveller'
 import { TravellerEngine } from './travellerEngine'
 import { LandfallPlaces, newestLandfall, swarmOf, type Swarm } from './landfallSwarm'
+import { wallDwellerOf, wallPatchesNear, wallTargetAt, type WallDweller } from './wallDweller'
 import { landfallXyzApprox } from '../hyperspace/landfall'
 
 /** The block data sprites read: the clock height (DECK-0008 §4.1) and verified header times and hashes. */
@@ -118,6 +119,9 @@ type ComputeTravellers = (req: Omit<TravellersRequest, 'id' | 'type'>) => Promis
 const NOBODY: readonly Traveller[] = []
 const NO_RESIDENTS: readonly Resident[] = []
 const NO_SWARMS: readonly Swarm[] = []
+const NO_WALLS: readonly WallDweller[] = []
+/** Wall dwellers are looked for again when the view moves into another cube of this many gibsons. */
+const WALL_STEP = 64n
 /** How long a swarm that has left its landfall stays in the frame, not to be seen, so it goes out rather than vanishing. */
 export const SWARM_LEAVE_MS = 4000
 /** Past this many gibsons on an axis by the landfall's float place (about a metre off, 2^33 gibsons), no swarm is near: its exact place is not worked out. */
@@ -154,6 +158,12 @@ export class SpriteEngine {
   private leaving: { s: Swarm; until: number } | null = null
   private shownSwarms: readonly Swarm[] = NO_SWARMS
   private swarmShow: number[] = []
+  /** Wall dwellers near the view (wallDweller.ts), for the cube of WALL_STEP the view is in; and their targets by block. */
+  private walls: readonly WallDweller[] = NO_WALLS
+  private wallsKey = ''
+  private shownWalls: readonly WallDweller[] = NO_WALLS
+  private wallT = new Map<string, Units>()
+  private wallRolls = new Map<string, WallDweller | null>()
 
   /**
    * One request at the worker at a time: its region set (the key string itself), lowest height and clock. A request
@@ -197,6 +207,7 @@ export class SpriteEngine {
     this.travellers.setView(this.at, view.plane, this.reachT)
     // Far from the swarm's landfall when it was last looked at: looked at again from here.
     if (this.swarm === null) this.swarmHeight = -1
+    this.lookForWalls()
     this.boxes = viewBoxes(this.at, view.width, this.range, this.near)
     this.boxesKey = `${view.plane}|${this.boxes.map((b) => `${b.n}:${b.x0},${b.y0},${b.z0},${b.nx},${b.ny},${b.nz}`).join('|')}`
     this.placeOffsets()
@@ -245,7 +256,12 @@ export class SpriteEngine {
     const residents = g ? this.residents : NO_RESIDENTS
     const travellers = travelling ? this.travellers.list : NOBODY
     const swarms = clock !== null && this.g ? this.swarmsAt(this.g.k, wallMs) : NO_SWARMS
-    if (residents !== this.shownResidents || travellers !== this.shownTravellers || swarms !== this.shownSwarms) this.fill(residents, travellers, swarms)
+    // Wall dwellers glide on the residents' clock, so only while there is a glide and both its blocks' hashes are here.
+    const gw = clock !== null ? this.g : null
+    const ha = gw ? this.blocks.hash(gw.kLo - 1) : undefined
+    const hb = gw ? (gw.state === 'glide' ? this.blocks.hash(gw.k) : ha) : undefined
+    const walls = gw && ha !== undefined && hb !== undefined ? this.walls : NO_WALLS
+    if (residents !== this.shownResidents || travellers !== this.shownTravellers || swarms !== this.shownSwarms || walls !== this.shownWalls) this.fill(residents, travellers, swarms, walls)
     const out = this.out
     const n = residents.length
     const off = this.offsets
@@ -285,7 +301,23 @@ export class SpriteEngine {
       for (let a = 0; a < 3; a++) { units[o + a] = 0; drawn[o + a] = 0; centre[o + a] = off[o + a] }
       show[m + i] = this.swarmShow[i]
     }
-    out.count = m + swarms.length
+    const q = m + swarms.length
+    if (walls.length > 0 && gw && ha !== undefined && hb !== undefined) {
+      const e = gw.state === 'glide' ? ease(glideF(s, gw.m0, gw.m1)) : 0
+      for (let i = 0; i < walls.length; i++) {
+        const A = this.wallTarget(walls[i], gw.kLo - 1, ha)
+        const B = gw.state === 'glide' ? this.wallTarget(walls[i], gw.k, hb) : A
+        const o = (q + i) * 3
+        for (let a = 0; a < 3; a++) {
+          const P = A[a] + Math.floor(((B[a] - A[a]) * e) / 65536)
+          units[o + a] = P
+          drawn[o + a] = P
+          centre[o + a] = off[o + a] + P / 65536
+        }
+        show[q + i] = 1
+      }
+    }
+    out.count = q + walls.length
     out.block = block
     out.state = state
     return out
@@ -329,6 +361,38 @@ export class SpriteEngine {
     if (list.length === was.length && list.every((s, i) => s === was[i]) && shows.every((v, i) => v === this.swarmShow[i])) return was
     this.swarmShow = shows
     return list.length === 0 ? NO_SWARMS : list
+  }
+
+  /** The wall dwellers within sight of the view's cube of WALL_STEP: worked out again only when the view leaves it. */
+  private lookForWalls(): void {
+    const at = this.at
+    if (!at) return
+    const c = { x: at.x - (at.x % WALL_STEP), y: at.y - (at.y % WALL_STEP), z: at.z - (at.z % WALL_STEP) }
+    const key = `${this.plane}|${c.x},${c.y},${c.z}`
+    if (key === this.wallsKey) return
+    this.wallsKey = key
+    const half = WALL_STEP / 2n
+    // Only those within sight of somewhere in the cube (sight.ts), whatever the view's width: a few hundred squares
+    // to roll, so a zoomed-out view costs no more than a near one.
+    // Each square's roll is kept, so a move to the next cube rolls only the squares it newly reaches.
+    if (this.wallRolls.size > 8192) this.wallRolls.clear()
+    const found: WallDweller[] = []
+    for (const [axis, bx, by, bz] of wallPatchesNear({ x: c.x + half, y: c.y + half, z: c.z + half }, WALL_SIGHT + Number(half))) {
+      const key = `${this.plane}|${axis}|${bx},${by},${bz}`
+      let w = this.wallRolls.get(key)
+      if (w === undefined) { w = wallDwellerOf(axis, bx, by, bz, this.plane); this.wallRolls.set(key, w) }
+      if (w) found.push(w)
+    }
+    this.walls = found
+    if (this.wallT.size > 256) this.wallT.clear()
+  }
+
+  /** A wall dweller's target for block h (wallDweller.ts wallTargetAt), kept by block. */
+  private wallTarget(s: WallDweller, h: number, hash: string): Units {
+    const key = `${s.id}|${h}`
+    let t = this.wallT.get(key)
+    if (!t) { t = wallTargetAt(s, hash); this.wallT.set(key, t) }
+    return t
   }
 
   /** Ask the worker for the region set's residents and their targets from `lo` to the clock. */
@@ -395,14 +459,15 @@ export class SpriteEngine {
   }
 
   /** Who the frame's slots are from now, and their fixed fields, the arrays grown if need be: once per worker answer. */
-  private fill(residents: readonly Resident[], travellers: readonly Traveller[], swarms: readonly Swarm[] = NO_SWARMS): void {
+  private fill(residents: readonly Resident[], travellers: readonly Traveller[], swarms: readonly Swarm[] = NO_SWARMS, walls: readonly WallDweller[] = NO_WALLS): void {
     this.shownResidents = residents
     this.shownTravellers = travellers
     this.shownSwarms = swarms
-    const n = residents.length + travellers.length + swarms.length
+    this.shownWalls = walls
+    const n = residents.length + travellers.length + swarms.length + walls.length
     if (this.out.rho.length < n) this.out = emptyFrame(Math.max(n, this.out.rho.length * 2, 16))
     const out = this.out
-    out.sprites = [...residents, ...travellers, ...swarms]
+    out.sprites = [...residents, ...travellers, ...swarms, ...walls]
     for (let i = 0; i < n; i++) {
       const s = out.sprites[i]
       out.rho[i] = rhoOf(s)

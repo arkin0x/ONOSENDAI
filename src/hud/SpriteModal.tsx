@@ -380,7 +380,7 @@ export function TrailCardView({ stir, onClose }: { stir: StirLook; onClose: () =
             <ModalClose onClose={onClose} />
           </div>
           <p className="spritecard__intro">
-            A Stirring is a small swarm of lights that crawls along a route people travel. One gibson after another lights up and dims along the way, and back. Each Stirring has a colour of its own: white is the most common, and the rarer a colour, the less often it turns up. Stirrings appear only where several other people have travelled in the last day, and not on every such route.
+            A Stirring is a small swarm of lights that crawls along a route, one gibson after another lighting up and dimming, and back. Its colour is its own: white is the most common, and rarer colours turn up less often. Stirrings appear where several other people have travelled in the last day, though not on every such route; now and then one follows your own trail.
           </p>
           {stir.own ? <p className="spritecard__intro">This one follows your own trail.</p> : null}
           <dl className="spritecard__rows">

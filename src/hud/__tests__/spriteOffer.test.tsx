@@ -370,9 +370,12 @@ describe('the card', () => {
     expect(rowsOf(m.all(), 'spritecard__rows')).toEqual({ Kind: 'Stirring', Color: 'White · the most common', Family: 'Trail follower', Where: 'Routes several people travel', Stays: 'A day after the hops' })
     const intros = m.all().filter((h) => h.props.className === 'spritecard__intro').map((h) => textOf(h))
     expect(intros).toHaveLength(1)
-    expect(intros[0]).toMatch(/small swarm of lights that crawls along a route people travel/)
-    expect(intros[0]).toMatch(/colour of its own: white is the most common, and the rarer a colour, the less often it turns up/)
-    expect(intros[0]).toMatch(/only where several other people have travelled in the last day/)
+    expect(intros[0]).toMatch(/small swarm of lights that crawls along a route/)
+    expect(intros[0]).toMatch(/colour is its own: white is the most common, and rarer colours turn up less often/)
+    expect(intros[0]).toMatch(/where several other people have travelled in the last day/)
+    expect(intros[0]).toMatch(/now and then one follows your own trail/)
+    // Never "only" other people's routes: one may follow your own trail.
+    expect(intros[0]).not.toMatch(/\bonly\b/)
     expect(intros[0]).not.toMatch(/heard of other hops/)
     expect(intros[0]).not.toMatch(/Lifeship/i)
     // Its picture: a cluster of its lit gibsons.

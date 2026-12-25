@@ -208,8 +208,18 @@ describe('feeding and following', () => {
     for (const b of [100, 101, 102]) r.step(frameOf(s, [[0, 0, 0]], b), input(still(0, 0, 0), { landed: hop(1), clear: 3, eye }))
     // Its scatter is straight away from the camera; flown sideways on screen (+x), behind you is beside you.
     let out = r.step(frameOf(s, [[0, 0, 0]], 102), input({ x: 0, y: 0, z: 0, vx: 5, vy: 0, vz: 0 }, { clear: 3, eye }))
-    for (let k = 0; k < 300; k++) out = r.step(frameOf(s, [[0, 0, 0]], 102), input({ x: 0, y: 0, z: 0, vx: 5, vy: 0, vz: 0 }, { clear: 3, eye, burn: 1, t: 100 + k / 60, dt: 1 / 60 }))
+    for (let k = 0; k < 300; k++) out = r.step(frameOf(s, [[0, 0, 0]], 102), input({ x: 0, y: 0, z: 0, vx: 5, vy: 0, vz: 0 }, { clear: 3, eye, t: 90 + k / 60, dt: 1 / 60 }))
+    const base = [...out.offset]
+    for (let k = 0; k < 300; k++) {
+      out = r.step(frameOf(s, [[0, 0, 0]], 102), input({ x: 0, y: 0, z: 0, vx: 5, vy: 0, vz: 0 }, { clear: 3, eye, burn: 1, t: 100 + k / 60, dt: 1 / 60 }))
+      // Every frame on the way, not only where it ends.
+      offCone(out.offset[0], out.offset[1], out.offset[2], 1)
+    }
     offCone(out.offset[0], out.offset[1], out.offset[2], 1)
+    // The scatter reads on screen: square to the camera line (its own direction is straight away from the camera).
+    const by = [out.offset[0] - base[0], out.offset[1] - base[1], out.offset[2] - base[2]]
+    expect(Math.abs(by[2])).toBeLessThan(0.5)
+    expect(Math.hypot(by[0], by[1])).toBeGreaterThan(4 * 3)
     // A curious one coming at you from straight behind you stops off the cone.
     const c = new Reactions<ReactSprite>()
     const jelly = [{ id: 'j', cls: 3, digest: dna(CURIOUS_B), extent: 1 }]

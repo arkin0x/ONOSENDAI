@@ -344,13 +344,24 @@ export class Reactions<S extends ReactSprite> {
       const burnOn = input.burn > 0.5
       if (burnOn) { h.scatter = Math.min(1, h.scatter + dt * 4); h.backAt = input.t + (d[20] / 255) * SCATTER_DELAY_S }
       else if (input.t >= h.backAt) h.scatter = Math.max(0, h.scatter - dt / 2)
-      const ux = (d[21] / 255) * 2 - 1, uy = (d[22] / 255) * 2 - 1, uz = (d[23] / 255) * 2 - 1
+      let ux = (d[21] / 255) * 2 - 1, uy = (d[22] / 255) * 2 - 1, uz = (d[23] / 255) * 2 - 1
+      if (input.eye) {
+        // Outward as the camera sees it: square to the line from it to you, so the scatter reads on screen.
+        const e = input.eye, lx = me.x - e.x, ly = me.y - e.y, lz = me.z - e.z, L = Math.hypot(lx, ly, lz)
+        if (L > 1e-6) {
+          const dd = (ux * lx + uy * ly + uz * lz) / (L * L)
+          ux -= dd * lx; uy -= dd * ly; uz -= dd * lz
+          if (Math.hypot(ux, uy, uz) < 1e-3) { const q = ly / (L * L); ux = -q * lx; uy = 1 - q * ly; uz = -q * lz }
+        }
+      }
       const ul = Math.max(1e-6, Math.hypot(ux, uy, uz))
       const sc = scatterBy * h.scatter * Math.max(input.burn, h.scatter > 0 ? 0.5 : 0)
       const to = { x: me.x + bx * along + sx * across + (ux / ul) * sc, y: me.y + by * along + up + (uy / ul) * sc, z: me.z + bz * along + sz * across + (uz / ul) * sc }
       if (input.eye) offRing(to, me, input.eye, c, reach * 1.3)
       const k = 1 - decay(dt, FOLLOW_EASE_S)
       h.x += (to.x - h.x) * k; h.y += (to.y - h.y) * k; h.z += (to.z - h.z) * k
+      // And on the way there: never through the ring.
+      if (input.eye) { const at = { x: h.x, y: h.y, z: h.z }; if (offRing(at, me, input.eye, c, reach * 1.3)) { h.x = at.x; h.y = at.y; h.z = at.z } }
       h.ox = h.x - h.ax; h.oy = h.y - h.ay; h.oz = h.z - h.az
       moodTo = 1
     } else if (h.sprite.cls >= 10) {

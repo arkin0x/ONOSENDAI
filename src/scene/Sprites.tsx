@@ -154,7 +154,7 @@ const noRaycast = (): void => {}
 /** The engine's list the offer was last checked against, when it drew none. */
 const NONE: unknown = []
 const tapMain = (): boolean => useTerrain.getState().active
-const offerTapped = (s: FieldSprite): void => offerSprite({ id: s.id, family: familyOf(s.hardness), side: s.side, hardness: s.hardness, hue: s.hue })
+const offerTapped = (s: FieldSprite): void => offerSprite({ id: s.id, family: s.family ?? familyOf(s.hardness), kindId: s.kindId, side: s.side, hardness: s.hardness, hue: s.hue })
 
 /** Whether the mouse was captured as the press now on the scene landed: GO lets it go at the press (hooks/useMouseLock.ts). */
 const pressCaptured = (): boolean => mouseLocked() || lockSwallowedPress()

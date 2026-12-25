@@ -56,7 +56,7 @@ function SavedMelodyRow({ melody }: { melody: SavedMelody }): JSX.Element {
         <button type="button" className="chest__act chest__act--danger" onClick={() => setAsking(true)} title="Delete it. Asks first">DELETE</button>
       </span>
       {naming !== null && (
-        <form className="held__details held__melody-name" onSubmit={keepTitle}>
+        <form className="held__melody-name" onSubmit={keepTitle}>
           <input className="avatars__input" value={naming} onChange={(e) => setNaming(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); setNaming(null) } }} placeholder="Title" maxLength={MAX_TITLE_CHARS * 2} spellCheck={false} autoComplete="off" aria-label="Title" autoFocus />
           <button type="submit" className="chest__act" onClick={keepTitle}>SAVE</button>
           <button type="button" className="chest__act" onClick={() => setNaming(null)}>CANCEL</button>

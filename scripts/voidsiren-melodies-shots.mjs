@@ -97,6 +97,7 @@ for (const size of SIZES) {
   const pad = page.locator('.voidsiren__pads .mpad[data-pad="0"]').first()
   if (size.touch) await pad.tap(); else await pad.click()
   await page.waitForTimeout(300)
+  const firstMark = await page.evaluate(() => Math.round(document.querySelector('.voidsiren__free .mmark')?.getBoundingClientRect().x ?? -1))
   await play(page, TUNE.slice(1))
   await page.waitForTimeout(600)
   await shot('2-played')
@@ -108,12 +109,15 @@ for (const size of SIZES) {
     await ctx.close()
     continue
   }
-  check(size.name, 'a mark for each note, left to right', (await marks(page)) === TUNE.length, String(await marks(page)))
+  check(size.name, 'a mark for each note, left to right; the first never moved as the buttons came', (await marks(page)) === TUNE.length && firstMark === await page.evaluate(() => Math.round(document.querySelector('.voidsiren__free .mmark').getBoundingClientRect().x)), String(await marks(page)))
   const line = await box(page, '.voidsiren__free'), pads = await box(page, '.voidsiren__pads'), room = await box(page, '.voidsiren__mark--room')
   check(size.name, 'nothing moved as the notes came', JSON.stringify(pads) === JSON.stringify(pads0) && JSON.stringify(room) === JSON.stringify(room0))
   check(size.name, 'the line is just over the pads and clear of them and of the ✕ and close-up buttons', line.y + line.h <= pads.y && pads.y - (line.y + line.h) <= 6 && !overlap(line, await box(page, '.voidsiren__close')) && !overlap(line, await box(page, '.voidsiren__nearer')), JSON.stringify({ line, pads }))
   const x = await box(page, '.voidsiren__free-act[aria-label="Clear"]'), s = await box(page, '.voidsiren__free-act[aria-label="Save"]')
-  check(size.name, 'the ✕ at the far right, SAVE to its right', !!x && !!s && s.x > x.x && line.x + line.w - (s.x + s.w) <= 4, JSON.stringify({ x, s }))
+  const lastMark = await page.evaluate(() => { const m = [...document.querySelectorAll('.voidsiren__free .mmark')].pop(); const r = m.getBoundingClientRect(); return { x: r.x, w: r.width } })
+  const close = await box(page, '.voidsiren__close')
+  check(size.name, 'the ✕ right after the last mark, SAVE right after it, smaller than the close ✕ and away from it', !!x && !!s && x.x - (lastMark.x + lastMark.w) <= 12 && s.x > x.x && s.x - (x.x + x.w) <= 4 && x.w < close.w && !overlap(x, close) && Math.abs(x.y - close.y) + Math.abs(x.x - close.x) > 60, JSON.stringify({ lastMark, x, s, close }))
+  void 0
   // The ✕ clears.
   await tap(page, size, '.voidsiren__free-act[aria-label="Clear"]')
   await page.waitForTimeout(400)

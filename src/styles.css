@@ -15059,7 +15059,8 @@ button.items-tile:active > .chamfer { --chamfer-line: #fff; }
 /* MELODY's rows (hud/melody/SavedMelodyRows.tsx): its marks where a name is, from the left. */
 .held__row--melody .mmarks { justify-content: flex-start; height: 24px; }
 .held__melody-play { display: inline-flex; align-items: center; gap: 5px; }
-.held__melody-name { display: flex; gap: 4px; align-items: center; }
+/* TITLE's field on one line under the row's buttons: the field fills it, SAVE and CANCEL at the right. */
+.held__row--loot > .held__melody-name { grid-column: 1 / -1; display: flex; gap: 4px; align-items: center; justify-content: flex-end; min-width: 0; }
 .held__melody-name > .avatars__input { flex: 1 1 auto; min-width: 0; }
 .itemthumb__icon--dna, .itemthumb__icon--seed { color: #6fe08a; }
 

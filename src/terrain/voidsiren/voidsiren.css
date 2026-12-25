@@ -62,14 +62,13 @@
   .terrain-held--voidsiren.is-lock { --line: 0px; }
   .voidsiren__play > .mline { width: min(290px, 29vw); }
 }
-/* Played for itself: the notes so far as the locks' marks, left to right just over the pads, and at the far right a quiet
-   ✕ that clears them and SAVE (hud/melody/FreeMelodyLine.tsx). Its room (--free) is kept whether or not anything is
+/* Played for itself: the notes so far as the locks' marks, left to right just over the pads, then a small dim ✕ that
+   clears them and SAVE, both right after the last mark, part of the row (hud/melody/FreeMelodyLine.tsx). Its room (--free) is kept whether or not anything is
    played, so nothing moves as the first note comes. Close up it goes with the pads. */
 .terrain-held--voidsiren.is-raised:not(.is-lock), .voidsiren__play.is-free { --free: 34px; }
 .voidsiren__free { position: absolute; left: 50%; translate: -50% 0; bottom: calc(var(--pads-foot) + var(--pads) + 4px); width: min(440px, calc(100vw - 8px)); height: 30px; display: flex; align-items: center; gap: 2px; padding-left: 9px; pointer-events: none; }
 .voidsiren__tune { position: relative; flex: 0 1 auto; min-width: 0; display: flex; align-items: center; }
 .voidsiren__tune > .mmarks { justify-content: flex-start; filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.85)); }
-.voidsiren__gap { flex: 1 1 auto; }
 /* A melody played again: a gold line draws itself once round its marks, then settles, faintly filled. Drawn once; after
    that nothing moves. */
 .voidsiren__gold { position: absolute; left: -7px; top: calc(50% - 16px); overflow: visible; pointer-events: none; filter: drop-shadow(0 0 4px rgba(226, 190, 106, 0.4)); }
@@ -87,6 +86,8 @@
 .voidsiren__play > .mline.voidsiren__played { top: auto; left: 50%; translate: -50% 0; bottom: calc(var(--pads-foot) + var(--pads) + var(--free) + 2px); width: min(440px, calc(100vw - 8px)); min-height: 0; padding: 0 9px; animation: voidsiren-free-act 320ms ease-out; }
 .voidsiren__played > .mbar__name { justify-self: start; max-width: 100%; }
 .voidsiren__free-act { pointer-events: auto; flex: none; width: 32px; height: 30px; display: grid; place-items: center; padding: 0; border: 0; background: none; color: rgba(255, 255, 255, 0.5); filter: drop-shadow(0 0 2px #000) drop-shadow(0 0 6px rgba(0, 0, 0, 0.8)); cursor: pointer; transition: color 140ms ease-out; animation: voidsiren-free-act 180ms ease-out; }
+.voidsiren__tune + .voidsiren__free-act { margin-left: 6px; }
+.voidsiren__free-act--clear { width: 26px; color: rgba(255, 255, 255, 0.38); }
 .voidsiren__free-act:hover:not(:disabled), .voidsiren__free-act:focus-visible { color: #fff; }
 .voidsiren__free-act:disabled { cursor: default; }
 .voidsiren__free-act--save.is-saved { color: #fff; }

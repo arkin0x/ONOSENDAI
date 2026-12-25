@@ -1,15 +1,17 @@
 /**
  * FreeMelodyLine.tsx: the Voidsiren played for itself (owner, 2026-12-25: "I'd like those melody dots to appear from
  * left to right, right above the note pad"): the notes so far as the very marks a chest's or a door's melody draws
- * (MelodyMarks.tsx), one more with each note, the first MAX_SAVED_NOTES of them. Once there is one, a quiet ✕ at the far
- * right clears them, and to its right SAVE keeps them as a melody in BAG > ITEMS > OTHER LOOT > MELODY
+ * (MelodyMarks.tsx), one more with each note, the first MAX_SAVED_NOTES of them. Once there is one, a small dim ✕ right
+ * after the last mark clears them (part of the row, never beside the Voidsiren's own close ✕), and to its right SAVE
+ * keeps them as a melody in BAG > ITEMS > OTHER LOOT > MELODY
  * (store/savedMelodies.ts). Saved, they fade as SAVE shows a tick, and then a field for its title, which it may go
  * without: the next note starts a new melody, untitled. With as many melodies saved as the bag keeps, SAVE says so and
  * keeps nothing.
  *
  * A melody played again (owner, 2026-12-25: "maybe a golden box appears around the notes and solidifies"): when the
  * notes so far are all of a saved melody's, in order (the rhythm is not asked), a gold frame draws itself round the
- * marks and settles; with a title, the line a lock's name has says "You played <title>". One more note and both go.
+ * marks and settles, and SAVE shows its tick, as it is in the bag already; with a title, the line a lock's name has says
+ * "You played <title>". One more note and all of that goes.
  *
  * Its place is kept whether or not anything is played (voidsiren.css), so nothing moves as the first note comes.
  */
@@ -115,18 +117,18 @@ export function FreeMelodyLine({ played, onClear }: { played: readonly PlayedNot
             <MelodyMarks notes={shown} places={shown.length} fading={!playing && !!ghost?.fading} />
           </span>
         )}
-        <span className="voidsiren__gap" />
-        {full && <span className="voidsiren__full" role="status" title={`Your bag keeps ${MAX_SAVED_MELODIES} melodies`}>BAG FULL</span>}
         {acts && (
           <>
-            <button type="button" className="voidsiren__free-act" onClick={clear} disabled={!playing} aria-label="Clear" title="Clear">
-              <X size={16} strokeWidth={2} aria-hidden />
+            <button type="button" className="voidsiren__free-act voidsiren__free-act--clear" onClick={clear} disabled={!playing} aria-label="Clear" title="Clear">
+              <X size={13} strokeWidth={1.75} aria-hidden />
             </button>
-            <button type="button" className={`voidsiren__free-act voidsiren__free-act--save${ghost ? ' is-saved' : ''}`} onClick={save} disabled={!playing} aria-label={ghost ? 'Saved' : 'Save'} title={ghost ? 'Saved to your bag' : 'Save to your bag'}>
-              {ghost ? <Check size={16} strokeWidth={2} aria-hidden /> : <Save size={16} strokeWidth={1.75} aria-hidden />}
+            {/* Saved just now, or already in the bag (the gold frame): a tick, and nothing to save twice. */}
+            <button type="button" className={`voidsiren__free-act voidsiren__free-act--save${ghost || known ? ' is-saved' : ''}`} onClick={save} disabled={!playing || !!known} aria-label={ghost || known ? 'Saved' : 'Save'} title={ghost || known ? 'Saved to your bag' : 'Save to your bag'}>
+              {ghost || known ? <Check size={16} strokeWidth={2} aria-hidden /> : <Save size={16} strokeWidth={1.75} aria-hidden />}
             </button>
           </>
         )}
+        {full && <span className="voidsiren__full" role="status" title={`Your bag keeps ${MAX_SAVED_MELODIES} melodies`}>BAG FULL</span>}
       </div>
     </>
   )

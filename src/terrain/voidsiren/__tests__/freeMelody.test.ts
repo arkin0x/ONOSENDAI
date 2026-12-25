@@ -154,8 +154,13 @@ describe('a melody played again', () => {
     const svg = at.all().find((h) => /\bvoidsiren__gold\b/.test(cls(h)))!
     expect(svg.props.width).toBe(3 * 12 + 2 * 5 + 14)
     expect(said()).toBeNull()
+    // In the bag already: SAVE is its tick, and keeps no second copy.
+    expect(button('Save')).toBeUndefined()
+    expect(button('Saved')!.props.disabled).toBe(true)
+    expect(useSavedMelodies.getState().melodies).toHaveLength(1)
     await tap(9)
     expect(gold()).toBe(false)
+    expect(button('Save')!.props.disabled).toBe(false)
   })
   it('titled, the line says "You played" and its title, white where a lock\'s name is', async () => {
     const { id } = saveMelody([{ midi: 80, ms: 0 }, { midi: 82, ms: 300 }])

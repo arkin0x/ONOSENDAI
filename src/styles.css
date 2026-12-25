@@ -16804,6 +16804,10 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .codex-sprite__halo { fill: var(--sprite, #cfe9ff); opacity: 0.3; }
 .codex-sprite__light { fill: #fff; }
 .codex-art--sprite svg { filter: drop-shadow(0 0 3px var(--sprite, #cfe9ff)); }
+/* A kind not yet seen (hud/SpriteArt.tsx KindSilhouette): dim shapes on the dark frame, no colour and no glow. */
+.codex-art--sprite.is-dark { background: none; }
+.codex-art--sprite.is-dark svg { filter: none; }
+.codex-sprite__shade { fill: rgba(255, 255, 255, 0.1); }
 /* A sprite that is gone (lib/sprites/gone.ts): its lights dim, its frame's line quiet, and the word. */
 .codex-art--sprite.is-gone { opacity: 0.42; filter: saturate(0.5); }
 .codex__tile.is-gone .codex-frame, .codexwatch__row.is-gone .codex-frame { --chamfer-line: rgba(255, 255, 255, 0.16); }

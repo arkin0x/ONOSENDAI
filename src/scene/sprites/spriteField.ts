@@ -26,8 +26,10 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import type { Sprite } from '../../lib/sprites/resident'
 import { advanceFlock, breath, newFlock, shapeBytes, STIR, type Flock } from './spriteFlock'
 import {
-  GLOW_LIGHT, glowRadius, haloRadius, haloShare, KIND_GLOW, KIND_LIGHT, MAX_INSTANCES, MAX_LIGHTS, MAX_SPRITES, MAX_TAILS, spriteColour, STREAK_MAX, STREAK_S, TAIL_FROM, TAIL_MAX, TAIL_S,
+  GLOW_LIGHT, glowRadius, haloRadius, haloShare, KIND_GLOW, KIND_LIGHT, MAX_INSTANCES, MAX_LIGHTS, MAX_SPRITES, MAX_TAILS, STREAK_MAX, STREAK_S, TAIL_FROM, TAIL_MAX, TAIL_S,
 } from './spriteLights'
+import { kindById } from '../../lib/sprites/kinds'
+import { bodyById, type SpriteBody } from './bodies'
 
 /** Under this many pixels of body radius a sprite is one glow (§10: "less than a few pixels"). */
 export const ONE_GLOW_PX = 4
@@ -59,7 +61,7 @@ export function smallShare(rhoCells: number): number {
 export const RANGE_FADE_FROM = 0.6
 
 /** As much of a sprite as drawing reads: its id and the look bytes of its genome. */
-export type FieldSprite = Pick<Sprite, 'id' | 'idBytes' | 'lights' | 'reachQ' | 'boidSeed' | 'side' | 'hardness' | 'hue'>
+export type FieldSprite = Pick<Sprite, 'id' | 'idBytes' | 'lights' | 'reachQ' | 'boidSeed' | 'side' | 'hardness' | 'hue'> & Partial<Pick<Sprite, 'kindId' | 'family'>>
 
 /** As much of the engine's SpriteFrame as drawing reads (lib/sprites/engine.ts). */
 export interface FieldFrame {
@@ -138,11 +140,12 @@ interface Live {
   flockSeen: number
 }
 
-const SIDE: Record<Sprite['side'], -1 | 0 | 1> = { pale: 0, blue: -1, red: 1 }
+/** The body a sprite is drawn with: its kind's (lib/sprites/kinds.ts -> bodies.ts). */
+export const bodyOf = (s: Pick<FieldSprite, 'kindId'>): SpriteBody => bodyById(s.kindId === undefined ? undefined : kindById(s.kindId)?.body)
 
 function makeLive(s: FieldSprite): Live {
   const seed = ((s.boidSeed[0] << 24) | (s.boidSeed[1] << 16) | (s.boidSeed[2] << 8) | s.boidSeed[3]) >>> 0
-  const [r, g, b] = spriteColour(SIDE[s.side], s.hardness, s.hue)
+  const [r, g, b] = bodyOf(s).colour(s)
   return {
     flock: newFlock(s.lights, shapeBytes(s.idBytes, s.lights, sha256), s.reachQ, seed, STIR),
     r, g, b, tail: new Float32Array(s.lights * 3), u0: 0, u1: 0, u2: 0, vx: 0, vy: 0, vz: 0, seen: -2, one: false, level: 0, glow: 0, flockSeen: -2,

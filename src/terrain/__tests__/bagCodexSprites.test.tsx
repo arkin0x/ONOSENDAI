@@ -57,7 +57,8 @@ const cls = (h: Host): string => String(h.props.className ?? '')
 const has = (h: Host, c: string): boolean => cls(h).split(' ').includes(c)
 const heads = (m: Mounted): string[] => m.all().filter((h) => has(h, 'codex__head')).map((h) => textOf(h))
 const rows = (m: Mounted): Host[] => m.all().filter((h) => h.type === 'li' && has(h, 'codexwatch__row'))
-const tiles = (m: Mounted): Host[] => m.all().filter((h) => h.type === 'li' && has(h, 'codex__tile'))
+const tiles = (m: Mounted): Host[] => m.all().filter((h) => h.type === 'li' && has(h, 'codex__tile') && !has(h, 'codex__tile--kind'))
+const kindTilesOf = (m: Mounted): Host[] => m.all().filter((h) => h.type === 'li' && has(h, 'codex__tile--kind'))
 const num = (n: number): string => n.toLocaleString('en-US')
 
 /** WATCH sprite `i` as it was at the vectors' first wall time. */
@@ -83,13 +84,13 @@ beforeEach(() => {
 afterEach(() => { resetSpriteWatchForTest(); closeSpriteCard() })
 
 describe('the CODEX has a SPRITES section', () => {
-  it('its chip stands after GROUND, and shows WATCHING and the three families', async () => {
+  it('its chip stands after GROUND, and shows WATCHING, KINDS and every family', async () => {
     expect(CODEX_SECTIONS.map((s) => s.word)).toEqual(['GROUND', 'SPRITES', 'STATS', 'LANDMARKS'])
     const m = await mount(createElement(BagCodex))
     const chip = m.all().find((h) => h.type === 'button' && has(h, 'codex__section') && textOf(h) === 'SPRITES')!
     ;(chip.props.onClick as () => void)()
     await settled()
-    expect(heads(m)).toEqual(['WATCHING0', 'DRIFTERS0', 'NEBULA FLOCKS0', 'CORE SPRITES0'])
+    expect(heads(m)).toEqual(['WATCHING0', 'KINDS0 / 4', 'DRIFTERS0', 'NEBULA FLOCKS0', 'CORE SPRITES0', 'VISITORS0'])
     // Nothing is pinned from here: no pin line.
     expect(m.all().some((h) => has(h, 'codex__pinline'))).toBe(false)
     expect(rows(m).length + tiles(m).length).toBe(0)
@@ -128,7 +129,11 @@ describe('the CODEX has a SPRITES section', () => {
     noteSpritesSeen([idOf(3)], Date.UTC(2026, 11, 15, 12) / 1000)
     watchAt(9)
     const m = await mount(createElement(CodexSprites))
-    expect(heads(m)).toEqual(['WATCHING1', 'DRIFTERS3', 'NEBULA FLOCKS0', 'CORE SPRITES0'])
+    expect(heads(m)).toEqual(['WATCHING1', 'KINDS1 / 4', 'DRIFTERS3', 'NEBULA FLOCKS0', 'CORE SPRITES0', 'VISITORS0'])
+    // KINDS: the drifter lit, named, with the day the first was seen; every other kind a silhouette with no name.
+    const k = kindTilesOf(m)
+    expect(k.map((h) => textOf(h))).toEqual(['DrifterOct 8, 2026', '', '', ''])
+    expect(k.map((h) => has(h, 'is-dark'))).toEqual([false, true, true, true])
     const t = tiles(m)
     // First seen first: the watched legend was seen when its watch began (the vectors' time, October).
     expect(t.map((h) => textOf(h))).toEqual(['LegendOct 8, 2026', 'HomebodyDec 14, 2026', 'RangerDec 15, 2026'])
@@ -157,7 +162,7 @@ describe('the CODEX has a SPRITES section', () => {
     const m = await mount(createElement(CodexSprites))
     stepSpriteTravel(undefined, { ms: Infinity, turns: Infinity })
     await settled()
-    expect(heads(m).slice(0, 2)).toEqual(['WATCHING1', 'DRIFTERS1'])
+    expect(heads(m).slice(0, 3)).toEqual(['WATCHING1', 'KINDS1 / 4', 'DRIFTERS1'])
     expect(textOf(rows(m)[0])).toBe('GONEDrifterClass 15 legend, 1,024 chunksTraveled1,234 gibsonsSinceDec 19, 2026')
     expect(textOf(tiles(m)[0])).toBe('GONELegendDec 18, 2026')
     await m.unmount()

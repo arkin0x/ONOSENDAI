@@ -71,11 +71,25 @@ export const T_SIGHT = 192
 /** Number of lights by the top three bits of genome byte 4 (§3.5). */
 export const LIGHTS: readonly number[] = [1, 1, 2, 3, 5, 8, 13, 21]
 
-/** The three habitat families (§3.5, ruling 12): drifters (hardness 0 to 4), nebula flocks (5 to 7), core sprites (8). */
-export type SpriteFamily = 'drifter' | 'nebula' | 'core'
+/** Hash domain of a home cell's roll and genome for one season's visitors, and of the kind a season brings (§3.9). */
+export const VISITOR_DOMAIN = enc.encode('CYBERSPACE_SPRITE_VISITOR_DRAFT')
+/** The visitors' class: they ride the class-10 currents, the slowest (§3.9). */
+export const V_CLASS = 10
+/**
+ * How rare visitors are: a home cell holds one of a season's visitors on a given lane with odds 2^-V_ODDS_SHIFT on
+ * ordinary ground, times T_HABITAT (§3.9): half as many as class-10 travellers, about one sprite met in twelve.
+ */
+export const V_ODDS_SHIFT = 13
+
+/**
+ * The families (§3.5, ruling 12): drifters (hardness 0 to 4), nebula flocks (5 to 7) and core sprites (8), by the
+ * habitat of a resident or a traveller; and the populations added after them, each a family of its own: visitors
+ * (§3.9). A family is a name for the codex and a hint for drawing; within one, a sprite's KIND is kinds.ts's.
+ */
+export type SpriteFamily = 'drifter' | 'nebula' | 'core' | 'visitor'
 /** The side of the nebulas its habitat lies in (§3.4). */
 export type SpriteSide = 'pale' | 'blue' | 'red'
 
 /** Family and side as small numbers, for the per-frame arrays: index into these. */
-export const FAMILIES: readonly SpriteFamily[] = ['drifter', 'nebula', 'core']
+export const FAMILIES: readonly SpriteFamily[] = ['drifter', 'nebula', 'core', 'visitor']
 export const SIDES: readonly SpriteSide[] = ['pale', 'blue', 'red']

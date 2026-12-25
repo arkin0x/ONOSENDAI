@@ -10,6 +10,9 @@
  * They stay in both lists, marked, as they looked (lib/sprites/gone.ts), after those still there: a row keeps the
  * distance its sprite had reached, and only the player takes it off.
  *
+ * KINDS: every kind there is (lib/sprites/kinds.ts), each its own entry, lit once you have seen one of it and a dark
+ * silhouette until then, as every CODEX entry not yet found (owner, 2026-12-25: "and having different kinds to find").
+ *
  * "First seen" is this device's own record, ordered by its own clock: a codex record, never a game verdict (the
  * DECK's §12: no rule, cost or ranking reads it). The world's first sighting of a sprite (§8.3) is derived from the
  * chains and is not this.
@@ -19,6 +22,7 @@ import { FAMILIES, SIDES, type SpriteFamily } from './sprites/constants'
 import { spriteClassName } from './sprites/detail'
 import { goneSprite, type GoneSprite } from './sprites/gone'
 import { knownSprite } from './sprites/id'
+import { KINDS, type SpriteKind } from './sprites/kinds'
 import type { Sprite } from './sprites/resident'
 import { gibsonsOf, type SpriteRecord, type WatchMark } from './sprites/watch'
 
@@ -31,7 +35,25 @@ export interface SpriteGroup { family: SpriteFamily; word: string; tiles: Sprite
 /** One watched sprite: itself (or what is left of it, `gone`) and its mark. */
 export interface WatchRow { id: string; sprite: Sprite | GoneSprite; gone: boolean; mark: WatchMark }
 
-const GROUP_WORD: Record<SpriteFamily, string> = { drifter: 'DRIFTERS', nebula: 'NEBULA FLOCKS', core: 'CORE SPRITES' }
+const GROUP_WORD: Record<SpriteFamily, string> = { drifter: 'DRIFTERS', nebula: 'NEBULA FLOCKS', core: 'CORE SPRITES', visitor: 'VISITORS' }
+
+/** One kind's entry: the kind, how many of it you have seen, when you first saw one (Unix seconds) and that one, or none. */
+export interface KindTile { kind: SpriteKind; count: number; first: number | null; id: string | null; sprite: Sprite | GoneSprite | null }
+
+/** Every kind in the table's order, each with what you have seen of it. A kind this app does not know is not listed. */
+export function kindTiles(record: Pick<SpriteRecord, 'seen'>, table: readonly SpriteKind[] = KINDS): KindTile[] {
+  const tiles = table.map((kind): KindTile => ({ kind, count: 0, first: null, id: null, sprite: null }))
+  const at = new Map(tiles.map((t, i) => [t.kind.id, i]))
+  for (const [id, first] of Object.entries(record.seen)) {
+    const sprite = spriteOf(id)
+    const i = sprite ? at.get(sprite.kindId) : undefined
+    if (i === undefined) continue
+    const t = tiles[i]
+    t.count++
+    if (t.first === null || first < t.first || (first === t.first && t.id !== null && id < t.id)) { t.first = first; t.id = id; t.sprite = sprite }
+  }
+  return tiles
+}
 
 /** The sprite an id names, or what is left of the one it named; null for a text that never was a sprite's id. */
 const spriteOf = (id: string): Sprite | GoneSprite | null => knownSprite(id) ?? goneSprite(id)

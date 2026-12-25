@@ -84,8 +84,12 @@ for (const size of SIZES) {
   const state = () => page.evaluate(async () => {
     const t = await import('/src/store/useTerrain.ts')
     const at = t.offsetOf(t.terrainSession, t.headNow()).map(Number)
-    const face = document.querySelector('.walkside .touchpad__key--down .touchpad__sub')?.textContent ?? null
-    return { caught: (await import('/src/store/mossCaught.ts')).useMossCaught.getState().caught, gravity: (await import('/src/store/useWalk.ts')).useWalk.getState().gravity, face, at }
+    // The word on the button: with a finger the pad's DOWN, with a mouse the chip beside the hotbar.
+    const shown = (el) => el && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden' && el.getClientRects().length > 0
+    const pad = document.querySelector('.walkside .touchpad__key--down'), chip = document.querySelector('.terrain-gravity')
+    const face = shown(pad) ? pad.querySelector('.touchpad__sub')?.textContent ?? null : shown(chip) ? chip.firstChild?.textContent ?? null : null
+    const w = await import('/src/store/useWalk.ts'), f = w.fallState()
+    return { caught: (await import('/src/store/mossCaught.ts')).useMossCaught.getState().caught, gravity: w.useWalk.getState().gravity, face, at, air: f !== null, doubled: f !== null && f.doubled }
   })
   const start = (await state()).at
   const rel = (st) => [st.at[0] - start[0], st.at[1] - start[1], st.at[2] - start[2]]
@@ -97,7 +101,7 @@ for (const size of SIZES) {
 
   // 1. Standing on it with GRAVITY on.
   let st = await state()
-  check(s, 'standing on Mossweave with GRAVITY on, it has you and the button reads CAUGHT', st.caught && st.gravity && (st.face === null || st.face === 'CAUGHT'), st)
+  check(s, 'standing on Mossweave with GRAVITY on, it has you and the button reads CAUGHT', st.caught && st.gravity && st.face === 'CAUGHT', st)
   await shot('1-caught')
 
   // 2. The step of one block: walked up and over, still caught.
@@ -119,21 +123,24 @@ for (const size of SIZES) {
   await page.waitForTimeout(2500)
   st = await state()
   check(s, 'one jump: caught in the air, and caught where it comes back', inAir.caught && st.caught && rel(st)[1] === 0, { inAir: inAir.caught, landed: st.caught, at: rel(st) })
+  // The second press as soon as the first has left the ground, then the first moment the walk says the second jump is made.
   await page.keyboard.press('Space')
-  await page.waitForTimeout(250)
+  let twice = await state()
+  for (let i = 0; i < 20 && !twice.air; i++) { await page.waitForTimeout(40); twice = await state() }
   await page.keyboard.press('Space')
-  await page.waitForTimeout(200)
-  const twice = await state()
-  await page.waitForTimeout(3000)
+  for (let i = 0; i < 30 && twice.air && !twice.doubled; i++) { await page.waitForTimeout(40); twice = await state() }
+  await page.waitForTimeout(120)
+  if (twice.doubled) twice = await state()
+  await page.waitForTimeout(3500)
   st = await state()
-  check(s, 'a second jump in the air lets go; the landing on Mossweave has you again', !twice.caught && twice.gravity && st.caught, { inAir: twice.caught, landed: st.caught })
+  check(s, 'a second jump in the air lets go; the landing on Mossweave has you again', twice.doubled && !twice.caught && twice.gravity && st.caught, { doubled: twice.doubled, inAir: twice.caught, landed: st.caught })
 
   // 5. A tap on CAUGHT lets go and gravity stays on; then the same riser is climbed, as the walk climbs two.
-  const key = page.locator('.walkside .touchpad__key--down')
-  if (await key.count()) await key.first().tap({ force: true }).catch(() => key.first().click({ force: true })); else await page.keyboard.press('KeyZ')
+  if (size.touch) await page.locator('.walkside .touchpad__key--down').first().tap({ force: true })
+  else await page.locator('.terrain-gravity').first().click()
   await page.waitForTimeout(800)
   st = await state()
-  check(s, 'a tap on CAUGHT lets go, gravity stays on, and the button reads GRAVITY', !st.caught && st.gravity && (st.face === null || st.face === 'GRAVITY'), st)
+  check(s, 'a tap on CAUGHT lets go, gravity stays on, and the button reads GRAVITY', !st.caught && st.gravity && st.face === 'GRAVITY', st)
   await shot('5-let-go')
   st = await walk('KeyW', (x) => rel(x)[2] >= 8, 25)
   check(s, 'let go, the riser of two blocks is climbed', rel(st)[2] >= 8 && rel(st)[1] === 2, { at: rel(st) })
@@ -150,7 +157,7 @@ for (const size of SIZES) {
   await page.keyboard.press('KeyZ')
   await page.waitForTimeout(800)
   st = await state()
-  check(s, 'with GRAVITY off, standing on Mossweave, it does not have you and the button reads DOWN', !st.caught && !st.gravity && (st.face === null || st.face === 'DOWN'), st)
+  check(s, 'with GRAVITY off, standing on Mossweave, it does not have you and the button reads DOWN', !st.caught && !st.gravity && (size.touch ? st.face === 'DOWN' : st.face === 'GRAVITY'), st)
   await shot('6-gravity-off')
   await ctx.close()
 }

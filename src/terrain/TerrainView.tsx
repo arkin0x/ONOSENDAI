@@ -58,6 +58,7 @@ import auroraIcon from '../assets/aurora.png'
 import { SURVEY_WAITS, cardChunkHere, cellInReach, developOffered, headNow, offsetOf, podInHand, surveyTarget as targetNow, surveyWaits, terrainSession, useTerrain } from '../store/useTerrain'
 import { backToLatest, inMainHistory } from '../store/mainHistory'
 import { useWalk } from '../store/useWalk'
+import { mossLetGo, useMossCaught } from '../store/mossCaught'
 import { terrainCursor } from '../scene/TerrainLayer'
 import { crossToy } from '../scene/toySpots'
 import { DEVELOP_HOLD_MS, SURVEY_HOLD_MS, cancelSurveyHold, flashSurvey, startSurveyHold, switchSurveyHold, useSurveyHold } from './surveyHold'
@@ -340,19 +341,21 @@ function ShipOrGravityChip(): JSX.Element {
   return seated ? <ShipKeysChip /> : <GravityChip />
 }
 
-/** GRAVITY, Z, beside the hotbar with a mouse: lit while on, a click turns it on or off (not at rest mid-ride: hud/RideDock.tsx). Its own component, so a gravity change renders only it. */
+/** GRAVITY, Z, beside the hotbar with a mouse: lit while on, a click turns it on or off; CAUGHT while Mossweave has you, a click lets go (not at rest mid-ride: hud/RideDock.tsx). Its own component, so a gravity change renders only it. */
 export function GravityChip({ resting = false }: { resting?: boolean } = {}): JSX.Element {
   const gravity = useWalk((w) => w.gravity)
+  // Caught by Mossweave (owner, 2026-12-25; store/mossCaught.ts): it reads CAUGHT, and a click lets go; gravity stays on.
+  const caught = useMossCaught((m) => m.caught) && gravity
   return (
     <button
       type="button"
       className={`terrain-gravity chamfered${gravity ? ' is-on' : ''}`}
       aria-pressed={gravity}
       aria-keyshortcuts="Z"
-      title="Gravity (Z)"
+      title={caught ? 'Mossweave has you. Click to let go (Z)' : 'Gravity (Z)'}
       disabled={resting}
-      onClick={(e) => { e.currentTarget.blur(); if (backToLatest()) return; useWalk.getState().setGravity(!gravity) }}
-    >GRAVITY<Key>Z</Key></button>
+      onClick={(e) => { e.currentTarget.blur(); if (backToLatest()) return; if (mossLetGo()) return; useWalk.getState().setGravity(!gravity) }}
+    >{caught ? 'CAUGHT' : 'GRAVITY'}<Key>Z</Key></button>
   )
 }
 

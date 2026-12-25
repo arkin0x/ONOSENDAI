@@ -302,11 +302,12 @@ void main() {
     rough = 0.95;
 #ifdef FIELD
     // Your footfalls stay lit a few seconds, and a ring shows where you stand: the tips there, not a band of light.
+    // The ring is a gentle lift over the floor, still seen (owner, 2026-12-25: it stood about half again as bright; now about half of that).
     vec3 fromYou = chunkRel + vLocal;
     float foot = 0.0;
     for (int i = 0; i < 8; i++) { vec3 d = fromYou - uSteps[i].xyz; foot += down(0.025, 0.06, dot(d, d)) * down(0.0, 4.0, uSteps[i].w); }
     float ring = uStand.w * down(0.0, 0.045, abs(length(fromYou - uStand.xyz) - 0.5));
-    line = mint * (ring * (body * smoothstep(0.3, 0.8, a) * 0.45 + 0.02 * (1.0 - keep)) + min(foot, 1.0) * (body * tipness * 0.6 + 0.012 + 0.05 * (1.0 - keep)));
+    line = mint * (ring * (body * smoothstep(0.3, 0.8, a) * 0.24 + 0.011 * (1.0 - keep)) + min(foot, 1.0) * (body * tipness * 0.6 + 0.012 + 0.05 * (1.0 - keep)));
 #endif
   } else if (mode == 4) {
     // A winding: fine round turns, a helix round the part, each catching the light along its crown.

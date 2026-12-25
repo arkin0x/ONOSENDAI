@@ -29,6 +29,8 @@
  * each, so nothing moves as the numbers do.
  */
 
+import { TRAIL_SEEN_ID } from '../lib/sprites/constants'
+import { trailSpecimen } from '../lib/sprites/trailFollower'
 import { wallWords } from '../lib/sprites/wallDweller'
 import { formatDistance } from 'sno-core/scale'
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
@@ -338,6 +340,38 @@ export function GoneSpriteCardView({ sprite: g, mark, onClose, onUnwatch }: { sp
   )
 }
 
+/**
+ * The trail follower's card: the kind's, since one has no id of its own (lib/sprites/trailFollower.ts). It says what
+ * they are and why someone else may not see the same ones, in a player's words.
+ */
+export function TrailCardView({ onClose }: { onClose: () => void }): JSX.Element {
+  const s = trailSpecimen()
+  return (
+    <div className="modal modal--top" role="dialog" aria-modal="true" aria-label="Sprite: Trail follower" onPointerDown={onClose}>
+      <div className="modal__card spritecard chamfered" style={{ '--sprite': spriteCss(s.side, s.hardness, s.hue) } as CSSProperties} onPointerDown={(e) => e.stopPropagation()}>
+        <div className="spritecard__scroll">
+          <div className="spritecard__head">
+            <span className="spritedot spritedot--big" aria-hidden />
+            <div className="spritecard__titles">
+              <span className="spritecard__badge">SPRITE</span>
+              <h2 className="spritecard__name">Trail follower</h2>
+            </div>
+            <ModalClose onClose={onClose} />
+          </div>
+          <p className="spritecard__intro">
+            Trail followers live on busy routes. Where people have hopped again and again in the last day, some of those hops grow one, and it runs that hop end to end and back. They come from the hops your ONOSENDAI has heard of, so someone who has heard of others may see others.
+          </p>
+          <dl className="spritecard__rows">
+            <div><dt>Kind</dt><dd>Trail follower</dd></div>
+            <div><dt>Where</dt><dd>Busy routes</dd></div>
+            <div><dt>Stays</dt><dd>A day after the hops</dd></div>
+          </dl>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export function SpriteCardView({ detail: d, yourPlane, onClose, onView, watch }: { detail: SpriteDetail; yourPlane: 0 | 1; onClose: () => void; onView: (at: Position, home: boolean) => void; watch?: SpriteCardWatch }): JSX.Element {
   const colour = spriteCss(d.side, d.ground.hardness, d.sprite.hue)
   return (
@@ -405,6 +439,12 @@ export function SpriteCardView({ detail: d, yourPlane, onClose, onView, watch }:
 }
 
 function SpriteCard({ id }: { id: string }): JSX.Element | null {
+  useEscape('modal', id === TRAIL_SEEN_ID, closeSpriteCard)
+  if (id === TRAIL_SEEN_ID) return <TrailCardView onClose={closeSpriteCard} />
+  return <ResidentCard id={id} />
+}
+
+function ResidentCard({ id }: { id: string }): JSX.Element | null {
   const position = useCyberspace((s) => s.position)
   const plane = useCyberspace((s) => s.headPlane)
   // A sprite glides: read again once a second while the card is open.

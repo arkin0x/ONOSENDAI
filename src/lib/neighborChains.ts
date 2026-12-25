@@ -229,6 +229,11 @@ export function forgetNeighborChains(): void {
   resetChainProofs()
 }
 
+/** Every person's chain events held, least recently seen first (sprites' trail followers read them: store/trailHops.ts). */
+export function heldChains(): IterableIterator<[string, NostrEvent[]]> {
+  return held.entries()
+}
+
 /** For tests: the events held for one person. */
 export function heldChain(pubkey: string): NostrEvent[] {
   return held.get(pubkey) ?? []

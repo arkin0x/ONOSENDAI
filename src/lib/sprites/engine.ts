@@ -29,6 +29,7 @@ import type { Traveller } from './traveller'
 import { TravellerEngine } from './travellerEngine'
 import { LandfallPlaces, newestLandfall, swarmOf, type Swarm } from './landfallSwarm'
 import { wallDwellerOf, wallPatchesNear, wallTargetAt, type WallDweller } from './wallDweller'
+import { trailFollowersOf, trailHopsNow, trailNear, trailPointAt, type TrailFollower } from './trailFollower'
 import { landfallXyzApprox } from '../hyperspace/landfall'
 
 /** The block data sprites read: the clock height (DECK-0008 §4.1) and verified header times and hashes. */
@@ -120,6 +121,9 @@ const NOBODY: readonly Traveller[] = []
 const NO_RESIDENTS: readonly Resident[] = []
 const NO_SWARMS: readonly Swarm[] = []
 const NO_WALLS: readonly WallDweller[] = []
+const NO_TRAILS: readonly TrailFollower[] = []
+/** How often the hops this device holds are asked whether they changed (trailFollower.ts trailHopsNow), ms. */
+const TRAIL_POLL_MS = 2000
 /** Wall dwellers are looked for again when the view moves into another cube of this many gibsons. */
 const WALL_STEP = 64n
 /** How long a swarm that has left its landfall stays in the frame, not to be seen, so it goes out rather than vanishing. */
@@ -164,6 +168,13 @@ export class SpriteEngine {
   private shownWalls: readonly WallDweller[] = NO_WALLS
   private wallT = new Map<string, Units>()
   private wallRolls = new Map<string, WallDweller | null>()
+  /** Trail followers: every one of the held hops (by their version), and those near the view. */
+  private trailVersion = -1
+  private trailAll: readonly TrailFollower[] = NO_TRAILS
+  private trailNearKey = ''
+  private trailShown: readonly TrailFollower[] = NO_TRAILS
+  private trailAsked = -Infinity
+  private shownTrails: readonly TrailFollower[] = NO_TRAILS
 
   /**
    * One request at the worker at a time: its region set (the key string itself), lowest height and clock. A request
@@ -261,7 +272,9 @@ export class SpriteEngine {
     const ha = gw ? this.blocks.hash(gw.kLo - 1) : undefined
     const hb = gw ? (gw.state === 'glide' ? this.blocks.hash(gw.k) : ha) : undefined
     const walls = gw && ha !== undefined && hb !== undefined ? this.walls : NO_WALLS
-    if (residents !== this.shownResidents || travellers !== this.shownTravellers || swarms !== this.shownSwarms || walls !== this.shownWalls) this.fill(residents, travellers, swarms, walls)
+    // Trail followers keep the wall clock (trailFollower.ts): drawn with or without the chain's.
+    const trails = this.trailsAt(wallMs)
+    if (residents !== this.shownResidents || travellers !== this.shownTravellers || swarms !== this.shownSwarms || walls !== this.shownWalls || trails !== this.shownTrails) this.fill(residents, travellers, swarms, walls, trails)
     const out = this.out
     const n = residents.length
     const off = this.offsets
@@ -317,7 +330,18 @@ export class SpriteEngine {
         show[q + i] = 1
       }
     }
-    out.count = q + walls.length
+    const r = q + walls.length
+    for (let i = 0; i < trails.length; i++) {
+      const P = trailPointAt(trails[i], wallMs)
+      const o = (r + i) * 3
+      for (let a = 0; a < 3; a++) {
+        units[o + a] = P[a]
+        drawn[o + a] = P[a]
+        centre[o + a] = off[o + a] + P[a] / 65536
+      }
+      show[r + i] = 1
+    }
+    out.count = r + trails.length
     out.block = block
     out.state = state
     return out
@@ -385,6 +409,33 @@ export class SpriteEngine {
     }
     this.walls = found
     if (this.wallT.size > 256) this.wallT.clear()
+  }
+
+  /**
+   * The trail followers near the view at wall time `wallMs`: the held hops asked after every TRAIL_POLL_MS, their
+   * followers worked out again only when the hops change, and kept to those near the view's cube of WALL_STEP. The
+   * same array while nothing changed.
+   */
+  private trailsAt(wallMs: number): readonly TrailFollower[] {
+    const at = this.at
+    if (!at) return NO_TRAILS
+    if (wallMs - this.trailAsked >= TRAIL_POLL_MS || wallMs < this.trailAsked) {
+      this.trailAsked = wallMs
+      const held = trailHopsNow()
+      if (held.version !== this.trailVersion) {
+        this.trailVersion = held.version
+        this.trailAll = held.hops.length > 0 ? trailFollowersOf(held.hops) : NO_TRAILS
+        this.trailNearKey = ''
+      }
+    }
+    if (this.trailAll.length === 0) return NO_TRAILS
+    const key = `${this.trailVersion}|${this.plane}|${at.x / WALL_STEP},${at.y / WALL_STEP},${at.z / WALL_STEP}`
+    if (key !== this.trailNearKey) {
+      this.trailNearKey = key
+      const near = this.trailAll.filter((f) => trailNear(f, at, this.plane, Number(WALL_STEP)))
+      this.trailShown = near.length === 0 ? NO_TRAILS : near
+    }
+    return this.trailShown
   }
 
   /** A wall dweller's target for block h (wallDweller.ts wallTargetAt), kept by block. */
@@ -459,15 +510,16 @@ export class SpriteEngine {
   }
 
   /** Who the frame's slots are from now, and their fixed fields, the arrays grown if need be: once per worker answer. */
-  private fill(residents: readonly Resident[], travellers: readonly Traveller[], swarms: readonly Swarm[] = NO_SWARMS, walls: readonly WallDweller[] = NO_WALLS): void {
+  private fill(residents: readonly Resident[], travellers: readonly Traveller[], swarms: readonly Swarm[] = NO_SWARMS, walls: readonly WallDweller[] = NO_WALLS, trails: readonly TrailFollower[] = NO_TRAILS): void {
     this.shownResidents = residents
     this.shownTravellers = travellers
     this.shownSwarms = swarms
     this.shownWalls = walls
-    const n = residents.length + travellers.length + swarms.length + walls.length
+    this.shownTrails = trails
+    const n = residents.length + travellers.length + swarms.length + walls.length + trails.length
     if (this.out.rho.length < n) this.out = emptyFrame(Math.max(n, this.out.rho.length * 2, 16))
     const out = this.out
-    out.sprites = [...residents, ...travellers, ...swarms, ...walls]
+    out.sprites = [...residents, ...travellers, ...swarms, ...walls, ...trails]
     for (let i = 0; i < n; i++) {
       const s = out.sprites[i]
       out.rho[i] = rhoOf(s)

@@ -26,6 +26,8 @@ import { isCurrent, travellerOf } from './traveller'
 import { isSeason, visitorOf } from './visitor'
 import { isSwarmId, swarmOfId } from './landfallSwarm'
 import { isWallId, wallDwellerOfId } from './wallDweller'
+import { isTrailId, trailSpecimen } from './trailFollower'
+import { TRAIL_SEEN_ID } from './constants'
 
 /** A valid id taken apart: class, base and plane, and a traveller's lane (absent for a resident). */
 export interface SpriteRef {
@@ -67,6 +69,9 @@ export function parseSpriteId(text: string): SpriteRef | null {
 export function spriteOfId(text: string, k?: KReader): Sprite | null {
   if (isSwarmId(text)) return swarmOfId(text, k)
   if (isWallId(text)) return wallDwellerOfId(text, k)
+  // Trail followers have no ids anyone can look up (trailFollower.ts): only the kind's stand-in, for the CODEX.
+  if (text === TRAIL_SEEN_ID) return trailSpecimen()
+  if (isTrailId(text)) return null
   const ref = parseSpriteId(text)
   if (!ref) return null
   if (ref.visit !== undefined) return visitorOf(ref.lane as number, ref.visit, ref.bx, ref.by, ref.bz, ref.plane, k)

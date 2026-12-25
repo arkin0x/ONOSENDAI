@@ -107,6 +107,8 @@ export function targetAt(s: Sprite, h: number, blockHashHex: string, k: KReader 
   if (s.kind === 'swarm') return [0, 0, 0]
   // A wall dweller goes to a point of its patch on its wall's plane (wallDweller.ts).
   if (s.kind === 'wall') return wallTargetAt(s, blockHashHex)
+  // A trail follower keeps the wall clock, not the chain's (trailFollower.ts trailPointAt): no block moves it.
+  if (s.kind === 'trail') return [0, 0, 0]
   if (s.kind === 'traveller') {
     const O = offsetOf(s.n, s.lane, h, blockHashHex)
     return [s.home[0] + O[0], s.home[1] + O[1], s.home[2] + O[2]]

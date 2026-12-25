@@ -68,7 +68,7 @@ import { useChat } from './useChat'
 import { chime } from '../lib/chime'
 import { useMutes } from './useMutes'
 import { startViewPresence, stopViewPresence } from './viewPresence'
-import { headCheck, type HeadVerdict } from '../lib/headCheck'
+import { headCheck, headCheckState, type HeadAnswer, type HeadVerdict } from '../lib/headCheck'
 
 export interface Person {
   pubkey: string
@@ -346,14 +346,26 @@ const pendingArrivals = new Set<string>()
 /**
  * How long a check may go without a verdict, ms, before its player is counted
  * as before: a check that hangs, or keeps answering "not known yet", never
- * leaves a real player uncounted. Only a move that fails does.
+ * leaves a real player uncounted. Only a move that fails does. A check still
+ * waiting its turn in the queue (lib/headCheck.ts), or let go from a full one,
+ * has not failed to answer: its own verdict decides, so a crowd of fresh keys
+ * that fills the queue is never counted by waiting it out.
  */
 export const HEAD_FALLBACK_MS = 8_000
 /** When a check that answered "not known yet" is asked again, ms after each answer, while it is still their newest action. */
 export const HEAD_RETRY_MS: readonly number[] = [5_000, 30_000, 120_000]
 
 /** Per person, the check of their newest action still without a verdict: its timers and how often it was asked. */
-const headWaits = new Map<string, { id: string; fallback: ReturnType<typeof setTimeout> | null; retry: ReturnType<typeof setTimeout> | null; tries: number }>()
+const headWaits = new Map<string, {
+  id: string
+  fallback: ReturnType<typeof setTimeout> | null
+  retry: ReturnType<typeof setTimeout> | null
+  tries: number
+  /** The check's last answer, if any. */
+  last?: HeadAnswer
+  /** Past HEAD_FALLBACK_MS while the check still waited or ran: a "not known yet" from it counts them at once. */
+  late: boolean
+}>()
 
 function endHeadWait(pubkey: string): void {
   const w = headWaits.get(pubkey)
@@ -385,7 +397,9 @@ function setHead(pubkey: string, head: HeadVerdict): void {
  * arrived; a move that fails leaves them uncounted. "Not known yet" is asked
  * again (HEAD_RETRY_MS), and a check with no verdict after HEAD_FALLBACK_MS,
  * hung or not known, counts them as before (`head` 'unknown'), with the chime;
- * a later verdict still applies.
+ * a later verdict still applies. A check waiting its turn, or let go from a
+ * full queue ('busy', asked again like "not known yet"), is not hung: no
+ * fallback for it.
  */
 function checkHead(pubkey: string, ev: NostrEvent): void {
   const w = headWaits.get(pubkey)
@@ -396,17 +410,25 @@ function checkHead(pubkey: string, ev: NostrEvent): void {
       id: ev.id,
       retry: null,
       tries: 0,
+      late: false,
       fallback: setTimeout(() => {
         const now = headWaits.get(pubkey)
         if (gen !== generation || !now || now.id !== ev.id) return
         now.fallback = null
         if (usePresence.getState().people[pubkey]?.actionId !== ev.id) return
-        setHead(pubkey, 'unknown')
-        announce(pubkey)
+        // Still waiting its turn or running (a run is let go at its own time limit), or let go from a full queue.
+        if (headCheckState(ev.id) || now.last === 'busy') { now.late = true; return }
+        fallBack(pubkey)
       }, HEAD_FALLBACK_MS),
     })
   }
   askHead(pubkey, ev)
+}
+
+/** Counted as before: no verdict came in time. */
+function fallBack(pubkey: string): void {
+  setHead(pubkey, 'unknown')
+  announce(pubkey)
 }
 
 function askHead(pubkey: string, ev: NostrEvent): void {
@@ -416,7 +438,10 @@ function askHead(pubkey: string, ev: NostrEvent): void {
     const w = headWaits.get(pubkey)
     const person = usePresence.getState().people[pubkey]
     if (!w || w.id !== ev.id || !person || person.actionId !== ev.id) return
-    if (verdict === 'unknown') {
+    w.last = verdict
+    if (verdict === 'unknown' || verdict === 'busy') {
+      // A check that ran and could not answer, past the fallback: counted as before.
+      if (verdict === 'unknown' && w.late) { w.late = false; fallBack(pubkey) }
       // Asked again while it is still their newest action; meanwhile the fallback stands.
       const wait = HEAD_RETRY_MS[w.tries]
       w.tries++

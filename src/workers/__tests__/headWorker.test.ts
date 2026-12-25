@@ -1,7 +1,8 @@
 /**
  * headWorker.test.ts - the head check's worker (workers/head.worker.ts) answers each claim by its id, through the
  * structured clone as postMessage carries it (BigInts and all): a real hop passes, one signed for another move does
- * not. And the page's runner (lib/headCheck.ts) posts to one worker kept for the page and takes its answers in order.
+ * not. And the page's runner (lib/headCheck.ts) posts to one worker kept for the page, one check at a time, and shuts a
+ * worker stuck past the time limit for a new one.
  */
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -18,7 +19,7 @@ import { computeHopProofV2, coordToXyz, hexToCoord } from 'cyberspace-core'
 import { finalizeEvent, getPublicKey } from 'nostr-tools/pure'
 import { hexToBytes } from '@noble/hashes/utils.js'
 import { hopTemplate, parseAction, spawnTemplate, type NostrEvent } from '../../lib/events'
-import { headCheck, headClaimOf, resetHeadChecks, type HeadClaim } from '../../lib/headCheck'
+import { HEAD_CHECK_TIMEOUT_MS, headCheck, headClaimOf, headVerdictOf, resetHeadChecks, type HeadClaim } from '../../lib/headCheck'
 
 // A fixed key: every run checks the same events.
 const sk = hexToBytes('3c'.repeat(32))
@@ -33,7 +34,24 @@ const hop = clone(finalizeEvent(hopTemplate({ ...link, proofHash: proof.tags.pro
 const forged = clone(finalizeEvent(hopTemplate({ ...link, to: { ...to, y: to.y ^ (1n << 9n) }, proofHash: proof.tags.proof, mn: proof.tags.mn, mp: proof.tags.mp }), sk))
 const claimOf = (ev: NostrEvent): HeadClaim => headClaimOf(ev, parseAction(ev)!) as HeadClaim
 
-afterEach(() => { delete (globalThis as { Worker?: unknown }).Worker; resetHeadChecks() })
+afterEach(() => { vi.useRealTimers(); resetHeadChecks(); delete (globalThis as { Worker?: unknown }).Worker })
+
+type Fake = { sent: Array<{ id: number; claim: HeadClaim }>; onmessage: ((e: { data: unknown }) => void) | null; terminated: boolean }
+/** Stands in for the browser's Worker: keeps what it was sent, answers only when the test says. */
+function fakeWorkers(): Fake[] {
+  const made: Fake[] = []
+  class FakeWorker implements Fake {
+    sent: Array<{ id: number; claim: HeadClaim }> = []
+    onmessage: ((e: { data: unknown }) => void) | null = null
+    onerror: (() => void) | null = null
+    terminated = false
+    constructor() { made.push(this) }
+    postMessage(m: { id: number; claim: HeadClaim }): void { this.sent.push(structuredClone(m)) }
+    terminate(): void { this.terminated = true }
+  }
+  ;(globalThis as { Worker?: unknown }).Worker = FakeWorker
+  return made
+}
 
 describe('the head check worker', () => {
   it('answers each claim by its id: a real hop passes, one signed for another move is broken', async () => {
@@ -44,25 +62,39 @@ describe('the head check worker', () => {
     expect(posts).toEqual([{ id: 7, verdict: 'pass' }, { id: 8, verdict: 'broken' }])
   })
 
-  it('the page posts to one worker kept for the page and takes its answers', async () => {
-    const made: Array<{ sent: Array<{ id: number; claim: HeadClaim }>; onmessage: ((e: { data: unknown }) => void) | null }> = []
-    class FakeWorker {
-      sent: Array<{ id: number; claim: HeadClaim }> = []
-      onmessage: ((e: { data: unknown }) => void) | null = null
-      onerror: (() => void) | null = null
-      constructor() { made.push(this) }
-      postMessage(m: { id: number; claim: HeadClaim }): void { this.sent.push(structuredClone(m)) }
-      terminate(): void {}
-    }
-    ;(globalThis as { Worker?: unknown }).Worker = FakeWorker
+  it('the page posts to one worker kept for the page, one check at a time, and takes its answers', async () => {
+    const made = fakeWorkers()
+    const other = clone(finalizeEvent(hopTemplate({ ...link, proofHash: proof.tags.proof, mn: proof.tags.mn, mp: proof.tags.mp }), hexToBytes('4d'.repeat(32))))
     const a = headCheck(hop)
-    const b = headCheck(forged)
+    const b = headCheck(other)
     await new Promise((r) => setTimeout(r, 0))
     expect(made).toHaveLength(1)
-    const [first, second] = made[0].sent
-    made[0].onmessage!({ data: { id: second.id, verdict: 'broken' } })
-    made[0].onmessage!({ data: { id: first.id, verdict: 'pass' } })
+    expect(made[0].sent).toHaveLength(1)
+    made[0].onmessage!({ data: { id: made[0].sent[0].id, verdict: 'pass' } })
     expect(await a).toBe('pass')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(made[0].sent).toHaveLength(2)
+    made[0].onmessage!({ data: { id: made[0].sent[1].id, verdict: 'broken' } })
     expect(await b).toBe('broken')
+    expect(made).toHaveLength(1)
+  })
+
+  it('a worker stuck past the time limit is shut and a new one takes the next check', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const made = fakeWorkers()
+    const stuck = headCheck(hop)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(made).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(HEAD_CHECK_TIMEOUT_MS)
+    expect(await stuck).toBe('unknown')
+    expect(made[0].terminated).toBe(true)
+    const next = headCheck(forged)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(made).toHaveLength(2)
+    made[1].onmessage!({ data: { id: made[1].sent[0].id, verdict: 'broken' } })
+    expect(await next).toBe('broken')
+    // A late answer from the shut worker changes nothing.
+    made[0].onmessage?.({ data: { id: made[0].sent[0].id, verdict: 'pass' } })
+    expect(headVerdictOf(hop.id)).toBeUndefined()
   })
 })

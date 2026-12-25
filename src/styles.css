@@ -21073,13 +21073,14 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .spritecard__view svg { color: var(--accent); }
 .spritecard__view:hover, .spritecard__view:focus-visible { --fill: rgba(0, 229, 255, 0.18); --border-c: var(--accent); outline: none; }
 .spritecard__view:disabled { opacity: 0.4; cursor: default; }
-/* WATCH, under VIEW HOME, and beside it under VIEW SPRITE what watching shows: how far it has travelled since, and the
-   block it was following then. The readout keeps its place and its height whether or not the sprite is watched, so
-   WATCH moves nothing. Watched, the button is lit in the sprite's own colour. */
+/* ROUTE under VIEW HOME and WATCH beside it, and under both what watching shows: how far it has travelled since, and
+   the block it was following then. The readout keeps its place and its height whether or not the sprite is watched,
+   so WATCH moves nothing. Watched, the button is lit in the sprite's own colour. */
 .spritecard__watch svg { color: var(--accent); }
 .spritecard__watch.is-on { --border-c: var(--sprite, var(--accent)); --fill: color-mix(in srgb, var(--sprite, #cfe9ff) 16%, transparent); }
 .spritecard__watch.is-on svg { color: var(--sprite, var(--accent)); }
 .spritecard__travel {
+  grid-column: 1 / -1;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-content: center;

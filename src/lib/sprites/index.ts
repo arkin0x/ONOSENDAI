@@ -14,10 +14,14 @@
  * (id and genome). The arrays are reused: read them in the frame.
  */
 
+import type { Position } from '../space'
 import { worldNow } from '../worldClock'
 import { seedBlocks } from './blocks'
 import { SpriteEngine, type SpriteBlocks, type SpriteFrame, type SpriteView } from './engine'
-import { spriteDetail, type SpriteDetail, type SpriteFrom } from './detail'
+import { gibsonOf, spriteDetail, type SpriteDetail, type SpriteFrom } from './detail'
+import { spriteOfId } from './id'
+import { MtpBook, positionAt, type Units } from './motion'
+import type { Sprite } from './resident'
 
 export * from './constants'
 export { fdiv, fineSin, ease } from './fixed'
@@ -55,4 +59,27 @@ export function spritesNear(view: SpriteView, wallMs?: number): SpriteFrame {
 export function spriteDetailNow(id: string, at: SpriteFrom | null, wallMs?: number): SpriteDetail | null {
   const b = pageBlocks()
   return spriteDetail(id, at, { wallMs: wallMs ?? Math.floor(worldNow() * 1000), clock: b.clock(), time: b.time, hash: b.hash, landfall: b.landfall })
+}
+
+/** The page's median times, kept between calls of spritePlaceNow and read again when the header book changes. */
+let placeMtp: { book: MtpBook; version: number } | null = null
+/** The last sprite asked for: a followed sprite is asked for many times a second. */
+let placeSprite: Sprite | null = null
+
+/**
+ * Where the sprite `id` names is at wall time `wallMs` (now when left out), from the page's own block data: its centre
+ * (sprite units from its home's base) and the gibson that is in. Only that, so a view that follows a sprite can ask
+ * many times a second (store/spriteFollow.ts). Null for an id that names no sprite, or while the headers are not here.
+ */
+export function spritePlaceNow(id: string, wallMs?: number): { sprite: Sprite; P: Units; at: Position } | null {
+  const b = pageBlocks()
+  const clock = b.clock()
+  if (clock === null) return null
+  if (placeSprite?.id !== id) placeSprite = spriteOfId(id)
+  const s = placeSprite
+  if (!s) return null
+  const v = b.version()
+  if (!placeMtp || placeMtp.version !== v) placeMtp = { book: new MtpBook(b.time), version: v }
+  const p = positionAt(s, wallMs ?? Math.floor(worldNow() * 1000), clock, b.time, b.hash, undefined, placeMtp.book)
+  return p ? { sprite: s, P: p.P, at: gibsonOf(s, p.P) } : null
 }

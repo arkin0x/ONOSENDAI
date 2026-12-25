@@ -56,6 +56,7 @@ import { FOLLOW_RECALL_GLIDE, FOLLOW_STEER_DEG_S } from '../lib/followSettings'
 import { avatarReach } from '../lib/avatar'
 import { followRecall, following, followZoom, steerNow, useFollowView, zoomFollow } from '../store/followView'
 import { letGo, letGoLanded } from '../store/viewToggle'
+import { useSpriteFollow } from '../store/spriteFollow'
 import { followLook } from '../lib/followLook'
 import { holding } from '../store/walkHold'
 import { lockWanted, mouseLocked, recapture } from '../hooks/useMouseLock'
@@ -117,6 +118,7 @@ import { DOT_LOOK } from './dotLooks'
 import { TerrainNebula } from './TerrainNebula'
 import { Sprites } from './Sprites'
 import { SpriteTrails } from './SpriteTrails'
+import { SpriteRoute } from './SpriteRoute'
 import { SecretRegions } from './SecretRegions'
 import { SpawnMarker } from './SpawnMarker'
 import { TutorialBoxMark, TutorialTarget } from './TutorialTarget'
@@ -240,6 +242,8 @@ function TerrainField({ axes, idle, dots, nebulas, sprites }: { axes: ViewAxes; 
       {sprites && <Sprites axes={axes} />}
       {/* Where each watched sprite has been since its WATCH (store/spriteWatch.ts): one faint line, with the sprites. */}
       {sprites && <SpriteTrails axes={axes} />}
+      {/* A sprite's route, from ROUTE on its card (store/spriteFollow.ts): traced, with where it is now marked. */}
+      {sprites && <SpriteRoute axes={axes} />}
     </>
   )
 }
@@ -1496,7 +1500,7 @@ export function Rig(): JSX.Element {
     // (lib/cameraFollow.ts followTau): a step of a cell or two is crisp, a
     // jump of tens or hundreds of cells that came without a fly (a portal, a
     // far tap) glides there instead of whipping across in a third of a second.
-    const tau = glideLeft.current > 0 ? GLIDE_TAU : followTau(Math.hypot(tx - smooth.current.x, ty - smooth.current.y, tz - smooth.current.z))
+    const tau = glideLeft.current > 0 ? GLIDE_TAU : followTau(Math.hypot(tx - smooth.current.x, ty - smooth.current.y, tz - smooth.current.z), useSpriteFollow.getState().follow !== null)
     const k = 1 - Math.exp(-handDt / tau)
     let dx = (tx - smooth.current.x) * k
     let dy = (ty - smooth.current.y) * k

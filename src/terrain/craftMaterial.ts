@@ -286,12 +286,14 @@ void main() {
     float fa = fract(across) - 0.5;
     vec3 brush = dirOf(tU * br.x + tV * br.y), cross1 = dirOf(-tU * br.y + tV * br.x);
     n = dirOf(n + (cross1 * fa * 0.9 + brush * (hair - 0.5) * 0.5) * keep);
-    tint *= mix(1.0, 0.3 + 1.5 * hair * hair, keep);
+    // The nap: wide soft patches where the pile lies a little another way, seen from any distance.
+    float nap = 0.5 + 0.5 * sin(dot(vU, vec2(1.7, 2.9)) + 2.2 * drift);
+    tint *= mix(0.8 + 0.5 * nap, (0.3 + 1.5 * hair * hair) * (0.75 + 0.5 * nap), keep);
     rough = 0.95;
     float graze = 1.0 - max(dot(dirOf(vN) * (dot(dirOf(vN), v) < 0.0 ? -1.0 : 1.0), v), 0.0);
     // The sheen of the whole pile, far or near, and the single tips that stand out of it up close.
     float tip = smoothstep(0.86, 0.97, hair) * (1.0 - smoothstep(0.1, 0.34, abs(fa))) * keep;
-    line = vec3(0.49, 1.0, 0.81) * (0.16 * graze * graze * graze + 0.09 * tip * (0.35 + graze));
+    line = vec3(0.49, 1.0, 0.81) * (0.12 * graze * graze * graze * (0.45 + 1.1 * nap) * mix(1.0, 0.4 + 1.2 * hair, keep) + 0.09 * tip * (0.35 + graze));
     seam = 0.35 * keep * smoothstep(0.3, 0.5, abs(fa)) * (1.0 - hair);
 #ifdef FIELD
     // Your footfalls stay lit a few seconds, brightest at the tips, and a thin ring shows where you stand.
@@ -299,11 +301,11 @@ void main() {
     float foot = 0.0;
     for (int i = 0; i < 8; i++) {
       float d = length(fromYou - uSteps[i].xyz), age = uSteps[i].w;
-      foot += (1.0 - smoothstep(0.18, 0.5, d)) * (1.0 - smoothstep(0.0, 4.0, age)) * (0.55 + 0.45 * smoothstep(0.0, 0.25, age));
+      foot += (1.0 - smoothstep(0.2, 0.48, d)) * (1.0 - smoothstep(0.0, 4.0, age)) * (0.55 + 0.45 * smoothstep(0.0, 0.25, age));
     }
     float ds = length(fromYou - uStand.xyz);
     foot += uStand.w * 0.7 * (1.0 - smoothstep(0.0, 0.09, abs(ds - 0.55)));
-    line += vec3(0.49, 1.0, 0.81) * min(foot, 1.0) * mix(0.3, 0.16 + 0.5 * hair, keep);
+    line += vec3(0.49, 1.0, 0.81) * min(foot, 1.0) * mix(0.42, 0.24 + 0.6 * hair, keep);
 #endif
   } else if (mode == 4) {
     // A winding: fine round turns, a helix round the part, each catching the light along its crown.
@@ -332,7 +334,7 @@ void main() {
   else { mir = env(seen(r), rough); amb = env(seen(n), 1.0); mir = mix(vec3(gray(mir)), mir, vF.z); amb = mix(vec3(gray(amb)), amb, vF.z); }
   vec3 col = mir * fres + amb * tint * 0.22;
   // A pile is no mirror: it takes the light of the sky all round it, and only a breath of what it faces.
-  if (mode == 3) col = amb * tint * 1.5 + mir * fres * 0.06;
+  if (mode == 3) col = tint * (0.5 + 1.6 * gray(amb)) + mir * fres * 0.05;
 #ifdef FIELD
   col *= lit(side);
 #endif

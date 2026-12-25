@@ -62,14 +62,14 @@ for (const size of SIZES) {
     }
     return n
   }, blocks)
-  const look = (yaw, pitch) => page.evaluate(async ([yaw, pitch]) => { const ti = (await import('/src/terrain/terrainInput.ts')).terrainInput; ti.yaw = yaw; ti.pitch = pitch }, [yaw, pitch])
+  // Turn the view as a drag on the scene does, by CSS pixels, and wait for it to settle.
+  const look = async (dx, dy) => { await page.evaluate(async ([dx, dy]) => (await import('/src/lib/walkLook.ts')).walkLookBy(dx, dy), [dx, dy]); await page.waitForTimeout(1500) }
   const quiet = () => page.evaluate(async () => (await import('/src/store/blueprintUnlock.ts')).useBlueprintUnlock.setState({ queue: [] }))
 
   // 1. The recipe, by hand, in the air: Umberslate under, Mossveil over.
   const recipe = []
   for (const [y, id] of [[0, 2], [1, 4]]) for (let z = 5; z < 8; z++) for (let x = -1; x <= 1; x++) recipe.push([x, y, z, id])
   check(s, 'all 18 blocks of the recipe placed', (await place(recipe)) === 18)
-  await look(0, 0)
   await page.evaluate(async () => { const t = await import('/src/store/useTerrain.ts'); const inv = t.useTerrain.getState().inventory; t.useTerrain.getState().selectSlot(inv.hotbar.indexOf(1000)) })
   await page.waitForTimeout(4000)
   await quiet()
@@ -100,11 +100,9 @@ for (const size of SIZES) {
   await page.evaluate(async () => { const t = await import('/src/store/useTerrain.ts'); const inv = t.useTerrain.getState().inventory; t.useTerrain.getState().selectSlot(Math.max(0, inv.hotbar.indexOf(1000))) })
   await page.waitForTimeout(5000)
   await quiet()
-  await look(0, 0); await page.waitForTimeout(1200); await shot('4-velvet')
-  await look(0.5, -0.5); await page.waitForTimeout(1200); await shot('5-look-a')
-  await look(0.5, 0.5); await page.waitForTimeout(1200); await shot('5-look-b')
-  await look(-0.6, 0); await page.waitForTimeout(1200); await shot('6-wall')
-  await look(0.8, 0); await page.waitForTimeout(1200); await shot('7-alone')
+  await shot('4-velvet')
+  await look(0, 260); await shot('5-look-a'); await look(0, -520); await shot('5-look-b'); await look(0, 260)
+  await look(300, 0); await shot('6-side-a'); await look(-600, 0); await shot('6-side-b'); await look(300, 0)
 
   // 3. A walk across it with GRAVITY on: the footfalls it lights, then their fading.
   const lit = () => page.evaluate(async () => {
@@ -115,18 +113,16 @@ for (const size of SIZES) {
   })
   await page.evaluate(async () => { (await import('/src/store/useWalk.ts')).useWalk.getState().setGravity(true); (await import('/src/store/fluidSwitch.ts')).useFluidWalk.setState({ on: true, paused: false }) })
   await page.waitForTimeout(1500)
-  await look(0, 0)
   await page.locator('canvas').first().click({ position: { x: 5, y: 5 }, force: true }).catch(() => {})
   // Forward and back, so the walk stays on the sheet; a slow machine draws few frames, so it walks until a footfall has landed.
   let after = await lit()
   for (let i = 0; i < 8 && !(after.lit > 0 && after.standing); i++) { const key = i % 2 ? 'KeyS' : 'KeyW'; await page.keyboard.down(key); await page.waitForTimeout(900); await page.keyboard.up(key); after = await lit() }
   check(s, 'walking on it lit footfalls, and where you stand', after.lit > 0 && after.standing, after)
-  for (const [n, y, p] of [['a', 0, -0.9], ['b', 0, 0.9], ['c', Math.PI, -0.6], ['d', Math.PI, 0.6]]) { await look(y, p); await page.waitForTimeout(350); await shot(`8-footfalls-${n}`) }
+  await shot('8-footfalls'); await look(0, 300); await shot('8-footfalls-a'); await look(0, -600); await shot('8-footfalls-b'); await look(0, 300)
   await page.waitForTimeout(4500)
   const later = await lit()
   check(s, 'the footfalls faded, and where you stand is still lit', later.lit === 0 && later.standing, later)
   await shot('9-faded')
-  await look(0, 0)
 
   // 4. The bag.
   await page.evaluate(async () => (await import('/src/store/useTerrain.ts')).useTerrain.getState().setSheet(true))

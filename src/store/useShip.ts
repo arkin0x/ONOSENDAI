@@ -88,8 +88,8 @@ let gravitySwitched = false
  * Out inside a well's field, gravity to come back by itself (exitShip's table), not given yet. It is given a moment
  * after getting out (payOwedGravity), never in the same breath: choosing another ship's slot gets you out of this one
  * and into that one at once, and nothing may come back between the two seats. While the walk is paused for the chain
- * (store/fluidSwitch.ts) wells hold nobody, so it waits for the walk to be fluid again. Dropped once you sit down or
- * switch gravity yourself.
+ * (store/fluidSwitch.ts) wells hold nobody, so it waits for the walk to be fluid again. Dropped once you sit down,
+ * switch gravity yourself, leave WALK, or another identity takes over.
  */
 let gravityOwed = false
 /** Just out of a seat, in this same breath: a seat taken now is a change of ships. */
@@ -307,9 +307,14 @@ fuelNews.onEmpty = (empty) => {
   else shipDrive.cap = Infinity
   apply()
 }
-// Owed gravity (gravityOwed) that waited for a pause: given when the pause ends; never once you have switched it yourself.
-useFluidWalk.subscribe((s, prev) => { if (prev.paused && !s.paused) payOwedGravity() })
+// Owed gravity (gravityOwed) that waited for a pause: given when the pause ends; never once you have switched it
+// yourself, left WALK, or another identity took over. Given a moment after the pause ends, never in the same breath:
+// leaving WALK drops the queue, which ends the pause while you still count as walking (store/useWalk.ts exit).
+useFluidWalk.subscribe((s, prev) => { if (gravityOwed && prev.paused && !s.paused) queueMicrotask(payOwedGravity) })
 useWalk.subscribe((s, prev) => { if (gravityOwed && s.gravity !== prev.gravity) gravityOwed = false })
+useCyberspace.subscribe((s, prev) => {
+  if (gravityOwed && ((prev.walking && !s.walking) || s.identity.pubkey !== prev.identity.pubkey)) gravityOwed = false
+})
 
 shipDrive.onGravity = (on) => {
   gravityWas = on

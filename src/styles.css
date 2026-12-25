@@ -21078,6 +21078,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   cursor: pointer;
 }
 .spritecard__acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 14px; }
+/* A Stirring's card has ROUTE alone: the whole row, not half of it beside nothing. */
+.spritecard__route--alone { grid-column: 1 / -1; }
 .spritecard__view svg { color: var(--accent); }
 .spritecard__view:hover, .spritecard__view:focus-visible { --fill: rgba(0, 229, 255, 0.18); --border-c: var(--accent); outline: none; }
 .spritecard__view:disabled { opacity: 0.4; cursor: default; }

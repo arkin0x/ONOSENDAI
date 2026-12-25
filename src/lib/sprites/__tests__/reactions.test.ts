@@ -196,6 +196,28 @@ describe('feeding and following', () => {
     expect(out.offset[2]).toBeLessThan(0)
   })
 
+  it('never on the ring from where the camera is: scattered by the afterburner, flown sideways on screen, or curious', () => {
+    // The camera 10 behind you along -z: the ring, 3 round you, is a cone from it through you.
+    const eye = { x: 0, y: 0, z: -10 }
+    const offCone = (x: number, y: number, z: number, reach: number): void => {
+      const depth = (z - eye.z) / 10
+      expect(Math.hypot(x, y)).toBeGreaterThanOrEqual(3 * depth + reach - 0.05)
+    }
+    const s = [{ id: 'a', cls: 3, digest: dna(IGNORES_B, { 21: 128, 22: 128, 23: 255 }), extent: 1 }]
+    const r = new Reactions<ReactSprite>()
+    for (const b of [100, 101, 102]) r.step(frameOf(s, [[0, 0, 0]], b), input(still(0, 0, 0), { landed: hop(1), clear: 3, eye }))
+    // Its scatter is straight away from the camera; flown sideways on screen (+x), behind you is beside you.
+    let out = r.step(frameOf(s, [[0, 0, 0]], 102), input({ x: 0, y: 0, z: 0, vx: 5, vy: 0, vz: 0 }, { clear: 3, eye }))
+    for (let k = 0; k < 300; k++) out = r.step(frameOf(s, [[0, 0, 0]], 102), input({ x: 0, y: 0, z: 0, vx: 5, vy: 0, vz: 0 }, { clear: 3, eye, burn: 1, t: 100 + k / 60, dt: 1 / 60 }))
+    offCone(out.offset[0], out.offset[1], out.offset[2], 1)
+    // A curious one coming at you from straight behind you stops off the cone.
+    const c = new Reactions<ReactSprite>()
+    const jelly = [{ id: 'j', cls: 3, digest: dna(CURIOUS_B), extent: 1 }]
+    for (let k = 0; k < 600; k++) out = c.step(frameOf(jelly, [[0, 0, 30]], 100), input(still(0, 0, 0), { clear: 3, eye, t: k / 30, dt: 1 / 30 }))
+    offCone(out.offset[0], out.offset[1], 30 + out.offset[2], 1)
+    expect(out.offset[2]).toBeLessThan(-5)
+  })
+
   it('blocks more than 6 apart do not add up', () => {
     const r = new Reactions<ReactSprite>()
     const s = [{ id: 'a', cls: 3, digest: dna(IGNORES_B) }]

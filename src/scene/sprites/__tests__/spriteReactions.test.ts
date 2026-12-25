@@ -1,7 +1,7 @@
 /** The sprites' reactions in the scene (reactionInputs.ts): drawn as you see them, the engine's frame never changed. */
 import { describe, expect, it } from 'vitest'
 import { avatarDrawn } from '../../../lib/avatarDrawn'
-import { EYE_AHEAD, extentOf, LandedHops, meInFrame, RING_SHARE, ringClear, SpriteReactions, type FieldAxes, type ReactableFrame } from '../reactionInputs'
+import { EYE_AHEAD, extentOf, eyeInFrame, LandedHops, meInFrame, RING_SHARE, ringClear, SpriteReactions, type FieldAxes, type ReactableFrame } from '../reactionInputs'
 import type { FieldSprite } from '../spriteField'
 
 const at = { x: 1000n, y: 2000n, z: 3000n }
@@ -105,6 +105,9 @@ describe('SpriteReactions', () => {
     // The camera well behind you: your avatar itself.
     expect(meInFrame({ ...AXES, eye: [0, -0.5, -0.5], forward: [1, 0, 0] }, out, 1)).toBe(true)
     expect(out.x).toBeCloseTo(10, 6)
+    // The camera itself, in the engine's frame.
+    expect(eyeInFrame({ ...AXES, eye: [9.5, -0.5, -0.5] }, out)).toBe(true)
+    expect([out.x, out.y, out.z].map((n) => Math.round(n * 1e6) / 1e6)).toEqual([10, 0, 0])
     // The ring is measured where they gather.
     expect(ringClear({ ...AXES, eye: [9.5, -0.5, -0.5], forward: [1, 0, 0] })).toBeCloseTo(RING_SHARE * EYE_AHEAD, 6)
   })

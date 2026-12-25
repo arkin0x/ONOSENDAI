@@ -62,6 +62,18 @@ export function meInFrame(f: FieldAxes, out: Point, nowMs: number): boolean {
   return Number.isFinite(out.x) && Number.isFinite(out.y) && Number.isFinite(out.z)
 }
 
+/** The camera in the engine's frame, gibsons from view.at's low corner; false when not known. */
+export function eyeInFrame(f: FieldAxes, out: Point): boolean {
+  if (!f.eye || f.matrix.length < 16) return false
+  inv.fromArray(f.matrix as number[]).invert()
+  v.set(f.eye[0], f.eye[1], f.eye[2]).applyMatrix4(inv)
+  const l = [v.x, v.y, v.z]
+  const g = [0, 0, 0]
+  for (let k = 0; k < 3; k++) g[f.axis[k]] = (l[k] * f.dir[k] + 0.5) * f.cell
+  out.x = g[0]; out.y = g[1]; out.z = g[2]
+  return Number.isFinite(out.x) && Number.isFinite(out.y) && Number.isFinite(out.z)
+}
+
 /** Where what reacts to you gathers, in the world: your avatar, or a little ahead of your eye when the camera is at it. */
 export function presence(f: FieldAxes, out: Vector3): Vector3 {
   out.copy(avatarDrawn.at)
@@ -181,6 +193,7 @@ export class SpriteReactions {
   private me: Point & { vx: number; vy: number; vz: number } = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 }
   private meWas = false
   private at: Point = { x: 0, y: 0, z: 0 }
+  private eyeAt: Point = { x: 0, y: 0, z: 0 }
   /** Followers' units go on from where they were drawn, so one the engine stops listing does not jump. */
   private trail = new Map<string, { u: [number, number, number]; c: [number, number, number] }>()
   private list: FieldSprite[] = []
@@ -249,7 +262,7 @@ export class SpriteReactions {
     const others = this.others.read(at, plane, nowMs, cs.identity?.pubkey || null)
     const out = this.r.step(
       { count: frame.count, sprites: this.sprites, centre: frame.centre, rho: frame.rho, block: frame.block },
-      { t, dt, me, others, burn, landed, clear: me ? ringClear(f) : 0 },
+      { t, dt, me, others, burn, landed, clear: me ? ringClear(f) : 0, eye: me && eyeInFrame(f, this.eyeAt) ? this.eyeAt : undefined },
     )
     return this.compose(frame, out)
   }

@@ -113,6 +113,37 @@ export interface ReactInput {
   landed: readonly Point[]
   /** How far round you (gibsons) is your own place's ring on screen: a curious one's body stays outside it. 0 when absent. */
   clear?: number
+  /** The camera, in the frame's gibsons: with clear, the ring is a cone from it through you, and what reacts keeps off it. */
+  eye?: Point
+}
+
+/**
+ * Moves (x, y, z) out of the cone from the eye through me that the ring covers (radius clear at me, growing with depth)
+ * by reach more, straight out from the cone's line; up (else x) when it is on that line. Returns false when nothing moved.
+ */
+export function offRing(p: { x: number; y: number; z: number }, me: Point, eye: Point, clear: number, reach: number): boolean {
+  let lx = me.x - eye.x, ly = me.y - eye.y, lz = me.z - eye.z
+  const D = Math.hypot(lx, ly, lz)
+  if (!(D > 1e-6) || !(clear > 0)) return false
+  lx /= D; ly /= D; lz /= D
+  const rx = p.x - eye.x, ry = p.y - eye.y, rz = p.z - eye.z
+  const par = rx * lx + ry * ly + rz * lz
+  if (par <= 0) return false
+  let px = rx - par * lx, py = ry - par * ly, pz = rz - par * lz
+  const need = (clear * par) / D + reach
+  let pl = Math.hypot(px, py, pz)
+  if (pl >= need) return false
+  if (pl < 1e-6) {
+    // On the line: up, else x, square to it.
+    const ux = Math.abs(ly) > 0.95 ? 1 : 0, uy = ux ? 0 : 1
+    const dd = ux * lx + uy * ly
+    px = ux - dd * lx; py = uy - dd * ly; pz = -dd * lz
+    pl = Math.hypot(px, py, pz)
+  }
+  p.x = eye.x + par * lx + (px / pl) * need
+  p.y = eye.y + par * ly + (py / pl) * need
+  p.z = eye.z + par * lz + (pz / pl) * need
+  return true
 }
 
 /** A follower whose agreed centre the engine no longer lists here: drawn where it follows you all the same. */
@@ -316,11 +347,10 @@ export class Reactions<S extends ReactSprite> {
       const ux = (d[21] / 255) * 2 - 1, uy = (d[22] / 255) * 2 - 1, uz = (d[23] / 255) * 2 - 1
       const ul = Math.max(1e-6, Math.hypot(ux, uy, uz))
       const sc = scatterBy * h.scatter * Math.max(input.burn, h.scatter > 0 ? 0.5 : 0)
-      const tx = me.x + bx * along + sx * across + (ux / ul) * sc
-      const ty = me.y + by * along + up + (uy / ul) * sc
-      const tz = me.z + bz * along + sz * across + (uz / ul) * sc
+      const to = { x: me.x + bx * along + sx * across + (ux / ul) * sc, y: me.y + by * along + up + (uy / ul) * sc, z: me.z + bz * along + sz * across + (uz / ul) * sc }
+      if (input.eye) offRing(to, me, input.eye, c, reach * 1.3)
       const k = 1 - decay(dt, FOLLOW_EASE_S)
-      h.x += (tx - h.x) * k; h.y += (ty - h.y) * k; h.z += (tz - h.z) * k
+      h.x += (to.x - h.x) * k; h.y += (to.y - h.y) * k; h.z += (to.z - h.z) * k
       h.ox = h.x - h.ax; h.oy = h.y - h.ay; h.oz = h.z - h.az
       moodTo = 1
     } else if (h.sprite.cls >= 10) {
@@ -354,6 +384,11 @@ export class Reactions<S extends ReactSprite> {
         else {
           const stop = Math.max(CURIOUS_GAP, CURIOUS_RHO * h.rho, (input.clear ?? 0) + (h.sprite.extent ?? 1) * h.rho)
           if (bd > stop) { h.ox -= dx * v; h.oy -= dy * v; h.oz -= dz * v }
+          // Coming to you, never onto your ring as the camera sees it.
+          if (me && w === me && input.eye) {
+            const at = { x: h.ax + h.ox, y: h.ay + h.oy, z: h.az + h.oz }
+            if (offRing(at, me, input.eye, input.clear ?? 0, (h.sprite.extent ?? 1) * h.rho)) { h.ox = at.x - h.ax; h.oy = at.y - h.ay; h.oz = at.z - h.az }
+          }
           moodTo = close
         }
       } else {

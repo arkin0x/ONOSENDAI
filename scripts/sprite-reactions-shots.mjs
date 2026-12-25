@@ -170,7 +170,7 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
     const st = window.__store.getState(), axes = st.axes(), A = { x: 0, y: 1, z: 2 }
     const right = [0, 0, 0]; right[A[axes.right.axis]] = axes.right.dir
     // Beside your place, riding its current along the view's right.
-    window.__bodies.set([{ kind: 'dart', nearMe: [-1.3, 0.9], r: 0.14, seed: 31, drift: 0, b18: 128, cls: 12, vel: right.map((v) => v * 1.5) }])
+    window.__bodies.set([{ kind: 'dart', nearMe: [-1.3, 0.9], r: 0.09, seed: 31, drift: 0, b18: 128, cls: 12, vel: right.map((v) => v * 1.5) }])
     // You, in the frame's gibsons, where your avatar is drawn, flying its way as fast.
     const P = window.__bodies
     const tick = () => {

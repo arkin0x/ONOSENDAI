@@ -52,7 +52,7 @@ for (const [W, H, mobile] of [[1440, 900, false], [390, 844, true]]) {
     const got = await page.evaluate(async ({ revision, offs }) => {
       const t = await import('/src/store/useTerrain.ts')
       const gr = await import('/src/lib/terrain/groundRevision.ts')
-      const sc = await import('/src/terrain/surveyCard.ts')
+      const sc = await import('/src/terrain/surveyCardState.ts')
       sc.closeSurveyCard()
       const s = t.terrainSession
       const here = t.offsetOf(s, t.headNow())

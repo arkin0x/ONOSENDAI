@@ -3,7 +3,7 @@
  * (owner, 2026-11-28: "can we make the card live update how many of the
  * blocks in the chunk you've mined and how many are left total?"): mining,
  * placing and a Quarry Charge's blast write your own blocks, and the card
- * (terrain/surveyCard.ts cardFor) counts what you took out of the chunk's
+ * (terrain/surveyCardState.ts cardFor) counts what you took out of the chunk's
  * ground at the revision it shows. A block you placed and mined again is not
  * mined from the ground; every block a blast took is. In a home whose owner
  * surveyed at the other revision, LEFT is still what stands and drops as you
@@ -44,7 +44,7 @@ import { generate } from '../../lib/terrain/generate'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { EMPTY } from '../../lib/terrain/blocks'
 import { forgetAssays } from '../../lib/terrain/assay'
-import { cardFor } from '../../terrain/surveyCard'
+import { cardFor } from '../../terrain/surveyCardState'
 import type { Position } from '../../lib/space'
 
 let run = 0

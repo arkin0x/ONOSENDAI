@@ -142,7 +142,7 @@ await page.waitForTimeout(2500)
 await shot('building-on-plot')
 
 // 6. The plot's survey card.
-await page.evaluate((key) => { void import('/src/terrain/surveyCard.ts').then((m) => m.openSurveyCard(key)) }, offered.key).catch((e) => problems.push(`the card did not open: ${e.message}`))
+await page.evaluate((key) => { void import('/src/terrain/surveyCardState.ts').then((m) => m.openSurveyCard(key)) }, offered.key).catch((e) => problems.push(`the card did not open: ${e.message}`))
 await page.waitForTimeout(2500)
 await shot('plot-card')
 

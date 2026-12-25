@@ -133,7 +133,7 @@ import { Swatch } from './Swatch'
 import { SurveyCard } from './SurveyCard'
 import { UNLOCK_CODE, carriedAcross, unlockByKey } from './chunkStay'
 import { ChunkLockSaid } from './ChunkLockChip'
-import { autoOpenSurveyCard, closeSurveyCard, openSurveyCard, useSurveyCard } from './surveyCard'
+import { autoOpenSurveyCard, closeSurveyCard, openSurveyCard, useSurveyCard } from './surveyCardState'
 import { useStarredChunks } from '../store/starredChunks'
 import { closeSavedChunks, toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
 import { TerrainDock } from './TerrainDock'
@@ -147,7 +147,7 @@ import { BagBadges, useBadgesUnseen } from '../hud/BadgesPanel'
 import { bagDragProps, escapeBagDrag, useBagDrag, useBagDragGuards, useLifted, type BagLoad } from './bagDrag'
 import { BagDragGhost } from './BagDragGhost'
 import { bagClosed, noteFilled, noteRefused, showTab, useBagOpen, type BagTab, type FillTab } from './bagOpen'
-import { pulseSlot } from './slotPulse'
+import { pulseSlot } from './slotPulseState'
 import { buildKey, closeBagByHand } from './openBag'
 import { useBagPanels, type LentTab } from './bagPanels'
 import { forgetSlotPick, useSlotPick } from './SlotStrip'
@@ -1046,7 +1046,7 @@ export function surveyChunk(key: string | null): boolean {
   const before = st.surveying.includes(key)
   const done = Promise.resolve(st.survey(key))
   const taken = !before && useTerrain.getState().surveying.includes(key)
-  // The survey done, its card opens by itself, once (surveyCard.ts): not after a failure, nor once TERRAIN has closed.
+  // The survey done, its card opens by itself, once (surveyCardState.ts): not after a failure, nor once TERRAIN has closed.
   if (taken) {
     void done.then(() => {
       const s = terrainSession

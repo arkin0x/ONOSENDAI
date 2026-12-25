@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../HeldCompiler', () => ({ HeldCompiler: () => null }))
 const card = vi.hoisted(() => ({ open: vi.fn() }))
-vi.mock('../surveyCard', async (orig) => ({ ...(await orig<object>()), openSurveyCard: card.open }))
+vi.mock('../surveyCardState', async (orig) => ({ ...(await orig<object>()), openSurveyCard: card.open }))
 vi.mock('../../store/useTerrain', async (orig) => ({ ...(await orig<object>()), cardChunkHere: () => 'card-chunk' }))
 
 /** The window as a plain listener registry, so the test sends the finger's events. */

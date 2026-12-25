@@ -96,7 +96,7 @@ import {
 } from '../lib/terrain/starredChunk'
 import { viewHeading } from '../lib/direction'
 import { cameraPose } from '../lib/cameraPose'
-import { stampDate } from './surveyCard'
+import { stampDate } from './surveyCardState'
 import { Core, HardnessRow, Row, Section, tallyLine } from './SurveyCard'
 import { Swatch } from './Swatch'
 import { backToList, closeSavedChunks, showSavedTab, useSavedChunksUi, type SavedTab } from './savedChunksUi'

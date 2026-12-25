@@ -226,7 +226,7 @@ export function forgetAssays(): void {
  * 26 neighbours (a block mined or placed, a layer arriving, a neighbour coming,
  * going or loaded again all change it), else the kept one. A neighbour not
  * loaded reads `ground` at its place (aroundIndex): the caller's generated
- * ground for a chunk surveyed but not loaded (terrain/surveyCard.ts), or open
+ * ground for a chunk surveyed but not loaded (terrain/surveyCardState.ts), or open
  * space. Null before the chunk has blocks.
  */
 export function chunkAssay(world: TerrainWorld, slot: ChunkSlot, ground: Around = []): Assay | null {

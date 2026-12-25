@@ -1,5 +1,5 @@
 /**
- * SlotPulse.tsx - the outline that closes in on a hotbar slot as it takes something (terrain/slotPulse.ts): the slot's
+ * SlotPulse.tsx - the outline that closes in on a hotbar slot as it takes something (terrain/slotPulseState.ts): the slot's
  * own chamfered shape drawn as a line (the house chamfer, its cut read off the slot), starting larger and drawing in
  * onto the slot while it fades to nothing, in about 400ms (styles.css .slotpulse). With reduced motion it does not
  * move: it shows on the slot and fades quickly.
@@ -12,7 +12,7 @@
 
 import { useLayoutEffect, useState, type CSSProperties } from 'react'
 import { useReducedMotion } from '../hooks/useReducedMotion'
-import { useSlotPulse } from './slotPulse'
+import { useSlotPulse } from './slotPulseState'
 
 /** How long the outline lasts, ms: the drawing in, and with reduced motion the quick fade. */
 export const PULSE_MS = 400

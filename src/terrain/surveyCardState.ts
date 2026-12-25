@@ -1,5 +1,5 @@
 /**
- * surveyCard.ts - which chunk's survey card is open, and what it says
+ * surveyCardState.ts - which chunk's survey card is open, and what it says
  * (terrain/SurveyCard.tsx draws it; lib/terrain/assay.ts counts it).
  *
  * The owner, 2026-11-27: "Inside the already-surveyed region, the survey

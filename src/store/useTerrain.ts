@@ -115,7 +115,7 @@ import { rareKindsIn, sweptBy } from '../lib/feats/ground'
 import { flushInventorySoon, inventoryRecordFor, loadedInventory, noteDelta, holdPrize, noteInventory, nudgeInventory, onInventoryMerged, prizeGiven, recordDrives, recordHeldPrize, syncedInventory, untied, type Tied } from './inventorySync'
 import { LOOK_LINGER_MS, lookCentre, lookKeeps, lookRing, type LookHeld } from '../terrain/lookCentre'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
-import { pulseSlot } from '../terrain/slotPulse'
+import { pulseSlot } from '../terrain/slotPulseState'
 import { ahead, beside, chunkRank, FOOT_LEAN, fullOffsets, fullRank, keptMax } from '../terrain/ahead'
 import { wallsNear, wallsStillHold, type WallsGiven } from '../terrain/wallsHold'
 import { fieldRing } from '../terrain/fieldRing'
@@ -1131,7 +1131,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (next === inv) return
     saveInventory(next)
     count('picked')
-    // The slot's outline closes in on it (terrain/slotPulse.ts): where it went, in place of words saying so.
+    // The slot's outline closes in on it (terrain/slotPulseState.ts): where it went, in place of words saying so.
     pulseSlot(at)
   },
 

@@ -6,8 +6,10 @@
  * across at every zoom) that fades out with the fog, and a TapTarget over it while it shows clearly. A tap opens its
  * card (hud/SkullCard.tsx). It fades over a day from when the break was found (lib/chainSkulls.ts skullShare).
  *
- * The shape here is a stand-in until the skull model is designed: a facing, angular cranium with slanted sockets, its
- * outline and seams in light over a faint fill crossed by drifting scan lines, a soft glow behind. Under
+ * The shape here is a stand-in until the skull model is designed: a facing, angular cranium, its outline and seams in
+ * light over a faint fill crossed by drifting scan lines, a soft glow behind, and crossbones behind it in the same light.
+ * It is lifeless (owner, 12-25: "lifeless and menacing", not alive): its sockets and nose are hollow and dark, only a dim
+ * rim giving their shape, and its teeth are parted on two straight rows, the jaw a little dropped, neither grin nor snarl. Under
  * prefers-reduced-motion it holds still. Only skulls in the plane being looked at, and none of a muted player's.
  */
 
@@ -36,6 +38,13 @@ const SKULL_REACH = GRID_RADIUS * 8
 const FILL_OPACITY = 0.16
 const EDGE_OPACITY = 0.95
 const GLOW_OPACITY = 0.22
+/** The bones' outlines: a little under the skull's, so the face leads. */
+const BONE_EDGE_OPACITY = 0.75
+/** The sockets' rims: just enough to give them their shape, never a gleam. */
+const RIM_OPACITY = 0.3
+/** The dark behind the face. */
+const BACKING_OPACITY = 0.9
+const SKULL_DARK = '#02080b'
 const GLOW = 2.2
 
 function skullSide(scaleExp: number): number {
@@ -48,6 +57,8 @@ const HALF: Array<[number, number]> = [
   [0.36, -0.07], [0.37, -0.15], [0.29, -0.2], [0.24, -0.28], [0.2, -0.4], [0.1, -0.48], [0, -0.5],
 ]
 const EYE: Array<[number, number]> = [[0.05, 0.03], [0.17, 0.1], [0.29, 0.08], [0.31, -0.01], [0.21, -0.09], [0.08, -0.05]]
+/** The gap between the parted teeth: straight, a little chamfered at its ends, hollow like the sockets. */
+const MOUTH: Array<[number, number]> = [[-0.15, -0.305], [0.15, -0.305], [0.168, -0.325], [0.15, -0.345], [-0.15, -0.345], [-0.168, -0.325]]
 const NOSE: Array<[number, number]> = [[0, -0.1], [0.055, -0.21], [0.02, -0.235], [0, -0.215], [-0.02, -0.235], [-0.055, -0.21]]
 
 const mirror = (pts: Array<[number, number]>): Array<[number, number]> => pts.map(([x, y]) => [-x, y] as [number, number]).reverse()
@@ -63,17 +74,48 @@ function pathOf(pts: Array<[number, number]>, into: Shape | Path): Shape | Path 
   return into
 }
 
-/** Line segments, as pairs: each loop closed, then the seams, the teeth and the traces. */
+const loopInto = (out: number[], pts: Array<[number, number]>, z = 0.001): void => {
+  pts.forEach(([x, y], i) => { const [nx, ny] = pts[(i + 1) % pts.length]; out.push(x, y, z, nx, ny, z) })
+}
+
+/**
+ * One bone, centred on the origin along x, then turned by `turn`: a slim shaft between two pointed knuckles at each
+ * end, angular like a shard's facets, never rounded or blocky.
+ */
+function bone(turn: number): Array<[number, number]> {
+  const L = 0.72
+  const w = 0.028
+  const end: Array<[number, number]> = [[L - 0.1, w], [L - 0.055, 0.074], [L + 0.005, 0.086], [L + 0.036, 0.046], [L + 0.012, 0], [L + 0.036, -0.046], [L + 0.005, -0.086], [L - 0.055, -0.074], [L - 0.1, -w]]
+  const pts: Array<[number, number]> = [...end, ...end.map(([x, y]) => [-x, -y] as [number, number])]
+  const c = Math.cos(turn)
+  const s = Math.sin(turn)
+  // Crossed a little below the skull's middle, behind the cheeks and jaw.
+  return pts.map(([x, y]) => [x * c - y * s, x * s + y * c - 0.06] as [number, number])
+}
+const BONE_TURN = (32 * Math.PI) / 180
+const BONES = [bone(BONE_TURN), bone(-BONE_TURN)]
+
+/** The bones' outlines, as line segment pairs. */
+function boneEdgePoints(): number[] {
+  const out: number[] = []
+  for (const b of BONES) loopInto(out, b, -0.001)
+  return out
+}
+
+/** The sockets' and the nose's rims: dim, so the sockets read as hollow and dark, with no gleam (owner, 12-25: "lifeless"). */
+function rimPoints(): number[] {
+  const out: number[] = []
+  loopInto(out, EYE)
+  loopInto(out, mirror(EYE))
+  loopInto(out, NOSE)
+  return out
+}
+
+/** Line segments, as pairs: the outline, then the seams, the closed teeth and the traces. */
 function edgePoints(): number[] {
   const out: number[] = []
-  const loop = (pts: Array<[number, number]>): void => {
-    pts.forEach(([x, y], i) => { const [nx, ny] = pts[(i + 1) % pts.length]; out.push(x, y, 0.001, nx, ny, 0.001) })
-  }
   const seg = (a: [number, number], b: [number, number]): void => { out.push(a[0], a[1], 0.001, b[0], b[1], 0.001) }
-  loop(outline())
-  loop(EYE)
-  loop(mirror(EYE))
-  loop(NOSE)
+  loopInto(out, outline())
   // The crown's seam and two traces off it, like a circuit's.
   seg([0, 0.5], [0, 0.3])
   seg([0, 0.3], [0.09, 0.22]); seg([0.09, 0.22], [0.09, 0.15])
@@ -81,20 +123,29 @@ function edgePoints(): number[] {
   seg([0.17, 0.47], [0.22, 0.32]); seg([-0.17, 0.47], [-0.22, 0.32])
   // Cheek ridges, from the sockets out to the cheekbones' points.
   seg([0.31, -0.01], [0.37, -0.15]); seg([-0.31, -0.01], [-0.37, -0.15])
-  // The teeth: a bite line and the gaps.
-  seg([-0.17, -0.32], [0.17, -0.32])
-  for (const x of [-0.12, -0.06, 0, 0.06, 0.12]) seg([x, -0.27], [x, -0.39])
+  // The teeth, parted: two straight rows, the jaw a little dropped, no grin and no snarl (owner, 12-25: "open but
+  // neutral"). Upper teeth hang to the gap, lower teeth rise to it, evenly spaced.
+  seg([-0.17, -0.305], [0.17, -0.305])
+  seg([-0.17, -0.345], [0.17, -0.345])
+  for (const x of [-0.12, -0.06, 0, 0.06, 0.12]) { seg([x, -0.28], [x, -0.305]); seg([x, -0.345], [x, -0.37]) }
   return out
 }
 
 // Shared by every skull: the fill, its edges, the scan lines and the glow.
-let shared: { fill: ShapeGeometry; edge: BufferGeometry; scan: CanvasTexture | null; glow: CanvasTexture | null } | null = null
+let shared: { fill: ShapeGeometry; backing: ShapeGeometry; edge: BufferGeometry; rim: BufferGeometry; boneFill: ShapeGeometry; boneEdge: BufferGeometry; scan: CanvasTexture | null; glow: CanvasTexture | null } | null = null
 function sharedGeometry(): NonNullable<typeof shared> {
   if (shared) return shared
   const shape = pathOf(outline(), new Shape()) as Shape
-  shape.holes.push(pathOf(EYE, new Path()) as Path, pathOf(mirror(EYE), new Path()) as Path, pathOf(NOSE, new Path()) as Path)
+  shape.holes.push(pathOf(EYE, new Path()) as Path, pathOf(mirror(EYE), new Path()) as Path, pathOf(NOSE, new Path()) as Path, pathOf(MOUTH, new Path()) as Path)
   const edge = new BufferGeometry()
   edge.setAttribute('position', new Float32BufferAttribute(edgePoints(), 3))
+  const rim = new BufferGeometry()
+  rim.setAttribute('position', new Float32BufferAttribute(rimPoints(), 3))
+  const boneEdge = new BufferGeometry()
+  boneEdge.setAttribute('position', new Float32BufferAttribute(boneEdgePoints(), 3))
+  const boneFill = new ShapeGeometry(BONES.map((b) => pathOf(b, new Shape()) as Shape))
+  // The whole face, no holes: dark behind the light, so the bones stop at its edge and the sockets are hollow.
+  const backing = new ShapeGeometry(pathOf(outline(), new Shape()) as Shape)
   let scan: CanvasTexture | null = null
   let glow: CanvasTexture | null = null
   try {
@@ -124,7 +175,7 @@ function sharedGeometry(): NonNullable<typeof shared> {
       glow = new CanvasTexture(d)
     }
   } catch { /* no canvas: a plain fill and no glow */ }
-  shared = { fill: new ShapeGeometry(shape), edge, scan, glow }
+  shared = { fill: new ShapeGeometry(shape), backing, edge, rim, boneFill, boneEdge, scan, glow }
   return shared
 }
 
@@ -143,6 +194,10 @@ export function SkullMark({ at, scaleExp, foundAt, still, onShown }: MarkProps):
   const fill = useRef<MeshBasicMaterial>(null)
   const edge = useRef<LineBasicMaterial>(null)
   const glow = useRef<MeshBasicMaterial>(null)
+  const backing = useRef<MeshBasicMaterial>(null)
+  const rim = useRef<LineBasicMaterial>(null)
+  const boneFill = useRef<MeshBasicMaterial>(null)
+  const boneEdge = useRef<LineBasicMaterial>(null)
   const shown = useRef(false)
   const geo = sharedGeometry()
   const side = skullSide(scaleExp)
@@ -167,6 +222,10 @@ export function SkullMark({ at, scaleExp, foundAt, still, onShown }: MarkProps):
     const flicker = still ? 1 : 0.88 + 0.12 * Math.sin(t * 1.3) - (Math.sin(t * 7.1) > 0.985 ? 0.25 : 0)
     if (fill.current) fill.current.opacity = FILL_OPACITY * k * flicker
     if (edge.current) edge.current.opacity = EDGE_OPACITY * k * flicker
+    if (boneFill.current) boneFill.current.opacity = FILL_OPACITY * k * flicker
+    if (boneEdge.current) boneEdge.current.opacity = BONE_EDGE_OPACITY * k * flicker
+    if (rim.current) rim.current.opacity = RIM_OPACITY * k * flicker
+    if (backing.current) backing.current.opacity = BACKING_OPACITY * k
     if (glow.current) glow.current.opacity = GLOW_OPACITY * k
     if (geo.scan && !still) geo.scan.offset.y = (t * 0.25) % 1
   })
@@ -181,11 +240,24 @@ export function SkullMark({ at, scaleExp, foundAt, still, onShown }: MarkProps):
               <meshBasicMaterial ref={glow} map={geo.glow} transparent opacity={GLOW_OPACITY} depthWrite={false} toneMapped={false} {...ADDITIVE_OFF_FACES} />
             </mesh>
           )}
-          <mesh geometry={geo.fill} renderOrder={2}>
+          {/* The crossbones, behind the skull, in its light. */}
+          <mesh geometry={geo.boneFill} renderOrder={2}>
+            <meshBasicMaterial ref={boneFill} color={SKULL_LIGHT} map={geo.scan} transparent opacity={FILL_OPACITY} depthWrite={false} toneMapped={false} />
+          </mesh>
+          <lineSegments geometry={geo.boneEdge} renderOrder={3}>
+            <lineBasicMaterial ref={boneEdge} color={SKULL_LIGHT} transparent opacity={BONE_EDGE_OPACITY} depthWrite={false} toneMapped={false} />
+          </lineSegments>
+          <mesh geometry={geo.backing} renderOrder={4}>
+            <meshBasicMaterial ref={backing} color={SKULL_DARK} transparent opacity={BACKING_OPACITY} depthWrite={false} toneMapped={false} />
+          </mesh>
+          <mesh geometry={geo.fill} renderOrder={5}>
             <meshBasicMaterial ref={fill} color={SKULL_LIGHT} map={geo.scan} transparent opacity={FILL_OPACITY} depthWrite={false} toneMapped={false} />
           </mesh>
-          <lineSegments geometry={geo.edge} renderOrder={3}>
+          <lineSegments geometry={geo.edge} renderOrder={6}>
             <lineBasicMaterial ref={edge} color={SKULL_LIGHT} transparent opacity={EDGE_OPACITY} depthWrite={false} toneMapped={false} />
+          </lineSegments>
+          <lineSegments geometry={geo.rim} renderOrder={6}>
+            <lineBasicMaterial ref={rim} color={SKULL_LIGHT} transparent opacity={RIM_OPACITY} depthWrite={false} toneMapped={false} />
           </lineSegments>
         </group>
       </Billboard>

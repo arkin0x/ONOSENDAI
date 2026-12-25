@@ -30,6 +30,8 @@ const TINTS: Readonly<Record<number, MaterialTint>> = {
   69: { face: '#3d2118', edge: '#ff6a1f' },
   // Lens: dark amber.
   70: { face: '#4d3a14', edge: '#ffb52e' },
+  // Mossweave: deep green.
+  71: { face: '#0b3a26', edge: '#7dffcf' },
 }
 
 /** A material's tint, or null for a block that has none (rock keeps its tile). */

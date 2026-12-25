@@ -19,6 +19,7 @@ export const KIT: ReadonlyArray<readonly [block: number, count: number]> = [
   [1, 99], [40, 128], [2, 99], // Gridstone, Ferrovein, Umberslate
   [41, 32], [7, 32], [42, 8], // Cobaltine, Cinderrock, Glowcore
   [14, 32], [8, 16], [6, 32], [10, 32], // Canopy glass, Prismite, Frostshale, Rimeglass
+  [4, 32], // Mossveil
 ]
 
 if (materialsSwitched()) markSwarmHeld()

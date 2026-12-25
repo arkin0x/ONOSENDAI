@@ -413,17 +413,17 @@ describe('a big smash', () => {
 })
 
 describe('crafted materials in a smash that makes nothing', () => {
-  const SEVEN = [...new Set(MATERIAL_RECIPES.map((m) => m.id))]
+  const MADE = [...new Set(MATERIAL_RECIPES.map((m) => m.id))]
   const tally = (ds: readonly Drop[]): Record<number, number> => ds.reduce<Record<number, number>>((n, d) => ({ ...n, [d.id]: (n[d.id] ?? 0) + (d.n ?? 1) }), {})
 
   it.each([[1, 16], [2, 32], [3, 48]])('Salvage %i: %i of 64 come back as themselves, no kind more than was put in, and none counts as salvaged ground', async (tier, n) => {
-    expect(SEVEN).toHaveLength(7)
+    expect(MADE).toHaveLength(8)
     const t = await tab()
     t.fit(tier)
     t.stand(-26)
     const had = { ...t.T().inventory.counts }
     const put: Record<number, number> = {}
-    const at = t.build([4, 4, 4], [4, 4, 4], (x, y, z) => { const id = SEVEN[(x + 4 * y + 16 * z) % 7]; put[id] = (put[id] ?? 0) + 1; return id })
+    const at = t.build([4, 4, 4], [4, 4, 4], (x, y, z) => { const id = MADE[(x + 4 * y + 16 * z) % MADE.length]; put[id] = (put[id] ?? 0) + 1; return id })
     await t.strike(at, false)
     expect(t.useBlueprints.getState().toys).toEqual([])
     const back = tally(t.drops())
@@ -432,7 +432,7 @@ describe('crafted materials in a smash that makes nothing', () => {
     await settle()
     t.Q().collectDrops([...t.drops()])
     await settle(200)
-    const bag = (x: Tab): Record<number, number> => Object.fromEntries(SEVEN.map((id) => [id, (x.T().inventory.counts[id] ?? 0) - (had[id] ?? 0)]).filter(([, k]) => k))
+    const bag = (x: Tab): Record<number, number> => Object.fromEntries(MADE.map((id) => [id, (x.T().inventory.counts[id] ?? 0) - (had[id] ?? 0)]).filter(([, k]) => k))
     expect(bag(t)).toEqual(back)
     const { inventoryRecordFor } = await import('../../../store/inventorySync'), { salvageProgress } = await import('../salvage')
     expect(salvageProgress(inventoryRecordFor(A))).toEqual({ cells: 0, rooms: 0 })
@@ -453,7 +453,7 @@ describe('crafted materials in a smash that makes nothing', () => {
       const lo = [6, 6, 6]
       t.build(lo, [w, hh, d], (x, y, z) => {
         let b = recipe.cells[cellIndex(recipe.size, x, y, z)]
-        if (b && !first) { first = [lo[0] + x, lo[1] + y, lo[2] + z]; if (wrong) b = SEVEN[6] }
+        if (b && !first) { first = [lo[0] + x, lo[1] + y, lo[2] + z]; if (wrong) b = MADE[6] }
         if (b) put[b] = (put[b] ?? 0) + 1
         return b
       })

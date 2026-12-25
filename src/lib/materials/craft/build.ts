@@ -10,11 +10,11 @@
  * Pure: runs in the blocks worker.
  */
 
-import { Cells, CHROME, COIL, crafted, GLASS, HULL, LENS, RUN_REACH, STRUT, THRUSTER, type CraftField, type Shape } from './cells'
+import { Cells, CHROME, COIL, crafted, GLASS, HULL, LENS, MOSS, RUN_REACH, STRUT, THRUSTER, type CraftField, type Shape } from './cells'
 import { CORNERS_HARD, cubeAt, planOf, sealed } from './limit'
 import {
   add, along, AMBER, AX, axisOf, bead, BLACK, cross, DIRS, DULL, FACETS, FIRE, GLASSM, GUN, H, Kit, LAMP_REACH, light, MIRROR, mul, neg, ngon, norm, PANELS, perp, SMOOTH,
-  ringXY, spar, spike, STEEL, sub, toward, vary, WINDING, type CraftFacets, type Frame, type Lamp, type Mat, type V,
+  ringXY, spar, spike, STEEL, sub, toward, vary, VELVET, WINDING, type CraftFacets, type Frame, type Lamp, type Mat, type V,
 } from './kit'
 import { chromeBlade, coilSpool, glassCube, hullAlone, SKIRT_HOLE, thrusterSkirt } from './forms'
 
@@ -136,6 +136,64 @@ function cellOf(g: Cells, p: V, k: Kit, gk: Kit | null, fine: boolean): void {
     case COIL: coil(g, p, k, fine); break
     case THRUSTER: thruster(g, p, k, fine); break
     case LENS: lens(g, p, k, gk, fine); break
+    case MOSS: moss(g, p, k, fine); break
+  }
+}
+
+/** Mossweave's bed, its lit seam and the points at its rim (owner, 2026-12-25: needle velvet, never a square cut). */
+const PILE: Mat = { c: [0.02, 0.3, 0.17], rough: 0.92, mode: VELVET, sat: 1 }
+const SEAM: Mat = { c: [0.0, 0.9, 0.34], rough: 0.5, emit: 0.1, sat: 1 }
+const TIP: Mat = { c: [0.2, 0.8, 0.56], rough: 0.6, emit: 0.16, sat: 1 }
+/** How far a sheet's panel stops short of its edge, and how far its points reach over what is beside it. */
+const MOSS_IN = 0.03, MOSS_OUT = 0.2
+
+/**
+ * Mossweave. A sheet of it is flat panels, one for each face that shows, and the pile on them is the shader's
+ * (terrain/craftMaterial.ts, VELVET): no needle is a shape. Only where the sheet ends does it have shapes of its own,
+ * a narrow lit bevel and two points leaning out over the next block. One alone is a low burr of points.
+ */
+function moss(g: Cells, c: V, k: Kit, fine: boolean): void {
+  const C = centre(c), alone = g.mossAlone(c)
+  if (alone) {
+    const up = neg(alone), o = add(C, mul(alone, 0.5)), [x, y] = perp(o, add(o, up)), r = Math.floor(H(...g.place(c), 7) * 6)
+    const base = ngon(6, 0.3, 0).map(([a, b]) => add(add(o, mul(x, a)), mul(y, b)))
+    k.loft([base], PILE, null, add(o, mul(up, 0.07)), true)
+    spike(k, add(o, mul(up, 0.03)), add(o, mul(up, 0.34)), 0.07, TIP)
+    for (let i = 0; i < 6; i++) {
+      const t = ((i + r / 6) * Math.PI) / 3, d = add(mul(x, Math.cos(t)), mul(y, Math.sin(t))), h = 0.14 + 0.1 * H(...g.place(c), 11 + i)
+      spike(k, add(add(o, mul(d, 0.15)), mul(up, 0.02)), add(add(o, mul(d, 0.36)), mul(up, h)), 0.055, i % 2 ? TIP : SEAM)
+    }
+    return
+  }
+  for (const n of DIRS) {
+    if (g.mossHid(add(c, n))) continue
+    const na = axisOf(n), [t1, t2] = [0, 1, 2].filter((q) => q !== na).map((q) => AX[q])
+    const P = (s: number, t: number, h = 0): V => add(add(add(C, mul(n, 0.5 - h)), mul(t1, s)), mul(t2, t))
+    const uv = (q: V[]): [number, number][] => q.map((w) => uvOf(g, w, na, C[na] + n[na] * 0.5))
+    // An edge where the sheet goes on (flat or round a corner) is no rim; anywhere else it ends.
+    const rim = (e: V): boolean => !fine ? false : !(g.id(add(c, e)) === MOSS && !g.mossAlone(add(c, e))) && !g.mossHid(add(add(c, e), n))
+    const E = [rim(t1), rim(neg(t1)), rim(t2), rim(neg(t2))]
+    const s1 = 0.5 - (E[0] ? MOSS_IN : 0), s0 = -0.5 + (E[1] ? MOSS_IN : 0), T1 = 0.5 - (E[2] ? MOSS_IN : 0), T0 = -0.5 + (E[3] ? MOSS_IN : 0)
+    const face = [P(s0, T0), P(s1, T0), P(s1, T1), P(s0, T1)]
+    k.fan(face, PILE, uv(face))
+    const edge = (i: number, sgn: number, isS: boolean): void => {
+      if (!E[i]) return
+      const lo = isS ? T0 : s0, hi = isS ? T1 : s1, inner = sgn * (0.5 - MOSS_IN), outer = sgn * 0.5
+      const Q = (a: number, b: number, h: number): V => (isS ? P(a, b, h) : P(b, a, h))
+      const q = [Q(inner, lo, 0), Q(inner, hi, 0), Q(outer, hi, MOSS_IN), Q(outer, lo, MOSS_IN)]
+      // Wound to face outward on either side.
+      if ((sgn > 0) !== isS) q.reverse()
+      k.fan(q, SEAM)
+      // Two points, each a little its own, leaning out over what is beside the sheet; none into a block that stands there.
+      const out = isS ? mul(t1, sgn) : mul(t2, sgn)
+      if (g.solid(add(c, out))) return
+      for (let j = 0; j < 2; j++) {
+        const at = lo + (hi - lo) * (0.27 + 0.46 * j + 0.12 * (H(...g.place(c), 20 + 4 * i + j + 8 * axisOf(n)) - 0.5))
+        const reach = MOSS_OUT * (0.6 + 0.6 * H(...g.place(c), 40 + 4 * i + j + 8 * axisOf(n)))
+        spike(k, Q(sgn * (0.5 - MOSS_IN * 0.5), at, MOSS_IN * 0.5), Q(sgn * (0.5 + reach), at, MOSS_IN + 0.02), 0.045, TIP)
+      }
+    }
+    edge(0, 1, true); edge(1, -1, true); edge(2, 1, false); edge(3, -1, false)
   }
 }
 

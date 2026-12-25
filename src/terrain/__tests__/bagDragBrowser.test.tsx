@@ -177,6 +177,16 @@ async function scrollStill(page: Page): Promise<boolean> {
   }
   return false
 }
+/** The first row you made (its picture a drag handle: not a found one) whole inside the list's box, or null. */
+const rowInSight = (page: Page): Promise<number | null> => page.evaluate(() => {
+  const list = document.querySelector('[data-list]')!.getBoundingClientRect()
+  for (const row of document.querySelectorAll('[data-row]')) {
+    const k = Number(row.getAttribute('data-row'))
+    const b = row.getBoundingClientRect()
+    if (k % 3 !== 2 && b.top >= list.top && b.bottom <= list.bottom) return k
+  }
+  return null
+})
 /** What the screen shows mid-drag: the ghost's box, which slots are lit, the list's and the page's scroll, any selection. */
 const seen = (page: Page) => page.evaluate(() => {
   const g = document.querySelector('.bagdrag-ghost .chamfer')?.getBoundingClientRect()
@@ -443,17 +453,20 @@ describe.skipIf(!HAVE_CHROMIUM)('a row\'s picture in ITEMS or BLUEPRINTS onto th
       expect(swiped.listTop).toBeGreaterThan(100)
       expect(swiped.ghost).toBeNull()
       expect(await log(page)).toEqual([])
-      // A tap on the picture, and one on the words, are the row's tap; its button is its own.
-      const r = await centre(page, pic(7))
+      // A tap on the picture, and one on the words, are the row's tap; its button is its own. On a row in sight: how far
+      // a swipe coasts is the browser's, and a far one carries any fixed row out of the list.
+      const k = await rowInSight(page)
+      expect(k, 'a row you made, whole in the list').not.toBeNull()
+      const r = await centre(page, pic(k!))
       await page.touchscreen.tap(r.x, r.y)
       await pause(page, 150)
-      const w = await centre(page, '[data-words="7"]')
+      const w = await centre(page, `[data-words="${k}"]`)
       await page.touchscreen.tap(w.x, w.y)
       await pause(page, 150)
-      const a = await centre(page, '[data-acts="7"]')
+      const a = await centre(page, `[data-acts="${k}"]`)
       await page.touchscreen.tap(a.x, a.y)
       await pause(page, 150)
-      expect(await log(page)).toEqual(['row 7', 'row 7', 'acts 7'])
+      expect(await log(page)).toEqual([`row ${k}`, `row ${k}`, `acts ${k}`])
     } finally { await close() }
   })
 

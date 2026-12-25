@@ -8,6 +8,7 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { PATCH_BITS, W_ODDS_SHIFT, WALL_CLASS, WALL_DOMAIN, WALL_MIN_HEIGHT } from '../constants'
 import { SpriteEngine } from '../engine'
+import { spriteTileName } from '../../codexSprites'
 import { goneSprite, isSpriteIdEver } from '../gone'
 import { spriteOfId } from '../id'
 import { positionAt, MtpBook } from '../motion'
@@ -122,6 +123,10 @@ describe('a wall dweller', () => {
     const f = engine.frame(p.t_ms)
     expect(f.sprites.slice(0, f.count).some((x) => x.id === s.id)).toBe(true)
     expect(wallPatchesNear({ x: 0n, y: 0n, z: 0n }, 256 + 32).length).toBeLessThan(1000)
+  })
+
+  it('its CODEX tile is named for its wall, not its size', () => {
+    expect(spriteTileName(s)).toBe(s.side === 'pale' ? 'Wall dweller' : `${s.side === 'blue' ? 'Blue' : 'Red'} wall dweller`)
   })
 
   it('about one patch in 2^W_ODDS_SHIFT holds one', () => {

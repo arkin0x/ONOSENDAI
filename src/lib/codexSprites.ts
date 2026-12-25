@@ -65,8 +65,9 @@ const spriteOf = (id: string): Sprite | GoneSprite | null => knownSprite(id) ?? 
 export const goneTravel = (mark: WatchMark): number | null => (mark.upTo >= 0 ? gibsonsOf(mark.sum) : null)
 
 /** A sprite's name on its tile: its class's name (§3.1), with its side in front when it has one. The family is the group's heading. */
-export function spriteTileName(s: Pick<Sprite, 'n' | 'side'>): string {
-  const cls = spriteClassName(s.n)
+export function spriteTileName(s: Pick<Sprite, 'n' | 'side'> & { kind?: string }): string {
+  // A wall dweller is named for where it lives, not its size (wallDweller.ts).
+  const cls = s.kind === 'wall' ? 'Wall dweller' : spriteClassName(s.n)
   return s.side === 'pale' ? cls : `${s.side === 'blue' ? 'Blue' : 'Red'} ${cls.toLowerCase()}`
 }
 

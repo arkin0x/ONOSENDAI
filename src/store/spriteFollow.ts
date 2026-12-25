@@ -5,8 +5,9 @@
  * would have the route traced and show their current position"; every sprite, the owner's "drifter" being any).
  *
  * FOLLOW. VIEW SPRITE on a sprite's card opens VIEW on the sprite, and from then on the view's cursor is kept on it
- * (useCyberspace aimView) every FOLLOW_STEP_MS, aimed one step ahead, so the camera's own follow of the cursor eases it
- * along (scene/Scene.tsx) and the sprite stays in the middle of the screen however fast it goes. It ends when you take
+ * (useCyberspace aimView) every FOLLOW_STEP_MS, aimed FOLLOW_LEAD_MS ahead, while the camera's own follow of the cursor
+ * stays crisp (scene/Scene.tsx, lib/cameraFollow.ts followTau), so the sprite stays in the middle of the screen however
+ * fast it goes. It ends when you take
  * the view somewhere else: the pad or a tap moves the cursor, a pan or a fly starts, VIEW ends, or anything else is
  * looked at (the focus is no longer this one). Turning the camera about it, or zooming, keeps it.
  *
@@ -25,6 +26,7 @@ import { MtpBook, type Units } from '../lib/sprites/motion'
 import type { Sprite } from '../lib/sprites/resident'
 import { routeFrame, routeOf, routeScale } from '../lib/sprites/route'
 import { sceneFov } from './portraitFov'
+import { FOLLOW_TAU } from '../lib/cameraFollow'
 import { isMissing, pathNow, type PathCtx } from '../lib/sprites/watch'
 import type { Plane } from 'cyberspace-core'
 import type { Position } from '../lib/space'
@@ -37,6 +39,12 @@ const AXIS = { x: 0, y: 1, z: 2 } as const
 
 /** How often the view is brought to the sprite, ms. The camera eases between, so the steps never show. */
 export const FOLLOW_STEP_MS = 50
+/**
+ * How far ahead of now the cursor is set on the sprite, ms: the camera's crisp ease (lib/cameraFollow.ts FOLLOW_TAU,
+ * which an ease of a steady motion lags by) and half a step (the cursor holds each place for a step). The camera's
+ * middle then sits on the sprite, not behind it.
+ */
+export const FOLLOW_LEAD_MS = FOLLOW_TAU * 1000 + FOLLOW_STEP_MS / 2
 /** How often a shown route is worked out again, in steps: about once a second, to take in a turn just passed. */
 export const ROUTE_REFRESH_STEPS = 20
 
@@ -84,6 +92,8 @@ export const spriteFollowDeps = {
 
 let timer: ReturnType<typeof setInterval> | null = null
 let steps = 0
+/** The zoom ROUTE last fitted the view to: a route that comes later is fitted again only while the zoom is still that. */
+let fittedScale: number | null = null
 
 function run(): void {
   if (timer === null) timer = setInterval(followStep, FOLLOW_STEP_MS)
@@ -129,8 +139,10 @@ function fitRoute(id: string, label: string, s: Sprite, points: Float64Array, la
   const axes = useCyberspace.getState().axes()
   const frame = routeFrame([s.bx, s.by, s.bz], points, P, [AXIS[axes.right.axis], AXIS[axes.up.axis]])
   const floor = s.kind === 'traveller' ? 0 : Math.max(0, s.n - 3)
-  useCyberspace.getState().viewAt(frame.centre, s.plane, label, routeScale(frame.radius, spriteFollowDeps.aspect(), floor, spriteFollowDeps.fov()))
-  const atPos = spriteFollowDeps.place(id, spriteFollowDeps.now() + FOLLOW_STEP_MS)?.at ?? frame.centre
+  fittedScale = routeScale(frame.radius, spriteFollowDeps.aspect(), floor, spriteFollowDeps.fov())
+  useCyberspace.getState().viewAt(frame.centre, s.plane, label, fittedScale)
+  steps = 0
+  const atPos = spriteFollowDeps.place(id, spriteFollowDeps.now() + FOLLOW_LEAD_MS)?.at ?? frame.centre
   useSpriteFollow.setState({ route: { id, plane: s.plane, label, sprite: s, points, last } })
   followSprite(id, s.plane, label, [frame.centre.x - atPos.x, frame.centre.y - atPos.y, frame.centre.z - atPos.z])
 }
@@ -146,8 +158,8 @@ export function followStep(): void {
   if (route && ++steps % ROUTE_REFRESH_STEPS === 0) {
     const r = spriteFollowDeps.route(route.id)
     // The route itself has come, where only the sprite's place was known at the press: fitted again, unless the
-    // view was already taken somewhere else.
-    if (r && route.last === -1 && r.last !== -1 && follow) { fitRoute(route.id, route.label, route.sprite, r.points, r.last, r.P); return }
+    // view was already taken somewhere else or zoomed to the player's own choice.
+    if (r && route.last === -1 && r.last !== -1 && follow && s.scaleExp === fittedScale) { fitRoute(route.id, route.label, route.sprite, r.points, r.last, r.P); return }
     if (r && r.last !== route.last) useSpriteFollow.setState({ route: { ...route, points: r.points, last: r.last } })
   }
   if (!follow) return
@@ -157,7 +169,7 @@ export function followStep(): void {
     if (!route) halt()
     return
   }
-  const p = spriteFollowDeps.place(follow.id, spriteFollowDeps.now() + FOLLOW_STEP_MS)
+  const p = spriteFollowDeps.place(follow.id, spriteFollowDeps.now() + FOLLOW_LEAD_MS)
   if (!p) return
   const aim = { x: p.at.x + follow.offset[0], y: p.at.y + follow.offset[1], z: p.at.z + follow.offset[2] }
   if (follow.aimed && same(aim, follow.aimed)) return

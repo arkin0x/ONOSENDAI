@@ -30,9 +30,21 @@ import { useSpriteFollow, type SpriteRouteShown } from '../store/spriteFollow'
 import { useCyberspace } from '../store/useCyberspace'
 import { headAt, trailColour } from './SpriteTrails'
 
-/** The route's light at its oldest point and where the sprite is, of its colour brought up to ROUTE_GAIN. */
-export const ROUTE_OLDEST = 0.3
-const ROUTE_GAIN = 2.1
+/**
+ * The route's light at its oldest point, of its light at the sprite, where its colour's brightest channel is full. The
+ * light rises as the ROUTE_FALL power of the way along, so most of the route reads dim and its last turns bright, and
+ * the way it ran shows from faint to bright, ending at the ring. Nothing is cut off at full, so the fade survives the
+ * bloom.
+ */
+export const ROUTE_OLDEST = 0.12
+const ROUTE_FALL = 2.2
+/**
+ * The brightest channel at the sprite. The world's bloom lifts every light over black (worldBloom.tsx), so this reads
+ * as full there; any higher and the route's middle blooms up to the same white as its end.
+ */
+export const ROUTE_TOP = 0.5
+/** The ring over the route's newest light: brighter, so it stands out at the end of the route. */
+const RING_GAIN = 2
 /** The ring's size on the screen, CSS pixels. */
 export const ROUTE_RING_PX = 22
 
@@ -55,7 +67,7 @@ export function routePlace(out: Float32Array, o: number, base: readonly [number,
 }
 
 /** How light the route is `t` of the way along it (0 its oldest point, 1 the sprite). */
-export const routeLight = (t: number): number => ROUTE_OLDEST + (1 - ROUTE_OLDEST) * Math.min(1, Math.max(0, t))
+export const routeLight = (t: number): number => ROUTE_OLDEST + (1 - ROUTE_OLDEST) * Math.min(1, Math.max(0, t)) ** ROUTE_FALL
 
 const RING_VERTEX = /* glsl */ `
 uniform float uSize;
@@ -74,8 +86,16 @@ void main() {
   gl_FragColor = vec4(uColor, a);
 }`
 
+/**
+ * ROUTE's line and ring. Reads only whether a route is shown, so with none (nearly always) a landing, a zoom or a move
+ * of the view re-renders nothing here; the part that follows the view is mounted only while a route is shown.
+ */
 export function SpriteRoute({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const route = useSpriteFollow((s) => s.route)
+  return route ? <SpriteRouteDrawn axes={axes} route={route} /> : null
+}
+
+function SpriteRouteDrawn({ axes, route }: { axes: ViewAxes; route: SpriteRouteShown }): JSX.Element | null {
   const anchor = useCyberspace((s) => s.anchor)
   const scaleExp = useCyberspace((s) => s.scaleExp)
   const plane = useCyberspace((s) => s.anchorPlane)
@@ -134,11 +154,13 @@ export function SpriteRoute({ axes }: { axes: ViewAxes }): JSX.Element | null {
     const p = position.array as Float32Array
     const c = colour.array as Float32Array
     const n = Math.min(shown.points.length / 3, VERTS - 1)
-    const [r, g, b] = trailColour(s)
+    const [r0, g0, b0] = trailColour(s)
+    const full = Math.max(r0, g0, b0, 1e-6)
+    const r = (r0 / full) * ROUTE_TOP, g = (g0 / full) * ROUTE_TOP, b = (b0 / full) * ROUTE_TOP
     for (let i = 0; i < n; i++) routePlace(p, i * 3, base.current, shown.points, i * 3, f)
     for (let i = 0; i <= n; i++) {
-      const light = routeLight(n === 0 ? 1 : i / n) * ROUTE_GAIN
-      c[i * 3] = Math.min(1, r * light); c[i * 3 + 1] = Math.min(1, g * light); c[i * 3 + 2] = Math.min(1, b * light)
+      const light = routeLight(n === 0 ? 1 : i / n)
+      c[i * 3] = r * light; c[i * 3 + 1] = g * light; c[i * 3 + 2] = b * light
     }
     // Until the first frame, the line ends at its last turn.
     p[n * 3] = p[(n - 1) * 3]; p[n * 3 + 1] = p[(n - 1) * 3 + 1]; p[n * 3 + 2] = p[(n - 1) * 3 + 2]
@@ -148,7 +170,7 @@ export function SpriteRoute({ axes }: { axes: ViewAxes }): JSX.Element | null {
     rewritten.current = true
     position.needsUpdate = true
     colour.needsUpdate = true
-    ;(ringMaterial.uniforms.uColor.value as Color).setRGB(Math.min(1, r * ROUTE_GAIN * 1.4), Math.min(1, g * ROUTE_GAIN * 1.4), Math.min(1, b * ROUTE_GAIN * 1.4))
+    ;(ringMaterial.uniforms.uColor.value as Color).setRGB(r * RING_GAIN, g * RING_GAIN, b * RING_GAIN)
     frame.current = f
     glide.current = null
     // eslint-disable-next-line react-hooks/exhaustive-deps

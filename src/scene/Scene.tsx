@@ -56,6 +56,7 @@ import { FOLLOW_RECALL_GLIDE, FOLLOW_STEER_DEG_S } from '../lib/followSettings'
 import { avatarReach } from '../lib/avatar'
 import { followRecall, following, followZoom, steerNow, useFollowView, zoomFollow } from '../store/followView'
 import { letGo, letGoLanded } from '../store/viewToggle'
+import { useSpriteFollow } from '../store/spriteFollow'
 import { followLook } from '../lib/followLook'
 import { holding } from '../store/walkHold'
 import { lockWanted, mouseLocked, recapture } from '../hooks/useMouseLock'
@@ -1499,7 +1500,7 @@ export function Rig(): JSX.Element {
     // (lib/cameraFollow.ts followTau): a step of a cell or two is crisp, a
     // jump of tens or hundreds of cells that came without a fly (a portal, a
     // far tap) glides there instead of whipping across in a third of a second.
-    const tau = glideLeft.current > 0 ? GLIDE_TAU : followTau(Math.hypot(tx - smooth.current.x, ty - smooth.current.y, tz - smooth.current.z))
+    const tau = glideLeft.current > 0 ? GLIDE_TAU : followTau(Math.hypot(tx - smooth.current.x, ty - smooth.current.y, tz - smooth.current.z), useSpriteFollow.getState().follow !== null)
     const k = 1 - Math.exp(-handDt / tau)
     let dx = (tx - smooth.current.x) * k
     let dy = (ty - smooth.current.y) * k

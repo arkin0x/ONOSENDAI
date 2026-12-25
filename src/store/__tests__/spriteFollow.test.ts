@@ -22,7 +22,7 @@ if (typeof localStorage === 'undefined') {
 import type { Sprite } from '../../lib/sprites/resident'
 import type { Position } from '../../lib/space'
 import { ROUTE_FILL, ROUTE_HALF_HEIGHT_CELLS, routeScale } from '../../lib/sprites/route'
-import { FOLLOW_STEP_MS, endSpriteFollow, followSprite, followStep, resetSpriteFollowForTest, showSpriteRoute, spriteFollowDeps, useSpriteFollow } from '../spriteFollow'
+import { FOLLOW_LEAD_MS, endSpriteFollow, followSprite, followStep, resetSpriteFollowForTest, showSpriteRoute, spriteFollowDeps, useSpriteFollow } from '../spriteFollow'
 import { useCyberspace } from '../useCyberspace'
 
 const U = 65536
@@ -61,12 +61,12 @@ describe('VIEW follows a sprite', () => {
     expect(useSpriteFollow.getState().follow?.aimed).toEqual(placeAt(31))
   })
 
-  it('it is asked where it will be one step on, so the camera\'s ease arrives with it', () => {
+  it('it is asked where it will be as far on as the camera\'s ease and half a step lag, so the camera arrives with it', () => {
     const asked: number[] = []
     spriteFollowDeps.place = (_id, ms) => { asked.push(ms); return { sprite: SPRITE, P: [0, 0, 0], at: placeAt(12) } }
     followSprite('sprite-a', 0, 'SPRITE A')
     followStep()
-    expect(asked).toEqual([1_000_000 + FOLLOW_STEP_MS])
+    expect(asked).toEqual([1_000_000 + FOLLOW_LEAD_MS])
   })
 
   it('the pad or a tap moving the cursor ends it, and the cursor stays where it was put', () => {
@@ -182,6 +182,33 @@ describe('ROUTE', () => {
     expect(useSpriteFollow.getState().route?.last).toBe(900)
     expect(useCyberspace.getState().cursor).toEqual(placeAt(20))
     expect(useSpriteFollow.getState().follow).not.toBe(null)
+  })
+
+  it('a zoom chosen while the route was on its way is kept: the route is drawn, the view not fitted again', () => {
+    const real = spriteFollowDeps.route
+    spriteFollowDeps.route = () => null
+    showSpriteRoute('sprite-a', 'SPRITE A ROUTE')
+    const chosen = useCyberspace.getState().scaleExp + 2
+    useCyberspace.setState({ scaleExp: chosen })
+    spriteFollowDeps.route = real
+    for (let i = 0; i < 20; i++) followStep()
+    expect(useSpriteFollow.getState().route?.last).toBe(900)
+    expect(useCyberspace.getState().scaleExp).toBe(chosen)
+    expect(useSpriteFollow.getState().follow).not.toBe(null)
+  })
+
+  it('a new route is looked at again a whole refresh after it is shown, not sooner', () => {
+    let asked = 0
+    const real = spriteFollowDeps.route
+    spriteFollowDeps.route = (id) => { asked++; return real(id) }
+    showSpriteRoute('sprite-a', 'SPRITE A ROUTE')
+    for (let i = 0; i < 7; i++) followStep()
+    showSpriteRoute('sprite-a', 'SPRITE A ROUTE')
+    asked = 0
+    for (let i = 0; i < 19; i++) followStep()
+    expect(asked).toBe(0)
+    followStep()
+    expect(asked).toBe(1)
   })
 
   it('nothing happens while where it is is not known', () => {

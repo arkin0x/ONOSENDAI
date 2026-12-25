@@ -24,7 +24,7 @@ vi.mock('../../lib/sprites/watch', async (real) => ({ ...(await real<object>()),
 
 import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
 import type { Sprite } from '../../lib/sprites/resident'
-import { SpriteRoute } from '../SpriteRoute'
+import { ROUTE_OLDEST, ROUTE_TOP, SpriteRoute, routeLight } from '../SpriteRoute'
 import { useSpriteFollow } from '../../store/spriteFollow'
 import { useCyberspace } from '../../store/useCyberspace'
 
@@ -72,6 +72,22 @@ describe('ROUTE in the scene', () => {
     await act(async () => { useSpriteFollow.setState({ route: { ...useSpriteFollow.getState().route!, points: new Float64Array([0, 0, 0, 5 * U, 0, 0]), last: 99 } }) })
     await root!.frame()
     expect(p.updateRanges).toEqual([])
+  })
+
+  it('the route fades from faint at its start to brightest at the sprite, and nothing along it is cut off', async () => {
+    const { line } = await drawn()
+    const c = line!.geometry.getAttribute('color') as BufferAttribute
+    const top = (i: number): number => Math.max(c.getX(i), c.getY(i), c.getZ(i))
+    // The newest point, at the sprite, is the brightest: ROUTE_TOP, which the bloom reads as full.
+    expect(top(3)).toBeCloseTo(ROUTE_TOP, 6)
+    for (let i = 0; i < 3; i++) expect(top(i)).toBeLessThan(top(i + 1))
+    // The oldest is ROUTE_OLDEST of the newest, in every channel: the colour is the same all along, only fainter.
+    expect(top(0)).toBeCloseTo(ROUTE_OLDEST * ROUTE_TOP, 6)
+    for (const ch of ['getX', 'getY', 'getZ'] as const) expect(c[ch](0)).toBeCloseTo(c[ch](3) * ROUTE_OLDEST, 6)
+    expect(ROUTE_OLDEST).toBeGreaterThanOrEqual(0.1)
+    expect(ROUTE_OLDEST).toBeLessThanOrEqual(0.15)
+    // Halfway along it is well under half: most of the route reads as dim, the last turns bright.
+    expect(routeLight(0.5)).toBeLessThan(0.5)
   })
 
   it('nothing in the other plane', async () => {

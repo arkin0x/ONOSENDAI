@@ -33,9 +33,10 @@
  * each, so nothing moves as the numbers do.
  */
 
-import { TRAIL_SEEN_ID } from '../lib/sprites/constants'
+import { PATCH_BITS, TRAIL_SEEN_ID } from '../lib/sprites/constants'
 import { trailSpecimenOf } from '../lib/sprites/trailFollower'
-import { wallWords } from '../lib/sprites/wallDweller'
+import { wallHx } from '../lib/sprites/wallDweller'
+import { hxLabel } from '../lib/hxWall'
 import { formatDistance } from 'sno-core/scale'
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { Binoculars, ChevronRight, Eye, Route } from 'lucide-react'
@@ -229,22 +230,25 @@ export function landfallWords(d: SpriteDetail): string {
 const isHere = (d: SpriteDetail): boolean =>
   (!d.season || d.season.state === 'here' || d.season.state === null) && (!d.landfall || d.landfall.state === 'here' || d.landfall.state === null)
 
-/** How a wall dweller is made (§3.11): a patch of a tall wall that rolls once, and a block that moves it on the wall. */
+/** A wall dweller's wall on its card: its hX label, as the first-person hX wall shows it (lib/sprites/wallDweller.ts wallHx). */
+export const wallRow = (height: number): string => hxLabel(wallHx(height))
+
+/** How a wall dweller is made (§3.11): a patch of a wall of h7 or more that rolls once, and a block that moves it on the wall. */
 function MadeWall({ d }: { d: SpriteDetail }): JSX.Element {
   const s = d.sprite
   const w = d.wall
   return (
     <>
       <p>
-        Cyberspace is cut by walls, and the tallest stand every {gibsons(d.homeSide)}. Each of those walls is cut into squares {gibsons(d.homeSide)} on a side, and every square rolls once to see if a dweller lives there.
-        This one rolled {num(d.ground.roll)} and needed less than {num(d.ground.threshold)}: a 1 in {num(d.ground.oneIn)} chance. It lives {w ? wallWords(w.height).toLowerCase() : 'on a tall wall'}; the taller the wall, the larger the dweller and the more lights it has.
+        Cyberspace is cut by walls, and those of {hxLabel(PATCH_BITS)} and up stand every {gibsons(d.homeSide)}. Each of those walls is cut into squares {gibsons(d.homeSide)} on a side, and every square rolls once to see if a dweller lives there.
+        This one rolled {num(d.ground.roll)} and needed less than {num(d.ground.threshold)}: a 1 in {num(d.ground.oneIn)} chance. It lives on {w ? `an ${wallRow(w.height)} wall` : 'its wall'}; the higher the wall's h, the larger the dweller and the more lights it has.
       </p>
       <p>
         The ground there has terrain K {d.ground.k}, which is hardness {d.ground.hardness}: {d.ground.name}. That makes it {spriteSideName(d.side).toLowerCase()}.
       </p>
       <dl className="spritecard__genome">
         <div><dt>Genome</dt><dd><CopyValue className="spritecard__copy" value={d.digest} shown={shortHex(d.digest, 10, 8)} /></dd></div>
-        <div><dt>Wall</dt><dd>{w ? wallWords(w.height) : 'Not known yet'}</dd></div>
+        <div><dt>Wall</dt><dd>{w ? wallRow(w.height) : 'Not known yet'}</dd></div>
         <div><dt>Lights</dt><dd>{s.lights}</dd></div>
         <div><dt>Size</dt><dd>{s.size} of 255</dd></div>
         <div><dt>Hue</dt><dd>{s.hue} of 255</dd></div>
@@ -417,7 +421,7 @@ export function SpriteCardView({ detail: d, yourPlane, onClose, onView, onRoute,
             {d.landfall
               ? <div><dt>Landfall</dt><dd>{landfallWords(d)}</dd></div>
               : d.wall
-              ? <div><dt>Wall</dt><dd title="It never leaves its wall">{wallWords(d.wall.height)}</dd></div>
+              ? <div><dt>Wall</dt><dd title="It never leaves its wall">{wallRow(d.wall.height)}</dd></div>
               : <div><dt>Range</dt><dd title="It roams this far and never leaves">{gibsons(d.range)} wide, {d.rangeWords}</dd></div>}
             <div><dt>Lights</dt><dd>{d.lights}, size {d.size} of 255</dd></div>
             <div><dt>Color</dt><dd><span className="spritedot" aria-hidden />{spriteSideName(d.side)}, from {d.ground.name}</dd></div>

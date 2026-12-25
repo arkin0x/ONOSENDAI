@@ -172,7 +172,11 @@ export function wallDwellersNear(at: Position, plane: Plane, reach: number, k: K
   return out
 }
 
-/** A dweller's wall in a player's words (its card): how tall, never a number or an axis (owner: no jargon). */
-export function wallWords(height: number): string {
-  return height >= 16 ? 'On one of the tallest walls' : height >= 12 ? 'On a very tall wall' : 'On a tall wall'
+/**
+ * A dweller's wall as the game names it elsewhere (its card; owner, 2026-12-25: "why don't you just list the hX's size
+ * of the wall?"): the hX of the hX boxes it is a face of, the number the first-person hX wall shows on it
+ * (lib/hxWall.ts lineHeight): how many times 2 divides its place on its axis, one less than `height` (its LCA height).
+ */
+export function wallHx(height: number): number {
+  return height - 1
 }

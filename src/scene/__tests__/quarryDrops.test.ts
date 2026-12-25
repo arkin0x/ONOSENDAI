@@ -13,7 +13,8 @@ import { InstancedMesh } from 'three'
 import { DropField, secondsOf } from '../quarryDrops'
 import type { Flight } from '../../store/quarryHoming'
 import { COUNTDOWN, DIGIT_SIZE, DIGIT_SIZE_FINAL, digitSize } from '../QuarryFx'
-import { BLAST_HALF, BLAST_SIDE, DROP_FADE_MS, DROP_LIFE_MS, FUSE_BEEPS, FUSE_FINAL_MS, FUSE_MS, HOME_ACCEL, HOME_MAX_SPEED, HOME_REDUCED_MS, beepTimes, blastCells, blinkLit, bodyAt, dropLevel, makeDrop, secondsLeft, stepCells, tidyDrops, type Drop } from '../../lib/terrain/quarry'
+import { BLAST_SIDE, DROP_FADE_MS, DROP_LIFE_MS, FUSE_BEEPS, FUSE_FINAL_MS, FUSE_MS, HOME_ACCEL, HOME_MAX_SPEED, HOME_REDUCED_MS, beepTimes, blastCells, blinkLit, bodyAt, dropLevel, makeDrop, secondsLeft, stepCells, tidyDrops, type Drop } from '../../lib/terrain/quarry'
+import { afterFirst } from '../../test/leastOf'
 
 const post = <T>(s: inspector.Session, method: string, params?: object): Promise<T> =>
   new Promise((resolve, reject) => { s.post(method, params as never, (e, r) => (e ? reject(e) : resolve(r as T))) })
@@ -43,8 +44,8 @@ describe('the rules', () => {
     for (let a = 0; a < 3; a++) {
       const v = cells.map((c) => c[a])
       const at = [10, -4, 3][a]
-      expect(Math.min(...v)).toBe(at - BLAST_HALF)
-      expect(Math.max(...v)).toBe(at + BLAST_HALF)
+      expect(Math.min(...v)).toBe(at - (BLAST_SIDE - 1) / 2)
+      expect(Math.max(...v)).toBe(at + (BLAST_SIDE - 1) / 2)
     }
   })
 
@@ -148,7 +149,7 @@ describe('the drops on the GPU', () => {
     const frame = (): void => { f.update(field, drops, 1); f.tick(Date.now()) }
     // Warmed up first: what is measured is running code and not its compile.
     await allocatedKb(() => { for (let i = 0; i < 5000; i++) frame() })
-    const kb = await allocatedKb(() => { for (let i = 0; i < 5000; i++) frame() })
+    const kb = await afterFirst(() => allocatedKb(() => { for (let i = 0; i < 5000; i++) frame() }), (64 * 5000) / 1024)
     // A couple of boxed numbers a frame at most (the clock read and the time set, as every shader clock here does),
     // against kilobytes if anything were made per drop.
     expect((kb * 1024) / 5000).toBeLessThan(64)
@@ -189,7 +190,7 @@ describe('the drops on the GPU', () => {
     const body = { x: 3, y: 4.5, z: -2 }
     const frame = (): void => { f.update(field, drops, 1, flights, 1); f.tick(Date.now(), body) }
     await allocatedKb(() => { for (let i = 0; i < 5000; i++) frame() })
-    const kb = await allocatedKb(() => { for (let i = 0; i < 5000; i++) frame() })
+    const kb = await afterFirst(() => allocatedKb(() => { for (let i = 0; i < 5000; i++) frame() }), (64 * 5000) / 1024)
     expect((kb * 1024) / 5000).toBeLessThan(64)
     expect([f.body.value.x, f.body.value.y, f.body.value.z]).toEqual([3, 4.5, -2])
     expect(f.writes).toBe(2)

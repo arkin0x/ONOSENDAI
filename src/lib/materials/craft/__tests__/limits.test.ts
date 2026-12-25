@@ -15,7 +15,7 @@ vi.hoisted(() => {
 })
 
 import { buildCraft } from '../build'
-import { CHROME, COIL, GLASS, HULL, LENS, STRUT, THRUSTER, type CraftField } from '../cells'
+import { CHROME, COIL, GLASS, HULL, LENS, MOSS, STRUT, THRUSTER, type CraftField } from '../cells'
 import { BYTES, FLOATS, SIGNED } from '../kit'
 import { askOf, BOXES_CUBE, CORNERS_CHUNK, CORNERS_HARD, CORNERS_VIEW, planOf } from '../limit'
 import { checkered, chunksOf, full, HANGAR, jumble, TOWN } from './builds'
@@ -27,7 +27,7 @@ import { CHUNK_CELLS, TerrainWorld } from '../../../terrain/world'
 import { craftLooks, CRAFT_FAR, type CraftAsk } from '../../../../terrain/craftBudget'
 
 const see = clearTable()
-const ALL = [HULL, CHROME, GLASS, STRUT, COIL, THRUSTER, LENS]
+const ALL = [HULL, CHROME, GLASS, STRUT, COIL, THRUSTER, LENS, MOSS]
 /** Corners a build comes to: 0 where it is drawn as other blocks are. */
 const corners = (f: CraftField): number => { const p = buildCraft(f, see); return p && p !== 'blocks' ? (p.solid.bytes.length + p.glass.bytes.length) / BYTES : 0 }
 /** The longest one chunk's shapes may take here, on a busy machine: well under a second on a phone's worker once warm. */
@@ -53,9 +53,9 @@ describe('one chunk', () => {
   it('ten gateways and a ship\'s hangar of over 4,000 pieces keep every shape, with room to spare', () => {
     expect([TOWN.size, HANGAR.size]).toEqual([1960, 4257])
     const most = (fields: CraftField[]): number => Math.max(...fields.map((f) => { expect(planOf(f, see)).toBeNull(); return corners(f) }))
-    expect(most(chunksOf(TOWN))).toBe(19278)
-    expect(most(chunksOf(HANGAR))).toBe(74688)
-    expect(2.5 * 74688).toBeLessThan(CORNERS_CHUNK)
+    expect(most(chunksOf(TOWN))).toBe(22612)
+    expect(most(chunksOf(HANGAR))).toBe(76928)
+    expect(2.5 * 76928).toBeLessThan(CORNERS_CHUNK)
   })
 
   it('full of any one of them, with full neighbours, stays under the limit, and quickly', () => {

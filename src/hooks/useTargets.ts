@@ -7,13 +7,17 @@
  * it", which is identical whether the thing is a planet or a person.
  */
 
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
 import { EARTH } from '../lib/palette'
-import { targetColor, type CyberTarget } from '../lib/targets'
-import { usePresence } from '../store/usePresence'
+import { STARRED_CHUNK_TARGET, STARRED_PLACE_TARGET, placeReached, targetColor, type CyberTarget } from '../lib/targets'
+import { usePresence, type Person } from '../store/usePresence'
+import { VERDICT_FADE_MS } from '../lib/verdictFade'
 import { useCyberspace } from '../store/useCyberspace'
 import { useMutes } from '../store/useMutes'
 import { useStarredChunks } from '../store/starredChunks'
+import { useStarred } from '../store/useStarred'
+import { placeKey, placeName } from '../lib/starred'
+import { parseViewAt } from '../lib/viewAt'
 import { parseChunkKey } from '../lib/terrain/coords'
 import { STAR_GOLD, chunkCentre, chunkName } from '../lib/terrain/starredChunk'
 import { AVATAR_REACH, avatarDrawnInView } from '../scene/avatarInView'
@@ -46,6 +50,32 @@ export function onEarth(focus: { position: { x: bigint; y: bigint; z: bigint }; 
   return near(focus.position.x) && near(focus.position.y) && near(focus.position.z)
 }
 
+/**
+ * The markers for the people here you have not targeted: the same marker a target gets, dimmer. Someone a proven break
+ * just moved (ruling 1 of 12-25, back to spawn) keeps theirs with the avatar: a marker fading out where they were drawn
+ * (`fading`, id `fading:<pubkey>`), and the one at their spawn fading in after it (Person `verdictAt`), so the tag never
+ * sits at the spawn beside an empty spot while the avatar is still fading where it stood.
+ */
+export function presenceTags(
+  people: Record<string, Person>,
+  fading: Record<string, { position: Person['position']; plane: Person['plane']; at: number }>,
+  skip: { me: string; focus: string; tracked: Record<string, unknown>; plane: number; blocked: ReadonlySet<string>; flaring: ReadonlySet<string> },
+  now: number,
+): CyberTarget[] {
+  const out: CyberTarget[] = []
+  const left = (pk: string, plane: number): boolean => pk === skip.me || pk === skip.focus || !!skip.tracked[pk] || plane !== skip.plane || skip.blocked.has(pk) || skip.flaring.has(pk)
+  for (const p of Object.values(people)) {
+    if (left(p.pubkey, p.plane)) continue
+    const fadingIn = p.verdictAt !== undefined && now < p.verdictAt + 2 * VERDICT_FADE_MS
+    out.push({ id: p.pubkey, label: `${p.pubkey.slice(0, 8)}…`.toUpperCase(), color: targetColor(p.pubkey), at: p.position, presence: true, ...(fadingIn ? { fade: { mode: 'in' as const, at: p.verdictAt! } } : {}) })
+  }
+  for (const [pk, f] of Object.entries(fading)) {
+    if (left(pk, f.plane) || now >= f.at + VERDICT_FADE_MS) continue
+    out.push({ id: `fading:${pk}`, pubkey: pk, label: `${pk.slice(0, 8)}…`.toUpperCase(), color: targetColor(pk), at: f.position, presence: true, fade: { mode: 'out', at: f.at } })
+  }
+  return out
+}
+
 export function useTargets(): CyberTarget[] {
   const plane = useCyberspace((s) => s.anchorPlane)
   const spectating = useCyberspace((s) => s.spectate !== null)
@@ -63,11 +93,23 @@ export function useTargets(): CyberTarget[] {
   // its core, and says so, since from the surface the centre is straight down.
   const viewingEarth = useCyberspace((s) => onEarth(s.focus))
   const people = usePresence((s) => s.people)
+  const fading = usePresence((s) => s.fading)
   const me = useCyberspace((s) => s.identity.pubkey)
   // Nobody blocked gets a marker, a target included (store/useMutes).
   const blocked = useMutes((s) => s.muted.pubkeys)
   // A saved chunk set as the HUD TARGET (terrain/SavedChunks.tsx): its key and name.
   const chunkTarget = useStarredChunks((s) => (s.guide?.hud ? s.guide.key : null))
+  // A saved place set as the HUD TARGET (terrain/SavedPlaces.tsx): the place itself, while it is on the list.
+  const placeTarget = useStarredChunks((s) => s.place)
+  const places = useStarred((s) => s.places)
+  const spot = useMemo(() => {
+    const place = placeTarget ? places.find((p) => placeKey(p) === placeTarget) : undefined
+    const at = place ? parseViewAt(place.input, place.plane) : null
+    return place && at ? { name: placeName(place), plane: at.plane, position: at.position } : null
+  }, [placeTarget, places])
+  // Standing on it, it has no marker (lib/targets.ts placeReached): from where the scene is.
+  const reached = useRef(false)
+  const onSpot = useCyberspace((s) => (reached.current = spot !== null && spot.plane === s.anchorPlane && placeReached(reached.current, s.anchor, spot.position)))
   // Beacon flares burning, and where the view is to a few thousand gibsons (whether a flare's marker needs its line).
   const flaresLive = useFlares((s) => s.live)
   const ownFlare = useFlares((s) => s.own)
@@ -111,11 +153,7 @@ export function useTargets(): CyberTarget[] {
       if (mine >= 0) { out[mine] = { ...out[mine], flare: { pubkey: f.pubkey, plane: f.plane, color, line: false, onTarget: true } }; continue }
       out.push({ id: `flare:${f.pubkey}`, label: `${f.pubkey.slice(0, 8)}…`.toUpperCase(), color: targetColor(f.pubkey), at: f.at, flare: { pubkey: f.pubkey, plane: f.plane, color, line: lineShown(f.at, f.plane, anchor, plane) } })
     }
-    for (const p of Object.values(people)) {
-      if (flaring.has(p.pubkey)) continue
-      if (p.pubkey === me || p.pubkey === focus || tracked[p.pubkey] || p.plane !== plane || blocked.has(p.pubkey)) continue
-      out.push({ id: p.pubkey, label: `${p.pubkey.slice(0, 8)}…`.toUpperCase(), color: targetColor(p.pubkey), at: p.position, presence: true })
-    }
+    for (const t of presenceTags(people, fading, { me, focus, tracked, plane, blocked, flaring }, Date.now())) out.push(t)
     // While the camera is anywhere you are not (someone else's eyes, a
     // hyperspace stop, EARTH, a shard), the way home is a thing worth
     // pointing at from anywhere; the projector's distance readout doubles as
@@ -123,7 +161,10 @@ export function useTargets(): CyberTarget[] {
     if ((spectating || focused) && headPlane === plane && !youDrawn) out.push({ id: 'you', label: 'YOU', color: YOU, at: position })
     // The saved chunk you set as the HUD TARGET: its centre, in gold, in its own plane only.
     const chunk = chunkTarget ? parseChunkKey(chunkTarget) : null
-    if (chunk && chunk.plane === plane) out.push({ id: 'starred-chunk', label: (chunkLabel || 'SAVED CHUNK').toUpperCase(), color: STAR_GOLD, at: chunkCentre(chunk) })
+    if (chunk && chunk.plane === plane) out.push({ id: STARRED_CHUNK_TARGET, label: (chunkLabel || 'SAVED CHUNK').toUpperCase(), color: STAR_GOLD, at: chunkCentre(chunk) })
+    // The saved place you set as the HUD TARGET: the coordinate itself, as the chunk's marker, in its own plane only.
+    // Standing on it, none.
+    if (spot && spot.plane === plane && !onSpot) out.push({ id: STARRED_PLACE_TARGET, label: spot.name.toUpperCase(), color: STAR_GOLD, at: spot.position })
     // Ideaspace has no physical mapping, so there is no planet in it to point at.
     if (plane === 0) {
       out.push({
@@ -137,5 +178,5 @@ export function useTargets(): CyberTarget[] {
     return out
     // tracked is what targetList reads; listed so the memo follows it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [plane, headPlane, spectating, focused, youDrawn, position, tracked, focus, people, me, viewingEarth, blocked, chunkTarget, chunkLabel, flaresLive, ownFlare, anchorCoarse])
+  }, [plane, headPlane, spectating, focused, youDrawn, position, tracked, focus, people, fading, me, viewingEarth, blocked, chunkTarget, chunkLabel, spot, onSpot, flaresLive, ownFlare, anchorCoarse])
 }

@@ -194,7 +194,7 @@ afterEach(() => {
 })
 
 describe('DELETE is only on an archived row, and refused when the row is not archived', () => {
-  it('CREATED, OBTAINED and BUILT rows have no DELETE; an archived row has EXAMINE, UNARCHIVE and a red DELETE', async () => {
+  it('MY DESIGNS, OBTAINED and BUILT rows have no DELETE; an archived row has EXAMINE, UNARCHIVE and a red DELETE', async () => {
     const shrine = made('Sky Shrine', SEEN_SINCE + 5, { built: 1 })
     const filed = made('Low Gate', SEEN_SINCE + 4, { archived: ARCHIVED_AT })
     hold([shrine, filed])
@@ -207,17 +207,16 @@ describe('DELETE is only on an archived row, and refused when the row is not arc
     await m.press(/^ARCHIVED 1$/)
     const row = rowOf(m, filed.rowKey)!
     expect(buttonsIn(row)).toEqual(['EXAMINE', 'UNARCHIVE', 'DELETE'])
-    expect(String(buttonIn(row, 'DELETE').props.className)).toContain('chest__act--danger')
+    expect(String(buttonIn(row, 'DELETE').props.className)).toContain('saved-act--remove')
     await m.unmount()
   })
 
-  it('on a phone DELETE is behind the row\'s ACTIONS, with EXAMINE and UNARCHIVE', async () => {
+  it('on a phone DELETE stands on the row with EXAMINE and UNARCHIVE, no ACTIONS to open (owner, 2026-12-25)', async () => {
     ;(globalThis as { matchMedia?: unknown }).matchMedia = (q: string) => ({ matches: q.includes('max-width'), media: q, addEventListener: () => {}, removeEventListener: () => {} })
     const filed = made('Low Gate', SEEN_SINCE + 4, { archived: ARCHIVED_AT })
     hold([filed])
     const m = await openArchived()
-    expect(buttonsIn(rowOf(m, filed.rowKey)!)).toEqual(['ACTIONS'])
-    await press(buttonIn(rowOf(m, filed.rowKey)!, 'ACTIONS'))
+    expect(buttonsIn(rowOf(m, filed.rowKey)!)).toEqual(['EXAMINE', 'UNARCHIVE', 'DELETE'])
     const group = under(rowOf(m, filed.rowKey)!, (n) => n.props.role === 'group')[0]!
     expect(buttonsIn(group)).toEqual(['EXAMINE', 'UNARCHIVE', 'DELETE'])
     await press(buttonIn(group, 'DELETE'))
@@ -276,7 +275,7 @@ describe('the game\'s own cards are never deleted', () => {
 })
 
 describe('the confirmation names the blueprint and says what is lost', () => {
-  it('your own (CREATED), made in LOCAL: its arrangement and key go, copies in the world stay, this is the only copy', async () => {
+  it('your own (MY DESIGNS), made in LOCAL: its arrangement and key go, copies in the world stay, this is the only copy', async () => {
     const filed = made('Watchtower', SEEN_SINCE + 4, { archived: ARCHIVED_AT, published: false })
     hold([filed])
     const m = await openArchived()
@@ -362,7 +361,7 @@ describe('DELETE FOREVER', () => {
     await settled()
     expect(m.buttons(/^UNDO$/)).toHaveLength(0)
     expect(m.buttons(/^ARCHIVED/)).toHaveLength(0)
-    expect(m.buttons(/^CREATED 1$/)).toHaveLength(1)
+    expect(m.buttons(/^MY DESIGNS 1$/)).toHaveLength(1)
     await m.unmount()
   })
 

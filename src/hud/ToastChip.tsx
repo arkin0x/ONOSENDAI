@@ -13,12 +13,16 @@
  * Its clock starts when it is on screen, so a job finishing behind the menu
  * is still announced when the scene comes back. Tap to dismiss. A sticky
  * one (a /C/ link's block) has no clock and shows its ✕.
+ *
+ * In a ship on a phone on its side the throttle can rise over its line in the stack: there it stands on the top line
+ * instead (placeToast), and only there target markers keep clear of it, as of the throttle (hooks/useCover.ts).
  */
 
 import { useCyberspace } from '../store/useCyberspace'
-import { useEffect } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Ban, Check, Footprints, Goal, HardDrive, LoaderCircle, MapPin, Star, TriangleAlert, UserX, Wrench } from 'lucide-react'
 import { toastClockMs, useToast } from '../store/useToast'
+import { useCover } from '../hooks/useCover'
 
 export function ToastChip(): JSX.Element | null {
   const provider = useCyberspace((s) => s.cloud.provider)
@@ -31,9 +35,24 @@ export function ToastChip(): JSX.Element | null {
     return () => window.clearTimeout(timer)
   }, [toast])
 
+  // On the top line or not, looked at again as the card, a notice or the throttle come and go.
+  const el = useRef<HTMLDivElement | null>(null)
+  const [onTop, setOnTop] = useState(false)
+  const cover = useCover('top', onTop)
+  const ref = useCallback((e: HTMLDivElement | null) => { el.current = e; cover(e) }, [cover])
+  useLayoutEffect(() => {
+    // Only on a page: the tests that draw the HUD without one have no boxes to look at.
+    if (!toast || typeof el.current?.closest !== 'function') { setOnTop(false); return }
+    const look = (): void => { if (el.current) setOnTop(placeToast(el.current) === 'top') }
+    look()
+    const t = window.setInterval(look, 400)
+    window.addEventListener('resize', look)
+    return () => { window.clearInterval(t); window.removeEventListener('resize', look) }
+  }, [toast])
+
   if (!toast) return null
   return (
-    <div className={`hyperbar hyperbar--found hyperbar--toast${toast.mark === 'build' ? ' hyperbar--buildtoast' : toast.mark === 'walk' ? ' hyperbar--buildtoast hyperbar--walktoast' : toast.mark === 'place' || toast.mark === 'goal' || toast.mark === 'block' || toast.mark === 'device' || toast.mark === 'hiding' || toast.mark === 'hidden' ? ' hyperbar--buildtoast' : toast.mark === 'unhidden' ? ' hyperbar--buildtoast hyperbar--unhiddentoast' : toast.mark === 'signer' ? ' hyperbar--buildtoast hyperbar--signertoast' : ''}`} role={toast.held ? undefined : 'status'} aria-live={toast.held ? 'off' : undefined} onClick={() => useToast.getState().dismiss()} title="Tap to dismiss">
+    <div ref={ref} className={`hyperbar hyperbar--found hyperbar--toast${toast.mark === 'build' ? ' hyperbar--buildtoast' : toast.mark === 'walk' ? ' hyperbar--buildtoast hyperbar--walktoast' : toast.mark === 'place' || toast.mark === 'goal' || toast.mark === 'block' || toast.mark === 'device' || toast.mark === 'hiding' || toast.mark === 'hidden' ? ' hyperbar--buildtoast' : toast.mark === 'unhidden' ? ' hyperbar--buildtoast hyperbar--unhiddentoast' : toast.mark === 'signer' ? ' hyperbar--buildtoast hyperbar--signertoast' : ''}`} data-mark={toast.mark} role={toast.held ? undefined : 'status'} aria-live={toast.held ? 'off' : undefined} onClick={() => useToast.getState().dismiss()} title="Tap to dismiss">
       {toast.mark === 'build'
         ? <Wrench className="toast__build" size={16} strokeWidth={2.25} aria-hidden />
         : toast.mark === 'walk'
@@ -66,4 +85,41 @@ export function ToastChip(): JSX.Element | null {
       {toast.sticky && <span className="toast__dismiss" aria-hidden="true">✕</span>}
     </div>
   )
+}
+
+/**
+ * Where the toast `el` stands: in the stack as ever, or, in a ship on a phone on its side where the stack's place meets
+ * the throttle or what stands by it, on the top line right after the status row, as wide as the room up to the coach's
+ * card or the compass, its words on one line if two would still meet something. Left in the stack where neither fits.
+ * Self-contained: a test runs it on a page as it is.
+ */
+export function placeToast(el: HTMLElement): 'stack' | 'top' {
+  // Touched only when it was moved: a class written anew wakes everything watching the page's classes.
+  const back = (): 'stack' => {
+    if (el.classList.contains('hyperbar--topline') || el.classList.contains('hyperbar--oneline')) el.classList.remove('hyperbar--topline', 'hyperbar--oneline')
+    if (el.style.left) el.style.left = ''
+    if (el.style.maxWidth) el.style.maxWidth = ''
+    return 'stack'
+  }
+  const stack = el.closest('.instruments')
+  if (!stack || !document.querySelector('.ship-throttle') || window.innerWidth <= window.innerHeight || window.innerHeight > 480) return back()
+  back()
+  const box = (e: Element | null): DOMRect | null => { const r = e?.getBoundingClientRect(); return r && r.width > 0 && r.height > 0 ? r : null }
+  const others = ['.ship-throttle', '.ship-refuel', '.hudnotices__first', '.chipfold', '.nextchip-wrap', '.demo', '.compass-3d'].map((s) => box(document.querySelector(s)))
+  const meets = (a: DOMRect): boolean => others.some((b) => !!b && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom)
+  if (!meets(el.getBoundingClientRect())) return 'stack'
+  const row = box(stack.querySelector('.statusrow'))
+  if (!row) return 'stack'
+  const left = row.right + 8
+  let end = window.innerWidth - 8
+  for (const sel of ['.demo', '.compass-3d']) {
+    const o = box(document.querySelector(sel))
+    if (o && o.top < row.bottom && o.right > left) end = Math.min(end, o.left - 8)
+  }
+  if (end - left < 120) return 'stack'
+  el.classList.add('hyperbar--topline')
+  el.style.left = `${left - stack.getBoundingClientRect().left}px`
+  el.style.maxWidth = `${end - left}px`
+  if (meets(el.getBoundingClientRect())) el.classList.add('hyperbar--oneline')
+  return meets(el.getBoundingClientRect()) ? back() : 'top'
 }

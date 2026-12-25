@@ -52,7 +52,7 @@ vi.mock('../../lib/relay', () => ({
 
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
-import { destroyedIn, flushSpends, forgetWallsForTest, grantedSwarm, sandboxed, setTerrainSession, strikeGate, strikeResists, terrainSession, useTerrain } from '../useTerrain'
+import { destroyedIn, flushSpends, forgetWallsForTest, grantedSwarm, sandboxed, setTerrainSession, strikeGate, strikeResists, terrainSession, useTerrain, salvageTierNow } from '../useTerrain'
 import { SPEND_BATCH_MS, inventoryRecordFor, inventorySettled, setInventoryDeps } from '../inventorySync'
 import { useQuarry } from '../useQuarry'
 import { setTouring } from '../tourBuilds'
@@ -71,12 +71,13 @@ import { EMPTY } from '../../lib/terrain/blocks'
 import { terrainCursor } from '../../lib/terrain/terrainCursor'
 import { BLAST_SHAPE, LAUNCH_EVERY_MS, LAUNCH_SPINUP_MS, STRIKE_COALESCE_MS, planStrike, seeded } from '../../lib/swarm/swarmRules'
 import { DASH_MAX_S, PATH_FLOATS } from '../../lib/swarm/swarmFlight'
-import { useSwarmTuning } from '../../lib/swarm/swarmTuning'
+import { salvageNow, useSwarmTuning } from '../../lib/swarm/swarmTuning'
+import { SALVAGE_SHARES } from '../../lib/salvage/salvage'
 import { PROFILE_KEY, SWARM_PROFILES, useSwarmProfile } from '../../lib/swarm/swarmProfiles'
 import { flightTime } from '../../lib/swarm/swarmFlight'
 import { perMissile, resetSwarmStats, useSwarmStats } from '../../lib/swarm/swarmStats'
 import { scanSwarmLeftovers, setSwarmGrantForTest, swarmHeld } from '../../lib/swarm/swarmGrant'
-import { cardFor } from '../../terrain/surveyCard'
+import { cardFor } from '../../terrain/surveyCardState'
 import { solid } from '../../lib/terrain/blocks'
 import type { Position } from '../../lib/space'
 
@@ -418,6 +419,29 @@ describe('the strike (DESIGN §1.3 to §1.5)', () => {
     expect(adds).toBeLessThanOrEqual(batches)
     await settle(50)
     expect(relay.published).toHaveLength(0)
+  })
+
+  it('the Salvage fitted to the pod sets the chance: 25% as it is made, 50 with II, 75 with III; what it brings back of natural ground is marked to count', async () => {
+    await openWithPod(400)
+    flatGround(12)
+    aimDownAt(12, 12)
+    const share = (): number => salvageNow(SALVAGE_SHARES[salvageTierNow('pod')])
+    expect(share()).toBe(0.25)
+    T().gainSalvage(2, 'b'); T().gainSalvage(3, 'c')
+    expect(T().fitSalvage('compiler')).toBeNull()
+    expect(T().fitSalvage('pod')).toBe(2)
+    expect(share()).toBe(0.5)
+    expect(T().fitSalvage('pod')).toBe(3)
+    expect(share()).toBe(0.75)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    for (let i = 0; i < 12; i++) { expect(launchOne()).toBe(true); vi.advanceTimersByTime(LAUNCH_EVERY_MS) }
+    vi.advanceTimersByTime(3000)
+    flushStrikes()
+    vi.useRealTimers()
+    const drops = useQuarry.getState().drops
+    expect(drops.length).toBeGreaterThan(0)
+    expect(drops.length).toBeLessThanOrEqual(12)
+    expect(drops.every((d) => d.salvaged)).toBe(true)
   })
 
   it('each strike\'s flash is sized for the blocks it cleared, set as it lands; a burst in the air is the smallest', async () => {
@@ -801,7 +825,7 @@ describe('the preview grant: nothing it does can publish (review of #1301)', () 
     const drop = makeDrop(o.x + BigInt(g[0]), o.y + BigInt(g[1]), o.z + BigInt(g[2]), s.plane, carry, Date.now())
     useQuarry.getState().addLoose(s.owner, [drop])
     expect(useQuarry.getState().collectDrops([drop])).toBe(1)
-    expect(T().inventory.counts[carry]).toBe(had + 1)
+    await vi.waitFor(() => expect(T().inventory.counts[carry]).toBe(had + 1), 10_000)
     expect(counter('mined')).toBe(0)
     expect(counter('struck')).toBe(0)
     expect(counter('missiles')).toBe(0)
@@ -873,7 +897,7 @@ describe('the preview grant: nothing it does can publish (review of #1301)', () 
         expect(drop.test).toBeFalsy()
         expect(useQuarry.getState().collectDrops([drop])).toBe(1)
       }
-      expect(T().inventory.counts[192]).toBe(had + 1)
+      await vi.waitFor(() => expect(T().inventory.counts[192]).toBe(had + 1), 10_000)
       if (grant) {
         expect(counter('missiles')).toBe(0)
         expect(counter('struck')).toBe(0)
@@ -1161,6 +1185,32 @@ describe('a real strike is kept (owner, 2026-12-17: "refreshing returns it to it
     expect(row.grant).toBe(true)
     expect(row.cells).toContain(r.world.locate(...h).cell)
     expect(row.cells).toContain(r.world.locate(...g).cell)
+  })
+
+  it('what was struck before stays counted, though it could not be read when more is struck', async () => {
+    await openWithPod(10)
+    const s = terrainSession!
+    const g = groundAt(16, 16), h = groundAt(18, 18)
+    const key = s.world.slotAtCs(...g)!.key, first = s.world.locate(...g).cell, second = s.world.locate(...h).cell
+    T().strike([{ at: g, loose: false }])
+    await settle(100)
+    await reload()
+    let fails = true
+    const get = IDBObjectStore.prototype.get
+    const spy = vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (this: IDBObjectStore, k: IDBValidKey) {
+      if (fails && this.transaction.mode === 'readonly' && String(k).includes('|destroyed|')) throw new Error('a read that fails')
+      return get.call(this, k as never)
+    } as never)
+    try {
+      expect((await destroyedIn(key)).has(first)).toBe(false)
+      T().strike([{ at: h, loose: false }])
+      await settle(100)
+      fails = false
+      const r = terrainSession!
+      expect((await readDestroyedRow(r.db!, r.owner, key)).cells.sort((x, y) => x - y)).toEqual([first, second].sort((x, y) => x - y))
+      const now = await destroyedIn(key)
+      expect(now.has(first) && now.has(second)).toBe(true)
+    } finally { spy.mockRestore() }
   })
 })
 

@@ -39,6 +39,10 @@ import { wellHold, wellWalker } from './wellHold'
 import { levelPushed } from './walkHold'
 import { fluidNudge } from './fluidSwitch'
 import { walkNow } from '../lib/stallDt'
+import { footPoint, mossStand, noteMossStep } from '../lib/materials/mossSteps'
+import { MOSSWEAVE } from '../lib/materials/materialRecipes'
+import { headNow, offsetOf, terrainSession } from './useTerrain'
+import { mossCaughtFrame } from './mossCaught'
 
 /**
  * Steps of the zoom walked between two footsteps. A gibson is about 15 cm
@@ -185,6 +189,24 @@ export function readFootstepFrame(now: number): FootstepFrame {
   return onFoot(moved, moved > 0)
 }
 
+/** How loud a footfall on Mossweave is, of an ordinary one: it is soft underfoot. */
+export const MOSS_STEP = 0.35
+
+/** The point your foot is on now when the block under you is Mossweave (cs offsets, as the blocks are drawn); null on anything else. */
+function onMoss(): [number, number, number] | null {
+  const s = terrainSession
+  if (!s) return null
+  const down = wellHold.active ? null : walkDown()
+  if (!down) return null
+  const cell = offsetOf(s, headNow())
+  const a = down.axis === 'x' ? 0 : down.axis === 'y' ? 1 : 2
+  const under: [number, number, number] = [cell[0], cell[1], cell[2]]
+  under[a] += down.dir
+  if (s.world.blockCs(under[0], under[1], under[2]) !== MOSSWEAVE) return null
+  const fluid = fluidState()
+  return footPoint(cell, fluid.anchor ? [fluid.frac.x, fluid.frac.y, fluid.frac.z] : [0, 0, 0], down)
+}
+
 /**
  * The frame's footstep, if one is due (scene/Scene.tsx Rig). Fails silent.
  * In WALK (TERRAIN included) it also has the recordings fetched, the first
@@ -193,7 +215,15 @@ export function readFootstepFrame(now: number): FootstepFrame {
 export function footstepFrame(now: number = performance.now()): void {
   try {
     if (!preloaded && useCyberspace.getState().walking) preloaded = preloadSfx()
-    if (footstepDue(st, readFootstepFrame(now), now)) sfx.play('step', 1, now)
+    const frame = readFootstepFrame(now)
+    // Whether Mossweave has you (store/mossCaught.ts): asked every frame, in the air too.
+    mossCaughtFrame()
+    // On Mossweave: where you stand is lit, each footfall is soft and leaves its print (lib/materials/mossSteps.ts).
+    const foot = frame.onFoot ? onMoss() : null
+    mossStand(foot)
+    if (!footstepDue(st, frame, now)) return
+    if (foot) noteMossStep(foot, now / 1000)
+    sfx.play('step', foot ? MOSS_STEP : 1, now)
   } catch { /* never in the frame's way */ }
 }
 

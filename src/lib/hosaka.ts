@@ -398,6 +398,13 @@ export class HosakaError extends Error {
   /** Seconds the server asked to wait (Retry-After, or the body's retry_after_seconds); null when it named none. */
   retryAfterSeconds: number | null = null
 
+  /**
+   * Set on a priced order that failed after HOSAKA may have taken it (submitPriced): the last failure's own words do not
+   * say whether it was charged. 'repeat' when HOSAKA keeps keys, so the same order again names the same job; 'unsure'
+   * when that is not known, so another could be charged as well.
+   */
+  orderOut: 'repeat' | 'unsure' | null = null
+
   constructor(status: number, code: string | null, message: string, detail?: unknown) {
     super(message)
     this.name = 'HosakaError'
@@ -443,6 +450,7 @@ export class HosakaError extends Error {
    * that honors keys answers with the same job (submitPriced).
    */
   get transient(): boolean {
+    if (this.alreadyHeard) return true
     return this.status === 0 && this.code !== 'aborted' || this.status >= 500 || this.status === 429
   }
 
@@ -457,7 +465,16 @@ export class HosakaError extends Error {
     // nothing (charged: false), so asking again at once only asks the signer
     // for nothing. RESUME asks again once hops reopen.
     if (this.code === 'hop_paused') return false
+    if (this.alreadyHeard) return true
     return (this.status === 0 && this.code === 'network') || this.status >= 500
+  }
+
+  /**
+   * 401 "Auth event already used": HOSAKA had this very request already, signature and all, and took it; only its
+   * answer never got here. So never a refusal: an answer lost like any other, asked for again under a fresh signature.
+   */
+  get alreadyHeard(): boolean {
+    return this.status === 401 && /auth event already used/i.test(this.message)
   }
 
   /** The cloud hop maintenance pause (503 hop_paused): nothing was charged, and the same job can be asked for once hops reopen. */
@@ -716,8 +733,9 @@ export interface HosakaClient {
   /**
    * Buys a ride's proof: signed, priced, keyed by rideBody, so a lost answer
    * and a second tap on the same ride name the job the first one made.
+   * `onSent`: the signed order is on its way, so from here on it may be charged.
    */
-  submitRide: (previousEventId: string, fromHeight: number, toHeight: number, signal?: AbortSignal) => Promise<HosakaJob>
+  submitRide: (previousEventId: string, fromHeight: number, toHeight: number, signal?: AbortSignal, onSent?: () => void, mayAsk?: () => boolean) => Promise<HosakaJob>
   /** Reads with the poll token; no signature, so a bunker is never prompted per poll. */
   getJob: (jobId: string, pollToken: string, signal?: AbortSignal) => Promise<HosakaJob>
   /**
@@ -727,10 +745,15 @@ export interface HosakaClient {
    */
   listJobs?: (signal?: AbortSignal) => Promise<{ jobs: HosakaJob[]; count?: number }>
   startJob: (jobId: string, signal?: AbortSignal) => Promise<HosakaJob>
-  claimDeposit: (depositId: string, signal?: AbortSignal) => Promise<HosakaDeposit>
+  claimDeposit: (depositId: string, signal?: AbortSignal, mayAsk?: () => boolean) => Promise<HosakaDeposit>
+  /** Every deposit of the signed-in pubkey, newest first (GET /api/v1/deposits, signed). Reads only: a paid one is credited by claiming it. */
+  listDeposits?: (mayAsk?: () => boolean) => Promise<{ deposits: HosakaDeposit[]; count?: number }>
   balance: (signal?: AbortSignal) => Promise<HosakaBalance>
   deposit: (amountMsats: number, signal?: AbortSignal) => Promise<HosakaDeposit>
-  /** Claim-poll until settled or expired. Resolves with the final deposit. */
+  /**
+   * Claim-poll until HOSAKA says settled or expired. Past the invoice's time by this device's clock with HOSAKA still
+   * saying pending, resolves with it pending: only HOSAKA's word ends a deposit, so the caller keeps it.
+   */
   waitForDeposit: (depositId: string, opts?: WaitForDepositOptions) => Promise<HosakaDeposit>
   /** Poll until completed or failed. Resolves with the final job. */
   waitForJob: (jobId: string, pollToken: string, opts?: WaitForJobOptions) => Promise<HosakaJob>
@@ -743,12 +766,21 @@ interface RequestInit {
   auth?: boolean
   headers?: Record<string, string>
   signal?: AbortSignal
+  /** Called as the request leaves, once signed: an abort before it means HOSAKA never heard of it. */
+  onSent?: () => void
+  /** Asked before and after signing: false ends it as an abort does, so another identity never signs for this request. */
+  mayAsk?: () => boolean
 }
 
 export function createHosaka(opts: HosakaClientOptions): HosakaClient {
   const apiUrl = opts.apiUrl.replace(/\/+$/, '')
   // Looked up per call so a test that stubs the global after construction still wins.
   const doFetch: typeof fetch = opts.fetch ?? ((input, init) => globalThis.fetch(input, init))
+
+  const lostAnswerDelays = opts.lostAnswerDelaysMs ?? LOST_ANSWER_DELAYS_MS
+
+  /** The ids of the authorizations signed lately: none goes out twice. */
+  const signedBefore = new Set<string>()
 
   /**
    * A fresh kind 27235 event per request. The server remembers every event id
@@ -760,7 +792,14 @@ export function createHosaka(opts: HosakaClientOptions): HosakaClient {
     const token = nip98.getToken(
       url,
       method,
-      (template) => opts.sign({ ...template, tags: [...template.tags, ['nonce', randomNonce()]] }),
+      async (template) => {
+        const signed = await opts.sign({ ...template, tags: [...template.tags, ['nonce', randomNonce()]] })
+        // A signer that answers with an event it gave before: sent again, HOSAKA would turn it away. Asked again instead.
+        if (signedBefore.has(signed.id)) throw new HosakaError(0, 'sign_failed', 'the signer answered with an event it had signed before')
+        signedBefore.add(signed.id)
+        if (signedBefore.size > 500) signedBefore.delete(signedBefore.values().next().value!)
+        return signed
+      },
       true,
     )
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -801,16 +840,18 @@ export function createHosaka(opts: HosakaClientOptions): HosakaClient {
     // first: the identity signed in now was asked to sign for the old one's
     // request (identity-switch audit, 2026-11-19). Looked at again after the
     // signature, which can take a remote signer a while.
-    if (init.signal?.aborted) throw abortError()
+    const ended = (): boolean => init.signal?.aborted === true || init.mayAsk?.() === false
+    if (ended()) throw abortError()
     if (init.auth) headers.authorization = await authorization(url, init.method)
 
-    if (init.signal?.aborted) throw abortError()
+    if (ended()) throw abortError()
     const timeout = new AbortController()
     const onOuterAbort = (): void => timeout.abort()
     init.signal?.addEventListener('abort', onOuterAbort, { once: true })
     const timer = setTimeout(() => timeout.abort(), REQUEST_TIMEOUT_MS)
 
     let res: Response
+    init.onSent?.()
     try {
       res = await doFetch(url, {
         method: init.method,
@@ -836,6 +877,23 @@ export function createHosaka(opts: HosakaClientOptions): HosakaClient {
     return data as T
   }
 
+  /**
+   * A signed request that buys nothing by itself (a read, a claim, a /start, an invoice): when HOSAKA already had it and
+   * its answer was lost (alreadyHeard), asked again under a fresh signature, as often as any lost answer is.
+   */
+  const signed = async <T>(path: string, init: Omit<RequestInit, 'auth'>): Promise<T> => {
+    for (const delay of lostAnswerDelays) {
+      try {
+        return await request<T>(path, { ...init, auth: true })
+      } catch (err) {
+        if (!(err instanceof HosakaError && err.alreadyHeard)) throw err
+      }
+      await sleep(delay, init.signal)
+      if (init.signal?.aborted) throw abortError()
+    }
+    return request<T>(path, { ...init, auth: true })
+  }
+
   const wanted = (wants?: HopWants): Record<string, unknown> => (wants?.destinationKeys ? { destination_keys: true } : {})
 
   /**
@@ -845,8 +903,6 @@ export function createHosaka(opts: HosakaClientOptions): HosakaClient {
    * again on its own. Never remembered as a yes: see providerHonorsKeysNow.
    */
   let lastAnswerEchoed: boolean | null = null
-  const lostAnswerDelays = opts.lostAnswerDelaysMs ?? LOST_ANSWER_DELAYS_MS
-
   /**
    * Does the provider say, right now, that it honors keys? Read fresh before
    * every automatic retry rather than remembered from when the tab opened, so
@@ -882,8 +938,15 @@ export function createHosaka(opts: HosakaClientOptions): HosakaClient {
    * included. `identity` names the job for its key when that is not the body
    * itself (a region key is its cube, whichever point inside was asked about).
    */
-  const submitPriced = async (action: HosakaAction, body: Record<string, unknown>, signal?: AbortSignal, identity?: Record<string, unknown>): Promise<HosakaJob> => {
+  const submitPriced = async (action: HosakaAction, body: Record<string, unknown>, signal?: AbortSignal, identity?: Record<string, unknown>, onSent?: () => void, mayAsk?: () => boolean): Promise<HosakaJob> => {
     const key = idempotencyKeyFor(action, identity ?? body)
+    // Once an answer was lost, or a 409 named a job, HOSAKA may hold this order, whatever the next try fails with.
+    let mayBeOut = false
+    let honored = false
+    const failed = (err: unknown): unknown => {
+      if (mayBeOut && err instanceof HosakaError && err.code !== 'aborted') err.orderOut = honored ? 'repeat' : 'unsure'
+      return err
+    }
     /**
      * The job a 409 names: its key already holds a job made from a different
      * request (the cube setting changed since it was sent). Followed, never
@@ -897,17 +960,18 @@ export function createHosaka(opts: HosakaClientOptions): HosakaClient {
       const id = typeof d?.existing_job_id === 'string' ? d.existing_job_id : null
       const token = typeof d?.existing_poll_token === 'string' ? d.existing_poll_token : null
       if (!id || !token) return null
-      const job = await request<HosakaJob>(`/api/v1/jobs/${id}/start`, { method: 'POST', auth: true, signal })
+      const job = await signed<HosakaJob>(`/api/v1/jobs/${id}/start`, { method: 'POST', signal, mayAsk })
       return { ...job, id, poll_token: token, idempotent_replay: true, followed_existing: true }
     }
     const once = async (): Promise<HosakaJob> => {
       try {
-        const job = await request<HosakaJob>(`/api/v1/${action}`, { method: 'POST', auth: true, body: { ...body, idempotency_key: key }, signal })
+        const job = await request<HosakaJob>(`/api/v1/${action}`, { method: 'POST', auth: true, body: { ...body, idempotency_key: key }, signal, onSent, mayAsk })
         lastAnswerEchoed = job !== null && typeof job === 'object' && job.idempotency_key === key
         return job
       } catch (err) {
         if (err instanceof HosakaError && err.status === 409 && err.code === 'idempotency_key_reused') {
           lastAnswerEchoed = true // only a server that keeps keys answers this
+          mayBeOut = honored = true
           const followed = await followExisting(err)
           if (followed) return followed
         }
@@ -918,32 +982,33 @@ export function createHosaka(opts: HosakaClientOptions): HosakaClient {
     try {
       return await once()
     } catch (err) {
-      if (!(err instanceof HosakaError && err.answerLost)) throw err
+      if (!(err instanceof HosakaError && err.answerLost)) throw failed(err)
       lost = err
+      mayBeOut = true
     }
     for (const delay of lostAnswerDelays) {
       if (lastAnswerEchoed === false) break
       await sleep(delay, signal)
       if (signal?.aborted) throw abortError()
       const honors = await providerHonorsKeysNow(signal)
+      honored = honors === 'yes'
       if (honors === 'no') break
       if (honors === 'unknown') continue
       if (signal?.aborted) throw abortError()
       try {
         return await once()
       } catch (err) {
-        if (!(err instanceof HosakaError && err.answerLost)) throw err
+        if (!(err instanceof HosakaError && err.answerLost)) throw failed(err)
         lost = err
       }
     }
-    throw lost
+    throw failed(lost)
   }
 
   const submit = (action: HosakaAction, v1: HosakaCoord, v2: HosakaCoord, previousEventId: string, signal?: AbortSignal, wants?: HopWants): Promise<HosakaJob> =>
     submitPriced(action, moveBody(v1, v2, previousEventId, wants), signal, moveIdentity(v1, v2, previousEventId))
 
-  const claimDeposit = (depositId: string, signal?: AbortSignal): Promise<HosakaDeposit> =>
-    request<HosakaDeposit>(`/api/v1/deposit/${depositId}/claim`, { method: 'POST', auth: true, signal })
+  const claimPath = (depositId: string): string => `/api/v1/deposit/${depositId}/claim`
 
   const getJob = (jobId: string, pollToken: string, signal?: AbortSignal): Promise<HosakaJob> =>
     request<HosakaJob>(`/api/v1/jobs/${jobId}`, { method: 'GET', headers: { 'X-Job-Token': pollToken }, signal })
@@ -959,14 +1024,15 @@ export function createHosaka(opts: HosakaClientOptions): HosakaClient {
     submitRegionKey: (at, height, signal) => submitPriced('region_key', regionKeyBody(at, height), signal, regionKeyIdentity(at, height)),
     rideQuote: (fromHeight, toHeight, signal) =>
       request<HosakaRideQuote>('/api/v1/ride/quote', { method: 'POST', body: { from_height: fromHeight, to_height: toHeight }, signal }),
-    submitRide: (previousEventId, fromHeight, toHeight, signal) => submitPriced('ride', rideBody(previousEventId, fromHeight, toHeight), signal),
+    submitRide: (previousEventId, fromHeight, toHeight, signal, onSent, mayAsk) => submitPriced('ride', rideBody(previousEventId, fromHeight, toHeight), signal, undefined, onSent, mayAsk),
     getJob,
-    startJob: (jobId, signal) => request<HosakaJob>(`/api/v1/jobs/${jobId}/start`, { method: 'POST', auth: true, signal }),
-    claimDeposit,
-    balance: (signal) => request<HosakaBalance>('/api/v1/balance', { method: 'GET', auth: true, signal }),
-    listJobs: (signal) => request<{ jobs: HosakaJob[]; count?: number }>('/api/v1/jobs', { method: 'GET', auth: true, signal }),
+    startJob: (jobId, signal) => signed<HosakaJob>(`/api/v1/jobs/${jobId}/start`, { method: 'POST', signal }),
+    claimDeposit: (depositId, signal, mayAsk) => signed<HosakaDeposit>(claimPath(depositId), { method: 'POST', signal, mayAsk }),
+    listDeposits: (mayAsk) => signed<{ deposits: HosakaDeposit[]; count?: number }>('/api/v1/deposits', { method: 'GET', mayAsk }),
+    balance: (signal) => signed<HosakaBalance>('/api/v1/balance', { method: 'GET', signal }),
+    listJobs: (signal) => signed<{ jobs: HosakaJob[]; count?: number }>('/api/v1/jobs', { method: 'GET', signal }),
     deposit: (amountMsats, signal) =>
-      request<HosakaDeposit>('/api/v1/deposit', { method: 'POST', auth: true, body: { amount_msats: amountMsats }, signal }),
+      signed<HosakaDeposit>('/api/v1/deposit', { method: 'POST', body: { amount_msats: amountMsats }, signal }),
 
     waitForDeposit: async (depositId, o = {}) => {
       const waker = o.waker ?? createWaker()
@@ -977,7 +1043,7 @@ export function createHosaka(opts: HosakaClientOptions): HosakaClient {
       for (;;) {
         if (o.signal?.aborted) throw abortError()
         try {
-          last = await guarded(claimDeposit(depositId, o.signal))
+          last = await guarded(request<HosakaDeposit>(claimPath(depositId), { method: 'POST', auth: true, signal: o.signal }))
           failures = 0
           o.onPoll?.(last)
           if (last.status === 'settled' || last.status === 'expired') return last
@@ -989,9 +1055,9 @@ export function createHosaka(opts: HosakaClientOptions): HosakaClient {
           if (!(err instanceof HosakaError && err.transient) || ++failures >= POLL_FAILURE_LIMIT + 2) throw err
         }
         if (Date.now() > deadline) {
-          // The server never flipped it; treat the invoice as gone.
-          return last ? { ...last, status: 'expired' } : new Promise<HosakaDeposit>((_, reject) =>
-            reject(new HosakaError(0, 'invoice_expired', 'the invoice expired before HOSAKA could be asked about it')))
+          // Over by this device's clock, which may be wrong: HOSAKA's own last word is what is handed back.
+          if (last) return last
+          throw new HosakaError(0, 'invoice_expired', 'the invoice expired before HOSAKA could be asked about it')
         }
         await waker.wait(interval, o.signal)
       }

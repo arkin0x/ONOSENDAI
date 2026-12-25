@@ -38,8 +38,11 @@ import { ShardOfferLine } from '../ShardOfferChip'
 import { openOfferedByKey } from '../blueprintUnlockKey'
 import { clearSpriteOffer, closeSpriteCard, installSpriteOfferTaps, offerSprite, openOfferedSprite, openSpriteCard, openSpriteOfferByKey, spritesListed, useSpriteCard, useSpriteOffer, type SpriteOffer } from '../spriteOffer'
 import { SpriteOfferChip, useSpriteOfferWatch } from '../SpriteOfferChip'
-import { awayWords, SPRITE_INTRO, SpriteCardView, SpriteModal, spriteViewScale } from '../SpriteModal'
-import { spriteCss, spriteSideName } from '../spriteLook'
+import { awayWords, SPRITE_INTRO, SpriteCardView, SpriteModal, spriteViewScale, TrailCardView } from '../SpriteModal'
+import { spriteCss, spriteSideName, stirColourWords, stirCss } from '../spriteLook'
+import { STIR_COLOURS, stirColourOf } from '../../lib/sprites/stirring'
+import { trailSpecimenOf } from '../../lib/sprites/trailFollower'
+import { TRAIL_SEEN_ID } from '../../lib/sprites/constants'
 import { spriteDetail, spriteDetailNow, spriteFamilyName, spriteOfId } from '../../lib/sprites'
 import { hash, MOVERS, spriteVectors as V, time } from '../../lib/sprites/__tests__/spritesFixture'
 import { escapeTop, modalUp, pointerEscapeOpen, registerEscape, topEscape } from '../../hooks/useEscape'
@@ -298,17 +301,17 @@ describe('the card', () => {
     const m = await mount(createElement(SpriteCardView, { detail: d, yourPlane: 0, onClose: () => {}, onView: () => {} }))
     const dialog = m.all().find((h) => h.props.role === 'dialog')!
     expect(dialog.props['aria-modal']).toBe('true')
-    expect(dialog.props['aria-label']).toBe('Sprite: Drifter')
+    expect(dialog.props['aria-label']).toBe('Sprite: Wire jelly')
     // The shared close, and the house chamfer on the card.
     expect(m.all().some((h) => h.props.className === 'modal-close')).toBe(true)
     expect(String(m.all().find((h) => String(h.props.className ?? '').includes('spritecard'))!.props.className)).toContain('chamfered')
-    expect(textOf(m.all().find((h) => h.type === 'h2')!)).toBe('Drifter')
+    expect(textOf(m.all().find((h) => h.type === 'h2')!)).toBe('Wire jelly')
     expect(textOf(m.all().find((h) => h.props.className === 'spritecard__intro')!)).toBe(SPRITE_INTRO)
     expect(SPRITE_INTRO).toMatch(/wildlife of cyberspace/)
     expect(SPRITE_INTRO).toMatch(/terrain and the Bitcoin chain/)
 
     expect(rowsOf(m.all(), 'spritecard__rows')).toEqual({
-      Kind: 'Drifter, class 3 homebody',
+      Kind: 'Wire jelly, class 3 homebody',
       Range: '8 gibsons wide, 1 cube',
       Lights: '8, size 3 of 255',
       Color: 'Pale, from ordinary ground',
@@ -348,6 +351,82 @@ describe('the card', () => {
     await m.unmount()
   })
 
+  it('shows a picture of the sprite in its head, in the CODEX\'s fixed frame, in place of a plain dot', async () => {
+    const d = spriteDetail(DRIFTER, you, ctx)!
+    const m = await mount(createElement(SpriteCardView, { detail: d, yourPlane: 0, onClose: () => {}, onView: () => {} }))
+    const pic = m.all().find((h) => h.props.className === 'spritecard__pic')!
+    expect(pic).toBeDefined()
+    expect(m.all().some((h) => String(h.props.className ?? '').includes('spritedot--big'))).toBe(false)
+    // The CODEX's own picture: its chamfered frame, its sprite's colour, its lights while no still is drawn.
+    expect(String((pic.children as Host[])[0].props.className)).toContain('codex-frame')
+    expect(m.all().some((h) => String(h.props.className ?? '').startsWith('codex-art codex-art--sprite'))).toBe(true)
+  })
+
+  it('a Stirring\'s card names its kind and its family, as the others do, with a picture of its lights', async () => {
+    const m = await mount(createElement(TrailCardView, { stir: { colour: 'white', own: false }, onClose: () => {} }))
+    expect(m.all().find((h) => h.props.role === 'dialog')!.props['aria-label']).toBe('Sprite: Stirring')
+    expect(textOf(m.all().find((h) => h.type === 'h2')!)).toBe('Stirring')
+    expect(textOf(m.all().find((h) => h.props.className === 'spritecard__badge')!)).toBe('SPRITE')
+    expect(rowsOf(m.all(), 'spritecard__rows')).toEqual({ Kind: 'Stirring', Color: 'White · the most common', Family: 'Trail follower', Where: 'Routes several people travel', Stays: 'A day after the hops' })
+    const intros = m.all().filter((h) => h.props.className === 'spritecard__intro').map((h) => textOf(h))
+    expect(intros).toHaveLength(1)
+    expect(intros[0]).toMatch(/small swarm of lights that crawls along a route/)
+    expect(intros[0]).toMatch(/colour is its own: white is the most common, and rarer colours turn up less often/)
+    expect(intros[0]).toMatch(/where several other people have travelled in the last day/)
+    expect(intros[0]).toMatch(/now and then one follows your own trail/)
+    // Never "only" other people's routes: one may follow your own trail.
+    expect(intros[0]).not.toMatch(/\bonly\b/)
+    expect(intros[0]).not.toMatch(/heard of other hops/)
+    expect(intros[0]).not.toMatch(/Lifeship/i)
+    // Its picture: a cluster of its lit gibsons.
+    const pic = m.all().find((h) => h.props.className === 'spritecard__pic')!
+    expect(m.all().filter((h) => h.props.className === 'codex-sprite__light').length).toBeGreaterThan(5)
+    expect(pic).toBeDefined()
+  })
+
+  it('a Stirring\'s card is drawn in its own colour, with how common that is from the real odds', async () => {
+    const want: Record<string, string> = {
+      white: 'White · the most common',
+      cyan: 'Blue · uncommon, about 1 in 4',
+      violet: 'Violet · rare, about 1 in 8',
+      magenta: 'Magenta · rare, about 1 in 13',
+      gold: 'Gold · very rare, about 1 in 26',
+      green: 'Green · the rarest, about 1 in 128',
+    }
+    for (const c of STIR_COLOURS) {
+      expect(stirColourWords(c.id)).toBe(want[c.id])
+      // The odds said are the table's own.
+      expect(want[c.id].endsWith('most common') || want[c.id].endsWith(`1 in ${Math.round(256 / c.share)}`)).toBe(true)
+      const m = await mount(createElement(TrailCardView, { stir: { colour: c.id, own: false }, onClose: () => {} }))
+      expect(rowsOf(m.all(), 'spritecard__rows').Color).toBe(want[c.id])
+      const art = m.all().find((h) => String(h.props.className ?? '').startsWith('codex-art codex-art--sprite'))!
+      expect(art.props['data-colour']).toBe(stirCss(trailSpecimenOf(c.id).digest[30]))
+      expect(stirColourOf(trailSpecimenOf(c.id).digest[30]).id).toBe(c.id)
+    }
+  })
+
+  it('a Stirring that follows your own trail says so on its card', async () => {
+    const m = await mount(createElement(TrailCardView, { stir: { colour: 'cyan', own: true }, onClose: () => {} }))
+    const intros = m.all().filter((h) => h.props.className === 'spritecard__intro').map((h) => textOf(h))
+    expect(intros[1]).toBe('This one follows your own trail.')
+    expect(rowsOf(m.all(), 'spritecard__rows').Where).toBe('Your own trail')
+  })
+
+  it('a tapped Stirring\'s colour goes from its offer to its card', () => {
+    offerSprite({ id: TRAIL_SEEN_ID, family: 'trail', kindId: 'lifeship', side: 'pale', hardness: 6, hue: 0, stir: { colour: 'gold', own: false } })
+    expect(useSpriteOffer.getState().offer?.stir).toEqual({ colour: 'gold', own: false })
+    // Another Stirring, another colour: offered in its place, though the kind's id is the same.
+    offerSprite({ id: TRAIL_SEEN_ID, family: 'trail', kindId: 'lifeship', side: 'pale', hardness: 6, hue: 0, stir: { colour: 'cyan', own: true } })
+    expect(useSpriteOffer.getState().offer?.stir).toEqual({ colour: 'cyan', own: true })
+    openOfferedSprite()
+    expect(useSpriteCard.getState()).toMatchObject({ id: TRAIL_SEEN_ID, stir: { colour: 'cyan', own: true } })
+    closeSpriteCard()
+    // From a list (the CODEX): no colour of its own.
+    openSpriteCard(TRAIL_SEEN_ID)
+    expect(useSpriteCard.getState().stir).toBeUndefined()
+    closeSpriteCard()
+  })
+
   it('every vector sprite: its kind, range, colour and ground as the engine has them; no long dash anywhere', async () => {
     for (const v of MOVERS as typeof V.sprites) {
       const d = spriteDetail(v.id, null, { ...ctx, wallMs: v.positions[0].t_ms })!
@@ -369,7 +448,7 @@ describe('the card', () => {
     const d = spriteDetail(v.id, null, { ...ctx, wallMs: v.positions[1].t_ms })!
     const m = await mount(createElement(SpriteCardView, { detail: d, yourPlane: 0, onClose: () => {}, onView: () => {} }))
     const rows = rowsOf(m.all(), 'spritecard__rows')
-    expect(rows.Kind).toBe('Drifter, class 12 far ranger')
+    expect(rows.Kind).toBe('Dart, class 12 far ranger')
     expect(rows.Range).toBe('4,096 gibsons wide, 128 chunks')
     const words = textOf(m.all().find((h) => h.type === 'details')!)
     expect(words).toContain('one of 48 that run through all of cyberspace')
@@ -398,6 +477,30 @@ describe('the card', () => {
     ;(m.all().find((h) => h.props.role === 'dialog')!.props.onPointerDown as () => void)()
     expect(onClose).toHaveBeenCalledTimes(2)
     await m.unmount()
+  })
+
+  it('ROUTE beside the VIEWs: a press asks for the route; with nowhere known yet it waits as VIEW SPRITE does', async () => {
+    const d = spriteDetail(DRIFTER, you, ctx)!
+    const onRoute = vi.fn()
+    const m = await mount(createElement(SpriteCardView, { detail: d, yourPlane: 0, onClose: () => {}, onView: () => {}, onRoute }))
+    const route = m.buttons('ROUTE')
+    expect(route.map(textOf)).toEqual(['ROUTE'])
+    expect(route[0].props.disabled).toBe(false)
+    ;(route[0].props.onClick as () => void)()
+    expect(onRoute).toHaveBeenCalledTimes(1)
+    await m.unmount()
+    const unknown = await mount(createElement(SpriteCardView, { detail: spriteDetail(DRIFTER, you, { ...ctx, clock: null })!, yourPlane: 0, onClose: () => {}, onView: () => {}, onRoute }))
+    expect(unknown.buttons('ROUTE')[0].props.disabled).toBe(true)
+    await unknown.unmount()
+  })
+
+  it("ROUTE on every sprite's card, a swarm's and a wall dweller's too (owner: ROUTE for all sprites)", async () => {
+    const d = spriteDetail(DRIFTER, you, ctx)!
+    for (const detail of [{ ...d, landfall: { height: 900_000, state: 'here' as const } }, { ...d, wall: { axis: 0, height: 40 } }]) {
+      const m = await mount(createElement(SpriteCardView, { detail, yourPlane: 0, onClose: () => {}, onView: () => {}, onRoute: () => {} }))
+      expect(m.buttons('ROUTE').length).toBe(1)
+      await m.unmount()
+    }
   })
 
   it('with no block known yet it says so in place, every row still there, and VIEW SPRITE waits', async () => {

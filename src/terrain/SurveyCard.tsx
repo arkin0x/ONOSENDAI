@@ -23,7 +23,7 @@
  * Live (owner, 2026-11-28: "can we make the card live update how many of the
  * blocks in the chunk you've mined and how many are left total?"): while it is
  * open it counts again whenever the chunk changes, at most four times a second
- * (surveyCard.ts watchCard). The numbers sit in fixed columns in tabular
+ * (surveyCardState.ts watchCard). The numbers sit in fixed columns in tabular
  * figures, and a kind mined out stays on the list at 0 until the card closes,
  * so nothing on it moves.
  *
@@ -58,7 +58,7 @@ import { Stacked, useModalStack } from '../hud/modalStack'
 import { useTerrain } from '../store/useTerrain'
 import { blockKind } from '../lib/terrain/blocks'
 import { coreLayers, coreSliceAt, hardnessLine, hardnessScale, type CardRow, type SurveyCardData } from '../lib/terrain/assay'
-import { cardFor, closeSurveyCard, stampDate, useSurveyCard, watchCard, type CardFor } from './surveyCard'
+import { cardFor, closeSurveyCard, stampDate, useSurveyCard, watchCard, type CardFor } from './surveyCardState'
 import { Swatch } from './Swatch'
 import { chunkHere, leaveStay, stayIn, useChunkStay, useStayKey } from './chunkStay'
 import { useTutorial } from '../store/useTutorial'

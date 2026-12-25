@@ -6,13 +6,17 @@
  * the menu's third button or one of its tiles (BlueprintsGrid) on that tab.
  *
  * Tabs, as the design page has them (FEED comes later):
- * - CREATED: the blueprints you made. The picture shows the whole arrangement;
+ * - TOOLS, MATERIALS, SHARDS: the blueprints you obtained, by what they make (gameCard.ts makesOf): the game's own are
+ *   tools and materials, every player's is a shard's (owner, 2026-12-23: "I want the new tabs to be thus: Tools,
+ *   materials, shards, obtained, my designs (created), built").
+ * - OBTAINED: all of them, the game's own and those you found, in the world, a chest or behind a door.
+ * - MY DESIGNS: the blueprints you made. The picture shows the whole arrangement;
  *   EXAMINE opens on what a finder gets, with a switch to every block.
- * - OBTAINED: the blueprints you found, in the world, a chest or behind a door.
- *   (Owner, 2026-12-10: "MINE > CREATED / HELD > OBTAINED". The ids stay 'mine' and 'held'.)
+ *   (The ids stay 'held' and 'mine'.)
  * - BUILT: prizes from your smashes still waiting to be taken, each with
  *   TAKE, then the blueprints you have built and how many times.
- * - ARCHIVED, once something is filed away: UNARCHIVE brings it back, and
+ * - ARCHIVED, once something is filed away, at the left of the line under the tabs, so the tabs stay two rows of three
+ *   on a phone and nothing moves as it comes and goes: UNARCHIVE brings it back, and
  *   DELETE, red, deletes it (owner, 2026-12-03: "a proper way to delete a
  *   blueprint out of the archive"). DELETE is only ever on an ARCHIVED row
  *   and asks first: a confirmation naming the blueprint and saying what is
@@ -31,11 +35,13 @@
  *
  * Each row: the 80px chamfered smoke model, the title, who made it and who
  * left it there, its three settings in one short line, and its actions:
- * EXAMINE, PUT IN A CHEST and ARCHIVE (archived: EXAMINE, UNARCHIVE and
- * DELETE). On a wide screen they sit on the row
- * itself; on a phone (under 520px) one ACTIONS button opens them under the
- * row (InventoryPanel useRowActions: one row's actions open at a time across
- * ITEMS). Never both. A tap on the row picks it for the bag's EQUIP and
+ * EXAMINE, PIN, CHEST (put a copy in a new chest) and ARCHIVE (archived:
+ * EXAMINE, UNARCHIVE and DELETE; the game's own has no CHEST or DELETE). Only
+ * what the card can do, always shown, never behind a button (owner,
+ * 2026-12-25: "the ACTIONS button on blueprints. i dont like it. id rather
+ * have proper buttons always shown for what is available. i like the buttons
+ * on saved chunks and places"): SAVED's own buttons (hud/ui/ActButton.tsx),
+ * equally wide in one line under the row. A tap on the row picks it for the bag's EQUIP and
  * PLACE, or equips it straight into the slot the bag was opened for
  * (terrain/bagPlace.ts useBagRow); the game's own is never placed.
  *
@@ -45,27 +51,26 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
-import { Archive, Hammer, PackageCheck, Pin, PinOff, Rocket, DraftingCompass, Sparkles, Trash2, Undo2 } from 'lucide-react'
+import { Archive, ArchiveRestore, Hammer, PackageCheck, PackagePlus, Pin, PinOff, Rocket, DraftingCompass, ScanSearch, Sparkles, Trash2, Undo2 } from 'lucide-react'
+import { isShipPrize } from '../../lib/ships/shipDef'
 import { fromPayload } from 'sno-core/shards'
 import { useProfile } from '../../hooks/useProfile'
 import { keepOwnTable } from '../../lib/carried'
-import { nameLabel } from '../../lib/nameLabel'
 import { formatAgo, formatStamp } from '../../lib/time'
 import { blueprintSeenAs, isNewBlueprint } from '../../lib/itemsSeen'
 import type { BlueprintCard, ToyRow } from '../../lib/blueprint/blueprintDb'
-import {
-  cellsFromBytes, finderView, fromBase64, fullView, readRecord,
-  type FinderView, type RecordView,
-} from '../../lib/blueprint/format'
 import { takeToy } from '../../lib/blueprint/smashRun'
-import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, isGameCard, isAuroraPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPrize, toolWhat, toolsFirst } from '../../lib/blueprint/gameCard'
+import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, isGameCard, makesOf, isAuroraPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPlusPrize, isQuarryPrize, isSalvagePrize, isVoidsirenPrize, toolWhat, toolsFirst } from '../../lib/blueprint/gameCard'
 import { flareModel } from '../../lib/flare/flareModel'
 import { quarryModelNow, useQuarryModel } from '../../lib/blueprint/quarryModel'
 import { podModelNow, usePodModel } from '../../lib/blueprint/podModel'
+import { usePrizeTurn } from '../../lib/blueprint/prizeTurn'
+import { salvageArt } from '../../terrain/salvageArt'
+import voidsirenIcon from '../../assets/voidsiren.png'
 import { auroraModelNow, useAuroraModel } from '../../lib/aurora/auroraModel'
-import { ITEM_ORANGE, isItemBlueprint } from '../../lib/blueprint/itemMark'
+import { BLUEPRINT_MARKS, blueprintMark, type BlueprintMark } from '../../lib/blueprint/itemMark'
 import type { HeldEntry } from '../../lib/terrain/hotbarSlots'
-import { useBagOpen } from '../../terrain/bagOpen'
+import { useBagOpen, type BlueprintsList } from '../../terrain/bagOpen'
 import { BAG_ARCHIVED, putBlueprintInChestFromBag, useBagRow, useRowGrab } from '../../terrain/bagPlace'
 import { BagPick } from '../../terrain/BagPick'
 import { ChipTabs, type ChipTab } from '../ui/ChipTabs'
@@ -76,12 +81,19 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { useItemsSeen } from '../../store/useItemsSeen'
 import { ItemThumb } from '../ItemThumb'
 import { Swatch } from '../../terrain/Swatch'
-import { NewChip, useOpenActions, useRowActions } from '../InventoryPanel'
+import { CardPrizeCorner } from '../../terrain/PrizeIcon'
+import { NewChip } from '../InventoryPanel'
+import { ActButton } from '../ui/ActButton'
 import { Chamfer, THUMB_PX } from '../ui/Chamfer'
 import { BlueprintModel } from './BlueprintModel'
 import { BlueprintGrid, BlueprintKind } from '../ItemRows'
-import { ExamineSheet, constructionWords, materialsWords, prizeShort, type KeptScroll } from './ExamineSheet'
+import { constructionWords, materialsWords, prizeShort, type KeptScroll } from './ExamineSheet'
+import { Examine } from './ExamineSteps'
+import { cardViews, makerLabel, useCardSheet, type CardViews } from './cardSheet'
+import { GameMark } from './GameMark'
 import { pinBlueprint, unpinBlueprint, usePinnedBlueprint } from '../../store/pinnedBlueprint'
+
+export { GAME_MAKER_NAME, cardViews, makerView, type CardViews } from './cardSheet'
 
 /** Why the game's own blueprint is not placed, in the bag's line (its row says the whole of it). */
 const BAG_GAME_CARD = "Everyone has this one: it isn't placed."
@@ -94,38 +106,7 @@ export const NO_MINE = 'None of your own yet. Make one in BUILD with the BLUEPRI
 export const NO_HELD = 'None found yet. Blueprints wait in the world, in chests and behind doors.'
 export const NO_BUILT = 'Nothing built yet. Build a blueprint and smash it.'
 
-export type BlueprintsTab = 'mine' | 'held' | 'built' | 'archived'
-
-/** A card read for drawing: its record, what a finder sees, and for its maker the whole arrangement. */
-export interface CardViews {
-  record: RecordView
-  finder: FinderView
-  /** The maker's own view, every block shown; null for a card you found. */
-  full: FinderView | null
-}
-
-/** The whole arrangement from the maker's secret, or null when there is none or it does not fit its box. */
-export function makerView(secret: BlueprintCard['secret']): FinderView | null {
-  if (!secret) return null
-  const bytes = fromBase64(secret.cells)
-  if (!bytes) return null
-  const cells = cellsFromBytes(bytes)
-  const [x, y, z] = secret.size
-  if (cells.length !== x * y * z || !cells.some((id) => id > 0)) return null
-  return fullView({ size: [x, y, z], cells })
-}
-
-/** Each card's views, read once per card (a card changed is a new object, read again): the list and a hotbar slot share them. */
-const viewsKept = new WeakMap<BlueprintCard, CardViews | null>()
-
-/** A card as the rows, tiles and hotbar slots draw it, or null when its record does not read (it is then not listed). */
-export function cardViews(card: BlueprintCard): CardViews | null {
-  if (viewsKept.has(card)) return viewsKept.get(card)!
-  const record = readRecord(card.record)
-  const views = record ? { record, finder: finderView(record), full: card.source === 'made' ? makerView(card.secret) : null } : null
-  viewsKept.set(card, views)
-  return views
-}
+export type BlueprintsTab = BlueprintsList
 
 /**
  * A card's summary as a finder sees it, in the sheet's words and order:
@@ -148,19 +129,21 @@ export function settingsLine(v: Pick<CardViews, 'record' | 'finder'>, game = fal
   return settingsParts(v, game, gamePrize, requires).map(([k, w]) => `${k} ${w}`).join(' · ')
 }
 
-/** Which tab a card is listed under. */
-export function tabOf(card: Pick<BlueprintCard, 'source' | 'archived'>): BlueprintsTab {
+/** Which tab a card is looked for under: an obtained one by what it makes, or OBTAINED, which has them all, where that is not known. */
+export function tabOf(card: Pick<BlueprintCard, 'source' | 'archived' | 'rowKey' | 'record'>): BlueprintsTab {
   if (card.archived) return 'archived'
-  return card.source === 'made' ? 'mine' : 'held'
+  return card.source === 'made' ? 'mine' : makesOf(card) ?? 'held'
 }
 
-/** How the game is named as a blueprint's maker. */
-export const GAME_MAKER_NAME = 'ONOSENDAI'
-
-/** A maker's name as words: the game, "you", their display name, or a short npub. */
-function makerLabel(pubkey: string, me: string, name: string | null | undefined): string {
-  return pubkey === GAME_MAKER ? GAME_MAKER_NAME : nameLabel(pubkey, me, name ?? undefined)
-}
+/** The tabs in their order (owner, 2026-12-23), and what each says when it is empty. BUILT has its own words. */
+const LISTS: ReadonlyArray<{ id: Exclude<BlueprintsTab, 'archived'>; label: string; none: string }> = [
+  { id: 'tools', label: 'TOOLS', none: NO_BLUEPRINTS },
+  { id: 'materials', label: 'MATERIALS', none: NO_BLUEPRINTS },
+  { id: 'shards', label: 'SHARDS', none: NO_HELD },
+  { id: 'held', label: 'OBTAINED', none: NO_HELD },
+  { id: 'mine', label: 'MY DESIGNS', none: NO_MINE },
+  { id: 'built', label: 'BUILT', none: NO_BUILT },
+]
 
 /** A person's name over a blueprint: ONOSENDAI for the game's own (no profile is looked up), "you", their display name, or a short npub. */
 export function Who({ pubkey }: { pubkey: string }): JSX.Element {
@@ -169,78 +152,40 @@ export function Who({ pubkey }: { pubkey: string }): JSX.Element {
   return <>{makerLabel(pubkey, me, profile?.name)}</>
 }
 
+/** Who made a blueprint: the game's logo on its own cards, "by" and the name in words on everyone else's (GameMark). */
+export function ByMaker({ pubkey }: { pubkey: string }): JSX.Element {
+  return pubkey === GAME_MAKER ? <GameMark /> : <>by <Who pubkey={pubkey} /></>
+}
+
 /**
- * The orange mark of an item blueprint (lib/blueprint/itemMark): a small
- * chamfered tab with a hammer in the picture's top right corner, inside the
- * Chamfer. Its picture's outline turns orange by `itemChamfer`.
+ * The mark of a blueprint that makes a tool or a material (lib/blueprint/itemMark BLUEPRINT_MARKS): a small chamfered
+ * tab with its icon in the picture's top right corner, inside the Chamfer: an orange hammer, or a material's own.
+ * Its picture's outline takes the same colour by `itemChamfer`.
  */
-export function ItemTab(): JSX.Element {
-  return <span className="bp-item-tab" aria-hidden="true"><Hammer size={11} strokeWidth={2.5} /></span>
+export function ItemTab({ mark }: { mark: BlueprintMark | null }): JSX.Element | null {
+  if (!mark) return null
+  const { Icon } = BLUEPRINT_MARKS[mark]
+  return <span className="bp-item-tab" aria-hidden="true"><Icon size={11} strokeWidth={2.5} /></span>
 }
 
-/** The Chamfer class and style for a blueprint's picture: orange outline for an item blueprint. */
-export function itemChamfer(card: Pick<BlueprintCard, 'prizeKind' | 'source'>, className = ''): { className: string; item: boolean } {
-  const item = isItemBlueprint(card)
-  return { className: `${className}${item ? ' bp-item' : ''}`.trim(), item }
+/** What a blueprint's picture and its row wear for its mark: the outline's class, the colour for the CSS, and how it is said. */
+export function itemChamfer(card: Pick<BlueprintCard, 'prizeKind' | 'source'>, className = ''): { className: string; mark: BlueprintMark | null; item: boolean; said: string; style: CSSProperties } {
+  const mark = blueprintMark(card)
+  return {
+    className: `${className}${mark ? ' bp-item' : ''}`.trim(), mark, item: mark === 'tool', said: mark ? `, ${BLUEPRINT_MARKS[mark].said}` : '',
+    style: { '--bp-mark': BLUEPRINT_MARKS[mark ?? 'tool'].color } as CSSProperties,
+  }
 }
 
-/** The orange the item mark draws in, for the CSS (lib/blueprint/itemMark ITEM_ORANGE). */
-export const ITEM_STYLE = { '--bp-item-orange': ITEM_ORANGE } as CSSProperties
-
-/** Below this width a row's actions fold behind one ACTIONS button. */
-export const NARROW_QUERY = '(max-width: 519.98px)'
 /** How long ARCHIVE's UNDO stays, in the row's place. */
 export const UNDO_MS = 6000
-
-function narrowNow(): boolean {
-  try { return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(NARROW_QUERY).matches } catch { return false }
-}
-
-/** Whether the screen is a phone's width, following it as it turns. */
-export function useNarrow(): boolean {
-  const [narrow, setNarrow] = useState(narrowNow)
-  useEffect(() => {
-    let mq: MediaQueryList | null = null
-    try { mq = typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(NARROW_QUERY) : null } catch { mq = null }
-    if (!mq) return
-    const on = (): void => setNarrow(mq?.matches ?? false)
-    on()
-    mq.addEventListener?.('change', on)
-    return () => mq?.removeEventListener?.('change', on)
-  }, [])
-  return narrow
-}
 
 /**
  * EXAMINE for a card held: what a finder gets, and for your own the switch to
  * every block. BLUEPRINTS' rows and the BLUEPRINT tool's first page open this.
  */
 export function BlueprintExamine({ card, views, onClose, keep }: { card: BlueprintCard; views: CardViews; onClose: () => void; keep?: KeptScroll }): JSX.Element {
-  const makerName = useProfile(card.record.pubkey === GAME_MAKER ? null : card.record.pubkey)?.name
-  const me = useCyberspace((s) => s.identity.pubkey)
-  const prize = views.record.sheet.prize
-  return (
-    <ExamineSheet
-      onClose={onClose}
-      keep={keep}
-      maker={views.full ? { view: views.full, prizeName: views.record.prizeName } : undefined}
-      bp={{
-        name: views.record.title,
-        maker: makerLabel(card.record.pubkey, me, makerName),
-        item: isItemBlueprint(card),
-        game: isGameCard(card),
-        gamePrize: isGameCard(card) ? gamePrizeName(card.record.id) : undefined,
-        requires: isGameCard(card) ? gameRequires(card.record.id) : undefined,
-        description: prize.text ?? '',
-        view: views.finder,
-        prize: { reveal: prize.reveal, text: prize.text, views: views.record.views, name: views.record.prizeName },
-        lock: views.record.sheet.lock,
-        height: views.record.sheet.height,
-        drawnAt: card.record.created_at,
-        revision: 1,
-      }}
-    />
-  )
+  return <Examine onClose={onClose} keep={keep} {...useCardSheet(card, views)} />
 }
 
 /** Where your own blueprint's record is, in the DELETE confirmation: on the relays, only here, or not known (sealed before this was kept). */
@@ -289,7 +234,7 @@ export function BlueprintDelete({ card, name, onDeleted }: { card: Pick<Blueprin
   }
   return (
     <>
-      <button className="chest__act chest__act--danger" onClick={ask} title="Delete it from this device. Asks first">DELETE</button>
+      <ActButton icon={Trash2} word="DELETE" row extra="saved-act--remove" onPress={ask} label={`Delete ${name}`} title="Delete it from this device. Asks first" />
       {refusal && <span className="held__refusal" role="status">{refusal}</span>}
       {confirming && (
         <ConfirmModal
@@ -319,8 +264,6 @@ function useFocused(focused: boolean): RefObject<HTMLLIElement> {
  * DELETE FOREVER, so the list can offer UNDO.
  */
 export function BlueprintRow({ card, views, fresh = false, focused = false, onArchive, onDelete }: { card: BlueprintCard; views: CardViews; fresh?: boolean; focused?: boolean; onArchive?: () => void; onDelete?: (removed: Removed) => void }): JSX.Element {
-  const narrow = useNarrow()
-  const actions = useRowActions(card.rowKey, views.record.title, narrow)
   const ref = useFocused(focused)
   const [examining, setExamining] = useState(false)
   const [refusal, setRefusal] = useState<string | null>(null)
@@ -334,49 +277,45 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
     if (typeof why === 'string' && why) setRefusal(why)
   }
   const archive = (on: boolean): void => {
-    actions.close()
     useBlueprints.getState().archive(card.rowKey, on)
     if (on) onArchive?.()
   }
   const game = isGameCard(card)
   // The one blueprint held to hand (store/pinnedBlueprint.ts): ` or the button left of BAG shows it. Never an archived one.
   const pinned = usePinnedBlueprint((s) => s.rowKey === card.rowKey) && !card.archived
-  const pin = (): void => { actions.close(); if (pinned) unpinBlueprint(); else pinBlueprint(card.rowKey) }
+  const pin = (): void => { if (pinned) unpinBlueprint(); else pinBlueprint(card.rowKey) }
   // What the bag's EQUIP and PLACE act on (terrain/BagPick.tsx): never an archived card, never the game's own.
   const slotEntry: HeldEntry | null = !card.archived && !game ? { kind: 'blueprint', id: card.rowKey, name } : null
   const bag = useBagRow('blueprints', card.rowKey, name, slotEntry, card.archived ? BAG_ARCHIVED : game ? BAG_GAME_CARD : undefined, focused)
   // Its picture is its drag handle onto the hotbar, by the row's own EQUIP and guards (terrain/bagPlace.ts useRowGrab).
   const grab = useRowGrab('blueprints', slotEntry, bag.tap)
   const thumb = itemChamfer(card, `bp-items__thumb ${grab.className}`)
+  // Only what this card can do, each on its own button, as many columns as buttons.
+  const count = 2 + (card.archived ? (game ? 0 : 1) : (game ? 1 : 2))
   const acts = (
     <>
-      <button className="chest__act" onClick={() => setExamining(true)} title="Every clue on one drafting sheet">EXAMINE</button>
-      {!card.archived && (
-        <button className={`chest__act bp-items__pin${pinned ? ' is-on' : ''}`} aria-pressed={pinned} onClick={pin} title={pinned ? 'Unpin it' : 'Pin it to hand (`)'}>
-          {pinned ? <PinOff size={12} strokeWidth={2.25} aria-hidden /> : <Pin size={12} strokeWidth={2.25} aria-hidden />}{pinned ? 'UNPIN' : 'PIN'}
-        </button>
-      )}
-      {/* The game's own is never placed: a plain line where PUT IN A CHEST would be. */}
-      {!card.archived && game && <span className="bp-items__gameline">{gameNoDeploy(card)}</span>}
-      {!card.archived && !game && <button className="chest__act" onClick={putInChest} title="Put a copy in a new chest of yours">PUT IN A CHEST</button>}
-      {/* The game's own is never deleted (it would only come back): a plain line says so where DELETE would be. */}
-      {card.archived && game && <span className="bp-items__gameline">{GAME_NOT_DELETED}</span>}
+      <ActButton icon={ScanSearch} word="EXAMINE" row onPress={() => setExamining(true)} label={`Examine ${name}`} title="Every clue on one drafting sheet" />
+      {!card.archived && <ActButton icon={pinned ? PinOff : Pin} word={pinned ? 'UNPIN' : 'PIN'} row on={pinned} onPress={pin} label={`${pinned ? 'Unpin' : 'Pin'} ${name}`} title={pinned ? 'Unpin it' : 'Pin it to hand (`)'} />}
+      {!card.archived && !game && <ActButton icon={PackagePlus} word="CHEST" row onPress={putInChest} label={`Put ${name} in a chest`} title="Put a copy in a new chest of yours" />}
       {card.archived
-        ? <button className="chest__act" onClick={() => archive(false)} title="Back to its list">UNARCHIVE</button>
-        : <button className="chest__act" onClick={() => archive(true)} title="File it away under ARCHIVED. UNDO brings it straight back">ARCHIVE</button>}
-      {card.archived && !game && <BlueprintDelete card={card} name={name} onDeleted={(r) => { actions.close(); onDelete?.(r) }} />}
+        ? <ActButton icon={ArchiveRestore} word="UNARCHIVE" row onPress={() => archive(false)} label={`Unarchive ${name}`} title="Back to its list" />
+        : <ActButton icon={Archive} word="ARCHIVE" row onPress={() => archive(true)} label={`Archive ${name}`} title="File it away under ARCHIVED. UNDO brings it straight back" />}
+      {card.archived && !game && <BlueprintDelete card={card} name={name} onDeleted={(r) => onDelete?.(r)} />}
     </>
   )
   return (
-    <li ref={ref} className={`secrets__row held__row held__row--loot bp-items__row bp-row${focused ? ' held__row--focus' : ''}${bag.picked ? ' is-picked' : ''}`} style={ITEM_STYLE} data-actions-row={card.rowKey} data-blueprint={card.rowKey} data-item={thumb.item || undefined} role="button" aria-pressed={bag.picked} tabIndex={0} onClick={bag.onClick} onKeyDown={bag.onKeyDown}>
+    <li ref={ref} className={`secrets__row held__row held__row--loot bp-items__row bp-row${focused ? ' held__row--focus' : ''}${bag.picked ? ' is-picked' : ''}`} style={thumb.style} data-actions-row={card.rowKey} data-blueprint={card.rowKey} data-item={thumb.item || undefined} data-mark={thumb.mark ?? undefined} role="button" aria-pressed={bag.picked} tabIndex={0} onClick={bag.onClick} onKeyDown={bag.onKeyDown}>
       <Chamfer className={thumb.className} decorative={false} {...grab.props}>
-        <BlueprintModel view={view} size={THUMB_PX} label={`${views.full ? `${name}: every block, as you made it` : `${name}: as a finder sees it`}${thumb.item ? ', an item blueprint' : ''}`} />
-        {thumb.item && <ItemTab />}
+        <BlueprintModel view={view} size={THUMB_PX} label={`${views.full ? `${name}: every block, as you made it` : `${name}: as a finder sees it`}${thumb.said}`} />
+        <ItemTab mark={thumb.mark} />
+        <CardPrizeCorner card={card} record={views.record} size={THUMB_PX} />
       </Chamfer>
       <span className="item__line held__line">
         <span className="item__name" title={name}>{name}</span>
+        {/* What its prize does, on the game's own, from the start and whole (owner, 2026-12-23: "we need to show that up front right away"). */}
+        {game && <span className="bp-items__what">{gameNoDeploy(card)}</span>}
         <span className="item__meta held__meta">
-          <span className="held__src"><BlueprintKind />{' · '}by <Who pubkey={card.record.pubkey} /></span>
+          <span className="held__src"><BlueprintKind />{' · '}<ByMaker pubkey={card.record.pubkey} /></span>
           <span className="held__age">{' · '}<span title={formatStamp(card.at)}>{formatAgo(card.at)}</span></span>
         </span>
         {/* On a line of its own, so neither name is cut to make room for the other. */}
@@ -393,12 +332,9 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
           {card.archived && <span className="item__chip item__chip--dim" title="Filed away under ARCHIVED">ARCHIVED</span>}
         </span>
       </span>
-      {narrow ? (
-        <>
-          <span className="held__acts">{actions.button}</span>
-          {actions.group(acts)}
-        </>
-      ) : <span className="held__acts bp-items__acts" role="group" aria-label={`Actions for ${name}`}>{acts}</span>}
+      <span className="saved-acts bp-acts" id={`bp-acts-${card.rowKey}`} style={{ '--bp-acts': count } as CSSProperties} role="group" aria-label={`Actions for ${name}`}>{acts}</span>
+      {/* The game's own is never deleted (it would only come back): a plain line says so where DELETE would be. */}
+      {card.archived && game && <span className="bp-items__gameline">{GAME_NOT_DELETED}</span>}
       {refusal && <span className="held__refusal" role="status">{refusal}</span>}
       {examining && <BlueprintExamine card={card} views={views} onClose={() => setExamining(false)} />}
       <BlueprintGrid />
@@ -409,6 +345,7 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
 /** A prize's model, when it is a shard. */
 function prizeModel(toy: ToyRow): ReturnType<typeof fromPayload> | null {
   if (isQuarryPrize(toy.prize)) return quarryModelNow()
+  if (isQuarryPlusPrize(toy.prize)) return quarryModelNow('rest', 'plus')
   if (isPodPrize(toy.prize)) return podModelNow()
   if (isAuroraPrize(toy.prize)) return auroraModelNow()
   if (isFlarePrize(toy.prize)) return flareModel(toy.prize.block)
@@ -421,22 +358,26 @@ function prizeModel(toy: ToyRow): ReturnType<typeof fromPayload> | null {
 export function PrizeRow({ toy }: { toy: ToyRow }): JSX.Element {
   // The Quarry Charge's model is read on first use: drawn once it is in (quarryModel.ts).
   const quarry = useQuarryModel(isQuarryPrize(toy.prize))
+  const quarryPlus = useQuarryModel(isQuarryPlusPrize(toy.prize), 'rest', 'plus')
   // The Swarm Pod's Hex Hive the same way (podModel.ts).
   const pod = usePodModel(isPodPrize(toy.prize))
   // And the Aurora's Sky Projector (lib/aurora/auroraModel.ts).
   const aurora = useAuroraModel(isAuroraPrize(toy.prize))
-  const shard = useMemo(() => prizeModel(toy), [toy, quarry, pod, aurora])
+  const own = useMemo(() => prizeModel(toy), [toy, quarry, quarryPlus, pod, aurora])
+  // The prizes made in code, and the Missile Battery's and the Compiler's own models (lib/blueprint/prizeTurn.ts).
+  const turned = usePrizeTurn(toy.prize)
+  const shard = own ?? turned
   const [refusal, setRefusal] = useState<string | null>(null)
   const tool = toy.prize.type !== 'sno'
   return (
     <li className="secrets__row held__row held__row--loot bp-items__row bp-items__row--prize" data-prize={toy.rowKey}>
       {shard
         ? <ItemThumb type="shard" shard={shard} />
-        : <Chamfer className="bp-items__thumb">{isBlockPrize(toy.prize) ? <Swatch id={toy.prize.block} size={44} /> : isAuroraPrize(toy.prize) ? <Sparkles className="bp-items__tool" size={34} strokeWidth={1.5} aria-hidden /> : isPodPrize(toy.prize) || isMissilePrize(toy.prize) ? <Rocket className="bp-items__tool" size={34} strokeWidth={1.5} aria-hidden /> : <Hammer className="bp-items__tool" size={34} strokeWidth={1.5} aria-hidden />}</Chamfer>}
+        : <Chamfer className="bp-items__thumb">{isBlockPrize(toy.prize) ? <Swatch id={toy.prize.block} size={44} /> : isSalvagePrize(toy.prize) ? <img className="terrain-kind__salvage-art" src={salvageArt(toy.prize.tier)} alt="" aria-hidden draggable={false} /> : isVoidsirenPrize(toy.prize) ? <img className="terrain-kind__salvage-art" src={voidsirenIcon} alt="" aria-hidden draggable={false} /> : isAuroraPrize(toy.prize) ? <Sparkles className="bp-items__tool" size={34} strokeWidth={1.5} aria-hidden /> : isPodPrize(toy.prize) || isMissilePrize(toy.prize) || isShipPrize(toy.prize) ? <Rocket className="bp-items__tool" size={34} strokeWidth={1.5} aria-hidden /> : <Hammer className="bp-items__tool" size={34} strokeWidth={1.5} aria-hidden />}</Chamfer>}
       <span className="item__line held__line">
         <span className="item__name" title={toy.name}>{toy.name}</span>
         <span className="item__meta held__meta">
-          <span className="held__src">by {toy.maker === 'game' ? 'a starter recipe' : <Who pubkey={toy.maker} />}</span>
+          <span className="held__src">{isQuarryPlusPrize(toy.prize) || isVoidsirenPrize(toy.prize) || isShipPrize(toy.prize) ? 'from its own recipe' : <>by {toy.maker === 'game' ? 'a starter recipe' : <Who pubkey={toy.maker} />}</>}</span>
           <span className="held__age">{' · built '}<span title={formatStamp(toy.made)}>{formatAgo(toy.made)}</span></span>
         </span>
         <span className="bp-items__settings">{tool ? toolWhat(toy.prize) : 'A shard. TAKE puts it in OTHER LOOT.'}</span>
@@ -490,36 +431,43 @@ export function useListedCards(order: 'tools' | 'newest' = 'tools'): Listed[] {
 }
 
 /**
- * The BAG's BLUEPRINTS tab: CREATED, OBTAINED, BUILT and ARCHIVED, then the list. The list chosen stays while the bag is open
- * and comes back with it after a placement (terrain/bagOpen.ts `blueprintsList`); otherwise it opens on the list a
- * menu tile's card is in, else the first with something in it. Lent to the bag (terrain/bagPanels.ts).
+ * The BAG's BLUEPRINTS tab: its tabs (LISTS), then the list. The list chosen stays while the bag is open and comes back
+ * with it after a placement (terrain/bagOpen.ts `blueprintsList`); otherwise it opens on the list with the card a menu
+ * tile or a NEW BLUEPRINT chip was tapped for, or the one picked before a placement, else your own design just made, else
+ * the first with a NEW card, else the first with something in it. In each list the NEW ones
+ * stand first for that visit, so several earned at once are found together. Lent to the bag (terrain/bagPanels.ts).
  */
 export function BagBlueprints(): JSX.Element {
   const listed = useListedCards()
   const toys = useBlueprints((s) => s.toys)
   const owner = useBlueprints((s) => s.owner)
   const by = useMemo(() => {
-    const t: Record<BlueprintsTab, Listed[]> = { mine: [], held: [], built: [], archived: [] }
+    const t: Record<BlueprintsTab, Listed[]> = { tools: [], materials: [], shards: [], held: [], mine: [], built: [], archived: [] }
     for (const l of listed) {
-      t[tabOf(l.card)].push(l)
+      const tab = tabOf(l.card)
+      t[tab].push(l)
+      // OBTAINED has every one obtained, whatever tab it stands in by what it makes.
+      if (tab !== 'held' && tab !== 'mine' && tab !== 'archived') t.held.push(l)
       if (!l.card.archived && l.card.built) t.built.push(l)
     }
     return t
   }, [listed])
   // A tile tapped for one card: asked once (terrain/bagOpen.ts `focus`).
   const [focus] = useState(() => useBagOpen.getState().focus ?? null)
+  // The row whose list it opens on: that tile's, or the one still picked on the way back from a placement.
+  const [aim] = useState(() => { const { pick } = useBagOpen.getState(); return focus ?? (pick?.tab === 'blueprints' ? pick.key : null) })
   const chosen = useBagOpen((s) => s.blueprintsList)
   const [first] = useState<BlueprintsTab>(() => {
-    if (by.mine.length) return 'mine'
-    if (by.held.length) return 'held'
-    if (toys.length || by.built.length) return 'built'
-    return 'mine'
+    const s = useItemsSeen.getState(), isNew = (l: Listed): boolean => s.ready && s.owner === owner && isNewBlueprint(s.seen, l.card)
+    if (by.mine.some(isNew)) return 'mine'
+    const order = LISTS.map((t) => t.id)
+    return order.find((t) => t !== 'built' && by[t].some(isNew)) ?? order.find((t) => by[t].length > 0 || (t === 'built' && toys.length > 0)) ?? 'tools'
   })
   // The tile's card's list, looked for until it is found (a card read a moment after the bag opens still gets its
   // list), then kept: a card archived from there does not take the list with it.
   const focusTab = useRef<BlueprintsTab | null>(null)
-  if (focus && focusTab.current === null) {
-    const f = listed.find((l) => l.card.rowKey === focus)
+  if (aim && focusTab.current === null) {
+    const f = listed.find((l) => l.card.rowKey === aim)
     if (f) focusTab.current = tabOf(f.card)
   }
   const tab = chosen ?? focusTab.current ?? first
@@ -530,7 +478,11 @@ export function BagBlueprints(): JSX.Element {
   const undo = undoKept && undoKept.owner === owner ? undoKept : null
   // The last archived card deleted: ARCHIVED stays while its UNDO line is up, so nothing jumps away under the finger.
   const deleting = !!undo?.removed && undo.list === 'archived'
-  const showing: BlueprintsTab = tab === 'archived' && by.archived.length === 0 && !deleting ? 'mine' : tab
+  // ARCHIVED emptied while shown: the list its last card went back to.
+  const lastFiled = useRef<string | null>(null)
+  if (by.archived.length > 0) lastFiled.current = by.archived[0].card.rowKey
+  const back = listed.find((l) => l.card.rowKey === lastFiled.current)
+  const showing: BlueprintsTab = tab === 'archived' && by.archived.length === 0 && !deleting ? (back ? tabOf(back.card) : 'tools') : tab
 
   // Opening the list is looking at it: every card is seen, once this identity's record has been read.
   const me = owner || useCyberspace.getState().identity.pubkey
@@ -545,12 +497,11 @@ export function BagBlueprints(): JSX.Element {
     useItemsSeen.getState().markKind('blueprints', listed.map((l) => blueprintSeenAs(l.card)))
     useBlueprints.getState().markSeen()
   }, [seenReady, listed])
-  // A tile tapped for one row: its ACTIONS open and their button focused.
+  // A tile tapped for one row: its first button focused (by id, never a selector: a game card's row key holds '/' and ':').
   useEffect(() => {
     if (!focus) return
     useBagOpen.setState({ focus: null })
-    useOpenActions.setState({ open: focus })
-    if (typeof document !== 'undefined') document.getElementById?.(`held-actions-${focus}-toggle`)?.focus?.()
+    if (typeof document !== 'undefined') document.getElementById?.(`bp-acts-${focus}`)?.querySelector?.('button')?.focus?.()
   }, [focus])
 
   useEffect(() => {
@@ -578,27 +529,27 @@ export function BagBlueprints(): JSX.Element {
   )
   /** A tab's rows, with the UNDO line in the place of the row just filed away (still archived) or deleted (still gone). */
   const rowsOf = (list: BlueprintsTab): JSX.Element[] => {
-    const out = by[list].map((l, i) => row(l, i, list))
+    const isNew = (l: Listed): number => Number(fresh.current?.has(l.card.rowKey) ?? false)
+    const out = [...by[list]].sort((a, b) => isNew(b) - isNew(a)).map((l, i) => row(l, i, list))
     const shown = undo && (undo.removed ? !listed.some((l) => l.card.rowKey === undo.rowKey) : by.archived.some((l) => l.card.rowKey === undo.rowKey))
     if (undo && undo.list === list && shown) {
       out.splice(Math.min(undo.index, out.length), 0, <UndoLine key={`undo-${undo.rowKey}`} undo={undo} onUndo={undoLast} />)
     }
     return out
   }
-  // CREATED, OBTAINED, BUILT and ARCHIVED as buttons acting as tabs, in SHARDS' MINE and FEED look, as ITEMS' rows are
-  // (hud/ui/ChipTabs.tsx; owner, 2026-12-10: "on blueprints, convert CREATED, OBTAINED, BUILT tabs to buttons like on
-  // SHARDS' MINE and FEED buttons").
-  const lists: Array<ChipTab<BlueprintsTab>> = [
-    { id: 'mine', label: 'CREATED', count: by.mine.length },
-    { id: 'held', label: 'OBTAINED', count: by.held.length },
-    { id: 'built', label: 'BUILT', count: toys.length + by.built.length },
-    ...(by.archived.length > 0 || deleting ? [{ id: 'archived' as const, label: 'ARCHIVED', count: by.archived.length }] : []),
-  ]
+  // Buttons acting as tabs, in SHARDS' MINE and FEED look, as ITEMS' rows are (hud/ui/ChipTabs.tsx; owner, 2026-12-10:
+  // "convert CREATED, OBTAINED, BUILT tabs to buttons like on SHARDS' MINE and FEED buttons").
+  const lists: Array<ChipTab<BlueprintsTab>> = LISTS.map(({ id, label }) => ({ id, label, count: by[id].length + (id === 'built' ? toys.length : 0) }))
+  const filed = by.archived.length > 0 || deleting ? (
+    <button type="button" id="bp-lists-tab-archived" className={`bagshards__chip chiptabs__tab chamfered bp-lists__tab${showing === 'archived' ? ' is-on' : ''}`} aria-pressed={showing === 'archived'} onClick={() => setTab('archived')}>
+      <span className="chiptabs__word">ARCHIVED</span>{' '}<span className="chiptabs__count">{by.archived.length}</span>
+    </button>
+  ) : undefined
   return (
     <div className="bagitems bagitems--blueprints items-modal items-modal--blueprints" aria-label="Blueprints">
-      <ChipTabs tabs={lists} value={showing} onChange={setTab} label="Blueprints to show" idBase="bp-lists" className="items-modal__views" />
+      <ChipTabs tabs={lists} value={showing} onChange={setTab} label="Blueprints to show" idBase="bp-lists" className="items-modal__views bp-lists" tabClass="bp-lists__tab" />
       {/* EQUIP and PLACE for the row picked, right over the rows. */}
-      <BagPick tab="blueprints" shown={(key) => by[showing].some((l) => l.card.rowKey === key)} />
+      <BagPick tab="blueprints" lead={filed} shown={(key) => by[showing].some((l) => l.card.rowKey === key)} />
       <div className="items-modal__scroll" id="bp-lists-panel" role="tabpanel" aria-labelledby={`bp-lists-tab-${showing}`}>
         {showing === 'built' ? (
           <>
@@ -612,7 +563,7 @@ export function BagBlueprints(): JSX.Element {
           </>
         ) : (
           <ul className="secrets__list held__list">
-            {by[showing].length === 0 && !(undo && undo.list === showing) && <li className="secrets__empty">{showing === 'held' ? NO_HELD : NO_MINE}</li>}
+            {by[showing].length === 0 && !(undo && undo.list === showing) && <li className="secrets__empty">{LISTS.find((t) => t.id === showing)?.none ?? NO_BLUEPRINTS}</li>}
             {rowsOf(showing)}
           </ul>
         )}

@@ -7,10 +7,10 @@
 
 import { describe, expect, it } from 'vitest'
 import {
-  CHARGE, COMPILER, INVENTORY_D, INVENTORY_KIND, collectedKinds, decodeRecord, deltaFromInventory, deltaOf, emptyRecord, encodeRecord, heldOf, inventoryFrom,
+  CHARGE, CHARGE_PLUS, COMPILER, INVENTORY_D, INVENTORY_KIND, collectedKinds, decodeRecord, deltaFromInventory, deltaOf, emptyRecord, encodeRecord, heldOf, inventoryFrom,
   RETIRE_AT, RETIRE_IDLE_S, RETIRE_TO, foldIdle, isRetired, mergeRecords, newestRecord, planRecord, recordTemplate, sameRecord, totalsOf, validRecord, withDelta, type InventoryRecord,
 } from '../inventoryRecord'
-import { COMPILER_ID, QUARRY_ID, emptyInventory, tidyInventory, withCharges, withCompiler, type Inventory } from '../terrain/terrainDb'
+import { COMPILER_ID, QUARRY_ID, QUARRY_PLUS_ID, emptyInventory, tidyInventory, withCharges, withCompiler, type Inventory } from '../terrain/terrainDb'
 import type { NostrEvent } from '../events'
 
 const A = 'aaaaaaaaaaaaaaaa'
@@ -45,6 +45,32 @@ describe('the event', () => {
     const me = 'f'.repeat(64)
     const ev = (id: string, created_at: number, d = INVENTORY_D, pubkey = me): NostrEvent => ({ id, pubkey, created_at, kind: INVENTORY_KIND, tags: [['d', d]], content: '', sig: '' })
     expect(newestRecord([ev('b', 5), ev('a', 5), ev('c', 4), ev('d', 9, 'onosendai/mining'), ev('e', 9, INVENTORY_D, 'e'.repeat(64))], me)?.id).toBe('a')
+  })
+})
+
+describe('Quarry Charge+', () => {
+  const seven = { ...emptyInventory(), chargesPlus: 7 }
+  it('is an item of its own beside the charges, on the bar the first time any device has any', () => {
+    expect(deltaOf(emptyInventory(), seven)).toMatchObject({ add: { [CHARGE_PLUS]: 7 }, spend: {} })
+    expect(deltaOf(seven, { ...seven, chargesPlus: 5 })).toMatchObject({ add: {}, spend: { [CHARGE_PLUS]: 2 } })
+    const r = spend(gain(gain(emptyRecord(), A, CHARGE_PLUS, 7), B, CHARGE_PLUS, 7), B, CHARGE_PLUS, 1)
+    const inv = inventoryFrom(emptyInventory(), r)
+    expect([inv.chargesPlus, inv.charges]).toEqual([13, undefined])
+    expect(inv.hotbar.filter((id) => id === QUARRY_PLUS_ID)).toHaveLength(1)
+    // Taken off the bar by hand, it stays off.
+    expect(inventoryFrom({ ...inv, hotbar: emptyInventory().hotbar }, gain(r, A, CHARGE_PLUS, 7))).toMatchObject({ chargesPlus: 20, hotbar: emptyInventory().hotbar })
+  })
+  it('an app that does not know an item keeps its count: read, changed and written again, the total stands', () => {
+    // As this app reads an item from a later one.
+    const r = gain(gain(emptyRecord(), A, 'charge_later', 7), A, '3', 1)
+    const through = gain(mergeRecords(emptyRecord(), decodeRecord(encodeRecord(r))), B, '3', 5)
+    expect(totalsOf(decodeRecord(encodeRecord(through)))).toEqual({ charge_later: 7, 3: 6 })
+  })
+  it('kept on the device as it was, slot and all; its slot only while any were ever had', () => {
+    const inv = { ...seven, hotbar: [0, QUARRY_PLUS_ID, 5, 0, 0, 0, 0, 0, 0], counts: { 5: 1 } }
+    expect(tidyInventory(JSON.parse(JSON.stringify(inv)))).toEqual(inv)
+    expect(tidyInventory({ ...inv, chargesPlus: 0 }).hotbar[1]).toBe(QUARRY_PLUS_ID)
+    expect(tidyInventory({ ...inv, chargesPlus: -2 }).hotbar[1]).toBe(0)
   })
 })
 

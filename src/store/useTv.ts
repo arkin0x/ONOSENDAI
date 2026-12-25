@@ -552,7 +552,7 @@ function newScanner(): TvScanner {
   return new TvScanner({
     derive: (at, heights) => w.keys(at, heights, MAX_COMPUTE_HEIGHT),
     query: askBags,
-    open: (bag, key) => unbagRecording(bag, hexToBytes(key.keyHex), resolveReference, { at: key.base, plane: key.plane as 0 | 1 }, key.height),
+    open: (bag, key, turn) => unbagRecording(bag, hexToBytes(key.keyHex), resolveReference, { at: key.base, plane: key.plane as 0 | 1 }, key.height, { references: 0, ...(turn ? { turn } : {}) }),
     batch: RESCAN_BATCH,
     ...scanOverride,
     // Whatever a test swaps, never a height past a player's.
@@ -1424,6 +1424,16 @@ interface Before {
 }
 type CyberspaceSnapshot = ReturnType<typeof useCyberspace.getState>
 let before: Before | null = null
+/** The view as it is now, for OFF to put back; `spectating`, whoever was being watched. */
+function viewNow(spectating: string | null): Before {
+  const cs = useCyberspace.getState()
+  return {
+    focus: cs.focus, anchor: { ...cs.anchor }, anchorPlane: cs.anchorPlane, cursor: { ...cs.cursor }, pin: cs.pin,
+    exploreIndex: cs.exploreIndex, scaleExp: cs.scaleExp, focusReturnScale: cs.focusReturnScale, farLook: cs.farLook, spectating,
+  }
+}
+/** TV is saying it is on: what stands aside for it may end a view of its own, which is no other view taking over. */
+let starting = false
 
 /**
  * What TV asks of MAIN and the pad, told by store/mainOrView.ts (the MAIN or VIEW watcher, which App loads): this
@@ -1516,18 +1526,18 @@ export const useTv = create<TvState>((set, get) => ({
     // the watcher opens MAIN again.
     if (hooks.inMain() && !hooks.leaveMain()) return false
     const cs = useCyberspace.getState()
-    before = {
-      focus: cs.focus, anchor: { ...cs.anchor }, anchorPlane: cs.anchorPlane, cursor: { ...cs.cursor }, pin: cs.pin,
-      exploreIndex: cs.exploreIndex, scaleExp: cs.scaleExp, focusReturnScale: cs.focusReturnScale, farLook: cs.farLook,
-      spectating: cs.spectate?.pubkey ?? null,
-    }
+    before = viewNow(cs.spectate?.pubkey ?? null)
     if (cs.spectate) stopSpectating()
     run++
     scanner = newScanner()
     // TERRAIN's blocks round the avatars on tape: TV's own reader and worker (store/useTvTerrain.ts).
     startTvTerrain()
     dwell = new Dwell(dwellLimits(isBroadcast()))
-    set({ on: true })
+    starting = true
+    try { set({ on: true }) } finally { starting = false }
+    // What stood aside for TV took a view of its own away with it (the tutorial's Cyber City card): OFF comes back to the
+    // view under that, and the card opens its own again (store/useTutorial.ts comeBack).
+    if (useCyberspace.getState().focus !== cs.focus && !before.spectating) before = viewNow(null)
     adDue = performance.now() + adEveryMs(isBroadcast())
     adEndedAt = -Infinity
     startExplainers(performance.now())
@@ -1636,7 +1646,7 @@ export function startTvInPlace(): void {
   // startTourInPlace): its ending puts / in place of its own address, which
   // after the push would be TV's entry.
   if (useCoordRoute.getState().label !== null && useCyberspace.getState().focus) useCyberspace.getState().clearFocus(true)
-  if (!useTv.getState().start()) return
+  if (!useTv.getState().start() || !useTv.getState().on) return
   try { window.history.pushState({ [PUSHED]: 1 }, '', TV_PATH) } catch { /* no history here */ }
 }
 
@@ -1648,7 +1658,7 @@ export function isTvPath(pathname: string): boolean {
 // Any other view taking over (a VIEW, a spectation, a /C/ link) ends TV:
 // the camera is no longer TV's to point.
 useCyberspace.subscribe((st, prev) => {
-  if (!useTv.getState().on || st.focus === prev.focus) return
+  if (starting || !useTv.getState().on || st.focus === prev.focus) return
   if (st.focus?.label !== TV_FOCUS_LABEL) useTv.getState().stop()
 })
 

@@ -20,14 +20,18 @@
  * you follow, then everyone else, newest first).
  */
 
+import { BLUEPRINT_SHIPS } from '../ships/shipDef'
+import { shipOpen } from '../ships/released'
 import type { BlueprintCard } from './blueprintDb'
 import { arrangementFrom } from './arrangement'
-import { cellsFromBytes, fromBase64, readRecord, type Arrangement } from './format'
+import { cellsFromBytes, fromBase64, readRecord, type Arrangement, type Prize } from './format'
 import { keyOf } from './keyClient'
-import { COMPILER_RECIPE, MISSILE_BATTERY_RECIPE, MISSILE_RECIPE, QUARRY_CHARGE_RECIPE, SWARM_POD_RECIPE, sameArrangement } from './recipes'
-import { AURORA_NAME, BATTERY_NAME, MISSILE_NAME, POD_NAME, QUARRY_NAME } from './gameCard'
+import { COMPILER_RECIPE, MISSILE_BATTERY_RECIPE, MISSILE_RECIPE, QUARRY_CHARGE_RECIPE, QUARRY_PLUS_COUNT, QUARRY_PLUS_RECIPE, SALVAGE_1_RECIPE, SALVAGE_2_RECIPE, SALVAGE_3_RECIPE, SWARM_POD_RECIPE, sameArrangement } from './recipes'
+import { AURORA_NAME, BATTERY_NAME, MISSILE_NAME, POD_NAME, QUARRY_NAME, QUARRY_PLUS_CARD_ID, QUARRY_PLUS_LOOKUP, QUARRY_PLUS_NAME, SALVAGE_CARD_IDS, SALVAGE_KEYS, VOIDSIREN_CARD_ID } from './gameCard'
+import { SALVAGE_TIERS, salvageName } from '../salvage/salvage'
 import { flareOf } from '../flare/flareRecipe'
 import { AURORA_RECIPE } from '../aurora/auroraRecipe'
+import { VOIDSIREN_LOOKUP, VOIDSIREN_NAME, VOIDSIREN_RECIPE } from '../voidsiren/recipe'
 import { MATERIAL_RECIPES } from '../materials/materialRecipes'
 import { materialsOn } from '../materials/released'
 import { isMade } from '../terrain/blocks'
@@ -43,8 +47,9 @@ export interface KnownBuild {
    */
   unsure?: true
   /**
-   * A secret game recipe, hidden in the world, whose card this player holds, its blocks checked: they know it, so they
-   * may be told when a build of it is wrong (toldRecipes).
+   * A game recipe that is not everyone's, whose card this player holds: a secret one, hidden in the world, its blocks
+   * checked, or one that comes later (CARD_BUILDS). They know it, so they may be told when a build of it is wrong
+   * (toldRecipes).
    */
   hidden?: true
 }
@@ -81,12 +86,42 @@ export const GAME_BUILDS: ReadonlyArray<GameBuild> = [
 
 const MATERIAL_BUILDS: ReadonlyArray<GameBuild> = MATERIAL_RECIPES.map((m) => ({ name: m.title, makes: m.title, one: m.title, arrangement: m.recipe }))
 
-/** Every build the game knows on this page, all of them public: its recipes, and the materials' where they can be made. */
-export const gameBuilds = (): ReadonlyArray<GameBuild> => (materialsOn() ? [...GAME_BUILDS, ...MATERIAL_BUILDS] : GAME_BUILDS)
+/** A ship's, one per kind whose recipe the code holds and that is out (lib/ships/released.ts): a ship not out yet is no build the game knows. */
+// Known where its kind is open and the materials it is built of exist (as its blueprint: gameBlueprint.ts shipGifts).
+const shipBuilds = (): GameBuild[] => !materialsOn() ? [] : BLUEPRINT_SHIPS.filter((k) => shipOpen(k.id)).map((k) => ({ name: k.name, one: k.name.replace(/^The /, ''), arrangement: k.recipe }))
+
+/** Every build the game knows on this page, all of them public: its recipes, a ship's once it is out, and the materials' where they can be made. */
+export const gameBuilds = (): ReadonlyArray<GameBuild> => {
+  const more = [...shipBuilds(), ...(materialsOn() ? MATERIAL_BUILDS : [])]
+  // With nothing more it is the game's own list, itself.
+  return more.length ? [...GAME_BUILDS, ...more] : GAME_BUILDS
+}
+
+/**
+ * The game's recipes that are told only once their own card is held: Salvage's three, which come one at a time
+ * (gameBlueprint.ts SALVAGE_GIFTS), the Voidsiren's, which comes with a Voidpearl (VOIDSIREN_GIFT), and the Quarry
+ * Charge+'s, which comes with the hundredth charge placed (QUARRY_PLUS_GIFT). The smash
+ * compiles them for anyone (smash.ts), but nothing names one or warns about one until its card is held
+ * (cardBuildsOf): a build of one not found yet looks like any build at all. `prize` is what it makes, under `lookup`.
+ */
+export const CARD_BUILDS: ReadonlyArray<GameBuild & { cardId: string; lookup: string; prize: Prize }> = [
+  ...SALVAGE_TIERS.map((tier) => ({
+    name: salvageName(tier), makes: salvageName(tier), one: salvageName(tier), cardId: SALVAGE_CARD_IDS[tier], arrangement: [SALVAGE_1_RECIPE, SALVAGE_2_RECIPE, SALVAGE_3_RECIPE][tier - 1],
+    lookup: SALVAGE_KEYS[tier].lookup, prize: { type: 'tool' as const, tool: 'salvage' as const, tier },
+  })),
+  { name: VOIDSIREN_NAME, one: 'Voidsiren', cardId: VOIDSIREN_CARD_ID, arrangement: VOIDSIREN_RECIPE, lookup: VOIDSIREN_LOOKUP, prize: { type: 'tool', tool: 'voidsiren' } },
+  { name: QUARRY_PLUS_NAME, makes: QUARRY_PLUS_NAME, one: QUARRY_PLUS_NAME, cardId: QUARRY_PLUS_CARD_ID, arrangement: QUARRY_PLUS_RECIPE, lookup: QUARRY_PLUS_LOOKUP, prize: { type: 'tool', tool: 'quarry-charge-plus', count: QUARRY_PLUS_COUNT } },
+]
+
+/** The ones of CARD_BUILDS whose card the player holds, as builds they know. */
+export function cardBuildsOf(cards: ReadonlyArray<BlueprintCard>): GameBuild[] {
+  const held = new Set(cards.filter((c) => c.source === 'game').map((c) => c.record.id))
+  return CARD_BUILDS.filter((b) => held.has(b.cardId)).map(({ name, makes, one, arrangement }) => ({ name, makes, one, arrangement, hidden: true as const }))
+}
 
 /**
  * The one list of recipes a player may be told they built wrong (nearMiss.ts), and the only place that decides it: the
- * game's public ones, and a secret one only for a player who holds its card. A secret recipe is never put in the
+ * game's public ones, and a secret or a later one only for a player who holds its card. A secret recipe is never put in the
  * public list, and anything else a player holds is no recipe of the game's: a build close to a secret recipe they have
  * not found looks, to them, like any build at all.
  */

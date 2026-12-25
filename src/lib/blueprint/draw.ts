@@ -31,6 +31,8 @@
 import { KINDS, blockKind, isMade, type BlockKind } from '../terrain/blocks'
 import { tileUrl } from '../terrain/tiles'
 import { materialsOn } from '../materials/released'
+import { materialTint, type MaterialTint } from '../materials/materialTints'
+import { isoSheetPlace, onPieceIso, pieceIso } from '../materials/pieceIso'
 import { cellAt, cellIndex, type FinderView } from './format'
 
 /** cos 30 degrees: the isometric grid's horizontal step. */
@@ -59,10 +61,10 @@ export const AXIS_COLOR = { X: '#ff4444', Y: '#44ff44', Z: '#4488ff' } as const
 export const SUN_CORE = '#e8acff'
 export const SUN_GLOW = '#d48cff'
 
-/** A view along one axis. */
-export type AxisView = 'x' | 'y' | 'z'
-/** Which view a compass is turned to match. */
-export type CompassOrientation = 'iso' | AxisView
+/** A view along one axis, named for it, or the one from its other side ('-x': from -X, '-y': from below, '-z': from the sun's side). */
+export type AxisView = 'x' | 'y' | 'z' | '-x' | '-y' | '-z'
+/** Which view a compass is turned to match ('-iso': the isometric view from the opposite corner). */
+export type CompassOrientation = 'iso' | '-iso' | AxisView
 
 /** Block tile pictures, by block id and face (0 top, 1 side, 2 bottom); null until loaded, when the drawing uses flat colours. */
 export interface TileImages {
@@ -70,10 +72,11 @@ export interface TileImages {
 }
 
 export interface IsoOpts {
-  /** The square box to draw into, in the context's units. */
+  /** The box to draw into, in the context's units: `size` wide and `height` (default `size`) tall. */
   x: number
   y: number
   size: number
+  height?: number
   /** The smoke's drift, in seconds of slow motion. */
   smokePhase?: number
   /**
@@ -82,6 +85,8 @@ export interface IsoOpts {
    * never rescales it.
    */
   exploded?: number
+  /** The view given is a turned one (turnView), seen from the opposite corner: the black sun stands on the near left. */
+  turned?: boolean
   /** The front quarter removed (the +X, -Z quarter, nearest the viewer). */
   cutaway?: boolean
   /** A floor grid under the box and a +Z arrow on it to the black sun. */
@@ -89,6 +94,11 @@ export interface IsoOpts {
   /** Room kept clear in the top-left corner for a compass of this radius (css px), so the drawing never runs under it. */
   compass?: number
   tiles?: TileImages
+  /**
+   * The crafted materials' pieces, one picture a material (materials/pieceIso.ts), laid over their tinted cells; the
+   * game's own when left out, and `false` for none (the tinted cells alone).
+   */
+  pieces?: false | { get(id: number): CanvasImageSource | null }
 }
 
 /** Where the isometric drawing sits: `u` pixels to a block's edge, the origin's screen point, the gap per layer, and the box's depth along Z. */
@@ -113,33 +123,64 @@ function isoRaw(X: number, Y: number, Z: number): Pt {
   return [(X + Z) * ISO_C, (X - Z) / 2 - Y]
 }
 
-/** The scale and placement that fit the box (and its floor and exploded room) into the square. */
-export function isoLayout(size: Size, opts: Pick<IsoOpts, 'x' | 'y' | 'size' | 'exploded' | 'floor' | 'compass'>): IsoLayout {
-  const [sx, sy, sz] = size
-  const gap = opts.exploded === undefined ? 0 : EXPLODE_GAP
+/** The box's corners in raw units, with the room its layers need fully apart. */
+function isoBox([sx, sy, sz]: Size, gap: number): Pt[] {
   const top = sy + Math.max(0, sy - 1) * gap
   const box: Pt[] = []
   for (const X of [0, sx]) for (const Y of [0, top]) for (const Z of [0, sz]) box.push(isoRaw(X, Y, Z))
-  const pad = Math.max(1, opts.size * 0.05)
+  return box
+}
+
+/** What the box, and the black sun with its label if drawn, take up in raw units. */
+function isoExtent(box: Pt[], sun?: SunPlace): { minX: number; minY: number; w: number; h: number } {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+  const take = (px: number, py: number): void => { minX = Math.min(minX, px); maxX = Math.max(maxX, px); minY = Math.min(minY, py); maxY = Math.max(maxY, py) }
+  for (const [px, py] of box) take(px, py)
+  if (sun) {
+    const g = sun.r * SUN_HALO
+    take(sun.s[0] - g, sun.s[1] - g); take(sun.s[0] + g, sun.s[1] + g)
+    // The "+Z" label to the sun's right: two characters of the label's font.
+    take(sun.s[0] + sun.r * 1.8 + sun.font * 1.4, sun.s[1] + sun.font * 0.6)
+  }
+  return { minX, minY, w: maxX - minX, h: maxY - minY }
+}
+
+/** The margin kept round an isometric drawing. */
+export const isoPad = (w: number, h = w): number => Math.max(1, Math.min(w, h) * 0.05)
+
+/**
+ * The canvas for an isometric drawing whose build (its layers apart when `exploded` is given) fills `room`, at `maxU`
+ * pixels to a block's edge at most: the black sun and the compass get room of their own beyond it.
+ */
+export function isoCanvas(size: Size, room: { w: number; h: number; maxU: number }, opts: Pick<IsoOpts, 'exploded' | 'floor' | 'compass' | 'turned'>): { w: number; h: number } {
+  const box = isoBox(size, opts.exploded === undefined ? 0 : EXPLODE_GAP)
+  const b = isoExtent(box)
+  const u = Math.min(room.maxU, room.w / b.w, room.h / b.h)
+  const e = isoExtent(box, opts.floor ? placeSun(size, box, u, opts.turned) : undefined)
+  // isoPad's margin, 5% of the shorter side with the margin counted in, is an eighteenth of what is drawn.
+  const pad = (Math.min(e.w, e.h) * u) / 18
+  let w = Math.ceil(e.w * u + 2 * pad), h = Math.ceil(e.h * u + 2 * pad)
+  for (let k = 0; k < 40 && isoLayout(size, { ...opts, x: 0, y: 0, size: w, height: h }).u < u * 0.99; k++) { w += 6; h += 6 }
+  return { w, h }
+}
+
+/** The scale and placement that fit the box (and its floor and exploded room) into the drawing's room. */
+export function isoLayout(size: Size, opts: Pick<IsoOpts, 'x' | 'y' | 'size' | 'height' | 'exploded' | 'floor' | 'compass' | 'turned'>): IsoLayout {
+  const sz = size[2]
+  const gap = opts.exploded === undefined ? 0 : EXPLODE_GAP
+  const box = isoBox(size, gap)
+  const height = opts.height ?? opts.size
+  const pad = isoPad(opts.size, height)
   const fit = (sun?: SunPlace, shrink = 1): { u: number; minX: number; minY: number; w: number; h: number } => {
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
-    const take = (px: number, py: number): void => { minX = Math.min(minX, px); maxX = Math.max(maxX, px); minY = Math.min(minY, py); maxY = Math.max(maxY, py) }
-    for (const [px, py] of box) take(px, py)
-    if (sun) {
-      const g = sun.r * SUN_HALO
-      take(sun.s[0] - g, sun.s[1] - g); take(sun.s[0] + g, sun.s[1] + g)
-      // The "+Z" label to the sun's right: two characters of the label's font.
-      take(sun.s[0] + sun.r * 1.8 + sun.font * 1.4, sun.s[1] + sun.font * 0.6)
-    }
-    const w = maxX - minX, h = maxY - minY
-    return { u: Math.max(0.01, shrink * Math.min((opts.size - 2 * pad) / w, (opts.size - 2 * pad) / h)), minX, minY, w, h }
+    const b = isoExtent(box, sun)
+    return { u: Math.max(0.01, shrink * Math.min((opts.size - 2 * pad) / b.w, (height - 2 * pad) / b.h)), ...b }
   }
   let f = fit()
   let sun: SunPlace | undefined
   if (opts.floor) {
     // The pixel minimums depend on the scale and the scale on the sun's room, so settle them together.
-    for (let k = 0; k < 6; k++) { sun = placeSun(size, box, f.u); f = fit(sun) }
-    sun = placeSun(size, box, f.u)
+    for (let k = 0; k < 6; k++) { sun = placeSun(size, box, f.u, opts.turned); f = fit(sun) }
+    sun = placeSun(size, box, f.u, opts.turned)
     f = fit(sun)
   }
   // A compass in the top-left corner: shrink the drawing until the box's outline keeps clear of it.
@@ -148,7 +189,7 @@ export function isoLayout(size: Size, opts: Pick<IsoOpts, 'x' | 'y' | 'size' | '
     const H = hull(box)
     for (let shrink = 1; shrink > 0.5; shrink -= 0.03) {
       const g = fit(sun, shrink)
-      const ox = opts.x + (opts.size - g.w * g.u) / 2 - g.minX * g.u, oy = opts.y + (opts.size - g.h * g.u) / 2 - g.minY * g.u
+      const ox = opts.x + (opts.size - g.w * g.u) / 2 - g.minX * g.u, oy = opts.y + (height - g.h * g.u) / 2 - g.minY * g.u
       const local: Pt = [(c[0] - ox) / g.u, (c[1] - oy) / g.u]
       f = g
       if (!inConvex(H, local[0], local[1]) && distToPolygon(H, local) * g.u >= R) break
@@ -158,7 +199,7 @@ export function isoLayout(size: Size, opts: Pick<IsoOpts, 'x' | 'y' | 'size' | '
   return {
     u,
     ox: opts.x + (opts.size - w * u) / 2 - minX * u,
-    oy: opts.y + (opts.size - h * u) / 2 - minY * u,
+    oy: opts.y + (height - h * u) / 2 - minY * u,
     gap,
     sz,
     sun,
@@ -166,14 +207,15 @@ export function isoLayout(size: Size, opts: Pick<IsoOpts, 'x' | 'y' | 'size' | '
 }
 
 /** The black sun's line and disc for a box, at scale u (css px per block), in raw units. */
-function placeSun(size: Size, box: Pt[], u: number): SunPlace {
+function placeSun(size: Size, box: Pt[], u: number, turned = false): SunPlace {
   const [sx, , sz] = size
   const H = hull(box)
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
   for (const [x, y] of H) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y) }
   const extent = Math.max(maxX - minX, maxY - minY)
-  const a = isoRaw(sx / 2, 0, sz)
-  const dl = Math.hypot(ISO_C, 0.5), d: Pt = [ISO_C / dl, -0.5 / dl]
+  // Turned, the build's +Z face is the near one on the left, and +Z runs down to the left.
+  const a = isoRaw(sx / 2, 0, turned ? 0 : sz), way = turned ? -1 : 1
+  const dl = Math.hypot(ISO_C, 0.5), d: Pt = [way * ISO_C / dl, -way * 0.5 / dl]
   const at = (t: number): Pt => [a[0] + d[0] * t, a[1] + d[1] * t]
   // Where the line leaves the box's outline.
   let lo = 0, hi = extent * 2 + 1
@@ -205,6 +247,13 @@ export function isoPoint(L: IsoLayout, X: number, Y: number, Z: number, lift = 0
   return [L.ox + px * L.u, L.oy + py * L.u]
 }
 
+/** The same build turned half round about Y: drawn isometric with `turned`, it is seen from the (-X, +Y, +Z) corner, the back. */
+export function turnView(view: FinderView): FinderView {
+  const [sx, , sz] = view.size
+  const from = (i: number): number => { const [x, y, z] = cellAt(view.size, i); return cellIndex(view.size, sx - 1 - x, y, sz - 1 - z) }
+  return { ...view, occupied: view.occupied.map((_, i) => view.occupied[from(i)]), revealed: new Map([...view.revealed].map(([i, id]) => [from(i), id])) }
+}
+
 /** Whether a cell is in the front quarter a cutaway removes: the (+X, -Z) quarter, nearest the viewer. */
 function inCut(size: Size, x: number, z: number): boolean {
   return x >= size[0] / 2 && z < size[2] / 2
@@ -231,10 +280,13 @@ export function isoOrder(view: FinderView, cutaway = false): number[] {
   return out.sort((a, b) => sum[a] - sum[b] || ys[a] - ys[b] || a - b)
 }
 
+/** Whether cell `i` is drawn as smoke: a block stands there and which one is not known. The one rule for the drawings' squares and the counts of them. */
+export const isSmoke = (view: FinderView, i: number): boolean => view.occupied[i] && !view.revealed.has(i)
+
 /** How many occupied cells the finder sees as smoke. */
 export function hiddenCount(view: FinderView): number {
   let n = 0
-  view.occupied.forEach((occ, i) => { if (occ && !view.revealed.has(i)) n++ })
+  view.occupied.forEach((occ, i) => { if (occ && isSmoke(view, i)) n++ })
   return n
 }
 
@@ -291,12 +343,15 @@ function smokeFace(ctx: CanvasRenderingContext2D, o: Pt, e1: Pt, e2: Pt, shade: 
 }
 
 /** One face of a revealed block: its tile, or its flat colour until the tile loads, darkened by `shade`. */
-function tileFace(ctx: CanvasRenderingContext2D, img: CanvasImageSource | null, kind: BlockKind, o: Pt, e1: Pt, e2: Pt, shade: number): void {
+function tileFace(ctx: CanvasRenderingContext2D, img: CanvasImageSource | null, kind: BlockKind, o: Pt, e1: Pt, e2: Pt, shade: number, solid = false): void {
   ctx.save()
   ctx.transform(e1[0], e1[1], e2[0], e2[1], o[0], o[1])
-  if (kind.clear) ctx.globalAlpha = 0.74
+  if (kind.clear && !solid) ctx.globalAlpha = 0.74
   // A material's picture is smooth lines, not the 16 by 16 pixels rock is.
   if (isMade(kind.id)) ctx.imageSmoothingEnabled = true
+  // A material's picture is clear behind: it stands on its tint here as in the isometric drawing.
+  const tint = img ? materialTint(kind.id) : null
+  if (tint) { ctx.fillStyle = tint.face; ctx.fillRect(-0.01, -0.01, 1.02, 1.02) }
   if (img) ctx.drawImage(img, -0.01, -0.01, 1.02, 1.02)
   else { ctx.fillStyle = kind.color; ctx.fillRect(-0.01, -0.01, 1.02, 1.02) }
   if (shade) { ctx.fillStyle = `rgba(0, 0, 0, ${shade})`; ctx.fillRect(-0.01, -0.01, 1.02, 1.02) }
@@ -307,13 +362,56 @@ function tileFace(ctx: CanvasRenderingContext2D, img: CanvasImageSource | null, 
   ctx.restore()
 }
 
+/**
+ * One face of a crafted material's cell: no tile, a quiet flat face in the material's tint (materials/materialTints.ts)
+ * darkened by `shade`, and a clean outline in its colour, so each cell says one material and neighbours stay apart.
+ */
+function tintFace(ctx: CanvasRenderingContext2D, tint: MaterialTint, clear: boolean, o: Pt, e1: Pt, e2: Pt, shade: number): void {
+  ctx.save()
+  ctx.transform(e1[0], e1[1], e2[0], e2[1], o[0], o[1])
+  if (clear) ctx.globalAlpha = GLASS_FILL
+  ctx.fillStyle = tint.face
+  ctx.fillRect(-0.01, -0.01, 1.02, 1.02)
+  if (shade) { ctx.fillStyle = `rgba(0, 0, 0, ${shade})`; ctx.fillRect(-0.01, -0.01, 1.02, 1.02) }
+  ctx.globalAlpha = TINT_EDGE
+  ctx.strokeStyle = tint.edge
+  ctx.lineWidth = 0.05
+  ctx.strokeRect(0, 0, 1, 1)
+  ctx.restore()
+}
+/** How strong a tinted cell's outline is (rock's is 0.35), and the shades of its three faces: further apart than rock's, since no tile tells them apart. */
+const TINT_EDGE = 0.8
+/** How filled a clear material's cell is: enough to count as a cell, with what is behind it still showing a little. */
+const GLASS_FILL = 0.9
+const TINT_SHADE = { top: 0, z: 0.3, x: 0.52 }
+/** The smallest cell, in the drawing's own units (points) to a block, that still shows its piece: under it the piece is only noise and the tint carries the material. */
+export const PIECE_MIN_UNIT = 14
+/** How strong the outline of a cell is that no face of shows from this side, drawn through what covers it. */
+const BURIED_LINE = 0.6
+
+/**
+ * A cell in lines, in `color`: its outline and the three edges that meet at its near top corner. `o` is its low corner
+ * (0, 0, 0) on screen, `u` the drawing's units to a block.
+ */
+function cellLines(ctx: CanvasRenderingContext2D, color: string, o: Pt, u: number): void {
+  const c = ISO_C * u, h = u / 2
+  ctx.strokeStyle = color
+  ctx.beginPath()
+  ctx.moveTo(o[0], o[1]); ctx.lineTo(o[0] + c, o[1] + h); ctx.lineTo(o[0] + 2 * c, o[1]); ctx.lineTo(o[0] + 2 * c, o[1] - u)
+  ctx.lineTo(o[0] + c, o[1] - u - h); ctx.lineTo(o[0], o[1] - u); ctx.closePath()
+  ctx.moveTo(o[0] + c, o[1] - u + h); ctx.lineTo(o[0] + c, o[1] + h)
+  ctx.moveTo(o[0] + c, o[1] - u + h); ctx.lineTo(o[0], o[1] - u)
+  ctx.moveTo(o[0] + c, o[1] - u + h); ctx.lineTo(o[0] + 2 * c, o[1] - u)
+  ctx.stroke()
+}
+
 /** The shades of a block's top, its -Z face (left) and its +X face (right). */
 const SHADE = { top: 0, z: 0.22, x: 0.4 }
 
 /**
  * The isometric drawing of the box: revealed cells as cubes with their real
- * tiles, hidden ones as smoke, back to front, inside a faint outline of the
- * box. Faces against a drawn neighbour are skipped (a clear block's
+ * tiles (a crafted material as a cell in its tint with its piece on it),
+ * hidden ones as smoke, back to front, inside a faint outline of the box. Faces against a drawn neighbour are skipped (a clear block's
  * neighbours keep theirs, since they show through it).
  */
 export function drawIso(ctx: CanvasRenderingContext2D, view: FinderView, opts: IsoOpts): void {
@@ -325,6 +423,7 @@ export function drawIso(ctx: CanvasRenderingContext2D, view: FinderView, opts: I
   const tiles = opts.tiles ?? TILE_IMAGES
   const order = isoOrder(view, opts.cutaway)
   const drawn = new Set(order)
+  const pieces = opts.pieces === false || L.u < PIECE_MIN_UNIT ? null : opts.pieces ?? PIECE_IMAGES
   const lw = Math.max(0.75, L.u * 0.035)
 
   ctx.save()
@@ -380,6 +479,15 @@ export function drawIso(ctx: CanvasRenderingContext2D, view: FinderView, opts: I
     const id = view.revealed.get(j)
     return id === undefined || !blockKind(id)?.clear
   }
+  /** Whether the cell at a place is a pane of crafted glass, drawn. */
+  const veils = (x: number, y: number, z: number): boolean => {
+    if (x < 0 || y < 0 || z < 0 || x >= sx || y >= sy || z >= sz) return false
+    const j = cellIndex(size, x, y, z), id = drawn.has(j) ? view.revealed.get(j) : undefined
+    return id !== undefined && !!materialTint(id) && !!blockKind(id)?.clear
+  }
+  // Known cells no face of which shows from this side, to be outlined through what covers them; and those that show one.
+  const buried: Array<[number, Pt, string]> = []
+  const shown = new Set<number>()
   for (const i of order) {
     const [X, Y, Z] = cellAt(size, i)
     const lift = e * Y * L.gap
@@ -401,10 +509,60 @@ export function drawIso(ctx: CanvasRenderingContext2D, view: FinderView, opts: I
     } else {
       const kind = blockKind(id)
       if (!kind) continue
+      const tint = materialTint(id)
+      // A face behind a pane of crafted glass is open but hardly seen (the pane is nearly solid, its piece on it): a
+      // cell with no other open face is outlined as a buried one is.
+      const veiled = !(top && !(e === 0 && veils(X, Y + 1, Z))) && !(zf && !veils(X, Y, Z - 1)) && !(xf && !veils(X + 1, Y, Z))
+      if (!top && !zf && !xf) { if (L.u >= PIECE_MIN_UNIT) buried.push([i, p(X, Y, Z), tint?.edge ?? kind.edge]); else continue }
+      else if (veiled && L.u >= PIECE_MIN_UNIT) buried.push([i, p(X, Y, Z), tint?.edge ?? kind.edge])
+      else shown.add(i)
+      if (!top && !zf && !xf) continue
+      if (tint) {
+        if (top) tintFace(ctx, tint, !!kind.clear, T, dX, dZ, TINT_SHADE.top)
+        if (zf) tintFace(ctx, tint, !!kind.clear, T, dX, down, TINT_SHADE.z)
+        if (xf) tintFace(ctx, tint, !!kind.clear, TX, dZ, down, TINT_SHADE.x)
+        // The piece itself on its cell, where any of the cell shows and it is large enough to read.
+        const img = (top || zf || xf) && pieces ? pieces.get(id) : null
+        if (img) {
+          const at = isoSheetPlace(p(X, Y, Z), L.u)
+          ctx.save()
+          ctx.imageSmoothingEnabled = true
+          ctx.imageSmoothingQuality = 'high'
+          ctx.drawImage(img, at[0], at[1], at[2], at[3])
+          ctx.restore()
+        }
+        continue
+      }
       if (top) tileFace(ctx, tiles.get(id, 0), kind, T, dX, dZ, SHADE.top)
       if (zf) tileFace(ctx, tiles.get(id, 1), kind, T, dX, down, SHADE.z)
       if (xf) tileFace(ctx, tiles.get(id, 1), kind, TX, dZ, down, SHADE.x)
     }
+  }
+
+  // In a build large enough to read (14 points a cell): what is inside and of another material than anything it
+  // touches that shows (a core wrapped in other blocks, not the middle of a slab whose edge is seen) is a faint outline
+  // in its own colour, so it is found without the cutaway.
+  if (buried.length) {
+    // A buried cell joined, through cells of its own material, to one that shows is told by that one.
+    const told = new Set<number>()
+    const queue = [...shown]
+    for (let q = 0; q < queue.length; q++) {
+      const j = queue[q], id = view.revealed.get(j), [x, y, z] = cellAt(size, j)
+      for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+        const nx = x + dx, ny = y + dy, nz = z + dz
+        if (nx < 0 || ny < 0 || nz < 0 || nx >= sx || ny >= sy || nz >= sz) continue
+        const k = cellIndex(size, nx, ny, nz)
+        if (told.has(k) || shown.has(k) || !drawn.has(k) || view.revealed.get(k) !== id) continue
+        told.add(k); queue.push(k)
+      }
+    }
+    ctx.save()
+    ctx.globalAlpha = BURIED_LINE
+    ctx.lineWidth = Math.max(0.75, L.u * 0.04)
+    ctx.lineJoin = 'round'
+    ctx.setLineDash([L.u * 0.09, L.u * 0.07])
+    for (const [i, o, color] of buried) if (!told.has(i)) cellLines(ctx, color, o, L.u)
+    ctx.restore()
   }
 
   // The nine edges in front, faint, over the build: the cage it sits in (every edge but the three at the far corner, (0, 0, sz)).
@@ -477,30 +635,37 @@ export interface AxisCell {
  * columns X, rows Z from +Z at the top (the sun at the top edge). Facing the
  * sun ('z', from the -Z side looking along +Z): columns X, rows Y from the
  * top, the first block met counting from z = 0. From +X ('x', looking along
- * -X): columns Z with +Z on the right, rows Y from the top.
+ * -X): columns Z with +Z on the right, rows Y from the top. From the other
+ * side of each ('-y', '-z', '-x') the rows stay and the columns run the other
+ * way, as they do for someone standing there.
  */
 export function axisGrid(view: FinderView, axis: AxisView): { cols: number; rows: number; cells: Array<AxisCell | null> } {
   const [sx, sy, sz] = view.size
-  const cols = axis === 'x' ? sz : sx
-  const rows = axis === 'y' ? sz : sy
+  const { along, other } = axisOf(axis)
+  const cols = along === 'x' ? sz : sx
+  const rows = along === 'y' ? sz : sy
+  const deep = along === 'x' ? sx : along === 'y' ? sy : sz
+  // The high side is met first from +X and from above; facing the sun, the low one.
+  const fromHigh = (along === 'z') === other
   const cells: Array<AxisCell | null> = []
   for (let row = 0; row < rows; row++) {
     for (let col = 0; col < cols; col++) {
+      const c = other ? cols - 1 - col : col, r = rows - 1 - row
       let found: AxisCell | null = null
-      if (axis === 'y') {
-        const z = sz - 1 - row
-        for (let y = sy - 1; y >= 0 && !found; y--) { const i = cellIndex(view.size, col, y, z); if (view.occupied[i]) found = { col, row, index: i, depth: sy - 1 - y } }
-      } else if (axis === 'z') {
-        const y = sy - 1 - row
-        for (let z = 0; z < sz && !found; z++) { const i = cellIndex(view.size, col, y, z); if (view.occupied[i]) found = { col, row, index: i, depth: z } }
-      } else {
-        const y = sy - 1 - row, z = col
-        for (let x = sx - 1; x >= 0 && !found; x--) { const i = cellIndex(view.size, x, y, z); if (view.occupied[i]) found = { col, row, index: i, depth: sx - 1 - x } }
+      for (let depth = 0; depth < deep && !found; depth++) {
+        const d = fromHigh ? deep - 1 - depth : depth
+        const index = along === 'x' ? cellIndex(view.size, d, r, c) : along === 'y' ? cellIndex(view.size, c, d, r) : cellIndex(view.size, c, r, d)
+        if (view.occupied[index]) found = { col, row, index, depth }
       }
       cells.push(found)
     }
   }
   return { cols, rows, cells }
+}
+
+/** Which axis a view looks along, and whether from its other side. */
+function axisOf(axis: AxisView): { along: 'x' | 'y' | 'z'; other: boolean } {
+  return axis === '-x' ? { along: 'x', other: true } : axis === '-y' ? { along: 'y', other: true } : axis === '-z' ? { along: 'z', other: true } : { along: axis, other: false }
 }
 
 export interface FlatOpts {
@@ -521,12 +686,24 @@ function flatLayout(cols: number, rows: number, opts: FlatOpts): { c: number; ox
   return { c, ox: opts.x + (opts.size - c * cols) / 2, oy: opts.y + (h - c * rows) / 2 }
 }
 
-/** One square cell: the tile (or flat colour) if revealed, smoke if hidden. */
-function flatCell(ctx: CanvasRenderingContext2D, view: FinderView, index: number, face: number, px: number, py: number, c: number, phase: number, tiles: TileImages, seed: number): void {
-  const id = view.revealed.get(index)
-  if (id === undefined) { smokeFace(ctx, [px, py], [c, 0], [0, c], 0, phase, seed); return }
+/** The face every flat drawing shows, from above too: the picture the parts list and the bag have (tileUrl). */
+const FLAT_FACE = 1
+/** How dark the deepest block of a view along an axis is drawn: light enough that each block keeps its own look. */
+const DEEPEST_SHADE = 0.3
+
+/** The edge of a flat drawing's grid, so where a block sits in it can be counted from the side. */
+function gridEdge(ctx: CanvasRenderingContext2D, ox: number, oy: number, w: number, h: number): void {
+  ctx.strokeStyle = 'rgba(160, 220, 255, 0.5)'
+  ctx.lineWidth = 1
+  ctx.strokeRect(ox + 0.5, oy + 0.5, w - 1, h - 1)
+}
+
+/** One square cell: the block's own picture, solid (or its flat colour) if revealed, smoke if hidden. */
+function flatCell(ctx: CanvasRenderingContext2D, view: FinderView, index: number, px: number, py: number, c: number, phase: number, tiles: TileImages, seed: number): void {
+  if (isSmoke(view, index)) { smokeFace(ctx, [px, py], [c, 0], [0, c], 0, phase, seed); return }
+  const id = view.revealed.get(index)!
   const kind = blockKind(id)
-  if (kind) tileFace(ctx, tiles.get(id, face), kind, [px, py], [c, 0], [0, c], 0)
+  if (kind) tileFace(ctx, tiles.get(id, FLAT_FACE), kind, [px, py], [c, 0], [0, c], 0, true)
 }
 
 /** The view along an axis (axisGrid): each cell the first block met, darker the deeper it sits. */
@@ -534,20 +711,22 @@ export function drawAxisView(ctx: CanvasRenderingContext2D, view: FinderView, ax
   const g = axisGrid(view, axis)
   const { c, ox, oy } = flatLayout(g.cols, g.rows, opts)
   const tiles = opts.tiles ?? TILE_IMAGES
-  const face = axis === 'y' ? 0 : 1
+  const [sx, sy, sz] = view.size
+  const deepest = Math.max(1, { x: sx, y: sy, z: sz }[axisOf(axis).along] - 1)
   ctx.save()
   ctx.imageSmoothingEnabled = false
   g.cells.forEach((cell, k) => {
     const col = k % g.cols, row = Math.floor(k / g.cols)
     const px = ox + col * c, py = oy + row * c
     if (cell) {
-      flatCell(ctx, view, cell.index, face, px, py, c, (opts.smokePhase ?? 0) + col * 0.7 + row * 1.3, tiles, col * 5 + row * 11)
-      if (cell.depth) { ctx.fillStyle = `rgba(2, 10, 24, ${Math.min(0.55, cell.depth * 0.13)})`; ctx.fillRect(px, py, c, c) }
+      flatCell(ctx, view, cell.index, px, py, c, (opts.smokePhase ?? 0) + col * 0.7 + row * 1.3, tiles, col * 5 + row * 11)
+      if (cell.depth) { ctx.fillStyle = `rgba(2, 10, 24, ${DEEPEST_SHADE * Math.sqrt(cell.depth / deepest)})`; ctx.fillRect(px, py, c, c) }
     }
-    ctx.strokeStyle = cell ? 'rgba(234, 246, 255, 0.55)' : 'rgba(160, 220, 255, 0.14)'
+    ctx.strokeStyle = cell ? 'rgba(234, 246, 255, 0.55)' : 'rgba(160, 220, 255, 0.2)'
     ctx.lineWidth = 1
     ctx.strokeRect(px + 0.5, py + 0.5, c - 1, c - 1)
   })
+  gridEdge(ctx, ox, oy, g.cols * c, g.rows * c)
   ctx.restore()
 }
 
@@ -556,17 +735,41 @@ export function drawAxisView(ctx: CanvasRenderingContext2D, view: FinderView, ax
  * sun at the top edge): its blocks, and any sealed hollow (enclosedEmpty)
  * marked with a dashed red square.
  */
-export function drawSection(ctx: CanvasRenderingContext2D, view: FinderView, layer: number, opts: FlatOpts & { hollow?: ReadonlySet<number> }): void {
+export function drawSection(ctx: CanvasRenderingContext2D, view: FinderView, layer: number, opts: CutOpts): void {
   const [sx, , sz] = view.size
-  const { c, ox, oy } = flatLayout(sx, sz, opts)
+  drawPlane(ctx, view, sx, sz, (col, row) => [col, layer, sz - 1 - row], opts)
+}
+
+/** An upright cut one block thick: along Z at one X, seen as from +X ('x'), or along X at one Z, seen as facing the sun ('z'). */
+export interface UprightCut { seen: 'x' | 'z'; at: number }
+
+/** The two upright cuts through the middle: lengthwise, along the longer of X and Z (Z when they are even), then crosswise. */
+export function middleCuts([sx, , sz]: Size): { lengthwise: UprightCut; crosswise: UprightCut } {
+  const alongZ: UprightCut = { seen: 'x', at: Math.floor(sx / 2) }, alongX: UprightCut = { seen: 'z', at: Math.floor(sz / 2) }
+  return sz >= sx ? { lengthwise: alongZ, crosswise: alongX } : { lengthwise: alongX, crosswise: alongZ }
+}
+
+/** An upright cut drawn flat, as a layer is: its blocks, and any sealed hollow it passes through. */
+export function drawUpright(ctx: CanvasRenderingContext2D, view: FinderView, cut: UprightCut, opts: CutOpts): void {
+  const [sx, sy, sz] = view.size
+  if (cut.seen === 'x') drawPlane(ctx, view, sz, sy, (col, row) => [cut.at, sy - 1 - row, col], opts)
+  else drawPlane(ctx, view, sx, sy, (col, row) => [col, sy - 1 - row, cut.at], opts)
+}
+
+type CutOpts = FlatOpts & { hollow?: ReadonlySet<number> }
+
+/** One slab of cells drawn flat: `at` says which cell stands at a column and a row of the picture. */
+function drawPlane(ctx: CanvasRenderingContext2D, view: FinderView, cols: number, rows: number, at: (col: number, row: number) => [number, number, number], opts: CutOpts): void {
+  const { c, ox, oy } = flatLayout(cols, rows, opts)
   const tiles = opts.tiles ?? TILE_IMAGES
   ctx.save()
   ctx.imageSmoothingEnabled = false
-  for (let z = 0; z < sz; z++) {
-    for (let x = 0; x < sx; x++) {
-      const i = cellIndex(view.size, x, layer, z)
-      const px = ox + x * c, py = oy + (sz - 1 - z) * c
-      if (view.occupied[i]) flatCell(ctx, view, i, 0, px, py, c, (opts.smokePhase ?? 0) + x + z, tiles, x * 3 + z * 7 + layer * 13)
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      const [x, y, z] = at(col, row)
+      const i = cellIndex(view.size, x, y, z)
+      const px = ox + col * c, py = oy + row * c
+      if (view.occupied[i]) flatCell(ctx, view, i, px, py, c, (opts.smokePhase ?? 0) + x + z, tiles, x * 3 + z * 7 + y * 13)
       else if (opts.hollow?.has(i)) {
         ctx.strokeStyle = 'rgba(255, 90, 126, 0.75)'
         ctx.lineWidth = 1
@@ -575,11 +778,12 @@ export function drawSection(ctx: CanvasRenderingContext2D, view: FinderView, lay
         ctx.strokeRect(px + inset, py + inset, c - 2 * inset, c - 2 * inset)
         ctx.setLineDash([])
       }
-      ctx.strokeStyle = view.occupied[i] ? 'rgba(234, 246, 255, 0.5)' : 'rgba(160, 220, 255, 0.14)'
+      ctx.strokeStyle = view.occupied[i] ? 'rgba(234, 246, 255, 0.5)' : 'rgba(160, 220, 255, 0.2)'
       ctx.lineWidth = 1
       ctx.strokeRect(px + 0.5, py + 0.5, c - 1, c - 1)
     }
   }
+  gridEdge(ctx, ox, oy, cols * c, rows * c)
   ctx.restore()
 }
 
@@ -613,13 +817,17 @@ export const COMPASS_DIRS: Readonly<Record<CompassOrientation, Readonly<Record<'
   z: { X: [1, 0], Y: [0, -1], Z: null },
   y: { X: [1, 0], Y: null, Z: [0, -1] },
   x: { X: null, Y: [0, -1], Z: [1, 0] },
+  '-iso': { X: [-ISO_C, -0.5], Y: [0, -1], Z: [-ISO_C, 0.5] },
+  '-z': { X: [-1, 0], Y: [0, -1], Z: null },
+  '-y': { X: [-1, 0], Y: null, Z: [0, -1] },
+  '-x': { X: null, Y: [0, -1], Z: [-1, 0] },
 }
 
 /**
  * The XYZ compass (X red, Y green, Z blue) with the black sun past +Z,
  * turned to match a view. An axis pointing at the viewer is a ring round a
- * dot; when that axis is +Z, the ring is the black sun itself, as the app's
- * compass draws it end on.
+ * dot with its sign (+X, or -X from the other side); facing the sun, the ring
+ * is the black sun itself, as the app's compass draws it end on.
  */
 export function drawCompass(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, orientation: CompassOrientation): void {
   const D = COMPASS_DIRS[orientation]
@@ -642,7 +850,7 @@ export function drawCompass(ctx: CanvasRenderingContext2D, cx: number, cy: numbe
     const d = D[ax]
     const col = AXIS_COLOR[ax]
     if (!d) {
-      if (ax === 'Z') { drawBlackSun(ctx, cx, cy, r * 0.17); continue }
+      if (orientation === 'z') { drawBlackSun(ctx, cx, cy, r * 0.17); continue }
       ctx.beginPath()
       ctx.arc(cx, cy, r * 0.13, 0, Math.PI * 2)
       ctx.strokeStyle = col
@@ -652,7 +860,7 @@ export function drawCompass(ctx: CanvasRenderingContext2D, cx: number, cy: numbe
       ctx.arc(cx, cy, r * 0.045, 0, Math.PI * 2)
       ctx.fillStyle = col
       ctx.fill()
-      ctx.fillText(`+${ax}`, cx + r * 0.3, cy - r * 0.26)
+      ctx.fillText(`${orientation === '-x' || orientation === '-y' ? '\u2212' : '+'}${ax}`, cx + r * 0.3, cy - r * 0.26)
       continue
     }
     const ex = cx + d[0] * L, ey = cy + d[1] * L
@@ -801,6 +1009,11 @@ export const TILE_IMAGES: TileImages & { onLoad(fn: () => void): () => void } = 
     return () => { listeners.delete(fn) }
   },
 }
+
+/** The materials' pieces for the isometric drawing (materials/pieceIso.ts); a picture that loads later is heard by `TILE_IMAGES.onLoad`. */
+const PIECE_IMAGES = { get: (id: number): CanvasImageSource | null => { hearPieces(); return pieceIso(id) } }
+let hearing = false
+function hearPieces(): void { if (!hearing) { hearing = true; onPieceIso(loaded) } }
 
 /**
  * The tiles for the beacon flare's guide blueprint alone (lib/flare/flareRecipe.ts isFlareGuideView): its centre, the

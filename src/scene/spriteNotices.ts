@@ -28,12 +28,13 @@ function covered(r: DOMRect, u: number, v: number): boolean {
 }
 
 /**
- * The frame at `t` seconds has written `n` lights into `out`: now and then, whose they are is told. In the frame only
+ * The frame at `t` seconds has written `n` lights into `out`: now and then, whose they are is told (not those `away`
+ * says are drawn away from where the engine lists them). In the frame only
  * its numbers are gone through. What hides them is asked in a task of its own after it, when the page has been laid
  * out: asking the page what is at a point in the middle of a frame would lay it out there and then. And there the
  * finds are told, so that nothing is saved in a frame either (store/spriteWatch.ts gathers them for idle time).
  */
-export function noteDrawn(notice: SpriteNotice, t: number, n: number, field: SpriteField, out: FieldOut, mesh: Object3D, axes: ViewAxes, view: View): void {
+export function noteDrawn(notice: SpriteNotice, t: number, n: number, field: SpriteField, out: FieldOut, mesh: Object3D, axes: ViewAxes, view: View, away?: (id: string) => boolean): void {
   if (n === 0 || !notice.due(t)) return
   const { camera } = view
   camera.getWorldPosition(eye)
@@ -41,7 +42,8 @@ export function noteDrawn(notice: SpriteNotice, t: number, n: number, field: Spr
   const fog = view.scene.fog as Fog | null
   const any = notice.look(t, {
     count: n, head: out.head, tail: out.tail, look: out.look, seed: out.seed,
-    idOf: (k) => field.spriteOf(k)?.id ?? null,
+    // A follower drawn by you, away from where every reader agrees it is, is not a sighting (DECK-0011 §6.1).
+    idOf: (k) => { const id = field.spriteOf(k)?.id ?? null; return id !== null && away?.(id) ? null : id },
     matrix: mesh.matrixWorld.elements,
     toClip: toClip.elements,
     eye: [eye.x, eye.y, eye.z],

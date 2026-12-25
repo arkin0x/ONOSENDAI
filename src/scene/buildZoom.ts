@@ -119,3 +119,6 @@ export function nextReach(reach: number, need: number): number {
  * 96-cell limit, 6144 at BUILD's 1280.
  */
 export const useDrawReach = create<{ reach: number }>(() => ({ reach: CULL_REACH }))
+
+/** That reach in gibsons at this zoom: farther than this from where you stand, nothing is drawn. A cell more, for the cell your origin is snapped to. */
+export function sightOf(reach: number, scaleExp: number): number { return (Math.max(CULL_REACH, reach) + 2) * 2 ** scaleExp }

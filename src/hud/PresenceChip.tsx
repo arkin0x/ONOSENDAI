@@ -23,7 +23,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ModalClose } from './ui/ModalClose'
 import { Eye, EyeOff, Users } from 'lucide-react'
 import { useCyberspace } from '../store/useCyberspace'
-import { REFRESH_MS, lookAgain, refreshPresence, sectorKey, sectorPeople, usePresence, type Person } from '../store/usePresence'
+import { REFRESH_MS, countedPeople, lookAgain, refreshPresence, sectorKey, usePresence, type Person } from '../store/usePresence'
 import { useChat } from '../store/useChat'
 import { useProfile } from '../hooks/useProfile'
 import { ProfilePic, ProfileTap } from './ProfileBadge'
@@ -219,7 +219,7 @@ export function PresenceChip(): JSX.Element | null {
     return () => window.clearTimeout(t)
   }, [lastArrivalAt])
   // Your targets count and list too: who is nearby is not who you follow (arkinox, 2026-11-14).
-  const others = sectorPeople(people, me, blocked).sort((a, b) => b.lastActive - a.lastActive)
+  const others = countedPeople(people, me, blocked).sort((a, b) => b.lastActive - a.lastActive)
   // Open, every one counted, nearest first, the order steady for REORDER_MS at a time (coordinator, 2026-12-03).
   const listed = useListOrder(others, open)
   const hide = useHideChoice()

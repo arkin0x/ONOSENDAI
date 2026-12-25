@@ -32,6 +32,7 @@ import { useShards } from '../useShards'
 import { useToast } from '../useToast'
 import { useBuilder } from '../useBuilder'
 import { buildCursorOf } from '../../lib/buildCursor'
+import { parseViewAt } from '../../lib/viewAt'
 
 const S = () => useCyberspace.getState()
 const B = () => useBuilder.getState()
@@ -121,6 +122,25 @@ describe('views of the whole cube count as no view', () => {
       expect(S().cursor).toEqual(S().position)
     })
   }
+
+  // Owner, 2026-12-24: "I view the center coord from the menu VIEW panel, then I press PLACE HERE, and it goes back to
+  // my avatar. if I nudge 1 gibson after viewing the coord, then PLACE HERE actually places it there. please fix: the
+  // PLACE HERE should always place at the currently viewed coord". Earth's centre typed in is a place like any other.
+  it('the centre coordinate VIEWed from the View panel: BUILD starts there, not on your avatar', () => {
+    const typed = 'e000000000000000000000000000000000000000000000000000000000000000'
+    const target = parseViewAt(typed, 0)!
+    expect(target.position).toEqual(center)
+    S().viewAt(target.position, target.plane, target.label, target.scaleExp, { named: false })
+    B().enter('build')
+    expect(buildCursorOf(S()).position).toEqual(center)
+    expect(S().cursor).not.toEqual(S().position)
+  })
+
+  it('a VIEW that comes to the centre any other way (VIEW HERE, a drag, a nudge): BUILD starts there', () => {
+    S().focusOn(center, 0, 'VIEW', 52, true, false, { view: true })
+    B().enter('build')
+    expect(buildCursorOf(S()).position).toEqual(center)
+  })
 
   it('a stop view still starts the build cursor on the stop', () => {
     const stop = { x: 12345n, y: 67890n, z: 13579n }

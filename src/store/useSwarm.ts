@@ -42,9 +42,9 @@
  */
 
 import { create } from 'zustand'
-import { useTerrain, terrainSession, missilesInHand, strikeGate, strikeResists, podInHand, type TerrainSession } from './useTerrain'
+import { useTerrain, terrainSession, missilesInHand, salvageTierNow, strikeGate, strikeResists, podInHand, type TerrainSession } from './useTerrain'
 import { useCyberspace } from './useCyberspace'
-import { useQuarry } from './useQuarry'
+import { dropRows, takeBackTaken, useQuarry } from './useQuarry'
 import { noteMining } from './miningStats'
 import { tourBuildsNothing } from './tourBuilds'
 import { cancelSmashHold as cancelHold, startSmashHold, useSmashHold } from '../terrain/smashHold'
@@ -55,6 +55,8 @@ import { makeDrop, type Drop } from '../lib/terrain/quarry'
 import { LAUNCH_EVERY_MS, LAUNCH_RANGE, LAUNCH_SPINUP_MS, STRIKE_COALESCE_MS, STRIKE_SALT, missileSeed, planStrike, scatterOffset, seeded, type StrikePlan } from '../lib/swarm/swarmRules'
 import { noteFired, noteLanded, startVolley } from '../lib/swarm/swarmStats'
 import { PATH_FLOATS, arrival, dashTime, frameOf, impactOf, launcherAt, planFlight, setDash, type Vec3 } from '../lib/swarm/swarmFlight'
+import { SALVAGE_SHARES } from '../lib/salvage/salvage'
+import { salvageGranted } from '../lib/salvage/salvageGrant'
 import { fireEveryNow, flyOnNow, panelTimingNow, salvageNow, scatterNow, tuningNow } from '../lib/swarm/swarmTuning'
 import { profileNow, useSwarmProfile } from '../lib/swarm/swarmProfiles'
 import { swarmGranted } from '../lib/swarm/swarmGrant'
@@ -475,7 +477,7 @@ function readLeft(s: TerrainSession): (x: number, y: number, z: number) => numbe
 
 /** A missile's strike on `cell` as things stand: its blast, what may be written of it, salvage once (swarmRules planStrike). */
 function planAt(cell: readonly [number, number, number], seed: number, s: TerrainSession): StrikePlan {
-  return planStrike(cell, readLeft(s), isSolid, (c) => strikeResists(c, s), seeded(seed ^ STRIKE_SALT), { salvage: salvageNow(), blocked: strikeGate(s) })
+  return planStrike(cell, readLeft(s), isSolid, (c) => strikeResists(c, s), seeded(seed ^ STRIKE_SALT), { salvage: salvageNow(SALVAGE_SHARES[salvageTierNow('pod')]), blocked: strikeGate(s) })
 }
 
 function impactPan(p: readonly number[]): number {
@@ -512,9 +514,9 @@ export function flushStrikes(): void {
   const list = all.filter((q) => q.field === s && q.me === me)
   for (const q of all) if (q.field !== s || q.me !== me) { noteImpact({ at: q.point, blocks: [], t: swarmClock(), burst: true }); noteLanded(0, 'other') }
   if (!s || !list.length) return
-  const cells: Array<{ at: [number, number, number]; loose: boolean }> = []
+  const cells: StrikePlan['cells'] = []
   for (const q of list) cells.push(...q.plan.cells)
-  const taken = useTerrain.getState().strike(cells)
+  const taken = strikeCells(s, cells)
   const byCell = new Map<string, (typeof taken)[number]>()
   for (const t of taken) byCell.set(cellKey(t.at), t)
   const t0 = swarmClock()
@@ -524,22 +526,38 @@ export function flushStrikes(): void {
     noteImpact({ at: q.point, blocks, t: t0, burst: q.plan.burst })
     noteLanded(blocks.length, blocks.length ? null : q.plan.why ?? 'other')
   }
-  if (!taken.length) return
+}
+
+/** The cells of a batch of strikes taken, and what comes loose floating. Exported for tests. */
+export function strikeCells(s: TerrainSession, cells: StrikePlan['cells']): ReturnType<ReturnType<typeof useTerrain.getState>['strike']> {
+  // What comes loose goes into storage with the holes, as a blast's drops do: worked out below, before storage asks for it.
+  let rows: ReturnType<typeof dropRows> | undefined
+  const taken = useTerrain.getState().strike(cells, (meta, at) => rows?.(meta, at))
+  if (!taken.length) return taken
   // The preview grant's strikes, and the WALL's, count for nothing in MINING (review of #1301).
   const real = taken.filter((t) => !t.test && !t.grant).length
   if (real) noteMining({ type: 'strike', cells: real }, s.owner)
   const o = s.world.origin
   const now = Date.now()
+  const salvaged = new Set(salvageGranted() ? [] : cells.filter((c) => c.salvaged).map((c) => cellKey(c.at)))
   const made: Drop[] = []
-  for (const t of taken) {
+  const places: number[] = []
+  for (const [i, t] of taken.entries()) {
     if (!t.loose || t.carry <= 0) continue
     const d = makeDrop(o.x + BigInt(t.at[0]), o.y + BigInt(t.at[1]), o.z + BigInt(t.at[2]), s.plane, t.carry, now)
     // A test drop (the WALL's) floats and carries nothing (lib/terrain/quarry.ts Drop.test). A grant strike's drop on
     // the ground is an ordinary one, carried when picked up (owner, 2026-12-17).
     if (t.test) d.test = true
+    // Salvage's own, of ground nobody changed: it counts toward the next recipe once picked up (lib/salvage/salvage.ts).
+    // A preview grant's counts for nothing, as in MINING.
+    else if (!t.grant && t.natural && salvaged.has(cellKey(t.at))) d.salvaged = true
     made.push(d)
+    places.push(i)
   }
+  if (s.db) rows = dropRows(s.owner, made, places.map((p) => [p]))
   if (made.length) useQuarry.getState().addLoose(s.owner, made)
+  takeBackTaken(s, taken, made, places)
+  return taken
 }
 
 /** For tests: everything back to rest, the pool emptied. */

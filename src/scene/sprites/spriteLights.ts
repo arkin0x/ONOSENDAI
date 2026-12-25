@@ -176,9 +176,10 @@ export const STRIDE_HEAD = 3
 export const STRIDE_TAIL = 4
 export const STRIDE_LOOK = 4
 export const STRIDE_SEED = 2
-/** aSeed's second float: a light of a flock, or a sprite as one glow. */
+/** aSeed's second float: a light of a flock, a sprite as one glow, or a sprite drawn as a body (bodyMeshes.ts), its tap point only and never drawn here. */
 export const KIND_LIGHT = 0
 export const KIND_GLOW = 1
+export const KIND_TAP = 2
 
 /** A cool white, linear, for pale sprites; `hue` leans it from cyan-white to violet-white. */
 export const PALE_A: readonly [number, number, number] = [0.6, 0.88, 1.0]
@@ -271,7 +272,7 @@ export const SPRITE_VERTEX = /* glsl */ `
     vec2 axis = len > 1e-5 ? back / len : vec2(1.0, 0.0);
     vec2 perp = vec2(-axis.y, axis.x);
     float along = position.x < 0.0 ? position.x : position.x + l;
-    if (light < 0.004 || mv.z > -0.05) radius = 0.0;
+    if (light < 0.004 || mv.z > -0.05 || kind > 1.5) radius = 0.0;
     mv.xy += (axis * along + perp * position.y) * radius;
 
     vCorner = vec2(along, position.y);

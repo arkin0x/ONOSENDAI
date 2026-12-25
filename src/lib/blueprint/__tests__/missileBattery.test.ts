@@ -24,18 +24,22 @@ import {
   BATTERY_CARD_ID, BATTERY_KEY_HEX, BATTERY_LOOKUP, BATTERY_NAME, MISSILE_CARD_ID, MISSILE_LOOKUP, POD_CARD_ID, POD_NAME, TOOL_CARD_ORDER,
   gameNoDeploy, gamePrizeName, gameRequires, isBatteryPrize, isMissilePrize, toolName, toolWhat, toolsFirst,
 } from '../gameCard'
-import { BATTERY_GIFT, GAME_GIFTS, MISSILE_GIFT, giftDue, giftRecord, grantGiftIfDue } from '../gameBlueprint'
+import { BATTERY_GIFT, GAME_GIFTS, MISSILE_GIFT, giftDue, giftRecord, grantGiftIfDue, staleLook } from '../gameBlueprint'
 import { cellAt, openPrize, readRecord, type Arrangement } from '../format'
 import { knownName } from '../knownBuilds'
 import { smashPreview } from '../smashPreview'
-import { toyGeometryFor } from '../toyModel'
-import { batteryGeometry, missileGeometry } from '../../swarm/missileModel'
+import { toyGeometryFor, toyModelFor } from '../toyModel'
+import { missileGeometry } from '../../swarm/missileModel'
+import { BATTERY_AUTHOR, batteryModel } from '../batteryModel'
+import batteryJson from '../missileBattery.sno.json'
+import podJson from '../swarmPodHexHive.sno.json'
 import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../../swarm/swarmRules'
 import { prizeName } from '../../../store/usePrizePick'
 import { useBlueprints } from '../../../store/useBlueprints'
 import { useCyberspace } from '../../../store/useCyberspace'
 import { keyOf } from '../keyClient'
 import { bytesToHex, hexToBytes } from '../../events'
+import { PIC } from '../../../test/pictures'
 
 const deps = (): SmashDeps => ({
   known: async () => [], relay: async () => null, remember: () => {}, me: () => 'a'.repeat(64), follows: () => new Set(), muted: () => new Set(), lockHeights: () => [], regionKey: () => null,
@@ -156,29 +160,30 @@ describe('the Missile Battery card', () => {
     expect(prizeName({ prize: p, name: BATTERY_NAME })).toBe('400 Missiles')
   })
 
-  it('shows the missile four times, a dart for each column, in a square: on the card and as the prize toy', () => {
-    const one = missileGeometry()
-    const four = batteryGeometry()
-    expect(four.positions.length).toBe(one.positions.length * 4)
-    expect(four.colors.length).toBe(four.positions.length)
-    expect(four.index.length).toBe(four.positions.length / 3)
-    // The same height as one dart; four apart on X and Z, none overlapping.
-    const span = (g: { positions: Float32Array }, a: number): [number, number] => {
-      let lo = Infinity, hi = -Infinity
-      for (let i = a; i < g.positions.length; i += 3) { lo = Math.min(lo, g.positions[i]); hi = Math.max(hi, g.positions[i]) }
-      return [lo, hi]
-    }
-    expect(span(four, 1)).toEqual(span(one, 1))
-    const w1 = span(one, 0)[1] - span(one, 0)[0]
-    expect(span(four, 0)[1] - span(four, 0)[0]).toBeGreaterThan(2 * w1)
-    expect(span(four, 2)[1] - span(four, 2)[0]).toBeGreaterThan(2 * (span(one, 2)[1] - span(one, 2)[0]))
-    expect(toyGeometryFor(BATTERY_GIFT.prize as { type: 'tool'; tool: string })).toBe(batteryGeometry)
+  it('has a model of its own, a rack of the Swarm Pod\'s missiles: the prize toy, and the card\'s pictures (owner, 2026-12-25)', async () => {
+    const m = await batteryModel()
+    expect(m).not.toBeNull()
+    expect(m!.mode).toBe('solid')
+    expect(m!.faces.length).toBeGreaterThan(1000)
+    // Its glow travels inside it under the zero key, so it draws with no fetch.
+    expect(m!.parts?.length).toBeGreaterThan(0)
+    for (const r of (batteryJson as { refs: string[][] }).refs) expect(r[1].startsWith(`33331:${BATTERY_AUTHOR}:missile-battery/`)).toBe(true)
+    // Within what the other built-in models meet: no bigger than a third again of the Hex Hive, and every glow point drawn for everyone.
+    expect(JSON.stringify(batteryJson).length).toBeLessThan(JSON.stringify(podJson).length * 1.34)
+    const glow = Object.values((batteryJson as unknown as { objects: Record<string, { vertices: unknown[] }> }).objects).reduce((n, o) => n + o.vertices.length, 0)
+    expect(glow).toBeLessThanOrEqual(500)
+    // It stands as that model, not as darts; the missiles' own 50 are still the dart.
+    expect(toyModelFor(BATTERY_GIFT.prize as { type: 'tool'; tool: string })).toBe(batteryModel)
+    expect(toyGeometryFor(BATTERY_GIFT.prize as { type: 'tool'; tool: string })).toBeNull()
+    expect(toyModelFor(MISSILE_GIFT.prize as { type: 'tool'; tool: string })).toBeNull()
     expect(toyGeometryFor(MISSILE_GIFT.prize as { type: 'tool'; tool: string })).toBe(missileGeometry)
     expect(toyGeometryFor({ type: 'tool', tool: 'missile' })).toBe(missileGeometry)
+    // A card drawn with the four darts is made again with the rack.
+    expect(staleLook(BATTERY_GIFT, { created_at: 1_795_000_006 })).toBe(true)
   })
 
   it('its record shows every block and its pictures, and its prize opens with its key: 400 missiles', async () => {
-    const pic = 'data:image/png;base64,iVBORw0KGgo='
+    const pic = PIC
     const rec = await giftRecord(BATTERY_GIFT, { iso: pic, z: pic, y: pic, x: pic })
     expect(rec.id).toBe(BATTERY_CARD_ID)
     const view = readRecord(rec)!

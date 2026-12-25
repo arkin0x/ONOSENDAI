@@ -101,7 +101,10 @@ describe('DECK-0011 vectors: travellers', () => {
     expect(cells).toBe(s.cells_checked)
     const seen = travellersNear(at, s.plane, C.T_SIGHT, offsets).filter((t) => sightCheck(t, posOf(t, s.t_ms).P, at, s.plane).inSight)
     expect(seen.map((t) => t.id)).toEqual(s.found)
-    expect(spritesInSight(at, s.plane, s.t_ms, CLOCK, time, hash, undefined, MTP_FLOOR)!.map((x) => x.sprite.id)).toEqual(s.found)
+    // And a visitor of that season (visitor.ts, §3.9), which the vectors, of travellers only, do not hold.
+    const inSight = spritesInSight(at, s.plane, s.t_ms, CLOCK, time, hash, undefined, MTP_FLOOR)!.map((x) => x.sprite)
+    expect(inSight.filter((x) => x.kind !== 'traveller' || x.visit === undefined).map((x) => x.id)).toEqual(s.found)
+    expect(inSight.filter((x) => x.kind === 'traveller' && x.visit !== undefined).map((x) => x.id)).toEqual(['000000000000000002a09249249249249249249249249249249249e6f4c00000:v481.1'])
     // The worker's own way to the same cells, for one moment.
     const answer = handleTravellers({ type: 'travellers', id: 1, plane: s.plane, at, reach: C.T_SIGHT, points: 1, offsets }, new SpritesCache()).answer
     expect([answer.cells, answer.rolled]).toEqual([s.cells_checked, s.cells_checked])

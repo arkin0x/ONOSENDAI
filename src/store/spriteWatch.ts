@@ -51,6 +51,7 @@
  * of an idle callback, and the sprites worker would need the headers and a second copy of every mark.
  */
 
+import { startTrailHops } from './trailHops'
 import { create } from 'zustand'
 import { fingerprint, kvCopiesOf, kvGet, kvMode, kvSet, kvUpdate } from '../lib/kvStore'
 import { worldNow } from '../lib/worldClock'
@@ -64,6 +65,7 @@ import {
   type PathCtx, type PathNow, type SpriteRecord, type Trail,
 } from '../lib/sprites/watch'
 import { useSpriteOffer } from '../hud/spriteOffer'
+import { noteStirColour } from './stirColours'
 import { useCyberspace } from './useCyberspace'
 import { useTerrain } from './useTerrain'
 
@@ -602,6 +604,7 @@ let started = false
 
 /** Follow the identity on screen, and other tabs. */
 export function startSpriteWatch(): void {
+  startTrailHops()
   if (started) return
   started = true
   useCyberspace.subscribe((s, p) => {
@@ -622,7 +625,11 @@ export function startSpriteWatch(): void {
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') void saveSprites() })
   }
   // A sprite is only ever offered by a click or a tap on a light of it the last frame drew (scene/Sprites.tsx).
-  useSpriteOffer.subscribe((s, p) => { if (s.offer && s.offer.id !== p.offer?.id) noteSpritesSeen([s.offer.id]) })
+  useSpriteOffer.subscribe((s, p) => {
+    if (s.offer && s.offer.id !== p.offer?.id) noteSpritesSeen([s.offer.id])
+    // A Stirring's colour, for the CODEX's picture (store/stirColours.ts).
+    if (s.offer?.stir && s.offer !== p.offer) noteStirColour(me(), s.offer.stir.colour)
+  })
   loadSprites()
 }
 

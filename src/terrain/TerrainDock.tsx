@@ -199,7 +199,11 @@ export function DockPinned(): JSX.Element | null {
  * RECALL (hud/TouchControls.tsx).
  */
 function DockView({ veil }: { veil: string }): JSX.Element {
-  const behind = useFollowView((s) => s.on)
+  return <ModeButton veil={veil} behind={useFollowView((s) => s.on)} press={pressViewInGo} />
+}
+
+/** The mode button's two faces in GO's row, GO and VIEW behind you: GO's own (DockView), and a ride's (hud/RideDock.tsx). */
+function ModeButton({ veil, behind, press }: { veil: string; behind: boolean; press: () => void }): JSX.Element {
   if (behind) {
     return (
       <button
@@ -210,7 +214,7 @@ function DockView({ veil }: { veil: string }): JSX.Element {
         aria-label="VIEW is on. Press to go back to GO (V)"
         aria-keyshortcuts="V"
         {...noCallout}
-        onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressViewInGo() }}
+        onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); press() }}
       >
         <Eye size={16} strokeWidth={2} aria-hidden />
         <span className="terraindock__word">VIEW</span>
@@ -229,7 +233,7 @@ function DockView({ veil }: { veil: string }): JSX.Element {
       aria-label="VIEW (V). In GO now"
       aria-keyshortcuts="V"
       {...noCallout}
-      onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressViewInGo() }}
+      onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); press() }}
     >
       <PersonEllipse size={16} strokeWidth={2} aria-hidden />
       <span className="terraindock__word">GO</span>
@@ -255,8 +259,11 @@ const TOUCH = touchCapable()
 // and the hotbar under them (useViewBag, above) read the same answer, and a test can stand in for the screen in both.
 export { usePlacingLayout }
 
-/** MAIN's bottom row (see the file's head). */
-export function TerrainDock(): JSX.Element {
+/**
+ * MAIN's bottom row (see the file's head). `ride`: mid-ride (hud/RideDock.tsx), its mode button the ride's, and no STOP:
+ * the ride's CANCEL is its bar's.
+ */
+export function TerrainDock({ ride }: { ride?: { behind: boolean; press: () => void } } = {}): JSX.Element {
   const veil = useRevealClass()
   // HUD that a marker on the screen's edge and a scene label keep clear of (hooks/useCover useGuard, scene/WorldLabel.tsx):
   // each cell, not the empty columns between them, where the strip over the tools may stand on a short screen.
@@ -267,10 +274,10 @@ export function TerrainDock(): JSX.Element {
       <span className="terraindock__plate terraindock__plate--chat chamfered" aria-hidden />
       <DockStar />
       <DockBack />
-      <DockStop />
+      {!ride && <DockStop />}
       <DockPinned />
       <DockBag />
-      <DockView veil={veil('pad.modes')} />
+      {ride ? <ModeButton veil={veil('pad.modes')} {...ride} /> : <DockView veil={veil('pad.modes')} />}
     </div>
   )
 }

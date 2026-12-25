@@ -35,11 +35,14 @@ vi.mock('../../lib/relay', async (orig) => {
   const real = await orig<typeof import('../../lib/relay')>()
   return {
     ...real,
+    ...(await import('../../test/offlineRelay')).offlineRelay,
     publish: vi.fn(async () => ({ ok: true, accepted: [] })),
     publishMany: vi.fn(async () => ({ ok: true, accepted: [] })),
     query: vi.fn(async () => []),
   }
 })
+// MAIN, which the tutorial stands in, asks who you follow (walls); this file's relay mock is not in place yet as that loads.
+vi.mock('../../lib/contacts', async (orig) => ({ ...(await orig<typeof import('../../lib/contacts')>()), followsOf: async () => [] }))
 vi.mock('../../hooks/useMenuOpen', async (orig) => {
   const real = await orig<typeof import('../../hooks/useMenuOpen')>()
   return { ...real, setMenuOpen: vi.fn() }

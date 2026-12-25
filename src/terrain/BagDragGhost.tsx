@@ -8,6 +8,7 @@
 import { createPortal } from 'react-dom'
 import type { CSSProperties } from 'react'
 import quarryIcon from '../assets/quarry-charge.png'
+import quarryPlusIcon from '../assets/quarry-charge-plus.png'
 import compilerHead from '../assets/compiler-head.png'
 import { Chamfer } from '../hud/ui/Chamfer'
 import { HeldFace } from './SlotStrip'
@@ -38,8 +39,8 @@ export function ghostCentre(x: number, y: number, touch: boolean, overTop: numbe
 /** The face a load shows: a block's swatch, the charges' picture, the Compiler's hammer, a shard's thumbnail (or its kind's icon). */
 function Face({ load }: { load: BagLoad }): JSX.Element {
   if (load.kind === 'block') return <Swatch id={load.id} size={34} />
-  if (load.kind === 'charges') return <img className="terrain-kind__charge" src={quarryIcon} alt="" aria-hidden draggable={false} />
-  if (load.kind === 'compiler') return <img className="compiler-art" src={compilerHead} alt="" aria-hidden draggable={false} />
+  if (load.kind === 'charges') return <img className="terrain-kind__charge" src={load.plus ? quarryPlusIcon : quarryIcon} alt="" aria-hidden draggable={false} />
+  if (load.kind === 'compiler') return <img className="compiler-art" src={load.art ?? compilerHead} alt="" aria-hidden draggable={false} />
   return <HeldFace e={load.entry} size={GHOST_PX - 8} />
 }
 

@@ -1085,15 +1085,23 @@ body {
 .instruments--entering .chipfold { transition: translate 320ms var(--fold-glide); }
 /* The OPEN chip under the arrow (hud/ShardOfferChip.tsx) never folds: it glides with the arrow, as the working bars do. */
 .instruments--leaving .shardoffer-line,
+.instruments--leaving .ridebar-line,
+.instruments--leaving .failureline,
 .instruments--leaving .blockchip-line,
 .instruments--leaving .bpunlock-line,
 .instruments--arriving .shardoffer-line,
+.instruments--arriving .ridebar-line,
+.instruments--arriving .failureline,
 .instruments--arriving .blockchip-line,
 .instruments--arriving .bpunlock-line { translate: 0 var(--fold-dy, 0px); }
 .instruments--leaving .shardoffer-line,
+.instruments--leaving .ridebar-line,
+.instruments--leaving .failureline,
 .instruments--leaving .blockchip-line,
 .instruments--leaving .bpunlock-line { transition: translate 300ms var(--fold-glide) 40ms; }
 .instruments--entering .shardoffer-line,
+.instruments--entering .ridebar-line,
+.instruments--entering .failureline,
 .instruments--entering .blockchip-line,
 .instruments--entering .bpunlock-line { transition: translate 320ms var(--fold-glide); }
 
@@ -1174,9 +1182,13 @@ body {
   .instruments--entering .chipfold { transition: opacity 180ms ease; }
   .chipfold__icon { transition: none; }
   .instruments--leaving .shardoffer-line,
+  .instruments--leaving .ridebar-line,
+  .instruments--leaving .failureline,
   .instruments--leaving .blockchip-line,
   .instruments--leaving .bpunlock-line,
   .instruments--arriving .shardoffer-line,
+  .instruments--arriving .ridebar-line,
+  .instruments--arriving .failureline,
   .instruments--arriving .blockchip-line,
   .instruments--arriving .bpunlock-line { translate: none; }
 }
@@ -2618,6 +2630,8 @@ select.avatars__input option:checked {
   border-color: rgba(255, 59, 107, 0.5);
   background: rgba(255, 59, 107, 0.08);
 }
+/* CANCEL? waiting for its second press mid-ride (hud/twoPress.tsx): lit. */
+.secret__act--danger.is-armed { color: #05070d; background: var(--danger); border-color: var(--danger); font-weight: 700; }
 
 /* ---------- Shards panel sections ---------- */
 .shards__section + .shards__section {
@@ -5550,6 +5564,11 @@ select.avatars__input option:checked {
 .hud--menu {
   pointer-events: auto;
 }
+/* On a phone the open menu keeps to the room the tutorial's card leaves, so nothing in it is ever under the card
+   (hud/TutorialCoach.tsx sets both; the query is tutorial/coachPlace.ts MENU_UNDER_CARD). */
+@media (max-width: 1100px) {
+  .hud--menu { top: var(--menu-top, 0px); bottom: var(--menu-foot, 0px); }
+}
 
 /* ---------- Links panel ---------- */
 
@@ -7556,6 +7575,9 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   will-change: transform;
 }
 
+/* The HUD target (a saved chunk or place) is drawn over the other markers: where two meet, its name is the one read. */
+.target[data-target^='starred-'] { z-index: 1; }
+
 /* Everything hangs off the marker's own centre. */
 .target > * {
   position: absolute;
@@ -8266,6 +8288,8 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .hyperbar__end:hover {
   background: #ffb04d;
 }
+/* Waiting for CANCEL's second press (past the tour, hud/HyperspaceBar.tsx): lit brighter, ringed in white. */
+.hyperbar__end.is-armed { background: #ffb020; border-color: #fff; box-shadow: 0 0 10px rgba(255, 176, 32, 0.75); }
 
 @media (max-width: 1100px) {
   /* No margin here. The bar floated on its own once and needed the nudge;
@@ -8642,6 +8666,8 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   border-color: var(--danger);
   font-weight: 700;
 }
+/* CANCEL? or ABORT? waiting for its second press (hud/twoPress.tsx): ringed in white and glowing. */
+.hyper__btn--abort.is-armed { border-color: #fff; box-shadow: 0 0 10px rgba(255, 59, 107, 0.75); }
 
 .hyper__btn--earth {
   display: inline-flex;
@@ -8964,6 +8990,11 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 }
 .hyperbar--toast .hyperbar__label {
   color: var(--accent);
+}
+/* Its second line as bright as the words of the card under it (hud/blueprint/unlock.css), to read over the scene (2026-12-22). */
+.hyperbar--toast .hyperbar__meta {
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 6px rgba(0, 0, 0, 0.7);
 }
 
 /* The breath is the chamfer's line, never brighter than the line it had (0.6): a glow would be clipped at the plate's
@@ -11845,6 +11876,11 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   white-space: normal;
   max-width: 320px;
 }
+/* In a ship on a phone on its side the throttle can rise over the toast's line in the stack: then the toast stands on
+   the top line, right after the status row, as wide as the room up to the coach's card or the compass, its words on
+   one line if two would still meet something (hud/ToastChip.tsx placeToast sets the class, its left and its width). */
+.instruments .hyperbar--toast.hyperbar--topline { position: absolute; top: 4px; width: max-content; }
+.hyperbar--topline.hyperbar--oneline .hyperbar__meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* A hide that did not happen (store/deployToast.ts): a warning, on the Builder's chip. */
 .hyperbar--unhiddentoast .hyperbar__label,
 .toast__unhidden {
@@ -13373,6 +13409,16 @@ a.feed__act { text-decoration: none; }
   -webkit-user-select: none;
 }
 .walkside .touchpad__key { position: absolute; touch-action: none; }
+/* While the ghost block's distance shows (terrain/AirStepper.tsx), the box lets go of the touches on it: on a phone held
+   upright its foot, empty under DOWN, lay over the distance's own (owner, 2026-12-23: "I have to touch in the corner of
+   the air place button to turn it on or off"). The distance is as wide as the box or wider, so only its top edge counts
+   (--air-over: how far that stands over the box's own bottom; its places are at .terrain-tools__slot--air, below). All
+   over it the box still takes the touches that miss a key, and with No HUD on, the distance not there, the whole box does. */
+.app:not(.app--nohud):has(.terrain-tools__slot--air:not(.is-off)) .walkside { pointer-events: none; }
+.app:not(.app--nohud):has(.terrain-tools__slot--air:not(.is-off)) .walkside::before { content: ''; position: absolute; inset: 0 0 var(--air-over); pointer-events: auto;
+  --air-over: max(0px, var(--tools-bottom, 0px) + 44px - clamp(0px, 1000 * var(--air-room, -1px), var(--tools-bottom, 0px) - var(--hotbar-bottom, 0px)) - var(--walkside-bottom) - var(--walkside-lift) - var(--air-raise, 0px));
+}
+:where(.walkside > .touchpad__key) { pointer-events: auto; }
 .walkside .touchpad__key:not(:active) {
   background-image: linear-gradient(rgba(255, 59, 107, 0.18), rgba(255, 59, 107, 0.18));
   border-color: rgba(255, 59, 107, 0.4);
@@ -14383,6 +14429,9 @@ html.tv-broadcast body { overflow: hidden; }
 /* The first-arrival tutorial (hud/TutorialCoach.tsx): the /demo coach's look,
    a centered card for the welcome, and RESUME and RESTART TUTORIAL in its menu panel. */
 .modal__card.tutorial-card { max-width: 380px; border-color: rgba(0, 229, 255, 0.55); display: flex; flex-direction: column; gap: 10px; font-family: var(--mono); }
+/* The choices are taller than a phone held sideways: they scroll inside the card, or DONE and the ✕ are out of reach. */
+.modal__card.tutorial-card { max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow-y: auto; overscroll-behavior: contain; }
+.tutorial-card > * { flex-shrink: 0; }
 .tutorial-card .modal__title { margin: 0; }
 .tutorial-card__go { flex: 0 0 auto; align-self: stretch; justify-content: center; min-height: 40px; }
 .tutorial__explain { color: var(--dim); font-size: 12px; }
@@ -14404,7 +14453,7 @@ html.tv-broadcast body { overflow: hidden; }
 .tutorial__loading.is-busy > .demo__caption { visibility: hidden; }
 .tutorial__loading-spin { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff; pointer-events: none; }
 .tutorial__spin { animation: spin 0.9s linear infinite; }
-.demo__wait.is-loading > span { visibility: hidden; }
+.demo__wait.is-loading > span, .demo__wait.is-inseat > span { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) { .tutorial__spin { animation: none; } }
 .tutorial-card__go--done { background: none; color: var(--dim); border-color: var(--border); }
 .tutorial__note { margin: 0; color: var(--warn); font-size: 12px; }
@@ -14661,9 +14710,10 @@ html.tv-broadcast body { overflow: hidden; }
    the box starts 8px down and the cross 8px over the middle, so it ends 6px short of it; more words scroll inside.
    Never on the tools either: it ends 8px short of the column with SURVEY (.terrain-tools), which a step says to hold,
    and from 740px wide it leaves MOVE's ring clear as well. It starts right of the LIVE chip (44px, the stack's one chip
-   in the tutorial): under it, the stack is pushed down (hud/DemoCoach.tsx useCoachOffsets), and the chip lay on MOVE. */
+   in the tutorial): under it, the stack is pushed down (hud/DemoCoach.tsx useCoachOffsets), and the chip lay on MOVE.
+   The tour's box (hud/DemoCoach.tsx) the same: its first words were cut to a line. */
 @media (orientation: landscape) and (max-height: 520px) {
-  .demo.tutorial {
+  .demo:is(.tutorial, .tour) {
     --coach-r: calc(var(--controls-right, 16px) + var(--walkside-width, 122px) + 78px);
     --coach-w: min(460px, calc(100vw - var(--coach-r) - var(--instruments-x) - 48px), max(400px, calc(100vw - var(--coach-r) - 124px)));
     left: min(calc(50vw - var(--coach-w) / 2), calc(100vw - var(--coach-r) - var(--coach-w)));
@@ -14671,25 +14721,66 @@ html.tv-broadcast body { overflow: hidden; }
     width: var(--coach-w);
   }
   /* VIEW: right of NUDGE's open pad (three 44px keys from the dock's left edge), so the arrows a step asks for are
-     never under it; the compass steps down under the box itself (hud/DemoCoach.tsx useCoachOffsets). */
-  .app:has(.terraindock--view) .demo.tutorial {
+     never under it; the compass steps down under the box itself (hud/DemoCoach.tsx useCoachOffsets). The tour's box is
+     there in a look somewhere else too, so NEXT stays under the thumb: only MAIN, with its tools on the right, moves it. */
+  .app:has(.terraindock--view) .demo:is(.tutorial, .tour), .app:not(:has(.terrainview)) .demo.tour {
     --coach-l: calc(50vw - var(--dock-w, 394px) / 2 + 152px);
     --coach-w: min(460px, calc(100vw - var(--coach-l) - 8px - env(safe-area-inset-right, 0px)));
     left: var(--coach-l);
   }
-  .demo.tutorial:not(.demo--min) { max-height: calc(50vh - 22px - env(safe-area-inset-top, 0px)); max-height: calc(50dvh - 22px - env(safe-area-inset-top, 0px)); padding: 7px 12px; gap: 5px; }
-  .demo.tutorial > .demo__head { position: absolute; top: 7px; right: 12px; width: 64px; flex-wrap: wrap; justify-content: flex-end; gap: 6px 8px; }
-  .demo.tutorial > .demo__head > .demo__chapter { display: none; }
-  .demo.tutorial > .demo__head > .demo__tag { order: 1; padding: 1px 4px; }
-  .demo.tutorial > .demo__bar-track { position: absolute; top: 0; left: 0; right: 0; }
-  .demo.tutorial > .demo__body { min-height: 48px; margin-right: 76px; gap: 4px; }
-  .demo.tutorial > .demo__body .demo__title { line-height: 18px; }
-  .demo.tutorial > .demo__body .demo__caption { line-height: 1.35; }
+  .demo:is(.tutorial, .tour):not(.demo--min) { max-height: calc(50vh - 22px - env(safe-area-inset-top, 0px)); max-height: calc(50dvh - 22px - env(safe-area-inset-top, 0px)); padding: 7px 12px; gap: 5px; }
+  .demo:is(.tutorial, .tour) > .demo__head { position: absolute; top: 7px; right: 12px; width: 64px; flex-wrap: wrap; justify-content: flex-end; gap: 6px 8px; }
+  .demo:is(.tutorial, .tour) > .demo__head > .demo__chapter { display: none; }
+  .demo:is(.tutorial, .tour) > .demo__head > .demo__tag { order: 1; padding: 1px 4px; }
+  .demo:is(.tutorial, .tour) > .demo__bar-track { position: absolute; top: 0; left: 0; right: 0; }
+  .demo:is(.tutorial, .tour) > .demo__body { min-height: 48px; margin-right: 76px; gap: 4px; }
+  .demo:is(.tutorial, .tour) > .demo__body .demo__title { line-height: 18px; }
+  .demo:is(.tutorial, .tour) > .demo__body .demo__caption { line-height: 1.35; }
+}
+/* At the foot of an open menu (hud/TutorialCoach.tsx): beside the menu button, not over it, so the menu keeps the height. */
+@media (orientation: landscape) and (max-height: 520px) and (max-width: 1100px) {
+  .app .demo.tutorial.demo--bottom {
+    left: calc(var(--menu-left) + var(--menu-size) + 8px);
+    width: calc(100vw - var(--menu-left) - var(--menu-size) - 16px - env(safe-area-inset-right, 0px));
+  }
 }
 /* The narrowest of them: a sentence takes three lines there, and the rows close up for the third. */
 @media (orientation: landscape) and (max-height: 520px) and (max-width: 600px) {
-  .demo.tutorial:not(.demo--min) { padding: 5px 12px; gap: 3px; }
-  .demo.tutorial > .demo__body { gap: 2px; }
+  .demo:is(.tutorial, .tour):not(.demo--min) { padding: 5px 12px; gap: 3px; }
+  .demo:is(.tutorial, .tour) > .demo__body { gap: 2px; }
+}
+/* The tour says more on a card than the tutorial does (its first one four or five lines). It stands where the tutorial's
+   does, right of NUDGE's pad whether that is open or shut, so its box never moves or changes width; its words take the
+   whole width of it instead, under a top line with the tag, the title and the two buttons, and are smaller on a short
+   screen. The counter shows where there is room for it: the line along the top edge says the same. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .demo.tour:not(.demo--min) { max-height: calc(50vh - 14px - env(safe-area-inset-top, 0px)); max-height: calc(50dvh - 14px - env(safe-area-inset-top, 0px)); }
+  .demo.tour > .demo__head { z-index: 2; left: 12px; width: auto; flex-wrap: nowrap; height: 26px; pointer-events: none; }
+  .demo.tour > .demo__head > * { pointer-events: auto; }
+  .demo.tour > .demo__head > .demo__tag { order: 0; margin-right: auto; }
+  .demo.tour > .demo__body { margin-right: 0; }
+  /* More words than fit scroll under the top line, never through it. */
+  .demo.tour .demo__titlerow { flex: none; position: sticky; top: 0; z-index: 1; background: rgb(6, 14, 22); min-height: 26px; align-items: center; padding: 0 72px 0 44px; }
+  .demo.tour .demo__progress { padding-top: 0; }
+}
+/* With a mouse VIEW's dock is wider (nine slots of 48px, 4px between), and the box stands from its left edge: in a look,
+   which has no dock, the same. */
+@media (hover: hover) and (pointer: fine) and (orientation: landscape) and (max-height: 520px) {
+  .app:not(:has(.terrainview, .terraindock--view)) .demo.tour { --dock-w: 464px; }
+}
+/* In a look somewhere else the compass steps down under that box, to where the zoom keys stand: nothing is under them
+   there, so the keys go down to the bottom, clear of both. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .app:has(.demo.tour):not(:has(.terraindock--view, .terrainview, .touchops)) .touchpad--scale { bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
+}
+@media (orientation: landscape) and (max-height: 520px) and (max-width: 800px) { .demo.tour .demo__progress { display: none; } }
+@media (orientation: landscape) and (max-height: 380px) { .demo:is(.tutorial, .tour) .demo__caption { font-size: 12px; } }
+@media (orientation: landscape) and (max-height: 350px) {
+  .demo.tour:not(.demo--min) { padding: 5px 12px; gap: 3px; }
+  .demo.tour > .demo__head { top: 5px; }
+  .demo.tour > .demo__body { gap: 2px; }
+  .demo.tour .demo__caption { font-size: 11px; }
+  .demo.tour .demo__foot { --tour-row-h: 28px; }
 }
 .demo.tutorial:has(.straylight-id) { max-height: 56vh; max-height: 56dvh; }
 
@@ -14851,6 +14942,8 @@ button.items-tile:active > .chamfer { --chamfer-line: #fff; }
   text-shadow: 0 1px 2px #000;
 }
 .items-res__head > svg { color: var(--terrain); flex: none; }
+/* MATERIALS over their own well, under the blocks' (ResourcesSection.tsx): the heading's words, no icon, starting in MINING's column (its 12px icon and 6px gap). */
+.items-res__sub { margin: 10px 0 6px; padding-left: 18px; font-size: 10px; font-weight: 600; letter-spacing: 0.2em; line-height: 16px; color: #fff; text-shadow: 0 1px 2px #000; }
 /* MINING's heading opens the bag on MINING (hud/ResourcesSection.tsx), as each tile does. */
 .items-res__open { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; cursor: pointer; }
 .items-res__open > svg { color: var(--terrain); flex: none; }
@@ -14858,6 +14951,7 @@ button.items-tile:active > .chamfer { --chamfer-line: #fff; }
 .items-res__grid { grid-template-columns: repeat(8, minmax(0, 1fr)); }
 .items-res__tile > .chamfer { --chamfer-cut: 7px; }
 .items-res__tile .terrain-swatch { width: 58% !important; height: 58% !important; }
+.items-res__tile .terrain-swatch--piece:not(.is-tinted) { width: 82% !important; height: 82% !important; }
 .items-res__charge { width: 82%; height: 82%; pointer-events: none; }
 .items-res__tile.is-out .items-res__charge { filter: grayscale(1) brightness(1.2); opacity: 0.28; }
 .items-res__count {
@@ -14963,6 +15057,13 @@ button.items-tile:active > .chamfer { --chamfer-line: #fff; }
 .itemthumb__icon--message { color: #ffd27d; }
 .itemthumb__icon--cashu { color: #f7931a; }
 .itemthumb__icon--audio { color: #9fd0ff; }
+.itemthumb__icon--melody { color: #c8b4ff; }
+/* MELODY's rows (hud/melody/SavedMelodyRows.tsx): its marks where a name is, from the left. */
+.held__row--melody .mmarks { justify-content: flex-start; height: 24px; }
+.held__melody-play { display: inline-flex; align-items: center; gap: 5px; }
+/* TITLE's field on one line under the row's buttons: the field fills it, SAVE and CANCEL at the right. */
+.held__row--loot > .held__melody-name { grid-column: 1 / -1; display: flex; gap: 4px; align-items: center; justify-content: flex-end; min-width: 0; }
+.held__melody-name > .avatars__input { flex: 1 1 auto; min-width: 0; }
 .itemthumb__icon--dna, .itemthumb__icon--seed { color: #6fe08a; }
 
 /* The one ✕ every modal closes with (ui/ModalClose.tsx; owner, 2026-11-15:
@@ -15384,6 +15485,15 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   visibility: hidden !important;
   pointer-events: none !important;
 }
+.app[data-veil~="tools"] .terrain-tools,
+.app[data-veil~="hotbar"] .terrain-hotbar,
+.app[data-veil~="gravity"] .terrain-gravity,
+.app[data-veil~="bag"] .terraindock__btn--bag,
+.app[data-veil~="saved"] :is(.terraindock__btn--star, .viewstar, .terraindock__plate--star),
+.app[data-veil~="scan"] .scanvisor {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
 .nc-arrive { animation: nc-arrive 1.4s cubic-bezier(0.2, 0.7, 0.2, 1) backwards; }
 @keyframes nc-arrive {
   0% { opacity: 0; transform: translateY(6px); box-shadow: 0 0 0 0 rgba(0, 229, 255, 0); }
@@ -15393,6 +15503,16 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 /* A control that arrives on the very step that points at it keeps the tour's
  * pulse: both run, the pulse last so its ring is the one seen. */
 .nc-arrive.demo-pulse { animation: nc-arrive 1.4s cubic-bezier(0.2, 0.7, 0.2, 1) backwards, demo-pulse 1.4s ease-out infinite; }
+/* The same on MAIN's and VIEW's chamfered buttons, whose clip-path cuts the ring away: the plate itself lights up and its
+ * line goes white. Blocks' own buttons have theirs (terrain-pulse). */
+.chamfered.demo-pulse:not(.terrain-act, .terrain-slot) { animation: plate-pulse 1.4s ease-in-out infinite; }
+@keyframes plate-pulse {
+  0%, 70%, 100% { filter: none; }
+  30% { filter: brightness(1.5) saturate(0.45); --border-c: #fff; --border-w: 2px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chamfered.demo-pulse:not(.terrain-act, .terrain-slot) { animation: none; --border-c: #fff; --border-w: 2px; }
+}
 /* A menu panel only fades and rises: its frame is its own. */
 .slot.nc-arrive { animation-name: nc-arrive-panel; }
 @keyframes nc-arrive-panel {
@@ -15832,6 +15952,26 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 @keyframes terrain-pulse { 25% { --terrain-line: rgb(0, 229, 255); --terrain-face: rgba(0, 120, 140, 0.9); } }
 @media (prefers-reduced-motion: reduce) {
   .terrain-act.demo-pulse, .terrain-slot.demo-pulse { animation: none; box-shadow: none; --terrain-line: rgb(0, 229, 255); }
+}
+
+/* The ship's slot while you sit in it, pointed at by the tutorial: the ring the round buttons get (.demo-pulse, on DOWN),
+   drawn by a box of its own over the slot (terrain/Hotbar.tsx SeatRing), over its neighbours and the row under the bar.
+   Its corners are rounded just enough to touch the slot's cut ones. */
+.terrain-seatring {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--seat) * (var(--terrain-slot) + var(--dock-gap, 3px)));
+  width: var(--terrain-slot);
+  border-radius: 10px;
+  pointer-events: none;
+  visibility: hidden;
+}
+.terrain-slot.is-seated.demo-pulse ~ .terrain-seatring { visibility: inherit; animation: demo-pulse 1.4s ease-out infinite; }
+.terrain-hotbar:has(> .terrain-slot.is-seated.demo-pulse) { z-index: 4; }
+@media (prefers-reduced-motion: reduce) {
+  .terrain-slot.is-seated.demo-pulse ~ .terrain-seatring { animation: none; box-shadow: 0 0 0 3px rgba(0, 229, 255, 0.85); }
 }
 
 /* Centred at the top, clear of the instrument chips on the left and the compass on the right. */
@@ -16293,6 +16433,9 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
     --border-c: rgba(124, 255, 196, 0.55);
     --fill: rgba(4, 10, 14, 0.82);
   }
+  /* Its word keeps GRAVITY's width whatever it reads (CAUGHT is a letter shorter), so the chip's edge never moves:
+     seven letters of the HUD's fixed-width face, each with its spacing. */
+  .terrain-gravity__word { display: inline-block; min-width: calc(7ch + 7 * 0.14em); text-align: left; }
   .terrain-gravity.is-on { color: #05070d; --fill: rgba(124, 255, 196, 0.85); --border-c: #7cffc4; }
   .terrain-gravity:focus-visible { --border-w: 2px; --border-c: #fff; }
 }
@@ -16307,7 +16450,13 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   --chamfer: 4px;
 }
 .terrain-swatch--glow { filter: drop-shadow(0 0 4px var(--sw-edge)); }
+/* A crafted material: the real piece's picture, smooth and whole; on its tint with a thin edge in its colour, or plain. */
+.terrain-swatch--piece { image-rendering: auto; background-size: contain; background-repeat: no-repeat; background-position: center; }
+.terrain-swatch--piece.is-tinted { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sw-edge) 65%, transparent); }
 .terrain-slot .terrain-swatch { width: calc(var(--terrain-slot) * 0.56) !important; height: calc(var(--terrain-slot) * 0.56) !important; }
+/* A crafted piece is dark on a dark slot: it fills the slot as a ship's icon does (28 of 34), the number and the count over it. */
+.terrain-slot .terrain-swatch--piece:not(.is-tinted) { width: calc(var(--terrain-slot) * 0.82) !important; height: calc(var(--terrain-slot) * 0.82) !important; }
+.terrain-slot:has(.terrain-swatch--piece) .terrain-slot__num, .terrain-slot:has(.terrain-swatch--piece) .terrain-slot__count { z-index: 1; text-shadow: 0 0 2px #000, 0 1px 2px #000; }
 
 /* TERRAIN's few controls fit WALK's own layout (owner, 2026-11-24: "it should just borrow walk's layout"):
    PLACE, and SURVEY while one is offered, in a column just left of WALK's LOOK ball, at the ball's height;
@@ -16508,6 +16657,8 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .terrain-adv__head { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; font-size: 11px; letter-spacing: 0.16em; color: rgba(255, 255, 255, 0.85); }
 .terrain-adv__text { margin: 0; font-size: 12px; line-height: 1.5; color: rgba(255, 255, 255, 0.7); }
 .terrain-adv__retire { align-self: stretch; min-height: 44px; white-space: normal; }
+/* Its line is always there, so nothing moves when it says something. */
+.terrain-adv__said { min-height: 1.5em; color: #fff; }
 
 /* The bag scrolls inside its frame, under its title line: its fill (::before) is the card's height, so nothing scrolls past it. */
 .terrain-sheet__head { flex: none; }
@@ -16665,6 +16816,13 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .codex-sprite__halo { fill: var(--sprite, #cfe9ff); opacity: 0.3; }
 .codex-sprite__light { fill: #fff; }
 .codex-art--sprite svg { filter: drop-shadow(0 0 3px var(--sprite, #cfe9ff)); }
+/* A kind not yet seen (hud/SpriteArt.tsx KindSilhouette): dim shapes on the dark frame, no colour and no glow. */
+.codex-art--sprite.is-dark { background: none; }
+/* A designed body's still (hud/bodySnapshot.ts): black where it has no light, laid on so the black is not there. */
+.codex-art--sprite.has-body { background: none; }
+.codex-sprite__body { display: block; width: 58px; height: 58px; mix-blend-mode: screen; pointer-events: none; }
+.codex-art--sprite.is-dark svg { filter: none; }
+.codex-sprite__shade { fill: rgba(255, 255, 255, 0.1); }
 /* A sprite that is gone (lib/sprites/gone.ts): its lights dim, its frame's line quiet, and the word. */
 .codex-art--sprite.is-gone { opacity: 0.42; filter: saturate(0.5); }
 .codex__tile.is-gone .codex-frame, .codexwatch__row.is-gone .codex-frame { --chamfer-line: rgba(255, 255, 255, 0.16); }
@@ -16832,6 +16990,18 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .chiptabs__tab > svg { flex: none; }
 .chiptabs__count { font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.6); }
 .chiptabs__tab.is-on .chiptabs__count { color: inherit; }
+/* BLUEPRINTS' six tabs (hud/blueprint/BlueprintsModal.tsx; owner, 2026-12-23): one row across the card, or on a phone two
+   rows of three of one width; never a sideways scroll. The chip's height and look, its words closer to its edges. */
+.bp-lists__tab { gap: 4px; padding: 0 2px; letter-spacing: 0; }
+.bp-lists > .bp-lists__tab { flex: 1 1 auto; }
+.bagpick > .bp-lists__tab { flex: none; padding: 0 8px; }
+@media (max-width: 519.98px) {
+  .bp-lists { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .bp-lists__tab { letter-spacing: 0.04em; }
+}
+@media (max-width: 359.98px) {
+  .bp-lists__tab { padding: 0 1px; font-size: 10px; letter-spacing: 0; }
+}
 /* FEED (hud/StashModals.tsx BagFeed, the Shard Feed's body): the feed's own list is what scrolls, filling the room under
    the bar (its observer reads more as its end comes near), its REFRESH and EXPLAIN under it. */
 .bagshards--feed .bagshards__scroll { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; -webkit-mask-image: none; mask-image: none; }
@@ -17054,8 +17224,9 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .items-modal__lead { margin: 0; font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: #fff; }
 /* A row's picture stands off the row's left line by the row's own inner padding (owner, 2026-12-05 evening: "the left
    side of the item picture is touching the left side of the row line"; "blueprints tab - the preview image needs a
-   left padding"): ITEMS' rows and BLUEPRINTS' rows alike. */
-.bagitems .held__list > .held__row { padding-left: 8px; }
+   left padding"): ITEMS' rows and BLUEPRINTS' rows alike. Their words and buttons keep as
+   far from the right edge, so a picked row's frame touches neither. */
+.bagitems .held__list > .held__row { padding-left: 8px; padding-right: 8px; }
 /* White names, as every word in the bag is (owner: white text); the line under a name in the bag's pale white. */
 .bagitems .item__name { color: #fff; }
 .bagitems .item__meta { color: rgba(230, 251, 255, 0.82); }
@@ -17155,11 +17326,10 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   /* The body scrolls as one here: the list as tall as it is, REFRESH and EXPLAIN still on one row under it. */
   .bagfeed { grid-template-rows: auto auto auto; }
   .bagfeed .feed__list { max-height: max(160px, calc(100dvh - 190px)); }
-  /* A blueprint's buttons stand at the row's right, beside its words rather than under them (the card is wide here),
-     so the row is no taller than its picture. */
-  .bagitems .bp-row { grid-template-columns: var(--chamfer-size, 80px) minmax(0, 1fr) auto; }
-  /* Two by two: three and one took the same height, and the words the width that keeps the row short. */
-  .bagitems .bp-row > .bp-items__acts { grid-column: 3; grid-row: 1 / span 2; align-self: end; max-width: 180px; }
+  /* The card is wide here: the buttons two by two right of the words, one width on every row, so a row stays as short
+     as its picture and two show at once at 360 tall. */
+  .bagitems .bp-row { grid-template-columns: var(--chamfer-size, 80px) minmax(0, 1fr) 200px; }
+  .bagitems .bp-row > .bp-acts { grid-column: 3; grid-row: 1 / span 2; align-self: center; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   /* ITEMS' rows close up to the 80px picture and a pixel of air, so two show under the line at 360 tall. */
   .bagitems .items-modal .held__list > .held__row, .bagitems .held__list > .held__row { padding-top: 1px; padding-bottom: 1px; }
 }
@@ -18304,22 +18474,24 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bp-ex__asbtn:hover, .bp-ex__asbtn:focus-visible { color: var(--bp-ink); border-color: rgba(127, 240, 255, 0.55); }
 .bp-ex__asbtn.is-on { color: var(--bp-cyan); border-color: var(--bp-cyan); background: rgba(127, 240, 255, 0.12); box-shadow: 0 0 12px rgba(0, 229, 255, 0.25), inset 0 0 0 1px rgba(127, 240, 255, 0.2); }
 .bp-ex__asbtn:last-child.is-on { color: #f7c66b; border-color: #f7c66b; background: rgba(247, 198, 107, 0.1); box-shadow: 0 0 12px rgba(247, 198, 107, 0.22), inset 0 0 0 1px rgba(247, 198, 107, 0.2); }
-.bp-ex__panel { flex: none; display: flex; flex-direction: column; gap: 12px; padding: 26px 24px 28px; border-right: 1px dashed rgba(234, 246, 255, 0.2); }
+.bp-ex__panel { flex: none; display: flex; flex-direction: column; gap: 12px; padding: 22px 18px 24px; border-right: 1px dashed rgba(234, 246, 255, 0.2); }
 .bp-ex__panel:last-child { border-right: 0; }
 .bp-ex__panel canvas { display: block; max-width: none; }
-.bp-ex__panel--title { width: 292px; }
-.bp-ex__panel--bom { width: 340px; }
+/* One arrangement for a phone and a wide screen: only a block's size differs (ExamineSheet BLOCK_PX). */
+.bp-ex__panel--title { width: min(340px, calc(100vw - 56px)); }
+.bp-ex__panel--prize { width: 340px; }
 .bp-ex__panel--tb { width: 300px; justify-content: flex-end; }
-.bp-ex__panel--cut { align-items: center; }
-/* The isometric with the three views in a column beside it; under it on a phone (below). */
+/* The isometric drawings side by side: the sheet grows sideways, its blocks never shrink. */
 .bp-ex__panel--iso { flex-direction: row; align-items: flex-start; gap: 28px; }
-.bp-ex__isocol { flex: none; width: 320px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
-.bp-ex__views { flex: none; width: calc(var(--bp-vw, 120px) + 40px + 16px + 160px); display: flex; flex-direction: column; gap: 10px; }
+.bp-ex__isocol { flex: none; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+/* REPLAY beside its heading, in sight on a phone narrower than the drawing. */
+.bp-ex__isocol > .bp-ex__ph { justify-content: flex-start; gap: 18px; }
 .bp-ex__kicker { display: flex; align-items: center; gap: 10px; min-width: 0; font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.14em; color: var(--bp-cyan); }
 /* The ONOSENDAI wordmark, drawn at a fixed height from its full-size file so it stays crisp. */
 .bp-ex__wordmark { display: block; flex: none; height: 26px; width: auto; max-width: 100%; }
 .bp-ex__titlerow { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-width: 0; }
 .bp-ex__name { margin: 0; font-family: var(--mono); font-weight: 700; font-size: 26px; line-height: 1.05; letter-spacing: 0.08em; text-transform: uppercase; overflow-wrap: anywhere; }
+.bp-ex__what { margin: 0; font-size: 13.5px; line-height: 1.45; color: #fff; overflow-wrap: anywhere; }
 .bp-ex__settings { margin: 0; display: grid; gap: 6px; }
 .bp-ex__settings div { display: grid; grid-template-columns: 92px 1fr; gap: 8px; align-items: baseline; }
 .bp-ex__settings dt { font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.08em; color: var(--bp-cyan); }
@@ -18343,27 +18515,44 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bp-ex__replay { display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em; color: var(--bp-cyan); background: rgba(2, 10, 24, 0.4); border: 1px solid var(--bp-cyan); padding: 5px 9px; min-height: 28px; cursor: pointer; text-shadow: inherit; }
 .bp-ex__replay:hover, .bp-ex__replay:focus-visible { background: rgba(127, 240, 255, 0.14); }
 .bp-ex__foot { font-family: var(--mono); font-size: 9.5px; color: rgba(234, 246, 255, 0.6); align-self: stretch; }
-/* One row of the three views: the view (in a column as wide as the widest of the three, so the
-   compasses line up), its compass, then its name, size and which way it looks. */
-.bp-ex__vrow { display: grid; grid-template-columns: var(--bp-vw, 120px) 40px minmax(0, 1fr); gap: 8px; align-items: center; padding: 6px 0; border-top: 1px dashed rgba(234, 246, 255, 0.16); }
-.bp-ex__ph + .bp-ex__vrow { border-top: 0; }
-.bp-ex__vpic { display: flex; justify-content: center; }
-.bp-ex__vl { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+/* The six views and the upright cuts: each its compass, name, size and which way it looks, then the drawing on their right. */
+.bp-ex__vrows { display: flex; align-items: flex-start; gap: 32px; }
+.bp-ex__vrow { flex: none; display: flex; align-items: flex-start; gap: 10px; }
+.bp-ex__vl { flex: none; width: 104px; display: flex; flex-direction: column; gap: 4px; }
 .bp-ex__vl b { font-family: var(--mono); font-weight: 700; font-size: 10px; letter-spacing: 0.08em; }
 .bp-ex__vdims { font-family: var(--mono); font-size: 9.5px; color: var(--bp-cyan); }
 /* Which way a view looks: where +Z and the sun are. */
 .bp-ex__oh { font-family: var(--mono); font-size: 9px; line-height: 1.35; letter-spacing: 0.04em; color: rgba(234, 246, 255, 0.72); overflow-wrap: anywhere; }
-.bp-ex__slices { display: flex; flex-wrap: nowrap; gap: 14px; align-items: flex-start; }
-.bp-ex__slices > .bp-ex__compass { align-self: center; }
-.bp-ex__slice { display: flex; flex-direction: column; align-items: center; gap: 4px; }
-.bp-ex__slice span, .bp-ex__cutiso span { font-family: var(--mono); font-size: 9px; letter-spacing: 0.05em; color: rgba(234, 246, 255, 0.72); }
-.bp-ex__cutiso { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+/* The layers from the bottom up: each its name and compass, then on their right the drawing over the blocks it takes, a
+   row as long as it needs, in KNOWN MATERIALS' style. */
+.bp-ex__slices { display: flex; flex-wrap: nowrap; gap: 32px; align-items: flex-start; }
+.bp-ex__slice { flex: none; display: flex; align-items: flex-start; gap: 10px; }
+.bp-ex__slabel { flex: none; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.bp-ex__sbody { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.bp-ex__sbody > .bp-ex__parts { display: flex; gap: 10px; padding: 0; }
+.bp-ex__sbody .bp-ex__part { flex: none; width: 72px; }
+.bp-ex__sbody .bp-ex__part .chamfer { --chamfer-size: 52px !important; }
+.bp-ex__slabel span, .bp-ex__cutiso span { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.05em; white-space: nowrap; color: var(--bp-ink); }
+.bp-ex__cutiso { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .bp-ex__hollow { display: inline-block; width: 10px; height: 10px; border: 1.5px dashed rgba(255, 90, 126, 0.85); vertical-align: -1px; margin-right: 6px; }
 .bp-ex__box { border: 1px solid rgba(234, 246, 255, 0.5); background: rgba(2, 10, 24, 0.22); }
 .bp-ex__bh { display: flex; justify-content: space-between; gap: 8px; padding: 5px 9px; background: rgba(234, 246, 255, 0.08); font-family: var(--mono); font-size: 10px; letter-spacing: 0.1em; }
 .bp-ex__bh b { color: var(--bp-cyan); font-weight: 400; }
-.bp-ex__parts { display: grid; grid-template-columns: repeat(3, 80px); justify-content: space-between; gap: 12px 8px; padding: 10px; }
-.bp-ex__part { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; text-align: center; }
+/* Three tiles a row in the first panel's own width. The tile's side: what the panel leaves for three with 8px between them
+   (its own 36px of padding, the box's line and 8px of padding each side, two gaps), 72px at most. The frame's size is set
+   on the element (ui/Chamfer.tsx), hence !important. */
+.bp-ex__parts { --bp-tile: min(80px, calc((min(340px, 100vw - 56px) - 72px) / 3)); display: grid; grid-template-columns: repeat(3, var(--bp-tile)); justify-content: space-between; gap: 8px; padding: 8px; }
+.bp-ex__box--parts .bp-ex__part .chamfer { --chamfer-size: var(--bp-tile) !important; }
+.bp-ex__part { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; text-align: center; }
+/* A block with a blueprint of its own, held here: its line lit and the sheet's own mark in the picture's square corner,
+   the whole tile its button. Every other tile stays as it was. */
+.bp-ex__part--go { position: relative; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-shadow: inherit; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.bp-ex__part--go .chamfer { --chamfer-line: var(--bp-cyan); }
+.bp-ex__part--go:active .chamfer, .bp-ex__part--go:focus-visible .chamfer { --chamfer-line: #fff; }
+.bp-ex__part--go:focus-visible { outline: none; }
+@media (hover: hover) { .bp-ex__part--go:hover .chamfer { --chamfer-line: #fff; } }
+.bp-ex__go { position: absolute; top: 0; right: 0; display: grid; place-items: center; width: 18px; height: 18px; color: #03141f; background: var(--bp-cyan); clip-path: polygon(0 0, 100% 0, 100% 100%, 6px 100%, 0 calc(100% - 6px)); pointer-events: none; }
+.bp-ex__sbody .bp-ex__go { right: 10px; width: 16px; height: 16px; }
 /* A slot kept for the other view's longer list, so switching views keeps the box's height. */
 .bp-ex__part--pad { visibility: hidden; }
 /* Both prize boxes in one cell, the one not shown hidden: the box is as tall as the taller. */
@@ -18371,6 +18560,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bp-ex__pstack > * { grid-area: 1 / 1; min-width: 0; }
 .bp-ex__pstack > .is-off { visibility: hidden; }
 .bp-ex__tile { display: block; width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
+/* A crafted material: the real piece's picture, smooth, on its tint in the drawing (lib/materials/materialTints.ts). */
+.bp-ex__tile--piece { object-fit: contain; image-rendering: auto; box-sizing: border-box; border: 1px solid; }
 .bp-ex__smoke {
   display: block; width: 100%; height: 100%;
   background:
@@ -18388,6 +18579,10 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bp-ex__ptext--dim { color: rgba(234, 246, 255, 0.58); font-family: var(--mono); font-size: 10px; }
 .bp-ex__redact { padding: 4px 10px 0; }
 .bp-ex__redact i { display: block; height: 10px; margin: 3px 0; background: repeating-linear-gradient(-45deg, rgba(2, 10, 24, 0.85) 0 5px, rgba(30, 40, 56, 0.85) 5px 8px); }
+.bp-ex__looks { display: flex; justify-content: center; gap: 22px; padding: 10px 10px 8px; }
+.bp-ex__look { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.bp-ex__look > .chamfer { width: 120px; height: 120px; }
+.bp-ex__look figcaption { font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em; color: var(--bp-cyan); }
 .bp-ex__frames { display: grid; grid-template-columns: repeat(3, 80px); justify-content: space-between; gap: 10px 8px; padding: 6px 10px 10px; }
 .bp-ex__frame { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .bp-ex__frame figcaption { font-family: var(--mono); font-size: 9px; letter-spacing: 0.04em; color: var(--bp-cyan); }
@@ -18406,14 +18601,21 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bp-ex__tbgrid div { padding: 5px 9px; border-bottom: 1px solid rgba(234, 246, 255, 0.3); overflow-wrap: anywhere; }
 .bp-ex__tbgrid div:nth-child(odd) { border-right: 1px solid rgba(234, 246, 255, 0.3); }
 .bp-ex__tbgrid div:nth-last-child(-n + 2) { border-bottom: 0; }
-/* The ›: touch screens only, while the strip has more to the right; a press moves it on (the component drops it at the end). */
-.bp-ex__hint { position: absolute; right: 10px; top: 55%; width: 34px; height: 34px; padding: 0; border-radius: 50%; display: grid; place-items: center; background: rgba(5, 12, 24, 0.85); border: 1px solid var(--bp-cyan); color: var(--bp-cyan); box-shadow: 0 0 14px rgba(0, 229, 255, 0.3); touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
-.bp-ex__hint::before { content: ''; position: absolute; inset: -8px; border-radius: 50%; }
+/* The ›: touch screens only, while the strip has more to the right; a press moves it on (the component drops it at the end).
+   Beside the ✕, off the sheet, in a place kept for it. */
+.bp-ex__next { flex: none; width: 34px; height: 34px; margin: -4px 12px -4px 0; }
+.bp-ex__hint { position: relative; width: 34px; height: 34px; padding: 0; border-radius: 50%; display: grid; place-items: center; background: rgba(5, 12, 24, 0.85); border: 1px solid var(--bp-cyan); color: var(--bp-cyan); box-shadow: 0 0 14px rgba(0, 229, 255, 0.3); touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+/* A finger's room round it, but none on the ✕'s side: the two never overlap, also while it nudges. */
+.bp-ex__hint::before { content: ''; position: absolute; inset: -8px 0 -8px -8px; border-radius: 25px; }
 @media (prefers-reduced-motion: no-preference) {
   .bp-ex__hint { animation: bp-ex-nudge 1.1s ease-in-out infinite; }
   .bp-ex__smoke { animation: bp-ex-drift 14s linear infinite; }
 }
 @keyframes bp-ex-nudge { 50% { transform: translateX(6px); } }
+/* Back to the blueprint before (ExamineSteps.tsx): the ›'s size and look, at the header's left, a finger's 44px round it. */
+.bp-ex__back { position: relative; z-index: 1; flex: none; width: 34px; height: 34px; margin: -4px 0 -4px -6px; padding: 0; border-radius: 50%; display: grid; place-items: center; background: rgba(5, 12, 24, 0.85); border: 1px solid var(--bp-cyan); color: var(--bp-cyan); box-shadow: 0 0 14px rgba(0, 229, 255, 0.3); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.bp-ex__back::before { content: ''; position: absolute; inset: -5px -6px -7px; border-radius: 50%; }
+.bp-ex__wrap:focus { outline: none; }
 /* Once the strip has moved, the › sits still: the swipe has been found. */
 .bp-ex__hint.is-still { animation: none; }
 /* A mouse dragging the strip (ExamineSheet useMousePan) selects no text, and never lifts a copy of a picture. */
@@ -18423,14 +18625,12 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 @media (max-width: 520px) {
   .bp-ex { padding: 8px; }
   .bp-ex__card { max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); }
-  .bp-ex__panel { padding: 22px 18px 24px; }
-  .bp-ex__panel--title { width: min(292px, calc(100vw - 56px)); }
-  /* On a phone the views stack under the isometric, both as wide as the screen allows. */
-  .bp-ex__panel--iso { flex-direction: column; align-items: stretch; gap: 16px; width: calc(100vw - 56px); }
-  .bp-ex__isocol, .bp-ex__views { width: 100%; }
-  .bp-ex__isocv { width: 100% !important; max-width: 320px; height: auto !important; aspect-ratio: 1; }
   .bp-ex__as { gap: 6px; padding: 8px 8px 0; }
   .bp-ex__asbtn { padding: 6px 8px; font-size: 9.5px; letter-spacing: 0.05em; }
+}
+/* The narrowest phones: the list's tiles are 64px there, and a ten-letter name broke before its last letter. */
+@media (max-width: 340px) {
+  .bp-ex__panel--title .bp-ex__pname { font-size: 10px; }
 }
 /* ===== end blueprints: drawing and EXAMINE (bp-draw) ===== */
 
@@ -18481,6 +18681,29 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   z-index: -2;
   pointer-events: none;
 }
+/* A slot as a still picture (terrain/PrizeIcon.tsx SlotIcon): the hotbar's own slot laid out at a wide screen's 40px and
+   scaled whole, so its frame and its icon are the hotbar's at any size and on any screen. */
+.slot-icon { position: relative; display: block; flex: none; pointer-events: none; }
+.slot-icon > .terrain-slot {
+  --terrain: #7cffc4;
+  --terrain-slot: 40px;
+  --terrain-fill: #05090d;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 40px !important;
+  height: 40px !important;
+  transform: scale(var(--slot-icon-k));
+  transform-origin: 0 0;
+}
+/* A prize not known: the question mark, one picture for every one of them, as large as a tool's in its slot. */
+.terrain-slot__unknown { width: 32px; height: 32px; pointer-events: none; }
+/* The missiles' and a Salvage's picture, which has no slot of its own: inside the line, so it reads as large as a tool's. */
+.terrain-slot__slotless { width: 35px; height: 35px; object-fit: contain; pointer-events: none; }
+/* On a blueprint's picture: what it makes, in the corner the build leaves free, inside the picture's outline. */
+.slot-icon--corner { position: absolute; right: 3px; bottom: 3px; z-index: 1; }
+/* The build stands a little smaller and up to the left on every such picture, icon or not, so both read well and all rows match. */
+.bp-items__thumb .bp-model, .bp-items__tile .bp-model, .bp-land__pic .bp-model, .bp-unlock__thumb .bp-model, .bp-place__thumb .bp-model { transform: translate(-7%, -6%) scale(0.86); }
 /* The Quarry Charges' slot, whichever slot it is in: the same orange; at 0 greyed out (DECK-0010 §8.6), its place and
    its count kept so nothing moves, and still a slot to choose, empty or move (owner, 2026-12-05). */
 .terrain-slot--quarry,
@@ -18503,7 +18726,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .terrain-kind--compiler { color: #ffb36b; }
 .terrain-kind--compiler .chamfer { --chamfer-line: rgba(255, 154, 60, 0.7); }
 .terrain-kind--compiler.is-on .chamfer { --chamfer-line: #ff9a3c; }
-/* MINING's TOOLS and BLOCKS (terrain/TerrainView.tsx BagSection): a small spaced word in white and a thin mint line
+/* MINING's TOOLS, BLOCKS and MATERIALS (terrain/TerrainView.tsx BagSection): a small spaced word in white and a thin mint line
    running on to the card's edge, as a drafting sheet's section marks; a refusal for a moment at its end, in white, in
    the heading's own height, so the tiles under it never move. */
 .bagsection {
@@ -18517,6 +18740,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   letter-spacing: 0.18em;
   color: var(--terrain, #7cffc4);
 }
+/* MATERIALS under BLOCKS' tiles: the room BLOCKS has under TOOLS'. */
+.terrain-sheet__grid + .bagsection { margin-top: 14px; }
 .bagsection__word { flex: none; color: #fff; }
 .bagsection__rule { flex: 1 1 auto; min-width: 16px; height: 1px; background: linear-gradient(90deg, rgba(124, 255, 196, 0.55), rgba(124, 255, 196, 0.08)); }
 .bagsection__status { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; letter-spacing: 0.02em; font-size: 11px; color: #fff; }
@@ -18758,6 +18983,34 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .prize-row__by { font-size: 11px; color: rgba(255, 255, 255, 0.6); }
 .prize-row__take { flex: none; height: 34px; padding: 0 12px; border: 1px solid #ffc27a; background: rgba(255, 154, 60, 0.14); color: #ffe0b8; font: inherit; font-size: 11px; font-weight: 700; letter-spacing: 0.1em; cursor: pointer; }
 
+/* A Salvage (lib/salvage/salvage.ts): its picture in the bag, on its prize card and in a list, and the card that fits it
+   to a tool (terrain/SalvageCard.tsx). The FIT button keeps its place's height, so a row never moves when it goes. */
+.terrain-kind__salvage-art { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.prize-card__art { height: 100%; object-fit: contain; pointer-events: none; }
+.salvage-card__face { display: flex; justify-content: center; height: 132px; filter: drop-shadow(0 0 16px rgba(255, 0, 255, 0.35)); }
+.salvage-card__face img { height: 100%; pointer-events: none; }
+.salvage-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.salvage-row { display: flex; align-items: center; gap: 12px; min-height: 72px; }
+.salvage-row .chamfer { flex: none; --chamfer-line: rgba(255, 194, 122, 0.55); }
+.salvage-row.is-out .chamfer img { filter: grayscale(1) brightness(1.2); opacity: 0.28; }
+.salvage-row__text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.salvage-row__name { font-size: 13px; color: #fff; }
+.salvage-row__tier { font-size: 11px; color: rgba(255, 255, 255, 0.72); }
+.salvage-row.is-out .salvage-row__name { color: rgba(255, 255, 255, 0.6); }
+.salvage-row__lock { flex: none; margin-right: 10px; color: rgba(255, 255, 255, 0.5); }
+.salvage-row__fit {
+  flex: none;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-width: 96px; height: 44px; padding: 0 12px 0 6px; border: 0;
+  --cham-cut: 9px; --cham-fill: rgba(60, 14, 66, 0.92); --cham-line: #ff7dff;
+  color: #fff; font: inherit; font-size: 12px; font-weight: 700; letter-spacing: 0.12em; cursor: pointer;
+}
+.salvage-row__fit img { width: 34px; height: 34px; pointer-events: none; }
+.salvage-next { display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; margin-top: 4px; font-size: 12px; color: #fff; }
+.salvage-next__count { font-weight: 700; font-variant-numeric: tabular-nums; }
+.salvage-next__bar { grid-column: 1 / -1; height: 3px; background: rgba(255, 255, 255, 0.16); overflow: hidden; }
+.salvage-next__bar i { display: block; height: 100%; background: linear-gradient(90deg, #c81fd6, #ff7dff); transform-origin: left; }
+
 /* A taken toy flying to the menu: a hot dot with a short trail. */
 .prize-flights { position: fixed; inset: 0; z-index: 400; pointer-events: none; }
 .prize-flight {
@@ -18831,6 +19084,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bp-items__thumb { --chamfer-line: rgba(120, 200, 255, 0.55); }
 .bp-items__thumb .bp-model { width: 100% !important; height: 100% !important; }
 .bp-items__tool { color: var(--accent); filter: drop-shadow(0 0 4px rgba(0, 229, 255, 0.45)); }
+/* What the game's own makes and does, right under its name: whole, white, never cut. */
+.bp-items__what { display: block; font-size: 11.5px; line-height: 1.4; color: #fff; text-shadow: 0 1px 2px #000; white-space: normal; overflow-wrap: anywhere; }
 /* A row's three settings, under who made it: plain words, white on the dark card, wrapping rather than cut. */
 .bp-items__settings {
   font-size: 10px;
@@ -18846,8 +19101,32 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* Each part of the summary keeps its label with its words when the line wraps. */
 .bp-items__set b { font-weight: 400; font-size: 8.5px; letter-spacing: 0.1em; color: rgba(127, 240, 255, 0.9); }
 /* A row's actions on a wide screen: on the row itself, under the words, no ACTIONS button. */
-.bp-items__acts { gap: 6px; }
-.bp-items__acts > .chest__act { min-height: 26px; }
+/* A blueprint row's buttons (hud/blueprint/BlueprintsModal.tsx; owner, 2026-12-25: "id rather have proper buttons always
+   shown for what is available. i like the buttons on saved chunks and places"): SAVED's own (hud/ui/ActButton.tsx), as
+   a phone lays them under a saved row, at every width (the bag is narrow everywhere): only the card's own, equally wide
+   in one line under the row, 34px tall, the icon beside the word. The group is one piece: its first button keeps the
+   top-left cut, its last the bottom-right, every corner between is square. In the bag's cyan; PIN lit gold as a set
+   TARGET is, DELETE red. Words never change width (PIN and UNPIN share a column), so nothing moves. Its selectors
+   outweigh SAVED's own phone rules (the group is a .saved-acts too), so the bag's colours hold at every width. */
+.bp-row > .bp-acts { grid-column: 1 / -1; grid-row: 3; display: grid; grid-template-columns: repeat(var(--bp-acts, 3), minmax(0, 1fr)); gap: 2px; align-self: stretch; justify-self: stretch; }
+.bp-acts > .held__refusal { grid-column: 1 / -1; }
+/* The game's own, archived: the plain line saying it is never deleted, under its buttons and across the row. */
+.bp-row > .bp-items__gameline { grid-column: 1 / -1; text-align: right; }
+.bp-row > .saved-acts.bp-acts .saved-act--row { --cham-line: rgba(0, 229, 255, 0.4); --cham-fill: #04090f; --chamfer-tl: 0px; --chamfer-br: 0px; flex-direction: row; gap: 6px; width: auto; min-width: 0; height: 34px; color: #eaf6ff; font-size: 9.5px; letter-spacing: 0.1em; }
+.bp-row > .saved-acts.bp-acts .saved-act--row:first-of-type { --chamfer-tl: var(--cham-cut); }
+.bp-row > .saved-acts.bp-acts .saved-act--row:last-of-type { --chamfer-br: var(--cham-cut); }
+.bp-row > .saved-acts.bp-acts .saved-act--row > svg { flex: none; width: 14px; height: 14px; }
+.bp-row > .saved-acts.bp-acts .saved-act--row.is-on { --cham-line: #ffcf4a; --cham-fill: #2c2008; color: #ffcf4a; }
+.bp-row > .saved-acts.bp-acts .saved-act--row.saved-act--remove { --cham-line: rgba(255, 92, 92, 0.6); color: #ff9a9a; }
+/* Phones on their side: two by two, an odd last button across both. */
+@media (max-height: 520px) {
+  .bagitems .bp-row > .saved-acts.bp-acts .saved-act--row { height: 30px; }
+  .bagitems .bp-row > .saved-acts.bp-acts .saved-act--row:last-of-type:nth-of-type(odd) { grid-column: 1 / -1; }
+}
+/* The narrowest phones: four buttons across leave no room for icon and word side by side, so the icon sits over it. */
+@media (max-width: 359px) and (min-height: 521px) {
+  .bp-row > .saved-acts.bp-acts .saved-act--row { flex-direction: column; gap: 3px; height: 44px; }
+}
 /* ARCHIVE's UNDO: a line as tall as the row it stands in for, with a bar that runs down to when it goes. */
 .items-modal .held__list > .bp-items__undo,
 .bp-items__undo {
@@ -18887,8 +19166,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .bp-items__undo-icon { margin: 0 12px 0 6px; }
 }
 /* Item blueprints (lib/blueprint/itemMark): the picture's outline in the Compiler's orange and a small
-   chamfered tab with a hammer in its top right corner; the orange comes from ITEM_ORANGE (--bp-item-orange). */
-.chamfer.bp-item { --chamfer-line: var(--bp-item-orange, #f47000) !important; }
+   chamfered tab with a hammer in its top right corner; a material's wears its own colour and
+   icon the same way. The colour comes from BLUEPRINT_MARKS (--bp-mark). */
+.chamfer.bp-item { --chamfer-line: var(--bp-mark, #f47000) !important; }
 .bp-item-tab {
   position: absolute;
   top: 0;
@@ -18899,7 +19179,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   width: max(16px, 24%);
   height: max(16px, 24%);
   color: #120700;
-  background: var(--bp-item-orange, #f47000);
+  background: var(--bp-mark, #f47000);
   clip-path: polygon(0 0, 100% 0, 100% 100%, 6px 100%, 0 calc(100% - 6px));
   box-shadow: 0 0 6px rgba(244, 112, 0, 0.5);
   pointer-events: none;
@@ -18917,7 +19197,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   line-height: 18px;
   letter-spacing: 0.14em;
   color: #120700;
-  background: var(--bp-item-orange, #f47000);
+  background: var(--bp-mark, #f47000);
   border-radius: 2px;
   text-shadow: none;
 }
@@ -18989,6 +19269,10 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bp-land__by { max-width: 100%; font-size: 10px; color: rgba(234, 246, 255, 0.78); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* PLACE and PUT IN A CHEST stand on the tile's foot: beside a name of two lines, a row's buttons keep one height. */
 .bp-land__by:has(+ .bp-land__go) { margin-bottom: auto; }
+/* The game's logo where a blueprint names its maker (hud/blueprint/GameMark.tsx): exactly one line of the words around
+   it tall and set at the line's top, so the line is no taller than a name in words; its width from the picture's own
+   shape, so nothing moves when the picture arrives. */
+.bp-gamemark { display: inline-block; height: 1.1em; height: 1lh; width: auto; vertical-align: top; }
 .bp-land__go { width: 100%; min-height: 36px; margin-top: 4px; font-size: 11px; }
 .bp-land__go:hover, .bp-land__go:focus-visible { --bl-fill: #0b3a55; }
 .bp-land__chest { display: inline-flex; align-items: center; justify-content: center; gap: 5px; width: 100%; min-height: 30px; padding: 0 6px; font-family: var(--mono); font-size: 9px; letter-spacing: 0.1em; color: rgba(234, 246, 255, 0.86); text-shadow: inherit; background: rgba(2, 10, 24, 0.9); border: 1px solid rgba(120, 200, 255, 0.35); border-radius: 3px; cursor: pointer; touch-action: manipulation; white-space: nowrap; }
@@ -19072,6 +19356,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bpt-field input, .bpt-text { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid rgba(143, 233, 255, 0.35); border-radius: 0; background: #030a16; color: #fff; font: inherit; font-size: 12px; letter-spacing: 0; color-scheme: dark; }
 .bpt-swatch { display: inline-block; flex: none; background-size: 100% 100%; image-rendering: pixelated; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.4); }
 .bpt-swatch.is-glow { box-shadow: 0 0 6px rgba(143, 233, 255, 0.6); }
+.bpt-swatch.is-piece { image-rendering: auto; background-size: contain; background-repeat: no-repeat; background-position: center; }
 /* Model previews stand on their own dark plate, so the paper's grid never runs through a drawing. */
 .bpt .bp-model { background: #02050b; outline: 1px solid rgba(143, 233, 255, 0.22); }
 
@@ -19113,6 +19398,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    module) is brighter. */
 .bpt-compose { display: flex; flex-direction: column; gap: 8px; }
 .bpt-palette { display: flex; gap: 4px; overflow-x: auto; padding-bottom: 4px; }
+/* The blocks the ground gives, then the materials, a rule between them (BlueprintTool.tsx; owner, 2026-12-25). */
+.bpt-palette__group { display: flex; gap: 4px; flex: none; }
+.bpt-palette__group--made { margin-left: 6px; padding-left: 10px; border-left: 1px solid rgba(143, 233, 255, 0.35); }
 .bpt-pal { --c-cut: 5px; --c-fill: #050c18; flex: none; width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; font-size: 7px; cursor: pointer; }
 .bpt-layer { display: flex; align-items: center; gap: 8px; font-size: 11px; letter-spacing: 0.1em; }
 .bpt-layer__brush { margin-left: auto; color: rgba(255, 255, 255, 0.75); letter-spacing: 0; }
@@ -19296,8 +19584,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   cursor: pointer;
 }
 .terrain-air__btn:active { background: rgba(124, 255, 196, 0.22); }
-.terrain-air__btn:disabled { opacity: 0.35; cursor: default; }
-.terrain-air__btn:disabled:active { background: transparent; }
+/* At its nearest or farthest, or with air placing off: dimmed, never `disabled`, which swallows the touch (AirStepper.tsx). */
+.terrain-air__btn.is-dim { opacity: 0.35; }
+.terrain-air__btn.is-dim:active { background: transparent; }
 /* The distance in blocks, with a hairline either side, like an inlay. */
 .terrain-air__value {
   display: inline-flex;
@@ -19327,7 +19616,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 /* The wheel's hint, where there is a wheel: under the frame with a clear gap (SURVEY stands beside it, the hotbar
    further under), dimmer than the number, never in its cell. */
-.terrain-tools__slot--air { position: relative; }
+.terrain-tools__slot--air { position: relative; touch-action: none; cursor: pointer; }
 .terrain-air__hint {
   position: absolute;
   left: 0;
@@ -19657,6 +19946,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   gap: 10px;
   margin-top: 14px;
 }
+/* Also the feats' rank bar (.feats__meter, hud/FeatsPanel.tsx): a change of shape here changes it too. */
 .survey-meter { display: flex; gap: 2px; height: 12px; }
 .survey-meter__cell {
   position: relative;
@@ -20631,11 +20921,56 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    (.chipfold::after reaches 11px under the plate): a press just under the arrow folds, one just over the chip opens.
    The stack's own 8px alone would put the chip's top inside that tap area. */
 .shardoffer-line,
+.ridebar-line,
 .blockchip-line {
   display: flex;
   margin-top: 7px;
   pointer-events: none;
   max-width: min(320px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px)));
+}
+/* ---------- What did not happen (hud/FailureLine.tsx) ----------
+   No room of its own in the stack: nothing moves for it. Its box is one of cardPlace's sizes, whatever the words. */
+.failureline {
+  display: flex;
+  width: 0;
+  height: 0;
+  /* Less the stack's gap (8px): what follows stands where it did without this line. */
+  margin: 7px 0 -15px;
+  pointer-events: none;
+}
+.instruments > .failureline.is-moved { translate: none; transition: none; }
+.failureline.is-moved > .failurecard { translate: var(--card-dx) var(--card-dy); }
+.failurecard {
+  box-sizing: border-box;
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: var(--card-w);
+  height: var(--card-h);
+  padding: 8px 10px;
+  letter-spacing: 0.02em;
+  pointer-events: auto;
+}
+.failurecard__mark { flex: none; width: 18px; height: auto; }
+.failurecard__text { flex: 1 1 auto; min-width: 0; padding-right: 32px; }
+.failurecard__text > p { margin: 0; color: #fff; }
+.failurecard__what { font-size: 10px; font-weight: 700; letter-spacing: 0.06em; line-height: 14px; }
+.failurecard__why { margin-top: 3px; font-size: 11px; line-height: 14px; }
+.failurecard .modal-close { position: absolute; top: 8px; right: 8px; color: #fff; }
+.failurecard__act {
+  --chamfer: 6px;
+  --fill: #dfe7ee;
+  margin-top: 6px;
+  min-height: 26px;
+  padding: 0 12px;
+  border: 0;
+  font: 700 10px/1 var(--mono);
+  letter-spacing: 0.14em;
+  color: #04101a;
+  background: #dfe7ee;
+  cursor: pointer;
 }
 /* ---------- Sprites: the OPEN chip's dot and a sprite's card (hud/SpriteOfferChip.tsx, hud/SpriteModal.tsx) ----------
    A sprite is a light, so its mark is one: a dot of its own colour (--sprite, hud/spriteLook.ts) with a soft halo, the
@@ -20666,7 +21001,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   border: 0;
   border-radius: 0;
   background:
-    radial-gradient(120px 70px at 34px 30px, color-mix(in srgb, var(--sprite, #cfe9ff) 22%, transparent), transparent 100%),
+    radial-gradient(150px 90px at 58px 58px, color-mix(in srgb, var(--sprite, #cfe9ff) 18%, transparent), transparent 100%),
     linear-gradient(180deg, rgba(0, 229, 255, 0.06), transparent 110px),
     rgba(6, 14, 22, 0.98);
   box-shadow: none;
@@ -20674,6 +21009,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .spritecard__scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 18px 18px 16px; }
 .spritecard__head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+/* The kind's picture, the CODEX's own (hud/SpriteArt.tsx): one fixed box, so the card never moves while its still is drawn. */
+.spritecard__pic { flex: none; display: block; width: 80px; height: 80px; }
 .spritedot--big {
   width: 12px;
   height: 12px;
@@ -20744,13 +21081,14 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .spritecard__view svg { color: var(--accent); }
 .spritecard__view:hover, .spritecard__view:focus-visible { --fill: rgba(0, 229, 255, 0.18); --border-c: var(--accent); outline: none; }
 .spritecard__view:disabled { opacity: 0.4; cursor: default; }
-/* WATCH, under VIEW HOME, and beside it under VIEW SPRITE what watching shows: how far it has travelled since, and the
-   block it was following then. The readout keeps its place and its height whether or not the sprite is watched, so
-   WATCH moves nothing. Watched, the button is lit in the sprite's own colour. */
+/* ROUTE under VIEW HOME and WATCH beside it, and under both what watching shows: how far it has travelled since, and
+   the block it was following then. The readout keeps its place and its height whether or not the sprite is watched,
+   so WATCH moves nothing. Watched, the button is lit in the sprite's own colour. */
 .spritecard__watch svg { color: var(--accent); }
 .spritecard__watch.is-on { --border-c: var(--sprite, var(--accent)); --fill: color-mix(in srgb, var(--sprite, #cfe9ff) 16%, transparent); }
 .spritecard__watch.is-on svg { color: var(--sprite, var(--accent)); }
 .spritecard__travel {
+  grid-column: 1 / -1;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-content: center;
@@ -20952,6 +21290,19 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   border: 0; color: var(--fg); font: inherit; font-size: 10px; letter-spacing: 0.06em; font-variant-numeric: tabular-nums; cursor: pointer;
 }
 .welllist__strength.is-on { --border-c: #fff; color: #fff; font-weight: 700; }
+
+/* A well pulling you (AuroraChip.tsx; owner, 2026-12-20): a red triangle in the chip's corner and beside each well that
+   does, rising and falling slowly. In the corner and in a place of its own, so nothing moves as it comes and goes. */
+.pullmark { color: #fff; fill: #e8202c; filter: drop-shadow(0 0 5px rgba(255, 45, 45, 0.9)); animation: pullmark 2.2s ease-in-out infinite; }
+/* Its opacity alone, glow and all: the browser fades it without painting it again. */
+@keyframes pullmark { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .pullmark { animation: none; } }
+.statchip--aurora { position: relative; }
+.statchip__pull { position: absolute; top: 1px; right: 1px; pointer-events: none; }
+/* The count reads clear under the triangle; a transform, so the row keeps its width and place. */
+.statchip__plus--under { transform: translateY(8px); }
+/* In the space under the owner's picture, so a well's line is exactly as wide as it was. */
+.welllist__pull { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin-left: -28px; }
 
 /* Placing a gravity well (WellPlaceCard.tsx): over the hotbar, as a deploy card stands. It lives inside .terrainview,
    which lets the pointer through to the scene: the card takes it back, so a click or a tap (the captured mouse's
@@ -21346,6 +21697,19 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 @media (min-width: 1101px) and (max-width: 1339px) {
   .app:has(.hud__col) .terrainview .terrain-gravity { left: auto; right: 0; top: auto; bottom: calc(100% + 6px); translate: none; margin-left: 0; }
 }
+/* A ship's throttle chip is far wider than GRAVITY (its keys are printed in it): with the columns open it lay over the
+   right-hand panels at 1440 (measured 2026-12-22: 422 px from 968, the column begins before 1390), and under 1340 its end was
+   off the screen with them closed too (at 1024 as well, so this rule has no lower end). There it stands over the hotbar's right end as a short piece, the throttle's level
+   and the Glowcore count with its key only: the whole chip there lay on the display's fuel line, which nothing may cover.
+   The key names are in the full chip wherever it has room beside the bar. */
+@media (max-width: 1339px) {
+  .app:has(.terrainview) .terrainview .terrain-shipkeys { left: auto; right: 0; top: auto; bottom: calc(100% + 6px); translate: none; margin-left: 0; }
+  .app:has(.terrainview) .terrainview .terrain-shipkeys .terrain-shipkeys__keys { display: none; }
+}
+@media (min-width: 1340px) and (max-width: 2047px) {
+  .app:has(.hud__col) .terrainview .terrain-shipkeys { left: auto; right: 0; top: auto; bottom: calc(100% + 6px); translate: none; margin-left: 0; }
+  .app:has(.hud__col) .terrainview .terrain-shipkeys .terrain-shipkeys__keys { display: none; }
+}
 /* The pad's mode block is not MAIN's: VIEW and STOP are the bottom row's. */
 .app:has(.terrainview) .touchops { display: none; }
 
@@ -21607,6 +21971,8 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   /* The OPEN chip under the arrow (hud/ShardOfferChip.tsx) keeps the arrow's column, clear of the ring, while the arrow
      stands there; with the chips folded the arrow is back in the corner and the chip under it with it. */
   .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out), > .foldrow > .chipfold:not(.chipfold--out)) > .shardoffer-line,
+  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out), > .foldrow > .chipfold:not(.chipfold--out)) > .ridebar-line,
+  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out), > .foldrow > .chipfold:not(.chipfold--out)) > .failureline,
   .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out), > .foldrow > .chipfold:not(.chipfold--out)) > .blockchip-line,
   .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out), > .foldrow > .chipfold:not(.chipfold--out)) > .bpunlock-line {
     --offer-indent: max(0px, calc(var(--walkpad-left) + var(--walkside-width) + 8px - var(--instruments-x)));
@@ -21921,7 +22287,7 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
    as BUILD names what it places. A long press opens EMPTY SLOT and MOVE over the bar. In VIEW a block slot is greyed with
    a thin amber slash, in place. Past 16 the cross rings amber and PLACE dims, in place. */
 .terrain-slot--held { color: #ffd27d; }
-/* A typed slot's picture (terrain/SlotStrip.tsx HeldFace; owner, 2026-12-05: "can we make the shard image area inside
+/* A typed slot's picture (terrain/HeldFace.tsx; owner, 2026-12-05: "can we make the shard image area inside
    the hotbar larger?"): the block tile's box (.terrain-slot .terrain-swatch, 56% of the slot), centred as the tile is,
    and the picture fills it: a shard's or a model's own picture drawn a quarter larger, so its frame's empty margin
    goes past the edges and the shape itself reaches them as a tile does; a key's pixel art, a blueprint's model, a
@@ -22064,6 +22430,8 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .slotstrip__slot:focus-visible .slotstrip__face { --border-w: 2px; --border-c: #fff; }
 .slotstrip__num { position: absolute; top: 0; left: 2px; font-size: 7px; opacity: 0.75; }
 .slotstrip__slot .terrain-swatch { width: 13px !important; height: 13px !important; }
+/* A crafted piece fills the face as it fills its hotbar slot. */
+.slotstrip__slot .terrain-swatch--piece:not(.is-tinted) { width: 22px !important; height: 22px !important; }
 .slotstrip__slot .terrain-slot__charge { width: 16px; height: 16px; margin: 0; }
 .slotstrip__slot .terrain-slot__art { width: 16px; height: 16px; }
 
@@ -23310,6 +23678,64 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 /* LAUNCH with no missiles: dimmed, still holdable (the cover opens, nothing fires). */
 .terrain-act--smash.is-launch.is-out { opacity: 0.5; }
 
+/* ---- During a ride (hud/RideDock.tsx, store/rideScreen.ts; owner, 2026-12-18 and 12-19) ----
+   The HUD is the mode's you rode from, in its own places (.terrainview, .terraindock and the rest, above), so only two
+   things are said here: what rests, and where the HOSAKA mark stands. */
+/* At rest: the same faces dimmed in their places, taking no touch. */
+.terrainview.is-riding .terrain-tools,
+.terrainview.is-riding .terrain-gravity,
+.orbsquare.walklook.is-riding { opacity: 0.38; }
+.touchpad.is-riding .walkstick-home { opacity: 0.32; }
+.terrainview.is-riding .terrain-tools *,
+.terrainview.is-riding .terrain-gravity,
+.walkside.is-riding .touchpad__key,
+.orbsquare.walklook.is-riding,
+.orbsquare.walklook.is-riding * { pointer-events: none; cursor: default; }
+/* MOVE never steps aside for the HOSAKA mark, which comes and goes with the ride: the mark stands just over MOVE instead,
+   clear of the hotbar and the row, or beside it on a phone on its side. With a mouse there is no stick, and it keeps its
+   corner. */
+.app:has(.terrainview.is-riding) { --walkpad-left: var(--menu-left); }
+@media (hover: none), (pointer: coarse) {
+  .app:has(.terrainview.is-riding) .hosaka-pulse { bottom: calc(var(--walkside-bottom) + var(--walkside-width) + 6px); }
+}
+@media (hover: none) and (max-height: 520px), (pointer: coarse) and (max-height: 520px) {
+  .app:has(.terrainview.is-riding) .hosaka-pulse { left: calc(var(--menu-left) + var(--walkside-width) + 8px); bottom: var(--walkside-bottom); width: 44px; }
+}
+/* The ride's bar: CANCEL holds the room CANCEL? takes, so its first press moves nothing. */
+.hyperbar--ride .hyperbar__end { min-width: 74px; }
+/* RIDE PAID's two buttons have the HUD's small cut corners (hud/ui/chamfer.css). FORFEIT is an outline, never the button a
+ * thumb goes to first: after its first press too, when the outline and the words turn amber and RESUME stays the filled one. */
+.hyperbar--paid .hyperbar__end.chamfered { --chamfer: 6px; --border-c: #f7931a; border: 0; border-radius: 0; }
+.hyperbar--paid .hyperbar__end.chamfered.is-quiet { --border-c: rgba(255, 255, 255, 0.4); color: #fff; background: transparent; }
+.hyperbar--paid .hyperbar__end.chamfered.is-quiet.is-armed { --border-c: #ffb020; color: #ffb020; box-shadow: none; }
+.hyperbar--paid .hyperbar__end.chamfered:focus-visible { --border-w: 2px; --border-c: #fff; outline: none; }
+/* One line and a slim bar in the same orange, the bar no taller than the chips above it (owner's round, 2026-12-22).
+ * The words keep room for the longest of them, so a number coming or growing never moves CANCEL. */
+.hyperbar--ride .hyperbar__text { min-width: 80px; gap: 6px; }
+.hyperbar--ride .hyperbar__label { display: flex; justify-content: space-between; gap: 6px; line-height: 1; white-space: nowrap; }
+.hyperbar--ride .hyperbar__pct { font-variant-numeric: tabular-nums; }
+.hyperbar__track { position: relative; display: block; height: 3px; overflow: hidden; background: rgba(247, 147, 26, 0.24); }
+.hyperbar__fill { position: absolute; inset: 0; background: #f7931a; transform-origin: 0 50%; transition: transform 1s linear; }
+/* How far is not known: a quiet light runs along the bar. */
+.hyperbar__track.is-unknown .hyperbar__fill { right: 65%; opacity: 0.7; transition: none; background: linear-gradient(90deg, transparent, #f7931a, transparent); animation: ride-light 2.4s linear infinite; }
+@keyframes ride-light { from { transform: translateX(-100%); } to { transform: translateX(286%); } }
+@media (prefers-reduced-motion: reduce) {
+  .hyperbar__fill { transition: none; }
+  .hyperbar__track.is-unknown .hyperbar__fill { right: 0; opacity: 0.4; background: #f7931a; animation: none; }
+}
+.hyperbar--ride .hyperbar__meta.is-why { white-space: normal; color: #fff; }
+/* RIDE PAID holds two buttons beside the compass: on a phone they are as wide as their words, FORFEIT with room for its
+ * question mark, so its first press moves nothing. A reason takes a line of its own under them. */
+.hyperbar--paid { flex-wrap: wrap; }
+.hyperbar--paid .hyperbar__text { min-width: 0; }
+.hyperbar--paid > .is-why { flex: 1 0 100%; }
+@media (max-width: 480px) {
+  .hyperbar--paid { gap: 5px; padding: 7px; }
+  .hyperbar--paid .hyperbar__glyph { display: none; }
+  .hyperbar--paid .hyperbar__end { min-width: 0; padding: 0 8px; }
+  .hyperbar--paid .hyperbar__end.is-quiet { min-width: 65px; }
+}
+
 /* NEXT, the milestone ladder's goal (hud/NextChip.tsx; owner, 2026-12-19: "i want the next chip to be the same size
  * vertically as the fold chip and I want the next chip to sit left of the fold chip. the text should match the CHAIN text
  * in size, color, etc. the blue dot should be on the top right like the fold chip's dot when something is active").
@@ -23526,7 +23952,7 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   text-overflow: ellipsis;
 }
 .badges__row--later .badges__name { color: rgba(255, 255, 255, 0.6); }
-.badges__goal { font-size: 11px; line-height: 1.4; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9); }
+.badges__goal, .feats__goal { font-size: 11px; line-height: 1.4; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9); }
 .badges__row--earned .badges__goal { color: rgba(255, 255, 255, 0.86); }
 .badges__row--later .badges__goal { color: rgba(255, 255, 255, 0.6); }
 .badges__prize {
@@ -23537,27 +23963,254 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   letter-spacing: 0.12em;
   color: rgba(255, 255, 255, 0.78);
 }
-.badges__prize svg { flex: none; color: var(--bp-item-orange, #f47000); }
+.badges__prize svg { flex: none; color: var(--bp-mark, #f47000); }
 .badges__row--later .badges__prize { color: rgba(255, 255, 255, 0.55); }
 .badges__date { flex: none; font-family: var(--mono); font-size: 10px; letter-spacing: 0.06em; color: rgba(255, 255, 255, 0.82); font-variant-numeric: tabular-nums; }
+/* FEATS (hud/FeatsPanel.tsx): the badges outside the ladder, in their own group under its rows: the app's violet
+   (--sidestep) where the ladder has gold. A feat with no tier yet is dimmed as a later rung is. The tier points are
+   drawn over the picture, on its own 64-unit grid. The number is one mono line, so a row never changes height. */
+/* The switch (hud/BadgesPanel.tsx BagBadges): BADGES and FEATS side by side on the heading's one line, in its height,
+   each a word and its count over a line: gold or violet and bright for the list shown, quiet for the other. The tap
+   reaches past the line's 22 px above and below it, without moving anything. */
+.bagbadges__switch { gap: 12px; color: #fff; }
+.bagbadges__tab {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 0;
+  padding: 0 1px;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid rgba(200, 245, 255, 0.16);
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.bagbadges__tab::after { content: ''; position: absolute; inset: -9px -4px; }
+.bagbadges__tab .bagbadges__word, .bagbadges__tab .codex__count { color: rgba(255, 255, 255, 0.55); white-space: nowrap; }
+.bagbadges__tab.is-on .bagbadges__word, .bagbadges__tab.is-on .codex__count { color: #fff; }
+.bagbadges__tab--badges.is-on { border-bottom-color: #ffd84d; box-shadow: inset 0 -1px 0 #ffd84d; }
+.bagbadges__tab--feats.is-on { border-bottom-color: #c07dff; box-shadow: inset 0 -1px 0 #c07dff; }
+.bagbadges__tab:focus-visible { outline: 1px solid var(--accent); outline-offset: 3px; }
+.bagbadges__word { position: relative; }
+.notif__dot.bagbadges__dot { top: -3px; right: -9px; width: 6px; height: 6px; }
+.feats__row { --border-c: rgba(192, 125, 255, 0.18); }
+.feats__row--earned { --border-c: rgba(192, 125, 255, 0.4); }
+/* Every tier earned: the frame at its full violet. */
+.feats__row--complete { --border-c: rgba(192, 125, 255, 0.8); }
+.feats__medal { position: relative; }
+.feats__row--earned .feats__medal .badges__art { filter: drop-shadow(0 0 4px rgba(192, 125, 255, 0.5)); }
+.feats__medal--none { filter: grayscale(1) brightness(0.5); }
+.feats__row--earned .feats__goal { color: rgba(255, 255, 255, 0.86); }
+.feats__row--none .badges__name, .feats__row--none .feats__goal { color: rgba(255, 255, 255, 0.6); }
+.feats__count { font-family: var(--mono); font-size: 10px; letter-spacing: 0.06em; color: rgba(255, 255, 255, 0.82); font-variant-numeric: tabular-nums; }
+.feats__row--none .feats__count { color: rgba(255, 255, 255, 0.55); }
+/* The rank: the survey card's meter (.survey-meter, its shape and gaps), one segment a tier, in the feats' violet
+   (lib/feats/featArt.ts FEAT_LIT, FEAT_UNLIT), and "RANK 2 OF 3", in the row's lower right corner. */
+.feats__foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 8px; min-width: 0; }
+.feats__rank { flex: none; display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+/* An unlit segment is dim, as the hardness bar's is: a lit one is the only bright thing in the bar. */
+.feats__meter .survey-meter__cell { flex: 0 0 8px; background: var(--feat-unlit); opacity: 0.4; }
+.feats__meter .survey-meter__cell.is-on { opacity: 1; background: var(--feat-lit); box-shadow: 0 0 5px rgba(192, 125, 255, 0.7); }
+.feats__rankword { font-family: var(--mono); font-size: 10px; letter-spacing: 0.06em; color: rgba(234, 217, 255, 0.95); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.feats__row--none .feats__rankword { color: rgba(255, 255, 255, 0.55); }
+/* A narrow phone: the rank has a line of its own on every row, so no row grows as its number does. */
+@media (max-width: 379px) { .feats__rank { flex-basis: 100%; justify-content: flex-end; } }
 .badges__next { flex: none; color: var(--accent); border-color: rgba(0, 229, 255, 0.6); }
 /* BADGES' button on the bag's title line: the dot while a badge is new, on its corner as the notices' bell has it. */
 .notif__dot.terrain-sheet__icondot { top: -4px; right: -4px; width: 8px; height: 8px; }
+/* On a tab it stands inside the corner: the row of tabs is cut at its edge. */
+.terrain-sheet__tab:has(> .terrain-sheet__tabdot) { position: relative; }
+.notif__dot.terrain-sheet__tabdot { top: 6px; right: 5px; width: 7px; height: 7px; }
 
-/* ---- MELODY LOCKS (hud/melody/): the pads, the marks and the music bar. ----
-   Every pad is cut and lined by the house chamfer; its note's light is a layer
-   inside it, so the clip never cuts a glow. Nothing here moves the layout: a
-   note, a sharp, a line that comes or goes change only colour. */
-.mpads {
-  display: grid;
-  grid-template-columns: minmax(44px, 0.72fr) repeat(3, 1fr) minmax(44px, 0.72fr);
-  grid-template-rows: repeat(6, 26px);
-  gap: 5px;
+/* A ship's throttle (hud/ShipThrottle.tsx), where WALK's MOVE stick stands
+ * while you sit in one: the same width as the walk pad's box, standing on its
+ * foot and rising above it, so nothing else moves. In WALK's red and
+ * TERRAIN's mint, as the stick is; the afterburner burns amber. */
+.ship-throttle {
+  --stick-rgb: 255, 59, 107;
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 122px;
+  pointer-events: auto;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
+.ship-throttle.is-terrain { --stick-rgb: var(--terrain-mode-rgb); }
+/* A panel the player opened at the top left (the notice list, CHAIN, who is here) lies in front of the throttle and
+   takes the taps where the two meet: the pad is above the instrument stack (.touchpad, 103), so the stack is lifted
+   over it for as long as one of its panels is open. Closing the panel gives the lever back; it is never hidden. */
+.app:has(.ship-throttle) .instruments:has(.hudpanel) { z-index: 104; }
+.walkstick-slot { position: relative; }
+.ship-throttle__face { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.ship-throttle__plate { fill: rgba(6, 14, 22, 0.5); stroke: rgba(var(--stick-rgb), 0.7); stroke-width: 1.5; }
+.ship-throttle__track { stroke: rgba(var(--stick-rgb), 0.28); stroke-width: 1; }
+.ship-throttle__notch { stroke: rgba(255, 255, 255, 0.4); stroke-width: 2; stroke-linecap: square; transition: stroke 120ms linear; }
+.ship-throttle__notch.is-lit { stroke: rgb(var(--stick-rgb)); filter: drop-shadow(0 0 4px rgba(var(--stick-rgb), 0.9)); }
+.ship-throttle__notch.is-zero { stroke: rgba(255, 255, 255, 0.7); }
+/* An empty tank: the steps dark in the gauge's red, none lit; the handle keeps its step. */
+.ship-throttle.is-empty .ship-throttle__notch:not(.is-zero) { stroke: rgba(255, 74, 58, 0.5); filter: none; }
+.ship-throttle__burn path { fill: none; stroke: rgba(255, 255, 255, 0.34); stroke-width: 2.5; stroke-linecap: square; stroke-linejoin: miter; transition: stroke 120ms linear; }
+.ship-throttle.is-burn .ship-throttle__burn path { stroke: #ffb03c; filter: drop-shadow(0 0 5px rgba(255, 154, 60, 0.95)); }
+.ship-throttle.is-burn .ship-throttle__notch { stroke: #ffb03c; filter: drop-shadow(0 0 4px rgba(255, 154, 60, 0.8)); }
+.ship-throttle__handle {
+  position: absolute;
+  left: 33px;
+  top: 0;
+  width: 56px;
+  height: 22px;
+  pointer-events: none;
+  will-change: transform;
+  transition: transform 110ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  filter: drop-shadow(0 0 6px rgba(var(--stick-rgb), 0.65)) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.6));
+}
+.ship-throttle__handle svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.ship-throttle__handle polygon { fill: rgba(var(--stick-rgb), 0.34); stroke: rgb(var(--stick-rgb)); stroke-width: 2; }
+.ship-throttle__handle line { stroke: #fff; stroke-width: 2; stroke-linecap: square; }
+.ship-throttle.is-burn .ship-throttle__handle { filter: drop-shadow(0 0 8px rgba(255, 154, 60, 0.9)) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.6)); }
+.ship-throttle.is-burn .ship-throttle__handle polygon { fill: rgba(255, 154, 60, 0.4); stroke: #ffb03c; }
+.ship-throttle.is-reverse .ship-throttle__handle polygon { fill: rgba(255, 255, 255, 0.16); stroke: #fff; }
+.ship-throttle__word {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 8px;
+  text-align: center;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  padding-left: 0.22em;
+  color: #fff;
+  text-shadow: 0 0 3px #000, 0 1px 3px #000;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ship-throttle__handle, .ship-throttle__notch, .ship-throttle__burn path { transition: none; }
+}
+
+/* The ship's slot in the hotbar: its mark in white; while you sit in it the slot's line glows. */
+.terrain-slot__ship-mark { color: #fff; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7)); }
+.terrain-slot__ship-art { width: 34px; height: 34px; margin: -6px 0 -3px; object-fit: contain; pointer-events: none; }
+.slotstrip__slot .terrain-slot__ship-art { width: 18px; height: 18px; margin: 0; }
+.terrain-kind--ship .terrain-slot__ship-art { width: 58px; height: 58px; margin: 0; }
+.terrain-slot.is-seated { box-shadow: 0 0 10px rgba(var(--terrain-mode-rgb), 0.75), inset 0 0 8px rgba(var(--terrain-mode-rgb), 0.35); }
+/* Seated, the slot is told from one only chosen: a white, steady edge with more glow, and the way out marked in the corner
+   the number and the count leave free. Out of the ship it is a chosen slot like any other. */
+.terrain-slot.is-seated, .terrain-slot.is-seated.is-on { --terrain-line: #fff; filter: drop-shadow(0 0 7px rgba(255, 255, 255, 0.75)) drop-shadow(0 0 3px rgba(124, 255, 196, 0.9)); }
+.terrain-slot__out { position: absolute; left: 4px; bottom: 4px; color: #fff; filter: drop-shadow(0 1px 2px #000); pointer-events: none; }
+
+/* The cockpit (terrain/ShipCockpit.tsx): over the scene, under every control, taking no touch. The plain frame until
+ * a kind has its own: the canopy's edge, dark outside it. */
+.ship-cockpit { position: fixed; inset: 0; z-index: 3; pointer-events: none; }
+.ship-cockpit__frame { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ship-cockpit__frame path { fill: rgba(4, 9, 15, 0.62); }
+.ship-cockpit__frame .ship-cockpit__line { fill: none; stroke: rgba(var(--terrain-mode-rgb), 0.55); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+
+/* The speed from behind you in VIEW (terrain/ShipSpeed.tsx), centred over the hotbar, where the tools' column stands empty. */
+.ship-speed {
+  --chamfer: 6px;
+  --border-c: rgba(var(--terrain-mode-rgb), 0.5);
+  --fill: rgba(6, 14, 22, 0.72);
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--tools-bottom, 120px) + 4px);
+  translate: calc(-50% + var(--hud-skew, 0px)) 0;
+  min-width: 92px;
+  height: 34px;
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 5px;
+  padding: 7px 12px 0;
+  box-sizing: border-box;
+  color: #fff;
+  pointer-events: none;
+}
+.ship-speed__n { font-size: 17px; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ship-speed__u { font-size: 9px; letter-spacing: 0.14em; opacity: 0.8; }
+.ship-speed.is-burn { --border-c: #ffb03c; }
+.ship-speed.is-burn .ship-speed__n { color: #ffb03c; }
+
+/* A Glowcore into the tank (hud/ShipRefuel.tsx): over the throttle's lever on a phone (its --lever tall), at the end of
+ * the throttle's chip with a mouse. The tank's own green, red when it is low; dim and dead with no Glowcore, or no room. */
+.ship-refuel {
+  --chamfer: 6px;
+  --fuel: 88, 240, 138;
+  --border-c: rgba(var(--fuel), 0.75);
+  --fill: rgba(6, 14, 22, 0.72);
+  position: absolute;
+  left: 14px;
+  bottom: calc(var(--lever) + 8px);
+  width: 94px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: #fff;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* A phone on its side: over the lever it lay on the chain's chips at the top, where a tap could hit either. There it
+ * stands beside the throttle, to its right, level with the lower steps. The same size and look. */
+@media (max-height: 480px) {
+  .ship-refuel:not(.ship-refuel--chip) { left: calc(100% + 2px); bottom: 56px; }
+}
+/* Lower still (a phone on its side with the browser's bars): a step down, clear of NEXT above it (667x331) and of the
+ * tutorial's box, which ends 14px over the middle (915x320). */
+@media (max-height: 360px) {
+  .ship-refuel:not(.ship-refuel--chip) { bottom: 30px; }
+}
+.ship-refuel.is-low { --fuel: 255, 92, 74; --border-w: 2px; }
+.ship-refuel:active:not(:disabled) { --fill: rgba(var(--fuel), 0.32); }
+.ship-refuel:disabled { opacity: 0.42; cursor: default; }
+.ship-refuel--chip { position: relative; left: auto; bottom: auto; width: auto; height: 26px; padding: 0 6px; margin-left: 10px; gap: 6px; font-size: 12px; }
+.ship-refuel--chip:focus-visible { --border-w: 2px; --border-c: #fff; }
+/* From behind the ship its cockpit's gauge is out of sight: what is left, along the plate's foot. */
+.ship-refuel__left { position: absolute; left: 10px; right: 10px; bottom: 5px; height: 2px; background: rgba(255, 255, 255, 0.2); }
+.ship-refuel__left i { display: block; height: 100%; width: 100%; transform-origin: left; background: rgb(var(--fuel)); }
+.ship-refuel--chip .ship-refuel__left { left: 6px; right: 6px; bottom: 3px; }
+
+/* In a ship with a mouse: the throttle chip beside the hotbar, in GRAVITY's place and plate (terrain/TerrainView.tsx
+ * ShipKeysChip). Never a button, its refuel aside: the keys are the control. */
+.terrain-shipkeys { cursor: default; color: #fff; gap: 6px; }
+.terrain-shipkeys__pips { display: inline-flex; gap: 3px; align-items: flex-end; margin-right: 6px; }
+.terrain-shipkeys__pips span { width: 5px; height: 8px; background: rgba(255, 255, 255, 0.22); }
+.terrain-shipkeys__pips span:nth-child(2) { height: 11px; }
+.terrain-shipkeys__pips span:nth-child(n+3) { height: 14px; }
+.terrain-shipkeys__pips span.is-lit { background: #7cffc4; box-shadow: 0 0 5px rgba(124, 255, 196, 0.8); }
+.terrain-shipkeys.is-burn .terrain-shipkeys__pips span { background: #ffb03c; box-shadow: 0 0 6px rgba(255, 154, 60, 0.9); }
+/* An empty tank (store/useShip.ts empty): no step is lit, all dark in the gauge's red (#ff4a3a, lib/ships/sailfin/hud.ts);
+   those up to the step asked for stay a little less dark, so the place it was left at still reads. */
+.terrain-shipkeys.is-empty .terrain-shipkeys__pips span { background: rgba(255, 74, 58, 0.28); box-shadow: none; }
+.terrain-shipkeys.is-empty .terrain-shipkeys__pips span.is-kept { background: rgba(255, 74, 58, 0.6); }
+.terrain-shipkeys__gap { display: inline-block; width: 10px; }
+/* No box of its own: the names lie in the chip's row exactly as they did. */
+.terrain-shipkeys__keys { display: contents; }
+
+/* ---- MELODY LOCKS (hud/melody/): the pads, the marks and the music bar. ----
+   Every pad is cut and lined by the house chamfer; its note's light is a layer
+   inside it, so the clip never cuts a glow. Nothing here moves the layout: a
+   note, a sharp, a line that comes or goes change only colour. */
 .mpad {
   --chamfer: 9px;
   --border-c: rgba(200, 245, 255, 0.24);
@@ -23600,22 +24253,13 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   pointer-events: none;
 }
 @keyframes mpad-light { 0% { opacity: 0.95; } 100% { opacity: 0; } }
-/* The phone's hand: low B and the sharp under the left thumb, the main nine three by three, high E and F after them. */
-.mpad[data-pad='0'] { grid-area: 1 / 1 / 3 / 2; }
-.mpad--sharp { grid-area: 3 / 1 / 7 / 2; }
-.mpad--sharp .mpad__name { font-size: 24px; }
-.mpad--sharp.is-on { --border-c: #fff; --fill: linear-gradient(170deg, rgba(200, 245, 255, 0.42), rgba(0, 229, 255, 0.2)); }
-.mpad[data-pad='1'] { grid-area: 1 / 2 / 3 / 3; }
-.mpad[data-pad='2'] { grid-area: 1 / 3 / 3 / 4; }
-.mpad[data-pad='3'] { grid-area: 1 / 4 / 3 / 5; }
-.mpad[data-pad='4'] { grid-area: 3 / 2 / 5 / 3; }
-.mpad[data-pad='5'] { grid-area: 3 / 3 / 5 / 4; }
-.mpad[data-pad='6'] { grid-area: 3 / 4 / 5 / 5; }
-.mpad[data-pad='7'] { grid-area: 5 / 2 / 7 / 3; }
-.mpad[data-pad='8'] { grid-area: 5 / 3 / 7 / 4; }
-.mpad[data-pad='9'] { grid-area: 5 / 4 / 7 / 5; }
-.mpad[data-pad='10'] { grid-area: 1 / 5 / 4 / 6; }
-.mpad[data-pad='11'] { grid-area: 4 / 5 / 7 / 6; }
+/* The Voidsiren's own two octaves (terrain/voidsiren/VoidsirenPads.tsx): one over the other, the sharps in the gaps over
+   the naturals. As it is played, with room, one long row (voidsiren.css). */
+.vpads { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); grid-template-rows: var(--rows, 34px 46px 2px 34px 46px); gap: 3px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.vpads > .mpad.vpad { grid-area: var(--two); --chamfer: 7px; }
+.vpads > .mpad.vpad--sharp { margin-inline: 3px; --fill: linear-gradient(170deg, rgba(9, 18, 30, 0.95), rgba(2, 6, 12, 0.97)); }
+.vpads > .vpad--sharp > .mpad__name { font-size: 12px; }
+.vpads > .vpad--sharp::after { left: 8px; right: 10px; bottom: 4px; }
 
 .mmarks { display: flex; align-items: center; gap: 5px; height: 30px; min-width: 0; }
 .mmark {
@@ -23661,11 +24305,10 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 }
 /* What it lies over steps aside in its place, as MAIN's controls do for the placing cards, so nothing shows through or takes a touch. */
 .app:has(.mbar) :is(.terrain-tools, .terrain-hotbar, .walkstick, .walkstick-home, .walkside, .touchpad--mode-walk) { visibility: hidden; pointer-events: none; }
-.mbar .mpads { grid-template-rows: repeat(6, 29px); }
-.mbar__head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 10px; }
+.mline { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 10px; min-height: 52px; padding-right: 40px; }
+.mbar__close { position: absolute; right: 14px; top: 10px; }
 .mbar__name { font-size: 11px; letter-spacing: 0.06em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mbar__acts { display: flex; align-items: center; gap: 8px; }
-.mbar .mmarks { grid-row: 2; grid-column: 1 / -1; justify-content: center; }
+.mline .mmarks { grid-row: 2; grid-column: 1; }
 .mbar__hear { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; }
 
 .lock__melody { display: flex; flex-direction: column; gap: 6px; padding-top: 2px; }
@@ -23685,14 +24328,12 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   .lock__melody-link { font-size: 11px; }
   .mpad:hover:not(:disabled) { --border-c: rgba(200, 245, 255, 0.6); }
   .mpad__key { display: block; position: absolute; right: 5px; top: 4px; font-family: inherit; font-size: 9px; line-height: 1; color: rgba(255, 255, 255, 0.72); pointer-events: none; }
-  .mpad--sharp .mpad__key { right: auto; left: 50%; top: auto; bottom: 8px; transform: translateX(-50%); text-align: center; font-size: 8px; letter-spacing: 0.06em; }
+  .vpads .mpad__key { right: 4px; top: 3px; }
+  .vpads .vpad--sharp .mpad__key { right: 3px; top: 2px; font-size: 8px; }
 }
-@media (hover: hover) and (pointer: fine) and (min-width: 860px) {
-  .mbar { width: 800px; }
-  .mbar__head { grid-template-columns: 1fr auto 1fr; }
-  .mbar .mmarks { grid-row: 1; grid-column: 2; }
-  .mbar__acts { grid-column: 3; justify-self: end; }
-  .mbar .mpads--bar { grid-template-columns: 1.15fr repeat(12, 1fr); grid-template-rows: 74px; }
-  .mbar .mpads--bar .mpad[data-pad] { grid-area: auto; }
-  .mbar .mpads--bar .mpad--sharp { grid-area: 1 / 1 / 2 / 2; }
-}
+
+/* A skull's card (hud/SkullCard.tsx): the sprite card's frame, its glyph in the skull's light. */
+.skullcard__glyph { flex: 0 0 auto; color: var(--sprite); filter: drop-shadow(0 0 6px color-mix(in srgb, var(--sprite) 60%, transparent)); }
+/* Your own skull's line on the broken chain notice, its VIEW on a row of its own under it, as SHOW THE ROW is. */
+.skullline__axes > span { white-space: nowrap; }
+.skullline__view { display: inline-flex; align-items: center; gap: 5px; }

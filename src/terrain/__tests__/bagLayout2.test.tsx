@@ -5,12 +5,12 @@
  * - the tabs: MINING, BLUEPRINTS, SHARDS, ITEMS, then MAKE; RESOURCES is MINING wherever it shows;
  * - MINING: TOOLS (the Compiler and the Quarry Charges, always, on the hotbar or not) over BLOCKS, each a heading;
  * - ITEMS: KEY ITEMS first, then OTHER LOOT, right under the tabs; KEY ITEMS' MINE / FEED, OTHER LOOT's kinds and
- *   BLUEPRINTS' CREATED / OBTAINED / BUILT / ARCHIVED are buttons acting as tabs in SHARDS' MINE / FEED look (ChipTabs);
+ *   BLUEPRINTS' TOOLS / MATERIALS / SHARDS / OBTAINED / MY DESIGNS / BUILT are buttons acting as tabs in SHARDS' MINE / FEED look (ChipTabs);
  * - the words gone: no "Tap a ... to equip it in slot n" or "... to place or equip it" on any tab, no name repeated
  *   and no "You didn't make this." when something is picked (the reason is PLACE's tooltip), no fade over KEY ITEMS'
  *   line;
  * - EQUIP stands left of PLACE and says only EQUIP; PLACE wears no pin;
- * - the slot outline (terrain/slotPulse.ts, terrain/SlotPulse.tsx) on every way into a slot: EQUIP, a tap in a bag
+ * - the slot outline (terrain/slotPulseState.ts, terrain/SlotPulse.tsx) on every way into a slot: EQUIP, a tap in a bag
  *   opened for an empty slot, a block's tap, a drop on a slot, a number key over a tile, a tool's tile; never on a
  *   refusal; with reduced motion it only fades;
  * - a message's row picture is the world's sealed letter, one picture for every message, never a lucide icon.
@@ -59,11 +59,10 @@ import { EMPTY_TREE } from '../../lib/shardFolders'
 import { COMPILER_ID, QUARRY_ID, emptyInventory, type Inventory } from '../../lib/terrain/terrainDb'
 import { heldAt } from '../../lib/terrain/hotbarSlots'
 import { blockName } from '../../lib/terrain/blocks'
-import { BAG_TABS, InventorySheet, MINING_BLOCKS, MINING_TOOLS } from '../TerrainView'
+import { BAG_TABS, InventorySheet, MINING_BLOCKS, MINING_MATERIALS, MINING_TOOLS, heldKinds } from '../TerrainView'
 import { bagClosed, useBagOpen } from '../bagOpen'
 import { HeldFace, ToSlotButton, sendByKey, slotDropProps, SLOT_DRAG_TYPE } from '../SlotStrip'
-import { NOTHING_PICKED } from '../BagPick'
-import { pulseSlot, useSlotPulse } from '../slotPulse'
+import { pulseSlot, useSlotPulse } from '../slotPulseState'
 import { PULSE_MS, PULSE_STILL_MS, SlotPulse, slotElement } from '../SlotPulse'
 import { ItemThumb } from '../../hud/ItemThumb'
 import { MESSAGE_PICTURE, MESSAGE_PICTURE_SMALL, messagePictureFor } from '../../hud/MessageThumb'
@@ -192,6 +191,55 @@ describe('MINING', () => {
       expect(textOf(status)).toBe('Your hotbar is still loading.')
     } finally { await m.unmount() }
   })
+
+  // Owner, 2026-12-23: "Materials should get their own separate category below the blocks section here."
+  /** MINING from the top: each heading, each tile's words, and the sync line, in the order drawn. */
+  const drawn = (m: Mounted): string[] => m.all().flatMap((h) => (
+    has(h, 'bagsection') ? [`# ${textOf(h)}`]
+      : h.type === 'button' && has(h, 'terrain-kind') ? [textOf(h).replace(/\s+/g, ' ').trim()]
+        : has(h, 'terrain-invsync-wrap') ? ['sync'] : []))
+  const GIBSONITE = 43
+  const COIL = 68
+  const VOIDPEARL = 193
+
+  it('MATERIALS under BLOCKS: the materials held, in it alone, in the same tiles; the sync line last', async () => {
+    useTerrain.setState({ inventory: { ...bar([5]), counts: { 5: 3, [GIBSONITE]: 7, 64: 40, [COIL]: 3, 70: 0, [VOIDPEARL]: 12 } } })
+    const m = await mount(createElement(InventorySheet))
+    try {
+      expect(drawn(m)).toEqual([
+        `# ${MINING_BLOCKS}`, `${blockName(5)}3`, `${blockName(GIBSONITE)}7`, `${blockName(VOIDPEARL)}12`,
+        `# ${MINING_MATERIALS}`, 'Hullplate40', 'Coil3', 'sync',
+      ])
+      const tiles = m.all().filter((h) => h.type === 'button' && has(h, 'terrain-kind'))
+      const handlers = (h: Host): string[] => Object.keys(h.props).filter((k) => k.startsWith('on')).sort()
+      expect(new Set(tiles.map((h) => handlers(h).join())).size).toBe(1)
+      // A tap on a material equips it in the chosen slot, as a block's does.
+      useTerrain.getState().selectSlot(7)
+      await settled()
+      await pressNamed(m, 'Coil, 3: equip it')
+      expect(useTerrain.getState().inventory.hotbar[7]).toBe(COIL)
+    } finally { await m.unmount() }
+  })
+
+  it('no material held, no MATERIALS; only materials held, BLOCKS says it is empty', async () => {
+    useTerrain.setState({ inventory: { ...bar([5]), counts: { 5: 3, [COIL]: 0 } } })
+    const m = await mount(createElement(InventorySheet))
+    try {
+      expect(drawn(m)).toEqual([`# ${MINING_BLOCKS}`, `${blockName(5)}3`, 'sync'])
+      useTerrain.setState({ inventory: { ...bar([]), counts: { [COIL]: 3 } } })
+      await settled()
+      expect(drawn(m)).toEqual([`# ${MINING_BLOCKS}`, `# ${MINING_MATERIALS}`, 'Coil3', 'sync'])
+      expect(m.says('Nothing yet: mine a block to carry it.')).toBe(true)
+    } finally { await m.unmount() }
+  })
+
+  it('every kind held is in one of the two, a later revision\'s included', () => {
+    const counts = Object.fromEntries(Array.from({ length: 254 }, (_, i) => [i + 1, i + 1]))
+    const { blocks, materials } = heldKinds(counts)
+    expect([...blocks, ...materials].map(([id]) => id).sort((a, b) => a - b)).toEqual(Array.from({ length: 254 }, (_, i) => i + 1))
+    expect(materials.map(([id]) => id).filter((id) => id <= 70)).toEqual([64, 65, 66, 67, 68, 69, 70])
+    expect(blocks.some(([id]) => id >= 64 && id <= 70)).toBe(false)
+  })
 })
 
 describe('ITEMS and BLUEPRINTS: sub-tabs right under the tabs, all one pattern', () => {
@@ -244,7 +292,7 @@ describe('ITEMS and BLUEPRINTS: sub-tabs right under the tabs, all one pattern',
       expect(stripTabs(m, 'Kinds of loot').map(textOf)).toEqual(['ALL 2', 'MESSAGES 2'])
       expect(chipRow(m, 'Kinds of loot')).toBe(true)
       await m.press(/^BLUEPRINTS$/)
-      expect(stripTabs(m, 'Blueprints to show').map(textOf)).toEqual(['CREATED 0', 'OBTAINED 0', 'BUILT 0'])
+      expect(stripTabs(m, 'Blueprints to show').map(textOf)).toEqual(['TOOLS 0', 'MATERIALS 0', 'SHARDS 0', 'OBTAINED 0', 'MY DESIGNS 0', 'BUILT 0'])
       expect(chipRow(m, 'Blueprints to show')).toBe(true)
       await m.press(/^SHARDS$/)
       expect(chipRow(m, 'Whose shards')).toBe(true)
@@ -283,8 +331,8 @@ describe('ITEMS and BLUEPRINTS: sub-tabs right under the tabs, all one pattern',
     expect(top, 'the top padding covers the whole fade').toBeGreaterThanOrEqual(fade)
   })
 
-  it('a row\'s picture stands off its left line by the row\'s own inner padding, ITEMS and BLUEPRINTS alike', () => {
-    expect(CSS).toMatch(/\.bagitems \.held__list > \.held__row \{ padding-left: 8px; \}/)
+  it('a row\'s picture stands off its left line by the row\'s own inner padding, its words and buttons as far off its right, ITEMS and BLUEPRINTS alike', () => {
+    expect(CSS).toMatch(/\.bagitems \.held__list > \.held__row \{ padding-left: 8px; padding-right: 8px; \}/)
     // The row's own inner padding: 8px (.items-modal .held__list > .held__row).
     expect(CSS).toMatch(/\.items-modal \.held__list > \.held__row \{ padding: 8px 0; \}/)
     // A short screen closes rows up top and bottom only: the left padding stays.
@@ -337,7 +385,7 @@ describe('the words gone', () => {
     expect(CSS).toMatch(/\.bagpick-feed__words \{\s*position: absolute;/)
   })
 
-  it('found loot picked: no name repeated, no "You didn\'t make this.", EQUIP and PLACE off with why in their tooltip', async () => {
+  it('found loot picked: no name repeated, no "You didn\'t make this.", and no EQUIP or PLACE, which it cannot be (owner, 2026-12-25)', async () => {
     const sk = generateSecretKey()
     const mine = getPublicKey(sk)
     useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: mine } })
@@ -347,13 +395,14 @@ describe('the words gone', () => {
     const m = await mountItemsAndBag({ open: 'loot' })
     try {
       const line = (): Host => m.all().find((h) => has(h, 'bagpick'))!
-      expect(lineButtons(m).map((b) => [textOf(b), b.props.disabled, b.props.title])).toEqual([['EQUIP', true, NOTHING_PICKED], ['PLACE', true, NOTHING_PICKED]])
+      // Nothing picked: neither is drawn (owner, 2026-12-25: "i dont even want them to show unless they are available").
+      expect(lineButtons(m)).toEqual([])
       const row = m.all().find((h) => h.type === 'li' && h.props['data-actions-row'] === item.id)!
       await (row.props.onClick as (e: unknown) => Promise<void> | void)({ target: { closest: () => null }, currentTarget: row })
       await settled()
       expect(useBagOpen.getState().pick).toMatchObject({ key: item.id, entry: null })
-      expect(textOf(line())).toBe('EQUIPPLACE')
-      expect(lineButtons(m).map((b) => [textOf(b), b.props.disabled, b.props.title])).toEqual([['EQUIP', true, "You didn't make this."], ['PLACE', true, "You didn't make this."]])
+      expect(textOf(line())).toBe('')
+      expect(lineButtons(m)).toEqual([])
       // Opened for an empty slot, a tap on it equips nothing and says nothing: it is picked, the same tooltip.
       useBagOpen.setState({ pick: null, forSlot: true })
       await settled()
@@ -384,8 +433,7 @@ describe('a pick never outlives its row (review of #1156)', () => {
       expect(live(m)).toEqual([true])
       await type(input(m, 'Search your shards'), 'torch')
       expect(useBagOpen.getState().pick).toBeNull()
-      expect(live(m)).toEqual([false])
-      expect(lineButtons(m).filter((b) => textOf(b) !== 'NEW').map((b) => b.props.title)).toEqual([NOTHING_PICKED])
+      expect(live(m)).toEqual([])
     } finally { await m.unmount(); useBagOpen.setState({ query: '' }) }
   })
 
@@ -399,7 +447,7 @@ describe('a pick never outlives its row (review of #1156)', () => {
       await m.press(/^Lights$/)
       expect(useBagOpen.getState().folder).toBe('f1')
       expect(useBagOpen.getState().pick).toBeNull()
-      expect(live(m)).toEqual([false])
+      expect(live(m)).toEqual([])
     } finally { await m.unmount(); useBagOpen.setState({ folder: null }); useShardFolders.setState({ storage: 'loading', tree: EMPTY_TREE }) }
   })
 
@@ -412,7 +460,7 @@ describe('a pick never outlives its row (review of #1156)', () => {
       useBagOpen.setState({ query: 'torch' })
       await settled()
       expect(useBagOpen.getState().pick?.key).toBe('lamp')
-      expect(live(m)).toEqual([false])
+      expect(live(m)).toEqual([])
       useBagOpen.setState({ query: '' })
       await settled()
       expect(live(m)).toEqual([true])
@@ -453,7 +501,7 @@ describe('a pick never outlives its row (review of #1156)', () => {
       expect(useBagOpen.getState().pick?.key).toBe(key.id)
       await m.press(/^ARCHIVED/)
       expect(useBagOpen.getState().pick).toBeNull()
-      expect(live(m)).toEqual([false, false])
+      expect(live(m)).toEqual([])
     } finally { await m.unmount(); shutBag() }
   })
 
@@ -465,7 +513,7 @@ describe('a pick never outlives its row (review of #1156)', () => {
       expect(useBagOpen.getState().pick?.key).toBe(note.id)
       await m.press(/^SHARDS 1$/)
       expect(useBagOpen.getState().pick).toBeNull()
-      expect(live(m)).toEqual([false, false])
+      expect(live(m)).toEqual([])
     } finally { await m.unmount(); shutBag() }
   })
 
@@ -502,7 +550,8 @@ describe('SHARDS\' line', () => {
     const m = await mount(createElement(InventorySheet))
     try {
       await m.press(/^SHARDS$/)
-      expect(lineButtons(m).map(textOf)).toEqual(['NEW', 'PLACE'])
+      // Nothing picked: NEW alone, PLACE not drawn until it can act (owner, 2026-12-25).
+      expect(lineButtons(m).map(textOf)).toEqual(['NEW'])
       await m.press('Lantern')
       const b = lineButtons(m)
       expect(b.map(textOf)).toEqual(['NEW', 'PLACE'])
@@ -640,7 +689,7 @@ describe('the outline itself (SlotPulse)', () => {
   })
 
   it('a light module: neither the pulse nor its outline imports a store of the app', () => {
-    for (const f of ['../slotPulse.ts', '../SlotPulse.tsx']) {
+    for (const f of ['../slotPulseState.ts', '../SlotPulse.tsx']) {
       const src = readFileSync(new URL(f, import.meta.url), 'utf8')
       const imports = [...src.matchAll(/^import .* from '([^']+)'/gm)].map((x) => x[1])
       expect(imports.filter((i) => /store|useTerrain|useWorkshop|useInventory/.test(i!)), f).toEqual([])

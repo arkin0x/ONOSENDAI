@@ -12,9 +12,9 @@ const ids: string[] = MOVERS.map((s) => s.id)
 const mark = (at: number): WatchMark => ({ at, block: 970520, from: [0, 0, 0], upTo: -1, sum: 0 })
 
 describe('the CODEX\'s sprites', () => {
-  it('the three families are always there, in the DECK\'s order, empty until one is seen', () => {
+  it('every family is always there, in the DECK\'s order, empty until one is seen', () => {
     const g = spriteGroups(NO_SPRITES)
-    expect(g.map((x) => x.word)).toEqual(['DRIFTERS', 'NEBULA FLOCKS', 'CORE SPRITES'])
+    expect(g.map((x) => x.word)).toEqual(['DRIFTERS', 'NEBULA FLOCKS', 'CORE SPRITES', 'VISITORS', 'SWARMS', 'WALL DWELLERS', 'TRAIL FOLLOWERS'])
     expect(g.every((x) => x.tiles.length === 0)).toBe(true)
   })
 

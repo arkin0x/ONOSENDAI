@@ -285,6 +285,13 @@ export function newcomerViewNow(): boolean {
   return newcomerViewOf(useNewcomer.getState().record)
 }
 
+/** Whether a part shows for the identity on screen, outside React. */
+export function revealedNow(id: RevealId): boolean {
+  const { record, pubkey } = useNewcomer.getState()
+  const t = useTutorial.getState()
+  return revealed(id, revealStateOf(record, pubkey, t.active && t.pubkey !== null && t.pubkey === pubkey))
+}
+
 /** How long a part that just came into view wears its arrival, ms (styles.css .nc-arrive). */
 export const ARRIVE_MS = 1600
 

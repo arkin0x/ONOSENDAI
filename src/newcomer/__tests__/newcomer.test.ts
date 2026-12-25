@@ -93,15 +93,16 @@ describe('a first arrival is a newcomer, and the screen comes in step by step', 
     expect(useNewcomer.getState().record.stage).toBe('newcomer')
     expect(state()).toMatchObject({ newcomer: true, staged: true })
     // The welcome card alone: no pad, no menu, no compass, no chat.
-    for (const id of ['pad.go', 'pad.arrows', 'menu', 'compass', 'chat', 'panel.items'] as RevealId[]) expect(shows(id)).toBe(false)
+    for (const id of ['pad.modes', 'pad.recall', 'pad.arrows', 'hotbar', 'tools', 'bag', 'saved', 'scan', 'menu', 'compass', 'chat', 'panel.items'] as RevealId[]) expect(shows(id), id).toBe(false)
 
+    // HOP HERE, and with it the way back from anywhere the player gets to: GO in MAIN, RECALL in VIEW.
     await reach('box')
-    expect(shows('pad.go')).toBe(true)
-    expect(shows('pad.arrows')).toBe(false)
-    expect(shows('menu')).toBe(false)
+    for (const id of ['pad.modes', 'pad.recall'] as RevealId[]) expect(shows(id), id).toBe(true)
+    for (const id of ['pad.arrows', 'hotbar', 'tools', 'menu'] as RevealId[]) expect(shows(id), id).toBe(false)
 
     await reach('inventory')
     expect(shows('menu')).toBe(true)
+    expect(shows('bag')).toBe(true)
     expect(shows('panel.items')).toBe(true)
     expect(shows('panel.view')).toBe(true)
     expect(shows('pad.arrows')).toBe(false)
@@ -109,8 +110,8 @@ describe('a first arrival is a newcomer, and the screen comes in step by step', 
 
     // The block tools walk: the stick comes in with them (owner, 2026-12-01: the blocks before the course).
     await reach('open-terrain')
-    expect(shows('pad.arrows')).toBe(true)
-    expect(shows('pad.recall')).toBe(false)
+    for (const id of ['pad.arrows', 'tools', 'hotbar'] as RevealId[]) expect(shows(id), id).toBe(true)
+    expect(shows('gravity')).toBe(false)
 
     await reach('to-course')
     expect(shows('pad.arrows')).toBe(true)
@@ -118,14 +119,16 @@ describe('a first arrival is a newcomer, and the screen comes in step by step', 
     expect(shows('compass')).toBe(true)
     expect(shows('pad.publish')).toBe(false)
 
+    await reach('gravity')
+    expect(shows('gravity')).toBe(true)
+
     await reach('workshop')
     expect(shows('panel.create')).toBe(true)
 
     await reach('choice')
-    for (const id of ['pad.zoom', 'pad.publish', 'chat', 'panel.identity', 'panel.controls'] as RevealId[]) expect(shows(id)).toBe(true)
+    for (const id of ['pad.zoom', 'pad.publish', 'chat', 'saved', 'scan', 'panel.identity', 'panel.controls'] as RevealId[]) expect(shows(id), id).toBe(true)
     // Routes not taken yet keep their panels back; expert panels never come in.
     expect(shows('panel.hyperspace')).toBe(false)
-    expect(shows('pad.modes')).toBe(false)
     expect(shows('panel.proof')).toBe(false)
     expect(shows('route')).toBe(false)
 
@@ -152,8 +155,8 @@ describe('a first arrival is a newcomer, and the screen comes in step by step', 
       if (step === 'never' || step === 'always') continue
       expect(order(step), `${id} waits for ${step}`).toBeGreaterThanOrEqual(0)
     }
-    // GO before the arrows, the arrows before the menu's later panels, the menu before identity.
-    expect(order(REVEAL['pad.go'])).toBeLessThan(order(REVEAL['pad.arrows']))
+    // HOP HERE before the arrows, the arrows before the menu's later panels, the menu before identity.
+    expect(order(REVEAL['pad.modes'])).toBeLessThan(order(REVEAL['pad.arrows']))
     expect(order(REVEAL.menu)).toBeLessThan(order(REVEAL['panel.identity']))
     // The zoom comes with the arrows: the course step points at its finer key when the view is coarse.
     expect(order(REVEAL['pad.arrows'])).toBeLessThanOrEqual(order(REVEAL['pad.zoom']))
@@ -229,7 +232,7 @@ describe('experienced players are unaffected', () => {
 
   it('names come back unchanged outside the newcomer view', () => {
     for (const word of Object.keys(NEWCOMER_NAMES)) expect(say(word, false)).toBe(word)
-    expect(plainText('Tap COMMIT to move into the box.', false)).toBe('Tap COMMIT to move into the box.')
+    expect(plainText('Tap BOARD.', false)).toBe('Tap BOARD.')
   })
 })
 
@@ -331,9 +334,10 @@ describe('?newcomer=1: a newcomer for this tab only', () => {
 
 describe('the copy', () => {
   it('swaps whole button words in the tour\'s lines, and nothing else', () => {
-    expect(plainText('Tap COMMIT to move into the box.', true)).toBe('Tap GO to move into the box.')
+    // The pad's buttons read as they do for everyone (2026-12-22): only the ride's words and the publishing switch are plainer.
+    expect(plainText('Hold HOP HERE, then tap VIEW or RECALL.', true)).toBe('Hold HOP HERE, then tap VIEW or RECALL.')
     expect(plainText('Open the menu. Your trip is at the top. Tap BOARD.', true)).toBe('Open the menu. Your trip is at the top. Tap GET ON.')
-    expect(plainText('HOPs are the basic way to commit a move.', true)).toBe('HOPs are the basic way to commit a move.')
+    expect(plainText('HOPs are the way onboard, and you live here.', true)).toBe('HOPs are the way onboard, and you live here.')
   })
 
   it('has no em dash and no jargon left in what a newcomer reads', () => {

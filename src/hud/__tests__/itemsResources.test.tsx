@@ -32,6 +32,7 @@ vi.mock('../../store/useTerrain', async () => {
     NO_CHARGES: 'No Quarry Charges left: compile more.',
     // The bag's open state too: a tile opens it (terrain/openBag.ts).
     useTerrain: create<{ inventory: unknown; sheet: boolean; setSheet: (v: boolean) => void }>((set) => ({ inventory: emptyInventory(), sheet: false, setSheet: (v) => set({ sheet: v }) })),
+    salvageTierNow: () => 0,
     fieldLoaded: (s: { kept?: string } | null) => !!s && s.kept !== 'loading',
     get terrainSession() { return field },
     setTerrainSession: (s: unknown) => { field = s },
@@ -44,7 +45,7 @@ import { emptyInventory, withCharges, withCompiler, type Inventory } from '../..
 import { useCyberspace } from '../../store/useCyberspace'
 import { NO_CHARGES, setTerrainSession, terrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
 import { useBagOpen } from '../../terrain/bagOpen'
-import { COMPILER_NOTE, NO_RESOURCES, RESOURCE_COLUMNS, ResourcesSection, blockNote, resourcesOf } from '../ResourcesSection'
+import { COMPILER_NOTE, MATERIALS_LABEL, NO_RESOURCES, RESOURCE_COLUMNS, ResourcesSection, blockNote, resourceGroups, resourcesOf } from '../ResourcesSection'
 
 const ME = 'a'.repeat(64)
 const OTHER = 'b'.repeat(64)
@@ -139,6 +140,66 @@ describe('the tiles', () => {
     expect((useTerrain.getState() as unknown as { sheet: boolean }).sheet).toBe(true)
     expect(useBagOpen.getState().tab).toBe('resources')
     ;(useTerrain.getState() as unknown as { setSheet: (v: boolean) => void }).setSheet(false)
+    await m.unmount()
+  })
+})
+
+describe('blocks and materials apart (owner, 2026-12-25)', () => {
+  const wells = (all: Host[]): Host[] => all.filter((h) => h.props.role === 'group' && String(h.props.className ?? '').includes('items-res__grid'))
+  const keysIn = (well: Host): string[] => {
+    const out: string[] = []
+    const walk = (h: Host): void => { if (h.type === 'button' && h.props['data-res'] !== undefined) out.push(String(h.props['data-res'])); for (const k of h.children) if (typeof k !== 'string') walk(k) }
+    walk(well)
+    return out
+  }
+  const blanksOf = (well: Host): number => well.children.filter((k): k is Host => typeof k !== 'string' && String(k.props.className ?? '').includes('items-tile--blank')).length
+
+  it('the tools and the blocks the ground gives in one group, the materials in another, each by DECK id', () => {
+    const inv = holding({ 70: 1, 1: 12, 64: 3, 9: 2, 195: 1 }, (i) => withCharges(withCompiler(i), 7))
+    const { held, materials } = resourceGroups(inv)
+    expect(held.map((r) => r.key)).toEqual(['compiler', 'quarry', 'b1', 'b9', 'b195'])
+    expect(materials.map((r) => r.key)).toEqual(['b64', 'b70'])
+    expect(materials.map((r) => r.name)).toEqual(['Hullplate', 'Lens'])
+    // Every tile in exactly one of them, as the full list has them.
+    expect([...held, ...materials].map((r) => r.key).sort()).toEqual(resourcesOf(inv).map((r) => r.key).sort())
+  })
+
+  it('the materials sit in a well of their own under the blocks, named as the bag names them, each well filled out', async () => {
+    useTerrain.setState({ inventory: holding({ 1: 12, 64: 3, 67: 1, 9: 2 }, (i) => withCompiler(i)) })
+    const m = await mount(createElement(ResourcesSection))
+    const [blocks, made] = wells(m.all())
+    expect(wells(m.all())).toHaveLength(2)
+    expect(keysIn(blocks)).toEqual(['compiler', 'b1', 'b9'])
+    expect(keysIn(made)).toEqual(['b64', 'b67'])
+    expect(blanksOf(blocks)).toBe(RESOURCE_COLUMNS - 3)
+    expect(blanksOf(made)).toBe(RESOURCE_COLUMNS - 2)
+    expect(made.props['aria-label']).toBe('Materials you carry')
+    expect(MATERIALS_LABEL).toBe('MATERIALS')
+    expect(m.says(MATERIALS_LABEL)).toBe(true)
+    expect(countOf(tileFor(m.all(), 'b64'))).toBe('3')
+    // A material's tile opens the bag on MINING too.
+    ;(tileFor(m.all(), 'b67')!.props.onClick as () => void)()
+    await settled()
+    expect(useBagOpen.getState().tab).toBe('resources')
+    ;(useTerrain.getState() as unknown as { setSheet: (v: boolean) => void }).setSheet(false)
+    // The last material used: its well and its name go, the blocks' well as it was.
+    useTerrain.setState({ inventory: holding({ 1: 12, 9: 2 }, (i) => withCompiler(i)) })
+    await settled()
+    expect(wells(m.all())).toHaveLength(1)
+    expect(m.says(MATERIALS_LABEL)).toBe(false)
+    expect(keysIn(wells(m.all())[0])).toEqual(['compiler', 'b1', 'b9'])
+    await m.unmount()
+  })
+
+  it('only materials held: the blocks\' well keeps its row of blank slots, with no line over them', async () => {
+    useTerrain.setState({ inventory: holding({ 65: 2 }) })
+    const m = await mount(createElement(ResourcesSection))
+    const [blocks, made] = wells(m.all())
+    expect(keysIn(blocks)).toEqual([])
+    expect(blanksOf(blocks)).toBe(RESOURCE_COLUMNS)
+    expect(keysIn(made)).toEqual(['b65'])
+    expect(m.says(NO_RESOURCES)).toBe(false)
+    expect(noteOf(m.all())).toBe('')
     await m.unmount()
   })
 })

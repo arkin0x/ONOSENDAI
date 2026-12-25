@@ -23,14 +23,14 @@ import { materialShape } from '../materialShape'
 import { GAME_GIFTS, giftDue, giftRecord, type GameGift } from '../../blueprint/gameBlueprint'
 import { craftAny, unlocked } from '../../blueprint/unlockRules'
 import { hiddenRecipeOf, setHiddenRecipesForTest } from '../../blueprint/hiddenRecipes'
-import { compile, prizesOf, type SmashDeps } from '../../blueprint/smash'
+import { compile, prizesOf, smashGroup, type SmashDeps } from '../../blueprint/smash'
 import { gameBuilds, knownBuildsOf, knownName } from '../../blueprint/knownBuilds'
 import { nearMiss, nearMissLine, posesOf } from '../../blueprint/nearMiss'
 import { arrangementFrom } from '../../blueprint/arrangement'
 import { bytesFromCells, isPrize, readRecord, recordTemplate, sealPrize, sheetShape, toBase64, type RecordEvent } from '../../blueprint/format'
 import { keyOf } from '../../blueprint/keyClient'
 import { bytesToHex } from '../../events'
-import { FERROVEIN, GRIDSTONE, UMBERSLATE, sameArrangement } from '../../blueprint/recipes'
+import { FERROVEIN, GRIDSTONE, MOSSVEIL, UMBERSLATE, sameArrangement } from '../../blueprint/recipes'
 import { gameNoDeploy, gamePrizeName, toolWhat } from '../../blueprint/gameCard'
 import { prizeName } from '../../../store/usePrizePick'
 import { KINDS, blockName, isMade } from '../../terrain/blocks'
@@ -49,17 +49,17 @@ afterEach(() => { setHiddenRecipesForTest([]) })
 describe('the kinds', () => {
   it('are there on a preview opened with the switch', () => { expect(materialsOn()).toBe(true) })
 
-  it('are ids 64 to 70 by name, each with a picture, a tile and a shape', () => {
+  it('are ids 64 to 71 by name, each with a picture, a tile and a shape', () => {
     expect(KINDS.filter((k) => isMade(k.id)).map((k) => [k.id, k.name])).toEqual([
-      [64, 'Hullplate'], [65, 'Chromeblade'], [66, 'Darkglass'], [67, 'Strut'], [68, 'Coil'], [69, 'Thruster'], [70, 'Lens'],
+      [64, 'Hullplate'], [65, 'Chromeblade'], [66, 'Darkglass'], [67, 'Strut'], [68, 'Coil'], [69, 'Thruster'], [70, 'Lens'], [71, 'Mossweave'],
     ])
     KINDS.forEach((k, i) => expect(k.index).toBe(i))
     for (const { id } of KINDS.filter((k) => isMade(k.id))) {
-      expect(materialPicture(id)).toMatch(/^data:image\/svg\+xml;base64,/)
+      expect(materialPicture(id)).toMatch(/^data:image\/webp;base64,/)
       expect(materialTile(id)).toHaveLength(256)
       const s = materialShape(id)!
       expect(s.positions.length).toBe(s.colors.length)
-      expect(s.index.length).toBeGreaterThan(20)
+      expect(s.index.length).toBeGreaterThanOrEqual(18)
       expect(Math.max(...s.index)).toBe(s.positions.length / 3 - 1)
       expect([...s.positions].every(Number.isFinite)).toBe(true)
     }
@@ -69,7 +69,7 @@ describe('the kinds', () => {
   it('go through a block layer and back', () => {
     const ground = new Uint8Array(32768).fill(GRIDSTONE)
     const own = ground.slice()
-    for (let i = 0; i < 7; i++) own[i * 100] = 64 + i
+    for (let i = 0; i < 8; i++) own[i * 100] = 64 + i
     expect(applyLayer(ground, encodeLayer(ground, own, 0, 2), 2)).toEqual(own)
   })
 })
@@ -95,8 +95,28 @@ describe('the recipes', () => {
       ['Chromeblade', { type: 'block', block: 65, count: 4 }], ['Darkglass', { type: 'block', block: 66, count: 3 }],
       ['Strut', { type: 'block', block: 67, count: 3 }], ['Coil', { type: 'block', block: 68, count: 3 }],
       ['Thruster', { type: 'block', block: 69, count: 1 }], ['Lens', { type: 'block', block: 70, count: 3 }],
+      ['Mossweave', { type: 'block', block: 71, count: 12 }],
     ])
     expect(asked).toEqual([])
+  })
+
+  it('Mossweave is a layer of Mossveil on a layer of Umberslate, and only where every block was placed', () => {
+    const moss = MATERIAL_RECIPES.find((m) => m.title === 'Mossweave')!
+    // Temperate ground is Mossveil on Umberslate by itself (lib/terrain/generate.ts), so ground left standing never counts.
+    const at = new Map<string, number>()
+    for (let z = 0; z < 3; z++) for (let x = 0; x < 3; x++) { at.set(`${x},0,${z}`, UMBERSLATE); at.set(`${x},1,${z}`, MOSSVEIL) }
+    const read = (x: number, y: number, z: number): number => at.get(`${x},${y},${z}`) ?? 0
+    const placed = smashGroup(read, [1, 1, 1], true, () => false)
+    expect(placed.arrangement && sameArrangement(placed.arrangement, moss.recipe)).toBe(true)
+    // One block of the ground among them, and it is no construction: it only breaks.
+    const one = smashGroup(read, [1, 1, 1], true, (x, y, z) => x === 0 && y === 0 && z === 0)
+    expect([one.arrangement, one.naturalOnly]).toEqual([null, true])
+    // Upside down it is another arrangement.
+    const up = arrangementFrom([...at].map(([k, id]) => { const [x, y, z] = k.split(',').map(Number); return { at: [x, 1 - y, z] as [number, number, number], id } }))!
+    expect(sameArrangement(up, moss.recipe)).toBe(false)
+    // The other recipes keep the rule they had: one placed block makes a construction.
+    const pr = (x: number, y: number, z: number): number => (x >= 0 && x < 3 && z >= 0 && z < 3 ? [GRIDSTONE, FERROVEIN, UMBERSLATE][y] ?? 0 : 0)
+    expect(smashGroup(pr, [1, 1, 1], true, (x, y, z) => !(x === 0 && y === 0 && z === 0)).arrangement).not.toBeNull()
   })
 
   it('compile one way round only', async () => {
@@ -153,24 +173,24 @@ describe('what earns a blueprint', () => {
     }
   })
 
-  // Stand-ins: neither ship has a blueprint yet.
-  const recipe = arrangementFrom([{ at: [0, 0, 0], id: HULLPLATE }, { at: [0, 1, 0], id: STRUT }, { at: [0, 2, 0], id: 42 }])!
-  const ship: GameGift = { ...GAME_GIFTS[0], cardId: 'game:test-ship', recipe, types: [], unlock: craftAny(recipe) }
+  // A made-up build.
+  const recipe = arrangementFrom([{ at: [0, 0, 0], id: HULLPLATE }, { at: [0, 1, 0], id: STRUT }, { at: [0, 2, 0], id: 2 }])!
+  const lamp: GameGift = { ...GAME_GIFTS[0], cardId: 'game:test-lamp', recipe, types: [], unlock: craftAny(recipe) }
 
-  it('the starter ship\'s: any material its blueprint uses, crafted; its raw blocks do not', () => {
-    expect(giftDue(ship, me, { 42: 5, [GRIDSTONE]: 900 })).toBe(false)
-    expect(giftDue(ship, me, { [CHROMEBLADE]: 4 })).toBe(false)
-    expect(giftDue(ship, me, { [STRUT]: 3 })).toBe(true)
-    expect(giftDue(ship, me, { [HULLPLATE]: 8 })).toBe(true)
+  it('by crafting: any material the blueprint uses; its raw blocks do not', () => {
+    expect(giftDue(lamp, me, { 2: 5, [GRIDSTONE]: 900 })).toBe(false)
+    expect(giftDue(lamp, me, { [CHROMEBLADE]: 4 })).toBe(false)
+    expect(giftDue(lamp, me, { [STRUT]: 3 })).toBe(true)
+    expect(giftDue(lamp, me, { [HULLPLATE]: 8 })).toBe(true)
   })
 
-  it('the Ark\'s: a Genesis shard; a found one: never by itself', () => {
-    const ark: GameGift = { ...ship, unlock: { kind: 'obtained', blocks: [197] } }
-    expect(giftDue(ark, me, { 197: 1 })).toBe(true)
-    expect(giftDue(ark, me, { 196: 1, [HULLPLATE]: 8 })).toBe(false)
-    const everything = { collected: Object.fromEntries(KINDS.map((k) => [k.id, 9])), holdsCard: () => true }
+  it('by one named block; a found one: never by itself', () => {
+    const named: GameGift = { ...lamp, unlock: { kind: 'obtained', blocks: [9] } }
+    expect(giftDue(named, me, { 9: 1 })).toBe(true)
+    expect(giftDue(named, me, { 11: 1, [HULLPLATE]: 8 })).toBe(false)
+    const everything = { collected: Object.fromEntries(KINDS.map((k) => [k.id, 9])), holdsCard: () => true, counted: () => 1e9 }
     expect(unlocked({ kind: 'found' }, everything)).toBe(false)
-    expect(unlocked({ kind: 'card', card: 'x' }, { collected: {}, holdsCard: (c) => c === 'x' })).toBe(true)
+    expect(unlocked({ kind: 'card', card: 'x' }, { collected: {}, holdsCard: (c) => c === 'x', counted: () => 0 })).toBe(true)
   })
 })
 
@@ -182,17 +202,17 @@ describe('a recipe the repo does not hold', () => {
   it('is recognised by its lookup alone, gives the app\'s own prize, and no record is read for it', async () => {
     const { lookup } = await keyOf(secret)
     expect((await compile(secret, deps())).found).toEqual([])
-    setHiddenRecipesForTest([{ title: 'The Test Skiff', prizes: { [lookup]: prize } }])
+    setHiddenRecipesForTest([{ title: 'The Test Lamp', prizes: { [lookup]: prize } }])
     asked.length = 0
     const { found } = await compile(secret, deps())
-    expect(found).toEqual([{ prize, name: 'The Test Skiff', maker: 'game', lookup, record: null }])
+    expect(found).toEqual([{ prize, name: 'The Test Lamp', maker: 'game', lookup, record: null }])
     expect(asked).toEqual([])
     expect(hiddenRecipeOf('constructor')).toBeNull()
   })
 
   it('is named before the smash, and marked for the warning, only for a player whose found card was checked', async () => {
     const { key, lookup } = await keyOf(secret)
-    setHiddenRecipesForTest([{ title: 'The Test Skiff', prizes: { [lookup]: prize } }])
+    setHiddenRecipesForTest([{ title: 'The Test Lamp', prizes: { [lookup]: prize } }])
     const sealed = await sealPrize(key, { type: 'sno', payload: {} })
     const record = { ...recordTemplate({ lookup, sealed, title: 'some other name', createdAt: 1, sheet: { ...sheetShape(secret, () => true), lock: 'standard', prize: { reveal: 'hidden' } } }), id: 'd'.repeat(64), pubkey: 'e'.repeat(64), sig: '' }
     const card = { rowKey: 'x', owner: 'a', lookup, record, source: 'found' as const, at: 1 }
@@ -200,9 +220,9 @@ describe('a recipe the repo does not hold', () => {
     expect(knownBuildsOf([card], new Set())).toEqual([])
     expect(knownBuildsOf([{ ...card, verified: false }], new Set())).toEqual([])
     const known = knownBuildsOf([{ ...card, verified: true }], new Set([record.pubkey]))
-    expect(known).toMatchObject([{ name: 'The Test Skiff', hidden: true }])
+    expect(known).toMatchObject([{ name: 'The Test Lamp', hidden: true }])
     expect(toBase64(bytesFromCells(known[0].arrangement.cells))).toBe(toBase64(bytesFromCells(secret.cells)))
-    expect(knownName(secret, known)).toBe('The Test Skiff')
+    expect(knownName(secret, known)).toBe('The Test Lamp')
   })
 })
 

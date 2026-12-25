@@ -83,6 +83,16 @@ import { REST_FLOOR, bodyWalls, faceDistance, stepLimit, underSolid, type WallIt
 /** The highest a press lifts you over what is in its way, in gibsons: the Maze Kit's stairs need 2. */
 export const STEP_UP_MAX = 2n
 
+let upMax = STEP_UP_MAX
+/** The highest riser a step climbs now: STEP_UP_MAX, or less while something holds the walker to less (Mossweave: store/mossCaught.ts). */
+export function stepUpMax(): bigint {
+  return upMax
+}
+/** Hold the climb to `most` gibsons (never over STEP_UP_MAX); null for the walk's own. */
+export function setStepUpMax(most: bigint | null): void {
+  upMax = most === null || most > STEP_UP_MAX ? STEP_UP_MAX : most < 0n ? 0n : most
+}
+
 /** The furthest a press settles you down onto a floor, in gibsons. */
 export const STEP_DOWN_MAX = 2n
 
@@ -379,7 +389,7 @@ export function walkStep(from: Position, axis: AxisName, dir: 1 | -1, length: bi
     }
     // Held at the point with the feet's level clear: the body alone again.
     if (ahead.reach !== 1n && !byBody && body > 0 && feetClear(at, axis, dir, items, down)) byBody = true
-    const lift = ahead.reach === 1n ? null : lifted(at, axis, dir, items, down, body, byBody ? 1n : STEP_UP_MAX)
+    const lift = ahead.reach === 1n ? null : lifted(at, axis, dir, items, down, body, byBody ? 1n : stepUpMax())
     const next = lift ? lift.on : moved(at, axis, dir, 1n)
     // Held: the press stops on the last gibson it reached.
     // A lid overhead says nothing of its faces' owner (judged by the shard), a face over the landing what the walls said; else the stop ahead.

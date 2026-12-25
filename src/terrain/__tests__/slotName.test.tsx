@@ -13,8 +13,9 @@ import type { ShardModel } from 'sno-core/shards'
 import { mount, settled, textOf, type Host, type Mounted } from '../../test/elementRoot'
 import { useTerrain } from '../../store/useTerrain'
 import { useWorkshop } from '../../store/useWorkshop'
-import { COMPILER_ID, QUARRY_ID, emptyInventory } from '../../lib/terrain/terrainDb'
+import { COMPILER_ID, QUARRY_ID, QUARRY_PLUS_ID, emptyInventory } from '../../lib/terrain/terrainDb'
 import { blockName } from '../../lib/terrain/blocks'
+import { SAILFIN, SHIP_KINDS, SKIFF } from '../../lib/ships/shipDef'
 import { HotbarSlots, pressSlot, tapSlot, useSlotMenu } from '../Hotbar'
 import { terrainKeys } from '../TerrainView'
 import { SLOT_NAME_HOLD_MS, SLOT_NAME_MS, SLOT_NAME_UNDER, SlotName, hideSlotName, planName, planOffStick, slotName, useSlotName } from '../SlotName'
@@ -43,6 +44,14 @@ describe('what it says', () => {
   it('the full name of a shard, a block and a tool; nothing for an empty slot', () => {
     const inv = useTerrain.getState().inventory
     expect([0, 1, 2, 3, 4].map((i) => slotName(inv, i))).toEqual(['The Compiler', blockName(5), LONG, 'Quarry Charges', null])
+    expect(slotName({ ...inv, hotbar: [QUARRY_PLUS_ID, 0, 0, 0, 0, 0, 0, 0, 0] }, 0)).toBe('Quarry Charge+')
+  })
+
+  it('a ship by its name, every ship there is', () => {
+    const inv = useTerrain.getState().inventory
+    const at = (itemId: number): string | null => slotName({ ...inv, hotbar: [itemId, 0, 0, 0, 0, 0, 0, 0, 0] }, 0)
+    expect([at(SAILFIN.itemId), at(SKIFF.itemId)]).toEqual(['Sailfin', 'Skiff'])
+    for (const k of SHIP_KINDS) expect(at(k.itemId)).not.toBe(blockName(k.itemId))
   })
 
   it('a long shard name is drawn whole, and its plate wraps rather than cuts', async () => {

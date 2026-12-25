@@ -146,6 +146,8 @@ export const MOVED_PREFIXES: readonly string[] = [
   'onosendai:chain-trail-recent:',
   // The milestone ladder per player (store/useLadder.ts): the rungs earned and when, the rewards granted, the BADGES panel last seen.
   'onosendai:ladder:',
+  // FEATS' record per player (store/useFeats.ts): its own numbers and the tiers earned.
+  'onosendai:feats:',
   // Things made that leave no other mark (store/craftMarks.ts): the Missile Battery, with when it was first built.
   'onosendai:craft-marks:',
   // The sprites you WATCH and those you have seen, per player (store/spriteWatch.ts): each mark's time, block and place, each first sighting's time.
@@ -154,6 +156,8 @@ export const MOVED_PREFIXES: readonly string[] = [
   'onosendai:sprites2:',
   // The BAG's SHARDS tab as each player left it (terrain/shardsKept.ts): MINE or FEED, the search, the folder.
   'onosendai:bag-shards:',
+  // The workshop's MENU as each player left it (workshop/menuKept.ts): the search, and the folders folded under it.
+  'onosendai:workshop-menu:',
   // What your earlier chains proved for the CODEX, per player (store/codexPast.ts): each find's first time, each block arrived at.
   'onosendai:codex-past:',
   // The melodies you made or played open, per player (store/melodyKept.ts): each lock's key, and the notes of your own.

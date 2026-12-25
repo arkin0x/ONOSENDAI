@@ -5,7 +5,7 @@
  * own dart, made in code as their card's pictures are (lib/swarm/missileModel.ts;
  * owner, 2026-12-17: "the missile model does not show up in the prize bubble"),
  * so it is a geometry, not a shard (toyGeometryFor); the Missile Battery's 400 stand as
- * four darts, as its card shows them. The beacon flare's is drawn
+ * its own model, a rack of four drums of them (batteryModel.ts; owner, 2026-12-25). The beacon flare's is drawn
  * from its block (lib/flare/flareModel.ts), not read, so it is not chosen here.
  */
 
@@ -13,10 +13,15 @@ import type { ShardModel } from 'sno-core/shards'
 import { compilerModel } from './compilerModel'
 import { quarryModel } from './quarryModel'
 import { podModel } from './podModel'
-import { isBatteryPrize, isBlockPrize, isMissilePrize, isPodPrize, isQuarryPrize } from './gameCard'
+import { isBatteryPrize, isBlockPrize, isMissilePrize, isPodPrize, isQuarryPlusPrize, isQuarryPrize, isSalvagePrize } from './gameCard'
+import { salvageGeometry } from '../salvage/salvageModel'
 import { materialShape } from '../materials/materialShape'
-import { batteryGeometry, missileGeometry } from '../swarm/missileModel'
-import { isAuroraPrize } from './gameCard'
+import { missileGeometry } from '../swarm/missileModel'
+import { batteryModel } from './batteryModel'
+import { isAuroraPrize, isVoidsirenPrize } from './gameCard'
+import { isShipPrize, shipOfPrize } from '../ships/shipDef'
+import { shipToyGeometry } from '../ships/shipToy'
+import { shipLook } from '../ships/flight'
 import { auroraModel } from '../aurora/auroraModel'
 
 /** A toy made in code: triangles in render axes (as ShardMesh draws a shard's), each corner coloured (sRGB 0..1). */
@@ -26,24 +31,37 @@ export interface ToyGeometry {
   index: number[]
 }
 
+const plusModel = (): Promise<ShardModel | null> => quarryModel('plus')
 /** The reader of a tool prize's toy model, or null where it has none (the missiles, whose toy is a geometry: toyGeometryFor). */
 export function toyModelFor(prize: { type: string; tool?: string }): (() => Promise<ShardModel | null>) | null {
-  if (isMissilePrize(prize) || isBlockPrize(prize)) return null
+  // The Missile Battery's own model, the rack of drums (batteryModel.ts): before the missiles, which it is one of.
+  if (isBatteryPrize(prize)) return batteryModel
+  if (isMissilePrize(prize) || isShipPrize(prize) || isBlockPrize(prize) || isSalvagePrize(prize) || isVoidsirenPrize(prize)) return null
   // The Aurora's Sky Projector, the machine that stands in the room (lib/aurora/auroraModel.ts).
   if (isAuroraPrize(prize)) return auroraModel
   if (isPodPrize(prize)) return podModel
   if (isQuarryPrize(prize)) return quarryModel
+  if (isQuarryPlusPrize(prize)) return plusModel
   return compilerModel
 }
 
 /**
- * The maker of a tool prize's toy geometry, made in code: the missiles' dart, or the Missile Battery's four; null for
+ * The maker of a tool prize's toy geometry, made in code: the missiles' dart, or a Salvage's rings; null for
  * the rest, whose toys are models.
  */
-export function toyGeometryFor(prize: { type: string; tool?: string; count?: number }): (() => ToyGeometry) | null {
-  if (isBatteryPrize(prize)) return batteryGeometry
+export function toyGeometryFor(prize: { type: string; tool?: string; count?: number; tier?: number }): (() => ToyGeometry) | null {
+  if (isSalvagePrize(prize)) { const { tier } = prize; return () => salvageGeometry(tier) }
+  const ship = shipOfPrize(prize)
+  // The look side's model of it when it has one (lib/ships/looks.ts), else its recipe as cubes.
+  if (ship) return shipLook(ship.id).geometry ?? (() => shipToyGeometry(ship))
+  if (isBatteryPrize(prize)) return null
   if (isBlockPrize(prize)) { const shape = materialShape(prize.block); return shape && (() => shape) }
   return isMissilePrize(prize) ? missileGeometry : null
+}
+
+/** The maker of a toy geometry that takes a moment, off the page's thread: the Voidsiren's (lib/voidsiren/toy.ts); null for the rest. */
+export function toyGeometryLater(prize: { type: string; tool?: string }): (() => Promise<ToyGeometry>) | null {
+  return isVoidsirenPrize(prize) ? async () => (await import('../voidsiren/toy')).voidsirenToy() : null
 }
 
 /** A geometry's frame, as a shard's (scene/ThumbStage.tsx frameOfBounds): the centre of its box and the half diagonal. */

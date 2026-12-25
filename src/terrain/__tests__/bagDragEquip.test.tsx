@@ -3,8 +3,8 @@
  * (terrain/bagDrag.ts; owner, 2026-12-05: "touch-hold-drag from bag modal to hotbar should be a feature"). The real
  * bag (InventorySheet) and the real hotbar, a pointer driven through a stand-in window: a shard into the slot it is let
  * go over (TO SLOT's entry, the slot chosen, SHARDS remembered), refused as a tap is when a newer ONOSENDAI saved the
- * hotbar or it is still loading; a block into its slot, the Compiler's too (owner, 2026-12-05: anything in slots 1 and
- * 2); the Quarry Charges into any slot; an empty shard never picked up; let go off the bar, nothing. Under the drag the
+ * hotbar or it is still loading; an empty shard never picked up; let go off the bar, nothing. MINING's tiles are no
+ * longer picked up at all (owner, 2026-12-25): a hold shows their card (miningHold.test.tsx), a tap still equips them. Under the drag the
  * slot under it lights, every slot taking anything. The gestures themselves, in a real browser: bagDragBrowser.test.tsx. No network.
  */
 
@@ -33,7 +33,7 @@ import { useViewToggle } from '../../store/viewToggle'
 import { bagClosed, useBagOpen } from '../bagOpen'
 import { HOLD_MS, IDLE, cancelBagDrag, useBagDrag } from '../bagDrag'
 import { useSlotPick } from '../SlotStrip'
-import { useSlotPulse } from '../slotPulse'
+import { useSlotPulse } from '../slotPulseState'
 
 const shard = (id: string, name: string, at: number, empty = false): ShardModel => ({ id, name, vertices: empty ? [] : [[0, 0, 0]], faces: [], updatedAt: at } as unknown as ShardModel)
 const bar = (hotbar: number[], extra: Partial<Inventory> = {}): Inventory => ({ ...emptyInventory(), hotbar: [...hotbar, ...new Array(9 - hotbar.length).fill(0)], counts: { 5: 3, 7: 2 }, ...extra })
@@ -165,45 +165,21 @@ describe('a shard dropped on a slot', () => {
   })
 })
 
-describe('MINING\'s blocks dropped on a slot', () => {
-  it('a block goes into that slot, chosen, MINING remembered; into the Compiler\'s slot too, the Compiler staying yours', async () => {
-    useTerrain.setState({ inventory: bar([COMPILER_ID, 5], { compiler: 'made', slot: 1 } as Partial<Inventory>) })
-    const m = await mount(createElement(InventorySheet))
-    try {
-      dragTo(tile(m, blockName(7)), SLOT(4))
-      await settled()
-      const inv = useTerrain.getState().inventory
-      expect(inv.hotbar[4]).toBe(7)
-      expect(inv.slot).toBe(4)
-      expect(useBagOpen.getState().lastFill).toBe('resources')
-      dragTo(tile(m, blockName(7)), SLOT(0))
-      await settled()
-      expect(useTerrain.getState().inventory.hotbar[0]).toBe(7)
-      expect(useTerrain.getState().inventory.hotbar.includes(COMPILER_ID)).toBe(false)
-      expect(useTerrain.getState().inventory.compiler).toBe('made')
-    } finally { await m.unmount() }
-  })
-
-  it('the Quarry Charges go into any slot they are dropped on, chosen; the slot they were in is left empty', async () => {
+describe('MINING\'s tiles are never picked up (owner, 2026-12-25: a hold shows its card instead, terrain/MiningCard.tsx)', () => {
+  it('a block, the Quarry Charges and the Compiler carried to a slot with a mouse stay where they are; nothing is up', async () => {
     useTerrain.setState({ inventory: bar([COMPILER_ID, QUARRY_ID, 5], { compiler: 'made', charges: 3, slot: 2 } as Partial<Inventory>) })
     const m = await mount(createElement(InventorySheet))
     try {
+      const before = useTerrain.getState().inventory.hotbar
       const charges = m.all().find((h) => h.type === 'button' && cls(h).includes('terrain-kind--quarry'))!
-      dragTo(charges, SLOT(5))
-      await settled()
-      let inv = useTerrain.getState().inventory
-      expect(inv.hotbar[5]).toBe(QUARRY_ID)
-      expect(inv.hotbar[1]).toBe(0)
-      expect(inv.slot).toBe(5)
-      expect(inv.charges).toBe(3)
-      // Onto the Compiler's slot: the Compiler leaves the bar and stays yours.
-      dragTo(charges, SLOT(0))
-      await settled()
-      inv = useTerrain.getState().inventory
-      expect(inv.hotbar[0]).toBe(QUARRY_ID)
-      expect(inv.hotbar.filter((id) => id === QUARRY_ID)).toHaveLength(1)
-      expect(inv.compiler).toBe('made')
-      expect(inv.slot).toBe(0)
+      const compiler = m.all().find((h) => h.type === 'button' && cls(h).includes('terrain-kind--compiler'))!
+      for (const b of [tile(m, blockName(7)), charges, compiler]) {
+        pickUp(b, SLOT(4))
+        expect(useBagDrag.getState().phase).toBe('idle')
+        fire('pointerup', { pointerId: 1, ...SLOT(4) })
+        await settled()
+        expect(useTerrain.getState().inventory.hotbar).toEqual(before)
+      }
     } finally { await m.unmount() }
   })
 })
@@ -317,7 +293,7 @@ describe('a RESOURCES tile tapped never pushes a tool off the bar by surprise (r
   })
 })
 
-describe('MINING\'s tool tiles (#1156\'s TOOLS): a tool off the bar goes back on, one on it is chosen; both drag onto a slot', () => {
+describe('MINING\'s tool tiles (#1156\'s TOOLS): a tool off the bar goes back on, one on it is chosen', () => {
   const named = (m: Mounted, label: string): Host => {
     const b = m.all().find((h) => h.type === 'button' && h.props['aria-label'] === label)
     if (!b) throw new Error(`no button named ${label}; ${m.all().filter((h) => h.type === 'button').map((h) => String(h.props['aria-label'])).join(' | ')}`)
@@ -345,19 +321,7 @@ describe('MINING\'s tool tiles (#1156\'s TOOLS): a tool off the bar goes back on
     } finally { await m.unmount() }
   })
 
-  it('the Compiler, dragged by its tile onto a slot, goes there; the slot it was in is left empty', async () => {
-    useTerrain.setState({ inventory: bar([COMPILER_ID, QUARRY_ID, 5], { compiler: 'made', charges: 3, slot: 2 } as Partial<Inventory>) })
-    const m = await mount(createElement(InventorySheet))
-    try {
-      dragTo(named(m, 'The Compiler: choose it'), SLOT(6))
-      await settled()
-      expect(T().inventory.hotbar).toEqual([0, QUARRY_ID, 5, 0, 0, 0, COMPILER_ID, 0, 0])
-      expect(T().inventory.slot).toBe(6)
-      expect(useSlotPulse.getState().slot).toBe(6)
-    } finally { await m.unmount() }
-  })
-
-  it('the charges at 0, off the bar: their tile is not disabled; a tap puts them back (greyed at 0), a drag onto a slot too', async () => {
+  it('the charges at 0, off the bar: their tile is not disabled; a tap puts them back (greyed at 0)', async () => {
     useTerrain.setState({ inventory: bar([COMPILER_ID, 0, 5], { compiler: 'made', charges: 0, slot: 0 } as Partial<Inventory>) })
     const m = await mount(createElement(InventorySheet))
     try {
@@ -367,10 +331,6 @@ describe('MINING\'s tool tiles (#1156\'s TOOLS): a tool off the bar goes back on
       expect(T().inventory.hotbar.slice(0, 3)).toEqual([COMPILER_ID, QUARRY_ID, 5])
       expect(T().inventory.charges).toBe(0)
       expect(useSlotPulse.getState().slot).toBe(1)
-      dragTo(named(m, 'Quarry Charges, 0: choose them'), SLOT(8))
-      await settled()
-      expect(T().inventory.hotbar.slice(0, 3)).toEqual([COMPILER_ID, 0, 5])
-      expect(T().inventory.hotbar[8]).toBe(QUARRY_ID)
     } finally { await m.unmount() }
   })
 })

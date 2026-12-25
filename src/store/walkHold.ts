@@ -151,14 +151,15 @@ export function heldNow(): HeldDir {
  * heldNow combines them (each -1, 0 or 1), plus the stick's reading, so
  * fluid WALK (store/walkFluid.ts) goes the stick's way at the stick's
  * speed. The stick's push is its walk share (lib/walkStick.ts
- * stickWalkShare): full by STICK_RUN_FROM, past which it runs (runHeld).
+ * stickWalkShare, slow at first): full by STICK_RUN_FROM, past which it runs
+ * (runHeld); a ship asks for its own share instead (`share`, stickShipShare).
  * The keys alone give exactly what heldNow gives.
  */
-export function heldLevel(): { fwd: number; strafe: number } {
+export function heldLevel(share: (mag: number) => number = stickWalkShare): { fwd: number; strafe: number } {
   let fwd = 0
   let strafe = 0
   for (const [source, d] of held) if (source !== STICK_SOURCE) { fwd += d.fwd; strafe += d.strafe }
-  const k = held.has(STICK_SOURCE) && stick.mag > 0 ? stickWalkShare(stick.mag) / stick.mag : 0
+  const k = held.has(STICK_SOURCE) && stick.mag > 0 ? share(stick.mag) / stick.mag : 0
   return { fwd: sign(fwd) + stick.fwd * k, strafe: sign(strafe) + stick.strafe * k }
 }
 
@@ -304,7 +305,8 @@ export function stickHold(vec: { fwd: number; strafe: number; mag: number }, dir
   pushed.dir = dir
   steer = 0
   if (dir && steers()) {
-    // VIEW behind you: sideways turns you (steer), and the walk is the push's forward or back share alone.
+    // VIEW behind you, were FOLLOW_STICK (lib/followSettings.ts) to turn you: sideways steers, and the walk is the push's
+    // forward or back share alone.
     steer = vec.strafe
     const mag = Math.abs(vec.fwd)
     vec = { fwd: vec.fwd, strafe: 0, mag }
@@ -349,7 +351,7 @@ export function stickHold(vec: { fwd: number; strafe: number; mag: number }, dir
 const pushed: { vec: { fwd: number; strafe: number; mag: number }; dir: Dir8 | null } = { vec: { fwd: 0, strafe: 0, mag: 0 }, dir: null }
 /** The sideways push while it steers, -1 to 1. */
 let steer = 0
-/** Whether the stick's sideways push turns you now, not steps (store/followView.ts, VIEW behind you). */
+/** Whether the stick's sideways push turns you now, not steps (store/followView.ts stickTurns). */
 let steers: () => boolean = () => false
 export function setStickSteers(f: () => boolean): void {
   steers = f

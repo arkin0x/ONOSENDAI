@@ -18,15 +18,19 @@
 
 import type { Plane } from 'cyberspace-core'
 import type { Position } from '../space'
-import { FAMILIES, LAG, SIDES } from './constants'
+import { FAMILIES, LAG, SIDES, SWARM_SIGHT, TRAIL_NEAR_MAX, WALL_SIGHT } from './constants'
 import { ease } from './fixed'
-import { findGlide, glideF, MtpBook, type BlockHash, type HeaderTime } from './motion'
+import { findGlide, glideF, MtpBook, type BlockHash, type HeaderTime, type Units } from './motion'
 import { viewBoxes, type RegionBox } from './near'
 import { rhoOf, type Resident, type Sprite } from './resident'
 import { computeSprites, computeTravellers } from './client'
 import type { SpritesRequest, SpritesResponse, TravellersRequest, TravellersResponse } from './job'
 import type { Traveller } from './traveller'
 import { TravellerEngine } from './travellerEngine'
+import { LandfallPlaces, newestLandfall, swarmOf, type Swarm } from './landfallSwarm'
+import { wallDwellerOf, wallPatchesNear, wallTargetAt, type WallDweller } from './wallDweller'
+import { trailByArrival, trailFollowersOf, trailHopsNow, trailNear, trailOwnFollowerOf, trailPointAt, type HeldHops, type TrailFollower } from './trailFollower'
+import { landfallXyzApprox } from '../hyperspace/landfall'
 
 /** The block data sprites read: the clock height (DECK-0008 §4.1) and verified header times and hashes. */
 export interface SpriteBlocks {
@@ -38,6 +42,10 @@ export interface SpriteBlocks {
   version(): number
   /** Ask for these heights' headers (they come in later, raising the version). */
   want(heights: number[]): void
+  /** Whether a block is a landfall (seeds/headerBook.ts landfall), undefined while not known: where the landfall swarm is. None: no swarm. */
+  landfall?(height: number): boolean | undefined
+  /** Ask whether these blocks are landfalls (they come in later). */
+  wantLandfalls?(heights: number[]): void
 }
 
 /** What a view looks at: the gibson at its centre, its plane, and how many gibsons wide it is. */
@@ -111,6 +119,33 @@ type Compute = (req: Omit<SpritesRequest, 'id' | 'type'>) => Promise<SpritesResp
 type ComputeTravellers = (req: Omit<TravellersRequest, 'id' | 'type'>) => Promise<TravellersResponse | null>
 const NOBODY: readonly Traveller[] = []
 const NO_RESIDENTS: readonly Resident[] = []
+const NO_SWARMS: readonly Swarm[] = []
+const NO_WALLS: readonly WallDweller[] = []
+const NO_TRAILS: readonly TrailFollower[] = []
+/** How often the hops this device holds are asked whether they changed (trailFollower.ts trailHopsNow), ms. */
+const TRAIL_POLL_MS = 2000
+
+/**
+ * The followers of what the page holds (trailFollower.ts): your own trail's first, if one follows it now, then those of
+ * other people's routes that stir; none whose crawl comes by where you loaded in or spawned.
+ */
+function trailsOf(held: HeldHops, wallMs: number): readonly TrailFollower[] {
+  const all: TrailFollower[] = []
+  const own = held.own ? trailOwnFollowerOf(held.own) : null
+  if (own) all.push(own)
+  if (held.hops.length > 0) {
+    for (const f of trailFollowersOf(held.hops, { nowS: held.nowS ?? Math.floor(wallMs / 1000), me: held.me })) if (f.id !== own?.id) all.push(f)
+  }
+  const clear = held.clear ?? []
+  const kept = clear.length === 0 ? all : all.filter((f) => !clear.some((c) => trailByArrival(f, c.at, c.plane)))
+  return kept.length === 0 ? NO_TRAILS : kept
+}
+/** Wall dwellers are looked for again when the view moves into another cube of this many gibsons. */
+const WALL_STEP = 64n
+/** How long a swarm that has left its landfall stays in the frame, not to be seen, so it goes out rather than vanishing. */
+export const SWARM_LEAVE_MS = 4000
+/** Past this many gibsons on an axis by the landfall's float place (about a metre off, 2^33 gibsons), no swarm is near: its exact place is not worked out. */
+const SWARM_FAR = 2n ** 36n
 
 export class SpriteEngine {
   private at: Position | null = null
@@ -135,6 +170,27 @@ export class SpriteEngine {
   private shownTravellers: readonly Traveller[] = NOBODY
   /** Each slot's home base less the view's `at`, gibsons, x y z per slot. */
   private offsets = new Float64Array(0)
+  /** The landfall swarm (landfallSwarm.ts): the one at the newest landfall, one that has just left it, and those in the frame. */
+  private places = new LandfallPlaces()
+  private swarm: Swarm | null = null
+  /** The landfall the swarm was last worked out for, near or not; -1 to work it out again (the view moved while it was far). */
+  private swarmHeight = -1
+  private leaving: { s: Swarm; until: number } | null = null
+  private shownSwarms: readonly Swarm[] = NO_SWARMS
+  private swarmShow: number[] = []
+  /** Wall dwellers near the view (wallDweller.ts), for the cube of WALL_STEP the view is in; and their targets by block. */
+  private walls: readonly WallDweller[] = NO_WALLS
+  private wallsKey = ''
+  private shownWalls: readonly WallDweller[] = NO_WALLS
+  private wallT = new Map<string, Units>()
+  private wallRolls = new Map<string, WallDweller | null>()
+  /** Trail followers: every one of the held hops (by their version), and those near the view. */
+  private trailVersion = -1
+  private trailAll: readonly TrailFollower[] = NO_TRAILS
+  private trailNearKey = ''
+  private trailShown: readonly TrailFollower[] = NO_TRAILS
+  private trailAsked = -Infinity
+  private shownTrails: readonly TrailFollower[] = NO_TRAILS
 
   /**
    * One request at the worker at a time: its region set (the key string itself), lowest height and clock. A request
@@ -176,6 +232,9 @@ export class SpriteEngine {
     this.near = view.near ?? 0
     this.reachT = view.travellers ?? 0
     this.travellers.setView(this.at, view.plane, this.reachT)
+    // Far from the swarm's landfall when it was last looked at: looked at again from here.
+    if (this.swarm === null) this.swarmHeight = -1
+    this.lookForWalls()
     this.boxes = viewBoxes(this.at, view.width, this.range, this.near)
     this.boxesKey = `${view.plane}|${this.boxes.map((b) => `${b.n}:${b.x0},${b.y0},${b.z0},${b.nx},${b.ny},${b.nz}`).join('|')}`
     this.placeOffsets()
@@ -223,7 +282,15 @@ export class SpriteEngine {
     }
     const residents = g ? this.residents : NO_RESIDENTS
     const travellers = travelling ? this.travellers.list : NOBODY
-    if (residents !== this.shownResidents || travellers !== this.shownTravellers) this.fill(residents, travellers)
+    const swarms = clock !== null && this.g ? this.swarmsAt(this.g.k, wallMs) : NO_SWARMS
+    // Wall dwellers glide on the residents' clock, so only while there is a glide and both its blocks' hashes are here.
+    const gw = clock !== null ? this.g : null
+    const ha = gw ? this.blocks.hash(gw.kLo - 1) : undefined
+    const hb = gw ? (gw.state === 'glide' ? this.blocks.hash(gw.k) : ha) : undefined
+    const walls = gw && ha !== undefined && hb !== undefined ? this.walls : NO_WALLS
+    // Trail followers keep the wall clock (trailFollower.ts): drawn with or without the chain's.
+    const trails = this.trailsAt(wallMs)
+    if (residents !== this.shownResidents || travellers !== this.shownTravellers || swarms !== this.shownSwarms || walls !== this.shownWalls || trails !== this.shownTrails) this.fill(residents, travellers, swarms, walls, trails)
     const out = this.out
     const n = residents.length
     const off = this.offsets
@@ -257,10 +324,147 @@ export class SpriteEngine {
       }
       show[n + i] = t.show[i]
     }
-    out.count = n + travellers.length
+    const m = n + travellers.length
+    for (let i = 0; i < swarms.length; i++) {
+      const o = (m + i) * 3
+      for (let a = 0; a < 3; a++) { units[o + a] = 0; drawn[o + a] = 0; centre[o + a] = off[o + a] }
+      show[m + i] = this.swarmShow[i]
+    }
+    const q = m + swarms.length
+    if (walls.length > 0 && gw && ha !== undefined && hb !== undefined) {
+      const e = gw.state === 'glide' ? ease(glideF(s, gw.m0, gw.m1)) : 0
+      for (let i = 0; i < walls.length; i++) {
+        const A = this.wallTarget(walls[i], gw.kLo - 1, ha)
+        const B = gw.state === 'glide' ? this.wallTarget(walls[i], gw.k, hb) : A
+        const o = (q + i) * 3
+        for (let a = 0; a < 3; a++) {
+          const P = A[a] + Math.floor(((B[a] - A[a]) * e) / 65536)
+          units[o + a] = P
+          drawn[o + a] = P
+          centre[o + a] = off[o + a] + P / 65536
+        }
+        show[q + i] = 1
+      }
+    }
+    const r = q + walls.length
+    for (let i = 0; i < trails.length; i++) {
+      const P = trailPointAt(trails[i], wallMs)
+      const o = (r + i) * 3
+      for (let a = 0; a < 3; a++) {
+        units[o + a] = P[a]
+        drawn[o + a] = P[a]
+        centre[o + a] = off[o + a] + P[a] / 65536
+      }
+      show[r + i] = 1
+    }
+    out.count = r + trails.length
     out.block = block
     out.state = state
     return out
+  }
+
+  /**
+   * The landfall swarm in the frame at sprite clock block `k`: the one at the newest landfall at or below it, and one
+   * that has just left its landfall (not to be seen, so it goes out), each only near the view. The same array while
+   * nothing changed, so the frame's slots are filled again only when it does. None off dataspace or without landfalls.
+   */
+  private swarmsAt(k: number, wallMs: number): readonly Swarm[] {
+    const landfall = this.blocks.landfall
+    const at = this.at
+    if (!landfall || !at || this.plane !== 0) return NO_SWARMS
+    const r = newestLandfall(k, landfall)
+    if (r && 'missing' in r) this.blocks.wantLandfalls?.(r.missing)
+    else if (r && this.swarmHeight !== r.height) {
+      const hash = this.blocks.hash(r.height)
+      if (hash === undefined) this.ask(r.height)
+      else {
+        const rough = landfallXyzApprox(hash)
+        const far = (a: bigint, b: bigint): boolean => (a > b ? a - b : b - a) > SWARM_FAR
+        // Far from every landfall (nearly always): nothing to work out, and nothing to draw.
+        const next = far(rough.x, at.x) || far(rough.y, at.y) || far(rough.z, at.z) ? null : swarmOf(this.places.coord(hash), r.height)
+        if (this.swarm && (next === null || next.id !== this.swarm.id)) this.leaving = { s: this.swarm, until: wallMs + SWARM_LEAVE_MS }
+        this.swarm = next
+        this.swarmHeight = r.height
+      }
+    }
+    if (this.leaving && wallMs >= this.leaving.until) this.leaving = null
+    const near = (s: Swarm): boolean => {
+      const reach = BigInt(SWARM_SIGHT + Math.ceil(this.width))
+      const d = (a: bigint, b: bigint): bigint => (a > b ? a - b : b - a)
+      return d(s.bx, at.x) <= reach && d(s.by, at.y) <= reach && d(s.bz, at.z) <= reach
+    }
+    const list: Swarm[] = []
+    const shows: number[] = []
+    if (this.swarm && near(this.swarm)) { list.push(this.swarm); shows.push(1) }
+    if (this.leaving && near(this.leaving.s)) { list.push(this.leaving.s); shows.push(0) }
+    const was = this.shownSwarms
+    if (list.length === was.length && list.every((s, i) => s === was[i]) && shows.every((v, i) => v === this.swarmShow[i])) return was
+    this.swarmShow = shows
+    return list.length === 0 ? NO_SWARMS : list
+  }
+
+  /** The wall dwellers within sight of the view's cube of WALL_STEP: worked out again only when the view leaves it. */
+  private lookForWalls(): void {
+    const at = this.at
+    if (!at) return
+    const c = { x: at.x - (at.x % WALL_STEP), y: at.y - (at.y % WALL_STEP), z: at.z - (at.z % WALL_STEP) }
+    const key = `${this.plane}|${c.x},${c.y},${c.z}`
+    if (key === this.wallsKey) return
+    this.wallsKey = key
+    const half = WALL_STEP / 2n
+    // Only those within sight of somewhere in the cube (sight.ts), whatever the view's width: a few hundred squares
+    // to roll, so a zoomed-out view costs no more than a near one.
+    // Each square's roll is kept, so a move to the next cube rolls only the squares it newly reaches.
+    if (this.wallRolls.size > 8192) this.wallRolls.clear()
+    const found: WallDweller[] = []
+    for (const [axis, bx, by, bz] of wallPatchesNear({ x: c.x + half, y: c.y + half, z: c.z + half }, WALL_SIGHT + Number(half))) {
+      const key = `${this.plane}|${axis}|${bx},${by},${bz}`
+      let w = this.wallRolls.get(key)
+      if (w === undefined) { w = wallDwellerOf(axis, bx, by, bz, this.plane); this.wallRolls.set(key, w) }
+      if (w) found.push(w)
+    }
+    this.walls = found
+    if (this.wallT.size > 256) this.wallT.clear()
+  }
+
+  /**
+   * The trail followers near the view at wall time `wallMs`: the held hops asked after every TRAIL_POLL_MS, their
+   * followers worked out again only when the hops change, and kept to those near the view's cube of WALL_STEP. The
+   * same array while nothing changed.
+   */
+  private trailsAt(wallMs: number): readonly TrailFollower[] {
+    const at = this.at
+    if (!at) return NO_TRAILS
+    if (wallMs - this.trailAsked >= TRAIL_POLL_MS || wallMs < this.trailAsked) {
+      this.trailAsked = wallMs
+      const held = trailHopsNow()
+      if (held.version !== this.trailVersion) {
+        this.trailVersion = held.version
+        this.trailAll = trailsOf(held, wallMs)
+        this.trailNearKey = ''
+      }
+    }
+    if (this.trailAll.length === 0) return NO_TRAILS
+    const key = `${this.trailVersion}|${this.plane}|${at.x / WALL_STEP},${at.y / WALL_STEP},${at.z / WALL_STEP}`
+    if (key !== this.trailNearKey) {
+      this.trailNearKey = key
+      // At most TRAIL_NEAR_MAX: the first near (your own trail's first, then by hop id; trailsOf's order).
+      const near: TrailFollower[] = []
+      for (const f of this.trailAll) {
+        if (near.length >= TRAIL_NEAR_MAX) break
+        if (trailNear(f, at, this.plane, Number(WALL_STEP))) near.push(f)
+      }
+      this.trailShown = near.length === 0 ? NO_TRAILS : near
+    }
+    return this.trailShown
+  }
+
+  /** A wall dweller's target for block h (wallDweller.ts wallTargetAt), kept by block. */
+  private wallTarget(s: WallDweller, h: number, hash: string): Units {
+    const key = `${s.id}|${h}`
+    let t = this.wallT.get(key)
+    if (!t) { t = wallTargetAt(s, hash); this.wallT.set(key, t) }
+    return t
   }
 
   /** Ask the worker for the region set's residents and their targets from `lo` to the clock. */
@@ -327,13 +531,16 @@ export class SpriteEngine {
   }
 
   /** Who the frame's slots are from now, and their fixed fields, the arrays grown if need be: once per worker answer. */
-  private fill(residents: readonly Resident[], travellers: readonly Traveller[]): void {
+  private fill(residents: readonly Resident[], travellers: readonly Traveller[], swarms: readonly Swarm[] = NO_SWARMS, walls: readonly WallDweller[] = NO_WALLS, trails: readonly TrailFollower[] = NO_TRAILS): void {
     this.shownResidents = residents
     this.shownTravellers = travellers
-    const n = residents.length + travellers.length
+    this.shownSwarms = swarms
+    this.shownWalls = walls
+    this.shownTrails = trails
+    const n = residents.length + travellers.length + swarms.length + walls.length + trails.length
     if (this.out.rho.length < n) this.out = emptyFrame(Math.max(n, this.out.rho.length * 2, 16))
     const out = this.out
-    out.sprites = [...residents, ...travellers]
+    out.sprites = [...residents, ...travellers, ...swarms, ...walls, ...trails]
     for (let i = 0; i < n; i++) {
       const s = out.sprites[i]
       out.rho[i] = rhoOf(s)

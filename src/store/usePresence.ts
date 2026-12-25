@@ -42,10 +42,19 @@
  * to be frozen stays where they froze unless the new action is a spawn. A
  * read is applied only while it is still about the action the person shows
  * (`actionId`), so a slow read never overrides a newer action or a respawn.
+ *
+ * Drawing never waits, but counting does (trust then verify, design step 2,
+ * ruled 12-25): the sector chip and the arrival chime count someone only once
+ * their newest action holds up on its own, its signature and its own proof
+ * (lib/headCheck.ts, `head`). A fresh key that posts a forged hop beside you
+ * is drawn and never counted or chimed for. Someone already counted stays
+ * counted while a new action of theirs is checked, and drops out of the count
+ * if it does not hold. A check that hangs or cannot answer yet never leaves
+ * anyone uncounted for long: after HEAD_FALLBACK_MS they count as before.
  */
 
 import { create } from 'zustand'
-import { xyzToSectorId } from 'cyberspace-core'
+import { coordToXyz, hexToCoord, xyzToSectorId } from 'cyberspace-core'
 import type { Filter } from 'nostr-tools/filter'
 import { ACTION_KIND, parseAction, type NostrEvent, type ActionType, type ActionEvent } from '../lib/events'
 import type { Plane } from 'cyberspace-core'
@@ -58,6 +67,10 @@ import { useCyberspace, type SpectateState } from './useCyberspace'
 import { useChat } from './useChat'
 import { chime } from '../lib/chime'
 import { useMutes } from './useMutes'
+import { startViewPresence, stopViewPresence } from './viewPresence'
+import { VERDICT_FADE_MS } from '../lib/verdictFade'
+import { headCheck, headCheckState, onHeadQueueIdle, type HeadAnswer, type HeadVerdict } from '../lib/headCheck'
+import { addSkull } from '../lib/chainSkulls'
 
 export interface Person {
   pubkey: string
@@ -71,10 +84,22 @@ export interface Person {
   /** The id of that newest action: what a chain read must still be about to be applied. */
   actionId: string
   /**
-   * Their chain is broken: `position` is its last valid position, where they
-   * stand until they respawn, whatever their newer actions say (checkChain).
+   * Their chain is proven broken by a chain read: `position` is their own
+   * key's spawn coordinate, where they stand until they post a new spawn,
+   * whatever their newer actions say (ruling 1 of 12-25, back to spawn;
+   * checkChain). A newest action whose own proof fails alone moves no one:
+   * it leaves them uncounted (`head`), as before.
    */
   frozen?: boolean
+  /** When a proven break moved them to their spawn, ms since the epoch: they fade in there after VERDICT_FADE_MS. */
+  verdictAt?: number
+  /**
+   * The head check of their newest action (lib/headCheck.ts): `pass`, and
+   * `unknown` (no verdict after HEAD_FALLBACK_MS: counted as before), are
+   * counted. Absent while the first check runs. A new action keeps the last
+   * verdict until its own check settles.
+   */
+  head?: HeadVerdict
 }
 
 /** A person not heard from for this long is asked about before being kept. */
@@ -203,6 +228,11 @@ interface PresenceState {
   /** When the last arrival was noticed, ms since the epoch, or null. */
   lastArrivalAt: number | null
   /**
+   * Where someone a proven break just moved was drawn, and when (ms since the
+   * epoch): drawn there fading out for VERDICT_FADE_MS, then gone.
+   */
+  fading: Record<string, { position: Position; plane: Plane; at: number }>
+  /**
    * Take an action event in: the newest per author wins. `quiet`: someone
    * first seen this way is not an arrival (a spectated chain's head).
    */
@@ -227,6 +257,17 @@ export function sectorPeople(people: Record<string, Person>, me: string, blocked
   return Object.values(people).filter((p) => p.pubkey !== me && !blocked.has(p.pubkey))
 }
 
+/**
+ * Whom the sector chip counts and lists: sectorPeople whose newest action
+ * holds up on its own (lib/headCheck.ts `pass`), or whose check found no
+ * verdict in time (`unknown`, counted as before). Drawing never waits for it;
+ * the crew prompt and live terrain sharing come under it with the background
+ * verifier (trust then verify, design step 7).
+ */
+export function countedPeople(people: Record<string, Person>, me: string, blocked: ReadonlySet<string>): Person[] {
+  return sectorPeople(people, me, blocked).filter((p) => p.head === 'pass' || p.head === 'unknown')
+}
+
 export const usePresence = create<PresenceState>((set, get) => ({
   people: {},
   sector: null,
@@ -234,6 +275,7 @@ export const usePresence = create<PresenceState>((set, get) => ({
   searchStopped: false,
   arrivals: 0,
   lastArrivalAt: null,
+  fading: {},
 
   ingest: (ev, now = Math.floor(Date.now() / 1000), opts = {}) => {
     const action = parseAction(ev)
@@ -251,7 +293,11 @@ export const usePresence = create<PresenceState>((set, get) => ({
     const gone = departed.get(action.pubkey)
     if (gone !== undefined && gone.createdAt >= action.createdAt) return
     const have = get().people[action.pubkey]
-    if (have && have.lastActive >= action.createdAt) return
+    if (have && have.lastActive >= action.createdAt) {
+      // The same action again for someone not checked yet (kept on the device from before the head check): checked now.
+      if (have.actionId === action.id && have.head === undefined) checkHead(action.pubkey, ev)
+      return
+    }
     const at = standing(action, have)
     // One rule for where anyone stands (lib/neighborChains.ts): where their
     // chain puts the action they show, and not here when that is not in the
@@ -260,6 +306,8 @@ export const usePresence = create<PresenceState>((set, get) => ({
     // backfill and a spectated chain all carry actions that land elsewhere,
     // and such an action is how someone leaves (arkinox, 2026-10-21: XOR
     // hyperjumped away and stayed drawn where he boarded).
+    // A proven break already known for this spawn: they go back to it, fading.
+    if (at.frozen && have && !have.frozen && !samePlace(have, at)) fadeFrom(have)
     if (!inNeighborhood(at.position, useCyberspace.getState().position)) {
       // Their chain says so: they have gone.
       if (at.known) { leave(action.pubkey, action.createdAt, at.position); return }
@@ -273,6 +321,7 @@ export const usePresence = create<PresenceState>((set, get) => ({
       set({ people: { ...get().people, [action.pubkey]: {
         ...have, lastActive: action.createdAt, type: action.type, actionId: action.id,
       } } })
+      checkHead(action.pubkey, ev)
       queueChainCheck(action.pubkey, action.id, true)
       return
     }
@@ -280,28 +329,161 @@ export const usePresence = create<PresenceState>((set, get) => ({
     // person is new and none of them just arrived. Your targets are not
     // arrivals either; you already know where they are.
     // Nor is anyone blocked: no count, no chime (store/useMutes).
+    // Counted and chimed for only once their newest action holds up (checkHead).
     const arrived = !have && !opts.quiet && !get().loading && !useCyberspace.getState().targets[action.pubkey] && !useMutes.getState().muted.pubkeys.has(action.pubkey)
     set({
       people: { ...get().people, [action.pubkey]: {
         pubkey: action.pubkey, position: at.position, plane: at.plane,
         lastActive: action.createdAt, type: action.type, checkedAt: now, actionId: action.id, frozen: at.frozen,
+        ...(have?.head !== undefined ? { head: have.head } : {}),
+        ...(at.frozen && have && !have.frozen && !samePlace(have, at) ? { verdictAt: Date.now() } : at.frozen && have?.verdictAt !== undefined ? { verdictAt: have.verdictAt } : {}),
       } },
-      ...(arrived ? { arrivals: get().arrivals + 1, lastArrivalAt: Date.now() } : {}),
     })
+    if (arrived) pendingArrivals.add(action.pubkey)
+    checkHead(action.pubkey, ev)
     if (!at.known) queueChainCheck(action.pubkey, action.id)
-    // The chat's mute is the one switch for sounds about other people.
-    if (arrived && !useChat.getState().muted) chime(() => !useChat.getState().muted)
   },
 
   forget: (pubkey) => {
     const people = { ...get().people }
     delete people[pubkey]
     set({ people })
+    pendingArrivals.delete(pubkey)
+    endHeadWait(pubkey)
     forgetNeighborEvents(pubkey)
   },
 
   others: () => sectorPeople(get().people, useCyberspace.getState().identity.pubkey, useMutes.getState().muted.pubkeys),
 }))
+
+/** People first seen after the backfill whose head check has not settled yet: an arrival once it passes, or falls back. */
+const pendingArrivals = new Set<string>()
+
+/**
+ * How long a check may go without a verdict, ms, before its player is counted
+ * as before: a check that hangs, or keeps answering "not known yet", never
+ * leaves a real player uncounted. Only a move that fails does. A check still
+ * waiting its turn in the queue (lib/headCheck.ts), or let go from a full one,
+ * has not failed to answer: its own verdict decides, so a crowd of fresh keys
+ * that fills the queue is never counted by waiting it out.
+ */
+export const HEAD_FALLBACK_MS = 8_000
+/** When a check that answered "not known yet" is asked again, ms after each answer, while it is still their newest action. */
+export const HEAD_RETRY_MS: readonly number[] = [5_000, 30_000, 120_000]
+
+/** Per person, the check of their newest action still without a verdict: its timers and how often it was asked. */
+const headWaits = new Map<string, {
+  id: string
+  /** The action itself, to ask about again. */
+  ev: NostrEvent
+  fallback: ReturnType<typeof setTimeout> | null
+  retry: ReturnType<typeof setTimeout> | null
+  tries: number
+  /** The check's last answer, if any. */
+  last?: HeadAnswer
+  /** Past HEAD_FALLBACK_MS while the check still waited or ran: a "not known yet" from it counts them at once. */
+  late: boolean
+}>()
+
+function endHeadWait(pubkey: string): void {
+  const w = headWaits.get(pubkey)
+  if (!w) return
+  if (w.fallback) clearTimeout(w.fallback)
+  if (w.retry) clearTimeout(w.retry)
+  headWaits.delete(pubkey)
+}
+
+/** A waiting arrival announced: counted with the chime, unless they became a target or were blocked since. */
+function announce(pubkey: string): void {
+  if (!pendingArrivals.delete(pubkey)) return
+  // Nor a target or anyone blocked since: no count, no chime (store/useMutes).
+  if (useCyberspace.getState().targets[pubkey] || useMutes.getState().muted.pubkeys.has(pubkey)) return
+  usePresence.setState((s) => ({ arrivals: s.arrivals + 1, lastArrivalAt: Date.now() }))
+  // The chat's mute is the one switch for sounds about other people.
+  if (!useChat.getState().muted) chime(() => !useChat.getState().muted)
+}
+
+function setHead(pubkey: string, head: HeadVerdict): void {
+  usePresence.setState((s) => (s.people[pubkey] ? { people: { ...s.people, [pubkey]: { ...s.people[pubkey], head } } } : {}))
+}
+
+/**
+ * The head check of `pubkey`'s newest action `ev` (lib/headCheck.ts), applied
+ * only while that is still the action they show; a newer one has its own.
+ * Until it answers they are not counted (milliseconds for a hop), so a forged
+ * move is never chimed for. A pass counts them, with the chime if they just
+ * arrived; a move that fails leaves them uncounted. "Not known yet" is asked
+ * again (HEAD_RETRY_MS), and a check with no verdict after HEAD_FALLBACK_MS,
+ * hung or not known, counts them as before (`head` 'unknown'), with the chime;
+ * a later verdict still applies. A check waiting its turn, or let go from a
+ * full queue ('busy', asked again like "not known yet"), is not hung: no
+ * fallback for it.
+ */
+function checkHead(pubkey: string, ev: NostrEvent): void {
+  const w = headWaits.get(pubkey)
+  if (!w || w.id !== ev.id) {
+    endHeadWait(pubkey)
+    const gen = generation
+    headWaits.set(pubkey, {
+      id: ev.id,
+      ev,
+      retry: null,
+      tries: 0,
+      late: false,
+      fallback: setTimeout(() => {
+        const now = headWaits.get(pubkey)
+        if (gen !== generation || !now || now.id !== ev.id) return
+        now.fallback = null
+        if (usePresence.getState().people[pubkey]?.actionId !== ev.id) return
+        // Still waiting its turn or running (a run is let go at its own time limit), or let go from a full queue.
+        if (headCheckState(ev.id) || now.last === 'busy') { now.late = true; return }
+        fallBack(pubkey)
+      }, HEAD_FALLBACK_MS),
+    })
+  }
+  askHead(pubkey, ev)
+}
+
+// When the queue drains, a check it let go while full is asked again, retries used up or not: a crowd that outlasted
+// them no longer leaves a real player uncounted until they move.
+onHeadQueueIdle(() => {
+  for (const [pubkey, w] of [...headWaits]) if (w.last === 'busy' && !w.retry) askHead(pubkey, w.ev)
+})
+
+/** Counted as before: no verdict came in time. */
+function fallBack(pubkey: string): void {
+  setHead(pubkey, 'unknown')
+  announce(pubkey)
+}
+
+function askHead(pubkey: string, ev: NostrEvent): void {
+  const gen = generation
+  void headCheck(ev).then((verdict) => {
+    if (gen !== generation) return
+    const w = headWaits.get(pubkey)
+    const person = usePresence.getState().people[pubkey]
+    if (!w || w.id !== ev.id || !person || person.actionId !== ev.id) return
+    w.last = verdict
+    if (verdict === 'unknown' || verdict === 'busy') {
+      // A check that ran and could not answer, past the fallback: counted as before.
+      if (verdict === 'unknown' && w.late) { w.late = false; fallBack(pubkey) }
+      // Asked again while it is still their newest action; meanwhile the fallback stands.
+      const wait = HEAD_RETRY_MS[w.tries]
+      w.tries++
+      if (wait !== undefined && !w.retry) w.retry = setTimeout(() => { w.retry = null; askHead(pubkey, ev) }, wait)
+      return
+    }
+    endHeadWait(pubkey)
+    setHead(pubkey, verdict)
+    if (verdict === 'pass') {
+      announce(pubkey)
+      // A chain read that proved the break before this check answered: its skull now (lib/chainSkulls.ts).
+      const v = cachedVerdict(pubkey, ev.id)
+      const now = usePresence.getState().people[pubkey]
+      if (v?.frozen && now) leaveSkull(now, v)
+    } else pendingArrivals.delete(pubkey)
+  })
+}
 
 let stopLive: (() => void) | null = null
 let started = false
@@ -331,6 +513,62 @@ function leave(pubkey: string, createdAt: number, position: Position): void {
   if (usePresence.getState().people[pubkey]) usePresence.getState().forget(pubkey)
 }
 
+export { VERDICT_FADE_MS }
+
+/** Per person, the spawn their chain is proven broken under: every action under it stands at their spawn. */
+const brokenSpawn = new Map<string, string>()
+/** Most broken spawns remembered, the most recent kept: a crowd of fresh keys adds one each. */
+export const BROKEN_KEPT = 500
+
+function markBroken(pubkey: string, spawnId: string): void {
+  brokenSpawn.delete(pubkey)
+  brokenSpawn.set(pubkey, spawnId)
+  while (brokenSpawn.size > BROKEN_KEPT) brokenSpawn.delete(brokenSpawn.keys().next().value as string)
+}
+const fadeTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
+/** Their own key's spawn coordinate (ruling 1 of 12-25: back to spawn). */
+function spawnPlaceOf(pubkey: string): { position: Position; plane: Plane } {
+  const c = coordToXyz(hexToCoord(pubkey))
+  return { position: { x: c.x, y: c.y, z: c.z }, plane: c.plane as Plane }
+}
+
+function samePlace(a: { position: Position; plane: Plane }, b: { position: Position; plane: Plane }): boolean {
+  return a.plane === b.plane && a.position.x === b.position.x && a.position.y === b.position.y && a.position.z === b.position.z
+}
+
+/** Drawn fading out where `was` stands, for VERDICT_FADE_MS. */
+function fadeFrom(was: Person): void {
+  const at = Date.now()
+  usePresence.setState((s) => ({ fading: { ...s.fading, [was.pubkey]: { position: was.position, plane: was.plane, at } } }))
+  const old = fadeTimers.get(was.pubkey)
+  if (old) clearTimeout(old)
+  fadeTimers.set(was.pubkey, setTimeout(() => {
+    fadeTimers.delete(was.pubkey)
+    usePresence.setState((s) => {
+      if (s.fading[was.pubkey]?.at !== at) return {}
+      const fading = { ...s.fading }
+      delete fading[was.pubkey]
+      return { fading }
+    })
+  }, VERDICT_FADE_MS))
+}
+
+/**
+ * A proven break: `pubkey` goes back to their spawn, fading out where they
+ * were drawn and in there, or leaving when their spawn is not near you.
+ */
+function toSpawn(pubkey: string): void {
+  const person = usePresence.getState().people[pubkey]
+  if (!person) return
+  const home = spawnPlaceOf(pubkey)
+  const same = samePlace(person, home)
+  if (person.frozen && same) return
+  if (!same) fadeFrom(person)
+  if (!inNeighborhood(home.position, useCyberspace.getState().position)) { leave(pubkey, person.lastActive, home.position); return }
+  usePresence.setState((s) => ({ people: { ...s.people, [pubkey]: { ...s.people[pubkey], ...home, frozen: true, ...(same ? {} : { verdictAt: Date.now() }) } } }))
+}
+
 /**
  * Where someone stands on their newest action, before or without a chain
  * read: the cached verdict for that action if there is one (`known`); else,
@@ -339,7 +577,12 @@ function leave(pubkey: string, createdAt: number, position: Position): void {
  */
 function standing(action: ActionEvent, have: Person | undefined): { position: Position; plane: Plane; frozen: boolean; known: boolean } {
   const v = cachedVerdict(action.pubkey, action.id)
-  if (v) return { position: v.stand.position, plane: v.stand.plane, frozen: v.frozen, known: true }
+  if (v?.frozen) markBroken(action.pubkey, v.spawnId)
+  // A proven break anywhere under this action's spawn: at their spawn until a new one (ruling 1 of 12-25).
+  if (v?.frozen || (action.type !== 'spawn' && action.genesisId !== null && brokenSpawn.get(action.pubkey) === action.genesisId)) {
+    return { ...spawnPlaceOf(action.pubkey), frozen: true, known: true }
+  }
+  if (v) return { position: v.stand.position, plane: v.stand.plane, frozen: false, known: true }
   if (have?.frozen && action.type !== 'spawn') return { position: have.position, plane: have.plane, frozen: true, known: false }
   return { position: action.position, plane: action.plane, frozen: false, known: false }
 }
@@ -381,7 +624,7 @@ export async function drainChainChecks(): Promise<void> {
       urgentChecks.delete(pubkey)
       if (actionId === undefined) continue
       try {
-        const v = await readChain(pubkey, actionId)
+        const v = await readChain(pubkey, actionId, proofBroke(pubkey))
         if (v) applyVerdict(pubkey, v)
       } catch { /* the newest action still places them */ }
     }
@@ -400,16 +643,48 @@ export async function drainChainChecks(): Promise<void> {
 function applyVerdict(pubkey: string, v: ChainVerdict): void {
   const person = usePresence.getState().people[pubkey]
   if (!person || person.actionId !== v.actionId) return
+  // Only a chain read sends anyone home (coordinator, 12-25): a newest action whose own proof fails leaves them drawn
+  // and uncounted (`head` 'broken'), so a version mismatch or a one-off bad check never moves a real player.
+  if (v.frozen) { markBroken(pubkey, v.spawnId); leaveSkull(person, v); toSpawn(pubkey); return }
   if (!inNeighborhood(v.stand.position, useCyberspace.getState().position)) { leave(pubkey, person.lastActive, v.stand.position); return }
   usePresence.setState((s) => ({ people: { ...s.people, [pubkey]: { ...s.people[pubkey], position: v.stand.position, plane: v.stand.plane, frozen: v.frozen } } }))
+}
+
+/**
+ * A skull where their chain broke (lib/chainSkulls.ts; owner's D7): where it last held, or a fork's last shared step.
+ * Only for someone whose newest action passed its own check, so fresh keys posting junk never leave any; and never for a
+ * chain stopped only by a rule that came after the action was signed (coordinator's ruling of 12-25 on #1582).
+ */
+function leaveSkull(person: Person, v: ChainVerdict): void {
+  if (person.head !== 'pass' || v.laterRule) return
+  const at = v.brokeAt ?? v.stand
+  addSkull({ spawnId: v.spawnId, pubkey: person.pubkey, position: at.position, plane: at.plane, at: Date.now(), why: v.why ?? 'step' })
 }
 
 /** Read one person's chain now, at the action they show, and place them by it. */
 export async function checkChain(pubkey: string): Promise<void> {
   const person = usePresence.getState().people[pubkey]
   if (!person) return
-  const v = await readChain(pubkey, person.actionId)
+  const v = await readChain(pubkey, person.actionId, proofBroke(pubkey))
   if (v) applyVerdict(pubkey, v)
+}
+
+/**
+ * Told when the background check of a chain read's proofs of work finds a step that fails (lib/neighborChains.ts,
+ * trust then verify step 5): a proven break, found after the read. Their spawn is marked broken; if they still show the
+ * action the read was at they go home now, and if they have moved on since, their newest action is read again, which
+ * the kept failure answers at once.
+ */
+function proofBroke(pubkey: string): (v: ChainVerdict) => void {
+  const gen = generation
+  return (v) => {
+    if (gen !== generation) return
+    markBroken(pubkey, v.spawnId)
+    const person = usePresence.getState().people[pubkey]
+    if (!person) return
+    if (person.actionId === v.actionId) { leaveSkull(person, v); toSpawn(pubkey) }
+    else queueChainCheck(pubkey, person.actionId)
+  }
 }
 
 /**
@@ -712,6 +987,7 @@ async function confirmEach(persons: Person[]): Promise<void> {
       // Frozen on a broken chain: still there until a spawn says otherwise,
       // and the chain is read again at the new action all the same.
       const at = standing(action, person)
+      if (at.frozen && !person.frozen && !samePlace(person, at)) fadeFrom(person)
       if (!inNeighborhood(at.position, here)) { leave(person.pubkey, action.createdAt, at.position); continue }
       usePresence.setState((s) => ({ people: { ...s.people, [person.pubkey]: {
         ...s.people[person.pubkey], position: at.position, plane: at.plane, lastActive: action.createdAt, type: action.type, checkedAt: now, actionId: action.id, frozen: at.frozen,
@@ -796,6 +1072,8 @@ export function startPresence(): void {
   })
   // Entered last, so every change it makes is heard by the listeners above.
   void enter(useCyberspace.getState().position)
+  // The people where VIEW rests, drawn only (store/viewPresence.ts): never in this store, never counted.
+  startViewPresence()
 }
 
 /** How long after a change the neighbors are written to the device. */
@@ -805,6 +1083,7 @@ let stopSaving: (() => void) | null = null
 
 /** For tests: forget everything and stop listening. */
 export function stopPresence(): void {
+  stopViewPresence()
   stopLive?.()
   stopLive = null
   if (sweepHandle) { clearInterval(sweepHandle); sweepHandle = null }
@@ -827,11 +1106,16 @@ export function stopPresence(): void {
   watch = null
   started = false
   generation++
+  pendingArrivals.clear()
+  for (const pk of [...headWaits.keys()]) endHeadWait(pk)
+  brokenSpawn.clear()
+  for (const t of fadeTimers.values()) clearTimeout(t)
+  fadeTimers.clear()
   chainChecks.clear()
   urgentChecks.clear()
   departed.clear()
   forgetNeighborChains()
-  usePresence.setState({ people: {}, sector: null, loading: false, searchStopped: false, arrivals: 0, lastArrivalAt: null })
+  usePresence.setState({ people: {}, sector: null, loading: false, searchStopped: false, arrivals: 0, lastArrivalAt: null, fading: {} })
 }
 
 if (import.meta.env.DEV && typeof window !== 'undefined') {

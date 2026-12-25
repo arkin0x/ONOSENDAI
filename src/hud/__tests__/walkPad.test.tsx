@@ -49,6 +49,12 @@ vi.hoisted(() => {
   ;(globalThis as { window?: unknown }).window ??= globalThis
 })
 vi.mock('../../lib/workers', () => ({ postProof: vi.fn(), cancelProof: vi.fn(), setProofHandler: vi.fn() }))
+// Mossweave's hold, stood in for: `moss.caught` says it has you, and letting go is counted.
+const moss = vi.hoisted(() => ({ caught: false, let: 0 }))
+vi.mock('../../store/mossCaught', async (orig) => ({
+  ...(await orig() as object),
+  mossLetGo: () => { if (!moss.caught) return false; moss.caught = false; moss.let++; return true },
+}))
 vi.mock('../../lib/relay', async (orig) => ({
   ...(await orig() as object),
   publishMany: vi.fn(async () => ({ ok: true })),
@@ -92,6 +98,7 @@ import { spectate, stopSpectating } from '../../lib/spectator'
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { useTutorialSwitch } from '../../tutorial/gate'
 import { useNewcomer } from '../../newcomer/useNewcomer'
+import { useTeachingList } from '../../store/modeOrder'
 import { useViewFly } from '../../lib/viewFly'
 import { currentPadMode, recall } from '../../store/padMode'
 
@@ -169,6 +176,29 @@ describe('the WALK pad', () => {
       }
     } finally {
       useTutorialSwitch.setState({ value: was })
+    }
+  })
+
+  it('caught by Mossweave, the same button reads CAUGHT, lit as GRAVITY is, with Z as its key; never with gravity off (owner, 2026-12-25)', () => {
+    const down = (gravity: boolean, caught: boolean) => walkPad(gravity, () => () => {}, true, caught).find((k) => k.cell === 'down')!
+    expect([down(true, true).sub, down(true, true).tone, down(true, true).keyHint, down(true, true).single, down(true, true).label]).toEqual(['CAUGHT', 'gravity', 'Z', true, 'Mossweave has you. Tap to let go'])
+    expect(down(true, false).sub).toBe('GRAVITY')
+    expect(down(false, true).sub).toBe('DOWN')
+  })
+
+  it('caught by Mossweave, Z lets go and gravity stays on; the next Z is gravity\'s own switch (owner, 2026-12-25)', () => {
+    useWalk.getState().enter()
+    // Set in place: over nothing at all, gravity switched on by its own switch goes off again by itself.
+    useWalk.setState({ gravity: true })
+    moss.caught = true
+    moss.let = 0
+    try {
+      keyDown('KeyZ')
+      expect([moss.let, moss.caught, useWalk.getState().gravity]).toEqual([1, false, true])
+      keyDown('KeyZ')
+      expect([moss.let, useWalk.getState().gravity]).toEqual([1, false])
+    } finally {
+      moss.caught = false
     }
   })
 
@@ -566,7 +596,7 @@ describe('the pad with the chain status strip up (it is a notice under the statu
 
   it('draws no commit block in BUILD while spectating, and so lifts nothing', async () => {
     // BUILD as a mode is the teaching list's (the newcomer view, the tour): past the tour a session is VIEW's PLACE HERE.
-    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }); useTeachingList.setState({ on: true })
     try {
       useCyberspace.setState({ held: true })
       useBuilder.getState().enter('build')
@@ -576,7 +606,7 @@ describe('the pad with the chain status strip up (it is a notice under the statu
       expect(find('touchpad').props.className ?? '').not.toContain('is-lifted')
     } finally {
       useCyberspace.setState({ held: false })
-      useNewcomer.setState({ record: { seen: [] } })
+      useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false })
     }
   })
 })
@@ -593,16 +623,17 @@ describe('the teaching list keeps the commit slot\'s ways', () => {
     const first = (n: unknown): string => typeof n === 'string' ? n : Array.isArray(n) ? first(n[0]) : n && typeof n === 'object' && 'props' in n ? first((n as { props: { children?: unknown } }).props.children) : ''
     return first(b.props.children)
   }
-  beforeEach(() => { useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }) })
-  afterEach(() => { useNewcomer.setState({ record: { seen: [] } }); useViewFly.setState({ flown: false, pad: 0 }) })
+  beforeEach(() => { useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }); useTeachingList.setState({ on: true }) })
+  afterEach(() => { useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false }); useViewFly.setState({ flown: false, pad: 0 }) })
 
   it('in VIEW, RECALL stands in WALK\'s place while a fly is under way or not yet landed, the cursor still home (review of #683)', () => {
     S().viewHere()
     expect(has('touchops__walk')).toBe(true)
     useViewFly.setState({ flown: true })
     expect(has('touchops__walk')).toBe(false)
-    // The newcomer's plain words name RECALL BACK TO ME.
-    expect(words(find('touchops__cancel'))).toBe('BACK TO ME')
+    // RECALL for a newcomer too (2026-12-22): no button changes its name as the tutorial ends.
+    const all = (n: unknown): string => typeof n === 'string' ? n : Array.isArray(n) ? n.map(all).join(' ') : n && typeof n === 'object' && 'props' in n ? all((n as { props: { children?: unknown } }).props.children) : ''
+    expect(all(find('touchops__cancel').props.children)).toContain('RECALL')
     useViewFly.setState({ flown: false, pad: 1 })
     expect(has('touchops__walk')).toBe(false)
     useViewFly.setState({ pad: 0 })

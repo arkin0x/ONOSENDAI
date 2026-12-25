@@ -55,6 +55,10 @@ import { useDemo } from '../../store/useDemo'
 import { useItemsSeen } from '../../store/useItemsSeen'
 import { useShards } from '../../store/useShards'
 import { useTutorial } from '../../store/useTutorial'
+import { useTutorialStage } from '../../tutorial/director'
+import { rememberOpened } from '../../store/useOpenedChests'
+import { CHEST_NEAR } from '../useFinishChestHold'
+import { useTeachingList } from '../../store/modeOrder'
 import { clearShardOffer, offerShard, useShardOffer } from '../shardOffer'
 import { PortalChip } from '../PortalChip'
 import { usePortals } from '../../store/usePortals'
@@ -74,9 +78,10 @@ import { fullView } from '../../lib/blueprint/format'
 import { hiddenCount } from '../../lib/blueprint/draw'
 import { REVEAL_MS, REVEAL_STEPS, assembledView, assemblyOrder, firstStep } from '../../lib/blueprint/unlockReveal'
 import { sfx } from '../../lib/sfx'
-import { BlueprintUnlockExamine, BlueprintUnlockLine, NEW_BLUEPRINT_LABEL, OPEN_LABEL, bagOpenedByChip, closeBagOpenedByChip, openOfferedByKey, openUnlockByKey, resetUnlockAnnounced, useBlueprintUnlockWatch } from '../BlueprintUnlockChip'
+import { BlueprintUnlockExamine, BlueprintUnlockLine, NEW_BLUEPRINT_LABEL, OPEN_LABEL, bagOpenedByChip, closeBagOpenedByChip, openOfferedByKey, openUnlockByKey, resetUnlockAnnounced, unlockName, useBlueprintUnlockWatch } from '../BlueprintUnlockChip'
+import { PIC } from '../../test/pictures'
 
-const pic = 'data:image/png;base64,iVBORw0KGgo='
+const pic = PIC
 const draw = async () => ({ iso: pic, z: pic })
 let n = 0
 const fresh = (): string => (++n).toString(16).padStart(64, 'b')
@@ -92,6 +97,9 @@ const picture = (m: Mounted): { shown: number; smoke: number; still: boolean } =
   return { shown: p.props['data-shown'] as number, smoke: p.props['data-smoke'] as number, still: p.props['data-still'] as boolean }
 }
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+
+/** A step whose card can be folded: the welcome, the first, is a window over everything and stays up. */
+const CARD_STEP = useTutorial.getState().script.steps.findIndex((s) => s.id === 'mine')
 
 /** As App has them: the watch, for as long as the page is up, and the stack's last line. */
 function Stack(): JSX.Element {
@@ -611,7 +619,7 @@ describe('the NEW BLUEPRINT chip', () => {
     useShards.setState({ secretByEvent: was.secretByEvent, selectSecret: was.selectSecret })
   })
 
-  it('the keycap follows the modes live: printed while the key is the offer\'s, gone while the tour runs', async () => {
+  it('the keycap follows the modes live: printed while the key is the offer\'s, the tutorial\'s too, gone on the teaching list', async () => {
     const pk = fresh()
     await as(pk)
     await grantCompilerIfDue(pk, { [FERROVEIN]: 1 }, draw)
@@ -619,14 +627,18 @@ describe('the NEW BLUEPRINT chip', () => {
     useDemo.setState({ active: true })
     const m = await mount(createElement(Stack))
     expect(textOf(keycap(m)!)).toBe('Y')
-    // The tour running: Y is WALK's on the teaching list, so no keycap, with no remount.
+    // The tutorial running, its card folded so the chip shows: the same keys (2026-12-22).
     useDemo.setState({ active: false })
-    useTutorial.setState({ active: true })
+    useTutorial.setState({ active: true, minimized: true, index: CARD_STEP })
+    await settled()
+    expect(textOf(keycap(m)!)).toBe('Y')
+    useTutorial.setState({ active: false, minimized: false, index: 0 })
+    // Y is WALK's on the teaching list, so no keycap, with no remount.
+    useTeachingList.setState({ on: true })
     await settled()
     expect(chip(m)).toBeDefined()
     expect(keycap(m)).toBeUndefined()
-    useTutorial.setState({ active: false })
-    useDemo.setState({ active: true })
+    useTeachingList.setState({ on: false })
     await settled()
     expect(textOf(keycap(m)!)).toBe('Y')
     await m.unmount()
@@ -790,6 +802,77 @@ describe('the catch-up for blueprints held from before', () => {
     expect(waiting()).toEqual([`${b}/1`])
     expect(useBlueprintUnlock.getState().queue[0].of).toBeUndefined()
     expect(runBlueprintCatchUp(b, [card(b, 1)], () => 'one')).toBe(false)
+  })
+
+  it('one earned while the tutorial guides waits for its card to go, then has its moment; a folded card is out of the way', async () => {
+    const pk = fresh()
+    await as(pk)
+    seenReady(pk)
+    useTutorial.setState({ active: true, minimized: false, index: CARD_STEP })
+    const m = await mount(createElement(Stack))
+    try {
+      await grantCompilerIfDue(pk, { [RUSTBAND]: 1 }, draw)
+      await settled()
+      expect(waiting()).toHaveLength(1)
+      expect(chip(m)).toBeUndefined()
+      expect(openUnlockByKey(false)).toBe(false)
+      expect(played).not.toHaveBeenCalled()
+      useTutorial.setState({ minimized: true })
+      await settled()
+      expect(chip(m)).toBeDefined()
+      expect(played).toHaveBeenCalledTimes(1)
+      // Unfolded again: away, still waiting; its moment is not played twice.
+      useTutorial.setState({ minimized: false })
+      await settled()
+      expect(chip(m)).toBeUndefined()
+      expect(waiting()).toHaveLength(1)
+      useTutorial.setState({ active: false })
+      await settled()
+      expect(chip(m)).toBeDefined()
+      expect(played).toHaveBeenCalledTimes(1)
+    } finally {
+      useTutorial.setState({ active: false, minimized: false, index: 0 })
+      await m.unmount()
+    }
+  })
+
+  it('waits by the tutorial\'s finish chest until it is opened, or walked away from', async () => {
+    const pk = fresh()
+    await as(pk)
+    seenReady(pk)
+    const chestAt = useCyberspace.getState().position, plane = useCyberspace.getState().headPlane
+    const away = { ...chestAt, x: chestAt.x + BigInt(CHEST_NEAR) + 1n }
+    useTutorialStage.setState({ stage: { ids: { finishChest: 'finish' } } as never })
+    useShards.setState({ discovered: { finish: { eventId: 'finish', type: 'chest', at: chestAt, plane, chest: { name: 'finish', lockPubkey: 'lock' } } as never } })
+    const m = await mount(createElement(Stack))
+    try {
+      await grantCompilerIfDue(pk, { [RUSTBAND]: 1 }, draw)
+      await settled()
+      expect(waiting()).toHaveLength(1)
+      expect(chip(m)).toBeUndefined()
+      expect(played).not.toHaveBeenCalled()
+      // Walked away from, unopened: up. Back beside it: away again, its moment not played twice.
+      useCyberspace.setState({ position: away })
+      await settled()
+      expect(chip(m)).toBeDefined()
+      useCyberspace.setState({ position: chestAt })
+      await settled()
+      expect(chip(m)).toBeUndefined()
+      expect(waiting()).toHaveLength(1)
+      // Opened by another identity here changes nothing; by this one, the card comes up beside it.
+      rememberOpened('someone else', 'finish', 'lock', [])
+      await settled()
+      expect(chip(m)).toBeUndefined()
+      rememberOpened(pk, 'finish', 'lock', [])
+      await settled()
+      expect(chip(m)).toBeDefined()
+      expect(played).toHaveBeenCalledTimes(1)
+    } finally {
+      useTutorialStage.setState({ stage: null })
+      useShards.setState({ discovered: {} })
+      useCyberspace.setState({ position: chestAt })
+      await m.unmount()
+    }
   })
 
   it('on the page: waits out the tour, then each held card has its moment though it was looked at long ago; never after a reload', async () => {
@@ -964,6 +1047,24 @@ const words = (m: Mounted, cls: string): string => textOf(m.all().find((x) => x.
     await settled()
     expect(words(m, 'bp-unlock__kicker')).toBe('2 NEW BLUEPRINTS')
     expect(played).toHaveBeenCalledTimes(1)
+    await m.unmount()
+  })
+
+  it('more than two are the first and how many more, on a deck; every name is in what a screen reader hears', async () => {
+    expect([unlockName(['A']), unlockName(['A', 'B']), unlockName(['A', 'B', 'C'])]).toEqual(['A', 'A, B', 'A and 2 more'])
+    const pk = fresh()
+    await as(pk)
+    const release = holdBlueprintUnlocks()
+    await grantQuarryIfDue(pk, { [RUSTBAND]: 1 }, draw)
+    await grantCompilerIfDue(pk, { [RUSTBAND]: 1 }, draw)
+    await grantGiftIfDue(POD_GIFT, pk, { [CHRONITE]: 1 }, draw)
+    release()
+    const m = await mount(createElement(Stack))
+    const all = waiting().length
+    expect(words(m, 'bp-unlock__kicker')).toBe(`${all} NEW BLUEPRINTS`)
+    expect(words(m, 'bp-unlock__name')).toMatch(new RegExp(`^The Compiler and ${all - 1} more$`))
+    expect(m.all().filter((x) => String(x.props.className).includes('bp-unlock__under'))).toHaveLength(2)
+    expect(String(m.all().find((x) => x.props.className === 'bp-unlock__open')!.props['aria-label'])).toMatch(/The Compiler, .*The Swarm Pod/)
     await m.unmount()
   })
 

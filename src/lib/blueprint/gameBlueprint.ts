@@ -28,26 +28,36 @@
  * Ferrovein, with its own model's pictures (quarryModel.ts). Its prize is a
  * tool, so it wears the orange item mark too (itemMark.ts).
  *
- * The Missile Battery's (DECK-0010 §8.13) is the one gift not earned by a
- * block: it is due once the identity holds the Missile's blueprint (due).
+ * The Missile Battery's (DECK-0010 §8.13) is not earned by a block: it is due
+ * once the identity holds the Missile's blueprint (due). Nor are Salvage's
+ * three (SALVAGE_GIFTS): each is due once the one before it has done its part. The Quarry Charge+'s (QUARRY_PLUS_GIFT)
+ * is due once a hundred charges were placed, on all your devices together.
  */
 
 import type { NostrEvent } from '../events'
-import { gameCardKept, gameCardMissing, useBlueprints } from '../../store/useBlueprints'
+import { gameCardKept, gameCardMissing, gameCardThere, useBlueprints } from '../../store/useBlueprints'
 import { useCyberspace } from '../../store/useCyberspace'
 import { terrainSession, useTerrain } from '../../store/useTerrain'
 import { holdBlueprintUnlocks, newUnlockBatch, raiseBlueprintUnlock } from '../../store/blueprintUnlock'
-import { collectedFor, useInventorySync } from '../../store/inventorySync'
+import { collectedFor, inventoryRecordFor, useInventorySync } from '../../store/inventorySync'
+import { miningRecordFor, useMiningStats } from '../../store/miningStats'
+import { totalsOf as miningTotals } from '../miningRecord'
+import { inTurn } from '../claimRow'
 import { bytesFromCells, recordTemplate, sealPrize, sheetShape, toBase64, type Arrangement, type Prize, type PrizeView, type RecordEvent } from './format'
 import { hexToBytes } from '../events'
 import { yieldTask } from '../hopStage'
-import { BASALTINE, CHRONITE, CINDERROCK, COMPILER_RECIPE, FERROVEIN, FROSTSHALE, GLOWCORE, MISSILE_BATTERY_RECIPE, MISSILE_RECIPE, PRISMITE, QUARRY_CHARGE_COUNT, QUARRY_CHARGE_RECIPE, RUSTBAND, SWARM_POD_RECIPE, UMBERSLATE } from './recipes'
-import { BATTERY_CARD_ID, BATTERY_KEY_HEX, BATTERY_LOOKUP, BATTERY_NAME, COMPILER_CARD_ID, FLARE_CARD_ID, FLARE_KEY_HEX, FLARE_LOOKUP, GAME_MAKER, MISSILE_CARD_ID, MISSILE_KEY_HEX, MISSILE_LOOKUP, POD_CARD_ID, POD_KEY_HEX, POD_LOOKUP, POD_NAME, QUARRY_CARD_ID, QUARRY_KEY_HEX, QUARRY_LOOKUP } from './gameCard'
+import { BASALTINE, CHRONITE, CINDERROCK, COMPILER_RECIPE, FERROVEIN, FROSTSHALE, GLOWCORE, MISSILE_BATTERY_RECIPE, MISSILE_RECIPE, PRISMITE, QUARRY_CHARGE_COUNT, QUARRY_CHARGE_RECIPE, QUARRY_PLUS_COUNT, QUARRY_PLUS_RECIPE, RUSTBAND, SALVAGE_1_RECIPE, SALVAGE_2_RECIPE, SALVAGE_3_RECIPE, SWARM_POD_RECIPE, UMBERSLATE } from './recipes'
+import { BATTERY_CARD_ID, BATTERY_KEY_HEX, BATTERY_LOOKUP, BATTERY_NAME, COMPILER_CARD_ID, FLARE_CARD_ID, FLARE_KEY_HEX, FLARE_LOOKUP, GAME_MAKER, MISSILE_CARD_ID, MISSILE_KEY_HEX, MISSILE_LOOKUP, POD_CARD_ID, POD_KEY_HEX, POD_LOOKUP, POD_NAME, QUARRY_CARD_ID, QUARRY_KEY_HEX, QUARRY_LOOKUP, QUARRY_PLUS_CARD_ID, QUARRY_PLUS_KEY_HEX, QUARRY_PLUS_LOOKUP, QUARRY_PLUS_NAME } from './gameCard'
 import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
 import { CANOPY_GLASS, COBALTINE, FLARE_RECIPE, LUMENWOOD, GLOWCORE as FLARE_GLOWCORE } from '../flare/flareRecipe'
 import { AURORA_KEY_HEX, AURORA_LOOKUP, AURORA_RECIPE, AURORA_TYPES } from '../aurora/auroraRecipe'
-import { AURORA_CARD_ID, AURORA_NAME } from './gameCard'
-import { unlocked, type UnlockRule } from './unlockRules'
+import { AURORA_CARD_ID, AURORA_NAME, SALVAGE_CARD_IDS, SALVAGE_KEYS, VOIDSIREN_CARD_ID, salvageWhat } from './gameCard'
+import { VOIDPEARL, VOIDSIREN_KEY_HEX, VOIDSIREN_LOOKUP, VOIDSIREN_NAME, VOIDSIREN_RECIPE } from '../voidsiren/recipe'
+import { CELLS_NEEDED, ROOMS_NEEDED, salvageName, salvageProgress, type SalvageTier } from '../salvage/salvage'
+import { BLUEPRINT_SHIPS, type BlueprintShip, type ShipKind } from '../ships/shipDef'
+import { shipOpen } from '../ships/released'
+import { craftAny, unlocked, type UnlockRule } from './unlockRules'
+import type { ShardModel } from 'sno-core/shards'
 import { MATERIAL_GIFTS } from '../materials/materialGifts'
 import { materialsOn } from '../materials/released'
 
@@ -104,8 +114,11 @@ const FIRST_LOOK = 1_795_000_000
 /** A gift's look, as its records' created_at. */
 const lookOf = (gift: Pick<GameGift, 'lookAt'>): number => gift.lookAt ?? FIRST_LOOK
 
+/** A model's colours lifted for its pictures, its darks the most: near-black faces, clear in the world's light and glow, are lost on the sheet's dark frames. */
+export const liftDark = (m: ShardModel): ShardModel => ({ ...m, facecolors: m.facecolors?.map((c) => c.map((v) => Math.max(0, v) ** 0.55) as typeof c) })
+
 /** The pictures of a model, as a render (empty where there is no canvas). */
-async function drawModel(load: () => Promise<import('sno-core/shards').ShardModel | null>): Promise<Pictures> {
+async function drawModel(load: () => Promise<ShardModel | null>): Promise<Pictures> {
   try {
     const [m, { prizeImagesWhole }] = await Promise.all([load(), import('./prizeViews')])
     return m ? await prizeImagesWhole(m, 'render', ['iso', 'z', 'y', 'x']) : {}
@@ -117,14 +130,6 @@ async function drawMissile(): Promise<Pictures> {
   try {
     const [{ missileGeometry }, { geometryImages }] = await Promise.all([import('../swarm/missileModel'), import('./prizeViews')])
     return geometryImages(missileGeometry(), 'render', ['iso', 'z', 'y', 'x'])
-  } catch { return {} }
-}
-
-/** The Missile Battery card's pictures: four of the missile's darts in a square of two by two (lib/swarm/missileModel.ts). */
-async function drawBattery(): Promise<Pictures> {
-  try {
-    const [{ batteryGeometry }, { geometryImages }] = await Promise.all([import('../swarm/missileModel'), import('./prizeViews')])
-    return geometryImages(batteryGeometry(), 'render', ['iso', 'z', 'y', 'x'])
   } catch { return {} }
 }
 
@@ -141,6 +146,23 @@ export const QUARRY_GIFT: GameGift = {
   // The Tri-Pack (owner, 2026-11-28); the box of #952 was drawn at 1_795_000_000.
   types: QUARRY_TYPES, found: QUARRY_FOUND, lookAt: 1_795_000_001,
   draw: () => drawModel(async () => (await import('./quarryModel')).quarryModel()),
+}
+
+/** How many charges placed earn the Quarry Charge+'s blueprint. */
+export const QUARRY_PLUS_AFTER = 100
+/** What a screen reader hears when it arrives. */
+export const QUARRY_PLUS_FOUND = 'You found the Quarry Charge+ blueprint'
+
+/**
+ * The Quarry Charge+'s (owner, 2026-12-24: "you obtain it once when you use 100 quarry charges or more"): due once
+ * MINING counts a hundred charges placed over all your devices, the ones from before it existed too. Not among
+ * GAME_GIFTS, as the Voidsiren's is not: its build is named, and warned about, only for somebody who has it.
+ */
+export const QUARRY_PLUS_GIFT: GameGift = {
+  cardId: QUARRY_PLUS_CARD_ID, title: QUARRY_PLUS_NAME, text: `Seven ${QUARRY_PLUS_NAME}: place one and it clears a 15x15x15 area.`,
+  recipe: QUARRY_PLUS_RECIPE, keyHex: QUARRY_PLUS_KEY_HEX, lookup: QUARRY_PLUS_LOOKUP, prize: { type: 'tool', tool: 'quarry-charge-plus', count: QUARRY_PLUS_COUNT },
+  types: [], unlock: { kind: 'counted', stat: 'charges', min: QUARRY_PLUS_AFTER }, found: QUARRY_PLUS_FOUND, lookAt: 1_798_100_000,
+  draw: () => drawModel(async () => { const m = await (await import('./quarryModel')).quarryModel('plus'); return m && liftDark(m) }),
 }
 
 /** The block types that earn the beacon flare's blueprint: any one of its four fixed ones. */
@@ -206,17 +228,18 @@ export const holdsMissileCard = (owner: string): boolean => holdsGameCard(owner,
 /**
  * The Missile Battery's (DECK-0010 §8.13; owner, 2026-12-18: "4 missile blueprint builds adjacent in a bundle of four
  * ... 400 missiles in one smash"): four missiles built as one, 400 missiles in one smash. Due once you hold the
- * Missile's blueprint, so it comes right after it, and checked after it (GAME_GIFTS). Its card shows the missile four
- * times, a bundle each (lib/swarm/missileModel.ts batteryGeometry), its PRIZE line "400 Missiles", and REQUIRES The
+ * Missile's blueprint, so it comes right after it, and checked after it (GAME_GIFTS). Its card shows its own model, four
+ * drums of the Swarm Pod's missiles racked round a mast (batteryModel.ts; owner, 2026-12-25), its PRIZE line "400 Missiles", and REQUIRES The
  * Swarm Pod, as the Missile's does (gameCard.ts gameRequires).
  */
 export const BATTERY_GIFT: GameGift = {
   cardId: BATTERY_CARD_ID, title: BATTERY_NAME, text: 'Four hundred missiles for the Swarm Pod, from four missiles built as one.',
   recipe: MISSILE_BATTERY_RECIPE, keyHex: BATTERY_KEY_HEX, lookup: BATTERY_LOOKUP, prize: { type: 'tool', tool: 'missile', count: MISSILE_BATTERY_COUNT },
   types: [CINDERROCK, BASALTINE, FROSTSHALE, PRISMITE], due: (owner) => holdsMissileCard(owner), found: BATTERY_FOUND,
-  // Its own look, so no other card's redraw moves it.
-  lookAt: 1_795_000_006,
-  draw: () => drawBattery(),
+  // Its own look, so no other card's redraw moves it: a card drawn with the four darts, at 1_795_000_006, is made
+  // again once with the rack's pictures.
+  lookAt: 1_798_200_000,
+  draw: () => drawModel(async () => (await import('./batteryModel')).batteryModel()),
 }
 
 /** What a screen reader hears when the Aurora's blueprint arrives. */
@@ -237,11 +260,78 @@ export const AURORA_GIFT: GameGift = {
   draw: () => drawModel(async () => (await import('../aurora/auroraModel')).auroraModel()),
 }
 
+/** A ship's card pictures: the look side's model of it (lib/ships/looks.ts), or its recipe as cubes (lib/ships/shipToy.ts). */
+async function drawShip(kind: ShipKind): Promise<Pictures> {
+  try {
+    const [{ shipToyGeometry }, { geometryImages }, { shipLook }] = await Promise.all([import('../ships/shipToy'), import('./prizeViews'), import('../ships/flight'), import('../ships/looks')])
+    return geometryImages((shipLook(kind.id).geometry ?? (() => shipToyGeometry(kind)))(), 'render', ['iso', 'z', 'y', 'x'])
+  } catch { return {} }
+}
+
+/**
+ * A ship's blueprint (owner, 2026-12-21; lib/ships/shipDef.ts): one per kind whose recipe the code holds, shown once
+ * you hold one of the kind's unlock blocks, or have crafted a material it is built of.
+ */
+export const shipGift = (kind: BlueprintShip): GameGift => ({
+  cardId: kind.cardId, title: kind.name, text: `${kind.name}: a ship you fly. Tap its slot to get in, and again to get out.`,
+  recipe: kind.recipe, keyHex: kind.keyHex, lookup: kind.lookup, prize: { type: 'tool', tool: 'ship', ship: kind.id },
+  // With no block named to hold, it is earned by crafting any material its recipe asks for (owner, 2026-12-21).
+  types: kind.unlock, ...(kind.unlock.length ? {} : { unlock: craftAny(kind.recipe) }), found: `You found the ${kind.name.replace(/^The /, '')} blueprint`, lookAt: 1_795_000_007,
+  draw: () => drawShip(kind),
+})
+/** One for each kind whose recipe the code holds (lib/ships/shipDef.ts BLUEPRINT_SHIPS). */
+export const SHIP_GIFTS: readonly GameGift[] = BLUEPRINT_SHIPS.map(shipGift)
+
 /** The game's gifts, in the order they are checked. */
 export const GAME_GIFTS: readonly GameGift[] = [COMPILER_GIFT, QUARRY_GIFT, FLARE_GIFT, POD_GIFT, MISSILE_GIFT, BATTERY_GIFT, AURORA_GIFT]
 
-/** Every gift given on this page: the game's, and the materials' where they can be made. */
-export const gameGifts = (): readonly GameGift[] => (materialsOn() ? [...GAME_GIFTS, ...MATERIAL_GIFTS] : GAME_GIFTS)
+/** A ship's gift is given, listed and counted only once that ship is out (lib/ships/released.ts). */
+// A ship's blueprint is listed where its kind is open and the materials it is built of exist: nobody could build it without them.
+const shipGifts = (): GameGift[] => !materialsOn() ? [] : SHIP_GIFTS.filter((g) => g.prize.type === 'tool' && g.prize.tool === 'ship' && shipOpen(g.prize.ship))
+
+/**
+ * When each Salvage's blueprint is due (owner, 2026-12-21), one at a time, whatever blocks are held: I once you made the
+ * Compiler (a preview's grant is not one made), II once CELLS_NEEDED salvaged blocks were picked up, III once that
+ * happened in ROOMS_NEEDED different rooms; II and III only with the one before it held. Counted over all your devices.
+ */
+const SALVAGE_DUE: Readonly<Record<SalvageTier, (owner: string) => boolean>> = {
+  1: (owner) => inventoryRecordFor(owner).tools.compiler !== undefined || ((!terrainSession || terrainSession.owner === owner) && useTerrain.getState().inventory.compiler === 'made'),
+  2: (owner) => holdsGameCard(owner, SALVAGE_CARD_IDS[1]) && salvageProgress(inventoryRecordFor(owner)).cells >= CELLS_NEEDED,
+  3: (owner) => holdsGameCard(owner, SALVAGE_CARD_IDS[2]) && salvageProgress(inventoryRecordFor(owner)).rooms >= ROOMS_NEEDED,
+}
+
+const salvageGift = (tier: SalvageTier, recipe: Arrangement): GameGift => ({
+  cardId: SALVAGE_CARD_IDS[tier], title: salvageName(tier),
+  text: `${salvageName(tier)}: ${salvageWhat(tier)}`,
+  recipe, keyHex: SALVAGE_KEYS[tier].key, lookup: SALVAGE_KEYS[tier].lookup, prize: { type: 'tool', tool: 'salvage', tier },
+  types: [], due: SALVAGE_DUE[tier], found: `You found the ${salvageName(tier)} blueprint`, lookAt: 1_795_000_009 + tier,
+  draw: async () => {
+    try {
+      const [{ salvageGeometry }, { geometryImages }] = await Promise.all([import('../salvage/salvageModel'), import('./prizeViews')])
+      return geometryImages(salvageGeometry(tier), 'render', ['iso', 'z', 'y', 'x'])
+    } catch { return {} }
+  },
+})
+
+/** Salvage's three, in order. Not among GAME_GIFTS, whose recipes are everyone's: these come later (knownBuilds.ts CARD_BUILDS). */
+export const SALVAGE_GIFTS: readonly GameGift[] = [salvageGift(1, SALVAGE_1_RECIPE), salvageGift(2, SALVAGE_2_RECIPE), salvageGift(3, SALVAGE_3_RECIPE)]
+/** What a screen reader hears when the Voidsiren's blueprint arrives. */
+export const VOIDSIREN_FOUND = 'You found the Voidsiren blueprint'
+
+/**
+ * The Voidsiren's (owner, 2026-12-23; lib/voidsiren/recipe.ts): shown once you hold a Voidpearl, its one rare block, as
+ * the Swarm Pod's comes with a Chronite. Not among GAME_GIFTS, as Salvage's are not: a build of it is named, and warned
+ * about, only for somebody who has it (knownBuilds.ts CARD_BUILDS). Its pictures are the instrument itself.
+ */
+export const VOIDSIREN_GIFT: GameGift = {
+  cardId: VOIDSIREN_CARD_ID, title: VOIDSIREN_NAME, text: 'A kalimba grown in the void. Play it anywhere, or open what a melody has locked.',
+  recipe: VOIDSIREN_RECIPE, keyHex: VOIDSIREN_KEY_HEX, lookup: VOIDSIREN_LOOKUP, prize: { type: 'tool', tool: 'voidsiren' },
+  types: [VOIDPEARL], found: VOIDSIREN_FOUND, lookAt: 1_798_000_000,
+  draw: async () => { try { return await (await import('../voidsiren/pictures')).voidsirenPictures() } catch { return {} } },
+}
+
+/** Every gift given on this page, in the order they are checked: the game's, a ship's once it is out, the materials' where they can be made, the Voidsiren's, the Quarry Charge+'s, and Salvage's. */
+export const gameGifts = (): readonly GameGift[] => [...GAME_GIFTS, ...shipGifts(), ...(materialsOn() ? MATERIAL_GIFTS : []), VOIDSIREN_GIFT, QUARRY_PLUS_GIFT, ...SALVAGE_GIFTS]
 
 /**
  * A game blueprint's record: every block shown, the prize public with its pictures (or described, with none). A record
@@ -278,7 +368,7 @@ export const holdsTypeOf = (gift: GameGift, counts: Readonly<Record<number, numb
 /** Whether `owner` holds the game's blueprint `cardId`, archived or not. */
 const holdsGameCard = (owner: string, cardId: string): boolean => useBlueprints.getState().cards.some((c) => c.rowKey === `${owner}/${cardId}`)
 /** Whether a gift is due for `owner` holding `counts`: its own rule (unlock, or due), or else a block of its recipe held. */
-export const giftDue = (gift: GameGift, owner: string, counts: Readonly<Record<number, number>>): boolean => (gift.unlock ? unlocked(gift.unlock, { collected: counts, holdsCard: (c) => holdsGameCard(owner, c) }) : gift.due ? gift.due(owner, counts) : holdsTypeOf(gift, counts))
+export const giftDue = (gift: GameGift, owner: string, counts: Readonly<Record<number, number>>): boolean => (gift.unlock ? unlocked(gift.unlock, { collected: counts, holdsCard: (c) => holdsGameCard(owner, c), counted: (stat) => miningTotals(miningRecordFor(owner)).c[stat] }) : gift.due ? gift.due(owner, counts) : holdsTypeOf(gift, counts))
 /** Whether `counts` holds at least one block of a type in the Compiler's recipe. */
 export const holdsRecipeType = (counts: Readonly<Record<number, number>>): boolean => holdsTypeOf(COMPILER_GIFT, counts)
 
@@ -299,7 +389,14 @@ export async function grantGiftIfDue(gift: GameGift, owner: string, counts: Read
   // Already granted: drawn again if its pictures show an older look, and never granted twice.
   if (had) { if (staleLook(gift, had.record)) drawSoon(gift, owner, draw); return false }
   if (!giftDue(gift, owner, counts)) return false
-  return grantNow(gift, owner, draw, batch)
+  if (gift.unlock?.kind !== 'counted') return grantNow(gift, owner, draw, batch)
+  // Counted for every tab at once: one of them has the notice, and the others take the card quietly.
+  granting.add(busy)
+  return inTurn(`onosendai:gift:${rowKey}`, async () => {
+    const got = await grantNow(gift, owner, draw, batch, await gameCardThere(rowKey))
+    if (got) await gameCardKept(rowKey)
+    return got
+  }).finally(() => granting.delete(busy))
 }
 
 /**
@@ -446,6 +543,14 @@ export function startCompilerGrant(draw?: () => Promise<Pictures>): void {
   useTerrain.subscribe((t, prev) => { if (t.inventory.counts !== prev.inventory.counts) check() })
   useBlueprints.subscribe((b, prev) => { if (b.loadedFor !== prev.loadedFor) check() })
   useInventorySync.subscribe((v, prev) => { if (v.flips !== prev.flips) check() })
+  // MINING changes with every block; only a charge placed can make a gift due.
+  const placed = (): string => { const me = useCyberspace.getState().identity.pubkey; return `${me}|${miningTotals(miningRecordFor(me)).c.charges}` }
+  let had = placed()
+  useMiningStats.subscribe((v, prev) => {
+    if (v.flips === prev.flips) return
+    const now = placed()
+    if (now !== had) { had = now; check() }
+  })
   check()
 }
 /** The same watch, by what it does now: every game blueprint. */

@@ -40,7 +40,7 @@ import { ForwardArrow3D, ReverseArrow3D } from '../ui/FlyArrows'
 import { useViewFly } from '../../lib/viewFly'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useBuilder } from '../../store/useBuilder'
-import { useTutorial } from '../../store/useTutorial'
+import { useTeachingList } from '../../store/modeOrder'
 import { useNudge } from '../../store/nudge'
 
 type Handlers = Record<string, (e?: unknown) => void>
@@ -111,14 +111,14 @@ describe('the fly buttons', () => {
     } finally { useNudge.setState({ open: false }) }
   })
 
-  it('in the tour\'s VIEW they keep Space and Shift, the keys that still fly there', () => {
+  it('on the teaching list they keep Space and Shift, the keys that still fly there', () => {
     useCyberspace.getState().viewHere()
-    useTutorial.setState({ active: true })
+    useTeachingList.setState({ on: true })
     try {
       const html = renderToString(createElement(ViewFlyButtons))
       expect(html).toMatch(/flyorb__key[^>]*>SPACE</)
       expect(html).toMatch(/flyorb__key[^>]*>SHIFT</)
-    } finally { useTutorial.setState({ active: false }) }
+    } finally { useTeachingList.setState({ on: false }) }
   })
 
   it('fly while held and stop when let go', () => {

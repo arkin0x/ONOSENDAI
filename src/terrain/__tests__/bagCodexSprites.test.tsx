@@ -47,6 +47,10 @@ import { loadSprites, noteSpritesSeen, resetSpriteWatchForTest, setSpriteWatchBl
 import { useCyberspace } from '../../store/useCyberspace'
 import { BagCodex, resetCodexSection } from '../BagCodex'
 import { CodexSprites } from '../BagCodexSprites'
+import { TRAIL_SEEN_ID } from '../../lib/sprites/constants'
+import { trailSpecimenOf } from '../../lib/sprites/trailFollower'
+import { stirCss } from '../../hud/spriteLook'
+import { noteStirColour, rarestStirColour, resetStirColours } from '../../store/stirColours'
 
 const ME = useCyberspace.getInitialState().identity.pubkey
 const T0 = 1791502849000
@@ -57,7 +61,8 @@ const cls = (h: Host): string => String(h.props.className ?? '')
 const has = (h: Host, c: string): boolean => cls(h).split(' ').includes(c)
 const heads = (m: Mounted): string[] => m.all().filter((h) => has(h, 'codex__head')).map((h) => textOf(h))
 const rows = (m: Mounted): Host[] => m.all().filter((h) => h.type === 'li' && has(h, 'codexwatch__row'))
-const tiles = (m: Mounted): Host[] => m.all().filter((h) => h.type === 'li' && has(h, 'codex__tile'))
+const tiles = (m: Mounted): Host[] => m.all().filter((h) => h.type === 'li' && has(h, 'codex__tile') && !has(h, 'codex__tile--kind'))
+const kindTilesOf = (m: Mounted): Host[] => m.all().filter((h) => h.type === 'li' && has(h, 'codex__tile--kind'))
 const num = (n: number): string => n.toLocaleString('en-US')
 
 /** WATCH sprite `i` as it was at the vectors' first wall time. */
@@ -83,13 +88,13 @@ beforeEach(() => {
 afterEach(() => { resetSpriteWatchForTest(); closeSpriteCard() })
 
 describe('the CODEX has a SPRITES section', () => {
-  it('its chip stands after GROUND, and shows WATCHING and the three families', async () => {
+  it('its chip stands after GROUND, and shows WATCHING, the KINDS to find and every family', async () => {
     expect(CODEX_SECTIONS.map((s) => s.word)).toEqual(['GROUND', 'SPRITES', 'STATS', 'LANDMARKS'])
     const m = await mount(createElement(BagCodex))
     const chip = m.all().find((h) => h.type === 'button' && has(h, 'codex__section') && textOf(h) === 'SPRITES')!
     ;(chip.props.onClick as () => void)()
     await settled()
-    expect(heads(m)).toEqual(['WATCHING0', 'DRIFTERS0', 'NEBULA FLOCKS0', 'CORE SPRITES0'])
+    expect(heads(m)).toEqual(['WATCHING0', 'KINDS0 / 15', 'DRIFTERS0', 'NEBULA FLOCKS0', 'CORE SPRITES0', 'VISITORS0', 'SWARMS0', 'WALL DWELLERS0', 'TRAIL FOLLOWERS0'])
     // Nothing is pinned from here: no pin line.
     expect(m.all().some((h) => has(h, 'codex__pinline'))).toBe(false)
     expect(rows(m).length + tiles(m).length).toBe(0)
@@ -104,7 +109,7 @@ describe('the CODEX has a SPRITES section', () => {
     expect(heads(m)[0]).toBe('WATCHING1')
     expect(rows(m).length).toBe(1)
     const words = textOf(rows(m)[0])
-    expect(words).toContain('Drifter')
+    expect(words).toContain('Lights')
     expect(words).toContain('Class 4 ranger, 2 cubes')
     expect(words).toContain(`Traveled${num(travelled(3))} gibsons`)
     expect(words).toContain('SinceBlock 970,520')
@@ -128,7 +133,9 @@ describe('the CODEX has a SPRITES section', () => {
     noteSpritesSeen([idOf(3)], Date.UTC(2026, 11, 15, 12) / 1000)
     watchAt(9)
     const m = await mount(createElement(CodexSprites))
-    expect(heads(m)).toEqual(['WATCHING1', 'DRIFTERS3', 'NEBULA FLOCKS0', 'CORE SPRITES0'])
+    expect(heads(m)).toEqual(['WATCHING1', 'KINDS3 / 15', 'DRIFTERS3', 'NEBULA FLOCKS0', 'CORE SPRITES0', 'VISITORS0', 'SWARMS0', 'WALL DWELLERS0', 'TRAIL FOLLOWERS0'])
+    // KINDS: every kind of a family of two kinds or more, each its own entry (the landfall's, the walls' and the routes' are their families' headings).
+    expect(kindTilesOf(m).length).toBe(15)
     const t = tiles(m)
     // First seen first: the watched legend was seen when its watch began (the vectors' time, October).
     expect(t.map((h) => textOf(h))).toEqual(['LegendOct 8, 2026', 'HomebodyDec 14, 2026', 'RangerDec 15, 2026'])
@@ -157,8 +164,8 @@ describe('the CODEX has a SPRITES section', () => {
     const m = await mount(createElement(CodexSprites))
     stepSpriteTravel(undefined, { ms: Infinity, turns: Infinity })
     await settled()
-    expect(heads(m).slice(0, 2)).toEqual(['WATCHING1', 'DRIFTERS1'])
-    expect(textOf(rows(m)[0])).toBe('GONEDrifterClass 15 legend, 1,024 chunksTraveled1,234 gibsonsSinceDec 19, 2026')
+    expect(heads(m).slice(0, 3)).toEqual(['WATCHING1', 'KINDS1 / 15', 'DRIFTERS1'])
+    expect(textOf(rows(m)[0])).toBe('GONESeraphClass 15 legend, 1,024 chunksTraveled1,234 gibsonsSinceDec 19, 2026')
     expect(textOf(tiles(m)[0])).toBe('GONELegendDec 18, 2026')
     await m.unmount()
     // Its card: what it was, no VIEW, and UNWATCH takes the row away; the tile stays.
@@ -244,6 +251,43 @@ describe('WATCH on the card', () => {
     await m.press('UNWATCH')
     expect(spritesFor(ME).watched).toEqual({})
     expect(m.buttons('UNWATCH').length).toBe(0)
+    await m.unmount()
+  })
+})
+
+describe('the CODEX\'s Stirring', () => {
+  const artColour = (m: Mounted): string | undefined => {
+    const tile = tiles(m).find((t) => textOf(t).startsWith('Stirring'))!
+    const all: Host[] = []
+    const walk = (h: Host): void => { all.push(h); for (const c of (h.children ?? []) as Host[]) if (c && typeof c === 'object') walk(c) }
+    walk(tile)
+    return all.find((h) => cls(h).startsWith('codex-art codex-art--sprite'))?.props['data-colour'] as string | undefined
+  }
+
+  it('is drawn in the rarest colour you have seen one in, white when none, and its card says that colour', async () => {
+    resetStirColours()
+    noteSpritesSeen([TRAIL_SEEN_ID])
+    const m = await mount(createElement(CodexSprites))
+    await settled()
+    expect(artColour(m)).toBe(stirCss(trailSpecimenOf('white').digest[30]))
+    noteStirColour(ME, 'cyan')
+    await settled()
+    expect(artColour(m)).toBe(stirCss(trailSpecimenOf('cyan').digest[30]))
+    noteStirColour(ME, 'gold')
+    noteStirColour(ME, 'violet')
+    await settled()
+    expect(artColour(m)).toBe(stirCss(trailSpecimenOf('gold').digest[30]))
+    // Kept on this device, for this identity only.
+    resetStirColours()
+    expect(rarestStirColour(ME)).toBe('gold')
+    expect(rarestStirColour('c'.repeat(64))).toBe('white')
+    // Its card, opened from here: the same colour.
+    const c = await mount(createElement(SpriteModal))
+    openSpriteCard(TRAIL_SEEN_ID)
+    await settled()
+    const row = c.all().find((h) => h.type === 'div' && textOf(h).startsWith('Color'))!
+    expect(textOf(row)).toBe('ColorGold · very rare, about 1 in 26')
+    await c.unmount()
     await m.unmount()
   })
 })

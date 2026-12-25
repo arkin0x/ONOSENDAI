@@ -233,35 +233,44 @@ function Panel({ panel, waiting }: { panel: DemoPanel; waiting: boolean }): JSX.
  * (hud/TutorialCoach.tsx).
  */
 export function useCoachOffsets(ref: { current: HTMLDivElement | null }, active: boolean, minimized: boolean): void {
-  useLayoutEffect(() => {
-    const root = document.documentElement
-    // Idle, nothing to do: the active run's cleanup took the offsets away, and
-    // removing them here would clear the other coach's while it is up.
-    if (!active) return
-    const el = ref.current
-    if (!el || typeof ResizeObserver === 'undefined') return
-    // Only when the two share columns: on a desktop the coach sits top centre
-    // and the stack beside the panel column, and pushing the stack down there
-    // only made it jump on every step (rehearsal, 2026-10-15).
-    const put = (): void => {
-      const coach = el.getBoundingClientRect()
-      const below = (sel: string, prop: string): void => {
-        const r = document.querySelector(sel)?.getBoundingClientRect()
-        const shares = !r || r.width === 0 || (coach.left < r.right && r.left < coach.right)
-        if (shares) root.style.setProperty(prop, `${Math.ceil(coach.height)}px`)
-        else root.style.removeProperty(prop)
-      }
-      below('.instruments', '--demo-coach-h')
-      // The compass too: on a phone the coach spans the screen and covered
-      // the view controls for the whole tour (rehearsal, 2026-10-15).
-      below('.compass-3d', '--demo-coach-c')
+  // Idle, nothing to do: the active run's cleanup took the offsets away, and
+  // removing them here would clear the other coach's while it is up.
+  useLayoutEffect(() => (active && ref.current ? keepCoachOffsets(ref.current) : undefined), [ref, active, minimized])
+}
+
+/** The offsets for the panel `el`, kept until the returned stop. Self-contained: a test puts it on a page as it is. */
+export function keepCoachOffsets(el: HTMLElement): (() => void) | undefined {
+  if (typeof ResizeObserver === 'undefined') return undefined
+  const root = document.documentElement
+  // Only when the two share columns: on a desktop the coach sits top centre
+  // and the stack beside the panel column, and pushing the stack down there
+  // only made it jump on every step (rehearsal, 2026-10-15).
+  const put = (): void => {
+    const coach = el.getBoundingClientRect()
+    const below = (sel: string, prop: string): void => {
+      const r = document.querySelector(sel)?.getBoundingClientRect()
+      const shares = !r || r.width === 0 || (coach.left < r.right && r.left < coach.right)
+      if (shares) root.style.setProperty(prop, `${Math.ceil(coach.height)}px`)
+      else root.style.removeProperty(prop)
     }
-    put()
-    const ro = new ResizeObserver(put)
-    ro.observe(el)
-    window.addEventListener('resize', put)
-    return () => { ro.disconnect(); window.removeEventListener('resize', put); root.style.removeProperty('--demo-coach-h'); root.style.removeProperty('--demo-coach-c') }
-  }, [ref, active, minimized])
+    below('.instruments', '--demo-coach-h')
+    // The compass too: on a phone the coach spans the screen and covered
+    // the view controls for the whole tour (rehearsal, 2026-10-15).
+    below('.compass-3d', '--demo-coach-c')
+  }
+  put()
+  const ro = new ResizeObserver(put)
+  ro.observe(el)
+  window.addEventListener('resize', put)
+  // On a phone on its side the panel moves without changing size as VIEW gives way to MAIN and back (styles.css
+  // .terraindock--view): measured again after the page changes, at most once a frame, and only when the panel or the compass moved.
+  let frame = 0, was = ''
+  const place = (): string => [el, document.querySelector('.compass-3d')].map((e) => { const r = e?.getBoundingClientRect(); return r ? `${r.left},${r.right}` : '' }).join(' ')
+  const mo = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => {
+    if (!frame) frame = requestAnimationFrame(() => { frame = 0; const now = place(); if (now !== was) { was = now; put() } })
+  })
+  mo?.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] })
+  return () => { ro.disconnect(); mo?.disconnect(); if (frame) cancelAnimationFrame(frame); window.removeEventListener('resize', put); root.style.removeProperty('--demo-coach-h'); root.style.removeProperty('--demo-coach-c') }
 }
 
 export function DemoCoach(): JSX.Element | null {
@@ -361,7 +370,7 @@ export function DemoCoach(): JSX.Element | null {
 
   if (minimized) {
     return (
-      <div className="demo demo--min" ref={ref} role="region" aria-label="Tour">
+      <div className="demo tour demo--min" ref={ref} role="region" aria-label="Tour">
         <button className="demo__bar" onClick={() => d.setMinimized(false)} title="Show the caption">
           <span className="demo__tag">TOUR</span>
           <span className="demo__bartitle">{chapter?.title}: {step.title}</span>
@@ -374,7 +383,7 @@ export function DemoCoach(): JSX.Element | null {
   }
 
   return (
-    <div className="demo" ref={panelRef} role="region" aria-label="Tour">
+    <div className="demo tour" ref={panelRef} role="region" aria-label="Tour">
       <div className="demo__head">
         <span className="demo__tag">TOUR</span>
         <span className="demo__chapter">{chapter?.title}</span>

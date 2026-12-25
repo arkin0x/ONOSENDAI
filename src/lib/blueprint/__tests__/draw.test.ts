@@ -11,10 +11,14 @@
  * - the compass turned to look from the sun puts the black sun at its centre.
  */
 import { describe, expect, it } from 'vitest'
-import { axisGrid, buriedCells, drawCompass, drawIso, drawSection, enclosedEmpty, hasInterior, isoHit, isoLayout, isoOrder, isoPoint, showsCutaway, SUN_CORE, type TileImages } from '../draw'
+import { axisGrid, buriedCells, drawCompass, drawIso, drawSection, enclosedEmpty, hasInterior, isoCanvas, isoHit, isoLayout, isoPad, isoOrder, isoPoint, PIECE_MIN_UNIT, showsCutaway, SUN_CORE, type TileImages } from '../draw'
 import { cellAt, cellIndex, fullView, type FinderView } from '../format'
 import { AURORA_RECIPE, GLOWCORE } from '../../aurora/auroraRecipe'
 import { GAME_GIFTS } from '../gameBlueprint'
+import { greyOf, materialTint } from '../../materials/materialTints'
+import { ISO_SHEET, isoSheetPoint } from '../../materials/pieceIso'
+import { PIECE_ISO } from '../../materials/pieceIso.gen'
+import { KINDS, blockKind, isMade } from '../../terrain/blocks'
 import { MISSILE_BATTERY_RECIPE } from '../recipes'
 
 type Call = { fn: string; args: unknown[]; state: Record<string, unknown> }
@@ -100,6 +104,108 @@ describe('isometric painter order', () => {
     drawIso(ctx, v, { x: 0, y: 0, size: 80, tiles: { get: () => ({}) as CanvasImageSource } })
     expect(calls.some((c) => c.fn === 'drawImage')).toBe(false)
     expect(calls.filter((c) => c.fn === 'createRadialGradient').length).toBeGreaterThan(0)
+  })
+
+  const tile = (id: number): CanvasImageSource => ({ id }) as unknown as CanvasImageSource
+  const piece = { piece: true } as unknown as CanvasImageSource
+
+  it('a crafted material is a solid cell in its own tint, outlined in its colour, with its piece laid exactly over the cell', () => {
+    // A Coil (68) alone, large enough to show its piece.
+    const v = viewOf([1, 1, 1], [[0, 0, 0, 68]])
+    const { ctx, calls } = fakeCtx()
+    const opts = { x: 0, y: 0, size: 200, tiles: { get: tile }, pieces: { get: () => piece } }
+    drawIso(ctx, v, opts)
+    const tint = materialTint(68)!
+    // Three faces filled in the tint, each outlined in the material's colour; no tile.
+    expect(calls.filter((c) => c.fn === 'fillRect' && c.state.fillStyle === tint.face)).toHaveLength(3)
+    expect(calls.filter((c) => c.fn === 'strokeRect' && c.state.strokeStyle === tint.edge && c.state.globalAlpha === 0.8)).toHaveLength(3)
+    const drawn = calls.filter((c) => c.fn === 'drawImage')
+    expect(drawn.map((c) => c.args[0])).toEqual([piece])
+    // After its faces, and on the sheet: the cell's corners lie where the drawing puts them.
+    expect(calls.indexOf(drawn[0])).toBeGreaterThan(calls.map((c) => c.fn).lastIndexOf('strokeRect'))
+    const L = isoLayout(v.size, opts), [, x, y, w, h] = drawn[0].args as [unknown, number, number, number, number]
+    expect(w).toBeCloseTo(ISO_SHEET.w * L.u); expect(h).toBeCloseTo(ISO_SHEET.h * L.u)
+    for (const [cx, cy, cz] of [[0, 0, 0], [1, 1, 1], [1, 0, 0], [0, 1, 1]]) {
+      const on = isoSheetPoint(cx, cy, cz), at = isoPoint(L, cx, cy, cz)
+      expect(x + on[0] * L.u).toBeCloseTo(at[0]); expect(y + on[1] * L.u).toBeCloseTo(at[1])
+    }
+  })
+
+  it('under 14 points a cell the piece is left out and the tint carries the material; so too with no pieces, or before the picture has loaded', () => {
+    const count = (v: FinderView, size: number, pieces: false | { get(): CanvasImageSource | null }): [number, number] => {
+      const { ctx, calls } = fakeCtx()
+      drawIso(ctx, v, { x: 0, y: 0, size, tiles: { get: tile }, pieces })
+      expect(isoLayout(v.size, { x: 0, y: 0, size }).u < PIECE_MIN_UNIT).toBe(size < 100)
+      return [calls.filter((c) => c.fn === 'drawImage').length, calls.filter((c) => c.fn === 'fillRect' && c.state.fillStyle === materialTint(64)!.face).length]
+    }
+    const wall = solid([8, 5, 1], 64)
+    // 5 by 8 Hullplate: 8 tops, 40 fronts, 5 sides show.
+    expect(count(wall, 400, { get: () => piece })).toEqual([40, 53])
+    expect(count(wall, 60, { get: () => piece })).toEqual([0, 53])
+    expect(count(wall, 400, false)).toEqual([0, 53])
+    expect(count(wall, 400, { get: () => null })).toEqual([0, 53])
+  })
+
+  it('tinted cells hide the faces between them as rock does, and a cell with no face showing draws no piece', () => {
+    const { ctx, calls } = fakeCtx()
+    drawIso(ctx, solid([3, 3, 3], 64), { x: 0, y: 0, size: 400, tiles: { get: tile }, pieces: { get: () => piece } })
+    // 27 cells, 9 faces a side showing; the 19 cells on those three sides have their piece, the 8 behind none.
+    expect(calls.filter((c) => c.fn === 'strokeRect')).toHaveLength(27)
+    expect(calls.filter((c) => c.fn === 'drawImage')).toHaveLength(19)
+  })
+
+  it('at 14 points a cell or more, a known cell no face of which shows is outlined in its own colour through what covers it; never below', () => {
+    // A Glowcore (42) wrapped in Coils, as the Thruster's recipe.
+    const wrapped = viewOf([3, 3, 3], [[1, 1, 1, 42], [0, 1, 1, 68], [2, 1, 1, 68], [1, 0, 1, 68], [1, 2, 1, 68], [1, 1, 0, 68], [1, 1, 2, 68]])
+    const through = (v: FinderView, size: number, color: string): number => {
+      const { ctx, calls } = fakeCtx()
+      drawIso(ctx, v, { x: 0, y: 0, size, tiles: { get: tile }, pieces: false })
+      return calls.filter((c) => c.fn === 'stroke' && c.state.strokeStyle === color && c.state.globalAlpha === 0.6).length
+    }
+    const core = blockKind(42)!.edge
+    expect(isoLayout(wrapped.size, { x: 0, y: 0, size: 300 }).u).toBeGreaterThanOrEqual(PIECE_MIN_UNIT)
+    expect(through(wrapped, 300, core)).toBe(1)
+    expect(isoLayout(wrapped.size, { x: 0, y: 0, size: 60 }).u).toBeLessThan(PIECE_MIN_UNIT)
+    expect(through(wrapped, 60, core)).toBe(0)
+    // A cell that shows a face is not outlined again; a hidden (smoke) cell inside is never told.
+    expect(through(wrapped, 300, materialTint(68)!.edge)).toBe(0)
+    // The middle of a slab is told by its edge, which shows: no outline. Rock (1) under rock, 3 by 3 by 3.
+    expect(through(solid([3, 3, 3], 1), 300, blockKind(1)!.edge)).toBe(0)
+    const smokeInside = viewOf([3, 3, 3], [[1, 1, 1, 0], [0, 1, 1, 68], [2, 1, 1, 68], [1, 0, 1, 68], [1, 2, 1, 68], [1, 1, 0, 68], [1, 1, 2, 68]])
+    expect(through(smokeInside, 300, core)).toBe(0)
+  })
+
+  it('a cell seen only through panes of crafted glass is outlined as a buried one is; one open face to the air and it is not', () => {
+    const through = (v: FinderView, color: string): number => {
+      const { ctx, calls } = fakeCtx()
+      drawIso(ctx, v, { x: 0, y: 0, size: 300, tiles: { get: tile }, pieces: false })
+      return calls.filter((c) => c.fn === 'stroke' && c.state.strokeStyle === color && c.state.globalAlpha === 0.6).length
+    }
+    const core = blockKind(42)!.edge, glass = materialTint(66)!.edge
+    // A Glowcore wrapped in Darkglass (66) on all six sides.
+    const wrap: Array<[number, number, number, number]> = [[0, 1, 1, 66], [2, 1, 1, 66], [1, 0, 1, 66], [1, 2, 1, 66], [1, 1, 0, 66], [1, 1, 2, 66]]
+    expect(through(viewOf([3, 3, 3], [[1, 1, 1, 42], ...wrap]), core)).toBe(1)
+    // The pane on the viewer's +X side taken away: the core shows a face to the air.
+    expect(through(viewOf([3, 3, 3], [[1, 1, 1, 42], ...wrap.filter((c) => c[0] !== 2)]), core)).toBe(0)
+    // Glass all through: the inner panes are told by the outer ones.
+    expect(through(solid([3, 3, 3], 66), glass)).toBe(0)
+  })
+
+  it('rock keeps its tile, a hidden cell its smoke, and Darkglass stays clear: what is behind it keeps its faces', () => {
+    const { ctx, calls } = fakeCtx()
+    // Rock behind Darkglass (66) on both near sides, a hidden cell on top of the rock.
+    drawIso(ctx, viewOf([2, 2, 2], [[0, 0, 1, 1], [1, 0, 1, 66], [0, 0, 0, 66], [0, 1, 1, 0]]), { x: 0, y: 0, size: 200, tiles: { get: tile }, pieces: false })
+    expect(calls.filter((c) => c.fn === 'drawImage' && (c.args[0] as { id: unknown }).id === 1)).toHaveLength(2)
+    expect(calls.filter((c) => c.fn === 'createRadialGradient').length).toBeGreaterThan(0)
+    expect(calls.filter((c) => c.fn === 'fillRect' && c.state.fillStyle === materialTint(66)!.face && c.state.globalAlpha === 0.9)).toHaveLength(6)
+  })
+
+  it('every crafted material has a tint and a piece picture, and nothing else has; the tints stand apart in grey', () => {
+    for (const k of KINDS) { expect(!!materialTint(k.id), k.name).toBe(isMade(k.id)); expect(k.id in PIECE_ISO, k.name).toBe(isMade(k.id)) }
+    // Dark faces, near the pieces' own metal; Hullplate and Thruster, alike in grey, differ by their outlines.
+    for (const k of KINDS.filter((m) => isMade(m.id))) expect(greyOf(materialTint(k.id)!.face), k.name).toBeLessThan(0.5)
+    expect(greyOf(materialTint(64)!.edge) - greyOf(materialTint(69)!.edge)).toBeGreaterThan(0.15)
+    expect(new Set(KINDS.filter((k) => isMade(k.id)).map((k) => materialTint(k.id)!.edge)).size).toBe(8)
   })
 
   it('keeps the same scale whether the layers are apart or together', () => {
@@ -320,5 +426,27 @@ describe('the black sun beside the isometric drawing', () => {
   it('the sun is the same size, against the drawing, for a tiny build and a big one', () => {
     const r = (s: readonly [number, number, number]): number => { const L = isoLayout(s, { x: 0, y: 0, size: 320, floor: true }); return L.sun!.r * L.u }
     expect(Math.abs(r([1, 1, 1]) - r([16, 16, 16]))).toBeLessThan(3)
+  })
+})
+
+describe('isoCanvas: the room an isometric drawing needs', () => {
+  it('keeps the build at the promised scale, inside the canvas and clear of the compass, for flat, long, tall and full shapes', () => {
+    const room = { w: 320, h: 400, maxU: 40 }, compass = 24
+    for (const size of [[1, 1, 1], [3, 3, 1], [9, 6, 14], [16, 1, 16], [16, 1, 1], [1, 1, 16], [1, 16, 1], [16, 16, 16]] as Array<[number, number, number]>) {
+      const { w, h } = isoCanvas(size, room, { exploded: 0, floor: true, compass })
+      const L = isoLayout(size, { x: 0, y: 0, size: w, height: h, exploded: 0, floor: true, compass })
+      const [sx, sy, sz] = size
+      const top = sy + (sy - 1) * L.gap
+      const pts = [0, sx].flatMap((X) => [0, top].flatMap((Y) => [0, sz].map((Z) => isoPoint(L, X, Y, Z))))
+      const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1])
+      const bw = (Math.max(...xs) - Math.min(...xs)) / L.u, bh = (Math.max(...ys) - Math.min(...ys)) / L.u
+      const promised = Math.min(room.maxU, room.w / bw, room.h / bh)
+      expect(L.u).toBeGreaterThanOrEqual(promised * 0.98)
+      expect(Math.min(...xs, ...ys)).toBeGreaterThanOrEqual(0)
+      expect(Math.max(...xs)).toBeLessThanOrEqual(w)
+      expect(Math.max(...ys)).toBeLessThanOrEqual(h)
+      const at = isoPad(w, h) + compass
+      for (const [x, y] of pts) expect(Math.hypot(x - at, y - at)).toBeGreaterThanOrEqual(compass)
+    }
   })
 })

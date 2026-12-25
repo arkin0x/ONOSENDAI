@@ -20,7 +20,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { ArrowLeft, ArrowRight, Boxes, Check, DraftingCompass, Eraser, Eye, EyeOff, Lock, MapPin, Minus, Plus, Radar, RotateCcw, ScanSearch, Stamp, Undo2 } from 'lucide-react'
 import { toPayload, type ShardModel } from 'sno-core/shards'
-import { useBlueprintTool, partsList, revealSummary, shownCell, type ToolStep } from '../../store/useBlueprintTool'
+import { useBlueprintTool, partsList, revealSummary, shownCell, type ToolPrize, type ToolStep } from '../../store/useBlueprintTool'
 import { useBlueprints } from '../../store/useBlueprints'
 import { useWorkshop } from '../../store/useWorkshop'
 import { useInventory } from '../../store/useInventory'
@@ -28,11 +28,14 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { useToast, BRIEF_TOAST_MS } from '../../store/useToast'
 import { enterTerrainMode } from '../../store/padMode'
 import { KINDS, blockKind, blockName, isMade } from '../../lib/terrain/blocks'
-import { MATERIALS_RELEASED, materialsOn } from '../../lib/materials/released'
+import { MATERIALS_RELEASED } from '../../lib/materials/released'
 import { tileUrl } from '../../lib/terrain/tiles'
+import { materialTint } from '../../lib/materials/materialTints'
 import { MAX_SIDE, PRIZE_VIEWS_SHOWN, fullView, type PrizeReveal, type PrizeView } from '../../lib/blueprint/format'
 import { blockCount } from '../../lib/blueprint/arrangement'
 import { SEALED_WORDS, makeBlueprint, makeRefusal, makerSecret, publishRecord } from '../../lib/blueprint/make'
+import { keyOf } from '../../lib/blueprint/keyClient'
+import { neverSent } from '../../lib/blueprint/neverSent'
 import { prizeImagesWhole } from '../../lib/blueprint/prizeViews'
 import { Switch } from '../ui/Switch'
 import { LOCK_HEIGHT_MAX } from '../../lib/blueprint/smashRun'
@@ -49,9 +52,12 @@ import { modelEditedAt, modelRef, useNewestFirst } from '../ShardFolders'
 import { useShardFolders } from '../../store/useShardFolders'
 import { FolderChips, chipWhileRead, folderFilter } from '../FolderChips'
 import { Stacked, useModalStack } from '../modalStack'
+import { shownFace } from '../../terrain/PrizeIcon'
+import type { BlueprintCard } from '../../lib/blueprint/blueprintDb'
 import { BlueprintModel } from './BlueprintModel'
 import { BlueprintLanding } from './BlueprintLanding'
-import { ExamineSheet, constructionWords, materialsWords, prizeShort } from './ExamineSheet'
+import { constructionWords, materialsWords, prizeShort } from './ExamineSheet'
+import { Examine } from './ExamineSteps'
 import type { Position } from '../../lib/space'
 import type { NostrEvent } from '../../lib/events'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from '../../store/tourBuilds'
@@ -63,8 +69,10 @@ const REVEAL_WORDS: Record<PrizeReveal, string> = { hidden: 'HIDDEN', descriptio
 
 function Swatch({ id, size = 20 }: { id: number; size?: number }): JSX.Element {
   const k = blockKind(id)
-  const style: CSSProperties = { width: size, height: size, backgroundColor: k?.color ?? 'transparent', ...(k ? { backgroundImage: `url(${tileUrl(k)})` } : {}) }
-  return <span className={`bpt-swatch${k?.glow ? ' is-glow' : ''}`} style={style} aria-hidden />
+  // A crafted material's picture is clear behind and stands on its tint, as in the drawing.
+  const tint = k ? materialTint(k.id) : null
+  const style: CSSProperties = { width: size, height: size, backgroundColor: tint?.face ?? k?.color ?? 'transparent', ...(k ? { backgroundImage: `url(${tileUrl(k)})` } : {}) }
+  return <span className={`bpt-swatch${k?.glow ? ' is-glow' : ''}${tint ? ' is-piece' : ''}`} style={style} aria-hidden />
 }
 
 /** The build cursor's place (BUILD rides the view's cursor): where a composed blueprint is built for a location lock. */
@@ -198,6 +206,32 @@ export function ClearAll(): JSX.Element {
   )
 }
 
+/** One kind to compose with (0: ERASE): picked, it is the block in hand. */
+function PaletteKind({ id, name }: { id: number; name: string }): JSX.Element {
+  const on = useBlueprintTool((t) => t.brush === id)
+  return <button className={`bpt-pal${on ? ' is-on' : ''}`} onClick={() => useBlueprintTool.getState().set({ brush: id })} aria-label={name} title={name}>{id ? <Swatch id={id} size={22} /> : 'ERASE'}</button>
+}
+
+/** The materials, where there are any on this page (lib/materials/released.ts): KINDS has them only then. */
+const made = KINDS.filter((k) => isMade(k.id))
+
+/** The blocks to compose with: ERASE and the blocks the ground gives, then the materials apart from them (owner, 2026-12-25), each kind in one group. */
+export function BlockPicker(): JSX.Element {
+  return (
+    <div className="bpt-palette" role="listbox" aria-label="Block to place">
+      <div className="bpt-palette__group" role="group" aria-label="Blocks">
+        <PaletteKind id={0} name="Erase" />
+        {KINDS.filter((k) => !isMade(k.id)).map((k) => <PaletteKind key={k.id} id={k.id} name={k.name} />)}
+      </div>
+      {made.length > 0 && (
+        <div className="bpt-palette__group bpt-palette__group--made" role="group" aria-label="Materials">
+          {made.map((k) => <PaletteKind key={k.id} id={k.id} name={k.name} />)}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function Compose(): JSX.Element {
   const st = useBlueprintTool()
   const cageRef = usePixelSnap()
@@ -219,12 +253,7 @@ function Compose(): JSX.Element {
   }, [view])
   return (
     <div className="bpt-compose">
-      <div className="bpt-palette" role="listbox" aria-label="Block to place">
-        <button className={`bpt-pal${st.brush === 0 ? ' is-on' : ''}`} onClick={() => st.set({ brush: 0 })} aria-label="Erase" title="Erase">ERASE</button>
-        {KINDS.filter((k) => !isMade(k.id) || materialsOn()).map((k) => (
-          <button key={k.id} className={`bpt-pal${st.brush === k.id ? ' is-on' : ''}`} onClick={() => st.set({ brush: k.id })} aria-label={k.name} title={k.name}><Swatch id={k.id} size={22} /></button>
-        ))}
-      </div>
+      <BlockPicker />
       <div className="bpt-layer">
         <button className="bpt-mini" onClick={() => st.set({ layer: Math.max(0, st.layer - 1) })} aria-label="Layer down"><Minus size={14} aria-hidden /></button>
         <span>LAYER Y{st.layer}</span>
@@ -438,6 +467,13 @@ function SettingsStep({ onExamine }: { onExamine: () => void }): JSX.Element {
   )
 }
 
+/** Where the shard just sealed is kept here, for its blueprint's icon (blueprintDb.ts prizeFrom); nothing when it is not found. */
+function prizeFromOf(p: ToolPrize): Pick<BlueprintCard, 'prizeFrom'> {
+  if (p.from === 'workshop') return { prizeFrom: { kind: 'shard', id: p.shard.id } }
+  const item = Object.entries(useInventory.getState().items).find(([, it]) => it.shard?.id === p.shard.id)
+  return item ? { prizeFrom: { kind: 'item', id: item[0] } } : {}
+}
+
 function SealStep(): JSX.Element {
   const st = useBlueprintTool()
   const a = st.arrangement!
@@ -471,10 +507,12 @@ function SealStep(): JSX.Element {
         reveal: st.reveal, text: st.text, views, lock: st.lock, height: st.height, regionKey, prizeName: st.showName ? st.prize.name : null,
       }, (t) => useCyberspace.getState().signEvent(t))
       if ('refused' in made) { st.set({ sealing: false, error: made.refused }); return }
-      const card = useBlueprints.getState().addMade({ lookup: made.lookup, record: made.record as NostrEvent, secret: makerSecret(a, made.key), prizeKind: 'sno' })
+      const card = useBlueprints.getState().addMade({ lookup: made.lookup, record: made.record as NostrEvent, secret: makerSecret(a, made.key), prizeKind: 'sno', ...prizeFromOf(st.prize) })
       // LIVE, the record goes to the relays too, so a smash anywhere finds it.
-      // One that uses a material stays here until materials are released: a ship designed on a preview is not for the relays.
-      const withheld = !MATERIALS_RELEASED && a.cells.some(isMade)
+      // One that uses a material stays here where materials are not released, and one on the never-sent list always does:
+      // locked to a place it has another lookup, so it is known by the one its blocks have without the lock.
+      const kept = neverSent(made.lookup) || (st.lock === 'location' && neverSent((await keyOf(a)).lookup))
+      const withheld = kept || (!MATERIALS_RELEASED && a.cells.some(isMade))
       const went = withheld ? 'withheld' : await publishRecord(made.record, useCyberspace.getState().live)
       // Kept on the card, so its DELETE can say whether this is the only copy (BlueprintsModal blueprintDeleteWarning).
       useBlueprints.getState().markPublished(card.rowKey, went === 'sent')
@@ -549,8 +587,8 @@ export function BlueprintTool(): JSX.Element | null {
         </div>
       </div>
       {examine && a && (
-        <ExamineSheet
-          bp={{ name: st.title.trim() || 'blueprint', maker: 'you', description: st.text, view: fullView(a, (i) => shownCell(st, i)), prize: { reveal: st.reveal, text: st.text || undefined, views: preview, name: st.showName ? st.prize?.name ?? null : null }, lock: st.lock, height: st.lock === 'location' ? st.height : undefined }}
+        <Examine
+          bp={{ name: st.title.trim() || 'blueprint', maker: 'you', description: st.text, view: fullView(a, (i) => shownCell(st, i)), prize: { reveal: st.reveal, text: st.text || undefined, views: preview, name: st.showName ? st.prize?.name ?? null : null, slot: shownFace(st.reveal, preview) }, lock: st.lock, height: st.lock === 'location' ? st.height : undefined }}
           onClose={() => setExamine(false)}
         />
       )}

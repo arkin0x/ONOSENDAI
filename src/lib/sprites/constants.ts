@@ -71,11 +71,91 @@ export const T_SIGHT = 192
 /** Number of lights by the top three bits of genome byte 4 (§3.5). */
 export const LIGHTS: readonly number[] = [1, 1, 2, 3, 5, 8, 13, 21]
 
-/** The three habitat families (§3.5, ruling 12): drifters (hardness 0 to 4), nebula flocks (5 to 7), core sprites (8). */
-export type SpriteFamily = 'drifter' | 'nebula' | 'core'
+/** Hash domain of a home cell's roll and genome for one season's visitors, and of the kind a season brings (§3.9). */
+export const VISITOR_DOMAIN = enc.encode('CYBERSPACE_SPRITE_VISITOR_DRAFT')
+/** The visitors' class: they ride the class-10 currents, the slowest (§3.9). */
+export const V_CLASS = 10
+/**
+ * How rare visitors are: a home cell holds one of a season's visitors on a given lane with odds 2^-V_ODDS_SHIFT on
+ * ordinary ground, times T_HABITAT (§3.9): half as many as class-10 travellers, about one sprite met in twelve.
+ */
+export const V_ODDS_SHIFT = 13
+
+/**
+ * The families (§3.5, ruling 12): drifters (hardness 0 to 4), nebula flocks (5 to 7) and core sprites (8), by the
+ * habitat of a resident or a traveller; and the populations added after them, each a family of its own: visitors
+ * (§3.9). A family is a name for the codex and a hint for drawing; within one, a sprite's KIND is kinds.ts's.
+ */
+export type SpriteFamily = 'drifter' | 'nebula' | 'core' | 'visitor' | 'swarm' | 'wall' | 'trail'
 /** The side of the nebulas its habitat lies in (§3.4). */
 export type SpriteSide = 'pale' | 'blue' | 'red'
 
 /** Family and side as small numbers, for the per-frame arrays: index into these. */
-export const FAMILIES: readonly SpriteFamily[] = ['drifter', 'nebula', 'core']
+export const FAMILIES: readonly SpriteFamily[] = ['drifter', 'nebula', 'core', 'visitor', 'swarm', 'wall', 'trail']
 export const SIDES: readonly SpriteSide[] = ['pale', 'blue', 'red']
+
+/** Hash domain of a landfall swarm's genome (§3.10). */
+export const SWARM_DOMAIN = enc.encode('CYBERSPACE_SPRITE_LANDFALL_DRAFT')
+/**
+ * A landfall swarm's class (§3.10): not a range it wanders, since it stays on its landfall, but the size of the space it
+ * fills and is seen across. Between the residents' and the travellers', a class nobody else has.
+ */
+export const SWARM_CLASS = 7
+/** How many blocks below the clock are looked through for the newest landfall: at even odds, 2^-48 that none is. */
+export const SWARM_LOOK_BACK = 48
+/** How far off a landfall swarm is within sight, on every axis, gibsons (§3.10): 16 chunks. */
+export const SWARM_SIGHT = 512
+
+/** Hash domain of a wall patch's roll and genome, and of a block's point for its dweller (§3.11). */
+export const WALL_DOMAIN = enc.encode('CYBERSPACE_SPRITE_WALL_DRAFT')
+/** The lowest wall a dweller lives on: one that stands at a multiple of 2^PATCH_BITS (§3.11). */
+export const WALL_MIN_HEIGHT = 8
+/** A wall patch is 2^PATCH_BITS gibsons on a side: 128, 4 chunks (§3.11). */
+export const PATCH_BITS = WALL_MIN_HEIGHT - 1
+/** How rare dwellers are: a patch holds one with odds 2^-W_ODDS_SHIFT, about one in 5,500 chunks of space (§3.11). */
+export const W_ODDS_SHIFT = 8
+/** A wall dweller's class (§3.11): a class nobody else has, for the size it is seen across. Its wall's height is its own. */
+export const WALL_CLASS = 6
+/** How far off a wall dweller is within sight, on every axis, gibsons (§3.11): spread on its wall, it is seen from further than a resident. */
+export const WALL_SIGHT = 256
+
+/**
+ * Trail followers (§3.12, local detail): drawn from the public hops a device holds, so two devices that have heard of
+ * different hops can see different ones. Hash domain of a follower's genome, from its hop's event id.
+ */
+export const TRAIL_DOMAIN = enc.encode('CYBERSPACE_SPRITE_TRAIL_LOCAL')
+/** A trail follower's class: one nobody else has, for its size and how far off it is seen. */
+export const TRAIL_CLASS = 9
+/** Hops this long ago or newer make trails: a day. */
+export const TRAIL_DAY_S = 24 * 60 * 60
+/** The longest leg a follower follows, as a power of two gibsons: longer travel (a hyperjump's) leaves no trail here. */
+export const TRAIL_LEG_BITS = 20
+/**
+ * A busy route: a chunk of 2^TRAIL_CHUNK_BITS gibsons where TRAIL_BUSY or more held hops land in a day, by
+ * TRAIL_PEOPLE or more different people, none of them you (owner, 2026-12-25: one person travelling alone, you or
+ * anyone, never makes a route stir).
+ */
+export const TRAIL_CHUNK_BITS = 10
+export const TRAIL_BUSY = 3
+export const TRAIL_PEOPLE = 2
+/** One hop in 2^TRAIL_ODDS_SHIFT on a stirring route has a follower. */
+export const TRAIL_ODDS_SHIFT = 2
+/** Hash domain of a busy route's roll for the day: one route in 2^TRAIL_ROUTE_ODDS_SHIFT stirs that day. */
+export const TRAIL_ROUTE_DOMAIN = enc.encode('CYBERSPACE_SPRITE_TRAIL_ROUTE_DAY')
+export const TRAIL_ROUTE_ODDS_SHIFT = 2
+/**
+ * Your own trail (owner, 2026-12-25: "on chance occasions"): now and then one Stirring follows hops you made this
+ * session. Time is cut into windows of TRAIL_OWN_WINDOW_S; a window in which you hopped rolls once from
+ * SHA256(TRAIL_OWN_DOMAIN || your key || "|" || the window), 1 in TRAIL_OWN_ODDS: about once in three hours of travel.
+ */
+export const TRAIL_OWN_DOMAIN = enc.encode('CYBERSPACE_SPRITE_TRAIL_OWN')
+export const TRAIL_OWN_WINDOW_S = 10 * 60
+export const TRAIL_OWN_ODDS = 18
+/** The most trail followers drawn near you at once. */
+export const TRAIL_NEAR_MAX = 1
+/** None is drawn whose crawl comes within this many gibsons of where you loaded in. */
+export const TRAIL_ARRIVAL_CLEAR = 128
+/** How far off a trail follower is within sight, gibsons, from anywhere on its leg. */
+export const TRAIL_SIGHT = 256
+/** The id the CODEX keeps for having seen a trail follower: they have no ids of their own. */
+export const TRAIL_SEEN_ID = 'trail'

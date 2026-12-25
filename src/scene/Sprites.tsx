@@ -41,16 +41,23 @@ import type { Camera, Fog, InstancedBufferAttribute, Mesh, PerspectiveCamera, Sh
 import type { Plane } from 'cyberspace-core'
 import { NEBULA_FOLLOW_MS, useViewWindow } from '../hooks/useViewWindow'
 import { reducedMotionNow } from '../lib/reducedMotion'
-import { noteMoving } from '../lib/worldClock'
+import { noteMoving, worldNow } from '../lib/worldClock'
 import { alignTo, stepFor, type Position, type ViewAxes } from '../lib/space'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
 import { offerSprite, spritesListed } from '../hud/spriteOffer'
+import { SWARM_CLASS, SWARM_SIGHT, TRAIL_CLASS, TRAIL_SEEN_ID, TRAIL_SIGHT, WALL_CLASS, WALL_SIGHT } from '../lib/sprites/constants'
+import { isTrailId } from '../lib/sprites/trailFollower'
+import { stirColourOf } from '../lib/sprites/stirring'
 import { CLASS_MAX, classReach, familyOf, spritesNear, T_CLASS_MAX, T_CLASS_MIN, travellerReach, viewWidth, type SpriteFrame, type SpriteView } from '../lib/sprites'
 import { useCyberspace } from '../store/useCyberspace'
 import { toolsRest } from '../store/followView'
 import { useComposerBufferType } from './composerBudget'
 import { QUAD } from './nebulaDraw'
 import { SpriteField, type FieldOut, type FieldSprite, type FieldView } from './sprites/spriteField'
+import { newBodyMeshes } from './sprites/bodyMeshes'
+import { SpriteReactions, type ReactStage } from './sprites/reactionInputs'
+import { shipFlight } from '../lib/ships/flight'
+import { useHyperspace } from '../store/useHyperspace'
 import { spriteTapTarget, type SpriteTapEvent } from './sprites/spriteTap'
 import { SpriteNotice } from './sprites/spriteNotice'
 import { noteDrawn } from './spriteNotices'
@@ -117,6 +124,10 @@ function travellersFrom(scaleExp: number): number {
 
 /** How far class n is looked for in a view, gibsons from the middle of its middle cell, and so what it fades out toward: a resident's classReach, a traveller's one distance. */
 export function reachOf(n: number, view: SpriteView): number {
+  // The landfall swarm is seen from SWARM_SIGHT whatever the zoom: one in all of cyberspace, met where it is.
+  if (n === SWARM_CLASS) return SWARM_SIGHT
+  if (n === WALL_CLASS) return WALL_SIGHT
+  if (n === TRAIL_CLASS) return TRAIL_SIGHT
   if (n >= T_CLASS_MIN) return travellerReach(view.width)
   return n <= CLASS_MAX ? classReach(n, view.width, view.range, view.near) : 0
 }
@@ -127,9 +138,21 @@ interface SpritesHook {
   source: ((view: SpriteView) => SpriteFrame) | null
   /** The comet tail on fast lights. */
   tails: boolean
+  /** The designed bodies (off: every sprite its lights, to time one against the other). */
+  bodies?: boolean
+  /** The wall clock, ms, in place of the world's (a check's own, to hold a Stirring's cells at a moment). */
+  wallMs?: () => number
+  /** How sprites react to you (off: drawn on the agreed path alone). With `source` set, off unless true. */
+  reactions?: boolean
+  /** Who follows you now, longest first. */
+  followers?: () => string[]
+  /** Where you were last read, in the frame's gibsons. */
+  me?: () => { x: number; y: number; z: number } | null
+  /** Stands in for you, your hops and your afterburner, so a check can show feeding, flying alongside and the scatter. */
+  stage?: ReactStage | null
   /** The buffer in use, so a check can time its draw alone. */
   rig: SpriteRig | null
-  stats: { state: string; count: number; sprites: number; lights: number; instances: number; tails: number; streaks: number; fading: number; simMs: number; frames: number; direct: boolean }
+  stats: { state: string; count: number; sprites: number; lights: number; instances: number; tails: number; streaks: number; fading: number; simMs: number; frames: number; direct: boolean; bodies?: number }
 }
 
 let hook: SpritesHook | null = null
@@ -149,12 +172,22 @@ function forceDirect(): boolean {
 
 /** The lights mesh rewrites its vertices every frame by design: they do not count as the view moving (lib/frameGate). */
 const AMBIENT = { ambientGeometry: true }
-const OPTIONS = { reduced: false, tails: true }
+const OPTIONS = { reduced: false, tails: true, sinceBlockS: 1e6, noBodies: false, wallMs: 0 }
+/** When the newest block last changed, performance seconds (the Corona's burst): long ago until one comes while the page is open. */
+let tipAt = -1e6
+let tipSeen: number | null = null
+const noteTip = (h: number | null): void => { if (h !== null && tipSeen !== null && h > tipSeen) tipAt = performance.now() / 1000; if (h !== null) tipSeen = h }
 const noRaycast = (): void => {}
 /** The engine's list the offer was last checked against, when it drew none. */
 const NONE: unknown = []
 const tapMain = (): boolean => useTerrain.getState().active
-const offerTapped = (s: FieldSprite): void => offerSprite({ id: s.id, family: familyOf(s.hardness), side: s.side, hardness: s.hardness, hue: s.hue })
+// A trail follower has no id of its own (lib/sprites/trailFollower.ts): its tap offers the kind's card.
+const offerTapped = (s: FieldSprite): void => {
+  const trail = isTrailId(s.id)
+  // A Stirring has no id of its own: its card is the kind's, in its colour, and says when it follows your own trail.
+  const stir = trail && s.digest ? { colour: stirColourOf(s.digest[30]).id, own: (s as { own?: boolean }).own === true } : undefined
+  offerSprite({ id: trail ? TRAIL_SEEN_ID : s.id, family: s.family ?? familyOf(s.hardness), kindId: s.kindId, side: s.side, hardness: s.hardness, hue: s.hue, ...(stir ? { stir } : {}) })
+}
 
 /** Whether the mouse was captured as the press now on the scene landed: GO lets it go at the press (hooks/useMouseLock.ts). */
 const pressCaptured = (): boolean => mouseLocked() || lockSwallowedPress()
@@ -208,6 +241,13 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
   useEffect(() => () => disposeSpriteRig(rig), [rig])
   useEffect(() => () => geometry.dispose(), [geometry])
   const field = useMemo(() => new SpriteField(), [])
+  const reactions = useMemo(() => new SpriteReactions(), [])
+  // The designed bodies, one mesh a design, drawn in the world at full resolution (sprites/bodyMeshes.ts).
+  const bodies = useMemo(() => newBodyMeshes(type), [type])
+  useEffect(() => () => bodies.dispose(), [bodies])
+  useEffect(() => { noteTip(useHyperspace.getState().tipHeight); return useHyperspace.subscribe((st) => noteTip(st.tipHeight)) }, [])
+  // The bodies' clock: still with reduced motion, where it stood.
+  const bodyClock = useRef(0)
   const notice = useMemo(() => new SpriteNotice(), [])
   const buffers = useMemo<FieldOut>(() => ({
     head: (geometry.getAttribute('aHead') as InstancedBufferAttribute).array as Float32Array,
@@ -216,8 +256,8 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
     seed: (geometry.getAttribute('aSeed') as InstancedBufferAttribute).array as Float32Array,
   }), [geometry])
   // The frame's view, rewritten in place.
-  const fv = useMemo<{ cell: number; axis: [number, number, number]; dir: [number, number, number]; matrix: ArrayLike<number>; eye: [number, number, number]; pxPerUnit: number; reach: Float64Array }>(
-    () => ({ cell: 1, axis: [0, 1, 2], dir: [1, 1, 1], matrix: [], eye: [0, 0, 0], pxPerUnit: 1, reach: new Float64Array(T_CLASS_MAX + 1) }), [])
+  const fv = useMemo<{ cell: number; axis: [number, number, number]; dir: [number, number, number]; matrix: ArrayLike<number>; eye: [number, number, number]; forward: [number, number, number]; pxPerUnit: number; reach: Float64Array }>(
+    () => ({ cell: 1, axis: [0, 1, 2], dir: [1, 1, 1], matrix: [], eye: [0, 0, 0], forward: [0, 0, -1], pxPerUnit: 1, reach: new Float64Array(T_CLASS_MAX + 1) }), [])
   // How far each class is looked for at this zoom: what its sprites fade out toward.
   useLayoutEffect(() => {
     for (let n = 0; n <= T_CLASS_MAX; n++) fv.reach[n] = view ? reachOf(n, view) : 0
@@ -294,7 +334,9 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
     const dt = last.current === null ? 0 : Math.min(0.25, Math.max(0, t - last.current))
     last.current = t
 
-    const frame = view ? (dev?.source ? dev.source(view) : spritesNear(view)) : null
+    // One wall clock for the engine's frame and the field's (a Stirring's cells, lib/sprites/stirring.ts).
+    const wallMs = dev?.wallMs ? dev.wallMs() : worldNow() * 1000
+    const frame = view ? (dev?.source ? dev.source(view) : spritesNear(view, wallMs)) : null
     // A new list from the engine (a new block, a new place, another zoom): an offered sprite no longer in it goes, and
     // so at a zoom where none is drawn, and when the engine's answer is that none is near. While the engine waits for
     // an answer the offer waits with it.
@@ -311,12 +353,24 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
       fv.matrix = mesh.matrixWorld.elements
       const e = cam.matrixWorld.elements
       fv.eye[0] = e[12]; fv.eye[1] = e[13]; fv.eye[2] = e[14]
+      // The way it looks: its -Z.
+      { const l = Math.hypot(e[8], e[9], e[10]) || 1; fv.forward[0] = -e[8] / l; fv.forward[1] = -e[9] / l; fv.forward[2] = -e[10] / l }
       // Device pixels a world unit covers at a depth of one: half the view's height over the tangent of half its angle.
       fv.pxPerUnit = state.size.height * state.viewport.dpr * 0.5 * cam.projectionMatrix.elements[5]
       OPTIONS.reduced = reducedMotionNow()
       OPTIONS.tails = dev ? dev.tails : true
-      n = field.fill(frame, fv as FieldView, t, dt, OPTIONS, buffers)
-      noteDrawn(notice, t, n, field, buffers, mesh, axes, state)
+      OPTIONS.noBodies = dev ? dev.bodies === false : false
+      OPTIONS.sinceBlockS = t - tipAt
+      OPTIONS.wallMs = wallMs
+      buffers.bodies = bodies.batches
+      // Drawn as you see them: each moved by how it reacts to you and those near (look only, DECK-0011 §6.1); the
+      // engine's frame, which cards, WATCH and sightings read, is never changed.
+      // A capture's own sprites (dev.source) are drawn on their path alone unless a check asks for reactions.
+      const drawnFrame = view && !OPTIONS.reduced && (dev ? (dev.source ? dev.reactions === true : dev.reactions !== false) : true)
+        ? reactions.step(frame, view.at, view.plane, fv, t, dt, t * 1000, shipFlight.burn, dev?.stage)
+        : frame
+      n = field.fill(drawnFrame, fv as FieldView, t, dt, OPTIONS, buffers)
+      noteDrawn(notice, t, n, field, buffers, mesh, axes, state, reactions.away)
     }
     if (n > 0 || geometry.instanceCount > 0) {
       const g = geometry.attributes as Record<string, InstancedBufferAttribute>
@@ -327,13 +381,23 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
       geometry.instanceCount = n
     }
     drawSpriteBuffer(rig, state.gl, state.camera, mesh, composite, n, state.scene.fog as Fog | null, floorRef.current)
+    if (n === 0) for (const b of bodies.batches.values()) b.n = 0
+    if (!OPTIONS.reduced) bodyClock.current += dt
+    const fog = state.scene.fog as Fog | null
+    bodies.update({
+      camera: state.camera, width: state.size.width * state.viewport.dpr, height: state.size.height * state.viewport.dpr, dpr: state.viewport.dpr,
+      pxPerUnit: fv.pxPerUnit, t: bodyClock.current, fog: fog && 'near' in fog ? { near: fog.near, far: fog.far } : null,
+    })
     if (dev) {
       const st = dev.stats
       st.state = frame ? frame.state : 'far'
       st.count = frame ? frame.count : 0
       st.sprites = n > 0 ? field.sprites : 0; st.lights = n > 0 ? field.lights : 0; st.instances = n; st.tails = n > 0 ? field.tails : 0; st.streaks = n > 0 ? field.streaks : 0; st.fading = n > 0 ? field.fading : 0
       st.direct = rig.direct
+      st.bodies = n > 0 ? field.bodies : 0
       dev.rig = rig
+      dev.followers = () => reactions.followers()
+      dev.me = () => reactions.lastMe()
       st.frames++
       st.simMs += performance.now() - t0
     }
@@ -346,6 +410,8 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
   }, [rig])
 
   return (
+    <>
+    <primitive object={bodies.group} />
     <group position={[right, up, out]}>
       {rig.floor && <mesh ref={floorRef} geometry={geometry} material={rig.floor} frustumCulled={false} renderOrder={SPRITE_ORDER - 0.01} visible={false} raycast={noRaycast} userData={AMBIENT} name="sprite-floor" />}
       <mesh ref={lightsRef} geometry={geometry} material={rig.lights} frustumCulled={false} renderOrder={SPRITE_ORDER} raycast={noRaycast} userData={AMBIENT} name="sprite-lights" />
@@ -353,5 +419,6 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
       {/* Never drawn, only raycast (R3F raycasts an object whatever its `visible`): the tap target of every light. */}
       <mesh name="sprite-tap" raycast={target.raycast} onClick={tap} visible={false} frustumCulled={false} userData={target.userData} />
     </group>
+    </>
   )
 }

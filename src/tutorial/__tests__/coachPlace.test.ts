@@ -7,7 +7,9 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { clearOf, coachBox, overlaps, placeCoach, scrolled, type Box, type CoachPlaceInput } from '../coachPlace'
+import { readFileSync } from 'node:fs'
+import { clearOf, coachBox, MENU_UNDER_CARD, overlaps, placeCoach, pointsIntoMenu, scrolled, type Box, type CoachPlaceInput } from '../coachPlace'
+import { TUTORIAL_SCRIPT } from '../script'
 
 const GAP = 8
 const LOTS = 5000
@@ -35,6 +37,23 @@ function clear(i: CoachPlaceInput): void {
   expect(moved.top, why).toBeGreaterThanOrEqual(0)
   expect(moved.top, why).toBeLessThan(i.viewportHeight)
 }
+
+describe('a phone with the menu open (2026-12-22: the card lay on TV)', () => {
+  it('the steps about the menu keep their card open: these five and no other', () => {
+    expect(TUTORIAL_SCRIPT.steps.filter(pointsIntoMenu).map((s) => s.id).sort()).toEqual(['agents', 'earth-board', 'earth-ride', 'friend', 'inventory'])
+  })
+  it('the card there is at the foot even where the top would do, and the panel is scrolled clear of it', () => {
+    const under = { ...phone(box(400, 120)), foot: true }
+    expect(placeCoach({ ...under, foot: false }).side).toBe('top')
+    expect(placeCoach(under).side).toBe('bottom')
+    clear(under)
+    clear({ ...phone(box(700, 90)), foot: true })
+  })
+  it('the stylesheet narrows the menu for the same screens', () => {
+    const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')
+    expect(css).toContain(`@media ${MENU_UNDER_CARD} {\n  .hud--menu { top: var(--menu-top, 0px); bottom: var(--menu-foot, 0px); }`)
+  })
+})
 
 describe('placeCoach', () => {
   it('stays at the top, unscrolled, when the panel is in view below it (ITEMS under IDENTITY on a phone)', () => {

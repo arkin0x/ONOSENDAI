@@ -30,6 +30,7 @@ import { walkLookSphereBy } from '../lib/walkLook'
 import { OrbitSphere } from './ui/OrbitSphere'
 import { backToLatest, useMainHistory } from '../store/mainHistory'
 import { useFollowView } from '../store/followView'
+import { useRideFrom, useRideScreen } from '../store/rideScreen'
 import { useFingerInput } from '../hooks/useFingerInput'
 
 /** A turn of the ball: in MAIN's history it first comes back to the latest (store/mainHistory.ts), then turns as ever. */
@@ -47,6 +48,10 @@ export function WalkLookSphere(): JSX.Element | null {
   // Behind you in VIEW a finger's drag on the scene is the way out (store/followView.ts), so LOOK is always there to turn with.
   const behind = useFollowView((s) => s.on)
   const finger = useFingerInput()
+  // Mid-ride it stands at rest in its place, as the rest of GO's controls (hud/RideDock.tsx).
+  const resting = useRideScreen() === 'home'
+  const rideBehind = useRideFrom((s) => s.from !== 'go')
+  if (resting && (on || (rideBehind && finger)) && padOpen) return <OrbitSphere className="walklook is-riding" square onTurn={() => {}} label="LOOK" title="" ariaLabel="Look around" />
   if (!walking || !(on || (behind && finger)) || !padOpen) return null
   return (
     <OrbitSphere

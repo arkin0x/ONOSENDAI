@@ -57,6 +57,12 @@ export interface EyeFrame {
   forward: { x: number; y: number; z: number }
   /** Up for the walker, against gravity: a face it stands in holds an eye below it. */
   up: AxisDirection
+  /**
+   * The turn gravity wells give the picture at the end of the frame (wellRoll.ts wellTurn), or none: the walls and a
+   * stair's trail are asked of the eye as it is drawn then, and the answer given back as it is before the turn. On the
+   * underside of a ball the eye was asked about on the wrong side of the ground, and drawn under it.
+   */
+  turn?: Quaternion | null
   /** Whether to ask the walls: in WALK. Gliding out, the last answer stands. */
   walls: boolean
   /** Fluid WALK, and the step WALK at a gibson's zoom: the walker is drawn standing on the surface, between gibsons (store/walkFluid.ts groundFluid, stepFloor), and reached the way it stands there (eyeReach `stand`): the most the ground climbs, in gibsons. */
@@ -82,6 +88,7 @@ export class WalkEyeRig {
   /** What the walls do to the eye, render cells: where eyePlace put it less where it was asked about. Zero in the open. */
   private readonly fix = new Vector3()
   private readonly lower = new Vector3()
+  private readonly back = new Quaternion()
   /** The last answer's gibson and eye (cyberspace gibsons), or null before one this WALK: a shard still being built keeps the answer only for about the same eye. */
   private answered: { cell: string; off: [number, number, number] } | null = null
   private pending = { pending: false }
@@ -96,6 +103,7 @@ export class WalkEyeRig {
     out.applyQuaternion(this.body)
     // Where the eye leads the walker, for fluid WALK's walls (lib/walkEye.ts walkEyeLead): before the stair's trail and the walls move it.
     this.lead(f, out)
+    if (f.turn) out.applyQuaternion(f.turn)
     // A stair's trail (walkRise): down along its up, never nearer the feet's height than EYE_ROOM.
     if (f.rise && f.rise.offset < 0) {
       const r = renderDirection(f.axes, f.rise.axis)
@@ -104,7 +112,8 @@ export class WalkEyeRig {
       out.addScaledVector(this.lower, Math.max(f.rise.offset / 2 ** f.scaleExp, -Math.max(0, above - EYE_ROOM)))
     }
     if (f.walls) this.ask(f, out)
-    return out.add(this.fix)
+    out.add(this.fix)
+    return f.turn ? out.applyQuaternion(this.back.copy(f.turn).invert()) : out
   }
 
   /** The eye's offset `eye` (render cells, turned with the body) as walkEyeLead: cyberspace gibsons, valid only while walking. */
@@ -143,11 +152,13 @@ export class WalkEyeRig {
     // Render cells to cyberspace gibsons: the view's axes, the zoom.
     const lead = csDirection(f.axes, [f.lead[0], f.lead[1], f.lead[2]]).map((v) => v * g) as [number, number, number]
     const off = csDirection(f.axes, [eye.x, eye.y, eye.z]).map((v) => v * g) as [number, number, number]
+    // The walker's own up where gravity wells turned it.
+    const lean = f.turn ? csDirection(f.axes, this.lower.set(0, 1, 0).applyQuaternion(f.turn).toArray()) : null
     const step = EYE_ROOM * g * KEY_STEP
     const q = (v: number): number => Math.round(v / step)
     const key = `${cell}|${f.scaleExp}|${f.up.axis}${f.up.dir}|${f.stand ?? ''}|${lead.map(q).join(',')}|${off.map(q).join(',')}`
     if (key === this.askKey) return
-    const p = eyePlace(c, lead, off, EYE_ROOM * g, this.items, f.up, this.pending, f.stand ?? false, this.place)
+    const p = eyePlace(c, lead, off, EYE_ROOM * g, this.items, f.up, this.pending, f.stand ?? false, this.place, lean)
     // A shard still being built is asked about again next frame; until then
     // the last answer stands while the eye is about where it was asked (the
     // same gibson, within EYE_ROOM): the camera is not dropped to the

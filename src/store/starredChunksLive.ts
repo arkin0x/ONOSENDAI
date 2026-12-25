@@ -22,7 +22,7 @@ import { useCyberspace, ownStand } from './useCyberspace'
 import { tutorialRunFor } from './useTutorial'
 import { useToast } from './useToast'
 import { terrainSession } from './useTerrain'
-import { cardFor } from '../terrain/surveyCard'
+import { cardFor } from '../terrain/surveyCardState'
 import { chunkName, snapshotOf } from '../lib/terrain/starredChunk'
 import { chunkKey } from '../lib/terrain/coords'
 import {

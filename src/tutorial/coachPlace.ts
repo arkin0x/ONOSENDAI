@@ -11,6 +11,12 @@
  * scrolls and draws.
  */
 
+/** Where the menu is one column over the whole screen, a phone upright or on its side (styles.css .hud, the same width): the card would lie on it. */
+export const MENU_UNDER_CARD = '(max-width: 1100px)'
+
+/** Whether a step points at something in the menu: its card stays open beside the menu, as its words are about it. */
+export const pointsIntoMenu = (step: { scene?: { highlight?: string } } | undefined): boolean => /\[data-panel-id=/.test(step?.scene?.highlight ?? '')
+
 /** A box on screen, in CSS pixels from the viewport's top left. */
 export interface Box { top: number; bottom: number; left: number; right: number }
 
@@ -34,6 +40,8 @@ export interface CoachPlaceInput {
   /** How far the panel's scroller can still scroll up (its scrollTop) and down; 0 for both when nothing scrolls it. */
   canScrollUp: number
   canScrollDown: number
+  /** At the foot whatever the top would do (over a phone's open menu: the card keeps one place there). */
+  foot?: boolean
 }
 
 export interface CoachPlacement {
@@ -84,6 +92,7 @@ export function placeCoach(i: CoachPlaceInput): CoachPlacement {
     else if (i.target.bottom > room.to) want = i.target.bottom - room.to
     return Math.round(Math.max(-i.canScrollUp, Math.min(i.canScrollDown, want)))
   }
+  if (i.foot) return { side: 'bottom', scroll: scrollFor('bottom') }
   const top = scrollFor('top')
   if (clearOf('top', top, i)) return { side: 'top', scroll: top }
   const bottom = scrollFor('bottom')

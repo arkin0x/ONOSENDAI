@@ -124,13 +124,23 @@ function cubeOf(size: number, baked: Uint16Array<ArrayBuffer>[]): CubeTexture {
   return cube
 }
 
+/** The three blurs' faces, in SKY_LEVELS' order. */
+export type SkyFaces = Uint16Array<ArrayBuffer>[][]
+/** Once worked out they are kept, though the maps come and go: under a megabyte, against a third of a second on a phone. */
+let known: SkyFaces | null = null
+export const skyKnown = (): boolean => known !== null
+/** The faces, worked out elsewhere (lib/ships/ready.ts). */
+export function giveSky(faces: SkyFaces): void { known ??= faces }
+export const bakeSkyLevels = (): SkyFaces => SKY_LEVELS.map(([size, blur]) => bakeSkyFaces(size, blur))
+
 let held: { maps: CubeTexture[]; users: number } | null = null
 
 /** All three maps, a row at a time. */
 function* bakeAll(): Generator<void, CubeTexture[]> {
-  const maps: CubeTexture[] = []
-  for (const [size, blur] of SKY_LEVELS) maps.push(cubeOf(size, yield* bakeRows(size, blur)))
-  return maps
+  const faces: SkyFaces = []
+  if (!known) for (const [size, blur] of SKY_LEVELS) faces.push(yield* bakeRows(size, blur))
+  known ??= faces
+  return known.map((f, i) => cubeOf(SKY_LEVELS[i][0], f))
 }
 let baking: Generator<void, CubeTexture[]> | null = null
 

@@ -1,6 +1,6 @@
 /**
  * salvageUnlock.test.ts: Salvage's three blueprints come one at a time (owner, 2026-12-21): I with the Compiler made,
- * II after 256 salvaged blocks picked up, III after 16 rooms salvaged in. Until a tier's card is held nothing on
+ * II after 10,000 salvaged blocks picked up (owner, 2026-12-25; 256 before), III after 16 rooms salvaged in. Until a tier's card is held nothing on
  * screen names it: no warning, no preview word, no question's words.
  */
 
@@ -57,7 +57,8 @@ describe('the three blueprints, one at a time', () => {
     expect(await check(Object.fromEntries(Array.from({ length: 254 }, (_, i) => [i + 1, 9])))).toEqual([])
   })
 
-  it('I when the Compiler is made, II at 256 blocks and not at 255, III at 16 rooms and not at 15', async () => {
+  it('I when the Compiler is made, II at 10,000 blocks and not at 9,999, III at 16 rooms and not at 15', async () => {
+    expect(CELLS_NEEDED).toBe(10_000)
     inv = noteInventory(me, inv, withCompiler(inv))
     expect(await check()).toEqual([SALVAGE_CARD_IDS[1]])
     expect(await check()).toEqual([SALVAGE_CARD_IDS[1]])

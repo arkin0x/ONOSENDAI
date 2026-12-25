@@ -560,6 +560,39 @@ describe('two tabs', () => {
     expect(after.held() - before).toBe(48)
   }, 60_000)
 
+  it('both reach for the same salvaged ground: each block counts once toward the next recipe, also after a reload', async () => {
+    const { salvagedCells } = await import('../../terrain/quarry')
+    const one = await tab()
+    one.fit(3)
+    one.stand(-26)
+    // Natural ground, well inside.
+    const w = one.field().world
+    let at: [number, number, number] | null = null
+    for (let y = 2; y < 24 && !at; y++) for (let z = 6; z < 26 && !at; z++) for (let x = 6; x < 26 && !at; x++) {
+      let all = true
+      for (let d = -1; d <= 1 && all; d++) all = w.naturalCs(x + d, y, z) && w.naturalCs(x, y + d, z) && w.naturalCs(x, y, z + d)
+      if (all) at = [x, y, z]
+    }
+    expect(at).not.toBeNull()
+    await one.strike(at!, false)
+    const n = one.drops().flatMap(salvagedCells).length
+    expect(n).toBeGreaterThan(3)
+    await settle()
+    const two = await tab(A, { ...HEAD, x: HEAD.x - 26n })
+    await vi.waitFor(() => expect(two.drops().flatMap(salvagedCells)).toHaveLength(n), { timeout: 3000 })
+    one.Q().collectDrops(one.drops().slice(0, Math.ceil(one.drops().length / 2)))
+    two.Q().collectDrops([...two.drops()])
+    await settle(200)
+    one.Q().collectDrops([...one.drops()])
+    await settle(300)
+    const progress = async () => (await import('../salvage')).salvageProgress((await import('../../../store/inventorySync')).inventoryRecordFor(A)).cells
+    expect(await progress()).toBe(n)
+    const after = await tab(A, { ...HEAD, x: HEAD.x - 26n })
+    await settle()
+    expect(after.drops()).toEqual([])
+    expect(await progress()).toBe(n)
+  }, 60_000)
+
   it('one joins blocks to a drop the other is holding: the pickup carries what is there', async () => {
     const one = await tab()
     one.fit(3)

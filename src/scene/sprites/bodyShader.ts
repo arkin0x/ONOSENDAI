@@ -140,7 +140,17 @@ void main() {
 }
 `
 
+/** The alpha a body's under-pass raises the frame's to in a float frame: above nothing (no shard face's tag), under the bloom's 0.0005 (nebulaDraw BLOOM_BLIND_ALPHA). */
+export const BODY_UNDER_ALPHA = 0.0002
+
 export const BODY_FRAG = /* glsl */ `
+#if defined(BODY_UNDER) && defined(BODY_NO_MARK)
+uniform vec3 uFloor;
+uniform vec3 uFloorEdge;
+uniform vec2 uRes;
+vec3 toSrgb(vec3 v) { return mix(v * 12.92, 1.055 * pow(max(v, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, v)); }
+vec3 toLinear(vec3 v) { return mix(v / 12.92, pow((max(v, vec3(0.0)) + 0.055) / 1.055, vec3(2.4)), step(0.04045, v)); }
+#endif
 varying vec4 vE;
 varying vec3 vCol;
 varying float vKind;
@@ -175,7 +185,15 @@ void main() {
   float m = max(lit.r, max(lit.g, lit.b));
   // A max of a channel that is not a number may hand back the other; the sum of all three never passes this.
   if (!(m > 0.0004) || !(lit.r + lit.g + lit.b < 200.0)) discard;
-#ifdef BODY_NO_MARK
+#if defined(BODY_UNDER) && defined(BODY_NO_MARK)
+  // Under the body in an 8-bit frame: the page's own colour (the lights' SPRITE_FLOOR), laid by the larger of the two.
+  vec2 mid = uRes * 0.5;
+  float f = clamp(length(gl_FragCoord.xy - mid) / max(length(mid), 1.0), 0.0, 1.0);
+  gl_FragColor = vec4(toLinear(mix(toSrgb(uFloor), toSrgb(uFloorEdge), f)), 0.0);
+#elif defined(BODY_UNDER)
+  // Under the body in a float frame: the alpha raised to the bloom-blind mark, never lowered (its colour is untouched).
+  gl_FragColor = vec4(0.0, 0.0, 0.0, ${BODY_UNDER_ALPHA});
+#elif defined(BODY_NO_MARK)
   gl_FragColor = vec4(lit, 0.0);
 #else
   // A core takes a share of the game's bloom (hudGlow.ts bloomPart: an alpha from -3 to -2); the rest leaves the alpha behind it.

@@ -5,12 +5,12 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { HalfFloatType, MinEquation, ShaderMaterial, UnsignedByteType, type Mesh } from 'three'
+import { HalfFloatType, MaxEquation, MinEquation, ShaderMaterial, UnsignedByteType, ZeroFactor, type Mesh } from 'three'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { BODIES, bodyTone, GOLD } from '../bodies'
 import { BODY_DESIGNS, bodyTemplate, KNOT_SEGS } from '../bodyDesigns'
 import { newBodyMeshes } from '../bodyMeshes'
-import { BODY_BLIND, BODY_FRAG, BODY_VERT_HEAD, BODY_VERT_MAIN } from '../bodyShader'
+import { BODY_BLIND, BODY_UNDER_ALPHA, BODY_FRAG, BODY_VERT_HEAD, BODY_VERT_MAIN } from '../bodyShader'
 import { LAMP_CELLS, LAMP_FRAMES, LAMP_W, lampFrames, lampRung, lampSize } from '../lampFrames'
 import { LIFE_H, LIFE_W, lifeShip, lifeTexture } from '../lifeShips'
 import { BODY_CAP, BODY_MIN_PX, newBodyBatches, SpriteField, type FieldFrame, type FieldSprite, type FieldView } from '../spriteField'
@@ -70,12 +70,47 @@ describe('the cast', () => {
     const float = newBodyMeshes(HalfFloatType), bytes = newBodyMeshes(UnsignedByteType)
     try {
       for (const [meshes, min] of [[float, true], [bytes, false]] as const) {
-        const mats = (meshes.group.children as Mesh[]).map((m) => m.material as ShaderMaterial)
-        expect(mats.length).toBe(Object.keys(BODY_DESIGNS).length)
-        for (const mat of mats) {
+        const all = meshes.group.children as Mesh[]
+        const own = all.filter((m) => !m.name.includes('under')).map((m) => m.material as ShaderMaterial)
+        expect(own.length).toBe(Object.keys(BODY_DESIGNS).length)
+        for (const mat of own) {
           expect(mat.blendEquationAlpha === MinEquation).toBe(min)
           expect('BODY_NO_MARK' in mat.defines).toBe(!min)
         }
+      }
+    } finally {
+      float.dispose()
+      bytes.dispose()
+    }
+  })
+
+  it('a body\'s faint light never leaves colour with no alpha over the empty sky (a black patch): an under-pass goes first', () => {
+    // In a float frame the alpha under a body is raised to the bloom-blind mark (the larger wins, the colour untouched);
+    // in an 8-bit one the page's colour is laid under it (the larger wins, the alpha untouched). Before every body.
+    expect(BODY_UNDER_ALPHA).toBeGreaterThan(0)
+    expect(BODY_UNDER_ALPHA).toBeLessThan(0.0005)
+    expect(BODY_FRAG).toContain('#elif defined(BODY_UNDER)')
+    const float = newBodyMeshes(HalfFloatType), bytes = newBodyMeshes(UnsignedByteType)
+    try {
+      for (const [meshes, isFloat] of [[float, true], [bytes, false]] as const) {
+        const all = meshes.group.children as Mesh[]
+        const unders = all.filter((m) => m.name.includes('under'))
+        expect(unders.length).toBe(Object.keys(BODY_DESIGNS).length)
+        const own = all.filter((m) => !m.name.includes('under'))
+        for (const u of unders) {
+          const mat = u.material as ShaderMaterial
+          expect('BODY_UNDER' in mat.defines).toBe(true)
+          expect(u.renderOrder).toBeLessThan(Math.min(...own.map((m) => m.renderOrder)))
+          if (isFloat) {
+            expect(mat.blendEquationAlpha).toBe(MaxEquation)
+            expect(mat.blendSrc).toBe(ZeroFactor)
+          } else {
+            expect(mat.blendEquation).toBe(MaxEquation)
+            expect(mat.blendSrcAlpha).toBe(ZeroFactor)
+          }
+        }
+        // One geometry for the pair: the under-pass draws exactly the body's footprint.
+        for (const u of unders) expect(own.some((m) => m.geometry === u.geometry)).toBe(true)
       }
     } finally {
       float.dispose()

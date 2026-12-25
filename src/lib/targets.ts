@@ -39,6 +39,13 @@ export interface CyberTarget {
    * thin line with sparks that stands for its plume when the plume is out of reach (lib/flare/flareView.ts).
    */
   flare?: { pubkey: string; plane: number; color: string; line: boolean; onTarget?: boolean }
+  /** Whose marker this is when its id is not their pubkey: the tag left where a proven break took them from. */
+  pubkey?: string
+  /**
+   * A proven break's move (store/usePresence.ts `fading`, Person `verdictAt`): the marker fades out where they were
+   * and in at their spawn with the avatar (scene/verdictFade.ts verdictFadeAt), never snapping ahead of it.
+   */
+  fade?: { mode: 'out' | 'in'; at: number }
 }
 
 /**
@@ -51,7 +58,7 @@ export interface CyberTarget {
 export function withoutHidden(targets: CyberTarget[], hidden: (pubkey: string) => boolean, any = true): CyberTarget[] {
   // A flare's marker stands for its lighter as a presence marker does: hidden with them (review of #1250). One on a
   // target's own marker is the target's, and stays.
-  const standIn = (t: CyberTarget): string | null => (t.presence ? t.id : t.flare && !t.flare.onTarget ? t.flare.pubkey : null)
+  const standIn = (t: CyberTarget): string | null => (t.presence ? t.pubkey ?? t.id : t.flare && !t.flare.onTarget ? t.flare.pubkey : null)
   return any ? targets.filter((t) => { const pk = standIn(t); return pk === null || !hidden(pk) }) : targets
 }
 

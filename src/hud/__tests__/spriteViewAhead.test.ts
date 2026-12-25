@@ -1,6 +1,6 @@
 /**
- * spriteViewAhead.test.ts - VIEW SPRITE goes to where the sprite will be a moment after the press, so a fast traveller
- * is arriving as the view opens and not leaving (hud/SpriteModal.tsx viewSpriteAt).
+ * spriteViewAhead.test.ts - VIEW SPRITE goes to where the sprite will be one step of the following after the press
+ * (hud/SpriteModal.tsx viewSpriteAt), and the following keeps the view on it from there (store/spriteFollow.ts).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -12,15 +12,15 @@ vi.mock('../../lib/sprites', async (orig) => ({
 }))
 
 import { viewSpriteAt } from '../SpriteModal'
+import { FOLLOW_STEP_MS } from '../../store/spriteFollow'
 
 const SHOWN = { x: 5n, y: 0n, z: 0n }
 afterEach(() => { at.known = () => true })
 
 describe('VIEW SPRITE', () => {
-  it('goes one to two seconds ahead of the press', () => {
+  it('goes one step of the following ahead of the press, not seconds', () => {
     const lead = Number(viewSpriteAt('x', SHOWN, 100_000).x) - 1800
-    expect(lead).toBeGreaterThanOrEqual(18)
-    expect(lead).toBeLessThanOrEqual(36)
+    expect(lead).toBe(Math.floor((FOLLOW_STEP_MS * 18) / 1000))
   })
 
   it('to where it is now when that is not known, and to the card\'s own place when neither is', () => {

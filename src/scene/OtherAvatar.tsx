@@ -118,13 +118,20 @@ interface Props {
    * it each frame. Left out everywhere else.
    */
   rise?: { apply: (p: Vector3) => void }
+  /** How much of them is drawn, 0 to 1: a proven break's move fades them out and in (scene/verdictFade.ts). */
+  fade?: number
+  /**
+   * The key it is registered under as a drawn avatar (lib/targets drawnAvatars), so its HUD marker hangs under it:
+   * their pubkey, or for the fading copy left where they were, that marker's own id (`fading:<pubkey>`).
+   */
+  registerAs?: string
 }
 
 
 /** A worn shape's name is measured from its origin, its feet (lib/avatarNameLabel.ts). */
 const ORIGIN: [number, number, number] = [0, 0, 0]
 
-export function OtherAvatar({ pubkey, color, center, position, movedAt = null, movedKind = null, glideCapMs, place, turn, spawned = false, label, labelOpacity, tappable = true, size, keepShape = false, labelPx = 11, scaleExp, rise }: Props): JSX.Element {
+export function OtherAvatar({ pubkey, color, center, position, movedAt = null, movedKind = null, glideCapMs, place, turn, spawned = false, label, labelOpacity, tappable = true, size, keepShape = false, labelPx = 11, scaleExp, rise, fade = 1, registerAs }: Props): JSX.Element {
   const drawn = useRef<Group>(null)
   const placed = useRef<Group>(null)
   const lerp = useRef(new AvatarLerp())
@@ -238,12 +245,13 @@ export function OtherAvatar({ pubkey, color, center, position, movedAt = null, m
   // the origin or at a stale center between a render and the next frame.
   useLayoutEffect(apply)
   useFrame(apply)
+  const key = registerAs ?? pubkey
   useEffect(() => {
     const g = drawn.current
     if (!g) return
-    drawnAvatars[pubkey] = g
-    return () => { if (drawnAvatars[pubkey] === g) delete drawnAvatars[pubkey] }
-  }, [pubkey])
+    drawnAvatars[key] = g
+    return () => { if (drawnAvatars[key] === g) delete drawnAvatars[key] }
+  }, [key])
   // The heading to face, worked out again only when what it comes from
   // changes: a move seen, a new turn from the caller, a new face, a view turn.
   // The first heading, a view turn or a new facing mode (their shape loading)
@@ -272,11 +280,11 @@ export function OtherAvatar({ pubkey, color, center, position, movedAt = null, m
   return (
     <group ref={placed}>
       <group ref={drawn}>
-        <AvatarShape pubkey={pubkey} color={color} keepShape={keepShape} dim={dim} />
+        <AvatarShape pubkey={pubkey} color={color} keepShape={keepShape} dim={dim} fade={fade} />
       </group>
-      {tappable && <TapTarget measure={drawn} occluder={occluder} onTap={() => usePersonCard.getState().open(pubkey)} />}
+      {tappable && fade > 0 && <TapTarget measure={drawn} occluder={occluder} onTap={() => usePersonCard.getState().open(pubkey)} />}
       {/* Keyed by which rule places it: WorldLabel lifts its text itself under `clear` and leaves it lifted when `clear` goes. */}
-      <WorldLabel key={nameClear ? 'shape' : 'marker'} text={label} color={color} at={nameClear ? ORIGIN : [0, tv ? NAME_OVER_MARKER : NAME_OVER_MARKER - restShift(lift, REST_FLOOR, zoom), 0]} clear={nameClear} align="center" px={labelPx} opacity={labelOpacity} />
+      <WorldLabel key={nameClear ? 'shape' : 'marker'} text={label} color={color} at={nameClear ? ORIGIN : [0, tv ? NAME_OVER_MARKER : NAME_OVER_MARKER - restShift(lift, REST_FLOOR, zoom), 0]} clear={nameClear} align="center" px={labelPx} opacity={(labelOpacity ?? 1) * fade} />
     </group>
   )
 }

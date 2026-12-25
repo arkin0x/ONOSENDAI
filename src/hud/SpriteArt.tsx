@@ -97,7 +97,8 @@ export function SpriteArt({ sprite: s, watched = false }: { sprite: Sprite | Gon
         {still ? <img className="codex-sprite__body" src={still} width="58" height="58" alt="" aria-hidden /> : <svg viewBox={`0 0 ${BOX} ${BOX}`} width="58" height="58" aria-hidden>
           {lightsOf(s).map((l, i) => (
             <g key={i}>
-              <circle className="codex-sprite__halo" cx={l.x} cy={l.y} r={l.r * 3.4} />
+              {/* A Stirring's lights are small dots, each on its own gibson: a tighter halo, so they stay apart. */}
+              <circle className="codex-sprite__halo" cx={l.x} cy={l.y} r={l.r * (s.kind === 'trail' ? 2.2 : 3.4)} />
               <circle className="codex-sprite__light" cx={l.x} cy={l.y} r={l.r} />
             </g>
           ))}

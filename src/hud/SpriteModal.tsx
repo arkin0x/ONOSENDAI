@@ -57,6 +57,7 @@ import { useCyberspace } from '../store/useCyberspace'
 import { useTerrain } from '../store/useTerrain'
 import { CopyValue } from './ui/CopyValue'
 import { ModalClose } from './ui/ModalClose'
+import { SpriteArt } from './SpriteArt'
 import { distanceWords, gibsonsWords, sinceWords, spriteCss, spriteCssOf, spriteSideName, travelWords } from './spriteLook'
 import { closeSpriteCard, useSpriteCard } from './spriteOffer'
 
@@ -328,7 +329,7 @@ export function GoneSpriteCardView({ sprite: g, mark, onClose, onUnwatch }: { sp
       <div className="modal__card spritecard is-gone chamfered" style={{ '--sprite': spriteCss(g.side, g.hardness, g.hue) } as CSSProperties} onPointerDown={(e) => e.stopPropagation()}>
         <div className="spritecard__scroll">
           <div className="spritecard__head">
-            <span className="spritedot spritedot--big" aria-hidden />
+            <span className="spritecard__pic"><SpriteArt sprite={g} /></span>
             <div className="spritecard__titles">
               <span className="spritecard__badge">SPRITE, GONE</span>
               <h2 className="spritecard__name">{name}</h2>
@@ -369,7 +370,7 @@ export function TrailCardView({ onClose }: { onClose: () => void }): JSX.Element
       <div className="modal__card spritecard chamfered" style={{ '--sprite': spriteCssOf(s) } as CSSProperties} onPointerDown={(e) => e.stopPropagation()}>
         <div className="spritecard__scroll">
           <div className="spritecard__head">
-            <span className="spritedot spritedot--big" aria-hidden />
+            <span className="spritecard__pic"><SpriteArt sprite={s} /></span>
             <div className="spritecard__titles">
               <span className="spritecard__badge">SPRITE</span>
               <h2 className="spritecard__name">{name}</h2>
@@ -398,7 +399,7 @@ export function SpriteCardView({ detail: d, yourPlane, onClose, onView, onRoute,
       <div className="modal__card spritecard chamfered" style={{ '--sprite': colour } as CSSProperties} onPointerDown={(e) => e.stopPropagation()}>
         <div className="spritecard__scroll">
           <div className="spritecard__head">
-            <span className="spritedot spritedot--big" aria-hidden />
+            <span className="spritecard__pic"><SpriteArt sprite={d.sprite} /></span>
             <div className="spritecard__titles">
               <span className="spritecard__badge">SPRITE</span>
               <h2 className="spritecard__name">{d.name}</h2>

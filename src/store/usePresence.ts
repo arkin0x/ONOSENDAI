@@ -68,7 +68,7 @@ import { useChat } from './useChat'
 import { chime } from '../lib/chime'
 import { useMutes } from './useMutes'
 import { startViewPresence, stopViewPresence } from './viewPresence'
-import { headCheck, headCheckState, type HeadAnswer, type HeadVerdict } from '../lib/headCheck'
+import { headCheck, headCheckState, onHeadQueueIdle, type HeadAnswer, type HeadVerdict } from '../lib/headCheck'
 
 export interface Person {
   pubkey: string
@@ -371,6 +371,8 @@ export const HEAD_RETRY_MS: readonly number[] = [5_000, 30_000, 120_000]
 /** Per person, the check of their newest action still without a verdict: its timers and how often it was asked. */
 const headWaits = new Map<string, {
   id: string
+  /** The action itself, to ask about again. */
+  ev: NostrEvent
   fallback: ReturnType<typeof setTimeout> | null
   retry: ReturnType<typeof setTimeout> | null
   tries: number
@@ -421,6 +423,7 @@ function checkHead(pubkey: string, ev: NostrEvent): void {
     const gen = generation
     headWaits.set(pubkey, {
       id: ev.id,
+      ev,
       retry: null,
       tries: 0,
       late: false,
@@ -437,6 +440,12 @@ function checkHead(pubkey: string, ev: NostrEvent): void {
   }
   askHead(pubkey, ev)
 }
+
+// When the queue drains, a check it let go while full is asked again, retries used up or not: a crowd that outlasted
+// them no longer leaves a real player uncounted until they move.
+onHeadQueueIdle(() => {
+  for (const [pubkey, w] of [...headWaits]) if (w.last === 'busy' && !w.retry) askHead(pubkey, w.ev)
+})
 
 /** Counted as before: no verdict came in time. */
 function fallBack(pubkey: string): void {

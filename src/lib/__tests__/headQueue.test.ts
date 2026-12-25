@@ -12,7 +12,7 @@ import { computeSidestepProof, encodeNonce, encodeOpenings } from 'cyberspace-co
 import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure'
 import { hopTemplate, positionHex, sidestepTemplate, type NostrEvent } from '../events'
 import {
-  HEAD_CHECK_TIMEOUT_MS, HEAD_QUEUE_CAP, headCheck, headCheckDeps, headCheckState, headVerdictOf, resetHeadChecks,
+  HEAD_CHECK_TIMEOUT_MS, HEAD_QUEUE_CAP, headCheck, headCheckDeps, headCheckState, headVerdictOf, onHeadQueueIdle, resetHeadChecks,
   type HeadAnswer, type HeadVerdict,
 } from '../headCheck'
 
@@ -196,5 +196,27 @@ describe('the head check queue', () => {
     expect(await one).toBe('pass')
     expect(await two).toBe('pass')
     expect(ran).toEqual([a.id, b.id])
+  })
+
+  it('says when the queue drains: nothing waiting and nothing running', async () => {
+    let told = 0
+    const stop = onHeadQueueIdle(() => { told++ })
+    try {
+      const a = hop(generateSecretKey())
+      const b = hop(generateSecretKey())
+      void headCheck(a)
+      void headCheck(b)
+      await tick()
+      await answer(a)
+      expect(told).toBe(0)
+      await answer(b)
+      expect(told).toBe(1)
+    } finally { stop() }
+    // Stopped: a later drain tells no one.
+    const c = hop(generateSecretKey())
+    void headCheck(c)
+    await tick()
+    await answer(c)
+    expect(told).toBe(1)
   })
 })

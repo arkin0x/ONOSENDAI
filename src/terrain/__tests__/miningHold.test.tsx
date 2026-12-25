@@ -247,6 +247,7 @@ describe('the card', () => {
       useMiningCard.setState({ item: { name: blockName(5), prize: { type: 'block', block: 5 } } })
       await settled()
       expect(m.says(toolWhat({ type: 'block' }))).toBe(false)
+      expect(m.all().some((h) => String(h.props.className ?? '').includes('prize-card__what')), 'no empty line under the picture').toBe(false)
       expect(m.says(blockName(5))).toBe(true)
     } finally { await m.unmount() }
   })

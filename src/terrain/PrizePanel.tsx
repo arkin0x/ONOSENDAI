@@ -193,7 +193,7 @@ export function PrizeCardView({ prize, name, glow, by, what, take, onClose, keyO
           </div>
           <div className="prize-card__spin">{isBlockPrize(prize) ? <Swatch id={prize.block} size={120} /> : shard ? <CardSpin shard={shard} size={180} /> : isSalvagePrize(prize) ? <img className="prize-card__art" src={salvageArt(prize.tier)} alt="" aria-hidden draggable={false} /> : isVoidsirenPrize(prize) ? <img className="prize-card__art" src={voidsirenIcon} alt="" aria-hidden draggable={false} /> : isAuroraPrize(prize) ? <Sparkles size={64} strokeWidth={1.25} aria-hidden /> : isPodPrize(prize) || isMissilePrize(prize) || isShipPrize(prize) ? <Rocket size={64} strokeWidth={1.25} aria-hidden /> : <Hammer size={64} strokeWidth={1.25} aria-hidden />}</div>
           {by !== undefined && <p className="prize-card__by">{by}</p>}
-          <p className="prize-card__what">{what}</p>
+          {what && <p className="prize-card__what">{what}</p>}
           {take && <button className="prize-card__take" onClick={take}><PackageCheck size={15} strokeWidth={2.25} aria-hidden />TAKE</button>}
         </div>
       </div>

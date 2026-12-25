@@ -68,6 +68,7 @@ import { tickWalkClock } from '../lib/stallDt'
 import { tickFall, tickRide, useWalk, walkDown } from '../store/useWalk'
 import { groundFluid, stepFloor, tickFluid } from '../store/walkFluid'
 import { rollCamera, walkerUp, unrollCamera, wellTurn, wellUp } from './wellRoll'
+import { turnCamera, unturnCamera } from './mossTurn'
 import { GravityWells } from './GravityWells'
 import { footstepFrame } from '../store/footsteps'
 import { STEP_UP_MAX } from '../store/walkStep'
@@ -1174,6 +1175,7 @@ export function Rig(): JSX.Element {
     drawn.valid = followCam.applied
     if (drawn.valid) { drawn.pos.copy(state.camera.position).sub(smooth.current); drawn.quat.copy(state.camera.quaternion) }
     followCam.restore(state.camera)
+    unturnCamera(state.camera)
     unrollCamera(state.camera)
     if (following()) {
       // Two fingers dragging the scene let go of you as one does; spreading or closing, they set how far behind you the
@@ -1800,6 +1802,8 @@ export function Rig(): JSX.Element {
     if (s.walking) (walkLook.current ??= new Vector3()).copy(c.object.position).sub(c.target).normalize()
     // Under gravity wells the camera follows the walker's up (DECK-0010 §8.12.7), turned about its point: display only.
     rollCamera(state.camera, smooth.current, s.axes(), walkBody, s.walking ? walkLook.current : null)
+    // The view coming round onto a Mossweave face, or back (mossTurn.ts): display only, undone before the next frame.
+    turnCamera(state.camera, smooth.current, performance.now())
     // VIEW behind you, last of all (followCam.ts): a picture of the frame above, nothing more.
     const b = behind.current
     const ship = useShip.getState().seated

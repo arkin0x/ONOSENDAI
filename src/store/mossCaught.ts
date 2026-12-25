@@ -150,6 +150,13 @@ function publish(): void {
   if (mossWallsOn()) sfx.play(st.caught ? 'mossCatch' : 'mossLetGo')
 }
 
+/** How far a fall with no jump in it must come down, gibsons, to be a landing you hear: more than one block's step. */
+const LAND_FALL = 1.5
+/** The fall, gibsons, at which the landing is as full as it gets. */
+const LAND_FULL = 8
+/** Where the eye was in the fall last frame, gibsons above where the fall began (below it: negative). */
+let low = 0
+
 /** Whether the block under your feet is Mossweave; and, into `frame.stepped`, whether the feet stand higher or lower than last frame. */
 function mossUnder(): boolean {
   const s = terrainSession
@@ -176,6 +183,9 @@ export function mossCaughtFrame(): void {
     const f = frame.able ? fallState() : null
     frame.air = f !== null || (frame.able && w.falling)
     const fresh = f !== null && seen === null
+    // The fall of last frame is over: how it began and how far it came down, kept for the landing below.
+    const down = f === null && seen !== null ? { leapt: jumped || frame.doubled, fell: peak - low } : null
+    // `rose` where the fall has it: a ceiling met before the first frame leaves `v0` at rest.
     if (f === null) { seen = null; jumped = false; bent = false; peak = 0 } else if (seen === null) { seen = f; jumped = (f.rose ?? f.v0 > 0) && !f.doubled; bent = false; peak = 0 }
     const walls = mossWallsOn()
     // A jump from Mossweave (stood on, or caught on any face): the taut coil rubbed (lib/sfx.ts), for everyone. The second jump, in the air, is from nothing.
@@ -188,6 +198,7 @@ export function mossCaughtFrame(): void {
     // The rise is over: at rest in the air (a ceiling met, a bend), or lower than it has been.
     const sinking = f !== null && (f.v0 <= 0 || off < peak - 0.01)
     if (off > peak) peak = off
+    low = f !== null ? off : 0
     frame.doubled = f !== null && f.doubled
     frame.stepped = false
     frame.dropped = false
@@ -210,6 +221,9 @@ export function mossCaughtFrame(): void {
     const under = had ? upOf(walkDown()) : null
     const before = stood
     frame.moss = frame.able && !frame.air && mossUnder()
+    // A landing on Mossweave after a jump or a fall: the soft thud into the pile (lib/sfxMoss.ts), for everyone. A step
+    // down of one block is a step, not a landing.
+    if (down && frame.moss && (down.leapt || down.fell >= LAND_FALL)) sfx.play('mossLand', Math.min(1, down.fell / LAND_FULL))
     // On a wall or a ceiling a drop of two or more lets go, whatever it lands on (ruling 4).
     if (home && arriving === null && frame.stepped && before !== null && stood !== null && stood - before >= LET_GO_DROP) frame.dropped = true
     if (catchFrame(st, frame)) publish()
@@ -252,6 +266,7 @@ export function resetMossCaught(): void {
   leftUntil = 0
   leaping = false
   peak = 0
+  low = 0
   bent = false
   ours = null
   endViewTurn()

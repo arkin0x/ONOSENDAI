@@ -1,6 +1,6 @@
 /**
  * sfxMoss.ts - Mossweave's sounds, each synthesised on the spot through the one audio context as the bounce is
- * (lib/sfx.ts, which plays them: 'mossCatch', 'mossLetGo', 'mossJump'). Our own: no files. Nothing here
+ * (lib/sfx.ts, which plays them: 'mossCatch', 'mossLetGo', 'mossJump', 'mossLand'). Our own: no files. Nothing here
  * reads a setting: lib/sfx.ts is the one door, with the mute and the sound settings.
  * scripts/sfx-render.mjs renders each to a WAV to listen to.
  */
@@ -154,3 +154,51 @@ export const COIL_RUB: SfxVoice = (ac, t0, strength) => {
 export const MOSS_CATCH: SfxVoice = vines(false)
 /** Mossweave lets go: the vines pulling away, quieter. */
 export const MOSS_LET_GO: SfxVoice = vines(true)
+
+/**
+ * A landing on Mossweave after a jump or a fall (store/mossCaught.ts; the owner: "a grass landing sound"): a short
+ * muffled thud into the bed, and the pile brushed aside under it, a soft rustle that is gone at once. Under half a
+ * second and quiet. `strength`, 0 to 1, is how far you came down: a longer fall is a little deeper and fuller.
+ */
+export const MOSS_LAND: SfxVoice = (ac, t0, strength) => {
+  const s = Math.max(0, Math.min(1, strength))
+  const level = 0.55 + 0.45 * s
+  // The thud: a low tone dropping fast, through a lowpass so there is no click in it.
+  const soft = ac.createBiquadFilter()
+  soft.type = 'lowpass'
+  soft.frequency.setValueAtTime(420, t0)
+  soft.Q.setValueAtTime(0.6, t0)
+  soft.connect(ac.destination)
+  const g = ac.createGain()
+  g.gain.setValueAtTime(0.0001, t0)
+  g.gain.exponentialRampToValueAtTime(0.034 * level, t0 + 0.012)
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.2)
+  g.connect(soft)
+  const osc = ac.createOscillator()
+  osc.type = 'sine'
+  osc.frequency.setValueAtTime(128 - 22 * s, t0)
+  osc.frequency.exponentialRampToValueAtTime(52, t0 + 0.14)
+  osc.connect(g)
+  osc.start(t0)
+  osc.stop(t0 + 0.22)
+  // The pile: two brushes of noise, muffled, the second softer, as the needles spring back.
+  const hush = ac.createBiquadFilter()
+  hush.type = 'bandpass'
+  hush.frequency.setValueAtTime(1500, t0)
+  hush.frequency.exponentialRampToValueAtTime(900, t0 + 0.34)
+  hush.Q.setValueAtTime(0.7, t0)
+  hush.connect(ac.destination)
+  for (const [at, dur, peak] of [[0.004, 0.13, 0.05], [0.13, 0.2, 0.024]] as const) {
+    const b = ac.createGain()
+    b.gain.setValueAtTime(0.0001, t0 + at)
+    b.gain.exponentialRampToValueAtTime(peak * level, t0 + at + dur * 0.25)
+    b.gain.exponentialRampToValueAtTime(0.0001, t0 + at + dur)
+    b.connect(hush)
+    const src = ac.createBufferSource()
+    src.buffer = noise(ac)
+    src.playbackRate.setValueAtTime(0.6 + 0.3 * Math.random(), t0 + at)
+    src.start(t0 + at, Math.random() * 0.7)
+    src.stop(t0 + at + dur + 0.02)
+    src.connect(b)
+  }
+}

@@ -630,7 +630,51 @@ describe('what you hear (walls and ceilings on)', () => {
     expect(h.played).not.toContain('mossJump')
   })
 
-  it('with walls and ceilings off: the jump from Mossweave is heard by everyone, the vines by nobody', () => {
+  it('a landing on Mossweave after a jump is heard, by everyone, and a landing on rock is not', () => {
+    h.moss = () => false
+    mossCaughtFrame()
+    jump()
+    mossCaughtFrame()
+    h.moss = (_x, y) => y === 9
+    h.fall = null
+    walkFall.active = false
+    mossCaughtFrame()
+    expect(h.played).toEqual(['mossLand'])
+    mossCaughtFrame()
+    expect(h.played).toEqual(['mossLand'])
+    h.moss = () => false
+    mossCaughtFrame()
+    h.played.length = 0
+    jump()
+    mossCaughtFrame()
+    h.fall = null
+    walkFall.active = false
+    mossCaughtFrame()
+    expect(h.played).toEqual([])
+  })
+
+  it('a fall onto Mossweave is heard; a step down of one block is not', () => {
+    h.moss = (_x, y) => y === 9
+    const fallBy = (by: number): void => {
+      h.fall = { v0: 0, doubled: false, rose: false, met: null }
+      walkFall.active = true
+      walkFall.offset = 0
+      mossCaughtFrame()
+      walkFall.offset = -by
+      mossCaughtFrame()
+      h.fall = null
+      walkFall.active = false
+      walkFall.offset = 0
+      mossCaughtFrame()
+    }
+    mossCaughtFrame()
+    fallBy(1)
+    expect(h.played).toEqual([])
+    fallBy(4)
+    expect(h.played).toEqual(['mossLand'])
+  })
+
+  it('with walls and ceilings off: the jump from Mossweave and the landing on it are heard by everyone, the vines by nobody', () => {
     h.moss = (_x, y) => y === 9
     mossCaughtFrame()
     jump()
@@ -640,7 +684,7 @@ describe('what you hear (walls and ceilings on)', () => {
     mossCaughtFrame()
     pressGravityOff(1000)
     mossCaughtFrame()
-    expect(h.played).toEqual(['mossJump'])
+    expect(h.played).toEqual(['mossJump', 'mossLand'])
   })
 
   it('with walls and ceilings off, a jump from rock is silent too', () => {

@@ -62,10 +62,10 @@ import { tvIsOn } from '../store/tvOn'
 import { useSoundMutes } from '../store/useSoundMutes'
 import { sfxOn } from '../store/sfxSwitch'
 import { RARE_FILES, playSfxFile, preloadSfxFiles, type RareSound, type SfxFileSound } from './sfxFiles'
-import { COIL_RUB, MOSS_CATCH, MOSS_LET_GO } from './sfxMoss'
+import { COIL_RUB, MOSS_CATCH, MOSS_LAND, MOSS_LET_GO } from './sfxMoss'
 
 /** The sounds there are. */
-export type SfxName = 'bounce' | 'blueprint' | 'madeMine' | 'madePlace' | 'mossCatch' | 'mossLetGo' | 'mossJump' | SfxFileSound
+export type SfxName = 'bounce' | 'blueprint' | 'madeMine' | 'madePlace' | 'mossCatch' | 'mossLetGo' | 'mossJump' | 'mossLand' | SfxFileSound
 
 /**
  * A sound: scheduled at `t0` on the context's clock, with `strength`, 0 to
@@ -75,7 +75,7 @@ export type SfxVoice = (ac: AudioContext, t0: number, strength: number) => void
 
 /** The least time between two plays of the same sound, ms. */
 export const SFX_GAP_MS: Record<SfxName, number> = {
-  bounce: 150, blueprint: 1500, mine: 60, place: 60, step: 180, madeMine: 60, madePlace: 60, mossCatch: 250, mossLetGo: 250, mossJump: 120,
+  bounce: 150, blueprint: 1500, mine: 60, place: 60, step: 180, madeMine: 60, madePlace: 60, mossCatch: 250, mossLetGo: 250, mossJump: 120, mossLand: 120,
   glowcore: 60, voidpearl: 60, auroric: 60, chronite: 60, gibsonite: 60, singularity: 60, relic: 60, genesis: 60,
 }
 
@@ -215,7 +215,7 @@ const rareVoice = (sound: RareSound): SfxVoice => (ac, t0, strength) => {
 const VOICES = {
   bounce: DEFAULT_BOUNCE, blueprint: NEW_BLUEPRINT, mine: fileVoice('mine'), place: fileVoice('place'), step: fileVoice('step'),
   madeMine: struck(620, 0.3), madePlace: struck(410, 0.22),
-  mossCatch: MOSS_CATCH, mossLetGo: MOSS_LET_GO, mossJump: COIL_RUB,
+  mossCatch: MOSS_CATCH, mossLetGo: MOSS_LET_GO, mossJump: COIL_RUB, mossLand: MOSS_LAND,
   ...Object.fromEntries(Object.keys(RARE_FILES).map((r) => [r, rareVoice(r as RareSound)])),
 } as Record<SfxName, SfxVoice>
 

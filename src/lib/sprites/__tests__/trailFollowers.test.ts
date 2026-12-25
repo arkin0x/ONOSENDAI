@@ -14,7 +14,7 @@ import { SpriteEngine } from '../engine'
 import { goneSprite, isSpriteIdEver } from '../gone'
 import { spriteOfId } from '../id'
 import { viewWidth } from '../near'
-import { setTrailSource, trailDigest, trailFollowerOf, trailFollowersOf, trailHopsOf, trailNear, trailPointAt, type TrailHop } from '../trailFollower'
+import { setTrailSource, trailDigest, trailFollowerOf, trailFollowersOf, trailHopsOf, trailNear, trailPointAt, trailSpecimen, type TrailHop } from '../trailFollower'
 import { fixtureBlocks, hash, time } from './spritesFixture'
 
 const NOW = 1_800_000_000
@@ -162,5 +162,11 @@ describe('the engine', () => {
     engine.setView({ at: { x: O + 100_000n, y: O, z: O }, plane: 0, width: viewWidth(0) })
     const f = engine.frame(5_000_000)
     expect(f.sprites.slice(0, f.count).filter((x) => x.kind === 'trail')).toEqual([])
+  })
+  it('the stand-in for the kind\'s tile is a full follower', () => {
+    const f = trailSpecimen()
+    expect(f.id).toBe(TRAIL_SEEN_ID)
+    expect(f.lights).toBe(21)
+    expect(f.size).toBeGreaterThanOrEqual(240)
   })
 })

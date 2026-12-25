@@ -174,7 +174,8 @@ let specimen: TrailFollower | null = null
 export function trailSpecimen(): TrailFollower {
   if (specimen) return specimen
   const o = 1n << 40n
-  const id = '0'.repeat(63) + '1'
+  // An id whose genome is a full one (21 lights, its largest size), so the tile shows what a follower can be.
+  const id = '0'.repeat(61) + '30b'
   // Whatever it rolls, the specimen stands: the roll is only for real legs.
   const f = build({ id, pubkey: '', from: { x: o, y: o, z: o }, to: { x: o + 64n, y: o, z: o }, plane: 0, at: 0 }, () => 8, true) as TrailFollower
   specimen = { ...f, id: TRAIL_SEEN_ID }

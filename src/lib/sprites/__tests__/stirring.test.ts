@@ -96,8 +96,8 @@ describe('a Stirring', () => {
       const n = c.at(atTick(p, g))
       for (let i = 0; i < n; i++) {
         expect(Number.isInteger(c.xyz[i * 3])).toBe(true)
-        expect(c.xyz[i * 3]).toBeGreaterThanOrEqual(4000 - STIR_RUN_MAX - 3)
-        expect(Math.hypot(c.xyz[i * 3 + 1], c.xyz[i * 3 + 2])).toBeLessThan(4)
+        expect(c.xyz[i * 3]).toBeGreaterThanOrEqual(4000 - STIR_RUN_MAX - 5)
+        expect(Math.hypot(c.xyz[i * 3 + 1], c.xyz[i * 3 + 2])).toBeLessThan(3.5)
       }
     }
   })

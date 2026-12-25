@@ -36,17 +36,18 @@ export const STIR_CELLS_MAX = 64
 export const STIR_FADE_ON_MS = 120
 export const STIR_FADE_OFF_MS = 170
 /** Where a cell may light, round the head: from STIR_BEHIND behind it to STIR_AHEAD ahead along the way, STIR_WIDE round it. */
-export const STIR_BEHIND = 1.2
-export const STIR_AHEAD = 2.8
-export const STIR_WIDE = 2.4
+export const STIR_BEHIND = 2.5
+export const STIR_AHEAD = 4.5
+export const STIR_WIDE = 1.6
 
 /**
  * A Stirring's colour, one for each, from its genome byte 30: each a share of 256, the commonest first (owner: "the
- * lights can have appropriately cyberspace-themed colors. maybe white is least rare"). Linear RGB, brightest channel 1.
+ * lights can have appropriately cyberspace-themed colors. maybe white is least rare"). Linear RGB, about alike in
+ * light: the white a little under full, since three channels carry more light than one.
  * Change a share here and nowhere else; the shares add up to 256.
  */
 export const STIR_COLOURS: readonly { id: string; share: number; rgb: readonly [number, number, number] }[] = [
-  { id: 'white', share: 128, rgb: [1, 1, 1] },
+  { id: 'white', share: 128, rgb: [0.7, 0.74, 0.8] },
   { id: 'cyan', share: 64, rgb: [0.12, 0.82, 1] },
   { id: 'violet', share: 32, rgb: [0.52, 0.26, 1] },
   { id: 'magenta', share: 20, rgb: [1, 0.16, 0.72] },
@@ -173,7 +174,7 @@ export function stirSparks(p: StirPlan, g: number, out: StirSpark[]): StirSpark[
     const cy = Math.round(hy + f1 * along + (p1 * x + q1 * y) * STIR_WIDE)
     const cz = Math.round(hz + f2 * along + (p2 * x + q2 * y) * STIR_WIDE)
     // The further ahead it lights, the longer it stays, so cells go out behind.
-    const life = Math.min(STIR_LIFE_MAX, Math.max(1, 1 + Math.floor((along + STIR_BEHIND) * 1.1) + Math.floor(rnd.next() * 2)))
+    const life = Math.min(STIR_LIFE_MAX, Math.max(1, 1 + Math.floor((along + STIR_BEHIND) * 0.75) + Math.floor(rnd.next() * 2)))
     out.push({ x: cx, y: cy, z: cz, life })
     const more = Math.floor(rnd.next() * 3)
     for (let m = 0; m < more && out.length < STIR_CELLS_TICK; m++) {

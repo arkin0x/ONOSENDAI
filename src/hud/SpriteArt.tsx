@@ -69,9 +69,9 @@ export function stirArtLights(plan: StirPlan): Array<{ x: number; y: number; r: 
   if (pts.length === 0) return [{ x: MID, y: MID, r: 1.2 }]
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity
   for (const p of pts) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y) }
-  const k = Math.min(7, (BOX - 14) / Math.max(x1 - x0, y1 - y0, 1))
+  const k = Math.min(6, (BOX - 10) / Math.max(x1 - x0, y1 - y0, 1))
   const mx = (x0 + x1) / 2, my = (y0 + y1) / 2
-  return pts.sort((a, b) => b.d - a.d).map((p) => ({ x: MID + (p.x - mx) * k, y: MID + (p.y - my) * k, r: Math.min(1.5, Math.max(0.7, 1.1 - p.d * 0.08)) }))
+  return pts.sort((a, b) => b.d - a.d).map((p) => ({ x: MID + (p.x - mx) * k, y: MID + (p.y - my) * k, r: Math.min(1.1, Math.max(0.5, 0.8 - p.d * 0.06)) }))
 }
 
 /** Where a sprite's lights sit in its picture: a Stirring's lit gibsons, any other's flock. */

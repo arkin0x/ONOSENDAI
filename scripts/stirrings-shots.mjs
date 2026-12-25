@@ -38,6 +38,9 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
   await page.waitForTimeout(12000)
   await page.evaluate(async () => { const tu = (await import('/src/store/useTutorial.ts')).useTutorial; if (tu.getState().active) tu.getState().end('skipped') })
   await page.waitForTimeout(4000)
+  // The tutorial's reminder away, so the lights have the screen.
+  await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'LATER')?.click())
+  await page.waitForTimeout(800)
 
   // Stirrings made here: `S.set(list)`, each { colour, ahead, px, py, len, at } with its leg's middle `ahead` cells in
   // front of the camera at (px, py) from the middle of the screen, running `len` gibsons along the view's right (and a
@@ -102,10 +105,14 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
 
   await shot('plain')
   // Near, middling and far, three colours: the same lights, smaller further off.
-  await page.evaluate((wide) => window.__stir.set([
-    { colour: 'white', ahead: 16, px: wide ? -260 : -40, py: wide ? -200 : -290, len: 40, at: 0.5 },
-    { colour: 'cyan', ahead: 34, px: wide ? 330 : 70, py: wide ? -120 : -120, len: 60, at: 0.45 },
-    { colour: 'magenta', ahead: 70, px: wide ? 60 : -30, py: wide ? 230 : 250, len: 60, at: 0.55 },
+  await page.evaluate((wide) => window.__stir.set(wide ? [
+    { colour: 'white', ahead: 20, px: -300, py: -190, len: 40, at: 0.5 },
+    { colour: 'cyan', ahead: 40, px: 330, py: -90, len: 60, at: 0.45 },
+    { colour: 'magenta', ahead: 85, px: 110, py: 230, len: 60, at: 0.55 },
+  ] : [
+    { colour: 'white', ahead: 24, px: 0, py: -150, len: 40, at: 0.5 },
+    { colour: 'cyan', ahead: 45, px: -70, py: 150, len: 60, at: 0.45 },
+    { colour: 'magenta', ahead: 90, px: 100, py: 110, len: 60, at: 0.55 },
   ]), wide)
   await at(0)
   await page.waitForTimeout(2500)
@@ -115,18 +122,18 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
   await shot('near-mid-far')
 
   // One close, one far.
-  await page.evaluate((wide) => window.__stir.set([{ colour: 'white', ahead: 9, px: 0, py: wide ? -170 : -250, len: 30, at: 0.5, rise: 0.1 }]), wide)
+  await page.evaluate((wide) => window.__stir.set([{ colour: 'white', ahead: wide ? 10 : 12, px: 0, py: wide ? -210 : -150, len: 30, at: 0.5, rise: 0.1 }]), wide)
   await page.waitForTimeout(2000)
   await shot('close')
-  await page.evaluate((wide) => window.__stir.set([{ colour: 'violet', ahead: 60, px: 0, py: wide ? -170 : -250, len: 60, at: 0.5 }]), wide)
+  await page.evaluate((wide) => window.__stir.set([{ colour: 'violet', ahead: 60, px: 0, py: wide ? -210 : -150, len: 60, at: 0.5 }]), wide)
   await page.waitForTimeout(2000)
   await shot('far')
 
   // The strips: one Stirring, its cells fading on and off along the route (every 50 ms), then crawling (every 400 ms).
-  const sx = 0, sy = wide ? -170 : -260
-  await page.evaluate(([sx, sy]) => window.__stir.set([{ colour: 'cyan', ahead: 14, px: sx, py: sy, len: 40, at: 0.4, rise: 0.05 }]), [sx, sy])
+  const sx = 0, sy = wide ? -220 : -150
+  await page.evaluate(([sx, sy]) => window.__stir.set([{ colour: 'cyan', ahead: 18, px: sx, py: sy, len: 40, at: 0.4, rise: 0.05 }]), [sx, sy])
   await page.waitForTimeout(2000)
-  const cw = wide ? 520 : 400, ch = wide ? 260 : 220
+  const cw = wide ? 560 : 400, ch = wide ? 240 : 200
   const clip = { x: Math.round(size.w / 2 + sx - cw / 2), y: Math.round(size.h / 2 + sy - ch / 2), width: Math.min(cw, size.w), height: ch }
   clip.x = Math.max(0, Math.min(size.w - clip.width, clip.x))
   for (let k = 0; k < 10; k++) { await at(k * 50); await page.waitForTimeout(350); await shot(`fade-${String(k).padStart(2, '0')}`, clip) }

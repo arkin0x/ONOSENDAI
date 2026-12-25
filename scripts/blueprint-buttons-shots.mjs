@@ -109,6 +109,37 @@ for (const screen of SCREENS) {
     await page.locator('.bp-row', { hasText: 'Sky Shrine' }).locator('button', { hasText: /UNPIN/ }).first().click().catch(() => {})
     await page.waitForTimeout(500)
   }
+  // EQUIP and PLACE over each tab's list: nothing picked, then a row picked. The list's first row must not move.
+  await page.evaluate(async () => {
+    const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState(), me = cs.identity.pubkey
+    const { messageInnerTemplate } = await import('/src/lib/hidden.ts')
+    const inv = (await import('/src/store/useInventory.ts')).useInventory
+    const place = { lookupId: 'l', bagId: 'b', at: { x: '1', y: '2', z: '3' }, plane: 0, height: 4 }
+    const items = {}
+    for (const [i, text] of ['Meet me at the old gate', 'The key is under the third stone'].entries()) {
+      const ev = await cs.signEvent(messageInnerTemplate(text, { x: 1n, y: 2n, z: 3n }, 0, 1766000000 + i))
+      items[ev.id] = { rowKey: `${me}/${ev.id}`, owner: me, id: ev.id, type: 'message', name: text, event: ev, author: me, verified: true, source: 'taken', place, from: { chestId: 'c'.repeat(64), chestName: 'Crate' }, at: 1766000000 + i, text }
+    }
+    inv.setState({ items: { ...inv.getState().items, ...items } })
+  }).catch((e) => console.log(`[${name}] items: ${e}`))
+  const firstRowTop = () => page.evaluate(() => { const r = document.querySelector('.terrain-sheet__body li'); return r ? Math.round(r.getBoundingClientRect().top) : null })
+  const line = () => page.evaluate(() => [...document.querySelectorAll('.bagpick button')].map((b) => `${b.textContent}${b.disabled ? ' (off)' : ''}`))
+  for (const [tab, extra, id, rowSel] of [['blueprints', { blueprintsList: 'mine' }, '7-blueprints', '.bp-row'], ['items', { itemsChip: 'loot' }, '8-items', '.held__row'], ['shards', { source: 'mine' }, '9-shards', '.bagshard__hit:not([disabled])']]) {
+    await page.evaluate(async ([tab, extra]) => { (await import('/src/store/useTerrain.ts')).useTerrain.setState({ sheet: true }); const b = (await import('/src/terrain/bagOpen.ts')).useBagOpen; b.setState({ tab, pick: null, ...extra }) }, [tab, extra])
+    await page.waitForTimeout(1500)
+    const t0 = await firstRowTop(), l0 = await line()
+    await shot(`${id}-nothing-picked`)
+    const row = page.locator(`.terrain-sheet__body ${rowSel}`).first()
+    if (await row.count()) {
+      await row.click({ position: { x: 6, y: 6 } }).catch((e) => console.log(`[${name}] ${tab} tap: ${e.message.split('\n')[0]}`))
+      await page.waitForTimeout(900)
+    }
+    const t1 = await firstRowTop(), l1 = await line()
+    console.log(`[${name}] ${tab}: nothing picked ${JSON.stringify(l0)}, picked ${JSON.stringify(l1)}, first row ${t0} -> ${t1}`)
+    await shot(`${id}-picked`)
+    check(name, `${tab}: the list does not move when a row is picked`, t0 === t1, `${t0} -> ${t1}`)
+    await page.evaluate(async () => (await import('/src/terrain/bagOpen.ts')).useBagOpen.setState({ pick: null }))
+  }
   await page.evaluate(async () => (await import('/src/store/useTerrain.ts')).useTerrain.setState({ sheet: false }))
   await page.waitForTimeout(600)
   // SAVED's PLACES: two places, the buttons the owner likes.

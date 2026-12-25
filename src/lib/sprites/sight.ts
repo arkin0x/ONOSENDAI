@@ -19,6 +19,7 @@ import { ease } from './fixed'
 import type { KReader, Sprite } from './resident'
 import { findGlide, glideF, MtpBook, positionAt, spriteTimeMs, type BlockHash, type HeaderTime, type Units } from './motion'
 import { residentsIn, sightBoxes, travellersNear } from './near'
+import { hereAt, seasonAt } from './visitor'
 
 /** The test of §8.1, with the deltas in sprite units on each axis (null for another plane, or a coordinate too far for a number). */
 export interface SightCheck { inSight: boolean; delta: [number, number, number] | null }
@@ -83,10 +84,14 @@ export function spritesInSight(at: Position, plane: Plane, tMs: number, clock: n
   const mtp = new MtpBook(time)
   const offsets = offsetsAt(tMs, clock, hash, mtp, floor)
   if (!offsets) return null
-  const near: Sprite[] = [...residentsIn(sightBoxes(at), plane, k), ...travellersNear(at, plane, T_SIGHT, offsets, k)]
+  // The season the currents' glide heads into then: its visitors are the ones there are (visitor.ts, §3.9).
+  const g = findGlide(spriteTimeMs(tMs), clock, mtp.beats, floor + BEAT - 1)
+  const seasons = g.state === 'glide' || g.state === 'hold' ? [seasonAt(g.k)] : []
+  const near: Sprite[] = [...residentsIn(sightBoxes(at), plane, k), ...travellersNear(at, plane, T_SIGHT, offsets, k, seasons)]
   for (const s of near) {
     const p = positionAt(s, tMs, clock, time, hash, k, mtp, floor)
     if (!p) return null
+    if (!hereAt(s, p.k)) continue
     const c = sightCheck(s, p.P, at, plane)
     if (c.inSight && c.delta) out.push({ sprite: s, P: p.P, delta: c.delta })
   }

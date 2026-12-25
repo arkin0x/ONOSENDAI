@@ -18,7 +18,9 @@
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { AXIS_MAX, type Plane } from 'cyberspace-core'
 import type { Position } from '../space'
-import { HABITAT, HOME_BITS, ODDS_SHIFT, T_HABITAT, T_ODDS_SHIFT, type SpriteFamily, type SpriteSide } from './constants'
+import { HABITAT, HOME_BITS, ODDS_SHIFT, T_HABITAT, T_ODDS_SHIFT, V_ODDS_SHIFT, type SpriteFamily, type SpriteSide } from './constants'
+import { kindById } from './kinds'
+import { hereAt, seasonBlocks, seasonAt } from './visitor'
 import { currentStep } from './currents'
 import { spriteOfId } from './id'
 import { homeAt, positionAt, targetAt, targetWork, type BlockHash, type HeaderTime, type Units } from './motion'
@@ -88,12 +90,25 @@ export interface SpriteStep {
   at: Position
 }
 
+/** A visitor's season (§3.9): its blocks, and whether it is here now, not yet, or has left. */
+export interface SpriteSeason {
+  visit: number
+  from: number
+  to: number
+  /** Null while the block it follows is not known. */
+  state: 'before' | 'here' | 'left' | null
+}
+
 export interface SpriteDetail {
   id: string
   sprite: Sprite
-  /** The family's name: Drifter, Nebula flock, Core sprite. */
+  /** Its kind's name (kinds.ts): Drifter, Nebula flock, Core sprite, Visitor, and the kinds to come. */
   name: string
+  /** Its family's name, the CODEX heading it is under. */
+  familyName: string
   family: SpriteFamily
+  /** A visitor's season, or null for any other sprite. */
+  season: SpriteSeason | null
   /** Whether it stays, or rides a current. */
   kind: Sprite['kind']
   /** The lane of its current, or null for a resident. */
@@ -145,11 +160,14 @@ export interface SpriteDetail {
   step: SpriteStep | null
 }
 
-const FAMILY_NAME: Record<SpriteFamily, string> = { drifter: 'Drifter', nebula: 'Nebula flock', core: 'Core sprite' }
+const FAMILY_NAME: Record<SpriteFamily, string> = { drifter: 'Drifter', nebula: 'Nebula flock', core: 'Core sprite', visitor: 'Visitor' }
 const GROUND_NAME: readonly string[] = ['ordinary ground', 'ordinary ground', 'ordinary ground', 'ordinary ground', 'ordinary ground', 'a faint nebula', 'a soft nebula', 'a bright nebula', 'a nebula core']
 
-/** The family's name (§3.5): Drifter, Nebula flock, Core sprite. */
+/** The family's name (§3.5): Drifter, Nebula flock, Core sprite, Visitor. */
 export const spriteFamilyName = (family: SpriteFamily): string => FAMILY_NAME[family]
+
+/** A sprite's name: its kind's (kinds.ts), or its family's for a kind this app does not know. */
+export const spriteKindName = (s: { kindId: string; family: SpriteFamily }): string => kindById(s.kindId)?.name ?? FAMILY_NAME[s.family]
 
 /**
  * The class's name: a homebody keeps to its cube, a legend crosses 1,024 chunks. For classes 3 to 15, those nobody has
@@ -193,6 +211,7 @@ export function spriteDetail(id: string, at: SpriteFrom | null, ctx: SpriteDetai
   const homeSide = 2 ** (travels ? HOME_BITS : s.n)
   const half = BigInt(homeSide / 2)
   const habitat = (travels ? T_HABITAT : HABITAT)[s.hardness]
+  const visit = s.kind === 'traveller' ? s.visit : undefined
   const p = ctx.clock === null ? null : positionAt(s, ctx.wallMs, ctx.clock, ctx.time, ctx.hash, ctx.k)
 
   let now: SpriteNow | null = null
@@ -212,15 +231,24 @@ export function spriteDetail(id: string, at: SpriteFrom | null, ctx: SpriteDetai
     if (at && at.plane === s.plane && !now.outside) {
       const c = now.at
       const dx = abs(at.position.x - c.x), dy = abs(at.position.y - c.y), dz = abs(at.position.z - c.z)
-      away = { gibsons: dx > dy ? (dx > dz ? dx : dz) : dy > dz ? dy : dz, inSight: sightCheck(s, p.P, at.position, at.plane).inSight }
+      away = { gibsons: dx > dy ? (dx > dz ? dx : dz) : dy > dz ? dy : dz, inSight: hereAt(s, p.k) && sightCheck(s, p.P, at.position, at.plane).inSight }
     }
+  }
+
+  let season: SpriteSeason | null = null
+  if (visit !== undefined) {
+    const [from, to] = seasonBlocks(visit)
+    const cur = p ? seasonAt(p.k) : null
+    season = { visit, from, to, state: cur === null ? null : cur < visit ? 'before' : cur > visit ? 'left' : 'here' }
   }
 
   return {
     id: s.id,
     sprite: s,
-    name: FAMILY_NAME[s.family],
+    name: spriteKindName(s),
+    familyName: FAMILY_NAME[s.family],
     family: s.family,
+    season,
     kind: s.kind,
     lane: s.kind === 'traveller' ? s.lane : null,
     cls: s.n,
@@ -245,7 +273,7 @@ export function spriteDetail(id: string, at: SpriteFrom | null, ctx: SpriteDetai
       hardness: s.hardness,
       name: spriteGroundName(s.hardness),
       multiplier: habitat,
-      oneIn: 2 ** (travels ? T_ODDS_SHIFT : s.n + ODDS_SHIFT) / habitat,
+      oneIn: 2 ** (visit !== undefined ? V_ODDS_SHIFT : travels ? T_ODDS_SHIFT : s.n + ODDS_SHIFT) / habitat,
       roll: s.roll,
       threshold: s.threshold,
     },

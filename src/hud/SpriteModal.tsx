@@ -40,7 +40,7 @@ import { worldNow } from '../lib/worldClock'
 import { shortHex } from '../lib/time'
 import { shortAxis } from '../lib/viewAt'
 import { goneTravel } from '../lib/codexSprites'
-import { spriteClassName, spriteFamilyName, spriteGroundName } from '../lib/sprites/detail'
+import { spriteClassName, spriteGroundName, spriteKindName } from '../lib/sprites/detail'
 import { goneSprite, type GoneSprite } from '../lib/sprites/gone'
 import { roomToWatch, type WatchMark } from '../lib/sprites/watch'
 import { dateWords } from './MiningPanel'
@@ -185,12 +185,58 @@ function MadeTraveller({ d }: { d: SpriteDetail }): JSX.Element {
   )
 }
 
+/** A visitor's season in a line (DECK-0011 §3.9). */
+export function seasonWords(d: SpriteDetail): string {
+  const se = d.season
+  if (!se) return ''
+  if (se.state === 'before') return `Comes at block ${num(se.from)}`
+  if (se.state === 'left') return `Left after block ${num(se.to)}`
+  return `Here from block ${num(se.from)} to ${num(se.to)}`
+}
+
+/** Whether the sprite is in cyberspace now: a visitor out of its season is not. */
+const isHere = (d: SpriteDetail): boolean => !d.season || d.season.state === 'here' || d.season.state === null
+
+/** How a visitor is made (§3.9): a home that rolls once a season for each slow current, and a block that moves the current. */
+function MadeVisitor({ d }: { d: SpriteDetail }): JSX.Element {
+  const s = d.sprite
+  const se = d.season
+  return (
+    <>
+      <p>
+        Visitors come for one season, the 2,016 blocks between two changes of Bitcoin&apos;s difficulty, and then leave. Every season, every cell of cyberspace {gibsons(d.homeSide)} wide rolls once for each of the eight slowest currents to see if a visitor comes there.
+        This one rolled {num(d.ground.roll)} on current {d.cls}.{d.lane} and needed less than {num(d.ground.threshold)}: a 1 in {num(d.ground.oneIn)} chance.
+      </p>
+      <p>
+        The ground where it came in has terrain K {d.ground.k}, which is hardness {d.ground.hardness}: {d.ground.name}.
+        That gives it {oddsWords(d)} and makes it {spriteSideName(d.side).toLowerCase()}. Every visitor of one season is of the same kind.
+      </p>
+      <dl className="spritecard__genome">
+        <div><dt>Genome</dt><dd><CopyValue className="spritecard__copy" value={d.digest} shown={shortHex(d.digest, 10, 8)} /></dd></div>
+        <div><dt>Season</dt><dd>{se ? `${num(se.from)} to ${num(se.to)}` : 'Not known yet'}</dd></div>
+        <div><dt>Current</dt><dd title="Its class, and which of the eight currents of that class">{d.cls}.{d.lane}</dd></div>
+        <div><dt>Lights</dt><dd>{s.lights}</dd></div>
+        <div><dt>Size</dt><dd>{s.size} of 255</dd></div>
+        <div><dt>Hue</dt><dd>{s.hue} of 255</dd></div>
+      </dl>
+      <p>
+        Each Bitcoin block sends its current somewhere new, drawn from that block&apos;s hash, and it moves with it. It runs six hours behind the chain, so it never jumps.
+      </p>
+      <dl className="spritecard__genome">
+        <div><dt>Block</dt><dd>{d.step ? num(d.step.block) : 'Not known yet'}</dd></div>
+        <div><dt>Hash</dt><dd>{d.step ? <CopyValue className="spritecard__copy" value={d.step.hash} shown={shortHex(d.step.hash, 6, 10)} /> : 'Not known yet'}</dd></div>
+        <div><dt>Heading to</dt><dd>{d.step ? place(d.step.at) : 'Not known yet'}</dd></div>
+      </dl>
+    </>
+  )
+}
+
 /** What a gone sprite's card opens with. */
 export const GONE_INTRO = 'This sprite is gone. The rules that decide where sprites live changed in December 2026, and its home is empty now. What you kept of it stays here.'
 
 /** The card of a sprite that is no longer there: what it was, and what this device had of it. No VIEW: there is nothing to look at. */
 export function GoneSpriteCardView({ sprite: g, mark, onClose, onUnwatch }: { sprite: GoneSprite; mark: WatchMark | undefined; onClose: () => void; onUnwatch: () => void }): JSX.Element {
-  const name = spriteFamilyName(g.family)
+  const name = spriteKindName(g)
   const got = mark ? goneTravel(mark) : null
   return (
     <div className="modal modal--top" role="dialog" aria-modal="true" aria-label={`Sprite, gone: ${name}`} onPointerDown={onClose}>
@@ -248,15 +294,16 @@ export function SpriteCardView({ detail: d, yourPlane, onClose, onView, watch }:
             <div><dt>Lights</dt><dd>{d.lights}, size {d.size} of 255</dd></div>
             <div><dt>Color</dt><dd><span className="spritedot" aria-hidden />{spriteSideName(d.side)}, from {d.ground.name}</dd></div>
             <div><dt>Home</dt><dd title={d.kind === 'traveller' ? `Where it was born, in ${planeName(d.plane)}. It is seldom there` : `The middle of its home in ${planeName(d.plane)}`}>{place(d.homePoint)}</dd></div>
-            <div><dt>Now</dt><dd>{d.now ? (d.now.outside ? 'Past the edge of cyberspace' : place(d.now.at)) : 'Not known yet'}</dd></div>
-            <div><dt>Distance</dt><dd>{awayWords(d, yourPlane)}</dd></div>
+            {d.season && <div><dt>Season</dt><dd>{seasonWords(d)}</dd></div>}
+            <div><dt>Now</dt><dd>{!isHere(d) ? 'Not in cyberspace' : d.now ? (d.now.outside ? 'Past the edge of cyberspace' : place(d.now.at)) : 'Not known yet'}</dd></div>
+            <div><dt>Distance</dt><dd>{isHere(d) ? awayWords(d, yourPlane) : 'Not in cyberspace'}</dd></div>
             <div><dt>Block</dt><dd>{d.now ? `${d.now.state === 'hold' ? 'Resting' : 'Gliding'}, following block ${num(d.now.block)}` : 'Not known yet'}</dd></div>
             <div><dt>Id</dt><dd><CopyValue className="spritecard__copy" value={d.id} shown={shortHex(d.id, 8, 10)} /></dd></div>
           </dl>
           {/* Two answers, a pair of half-width buttons as every card's (owner taste, 2026-11-15). */}
           <div className="spritecard__acts">
             <button type="button" className="spritecard__view chamfered" onClick={() => onView(d.homePoint, true)}><Eye size={13} strokeWidth={2.25} aria-hidden />VIEW HOME</button>
-            <button type="button" className="spritecard__view chamfered" disabled={!d.now || d.now.outside} onClick={() => { if (d.now) onView(d.now.at, false) }}><Eye size={13} strokeWidth={2.25} aria-hidden />VIEW SPRITE</button>
+            <button type="button" className="spritecard__view chamfered" disabled={!d.now || d.now.outside || !isHere(d)} onClick={() => { if (d.now) onView(d.now.at, false) }}><Eye size={13} strokeWidth={2.25} aria-hidden />VIEW SPRITE</button>
             {/* WATCH, and beside it what watching shows: its place is kept either way, so nothing moves. */}
             {watch && (
               <>
@@ -278,7 +325,7 @@ export function SpriteCardView({ detail: d, yourPlane, onClose, onView, watch }:
 
           <details className="spritecard__made">
             <summary><ChevronRight className="spritecard__chev" size={13} strokeWidth={2.5} aria-hidden />HOW IT IS MADE</summary>
-            {d.kind === 'traveller' ? <MadeTraveller d={d} /> : <MadeResident d={d} />}
+            {d.season ? <MadeVisitor d={d} /> : d.kind === 'traveller' ? <MadeTraveller d={d} /> : <MadeResident d={d} />}
           </details>
         </div>
       </div>

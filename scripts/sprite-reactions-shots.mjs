@@ -44,6 +44,13 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
     await import('/src/scene/Sprites.tsx')
     const { KINDS } = await import('/src/lib/sprites/kinds.ts')
     const P = window.__bodies = { list: [], kinds: KINDS.map((k) => k.id), avatar: (await import('/src/lib/avatarDrawn.ts')).avatarDrawn }
+    P.presence = () => {
+      const c = window.__camera, a = P.avatar.at, e = c.matrixWorld.elements
+      const eye = { x: e[12], y: e[13], z: e[14] }
+      if (Math.hypot(a.x - eye.x, a.y - eye.y, a.z - eye.z) >= 1) return { x: a.x, y: a.y, z: a.z }
+      const l = Math.hypot(e[8], e[9], e[10]) || 1
+      return { x: eye.x - (e[8] / l) * 2.5, y: eye.y - (e[9] / l) * 2.5, z: eye.z - (e[10] / l) * 2.5 }
+    }
     const famOf = (id) => Object.keys(KINDS.find((k) => k.id === id).in)[0]
     const bytes = (seed, n) => { const out = new Uint8Array(n); let x = seed * 2654435761 >>> 0; for (let i = 0; i < n; i++) { x = (Math.imul(x ^ (x >>> 15), 2246822507) + 0x9e3779b9) >>> 0; out[i] = x >>> 24 } return out }
     const A = { x: 0, y: 1, z: 2 }
@@ -64,7 +71,8 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
       const c = window.__camera, h = innerHeight; c.updateMatrixWorld()
       const m = c.matrixWorld.elements, fpx = (h / 2) * c.projectionMatrix.elements[5]
       // `nearMe: [right, up]` in render units from where your avatar is drawn, `r` its radius in them; else in front of the camera.
-      const me = P.avatar ? P.avatar.at : null
+      // Where what reacts to you gathers (reactionInputs.ts presence): your avatar, or a little ahead of your eye when the camera is at it.
+      const me = P.presence()
       P.world = P.list.map((o) => {
         if (o.nearMe && me) return [0, 1, 2].map((k) => [me.x, me.y, me.z][k] + m[k] * o.nearMe[0] + m[4 + k] * o.nearMe[1])
         const x = (o.px / fpx) * o.ahead, y = (-o.py / fpx) * o.ahead
@@ -169,7 +177,7 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
       if (!window.__sprites.stage || !window.__sprites.stage.flying) return
       const mesh = window.__scene.getObjectByName('sprite-lights'), cell = 2 ** st.scaleExp
       if (mesh) {
-        const inv = mesh.matrixWorld.clone().invert().elements, w = P.avatar.at
+        const inv = mesh.matrixWorld.clone().invert().elements, w = P.presence()
         const l = [0, 1, 2].map((r) => inv[r] * w.x + inv[4 + r] * w.y + inv[8 + r] * w.z + inv[12 + r])
         const g = [0, 0, 0], v = [0, 0, 0]
         ;[axes.right, axes.up, axes.out].forEach((a, j) => { g[A[a.axis]] = (l[j] * a.dir + 0.5) * cell })

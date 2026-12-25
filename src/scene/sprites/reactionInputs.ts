@@ -26,9 +26,21 @@ const FAR = 1e6
 
 const inv = new Matrix4()
 const v = new Vector3()
+const at3 = new Vector3()
 
 /** The view the field draws in: a field cell is `cell` gibsons; axis k of the field runs along world axis `axis[k]`, `dir[k]` way. */
-export interface FieldAxes { cell: number; axis: readonly number[]; dir: readonly number[]; matrix: ArrayLike<number>; eye?: readonly number[] }
+export interface FieldAxes {
+  cell: number; axis: readonly number[]; dir: readonly number[]; matrix: ArrayLike<number>
+  /** The camera, and the way it looks (a unit vector), in the world. */
+  eye?: readonly number[]; forward?: readonly number[]
+}
+
+/**
+ * Your avatar this near the camera (render units) is your eye (WALK, the pad): what reacts to you gathers round a point
+ * this far ahead of it instead, where you can see it.
+ */
+export const EYE_NEAR = 1
+export const EYE_AHEAD = 2.5
 
 /**
  * The ring of your own place (BlackSun.tsx: radius 450 at 4000 from the camera) as a share of the distance from the
@@ -42,12 +54,20 @@ export const LIMBS = 1.4
 export function meInFrame(f: FieldAxes, out: Point, nowMs: number): boolean {
   if (avatarDrawn.stamp === 0 || nowMs - avatarDrawn.stamp > STALE_MS || f.matrix.length < 16) return false
   inv.fromArray(f.matrix as number[]).invert()
-  v.copy(avatarDrawn.at).applyMatrix4(inv)
+  presence(f, v).applyMatrix4(inv)
   const l = [v.x, v.y, v.z]
   const g = [0, 0, 0]
   for (let k = 0; k < 3; k++) g[f.axis[k]] = (l[k] * f.dir[k] + 0.5) * f.cell
   out.x = g[0]; out.y = g[1]; out.z = g[2]
   return Number.isFinite(out.x) && Number.isFinite(out.y) && Number.isFinite(out.z)
+}
+
+/** Where what reacts to you gathers, in the world: your avatar, or a little ahead of your eye when the camera is at it. */
+export function presence(f: FieldAxes, out: Vector3): Vector3 {
+  out.copy(avatarDrawn.at)
+  const e = f.eye, w = f.forward
+  if (e && w && Math.hypot(out.x - e[0], out.y - e[1], out.z - e[2]) < EYE_NEAR) out.set(e[0] + w[0] * EYE_AHEAD, e[1] + w[1] * EYE_AHEAD, e[2] + w[2] * EYE_AHEAD)
+  return out
 }
 
 /** A gibson position in the engine's frame, or null when too far to matter. */
@@ -59,12 +79,13 @@ export function relTo(at: Position, p: { x: bigint; y: bigint; z: bigint }): Poi
   return { x: Number(x) + 0.5, y: Number(y) + 0.5, z: Number(z) + 0.5 }
 }
 
-/** How far round you, gibsons, your own place's ring reaches on screen at the camera's distance from you; 0 when not known. */
+/** How far round you (presence), gibsons, your own place's ring reaches on screen at its distance from the camera; 0 when not known. */
 export function ringClear(f: FieldAxes): number {
   if (!f.eye || avatarDrawn.stamp === 0 || f.matrix.length < 16) return 0
   const m = f.matrix
   const perUnit = f.cell / Math.max(1e-12, Math.hypot(m[0], m[1], m[2]))
-  const d = Math.hypot(avatarDrawn.at.x - f.eye[0], avatarDrawn.at.y - f.eye[1], avatarDrawn.at.z - f.eye[2])
+  const p = presence(f, at3)
+  const d = Math.hypot(p.x - f.eye[0], p.y - f.eye[1], p.z - f.eye[2])
   return RING_SHARE * d * perUnit
 }
 

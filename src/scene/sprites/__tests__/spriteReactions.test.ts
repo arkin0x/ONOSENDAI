@@ -1,7 +1,7 @@
 /** The sprites' reactions in the scene (reactionInputs.ts): drawn as you see them, the engine's frame never changed. */
 import { describe, expect, it } from 'vitest'
 import { avatarDrawn } from '../../../lib/avatarDrawn'
-import { extentOf, LandedHops, RING_SHARE, ringClear, SpriteReactions, type FieldAxes, type ReactableFrame } from '../reactionInputs'
+import { EYE_AHEAD, extentOf, LandedHops, meInFrame, RING_SHARE, ringClear, SpriteReactions, type FieldAxes, type ReactableFrame } from '../reactionInputs'
 import type { FieldSprite } from '../spriteField'
 
 const at = { x: 1000n, y: 2000n, z: 3000n }
@@ -94,5 +94,18 @@ describe('SpriteReactions', () => {
     expect(l.next([ev('spawn'), ev('h1'), ev('h2')], at, 0, 'me')).toEqual([])
     // Another identity with a longer chain: none of it lands either.
     expect(l.next([ev('s2'), ev('x1'), ev('x2'), ev('x3')], at, 0, 'other')).toEqual([])
+  })
+
+  it('with the camera at your avatar (your eye), what reacts to you gathers a little ahead of it, where you see it', () => {
+    standAt(10, 0, 0, 1)
+    const out = { x: 0, y: 0, z: 0 }
+    // The camera at your avatar, looking along +x.
+    expect(meInFrame({ ...AXES, eye: [9.5, -0.5, -0.5], forward: [1, 0, 0] }, out, 1)).toBe(true)
+    expect(out.x).toBeCloseTo(10 + EYE_AHEAD, 6)
+    // The camera well behind you: your avatar itself.
+    expect(meInFrame({ ...AXES, eye: [0, -0.5, -0.5], forward: [1, 0, 0] }, out, 1)).toBe(true)
+    expect(out.x).toBeCloseTo(10, 6)
+    // The ring is measured where they gather.
+    expect(ringClear({ ...AXES, eye: [9.5, -0.5, -0.5], forward: [1, 0, 0] })).toBeCloseTo(RING_SHARE * EYE_AHEAD, 6)
   })
 })

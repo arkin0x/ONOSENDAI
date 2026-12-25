@@ -248,8 +248,8 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
     seed: (geometry.getAttribute('aSeed') as InstancedBufferAttribute).array as Float32Array,
   }), [geometry])
   // The frame's view, rewritten in place.
-  const fv = useMemo<{ cell: number; axis: [number, number, number]; dir: [number, number, number]; matrix: ArrayLike<number>; eye: [number, number, number]; pxPerUnit: number; reach: Float64Array }>(
-    () => ({ cell: 1, axis: [0, 1, 2], dir: [1, 1, 1], matrix: [], eye: [0, 0, 0], pxPerUnit: 1, reach: new Float64Array(T_CLASS_MAX + 1) }), [])
+  const fv = useMemo<{ cell: number; axis: [number, number, number]; dir: [number, number, number]; matrix: ArrayLike<number>; eye: [number, number, number]; forward: [number, number, number]; pxPerUnit: number; reach: Float64Array }>(
+    () => ({ cell: 1, axis: [0, 1, 2], dir: [1, 1, 1], matrix: [], eye: [0, 0, 0], forward: [0, 0, -1], pxPerUnit: 1, reach: new Float64Array(T_CLASS_MAX + 1) }), [])
   // How far each class is looked for at this zoom: what its sprites fade out toward.
   useLayoutEffect(() => {
     for (let n = 0; n <= T_CLASS_MAX; n++) fv.reach[n] = view ? reachOf(n, view) : 0
@@ -343,6 +343,8 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
       fv.matrix = mesh.matrixWorld.elements
       const e = cam.matrixWorld.elements
       fv.eye[0] = e[12]; fv.eye[1] = e[13]; fv.eye[2] = e[14]
+      // The way it looks: its -Z.
+      { const l = Math.hypot(e[8], e[9], e[10]) || 1; fv.forward[0] = -e[8] / l; fv.forward[1] = -e[9] / l; fv.forward[2] = -e[10] / l }
       // Device pixels a world unit covers at a depth of one: half the view's height over the tangent of half its angle.
       fv.pxPerUnit = state.size.height * state.viewport.dpr * 0.5 * cam.projectionMatrix.elements[5]
       OPTIONS.reduced = reducedMotionNow()

@@ -215,12 +215,21 @@ function edit(fn: (rec: SavedMelodiesRecord, nowS: number) => SavedMelodiesRecor
 /** Why a save did or did not take: taken, MAX_SAVED_MELODIES kept already, no note played, or nobody signed in. */
 export type SaveResult = 'ok' | 'full' | 'empty' | 'no-identity'
 
+/** A melody's time is whole seconds, and the list is newest first: one saved in the same second as the newest is a second
+ * after it, so it is still listed first. Only a melody kept within NEAR_S of now moves it: one from a device whose clock
+ * runs far ahead leaves a new melody at now (it never reads as saved later, nor goes past what a record keeps). */
+const NEAR_S = 60
+function savedAt(rec: { melodies: Record<string, SavedMelody> }, nowS: number): number {
+  const near = Object.values(rec.melodies).map((m) => m.at).filter((at) => at >= nowS && at < nowS + NEAR_S)
+  return near.length ? Math.max(...near) + 1 : nowS
+}
+
 /** Save what was played (each note and when it sounded, ms), as one melody of the identity on screen: its id when it was saved. */
 export function saveMelody(played: ReadonlyArray<{ midi: number; ms: number }>): { result: SaveResult; id: string | null } {
   if (!deps.self()) return { result: 'no-identity', id: null }
   const m = melodyFromPlay(played, deps.now() / 1000)
   if (!m) return { result: 'empty', id: null }
-  const ok = edit((rec) => (Object.keys(rec.melodies).length >= MAX_SAVED_MELODIES ? null : { ...rec, melodies: { ...rec.melodies, [m.id]: m } }))
+  const ok = edit((rec, now) => (Object.keys(rec.melodies).length >= MAX_SAVED_MELODIES ? null : { ...rec, melodies: { ...rec.melodies, [m.id]: { ...m, at: savedAt(rec, now) } } }))
   return ok ? { result: 'ok', id: m.id } : { result: 'full', id: null }
 }
 

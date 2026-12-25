@@ -112,6 +112,11 @@ describe('played for itself', () => {
     expect(lit()).toBe(1)
   })
   it('saved, a field for its title follows; its title kept, or none when the next note comes first', async () => {
+    // Both saves in the same second (a melody's time is whole seconds), the older with the larger id: the newer is still listed first.
+    setSavedMelodiesDeps({ self: () => 'ab'.repeat(32), live: () => false, storage: memStorage(), now: () => 1_767_000_000_000 })
+    const ids = [0xff, 0x00]
+    const real = crypto.getRandomValues.bind(crypto)
+    vi.spyOn(crypto, 'getRandomValues').mockImplementation(<T extends ArrayBufferView | null>(a: T): T => (a instanceof Uint8Array && a.length === 8 && ids.length ? (a.fill(ids.shift()!), a) : real(a as never)))
     await tap(0); await tap(4)
     await press(button('Save')!)
     expect(at.all().some((h) => h.type === 'input')).toBe(false)

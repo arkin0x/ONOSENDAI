@@ -103,6 +103,38 @@ describe('saving and deleting, on this device', () => {
     expect(list[1].at).toBe(Math.floor(Date.parse('2026-12-25T12:00:00Z') / 1000))
     await savedMelodiesWrites()
   })
+  it('saved within the same second, still newest first, every time', async () => {
+    for (let i = 0; i < 12; i++) {
+      resetSavedMelodies()
+      as(device())
+      expect(saveMelody(tune([72, 76])).result).toBe('ok')
+      vi.advanceTimersByTime(300)
+      expect(saveMelody(tune([79, 84])).result).toBe('ok')
+      vi.advanceTimersByTime(300)
+      expect(saveMelody(tune([88, 91])).result).toBe('ok')
+      expect(useSavedMelodies.getState().melodies.map((m) => m.notes)).toEqual([[88, 91], [79, 84], [72, 76]])
+    }
+    await savedMelodiesWrites()
+  })
+  it('a melody kept with a time far ahead (another device\'s clock) does not move a new one\'s time', async () => {
+    const d = device()
+    as(d)
+    const nowS = Math.floor(Date.now() / 1000)
+    vi.setSystemTime((nowS + 86_400) * 1000)
+    saveMelody(tune([72, 74]))
+    vi.setSystemTime(nowS * 1000)
+    saveMelody(tune([76, 79]))
+    expect(useSavedMelodies.getState().melodies.find((m) => m.notes[0] === 76)!.at).toBe(nowS)
+    vi.setSystemTime((1e11 - 1) * 1000)
+    saveMelody(tune([81, 84]))
+    vi.setSystemTime(nowS * 1000 + 500)
+    saveMelody(tune([86, 88]))
+    await savedMelodiesWrites()
+    as(d)
+    const back = useSavedMelodies.getState().melodies
+    expect(back.find((m) => m.notes[0] === 86)!.at).toBe(nowS + 1)
+    expect(back.map((m) => m.notes[0]).sort()).toEqual([72, 76, 81, 86])
+  })
   it('keeps no more than its most notes, and refuses one more melody than its most, saying why', async () => {
     as(device())
     expect(saveMelody([]).result).toBe('empty')

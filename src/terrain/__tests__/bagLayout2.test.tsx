@@ -10,7 +10,7 @@
  *   and no "You didn't make this." when something is picked (the reason is PLACE's tooltip), no fade over KEY ITEMS'
  *   line;
  * - EQUIP stands left of PLACE and says only EQUIP; PLACE wears no pin;
- * - the slot outline (terrain/slotPulse.ts, terrain/SlotPulse.tsx) on every way into a slot: EQUIP, a tap in a bag
+ * - the slot outline (terrain/slotPulseState.ts, terrain/SlotPulse.tsx) on every way into a slot: EQUIP, a tap in a bag
  *   opened for an empty slot, a block's tap, a drop on a slot, a number key over a tile, a tool's tile; never on a
  *   refusal; with reduced motion it only fades;
  * - a message's row picture is the world's sealed letter, one picture for every message, never a lucide icon.
@@ -63,7 +63,7 @@ import { BAG_TABS, InventorySheet, MINING_BLOCKS, MINING_MATERIALS, MINING_TOOLS
 import { bagClosed, useBagOpen } from '../bagOpen'
 import { HeldFace, ToSlotButton, sendByKey, slotDropProps, SLOT_DRAG_TYPE } from '../SlotStrip'
 import { NOTHING_PICKED } from '../BagPick'
-import { pulseSlot, useSlotPulse } from '../slotPulse'
+import { pulseSlot, useSlotPulse } from '../slotPulseState'
 import { PULSE_MS, PULSE_STILL_MS, SlotPulse, slotElement } from '../SlotPulse'
 import { ItemThumb } from '../../hud/ItemThumb'
 import { MESSAGE_PICTURE, MESSAGE_PICTURE_SMALL, messagePictureFor } from '../../hud/MessageThumb'
@@ -689,7 +689,7 @@ describe('the outline itself (SlotPulse)', () => {
   })
 
   it('a light module: neither the pulse nor its outline imports a store of the app', () => {
-    for (const f of ['../slotPulse.ts', '../SlotPulse.tsx']) {
+    for (const f of ['../slotPulseState.ts', '../SlotPulse.tsx']) {
       const src = readFileSync(new URL(f, import.meta.url), 'utf8')
       const imports = [...src.matchAll(/^import .* from '([^']+)'/gm)].map((x) => x[1])
       expect(imports.filter((i) => /store|useTerrain|useWorkshop|useInventory/.test(i!)), f).toEqual([])

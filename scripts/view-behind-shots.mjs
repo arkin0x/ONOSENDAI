@@ -71,7 +71,7 @@ for (const screen of SCREENS) {
   await page.evaluate(async () => {
     const t = await import('/src/store/useTerrain.ts')
     for (let i = 0; i < 4; i++) { const key = t.surveyTarget(); if (!key) break; await t.useTerrain.getState().survey(key) }
-    const c = await import('/src/terrain/surveyCard.ts')
+    const c = await import('/src/terrain/surveyCardState.ts')
     setTimeout(() => c.closeSurveyCard(), 1500)
   })
   await page.waitForTimeout(4000)
@@ -262,7 +262,7 @@ for (const screen of SCREENS) {
       await frame()
     }
     // G, home again, opened this chunk's card.
-    await frame(); (await import('/src/terrain/surveyCard.ts')).closeSurveyCard()
+    await frame(); (await import('/src/terrain/surveyCardState.ts')).closeSurveyCard()
     return out
   })
   check(name, 'on the way back every tool rests until the camera is home, then Q and a tap mine', way.started && way.off > 0 && way.wrong.length === 0 && way.home?.[0] === false && way.home.includes('Q') && way.home.includes('tap'), JSON.stringify(way))

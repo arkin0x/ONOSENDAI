@@ -33,7 +33,7 @@ import { useViewToggle } from '../../store/viewToggle'
 import { bagClosed, useBagOpen } from '../bagOpen'
 import { HOLD_MS, IDLE, cancelBagDrag, useBagDrag } from '../bagDrag'
 import { useSlotPick } from '../SlotStrip'
-import { useSlotPulse } from '../slotPulse'
+import { useSlotPulse } from '../slotPulseState'
 
 const shard = (id: string, name: string, at: number, empty = false): ShardModel => ({ id, name, vertices: empty ? [] : [[0, 0, 0]], faces: [], updatedAt: at } as unknown as ShardModel)
 const bar = (hotbar: number[], extra: Partial<Inventory> = {}): Inventory => ({ ...emptyInventory(), hotbar: [...hotbar, ...new Array(9 - hotbar.length).fill(0)], counts: { 5: 3, 7: 2 }, ...extra })

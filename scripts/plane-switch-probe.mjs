@@ -306,9 +306,9 @@ await context('terrain-survey-card', async () => {
   if (!await terrainIn()) return 'terrain did not open'
   const k = await run(`const t = await m('/src/store/useTerrain.ts'); return t.cardChunkHere()`)
   if (!k) return 'no card chunk here'
-  await run(`(await m('/src/terrain/surveyCard.ts')).openSurveyCard(${JSON.stringify(k)})`)
+  await run(`(await m('/src/terrain/surveyCardState.ts')).openSurveyCard(${JSON.stringify(k)})`)
   await sleep(1200)
-}, { teardown: () => run(`(await m('/src/terrain/surveyCard.ts')).closeSurveyCard()`) })
+}, { teardown: () => run(`(await m('/src/terrain/surveyCardState.ts')).closeSurveyCard()`) })
 await context('terrain-survey-hold', async () => {
   if (!await terrainIn()) return 'terrain did not open'
   await run(`(await m('/src/terrain/surveyHold.ts')).startSurveyHold(() => {})`)

@@ -65,7 +65,7 @@ import { TerrainWorld } from '../../lib/terrain/world'
 import { CELLS, idx, type ChunkBase } from '../../lib/terrain/coords'
 import { coreSliceAt, forgetAssays } from '../../lib/terrain/assay'
 import { cancelSurveyHold, useSurveyHold } from '../surveyHold'
-import { CARD_WATCH_MS, openSurveyCard, resetSurveyCards, stampDate, useSurveyCard, watchCard } from '../surveyCard'
+import { CARD_WATCH_MS, openSurveyCard, resetSurveyCards, stampDate, useSurveyCard, watchCard } from '../surveyCardState'
 import { topEscape } from '../../hooks/useEscape'
 
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))

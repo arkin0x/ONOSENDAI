@@ -39,7 +39,7 @@ import { SHARDS_PAGE, shardEntry, shardsShown } from '../BagShards'
 import { bagClosed, useBagOpen } from '../bagOpen'
 import { useCrewLayer } from '../CrewPanel'
 import { useSlotPick } from '../SlotStrip'
-import { useSlotPulse } from '../slotPulse'
+import { useSlotPulse } from '../slotPulseState'
 import { escapeTop, topEscape } from '../../hooks/useEscape'
 
 const shard = (id: string, name: string, at: number, empty = false): ShardModel => ({ id, name, vertices: empty ? [] : [[0, 0, 0]], faces: [], updatedAt: at } as unknown as ShardModel)

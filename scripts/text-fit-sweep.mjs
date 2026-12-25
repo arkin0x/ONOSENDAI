@@ -311,7 +311,7 @@ for (const size of SIZES) {
       }
     }
     await shut()
-    await state('survey-card', async () => { (await import('/src/terrain/surveyCard.ts')).openSurveyCard(window.__chunk) }, { scroll: '.survey-card *, .survey-card' })
+    await state('survey-card', async () => { (await import('/src/terrain/surveyCardState.ts')).openSurveyCard(window.__chunk) }, { scroll: '.survey-card *, .survey-card' })
     await shut()
     await page.evaluate(goHop).catch((e) => console.log(size, 'GO:', e.message.split('\n')[0])); await sleep(1000)
 

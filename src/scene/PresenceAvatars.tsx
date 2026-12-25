@@ -8,6 +8,9 @@
  * yet yours". Targeting one is in the sector chip, where the name is, and
  * so is hiding one (store/avatarHide.ts): a hidden avatar is not drawn here.
  * A target is TargetAvatars', so hiding never takes it away.
+ *
+ * The people where VIEW rests are drawn here too (store/viewPresence.ts; owner, 2026-12-25: "draw people where view?
+ * yes"), the same way and within the same reach and zoom, presence's own entry winning for anyone in both.
  */
 
 import { useMemo } from 'react'
@@ -20,9 +23,9 @@ import { OtherAvatar } from './OtherAvatar'
 import { useMutes } from '../store/useMutes'
 import { useDrawReach } from './buildZoom'
 import { hiddenIn, useHideChoice } from '../store/avatarHide'
+import { AVATAR_SCALE_LIMIT, useViewPresence } from '../store/viewPresence'
 
 const REACH = GRID_RADIUS * 8
-const AVATAR_SCALE_LIMIT = 10
 
 interface PersonProps {
   pubkey: string
@@ -43,7 +46,9 @@ function Person({ pubkey, center, position, movedAt, movedKind, place, spawned }
 }
 
 export function PresenceAvatars({ axes }: { axes: ViewAxes }): JSX.Element | null {
-  const people = usePresence((s) => s.people)
+  const here = usePresence((s) => s.people)
+  const there = useViewPresence((s) => s.people)
+  const people = useMemo(() => (Object.keys(there).length === 0 ? here : { ...there, ...here }), [here, there])
   const blocked = useMutes((s) => s.muted.pubkeys)
   const targets = useCyberspace((s) => s.targets)
   const me = useCyberspace((s) => s.identity.pubkey)

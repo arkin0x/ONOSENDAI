@@ -34,7 +34,7 @@ import { setGroundWriteRevisionForTests } from '../../lib/terrain/groundRevision
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { generate, type GroundRevision } from '../../lib/terrain/generate'
 import { EMPTY } from '../../lib/terrain/blocks'
-import { cardFor, resetSurveyCards, useSurveyCard } from '../../terrain/surveyCard'
+import { cardFor, resetSurveyCards, useSurveyCard } from '../../terrain/surveyCardState'
 import { surveyChunk } from '../../terrain/TerrainView'
 import type { RayHit } from '../../lib/terrain/raycast'
 

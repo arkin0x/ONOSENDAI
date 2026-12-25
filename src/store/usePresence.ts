@@ -58,6 +58,7 @@ import { useCyberspace, type SpectateState } from './useCyberspace'
 import { useChat } from './useChat'
 import { chime } from '../lib/chime'
 import { useMutes } from './useMutes'
+import { startViewPresence, stopViewPresence } from './viewPresence'
 
 export interface Person {
   pubkey: string
@@ -796,6 +797,8 @@ export function startPresence(): void {
   })
   // Entered last, so every change it makes is heard by the listeners above.
   void enter(useCyberspace.getState().position)
+  // The people where VIEW rests, drawn only (store/viewPresence.ts): never in this store, never counted.
+  startViewPresence()
 }
 
 /** How long after a change the neighbors are written to the device. */
@@ -805,6 +808,7 @@ let stopSaving: (() => void) | null = null
 
 /** For tests: forget everything and stop listening. */
 export function stopPresence(): void {
+  stopViewPresence()
   stopLive?.()
   stopLive = null
   if (sweepHandle) { clearInterval(sweepHandle); sweepHandle = null }

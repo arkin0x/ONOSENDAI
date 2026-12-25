@@ -29,6 +29,7 @@
  * each, so nothing moves as the numbers do.
  */
 
+import { wallWords } from '../lib/sprites/wallDweller'
 import { formatDistance } from 'sno-core/scale'
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { Binoculars, ChevronRight, Eye } from 'lucide-react'
@@ -215,14 +216,14 @@ function MadeWall({ d }: { d: SpriteDetail }): JSX.Element {
     <>
       <p>
         Cyberspace is cut by walls, and the tallest stand every {gibsons(d.homeSide)}. Each of those walls is cut into squares {gibsons(d.homeSide)} on a side, and every square rolls once to see if a dweller lives there.
-        This one rolled {num(d.ground.roll)} and needed less than {num(d.ground.threshold)}: a 1 in {num(d.ground.oneIn)} chance. Its wall is {w ? `height ${w.height}` : 'tall'}; the taller the wall, the larger the dweller and the more lights it has.
+        This one rolled {num(d.ground.roll)} and needed less than {num(d.ground.threshold)}: a 1 in {num(d.ground.oneIn)} chance. Its wall is {w ? wallWords(w.height).toLowerCase().replace(/^on /, '') : 'a tall one'}; the taller the wall, the larger the dweller and the more lights it has.
       </p>
       <p>
         The ground there has terrain K {d.ground.k}, which is hardness {d.ground.hardness}: {d.ground.name}. That makes it {spriteSideName(d.side).toLowerCase()}.
       </p>
       <dl className="spritecard__genome">
         <div><dt>Genome</dt><dd><CopyValue className="spritecard__copy" value={d.digest} shown={shortHex(d.digest, 10, 8)} /></dd></div>
-        <div><dt>Wall</dt><dd>{w ? `Height ${w.height}, across ${'XYZ'[w.axis]}` : 'Not known yet'}</dd></div>
+        <div><dt>Wall</dt><dd>{w ? wallWords(w.height) : 'Not known yet'}</dd></div>
         <div><dt>Lights</dt><dd>{s.lights}</dd></div>
         <div><dt>Size</dt><dd>{s.size} of 255</dd></div>
         <div><dt>Hue</dt><dd>{s.hue} of 255</dd></div>
@@ -358,7 +359,7 @@ export function SpriteCardView({ detail: d, yourPlane, onClose, onView, watch }:
             {d.landfall
               ? <div><dt>Landfall</dt><dd>{landfallWords(d)}</dd></div>
               : d.wall
-              ? <div><dt>Wall</dt><dd title="It never leaves its wall">{`Height ${d.wall.height}, across ${'XYZ'[d.wall.axis]}`}</dd></div>
+              ? <div><dt>Wall</dt><dd title="It never leaves its wall">{wallWords(d.wall.height)}</dd></div>
               : <div><dt>Range</dt><dd title="It roams this far and never leaves">{gibsons(d.range)} wide, {d.rangeWords}</dd></div>}
             <div><dt>Lights</dt><dd>{d.lights}, size {d.size} of 255</dd></div>
             <div><dt>Color</dt><dd><span className="spritedot" aria-hidden />{spriteSideName(d.side)}, from {d.ground.name}</dd></div>

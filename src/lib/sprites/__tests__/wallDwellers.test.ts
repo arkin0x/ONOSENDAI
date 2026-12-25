@@ -15,7 +15,7 @@ import { positionAt, MtpBook } from '../motion'
 import { viewWidth } from '../near'
 import { rhoOf } from '../resident'
 import { spriteDetail } from '../detail'
-import { W_THRESHOLD, wallBytes, wallDwellerOf, wallDwellersNear, wallHeight, wallPatchesNear, wallTargetAt, type WallDweller } from '../wallDweller'
+import { W_THRESHOLD, wallWords, wallBytes, wallDwellerOf, wallDwellersNear, wallHeight, wallPatchesNear, wallTargetAt, type WallDweller } from '../wallDweller'
 import { fixtureBlocks, hash, MTP_FLOOR, spriteVectors as V, time } from './spritesFixture'
 
 const P = 1n << BigInt(PATCH_BITS)
@@ -110,6 +110,10 @@ describe('a wall dweller', () => {
     const want = positionAt(spriteOfId(s.id)!, p.t_ms, 970600, time, hash, undefined, new MtpBook(time), MTP_FLOOR)!
     expect(Array.from(f.units.subarray(i * 3, i * 3 + 3))).toEqual(want.P)
     expect(f.show[i]).toBe(1)
+  })
+
+  it('its wall is said in a player\'s words, never a number or an axis', () => {
+    expect([8, 11, 12, 15, 16, 40].map(wallWords)).toEqual(['On a tall wall', 'On a tall wall', 'On a very tall wall', 'On a very tall wall', 'On one of the tallest walls', 'On one of the tallest walls'])
   })
 
   it('its card says its wall, and its home is the middle of its patch on the wall', () => {

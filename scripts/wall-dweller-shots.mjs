@@ -96,7 +96,7 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
   await page.waitForTimeout(1500)
   await shot('card')
   const card = await page.evaluate(() => document.querySelector('.spritecard')?.textContent ?? '')
-  if (!/Wall dweller/.test(card) || !/Height 21, across X/.test(card)) { wrong++; console.log(s, 'WRONG: the card does not say its wall') }
+  if (!/Wall dweller/.test(card) || !/On one of the tallest walls/.test(card)) { wrong++; console.log(s, 'WRONG: the card does not say its wall') }
   await page.evaluate(() => { const d = document.querySelector('.spritecard__made'); if (d) d.open = true; document.querySelector('.spritecard__made')?.scrollIntoView({ block: 'start' }) })
   await page.waitForTimeout(600)
   await shot('card-made')

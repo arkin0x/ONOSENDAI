@@ -54,6 +54,7 @@ import { shipGravityHold, useWalk, walkDown } from './useWalk'
 import { shipInHand, useTerrain } from './useTerrain'
 import { fluidMotion } from './walkFluid'
 import { heldLevel, heldNow, holdReleaseAll } from './walkHold'
+import { stickShipShare } from '../lib/walkStick'
 import { crossingNow, onCrossed } from './followView'
 import { walkInputOpen } from './walkInput'
 import { fuelEnter, fuelExit, fuelFrame, fuelNews, fuelStop, shipFuel } from './shipFuel'
@@ -363,7 +364,7 @@ function writeFlight(dt: number): void {
   const toward = s.burn ? 1 : 0
   const ease = k.burnEase > 0 && dt > 0 ? dt / k.burnEase : 1
   f.burn = toward === 1 ? Math.min(1, f.burn + ease) : Math.max(0, f.burn - ease)
-  f.strafe = Math.max(-1, Math.min(1, heldLevel().strafe + shipDrive.side))
+  f.strafe = Math.max(-1, Math.min(1, heldLevel(stickShipShare).strafe + shipDrive.side))
   f.lift = heldNow().vert
   f.reverse = s.reverse
   f.fuel = shipFuel.gauge

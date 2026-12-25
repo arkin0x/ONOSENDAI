@@ -151,14 +151,15 @@ export function heldNow(): HeldDir {
  * heldNow combines them (each -1, 0 or 1), plus the stick's reading, so
  * fluid WALK (store/walkFluid.ts) goes the stick's way at the stick's
  * speed. The stick's push is its walk share (lib/walkStick.ts
- * stickWalkShare): full by STICK_RUN_FROM, past which it runs (runHeld).
+ * stickWalkShare, slow at first): full by STICK_RUN_FROM, past which it runs
+ * (runHeld); a ship asks for its own share instead (`share`, stickShipShare).
  * The keys alone give exactly what heldNow gives.
  */
-export function heldLevel(): { fwd: number; strafe: number } {
+export function heldLevel(share: (mag: number) => number = stickWalkShare): { fwd: number; strafe: number } {
   let fwd = 0
   let strafe = 0
   for (const [source, d] of held) if (source !== STICK_SOURCE) { fwd += d.fwd; strafe += d.strafe }
-  const k = held.has(STICK_SOURCE) && stick.mag > 0 ? stickWalkShare(stick.mag) / stick.mag : 0
+  const k = held.has(STICK_SOURCE) && stick.mag > 0 ? share(stick.mag) / stick.mag : 0
   return { fwd: sign(fwd) + stick.fwd * k, strafe: sign(strafe) + stick.strafe * k }
 }
 

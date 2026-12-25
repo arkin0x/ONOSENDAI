@@ -45,7 +45,7 @@ import { readItem, SHARD_KIND } from '../hidden'
 import { heldFromEntry } from '../inventory'
 import { BARE_HOLD_MS, COMPILER_HOLD_MS, RESOLVE_AFTER_MS, SWING_MS, compile, compiles, dropStep, missLine, relayAsker, smashGroup, type Found, type SmashDeps } from './smash'
 import { isPrize, readRecord, toolCount, type Arrangement, type Prize, type RecordEvent } from './format'
-import { QUARRY_ID, QUARRY_PLUS_ID, isAurora, isCompiler, isPod, putSmash, shipsHeld, type SmashNote } from '../terrain/terrainDb'
+import { QUARRY_ID, QUARRY_PLUS_ID, isAurora, isCompiler, isPod, putSmash, shipsHeld, voidsirensHeld, type SmashNote } from '../terrain/terrainDb'
 import { shipOpen, shipReleased } from '../ships/released'
 import { shipKind } from '../ships/shipDef'
 import { blockName } from '../terrain/blocks'
@@ -103,7 +103,7 @@ export function holdSmash(): void {
       setTimeout(() => { void strike(target, b, { field, me }) }, SWING_MS)
     }
     // A recipe built wrong, or a smash that will not compile and would destroy placed rare materials, asks first (smashConfirm.ts).
-    const ask = terrainSession === field ? askDue(me, smashAsk((x, y, z) => field.world.blockCs(x, y, z), target, b, naturalOf(field.world), knownNow(), shipsOwnedBy(me), () => hasVoidsiren(me))) : null
+    const ask = terrainSession === field ? askDue(me, smashAsk((x, y, z) => field.world.blockCs(x, y, z), target, b, naturalOf(field.world), knownNow(), shipsOwnedBy(me), () => hasVoidsirens(me))) : null
     if (!ask) { go(); return true }
     askBeforeSmash(ask, () => { startSwing(); go() })
     return false
@@ -339,9 +339,9 @@ function prizeEvent(prize: Extract<Prize, { type: 'sno' }>, record: RecordEvent 
 export const shipsOwnedBy = (me: string) => (id: string): number =>
   shipsHeld(useTerrain.getState().inventory, id) + useBlueprints.getState().toys.filter((t) => t.owner === me && t.prize.type === 'tool' && t.prize.tool === 'ship' && t.prize.ship === id).length
 
-/** Whether `me` has a Voidsiren of their own, one smashed and still waiting to be taken included: for the question before another build. */
-export const hasVoidsiren = (me: string): boolean =>
-  useTerrain.getState().inventory.voidsiren === 'made' || useBlueprints.getState().toys.some((t) => t.owner === me && isVoidsirenPrize(t.prize))
+/** How many Voidsirens are `me`'s, those smashed and still waiting to be taken included: for the question before another build. */
+export const hasVoidsirens = (me: string): number =>
+  voidsirensHeld(useTerrain.getState().inventory) + useBlueprints.getState().toys.filter((t) => t.owner === me && isVoidsirenPrize(t.prize)).length
 
 /** Take a waiting prize: the Compiler joins the bar, Quarry Charges are added to theirs, a shard joins ITEMS › OTHER LOOT. True when taken; a second tap while it is being taken gets the same answer. */
 export function takeToy(rowKey: string): Promise<boolean> {
@@ -417,11 +417,11 @@ async function takeNow(rowKey: string): Promise<boolean> {
       // No slot empty and none whose block has run out: it waits in the bag, and the line says so.
       useTerrain.getState().say(n > 1 && shipReleased(kind.id) ? `${kind.name.replace(/^The /, '')}: you have ${n} now.` : had ? `You already have ${kind.name}${slotWord(at)}.` : at < 0 ? `${kind.name} is in your bag.` : `${kind.name}${slotWord(at)}.`)
     } else if (toy.prize.type === 'tool' && toy.prize.tool === 'voidsiren') {
-      // Yours once, like the Compiler: made again while off the bar, it comes back to the bar.
-      const had = useTerrain.getState().inventory.voidsiren === 'made'
-      useTerrain.getState().gainVoidsiren()
-      const at = useTerrain.getState().inventory.hotbar.indexOf(VOIDSIREN_ID)
-      useTerrain.getState().say(had ? `You already have ${VOIDSIREN_NAME}${slotWord(at)}.` : at < 0 ? `${VOIDSIREN_NAME} is in your bag.` : `${VOIDSIREN_NAME}${slotWord(at)}.`)
+      // Each one built is one more of them, as a ship is (owner, 2026-12-25); this prize taken twice is one. Made again
+      // while off the bar, it comes back to the bar.
+      useTerrain.getState().gainVoidsiren(toy.rowKey)
+      const now = useTerrain.getState().inventory, at = now.hotbar.indexOf(VOIDSIREN_ID), n = voidsirensHeld(now)
+      useTerrain.getState().say(n > 1 ? `${VOIDSIREN_NAME.replace(/^The /, '')}: you have ${n} now.` : at < 0 ? `${VOIDSIREN_NAME} is in your bag.` : `${VOIDSIREN_NAME}${slotWord(at)}.`)
     } else if (toy.prize.type === 'tool' && toy.prize.tool === 'aurora') {
       // One more each compile (DECK-0010 §8.8): never spent by placing, so the slot shows those not standing in a room.
       useTerrain.getState().gainAurora()

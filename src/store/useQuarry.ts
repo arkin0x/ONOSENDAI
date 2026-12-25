@@ -50,7 +50,9 @@ import { blastSound, fuseBeeps, pickupSound } from '../lib/blueprint/smashSound'
 import { sfx } from '../lib/sfx'
 import { RARE_TIERS, rareTierOf } from '../lib/sfxFiles'
 import { noteMining } from './miningStats'
-import { untied, type Tied } from './inventorySync'
+import { inventoryRecordFor, untied, type Tied } from './inventorySync'
+import { salvageCounting } from '../lib/salvage/salvage'
+import { salvageGranted } from '../lib/salvage/salvageGrant'
 import { withoutDelta, type InventoryDelta } from '../lib/inventoryRecord'
 import { holdName, letGoOf, namesTell } from '../lib/claimRow'
 import type { Inventory } from '../lib/terrain/terrainDb'
@@ -702,7 +704,7 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
     let inv = before
     for (const [id, count] of got) inv = carriedInto(inv, id, count)
     // Recorded for sync as every carry is (store/inventorySync.ts): the counts back as the totals across your devices.
-    // Salvaged blocks of natural ground count toward the next Salvage recipe (lib/salvage/salvage.ts).
+    // Blocks of natural ground count toward the next Salvage recipe, whatever broke them loose (lib/salvage/salvage.ts).
     inv = noteBag(s, before, inv, !rowed, drops.flatMap(salvagedCells), tied)
     useTerrain.setState({ inventory: inv })
     return inv
@@ -879,7 +881,10 @@ export function blastAt(s: TerrainSession, centre: [number, number, number], box
   fx.resolve(show, 'match')
   blastSound(taken.length)
   try { navigator.vibrate?.([40, 30, 80]) } catch { /* no buzz here */ }
-  const { drops: made, blocks } = blastDrops(taken, s.world.origin, s.plane, Date.now())
+  // Natural ground counts toward the next Salvage recipe once picked up, whatever broke it loose (owner, 2026-12-25),
+  // while there is one to come; the preview's granted Salvage counts for nothing, as with a smash (smashRun.ts).
+  const counts = !salvageGranted() && salvageCounting(inventoryRecordFor(s.owner))
+  const { drops: made, blocks } = blastDrops(taken.map((t) => ({ at: t.at, carry: t.carry, salvaged: counts && t.natural })), s.world.origin, s.plane, Date.now())
   if (s.db) rows = dropRows(s.owner, made, blocks)
   showDropsOf(s.owner)
   const st = useQuarry.getState()

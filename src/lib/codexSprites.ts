@@ -35,7 +35,7 @@ export interface SpriteGroup { family: SpriteFamily; word: string; tiles: Sprite
 /** One watched sprite: itself (or what is left of it, `gone`) and its mark. */
 export interface WatchRow { id: string; sprite: Sprite | GoneSprite; gone: boolean; mark: WatchMark }
 
-const GROUP_WORD: Record<SpriteFamily, string> = { drifter: 'DRIFTERS', nebula: 'NEBULA FLOCKS', core: 'CORE SPRITES', visitor: 'VISITORS', swarm: 'SWARMS', wall: 'WALL DWELLERS' }
+const GROUP_WORD: Record<SpriteFamily, string> = { drifter: 'DRIFTERS', nebula: 'NEBULA FLOCKS', core: 'CORE SPRITES', visitor: 'VISITORS', swarm: 'SWARMS', wall: 'WALL DWELLERS', trail: 'TRAIL FOLLOWERS' }
 
 /** One kind's entry: the kind, how many of it you have seen, when you first saw one (Unix seconds) and that one, or none. */
 export interface KindTile { kind: SpriteKind; count: number; first: number | null; id: string | null; sprite: Sprite | GoneSprite | null }
@@ -67,6 +67,8 @@ export const goneTravel = (mark: WatchMark): number | null => (mark.upTo >= 0 ? 
 /** A sprite's name on its tile: its class's name (§3.1), with its side in front when it has one. The family is the group's heading. */
 export function spriteTileName(s: Pick<Sprite, 'n' | 'side'> & { kind?: string }): string {
   // A wall dweller is named for where it lives, not its size (wallDweller.ts).
+  // A trail follower's tile is the kind's (trailFollower.ts): they have no ids of their own.
+  if (s.kind === 'trail') return 'Trail follower'
   const cls = s.kind === 'wall' ? 'Wall dweller' : spriteClassName(s.n)
   return s.side === 'pale' ? cls : `${s.side === 'blue' ? 'Blue' : 'Red'} ${cls.toLowerCase()}`
 }

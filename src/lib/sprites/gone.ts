@@ -17,7 +17,7 @@
 import type { Plane } from 'cyberspace-core'
 import { xyzOfHex } from '../coordFast'
 import { hardness as hardnessOf, kAt } from '../terrain/generate'
-import { HOME_BITS } from './constants'
+import { HOME_BITS, TRAIL_SEEN_ID } from './constants'
 import { knownSprite } from './id'
 import { lookOf, residentDigest, type SpriteBase } from './resident'
 import { homeBytes, isCurrent, travellerDigest } from './traveller'
@@ -25,8 +25,12 @@ import { homeBytes, isCurrent, travellerDigest } from './traveller'
 /** The shapes of id there have been: `<base>:<n>` with n 3 to 15 (the first draft's), a traveller's `<base>:<n>.<j>` and a visitor's `<base>:v<p>.<j>`. */
 const EVER = /^([0-9a-f]{64}):(?:([3-9]|1[0-5])|(1[0-5])\.([0-7])|v(0|[1-9][0-9]{0,9})\.([0-7])|L(0|[1-9][0-9]{0,9})|W([0-2]))$/
 
-/** Whether a text has the shape of a sprite id, of today's rules or the first draft's: what a record keeps, whether or not it names anyone. */
-export const isSpriteIdEver = (text: string): boolean => EVER.test(text)
+/**
+ * Whether a text has the shape of a sprite id, of today's rules or the first draft's: what a record keeps, whether or
+ * not it names anyone. And the trail followers' kind (TRAIL_SEEN_ID), which the CODEX keeps as seen in place of any one
+ * of them: they have no ids of their own (trailFollower.ts).
+ */
+export const isSpriteIdEver = (text: string): boolean => text === TRAIL_SEEN_ID || EVER.test(text)
 
 /** What is left of a gone sprite: its id, its class and its look. */
 export type GoneSprite = { kind: 'gone'; id: string; n: number; /** Its home's base and side, gibsons. */ bx: bigint; by: bigint; bz: bigint; homeSide: number; plane: Plane; digest: Uint8Array; habitatK: number; hardness: number } &

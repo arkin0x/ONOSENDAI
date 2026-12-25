@@ -55,6 +55,7 @@ export const KINDS: readonly SpriteKind[] = [
   { id: 'visitor', family: 'visitor', name: 'Visitor', weight: 1, body: 'ember' },
   { id: 'landfall-swarm', family: 'swarm', name: 'Landfall swarm', weight: 1, body: 'ember' },
   { id: 'wall-dweller', family: 'wall', name: 'Wall dweller', weight: 1, body: 'ember' },
+  { id: 'trail-follower', family: 'trail', name: 'Trail follower', weight: 1, body: 'ember' },
 ]
 
 const byId = new Map(KINDS.map((k) => [k.id, k]))

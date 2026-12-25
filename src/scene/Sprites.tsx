@@ -45,7 +45,8 @@ import { noteMoving } from '../lib/worldClock'
 import { alignTo, stepFor, type Position, type ViewAxes } from '../lib/space'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
 import { offerSprite, spritesListed } from '../hud/spriteOffer'
-import { SWARM_CLASS, SWARM_SIGHT, WALL_CLASS, WALL_SIGHT } from '../lib/sprites/constants'
+import { SWARM_CLASS, SWARM_SIGHT, TRAIL_CLASS, TRAIL_SEEN_ID, TRAIL_SIGHT, WALL_CLASS, WALL_SIGHT } from '../lib/sprites/constants'
+import { isTrailId } from '../lib/sprites/trailFollower'
 import { CLASS_MAX, classReach, familyOf, spritesNear, T_CLASS_MAX, T_CLASS_MIN, travellerReach, viewWidth, type SpriteFrame, type SpriteView } from '../lib/sprites'
 import { useCyberspace } from '../store/useCyberspace'
 import { toolsRest } from '../store/followView'
@@ -121,6 +122,7 @@ export function reachOf(n: number, view: SpriteView): number {
   // The landfall swarm is seen from SWARM_SIGHT whatever the zoom: one in all of cyberspace, met where it is.
   if (n === SWARM_CLASS) return SWARM_SIGHT
   if (n === WALL_CLASS) return WALL_SIGHT
+  if (n === TRAIL_CLASS) return TRAIL_SIGHT
   if (n >= T_CLASS_MIN) return travellerReach(view.width)
   return n <= CLASS_MAX ? classReach(n, view.width, view.range, view.near) : 0
 }
@@ -158,7 +160,8 @@ const noRaycast = (): void => {}
 /** The engine's list the offer was last checked against, when it drew none. */
 const NONE: unknown = []
 const tapMain = (): boolean => useTerrain.getState().active
-const offerTapped = (s: FieldSprite): void => offerSprite({ id: s.id, family: s.family ?? familyOf(s.hardness), kindId: s.kindId, side: s.side, hardness: s.hardness, hue: s.hue })
+// A trail follower has no id of its own (lib/sprites/trailFollower.ts): its tap offers the kind's card.
+const offerTapped = (s: FieldSprite): void => offerSprite({ id: isTrailId(s.id) ? TRAIL_SEEN_ID : s.id, family: s.family ?? familyOf(s.hardness), kindId: s.kindId, side: s.side, hardness: s.hardness, hue: s.hue })
 
 /** Whether the mouse was captured as the press now on the scene landed: GO lets it go at the press (hooks/useMouseLock.ts). */
 const pressCaptured = (): boolean => mouseLocked() || lockSwallowedPress()

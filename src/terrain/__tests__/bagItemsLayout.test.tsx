@@ -8,8 +8,9 @@
  *   the ✕, inside the card;
  * - the card is on the screen, above the hotbar, and stands exactly where it stood whichever tab is shown (no jump);
  * - the line over the list (terrain/BagPick.tsx) is one height with nothing picked and with EQUIP and PLACE live in
- *   it, both buttons whole and inside the card; MINING has none (a tap there equips); SHARDS has NEW at its left and
- *   PLACE, no EQUIP (a tap on a tile equips it, as on MINING), both standing still whether a tile is picked or not;
+ *   it (nothing picked, neither is drawn), both buttons whole and inside the card; MINING has none (a tap there
+ *   equips); SHARDS has NEW at its left, standing still, and PLACE once a tile is picked, no EQUIP (a tap on a tile
+ *   equips it, as on MINING);
  * - no row or tile runs past the card's sides; the words are white or the bag's mint.
  *
  * Nothing is fetched: the page is set from a string. With BAG_ITEMS_SHOTS=1 each tab is also saved as a picture for
@@ -340,7 +341,7 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG with its five tabs in a real browser', 
       }
     }, 60_000)
 
-    it(`${name}: found loot picked: no words, EQUIP and PLACE off with why in their tooltip, the line no taller`, async () => {
+    it(`${name}: found loot picked: no words, and no EQUIP or PLACE (owner, 2026-12-25), the line no taller`, async () => {
       const base = await open(plain.items!, w, h, touch, null)
       const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
       const tab = await ctx.newPage()
@@ -355,7 +356,7 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG with its five tabs in a real browser', 
       })
       await ctx.close()
       expect(line.words).toEqual([])
-      expect(line.buttons).toEqual([{ word: 'EQUIP', off: true, title: "You didn't make this." }, { word: 'PLACE', off: true, title: "You didn't make this." }])
+      expect(line.buttons).toEqual([])
       expect(line.lineCut).toBe(false)
       expect(line.h).toBe(base.line!.h)
     }, 60_000)
@@ -385,11 +386,11 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG with its five tabs in a real browser', 
       for (const t of ['shards', 'items', 'blueprints'] as const) {
         const m = await open(picked[t]!, w, h, touch, SHOTS && `${SHOTS}/after-${t}-picked-${name}.png`)
         expect(m.line!.buttons.map((b) => b.word), t).toEqual(LINE(t))
-        // SHARDS: NEW and PLACE where they stood with nothing picked (no jump).
+        // SHARDS: NEW alone with nothing picked (PLACE comes when it can act), and where it stood (no jump).
         if (t === 'shards') {
           const none = await open(plain.shards!, w, h, touch, null)
-          expect(none.line!.buttons.map((b) => b.word)).toEqual(LINE(t))
-          expect(m.line!.buttons.map((b) => b.box), 'NEW and PLACE stand still').toEqual(none.line!.buttons.map((b) => b.box))
+          expect(none.line!.buttons.map((b) => b.word)).toEqual(['NEW'])
+          expect(m.line!.buttons[0]!.box, 'NEW stands still').toEqual(none.line!.buttons[0]!.box)
         }
         for (const b of m.line!.buttons) {
           expect(b.whole, `${t}: ${b.word} whole`).toBe(true)

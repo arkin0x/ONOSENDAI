@@ -68,6 +68,14 @@ function main(): void {
 /** Out of the seat and out of WALK, for the same reason. */
 const out = (): void => { exitShip(); useCyberspace.setState({ walking: false }) }
 const seated = (): string | null => useShip.getState().seated?.id ?? null
+/** What the finish waits for (director.ts 'see-finish'), part by part, so a failure names the part that was missing. */
+function finishParts(): Record<string, unknown> {
+  const w = useWalk.getState()
+  const { stage, layout: at } = useTutorialStage.getState()
+  const cs = useCyberspace.getState()
+  return { done: tut().done, step: tut().active ? tut().index : 'not active', stage: !!stage, falling: w.falling, behind: w.behind, running: w.running, open: w.open, onFoot: onFoot(), onDeck: headOnDeck(cs, at), headPlane: cs.headPlane }
+}
+const FINISHED = { done: true, step: 0, stage: true, falling: false, behind: 0, running: null, open: null, onFoot: true, onDeck: true, headPlane: 0 }
 function runOf(steps: TutorialStep[], opts?: { at?: string; restart?: boolean }): void {
   useTutorial.setState({ script: { steps } })
   tut().start(opts)
@@ -242,12 +250,10 @@ describe('a card about walking waits until you are on foot', () => {
     await sit()
     tut().goTo('one')
     await settle()
-    expect(ownEyes()).toBe(true)
-    expect(onFoot()).toBe(false)
-    expect(tut().done).toBe(false)
+    expect({ ownEyes: ownEyes(), onFoot: onFoot(), done: tut().done }).toEqual({ ownEyes: true, onFoot: false, done: false })
     exitShip()
     await settle()
-    expect(tut().done).toBe(true)
+    expect({ ownEyes: ownEyes(), onFoot: onFoot(), done: tut().done }).toEqual({ ownEyes: true, onFoot: true, done: true })
   })
 
   it('the finish: flown onto its deck, the card comes once you get out', async () => {
@@ -259,9 +265,11 @@ describe('a card about walking waits until you are on foot', () => {
     expect(headOnDeck(useCyberspace.getState(), layout)).toBe(true)
     expect(seated()).toBe('sailfin')
     await settle()
-    expect(tut().done).toBe(false)
+    expect(finishParts()).toEqual({ ...FINISHED, done: false, onFoot: false })
     exitShip()
+    // Done in the same step as getting out (it waits on no timer): read at once, then again a moment later.
+    expect(finishParts()).toEqual(FINISHED)
     await settle()
-    expect(tut().done).toBe(true)
+    expect(finishParts()).toEqual(FINISHED)
   })
 })

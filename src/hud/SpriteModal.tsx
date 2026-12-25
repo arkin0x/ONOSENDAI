@@ -218,7 +218,7 @@ function MadeWall({ d }: { d: SpriteDetail }): JSX.Element {
     <>
       <p>
         Cyberspace is cut by walls, and the tallest stand every {gibsons(d.homeSide)}. Each of those walls is cut into squares {gibsons(d.homeSide)} on a side, and every square rolls once to see if a dweller lives there.
-        This one rolled {num(d.ground.roll)} and needed less than {num(d.ground.threshold)}: a 1 in {num(d.ground.oneIn)} chance. Its wall is {w ? wallWords(w.height).toLowerCase().replace(/^on /, '') : 'a tall one'}; the taller the wall, the larger the dweller and the more lights it has.
+        This one rolled {num(d.ground.roll)} and needed less than {num(d.ground.threshold)}: a 1 in {num(d.ground.oneIn)} chance. It lives {w ? wallWords(w.height).toLowerCase() : 'on a tall wall'}; the taller the wall, the larger the dweller and the more lights it has.
       </p>
       <p>
         The ground there has terrain K {d.ground.k}, which is hardness {d.ground.hardness}: {d.ground.name}. That makes it {spriteSideName(d.side).toLowerCase()}.

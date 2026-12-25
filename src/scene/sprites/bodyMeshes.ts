@@ -24,7 +24,6 @@ import {
   InstancedBufferAttribute,
   InstancedBufferGeometry,
   Mesh,
-  MinEquation,
   NearestFilter,
   OneFactor,
   RedFormat,
@@ -115,8 +114,10 @@ export function newBodyMeshes(type: TextureDataType): BodyMeshes {
       defines: marks ? {} : { BODY_NO_MARK: 1 },
       depthWrite: false, depthTest: true, transparent: true, side: DoubleSide, forceSinglePass: true,
       blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneFactor,
-      // In a float frame the core's bloom mark is kept (the least alpha wins); in an 8-bit one the alpha is left alone.
-      blendEquationAlpha: marks ? MinEquation : AddEquation, blendSrcAlpha: marks ? OneFactor : ZeroFactor, blendDstAlpha: OneFactor,
+      // The alpha is added, as the lights' is: a body adds nothing to it but its core's mark, so whatever is behind a body
+      // keeps its own bloom (a least-alpha blend would blind a bright light behind a body's faint lines). In an 8-bit
+      // frame nothing is added.
+      blendEquationAlpha: AddEquation, blendSrcAlpha: marks ? OneFactor : ZeroFactor, blendDstAlpha: OneFactor,
       // The bodies never rest, so their uniforms do not count as the view moving (lib/frameGate).
       userData: { ambient: true },
     })

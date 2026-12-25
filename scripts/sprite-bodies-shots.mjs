@@ -138,6 +138,14 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
     await shot(`hero-${kind}`)
   }
 
+  // A body passing in front of bright lights: what is behind it keeps its bloom (no dark hole where its lines cross).
+  await page.evaluate((wide) => window.__bodies.set([
+    { kind: 'lights', ahead: 34, px: 0, py: wide ? -170 : -250, sizePx: wide ? 150 : 110, seed: 5, drift: 0 },
+    { kind: 'wire-jelly', ahead: 16, px: wide ? 30 : 20, py: wide ? -170 : -250, sizePx: wide ? 120 : 90, seed: 3, drift: 0 },
+  ]), wide)
+  await page.waitForTimeout(2500)
+  await shot('in-front')
+
   // A crowd of 48 bodies, the most drawn at once: frame time with them, and with every one its lights instead.
   await page.evaluate(([kinds]) => window.__bodies.set(Array.from({ length: 48 }, (_, i) => ({ kind: kinds[i % kinds.length], ahead: 18 + (i % 7) * 4, px: ((i * 53) % 360) - 180, py: ((i * 97) % 600) - 300, sizePx: 20 + (i % 5) * 6, seed: i + 11, drift: 0.4 }))), [kinds])
   await page.waitForTimeout(4000)

@@ -11,17 +11,20 @@
  * Nothing in it can be not-a-number: every length is floored before a divide, no power has a base under nothing, no
  * arc-tangent is taken at the origin, and the light written is clamped to 0..64 (a NaN pixel spread by the bloom is a
  * black square on a phone, reference_black_squares_nan_shader). Only a body's bright core takes the bloom, a 0.22
- * share through the game's own mark (hudGlow.ts bloomPart, an alpha from -3 to -2); the rest is blind to it, as the
- * lights' halos are. In a frame that cannot hold that mark (an 8-bit one) the alpha is left as it was (BODY_NO_MARK).
+ * share through the game's own mark (hudGlow.ts bloomPart, an alpha from -3 to -2), added to the frame's alpha; the
+ * rest adds nothing to it, so it is blind to the bloom over empty space and never blinds what is behind it. In a frame that cannot hold that mark (an 8-bit one) the alpha is left as it was (BODY_NO_MARK).
  *
  * Ported from the design lab (lab/src/common.ts) with: a show uniform (uOn: the main view only, never a portal's),
  * the Lamp grid's frames read from a texture the CPU fills (lampFrames.ts) instead of a hash in floating point, which
  * two GPUs need not agree on, and the Lifeship's generations from one the CPU ran (lifeShips.ts).
  */
 
-/** The bloom shares: a core's, and the blind alpha of everything else (nebulaDraw BLOOM_BLIND_ALPHA). */
+/**
+ * The bloom shares: a core's, and what everything else adds to the frame's alpha (nothing, so it is blind to the bloom
+ * over empty space and leaves the mark of whatever is behind it as it was).
+ */
 export const BODY_BLOOM_SHARE = 0.22
-export const BODY_BLIND = 0.0002
+export const BODY_BLIND = 0.0
 
 export const BODY_VERT_HEAD = /* glsl */ `
 #define PI 3.14159265
@@ -169,12 +172,13 @@ void main() {
   // Light is never under nothing and never without limit, whatever a driver makes of the sums above.
   lit = clamp(lit, vec3(0.0), vec3(64.0));
   float m = max(lit.r, max(lit.g, lit.b));
-  if (!(m > 0.0004)) discard;
+  // A max of a channel that is not a number may hand back the other; the sum of all three never passes this.
+  if (!(m > 0.0004) || !(lit.r + lit.g + lit.b < 200.0)) discard;
 #ifdef BODY_NO_MARK
   gl_FragColor = vec4(lit, 0.0);
 #else
-  // A core takes a share of the game's bloom (hudGlow.ts bloomPart: an alpha from -3 to -2); the rest is blind to it.
-  gl_FragColor = vec4(lit, m > 0.5 ? -2.0 - ${BODY_BLOOM_SHARE} * smoothstep(0.5, 1.0, m) : ${BODY_BLIND});
+  // A core takes a share of the game's bloom (hudGlow.ts bloomPart: an alpha from -3 to -2); the rest adds nothing.
+  gl_FragColor = vec4(lit, m > 0.5 ? -2.0 - ${BODY_BLOOM_SHARE} * smoothstep(0.5, 1.0, m) : ${BODY_BLIND.toFixed(1)});
 #endif
 }
 `

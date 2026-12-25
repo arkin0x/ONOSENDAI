@@ -55,8 +55,8 @@ describe('the cast', () => {
 
   it('the shader cannot write a light that is not a number, and only a core takes the bloom', () => {
     expect(BODY_FRAG).toContain('clamp(lit, vec3(0.0), vec3(64.0))')
-    expect(BODY_FRAG).toContain('if (!(m > 0.0004)) discard;')
-    expect(BODY_FRAG).toContain(`${BODY_BLIND}`)
+    expect(BODY_FRAG).toContain('if (!(m > 0.0004) || !(lit.r + lit.g + lit.b < 200.0)) discard;')
+    expect(BODY_FRAG).toContain(`: ${BODY_BLIND.toFixed(1)})`)
     expect(BODY_FRAG).toContain('BODY_NO_MARK')
   })
 

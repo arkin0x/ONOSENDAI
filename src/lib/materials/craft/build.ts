@@ -140,29 +140,25 @@ function cellOf(g: Cells, p: V, k: Kit, gk: Kit | null, fine: boolean): void {
   }
 }
 
-/** Mossweave's bed, its lit seam and the points at its rim (owner, 2026-12-25: needle velvet, never a square cut). */
+/** Mossweave's bed and its lit seam (owner, 2026-12-25: needle velvet; and later that day, no points: "i dont like the polygonal spikes"). */
 const PILE: Mat = { c: [0.02, 0.3, 0.17], rough: 0.92, mode: VELVET, sat: 1 }
 const SEAM: Mat = { c: [0.0, 0.9, 0.34], rough: 0.5, emit: 0.1, sat: 1 }
-const TIP: Mat = { c: [0.2, 0.8, 0.56], rough: 0.6, emit: 0.16, sat: 1 }
-/** How far a sheet's panel stops short of its edge, and how far its points reach over what is beside it. */
-const MOSS_IN = 0.03, MOSS_OUT = 0.2
+/** How far a sheet's panel stops short of its edge. */
+const MOSS_IN = 0.03
 
 /**
  * Mossweave. A sheet of it is flat panels, one for each face that shows, and the pile on them is the shader's
- * (terrain/craftMaterial.ts, VELVET): no needle is a shape. Only where the sheet ends does it have shapes of its own,
- * a narrow lit bevel and two points leaning out over the next block. One alone is a low burr of points.
+ * (terrain/craftMaterial.ts, VELVET): no needle is a shape. Only where the sheet ends does it have a shape of its own,
+ * a narrow lit bevel. One alone is a low six-sided pad of the pile, the same lit bevel round its foot. No points anywhere.
  */
 function moss(g: Cells, c: V, k: Kit, fine: boolean): void {
   const C = centre(c), alone = g.mossAlone(c)
   if (alone) {
-    const up = neg(alone), o = add(C, mul(alone, 0.5)), [x, y] = perp(o, add(o, up)), r = Math.floor(H(...g.place(c), 7) * 6)
-    const base = ngon(6, 0.3, 0).map(([a, b]) => add(add(o, mul(x, a)), mul(y, b)))
-    k.loft([base], PILE, null, add(o, mul(up, 0.07)), true)
-    spike(k, add(o, mul(up, 0.03)), add(o, mul(up, 0.34)), 0.07, TIP)
-    for (let i = 0; i < 6; i++) {
-      const t = ((i + r / 6) * Math.PI) / 3, d = add(mul(x, Math.cos(t)), mul(y, Math.sin(t))), h = 0.14 + 0.1 * H(...g.place(c), 11 + i)
-      spike(k, add(add(o, mul(d, 0.15)), mul(up, 0.02)), add(add(o, mul(d, 0.36)), mul(up, h)), 0.055, i % 2 ? TIP : SEAM)
-    }
+    const up = neg(alone), o = add(C, mul(alone, 0.5)), [x, y] = perp(o, add(o, up))
+    const hex = (r: number, h: number): V[] => ngon(6, r, 0).map(([a, b]) => add(add(add(o, mul(x, a)), mul(y, b)), mul(up, h)))
+    // The lit bevel round its foot, then the pile rising to a low crown.
+    k.loft([hex(0.34, 0), hex(0.3, MOSS_IN)], SEAM, null, null, true)
+    k.loft([hex(0.3, MOSS_IN)], PILE, null, add(o, mul(up, 0.09)), true)
     return
   }
   for (const n of DIRS) {
@@ -184,14 +180,6 @@ function moss(g: Cells, c: V, k: Kit, fine: boolean): void {
       // Wound to face outward on either side.
       if ((sgn > 0) !== isS) q.reverse()
       k.fan(q, SEAM)
-      // Two points, each a little its own, leaning out over what is beside the sheet; none into a block that stands there.
-      const out = isS ? mul(t1, sgn) : mul(t2, sgn)
-      if (g.solid(add(c, out))) return
-      for (let j = 0; j < 2; j++) {
-        const at = lo + (hi - lo) * (0.27 + 0.46 * j + 0.12 * (H(...g.place(c), 20 + 4 * i + j + 8 * axisOf(n)) - 0.5))
-        const reach = MOSS_OUT * (0.6 + 0.6 * H(...g.place(c), 40 + 4 * i + j + 8 * axisOf(n)))
-        spike(k, Q(sgn * (0.5 - MOSS_IN * 0.5), at, MOSS_IN * 0.5), Q(sgn * (0.5 + reach), at, MOSS_IN + 0.02), 0.045, TIP)
-      }
     }
     edge(0, 1, true); edge(1, -1, true); edge(2, 1, false); edge(3, -1, false)
   }

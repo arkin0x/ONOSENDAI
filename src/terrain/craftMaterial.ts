@@ -282,11 +282,11 @@ void main() {
     // far from the pattern's start a turn packs a thousand lanes into a block and the pile is gone). Each lane is cut
     // into needles: wide and dark at the root, a point at the tip, each leaning its own little way, the tip in mint.
     vec2 q = vec2(vU.x * 0.814 + vU.y * 0.581, vU.y * 0.814 - vU.x * 0.581);
-    float across = (q.y + 0.11 * sin(q.x * 1.3 + 0.8 * sin(q.y * 0.9))) * 46.0;
+    float across = (q.y + 0.11 * sin(q.x * 1.3 + 0.8 * sin(q.y * 0.9))) * 64.0;
     // Too fine to draw (far off, or a facet with no pattern of its own, as the lone piece's): the pile's mean colour.
     float fwRaw = fwidth(across), fwA = max(fwRaw, 1e-5), keep = down(0.3, 0.9, fwA) * step(1e-6, fwRaw);
     float lane = floor(across), fa = fract(across) - 0.5;
-    float along = q.x * 5.5 + mossHash(vec2(lane, 1.5)) * 7.0, a = fract(along), hair = mossHash(vec2(lane, floor(along) + 7.0));
+    float along = q.x * 8.0 + mossHash(vec2(lane, 1.5)) * 7.0, a = fract(along), hair = mossHash(vec2(lane, floor(along) + 7.0));
     float wide = 0.06 + 0.42 * (1.0 - a);
     float body = down(wide - fwA * 0.7, wide + fwA * 0.7, abs(fa + (hair - 0.5) * 0.35 * a)) * down(0.96, 1.0, a) * keep;
     float tipness = smoothstep(0.5, 0.92, a);
@@ -297,17 +297,17 @@ void main() {
     float vb = dot(v, tU) * 0.814 + dot(v, tV) * 0.581, vc = dot(v, tV) * 0.814 - dot(v, tU) * 0.581;
     float tw = 0.5 + 0.5 * sin(6.283 * hair + 9.0 * vb + 7.0 * vc); tw *= tw; tw *= tw;
     vec3 bed = vec3(0.004, 0.07, 0.024), mint = vec3(0.205, 1.0, 0.623);
-    vec3 green = vec3(0.0, 0.4, 0.125) * (0.22 + 1.25 * sheen) * (1.0 + 0.35 * vb) * (0.6 + 0.8 * nap);
-    vec3 tips = mint * (0.3 + 1.3 * sheen);
-    tint = mix(mix(bed, green, 0.24) + tips * 0.05, mix(bed, green * (0.55 + 0.9 * hair), body * (0.15 + 0.85 * a)) + tips * body * tipness * (0.33 + 1.1 * tw), keep);
+    vec3 green = vec3(0.0, 0.4, 0.125) * (0.14 + 1.35 * sheen) * (1.0 + 0.35 * vb) * (0.45 + 1.1 * nap);
+    vec3 tips = mint * (0.2 + 1.4 * sheen);
+    tint = mix(mix(bed, green, 0.22) + tips * 0.04, mix(bed, green * (0.55 + 0.9 * hair), body * (0.15 + 0.85 * a)) + tips * body * tipness * (0.25 + 0.9 * tw), keep);
     rough = 0.95;
 #ifdef FIELD
     // Your footfalls stay lit a few seconds, and a ring shows where you stand: the tips there, not a band of light.
     vec3 fromYou = chunkRel + vLocal;
     float foot = 0.0;
     for (int i = 0; i < 8; i++) { vec3 d = fromYou - uSteps[i].xyz; foot += down(0.025, 0.06, dot(d, d)) * down(0.0, 4.0, uSteps[i].w); }
-    float ring = uStand.w * down(0.0, 0.075, abs(length(fromYou - uStand.xyz) - 0.5));
-    line = mint * (ring * (body * smoothstep(0.3, 0.8, a) * 1.3 + 0.03 * (1.0 - keep)) + min(foot, 1.0) * (body * tipness * 1.1 + 0.035 + 0.08 * (1.0 - keep)));
+    float ring = uStand.w * down(0.0, 0.06, abs(length(fromYou - uStand.xyz) - 0.5));
+    line = mint * (ring * (body * smoothstep(0.3, 0.8, a) * 0.6 + 0.03 * (1.0 - keep)) + min(foot, 1.0) * (body * tipness * 0.8 + 0.03 + 0.08 * (1.0 - keep)));
 #endif
   } else if (mode == 4) {
     // A winding: fine round turns, a helix round the part, each catching the light along its crown.

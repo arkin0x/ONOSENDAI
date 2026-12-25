@@ -63,7 +63,9 @@ for (const size of SIZES) {
     return n
   }, blocks)
   // Turn the view as a drag on the scene does, by CSS pixels, and wait for it to settle.
-  const look = async (dx, dy) => { await page.evaluate(async ([dx, dy]) => (await import('/src/lib/walkLook.ts')).walkLookBy(dx, dy), [dx, dy]); await page.waitForTimeout(1500) }
+  const drag = async (dx, dy) => { await page.evaluate(async ([dx, dy]) => (await import('/src/lib/walkLook.ts')).walkLookBy(dx, dy), [dx, dy]); await page.waitForTimeout(1500) }
+  // In degrees, the same turn on every screen: a drag across the whole width is a full turn (lib/walkLook.ts).
+  const look = (right, down) => drag((right * size.w) / 360, (down * size.w) / 360)
   const quiet = () => page.evaluate(async () => (await import('/src/store/blueprintUnlock.ts')).useBlueprintUnlock.setState({ queue: [] }))
 
   // 1. The recipe, by hand, in the air: Umberslate under, Mossveil over.
@@ -103,11 +105,12 @@ for (const size of SIZES) {
   await page.waitForTimeout(5000)
   await quiet()
   await shot('4-velvet')
-  await look(0, 260); await shot('5-look-a'); await look(0, -520); await shot('5-look-b'); await look(0, 260)
-  await look(300, 0); await shot('6-side-a'); await look(-600, 0); await shot('6-side-b'); await look(300, 0)
-  // Nearer looks: half way down to the sheet, its edge against the rock on either hand, and the near wall as you turn.
-  await look(0, 130); await shot('7-floor'); await look(170, 60); await shot('7-edge-a'); await look(-340, 0); await shot('7-edge-b'); await look(170, -190)
-  await look(150, 0); await shot('7-turn-a'); await look(-300, 0); await shot('7-turn-b'); await look(-300, 0); await shot('7-turn-c'); await look(450, 0)
+  await look(0, 40); await shot('5-look-a'); await look(0, -65); await shot('5-look-b'); await look(0, 25)
+  await look(60, 0); await shot('6-side-a'); await look(-120, 0); await shot('6-side-b'); await look(60, 0)
+  // Nearer looks: down at the sheet, the near wall face on, and the sheet's edge against the rock on either hand.
+  await look(0, 65); await shot('7-floor'); await look(0, -65)
+  await look(90, 0); await shot('7-wall-a'); await look(0, 35); await shot('7-edge-a'); await look(0, -35)
+  await look(-180, 0); await shot('7-wall-b'); await look(0, 35); await shot('7-edge-b'); await look(0, -35); await look(90, 0)
 
   // 3. A walk across it with GRAVITY on: the footfalls it lights, then their fading.
   const lit = () => page.evaluate(async () => {
@@ -123,7 +126,7 @@ for (const size of SIZES) {
   let after = await lit()
   for (let i = 0; i < 8 && !(after.lit > 0 && after.standing); i++) { const key = i % 2 ? 'KeyS' : 'KeyW'; await page.keyboard.down(key); await page.waitForTimeout(900); await page.keyboard.up(key); after = await lit() }
   check(s, 'walking on it lit footfalls, and where you stand', after.lit > 0 && after.standing, after)
-  await shot('8-footfalls'); await look(0, 150); await shot('8-footfalls-near'); await look(0, 150); await shot('8-footfalls-a'); await look(0, -600); await shot('8-footfalls-b'); await look(0, 300)
+  await shot('8-footfalls'); await look(0, 35); await shot('8-footfalls-near'); await look(0, 35); await shot('8-footfalls-a'); await look(0, -100); await shot('8-footfalls-b'); await look(0, 30)
   await page.waitForTimeout(4500)
   const later = await lit()
   check(s, 'the footfalls faded, and where you stand is still lit', later.lit === 0 && later.standing, later)

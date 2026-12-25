@@ -35,6 +35,14 @@ for (const size of SIZES) {
     return { hotbar: inv.hotbar.join(','), slot: inv.slot, card: card ? { name: card.querySelector('h2')?.textContent, what: card.querySelector('.prize-card__what')?.textContent, take: !!card.querySelector('.prize-card__take, button.btn-primary'), by: !!card.querySelector('.prize-card__by') } : null, bag: !!document.querySelector('.terrain-sheet') }
   })
   const box = async (sel) => { await page.locator(sel).first().scrollIntoViewIfNeeded().catch(() => {}); await page.waitForTimeout(300); const b = await page.locator(sel).first().boundingBox(); if (!b) throw new Error(`no ${sel}`); return { x: b.x + b.width / 2, y: b.y + b.height / 3 } }
+  /** A press on `sel` that moves `dy` px 40 ms in and lets go at `ms`, sent inside the page (the runner's frames are slow). */
+  const inPage = (sel, pointerType, dy, ms) => page.evaluate(([sel, pointerType, dy, ms]) => new Promise((done) => {
+    const el = document.querySelector(sel); const r = el.getBoundingClientRect(); const x = r.left + r.width / 2, y = r.top + r.height / 3
+    const ev = (t, yy) => new PointerEvent(t, { bubbles: true, cancelable: true, pointerId: 9, pointerType, isPrimary: true, button: 0, buttons: t === 'pointerup' ? 0 : 1, clientX: x, clientY: yy })
+    el.dispatchEvent(ev('pointerdown', y))
+    setTimeout(() => window.dispatchEvent(ev('pointermove', y + dy)), 40)
+    setTimeout(() => { window.dispatchEvent(ev('pointerup', y + dy)); setTimeout(done, 300) }, ms)
+  }), [sel, pointerType, dy, ms])
   const cdp = size.touch ? await ctx.newCDPSession(page) : null
   /** A finger held still on `sel` for `ms`; `look` runs while it is still down. */
   const touchHold = async (sel, ms, look) => {
@@ -99,6 +107,11 @@ for (const size of SIZES) {
     await page.waitForTimeout(400)
     console.log(s, 'swipe', JSON.stringify(await state()))
     if ((await state()).card) await closeCard()
+    await inPage(blockSel, 'touch', 40, 700)
+    console.log(s, 'swipe in the page', JSON.stringify(await state()))
+    await inPage(blockSel, 'touch', 0, 700)
+    console.log(s, 'still hold in the page', JSON.stringify(await state()))
+    if ((await state()).card) await closeCard()
     await touchHold(blockSel, 60)
     console.log(s, 'tap', JSON.stringify(await state()))
   } else {
@@ -133,6 +146,9 @@ for (const size of SIZES) {
     const slot = await box('[data-hotbar-slot="6"]').catch(() => null)
     if (slot) { await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(p.x + 20, p.y + 20, { steps: 4 }); await page.mouse.move(slot.x, slot.y, { steps: 10 }); await page.mouse.up(); await page.waitForTimeout(500) }
     console.log(s, 'dragged to slot 7', JSON.stringify(await state()))
+    if ((await state()).card) await closeCard()
+    await inPage(blockSel, 'mouse', 300, 700)
+    console.log(s, 'mouse drag in the page', JSON.stringify(await state()))
     if ((await state()).card) await closeCard()
     await page.locator(blockSel).first().click()
     await page.waitForTimeout(500)

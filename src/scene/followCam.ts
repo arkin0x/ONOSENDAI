@@ -27,6 +27,7 @@ import {
 
 const RAD = Math.PI / 180
 const X = new Vector3(1, 0, 0)
+const Y = new Vector3(0, 1, 0)
 
 /** What one frame needs to know. */
 export interface FollowFrame {
@@ -146,8 +147,10 @@ export class FollowCam {
    * long the arm may be. `rise` and `room` from an earlier cast at the same `duck` this frame: stood there again, nothing cast. */
   private place(f: FollowFrame, lookPitch: number, duck: number, want: number, rise = NaN, room = NaN): number {
     const tilt = Math.min(FOLLOW_TILT_DEG * RAD * (1 - duck) * Math.cos(clamp(lookPitch, -Math.PI / 2, Math.PI / 2)), Math.max(0, lookPitch + Math.PI / 2 - 0.05))
-    this.q.copy(this.keptQuat).multiply(this.turn.setFromAxisAngle(X, -this.lagPitch - tilt - this.lookPitch))
-    this.q.premultiply(this.turn.setFromAxisAngle(f.up, -this.lagYaw - this.lookYaw)).normalize()
+    // The turn's lag about your own up (the look's), so it swings the camera out to the side at any pitch and never
+    // rolls the picture about your nose; a drag looking round you turns it about up, as a free camera turns.
+    this.q.copy(this.keptQuat).multiply(this.turn.setFromAxisAngle(Y, -this.lagYaw)).multiply(this.turn.setFromAxisAngle(X, -this.lagPitch - tilt - this.lookPitch))
+    this.q.premultiply(this.turn.setFromAxisAngle(f.up, -this.lookYaw)).normalize()
     this.back.set(0, 0, 1).applyQuaternion(this.q)
     this.right.set(1, 0, 0).applyQuaternion(this.q)
     this.v.set(0, 1, 0).applyQuaternion(this.q)
@@ -184,8 +187,10 @@ export class FollowCam {
     const pitch = Math.asin(clamp(this.fwd.dot(f.up), -1, 1))
     const first = !this.started
     if (first || f.shift === null) { this.lagYaw = this.lagPitch = 0; this.lag.set(0, 0, 0) } else {
-      // How far you turned about your up since the last frame, read off your right, which is square to it at any pitch.
-      const yaw = Math.atan2(this.v.crossVectors(this.wasRight, this.right).dot(f.up), this.wasRight.dot(this.right))
+      // How far you turned about your up since the last frame, read off your right, which is square to it at any pitch;
+      // only its share about your own up lags (cos pitch): looking straight down or up, a turn about up is a spin about
+      // your nose, and the camera turns with it at once, so you are never seen rolled (owner, 2026-12-25).
+      const yaw = Math.atan2(this.v.crossVectors(this.wasRight, this.right).dot(f.up), this.wasRight.dot(this.right)) * Math.cos(pitch)
       const max = FOLLOW_TURN_LAG_MAX_DEG * RAD
       this.lagYaw = clamp(lagStep(this.lagYaw, yaw, f.dt, FOLLOW_TURN_LAG_S), -max, max)
       this.lagPitch = clamp(lagStep(this.lagPitch, pitch - this.wasPitch, f.dt, FOLLOW_TURN_LAG_S), -max, max)

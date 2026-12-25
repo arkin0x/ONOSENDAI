@@ -127,6 +127,18 @@ export function swarmStateAt(s: Pick<Swarm, 'height'>, k: number, landfall: (h: 
   return unknown ? null : 'here'
 }
 
+/** A block hash's landfall place as 64 hex, kept: a card asks again every second, and the exact place costs a few ms. */
+const places = new Map<string, string>()
+function realPlace(hash: string): string {
+  let v = places.get(hash)
+  if (v === undefined) {
+    v = landfallCoord(hash).toString(16).padStart(64, '0')
+    if (places.size >= 64) places.clear()
+    places.set(hash, v)
+  }
+  return v
+}
+
 /**
  * Whether a swarm's id names a real one: its block a landfall, and its place the landfall that block's hash names.
  * Undefined while the block's hash (or whether it is a landfall) is not known here: a reader says nothing yet.
@@ -135,7 +147,7 @@ export function swarmIsReal(s: Pick<Swarm, 'height' | 'id'>, hash: (h: number) =
   if (landfall && landfall(s.height) === false) return false
   const h = hash(s.height)
   if (h === undefined) return undefined
-  if (landfallCoord(h).toString(16).padStart(64, '0') !== s.id.slice(0, 64)) return false
+  if (realPlace(h) !== s.id.slice(0, 64)) return false
   return landfall ? landfall(s.height) : undefined
 }
 

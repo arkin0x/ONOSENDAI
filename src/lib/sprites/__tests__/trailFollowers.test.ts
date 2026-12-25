@@ -10,7 +10,7 @@ import { spriteTileName } from '../../codexSprites'
 import { TRAIL_BUSY, TRAIL_CLASS, TRAIL_DAY_S, TRAIL_DOMAIN, TRAIL_LEG_BITS, TRAIL_ODDS_SHIFT, TRAIL_SEEN_ID } from '../constants'
 import { spriteDetail } from '../detail'
 import { SpriteEngine } from '../engine'
-import { isSpriteIdEver } from '../gone'
+import { goneSprite, isSpriteIdEver } from '../gone'
 import { spriteOfId } from '../id'
 import { viewWidth } from '../near'
 import { setTrailSource, trailDigest, trailFollowerOf, trailFollowersOf, trailHopsOf, trailNear, trailPointAt, type TrailHop } from '../trailFollower'
@@ -107,6 +107,9 @@ describe('a trail follower', () => {
     const { id } = someFollower()
     expect(spriteOfId(id)).toBeNull()
     expect(isSpriteIdEver(id)).toBe(false)
+    // The kind is what a record keeps as seen (the CODEX's tile), and never a gone sprite.
+    expect(isSpriteIdEver(TRAIL_SEEN_ID)).toBe(true)
+    expect(goneSprite(TRAIL_SEEN_ID)).toBeNull()
     const kind = spriteOfId(TRAIL_SEEN_ID)!
     expect(kind.kind).toBe('trail')
     expect(spriteTileName(kind)).toBe('Trail follower')

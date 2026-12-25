@@ -53,6 +53,8 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
   console.log(s, 'followers drawn', drawn)
   if (!drawn) { wrong++; console.log(s, 'WRONG: no trail follower drawn') }
   await page.waitForTimeout(1500)
+  const stats = await page.evaluate(() => { const st = window.__sprites?.stats; return st ? { state: st.state, count: st.count, sprites: st.sprites, lights: st.lights } : null })
+  console.log(s, 'scene stats', JSON.stringify(stats))
   await shot('scene')
   await page.waitForTimeout(2000)
   await shot('scene-later')

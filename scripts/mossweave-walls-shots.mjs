@@ -41,8 +41,15 @@ for (const size of SIZES) {
   await page.goto(`${BASE}/?mosswalls=1`)
   await page.waitForTimeout(12000)
   await page.evaluate(async () => { const tu = (await import('/src/store/useTutorial.ts')).useTutorial; if (tu.getState().active) tu.getState().end('skipped') })
-  await page.evaluate(async () => (await import('/src/store/padMode.ts')).enterTerrainMode())
-  await page.waitForTimeout(6000)
+  // Asked until the terrain is there: a slow machine takes its time to open.
+  for (let i = 0; i < 30; i++) {
+    // Already in the mode with no terrain yet (its opening gave up on a slow start): the terrain's own opening, asked again.
+    await page.evaluate(async (again) => { if (again) await (await import('/src/store/useTerrain.ts')).useTerrain.getState().enter().catch(() => undefined); else (await import('/src/store/padMode.ts')).enterTerrainMode() }, i > 0)
+    await page.waitForTimeout(4000)
+    if (await page.evaluate(async () => (await import('/src/store/useTerrain.ts')).terrainSession !== null)) break
+    console.log(`${s} waiting for the terrain (${i + 1})`)
+  }
+  await page.waitForTimeout(3000)
   // Open air all round, yours to build in.
   await page.evaluate(async () => {
     const t = await import('/src/store/useTerrain.ts')

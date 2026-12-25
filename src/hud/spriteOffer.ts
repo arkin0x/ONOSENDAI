@@ -44,7 +44,12 @@ export interface SpriteOffer {
 }
 
 /** What a Stirring's card shows of the one tapped: they have no ids of their own (lib/sprites/trailFollower.ts). */
-export interface StirLook { colour: string; own: boolean }
+export interface StirLook {
+  colour: string
+  own: boolean
+  /** The one tapped, as this page names it (lib/sprites/trailFollower.ts trailFollowerById), for its ROUTE: never kept or shared. */
+  id?: string
+}
 
 export const useSpriteOffer = create<{ offer: SpriteOffer | null }>(() => ({ offer: null }))
 

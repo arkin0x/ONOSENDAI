@@ -41,7 +41,10 @@ import { SpriteOfferChip, useSpriteOfferWatch } from '../SpriteOfferChip'
 import { awayWords, SPRITE_INTRO, SpriteCardView, SpriteModal, spriteViewScale, TrailCardView } from '../SpriteModal'
 import { spriteCss, spriteSideName, stirColourWords, stirCss } from '../spriteLook'
 import { STIR_COLOURS, stirColourOf } from '../../lib/sprites/stirring'
-import { trailSpecimenOf } from '../../lib/sprites/trailFollower'
+import { setTrailSource, trailFollowerOf, trailSpecimenOf, type TrailHop } from '../../lib/sprites/trailFollower'
+import { useSpriteFollow, resetSpriteFollowForTest } from '../../store/spriteFollow'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex } from '@noble/hashes/utils.js'
 import { TRAIL_SEEN_ID } from '../../lib/sprites/constants'
 import { spriteDetail, spriteDetailNow, spriteFamilyName, spriteOfId } from '../../lib/sprites'
 import { hash, MOVERS, spriteVectors as V, time } from '../../lib/sprites/__tests__/spritesFixture'
@@ -410,6 +413,62 @@ describe('the card', () => {
     const intros = m.all().filter((h) => h.props.className === 'spritecard__intro').map((h) => textOf(h))
     expect(intros[1]).toBe('This one follows your own trail.')
     expect(rowsOf(m.all(), 'spritecard__rows').Where).toBe('Your own trail')
+  })
+
+  it('a Stirring\'s card has ROUTE, as every sprite card does, across the whole row; it works only for the one tapped', async () => {
+    const route = (m: Awaited<ReturnType<typeof mount>>): Host | undefined => m.all().find((h) => h.type === 'button' && textOf(h) === 'ROUTE')
+    let pressed = 0
+    const on = await mount(createElement(TrailCardView, { stir: { colour: 'white', own: false }, onClose: () => {}, onRoute: () => { pressed++ } }))
+    const b = route(on)!
+    expect(b).toBeDefined()
+    expect(b.props.disabled).toBe(false)
+    expect(String(b.props.className)).toContain('spritecard__route--alone')
+    ;(b.props.onClick as () => void)()
+    expect(pressed).toBe(1)
+    await on.unmount()
+    // From the CODEX there is no one Stirring to show: ROUTE is there, dimmed.
+    const off = await mount(createElement(TrailCardView, { stir: { colour: 'white', own: false }, onClose: () => {} }))
+    expect(route(off)!.props.disabled).toBe(true)
+    await off.unmount()
+  })
+
+  it('mounted in the app: the tapped one\'s ROUTE shows its run and closes the card; with its leg no longer held, ROUTE is dimmed', async () => {
+    let leg: TrailHop | null = null
+    for (let i = 0; !leg; i++) {
+      const h: TrailHop = { id: bytesToHex(sha256(new TextEncoder().encode(`card leg ${i}`))), pubkey: 'q'.repeat(64), from: { x: 1n << 40n, y: 1n << 40n, z: 1n << 40n }, to: { x: (1n << 40n) + 30n, y: 1n << 40n, z: 1n << 40n }, plane: 0, at: 1_800_000_000 }
+      if (trailFollowerOf(h, () => 8)) leg = h
+    }
+    const id = `${TRAIL_SEEN_ID}:${leg.id}`
+    const m = await mount(createElement(SpriteModal))
+    try {
+      setTrailSource(() => ({ version: 1, hops: [] }))
+      openSpriteCard(TRAIL_SEEN_ID, { colour: 'white', own: false, id })
+      await settled()
+      expect(m.all().find((h) => h.type === 'button' && textOf(h) === 'ROUTE')!.props.disabled).toBe(true)
+      closeSpriteCard()
+      await settled()
+      setTrailSource(() => ({ version: 2, hops: [leg!] }))
+      openSpriteCard(TRAIL_SEEN_ID, { colour: 'white', own: false, id })
+      await settled()
+      const b = m.all().find((h) => h.type === 'button' && textOf(h) === 'ROUTE')!
+      expect(b.props.disabled).toBe(false)
+      ;(b.props.onClick as () => void)()
+      await settled()
+      expect(useSpriteFollow.getState().route).toMatchObject({ id, label: 'STIRRING ROUTE' })
+      expect(useSpriteCard.getState().id).toBeNull()
+    } finally {
+      setTrailSource(null)
+      resetSpriteFollowForTest()
+      useCyberspace.getState().clearFocus()
+      await m.unmount()
+    }
+  })
+
+  it('a tapped Stirring carries the one tapped to its card, never more than this page\'s own name for it', () => {
+    offerSprite({ id: TRAIL_SEEN_ID, family: 'trail', kindId: 'lifeship', side: 'pale', hardness: 6, hue: 0, stir: { colour: 'gold', own: false, id: `${TRAIL_SEEN_ID}:${'ab'.repeat(32)}` } })
+    openOfferedSprite()
+    expect(useSpriteCard.getState().stir).toEqual({ colour: 'gold', own: false, id: `${TRAIL_SEEN_ID}:${'ab'.repeat(32)}` })
+    closeSpriteCard()
   })
 
   it('a tapped Stirring\'s colour goes from its offer to its card', () => {

@@ -42,14 +42,20 @@ export function mossStand(p: P3 | null): void {
   stand[0] = p[0]; stand[1] = p[1]; stand[2] = p[2]
 }
 
-/** For the shader: each footfall as (where from you, seconds ago), and where you stand as (where from you, 1 or 0). */
+/**
+ * How strongly the ring where you stand is drawn, of its own strength: 1 always, in play. A picture taken of the same
+ * spot at another strength sets it (scripts/mossweave-shots.mjs), so a change of the ring can be judged side by side.
+ */
+export const mossRing = { gain: 1 }
+
+/** For the shader: each footfall as (where from you, seconds ago), and where you stand as (where from you, its strength: 1, or 0 for nowhere). */
 export function writeMossSteps(steps: readonly StepOut[], standing: StepOut, you: P3, nowS: number): void {
   for (let i = 0; i < STEPS; i++) {
     const age = nowS - when[i]
     if (age < STEP_FADE_S && age >= 0) steps[i].set(at[3 * i] - you[0], at[3 * i + 1] - you[1], at[3 * i + 2] - you[2], age)
     else steps[i].set(0, 0, 0, NEVER)
   }
-  if (stand) standing.set(stand[0] - you[0], stand[1] - you[1], stand[2] - you[2], 1)
+  if (stand) standing.set(stand[0] - you[0], stand[1] - you[1], stand[2] - you[2], mossRing.gain)
   else standing.set(0, 0, 0, 0)
 }
 

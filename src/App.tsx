@@ -43,6 +43,7 @@ import { useShardOffer } from './hud/shardOffer'
 import { useSpriteOfferWatch } from './hud/SpriteOfferChip'
 import { useSpriteOffer } from './hud/spriteOffer'
 import { SpriteModal } from './hud/SpriteModal'
+import { SkullModal } from './hud/SkullCard'
 import { MutedChip, NowPlayingChip, SoundChip } from './hud/NowPlaying'
 import { watchNearbyReturn } from './lib/nearbyReturn'
 import { watchDoorReturn } from './lib/doorReturn'
@@ -870,6 +871,8 @@ export default function App(): JSX.Element {
         <StarredPlaceCard />
         {/* A sprite's card, from its chip after a tap on it in the scene (hud/SpriteModal.tsx). */}
         <SpriteModal />
+        {/* A skull's card, from a tap on it in the scene (hud/SkullCard.tsx). */}
+        <SkullModal />
         {/* SAVED CHUNKS: the chunks you starred, each one's card and where it is (terrain/SavedChunks.tsx). */}
         <SavedChunks />
         <PersonModal />

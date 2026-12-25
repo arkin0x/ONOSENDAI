@@ -105,6 +105,7 @@ import { resetScale, useXResetsScale } from '../store/nudgeReset'
 import { usePlacingLayout } from '../terrain/placingLayout'
 import { usePlaceCrossing } from '../store/placeCrossing'
 import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
+import { useMossCaught } from '../store/mossCaught'
 import { mainReachable, notePadMode, pressView, recallsBehind, toggleScanVisor, useViewToggle } from '../store/viewToggle'
 import { HOP_HOLD_EASE, HOP_HOLD_MS, liftHopHold, pressHopHold, useHopHold } from '../store/hopHold'
 import { mainPlacing } from '../store/mainPlace'
@@ -233,7 +234,7 @@ export interface PadKey {
  *
  * Each key holds its direction while pressed (store/walkHold.ts).
  */
-export function walkPad(gravity: boolean, move: (name: MoveName) => () => void, cTwice: boolean = customModesApply()): PadKey[] {
+export function walkPad(gravity: boolean, move: (name: MoveName) => () => void, cTwice: boolean = customModesApply(), caught = false): PadKey[] {
   // The keyboard's C twice switches gravity past the tour only (hooks/useKeyboard.ts walkKeyDown): on the teaching list C
   // is a plain step, so the hint names Z alone there.
   const keys = cTwice ? '(Z, or C twice)' : '(Z)'
@@ -244,7 +245,10 @@ export function walkPad(gravity: boolean, move: (name: MoveName) => () => void, 
     { cell: 'jump', glyph: <ArrowBigUpDash size={24} strokeWidth={2} aria-hidden />, sub: 'JUMP', title: gravity ? 'Jump (Space). Press again in the air to double jump.' : 'Jump: up one cell (Space)', keyHint: 'SPACE', ...key('up', true) },
     // DOWN doubles as GRAVITY (store/downGravity.ts, owner 2026-12-03): GRAVITY while gravity is on, a tap turns it
     // off; DOWN while it is off, a quick double press turns it on.
-    downFace(gravity) === 'gravity'
+    // Caught by Mossweave (owner, 2026-12-25): the same button reads CAUGHT, and a tap lets go; gravity stays on.
+    downFace(gravity, caught) === 'caught'
+      ? { cell: 'down', tone: 'gravity', glyph: <ArrowDownToLine size={20} strokeWidth={2} aria-hidden />, sub: 'CAUGHT', title: `Mossweave has you. Tap to let go ${keys}`, label: 'Mossweave has you. Tap to let go', keyHint: 'Z', act: () => { pressGravityOff() }, single: true, pressed: true }
+      : downFace(gravity) === 'gravity'
       ? { cell: 'down', tone: 'gravity', glyph: <ArrowDownToLine size={20} strokeWidth={2} aria-hidden />, sub: 'GRAVITY', title: `Gravity is on. Tap to turn it off ${keys}`, label: 'Gravity is on. Tap to turn it off', keyHint: 'Z', act: () => { pressGravityOff() }, single: true, pressed: true }
       : { cell: 'down', glyph: <ArrowBigDownDash size={20} strokeWidth={2} aria-hidden />, sub: 'DOWN', title: `Down one cell (C). Double press to turn gravity on ${keys}`, label: 'Down. Double press to turn gravity on', keyHint: 'C', onPress: () => pressDown() === 'gravity', ...key('down', true) },
   ]
@@ -412,6 +416,8 @@ export function TouchControls(): JSX.Element {
   const riding = useWalk((s) => s.riding)
   // GRAVITY in WALK (store/useWalk.ts): JUMP jumps, and DOWN's button reads GRAVITY (store/downGravity.ts).
   const gravity = useWalk((s) => s.gravity)
+  // Caught by Mossweave: the same button reads CAUGHT (store/mossCaught.ts).
+  const caught = useMossCaught((s) => s.caught)
   // A finger on a touch screen: the stick; a mouse or keys: W A S D printed in its place (hooks/useFingerInput.ts).
   const finger = useFingerInput()
   // The stick held: its resting ring steps back (hud/WalkStick.tsx).
@@ -559,7 +565,7 @@ export function TouchControls(): JSX.Element {
   const padHint = (letter: string, arrow: string): string => (arrowKeys ? arrow : letter)
   // The six arrows are the MOVE card's too (hud/cursorMoves.tsx): one list, one step (store/cursorStep.ts stepCursor).
   const six = Object.fromEntries(cursorMoveKeys(padHint, arrowKeys ? VIEW_PAD_KEYS : {}).map((k) => [k.cell, { ...k, act: move(k.cell) }])) as Record<MoveName, PadKey>
-  const pad: PadKey[] = walking ? walkPad(gravity, move, customModesApply()) : [
+  const pad: PadKey[] = walking ? walkPad(gravity, move, customModesApply(), caught) : [
     six.away,
     six.up,
     six.toward,

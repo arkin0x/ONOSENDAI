@@ -5,12 +5,12 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { HalfFloatType, MaxEquation, MinEquation, ShaderMaterial, UnsignedByteType, ZeroFactor, type Mesh } from 'three'
+import { AddEquation, HalfFloatType, MaxEquation, OneFactor, ShaderMaterial, UnsignedByteType, ZeroFactor, type Mesh } from 'three'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { BODIES, bodyTone, GOLD } from '../bodies'
 import { BODY_DESIGNS, bodyTemplate, KNOT_SEGS } from '../bodyDesigns'
 import { newBodyMeshes } from '../bodyMeshes'
-import { BODY_BLIND, BODY_UNDER_ALPHA, BODY_FRAG, BODY_VERT_HEAD, BODY_VERT_MAIN } from '../bodyShader'
+import { BODY_UNDER_ALPHA, HALO_PX, HOT_PX, BODY_FRAG, BODY_VERT_HEAD, BODY_VERT_MAIN } from '../bodyShader'
 import { LAMP_CELLS, LAMP_FRAMES, LAMP_W, lampFrames, lampRung, lampSize } from '../lampFrames'
 import { LIFE_H, LIFE_W, lifeShip, lifeTexture } from '../lifeShips'
 import { BODY_CAP, BODY_MIN_PX, newBodyBatches, SpriteField, type FieldFrame, type FieldSprite, type FieldView } from '../spriteField'
@@ -55,27 +55,27 @@ describe('the cast', () => {
     }
   })
 
-  it('the shader cannot write a light that is not a number, and only a core takes the bloom', () => {
+  it('the shader cannot write a light that is not a number', () => {
     expect(BODY_FRAG).toContain('clamp(lit, vec3(0.0), vec3(64.0))')
     expect(BODY_FRAG).toContain('if (!(m > 0.0004) || !(lit.r + lit.g + lit.b < 200.0)) discard;')
-    expect(BODY_FRAG).toContain(`: ${BODY_BLIND.toFixed(1)})`)
     expect(BODY_FRAG).toContain('BODY_NO_MARK')
   })
 
-  it('in a float frame the least alpha wins: a core\'s own crossing parts never add to its share, and what is behind a body keeps its mark', () => {
-    // Everything but a core writes an alpha far above any the frame holds (a light's mark, a lit face's one) and inside
-    // a half float, so the least-alpha blend leaves the alpha behind it as it was.
-    expect(BODY_BLIND).toBeGreaterThan(100)
-    expect(BODY_BLIND).toBeLessThan(65504)
+  it('a body\'s own pass never writes the alpha: what is behind it keeps its bloom wherever it crosses, with no hard-edged patch', () => {
+    // A bloom mark of its own (least alpha wins) cut a hard-edged patch out of what was behind the core where its light
+    // crossed the mark's threshold (#1579 pictures): the frame's alpha is left as it was, in both kinds of frame.
+    expect(BODY_FRAG).toContain('#else\n  // The body\'s light; its alpha is not written (the blend keeps the frame\'s).\n  gl_FragColor = vec4(lit, 0.0);')
+    expect(BODY_FRAG).not.toMatch(/-2\.0 -/)
     const float = newBodyMeshes(HalfFloatType), bytes = newBodyMeshes(UnsignedByteType)
     try {
-      for (const [meshes, min] of [[float, true], [bytes, false]] as const) {
-        const all = meshes.group.children as Mesh[]
-        const own = all.filter((m) => !m.name.includes('under')).map((m) => m.material as ShaderMaterial)
+      for (const [meshes, isFloat] of [[float, true], [bytes, false]] as const) {
+        const own = (meshes.group.children as Mesh[]).filter((m) => !m.name.includes('under')).map((m) => m.material as ShaderMaterial)
         expect(own.length).toBe(Object.keys(BODY_DESIGNS).length)
         for (const mat of own) {
-          expect(mat.blendEquationAlpha === MinEquation).toBe(min)
-          expect('BODY_NO_MARK' in mat.defines).toBe(!min)
+          expect(mat.blendEquationAlpha).toBe(AddEquation)
+          expect(mat.blendSrcAlpha).toBe(ZeroFactor)
+          expect(mat.blendDstAlpha).toBe(OneFactor)
+          expect('BODY_NO_MARK' in mat.defines).toBe(!isFloat)
         }
       }
     } finally {
@@ -116,6 +116,34 @@ describe('the cast', () => {
       float.dispose()
       bytes.dispose()
     }
+  })
+
+  it('a glow very near keeps a small hot point that falls off, never a flat white plate (the Seraph up close)', () => {
+    // The fragment's glow, as written: hot point and halo by the glow's radius on the screen (R, device pixels).
+    const minPx = 0.62 * 2
+    const glow = (r: number, R: number): number => {
+      const hot = Math.max(22, (R * R) / ((HOT_PX * minPx) ** 2))
+      const halo = Math.min(1, Math.sqrt((HALO_PX * minPx) / R))
+      return Math.exp(-r * r * hot) * 1.6 + Math.exp(-r * 4.2) * 0.55 * Math.max(0, 1 - r) * halo
+    }
+    // At the size a body is mostly seen, the lab's glow exactly.
+    for (const R of [8, 20, 40]) for (const r of [0, 0.1, 0.3, 0.6]) {
+      expect(glow(r, R)).toBeCloseTo(Math.exp(-r * r * 22) * 1.6 + Math.exp(-r * 4.2) * 0.55 * Math.max(0, 1 - r), 6)
+    }
+    // Filling the screen (a 450 px radius): the light above white (as the Seraph's tone and light take it, x3) spans a
+    // few pixels, not a plate, and the light still falls from the middle out.
+    const R = 450
+    let whitePx = 0
+    for (let px = 0; px < R; px++) if (glow(px / R, R) * 3 >= 1) whitePx = px
+    expect(whitePx).toBeLessThanOrEqual(HOT_PX * minPx * 2) // under 10 CSS px of a 225 CSS px glow
+    expect(glow(0.05, R)).toBeLessThan(glow(0, R))
+    expect(glow(0.3, R)).toBeLessThan(glow(0.05, R))
+    // The shader itself, not only this copy of it: the radius reaches the fragment, and the hot point and halo are these.
+    expect(BODY_VERT_MAIN).toContain('vE.z = px * grow;')
+    expect(BODY_FRAG).toContain('float R = max(vE.z, 1.0);')
+    expect(BODY_FRAG).toContain(`float hot = max(22.0, (R * R) / max(${HOT_PX.toFixed(1)} * uMinPx * ${HOT_PX.toFixed(1)} * uMinPx, 1e-4));`)
+    expect(BODY_FRAG).toContain(`float halo = min(1.0, sqrt(${HALO_PX.toFixed(1)} * uMinPx / R));`)
+    expect(BODY_FRAG).toContain('i = exp(-r * r * hot) * 1.6 + exp(-r * 4.2) * 0.55 * max(0.0, 1.0 - r) * halo;')
   })
 
   it('a body is coloured by its ground: pale a cool white, a nebula its tier\'s colour at full light, the landfall gold', () => {

@@ -89,14 +89,24 @@ describe('the turn still to show', () => {
     }
   })
 
-  it('half way it has turned 45 degrees of a quarter turn, and at a quarter of a second none is left', () => {
+  it('the turn takes half a second, eased in and out: slow to start, half done at a quarter of a second, slow to end, then none is left', () => {
+    expect(VIEW_TURN_MS).toBe(500)
     const from = canonicalQuaternion()
     endViewTurn()
     beginViewTurn(from, viewWithUp(from, { axis: 'x', dir: -1 }), 0)
-    const half = viewTurnLeft(VIEW_TURN_MS / 2, new Quaternion())!
-    expect(2 * Math.acos(Math.abs(half.w))).toBeCloseTo(Math.PI / 4, 6)
-    expect(viewTurnLeft(VIEW_TURN_MS, new Quaternion())).toBeNull()
-    expect(viewTurnLeft(VIEW_TURN_MS / 2, new Quaternion())).toBeNull()
+    /** How much of the quarter turn is still to show at `ms`, in degrees. */
+    const leftAt = (ms: number): number => { const q = viewTurnLeft(ms, new Quaternion()); return q ? (2 * Math.acos(Math.min(1, Math.abs(q.w))) * 180) / Math.PI : 0 }
+    expect(leftAt(0)).toBeCloseTo(90, 4)
+    // Eased in: a tenth of the time in, far less than a tenth of the turn is done.
+    expect(90 - leftAt(50)).toBeLessThan(4)
+    expect(leftAt(250)).toBeCloseTo(45, 4)
+    // Still turning at 0.3 and 0.45 s (at a quarter of a second it was over before), and eased out.
+    expect(leftAt(300)).toBeGreaterThan(20)
+    expect(leftAt(450)).toBeGreaterThan(0)
+    expect(leftAt(450)).toBeLessThan(4)
+    expect(viewTurnLeft(499, new Quaternion())).not.toBeNull()
+    expect(viewTurnLeft(500, new Quaternion())).toBeNull()
+    expect(viewTurnLeft(250, new Quaternion())).toBeNull()
   })
 
   it('a turn back begun in the middle of a turn starts from the picture as it is: no jump', () => {

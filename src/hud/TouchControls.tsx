@@ -106,6 +106,8 @@ import { usePlacingLayout } from '../terrain/placingLayout'
 import { usePlaceCrossing } from '../store/placeCrossing'
 import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
 import { useMossCaught } from '../store/mossCaught'
+import { mossWallsOn } from '../lib/materials/mossWalls'
+import { MossVines } from './MossVines'
 import { mainReachable, notePadMode, pressView, recallsBehind, toggleScanVisor, useViewToggle } from '../store/viewToggle'
 import { HOP_HOLD_EASE, HOP_HOLD_MS, liftHopHold, pressHopHold, useHopHold } from '../store/hopHold'
 import { mainPlacing } from '../store/mainPlace'
@@ -186,6 +188,8 @@ export function padKeyReveal(cell: string): RevealId {
 /** One key of the pad: the grid cell it stands in, what it shows, and what a press does. */
 export interface PadKey {
   cell: string
+  /** Mossweave has you: DOWN's CAUGHT face (its vines are grown, hud/MossVines.tsx). */
+  caught?: boolean
   glyph: ReactNode
   sub?: string
   title: string
@@ -247,7 +251,7 @@ export function walkPad(gravity: boolean, move: (name: MoveName) => () => void, 
     // off; DOWN while it is off, a quick double press turns it on.
     // Caught by Mossweave (owner, 2026-12-25): the same button reads CAUGHT, and a tap lets go; gravity stays on.
     downFace(gravity, caught) === 'caught'
-      ? { cell: 'down', tone: 'gravity', glyph: <ArrowDownToLine size={20} strokeWidth={2} aria-hidden />, sub: 'CAUGHT', title: `Mossweave has you. Tap to let go ${keys}`, label: 'Mossweave has you. Tap to let go', keyHint: 'Z', act: () => { pressGravityOff() }, single: true, pressed: true }
+      ? { cell: 'down', tone: 'gravity', glyph: <ArrowDownToLine size={20} strokeWidth={2} aria-hidden />, sub: 'CAUGHT', title: `Mossweave has you. Tap to let go ${keys}`, label: 'Mossweave has you. Tap to let go', keyHint: 'Z', act: () => { pressGravityOff() }, single: true, pressed: true, caught: true }
       : downFace(gravity) === 'gravity'
       ? { cell: 'down', tone: 'gravity', glyph: <ArrowDownToLine size={20} strokeWidth={2} aria-hidden />, sub: 'GRAVITY', title: `Gravity is on. Tap to turn it off ${keys}`, label: 'Gravity is on. Tap to turn it off', keyHint: 'Z', act: () => { pressGravityOff() }, single: true, pressed: true }
       : { cell: 'down', glyph: <ArrowBigDownDash size={20} strokeWidth={2} aria-hidden />, sub: 'DOWN', title: `Down one cell (C). Double press to turn gravity on ${keys}`, label: 'Down. Double press to turn gravity on', keyHint: 'C', onPress: () => pressDown() === 'gravity', ...key('down', true) },
@@ -588,11 +592,14 @@ export function TouchControls(): JSX.Element {
     { cell: 'zoomin', glyph: '−', title: 'Finer scale (E)', keyHint: 'E', act: scale(-1), disabled: scaleExp <= 0, scale: true },
   ]
 
+  const vinesOn = mossWallsOn()
   const padKey = (b: PadKey): JSX.Element => (
     <button
       key={b.cell}
       className={
         `touchpad__key touchpad__key--${b.cell}${b.hint ? ' is-zoomhint' : ''}${b.tone ? ` is-${b.tone}` : ''}${plated && !walking ? ' chamfered' : ''}` +
+        // Mossweave's vines round DOWN (hud/MossVines.tsx), with walls and ceilings on.
+        (b.cell === 'down' && walking && vinesOn ? ` has-vines${b.caught ? ' is-caught' : ''}` : '') +
         // Emptied rather than removed: the cell keeps its place in the
         // grid, so the scale keys and the readout stay exactly where the
         // hand already knows to find them.
@@ -604,6 +611,7 @@ export function TouchControls(): JSX.Element {
       aria-pressed={b.pressed}
       {...(b.single ? padTap(b) : walking && b.hold ? padHold(b) : bind(b.act))}
     >
+      {b.cell === 'down' && walking && vinesOn && <MossVines on={!!b.caught} round />}
       {b.glyph}
       {b.sub && <span className="touchpad__sub">{b.sub}</span>}
       {b.keyHint && <span className="touchpad__keyhint" aria-hidden>{b.keyHint}</span>}

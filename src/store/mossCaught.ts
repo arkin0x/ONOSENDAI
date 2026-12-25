@@ -15,9 +15,10 @@ import { CAUGHT_STEP_UP, catchFrame, freshCatch, letGo, type CatchFrame } from '
 import { MOSSWEAVE } from '../lib/materials/materialRecipes'
 import { ARRIVE_MS, LET_GO_DROP, LET_GO_REST_MS, PUSH_FRESH_MS, beginViewTurn, endViewTurn, mossWallsOn, viewWithUp } from '../lib/materials/mossWalls'
 import type { AxisDirection, AxisName } from '../lib/space'
-import { upOf } from '../lib/walkDown'
+import { sameDir, upOf } from '../lib/walkDown'
 import { walkNow } from '../lib/stallDt'
 import { walkFall } from '../lib/walkEye'
+import { sfx } from '../lib/sfx'
 import { shipDrive } from '../lib/ships/drive'
 import { useCyberspace } from './useCyberspace'
 import { headNow, offsetOf, terrainSession } from './useTerrain'
@@ -42,11 +43,19 @@ let jumped = false
 /**
  * Walls and ceilings (lib/materials/mossWalls.ts, preview only). `home` is the up the view had before a face took you,
  * null while the view is its own; `arriving` is when the view was turned to a face you have not yet stood on, null otherwise;
- * `rested` is when a face may take you again after letting go. Both on the walk's clock (lib/stallDt.ts): a stalled frame is not time passing.
+ * `left` is the face you last left, by the way it looks, and `leftUntil` when it may take you again: only that face rests,
+ * any other takes you at once (the owner, after his phone test: face to face, for obstacle courses). `leaping` is a jump off a face that
+ * turned the view: the view stays as it is while the jump rises, so the jump goes out from the face, and comes upright
+ * when the rise is over with no other face met. Times on the walk's clock (lib/stallDt.ts): a stalled frame is not time passing.
  */
 let home: AxisDirection | null = null
 let arriving: number | null = null
-let rested = 0
+let left: AxisDirection | null = null
+let leftUntil = 0
+let leaping = false
+/** This fall: the highest its eye has been, and whether the view was turned in it (its arc is no longer the jump's own). */
+let peak = 0
+let bent = false
 /** The view as this last turned it: any other view while a face has you is the compass's, and the compass keeps it. */
 let ours: unknown = null
 
@@ -59,7 +68,19 @@ function turnTo(up: AxisDirection): void {
   if (view === cs.view) return
   beginViewTurn(cs.view, view, performance.now())
   ours = view
+  if (fallState()) bent = true
   useCyberspace.setState({ view })
+}
+
+/** Whether `face` is the one you just left, still resting. */
+function resting(face: AxisDirection): boolean {
+  return left !== null && walkNow() < leftUntil && sameDir(face, left)
+}
+
+/** `face` (the one under your feet, unless said) is left now: it alone may not take you again for LET_GO_REST_MS. */
+function leave(face: AxisDirection = upOf(walkDown())): void {
+  left = face
+  leftUntil = walkNow() + LET_GO_REST_MS
 }
 
 /** A Mossweave face you are moving into now, as the way it looks (its way out is your new up); null for none. */
@@ -72,29 +93,30 @@ function faceMet(inAir: boolean, jumpedUp: boolean): AxisDirection | null {
   const a = AXES.indexOf(down.axis)
   // In the air you are not where the walk last stood: the fall has carried you `walkFall.offset` gibsons up from there.
   if (inAir && walkFall.active) cell[a] -= down.dir * Math.round(walkFall.offset)
-  if (inAir) {
-    // A ceiling, jumped up into: over your head in a jump, never in a fall off a ledge.
-    if (!jumpedUp) return null
-    for (let n = 1; n <= 2; n++) {
-      const c = [cell[0], cell[1], cell[2]]
-      c[a] -= down.dir * n
-      if (is(c[0], c[1], c[2])) return { axis: down.axis, dir: down.dir }
-    }
-    // The rise met a ceiling between two frames, and you are on the way down already (a slow machine): that ceiling.
-    // Only while you are still under it: the same column, no more than two below where you met it.
-    const met = fallState()?.met
-    const m = met ? offsetOf(s, met) : null
-    const under = m !== null && m.every((v, i) => (i === a ? (cell[i] - v) * down.dir >= 0 && (cell[i] - v) * down.dir <= 2 : v === cell[i]))
-    if (m && under) {
+  if (inAir && jumpedUp && !bent) {
+    // A ceiling, jumped up into: over your head in a jump, never in a fall off a ledge, and only on the jump's own arc.
+    const over: AxisDirection = { axis: down.axis, dir: down.dir }
+    if (!resting(over)) {
       for (let n = 1; n <= 2; n++) {
-        const c = [m[0], m[1], m[2]]
+        const c = [cell[0], cell[1], cell[2]]
         c[a] -= down.dir * n
-        if (is(c[0], c[1], c[2])) return { axis: down.axis, dir: down.dir }
+        if (is(c[0], c[1], c[2])) return over
+      }
+      // The rise met a ceiling between two frames, and you are on the way down already (a slow machine): that ceiling.
+      // Only while you are still under it: the same column, no more than two below where you met it.
+      const met = fallState()?.met
+      const m = met ? offsetOf(s, met) : null
+      const under = m !== null && m.every((v, i) => (i === a ? (cell[i] - v) * down.dir >= 0 && (cell[i] - v) * down.dir <= 2 : v === cell[i]))
+      if (m && under) {
+        for (let n = 1; n <= 2; n++) {
+          const c = [m[0], m[1], m[2]]
+          c[a] -= down.dir * n
+          if (is(c[0], c[1], c[2])) return over
+        }
       }
     }
-    return null
   }
-  // A wall, walked into: a face that holds the walk now (store/walkFluid.ts), across your down.
+  // A wall, moved into, on the ground or in the air: a face that holds the walk now (store/walkFluid.ts), across your down.
   const now = walkNow()
   for (const [k, held] of fluidState().held) {
     if (held.edge || now - held.at > PUSH_FRESH_MS) continue
@@ -103,7 +125,8 @@ function faceMet(inAir: boolean, jumpedUp: boolean): AxisDirection | null {
     const dir = k[1] === '+' ? 1 : -1
     const c = [cell[0], cell[1], cell[2]]
     c[AXES.indexOf(axis)] += dir
-    if (is(c[0], c[1], c[2])) return { axis, dir: dir > 0 ? -1 : 1 }
+    const face: AxisDirection = { axis, dir: dir > 0 ? -1 : 1 }
+    if (is(c[0], c[1], c[2]) && !resting(face)) return face
   }
   return null
 }
@@ -114,14 +137,25 @@ function turnHome(): void {
   const up = home
   home = null
   arriving = null
-  rested = walkNow() + LET_GO_REST_MS
+  leaping = false
+  leave()
   turnTo(up)
 }
 
 function publish(): void {
   setStepUpMax(st.caught ? CAUGHT_STEP_UP : null)
-  if (useMossCaught.getState().caught !== st.caught) useMossCaught.setState({ caught: st.caught })
+  if (useMossCaught.getState().caught === st.caught) return
+  useMossCaught.setState({ caught: st.caught })
+  // Creeping vines as it takes you, and quieter as it lets go (lib/sfx.ts). With walls and ceilings only, for now.
+  if (mossWallsOn()) sfx.play(st.caught ? 'mossCatch' : 'mossLetGo')
 }
+
+/** How far a fall with no jump in it must come down, gibsons, to be a landing you hear: more than one block's step. */
+const LAND_FALL = 1.5
+/** The fall, gibsons, at which the landing is as full as it gets. */
+const LAND_FULL = 8
+/** Where the eye was in the fall last frame, gibsons above where the fall began (below it: negative). */
+let low = 0
 
 /** Whether the block under your feet is Mossweave; and, into `frame.stepped`, whether the feet stand higher or lower than last frame. */
 function mossUnder(): boolean {
@@ -148,35 +182,64 @@ export function mossCaughtFrame(): void {
     frame.able = cs.walking && cs.atHead() && w.gravity && !w.riding && !shipDrive.seated && !wellHold.active && terrainSession !== null
     const f = frame.able ? fallState() : null
     frame.air = f !== null || (frame.able && w.falling)
+    const fresh = f !== null && seen === null
+    // The fall of last frame is over: how it began and how far it came down, kept for the landing below.
+    const down = f === null && seen !== null ? { leapt: jumped || frame.doubled, fell: peak - low } : null
     // `rose` where the fall has it: a ceiling met before the first frame leaves `v0` at rest.
-    if (f === null) { seen = null; jumped = false } else if (seen === null) { seen = f; jumped = (f.rose ?? f.v0 > 0) && !f.doubled }
-    frame.jumped = jumped
+    if (f === null) { seen = null; jumped = false; bent = false; peak = 0 } else if (seen === null) { seen = f; jumped = (f.rose ?? f.v0 > 0) && !f.doubled; bent = false; peak = 0 }
+    const walls = mossWallsOn()
+    // A jump from Mossweave (stood on, or caught on any face): the taut coil rubbed (lib/sfx.ts), for everyone. The second jump, in the air, is from nothing.
+    if (fresh && jumped && (st.caught || frame.moss)) sfx.play('mossJump')
+    // Face to face (walls and ceilings on): a jump off a face lets go, so another face can take you in the air. Without
+    // them, one jump comes back caught, as ever.
+    frame.jumped = jumped && !walls
+    const had = st.caught
+    const off = f !== null && walkFall.active ? walkFall.offset : 0
+    // The rise is over: at rest in the air (a ceiling met, a bend), or lower than it has been.
+    const sinking = f !== null && (f.v0 <= 0 || off < peak - 0.01)
+    if (off > peak) peak = off
+    low = f !== null ? off : 0
     frame.doubled = f !== null && f.doubled
     frame.stepped = false
     frame.dropped = false
     if (!frame.able || frame.air) stood = null
     // The compass turned the view while a face had you: the view is the compass's now, and is not turned back. Down went
     // with it (store/useWalk.ts), so the face lets go below as any floor does that is no longer under you.
-    if (home && cs.view !== ours) { home = null; arriving = null; rested = walkNow() + LET_GO_REST_MS }
+    if (home && cs.view !== ours) { home = null; arriving = null; leaping = false; left = null }
     // Walls and ceilings (preview): not caught, a Mossweave face you move into takes you, and the view turns to it.
-    if (frame.able && !st.caught && arriving === null && mossWallsOn() && walkNow() >= rested) {
-      const face = faceMet(frame.air, frame.jumped || frame.doubled)
+    if (frame.able && !st.caught && arriving === null && walls) {
+      const face = faceMet(frame.air, jumped || frame.doubled)
       if (face) {
         if (!home) home = upOf(walkDown())
         arriving = walkNow()
+        leaping = false
         st.released = false
         turnTo(face)
       }
     }
+    // The face you stand on, before this frame's rule: what a let-go below leaves.
+    const under = had ? upOf(walkDown()) : null
     const before = stood
     frame.moss = frame.able && !frame.air && mossUnder()
+    // A landing on Mossweave after a jump or a fall: the soft thud into the pile (lib/sfxMoss.ts), for everyone. A step
+    // down of one block is a step, not a landing.
+    if (down && frame.moss && (down.leapt || down.fell >= LAND_FALL)) sfx.play('mossLand', Math.min(1, down.fell / LAND_FULL))
     // On a wall or a ceiling a drop of two or more lets go, whatever it lands on (ruling 4).
     if (home && arriving === null && frame.stepped && before !== null && stood !== null && stood - before >= LET_GO_DROP) frame.dropped = true
     if (catchFrame(st, frame)) publish()
+    if (had && !st.caught && under) {
+      leave(under)
+      // A jump off a face the view was turned to: the view stays while the jump rises, so it goes out from the face.
+      leaping = walls && home !== null && frame.able && frame.air && jumped
+    }
     if (arriving !== null) {
       // Standing on it: arrived. On the ground on anything else, or too long on the way: given up.
       if (st.caught) arriving = null
       else if (!frame.able || (!frame.air && !frame.moss) || walkNow() - arriving > ARRIVE_MS) turnHome()
+    } else if (leaping) {
+      // Back on a face: it has you. The rise over with no face met, or the walk ended: upright, and the world's gravity has you.
+      if (st.caught) leaping = false
+      else if (!frame.able || !frame.air || sinking) turnHome()
     } else if (home && !st.caught) turnHome()
   } catch {
     if (st.caught) { Object.assign(st, freshCatch()); publish() }
@@ -199,7 +262,12 @@ export function resetMossCaught(): void {
   stood = null
   home = null
   arriving = null
-  rested = 0
+  left = null
+  leftUntil = 0
+  leaping = false
+  peak = 0
+  low = 0
+  bent = false
   ours = null
   endViewTurn()
   publish()

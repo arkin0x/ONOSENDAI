@@ -337,7 +337,7 @@ export function SpriteCardView({ detail: d, yourPlane, onClose, onView, watch }:
           </dl>
           {/* Two answers, a pair of half-width buttons as every card's (owner taste, 2026-11-15). */}
           <div className="spritecard__acts">
-            <button type="button" className="spritecard__view chamfered" onClick={() => onView(d.homePoint, true)}><Eye size={13} strokeWidth={2.25} aria-hidden />VIEW HOME</button>
+            <button type="button" className="spritecard__view chamfered" onClick={() => onView(d.homePoint, true)}><Eye size={13} strokeWidth={2.25} aria-hidden />{d.landfall ? 'VIEW LANDFALL' : 'VIEW HOME'}</button>
             <button type="button" className="spritecard__view chamfered" disabled={!d.now || d.now.outside || !isHere(d)} onClick={() => { if (d.now) onView(d.now.at, false) }}><Eye size={13} strokeWidth={2.25} aria-hidden />VIEW SPRITE</button>
             {/* WATCH, and beside it what watching shows: its place is kept either way, so nothing moves. */}
             {watch && !d.landfall && (

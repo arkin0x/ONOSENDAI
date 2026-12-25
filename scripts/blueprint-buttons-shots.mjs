@@ -125,16 +125,21 @@ for (const screen of SCREENS) {
       items[ev.id] = { rowKey: `${me}/${ev.id}`, owner: me, id: ev.id, type: 'message', name: text, event: ev, author: me, verified: true, source: 'taken', place, from: { chestId: 'c'.repeat(64), chestName: 'Crate' }, at: 1766000000 + i, text }
     }
     inv.setState({ items: { ...inv.getState().items, ...items } })
-    // Three shards in the workshop, so SHARDS has tiles to pick.
-    const ws = (await import('/src/store/useWorkshop.ts')).useWorkshop
-    const cube = { vertices: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]], faces: [[0, 1, 2], [0, 2, 3], [4, 6, 5], [4, 7, 6], [0, 4, 5], [0, 5, 1], [3, 2, 6], [3, 6, 7], [1, 5, 6], [1, 6, 2], [0, 3, 7], [0, 7, 4]] }
-    ws.setState({ shards: [...ws.getState().shards, ...['Lantern', 'Torch', 'Silver Key'].map((n, i) => ({ id: `shot-${i}`, name: n, ...cube, updatedAt: Date.now() - i }))] })
   }).catch((e) => console.log(`[${name}] items: ${e}`))
   const firstRowTop = () => page.evaluate(() => { const r = document.querySelector('.terrain-sheet__body li'); return r ? Math.round(r.getBoundingClientRect().top) : null })
   const line = () => page.evaluate(() => [...document.querySelectorAll('.bagpick button')].map((b) => `${b.textContent}${b.disabled ? ' (off)' : ''}`))
   for (const [tab, extra, id, rowSel] of [['blueprints', { blueprintsList: 'mine' }, '7-blueprints', '.bp-row'], ['items', { itemsChip: 'loot' }, '8-items', '.held__row'], ['shards', { source: 'mine' }, '9-shards', '.bagshard__hit:not([disabled])']]) {
     await page.evaluate(async ([tab, extra]) => { (await import('/src/store/useTerrain.ts')).useTerrain.setState({ sheet: true }); const b = (await import('/src/terrain/bagOpen.ts')).useBagOpen; b.setState({ tab, pick: null, ...extra }) }, [tab, extra])
     await page.waitForTimeout(1500)
+    // Three shards in the workshop once SHARDS has read it (it reads the library when shown), so it has tiles to pick.
+    if (tab === 'shards') {
+      await page.evaluate(async () => {
+        const ws = (await import('/src/store/useWorkshop.ts')).useWorkshop
+        const cube = { vertices: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]], faces: [[0, 1, 2], [0, 2, 3], [4, 6, 5], [4, 7, 6], [0, 4, 5], [0, 5, 1], [3, 2, 6], [3, 6, 7], [1, 5, 6], [1, 6, 2], [0, 3, 7], [0, 7, 4]] }
+        ws.setState({ shards: [...ws.getState().shards, ...['Lantern', 'Torch', 'Silver Key'].map((n, i) => ({ id: `shot-${i}`, name: n, ...cube, updatedAt: Date.now() - i }))] })
+      })
+      await page.waitForTimeout(1200)
+    }
     const t0 = await firstRowTop(), l0 = await line()
     await shot(`${id}-nothing-picked`)
     const row = page.locator(`.terrain-sheet__body ${rowSel}`).first()

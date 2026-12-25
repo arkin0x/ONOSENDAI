@@ -189,8 +189,13 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
     window.__sprites.stage = { flying: true }
     requestAnimationFrame(tick)
   })
-  await page.waitForTimeout(3000)
-  const formed = await page.evaluate(() => window.__sprites.followers?.() ?? [])
+  // Slow frames on a shared runner: give it up to 12 s to fall in.
+  let formed = []
+  for (let k = 0; k < 24 && formed.length !== 1; k++) {
+    await page.waitForTimeout(500)
+    formed = await page.evaluate(() => window.__sprites.followers?.() ?? [])
+  }
+  await page.waitForTimeout(1500)
   console.log(s, 'formation followers', JSON.stringify(formed))
   if (formed.length !== 1) { wrong++; console.log(s, 'WRONG: the curious traveller does not fall in') }
   await shot('formation')

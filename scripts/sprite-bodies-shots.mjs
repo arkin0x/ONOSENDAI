@@ -147,6 +147,14 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
   await page.waitForTimeout(2500)
   await shot('in-front')
 
+  // A body's bright lines across another sprite's lights, near: the lights keep their glow where the lines cross them.
+  await page.evaluate((wide) => window.__bodies.set([
+    { kind: 'lights', ahead: 20, px: 0, py: wide ? -160 : -230, sizePx: wide ? 70 : 55, seed: 7, drift: 0 },
+    { kind: 'lattice', ahead: 11, px: wide ? 10 : 6, py: wide ? -160 : -230, sizePx: wide ? 170 : 130, seed: 4, drift: 0 },
+  ]), wide)
+  await page.waitForTimeout(2500)
+  await shot('over-lights')
+
   // One body's core close up, bloom on: its own crossing parts keep the core's share (no blown-out middle).
   await page.evaluate((wide) => window.__bodies.set([{ kind: 'seraph', ahead: 12, px: 0, py: wide ? -150 : -230, sizePx: wide ? 260 : 190, seed: 3, drift: 0 }]), wide)
   await page.waitForTimeout(2500)

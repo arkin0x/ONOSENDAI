@@ -174,7 +174,7 @@ export interface SpriteDetail {
   step: SpriteStep | null
 }
 
-const FAMILY_NAME: Record<SpriteFamily, string> = { drifter: 'Drifter', nebula: 'Nebula flock', core: 'Core sprite', visitor: 'Visitor', swarm: 'Swarm', wall: 'Wall dweller' }
+const FAMILY_NAME: Record<SpriteFamily, string> = { drifter: 'Drifter', nebula: 'Nebula flock', core: 'Core sprite', visitor: 'Visitor', swarm: 'Swarm', wall: 'Wall dweller', trail: 'Trail follower' }
 const GROUND_NAME: readonly string[] = ['ordinary ground', 'ordinary ground', 'ordinary ground', 'ordinary ground', 'ordinary ground', 'a faint nebula', 'a soft nebula', 'a bright nebula', 'a nebula core']
 
 /** The family's name (§3.5): Drifter, Nebula flock, Core sprite, Visitor. */
@@ -221,6 +221,8 @@ const abs = (v: bigint): bigint => (v < 0n ? -v : v)
 export function spriteDetail(id: string, at: SpriteFrom | null, ctx: SpriteDetailCtx): SpriteDetail | null {
   const s = spriteOfId(id, ctx.k)
   if (!s) return null
+  // A trail follower has no card of its own (trailFollower.ts): the kind's card is SpriteModal's.
+  if (s.kind === 'trail') return null
   // A swarm's id carries its place, so it is checked against its block once the block is known: only the landfall that
   // block names, and only a block that is a landfall, is a swarm (landfallSwarm.ts swarmIsReal).
   if (s.kind === 'swarm' && swarmIsReal(s, ctx.hash, ctx.landfall) === false) return null

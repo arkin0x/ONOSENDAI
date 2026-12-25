@@ -51,6 +51,7 @@
  * of an idle callback, and the sprites worker would need the headers and a second copy of every mark.
  */
 
+import { startTrailHops } from './trailHops'
 import { create } from 'zustand'
 import { fingerprint, kvCopiesOf, kvGet, kvMode, kvSet, kvUpdate } from '../lib/kvStore'
 import { worldNow } from '../lib/worldClock'
@@ -602,6 +603,7 @@ let started = false
 
 /** Follow the identity on screen, and other tabs. */
 export function startSpriteWatch(): void {
+  startTrailHops()
   if (started) return
   started = true
   useCyberspace.subscribe((s, p) => {

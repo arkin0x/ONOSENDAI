@@ -42,6 +42,7 @@ import { wellField, wellHold, wellView, wellWalker } from './wellHold'
 import { noPull, tellPull } from './wellPull'
 import { clearFluidPause, fluidNudge, fluidOn, fluidPauseCheck, useFluidWalk } from './fluidSwitch'
 import { heldLevel, heldNow, runHeld } from './walkHold'
+import { stickShipShare } from '../lib/walkStick'
 import { aheadOfState, eventsAhead } from './walkAhead'
 import { walkLimitsOn, walkSpeedFactor } from './walkLimits'
 import { useLayers } from './useLayers'
@@ -1113,7 +1114,7 @@ function shipWish(): Vec {
   const axes = cs.screenAxes ?? cs.axes()
   const up = axes.up
   const held = heldNow()
-  const level = heldLevel()
+  const level = heldLevel(stickShipShare)
   const forward: Vec = walkFacing.valid ? walkFacing.forward : axisVec(moveDirection(axes, 'away'))
   const right: Vec = walkFacing.valid ? walkFacing.right : axisVec(moveDirection(axes, 'right'))
   const f = unitOf(forward)

@@ -356,7 +356,11 @@ describe('the stick in fluid WALK (owner, 2026-11-28): the way and the speed it 
     push(0, -(0.12 * 48 + 0.5 * 0.88 * 48))
     frames(1200)
     expect(len(fluidState().v)).toBeCloseTo(FLUID_WALK_SPEED * stickWalkShare(0.5), 4)
-    expect(stickWalkShare(0.5)).toBeCloseTo(0.5 / STICK_RUN_FROM, 9)
+    // Slow at first (owner, 2026-12-25): half the stick's travel walks at about a quarter of the top speed.
+    push(0, -24)
+    frames(1200)
+    expect(len(fluidState().v) / FLUID_RUN_SPEED).toBeGreaterThan(0.22)
+    expect(len(fluidState().v) / FLUID_RUN_SPEED).toBeLessThan(0.28)
     push(0, -(0.12 * 48 + (STICK_RUN_FROM - 0.01) * 0.88 * 48))
     frames(1200)
     expect(len(fluidState().v)).toBeCloseTo(FLUID_WALK_SPEED * stickWalkShare(STICK_RUN_FROM - 0.01), 4)

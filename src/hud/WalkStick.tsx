@@ -27,7 +27,8 @@
  */
 
 import { useEffect, useMemo, useRef, type PointerEvent as ReactPointerEvent } from 'react'
-import { StickTracker, ringCentre, type StickBounds, type StickState } from '../lib/walkStick'
+import { StickTracker, ringCentre, stickArcStrength, type StickBounds, type StickState } from '../lib/walkStick'
+import { FLUID_RUN_SPEED, FLUID_WALK_SPEED } from '../lib/fluidWalk'
 import { stickHold, stickRunsNow } from '../store/walkHold'
 import { fluidOn } from '../store/fluidSwitch'
 import { noCallout } from '../hooks/useRepeatable'
@@ -150,7 +151,8 @@ export function WalkStickZone({ terrain, onHeld, veil = '', onLand }: { terrain:
     // The direction arc: the 8-way step the step WALK takes, or the push itself in fluid WALK.
     const angle = s.dir ? (fluidOn() ? Math.atan2(-s.vec.fwd, s.vec.strafe) : -(s.sector ?? 0) * (Math.PI / 4)) : 0
     b.style.setProperty('--stick-a', `${angle}rad`)
-    b.style.setProperty('--stick-m', `${s.dir ? 0.35 + 0.65 * s.vec.mag : 0}`)
+    // The arc's strength: the share of the top speed the push asks for, along the walk's curve (lib/walkStick.ts STICK_CURVE).
+    b.style.setProperty('--stick-m', `${s.dir ? stickArcStrength(s.vec.mag, FLUID_WALK_SPEED / FLUID_RUN_SPEED) : 0}`)
     // Pushed into its edge: the run (store/walkHold.ts runHeld), and the ring's outline and arc go white to say so.
     b.classList.toggle('is-run', s.dir !== null && stickRunsNow())
     b.classList.add('is-on')

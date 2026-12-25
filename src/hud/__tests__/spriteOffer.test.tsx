@@ -39,7 +39,10 @@ import { openOfferedByKey } from '../blueprintUnlockKey'
 import { clearSpriteOffer, closeSpriteCard, installSpriteOfferTaps, offerSprite, openOfferedSprite, openSpriteCard, openSpriteOfferByKey, spritesListed, useSpriteCard, useSpriteOffer, type SpriteOffer } from '../spriteOffer'
 import { SpriteOfferChip, useSpriteOfferWatch } from '../SpriteOfferChip'
 import { awayWords, SPRITE_INTRO, SpriteCardView, SpriteModal, spriteViewScale, TrailCardView } from '../SpriteModal'
-import { spriteCss, spriteSideName } from '../spriteLook'
+import { spriteCss, spriteSideName, stirColourWords, stirCss } from '../spriteLook'
+import { STIR_COLOURS, stirColourOf } from '../../lib/sprites/stirring'
+import { trailSpecimenOf } from '../../lib/sprites/trailFollower'
+import { TRAIL_SEEN_ID } from '../../lib/sprites/constants'
 import { spriteDetail, spriteDetailNow, spriteFamilyName, spriteOfId } from '../../lib/sprites'
 import { hash, MOVERS, spriteVectors as V, time } from '../../lib/sprites/__tests__/spritesFixture'
 import { escapeTop, modalUp, pointerEscapeOpen, registerEscape, topEscape } from '../../hooks/useEscape'
@@ -360,19 +363,68 @@ describe('the card', () => {
   })
 
   it('a Stirring\'s card names its kind and its family, as the others do, with a picture of its lights', async () => {
-    const m = await mount(createElement(TrailCardView, { onClose: () => {} }))
+    const m = await mount(createElement(TrailCardView, { stir: { colour: 'white', own: false }, onClose: () => {} }))
     expect(m.all().find((h) => h.props.role === 'dialog')!.props['aria-label']).toBe('Sprite: Stirring')
     expect(textOf(m.all().find((h) => h.type === 'h2')!)).toBe('Stirring')
     expect(textOf(m.all().find((h) => h.props.className === 'spritecard__badge')!)).toBe('SPRITE')
-    expect(rowsOf(m.all(), 'spritecard__rows')).toEqual({ Kind: 'Stirring', Family: 'Trail follower', Where: 'Busy routes', Stays: 'A day after the hops' })
-    const intro = textOf(m.all().find((h) => h.props.className === 'spritecard__intro')!)
-    expect(intro).toMatch(/lights that crawl along busy routes/)
-    expect(intro).toMatch(/someone who has heard of other hops may see others/)
-    expect(intro).not.toMatch(/Lifeship/i)
+    expect(rowsOf(m.all(), 'spritecard__rows')).toEqual({ Kind: 'Stirring', Color: 'White · the most common', Family: 'Trail follower', Where: 'Routes several people travel', Stays: 'A day after the hops' })
+    const intros = m.all().filter((h) => h.props.className === 'spritecard__intro').map((h) => textOf(h))
+    expect(intros).toHaveLength(1)
+    expect(intros[0]).toMatch(/small swarm of lights that crawls along a route/)
+    expect(intros[0]).toMatch(/colour is its own: white is the most common, and rarer colours turn up less often/)
+    expect(intros[0]).toMatch(/where several other people have travelled in the last day/)
+    expect(intros[0]).toMatch(/now and then one follows your own trail/)
+    // Never "only" other people's routes: one may follow your own trail.
+    expect(intros[0]).not.toMatch(/\bonly\b/)
+    expect(intros[0]).not.toMatch(/heard of other hops/)
+    expect(intros[0]).not.toMatch(/Lifeship/i)
     // Its picture: a cluster of its lit gibsons.
     const pic = m.all().find((h) => h.props.className === 'spritecard__pic')!
     expect(m.all().filter((h) => h.props.className === 'codex-sprite__light').length).toBeGreaterThan(5)
     expect(pic).toBeDefined()
+  })
+
+  it('a Stirring\'s card is drawn in its own colour, with how common that is from the real odds', async () => {
+    const want: Record<string, string> = {
+      white: 'White · the most common',
+      cyan: 'Blue · uncommon, about 1 in 4',
+      violet: 'Violet · rare, about 1 in 8',
+      magenta: 'Magenta · rare, about 1 in 13',
+      gold: 'Gold · very rare, about 1 in 26',
+      green: 'Green · the rarest, about 1 in 128',
+    }
+    for (const c of STIR_COLOURS) {
+      expect(stirColourWords(c.id)).toBe(want[c.id])
+      // The odds said are the table's own.
+      expect(want[c.id].endsWith('most common') || want[c.id].endsWith(`1 in ${Math.round(256 / c.share)}`)).toBe(true)
+      const m = await mount(createElement(TrailCardView, { stir: { colour: c.id, own: false }, onClose: () => {} }))
+      expect(rowsOf(m.all(), 'spritecard__rows').Color).toBe(want[c.id])
+      const art = m.all().find((h) => String(h.props.className ?? '').startsWith('codex-art codex-art--sprite'))!
+      expect(art.props['data-colour']).toBe(stirCss(trailSpecimenOf(c.id).digest[30]))
+      expect(stirColourOf(trailSpecimenOf(c.id).digest[30]).id).toBe(c.id)
+    }
+  })
+
+  it('a Stirring that follows your own trail says so on its card', async () => {
+    const m = await mount(createElement(TrailCardView, { stir: { colour: 'cyan', own: true }, onClose: () => {} }))
+    const intros = m.all().filter((h) => h.props.className === 'spritecard__intro').map((h) => textOf(h))
+    expect(intros[1]).toBe('This one follows your own trail.')
+    expect(rowsOf(m.all(), 'spritecard__rows').Where).toBe('Your own trail')
+  })
+
+  it('a tapped Stirring\'s colour goes from its offer to its card', () => {
+    offerSprite({ id: TRAIL_SEEN_ID, family: 'trail', kindId: 'lifeship', side: 'pale', hardness: 6, hue: 0, stir: { colour: 'gold', own: false } })
+    expect(useSpriteOffer.getState().offer?.stir).toEqual({ colour: 'gold', own: false })
+    // Another Stirring, another colour: offered in its place, though the kind's id is the same.
+    offerSprite({ id: TRAIL_SEEN_ID, family: 'trail', kindId: 'lifeship', side: 'pale', hardness: 6, hue: 0, stir: { colour: 'cyan', own: true } })
+    expect(useSpriteOffer.getState().offer?.stir).toEqual({ colour: 'cyan', own: true })
+    openOfferedSprite()
+    expect(useSpriteCard.getState()).toMatchObject({ id: TRAIL_SEEN_ID, stir: { colour: 'cyan', own: true } })
+    closeSpriteCard()
+    // From a list (the CODEX): no colour of its own.
+    openSpriteCard(TRAIL_SEEN_ID)
+    expect(useSpriteCard.getState().stir).toBeUndefined()
+    closeSpriteCard()
   })
 
   it('every vector sprite: its kind, range, colour and ground as the engine has them; no long dash anywhere', async () => {

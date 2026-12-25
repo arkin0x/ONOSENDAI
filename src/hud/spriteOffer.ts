@@ -39,12 +39,17 @@ export interface SpriteOffer {
   side: SpriteSide
   hardness: number
   hue: number
+  /** A Stirring's own: its colour (lib/sprites/stirring.ts STIR_COLOURS's id) and whether it follows your own trail. */
+  stir?: StirLook
 }
+
+/** What a Stirring's card shows of the one tapped: they have no ids of their own (lib/sprites/trailFollower.ts). */
+export interface StirLook { colour: string; own: boolean }
 
 export const useSpriteOffer = create<{ offer: SpriteOffer | null }>(() => ({ offer: null }))
 
 /** The sprite whose card is open (hud/SpriteModal.tsx), by id, or null. */
-export const useSpriteCard = create<{ id: string | null }>(() => ({ id: null }))
+export const useSpriteCard = create<{ id: string | null; stir?: StirLook }>(() => ({ id: null }))
 
 /** Bumped by every offer, so the tap that made one can tell it did (installSpriteOfferTaps). */
 let offers = 0
@@ -54,8 +59,8 @@ export function offerSprite(s: SpriteOffer): void {
   offers += 1
   clearShardOffer()
   const now = useSpriteOffer.getState().offer
-  if (now && now.id === s.id) return
-  useSpriteOffer.setState({ offer: { id: s.id, family: s.family, ...(s.kindId !== undefined ? { kindId: s.kindId } : {}), side: s.side, hardness: s.hardness, hue: s.hue } })
+  if (now && now.id === s.id && now.stir?.colour === s.stir?.colour && now.stir?.own === s.stir?.own) return
+  useSpriteOffer.setState({ offer: { id: s.id, family: s.family, ...(s.kindId !== undefined ? { kindId: s.kindId } : {}), side: s.side, hardness: s.hardness, hue: s.hue, ...(s.stir ? { stir: { ...s.stir } } : {}) } })
 }
 
 /** The chip away, with nothing opened. */
@@ -68,7 +73,7 @@ export function openOfferedSprite(): boolean {
   const now = useSpriteOffer.getState().offer
   if (!now) return false
   useSpriteOffer.setState({ offer: null })
-  useSpriteCard.setState({ id: now.id })
+  useSpriteCard.setState(now.stir ? { id: now.id, stir: now.stir } : { id: now.id, stir: undefined })
   return true
 }
 
@@ -97,12 +102,12 @@ export function openSpriteOfferByKey(repeat: boolean): boolean {
 }
 
 /** A sprite's card, by its id: from the chip, and from a list or a bookmark later. */
-export function openSpriteCard(id: string): void {
-  useSpriteCard.setState({ id })
+export function openSpriteCard(id: string, stir?: StirLook): void {
+  useSpriteCard.setState({ id, stir })
 }
 
 export function closeSpriteCard(): void {
-  if (useSpriteCard.getState().id !== null) useSpriteCard.setState({ id: null })
+  if (useSpriteCard.getState().id !== null) useSpriteCard.setState({ id: null, stir: undefined })
 }
 
 /**

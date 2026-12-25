@@ -1,0 +1,79 @@
+/** The sprites' reactions in the scene (reactionInputs.ts): drawn as you see them, the engine's frame never changed. */
+import { describe, expect, it } from 'vitest'
+import { avatarDrawn } from '../../../lib/avatarDrawn'
+import { SpriteReactions, type FieldAxes, type ReactableFrame } from '../reactionInputs'
+import type { FieldSprite } from '../spriteField'
+
+const at = { x: 1000n, y: 2000n, z: 3000n }
+const AXES: FieldAxes = { cell: 1, axis: [0, 1, 2], dir: [1, 1, 1], matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }
+
+function sprite(i: number, b18: number): FieldSprite {
+  const digest = new Uint8Array(32).fill(128)
+  digest[18] = b18
+  return { id: `s${i}`, idBytes: new Uint8Array(33), lights: 5, reachQ: 200, boidSeed: Uint8Array.of(i, 2, 3, 4), side: 'blue', hardness: 6, hue: 128, digest }
+}
+
+function frameOf(sprites: FieldSprite[], centres: number[], cls: number[], block = 100): ReactableFrame {
+  const n = sprites.length
+  return {
+    count: n, sprites, block, centre: Float64Array.from(centres),
+    units: Float64Array.from(centres.map((c) => c * 65536 + 7)), drawn: Float64Array.from(centres.map((c) => c * 65536 + 7)),
+    show: new Uint8Array(n).fill(1), rho: new Float32Array(n).fill(1), cls: Uint8Array.from(cls),
+  }
+}
+
+/** You at gibson (x, y, z) from the view's corner: the avatar's world point (field cell centre is 0.5 in). */
+const standAt = (x: number, y: number, z: number, now: number): void => { avatarDrawn.at.set(x - 0.5, y - 0.5, z - 0.5); avatarDrawn.stamp = now }
+
+describe('SpriteReactions', () => {
+  it('a shy sprite near you is drawn moved away; the engine\'s own frame, which cards and sightings read, is untouched', () => {
+    const r = new SpriteReactions()
+    const f = frameOf([sprite(0, 10)], [20, 0, 0], [3])
+    const before = Float64Array.from(f.centre), unitsBefore = Float64Array.from(f.units)
+    let out = r.step(f, at, 0, AXES, 0, 0, 0, 0)
+    for (let k = 1; k <= 60; k++) { standAt(10, 0, 0, k * 33); out = r.step(f, at, 0, AXES, k / 30, 1 / 30, k * 33, 0) }
+    expect(out.centre[0]).toBeGreaterThan(20.5)
+    // Its units move with it, by the same gibsons, so its speed reads true.
+    expect((out.units[0] - f.units[0]) / 65536).toBeCloseTo(out.centre[0] - 20, 6)
+    expect(out.mood![0]).toBeLessThan(-0.1)
+    expect(Array.from(f.centre)).toEqual(Array.from(before))
+    expect(Array.from(f.units)).toEqual(Array.from(unitsBefore))
+  })
+
+  it('the landfall swarm is drawn where it is; with you unknown nothing near moves', () => {
+    const r = new SpriteReactions()
+    const f = frameOf([sprite(0, 10), sprite(1, 10)], [12, 0, 0, 0, 12, 0], [7, 3])
+    let out = r.step(f, at, 0, AXES, 0, 0, 0, 0)
+    for (let k = 1; k <= 30; k++) { standAt(10, 0, 0, k * 33); out = r.step(f, at, 0, AXES, k / 30, 1 / 30, k * 33, 0) }
+    expect(out.centre[0]).toBe(12)
+    // Your avatar's place a long while old: not known.
+    const r2 = new SpriteReactions()
+    for (let k = 1; k <= 30; k++) out = r2.step(f, at, 0, AXES, k / 30, 1 / 30, 100000 + k * 33, 0)
+    expect(Array.from(out.centre).slice(0, 6)).toEqual([12, 0, 0, 0, 12, 0])
+  })
+
+  it('the view\'s corner moving keeps a moved sprite where it was drawn in the world', () => {
+    const r = new SpriteReactions()
+    const f = frameOf([sprite(0, 10)], [20, 0, 0], [3])
+    let out = r.step(f, at, 0, AXES, 0, 0, 0, 0)
+    for (let k = 1; k <= 60; k++) { standAt(10, 0, 0, k * 33); out = r.step(f, at, 0, AXES, k / 30, 1 / 30, k * 33, 0) }
+    const offset = out.centre[0] - 20
+    // The corner moves 5 gibsons up x: the engine now gives the sprite at 15; you too are 5 nearer the corner.
+    const moved = { ...at, x: at.x + 5n }
+    const f2 = frameOf([sprite(0, 10)], [15, 0, 0], [3])
+    standAt(5, 0, 0, 61 * 33)
+    out = r.step(f2, moved, 0, AXES, 61 / 30, 1 / 30, 61 * 33, 0)
+    expect(out.centre[0] - 15).toBeCloseTo(offset, 0)
+  })
+
+  it('another plane, or a jump too far, starts again', () => {
+    const r = new SpriteReactions()
+    const f = frameOf([sprite(0, 10)], [20, 0, 0], [3])
+    let out = r.step(f, at, 0, AXES, 0, 0, 0, 0)
+    for (let k = 1; k <= 60; k++) { standAt(10, 0, 0, k * 33); out = r.step(f, at, 0, AXES, k / 30, 1 / 30, k * 33, 0) }
+    expect(out.centre[0]).toBeGreaterThan(20.5)
+    avatarDrawn.stamp = 0
+    out = r.step(f, at, 1, AXES, 3, 1 / 30, 3000, 0)
+    expect(out.centre[0]).toBe(20)
+  })
+})

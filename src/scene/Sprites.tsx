@@ -54,6 +54,8 @@ import { useComposerBufferType } from './composerBudget'
 import { QUAD } from './nebulaDraw'
 import { SpriteField, type FieldOut, type FieldSprite, type FieldView } from './sprites/spriteField'
 import { newBodyMeshes } from './sprites/bodyMeshes'
+import { SpriteReactions } from './sprites/reactionInputs'
+import { shipFlight } from '../lib/ships/flight'
 import { useHyperspace } from '../store/useHyperspace'
 import { spriteTapTarget, type SpriteTapEvent } from './sprites/spriteTap'
 import { SpriteNotice } from './sprites/spriteNotice'
@@ -137,6 +139,10 @@ interface SpritesHook {
   tails: boolean
   /** The designed bodies (off: every sprite its lights, to time one against the other). */
   bodies?: boolean
+  /** How sprites react to you (off: drawn on the agreed path alone). With `source` set, off unless true. */
+  reactions?: boolean
+  /** Who follows you now, longest first. */
+  followers?: () => string[]
   /** The buffer in use, so a check can time its draw alone. */
   rig: SpriteRig | null
   stats: { state: string; count: number; sprites: number; lights: number; instances: number; tails: number; streaks: number; fading: number; simMs: number; frames: number; direct: boolean; bodies?: number }
@@ -223,6 +229,7 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
   useEffect(() => () => disposeSpriteRig(rig), [rig])
   useEffect(() => () => geometry.dispose(), [geometry])
   const field = useMemo(() => new SpriteField(), [])
+  const reactions = useMemo(() => new SpriteReactions(), [])
   // The designed bodies, one mesh a design, drawn in the world at full resolution (sprites/bodyMeshes.ts).
   const bodies = useMemo(() => newBodyMeshes(type), [type])
   useEffect(() => () => bodies.dispose(), [bodies])
@@ -339,8 +346,14 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
       OPTIONS.noBodies = dev ? dev.bodies === false : false
       OPTIONS.sinceBlockS = t - tipAt
       buffers.bodies = bodies.batches
-      n = field.fill(frame, fv as FieldView, t, dt, OPTIONS, buffers)
-      noteDrawn(notice, t, n, field, buffers, mesh, axes, state)
+      // Drawn as you see them: each moved by how it reacts to you and those near (look only, DECK-0011 §6.1); the
+      // engine's frame, which cards, WATCH and sightings read, is never changed.
+      // A capture's own sprites (dev.source) are drawn on their path alone unless a check asks for reactions.
+      const drawnFrame = view && !OPTIONS.reduced && (dev ? (dev.source ? dev.reactions === true : dev.reactions !== false) : true)
+        ? reactions.step(frame, view.at, view.plane, fv, t, dt, t * 1000, shipFlight.burn)
+        : frame
+      n = field.fill(drawnFrame, fv as FieldView, t, dt, OPTIONS, buffers)
+      noteDrawn(notice, t, n, field, buffers, mesh, axes, state, reactions.away)
     }
     if (n > 0 || geometry.instanceCount > 0) {
       const g = geometry.attributes as Record<string, InstancedBufferAttribute>
@@ -366,6 +379,7 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
       st.direct = rig.direct
       st.bodies = n > 0 ? field.bodies : 0
       dev.rig = rig
+      dev.followers = () => reactions.followers()
       st.frames++
       st.simMs += performance.now() - t0
     }

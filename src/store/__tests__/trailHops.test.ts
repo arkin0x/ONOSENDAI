@@ -20,12 +20,17 @@ let mine: Held[] = []
 
 vi.mock('../../lib/neighborChains', () => ({ heldChains: () => chains.entries() }))
 vi.mock('../../lib/events', async (orig) => ({ ...(await orig<typeof import('../../lib/events')>()), parseAction: (e: Held) => e.action }))
+let here = { x: O + 5000n, y: O, z: O }
+type Listener = (s: unknown, p: unknown) => void
+const listeners: Listener[] = []
+const stateOf = () => ({ events: mine, identity: { pubkey: ME }, position: here, headPlane: 0 })
 vi.mock('../useCyberspace', () => ({
-  useCyberspace: { getState: () => ({ events: mine, identity: { pubkey: ME }, position: { x: O + 5000n, y: O, z: O }, headPlane: 0 }) },
+  useCyberspace: { getState: () => stateOf(), subscribe: (l: Listener) => { listeners.push(l) } },
   parsedActions: (events: Held[]) => events.map((e) => e.action),
 }))
 
-const { heldHopsNow, startTrailSession } = await import('../trailHops')
+const { heldHopsNow, startTrailHops, startTrailSession } = await import('../trailHops')
+const { setTrailSource } = await import('../../lib/sprites/trailFollower')
 
 const hexAt = (x: bigint): string => bytesToHex(fastCoordBytes(x, O, O, 0))
 /** A hop by `who` from x-7 to x at `at`; i names it. */
@@ -38,6 +43,7 @@ function hop(who: string, i: number, x: bigint, at: number, type = 'hop'): Held 
 beforeEach(() => {
   chains.clear()
   mine = []
+  here = { x: O + 5000n, y: O, z: O }
   startTrailSession(NOW - 3600)
 })
 
@@ -64,5 +70,28 @@ describe('the hops held for Stirrings', () => {
     mine = Array.from({ length: 400 }, (_, i) => hop(ME, i, O + BigInt(7 * i), NOW - 20 * 3600 + i * 30))
     startTrailSession(NOW)
     expect(heldHopsNow(NOW + 10).own ?? null).toBeNull()
+  })
+
+  it('note where you loaded in as your chain comes in, though no sprite has asked yet', () => {
+    startTrailHops()
+    setTrailSource(null)
+    const before = { ...stateOf() }
+    mine = [hop(ME, 0, O, NOW - 7200, 'spawn')]
+    here = { x: O + 777n, y: O, z: O }
+    for (const l of listeners) l(stateOf(), before)
+    // You hop on, far; sprites are asked only now.
+    here = { x: O + 90_000n, y: O, z: O }
+    mine = [...mine, hop(ME, 1, O + 90_000n, NOW - 10)]
+    expect(heldHopsNow(NOW).clear).toContainEqual({ at: { x: O + 777n, y: O, z: O }, plane: 0 })
+    expect(heldHopsNow(NOW).clear).not.toContainEqual({ at: { x: O + 90_000n, y: O, z: O }, plane: 0 })
+  })
+
+  it('are built again as the day changes, not up to ten minutes later', () => {
+    const midnight = (Math.floor(NOW / 86400) + 1) * 86400
+    const a = heldHopsNow(midnight - 30)
+    expect(heldHopsNow(midnight - 10)).toBe(a)
+    const b = heldHopsNow(midnight + 1)
+    expect(b).not.toBe(a)
+    expect(b.nowS).toBe(midnight + 1)
   })
 })

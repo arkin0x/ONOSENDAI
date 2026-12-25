@@ -5,12 +5,12 @@
  * (owner, 2026-12-25: one person travelling alone never makes Stirrings). Your own chain gives only two things: where
  * you spawned and loaded in, where none is drawn, and now and then one leg of this session's that a Stirring follows
  * (trailFollower.ts trailOwnHop). Nothing is asked of a relay for this: only what the page already holds goes in. The
- * list is built again when anything held changes (a cheap signature, asked every few seconds by the sprite engine) and
- * at least every ten minutes, as the day's window moves on.
+ * list is built again when anything held changes (a cheap signature, asked every few seconds by the sprite engine), when
+ * the day changes, and at least every ten minutes, as the day's window moves on.
  */
 
 import { TRAIL_DAY_S } from '../lib/sprites/constants'
-import { setTrailSource, trailHopsOf, trailOwnHop, type HeldHops, type TrailHop } from '../lib/sprites/trailFollower'
+import { setTrailSource, trailDay, trailHopsOf, trailOwnHop, type HeldHops, type TrailHop } from '../lib/sprites/trailFollower'
 import type { Plane } from 'cyberspace-core'
 import type { Position } from '../lib/space'
 import { parseAction, type ActionEvent, type NostrEvent } from '../lib/events'
@@ -49,13 +49,23 @@ function recentActions(events: readonly NostrEvent[], nowS: number): ActionEvent
   return out
 }
 
-/** The hops held now (`nowS` seconds), built again only when something held changed or the list is old. */
+/**
+ * Where you loaded in: where you stand the first time your chain is in hand (a new identity, or another, starts
+ * again). Noted as the chain comes in (startTrailHops), whether or not sprites are drawn yet, and again when asked.
+ */
+function noteArrival(): void {
+  const st = useCyberspace.getState()
+  const me = st.identity.pubkey
+  if (st.events.length > 0 && me && arrival?.pubkey !== me) arrival = { pubkey: me, at: { ...st.position }, plane: st.headPlane }
+}
+
+/** The hops held now (`nowS` seconds), built again only when something held changed, the day did, or the list is old. */
 export function heldHopsNow(nowS: number): HeldHops {
+  noteArrival()
   const st = useCyberspace.getState()
   const mine = st.events, me = st.identity.pubkey
-  // Where you loaded in: where you stand the first time your chain is in hand (a new identity, or another, starts again).
-  if (mine.length > 0 && me && arrival?.pubkey !== me) arrival = { pubkey: me, at: { ...st.position }, plane: st.headPlane }
-  let sig = `${me.slice(0, 8)}:${mine.length}:${mine[mine.length - 1]?.id ?? ''}:${arrival ? 'a' : ''}`
+  // The day is in the signature: a route's roll is per day, so every device turns over at the same moment.
+  let sig = `${trailDay(nowS)}:${me.slice(0, 8)}:${mine.length}:${mine[mine.length - 1]?.id ?? ''}:${arrival ? 'a' : ''}`
   const chains: Array<[string, NostrEvent[]]> = []
   for (const [pubkey, events] of heldChains()) {
     // Never your own, read back as someone nearby's (another of your devices).
@@ -80,6 +90,11 @@ export function heldHopsNow(nowS: number): HeldHops {
 }
 
 /** The sprite engine reads the page's held hops from here from now on. */
+let following = false
 export function startTrailHops(): void {
   setTrailSource(() => heldHopsNow(Math.floor(Date.now() / 1000)))
+  if (following) return
+  following = true
+  noteArrival()
+  useCyberspace.subscribe((s, p) => { if (s.events !== p.events || s.identity.pubkey !== p.identity.pubkey) noteArrival() })
 }

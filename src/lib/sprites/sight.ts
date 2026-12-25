@@ -13,7 +13,7 @@
 
 import type { Plane } from 'cyberspace-core'
 import type { Position } from '../space'
-import { BEAT, CURRENTS, HOME_BITS, PATCH_BITS, SWARM_SIGHT, T_SIGHT, WALL_SIGHT } from './constants'
+import { BEAT, CURRENTS, HOME_BITS, PATCH_BITS, SWARM_SIGHT, T_SIGHT, TRAIL_LEG_BITS, TRAIL_SIGHT, WALL_SIGHT } from './constants'
 import { allOffsets } from './currents'
 import { ease } from './fixed'
 import type { KReader, Sprite } from './resident'
@@ -25,7 +25,7 @@ import { hereAt, seasonAt } from './visitor'
 export interface SightCheck { inSight: boolean; delta: [number, number, number] | null }
 
 /** How far off a sprite is within sight, gibsons on every axis (§8.1). */
-export const sightRange = (s: Pick<Sprite, 'kind' | 'n'>): number => (s.kind === 'swarm' ? SWARM_SIGHT : s.kind === 'wall' ? WALL_SIGHT : s.kind === 'traveller' ? T_SIGHT : 2 ** s.n)
+export const sightRange = (s: Pick<Sprite, 'kind' | 'n'>): number => (s.kind === 'swarm' ? SWARM_SIGHT : s.kind === 'wall' ? WALL_SIGHT : s.kind === 'trail' ? TRAIL_SIGHT : s.kind === 'traveller' ? T_SIGHT : 2 ** s.n)
 
 type Sighted = Pick<Sprite, 'kind' | 'n' | 'bx' | 'by' | 'bz' | 'plane'>
 
@@ -38,7 +38,7 @@ export function sightCheck(s: Sighted, P: ArrayLike<number>, at: Position, plane
   // centre is inside its region and sight reaches one region's width beyond it, so 2^(n + 2) is past that; a
   // traveller's is up to 2^(n - 1) gibsons from its home point, which is in its cell, and sight reaches 192 more.
   // A landfall swarm sits on its base gibson, and sight reaches SWARM_SIGHT from it.
-  const far = s.kind === 'swarm' ? BigInt(SWARM_SIGHT + 1) : s.kind === 'wall' ? BigInt(2 ** PATCH_BITS + WALL_SIGHT + 1) : s.kind === 'traveller' ? (1n << BigInt(s.n - 1)) + (1n << BigInt(HOME_BITS)) + BigInt(T_SIGHT + 1) : 1n << BigInt(s.n + 2)
+  const far = s.kind === 'swarm' ? BigInt(SWARM_SIGHT + 1) : s.kind === 'wall' ? BigInt(2 ** PATCH_BITS + WALL_SIGHT + 1) : s.kind === 'trail' ? (1n << BigInt(TRAIL_LEG_BITS)) + BigInt(TRAIL_SIGHT + 1) : s.kind === 'traveller' ? (1n << BigInt(s.n - 1)) + (1n << BigInt(HOME_BITS)) + BigInt(T_SIGHT + 1) : 1n << BigInt(s.n + 2)
   const delta: [number, number, number] = [0, 0, 0]
   let inSight = true
   for (let a = 0; a < 3; a++) {

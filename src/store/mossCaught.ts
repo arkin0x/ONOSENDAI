@@ -17,6 +17,7 @@ import { ARRIVE_MS, LET_GO_DROP, LET_GO_REST_MS, PUSH_FRESH_MS, beginViewTurn, e
 import type { AxisDirection, AxisName } from '../lib/space'
 import { upOf } from '../lib/walkDown'
 import { walkNow } from '../lib/stallDt'
+import { walkFall } from '../lib/walkEye'
 import { shipDrive } from '../lib/ships/drive'
 import { useCyberspace } from './useCyberspace'
 import { headNow, offsetOf, terrainSession } from './useTerrain'
@@ -69,6 +70,8 @@ function faceMet(inAir: boolean, jumpedUp: boolean): AxisDirection | null {
   const cell = offsetOf(s, headNow())
   const is = (x: number, y: number, z: number): boolean => s.world.blockCs(x, y, z) === MOSSWEAVE
   const a = AXES.indexOf(down.axis)
+  // In the air you are not where the walk last stood: the fall has carried you `walkFall.offset` gibsons up from there.
+  if (inAir && walkFall.active) cell[a] -= down.dir * Math.round(walkFall.offset)
   if (inAir) {
     // A ceiling, jumped up into: over your head in a jump, never in a fall off a ledge.
     if (!jumpedUp) return null

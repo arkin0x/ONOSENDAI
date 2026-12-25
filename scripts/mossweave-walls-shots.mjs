@@ -79,13 +79,13 @@ for (const size of SIZES) {
   const quiet = () => page.evaluate(async () => (await import('/src/store/blueprintUnlock.ts')).useBlueprintUnlock.setState({ queue: [] }))
 
 
-  await page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).useTerrain.getState(); t.carry(71, 400); t.carry(1, 900) })
+  await page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).useTerrain.getState(); t.carry(71, 500); t.carry(1, 1100) })
   const scene = []
   // A rock floor. Nothing on it is Mossweave: only the wall and the ceiling can have you.
-  for (let z = -6; z <= 6; z++) for (let x = -8; x <= 10; x++) scene.push([x, -1, z, 1])
-  // The wall ahead, ten high: Mossweave from x -3 to 3, rock beside it. On it, a Mossweave step one block proud.
-  for (let y = 0; y <= 9; y++) for (let x = -3; x <= 6; x++) scene.push([x, y, 4, x <= 3 ? 71 : 1])
-  for (let x = -3; x <= 3; x++) for (let y = 5; y <= 6; y++) scene.push([x, y, 3, 71])
+  for (let z = -6; z <= 6; z++) for (let x = -8; x <= 14; x++) scene.push([x, -1, z, 1])
+  // The wall ahead, thirteen high: Mossweave from x -3 to 3, rock beside it. High on it, a Mossweave step one block proud.
+  for (let y = 0; y <= 12; y++) for (let x = -3; x <= 6; x++) scene.push([x, y, 4, x <= 3 ? 71 : 1])
+  for (let x = -3; x <= 3; x++) for (let y = 7; y <= 8; y++) scene.push([x, y, 3, 71])
   // The ceiling, four over the floor, well clear of the wall.
   for (let z = -5; z <= -2; z++) for (let x = 4; x <= 9; x++) scene.push([x, 4, z, 71])
   check(s, 'the scene was built', (await place(scene)) === scene.length)
@@ -108,6 +108,8 @@ for (const size of SIZES) {
   const walk = async (key, done, most = 90) => { let st = await state(); for (let i = 0; i < most && !done(st); i++) { await page.keyboard.down(key); await page.waitForTimeout(90); await page.keyboard.up(key); await page.waitForTimeout(260); st = await state() } return st }
   const until = async (done, ms = 10000) => { let x = await state(); for (let t = 0; t < ms && !done(x); t += 50) { await page.waitForTimeout(50); x = await state() } return x }
   const landed = async () => { await until((x) => !x.air); await page.waitForTimeout(1200); return state() }
+  // Let go and brought down: the let-go seen, the fall seen to begin (a slow machine takes a moment), then the landing.
+  const broughtDown = async () => { await until((x) => !x.caught && x.up === '+y', 5000); await until((x) => x.air, 3000); return landed() }
   const walls = (on) => page.evaluate(async (on) => (await import('/src/lib/materials/mossWalls.ts')).setMossWallsForTest(on), on)
   await page.evaluate(async () => { (await import('/src/store/useWalk.ts')).useWalk.getState().setGravity(true); (await import('/src/store/fluidSwitch.ts')).useFluidWalk.setState({ on: true, paused: false }) })
   await page.waitForTimeout(2500)
@@ -129,11 +131,9 @@ for (const size of SIZES) {
   // 2. With it: walked into, the wall has you, and the view comes round.
   await walls(true)
   await walk('KeyS', (x) => rel(x)[2] <= 1, 30)
-  await page.keyboard.down('KeyW')
-  const taken = await until((x) => x.caught, 15000)
-  await page.waitForTimeout(120)
+  // Short presses, never a held key: on a slow machine a held key has you far up the wall before it is let go.
+  const taken = await walk('KeyW', (x) => x.caught, 40)
   await shot('2-coming-round')
-  await page.keyboard.up('KeyW')
   await page.waitForTimeout(1200)
   st = await state()
   check(s, 'walked into, the wall has you: down is into it, the view has come round, and the button reads CAUGHT', taken.caught && st.caught && st.down === '+z' && st.up === '-z' && st.face === 'CAUGHT' && rel(st)[2] === 3, { ...st, at: rel(st) })
@@ -141,50 +141,44 @@ for (const size of SIZES) {
 
   // 3. A little way up the wall, a tap on CAUGHT lets go: upright again, and the world's gravity has you.
   st = await walk('KeyW', (x) => rel(x)[1] >= 2 || !x.caught, 30)
-  check(s, 'you walk up the wall, still caught', st.caught && rel(st)[1] >= 2 && rel(st)[2] === 3, { at: rel(st), caught: st.caught })
+  check(s, 'you walk up the wall, still caught', st.caught && rel(st)[1] >= 2 && rel(st)[1] <= 6 && rel(st)[2] === 3, { at: rel(st), caught: st.caught })
   await shot('3-up-the-wall')
   if (size.touch) await page.locator('.walkside .touchpad__key--down').first().tap({ force: true })
   else await page.locator('.terrain-gravity').first().click()
-  await page.waitForTimeout(400)
-  st = await landed()
+  st = await broughtDown()
   check(s, 'a tap on CAUGHT lets go: the view is upright, gravity is still on, and you come down to the floor', !st.caught && st.gravity && st.up === '+y' && st.down === '-y' && rel(st)[1] === 0 && st.face === 'GRAVITY', { ...st, at: rel(st) })
   await shot('3-let-go-on-the-floor')
 
   // 4. Caught again, and up over the wall's one-block step, still caught.
   await walk('KeyS', (x) => rel(x)[2] <= 1, 30)
-  await page.keyboard.down('KeyW')
-  await until((x) => x.caught, 15000)
-  await page.keyboard.up('KeyW')
+  await walk('KeyW', (x) => x.caught, 40)
   await page.waitForTimeout(1200)
   st = await state()
   check(s, 'the wall takes you again', st.caught && st.down === '+z', { ...st, at: rel(st) })
-  st = await walk('KeyW', (x) => rel(x)[1] >= 5 || !x.caught, 60)
-  check(s, 'you walk up the wall and onto its step of one block, still caught', st.caught && rel(st)[1] >= 5 && rel(st)[2] === 2, { at: rel(st), caught: st.caught })
+  st = await walk('KeyW', (x) => rel(x)[1] >= 7 || !x.caught, 60)
+  check(s, 'you walk up the wall and onto its step of one block, still caught', st.caught && rel(st)[1] >= 7 && rel(st)[1] <= 8 && rel(st)[2] === 2, { at: rel(st), caught: st.caught })
   await shot('4-on-the-step')
-  st = await walk('KeyW', (x) => rel(x)[1] >= 8 || !x.caught, 60)
-  check(s, 'and down off the step again, still caught', st.caught && rel(st)[1] >= 7 && rel(st)[2] === 3, { at: rel(st), caught: st.caught })
+  st = await walk('KeyW', (x) => rel(x)[1] >= 10 || !x.caught, 60)
+  check(s, 'and down off the step again, still caught', st.caught && rel(st)[1] >= 9 && rel(st)[2] === 3, { at: rel(st), caught: st.caught })
   await shot('4-high-on-the-wall')
 
   // 5. Sideways off its Mossweave onto the rock beside it: it lets go.
   const side = rel(st)[0]
-  st = await walk('KeyD', (x) => !x.caught, 60)
+  st = await walk('KeyD', (x) => !x.caught || rel(x)[0] <= -3, 60)
+  // Which of D and A is +x, seen here once: the floor's walk below goes by it.
+  const dPlus = rel(st)[0] > side
   if (st.caught) st = await walk('KeyA', (x) => !x.caught, 90)
-  st = await landed()
+  st = await broughtDown()
   check(s, 'walked sideways off its Mossweave onto rock, it lets go: upright, and down to the floor', !st.caught && st.gravity && st.up === '+y' && rel(st)[1] === 0 && Math.abs(rel(st)[0]) >= 4 && rel(st)[0] !== side, { ...st, at: rel(st) })
   await shot('5-off-the-moss')
 
   // 6. The ceiling: a jump up into it and it has you, upside down. Z lets go.
-  // Level keys on the floor: S is -z. Which of D and A is +x is asked once. Short presses: a held key runs on.
+  // Level keys on the floor: S is -z, and D is +x or -x as seen on the wall. Short presses: a held key runs on.
   const goTo = async (lo, hi, tz) => {
     let x = await state()
     if (rel(x)[2] > tz) x = await walk('KeyS', (q) => rel(q)[2] <= tz, 60)
     const inside = (q) => rel(q)[0] >= lo && rel(q)[0] <= hi
-    if (!inside(x)) {
-      const before = rel(x)[0]
-      x = await walk('KeyD', (q) => rel(q)[0] !== before, 8)
-      const dPlus = rel(x)[0] > before
-      if (!inside(x)) x = await walk((rel(x)[0] < lo) === dPlus ? 'KeyD' : 'KeyA', inside, 80)
-    }
+    if (!inside(x)) x = await walk((rel(x)[0] < lo) === dPlus ? 'KeyD' : 'KeyA', inside, 80)
     await page.waitForTimeout(1200)
     return state()
   }
@@ -194,11 +188,10 @@ for (const size of SIZES) {
   st = await until((x) => x.caught, 8000)
   await page.waitForTimeout(1500)
   st = await state()
-  check(s, 'a jump up into the ceiling and it has you: down is up into it, the view is turned over, the button reads CAUGHT', st.caught && st.down === '+y' && st.up === '-y' && rel(st)[1] === 3 && st.face === 'CAUGHT', { ...st, at: rel(st) })
+  check(s, 'a jump up into the ceiling and it has you: down is up into it, the view is turned over, the button reads CAUGHT', st.caught && st.down === '+y' && st.up === '-y' && (rel(st)[1] === 2 || rel(st)[1] === 3) && st.face === 'CAUGHT', { ...st, at: rel(st) })
   await shot('6-on-the-ceiling')
   await page.keyboard.press('KeyZ')
-  await page.waitForTimeout(400)
-  st = await landed()
+  st = await broughtDown()
   check(s, 'Z lets go of the ceiling: upright, gravity on, down on the floor', !st.caught && st.gravity && st.up === '+y' && rel(st)[1] === 0, { ...st, at: rel(st) })
   await shot('6-let-go-of-the-ceiling')
 

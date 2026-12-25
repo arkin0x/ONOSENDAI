@@ -49,6 +49,7 @@ import { mossCaughtFrame, mossLetGo, resetMossCaught, useMossCaught } from '../m
 import { STEP_UP_MAX, stepUpMax } from '../walkStep'
 import { downFace, pressDownUnderGravity, pressGravityOff, resetDownPresses } from '../downGravity'
 import { canonicalQuaternion, viewAxes } from '../../lib/space'
+import { walkFall } from '../../lib/walkEye'
 import { ARRIVE_MS, LET_GO_REST_MS, setMossWallsForTest } from '../../lib/materials/mossWalls'
 
 const caught = (): boolean => useMossCaught.getState().caught
@@ -61,6 +62,8 @@ beforeEach(() => {
   h.held.clear()
   h.moss = null
   h.now = 5000
+  walkFall.active = false
+  walkFall.offset = 0
   setMossWallsForTest(false)
   resetMossCaught()
   resetDownPresses()
@@ -293,6 +296,21 @@ describe('walls and ceilings (preview)', () => {
     h.fall = null
     mossCaughtFrame()
     expect([caught(), up()]).toEqual([true, [0, -1, 0]])
+  })
+
+  it('the jump is measured from where the fall has carried you, not from where the walk last stood', () => {
+    setMossWallsForTest(true)
+    h.moss = room
+    // Stood at y 10; the ceiling is at 13. On the ground and at the start of the jump it is out of reach.
+    h.fall = { v0: 25.8, doubled: false }
+    walkFall.active = true
+    walkFall.offset = 0
+    mossCaughtFrame()
+    expect(up()).toEqual([0, 1, 0])
+    // Risen one: the ceiling is two over your head.
+    walkFall.offset = 1.2
+    mossCaughtFrame()
+    expect([up(), h.down]).toEqual([[0, -1, 0], { axis: 'y', dir: 1 }])
   })
 
   it('a step off a ledge under a low Mossweave ceiling is on its way down: not taken', () => {

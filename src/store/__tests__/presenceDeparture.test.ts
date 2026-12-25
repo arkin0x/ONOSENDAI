@@ -87,7 +87,6 @@ import { nip19 } from 'nostr-tools'
 import { hopTemplate, parseAction, positionHex, type ActionEvent, type NostrEvent } from '../../lib/events'
 import type { Position } from '../../lib/space'
 import { useCyberspace } from '../useCyberspace'
-import { headCheckDeps, resetHeadChecks } from '../../lib/headCheck'
 import {
   CONFIRM_LIMIT, MAX_TAG_FILTERS, drainChainChecks, inNeighborhood, savePresenceCache, startPresence, stopPresence, usePresence,
 } from '../usePresence'
@@ -112,9 +111,6 @@ const peopleWatch = () => subs.filter((s) => s.open && s.filter.authors?.length)
 const xor = () => usePresence.getState().people[XOR]
 
 beforeEach(() => {
-  // The fixture hops carry stand-in proofs: their own checks pass here, so only the chain decides where they stand.
-  resetHeadChecks()
-  headCheckDeps.run = async () => 'pass'
   stopPresence()
   localStorage.clear()
   subs.length = 0

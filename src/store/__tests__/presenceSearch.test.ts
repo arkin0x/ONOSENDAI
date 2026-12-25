@@ -56,7 +56,6 @@ import type { Position } from '../../lib/space'
 import { FIRST_LIMIT, ROUND_LIMIT, ROUNDS_PER_GROUP } from '../../lib/presenceScan'
 import { useCyberspace } from '../useCyberspace'
 import { MAX_FAILURES, RETRY_MS, lookAgain, refreshPresence, sectorKey, startPresence, stopPresence, usePresence } from '../usePresence'
-import { headCheckDeps, resetHeadChecks } from '../../lib/headCheck'
 
 const SECTOR = 1n << 30n
 const here: Position = { x: 5n * SECTOR + 7n, y: 9n * SECTOR + 1n, z: 3n * SECTOR + 2n }
@@ -85,9 +84,6 @@ function neighborhood(): NostrEvent[] {
 const xor = () => usePresence.getState().people[XOR]
 
 beforeEach(() => {
-  // The fixture hops carry stand-in proofs: their own checks pass here, so only the chain decides where they stand.
-  resetHeadChecks()
-  headCheckDeps.run = async () => 'pass'
   vi.useRealTimers()
   gate = null
   stopPresence()

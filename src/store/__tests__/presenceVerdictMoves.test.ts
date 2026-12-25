@@ -3,9 +3,11 @@
  * verify, ruling 1 of 12-25: "back to spawn", which replaces the 10-07 freeze at the last valid spot for other players;
  * ideation/TRUST-THEN-VERIFY.md design step 4). store/usePresence.ts.
  *
- * - A proven break (a step that does not follow, a proof the relay's rules reject, a fork, or a newest action whose own
- *   proof fails) puts them at their own key's spawn coordinate, and every later action under that spawn keeps them
- *   there until they post a new spawn.
+ * - A break a chain read proves (a step that does not follow, a proof the relay's rules reject, a fork) puts them at
+ *   their own key's spawn coordinate, and every later action under that spawn keeps them there until they post a new
+ *   spawn. A newest action whose own proof fails alone moves no one (coordinator, 12-25): it leaves them drawn and
+ *   uncounted, and only a chain read that agrees sends them home, so a version mismatch or a one-off bad check never
+ *   moves a real player.
  * - The move fades: they fade out where they were drawn (VERDICT_FADE_MS) and, when their spawn is near you too, fade
  *   in there after it. When their spawn is elsewhere they leave, after the same fade.
  * - Missing is not invalid: a chain with a hole the relays do not fill moves no one.
@@ -161,17 +163,23 @@ describe('a proven break sends them back to their spawn', () => {
     expect(fading(n.pk)).toMatchObject({ position: n.at(2n) })
   })
 
-  it('a newest action whose own proof fails sends them to their spawn', async () => {
+  it('a newest action whose own proof fails alone moves no one: drawn where it says, uncounted, until a chain read agrees', async () => {
     const n = neighbor()
     useCyberspace.setState({ position: n.home })
-    heads.set(n.hop1.id, 'broken')
-    usePresence.getState().ingest(n.hop1)
+    heads.set(n.stray.id, 'broken')
+    usePresence.getState().ingest(n.stray)
     await settle()
-    expect(person(n.pk)).toMatchObject({ position: n.home, frozen: true, head: 'broken' })
-    expect(fading(n.pk)).toMatchObject({ position: n.at(1n) })
+    expect(person(n.pk)).toMatchObject({ position: n.at(8n), head: 'broken' })
+    expect(person(n.pk).frozen).toBeFalsy()
+    expect(fading(n.pk)).toBeUndefined()
+    // The chain read agrees (the stray hop does not follow from the one before): home.
+    onRelays.set(n.pk, [n.spawn, n.hop1, n.stray])
+    await checkChain(n.pk)
+    expect(person(n.pk)).toMatchObject({ position: n.home, frozen: true })
+    expect(fading(n.pk)).toMatchObject({ position: n.at(8n) })
   })
 
-  it("a chain read that finds the misproved hop well formed does not bring them back: the proven break holds", async () => {
+  it('a chain read that finds the misproved hop well formed leaves them where they are, uncounted', async () => {
     const n = neighbor()
     useCyberspace.setState({ position: n.home })
     heads.set(n.hop1.id, 'broken')
@@ -179,26 +187,41 @@ describe('a proven break sends them back to their spawn', () => {
     onRelays.set(n.pk, [n.spawn, n.hop1])
     usePresence.getState().ingest(n.hop1)
     await settle()
-    expect(person(n.pk)).toMatchObject({ position: n.home, frozen: true })
     await drainChainChecks()
-    expect(person(n.pk)).toMatchObject({ position: n.home, frozen: true })
+    expect(person(n.pk)).toMatchObject({ position: n.at(1n), head: 'broken' })
+    expect(person(n.pk).frozen).toBeFalsy()
+    expect(fading(n.pk)).toBeUndefined()
+  })
+
+  it('a chain read that cannot finish leaves them where they are, uncounted', async () => {
+    const n = neighbor()
+    useCyberspace.setState({ position: n.home })
+    heads.set(n.stray.id, 'broken')
+    // Nothing on the relays: the read cannot place the action.
+    usePresence.getState().ingest(n.stray)
+    await settle()
+    await drainChainChecks()
+    expect(person(n.pk)).toMatchObject({ position: n.at(8n), head: 'broken' })
+    expect(person(n.pk).frozen).toBeFalsy()
   })
 
   it('remembers at most BROKEN_KEPT broken spawns, the most recent', async () => {
-    useCyberspace.setState({ position: { x: 0n, y: 0n, z: 0n } })
     const first = neighbor()
-    heads.set(first.hop1.id, 'broken')
-    usePresence.getState().ingest(first.hop1)
-    await settle()
-    for (let i = 0; i < BROKEN_KEPT; i++) {
-      const n = neighbor()
-      heads.set(n.hop1.id, 'broken')
-      usePresence.getState().ingest(n.hop1)
+    const breakOne = async (n: ReturnType<typeof neighbor>): Promise<void> => {
+      useCyberspace.setState({ position: n.home })
+      onRelays.set(n.pk, [n.spawn, n.hop1, n.stray])
+      usePresence.getState().ingest(n.stray)
+      await drainChainChecks()
     }
-    await settle()
-    // The first is let go: met again under the same spawn, they stand where the action says until checked.
+    await breakOne(first)
+    expect(person(first.pk)).toMatchObject({ position: first.home, frozen: true })
+    for (let i = 0; i < BROKEN_KEPT; i++) {
+      await breakOne(neighbor())
+      usePresence.setState({ people: {} })
+    }
+    // The first is let go: met again under the same spawn, they stand where the action says until a read places them.
     useCyberspace.setState({ position: first.home })
-    heads.set(first.later.id, 'pass')
+    usePresence.setState({ people: {} })
     usePresence.getState().ingest(first.later)
     expect(person(first.pk)).toMatchObject({ position: first.at(9n) })
   }, 60_000)

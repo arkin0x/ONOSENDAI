@@ -56,7 +56,6 @@ import { parseAction, positionHex, spawnTemplate, type NostrEvent } from '../../
 import { NEIGHBORS_KEPT, SINCE_MARGIN_S, forgetNeighborChains, heldChain, neighborCacheSizes, readChain, standingOf } from '../../lib/neighborChains'
 import { useCyberspace } from '../useCyberspace'
 import { checkChain, drainChainChecks, pendingChainChecks, stopPresence, sweep, usePresence } from '../usePresence'
-import { headCheckDeps, resetHeadChecks } from '../../lib/headCheck'
 import { hopEvent } from '../../lib/__tests__/chainFixtures'
 import type { Position } from '../../lib/space'
 
@@ -81,9 +80,6 @@ function neighbor() {
 const person = (pk: string) => usePresence.getState().people[pk]
 
 beforeEach(() => {
-  // The fixture hops carry stand-in proofs: their own checks pass here, so only the chain decides where they stand.
-  resetHeadChecks()
-  headCheckDeps.run = async () => 'pass'
   stopPresence()
   forgetNeighborChains()
   onRelays.clear()

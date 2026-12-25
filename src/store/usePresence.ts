@@ -83,10 +83,11 @@ export interface Person {
   /** The id of that newest action: what a chain read must still be about to be applied. */
   actionId: string
   /**
-   * Their chain is proven broken: `position` is their own key's spawn
-   * coordinate, where they stand until they post a new spawn, whatever their
-   * newer actions say (ruling 1 of 12-25, back to spawn; checkChain, and a
-   * newest action whose own proof fails).
+   * Their chain is proven broken by a chain read: `position` is their own
+   * key's spawn coordinate, where they stand until they post a new spawn,
+   * whatever their newer actions say (ruling 1 of 12-25, back to spawn;
+   * checkChain). A newest action whose own proof fails alone moves no one:
+   * it leaves them uncounted (`head`), as before.
    */
   frozen?: boolean
   /** When a proven break moved them to their spawn, ms since the epoch: they fade in there after VERDICT_FADE_MS. */
@@ -475,11 +476,6 @@ function askHead(pubkey: string, ev: NostrEvent): void {
     setHead(pubkey, verdict)
     if (verdict === 'pass') announce(pubkey)
     else pendingArrivals.delete(pubkey)
-    // Validly signed, and its own proof fails: a proven break, back to their spawn. Junk in their name moves no one.
-    if (verdict === 'broken') {
-      const genesis = parseAction(ev)?.genesisId
-      if (genesis) { markBroken(pubkey, genesis); toSpawn(pubkey) }
-    }
   })
 }
 
@@ -641,9 +637,9 @@ export async function drainChainChecks(): Promise<void> {
 function applyVerdict(pubkey: string, v: ChainVerdict): void {
   const person = usePresence.getState().people[pubkey]
   if (!person || person.actionId !== v.actionId) return
-  // A break already proven under this spawn (their newest action's own proof failed) holds, whatever the read says:
-  // the relay's rules judge a proof's form, not its work, so a read can find a misproved hop well formed.
-  if (v.frozen || brokenSpawn.get(pubkey) === v.spawnId) { markBroken(pubkey, v.spawnId); toSpawn(pubkey); return }
+  // Only a chain read sends anyone home (coordinator, 12-25): a newest action whose own proof fails leaves them drawn
+  // and uncounted (`head` 'broken'), so a version mismatch or a one-off bad check never moves a real player.
+  if (v.frozen) { markBroken(pubkey, v.spawnId); toSpawn(pubkey); return }
   if (!inNeighborhood(v.stand.position, useCyberspace.getState().position)) { leave(pubkey, person.lastActive, v.stand.position); return }
   usePresence.setState((s) => ({ people: { ...s.people, [pubkey]: { ...s.people[pubkey], position: v.stand.position, plane: v.stand.plane, frozen: v.frozen } } }))
 }

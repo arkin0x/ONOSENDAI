@@ -47,6 +47,7 @@ import { markSceneTapHandled } from '../hooks/useCanvasTap'
 import { offerSprite, spritesListed } from '../hud/spriteOffer'
 import { SWARM_CLASS, SWARM_SIGHT, TRAIL_CLASS, TRAIL_SEEN_ID, TRAIL_SIGHT, WALL_CLASS, WALL_SIGHT } from '../lib/sprites/constants'
 import { isTrailId } from '../lib/sprites/trailFollower'
+import { stirColourOf } from '../lib/sprites/stirring'
 import { CLASS_MAX, classReach, familyOf, spritesNear, T_CLASS_MAX, T_CLASS_MIN, travellerReach, viewWidth, type SpriteFrame, type SpriteView } from '../lib/sprites'
 import { useCyberspace } from '../store/useCyberspace'
 import { toolsRest } from '../store/followView'
@@ -181,7 +182,12 @@ const noRaycast = (): void => {}
 const NONE: unknown = []
 const tapMain = (): boolean => useTerrain.getState().active
 // A trail follower has no id of its own (lib/sprites/trailFollower.ts): its tap offers the kind's card.
-const offerTapped = (s: FieldSprite): void => offerSprite({ id: isTrailId(s.id) ? TRAIL_SEEN_ID : s.id, family: s.family ?? familyOf(s.hardness), kindId: s.kindId, side: s.side, hardness: s.hardness, hue: s.hue })
+const offerTapped = (s: FieldSprite): void => {
+  const trail = isTrailId(s.id)
+  // A Stirring has no id of its own: its card is the kind's, in its colour, and says when it follows your own trail.
+  const stir = trail && s.digest ? { colour: stirColourOf(s.digest[30]).id, own: (s as { own?: boolean }).own === true } : undefined
+  offerSprite({ id: trail ? TRAIL_SEEN_ID : s.id, family: s.family ?? familyOf(s.hardness), kindId: s.kindId, side: s.side, hardness: s.hardness, hue: s.hue, ...(stir ? { stir } : {}) })
+}
 
 /** Whether the mouse was captured as the press now on the scene landed: GO lets it go at the press (hooks/useMouseLock.ts). */
 const pressCaptured = (): boolean => mouseLocked() || lockSwallowedPress()

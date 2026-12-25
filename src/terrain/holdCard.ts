@@ -39,6 +39,7 @@ const swallow = (ev: Event): void => {
 }
 /** The page the click swallower listens on (one, while the page lasts). */
 let swallowOn: unknown = null
+const disarm = (): void => { swallowUntil = 0 }
 
 function listen(on: boolean): void {
   if (!pageListens()) return
@@ -78,7 +79,12 @@ export function holdCardProps(open: () => void): {
       if (ev.pointerType === 'mouse' && ev.button !== 0) return
       end()
       swallowUntil = 0
-      if (pageListens() && swallowOn !== window) { window.addEventListener('click', swallow, true); swallowOn = window }
+      if (pageListens() && swallowOn !== window) {
+        window.addEventListener('click', swallow, true)
+        // A browser that sends no click after a hold (Android, mostly): the next press anywhere is a press of its own.
+        window.addEventListener('pointerdown', disarm, true)
+        swallowOn = window
+      }
       // A mouse press selects no text and starts no native drag of the picture; it still clicks.
       if (ev.pointerType === 'mouse') ev.preventDefault()
       const p: Press = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, opened: false, timer: setTimeout(() => {

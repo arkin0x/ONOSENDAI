@@ -978,6 +978,10 @@ interface Fall {
   moving: boolean
   /** The walls' motion (walkWalls wallMotionGen) its rest was last asked at. */
   gen: number
+  /** It began going up (a jump, a bounce): kept, where `v0` is not (a ceiling met sets that to rest). */
+  rose: boolean
+  /** Where its rise last met a ceiling, or null: read by store/mossCaught.ts, which may see no frame of the rise itself. */
+  met: Position | null
 }
 
 /** Keep a fall's numbers in step with its bigints. */
@@ -1247,7 +1251,7 @@ function beginFall(from: Position, v0: number, top: bigint, bottom: bigint, land
   // The walk up to here is closed and proved now, as ever: a fall dropped unresolved (a STOP, another device) never takes it with it.
   const hadOpen = useWalk.getState().open !== null
   if (hadOpen) closeOpen()
-  fall = { down: g, anchor: { ...from }, waypoints: [], h0: heightOf(from, g), t0: nowMs(), v0, top, bottom, lands, peak: arcPeak(v0, Number(top)), topN: 0, bottomN: 0, base: 0, topSince: 0, air: null, items, plane, launch: null, start: { ...from }, doubled: false, unsure: false, rescue: null, rescuedAt: Number.NEGATIVE_INFINITY, moving: items.some(wallsMove), gen: wallMotionGen() }
+  fall = { down: g, anchor: { ...from }, waypoints: [], h0: heightOf(from, g), t0: nowMs(), v0, top, bottom, lands, peak: arcPeak(v0, Number(top)), topN: 0, bottomN: 0, base: 0, topSince: 0, air: null, items, plane, launch: null, start: { ...from }, doubled: false, unsure: false, rescue: null, rescuedAt: Number.NEGATIVE_INFINITY, moving: items.some(wallsMove), gen: wallMotionGen(), rose: v0 > 0, met: null }
   syncFall(fall)
   walkFall.active = true
   walkFall.offset = 0
@@ -1359,6 +1363,7 @@ function meetCeiling(f: Fall, now: number): void {
   f.v0 = 0
   f.peak = 0
   f.topSince = 0
+  f.met = atHeight(f.anchor, f.down, f.h0)
   syncFall(f)
 }
 

@@ -80,6 +80,16 @@ function faceMet(inAir: boolean, jumpedUp: boolean): AxisDirection | null {
       c[a] -= down.dir * n
       if (is(c[0], c[1], c[2])) return { axis: down.axis, dir: down.dir }
     }
+    // The rise met a ceiling between two frames, and you are on the way down already (a slow machine): that ceiling.
+    const met = fallState()?.met
+    if (met) {
+      const m = offsetOf(s, met)
+      for (let n = 1; n <= 2; n++) {
+        const c = [m[0], m[1], m[2]]
+        c[a] -= down.dir * n
+        if (is(c[0], c[1], c[2])) return { axis: down.axis, dir: down.dir }
+      }
+    }
     return null
   }
   // A wall, walked into: a face that holds the walk now (store/walkFluid.ts), across your down.
@@ -136,7 +146,8 @@ export function mossCaughtFrame(): void {
     frame.able = cs.walking && cs.atHead() && w.gravity && !w.riding && !shipDrive.seated && !wellHold.active && terrainSession !== null
     const f = frame.able ? fallState() : null
     frame.air = f !== null || (frame.able && w.falling)
-    if (f === null) { seen = null; jumped = false } else if (seen === null) { seen = f; jumped = f.v0 > 0 && !f.doubled }
+    // `rose` where the fall has it: a ceiling met before the first frame leaves `v0` at rest.
+    if (f === null) { seen = null; jumped = false } else if (seen === null) { seen = f; jumped = (f.rose ?? f.v0 > 0) && !f.doubled }
     frame.jumped = jumped
     frame.doubled = f !== null && f.doubled
     frame.stepped = false

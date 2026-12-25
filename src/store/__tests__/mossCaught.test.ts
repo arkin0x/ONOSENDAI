@@ -15,7 +15,7 @@ const h = vi.hoisted(() => ({
   held: new Map<string, { limit: number; at: number; edge: boolean }>(),
   now: 5000,
   moss: null as null | ((x: number, y: number, z: number) => boolean),
-  fall: null as { v0: number; doubled: boolean } | null,
+  fall: null as { v0: number; doubled: boolean; rose?: boolean; met?: { x: bigint; y: bigint; z: bigint } | null } | null,
   under: 71,
   session: true,
   seated: false,
@@ -40,7 +40,8 @@ vi.mock('../../lib/stallDt', () => ({ walkNow: () => h.now }))
 vi.mock('../useTerrain', () => ({
   get terrainSession() { return h.session ? { world: { blockCs: (x: number, y: number, z: number) => { h.asked.push([x, y, z]); return h.moss ? (h.moss(x, y, z) ? 71 : 1) : h.under } } } : null },
   headNow: () => ({}),
-  offsetOf: () => [...h.at],
+  // The head is where the test says; any other position is itself.
+  offsetOf: (_s: unknown, p?: { x?: bigint; y?: bigint; z?: bigint }) => (typeof p?.x === 'bigint' ? [Number(p.x), Number(p.y), Number(p.z)] : [...h.at]),
 }))
 vi.mock('../../lib/ships/drive', () => ({ shipDrive: { get seated() { return h.seated } } }))
 vi.mock('../wellHold', () => ({ wellHold: { get active() { return h.well } } }))
@@ -348,6 +349,26 @@ describe('walls and ceilings (preview)', () => {
     walkFall.offset = 1.2
     mossCaughtFrame()
     expect([up(), h.down]).toEqual([[0, -1, 0], { axis: 'y', dir: 1 }])
+  })
+
+  it('a slow machine: the rise met the ceiling between two frames and you are coming down already: it has you all the same', () => {
+    setMossWallsForTest(true)
+    h.moss = room
+    // First seen at rest (the ceiling set the speed to nothing), back down where the jump began; the fall says where it met it.
+    h.fall = { v0: 0, doubled: false, rose: true, met: { x: 3n, y: 12n, z: 5n } }
+    walkFall.active = true
+    walkFall.offset = 0
+    mossCaughtFrame()
+    expect([up(), h.down]).toEqual([[0, -1, 0], { axis: 'y', dir: 1 }])
+  })
+
+  it('a rise that met a ceiling of rock is not taken by Mossweave elsewhere', () => {
+    setMossWallsForTest(true)
+    h.moss = room
+    h.fall = { v0: 0, doubled: false, rose: true, met: { x: 3n, y: 10n, z: 5n } }
+    walkFall.active = true
+    mossCaughtFrame()
+    expect(up()).toEqual([0, 1, 0])
   })
 
   it('a step off a ledge under a low Mossweave ceiling is on its way down: not taken', () => {

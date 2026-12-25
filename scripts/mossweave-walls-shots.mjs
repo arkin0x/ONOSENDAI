@@ -79,13 +79,13 @@ for (const size of SIZES) {
   const quiet = () => page.evaluate(async () => (await import('/src/store/blueprintUnlock.ts')).useBlueprintUnlock.setState({ queue: [] }))
 
 
-  await page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).useTerrain.getState(); t.carry(71, 500); t.carry(1, 1100) })
+  await page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).useTerrain.getState(); t.carry(71, 600); t.carry(1, 1200) })
   const scene = []
   // A rock floor. Nothing on it is Mossweave: only the wall and the ceiling can have you.
   for (let z = -6; z <= 6; z++) for (let x = -8; x <= 14; x++) scene.push([x, -1, z, 1])
-  // The wall ahead, thirteen high: Mossweave from x -3 to 3, rock beside it. High on it, a Mossweave step one block proud.
-  for (let y = 0; y <= 12; y++) for (let x = -3; x <= 6; x++) scene.push([x, y, 4, x <= 3 ? 71 : 1])
-  for (let x = -3; x <= 3; x++) for (let y = 7; y <= 8; y++) scene.push([x, y, 3, 71])
+  // The wall ahead, seventeen high: Mossweave from x -3 to 3, rock beside it. High on it, a Mossweave step one block proud, five long: a slow machine's walk does not pass over it between two looks.
+  for (let y = 0; y <= 16; y++) for (let x = -3; x <= 6; x++) scene.push([x, y, 4, x <= 3 ? 71 : 1])
+  for (let x = -3; x <= 3; x++) for (let y = 7; y <= 11; y++) scene.push([x, y, 3, 71])
   // The ceiling, four over the floor, well clear of the wall.
   for (let z = -5; z <= -2; z++) for (let x = 4; x <= 9; x++) scene.push([x, 4, z, 71])
   check(s, 'the scene was built', (await place(scene)) === scene.length)
@@ -155,11 +155,11 @@ for (const size of SIZES) {
   await page.waitForTimeout(1200)
   st = await state()
   check(s, 'the wall takes you again', st.caught && st.down === '+z', { ...st, at: rel(st) })
-  st = await walk('KeyW', (x) => rel(x)[1] >= 7 || !x.caught, 60)
-  check(s, 'you walk up the wall and onto its step of one block, still caught', st.caught && rel(st)[1] >= 7 && rel(st)[1] <= 8 && rel(st)[2] === 2, { at: rel(st), caught: st.caught })
+  st = await walk('KeyW', (x) => rel(x)[2] === 2 || rel(x)[1] >= 12 || !x.caught, 60)
+  check(s, 'you walk up the wall and onto its step of one block, still caught', st.caught && rel(st)[1] >= 7 && rel(st)[1] <= 11 && rel(st)[2] === 2, { at: rel(st), caught: st.caught })
   await shot('4-on-the-step')
-  st = await walk('KeyW', (x) => rel(x)[1] >= 10 || !x.caught, 60)
-  check(s, 'and down off the step again, still caught', st.caught && rel(st)[1] >= 9 && rel(st)[2] === 3, { at: rel(st), caught: st.caught })
+  st = await walk('KeyW', (x) => rel(x)[1] >= 13 || !x.caught, 60)
+  check(s, 'and down off the step again, still caught', st.caught && rel(st)[1] >= 12 && rel(st)[2] === 3, { at: rel(st), caught: st.caught })
   await shot('4-high-on-the-wall')
 
   // 5. Sideways off its Mossweave onto the rock beside it: it lets go.

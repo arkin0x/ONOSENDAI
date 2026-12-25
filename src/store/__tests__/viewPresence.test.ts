@@ -47,6 +47,7 @@ import type { Position } from '../../lib/space'
 import { useCyberspace } from '../useCyberspace'
 import { startPresence, stopPresence, usePresence } from '../usePresence'
 import { VIEW_PRESENCE_LIMIT, useViewPresence, viewFeedSector } from '../viewPresence'
+import { useTv } from '../useTv'
 
 const SECTOR = 1n << 30n
 const here: Position = { x: 5n * SECTOR + 7n, y: 9n * SECTOR + 1n, z: 3n * SECTOR + 2n }
@@ -66,6 +67,7 @@ async function viewFar(): Promise<NonNullable<ReturnType<typeof viewFeed>>> {
 
 beforeEach(() => {
   stopPresence()
+  useTv.setState({ on: false })
   localStorage.clear()
   subs.length = 0
   authorReads.length = 0
@@ -79,6 +81,10 @@ describe('when the view needs a feed of its own', () => {
     expect(viewFeedSector({ ...s, focus: { position: far, plane: 0, label: 'VIEW' } })).toBe('40-9-3')
     expect(viewFeedSector({ ...s, spectate: {} as never })).toBe('40-9-3')
   })
+  it('not on Cyberspace TV, whose shots are views nothing draws people in', () => {
+    expect(viewFeedSector({ ...s, focus: { position: far, plane: 0, label: 'CYBERSPACE TV' } }, true)).toBeNull()
+  })
+
   it('not without a view, not at 2^10, not in your own sector', () => {
     expect(viewFeedSector(s)).toBeNull()
     expect(viewFeedSector({ ...s, focus: { position: far, plane: 0, label: 'VIEW' }, scaleExp: 10 })).toBeNull()
@@ -121,6 +127,20 @@ describe("the view's feed", () => {
     f.onEvent(old)
     expect(useViewPresence.getState().people[getPublicKey(leaves)]).toBeUndefined()
     expect(useViewPresence.getState().people[getPublicKey(stays)]).toBeDefined()
+  })
+
+  it('opens nothing while Cyberspace TV is on, closes when it comes on, and asks again when it goes off', async () => {
+    useTv.setState({ on: true })
+    startPresence()
+    useCyberspace.setState({ focus: { position: far, plane: 0, label: 'CYBERSPACE TV' }, cursor: far, anchor: far, anchorPlane: 0, walking: false })
+    await new Promise((r) => setTimeout(r, 1500))
+    expect(viewFeed()).toBeUndefined()
+    useTv.setState({ on: false })
+    await vi.waitFor(() => expect(viewFeed()).toBeDefined(), { timeout: 3000 })
+    const f = viewFeed()!
+    useTv.setState({ on: true })
+    expect(f.open).toBe(false)
+    expect(useViewPresence.getState().sector).toBeNull()
   })
 
   it('forgets everyone when it closes', async () => {

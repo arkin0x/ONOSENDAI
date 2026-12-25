@@ -10,6 +10,8 @@
  *   neighborhood filter presence uses (the 27 sectors round the view's sector), its newest VIEW_PRESENCE_LIMIT actions
  *   and then live ones; after its first EOSE one read by author drops anyone whose newest action stands elsewhere.
  * - It closes the moment the view leaves that sector, zooms out past the limit, or VIEW ends, and forgets everyone.
+ * - Never on Cyberspace TV: its shots are views too (useTv frames each with a focus), but the TV scene never mounts
+ *   PresenceAvatars (scene/Scene.tsx), so a feed there would ask the relay for people nobody draws, shot after shot.
  * - It never counts: the sector chip, the arrivals chime and the crew prompts read usePresence only. PresenceAvatars
  *   draws these people beside presence's own, presence winning for anyone in both, within the same reach and zoom.
  * - No chain reads: someone is drawn where their newest action here stands, or where a chain already read froze them
@@ -23,6 +25,7 @@ import { cachedVerdict } from '../lib/neighborChains'
 import { queryEach, subscribe } from '../lib/relay'
 import type { Position } from '../lib/space'
 import { useCyberspace, type CyberspaceState } from './useCyberspace'
+import { useTv } from './useTv'
 import { WATCH_MAX, inNeighborhood, neighborhoodFilter, peopleFilter, sectorKey, type Person } from './usePresence'
 
 /** No avatar is drawn at this zoom and above (scene/PresenceAvatars.tsx, since #117): no feed either. */
@@ -45,9 +48,11 @@ export const useViewPresence = create<ViewPresenceState>(() => ({ sector: null, 
 
 /**
  * The sector VIEW rests in when it needs its own feed: a view up (VIEW, a look, watching someone), its centre in a
- * sector other than the one you stand in, at a zoom avatars are drawn at. Null otherwise.
+ * sector other than the one you stand in, at a zoom avatars are drawn at, and not on Cyberspace TV (`tv`), where nothing
+ * draws them. Null otherwise.
  */
-export function viewFeedSector(s: Pick<CyberspaceState, 'focus' | 'spectate' | 'scaleExp' | 'anchor' | 'position'>): string | null {
+export function viewFeedSector(s: Pick<CyberspaceState, 'focus' | 'spectate' | 'scaleExp' | 'anchor' | 'position'>, tv = useTv.getState().on): string | null {
+  if (tv) return null
   if (s.focus === null && s.spectate === null) return null
   if (s.scaleExp >= AVATAR_SCALE_LIMIT) return null
   const key = sectorKey(s.anchor)
@@ -59,6 +64,7 @@ let feed: { key: string; at: Position; close: () => void; gone: Map<string, numb
 let restHandle: ReturnType<typeof setTimeout> | null = null
 let restKey: string | null = null
 let stopFollowing: (() => void) | null = null
+let stopTv: (() => void) | null = null
 
 /** Take one action in for the feed on `key`: the newest per author, kept only while it stands in the view's neighborhood. */
 function take(ev: NostrEvent, key: string): void {
@@ -158,6 +164,8 @@ export function startViewPresence(): void {
     if (s.anchor === prev.anchor && s.focus === prev.focus && s.spectate === prev.spectate && s.scaleExp === prev.scaleExp && s.position === prev.position) return
     follow(s)
   })
+  // TV on closes the feed at once; TV off lets the view that is left ask again.
+  stopTv = useTv.subscribe((t, prev) => { if (t.on !== prev.on) follow(useCyberspace.getState()) })
   follow(useCyberspace.getState())
 }
 
@@ -165,6 +173,8 @@ export function startViewPresence(): void {
 export function stopViewPresence(): void {
   stopFollowing?.()
   stopFollowing = null
+  stopTv?.()
+  stopTv = null
   clearRest()
   closeFeed()
 }

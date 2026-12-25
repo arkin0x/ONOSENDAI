@@ -150,7 +150,11 @@ for (const screen of SCREENS) {
       if (Math.abs(p - deg) < 1.5 || (deg <= -89 && p < -88.5) || (deg >= 89 && p > 88.5)) break
       // A drag across the screen turns the look 360 degrees (lib/walkLook.ts): most of the way there each time, never past.
       await look(0, (p > deg ? 1 : -1) * downSign * Math.max(1, Math.abs(p - deg) * 0.8 * opts.viewport.width / 360))
+      const was = p
       p = await settle()
+      // Turned away from it, or not at all against a limit: the other way of drag is down.
+      if (Math.abs(p - deg) > Math.abs(was - deg) - 0.2) downSign = -downSign
+
     }
     return p
   }

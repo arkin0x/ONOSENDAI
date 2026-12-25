@@ -8,7 +8,7 @@
  * In LOCAL with a throwaway key; every socket is answered here, and nothing is sent anywhere.
  *
  * Usage: start the dev server, then node scripts/blueprint-buttons-shots.mjs [http://localhost:5311/] [out dir]
- * ONLY=412x915 for one size.
+ * ONLY=412x915 for one size; PART=rows,line,saved for some of it.
  */
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
@@ -16,6 +16,7 @@ import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 
 const URL = (process.argv[2] ?? 'http://localhost:5311/').replace(/\/?$/, '/')
 const OUT = process.argv[3] ?? '/tmp/blueprint-buttons-shots'
+const PARTS = (process.env.PART ?? 'rows,line,saved').split(',')
 mkdirSync(OUT, { recursive: true })
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 const SCREENS = [
@@ -87,6 +88,7 @@ for (const screen of SCREENS) {
     const r = li.getBoundingClientRect()
     return { name: li.querySelector('.item__name')?.textContent, buttons: bs.map((b) => b.textContent.trim()), oneLine: tops.size <= 1, cut, h: Math.round(r.height), w: Math.round(r.width), sizes: bs.map((b) => `${Math.round(b.getBoundingClientRect().width)}x${Math.round(b.getBoundingClientRect().height)}`) }
   }))
+  if (PARTS.includes('rows')) {
   for (const [which, id] of [['held', '1-obtained'], ['mine', '2-my-designs'], ['archived', '3-archived']]) {
     await list(which)
     const r = await rows()
@@ -109,6 +111,8 @@ for (const screen of SCREENS) {
     await page.locator('.bp-row', { hasText: 'Sky Shrine' }).locator('button', { hasText: /UNPIN/ }).first().click().catch(() => {})
     await page.waitForTimeout(500)
   }
+  }
+  if (PARTS.includes('line')) {
   // EQUIP and PLACE over each tab's list: nothing picked, then a row picked. The list's first row must not move.
   await page.evaluate(async () => {
     const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState(), me = cs.identity.pubkey
@@ -127,6 +131,15 @@ for (const screen of SCREENS) {
   for (const [tab, extra, id, rowSel] of [['blueprints', { blueprintsList: 'mine' }, '7-blueprints', '.bp-row'], ['items', { itemsChip: 'loot' }, '8-items', '.held__row'], ['shards', { source: 'mine' }, '9-shards', '.bagshard__hit:not([disabled])']]) {
     await page.evaluate(async ([tab, extra]) => { (await import('/src/store/useTerrain.ts')).useTerrain.setState({ sheet: true }); const b = (await import('/src/terrain/bagOpen.ts')).useBagOpen; b.setState({ tab, pick: null, ...extra }) }, [tab, extra])
     await page.waitForTimeout(1500)
+    // Three shards in the workshop once SHARDS has read it (it reads the library when shown), so it has tiles to pick.
+    if (tab === 'shards') {
+      await page.evaluate(async () => {
+        const ws = (await import('/src/store/useWorkshop.ts')).useWorkshop
+        const cube = { vertices: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]], faces: [[0, 1, 2], [0, 2, 3], [4, 6, 5], [4, 7, 6], [0, 4, 5], [0, 5, 1], [3, 2, 6], [3, 6, 7], [1, 5, 6], [1, 6, 2], [0, 3, 7], [0, 7, 4]] }
+        ws.setState({ shards: [...ws.getState().shards, ...['Lantern', 'Torch', 'Silver Key'].map((n, i) => ({ id: `shot-${i}`, name: n, ...cube, updatedAt: Date.now() - i }))] })
+      })
+      await page.waitForTimeout(1200)
+    }
     const t0 = await firstRowTop(), l0 = await line()
     await shot(`${id}-nothing-picked`)
     const row = page.locator(`.terrain-sheet__body ${rowSel}`).first()
@@ -142,6 +155,8 @@ for (const screen of SCREENS) {
   }
   await page.evaluate(async () => (await import('/src/store/useTerrain.ts')).useTerrain.setState({ sheet: false }))
   await page.waitForTimeout(600)
+  }
+  if (PARTS.includes('saved')) {
   // SAVED's PLACES: two places, the buttons the owner likes.
   await page.evaluate(async () => {
     const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState()
@@ -157,6 +172,7 @@ for (const screen of SCREENS) {
   await page.waitForTimeout(1800)
   console.log(`[${name}] places: ${JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('.saved-item')].map((li) => [...li.querySelectorAll('.saved-acts > button')].map((b) => `${b.textContent} ${Math.round(b.getBoundingClientRect().width)}x${Math.round(b.getBoundingClientRect().height)}`))))}`)
   await shot('6-saved-places')
+  }
   await ctx.close()
 }
 await browser.close()

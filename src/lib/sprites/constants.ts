@@ -86,12 +86,12 @@ export const V_ODDS_SHIFT = 13
  * habitat of a resident or a traveller; and the populations added after them, each a family of its own: visitors
  * (§3.9). A family is a name for the codex and a hint for drawing; within one, a sprite's KIND is kinds.ts's.
  */
-export type SpriteFamily = 'drifter' | 'nebula' | 'core' | 'visitor' | 'swarm'
+export type SpriteFamily = 'drifter' | 'nebula' | 'core' | 'visitor' | 'swarm' | 'wall'
 /** The side of the nebulas its habitat lies in (§3.4). */
 export type SpriteSide = 'pale' | 'blue' | 'red'
 
 /** Family and side as small numbers, for the per-frame arrays: index into these. */
-export const FAMILIES: readonly SpriteFamily[] = ['drifter', 'nebula', 'core', 'visitor', 'swarm']
+export const FAMILIES: readonly SpriteFamily[] = ['drifter', 'nebula', 'core', 'visitor', 'swarm', 'wall']
 export const SIDES: readonly SpriteSide[] = ['pale', 'blue', 'red']
 
 /** Hash domain of a landfall swarm's genome (§3.10). */
@@ -105,3 +105,14 @@ export const SWARM_CLASS = 7
 export const SWARM_LOOK_BACK = 48
 /** How far off a landfall swarm is within sight, on every axis, gibsons (§3.10): 16 chunks. */
 export const SWARM_SIGHT = 512
+
+/** Hash domain of a wall patch's roll and genome, and of a block's point for its dweller (§3.11). */
+export const WALL_DOMAIN = enc.encode('CYBERSPACE_SPRITE_WALL_DRAFT')
+/** The lowest wall a dweller lives on: one that stands at a multiple of 2^PATCH_BITS (§3.11). */
+export const WALL_MIN_HEIGHT = 8
+/** A wall patch is 2^PATCH_BITS gibsons on a side: 128, 4 chunks (§3.11). */
+export const PATCH_BITS = WALL_MIN_HEIGHT - 1
+/** How rare dwellers are: a patch holds one with odds 2^-W_ODDS_SHIFT, about one in 5,500 chunks of space (§3.11). */
+export const W_ODDS_SHIFT = 8
+/** How far off a wall dweller is within sight, on every axis, gibsons (§3.11): spread on its wall, it is seen from further than a resident. */
+export const WALL_SIGHT = 256

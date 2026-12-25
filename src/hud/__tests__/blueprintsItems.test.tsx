@@ -446,14 +446,15 @@ describe('the bag\'s BLUEPRINTS', () => {
     await m.unmount()
   })
 
-  it('the game\'s Compiler blueprint is by ONOSENDAI, wears the item mark, and is never placed: a plain line instead', async () => {
+  it('the game\'s Compiler blueprint wears the game\'s logo for its maker and the item mark, and is never placed: a plain line instead', async () => {
     const record = await compilerRecord({ iso: 'data:image/png;base64,AAAA' })
     const compiler: BlueprintCard = { rowKey: `${me}/${record.id}`, owner: me, lookup: COMPILER_LOOKUP, record: record as NostrEvent, source: 'game', prizeKind: 'tool', at: SEEN_SINCE + 30 }
     const shrine = made('Sky Shrine', SEEN_SINCE + 5, { prizeKind: 'sno' })
     holdBlueprints([compiler, shrine])
     const m = await openBlueprints(compiler.rowKey)
     const row = rowOf(m, compiler.rowKey)
-    expect(textOf(row)).toContain('by ONOSENDAI')
+    expect(textOf(row)).not.toContain('by ONOSENDAI')
+    expect(under(row, (n) => n.type === 'img' && n.props.className === 'bp-gamemark').map((n) => n.props.alt)).toEqual(['ONOSENDAI'])
     expect(textOf(row)).toContain(GAME_NO_DEPLOY)
     const acts = under(row, (n) => n.props.role === 'group').map((g) => under(g, (n) => n.type === 'button').map(textOf))[0]
     expect(acts).toEqual(['EXAMINE', 'PIN', 'ARCHIVE'])

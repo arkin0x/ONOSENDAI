@@ -86,6 +86,7 @@ import { BlueprintGrid, BlueprintKind } from '../ItemRows'
 import { constructionWords, materialsWords, prizeShort, type KeptScroll } from './ExamineSheet'
 import { Examine } from './ExamineSteps'
 import { cardViews, makerLabel, useCardSheet, type CardViews } from './cardSheet'
+import { GameMark } from './GameMark'
 import { pinBlueprint, unpinBlueprint, usePinnedBlueprint } from '../../store/pinnedBlueprint'
 
 export { GAME_MAKER_NAME, cardViews, makerView, type CardViews } from './cardSheet'
@@ -145,6 +146,11 @@ export function Who({ pubkey }: { pubkey: string }): JSX.Element {
   const me = useCyberspace((s) => s.identity.pubkey)
   const profile = useProfile(pubkey && pubkey !== me && pubkey !== GAME_MAKER ? pubkey : null)
   return <>{makerLabel(pubkey, me, profile?.name)}</>
+}
+
+/** Who made a blueprint: the game's logo on its own cards, "by" and the name in words on everyone else's (GameMark). */
+export function ByMaker({ pubkey }: { pubkey: string }): JSX.Element {
+  return pubkey === GAME_MAKER ? <GameMark /> : <>by <Who pubkey={pubkey} /></>
 }
 
 /**
@@ -333,7 +339,7 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
         {/* What its prize does, on the game's own, from the start and whole (owner, 2026-12-23: "we need to show that up front right away"). */}
         {game && <span className="bp-items__what">{gameNoDeploy(card)}</span>}
         <span className="item__meta held__meta">
-          <span className="held__src"><BlueprintKind />{' · '}by <Who pubkey={card.record.pubkey} /></span>
+          <span className="held__src"><BlueprintKind />{' · '}<ByMaker pubkey={card.record.pubkey} /></span>
           <span className="held__age">{' · '}<span title={formatStamp(card.at)}>{formatAgo(card.at)}</span></span>
         </span>
         {/* On a line of its own, so neither name is cut to make room for the other. */}

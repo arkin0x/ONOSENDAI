@@ -205,7 +205,7 @@ describe('isometric painter order', () => {
     // Dark faces, near the pieces' own metal; Hullplate and Thruster, alike in grey, differ by their outlines.
     for (const k of KINDS.filter((m) => isMade(m.id))) expect(greyOf(materialTint(k.id)!.face), k.name).toBeLessThan(0.5)
     expect(greyOf(materialTint(64)!.edge) - greyOf(materialTint(69)!.edge)).toBeGreaterThan(0.15)
-    expect(new Set(KINDS.filter((k) => isMade(k.id)).map((k) => materialTint(k.id)!.edge)).size).toBe(7)
+    expect(new Set(KINDS.filter((k) => isMade(k.id)).map((k) => materialTint(k.id)!.edge)).size).toBe(8)
   })
 
   it('keeps the same scale whether the layers are apart or together', () => {

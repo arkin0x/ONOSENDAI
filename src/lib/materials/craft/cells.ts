@@ -10,10 +10,10 @@
 import { materialsOn } from '../released'
 import { add, AX, axisOf, DIRS, mul, sub, type V } from './kit'
 
-export const HULL = 64, CHROME = 65, GLASS = 66, STRUT = 67, COIL = 68, THRUSTER = 69, LENS = 70
+export const HULL = 64, CHROME = 65, GLASS = 66, STRUT = 67, COIL = 68, THRUSTER = 69, LENS = 70, MOSS = 71
 const ON = materialsOn()
 /** Whether a block has a crafted shape of its own. Never, where materials are off (lib/materials/released.ts). */
-export const crafted = (id: number): boolean => ON && id >= HULL && id <= LENS
+export const crafted = (id: number): boolean => ON && id >= HULL && id <= MOSS
 
 /** Cells read round the chunk (or the one cell) being built. */
 export const PAD = 8
@@ -214,4 +214,12 @@ export class Cells {
   flush(p: V, n: V): boolean { const a = axisOf(n); return DIRS.every((e) => e[a] !== 0 || this.solid(add(p, e))) }
 
   arms(p: V): V[] { return DIRS.filter((d) => this.solid(add(p, d))) }
+
+  /** A Mossweave with none of its own beside it: a low burr on what it leans on (the way to that, down where there is nothing). The rest of it fills its cell. */
+  mossAlone(p: V): V | null {
+    if (this.sameAxes(p, MOSS).length) return null
+    return [DIRS[3], DIRS[0], DIRS[1], DIRS[4], DIRS[5], DIRS[2]].find((d) => this.solid(add(p, d))) ?? [0, -1, 0]
+  }
+  /** Whether a cell hides the face of a Mossweave beside it: more of it, or rock. */
+  mossHid(q: V): boolean { return this.rock(q) || (this.id(q) === MOSS && !this.mossAlone(q)) }
 }

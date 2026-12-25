@@ -81,7 +81,7 @@ describe('a trail follower', () => {
     const { hops, id } = someFollower()
     const f = trailFollowersOf(hops, flat).find((x) => x.id === id)!
     expect(f.roll).toBeLessThan(2 ** (32 - TRAIL_ODDS_SHIFT))
-    expect([f.kind, f.family, f.kindId, f.n]).toEqual(['trail', 'trail', 'trail-follower', TRAIL_CLASS])
+    expect([f.kind, f.family, f.kindId, f.n]).toEqual(['trail', 'trail', 'lifeship', TRAIL_CLASS])
     // The same leg held twice (two chains read) is one follower.
     expect(trailFollowersOf([...hops, ...hops], flat).filter((x) => x.id === id)).toHaveLength(1)
     // Every device holding the same hops rolls the same followers.

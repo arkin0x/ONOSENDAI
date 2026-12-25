@@ -257,12 +257,14 @@ export function relayAsker(query: (filter: { kinds: number[]; '#d': string[]; li
  * `natural` tells natural ground (TerrainWorld naturalCs). A group of natural ground alone, a floating island the
  * ground was generated with, is no construction (owner, 2026-11-28: "a random island of blocks said it would
  * compile"): nobody built it, so it has no arrangement and only breaks, as the reach's box round the hit
- * (`naturalOnly`). A construction holds at least one block someone placed.
+ * (`naturalOnly`). A construction holds at least one block someone placed; a recipe the ground makes by itself
+ * (materialRecipes.ts placedOnly) is a construction only where every block of it was placed.
  */
 export function smashGroup(read: (x: number, y: number, z: number) => number, hit: Cell, bare = false, natural?: (x: number, y: number, z: number) => boolean): ReturnType<typeof gather> & { smash: Array<[number, number, number]>; blocks: Array<{ at: [number, number, number]; id: number }>; naturalOnly: boolean } {
   const n = bare ? BARE_REACH : COMPILER_REACH
   const gathered = gather(read, hit, n)
-  const naturalOnly = !!natural && gathered.arrangement !== null && gathered.cells.every(([x, y, z]) => natural(x, y, z))
+  const ground = (c: readonly [number, number, number]): boolean => natural!(c[0], c[1], c[2])
+  const naturalOnly = !!natural && gathered.arrangement !== null && (gathered.cells.every(ground) || (!!materialRecipeOf(gathered.arrangement)?.placedOnly && gathered.cells.some(ground)))
   const g = naturalOnly ? { ...gathered, arrangement: null } : gathered
   const smash = smashCells(read, hit, n, g)
   return { ...g, smash, blocks: smash.map((at) => ({ at, id: read(at[0], at[1], at[2]) })), naturalOnly }

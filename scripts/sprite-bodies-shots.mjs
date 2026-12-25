@@ -146,6 +146,11 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
   await page.waitForTimeout(2500)
   await shot('in-front')
 
+  // One body's core close up, bloom on: its own crossing parts keep the core's share (no blown-out middle).
+  await page.evaluate((wide) => window.__bodies.set([{ kind: 'seraph', ahead: 12, px: 0, py: wide ? -150 : -230, sizePx: wide ? 260 : 190, seed: 3, drift: 0 }]), wide)
+  await page.waitForTimeout(2500)
+  await shot('core-close')
+
   // A crowd of 48 bodies, the most drawn at once: frame time with them, and with every one its lights instead.
   await page.evaluate(([kinds]) => window.__bodies.set(Array.from({ length: 48 }, (_, i) => ({ kind: kinds[i % kinds.length], ahead: 18 + (i % 7) * 4, px: ((i * 53) % 360) - 180, py: ((i * 97) % 600) - 300, sizePx: 20 + (i % 5) * 6, seed: i + 11, drift: 0.4 }))), [kinds])
   await page.waitForTimeout(4000)

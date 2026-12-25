@@ -5,9 +5,11 @@
  */
 
 import { describe, expect, it } from 'vitest'
+import { HalfFloatType, MinEquation, ShaderMaterial, UnsignedByteType, type Mesh } from 'three'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { BODIES, bodyTone, GOLD } from '../bodies'
 import { BODY_DESIGNS, bodyTemplate, KNOT_SEGS } from '../bodyDesigns'
+import { newBodyMeshes } from '../bodyMeshes'
 import { BODY_BLIND, BODY_FRAG, BODY_VERT_HEAD, BODY_VERT_MAIN } from '../bodyShader'
 import { LAMP_CELLS, LAMP_FRAMES, LAMP_W, lampFrames, lampRung, lampSize } from '../lampFrames'
 import { LIFE_H, LIFE_W, lifeShip, lifeTexture } from '../lifeShips'
@@ -58,6 +60,27 @@ describe('the cast', () => {
     expect(BODY_FRAG).toContain('if (!(m > 0.0004) || !(lit.r + lit.g + lit.b < 200.0)) discard;')
     expect(BODY_FRAG).toContain(`: ${BODY_BLIND.toFixed(1)})`)
     expect(BODY_FRAG).toContain('BODY_NO_MARK')
+  })
+
+  it('in a float frame the least alpha wins: a core\'s own crossing parts never add to its share, and what is behind a body keeps its mark', () => {
+    // Everything but a core writes an alpha far above any the frame holds (a light's mark, a lit face's one) and inside
+    // a half float, so the least-alpha blend leaves the alpha behind it as it was.
+    expect(BODY_BLIND).toBeGreaterThan(100)
+    expect(BODY_BLIND).toBeLessThan(65504)
+    const float = newBodyMeshes(HalfFloatType), bytes = newBodyMeshes(UnsignedByteType)
+    try {
+      for (const [meshes, min] of [[float, true], [bytes, false]] as const) {
+        const mats = (meshes.group.children as Mesh[]).map((m) => m.material as ShaderMaterial)
+        expect(mats.length).toBe(Object.keys(BODY_DESIGNS).length)
+        for (const mat of mats) {
+          expect(mat.blendEquationAlpha === MinEquation).toBe(min)
+          expect('BODY_NO_MARK' in mat.defines).toBe(!min)
+        }
+      }
+    } finally {
+      float.dispose()
+      bytes.dispose()
+    }
   })
 
   it('a body is coloured by its ground: pale a cool white, a nebula its tier\'s colour at full light, the landfall gold', () => {

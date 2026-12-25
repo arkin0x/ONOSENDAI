@@ -13,6 +13,7 @@
 
 import {
   AddEquation,
+  MinEquation,
   CustomBlending,
   DataTexture,
   DoubleSide,
@@ -114,10 +115,10 @@ export function newBodyMeshes(type: TextureDataType): BodyMeshes {
       defines: marks ? {} : { BODY_NO_MARK: 1 },
       depthWrite: false, depthTest: true, transparent: true, side: DoubleSide, forceSinglePass: true,
       blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneFactor,
-      // The alpha is added, as the lights' is: a body adds nothing to it but its core's mark, so whatever is behind a body
-      // keeps its own bloom (a least-alpha blend would blind a bright light behind a body's faint lines). In an 8-bit
-      // frame nothing is added.
-      blendEquationAlpha: AddEquation, blendSrcAlpha: marks ? OneFactor : ZeroFactor, blendDstAlpha: OneFactor,
+      // In a float frame the least alpha wins: a core's mark (-2.22) holds however many of a body's own parts cross it,
+      // and everything else writes an alpha far above any the frame holds, so what is behind a body keeps its own mark.
+      // In an 8-bit frame the alpha is left alone.
+      blendEquationAlpha: marks ? MinEquation : AddEquation, blendSrcAlpha: marks ? OneFactor : ZeroFactor, blendDstAlpha: OneFactor,
       // The bodies never rest, so their uniforms do not count as the view moving (lib/frameGate).
       userData: { ambient: true },
     })

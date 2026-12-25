@@ -11,8 +11,8 @@
  * Nothing in it can be not-a-number: every length is floored before a divide, no power has a base under nothing, no
  * arc-tangent is taken at the origin, and the light written is clamped to 0..64 (a NaN pixel spread by the bloom is a
  * black square on a phone, reference_black_squares_nan_shader). Only a body's bright core takes the bloom, a 0.22
- * share through the game's own mark (hudGlow.ts bloomPart, an alpha from -3 to -2), added to the frame's alpha; the
- * rest adds nothing to it, so it is blind to the bloom over empty space and never blinds what is behind it. In a frame that cannot hold that mark (an 8-bit one) the alpha is left as it was (BODY_NO_MARK).
+ * share through the game's own mark (hudGlow.ts bloomPart, an alpha from -3 to -2), the least alpha
+ * winning, so a body's own crossing parts never add to it; the rest leaves the alpha behind it as it was. In a frame that cannot hold that mark (an 8-bit one) the alpha is left as it was (BODY_NO_MARK).
  *
  * Ported from the design lab (lab/src/common.ts) with: a show uniform (uOn: the main view only, never a portal's),
  * the Lamp grid's frames read from a texture the CPU fills (lampFrames.ts) instead of a hash in floating point, which
@@ -20,11 +20,12 @@
  */
 
 /**
- * The bloom shares: a core's, and what everything else adds to the frame's alpha (nothing, so it is blind to the bloom
- * over empty space and leaves the mark of whatever is behind it as it was).
+ * The bloom shares: a core's, and the alpha everything else writes under the least-alpha blend: far above any the
+ * frame holds (and well inside a half float), so it leaves the mark of whatever is behind it as it was; over empty
+ * space that is nothing, blind to the bloom.
  */
 export const BODY_BLOOM_SHARE = 0.22
-export const BODY_BLIND = 0.0
+export const BODY_BLIND = 10000
 
 export const BODY_VERT_HEAD = /* glsl */ `
 #define PI 3.14159265
@@ -177,7 +178,7 @@ void main() {
 #ifdef BODY_NO_MARK
   gl_FragColor = vec4(lit, 0.0);
 #else
-  // A core takes a share of the game's bloom (hudGlow.ts bloomPart: an alpha from -3 to -2); the rest adds nothing.
+  // A core takes a share of the game's bloom (hudGlow.ts bloomPart: an alpha from -3 to -2); the rest leaves the alpha behind it.
   gl_FragColor = vec4(lit, m > 0.5 ? -2.0 - ${BODY_BLOOM_SHARE} * smoothstep(0.5, 1.0, m) : ${BODY_BLIND.toFixed(1)});
 #endif
 }

@@ -149,8 +149,24 @@ function enqueue(pubkey: string, id: string, claim: HeadClaim): Promise<HeadAnsw
   })
 }
 
+/** Told each time the queue drains: nothing waiting, nothing running. */
+const idleListeners = new Set<() => void>()
+
+/**
+ * Call `fn` each time the queue drains, so a check let go while it was full can be asked again then (a crowd that
+ * outlasts its retries would otherwise leave a real player uncounted until they move). Returns the way to stop.
+ */
+export function onHeadQueueIdle(fn: () => void): () => void {
+  idleListeners.add(fn)
+  return () => { idleListeners.delete(fn) }
+}
+
 function pump(): void {
-  if (current || waitingJobs.size === 0) return
+  if (current) return
+  if (waitingJobs.size === 0) {
+    for (const fn of [...idleListeners]) fn()
+    return
+  }
   let next: Job | null = null
   for (const j of waitingJobs.values()) if (!next || ahead(j, next)) next = j
   const job = next!

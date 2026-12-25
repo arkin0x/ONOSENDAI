@@ -122,7 +122,17 @@ export async function readChain(pubkey: string, actionId: string): Promise<Chain
   keep(held, pubkey, events)
   const chain = buildChain(events, pubkey)
   const at = chain.findIndex((a) => a.id === actionId)
-  if (at < 0) return null
+  if (at < 0) {
+    // A fork ends the whole chain from its spawn (2026-10-08), and the walk
+    // stops where it parts, so an action on a branch is not in the rows: it
+    // is under a dead spawn all the same, and stands at the spawn.
+    const ev = events.find((e) => e.id === actionId)
+    if (!chain[0]?.fork || !ev || actionLink(ev)?.genesisId !== chain[0].id) return null
+    const home = chain[0]
+    const v: ChainVerdict = { actionId, spawnId: home.id, stand: { coordHex: home.coordHex, position: home.position, plane: home.plane, sector: home.sector }, frozen: true }
+    keep(verdicts, pubkey, v)
+    return v
+  }
   // Where it stops by the relay's rules too (lib/chainStop.ts, owner
   // 2026-11-13), as your own chain does. A hop missing mn or mp is judged by
   // the 5.13 list, loaded for it; if it does not load, such a hop is taken

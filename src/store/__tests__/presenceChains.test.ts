@@ -88,33 +88,33 @@ beforeEach(() => {
   newestOnRelay = null
 })
 
-/** A neighbor known to be frozen at hop1, with "you" standing at their home. */
+/** A neighbor whose chain is proven broken, back at their spawn (ruling 1 of 12-25; before it, frozen at hop1), with "you" standing at their home. */
 async function frozenNeighbor(): Promise<ReturnType<typeof neighbor>> {
   const n = neighbor()
   useCyberspace.setState({ position: n.home })
   onRelays.set(n.pk, [n.spawn, n.hop1, n.stray])
   usePresence.getState().ingest(n.stray)
   await drainChainChecks()
-  expect(person(n.pk)).toMatchObject({ frozen: true, position: n.at(1n) })
+  expect(person(n.pk)).toMatchObject({ frozen: true, position: n.home })
   return n
 }
 
-describe('item 1: a frozen neighbor is read again, and unfrozen when they respawn', () => {
-  it('a new action of a frozen neighbor queues a new chain read, and they stay frozen until it says otherwise', async () => {
+describe('item 1: a broken neighbor stays at their spawn, and is read again when they respawn', () => {
+  it('a new action under the broken spawn keeps them at their spawn with no new read (ruling 1 of 12-25: the break holds for the whole spawn)', async () => {
     const n = await frozenNeighbor()
     onRelays.set(n.pk, [n.spawn, n.hop1, n.stray, n.later])
     usePresence.getState().ingest(n.later)
-    expect(pendingChainChecks()).toEqual([[n.pk, n.later.id]])
-    expect(person(n.pk)).toMatchObject({ frozen: true, position: n.at(1n), actionId: n.later.id })
+    expect(pendingChainChecks()).toEqual([])
+    expect(person(n.pk)).toMatchObject({ frozen: true, position: n.home, actionId: n.later.id })
   })
 
-  it("the sweep's frozen branch queues a new read as well", async () => {
+  it("the sweep keeps them at their spawn as well, with no new read", async () => {
     const n = await frozenNeighbor()
     usePresence.setState((s) => ({ people: { ...s.people, [n.pk]: { ...s.people[n.pk], checkedAt: 0 } } }))
     newestOnRelay = n.later
     await sweep()
-    expect(pendingChainChecks()).toEqual([[n.pk, n.later.id]])
-    expect(person(n.pk).frozen).toBe(true)
+    expect(pendingChainChecks()).toEqual([])
+    expect(person(n.pk)).toMatchObject({ frozen: true, position: n.home, actionId: n.later.id })
   })
 
   it('a sweep no relay answers keeps the person; one that answers with nothing drops them (arkinox, 2026-10-12)', async () => {
@@ -163,7 +163,7 @@ describe('item 2: a neighbor known to be broken is frozen at once when met again
     const asked = fetches.length
     usePresence.setState({ people: {} })
     usePresence.getState().ingest(n.stray)
-    expect(person(n.pk)).toMatchObject({ frozen: true, position: n.at(1n) })
+    expect(person(n.pk)).toMatchObject({ frozen: true, position: n.home })
     expect(pendingChainChecks()).toEqual([])
     expect(fetches.length).toBe(asked)
   })
@@ -171,12 +171,16 @@ describe('item 2: a neighbor known to be broken is frozen at once when met again
 
 describe("item 3: a neighbor's chain is kept and only what is newer is asked for", () => {
   it('the second read names the spawn, hands over what is held and asks from a margin before the newest second held', async () => {
-    const n = await frozenNeighbor()
-    expect(fetches[0]).toEqual({ pubkey: n.pk, knownSpawnId: undefined, have: 0, since: undefined })
-    onRelays.set(n.pk, [n.spawn, n.hop1, n.stray, n.later])
-    usePresence.getState().ingest(n.later)
+    const n = neighbor()
+    useCyberspace.setState({ position: n.home })
+    onRelays.set(n.pk, [n.spawn, n.hop1])
+    usePresence.getState().ingest(n.hop1)
     await drainChainChecks()
-    expect(fetches[1]).toEqual({ pubkey: n.pk, knownSpawnId: n.spawn.id, have: 3, since: n.stray.created_at - SINCE_MARGIN_S })
+    expect(fetches[0]).toEqual({ pubkey: n.pk, knownSpawnId: undefined, have: 0, since: undefined })
+    onRelays.set(n.pk, [n.spawn, n.hop1, n.stray])
+    usePresence.getState().ingest(n.stray)
+    await drainChainChecks()
+    expect(fetches[1]).toEqual({ pubkey: n.pk, knownSpawnId: n.spawn.id, have: 2, since: n.hop1.created_at - SINCE_MARGIN_S })
   })
 
   it('a new newest spawn reads the new chain and lets the old one go', async () => {

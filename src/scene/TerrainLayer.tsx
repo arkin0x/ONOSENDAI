@@ -75,6 +75,8 @@ import { terrainInput } from '../terrain/terrainInput'
 import { blockDropped, chunkDrawn, chunkNear, lightTexture, makeTerrainMaterial, seamsHeld, type ChunkMaterials, type FieldReach, type SeamWatch } from '../terrain/terrainMaterial'
 import { craftMark, craftMeshes, craftStruggles } from '../terrain/craftMaterial'
 import { craftLooks, type CraftAsk } from '../terrain/craftBudget'
+import { chunkVines, vineFrame, type ChunkVines } from '../terrain/mossVines'
+import { mossWallsOn } from '../lib/materials/mossWalls'
 import { comesIn, fieldRing, setAheadEdge } from '../terrain/fieldRing'
 import { ahead, beside, chunkMode, chunkRank, drawnFull, fullEnd, keepRank, noteAhead } from '../terrain/ahead'
 import { dropFaces, faceTo, keepFaces, type Faces } from './chunkFaces'
@@ -396,6 +398,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
   /** The chunks that hold crafted pieces: what each asks for and how it is drawn (terrain/craftBudget.ts); `craftSeen`, the eye's cell and the field's version that was last worked out for. */
   const crafts = useRef(new Map<ChunkSlot, CraftAsk>())
   const craftSeen = useRef('')
+  /** STUDY: each chunk's Mossweave vines (terrain/mossVines.ts), one instanced draw, none drawn past VINE_FADE. */
+  const vines = useRef(new Map<ChunkSlot, ChunkVines>())
   /** Chunks whose mesh or light failed, and when each may be asked for again. */
   const missed = useRef({ mesh: new Retries<ChunkSlot>(), light: new Retries<ChunkSlot>() })
   /** Each chunk's `appear` (terrain/terrainMaterial.ts), shared by every pair of materials it is drawn with. */
@@ -639,6 +643,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     craftEyeV.copy(eyePoint(state.camera)).applyMatrix4(lookInverse)
     const craftEye: [number, number, number] | null = Number.isFinite(craftEyeV.x + craftEyeV.y + craftEyeV.z) ? [craftEyeV.x, craftEyeV.y, craftEyeV.z] : null
     // Each chunk's crafted pieces as the eye's place and the whole view's limit have them: one to be drawn another way is meshed again.
+    if (vines.current.size) vineFrame(state.size.height * state.viewport.dpr)
     if (crafts.current.size) {
       craftStruggles(dt)
       const eyeCellNow = craftEye ? `${Math.floor(craftEye[0] / 2)},${Math.floor(craftEye[1] / 2)},${Math.floor(craftEye[2] / 2)}|${s.version}|${crafts.current.size}` : ''
@@ -646,6 +651,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         craftSeen.current = eyeCellNow
         for (const [slot, c] of crafts.current) if (s.world.chunks.get(slot.off.join(',')) === slot) c.away = chunkNear(slot.off, craftEye); else crafts.current.delete(slot)
         for (const [slot, look] of craftLooks(crafts.current)) if (look !== crafts.current.get(slot)!.look && !slot.dirty) { slot.dirty = true; seen.current = -1 }
+        for (const [slot, v] of vines.current) v.cut([craftEye[0] - 32 * slot.off[0], craftEye[1] - 32 * slot.off[1], craftEye[2] - 32 * slot.off[2]])
       }
     }
     // The chunks coming in (few, and none most frames).
@@ -770,6 +776,14 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
               mesh.name = `terrain-craft-${slot.key}`
               g.add(mesh)
               made2.push(mesh)
+              // STUDY: the Mossweave's vines ride on its own mesh, shown, hidden and let go with it.
+              if (m.craft.vines && mossWallsOn() && !vines.current.has(slot)) {
+                const v = chunkVines(m.craft.vines, matsFor(slot).craft().solid.uniforms)
+                v.cut(Number.isFinite(craftEyeV.x + craftEyeV.y + craftEyeV.z) ? [craftEyeV.x - 32 * slot.off[0], craftEyeV.y - 32 * slot.off[1], craftEyeV.z - 32 * slot.off[2]] : null)
+                mesh.add(v.mesh)
+                vines.current.set(slot, v)
+                mesh.geometry.addEventListener('dispose', () => { v.dispose(); if (vines.current.get(slot) === v) vines.current.delete(slot) })
+              }
             }
           }
           meshes.current.set(slot, made2)

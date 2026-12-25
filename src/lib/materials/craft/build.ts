@@ -16,10 +16,57 @@ import {
   add, along, AMBER, AX, axisOf, bead, BLACK, cross, DIRS, DULL, FACETS, FIRE, GLASSM, GUN, H, Kit, LAMP_REACH, light, MIRROR, mul, neg, ngon, norm, PANELS, perp, SMOOTH,
   ringXY, spar, spike, STEEL, sub, toward, vary, VELVET, WINDING, type CraftFacets, type Frame, type Lamp, type Mat, type V,
 } from './kit'
+import { VINE_FLOATS, VINE_PAD, VINE_THICK, vinePoint, vinesOf } from './vines'
 import { chromeBlade, coilSpool, glassCube, hullAlone, SKIRT_HOLE, thrusterSkirt } from './forms'
 
 /** What a field's crafted cells are drawn as, or 'blocks' where there is more than a chunk may ask for even in sealed blocks: draw them as any other block (limit.ts). */
-export interface CraftPiece { solid: CraftFacets; glass: CraftFacets }
+export interface CraftPiece { solid: CraftFacets; glass: CraftFacets; /** Mossweave's faces open to the air, where its vines grow (terrain/mossVines.ts): five numbers a face, its middle, which of DIRS it looks along, and a number of its own from where it is. */ vines?: Float32Array }
+
+/** The vine faces of the build in hand (buildCraft is never run twice at once). */
+let vineFaces: number[] | null = null
+/** A face of Mossweave that vines may grow from: open air before it, near enough to be drawn fine. */
+function vineFace(g: Cells, c: V, n: V, at: V, pad = false): void {
+  if (!vineFaces || g.solid(add(c, n))) return
+  const d = DIRS.findIndex((e) => e[0] === n[0] && e[1] === n[1] && e[2] === n[2])
+  vineFaces.push(at[0], at[1], at[2], d + (pad ? VINE_PAD : 0), Math.floor(H(...g.place(c), 60 + d) * 16777216))
+}
+
+/** A loose piece's vines from foot to tip: emerald, paler as they rise, and lit at the tip (the bright tips the old points gave the icon). */
+const vineMat = (t: number): Mat => { const q = t * t; return { c: [0.04 + 0.5 * q, 0.5 + 0.5 * t, 0.24 + 0.5 * q], rough: 0.5, emit: 0.16 + 0.6 * q, sat: 1 } }
+/** How much thicker than the world's a loose piece's vine is, to hold at the size of a hotbar slot; and the most a length of it may turn (radians) or run (blocks) before the next ring, so a loop is a curve and never corners. */
+const VINE_LOOSE = 1.35, VINE_TURN = 0.2, VINE_RUN = 0.05
+/**
+ * STUDY (the owner: "the new model should have loopies on it"): the loose piece's own vines as real shapes, fine
+ * three-sided tubes along the same curves the world's vines are drawn on (vines.ts), so the icon, the piece in your
+ * hand and the prize have them with no shader of their own. Placed in the world the pad's vines are the instanced
+ * ones instead, and sway.
+ */
+function padVines(k: Kit, at: V, seed: number): void {
+  const v = vinesOf([at[0], at[1], at[2], 2 + VINE_PAD, seed], 'c'), r = VINE_THICK * 0.5 * VINE_LOOSE
+  for (let o = 0; o < v.length; o += VINE_FLOATS) {
+    // Walked finely, and a ring put down wherever it has turned or run enough.
+    const fine: V[] = Array.from({ length: 321 }, (_, i) => vinePoint(v, o, i / 320))
+    const pts: V[] = [fine[0]], at: number[] = [0]
+    let turned = 0, run = 0
+    for (let i = 1; i < 320; i++) {
+      const d0 = norm(sub(fine[i], fine[i - 1])), d1 = norm(sub(fine[i + 1], fine[i]))
+      turned += Math.acos(Math.min(1, Math.max(-1, d0[0] * d1[0] + d0[1] * d1[1] + d0[2] * d1[2]))); run += Math.hypot(...sub(fine[i], fine[i - 1]))
+      if (turned > VINE_TURN || run > VINE_RUN) { pts.push(fine[i]); at.push(i / 320); turned = 0; run = 0 }
+    }
+    pts.push(fine[320]); at.push(1)
+    const n = pts.length - 1
+    let nrm = perp(pts[0], pts[1])[0]
+    const rings: V[][] = []
+    for (let i = 0; i < n; i++) {
+      // The ring's frame carried on from the last, so the tube never twists shut.
+      const tan = norm(sub(pts[i + 1], pts[Math.max(i - 1, 0)])), al = nrm[0] * tan[0] + nrm[1] * tan[1] + nrm[2] * tan[2]
+      nrm = norm(sub(nrm, mul(tan, al)))
+      const b = cross(tan, nrm), w = r * (1 - 0.45 * Math.max(0, (at[i] - 0.8) / 0.2))
+      rings.push([0, 1, 2].map((j) => { const a = (j * Math.PI * 2) / 3; return add(pts[i], add(mul(nrm, Math.cos(a) * w), mul(b, Math.sin(a) * w))) }))
+    }
+    k.loft(rings, (ring) => vineMat(at[Math.min(n, Math.max(0, ring)) ] ), null, pts[n], true)
+  }
+}
 
 /** The light glowing blocks throw on the pieces beside them. */
 const GLOW: Readonly<Record<number, V>> = { 8: [0.64, 0.3, 1.0], 12: [1.0, 0.35, 0.0], 13: [0.49, 1.0, 0.81], 42: [0.0, 0.9, 1.0], 43: [1.0, 0.0, 1.0], 192: [1.0, 0.23, 0.42], 193: [0.62, 0.3, 1.0], 194: [0.43, 1.0, 0.85], 195: [1.0, 0.88, 0.54], 196: [1, 1, 1], 197: [1.0, 0.76, 0.23] }
@@ -42,6 +89,7 @@ export function buildCraft(field: CraftField, see: Uint8Array, only?: (p: V) => 
   if (plan === 'blocks') return plan
   const lamps = new LampField(g), near = (c: V): readonly Lamp[] => lamps.near(c), solid = new Kit(near), glass = new Kit(near)
   let any = false, over = false
+  vineFaces = fine && !only ? [] : null
   if (plan) { sealed(field, plan, (id) => id !== 0 && !crafted(id) && see[id] === 0, solid, (p, na, plane) => uvOf(g, p, na, plane)); if (solid.corners > CORNERS_HARD) return 'blocks' }
   g.each(0, CRAFTED, (p) => {
     if (over || (only && !only(p))) return
@@ -51,8 +99,9 @@ export function buildCraft(field: CraftField, see: Uint8Array, only?: (p: V) => 
     cellOf(g, p, solid, glass, fine)
     over = !only && solid.corners + glass.corners > CORNERS_HARD
   })
+  const vines = vineFaces; vineFaces = null
   if (!any) return null
-  return over ? 'blocks' : { solid: solid.done(), glass: glass.done() }
+  return over ? 'blocks' : { solid: solid.done(), glass: glass.done(), ...(vines?.length ? { vines: Float32Array.from(vines) } : {}) }
 }
 
 /** Whether a cell of a plain cube stands in a row that runs on into one that is not: a length of a row is its first cell's, so it is made all the same and no gap shows. */
@@ -159,6 +208,9 @@ function moss(g: Cells, c: V, k: Kit, fine: boolean): void {
     // The lit bevel round its foot, then the pile rising to a low crown.
     k.loft([hex(0.34, 0), hex(0.3, MOSS_IN)], SEAM, null, null, true)
     k.loft([hex(0.3, MOSS_IN)], PILE, null, add(o, mul(up, 0.09)), true)
+    // One piece on its own (one.ts): its vines are shapes. In the world: the instanced ones.
+    if (g.field.side === 1) padVines(k, add(o, mul(up, 0.05)), Math.floor(H(...g.place(c), 62) * 16777216))
+    else vineFace(g, c, up, add(o, mul(up, 0.05)), true)
     return
   }
   for (const n of DIRS) {
@@ -181,6 +233,7 @@ function moss(g: Cells, c: V, k: Kit, fine: boolean): void {
       if ((sgn > 0) !== isS) q.reverse()
       k.fan(q, SEAM)
     }
+    vineFace(g, c, n, P(0, 0))
     edge(0, 1, true); edge(1, -1, true); edge(2, 1, false); edge(3, -1, false)
   }
 }

@@ -37,11 +37,19 @@
  *   place from where it stops on (`stand`): its first break, or since
  *   2026-11-13 a proof the relay's rules reject (lib/chainStop.ts
  *   countsThrough), and is off the neighborhood when that place is.
+ *
+ * And since 12-25 (trust then verify, design step 5): a reader that asks for it (`onProofBreak`) has the proofs of work
+ * on the valid stretch checked in the background (lib/chainProofs.ts), biggest moves first. The relay's rules judge a
+ * proof's form, not its work; a step whose work fails is a proven break too, found later than the read, so it is told
+ * through `onProofBreak` and kept: the cached verdict turns frozen, and every later read under that spawn is frozen at
+ * once. A proof not known yet is never a break.
  */
 
 import { fetchChainEvents, mergeEvents } from './chains'
 import { countsThrough, v1HopListNow, whenV1HopList } from './chainStop'
+import { moveSize, proofFailureOf, proveChain, resetChainProofs, type ProofItem } from './chainProofs'
 import { actionLink, buildChain, newestSpawn, type ActionEvent, type NostrEvent, type Placed } from './events'
+import { headClaimOf } from './headCheck'
 
 export interface ChainVerdict {
   /** The newest action the chain was read at. */
@@ -109,7 +117,7 @@ function chainOf(events: NostrEvent[], spawnId: string): NostrEvent[] {
  * verdict, also cached, or null when the chain the relays hold does not
  * contain that action (not arrived yet, or on a chain since replaced).
  */
-export async function readChain(pubkey: string, actionId: string): Promise<ChainVerdict | null> {
+export async function readChain(pubkey: string, actionId: string, onProofBreak?: (v: ChainVerdict) => void): Promise<ChainVerdict | null> {
   const have = held.get(pubkey) ?? []
   const spawnId = newestSpawn(have, pubkey)?.id
   const since = spawnId ? sinceFor(chainOf(have, spawnId)) : undefined
@@ -122,7 +130,17 @@ export async function readChain(pubkey: string, actionId: string): Promise<Chain
   keep(held, pubkey, events)
   const chain = buildChain(events, pubkey)
   const at = chain.findIndex((a) => a.id === actionId)
-  if (at < 0) return null
+  if (at < 0) {
+    // A fork ends the whole chain from its spawn (2026-10-08), and the walk
+    // stops where it parts, so an action on a branch is not in the rows: it
+    // is under a dead spawn all the same, and stands at the spawn.
+    const ev = events.find((e) => e.id === actionId)
+    if (!chain[0]?.fork || !ev || actionLink(ev)?.genesisId !== chain[0].id) return null
+    const home = chain[0]
+    const v: ChainVerdict = { actionId, spawnId: home.id, stand: { coordHex: home.coordHex, position: home.position, plane: home.plane, sector: home.sector }, frozen: true }
+    keep(verdicts, pubkey, v)
+    return v
+  }
   // Where it stops by the relay's rules too (lib/chainStop.ts, owner
   // 2026-11-13), as your own chain does. A hop missing mn or mp is judged by
   // the 5.13 list, loaded for it; if it does not load, such a hop is taken
@@ -134,11 +152,54 @@ export async function readChain(pubkey: string, actionId: string): Promise<Chain
   const v: ChainVerdict = {
     actionId,
     spawnId: chain[0].id,
-    stand: { coordHex: shown.coordHex, position: shown.position, plane: shown.plane, sector: shown.sector },
+    stand: placeOf(shown),
     frozen: at >= end,
   }
+  if (!v.frozen) {
+    // A step whose work was already found to fail, at or before this action: frozen at the step before it.
+    const failed = proofFailureOf(pubkey, v.spawnId)
+    const k = failed ? chain.findIndex((a) => a.id === failed) : -1
+    if (k > 0 && k <= at) {
+      const broken: ChainVerdict = { ...v, stand: placeOf(chain[k - 1]), frozen: true }
+      keep(verdicts, pubkey, broken)
+      return broken
+    }
+  }
   keep(verdicts, pubkey, v)
+  if (!v.frozen && onProofBreak) void checkProofs(pubkey, v, chain, events, at, onProofBreak)
   return v
+}
+
+function placeOf(a: ActionEvent): Placed {
+  return { coordHex: a.coordHex, position: a.position, plane: a.plane, sector: a.sector }
+}
+
+/** The hops and sidesteps of `chain` from its first step through index `upTo`, in chain order, as steps to check. */
+export function proofItemsOf(chain: ActionEvent[], events: NostrEvent[], upTo: number): ProofItem[] {
+  const byId = new Map(events.map((e) => [e.id, e]))
+  const items: ProofItem[] = []
+  for (let i = 1; i <= upTo && i < chain.length; i++) {
+    const a = chain[i]
+    if (a.role !== 'base' || (a.type !== 'hop' && a.type !== 'sidestep')) continue
+    const ev = byId.get(a.id)
+    if (ev) items.push({ id: a.id, size: moveSize(a), claim: headClaimOf(ev, a) })
+  }
+  return items
+}
+
+/**
+ * The proofs of `chain` up to the action `v` was read at, checked in the background; a step that fails turns `v`, and
+ * the cached verdict if it is under the same spawn, frozen at the step before it, and is told to `onProofBreak`.
+ */
+async function checkProofs(pubkey: string, v: ChainVerdict, chain: ActionEvent[], events: NostrEvent[], at: number, onProofBreak: (v: ChainVerdict) => void): Promise<void> {
+  const outcome = await proveChain(pubkey, v.spawnId, proofItemsOf(chain, events, at)).catch(() => 'unknown' as const)
+  if (typeof outcome === 'string') return
+  const k = chain.findIndex((a) => a.id === outcome.broken)
+  if (k < 1) return
+  const stand = placeOf(chain[k - 1])
+  const cached = verdicts.get(pubkey)
+  if (cached && cached.spawnId === v.spawnId) verdicts.set(pubkey, { ...cached, stand, frozen: true })
+  onProofBreak({ ...v, stand, frozen: true })
 }
 
 /**
@@ -161,10 +222,11 @@ export function neighborCacheSizes(): { held: number; verdicts: number } {
   return { held: held.size, verdicts: verdicts.size }
 }
 
-/** Forget every chain and verdict (tests, and presence stopping). */
+/** Forget every chain and verdict, and what their proofs showed (tests, and presence stopping). */
 export function forgetNeighborChains(): void {
   held.clear()
   verdicts.clear()
+  resetChainProofs()
 }
 
 /** For tests: the events held for one person. */

@@ -18,7 +18,7 @@ import { travellerOf } from '../traveller'
 import { hereAt, isVisitor, seasonAt, seasonBlocks, seasonPick, V_MAX_THRESHOLD, visitorOf, type Visitor } from '../visitor'
 import { spriteDetail } from '../detail'
 import { kindTiles } from '../../codexSprites'
-import { readSprites, writeSprites } from '../watch'
+import { pathClock, pathNow, readSprites, writeSprites, type PathNow } from '../watch'
 import { hash, MTP_FLOOR, spriteVectors as V, time } from './spritesFixture'
 
 const CLOCK = 970600
@@ -126,6 +126,19 @@ describe('visitors (§3.9)', () => {
     expect(hereAt({ kind: 'traveller' }, 0)).toBe(true)
   })
 
+  it('how far it has travelled stops at its season\'s end', () => {
+    const [, end] = seasonBlocks(SEASON_NOW)
+    expect(pathClock(first, CLOCK)).toBe(CLOCK)
+    expect(pathClock(first, end + 500)).toBe(end)
+    expect(pathClock({ kind: 'traveller' }, end + 500)).toBe(end + 500)
+    expect(pathClock({ kind: 'resident' }, end + 500)).toBe(end + 500)
+    // In its season its path is a traveller's on the same current.
+    const ctx = { clock: CLOCK, time, hash, mtp: new MtpBook(time) }
+    const a = pathNow(first, V.search.t_ms, ctx) as PathNow
+    const b = pathNow({ ...first, visit: undefined }, V.search.t_ms, ctx) as PathNow
+    expect(a.P).toEqual(b.P)
+  })
+
   it('a card says its season: here in it, before, after; and in sight only when here', () => {
     const tMs = V.search.t_ms
     const ctx = { wallMs: tMs, clock: CLOCK, time, hash }
@@ -159,11 +172,19 @@ describe('visitors (§3.9)', () => {
 })
 
 describe('the CODEX\'s KINDS', () => {
-  it('every kind, lit with what you have seen of it, the first you saw named; the rest dark', () => {
+  it('no family of one kind is listed: today none is', () => {
+    expect(kindTiles({ seen: {} })).toEqual([])
+    const table: SpriteKind[] = [...KINDS, { id: 'second-drifter', family: 'drifter', name: 'Second', weight: 1, body: 'ember' }]
+    expect(kindTiles({ seen: {} }, table).map((t) => t.kind.id)).toEqual(['drifter', 'second-drifter'])
+  })
+
+  it('every kind of a listed family, lit with what you have seen of it, the first you saw named; the rest dark', () => {
     const resident = V.sprites[0].id
     const { v } = firstVisitor(SEASON_NOW, 1, T0)
-    const tiles = kindTiles({ seen: { [resident]: 50, [v.id]: 40, 'not an id': 1 } })
-    expect(tiles.map((t) => t.kind.id)).toEqual(KINDS.map((k) => k.id))
+    // Every family given a second kind nobody has, so all are listed.
+    const table: SpriteKind[] = [...KINDS, ...KINDS.map((k) => ({ ...k, id: `${k.id}-2`, name: `${k.name} 2` }))]
+    const tiles = kindTiles({ seen: { [resident]: 50, [v.id]: 40, 'not an id': 1 } }, table)
+    expect(tiles.map((t) => t.kind.id)).toEqual(table.map((k) => k.id))
     const of = (id: string) => tiles.find((t) => t.kind.id === id)!
     const rk = spriteOfId(resident)!.kindId
     expect([of(rk).count, of(rk).first, of(rk).id]).toEqual([1, 50, resident])

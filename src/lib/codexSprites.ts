@@ -42,7 +42,10 @@ export interface KindTile { kind: SpriteKind; count: number; first: number | nul
 
 /** Every kind in the table's order, each with what you have seen of it. A kind this app does not know is not listed. */
 export function kindTiles(record: Pick<SpriteRecord, 'seen'>, table: readonly SpriteKind[] = KINDS): KindTile[] {
-  const tiles = table.map((kind): KindTile => ({ kind, count: 0, first: null, id: null, sprite: null }))
+  // Only a family of two kinds or more is listed (coordinator, 12-25): a family's one kind would only say its heading again.
+  const per = new Map<string, number>()
+  for (const k of table) per.set(k.family, (per.get(k.family) ?? 0) + 1)
+  const tiles = table.filter((k) => (per.get(k.family) ?? 0) >= 2).map((kind): KindTile => ({ kind, count: 0, first: null, id: null, sprite: null }))
   const at = new Map(tiles.map((t, i) => [t.kind.id, i]))
   for (const [id, first] of Object.entries(record.seen)) {
     const sprite = spriteOf(id)

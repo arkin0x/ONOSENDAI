@@ -42,6 +42,11 @@ export const wellHold = {
    */
   reaches: null as (() => boolean) | null,
   /**
+   * Whether a well's field reaches where the walker is, the walk fluid just now or not (walkFluid.ts wellsReachHere):
+   * asked on getting out of a ship (store/useShip.ts exitShip). Null until it is set.
+   */
+  reachesHere: null as (() => boolean) | null,
+  /**
    * Whether the wells of the room the point is in have been read, from the relays as from this device
    * (store/useGravityWells.ts). Null until it is set: nothing reads wells, so there is nothing to wait for.
    */

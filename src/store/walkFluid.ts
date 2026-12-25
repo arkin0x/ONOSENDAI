@@ -2138,6 +2138,23 @@ function wellsReachNow(): boolean {
 }
 wellHold.reaches = wellsReachNow
 
+/**
+ * Whether a well's field reaches where you are, in WALK at your own head, whether or not the walk is fluid just now
+ * (paused for the chain, or seated in a ship): what getting out of a ship asks (store/useShip.ts exitShip). Paused, the
+ * walk has settled on its gibson, so the place asked about is the cursor's.
+ */
+function wellsReachHere(): boolean {
+  const cs = useCyberspace.getState()
+  if (!wellField.any() || !cs.walking || !cs.atHead()) return false
+  wellField.io[NOW] = performance.now()
+  const k = Number(stepFor(cs.scaleExp))
+  wellField.setAnchor(cs.cursor)
+  const here = fluidOn() && st.anchor && same(st.anchor, cs.cursor)
+  reachP[0] = here ? st.frac.x * k : 0; reachP[1] = here ? st.frac.y * k : 0; reachP[2] = here ? st.frac.z * k : 0
+  return wellField.reaches(reachP, cs.plane)
+}
+wellHold.reachesHere = wellsReachHere
+
 // The switch turned while walking, by hand or by the fluid pause: the open
 // segment closes (a step WALK press would grow it by heading, a fluid
 // crossing by line, and the two must not share one), and the smooth

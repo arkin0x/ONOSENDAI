@@ -74,7 +74,9 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
   await shot('two')
   said = await read()
   console.log(s, 'two', JSON.stringify(said))
-  if (!before && said.found.length !== 2) { wrong++; console.log(s, `WRONG: ${said.found.length} kinds lit, not 2`) }
+  // KINDS lists only families of two kinds or more: with none yet there is no section and no tile.
+  if (!said.head && said.found.length + said.dark.length > 0) { wrong++; console.log(s, 'WRONG: kind tiles with no KINDS') }
+  if (!before && said.head && said.found.length !== 2) { wrong++; console.log(s, `WRONG: ${said.found.length} kinds lit, not 2`) }
   await page.evaluate(() => [...document.querySelectorAll('.codex__head')].find((e) => e.textContent.startsWith('VISITORS'))?.scrollIntoView({ block: 'start' }))
   await page.waitForTimeout(600)
   await shot('visitors')

@@ -81,6 +81,7 @@
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
+import { avatarDrawn } from '../lib/avatarDrawn'
 import { Group, Material, Vector3, type Quaternion } from 'three'
 import { facingTurn, headingPair } from '../lib/facing'
 import { anchorCentre, GRID_RADIUS, placeCentre, renderDirection, type Position } from '../lib/space'
@@ -307,6 +308,9 @@ export function Avatar(): JSX.Element | null {
       g.position.y += up[1] * k
       g.position.z += up[2] * k
     }
+    // Where you are drawn, for what reacts to you (the sprites, lib/sprites/reactions.ts).
+    g.getWorldPosition(avatarDrawn.at)
+    avatarDrawn.stamp = performance.now()
     // In WALK you face where you look, live as you turn (arkinox,
     // 2026-10-13), not the way your last move went. The model's nose (+Z)
     // draws as render -Z and its top as render +Y (pose.ts renderPose), which

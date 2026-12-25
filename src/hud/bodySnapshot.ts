@@ -40,6 +40,10 @@ import { lifeTexture } from '../scene/sprites/lifeShips'
 export const SNAPSHOT_PX = 116
 /** The moment of its motion it is pictured at, seconds: past the start of every cycle, so nothing is folded away. */
 const POSE_T = 2.3
+/** The share of the picture's side a body is fitted to fill (its lit extent, after a first look). */
+export const SNAPSHOT_FILL = 0.84
+/** A pixel counts as part of the body from this much light in its brightest channel (of 255): its faint halo does not. */
+const LIT_FROM = 40
 /** The canvas is let go this long after the last picture. */
 const IDLE_MS = 5000
 
@@ -96,6 +100,32 @@ function letGo(): void {
 }
 
 /**
+ * How to fit a first look to the picture: `k` the scale to multiply by so the lit extent fills SNAPSHOT_FILL of the
+ * side (smaller where it runs off an edge), and the lit extent's centre from the picture's, pixels, y up (the rows as
+ * read, bottom first). Null where nothing lit.
+ */
+export function snapshotFit(px: Uint8Array, side: number): { k: number; cx: number; cy: number } | null {
+  let x0 = side, y0 = side, x1 = -1, y1 = -1
+  for (let y = 0; y < side; y++) {
+    for (let x = 0; x < side; x++) {
+      const o = (y * side + x) * 4
+      if (Math.max(px[o], px[o + 1], px[o + 2]) < LIT_FROM) continue
+      if (x < x0) x0 = x
+      if (x > x1) x1 = x
+      if (y < y0) y0 = y
+      if (y > y1) y1 = y
+    }
+  }
+  if (x1 < 0) return null
+  const w = x1 - x0 + 1, h = y1 - y0 + 1
+  const cut = x0 === 0 || y0 === 0 || x1 === side - 1 || y1 === side - 1
+  let k = (SNAPSHOT_FILL * side) / Math.max(w, h, 1)
+  if (cut) k = Math.min(k, 0.8)
+  k = Math.min(2.4, Math.max(0.4, k))
+  return { k, cx: (x0 + x1 + 1) / 2 - side / 2, cy: (y0 + y1 + 1) / 2 - side / 2 }
+}
+
+/**
  * The still of a sprite's body as a data URL, black where it has no light (the tile lays it on with `screen`), or null:
  * no designed body, no WebGL. Kept by the sprite's id.
  */
@@ -122,9 +152,10 @@ export function bodySnapshot(s: SnapshotSprite): string | null {
   one('iCol', [tone[0], tone[1], tone[2], tone[3]])
   one('iDna', [d[20] / 255, d[21] / 255, d[22] / 255, d[23] / 255])
   one('iDna2', [d[25] / 255, d[26] / 255, d[27] / 255, d[28] / 255])
-  // Large kinds pictured smaller, so each fills the frame about alike.
+  // A first look at a size by the design's, then fitted (snapshotFit) so every kind fills the tile alike, centred.
   const scale = 1.05 / Math.max(1, design.size * 0.75)
-  one('iState', [(d[29] / 255) * Math.PI * 2, 0, scale, design.extra ? design.extra({ dna: d, lights: s.lights, sinceBlockS: 1e6 }) : 0])
+  const state = [(d[29] / 255) * Math.PI * 2, 0, scale, design.extra ? design.extra({ dna: d, lights: s.lights, sinceBlockS: 1e6 }) : 0]
+  one('iState', state)
   geometry.instanceCount = 1
   const grid = new DataTexture(design.id === 'grid' ? lampFrames(d, lampRung(d[25])) as Uint8Array<ArrayBuffer> : new Uint8Array(LAMP_CELLS * LAMP_FRAMES), LAMP_CELLS, LAMP_FRAMES, RedFormat, UnsignedByteType)
   grid.magFilter = grid.minFilter = NearestFilter
@@ -150,6 +181,25 @@ export function bodySnapshot(s: SnapshotSprite): string | null {
   let url: string | null = null
   try {
     c.renderer.render(c.scene, cam)
+    // Twice at most: look at what lit, fit it, draw again (a body cut by the edge is looked at once more).
+    const ctx = c.renderer.getContext()
+    const px = new Uint8Array(SNAPSHOT_PX * SNAPSHOT_PX * 4)
+    const perUnit = (SNAPSHOT_PX / 2) * cam.projectionMatrix.elements[5] / cam.position.z
+    let at = 0, ay = 0, k = 1
+    for (let pass = 0; pass < 2; pass++) {
+      ctx.readPixels(0, 0, SNAPSHOT_PX, SNAPSHOT_PX, ctx.RGBA, ctx.UNSIGNED_BYTE, px)
+      const fit = snapshotFit(px, SNAPSHOT_PX)
+      if (!fit) break
+      k *= fit.k
+      // The lit centre, scaled about the picture's centre with the body, back to the middle (y up in the pixels read).
+      at = (at - fit.cx / perUnit) * fit.k
+      ay = (ay - fit.cy / perUnit) * fit.k
+      if (Math.abs(fit.k - 1) < 0.04 && Math.abs(fit.cx) < 2 && Math.abs(fit.cy) < 2) break
+      ;(geometry.getAttribute('iState') as InstancedBufferAttribute).setX(0, state[0]).setZ(0, scale * k).needsUpdate = true
+      const pos = geometry.getAttribute('iPos') as InstancedBufferAttribute
+      pos.setXYZ(0, e[0] * at + e[4] * ay, e[1] * at + e[5] * ay, e[2] * at + e[6] * ay).needsUpdate = true
+      c.renderer.render(c.scene, cam)
+    }
     url = c.renderer.domElement.toDataURL('image/png')
   } catch {
     url = null

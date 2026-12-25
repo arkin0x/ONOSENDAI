@@ -7,7 +7,7 @@
  * - WATCHING: each sprite you WATCH, a row: its picture, its kind, how far it has travelled since you began and the
  *   block it was following then. The distance is the engine's own (lib/sprites/watch.ts), kept fresh while the
  *   section is open.
- * - KINDS: every kind of sprite there is, each its own entry: once you have seen one of it, its picture, its name and
+ * - KINDS: every kind of sprite there is in a family of two kinds or more (none yet: no section), each its own entry: once you have seen one of it, its picture, its name and
  *   the day you first saw one; until then a dark silhouette with no name, as any CODEX entry not yet found. A seen one
  *   tapped opens the card of the first you saw (lib/codexSprites.ts kindTiles).
  * - DRIFTERS, NEBULA FLOCKS, CORE SPRITES, VISITORS: every sprite you have seen, the CODEX's own tiles: its picture (its
@@ -77,7 +77,7 @@ export function CodexSprites(): JSX.Element {
           </ul>
         )}
       </section>
-      <section className="codex__group" aria-label="KINDS">
+      {kinds.length > 0 && <section className="codex__group" aria-label="KINDS">
         <h3 className="bagsection codex__head">
           <span className="bagsection__word">KINDS</span>
           <span className="bagsection__rule" aria-hidden="true" />
@@ -86,7 +86,7 @@ export function CodexSprites(): JSX.Element {
         <ul className="codex__grid">
           {kinds.map((k) => <KindTileView key={k.kind.id} tile={k} />)}
         </ul>
-      </section>
+      </section>}
       {groups.map((g) => (
         <section key={g.family} className="codex__group" aria-label={g.word}>
           <h3 className="bagsection codex__head">

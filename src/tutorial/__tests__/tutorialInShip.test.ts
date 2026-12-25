@@ -78,9 +78,9 @@ const FINISHED = { done: true, step: 0, stage: true, falling: false, behind: 0, 
 /**
  * The run's own stage, once the director has laid it (director.ts stageFor, started by the run's start): its course is
  * at the player's spawn, and it lands a few hundred ms after the start, later on a slow machine. Bounded: a stage that
- * never comes fails with the director's own error.
+ * never comes fails with the director's own error. Under vitest's 5 s test timeout, so it is this error that is read.
  */
-async function staged(ms = 10_000): Promise<NonNullable<ReturnType<typeof useTutorialStage.getState>['layout']>> {
+async function staged(ms = 4_000): Promise<NonNullable<ReturnType<typeof useTutorialStage.getState>['layout']>> {
   const ready = (): boolean => { const st = useTutorialStage.getState(); return !!st.stage && !!st.layout }
   if (!ready()) {
     await new Promise<void>((resolve, reject) => {

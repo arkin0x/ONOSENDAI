@@ -33,7 +33,7 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
   await page.evaluate(async () => { const tu = (await import('/src/store/useTutorial.ts')).useTutorial; if (tu.getState().active) tu.getState().end('skipped') })
   await page.evaluate(async () => (await import('/src/store/padMode.ts')).enterTerrainMode())
   await page.waitForTimeout(6000)
-  // A busy route through where the player stands: 32 hops from 9 gibsons one side to 9 the other, landing in one chunk.
+  // A busy route just ahead of where the player stands: 32 hops from 9 gibsons one side to 9 the other, landing in one chunk.
   const drawn = await page.evaluate(async () => {
     const { setTrailSource } = await import('/src/lib/sprites/trailFollower.ts')
     const { spritesNear, viewWidth } = await import('/src/lib/sprites/index.ts')
@@ -42,8 +42,8 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
     const hex = (i) => { let h = ''; for (let j = 0; j < 8; j++) h += ((Math.imul(i + 1, 2654435761) ^ Math.imul(j + 7, 40503)) >>> 0).toString(16).padStart(8, '0'); return h }
     const hops = Array.from({ length: 32 }, (_, i) => ({
       id: hex(i), pubkey: 'f'.repeat(64), plane, at: now - 600 - i * 60,
-      from: { x: p.x - 9n, y: p.y + BigInt((i % 5) - 2) * 2n, z: p.z + BigInt((i % 3) - 1) * 3n },
-      to: { x: p.x + 9n, y: p.y + BigInt((i % 7) - 3) * 2n, z: p.z + BigInt((i % 4) - 2) * 2n },
+      from: { x: p.x - 9n, y: p.y + BigInt((i % 5) - 2) * 2n, z: p.z + 12n + BigInt((i % 3) - 1) * 3n },
+      to: { x: p.x + 9n, y: p.y + BigInt((i % 7) - 3) * 2n, z: p.z + 12n + BigInt((i % 4) - 2) * 2n },
     }))
     setTrailSource(() => ({ version: 7, hops }))
     await new Promise((r) => setTimeout(r, 2500))
@@ -52,7 +52,7 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
   })
   console.log(s, 'followers drawn', drawn)
   if (!drawn) { wrong++; console.log(s, 'WRONG: no trail follower drawn') }
-  await page.waitForTimeout(1500)
+  await page.waitForTimeout(8000)
   const stats = await page.evaluate(() => { const st = window.__sprites?.stats; return st ? { state: st.state, count: st.count, sprites: st.sprites, lights: st.lights } : null })
   console.log(s, 'scene stats', JSON.stringify(stats))
   await shot('scene')

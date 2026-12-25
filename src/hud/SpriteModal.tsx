@@ -358,12 +358,12 @@ export function TrailCardView({ onClose }: { onClose: () => void }): JSX.Element
             <ModalClose onClose={onClose} />
           </div>
           <p className="spritecard__intro">
-            Trail followers live on busy routes. Where people have hopped again and again in the last day, some of those hops grow one, and it runs that hop end to end and back.
+            Trail followers live on busy routes. Where people have hopped again and again in the last day, some of those hops grow one, and it runs that hop end to end and back. They come from the hops your ONOSENDAI has heard of, so someone who has heard of others may see others.
           </p>
           <dl className="spritecard__rows">
             <div><dt>Kind</dt><dd>Trail follower</dd></div>
-            <div><dt>Where</dt><dd>On routes three or more hops have landed on in a day</dd></div>
-            <div><dt>Seen by</dt><dd>Anyone whose ONOSENDAI has heard of the same hops</dd></div>
+            <div><dt>Where</dt><dd>Busy routes</dd></div>
+            <div><dt>Stays</dt><dd>A day after the hops</dd></div>
           </dl>
         </div>
       </div>

@@ -32,11 +32,14 @@ export function salvageFace(names: Readonly<Record<string, number>> | undefined)
   return { tier, count: waiting.reduce((n, t) => n + s.unused[t], 0) }
 }
 
+/** A count as it reads: 10,000. */
+const many = (n: number): string => n.toLocaleString('en-US')
+
 /** What the next recipe still asks: blocks picked up, then rooms, then nothing. */
 export function nextRecipe(me: string): { word: string; have: number; of: number } | null {
   const held = (tier: SalvageTier): boolean => useBlueprints.getState().cards.some((c) => c.rowKey === `${me}/${SALVAGE_CARD_IDS[tier]}`)
   const p = salvageProgress(inventoryRecordFor(me))
-  if (!held(2)) return { word: 'Blocks salvaged', have: p.cells, of: CELLS_NEEDED }
+  if (!held(2)) return { word: 'Blocks picked up', have: p.cells, of: CELLS_NEEDED }
   if (!held(3)) return { word: 'Rooms salvaged in', have: p.rooms, of: ROOMS_NEEDED }
   return null
 }
@@ -90,9 +93,9 @@ export function SalvageCard(): JSX.Element | null {
           <div className="salvage-card__face"><img src={salvageArt(face.tier)} alt="" aria-hidden draggable={false} /></div>
           <ul className="salvage-list">{SALVAGE_TOOLS.map((t) => <ToolRow key={t} tool={t} />)}</ul>
           {next && (
-            <div className="salvage-next" role="group" aria-label={`Next recipe: ${next.word} ${next.have} of ${next.of}`}>
+            <div className="salvage-next" role="group" aria-label={`Next recipe: ${next.word} ${many(next.have)} of ${many(next.of)}`}>
               <span className="salvage-next__word">{next.word}</span>
-              <span className="salvage-next__count">{next.have} / {next.of}</span>
+              <span className="salvage-next__count">{many(next.have)} / {many(next.of)}</span>
               <span className="salvage-next__bar" aria-hidden><i style={{ transform: `scaleX(${next.have / next.of})` }} /></span>
             </div>
           )}

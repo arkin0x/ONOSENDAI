@@ -156,7 +156,7 @@ export interface Drop {
    * strike on the ground makes ordinary drops (owner, 2026-12-17).
    */
   test?: boolean
-  /** Brought back by Salvage out of natural ground: it counts toward the next Salvage recipe when picked up (lib/salvage/salvage.ts). */
+  /** Out of natural ground, by Salvage or a Quarry Charge: it counts toward the next Salvage recipe when picked up (lib/salvage/salvage.ts). */
   salvaged?: true
   /** How many blocks it stands for, all of its kind (packDrops, joinDrops); absent for one. */
   n?: number
@@ -213,14 +213,21 @@ export function packDrops(blocks: ReadonlyArray<{ at: readonly [number, number, 
 /**
  * A blast's drops, and for each the places in `taken` of its blocks: a block each while no more than `most` float, else
  * each stands for a few of its kind that lay together, never from two chunks (the holes of one chunk are stored in one
- * step, and its drops with them: store/useQuarry.ts).
+ * step, and its drops with them: store/useQuarry.ts). Those `salvaged` count toward the next Salvage recipe once picked
+ * up, as a smash's do (packDrops).
  */
-export function blastDrops(taken: ReadonlyArray<{ at: readonly [number, number, number]; carry: number }>, origin: { x: bigint; y: bigint; z: bigint }, plane: number, now: number, most = DROPS_MOST): { drops: Drop[]; blocks: number[][] } {
+export function blastDrops(taken: ReadonlyArray<{ at: readonly [number, number, number]; carry: number; salvaged?: boolean }>, origin: { x: bigint; y: bigint; z: bigint }, plane: number, now: number, most = DROPS_MOST): { drops: Drop[]; blocks: number[][] } {
   const out: { drops: Drop[]; blocks: number[][] } = { drops: [], blocks: [] }
   const put = (host: number, blocks: number[]): void => {
     const { at, carry } = taken[host]
     const d = makeDrop(origin.x + BigInt(at[0]), origin.y + BigInt(at[1]), origin.z + BigInt(at[2]), plane, carry, now)
-    if (blocks.length > 1) d.n = blocks.length
+    if (blocks.length > 1) {
+      d.n = blocks.length
+      // Those that count toward the next Salvage recipe, where each was (Drop.cells).
+      const cells: number[] = []
+      for (const i of blocks) if (taken[i].salvaged) { const b = taken[i].at; cells.push(b[0] - at[0], b[1] - at[1], b[2] - at[2]) }
+      if (cells.length) d.cells = cells
+    } else if (taken[host].salvaged) d.salvaged = true
     out.drops.push(d)
     out.blocks.push(blocks)
   }

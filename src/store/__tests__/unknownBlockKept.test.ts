@@ -84,7 +84,7 @@ describe('a block from a later version', () => {
 
   it('blasted, its drop carries it', () => {
     const [c] = yours(1, LATER)
-    expect(T().blast([c])).toEqual([{ at: c, id: LATER, carry: LATER }])
+    expect(T().blast([c])).toEqual([{ at: c, id: LATER, carry: LATER, natural: false }])
   })
 
   it('the extension marker is still carried as nothing', () => {

@@ -197,6 +197,13 @@ describe('a Quarry Charge (owner, 2026-12-25: every block of natural ground pick
     const s = terrainSession!
     return new Set(blastCells(c, { side }).filter((p) => s.world.blockCs(p[0], p[1], p[2]) !== EMPTY && s.world.naturalCs(p[0], p[1], p[2])).map((p) => `${p[0]},${p[1]},${p[2]}`))
   }
+  /** A block kind the ground of this chunk never has. */
+  const foreign = (): number => {
+    const g = terrainSession!.world.slotAtCs(O[0], O[1], O[2])!.generated!
+    const id = [6, 10, 2, 3, 4, 5].find((k) => !g.includes(k))
+    expect(id).toBeDefined()
+    return id!
+  }
   const where = (): string[] => {
     const o = terrainSession!.world.origin
     return drops().flatMap(salvagedCells).map((c) => `${BigInt(c.x) - o.x},${BigInt(c.y) - o.y},${BigInt(c.z) - o.z}`)
@@ -223,15 +230,17 @@ describe('a Quarry Charge (owner, 2026-12-25: every block of natural ground pick
   it('on blocks you placed: none of them counts', async () => {
     T().gainCompiler()
     const box: Array<{ at: [number, number, number]; id: number }> = []
-    for (let x = 0; x < BLAST_SIDE; x++) for (let y = 0; y < BLAST_SIDE; y++) for (let z = 0; z < BLAST_SIDE; z++) box.push({ at: [x, y, z], id: GRIDSTONE })
+    // A kind the ground here never has: one the same as the ground under it is the refill the owner let count.
+    const id = foreign()
+    for (let x = 0; x < BLAST_SIDE; x++) for (let y = 0; y < BLAST_SIDE; y++) for (let z = 0; z < BLAST_SIDE; z++) box.push({ at: [x, y, z], id })
     build(arrangementFrom(box)!)
     const h = BLAST_SIDE >> 1
     expect(blastAt(terrainSession!, [O[0] + h, O[1] + h, O[2] + h], { side: BLAST_SIDE }, { ...HEAD })).toBe(true)
     expect(drops().reduce((n, d) => n + dropBlocks(d), 0)).toBe(BLAST_SIDE ** 3)
     expect(where()).toEqual([])
-    const n = T().inventory.counts[GRIDSTONE] ?? 0
+    const n = T().inventory.counts[id] ?? 0
     useQuarry.getState().collectDrops([...drops()])
-    await vi.waitFor(() => expect(T().inventory.counts[GRIDSTONE]).toBe(n + BLAST_SIDE ** 3), 10_000)
+    await vi.waitFor(() => expect(T().inventory.counts[id]).toBe(n + BLAST_SIDE ** 3), 10_000)
     expect(salvageProgress(inventoryRecordFor(A))).toEqual({ cells: 0, rooms: 0 })
   }, 30_000)
 

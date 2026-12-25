@@ -630,11 +630,14 @@ describe('two tabs', () => {
 
   it('a Quarry Charge on blocks you placed: still nothing counted after a reload', async () => {
     const { salvagedCells } = await import('../../terrain/quarry')
-    const { GRIDSTONE } = await import('../../blueprint/recipes')
     const one = await tab()
     one.T().gainCompiler()
     one.stand(-26)
-    one.build([4, 4, 4], [BLAST_SIDE, BLAST_SIDE, BLAST_SIDE], () => GRIDSTONE)
+    // A kind the ground here never has: one the same as the ground under it is the refill the owner let count.
+    const g = one.field().world.slotAtCs(4, 4, 4)!.generated!
+    const id = [6, 10, 2, 3, 4, 5].find((k) => !g.includes(k))
+    expect(id).toBeDefined()
+    one.build([4, 4, 4], [BLAST_SIDE, BLAST_SIDE, BLAST_SIDE], () => id!)
     const h = BLAST_SIDE >> 1
     expect(one.blast([4 + h, 4 + h, 4 + h])).toBe(true)
     expect(blocksOf(one.drops())).toBe(BLAST_SIDE ** 3)

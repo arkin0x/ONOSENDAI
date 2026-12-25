@@ -27,16 +27,20 @@ export * from './constants'
 export { fdiv, fineSin, ease } from './fixed'
 export { residentOf, residentDigest, rollOf, thresholdOf, rhoOf, sideOf, familyOf, type Resident, type Sprite, type KReader } from './resident'
 export { travellerOf, travellerThreshold, type Traveller } from './traveller'
+export { visitorOf, visitorId, seasonAt, seasonBlocks, seasonPick, hereAt, isVisitor, type Visitor } from './visitor'
+export { KINDS, kindOf, kindById, kindsOf, kindsThere, type SpriteKind, type KindHabitat } from './kinds'
 export { parseSpriteId, spriteOfId, knownSprite, spriteBookmarkUrl, type SpriteRef } from './id'
 export { homeAt, stepDigest, targetAt, targetWork, findGlide, positionAt, spriteTimeMs, MtpBook, type Units, type Glide, type Position as SpritePosition } from './motion'
 export { classesForWidth, classReach, REACH_RANGES, REACH_MIN_CELLS, viewWidth, viewBoxes, sightBoxes, regionBox, residentsIn, travellerReach, travellersNear, homeCells, type RegionBox } from './near'
 export { sightCheck, sightRange, withinSight, spritesInSight, offsetsAt, type SightedSprite } from './sight'
 export { SpriteEngine, type SpriteBlocks, type SpriteFrame, type SpriteView } from './engine'
-export { spriteDetail, spriteFamilyName, spriteClassName, spriteRangeWords, spriteGroundName, type SpriteDetail, type SpriteDetailCtx, type SpriteFrom, type SpriteNow, type SpriteHome, type SpriteAway, type SpriteStep } from './detail'
+export { spriteDetail, spriteFamilyName, spriteKindName, spriteClassName, spriteRangeWords, spriteGroundName, type SpriteDetail, type SpriteDetailCtx, type SpriteFrom, type SpriteNow, type SpriteHome, type SpriteAway, type SpriteStep } from './detail'
 
 /** The page's own block data (blocks.ts), one for the engine and for a sprite's card. */
 let blocks: SpriteBlocks | null = null
 export const pageBlocks = (): SpriteBlocks => (blocks ??= seedBlocks())
+/** Another page's block data in place of the seeds' (a test's, a picture's stand-in clock); null goes back to the seeds'. */
+export function setPageBlocks(b: SpriteBlocks | null): void { blocks = b }
 
 let engine: SpriteEngine | null = null
 
@@ -54,7 +58,7 @@ export function spritesNear(view: SpriteView, wallMs?: number): SpriteFrame {
  */
 export function spriteDetailNow(id: string, at: SpriteFrom | null, wallMs?: number): SpriteDetail | null {
   const b = pageBlocks()
-  return spriteDetail(id, at, { wallMs: wallMs ?? Math.floor(worldNow() * 1000), clock: b.clock(), time: b.time, hash: b.hash })
+  return spriteDetail(id, at, { wallMs: wallMs ?? Math.floor(worldNow() * 1000), clock: b.clock(), time: b.time, hash: b.hash, landfall: b.landfall })
 }
 
 /** The page's median times, kept between calls of spritePlaceNow and read again when the header book changes. */

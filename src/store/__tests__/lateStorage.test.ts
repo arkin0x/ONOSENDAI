@@ -671,6 +671,43 @@ describe('storage opens late', () => {
     expect(bagOf(app)).toEqual(plus(v.bag, [v.under, 1], [GLOWCORE, -1]))
   })
 
+  it('thousands of changes made meanwhile, and the page killed while it folds them: all of them stay saved, and the next visit folds them', async () => {
+    const door = gate(one)
+    let app = await boot(one, door)
+    // A big hole dug while storage is shut: one change for each block of it.
+    const box: Cell[] = []
+    for (let x = 4; x < 18; x++) for (let y = 0; y < 14; y++) for (let z = 4; z < 18; z++) box.push([x, y, z])
+    const solid = box.filter((c) => app.at(c) > 0)
+    expect(solid.length).toBeGreaterThan(1000)
+    expect(app.T().clear(box)).toBeNull()
+    const key = app.terrain.terrainSession!.world.slotAtCs(...box[0])!.key
+    door.open()
+    await app.stored()
+    const waiting = (a: App): number => a.terrain.terrainSession!.pending.get(key)?.length ?? 0
+    expect(waiting(app)).toBe(solid.length)
+    // The page dies part way through folding them into the chunk's layer: storage commits nothing of that fold.
+    let deleted = 0
+    const real = IDBObjectStore.prototype.delete
+    const cut = vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementation(function (this: IDBObjectStore, k: IDBValidKey | IDBKeyRange) {
+      if (this.name === 'ops' && ++deleted > 100) throw new Error('the page is gone')
+      return real.call(this, k)
+    })
+    await app.T().exit()
+    expect(deleted).toBeGreaterThan(100)
+    cut.mockRestore()
+    app.gone()
+    // The next visit: every block of the hole still gone, every change still waiting to be folded.
+    app = await boot(one)
+    for (const c of solid) expect(app.at(c)).toBe(0)
+    expect(waiting(app)).toBe(solid.length)
+    // It folds them as it closes, and the visit after shows the same hole with nothing left waiting.
+    await app.T().exit()
+    expect(waiting(app)).toBe(0)
+    app = await boot(one)
+    for (const c of solid) expect(app.at(c)).toBe(0)
+    expect(waiting(app)).toBe(0)
+  })
+
   it('your build of the visit before, seen from the relay, is gone on with: both what is set and what is mined in it stay', async () => {
     const v = await firstVisit()
     // Sent before the page is closed.
@@ -840,7 +877,7 @@ describe('storage opens late', () => {
     await firstVisit()
     const door = gate(one)
     let app = await boot(one, door)
-    app.T().gainVoidsiren()
+    app.T().gainVoidsiren('row-a')
     door.open()
     await app.stored()
     expect([app.T().inventory.voidsiren, app.T().inventory.hotbar.includes(VOIDSIREN_ID)]).toEqual(['made', true])

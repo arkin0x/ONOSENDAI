@@ -9,6 +9,7 @@
  */
 
 import type { CSSProperties } from 'react'
+import { sha256 } from '@noble/hashes/sha2.js'
 import { Binoculars } from 'lucide-react'
 import type { GoneSprite } from '../lib/sprites/gone'
 import type { Sprite } from '../lib/sprites/resident'
@@ -28,7 +29,7 @@ export const TRAVELLER_SPREAD = 15
  * it, and a sprite that is gone keeps the picture it had.
  */
 export const artSpread = (s: Pick<Sprite | GoneSprite, 'kind' | 'n'>): number =>
-  s.kind === 'traveller' ? TRAVELLER_SPREAD : 7 + (13 * (Math.min(15, Math.max(3, s.n)) - 3)) / 12
+  s.kind === 'swarm' ? 20 : s.kind === 'wall' ? 18 : s.kind === 'traveller' ? TRAVELLER_SPREAD : 7 + (13 * (Math.min(15, Math.max(3, s.n)) - 3)) / 12
 
 /** Where a sprite's lights sit in the picture: x, y and how large, from its genome alone. */
 export function artLights(s: Pick<Sprite | GoneSprite, 'kind' | 'n' | 'lights' | 'digest' | 'boidSeed'>): Array<{ x: number; y: number; r: number }> {
@@ -60,6 +61,27 @@ export function SpriteArt({ sprite: s, watched = false }: { sprite: Sprite | Gon
       </span>
       {s.kind === 'gone' && <span className="codex-frame__gone">GONE</span>}
       {watched && <span className="codex-frame__pin"><Binoculars size={11} strokeWidth={2.5} aria-hidden /></span>}
+    </Chamfer>
+  )
+}
+
+/** A silhouette's lights: always this many, so no unseen kind gives its look away. */
+export const SILHOUETTE_LIGHTS = 8
+
+/**
+ * A kind not yet seen (lib/codexSprites.ts kindTiles): the CODEX's dark frame, and in it a dim shape of lights laid out
+ * from the kind's id alone, the same every time, telling nothing of how the kind looks.
+ */
+export function KindSilhouette({ kindId }: { kindId: string }): JSX.Element {
+  const digest = sha256(new TextEncoder().encode(kindId))
+  const lights = artLights({ kind: 'traveller', n: 10, lights: SILHOUETTE_LIGHTS, digest, boidSeed: digest.subarray(20, 24) })
+  return (
+    <Chamfer className="codex-frame is-dark">
+      <span className="codex-art codex-art--sprite is-dark">
+        <svg viewBox={`0 0 ${BOX} ${BOX}`} width="58" height="58" aria-hidden>
+          {lights.map((l, i) => <circle key={i} className="codex-sprite__shade" cx={l.x} cy={l.y} r={l.r * 1.6} />)}
+        </svg>
+      </span>
     </Chamfer>
   )
 }

@@ -21,6 +21,10 @@
  * was built by a version that wrote no name for it. One that wrote the two a moment apart is one ship: SAME_BUILD_S.
  *
  * A ship a preview build granted has no name here at all, and is never counted.
+ *
+ * THE VOIDSIREN is counted the same way, under the kind `voidsiren` (owner, 2026-12-25: several, as ships;
+ * lib/terrain/terrainDb.ts voidsirensHeld). It is no ship: nothing flies it, and its being yours at all is the tool
+ * `voidsiren`, as before.
  */
 
 /** How far apart one build's two names may be dated, seconds. */

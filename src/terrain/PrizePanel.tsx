@@ -31,6 +31,7 @@ import { Chamfer } from '../hud/ui/Chamfer'
 import { flareModel } from '../lib/flare/flareModel'
 import { quarryModelNow, useQuarryModel } from '../lib/blueprint/quarryModel'
 import { podModelNow, usePodModel } from '../lib/blueprint/podModel'
+import { usePrizeTurn } from '../lib/blueprint/prizeTurn'
 import { auroraModelNow, useAuroraModel } from '../lib/aurora/auroraModel'
 import { fromPayload } from 'sno-core/shards'
 import { useBlueprints } from '../store/useBlueprints'
@@ -175,7 +176,10 @@ export function PrizeCard(): JSX.Element | null {
   const pod = usePodModel(!!toy && isPodPrize(toy.prize))
   // And the Aurora's Sky Projector (lib/aurora/auroraModel.ts).
   const aurora = useAuroraModel(!!toy && isAuroraPrize(toy.prize))
-  const shard = useMemo(() => (toy ? prizeModel(toy) : null), [toy, quarry, quarryPlus, pod, aurora])
+  const own = useMemo(() => (toy ? prizeModel(toy) : null), [toy, quarry, quarryPlus, pod, aurora])
+  // The prizes made in code, and the Missile Battery's and the Compiler's own models (lib/blueprint/prizeTurn.ts).
+  const turned = usePrizeTurn(toy?.prize ?? null)
+  const shard = own ?? turned
   if (!toy) return null
   return (
     <Stacked>

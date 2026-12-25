@@ -34,6 +34,8 @@ import { clearShardOffer, useShardOffer } from './shardOffer'
 export interface SpriteOffer {
   id: string
   family: SpriteFamily
+  /** Its kind (lib/sprites/kinds.ts), when the scene knew it: what the chip names it. */
+  kindId?: string
   side: SpriteSide
   hardness: number
   hue: number
@@ -53,7 +55,7 @@ export function offerSprite(s: SpriteOffer): void {
   clearShardOffer()
   const now = useSpriteOffer.getState().offer
   if (now && now.id === s.id) return
-  useSpriteOffer.setState({ offer: { id: s.id, family: s.family, side: s.side, hardness: s.hardness, hue: s.hue } })
+  useSpriteOffer.setState({ offer: { id: s.id, family: s.family, ...(s.kindId !== undefined ? { kindId: s.kindId } : {}), side: s.side, hardness: s.hardness, hue: s.hue } })
 }
 
 /** The chip away, with nothing opened. */

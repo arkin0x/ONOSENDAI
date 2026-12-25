@@ -43,6 +43,7 @@ import { isSpriteIdEver } from './gone'
 import { knownSprite } from './id'
 import { clockOf, findGlide, MtpBook, positionAt, spriteTimeMs, targetAt, type BlockHash, type HeaderTime, type Units } from './motion'
 import type { KReader, Sprite } from './resident'
+import { seasonBlocks } from './visitor'
 
 /** One watched sprite's mark. */
 export interface WatchMark {
@@ -282,14 +283,22 @@ export interface PathNow {
   P: Units
 }
 
+/**
+ * The clock a sprite's path is read to: a visitor's ends with its season (visitor.ts), so after it, it rests where the
+ * last block of its season sent it and nothing it would have travelled since is counted. Every other sprite's is the clock.
+ */
+export const pathClock = (s: Pick<Sprite, 'kind'> & { visit?: number }, clock: number): number =>
+  s.kind === 'traveller' && s.visit !== undefined ? Math.min(clock, seasonBlocks(s.visit)[1]) : clock
+
 /** Where `s` is at wall time `wallMs`, or the header it needs, or null when the time is before every block held. */
 export function pathNow(s: Sprite, wallMs: number, ctx: PathCtx): PathNow | Missing | null {
-  const g = findGlide(spriteTimeMs(wallMs), ctx.clock, clockOf(s, ctx.mtp))
+  const clock = pathClock(s, ctx.clock)
+  const g = findGlide(spriteTimeMs(wallMs), clock, clockOf(s, ctx.mtp))
   if (g.state === 'missing') return { missing: g.height }
   if (g.state === 'before') return null
   if (ctx.hash(g.kLo - 1) === undefined) return { missing: g.kLo - 1 }
   if (g.state === 'glide' && ctx.hash(g.k) === undefined) return { missing: g.k }
-  const p = positionAt(s, wallMs, ctx.clock, ctx.time, ctx.hash, ctx.k ?? kAt, ctx.mtp)
+  const p = positionAt(s, wallMs, clock, ctx.time, ctx.hash, ctx.k ?? kAt, ctx.mtp)
   if (!p) return null
   return { k: p.k, kLo: p.kLo, hold: p.hold, A: p.A, B: p.B, m0: g.m0, m1: g.state === 'glide' ? g.m1 : Infinity, P: p.P }
 }

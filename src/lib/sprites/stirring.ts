@@ -46,14 +46,17 @@ export const STIR_WIDE = 1.6
  * light: the white a little under full, since three channels carry more light than one.
  * Change a share here and nowhere else; the shares add up to 256.
  */
-export const STIR_COLOURS: readonly { id: string; share: number; rgb: readonly [number, number, number] }[] = [
-  { id: 'white', share: 128, rgb: [0.7, 0.74, 0.8] },
-  { id: 'cyan', share: 64, rgb: [0.12, 0.82, 1] },
-  { id: 'violet', share: 32, rgb: [0.52, 0.26, 1] },
-  { id: 'magenta', share: 20, rgb: [1, 0.16, 0.72] },
-  { id: 'gold', share: 10, rgb: [1, 0.6, 0.1] },
-  { id: 'green', share: 2, rgb: [0.38, 1, 0.52] },
+export const STIR_COLOURS: readonly { id: string; name: string; share: number; rgb: readonly [number, number, number] }[] = [
+  { id: 'white', name: 'White', share: 128, rgb: [0.7, 0.74, 0.8] },
+  { id: 'cyan', name: 'Blue', share: 64, rgb: [0.12, 0.82, 1] },
+  { id: 'violet', name: 'Violet', share: 32, rgb: [0.52, 0.26, 1] },
+  { id: 'magenta', name: 'Magenta', share: 20, rgb: [1, 0.16, 0.72] },
+  { id: 'gold', name: 'Gold', share: 10, rgb: [1, 0.6, 0.1] },
+  { id: 'green', name: 'Green', share: 2, rgb: [0.38, 1, 0.52] },
 ]
+
+/** A colour of STIR_COLOURS by its id; white for any other. */
+export const stirColourById = (id: string): (typeof STIR_COLOURS)[number] => STIR_COLOURS.find((c) => c.id === id) ?? STIR_COLOURS[0]
 
 /** The colour a genome byte picks (STIR_COLOURS). */
 export function stirColourOf(byte: number): (typeof STIR_COLOURS)[number] {

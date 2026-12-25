@@ -130,11 +130,31 @@ export const TRAIL_CLASS = 9
 export const TRAIL_DAY_S = 24 * 60 * 60
 /** The longest leg a follower follows, as a power of two gibsons: longer travel (a hyperjump's) leaves no trail here. */
 export const TRAIL_LEG_BITS = 20
-/** A busy route: a chunk of 2^TRAIL_CHUNK_BITS gibsons where TRAIL_BUSY or more held hops land in a day. */
+/**
+ * A busy route: a chunk of 2^TRAIL_CHUNK_BITS gibsons where TRAIL_BUSY or more held hops land in a day, by
+ * TRAIL_PEOPLE or more different people, none of them you (owner, 2026-12-25: one person travelling alone, you or
+ * anyone, never makes a route stir).
+ */
 export const TRAIL_CHUNK_BITS = 10
 export const TRAIL_BUSY = 3
-/** One hop in 2^TRAIL_ODDS_SHIFT on a busy route has a follower. */
+export const TRAIL_PEOPLE = 2
+/** One hop in 2^TRAIL_ODDS_SHIFT on a stirring route has a follower. */
 export const TRAIL_ODDS_SHIFT = 2
+/** Hash domain of a busy route's roll for the day: one route in 2^TRAIL_ROUTE_ODDS_SHIFT stirs that day. */
+export const TRAIL_ROUTE_DOMAIN = enc.encode('CYBERSPACE_SPRITE_TRAIL_ROUTE_DAY')
+export const TRAIL_ROUTE_ODDS_SHIFT = 2
+/**
+ * Your own trail (owner, 2026-12-25: "on chance occasions"): now and then one Stirring follows hops you made this
+ * session. Time is cut into windows of TRAIL_OWN_WINDOW_S; a window in which you hopped rolls once from
+ * SHA256(TRAIL_OWN_DOMAIN || your key || "|" || the window), 1 in TRAIL_OWN_ODDS: about once in three hours of travel.
+ */
+export const TRAIL_OWN_DOMAIN = enc.encode('CYBERSPACE_SPRITE_TRAIL_OWN')
+export const TRAIL_OWN_WINDOW_S = 10 * 60
+export const TRAIL_OWN_ODDS = 18
+/** The most trail followers drawn near you at once. */
+export const TRAIL_NEAR_MAX = 1
+/** None is drawn whose crawl comes within this many gibsons of where you loaded in. */
+export const TRAIL_ARRIVAL_CLEAR = 128
 /** How far off a trail follower is within sight, gibsons, from anywhere on its leg. */
 export const TRAIL_SIGHT = 256
 /** The id the CODEX keeps for having seen a trail follower: they have no ids of their own. */

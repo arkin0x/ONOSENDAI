@@ -37,7 +37,7 @@ it('the blocks, ERASE first, then the materials in a group of their own', async 
   expect(groups.map((g) => [g.props.role, g.props['aria-label']])).toEqual([['group', 'Blocks'], ['group', 'Materials']])
   const names = (g: Host): string[] => g.children.filter((k): k is Host => typeof k !== 'string' && k.type === 'button').map((b) => String(b.props['aria-label']))
   const ground = KINDS.filter((k) => !isMade(k.id)), made = KINDS.filter((k) => isMade(k.id))
-  expect(made.map((k) => k.name)).toEqual(['Hullplate', 'Chromeblade', 'Darkglass', 'Strut', 'Coil', 'Thruster', 'Lens'])
+  expect(made.map((k) => k.name)).toEqual(['Hullplate', 'Chromeblade', 'Darkglass', 'Strut', 'Coil', 'Thruster', 'Lens', 'Mossweave'])
   expect(names(groups[0])).toEqual(['Erase', ...ground.map((k) => k.name)])
   expect(names(groups[1])).toEqual(made.map((k) => k.name))
   // A material is still picked as any block is.

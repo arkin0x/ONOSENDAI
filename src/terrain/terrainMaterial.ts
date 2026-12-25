@@ -100,7 +100,7 @@
  * another camera (withEverySeam).
  */
 
-import { ClampToEdgeWrapping, Color, CustomBlending, Data3DTexture, DataTexture, LinearFilter, LinearMipmapLinearFilter, NearestFilter, OneFactor, OneMinusSrcAlphaFactor, RGBAFormat, ShaderMaterial, SrcAlphaFactor, UnsignedByteType, Vector2, Vector3, ZeroFactor } from 'three'
+import { ClampToEdgeWrapping, Color, CustomBlending, Data3DTexture, DataTexture, LinearFilter, LinearMipmapLinearFilter, NearestFilter, OneFactor, OneMinusSrcAlphaFactor, RGBAFormat, ShaderMaterial, SrcAlphaFactor, UnsignedByteType, Vector2, Vector3, Vector4, ZeroFactor } from 'three'
 import { BG } from '../lib/palette'
 import { STENCIL_MARK } from '../scene/shardFaces'
 import { ATLAS, CELL, PER_ROW, buildAtlas } from '../lib/terrain/tiles'
@@ -115,6 +115,7 @@ import { GOLD_FUNCTIONS, goldUniforms } from '../scene/goldEnv'
 import { BASE_RING, edgeFarOf, edgeNearOf, fieldEdge } from './fieldRing'
 import { withEveryFace } from '../scene/chunkFaces'
 import { fieldCraft, type CraftPair } from './craftMaterial'
+import { STEPS, writeMossSteps } from '../lib/materials/mossSteps'
 
 /** Where the fog starts and is whole, in blocks from the eye, for Cyberspace TV's blocks; your own field takes the scene's fog (setReach). */
 export const FOG_NEAR = 24
@@ -787,6 +788,10 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
   material.uniforms.held = { value: none }
   material.uniforms.heldOn = { value: 0 }
   material.uniforms.heldRel = { value: new Vector3() }
+  // Mossweave's lit footfalls and where you stand on it (lib/materials/mossSteps.ts): read by the crafted pieces' shader alone.
+  const mossSteps = Array.from({ length: STEPS }, () => new Vector4(0, 0, 0, 1e3)), mossStand = new Vector4()
+  material.uniforms.uSteps = { value: mossSteps }
+  material.uniforms.uStand = { value: mossStand }
   material.uniforms.chunkRel = { value: new Vector3(NO_CHUNK, NO_CHUNK, NO_CHUNK) }
   material.uniforms.lookRel = { value: new Vector3(NO_CHUNK, NO_CHUNK, NO_CHUNK) }
   material.uniforms.chunkFold = { value: new Vector3() }
@@ -843,6 +848,7 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
         for (const c of chunks) { if (youMoved) relOf(c.at, c.rel.value); relOf(c.at, c.lookRel.value, look) }
         if (youMoved) placeHeld()
       }
+      writeMossSteps(mossSteps, mossStand, you, performance.now() / 1000)
       seamCut(r.seamsHeld ? null : r.eyeAt ?? null, you, look, u.edgeNear.value as number, cut)
       ;(u.seamCut.value as Vector2).set(cut[0], cut[1])
     },

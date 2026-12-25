@@ -6,12 +6,14 @@
  * checked once, however many ask.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { bytesToHex, computeHopProofV2, computeSidestepProof, coordToXyz, encodeNonce, encodeOpenings, hexToCoord } from 'cyberspace-core'
-import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
+import { bytesToHex, computeHopProofV2, computeSidestepProof, coordToXyz, encodeNonce, encodeOpenings, hexToCoord, verifyHopLevel1 } from 'cyberspace-core'
+import { finalizeEvent, getPublicKey } from 'nostr-tools/pure'
+import { hexToBytes } from '@noble/hashes/utils.js'
 import { hopTemplate, parseAction, positionHex, sidestepTemplate, spawnTemplate, type NostrEvent } from '../events'
 import { checkHeadClaim, headCheck, headCheckDeps, headClaimOf, headVerdictOf, resetHeadChecks, type HeadClaim } from '../headCheck'
 
-const sk = generateSecretKey()
+// A fixed key: every run checks the same events.
+const sk = hexToBytes('3c'.repeat(32))
 const pk = getPublicKey(sk)
 const at = coordToXyz(hexToCoord(pk))
 const spawn = finalizeEvent(spawnTemplate(pk, 1_700_000_000), sk) as NostrEvent
@@ -24,6 +26,9 @@ const hop = clone(finalizeEvent(hopTemplate({ ...link, proofHash: proof.tags.pro
 /** The same proof, signed for another destination: validly signed, its proof does not hold for it. */
 const elsewhere = { ...to, y: to.y ^ (1n << 9n) }
 const forged = clone(finalizeEvent(hopTemplate({ ...link, to: elsewhere, proofHash: proof.tags.proof, mn: proof.tags.mn, mp: proof.tags.mp }), sk))
+/** A hop whose tags are well formed for its own move, proved under another previous event: its proof fails on its work, not its form. */
+const otherProof = computeHopProofV2(at.x, at.y, at.z, to.x, to.y, to.z, at.plane, '6b'.repeat(32))
+const misproved = clone(finalizeEvent(hopTemplate({ ...link, proofHash: otherProof.tags.proof, mn: otherProof.tags.mn, mp: otherProof.tags.mp }), sk))
 
 const SPREV = '5a'.repeat(32)
 const sFrom = { x: (1n << 40n) + 31n, y: 5n, z: 9n }
@@ -61,11 +66,18 @@ describe('the head check', () => {
   })
 
   it('a hop on the version 1 exemption list passes once the list is in', async () => {
-    expect(await checkHeadClaim(claim(forged), () => Promise.resolve(new Set([forged.id])))).toBe('pass')
+    // It fails without the list on its work, not on the form of its tags, which a listed hop is still held to.
+    const c = claim(misproved)
+    if (c.kind !== 'hop') throw new Error('not a hop')
+    const failed = verifyHopLevel1({ ...c.claim, grandfathered: new Set() })
+    expect(failed.length).toBeGreaterThan(0)
+    expect(failed.filter((f) => f.startsWith('form'))).toEqual([])
+    expect(await checkHeadClaim(c, noList)).toBe('broken')
+    expect(await checkHeadClaim(c, () => Promise.resolve(new Set([misproved.id])))).toBe('pass')
   })
 
   it('when the exemption list cannot load, a hop that needs it is not known yet: not broken', async () => {
-    expect(await checkHeadClaim(claim(forged), () => Promise.reject(new Error('offline')))).toBe('unknown')
+    expect(await checkHeadClaim(claim(misproved), () => Promise.reject(new Error('offline')))).toBe('unknown')
   })
 
   it('a real sidestep passes; one proved under another previous event is broken', async () => {

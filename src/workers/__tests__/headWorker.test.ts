@@ -15,11 +15,13 @@ const posts = vi.hoisted(() => {
 
 import { vi } from 'vitest'
 import { computeHopProofV2, coordToXyz, hexToCoord } from 'cyberspace-core'
-import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
+import { finalizeEvent, getPublicKey } from 'nostr-tools/pure'
+import { hexToBytes } from '@noble/hashes/utils.js'
 import { hopTemplate, parseAction, spawnTemplate, type NostrEvent } from '../../lib/events'
 import { headCheck, headClaimOf, resetHeadChecks, type HeadClaim } from '../../lib/headCheck'
 
-const sk = generateSecretKey()
+// A fixed key: every run checks the same events.
+const sk = hexToBytes('3c'.repeat(32))
 const pk = getPublicKey(sk)
 const at = coordToXyz(hexToCoord(pk))
 const spawn = finalizeEvent(spawnTemplate(pk, 1_700_000_000), sk) as NostrEvent

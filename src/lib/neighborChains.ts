@@ -47,7 +47,7 @@
 
 import { fetchChainEvents, mergeEvents } from './chains'
 import { countsThrough, v1HopListNow, whenV1HopList } from './chainStop'
-import { moveSize, proofFailureOf, proveChain, resetChainProofs, type ProofItem } from './chainProofs'
+import { moveSize, onProofQueueIdle, proofFailureOf, proofsCoolUntil, proveChain, resetChainProofs, type ProofItem } from './chainProofs'
 import { actionLink, buildChain, newestSpawn, type ActionEvent, type NostrEvent, type Placed } from './events'
 import { headClaimOf } from './headCheck'
 import { stopIsLaterRule } from './chainBreak'
@@ -218,12 +218,62 @@ export function proofItemsOf(chain: ActionEvent[], events: NostrEvent[], upTo: n
 }
 
 /**
- * The proofs of `chain` up to the action `v` was read at, checked in the background; a step that fails turns `v`, and
- * the cached verdict if it is under the same spawn, frozen at the step before it, and is told to `onProofBreak`.
+ * After a proof check that could not answer (not known yet), ms: how long until it is asked again, the first, then the
+ * second, and so on; past the last it waits for the next read. Never before a slow slice's cooldown ends.
  */
-async function checkProofs(pubkey: string, v: ChainVerdict, chain: ActionEvent[], events: NostrEvent[], at: number, onProofBreak: (v: ChainVerdict) => void): Promise<void> {
+export const PROOF_RETRY_MS: readonly number[] = [30_000, 2 * 60_000, 10 * 60_000]
+
+/**
+ * Per person, the proof check asked again on its own: for the action it was read at, waiting for the queue to drain
+ * (let go while it was full, `busy`) or for a backoff (not known yet, `unknown`). A newer check of theirs takes its place.
+ */
+const proofRetries = new Map<string, { token: number; actionId: string; timer: ReturnType<typeof setTimeout> | null; idle: (() => void) | null }>()
+let proofToken = 0
+
+function dropProofRetry(pubkey: string): void {
+  const r = proofRetries.get(pubkey)
+  if (r?.timer) clearTimeout(r.timer)
+  proofRetries.delete(pubkey)
+}
+
+/** Still worth asking: the verdict kept for this person is still this action's, under the same spawn, and not frozen. */
+function stillOpen(pubkey: string, v: ChainVerdict): boolean {
+  const now = verdicts.get(pubkey)
+  return !!now && now.actionId === v.actionId && now.spawnId === v.spawnId && !now.frozen
+}
+
+// When the queue drains, the checks it let go while full are asked again.
+onProofQueueIdle(() => {
+  for (const r of [...proofRetries.values()]) if (r.idle) { const run = r.idle; r.idle = null; run() }
+})
+
+/**
+ * The proofs of `chain` up to the action `v` was read at, checked in the background; a step that fails turns `v`, and
+ * the cached verdict if it is under the same spawn, frozen at the step before it, and is told to `onProofBreak`. A check
+ * let go from a full queue is asked again when it drains; one not known yet after a backoff (PROOF_RETRY_MS). Each only
+ * while that action is still theirs and still open; a newer read takes over.
+ */
+async function checkProofs(pubkey: string, v: ChainVerdict, chain: ActionEvent[], events: NostrEvent[], at: number, onProofBreak: (v: ChainVerdict) => void, unknowns = 0, retry = false): Promise<void> {
+  if (!retry) dropProofRetry(pubkey)
+  const token = ++proofToken
+  proofRetries.set(pubkey, { token, actionId: v.actionId, timer: null, idle: null })
   const outcome = await proveChain(pubkey, v.spawnId, proofItemsOf(chain, events, at)).catch(() => 'unknown' as const)
-  if (typeof outcome === 'string') return
+  const mine = proofRetries.get(pubkey)
+  if (!mine || mine.token !== token) return
+  if (typeof outcome === 'string') {
+    if (outcome === 'held' || !stillOpen(pubkey, v)) { proofRetries.delete(pubkey); return }
+    const again = (n: number) => (): void => { if (proofRetries.get(pubkey) === mine && stillOpen(pubkey, v)) void checkProofs(pubkey, v, chain, events, at, onProofBreak, n, true) }
+    if (outcome === 'busy') {
+      // Let go from a full queue, so the queue is still busy with others: asked again once it drains.
+      mine.idle = again(unknowns)
+      return
+    }
+    const wait = PROOF_RETRY_MS[unknowns]
+    if (wait === undefined) { proofRetries.delete(pubkey); return }
+    mine.timer = setTimeout(again(unknowns + 1), Math.max(wait, proofsCoolUntil(pubkey, v.spawnId) - Date.now()))
+    return
+  }
+  proofRetries.delete(pubkey)
   const k = chain.findIndex((a) => a.id === outcome.broken)
   if (k < 1) return
   const stand = placeOf(chain[k - 1])
@@ -256,6 +306,7 @@ export function neighborCacheSizes(): { held: number; verdicts: number } {
 export function forgetNeighborChains(): void {
   held.clear()
   verdicts.clear()
+  for (const pk of [...proofRetries.keys()]) dropProofRetry(pk)
   resetChainProofs()
 }
 

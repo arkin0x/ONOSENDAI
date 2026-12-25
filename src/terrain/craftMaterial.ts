@@ -298,10 +298,10 @@ void main() {
     float face = max(dot(side, v), 0.0), sheen = (1.0 - face) * (1.0 - face);
     float vb = dot(v, tU) * 0.814 + dot(v, tV) * 0.581, vc = dot(v, tV) * 0.814 - dot(v, tU) * 0.581;
     float tw = 0.5 + 0.5 * sin(6.283 * hair + 9.0 * vb + 7.0 * vc); tw *= tw; tw *= tw;
-    vec3 bed = vec3(0.004, 0.07, 0.024), mint = vec3(0.205, 1.0, 0.623);
-    vec3 green = vec3(0.0, 0.4, 0.125) * (0.14 + 1.35 * sheen) * (1.0 + 0.35 * vb) * (0.45 + 1.1 * nap) * (1.0 + 0.4 * lock);
-    vec3 tips = mint * (0.2 + 1.4 * sheen);
-    tint = mix(mix(bed, green, 0.22) + tips * 0.04, mix(bed, green * (0.55 + 0.9 * hair), body * (0.15 + 0.85 * a)) + tips * body * tipness * (0.25 + 0.9 * tw), keep);
+    vec3 bed = vec3(0.002, 0.036, 0.013), mint = vec3(0.205, 1.0, 0.623);
+    vec3 green = vec3(0.0, 0.4, 0.125) * (0.09 + 1.4 * sheen) * (1.0 + 0.35 * vb) * (0.45 + 1.1 * nap) * (1.0 + 0.4 * lock);
+    vec3 tips = mint * (0.13 + 1.47 * sheen);
+    tint = mix((mix(bed, green, 0.22) + tips * 0.04) * (1.0 + 0.3 * lock), mix(bed, green * (0.55 + 0.9 * hair), body * (0.15 + 0.85 * a)) + tips * body * tipness * (0.25 + 0.9 * tw), keep);
     rough = 0.95;
 #ifdef FIELD
     // Your footfalls stay lit a few seconds, and a ring shows where you stand: the tips there, not a band of light.

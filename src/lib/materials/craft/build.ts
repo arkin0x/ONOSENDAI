@@ -145,7 +145,7 @@ const PILE: Mat = { c: [0.02, 0.3, 0.17], rough: 0.92, mode: VELVET, sat: 1 }
 const SEAM: Mat = { c: [0.0, 0.9, 0.34], rough: 0.5, emit: 0.1, sat: 1 }
 const TIP: Mat = { c: [0.2, 0.8, 0.56], rough: 0.6, emit: 0.16, sat: 1 }
 /** How far a sheet's panel stops short of its edge, and how far its points reach over what is beside it. */
-const MOSS_IN = 0.02, MOSS_OUT = 0.2
+const MOSS_IN = 0.03, MOSS_OUT = 0.2
 
 /**
  * Mossweave. A sheet of it is flat panels, one for each face that shows, and the pile on them is the shader's

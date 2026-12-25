@@ -32,6 +32,8 @@ import { kindById } from '../../lib/sprites/kinds'
 import { bodyById, type SpriteBody } from './bodies'
 import { BODY_DESIGNS, type BodyDesign } from './bodyDesigns'
 import { LAMP_CELLS, LAMP_FRAMES, lampFrames, lampRung } from './lampFrames'
+import { StirCells, stirColourOf, type StirPlan } from '../../lib/sprites/stirring'
+import { STIR_HALO, STIR_LIGHT, stirRadiusCells } from './stirLook'
 
 /**
  * A designed body (bodies.ts design) is drawn as its mesh from this many pixels of body radius on screen; under it,
@@ -109,6 +111,8 @@ export const RANGE_FADE_FROM = 0.6
 export type FieldSprite = Pick<Sprite, 'id' | 'idBytes' | 'lights' | 'reachQ' | 'boidSeed' | 'side' | 'hardness' | 'hue'> & Partial<Pick<Sprite, 'kindId' | 'family' | 'digest'>> & {
   /** A wall dweller's wall: the world axis it faces along (wallDweller.ts). */
   axis?: number
+  /** A Stirring's crawl (lib/sprites/stirring.ts): drawn as its lit gibsons, never as a flock, a glow or a body. */
+  stir?: StirPlan
 }
 
 /** As much of the engine's SpriteFrame as drawing reads (lib/sprites/engine.ts). */
@@ -157,6 +161,8 @@ export interface FieldOptions {
   noBodies?: boolean
   /** Seconds since the newest block came (the Corona's burst); long ago when absent. */
   sinceBlockS?: number
+  /** The wall clock the engine's frame is for, ms (a Stirring's cells); none: no Stirring is drawn. */
+  wallMs?: number
 }
 
 /** The instance arrays a frame is written into (spriteLights spriteGeometry). */
@@ -201,6 +207,8 @@ interface Live {
   fz: number
   /** A Lamp grid's frames, worked out once. */
   lamp: Uint8Array | null
+  /** A Stirring's cells (lib/sprites/stirring.ts), and the colour it is lit in. */
+  stir: StirCells | null
 }
 
 /** The body a sprite is drawn with: its kind's (lib/sprites/kinds.ts -> bodies.ts). */
@@ -209,7 +217,7 @@ export const bodyOf = (s: Pick<FieldSprite, 'kindId'>): SpriteBody => bodyById(s
 function makeLive(s: FieldSprite): Live {
   const seed = ((s.boidSeed[0] << 24) | (s.boidSeed[1] << 16) | (s.boidSeed[2] << 8) | s.boidSeed[3]) >>> 0
   const body = bodyOf(s)
-  const [r, g, b] = body.colour(s)
+  const [r, g, b] = s.stir ? stirColourOf(s.digest?.[30] ?? 0).rgb : body.colour(s)
   const design = body.design !== undefined && s.digest && s.digest.length >= 32 ? BODY_DESIGNS[body.design] : undefined
   // A heading of its own until it moves: from its genome, so the same for everyone.
   const d = s.digest
@@ -219,6 +227,7 @@ function makeLive(s: FieldSprite): Live {
     r, g, b, tail: new Float32Array(s.lights * 3), u0: 0, u1: 0, u2: 0, vx: 0, vy: 0, vz: 0, seen: -2, one: false, level: 0, glow: 0, flockSeen: -2,
     design, tone: design && body.tone ? body.tone(s) : [r, g, b, 1], body: 0,
     fx: Math.cos(pitch) * Math.cos(yaw), fy: Math.sin(pitch), fz: Math.cos(pitch) * Math.sin(yaw), lamp: null,
+    stir: s.stir ? new StirCells(s.stir) : null,
   }
 }
 
@@ -368,6 +377,40 @@ export class SpriteField {
       const gap = target - live.level
       live.level += gap > step ? step : gap < -step ? -step : gap
       if (live.level <= 0 && target <= 0) { live.level = 0; continue }
+
+      if (live.stir) {
+        // A Stirring (lib/sprites/stirring.ts): one light on each gibson it has lit, never moving, small at any
+        // distance and smaller further off. Each comes on and goes off over its own quick fade, and the whole of it
+        // comes and goes with the rest of the sprites (level). Never a glow, a flock or a body.
+        live.seen = frameNo
+        live.u0 = units[i3]; live.u1 = units[i3 + 1]; live.u2 = units[i3 + 2]
+        live.vx = 0; live.vy = 0; live.vz = 0
+        const wallMs = opts.wallMs
+        if (wallMs === undefined) continue
+        drawn++
+        if (live.level < target || !fits) fading++
+        const st = live.stir
+        const cells = st.at(wallMs)
+        const vis = ease(live.level) * STIR_LIGHT
+        const radius = stirRadiusCells(v.cell)
+        // The leg's start, gibsons from the view's corner: the centre less its own way along.
+        const ox = cx - units[i3] / 65536 + 0.5, oy = cy - units[i3 + 1] / 65536 + 0.5, oz = cz - units[i3 + 2] / 65536 + 0.5
+        const xyz = st.xyz
+        for (let c = 0; c < cells && n < room && budget < MAX_LIGHTS; c++) {
+          const light = st.light(c, wallMs, opts.reduced) * vis
+          if (light <= 0) continue
+          const hx = (ox + xyz[c * 3]) * inv - 0.5, hy = (oy + xyz[c * 3 + 1]) * inv - 0.5, hz = (oz + xyz[c * 3 + 2]) * inv - 0.5
+          const h3 = n * 3, h4 = n * 4
+          const px = pick(hx, hy, hz, a0) * d0, py = pick(hx, hy, hz, a1) * d1, pz = pick(hx, hy, hz, a2) * d2
+          H[h3] = px; H[h3 + 1] = py; H[h3 + 2] = pz
+          T[h4] = px; T[h4 + 1] = py; T[h4 + 2] = pz; T[h4 + 3] = light
+          L[h4] = live.r; L[h4 + 1] = live.g; L[h4 + 2] = live.b; L[h4 + 3] = radius
+          S[n * 2] = STIR_HALO; S[n * 2 + 1] = KIND_LIGHT
+          owner[n] = i
+          n++; lights++; budget++
+        }
+        continue
+      }
 
       // One glow, or its flock: by its size on screen and the lights left; one going out stays as it was.
       const rhoG = rho[i]

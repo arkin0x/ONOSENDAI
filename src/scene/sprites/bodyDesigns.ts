@@ -16,7 +16,6 @@
 
 import { BodyTemplate } from './bodyShader'
 import { LAMP_FRAMES, LAMP_W, lampRung } from './lampFrames'
-import { LIFE_H, LIFE_W, lifeShip } from './lifeShips'
 
 /** What a design reads of a sprite on the CPU, for its own number (iState.w). */
 export interface BodyInput {
@@ -786,45 +785,8 @@ const grid: Design = {
   }`,
 }
 
-const life: Design = {
-  id: 'life', size: 1.4, pose: [0.85, 0.0, 0.5],
-  extra: (s) => lifeShip(s.dna[26]),
-  build(t: BodyTemplate) { for (let y = 0; y < LIFE_H; y++) for (let x = 0; x < LIFE_W; x++) t.glow(x + 16 * y, 0, 0, 1) },
-  glsl: /* glsl */ `
-  float lifeAt(float pat, float ph, float cx, float cy) {
-    if (cx < -0.5 || cx > 11.5 || cy < -0.5 || cy > 6.5) return 0.0;
-    return texelFetch(uLife, ivec2(int(cx + ${LIFE_W}.0 * ph + 0.5), int(cy + ${LIFE_H}.0 * pat + 0.5)), 0).r;
-  }
-  vec3 body(float part, float u, float v) {
-    gMode = 2.0;
-    float cx = mod(part, 16.0), cy = floor(part / 16.0);
-    float pat = X;
-    vec2 sh = pat > 2.5 ? vec2(1.0, 1.0) : vec2(2.0, 0.0);
-    float rate = (3.0 + 3.0 * E.x) * mix(1.0, 2.0, SHY) * mix(1.0, 0.35, CUR);
-    float g = T * rate + PH * 4.0;
-    float gen = floor(g), fr = fract(g);
-    float ph = mod(gen, 4.0);
-    // What this light was a generation ago: at the turn of a lap the ship has moved on by its shift, and so has the window.
-    float on = lifeAt(pat, ph, cx, cy);
-    float was = ph < 0.5 ? lifeAt(pat, 3.0, cx + sh.x, cy + sh.y) : lifeAt(pat, ph - 1.0, cx, cy);
-    float fade = mix(0.4, 0.9, CUR);
-    float m = smoothstep(0.0, fade, fr);
-    float l = mix(was, on, m);
-    float born = on * (1.0 - was) * (1.0 - fr);
-    float s = 0.27;
-    gLight = l * 1.1 + born * 0.9 + 0.05 * CUR; gWhite = 0.25 + 0.6 * born;
-    gWidth = mix(1.0, 0.6, SHY) * 1.15;
-    // It walks in whole cells: the lap's shift, over four laps, then back (the sprite itself runs its route).
-    float lap = mod(floor(gen / 4.0), 4.0) - 1.5;
-    vec3 p = vec3((cy - 3.0 + sh.y * lap) * s, 0.0, (cx - 5.5 + sh.x * lap) * s);
-    if (gLight < 0.012) gLight = 0.0;
-    return p;
-  }`,
-}
-
 /**
- * Every design, by id, each its own line. Ids are the lab's: glider is the Dart, fern the Branch, grid the Lamp grid,
- * life the Lifeship.
+ * Every design, by id, each its own line. Ids are the lab's: glider is the Dart, fern the Branch, grid the Lamp grid.
  */
 export const BODY_DESIGNS: Readonly<Record<string, BodyDesign>> = {
   jelly,
@@ -843,7 +805,6 @@ export const BODY_DESIGNS: Readonly<Record<string, BodyDesign>> = {
   knot,
   fern,
   grid,
-  life,
 }
 
 const templates = new Map<string, BodyTemplate>()

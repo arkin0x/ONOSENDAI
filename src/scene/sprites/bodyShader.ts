@@ -18,7 +18,7 @@
  *
  * Ported from the design lab (lab/src/common.ts) with: a show uniform (uOn: the main view only, never a portal's),
  * the Lamp grid's frames read from a texture the CPU fills (lampFrames.ts) instead of a hash in floating point, which
- * two GPUs need not agree on, and the Lifeship's generations from one the CPU ran (lifeShips.ts).
+ * two GPUs need not agree on.
  */
 
 export const BODY_VERT_HEAD = /* glsl */ `
@@ -41,7 +41,6 @@ uniform vec2 uFog;
 uniform vec3 uCamR;
 uniform vec3 uCamU;
 uniform vec3 uCamPos;
-uniform sampler2D uLife;
 uniform sampler2D uGrid;
 varying vec4 vE;
 varying vec3 vCol;

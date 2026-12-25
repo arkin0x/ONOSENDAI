@@ -16,7 +16,8 @@ import { Binoculars } from 'lucide-react'
 import type { GoneSprite } from '../lib/sprites/gone'
 import type { Sprite } from '../lib/sprites/resident'
 import { Chamfer } from './ui/Chamfer'
-import { spriteCss } from './spriteLook'
+import { spriteCssOf } from './spriteLook'
+import { StirCells, stirHead, type StirPlan } from '../lib/sprites/stirring'
 import { bodySnapshot, snapshotDesign } from './bodySnapshot'
 
 /** The picture's box, and its middle. */
@@ -48,8 +49,37 @@ export function artLights(s: Pick<Sprite | GoneSprite, 'kind' | 'n' | 'lights' |
   return out
 }
 
+/**
+ * A Stirring's picture (lib/sprites/stirring.ts): its lit gibsons at a moment of its crawl, seen from a little above
+ * and to the side, the nearer ones larger, fitted to the box. Its own cells, so it is the same picture everywhere.
+ */
+export function stirArtLights(plan: StirPlan): Array<{ x: number; y: number; r: number }> {
+  // Well into its way out, where the cluster is whole.
+  const wall = Math.min(60, plan.ticks - 1) * plan.tickMs - plan.phaseMs + plan.tickMs * 0.5
+  const cells = new StirCells(plan)
+  const n = cells.at(wall)
+  const head = stirHead(plan, wall)
+  const pts: Array<{ x: number; y: number; d: number }> = []
+  for (let i = 0; i < n; i++) {
+    if (cells.light(i, wall) < 0.5) continue
+    const dx = cells.xyz[i * 3] - head[0], dy = cells.xyz[i * 3 + 1] - head[1], dz = cells.xyz[i * 3 + 2] - head[2]
+    // An oblique look: the way it crawls runs across the picture, depth leans up and to the left.
+    pts.push({ x: dx - dz * 0.45, y: -dy + dz * 0.3, d: dz })
+  }
+  if (pts.length === 0) return [{ x: MID, y: MID, r: 1.2 }]
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity
+  for (const p of pts) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y) }
+  const k = Math.min(7, (BOX - 14) / Math.max(x1 - x0, y1 - y0, 1))
+  const mx = (x0 + x1) / 2, my = (y0 + y1) / 2
+  return pts.sort((a, b) => b.d - a.d).map((p) => ({ x: MID + (p.x - mx) * k, y: MID + (p.y - my) * k, r: Math.min(1.5, Math.max(0.7, 1.1 - p.d * 0.08)) }))
+}
+
+/** Where a sprite's lights sit in its picture: a Stirring's lit gibsons, any other's flock. */
+const lightsOf = (s: Sprite | GoneSprite): Array<{ x: number; y: number; r: number }> =>
+  s.kind === 'trail' ? stirArtLights(s.stir) : artLights(s)
+
 export function SpriteArt({ sprite: s, watched = false }: { sprite: Sprite | GoneSprite; watched?: boolean }): JSX.Element {
-  const colour = spriteCss(s.side, s.hardness, s.hue)
+  const colour = spriteCssOf(s)
   // Its body's still, drawn after the first paint so a CODEX full of tiles opens at once.
   const designed = s.kind !== 'gone' && snapshotDesign(s) !== undefined
   const [still, setStill] = useState<string | null>(null)
@@ -65,7 +95,7 @@ export function SpriteArt({ sprite: s, watched = false }: { sprite: Sprite | Gon
     <Chamfer className={`codex-frame is-found${watched ? ' is-pinned' : ''}`}>
       <span className={`codex-art codex-art--sprite${s.kind === 'gone' ? ' is-gone' : ''}${still ? ' has-body' : ''}`} style={{ '--sprite': colour } as CSSProperties} data-colour={colour}>
         {still ? <img className="codex-sprite__body" src={still} width="58" height="58" alt="" aria-hidden /> : <svg viewBox={`0 0 ${BOX} ${BOX}`} width="58" height="58" aria-hidden>
-          {artLights(s).map((l, i) => (
+          {lightsOf(s).map((l, i) => (
             <g key={i}>
               <circle className="codex-sprite__halo" cx={l.x} cy={l.y} r={l.r * 3.4} />
               <circle className="codex-sprite__light" cx={l.x} cy={l.y} r={l.r} />

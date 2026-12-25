@@ -34,7 +34,6 @@ import { bodyById } from '../scene/sprites/bodies'
 import { BODY_DESIGNS, bodyTemplate } from '../scene/sprites/bodyDesigns'
 import { BODY_FRAG, BODY_VERT_HEAD, BODY_VERT_MAIN } from '../scene/sprites/bodyShader'
 import { LAMP_CELLS, LAMP_FRAMES, lampFrames, lampRung } from '../scene/sprites/lampFrames'
-import { lifeTexture } from '../scene/sprites/lifeShips'
 
 /** The picture's side in pixels: the tile's 58 CSS pixels, twice over. */
 export const SNAPSHOT_PX = 116
@@ -58,7 +57,7 @@ export interface SnapshotSprite {
 }
 
 const pictures = new Map<string, string | null>()
-let gl: { renderer: WebGLRenderer; scene: Scene; camera: PerspectiveCamera; life: DataTexture } | null = null
+let gl: { renderer: WebGLRenderer; scene: Scene; camera: PerspectiveCamera } | null = null
 let idle: ReturnType<typeof setTimeout> | null = null
 let failed = false
 
@@ -79,11 +78,7 @@ function context(): typeof gl {
     camera.position.set(0, 0, 6.2)
     camera.lookAt(0, 0, 0)
     camera.updateMatrixWorld()
-    const life = lifeTexture()
-    const lifeTex = new DataTexture(life.data as Uint8Array<ArrayBuffer>, life.width, life.height, RedFormat, UnsignedByteType)
-    lifeTex.magFilter = lifeTex.minFilter = NearestFilter
-    lifeTex.needsUpdate = true
-    gl = { renderer, scene: new Scene(), camera, life: lifeTex }
+    gl = { renderer, scene: new Scene(), camera }
   } catch {
     failed = true
     gl = null
@@ -93,7 +88,6 @@ function context(): typeof gl {
 
 function letGo(): void {
   if (!gl) return
-  gl.life.dispose()
   gl.renderer.dispose()
   gl.renderer.forceContextLoss()
   gl = null
@@ -167,7 +161,7 @@ export function bodySnapshot(s: SnapshotSprite): string | null {
       uTime: { value: POSE_T }, uOn: { value: 1 }, uRes: { value: new Vector2(SNAPSHOT_PX, SNAPSHOT_PX) },
       uPx: { value: (SNAPSHOT_PX / 2) * cam.projectionMatrix.elements[5] }, uMinPx: { value: 0.9 },
       uFog: { value: new Vector2(1e9, 2e9) }, uCamR: { value: new Vector3(e[0], e[1], e[2]) }, uCamU: { value: new Vector3(e[4], e[5], e[6]) },
-      uCamPos: { value: new Vector3(e[12], e[13], e[14]) }, uLife: { value: c.life }, uGrid: { value: grid },
+      uCamPos: { value: new Vector3(e[12], e[13], e[14]) }, uGrid: { value: grid },
     },
     vertexShader: BODY_VERT_HEAD + design.glsl + BODY_VERT_MAIN,
     fragmentShader: BODY_FRAG,

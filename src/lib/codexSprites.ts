@@ -67,8 +67,8 @@ export const goneTravel = (mark: WatchMark): number | null => (mark.upTo >= 0 ? 
 /** A sprite's name on its tile: its class's name (§3.1), with its side in front when it has one. The family is the group's heading. */
 export function spriteTileName(s: Pick<Sprite, 'n' | 'side'> & { kind?: string }): string {
   // A wall dweller is named for where it lives, not its size (wallDweller.ts).
-  // A trail follower's tile is the kind's (trailFollower.ts): they have no ids of their own.
-  if (s.kind === 'trail') return 'Trail follower'
+  // A trail follower's tile is the kind's, a Stirring (trailFollower.ts): they have no ids of their own.
+  if (s.kind === 'trail') return 'Stirring'
   const cls = s.kind === 'wall' ? 'Wall dweller' : spriteClassName(s.n)
   return s.side === 'pale' ? cls : `${s.side === 'blue' ? 'Blue' : 'Red'} ${cls.toLowerCase()}`
 }

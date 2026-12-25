@@ -1,6 +1,6 @@
 /**
  * The designed sprite bodies (ideation/sprite-designs): every design builds within its budget and has its shader, the
- * Lamp grid's frames and the Lifeship's ships are worked out exactly on the CPU, and the field draws a sprite of a
+ * Lamp grid's frames are worked out exactly on the CPU, and the field draws a sprite of a
  * designed kind as its body near to and as its lights far off, with its tap point either way.
  */
 
@@ -12,7 +12,6 @@ import { BODY_DESIGNS, bodyTemplate, KNOT_SEGS } from '../bodyDesigns'
 import { newBodyMeshes } from '../bodyMeshes'
 import { BODY_UNDER_ALPHA, HALO_PX, HOT_PX, BODY_FRAG, BODY_VERT_HEAD, BODY_VERT_MAIN } from '../bodyShader'
 import { LAMP_CELLS, LAMP_FRAMES, LAMP_W, lampFrames, lampRung, lampSize } from '../lampFrames'
-import { LIFE_H, LIFE_W, lifeShip, lifeTexture } from '../lifeShips'
 import { BODY_CAP, BODY_MIN_PX, newBodyBatches, SpriteField, type FieldFrame, type FieldSprite, type FieldView } from '../spriteField'
 import { KIND_TAP, MAX_INSTANCES } from '../spriteLights'
 import { KINDS } from '../../../lib/sprites/kinds'
@@ -36,8 +35,10 @@ function frameOf(list: Array<{ s: FieldSprite; at: [number, number, number]; rho
 const out = () => ({ head: new Float32Array(MAX_INSTANCES * 3), tail: new Float32Array(MAX_INSTANCES * 4), look: new Float32Array(MAX_INSTANCES * 4), seed: new Float32Array(MAX_INSTANCES * 2), bodies: newBodyBatches() })
 
 describe('the cast', () => {
-  it('is 17 designs, each its own entry, every kind drawn with a body there is, each design built within the lab\'s budget', () => {
-    expect(Object.keys(BODY_DESIGNS).length).toBe(17)
+  it('is 16 designs, each its own entry, every kind drawn with a body there is, each design built within the lab\'s budget', () => {
+    // The Stirring has no design: it is lights on the gibsons themselves (lib/sprites/stirring.ts).
+    expect(Object.keys(BODY_DESIGNS).length).toBe(16)
+    expect(BODIES[KINDS.find((k) => k.id === 'lifeship')!.body].design).toBeUndefined()
     for (const k of KINDS) {
       const b = BODIES[k.body]
       expect(b).toBeDefined()
@@ -183,18 +184,6 @@ describe('the Lamp grid\'s frames, from the CPU', () => {
       }
     }
     expect(lampFrames(dnaOf(1), 2)).not.toEqual(lampFrames(dnaOf(2), 2))
-  })
-})
-
-describe('the Lifeship\'s ships, run by the rules of Life', () => {
-  it('four real spaceships, four generations each, in their window; the glider commonest', () => {
-    const t = lifeTexture()
-    expect([t.width, t.height]).toEqual([LIFE_W * 4, LIFE_H * 4])
-    // The lightweight, middleweight and heavyweight ships move two cells in four generations, the glider one each way.
-    expect(t.shift).toEqual([[2, 0], [2, 0], [2, 0], [1, 1]])
-    const per = [0, 0, 0, 0]
-    for (let b = 0; b < 256; b++) per[lifeShip(b)]++
-    expect(per[3]).toBeGreaterThan(per[0] + per[1] + per[2])
   })
 })
 

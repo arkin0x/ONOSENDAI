@@ -16,6 +16,7 @@ import { spriteOfId } from '../id'
 import { viewWidth } from '../near'
 import { setTrailSource, trailDigest, trailFollowerOf, trailFollowersOf, trailHopsOf, trailNear, trailPointAt, trailSpecimen, type TrailHop } from '../trailFollower'
 import { fixtureBlocks, hash, time } from './spritesFixture'
+import { STIR_RUN_MAX } from '../stirring'
 
 const NOW = 1_800_000_000
 const O = 1n << 40n
@@ -94,20 +95,23 @@ describe('a trail follower', () => {
     expect(n).toBeLessThan((800 / 2 ** TRAIL_ODDS_SHIFT) * 2)
   })
 
-  it('runs its leg end to end and back by the wall clock, resting at each end', () => {
+  it('crawls the end of its leg and back by the wall clock, resting at each end: its centre is the crawl\'s head', () => {
     const { hops, id } = someFollower()
     const f = trailFollowersOf(hops, flat).find((x) => x.id === id)!
+    const p = f.stir
     const d = [f.hop.to.x - f.hop.from.x, f.hop.to.y - f.hop.from.y, f.hop.to.z - f.hop.from.z].map((v) => Number(v) * 65536)
     const at0 = -f.phaseMs
-    expect(trailPointAt(f, at0)).toEqual([0, 0, 0])
-    expect(trailPointAt(f, at0 + f.legMs)).toEqual(d)
-    expect(trailPointAt(f, at0 + f.legMs * 1.2)).toEqual(d)
-    const mid = trailPointAt(f, at0 + f.legMs / 2)
-    for (let a = 0; a < 3; a++) expect(Math.abs(mid[a] - d[a] / 2)).toBeLessThanOrEqual(1)
-    const cycle = 2 * f.legMs * 1.25
-    expect(trailPointAt(f, at0 + cycle + f.legMs / 2)).toEqual(mid)
-    expect(f.legMs).toBeGreaterThanOrEqual(3000)
-    expect(f.legMs).toBeLessThanOrEqual(75_000)
+    const close = (a: number[], b: number[]): void => { for (let i = 0; i < 3; i++) expect(Math.abs(a[i] - b[i])).toBeLessThanOrEqual(2) }
+    // From the start of its run (the last STIR_RUN_MAX gibsons of this long leg) to the leg's end, then rest there.
+    const a = p.a.map((v) => v * 65536)
+    expect(Math.hypot(d[0] - a[0], d[1] - a[1], d[2] - a[2]) / 65536).toBeCloseTo(STIR_RUN_MAX, 6)
+    close(trailPointAt(f, at0), a)
+    close(trailPointAt(f, at0 + f.legMs), d)
+    close(trailPointAt(f, at0 + f.legMs + 5 * p.tickMs), d)
+    const mid = trailPointAt(f, at0 + (p.ticks - 1) * p.tickMs / 2)
+    for (let i = 0; i < 3; i++) expect(Math.abs(mid[i] - (a[i] + d[i]) / 2)).toBeLessThanOrEqual(65536)
+    expect(trailPointAt(f, at0 + p.cycle * p.tickMs + (p.ticks - 1) * p.tickMs / 2)).toEqual(mid)
+    expect(f.legMs).toBe(p.ticks * p.tickMs)
   })
 
   it('has no id anyone can look up: no card of its own, never gone, only the kind in the CODEX', () => {
@@ -119,7 +123,7 @@ describe('a trail follower', () => {
     expect(goneSprite(TRAIL_SEEN_ID)).toBeNull()
     const kind = spriteOfId(TRAIL_SEEN_ID)!
     expect(kind.kind).toBe('trail')
-    expect(spriteTileName(kind)).toBe('Trail follower')
+    expect(spriteTileName(kind)).toBe('Stirring')
     expect(spriteDetail(TRAIL_SEEN_ID, null, { wallMs: 0, clock: null, time, hash })).toBeNull()
   })
 

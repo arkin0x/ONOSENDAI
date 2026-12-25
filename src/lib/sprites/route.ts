@@ -67,8 +67,12 @@ export function routeOf(s: Sprite, mark: WatchMark | null, now: PathNow, ctx: Pa
   return recentRoute(s, now, ctx, cap)
 }
 
-/** The middle of a route and the sprite now (gibsons), and how far the farthest of them is from it, gibsons. */
-export function routeFrame(base: readonly [bigint, bigint, bigint], points: ArrayLike<number>, P: Units): { centre: Position; radius: number } {
+/**
+ * The middle of a route and the sprite now (gibsons), and how far the farthest of them is from it, gibsons. `across`:
+ * the two axes (0 x, 1 y, 2 z) the screen shows, right and up; the depth then counts for nothing in the radius, as the
+ * camera looks straight along it after a change of zoom. Left out, all three count.
+ */
+export function routeFrame(base: readonly [bigint, bigint, bigint], points: ArrayLike<number>, P: Units, across?: readonly [number, number]): { centre: Position; radius: number } {
   const lo = [P[0], P[1], P[2]], hi = [P[0], P[1], P[2]]
   for (let i = 0; i + 2 < points.length; i += 3) {
     for (let a = 0; a < 3; a++) {
@@ -78,7 +82,7 @@ export function routeFrame(base: readonly [bigint, bigint, bigint], points: Arra
   }
   const mid = [0, 1, 2].map((a) => (lo[a] + hi[a]) / 2 / 65536)
   const centre = { x: base[0] + BigInt(Math.round(mid[0])), y: base[1] + BigInt(Math.round(mid[1])), z: base[2] + BigInt(Math.round(mid[2])) }
-  const radius = Math.hypot(...[0, 1, 2].map((a) => (hi[a] - lo[a]) / 2 / 65536))
+  const radius = Math.hypot(...(across ?? [0, 1, 2]).map((a) => (hi[a] - lo[a]) / 2 / 65536))
   return { centre, radius }
 }
 

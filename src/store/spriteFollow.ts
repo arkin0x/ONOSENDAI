@@ -32,6 +32,8 @@ import { panGesture, viewOffset, viewRig } from '../scene/ViewFly'
 import { useCyberspace } from './useCyberspace'
 import { useSpriteWatch } from './spriteWatch'
 
+const AXIS = { x: 0, y: 1, z: 2 } as const
+
 /** How often the view is brought to the sprite, ms. The camera eases between, so the steps never show. */
 export const FOLLOW_STEP_MS = 50
 /** How often a shown route is worked out again, in steps: about once a second, to take in a turn just passed. */
@@ -121,7 +123,8 @@ export function showSpriteRoute(id: string, label: string): boolean {
  * where it is now is known yet (its headers are being asked for); the route is fitted again when it comes.
  */
 function fitRoute(id: string, label: string, s: Sprite, points: Float64Array, last: number, P: Units): void {
-  const frame = routeFrame([s.bx, s.by, s.bz], points, P)
+  const axes = useCyberspace.getState().axes()
+  const frame = routeFrame([s.bx, s.by, s.bz], points, P, [AXIS[axes.right.axis], AXIS[axes.up.axis]])
   const floor = s.kind === 'traveller' ? 0 : Math.max(0, s.n - 3)
   useCyberspace.getState().viewAt(frame.centre, s.plane, label, routeScale(frame.radius, spriteFollowDeps.aspect(), floor))
   const atPos = spriteFollowDeps.place(id, spriteFollowDeps.now() + FOLLOW_STEP_MS)?.at ?? frame.centre

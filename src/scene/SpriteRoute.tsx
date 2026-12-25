@@ -116,6 +116,8 @@ export function SpriteRoute({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const frame = useRef<RouteFrame | null>(null)
   const base = useRef<[number, number, number]>([0, 0, 0])
   const count = useRef(0)
+  /** The buffer was written again since the last frame: that frame uploads all of it, not only the moving point. */
+  const rewritten = useRef(false)
   /** The glide the sprite is in, for its place each frame; read again when it ends. */
   const glide = useRef<Glide | null>(null)
   const mtp = useRef<{ book: MtpBook; version: number } | null>(null)
@@ -142,6 +144,8 @@ export function SpriteRoute({ axes }: { axes: ViewAxes }): JSX.Element | null {
     p[n * 3] = p[(n - 1) * 3]; p[n * 3 + 1] = p[(n - 1) * 3 + 1]; p[n * 3 + 2] = p[(n - 1) * 3 + 2]
     count.current = n + 1
     line.setDrawRange(0, n + 1)
+    position.clearUpdateRanges()
+    rewritten.current = true
     position.needsUpdate = true
     colour.needsUpdate = true
     ;(ringMaterial.uniforms.uColor.value as Color).setRGB(Math.min(1, r * ROUTE_GAIN * 1.4), Math.min(1, g * ROUTE_GAIN * 1.4), Math.min(1, b * ROUTE_GAIN * 1.4))
@@ -158,8 +162,10 @@ export function SpriteRoute({ axes }: { axes: ViewAxes }): JSX.Element | null {
     if (!at) return
     const position = line.getAttribute('position') as BufferAttribute
     routePlace(position.array as Float32Array, (count.current - 1) * 3, base.current, at, 0, f)
+    // Only the moving point goes to the GPU, but all of it the frame after the route was written again.
     position.clearUpdateRanges()
-    position.addUpdateRange((count.current - 1) * 3, 3)
+    if (!rewritten.current) position.addUpdateRange((count.current - 1) * 3, 3)
+    rewritten.current = false
     position.needsUpdate = true
     const rp = ring.getAttribute('position') as BufferAttribute
     routePlace(rp.array as Float32Array, 0, base.current, at, 0, f)

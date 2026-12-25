@@ -81,4 +81,11 @@ describe('the zoom that fits the route', () => {
     expect(f.centre).toEqual({ x: 1005n, y: 2010n, z: 3000n })
     expect(f.radius).toBeCloseTo(Math.hypot(5, 10), 6)
   })
+
+  it('only the two axes across the screen count toward the radius: the camera looks straight along the third', () => {
+    const u = 65536
+    const points = new Float64Array([0, 0, 0, 2 * u, 4 * u, 300 * u])
+    expect(routeFrame([0n, 0n, 0n], points, [0, 0, 0], [0, 1]).radius).toBeCloseTo(Math.hypot(1, 2), 6)
+    expect(routeFrame([0n, 0n, 0n], points, [0, 0, 0]).radius).toBeCloseTo(Math.hypot(1, 2, 150), 6)
+  })
 })

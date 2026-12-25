@@ -51,7 +51,7 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
     const { stirColourOf } = await import('/src/lib/sprites/stirring.ts')
     const O = 1n << 40n
     const A = { x: 0, y: 1, z: 2 }
-    const S = window.__stir = { list: [], wall: 1_800_000_000_000 }
+    const S = window.__stir = { list: [], wall: 1_800_000_000_000, made: 0 }
     const frame = { state: 'glide', block: 1, count: 0, sprites: [], centre: new Float64Array(0), units: new Float64Array(0), rho: new Float32Array(0) }
     const find = (colour, vec, skip) => {
       for (let i = 1 + skip * 977; i < 200000; i++) {
@@ -77,7 +77,8 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
         let f = find(o.colour, vec, k)
         // Its phase set so that at S.wall it is `at` of the way along its run out.
         const g = Math.floor(o.at * (f.stir.ticks - 1))
-        f = { ...f, id: `${f.id}#${k}`, stir: { ...f.stir, phaseMs: g * f.stir.tickMs - S.wall + Math.round(f.stir.tickMs * 0.55) } }
+        // A new id each time: the field keeps a sprite's cells by its id, as one hop's follower is always the same.
+        f = { ...f, id: `${f.id}#${++S.made}`, stir: { ...f.stir, phaseMs: g * f.stir.tickMs - S.wall + Math.round(f.stir.tickMs * 0.55) } }
         // The leg's middle at (px, py), `ahead` cells out: the field's own cells, then whole gibsons from the view's corner.
         const x = (o.px / fpx) * o.ahead, y = (-o.py / fpx) * o.ahead
         const w = [0, 1, 2].map((q) => m[12 + q] + m[q] * x + m[4 + q] * y - m[8 + q] * o.ahead)

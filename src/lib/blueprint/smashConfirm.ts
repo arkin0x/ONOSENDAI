@@ -20,7 +20,7 @@
  * c. a ship's recipe built right by somebody who already has that ship: it
  *    makes another one (owner, 2026-12-22). "You already have The Sailfin.
  *    This makes a second one." with SMASH and CANCEL, every time.
- * d. the Voidsiren's built right by somebody who already has one: it is theirs once, so the build would give nothing.
+ * d. the Voidsiren's built right by somebody who already has one: it makes another one, as a ship's does.
  * - "Don't ask again", OFF by default, is kept per identity (owner,
  *   2026-11-19: "all local data per npub, in IndexedDB"): one record per
  *   pubkey, `onosendai:smash-ask-off:<pubkey>`, through lib/kvStore.ts (the
@@ -68,25 +68,26 @@ function againWords(kind: ShipKind, n: number): string {
   return n === 1 ? `You already have ${kind.name}. This makes a second one.` : `You already have ${n} ${kind.name.replace(/^The /, '')}s. This makes another one.`
 }
 
-/** The question before a second Voidsiren is smashed. */
-export const SIREN_AGAIN = `You already have ${VOIDSIREN_NAME}. This does not give you another.`
+/** The question before the build of a Voidsiren they have `n` of already: it makes another one, as a ship's does (owner, 2026-12-25). */
+export const sirenAgain = (n: number): string =>
+  n === 1 ? `You already have ${VOIDSIREN_NAME}. This makes a second one.` : `You already have ${n} ${VOIDSIREN_NAME.replace(/^The /, '')}s. This makes another one.`
 
 /**
  * Whether a smash at `target` should ask first, and what: a game recipe built wrong, or a smash that will not compile
  * and would delete placed rare materials; null otherwise. `natural` tells natural ground (TerrainWorld naturalCs):
  * natural ore never asks, and only natural ground is "the ground"; without it every block counts as placed. `shipsOwned`
  * tells how many ships of that id the player has: its recipe built again asks too, and so does the Voidsiren's while
- * `sirenOwned`.
+ * `sirensOwned` says they have any.
  */
-export function smashAsk(read: (x: number, y: number, z: number) => number, target: Cell, bare: boolean, natural?: (x: number, y: number, z: number) => boolean, known: ReadonlyArray<KnownBuild> = [], shipsOwned?: (id: string) => number, sirenOwned?: () => boolean): SmashAsk | null {
+export function smashAsk(read: (x: number, y: number, z: number) => number, target: Cell, bare: boolean, natural?: (x: number, y: number, z: number) => boolean, known: ReadonlyArray<KnownBuild> = [], shipsOwned?: (id: string) => number, sirensOwned?: () => number): SmashAsk | null {
   const g = smashGroup(read, target, bare, natural)
   if (!g.smash.length) return null
   const compiled = compiles(g.arrangement)
   // A ship they already have, built again: it makes another one (owner, 2026-12-22), and is asked every time.
   const again = shipsOwned && g.arrangement ? BLUEPRINT_SHIPS.find((k) => shipOpen(k.id) && sameArrangement(g.arrangement!, k.recipe) && shipsOwned(k.id) > 0) : undefined
   if (again) return { words: againWords(again, shipsOwned!(again.id)), count: g.smash.length, rare: [], miss: null, always: true }
-  // The Voidsiren is yours once, as the Compiler is: another build of it would give nothing, and is asked every time.
-  if (sirenOwned && g.arrangement && sameArrangement(g.arrangement, VOIDSIREN_RECIPE) && sirenOwned()) return { words: SIREN_AGAIN, count: g.smash.length, rare: [], miss: null, always: true }
+  // A Voidsiren they already have, built again: it makes another one (owner, 2026-12-25), and is asked every time.
+  if (sirensOwned && g.arrangement && sameArrangement(g.arrangement, VOIDSIREN_RECIPE) && sirensOwned() > 0) return { words: sirenAgain(sirensOwned()), count: g.smash.length, rare: [], miss: null, always: true }
   // A known build compiles into what it is: nothing to ask (review of #984).
   if (knownName(g.arrangement, known)) return null
   const miss = nearMiss(read, target, natural, known)

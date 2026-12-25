@@ -31,6 +31,7 @@ import { Chamfer } from '../hud/ui/Chamfer'
 import { flareModel } from '../lib/flare/flareModel'
 import { quarryModelNow, useQuarryModel } from '../lib/blueprint/quarryModel'
 import { podModelNow, usePodModel } from '../lib/blueprint/podModel'
+import { usePrizeTurn } from '../lib/blueprint/prizeTurn'
 import { auroraModelNow, useAuroraModel } from '../lib/aurora/auroraModel'
 import { fromPayload } from 'sno-core/shards'
 import { useBlueprints } from '../store/useBlueprints'
@@ -164,13 +165,16 @@ function prizeModel(prize: Prize, key = '', maker = ''): ReturnType<typeof fromP
   return s ? keepOwnTable(s, maker) : null
 }
 
-/** The model a card shows for `prize`, drawn again once a tool's model is read (quarryModel.ts, podModel.ts, auroraModel.ts). */
+/** The model a card shows for `prize`, drawn again once a tool's model is read (quarryModel.ts, podModel.ts, auroraModel.ts); else the one it turns (prizeTurn.ts). */
 function usePrizeModel(prize: Prize | null, key = '', maker = ''): ReturnType<typeof fromPayload> | null {
   const quarry = useQuarryModel(!!prize && isQuarryPrize(prize))
   const quarryPlus = useQuarryModel(!!prize && isQuarryPlusPrize(prize), 'rest', 'plus')
   const pod = usePodModel(!!prize && isPodPrize(prize))
   const aurora = useAuroraModel(!!prize && isAuroraPrize(prize))
-  return useMemo(() => (prize ? prizeModel(prize, key, maker) : null), [prize, key, maker, quarry, quarryPlus, pod, aurora])
+  const own = useMemo(() => (prize ? prizeModel(prize, key, maker) : null), [prize, key, maker, quarry, quarryPlus, pod, aurora])
+  // The prizes made in code, and the Missile Battery's and the Compiler's own models (lib/blueprint/prizeTurn.ts).
+  const turned = usePrizeTurn(prize)
+  return own ?? turned
 }
 
 /**

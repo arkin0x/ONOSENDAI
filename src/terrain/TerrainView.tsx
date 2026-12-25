@@ -86,7 +86,7 @@ import { ShareLine } from './ShareLine'
 import { TerrainCrew, crewChipAsking } from './TerrainCrew'
 import { CrewLayer, CrewPanel, closeCrewLayer } from './CrewPanel'
 import { QUARRY_PLUS_NAME } from '../lib/blueprint/gameCard'
-import { AURORA_ID, COMPILER_ID, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, aurorasHeld, isAurora, isCompiler, isPod, isQuarry, isShip, missilesHeld, ownsPod as ownsPodOf, ownsShip, shipsHeld } from '../lib/terrain/terrainDb'
+import { AURORA_ID, COMPILER_ID, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, aurorasHeld, isAurora, isCompiler, isPod, isQuarry, isShip, missilesHeld, ownsPod as ownsPodOf, ownsShip, shipsHeld, voidsirensHeld } from '../lib/terrain/terrainDb'
 import { SHIP_KINDS } from '../lib/ships/shipDef'
 import { ShipFace } from './ShipFace'
 import { ShipCockpit } from './ShipCockpit'
@@ -462,7 +462,7 @@ function BagResources(): JSX.Element {
   const auroraHeld = aurorasHeld(inv)
   const auroraFree = aurorasFree(auroraHeld, useCyberspace.getState().identity.pubkey)
   const ships = SHIP_KINDS.filter((k) => ownsShip(inv, k.id))
-  const siren = inv.voidsiren === 'made'
+  const sirens = voidsirensHeld(inv), siren = sirens > 0
   const tools = compiler || charges || plus || pod || !!salvage || flareBlocks.length > 0 || auroraHeld > 0 || ships.length > 0 || siren
   return (
     <>
@@ -506,10 +506,10 @@ function BagResources(): JSX.Element {
               </button>
             ))}
             {siren && (
-              <button className={`terrain-kind terrain-kind--aurora${isVoidsiren(inv.hotbar[inv.slot]) ? ' is-on' : ''}`} onClick={() => tileToSlot(VOIDSIREN_ID)} {...holdCardProps(() => openMiningCard({ name: 'Voidsiren', prize: { type: 'tool', tool: 'voidsiren' } }))} aria-label={inv.hotbar.includes(VOIDSIREN_ID) ? 'The Voidsiren: choose it' : 'The Voidsiren: equip it'}>
+              <button className={`terrain-kind terrain-kind--aurora${isVoidsiren(inv.hotbar[inv.slot]) ? ' is-on' : ''}`} onClick={() => tileToSlot(VOIDSIREN_ID)} {...holdCardProps(() => openMiningCard({ name: 'Voidsiren', prize: { type: 'tool', tool: 'voidsiren' } }))} aria-label={`The Voidsiren${sirens > 1 ? `, ${sirens} of them` : ''}: ${inv.hotbar.includes(VOIDSIREN_ID) ? 'choose it' : 'equip it'}`}>
                 <Chamfer size={64}><img className="terrain-kind__aurora-art" src={voidsirenIcon} alt="" aria-hidden draggable={false} /></Chamfer>
                 <span className="terrain-kind__name">Voidsiren</span>
-                <span className="terrain-kind__count" aria-hidden="true">{'\u00a0'}</span>
+                <span className="terrain-kind__count" aria-hidden="true">{sirens > 1 ? sirens : '\u00a0'}</span>
               </button>
             )}
             {salvage && (

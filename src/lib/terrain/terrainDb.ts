@@ -182,7 +182,7 @@ export interface Inventory {
   held?: Array<HeldEntry | null>
   /** In memory only: what the slot a lent Voidsiren stands in held (lib/voidsiren/item.ts). Never kept (inventoryRows). */
   covered?: Covered
-  /** The Voidsiren (lib/voidsiren/item.ts): 'made' when this identity compiled its blueprint. Once, never spent; one lent for a visit is never written here. */
+  /** The Voidsiren (lib/voidsiren/item.ts): 'made' when this identity compiled its blueprint. Never spent; how many are yours is worked out as for ships (voidsirensHeld); one lent for a visit is never written here. */
   voidsiren?: 'made'
   /**
    * Beacon flares held, by the block that colours each (lib/flare/flareItem.ts): synced as `flare_<id>`, one a
@@ -345,7 +345,7 @@ export function withShip(inv: Inventory, kind: ShipKind, how: 'made' | 'granted'
 
 /**
  * The Voidsiren is yours. Made for the first time it joins the bar as a ship does (with no slot for it, it waits in the
- * bag); already yours, nothing changes. One lent for this visit goes first, what it stood over back in its slot.
+ * bag); already yours, nothing changes here (how many: withBuiltVoidsiren). One lent for this visit goes first, what it stood over back in its slot.
  */
 export function withOwnVoidsiren(given: Inventory): Inventory {
   if (given.voidsiren === 'made') return given
@@ -355,6 +355,26 @@ export function withOwnVoidsiren(given: Inventory): Inventory {
   const hotbar = [...inv.hotbar]
   hotbar[free] = VOIDSIREN_ID
   return { ...inv, hotbar, slot: slotEmpty(inv, inv.slot) ? free : inv.slot }
+}
+
+/** The kind a Voidsiren's names go by among the ships' (lib/ships/count.ts): counted the same way, and no ship. */
+export const VOIDSIREN_KIND = 'voidsiren'
+/**
+ * How many Voidsirens are yours (owner, 2026-12-25: several, as ships): none lent, and one for a made one no name of
+ * which is known here (made before builds had names, or another version's row before the record is read).
+ */
+export function voidsirensHeld(inv: Pick<Inventory, 'voidsiren' | 'shipNames'>): number {
+  if (inv.voidsiren !== 'made') return 0
+  return inv.shipNames?.[`ship_${VOIDSIREN_KIND}`] === undefined ? Math.max(1, shipsOf(inv.shipNames ?? {}, VOIDSIREN_KIND)) : shipsOf(inv.shipNames, VOIDSIREN_KIND)
+}
+/**
+ * One more Voidsiren of yours, built: `build` is its prize's own row, and the same one again is no other. Each has a
+ * name of its own in the record, as a ship built has. `at`: now, seconds.
+ */
+export function withBuiltVoidsiren(inv: Inventory, build: string, at: number): Inventory {
+  const names = withBuild(inv.shipNames, VOIDSIREN_KIND, build, at, inv.voidsiren === 'made')
+  const next = withOwnVoidsiren(inv)
+  return names === inv.shipNames ? next : { ...next, shipNames: names }
 }
 
 /**

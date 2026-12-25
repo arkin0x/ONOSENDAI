@@ -156,6 +156,8 @@ export const MOVED_PREFIXES: readonly string[] = [
   'onosendai:sprites2:',
   // The BAG's SHARDS tab as each player left it (terrain/shardsKept.ts): MINE or FEED, the search, the folder.
   'onosendai:bag-shards:',
+  // The workshop's MENU as each player left it (workshop/menuKept.ts): the search, and the folders folded under it.
+  'onosendai:workshop-menu:',
   // What your earlier chains proved for the CODEX, per player (store/codexPast.ts): each find's first time, each block arrived at.
   'onosendai:codex-past:',
   // The melodies you made or played open, per player (store/melodyKept.ts): each lock's key, and the notes of your own.

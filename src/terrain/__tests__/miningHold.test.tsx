@@ -181,6 +181,22 @@ describe('touch and hold on a MINING tile', () => {
   })
 })
 
+describe('after a hold that the browser ends with no click (Android)', () => {
+  it('the next press anywhere is its own: a quick tap on the card\'s close button is not eaten', async () => {
+    const m = await mount(createElement(InventorySheet))
+    try {
+      press(named(m, `${blockName(7)}, 2: equip it`))
+      await wait(HOLD_MS + 40)
+      expect(useMiningCard.getState().item).toMatchObject({ name: blockName(7) })
+      fire('pointerup', { pointerId: 1, clientX: 40, clientY: 300 })
+      // No click comes. A tap somewhere else (the card's X) at once, well inside the swallow's time: its click goes through.
+      fire('pointerdown', { pointerId: 2, pointerType: 'touch', clientX: 300, clientY: 200 })
+      fire('pointerup', { pointerId: 2, clientX: 300, clientY: 200 })
+      expect(fire('click', {}).defaultPrevented).toBe(false)
+    } finally { await m.unmount() }
+  })
+})
+
 describe('right click, or a mouse held still, on a MINING tile', () => {
   it('right click opens its card, with no menu of the browser\'s', async () => {
     useTerrain.setState({ inventory: bar([COMPILER_ID, 5], { compiler: 'made', slot: 1 } as Partial<Inventory>) })

@@ -6,7 +6,7 @@
  * from the old panel unchanged; the tutorial still opens the workshop on it.
  */
 
-import { memo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { ClipboardCopy, CopyPlus } from 'lucide-react'
 import { IMPORT_FORMATS_LABEL } from 'sno-core/importFile'
 import { bounceChip } from '../../lib/walkBounce'
@@ -21,6 +21,8 @@ import { copyShardById } from '../shardClipboard'
 import { useBeginner } from '../beginner'
 import { Field, Switch } from '../../hud/ui/Switch'
 import { SearchField } from '../../hud/ui/SearchField'
+import { useMenuKept } from '../menuKept'
+import type { SearchFolds } from '../../lib/shardSearch'
 
 /**
  * A folder's DELETE CONTENTS in the MENU's list (hud/ShardFolders): the
@@ -51,18 +53,24 @@ const DELETE_CONTENTS: DeleteContents = {
  * and while SELECT is on a tap on the row picks it or lets it go instead,
  * so the picks are not lost to a closing menu (review of PR 631).
  * MENU opens again where it was scrolled to (hooks/useScrollMemory).
- * `query` is the search above it (hud/ShardFolders, lib/shardSearch.ts).
+ * `query` is the search above it (hud/ShardFolders, lib/shardSearch.ts); the
+ * folds tapped under it are kept with it (workshop/menuKept.ts).
  */
+/** The folds tapped under MENU's search: the player's, kept with the search. */
+const setFolds = (folds: SearchFolds): void => useMenuKept.setState({ folds })
+
 export const ShardList = memo(function ShardList({ currentId, onOpen, query = '' }: { currentId: string; onOpen: () => void; query?: string }): JSX.Element {
   const shards = useWorkshop((s) => s.shards)
   const w = useWorkshop.getState
   // The list's order (the comment below says why).
   const byRecent = useNewestFirst(shards, modelRef, modelEditedAt)
+  const folds = useMenuKept((s) => s.folds)
+  const keptFolds = useMemo(() => ({ folds, set: setFolds }), [folds])
   return (
     <ul className="workshop__list">
       {/* Last edited first: updatedAt moves on every edit and never on opening (arkinox, 2026-09-26).
           A deploy counts as an edit here, inside its folder (arkinox, 2026-10-23). */}
-      <ShardFolders items={byRecent} refOf={modelRef} nameOf={modelName} deleteContents={DELETE_CONTENTS} query={query} rebuild row={(s, f) => (
+      <ShardFolders items={byRecent} refOf={modelRef} nameOf={modelName} deleteContents={DELETE_CONTENTS} query={query} keptFolds={keptFolds} rebuild row={(s, f) => (
         <li key={s.id} className={s.id === currentId ? 'is-current' : ''} {...f.drag}>
           <button className="workshop__pick" aria-pressed={f.selecting ? f.picked : undefined} onClick={() => { if (f.selecting) { f.toggle(); return } w().select(s.id); onOpen() }}>
             <ShardThumb shard={s} own />
@@ -97,7 +105,9 @@ interface MenuBodyProps {
 export function MenuBody({ currentId, onOpen, onImport, importing, paste: box, setPaste }: MenuBodyProps): JSX.Element {
   const shardCount = useWorkshop((s) => s.shards.length)
   const storageError = useWorkshop((s) => s.storageError)
-  const [query, setQuery] = useState('')
+  // The search stays how it was left (workshop/menuKept.ts): only its own clear empties it, never Escape.
+  const query = useMenuKept((s) => s.query)
+  const setQuery = (q: string): void => useMenuKept.setState({ query: q })
   const tools = useBeginner((b) => b.tools)
   const hasContent = useWorkshop((s) => { const c = s.current(); return c !== null && (c.vertices.length > 0 || (c.parts?.length ?? 0) > 0) })
   const pasteOpen = box.open
@@ -148,7 +158,7 @@ export function MenuBody({ currentId, onOpen, onImport, importing, paste: box, s
         </div>
       )}
       {/* Above the list here, not under it: MENU's sheet scrolls as a whole, and under a library of a hundred shards the box would be out of reach. */}
-      {(shardCount > 1 || query !== '') && <SearchField className="workshop__search" value={query} onChange={setQuery} placeholder="Search shards and folders" label="Search your shards and folders" />}
+      {(shardCount > 1 || query !== '') && <SearchField keeps className="workshop__search" value={query} onChange={setQuery} placeholder="Search shards and folders" label="Search your shards and folders" />}
       <ShardList currentId={currentId} onOpen={onOpen} query={query} />
       {/* Offered when something is wrong: no shards, or a line saying storage did not load or save. */}
       {(shardCount === 0 || storageError !== null) && <div className="workshop__row">

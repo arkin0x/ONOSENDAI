@@ -8,6 +8,7 @@
 
 import type { SpriteSide } from '../lib/sprites/constants'
 import { spriteColour } from '../scene/sprites/spriteLights'
+import { stirColourOf } from '../lib/sprites/stirring'
 
 const SIDE: Record<SpriteSide, -1 | 0 | 1> = { pale: 0, blue: -1, red: 1 }
 
@@ -19,6 +20,16 @@ export function spriteCss(side: SpriteSide, hardness: number, hue: number): stri
   const top = Math.max(r, g, b, 1e-6)
   return `rgb(${srgb(r / top)}, ${srgb(g / top)}, ${srgb(b / top)})`
 }
+
+/** The CSS colour of a Stirring's lights, from its genome byte 30 (lib/sprites/stirring.ts STIR_COLOURS). */
+export function stirCss(byte: number): string {
+  const [r, g, b] = stirColourOf(byte).rgb
+  return `rgb(${srgb(r)}, ${srgb(g)}, ${srgb(b)})`
+}
+
+/** A sprite's CSS colour: a Stirring's its own, any other its side's. */
+export const spriteCssOf = (s: { side: SpriteSide; hardness: number; hue: number; kind?: string; digest?: Uint8Array }): string =>
+  s.kind === 'trail' && s.digest ? stirCss(s.digest[30]) : spriteCss(s.side, s.hardness, s.hue)
 
 /** The side in a word (§3.4). */
 export const spriteSideName = (side: SpriteSide): string => (side === 'blue' ? 'Blue' : side === 'red' ? 'Red' : 'Pale')

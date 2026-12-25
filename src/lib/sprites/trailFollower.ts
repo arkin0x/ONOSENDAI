@@ -13,8 +13,11 @@
  * A leg is one hop or sidestep on a chain: from where it says it set out (its `c`) to where it put the identity, in the
  * last day (TRAIL_DAY_S), on one plane, and no longer than 2^TRAIL_LEG_BITS gibsons on any axis. A route is busy where
  * TRAIL_BUSY or more legs land in one chunk of 2^TRAIL_CHUNK_BITS gibsons. On a busy route each leg rolls once from
- * SHA256(TRAIL_DOMAIN || its event id): 1 in 2^TRAIL_ODDS_SHIFT has a follower, which runs the leg end to end and back
- * by the wall clock, at its own pace and phase from its genome.
+ * SHA256(TRAIL_DOMAIN || its event id): 1 in 2^TRAIL_ODDS_SHIFT has a follower.
+ *
+ * Every follower is a Stirring (kinds.ts; stirring.ts): lights on the gibsons themselves that crawl along the end of
+ * the leg and back by the wall clock, at its own pace and phase from its genome. Its centre, for the engine, is the
+ * crawl's head; nothing anyone does moves it.
  */
 
 import { sha256 } from '@noble/hashes/sha2.js'
@@ -27,6 +30,7 @@ import { TRAIL_BUSY, TRAIL_CHUNK_BITS, TRAIL_CLASS, TRAIL_DAY_S, TRAIL_DOMAIN, T
 import { kindOf } from './kinds'
 import { lookOf, sideOf, type KReader, type SpriteBase } from './resident'
 import type { Units } from './motion'
+import { stirHead, stirPlan, stirRunMs, type StirPlan } from './stirring'
 
 /** One leg of someone's travel: a hop or a sidestep, from where the chain stood to where it put them. */
 export interface TrailHop {
@@ -44,16 +48,16 @@ export interface TrailFollower extends SpriteBase {
   kind: 'trail'
   /** The leg it follows; its base (bx, by, bz) is the leg's start. */
   hop: TrailHop
-  /** How long it takes to run the leg one way, ms. */
+  /** How long it takes to crawl its run one way, ms. */
   legMs: number
-  /** Where in its run it is at wall time 0, ms. */
+  /** Where in its cycle it is at wall time 0, ms. */
   phaseMs: number
+  /** How it crawls (stirring.ts). */
+  stir: StirPlan
 }
 
 const LEG_MAX = 1n << BigInt(TRAIL_LEG_BITS)
 const ODDS = 2 ** (32 - TRAIL_ODDS_SHIFT)
-/** How long it rests at each end of its leg, as a share of a one-way run. */
-const REST = 0.25
 
 const absB = (v: bigint): bigint => (v < 0n ? -v : v)
 const span = (a: Position, b: Position): bigint => {
@@ -113,10 +117,7 @@ function build(h: TrailHop, k: KReader, always: boolean): TrailFollower | null {
   const habitatK = k(h.to.x, h.to.y, h.to.z, h.plane)
   const hard = hardnessOf(habitatK)
   const side = sideOf(habitatK, hard)
-  // A one-way run: about 40 ms a gibson, 4 to 60 seconds, three quarters to one and a quarter as long by its genome.
-  const gib = Number(span(h.from, h.to))
-  const legMs = Math.round(Math.min(60_000, Math.max(4_000, gib * 40)) * (0.75 + d[8] / 512))
-  const phaseMs = ((d[9] << 8) | d[10]) * 2 * legMs * (1 + REST) / 65536
+  const stir = stirPlan(h.from, h.to, d)
   return {
     kind: 'trail',
     id: `${TRAIL_SEEN_ID}:${h.id}`,
@@ -124,7 +125,7 @@ function build(h: TrailHop, k: KReader, always: boolean): TrailFollower | null {
     ...lookOf(d, habitatK, hard, TRAIL_CLASS),
     family: 'trail',
     kindId: kindOf('trail', d[24], { hardness: hard, side, n: TRAIL_CLASS }).id,
-    hop: h, legMs, phaseMs,
+    hop: h, legMs: stirRunMs(stir), phaseMs: stir.phaseMs, stir,
   }
 }
 
@@ -152,21 +153,12 @@ export function trailNear(f: TrailFollower, at: Position, plane: Plane, margin =
   return inside(at.x, from.x, to.x) && inside(at.y, from.y, to.y) && inside(at.z, from.z, to.z)
 }
 
-/** Where a follower is at wall time `wallMs`, in sprite units (2^-16 gibson) from the start of its leg. */
-export function trailPointAt(f: Pick<TrailFollower, 'hop' | 'legMs' | 'phaseMs'>, wallMs: number): Units {
-  const rest = f.legMs * REST
-  const cycle = 2 * (f.legMs + rest)
-  const t = (((wallMs + f.phaseMs) % cycle) + cycle) % cycle
-  // Out, rest, back, rest.
-  let u: number
-  if (t < f.legMs) u = t / f.legMs
-  else if (t < f.legMs + rest) u = 1
-  else if (t < 2 * f.legMs + rest) u = 1 - (t - f.legMs - rest) / f.legMs
-  else u = 0
-  const e = u * u * (3 - 2 * u)
-  const { from, to } = f.hop
+/** Where a follower is at wall time `wallMs`, in sprite units (2^-16 gibson) from the start of its leg: its crawl's head. */
+const head: [number, number, number] = [0, 0, 0]
+export function trailPointAt(f: Pick<TrailFollower, 'stir'>, wallMs: number): Units {
+  stirHead(f.stir, wallMs, head)
   // `+ 0`: never a negative zero, for whoever compares units.
-  return [Math.floor(Number(to.x - from.x) * 65536 * e) + 0, Math.floor(Number(to.y - from.y) * 65536 * e) + 0, Math.floor(Number(to.z - from.z) * 65536 * e) + 0]
+  return [Math.floor(head[0] * 65536) + 0, Math.floor(head[1] * 65536) + 0, Math.floor(head[2] * 65536) + 0]
 }
 
 /** The stand-in the CODEX draws for the kind: trail followers have no ids, so the tile is the kind's, not one of them. */
@@ -174,7 +166,7 @@ let specimen: TrailFollower | null = null
 export function trailSpecimen(): TrailFollower {
   if (specimen) return specimen
   const o = 1n << 40n
-  // An id whose genome is a full one (21 lights, its largest size), so the tile shows what a follower can be.
+  // An id whose genome is a full one (21 lights, its largest size, lit cyan), so the tile shows what a Stirring can be.
   const id = '0'.repeat(61) + '30b'
   // Whatever it rolls, the specimen stands: the roll is only for real legs.
   const f = build({ id, pubkey: '', from: { x: o, y: o, z: o }, to: { x: o + 64n, y: o, z: o }, plane: 0, at: 0 }, () => 8, true) as TrailFollower

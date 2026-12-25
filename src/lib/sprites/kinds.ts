@@ -59,7 +59,7 @@ export interface SpriteKind {
  * 20, moth 20, Lamp grid 10, Fold 5; nebulas school 50, eel 20, Lights 15, Lamp grid 10, Branch 5; cores Lattice 75,
  * Gyre 20, Lamp grid 5; on the currents the Dart for classes 10 to 12, the Ray for 13 and 14, the Seraph for the
  * legend; a season's visitors cranes three seasons in four, Knots the fourth; the landfall's Corona, the walls'
- * Tessel, the busy routes' Lifeship.
+ * Tessel, the busy routes' Stirring (its id is still 'lifeship', the name it had first: ids are never reused).
  */
 export const KINDS: readonly SpriteKind[] = [
   { id: 'wire-jelly', name: 'Wire jelly', in: { drifter: 45 }, body: 'jelly' },
@@ -79,7 +79,7 @@ export const KINDS: readonly SpriteKind[] = [
   { id: 'knot', name: 'Knot', in: { visitor: 1 }, body: 'knot' },
   { id: 'corona', name: 'Corona', in: { swarm: 1 }, body: 'corona' },
   { id: 'tessel', name: 'Tessel', in: { wall: 1 }, body: 'tessel' },
-  { id: 'lifeship', name: 'Lifeship', in: { trail: 1 }, body: 'life' },
+  { id: 'lifeship', name: 'Stirring', in: { trail: 1 }, body: 'stir' },
 ]
 
 /** A kind's share in a family: 0 for a family it is not in. */

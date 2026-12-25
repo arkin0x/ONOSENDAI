@@ -41,7 +41,7 @@ import type { Camera, Fog, InstancedBufferAttribute, Mesh, PerspectiveCamera, Sh
 import type { Plane } from 'cyberspace-core'
 import { NEBULA_FOLLOW_MS, useViewWindow } from '../hooks/useViewWindow'
 import { reducedMotionNow } from '../lib/reducedMotion'
-import { noteMoving } from '../lib/worldClock'
+import { noteMoving, worldNow } from '../lib/worldClock'
 import { alignTo, stepFor, type Position, type ViewAxes } from '../lib/space'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
 import { offerSprite, spritesListed } from '../hud/spriteOffer'
@@ -139,6 +139,8 @@ interface SpritesHook {
   tails: boolean
   /** The designed bodies (off: every sprite its lights, to time one against the other). */
   bodies?: boolean
+  /** The wall clock, ms, in place of the world's (a check's own, to hold a Stirring's cells at a moment). */
+  wallMs?: () => number
   /** How sprites react to you (off: drawn on the agreed path alone). With `source` set, off unless true. */
   reactions?: boolean
   /** Who follows you now, longest first. */
@@ -169,7 +171,7 @@ function forceDirect(): boolean {
 
 /** The lights mesh rewrites its vertices every frame by design: they do not count as the view moving (lib/frameGate). */
 const AMBIENT = { ambientGeometry: true }
-const OPTIONS = { reduced: false, tails: true, sinceBlockS: 1e6, noBodies: false }
+const OPTIONS = { reduced: false, tails: true, sinceBlockS: 1e6, noBodies: false, wallMs: 0 }
 /** When the newest block last changed, performance seconds (the Corona's burst): long ago until one comes while the page is open. */
 let tipAt = -1e6
 let tipSeen: number | null = null
@@ -326,7 +328,9 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
     const dt = last.current === null ? 0 : Math.min(0.25, Math.max(0, t - last.current))
     last.current = t
 
-    const frame = view ? (dev?.source ? dev.source(view) : spritesNear(view)) : null
+    // One wall clock for the engine's frame and the field's (a Stirring's cells, lib/sprites/stirring.ts).
+    const wallMs = dev?.wallMs ? dev.wallMs() : worldNow() * 1000
+    const frame = view ? (dev?.source ? dev.source(view) : spritesNear(view, wallMs)) : null
     // A new list from the engine (a new block, a new place, another zoom): an offered sprite no longer in it goes, and
     // so at a zoom where none is drawn, and when the engine's answer is that none is near. While the engine waits for
     // an answer the offer waits with it.
@@ -351,6 +355,7 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
       OPTIONS.tails = dev ? dev.tails : true
       OPTIONS.noBodies = dev ? dev.bodies === false : false
       OPTIONS.sinceBlockS = t - tipAt
+      OPTIONS.wallMs = wallMs
       buffers.bodies = bodies.batches
       // Drawn as you see them: each moved by how it reacts to you and those near (look only, DECK-0011 §6.1); the
       // engine's frame, which cards, WATCH and sightings read, is never changed.

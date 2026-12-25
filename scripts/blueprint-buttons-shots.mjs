@@ -135,8 +135,9 @@ for (const screen of SCREENS) {
     if (tab === 'shards') {
       await page.evaluate(async () => {
         const ws = (await import('/src/store/useWorkshop.ts')).useWorkshop
-        const cube = { vertices: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]], faces: [[0, 1, 2], [0, 2, 3], [4, 6, 5], [4, 7, 6], [0, 4, 5], [0, 5, 1], [3, 2, 6], [3, 6, 7], [1, 5, 6], [1, 6, 2], [0, 3, 7], [0, 7, 4]] }
-        ws.setState({ shards: [...ws.getState().shards, ...['Lantern', 'Torch', 'Silver Key'].map((n, i) => ({ id: `shot-${i}`, name: n, ...cube, updatedAt: Date.now() - i }))] })
+        // A real model to draw: the Quarry Charge's, under three names.
+        const model = await (await import('/src/lib/blueprint/quarryModel.ts')).quarryModel()
+        if (model) ws.setState({ shards: [...ws.getState().shards, ...['Lantern', 'Torch', 'Silver Key'].map((n, i) => ({ ...model, id: `shot-${i}`, name: n, updatedAt: Date.now() - i }))] })
       })
       await page.waitForTimeout(1200)
     }
@@ -146,6 +147,11 @@ for (const screen of SCREENS) {
     if (await row.count()) {
       await row.click({ position: { x: 6, y: 6 } }).catch((e) => console.log(`[${name}] ${tab} tap: ${e.message.split('\n')[0]}`))
       await page.waitForTimeout(900)
+      // A shard's tap equips it and may close the bag: opened again on SHARDS, the shard still picked for PLACE.
+      if (!(await page.evaluate(async () => (await import('/src/store/useTerrain.ts')).useTerrain.getState().sheet))) {
+        await page.evaluate(async ([tab, extra]) => { (await import('/src/store/useTerrain.ts')).useTerrain.setState({ sheet: true }); (await import('/src/terrain/bagOpen.ts')).useBagOpen.setState({ tab, ...extra }) }, [tab, extra])
+        await page.waitForTimeout(1500)
+      }
     }
     const t1 = await firstRowTop(), l1 = await line()
     console.log(`[${name}] ${tab}: nothing picked ${JSON.stringify(l0)}, picked ${JSON.stringify(l1)}, first row ${t0} -> ${t1}`)

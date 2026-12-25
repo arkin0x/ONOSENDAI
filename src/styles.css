@@ -17307,11 +17307,9 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   /* The body scrolls as one here: the list as tall as it is, REFRESH and EXPLAIN still on one row under it. */
   .bagfeed { grid-template-rows: auto auto auto; }
   .bagfeed .feed__list { max-height: max(160px, calc(100dvh - 190px)); }
-  /* A blueprint's buttons stand at the row's right, beside its words rather than under them (the card is wide here),
-     so the row is no taller than its picture. */
-  .bagitems .bp-row { grid-template-columns: var(--chamfer-size, 80px) minmax(0, 1fr) auto; }
-  /* Two by two, beside the words, so the row is no taller than its picture (two 34px lines and a gap). */
-  .bagitems .bp-row > .bp-acts { grid-column: 3; grid-row: 1 / span 2; align-self: end; grid-template-columns: repeat(2, 84px); }
+  /* The card is wide here: the buttons in one line under the words, beside the picture, so the row stays short. */
+  .bagitems .bp-row { grid-template-columns: var(--chamfer-size, 80px) minmax(0, 1fr); }
+  .bagitems .bp-row > .bp-acts { grid-column: 2; grid-row: 2; align-self: end; }
   /* ITEMS' rows close up to the 80px picture and a pixel of air, so two show under the line at 360 tall. */
   .bagitems .items-modal .held__list > .held__row, .bagitems .held__list > .held__row { padding-top: 1px; padding-bottom: 1px; }
 }
@@ -19088,15 +19086,18 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    a phone lays them under a saved row, at every width (the bag is narrow everywhere): only the card's own, equally wide
    in one line under the row, 34px tall, the icon beside the word. The group is one piece: its first button keeps the
    top-left cut, its last the bottom-right, every corner between is square. In the bag's cyan; PIN lit gold as a set
-   TARGET is, DELETE red. Words never change width (PIN and UNPIN share a column), so nothing moves. */
+   TARGET is, DELETE red. Words never change width (PIN and UNPIN share a column), so nothing moves. Its selectors
+   outweigh SAVED's own phone rules (the group is a .saved-acts too), so the bag's colours hold at every width. */
 .bp-row > .bp-acts { grid-column: 1 / -1; grid-row: 3; display: grid; grid-template-columns: repeat(var(--bp-acts, 3), minmax(0, 1fr)); gap: 2px; align-self: stretch; justify-self: stretch; }
 .bp-acts > .held__refusal { grid-column: 1 / -1; }
-.bp-acts .saved-act--row { --cham-line: rgba(0, 229, 255, 0.4); --cham-fill: #04090f; --chamfer-tl: 0px; --chamfer-br: 0px; flex-direction: row; gap: 6px; width: auto; min-width: 0; height: 34px; color: #eaf6ff; font-size: 9.5px; letter-spacing: 0.1em; }
-.bp-acts .saved-act--row:first-of-type { --chamfer-tl: var(--cham-cut); }
-.bp-acts .saved-act--row:last-of-type { --chamfer-br: var(--cham-cut); }
-.bp-acts .saved-act--row > svg { flex: none; width: 14px; height: 14px; }
-.bp-acts .saved-act.is-on { --cham-line: #ffcf4a; --cham-fill: #2c2008; color: #ffcf4a; }
-.bp-acts .saved-act--remove { --cham-line: rgba(255, 92, 92, 0.6); color: #ff9a9a; }
+/* The game's own, archived: the plain line saying it is never deleted, under its buttons and across the row. */
+.bp-row > .bp-items__gameline { grid-column: 1 / -1; text-align: right; }
+.bp-row > .saved-acts.bp-acts .saved-act--row { --cham-line: rgba(0, 229, 255, 0.4); --cham-fill: #04090f; --chamfer-tl: 0px; --chamfer-br: 0px; flex-direction: row; gap: 6px; width: auto; min-width: 0; height: 34px; color: #eaf6ff; font-size: 9.5px; letter-spacing: 0.1em; }
+.bp-row > .saved-acts.bp-acts .saved-act--row:first-of-type { --chamfer-tl: var(--cham-cut); }
+.bp-row > .saved-acts.bp-acts .saved-act--row:last-of-type { --chamfer-br: var(--cham-cut); }
+.bp-row > .saved-acts.bp-acts .saved-act--row > svg { flex: none; width: 14px; height: 14px; }
+.bp-row > .saved-acts.bp-acts .saved-act--row.is-on { --cham-line: #ffcf4a; --cham-fill: #2c2008; color: #ffcf4a; }
+.bp-row > .saved-acts.bp-acts .saved-act--row.saved-act--remove { --cham-line: rgba(255, 92, 92, 0.6); color: #ff9a9a; }
 /* ARCHIVE's UNDO: a line as tall as the row it stands in for, with a bar that runs down to when it goes. */
 .items-modal .held__list > .bp-items__undo,
 .bp-items__undo {

@@ -49,6 +49,12 @@ vi.hoisted(() => {
   ;(globalThis as { window?: unknown }).window ??= globalThis
 })
 vi.mock('../../lib/workers', () => ({ postProof: vi.fn(), cancelProof: vi.fn(), setProofHandler: vi.fn() }))
+// Mossweave's hold, stood in for: `moss.caught` says it has you, and letting go is counted.
+const moss = vi.hoisted(() => ({ caught: false, let: 0 }))
+vi.mock('../../store/mossCaught', async (orig) => ({
+  ...(await orig() as object),
+  mossLetGo: () => { if (!moss.caught) return false; moss.caught = false; moss.let++; return true },
+}))
 vi.mock('../../lib/relay', async (orig) => ({
   ...(await orig() as object),
   publishMany: vi.fn(async () => ({ ok: true })),
@@ -178,6 +184,22 @@ describe('the WALK pad', () => {
     expect([down(true, true).sub, down(true, true).tone, down(true, true).keyHint, down(true, true).single, down(true, true).label]).toEqual(['CAUGHT', 'gravity', 'Z', true, 'Mossweave has you. Tap to let go'])
     expect(down(true, false).sub).toBe('GRAVITY')
     expect(down(false, true).sub).toBe('DOWN')
+  })
+
+  it('caught by Mossweave, Z lets go and gravity stays on; the next Z is gravity\'s own switch (owner, 2026-12-25)', () => {
+    useWalk.getState().enter()
+    // Set in place: over nothing at all, gravity switched on by its own switch goes off again by itself.
+    useWalk.setState({ gravity: true })
+    moss.caught = true
+    moss.let = 0
+    try {
+      keyDown('KeyZ')
+      expect([moss.let, moss.caught, useWalk.getState().gravity]).toEqual([1, false, true])
+      keyDown('KeyZ')
+      expect([moss.let, useWalk.getState().gravity]).toEqual([1, false])
+    } finally {
+      moss.caught = false
+    }
   })
 
   it('has JUMP and DOWN, no GRAVITY chip (DOWN is its other face), no level keys (the stick took their place, owner 2026-11-28), and no scale keys or readout', () => {

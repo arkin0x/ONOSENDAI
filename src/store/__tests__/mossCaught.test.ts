@@ -19,12 +19,13 @@ const h = vi.hoisted(() => ({
   well: false,
   asked: [] as number[][],
   at: [3, 10, 5],
+  down: { axis: 'y', dir: -1 },
 }))
 
 vi.mock('../useWalk', () => ({
   useWalk: { getState: () => h.walk },
   fallState: () => h.fall,
-  walkDown: () => ({ axis: 'y', dir: -1 }),
+  walkDown: () => h.down,
 }))
 vi.mock('../useCyberspace', () => ({ useCyberspace: { getState: () => h.cs } }))
 vi.mock('../useTerrain', () => ({
@@ -43,7 +44,7 @@ const caught = (): boolean => useMossCaught.getState().caught
 
 beforeEach(() => {
   Object.assign(h.walk, { gravity: true, riding: false, falling: false })
-  Object.assign(h, { fall: null, under: 71, session: true, seated: false, well: false, asked: [], at: [3, 10, 5] })
+  Object.assign(h, { fall: null, under: 71, session: true, seated: false, well: false, asked: [], at: [3, 10, 5], down: { axis: 'y', dir: -1 } })
   h.cs.walking = true
   resetMossCaught()
   resetDownPresses()
@@ -126,6 +127,15 @@ describe('Mossweave has you', () => {
     h.at = [3, 12, 9]
     mossCaughtFrame()
     expect([caught(), stepUpMax()]).toEqual([true, 1n])
+  })
+
+  it('let go by hand, down turning to another way is not a step: it does not take you again', () => {
+    mossCaughtFrame()
+    mossLetGo()
+    h.down = { axis: 'x', dir: -1 }
+    mossCaughtFrame()
+    mossCaughtFrame()
+    expect(caught()).toBe(false)
   })
 
   it('the keyboard lets go the same way: the quick double press leaves gravity on', () => {

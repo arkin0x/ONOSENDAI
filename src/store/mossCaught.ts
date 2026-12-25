@@ -27,6 +27,8 @@ const st = freshCatch()
 const frame: CatchFrame = { able: false, air: false, jumped: false, doubled: false, moss: false, stepped: false }
 /** How high the feet stood on the last frame on the ground, along down; null before one, or after time in the air. */
 let stood: number | null = null
+/** Which way down was on that frame. */
+let stoodWay = -1
 /** The fall seen last frame, and whether it began as a jump: asked once, as it leaves the ground. */
 let seen: unknown = null
 let jumped = false
@@ -44,8 +46,11 @@ function mossUnder(): boolean {
   const under = offsetOf(s, headNow())
   const a = down.axis === 'x' ? 0 : down.axis === 'y' ? 1 : 2
   const h = under[a] * down.dir
-  frame.stepped = stood !== null && stood !== h
+  // Down turned (the compass tips the view): heights along the old down say nothing of a step.
+  const way = a * 2 + (down.dir > 0 ? 1 : 0)
+  frame.stepped = stood !== null && stoodWay === way && stood !== h
   stood = h
+  stoodWay = way
   under[a] += down.dir
   return s.world.blockCs(under[0], under[1], under[2]) === MOSSWEAVE
 }

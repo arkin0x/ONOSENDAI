@@ -73,10 +73,10 @@ for (const size of SIZES) {
 
   await page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).useTerrain.getState(); t.carry(71, 400); t.carry(1, 700) })
   const scene = []
-  const moss = (x, z) => x >= -2 && x <= 2 && z >= -1 && z <= 12
-  for (let z = -4; z <= 14; z++) for (let x = -7; x <= 7; x++) scene.push([x, -1, z, moss(x, z) ? 71 : 1])
-  // A step one block high, two deep, across the sheet; then a riser two blocks high.
-  for (let x = -2; x <= 2; x++) { scene.push([x, 0, 3, 71], [x, 0, 4, 71]); for (let z = 8; z <= 10; z++) scene.push([x, 0, z, 71], [x, 1, z, 71]) }
+  const moss = (x, z) => x >= -2 && x <= 2 && z >= -1 && z <= 15
+  for (let z = -4; z <= 17; z++) for (let x = -7; x <= 7; x++) scene.push([x, -1, z, moss(x, z) ? 71 : 1])
+  // A step one block high, four deep, across the sheet; then a riser two blocks high.
+  for (let x = -2; x <= 2; x++) { for (let z = 3; z <= 6; z++) scene.push([x, 0, z, 71]); for (let z = 11; z <= 13; z++) scene.push([x, 0, z, 71], [x, 1, z, 71]) }
   check(s, 'the scene was built', (await place(scene)) === scene.length)
   await page.evaluate(async () => { const t = await import('/src/store/useTerrain.ts'); const inv = t.useTerrain.getState().inventory; t.useTerrain.getState().selectSlot(Math.max(0, inv.hotbar.indexOf(1000))) })
   await page.waitForTimeout(5000)
@@ -89,12 +89,12 @@ for (const size of SIZES) {
     const pad = document.querySelector('.walkside .touchpad__key--down'), chip = document.querySelector('.terrain-gravity')
     const face = shown(pad) ? pad.querySelector('.touchpad__sub')?.textContent ?? null : shown(chip) ? chip.firstChild?.textContent ?? null : null
     const w = await import('/src/store/useWalk.ts'), f = w.fallState()
-    return { caught: (await import('/src/store/mossCaught.ts')).useMossCaught.getState().caught, gravity: w.useWalk.getState().gravity, face, at, air: f !== null, doubled: f !== null && f.doubled }
+    return { caught: (await import('/src/store/mossCaught.ts')).useMossCaught.getState().caught, gravity: w.useWalk.getState().gravity, face, at, air: f !== null || w.useWalk.getState().falling, doubled: f !== null && f.doubled }
   })
   const start = (await state()).at
   const rel = (st) => [st.at[0] - start[0], st.at[1] - start[1], st.at[2] - start[2]]
   // Walk on until `done` says so, a little at a time: a slow machine draws few frames.
-  const walk = async (key, done, most = 60) => { let st = await state(); for (let i = 0; i < most && !done(st); i++) { await page.keyboard.down(key); await page.waitForTimeout(250); await page.keyboard.up(key); await page.waitForTimeout(150); st = await state() } await page.waitForTimeout(700); return state() }
+  const walk = async (key, done, most = 90) => { let st = await state(); for (let i = 0; i < most && !done(st); i++) { await page.keyboard.down(key); await page.waitForTimeout(90); await page.keyboard.up(key); await page.waitForTimeout(260); st = await state() } await page.waitForTimeout(700); return state() }
   await page.evaluate(async () => { (await import('/src/store/useWalk.ts')).useWalk.getState().setGravity(true); (await import('/src/store/fluidSwitch.ts')).useFluidWalk.setState({ on: true, paused: false }) })
   await page.waitForTimeout(2500)
   await page.locator('canvas').first().click({ position: { x: 5, y: 5 }, force: true }).catch(() => {})
@@ -105,35 +105,32 @@ for (const size of SIZES) {
   await shot('1-caught')
 
   // 2. The step of one block: walked up and over, still caught.
-  st = await walk('KeyW', (x) => rel(x)[2] >= 3)
-  check(s, 'the step of one block is walked up, still caught', rel(st)[1] === 1 && st.caught, { at: rel(st), caught: st.caught })
+  st = await walk('KeyW', (x) => rel(x)[2] >= 4)
+  check(s, 'the step of one block is walked up, still caught', rel(st)[1] === 1 && rel(st)[2] <= 6 && st.caught, { at: rel(st), caught: st.caught })
   await shot('2-on-the-step')
-  st = await walk('KeyW', (x) => rel(x)[2] >= 6)
+  st = await walk('KeyW', (x) => rel(x)[2] >= 8)
   check(s, 'and down again on its far side, still caught', rel(st)[1] === 0 && st.caught, { at: rel(st), caught: st.caught })
 
   // 3. The riser of two blocks: a wall. It stops you and you stay caught.
-  st = await walk('KeyW', (x) => rel(x)[2] >= 8, 25)
-  check(s, 'the riser of two blocks stops you, still caught', rel(st)[2] === 7 && rel(st)[1] === 0 && st.caught, { at: rel(st), caught: st.caught })
+  st = await walk('KeyW', (x) => rel(x)[2] >= 11, 30)
+  check(s, 'the riser of two blocks stops you, still caught', rel(st)[2] === 10 && rel(st)[1] === 0 && st.caught, { at: rel(st), caught: st.caught })
   await shot('3-stopped-at-two')
 
   // 4. One jump comes back caught; the second jump in the air lets go, and the landing has you again.
+  // The walk's own word for in the air and landed, asked until it says so: a slow machine draws few frames.
+  const until = async (done, ms = 10000) => { let x = await state(); for (let t = 0; t < ms && !done(x); t += 50) { await page.waitForTimeout(50); x = await state() } return x }
+  const landed = async () => { await until((x) => !x.air); await page.waitForTimeout(1200); return state() }
   await page.keyboard.press('Space')
-  await page.waitForTimeout(250)
-  const inAir = await state()
-  await page.waitForTimeout(2500)
-  st = await state()
-  check(s, 'one jump: caught in the air, and caught where it comes back', inAir.caught && st.caught && rel(st)[1] === 0, { inAir: inAir.caught, landed: st.caught, at: rel(st) })
-  // The second press as soon as the first has left the ground, then the first moment the walk says the second jump is made.
+  const inAir = await until((x) => x.air, 2000)
+  st = await landed()
+  check(s, 'one jump: caught in the air, and caught where it comes back', inAir.air && inAir.caught && st.caught && rel(st)[1] === 0, { inAir, landed: st })
+  // The second press as soon as the first has left the ground; then the first frame after the walk says the second jump is made.
   await page.keyboard.press('Space')
-  let twice = await state()
-  for (let i = 0; i < 20 && !twice.air; i++) { await page.waitForTimeout(40); twice = await state() }
+  await until((x) => x.air, 2000)
   await page.keyboard.press('Space')
-  for (let i = 0; i < 30 && twice.air && !twice.doubled; i++) { await page.waitForTimeout(40); twice = await state() }
-  await page.waitForTimeout(120)
-  if (twice.doubled) twice = await state()
-  await page.waitForTimeout(3500)
-  st = await state()
-  check(s, 'a second jump in the air lets go; the landing on Mossweave has you again', twice.doubled && !twice.caught && twice.gravity && st.caught, { doubled: twice.doubled, inAir: twice.caught, landed: st.caught })
+  const twice = await until((x) => !x.air || (x.doubled && !x.caught), 3000)
+  st = await landed()
+  check(s, 'a second jump in the air lets go; the landing on Mossweave has you again', twice.air && twice.doubled && !twice.caught && twice.gravity && st.caught && st.gravity, { inAir: twice, landed: st, at: rel(st) })
 
   // 5. A tap on CAUGHT lets go and gravity stays on; then the same riser is climbed, as the walk climbs two.
   if (size.touch) await page.locator('.walkside .touchpad__key--down').first().tap({ force: true })
@@ -142,8 +139,8 @@ for (const size of SIZES) {
   st = await state()
   check(s, 'a tap on CAUGHT lets go, gravity stays on, and the button reads GRAVITY', !st.caught && st.gravity && st.face === 'GRAVITY', st)
   await shot('5-let-go')
-  st = await walk('KeyW', (x) => rel(x)[2] >= 8, 25)
-  check(s, 'let go, the riser of two blocks is climbed', rel(st)[2] >= 8 && rel(st)[1] === 2, { at: rel(st) })
+  st = await walk('KeyW', (x) => rel(x)[2] >= 11, 30)
+  check(s, 'let go, the riser of two blocks is climbed', rel(st)[2] >= 11 && rel(st)[1] === 2, { at: rel(st) })
   await page.waitForTimeout(800)
   st = await state()
   check(s, 'and on top of it, Mossweave has you again', st.caught, st)

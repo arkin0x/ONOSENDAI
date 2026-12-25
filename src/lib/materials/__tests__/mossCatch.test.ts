@@ -121,6 +121,16 @@ describe('Mossweave catches you', () => {
     expect(s.caught).toBe(true)
   })
 
+  it('let go by hand in the air and landed before another frame in the air is read: the landing still takes you', () => {
+    const s = freshCatch()
+    catchFrame(s, ground(true))
+    catchFrame(s, air(true))
+    letGo(s)
+    expect(s.released).toBe(false)
+    catchFrame(s, ground(true))
+    expect(s.caught).toBe(true)
+  })
+
   it('caught, a step climbs one block', () => {
     expect(CAUGHT_STEP_UP).toBe(1n)
   })

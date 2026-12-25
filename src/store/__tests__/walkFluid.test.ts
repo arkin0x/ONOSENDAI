@@ -65,8 +65,8 @@ import { SYNC_WARN_AT, fallState, tickFall, useWalk } from '../useWalk'
 import { useShards, type WorldItem } from '../useShards'
 import { useWorkshop } from '../useWorkshop'
 import { clearWalls, sightLine, stepLimit, wallItemsAt, wallsBuilt } from '../walkWalls'
-import { standing } from '../walkStep'
-import { fluidState, fluidWalking, resetFluid, tickFluid } from '../walkFluid'
+import { setStepUpMax, standing } from '../walkStep'
+import { fluidState, fluidWalking, footHeight, groundFluid, resetFluid, tickFluid } from '../walkFluid'
 import { FLUID_KEY, fluidOn, loadFluid, useFluidWalk, fluidFromUrl } from '../fluidSwitch'
 import { SYNC_SLOWDOWN_ON, syncSlowdownOn, walkSpeedFactor, walkWarnOpacity } from '../walkLimits'
 import { DOUBLE_JUMP_HEIGHT, JUMP_HEIGHT } from '../walkGravity'
@@ -492,6 +492,43 @@ describe('gravity off: flying keeps its height over blocks (arkinox, 2026-11-28:
     // Down into the dip (-1), and up onto the riser (+1).
     expect(ys.has(-1)).toBe(true)
     expect(rel(start)[1]).toBe(1)
+    expect(rel(start)[2]).toBeLessThan(-6)
+  })
+
+  it('held to one block (caught by Mossweave, store/mossCaught.ts): a riser 2 high stops the fluid walk and is never climbed; given its own climb back, it is', async () => {
+    const riser2 = (): void => {
+      world(start,
+        [boxes('Floor', 'all', [[[-40, -2, -40], [40, -1, 40]]]), [0, 0, 0]],
+        [boxes('Riser', 'all', [[[-40, -1, -40], [40, 1, -6]]]), [0, 0, 0]],
+      )
+      face(0)
+      walk(true)
+    }
+    setStepUpMax(1n)
+    try {
+      riser2()
+      await wallsBuilt()
+      // Pushed against it, the drawn feet are asked for every frame too, as the rig asks: they never go up its face.
+      const feet: number[] = []
+      down('KeyW')
+      for (let t = 0; t < 2500; t += 16) {
+        frame(16)
+        groundFluid(clock)
+        const h = footHeight()
+        if (h !== null) feet.push(h)
+        expect(rel(start)[1]).toBe(0)
+      }
+      up('KeyW')
+      expect(rel(start)[2]).toBeGreaterThanOrEqual(-6)
+      expect(feet.length).toBeGreaterThan(100)
+      expect(Math.max(...feet) - Math.min(...feet)).toBeLessThan(0.5)
+    } finally {
+      setStepUpMax(null)
+    }
+    riser2()
+    await wallsBuilt()
+    hold(2500)
+    expect(rel(start)[1]).toBe(2)
     expect(rel(start)[2]).toBeLessThan(-6)
   })
 })

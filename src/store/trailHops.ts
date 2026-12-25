@@ -19,14 +19,14 @@ export const TRAIL_REBUILD_S = 10 * 60
 let built: { sig: string; at: number; held: HeldHops } = { sig: '', at: -Infinity, held: { version: 0, hops: [] } }
 
 /**
- * Someone else's actions of the last day, oldest first, and the one before them (where the first leg starts from).
- * Read one event at a time (parseAction): a held chain may not reach back to its spawn.
+ * Someone else's actions of the last day, read one event at a time (parseAction): a held chain may not reach back to
+ * its spawn, and each leg carries its own start (trailHopsOf), so no order is needed.
  */
 function recentActions(events: readonly NostrEvent[], nowS: number): ActionEvent[] {
   const from = nowS - TRAIL_DAY_S
-  const sorted = events.filter((e) => e.created_at >= from - 6 * 60 * 60).sort((a, b) => a.created_at - b.created_at || (a.id < b.id ? -1 : 1))
   const out: ActionEvent[] = []
-  for (const e of sorted) {
+  for (const e of events) {
+    if (e.created_at < from) continue
     const a = parseAction(e)
     if (a) out.push(a)
   }

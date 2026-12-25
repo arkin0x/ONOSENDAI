@@ -10,7 +10,7 @@
  * - Nothing about them is written anywhere or sent: they are worked out from the hops each time.
  * - Only public signed events go in (each hop's event id, positions and time); no relay's word is taken for anything else.
  *
- * A leg is one hop or sidestep on a chain: from where the chain stood before it to where it put the identity, in the
+ * A leg is one hop or sidestep on a chain: from where it says it set out (its `c`) to where it put the identity, in the
  * last day (TRAIL_DAY_S), on one plane, and no longer than 2^TRAIL_LEG_BITS gibsons on any axis. A route is busy where
  * TRAIL_BUSY or more legs land in one chunk of 2^TRAIL_CHUNK_BITS gibsons. On a busy route each leg rolls once from
  * SHA256(TRAIL_DOMAIN || its event id): 1 in 2^TRAIL_ODDS_SHIFT has a follower, which runs the leg end to end and back
@@ -20,6 +20,7 @@
 import { sha256 } from '@noble/hashes/sha2.js'
 import type { Plane } from 'cyberspace-core'
 import type { ActionEvent } from '../events'
+import { xyzOfHex } from '../coordFast'
 import { hardness as hardnessOf, kAt } from '../terrain/generate'
 import type { Position } from '../space'
 import { TRAIL_BUSY, TRAIL_CHUNK_BITS, TRAIL_CLASS, TRAIL_DAY_S, TRAIL_DOMAIN, TRAIL_LEG_BITS, TRAIL_ODDS_SHIFT, TRAIL_SEEN_ID, TRAIL_SIGHT } from './constants'
@@ -60,17 +61,21 @@ const span = (a: Position, b: Position): bigint => {
   return dx > dy ? (dx > dz ? dx : dz) : dy > dz ? dy : dz
 }
 
-/** The legs of one chain (spawn first) that make trails at `nowS`: hops and sidesteps of the last day, short enough. */
-export function trailHopsOf(chain: readonly ActionEvent[], nowS: number): TrailHop[] {
+/**
+ * The legs among `actions` that make trails at `nowS`: hops and sidesteps of the last day, short enough. Each leg is
+ * read from its own event alone, from its `c` (where it says it set out from) to its `C`, so no order, no event before
+ * it and no whole chain is needed, and two devices holding the same hops read the same legs.
+ */
+export function trailHopsOf(actions: readonly ActionEvent[], nowS: number): TrailHop[] {
   const out: TrailHop[] = []
-  let prev: ActionEvent | null = null
-  for (const a of chain) {
-    if (a.role !== 'base') continue
-    if (prev && (a.type === 'hop' || a.type === 'sidestep') && a.plane === prev.plane && a.createdAt >= nowS - TRAIL_DAY_S && a.createdAt <= nowS + 300) {
-      const d = span(prev.position, a.position)
-      if (d > 0n && d <= LEG_MAX) out.push({ id: a.id, pubkey: a.pubkey, from: prev.position, to: a.position, plane: a.plane, at: a.createdAt })
-    }
-    prev = a
+  for (const a of actions) {
+    if (a.role !== 'base' || (a.type !== 'hop' && a.type !== 'sidestep') || !a.prevCoordHex) continue
+    if (a.createdAt < nowS - TRAIL_DAY_S || a.createdAt > nowS + 300) continue
+    const from = xyzOfHex(a.prevCoordHex)
+    if (!from || from.plane !== a.plane) continue
+    const start = { x: from.x, y: from.y, z: from.z }
+    const d = span(start, a.position)
+    if (d > 0n && d <= LEG_MAX) out.push({ id: a.id, pubkey: a.pubkey, from: start, to: a.position, plane: a.plane, at: a.createdAt })
   }
   return out
 }

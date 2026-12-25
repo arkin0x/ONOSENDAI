@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
 import type { ActionEvent } from '../../events'
+import { fastCoordBytes } from '../../terrain/coords'
 import { spriteTileName } from '../../codexSprites'
 import { TRAIL_BUSY, TRAIL_CLASS, TRAIL_DAY_S, TRAIL_DOMAIN, TRAIL_LEG_BITS, TRAIL_ODDS_SHIFT, TRAIL_SEEN_ID } from '../constants'
 import { spriteDetail } from '../detail'
@@ -23,8 +24,10 @@ const flat = (): number => 8
 /** An event id for the i-th made-up hop. */
 const idOf = (i: number): string => bytesToHex(sha256(new TextEncoder().encode(`hop ${i}`)))
 
-const act = (i: number, type: string, x: bigint, at: number, extra: Partial<ActionEvent> = {}): ActionEvent =>
-  ({ id: idOf(i), pubkey: 'p'.repeat(64), createdAt: at, type, name: type, role: 'base', coordHex: '', position: { x, y: O, z: O }, plane: 0, ...extra }) as unknown as ActionEvent
+const hexAt = (x: bigint, plane = 0): string => bytesToHex(fastCoordBytes(x, O, O, plane))
+/** An action at x, set out from `fromX` (its `c`), or from nowhere (a spawn). */
+const act = (i: number, type: string, x: bigint, at: number, fromX: bigint | null, extra: Partial<ActionEvent> = {}): ActionEvent =>
+  ({ id: idOf(i), pubkey: 'p'.repeat(64), createdAt: at, type, name: type, role: 'base', coordHex: '', position: { x, y: O, z: O }, plane: 0, prevCoordHex: fromX === null ? null : hexAt(fromX), ...extra }) as unknown as ActionEvent
 
 /** `n` hops landing in the chunk at O, from 300 gibsons off. */
 function busyHops(n: number, from = 0): TrailHop[] {
@@ -44,24 +47,28 @@ function someFollower(): { hops: TrailHop[]; id: string } {
 afterEach(() => setTrailSource(null))
 
 describe('a chain\'s legs', () => {
-  it('are its hops and sidesteps of the last day, on one plane, short enough, each from where the chain stood', () => {
+  it('are hops and sidesteps of the last day, on one plane, short enough, each from where it says it set out', () => {
     const far = O + (1n << BigInt(TRAIL_LEG_BITS)) + 10n
+    const long = far + (1n << BigInt(TRAIL_LEG_BITS + 1))
     const chain = [
-      act(0, 'spawn', O, NOW - 2 * TRAIL_DAY_S),
-      act(1, 'hop', O + 10n, NOW - TRAIL_DAY_S - 5), // older than a day
-      act(2, 'hop', O + 20n, NOW - 100),
-      act(3, 'sidestep', O + 25n, NOW - 90),
-      act(4, 'hyperjump', far, NOW - 80), // not a hop
-      act(5, 'hop', far + 5n, NOW - 70),
-      act(6, 'hop', far + (1n << BigInt(TRAIL_LEG_BITS + 1)), NOW - 60), // too long
-      act(7, 'hop', far + (1n << BigInt(TRAIL_LEG_BITS + 1)) + 3n, NOW - 50, { plane: 1 }), // another plane
-      act(8, 'hop', far + 9n, NOW - 40, { role: 'virtual' } as Partial<ActionEvent>), // inside a game
+      act(0, 'spawn', O, NOW - 2 * TRAIL_DAY_S, null),
+      act(1, 'hop', O + 10n, NOW - TRAIL_DAY_S - 5, O), // older than a day
+      act(2, 'hop', O + 20n, NOW - 100, O + 10n),
+      act(3, 'sidestep', O + 25n, NOW - 90, O + 20n),
+      act(4, 'hyperjump', far, NOW - 80, O + 25n), // not a hop
+      act(5, 'hop', far + 5n, NOW - 70, far),
+      act(6, 'hop', long, NOW - 60, far + 5n), // too long
+      act(7, 'hop', long + 3n, NOW - 50, long, { plane: 1 }), // set out from the other plane
+      act(8, 'hop', far + 9n, NOW - 40, far + 5n, { role: 'virtual' } as Partial<ActionEvent>), // inside a game
+      act(9, 'hop', far + 12n, NOW - 30, null), // no c: nowhere to start from
     ]
     const legs = trailHopsOf(chain, NOW)
     expect(legs.map((l) => l.id)).toEqual([idOf(2), idOf(3), idOf(5)])
     expect(legs[0].from.x).toBe(O + 10n)
     expect(legs[0].to.x).toBe(O + 20n)
     expect(legs[2].from.x).toBe(far)
+    // Each leg is its own event's: any order, any gaps, the same legs.
+    expect(trailHopsOf([chain[5], chain[2], chain[3]], NOW).map((l) => l.id).sort()).toEqual([idOf(2), idOf(3), idOf(5)].sort())
   })
 })
 

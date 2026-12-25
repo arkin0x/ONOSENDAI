@@ -70,6 +70,7 @@ import { useMutes } from './useMutes'
 import { startViewPresence, stopViewPresence } from './viewPresence'
 import { VERDICT_FADE_MS } from '../lib/verdictFade'
 import { headCheck, headCheckState, onHeadQueueIdle, type HeadAnswer, type HeadVerdict } from '../lib/headCheck'
+import { addSkull } from '../lib/chainSkulls'
 
 export interface Person {
   pubkey: string
@@ -474,8 +475,13 @@ function askHead(pubkey: string, ev: NostrEvent): void {
     }
     endHeadWait(pubkey)
     setHead(pubkey, verdict)
-    if (verdict === 'pass') announce(pubkey)
-    else pendingArrivals.delete(pubkey)
+    if (verdict === 'pass') {
+      announce(pubkey)
+      // A chain read that proved the break before this check answered: its skull now (lib/chainSkulls.ts).
+      const v = cachedVerdict(pubkey, ev.id)
+      const now = usePresence.getState().people[pubkey]
+      if (v?.frozen && now) leaveSkull(now, v)
+    } else pendingArrivals.delete(pubkey)
   })
 }
 
@@ -639,9 +645,19 @@ function applyVerdict(pubkey: string, v: ChainVerdict): void {
   if (!person || person.actionId !== v.actionId) return
   // Only a chain read sends anyone home (coordinator, 12-25): a newest action whose own proof fails leaves them drawn
   // and uncounted (`head` 'broken'), so a version mismatch or a one-off bad check never moves a real player.
-  if (v.frozen) { markBroken(pubkey, v.spawnId); toSpawn(pubkey); return }
+  if (v.frozen) { markBroken(pubkey, v.spawnId); leaveSkull(person, v); toSpawn(pubkey); return }
   if (!inNeighborhood(v.stand.position, useCyberspace.getState().position)) { leave(pubkey, person.lastActive, v.stand.position); return }
   usePresence.setState((s) => ({ people: { ...s.people, [pubkey]: { ...s.people[pubkey], position: v.stand.position, plane: v.stand.plane, frozen: v.frozen } } }))
+}
+
+/**
+ * A skull where their chain broke (lib/chainSkulls.ts; owner's D7): where it last held, or a fork's last shared step.
+ * Only for someone whose newest action passed its own check, so fresh keys posting junk never leave any.
+ */
+function leaveSkull(person: Person, v: ChainVerdict): void {
+  if (person.head !== 'pass') return
+  const at = v.brokeAt ?? v.stand
+  addSkull({ spawnId: v.spawnId, pubkey: person.pubkey, position: at.position, plane: at.plane, at: Date.now(), why: v.why ?? 'step' })
 }
 
 /** Read one person's chain now, at the action they show, and place them by it. */
@@ -665,7 +681,7 @@ function proofBroke(pubkey: string): (v: ChainVerdict) => void {
     markBroken(pubkey, v.spawnId)
     const person = usePresence.getState().people[pubkey]
     if (!person) return
-    if (person.actionId === v.actionId) toSpawn(pubkey)
+    if (person.actionId === v.actionId) { leaveSkull(person, v); toSpawn(pubkey) }
     else queueChainCheck(pubkey, person.actionId)
   }
 }

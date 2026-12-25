@@ -1,0 +1,245 @@
+/**
+ * SkullMarks.tsx - a holographic skull where someone's chain broke (lib/chainSkulls.ts; the owner's D7, ruled 12-25).
+ *
+ * Each skull hovers over the cell where its chain last held (SKULL_LIFT_GIBSONS), drawn the way a Starred Place's star is (StarredMarks.tsx): placed with
+ * itemCentre against the anchor's aligned origin, culled past the same reach, a size in the world (SKULL_GIBSONS
+ * across at every zoom) that fades out with the fog, and a TapTarget over it while it shows clearly. A tap opens its
+ * card (hud/SkullCard.tsx). It fades over a day from when the break was found (lib/chainSkulls.ts skullShare).
+ *
+ * The shape here is a stand-in until the skull model is designed: a facing, angular cranium with slanted sockets, its
+ * outline and seams in light over a faint fill crossed by drifting scan lines, a soft glow behind. Under
+ * prefers-reduced-motion it holds still. Only skulls in the plane being looked at, and none of a muted player's.
+ */
+
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useFrame } from '@react-three/fiber'
+import { Billboard } from '@react-three/drei'
+import { BufferGeometry, CanvasTexture, Float32BufferAttribute, Path, RepeatWrapping, Shape, ShapeGeometry, type Fog, type Group, type LineBasicMaterial, type MeshBasicMaterial } from 'three'
+import type { Plane } from 'cyberspace-core'
+import { GRID_RADIUS, itemCentre, type ViewAxes } from '../lib/space'
+import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
+import { useMutes } from '../store/useMutes'
+import { useReducedMotion } from '../hooks/useReducedMotion'
+import { useDrawReach } from './buildZoom'
+import { TapTarget } from './TapTarget'
+import { ADDITIVE_OFF_FACES } from './shardFaces'
+import { TAP_PX, starShareAt, starShownNext } from '../lib/starMark'
+import { openSkull, skullShare, useChainSkulls, type ChainSkull } from '../lib/chainSkulls'
+
+/** How wide a skull stands, in gibsons, at every zoom. */
+export const SKULL_GIBSONS = 2
+/** How far over the cell it stands, centre to centre, in gibsons: clear of the cell's top, so the cursor on that cell, as VIEW SKULL puts it, never hides it. */
+export const SKULL_LIFT_GIBSONS = 2.4
+/** The skull's light: a pale hologram cyan. */
+export const SKULL_LIGHT = '#9ef7ff'
+const SKULL_REACH = GRID_RADIUS * 8
+const FILL_OPACITY = 0.16
+const EDGE_OPACITY = 0.95
+const GLOW_OPACITY = 0.22
+const GLOW = 2.2
+
+function skullSide(scaleExp: number): number {
+  return SKULL_GIBSONS / 2 ** scaleExp
+}
+
+// Half an outline, right side, from the crown down to the chin; mirrored for the left.
+const HALF: Array<[number, number]> = [
+  [0, 0.5], [0.17, 0.47], [0.3, 0.39], [0.38, 0.27], [0.41, 0.12], [0.4, 0.0],
+  [0.36, -0.07], [0.37, -0.15], [0.29, -0.2], [0.24, -0.28], [0.2, -0.4], [0.1, -0.48], [0, -0.5],
+]
+const EYE: Array<[number, number]> = [[0.05, 0.03], [0.17, 0.1], [0.29, 0.08], [0.31, -0.01], [0.21, -0.09], [0.08, -0.05]]
+const NOSE: Array<[number, number]> = [[0, -0.1], [0.055, -0.21], [0.02, -0.235], [0, -0.215], [-0.02, -0.235], [-0.055, -0.21]]
+
+const mirror = (pts: Array<[number, number]>): Array<[number, number]> => pts.map(([x, y]) => [-x, y] as [number, number]).reverse()
+
+function outline(): Array<[number, number]> {
+  // Crown to chin on the right, then back up the left.
+  return [...HALF, ...mirror(HALF).slice(1, -1)]
+}
+
+function pathOf(pts: Array<[number, number]>, into: Shape | Path): Shape | Path {
+  pts.forEach(([x, y], i) => (i === 0 ? into.moveTo(x, y) : into.lineTo(x, y)))
+  into.closePath()
+  return into
+}
+
+/** Line segments, as pairs: each loop closed, then the seams, the teeth and the traces. */
+function edgePoints(): number[] {
+  const out: number[] = []
+  const loop = (pts: Array<[number, number]>): void => {
+    pts.forEach(([x, y], i) => { const [nx, ny] = pts[(i + 1) % pts.length]; out.push(x, y, 0.001, nx, ny, 0.001) })
+  }
+  const seg = (a: [number, number], b: [number, number]): void => { out.push(a[0], a[1], 0.001, b[0], b[1], 0.001) }
+  loop(outline())
+  loop(EYE)
+  loop(mirror(EYE))
+  loop(NOSE)
+  // The crown's seam and two traces off it, like a circuit's.
+  seg([0, 0.5], [0, 0.3])
+  seg([0, 0.3], [0.09, 0.22]); seg([0.09, 0.22], [0.09, 0.15])
+  seg([0, 0.3], [-0.09, 0.22]); seg([-0.09, 0.22], [-0.09, 0.15])
+  seg([0.17, 0.47], [0.22, 0.32]); seg([-0.17, 0.47], [-0.22, 0.32])
+  // Cheek ridges, from the sockets out to the cheekbones' points.
+  seg([0.31, -0.01], [0.37, -0.15]); seg([-0.31, -0.01], [-0.37, -0.15])
+  // The teeth: a bite line and the gaps.
+  seg([-0.17, -0.32], [0.17, -0.32])
+  for (const x of [-0.12, -0.06, 0, 0.06, 0.12]) seg([x, -0.27], [x, -0.39])
+  return out
+}
+
+// Shared by every skull: the fill, its edges, the scan lines and the glow.
+let shared: { fill: ShapeGeometry; edge: BufferGeometry; scan: CanvasTexture | null; glow: CanvasTexture | null } | null = null
+function sharedGeometry(): NonNullable<typeof shared> {
+  if (shared) return shared
+  const shape = pathOf(outline(), new Shape()) as Shape
+  shape.holes.push(pathOf(EYE, new Path()) as Path, pathOf(mirror(EYE), new Path()) as Path, pathOf(NOSE, new Path()) as Path)
+  const edge = new BufferGeometry()
+  edge.setAttribute('position', new Float32BufferAttribute(edgePoints(), 3))
+  let scan: CanvasTexture | null = null
+  let glow: CanvasTexture | null = null
+  try {
+    const c = document.createElement('canvas')
+    c.width = 4
+    c.height = 32
+    const g = c.getContext('2d')
+    if (g) {
+      for (let y = 0; y < 32; y++) {
+        g.fillStyle = y % 4 < 2 ? 'rgba(255,255,255,1)' : 'rgba(255,255,255,0.25)'
+        g.fillRect(0, y, 4, 1)
+      }
+      scan = new CanvasTexture(c)
+      scan.wrapS = scan.wrapT = RepeatWrapping
+      scan.repeat.set(1, 3)
+    }
+    const d = document.createElement('canvas')
+    d.width = d.height = 64
+    const h = d.getContext('2d')
+    if (h) {
+      const grad = h.createRadialGradient(32, 32, 0, 32, 32, 32)
+      grad.addColorStop(0, 'rgba(158, 247, 255, 0.8)')
+      grad.addColorStop(0.4, 'rgba(158, 247, 255, 0.25)')
+      grad.addColorStop(1, 'rgba(158, 247, 255, 0)')
+      h.fillStyle = grad
+      h.fillRect(0, 0, 64, 64)
+      glow = new CanvasTexture(d)
+    }
+  } catch { /* no canvas: a plain fill and no glow */ }
+  shared = { fill: new ShapeGeometry(shape), edge, scan, glow }
+  return shared
+}
+
+interface MarkProps {
+  at: [number, number, number]
+  scaleExp: number
+  /** When the break was found: it fades over a day from then. */
+  foundAt: number
+  still: boolean
+  onShown: (shown: boolean) => void
+}
+
+/** The stand-in skull: swapped for the designed model when it lands, placed and faded the same. */
+export function SkullMark({ at, scaleExp, foundAt, still, onShown }: MarkProps): JSX.Element {
+  const group = useRef<Group>(null)
+  const fill = useRef<MeshBasicMaterial>(null)
+  const edge = useRef<LineBasicMaterial>(null)
+  const glow = useRef<MeshBasicMaterial>(null)
+  const shown = useRef(false)
+  const geo = sharedGeometry()
+  const side = skullSide(scaleExp)
+
+  useFrame((state) => {
+    const g = group.current
+    if (!g) return
+    const fog = state.scene.fog as Fog | null
+    // The fog's share counts its distance as one gibson would (lib/starMark.ts), times what is left of its day.
+    const near = fog && 'far' in fog ? starShareAt(state.camera.position.distanceTo(g.position), scaleExp, fog.near, fog.far) : 1
+    const k = near * skullShare(foundAt)
+    g.userData.skullShare = k
+    g.visible = k > 0
+    const now = starShownNext(shown.current, k)
+    if (shown.current !== now) {
+      shown.current = now
+      onShown(now)
+    }
+    if (k <= 0) return
+    const t = state.clock.elapsedTime
+    // A hologram's unsteadiness: a slow breath and, now and then, a brief dip.
+    const flicker = still ? 1 : 0.88 + 0.12 * Math.sin(t * 1.3) - (Math.sin(t * 7.1) > 0.985 ? 0.25 : 0)
+    if (fill.current) fill.current.opacity = FILL_OPACITY * k * flicker
+    if (edge.current) edge.current.opacity = EDGE_OPACITY * k * flicker
+    if (glow.current) glow.current.opacity = GLOW_OPACITY * k
+    if (geo.scan && !still) geo.scan.offset.y = (t * 0.25) % 1
+  })
+
+  return (
+    <group ref={group} position={at} userData-skullMark>
+      <Billboard>
+        <group scale={side}>
+          {geo.glow && (
+            <mesh scale={GLOW} renderOrder={1}>
+              <planeGeometry args={[1, 1]} />
+              <meshBasicMaterial ref={glow} map={geo.glow} transparent opacity={GLOW_OPACITY} depthWrite={false} toneMapped={false} {...ADDITIVE_OFF_FACES} />
+            </mesh>
+          )}
+          <mesh geometry={geo.fill} renderOrder={2}>
+            <meshBasicMaterial ref={fill} color={SKULL_LIGHT} map={geo.scan} transparent opacity={FILL_OPACITY} depthWrite={false} toneMapped={false} />
+          </mesh>
+          <lineSegments geometry={geo.edge} renderOrder={3}>
+            <lineBasicMaterial ref={edge} color={SKULL_LIGHT} transparent opacity={EDGE_OPACITY} depthWrite={false} toneMapped={false} />
+          </lineSegments>
+        </group>
+      </Billboard>
+    </group>
+  )
+}
+
+function SkullPlace({ skull, at, scaleExp, still }: { skull: ChainSkull; at: [number, number, number]; scaleExp: number; still: boolean }): JSX.Element {
+  const [shown, setShown] = useState(false)
+  const side = skullSide(scaleExp)
+  return (
+    <group>
+      <SkullMark at={at} scaleExp={scaleExp} foundAt={skull.at} still={still} onShown={setShown} />
+      {shown && <TapTarget px={TAP_PX} side={side} minVisible at={at} onTap={() => openSkull(skull.spawnId)} />}
+    </group>
+  )
+}
+
+/** The skulls to draw: in the plane looked at, not muted, still within their day, and within reach. */
+export function placedSkulls(
+  skulls: Record<string, ChainSkull>, origin: Parameters<typeof itemCentre>[1], plane: Plane, scaleExp: number, axes: ViewAxes, reach: number,
+  muted: ReadonlySet<string>, now: number = Date.now(),
+): Array<{ skull: ChainSkull; at: [number, number, number] }> {
+  const out: Array<{ skull: ChainSkull; at: [number, number, number] }> = []
+  for (const skull of Object.values(skulls)) {
+    if (skull.plane !== plane || muted.has(skull.pubkey) || skullShare(skull.at, now) <= 0) continue
+    const at = itemCentre(skull.position, origin, scaleExp, axes)
+    if (Math.hypot(...at) > reach) continue
+    // Hovering over where they stood, as a hologram over its spot.
+    at[1] += SKULL_LIFT_GIBSONS / 2 ** scaleExp
+    out.push({ skull, at })
+  }
+  return out
+}
+
+export function SkullMarks({ axes }: { axes: ViewAxes }): JSX.Element | null {
+  const skulls = useChainSkulls((s) => s.skulls)
+  const anchor = useCyberspace((s) => s.anchor)
+  const anchorPlane = useCyberspace((s) => s.anchorPlane)
+  const scaleExp = useCyberspace((s) => s.scaleExp)
+  const muted = useMutes((s) => s.muted.pubkeys)
+  const still = useReducedMotion()
+  const reach = useDrawReach((s) => Math.max(SKULL_REACH, s.reach))
+  // Read again every few minutes, so one whose day is up is let go.
+  const [tick, setTick] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => setTick((n) => n + 1), 5 * 60 * 1000)
+    return () => clearInterval(t)
+  }, [])
+  const placed = useMemo(
+    () => placedSkulls(skulls, alignedOrigin(anchor, scaleExp), anchorPlane, scaleExp, axes, reach, muted),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [skulls, anchor, anchorPlane, scaleExp, axes, reach, muted, tick],
+  )
+  if (placed.length === 0) return null
+  return <>{placed.map(({ skull, at }) => <SkullPlace key={skull.spawnId} skull={skull} at={at} scaleExp={scaleExp} still={still} />)}</>
+}

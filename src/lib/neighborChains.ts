@@ -60,7 +60,14 @@ export interface ChainVerdict {
   stand: Placed
   /** The action is at or after where the chain stops (its first break, or a proof the relay's rules reject), and `stand` is where it froze. */
   frozen: boolean
+  /** Why a frozen chain stopped, in a player's terms (lib/chainSkulls.ts skullWhyWords): moved from two places at once, a move whose proof does not hold, or a step that does not follow from the one before. */
+  why?: BreakWhy
+  /** Where it broke, when that is not `stand`: a fork's last step before it parts (`stand` is then its spawn). */
+  brokeAt?: Placed
 }
+
+/** Why a chain stopped: a fork, a proof that does not hold (its work, or a form the relay's rules reject), or a step that does not follow. */
+export type BreakWhy = 'fork' | 'proof' | 'step'
 
 /** How many people's chains and verdicts are kept: the most recently seen. */
 export const NEIGHBORS_KEPT = 200
@@ -137,7 +144,10 @@ export async function readChain(pubkey: string, actionId: string, onProofBreak?:
     const ev = events.find((e) => e.id === actionId)
     if (!chain[0]?.fork || !ev || actionLink(ev)?.genesisId !== chain[0].id) return null
     const home = chain[0]
-    const v: ChainVerdict = { actionId, spawnId: home.id, stand: { coordHex: home.coordHex, position: home.position, plane: home.plane, sector: home.sector }, frozen: true }
+    // The walk stops where the chain parts: its last row is the last step both branches share, drawn at the spawn like
+    // every row of a dead chain, so where it claimed to be is its `declared` place.
+    const shared = chain[chain.length - 1]
+    const v: ChainVerdict = { actionId, spawnId: home.id, stand: placeOf(home), frozen: true, why: 'fork', brokeAt: shared.declared ?? placeOf(shared) }
     keep(verdicts, pubkey, v)
     return v
   }
@@ -155,12 +165,14 @@ export async function readChain(pubkey: string, actionId: string, onProofBreak?:
     stand: placeOf(shown),
     frozen: at >= end,
   }
+  // A proof the relay's rules reject is a proof that does not hold; its chain rule and every structural break are a step that does not follow.
+  if (v.frozen) v.why = stop && at >= stop.index && stop.rule !== 'chain-rule' ? 'proof' : 'step'
   if (!v.frozen) {
     // A step whose work was already found to fail, at or before this action: frozen at the step before it.
     const failed = proofFailureOf(pubkey, v.spawnId)
     const k = failed ? chain.findIndex((a) => a.id === failed) : -1
     if (k > 0 && k <= at) {
-      const broken: ChainVerdict = { ...v, stand: placeOf(chain[k - 1]), frozen: true }
+      const broken: ChainVerdict = { ...v, stand: placeOf(chain[k - 1]), frozen: true, why: 'proof' }
       keep(verdicts, pubkey, broken)
       return broken
     }
@@ -198,8 +210,8 @@ async function checkProofs(pubkey: string, v: ChainVerdict, chain: ActionEvent[]
   if (k < 1) return
   const stand = placeOf(chain[k - 1])
   const cached = verdicts.get(pubkey)
-  if (cached && cached.spawnId === v.spawnId) verdicts.set(pubkey, { ...cached, stand, frozen: true })
-  onProofBreak({ ...v, stand, frozen: true })
+  if (cached && cached.spawnId === v.spawnId) verdicts.set(pubkey, { ...cached, stand, frozen: true, why: 'proof' })
+  onProofBreak({ ...v, stand, frozen: true, why: 'proof' })
 }
 
 /**

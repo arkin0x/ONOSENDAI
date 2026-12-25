@@ -24322,3 +24322,10 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   .vpads .mpad__key { right: 4px; top: 3px; }
   .vpads .vpad--sharp .mpad__key { right: 3px; top: 2px; font-size: 8px; }
 }
+
+/* A skull's card (hud/SkullCard.tsx): the sprite card's frame, its glyph in the skull's light. */
+.skullcard__glyph { flex: 0 0 auto; color: var(--sprite); filter: drop-shadow(0 0 6px color-mix(in srgb, var(--sprite) 60%, transparent)); }
+/* Your own skull's line on the broken chain notice, with its VIEW beside it. */
+.skullline { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.skullline > span { flex: 1 1 14em; min-width: 0; }
+.skullline .tag { display: inline-flex; align-items: center; gap: 5px; }

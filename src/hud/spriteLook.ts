@@ -8,7 +8,7 @@
 
 import type { SpriteSide } from '../lib/sprites/constants'
 import { spriteColour } from '../scene/sprites/spriteLights'
-import { stirColourOf } from '../lib/sprites/stirring'
+import { STIR_COLOURS, stirColourById, stirColourOf } from '../lib/sprites/stirring'
 
 const SIDE: Record<SpriteSide, -1 | 0 | 1> = { pale: 0, blue: -1, red: 1 }
 
@@ -25,6 +25,20 @@ export function spriteCss(side: SpriteSide, hardness: number, hue: number): stri
 export function stirCss(byte: number): string {
   const [r, g, b] = stirColourOf(byte).rgb
   return `rgb(${srgb(r)}, ${srgb(g)}, ${srgb(b)})`
+}
+
+const RAREST = Math.min(...STIR_COLOURS.map((c) => c.share))
+
+/**
+ * A Stirring's colour and how common it is, as its card says it, from the real odds (STIR_COLOURS's shares of 256):
+ * "White · the most common", "Blue · uncommon, about 1 in 4".
+ */
+export function stirColourWords(id: string): string {
+  const c = stirColourById(id)
+  if (c.share >= 128) return `${c.name} · the most common`
+  const n = Math.round(256 / c.share)
+  const word = c.share === RAREST ? 'the rarest' : c.share >= 64 ? 'uncommon' : c.share >= 16 ? 'rare' : 'very rare'
+  return `${c.name} · ${word}, about 1 in ${n}`
 }
 
 /** A sprite's CSS colour: a Stirring's its own, any other its side's. */

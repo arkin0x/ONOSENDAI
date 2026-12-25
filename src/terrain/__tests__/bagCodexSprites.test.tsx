@@ -47,6 +47,10 @@ import { loadSprites, noteSpritesSeen, resetSpriteWatchForTest, setSpriteWatchBl
 import { useCyberspace } from '../../store/useCyberspace'
 import { BagCodex, resetCodexSection } from '../BagCodex'
 import { CodexSprites } from '../BagCodexSprites'
+import { TRAIL_SEEN_ID } from '../../lib/sprites/constants'
+import { trailSpecimenOf } from '../../lib/sprites/trailFollower'
+import { stirCss } from '../../hud/spriteLook'
+import { noteStirColour, rarestStirColour, resetStirColours } from '../../store/stirColours'
 
 const ME = useCyberspace.getInitialState().identity.pubkey
 const T0 = 1791502849000
@@ -247,6 +251,43 @@ describe('WATCH on the card', () => {
     await m.press('UNWATCH')
     expect(spritesFor(ME).watched).toEqual({})
     expect(m.buttons('UNWATCH').length).toBe(0)
+    await m.unmount()
+  })
+})
+
+describe('the CODEX\'s Stirring', () => {
+  const artColour = (m: Mounted): string | undefined => {
+    const tile = tiles(m).find((t) => textOf(t).startsWith('Stirring'))!
+    const all: Host[] = []
+    const walk = (h: Host): void => { all.push(h); for (const c of (h.children ?? []) as Host[]) if (c && typeof c === 'object') walk(c) }
+    walk(tile)
+    return all.find((h) => cls(h).startsWith('codex-art codex-art--sprite'))?.props['data-colour'] as string | undefined
+  }
+
+  it('is drawn in the rarest colour you have seen one in, white when none, and its card says that colour', async () => {
+    resetStirColours()
+    noteSpritesSeen([TRAIL_SEEN_ID])
+    const m = await mount(createElement(CodexSprites))
+    await settled()
+    expect(artColour(m)).toBe(stirCss(trailSpecimenOf('white').digest[30]))
+    noteStirColour(ME, 'cyan')
+    await settled()
+    expect(artColour(m)).toBe(stirCss(trailSpecimenOf('cyan').digest[30]))
+    noteStirColour(ME, 'gold')
+    noteStirColour(ME, 'violet')
+    await settled()
+    expect(artColour(m)).toBe(stirCss(trailSpecimenOf('gold').digest[30]))
+    // Kept on this device, for this identity only.
+    resetStirColours()
+    expect(rarestStirColour(ME)).toBe('gold')
+    expect(rarestStirColour('c'.repeat(64))).toBe('white')
+    // Its card, opened from here: the same colour.
+    const c = await mount(createElement(SpriteModal))
+    openSpriteCard(TRAIL_SEEN_ID)
+    await settled()
+    const row = c.all().find((h) => h.type === 'div' && textOf(h).startsWith('Color'))!
+    expect(textOf(row)).toBe('ColorGold · very rare, about 1 in 26')
+    await c.unmount()
     await m.unmount()
   })
 })

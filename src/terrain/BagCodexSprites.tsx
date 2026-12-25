@@ -31,6 +31,10 @@ import { dateWords } from '../hud/MiningPanel'
 import { KindSilhouette, SpriteArt } from '../hud/SpriteArt'
 import { distanceWords, sinceWords, travelWords } from '../hud/spriteLook'
 import { openSpriteCard } from '../hud/spriteOffer'
+import { TRAIL_SEEN_ID } from '../lib/sprites/constants'
+import { stirColourOf } from '../lib/sprites/stirring'
+import { trailSpecimenOf } from '../lib/sprites/trailFollower'
+import { rarestStirColour, useStirColours } from '../store/stirColours'
 
 /** The first letter a capital: a row's value begins its line. */
 const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
@@ -162,12 +166,23 @@ function KindTileView({ tile }: { tile: KindTile }): JSX.Element {
   return (
     <li className="codex__tile codex__tile--kind">
       <button type="button" className="codex__hit" onClick={(ev) => { ev?.currentTarget?.blur?.(); openSpriteCard(id) }}>
-        <SpriteArt sprite={tile.sprite} />
+        <TileArt sprite={tile.sprite} />
         <span className="codex__name">{tile.kind.name}</span>
         <span className="codex__first">{tile.first === null ? '' : dateWords(tile.first) ?? ''}</span>
       </button>
     </li>
   )
+}
+
+/**
+ * A tile's picture. The Stirring's is the kind's (they have no ids), drawn in the rarest colour you have seen one in,
+ * white when none (store/stirColours.ts).
+ */
+function TileArt({ sprite, watched = false }: { sprite: Parameters<typeof SpriteArt>[0]['sprite']; watched?: boolean }): JSX.Element {
+  const owner = useCyberspace((c) => c.identity.pubkey)
+  useStirColours((c) => c.version)
+  const s = sprite.kind === 'trail' && sprite.id === TRAIL_SEEN_ID ? trailSpecimenOf(rarestStirColour(owner)) : sprite
+  return <SpriteArt key={s.kind === 'trail' ? stirColourOf(s.digest[30]).id : s.id} sprite={s} watched={watched} />
 }
 
 /** Drawn again only when what it shows changed. */
@@ -177,7 +192,7 @@ function SpriteTileOf({ tile }: { tile: SpriteTile }): JSX.Element {
   return (
     <li className={`codex__tile${tile.watched ? ' is-pinned' : ''}${tile.gone ? ' is-gone' : ''}`}>
       <button type="button" className="codex__hit" onClick={(ev) => { ev?.currentTarget?.blur?.(); openSpriteCard(tile.id) }}>
-        <SpriteArt sprite={tile.sprite} watched={tile.watched} />
+        <TileArt sprite={tile.sprite} watched={tile.watched} />
         <span className="codex__name">{tile.name}</span>
         <span className="codex__first">{dateWords(tile.first) ?? ''}</span>
       </button>

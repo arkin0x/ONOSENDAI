@@ -29,7 +29,7 @@ import { create } from 'zustand'
 import { ArrowLeftRight, Eraser, LogOut } from 'lucide-react'
 import { useTerrain } from '../store/useTerrain'
 import { QUARRY_NAME, QUARRY_PLUS_NAME } from '../lib/blueprint/gameCard'
-import { QUARRY_PLUS_ID, aurorasHeld, chargesOf, isAurora, isCompiler, isPod, isQuarry, isShip, missilesHeld, shipsHeld } from '../lib/terrain/terrainDb'
+import { QUARRY_PLUS_ID, aurorasHeld, chargesOf, isAurora, isCompiler, isPod, isQuarry, isShip, missilesHeld, shipsHeld, voidsirensHeld } from '../lib/terrain/terrainDb'
 import { shipByItem } from '../lib/ships/shipDef'
 import { toggleShip, useShip } from '../store/useShip'
 import { playVoidsiren } from '../store/useVoidsiren'
@@ -161,9 +161,9 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
   const thing = e ? resolveHeld(e) : null
   const plus = id === QUARRY_PLUS_ID
   const charges = plus ? QUARRY_PLUS_NAME : QUARRY_NAME
-  // A ship's slot says how many of it are yours, from two on.
+  // A ship's slot says how many of it are yours, from two on; so does the Voidsiren's (owner, 2026-12-25).
   const ship = shipByItem(id)
-  const fleet = ship ? shipsHeld(inv, ship.id) : 0
+  const fleet = ship ? shipsHeld(inv, ship.id) : isVoidsiren(id) ? voidsirensHeld(inv) : 0
   // Blocks place and tools work in first person only: in VIEW their slots are greyed with the slash, in place. While the
   // placing cards are up, in GO as in VIEW, anything but a shard is (tapSlot).
   const placing = usePlacingOverBar()
@@ -180,7 +180,7 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
     : isQuarry(id) ? `${charges}, ${left} left, slot ${i + 1}`
     : isPod(id) ? `The Swarm Pod, ${left} missiles, slot ${i + 1}`
     : aurora ? `The Aurora, ${left} free, slot ${i + 1}`
-    : isVoidsiren(id) ? `${VOIDSIREN_NAME}, slot ${i + 1}`
+    : isVoidsiren(id) ? `${VOIDSIREN_NAME}${fleet > 1 ? `, ${fleet} of them` : ''}, slot ${i + 1}`
     : flareBlock !== null ? `${flareName}, ${left === 0 ? 'lit' : `${left} free`}, slot ${i + 1}`
       : id ? `${blockName(id)}, ${n} carried, slot ${i + 1}`
         : thing ? `${thing.name}, slot ${i + 1}` : `Empty slot ${i + 1}: open the bag to equip something`

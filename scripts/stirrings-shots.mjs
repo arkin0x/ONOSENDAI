@@ -79,13 +79,14 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
         const g = Math.floor(o.at * (f.stir.ticks - 1))
         // A new id each time: the field keeps a sprite's cells by its id, as one hop's follower is always the same.
         f = { ...f, id: `${f.id}#${++S.made}`, stir: { ...f.stir, phaseMs: g * f.stir.tickMs - S.wall + Math.round(f.stir.tickMs * 0.55) } }
-        // The leg's middle at (px, py), `ahead` cells out: the field's own cells, then whole gibsons from the view's corner.
+        // The leg's middle (or `anchor` of it) at (px, py), `ahead` cells out: the field's own cells, then whole gibsons from the view's corner.
         const x = (o.px / fpx) * o.ahead, y = (-o.py / fpx) * o.ahead
         const w = [0, 1, 2].map((q) => m[12 + q] + m[q] * x + m[4 + q] * y - m[8 + q] * o.ahead)
         const l = [0, 1, 2].map((r) => inv[r] * w[0] + inv[4 + r] * w[1] + inv[8 + r] * w[2] + inv[12 + r])
         const off = [0, 0, 0]
         views.forEach((a, j) => { off[A[a.axis]] = Math.round(l[j] * a.dir) })
-        for (let q = 0; q < 3; q++) off[q] -= Math.round(vec[q] / 2)
+        // `anchor`: the share of the leg placed there (half, its middle, unless asked).
+        for (let q = 0; q < 3; q++) off[q] -= Math.round(vec[q] * (o.anchor ?? 0.5))
         return { f, off }
       })
       frame.sprites = S.list.map((e) => e.f)
@@ -140,12 +141,13 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
   for (let k = 0; k < 10; k++) { await at(k * 50); await page.waitForTimeout(350); await shot(`fade-${String(k).padStart(2, '0')}`, clip) }
   for (let k = 0; k < 8; k++) { await at(k * 400); await page.waitForTimeout(350); await shot(`crawl-${String(k).padStart(2, '0')}`, clip) }
   // The same strips with prefers-reduced-motion: the Stirring holds still and lit, nothing coming or going.
-  // Placed with its head where it holds (the busy end of its leg), so it stays in the strip.
-  await page.evaluate(([sx, sy]) => window.__stir.set([{ colour: 'cyan', ahead: 18, px: sx, py: sy, len: 40, at: 1, rise: 0.05 }]), [sx, sy])
+  // Placed with the busy end of its leg (where it holds) in the strip.
+  await page.evaluate(([sx, sy]) => window.__stir.set([{ colour: 'cyan', ahead: 18, px: sx, py: sy, len: 40, at: 1, rise: 0.05, anchor: 1 }]), [sx, sy])
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.waitForTimeout(2000)
   for (let k = 0; k < 10; k++) { await at(k * 50); await page.waitForTimeout(350); await shot(`reduced-fade-${String(k).padStart(2, '0')}`, clip) }
   for (let k = 0; k < 8; k++) { await at(k * 400); await page.waitForTimeout(350); await shot(`reduced-crawl-${String(k).padStart(2, '0')}`, clip) }
+  await shot('reduced')
   const held = await stats()
   console.log(s, 'reduced', JSON.stringify(held))
   if (!held || held.lights < 3) { wrong++; console.log(s, 'WRONG: no Stirring held under reduced motion') }

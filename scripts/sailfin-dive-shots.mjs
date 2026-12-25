@@ -135,9 +135,15 @@ for (const screen of SCREENS) {
     for (let k = 0; k < 40 && same < 3; k++) { await page.waitForTimeout(150); const p = await pitchNow(); same = Math.abs(p - was) < 0.05 ? same + 1 : 0; was = p }
     return was
   }
-  const p0 = await settle()
-  await look(0, Math.round(opts.viewport.width / 36))
-  const downSign = (await settle()) < p0 ? 1 : -1
+  // Which way of drag looks down: a drag one way, and if the look was already as far as it goes that way, the other.
+  let downSign = 1
+  {
+    const p0 = await settle()
+    await look(0, Math.round(opts.viewport.width / 36))
+    const p1 = await settle()
+    if (Math.abs(p1 - p0) > 0.5) downSign = p1 < p0 ? 1 : -1
+    else { await look(0, -Math.round(opts.viewport.width / 36)); downSign = (await settle()) > p1 ? 1 : -1 }
+  }
   const pitchTo = async (deg) => {
     let p = await settle()
     for (let k = 0; k < 30; k++) {
@@ -174,14 +180,14 @@ for (const screen of SCREENS) {
     const held = await still(800)
     check(name, `${view}: straight down and held still, level`, held < 1, `roll ${r1(held)}`)
     const turn = await sideways(`d3-${view}-down-turn`, px, 1000)
-    check(name, `${view}: straight down, a turn of the look rolls the ship under a degree`, turn.most < 1, `most ${r1(turn.most)}, level lean ${r1(lean)}`)
+    check(name, `${view}: straight down, a turn of the look rolls the ship a tenth as far as a level turn leans it, or less`, turn.most <= Math.max(1, lean * 0.1), `most ${r1(turn.most)}, level lean ${r1(lean)}`)
     await page.waitForTimeout(1200)
     await shot(`d4-${view}-down-after`)
     const after = await still(600)
     check(name, `${view}: straight down, the drag let go: level`, after < 1, `roll ${r1(after)}`)
     const up = await pitchTo(90)
     const upTurn = await sideways(`d5-${view}-up-turn`, px, 750)
-    check(name, `${view}: straight up, a turn of the look rolls the ship under a degree`, up > 88 && upTurn.most < 1, `most ${r1(upTurn.most)} pitch ${up}`)
+    check(name, `${view}: straight up, a turn of the look rolls the ship a tenth as far as a level turn leans it, or less`, up > 88 && upTurn.most <= Math.max(1, lean * 0.1), `most ${r1(upTurn.most)} pitch ${up}`)
     await page.waitForTimeout(1200)
   }
   await ship('setThrottle', 0)

@@ -28,7 +28,7 @@ import type { SpritesRequest, SpritesResponse, TravellersRequest, TravellersResp
 import type { Traveller } from './traveller'
 import { TravellerEngine } from './travellerEngine'
 import { LandfallPlaces, newestLandfall, swarmOf, type Swarm } from './landfallSwarm'
-import { wallDwellersNear, wallTargetAt, type WallDweller } from './wallDweller'
+import { wallDwellerOf, wallPatchesNear, wallTargetAt, type WallDweller } from './wallDweller'
 import { landfallXyzApprox } from '../hyperspace/landfall'
 
 /** The block data sprites read: the clock height (DECK-0008 §4.1) and verified header times and hashes. */
@@ -163,6 +163,7 @@ export class SpriteEngine {
   private wallsKey = ''
   private shownWalls: readonly WallDweller[] = NO_WALLS
   private wallT = new Map<string, Units>()
+  private wallRolls = new Map<string, WallDweller | null>()
 
   /**
    * One request at the worker at a time: its region set (the key string itself), lowest height and clock. A request
@@ -367,11 +368,22 @@ export class SpriteEngine {
     const at = this.at
     if (!at) return
     const c = { x: at.x - (at.x % WALL_STEP), y: at.y - (at.y % WALL_STEP), z: at.z - (at.z % WALL_STEP) }
-    const key = `${this.plane}|${c.x},${c.y},${c.z}|${Math.ceil(this.width)}`
+    const key = `${this.plane}|${c.x},${c.y},${c.z}`
     if (key === this.wallsKey) return
     this.wallsKey = key
     const half = WALL_STEP / 2n
-    this.walls = wallDwellersNear({ x: c.x + half, y: c.y + half, z: c.z + half }, this.plane, WALL_SIGHT + Number(half) + Math.ceil(this.width / 2))
+    // Only those within sight of somewhere in the cube (sight.ts), whatever the view's width: a few hundred squares
+    // to roll, so a zoomed-out view costs no more than a near one.
+    // Each square's roll is kept, so a move to the next cube rolls only the squares it newly reaches.
+    if (this.wallRolls.size > 8192) this.wallRolls.clear()
+    const found: WallDweller[] = []
+    for (const [axis, bx, by, bz] of wallPatchesNear({ x: c.x + half, y: c.y + half, z: c.z + half }, WALL_SIGHT + Number(half))) {
+      const key = `${this.plane}|${axis}|${bx},${by},${bz}`
+      let w = this.wallRolls.get(key)
+      if (w === undefined) { w = wallDwellerOf(axis, bx, by, bz, this.plane); this.wallRolls.set(key, w) }
+      if (w) found.push(w)
+    }
+    this.walls = found
     if (this.wallT.size > 256) this.wallT.clear()
   }
 

@@ -115,6 +115,15 @@ describe('a wall dweller', () => {
     expect(d.ground.oneIn).toBe(2 ** W_ODDS_SHIFT)
   })
 
+  it('a zoomed-out view rolls no more squares than a near one', () => {
+    const p = V.sprites[1].positions[1]
+    const engine = new SpriteEngine(fixtureBlocks(970600))
+    engine.setView({ at: { x: s.bx, y: s.by + 64n, z: s.bz + 64n }, plane: 0, width: viewWidth(24) })
+    const f = engine.frame(p.t_ms)
+    expect(f.sprites.slice(0, f.count).some((x) => x.id === s.id)).toBe(true)
+    expect(wallPatchesNear({ x: 0n, y: 0n, z: 0n }, 256 + 32).length).toBeLessThan(1000)
+  })
+
   it('about one patch in 2^W_ODDS_SHIFT holds one', () => {
     const near = wallDwellersNear({ x: 1n << 30n, y: 1n << 30n, z: 1n << 30n }, 0, 2048, flat)
     const patches = wallPatchesNear({ x: 1n << 30n, y: 1n << 30n, z: 1n << 30n }, 2048).length

@@ -224,7 +224,7 @@ const isMissing = (v: unknown): v is Missing => typeof v === 'object' && v !== n
 
 const dist = (a: ArrayLike<number>, b: ArrayLike<number>): number => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])
 
-function targetOf(s: Sprite, h: number, ctx: PathCtx): Units | Missing {
+export function targetOf(s: Sprite, h: number, ctx: PathCtx): Units | Missing {
   const x = ctx.hash(h)
   if (x === undefined) return { missing: h }
   return ctx.target ? ctx.target(s, h, x) : targetAt(s, h, x, ctx.k ?? kAt)
@@ -253,7 +253,7 @@ export function turnFrom(s: Pick<Sprite, 'kind'>, h: number, ctx: PathCtx): numb
 }
 
 /** The turn before the turn `v`: the block under the run of equal times that ends at `v`. Null below the reader's first window. */
-function turnBefore(s: Pick<Sprite, 'kind'>, v: number, ctx: PathCtx): number | null | Missing {
+export function turnBefore(s: Pick<Sprite, 'kind'>, v: number, ctx: PathCtx): number | null | Missing {
   const m = timeAt(s, v, ctx)
   const lowest = clockOf(s, ctx.mtp).lowest
   if (isMissing(m)) return m

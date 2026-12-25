@@ -172,7 +172,8 @@ export function spriteRangeWords(n: number): string {
 /** The ground a habitat hardness is (§3.4): ordinary, or a nebula's tier. */
 export const spriteGroundName = (hardness: number): string => GROUND_NAME[Math.min(8, Math.max(0, hardness))]
 
-const gibsonOf = (s: Pick<Sprite, 'bx' | 'by' | 'bz'>, u: ArrayLike<number>): Position => ({
+/** A point of a sprite's (sprite units from its home's base) as the gibson it is in. */
+export const gibsonOf = (s: Pick<Sprite, 'bx' | 'by' | 'bz'>, u: ArrayLike<number>): Position => ({
   x: s.bx + BigInt(Math.floor(u[0] / 65536)),
   y: s.by + BigInt(Math.floor(u[1] / 65536)),
   z: s.bz + BigInt(Math.floor(u[2] / 65536)),

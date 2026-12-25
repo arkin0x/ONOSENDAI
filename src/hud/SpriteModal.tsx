@@ -20,6 +20,10 @@
  * readout's place is kept whether or not it is watched, so WATCH moves
  * nothing. Watched sprites are listed in the CODEX, under SPRITES.
  *
+ * VIEW SPRITE keeps the view on the sprite as it goes, and ROUTE zooms out until its whole route and where it is now
+ * fit the screen, the route traced (owner, 2026-12-25; store/spriteFollow.ts). Both follow it until you take the view
+ * somewhere else.
+ *
  * A TRAVELLER (DECK-0011 §3.8) has its home somewhere it seldom is: VIEW SPRITE goes to where it is as the button is
  * pressed, and how it is made is told in its own words. A sprite that is GONE (§4.3, lib/sprites/gone.ts) has a card
  * too, from the CODEX: what it was, how far it had got, and UNWATCH, the one way its entry ever goes.
@@ -31,7 +35,7 @@
 
 import { formatDistance } from 'sno-core/scale'
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
-import { Binoculars, ChevronRight, Eye } from 'lucide-react'
+import { Binoculars, ChevronRight, Eye, Route } from 'lucide-react'
 import { useEscape } from '../hooks/useEscape'
 import { spriteDetailNow, type SpriteDetail } from '../lib/sprites'
 import { CURRENTS, T_CLASS_MIN } from '../lib/sprites/constants'
@@ -45,6 +49,7 @@ import { goneSprite, type GoneSprite } from '../lib/sprites/gone'
 import { roomToWatch, type WatchMark } from '../lib/sprites/watch'
 import { dateWords } from './MiningPanel'
 import { firstSpriteTravel, showSpriteTravel, unwatchSprite, useSpriteTravel, useSpriteWatch, watchSprite, type SpriteTravel } from '../store/spriteWatch'
+import { endSpriteFollow, FOLLOW_STEP_MS, followSprite, showSpriteRoute } from '../store/spriteFollow'
 import { useCyberspace } from '../store/useCyberspace'
 import { useTerrain } from '../store/useTerrain'
 import { CopyValue } from './ui/CopyValue'
@@ -89,17 +94,29 @@ function oddsWords(d: SpriteDetail): string {
 /** Its kind in a line: its family, its class, and the name of that. */
 const kindWords = (name: string, cls: number, className: string): string => `${name}, class ${cls} ${className.toLowerCase()}`
 
-/** Look at a place of the sprite's, at the zoom its class is drawn at; the card closes, and the bag under it when it was opened from the CODEX. */
+/**
+ * Look at a place of the sprite's, at the zoom its class is drawn at; the card closes, and the bag under it when it was
+ * opened from the CODEX. The sprite itself is followed from there (store/spriteFollow.ts); its home stays put.
+ */
 function view(d: SpriteDetail, at: Position, home: boolean): void {
   if (useTerrain.getState().sheet) useTerrain.getState().setSheet(false)
-  useCyberspace.getState().viewAt(at, d.plane, `${d.name}${home ? ' home' : ''}`.toUpperCase(), spriteViewScale(d.cls))
+  endSpriteFollow()
+  const label = `${d.name}${home ? ' home' : ''}`.toUpperCase()
+  useCyberspace.getState().viewAt(at, d.plane, label, spriteViewScale(d.cls))
+  if (!home) followSprite(d.id, d.plane, label)
   closeSpriteCard()
 }
 
-/** How far ahead VIEW SPRITE aims, ms: a class 15 is 18 gibsons on each second, and leaves a phone's screen in about two. */
-const VIEW_AHEAD_MS = 2000
+/** ROUTE: the whole route on one screen, traced, the sprite followed; the card closes, and the bag under it. */
+function route(d: SpriteDetail): void {
+  if (useTerrain.getState().sheet) useTerrain.getState().setSheet(false)
+  if (showSpriteRoute(d.id, `${d.name} route`.toUpperCase())) closeSpriteCard()
+}
 
-/** Where VIEW SPRITE goes, pressed now: where the sprite will be as the view opens, so that it is just arriving there. */
+/** How far ahead VIEW SPRITE aims, ms: one step of the following, which keeps up from there. */
+const VIEW_AHEAD_MS = FOLLOW_STEP_MS
+
+/** Where VIEW SPRITE goes, pressed now: where the sprite will be as the view opens, the following taking it on from there. */
 export function viewSpriteAt(id: string, shown: Position, nowMs: number = Math.floor(worldNow() * 1000)): Position {
   return spriteDetailNow(id, null, nowMs + VIEW_AHEAD_MS)?.now?.at ?? spriteDetailNow(id, null, nowMs)?.now?.at ?? shown
 }
@@ -226,7 +243,7 @@ export function GoneSpriteCardView({ sprite: g, mark, onClose, onUnwatch }: { sp
   )
 }
 
-export function SpriteCardView({ detail: d, yourPlane, onClose, onView, watch }: { detail: SpriteDetail; yourPlane: 0 | 1; onClose: () => void; onView: (at: Position, home: boolean) => void; watch?: SpriteCardWatch }): JSX.Element {
+export function SpriteCardView({ detail: d, yourPlane, onClose, onView, onRoute, watch }: { detail: SpriteDetail; yourPlane: 0 | 1; onClose: () => void; onView: (at: Position, home: boolean) => void; onRoute?: () => void; watch?: SpriteCardWatch }): JSX.Element {
   const colour = spriteCss(d.side, d.ground.hardness, d.sprite.hue)
   return (
     <div className="modal modal--top" role="dialog" aria-modal="true" aria-label={`Sprite: ${d.name}`} onPointerDown={onClose}>
@@ -253,11 +270,12 @@ export function SpriteCardView({ detail: d, yourPlane, onClose, onView, watch }:
             <div><dt>Block</dt><dd>{d.now ? `${d.now.state === 'hold' ? 'Resting' : 'Gliding'}, following block ${num(d.now.block)}` : 'Not known yet'}</dd></div>
             <div><dt>Id</dt><dd><CopyValue className="spritecard__copy" value={d.id} shown={shortHex(d.id, 8, 10)} /></dd></div>
           </dl>
-          {/* Two answers, a pair of half-width buttons as every card's (owner taste, 2026-11-15). */}
+          {/* Pairs of half-width buttons, as every card's (owner taste, 2026-11-15): the two VIEWs, then ROUTE and WATCH. */}
           <div className="spritecard__acts">
             <button type="button" className="spritecard__view chamfered" onClick={() => onView(d.homePoint, true)}><Eye size={13} strokeWidth={2.25} aria-hidden />VIEW HOME</button>
             <button type="button" className="spritecard__view chamfered" disabled={!d.now || d.now.outside} onClick={() => { if (d.now) onView(d.now.at, false) }}><Eye size={13} strokeWidth={2.25} aria-hidden />VIEW SPRITE</button>
-            {/* WATCH, and beside it what watching shows: its place is kept either way, so nothing moves. */}
+            <button type="button" className="spritecard__view spritecard__route chamfered" disabled={!onRoute || !d.now || d.now.outside} onClick={onRoute}><Route size={13} strokeWidth={2.25} aria-hidden />ROUTE</button>
+            {/* WATCH, and under it what watching shows: its place is kept either way, so nothing moves. */}
             {watch && (
               <>
                 <button type="button" className={`spritecard__view spritecard__watch chamfered${watch.on ? ' is-on' : ''}`} aria-pressed={watch.on} disabled={!watch.on && !watch.room} onClick={watch.toggle}>
@@ -318,7 +336,7 @@ function SpriteCard({ id }: { id: string }): JSX.Element | null {
     room,
     toggle: () => { if (mark) unwatchSprite(id); else watchSprite(id, detail.now ? { block: detail.now.block, units: detail.now.units } : null) },
   }
-  return <SpriteCardView detail={detail} yourPlane={plane} onClose={closeSpriteCard} onView={(at, home) => view(detail, home ? at : viewSpriteAt(id, at), home)} watch={watch} />
+  return <SpriteCardView detail={detail} yourPlane={plane} onClose={closeSpriteCard} onView={(at, home) => view(detail, home ? at : viewSpriteAt(id, at), home)} onRoute={() => route(detail)} watch={watch} />
 }
 
 export function SpriteModal(): JSX.Element | null {

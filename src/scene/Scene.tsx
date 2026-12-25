@@ -117,6 +117,7 @@ import { DOT_LOOK } from './dotLooks'
 import { TerrainNebula } from './TerrainNebula'
 import { Sprites } from './Sprites'
 import { SpriteTrails } from './SpriteTrails'
+import { SpriteRoute } from './SpriteRoute'
 import { SecretRegions } from './SecretRegions'
 import { SpawnMarker } from './SpawnMarker'
 import { TutorialBoxMark, TutorialTarget } from './TutorialTarget'
@@ -240,6 +241,8 @@ function TerrainField({ axes, idle, dots, nebulas, sprites }: { axes: ViewAxes; 
       {sprites && <Sprites axes={axes} />}
       {/* Where each watched sprite has been since its WATCH (store/spriteWatch.ts): one faint line, with the sprites. */}
       {sprites && <SpriteTrails axes={axes} />}
+      {/* A sprite's route, from ROUTE on its card (store/spriteFollow.ts): traced, with where it is now marked. */}
+      {sprites && <SpriteRoute axes={axes} />}
     </>
   )
 }

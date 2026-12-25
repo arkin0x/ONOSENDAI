@@ -400,6 +400,21 @@ describe('the card', () => {
     await m.unmount()
   })
 
+  it('ROUTE beside the VIEWs: a press asks for the route; with nowhere known yet it waits as VIEW SPRITE does', async () => {
+    const d = spriteDetail(DRIFTER, you, ctx)!
+    const onRoute = vi.fn()
+    const m = await mount(createElement(SpriteCardView, { detail: d, yourPlane: 0, onClose: () => {}, onView: () => {}, onRoute }))
+    const route = m.buttons('ROUTE')
+    expect(route.map(textOf)).toEqual(['ROUTE'])
+    expect(route[0].props.disabled).toBe(false)
+    ;(route[0].props.onClick as () => void)()
+    expect(onRoute).toHaveBeenCalledTimes(1)
+    await m.unmount()
+    const unknown = await mount(createElement(SpriteCardView, { detail: spriteDetail(DRIFTER, you, { ...ctx, clock: null })!, yourPlane: 0, onClose: () => {}, onView: () => {}, onRoute }))
+    expect(unknown.buttons('ROUTE')[0].props.disabled).toBe(true)
+    await unknown.unmount()
+  })
+
   it('with no block known yet it says so in place, every row still there, and VIEW SPRITE waits', async () => {
     const d = spriteDetail(DRIFTER, you, { ...ctx, clock: null })!
     const m = await mount(createElement(SpriteCardView, { detail: d, yourPlane: 0, onClose: () => {}, onView: () => {} }))

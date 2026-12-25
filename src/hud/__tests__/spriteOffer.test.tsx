@@ -523,6 +523,10 @@ describe('the card', () => {
       await settled()
       expect(routeButton(m).props.disabled).toBe(true)
       expect(useSpriteCard.getState().id).toBe(TRAIL_SEEN_ID)
+      // Closed, the card stops asking: no check left running behind it.
+      closeSpriteCard()
+      await settled()
+      expect(vi.getTimerCount()).toBe(0)
     } finally {
       vi.useRealTimers()
       setTrailSource(null)

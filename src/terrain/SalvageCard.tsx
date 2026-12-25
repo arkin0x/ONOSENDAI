@@ -39,7 +39,7 @@ const many = (n: number): string => n.toLocaleString('en-US')
 export function nextRecipe(me: string): { word: string; have: number; of: number } | null {
   const held = (tier: SalvageTier): boolean => useBlueprints.getState().cards.some((c) => c.rowKey === `${me}/${SALVAGE_CARD_IDS[tier]}`)
   const p = salvageProgress(inventoryRecordFor(me))
-  if (!held(2)) return { word: 'Blocks salvaged', have: p.cells, of: CELLS_NEEDED }
+  if (!held(2)) return { word: 'Blocks picked up', have: p.cells, of: CELLS_NEEDED }
   if (!held(3)) return { word: 'Rooms salvaged in', have: p.rooms, of: ROOMS_NEEDED }
   return null
 }

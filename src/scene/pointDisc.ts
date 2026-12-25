@@ -61,7 +61,12 @@ const vertexShader = /* glsl */ `
   void main() {
     vColor = aColor;
     vStack = clamp(aStack, 1.0, 64.0);
-    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vec4 at = vec4(position, 1.0);
+    // Many of one object in one draw (scene/live/HeldThing.tsx).
+    #ifdef USE_INSTANCING
+      at = instanceMatrix * at;
+    #endif
+    vec4 mv = modelViewMatrix * at;
     // The name three's clipping chunk reads; with no planes it is unused.
     vec4 mvPosition = mv;
     #include <clipping_planes_vertex>

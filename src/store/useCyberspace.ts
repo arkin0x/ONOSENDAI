@@ -1294,7 +1294,8 @@ export interface CyberspaceState {
   /** Line up a plane for the next commit; the scene switches to it at once. */
   setPlane: (plane: Plane) => void
   applyProofMessage: (msg: ProofResponse) => void
-  setLive: (live: boolean) => void
+  /** `forNow`: the tour or the swarm test switches to LOCAL, and will switch back; no other window follows. */
+  setLive: (live: boolean, forNow?: boolean) => void
   /**
    * A deliberate request to publish the waiting chain now, while LIVE: the
    * same release the held-chain answer gives (release.ts `release`,
@@ -2498,9 +2499,18 @@ export function loadLive(pubkey: string, legacy = false): boolean {
   } catch { return true }
 }
 
-function saveLive(pubkey: string, live: boolean): void {
+/** LOCAL for as long as the tour or the swarm test lasts: a reload stays LOCAL, and it is nobody's choice. */
+const LOCAL_FOR_NOW = '-'
+
+/** Whether `pubkey` is LOCAL by the choice saved on this device, whichever window it was made in. The tour's LOCAL is no choice. */
+export function savedLocal(pubkey: string): boolean {
+  try { return localStorage.getItem(`${LIVE_KEY}:${pubkey}`) === '0' } catch { return false }
+}
+
+function saveLive(pubkey: string, live: boolean, forNow: boolean): void {
+  const v = live ? '1' : forNow ? LOCAL_FOR_NOW : '0'
   // The device-wide record too, which an older build in another tab reads.
-  try { localStorage.setItem(`${LIVE_KEY}:${pubkey}`, live ? '1' : '0'); localStorage.setItem(LIVE_KEY, live ? '1' : '0') } catch { /* private mode */ }
+  try { localStorage.setItem(`${LIVE_KEY}:${pubkey}`, v); localStorage.setItem(LIVE_KEY, v) } catch { /* private mode */ }
 }
 
 /** Seconds now, never earlier than the chain head, so the chain reads forward. */
@@ -8469,10 +8479,10 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
 
   clearForkNotice: () => set({ forkNotice: null }),
 
-  setLive: (live) => {
+  setLive: (live, forNow = false) => {
     flushPublishMarksNow()
     if (live === get().live) return
-    saveLive(get().identity.pubkey, live)
+    saveLive(get().identity.pubkey, live, forNow)
     if (!live) forgetOutbound(get().identity.pubkey)
     // Going Local stops the publisher, and with it every retry, so an event
     // left reading 'sending' or 'failed' would be describing something that
@@ -11283,4 +11293,14 @@ export function alignedOrigin(position: Position, scaleExp: number): Position {
     y: alignTo(position.y, scaleExp),
     z: alignTo(position.z, scaleExp),
   }
+}
+
+// LOCAL chosen in one window is LOCAL in every window of that identity, at once. LIVE is not: a window that was
+// made LOCAL stays so until its own switch or a reload, so nothing starts to go out in a window nobody is looking at.
+// Nor is the tour's LOCAL, which is only for the window it runs in (savedLocal).
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (e: StorageEvent) => {
+    const { identity, live, setLive } = useCyberspace.getState()
+    if (live && e.key === `${LIVE_KEY}:${identity.pubkey}` && savedLocal(identity.pubkey)) setLive(false)
+  })
 }

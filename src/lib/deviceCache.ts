@@ -62,6 +62,11 @@ export async function readCached(key: string): Promise<unknown> {
   }
 }
 
+/** The same, but rejecting when it cannot be read: for what must not take a store that would not open for an empty one. */
+export async function readCachedOrFail(key: string): Promise<unknown> {
+  return typeof indexedDB === 'undefined' ? undefined : getMeta(await db(), key)
+}
+
 /** Keep `value` under `key` in place of the last one. Resolves false when it could not be written. */
 export async function writeCached(key: string, value: unknown): Promise<boolean> {
   try {
@@ -72,6 +77,20 @@ export async function writeCached(key: string, value: unknown): Promise<boolean>
   } catch {
     return false
   }
+}
+
+/** Put what `change` makes of the record under `key` in its place, in one transaction, so no other tab's write is lost between; undefined leaves it. Rejects when it could not be done. */
+export async function changeCached(key: string, change: (kept: unknown) => unknown): Promise<void> {
+  if (typeof indexedDB === 'undefined') return
+  const d = await db()
+  await new Promise<void>((resolve, reject) => {
+    const tx = d.transaction(META_STORE, 'readwrite')
+    const os = tx.objectStore(META_STORE)
+    const get = os.get(key)
+    get.onsuccess = () => { const value = change((get.result as { value?: unknown } | undefined)?.value); if (value !== undefined) os.put({ key, value }) }
+    tx.oncomplete = () => resolve()
+    tx.onerror = tx.onabort = () => reject(tx.error)
+  })
 }
 
 /** Write `value` under `key` only where nothing is kept yet, in one transaction: 'wrote', 'kept' (a record was there), or 'failed'. */

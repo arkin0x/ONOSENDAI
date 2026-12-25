@@ -122,6 +122,7 @@ import { SpawnMarker } from './SpawnMarker'
 import { TutorialBoxMark, TutorialTarget } from './TutorialTarget'
 import { TargetAvatars } from './TargetAvatars'
 import { PresenceAvatars } from './PresenceAvatars'
+import { LiveCarried, LiveSelf, LiveStep } from './live/LiveScene'
 import { PortalMirrors } from './PortalMirrors'
 import { WorldShards } from './WorldShards'
 import { TerrainLayer } from './TerrainLayer'
@@ -350,6 +351,8 @@ export function World(): JSX.Element {
       <TutorialBoxMark axes={axes} />
       <TargetAvatars axes={axes} />
       <PresenceAvatars axes={axes} />
+      {/* What the people drawn live hold, and the ships they are in. */}
+      <LiveCarried />
       <WorldShards axes={axes} />
       {/* Portals: the live view through a window near you, the name as you come near, the ring where a portal lands you. */}
       <PortalMirrors axes={axes} />
@@ -1926,6 +1929,9 @@ export const Scene = memo(function Scene(): JSX.Element {
       <ambientLight intensity={0.8} />
       <directionalLight position={[10, 10, 10]} intensity={1.2} />
       <Rig />
+      {/* Live movement (store/liveState.ts): you, once the rig has placed your feet, and everybody else before they are drawn. */}
+      <LiveSelf />
+      <LiveStep />
       <HeadlampRig />
       <LensShift />
       {isPortraitBroadcast() ? <PortraitLens /> : <PortraitFovLens />}

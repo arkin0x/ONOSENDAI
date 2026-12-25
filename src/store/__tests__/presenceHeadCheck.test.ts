@@ -23,7 +23,7 @@ vi.mock('../../lib/chime', () => ({ chime: () => { chimes.n++ } }))
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { hopTemplate, positionHex, type NostrEvent } from '../../lib/events'
 import { headCheckDeps, resetHeadChecks, type HeadVerdict } from '../../lib/headCheck'
-import { countedPeople, usePresence } from '../usePresence'
+import { HEAD_FALLBACK_MS, HEAD_RETRY_MS, countedPeople, usePresence } from '../usePresence'
 import { useCyberspace } from '../useCyberspace'
 import { useChat } from '../useChat'
 
@@ -129,21 +129,6 @@ describe('drawing never waits, counting does', () => {
     expect(chimes.n).toBe(1)
   })
 
-  it("not known yet is not counted, and keeps waiting: the next action's pass is the arrival", async () => {
-    const sk = generateSecretKey()
-    const first = hopAt(here, 100, sk)
-    verdicts.set(first.id, 'unknown')
-    usePresence.getState().ingest(first)
-    await answer(first)
-    expect(counted()).toEqual([])
-    expect(chimes.n).toBe(0)
-    const next = hopAt({ ...here, x: here.x + 1n }, 200, sk)
-    usePresence.getState().ingest(next)
-    await answer(next)
-    expect(counted()).toEqual([getPublicKey(sk)])
-    expect(chimes.n).toBe(1)
-  })
-
   it('someone seen during the backfill is counted once checked, with no chime', async () => {
     usePresence.setState({ loading: true })
     const sk = generateSecretKey()
@@ -160,7 +145,6 @@ describe('drawing never waits, counting does', () => {
     const ev = hopAt(here, 100, sk)
     const pk = getPublicKey(sk)
     usePresence.setState({ people: { [pk]: { pubkey: pk, position: here, plane: 0, lastActive: 100, type: 'hop', checkedAt: 100, actionId: ev.id } } })
-    expect(counted()).toEqual([])
     usePresence.getState().ingest(ev)
     await answer(ev)
     expect(counted()).toEqual([pk])
@@ -175,5 +159,88 @@ describe('drawing never waits, counting does', () => {
     await answer(ev)
     expect(usePresence.getState().arrivals).toBe(0)
     expect(chimes.n).toBe(0)
+  })
+})
+
+describe('a check that cannot answer never leaves a real player uncounted', () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }) })
+
+  it('"not known yet" is asked again after a short wait, and a pass then counts them with the chime', async () => {
+    const sk = generateSecretKey()
+    const ev = hopAt(here, 100, sk)
+    verdicts.set(ev.id, 'unknown')
+    usePresence.getState().ingest(ev)
+    held.get(ev.id)!()
+    held.delete(ev.id)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(counted()).toEqual([])
+    expect(chimes.n).toBe(0)
+    verdicts.set(ev.id, 'pass')
+    await vi.advanceTimersByTimeAsync(HEAD_RETRY_MS[0])
+    expect(held.has(ev.id)).toBe(true)
+    held.get(ev.id)!()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(counted()).toEqual([getPublicKey(sk)])
+    expect(chimes.n).toBe(1)
+    // Settled: nothing more is asked, and the fallback does not announce them again.
+    held.clear()
+    await vi.advanceTimersByTimeAsync(HEAD_FALLBACK_MS + HEAD_RETRY_MS.reduce((a, b) => a + b, 0))
+    expect(held.size).toBe(0)
+    expect(chimes.n).toBe(1)
+    expect(usePresence.getState().arrivals).toBe(1)
+  })
+
+  it('a check that hangs counts them as before after HEAD_FALLBACK_MS, with the chime', async () => {
+    const sk = generateSecretKey()
+    usePresence.getState().ingest(hopAt(here, 100, sk))
+    await vi.advanceTimersByTimeAsync(HEAD_FALLBACK_MS - 1)
+    expect(counted()).toEqual([])
+    expect(chimes.n).toBe(0)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(usePresence.getState().people[getPublicKey(sk)]?.head).toBe('unknown')
+    expect(counted()).toEqual([getPublicKey(sk)])
+    expect(usePresence.getState().arrivals).toBe(1)
+    expect(chimes.n).toBe(1)
+  })
+
+  it('"not known yet" past the fallback counts them as before; a later answer that fails still takes them out of the count', async () => {
+    const sk = generateSecretKey()
+    const ev = hopAt(here, 100, sk)
+    verdicts.set(ev.id, 'unknown')
+    usePresence.getState().ingest(ev)
+    for (let t = 0; t < HEAD_FALLBACK_MS; t += 1000) {
+      held.get(ev.id)?.()
+      held.delete(ev.id)
+      await vi.advanceTimersByTimeAsync(1000)
+    }
+    expect(counted()).toEqual([getPublicKey(sk)])
+    expect(chimes.n).toBe(1)
+    verdicts.set(ev.id, 'broken')
+    await vi.advanceTimersByTimeAsync(HEAD_RETRY_MS[1])
+    held.get(ev.id)?.()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(usePresence.getState().people[getPublicKey(sk)]?.head).toBe('broken')
+    expect(counted()).toEqual([])
+    // An arrival announced is not announced twice.
+    expect(chimes.n).toBe(1)
+  })
+
+  it('the waits end when the person shows a newer action: only its own check and fallback stand', async () => {
+    const sk = generateSecretKey()
+    const ev = hopAt(here, 100, sk)
+    verdicts.set(ev.id, 'unknown')
+    usePresence.getState().ingest(ev)
+    held.get(ev.id)!()
+    held.delete(ev.id)
+    await vi.advanceTimersByTimeAsync(0)
+    const next = hopAt({ ...here, x: here.x + 1n }, 200, sk)
+    usePresence.getState().ingest(next)
+    held.get(next.id)!()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(counted()).toEqual([getPublicKey(sk)])
+    held.clear()
+    await vi.advanceTimersByTimeAsync(HEAD_FALLBACK_MS + HEAD_RETRY_MS.reduce((a, b) => a + b, 0))
+    expect(held.size).toBe(0)
+    expect(chimes.n).toBe(1)
   })
 })

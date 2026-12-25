@@ -49,7 +49,8 @@
  * (lib/headCheck.ts, `head`). A fresh key that posts a forged hop beside you
  * is drawn and never counted or chimed for. Someone already counted stays
  * counted while a new action of theirs is checked, and drops out of the count
- * if it does not hold.
+ * if it does not hold. A check that hangs or cannot answer yet never leaves
+ * anyone uncounted for long: after HEAD_FALLBACK_MS they count as before.
  */
 
 import { create } from 'zustand'
@@ -86,9 +87,10 @@ export interface Person {
    */
   frozen?: boolean
   /**
-   * The head check of their newest action (lib/headCheck.ts): only `pass` is
+   * The head check of their newest action (lib/headCheck.ts): `pass`, and
+   * `unknown` (no verdict after HEAD_FALLBACK_MS: counted as before), are
    * counted. Absent while the first check runs. A new action keeps the last
-   * verdict until its own check answers.
+   * verdict until its own check settles.
    */
   head?: HeadVerdict
 }
@@ -245,12 +247,13 @@ export function sectorPeople(people: Record<string, Person>, me: string, blocked
 
 /**
  * Whom the sector chip counts and lists: sectorPeople whose newest action
- * holds up on its own (lib/headCheck.ts `pass`). Drawing never waits for it;
+ * holds up on its own (lib/headCheck.ts `pass`), or whose check found no
+ * verdict in time (`unknown`, counted as before). Drawing never waits for it;
  * the crew prompt and live terrain sharing come under it with the background
  * verifier (trust then verify, design step 7).
  */
 export function countedPeople(people: Record<string, Person>, me: string, blocked: ReadonlySet<string>): Person[] {
-  return sectorPeople(people, me, blocked).filter((p) => p.head === 'pass')
+  return sectorPeople(people, me, blocked).filter((p) => p.head === 'pass' || p.head === 'unknown')
 }
 
 export const usePresence = create<PresenceState>((set, get) => ({
@@ -330,39 +333,100 @@ export const usePresence = create<PresenceState>((set, get) => ({
     delete people[pubkey]
     set({ people })
     pendingArrivals.delete(pubkey)
+    endHeadWait(pubkey)
     forgetNeighborEvents(pubkey)
   },
 
   others: () => sectorPeople(get().people, useCyberspace.getState().identity.pubkey, useMutes.getState().muted.pubkeys),
 }))
 
-/** People first seen after the backfill whose head check has not answered yet: an arrival once it passes. */
+/** People first seen after the backfill whose head check has not settled yet: an arrival once it passes, or falls back. */
 const pendingArrivals = new Set<string>()
 
 /**
- * The head check of `pubkey`'s newest action `ev` (lib/headCheck.ts). Its
- * verdict is applied only while that is still the action they show; a newer
- * one has its own check. A pass makes a waiting arrival an arrival, with the
- * chime; anything else ends the wait. Not known yet keeps what was known.
+ * How long a check may go without a verdict, ms, before its player is counted
+ * as before: a check that hangs, or keeps answering "not known yet", never
+ * leaves a real player uncounted. Only a move that fails does.
+ */
+export const HEAD_FALLBACK_MS = 8_000
+/** When a check that answered "not known yet" is asked again, ms after each answer, while it is still their newest action. */
+export const HEAD_RETRY_MS: readonly number[] = [5_000, 30_000, 120_000]
+
+/** Per person, the check of their newest action still without a verdict: its timers and how often it was asked. */
+const headWaits = new Map<string, { id: string; fallback: ReturnType<typeof setTimeout> | null; retry: ReturnType<typeof setTimeout> | null; tries: number }>()
+
+function endHeadWait(pubkey: string): void {
+  const w = headWaits.get(pubkey)
+  if (!w) return
+  if (w.fallback) clearTimeout(w.fallback)
+  if (w.retry) clearTimeout(w.retry)
+  headWaits.delete(pubkey)
+}
+
+/** A waiting arrival announced: counted with the chime, unless they became a target or were blocked since. */
+function announce(pubkey: string): void {
+  if (!pendingArrivals.delete(pubkey)) return
+  // Nor a target or anyone blocked since: no count, no chime (store/useMutes).
+  if (useCyberspace.getState().targets[pubkey] || useMutes.getState().muted.pubkeys.has(pubkey)) return
+  usePresence.setState((s) => ({ arrivals: s.arrivals + 1, lastArrivalAt: Date.now() }))
+  // The chat's mute is the one switch for sounds about other people.
+  if (!useChat.getState().muted) chime(() => !useChat.getState().muted)
+}
+
+function setHead(pubkey: string, head: HeadVerdict): void {
+  usePresence.setState((s) => (s.people[pubkey] ? { people: { ...s.people, [pubkey]: { ...s.people[pubkey], head } } } : {}))
+}
+
+/**
+ * The head check of `pubkey`'s newest action `ev` (lib/headCheck.ts), applied
+ * only while that is still the action they show; a newer one has its own.
+ * Until it answers they are not counted (milliseconds for a hop), so a forged
+ * move is never chimed for. A pass counts them, with the chime if they just
+ * arrived; a move that fails leaves them uncounted. "Not known yet" is asked
+ * again (HEAD_RETRY_MS), and a check with no verdict after HEAD_FALLBACK_MS,
+ * hung or not known, counts them as before (`head` 'unknown'), with the chime;
+ * a later verdict still applies.
  */
 function checkHead(pubkey: string, ev: NostrEvent): void {
+  const w = headWaits.get(pubkey)
+  if (!w || w.id !== ev.id) {
+    endHeadWait(pubkey)
+    const gen = generation
+    headWaits.set(pubkey, {
+      id: ev.id,
+      retry: null,
+      tries: 0,
+      fallback: setTimeout(() => {
+        const now = headWaits.get(pubkey)
+        if (gen !== generation || !now || now.id !== ev.id) return
+        now.fallback = null
+        if (usePresence.getState().people[pubkey]?.actionId !== ev.id) return
+        setHead(pubkey, 'unknown')
+        announce(pubkey)
+      }, HEAD_FALLBACK_MS),
+    })
+  }
+  askHead(pubkey, ev)
+}
+
+function askHead(pubkey: string, ev: NostrEvent): void {
   const gen = generation
   void headCheck(ev).then((verdict) => {
     if (gen !== generation) return
+    const w = headWaits.get(pubkey)
     const person = usePresence.getState().people[pubkey]
-    if (!person || person.actionId !== ev.id) return
-    if (verdict !== 'unknown' || person.head === undefined) {
-      usePresence.setState((s) => ({ people: { ...s.people, [pubkey]: { ...s.people[pubkey], head: verdict } } }))
+    if (!w || w.id !== ev.id || !person || person.actionId !== ev.id) return
+    if (verdict === 'unknown') {
+      // Asked again while it is still their newest action; meanwhile the fallback stands.
+      const wait = HEAD_RETRY_MS[w.tries]
+      w.tries++
+      if (wait !== undefined && !w.retry) w.retry = setTimeout(() => { w.retry = null; askHead(pubkey, ev) }, wait)
+      return
     }
-    if (!pendingArrivals.has(pubkey)) return
-    if (verdict === 'unknown') return
-    pendingArrivals.delete(pubkey)
-    if (verdict !== 'pass') return
-    // Nor a target or anyone blocked since: no count, no chime (store/useMutes).
-    if (useCyberspace.getState().targets[pubkey] || useMutes.getState().muted.pubkeys.has(pubkey)) return
-    usePresence.setState((s) => ({ arrivals: s.arrivals + 1, lastArrivalAt: Date.now() }))
-    // The chat's mute is the one switch for sounds about other people.
-    if (!useChat.getState().muted) chime(() => !useChat.getState().muted)
+    endHeadWait(pubkey)
+    setHead(pubkey, verdict)
+    if (verdict === 'pass') announce(pubkey)
+    else pendingArrivals.delete(pubkey)
   })
 }
 
@@ -894,6 +958,7 @@ export function stopPresence(): void {
   started = false
   generation++
   pendingArrivals.clear()
+  for (const pk of [...headWaits.keys()]) endHeadWait(pk)
   chainChecks.clear()
   urgentChecks.clear()
   departed.clear()

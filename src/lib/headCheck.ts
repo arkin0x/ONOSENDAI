@@ -18,8 +18,9 @@
  *
  * VERDICTS. `pass`: it holds. `broken`: validly signed and its own proof fails, or a proof-carrying action without one,
  * a proven break. `junk`: its signature fails; anyone can post junk in someone's name, so junk is missing, never a
- * break (design step 5). `unknown`: the exemption list could not load, so nothing is known yet; asked again on the
- * player's next action.
+ * break (design step 5). `unknown`: the exemption list could not load, or the check gave no answer within
+ * HEAD_CHECK_TIMEOUT_MS, so nothing is known yet; never kept, so the next ask checks again (store/usePresence.ts asks
+ * again after a short wait, and counts the player as before if no verdict comes in time).
  *
  * COST. A hop is about 5 ms at 4x throttle (worst seen 43 ms) and a sidestep about 0.3 s (ideation benchmark), so both
  * run in one worker kept for the page (workers/head.worker.ts), here only where no worker can start.
@@ -91,6 +92,9 @@ export async function checkHeadClaim(c: HeadClaim, loadList: () => Promise<Reado
 /** Where a claim is checked: the page's worker, or here when none can start. Swapped in tests. */
 export const headCheckDeps: { run: (c: HeadClaim) => Promise<HeadVerdict> } = { run: (c) => runInWorker(c) }
 
+/** A check with no answer after this long, ms, is not known yet: its callers are not kept waiting for good. */
+export const HEAD_CHECK_TIMEOUT_MS = 8_000
+
 /** Verdicts by event id, the most recent kept, and the checks still running. */
 export const HEAD_VERDICTS_KEPT = 2000
 const verdicts = new Map<string, HeadVerdict>()
@@ -121,7 +125,9 @@ export function headCheck(ev: NostrEvent): Promise<HeadVerdict> {
     if (!verifyOnce(ev)) return 'junk'
     const claim = headClaimOf(ev, action)
     if (typeof claim === 'string') return claim
-    try { return await headCheckDeps.run(claim) } catch { return 'unknown' }
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const late = new Promise<HeadVerdict>((resolve) => { timer = setTimeout(() => resolve('unknown'), HEAD_CHECK_TIMEOUT_MS) })
+    try { return await Promise.race([headCheckDeps.run(claim), late]) } catch { return 'unknown' } finally { if (timer) clearTimeout(timer) }
   })().then((v) => { keep(ev.id, v); running.delete(ev.id); return v })
   running.set(ev.id, p)
   return p

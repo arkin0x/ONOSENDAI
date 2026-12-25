@@ -28,6 +28,9 @@ vi.mock('../../lib/sprites/blocks', async () => {
   return { seedBlocks: () => f.fixtureBlocks(970600) }
 })
 
+// The card's copy buttons clear their timers on window when the card goes (hud/ui/CopyValue.tsx), as in spriteOffer.test.tsx.
+;(globalThis as { window?: unknown }).window ??= globalThis
+
 import { SpriteCardView } from '../SpriteModal'
 import { spriteDetail } from '../../lib/sprites'
 import { PATCH_BITS } from '../../lib/sprites/constants'

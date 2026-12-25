@@ -301,6 +301,9 @@ describe('a seated ship beside a gravity well: wells do not pull ships yet', () 
 })
 
 describe('getting out of a ship inside a gravity well\'s field: gravity comes back by itself', () => {
+  /** Gravity comes back a moment after you are out, never in the same breath (store/useShip.ts gravityOwed). */
+  const breath = async (): Promise<void> => { await Promise.resolve(); await Promise.resolve() }
+
   it('off when you sat down, out in the field: gravity is on, kept, said once, and the well takes hold', async () => {
     floor(start)
     await seatedIn(SAILFIN)
@@ -309,6 +312,7 @@ describe('getting out of a ship inside a gravity well\'s field: gravity comes ba
     frames(500)
     useToast.setState({ toast: null })
     exitShip()
+    await breath()
     expect(useWalk.getState().gravity).toBe(true)
     expect(loadGravity()).toBe(true)
     expect(useToast.getState().toast).toMatchObject({ label: 'GRAVITY', meta: 'ON' })
@@ -329,6 +333,7 @@ describe('getting out of a ship inside a gravity well\'s field: gravity comes ba
     frames(1500)
     expect(rel(start)[2]).toBeLessThan(-40)
     exitShip()
+    await breath()
     expect(useWalk.getState().gravity).toBe(true)
     frames(1000)
     expect(wellHold.active).toBe(true)
@@ -341,6 +346,7 @@ describe('getting out of a ship inside a gravity well\'s field: gravity comes ba
     frames(500)
     useToast.setState({ toast: null })
     exitShip()
+    await breath()
     expect(useWalk.getState().gravity).toBe(false)
     expect(loadGravity()).toBe(false)
     expect(useToast.getState().toast).toBeNull()
@@ -356,6 +362,7 @@ describe('getting out of a ship inside a gravity well\'s field: gravity comes ba
     useWalk.getState().setGravity(false)
     frames(300)
     exitShip()
+    await breath()
     expect(useWalk.getState().gravity).toBe(false)
     frames(500)
     expect(wellHold.active).toBe(false)
@@ -372,6 +379,7 @@ describe('getting out of a ship inside a gravity well\'s field: gravity comes ba
     frames(300)
     useToast.setState({ toast: null })
     exitShip()
+    await breath()
     expect(useWalk.getState().gravity).toBe(true)
     expect(useToast.getState().toast).toBeNull()
   })
@@ -384,6 +392,7 @@ describe('getting out of a ship inside a gravity well\'s field: gravity comes ba
     useFluidWalk.setState({ paused: true, resumedAt: 0 })
     useToast.setState({ toast: null })
     exitShip()
+    await breath()
     // Nothing could hold you yet, so nothing is switched and nothing is said.
     expect(useWalk.getState().gravity).toBe(false)
     expect(useToast.getState().toast).toBeNull()
@@ -403,6 +412,7 @@ describe('getting out of a ship inside a gravity well\'s field: gravity comes ba
     frames(300)
     useFluidWalk.setState({ paused: true, resumedAt: 0 })
     exitShip()
+    await breath()
     // Your own switch, on and off again, before the pause ends.
     useWalk.getState().setGravity(true)
     useWalk.getState().setGravity(false)
@@ -418,6 +428,7 @@ describe('getting out of a ship inside a gravity well\'s field: gravity comes ba
     frames(300)
     useFluidWalk.setState({ on: false, paused: false, resumedAt: 0 })
     exitShip()
+    await breath()
     expect(useWalk.getState().gravity).toBe(false)
     frames(500)
     expect(useWalk.getState().gravity).toBe(false)
@@ -431,6 +442,8 @@ describe('getting out of a ship inside a gravity well\'s field: gravity comes ba
     shipGravityHolds.held = () => true
     try {
       exitShip()
+      await breath()
+    await breath()
       expect(useWalk.getState().gravity).toBe(false)
       expect(loadGravity()).toBe(false)
     } finally { shipGravityHolds.held = null }
@@ -462,6 +475,7 @@ describe('getting out of a ship inside a gravity well\'s field: gravity comes ba
     expect(useToast.getState().toast).toBeNull()
     frames(300)
     exitShip()
+    await breath()
     expect(useWalk.getState().gravity).toBe(true)
   })
 
@@ -475,6 +489,7 @@ describe('getting out of a ship inside a gravity well\'s field: gravity comes ba
     expect(enterShip(SKIFF)).toBe(true)
     frames(300)
     exitShip()
+    await breath()
     expect(useWalk.getState().gravity).toBe(false)
   })
 })

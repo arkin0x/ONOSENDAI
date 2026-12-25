@@ -20,7 +20,7 @@
  *
  * GRAVITY is held off while seated and given back on getting out (store/useWalk.ts shipGravityHold): a ship flies as
  * WALK does with gravity off, held by walls alone, so it neither falls nor is taken by a gravity well. One thing more
- * on getting out: inside a gravity well's field, gravity that was off comes back by itself (exitShip).
+ * on getting out: inside a gravity well's field, gravity that was off comes back by itself (exitShip's table).
  *
  * THE WAYS OUT. Nobody is left seated without a way out, or cruising unseen:
  *
@@ -58,6 +58,7 @@ import { walkInputOpen } from './walkInput'
 import { fuelEnter, fuelExit, fuelFrame, fuelNews, fuelStop, shipFuel } from './shipFuel'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { wellHold } from './wellHold'
+import { useFluidWalk } from './fluidSwitch'
 import { saveGravity } from './walkGravity'
 
 export interface ShipState {
@@ -79,9 +80,34 @@ export const useShip = create<ShipState>(() => ({ seated: null, step: 0, burn: f
 let gravityWas = false
 /**
  * Whether GRAVITY was switched in this seat (yours, or a hold's: setGravityChoice). Not switched, and off, it comes
- * back by itself where you get out inside a gravity well's field (exitShip); switched off here, it stays off.
+ * back by itself where you get out inside a gravity well's field (exitShip); switched off here, it stays off. Kept
+ * from one seat straight into another (justOut).
  */
 let gravitySwitched = false
+/**
+ * Out inside a well's field, gravity to come back by itself (exitShip's table), not given yet. It is given a moment
+ * after getting out (payOwedGravity), never in the same breath: choosing another ship's slot gets you out of this one
+ * and into that one at once, and nothing may come back between the two seats. While the walk is paused for the chain
+ * (store/fluidSwitch.ts) wells hold nobody, so it waits for the walk to be fluid again. Dropped once you sit down or
+ * switch gravity yourself.
+ */
+let gravityOwed = false
+/** Just out of a seat, in this same breath: a seat taken now is a change of ships. */
+let justOut = false
+/** What else holds GRAVITY off on purpose (the tutorial's cards: tutorial/terrainRoute.ts): held, it never comes back by itself. */
+export const shipGravityHolds = { held: null as (() => boolean) | null }
+
+/** Owed gravity given, where it still should be (exitShip's table): on, kept, and said, as the switch's own. Paused, it goes on waiting. */
+function payOwedGravity(): void {
+  if (!gravityOwed) return
+  const fluid = useFluidWalk.getState()
+  if (fluid.paused && fluid.on) return
+  gravityOwed = false
+  if (!fluid.on || useShip.getState().seated || useWalk.getState().gravity || shipGravityHolds.held?.() || !wellHold.reachesHere?.()) return
+  shipGravityHold(false, true)
+  saveGravity(true)
+  useToast.getState().show({ label: 'GRAVITY', meta: 'ON', mark: 'walk', ms: BRIEF_TOAST_MS })
+}
 
 /** GRAVITY as you chose it: the walk's own, or in a ship (where it is held off) the choice kept for getting out. */
 export function gravityChoice(): boolean {
@@ -130,7 +156,9 @@ export function enterShip(kind: ShipKind): boolean {
   // Nothing held on foot is flown on: a W still down would otherwise be read as a push.
   holdReleaseAll()
   gravityWas = useWalk.getState().gravity
-  gravitySwitched = false
+  // From one seat straight into another: nothing comes back in between, and what was switched in the first is kept.
+  if (!justOut) gravitySwitched = false
+  gravityOwed = false
   shipGravityHold(true)
   pullOut()
   resetShipDrive()
@@ -146,24 +174,35 @@ export function enterShip(kind: ShipKind): boolean {
   return true
 }
 
-/** Get out. The walk goes on from where you are, on foot: what it owes lands as any walk's does. */
+/**
+ * Get out. The walk goes on from where you are, on foot: what it owes lands as any walk's does.
+ *
+ * Out inside a gravity well's field with GRAVITY off since before you sat down (the void turns it off: store/useWalk.ts
+ * gravityOffOverVoid), it comes back by itself, so the well has you and you do not hang beside it (owner, 2026-12-25):
+ *
+ * | | Gravity |
+ * |---|---|
+ * | switched in this seat, or held off by the tutorial | as it was: your choice, or the hold's, stands |
+ * | fluid WALK switched off by you | as it was: wells hold nobody on foot then |
+ * | straight into another ship | as it was: nothing comes back between two seats |
+ * | the walk paused for the chain | as it was for now, and back when the walk is fluid again |
+ * | else | on a moment after you are out, kept and said as the switch's own (gravityOwed) |
+ */
 export function exitShip(): void {
   const kind = useShip.getState().seated
   parked = false
   if (!kind) return
-  // Out inside a gravity well's field with GRAVITY off since before you sat down (the void turns it off: store/useWalk.ts
-  // gravityOffOverVoid): it comes back by itself, kept and said as the switch's own, so the well has you and you do not
-  // hang beside it (owner, 2026-12-25). Switched off in this seat, it is your choice and stays off.
-  const byWell = !gravityWas && !gravitySwitched && !!wellHold.reaches?.()
+  // Asked before the drive is reset: seated, the walk is fluid whatever your switch says (store/fluidSwitch.ts fluidOn).
+  const fluid = useFluidWalk.getState()
+  const forWell = !gravityWas && !gravitySwitched && !shipGravityHolds.held?.() && fluid.on && !!wellHold.reachesHere?.()
   fuelExit()
   pushSide(0)
   resetShipDrive()
   useShip.setState({ seated: null, step: 0, burn: false, reverse: false })
-  shipGravityHold(false, gravityWas || byWell)
-  if (byWell) {
-    saveGravity(true)
-    useToast.getState().show({ label: 'GRAVITY', meta: 'ON', mark: 'walk', ms: BRIEF_TOAST_MS })
-  }
+  shipGravityHold(false, gravityWas)
+  gravityOwed = forWell
+  justOut = true
+  queueMicrotask(() => { justOut = false; payOwedGravity() })
   stopFrames()
   writeFlight(0)
   try { shipLook(kind.id).sound?.exit() } catch { /* nothing to do */ }
@@ -268,6 +307,10 @@ fuelNews.onEmpty = (empty) => {
   else shipDrive.cap = Infinity
   apply()
 }
+// Owed gravity (gravityOwed) that waited for a pause: given when the pause ends; never once you have switched it yourself.
+useFluidWalk.subscribe((s, prev) => { if (prev.paused && !s.paused) payOwedGravity() })
+useWalk.subscribe((s, prev) => { if (gravityOwed && s.gravity !== prev.gravity) gravityOwed = false })
+
 shipDrive.onGravity = (on) => {
   gravityWas = on
   gravitySwitched = true

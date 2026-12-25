@@ -2,7 +2,7 @@
  * ship-out-gravity-shots.mjs: getting out of a ship inside a gravity well's field (owner, 2026-12-25): gravity that was
  * off when you sat down comes back by itself, so the well has you. At 412x915 with a finger and 1440x900:
  *   g1-seat      in the Sailfin's seat inside the field, GRAVITY off since before you sat down
- *   g2-out       just out of the seat: GRAVITY ON is said, once
+ *   g2-out       just out of the seat: GRAVITY ON is said, once, and on screen
  *   g3-held      a moment later: the well has you, and its display is on
  *   g4-own-off   seated again, GRAVITY switched off in the seat, and out: it stays off, your own choice
  * It checks what it sees. In LOCAL with a throwaway key; every socket is answered here, so nothing reaches a relay.
@@ -130,9 +130,12 @@ for (const screen of SCREENS) {
   await ground()
   await page.waitForTimeout(1500)
   await page.evaluate(async () => (await import('/src/store/useToast.ts')).useToast.setState({ toast: null }))
-  await ship('exitShip'); await page.waitForTimeout(350)
-  d = await said(); const word = await toast(); await shot('g2-out')
-  check(name, 'out of the seat: gravity is on by itself, kept, and said as GRAVITY ON', d.gravity && (await saved()) === true && word === 'GRAVITY ON', JSON.stringify({ ...d, word }))
+  // Looked at straight away: there is one line for such words, and the next thing that happens (a wall met as the
+  // well pulls you in) takes it over.
+  await ship('exitShip'); await page.waitForTimeout(60)
+  const word = await toast(); const chip = await page.evaluate(() => { const e = document.querySelector('.hyperbar--toast'); const b = e?.getBoundingClientRect(); return e && b.width > 0 && b.height > 0 && b.left >= 0 && b.right <= innerWidth ? e.textContent : null })
+  await shot('g2-out'); d = await said()
+  check(name, 'out of the seat: gravity is on by itself, kept, and GRAVITY ON is on screen', d.gravity && (await saved()) === true && word === 'GRAVITY ON' && /GRAVITY\s*ON/.test(chip ?? ''), JSON.stringify({ ...d, word, chip }))
   await page.waitForTimeout(1500)
   d = await said(); await shot('g3-held')
   check(name, 'a moment later: the well has you and its display is on', d.held && d.told > 0, JSON.stringify(d))

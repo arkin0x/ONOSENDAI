@@ -29,7 +29,7 @@ export const TRAVELLER_SPREAD = 15
  * it, and a sprite that is gone keeps the picture it had.
  */
 export const artSpread = (s: Pick<Sprite | GoneSprite, 'kind' | 'n'>): number =>
-  s.kind === 'traveller' ? TRAVELLER_SPREAD : 7 + (13 * (Math.min(15, Math.max(3, s.n)) - 3)) / 12
+  s.kind === 'swarm' ? 20 : s.kind === 'traveller' ? TRAVELLER_SPREAD : 7 + (13 * (Math.min(15, Math.max(3, s.n)) - 3)) / 12
 
 /** Where a sprite's lights sit in the picture: x, y and how large, from its genome alone. */
 export function artLights(s: Pick<Sprite | GoneSprite, 'kind' | 'n' | 'lights' | 'digest' | 'boidSeed'>): Array<{ x: number; y: number; r: number }> {

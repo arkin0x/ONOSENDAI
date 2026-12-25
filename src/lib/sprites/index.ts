@@ -35,6 +35,8 @@ export { spriteDetail, spriteFamilyName, spriteKindName, spriteClassName, sprite
 /** The page's own block data (blocks.ts), one for the engine and for a sprite's card. */
 let blocks: SpriteBlocks | null = null
 export const pageBlocks = (): SpriteBlocks => (blocks ??= seedBlocks())
+/** Another page's block data in place of the seeds' (a test's, a picture's stand-in clock); null goes back to the seeds'. */
+export function setPageBlocks(b: SpriteBlocks | null): void { blocks = b }
 
 let engine: SpriteEngine | null = null
 
@@ -52,5 +54,5 @@ export function spritesNear(view: SpriteView, wallMs?: number): SpriteFrame {
  */
 export function spriteDetailNow(id: string, at: SpriteFrom | null, wallMs?: number): SpriteDetail | null {
   const b = pageBlocks()
-  return spriteDetail(id, at, { wallMs: wallMs ?? Math.floor(worldNow() * 1000), clock: b.clock(), time: b.time, hash: b.hash })
+  return spriteDetail(id, at, { wallMs: wallMs ?? Math.floor(worldNow() * 1000), clock: b.clock(), time: b.time, hash: b.hash, landfall: b.landfall })
 }

@@ -19,7 +19,7 @@
  */
 
 import { FAMILIES, SIDES, type SpriteFamily } from './sprites/constants'
-import { spriteClassName } from './sprites/detail'
+import { spriteClassName, spriteKindName } from './sprites/detail'
 import { goneSprite, type GoneSprite } from './sprites/gone'
 import { knownSprite } from './sprites/id'
 import { KINDS, type SpriteKind } from './sprites/kinds'
@@ -35,7 +35,7 @@ export interface SpriteGroup { family: SpriteFamily; word: string; tiles: Sprite
 /** One watched sprite: itself (or what is left of it, `gone`) and its mark. */
 export interface WatchRow { id: string; sprite: Sprite | GoneSprite; gone: boolean; mark: WatchMark }
 
-const GROUP_WORD: Record<SpriteFamily, string> = { drifter: 'DRIFTERS', nebula: 'NEBULA FLOCKS', core: 'CORE SPRITES', visitor: 'VISITORS' }
+const GROUP_WORD: Record<SpriteFamily, string> = { drifter: 'DRIFTERS', nebula: 'NEBULA FLOCKS', core: 'CORE SPRITES', visitor: 'VISITORS', swarm: 'SWARMS' }
 
 /** One kind's entry: the kind, how many of it you have seen, when you first saw one (Unix seconds) and that one, or none. */
 export interface KindTile { kind: SpriteKind; count: number; first: number | null; id: string | null; sprite: Sprite | GoneSprite | null }
@@ -83,11 +83,21 @@ export function watchRows(record: SpriteRecord): WatchRow[] {
 /** Every family's group, in the DECK's order, each with the sprites seen of it (none: the heading alone). */
 export function spriteGroups(record: SpriteRecord): SpriteGroup[] {
   const groups: SpriteGroup[] = FAMILIES.map((family) => ({ family, word: GROUP_WORD[family], tiles: [] }))
+  // The landfall swarm is one sprite whatever landfall it was seen at (landfallSwarm.ts): one tile, from the first time
+  // it was seen, that opens the newest landfall it was seen at. The landfalls themselves are LANDMARKS'.
+  let swarmFirst = Infinity
+  let swarmNewest: { id: string; sprite: Sprite & { kind: 'swarm' } } | null = null
   for (const [id, first] of Object.entries(record.seen)) {
     const sprite = spriteOf(id)
     if (!sprite) continue
+    if (sprite.kind === 'swarm') {
+      if (first < swarmFirst) swarmFirst = first
+      if (!swarmNewest || sprite.height > swarmNewest.sprite.height) swarmNewest = { id, sprite }
+      continue
+    }
     groups[FAMILIES.indexOf(sprite.family)].tiles.push({ id, sprite, gone: sprite.kind === 'gone', name: spriteTileName(sprite), first, watched: record.watched[id] !== undefined })
   }
+  if (swarmNewest) groups[FAMILIES.indexOf('swarm')].tiles.push({ id: swarmNewest.id, sprite: swarmNewest.sprite, gone: false, name: spriteKindName(swarmNewest.sprite), first: swarmFirst, watched: false })
   for (const g of groups) g.tiles.sort((a, b) => Number(a.gone) - Number(b.gone) || SIDES.indexOf(a.sprite.side) - SIDES.indexOf(b.sprite.side) || a.first - b.first || (a.id < b.id ? -1 : 1))
   return groups
 }

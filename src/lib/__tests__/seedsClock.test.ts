@@ -11,7 +11,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { CLOCK_DEPTH, clockHeight } from 'sno-core/seeds'
 import anchor975256 from './vectors/nth-anchor-975256.json'
-import { blobChainTimes, fetchAnchorHeaders, headerOfAnchor, HeaderBook, NTH_PUBKEY, B_PER_QUERY } from '../seeds/headerBook'
+import { blobChainTimes, fetchAnchorHeaders, headerLandfallOf, headerOfAnchor, HeaderBook, NTH_PUBKEY, B_PER_QUERY } from '../seeds/headerBook'
+import { planeOfMerkleRoot } from '../hyperspace/stops'
 import { bisectionPath, clockAtAnchor, predictedHeights, settlePlanted } from '../seeds/seedClock'
 import { reverse32, sha256d, writeRecord, wireHeader, HEADER_RECORD_SIZE } from '../hyperspace/headers'
 import { bytesToHex, type NostrEvent } from '../events'
@@ -38,14 +39,26 @@ describe('the clock height (§4.1)', () => {
 describe('a header from an NTH anchor (DECK-0001 §2.5)', () => {
   it('the real anchor of block 975,256: signed by NTH, its header hashing to H', () => {
     const h = headerOfAnchor(anchor975256 as NostrEvent)
-    expect(h).toEqual({ height: 975256, hash: '0000000000000000000141f15457e748a34aefc732f7ee674c7ef89b04d00de9', time: expect.any(Number) })
+    expect(h).toEqual({ height: 975256, hash: '0000000000000000000141f15457e748a34aefc732f7ee674c7ef89b04d00de9', time: expect.any(Number), landfall: true })
     // 2026-11-09: the header's own time, not the anchor's created_at.
     expect(h!.time).toBeGreaterThan(1794200000)
     expect(h!.time).not.toBe(anchor975256.created_at)
   })
 
   it('the spec\'s vector, block 973,727: its time is 1793300370', () => {
-    expect(headerOfAnchor(anchorOf([['B', '973727'], ['H', SPEC_H], ['header', SPEC_HEADER]]), yes)).toEqual({ height: 973727, hash: SPEC_H, time: 1793300370 })
+    expect(headerOfAnchor(anchorOf([['B', '973727'], ['H', SPEC_H], ['header', SPEC_HEADER]]), yes)).toEqual({ height: 973727, hash: SPEC_H, time: 1793300370, landfall: true })
+  })
+
+  it('says whether the block is a landfall, from its own merkle root, as the stops read the root\'s plane bit', () => {
+    // The real anchor's M is the displayed merkle root; its header holds the same root, the other way round.
+    const m = (anchor975256.tags as string[][]).find((t) => t[0] === 'M')![1]
+    expect(headerOfAnchor(anchor975256 as NostrEvent)!.landfall).toBe(planeOfMerkleRoot(m) === 0)
+    for (const byte of [0x00, 0x01, 0x42, 0x43]) {
+      const bytes = new Uint8Array(80)
+      bytes[36] = byte
+      const display = bytesToHex(reverse32(bytes.subarray(36, 68)))
+      expect(headerLandfallOf(bytes)).toBe(planeOfMerkleRoot(display) === 0)
+    }
   })
 
   it('is refused: another publisher, a bad signature, an H it does not hash to, two header tags, upper case, a short one', () => {
@@ -70,6 +83,44 @@ describe('a header from an NTH anchor (DECK-0001 §2.5)', () => {
     dv.setInt32(0, 1, true); dv.setUint32(68, 1794000000, true); dv.setUint32(72, 0x207fffff, true)
     const h = bytesToHex(reverse32(sha256d(bytes)))
     expect(headerOfAnchor(anchorOf([['B', '5'], ['H', h], ['header', bytesToHex(bytes)]]), yes)).toBeNull()
+  })
+})
+
+describe('whether a block is a landfall, in the book', () => {
+  const header = (height: number, landfall?: boolean) => ({ height, hash: 'ab'.repeat(32), time: 1_794_000_000, ...(landfall !== undefined ? { landfall } : {}) })
+
+  it('is not known from a header that does not say, and is from one that does: the sinks are told, so it is kept', () => {
+    const book = new HeaderBook()
+    const told: unknown[] = []
+    book.onHeader((h) => told.push(h))
+    book.addCached([header(10)])
+    expect(book.landfall(10)).toBeUndefined()
+    // The same header again, now saying: taken, and told (seedSources keeps it with the bit).
+    const v = book.version
+    book.add(header(10, false))
+    expect(book.landfall(10)).toBe(false)
+    expect(book.version).toBe(v + 1)
+    expect(told).toEqual([header(10, false)])
+    // And again the same: nothing new.
+    book.add(header(10, false))
+    expect(told.length).toBe(1)
+    // A kept row that says is read; another hash for a height forgets what the old one said.
+    book.addCached([header(11, true)])
+    expect(book.landfall(11)).toBe(true)
+    book.add({ ...header(11), hash: 'cd'.repeat(32) })
+    expect(book.landfall(11)).toBeUndefined()
+  })
+
+  it('a held height is asked for again only where `again` says, and the anchor\'s header then tells', async () => {
+    const book = new HeaderBook()
+    book.addCached([{ height: 973727, hash: SPEC_H, time: 1793300370 }])
+    const asked: string[][] = []
+    const query = async (f: { '#B': string[] }) => { asked.push(f['#B']); return [anchorOf([['B', '973727'], ['H', SPEC_H], ['header', SPEC_HEADER]])] }
+    await fetchAnchorHeaders(book, [973727], query as never, yes)
+    expect(asked).toEqual([])
+    await fetchAnchorHeaders(book, [973727], query as never, yes, () => true)
+    expect(asked).toEqual([['973727']])
+    expect(book.landfall(973727)).toBe(true)
   })
 })
 
@@ -99,6 +150,8 @@ describe('header times from a blob', () => {
     expect(book.time(104)).toBe(times[4])
     expect(book.hash(104)).toBe(last)
     expect(book.has(105)).toBe(false)
+    // Each block's merkle-root plane bit: these roots are filled with i, so the even ones are landfalls.
+    expect([100, 101, 102, 103, 104, 105].map((h) => book.landfall(h))).toEqual([true, false, true, false, true, undefined])
   })
 
   it('reads nothing when a record was changed, or the checkpoint is another', () => {

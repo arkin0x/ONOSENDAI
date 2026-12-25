@@ -35,7 +35,7 @@ export interface SpriteGroup { family: SpriteFamily; word: string; tiles: Sprite
 /** One watched sprite: itself (or what is left of it, `gone`) and its mark. */
 export interface WatchRow { id: string; sprite: Sprite | GoneSprite; gone: boolean; mark: WatchMark }
 
-const GROUP_WORD: Record<SpriteFamily, string> = { drifter: 'DRIFTERS', nebula: 'NEBULA FLOCKS', core: 'CORE SPRITES', visitor: 'VISITORS', swarm: 'SWARMS' }
+const GROUP_WORD: Record<SpriteFamily, string> = { drifter: 'DRIFTERS', nebula: 'NEBULA FLOCKS', core: 'CORE SPRITES', visitor: 'VISITORS', swarm: 'SWARMS', wall: 'WALL DWELLERS' }
 
 /** One kind's entry: the kind, how many of it you have seen, when you first saw one (Unix seconds) and that one, or none. */
 export interface KindTile { kind: SpriteKind; count: number; first: number | null; id: string | null; sprite: Sprite | GoneSprite | null }

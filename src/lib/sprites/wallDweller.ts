@@ -17,7 +17,7 @@ import type { Plane } from 'cyberspace-core'
 import { xyzOfHex } from '../coordFast'
 import { fastCoordBytes } from '../terrain/coords'
 import { hardness as hardnessOf, kAt } from '../terrain/generate'
-import { LIGHTS, PATCH_BITS, W_ODDS_SHIFT, WALL_DOMAIN, WALL_MIN_HEIGHT } from './constants'
+import { LIGHTS, PATCH_BITS, W_ODDS_SHIFT, WALL_CLASS, WALL_DOMAIN, WALL_MIN_HEIGHT } from './constants'
 import { kindOf } from './kinds'
 import { lookOf, rollOf, sideOf, type KReader, type SpriteBase } from './resident'
 import type { Units } from './motion'
@@ -83,16 +83,16 @@ export function wallDwellerOf(axis: number, bx: bigint, by: bigint, bz: bigint, 
   const habitatK = k(mid[0], mid[1], mid[2], plane)
   const hard = hardnessOf(habitatK)
   const side = sideOf(habitatK, hard)
-  const look = lookOf(d, habitatK, hard, height)
+  const look = lookOf(d, habitatK, hard, WALL_CLASS)
   return {
     kind: 'wall',
     id: `${bytesToHex(idBytes.subarray(1))}:W${axis}`,
-    n: height, axis, height, bx, by, bz, plane, idBytes, digest: d, roll, threshold: W_THRESHOLD, habitatK, hardness: hard,
+    n: WALL_CLASS, axis, height, bx, by, bz, plane, idBytes, digest: d, roll, threshold: W_THRESHOLD, habitatK, hardness: hard,
     ...look,
     // A taller wall's dweller has more lights: one more a height, to 21.
     lights: Math.min(21, LIGHTS[d[4] >> 5] + (height - WALL_MIN_HEIGHT)),
     family: 'wall',
-    kindId: kindOf('wall', d[24], { hardness: hard, side, n: height }).id,
+    kindId: kindOf('wall', d[24], { hardness: hard, side, n: WALL_CLASS }).id,
   }
 }
 

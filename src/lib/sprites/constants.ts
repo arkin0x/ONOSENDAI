@@ -114,5 +114,7 @@ export const WALL_MIN_HEIGHT = 8
 export const PATCH_BITS = WALL_MIN_HEIGHT - 1
 /** How rare dwellers are: a patch holds one with odds 2^-W_ODDS_SHIFT, about one in 5,500 chunks of space (§3.11). */
 export const W_ODDS_SHIFT = 8
+/** A wall dweller's class (§3.11): a class nobody else has, for the size it is seen across. Its wall's height is its own. */
+export const WALL_CLASS = 6
 /** How far off a wall dweller is within sight, on every axis, gibsons (§3.11): spread on its wall, it is seen from further than a resident. */
 export const WALL_SIGHT = 256

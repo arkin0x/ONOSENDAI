@@ -18,7 +18,7 @@
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { AXIS_MAX, type Plane } from 'cyberspace-core'
 import type { Position } from '../space'
-import { HABITAT, HOME_BITS, ODDS_SHIFT, T_HABITAT, T_ODDS_SHIFT, V_ODDS_SHIFT, type SpriteFamily, type SpriteSide } from './constants'
+import { HABITAT, HOME_BITS, ODDS_SHIFT, PATCH_BITS, W_ODDS_SHIFT, T_HABITAT, T_ODDS_SHIFT, V_ODDS_SHIFT, type SpriteFamily, type SpriteSide } from './constants'
 import { kindById } from './kinds'
 import { hereAt, seasonBlocks, seasonAt } from './visitor'
 import { currentStep } from './currents'
@@ -121,6 +121,8 @@ export interface SpriteDetail {
   season: SpriteSeason | null
   /** A landfall swarm's landfall; null for any other sprite. */
   landfall: SpriteLandfall | null
+  /** A wall dweller's wall: the axis it is square to and its height; null for any other sprite. */
+  wall: { axis: number; height: number } | null
   /** Whether it stays, or rides a current. */
   kind: Sprite['kind']
   /** The lane of its current, or null for a resident. */
@@ -172,7 +174,7 @@ export interface SpriteDetail {
   step: SpriteStep | null
 }
 
-const FAMILY_NAME: Record<SpriteFamily, string> = { drifter: 'Drifter', nebula: 'Nebula flock', core: 'Core sprite', visitor: 'Visitor', swarm: 'Swarm' }
+const FAMILY_NAME: Record<SpriteFamily, string> = { drifter: 'Drifter', nebula: 'Nebula flock', core: 'Core sprite', visitor: 'Visitor', swarm: 'Swarm', wall: 'Wall dweller' }
 const GROUND_NAME: readonly string[] = ['ordinary ground', 'ordinary ground', 'ordinary ground', 'ordinary ground', 'ordinary ground', 'a faint nebula', 'a soft nebula', 'a bright nebula', 'a nebula core']
 
 /** The family's name (§3.5): Drifter, Nebula flock, Core sprite, Visitor. */
@@ -224,9 +226,14 @@ export function spriteDetail(id: string, at: SpriteFrom | null, ctx: SpriteDetai
   if (s.kind === 'swarm' && swarmIsReal(s, ctx.hash, ctx.landfall) === false) return null
   const travels = s.kind === 'traveller'
   // A landfall swarm's home is its landfall's one gibson.
-  const homeSide = s.kind === 'swarm' ? 1 : 2 ** (travels ? HOME_BITS : s.n)
+  const homeSide = s.kind === 'swarm' ? 1 : s.kind === 'wall' ? 2 ** PATCH_BITS : 2 ** (travels ? HOME_BITS : s.n)
   const half = s.kind === 'swarm' ? 0n : BigInt(homeSide / 2)
-  const habitat = (travels ? T_HABITAT : HABITAT)[s.hardness]
+  const habitat = s.kind === 'wall' || s.kind === 'swarm' ? 1 : (travels ? T_HABITAT : HABITAT)[s.hardness]
+  // A wall dweller's home is its patch, on its wall's plane: the middle of the patch on the wall's other two axes.
+  const wallMid = (b: [bigint, bigint, bigint]): { x: bigint; y: bigint; z: bigint } => {
+    const m = b.map((v, a) => (s.kind === 'wall' && a === s.axis ? v : v + half))
+    return { x: m[0], y: m[1], z: m[2] }
+  }
   const visit = s.kind === 'traveller' ? s.visit : undefined
   const p = ctx.clock === null ? null : positionAt(s, ctx.wallMs, ctx.clock, ctx.time, ctx.hash, ctx.k)
 
@@ -237,11 +244,12 @@ export function spriteDetail(id: string, at: SpriteFrom | null, ctx: SpriteDetai
   if (p) {
     const g = gibsonOf(s, p.P)
     now = { state: p.hold ? 'hold' : 'glide', block: p.k, units: [p.P[0], p.P[1], p.P[2]], at: g, along: p.e16 / 65536, outside: [g.x, g.y, g.z].some((v) => v < 0n || v > AXIS_MAX) }
-    const h: Units = s.kind === 'traveller' ? s.home : s.kind === 'swarm' ? [0, 0, 0] : homeAt(s, p.k)
+    const mid = Number(half) * 65536
+    const h: Units = s.kind === 'traveller' ? s.home : s.kind === 'swarm' ? [0, 0, 0] : s.kind === 'wall' ? [0, 1, 2].map((a) => (a === s.axis ? 0 : mid)) as Units : homeAt(s, p.k)
     home = { block: p.k, units: h, at: gibsonOf(s, h) }
     const hash = ctx.hash(p.k)
     if (hash !== undefined) {
-      const w = s.kind === 'traveller' ? { T: targetAt(s, p.k, hash), step: currentStep(s.n, s.lane, hash), chosen: 0 } : s.kind === 'swarm' ? { T: [0, 0, 0] as Units, step: new Uint8Array(0), chosen: 0 } : targetWork(s, p.k, hash, ctx.k)
+      const w = s.kind === 'traveller' ? { T: targetAt(s, p.k, hash), step: currentStep(s.n, s.lane, hash), chosen: 0 } : s.kind === 'swarm' || s.kind === 'wall' ? { T: targetAt(s, p.k, hash), step: new Uint8Array(0), chosen: 0 } : targetWork(s, p.k, hash, ctx.k)
       step = { block: p.k, hash, digest: bytesToHex(w.step), chosen: w.chosen, target: w.T, at: gibsonOf(s, w.T) }
     }
     if (at && at.plane === s.plane && !now.outside) {
@@ -282,8 +290,9 @@ export function spriteDetail(id: string, at: SpriteFrom | null, ctx: SpriteDetai
     plane: s.plane,
     base: { x: s.bx, y: s.by, z: s.bz },
     homeSide,
-    middle: { x: s.bx + half, y: s.by + half, z: s.bz + half },
-    homePoint: s.kind === 'traveller' ? gibsonOf(s, s.home) : { x: s.bx + half, y: s.by + half, z: s.bz + half },
+    middle: wallMid([s.bx, s.by, s.bz]),
+    homePoint: s.kind === 'traveller' ? gibsonOf(s, s.home) : wallMid([s.bx, s.by, s.bz]),
+    wall: s.kind === 'wall' ? { axis: s.axis, height: s.height } : null,
     coord: s.id.slice(0, 64),
     home,
     now,
@@ -294,7 +303,7 @@ export function spriteDetail(id: string, at: SpriteFrom | null, ctx: SpriteDetai
       name: spriteGroundName(s.hardness),
       multiplier: habitat,
       // A landfall swarm is never rolled: there is always one.
-      oneIn: s.kind === 'swarm' ? 1 : 2 ** (visit !== undefined ? V_ODDS_SHIFT : travels ? T_ODDS_SHIFT : s.n + ODDS_SHIFT) / habitat,
+      oneIn: s.kind === 'swarm' ? 1 : s.kind === 'wall' ? 2 ** W_ODDS_SHIFT : 2 ** (visit !== undefined ? V_ODDS_SHIFT : travels ? T_ODDS_SHIFT : s.n + ODDS_SHIFT) / habitat,
       roll: s.roll,
       threshold: s.threshold,
     },

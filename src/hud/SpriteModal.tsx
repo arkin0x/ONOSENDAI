@@ -207,6 +207,38 @@ export function landfallWords(d: SpriteDetail): string {
 const isHere = (d: SpriteDetail): boolean =>
   (!d.season || d.season.state === 'here' || d.season.state === null) && (!d.landfall || d.landfall.state === 'here' || d.landfall.state === null)
 
+/** How a wall dweller is made (§3.11): a patch of a tall wall that rolls once, and a block that moves it on the wall. */
+function MadeWall({ d }: { d: SpriteDetail }): JSX.Element {
+  const s = d.sprite
+  const w = d.wall
+  return (
+    <>
+      <p>
+        Cyberspace is cut by walls, and the tallest stand every {gibsons(d.homeSide)}. Each of those walls is cut into squares {gibsons(d.homeSide)} on a side, and every square rolls once to see if a dweller lives there.
+        This one rolled {num(d.ground.roll)} and needed less than {num(d.ground.threshold)}: a 1 in {num(d.ground.oneIn)} chance. Its wall is {w ? `height ${w.height}` : 'tall'}; the taller the wall, the larger the dweller and the more lights it has.
+      </p>
+      <p>
+        The ground there has terrain K {d.ground.k}, which is hardness {d.ground.hardness}: {d.ground.name}. That makes it {spriteSideName(d.side).toLowerCase()}.
+      </p>
+      <dl className="spritecard__genome">
+        <div><dt>Genome</dt><dd><CopyValue className="spritecard__copy" value={d.digest} shown={shortHex(d.digest, 10, 8)} /></dd></div>
+        <div><dt>Wall</dt><dd>{w ? `Height ${w.height}, across ${'XYZ'[w.axis]}` : 'Not known yet'}</dd></div>
+        <div><dt>Lights</dt><dd>{s.lights}</dd></div>
+        <div><dt>Size</dt><dd>{s.size} of 255</dd></div>
+        <div><dt>Hue</dt><dd>{s.hue} of 255</dd></div>
+      </dl>
+      <p>
+        Each Bitcoin block sends it to a new point of its square, drawn from that block&apos;s hash, and it glides there along the wall. It runs six hours behind the chain, so it never jumps.
+      </p>
+      <dl className="spritecard__genome">
+        <div><dt>Block</dt><dd>{d.step ? num(d.step.block) : 'Not known yet'}</dd></div>
+        <div><dt>Hash</dt><dd>{d.step ? <CopyValue className="spritecard__copy" value={d.step.hash} shown={shortHex(d.step.hash, 6, 10)} /> : 'Not known yet'}</dd></div>
+        <div><dt>Heading to</dt><dd>{d.step ? place(d.step.at) : 'Not known yet'}</dd></div>
+      </dl>
+    </>
+  )
+}
+
 /** How a landfall swarm is made (§3.10): one in all of cyberspace, at the newest landfall. */
 function MadeSwarm({ d }: { d: SpriteDetail }): JSX.Element {
   const s = d.sprite
@@ -322,9 +354,11 @@ export function SpriteCardView({ detail: d, yourPlane, onClose, onView, watch }:
           <p className="spritecard__intro">{SPRITE_INTRO}</p>
 
           <dl className="spritecard__rows">
-            <div><dt>Kind</dt><dd>{d.landfall ? d.name : kindWords(d.name, d.cls, d.className)}</dd></div>
+            <div><dt>Kind</dt><dd>{d.landfall || d.wall ? d.name : kindWords(d.name, d.cls, d.className)}</dd></div>
             {d.landfall
               ? <div><dt>Landfall</dt><dd>{landfallWords(d)}</dd></div>
+              : d.wall
+              ? <div><dt>Wall</dt><dd title="It never leaves its wall">{`Height ${d.wall.height}, across ${'XYZ'[d.wall.axis]}`}</dd></div>
               : <div><dt>Range</dt><dd title="It roams this far and never leaves">{gibsons(d.range)} wide, {d.rangeWords}</dd></div>}
             <div><dt>Lights</dt><dd>{d.lights}, size {d.size} of 255</dd></div>
             <div><dt>Color</dt><dd><span className="spritedot" aria-hidden />{spriteSideName(d.side)}, from {d.ground.name}</dd></div>
@@ -341,7 +375,7 @@ export function SpriteCardView({ detail: d, yourPlane, onClose, onView, watch }:
             <button type="button" className="spritecard__view chamfered" onClick={() => onView(d.homePoint, true)}><Eye size={13} strokeWidth={2.25} aria-hidden />{d.landfall ? 'VIEW LANDFALL' : 'VIEW HOME'}</button>
             <button type="button" className="spritecard__view chamfered" disabled={!d.now || d.now.outside || !isHere(d)} onClick={() => { if (d.now) onView(d.now.at, false) }}><Eye size={13} strokeWidth={2.25} aria-hidden />VIEW SPRITE</button>
             {/* WATCH, and beside it what watching shows: its place is kept either way, so nothing moves. */}
-            {watch && !d.landfall && (
+            {watch && !d.landfall && !d.wall && (
               <>
                 <button type="button" className={`spritecard__view spritecard__watch chamfered${watch.on ? ' is-on' : ''}`} aria-pressed={watch.on} disabled={!watch.on && !watch.room} onClick={watch.toggle}>
                   <Binoculars size={13} strokeWidth={2.25} aria-hidden />{watch.on ? 'UNWATCH' : 'WATCH'}
@@ -361,7 +395,7 @@ export function SpriteCardView({ detail: d, yourPlane, onClose, onView, watch }:
 
           <details className="spritecard__made">
             <summary><ChevronRight className="spritecard__chev" size={13} strokeWidth={2.5} aria-hidden />HOW IT IS MADE</summary>
-            {d.landfall ? <MadeSwarm d={d} /> : d.season ? <MadeVisitor d={d} /> : d.kind === 'traveller' ? <MadeTraveller d={d} /> : <MadeResident d={d} />}
+            {d.landfall ? <MadeSwarm d={d} /> : d.wall ? <MadeWall d={d} /> : d.season ? <MadeVisitor d={d} /> : d.kind === 'traveller' ? <MadeTraveller d={d} /> : <MadeResident d={d} />}
           </details>
         </div>
       </div>

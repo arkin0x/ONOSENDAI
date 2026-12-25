@@ -90,7 +90,7 @@ describe('the CODEX has a SPRITES section', () => {
     const chip = m.all().find((h) => h.type === 'button' && has(h, 'codex__section') && textOf(h) === 'SPRITES')!
     ;(chip.props.onClick as () => void)()
     await settled()
-    expect(heads(m)).toEqual(['WATCHING0', 'DRIFTERS0', 'NEBULA FLOCKS0', 'CORE SPRITES0', 'VISITORS0', 'SWARMS0'])
+    expect(heads(m)).toEqual(['WATCHING0', 'DRIFTERS0', 'NEBULA FLOCKS0', 'CORE SPRITES0', 'VISITORS0', 'SWARMS0', 'WALL DWELLERS0'])
     // Nothing is pinned from here: no pin line.
     expect(m.all().some((h) => has(h, 'codex__pinline'))).toBe(false)
     expect(rows(m).length + tiles(m).length).toBe(0)
@@ -129,7 +129,7 @@ describe('the CODEX has a SPRITES section', () => {
     noteSpritesSeen([idOf(3)], Date.UTC(2026, 11, 15, 12) / 1000)
     watchAt(9)
     const m = await mount(createElement(CodexSprites))
-    expect(heads(m)).toEqual(['WATCHING1', 'DRIFTERS3', 'NEBULA FLOCKS0', 'CORE SPRITES0', 'VISITORS0', 'SWARMS0'])
+    expect(heads(m)).toEqual(['WATCHING1', 'DRIFTERS3', 'NEBULA FLOCKS0', 'CORE SPRITES0', 'VISITORS0', 'SWARMS0', 'WALL DWELLERS0'])
     // No KINDS: each family has one kind yet, which would only say its heading again.
     expect(kindTilesOf(m)).toEqual([])
     const t = tiles(m)

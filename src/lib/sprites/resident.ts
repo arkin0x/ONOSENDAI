@@ -167,7 +167,8 @@ export function lookOf(d: Uint8Array, habitatK: number, hard: number, n: number)
 /**
  * Body radius in gibsons (§6, look): a resident's `2^(n - 3) x (128 + size) / 384`, a third of a gibson to two; a
  * traveller's `(128 + size) / 64`, 2 to 6 whatever its class, since its speed and its tail tell the class; a landfall
- * swarm's `(128 + size) / 16`, 8 to 24, a cloud over its landfall.
+ * swarm's `(128 + size) / 16`, 8 to 24, a cloud over its landfall; a wall dweller's a traveller's, half as large again for
+ * every height its wall stands above 8, to five times at 16.
  */
-export const rhoOf = (s: Pick<Sprite, 'kind' | 'n' | 'size'>): number =>
-  s.kind === 'swarm' ? (128 + s.size) / 16 : s.kind === 'wall' ? ((128 + s.size) / 64) * (1 + (s.n - 8) / 2) : s.kind === 'traveller' ? (128 + s.size) / 64 : (2 ** (s.n - 3) * (128 + s.size)) / 384
+export const rhoOf = (s: Pick<Sprite, 'kind' | 'n' | 'size'> & { height?: number }): number =>
+  s.kind === 'swarm' ? (128 + s.size) / 16 : s.kind === 'wall' ? ((128 + s.size) / 64) * (1 + Math.min(8, (s.height ?? 8) - 8) / 2) : s.kind === 'traveller' ? (128 + s.size) / 64 : (2 ** (s.n - 3) * (128 + s.size)) / 384

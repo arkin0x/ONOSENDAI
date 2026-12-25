@@ -62,7 +62,7 @@ import { tvIsOn } from '../store/tvOn'
 import { useSoundMutes } from '../store/useSoundMutes'
 import { sfxOn } from '../store/sfxSwitch'
 import { RARE_FILES, playSfxFile, preloadSfxFiles, type RareSound, type SfxFileSound } from './sfxFiles'
-import { COIL_RUB, MOSS_CATCH, MOSS_LAND, MOSS_LET_GO } from './sfxMoss'
+import { MOSS_JUMP, MOSS_CATCH, MOSS_LAND, MOSS_LET_GO } from './sfxMoss'
 
 /** The sounds there are. */
 export type SfxName = 'bounce' | 'blueprint' | 'madeMine' | 'madePlace' | 'mossCatch' | 'mossLetGo' | 'mossJump' | 'mossLand' | SfxFileSound
@@ -215,7 +215,7 @@ const rareVoice = (sound: RareSound): SfxVoice => (ac, t0, strength) => {
 const VOICES = {
   bounce: DEFAULT_BOUNCE, blueprint: NEW_BLUEPRINT, mine: fileVoice('mine'), place: fileVoice('place'), step: fileVoice('step'),
   madeMine: struck(620, 0.3), madePlace: struck(410, 0.22),
-  mossCatch: MOSS_CATCH, mossLetGo: MOSS_LET_GO, mossJump: COIL_RUB, mossLand: MOSS_LAND,
+  mossCatch: MOSS_CATCH, mossLetGo: MOSS_LET_GO, mossJump: MOSS_JUMP, mossLand: MOSS_LAND,
   ...Object.fromEntries(Object.keys(RARE_FILES).map((r) => [r, rareVoice(r as RareSound)])),
 } as Record<SfxName, SfxVoice>
 

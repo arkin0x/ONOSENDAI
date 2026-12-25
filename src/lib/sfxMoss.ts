@@ -83,71 +83,84 @@ const vines = (back: boolean): SfxVoice => (ac, t0, strength) => {
 }
 
 /**
- * A jump from Mossweave (store/mossCaught.ts; the owner: "a metal coil being rubbed while taut"): a short wiry
- * scrape along the coil, the rub's ridges heard as a fast flutter, and the coil ringing after it for a moment in a
- * few thin partials that are not in tune, each wavering as a spring does. Under 0.7 s and quiet. Our own,
- * synthesised: no file. `strength` is its level.
+ * When each crinkle of a jump from Mossweave starts, in seconds from the sound's start (MOSS_JUMP): a really fast run
+ * that slows, then two slow ones to end on (the owner, 2026-12-25: "really fast crinkles then slowing down to a couple
+ * slow ones"). `chance`, 0 to 1 each call, makes no two jumps quite alike; the last crinkle starts by 0.53 s whatever
+ * it gives.
  */
-export const COIL_RUB: SfxVoice = (ac, t0, strength) => {
+export function jumpCrinkles(chance: () => number = Math.random): number[] {
+  const at: number[] = []
+  let t = 0.008
+  // The run: each gap a quarter longer than the last, from 12 ms.
+  for (let gap = 0.012; gap < 0.06; gap *= 1.25) { at.push(t); t += gap * (0.92 + 0.16 * chance()) }
+  at.push(t)
+  // The two slow ones.
+  for (const gap of [0.105, 0.135]) { t += gap * (0.95 + 0.1 * chance()); at.push(t) }
+  return at
+}
+
+/**
+ * A jump from Mossweave (store/mossCaught.ts): the same plant as the catch (vines above), springing off instead of
+ * creeping in. The owner, 2026-12-25: "make the jump similar to the caught sound, but really fast crinkles then
+ * slowing down to a couple slow ones". The same settling filtered noise and the same dry tendril tick, but in
+ * crinkles (jumpCrinkles): each a short brush of the noise with a tick under it, a fast run of small ones that
+ * slows, the last two slower and a little fuller. Under 0.6 s and as quiet as the catch. Our own, synthesised: no
+ * file. `strength` is its level.
+ */
+export const MOSS_JUMP: SfxVoice = (ac, t0, strength) => {
   const level = Math.max(0, Math.min(1, strength))
-  const tune = 0.96 + 0.08 * Math.random()
-  // The rub: noise through a narrow high band that slides up as the hand runs along, fluttered by the coil's turns.
-  const rubLen = 0.16
+  const times = jumpCrinkles()
+  const len = times[times.length - 1] + 0.06
+  // The catch's level after the filters.
+  const out = ac.createGain()
+  out.gain.setValueAtTime(3, t0)
+  out.connect(ac.destination)
+  // The catch's band, falling as the pile settles behind you.
   const band = ac.createBiquadFilter()
   band.type = 'bandpass'
-  band.Q.setValueAtTime(7, t0)
-  band.frequency.setValueAtTime(2300 * tune, t0)
-  band.frequency.exponentialRampToValueAtTime(4300 * tune, t0 + rubLen)
-  const rub = ac.createGain()
-  rub.gain.setValueAtTime(0.0001, t0)
-  rub.gain.exponentialRampToValueAtTime(Math.max(0.0002, 0.06 * level), t0 + 0.02)
-  rub.gain.exponentialRampToValueAtTime(0.0001, t0 + rubLen)
-  const flutter = ac.createOscillator()
-  flutter.type = 'square'
-  flutter.frequency.setValueAtTime(64, t0)
-  flutter.frequency.exponentialRampToValueAtTime(118, t0 + rubLen)
-  const depth = ac.createGain()
-  depth.gain.setValueAtTime(0.02 * level, t0)
-  depth.gain.exponentialRampToValueAtTime(0.0001, t0 + rubLen)
-  flutter.connect(depth)
-  depth.connect(rub.gain)
-  const src = ac.createBufferSource()
-  src.buffer = noise(ac)
-  src.connect(band)
-  band.connect(rub)
-  rub.connect(ac.destination)
-  src.start(t0, Math.random() * 0.7)
-  src.stop(t0 + rubLen + 0.02)
-  flutter.start(t0)
-  flutter.stop(t0 + rubLen + 0.02)
-  // The ring: thin partials of a spring, the higher gone first, each wavering a little and settling.
-  for (const [mul, share, part] of [[1, 1, 1], [2.32, 0.6, 0.75], [3.87, 0.38, 0.5], [5.9, 0.2, 0.32]] as const) {
-    const f = 640 * tune * mul
-    const from = t0 + 0.03
-    const end = from + 0.55 * part
+  band.Q.setValueAtTime(0.9, t0)
+  band.frequency.setValueAtTime(3600, t0)
+  band.frequency.exponentialRampToValueAtTime(1400, t0 + len)
+  band.connect(out)
+  // The catch's creak, let through under each crinkle: a little higher, and falling as the tendril lets you off.
+  const wood = ac.createBiquadFilter()
+  wood.type = 'bandpass'
+  wood.frequency.setValueAtTime(520, t0)
+  wood.Q.setValueAtTime(5, t0)
+  wood.connect(out)
+  const osc = ac.createOscillator()
+  osc.type = 'sawtooth'
+  osc.frequency.setValueAtTime(108, t0)
+  osc.frequency.exponentialRampToValueAtTime(80, t0 + len)
+  const ticks = ac.createGain()
+  ticks.gain.setValueAtTime(0.0001, t0)
+  for (let i = 0; i < times.length; i++) {
+    const at = t0 + times[i]
+    const slow = i >= times.length - 2
+    // No crinkle runs into the next: it is gone in most of the gap after it.
+    const room = i + 1 < times.length ? times[i + 1] - times[i] : 0.06
+    const dur = Math.min(slow ? 0.055 : 0.03, room * 0.8)
+    // The run comes up fast and thins as it slows; the two slow ones are a little fuller.
+    const share = slow ? 0.9 : 0.5 + 0.5 * Math.sin((Math.PI * (i + 1)) / (times.length - 1))
     const g = ac.createGain()
-    g.gain.setValueAtTime(0.0001, from)
-    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, 0.027 * level * share), from + 0.012)
-    g.gain.exponentialRampToValueAtTime(0.0001, end)
-    g.connect(ac.destination)
-    const osc = ac.createOscillator()
-    osc.type = 'sine'
-    osc.frequency.setValueAtTime(f * 0.985, from)
-    osc.frequency.exponentialRampToValueAtTime(f, from + 0.05)
-    const waver = ac.createOscillator()
-    waver.type = 'sine'
-    waver.frequency.setValueAtTime(23, from)
-    const bend = ac.createGain()
-    bend.gain.setValueAtTime(f * 0.012, from)
-    bend.gain.exponentialRampToValueAtTime(Math.max(0.01, f * 0.001), end)
-    waver.connect(bend)
-    bend.connect(osc.frequency)
-    osc.connect(g)
-    osc.start(from)
-    osc.stop(end + 0.02)
-    waver.start(from)
-    waver.stop(end + 0.02)
+    g.gain.setValueAtTime(0.0001, at)
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, 0.03 * level * share), at + Math.min(0.004, dur * 0.3))
+    g.gain.exponentialRampToValueAtTime(0.0001, at + dur)
+    g.connect(band)
+    const src = ac.createBufferSource()
+    src.buffer = noise(ac)
+    src.playbackRate.setValueAtTime(0.8 + 0.5 * Math.random(), at)
+    src.start(at, Math.random() * 0.8)
+    src.stop(at + dur + 0.02)
+    src.connect(g)
+    ticks.gain.setValueAtTime(0.0001, at)
+    ticks.gain.exponentialRampToValueAtTime(Math.max(0.0002, 0.02 * level * share), at + 0.003)
+    ticks.gain.exponentialRampToValueAtTime(0.0001, at + Math.min(0.02, dur))
   }
+  osc.connect(ticks)
+  ticks.connect(wood)
+  osc.start(t0)
+  osc.stop(t0 + len + 0.02)
 }
 
 /** Mossweave takes you: the vines creeping in. */

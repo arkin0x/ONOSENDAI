@@ -685,7 +685,7 @@ describe('what you hear (walls and ceilings on)', () => {
     expect(h.played).toEqual(['mossCatch', 'mossLetGo'])
   })
 
-  it('a jump from Mossweave is the coil rubbed, once, with the let-go it makes; the frames after it are silent', () => {
+  it('a jump from Mossweave asks for its jump sound, once, with the let-go it makes; the frames after it are silent', () => {
     setMossWallsForTest(true)
     h.moss = (_x, y) => y === 9
     mossCaughtFrame()

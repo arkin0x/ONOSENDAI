@@ -62,7 +62,6 @@ import { blockName } from '../../lib/terrain/blocks'
 import { BAG_TABS, InventorySheet, MINING_BLOCKS, MINING_MATERIALS, MINING_TOOLS, heldKinds } from '../TerrainView'
 import { bagClosed, useBagOpen } from '../bagOpen'
 import { HeldFace, ToSlotButton, sendByKey, slotDropProps, SLOT_DRAG_TYPE } from '../SlotStrip'
-import { NOTHING_PICKED } from '../BagPick'
 import { pulseSlot, useSlotPulse } from '../slotPulseState'
 import { PULSE_MS, PULSE_STILL_MS, SlotPulse, slotElement } from '../SlotPulse'
 import { ItemThumb } from '../../hud/ItemThumb'
@@ -386,7 +385,7 @@ describe('the words gone', () => {
     expect(CSS).toMatch(/\.bagpick-feed__words \{\s*position: absolute;/)
   })
 
-  it('found loot picked: no name repeated, no "You didn\'t make this.", EQUIP and PLACE off with why in their tooltip', async () => {
+  it('found loot picked: no name repeated, no "You didn\'t make this.", and no EQUIP or PLACE, which it cannot be (owner, 2026-12-25)', async () => {
     const sk = generateSecretKey()
     const mine = getPublicKey(sk)
     useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: mine } })
@@ -396,13 +395,14 @@ describe('the words gone', () => {
     const m = await mountItemsAndBag({ open: 'loot' })
     try {
       const line = (): Host => m.all().find((h) => has(h, 'bagpick'))!
-      expect(lineButtons(m).map((b) => [textOf(b), b.props.disabled, b.props.title])).toEqual([['EQUIP', true, NOTHING_PICKED], ['PLACE', true, NOTHING_PICKED]])
+      // Nothing picked: neither is drawn (owner, 2026-12-25: "i dont even want them to show unless they are available").
+      expect(lineButtons(m)).toEqual([])
       const row = m.all().find((h) => h.type === 'li' && h.props['data-actions-row'] === item.id)!
       await (row.props.onClick as (e: unknown) => Promise<void> | void)({ target: { closest: () => null }, currentTarget: row })
       await settled()
       expect(useBagOpen.getState().pick).toMatchObject({ key: item.id, entry: null })
-      expect(textOf(line())).toBe('EQUIPPLACE')
-      expect(lineButtons(m).map((b) => [textOf(b), b.props.disabled, b.props.title])).toEqual([['EQUIP', true, "You didn't make this."], ['PLACE', true, "You didn't make this."]])
+      expect(textOf(line())).toBe('')
+      expect(lineButtons(m)).toEqual([])
       // Opened for an empty slot, a tap on it equips nothing and says nothing: it is picked, the same tooltip.
       useBagOpen.setState({ pick: null, forSlot: true })
       await settled()
@@ -433,8 +433,7 @@ describe('a pick never outlives its row (review of #1156)', () => {
       expect(live(m)).toEqual([true])
       await type(input(m, 'Search your shards'), 'torch')
       expect(useBagOpen.getState().pick).toBeNull()
-      expect(live(m)).toEqual([false])
-      expect(lineButtons(m).filter((b) => textOf(b) !== 'NEW').map((b) => b.props.title)).toEqual([NOTHING_PICKED])
+      expect(live(m)).toEqual([])
     } finally { await m.unmount(); useBagOpen.setState({ query: '' }) }
   })
 
@@ -448,7 +447,7 @@ describe('a pick never outlives its row (review of #1156)', () => {
       await m.press(/^Lights$/)
       expect(useBagOpen.getState().folder).toBe('f1')
       expect(useBagOpen.getState().pick).toBeNull()
-      expect(live(m)).toEqual([false])
+      expect(live(m)).toEqual([])
     } finally { await m.unmount(); useBagOpen.setState({ folder: null }); useShardFolders.setState({ storage: 'loading', tree: EMPTY_TREE }) }
   })
 
@@ -461,7 +460,7 @@ describe('a pick never outlives its row (review of #1156)', () => {
       useBagOpen.setState({ query: 'torch' })
       await settled()
       expect(useBagOpen.getState().pick?.key).toBe('lamp')
-      expect(live(m)).toEqual([false])
+      expect(live(m)).toEqual([])
       useBagOpen.setState({ query: '' })
       await settled()
       expect(live(m)).toEqual([true])
@@ -502,7 +501,7 @@ describe('a pick never outlives its row (review of #1156)', () => {
       expect(useBagOpen.getState().pick?.key).toBe(key.id)
       await m.press(/^ARCHIVED/)
       expect(useBagOpen.getState().pick).toBeNull()
-      expect(live(m)).toEqual([false, false])
+      expect(live(m)).toEqual([])
     } finally { await m.unmount(); shutBag() }
   })
 
@@ -514,7 +513,7 @@ describe('a pick never outlives its row (review of #1156)', () => {
       expect(useBagOpen.getState().pick?.key).toBe(note.id)
       await m.press(/^SHARDS 1$/)
       expect(useBagOpen.getState().pick).toBeNull()
-      expect(live(m)).toEqual([false, false])
+      expect(live(m)).toEqual([])
     } finally { await m.unmount(); shutBag() }
   })
 
@@ -551,7 +550,8 @@ describe('SHARDS\' line', () => {
     const m = await mount(createElement(InventorySheet))
     try {
       await m.press(/^SHARDS$/)
-      expect(lineButtons(m).map(textOf)).toEqual(['NEW', 'PLACE'])
+      // Nothing picked: NEW alone, PLACE not drawn until it can act (owner, 2026-12-25).
+      expect(lineButtons(m).map(textOf)).toEqual(['NEW'])
       await m.press('Lantern')
       const b = lineButtons(m)
       expect(b.map(textOf)).toEqual(['NEW', 'PLACE'])

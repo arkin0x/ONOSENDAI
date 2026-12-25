@@ -39,7 +39,7 @@ import { useBlueprintTool } from '../../store/useBlueprintTool'
 import { NEW_MARK } from '../ItemsGrid'
 import { Chamfer, THUMB_PX } from '../ui/Chamfer'
 import { BlueprintModel } from './BlueprintModel'
-import { BlueprintExamine, ItemTab, Who, itemChamfer, useListedCards, type CardViews } from './BlueprintsModal'
+import { BlueprintExamine, ByMaker, ItemTab, itemChamfer, useListedCards, type CardViews } from './BlueprintsModal'
 import type { BlueprintCard } from '../../lib/blueprint/blueprintDb'
 import { CardPrizeCorner } from '../../terrain/PrizeIcon'
 
@@ -103,7 +103,7 @@ function LandingTile({ card, views, fresh }: { card: BlueprintCard; views: CardV
         {fresh && <span className="bp-land__new" aria-hidden="true">{NEW_MARK}</span>}
       </button>
       <span className="bp-land__name" title={name}>{name}</span>
-      <span className="bp-land__by">by <Who pubkey={card.record.pubkey} /></span>
+      <span className="bp-land__by"><ByMaker pubkey={card.record.pubkey} /></span>
       {game ? (
         <span className="bp-land__gameline">{gameNoDeploy(card)}</span>
       ) : (

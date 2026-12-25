@@ -76,7 +76,7 @@ import { MATERIALS_RELEASED, materialsSwitched } from '../lib/materials/released
 import { withMaterialKit } from '../lib/materials/materialGrant'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, chargesOf, chargesPlusOnBar, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withOwnVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isQuarry, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withChargesPlus, withCompiler, withoutCompiler, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall, writeBag, putInventory,
+  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, chargesOf, chargesPlusOnBar, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withBuiltVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isQuarry, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withChargesPlus, withCompiler, withoutCompiler, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall, writeBag, putInventory,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { foldStored, onChunkNote, readChunk, writeEdits, type CellEdit, type ChunkEdits, type EditsKept, type FoldAsk, type Owed, type PutRows, type StepRow } from '../lib/terrain/chunkStore'
@@ -344,8 +344,8 @@ export interface TerrainState {
   gainPod: () => void
   /** One more ship of this kind is yours (made from its recipe: lib/blueprint/smash.ts), once for each `build` (lib/ships/count.ts); made while its kind is off the bar, it comes back to the first empty slot. */
   gainShip: (kind: ShipKind, build: string) => void
-  /** The Voidsiren is yours (made from its recipe: lib/voidsiren/recipe.ts): built once; made again while off the bar, it comes back to a free slot. */
-  gainVoidsiren: () => void
+  /** The Voidsiren is yours (made from its recipe: lib/voidsiren/recipe.ts): each build (`build`: its prize's own row) is one more of them; made again while off the bar, it comes back to a free slot. */
+  gainVoidsiren: (build: string) => void
   /** One more Aurora (DECK-0010 §8.8): on the bar in the first empty slot when it is not there yet. */
   gainAurora: () => void
   /** A Salvage taken (lib/salvage/salvage.ts), into the bag, on no tool yet: the prize `prize` makes one however often it is taken. */
@@ -389,7 +389,7 @@ export interface TerrainState {
    * 2026-12-03); from where you are now otherwise. `rows` writes the drops in the step that stores the holes, by the
    * places in what is returned (chunkStore.ts CellEdit).
    */
-  blast: (cells: ReadonlyArray<readonly [number, number, number]>, from?: Position, rows?: PutRows, spends?: StepRow) => Array<{ at: [number, number, number]; id: number; carry: number }>
+  blast: (cells: ReadonlyArray<readonly [number, number, number]>, from?: Position, rows?: PutRows, spends?: StepRow) => Array<{ at: [number, number, number]; id: number; carry: number; natural: boolean }>
   /**
    * Clear cells (cs offsets) to open space as edits in your own layer, as
    * mining would but carrying nothing: a smash spends its blocks (lib/blueprint/smash.ts).
@@ -1250,10 +1250,10 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (next !== inv) saveInventory(next)
   },
 
-  gainVoidsiren: () => {
+  gainVoidsiren: (build) => {
     const inv = get().inventory
     const had = inv.voidsiren === 'made'
-    let next = withOwnVoidsiren(inv)
+    let next = withBuiltVoidsiren(inv, build, Math.floor(Date.now() / 1000))
     if (had && !next.hotbar.includes(VOIDSIREN_ID)) {
       const at = slotForShip(next)
       if (at >= 0) { const hotbar = [...next.hotbar]; hotbar[at] = VOIDSIREN_ID; next = { ...next, hotbar, slot: slotEmpty(next, next.slot) ? at : next.slot } }
@@ -1384,7 +1384,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
 
   blast: (cells, from, rows, spends) => {
     const s = terrainSession
-    const out: Array<{ at: [number, number, number]; id: number; carry: number }> = []
+    const out: Array<{ at: [number, number, number]; id: number; carry: number; natural: boolean }> = []
     // The tour builds nothing (store/tourBuilds.ts): a charge armed before it takes nothing while it runs.
     if (!s || tourBuildsNothing()) return out
     const changes: Change[] = []
@@ -1399,17 +1399,20 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       // The preview grant's aiming wall: gone, recorded with the rest, carrying nothing (review of #1301, H2).
       if (sandboxed(s, c)) {
         const gone = s.world.setCs(c[0], c[1], c[2], EMPTY)
-        if (gone) { changes.push(gone); out.push({ at: [c[0], c[1], c[2]], id, carry: 0 }) }
+        if (gone) { changes.push(gone); out.push({ at: [c[0], c[1], c[2]], id, carry: 0, natural: false }) }
         continue
       }
       // What is yours in that cell: someone else's block taken is gone for you, never carried; the base you were shown is.
       const yours = takeYield(at.slot, at.cell, id)
+      // Natural ground (the block shown is the one generated), asked before it goes: it counts toward the next Salvage
+      // recipe once picked up (owner, 2026-12-25; lib/salvage/salvage.ts).
+      const natural = s.world.naturalCs(c[0], c[1], c[2])
       const change = s.world.setCs(c[0], c[1], c[2], EMPTY)
       if (!change) continue
       changes.push(change)
       noteDug(s.owner, change.chunk)
       const carry = yours > EMPTY ? kindId(yours) : 0
-      out.push({ at: [c[0], c[1], c[2]], id, carry: carry === 255 ? 0 : carry })
+      out.push({ at: [c[0], c[1], c[2]], id, carry: carry === 255 ? 0 : carry, natural })
     }
     const first = recordMany(s, changes, undefined, false, undefined, rows, spends)
     if (first) takenFirst.set(out, first)

@@ -65,7 +65,7 @@ function queueSave(rows: HeaderRow[]): void {
 }
 
 // Every header NTH gave, kept for the next visit (a newer one for a height replaces it).
-headerBook.onHeader((h: VerifiedHeader) => queueSave([{ height: h.height, hash: h.hash, time: h.time }]))
+headerBook.onHeader((h: VerifiedHeader) => queueSave([{ height: h.height, hash: h.hash, time: h.time, ...(h.landfall !== undefined ? { landfall: h.landfall } : {}) }]))
 
 /** Settled planted heights by seed id: kept ones, then this visit's. */
 const planted = new Map<string, PlantedRow>()
@@ -172,7 +172,7 @@ function readBlob(m: HeadersManifest, url: string, start: number): Promise<void>
     const finalHash = checkpoint(m, start + blob.count - 1)
     if (!prevHash || !finalHash) return
     const answer = await blobTimesInWorker({ url: blobUrl(url, blob.file), sha256: blob.sha256, startHeight: start, count: blob.count, prevHash, finalHash })
-    if (answer.type === 'blob-times' && answer.times && answer.hashes) headerBook.addBlob({ start, times: answer.times, hashes: answer.hashes })
+    if (answer.type === 'blob-times' && answer.times && answer.hashes) headerBook.addBlob({ start, times: answer.times, hashes: answer.hashes, ...(answer.planes ? { planes: answer.planes } : {}) })
     // A blob that failed may be read again on a later pass.
     else blobsRead.delete(start)
   })()
@@ -223,13 +223,39 @@ async function fetchFresh(want: number[]): Promise<void> {
     for (const h of inBlobs) {
       const time = headerBook.time(h)
       const hash = headerBook.hash(h)
-      if (time !== undefined && hash !== undefined) read.push({ height: h, hash, time })
+      const landfall = headerBook.landfall(h)
+      if (time !== undefined && hash !== undefined) read.push({ height: h, hash, time, ...(landfall !== undefined ? { landfall } : {}) })
     }
     if (read.length > 0) queueSave(read)
   }
   // Without a manifest the blob heights are in the gap too, and wait until it can be fetched.
   headerBook.markAbsent(gap)
   if (rest.length > 0) await fetchAnchorHeaders(headerBook, rest, anchorRead)
+}
+
+/** When each height was last asked again for whether it is a landfall (fetchLandfalls). */
+const landfallAsked = new Map<number, number>()
+/** How long a height asked again for its landfall bit waits before it is asked once more. */
+export const LANDFALL_ASK_MS = 5 * 60_000
+
+/**
+ * Make sure the book says whether each of these blocks is a landfall (headerBook landfall): a height it has no header
+ * for is fetched as any other; one it holds from an earlier visit, kept before that was read, is asked of NTH again
+ * (from HEADER_TAG_FROM, where anchors carry the header; below it the blobs say, once read). Each at most once in
+ * LANDFALL_ASK_MS. The landfall swarm reads it (lib/sprites/landfallSwarm.ts).
+ */
+export async function fetchLandfalls(heights: number[], now = Date.now()): Promise<void> {
+  const fresh = [...new Set(heights)].filter((h) => headerBook.landfall(h) === undefined && now - (landfallAsked.get(h) ?? -Infinity) >= LANDFALL_ASK_MS)
+  if (fresh.length === 0) return
+  for (const h of fresh) landfallAsked.set(h, now)
+  if (landfallAsked.size > 4096) landfallAsked.clear()
+  const held = fresh.filter((h) => headerBook.has(h))
+  const missing = fresh.filter((h) => !headerBook.has(h))
+  const again = new Set(held.filter((h) => h >= HEADER_TAG_FROM))
+  await Promise.all([
+    missing.length > 0 ? fetchSeedHeaders(missing) : Promise.resolve(),
+    again.size > 0 ? fetchAnchorHeaders(headerBook, [...again], anchorRead, undefined, (h) => again.has(h)) : Promise.resolve(),
+  ])
 }
 
 /** How long the trusted tip is left before NTH is asked again, when nothing else says a block came. */

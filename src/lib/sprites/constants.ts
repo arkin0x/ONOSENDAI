@@ -71,11 +71,50 @@ export const T_SIGHT = 192
 /** Number of lights by the top three bits of genome byte 4 (§3.5). */
 export const LIGHTS: readonly number[] = [1, 1, 2, 3, 5, 8, 13, 21]
 
-/** The three habitat families (§3.5, ruling 12): drifters (hardness 0 to 4), nebula flocks (5 to 7), core sprites (8). */
-export type SpriteFamily = 'drifter' | 'nebula' | 'core'
+/** Hash domain of a home cell's roll and genome for one season's visitors, and of the kind a season brings (§3.9). */
+export const VISITOR_DOMAIN = enc.encode('CYBERSPACE_SPRITE_VISITOR_DRAFT')
+/** The visitors' class: they ride the class-10 currents, the slowest (§3.9). */
+export const V_CLASS = 10
+/**
+ * How rare visitors are: a home cell holds one of a season's visitors on a given lane with odds 2^-V_ODDS_SHIFT on
+ * ordinary ground, times T_HABITAT (§3.9): half as many as class-10 travellers, about one sprite met in twelve.
+ */
+export const V_ODDS_SHIFT = 13
+
+/**
+ * The families (§3.5, ruling 12): drifters (hardness 0 to 4), nebula flocks (5 to 7) and core sprites (8), by the
+ * habitat of a resident or a traveller; and the populations added after them, each a family of its own: visitors
+ * (§3.9). A family is a name for the codex and a hint for drawing; within one, a sprite's KIND is kinds.ts's.
+ */
+export type SpriteFamily = 'drifter' | 'nebula' | 'core' | 'visitor' | 'swarm' | 'wall'
 /** The side of the nebulas its habitat lies in (§3.4). */
 export type SpriteSide = 'pale' | 'blue' | 'red'
 
 /** Family and side as small numbers, for the per-frame arrays: index into these. */
-export const FAMILIES: readonly SpriteFamily[] = ['drifter', 'nebula', 'core']
+export const FAMILIES: readonly SpriteFamily[] = ['drifter', 'nebula', 'core', 'visitor', 'swarm', 'wall']
 export const SIDES: readonly SpriteSide[] = ['pale', 'blue', 'red']
+
+/** Hash domain of a landfall swarm's genome (§3.10). */
+export const SWARM_DOMAIN = enc.encode('CYBERSPACE_SPRITE_LANDFALL_DRAFT')
+/**
+ * A landfall swarm's class (§3.10): not a range it wanders, since it stays on its landfall, but the size of the space it
+ * fills and is seen across. Between the residents' and the travellers', a class nobody else has.
+ */
+export const SWARM_CLASS = 7
+/** How many blocks below the clock are looked through for the newest landfall: at even odds, 2^-48 that none is. */
+export const SWARM_LOOK_BACK = 48
+/** How far off a landfall swarm is within sight, on every axis, gibsons (§3.10): 16 chunks. */
+export const SWARM_SIGHT = 512
+
+/** Hash domain of a wall patch's roll and genome, and of a block's point for its dweller (§3.11). */
+export const WALL_DOMAIN = enc.encode('CYBERSPACE_SPRITE_WALL_DRAFT')
+/** The lowest wall a dweller lives on: one that stands at a multiple of 2^PATCH_BITS (§3.11). */
+export const WALL_MIN_HEIGHT = 8
+/** A wall patch is 2^PATCH_BITS gibsons on a side: 128, 4 chunks (§3.11). */
+export const PATCH_BITS = WALL_MIN_HEIGHT - 1
+/** How rare dwellers are: a patch holds one with odds 2^-W_ODDS_SHIFT, about one in 5,500 chunks of space (§3.11). */
+export const W_ODDS_SHIFT = 8
+/** A wall dweller's class (§3.11): a class nobody else has, for the size it is seen across. Its wall's height is its own. */
+export const WALL_CLASS = 6
+/** How far off a wall dweller is within sight, on every axis, gibsons (§3.11): spread on its wall, it is seen from further than a resident. */
+export const WALL_SIGHT = 256

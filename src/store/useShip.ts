@@ -19,7 +19,8 @@
  * | A and D, Space and C, the pad's JUMP and DOWN, the throttle's side push | the side and vertical thrusters, at the thrusters' speed, on top of the cruise |
  *
  * GRAVITY is held off while seated and given back on getting out (store/useWalk.ts shipGravityHold): a ship flies as
- * WALK does with gravity off, held by walls alone, so it neither falls nor is taken by a gravity well.
+ * WALK does with gravity off, held by walls alone, so it neither falls nor is taken by a gravity well. One thing more
+ * on getting out: inside a gravity well's field, gravity that was off comes back by itself (exitShip's table).
  *
  * THE WAYS OUT. Nobody is left seated without a way out, or cruising unseen:
  *
@@ -46,9 +47,10 @@ import { EMPTY_CRAWL, EMPTY_DECEL } from '../lib/ships/fuel'
 import type { ShipKind } from '../lib/ships/shipDef'
 import type { Position } from '../lib/space'
 import { walkFacing } from '../lib/walkEye'
+import { upOf } from '../lib/walkDown'
 import { useCyberspace } from './useCyberspace'
 import { rideUnderWay } from './rideRun'
-import { shipGravityHold, useWalk } from './useWalk'
+import { shipGravityHold, useWalk, walkDown } from './useWalk'
 import { shipInHand, useTerrain } from './useTerrain'
 import { fluidMotion } from './walkFluid'
 import { heldLevel, heldNow, holdReleaseAll } from './walkHold'
@@ -56,6 +58,9 @@ import { crossingNow, onCrossed } from './followView'
 import { walkInputOpen } from './walkInput'
 import { fuelEnter, fuelExit, fuelFrame, fuelNews, fuelStop, shipFuel } from './shipFuel'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
+import { wellHold } from './wellHold'
+import { useFluidWalk } from './fluidSwitch'
+import { saveGravity } from './walkGravity'
 
 export interface ShipState {
   /** The ship you sit in, or null. */
@@ -74,6 +79,36 @@ export const useShip = create<ShipState>(() => ({ seated: null, step: 0, burn: f
 
 /** GRAVITY as it was when you sat down (or as switched since): given back on getting out. */
 let gravityWas = false
+/**
+ * Whether GRAVITY was switched in this seat (yours, or a hold's: setGravityChoice). Not switched, and off, it comes
+ * back by itself where you get out inside a gravity well's field (exitShip); switched off here, it stays off. Kept
+ * from one seat straight into another (justOut).
+ */
+let gravitySwitched = false
+/**
+ * Out inside a well's field, gravity to come back by itself (exitShip's table), not given yet. It is given a moment
+ * after getting out (payOwedGravity), never in the same breath: choosing another ship's slot gets you out of this one
+ * and into that one at once, and nothing may come back between the two seats. While the walk is paused for the chain
+ * (store/fluidSwitch.ts) wells hold nobody, so it waits for the walk to be fluid again. Dropped once you sit down,
+ * switch gravity yourself, leave WALK, or another identity takes over.
+ */
+let gravityOwed = false
+/** Just out of a seat, in this same breath: a seat taken now is a change of ships. */
+let justOut = false
+/** What else holds GRAVITY off on purpose (the tutorial's cards: tutorial/terrainRoute.ts): held, it never comes back by itself. */
+export const shipGravityHolds = { held: null as (() => boolean) | null }
+
+/** Owed gravity given, where it still should be (exitShip's table): on, kept, and said, as the switch's own. Paused, it goes on waiting. */
+function payOwedGravity(): void {
+  if (!gravityOwed) return
+  const fluid = useFluidWalk.getState()
+  if (fluid.paused && fluid.on) return
+  gravityOwed = false
+  if (!fluid.on || useShip.getState().seated || useWalk.getState().gravity || shipGravityHolds.held?.() || !wellHold.reachesHere?.()) return
+  shipGravityHold(false, true)
+  saveGravity(true)
+  useToast.getState().show({ label: 'GRAVITY', meta: 'ON', mark: 'walk', ms: BRIEF_TOAST_MS })
+}
 
 /** GRAVITY as you chose it: the walk's own, or in a ship (where it is held off) the choice kept for getting out. */
 export function gravityChoice(): boolean {
@@ -82,7 +117,7 @@ export function gravityChoice(): boolean {
 
 /** GRAVITY switched by what is not the player's switch (the tutorial's hold: tutorial/terrainRoute.ts): in a ship the choice kept for getting out, so it never pulls the ship. */
 export function setGravityChoice(on: boolean): void {
-  if (useShip.getState().seated) gravityWas = on
+  if (useShip.getState().seated) { gravityWas = on; gravitySwitched = true }
   else useWalk.setState({ gravity: on })
 }
 
@@ -122,6 +157,9 @@ export function enterShip(kind: ShipKind): boolean {
   // Nothing held on foot is flown on: a W still down would otherwise be read as a push.
   holdReleaseAll()
   gravityWas = useWalk.getState().gravity
+  // From one seat straight into another: nothing comes back in between, and what was switched in the first is kept.
+  if (!justOut) gravitySwitched = false
+  gravityOwed = false
   shipGravityHold(true)
   pullOut()
   resetShipDrive()
@@ -137,16 +175,35 @@ export function enterShip(kind: ShipKind): boolean {
   return true
 }
 
-/** Get out. The walk goes on from where you are, on foot: what it owes lands as any walk's does. */
+/**
+ * Get out. The walk goes on from where you are, on foot: what it owes lands as any walk's does.
+ *
+ * Out inside a gravity well's field with GRAVITY off since before you sat down (the void turns it off: store/useWalk.ts
+ * gravityOffOverVoid), it comes back by itself, so the well has you and you do not hang beside it (owner, 2026-12-25):
+ *
+ * | | Gravity |
+ * |---|---|
+ * | switched in this seat, or held off by the tutorial | as it was: your choice, or the hold's, stands |
+ * | fluid WALK switched off by you | as it was: wells hold nobody on foot then |
+ * | straight into another ship | as it was: nothing comes back between two seats |
+ * | the walk paused for the chain | as it was for now, and back when the walk is fluid again |
+ * | else | on a moment after you are out, kept and said as the switch's own (gravityOwed) |
+ */
 export function exitShip(): void {
   const kind = useShip.getState().seated
   parked = false
   if (!kind) return
+  // Asked before the drive is reset: seated, the walk is fluid whatever your switch says (store/fluidSwitch.ts fluidOn).
+  const fluid = useFluidWalk.getState()
+  const forWell = !gravityWas && !gravitySwitched && !shipGravityHolds.held?.() && fluid.on && !!wellHold.reachesHere?.()
   fuelExit()
   pushSide(0)
   resetShipDrive()
   useShip.setState({ seated: null, step: 0, burn: false, reverse: false })
   shipGravityHold(false, gravityWas)
+  gravityOwed = forWell
+  justOut = true
+  queueMicrotask(() => { justOut = false; payOwedGravity() })
   stopFrames()
   writeFlight(0)
   try { shipLook(kind.id).sound?.exit() } catch { /* nothing to do */ }
@@ -251,8 +308,18 @@ fuelNews.onEmpty = (empty) => {
   else shipDrive.cap = Infinity
   apply()
 }
+// Owed gravity (gravityOwed) that waited for a pause: given when the pause ends; never once you have switched it
+// yourself, left WALK, or another identity took over. Given a moment after the pause ends, never in the same breath:
+// leaving WALK drops the queue, which ends the pause while you still count as walking (store/useWalk.ts exit).
+useFluidWalk.subscribe((s, prev) => { if (gravityOwed && prev.paused && !s.paused) queueMicrotask(payOwedGravity) })
+useWalk.subscribe((s, prev) => { if (gravityOwed && s.gravity !== prev.gravity) gravityOwed = false })
+useCyberspace.subscribe((s, prev) => {
+  if (gravityOwed && ((prev.walking && !s.walking) || s.identity.pubkey !== prev.identity.pubkey)) gravityOwed = false
+})
+
 shipDrive.onGravity = (on) => {
   gravityWas = on
+  gravitySwitched = true
   useToast.getState().show({ label: 'GRAVITY', meta: on ? 'ON WHEN YOU GET OUT' : 'OFF', mark: 'walk', ms: BRIEF_TOAST_MS })
 }
 
@@ -306,15 +373,20 @@ function writeFlight(dt: number): void {
   if (s.empty !== shipFuel.empty) useShip.setState({ empty: shipFuel.empty })
   f.thrustShare = Math.min(1, shipDrive.cap / k.burn)
   // The look's turn, read off the walk's own facing (lib/walkEye.ts): how far the level right vector swung since the
-  // last frame (yaw, positive to the right), and the nose's rise against the screen's up (pitch).
-  const up = (useCyberspace.getState().screenAxes ?? useCyberspace.getState().axes()).up
+  // last frame (yaw, positive to the right), and the nose's rise (pitch), both against the walker's up (the view's,
+  // lib/walkDown.ts), the one the eye and the body turn about. Not the screen's up: looking down more steeply than 45
+  // degrees the screen's up is a level axis, and which one changes every quarter turn, so the turn read jumped about
+  // and the ship leaned left and right on its own in a dive (owner, 2026-12-25: "my sail fin seems to want to lean to
+  // the left or the right and I can't get it to just seem level"). The yaw is the turn about the ship's own up, the
+  // share of the turn about up that is not a spin about the nose: all of it level, none looking straight down or up.
+  const up = upOf(walkDown())
   const fw = walkFacing.forward, rt = walkFacing.right
   const pitch = walkFacing.valid ? Math.asin(Math.max(-1, Math.min(1, fw[up.axis] * up.dir))) : 0
   if (dt > 0 && walkFacing.valid && last.valid) {
     // Right swings toward the old back when turning right: the old forward's share of the new right, negated.
     const sin = -(rt.x * last.fx + rt.y * last.fy + rt.z * last.fz)
     const cos = rt.x * last.rx + rt.y * last.ry + rt.z * last.rz
-    f.yawRate = Math.atan2(sin, cos) / dt
+    f.yawRate = (Math.atan2(sin, cos) / dt) * Math.cos(pitch)
     f.pitchRate = (pitch - last.pitch) / dt
   } else { f.yawRate = 0; f.pitchRate = 0 }
   last.valid = walkFacing.valid

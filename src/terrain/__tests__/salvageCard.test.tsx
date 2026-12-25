@@ -57,6 +57,18 @@ describe('the card', () => {
     await root.unmount()
   })
 
+  it('counts the blocks picked up toward Salvage II, in the owner\'s words', async () => {
+    useTerrain.setState((s) => ({ inventory: { ...s.inventory, salvage: { [madeName(1, 'a')]: 1 } } }))
+    const root = await mount(createElement(SalvageCard))
+    openSalvageCard()
+    await settled()
+    const line = root.all().find((h) => String(h.props.className) === 'salvage-next')!
+    expect(line.props['aria-label']).toMatch(/^Next recipe: Blocks picked up [\d,]+ of 10,000$/)
+    expect(textOf(line)).toMatch(/Blocks picked up/)
+    expect(words(root)).not.toMatch(/salvaged/)
+    await root.unmount()
+  })
+
   it('a tool not made yet takes none, and names no later tier', async () => {
     useTerrain.setState({ inventory: { ...emptyInventory(), compiler: 'made', salvage: { [madeName(1, 'a')]: 1, [madeName(2, 'b')]: 1 } } })
     const root = await mount(createElement(SalvageCard))

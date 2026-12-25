@@ -31,7 +31,7 @@ import { openSkull, skullShare, useChainSkulls, type ChainSkull } from '../lib/c
 /** How wide a skull stands, in gibsons, at every zoom: about 60 px tall on a phone at VIEW SKULL's framing (hud/ownSkull.tsx SKULL_VIEW_DISTANCE; look review of #1582). */
 export const SKULL_GIBSONS = 3
 /** How far over the cell it stands, centre to centre, in gibsons: its own half and clear of the cursor's ring on that cell, as VIEW SKULL puts and frames it (look review of #1582). */
-export const SKULL_LIFT_GIBSONS = 3.4
+export const SKULL_LIFT_GIBSONS = 3.6
 /** The skull's light: a pale hologram cyan. */
 export const SKULL_LIGHT = '#9ef7ff'
 const SKULL_REACH = GRID_RADIUS * 8
@@ -42,8 +42,8 @@ const GLOW_OPACITY = 0.22
 const BONE_EDGE_OPACITY = 0.75
 /** The sockets' rims: just enough to give them their shape, never a gleam. */
 const RIM_OPACITY = 0.3
-/** The dark behind the face. */
-const BACKING_OPACITY = 0.9
+/** The dark behind the face: whole, so nothing behind it (the bones, the glow) shows through the face or its sockets. */
+const BACKING_OPACITY = 1
 const SKULL_DARK = '#02080b'
 const GLOW = 2.2
 
@@ -57,8 +57,8 @@ const HALF: Array<[number, number]> = [
   [0.36, -0.07], [0.37, -0.15], [0.29, -0.2], [0.24, -0.28], [0.2, -0.4], [0.1, -0.48], [0, -0.5],
 ]
 const EYE: Array<[number, number]> = [[0.05, 0.03], [0.17, 0.1], [0.29, 0.08], [0.31, -0.01], [0.21, -0.09], [0.08, -0.05]]
-/** The gap between the parted teeth: straight, a little chamfered at its ends, hollow like the sockets. */
-const MOUTH: Array<[number, number]> = [[-0.15, -0.305], [0.15, -0.305], [0.168, -0.325], [0.15, -0.345], [-0.15, -0.345], [-0.168, -0.325]]
+/** The gap between the parted teeth, the jaw dropped: straight and level, chamfered at its ends, hollow like the sockets. */
+const MOUTH: Array<[number, number]> = [[-0.16, -0.3], [0.16, -0.3], [0.178, -0.35], [0.15, -0.4], [-0.15, -0.4], [-0.178, -0.35]]
 const NOSE: Array<[number, number]> = [[0, -0.1], [0.055, -0.21], [0.02, -0.235], [0, -0.215], [-0.02, -0.235], [-0.055, -0.21]]
 
 const mirror = (pts: Array<[number, number]>): Array<[number, number]> => pts.map(([x, y]) => [-x, y] as [number, number]).reverse()
@@ -89,29 +89,58 @@ function bone(turn: number): Array<[number, number]> {
   const pts: Array<[number, number]> = [...end, ...end.map(([x, y]) => [-x, -y] as [number, number])]
   const c = Math.cos(turn)
   const s = Math.sin(turn)
-  // Crossed a little below the skull's middle, behind the cheeks and jaw.
-  return pts.map(([x, y]) => [x * c - y * s, x * s + y * c - 0.06] as [number, number])
+  // Crossed at about the skull's middle, behind the cheeks and jaw.
+  return pts.map(([x, y]) => [x * c - y * s, x * s + y * c - 0.02] as [number, number])
 }
 const BONE_TURN = (32 * Math.PI) / 180
 const BONES = [bone(BONE_TURN), bone(-BONE_TURN)]
 
-/** The bones' outlines, as line segment pairs. */
-function boneEdgePoints(): number[] {
+/** Whether a point is inside a closed outline (even-odd). */
+function inside(x: number, y: number, poly: Array<[number, number]>): boolean {
+  let hit = false
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i]
+    const [xj, yj] = poly[j]
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) hit = !hit
+  }
+  return hit
+}
+
+/**
+ * The bones' outlines, as line segment pairs, cut away where they pass behind the face: the dark behind the face fades
+ * with the skull, so a line drawn there would show through it as the skull fades.
+ */
+export function boneEdgePoints(): number[] {
+  const face = outline()
   const out: number[] = []
-  for (const b of BONES) loopInto(out, b, -0.001)
+  const STEP = 0.004
+  for (const b of BONES) {
+    b.forEach(([x, y], i) => {
+      const [nx, ny] = b[(i + 1) % b.length]
+      const n = Math.max(1, Math.ceil(Math.hypot(nx - x, ny - y) / STEP))
+      for (let k = 0; k < n; k++) {
+        const ax = x + ((nx - x) * k) / n
+        const ay = y + ((ny - y) * k) / n
+        const bx = x + ((nx - x) * (k + 1)) / n
+        const by = y + ((ny - y) * (k + 1)) / n
+        if (!inside((ax + bx) / 2, (ay + by) / 2, face)) out.push(ax, ay, -0.001, bx, by, -0.001)
+      }
+    })
+  }
   return out
 }
 
-/** The sockets' and the nose's rims: dim, so the sockets read as hollow and dark, with no gleam (owner, 12-25: "lifeless"). */
+/** The sockets', the nose's and the open mouth's rims: dim, so the sockets read as hollow and dark, with no gleam (owner, 12-25: "lifeless"). */
 function rimPoints(): number[] {
   const out: number[] = []
   loopInto(out, EYE)
   loopInto(out, mirror(EYE))
   loopInto(out, NOSE)
+  loopInto(out, MOUTH)
   return out
 }
 
-/** Line segments, as pairs: the outline, then the seams, the closed teeth and the traces. */
+/** Line segments, as pairs: the outline, then the seams, the parted teeth and the traces. */
 function edgePoints(): number[] {
   const out: number[] = []
   const seg = (a: [number, number], b: [number, number]): void => { out.push(a[0], a[1], 0.001, b[0], b[1], 0.001) }
@@ -125,9 +154,12 @@ function edgePoints(): number[] {
   seg([0.31, -0.01], [0.37, -0.15]); seg([-0.31, -0.01], [-0.37, -0.15])
   // The teeth, parted: two straight rows, the jaw a little dropped, no grin and no snarl (owner, 12-25: "open but
   // neutral"). Upper teeth hang to the gap, lower teeth rise to it, evenly spaced.
-  seg([-0.17, -0.305], [0.17, -0.305])
-  seg([-0.17, -0.345], [0.17, -0.345])
-  for (const x of [-0.12, -0.06, 0, 0.06, 0.12]) { seg([x, -0.28], [x, -0.305]); seg([x, -0.345], [x, -0.37]) }
+  // Each row: a gum line and the teeth between it and the gap, a parting between the front two. The gap's own rim is
+  // dim (rimPoints), so no bright line glows into it and it stays as dark as the sockets.
+  seg([-0.17, -0.258], [0.17, -0.258])
+  for (const x of [-0.15, -0.09, -0.03, 0.03, 0.09, 0.15]) seg([x, -0.258], [x, -0.3])
+  seg([-0.13, -0.443], [0.13, -0.443])
+  for (const x of [-0.09, -0.03, 0.03, 0.09]) seg([x, -0.4], [x, -0.443])
   return out
 }
 

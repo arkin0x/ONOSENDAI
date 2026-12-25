@@ -3,7 +3,7 @@
  * a muted player's, none past its day, and only within reach.
  */
 import { describe, expect, it } from 'vitest'
-import { SKULL_LIFT_GIBSONS, placedSkulls } from '../SkullMarks'
+import { SKULL_LIFT_GIBSONS, boneEdgePoints, placedSkulls } from '../SkullMarks'
 import { SKULL_FADE_MS, type ChainSkull } from '../../lib/chainSkulls'
 import { itemCentre, type ViewAxes } from '../../lib/space'
 
@@ -30,5 +30,23 @@ describe('placedSkulls', () => {
       e: s('e', { position: { x: 9000n, y: 1000n, z: 1000n } }),
     }
     expect(placedSkulls(skulls, origin, 0, 0, axes, 100, new Set(['c'.repeat(64)]), T)).toEqual([])
+  })
+})
+
+describe('the crossbones', () => {
+  it('draw no line behind the face, so none shows through it as the skull fades', () => {
+    const p = boneEdgePoints()
+    expect(p.length).toBeGreaterThan(0)
+    let behind = 0
+    let beside = 0
+    for (let i = 0; i < p.length; i += 6) {
+      const x = (p[i] + p[i + 3]) / 2
+      const y = (p[i + 1] + p[i + 4]) / 2
+      // Well inside the face: the cranium and cheeks between the sockets and the jaw.
+      if (Math.abs(x) < 0.2 && y > -0.25 && y < 0.3) behind++
+      if (Math.abs(x) > 0.5) beside++
+    }
+    expect(behind).toBe(0)
+    expect(beside).toBeGreaterThan(0)
   })
 })

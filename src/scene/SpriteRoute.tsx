@@ -24,6 +24,7 @@ import { pageBlocks } from '../lib/sprites'
 import { LAG } from '../lib/sprites/constants'
 import { MtpBook } from '../lib/sprites/motion'
 import { ROUTE_TURNS } from '../lib/sprites/route'
+import { trailPointAt } from '../lib/sprites/trailFollower'
 import { isMissing, pathNow } from '../lib/sprites/watch'
 import { worldNow } from '../lib/worldClock'
 import { useSpriteFollow, type SpriteRouteShown } from '../store/spriteFollow'
@@ -209,12 +210,14 @@ interface Glide { A: ArrayLike<number>; B: ArrayLike<number> | null; m0: number;
 const REREAD_MS = 1000
 
 /** Where the route's sprite is at sprite time `sMs` (sprite units from its base): from the glide it is in, read again from the blocks when it is over. */
-function glideNow(
+export function glideNow(
   shown: SpriteRouteShown,
   sMs: number,
   glide: { current: Glide | null },
   mtp: { current: { book: MtpBook; version: number } | null },
 ): [number, number, number] | null {
+  // A Stirring keeps the wall clock, not the chain's (lib/sprites/trailFollower.ts trailPointAt): where it is now.
+  if (shown.sprite.kind === 'trail') return trailPointAt(shown.sprite, sMs + 1000 * LAG)
   const g = glide.current
   if (!g || sMs > g.m1 || sMs - g.read > REREAD_MS) {
     const b = pageBlocks()

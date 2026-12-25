@@ -22,6 +22,8 @@
 
 import { create } from 'zustand'
 import { spritePlaceNow, pageBlocks } from '../lib/sprites'
+import { gibsonOf } from '../lib/sprites/detail'
+import { trailFollowerById, trailPointAt, trailRoutePoints } from '../lib/sprites/trailFollower'
 import { MtpBook, type Units } from '../lib/sprites/motion'
 import type { Sprite } from '../lib/sprites/resident'
 import { routeFrame, routeOf, routeScale } from '../lib/sprites/route'
@@ -78,9 +80,9 @@ export const useSpriteFollow = create<SpriteFollowState>(() => ({ follow: null, 
 /** What following reads, all of it replaceable in a test. */
 export const spriteFollowDeps = {
   /** Where the sprite is at a wall time. */
-  place: (id: string, wallMs: number): { sprite: Sprite; P: Units; at: Position } | null => spritePlaceNow(id, wallMs),
+  place: (id: string, wallMs: number): { sprite: Sprite; P: Units; at: Position } | null => trailPlaceNow(id, wallMs) ?? spritePlaceNow(id, wallMs),
   /** The route ROUTE shows, worked out now: its points and last turn; null while the headers it needs are asked for. */
-  route: (id: string): { sprite: Sprite; P: Units; points: Float64Array; last: number } | null => routeNow(id),
+  route: (id: string): { sprite: Sprite; P: Units; points: Float64Array; last: number } | null => trailRouteNow(id) ?? routeNow(id),
   /** The screen's width over its height. */
   aspect: (): number => (typeof window === 'undefined' || !(window.innerHeight > 0) ? 1 : window.innerWidth / window.innerHeight),
   /** The main view camera's vertical angle in degrees (the portrait lens widens it on a phone held upright). */
@@ -187,6 +189,21 @@ let wantedAt = -Infinity
 const WANT_GAP_MS = 15_000
 
 /** The route of `id` now, from the page's block data; the headers it needs asked for when they are not here. */
+/** A Stirring's place (lib/sprites/trailFollower.ts): its crawl's head by the wall clock; null for any other id. */
+function trailPlaceNow(id: string, wallMs: number): { sprite: Sprite; P: Units; at: Position } | null {
+  const f = trailFollowerById(id)
+  if (!f) return null
+  const P = trailPointAt(f, wallMs)
+  return { sprite: f, P, at: gibsonOf(f, P) }
+}
+
+/** A Stirring's route: the run it crawls along and back, known at once (no block moves it); null for any other id. */
+function trailRouteNow(id: string): { sprite: Sprite; P: Units; points: Float64Array; last: number } | null {
+  const f = trailFollowerById(id)
+  if (!f) return null
+  return { sprite: f, P: trailPointAt(f, Math.floor(worldNow() * 1000)), points: trailRoutePoints(f), last: 1 }
+}
+
 function routeNow(id: string): { sprite: Sprite; P: Units; points: Float64Array; last: number } | null {
   const place = spritePlaceNow(id)
   if (!place) return null

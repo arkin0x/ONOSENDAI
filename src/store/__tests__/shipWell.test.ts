@@ -5,6 +5,9 @@
  * - past a 32-core core a ship flies the very path it flies with no well in the room, frame for frame;
  * - seated, nothing says you are pulled (no hold, so no streaks; no well told to the chip, none warned of), even with
  *   the GRAVITY switch left on; the moment you are out and on foot, the well takes hold and the chip is told.
+ *
+ * Getting out inside a well's field (owner, 2026-12-25): gravity comes back by itself, though it was off when you sat
+ * down, so the well has you. Outside every field it is given back as it was; and switched off in the seat, it stays off.
  */
 import '../../test/steadySpawn'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -58,6 +61,7 @@ import { SKIFF } from '../../lib/ships/shipDef'
 import { allStop, enterShip, exitShip, holdBurn, setThrottle, tickShip } from '../useShip'
 import { resetDownPresses } from '../downGravity'
 import { wellHold } from '../wellHold'
+import { loadGravity } from '../walkGravity'
 
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
 const worldItemsOriginal = useShards.getState().worldItems
@@ -293,5 +297,82 @@ describe('a seated ship beside a gravity well: wells do not pull ships yet', () 
     stop()
     expect(said).toBe(0)
     expect(wellHold.active).toBe(false)
+  })
+})
+
+describe('getting out of a ship inside a gravity well\'s field: gravity comes back by itself', () => {
+  it('off when you sat down, out in the field: gravity is on, kept, said once, and the well takes hold', async () => {
+    floor(start)
+    await seatedIn(SAILFIN)
+    expect(useWalk.getState().gravity).toBe(false)
+    well([0, 14, 0], 1)
+    frames(500)
+    useToast.setState({ toast: null })
+    exitShip()
+    expect(useWalk.getState().gravity).toBe(true)
+    expect(loadGravity()).toBe(true)
+    expect(useToast.getState().toast).toMatchObject({ label: 'GRAVITY', meta: 'ON' })
+    frames(1000)
+    expect(wellHold.active).toBe(true)
+    expect([...useWellPull.getState().wells]).toEqual(['w'])
+  })
+
+  it('flown into a field from outside it: the same', async () => {
+    floor(start)
+    await seatedIn(SAILFIN)
+    // A one-core well's field is 32 gibsons: out of reach at first.
+    well([0, 14, -60], 1)
+    frames(300)
+    setThrottle(2)
+    for (let t = 0; t < 20000 && rel(start)[2] > -55; t += 16) frame(16)
+    allStop()
+    frames(1500)
+    expect(rel(start)[2]).toBeLessThan(-40)
+    exitShip()
+    expect(useWalk.getState().gravity).toBe(true)
+    frames(1000)
+    expect(wellHold.active).toBe(true)
+  })
+
+  it('out where no well reaches: gravity is given back as it was, off', async () => {
+    floor(start)
+    await seatedIn(SAILFIN)
+    well([0, 14, -200], 1)
+    frames(500)
+    useToast.setState({ toast: null })
+    exitShip()
+    expect(useWalk.getState().gravity).toBe(false)
+    expect(loadGravity()).toBe(false)
+    expect(useToast.getState().toast).toBeNull()
+    frames(500)
+    expect(wellHold.active).toBe(false)
+  })
+
+  it('switched off in the seat: your own choice stands, in the field too', async () => {
+    floor(start)
+    await seatedIn(SAILFIN)
+    well([0, 14, 0], 1)
+    useWalk.getState().setGravity(true)
+    useWalk.getState().setGravity(false)
+    frames(300)
+    exitShip()
+    expect(useWalk.getState().gravity).toBe(false)
+    frames(500)
+    expect(wellHold.active).toBe(false)
+  })
+
+  it('on when you sat down: on again as ever, with nothing said', async () => {
+    floor(start)
+    const inv = withShip({ ...emptyInventory(), counts: { 5: 4 }, hotbar: [0, 5, 0, 0, 0, 0, 0, 0, 0] }, SAILFIN, 'granted')
+    useTerrain.setState({ active: true, sheet: false, inventory: { ...inv, slot: 0 } })
+    walk(true)
+    await wallsBuilt()
+    expect(enterShip(SAILFIN)).toBe(true)
+    well([0, 14, 0], 1)
+    frames(300)
+    useToast.setState({ toast: null })
+    exitShip()
+    expect(useWalk.getState().gravity).toBe(true)
+    expect(useToast.getState().toast).toBeNull()
   })
 })

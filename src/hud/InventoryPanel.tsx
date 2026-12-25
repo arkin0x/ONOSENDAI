@@ -74,6 +74,8 @@ import { Copyable, HeldRowLine } from './HeldRowLine'
 import { KeyListingRow } from './KeyListingRow'
 import { ChipTabs, type ChipTab } from './ui/ChipTabs'
 import { inLootTab, lootTabs, type LootTab } from '../lib/lootTabs'
+import { SavedMelodyRows } from './melody/SavedMelodyRows'
+import { useSavedMelodies } from '../store/savedMelodies'
 import { chestsOpenedBy, heldKeypairs, isKeyItem, keyText, splitPanels, type HeldItem } from '../lib/inventory'
 import { regionLabel } from '../lib/loot'
 import { provenanceOf } from '../lib/provenance'
@@ -694,7 +696,8 @@ function FeedList({ held, scroller }: { held: ReadonlySet<string>; scroller: Ref
  * keep them separate. first tab should be ALL which has everything as is currently"): ALL, then each kind held with how
  * many (lib/lootTabs.ts), over INVENTORY or ARCHIVED, whichever is shown. A kind with none has no tab. The tab chosen
  * stays while it is shown; it opens on ALL. The bag's card keeps its height whatever is shown, so a short tab never
- * pulls anything up the screen.
+ * pulls anything up the screen. Last, under INVENTORY, MELODY: the melodies saved from playing the Voidsiren (owner,
+ * 2026-12-25; hud/melody/SavedMelodyRows.tsx), not items, so listed there alone.
  *
  * A row a menu tile was tapped for (terrain/bagOpen.ts `focus`) is lit, scrolled to and picked, its ACTIONS open.
  */
@@ -754,7 +757,8 @@ export function ItemsBody({ kind }: { kind: ItemsKind }): JSX.Element {
   const listed = showing === 'archived' ? archivedHere : mineHere
   // OTHER LOOT's kinds: the tab chosen, or ALL once it has nothing left in it (its last row archived, or ARCHIVED shown).
   const [kindTab, setKindTab] = useState<LootTab>('all')
-  const kindTabs = useMemo(() => (kind === 'loot' ? lootTabs(listed) : []), [kind, listed])
+  const melodies = useSavedMelodies((s) => (kind === 'loot' && showing === 'mine' ? s.melodies.length : 0))
+  const kindTabs = useMemo(() => (kind === 'loot' ? lootTabs(listed, melodies) : []), [kind, listed, melodies])
   const kindShown: LootTab = kindTabs.some((t) => t.id === kindTab) ? kindTab : 'all'
   // A fallback is remembered: SEEDS emptied then refilled (ARCHIVED shown) does not light again by itself.
   if (kindShown !== kindTab) setKindTab(kindShown)
@@ -804,8 +808,12 @@ export function ItemsBody({ kind }: { kind: ItemsKind }): JSX.Element {
           <>
             {showing === 'mine' && kind === 'keys' && keys.length > 0 && <p className="items-modal__lead">{KEY_ITEMS_NOTE}</p>}
             <ul className="secrets__list held__list">
-              {rows.length === 0 && <li className="secrets__empty">{kind === 'keys' ? NO_KEY_ITEMS : NO_OTHER_LOOT}</li>}
-              {rows.map(row)}
+              {kind === 'loot' && kindShown === 'melody' ? <SavedMelodyRows /> : (
+                <>
+                  {rows.length === 0 && <li className="secrets__empty">{kind === 'keys' ? NO_KEY_ITEMS : NO_OTHER_LOOT}</li>}
+                  {rows.map(row)}
+                </>
+              )}
             </ul>
           </>
         )}

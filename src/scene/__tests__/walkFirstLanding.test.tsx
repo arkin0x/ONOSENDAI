@@ -55,9 +55,13 @@ function eye(): Vector3 {
 }
 const facing = (): Vector3 => new Vector3(0, 0, -1).applyQuaternion(root!.state().camera.quaternion)
 
-/** A page opened by someone with no chain, who then walks `far` gibsons, nothing of it landed yet. */
+/**
+ * A page opened by someone with no chain, who then walks `far` gibsons, nothing of it landed yet. The scene's clocks run
+ * with the frames (r3fRoot frameClock): the camera's ease reads performance.now, and a busy machine's pause between two
+ * frames must not count as time the view moved in.
+ */
 async function walked(far: number, walking = true): Promise<void> {
-  root = await r3fRoot({ width: 390, height: 844 })
+  root = await r3fRoot({ width: 390, height: 844 }, { frameClock: true })
   await root.render(createElement('group'))
   ;(root.state().gl.domElement as unknown as { ownerDocument: unknown }).ownerDocument = quiet
   useCyberspace.setState({ walking, genesisId: '', scaleExp: 0, anchor: START, position: START, cursor: START })

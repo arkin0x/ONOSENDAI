@@ -30,6 +30,7 @@ import { BEAT, CANDIDATES, FRAC, LAG, SEASON, STEP_DOMAIN } from './constants'
 import { offsetOf } from './currents'
 import { ease, fdiv, fineSin } from './fixed'
 import type { KReader, Resident, Sprite } from './resident'
+import { wallTargetAt } from './wallDweller'
 
 /** A position or target: sprite units from the base of the sprite's home (its region, or its home cell), per axis. */
 export type Units = [number, number, number]
@@ -102,6 +103,10 @@ export function targetWork(s: Resident, h: number, blockHashHex: string, k: KRea
  * current's offset (§5.7), and reads no ground at all.
  */
 export function targetAt(s: Sprite, h: number, blockHashHex: string, k: KReader = kAt): Units {
+  // A landfall swarm sits on its landfall's gibson (landfallSwarm.ts): no block moves it.
+  if (s.kind === 'swarm') return [0, 0, 0]
+  // A wall dweller goes to a point of its patch on its wall's plane (wallDweller.ts).
+  if (s.kind === 'wall') return wallTargetAt(s, blockHashHex)
   if (s.kind === 'traveller') {
     const O = offsetOf(s.n, s.lane, h, blockHashHex)
     return [s.home[0] + O[0], s.home[1] + O[1], s.home[2] + O[2]]

@@ -207,17 +207,16 @@ describe('DELETE is only on an archived row, and refused when the row is not arc
     await m.press(/^ARCHIVED 1$/)
     const row = rowOf(m, filed.rowKey)!
     expect(buttonsIn(row)).toEqual(['EXAMINE', 'UNARCHIVE', 'DELETE'])
-    expect(String(buttonIn(row, 'DELETE').props.className)).toContain('chest__act--danger')
+    expect(String(buttonIn(row, 'DELETE').props.className)).toContain('saved-act--remove')
     await m.unmount()
   })
 
-  it('on a phone DELETE is behind the row\'s ACTIONS, with EXAMINE and UNARCHIVE', async () => {
+  it('on a phone DELETE stands on the row with EXAMINE and UNARCHIVE, no ACTIONS to open (owner, 2026-12-25)', async () => {
     ;(globalThis as { matchMedia?: unknown }).matchMedia = (q: string) => ({ matches: q.includes('max-width'), media: q, addEventListener: () => {}, removeEventListener: () => {} })
     const filed = made('Low Gate', SEEN_SINCE + 4, { archived: ARCHIVED_AT })
     hold([filed])
     const m = await openArchived()
-    expect(buttonsIn(rowOf(m, filed.rowKey)!)).toEqual(['ACTIONS'])
-    await press(buttonIn(rowOf(m, filed.rowKey)!, 'ACTIONS'))
+    expect(buttonsIn(rowOf(m, filed.rowKey)!)).toEqual(['EXAMINE', 'UNARCHIVE', 'DELETE'])
     const group = under(rowOf(m, filed.rowKey)!, (n) => n.props.role === 'group')[0]!
     expect(buttonsIn(group)).toEqual(['EXAMINE', 'UNARCHIVE', 'DELETE'])
     await press(buttonIn(group, 'DELETE'))

@@ -33,9 +33,10 @@
  * each, so nothing moves as the numbers do.
  */
 
-import { TRAIL_SEEN_ID } from '../lib/sprites/constants'
-import { trailSpecimen } from '../lib/sprites/trailFollower'
-import { wallWords } from '../lib/sprites/wallDweller'
+import { PATCH_BITS, TRAIL_SEEN_ID } from '../lib/sprites/constants'
+import { trailSpecimenOf } from '../lib/sprites/trailFollower'
+import { wallHx } from '../lib/sprites/wallDweller'
+import { hxLabel } from '../lib/hxWall'
 import { formatDistance } from 'sno-core/scale'
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { Binoculars, ChevronRight, Eye, Route } from 'lucide-react'
@@ -58,8 +59,9 @@ import { useTerrain } from '../store/useTerrain'
 import { CopyValue } from './ui/CopyValue'
 import { ModalClose } from './ui/ModalClose'
 import { SpriteArt } from './SpriteArt'
-import { distanceWords, gibsonsWords, sinceWords, spriteCss, spriteCssOf, spriteSideName, travelWords } from './spriteLook'
-import { closeSpriteCard, useSpriteCard } from './spriteOffer'
+import { distanceWords, gibsonsWords, sinceWords, spriteCss, spriteCssOf, spriteSideName, stirColourWords, travelWords } from './spriteLook'
+import { closeSpriteCard, useSpriteCard, type StirLook } from './spriteOffer'
+import { rarestStirColour, useStirColours } from '../store/stirColours'
 
 /** The one line a newcomer reads first. */
 export const SPRITE_INTRO = 'Sprites are the wildlife of cyberspace. Nobody made this one. It grows from the terrain and the Bitcoin chain, and everyone sees it in the same place.'
@@ -228,22 +230,25 @@ export function landfallWords(d: SpriteDetail): string {
 const isHere = (d: SpriteDetail): boolean =>
   (!d.season || d.season.state === 'here' || d.season.state === null) && (!d.landfall || d.landfall.state === 'here' || d.landfall.state === null)
 
-/** How a wall dweller is made (§3.11): a patch of a tall wall that rolls once, and a block that moves it on the wall. */
+/** A wall dweller's wall on its card: its hX label, as the first-person hX wall shows it (lib/sprites/wallDweller.ts wallHx). */
+export const wallRow = (height: number): string => hxLabel(wallHx(height))
+
+/** How a wall dweller is made (§3.11): a patch of a wall of h7 or more that rolls once, and a block that moves it on the wall. */
 function MadeWall({ d }: { d: SpriteDetail }): JSX.Element {
   const s = d.sprite
   const w = d.wall
   return (
     <>
       <p>
-        Cyberspace is cut by walls, and the tallest stand every {gibsons(d.homeSide)}. Each of those walls is cut into squares {gibsons(d.homeSide)} on a side, and every square rolls once to see if a dweller lives there.
-        This one rolled {num(d.ground.roll)} and needed less than {num(d.ground.threshold)}: a 1 in {num(d.ground.oneIn)} chance. It lives {w ? wallWords(w.height).toLowerCase() : 'on a tall wall'}; the taller the wall, the larger the dweller and the more lights it has.
+        Cyberspace is cut by walls, and those of {hxLabel(PATCH_BITS)} and up stand every {gibsons(d.homeSide)}. Each of those walls is cut into squares {gibsons(d.homeSide)} on a side, and every square rolls once to see if a dweller lives there.
+        This one rolled {num(d.ground.roll)} and needed less than {num(d.ground.threshold)}: a 1 in {num(d.ground.oneIn)} chance. It lives on {w ? `an ${wallRow(w.height)} wall` : 'its wall'}; the higher the wall's h, the larger the dweller and the more lights it has.
       </p>
       <p>
         The ground there has terrain K {d.ground.k}, which is hardness {d.ground.hardness}: {d.ground.name}. That makes it {spriteSideName(d.side).toLowerCase()}.
       </p>
       <dl className="spritecard__genome">
         <div><dt>Genome</dt><dd><CopyValue className="spritecard__copy" value={d.digest} shown={shortHex(d.digest, 10, 8)} /></dd></div>
-        <div><dt>Wall</dt><dd>{w ? wallWords(w.height) : 'Not known yet'}</dd></div>
+        <div><dt>Wall</dt><dd>{w ? wallRow(w.height) : 'Not known yet'}</dd></div>
         <div><dt>Lights</dt><dd>{s.lights}</dd></div>
         <div><dt>Size</dt><dd>{s.size} of 255</dd></div>
         <div><dt>Hue</dt><dd>{s.hue} of 255</dd></div>
@@ -362,8 +367,9 @@ export function GoneSpriteCardView({ sprite: g, mark, onClose, onUnwatch }: { sp
  * A Stirring's card: the kind's, since one has no id of its own (lib/sprites/trailFollower.ts). It names the kind and
  * its family as the other cards do, says what it is, and why someone else may not see the same ones, in a player's words.
  */
-export function TrailCardView({ onClose }: { onClose: () => void }): JSX.Element {
-  const s = trailSpecimen()
+export function TrailCardView({ stir, onClose }: { stir: StirLook; onClose: () => void }): JSX.Element {
+  // A Stirring has no id: the card is the kind's, drawn in the colour of the one tapped.
+  const s = trailSpecimenOf(stir.colour)
   const name = spriteKindName(s)
   return (
     <div className="modal modal--top" role="dialog" aria-modal="true" aria-label={`Sprite: ${name}`} onPointerDown={onClose}>
@@ -378,12 +384,14 @@ export function TrailCardView({ onClose }: { onClose: () => void }): JSX.Element
             <ModalClose onClose={onClose} />
           </div>
           <p className="spritecard__intro">
-            Stirrings are lights that crawl along busy routes. Where people have hopped again and again in the last day, some of those hops stir: one gibson after another lights up and dims along the way, and back. They come from the hops your ONOSENDAI has heard of, so someone who has heard of other hops may see others.
+            A Stirring is a small swarm of lights that crawls along a route, one gibson after another lighting up and dimming, and back. Its colour is its own: white is the most common, and rarer colours turn up less often. Stirrings appear where several other people have travelled in the last day, though not on every such route; now and then one follows your own trail.
           </p>
+          {stir.own ? <p className="spritecard__intro">This one follows your own trail.</p> : null}
           <dl className="spritecard__rows">
             <div><dt>Kind</dt><dd>{name}</dd></div>
+            <div><dt>Color</dt><dd>{stirColourWords(stir.colour)}</dd></div>
             <div><dt>Family</dt><dd>{spriteFamilyName(s.family)}</dd></div>
-            <div><dt>Where</dt><dd>Busy routes</dd></div>
+            <div><dt>Where</dt><dd>{stir.own ? 'Your own trail' : 'Routes several people travel'}</dd></div>
             <div><dt>Stays</dt><dd>A day after the hops</dd></div>
           </dl>
         </div>
@@ -413,7 +421,7 @@ export function SpriteCardView({ detail: d, yourPlane, onClose, onView, onRoute,
             {d.landfall
               ? <div><dt>Landfall</dt><dd>{landfallWords(d)}</dd></div>
               : d.wall
-              ? <div><dt>Wall</dt><dd title="It never leaves its wall">{wallWords(d.wall.height)}</dd></div>
+              ? <div><dt>Wall</dt><dd title="It never leaves its wall">{wallRow(d.wall.height)}</dd></div>
               : <div><dt>Range</dt><dd title="It roams this far and never leaves">{gibsons(d.range)} wide, {d.rangeWords}</dd></div>}
             <div><dt>Lights</dt><dd>{d.lights}, size {d.size} of 255</dd></div>
             <div><dt>Color</dt><dd><span className="spritedot" aria-hidden />{spriteSideName(d.side)}, from {d.ground.name}</dd></div>
@@ -461,7 +469,11 @@ export function SpriteCardView({ detail: d, yourPlane, onClose, onView, onRoute,
 
 function SpriteCard({ id }: { id: string }): JSX.Element | null {
   useEscape('modal', id === TRAIL_SEEN_ID, closeSpriteCard)
-  if (id === TRAIL_SEEN_ID) return <TrailCardView onClose={closeSpriteCard} />
+  const stir = useSpriteCard((c) => c.stir)
+  const owner = useCyberspace((c) => c.identity.pubkey)
+  useStirColours((c) => c.version)
+  // From a tap, the one tapped; from the CODEX, the rarest colour you have seen one in (white when none).
+  if (id === TRAIL_SEEN_ID) return <TrailCardView stir={stir ?? { colour: rarestStirColour(owner), own: false }} onClose={closeSpriteCard} />
   return <ResidentCard id={id} />
 }
 

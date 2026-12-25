@@ -14,9 +14,9 @@ import { SpriteEngine } from '../engine'
 import { goneSprite, isSpriteIdEver } from '../gone'
 import { spriteOfId } from '../id'
 import { viewWidth } from '../near'
-import { setTrailSource, trailDigest, trailFollowerOf, trailFollowersOf, trailHopsOf, trailNear, trailPointAt, trailSpecimen, type TrailHop } from '../trailFollower'
+import { setTrailSource, trailDay, trailDigest, trailFollowerOf, trailFollowersOf, trailHopsOf, trailNear, trailPointAt, trailRouteKey, trailRouteStirs, trailSpecimen, trailSpecimenOf, type TrailHop } from '../trailFollower'
 import { fixtureBlocks, hash, time } from './spritesFixture'
-import { STIR_RUN_MAX } from '../stirring'
+import { STIR_COLOURS, STIR_RUN_MAX, stirColourOf } from '../stirring'
 
 const NOW = 1_800_000_000
 const O = 1n << 40n
@@ -30,16 +30,21 @@ const hexAt = (x: bigint, plane = 0): string => bytesToHex(fastCoordBytes(x, O, 
 const act = (i: number, type: string, x: bigint, at: number, fromX: bigint | null, extra: Partial<ActionEvent> = {}): ActionEvent =>
   ({ id: idOf(i), pubkey: 'p'.repeat(64), createdAt: at, type, name: type, role: 'base', coordHex: '', position: { x, y: O, z: O }, plane: 0, prevCoordHex: fromX === null ? null : hexAt(fromX), ...extra }) as unknown as ActionEvent
 
-/** `n` hops landing in the chunk at O, from 300 gibsons off. */
-function busyHops(n: number, from = 0): TrailHop[] {
-  return Array.from({ length: n }, (_, i) => ({ id: idOf(from + i), pubkey: 'q'.repeat(64), from: { x: O - 300n, y: O + BigInt(i), z: O }, to: { x: O + BigInt(i), y: O, z: O }, plane: 0 as const, at: NOW - 60 }))
+/** `n` hops landing in the chunk at O, from 300 gibsons off, taken in turn by `people` different people. */
+function busyHops(n: number, from = 0, people = 2): TrailHop[] {
+  return Array.from({ length: n }, (_, i) => ({ id: idOf(from + i), pubkey: String.fromCharCode(113 + (i % people)).repeat(64), from: { x: O - 300n, y: O + BigInt(i), z: O }, to: { x: O + BigInt(i), y: O, z: O }, plane: 0 as const, at: NOW - 60 }))
 }
+
+/** The chunk busyHops land in, and a day it stirs on (one route in 2^TRAIL_ROUTE_ODDS_SHIFT does, any day). */
+const ROUTE = trailRouteKey(busyHops(1)[0])
+const dayStirring = (stirs: boolean): number => { let d = trailDay(NOW); while (trailRouteStirs(ROUTE, d) !== stirs) d++; return d }
+const ASK = { nowS: dayStirring(true) * TRAIL_DAY_S + 3600 }
 
 /** Busy hops until at least one rolls a follower. */
 function someFollower(): { hops: TrailHop[]; id: string } {
   for (let n = TRAIL_BUSY; n < 400; n++) {
     const hops = busyHops(n)
-    const f = trailFollowersOf(hops, flat)
+    const f = trailFollowersOf(hops, ASK, flat)
     if (f.length > 0) return { hops, id: f[0].id }
   }
   throw new Error('none rolled')
@@ -78,26 +83,26 @@ describe('a trail follower', () => {
     const h = busyHops(1)[0]
     expect(bytesToHex(trailDigest(h.id))).toBe(bytesToHex(sha256(new Uint8Array([...TRAIL_DOMAIN, ...hexToBytes(h.id)]))))
     // Fewer than TRAIL_BUSY legs into a chunk: never one, whatever they roll.
-    expect(trailFollowersOf(busyHops(TRAIL_BUSY - 1), flat)).toEqual([])
+    expect(trailFollowersOf(busyHops(TRAIL_BUSY - 1), ASK, flat)).toEqual([])
     const { hops, id } = someFollower()
-    const f = trailFollowersOf(hops, flat).find((x) => x.id === id)!
+    const f = trailFollowersOf(hops, ASK, flat).find((x) => x.id === id)!
     expect(f.roll).toBeLessThan(2 ** (32 - TRAIL_ODDS_SHIFT))
     expect([f.kind, f.family, f.kindId, f.n]).toEqual(['trail', 'trail', 'lifeship', TRAIL_CLASS])
     // The same leg held twice (two chains read) is one follower.
-    expect(trailFollowersOf([...hops, ...hops], flat).filter((x) => x.id === id)).toHaveLength(1)
+    expect(trailFollowersOf([...hops, ...hops], ASK, flat).filter((x) => x.id === id)).toHaveLength(1)
     // Every device holding the same hops rolls the same followers.
-    expect(trailFollowersOf([...hops].reverse(), flat).map((x) => x.id)).toEqual(trailFollowersOf(hops, flat).map((x) => x.id))
+    expect(trailFollowersOf([...hops].reverse(), ASK, flat).map((x) => x.id)).toEqual(trailFollowersOf(hops, ASK, flat).map((x) => x.id))
   })
 
   it('about one leg in 2^TRAIL_ODDS_SHIFT on a busy route has one', () => {
-    const n = trailFollowersOf(busyHops(800), flat).length
+    const n = trailFollowersOf(busyHops(800), ASK, flat).length
     expect(n).toBeGreaterThan(800 / 2 ** TRAIL_ODDS_SHIFT / 2)
     expect(n).toBeLessThan((800 / 2 ** TRAIL_ODDS_SHIFT) * 2)
   })
 
   it('crawls the end of its leg and back by the wall clock, resting at each end: its centre is the crawl\'s head', () => {
     const { hops, id } = someFollower()
-    const f = trailFollowersOf(hops, flat).find((x) => x.id === id)!
+    const f = trailFollowersOf(hops, ASK, flat).find((x) => x.id === id)!
     const p = f.stir
     const d = [f.hop.to.x - f.hop.from.x, f.hop.to.y - f.hop.from.y, f.hop.to.z - f.hop.from.z].map((v) => Number(v) * 65536)
     const at0 = -f.phaseMs
@@ -129,7 +134,7 @@ describe('a trail follower', () => {
 
   it('is near the view from anywhere along its leg, and only on its plane', () => {
     const { hops, id } = someFollower()
-    const f = trailFollowersOf(hops, flat).find((x) => x.id === id)!
+    const f = trailFollowersOf(hops, ASK, flat).find((x) => x.id === id)!
     expect(trailNear(f, { x: O - 150n, y: O, z: O }, 0)).toBe(true)
     expect(trailNear(f, { x: O - 150n, y: O, z: O }, 1)).toBe(false)
     expect(trailNear(f, { x: O + 2000n, y: O, z: O }, 0)).toBe(false)
@@ -140,7 +145,7 @@ describe('the engine', () => {
   it('draws the followers of the held hops near the view, with or without the chain\'s clock', () => {
     const { hops, id } = someFollower()
     let version = 1
-    setTrailSource(() => ({ version, hops }))
+    setTrailSource(() => ({ version, hops, nowS: ASK.nowS }))
     const engine = new SpriteEngine(fixtureBlocks(null))
     engine.setView({ at: { x: O - 150n, y: O, z: O }, plane: 0, width: viewWidth(0) })
     const t = 5_000_000
@@ -154,23 +159,28 @@ describe('the engine', () => {
     // The hops let go: gone at the next ask.
     version = 2
     const none: TrailHop[] = []
-    setTrailSource(() => ({ version, hops: none }))
+    setTrailSource(() => ({ version, hops: none, nowS: ASK.nowS }))
     const g = engine.frame(t + 3000)
     expect(g.sprites.slice(0, g.count).some((x) => x.id === id)).toBe(false)
   })
 
   it('draws none far from every busy route', () => {
     const { hops } = someFollower()
-    setTrailSource(() => ({ version: 1, hops }))
+    setTrailSource(() => ({ version: 1, hops, nowS: ASK.nowS }))
     const engine = new SpriteEngine(fixtureBlocks(null))
     engine.setView({ at: { x: O + 100_000n, y: O, z: O }, plane: 0, width: viewWidth(0) })
     const f = engine.frame(5_000_000)
     expect(f.sprites.slice(0, f.count).filter((x) => x.kind === 'trail')).toEqual([])
   })
-  it('the stand-in for the kind\'s tile is a full follower', () => {
+  it('the stand-in for the kind\'s tile is a full follower, in white unless asked for another colour', () => {
     const f = trailSpecimen()
     expect(f.id).toBe(TRAIL_SEEN_ID)
-    expect(f.lights).toBe(21)
-    expect(f.size).toBeGreaterThanOrEqual(240)
+    expect(f.kind).toBe('trail')
+    expect(stirColourOf(f.digest[30]).id).toBe('white')
+    for (const c of STIR_COLOURS) {
+      const s = trailSpecimenOf(c.id)
+      expect(stirColourOf(s.digest[30]).id).toBe(c.id)
+      expect(trailSpecimenOf(c.id)).toBe(s)
+    }
   })
 })

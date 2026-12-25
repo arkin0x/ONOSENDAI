@@ -96,10 +96,16 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
   await page.waitForTimeout(1500)
   await shot('card')
   const card = await page.evaluate(() => document.querySelector('.spritecard')?.textContent ?? '')
-  if (!/Wall dweller/.test(card) || !/On one of the tallest walls/.test(card)) { wrong++; console.log(s, 'WRONG: the card does not say its wall') }
+  // Its wall by its hX (the wall at 2^20 is the first-person hX wall's h20), never how tall it is.
+  const wallRows = await page.evaluate(() => [...document.querySelectorAll('.spritecard dl > div')].filter((r) => r.querySelector('dt')?.textContent === 'Wall').map((r) => r.querySelector('dd')?.textContent))
+  console.log(s, 'wall rows', JSON.stringify(wallRows))
+  if (!/Tessel/.test(card) || wallRows.length < 1 || wallRows.some((t) => t !== 'h20')) { wrong++; console.log(s, 'WRONG: the card does not say its wall as h20') }
   await page.evaluate(() => { const d = document.querySelector('.spritecard__made'); if (d) d.open = true; document.querySelector('.spritecard__made')?.scrollIntoView({ block: 'start' }) })
   await page.waitForTimeout(600)
   await shot('card-made')
+  const made = await page.evaluate(() => document.querySelector('.spritecard')?.textContent ?? '')
+  console.log(s, 'made', (made.match(/Cyberspace is cut[^.]*\.|It lives[^.]*\./g) ?? []).join(' | '))
+  if (!/It lives on an h20 wall; the higher the wall's h, the larger the dweller and the more lights it has\./.test(made) || /tall/i.test(made)) { wrong++; console.log(s, 'WRONG: How it is made does not say the wall by its h') }
   // A stand-in clock (the page's block data swapped for one made here, no relays), so its card has a block and a place.
   // on to a newer one. The player stands 40 gibsons off it, in dataspace.
   for (const state of ['clock']) {

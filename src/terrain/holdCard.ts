@@ -17,6 +17,12 @@ let press: Press | null = null
 /** Until when the next click is a held press's own, not a tap (ms since the epoch). */
 let swallowUntil = 0
 
+/** Runs `f` once the moves waiting for the next frame are heard (at once where there are no frames). */
+const nextFrame = (f: () => void): void => {
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => f())
+  else f()
+}
+
 const pageListens = (): boolean => typeof window !== 'undefined' && typeof window.addEventListener === 'function'
 
 const onMove = (ev: PointerEvent): void => {
@@ -76,9 +82,13 @@ export function holdCardProps(open: () => void): {
       // A mouse press selects no text and starts no native drag of the picture; it still clicks.
       if (ev.pointerType === 'mouse') ev.preventDefault()
       const p: Press = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, opened: false, timer: setTimeout(() => {
-        if (press !== p) return
-        p.opened = true
-        open()
+        // The browser hands moves over at the next frame: a finger that moved before the hold was up is heard first,
+        // so a slow frame never turns a swipe into a card.
+        nextFrame(() => {
+          if (press !== p) return
+          p.opened = true
+          open()
+        })
       }, HOLD_MS) }
       press = p
       listen(true)

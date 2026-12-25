@@ -139,6 +139,26 @@ describe('touch and hold on a MINING tile', () => {
     } finally { await m.unmount() }
   })
 
+  it('on a slow frame, a finger that moved before the hold was up is still a scroll: the moves are heard first', async () => {
+    const frames: Array<() => void> = []
+    vi.stubGlobal('requestAnimationFrame', (f: () => void) => { frames.push(f); return frames.length })
+    const m = await mount(createElement(InventorySheet))
+    try {
+      press(named(m, `${blockName(7)}, 2: equip it`))
+      await wait(HOLD_MS + 40)
+      // The hold is up, but the frame that hands over the finger's moves has not come yet.
+      expect(useMiningCard.getState().item).toBeNull()
+      fire('pointermove', { pointerId: 1, clientX: 40, clientY: 340 })
+      for (const f of frames.splice(0)) f()
+      expect(useMiningCard.getState().item).toBeNull()
+      // Held still, the next frame opens it.
+      press(named(m, `${blockName(7)}, 2: equip it`))
+      await wait(HOLD_MS + 40)
+      for (const f of frames.splice(0)) f()
+      expect(useMiningCard.getState().item).toMatchObject({ name: blockName(7) })
+    } finally { await m.unmount() }
+  })
+
   it('carried to a hotbar slot, with a finger or a mouse, it is never dropped there', async () => {
     useTerrain.setState({ inventory: bar([COMPILER_ID, QUARRY_ID, 5], { compiler: 'made', charges: 3, slot: 2 } as Partial<Inventory>) })
     const m = await mount(createElement(InventorySheet))

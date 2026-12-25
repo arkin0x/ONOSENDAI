@@ -1,7 +1,8 @@
 /**
- * materialRecipes.ts - the seven materials' recipes, and Hullplate's bulk one (ideation/MATERIALS-2026-12-21.md §6).
+ * materialRecipes.ts - the seven materials' recipes, Hullplate's bulk one (ideation/MATERIALS-2026-12-21.md §6), and
+ * Mossweave's (owner, 2026-12-25).
  *
- * A material is a made block (DECK-0009 §2.3, ids 64 to 70), so a compile yields blocks: `count` of `id`. Each recipe is
+ * A material is a made block (DECK-0009 §2.3, ids 64 to 71), so a compile yields blocks: `count` of `id`. Each recipe is
  * one arrangement, one way round: a layer or a column reads bottom to top, along cyberspace +Y. All but the bulk
  * Hullplate fit a bare hand's reach of 3.
  *
@@ -10,7 +11,7 @@
 
 import { arrangementFrom } from '../blueprint/arrangement'
 import type { Arrangement } from '../blueprint/format'
-import { CINDERROCK, COBALTINE, FERROVEIN, FROSTSHALE, GLOWCORE, GRIDSTONE, PRISMITE, UMBERSLATE, sameArrangement } from '../blueprint/recipes'
+import { CINDERROCK, COBALTINE, FERROVEIN, FROSTSHALE, GLOWCORE, GRIDSTONE, MOSSVEIL, PRISMITE, UMBERSLATE, sameArrangement } from '../blueprint/recipes'
 
 export const HULLPLATE = 64
 export const CHROMEBLADE = 65
@@ -19,6 +20,7 @@ export const STRUT = 67
 export const COIL = 68
 export const THRUSTER = 69
 export const LENS = 70
+export const MOSSWEAVE = 71
 
 const RIMEGLASS = 10
 const CANOPY_GLASS = 14
@@ -48,6 +50,11 @@ export interface MaterialRecipe {
   count: number
   keyHex: string
   lookup: string
+  /**
+   * Compiles only where every block was placed by somebody. The ground makes this shape by itself (temperate ground is
+   * Mossveil on Umberslate: lib/terrain/generate.ts), so ground left standing among the blocks is no part of a build.
+   */
+  placedOnly?: boolean
 }
 
 export const MATERIAL_RECIPES: readonly MaterialRecipe[] = [
@@ -68,6 +75,9 @@ export const MATERIAL_RECIPES: readonly MaterialRecipe[] = [
     keyHex: '1ff567acc10d9e215e8b4033610f9761e045013de5cbd8591b91a45c976bf818', lookup: '2cda33308f0cdbea7397586548d9504d4457e8beb48da7cb79471da0f8d461fd' },
   { cardId: 'game:lens', title: 'Lens', id: LENS, count: 3, recipe: column([CANOPY_GLASS, PRISMITE, CANOPY_GLASS]),
     keyHex: 'b4afd4c7c0be4989cd17d2f85757d8b1ee245805d822dc2649830abebcfa4776', lookup: '619d55c6b5926abd76fc4366ef0bdaa8d38b6a806c4eeb31bf9f70a179f13fdf' },
+  // A layer of Mossveil on a layer of Umberslate (owner, 2026-12-25): 18 in, 12 out, by a bare hand.
+  { cardId: 'game:mossweave', title: 'Mossweave', id: MOSSWEAVE, count: 12, recipe: sandwich([UMBERSLATE, MOSSVEIL], 3), placedOnly: true,
+    keyHex: 'ebb6096bf49c5ba0ad49b364626d3fcab64b31956547572a1c81de799724d2ea', lookup: 'd9f4ff75a3390ef56af903b1b93f548e8542f62f7209dcb10f93f0f77b4890e0' },
 ]
 
 /** The recipe an arrangement is, exactly, or null. */

@@ -26,7 +26,7 @@ import { MADE_ENTRIES } from '../../codex'
 
 vi.mock('../released', async (real) => ({ ...(await real<typeof import('../released')>()), MATERIALS_RELEASED: false, materialsOn: () => false, materialsSwitched: () => false }))
 
-const SEVEN = [64, 65, 66, 67, 68, 69, 70]
+const SEVEN = [64, 65, 66, 67, 68, 69, 70, 71]
 /** An id nobody has given a meaning, in the same range. */
 const OTHER = 71
 
@@ -37,7 +37,7 @@ function chunk(id: (k: number) => number): Uint8Array {
   for (let k = 0; k < 900; k++) b[(k * 37) % 32768] = id(k)
   return b
 }
-const mine = chunk((k) => SEVEN[k % 7]), other = chunk(() => OTHER)
+const mine = chunk((k) => SEVEN[k % SEVEN.length]), other = chunk(() => OTHER)
 const ask = (r: BlocksRequest) => { const { answer: a } = handleBlocks(r); return a.type === 'mesh' ? { mesh: a.mesh, craft: a.craft } : a.type === 'light' ? a.light : a.type }
 const around = (b: Uint8Array): Array<Uint8Array | null> => { const a: Array<Uint8Array | null> = new Array(27).fill(null); a[aroundIndex(0, 0, 0)] = b.slice(); a[aroundIndex(1, 0, 0)] = b.slice(); return a }
 

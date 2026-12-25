@@ -272,6 +272,25 @@ void main() {
     n = dirOf(n + (fx ? d1 * sign(fq.x) : d2 * sign(fq.y)) * (0.06 + 0.4 * fid));
     float fe = abs(abs(fq.x) - abs(fq.y)) * 0.707, fwq = max(fwidth(qd.x), fwidth(qd.y));
     seam = 0.7 * (1.0 - smoothstep(0.0, max(0.004, fwq * 0.8), min(fe, 0.5 - max(abs(fq.x), abs(fq.y))))) * down(0.05, 0.2, fwq);
+  } else if (mode == 3) {
+    // Velvet (Mossweave): a pile of fine needles brushed one way, drawn on the flat panel. The brush runs across the
+    // pattern at a slant that drifts slowly with the place, so no grid shows; each needle is a hair of its own shade,
+    // leaning its own little way. Dark seen face on, its tips catch the light at a glancing angle.
+    float drift = 0.5 * sin(dot(vLocal, vec3(0.37, 0.23, 0.31))) + 0.3 * sin(dot(vLocal, vec3(-0.19, 0.41, 0.27)) + 1.7);
+    vec2 br = vec2(cos(0.62 + drift), sin(0.62 + drift));
+    float across = dot(vU, vec2(-br.y, br.x)) * 46.0, alongN = dot(vU, br) * 5.0;
+    float lane = floor(across), fwA = max(fwidth(across), 1e-5), keep = down(0.35, 1.1, fwA);
+    float hair = hash2(vec2(lane, floor(alongN + hash1(lane * 3.7) * 9.0)));
+    float fa = fract(across) - 0.5;
+    vec3 brush = dirOf(tU * br.x + tV * br.y), cross1 = dirOf(-tU * br.y + tV * br.x);
+    n = dirOf(n + (cross1 * fa * 0.9 + brush * (hair - 0.5) * 0.5) * keep);
+    tint *= mix(1.0, 0.45 + 1.1 * hair * hair, keep);
+    rough = 0.95;
+    float graze = 1.0 - max(dot(dirOf(vN) * (dot(dirOf(vN), v) < 0.0 ? -1.0 : 1.0), v), 0.0);
+    // The sheen of the whole pile, far or near, and the single tips that stand out of it up close.
+    float tip = smoothstep(0.86, 0.97, hair) * (1.0 - smoothstep(0.1, 0.34, abs(fa))) * keep;
+    line = vec3(0.49, 1.0, 0.81) * (0.11 * graze * graze * graze + 0.07 * tip * (0.35 + graze));
+    seam = 0.35 * keep * smoothstep(0.3, 0.5, abs(fa)) * (1.0 - hair);
   } else if (mode == 4) {
     // A winding: fine round turns, a helix round the part, each catching the light along its crown.
     float t = vU.x * 34.0 + vU.y * 2.0, ft = fract(t) - 0.5, fwt = fwU * 34.0, keep = down(0.25, 0.7, fwt);

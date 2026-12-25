@@ -3,7 +3,7 @@
  * invisible block round it and a wall of them has no gap. A box is [x0, y0, z0, x1, y1, z1] from the cell's middle.
  */
 
-import { Cells, CHROME, COIL, GLASS, HULL, LENS, STRUT, THRUSTER } from './cells'
+import { Cells, CHROME, COIL, GLASS, HULL, LENS, MOSS, STRUT, THRUSTER } from './cells'
 import { AX, add, axisOf, neg, sub, type V } from './kit'
 import { PLATE_HALF, sideHalf, THRUSTER_TOP } from './build'
 
@@ -73,6 +73,8 @@ export function solidBoxes(g: Cells, p: V): SolidBox[] {
       }
       return [standing(n, 0.2, 0.2)]
     }
+    // A sheet of it fills its cells; one alone is a low burr on what it leans on.
+    case MOSS: { const d = g.mossAlone(p); return [d ? standing(neg(d), 0.2, 0.3) : FULL] }
   }
   return []
 }

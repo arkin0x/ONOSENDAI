@@ -520,15 +520,20 @@ const brokenSpawn = new Map<string, string>()
 /** Most broken spawns remembered, the most recent kept: a crowd of fresh keys adds one each. */
 export const BROKEN_KEPT = 500
 
-function markBroken(pubkey: string, spawnId: string): void {
+export function markBroken(pubkey: string, spawnId: string): void {
   brokenSpawn.delete(pubkey)
   brokenSpawn.set(pubkey, spawnId)
   while (brokenSpawn.size > BROKEN_KEPT) brokenSpawn.delete(brokenSpawn.keys().next().value as string)
 }
 const fadeTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
+/** Whether `action` stands under a spawn already proven broken (markBroken): it stands at their spawn until a new one. */
+export function underBrokenSpawn(action: Pick<ActionEvent, 'pubkey' | 'type' | 'genesisId'>): boolean {
+  return action.type !== 'spawn' && action.genesisId !== null && brokenSpawn.get(action.pubkey) === action.genesisId
+}
+
 /** Their own key's spawn coordinate (ruling 1 of 12-25: back to spawn). */
-function spawnPlaceOf(pubkey: string): { position: Position; plane: Plane } {
+export function spawnPlaceOf(pubkey: string): { position: Position; plane: Plane } {
   const c = coordToXyz(hexToCoord(pubkey))
   return { position: { x: c.x, y: c.y, z: c.z }, plane: c.plane as Plane }
 }
@@ -537,8 +542,8 @@ function samePlace(a: { position: Position; plane: Plane }, b: { position: Posit
   return a.plane === b.plane && a.position.x === b.position.x && a.position.y === b.position.y && a.position.z === b.position.z
 }
 
-/** Drawn fading out where `was` stands, for VERDICT_FADE_MS. */
-function fadeFrom(was: Person): void {
+/** Drawn fading out where `was` stands, for VERDICT_FADE_MS (store/viewPresence.ts uses it for VIEW's people too). */
+export function fadeFrom(was: Person): void {
   const at = Date.now()
   usePresence.setState((s) => ({ fading: { ...s.fading, [was.pubkey]: { position: was.position, plane: was.plane, at } } }))
   const old = fadeTimers.get(was.pubkey)
@@ -579,7 +584,7 @@ function standing(action: ActionEvent, have: Person | undefined): { position: Po
   const v = cachedVerdict(action.pubkey, action.id)
   if (v?.frozen) markBroken(action.pubkey, v.spawnId)
   // A proven break anywhere under this action's spawn: at their spawn until a new one (ruling 1 of 12-25).
-  if (v?.frozen || (action.type !== 'spawn' && action.genesisId !== null && brokenSpawn.get(action.pubkey) === action.genesisId)) {
+  if (v?.frozen || underBrokenSpawn(action)) {
     return { ...spawnPlaceOf(action.pubkey), frozen: true, known: true }
   }
   if (v) return { position: v.stand.position, plane: v.stand.plane, frozen: false, known: true }
@@ -591,6 +596,12 @@ function standing(action: ActionEvent, have: Person | undefined): { position: Po
 const chainChecks = new Map<string, string>()
 /** Of those, the people whose action lands elsewhere: read first, since they may have left. */
 const urgentChecks = new Set<string>()
+/**
+ * Chains read after every one above, by the same one-at-a-time reader: the people where VIEW rests (store/viewPresence.ts;
+ * owner's D8 of 12-25, trust then verify: VIEW players come after the people round you). Each with what to do with
+ * the verdict, and with a proof that fails later.
+ */
+const laterChecks = new Map<string, { actionId: string; apply: (v: ChainVerdict) => void; onBreak: (v: ChainVerdict) => void }>()
 let checking = false
 
 /**
@@ -606,6 +617,22 @@ function queueChainCheck(pubkey: string, actionId: string, urgent = false): void
   if (started) void drainChainChecks()
 }
 
+/** Read `pubkey`'s chain at `actionId` once presence's own reads are done; the verdict goes to `apply`, a later proof failure to `onBreak`. */
+export function queueLaterCheck(pubkey: string, actionId: string, apply: (v: ChainVerdict) => void, onBreak: (v: ChainVerdict) => void): void {
+  laterChecks.set(pubkey, { actionId, apply, onBreak })
+  if (started) void drainChainChecks()
+}
+
+/** Forget every later read still waiting (VIEW's feed closed). */
+export function dropLaterChecks(): void {
+  laterChecks.clear()
+}
+
+/** For tests: the later reads waiting, as [pubkey, actionId]. */
+export function pendingLaterChecks(): Array<[string, string]> {
+  return [...laterChecks].map(([pk, c]) => [pk, c.actionId])
+}
+
 /** For tests: the reads waiting, as [pubkey, actionId]. */
 export function pendingChainChecks(): Array<[string, string]> {
   return [...chainChecks]
@@ -616,7 +643,16 @@ export async function drainChainChecks(): Promise<void> {
   if (checking) return
   checking = true
   try {
-    while (chainChecks.size > 0) {
+    while (chainChecks.size > 0 || laterChecks.size > 0) {
+      if (chainChecks.size === 0) {
+        const [pubkey, later] = laterChecks.entries().next().value as [string, { actionId: string; apply: (v: ChainVerdict) => void; onBreak: (v: ChainVerdict) => void }]
+        laterChecks.delete(pubkey)
+        try {
+          const v = await readChain(pubkey, later.actionId, later.onBreak)
+          if (v) later.apply(v)
+        } catch { /* the newest action still places them */ }
+        continue
+      }
       const first = urgentChecks.values().next()
       const pubkey = first.done ? (chainChecks.keys().next().value as string) : first.value
       const actionId = chainChecks.get(pubkey)
@@ -1113,6 +1149,7 @@ export function stopPresence(): void {
   fadeTimers.clear()
   chainChecks.clear()
   urgentChecks.clear()
+  laterChecks.clear()
   departed.clear()
   forgetNeighborChains()
   usePresence.setState({ people: {}, sector: null, loading: false, searchStopped: false, arrivals: 0, lastArrivalAt: null, fading: {} })

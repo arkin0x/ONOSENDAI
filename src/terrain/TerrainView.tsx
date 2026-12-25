@@ -355,7 +355,7 @@ export function GravityChip({ resting = false }: { resting?: boolean } = {}): JS
       title={caught ? 'Mossweave has you. Click to let go (Z)' : 'Gravity (Z)'}
       disabled={resting}
       onClick={(e) => { e.currentTarget.blur(); if (backToLatest()) return; if (mossLetGo()) return; useWalk.getState().setGravity(!gravity) }}
-    >{caught ? 'CAUGHT' : 'GRAVITY'}<Key>Z</Key></button>
+    ><span className="terrain-gravity__word">{caught ? 'CAUGHT' : 'GRAVITY'}</span><Key>Z</Key></button>
   )
 }
 

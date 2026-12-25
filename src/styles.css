@@ -16433,6 +16433,9 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
     --border-c: rgba(124, 255, 196, 0.55);
     --fill: rgba(4, 10, 14, 0.82);
   }
+  /* Its word keeps GRAVITY's width whatever it reads (CAUGHT is a letter shorter), so the chip's edge never moves:
+     seven letters of the HUD's fixed-width face, each with its spacing. */
+  .terrain-gravity__word { display: inline-block; min-width: calc(7ch + 7 * 0.14em); text-align: left; }
   .terrain-gravity.is-on { color: #05070d; --fill: rgba(124, 255, 196, 0.85); --border-c: #7cffc4; }
   .terrain-gravity:focus-visible { --border-w: 2px; --border-c: #fff; }
 }

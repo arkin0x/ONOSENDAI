@@ -82,6 +82,7 @@ import { tileUrl } from '../../lib/terrain/tiles'
 import { materialTint } from '../../lib/materials/materialTints'
 import { isFlareGuideView } from '../../lib/flare/flareRecipe'
 import { Chamfer } from '../ui/Chamfer'
+import { GameMark } from './GameMark'
 import { ModalClose } from '../ui/ModalClose'
 import { Stacked, useModalStack } from '../modalStack'
 
@@ -764,7 +765,7 @@ export function ExamineSheet({ bp, maker, onClose, keep, steps }: { bp: ExamineB
                   </div>
                 )}
                 {partsBox}
-                {note && <p className="bp-ex__note">{note}<span>~ {bp.maker}</span></p>}
+                {note && <p className="bp-ex__note">{note}<span>~ {bp.game ? <GameMark /> : bp.maker}</span></p>}
                 <div className="bp-ex__stamps"><div className="bp-ex__stamp"><b>REV {rev}</b><span>{bp.drawnAt ? `DRAWN ${date}` : 'DRAFT'}</span></div></div>
               </section>
 
@@ -865,7 +866,7 @@ export function ExamineSheet({ bp, maker, onClose, keep, steps }: { bp: ExamineB
                     <svg viewBox="0 0 26 28" className="bp-ex__logo" aria-hidden><path d="M13 1L25 7V21L13 27L1 21V7Z M1 7L13 13L25 7M13 13V27" fill="none" stroke="currentColor" strokeWidth="1.3" /></svg>
                   </div>
                   <div className="bp-ex__tbgrid">
-                    <div><span>DRAWN BY</span>{bp.maker}</div>
+                    <div><span>DRAWN BY</span>{bp.game ? <GameMark /> : bp.maker}</div>
                     <div><span>DATE</span>{date}</div>
                     <div><span>SHEET</span>1 OF 1</div>
                     <div><span>CONSTRUCTION</span>{constructionShort(bp.lock, bp.height, bp.game)}</div>

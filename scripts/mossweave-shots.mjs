@@ -96,6 +96,8 @@ for (const size of SIZES) {
   for (let y = 0; y <= 3; y++) for (let x = -7; x <= -3; x++) scene.push([x, y, 9, 71])
   for (const [x, y, z] of [[3, 0, 9], [4, 0, 9], [3, 0, 10], [4, 0, 10], [4, 1, 10]]) scene.push([x, y, z, 71])
   scene.push([5, 0, 5, 71])
+  // A wall beside the sheet, near enough to see its pile: face on when you turn to it, at a glance as you look along it.
+  for (let y = 0; y <= 3; y++) for (let z = 1; z <= 6; z++) scene.push([-3, y, z, 71])
   check(s, 'the scene was built', (await place(scene)) === scene.length)
   await page.evaluate(async () => { const t = await import('/src/store/useTerrain.ts'); const inv = t.useTerrain.getState().inventory; t.useTerrain.getState().selectSlot(Math.max(0, inv.hotbar.indexOf(1000))) })
   await page.waitForTimeout(5000)
@@ -103,6 +105,9 @@ for (const size of SIZES) {
   await shot('4-velvet')
   await look(0, 260); await shot('5-look-a'); await look(0, -520); await shot('5-look-b'); await look(0, 260)
   await look(300, 0); await shot('6-side-a'); await look(-600, 0); await shot('6-side-b'); await look(300, 0)
+  // Nearer looks: half way down to the sheet, its edge against the rock on either hand, and the near wall as you turn.
+  await look(0, 130); await shot('7-floor'); await look(170, 60); await shot('7-edge-a'); await look(-340, 0); await shot('7-edge-b'); await look(170, -190)
+  await look(150, 0); await shot('7-turn-a'); await look(-300, 0); await shot('7-turn-b'); await look(-300, 0); await shot('7-turn-c'); await look(450, 0)
 
   // 3. A walk across it with GRAVITY on: the footfalls it lights, then their fading.
   const lit = () => page.evaluate(async () => {
@@ -118,7 +123,7 @@ for (const size of SIZES) {
   let after = await lit()
   for (let i = 0; i < 8 && !(after.lit > 0 && after.standing); i++) { const key = i % 2 ? 'KeyS' : 'KeyW'; await page.keyboard.down(key); await page.waitForTimeout(900); await page.keyboard.up(key); after = await lit() }
   check(s, 'walking on it lit footfalls, and where you stand', after.lit > 0 && after.standing, after)
-  await shot('8-footfalls'); await look(0, 300); await shot('8-footfalls-a'); await look(0, -600); await shot('8-footfalls-b'); await look(0, 300)
+  await shot('8-footfalls'); await look(0, 150); await shot('8-footfalls-near'); await look(0, 150); await shot('8-footfalls-a'); await look(0, -600); await shot('8-footfalls-b'); await look(0, 300)
   await page.waitForTimeout(4500)
   const later = await lit()
   check(s, 'the footfalls faded, and where you stand is still lit', later.lit === 0 && later.standing, later)

@@ -207,6 +207,8 @@ vec3 chrome(vec3 d) {
   vec3 dn = mix(vec3(0.075, 0.07, 0.16), vec3(0.018, 0.017, 0.05), smoothstep(0.0, 0.7, -y)) + vec3(0.3, 0.3, 0.5) * exp(-max(-y, 0.0) / 0.06);
   return mix(dn, up, smoothstep(-0.04, 0.04, y)) + sky0(d) * uEnv * smoothstep(0.0, 0.12, d.y);
 }
+// One number from two, sound far from the pattern's start (a sine of a large number is not).
+float mossHash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 vec3 lampAt(vec3 L, vec4 c, vec3 n, vec3 r, float rough) {
   float dd = dot(L, L); vec3 l = L * inversesqrt(dd + 1e-6);
   return c.rgb * c.a * (pw(max(dot(r, l), 0.0), mix(60.0, 6.0, rough)) * 1.6 + max(dot(n, l), 0.0) * 0.1) / (1.0 + dd * 2.0);
@@ -275,38 +277,37 @@ void main() {
     float fe = abs(abs(fq.x) - abs(fq.y)) * 0.707, fwq = max(fwidth(qd.x), fwidth(qd.y));
     seam = 0.7 * (1.0 - smoothstep(0.0, max(0.004, fwq * 0.8), min(fe, 0.5 - max(abs(fq.x), abs(fq.y))))) * down(0.05, 0.2, fwq);
   } else if (mode == 3) {
-    // Velvet (Mossweave): a pile of fine needles brushed one way, drawn on the flat panel. The brush runs across the
-    // pattern at a slant that drifts slowly with the place, so no grid shows; each needle is a hair of its own shade,
-    // leaning its own little way. Dark seen face on, its tips catch the light at a glancing angle.
-    float drift = 0.5 * sin(dot(vLocal, vec3(0.37, 0.23, 0.31))) + 0.3 * sin(dot(vLocal, vec3(-0.19, 0.41, 0.27)) + 1.7);
-    vec2 br = vec2(cos(0.62 + drift), sin(0.62 + drift));
-    float across = dot(vU, vec2(-br.y, br.x)) * 46.0, alongN = dot(vU, br) * 5.0;
-    float lane = floor(across), fwA = max(fwidth(across), 1e-5), keep = down(0.35, 1.1, fwA);
-    float hair = hash2(vec2(lane, floor(alongN + hash1(lane * 3.7) * 9.0)));
-    float fa = fract(across) - 0.5;
-    vec3 brush = dirOf(tU * br.x + tV * br.y), cross1 = dirOf(-tU * br.y + tV * br.x);
-    n = dirOf(n + (cross1 * fa * 0.9 + brush * (hair - 0.5) * 0.5) * keep);
-    // The nap: wide soft patches where the pile lies a little another way, seen from any distance.
-    float nap = 0.5 + 0.5 * sin(dot(vU, vec2(1.7, 2.9)) + 2.2 * drift);
-    tint *= mix(0.8 + 0.5 * nap, (0.3 + 1.5 * hair * hair) * (0.75 + 0.5 * nap), keep);
+    // Velvet (Mossweave): a deep green bed under a pile of fine needles brushed one way, drawn on the flat panel. Lanes
+    // run along the brush and sway a little from side to side (a sway of the lane, never a turn of the whole pattern:
+    // far from the pattern's start a turn packs a thousand lanes into a block and the pile is gone). Each lane is cut
+    // into needles: wide and dark at the root, a point at the tip, each leaning its own little way, the tip in mint.
+    vec2 q = vec2(vU.x * 0.814 + vU.y * 0.581, vU.y * 0.814 - vU.x * 0.581);
+    float across = (q.y + 0.11 * sin(q.x * 1.3 + 0.8 * sin(q.y * 0.9))) * 46.0;
+    // Too fine to draw (far off, or a facet with no pattern of its own, as the lone piece's): the pile's mean colour.
+    float fwRaw = fwidth(across), fwA = max(fwRaw, 1e-5), keep = down(0.3, 0.9, fwA) * step(1e-6, fwRaw);
+    float lane = floor(across), fa = fract(across) - 0.5;
+    float along = q.x * 5.5 + mossHash(vec2(lane, 1.5)) * 7.0, a = fract(along), hair = mossHash(vec2(lane, floor(along) + 7.0));
+    float wide = 0.06 + 0.42 * (1.0 - a);
+    float body = down(wide - fwA * 0.7, wide + fwA * 0.7, abs(fa + (hair - 0.5) * 0.35 * a)) * down(0.96, 1.0, a) * keep;
+    float tipness = smoothstep(0.5, 0.92, a);
+    // The nap: long soft streaks along the brush where the pile lies a little another way, seen from any distance.
+    float nap = 0.5 + 0.5 * sin(q.y * 7.0 + 2.0 * sin(q.x * 0.9) + 1.0);
+    // Dark seen face on, bright at a glance, brighter looking against the brush; each tip glints at an angle of its own, so a wall shimmers as you turn.
+    float face = max(dot(side, v), 0.0), sheen = (1.0 - face) * (1.0 - face);
+    float vb = dot(v, tU) * 0.814 + dot(v, tV) * 0.581, vc = dot(v, tV) * 0.814 - dot(v, tU) * 0.581;
+    float tw = 0.5 + 0.5 * sin(6.283 * hair + 9.0 * vb + 7.0 * vc); tw *= tw; tw *= tw;
+    vec3 bed = vec3(0.004, 0.07, 0.024), mint = vec3(0.205, 1.0, 0.623);
+    vec3 green = vec3(0.0, 0.4, 0.125) * (0.22 + 1.25 * sheen) * (1.0 + 0.35 * vb) * (0.6 + 0.8 * nap);
+    vec3 tips = mint * (0.3 + 1.3 * sheen);
+    tint = mix(mix(bed, green, 0.24) + tips * 0.05, mix(bed, green * (0.55 + 0.9 * hair), body * (0.15 + 0.85 * a)) + tips * body * tipness * (0.33 + 1.1 * tw), keep);
     rough = 0.95;
-    float graze = 1.0 - max(dot(dirOf(vN) * (dot(dirOf(vN), v) < 0.0 ? -1.0 : 1.0), v), 0.0);
-    // The sheen of the whole pile, far or near, and the single tips that stand out of it up close.
-    float tip = smoothstep(0.86, 0.97, hair) * (1.0 - smoothstep(0.1, 0.34, abs(fa))) * keep;
-    // Held under what blooms: the pile shimmers, it does not glow.
-    line = vec3(0.49, 1.0, 0.81) * min(0.1 * graze * graze * graze * (0.45 + 1.1 * nap) * mix(1.0, 0.4 + 1.2 * hair, keep) + 0.09 * tip * (0.35 + graze), 0.17);
-    seam = 0.35 * keep * smoothstep(0.3, 0.5, abs(fa)) * (1.0 - hair);
 #ifdef FIELD
-    // Your footfalls stay lit a few seconds, brightest at the tips, and a thin ring shows where you stand.
+    // Your footfalls stay lit a few seconds, and a ring shows where you stand: the tips there, not a band of light.
     vec3 fromYou = chunkRel + vLocal;
     float foot = 0.0;
-    for (int i = 0; i < 8; i++) {
-      float d = length(fromYou - uSteps[i].xyz), age = uSteps[i].w;
-      foot += (1.0 - smoothstep(0.2, 0.48, d)) * (1.0 - smoothstep(0.0, 4.0, age)) * (0.55 + 0.45 * smoothstep(0.0, 0.25, age));
-    }
-    float ds = length(fromYou - uStand.xyz);
-    foot += uStand.w * 0.7 * (1.0 - smoothstep(0.0, 0.09, abs(ds - 0.55)));
-    line += vec3(0.49, 1.0, 0.81) * min(foot, 1.0) * mix(0.42, 0.24 + 0.6 * hair, keep);
+    for (int i = 0; i < 8; i++) { vec3 d = fromYou - uSteps[i].xyz; foot += down(0.025, 0.06, dot(d, d)) * down(0.0, 4.0, uSteps[i].w); }
+    float ring = uStand.w * down(0.0, 0.075, abs(length(fromYou - uStand.xyz) - 0.5));
+    line = mint * (ring * (body * smoothstep(0.3, 0.8, a) * 1.3 + 0.03 * (1.0 - keep)) + min(foot, 1.0) * (body * tipness * 1.1 + 0.035 + 0.08 * (1.0 - keep)));
 #endif
   } else if (mode == 4) {
     // A winding: fine round turns, a helix round the part, each catching the light along its crown.
@@ -326,16 +327,19 @@ void main() {
   }
   rough = clamp(rough, 0.03, 1.0);
   vec3 r = reflect(-v, n);
-  float ndv = max(dot(n, v), 0.0);
-  vec3 f0 = tint * 0.82;
-  vec3 fres = f0 + (vec3(1.0) - f0) * pow5(1.0 - ndv) * (1.0 - rough * 0.7);
-  vec3 mir, amb;
-  // Chrome is a true mirror; everything else takes most of the colour out of what it mirrors.
-  if (vF.z > 0.6) { mir = chrome(seen(r)); amb = vec3(0.0); }
-  else { mir = env(seen(r), rough); amb = env(seen(n), 1.0); mir = mix(vec3(gray(mir)), mir, vF.z); amb = mix(vec3(gray(amb)), amb, vF.z); }
-  vec3 col = mir * fres + amb * tint * 0.22;
-  // A pile is no mirror: it takes the light of the sky all round it, and only a breath of what it faces.
-  if (mode == 3) col = tint * (0.4 + 0.5 * min(gray(amb), 1.0)) + min(mir * fres, vec3(1.0)) * 0.04;
+  vec3 col;
+  // A pile is no mirror: it is its own colour by the light that reaches it, a little more on a face turned up. Nothing of the sky is read for it.
+  if (mode == 3) col = tint * (0.82 + 0.18 * side.y);
+  else {
+    float ndv = max(dot(n, v), 0.0);
+    vec3 f0 = tint * 0.82;
+    vec3 fres = f0 + (vec3(1.0) - f0) * pow5(1.0 - ndv) * (1.0 - rough * 0.7);
+    vec3 mir, amb;
+    // Chrome is a true mirror; everything else takes most of the colour out of what it mirrors.
+    if (vF.z > 0.6) { mir = chrome(seen(r)); amb = vec3(0.0); }
+    else { mir = env(seen(r), rough); amb = env(seen(n), 1.0); mir = mix(vec3(gray(mir)), mir, vF.z); amb = mix(vec3(gray(amb)), amb, vF.z); }
+    col = mir * fres + amb * tint * 0.22;
+  }
 #ifdef FIELD
   col *= lit(side);
 #endif

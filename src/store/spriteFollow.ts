@@ -24,6 +24,7 @@ import { spritePlaceNow, pageBlocks } from '../lib/sprites'
 import { MtpBook, type Units } from '../lib/sprites/motion'
 import type { Sprite } from '../lib/sprites/resident'
 import { routeFrame, routeOf, routeScale } from '../lib/sprites/route'
+import { sceneFov } from './portraitFov'
 import { isMissing, pathNow, type PathCtx } from '../lib/sprites/watch'
 import type { Plane } from 'cyberspace-core'
 import type { Position } from '../lib/space'
@@ -74,6 +75,8 @@ export const spriteFollowDeps = {
   route: (id: string): { sprite: Sprite; P: Units; points: Float64Array; last: number } | null => routeNow(id),
   /** The screen's width over its height. */
   aspect: (): number => (typeof window === 'undefined' || !(window.innerHeight > 0) ? 1 : window.innerWidth / window.innerHeight),
+  /** The main view camera's vertical angle in degrees (the portrait lens widens it on a phone held upright). */
+  fov: (): number => sceneFov(),
   /** A pan or a fly of the view is under way (scene/ViewFly.ts). */
   steering: (): boolean => panGesture.panning || viewRig.flying || viewOffset.flown,
   now: (): number => Math.floor(worldNow() * 1000),
@@ -126,7 +129,7 @@ function fitRoute(id: string, label: string, s: Sprite, points: Float64Array, la
   const axes = useCyberspace.getState().axes()
   const frame = routeFrame([s.bx, s.by, s.bz], points, P, [AXIS[axes.right.axis], AXIS[axes.up.axis]])
   const floor = s.kind === 'traveller' ? 0 : Math.max(0, s.n - 3)
-  useCyberspace.getState().viewAt(frame.centre, s.plane, label, routeScale(frame.radius, spriteFollowDeps.aspect(), floor))
+  useCyberspace.getState().viewAt(frame.centre, s.plane, label, routeScale(frame.radius, spriteFollowDeps.aspect(), floor, spriteFollowDeps.fov()))
   const atPos = spriteFollowDeps.place(id, spriteFollowDeps.now() + FOLLOW_STEP_MS)?.at ?? frame.centre
   useSpriteFollow.setState({ route: { id, plane: s.plane, label, sprite: s, points, last } })
   followSprite(id, s.plane, label, [frame.centre.x - atPos.x, frame.centre.y - atPos.y, frame.centre.z - atPos.z])

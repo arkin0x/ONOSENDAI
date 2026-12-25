@@ -14,8 +14,9 @@
  *
  * THE FIT. The view looks at the middle of the route and where the sprite is now, at the closest zoom where the farthest
  * of them from there is inside ROUTE_FILL of the screen's narrower half. A change of zoom frames the camera straight on
- * from START_DISTANCE cells (scene/Scene.tsx), so the half height is that distance times tan(FOV / 2); a phone held
- * upright is narrower than it is tall, and its half width is that times its aspect.
+ * from START_DISTANCE cells (scene/Scene.tsx), so the half height is that distance times tan(angle / 2), the angle being
+ * the camera's real one (the portrait lens widens it on a phone held upright, store/portraitFov.ts); a phone held upright
+ * is narrower than it is tall, and its half width is that times its aspect.
  */
 
 import type { Position } from '../space'
@@ -31,8 +32,10 @@ export const ROUTE_FILL = 0.8
 /** The camera's distance and field of view after a change of zoom (scene/Scene.tsx START_DISTANCE, scene FOV). */
 const START_DISTANCE = 26
 const FOV_DEG = 55
-/** Half the screen's height in cells at that distance. */
-export const ROUTE_HALF_HEIGHT_CELLS = START_DISTANCE * Math.tan((FOV_DEG / 2) * Math.PI / 180)
+/** Half the screen's height in cells at that distance and a vertical angle of `fov` degrees. */
+const halfHeight = (fov: number): number => START_DISTANCE * Math.tan((fov / 2) * Math.PI / 180)
+/** Half the screen's height in cells at that distance with FOV. */
+export const ROUTE_HALF_HEIGHT_CELLS = halfHeight(FOV_DEG)
 
 /**
  * The newest `cap` turns of `s`'s path up to the start of the glide it is in at `now`, oldest first: the same points
@@ -86,9 +89,13 @@ export function routeFrame(base: readonly [bigint, bigint, bigint], points: Arra
   return { centre, radius }
 }
 
-/** The closest zoom at which `radius` gibsons fit ROUTE_FILL of the narrower half of a screen `aspect` (width / height) wide; never closer than `floor`. */
-export function routeScale(radius: number, aspect: number, floor: number): number {
-  const half = ROUTE_FILL * ROUTE_HALF_HEIGHT_CELLS * Math.min(1, aspect > 0 ? aspect : 1)
+/**
+ * The closest zoom at which `radius` gibsons fit ROUTE_FILL of the narrower half of a screen `aspect` (width / height)
+ * wide whose camera's vertical angle is `fov` degrees; never closer than `floor`.
+ */
+export function routeScale(radius: number, aspect: number, floor: number, fov = FOV_DEG): number {
+  const tall = fov > 0 && fov < 180 ? halfHeight(fov) : ROUTE_HALF_HEIGHT_CELLS
+  const half = ROUTE_FILL * tall * Math.min(1, aspect > 0 ? aspect : 1)
   const fit = radius > half ? Math.ceil(Math.log2(radius / half) - 1e-9) : 0
   return Math.min(MAX_SCALE_EXP, Math.max(floor, fit))
 }

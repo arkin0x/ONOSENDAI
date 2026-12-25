@@ -21,7 +21,7 @@ if (typeof localStorage === 'undefined') {
 
 import type { Sprite } from '../../lib/sprites/resident'
 import type { Position } from '../../lib/space'
-import { ROUTE_FILL, ROUTE_HALF_HEIGHT_CELLS } from '../../lib/sprites/route'
+import { ROUTE_FILL, ROUTE_HALF_HEIGHT_CELLS, routeScale } from '../../lib/sprites/route'
 import { FOLLOW_STEP_MS, endSpriteFollow, followSprite, followStep, resetSpriteFollowForTest, showSpriteRoute, spriteFollowDeps, useSpriteFollow } from '../spriteFollow'
 import { useCyberspace } from '../useCyberspace'
 
@@ -40,6 +40,7 @@ beforeEach(() => {
     place: () => ({ sprite: SPRITE, P: [along * U, 5 * U, 5 * U], at: placeAt(along) }),
     route: () => ({ sprite: SPRITE, P: [along * U, 5 * U, 5 * U], points: new Float64Array([0, 5 * U, 5 * U, 40 * U, 5 * U, 5 * U]), last: 900 }),
     aspect: () => 1,
+    fov: () => 55,
     steering: () => false,
     now: () => 1_000_000,
   })
@@ -129,6 +130,17 @@ describe('ROUTE', () => {
     const r = useSpriteFollow.getState().route
     expect(r?.id).toBe('sprite-a')
     expect(r?.points.length).toBe(6)
+  })
+
+  it('fits to the camera the phone really has: a wider portrait lens zooms in closer', () => {
+    const long = { sprite: SPRITE, P: [along * U, 5 * U, 5 * U] as [number, number, number], points: new Float64Array([0, 5 * U, 5 * U, 40000 * U, 5 * U, 5 * U]), last: 900 }
+    Object.assign(spriteFollowDeps, { route: () => long, aspect: () => 412 / 915 })
+    showSpriteRoute('sprite-a', 'SPRITE A ROUTE')
+    const at55 = useCyberspace.getState().scaleExp
+    Object.assign(spriteFollowDeps, { fov: () => 118 })
+    showSpriteRoute('sprite-a', 'SPRITE A ROUTE')
+    expect(useCyberspace.getState().scaleExp).toBeLessThan(at55)
+    expect(useCyberspace.getState().scaleExp).toBe(routeScale(20000, 412 / 915, SPRITE.n - 3, 118))
   })
 
   it('follows the sprite from there, keeping the route\'s framing', () => {

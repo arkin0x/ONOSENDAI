@@ -68,6 +68,17 @@ describe('the zoom that fits the route', () => {
     expect(phone).toBeGreaterThan(wide)
   })
 
+  it('a phone whose lens is wider than FOV zooms in closer than FOV would, so the route is as big on its screen', () => {
+    // The portrait lens can give an upright screen a vertical angle near 120 degrees: its half height then is 26 x tan(60).
+    const half = (fov: number): number => 26 * Math.tan((fov / 2) * Math.PI / 180)
+    const at55 = routeScale(10000, 412 / 915, 0)
+    const at118 = routeScale(10000, 412 / 915, 0, 118)
+    expect(at118).toBeLessThan(at55)
+    expect(10000 / 2 ** at118).toBeLessThanOrEqual(ROUTE_FILL * half(118) * (412 / 915))
+    expect(10000 / 2 ** (at118 - 1)).toBeGreaterThan(ROUTE_FILL * half(118) * (412 / 915))
+    expect(routeScale(10000, 412 / 915, 0, 55)).toBe(at55)
+  })
+
   it('never closer than the zoom its card\'s VIEW opens at, and never past the widest zoom', () => {
     expect(routeScale(1, 1, 7)).toBe(7)
     expect(routeScale(2 ** 100, 1, 0)).toBe(84)

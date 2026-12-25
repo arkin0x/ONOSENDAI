@@ -362,6 +362,30 @@ describe('walls and ceilings (preview)', () => {
     expect([up(), h.down]).toEqual([[0, -1, 0], { axis: 'y', dir: 1 }])
   })
 
+  it('the ceiling met is left behind: fallen more than two below it, or in another column, it does not take you', () => {
+    setMossWallsForTest(true)
+    h.moss = room
+    walkFall.active = true
+    walkFall.offset = 0
+    // Met at y 12 under the ceiling at 13; you are at 9 now, three below.
+    h.at = [3, 9, 5]
+    h.fall = { v0: 0, doubled: false, rose: true, met: { x: 3n, y: 12n, z: 5n } }
+    mossCaughtFrame()
+    expect(up()).toEqual([0, 1, 0])
+    // Two below, but a column over.
+    resetMossCaught()
+    h.at = [2, 10, 5]
+    h.fall = { v0: 0, doubled: false, rose: true, met: { x: 3n, y: 12n, z: 5n } }
+    mossCaughtFrame()
+    expect(up()).toEqual([0, 1, 0])
+    // Two below in its own column: taken.
+    resetMossCaught()
+    h.at = [3, 10, 5]
+    h.fall = { v0: 0, doubled: false, rose: true, met: { x: 3n, y: 12n, z: 5n } }
+    mossCaughtFrame()
+    expect(up()).toEqual([0, -1, 0])
+  })
+
   it('a rise that met a ceiling of rock is not taken by Mossweave elsewhere', () => {
     setMossWallsForTest(true)
     h.moss = room

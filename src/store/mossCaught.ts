@@ -81,9 +81,11 @@ function faceMet(inAir: boolean, jumpedUp: boolean): AxisDirection | null {
       if (is(c[0], c[1], c[2])) return { axis: down.axis, dir: down.dir }
     }
     // The rise met a ceiling between two frames, and you are on the way down already (a slow machine): that ceiling.
+    // Only while you are still under it: the same column, no more than two below where you met it.
     const met = fallState()?.met
-    if (met) {
-      const m = offsetOf(s, met)
+    const m = met ? offsetOf(s, met) : null
+    const under = m !== null && m.every((v, i) => (i === a ? (cell[i] - v) * down.dir >= 0 && (cell[i] - v) * down.dir <= 2 : v === cell[i]))
+    if (m && under) {
       for (let n = 1; n <= 2; n++) {
         const c = [m[0], m[1], m[2]]
         c[a] -= down.dir * n

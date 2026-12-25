@@ -50,7 +50,7 @@ import { STEP_UP_MAX, stepUpMax } from '../walkStep'
 import { downFace, pressDownUnderGravity, pressGravityOff, resetDownPresses } from '../downGravity'
 import { canonicalQuaternion, viewAxes } from '../../lib/space'
 import { walkFall } from '../../lib/walkEye'
-import { ARRIVE_MS, LET_GO_REST_MS, setMossWallsForTest } from '../../lib/materials/mossWalls'
+import { ARRIVE_MS, LET_GO_REST_MS, setMossWallsForTest, viewWithUp } from '../../lib/materials/mossWalls'
 
 const caught = (): boolean => useMossCaught.getState().caught
 
@@ -242,6 +242,43 @@ describe('walls and ceilings (preview)', () => {
     expect([caught(), h.cs.view === mine]).toEqual([false, true])
     mossCaughtFrame()
     expect(h.cs.view === mine).toBe(true)
+  })
+
+  it('the compass turned to a third way on the wall: the face lets go, and the view is the compass\'s, never turned back to the up it had', () => {
+    setMossWallsForTest(true)
+    h.moss = room
+    pushEast()
+    mossCaughtFrame()
+    expect(up()).toEqual([-1, 0, 0])
+    h.held.clear()
+    // The compass, by the player: up is +z now, neither the wall's way nor the up the view had before the wall (+y).
+    const mine = viewWithUp(canonicalQuaternion(), { axis: 'z', dir: 1 })
+    h.cs.view = mine
+    h.down = { axis: 'z', dir: -1 }
+    mossCaughtFrame()
+    expect([caught(), h.cs.view === mine, up()]).toEqual([false, true, [0, 0, 1]])
+    h.now += LET_GO_REST_MS + 1
+    mossCaughtFrame()
+    expect([h.cs.view === mine, up()]).toEqual([true, [0, 0, 1]])
+  })
+
+  it('caught on the wall, the compass turned, then let go by hand: still the compass\'s view', () => {
+    setMossWallsForTest(true)
+    h.moss = (x) => x === 4
+    pushEast()
+    mossCaughtFrame()
+    expect([caught(), up()]).toEqual([true, [-1, 0, 0]])
+    h.held.clear()
+    const mine = viewWithUp(canonicalQuaternion(), { axis: 'z', dir: 1 })
+    h.cs.view = mine
+    h.down = { axis: 'z', dir: -1 }
+    // Under you along the compass's down there is Mossweave too: it has you still, as a floor.
+    h.moss = (x, _y, z) => x === 4 || z === 4
+    mossCaughtFrame()
+    expect([caught(), h.cs.view === mine]).toEqual([true, true])
+    expect(pressGravityOff(1000)).toBe(true)
+    mossCaughtFrame()
+    expect([caught(), h.cs.view === mine, up()]).toEqual([false, true, [0, 0, 1]])
   })
 
   it('a turn toward a ceiling never reached is given up: the view comes upright', () => {

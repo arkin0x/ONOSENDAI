@@ -143,6 +143,7 @@ import { BuildOccluders } from './BuildOccluders'
 import { HiddenAudio } from './HiddenAudio'
 import { AudioSpheres } from './AudioSpheres'
 import { StarredMarks } from './StarredMarks'
+import { SkullMarks } from './SkullMarks'
 import { ShardGhost } from './ShardGhost'
 import { DeployRegionBox } from './DeployRegionBox'
 import { ScanRegionBox } from './ScanRegionBox'
@@ -385,6 +386,7 @@ export function World(): JSX.Element {
       {/* In build mode, dims the shards and looks above that stand between the camera and the build cursor. */}
       <BuildOccluders axes={axes} />
       <StarredMarks axes={axes} />
+      <SkullMarks axes={axes} />
       <ShardGhost axes={axes} />
       <DeployRegionBox axes={axes} />
       {/* SCAN mode's purple cube at the cursor (store/useScan.ts). */}

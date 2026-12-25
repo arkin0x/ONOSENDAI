@@ -9,8 +9,8 @@
  *   d6-<view>-level-turn   level, the same drag sideways: the lean into a turn, as ever
  * Each frame prints the look's pitch, the turn rate the ship reads, and how far the ship is rolled on screen (from
  * behind: its up against the screen's up; from the seat: the cockpit's own lean into a turn).
- * The check: diving or climbing straight, the ship rolls on screen no more than a level turn leans it, and comes back
- * level once the drag stops.
+ * The check: diving or climbing straight, a turn of the look rolls the ship on screen a tenth as far as the same turn
+ * leans it level, or less, and it is level again once the drag stops.
  *
  * Nothing reaches a relay, and nothing is signed: LOCAL.
  * Usage: start the dev server, then node scripts/sailfin-dive-shots.mjs [http://localhost:5311/] [out dir]
@@ -128,10 +128,6 @@ for (const screen of SCREENS) {
   }
   const pitchNow = async () => (await read()).pitch
   // The look pitched to `deg` by drags, as a finger would: which way of drag is down is measured first.
-  const p0 = await pitchNow()
-  await look(0, Math.round(opts.viewport.width / 36)); await page.waitForTimeout(300)
-  await page.evaluate(() => new Promise((r) => setTimeout(r, 1500)))
-  const downSign = (await pitchNow()) < p0 ? 1 : -1
   // Until the look has stopped turning: its pitch the same over three frames (a drag is spent over several, and a
   // software-drawn frame here can take a third of a second).
   const settle = async () => {
@@ -139,6 +135,9 @@ for (const screen of SCREENS) {
     for (let k = 0; k < 40 && same < 3; k++) { await page.waitForTimeout(150); const p = await pitchNow(); same = Math.abs(p - was) < 0.05 ? same + 1 : 0; was = p }
     return was
   }
+  const p0 = await settle()
+  await look(0, Math.round(opts.viewport.width / 36))
+  const downSign = (await settle()) < p0 ? 1 : -1
   const pitchTo = async (deg) => {
     let p = await settle()
     for (let k = 0; k < 30; k++) {

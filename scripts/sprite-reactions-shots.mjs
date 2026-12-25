@@ -121,7 +121,8 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
 
   // Feeding: your hops land by a sprite in three blocks; it comes to follow you, beside your place.
   await page.evaluate((wide) => window.__bodies.set([
-    { kind: 'gyre', ahead: 26, px: wide ? -260 : -110, py: wide ? -160 : -260, sizePx: wide ? 30 : 18, seed: 21, drift: 0, b18: 250 },
+    // Near your place and small beside it, as a sprite of the size of a few blocks is.
+    { kind: 'gyre', nearMe: [wide ? -2.4 : -1.3, 1.1], r: 0.14, seed: 21, drift: 0, b18: 250 },
   ]), wide)
   await page.waitForTimeout(1500)
   await shot('feed-before')
@@ -156,7 +157,7 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
     const st = window.__store.getState(), axes = st.axes(), A = { x: 0, y: 1, z: 2 }
     const right = [0, 0, 0]; right[A[axes.right.axis]] = axes.right.dir
     // Beside your place, riding its current along the view's right.
-    window.__bodies.set([{ kind: 'dart', nearMe: [-2.2, 0.9], r: 0.35, seed: 31, drift: 0, b18: 128, cls: 12, vel: right.map((v) => v * 0.6) }])
+    window.__bodies.set([{ kind: 'dart', nearMe: [-1.3, 0.9], r: 0.14, seed: 31, drift: 0, b18: 128, cls: 12, vel: right.map((v) => v * 1.5) }])
     // You, in the frame's gibsons, where your avatar is drawn, flying its way as fast.
     const P = window.__bodies
     const tick = () => {
@@ -167,7 +168,7 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
         const l = [0, 1, 2].map((r) => inv[r] * w.x + inv[4 + r] * w.y + inv[8 + r] * w.z + inv[12 + r])
         const g = [0, 0, 0], v = [0, 0, 0]
         ;[axes.right, axes.up, axes.out].forEach((a, j) => { g[A[a.axis]] = (l[j] * a.dir + 0.5) * cell })
-        v[A[axes.right.axis]] = axes.right.dir * 0.6 * cell
+        v[A[axes.right.axis]] = axes.right.dir * 1.5 * cell
         window.__sprites.stage.me = { x: g[0], y: g[1], z: g[2], vx: v[0], vy: v[1], vz: v[2] }
       }
       requestAnimationFrame(tick)

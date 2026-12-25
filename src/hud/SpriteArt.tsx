@@ -5,16 +5,19 @@
  * A sprite is its lights (DECK-0011 §3.5, §6): as many points as it has, 1 to 21, in its own colour (hud/spriteLook.ts
  * spriteCss, the scene's), a resident's spread wider the larger its class and a traveller's all alike (its class is its
  * speed, never its size), each where its genome puts it, so the same sprite is the
- * same picture everywhere. One that is gone (lib/sprites/gone.ts) is its lights gone dim, with the word across the foot of the frame. A watched one carries the binoculars in the frame's corner, where a pinned entry carries its pin.
+ * same picture everywhere. A sprite of a kind with a designed body is pictured as that body instead, a still of it drawn
+ * by the scene's own shader (hud/bodySnapshot.ts), and as its lights until that is ready or where it cannot be drawn.
+ * One that is gone (lib/sprites/gone.ts) is its lights gone dim, with the word across the foot of the frame. A watched one carries the binoculars in the frame's corner, where a pinned entry carries its pin.
  */
 
-import type { CSSProperties } from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { Binoculars } from 'lucide-react'
 import type { GoneSprite } from '../lib/sprites/gone'
 import type { Sprite } from '../lib/sprites/resident'
 import { Chamfer } from './ui/Chamfer'
 import { spriteCss } from './spriteLook'
+import { bodySnapshot, snapshotDesign } from './bodySnapshot'
 
 /** The picture's box, and its middle. */
 const BOX = 52
@@ -47,17 +50,28 @@ export function artLights(s: Pick<Sprite | GoneSprite, 'kind' | 'n' | 'lights' |
 
 export function SpriteArt({ sprite: s, watched = false }: { sprite: Sprite | GoneSprite; watched?: boolean }): JSX.Element {
   const colour = spriteCss(s.side, s.hardness, s.hue)
+  // Its body's still, drawn after the first paint so a CODEX full of tiles opens at once.
+  const designed = s.kind !== 'gone' && snapshotDesign(s) !== undefined
+  const [still, setStill] = useState<string | null>(null)
+  useEffect(() => {
+    if (!designed) { setStill(null); return }
+    let live = true
+    const t = setTimeout(() => { if (live) setStill(bodySnapshot(s)) }, 0)
+    return () => { live = false; clearTimeout(t) }
+    // s.id stands for the sprite: the same id is the same genome.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [s.id, designed])
   return (
     <Chamfer className={`codex-frame is-found${watched ? ' is-pinned' : ''}`}>
-      <span className={`codex-art codex-art--sprite${s.kind === 'gone' ? ' is-gone' : ''}`} style={{ '--sprite': colour } as CSSProperties} data-colour={colour}>
-        <svg viewBox={`0 0 ${BOX} ${BOX}`} width="58" height="58" aria-hidden>
+      <span className={`codex-art codex-art--sprite${s.kind === 'gone' ? ' is-gone' : ''}${still ? ' has-body' : ''}`} style={{ '--sprite': colour } as CSSProperties} data-colour={colour}>
+        {still ? <img className="codex-sprite__body" src={still} width="58" height="58" alt="" aria-hidden /> : <svg viewBox={`0 0 ${BOX} ${BOX}`} width="58" height="58" aria-hidden>
           {artLights(s).map((l, i) => (
             <g key={i}>
               <circle className="codex-sprite__halo" cx={l.x} cy={l.y} r={l.r * 3.4} />
               <circle className="codex-sprite__light" cx={l.x} cy={l.y} r={l.r} />
             </g>
           ))}
-        </svg>
+        </svg>}
       </span>
       {s.kind === 'gone' && <span className="codex-frame__gone">GONE</span>}
       {watched && <span className="codex-frame__pin"><Binoculars size={11} strokeWidth={2.5} aria-hidden /></span>}

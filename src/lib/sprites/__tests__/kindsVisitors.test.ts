@@ -10,7 +10,8 @@ import * as C from '../constants'
 import { isSpriteIdEver } from '../gone'
 import { knownSprite, parseSpriteId, spriteBookmarkUrl, spriteOfId } from '../id'
 import { handleTravellers, SpritesCache } from '../job'
-import { fits, KINDS, kindById, kindOf, kindsOf, type Habitat, type SpriteKind } from '../kinds'
+import { fits, kindFamilyOf, KINDS, kindById, kindOf, kindsOf, kindsThere, weightIn, type Habitat, type SpriteKind } from '../kinds'
+import { BODIES } from '../../../scene/sprites/bodies'
 import { MtpBook, positionAt } from '../motion'
 import { travellersNear } from '../near'
 import { offsetsAt, sightCheck } from '../sight'
@@ -37,18 +38,38 @@ function firstVisitor(p: number, j: number, from: { x: bigint; y: bigint; z: big
 const T0 = big(V.travellers[0].base)
 
 describe('kinds: family -> kind -> body', () => {
-  it('every family has a kind for any habitat, ids are unique, weights whole', () => {
+  it('every family has a kind for any habitat, every traveller class one kind, ids are unique, weights whole', () => {
     expect(new Set(KINDS.map((k) => k.id)).size).toBe(KINDS.length)
-    for (const k of KINDS) expect(Number.isInteger(k.weight) && k.weight >= 1).toBe(true)
+    for (const k of KINDS) for (const w of Object.values(k.in)) expect(Number.isInteger(w) && w! >= 1).toBe(true)
     for (const f of C.FAMILIES) expect(kindsOf(f).some((k) => k.where === undefined)).toBe(true)
+    for (let n = C.T_CLASS_MIN; n <= C.T_CLASS_MAX; n++) expect(kindsThere('traveller', { hardness: 2, side: 'pale', n }).length).toBe(1)
+    // The designed cast: 17 kinds and today's Lights, each its own entry, each drawn with a body the scene has.
+    expect(KINDS.length).toBe(18)
+    for (const k of KINDS) expect(BODIES[k.body]).toBeDefined()
+  })
+
+  it('a kind in two families is one kind, with its share in each', () => {
+    const pale = { hardness: 2, side: 'pale' as const, n: 3 }
+    const blue = { hardness: 6, side: 'blue' as const, n: 3 }
+    const count = (f: 'drifter' | 'nebula', h: Habitat): Record<string, number> => {
+      const out: Record<string, number> = {}
+      for (let b = 0; b < 256; b++) { const id = kindOf(f, b, h).id; out[id] = (out[id] ?? 0) + 1 }
+      return out
+    }
+    // 20 of 100 on ordinary ground, 15 of 100 in a nebula: floor(b x 100 / 256) dealt out.
+    expect(count('drifter', pale).lights).toBe(51)
+    expect(count('nebula', blue).lights).toBe(39)
+    expect(kindFamilyOf('drifter', 12)).toBe('traveller')
+    expect(kindFamilyOf('core', 4)).toBe('core')
+    expect(kindFamilyOf('wall', 6)).toBe('wall')
   })
 
   it('the pick byte is dealt out by weight, in the table\'s order, among the kinds whose habitat fits', () => {
     const table: SpriteKind[] = [
-      { id: 'a', family: 'drifter', name: 'A', weight: 3, body: 'ember' },
-      { id: 'b', family: 'drifter', name: 'B', weight: 1, body: 'ember' },
-      { id: 'blue', family: 'drifter', name: 'Blue', weight: 4, where: { side: 'blue' }, body: 'ember' },
-      { id: 'n', family: 'nebula', name: 'N', weight: 1, body: 'ember' },
+      { id: 'a', in: { drifter: 3 }, name: 'A', body: 'ember' },
+      { id: 'b', in: { drifter: 1 }, name: 'B', body: 'ember' },
+      { id: 'blue', in: { drifter: 4 }, name: 'Blue', where: { side: 'blue' }, body: 'ember' },
+      { id: 'n', in: { nebula: 1 }, name: 'N', body: 'ember' },
     ]
     const pale = { hardness: 2, side: 'pale' as const, n: 10 }
     const blue = { hardness: 6, side: 'blue' as const, n: 10 }
@@ -69,11 +90,11 @@ describe('kinds: family -> kind -> body', () => {
     for (const v of V.travellers) {
       const b = big(v.base)
       const t = travellerOf(v.class, v.lane, b.x, b.y, b.z, v.plane)!
-      expect(kindById(t.kindId)!.family).toBe(t.family)
+      expect(weightIn(kindById(t.kindId)!, 'traveller')).toBeGreaterThan(0)
     }
     for (const v of V.sprites) {
       const s = spriteOfId(v.id)!
-      expect(kindById(s.kindId)!.family).toBe(s.family)
+      expect(weightIn(kindById(s.kindId)!, kindFamilyOf(s.family, s.n))).toBeGreaterThan(0)
     }
   })
 })
@@ -144,7 +165,7 @@ describe('visitors (§3.9)', () => {
     const ctx = { wallMs: tMs, clock: CLOCK, time, hash }
     const d = spriteDetail(first.id, null, ctx)!
     expect(d.season).toEqual({ visit: SEASON_NOW, from: SEASON_NOW * 2016, to: SEASON_NOW * 2016 + 2015, state: 'here' })
-    expect(d.name).toBe('Visitor')
+    expect(d.name).toBe(kindById(first.kindId)!.name)
     const next = visitorOf(0, SEASON_NOW + 1, first.bx, first.by, first.bz, first.plane) ?? firstVisitor(SEASON_NOW + 1, 0, T0).v
     const later = spriteDetail(next.id, null, ctx)!
     expect(later.season!.state).toBe('before')
@@ -172,10 +193,11 @@ describe('visitors (§3.9)', () => {
 })
 
 describe('the CODEX\'s KINDS', () => {
-  it('no family of one kind is listed: today none is', () => {
-    expect(kindTiles({ seen: {} })).toEqual([])
-    const table: SpriteKind[] = [...KINDS, { id: 'second-drifter', family: 'drifter', name: 'Second', weight: 1, body: 'ember' }]
-    expect(kindTiles({ seen: {} }, table).map((t) => t.kind.id)).toEqual(['drifter', 'second-drifter'])
+  it('no family of one kind is listed: the landfall\'s, the walls\' and the routes\' are not', () => {
+    expect(kindTiles({ seen: {} }).map((t) => t.kind.id)).toEqual(KINDS.filter((k) => !['corona', 'tessel', 'lifeship'].includes(k.id)).map((k) => k.id))
+    const table: SpriteKind[] = [{ id: 'x', in: { swarm: 1 }, name: 'X', body: 'ember' }, { id: 'y', in: { wall: 1 }, name: 'Y', body: 'ember' }]
+    expect(kindTiles({ seen: {} }, table)).toEqual([])
+    expect(kindTiles({ seen: {} }, [...table, { id: 'z', in: { swarm: 1 }, name: 'Z', body: 'ember' }]).map((t) => t.kind.id)).toEqual(['x', 'z'])
   })
 
   it('every kind of a listed family, lit with what you have seen of it, the first you saw named; the rest dark', () => {

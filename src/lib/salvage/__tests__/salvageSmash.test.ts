@@ -27,7 +27,7 @@ vi.mock('../../relay', () => ({
 import { useCyberspace } from '../../../store/useCyberspace'
 import { useWalk } from '../../../store/useWalk'
 import { salvageTierNow, setTerrainSession, terrainSession, useTerrain } from '../../../store/useTerrain'
-import { useQuarry } from '../../../store/useQuarry'
+import { blastAt, useQuarry } from '../../../store/useQuarry'
 import { useBlueprints } from '../../../store/useBlueprints'
 import { inventoryRecordFor } from '../../../store/inventorySync'
 import { strike, takeToy } from '../../blueprint/smashRun'
@@ -38,7 +38,7 @@ import { openBlueprintDb, readToys } from '../../blueprint/blueprintDb'
 import { floatOldReturns, openTerrainDb } from '../../terrain/terrainDb'
 import { chunkKey, chunkOf } from '../../terrain/coords'
 import { EMPTY } from '../../terrain/blocks'
-import { DROPS_MOST, dropBlocks, salvagedCells } from '../../terrain/quarry'
+import { BLAST_SIDE, DROPS_MOST, PLUS_BLAST_SIDE, blastCells, dropBlocks, salvagedCells } from '../../terrain/quarry'
 import { foldStored } from '../../terrain/chunkStore'
 import { putBlocks } from '../../../store/__tests__/fixtures/putBlocks'
 import { CELLS_NEEDED, fitName, madeName, salvageProgress, salvageState } from '../salvage'
@@ -188,6 +188,63 @@ describe('a smash of a construction', () => {
     await vi.waitFor(() => expect(T().inventory.counts[GRIDSTONE]).toBe(n + 3), 10_000)
     expect(salvageProgress(inventoryRecordFor(A))).toEqual({ cells: 0, rooms: 0 })
   }, 15_000)
+})
+
+describe('a Quarry Charge (owner, 2026-12-25: every block of natural ground picked up counts, whatever broke it loose)', () => {
+  const held = (): number => Object.values(T().inventory.counts).reduce((n, c) => n + c, 0)
+  /** The blocks of natural ground in the blast round `c`, where each was (cs offsets). */
+  function naturalIn(c: [number, number, number], side: number): Set<string> {
+    const s = terrainSession!
+    return new Set(blastCells(c, { side }).filter((p) => s.world.blockCs(p[0], p[1], p[2]) !== EMPTY && s.world.naturalCs(p[0], p[1], p[2])).map((p) => `${p[0]},${p[1]},${p[2]}`))
+  }
+  const where = (): string[] => {
+    const o = terrainSession!.world.origin
+    return drops().flatMap(salvagedCells).map((c) => `${BigInt(c.x) - o.x},${BigInt(c.y) - o.y},${BigInt(c.z) - o.z}`)
+  }
+
+  it.each([['Quarry Charge', BLAST_SIDE], ['Quarry Charge+', PLUS_BLAST_SIDE]] as const)('a %s on natural ground: every block it floats counts once picked up, with no Salvage on', async (_name, side) => {
+    T().gainCompiler()
+    const at = ground()
+    const natural = naturalIn(at, side)
+    expect(blastAt(terrainSession!, at, { side }, { ...HEAD })).toBe(true)
+    const n0 = drops().reduce((n, d) => n + dropBlocks(d), 0)
+    expect(n0).toBeGreaterThan(0)
+    // Each block of natural ground it took is marked once, where it was.
+    const cells = where()
+    expect(cells).toHaveLength(n0)
+    expect(new Set(cells).size).toBe(n0)
+    expect(cells.every((c) => natural.has(c))).toBe(true)
+    const n = held()
+    expect(useQuarry.getState().collectDrops([...drops()])).toBe(n0)
+    await vi.waitFor(() => expect(held() - n).toBe(n0), 10_000)
+    expect(salvageProgress(inventoryRecordFor(A)).cells).toBe(Math.min(CELLS_NEEDED, n0))
+  }, 30_000)
+
+  it('on blocks you placed: none of them counts', async () => {
+    T().gainCompiler()
+    const box: Array<{ at: [number, number, number]; id: number }> = []
+    for (let x = 0; x < BLAST_SIDE; x++) for (let y = 0; y < BLAST_SIDE; y++) for (let z = 0; z < BLAST_SIDE; z++) box.push({ at: [x, y, z], id: GRIDSTONE })
+    build(arrangementFrom(box)!)
+    const h = BLAST_SIDE >> 1
+    expect(blastAt(terrainSession!, [O[0] + h, O[1] + h, O[2] + h], { side: BLAST_SIDE }, { ...HEAD })).toBe(true)
+    expect(drops().reduce((n, d) => n + dropBlocks(d), 0)).toBe(BLAST_SIDE ** 3)
+    expect(where()).toEqual([])
+    const n = T().inventory.counts[GRIDSTONE] ?? 0
+    useQuarry.getState().collectDrops([...drops()])
+    await vi.waitFor(() => expect(T().inventory.counts[GRIDSTONE]).toBe(n + BLAST_SIDE ** 3), 10_000)
+    expect(salvageProgress(inventoryRecordFor(A))).toEqual({ cells: 0, rooms: 0 })
+  }, 30_000)
+
+  it('on the preview\'s granted Salvage, nothing counts, as with a smash', async () => {
+    vi.stubGlobal('location', { search: '?salvage=2', hostname: 'x' })
+    host.preview = true
+    T().gainCompiler()
+    expect(salvageTierNow('compiler')).toBe(2)
+    const at = ground()
+    blastAt(terrainSession!, at, { side: BLAST_SIDE }, { ...HEAD })
+    expect(drops().length).toBeGreaterThan(0)
+    expect(where()).toEqual([])
+  }, 30_000)
 })
 
 describe('a build smashed as soon as it is placed', () => {

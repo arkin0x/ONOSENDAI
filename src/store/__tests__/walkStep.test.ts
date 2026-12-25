@@ -30,7 +30,7 @@ import { fromPayload, newShard, type ShardModel, type ShardPayload } from 'sno-c
 import { withConstrain, type Constrain } from '../../lib/walkConstrain'
 import type { AxisName, Position } from '../../lib/space'
 import { clearWalls, stepLimit, type WallItem } from '../walkWalls'
-import { standing, walkStep } from '../walkStep'
+import { STEP_UP_MAX, setStepUpMax, standing, stepUpMax, walkStep } from '../walkStep'
 import hallStairs from '../fixtures/maze-kit-basilica-hall-stairs.json'
 import aqCascade from '../fixtures/maze-kit-basilica-civic-aq-cascade.json'
 
@@ -94,6 +94,31 @@ describe('a riser', () => {
       expect(standing(s.to, items)).toBe(true)
       expect(off(s.to)[1]).toBeGreaterThan(h)
     }
+  })
+
+  it('held to one block (caught by Mossweave, store/mossCaught.ts): a riser of 1 is still climbed, one of 2 is a wall that stops you', () => {
+    setStepUpMax(1n)
+    try {
+      for (const h of [0.5, 1, 1.5]) {
+        clearWalls()
+        const items = riser(h)
+        const s = walkStepG(rel(0, 1, 1), 'z', 1, 1n, items)
+        expect(s.by).toBeNull()
+        expect(off(s.to)).toEqual([0, h < 1 ? 1 : 2, 2])
+      }
+      for (const h of [2]) {
+        clearWalls()
+        const items = riser(h)
+        const s = walkStepG(rel(0, 1, 1), 'z', 1, 1n, items)
+        expect(s.to).toEqual(rel(0, 1, 1))
+        expect(s.by?.shard.name).toBe(`Riser ${h}`)
+      }
+    } finally {
+      setStepUpMax(null)
+    }
+    expect(stepUpMax()).toBe(STEP_UP_MAX)
+    clearWalls()
+    expect(off(walkStepG(rel(0, 1, 1), 'z', 1, 1n, riser(2)).to)[1]).toBe(3)
   })
 
   it('of 3 or more is not: the press stops short and names the riser', () => {

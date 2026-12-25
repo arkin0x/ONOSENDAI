@@ -8,8 +8,8 @@
  * who left it there; BUILT has the prizes waiting with TAKE and the
  * blueprints built; ARCHIVED holds what was filed away. A row tapped is
  * picked: the bag's line has its EQUIP and PLACE. A row's own actions,
- * EXAMINE, PUT IN A CHEST and ARCHIVE, sit on the row on a wide screen and
- * behind one ACTIONS button on a phone, never both; ARCHIVE leaves UNDO in
+ * EXAMINE, PIN, CHEST and ARCHIVE, always stand on the row, on a phone as
+ * on a wide screen, with no ACTIONS button; ARCHIVE leaves UNDO in
  * the row's place. Mounted with no DOM; the canvas model and
  * the sheet are stand-ins.
  */
@@ -254,7 +254,7 @@ describe('the bag\'s BLUEPRINTS', () => {
     await m.unmount()
   })
 
-  it('a tile opens the bag at that row, lit and picked, its ACTIONS open: EXAMINE, PUT IN A CHEST and ARCHIVE, no DELETE; PLACE and EQUIP over the list', async () => {
+  it('a tile opens the bag at that row, lit and picked, its buttons on the row: EXAMINE, PIN, CHEST and ARCHIVE, no DELETE; PLACE and EQUIP over the list', async () => {
     const cipher = found('Pocket Cipher', SEEN_SINCE + 9, generateSecretKey())
     holdBlueprints([made('Sky Shrine', SEEN_SINCE + 5), cipher])
     const m = await mountItemsAndBag()
@@ -262,13 +262,14 @@ describe('the bag\'s BLUEPRINTS', () => {
     expect(useTerrain.getState().sheet).toBe(true)
     expect(useBagOpen.getState()).toMatchObject({ tab: 'blueprints', focus: null })
     expect(useBagOpen.getState().pick).toMatchObject({ tab: 'blueprints', key: cipher.rowKey })
-    expect(useOpenActions.getState().open).toBe(cipher.rowKey)
+    // No ACTIONS to open: the row's buttons are there already.
+    expect(useOpenActions.getState().open).toBe(null)
     const row = rowOf(m, cipher.rowKey)
     expect(String(row.props.className)).toContain('held__row--focus')
     expect(String(row.props.className)).toContain('is-picked')
     const acts = under(row, (n) => n.props.role === 'group').map((g) => under(g, (n) => n.type === 'button').map(textOf))[0]
-    expect(acts).toEqual(['EXAMINE', 'PIN', 'PUT IN A CHEST', 'ARCHIVE'])
-    // On a wide screen the actions are on the row: no ACTIONS button over them.
+    expect(acts).toEqual(['EXAMINE', 'PIN', 'CHEST', 'ARCHIVE'])
+    // No ACTIONS button over them.
     expect(under(row, (n) => n.type === 'button' && textOf(n) === 'ACTIONS')).toHaveLength(0)
     // The bag's line: EQUIP then PLACE, EQUIP never naming a slot.
     expect(m.buttons(/^EQUIP$/)).toHaveLength(1)
@@ -278,7 +279,7 @@ describe('the bag\'s BLUEPRINTS', () => {
     expect(useBagOpen.getState().returnTo).toMatchObject({ tab: 'blueprints' })
     openBagOn('blueprints', { focus: cipher.rowKey })
     await settled()
-    await press(buttonIn(rowOf(m, cipher.rowKey), 'PUT IN A CHEST'))
+    await press(buttonIn(rowOf(m, cipher.rowKey), 'CHEST'))
     expect(placed).toEqual([[cipher.rowKey, 'here'], [cipher.rowKey, 'chest']])
     useBagOpen.setState({ returnTo: null })
     openBagOn('blueprints', { focus: cipher.rowKey })
@@ -288,15 +289,22 @@ describe('the bag\'s BLUEPRINTS', () => {
     await m.unmount()
   })
 
-  it('on a phone one ACTIONS button opens the actions under the row, and the row alone does not show them', async () => {
+  it('on a phone the same buttons stand on the row, with no ACTIONS to open (owner, 2026-12-25)', async () => {
     onAPhone()
     const shrine = made('Sky Shrine', SEEN_SINCE + 5)
     holdBlueprints([shrine])
     const m = await openBlueprints()
     const groups = (): Host[] => under(rowOf(m, shrine.rowKey), (n) => n.props.role === 'group' && String(n.props['aria-label'] ?? '').startsWith('Actions for'))
-    expect(groups()).toHaveLength(0)
-    await press(buttonIn(rowOf(m, shrine.rowKey), 'ACTIONS'))
-    expect(groups().map((g) => under(g, (n) => n.type === 'button').map(textOf))).toEqual([['EXAMINE', 'PIN', 'PUT IN A CHEST', 'ARCHIVE']])
+    expect(under(rowOf(m, shrine.rowKey), (n) => n.type === 'button' && textOf(n) === 'ACTIONS')).toHaveLength(0)
+    expect(groups().map((g) => under(g, (n) => n.type === 'button').map(textOf))).toEqual([['EXAMINE', 'PIN', 'CHEST', 'ARCHIVE']])
+    // Each still does what it did: CHEST lines up a chest, ARCHIVE files it away.
+    await press(buttonIn(rowOf(m, shrine.rowKey), 'CHEST'))
+    expect(placed).toEqual([[shrine.rowKey, 'chest']])
+    useBagOpen.setState({ returnTo: null })
+    openBagOn('blueprints', { focus: null })
+    await settled()
+    await press(buttonIn(rowOf(m, shrine.rowKey), 'ARCHIVE'))
+    expect(useBlueprints.getState().cards.find((c) => c.rowKey === shrine.rowKey)?.archived).toBeTruthy()
     await m.unmount()
   })
 
@@ -304,10 +312,10 @@ describe('the bag\'s BLUEPRINTS', () => {
     const shrine = made('Sky Shrine', SEEN_SINCE + 5)
     holdBlueprints([shrine])
     const m = await openBlueprints()
-    // No line of words: EQUIP and PLACE stand there, off, until a row is picked.
+    // No line of words, and no EQUIP or PLACE until a row is picked (owner, 2026-12-25: "i dont even want them to show unless they are available").
     expect(m.says('Tap a blueprint')).toBe(false)
     const live = (re: RegExp): boolean => m.buttons(re).some((b) => !b.props.disabled)
-    expect(m.buttons(/^PLACE$/)).toHaveLength(1)
+    expect(m.buttons(/^PLACE$|^EQUIP$/)).toHaveLength(0)
     expect(live(/^PLACE$/)).toBe(false)
     expect(live(/^EQUIP$/)).toBe(false)
     await tapRow(rowOf(m, shrine.rowKey))
@@ -315,7 +323,7 @@ describe('the bag\'s BLUEPRINTS', () => {
     expect(live(/^EQUIP$/)).toBe(true)
     expect(String(rowOf(m, shrine.rowKey).props.className)).toContain('is-picked')
     await tapRow(rowOf(m, shrine.rowKey))
-    expect(live(/^PLACE$/)).toBe(false)
+    expect(m.buttons(/^PLACE$|^EQUIP$/)).toHaveLength(0)
     // For a slot: the line names it, and a tap equips with the hotbar's own entry.
     const toSlot = vi.fn(() => true)
     const was = useTerrain.getState().toSlot

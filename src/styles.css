@@ -17310,8 +17310,8 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   /* A blueprint's buttons stand at the row's right, beside its words rather than under them (the card is wide here),
      so the row is no taller than its picture. */
   .bagitems .bp-row { grid-template-columns: var(--chamfer-size, 80px) minmax(0, 1fr) auto; }
-  /* Two by two: three and one took the same height, and the words the width that keeps the row short. */
-  .bagitems .bp-row > .bp-items__acts { grid-column: 3; grid-row: 1 / span 2; align-self: end; max-width: 180px; }
+  /* Two by two, beside the words, so the row is no taller than its picture (two 34px lines and a gap). */
+  .bagitems .bp-row > .bp-acts { grid-column: 3; grid-row: 1 / span 2; align-self: end; grid-template-columns: repeat(2, 84px); }
   /* ITEMS' rows close up to the 80px picture and a pixel of air, so two show under the line at 360 tall. */
   .bagitems .items-modal .held__list > .held__row, .bagitems .held__list > .held__row { padding-top: 1px; padding-bottom: 1px; }
 }
@@ -19083,8 +19083,20 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* Each part of the summary keeps its label with its words when the line wraps. */
 .bp-items__set b { font-weight: 400; font-size: 8.5px; letter-spacing: 0.1em; color: rgba(127, 240, 255, 0.9); }
 /* A row's actions on a wide screen: on the row itself, under the words, no ACTIONS button. */
-.bp-items__acts { gap: 6px; }
-.bp-items__acts > .chest__act { min-height: 26px; }
+/* A blueprint row's buttons (hud/blueprint/BlueprintsModal.tsx; owner, 2026-12-25: "id rather have proper buttons always
+   shown for what is available. i like the buttons on saved chunks and places"): SAVED's own (hud/ui/ActButton.tsx), as
+   a phone lays them under a saved row, at every width (the bag is narrow everywhere): only the card's own, equally wide
+   in one line under the row, 34px tall, the icon beside the word. The group is one piece: its first button keeps the
+   top-left cut, its last the bottom-right, every corner between is square. In the bag's cyan; PIN lit gold as a set
+   TARGET is, DELETE red. Words never change width (PIN and UNPIN share a column), so nothing moves. */
+.bp-row > .bp-acts { grid-column: 1 / -1; grid-row: 3; display: grid; grid-template-columns: repeat(var(--bp-acts, 3), minmax(0, 1fr)); gap: 2px; align-self: stretch; justify-self: stretch; }
+.bp-acts > .held__refusal { grid-column: 1 / -1; }
+.bp-acts .saved-act--row { --cham-line: rgba(0, 229, 255, 0.4); --cham-fill: #04090f; --chamfer-tl: 0px; --chamfer-br: 0px; flex-direction: row; gap: 6px; width: auto; min-width: 0; height: 34px; color: #eaf6ff; font-size: 9.5px; letter-spacing: 0.1em; }
+.bp-acts .saved-act--row:first-of-type { --chamfer-tl: var(--cham-cut); }
+.bp-acts .saved-act--row:last-of-type { --chamfer-br: var(--cham-cut); }
+.bp-acts .saved-act--row > svg { flex: none; width: 14px; height: 14px; }
+.bp-acts .saved-act.is-on { --cham-line: #ffcf4a; --cham-fill: #2c2008; color: #ffcf4a; }
+.bp-acts .saved-act--remove { --cham-line: rgba(255, 92, 92, 0.6); color: #ff9a9a; }
 /* ARCHIVE's UNDO: a line as tall as the row it stands in for, with a bar that runs down to when it goes. */
 .items-modal .held__list > .bp-items__undo,
 .bp-items__undo {

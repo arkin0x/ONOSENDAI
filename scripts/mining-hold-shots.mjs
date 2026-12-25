@@ -66,6 +66,7 @@ for (const size of SIZES) {
   await page.evaluate(async () => { (await import('/src/terrain/bagOpen.ts')).showTab('resources'); (await import('/src/store/useTerrain.ts')).useTerrain.getState().setSheet(true) })
   await page.waitForTimeout(2000)
   await shot('bag')
+  console.log(s, 'frame ms', await page.evaluate(() => new Promise((r) => { const t = []; const f = (n) => { t.push(n); if (t.length < 30) requestAnimationFrame(f); else { const d = t.slice(1).map((x, i) => x - t[i]); r(JSON.stringify({ mean: Math.round(d.reduce((a, b) => a + b, 0) / d.length), max: Math.round(Math.max(...d)) })) } }; requestAnimationFrame(f) })))
   const before = await state()
   console.log(s, 'before', JSON.stringify(before))
   const names = await page.evaluate(async () => { const b = await import('/src/lib/terrain/blocks.ts'); return { block: b.blockName(2), made: b.blockName(64) } })
@@ -92,11 +93,12 @@ for (const size of SIZES) {
     // A finger that swipes: no card. A quick tap: equips, no card.
     const p = await box(blockSel)
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] })
-    for (let k = 1; k <= 6; k++) { await page.waitForTimeout(30); await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: p.x, y: p.y - 12 * k }] }) }
+    for (let k = 1; k <= 6; k++) { await page.waitForTimeout(16); await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: p.x, y: p.y - 12 * k }] }) }
     await page.waitForTimeout(600)
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
     await page.waitForTimeout(400)
     console.log(s, 'swipe', JSON.stringify(await state()))
+    if ((await state()).card) await closeCard()
     await touchHold(blockSel, 60)
     console.log(s, 'tap', JSON.stringify(await state()))
   } else {
@@ -131,6 +133,7 @@ for (const size of SIZES) {
     const slot = await box('[data-hotbar-slot="6"]').catch(() => null)
     if (slot) { await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(p.x + 20, p.y + 20, { steps: 4 }); await page.mouse.move(slot.x, slot.y, { steps: 10 }); await page.mouse.up(); await page.waitForTimeout(500) }
     console.log(s, 'dragged to slot 7', JSON.stringify(await state()))
+    if ((await state()).card) await closeCard()
     await page.locator(blockSel).first().click()
     await page.waitForTimeout(500)
     console.log(s, 'click', JSON.stringify(await state()))

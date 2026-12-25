@@ -20,7 +20,7 @@ import type { Plane } from 'cyberspace-core'
 import { fastCoordBytes } from '../terrain/coords'
 import { hardness as hardnessOf, kAt } from '../terrain/generate'
 import { CLASS_MAX, CLASS_MIN, HABITAT, LIGHTS, ODDS_SHIFT, RESIDENT_DOMAIN, SEASON, type SpriteFamily, type SpriteSide } from './constants'
-import { kindOf } from './kinds'
+import { kindFamilyOf, kindOf } from './kinds'
 import type { Traveller } from './traveller'
 import type { Swarm } from './landfallSwarm'
 import type { WallDweller } from './wallDweller'
@@ -161,7 +161,7 @@ export function lookOf(d: Uint8Array, habitatK: number, hard: number, n: number)
     hue: d[19],
     boidSeed: d.slice(20, 24),
     lineage: d[24],
-    kindId: kindOf(family, d[24], { hardness: hard, side, n }).id,
+    kindId: kindOf(kindFamilyOf(family, n), d[24], { hardness: hard, side, n }).id,
   }
 }
 

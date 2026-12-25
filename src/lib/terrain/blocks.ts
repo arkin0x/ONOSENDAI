@@ -71,6 +71,8 @@ const MATERIALS: readonly BlockKind[] = [
   { id: 68, index: 28, name: 'Coil', color: '#16244f', edge: '#4f80ff' },
   { id: 69, index: 29, name: 'Thruster', color: '#2a1a14', edge: '#ff6a1f' },
   { id: 70, index: 30, name: 'Lens', color: '#3a2808', edge: '#ffb52e', glow: true },
+  // Mossweave (owner, 2026-12-25): a made velvet of needles, from Mossveil.
+  { id: 71, index: 31, name: 'Mossweave', color: '#063d26', edge: '#7dffcf' },
 ]
 
 /** Every kind this client knows. The materials are kinds only where they are on: elsewhere their ids are unknown blocks, as every id it has no kind for is. */

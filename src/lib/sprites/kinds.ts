@@ -14,13 +14,24 @@
  * ruling 12 reserved as `lineage` for exactly this (DECK-0011 §3.5): it is look, so no kind moves any sprite. A
  * visitor's kind is its season's (§3.9), the same for every visitor of one difficulty period.
  *
- * Every family has one kind that asks for no habitat, so every sprite has a kind. Today that is the only one, drawn
- * as the ember lights sprites have always been; the new kinds and their bodies come in here, each one row, and the
- * CODEX lists them all with nothing else to change. Until DECK-0011 is ratified the table may change, and with it the
- * kind of a sprite (never where it is); from ratification it is fixed, and a new kind is a new revision.
+ * A kind may live in more than one family, with a weight in each (the Lights and the Lamp grid do): it is still one
+ * kind, one CODEX entry. Travellers (classes 10 to 15) take their kinds from the kinds of the currents, 'traveller',
+ * by class, whatever ground they cross; their family (drifter, nebula flock, core sprite) is unchanged. Every family's
+ * kinds cover every sprite of it, so every sprite has a kind.
+ *
+ * The kinds are the designed cast (ideation/sprite-designs/DESIGNS.md, coordinator 12-25: "Build all 17 per Fable's
+ * DESIGNS.md, but keep each kind a separate table entry so dropping one is a one-line change"), with the shares that
+ * document proposes; the shares are the owner's to set. Until DECK-0011 is ratified the table may change, and with it
+ * the kind of a sprite (never where it is); from ratification it is fixed, and a new kind is a new revision.
  */
 
-import type { SpriteFamily, SpriteSide } from './constants'
+import { T_CLASS_MIN, type SpriteFamily, type SpriteSide } from './constants'
+
+/** What kinds are dealt out among: a sprite's family, or the currents' for a traveller. */
+export type KindFamily = SpriteFamily | 'traveller'
+
+/** The kinds a sprite of `family` and class `n` is dealt from: a traveller's are the currents'. */
+export const kindFamilyOf = (family: SpriteFamily, n: number): KindFamily => (n >= T_CLASS_MIN && (family === 'drifter' || family === 'nebula' || family === 'core') ? 'traveller' : family)
 
 /** Where a kind lives, if it asks: every bound is inclusive, and what is absent is anywhere. */
 export interface KindHabitat {
@@ -34,29 +45,48 @@ export interface KindHabitat {
 export interface SpriteKind {
   /** Its id, never shown: the CODEX's key. Never reused for another kind. */
   id: string
-  family: SpriteFamily
   /** Its name, as the CODEX and a card say it. */
   name: string
-  /** Its share of the family where its habitat fits, against the others that fit there: a whole number, 1 or more. */
-  weight: number
+  /** The families it is in, each with its share there against the others that fit: a whole number, 1 or more. */
+  in: Readonly<Partial<Record<KindFamily, number>>>
   where?: KindHabitat
   /** The body the scene draws it with (scene/sprites/bodies.ts). */
   body: string
 }
 
 /**
- * Every kind there is, family by family, in the CODEX's order. Placeholders, one per family, until the designed kinds
- * come (ideation/sprite-designs/): each is drawn as today's ember lights.
+ * Every kind there is, each its own line, in the CODEX's order. Shares (DESIGNS.md): ordinary ground jelly 45, Lights
+ * 20, moth 20, Lamp grid 10, Fold 5; nebulas school 50, eel 20, Lights 15, Lamp grid 10, Branch 5; cores Lattice 75,
+ * Gyre 20, Lamp grid 5; on the currents the Dart for classes 10 to 12, the Ray for 13 and 14, the Seraph for the
+ * legend; a season's visitors cranes three seasons in four, Knots the fourth; the landfall's Corona, the walls'
+ * Tessel, the busy routes' Lifeship.
  */
 export const KINDS: readonly SpriteKind[] = [
-  { id: 'drifter', family: 'drifter', name: 'Drifter', weight: 1, body: 'ember' },
-  { id: 'nebula-flock', family: 'nebula', name: 'Nebula flock', weight: 1, body: 'ember' },
-  { id: 'core-sprite', family: 'core', name: 'Core sprite', weight: 1, body: 'ember' },
-  { id: 'visitor', family: 'visitor', name: 'Visitor', weight: 1, body: 'ember' },
-  { id: 'landfall-swarm', family: 'swarm', name: 'Landfall swarm', weight: 1, body: 'ember' },
-  { id: 'wall-dweller', family: 'wall', name: 'Wall dweller', weight: 1, body: 'ember' },
-  { id: 'trail-follower', family: 'trail', name: 'Trail follower', weight: 1, body: 'ember' },
+  { id: 'wire-jelly', name: 'Wire jelly', in: { drifter: 45 }, body: 'jelly' },
+  { id: 'glyph-moth', name: 'Glyph moth', in: { drifter: 20 }, body: 'moth' },
+  { id: 'fold', name: 'Fold', in: { drifter: 5 }, body: 'fold' },
+  { id: 'shard-school', name: 'Shard school', in: { nebula: 50 }, body: 'school' },
+  { id: 'eel-of-light', name: 'Eel of light', in: { nebula: 20 }, body: 'eel' },
+  { id: 'branch', name: 'Branch', in: { nebula: 5 }, body: 'fern' },
+  { id: 'lights', name: 'Lights', in: { drifter: 20, nebula: 15 }, body: 'ember' },
+  { id: 'lattice', name: 'Lattice', in: { core: 75 }, body: 'lattice' },
+  { id: 'gyre', name: 'Gyre', in: { core: 20 }, body: 'gyre' },
+  { id: 'lamp-grid', name: 'Lamp grid', in: { drifter: 10, nebula: 10, core: 5 }, body: 'grid' },
+  { id: 'dart', name: 'Dart', in: { traveller: 1 }, where: { classes: [10, 12] }, body: 'glider' },
+  { id: 'ray', name: 'Ray', in: { traveller: 1 }, where: { classes: [13, 14] }, body: 'ray' },
+  { id: 'seraph', name: 'Seraph', in: { traveller: 1 }, where: { classes: [15, 15] }, body: 'seraph' },
+  { id: 'paper-crane', name: 'Paper crane', in: { visitor: 3 }, body: 'crane' },
+  { id: 'knot', name: 'Knot', in: { visitor: 1 }, body: 'knot' },
+  { id: 'corona', name: 'Corona', in: { swarm: 1 }, body: 'corona' },
+  { id: 'tessel', name: 'Tessel', in: { wall: 1 }, body: 'tessel' },
+  { id: 'lifeship', name: 'Lifeship', in: { trail: 1 }, body: 'life' },
 ]
+
+/** A kind's share in a family: 0 for a family it is not in. */
+export const weightIn = (k: SpriteKind, family: KindFamily): number => k.in[family] ?? 0
+
+/** The families a kind is in. */
+export const familiesOf = (k: SpriteKind): KindFamily[] => Object.keys(k.in) as KindFamily[]
 
 const byId = new Map(KINDS.map((k) => [k.id, k]))
 
@@ -73,28 +103,28 @@ export const fits = (k: SpriteKind, h: Habitat): boolean =>
   within(h.hardness, k.where?.hardness) && within(h.n, k.where?.classes) && (k.where?.side === undefined || k.where.side === h.side)
 
 /** The kinds of a family that fit a habitat, in the table's order. */
-export function kindsThere(family: SpriteFamily, h: Habitat, table: readonly SpriteKind[] = KINDS): SpriteKind[] {
-  return table.filter((k) => k.family === family && fits(k, h))
+export function kindsThere(family: KindFamily, h: Habitat, table: readonly SpriteKind[] = KINDS): SpriteKind[] {
+  return table.filter((k) => weightIn(k, family) > 0 && fits(k, h))
 }
 
 /**
- * The kind of a sprite of `family` in habitat `h` whose pick byte is `pick` (0 to 255): the fitting kinds' weights laid
+ * The kind of a sprite of `family` (kindFamilyOf) in habitat `h` whose pick byte is `pick` (0 to 255): the fitting kinds' weights laid
  * end to end in the table's order, and the one that `floor(pick x total / 256)` falls in. Integers only, so every
  * reader picks the same.
  */
-export function kindOf(family: SpriteFamily, pick: number, h: Habitat, table: readonly SpriteKind[] = KINDS): SpriteKind {
+export function kindOf(family: KindFamily, pick: number, h: Habitat, table: readonly SpriteKind[] = KINDS): SpriteKind {
   const there = kindsThere(family, h, table)
   if (there.length === 0) throw new Error(`no kind of ${family} fits`)
   let total = 0
-  for (const k of there) total += k.weight
+  for (const k of there) total += weightIn(k, family)
   const at = Math.floor(((pick & 255) * total) / 256)
   let sum = 0
   for (const k of there) {
-    sum += k.weight
+    sum += weightIn(k, family)
     if (at < sum) return k
   }
   return there[there.length - 1]
 }
 
 /** The kinds of a family, every habitat, in the table's order: a CODEX heading's entries. */
-export const kindsOf = (family: SpriteFamily, table: readonly SpriteKind[] = KINDS): SpriteKind[] => table.filter((k) => k.family === family)
+export const kindsOf = (family: KindFamily, table: readonly SpriteKind[] = KINDS): SpriteKind[] => table.filter((k) => weightIn(k, family) > 0)

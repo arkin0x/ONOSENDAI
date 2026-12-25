@@ -23,14 +23,14 @@ import { materialShape } from '../materialShape'
 import { GAME_GIFTS, giftDue, giftRecord, type GameGift } from '../../blueprint/gameBlueprint'
 import { craftAny, unlocked } from '../../blueprint/unlockRules'
 import { hiddenRecipeOf, setHiddenRecipesForTest } from '../../blueprint/hiddenRecipes'
-import { compile, prizesOf, type SmashDeps } from '../../blueprint/smash'
+import { compile, prizesOf, smashGroup, type SmashDeps } from '../../blueprint/smash'
 import { gameBuilds, knownBuildsOf, knownName } from '../../blueprint/knownBuilds'
 import { nearMiss, nearMissLine, posesOf } from '../../blueprint/nearMiss'
 import { arrangementFrom } from '../../blueprint/arrangement'
 import { bytesFromCells, isPrize, readRecord, recordTemplate, sealPrize, sheetShape, toBase64, type RecordEvent } from '../../blueprint/format'
 import { keyOf } from '../../blueprint/keyClient'
 import { bytesToHex } from '../../events'
-import { FERROVEIN, GRIDSTONE, UMBERSLATE, sameArrangement } from '../../blueprint/recipes'
+import { FERROVEIN, GRIDSTONE, MOSSVEIL, UMBERSLATE, sameArrangement } from '../../blueprint/recipes'
 import { gameNoDeploy, gamePrizeName, toolWhat } from '../../blueprint/gameCard'
 import { prizeName } from '../../../store/usePrizePick'
 import { KINDS, blockName, isMade } from '../../terrain/blocks'
@@ -49,9 +49,9 @@ afterEach(() => { setHiddenRecipesForTest([]) })
 describe('the kinds', () => {
   it('are there on a preview opened with the switch', () => { expect(materialsOn()).toBe(true) })
 
-  it('are ids 64 to 70 by name, each with a picture, a tile and a shape', () => {
+  it('are ids 64 to 71 by name, each with a picture, a tile and a shape', () => {
     expect(KINDS.filter((k) => isMade(k.id)).map((k) => [k.id, k.name])).toEqual([
-      [64, 'Hullplate'], [65, 'Chromeblade'], [66, 'Darkglass'], [67, 'Strut'], [68, 'Coil'], [69, 'Thruster'], [70, 'Lens'],
+      [64, 'Hullplate'], [65, 'Chromeblade'], [66, 'Darkglass'], [67, 'Strut'], [68, 'Coil'], [69, 'Thruster'], [70, 'Lens'], [71, 'Mossweave'],
     ])
     KINDS.forEach((k, i) => expect(k.index).toBe(i))
     for (const { id } of KINDS.filter((k) => isMade(k.id))) {
@@ -69,7 +69,7 @@ describe('the kinds', () => {
   it('go through a block layer and back', () => {
     const ground = new Uint8Array(32768).fill(GRIDSTONE)
     const own = ground.slice()
-    for (let i = 0; i < 7; i++) own[i * 100] = 64 + i
+    for (let i = 0; i < 8; i++) own[i * 100] = 64 + i
     expect(applyLayer(ground, encodeLayer(ground, own, 0, 2), 2)).toEqual(own)
   })
 })
@@ -95,8 +95,28 @@ describe('the recipes', () => {
       ['Chromeblade', { type: 'block', block: 65, count: 4 }], ['Darkglass', { type: 'block', block: 66, count: 3 }],
       ['Strut', { type: 'block', block: 67, count: 3 }], ['Coil', { type: 'block', block: 68, count: 3 }],
       ['Thruster', { type: 'block', block: 69, count: 1 }], ['Lens', { type: 'block', block: 70, count: 3 }],
+      ['Mossweave', { type: 'block', block: 71, count: 12 }],
     ])
     expect(asked).toEqual([])
+  })
+
+  it('Mossweave is a layer of Mossveil on a layer of Umberslate, and only where every block was placed', () => {
+    const moss = MATERIAL_RECIPES.find((m) => m.title === 'Mossweave')!
+    // Temperate ground is Mossveil on Umberslate by itself (lib/terrain/generate.ts), so ground left standing never counts.
+    const at = new Map<string, number>()
+    for (let z = 0; z < 3; z++) for (let x = 0; x < 3; x++) { at.set(`${x},0,${z}`, UMBERSLATE); at.set(`${x},1,${z}`, MOSSVEIL) }
+    const read = (x: number, y: number, z: number): number => at.get(`${x},${y},${z}`) ?? 0
+    const placed = smashGroup(read, [1, 1, 1], true, () => false)
+    expect(placed.arrangement && sameArrangement(placed.arrangement, moss.recipe)).toBe(true)
+    // One block of the ground among them, and it is no construction: it only breaks.
+    const one = smashGroup(read, [1, 1, 1], true, (x, y, z) => x === 0 && y === 0 && z === 0)
+    expect([one.arrangement, one.naturalOnly]).toEqual([null, true])
+    // Upside down it is another arrangement.
+    const up = arrangementFrom([...at].map(([k, id]) => { const [x, y, z] = k.split(',').map(Number); return { at: [x, 1 - y, z] as [number, number, number], id } }))!
+    expect(sameArrangement(up, moss.recipe)).toBe(false)
+    // The other recipes keep the rule they had: one placed block makes a construction.
+    const pr = (x: number, y: number, z: number): number => (x >= 0 && x < 3 && z >= 0 && z < 3 ? [GRIDSTONE, FERROVEIN, UMBERSLATE][y] ?? 0 : 0)
+    expect(smashGroup(pr, [1, 1, 1], true, (x, y, z) => !(x === 0 && y === 0 && z === 0)).arrangement).not.toBeNull()
   })
 
   it('compile one way round only', async () => {

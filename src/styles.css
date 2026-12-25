@@ -15055,6 +15055,12 @@ button.items-tile:active > .chamfer { --chamfer-line: #fff; }
 .itemthumb__icon--message { color: #ffd27d; }
 .itemthumb__icon--cashu { color: #f7931a; }
 .itemthumb__icon--audio { color: #9fd0ff; }
+.itemthumb__icon--melody { color: #c8b4ff; }
+/* MELODY's rows (hud/melody/SavedMelodyRows.tsx): its marks where a name is, from the left. */
+.held__row--melody .mmarks { justify-content: flex-start; height: 24px; }
+.held__melody-play { display: inline-flex; align-items: center; gap: 5px; }
+.held__melody-name { display: flex; gap: 4px; align-items: center; }
+.held__melody-name > .avatars__input { flex: 1 1 auto; min-width: 0; }
 .itemthumb__icon--dna, .itemthumb__icon--seed { color: #6fe08a; }
 
 /* The one ✕ every modal closes with (ui/ModalClose.tsx; owner, 2026-11-15:

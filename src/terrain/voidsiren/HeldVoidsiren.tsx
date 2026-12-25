@@ -7,8 +7,9 @@
  * (lib/voidsiren/strum.ts), and the button by the ✕ brings it close for two thumbs, the pads away. It has the screen to
  * itself until the ✕ or Esc closes it, back into the hand. Everything else is out of sight in its place (voidsiren.css),
  * nobody walks, no key does anything but play, and the mouse is free. The menu, the bag, VIEW, another slot or leaving GO
- * closes it too. Put away or out of GO, it is quiet at once; closed, its last notes ring out. Nothing played here is kept
- * or sent.
+ * closes it too. Put away or out of GO, it is quiet at once; closed, its last notes ring out. Played for itself, the
+ * notes so far show as marks over the pads, and once there is one a quiet ✕ clears them and SAVE keeps them in the bag
+ * as a melody (hud/melody/FreeMelodyLine.tsx, owner, 2026-12-25); nothing else played here is kept or sent.
  *
  * At a chest or a door that opens to a melody (store/useMelody.ts) it comes up the same way in front of it, whatever is in
  * your hand, with one line for the lock: its name, a mark for each note, HEAR IT for its maker (hud/melody/
@@ -29,6 +30,8 @@ import { touchScreen } from '../../scene/renderBudget'
 import { cameraPose } from '../../lib/cameraPose'
 import { holdEveryKey } from '../../hud/melody/keyboard'
 import { MelodyLine } from '../../hud/melody/MelodyBar'
+import { FreeMelodyLine, type PlayedNote } from '../../hud/melody/FreeMelodyLine'
+import { MAX_SAVED_NOTES } from '../../lib/melody/savedMelodies'
 import { playTine } from '../../hud/melody/tines'
 import { useMelodyLock, type MelodyPhase, type MelodyShow } from '../../hud/melody/useMelodyLock'
 import { ModalClose } from '../../hud/ui/ModalClose'
@@ -338,11 +341,23 @@ function Pane({ box, el, near, onNear, light, play, onClose, onTap, className = 
   )
 }
 
-/** Played for itself. */
+/** Played for itself: the notes so far kept for its line, the first MAX_SAVED_NOTES, each as it sounds (a strum's later). */
 function Playing(where: Where): JSX.Element {
   const light = useRef<((note: number) => void) | null>(null)
   const close = useCallback(() => raiseVoidsiren(false), [])
-  return <Pane {...where} light={light} play={(note, later) => { pluck(note, later); return true }} onClose={close} />
+  const [played, setPlayed] = useState<PlayedNote[]>([])
+  const clear = useCallback(() => setPlayed([]), [])
+  const play = (note: number, later = 0): boolean => {
+    pluck(note, later)
+    const at = { midi: LOWEST + note, ms: performance.now() + later }
+    setPlayed((p) => (p.length >= MAX_SAVED_NOTES ? p : [...p, at]))
+    return true
+  }
+  return (
+    <Pane {...where} light={light} play={play} onClose={close} className=" is-free">
+      <FreeMelodyLine played={played} onClear={clear} />
+    </Pane>
+  )
 }
 
 /** How long after the answer begins a tap may end it, ms: the last taps of a quick hand are still notes. */

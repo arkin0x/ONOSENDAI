@@ -17,6 +17,7 @@ import { isSwarmId, newestLandfall, swarmBytes, swarmId, swarmInSight, swarmOf, 
 import { viewWidth } from '../near'
 import { rhoOf } from '../resident'
 import { spriteDetail } from '../detail'
+import { spriteGroups } from '../../codexSprites'
 import { fixtureBlocks, hash, spriteVectors as V, time } from './spritesFixture'
 
 /** Block 975,256's hash: NTH's real anchor (seeds vectors), a landfall. */
@@ -140,5 +141,16 @@ describe('the engine draws it', () => {
     expect(here.ground.oneIn).toBe(1)
     const gone = spriteDetail(swarmOf(landfallCoord(hash(k - 1)!), k - 1)!.id, null, { ...ctx, landfall: (h: number) => h === k || h === k - 1 })!
     expect(gone.landfall!.state).toBe('left')
+  })
+})
+
+describe('the CODEX', () => {
+  it('holds one tile for the swarm, wherever it was seen: from the first time, opening the newest landfall', () => {
+    const a = swarmOf(landfallCoord(H975256), 975256)!
+    const b = swarmOf(landfallCoord(hash(970550)!), 970550)!
+    const groups = spriteGroups({ watched: {}, seen: { [a.id]: 200, [b.id]: 100 } })
+    const g = groups.find((x) => x.family === 'swarm')!
+    expect(g.word).toBe('SWARMS')
+    expect(g.tiles.map((t) => [t.id, t.name, t.first])).toEqual([[a.id, 'Landfall swarm', 100]])
   })
 })

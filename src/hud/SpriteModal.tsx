@@ -199,7 +199,7 @@ export function landfallWords(d: SpriteDetail): string {
   const l = d.landfall
   if (!l) return ''
   if (l.state === 'before') return `Gathers at block ${num(l.height)}`
-  if (l.state === 'left') return `Left the landfall of block ${num(l.height)}`
+  if (l.state === 'left') return `Was at the landfall of block ${num(l.height)}`
   return `At the landfall of block ${num(l.height)}`
 }
 
@@ -330,9 +330,10 @@ export function SpriteCardView({ detail: d, yourPlane, onClose, onView, watch }:
             <div><dt>Color</dt><dd><span className="spritedot" aria-hidden />{spriteSideName(d.side)}, from {d.ground.name}</dd></div>
             <div><dt>{d.landfall ? 'Where' : 'Home'}</dt><dd title={d.landfall ? `Its landfall, in ${planeName(d.plane)}` : d.kind === 'traveller' ? `Where it was born, in ${planeName(d.plane)}. It is seldom there` : `The middle of its home in ${planeName(d.plane)}`}>{place(d.homePoint)}</dd></div>
             {d.season && <div><dt>Season</dt><dd>{seasonWords(d)}</dd></div>}
-            <div><dt>Now</dt><dd>{!isHere(d) ? 'Not in cyberspace' : d.now ? (d.now.outside ? 'Past the edge of cyberspace' : place(d.now.at)) : 'Not known yet'}</dd></div>
-            <div><dt>Distance</dt><dd>{isHere(d) ? awayWords(d, yourPlane) : 'Not in cyberspace'}</dd></div>
-            <div><dt>Block</dt><dd>{d.now ? `${d.now.state === 'hold' ? 'Resting' : 'Gliding'}, following block ${num(d.now.block)}` : 'Not known yet'}</dd></div>
+            {/* A swarm never moves on its landfall: its LANDFALL row names its block and whether it is there, so no NOW or BLOCK. */}
+            {!d.landfall && <div><dt>Now</dt><dd>{!isHere(d) ? 'Not in cyberspace' : d.now ? (d.now.outside ? 'Past the edge of cyberspace' : place(d.now.at)) : 'Not known yet'}</dd></div>}
+            <div><dt>Distance</dt><dd>{d.landfall?.state === 'left' ? 'Gone to a newer landfall' : d.landfall?.state === 'before' ? 'Not here yet' : isHere(d) ? awayWords(d, yourPlane) : 'Not in cyberspace'}</dd></div>
+            {!d.landfall && <div><dt>Block</dt><dd>{d.now ? `${d.now.state === 'hold' ? 'Resting' : 'Gliding'}, following block ${num(d.now.block)}` : 'Not known yet'}</dd></div>}
             <div><dt>Id</dt><dd><CopyValue className="spritecard__copy" value={d.id} shown={shortHex(d.id, 8, 10)} /></dd></div>
           </dl>
           {/* Two answers, a pair of half-width buttons as every card's (owner taste, 2026-11-15). */}

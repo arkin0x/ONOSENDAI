@@ -88,7 +88,7 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
   await shot('codex')
   const tile = await page.evaluate(() => { const h = [...document.querySelectorAll('.codex__head')].find((e) => e.textContent.startsWith('SWARMS')); return h?.parentElement?.querySelector('.codex__tile')?.textContent ?? null })
   console.log(s, 'tile', tile)
-  if (!tile || !/Block 975,256/.test(tile)) { wrong++; console.log(s, 'WRONG: no SWARMS tile named by its block') }
+  if (!tile || !/Landfall swarm/.test(tile)) { wrong++; console.log(s, 'WRONG: no one SWARMS tile') }
   await page.evaluate(async () => (await import('/src/store/useTerrain.ts')).useTerrain.getState().setSheet(false))
   await page.waitForTimeout(600)
   await page.evaluate(async (id) => (await import('/src/hud/spriteOffer.ts')).openSpriteCard(id), id)
@@ -101,6 +101,37 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
   await page.evaluate(() => { const d = document.querySelector('.spritecard__made'); if (d) d.open = true; document.querySelector('.spritecard__made')?.scrollIntoView({ block: 'start' }) })
   await page.waitForTimeout(600)
   await shot('card-made')
+  // A stand-in clock (the page's block data swapped for one made here, no relays): the swarm at its landfall, then gone
+  // on to a newer one. The player stands 40 gibsons off it, in dataspace.
+  for (const state of ['here', 'left']) {
+    await page.evaluate(async ([H, state, id]) => {
+      const { setPageBlocks } = await import('/src/lib/sprites/index.ts')
+      const now = Math.floor(Date.now() / 1000) - 6 * 3600
+      const TOP = 975300
+      setPageBlocks({
+        clock: () => TOP,
+        time: (h) => (h <= TOP ? now - (TOP - h) * 600 : undefined),
+        hash: (h) => (h === 975256 ? H : h <= TOP ? h.toString(16).padStart(64, '0') : undefined),
+        version: () => 1,
+        want: () => {},
+        landfall: (h) => h === 975256 || (state === 'left' && h === 975280),
+        wantLandfalls: () => {},
+      })
+      const S = window.__store, { xyzOfHex } = await import('/src/lib/coordFast.ts'), at = xyzOfHex(id.slice(0, 64))
+      const p = { x: at.x + 40n, y: at.y, z: at.z }
+      S.setState({ position: { ...p }, cursor: { ...p }, anchor: { ...p }, plane: 0, headPlane: 0, anchorPlane: 0 })
+      const { closeSpriteCard, openSpriteCard } = await import('/src/hud/spriteOffer.ts')
+      closeSpriteCard?.()
+      await new Promise((r) => setTimeout(r, 300))
+      openSpriteCard(id)
+    }, [H, state, id])
+    await page.waitForTimeout(1500)
+    await shot(`card-${state}`)
+    const text = await page.evaluate(() => document.querySelector('.spritecard')?.textContent ?? '')
+    console.log(s, state, text.slice(0, 400))
+    if (state === 'left' && !/Gone to a newer landfall/.test(text)) { wrong++; console.log(s, 'WRONG: left does not say gone to a newer landfall') }
+    if (/Not in cyberspace|Resting|Gliding/.test(text)) { wrong++; console.log(s, 'WRONG: a row a swarm should not have') }
+  }
   await ctx.close()
 }
 await browser.close()

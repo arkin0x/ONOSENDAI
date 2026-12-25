@@ -83,8 +83,9 @@ import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate'
 import type { EventTemplate, NostrEvent } from './events'
 import { fromBase64, newRecordKey, openShard, sealShard, shardContent, toBase64 } from './hidesRecord'
 import { extrasOf, flatOf, isDeviceId, mergeExtra, newDeviceId, type Extra } from './miningRecord'
-import { HOTBAR_SLOTS, realCoresOf, testCoresOf, withAuroras, withCharges, withCompiler, withMissiles, withPod, withShip, type Inventory } from './terrain/terrainDb'
+import { HOTBAR_SLOTS, realCoresOf, testCoresOf, withAuroras, withCharges, withChargesPlus, withCompiler, withMissiles, withPod, withShip, withOwnVoidsiren, type Inventory } from './terrain/terrainDb'
 import { SHIP_KINDS, shipToolName } from './ships/shipDef'
+import { isShipName, shipNamesOf } from './ships/count'
 import { CORE_BLOCK } from './gravityWell/wellRules'
 import { freeSlot } from './terrain/hotbarSlots'
 import { flareItem, flareItemBlock } from './flare/flareItem'
@@ -99,10 +100,14 @@ export const INVENTORY_D = 'onosendai/inventory'
 export const MAX_RECORD_CHARS = 40_000
 /** The Quarry Charges, as an item. */
 export const CHARGE = 'charge'
+/** Quarry Charge+, as an item. An older client carries it through. */
+export const CHARGE_PLUS = 'charge_plus'
 /** The Compiler, as a tool. */
 export const COMPILER = 'compiler'
 /** The swarm pod, as a tool (DESIGN-2026-12-16 §1.1): owned once any device made it. An older client carries it through. */
 export const SWARM_POD = 'swarm_pod'
+/** The Voidsiren, as a tool: owned once any device made it (one lent never counts). An older client carries it through. */
+export const VOIDSIREN = 'voidsiren'
 /** Missiles, as an item: 10 a compile, 1 a launch. A preview's test missiles are never counted. */
 export const MISSILE = 'missile'
 /** Auroras, as an item: 1 a compile, never spent by placing (DECK-0010 §8.8). An older client carries it through. */
@@ -133,8 +138,29 @@ export interface InventoryRecord {
   tools: Record<string, number>
   /** Devices folded together, by the id of the device that folded them; absent until a record first nears the size limit. */
   retired?: Record<string, RetiredDevices>
+  /** Folded devices' own fields from a newer version (FOLDED FIELDS below); absent when there are none. */
+  folded?: FoldedFields
   /** Any other top-level field, carried through. */
   x?: Extra
+}
+
+/**
+ * FOLDED FIELDS. A device's entry may hold fields from a newer version beside its numbers (`x`). Folding sums the
+ * numbers and drops the entry, so those fields are kept here, at the top of the record, for all folded devices
+ * together: `x` the fields, `t` for each field when the device it came from last changed.
+ *
+ * Two folded devices with the same field and different values: THE DEVICE THAT WROTE LAST WINS, and nothing is ever
+ * added up, because this version does not know what the field means. Decided per field, by `t`; at the very same
+ * second, the value whose JSON sorts later, so that two copies merge to the same thing either way round.
+ *
+ * They never stop a save: when the record would be too large to write, they give way, the largest first (planRecord).
+ *
+ * At the top of the record and not inside a fold's entry, because a version before this one keeps a top-level field
+ * it does not read and hands it on unchanged, and keeps nothing it does not read inside a fold.
+ */
+export interface FoldedFields {
+  x: Extra
+  t: Record<string, number>
 }
 
 /** A record's text past this many characters folds the idlest devices (RETIRED DEVICES above), */
@@ -152,7 +178,8 @@ const BLOCK_KEY = /^(?:[1-9]\d?|1\d\d|2[0-4]\d|25[0-5])$/
 const NAME_KEY = /^[a-z][a-z0-9_]{0,31}$/
 /** The most items kept per device and number, and tools per record, so a record never swells. */
 const MAX_ITEMS = 512
-const RECORD_FIELDS = new Set(['v', 'devices', 'tools', 'retired'])
+const RECORD_FIELDS = new Set(['v', 'devices', 'tools', 'retired', 'folded'])
+const NO_FIELDS: ReadonlySet<string> = new Set()
 const DEVICE_FIELDS = new Set(['a', 's', 'u'])
 
 export const isItem = (k: string): boolean => BLOCK_KEY.test(k) || NAME_KEY.test(k)
@@ -179,6 +206,44 @@ function validFold(o: unknown): RetiredDevices | undefined {
   if (v.ids && typeof v.ids === 'object') for (const [id, t] of Object.entries(v.ids as Record<string, unknown>)) if (isDeviceId(id) && okCount(t)) ids[id] = t
   if (!Object.keys(ids).length) return undefined
   return { ids, a: countsOf(v.a), s: countsOf(v.s) }
+}
+
+/** Folded fields as read, or undefined when there are none. */
+function validFolded(o: unknown): FoldedFields | undefined {
+  if (!o || typeof o !== 'object') return undefined
+  const v = o as Record<string, unknown>
+  const x = v.x && typeof v.x === 'object' && !Array.isArray(v.x) ? extrasOf(v.x as Record<string, unknown>, NO_FIELDS) : undefined
+  if (!x) return undefined
+  const times = (v.t && typeof v.t === 'object' ? v.t : {}) as Record<string, unknown>
+  const t: Record<string, number> = {}
+  for (const name of Object.keys(x)) t[name] = okCount(times[name]) ? (times[name] as number) : 0
+  return { x, t }
+}
+
+/** Whether a field written at `t` with `value` stands over the one held: the later one; at the same second, the one whose JSON sorts later. */
+function fieldStands(value: unknown, t: number, held: unknown, heldT: number): boolean {
+  if (t !== heldT) return t > heldT
+  return JSON.stringify(value) > JSON.stringify(held)
+}
+
+/** `into` with `fields`, written at `t` each by name, put in where they stand (FOLDED FIELDS). */
+function foldFields(into: FoldedFields | undefined, fields: Extra | undefined, t: (name: string) => number): FoldedFields | undefined {
+  if (!fields) return into
+  const out: FoldedFields = into ? { x: { ...into.x }, t: { ...into.t } } : { x: {}, t: {} }
+  for (const [name, value] of Object.entries(fields)) {
+    if (value === undefined) continue
+    const at = t(name)
+    if (Object.hasOwn(out.x, name) && !fieldStands(value, at, out.x[name], out.t[name] ?? 0)) continue
+    out.x[name] = value
+    out.t[name] = at
+  }
+  return Object.keys(out.x).length ? out : undefined
+}
+
+/** Two copies' folded fields as one: per field, the one that stands (FOLDED FIELDS). */
+export function mergeFolded(a: FoldedFields | undefined, b: FoldedFields | undefined): FoldedFields | undefined {
+  if (!a || !b) return a ?? b
+  return foldFields(a, b.x, (name) => b.t[name] ?? 0)
 }
 
 function validRetired(o: unknown): Record<string, RetiredDevices> | undefined {
@@ -272,6 +337,8 @@ export function validRecord(o: unknown): InventoryRecord {
   }
   const retired = validRetired(v.retired)
   if (retired) { out.retired = retired; out.devices = withoutRetired(out.devices, retired) }
+  const folded = validFolded(v.folded)
+  if (folded) out.folded = folded
   const x = extrasOf(v, RECORD_FIELDS)
   if (x) out.x = x
   return out
@@ -309,6 +376,8 @@ export function mergeRecords(a: InventoryRecord, b: InventoryRecord): InventoryR
   }
   const retired = mergeRetired(a.retired, b.retired)
   if (retired) { out.retired = retired; out.devices = withoutRetired(out.devices, retired) }
+  const folded = mergeFolded(a.folded, b.folded)
+  if (folded) out.folded = folded
   const x = mergeExtra(a.x, b.x)
   if (x) out.x = x
   return out
@@ -332,13 +401,16 @@ export function foldIdle(r: InventoryRecord, folder: string, nowS: number, to = 
     const was = out.retired?.[folder]
     const fold: RetiredDevices = was ? { ids: { ...was.ids }, a: { ...was.a }, s: { ...was.s } } : { ids: {}, a: {}, s: {} }
     const devices = { ...out.devices }
+    let folded = out.folded
     for (const [id, d] of idle.slice(i, i + step)) {
+      // Its own fields from a newer version are kept apart: the device that wrote last wins (FOLDED FIELDS).
+      folded = foldFields(folded, d.x, () => d.u)
       fold.ids[id] = d.u
       for (const [k, n] of Object.entries(d.a)) fold.a[k] = (fold.a[k] ?? 0) + n
       for (const [k, n] of Object.entries(d.s)) fold.s[k] = (fold.s[k] ?? 0) + n
       delete devices[id]
     }
-    out = { ...out, devices, retired: { ...out.retired, [folder]: fold } }
+    out = { ...out, devices, retired: { ...out.retired, [folder]: fold }, ...(folded ? { folded } : {}) }
     if (encodeRecord(out).length <= to) break
   }
   return out
@@ -351,7 +423,8 @@ function canonical(r: InventoryRecord): string {
   const sorted = (o: Record<string, unknown> | undefined): Array<[string, unknown]> => (o ? Object.keys(o).sort().map((k) => [k, o[k]]) : [])
   const devices = Object.keys(r.devices).sort().map((id) => [id, sorted(r.devices[id].a), sorted(r.devices[id].s), r.devices[id].u, JSON.stringify(sorted(r.devices[id].x))])
   const retired = r.retired ? Object.keys(r.retired).sort().map((f) => [f, sorted(r.retired![f].ids), sorted(r.retired![f].a), sorted(r.retired![f].s)]) : null
-  return JSON.stringify([devices, sorted(r.tools), retired, JSON.stringify(sorted(r.x))])
+  const folded = r.folded ? [JSON.stringify(sorted(r.folded.x)), sorted(r.folded.t)] : null
+  return JSON.stringify(folded ? [devices, sorted(r.tools), retired, JSON.stringify(sorted(r.x)), folded] : [devices, sorted(r.tools), retired, JSON.stringify(sorted(r.x))])
 }
 
 /** Whether two records say the same thing. */
@@ -392,24 +465,29 @@ export interface InventoryDelta {
   compiler: boolean
   /** The swarm pod made from its recipe (a preview's grant never counts). Absent counts as not. */
   pod?: boolean
-  /** Other tools made from their recipes, by name (a ship: `ship_<kind>`, lib/ships/shipDef.ts; a preview's grant never counts). Absent counts as none. */
+  /** Other tools made from their recipes, by name (a ship: `ship_<kind>`, lib/ships/shipDef.ts; the Voidsiren; a preview's grant never counts). Absent counts as none. */
   tools?: string[]
   /** Salvages made or fitted: their names with their dates (lib/salvage/salvage.ts). Absent counts as none. */
   salvage?: Record<string, number>
+  /** What happened to ships: names with their dates (lib/ships/count.ts). Absent counts as none. */
+  shipNames?: Record<string, number>
 }
 
 /** What changed from `prev` to `next`: the blocks and the charges up or down, and the Compiler made. */
 export function deltaOf(prev: Inventory, next: Inventory): InventoryDelta {
   const out: InventoryDelta = { add: {}, spend: {}, compiler: next.compiler === 'made' && prev.compiler !== 'made' }
   if (next.pod === 'made' && prev.pod !== 'made') out.pod = true
-  const ships = SHIP_KINDS.filter((k) => next.ships?.[k.id] === 'made' && prev.ships?.[k.id] !== 'made').map(shipToolName)
-  if (ships.length) out.tools = ships
+  const tools = SHIP_KINDS.filter((k) => next.ships?.[k.id] === 'made' && prev.ships?.[k.id] !== 'made').map(shipToolName)
+  if (next.voidsiren === 'made' && prev.voidsiren !== 'made') tools.push(VOIDSIREN)
+  if (tools.length) out.tools = tools
   for (const [k, t] of Object.entries(next.salvage ?? {})) if (prev.salvage?.[k] === undefined) (out.salvage ??= {})[k] = t
+  for (const [k, t] of Object.entries(next.shipNames ?? {})) if (prev.shipNames?.[k] === undefined) (out.shipNames ??= {})[k] = t
   const note = (item: string, d: number): void => { if (d > 0) out.add[item] = d; else if (d < 0) out.spend[item] = -d }
   // Singularity cores: only your own; a preview's test cores (Inventory.testCores) are never counted.
   const held = (inv: Inventory, id: number): number => (id === CORE_BLOCK ? realCoresOf(inv) : inv.counts[id] ?? 0)
   for (const id of new Set([...Object.keys(prev.counts), ...Object.keys(next.counts)])) note(id, held(next, Number(id)) - held(prev, Number(id)))
   note(CHARGE, (next.charges ?? 0) - (prev.charges ?? 0))
+  note(CHARGE_PLUS, (next.chargesPlus ?? 0) - (prev.chargesPlus ?? 0))
   // Missiles: only real ones; a preview's test missiles (Inventory.testMissiles) are never counted.
   note(MISSILE, (next.missiles ?? 0) - (prev.missiles ?? 0))
   note(AURORA, (next.auroras ?? 0) - (prev.auroras ?? 0))
@@ -418,7 +496,29 @@ export function deltaOf(prev: Inventory, next: Inventory): InventoryDelta {
   return out
 }
 
-export const emptyDelta = (d: InventoryDelta): boolean => !d.compiler && !d.pod && !d.tools?.length && !d.salvage && !Object.keys(d.add).length && !Object.keys(d.spend).length
+/** `inv` as if `delta` had not happened to it: its blocks and charges of both kinds, and this device's own entry with them. */
+export function withoutDelta(inv: Inventory, delta: InventoryDelta): Inventory {
+  const counts = { ...inv.counts }, own = inv.own ? { ...inv.own, a: { ...inv.own.a }, s: { ...inv.own.s } } : undefined
+  let charges = inv.charges, plus = inv.chargesPlus
+  const back = (item: string, n: number, entry: Record<string, number> | undefined, by: number): void => {
+    if (entry) { const left = (entry[item] ?? 0) - n; if (left > 0) entry[item] = left; else delete entry[item] }
+    if (item === CHARGE) { charges = Math.max(0, (charges ?? 0) + by * n); return }
+    if (item === CHARGE_PLUS) { plus = Math.max(0, (plus ?? 0) + by * n); return }
+    if (!BLOCK_KEY.test(item)) return
+    const now = (counts[Number(item)] ?? 0) + by * n
+    if (now > 0) counts[Number(item)] = now
+    else delete counts[Number(item)]
+  }
+  // What was spent back first: a block mined and placed again leaves none to take out before.
+  for (const [item, n] of Object.entries(delta.spend)) back(item, n, own?.s, 1)
+  for (const [item, n] of Object.entries(delta.add)) back(item, n, own?.a, -1)
+  return { ...inv, counts, ...(charges === undefined ? {} : { charges }), ...(plus === undefined ? {} : { chargesPlus: plus }), ...(own ? { own } : {}) }
+}
+
+export const emptyDelta = (d: InventoryDelta): boolean => !d.compiler && !d.pod && !d.tools?.length && !d.salvage && !d.shipNames && !Object.keys(d.add).length && !Object.keys(d.spend).length
+
+/** Whether a few tools more still fit the record: a reader keeps the first MAX_ITEMS, so a writer stops short of that. */
+export const roomForTools = (r: InventoryRecord): boolean => Object.keys(r.tools).length + 8 <= MAX_ITEMS
 
 /** `delta` on device `id`'s entry, at `nowS`: only ever raising its numbers. The Compiler's date the earlier of `madeAt` and what was there. */
 export function withDelta(r: InventoryRecord, id: string, delta: InventoryDelta, nowS: number, madeAt: number = nowS): InventoryRecord {
@@ -433,6 +533,10 @@ export function withDelta(r: InventoryRecord, id: string, delta: InventoryDelta,
   if (delta.salvage) {
     tools = { ...tools }
     for (const [k, t] of Object.entries(delta.salvage)) if (isSalvageName(k) && okTime(t)) tools[k] = Math.min(tools[k] ?? t, t)
+  }
+  if (delta.shipNames) {
+    tools = { ...tools }
+    for (const [k, t] of Object.entries(delta.shipNames)) if (NAME_KEY.test(k) && isShipName(k) && okTime(t)) tools[k] = Math.min(tools[k] ?? t, t)
   }
   return { ...r, devices: { ...r.devices, [id]: { ...dev, a, s, u: Math.max(dev.u, nowS) } }, tools }
 }
@@ -476,11 +580,17 @@ export function inventoryFrom(inv: Inventory, r: InventoryRecord): Inventory {
   if (r.tools[COMPILER] !== undefined && out.compiler !== 'made') out = withCompiler(out, 'made')
   // The charges once any device had any, or this one shows them: on the bar the first time, then only the count (terrainDb.ts withCharges).
   if (out.charges !== undefined || knowsItem(r, CHARGE)) out = withCharges(out, heldOf(totals, CHARGE))
+  if (out.chargesPlus !== undefined || knowsItem(r, CHARGE_PLUS)) out = withChargesPlus(out, heldOf(totals, CHARGE_PLUS))
   // The swarm pod once any device made it (joining the bar the first time, terrainDb.ts withPod), and its missiles.
   if (r.tools[SWARM_POD] !== undefined && out.pod !== 'made') out = withPod(out, 'made')
   if (out.missiles !== undefined || knowsItem(r, MISSILE)) out = withMissiles(out, heldOf(totals, MISSILE))
   // A ship once any device made it (joining the bar the first time, terrainDb.ts withShip). An older client carries it through.
   for (const k of SHIP_KINDS) if (r.tools[shipToolName(k)] !== undefined && out.ships?.[k.id] !== 'made') out = withShip(out, k, 'made')
+  // How many of them, by what happened to each, on any device (lib/ships/count.ts).
+  const shipNames = shipNamesOf(r.tools)
+  if (shipNames && (!out.shipNames || Object.keys(shipNames).length !== Object.keys(out.shipNames).length || Object.entries(shipNames).some(([k, t]) => out.shipNames![k] !== t))) out = { ...out, shipNames }
+  // The Voidsiren once any device made it (joining the bar the first time, terrainDb.ts withOwnVoidsiren).
+  if (r.tools[VOIDSIREN] !== undefined) out = withOwnVoidsiren(out)
   // Auroras, once any device compiled one: the count as the totals say (on the bar the first time, terrainDb.ts withAuroras).
   if (out.auroras !== undefined || knowsItem(r, AURORA)) out = withAuroras(out, heldOf(totals, AURORA))
   // Salvages made and fitted, on any device (lib/salvage/salvage.ts).
@@ -514,6 +624,10 @@ export function heldAfter(next: Inventory, r: InventoryRecord, delta: InventoryD
   for (const k of new Set([...Object.keys(delta.add), ...Object.keys(delta.spend)])) {
     if (k === CHARGE) {
       if (out.charges !== undefined && out.charges !== heldOf(totals, CHARGE)) out = withCharges(out, heldOf(totals, CHARGE))
+      continue
+    }
+    if (k === CHARGE_PLUS) {
+      if (out.chargesPlus !== undefined) out = withChargesPlus(out, heldOf(totals, CHARGE_PLUS))
       continue
     }
     if (k === MISSILE) {
@@ -562,7 +676,7 @@ export function encodeRecord(r: InventoryRecord): string {
     return [id, { ...x, ...d, a: countersLast(d.a) }]
   }))
   const retired = r.retired && Object.fromEntries(Object.entries(r.retired).map(([id, f]) => [id, { ...f, a: countersLast(f.a) }]))
-  return toBase64(deflateSync(strToU8(JSON.stringify({ ...r.x, v: 1, devices, tools: r.tools, ...(retired ? { retired } : {}) })), { level: 9 }))
+  return toBase64(deflateSync(strToU8(JSON.stringify({ ...r.x, v: 1, devices, tools: r.tools, ...(retired ? { retired } : {}), ...(r.folded ? { folded: r.folded } : {}) })), { level: 9 }))
 }
 
 /** The record's text, read back. Throws when it is not an inventory record at all. */
@@ -579,12 +693,30 @@ export class InventoryTooLarge extends Error {
 /**
  * The record's text to write, and the record it says: past RETIRE_AT, the
  * idlest devices folded first into `folder`'s entry (the device writing).
- * Throws only when even then it is past MAX_RECORD_CHARS.
+ * Folded devices' kept fields give way before a save fails (largest first). Throws only when even then it is past
+ * MAX_RECORD_CHARS.
  */
 export function planRecord(r: InventoryRecord, folder = '', nowS = Math.floor(Date.now() / 1000)): { text: string; rec: InventoryRecord } {
   let rec = r
   let text = encodeRecord(rec)
   if (text.length > RETIRE_AT) { rec = foldIdle(rec, folder, nowS); text = encodeRecord(rec) }
+  // A save never fails because of something this version does not even read: the folded devices' kept fields give
+  // way, the largest first, until the record fits (FOLDED FIELDS).
+  if (text.length > MAX_RECORD_CHARS && rec.folded) {
+    const size = (name: string): number => JSON.stringify(rec.folded!.x[name]).length
+    const names = Object.keys(rec.folded.x).sort((p, q) => size(q) - size(p) || (p < q ? -1 : 1))
+    for (const name of names) {
+      const x = { ...rec.folded!.x }
+      const t = { ...rec.folded!.t }
+      delete x[name]
+      delete t[name]
+      const rest = { ...rec }
+      delete rest.folded
+      rec = Object.keys(x).length ? { ...rest, folded: { x, t } } : rest
+      text = encodeRecord(rec)
+      if (text.length <= MAX_RECORD_CHARS) break
+    }
+  }
   if (text.length > MAX_RECORD_CHARS) throw new InventoryTooLarge()
   return { text, rec }
 }

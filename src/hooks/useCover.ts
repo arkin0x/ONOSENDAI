@@ -18,7 +18,11 @@
  * anything itself.
  *
  * Opting in is deliberate: chips and toasts that come and go are left out, so
- * the picture does not slide every time one appears.
+ * the picture does not slide every time one appears. The one exception is a
+ * toast moved to the top line in a ship on a phone on its side
+ * (hud/ToastChip.tsx placeToast): the markers stop short of it there, as of
+ * the throttle beside it, so no name ends up under it. Upright and on a
+ * desktop a toast never moves a marker.
  *
  * Guards are a second list, measured on the same clock only while a target
  * marker stands on the screen's edge (the 'guards' watch, hud/Targets.tsx):
@@ -101,7 +105,7 @@ function remeasure(): void {
 }
 
 /** Whether `el` is out of sight while it keeps its box: visibility hidden, or faded out. */
-function unseen(el: HTMLElement): boolean {
+export function unseen(el: HTMLElement): boolean {
   const check = (el as HTMLElement & { checkVisibility?: (o: object) => boolean }).checkVisibility
   if (typeof check === 'function') return !check.call(el, { visibilityProperty: true, opacityProperty: true })
   if (typeof getComputedStyle !== 'function') return false

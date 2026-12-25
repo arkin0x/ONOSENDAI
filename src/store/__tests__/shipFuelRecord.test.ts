@@ -9,7 +9,8 @@ import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure
 import { matchFilter, type Filter } from 'nostr-tools/filter'
 import { v2 as nip44 } from 'nostr-tools/nip44'
 import type { NostrEvent } from '../../lib/events'
-import { GLOWCORE, TANK, burnDelta, fuelLeft, refuelDelta, tankDelta } from '../../lib/ships/fuel'
+import { GLOWCORE, TANK, burnDelta, fuelLeft, refuelDelta } from '../../lib/ships/fuel'
+import { builtName } from '../../lib/ships/count'
 import { carriedInto, emptyInventory, type Inventory } from '../../lib/terrain/terrainDb'
 
 type Sync = typeof import('../inventorySync')
@@ -220,7 +221,7 @@ describe('another device', () => {
   it('has the same fuel past one tank too, and signing in never adds any', async () => {
     const a = await tab()
     mine(a, GLOWCORE, 1)
-    await a.sync.applyInventory(me, (r) => tankDelta(r, KIND, 'one'))
+    await a.sync.applyInventory(me, () => ({ add: {}, spend: {}, compiler: false, tools: [builtName(KIND, 'one')] }))
     await burn(a, 700_000)
     await a.sync.syncInventory()
     const b = await tab()

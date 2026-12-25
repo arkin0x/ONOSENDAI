@@ -157,6 +157,7 @@
  * open segment with the queue.
  */
 
+import { rideUnderWay } from './rideRun'
 import { create } from 'zustand'
 import { estimateHopCost } from 'cyberspace-core'
 import { HOP_AXIS_BUDGET_MS, projectCantorMs, recommendedHopHeight, useCalibration } from '../lib/calibration'
@@ -457,6 +458,17 @@ function moveBusy(): boolean {
 }
 
 /**
+ * The walk is over: what is under way ends with it, but never a ride's work. GO ends as a ride chained from a stop begins
+ * or a kept one goes on (store/mainOrView.ts), and that ride is HOSAKA's by then, or still being planned. A proof or a
+ * route with no HOSAKA flow behind it is the walk's own step: it ends too, or nobody would be left to answer it.
+ */
+function endWalkMove(how: 'cancel' | 'cancelPlan'): void {
+  const cs = useCyberspace.getState()
+  if (!rideUnderWay(cs)) cs[how]()
+  else if (!cloudBusy(cs) && cs.quietProof === null && (cs.plan || cs.proof.status === 'computing')) cs.cancelPlan()
+}
+
+/**
  * moveBusy for a step that waits its turn. A HOSAKA job that failed is over (its words stay in the panel): counted as
  * busy, a walk after it queued steps that never went, with nothing said. One kept for where you stand is asked about
  * by the step's own commit (mayLeaveRide).
@@ -573,7 +585,7 @@ export const useWalk = create<WalkState>((set, get) => ({
     // abandoned, a cloud flow ended the way X ends it (cancel). What was
     // signed and landed stays.
     dropWalkLanes()
-    if (moveBusy() || cs.plan) cs.cancel()
+    if (moveBusy() || cs.plan) endWalkMove('cancel')
     const now = useCyberspace.getState()
     useCyberspace.setState({
       cursor: { ...now.position },
@@ -726,8 +738,12 @@ export type FluidCross = { kind: 'moved'; from: Position; to: Position } | { kin
  * WALL chip aside, which is the walker reaching the wall): the smooth
  * position asks before it gets near the edge of its gibson, so it slows to a
  * wall's face instead of passing it and being put back.
+ *
+ * `off`: under the wells, the ground the walker just stepped up off
+ * (store/walkFluid.ts stepOver): its body stays along that ground's own down,
+ * as clearOver asked it, not the world's.
  */
-export function fluidCross(main: AxisDirection, side: AxisDirection | null, edgeSafe = false, probe = false): FluidCross {
+export function fluidCross(main: AxisDirection, side: AxisDirection | null, edgeSafe = false, probe = false, off: Readonly<AxisDirection> | null = null): FluidCross {
   const cs = useCyberspace.getState()
   if (!cs.walking || !cs.atHead()) return { kind: 'held', by: false }
   if (againWhenBuilt) return { kind: 'wait' }
@@ -746,7 +762,7 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
   const gravity = useWalk.getState().gravity && !wellHold.active
   const stand = wellHold.active ? wellHold.stand : null
   const stairs = gravity || stand !== null
-  const g = stand ?? (gravity ? down : WORLD_DOWN)
+  const g = off ?? stand ?? (gravity ? down : WORLD_DOWN)
   const { open } = useWalk.getState()
   const from = walkFrom()
   const items = wallItemsAt(cs.plane, from)
@@ -800,6 +816,18 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
   if (gravity) fallIfAirborne()
   if (gravity && !fall) padLaunch(next, heightOf(next, g) > heightOf(from, g), items)
   return { kind: 'moved', from, to: next }
+}
+
+/** Whether a gibson off its ground `d` the way along `main` is clear for the walker: up and over, whatever it lands on. Asked, nothing changed. */
+export function clearOver(d: Readonly<AxisDirection>, main: AxisDirection): boolean {
+  const cs = useCyberspace.getState()
+  const from = walkFrom()
+  const length = stepFor(cs.scaleExp)
+  takeWallWait()
+  const step = stepperFor(wallItemsAt(cs.plane, from), false, d)
+  const up = planWalkMove(from, { main: upOf(d), side: null, lean: null }, length, step, { down: d })
+  const over = up.along && planWalkMove(up.to, { main, side: null, lean: null }, length, step, { down: d }).along
+  return !takeWallWait() && !!over
 }
 
 /** Whether the walker's gibson stands on a face less than a gibson along `d` (store/walkStep.ts standing): asked, nothing changed. */
@@ -3468,7 +3496,7 @@ useCyberspace.subscribe((s, prev) => {
     dropRide()
     useWalk.setState({ queue: [], open: null, running: null, handed: 0, behind: 0 })
     dropWalkLanes()
-    if (moveBusy() || useCyberspace.getState().plan) useCyberspace.getState().cancelPlan()
+    if (moveBusy() || useCyberspace.getState().plan) endWalkMove('cancelPlan')
     if (owed) drainOwed(owed)
     return
   }

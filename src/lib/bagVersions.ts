@@ -20,7 +20,8 @@
  */
 
 import type { Filter } from 'nostr-tools/filter'
-import { HIDDEN_KIND } from './hidden'
+import { HIDDEN_KIND, refName, type Hidden } from './hidden'
+import type { GaveWay } from './placeRoom'
 import type { NostrEvent } from './events'
 import { deletedAmong, keepsOver, lookupOf, validDeletions, verifiedFresh } from './foundCache'
 
@@ -142,13 +143,26 @@ export function staleFinds(finds: Readonly<Record<string, FindOfBag>>, bags: rea
   }
   // What came out of a chest that went, or stood behind a door that went,
   // however deep; never through one the newer bag still holds.
-  const gone = new Set([...out].filter((id) => !refiled.has(id)))
+  for (const id of withContents(finds, [...out].filter((id) => !refiled.has(id)))) out.add(id)
+  return [...out]
+}
+
+/** These finds, and what came out of the chests and stood behind the doors among them, however deep. */
+export function withContents(finds: Readonly<Record<string, FindOfBag>>, ids: Iterable<string>): Set<string> {
+  const gone = new Set(ids)
   for (let grew = gone.size > 0; grew;) {
     grew = false
     for (const h of Object.values(finds)) {
       const holder = h.chestId ?? h.room?.doorId
-      if (holder !== undefined && gone.has(holder) && !gone.has(h.eventId)) { gone.add(h.eventId); out.add(h.eventId); grew = true }
+      if (holder !== undefined && gone.has(holder) && !gone.has(h.eventId)) { gone.add(h.eventId); grew = true }
     }
   }
-  return [...out]
+  return gone
+}
+
+/** Whether this find is of something that gave way for want of room (lib/placeRoom.ts): of that bag, and placed by one of those names. */
+export function gaveWay(h: Pick<Hidden, 'author' | 'lookupId' | 'chestId' | 'ref' | 'sealedRef'>, gone: readonly GaveWay[]): boolean {
+  if (h.chestId) return false
+  const ref = h.ref ?? h.sealedRef
+  return gone.some((g) => g.author === h.author && g.lookupId === h.lookupId && (g.names === null || (!!ref && g.names.has(refName(ref)))))
 }

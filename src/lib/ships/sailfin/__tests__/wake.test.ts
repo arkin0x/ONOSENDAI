@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { PHONE_CONTROLS, clearWindow, sailfinHudLayout } from '../hud'
+import { PHONE_CONTROLS, SHORT_FROM, SHORT_NEVER, SHORT_SHARE, SHORT_TO, SIDEWAYS, SIDEWAYS_FIN, WIDE_RATIO, clearWindow, markReach, sailfinHudLayout, wakeQuietBand } from '../hud'
 import { GLOW_FROM, HEART_BREATH_S, HEART_SOFT, buildSailfinLights } from '../lights'
 import { sailfinParts } from '../model'
 import { luminanceTagAware } from '../../look/hudGlow'
@@ -57,6 +57,44 @@ describe('the Sailfin\'s speed arc on a phone', () => {
     expect(b.lay.lift).toBeGreaterThan(0)
     expect(b.reach).toBeCloseTo(52, 3)
     expect(b.lay.thin).toBe(false)
+  })
+})
+
+describe('the Sailfin\'s display in a short wide window', () => {
+  const at = (w: number, h: number) => sailfinHudLayout(w / h, 'low', w)
+  const plain = sailfinHudLayout(1.6, 'low')
+  it('from 720 px of height up it stands exactly where it did, whatever the width', () => {
+    for (const [w, h] of [[1280, 720], [1280, 800], [1366, 768], [1440, 900], [1920, 1080], [2560, 1440]]) expect(at(w, h)).toEqual({ ...plain, wake: { ...plain.wake } })
+  })
+  it('lower than that it stands higher, by the same share of every pixel the window lacks, and is no other display', () => {
+    for (const [w, h] of [[1366, 650], [1366, 600], [1280, 580]]) {
+      const lay = at(w, h)
+      // In pixels: the panel's middle is that much higher than it would have been.
+      expect((lay.wake.y - plain.wake.y) * (h / 2)).toBeCloseTo(SHORT_SHARE * (SHORT_FROM - h), 6)
+      expect({ ...lay.wake, y: plain.wake.y }).toEqual(plain.wake)
+      expect(lay.half).toBe(plain.half)
+    }
+    // No jump at the line: a pixel under it moves it a quarter of a pixel.
+    expect((at(1280, 719).wake.y - plain.wake.y) * (719 / 2)).toBeLessThan(0.3)
+  })
+  it('a phone on its side has the lift of no window: a smaller display in the gap over the hotbar, clear of the aiming point (ruled 2026-12-22)', () => {
+    for (const [w, h] of [[844, 390], [667, 375], [667, 331], [915, 412], [932, 430], [800, 360], [1024, SHORT_NEVER]]) {
+      const lay = at(w, h)
+      expect(lay).toEqual({ ...plain, wake: { ...plain.wake, h: SIDEWAYS.h, y: SIDEWAYS.y }, fin: SIDEWAYS_FIN })
+      // Its top is not inside the clear window around the aim (18% of the half height), and it is smaller than the wide one.
+      expect(lay.wake.y + lay.wake.h / 2).toBeLessThanOrEqual(-0.18 + 1e-9)
+      expect(lay.wake.h).toBeLessThan(plain.wake.h)
+    }
+  })
+  it('under 580 px nothing more is added: it stands at the same share of the height as at 580, down to where there is no lift', () => {
+    const top = at(1280, SHORT_TO).wake.y
+    for (const h of [579, 560, 520, SHORT_NEVER + 1]) expect(at(1280, h).wake.y).toBeCloseTo(top, 9)
+    // And at no height at all does the panel's top come over the line it keeps at 580.
+    for (let h = 300; h <= 720; h += 7) { const lay = at(1366, h); expect(lay.wake.y + lay.wake.h / 2).toBeLessThan(-0.15) }
+  })
+  it('never into the middle of the view: at 580 high its panel\'s top is still under the middle', () => {
+    const lay = at(1280, 580)
+    expect(lay.wake.y + lay.wake.h / 2).toBeLessThan(-0.15)
   })
 })
 
@@ -143,5 +181,44 @@ describe('the Sailfin\'s core breathes (owner, 2026-12-22: "id rather see the wh
     expect(LIGHTS).toContain('if (vKind > 3.5 && vKind < 4.5) alpha = 1.0;')
     expect(HEART_SOFT).toBeGreaterThan(0.2)
     expect(HEART_SOFT).toBeLessThan(0.6)
+  })
+})
+
+describe('the console\'s amber strip behind the upright display', () => {
+  it('is put out from over the arc to just below the fuel\'s line, on every phone and an upright tablet', () => {
+    for (const [w, h] of [...PHONES, [768, 1024] as [number, number]]) {
+      const band = wakeQuietBand(w / h, w)!, { apex, panel } = drawn(w, h)
+      expect(band, `${w}x${h}`).not.toBeNull()
+      // Over the afterburner's flick, the highest thing drawn; under the fuel's line, 0.63 of a panel under the arc's top.
+      expect(band.top * h, `${w}x${h}`).toBeLessThan(apex - TOP * panel)
+      expect(band.bottom * h, `${w}x${h}`).toBeGreaterThan(apex + 0.63 * panel)
+      expect(band.bottom * h, `${w}x${h}`).toBeLessThan(apex + 0.63 * panel + 14)
+    }
+  })
+  it('is left alone on a wide screen, and where the width is not known', () => {
+    expect(wakeQuietBand(1440 / 900, 1440)).toBeNull()
+    expect(wakeQuietBand(390 / 844)).toBeNull()
+  })
+  it('the strip alone answers it: the lights\' shader dims only the spine kind inside the band', () => {
+    const LIGHTS = readFileSync(resolve(__dirname, '../lights.ts'), 'utf8')
+    const at = LIGHTS.indexOf('if (uQuiet.z > 0.0)'), spine = LIGHTS.indexOf('else if (vKind > 0.5) {'), after = LIGHTS.indexOf('// Woken from the core outwards')
+    expect(at).toBeGreaterThan(spine)
+    expect(at).toBeLessThan(after)
+  })
+})
+
+describe('the target\'s mark at the arc\'s end stays on the panel', () => {
+  // Review of #1509: on wide screens the outer fin and the kite's point were drawn past the panel's edge.
+  const WIDE: Array<[number, number]> = [[1440, 900], [1920, 1080], [1366, 650], [1280, 720], [1024, 768], [2560, 1440]]
+  const SIDE: Array<[number, number]> = [[915, 412], [844, 390], [667, 375], [667, 331], [932, 430], [740, 360]]
+  it('wide, and with no width known', () => {
+    for (const [w, h] of WIDE) { const lay = sailfinHudLayout(w / h, 'low', w); expect(lay.wake.ratio).toBe(WIDE_RATIO); expect(markReach(lay.half, lay.fin)).toBeLessThan(lay.wake.ratio / 2) }
+    const plain = sailfinHudLayout(1.6, 'low'); expect(markReach(plain.half, plain.fin)).toBeLessThan(plain.wake.ratio / 2)
+  })
+  it('a phone on its side, with its larger fins', () => {
+    for (const [w, h] of SIDE) { const lay = sailfinHudLayout(w / h, 'low', w); expect(lay.fin).toBe(SIDEWAYS_FIN); expect(markReach(lay.half, lay.fin)).toBeLessThan(lay.wake.ratio / 2) }
+  })
+  it('upright', () => {
+    for (const [w, h] of PHONES) { const lay = sailfinHudLayout(w / h, 'low', w); expect(markReach(lay.half, lay.fin), `${w}x${h}`).toBeLessThan(lay.wake.ratio / 2) }
   })
 })

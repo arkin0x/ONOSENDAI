@@ -36,17 +36,19 @@
  * right side its name stands left of the chevron, on the screen. Chevrons
  * for targets in front are placed exactly as before: none of this moves
  * them, so a toast in the chip stack or the chat opening never slides one.
+ * (A toast on the top line in a ship on a phone on its side is a cover, so a
+ * chevron heading up stops short of it: hud/ToastChip.tsx placeToast.)
  * Only another chevron in the same place does: the later one stands clear of
  * it, up or down the screen toward the middle (lib/markerClear stackClear).
  */
 
 import { useEffect, useRef } from 'react'
 import { formatDistance } from 'sno-core/scale'
-import { targetScreens, viewAxis, viewLens, type CyberTarget, type TargetScreen } from '../lib/targets'
+import { targetDistance, targetScreens, viewAxis, viewLens, type CyberTarget, type TargetScreen } from '../lib/targets'
 import { labelDrop } from '../lib/avatarLabel'
 import { Flame } from 'lucide-react'
 import { edgePlace, hiddenByCover, markerBox, stackClear, type Reach } from '../lib/markerClear'
-import { backDirection, backMode, edgeRect, flipFrom, mirrorReach, onFrame, perimeterClear, perimeterOf, pickSide, type BackSide } from '../lib/behindMarker'
+import { backDirection, backMode, edgeRect, flipFrom, labelLeft, mirrorReach, onFrame, perimeterClear, perimeterOf, pickSide, type BackSide } from '../lib/behindMarker'
 import type { Box, Cover } from '../lib/coverBand'
 import { readCovers, readGuards, setCoverWatch, type Guard } from '../hooks/useCover'
 import { useWorkshop } from '../store/useWorkshop'
@@ -120,6 +122,8 @@ interface Written {
   side: BackSide | null
   /** Its name stands left of the chevron (near the screen's right side). */
   flip: boolean
+  /** The HUD target on screen: its name stands left of its circle, clear of another marker or the screen's side (lib/behindMarker labelLeft). */
+  left: boolean
   last: {
     transform?: string
     mode?: string
@@ -298,6 +302,7 @@ export function Targets({ targets }: Props): JSX.Element {
             back: null,
             side: null,
             flip: false,
+            left: false,
             last: {},
           }
           kept.set(t.id, m)
@@ -407,6 +412,20 @@ export function Targets({ targets }: Props): JSX.Element {
         }
       }
 
+      // The HUD target on screen (a saved chunk or place) keeps its name readable: left of its circle when the right
+      // would touch another marker or the screen's side, and back only once the right is well clear.
+      for (let i = 0; i < n; i++) {
+        const plan = list[i], { m, s } = plan
+        if (!plan.shown || plan.under || (s.chosen !== 'chunk' && s.chosen !== 'place') || !Number.isFinite(plan.px) || !Number.isFinite(plan.py)) { m.left = false; continue }
+        const near: Box[] = []
+        for (let j = 0; j < n; j++) {
+          const o = list[j]
+          if (j === i || !Number.isFinite(o.px) || !Number.isFinite(o.py)) continue
+          near.push(markerBox(o.px, o.py, (o.shown ? o.m.left : o.m.flip) ? mirrorReach(o.m.reach) : o.m.reach))
+        }
+        m.left = labelLeft(m.left, plan.px, plan.py, m.reach, near, w)
+      }
+
       // The HUD a marker behind you keeps clear of is measured only while one
       // stands on the edge, and a little after (hooks/useCover).
       const gw = guardWatch.current
@@ -438,7 +457,7 @@ export function Targets({ targets }: Props): JSX.Element {
           last.side = sideText
           el.dataset.side = sideText
         }
-        const flipText = !shown && m.flip ? 'yes' : 'no'
+        const flipText = (shown ? m.left : m.flip) ? 'yes' : 'no'
         if (last.flip !== flipText) {
           last.flip = flipText
           el.dataset.flip = flipText
@@ -476,7 +495,8 @@ export function Targets({ targets }: Props): JSX.Element {
           }
         }
         if (dist) {
-          const text = formatDistance(s.distance)
+          // The HUD target (a saved chunk or place) is told in chunks as well (lib/targets.ts targetDistance).
+          const text = s.chosen === 'chunk' || s.chosen === 'place' ? targetDistance(s.distance) : formatDistance(s.distance)
           if (last.dist !== text) {
             last.dist = text
             dist.textContent = text

@@ -16,7 +16,7 @@ vi.mock('../../hooks/useMouseLock', async (orig) => ({
 }))
 
 import { terrainKeys } from '../TerrainView'
-import { closeSurveyCard, openSurveyCard, useSurveyCard } from '../surveyCard'
+import { closeSurveyCard, openSurveyCard, useSurveyCard } from '../surveyCardState'
 import { closeSavedChunks, openSavedChunks, useSavedChunksUi } from '../savedChunksUi'
 import { cancelSurveyHold } from '../surveyHold'
 import { useTerrain } from '../../store/useTerrain'

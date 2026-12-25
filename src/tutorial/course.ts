@@ -90,7 +90,7 @@ export const START_ZONE = { x: [-3, 3], y: [1, 4], z: [-3, 3] } as const
 /**
  * The hop target (owner, 2026-11-13): over the middle of the start square,
  * 2 above where a walker stands on it. The course step has the player move
- * the cursor here with CONTROLS and HOP to it; once GRAVITY is on they fall
+ * the cursor here with NUDGE and hop to it; once GRAVITY is on they fall
  * the 2 onto the start square, and the target is then over their head, out
  * of a forward view. Inside START_ZONE, so landing on it is at the start.
  */

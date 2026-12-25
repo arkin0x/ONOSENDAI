@@ -12,6 +12,40 @@ const rest: VoiceInput = { speed: 0, asked: 0, burn: 0, turn: 0, strain: 0, stra
 const build = () => { const ac = fakeContext(); const v = buildShipVoice(ac as unknown as BaseAudioContext, FIRST_SHIP_VOICE, ac.destination as AudioNode); return { ac, v } }
 const param = (n: unknown, k: string): { target: number } => (n as Record<string, { target: number }>)[k]
 
+describe('the engine\'s noise', () => {
+  const noises = (ac: ReturnType<typeof fakeContext>, from = 0) => ac.made.slice(from).filter((n) => n.kind === 'source' && n.loop === true).map((n) => n.buffer as { getChannelData: () => Float32Array })
+  it('is made once a context and kept: a voice built again plays the very same buffers, and no new one is made', () => {
+    const ac = fakeContext()
+    let buffers = 0
+    const make = ac.createBuffer
+    ac.createBuffer = (c: number, n: number) => { buffers++; return make(c, n) }
+    buildShipVoice(ac as unknown as BaseAudioContext, FIRST_SHIP_VOICE, ac.destination as AudioNode)
+    const first = noises(ac), madeFirst = buffers, nodes = ac.made.length
+    buildShipVoice(ac as unknown as BaseAudioContext, FIRST_SHIP_VOICE, ac.destination as AudioNode)
+    const second = noises(ac, nodes)
+    expect(first.length).toBeGreaterThanOrEqual(2)
+    expect(second.length).toBe(first.length)
+    second.forEach((b, i) => expect(b).toBe(first[i]))
+    // Whatever else a voice makes buffers for, the two noises are not made again.
+    expect(buffers - madeFirst).toBe(madeFirst - 2)
+  })
+  it('is sample for sample what a context that never kept any gets', () => {
+    const a = fakeContext(), b = fakeContext()
+    buildShipVoice(a as unknown as BaseAudioContext, FIRST_SHIP_VOICE, a.destination as AudioNode)
+    buildShipVoice(a as unknown as BaseAudioContext, FIRST_SHIP_VOICE, a.destination as AudioNode)
+    buildShipVoice(b as unknown as BaseAudioContext, FIRST_SHIP_VOICE, b.destination as AudioNode)
+    const kept = noises(a), fresh = noises(b)
+    fresh.forEach((f, i) => {
+      const x = f.getChannelData(), y = kept[kept.length - fresh.length + i].getChannelData()
+      expect(x.length).toBe(y.length)
+      let differ = 0, loud = 0
+      for (let k = 0; k < x.length; k++) { if (x[k] !== y[k]) differ++; if (Math.abs(x[k]) > 0.01) loud++ }
+      expect(differ).toBe(0)
+      expect(loud).toBeGreaterThan(x.length / 4)
+    })
+  })
+})
+
 describe('a ship voice', () => {
   it('is a fixed graph of about fifty nodes, silent until someone gets in', () => {
     const { ac, v } = build()

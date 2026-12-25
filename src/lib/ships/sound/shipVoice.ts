@@ -22,7 +22,7 @@
  */
 
 import type { CoreSound } from './coreIn'
-import { lockSamples, ratchetTimes, teethSamples } from './ratchet'
+import { lockSamples, motionOf, motionSamples, type Mechanism, type Motion } from './ratchet'
 
 /** What makes one ship's voice its own. */
 export interface ShipVoiceDef {
@@ -82,11 +82,11 @@ export interface ShipVoiceFlavor {
   ignite?: 'boom' | 'snap'
   /**
    * A ship you put a core into by hand (the Sailfin; owner, 2026-12-22: "something locking into place with a hiss of steam
-   * and a mechanical ratchet"): how loud the metal, the steam and the core waking under them are; the metal's size, as a
-   * multiple of its notes (under 1 is bigger); how slowly the steam thins, seconds; and the side it leaves on, -1 to 1.
+   * and a mechanical ratchet"): which mechanism draws it in; how loud the metal, the steam and the core waking under
+   * them are; how slowly the steam thins, seconds; and the side it leaves on, -1 to 1.
    * Left out, refuel() is silent.
    */
-  refuel?: { metal: number; pitch: number; steam: number; thin: number; hum: number; side: number }
+  refuel?: { by: Mechanism; metal: number; steam: number; thin: number; hum: number; side: number }
 }
 
 /** What the voice follows, every value already held to its range. */
@@ -130,8 +130,20 @@ export interface ShipVoice {
 
 function mulberry32(seed: number): () => number { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296 } }
 
-/** Noise that loops with no seam: `seconds` of it, white or brown, the same every time. */
+/** The noise made so far, by the context it was made for: a voice is built at every sit-down, and its noise was 15 to 39 ms of that each time. */
+const noiseKept = new WeakMap<BaseAudioContext, Map<string, AudioBuffer>>()
+
+/** Noise that loops with no seam: `seconds` of it, white or brown, the same every time. Made once a context and kept: a buffer may play in any number of sources. */
 function noiseBuffer(ac: BaseAudioContext, seconds: number, brown: boolean, seed: number): AudioBuffer {
+  let kept = noiseKept.get(ac)
+  if (!kept) noiseKept.set(ac, kept = new Map())
+  const key = `${seconds} ${brown} ${seed}`
+  let buf = kept.get(key)
+  if (!buf) kept.set(key, buf = makeNoise(ac, seconds, brown, seed))
+  return buf
+}
+
+function makeNoise(ac: BaseAudioContext, seconds: number, brown: boolean, seed: number): AudioBuffer {
   const n = Math.floor(ac.sampleRate * seconds), fade = Math.floor(ac.sampleRate * 0.25)
   const rand = mulberry32(seed)
   const y = new Float32Array(n + fade)
@@ -314,20 +326,20 @@ export function buildShipVoice(ac: BaseAudioContext, def: ShipVoiceDef, dest: Au
     return { source, level }
   }
   const refuelSound = (t: number, seed: number, r: NonNullable<ShipVoiceFlavor['refuel']>): CoreSound => {
-    const rand = mulberry32(seed), times = ratchetTimes(rand)
+    const rand = mulberry32(seed), motion = motionOf(r.by, rand)
     if (waking) waking.hush.gain.setTargetAtTime(0, t, 0.035)
     let teeth: GainNode | null = null, told = false
-    shot((add) => { const m = metalSound(add, t, teethSamples(ac.sampleRate, times, rand, r.pitch), r); teeth = m.level; return m.source })
+    shot((add) => { const m = metalSound(add, t, motionSamples(ac.sampleRate, motion, rand), r); teeth = m.level; return m.source })
     return {
       // Never before the teeth are done, and at once if they already are; too long after them it would be a clunk from nowhere.
-      seated: () => { if (told || stopped) return; told = true; if (ac.currentTime - t <= LOCK_LATE) lockSound(Math.max(t + times.lock, ac.currentTime), rand, r) },
+      seated: () => { if (told || stopped) return; told = true; if (ac.currentTime - t <= LOCK_LATE) lockSound(Math.max(t + motion.lock, ac.currentTime), motion, rand, r) },
       failed: () => { if (told || stopped) return; told = true; teeth?.gain.setTargetAtTime(0, Math.max(t, ac.currentTime), 0.012) },
     }
   }
-  const lockSound = (lock: number, rand: () => number, r: NonNullable<ShipVoiceFlavor['refuel']>): void => shot((add) => {
+  const lockSound = (lock: number, motion: Motion, rand: () => number, r: NonNullable<ShipVoiceFlavor['refuel']>): void => shot((add) => {
     const end = lock + 0.98
     const level = (v: number): GainNode => { const g = add(ac.createGain()); g.gain.value = v; return g }
-    metalSound(add, lock, lockSamples(ac.sampleRate, rand, r.pitch), r)
+    metalSound(add, lock, lockSamples(ac.sampleRate, motion, rand), r)
 
     const hush = level(1)
     hush.connect(out)

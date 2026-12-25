@@ -34,7 +34,7 @@ const audio: AudioItem = {
 
 let off: () => void = () => undefined
 beforeEach(() => {
-  useToast.setState({ toast: null })
+  useToast.setState({ toast: null, failure: null })
   useShards.setState({ pending: { type: 'audio', audio }, deployStatus: 'idle', deployNote: null, deployError: null })
   off = watchDeployToast()
 })
@@ -54,6 +54,14 @@ describe('the deploy toast', () => {
     useShards.setState({ deployNote: 'Sealing and publishing' })
     expect(toast()?.meta).toBe('Sealing and publishing')
     expect(toast()?.mark).toBe('hiding')
+  })
+
+  it('its key was not bought: one message, with where the sats are', () => {
+    useShards.setState({ deployStatus: 'working', deployNote: null })
+    useToast.getState().fail({ about: 'key', label: 'THE KEY WAS NOT BOUGHT', meta: 'HOSAKA did not finish it. Your sats are back on your HOSAKA balance.', mark: 'hosaka' })
+    useShards.setState({ deployStatus: 'idle', deployError: 'HOSAKA could not compute it.' })
+    expect(toast()).toBeNull()
+    expect(useToast.getState().failure).toMatchObject({ label: 'NOT HIDDEN', meta: 'HOSAKA did not finish it. Your sats are back on your HOSAKA balance.' })
   })
 
   it('done: HIDDEN, brief', () => {

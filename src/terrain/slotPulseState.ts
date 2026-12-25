@@ -1,5 +1,5 @@
 /**
- * slotPulse.ts - which hotbar slot just took something, for the outline that closes in on it (owner, 2026-12-05:
+ * slotPulseState.ts - which hotbar slot just took something, for the outline that closes in on it (owner, 2026-12-05:
  * "when they press it, do a square outline around slot 5 that contracts until it is the same sized square as the
  * slot, fading while it shrinks until 0. If we have this animation for when you put anything into a hotbar slot, we
  * can eliminate the 'Tap a ____ to equip it in slot X' text").

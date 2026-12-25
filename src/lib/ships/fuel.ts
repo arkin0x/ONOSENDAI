@@ -16,12 +16,13 @@
  * the glowcore button ... until the tank is below 1 again"). So nothing is
  * ever wasted by topping up, and nothing on screen tells of the second tank.
  *
+ * WITH TWO OF A KIND the tanks add up and are one for both, under the same gauge: nothing tells yet which of the two you
+ * sit in. A spare is no cheap fuel: it brings the one Glowcore it was built with, as putting that Glowcore in would.
+ *
  * WHERE IT IS KEPT. In the synced inventory record (lib/inventoryRecord.ts),
  * beside the ship itself, so it goes wherever the ship does:
- *   - every ship of the kind built adds a tank: one grow-only name each,
- *     `tank_<kind>_<build>`, so the same build seen twice (a reload, another
- *     tab, another device) is still one tank. Owning a ship is one tank at
- *     least;
+ *   - every ship of the kind built adds a tank, once (count.ts). Owning a ship
+ *     is one tank at least;
  *   - `fuel_<kind>`, a count like the blocks': what refuels added, less what
  *     flight burned, each device only ever raising its own two numbers.
  * What is left is all the tanks, plus the added, less the burned. A press never
@@ -39,6 +40,7 @@
  * Pure: the store is store/shipFuel.ts.
  */
 
+import { shipsBuilt } from './count'
 import { heldOf, totalsOf, type InventoryDelta, type InventoryRecord } from '../inventoryRecord'
 
 /** What a kind of ship runs on. */
@@ -129,31 +131,15 @@ export function burned(dt: number, was: number, now: number, asked: number, dece
 
 /** The kind's fuel as an item of the record: added by refuels, spent by flight. */
 export const fuelItem = (kind: string): string => `fuel_${kind}`
-const tankPrefix = (kind: string): string => `tank_${kind}_`
-
-/** The name one build's tank goes by: the same build, the same name (`build` is its prize's own row: lib/blueprint/smashRun.ts). */
-export function tankName(kind: string, build: string): string {
-  // FNV-1a twice, from two starts: a name, not a secret.
-  const hash = (seed: number): string => {
-    let h = seed
-    for (let i = 0; i < build.length; i++) { h ^= build.charCodeAt(i); h = Math.imul(h, 0x01000193) }
-    return (h >>> 0).toString(16).padStart(8, '0')
-  }
-  return `${tankPrefix(kind)}${hash(0x811c9dc5)}${hash(0x9747b28c).slice(0, 4)}`
-}
 
 /**
  * What the record says is left for the kind, in units, as it stands: past TANK_MAX with some still waiting for room,
  * below 0 when two devices burned the same fuel. The ship has inTank of it.
  *
- * A ship counts as one tank even when no tank's name reached the record (max(1, tanks)). So a ship whose own tank
- * name was lost between two writes (a crash there) gains nothing from a second build's tank: that one becomes its first.
+ * Every ship built brings one tank, the Glowcore it was built with (count.ts shipsBuilt); a ship is one tank at least.
  */
 export function fuelLeft(r: InventoryRecord, kind: string): number {
-  const prefix = tankPrefix(kind)
-  let tanks = 0
-  for (const name of Object.keys(r.tools)) if (name.startsWith(prefix)) tanks++
-  return Math.max(1, tanks) * TANK + (totalsOf(r)[fuelItem(kind)] ?? 0)
+  return Math.max(1, shipsBuilt(r.tools, kind)) * TANK + (totalsOf(r)[fuelItem(kind)] ?? 0)
 }
 
 /** What the ship holds of `left`: 0 to two tanks. */
@@ -177,10 +163,4 @@ export function refuelDelta(r: InventoryRecord, kind: string): InventoryDelta | 
   if (heldOf(totalsOf(r), String(GLOWCORE)) < 1) return null
   const left = fuelLeft(r, kind)
   return roomForOne(left) ? { add: { [fuelItem(kind)]: TANK + Math.max(0, -left) }, spend: { [GLOWCORE]: 1 }, compiler: false } : null
-}
-
-/** A build's own tank, once: null when it is counted already. */
-export function tankDelta(r: InventoryRecord, kind: string, build: string): InventoryDelta | null {
-  const name = tankName(kind, build)
-  return r.tools[name] === undefined ? { add: {}, spend: {}, compiler: false, tools: [name] } : null
 }

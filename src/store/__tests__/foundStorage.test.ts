@@ -11,7 +11,10 @@ import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { finalizeEvent, generateSecretKey, type NostrEvent } from 'nostr-tools/pure'
 import { regionKeyAt } from '../../lib/shardCrypto'
-import { bagTemplate, messageInnerTemplate, type Hidden } from '../../lib/hidden'
+import { bagTemplate, messageInnerTemplate, referenceTo, type Hidden } from '../../lib/hidden'
+import { newShard, toPayload } from 'sno-core/shards'
+import { staleFinds } from '../../lib/bagVersions'
+import { BAGS_STORE, FOUND_DB } from '../../lib/foundDb'
 
 const ME = 'ee'.repeat(32)
 const OTHER = 'dd'.repeat(32)
@@ -33,7 +36,7 @@ type IdentityListener = (s: { identity: { pubkey: string } }, prev: { identity: 
 let identityListeners: IdentityListener[] = []
 vi.mock('../useCyberspace', () => ({
   useCyberspace: {
-    getState: () => ({ identity: { pubkey: identity, npub: '' }, position: standing, headPlane: 0 }),
+    getState: () => ({ identity: { pubkey: identity, npub: '' }, position: standing, headPlane: 0, anchor: standing, anchorPlane: 0 }),
     subscribe: (fn: IdentityListener) => { identityListeners.push(fn); return () => undefined },
   },
 }))
@@ -419,6 +422,49 @@ describe('on load, the nearest first and handed over as they open', () => {
     expect(texts()).toHaveLength(n)
   })
 
+  it('a row a scan replaced while it waited for its piece is not handed over: only the newer version is in the world', async () => {
+    await keepBags(3)
+    const a = await boot()
+    // Another hider's bag where the first of those stands.
+    const builder = generateSecretKey()
+    const version = async (text: string, createdAt: number): Promise<NostrEvent> =>
+      finalizeEvent(await bagTemplate([finalizeEvent(messageInnerTemplate(text, at, 0, 5), builder)], rk.key, rk.lookupId, 6, createdAt), builder)
+    const older = await version('v1', 100)
+    // Kept with where its region is, as a scan keeps it: among the nearest rows.
+    await a.cache.unbagRemembered(older, rk.key, undefined, { at: { x: (at.x >> 6n) << 6n, y: (at.y >> 6n) << 6n, z: (at.z >> 6n) << 6n }, plane: 0 }, 6)
+    await a.found.flushFound()
+    discovered = {}
+    added.length = 0
+    const newer = await version('v2', 200)
+    // Standing at it: it is the first row opened, and waits for the piece.
+    standing = at
+    vi.resetModules()
+    identityListeners = []
+    const found = await import('../useFound')
+    const cache = await import('../../lib/foundCache')
+    const hidden = await import('../../lib/hidden')
+    const real = hidden.unbag
+    let [openedOlder, scanned] = [false, false]
+    // The scan lands as the next row opens: after the older version was opened, before the piece is handed over.
+    vi.spyOn(hidden, 'unbag').mockImplementation(async (...args: Parameters<typeof real>) => {
+      if (args[0].id === older.id) openedOlder = true
+      else if (openedOlder && !scanned && args[0].id !== newer.id) {
+        scanned = true
+        const items = await cache.unbagRemembered(newer, rk.key, undefined, undefined, 6)
+        // Filed as a scan files it (useShards dropStale): what an older version of the bag placed goes first.
+        for (const id of staleFinds(discovered, [newer], [], new Set(items.map((h) => h.eventId)))) delete discovered[id]
+        for (const h of items) discovered[h.eventId] = h
+      }
+      return real(...args)
+    })
+    await found.useFound.getState().load(ME)
+    await found.flushFound()
+    expect([openedOlder, scanned]).toEqual([true, true])
+    expect(texts()).toEqual(['bag 0', 'bag 1', 'bag 2', 'v2'])
+    expect(found.loadedRows().map((r) => r.outer.id)).toContain(newer.id)
+    expect(found.loadedRows().map((r) => r.outer.id)).not.toContain(older.id)
+  })
+
   it('the bags nearest where you stand are in the first piece', async () => {
     await keepBags(12)
     // Standing at the last bag's place: bags 11 down to 4 are the nearest eight.
@@ -466,5 +512,156 @@ describe('on load, the nearest first and handed over as they open', () => {
     await found.useFound.getState().load(OTHER)
     expect(added.length).toBe(1)
     expect(texts()).toEqual([])
+  })
+})
+
+describe('bags there is not room for all of (lib/placeRoom.ts)', () => {
+  const stone = { ...newShard('stone'), mode: 'points' as const, unit: 4, vertices: [{ p: [0, 0, 0] as [number, number, number], c: [1, 0, 0] as [number, number, number] }] }
+  const large = (d: string, by: Uint8Array): NostrEvent => finalizeEvent({ kind: 33331, created_at: 50, tags: [['d', d], ['alt', 'x'.repeat(240_000)]], content: JSON.stringify(toPayload({ ...stone, name: d })) }, by)
+  const origin = { at: { x: at.x - (at.x % 64n), y: at.y - (at.y % 64n), z: at.z - (at.z % 64n) }, plane: 0 as const }
+  const other = generateSecretKey()
+
+  /** A bag of `n` large pieces by this author, found in the current page. */
+  async function findLarge(p: { cache: Cache; found: Mod }, name: string, n: number, by: Uint8Array): Promise<{ outer: NostrEvent; items: Hidden[] }> {
+    const pieces = Array.from({ length: n }, (_, i) => large(`${name} ${i}`, by))
+    const outer = finalizeEvent(await bagTemplate(pieces.map((o) => referenceTo(o, at, 0, '')), rk.key, rk.lookupId, 6, 100), by)
+    const items = await p.cache.unbagRemembered(outer, rk.key, async (r) => pieces.find((e) => r[1].endsWith(`:${e.tags[0][1]}`)) ?? null, origin, 6)
+    await p.found.flushFound()
+    return { outer, items }
+  }
+
+  it('keeps only what was taken in, and gives each author its share again on the next load', async () => {
+    standing = at
+    const a = await boot()
+    // The other's first, so the first author's is what the limit falls on.
+    const small = await findLarge(a, 'other', 12, other)
+    const { items } = await findLarge(a, 'first', 60, hider)
+    expect(small.items).toHaveLength(12)
+    expect(items.length).toBeLessThan(40)
+    const row = a.found.loadedRows().find((r) => r.outer.pubkey !== small.outer.pubkey)!
+    expect(Object.keys(row.refs)).toHaveLength(items.length)
+    discovered = {}
+    await boot()
+    const names = Object.values(discovered).map((h) => h.shard!.name)
+    expect(names.filter((n) => n.startsWith('other'))).toHaveLength(12)
+    expect(names.length).toBeGreaterThanOrEqual(items.length + 12 - 1)
+  }, 60_000)
+
+  it('a star in the cube of a bag read in part keeps its row, wherever in the cube it is', async () => {
+    standing = at
+    const a = await boot()
+    const { items } = await findLarge(a, 'first', 60, hider)
+    expect(items.length).toBeLessThan(60)
+    // What stands at the star may be what was left out.
+    starred = [{ input: `${at.x + 20n} ${at.y} ${at.z}`, plane: 0 }]
+    await a.found.enforceBudgetForTests(0)
+    expect(a.found.loadedRows()).toHaveLength(1)
+    starred = [{ input: `${at.x + 20_000n} ${at.y} ${at.z}`, plane: 0 }]
+    await a.found.enforceBudgetForTests(0)
+    expect(a.found.loadedRows()).toHaveLength(0)
+  }, 60_000)
+
+  it('a held find a later reading of the same bag leaves out still keeps its row', async () => {
+    standing = at
+    const a = await boot()
+    const { outer, items } = await findLarge(a, 'first', 60, hider)
+    const kept = a.found.loadedRows()[0].refs
+    // Read again in part, without the first of them and with one more.
+    const { entryKey } = await import('../../lib/hidden')
+    const first = entryKey(items[0].ref!)
+    expect(kept[first]).toBeDefined()
+    const without = { ...Object.fromEntries(Object.entries(kept).filter(([name]) => name !== first)), 'a:one more': large('one more', hider) }
+    a.cache.rememberBag(outer, rk.key, items.slice(1), without, 6, origin, false, true)
+    await a.found.flushFound()
+    expect(Object.keys(a.found.loadedRows()[0].refs).sort()).toEqual(Object.keys(without).sort())
+    held = { k: { id: items[0].eventId } }
+    await a.found.enforceBudgetForTests(0)
+    expect(a.found.loadedRows()).toHaveLength(1)
+  }, 60_000)
+
+  it('an older version of an object, read later, never takes the place of the newer one kept', async () => {
+    standing = at
+    const a = await boot()
+    const { outer, items } = await findLarge(a, 'first', 6, hider)
+    const kept = { ...a.found.loadedRows()[0].refs }
+    const older = Object.fromEntries(Object.entries(kept).map(([k, ev]) => [k, { ...ev, id: 'f'.repeat(64), created_at: ev.created_at - 1 }]))
+    a.cache.rememberBag(outer, rk.key, items, older, 6, origin, false, true)
+    await a.found.flushFound()
+    expect(a.found.loadedRows()[0].refs).toEqual(kept)
+    const newer = Object.fromEntries(Object.entries(kept).map(([k, ev]) => [k, { ...ev, id: 'f'.repeat(64), created_at: ev.created_at + 1 }]))
+    a.cache.rememberBag(outer, rk.key, items, newer, 6, origin, false, true)
+    await a.found.flushFound()
+    expect(a.found.loadedRows()[0].refs).toEqual(newer)
+  }, 60_000)
+})
+
+describe('a saved find a scan has since read (lib/placeRoom.ts)', () => {
+  /** Another connection holds a write on the kept bags: a load's read of them waits behind it until `release`. */
+  async function holdTheRows(): Promise<{ release: () => void }> {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open(FOUND_DB)
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => reject(req.error)
+    })
+    return new Promise((on) => {
+      const tx = db.transaction([BAGS_STORE], 'readwrite')
+      const os = tx.objectStore(BAGS_STORE)
+      tx.oncomplete = () => db.close()
+      let held = true
+      let first = true
+      const spin = (): void => {
+        os.get('nobody').onsuccess = () => {
+          if (first) { first = false; on({ release: () => { held = false } }) }
+          if (held) spin()
+        }
+      }
+      spin()
+    })
+  }
+
+  it('is not opened when a newer version of its bag stands already, and takes nothing of its room', async () => {
+    const a = await boot()
+    const older = await bagOf('v1', 100)
+    await find(a.cache, a.found, older)
+    discovered = {}
+    const newer = await bagOf('v2', 200)
+    vi.resetModules()
+    identityListeners = []
+    const found = await import('../useFound')
+    const cache = await import('../../lib/foundCache')
+    const opens = vi.spyOn(await import('../../lib/hidden'), 'unbag')
+    // The scan is first: the load has begun, and its read of the rows waits.
+    const rows = await holdTheRows()
+    const loading = found.useFound.getState().load(ME)
+    const items = await cache.unbagRemembered(newer, rk.key, undefined, undefined, 6)
+    // Filed as a scan files it (useShards dropStale): what an older version of the bag placed goes first.
+    for (const id of staleFinds(discovered, [newer], [], new Set(items.map((h) => h.eventId)))) delete discovered[id]
+    for (const h of items) discovered[h.eventId] = h
+    rows.release()
+    await loading
+    await found.flushFound()
+    // It saw the scan open the newer one, so it would have seen the older one opened.
+    expect(opens.mock.calls.map((c) => c[0].id)).toContain(newer.id)
+    expect(opens.mock.calls.map((c) => c[0].id)).not.toContain(older.id)
+    expect(texts()).toEqual(['v2'])
+    expect(found.loadedRows().map((r) => r.outer.id)).toEqual([newer.id])
+  })
+})
+
+describe('a door you opened, for its bag (lib/placeRoom.ts openDoors)', () => {
+  it('is said by the bag it stands in, until it is closed', async () => {
+    const { found } = await boot()
+    const { rememberOpened } = await import('../useOpenedChests')
+    const lock = 'a1'.repeat(32)
+    const door = (id: string, author: string, tags: string[][]): Hidden => ({ eventId: id, bagId: 'b', lookupId: rk.lookupId, author, at, plane: 0, height: 6, createdAt: 1, type: 'chest', chest: { lockPubkey: lock }, inner: { id, tags } } as unknown as Hidden)
+    const [a, b, c] = ['a', 'b', 'c'].map((x) => x.repeat(64))
+    discovered = { d1: door('d1', a, [['door', '6']]), d2: door('d2', b, [['door', '6']]), box: door('box', c, []) }
+    expect(found.openDoors().size).toBe(0)
+    for (const id of ['d1', 'd2', 'box']) rememberOpened(ME, id, lock, [])
+    // Not the box: nothing stands on it.
+    expect([...found.openDoors()]).toEqual([`${a}:${rk.lookupId}`, `${b}:${rk.lookupId}`])
+    const { writeClosed } = await import('../closedDoors')
+    await writeClosed([{ owner: ME, doorId: 'd1', lock, room: '', shut: true }])
+    expect([...found.openDoors()]).toEqual([`${b}:${rk.lookupId}`])
   })
 })

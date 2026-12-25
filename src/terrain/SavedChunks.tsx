@@ -96,7 +96,7 @@ import {
 } from '../lib/terrain/starredChunk'
 import { viewHeading } from '../lib/direction'
 import { cameraPose } from '../lib/cameraPose'
-import { stampDate } from './surveyCard'
+import { stampDate } from './surveyCardState'
 import { Core, HardnessRow, Row, Section, tallyLine } from './SurveyCard'
 import { Swatch } from './Swatch'
 import { backToList, closeSavedChunks, showSavedTab, useSavedChunksUi, type SavedTab } from './savedChunksUi'
@@ -201,7 +201,7 @@ function Act({ icon: Icon, word, label, title, row, on, kept, expanded, busy, di
   )
 }
 
-/** TARGET, the reticle: the marker on screen with the distance, on and off (chunks only). */
+/** TARGET, the reticle: the marker on screen with the distance, on and off; a chunk's row and a place's wear the same one. */
 export function TargetAct({ name, on, row, onPress }: { name: string; on: boolean; row?: boolean; onPress: () => void }): JSX.Element {
   return <Act icon={Crosshair} word="TARGET" row={row} on={on} onPress={onPress} label={`${on ? 'Take the target off' : 'Target'} ${name}`} title="TARGET: the marker on screen with the distance" />
 }

@@ -3,7 +3,7 @@
  * upright with a finger (390 by 844) and a desktop with a mouse (1440 by 900):
  *   1-go            GO, first person
  *   2-behind        VIEW pressed: behind you, the walk's controls up, the button VIEW
- *   3-turned        turned behind you (the stick pushed sideways with a finger; the LOOK's own turn with a mouse)
+ *   3-turned        turned behind you (LOOK dragged with a finger; the look's own turn with a mouse)
  *   4-brush         a short brush on the scene: still behind you
  *   5-free          a clear drag: free, NUDGE and SCAN up, the button RECALL
  *   6-recalled      RECALL pressed: behind you again
@@ -71,7 +71,7 @@ for (const screen of SCREENS) {
   await page.evaluate(async () => {
     const t = await import('/src/store/useTerrain.ts')
     for (let i = 0; i < 4; i++) { const key = t.surveyTarget(); if (!key) break; await t.useTerrain.getState().survey(key) }
-    const c = await import('/src/terrain/surveyCard.ts')
+    const c = await import('/src/terrain/surveyCardState.ts')
     setTimeout(() => c.closeSurveyCard(), 1500)
   })
   await page.waitForTimeout(4000)
@@ -126,7 +126,7 @@ for (const screen of SCREENS) {
   check(name, 'the button is VIEW in GO\'s place and size', /VIEW/.test(behind.button) && JSON.stringify(behind.buttonBox) === JSON.stringify(go.buttonBox), JSON.stringify([go.buttonBox, behind.buttonBox]))
   check(name, 'no NUDGE, no SCAN, no tools, no cross', !behind.nudge && !behind.scan && !behind.tools && !behind.cross)
   if (cdp) {
-    const box = await page.evaluate(() => { const b = document.querySelector('.walkstick-home').getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2] })
+    const box = await page.evaluate(() => { const b = document.querySelector('.walklook').getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2] })
     await touch('touchStart', [box]); await touch('touchMove', [[box[0] + 20, box[1]]]); await touch('touchMove', [[box[0] + 44, box[1]]])
     await page.waitForTimeout(700); await touch('touchEnd', [])
   } else await page.evaluate(async () => (await import('/src/lib/walkLook.ts')).walkLookBy(300, 0))
@@ -262,7 +262,7 @@ for (const screen of SCREENS) {
       await frame()
     }
     // G, home again, opened this chunk's card.
-    await frame(); (await import('/src/terrain/surveyCard.ts')).closeSurveyCard()
+    await frame(); (await import('/src/terrain/surveyCardState.ts')).closeSurveyCard()
     return out
   })
   check(name, 'on the way back every tool rests until the camera is home, then Q and a tap mine', way.started && way.off > 0 && way.wrong.length === 0 && way.home?.[0] === false && way.home.includes('Q') && way.home.includes('tap'), JSON.stringify(way))

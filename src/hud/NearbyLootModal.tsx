@@ -28,7 +28,7 @@
  * 2026-11-01), and RETURN from a VIEW comes back to the tab it left.
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { useNearbyLoot, type NearbyItem } from '../hooks/useNearbyLoot'
 import { useProfile } from '../hooks/useProfile'
 import { findCashuToken } from '../lib/cashu'
@@ -36,6 +36,7 @@ import { hiddenLabel, messagePreview } from '../lib/hidden'
 import { ItemThumb } from './ItemThumb'
 import type { HeldPlace } from '../lib/inventory'
 import { safeNpub } from '../lib/npub'
+import { onRoomChange, somethingLeftOut } from '../lib/placeRoom'
 import { formatDistance } from 'sno-core/scale'
 import { useCyberspace } from '../store/useCyberspace'
 import { useShards } from '../store/useShards'
@@ -326,6 +327,8 @@ export function NearbyList(): JSX.Element {
   const me = useCyberspace((s) => s.identity.pubkey)
   const items = useNearbyLoot()
   const chestOpen = useChestOpen()
+  // Something in the cubes you stand in was left out, for want of room (lib/placeRoom.ts).
+  const more = useSyncExternalStore(onRoomChange, somethingLeftOut, somethingLeftOut)
   // Newest first; sort is stable, so the hook's nearest-first order breaks
   // ties. A thing that came out of a chest open in this list is listed under
   // that chest, with its TAKE, and not again on its own (review of #519).
@@ -364,6 +367,7 @@ export function NearbyList(): JSX.Element {
           {list.length === 0 && <li className="secrets__empty">Nothing decrypted in this region. A rescan is triggered after every movement action.</li>}
           {list.length > 0 && tabs[tab].length === 0 && <li className="secrets__empty">None here.</li>}
           {tabs[tab].map((item) => item.type === 'seed' ? <SeedRow key={item.key} item={item} me={me} onView={view} /> : item.type === 'blueprint' ? <BlueprintRow key={item.key} item={item} onView={view} /> : <Row key={item.key} item={item} me={me} onView={view} />)}
+          {more && <li className="secrets__empty">Some things here were not loaded.</li>}
         </ul>
       </div>
     </div>

@@ -39,8 +39,9 @@ import { coreIn } from '../../lib/ships/sound/coreIn'
 import { walkKeyDown, walkKeysReleased } from '../../hooks/useKeyboard'
 import { tapSlot } from '../../terrain/Hotbar'
 import { useFluidWalk } from '../fluidSwitch'
+import { builtName } from '../../lib/ships/count'
 import { applyInventory, inventoryRecordFor, inventorySettled, isDirty, loadedInventory, onInventoryMerged, resetInventorySync, setInventoryDeps, syncedInventory } from '../inventorySync'
-import { REFUEL_REST_MS, SAVE_EVERY_S, TEST_CORES, closingForTest, refuel, resetShipFuelForTest, shipFuel, tankBuilt, useFuelPlate } from '../shipFuel'
+import { REFUEL_REST_MS, SAVE_EVERY_S, TEST_CORES, closingForTest, refuel, resetShipFuelForTest, shipFuel, useFuelPlate } from '../shipFuel'
 import { useCyberspace } from '../useCyberspace'
 import { enterShip, exitShip, holdBurn, pushSide, setThrottle, shipPageAway, tickShip, useShip } from '../useShip'
 import { useTerrain } from '../useTerrain'
@@ -317,6 +318,29 @@ describe('refuelling from the seat', () => {
     } finally { coreIn.start = null }
   })
 
+  it('never depends on its sound: one that throws at the press, one that breaks when told, and none at all (the browser holding sound back) all leave the Glowcore going in', async () => {
+    await seated(EMBER, 'made', 3)
+    await leave(250_000)
+    const had = cores()
+    const sounds: Array<typeof coreIn.start> = [
+      () => { throw new Error('the sound would not start') },
+      () => ({ seated: () => { throw new Error('broke at the lock') }, failed: () => { throw new Error('broke') } }),
+      // A blocked audio context: the ship's sound answers with none (lib/ships/sound/shipSound.ts).
+      () => null,
+    ]
+    try {
+      for (const [i, sound] of sounds.entries()) {
+        coreIn.start = sound
+        await leave(250_000)
+        expect(await refuel(clock)).toBe(true)
+        expect(cores()).toBe(had - 1 - i)
+        // And the next press is not held back by the last one's trouble: the rest between two presses is all there is.
+        expect(await refuel(clock)).toBe(false)
+        frames(REFUEL_REST_MS)
+      }
+    } finally { coreIn.start = null }
+  })
+
   it('the last Glowcore gone in another tab at that moment: heard at the press, and told it did not go in', async () => {
     await seated(EMBER, 'made', 1)
     await leave(0)
@@ -442,18 +466,18 @@ describe('the ship keeps its fuel', () => {
     expect(fuelLeft(inventoryRecordFor('f'.repeat(64)), 'ember')).toBe(TANK)
   })
 
+  /** One built, as the record keeps it (lib/ships/count.ts). */
+  const built = (kind: string, build: string): void => { void applyInventory(ME, () => ({ add: {}, spend: {}, compiler: false, tools: [builtName(kind, build)] })) }
   it('a second one built is another tank under a full gauge, and its prize taken twice is one', async () => {
     await seated()
-    tankBuilt(ME, EMBER, 'first'); tankBuilt(ME, EMBER, 'second'); tankBuilt(ME, EMBER, 'second')
+    built('ember', 'first'); built('ember', 'second'); built('ember', 'second')
     await settle(); frame()
     expect(kept()).toBe(2 * TANK)
     // A third, past two: the ship has two, and the third waits for room.
-    tankBuilt(ME, EMBER, 'another'); await settle(); frame()
+    built('ember', 'another'); await settle(); frame()
     expect([kept(), shipFuel.gauge, useFuelPlate.getState().ready]).toEqual([3 * TANK, 1, false])
     await leave(1.5 * TANK)
     expect([shipFuel.gauge, useFuelPlate.getState().ready]).toEqual([1, false])
-    tankBuilt(ME, SKIFF, 'third'); await settle()
-    expect(Object.keys(inventoryRecordFor(ME).tools).filter((t) => t.startsWith('tank_'))).toHaveLength(3)
   })
 })
 

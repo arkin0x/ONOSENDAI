@@ -7,17 +7,21 @@
  * | The ship's real speed, gibsons a second | The dots |
  * |---|---|
  * | up to 6, and on foot | as they are |
- * | 6 to 20 | less and less, along a smooth curve |
- * | 20 and more | 4% of themselves |
+ * | 6 to 15 | less and less, along a smooth curve |
+ * | 15 and more | none: not drawn at all (scene/FollowDots.tsx skips the draw) |
+ *
+ * Owner, flying the second link, 2026-12-22: "still visible at high speeds, but they're just very faint. I think you
+ * should make them completely invisible once we pass the 15g per second speed."
  *
  * One number for all of them (scene/FollowDots.tsx uShip). It follows the speed as a weight on a damped spring does,
  * never past where it is going: a step of the throttle or a bump of a few frames hardly moves it, and stopped, or out of
- * the ship, the dots are back in about a second. The same with less motion asked for: it takes motion away.
+ * the ship, the dots are back in about a second. The curve comes to nothing with no slope, so a speed that hovers
+ * about 15 moves them between nothing and next to nothing: no flicker. The same with less motion asked for: it takes motion away.
  */
 
 export const DIM_FROM = 6
-export const DIM_TO = 20
-export const DIM_LEAST = 0.04
+export const DIM_TO = 15
+export const DIM_LEAST = 0
 /** The spring's time, seconds: half way in a third of a second, all but a twentieth in a second. */
 export const DIM_S = 0.2
 

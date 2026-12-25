@@ -18,8 +18,8 @@
 
 import { shipGranted } from './shipGrant'
 
-/** The Sailfin, the starter ship: off until the owner says yes. */
-export const SAILFIN_RELEASED: boolean = false
+/** The Sailfin, the starter ship: out. */
+export const SAILFIN_RELEASED: boolean = true
 /** The Skiff, the one that is found: off until it has its hiding place. */
 export const SKIFF_RELEASED: boolean = false
 

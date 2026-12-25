@@ -1,28 +1,39 @@
 /**
- * melodyStart.ts: a chest that opens to a melody, already placed where you
- * stand and its card up, so the music bar is one tap away. PREVIEW ONLY, as
+ * melodyStart.ts: a chest and a door that open to a melody, already placed side by
+ * side ahead of you, the chest's card up, so playing is one tap away. PREVIEW ONLY, as
  * the grants are (lib/blueprint/devGrant.ts previewHost): `?melody=1`, and on
  * production the address does nothing.
  *
- * It is an ordinary chest of yours, sealed as SEAL A CHEST does, but a preview
- * talks to the real relays and nobody asked for this one to be out there. So
- * it never goes to one, LIVE turned on again or not (store/melodySeal.ts
+ * They are ordinary ones of yours, sealed as SEAL A CHEST does, but a preview
+ * talks to the real relays and nobody asked for these to be out there. So
+ * they never go to one, LIVE turned on again or not (store/melodySeal.ts
  * isTestTune), and LIVE is turned off first, as the swarm's grant does
- * (store/useTerrain.ts), so that nobody waits for it out there. Asked again where one stands already, its
- * card comes up and nothing new is made. Whoever signs in later in the visit
+ * (store/useTerrain.ts), so that nobody waits for it out there. Asked again where they stand already, they
+ * are shut again and nothing new is made. Whoever signs in later in the visit
  * gets one too, once it is known where they stand.
  */
 
 import { previewHost } from '../lib/blueprint/devGrant'
+import { voidsirenLent } from '../lib/voidsiren/item'
 import { MELODY_REQUIRES } from '../lib/melody/format'
-import type { Position } from '../lib/space'
 import { chainStand, onChainRead, savedChainLoaded, useCyberspace } from './useCyberspace'
-import { START_TUNE } from './melodySeal'
-import { positionOf, regionOf, useShards } from './useShards'
+import { START_DOOR_TUNE, START_TUNE } from './melodySeal'
+import { forgetOpened } from './useOpenedChests'
+import { positionOf, regionOf, useShards, type MyDeployment } from './useShards'
+import { enterTerrainMode } from './padMode'
 import { useToast } from './useToast'
 import { tutorialStarts, useTutorial } from './useTutorial'
 
-export const START_NAME = 'Humming Box'
+export const START_NAME = 'Singing Box'
+export const START_DOOR_NAME = 'Singing Gate'
+/** Side by side a few steps ahead of you: how far across, and how far ahead, gibsons. */
+const ACROSS = 1n, AHEAD = 3n
+/** Near enough to where you stand to be the one put down for you. */
+const NEAR = 16n
+const START = [
+  { name: START_NAME, door: false, tune: START_TUNE, across: -ACROSS },
+  { name: START_DOOR_NAME, door: true, tune: START_DOOR_TUNE, across: ACROSS },
+] as const
 const HEIGHT = 4
 /** The longest it waits to be told where you stand before starting where the app has you, ms. */
 const STAND_WAIT_MS = 12_000
@@ -60,26 +71,38 @@ export async function startAtMelodyChest(pubkey: string): Promise<string | null>
   if (!mine()) return null
   if (useTutorial.getState().active) useTutorial.getState().end('skipped')
   if (S().pending || S().deployStatus === 'working') return null
-  const here = (at: Position): string => regionOf(at, 0, HEIGHT)
-  const standing = (): string | null => S().mine.find((d) => d.chest?.melody && d.chest.name === START_NAME && here(positionOf(d)) === here(useCyberspace.getState().cursor))?.eventId ?? null
-  if (!standing()) {
+  const you = useCyberspace.getState().cursor
+  const far = (a: bigint, b: bigint): boolean => (a > b ? a - b : b - a) > NEAR
+  const standing = (name: string): MyDeployment | undefined => S().mine.find((d) => { const at = positionOf(d); return d.chest?.melody && d.chest.name === name && !far(at.x, you.x) && !far(at.y, you.y) && !far(at.z, you.z) })
+  for (const { name, door, tune, across } of START) {
+    const was = standing(name)
+    // Opened on an earlier visit: shut again, to be played once more.
+    if (was) { forgetOpened(pubkey, was.eventId, was.chest!.lockPubkey); continue }
+    const spot = { ...you, x: you.x + across, z: you.z + AHEAD }, heres = [regionOf(spot, 0, HEIGHT), regionOf(you, 0, HEIGHT)]
     // It cannot join a bag that is out there: said in its own words, before anything is placed.
-    if (S().mine.some((d) => d.published && d.height === HEIGHT && here(positionOf(d)) === here(useCyberspace.getState().cursor))) {
+    if (S().mine.some((d) => d.published && d.height === HEIGHT && heres.includes(regionOf(positionOf(d), 0, HEIGHT)))) {
       useToast.getState().show({ label: 'NO MELODY CHEST', meta: 'You have things here on the relays. Stand somewhere else.', mark: 'build' })
       return null
     }
     if (useCyberspace.getState().live) useCyberspace.getState().setLive(false)
-    S().startPlaceChest()
+    if (door) S().startPlaceDoor()
+    else S().startPlaceChest()
     S().setDeployHeight(HEIGHT)
+    // Put down ahead of you: the cursor goes there for that moment alone.
+    useCyberspace.setState({ cursor: spot })
     S().placeChest()
-    await S().sealPlacedChest({ name: START_NAME, lock: { pubkey: '', label: MELODY_REQUIRES, kind: 'melody', melody: START_TUNE }, requires: MELODY_REQUIRES, contents: [{ kind: 'message', text: 'Well played.' }] })
+    useCyberspace.setState({ cursor: you })
+    await S().sealPlacedChest({ name, lock: { pubkey: '', label: MELODY_REQUIRES, kind: 'melody', melody: tune }, requires: MELODY_REQUIRES, contents: door ? [] : [{ kind: 'message', text: 'Well played.' }] })
     const why = S().deployError
     if (why && mine()) {
       S().cancelDeploy()
       useToast.getState().show({ label: 'NO MELODY CHEST', meta: why, mark: 'build' })
     }
+    if (!mine()) return null
   }
-  const id = mine() ? standing() : null
+  const id = mine() ? standing(START_NAME)?.eventId ?? null : null
+  // With a Voidsiren lent for the visit (?voidsiren=1): in GO, standing in front of both.
+  if (id && voidsirenLent()) enterTerrainMode({ noFall: true })
   if (id) S().selectSecret(id)
   return id
 }

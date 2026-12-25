@@ -27,6 +27,9 @@ vi.hoisted(() => {
     removeItem: (k: string) => { m.delete(k) },
     setItem: (k: string, v: string) => { m.set(k, String(v)) },
   }
+  // One identity every run, a test key used nowhere else: the spawn, and so the grid lines a cruise crosses, are
+  // the same each time, so a count that fails fails again.
+  m.set('onosendai:nsec', 'nsec1dxfhdhmay574x03m6my4j8scr37a9yvl37hf6pedsgrnga43xaesfpe5yr')
 })
 
 const posted: Array<{ id: number; mode: string; from: { x: bigint; y: bigint; z: bigint }; to: { x: bigint; y: bigint; z: bigint } }> = []
@@ -886,7 +889,7 @@ describe('what a cruise publishes (measured)', () => {
     const rows: Array<{ mode: string; span: number; h: number; ms: number }> = []
     let landed = 0, lastLand = clock, most = 0, paused = false
     const t0 = clock, real0 = Date.now()
-    while (clock - t0 < seconds * 1000) {
+    const step = async (): Promise<void> => {
       drive(clock - t0)
       // The store's own cruise is not stepped here: the drive is set directly, so any speed can be measured.
       shipDrive.cruise = gibsonsPerS
@@ -904,12 +907,21 @@ describe('what a cruise publishes (measured)', () => {
         lastLand = clock
         await vi.waitFor(() => undefined)
       }
+    }
+    while (clock - t0 < seconds * 1000) {
+      await step()
       most = Math.max(most, eventsAhead())
       paused = paused || useFluidWalk.getState().paused
     }
     const realMs = Date.now() - real0
     const went = rel(start)
-    return { most, paused, made: landed + eventsAhead(), rows, went: Math.hypot(...went), realMs }
+    const made = landed + eventsAhead()
+    // What the cruise made includes actions still waiting behind the signer when it ends: flying on until each has
+    // been asked for shows what it is, a hop or a sidestep. Only the first `made` count; what is flown after is not.
+    const t1 = clock
+    while (rows.length < made && clock - t1 < 60_000) await step()
+    expect(rows.length, 'every action made in the cruise was asked for').toBeGreaterThanOrEqual(made)
+    return { most, paused, made, rows: rows.slice(0, made), went: Math.hypot(...went), realMs }
   }
 
   async function again(): Promise<void> {
@@ -940,7 +952,8 @@ describe('what a cruise publishes (measured)', () => {
       const hops = r.rows.filter((x) => x.mode === 'hop'), sides = r.rows.filter((x) => x.mode !== 'hop')
       const worst = r.rows.reduce((m, x) => Math.max(m, x.ms), 0)
       lines.push(`${name}: ${r.went.toFixed(0)} g in ${seconds} s, ${r.made} actions (${hops.length} hops asked, ${sides.length} sidesteps), most ahead ${r.most}, fluid pause ${r.paused ? 'TRIPPED' : 'never'}, longest hop ${Math.max(0, ...hops.map((x) => x.span))} g, tallest line h${Math.max(0, ...r.rows.map((x) => x.h))}, dearest proof ${worst.toFixed(0)} ms, ${(r.realMs / seconds).toFixed(1)} ms of test CPU per flown second`)
-      // One action per ANCHOR_EVERY_MS, plus two for each line above h12 crossed (the close before it and the sidestep).
+      // One action per ANCHOR_EVERY_MS, plus two for each line above h12 crossed (the close before it and the sidestep),
+      // the sidesteps counted among every action made, those still behind the signer at the end included.
       const expected = Math.ceil((seconds * 1000) / ANCHOR_EVERY_MS)
       expect(r.made, name).toBeLessThanOrEqual(expected + 1 + 2 * sides.length + 2)
       expect(r.paused, name).toBe(false)

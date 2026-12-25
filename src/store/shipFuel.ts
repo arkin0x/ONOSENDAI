@@ -20,7 +20,7 @@
  */
 
 import { create } from 'zustand'
-import { FUEL_LOW, GLOWCORE, TANK, TANK_MAX, burnDelta, burned, fuelLeft, gaugeOf, inTank, refuelDelta, roomForOne, tankDelta } from '../lib/ships/fuel'
+import { FUEL_LOW, GLOWCORE, TANK, TANK_MAX, burnDelta, burned, fuelLeft, gaugeOf, inTank, refuelDelta, roomForOne } from '../lib/ships/fuel'
 import { shipDrive } from '../lib/ships/drive'
 import type { ShipKind } from '../lib/ships/shipDef'
 import { coreIn } from '../lib/ships/sound/coreIn'
@@ -262,21 +262,23 @@ export async function refuel(now: number = performance.now()): Promise<boolean> 
   if (!seat || refuelling || now - refuelledAt < REFUEL_REST_MS || !useFuelPlate.getState().ready) return false
   const s = seat
   refuelling = true
-  // Heard at the press; whether it went in is known once it is stored.
-  const heard = coreIn.start?.()
+  let heard: ReturnType<NonNullable<typeof coreIn.start>> | undefined
   let did = false
+  // The refuel never depends on its sound: one that fails to start, or breaks later, costs only the sound.
+  const quietly = (f: () => void): void => { try { f() } catch { /* the sound's own trouble */ } }
   try {
+    // Heard at the press; whether it went in is known once it is stored.
+    quietly(() => { heard = coreIn.start?.() })
     save(true)
     did = await s.tank.refuel()
-  } finally { refuelling = false; if (did && seat === s) heard?.seated(); else heard?.failed() }
+  } finally {
+    refuelling = false
+    const h = heard
+    if (h) quietly(() => { if (did && seat === s) h.seated(); else h.failed() })
+  }
   if (did) refuelledAt = now
   show()
   return did
-}
-
-/** A ship of `kind` was built (lib/blueprint/smashRun.ts takeToy): its Glowcore's own tank, once for each `build`. */
-export function tankBuilt(me: string, kind: ShipKind, build: string): void {
-  if (kind.power === 'glowcore') void applyInventory(me, (r) => tankDelta(r, kind.id, build))
 }
 
 /** The page is closing, before anything else hears of it: what is not kept yet is noted where it lands at once. */

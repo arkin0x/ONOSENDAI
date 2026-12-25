@@ -723,9 +723,10 @@ function ChainExplorerChip({ beside, quiet }: { beside: ReactNode; quiet: boolea
               <span className="explorer__live">{spectate ? 'THEIR HEAD' : 'LATEST'}</span>
             ) : (
               <>
-                {/* VIEW HERE: this action's place becomes your VIEW (arkinox, 2026-11-11). */}
+                {/* VIEW HERE: this action's place becomes your VIEW (arkinox, 2026-11-11), MAIN's VIEW with its hotbar and
+                    BAG (store/viewToggle.ts viewHere), loaded on the press as Targets.tsx loads flareView. */}
                 {!building && <button className="explorer__return" title="VIEW from here: move the cursor, pick a region; RECALL goes home" {...noCallout}
-                  onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); useCyberspace.getState().viewHere() }}>VIEW HERE</button>}
+                  onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); void import('../store/viewToggle').then((m) => m.viewHere()) }}>VIEW HERE</button>}
                 <button className="explorer__return" {...noCallout}
                   onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); go(null) }}>{spectate ? 'TO THEIR HEAD' : 'RETURN TO LATEST'}</button>
               </>

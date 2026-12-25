@@ -25,11 +25,12 @@
 import { queryAny } from './relay'
 import { readRelays } from '../store/useRelays'
 import { entryKey, type Reference } from './hidden'
+import type { Arrivals } from './arrivals'
 import type { NostrEvent } from './events'
 import { READ_RETRY_MS } from './readRetry'
 
-/** What a reference came to: its event or null, and whether a null is sure (the read that missed it was whole). */
-export interface Resolved { event: NostrEvent | null; sure: boolean }
+/** What a reference came to: its event or null, and whether a null is sure (the read that missed it was whole); `cut`: it was asked for no longer, for want of room (lib/arrivals.ts), so it is not kept. */
+export interface Resolved { event: NostrEvent | null; sure: boolean; cut?: boolean }
 
 /** How long a chunk whose relay ran out of time listens on for the rest (relay.ts LateWindow): until a scan's next try. */
 export const REFERENCE_LATE_MS = READ_RETRY_MS[0]
@@ -93,10 +94,19 @@ function relaysFor(ref: Reference): string[] {
 }
 
 /** One reference waiting for its batch. */
-interface Waiting { ref: Reference; done: (r: Resolved) => void }
+interface Waiting { ref: Reference; done: (r: Resolved) => void; arrivals?: Arrivals }
 /** The references asked for this turn, by the query they share. */
 let pending = new Map<string, Waiting[]>()
 let flushing = false
+
+/** One number for each reading whose questions are counted together. */
+const readings = new WeakMap<Arrivals, number>()
+let readingsMade = 0
+function readingOf(a: Arrivals): number {
+  let n = readings.get(a)
+  if (n === undefined) { n = ++readingsMade; readings.set(a, n) }
+  return n
+}
 
 /** The query a reference joins: its relays and, for an address, its kind and author; null for one that names nothing fetchable. */
 function groupOf(ref: Reference): string | null {
@@ -174,12 +184,16 @@ async function fetchGroup(group: string, waiting: Waiting[]): Promise<void> {
 }
 
 async function fetchChunk(group: string, relays: string[], chunk: Waiting[]): Promise<void> {
+  // The references of one group carry the same one (groupOf).
+  const { arrivals } = chunk[0]
+  if (arrivals?.spent) { for (const w of chunk) w.done({ event: null, sure: false, cut: true }); return }
   let found: NostrEvent[] = []
   // Whole unless a relay said otherwise: a relay mocked or faked that reports nothing is taken at its word, as before.
   let whole = true
   const opts = {
     ...CHECKED_OFF_THREAD,
     onAnswers: (_answers: unknown, w: boolean) => { whole = w },
+    ...(arrivals ? { arrivals } : {}),
     late: { ms: REFERENCE_LATE_MS, onLate: (a: { events: NostrEvent[] } | null) => { if (a) keepLate(chunk, a.events) } },
   }
   try {
@@ -193,7 +207,9 @@ async function fetchChunk(group: string, relays: string[], chunk: Waiting[]): Pr
   } catch { found = []; whole = false }
   for (const w of chunk) {
     const event = pick(found, w.ref)
-    w.done({ event, sure: event !== null || whole })
+    // Closed early, a newer version of an object may not have landed yet: only one named by its id is sure.
+    const cut = !!arrivals?.spent && !(event && w.ref[0] === 'e')
+    w.done({ event, sure: !cut && (event !== null || whole), ...(cut ? { cut: true } : {}) })
   }
 }
 
@@ -204,11 +220,13 @@ function flush(): void {
   for (const [group, waiting] of groups) void fetchGroup(group, waiting).catch(() => { for (const w of waiting) w.done({ event: null, sure: false }) })
 }
 
-function fetchReference(ref: Reference): Promise<Resolved> {
-  const group = groupOf(ref)
-  if (!group) return Promise.resolve({ event: null, sure: true })
+function fetchReference(ref: Reference, arrivals?: Arrivals): Promise<Resolved> {
+  const named = groupOf(ref)
+  if (!named) return Promise.resolve({ event: null, sure: true })
+  // What one reading may bring back is its own (lib/arrivals.ts): not asked for together with another's.
+  const group = arrivals ? `${named}|${readingOf(arrivals)}` : named
   return new Promise((done) => {
-    pending.set(group, [...(pending.get(group) ?? []), { ref, done }])
+    pending.set(group, [...(pending.get(group) ?? []), { ref, done, ...(arrivals ? { arrivals } : {}) }])
     if (!flushing) {
       flushing = true
       setTimeout(flush, 0)
@@ -221,20 +239,22 @@ function fetchReference(ref: Reference): Promise<Resolved> {
  * it was not whole (a relay ran out of time). Such a miss is kept the minute like any answer, but a
  * caller that asks again on its own schedule may let it stand only `unsureMs` (tallyingResolver).
  */
-export function resolveReferenceSure(ref: Reference, unsureMs: number = TTL_MS): Promise<Resolved> {
+export function resolveReferenceSure(ref: Reference, unsureMs: number = TTL_MS, arrivals?: Arrivals): Promise<Resolved> {
   const key = entryKey(ref)
   const now = Date.now()
   sweep(now)
   const hit = cache.get(key)
   if (hit && now - hit.at < TTL_MS && !(hit.unsure && now - (hit.missAt ?? hit.at) >= unsureMs)) return hit.event
   drop(key)
-  const event = fetchReference(ref).catch((): Resolved => ({ event: null, sure: false }))
+  const event = fetchReference(ref, arrivals).catch((): Resolved => ({ event: null, sure: false }))
   const entry: Kept = { at: now, event, size: 0 }
   cache.set(key, entry)
   // Its size is known once it lands: counted then, if it is still the one kept. A miss that is not
   // sure is marked, with when it came back.
   void event.then((r) => {
     if (cache.get(key) !== entry) return
+    // Not a miss, nor the newest for sure: nobody waited for the rest to come.
+    if (r.cut) { drop(key); return }
     if (!r.event) { if (!r.sure) { entry.unsure = true; entry.missAt = Date.now() } return }
     entry.size = encoder.encode(JSON.stringify(r.event)).length
     keptBytes += entry.size
@@ -244,17 +264,18 @@ export function resolveReferenceSure(ref: Reference, unsureMs: number = TTL_MS):
 }
 
 /** The event a reference names, or null. Pass to unbag as its resolver. */
-export function resolveReference(ref: Reference): Promise<NostrEvent | null> {
-  return resolveReferenceSure(ref).then((r) => r.event)
+export function resolveReference(ref: Reference, arrivals?: Arrivals): Promise<NostrEvent | null> {
+  return resolveReferenceSure(ref, TTL_MS, arrivals).then((r) => r.event)
 }
 
 /**
  * A resolver for unbag that counts, in `tally.unsure`, the references it gave null for without a whole read:
  * a bag opened with it and `unsure > 0` is missing entries a later ask may find (hooks/useDiscovery.ts).
  */
-export function tallyingResolver(tally: { unsure: number }): (ref: Reference) => Promise<NostrEvent | null> {
-  return (ref) => resolveReferenceSure(ref, UNSURE_MISS_MS).then((r) => {
-    if (!r.event && !r.sure) tally.unsure++
+export function tallyingResolver(tally: { unsure: number }): (ref: Reference, arrivals?: Arrivals) => Promise<NostrEvent | null> {
+  return (ref, arrivals) => resolveReferenceSure(ref, UNSURE_MISS_MS, arrivals).then((r) => {
+    // Cut off by this reading's own limit, it is left out, not missing.
+    if (!r.event && !r.sure && !(r.cut && arrivals?.spent)) tally.unsure++
     return r.event
   })
 }

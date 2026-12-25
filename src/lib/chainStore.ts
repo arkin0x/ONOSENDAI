@@ -16,11 +16,12 @@
  * the chain.
  *
  * Nothing here can cost the chain in memory. A commit that fails leaves the
- * chain in hand where it is, and what has not landed is kept in a small
- * localStorage key, the actions not yet in the rows that no relay has either, until a
- * later commit takes them: a full disk, a private window that refuses
- * IndexedDB, a page closed with a write on its way. That key is not a copy of
- * the chain. It holds what no other store has, and only while that is so.
+ * chain in hand where it is, and what has not landed is kept in localStorage
+ * (the spare key, lib/spareKey.ts), the actions not yet in the rows that no
+ * relay has either, until a later commit takes them: a full disk, a private
+ * window that refuses IndexedDB, a page closed with a write on its way. It is
+ * not a copy of the chain. It holds what no other store has, and only while
+ * that is so.
  */
 
 import { TAB_ID, WORKER_PATIENCE_MS, callEventDb, eventDbAvailable, probeWhereItRuns } from './eventDb/client'
@@ -38,6 +39,7 @@ import { eventBytes } from './slimEvent'
 import { rulesHeld, type NostrEvent } from './events'
 import { laneNow, laneSince } from './walkLaneStats'
 import { grownFrom } from './unsent'
+import { answered, asideLanded, asideOf, choiceMade, clearNotes, confirmMoves, clearSafe, clearWritten, handedHere, handedRival, heardFromRelays, isAside, keepSpare, moveStates, noteHanded, readSpare, setAsideInSpare } from './spareKey'
 
 /** The patience of a read: the same 3 s the old store's reads have (lib/chainDb.ts). */
 let readPatienceMs = 3_000
@@ -59,7 +61,6 @@ const OFF_KEY = 'onosendai:chain-store-off'
 const PROBE_KEY = 'onosendai:chain-store-probe'
 const TRIAL_KEY = 'onosendai:chain-store-trial'
 const markerKey = (pubkey: string): string => `onosendai:chain-rows:${pubkey}`
-const tailKey = (pubkey: string): string => `onosendai:chain-unsaved:${pubkey}`
 
 function offAtLoad(): boolean {
   try { return localStorage.getItem(OFF_KEY) !== null } catch { return false }
@@ -534,9 +535,45 @@ export async function slimRows(pubkey: string, ids: string[]): Promise<SlimRun |
   }
 }
 
-/** Set a branch aside. A failure is said, and the branch's old copy (if any) stands. */
-export async function setAsideRows(pubkey: string, branch: ChainSource): Promise<void> {
-  try { await callEventDb('setAsideBranch', [pubkey, branch]) } catch (err) { console.warn('[chain] a branch could not be set aside', err) }
+const wentTo = (s: ReturnType<ReturnType<typeof moveStates>>): boolean => s === 'handed' || s === 'refused'
+
+/** The word that no tab sends these or saves them as the chain, at once. Never on a move a relay has; on one that was handed to one, only when that was `decided`. */
+export function markAside(pubkey: string, events: readonly NostrEvent[], decided = false): void {
+  if (events.length === 0) return
+  const state = whatWentOut(pubkey)
+  setAsideInSpare(pubkey, events.filter((e) => state(e.id) !== 'confirmed' && (decided || !wentTo(state(e.id)))))
+}
+
+/**
+ * Set a branch aside. Once it is, its actions come out of the spare key. A failure is said, and the branch's old copy
+ * (if any) stands, in the spare key too, for a later load to set aside.
+ */
+export async function setAsideRows(pubkey: string, branch: ChainSource, decided = false, goOn: ReadonlySet<string> = new Set()): Promise<void> {
+  // First the word that no tab sends them (isAside), for what is neither the chain in the rows nor on a relay. A move
+  // that was handed to one is not to be decided about here: its record stays, and the next load has it (chooseLine).
+  // `decided`: it was, by chooseLine or by the player. `goOn`: moves of the branch that stay on the chain too, and in
+  // the spare key until the rows have them.
+  const known = tracks.get(pubkey)?.committedIds
+  const out = new Set(branch.published)
+  const state = whatWentOut(pubkey)
+  const sent = new Set(decided ? [] : branch.events.filter((e) => wentTo(state(e.id))).map((e) => e.id))
+  markAside(pubkey, branch.events.filter((e) => !known?.has(e.id) && !out.has(e.id)), decided)
+  try { await callEventDb('setAsideBranch', [pubkey, branch]) } catch (err) { console.warn('[chain] a branch could not be set aside', err); return }
+  const aside = new Set(branch.events.map((e) => e.id).filter((id) => !sent.has(id) && !goOn.has(id)))
+  const t = tracks.get(pubkey)
+  asideLanded(pubkey, aside)
+  clearSafe(pubkey, (id) => aside.has(id) || (t !== undefined && landed(t)(id)), t && unanswered(t))
+}
+
+/**
+ * The player kept the relays' version: `events` are this device's moves it leaves out. They are set aside though some
+ * may have been handed to a relay, since the player has chosen. `kept` is the relays' chain, no part of it aside.
+ */
+export function setAsideByChoice(pubkey: string, events: NostrEvent[], kept: readonly NostrEvent[]): void {
+  confirmMoves(pubkey, kept)
+  if (events.length === 0) return
+  markAside(pubkey, events, true)
+  void setAsideRows(pubkey, { events, published: [], stats: {}, held: false, savedAt: Date.now() }, true)
 }
 
 /** The branches set aside in rows for `pubkey`, oldest first. */
@@ -622,6 +659,12 @@ interface Track {
    * its transaction may land after one (N3).
    */
   maybeLanded: Array<{ headId: string; length: number }>
+  /** Two tabs' lines from one move, and it is not known yet which goes on (askingRelays): nothing goes out or is signed. */
+  asking: boolean
+  /** While `asking`: the line in hand is in no store, for neither had room, so it stays in hand and is not saved over the rows (keepInHand). */
+  onlyHere: boolean
+  /** A load put moves of the spare key in hand, whoever kept them there: they come out of it with the next commit that has them (tookTail). */
+  tookTail: boolean
 }
 
 const tracks = new Map<string, Track>()
@@ -629,7 +672,7 @@ const tracks = new Map<string, Track>()
 function trackOf(pubkey: string): Track {
   let t = tracks.get(pubkey)
   if (!t) {
-    t = { committed: [], committedIds: new Set(), acked: new Set(), unacked: new Map(), wanted: null, running: null, latest: null, landers: new Map(), retry: null, refusedSaid: false, lost: new Set(), takingBack: false, blind: new Set(), held: false, lookBlind: false, mustLand: new Set(), stuckTimer: null, released: false, stuckSaid: false, longUntil: 0, maybeLanded: [] }
+    t = { committed: [], committedIds: new Set(), acked: new Set(), unacked: new Map(), wanted: null, running: null, latest: null, landers: new Map(), retry: null, refusedSaid: false, lost: new Set(), takingBack: false, blind: new Set(), held: false, lookBlind: false, mustLand: new Set(), stuckTimer: null, released: false, stuckSaid: false, longUntil: 0, maybeLanded: [], asking: false, onlyHere: false, tookTail: false }
     tracks.set(pubkey, t)
   }
   return t
@@ -674,6 +717,104 @@ export function holdChain(pubkey: string): void {
 
 export function chainHeld(pubkey: string): boolean {
   return tracks.get(pubkey)?.held === true
+}
+
+/** The relays are being asked which of two lines went out, or have answered. While they are, nothing of `pubkey` is signed or sent. */
+export function setAskingRelays(pubkey: string, asking: boolean): void {
+  const t = trackOf(pubkey)
+  t.asking = asking
+  if (!asking) t.onlyHere = false
+  if (!asking) releasedHandler?.()
+}
+
+/**
+ * The line in hand is on this device in no other place while the relays are asked: it is not written over the rows, which
+ * hold the other line, until they have answered (setAskingRelays).
+ */
+export function keepInHand(pubkey: string): void {
+  trackOf(pubkey).onlyHere = true
+}
+
+export function askingRelays(pubkey: string): boolean {
+  return tracks.get(pubkey)?.asking === true
+}
+
+/** Another tab's line in the rows was set aside for the one in hand: what is in hand did not lose, and is saved over it. */
+export function winsOverRows(pubkey: string): void {
+  const t = tracks.get(pubkey)
+  if (!t) return
+  t.lost.clear()
+  t.takingBack = false
+}
+
+/** What this device knows of each move (lib/spareLines.ts), by the rows as last read and the spare key as it is now. */
+export function whatWentOut(pubkey: string): ReturnType<typeof moveStates> {
+  const t = tracks.get(pubkey)
+  return moveStates(pubkey, (id) => t?.acked.has(id) === true)
+}
+
+/** The relays answered for these moves: which of them they hold. */
+export function noteWentOut(pubkey: string, moves: readonly NostrEvent[], held: (id: string) => boolean): void {
+  heardFromRelays(pubkey, moves, held)
+}
+
+/** The line was chosen (lib/spareKey.ts choiceMade). */
+export const lineChosen = choiceMade
+
+/**
+ * A relay has these moves: it said OK, or brought them. A mark that one was set aside goes, and so does that it lost a
+ * commit on this page: with that it would never be saved from here again, though it is part of the chain. Not while a
+ * lost commit is being taken back, which that mark is for.
+ */
+export function relayHas(pubkey: string, events: readonly NostrEvent[]): void {
+  confirmMoves(pubkey, events)
+  const t = tracks.get(pubkey)
+  if (t && t.lost.size > 0 && !t.takingBack) for (const e of events) t.lost.delete(e.id)
+}
+
+/** The rows as read say what the relays have: notes about those moves are done with. */
+export function clearSentNotes(pubkey: string): void {
+  const t = tracks.get(pubkey)
+  if (t) clearNotes(pubkey, (id) => t.acked.has(id), (id) => t.committedIds.has(id))
+}
+
+/** Whether this move of the chain in hand was set aside, here or by another tab: it is taken back then, as one that lost. */
+export function takenBackAsAside(pubkey: string, id: string): boolean {
+  if (!isAside(pubkey, id)) return false
+  const t = tracks.get(pubkey)
+  if (t && !t.takingBack && !t.held) {
+    console.warn(`[chain] ${id.slice(0, 8)}… was set aside by another tab: it is taken back, not sent`)
+    if (!t.committedIds.has(id)) t.lost.add(id)
+    t.takingBack = true
+    lostHandler?.(pubkey, [])
+  }
+  return true
+}
+
+/** What the store does when another tab handed over a move from the same place as this tab's next one: it chooses again. Installed by the store. */
+let rivalHandler: ((pubkey: string) => void) | null = null
+export function onRival(handler: (pubkey: string) => void): void { rivalHandler = handler }
+
+/**
+ * The last word before a move is handed to a relay, in the same turn as the sending. False, and the move is taken back
+ * as one that lost, when it was set aside, here or by another tab, since it came in hand. False too when another tab
+ * handed over a move from the same place: then nothing goes out until the store has chosen again (onRival). True notes
+ * that it is going.
+ */
+export function goingOut(event: NostrEvent): boolean {
+  const pubkey = event.pubkey
+  const t = tracks.get(pubkey)
+  if (takenBackAsAside(pubkey, event.id)) return false
+  if (!t) return true
+  const rival = handedRival(pubkey, event)
+  if (rival !== null) {
+    console.warn(`[chain] another tab sent ${rival.slice(0, 8)}… from the same place as ${event.id.slice(0, 8)}…: this one is not sent`)
+    if (!t.asking) { t.asking = true; rivalHandler?.(pubkey) }
+    return false
+  }
+  if (!t.committedIds.has(event.id)) t.blind.add(event.id)
+  noteHanded(pubkey, event, t.committedIds.has(event.id))
+  return true
 }
 
 /** Whether a lost commit of `pubkey` is still waiting to be taken back. */
@@ -783,9 +924,19 @@ export function unvouchedAction(pubkey: string, id: string): boolean {
   return unvouched.get(pubkey)?.has(id) === true
 }
 
+/** Whether this tab's last save was refused, a full disk mostly: what it sent since is in no rows, and another tab's move may be there in its place. */
+export function saveRefused(pubkey: string): boolean {
+  return tracks.get(pubkey)?.refusedSaid === true
+}
+
 /** Whether this action was let go before it landed: it may be on the relays though no commit has it. */
 export function wentOut(pubkey: string, id: string): boolean {
   return tracks.get(pubkey)?.blind.has(id) === true
+}
+
+/** An action chainLanded let go is not going yet, if it ever does: it may be on the relays only from goingOut on, or when it was handed over before. */
+export function notYetOut(pubkey: string, id: string): void {
+  if (!handedHere(id)) tracks.get(pubkey)?.blind.delete(id)
 }
 
 /** What the store does when a write was refused: once per identity per page, until one lands. */
@@ -840,14 +991,34 @@ function settleLanders(t: Track, answer: (id: string) => boolean | null): void {
   }
 }
 
+/** `w` was not to land: another tab's line is the chain. */
+function loseCommit(pubkey: string, t: Track, w: ChainWant): void {
+  // Nothing of this landed, and what waits behind it extends the same
+  // lost head. All of it is refused from now, before anything is read:
+  // the store reads what did land and takes it from there.
+  const behind = t.wanted ?? w
+  t.wanted = null
+  t.latest = null
+  if (t.retry) { clearTimeout(t.retry); t.retry = null }
+  const lostNow = [...w.events, ...behind.events].filter((e) => !t.committedIds.has(e.id))
+  for (const e of lostNow) t.lost.add(e.id)
+  t.takingBack = true
+  const out = [...new Set(lostNow.filter((e) => w.isPublished(e.id) || behind.isPublished(e.id) || t.blind.has(e.id)).map((e) => e.id))]
+  settleLanders(t, (id) => (t.committedIds.has(id) ? true : false))
+  lostHandler?.(pubkey, out)
+}
+
 async function run(pubkey: string, t: Track): Promise<void> {
   while (t.wanted) {
     const w = t.wanted
     t.wanted = null
     // A save made before the take-back (a retry armed earlier, a save while it
     // is under way) still holds what lost: never written, whatever head it names.
-    if (t.takingBack || markAfterLost(t, w.events)) continue
+    // Nor is one that is only in hand while the relays are asked about it: the chain is saved once they have answered.
+    if (t.takingBack || t.onlyHere || markAfterLost(t, w.events)) continue
     const commit = commitFor(pubkey, t, w)
+    // Set aside by another tab since it came in hand: lost, as to a commit of that tab's.
+    if (asideOf(pubkey, commit.rows.filter((r) => !r.acked).map((r) => r.event)).length > 0) { loseCommit(pubkey, t, w); return }
     const committedBefore = t.committed
     const commitFrom = laneNow()
     const patienceMs = commitPatienceMs(commit.rows.length)
@@ -875,19 +1046,7 @@ async function run(pubkey: string, t: Track): Promise<void> {
         continue
       }
       if (result.status === 'lost') {
-        // Nothing of this landed, and what waits behind it extends the same
-        // lost head. All of it is refused from now, before anything is read:
-        // the store reads what did land and takes it from there.
-        const behind = t.wanted ?? w
-        t.wanted = null
-        t.latest = null
-        if (t.retry) { clearTimeout(t.retry); t.retry = null }
-        const lostNow = [...w.events, ...behind.events].filter((e) => !t.committedIds.has(e.id))
-        for (const e of lostNow) t.lost.add(e.id)
-        t.takingBack = true
-        const out = [...new Set(lostNow.filter((e) => w.isPublished(e.id) || behind.isPublished(e.id) || t.blind.has(e.id)).map((e) => e.id))]
-        settleLanders(t, (id) => (t.committedIds.has(id) ? true : false))
-        lostHandler?.(pubkey, out)
+        loseCommit(pubkey, t, w)
         return
       }
       // A WALK step's commit only adds its row (twice a step: as it lands, and as the relays take it): its ids are
@@ -917,7 +1076,11 @@ async function run(pubkey: string, t: Track): Promise<void> {
       // The few let go early or held for their commit, not every id of the chain.
       for (const id of t.blind) if (t.committedIds.has(id)) t.blind.delete(id)
       for (const id of t.mustLand) if (t.committedIds.has(id)) t.mustLand.delete(id)
-      clearTail(pubkey)
+      // This tab's own moves, now in the rows. Never another tab's: its move may be nowhere else (2026-12-22).
+      clearWritten(pubkey, landed(t), unanswered(t))
+      answered(pubkey, commit.acks)
+      if (commit.rows.length <= BATCH_FROM_ROWS) answered(pubkey, commit.rows.filter((r) => r.acked).map((r) => r.event.id))
+      if (t.tookTail) { t.tookTail = false; clearTail(pubkey) }
       w.onCommitted?.()
       settleLanders(t, (id) => (t.committedIds.has(id) ? true : null))
     } catch (err) {
@@ -1000,7 +1163,7 @@ export function chainLanded(pubkey: string, id: string): Promise<boolean> {
   if (unvouchedAction(pubkey, id)) return Promise.resolve(false)
   const t = tracks.get(pubkey)
   if (!t) return Promise.resolve(true)
-  if (t.held || t.lost.has(id)) return Promise.resolve(false)
+  if (t.held || t.asking || t.lost.has(id)) return Promise.resolve(false)
   if (t.committedIds.has(id)) return Promise.resolve(true)
   if (t.takingBack) return Promise.resolve(false)
   if (!t.running) { t.blind.add(id); return Promise.resolve(true) }
@@ -1107,25 +1270,39 @@ function writeTailOf(pubkey: string, t: Pick<Track, 'committedIds'>, w: ChainWan
   if (notCommitted.length === 0) return false
   let chars = 0
   for (const e of notCommitted) { chars += eventBytes(e); if (chars > TAIL_TRY_CHARS) break }
-  if (chars <= TAIL_TRY_CHARS && writeTail(pubkey, notCommitted)) return true
-  return writeTail(pubkey, notCommitted.filter((e) => !w.isPublished(e.id)))
+  if (chars <= TAIL_TRY_CHARS && writeTail(pubkey, notCommitted, w.events, w.isPublished)) return true
+  return writeTail(pubkey, notCommitted.filter((e) => !w.isPublished(e.id)), w.events)
 }
 
-/** Actions no store has yet, in one small key, while that is so. False when localStorage refused them. */
-export function writeTail(pubkey: string, events: NostrEvent[]): boolean {
+/**
+ * Keep actions no store has yet in the spare key. `chain` is the whole chain in hand, when `events` is only part of it,
+ * and `onRelay` says which of them a relay has.
+ * False when localStorage refused them: it is full too, the chain stays in this tab, and the toast has said so.
+ */
+export function writeTail(pubkey: string, events: NostrEvent[], chain: readonly NostrEvent[] = events, onRelay?: (id: string) => boolean): boolean {
   // An action that lost is never kept to come back on a load.
   const lost = tracks.get(pubkey)?.lost
   const keep = lost && lost.size > 0 ? events.filter((e) => !lost.has(e?.id)) : events
-  try {
-    if (keep.length === 0) localStorage.removeItem(tailKey(pubkey))
-    else localStorage.setItem(tailKey(pubkey), JSON.stringify(keep))
-    return true
-  } catch { return false /* localStorage is full too: the chain stays in this tab, and the toast has said so */ }
+  // Asked only when there is no room, so the ids are gathered then.
+  let ids: Set<string> | null = null
+  return keepSpare(pubkey, keep, (id) => !lost?.has(id) && (ids ??= new Set(chain.map((e) => e.id))).has(id), onRelay)
 }
 
+/** Whether an action needs the spare key no more: it is in the rows, and on WebKit a relay has it too. */
+const landed = (t: Pick<Track, 'committedIds' | 'acked'>) => (id: string): boolean => t.committedIds.has(id) && (!keepsUnsentInTail() || t.acked.has(id))
+
+/** In the rows, with no relay known to have it: a note that it was handed to one still matters. */
+const unanswered = (t: Pick<Track, 'committedIds' | 'acked'>) => (id: string): boolean => t.committedIds.has(id) && !t.acked.has(id)
+
+/** What has landed comes out of the spare key, whichever tab put it there: after a read of the rows, never on another tab's word. */
 export function clearTail(pubkey: string): void {
-  if (keepsUnsentInTail()) return
-  try { localStorage.removeItem(tailKey(pubkey)) } catch { /* private mode */ }
+  const t = tracks.get(pubkey)
+  if (t) clearSafe(pubkey, landed(t), unanswered(t))
+}
+
+/** Moves of the spare key are in hand now: once they have landed they come out of it, though another tab kept them. */
+export function tookTail(pubkey: string): void {
+  trackOf(pubkey).tookTail = true
 }
 
 /** What a save does for the spare key: on WebKit, it always holds what no relay has yet. */
@@ -1133,19 +1310,15 @@ export function tailOnSave(pubkey: string, unsent: () => NostrEvent[]): void {
   if (keepsUnsentInTail()) writeTail(pubkey, unsent())
 }
 
+/** Every action in the spare key, whichever tab put it there, each after the one it follows. */
 export function readTail(pubkey: string): NostrEvent[] {
-  try {
-    const raw = localStorage.getItem(tailKey(pubkey))
-    if (!raw) return []
-    const parsed: unknown = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed as NostrEvent[] : []
-  } catch { return [] }
+  return readSpare(pubkey)
 }
 
 /**
  * The page is being hidden or left, and a worker's write may not outlive it:
  * what has not landed goes where a write is done before this returns. A commit
- * that does land makes the key redundant, and the next load clears it.
+ * that does land makes what is kept redundant, and the next load clears it.
  */
 export function flushRowsToTail(): void {
   for (const [pubkey, t] of tracks) {

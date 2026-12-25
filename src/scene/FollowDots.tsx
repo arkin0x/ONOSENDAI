@@ -416,6 +416,8 @@ export function FollowDots({ axes, look }: Props): JSX.Element {
     const u = material.uniforms
     feedDots(u, dots, now, state.clock.elapsedTime)
     u.uShip.value = dim.step(shipFlight.seated ? shipFlight.speed : null, now)
+    // At nothing they are not drawn at all (a ship at 15 gibsons a second and faster), seated or seen from behind.
+    if (ref.current) ref.current.visible = (u.uShip.value as number) > 0
     // The dots swell round the cursor. In WALK that is you, taken where you are rather than cell by cell.
     if (s.walking) (u.uFocus.value as Vector3).copy(u.uCentre.value as Vector3)
     else {

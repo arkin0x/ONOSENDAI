@@ -14,8 +14,8 @@ import { hullOnce } from '../look/hullOnce'
 import { clampTo, speedShare, type ShipFlightState } from '../look/shipFlightState'
 import { targetScreens, type TargetScreen } from '../../targets'
 import { headingOf, type HudValues } from '../skiff/hud'
-import { buildSailfinHud, type WakeLayout } from './hud'
-import { nearestTarget } from '../skiff/skiffCockpit'
+import { buildSailfinHud, wakeQuietBand, type WakeLayout } from './hud'
+import { targetWay } from '../skiff/skiffCockpit'
 import { skiffQuality, skiffStruggles, type SkiffQuality } from '../skiff/quality'
 import { noteTrouble, shaderTrouble, skiffCheck, skiffState } from '../skiff/check'
 import { buildSailfinLights } from './lights'
@@ -48,7 +48,7 @@ export function buildSailfinCockpit(opts: SailfinCockpitOptions = {}): Cockpit {
   group.add(once.depth)
 
   // What the camera says, kept for the display: which way the nose points, and the way to the nearest marked thing.
-  let heading = 0, target: number | null = null
+  let heading = 0, target: number | null = null, above: number | null = null
   const lastScreens = new Map<string, TargetScreen>()
   // Drawn over the world whatever is near the eye: the depth so far is forgotten before the first of them (hullOnce).
   let frames = 0
@@ -77,7 +77,8 @@ export function buildSailfinCockpit(opts: SailfinCockpitOptions = {}): Cockpit {
     cam.setFromMatrix4(camera.matrixWorld)
     const e = camera.matrixWorld.elements
     heading = headingOf(-e[8], -e[10])
-    target = nearestTarget(targetScreens, lastScreens)
+    const way = targetWay(targetScreens, lastScreens)
+    target = way ? way.turn : null; above = way ? way.above : null
   }
 
   const values: HudValues = { seated: false, speed: 0, top: 1, steps: [], step: 0, burn: 0, heading: 0, target: null }
@@ -90,6 +91,8 @@ export function buildSailfinCockpit(opts: SailfinCockpitOptions = {}): Cockpit {
     layout(aspect, view) {
       laid = true
       hud?.layout(aspect, view && view.tanHalfFov > 0 ? view.tanHalfFov : 0, (view as { width?: number } | undefined)?.width)
+      // Upright, the console's strip is put out behind the display, so the numbers stand on plain dark.
+      lights.quiet(hud ? wakeQuietBand(aspect, (view as { width?: number } | undefined)?.width) : null)
     },
     update(state: ShipFlightState, dt, still) {
       if (!laid) this.layout(2)
@@ -145,8 +148,9 @@ export function buildSailfinCockpit(opts: SailfinCockpitOptions = {}): Cockpit {
         if (state.steps !== stepsFrom) { stepsFrom = state.steps; steps = (state.steps ?? []).filter((s) => s > 0) }
         values.seated = state.seated; values.speed = state.speed; values.top = state.topSpeed; values.steps = steps
         values.step = state.step; values.burn = burn; // The heading and the way to the target come with the flight's state when the ship system gives them; until then, from the camera.
-        const given = state as unknown as { heading?: number; target?: number | null }
+        const given = state as unknown as { heading?: number; target?: number | null; targetAbove?: number | null }
         values.heading = Number.isFinite(given.heading) ? (given.heading as number) : heading; values.target = given.target !== undefined ? given.target : target
+        values.above = given.targetAbove !== undefined ? given.targetAbove : above
         hud.update(values, step, still, (state as unknown as { fuel?: number }).fuel)
       }
     },

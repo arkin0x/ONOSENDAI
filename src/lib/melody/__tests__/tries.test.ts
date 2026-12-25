@@ -31,7 +31,7 @@ describe('playing at a lock', () => {
 
   it('a bad start does not matter, and nor does a pause', async () => {
     const l = lock()
-    play(l, [71, 71, 89, ...TUNE.slice(0, 2)])
+    play(l, [72, 72, 89, ...TUNE.slice(0, 2)])
     await l.settle()
     play(l, TUNE.slice(2))
     await l.settle()
@@ -40,7 +40,7 @@ describe('playing at a lock', () => {
 
   it('played faster than it can try, the melody it ends on is the next one tried', async () => {
     const l = lock()
-    play(l, [71, 73, 75, 77, 79, 81, 83, ...TUNE])
+    play(l, [72, 73, 75, 77, 79, 81, 83, ...TUNE])
     expect(l.tried).toHaveLength(1)
     await l.answer()
     expect(l.tried[1]).toBe(TUNE.join(' '))

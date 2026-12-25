@@ -57,6 +57,13 @@ describe('a burst\'s diff', () => {
     expect(diffBlocks(before, scattered).blast).toBe(false)
   })
 
+  it('a mined-out box the size of a Quarry Charge+\'s blast, 15 on every side, is a blast; one 16 wide is not', () => {
+    const dig = (side: number): Uint8Array => { const after = empty().fill(1); for (let x = 2; x < 2 + side; x++) for (let y = 2; y < 2 + side; y++) for (let z = 2; z < 2 + side; z++) after[cellOf(x, y, z)] = 0; return after }
+    const before = empty().fill(1)
+    expect(diffBlocks(before, dig(15)).blast).toBe(true)
+    expect(diffBlocks(before, dig(16)).blast).toBe(false)
+  })
+
   it('draws at most BURST_CELLS of each, evenly', () => {
     const before = empty(), after = empty().fill(2)
     const d = diffBlocks(before, after)

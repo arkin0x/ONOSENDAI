@@ -4,7 +4,8 @@
  */
 import { describe, expect, it } from 'vitest'
 import { emptyRecord, mergeRecords, validRecord, withDelta, type InventoryDelta, type InventoryRecord } from '../../inventoryRecord'
-import { GLOWCORE, TANK, TANK_MAX, TANK_MINUTES, burnDelta, burnRate, burned, fuelItem, fuelLeft, gaugeOf, inTank, refuelDelta, roomForOne, tankDelta, tankName } from '../fuel'
+import { GLOWCORE, TANK, TANK_MAX, TANK_MINUTES, burnDelta, burnRate, burned, fuelItem, fuelLeft, gaugeOf, inTank, refuelDelta, roomForOne } from '../fuel'
+import { builtName } from '../count'
 import { SHIP_KINDS, SKIFF } from '../shipDef'
 
 const A = 'a'.repeat(16), B = 'b'.repeat(16)
@@ -93,25 +94,29 @@ describe('the burn table', () => {
   })
 })
 
+/** One built, as the record keeps it (count.ts). */
+const built = (kind: string, build: string): InventoryDelta => ({ add: {}, spend: {}, compiler: false, tools: [builtName(kind, build)] })
+
 describe('the tank in the record', () => {
   it('a ship starts full, once: the same build seen again is the same tank, a second ship is another', () => {
     let r = emptyRecord()
     expect(fuelLeft(r, 'ember')).toBe(TANK)
-    r = on(r, A, tankDelta(r, 'ember', 'one'))
+    r = on(r, A, built('ember', 'one'))
     expect(fuelLeft(r, 'ember')).toBe(TANK)
-    expect(tankDelta(r, 'ember', 'one')).toBeNull()
+    r = on(r, A, built('ember', 'one'))
+    expect(fuelLeft(r, 'ember')).toBe(TANK)
     // Seen on another device, before the two met: still one.
-    r = mergeRecords(r, on(emptyRecord(), B, tankDelta(emptyRecord(), 'ember', 'one')))
+    r = mergeRecords(r, on(emptyRecord(), B, built('ember', 'one')))
     expect(fuelLeft(r, 'ember')).toBe(TANK)
-    r = on(r, B, tankDelta(r, 'ember', 'two'))
+    r = on(r, B, built('ember', 'two'))
     expect(fuelLeft(r, 'ember')).toBe(2 * TANK)
     // Another kind's fuel is its own.
     expect(fuelLeft(r, 'other')).toBe(TANK)
   })
 
   it('its names are ones every version of the record carries', () => {
-    const name = tankName('sailfin', `${'f'.repeat(64)}/x/1-2/0`)
-    const r = on(on(emptyRecord(), A, { add: { [fuelItem('sailfin')]: 5 }, spend: {}, compiler: false }), A, tankDelta(emptyRecord(), 'sailfin', `${'f'.repeat(64)}/x/1-2/0`))
+    const name = builtName('sailfin', `${'f'.repeat(64)}/x/1-2/0`)
+    const r = on(on(emptyRecord(), A, { add: { [fuelItem('sailfin')]: 5 }, spend: {}, compiler: false }), A, built('sailfin', `${'f'.repeat(64)}/x/1-2/0`))
     const back = validRecord(JSON.parse(JSON.stringify({ v: 1, ...r })))
     expect(back.tools[name]).toBe(1000)
     expect(back.devices[A].a[fuelItem('sailfin')]).toBe(5)

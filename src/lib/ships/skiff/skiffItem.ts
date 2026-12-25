@@ -5,9 +5,9 @@
  *   import skiffIcon from './skiff.png'      the hotbar slot's picture, 192 by 192, clear behind
  *   skiffToyGeometry()                       a ToyGeometry (lib/blueprint/toyModel.ts) for PrizeToys and geometryImages
  *
- * The picture is the ship itself in its own metal, drawn four times over and brought down, from in front, to one side
- * and above, and lifted so the black hull reads on the dark slot. It is made by the ship lab outside the repository
- * (ships/lab, game.html?view=icon, in the owner's notes) from these same modules; draw it again there if the ship changes.
+ * The picture is the ship itself in its own black metal, taken in the ship bay every ship's picture is taken in (one
+ * camera, one mark, zoom alone for size: scripts/ship-icon.entry.ts). Draw it again if the ship changes:
+ *   node scripts/ship-icon.mjs skiff
  */
 
 import { skiffParts } from './model'

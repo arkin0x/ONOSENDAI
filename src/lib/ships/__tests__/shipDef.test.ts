@@ -21,16 +21,19 @@ import { FLUID_RUN_SPEED } from '../../fluidWalk'
 
 
 describe('the Skiff', () => {
-  it('has no recipe in this code: it is hidden, and no ship has a blueprint to show, list or build', async () => {
+  it('has no recipe in this code: it is hidden; the Sailfin\'s is the one a ship has here', async () => {
     expect(SKIFF.recipe).toBeUndefined()
     expect(SKIFF.keyHex).toBeUndefined()
     expect(SKIFF.lookup).toBeUndefined()
     expect(SKIFF.unlock).toEqual([])
-    expect(BLUEPRINT_SHIPS).toEqual([])
-    expect(SHIP_GIFTS).toEqual([])
+    expect(BLUEPRINT_SHIPS).toEqual([SAILFIN])
+    expect(SHIP_GIFTS.map((g) => g.cardId)).toEqual([SAILFIN.cardId])
     // No ship's blueprint is among the gifts every player is checked for: a ship's is given once it is out (released.ts).
     for (const k of SHIP_KINDS) expect(GAME_GIFTS.some((g) => g.cardId === k.cardId || g.title === k.name)).toBe(false)
     expect(TOOL_CARD_ORDER).not.toContain(SKIFF.cardId)
+    // A ship's blueprint card comes first of those waiting, ahead of every tool's; the tools keep their order.
+    for (const k of BLUEPRINT_SHIPS) for (const g of GAME_GIFTS) expect(TOOL_CARD_ORDER.indexOf(k.cardId)).toBeLessThan(TOOL_CARD_ORDER.indexOf(g.cardId))
+    expect(TOOL_CARD_ORDER.filter((c) => GAME_GIFTS.some((g) => g.cardId === c))).toEqual(GAME_GIFTS.map((g) => g.cardId))
     // Nothing in the source of the ship kinds spells an arrangement out.
     const fs = await import('node:fs'), path = await import('node:path')
     const src = fs.readFileSync(path.resolve(__dirname, '../shipDef.ts'), 'utf8')
@@ -71,6 +74,79 @@ describe('the Skiff', () => {
     expect(SAILFIN.itemId).not.toBe(SKIFF.itemId)
     expect(isShipItem(SAILFIN.itemId)).toBe(true)
   })
+
+  it('the Sailfin is 53 blocks with its wings, six kinds of material round one Glowcore, with the key and lookup the format derives', async () => {
+    const { keyOf } = await import('../../blueprint/keyClient'), { bytesToHex } = await import('../../events'), { isMade } = await import('../../terrain/blocks')
+    const a = SAILFIN.recipe!
+    expect(a.size).toEqual([9, 6, 14])
+    const count: Record<number, number> = {}
+    for (const id of a.cells) if (id) count[id] = (count[id] ?? 0) + 1
+    // The drawing's own counts: 39 Hullplate (one Bulk Hullplate gives 40), 4 Darkglass, 4 Strut, 2 Coil, 2 Thruster, 1 Lens, 1 Glowcore.
+    expect(count).toEqual({ 42: 1, 64: 39, 66: 4, 67: 4, 68: 2, 69: 2, 70: 1 })
+    expect(Object.values(count).reduce((s, n) => s + n, 0)).toBe(53)
+    // Mirrored left and right, cell for cell: a one-sided build is not the Sailfin.
+    const at = (x: number, y: number, z: number): number => a.cells[x + a.size[0] * (z + a.size[2] * y)]
+    for (let y = 0; y < a.size[1]; y++) for (let z = 0; z < a.size[2]; z++) for (let x = 0; x < a.size[0]; x++) expect(at(x, y, z), `${x},${y},${z}`).toBe(at(a.size[0] - 1 - x, y, z))
+    // The drawing, layer by layer from the ground up, each row from the nose to the tail.
+    const NAME: Record<number, string> = { 0: '.', 42: 'O', 64: 'H', 66: 'G', 67: 'S', 68: 'C', 69: 'T', 70: 'L' }
+    const layers = Array.from({ length: a.size[1] }, (_, y) => Array.from({ length: a.size[2] }, (_, z) => Array.from({ length: a.size[0] }, (_, x) => NAME[at(x, y, z)]).join('')).join(' '))
+    expect(layers).toEqual([
+      '....L.... ....H.... ....H.... ....H.... ....H.... ....G.... ....G.... ....G.... ....G.... ...HHH... ..HHHHH.. .HHHHHHH. HH.CHC.HH H..TST..H',
+      '......... ......... ......... ......... ......... ......... ......... ......... ....H.... ....H.... ....H.... ....H.... ...SOS... .........',
+      '......... ......... ......... ......... ......... ......... ......... ......... ......... ....H.... ....H.... ....H.... ....S.... .........',
+      '......... ......... ......... ......... ......... ......... ......... ......... ......... ......... ....H.... ....H.... ....H.... .........',
+      '......... ......... ......... ......... ......... ......... ......... ......... ......... ......... ......... ......... ....H.... ....H....',
+      '......... ......... ......... ......... ......... ......... ......... ......... ......... ......... ......... ......... ......... ....H....',
+    ])
+    // The 39 cells of before the wings stand as they were, in the middle three columns; the wings add Hullplate alone,
+    // seven a side on the ground layer, every one touching the build by a face, and the whole inside the Compiler's reach.
+    const before = [
+      '.L. .H. .H. .H. .H. .G. .G. .G. .G. .H. HHH HHH CHC TST', '... ... ... ... ... ... ... ... .H. .H. .H. .H. SOS ...', '... ... ... ... ... ... ... ... ... .H. .H. .H. .S. ...',
+      '... ... ... ... ... ... ... ... ... ... .H. .H. .H. ...', '... ... ... ... ... ... ... ... ... ... ... ... .H. .H.', '... ... ... ... ... ... ... ... ... ... ... ... ... .H.',
+    ].map((l) => l.split(' '))
+    const wing: Array<[number, number, number]> = []
+    for (let y = 0; y < a.size[1]; y++) for (let z = 0; z < a.size[2]; z++) for (let x = 0; x < a.size[0]; x++) {
+      const was = x >= 3 && x <= 5 ? before[y][z][x - 3] : '.'
+      if (was !== '.') expect(NAME[at(x, y, z)], `${x},${y},${z}`).toBe(was)
+      else if (at(x, y, z)) { expect(at(x, y, z)).toBe(64); expect(y).toBe(0); wing.push([x, y, z]) }
+    }
+    expect(wing.filter(([x]) => x < 4)).toHaveLength(7)
+    expect(wing).toHaveLength(14)
+    const inside = (x: number, y: number, z: number): boolean => x >= 0 && y >= 0 && z >= 0 && x < a.size[0] && y < a.size[1] && z < a.size[2]
+    // One piece through faces alone: no cell hangs on by an edge or a corner.
+    const start = a.cells.findIndex((c) => c > 0), seen = new Set<number>([start]), queue = [start]
+    while (queue.length) {
+      const i = queue.pop()!, x = i % a.size[0], z = Math.floor(i / a.size[0]) % a.size[2], y = Math.floor(i / (a.size[0] * a.size[2]))
+      for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+        const j = x + dx + a.size[0] * (z + dz + a.size[2] * (y + dy))
+        if (inside(x + dx, y + dy, z + dz) && a.cells[j] && !seen.has(j)) { seen.add(j); queue.push(j) }
+      }
+    }
+    expect(seen.size).toBe(53)
+    const { MAX_SIDE } = await import('../../blueprint/format')
+    for (const side of a.size) expect(side).toBeLessThanOrEqual(MAX_SIDE)
+    // Unlike every other recipe the game holds, near misses included: searched against all of them but itself, the
+    // build is no recipe built wrong; and its lookup is no hidden recipe's (the Skiff is known by its lookup alone).
+    const { GAME_BUILDS, CARD_BUILDS } = await import('../../blueprint/knownBuilds'), { MATERIAL_RECIPES } = await import('../../materials/materialRecipes')
+    const { sameArrangement } = await import('../../blueprint/recipes'), { recipeSet, findRecipe } = await import('../../blueprint/recipeSearch')
+    const { isHiddenLookup } = await import('../../blueprint/hiddenRecipes')
+    const others = [...GAME_BUILDS.map((b) => b.arrangement), ...CARD_BUILDS.map((b) => b.arrangement), ...MATERIAL_RECIPES.map((m) => m.recipe)]
+    expect(others.length).toBeGreaterThan(10)
+    for (const o of others) expect(sameArrangement(a, o)).toBe(false)
+    const read = (x: number, y: number, z: number): number => (inside(x, y, z) ? at(x, y, z) : 0)
+    const set = recipeSet(others)
+    for (const hit of [[4, 0, 0], [0, 0, 13], [4, 5, 13], [4, 1, 12]] as const) expect(findRecipe(read, hit, undefined, set), hit.join()).toBeNull()
+    expect(isHiddenLookup(SAILFIN.lookup!)).toBe(false)
+    // Its engines: a Thruster at each side of the tail, a Strut between them.
+    expect([at(3, 0, 13), at(4, 0, 13), at(5, 0, 13)]).toEqual([69, 67, 69])
+    expect(Object.keys(count).map(Number).filter((id) => !isMade(id))).toEqual([42])
+    const k = await keyOf(a)
+    expect([bytesToHex(k.key), k.lookup]).toEqual([SAILFIN.keyHex, SAILFIN.lookup])
+    // Shown by crafting any of its materials, never by holding a block.
+    expect(SAILFIN.unlock).toEqual([])
+    expect(SHIP_GIFTS[0].unlock?.kind).toBe('crafted')
+    expect(new Set((SHIP_GIFTS[0].unlock as { blocks: readonly number[] }).blocks)).toEqual(new Set([64, 66, 67, 68, 69, 70]))
+  }, 60_000)
 
   it('is found by its id, its item and its card', () => {
     expect(shipKind('skiff')).toBe(SKIFF)

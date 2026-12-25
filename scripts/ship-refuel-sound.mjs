@@ -19,18 +19,11 @@ const OLD = process.argv[3]
 const bundle = async (file) => (await build({ entryPoints: [file], bundle: true, write: false, format: 'esm', target: 'es2022', logLevel: 'error' })).outputFiles[0].text
 mkdirSync(OUT, { recursive: true })
 const RATE = 44100
-const TAKES = {
-  // As the ship has it.
-  a: {},
-  // Bigger metal, less steam.
-  b: { pitch: 0.8, metal: 0.58, steam: 0.68, thin: 0.12 },
-  // Lighter metal, a long hiss.
-  c: { pitch: 1.12, metal: 0.46, steam: 0.92, thin: 0.23 },
-}
+// The one mechanism in the app (take 1, the strap).
+const TAKES = { '1-strap': { by: 'strap' } }
 const PAGE = '<!doctype html><html><head><meta charset="utf-8"></head><body><script type="module" src="/entry.js"></script></body></html>'
-let bad = 0, take = 'a'
-// Only what the ship has must pass; of the other takes it is told.
-const fail = (s) => { if (take === 'a') bad++; console.log(`  ${take === 'a' ? 'PROBLEM' : 'NOTE'}: ${s}`) }
+let bad = 0
+const fail = (s) => { bad++; console.log(`  PROBLEM: ${s}`) }
 const browser = await chromium.launch()
 const ctx = await browser.newContext({ viewport: { width: 1240, height: 660 } })
 const files = { '/': ['text/html', PAGE], '/entry.js': ['text/javascript', await bundle(new URL('ship-refuel-sound.entry.ts', import.meta.url).pathname)] }
@@ -67,7 +60,6 @@ const kickDb = db(loudest(kick, 1.45, 2.3)), kickPhone = db(loudest(phone(kick),
 console.log(`afterburner's kick, loudest twentieth of a second: ${kickDb.toFixed(1)} dB (phone ${kickPhone.toFixed(1)})`)
 const T = 3
 for (const [name, refuel] of Object.entries(TAKES)) {
-  take = name
   console.log(`TAKE ${name}`)
   for (const [place, flight] of Object.entries(PLACES)) {
     const bare = await render({ seconds: 6, flight, taps: [] })
@@ -109,14 +101,13 @@ for (const [name, refuel] of Object.entries(TAKES)) {
         for (let len = 2; len <= N; len <<= 1) for (let i = 0; i < N; i += len) for (let k = 0; k < len / 2; k++) { const a = (-2 * Math.PI * k) / len, co = Math.cos(a), s = Math.sin(a), q = i + k + len / 2, tr = re[q] * co - im[q] * s, ti = re[q] * s + im[q] * co; re[q] = re[i + k] - tr; im[q] = im[i + k] - ti; re[i + k] += tr; im[i + k] += ti }
         for (let y = 0; y < H; y++) { const f = Math.exp(hi - (y / H) * (hi - lo)), k = Math.max(1, Math.round((f * N) / RATE)), d = 10 * Math.log10((re[k] ** 2 + im[k] ** 2) / (N * N / 16) + 1e-12), v = Math.max(0, Math.min(1, (d + 95) / 75)), o = (y * W + c) * 4; img.data[o] = 255 * Math.min(1, v * 1.7); img.data[o + 1] = 255 * v * v; img.data[o + 2] = 90 * (1 - v) + 160 * v ** 4; img.data[o + 3] = 255 }
       }
-      g.putImageData(img, X, 40); g.fillStyle = '#fff'; g.fillText(`Take ${name.toUpperCase()}: ${title}`, X, 26)
+      g.putImageData(img, X, 40); g.fillStyle = '#fff'; g.fillText(`Take ${name}: ${title}`, X, 26)
       for (const f of [60, 125, 250, 500, 1000, 2000, 4000, 8000]) { const y = 40 + ((hi - Math.log(f)) / (hi - lo)) * H; g.fillRect(X - 5, y, 5, 1); if (!p) g.fillText(f >= 1000 ? `${f / 1000}k` : String(f), 6, y + 5) }
       for (let t = 0; t <= 1.5; t += 0.25) { const c = X + ((t + 0.1) * RATE - N / 2) / (x.length - N) * W; if (c >= X && c < X + W) { g.fillRect(c, 620, 1, 6); g.fillText(`${t}s`, c - 10, 642) } }
     })
   }, [pics, RATE, name])
   await page.screenshot({ path: `${OUT}/spectrum-${name}.png` })
 }
-take = 'a'
 // Two quick taps: the first one's steam is gone soon after the second starts, with no jump where it is cut.
 for (const gap of [0.62, 1.02]) {
   const flight = PLACES.rest, bare = await render({ seconds: 6, flight, taps: [] }), one = mono(minus(await render({ seconds: 6, flight, taps: [[T, 11]] }), bare)), two = mono(minus(await render({ seconds: 6, flight, taps: [[T, 11], [T + gap, 22]] }), bare)), second = mono(minus(await render({ seconds: 6, flight, taps: [[T + gap, 22]] }), bare))

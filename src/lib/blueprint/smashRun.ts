@@ -17,9 +17,10 @@ import { useSmashPreview } from './smashPreview'
 import { knownNow } from '../../store/knownBuildsNow'
 import { knownName } from './knownBuilds'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { useTerrain, terrainSession, alreadyTaken, blocksStored, cellInReach, compilerInHand, fieldLoaded, podInHand, salvageTierNow, yieldsAt } from '../../store/useTerrain'
-import { floatReturns, forgetReturns, holdBack, takeBack } from '../../store/useQuarry'
+import { useTerrain, terrainSession, alreadyTaken, blocksStored, cellInReach, compilerInHand, fieldLoaded, podInHand, salvageTierNow, whenTaken, yieldsAt } from '../../store/useTerrain'
+import { floatReturns, forgetReturns, holdBack, takeBack, writeHeld, type HeldReturns } from '../../store/useQuarry'
 import { inventoryRecordFor } from '../../store/inventorySync'
+import { roomForTools } from '../inventoryRecord'
 import { SALVAGE_SHARES, salvageCounting, salvageName } from '../salvage/salvage'
 import { salvageGranted } from '../salvage/salvageGrant'
 import { packDrops, type Drop } from '../terrain/quarry'
@@ -44,10 +45,9 @@ import { readItem, SHARD_KIND } from '../hidden'
 import { heldFromEntry } from '../inventory'
 import { BARE_HOLD_MS, COMPILER_HOLD_MS, RESOLVE_AFTER_MS, SWING_MS, compile, compiles, dropStep, missLine, relayAsker, smashGroup, type Found, type SmashDeps } from './smash'
 import { isPrize, readRecord, toolCount, type Arrangement, type Prize, type RecordEvent } from './format'
-import { isAurora, isCompiler, isPod, isQuarry, putSmash, type SmashNote } from '../terrain/terrainDb'
+import { QUARRY_ID, QUARRY_PLUS_ID, isAurora, isCompiler, isPod, putSmash, shipsHeld, type SmashNote } from '../terrain/terrainDb'
 import { shipOpen, shipReleased } from '../ships/released'
 import { shipKind } from '../ships/shipDef'
-import { tankBuilt } from '../../store/shipFuel'
 import { blockName } from '../terrain/blocks'
 import { flareRecipeOf } from '../flare/flareRecipe'
 import { sameArrangement } from './recipes'
@@ -57,7 +57,8 @@ import { flareSlotOf } from '../flare/flareItem'
 import { prizesWon, smashAnswered, smashBegun, startSmashesLeft } from './smashLeft'
 import { noteMining } from '../../store/miningStats'
 import { MISSILE_BATTERY_MARK, noteCraft } from '../../store/craftMarks'
-import { isBatteryPrize } from './gameCard'
+import { QUARRY_PLUS_NAME, isBatteryPrize, isVoidsirenPrize } from './gameCard'
+import { VOIDSIREN_ID, VOIDSIREN_NAME } from '../voidsiren/item'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from '../../store/tourBuilds'
 import { TOO_BIG_LINE, nearMiss, nearMissLine, naturalOf, tooBigBare } from './nearMiss'
 import { askBeforeSmash, askDue, dropSmashAsk, smashAsk, smashAsking } from './smashConfirm'
@@ -102,7 +103,7 @@ export function holdSmash(): void {
       setTimeout(() => { void strike(target, b, { field, me }) }, SWING_MS)
     }
     // A recipe built wrong, or a smash that will not compile and would destroy placed rare materials, asks first (smashConfirm.ts).
-    const ask = terrainSession === field ? askDue(me, smashAsk((x, y, z) => field.world.blockCs(x, y, z), target, b, naturalOf(field.world), knownNow(), shipHeldBy(me))) : null
+    const ask = terrainSession === field ? askDue(me, smashAsk((x, y, z) => field.world.blockCs(x, y, z), target, b, naturalOf(field.world), knownNow(), shipsOwnedBy(me), () => hasVoidsiren(me))) : null
     if (!ask) { go(); return true }
     askBeforeSmash(ask, () => { startSwing(); go() })
     return false
@@ -200,8 +201,9 @@ export async function strike(target: readonly [number, number, number], bare: bo
   // the smash, just before its blocks go, so one that is refused changes nothing (review of #1413).
   const share = bare ? 0 : SALVAGE_SHARES[salvageTierNow('compiler')]
   let back: Drop[] = []
-  // Written in the same step as its blocks go, until it is answered (smashLeft.ts).
+  // Written in the same step as its blocks go, until it is answered (smashLeft.ts), and with it what it would bring back.
   let note: SmashNote | null = null
+  let held: HeldReturns | null = null
   const o = s.world.origin
   const before = (): void => {
     if (!share) return
@@ -211,14 +213,14 @@ export async function strike(target: readonly [number, number, number], bare: bo
   }
   // What goes is the smash set (a construction whole, else the reach's box round the hit), spent whether or not it
   // compiles (DECK-0010 §4.3); what compiles is the gather's arrangement.
-  const refused = useTerrain.getState().clear(g.smash, before, (meta) => { if (note) putSmash(meta, note) })
+  const refused = useTerrain.getState().clear(g.smash, before, (meta) => { if (note) putSmash(meta, note); if (held) writeHeld(meta, held) })
   if (refused) { useTerrain.getState().say(refused); return }
   noteMining({ type: 'smash', bare, blocks: g.smash.length }, s.owner)
   const centre: [number, number, number] = [0, 0, 0]
   for (const c of g.smash) for (let a = 0; a < 3; a++) centre[a] += c[a] + 0.5
   for (let a = 0; a < 3; a++) centre[a] /= g.smash.length
   const waits = g.isolated && !!g.arrangement
-  const held = waits && back.length ? holdBack(s.owner, back) : null
+  if (waits && back.length) held = holdBack(s.owner, back, blocksStored(g.smash))
   const struck = performance.now()
   const id = useSmashFx.getState().start({ blocks: g.blocks, centre, struck })
   impact(g.blocks.length)
@@ -238,10 +240,10 @@ export async function strike(target: readonly [number, number, number], bare: bo
   }
   if (!waits) floatReturns(s.owner, back, { ...at, plane: s.plane })
   // Another tab of this device took a block of it, or struck it, first: its blocks are as that tab left them, and nothing
-  // comes of them here, neither a prize nor a return (useTerrain.ts alreadyTaken).
+  // comes of them here, neither a prize nor a return (useTerrain.ts whenTaken).
   const theirs = alreadyTaken(g.smash)
   let floats = !waits, lost = false
-  void theirs?.then((no) => { lost = no.size > 0; if (lost && floats) takeBack(s, back) })
+  whenTaken(s, g.smash, (no) => { lost = no.size > 0; if (lost && floats) takeBack(s, back) })
   let found: Found[] = []
   let offline = false
   let unknown = 0
@@ -253,7 +255,7 @@ export async function strike(target: readonly [number, number, number], bare: bo
   // Only once it is known whose its blocks were: another tab's, and nothing is won here, nor comes back.
   if (found.length) await theirs
   const asked = note as SmashNote | null
-  if (!found.length || lost) { note = null; if (asked) smashAnswered(asked, unknown > 0 && !lost, !!blocksStored(g.smash)) }
+  if (!found.length || lost) { note = null; if (asked) smashAnswered(asked, unknown > 0 && !lost, blocksStored(g.smash)) }
   const notOurs = (): void => {
     if (held) forgetReturns(held)
     useSmashFx.getState().resolve(id, 'miss')
@@ -264,7 +266,10 @@ export async function strike(target: readonly [number, number, number], bare: bo
   // as the compile answers, the striker's own, and is shown (and can be taken) only once the effect has ended, below.
   // Stored once: showing it writes nothing again.
   const toys = asked ? prizesWon(asked, found) : []
-  if (asked && toys.length) void useBlueprints.getState().keepToys(toys, blocksStored(g.smash) ?? undefined).then((ok) => { if (ok) smashAnswered(asked, true, !!blocksStored(g.smash)) })
+  if (asked && toys.length) void useBlueprints.getState().keepToys(toys, blocksStored(g.smash) ?? undefined).then(async (ok) => {
+    // One taken already is in the bag as stored first: until then the note is what brings it back.
+    if (ok && (await Promise.all(toys.map((t) => prizeKept(t.owner, t.rowKey)))).every(Boolean)) smashAnswered(asked, true, blocksStored(g.smash))
+  })
   // Compiled into something, one this client cannot open included: nothing comes back. Let go of with the prize's own
   // write, not after the effect, so the two are never both there after a reload.
   const compiled = found.length > 0 || unknown > 0
@@ -311,6 +316,9 @@ export const NOT_LOADED_LINE = 'Your blocks are still loading.'
 /** A waiting prize this version cannot give: it is not taken. */
 export const PRIZE_LATER_LINE = 'This version cannot open it yet. It waits here.'
 
+/** When the synced record can hold no more ships. */
+export const NO_ROOM_LINE = 'No room for this ship. It waits here.'
+
 /** When a tool was taken with no storage on this device: it lasts this visit only. */
 export const MEMORY_ONLY_LINE = 'Taken. No storage in this browser: gone when you close the page.'
 
@@ -325,11 +333,15 @@ function prizeEvent(prize: Extract<Prize, { type: 'sno' }>, record: RecordEvent 
 }
 
 /**
- * Whether `me` already has the ship `id`, for the question before a second build is smashed (smashConfirm.ts): one made,
- * or one smashed and still waiting to be taken (review of 2dcb51a72: a waiting ship is a prize row, not yet in the bag).
+ * How many ships `id` are `me`'s, for the question before another build is smashed (smashConfirm.ts): those made, and
+ * those smashed and still waiting to be taken (review of 2dcb51a72: a waiting ship is a prize row, not yet in the bag).
  */
-export const shipHeldBy = (me: string) => (id: string): boolean =>
-  useTerrain.getState().inventory.ships?.[id] === 'made' || useBlueprints.getState().toys.some((t) => t.owner === me && t.prize.type === 'tool' && t.prize.tool === 'ship' && t.prize.ship === id)
+export const shipsOwnedBy = (me: string) => (id: string): number =>
+  shipsHeld(useTerrain.getState().inventory, id) + useBlueprints.getState().toys.filter((t) => t.owner === me && t.prize.type === 'tool' && t.prize.tool === 'ship' && t.prize.ship === id).length
+
+/** Whether `me` has a Voidsiren of their own, one smashed and still waiting to be taken included: for the question before another build. */
+export const hasVoidsiren = (me: string): boolean =>
+  useTerrain.getState().inventory.voidsiren === 'made' || useBlueprints.getState().toys.some((t) => t.owner === me && isVoidsirenPrize(t.prize))
 
 /** Take a waiting prize: the Compiler joins the bar, Quarry Charges are added to theirs, a shard joins ITEMS › OTHER LOOT. True when taken; a second tap while it is being taken gets the same answer. */
 export function takeToy(rowKey: string): Promise<boolean> {
@@ -368,6 +380,8 @@ async function takeNow(rowKey: string): Promise<boolean> {
   // deploy rolled back), a ship of a kind it does not know, or one whose kind is not open on this page.
   const ship = toy.prize.type === 'tool' && toy.prize.tool === 'ship' ? shipKind(toy.prize.ship) : null
   if (!canGive(toy.prize) || (ship && !shipOpen(ship.id))) { useTerrain.getState().say(PRIZE_LATER_LINE); return false }
+  // Every ship has a name in the synced record, which holds only so many (lib/ships/count.ts).
+  if (ship && shipReleased(ship.id) && !roomForTools(inventoryRecordFor(me))) { useTerrain.getState().say(NO_ROOM_LINE); return false }
   // Its row is this tab's before anything is given: another tab may show it too.
   if (!await bp.claimToy(rowKey)) return false
   // The identity or its field changed while the claim was made: it waits for its owner again.
@@ -393,18 +407,21 @@ async function takeNow(rowKey: string): Promise<boolean> {
       const at = useTerrain.getState().inventory.hotbar.findIndex(isPod)
       useTerrain.getState().say(had ? `You already have the Swarm Pod${slotWord(at)}.` : `The Swarm Pod${slotWord(at)}.`)
     } else if (toy.prize.type === 'tool' && toy.prize.tool === 'ship') {
-      // Built once, like the pod: made again while off the bar, it comes back to the bar.
+      // Each one built is one more of them (owner, 2026-12-22), with the tank its Glowcore is; this prize taken twice is one
+      // (lib/ships/count.ts). Where only the grant opens the kind it is the grant's own ship, and nothing is recorded.
       const kind = ship
       if (!kind) return
       const had = useTerrain.getState().inventory.ships?.[kind.id] === 'made'
-      useTerrain.getState().gainShip(kind)
-      // Its Glowcore is a tank of fuel, a second ship's too (store/shipFuel.ts); this prize taken twice is one.
-      // Not where only the grant opens the kind: that ship is the grant's, and nothing of it goes into the record.
-      if (shipReleased(kind.id)) tankBuilt(me, kind, toy.rowKey)
-      const at = useTerrain.getState().inventory.hotbar.indexOf(kind.itemId)
+      useTerrain.getState().gainShip(kind, toy.rowKey)
+      const now = useTerrain.getState().inventory, at = now.hotbar.indexOf(kind.itemId), n = shipsHeld(now, kind.id)
       // No slot empty and none whose block has run out: it waits in the bag, and the line says so.
-      // A second one built: its Glowcore is a tank, and the line says what it gave.
-      useTerrain.getState().say(had && kind.power === 'glowcore' && shipReleased(kind.id) ? `${kind.name.replace(/^The /, '')}: a full tank of fuel.` : had ? `You already have ${kind.name}${slotWord(at)}.` : at < 0 ? `${kind.name} is in your bag.` : `${kind.name}${slotWord(at)}.`)
+      useTerrain.getState().say(n > 1 && shipReleased(kind.id) ? `${kind.name.replace(/^The /, '')}: you have ${n} now.` : had ? `You already have ${kind.name}${slotWord(at)}.` : at < 0 ? `${kind.name} is in your bag.` : `${kind.name}${slotWord(at)}.`)
+    } else if (toy.prize.type === 'tool' && toy.prize.tool === 'voidsiren') {
+      // Yours once, like the Compiler: made again while off the bar, it comes back to the bar.
+      const had = useTerrain.getState().inventory.voidsiren === 'made'
+      useTerrain.getState().gainVoidsiren()
+      const at = useTerrain.getState().inventory.hotbar.indexOf(VOIDSIREN_ID)
+      useTerrain.getState().say(had ? `You already have ${VOIDSIREN_NAME}${slotWord(at)}.` : at < 0 ? `${VOIDSIREN_NAME} is in your bag.` : `${VOIDSIREN_NAME}${slotWord(at)}.`)
     } else if (toy.prize.type === 'tool' && toy.prize.tool === 'aurora') {
       // One more each compile (DECK-0010 §8.8): never spent by placing, so the slot shows those not standing in a room.
       useTerrain.getState().gainAurora()
@@ -425,7 +442,11 @@ async function takeNow(rowKey: string): Promise<boolean> {
       // slot takes anything: owner, 2026-12-05), or none when every slot is full and they are off the bar.
       const n = toolCount(toy.prize)
       useTerrain.getState().gainCharges(n)
-      useTerrain.getState().say(`+${n} Quarry Charges${slotWord(useTerrain.getState().inventory.hotbar.findIndex(isQuarry))}.`)
+      useTerrain.getState().say(`+${n} Quarry Charges${slotWord(useTerrain.getState().inventory.hotbar.indexOf(QUARRY_ID))}.`)
+    } else if (toy.prize.type === 'tool' && toy.prize.tool === 'quarry-charge-plus') {
+      const n = toolCount(toy.prize)
+      useTerrain.getState().gainChargesPlus(n)
+      useTerrain.getState().say(`+${n} ${QUARRY_PLUS_NAME}${slotWord(useTerrain.getState().inventory.hotbar.indexOf(QUARRY_PLUS_ID))}.`)
     } else if (toy.prize.type === 'tool' && toy.prize.tool === 'compiler') {
       const had = useTerrain.getState().inventory.compiler === 'made'
       useTerrain.getState().gainCompiler()

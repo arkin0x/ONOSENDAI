@@ -9,7 +9,8 @@
  *   - a blueprint's row and card say who made it and its name whole, and a row of cards keeps its buttons at one height;
  *   - the placing panel gives the name of what is placed its whole line, and SECTOR HINT's raised figures are not cut.
  * On a phone on its side, down to 310px tall: the tutorial box ends over the cross and short of SURVEY, with a step's title and first
- * sentence in sight and the rest (EXPLAIN) a scroll away, clear of its tag and buttons.
+ * sentence in sight and the rest (EXPLAIN) a scroll away, clear of its tag and buttons; on a wide one 320px tall Survey's words are whole, and in a
+ * ship the box is clear of the fuel beside the throttle.
  * scripts/text-fit-sweep.mjs looks for the same over the whole app. Skipped, saying so, without Playwright's Chromium.
  */
 
@@ -18,6 +19,8 @@ import { fileURLToPath } from 'node:url'
 import { chromium, type Browser } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { layoutBrowser } from '../../test/layoutBrowser'
+import { DEMO_SCRIPT } from '../../demo/script'
+import { SURVEY } from '../../tutorial/script'
 
 const read = (p: string): string => readFileSync(fileURLToPath(new URL(p, import.meta.url)), 'utf8')
 const CSS = [read('../ui/chamfer.css'), read('../../styles.css'), read('../blueprint/unlock.css')].join('\n')
@@ -36,6 +39,16 @@ const STEP = (explain: string): string => '<div class="demo tutorial"><div class
   + '<p class="demo__caption"><span id="first">Hold SURVEY (G) for 5 seconds to reveal the ground.</span> Everyone who comes here sees the same ground.</p>' + explain + '</div><div class="demo__wait"><span>Hold SURVEY (G) until the bar fills.</span></div>'
   + '<div class="demo__foot"><button class="demo__btn">EXPLAIN</button><button class="demo__btn tutorial__back">&lt; BACK</button><button class="demo__btn demo__btn--next tutorial__next">SKIP &gt;</button></div></div>'
   + '<div class="terrain-tools"><div class="terrain-tools__slot terrain-tools__slot--survey"><button class="terrain-act">SURVEY</button></div></div>'
+/** The Survey step's card with a finger, its own words, over a ship's throttle and its fuel (hud/TouchControls.tsx). */
+const SEATED = `<div class="demo tutorial"><div class="demo__head"><span class="demo__tag">TUTORIAL</span><span class="demo__chapter"></span><button class="demo__icon">^</button><button class="modal-close">✕</button></div><div class="demo__bar-track"></div>`
+  + `<div class="demo__body"><div class="demo__titlerow"><h2 class="demo__title">${SURVEY.title}</h2></div><p class="demo__caption">${SURVEY.captionFinger}</p></div><div class="demo__wait"><span>${SURVEY.hintFinger}</span></div>`
+  + '<div class="demo__foot"><button class="demo__btn">EXPLAIN</button><button class="demo__btn tutorial__back">&lt; BACK</button><button class="demo__btn demo__btn--next tutorial__next">SKIP &gt;</button></div></div>'
+  + '<div><div class="touchpad touchpad--mode-walk touchpad--terrain"><span class="walkstick-slot"><div class="ship-throttle is-terrain" style="height:168px"></div><button class="ship-refuel chamfered" style="--lever:168px"><span>0</span></button></span></div></div>'
+/** A card of the tour as hud/DemoCoach.tsx draws it: in VIEW with NUDGE's pad open or shut, or, `pad` null, in a look somewhere else, which has the zoom keys alone. */
+const TOUR = (o: { title: string; words: string; hint?: string; panel?: boolean; pad: boolean | null }): string => (o.pad === null ? '<div class="touchpad touchpad--mode-hop touchpad--scale"><button style="grid-area:hub"></button></div>' : `<div class="terraindock terraindock--view"></div><div class="touchpad touchpad--mode-view touchpad--nudge${o.pad ? ' is-open' : ''}"><button style="grid-area:up"></button></div>`)
+  + '<div class="demo tour"><div class="demo__head"><span class="demo__tag">TOUR</span><span class="demo__chapter">Distance costs work</span><button class="demo__icon">^</button><button class="modal-close">✕</button></div>'
+  + `<div class="demo__bar-track"><div class="demo__bar-fill" style="width:3%"></div></div><div class="demo__body"><div class="demo__titlerow"><h2 class="demo__title">${o.title}</h2><span class="demo__progress">10/10 · 4/4</span></div>`
+  + `<p class="demo__caption">${o.words}</p>${o.panel ? '<div class="demo__panel" style="height:120px"></div>' : ''}</div>${o.hint ? `<div class="demo__wait"><span>${o.hint}</span></div>` : ''}<div class="demo__foot"><button class="demo__btn">&lt; BACK</button><button class="demo__btn">SPEAK</button><button class="demo__btn demo__btn--next">NEXT &gt;</button></div></div>`
 const EXPLAIN = '<p class="demo__caption tutorial__explain">The ground in a chunk is worked out from where the chunk is in cyberspace, so every player computes the same blocks. Once anyone surveys a chunk, everyone can build in it.</p>'
 const ROW = '<ul class="held__list" style="width:304px"><li class="held__row held__row--loot bp-row"><span class="chamfer" style="width:80px;height:80px"></span><span class="item__line held__line"><span class="item__name">Low Gate</span>'
   + '<span class="item__meta held__meta"><span class="held__src"><span class="bp-kind"><svg width="12" height="12"></svg>BLUEPRINT</span> · by Nakamura_88</span><span class="held__age"> · 12 min ago</span></span></span></li></ul>'
@@ -50,11 +63,11 @@ let browser: Browser | null = null
 beforeAll(async () => { if (HAVE_CHROMIUM) browser = await layoutBrowser() }, 30_000)
 afterAll(async () => { await browser?.close() })
 
-async function measure<T>(w: number, h: number, html: string, fn: () => T): Promise<T> {
-  const ctx = await browser!.newContext({ viewport: { width: w, height: h }, isMobile: w < 500, hasTouch: w < 500 })
+async function measure<T>(w: number, h: number, html: string, fn: () => T, main = true, touch = w < 500): Promise<T> {
+  const ctx = await browser!.newContext({ viewport: { width: w, height: h }, isMobile: touch, hasTouch: touch })
   try {
     const page = await ctx.newPage()
-    await page.setContent(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${CSS}</style></head><body><div class="app"><div class="terrainview"></div>${html}</div></body></html>`)
+    await page.setContent(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${CSS}</style></head><body><div class="app">${main ? '<div class="terrainview"></div>' : ''}${html}</div></body></html>`)
     return await page.evaluate(fn)
   } finally {
     await ctx.close()
@@ -133,5 +146,54 @@ describe.skipIf(!HAVE_CHROMIUM)('words that were cut on real phones', () => {
       expect(at.icon.t, 'its two buttons on one line').toBeCloseTo(at.close.t, 0)
       expect(at.close.l - 9, "the ✕'s fingertip margin clear of the fold button").toBeGreaterThanOrEqual(at.icon.r)
     }, 60_000)
+  }
+
+  // 2026-12-24: a phone on its side with the browser's bars. The last word of the step was cut in half, and the box's corner lay on the fuel.
+  for (const [w, h] of [[915, 320], [844, 320], [740, 310], [667, 331], [800, 352], [800, 360], [915, 412]] as const) {
+    it(`the Survey step in a ship at ${w}x${h}`, async () => {
+      const at = await measure(w, h, SEATED, () => {
+        const box = (e: Element) => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom } }
+        const body = document.querySelector('.demo__body')!
+        return { card: box(document.querySelector('.demo')!), fuel: box(document.querySelector('.ship-refuel')!), lever: box(document.querySelector('.ship-throttle')!), cut: body.scrollHeight - body.clientHeight }
+      }, true, true)
+      const clear = (a: typeof at.card, b: typeof at.card): boolean => a.r <= b.l || b.r <= a.l || a.b + 2 <= b.t || b.b <= a.t
+      expect(clear(at.card, at.fuel), `the box ${JSON.stringify(at.card)} clear of the fuel ${JSON.stringify(at.fuel)}`).toBe(true)
+      expect(at.fuel.b, 'the fuel over the foot of the lever').toBeLessThan(at.lever.b)
+      if (w >= 844) expect(at.cut, 'its words whole').toBeLessThanOrEqual(0)
+    }, 60_000)
+  }
+
+  // 2026-12-22: on its side the tour's first card showed one line of its words, cut through the middle. Every card of it
+  // stands in one place, NUDGE's pad open or shut, in VIEW or a look somewhere else; the first shows all its words, a longer one scrolls.
+  for (const [w, h] of [[568, 320], [640, 310], [667, 331], [667, 375], [740, 310], [740, 360], [844, 390], [932, 430]] as const) for (const touch of [true, false]) {
+    it(`the tour's cards at ${w}x${h}, ${touch ? 'a phone' : 'a mouse'}`, async () => {
+      const wrong: string[] = []
+      const places = new Set<string>()
+      for (const [i, step] of DEMO_SCRIPT.steps.entries()) for (const words of [step.caption, step.captionReturning, step.captionNew, step.captionWaiting]) for (const pad of [false, true, null]) {
+        if (!words) continue
+        const at = await measure(w, h, TOUR({ title: step.title, words, hint: step.hintFinger ?? step.hint, panel: !!step.panel, pad }), () => {
+          const r = (e: Element) => { const b = e.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom } }
+          const q = (sel: string) => document.querySelector(sel)!
+          const body = q('.demo__body'), line = document.createRange(), text = q('.demo__caption').firstChild!
+          line.setStart(text, 0); line.setEnd(text, 12)
+          const seen = { all: r(q('.demo')), body: r(body), title: r(q('.demo__title')), first: line.getBoundingClientRect().bottom, words: r(q('.demo__caption')), tag: r(q('.demo__tag')), icon: r(q('.demo__icon')), close: r(q('.modal-close')), foot: r(q('.demo__foot')), pad: r(q('.touchpad')), hidden: body.scrollHeight - body.clientHeight }
+          body.scrollTop = body.scrollHeight
+          return { ...seen, end: r(body.lastElementChild!).b }
+        }, false, touch)
+        const says = (ok: boolean, what: string): void => { if (!ok) wrong.push(`${step.id}${pad ? ', NUDGE open' : pad === null ? ', a look' : ''}: ${what} ${JSON.stringify(at)}`) }
+        places.add([at.all.l, at.all.t, at.all.r].map(Math.round).join())
+        if (pad) says(at.all.l >= at.pad.r, 'clear of the pad')
+        // The compass stands 12px under the box and is 52px tall (.compassdock).
+        if (pad === null) says(at.all.b + 64 <= at.pad.t && at.pad.b <= h, 'the zoom keys under the compass')
+        if (i === 0) says(at.hidden <= 0 && at.words.b <= at.body.b + 0.5, 'every word of the first card in sight')
+        says(at.title.t >= at.body.t - 0.5 && at.title.l >= at.tag.r && at.title.r <= at.icon.l, 'the title between the tag and the buttons')
+        says(at.first <= at.body.b + 0.5, 'its first line in sight')
+        says(at.end <= at.body.b + 1, 'its last words a scroll away')
+        says(at.close.r <= at.all.r && at.foot.b <= at.all.b, 'its buttons inside it')
+        says(at.all.b <= h / 2 && at.all.r <= w - 8 + 0.5, 'off the middle of the screen, where your avatar is, and on the screen')
+      }
+      expect(wrong).toEqual([])
+      expect([...places], 'one place and one width').toHaveLength(1)
+    }, 120_000)
   }
 })

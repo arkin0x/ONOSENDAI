@@ -18,6 +18,7 @@
  */
 
 import type { Arrangement } from '../blueprint/format'
+import { SAILFIN_BUILD } from './sailfinRecipe'
 import type { ShipPower } from './fuel'
 
 export interface ShipKind {
@@ -83,14 +84,19 @@ export const SKIFF: ShipKind = {
  * the Skiff's second), but quicker to turn its speed up and down, and its afterburner comes on more softly. Its side
  * thrusters are a little weaker. It is the one ship that runs out: a Glowcore is its tank (lib/ships/fuel.ts).
  *
- * Its recipe is not here yet: until its blueprint is given (shown by crafting any of the materials it uses), it is
- * held only where ships are granted for trying (lib/ships/shipGrant.ts).
+ * Its blueprint is the game's own, shown by crafting any of the materials it asks for (lib/blueprint/unlockRules.ts
+ * craftAny), once the Sailfin is out (released.ts). 53 blocks with its wings, built round one Glowcore: the first tank of fuel
+ * (sailfinRecipe.ts).
  */
 export const SAILFIN: ShipKind = {
   id: 'sailfin',
   name: 'The Sailfin',
   itemId: 1101,
   cardId: 'game:ship-sailfin',
+  recipe: SAILFIN_BUILD,
+  keyHex: 'd49c86d2453f8bdda066cd625bde7d81c3936cfa9081e1eac6af14d69546ef57',
+  lookup: '596649a195b3b5ff36f9c5b9b235226f305112a83ac26c8f2369405a85ba98cc',
+  // Crafted, not held: the rule is craftAny (lib/blueprint/gameBlueprint.ts shipGift).
   unlock: [],
   steps: [0, 14, 18, 22],
   burn: 36,
@@ -109,8 +115,8 @@ export type BlueprintShip = ShipKind & { recipe: Arrangement; keyHex: string; lo
 const hasRecipe = (k: ShipKind): k is BlueprintShip => !!k.recipe && !!k.keyHex && !!k.lookup
 
 /**
- * The kinds whose blueprint this code can show and build: those whose recipe it holds. None today: the Skiff's is
- * hidden, and the Sailfin's is not given yet.
+ * The kinds whose blueprint this code can show and build, each once it is out (released.ts): those whose recipe it
+ * holds. The Sailfin; the Skiff's is hidden.
  */
 export const BLUEPRINT_SHIPS: readonly BlueprintShip[] = SHIP_KINDS.filter(hasRecipe)
 

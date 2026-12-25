@@ -27,7 +27,7 @@
  * hold that mark (no float colour buffer) it stays all or nothing.
  */
 
-import { Matrix4, Mesh, NoBlending, ShaderMaterial, Vector3, type IUniform } from 'three'
+import { Matrix4, Mesh, NoBlending, ShaderMaterial, Vector2, Vector3, type IUniform } from 'three'
 import type { Piece } from '../cut'
 import { SOUND, probeDefines, type SoundProbe } from '../skiff/sound'
 import { BLOOM_PART, holdsBloomPart } from '../look/hudGlow'
@@ -83,7 +83,7 @@ void main() {
 
 const FRAG = /* glsl */ `
 uniform float uThrottle; uniform float uBurn; uniform float uStrafe; uniform float uBrake; uniform float uBeat;
-uniform float uTarget; uniform float uGlint; uniform float uWake; uniform float uFuel; uniform float uSmooth; uniform float uQuick; uniform float uLift;
+uniform float uTarget; uniform float uGlint; uniform float uWake; uniform float uFuel; uniform float uSmooth; uniform float uQuick; uniform float uLift; uniform vec3 uQuiet;
 varying vec3 vC; varying float vEmit; varying float vKind; varying float vT; varying float vSide; varying float vFar; varying vec3 vN;
 ${SOUND}${BLOOM_PART}
 void main() {
@@ -100,6 +100,8 @@ void main() {
     // Filled to the throttle's share of its length, a soft edge; the rest an ember. The burn lights all of it, hot.
     float fill = 1.0 - smoothstep(uThrottle - 0.04, uThrottle + 0.04, vT);
     level = mix(0.12, 1.0, fill) + 1.5 * uBurn;
+    // Behind the upright display it is put out (uQuiet: the band's top and bottom from the frame's foot, and the frame's height).
+    if (uQuiet.z > 0.0) { float y = gl_FragCoord.y / uQuiet.z, edge = 3.0 / uQuiet.z; level *= 1.0 - smoothstep(uQuiet.y - edge, uQuiet.y + edge, y) * (1.0 - smoothstep(uQuiet.x - edge, uQuiet.x + edge, y)); }
     c = mix(c, vec3(1.0, 0.9, 0.72), uBurn * 0.6);
   }
   // Woken from the core outwards; asleep, an ember.
@@ -123,6 +125,8 @@ export interface SailfinLights {
   triangles: number
   /** A frame: what the ship is doing, the seconds since the last, `still` for less motion. */
   update(state: SailfinLightState, dt: number, still: boolean): void
+  /** The seat only: the band of the screen (shares of its height from the top) where the console's strip is put out behind the display; null for none. */
+  quiet(band: { top: number; bottom: number } | null): void
   dispose(): void
 }
 
@@ -131,7 +135,7 @@ const share = (v: number | undefined): number => (Number.isFinite(v) ? Math.min(
 /** The lights of one build (`parts.lights`, or the blade's). `rig`: drawn in the eye's space through this matrix, as the cockpit's hull is. */
 export function buildSailfinLights(kit: Piece, opts: { rig?: Matrix4; direct?: boolean; probe?: SoundProbe } = {}): SailfinLights {
   const uniforms: Record<string, IUniform> = {
-    uThrottle: { value: 0 }, uBurn: { value: 0 }, uStrafe: { value: 0 }, uBrake: { value: 0 }, uBeat: { value: 0 }, uTarget: { value: 0 }, uGlint: { value: 0 }, uWake: { value: 0 }, uFuel: { value: 1 }, uSmooth: { value: 0 }, uQuick: { value: 0 }, uLift: { value: 0 },
+    uThrottle: { value: 0 }, uBurn: { value: 0 }, uStrafe: { value: 0 }, uBrake: { value: 0 }, uBeat: { value: 0 }, uTarget: { value: 0 }, uGlint: { value: 0 }, uWake: { value: 0 }, uFuel: { value: 1 }, uSmooth: { value: 0 }, uQuick: { value: 0 }, uLift: { value: 0 }, uQuiet: { value: new Vector3(0, 0, 0) },
     uCoreAt: { value: new Vector3(...SAILFIN_CORE) }, uReach: { value: SAILFIN_REACH + 2.5 },
   }
   const defines: Record<string, string> = {}
@@ -144,7 +148,19 @@ export function buildSailfinLights(kit: Piece, opts: { rig?: Matrix4; direct?: b
   const mesh = new Mesh(geometry, material)
   mesh.frustumCulled = false
   // Asked of each picture it is drawn into: the world's own frame holds the mark, a portal's or a mirror's does not.
-  if (!opts.direct) mesh.onBeforeRender = (renderer) => { const on = holdsBloomPart(renderer) ? 1 : 0; if (uniforms.uSmooth.value !== on) { uniforms.uSmooth.value = on; material.uniformsNeedUpdate = true } }
+  // The band where the console's strip is put out, as shares of the height from the top; none from outside.
+  let quiet: { top: number; bottom: number } | null = null
+  const size = new Vector2()
+  if (!opts.direct) mesh.onBeforeRender = (renderer) => {
+    const on = holdsBloomPart(renderer) ? 1 : 0
+    if (uniforms.uSmooth.value !== on) { uniforms.uSmooth.value = on; material.uniformsNeedUpdate = true }
+    // The frame's height as it is drawn now, whatever it is drawn into.
+    const q = uniforms.uQuiet.value as Vector3
+    let high = 0
+    if (quiet) { try { high = (renderer.getRenderTarget() as { height?: number } | null)?.height ?? renderer.getDrawingBufferSize(size).y } catch { high = 0 } }
+    const x = quiet ? 1 - quiet.top : 0, y = quiet ? 1 - quiet.bottom : 0
+    if (q.x !== x || q.y !== y || q.z !== high) { q.set(x, y, high); material.uniformsNeedUpdate = true }
+  }
   let fuel = 1, throttle = 0, burn = 0, strafe = 0, brake = 0, target = 0, glint = 0, wake = 0, phase = 0, quick = 0, lift = 0, first = true
   return {
     mesh, uniforms, triangles: kit.triangles,
@@ -175,6 +191,7 @@ export function buildSailfinLights(kit: Piece, opts: { rig?: Matrix4; direct?: b
       uniforms.uBrake.value = still ? brake * 0.5 : brake; uniforms.uBeat.value = state.on ? beat : 0.2 * beat
       uniforms.uTarget.value = target; uniforms.uGlint.value = still ? glint * 0.4 : glint; uniforms.uWake.value = wake
     },
+    quiet(band) { quiet = band },
     dispose() { geometry.dispose(); material.dispose() },
   }
 }

@@ -19,13 +19,19 @@ import type { PanelId } from '../store/usePanelLayout'
 
 /** A part of the screen outside the menu that the newcomer view stages. */
 export type ScreenPart =
-  | 'pad.go' // COMMIT (GO), the slot right of RECALL
-  | 'pad.arrows' // the six cursor keys, and WALK's four
-  | 'pad.recall' // RECALL (BACK TO ME), and WALK in its slot
-  | 'pad.zoom' // + and - and the 2^ readout
-  | 'pad.jumps' // the globe and the cube: one-press zooms
-  | 'pad.modes' // the HOP / VIEW / BUILD / SCAN ring in the commit slot
+  | 'pad.go' // the old pad's COMMIT (store/modeOrder.ts useTeachingList)
+  | 'pad.arrows' // the walk pad and stick, NUDGE and its six arrows
+  | 'pad.recall' // RECALL, and STOP
+  | 'pad.zoom' // + and - and the 2^ readout, behind NUDGE
+  | 'pad.jumps' // the globe, the cube and the region picker, behind NUDGE
+  | 'pad.modes' // HOP HERE, and GO in MAIN
   | 'pad.publish' // LOCAL / LIVE (ON THIS DEVICE / ONLINE)
+  | 'tools' // MAIN's SURVEY, PLACE and SMASH, and what stands with them
+  | 'hotbar' // the nine slots, in MAIN and VIEW
+  | 'bag' // BAG, in MAIN's row and VIEW's
+  | 'saved' // the star, in MAIN's row and VIEW's
+  | 'scan' // SCAN on VIEW's top bar
+  | 'gravity' // the GRAVITY button beside the hotbar, with a mouse
   | 'route' // the ROUTE list over the menu button
   | 'compass' // the compass, top right
   | 'chat' // CHAT (and the star and GOAL in its place)
@@ -38,14 +44,19 @@ export type RevealId = ScreenPart | `panel.${PanelId}`
 export type RevealAt = string
 
 export const REVEAL: Readonly<Record<RevealId, RevealAt>> = {
-  // The green box: one button to press.
+  // The green box: HOP HERE. GO and RECALL come with it, so a player who leaves VIEW, or moves the cursor, has the way back.
   'pad.go': 'box',
-  // The blocks steps walk with the tools (the stick in TERRAIN), before the course, where the player moves the cursor themselves and can bring it back.
+  'pad.modes': 'box',
+  'pad.recall': 'box',
+  // The blocks steps walk with the tools, before the course, where the player moves the cursor themselves.
   'pad.arrows': 'open-terrain',
-  'pad.recall': 'to-course',
+  tools: 'open-terrain',
+  hotbar: 'open-terrain',
+  gravity: 'gravity',
   compass: 'to-course',
   // Your items: the menu opens on ITEMS (with the tour's own panel and Settings, the way out).
   menu: 'inventory',
+  bag: 'inventory',
   'panel.items': 'inventory',
   'panel.tutorial': 'inventory',
   'panel.view': 'inventory',
@@ -56,6 +67,8 @@ export const REVEAL: Readonly<Record<RevealId, RevealAt>> = {
   'pad.jumps': 'choice',
   'pad.publish': 'choice',
   chat: 'choice',
+  saved: 'choice',
+  scan: 'choice',
   'panel.identity': 'choice',
   'panel.games': 'choice',
   'panel.controls': 'choice',
@@ -64,7 +77,6 @@ export const REVEAL: Readonly<Record<RevealId, RevealAt>> = {
   'panel.agents': 'agents',
   'panel.targets': 'friend',
   'panel.links': 'straylight',
-  'pad.modes': 'build-place',
   // HOSAKA's price comes in with the short trips; a job bought then is kept, resumed or discarded in Cloud compute.
   'panel.cloud': 'earth-pick',
   // Not part of the newcomer view: movement proof terms and expert panels.
@@ -82,6 +94,12 @@ export const REVEAL: Readonly<Record<RevealId, RevealAt>> = {
   'panel.derezz': 'never',
   'panel.relays': 'never',
 }
+
+/**
+ * The parts hidden by name on the app's root (App.tsx `data-veil`, styles.css), not by a class of their own: MAIN's and
+ * VIEW's buttons, drawn in several places and shared by both.
+ */
+export const ROOT_PARTS = ['tools', 'hotbar', 'bag', 'saved', 'scan', 'gravity'] as const satisfies readonly ScreenPart[]
 
 /** How the newcomer view stands for the identity on screen. */
 export interface RevealState {
@@ -102,4 +120,9 @@ export function revealed(id: RevealId, s: RevealState): boolean {
   if (at === 'always') return true
   if (at === 'never') return false
   return !s.staged || s.seen.has(at)
+}
+
+/** The root's `data-veil`: the ROOT_PARTS not reached yet, or undefined when every one shows. */
+export function rootVeil(s: RevealState): string | undefined {
+  return ROOT_PARTS.filter((id) => !revealed(id, s)).join(' ') || undefined
 }

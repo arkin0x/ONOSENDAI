@@ -19,14 +19,17 @@ if (typeof localStorage === 'undefined') {
 }
 
 import armedJson from '../quarryTriPackArmed.sno.json'
+import plusJson from '../quarryChargePlus.sno.json'
+import plusArmedJson from '../quarryChargePlusArmed.sno.json'
 import restJson from '../quarryTriPack.sno.json'
-import { QUARRY_BOX, QUARRY_LAMP, quarryArmedModel, quarryModel, quarryModelNow } from '../quarryModel'
+import { QUARRY_BOX, QUARRY_FRAMES, QUARRY_LAMP, quarryArmedModel, quarryModel, quarryModelNow } from '../quarryModel'
 import { FUSE_SPIN_GAIN, fuseClock, fuseSeconds } from '../../../scene/QuarryFx'
 import { FUSE_MS } from '../../terrain/quarry'
 import { useBlueprints } from '../../../store/useBlueprints'
 import { useCyberspace } from '../../../store/useCyberspace'
 import { QUARRY_CARD_ID, QUARRY_GIFT, giftRecord, grantQuarryIfDue, redrawIfStale, staleLook } from '../gameBlueprint'
 import { readRecord } from '../format'
+import { PIC } from '../../../test/pictures'
 
 type Obj = { mode: string; glow?: [string, number, number]; anim?: unknown[]; vertices: number[][]; ticks: number[][] }
 const parts = (j: unknown): Record<string, Obj> => Object.fromEntries(Object.entries((j as { objects: Record<string, Obj> }).objects).map(([k, v]) => [k.split('/').pop()!, v]))
@@ -83,7 +86,7 @@ describe('the fuse speeds the ring up', () => {
 })
 
 describe('the blueprint drawn again with the Tri-Pack', () => {
-  const pic = 'data:image/png;base64,iVBORw0KGgo='
+  const pic = PIC
   it('a card from the box look is drawn again once, its record dated for the Tri-Pack, archived as it was', async () => {
     const pk = 'ab'.repeat(32)
     useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: pk } })
@@ -119,5 +122,27 @@ describe('the blueprint drawn again with the Tri-Pack', () => {
     expect(Object.keys(readRecord(card.record)!.views)).toEqual(['iso'])
     // Tried again later, with pictures, it is drawn.
     expect(await redrawIfStale(QUARRY_GIFT, pk, async () => ({ iso: pic, z: pic }))).toBe(true)
+  })
+})
+
+describe('Quarry Charge+\'s own models', () => {
+  it('both read with their parts carried inside them; one body in both, the armed light hotter; the box and the lamp as the model has them', async () => {
+    const [rest, armed] = await Promise.all([quarryModel('plus'), quarryArmedModel('plus')])
+    for (const [m, j] of [[rest, plusJson], [armed, plusArmedJson]] as const) {
+      expect(m).not.toBeNull()
+      expect(m!.parts?.length).toBe(12)
+      // Every part it names came with it: nothing is asked of a relay.
+      const kept = Object.keys(m!.objects ?? {})
+      expect(kept).toHaveLength(12)
+      for (const r of (j as unknown as { refs: string[][] }).refs) expect(kept).toContain(r[1])
+    }
+    expect(await quarryModel()).not.toBe(rest)
+    const body = (j: unknown) => { const { vertices, ticks, faces } = j as Record<string, unknown>; return { vertices, ticks, faces } }
+    expect(body(plusJson)).toEqual(body(plusArmedJson))
+    const r = parts(plusJson), a = parts(plusArmedJson)
+    for (const k of ['lamp', 'hub-light', 'cap-lamps', 'seam-light']) expect(a[k].glow![1]).toBeGreaterThan(r[k].glow![1])
+    const { box, lamp } = QUARRY_FRAMES.plus
+    expect(box.min[1]).toBe(QUARRY_BOX.min[1])
+    expect(lamp[1]).toBeLessThan(box.max[1])
   })
 })

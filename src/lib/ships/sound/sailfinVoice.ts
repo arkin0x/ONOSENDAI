@@ -43,6 +43,6 @@ export const SAILFIN_VOICE: ShipVoiceDef = {
     burnLevel: 0.14,
     ignite: 'snap',
     starve: { hz: 7.3 },
-    refuel: { metal: 0.52, pitch: 1, steam: 0.89, thin: 0.16, hum: 0.07, side: 0.45 },
+    refuel: { by: 'strap', metal: 0.5, steam: 0.83, thin: 0.16, hum: 0.07, side: 0.45 },
   },
 }

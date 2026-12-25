@@ -24,8 +24,13 @@
  * The words turn to read left to right and upright from whichever side you
  * look, decided for each wall (with a little hysteresis), never per pixel.
  *
- * Only in WALK (first person), never on Cyberspace TV (Scene.tsx does not
- * mount it there). It never collides: WALK's walls never read it.
+ * In WALK (first person), and in your own VIEW, where it stays where you
+ * stand, exactly as WALK drew it, wherever VIEW's cursor and centre go (owner,
+ * 2026-12-24: "When I go into View mode and I drag the screen to get the
+ * cursor, the H18 boundary in front of me disappears, I think it should stay
+ * there"). Not in a VIEW of somebody else's or of the other plane, never on
+ * Cyberspace TV (Scene.tsx does not mount it there). It never collides:
+ * WALK's walls never read it.
  *
  * Drawn in its own frame: gibsons from an origin near you (a gibson q spans q
  * to q + 1, as TERRAIN's Marks frame has it; TerrainLayer.tsx originMatrix),
@@ -38,12 +43,13 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { CanvasTexture, Color, DoubleSide, LinearFilter, LinearMipmapLinearFilter, Matrix4, ShaderMaterial, Vector2, Vector3, type Mesh, type Texture } from 'three'
-import { useCyberspace } from '../store/useCyberspace'
+import { ownStand, useCyberspace, type CyberspaceState } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import { WORLD_FONT } from '../lib/font'
 import { ADD_NO_BLOOM, FACE_AXES, wallGeometry } from './ChunkWall'
 import { drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
+import { ownDrivenView } from './avatarInView'
 import { HX_PATCH_RADIUS, HX_PATCH_SOFT_FROM, LABEL_CLEAR_ANGLE, LABEL_FADE_TO, aimOnPlane, hxColour, makeHxFaces, nearHxFaces } from '../lib/hxWall'
 import type { Position, ViewAxes } from '../lib/space'
 
@@ -328,6 +334,15 @@ export function makeHxMaterial(): ShaderMaterial {
   })
 }
 
+/**
+ * Where the wall is drawn round, or null where it is not: where you stand, in WALK and in your own VIEW in the plane
+ * you stand in (scene/avatarInView.ts ownDrivenView, as your avatar is drawn there).
+ */
+export function hxWallStand(s: CyberspaceState): Position | null {
+  if (s.walking) return s.cursor
+  return ownDrivenView(s) && s.anchorPlane === s.headPlane ? ownStand(s) : null
+}
+
 /** The colour last written for each height, so a frame never parses a colour. */
 const colourOf = new Map<number, string>()
 function colourFor(height: number): string {
@@ -361,8 +376,8 @@ export function HxWall({ axes }: { axes: ViewAxes }): JSX.Element {
     if (!m) return
     const k = keep
     const cs = useCyberspace.getState()
-    if (!cs.walking || !useLayers.getState().hxWalls) { m.visible = false; k.placed = false; return }
-    const at = cs.cursor
+    const at = useLayers.getState().hxWalls ? hxWallStand(cs) : null
+    if (!at) { m.visible = false; k.placed = false; return }
     if (at !== k.cursor) {
       k.cursor = at
       const o = k.origin

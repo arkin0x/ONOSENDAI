@@ -1,6 +1,6 @@
 /**
  * refuelSound.test.ts: the sound of a Glowcore going into the tank (lib/ships/sound/ratchet.ts, shipVoice.ts refuel,
- * shipSound.ts): a hand's ratchet at the tap, a little different each time, and the lock only once the core is in, from
+ * shipSound.ts): the mechanism at the tap, steel and never a note, a little different each time, and the lock only once the core is in, from
  * the voice that began it and never long after; the last one's steam let go when another starts; nothing with the sound
  * off, nobody seated or the clock held; nothing left after it or after stop(). How it
  * sounds is measured by scripts/ship-refuel-sound.mjs, not here.
@@ -14,7 +14,7 @@ vi.mock('../../../audioWake', () => ({ wakeAudio: () => undefined }))
 
 import { coreIn } from '../coreIn'
 import { FIRST_SHIP_VOICE } from '../firstShipVoice'
-import { lockSamples, ratchetTimes, teethSamples } from '../ratchet'
+import { lockSamples, motionOf, motionSamples, type Mechanism } from '../ratchet'
 import { SAILFIN_VOICE } from '../sailfinVoice'
 import { makeShipSound } from '../shipSound'
 import { LOCK_LATE, buildShipVoice, type ShipVoiceDef, type VoiceInput } from '../shipVoice'
@@ -25,41 +25,61 @@ import { forgetSfxSwitch, setSfxOn } from '../../../../store/sfxSwitch'
 const rest: VoiceInput = { speed: 0, asked: 0, burn: 0, turn: 0, strain: 0, strafe: 0, lift: 0 }
 const chance = (seed: number) => () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 }
 
-describe('the ratchet', () => {
-  it('is three or four teeth, each closer than the last and never evenly, then the lock', () => {
-    const counts = new Set<number>(), locks = new Set<number>()
-    for (let seed = 1; seed <= 200; seed++) {
-      const { teeth, lock } = ratchetTimes(chance(seed * 7919))
-      counts.add(teeth.length); locks.add(lock)
-      const gaps = teeth.slice(1).map((t, i) => t - teeth[i])
-      for (let i = 1; i < gaps.length; i++) expect(gaps[i]).toBeLessThan(gaps[i - 1] * 0.9)
-      // Every tooth is heard as one of its own, and the first answers the finger.
-      expect(Math.min(...gaps)).toBeGreaterThan(0.04)
-      expect(teeth[0]).toBeLessThan(0.01)
-      expect(lock - teeth[teeth.length - 1]).toBeGreaterThan(0.04)
-      expect(lock).toBeGreaterThan(0.2); expect(lock).toBeLessThan(0.42)
+describe('the metal', () => {
+  const KINDS: Mechanism[] = ['strap']
+  /** How loud `y` is at `hz` in the `seconds` from `at`, in dB. */
+  const at = (y: Float32Array, rate: number, from: number, seconds: number, hz: number): number => {
+    const n = Math.round(seconds * rate), a = Math.round(from * rate)
+    let c = 0, s = 0
+    for (let i = 0; i < n && a + i < y.length; i++) { const v = y[a + i] * (0.5 - 0.5 * Math.cos((2 * Math.PI * (i + 0.5)) / n)), p = (2 * Math.PI * hz * i) / rate; c += v * Math.cos(p); s += v * Math.sin(p) }
+    return 10 * Math.log10((c * c + s * s) / (n * n) + 1e-14)
+  }
+  const scan = (y: Float32Array, rate: number, from: number, seconds: number, lo: number, hi: number, step: number): number[] => { const out: number[] = []; for (let hz = lo; hz < hi; hz *= step) out.push(at(y, rate, from, seconds, hz)); return out }
+
+  it('answers the finger, and locks when it always did, whatever the chance', () => {
+    for (const kind of KINDS) for (let seed = 1; seed <= 300; seed++) {
+      const m = motionOf(kind, chance(seed * 7919))
+      expect(m.clicks[0].at).toBeLessThan(0.01)
+      expect(m.lock).toBeGreaterThan(0.25); expect(m.lock).toBeLessThan(0.43)
+      expect(m.lock - m.clicks[m.clicks.length - 1].at).toBeGreaterThan(0.09)
     }
-    expect([...counts].sort()).toEqual([3, 4])
-    expect(locks.size).toBe(200)
   })
-  it('begins and ends at nothing, the lock louder than any tooth, on any sample rate', () => {
-    for (const rate of [8000, 44100, 48000, 96000]) {
-      const teeth = teethSamples(rate, ratchetTimes(chance(5)), chance(5)), lock = lockSamples(rate, chance(5))
-      // Its loudest hundredth of a second: one sample's height is chance.
-      const most = (y: Float32Array): number => { const n = Math.round(rate / 100); let m = 0; for (let i = 0; i + n <= y.length; i += n >> 2) m = Math.max(m, Math.sqrt(y.subarray(i, i + n).reduce((e, v) => e + v * v, 0) / n)); return m }
-      for (const y of [teeth, lock]) {
+  it('the strap slows as it tightens', () => {
+    for (let seed = 1; seed <= 300; seed++) {
+      const m = motionOf('strap', chance(seed * 7919)), gaps = m.clicks.slice(1).map((c, i) => c.at - m.clicks[i].at)
+      expect(gaps[1]).toBeGreaterThan(gaps[0]); expect(gaps[2]).toBeGreaterThan(gaps[1])
+    }
+  })
+  it('begins and ends at nothing and is all numbers, on any sample rate', () => {
+    for (const kind of KINDS) for (const rate of [8000, 44100, 96000]) {
+      const m = motionOf(kind, chance(5))
+      for (const y of [motionSamples(rate, m, chance(5)), lockSamples(rate, m, chance(5))]) {
         expect(y.every((v) => Number.isFinite(v))).toBe(true)
         expect(y[0]).toBe(0)
-        expect(Math.abs(y[y.length - 1])).toBeLessThan(1e-4)
+        expect(Math.abs(y[y.length - 1])).toBeLessThan(0.01)
       }
-      expect(most(lock)).toBeGreaterThan(most(teeth) * 1.2)
     }
   })
+  it("rings no note (owner, 2026-12-22: \"it sounds like a xylophone\"): every click is 30 dB down in 60 ms, and nothing in it stands out as a pitch does", () => {
+    const rate = 24000
+    // What the measure says of a struck note, for scale.
+    const note = Float32Array.from({ length: 0.08 * rate }, (_, i) => Math.sin((2 * Math.PI * 1130 * i) / rate) * Math.exp(-i / rate / 0.016))
+    const stands = (y: Float32Array): number => { const s = scan(y, rate, 0, 0.05, 700, 5000, 1.015), top = Math.max(...s); return top - [...s].sort((a, b) => a - b)[s.length >> 1] }
+    expect(stands(note)).toBeGreaterThan(40)
+    for (const kind of KINDS) for (const seed of [3, 11, 29]) {
+      const m = motionOf(kind, chance(seed))
+      const clicks = m.clicks.map((c, i) => motionSamples(rate, { ...m, clicks: [{ ...c, at: 0 }], drags: [], lock: 0.2 }, chance(seed + i)))
+      for (const y of [...clicks, lockSamples(rate, m, chance(seed))]) {
+        expect(stands(y)).toBeLessThan(28)
+        expect(Math.max(...scan(y, rate, 0.06, 0.02, 90, 5000, 1.03))).toBeLessThan(Math.max(...scan(y, rate, 0, 0.02, 90, 5000, 1.03)) - 30)
+      }
+    }
+  }, 20_000)
 })
 
 describe('a refuel in the voice', () => {
   const make = (def: ShipVoiceDef = SAILFIN_VOICE) => { const ac = fakeContext(); const v = buildShipVoice(ac as unknown as BaseAudioContext, def, ac.destination as AudioNode); return { ac, v } }
-  /** The metal of each refuel, in turn: its teeth, then its lock. */
+  /** The metal of each refuel, in turn: the mechanism, then the lock. */
   const metals = (ac: FakeContext): FakeNode[] => ac.made.filter((n) => n.kind === 'source' && n.loop === false)
   const over = (ac: FakeContext, from: number): void => { for (const n of ac.made.slice(from)) n.onended?.() }
 
@@ -77,7 +97,7 @@ describe('a refuel in the voice', () => {
     core.seated(); core.seated(); core.failed()
     expect(metals(ac).length).toBe(2)
     const at = (metals(ac)[1].start as ReturnType<typeof vi.fn>).mock.calls[0][0] as number
-    expect(at).toBeGreaterThan(tap + 0.2); expect(at).toBeLessThan(tap + 0.42)
+    expect(at).toBeGreaterThan(tap + 0.25); expect(at).toBeLessThan(tap + 0.43)
     expect(ac.made.length - from).toBeLessThanOrEqual(24)
     over(ac, from)
     expect(v.nodeCount()).toBe(graph)
@@ -217,6 +237,27 @@ describe('a refuel in the app', () => {
       expect(heard()).toBe(i + 1)
     })
     s.dispose()
+  })
+  it('a hidden tab: none at the tap, no lock for one under way, and the whole voice it sounds through is shut; shown again, the next one sounds', () => {
+    const page = { visibilityState: 'visible', heard: new Set<() => void>(), addEventListener(_k: string, f: () => void) { this.heard.add(f) }, removeEventListener(_k: string, f: () => void) { this.heard.delete(f) } }
+    vi.stubGlobal('document', page)
+    const show = (v: 'visible' | 'hidden'): void => { page.visibilityState = v; for (const f of [...page.heard]) f() }
+    try {
+      const s = makeShipSound(SAILFIN_VOICE)
+      s.enter(flying())
+      const core = coreIn.start!()!
+      expect(heard()).toBe(1)
+      show('hidden')
+      // The ship's sound is shut as one (the engine with it), and the refuel under way gets no lock.
+      expect((ac.made[0] as unknown as { gain: { target: number } }).gain.target).toBe(0)
+      core.seated()
+      expect(heard()).toBe(1)
+      expect(coreIn.start!()).toBeNull()
+      show('visible')
+      coreIn.start!()!.seated()
+      expect(heard()).toBe(3)
+      s.dispose()
+    } finally { vi.unstubAllGlobals() }
   })
   it('a sound that breaks never stops a refuel', () => {
     const s = makeShipSound(SAILFIN_VOICE)

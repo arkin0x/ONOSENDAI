@@ -21,6 +21,7 @@ import { Orbit, Undo2 } from 'lucide-react'
 import { formatDistance } from 'sno-core/scale'
 import { etaLabel, type PortalEta } from '../lib/portal'
 import { usePortals } from '../store/usePortals'
+import { useRideNow } from '../store/rideScreen'
 import { dropPortalPrefill, usePortalDraft } from '../store/portalDraft'
 import { useShards } from '../store/useShards'
 import { useTerrain } from '../store/useTerrain'
@@ -79,8 +80,10 @@ export function PortalChip(): JSX.Element | null {
   const entering = usePortals((s) => s.entering)
   const back = usePortals((s) => s.returnOffer)
   // Y acts only on a card you can see (hud/portalKey.ts enterPortalByKey).
-  usePortalCardDrawn(!entering && offer !== null)
-  if (entering) return null
+  // Mid-ride nothing moves you (store/rideScreen.ts): no portal offered, so no USE and no Y.
+  const riding = useRideNow()
+  usePortalCardDrawn(!entering && !riding && offer !== null)
+  if (entering || riding) return null
   if (offer) {
     return (
       <div className="hyperbar portalbar portalbar--offer" role="status">

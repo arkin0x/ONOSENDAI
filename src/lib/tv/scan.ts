@@ -36,9 +36,10 @@
 
 import type { NostrEvent } from '../events'
 import { keepsOver, lookupOf } from '../foundCache'
-import type { Hidden } from '../hidden'
+import { BagLeftOut, type Hidden } from '../hidden'
 import type { Position } from '../space'
 import type { RegionKeyOut } from '../../workers/region.worker'
+import { openInTurn, wantsAgain, type Turn } from '../placeRoom'
 
 /** The kinds of item TV draws and adds to your finds. */
 export const TV_ITEM_TYPES: ReadonlyArray<Hidden['type']> = ['shard', 'key', 'chest']
@@ -113,8 +114,10 @@ export interface ScanDeps {
   derive: (at: Position, heights: number[]) => Promise<RegionKeyOut[]>
   /** The bags under these lookup ids, from the relays. */
   query: (ids: string[]) => Promise<NostrEvent[]>
-  /** Open a bag with a key: every item in it, and what its references resolved to. */
-  open: (bag: NostrEvent, key: ScanKey) => Promise<{ items: Hidden[]; refs: Record<string, NostrEvent> }>
+  /** Open a bag with a key: every item in it, what its references resolved to, and whether something was left out (lib/placeRoom.ts). */
+  open: (bag: NostrEvent, key: ScanKey, turn?: Turn) => Promise<{ items: Hidden[]; refs: Record<string, NostrEvent>; partly?: boolean }>
+  /** Whether a region that left something out is worth asking about again now: wantsAgain. */
+  again?: (lookupId: string) => boolean
   /** The most lookup ids in one relay question. */
   batch: number
   /** The most regions remembered; past it the oldest go, with their bags, and are asked about again if TV comes back. */
@@ -142,6 +145,8 @@ export class TvScanner {
   private readonly deriving = new Set<string>()
   /** Lookup ids asked about, or being asked. */
   private readonly asked = new Set<string>()
+  /** The regions with a bag left out, or opened in part, for want of room: asked about again when a shot stands there and there may be some. */
+  private readonly short = new Set<string>()
   private readonly bags = new Map<string, OpenedBag[]>()
   /** How many questions have come back with something to show: a change in it is something new to look at. */
   version = 0
@@ -185,7 +190,10 @@ export class TvScanner {
     for (const { position: p } of places) {
       for (const h of heights) {
         const key = this.cells.get(cellOf(p, h))
-        if (key && !this.asked.has(key.lookupId)) fresh.set(key.lookupId, key)
+        if (!key) continue
+        // Left out, or opened in part, when a shot last stood here, and there may be room for it now.
+        if (this.short.has(key.lookupId) && (this.deps.again ?? wantsAgain)(key.lookupId)) this.asked.delete(key.lookupId)
+        if (!this.asked.has(key.lookupId)) fresh.set(key.lookupId, key)
       }
     }
     await this.askAbout(fresh)
@@ -214,16 +222,23 @@ export class TvScanner {
       }
       for (const id of chunk) this.failures.delete(id)
       let opened = false
-      for (const bag of newestPerAddress(events)) {
+      const bags = newestPerAddress(events).flatMap((bag) => {
         const id = lookupOf(bag)
         const key = id ? fresh.get(id) : undefined
-        if (!key) continue
-        let all: Hidden[]
-        let refs: Record<string, NostrEvent>
-        try { ({ items: all, refs } = await this.deps.open(bag, key)) } catch { continue }
+        return key ? [{ bag, key }] : []
+      })
+      const out = new Set<string>()
+      const read = await openInTurn(bags, ({ bag, key }) => ({ author: bag.pubkey, height: key.height, origin: { at: key.base, plane: key.plane } }), ({ bag, key }, turn) => this.deps.open(bag, key, turn).catch((err: unknown) => { if (err instanceof BagLeftOut) out.add(bag.id); return null }))
+      for (const id of chunk) this.short.delete(id)
+      for (const [i, { bag, key }] of bags.entries()) {
+        const got = read[i]
+        if (got ? got.partly : out.has(bag.id)) this.short.add(key.lookupId)
+        if (!got) continue
+        const { items: all, refs } = got
         const items = all.filter(tvShows)
         if (items.length === 0) continue
-        this.bags.set(key.lookupId, [...(this.bags.get(key.lookupId) ?? []), { key, bag, items, whole: items.length === all.length, refs }])
+        const others = (this.bags.get(key.lookupId) ?? []).filter((o) => o.bag.pubkey !== bag.pubkey)
+        this.bags.set(key.lookupId, [...others, { key, bag, items, whole: !got.partly && items.length === all.length, refs }])
         opened = true
       }
       if (opened) this.version++
@@ -264,6 +279,7 @@ export class TvScanner {
       this.cells.delete(cell)
       this.deriving.delete(cell)
       this.asked.delete(key.lookupId)
+      this.short.delete(key.lookupId)
       this.failures.delete(key.lookupId)
       this.bags.delete(key.lookupId)
     }

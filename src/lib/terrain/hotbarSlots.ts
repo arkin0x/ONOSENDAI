@@ -20,8 +20,9 @@
  * Pure functions; the store (store/useTerrain.ts) calls them.
  */
 
-import { AURORA_ID, COMPILER_ID, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, isCompiler, isPod, isQuarry, isShip, ownsPod, ownsShipItem, type Inventory } from './terrainDb'
+import { AURORA_ID, COMPILER_ID, HOTBAR_SLOTS, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, aurorasHeld, isAurora, isCompiler, isPod, isQuarry, isShip, ownsPod, ownsShipItem, type Inventory } from './terrainDb'
 import { flareBlockOfSlot, isFlareSlot } from '../flare/flareItem'
+import { VOIDSIREN_ID, isVoidsiren, voidsirenLent, withoutVoidsiren } from '../voidsiren/item'
 import { flaresHeld } from '../flare/flareGrant'
 
 /**
@@ -144,16 +145,17 @@ export function slotOf(inv: Pick<Inventory, 'hotbar' | 'held'>, e: Pick<HeldEntr
  * with something else, and the tool put back in any slot from the bag.
  */
 export function isTool(id: number): boolean {
-  return isCompiler(id) || isQuarry(id) || isFlareSlot(id) || isPod(id) || isAurora(id) || isShip(id)
+  return isCompiler(id) || isQuarry(id) || isFlareSlot(id) || isPod(id) || isAurora(id) || isShip(id) || isVoidsiren(id)
 }
 
 /** Whether this inventory owns the tool `id`: the Compiler once made (or granted), the charges once any were compiled. */
-export function ownsTool(inv: Pick<Inventory, 'compiler' | 'charges' | 'flares' | 'pod'> & Partial<Pick<Inventory, 'auroras' | 'ships'>>, id: number): boolean {
+export function ownsTool(inv: Pick<Inventory, 'compiler' | 'charges' | 'flares' | 'pod'> & Partial<Pick<Inventory, 'auroras' | 'ships' | 'voidsiren' | 'chargesPlus'>>, id: number): boolean {
   if (isShip(id)) return ownsShipItem(inv, id)
   if (isFlareSlot(id)) return flaresHeld(inv, flareBlockOfSlot(id)) > 0
   if (isPod(id)) return ownsPod(inv)
+  if (isVoidsiren(id)) return inv.voidsiren === 'made' || voidsirenLent()
   if (isAurora(id)) return aurorasHeld(inv) > 0
-  return isCompiler(id) ? inv.compiler === 'made' || inv.compiler === 'granted' : isQuarry(id) ? inv.charges !== undefined : false
+  return isCompiler(id) ? inv.compiler === 'made' || inv.compiler === 'granted' : isQuarry(id) ? (id === QUARRY_PLUS_ID ? inv.chargesPlus : inv.charges) !== undefined : false
 }
 
 /**
@@ -163,11 +165,13 @@ export function ownsTool(inv: Pick<Inventory, 'compiler' | 'charges' | 'flares' 
  * bar on reading, so no block or typed thing ever leaves it here. A tool the inventory owns but the list does not hold
  * was taken off the bar by hand: it stays yours, off the bar, until it is equipped again from the bag.
  */
-export function keptTools(raw: readonly unknown[], owns: { compiler: boolean; charges: boolean; flare?: (block: number) => boolean; pod?: boolean; aurora?: boolean; ship?: (id: number) => boolean }): number[] {
+export function keptTools(raw: readonly unknown[], owns: { compiler: boolean; charges: boolean; chargesPlus?: boolean; flare?: (block: number) => boolean; pod?: boolean; aurora?: boolean; ship?: (id: number) => boolean; voidsiren?: boolean }): number[] {
   let compiler = false
   let charges = false
+  let chargesPlus = false
   let pod = false
   let aurora = false
+  let voidsiren = false
   const flares = new Set<number>()
   const ships = new Set<number>()
   return new Array<number>(HOTBAR_SLOTS).fill(0).map((_, i) => {
@@ -186,8 +190,10 @@ export function keptTools(raw: readonly unknown[], owns: { compiler: boolean; ch
     }
     if (id === COMPILER_ID && owns.compiler && !compiler) { compiler = true; return id }
     if (id === QUARRY_ID && owns.charges && !charges) { charges = true; return id }
+    if (id === QUARRY_PLUS_ID && owns.chargesPlus && !chargesPlus) { chargesPlus = true; return id }
     if (id === POD_ID && owns.pod && !pod) { pod = true; return id }
     if (id === AURORA_ID && owns.aurora && !aurora) { aurora = true; return id }
+    if (id === VOIDSIREN_ID && owns.voidsiren && !voidsiren) { voidsiren = true; return id }
     return Number.isInteger(id) && (id as number) > 0 && (id as number) < 256 ? id as number : 0
   })
 }
@@ -281,6 +287,8 @@ export function withHeld(inv: Inventory, e: HeldEntry, at: number = inv.slot): I
  */
 export function emptiedSlot(inv: Inventory, i: number): Inventory {
   if (i < 0 || i >= HOTBAR_SLOTS) return inv
+  // A lent Voidsiren put away: what its slot held is back in it.
+  if (isVoidsiren(inv.hotbar[i]) && inv.voidsiren !== 'made') return withoutVoidsiren(inv)
   if (inv.hotbar[i]) return { ...inv, hotbar: inv.hotbar.map((h, j) => (j === i ? 0 : h)) }
   if (!inv.held?.[i]) return inv
   const held = [...inv.held]
@@ -353,4 +361,9 @@ export function shiftWithHeld(inv: Inventory, shift: (inv: Inventory) => Invento
     return id
   })
   return settle({ ...out, hotbar }, held)
+}
+
+/** The shard a slot points at, by id, from the workshop's state; null when it is gone. */
+export function heldShard<T extends { id: string }>(w: { shards: readonly T[] }, id: string): T | null {
+  return w.shards.find((x) => x.id === id) ?? null
 }

@@ -1,8 +1,8 @@
 /**
  * skiff-look-shots.mjs: the black-metal Skiff alone (scripts/skiff-look.entry.ts), no app round it: every side of the
  * ship, its fire at rest, cruising and on the afterburner, the simple look for a weak phone, the light ship for other
- * people's, the cockpit and its display at a phone's and a desktop's shape, and the hotbar picture (icon.png, 192 by
- * 192, clear behind: the file kept at src/lib/ships/skiff/skiff.png).
+ * people's, the cockpit and its display at a phone's and a desktop's shape, and the old hotbar picture (icon.png, 192 by
+ * 192, clear behind; the one the app uses is now made by scripts/ship-icon.mjs).
  *
  * Nothing is fetched but this machine's dev server, and no socket is opened.
  *
@@ -31,8 +31,6 @@ const JOBS = [
     [`once-${ship}phone-simple`, P, `view=pit&head=0.8&once=1&simple=1${ask}`],
   ]),
   ['icon', '192x192', 'view=icon'], ['icon-48', '48x48', 'view=icon'],
-  // Other people's ships, near and far, at phone size and wide; and the same with faults put in by hand.
-  ['fleet-phone', P, 'view=fleet&count=1'], ['fleet-desktop', W, 'view=fleet'], ['fleet-sailfin-phone', P, 'view=fleet&count=1&ship=sailfin'], ['fleet-sailfin-desktop', W, 'view=fleet&ship=sailfin'], ['fleet-sailfin-fade-phone', P, 'view=fleet&wall=1&ship=sailfin'], ['fleet-fade-phone', P, 'view=fleet&wall=1'], ['fleet-fade-desktop', W, 'view=fleet&wall=1'],
   // The fault checks (src/lib/ships/skiff/sound.ts): a texel that is not a number is put into every pixel of the ship
   // by hand. sound-*: as the ship is, none may leave it. fault-kept: the ship's guard holds it. fault-seen: with the
   // guard taken away the check does see them. fault-bloom: and then the world's bloom still refuses to spread them;
@@ -77,7 +75,7 @@ for (const [name, size, query] of JOBS) {
     counts[name] = stats
     const must = (ok, what) => { if (!ok) { bad++; console.log(`[${name}] FAIL ${what}: ${JSON.stringify({ unsound: stats.unsound, black: stats.black })}`) } }
     if (stats.font === false) { bad++; console.log(`[${name}] FAIL the display's font did not load`) }
-    if (/^sound-|^fault-kept$|^fleet-(sailfin-)?phone$/.test(name)) must(stats.unsound === 0, 'the ship left texels that are not numbers')
+    if (/^sound-|^fault-kept$/.test(name)) must(stats.unsound === 0, 'the ship left texels that are not numbers')
     if (name.startsWith('once-') && !(stats.once === 1 && stats.differ === 0 && stats.lit > 2000)) { bad++; console.log(`[${name}] FAIL the hull drawn depth first is not the same picture`) }
     if (name === 'fault-seen') must(stats.unsound > 500, 'the check did not see the fault put in by hand')
     if (name === 'fault-bloom' && counts['fault-seen']) must(stats.black <= counts['fault-seen'].unsound * 1.25 + 200, 'the bloom spread what is not a number')

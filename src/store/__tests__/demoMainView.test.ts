@@ -80,7 +80,7 @@ import { useHyperspace } from '../useHyperspace'
 import { useTutorial } from '../useTutorial'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { currentPadMode } from '../padMode'
-import { customModesApply, effectiveModes, MAIN_VIEW_MODES } from '../modeOrder'
+import { useTeachingList, customModesApply, effectiveModes, MAIN_VIEW_MODES } from '../modeOrder'
 import { hopInProgress, watchMainOrView } from '../mainOrView'
 import { mainReachable, pressView } from '../viewToggle'
 import { HOP_HOLD_MS, hopRefusal, resetHopHold, startHopHold, useHopHold } from '../hopHold'
@@ -140,7 +140,7 @@ beforeEach(async () => {
   tourHeads.read = async () => null
   // MAIN closing as useTerrain `exit` closes it, at once: TERRAIN off, the walk ended (its own exit).
   useTerrain.setState({ exit: async () => { useTerrain.setState({ active: false }); useWalk.getState().exit() } })
-  useNewcomer.setState({ record: { seen: [] } })
+  useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false })
   useTutorial.setState({ active: false })
   if (useDemo.getState().active) useDemo.getState().exit()
   S().cancel()
@@ -196,7 +196,7 @@ describe('/demo off the teaching list', () => {
   })
 
   it('a newcomer-view player is on MAIN and VIEW too while the tour runs, and back on the newcomer view after', () => {
-    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }); useTeachingList.setState({ on: true })
     expect(customModesApply()).toBe(false)
     useDemo.getState().start('walk')
     expect(customModesApply()).toBe(true)
@@ -209,7 +209,7 @@ describe('/demo off the teaching list', () => {
     useDemo.getState().exit()
     expect(customModesApply()).toBe(false)
     expect(currentPadMode()).toBe('hop') // the newcomer view's own pad, as before the tour
-    useNewcomer.setState({ record: { seen: [] } })
+    useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false })
   })
 })
 

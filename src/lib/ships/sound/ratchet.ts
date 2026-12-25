@@ -1,86 +1,97 @@
 /**
- * ratchet.ts - the metal of a refuel (shipVoice.ts refuel): the teeth of a ratchet, and the lock they end in, as samples:
- * apart, since the teeth sound at the tap and the lock when the core is really in. Struck metal is a handful of tones that are not in tune with one another, each dying at its own rate, so that is what
- * is written here: a few hundred thousand additions, once a tap, rather than sixty nodes.
+ * ratchet.ts - the metal of a refuel (shipVoice.ts refuel), as samples: the mechanism that draws the core in, from the
+ * tap, and the lock it ends in, apart, since the lock sounds only when the core is really in.
+ *
+ * Steel, never a tune (owner, 2026-12-22, of the first one: "it doesn't sound mechanical, it sounds like a xylophone").
+ * A click is a few thousandths of a second of hard noise, the pawl chattering as it lands, and what it lands on: heavy
+ * parts so damped that they thud and do not ring. Their notes are drawn afresh for every click, none lasts past 60 ms,
+ * and nothing climbs: the effort is in the rhythm and the weight.
  */
 
-/** When each tooth falls, and the soonest the core seats, seconds from the tap. */
-export interface Ratchet { teeth: readonly number[]; lock: number }
+/** Which mechanism: a cargo strap's ratchet (take 1 of three tried, 2026-12-22; the other two are not in the app). */
+export type Mechanism = 'strap'
 
-/** A hand's ratchet: three or four teeth, each closer than the last, no two taps alike. */
-export function ratchetTimes(rand: () => number): Ratchet {
-  const count = rand() < 0.5 ? 3 : 4
-  let gap = (count === 3 ? 0.122 : 0.1) * (0.94 + 0.12 * rand()), at = 0.004
-  const teeth = [at]
-  for (let i = 1; i < count; i++) {
-    at += gap; teeth.push(at)
-    // Always closer than the last, never by the same share.
-    gap *= 0.72 + 0.16 * rand()
+/** One piece landing on another. */
+interface Click { at: number; /** How hard, 1 for a full click. */ level: number; /** The parts it lands on, Hz, lowest and highest. */ parts: readonly [number, number]; /** Seconds the lowest takes to fall to a third. */ fall: number; /** How much is the hard edge and how much the body. */ edge: number; body: number }
+/** One piece dragged over another, louder toward its end, or a push of oil when it is `low`. */
+interface Drag { from: number; to: number; level: number; low?: boolean }
+export interface Motion { clicks: readonly Click[]; drags: readonly Drag[]; /** The soonest the core seats, seconds from the tap. */ lock: number; /** The lock itself, from the moment the core seats. */ seat: Click }
+
+/** What one tap sets going: every time and weight a little different, `rand` from 0 to 1. */
+export function motionOf(_kind: Mechanism, rand: () => number): Motion {
+  const near = (v: number, by = 0.08): number => v * (1 - by + 2 * by * rand())
+  // Four heavy teeth, slower and harder as the strap tightens, the pawl dragging up each.
+  const a = 0.003, b = a + near(0.07), c = b + near(0.09), d = c + near(0.115), lock = d + near(0.108, 0.05)
+  const click = (at: number, level: number): Click => ({ at, level: near(level), parts: [near(130), near(620)], fall: near(0.0085), edge: near(0.92, 0.15), body: near(1, 0.12) })
+  return {
+    clicks: [click(a, 0.72), click(b, 0.8), click(c, 0.92), click(d, 1.05)],
+    drags: [[a, b], [b, c], [c, d], [d, lock]].map(([from, to]) => ({ from: from + 0.026, to: to - 0.002, level: near(0.15, 0.2) })),
+    lock, seat: { at: 0, level: 1, parts: [72, 540], fall: 0.0125, edge: 0.8, body: 1.1 },
   }
-  return { teeth, lock: at + Math.max(0.05, gap) }
 }
 
-/** Seconds of metal after the last tooth, and after the lock. */
-const TOOTH_RING = 0.16, LOCK_RING = 0.42
+/** A click dies in well under this, seconds: nothing of it is made past it. */
+const CLICK = 0.085
 
-interface Metal { tone: (at: number, note: number, level: number, fall: number, rise?: number) => void; strike: (at: number, level: number, fall: number, edge: number) => void; near: (v: number, by: number) => number; done: () => Float32Array<ArrayBuffer> }
-
-/** `seconds` of silence to strike metal in, `rate` samples a second, every note of it times `pitch`. */
-function metal(seconds: number, rate: number, rand: () => number, pitch: number): Metal {
-  const y = new Float32Array(new ArrayBuffer(Math.ceil(seconds * rate) * 4))
-  /** One tone of a struck piece: `hz`, `level`, and the seconds it takes to fall to a third. */
-  const tone = (at: number, note: number, level: number, fall: number, rise = 0.0004): void => {
-    const hz = note * pitch
-    if (hz > rate * 0.45) return
-    const from = Math.floor(at * rate), n = Math.min(y.length - from, Math.ceil(fall * 7 * rate))
-    const turn = 2 * Math.cos((2 * Math.PI * hz) / rate), k = Math.exp(-1 / (fall * rate)), r = Math.exp(-1 / (rise * rate))
-    let a = 0, b = -Math.sin((2 * Math.PI * hz) / rate), env = level, up = 1
-    for (let i = 0; i < n; i++) { y[from + i] += a * env * (1 - up); const next = turn * a - b; b = a; a = next; env *= k; up *= r }
+function strike(y: Float32Array, rate: number, k: Click, rand: () => number): void {
+  const n = Math.ceil(CLICK * rate), hit = new Float32Array(n), body = new Float32Array(n)
+  /** A hard landing: noise that is there at once and gone in a thousandth of a second or so. */
+  const land = (at: number, level: number, fall: number): void => {
+    const from = Math.round(at * rate), g = Math.exp(-1 / (fall * rate))
+    for (let i = from, env = level; i < n && env > level * 0.001; i++, env *= g) hit[i] += (rand() * 2 - 1) * env
   }
-  /** Metal on metal, before it rings: a few thousandths of a second of noise, its low end taken out by `edge` (0 to 1). */
-  const strike = (at: number, level: number, fall: number, edge: number): void => {
-    const from = Math.floor(at * rate), n = Math.min(y.length - from, Math.ceil(fall * 7 * rate)), k = Math.exp(-1 / (fall * rate))
-    let env = level, last = 0
-    for (let i = 0; i < n; i++) { const w = rand() * 2 - 1; y[from + i] += (w - edge * last) * env * Math.min(1, i / 8); last = w; env *= k }
+  // It lands, chatters, and settles: the small second tick.
+  land(0.0002, 1, 0.0011)
+  land(0.0016 + 0.0016 * rand(), 0.35 + 0.25 * rand(), 0.0007)
+  land(0.0042 + 0.0026 * rand(), 0.15 + 0.2 * rand(), 0.0006)
+  land(0.011 + 0.009 * rand(), 0.24 + 0.16 * rand(), 0.0008)
+  // What it lands on: seven parts, each shaken by the same landing, no two in tune and no click like the last.
+  const [lo, hi] = k.parts, PARTS = 7
+  for (let p = 0; p < PARTS; p++) {
+    const hz = lo * (hi / lo) ** ((p + 0.15 + 0.7 * rand()) / PARTS), fall = Math.max(0.0022, k.fall * (lo / hz) ** 0.45)
+    const r = Math.exp(-1 / (fall * rate)), a = 2 * r * Math.cos((2 * Math.PI * hz) / rate), b = -r * r
+    const g = (0.7 + 0.6 * rand()) * (rand() < 0.5 ? -1 : 1) * (lo / hz) ** 0.35 * Math.sin((2 * Math.PI * hz) / rate)
+    for (let i = 0, u = 0, v = 0; i < n; i++) { const w = g * hit[i] + a * u + b * v; v = u; u = w; body[i] += w }
   }
-  const near = (v: number, by: number): number => v * (1 - by + 2 * by * rand())
-  /** Nothing left at the end, whatever was struck. */
-  const done = (): Float32Array<ArrayBuffer> => { const end = Math.floor(0.02 * rate); for (let i = 0; i < end; i++) y[y.length - 1 - i] *= i / end; return y }
-  return { tone, strike, near, done }
+  // Each to its own height, so a click is as loud as it is asked to be whatever the noise happened to do.
+  const top = (x: Float32Array): number => { let m = 1e-9; for (const v of x) m = Math.max(m, Math.abs(v)); return m }
+  const from = Math.round(k.at * rate), close = Math.round(0.02 * rate)
+  const cut = Math.exp((-2 * Math.PI * 1700) / rate)
+  let low = 0
+  for (let i = 0; i < n; i++) { low = hit[i] + (low - hit[i]) * cut; hit[i] -= low }
+  const e = (k.level * k.edge) / top(hit), t = (k.level * k.body) / top(body)
+  for (let i = 0; i < n && from + i < y.length; i++) y[from + i] += (e * hit[i] + t * body[i]) * Math.min(1, (n - i) / close)
 }
 
-/** The teeth, from the tap. */
-export function teethSamples(rate: number, { teeth }: Ratchet, rand: () => number, pitch = 1): Float32Array<ArrayBuffer> {
-  const { tone, strike, near, done } = metal(teeth[teeth.length - 1] + TOOTH_RING, rate, rand, pitch)
-  teeth.forEach((at, i) => {
-    // The pawl rides up the tooth, a scrape, then drops: the drop is the click. Each a little higher and firmer.
-    const up = Math.pow(1.085, i) * near(1, 0.012), firm = near(1.2 + 0.13 * i, 0.09)
-    if (i > 0) strike(at - near(0.016, 0.2), 0.05 * firm, 0.004, 0.8)
-    strike(at, 0.34 * firm, 0.0016, 0.55)
-    tone(at, 1130 * up, 0.3 * firm, near(0.016, 0.2))
-    tone(at, 1910 * up, 0.24 * firm, near(0.013, 0.2))
-    tone(at, 3240 * up, 0.17 * firm, near(0.01, 0.2))
-    tone(at, 5080 * up, 0.08 * firm, 0.006)
-    // The housing it is bolted to takes the knock.
-    tone(at, 318 * up, 0.24 * firm, 0.014)
-  })
-  return done()
+function drag(y: Float32Array, rate: number, d: Drag, rand: () => number): void {
+  const from = Math.round(d.from * rate), n = Math.round((d.to - d.from) * rate)
+  // Steel over steel is grains, not a hiss: it catches and lets go. Oil is smooth and low, with a little air in it.
+  const under = Math.exp((-2 * Math.PI * (d.low ? 60 : 1100)) / rate), over = Math.exp((-2 * Math.PI * (d.low ? 230 : 4200)) / rate)
+  const slip = Math.exp(-1 / (0.0011 * rate)), often = 420 / rate
+  let grain = 0, lowest = 0, smooth = 0, softer = 0
+  for (let i = 0; i < n && from + i < y.length; i++) {
+    const w = rand() * 2 - 1, u = i / n
+    if (d.low) grain = 1; else { grain *= slip; if (rand() < often) grain = Math.min(1.4, grain + 0.3 + 0.9 * rand()) }
+    lowest = w + (lowest - w) * under
+    smooth = w - lowest + (smooth - (w - lowest)) * over
+    softer = smooth + (softer - smooth) * over
+    const swell = (0.3 + 0.7 * u * u) * Math.min(1, u / 0.12) * Math.min(1, (1 - u) / 0.04)
+    y[from + i] += d.level * swell * grain * (d.low ? 7 * softer + 0.05 * w : 1.5 * smooth)
+  }
 }
 
-/** The lock, from the moment the core seats. */
-export function lockSamples(rate: number, rand: () => number, pitch = 1): Float32Array<ArrayBuffer> {
-  const { tone, strike, near, done } = metal(LOCK_RING, rate, rand, pitch)
-  // Two faces meeting a hair apart, the weight behind them, and heavy metal that is damped at once.
-  const m = near(1, 0.025)
-  strike(0, 0.5, 0.0024, 0.35)
-  strike(near(0.011, 0.2), 0.24, 0.003, 0.5)
-  tone(0, 82 * m, 0.44, 0.06, 0.002)
-  tone(0, 147 * m, 0.45, 0.05, 0.0012)
-  tone(0, 263 * m, 0.46, 0.042)
-  tone(0, 431 * m, 0.46, 0.036)
-  tone(0, 702 * m, 0.42, 0.03)
-  tone(0, 1187 * m, 0.3, 0.03)
-  tone(0.011, 1874 * m, 0.15, 0.034)
-  tone(0.011, 2790 * m, 0.08, 0.026)
-  return done()
+/** The mechanism, from the tap to where the lock takes over, `rate` samples a second. */
+export function motionSamples(rate: number, m: Motion, rand: () => number): Float32Array<ArrayBuffer> {
+  const y = new Float32Array(new ArrayBuffer(Math.ceil(Math.max(m.lock, m.clicks[m.clicks.length - 1].at + CLICK) * rate) * 4))
+  for (const d of m.drags) drag(y, rate, d, rand)
+  for (const k of m.clicks) strike(y, rate, k, rand)
+  return y
+}
+
+/** The lock, from the moment the core seats: the weight lands, and a hair later the catch behind it. */
+export function lockSamples(rate: number, m: Motion, rand: () => number): Float32Array<ArrayBuffer> {
+  const y = new Float32Array(new ArrayBuffer(Math.ceil(0.13 * rate) * 4))
+  strike(y, rate, m.seat, rand)
+  strike(y, rate, { ...m.seat, at: 0.019 + 0.008 * rand(), level: 0.3 * m.seat.level, parts: [m.seat.parts[0] * 2.4, m.seat.parts[1] * 1.6], edge: 0.9, body: 0.7, fall: 0.006 }, rand)
+  return y
 }

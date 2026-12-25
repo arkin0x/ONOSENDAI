@@ -7,6 +7,7 @@
  */
 
 import { provedHop } from '../fixtures/provedHop'
+import { spareMoves } from '../fixtures/spareMoves'
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -18,7 +19,7 @@ const quota = vi.hoisted(() => ({ chainChars: Infinity }))
 /** What the deploy's /version.json answers: a value, or nothing at all (offline). */
 const deploy = vi.hoisted(() => ({ answer: null as unknown }))
 /** What the relays answer a head confirmation: the events, or null when nobody counted. */
-const relays = vi.hoisted(() => ({ confirm: [] as unknown, asked: 0 }))
+const relays = vi.hoisted(() => ({ confirm: [] as unknown, asked: 0, answers: true }))
 vi.hoisted(() => {
   const m = new Map<string, string>()
   const storage: Storage = {
@@ -43,10 +44,10 @@ vi.mock('../../lib/chains', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/chains')>()
   return { ...actual, fetchChainEvents: vi.fn(async () => []), confirmChainEvents: vi.fn(async () => { relays.asked++; return relays.confirm }) }
 })
-/** What the relays were sent, by id: every publish is taken. */
+/** What the relays were sent, by id: every publish is taken, with no answer while `answers` is off. */
 vi.mock('../../lib/relay', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/relay')>()),
-  publish: (e: { id: string }) => { sent.push({ id: e.id }); return Promise.resolve({ ok: true as const }) },
+  publish: (e: { id: string }) => { sent.push(e); return relays.answers ? Promise.resolve({ ok: true as const }) : new Promise<never>(() => {}) },
   publishMany: (urls: string[]) => Promise.resolve({ ok: true as const, accepted: urls }),
 }))
 
@@ -199,6 +200,7 @@ beforeEach(() => {
   posted.length = 0
   sent.length = 0
   relays.confirm = []
+  relays.answers = true
   version.v = 2
   deploy.answer = { build: 'deployed', minChainEpoch: 2, chainStore: 2 }
   vi.stubGlobal('fetch', async (url: unknown) => {
@@ -480,6 +482,68 @@ describe('two tabs, one chain', () => {
     expect((posted[0] as { prevEventId: string }).prevEventId).toBe(moved)
   })
 
+  it('the other tab\'s move, met here before a relay had it, is shown as sent once a relay brings it', async () => {
+    const chain = chainOf(12)
+    await seedOldStores(chain)
+    await openTab()
+    const a = await openTab()
+    const b = await openTab()
+    const moved = await signMove(a)
+    await a.rows.chainRowsSettled()
+    await press(b)
+    expect(b.S().prevEventId).toBe(moved)
+    expect(b.S().published[moved]).toBe('queued')
+    b.S().adoptChain([a.S().events.find((e) => e.id === moved)!])
+    expect(b.S().published[moved]).toBe('ok')
+    // Only what the relay brought.
+    expect(b.S().published[chain[11].id]).toBe('queued')
+  })
+
+  it('asks nothing any more once the other tab\'s move, brought by a relay, is the one that goes on', async () => {
+    const chain = chainOf(12)
+    await seedOldStores(chain)
+    await openTab()
+    const a = await openTab()
+    const b = await openTab()
+    const moveA = await signMove(a)
+    await a.rows.chainRowsSettled()
+    const see = blindTheLook()
+    const moveB = await signMove(b, 'y')
+    see()
+    expect(b.S().prevEventId).toBe(moveB)
+    // The relay's copy is here before the store has said which of the two goes on.
+    b.S().adoptChain([a.S().events.find((e) => e.id === moveA)!])
+    expect(b.S().chainConflict?.kind).toBe('branch')
+    await vi.waitFor(() => expect(b.S().prevEventId).toBe(moveA), SOON)
+    expect(b.S().chainConflict).toBeNull()
+    expect(b.S().published[moveA]).toBe('ok')
+    b.store.useCyberspace.setState({ proof: { ...b.S().proof, status: 'idle', message: null } })
+    const next = await signMove(b)
+    await b.rows.chainRowsSettled()
+    expect((await rowsNow())!.events.map((e) => e.id)).toEqual([...chain.map((e) => e.id), moveA, next])
+  })
+
+  it('goes on asking while the relays have a move that is in neither tab', async () => {
+    const chain = chainOf(12)
+    await seedOldStores(chain)
+    await openTab()
+    const a = await openTab()
+    const b = await openTab()
+    const moveA = await signMove(a)
+    await a.rows.chainRowsSettled()
+    const see = blindTheLook()
+    await signMove(b, 'y')
+    see()
+    const elsewhere = finalizeEvent(hopTemplate({
+      createdAt: 1_100, genesisId: chain[0].id, previousId: chain[11].id,
+      prevCoordHex: positionHex(at(11), home.plane), to: { ...at(11), z: home.z + 1n }, plane: home.plane, proofHash: '0'.repeat(64), mn: '0'.repeat(16), mp: '00',
+    }), sk) as NostrEvent
+    b.S().adoptChain([elsewhere])
+    expect(b.S().chainConflict?.kind).toBe('branch')
+    await vi.waitFor(() => expect(b.S().prevEventId).toBe(moveA), SOON)
+    expect(b.S().chainConflict?.kind).toBe('branch')
+  })
+
   it('a tab with no chain record left to compare still moves: an identity\'s second tab, both before any action', async () => {
     const a = await openTab()
     const b = await openTab()
@@ -600,14 +664,14 @@ describe('when storage will not take it', () => {
     } finally { proto.put = real }
     expect(a.S().events.map((e) => e.id).slice(-2)).toEqual([m1, m2])
     expect(toast.getState().toast?.label).toBe('STORAGE FULL')
-    const tail = JSON.parse(localStorage.getItem(`onosendai:chain-unsaved:${pk}`)!) as NostrEvent[]
+    const tail = spareMoves(pk)
     expect(tail.map((e) => e.id)).toEqual([m1, m2])
     expect((await rowsNow())!.events).toHaveLength(6)
     // Room again: the next save carries everything that had not landed.
     const m3 = await signMove(a)
     await a.rows.chainRowsSettled()
     expect((await rowsNow())!.events.map((e) => e.id).slice(-3)).toEqual([m1, m2, m3])
-    expect(localStorage.getItem(`onosendai:chain-unsaved:${pk}`)).toBeNull()
+    expect(spareMoves(pk)).toEqual([])
   })
 
   it('a reload after a full disk brings back what never reached the rows, and writes it', async () => {
@@ -629,7 +693,7 @@ describe('when storage will not take it', () => {
     expect(b.S().prevEventId).toBe(m1)
     await b.rows.chainRowsSettled()
     expect((await rowsNow())!.events.map((e) => e.id)).toContain(m1)
-    expect(localStorage.getItem(`onosendai:chain-unsaved:${pk}`)).toBeNull()
+    expect(spareMoves(pk)).toEqual([])
   })
 
   it('a page closed with a write on its way: what had not landed is kept before it goes', async () => {
@@ -638,11 +702,11 @@ describe('when storage will not take it', () => {
     const a = await openTab()
     const m1 = await signMove(a)
     a.rows.flushRowsToTail()
-    const tail = JSON.parse(localStorage.getItem(`onosendai:chain-unsaved:${pk}`) ?? '[]') as NostrEvent[]
+    const tail = spareMoves(pk)
     expect(tail.map((e) => e.id)).toEqual([m1])
     await a.rows.chainRowsSettled()
     // The write did land after all: the key was only ever a spare, and is gone.
-    expect(localStorage.getItem(`onosendai:chain-unsaved:${pk}`)).toBeNull()
+    expect(spareMoves(pk)).toEqual([])
   })
 
   it('tail actions that no longer reassemble are set aside, never in the chain, and the chain stands', async () => {
@@ -679,7 +743,7 @@ describe('when storage will not take it', () => {
     expect(c.S().events.map((e) => e.id)).not.toContain(lost)
     expect(c.S().forkNotice).toBeNull()
     await vi.waitFor(async () => expect((await c.rows.rowsSetAside(pk)).flatMap((p) => p.events.map((e) => e.id))).toContain(lost), SOON)
-    expect(localStorage.getItem(`onosendai:chain-unsaved:${pk}`)).toBeNull()
+    await vi.waitFor(() => expect(spareMoves(pk)).toEqual([]), SOON)
   })
 
   it('rows that stay unreadable across reloads: unsent moves are kept, and come back in hand each time', async () => {
@@ -695,11 +759,11 @@ describe('when storage will not take it', () => {
     closeEventDb()
     const b = await openTab()
     const m1 = await signMove(b)
-    expect(JSON.parse(localStorage.getItem(`onosendai:chain-unsaved:${pk}`)!).map((e: NostrEvent) => e.id)).toContain(m1)
+    expect(spareMoves(pk).map((e) => e.id)).toContain(m1)
     const c = await openTab()
     expect(c.S().prevEventId).toBe(m1)
     const m2 = await signMove(c)
-    expect(JSON.parse(localStorage.getItem(`onosendai:chain-unsaved:${pk}`)!).map((e: NostrEvent) => e.id)).toEqual(expect.arrayContaining([m1, m2]))
+    expect(spareMoves(pk).map((e) => e.id)).toEqual(expect.arrayContaining([m1, m2]))
   })
 
   it('private mode, no IndexedDB at all: localStorage as ever, the chain whole in hand', async () => {
@@ -1131,7 +1195,7 @@ describe('a switched device whose rows fail', () => {
     const m = await signMove(b)
     expect(m).not.toBe(head)
     // It went nowhere over the frozen copy, and is kept until the rows are back.
-    expect(JSON.parse(localStorage.getItem(`onosendai:chain-unsaved:${pk}`)!).map((e: NostrEvent) => e.id)).toContain(m)
+    expect(spareMoves(pk).map((e) => e.id)).toContain(m)
   })
 
   it('no frozen copy and no relays: no new spawn over a chain nobody can see', async () => {
@@ -1223,7 +1287,7 @@ describe('WebKit', () => {
     await a.rows.chainRowsSettled()
     // Committed, and still in the key, because no relay has them.
     expect((await rowsNow())!.events.map((e) => e.id)).toContain(m2)
-    const tail = (): string[] => (JSON.parse(localStorage.getItem(`onosendai:chain-unsaved:${pk}`) ?? '[]') as NostrEvent[]).map((e) => e.id)
+    const tail = (): string[] => spareMoves(pk).map((e) => e.id)
     expect(tail()).toEqual(expect.arrayContaining([m1, m2]))
     // A relay takes the first: only the second stays.
     a.S().setPublishStatus(m1, 'ok')
@@ -1297,6 +1361,15 @@ describe('the probe decides before anything is written', () => {
  * on, with what resolves when it lets go.
  */
 async function holdTheDatabase(ms: number): Promise<{ released: Promise<void> }> {
+  const hold = await holdTheDatabaseUntil(ms)
+  return { released: hold.released }
+}
+
+/**
+ * The same, held until `letGo` or `ms` at most: for a test whose move must go out while its commit waits. A hold of a
+ * fixed time was passed on a loaded machine before the move was even signed, and the commit answered first.
+ */
+async function holdTheDatabaseUntil(ms = 10_000): Promise<{ released: Promise<void>; letGo: () => Promise<void> }> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open('onosendai:events')
     req.onsuccess = () => resolve(req.result)
@@ -1305,12 +1378,15 @@ async function holdTheDatabase(ms: number): Promise<{ released: Promise<void> }>
   return new Promise((on) => {
     const tx = db.transaction(['events'], 'readwrite')
     const os = tx.objectStore('events')
-    const until = Date.now() + ms
+    let until = Date.now() + ms
     const released = new Promise<void>((done) => { tx.oncomplete = () => { db.close(); done() } })
+    const letGo = (): Promise<void> => { until = 0; return released }
+    // A test that fails while it holds never leaves the hold to the next one.
+    putBack.push(() => { until = 0 })
     let first = true
     const spin = (): void => {
       os.get('nobody').onsuccess = () => {
-        if (first) { first = false; on({ released }) }
+        if (first) { first = false; on({ released, letGo }) }
         if (Date.now() < until) spin()
       }
     }
@@ -1333,7 +1409,7 @@ describe('after a lost commit (review of 2026-11-04, F1, F1b, F4)', () => {
     return mend
   }
 
-  async function race(opts: { live?: boolean; reads?: 'broken'; land?: number; busy?: number } = {}): Promise<{ a: Tab; b: Tab; moveA: string; moveB: string; chain: NostrEvent[]; mend: () => void }> {
+  async function race(opts: { live?: boolean; reads?: 'broken'; land?: number; busy?: boolean } = {}): Promise<{ a: Tab; b: Tab; moveA: string; moveB: string; chain: NostrEvent[]; mend: () => void }> {
     const chain = chainOf(12)
     // On the relays already when LIVE, so B's publisher has only B's move to send.
     await seedOldStores(chain, opts.live ? { published: chain.map((e) => e.id) } : {})
@@ -1349,10 +1425,13 @@ describe('after a lost commit (review of 2026-11-04, F1, F1b, F4)', () => {
     const mend = opts.reads === 'broken' ? breakReads() : () => {}
     if (opts.land !== undefined) b.rows.setRowsPatience({ land: opts.land })
     const see = blindTheLook()
-    const busy = opts.busy ? (await holdTheDatabase(opts.busy)).released : Promise.resolve()
+    // Busy: the commit is held until B's move has gone out, however long the signing takes.
+    const hold = opts.busy ? await holdTheDatabaseUntil() : null
     let moveB: string
     try { moveB = await signMove(b, 'y') } finally { see() }
-    await busy
+    if (hold) {
+      try { await vi.waitFor(() => expect(sent.map((s) => s.id)).toContain(moveB), { timeout: 5_000, interval: 5 }) } finally { await hold.letGo() }
+    }
     return { a, b, moveA, moveB, chain, mend }
   }
 
@@ -1449,7 +1528,7 @@ describe('after a lost commit (review of 2026-11-04, F1, F1b, F4)', () => {
   })
 
   it('a commit slower than the land patience: the move goes out, and when it then loses, the chain is held and the person told', async () => {
-    const { b, moveB } = await race({ live: true, land: 20, busy: 400 })
+    const { b, moveB } = await race({ live: true, land: 20, busy: true })
     await vi.waitFor(() => expect(sent.map((s) => s.id)).toContain(moveB), { timeout: 5_000, interval: 20 })
     await b.rows.chainRowsSettled()
     await vi.waitFor(() => expect(b.rows.chainHeld(pk)).toBe(true), { timeout: 5_000, interval: 20 })
@@ -1462,6 +1541,73 @@ describe('after a lost commit (review of 2026-11-04, F1, F1b, F4)', () => {
     await tick(300)
     expect(sent.length).toBe(before)
   })
+
+  it('the same when the relays bring both moves before the store has answered: held and told so at once', async () => {
+    const chain = chainOf(12)
+    await seedOldStores(chain, { published: chain.map((e) => e.id) })
+    await openTab()
+    const a = await openTab()
+    const b = await openTab()
+    const moveA = await signMove(a)
+    a.S().setPublishStatuses([[moveA, 'ok']])
+    await a.rows.chainRowsSettled()
+    ;(await import('../../lib/publisher')).startPublisher()
+    b.store.useCyberspace.setState({ live: true })
+    b.rows.setRowsPatience({ land: 20 })
+    const see = blindTheLook()
+    const { letGo } = await holdTheDatabaseUntil()
+    relays.answers = false
+    let moveB: string
+    try { moveB = await signMove(b, 'y') } finally { see() }
+    // It is out, and no relay has said so yet.
+    await vi.waitFor(() => expect(sent.map((s) => s.id)).toContain(moveB), { timeout: 5_000, interval: 5 })
+    b.S().adoptChain([a, b].map((t, i) => t.S().events.find((e) => e.id === [moveA, moveB][i])!))
+    expect(b.S().chainConflict?.kind).toBe('branch')
+    const said: Array<string | null> = []
+    const { useToast } = await import('../useToast')
+    const stop = [b.store.useCyberspace.subscribe((s) => { said.push(s.proof.message) }), useToast.subscribe((s) => { said.push(s.toast?.meta ?? null) })]
+    await letGo()
+    await vi.waitFor(() => expect(b.rows.chainHeld(pk)).toBe(true), { timeout: 5_000, interval: 20 })
+    for (const f of stop) f()
+    expect(said).not.toContain(b.store.TAKING_BACK_MESSAGE)
+    expect(b.rows.takingBack(pk)).toBe(false)
+    expect(b.S().chainConflict).toBeNull()
+    expect(b.S().prevEventId).toBe(moveA)
+    expect(useToast.getState().toast).toMatchObject({ label: 'CHAIN MAY HAVE FORKED', reload: true })
+    expect(b.S().proof.message).toBe(b.store.CHAIN_HELD_MESSAGE)
+  })
+
+  for (const has of ['only its own move', 'both moves'] as const) {
+    it(`a paid job bought from the move that went out waits while the chain is held and over a reload; a relay with ${has} decides`, async () => {
+      const { a, b, moveA, moveB } = await race({ live: true, land: 20, busy: true })
+      const evB = sent.find((e) => e.id === moveB) as NostrEvent
+      const cloud = await import('../../lib/cloud')
+      const at = { x: '0', y: '0', z: '0' }
+      const record = { version: 1 as const, jobId: 'job-held', pollToken: 't', action: 'hop' as const, pubkey: pk, from: at, to: at, plane: 0 as const, prevEventId: moveB, costMsats: 21_000, createdAt: Date.now(), stage: 'computing' as const, deposit: null,
+        boughtAt: { genesisId: a.S().genesisId!, at: evB.created_at, line: [moveB, evB.tags.find((t) => t[0] === 'e' && t[3] === 'previous')![1]] } }
+      cloud.saveCloudJob(record)
+      const kept = (): string | null => cloud.loadCloudJob(pk)?.jobId ?? null
+      await vi.waitFor(() => expect(b.rows.chainHeld(pk)).toBe(true), { timeout: 5_000, interval: 20 })
+      expect(b.S().prevEventId).toBe(moveA)
+      await b.S().resumeCloudJob(true)
+      expect(kept()).toBe('job-held')
+      // Loaded again: the rows come first, with the other tab's move, and the relays after.
+      const c = await openTab()
+      await c.S().resumeCloudJob()
+      expect(c.S().prevEventId).toBe(moveA)
+      expect(kept()).toBe('job-held')
+      if (has === 'both moves') c.S().setPublishStatuses([[moveA, 'ok']])
+      c.S().adoptChain([...c.S().events.filter((e) => e.id !== moveA), evB])
+      if (has === 'only its own move') {
+        await vi.waitFor(() => expect(c.S().prevEventId).toBe(moveB), { timeout: 5_000, interval: 20 })
+        expect(kept()).toBe('job-held')
+      } else {
+        await tick(300)
+        await c.S().resumeCloudJob(true)
+        expect(kept()).toBeNull()
+      }
+    })
+  }
 
   it('a slow commit that lands is no fork: nothing is held', async () => {
     const chain = chainOf(6)
@@ -1622,14 +1768,17 @@ describe('a paid cloud job and the head it is held against (J1 to J3)', () => {
     expect(store.useCyberspace.getState().cloud.message).toContain('was kept')
   })
 
-  it('a job whose head really moved is still dropped, once the rows are read', async () => {
+  it('a job whose head really moved is still dropped, once a relay has the move after it', async () => {
     const chain = chainOf(6)
     await seedOldStores(chain, { localToo: true })
     const a = await openTab()
     const cloud = await import('../../lib/cloud')
     cloud.saveCloudJob(jobAt(chain[5].id))
-    await signMove(a)
+    const next = await signMove(a)
     await a.rows.chainRowsSettled()
+    await a.S().resumeCloudJob()
+    expect(cloud.loadCloudJob(pk)?.jobId).toBe('paid-job')
+    a.S().setPublishStatuses([[next, 'ok']])
     await a.S().resumeCloudJob()
     expect(a.S().cloud.message).toMatch(/chain head moved/)
     expect(cloud.loadCloudJob(pk)).toBeNull()
@@ -2161,7 +2310,7 @@ describe('follow-ups of #574', () => {
 })
 
 function readTailIds(): string[] {
-  return (JSON.parse(localStorage.getItem(`onosendai:chain-unsaved:${pk}`) ?? '[]') as NostrEvent[]).map((e) => e.id)
+  return spareMoves(pk).map((e) => e.id)
 }
 
 describe('follow-ups of #576', () => {

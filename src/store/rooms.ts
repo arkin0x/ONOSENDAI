@@ -33,7 +33,7 @@
  * leaves NEARBY's list and its orange +N too, and comes back to both with OPEN (store/nearbyNew.ts).
  */
 
-import { BagUnreadable, HIDDEN_KIND, bagEntries, unbag, type Hidden } from '../lib/hidden'
+import { BagLeftOut, BagUnreadable, HIDDEN_KIND, bagEntries, unbag, type Hidden } from '../lib/hidden'
 import { bytesToHex, hexToBytes } from '../lib/events'
 import { doorHeightOf } from '../lib/looks'
 import { openerFor, type Opener } from '../lib/chests'
@@ -412,8 +412,8 @@ async function reopenNow(door: Hidden): Promise<void> {
     if (opened) lastReopen.set(key, { at: Date.now(), found: opened.found })
   } catch (err) {
     // A room bag found that does not open with its key is found: asked again as seldom
-    // as one that opened, since it will not open sooner. Anything else: unreachable now,
+    // as one that opened, since it will not open sooner; so is one there is no room for (lib/placeRoom.ts). Anything else: unreachable now,
     // and the next scan asks again.
-    if (err instanceof BagUnreadable) lastReopen.set(key, { at: Date.now(), found: true })
+    if (err instanceof BagUnreadable || err instanceof BagLeftOut) lastReopen.set(key, { at: Date.now(), found: true })
   }
 }

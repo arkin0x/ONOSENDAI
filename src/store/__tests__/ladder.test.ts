@@ -38,8 +38,9 @@ import { freshShard, useWorkshop } from '../useWorkshop'
 import { watchShardMaking } from '../shardMark'
 import { withImportMark } from '../../lib/importKeep'
 import { SHARD_MARK } from '../../lib/ladder/worldFacts'
+import { PIC } from '../../test/pictures'
 
-const pic = 'data:image/png;base64,iVBORw0KGgo='
+const pic = PIC
 const draw = async () => ({ iso: pic, z: pic })
 let n = 0
 const fresh = (): string => (++n).toString(16).padStart(64, 'c')

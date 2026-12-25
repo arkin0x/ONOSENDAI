@@ -14,17 +14,23 @@
  * HyperspaceBar subscribe to it.
  */
 
+import { useToast } from '../store/useToast'
 import { useEffect, useMemo, useState } from 'react'
 import { Cloud, Cpu } from 'lucide-react'
 import { PayTerms } from './ui/PayTerms'
 import { useVersionGate, VERSION_BLOCKED_MESSAGE } from '../lib/versionGate'
 import { create } from 'zustand'
+import { useRideRun } from '../store/rideRun'
+import { rideHudApplies, rideLook, rideLookUp, useRideFrom, useRideHudApplies } from '../store/rideScreen'
+import { viewHome } from '../store/padMode'
+import { openRideView, returnToAvatar } from '../store/viewToggle'
+import { TwoPressButton } from './twoPress'
 import { coordToHex, coordToXyz, hexToCoord, xyzToCoord, type Plane } from 'cyberspace-core'
 import { coordToLatLon } from '../lib/hyperspace/landfall'
 import { EARTH_SCALE_EXP } from '../lib/hyperspace/interest'
 import { formatLatLonDeg } from '../lib/earthSurface'
 import { expectedPricePairs, expectedRidePairs, lineStateOf, zeroLengthRideRefusal } from '../lib/hyperspace/ride'
-import { calibrate, computeRideProof, rideBenchmark, rideEstimateMs, rideFraction, type RideBench, type RideProgress } from '../lib/hyperspace/ridePool'
+import { calibrate, computeRideProof, rideBenchmark, rideEstimateMs, rideFraction, type RideBench } from '../lib/hyperspace/ridePool'
 import { findStation } from '../lib/hyperspace/station'
 import { stopCoordExact, type Stop } from '../lib/hyperspace/stops'
 import { formatMs, formatOps, type Position } from '../lib/space'
@@ -44,12 +50,13 @@ function formatDuration(ms: number): string {
   if (h < 48) return `${h.toFixed(1)} h`
   return `${(h / 24).toFixed(1)} d`
 }
-import { GAME_HOLDS_MESSAGE, IN_GAME_HERE_MESSAGE, RELAY_STOPPED_MESSAGE, STALE_CONFIRMATION, useCyberspace, whyNoMove, type CompletedRide, afterDrainStep, mayLeaveRide } from '../store/useCyberspace'
+import { GAME_HOLDS_MESSAGE, IN_GAME_HERE_MESSAGE, RELAY_STOPPED_MESSAGE, STALE_CONFIRMATION, UnsignedError, useCyberspace, whyNoMove, type CompletedRide, afterDrainStep, cloudBusy, mayLeaveRide } from '../store/useCyberspace'
 import { useV1HopList } from '../hooks/useChainStop'
-import { closeScrubber, exitHyperspaceView, firstUnhashedHeight, getBlockHash, markViewedStop, ownHyperspaceView, getStopByHeight, getStopIndex, stopCount, stopScale, useHyperspace, viewHyperspace } from '../store/useHyperspace'
+import { closeScrubber, exitHyperspaceView, firstUnhashedHeight, getBlockHash, getStopByHeight, getStopIndex, stopCount, stopScale, useHyperspace, viewHyperspace } from '../store/useHyperspace'
 import { Explanation } from './Explanation'
 import { useChainUi } from '../store/useChainUi'
 import { flushWalk } from '../store/useWalk'
+import { allStop, shipAtRest } from '../store/useShip'
 import { setRideDestination } from '../store/destination'
 import { useNewcomerView } from '../newcomer/useNewcomer'
 import { say } from '../newcomer/names'
@@ -84,24 +91,8 @@ export function formatLatLon(stop: Stop): string {
   return formatLatLonDeg(lat, lon)
 }
 
-interface RideRun {
-  /** Non-null while the worker pool is computing a ride proof. */
-  progress: RideProgress | null
-  /**
-   * True while a ride via HOSAKA is being planned and submitted from this
-   * panel, before the store holds its job (arkinox, 2026-10-11). After that
-   * the store's cloud state says where it is.
-   */
-  hosaka: boolean
-  /** The endpoints of the ride being proven, for the scene's transit ghost. */
-  path: { fromHeight: number; toHeight: number } | null
-  /** Why the last attempt did not produce a signed hyperjump, or a BOARD that did not board. */
-  error: string | null
-  /** True from a press of BOARD until it boarded or said why not. */
-  boarding: boolean
-}
-
-export const useRideRun = create<RideRun>(() => ({ progress: null, hosaka: false, path: null, error: null, boarding: false }))
+// The ride's run is a store of its own (store/rideRun.ts), re-exported here for every reader of the panel's.
+export { useRideRun } from '../store/rideRun'
 
 let riding = false
 let rideAbort: AbortController | null = null
@@ -115,10 +106,23 @@ let rideAbort: AbortController | null = null
  */
 let keptRide: CompletedRide | null = null
 
-/** Stop the pool. The boarded state survives; EXIT clears that separately. */
+/** Counts every stop pressed: a ride still being planned as it was pressed never begins (startRide, startHosakaRide). */
+let stops = 0
+
+/** Stop the pool. The boarded state survives; EXIT clears that separately. A RIDE pressed next is a new one, never lost behind a plan let go. */
 export function abortRide(): void {
+  stops++
   rideAbort?.abort()
+  if (useRideRun.getState().hosaka) useRideRun.setState({ hosaka: false })
 }
+// A ride was the last identity's: it ends as another signs in.
+useCyberspace.subscribe((s, prev) => { if (s.identity.pubkey !== prev.identity.pubkey) abortRide() })
+// Whichever way HOSAKA's ride ended (the CANCEL here, the Cloud panel's, a failure), it is over at once: its order may
+// stay unanswered a while, and nothing waits behind it.
+useCyberspace.subscribe((s, prev) => {
+  if (s.cloud === prev.cloud || !useRideRun.getState().hosaka) return
+  if (cloudBusy(prev) && !cloudBusy(s) && (prev.cloud.job === null || prev.cloud.job.action === 'ride')) useRideRun.setState({ hosaka: false })
+})
 
 /** A ride planned and ready to prove: everything but the proof. */
 interface PlannedRide {
@@ -129,6 +133,9 @@ interface PlannedRide {
   destination: number
   destStop: Stop
 }
+
+/** Why no ride starts while a move of yours is being proved. */
+const MOVE_COMPUTING = 'A move is computing. Let it finish or cancel it first.'
 
 /**
  * Everything a ride needs before its proof, refusing in words on the panel:
@@ -143,7 +150,7 @@ async function planRide(): Promise<PlannedRide | null> {
   // A computing move holds the head (a hop, or a ride HOSAKA is computing):
   // a ride signed meanwhile would move it from under that proof.
   if (useCyberspace.getState().proof.status === 'computing') {
-    useRideRun.setState({ error: 'A move is computing. Let it finish or cancel it first.' })
+    useRideRun.setState({ error: MOVE_COMPUTING })
     return null
   }
   // The head is confirmed before any work, not only when the ride is
@@ -268,6 +275,10 @@ function rideBlocksWithHashes(fromHeight: number, toHeight: number): Array<{ hei
 export function returnToAvatarForRide(): void {
   const cs = useCyberspace.getState()
   if (cs.spectate !== null || cs.exploreIndex !== null) return
+  // Ridden from a free VIEW, VIEW goes on, at your avatar: the HUD stays the one you had (store/rideScreen.ts). A look at
+  // a block from GO is a look, and ends.
+  const free = rideHudApplies() && cs.viewing() && (!useHyperspace.getState().viewOwned || useRideFrom.getState().from === 'free')
+  if (free) { openRideView(); return }
   if (useHyperspace.getState().viewOwned) exitHyperspaceView()
   if (useCyberspace.getState().focus !== null) useCyberspace.getState().clearFocus()
 }
@@ -279,10 +290,14 @@ export function returnToAvatarForRide(): void {
  */
 export async function boardFromAnywhere(): Promise<void> {
   if (useRideRun.getState().boarding) return
+  // A ship cruises with nothing held: it stops, or it would fly on from where the ride begins (store/useShip.ts).
+  allStop()
   returnToAvatarForRide()
   useRideRun.setState({ boarding: true, error: null })
   try {
     // The walk's last anchor lands first, so the boarding is from where you stand (useWalk flushWalk; movement anchoring, 2026-12-18).
+    // A ship comes to a stop before that (useShip shipAtRest), so its last bit of flight counts too.
+    await shipAtRest()
     await flushWalk()
     const refusal = await useCyberspace.getState().boardHyperspace()
     if (refusal) useRideRun.setState({ error: refusal })
@@ -300,6 +315,7 @@ export async function boardFromAnywhere(): Promise<void> {
  */
 export async function startRide(): Promise<void> {
   if (riding || useRideRun.getState().hosaka) return
+  allStop()
   // A browser whose numbers cannot hold a ride's would fail partway, after
   // minutes of work: refused before any of it.
   const rideIssue = rideCapabilityIssue()
@@ -308,11 +324,14 @@ export async function startRide(): Promise<void> {
     return
   }
   // After THE DRAIN's step under way, if any, never racing its next (afterDrainStep).
+  const asked = stops
   const planned = await afterDrainStep(planRide)
-  // Another RIDE may have started while this one waited on THE DRAIN.
-  if (!planned || riding || useRideRun.getState().hosaka) return
+  // Another RIDE may have started while this one waited on THE DRAIN, or CANCEL or EXIT was pressed.
+  if (!planned || stops !== asked || riding || useRideRun.getState().hosaka) return
   const { previousId, fromHeight, asOf, destination, destStop } = planned
-  const kept = keptRide && keptRide.previousId === previousId && keptRide.fromHeight === fromHeight && keptRide.toHeight === destination ? keptRide : null
+  /** The proof kept, if it is this very ride's: one to another block is no help here. */
+  const keptHere = (): CompletedRide | null => keptRide && keptRide.previousId === previousId && keptRide.fromHeight === fromHeight && keptRide.toHeight === destination ? keptRide : null
+  const kept = keptHere()
   // Only a proof still to compute needs every block's hash.
   let blocks: Array<{ height: number; blockHash: string }> = []
   if (!kept) {
@@ -330,7 +349,6 @@ export async function startRide(): Promise<void> {
     const now = useCyberspace.getState()
     if (now.proof.status === 'computing' || now.prevEventId !== previousId) return
   }
-  const { plane } = useCyberspace.getState()
   riding = true
   const controller = new AbortController()
   rideAbort = controller
@@ -338,20 +356,13 @@ export async function startRide(): Promise<void> {
   if (useCyberspace.getState().cloud.rideError !== null) useCyberspace.setState({ cloud: { ...useCyberspace.getState().cloud, rideError: null } })
   useRideRun.setState({
     error: null,
+    stopped: null,
     progress: { done: 0, total: Math.abs(destination - fromHeight), etaMs: null, price: null },
     path: { fromHeight, toHeight: destination },
   })
   // The ride is a spectacle: pull back to the whole cube so the path can be
-  // watched threading through it (RidePath). RETURN undoes the seat; the
-  // proof neither knows nor cares where the camera sits.
-  ownHyperspaceView()
-  markViewedStop(null)
-  useCyberspace.getState().focusOn(
-    { x: 1n << 84n, y: 1n << 84n, z: 1n << 84n },
-    plane,
-    'THE RIDE',
-    81,
-  )
+  // watched threading through it (RidePath; store/rideScreen.ts rideLook).
+  rideLook()
   try {
     const ride: CompletedRide = kept
       ? kept
@@ -368,18 +379,28 @@ export async function startRide(): Promise<void> {
           ),
         }
     keptRide = ride
-    await useCyberspace.getState().completeRide(ride)
+    // CANCEL while the signer was asked: a signature that comes after it moves nobody, and RIDE again asks for it anew.
+    const landed = await useCyberspace.getState().completeRide(ride, () => !controller.signal.aborted)
+    if (controller.signal.aborted) return
+    // Your chain moved while the signer was asked, or the relays could not say: nothing was signed, and that is said.
+    if (!landed) throw new Error(useCyberspace.getState().prevEventId === previousId ? 'The ride could not be signed yet. Its proof is kept: RIDE signs it.' : 'Your chain moved before the ride was signed. Ride again from here.')
     keptRide = null
     useHyperspace.getState().setDestination(null)
   } catch (err) {
     // An abort is the user's own hand; only a real failure is worth a notice.
     if (!controller.signal.aborted) {
-      useRideRun.setState({ error: err instanceof Error ? err.message : String(err) })
+      const moved = useCyberspace.getState().prevEventId !== previousId
+      useRideRun.setState({ error: err instanceof Error ? err.message : String(err), stopped: moved ? 'moved' : err instanceof UnsignedError ? 'unsigned' : keptHere() ? 'kept' : 'device' })
     }
   } finally {
     riding = false
     rideAbort = null
     useRideRun.setState({ progress: null, path: null })
+    // Landed, cancelled or failed: past the tour the ride's look goes with the ride, so MAIN opens where you are now
+    // (or the ride screen stays, BOARDED, while the boarding still stands). A look the player chose meanwhile (VIEW
+    // over the ride) is theirs and stays. The tour keeps the look and its RETURN (tutorial/script.ts EARTH_RIDE).
+    // Ridden from a free VIEW, the look is that VIEW (rideLook): it comes home to you and stays.
+    if (rideHudApplies() && rideLookUp()) { if (useCyberspace.getState().viewing()) viewHome(); else returnToAvatar() }
   }
 }
 
@@ -394,10 +415,16 @@ export async function startRide(): Promise<void> {
  */
 export async function startHosakaRide(offer: RideOffer): Promise<void> {
   if (riding || useRideRun.getState().hosaka) return
+  allStop()
+  // A step in GO still computing: refused here, before GO makes way for a ride that is not to be.
+  const cs = useCyberspace.getState()
+  if (cs.walking && cs.proof.status === 'computing') { useRideRun.setState({ error: MOVE_COMPUTING }); return }
   useRideRun.setState({ hosaka: true, error: null })
+  const asked = stops
   try {
     const planned = await afterDrainStep(planRide)
-    if (!planned || riding) return
+    // Cancelled meanwhile: nothing was sent, so nothing is bought.
+    if (!planned || stops !== asked || riding) return
     if (planned.fromHeight !== offer.fromHeight || planned.destination !== offer.toHeight) {
       useRideRun.setState({ error: `The ride changed since HOSAKA priced it (it now runs from block ${planned.fromHeight} to block ${planned.destination}). Check the new price and ride again.` })
       return
@@ -409,10 +436,12 @@ export async function startHosakaRide(offer: RideOffer): Promise<void> {
       asOf: planned.asOf,
       toCoordHex: coordToHex(stopCoordExact(planned.destStop)),
       estSeconds: offer.estSeconds,
+      cancelled: () => stops !== asked,
     })
     if (signed) useHyperspace.getState().setDestination(null)
   } finally {
-    useRideRun.setState({ hosaka: false })
+    // Stopped meanwhile: the flag is a later ride's, if anyone's.
+    if (stops === asked) useRideRun.setState({ hosaka: false })
   }
 }
 
@@ -619,6 +648,8 @@ export function RideHosakaButton({ c, held = false }: { c: RideControls; held?: 
  */
 export function RideReasons({ c, compact = false }: { c: RideControls; compact?: boolean }): JSX.Element {
   const { inGame, noMove, progress, rideIssue, zeroRide, onLine, ready, sync, destination, tapPicks, ownChain, atStop, line, rideError, hosakaRiding, cloud } = c
+  // While the card says it (hud/FailureLine.tsx), it is not said here too.
+  const said = useToast((s) => s.cardOnPage && s.failure?.about === 'ride')
   return (
     <>
       {/* A dead button that never says why reads as broken. One line names
@@ -663,8 +694,8 @@ export function RideReasons({ c, compact = false }: { c: RideControls; compact?:
         <p className="hyper__why">ON THE LINE AT BLOCK {line!.fromHeight}: PICK A BLOCK AND RIDE, OR HOP TO LEAVE</p>
       )}
       {sync.error && <p className="notice">{sync.error}</p>}
-      {rideError && <p className="notice">{rideError}</p>}
-      {!hosakaRiding && cloud.rideError && <p className="notice">{cloud.rideError}</p>}
+      {!said && rideError && <p className="notice">{rideError}</p>}
+      {!said && !hosakaRiding && cloud.rideError && <p className="notice">{cloud.rideError}</p>}
     </>
   )
 }
@@ -672,6 +703,8 @@ export function RideReasons({ c, compact = false }: { c: RideControls; compact?:
 export function HyperspacePanel(): JSX.Element {
   const c = useRideControls()
   const { sync, destination, estimate, plain, cloud, hosakaJob, cloudBusy, hosakaPlanning, hosakaRiding, progress, onLine, offer, quote, localMs, rideIssue } = c
+  // Past the tour a ride's CANCEL and ABORT take two presses, as on the ride's bar (hud/twoPress.tsx).
+  const twice = useRideHudApplies()
   const building = useHyperspace((s) => s.field.building)
   const indexVersion = useHyperspace((s) => s.indexVersion)
   const position = useCyberspace((s) => s.position)
@@ -878,15 +911,17 @@ export function HyperspacePanel(): JSX.Element {
               {cloud.status === 'awaiting_payment' && !cloud.invoiceOpen && (
                 <button className="hyper__btn" onClick={() => useCyberspace.getState().setInvoiceOpen(true)}>SHOW INVOICE</button>
               )}
-              <button
+              <TwoPressButton
+                twice={twice}
                 className="hyper__btn hyper__btn--abort"
                 title="Stop following the HOSAKA job. Unpaid, nothing is charged; paid, the job is kept in the Cloud compute panel for RESUME"
                 disabled={hosakaJob === null && !cloudBusy}
-                onClick={() => useCyberspace.getState().cancelCloud()}
-              >CANCEL</button>
+                word="CANCEL"
+                act={() => useCyberspace.getState().cancelCloud()}
+              />
             </>
           ) : progress !== null ? (
-            <button className="hyper__btn hyper__btn--abort" onClick={abortRide}>ABORT</button>
+            <TwoPressButton twice={twice} className="hyper__btn hyper__btn--abort" word="ABORT" act={abortRide} />
           ) : offer === null ? (
             <RideButton c={c} />
           ) : null}

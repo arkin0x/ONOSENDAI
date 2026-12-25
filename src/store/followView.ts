@@ -19,12 +19,14 @@
  * | VIEW, behind you | GO |
  * | RECALL, free | VIEW, behind you |
  *
- * Turning: the captured mouse turns you, as in GO. A finger's drag on the scene is the way out, so on a phone the stick
- * pushed sideways turns you (steerNow; in GO it steps sideways) and LOOK turns and tilts, as it does in GO.
+ * Moving is GO's own, sideways too: the stick, W A S D, JUMP and DOWN step you the way you look, which is the way the
+ * camera behind you looks. Turning: the captured mouse turns you, as in GO. A finger's drag on the scene is the way out,
+ * so on a phone it is LOOK that turns and tilts, as it does in GO, and it is always there (hud/WalkLookSphere.tsx).
  *
  * Nothing here moves you, and nothing is published by going in, out or between them.
  *
- * Only past the tour and outside /demo: their steps teach VIEW as a look at a place, and still open it so.
+ * Not in /demo, whose steps teach VIEW as a look at a place and still open it so. The tutorial opens a free VIEW on the place
+ * a step is about, and teaches RECALL and VIEW as the way back (tutorial/mainView.ts).
  */
 
 import { create } from 'zustand'
@@ -138,7 +140,7 @@ function stickTurns(): boolean {
   return FOLLOW_STICK.turns && following()
 }
 
-/** How hard the stick steers now, -1 (left) to 1 (right): 0 but behind you (store/walkHold.ts stickHold). */
+/** How hard the stick steers now, -1 (left) to 1 (right): 0 but behind you with FOLLOW_STICK turning you (store/walkHold.ts stickHold). */
 export function steerNow(): number {
   return stickTurns() ? stickSteer() : 0
 }

@@ -23,6 +23,7 @@ import { makeBlueprint, makeRefusal, publishRecord } from '../make'
 import { keyOf } from '../keyClient'
 import { encodeArrangement, readRecord, type RecordEvent } from '../format'
 import { bytesToHex } from '../../events'
+import { PIC } from '../../../test/pictures'
 
 describe('the Compiler in slot 1', () => {
   it('joins slot 1 and shifts the block slots one along, keeping the chosen block chosen', () => {
@@ -178,7 +179,7 @@ describe('the prize reveal at sealing', () => {
   const payload = { v: 2, name: 'Torch' }
 
   it('a silhouette keeps its pictures in the record, and a finder reads them back', async () => {
-    const pic = 'data:image/png;base64,iVBORw0KGgo='
+    const pic = PIC
     const made = await makeBlueprint({ arrangement, shown: () => true, title: 'test', prize: { type: 'sno', payload }, reveal: 'silhouette', views: { iso: pic }, lock: 'standard' }, sign)
     if ('refused' in made) throw new Error(made.refused)
     expect(readRecord(made.record)!.views.iso).toBe(pic)

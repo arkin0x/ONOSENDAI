@@ -10,7 +10,7 @@
 
 import { CHROME, COIL, crafted, fieldSide, GLASS, HULL, LENS, PAD, STRUT, THRUSTER, type CraftField } from './cells'
 import type { Kit, Mat, V } from './kit'
-import { BLACK, GUN, light, AMBER, MIRROR, PANELS, DIAMOND, STEEL, mul } from './kit'
+import { BLACK, GUN, MIRROR, PANELS, STEEL, mul } from './kit'
 
 /**
  * The most corners a chunk's shapes may be priced at, 48 bytes each: over twice a hall of 4,000 pieces. The price
@@ -33,20 +33,20 @@ function price(b: Uint8Array, i: number, n: number): number {
   const sx = x0 === v || x1 === v ? 1 : 0, sy = y0 === v || y1 === v ? 1 : 0, sz = z0 === v || z1 === v ? 1 : 0, same = sx + sy + sz
   switch (v) {
     case HULL: case CHROME: {
-      if (same < 2) return 140
+      if (same < 2) return v === HULL ? 220 : 140
       let open = 0
       for (const q of [x0, x1, y0, y1, z0, z1]) if (q !== HULL && q !== CHROME) open++
       return 12 * open
     }
-    case GLASS: return same === 3 ? 24 : 70
+    case GLASS: return same === 3 ? 24 : 110
     case STRUT: {
       let arms = 0, feet = 0
       for (const q of [x0, x1, y0, y1, z0, z1]) if (q) { arms++; if (q !== STRUT) feet += q === 42 || q > 191 || q === 8 || q === 12 || q === 13 || q === 43 ? 136 : 24 }
       return 24 + 16 * arms + feet + 8 * same * (same - 1)
     }
-    case COIL: return same > 1 ? 220 : 110
+    case COIL: return same > 1 ? 220 : same ? 110 : 660
     case THRUSTER: return 230
-    case LENS: return 70
+    case LENS: return same ? 110 : 370
   }
   return 0
 }
@@ -89,8 +89,8 @@ export function planOf(field: CraftField, see: Uint8Array): Plan {
 
 /** A plain sealed block's metal: the material's own colour, with its pattern where the pattern needs no shape. */
 const SEALED: Readonly<Record<number, Mat>> = {
-  [HULL]: { ...BLACK, mode: PANELS }, [CHROME]: { ...MIRROR, mode: DIAMOND }, [GLASS]: { c: [0.05, 0.08, 0.15], rough: 0.06, sat: 0.6 },
-  [STRUT]: { ...BLACK, c: mul(BLACK.c, 0.75), rough: 0.2 }, [COIL]: { ...STEEL, c: mul(STEEL.c, 0.55) }, [THRUSTER]: GUN, [LENS]: light(AMBER, 0.5),
+  [HULL]: { ...BLACK, mode: PANELS }, [CHROME]: MIRROR, [GLASS]: { c: [0.05, 0.08, 0.15], rough: 0.06, sat: 0.6 },
+  [STRUT]: { ...BLACK, c: mul(BLACK.c, 0.75), rough: 0.2 }, [COIL]: { ...STEEL, c: mul(STEEL.c, 0.55) }, [THRUSTER]: GUN, [LENS]: { c: [0.05, 0.08, 0.15], rough: 0.06, sat: 0.6 },
 }
 
 /**

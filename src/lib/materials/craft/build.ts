@@ -1,5 +1,5 @@
 /**
- * build.ts - the crafted materials' shapes (design: the materials lab, round two, 2026-12-22). One section a material.
+ * build.ts - the crafted materials' shapes (design: the materials lab, rounds two and three, 2026-12-22). One section a material.
  * Geometry gives only the outline: points, knife edges, spines. Panels, seams, facets and windings are the shader's
  * (terrain/craftMaterial.ts), from two numbers a corner that come from where the corner is in cyberspace, so a pattern
  * runs on across cells and never shows the grid.
@@ -13,9 +13,10 @@
 import { Cells, CHROME, COIL, crafted, GLASS, HULL, LENS, RUN_REACH, STRUT, THRUSTER, type CraftField, type Shape } from './cells'
 import { CORNERS_HARD, cubeAt, planOf, sealed } from './limit'
 import {
-  add, along, AMBER, AX, axisOf, bead, BLACK, cross, DIAMOND, DIRS, DULL, FACETS, FIRE, GLASSM, GUN, H, Kit, LAMP_REACH, light, MATTE, MIRROR, mul, neg, ngon, norm, PANELS, perp, RIDGE_U, RIDGE_V,
+  add, along, AMBER, AX, axisOf, bead, BLACK, cross, DIRS, DULL, FACETS, FIRE, GLASSM, GUN, H, Kit, LAMP_REACH, light, MIRROR, mul, neg, ngon, norm, PANELS, perp, SMOOTH,
   ringXY, spar, spike, STEEL, sub, toward, vary, WINDING, type CraftFacets, type Frame, type Lamp, type Mat, type V,
 } from './kit'
+import { chromeBlade, coilSpool, glassCube, hullAlone, SKIRT_HOLE, thrusterSkirt } from './forms'
 
 /** What a field's crafted cells are drawn as, or 'blocks' where there is more than a chunk may ask for even in sealed blocks: draw them as any other block (limit.ts). */
 export interface CraftPiece { solid: CraftFacets; glass: CraftFacets }
@@ -112,7 +113,7 @@ class LampField {
       else if (v === THRUSTER) l.push({ p: add(centre(p), mul(g.fires(p), 0.1)), c: FIRE, k: 0.5, at })
       else if (v === LENS) {
         const { ways, thru } = g.shines(p), a = g.longest(p, LENS)
-        for (const w of ways) l.push({ p: add(centre(p), mul(w, thru || g.flush(p, w) ? 0.6 : -0.3)), c: AMBER, k: a >= 0 && w[a] === 0 ? 0.22 : 0.5, at })
+        for (const w of ways) { const c = lensLight(g, p, w); if (c) l.push({ p: add(centre(p), mul(w, thru || g.flush(p, w) ? 0.6 : -0.3)), c, k: a >= 0 && w[a] === 0 ? 0.22 : 0.5, at }) }
       } else {
         const o = elbow(g.arms(p))
         if (o) l.push({ p: add(centre(p), mul(o, 0.15)), c: AMBER, k: 0.12, at })
@@ -134,7 +135,7 @@ function cellOf(g: Cells, p: V, k: Kit, gk: Kit | null, fine: boolean): void {
     case STRUT: strut(g, p, k, fine); break
     case COIL: coil(g, p, k, fine); break
     case THRUSTER: thruster(g, p, k, fine); break
-    case LENS: lens(g, p, k); break
+    case LENS: lens(g, p, k, gk, fine); break
   }
 }
 
@@ -154,10 +155,11 @@ function metal(g: Cells, c: V, k: Kit, fine: boolean): void {
     else plates(g, c, v, s, k)
   } else if (cls.kind === 'alone') {
     const f = toward(add(centre(c), mul(cls.attach, 0.5)), neg(cls.attach))
-    if (v === HULL) k.in(f, () => leaf(k, H(...g.place(c), 3) * 100, fine))
+    if (v === HULL) hullAlone(k, f, Math.floor(H(...g.place(c), 3) * 100))
     // Chromeblade alone: an arrowhead of mirror with one hard ridge and swept barbs.
-    else k.in(f, () => shard(k, [[0, -0.5], [0.07, -0.16], [0.33, 0.44], [0.1, 0.2], [0, 0.36]], -0.2, 0.22, 0.2, 0.004, () => MIRROR))
-  } else row(g, c, v, cls.axis, k, fine)
+    else chromeBlade(k, f)
+  } else if (v === CHROME) chromeRow(g, c, cls.axis, k)
+  else row(g, c, v, cls.axis, k, fine)
 }
 
 /** A cell of a thick mass: the faces that show, with a bright chamfer at each corner and a long bevel to a ridge where the mass is one cell thick. */
@@ -169,8 +171,6 @@ function faces(g: Cells, c: V, v: number, k: Kit): void {
     for (let a = 0; a < 3; a++) if (e[a] === 0 && !full(add(q, AX[a])) && !full(sub(q, AX[a]))) return a
     return -1
   }
-  const same = v === CHROME ? g.sameAxes(c, v) : []
-  const runAxis = same.length === 1 ? same[0] : -1
   for (const n of DIRS) {
     if (full(add(c, n))) continue
     const na = axisOf(n), end = knife(c, n)
@@ -211,9 +211,8 @@ function faces(g: Cells, c: V, v: number, k: Kit): void {
     if (E[1] === 3) { clip(-1, kk); clip(-1, -kk) }
     if (E[2] === 3) { clip(kk, 1); clip(-kk, 1) }
     if (E[3] === 3) { clip(kk, -1); clip(-kk, -1) }
-    const [ua, va] = na === 0 ? [2, 1] : na === 2 ? [0, 1] : [0, 2]
-    const top: Mat = v === HULL ? { ...BLACK, mode: PANELS } : { ...MIRROR, mode: runAxis === ua ? RIDGE_U : runAxis === va ? RIDGE_V : DIAMOND }
-    const uvs = (q: V[]): [number, number][] => q.map((w) => uvOf(g, w, na, C[na] + n[na] * 0.5))
+    const top: Mat = v === HULL ? { ...BLACK, mode: PANELS } : chromeTop()
+    const uvs = (q: V[]): [number, number][] => (v === CHROME ? chromeUVs(g, q, na) : q.map((w) => uvOf(g, w, na, C[na] + n[na] * 0.5)))
     const pts = poly.map(([s, t]) => P(s, t))
     k.fan(pts, top, uvs(pts))
     const strip = (e: number, sgn: number, isS: boolean): void => {
@@ -267,11 +266,11 @@ function plate(g: Cells, c: V, v: number, t: number, a1: number, a2: number, e1:
   const P = (x: number, y: number, h: number): V => add(add(add(C, mul(AX[a1], x)), mul(AX[a2], y)), mul(AX[t], h))
   const ins = kinds.map((q) => (q === 'knife' ? KB : 0))
   const x0 = e1[0] + ins[1], x1 = e1[1] - ins[0], y0 = e2[0] + ins[3], y1 = e2[1] - ins[2]
-  const top: Mat = v === HULL ? { ...BLACK, mode: PANELS } : { ...MIRROR, mode: DIAMOND }
+  const top: Mat = v === HULL ? { ...BLACK, mode: PANELS } : chromeTop()
   const edgeM: Mat = v === HULL ? { ...BLACK, c: mul(BLACK.c, 0.75), rough: 0.07 } : MIRROR
   for (const s of [1, -1]) {
     const mine = th[s > 0 ? 0 : 1], h = s * mine, q = [P(x0, y0, h), P(x1, y0, h), P(x1, y1, h), P(x0, y1, h)]
-    k.fan(q, top, q.map((w) => uvOf(g, w, t, c[t] + (s > 0 ? 1 : 0))))
+    k.fan(q, top, v === CHROME ? chromeUVs(g, q, t) : q.map((w) => uvOf(g, w, t, c[t] + (s > 0 ? 1 : 0))))
     if (kinds[0] === 'knife') k.fan([P(x1, y0, h), P(x1, y1, h), P(e1[1], e2[1], 0), P(e1[1], e2[0], 0)], edgeM)
     if (kinds[1] === 'knife') k.fan([P(x0, y0, h), P(x0, y1, h), P(e1[0], e2[1], 0), P(e1[0], e2[0], 0)], edgeM)
     if (kinds[2] === 'knife') k.fan([P(x0, y1, h), P(x1, y1, h), P(e1[1], e2[1], 0), P(e1[0], e2[1], 0)], edgeM)
@@ -294,24 +293,6 @@ function plate(g: Cells, c: V, v: number, t: number, a1: number, a2: number, e1:
     pts.push(P(x, y1, th[0])); if (kinds[2] === 'knife') pts.push(P(x, e2[1], 0)); pts.push(P(x, y1, -th[1]))
     k.fan(pts, edgeM)
   }
-}
-
-/** A knapped scale: an outline (its right half, nose to tail) rising to a spine. */
-function shard(k: Kit, out: [number, number][], s0: number, s1: number, h: number, edge: number, m: (i: number) => Mat, base = 0): void {
-  const w = out.reduce((b, p, i) => (p[0] > out[b][0] ? i : b), 0)
-  for (const side of [1, -1]) {
-    const P = out.map(([x, z]): V => [x * side, base + edge, z]), S0: V = [0, base + h, s0], S1: V = [0, base + h, s1]
-    for (let i = 0; i < out.length - 1; i++) k.tri(P[i], P[i + 1], i < w ? S0 : S1, m(i * 2 + (side > 0 ? 0 : 1)))
-    k.tri(P[w], S1, S0, m(40 + side))
-    for (let i = 0; i < out.length - 1; i++) k.tri(P[i], P[i + 1], [0, base, (s0 + s1) / 2], DULL)
-  }
-}
-
-/** Hullplate alone: a long dark leaf with a spine, a shorter bright scale riding it, one line of light beside the spine. */
-function leaf(k: Kit, s: number, fine: boolean): void {
-  shard(k, [[0, -0.5], [0.08, -0.36], [0.21, -0.13], [0.25, 0.08], [0.17, 0.3], [0, 0.5]], -0.36, 0.36, 0.1, 0.012, (i) => ({ ...BLACK, c: mul(BLACK.c, 0.3 + 0.35 * H(s, i, 4)), rough: 0.1 + 0.25 * H(s, i, 5) }))
-  shard(k, [[0, -0.33], [0.085, -0.18], [0.125, 0.04], [0.07, 0.2], [0, 0.29]], -0.2, 0.16, 0.19, 0.1, (i) => (i === 2 || i === 5 ? STEEL : { ...BLACK, c: mul(BLACK.c, 0.55 + 0.45 * H(s, i, 1)), rough: 0.04 + 0.1 * H(s, i, 2) }))
-  if (fine) k.quad([0.04, 0.175, -0.15], [0.05, 0.169, -0.15], [0.05, 0.169, 0.11], [0.04, 0.175, 0.11], light(AMBER, 0.9))
 }
 
 /** The sections a row is drawn along: across, up. */
@@ -414,10 +395,11 @@ function darkglass(g: Cells, p: V, k: Kit, gk: Kit | null, fine: boolean): void 
   const loose = (q: V): number => { const m = g.sameAxes(q, GLASS); return g.paneAxis(q) >= 0 || (m.includes(0) && m.includes(2)) ? -2 : m.length === 1 ? m[0] : -1 }
   const r = loose(p)
   if (r < 0) {
-    // Alone: a long eight-sided gem on its point, a bright girdle round its middle.
-    const f: Frame = { o: C, x: [1, 0, 0], y: [0, 0, -1], z: [0, 1, 0] }
-    gk?.in(f, () => gk.loft([ngon(8, 0.17, -0.3, 0.5), ngon(8, 0.27, -0.02, 0.5), ngon(8, 0.27, 0.02, 0.5), ngon(8, 0.2, 0.27, 0.5)], GLASSM, [0, 0, -0.48], [0, 0, 0.47]))
-    k.in(f, () => k.loft([ngon(8, 0.272, -0.022, 0.5), ngon(8, 0.284, 0, 0.5), ngon(8, 0.272, 0.022, 0.5)], STEEL))
+    // Alone: a cube of smoky glass standing on the cell's floor, one corner sheared off to a bright mirror. Its dusk lies on the rock only where rock is under all of it.
+    const under = sub(p, AX[1]), onRock = g.solid(under)
+    let dusk = onRock
+    for (let dz = -1; dz <= 1 && dusk; dz++) for (let dx = -1; dx <= 1; dx++) if (!g.rock(add(under, [dx, 0, dz]))) { dusk = false; break }
+    if (gk) glassCube(gk, p, onRock, dusk)
     return
   }
   // A row: one long eight-sided bar, pointed where it ends in open air, with a bright ring here and there.
@@ -440,7 +422,7 @@ function darkglass(g: Cells, p: V, k: Kit, gk: Kit | null, fine: boolean): void 
 // ---- Strut ----
 
 function strut(g: Cells, p: V, k: Kit, fine: boolean): void {
-  const W = 0.05, C = centre(p), at = g.place(p), s = H(...at, 8), arms = g.arms(p)
+  const W = 0.042, C = centre(p), at = g.place(p), s = H(...at, 8), arms = g.arms(p)
   const m: Mat = s > 0.8 ? STEEL : { ...BLACK, c: mul(BLACK.c, 0.75), rough: 0.12 }
   if (!arms.length) { spike(k, C, add(C, [0, 0.47, 0]), W, m); spike(k, C, add(C, [0, -0.47, 0]), W, m); bead(k, C, [0, 1, 0], 0.11, 0.07, STEEL); return }
   for (const d of arms) {
@@ -454,7 +436,7 @@ function strut(g: Cells, p: V, k: Kit, fine: boolean): void {
     const [t1, t2] = perp(C, end)
     for (const a of [1, -1]) for (const b of [1, -1]) {
       const dg = add(mul(t1, a * 0.7071), mul(t2, b * 0.7071)), base = add(end, mul(d, -0.05)), cnr = add(add(end, mul(dg, 0.7071 * 0.98)), mul(d, -0.04))
-      spar(k, base, cnr, 0.035, STEEL, 0.022); spike(k, cnr, add(cnr, add(mul(d, 0.3), mul(dg, 0.02))), 0.03, STEEL)
+      spar(k, base, cnr, W, STEEL, W); spike(k, cnr, add(cnr, add(mul(d, 0.3), mul(dg, 0.02))), W, STEEL)
     }
   }
   const out = elbow(arms)
@@ -474,7 +456,7 @@ function strut(g: Cells, p: V, k: Kit, fine: boolean): void {
     const has = (q: number): boolean => g.id(add(p, AX[q])) === STRUT || g.id(sub(p, AX[q])) === STRUT
     if (!has(a) || !has(b)) continue
     const flip = (at[a] + at[b]) % 2 === 0 ? 1 : -1
-    spar(k, add(add(C, mul(AX[a], -0.5)), mul(AX[b], -0.5 * flip)), add(add(C, mul(AX[a], 0.5)), mul(AX[b], 0.5 * flip)), 0.028, GUN)
+    spar(k, add(add(C, mul(AX[a], -0.5)), mul(AX[b], -0.5 * flip)), add(add(C, mul(AX[a], 0.5)), mul(AX[b], 0.5 * flip)), W, m)
   }
 }
 
@@ -498,10 +480,15 @@ function coil(g: Cells, p: V, k: Kit, fine: boolean): void {
   const kind = (q: V, far: boolean): 'join' | 'flush' | 'point' => (far || g.id(q) === COIL ? 'join' : g.solid(q) ? 'flush' : 'point')
   const ka = kind(add(p, mul(AX[a], -back - 1)), back === RUN_REACH), kb = kind(add(p, mul(AX[a], on + 1)), on === RUN_REACH)
   const start = (q: string): number => (q === 'point' ? 0.3 : q === 'flush' ? 0.05 : 0)
-  const z0 = lo + start(ka), z1 = hi - start(kb), L = lineOf(g, p, a), one = back + on === 0
+  const z0 = lo + start(ka), z1 = hi - start(kb), one = back + on === 0
   const cuts = !fine ? cutsNear(g, p, a, z0, z1, (i, h) => (h % LENGTH === 0 ? i : null), [0, 0])
     : one ? [z0, lo + 0.46, z1]
-    : cutsNear(g, p, a, z0, z1, (i, h) => (h % 2 === 0 || H(L[0] + h, L[1], L[2], 21) > 0.45 ? i + 0.2 + 0.6 * H(L[0] + h, L[1], L[2], 22) : null), [0.3, 0.4])
+    : cutsNear(g, p, a, z0, z1, (i) => i + 0.46, [0.3, 0.4])
+  // One ring of core shows in every Coil, at the same place in each. Dark at rest; in a run that sounds (the field's `sounding`, which nothing sets yet) the light stands along it.
+  let sounds = false
+  if (g.field.sounding) for (let z = lo; z < hi && !sounds; z++) { const q: V = [p[0], p[1], p[2]]; q[a] = z; sounds = g.field.sounding.includes(g.index(q)) }
+  const glowAt = (z: number): number => (sounds ? 0.35 + 1.2 * Math.exp(-(((z - lo - 0.35 * (hi - lo)) / 1.3) ** 2)) : 0.1)
+  if (one) { const lowC = centre(p); lowC[a] = p[a]; coilSpool(k, toward(lowC, AX[a] as V), tc, sounds ? 1.5 : 0.1, g.field.at[a], fine); return }
   const ring = (z: number, R: number): V[] => ngon(N, R, z, 0.5), o = centre(p)
   o[a] = 0
   k.in(along(o, a), () => {
@@ -515,7 +502,7 @@ function coil(g: Cells, p: V, k: Kit, fine: boolean): void {
     for (let j = 0; j < cuts.length - 1; j++) {
       let z = cuts[j]
       if (Math.floor(z + 1e-6) !== p[a] || cuts[j + 1] - z < 1e-6) continue
-      if (fine && j > 0) { band(z, Rs, z + 0.018, Rc, dark); band(z + 0.018, Rc, z + 0.062, Rc, light(tc, 0.6)); band(z + 0.062, Rc, z + 0.08, Rs, dark); z += 0.08 }
+      if (fine && j > 0) { band(z, Rs, z + 0.018, Rc, dark); band(z + 0.018, Rc, z + 0.062, Rc, light(tc, glowAt(z))); band(z + 0.062, Rc, z + 0.08, Rs, dark); z += 0.08 }
       band(z, Rs, cuts[j + 1], Rs, wind)
     }
   })
@@ -532,76 +519,122 @@ function coil(g: Cells, p: V, k: Kit, fine: boolean): void {
 export const THRUSTER_TOP = 0.04
 
 function thruster(g: Cells, p: V, k: Kit, fine: boolean): void {
-  const d = g.fires(p), f = toward(centre(p), d), at = g.place(p), s = H(...at, 6) * 40, na = axisOf(d)
+  const d = g.fires(p), f = toward(centre(p), d), na = axisOf(d)
   const same = (e: V): boolean => { const q = add(p, e); if (g.id(q) !== THRUSTER) return false; const w = g.fires(q); return w[0] === d[0] && w[1] === d[1] && w[2] === d[2] }
-  const sx = [same(f.x), same(neg(f.x)), same(f.z), same(neg(f.z))], both = (sx[0] || sx[1]) && (sx[2] || sx[3])
-  // In a block of them the nozzles sit in an offset honeycomb.
-  const zc = at[axisOf(f.z)], ox = both ? (zc % 2 ? 0.13 : -0.13) : 0, sc = both ? 0.82 : 1
+  const sx = [same(f.x), same(neg(f.x)), same(f.z), same(neg(f.z))]
   k.in(f, () => {
-    // The manifold they share: a deep plate that runs on under its neighbours, the bell sunk into it.
+    // The housing they share: a deep plate that runs on under its neighbours, the skirt's throat sunk into it.
     const i = sx.map((q) => (q ? 0 : 0.07)), y0 = -0.5, y1 = THRUSTER_TOP, pm: Mat = { ...BLACK, mode: PANELS }
     const sq: V[] = [[-0.5 + i[1], y1, -0.5 + i[3]], [0.5 - i[0], y1, -0.5 + i[3]], [0.5 - i[0], y1, 0.5 - i[2]], [-0.5 + i[1], y1, 0.5 - i[2]]]
     const bot: V[] = [[-0.5, y0, -0.5], [0.5, y0, -0.5], [0.5, y0, 0.5], [-0.5, y0, 0.5]]
     const wpt = (q: V): V => add(add(add(f.o, mul(f.x, q[0])), mul(f.y, q[1])), mul(f.z, q[2]))
-    const N = 8, R = 0.4 * sc, li = (r: number, y: number): V[] => ngon(N, r, 0, 0.5).map((q): V => [q[0] + ox, y, q[1]])
-    const oc = li(R, y1)
     const T = (...q: V[]): void => k.fan(q, pm, q.map((e) => uvOf(g, wpt(e), na, p[na])))
-    T(sq[2], oc[0], oc[1]); T(sq[3], oc[2], oc[3]); T(sq[0], oc[4], oc[5]); T(sq[1], oc[6], oc[7])
-    T(sq[1], sq[2], oc[0], oc[7]); T(sq[2], sq[3], oc[2], oc[1]); T(sq[3], sq[0], oc[4], oc[3]); T(sq[0], sq[1], oc[6], oc[5])
+    const h = SKIRT_HOLE, hs: V[] = [[-h, y1, -h], [h, y1, -h], [h, y1, h], [-h, y1, h]]
+    for (let e = 0; e < 4; e++) T(sq[e], sq[(e + 1) % 4], hs[(e + 1) % 4], hs[e])
     const open = [sx[3], sx[0], sx[2], sx[1]]
     for (let e = 0; e < 4; e++) if (!open[e]) { const q = [bot[e], bot[(e + 1) % 4], sq[(e + 1) % 4], sq[e]], sn = axisOf(e % 2 === 0 ? f.z : f.x); k.quad(q[0], q[1], q[2], q[3], pm, q.map((t) => uvOf(g, wpt(t), sn, p[sn] + e))) }
-    // The bell's rim: a bright ring a little proud of the plate, a low crown of points on it.
-    const lip = li(R * 1.05, y1 + 0.045), inr = li(R * 0.93, y1 + 0.045)
-    if (fine) k.loft([oc, lip], { ...STEEL, c: mul(STEEL.c, 0.75), rough: 0.2 })
-    k.loft([fine ? lip : oc, inr], STEEL)
-    for (let j = 0; j < N; j++) {
-      const a = ((j + 1) / N) * Math.PI * 2, tall = j % 2 === 0
-      if (!fine && !tall) continue
-      k.tri(lip[j], lip[(j + 1) % N], [Math.cos(a) * R * 1.02 + ox, y1 + (tall ? 0.2 : 0.1), Math.sin(a) * R * 1.02], j === 3 ? STEEL : { ...BLACK, c: mul(BLACK.c, 0.45 + 0.5 * H(s, j, 2)), rough: 0.05 + 0.15 * H(s, j, 3) })
-    }
-    // Inside: a dark mirror lining, the glow climbing it, the throat white hot at the bottom.
-    k.loft([inr, li(R * 0.66, y1 - 0.17)], light(FIRE, 0.07)); k.loft([li(R * 0.66, y1 - 0.17), li(R * 0.36, y1 - 0.4)], light(FIRE, 0.5))
-    k.fan(li(R * 0.36, y1 - 0.4), light([1.0, 0.62, 0.3], 1.5))
   })
+  thrusterSkirt(k, f, fine)
 }
 
 // ---- Lens ----
 
-function lens(g: Cells, p: V, k: Kit): void {
-  const C = centre(p), ra = g.longest(p, LENS), { ways, thru } = g.shines(p), at = g.place(p)
+/** The colour a Lens takes: that of a glowing block behind the face it shines from, else none and it is dark. */
+function lensLight(g: Cells, p: V, n: V): V | null { return GLOW[g.id(sub(p, n))] ?? null }
+
+/**
+ * Lens: glass and light. Alone, a stepped lens of glass rings in a black drum, standing out of the face the beam leaves
+ * by. In a line, one bar of ribbed glass. As a wall, or set into one, a pane of glass ribs that run on across cells,
+ * with a frame only at the free border. Unlit it is dark glass; lit, the glass itself glows.
+ */
+function lens(g: Cells, p: V, k: Kit, gk: Kit | null, fine: boolean): void {
+  const C = centre(p), ra = g.longest(p, LENS), { ways, thru } = g.shines(p)
   for (const n of ways) {
-    const f = toward(C, n), flush = g.flush(p, n), set = flush || thru
-    // Which way the blade of light runs across this face, if the cell is in a line.
-    const run: V | null = ra >= 0 && n[ra] === 0 ? AX[ra] : null
+    const f = toward(C, n), flush = g.flush(p, n), set = flush || thru, tc = lensLight(g, p, n)
+    // Glass facets: the glass kit when dark, glowing metal when lit, each facet a little different.
+    const tint = (d: number): V => (tc ? [d * (0.28 + 0.3 * tc[0]), d * (0.3 + 0.3 * tc[1]), d * (0.36 + 0.3 * tc[2])] : [0.3 * d, 0.42 * d, 0.7 * d])
+    const pane = (q: V[], _i: number, d = 1): void => { gk?.fan(q, { ...GLASSM, c: tint(d) }) }
+    const back: Mat = tc ? light(tc, 0.07) : { c: [0.03, 0.035, 0.045], rough: 0.4 }
+    const run: V | null = ra >= 0 && n[ra] === 0 ? (AX[ra] as V) : null
     const y0 = thru ? PLATE_HALF : flush ? 0.4 : -0.5
-    if (set) k.in(f, () => {
-      // Set into a wall: a dark recess that closes the cell, bevelled down from the face.
-      const shut = (e: V): boolean => g.id(add(p, e)) === LENS || (thru && g.solid(add(p, e)))
-      const i = [shut(f.x) ? 0 : 0.06, shut(neg(f.x)) ? 0 : 0.06, shut(f.z) ? 0 : 0.06, shut(neg(f.z)) ? 0 : 0.06]
-      const oy = thru ? 0 : 0.5, o: V[] = [[-0.5, oy, -0.5], [0.5, oy, -0.5], [0.5, oy, 0.5], [-0.5, oy, 0.5]]
-      const q: V[] = [[-0.5 + i[1], y0, -0.5 + i[3]], [0.5 - i[0], y0, -0.5 + i[3]], [0.5 - i[0], y0, 0.5 - i[2]], [-0.5 + i[1], y0, 0.5 - i[2]]]
-      const na = axisOf(n), wq = (e: V): V => add(add(add(f.o, mul(f.x, e[0])), mul(f.y, e[1])), mul(f.z, e[2]))
-      // Through a wall the plate is the wall's own black metal, its panels running on across it.
-      if (thru) k.fan(q, { ...BLACK, mode: PANELS }, q.map((e) => uvOf(g, wq(e), na, p[na] + (n[na] > 0 ? 1 : 0))))
-      else k.fan(q, { c: [0.05, 0.053, 0.06], rough: 0.5 })
-      const side = [i[3], i[0], i[2], i[1]]
-      for (let e = 0; e < 4; e++) if (side[e] > 0) k.quad(o[e], o[(e + 1) % 4], q[(e + 1) % 4], q[e], e % 2 ? { ...GUN, c: [0.16, 0.165, 0.18] } : { ...BLACK, c: mul(BLACK.c, 0.6), rough: 0.1 })
-    })
-    if (run) {
-      const fa = g.id(sub(p, run)) !== LENS, fb = g.id(add(p, run)) !== LENS, pa = fa && !g.solid(sub(p, run)), pb = fb && !g.solid(add(p, run))
-      const za = pa ? -0.08 : -0.5, zb = pb ? 0.08 : 0.5, hw = thru ? 0.11 : 0.17, tw = 0.03, hh = thru ? 0.05 : set ? 0.075 : 0.1
-      const sec = (z: number): V[] => [[-hw, y0, z], [-tw, y0 + hh, z], [tw, y0 + hh, z], [hw, y0, z]]
-      k.in({ o: C, y: n, z: run, x: cross(n, run) }, () => {
-        k.loft([sec(za), sec(zb)], (_r, s) => (s === 1 ? MATTE : s === 0 ? { ...BLACK, c: mul(BLACK.c, 0.8) } : GUN), pa ? [0, y0, -0.46] : null, pb ? [0, y0, 0.46] : null, false)
-        const la = pa ? -0.1 : fa ? -0.42 : -0.5, lb = pb ? 0.1 : fb ? 0.42 : 0.5, y = y0 + hh + 0.003
-        k.quad([-0.011, y, la], [0.011, y, la], [0.011, y, lb], [-0.011, y, lb], light(AMBER, 1.2))
+    if (set) {
+      // A pane: three glass ribs across the cell, running along the line of Lenses (or level), over a dark back.
+      const along2: V = run ?? (Math.abs(n[1]) > 0.5 ? [1, 0, 0] : cross(n, [0, 1, 0])), across = cross(n, along2)
+      const fr: Frame = { o: C, y: n, z: along2, x: across }
+      const shut = (e: V): boolean => g.solid(add(p, e))
+      const i = [shut(across) ? 0 : 0.05, shut(neg(across)) ? 0 : 0.05, shut(along2) ? 0 : 0.05, shut(neg(along2)) ? 0 : 0.05]
+      const x0 = -0.5 + i[1], x1 = 0.5 - i[0], z0 = -0.5 + i[3], z1 = 0.5 - i[2], yb = y0 - 0.03
+      k.in(fr, () => {
+        // Far away the ribs alone: one layer of glass.
+        if (fine) k.fan([[x0, yb, z0], [x1, yb, z0], [x1, yb, z1], [x0, yb, z1]], back)
+        // The frame at a free border: bright steel, bevelled down to the cell's edge.
+        const oy = thru ? 0 : y0 - 0.06
+        const o: V[] = [[-0.5, oy, -0.5], [0.5, oy, -0.5], [0.5, oy, 0.5], [-0.5, oy, 0.5]], q: V[] = [[x0, y0 + 0.012, z0], [x1, y0 + 0.012, z0], [x1, y0 + 0.012, z1], [x0, y0 + 0.012, z1]], side = [i[3], i[0], i[2], i[1]]
+        for (let e = 0; e < 4; e++) if (side[e] > 0) k.quad(o[e], o[(e + 1) % 4], q[(e + 1) % 4], q[e], { ...STEEL, rough: 0.14 })
       })
-    } else k.in(f, () => {
-      // Alone: a faceted lamp in a four-pointed bezel.
-      const bezel = Array.from({ length: 8 }, (_, i): V => { const a = (i / 8) * Math.PI * 2, r = i % 2 ? 0.15 : 0.4; return [Math.cos(a) * r, y0 + 0.004, Math.sin(a) * r] })
-      const rim = Array.from({ length: 8 }, (_, i): V => { const a = (i / 8) * Math.PI * 2; return [Math.cos(a) * 0.13, y0 + 0.1, Math.sin(a) * 0.13] })
-      k.loft([bezel, rim], (_r, s) => (s % 4 === 0 ? STEEL : vary(s + at[0] * 5 + at[2] * 3)))
-      for (let i = 0; i < 8; i++) k.tri(rim[i], rim[(i + 1) % 8], [0, y0 + 0.2, 0], light(AMBER, 0.75 + 0.5 * (i % 3 === 0 ? 1 : i % 2 ? 0.55 : 0.2)))
-    })
+      const ribs = 3, w = (x1 - x0) / ribs
+      const P = (x: number, y: number, z: number): V => add(add(add(C, mul(across, x)), mul(n, y)), mul(along2, z))
+      for (let r = 0; r < ribs; r++) {
+        const xa = x0 + w * r, xm = xa + w * 0.72, xb = xa + w, top = y0 + 0.075, id = r + Math.round(Math.abs(C[0] * across[0] + C[1] * across[1] + C[2] * across[2])) * 3
+        pane([P(xa, y0 - 0.005, z0), P(xm, top, z0), P(xm, top, z1), P(xa, y0 - 0.005, z1)], id * 2)
+        pane([P(xm, top, z0), P(xb, y0 - 0.005, z0), P(xb, y0 - 0.005, z1), P(xm, top, z1)], id * 2 + 1)
+        if (tc) k.fan([P(xm - 0.014, top + 0.003, z0), P(xm + 0.008, top + 0.003, z0), P(xm + 0.008, top + 0.003, z1), P(xm - 0.014, top + 0.003, z1)], light(tc, 1.0))
+      }
+    } else if (run) {
+      // A line: a black tray, and in it one bar of glass with a ridge, pointed where the line ends in open air.
+      const fa = g.id(sub(p, run)) !== LENS, fb = g.id(add(p, run)) !== LENS, pa = fa && !g.solid(sub(p, run)), pb = fb && !g.solid(add(p, run))
+      const za = pa ? -0.2 : -0.5, zb = pb ? 0.2 : 0.5
+      const fr: Frame = { o: C, y: n, z: run, x: cross(n, run) }
+      k.in(fr, () => {
+        const tray = (z: number): V[] => [[-0.3, y0, z], [-0.25, y0 + 0.07, z], [-0.17, y0 + 0.07, z], [0.17, y0 + 0.07, z], [0.25, y0 + 0.07, z], [0.3, y0, z]]
+        k.loft([tray(za), tray(zb)], (_r, s) => (s === 1 || s === 3 ? { ...STEEL, rough: 0.14 } : s === 2 ? back : { ...BLACK, c: mul(BLACK.c, 0.6), rough: 0.08 }), pa ? [0, y0, -0.47] : null, pb ? [0, y0, 0.47] : null, false)
+      })
+      const P = (x: number, y: number, z: number): V => add(add(add(C, mul(fr.x, x)), mul(n, y)), mul(run, z))
+      if (tc) k.fan([P(-0.012, y0 + 0.273, za), P(0.012, y0 + 0.273, za), P(0.012, y0 + 0.273, zb), P(-0.012, y0 + 0.273, zb)], light(tc, 1.1))
+      const sec: [number, number][] = [[-0.17, y0 + 0.07], [-0.1, y0 + 0.21], [0, y0 + 0.27], [0.1, y0 + 0.21], [0.17, y0 + 0.07]]
+      for (let s = 0; s < 4; s++) pane([P(sec[s][0], sec[s][1], za), P(sec[s + 1][0], sec[s + 1][1], za), P(sec[s + 1][0], sec[s + 1][1], zb), P(sec[s][0], sec[s][1], zb)], s)
+      for (const [on, z, tip] of [[pa, za, -0.43], [pb, zb, 0.43]] as const) if (on) for (let s = 0; s < 4; s++) pane([P(sec[s][0], sec[s][1], z), P(sec[s + 1][0], sec[s + 1][1], z), P(0, y0 + 0.07, tip)], s + 5)
+    } else {
+      // Alone: a real stepped lens, low and wide. A slim bezel; under the glass a floor of light, brightest at the core and falling off ring by ring; over it three stepped rings of smoky glass and a small cap.
+      const N = 10, at = (i: number, r: number, y: number): V => { const a = ((i + 0.5) / N) * Math.PI * 2; return add(add(add(C, mul(f.x, Math.cos(a) * r)), mul(n, y)), mul(f.z, Math.sin(a) * r)) }
+      const ring = (r: number, y: number): V[] => Array.from({ length: N }, (_, i) => at(i, r, y))
+      k.loft([ring(0.455, y0 + 0.004), ring(0.47, y0 + 0.1), ring(0.425, y0 + 0.118)], (r) => (r === 1 ? { ...STEEL, rough: 0.12 } : { ...BLACK, c: mul(BLACK.c, 0.5), rough: 0.06 }))
+      const fy = y0 + 0.06
+      if (tc) { const e = [0.14, 0.38, 0.85]; k.loft([ring(0.425, fy), ring(0.31, fy), ring(0.2, fy), ring(0.095, fy)], (r) => light(tc, e[r])); k.fan(ring(0.095, fy), light(tc, 1.55)) }
+      else k.fan(ring(0.425, fy), { c: [0.03, 0.035, 0.045], rough: 0.4 })
+      const prof: [number, number, number, number][] = [[0.425, 0.118, 0.31, 0.19], [0.31, 0.135, 0.2, 0.245], [0.2, 0.19, 0.09, 0.29]]
+      prof.forEach(([ra0, ya, rb, yb], j) => { const A = ring(ra0, y0 + ya), B = ring(rb, y0 + yb); for (let i = 0; i < N; i++) pane([A[i], A[(i + 1) % N], B[(i + 1) % N], B[i]], 0, 0.75 + 0.2 * j) })
+      const cap = ring(0.09, y0 + 0.24), tip = add(C, mul(n, y0 + 0.3))
+      for (let i = 0; i < N; i++) gk?.tri(cap[i], cap[(i + 1) % N], tip, { ...GLASSM, c: tint(1.25) })
+    }
   }
+}
+
+// ---- Chromeblade, second round ----
+
+/** A wall's mirror: every course one flat mirror leaning a little to the sky, a crisp line between courses. */
+function chromeTop(): Mat { return { ...MIRROR, mode: SMOOTH } }
+function chromeUVs(g: Cells, q: V[], na: number): [number, number][] {
+  if (na === 1) return q.map(() => [0, 0])
+  const at = g.field.at[1], base = Math.floor(q.reduce((s, w) => s + w[1], 0) / q.length + at)
+  return q.map((w) => [0, 0.08 + 0.03 * (w[1] + at - base)])
+}
+
+/** A row or a post of Chromeblade: one long blade, two large clean faces to one ridge. Where it ends in open air the ridge sweeps down to a fine point. */
+function chromeRow(g: Cells, c: V, a: number, k: Kit): void {
+  const up = a === 1
+  const mine = (q: V): boolean => { const m = g.clsOf(q); return g.id(q) === CHROME && m.kind === 'row' && m.axis === a }
+  const prev = sub(c, AX[a] as V), next = add(c, AX[a] as V)
+  const fa = !mine(prev) && !g.solid(prev), fb = !mine(next) && !g.solid(next)
+  // Across, up (from the cell's middle); a post is the same section about its middle.
+  const sec: [number, number][] = up ? [[-0.24, 0], [0, 0.085], [0.24, 0], [0, -0.085]] : [[-0.2, -0.5], [0, 0.08], [0.2, -0.5]]
+  const o = centre(c); o[a] = c[a]
+  // The section at z, at size s: a row shrinks toward its foot line, a post toward one edge, so the ridge sweeps to the point.
+  const at = (z: number, s: number): V[] => sec.map(([x, y]): V => (up ? [-0.24 + (x + 0.24) * s, y * s, z] : [x * s, -0.5 + (y + 0.5) * s, z]))
+  const tip = (z: number): V => (up ? [-0.24, 0, z] : [0, -0.495, z])
+  k.in(along(o, a), () => {
+    if (fa) k.loft([at(0.5, 0.66), at(1, 1)], MIRROR, tip(0.02), null)
+    else if (fb) k.loft([at(0, 1), at(0.5, 0.66)], MIRROR, null, tip(0.98))
+    else k.loft([at(0, 1), at(1, 1)], MIRROR)
+  })
 }

@@ -114,6 +114,31 @@ describe('a provisional identity\'s first move', () => {
     expect(postProof).not.toHaveBeenCalled()
   })
 
+  it('the first hop, held in VIEW, keeps the view\'s place: the scene stays where it looks, not back on the spawn', async () => {
+    provisional('none')
+    const there = { ...SPAWN, x: SPAWN.x ^ 1n }
+    S().viewAt(there, S().headPlane, 'a place', 0)
+    expect(S().anchor).toEqual(there)
+    expect(S().cursor).toEqual(there)
+    await S().commit()
+    expect(S().events).toHaveLength(1)
+    expect(postProof).toHaveBeenCalledTimes(1)
+    expect(S().focus?.position).toEqual(there)
+    expect(S().anchor).toEqual(there)
+    expect(S().anchorPlane).toBe(S().headPlane)
+    // The spawn itself is where it always is: only what is looked at was kept.
+    expect(S().position).toEqual(SPAWN)
+    S().clearFocus()
+  })
+
+  it('the first hop with no view standing starts from the spawn, as before', async () => {
+    provisional('none')
+    useCyberspace.setState({ focus: null })
+    await S().commit()
+    expect(S().events).toHaveLength(1)
+    expect(S().anchor).toEqual(SPAWN)
+  })
+
   it('signs nothing with nothing lined up', async () => {
     provisional('none')
     useCyberspace.setState({ cursor: SPAWN })

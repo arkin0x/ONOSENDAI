@@ -15,6 +15,7 @@ import * as proofCapability from '../../lib/proofCapability'
 
 import { provedFor } from '../fixtures/provedHop'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { movedOn } from '../../test/movedOn'
 
 const { fake, storage } = vi.hoisted(() => {
   const m = new Map<string, string>()
@@ -489,18 +490,19 @@ describe('cloud routes', () => {
 
     const committed = S().commit()
     await vi.waitFor(() => { expect(S().cloud.status).toBe('computing') })
-    useCyberspace.setState({ prevEventId: 'ff'.repeat(32) })
+    const { events, prevEventId, published } = S()
+    await movedOn(useCyberspace)
     finish.resolve(completed(hopResult(from, to, S().plane, head)))
     await committed
     await vi.waitFor(() => { expect(S().cloud.status).toBe('error') })
 
-    expect(S().events).toHaveLength(before)
+    expect(S().events).toHaveLength(before + 1)
     expect(S().cloud.message).toMatch(/chain head moved/)
     expect(S().plan?.status).toBe('failed')
     expect(S().proof.status).toBe('infeasible')
     expect(S().spentMsats).toBe(0)
     expect(storage.getItem('onosendai:cloudJob')).toBeNull()
-    useCyberspace.setState({ prevEventId: head })
+    useCyberspace.setState({ events, prevEventId, published })
   })
 
   it('refuses a result that fails verification, and signs nothing', async () => {
@@ -568,9 +570,10 @@ describe('cloud routes', () => {
   })
 
   it('a persisted job for a moved head is dropped on resume', async () => {
+    const { events, prevEventId, published } = S()
     const record: PendingCloudJob = {
       version: 1, jobId: 'stale', pollToken: 't', action: 'hop', pubkey: S().identity.pubkey,
-      from: { x: '0', y: '0', z: '0' }, to: { x: '4104', y: '0', z: '0' }, plane: 0, prevEventId: 'ee'.repeat(32),
+      from: { x: '0', y: '0', z: '0' }, to: { x: '4104', y: '0', z: '0' }, plane: 0, prevEventId: await movedOn(useCyberspace),
       costMsats: 1000, createdAt: Date.now(), stage: 'computing', deposit: null,
     }
     saveCloudJob(record)
@@ -580,15 +583,16 @@ describe('cloud routes', () => {
     expect(S().cloud.message).toMatch(/chain head moved/)
     expect(storage.getItem('onosendai:cloudJob')).toBeNull()
     expect(fake.waitForJob).not.toHaveBeenCalled()
+    useCyberspace.setState({ events, prevEventId, published })
   })
 
   it('a paid route deposit left by an interrupted commit is claimed on load', async () => {
     saveCloudDeposit({ depositId: 'd9', pubkey: S().identity.pubkey, amountMsats: 1000, expiresAt: Math.floor(Date.now() / 1000) + 600, bolt11: 'lnbc-d9' })
     fake.claimDeposit.mockResolvedValue({ ...deposit('d9', 'settled'), settled_msats: 1000 })
     await S().resumeCloudJob()
-    expect(fake.claimDeposit).toHaveBeenCalledWith('d9')
+    expect(fake.claimDeposit.mock.calls.map((c) => c[0])).toEqual(['d9'])
     expect(storage.getItem('onosendai:cloudDeposit')).toBeNull()
-    expect(S().cloud.message).toMatch(/1 sat route deposit .* credited/)
+    expect(S().cloud.message).toMatch(/An earlier payment of 1 sat was credited/)
   })
 
   it('beyond the cloud hop cap: a local hop to the boundary, a cloud sidestep through it, a local hop on, one commit each', async () => {
@@ -721,7 +725,7 @@ describe('cloud routes', () => {
     saveCloudDeposit({ depositId: 'dep-away', pubkey: S().identity.pubkey, amountMsats: 15000, expiresAt: Math.floor(Date.now() / 1000) + 3600, bolt11: 'lnbc-dep-away' })
     fake.claimDeposit.mockResolvedValue({ ...deposit('dep-away', 'settled'), settled_msats: 15000 })
     await S().resumeCloudJob()
-    expect(fake.claimDeposit).toHaveBeenCalledWith('dep-away')
+    expect(fake.claimDeposit.mock.calls.map((c) => c[0])).toEqual(['dep-away'])
     expect(S().cloud.credited?.msats).toBe(15000)
     expect(S().cloud.message).toMatch(/15 sat/)
     S().dismissCredited()

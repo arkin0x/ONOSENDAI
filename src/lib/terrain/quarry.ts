@@ -10,6 +10,9 @@
  *   on its own cell (blastCells), as mining those cells would (store/
  *   useTerrain.ts blast): your own layer only, the reach and the chunks you
  *   can build in respected, published like mining.
+ * - Quarry Charge+ (owner, 2026-12-24) is the same with a box of 15, centred
+ *   on it too: 7 cells on each side of every axis (owner, 2026-12-24: "a 14
+ *   by 14 by 14 area can't be centered on the quarry charge +").
  * - Each block it takes that mining would have carried becomes a drop: a
  *   small floating copy of the block in its own cell, for DROP_LIFE_MS, kept
  *   on this device only (never published), fading out over its last
@@ -34,6 +37,8 @@ export const FUSE_MS = 10_000
 export const FUSE_FINAL_MS = 3000
 /** The blast's box: this many cells on every axis, centred on the charge. */
 export const BLAST_SIDE = 7
+/** Quarry Charge+'s, centred on it as well. */
+export const PLUS_BLAST_SIDE = 15
 /** How long a drop floats before it evaporates, in milliseconds. */
 export const DROP_LIFE_MS = 10 * 60 * 1000
 /** Over how much of the end of its life a drop fades out, in milliseconds. */
@@ -51,17 +56,33 @@ export const HOME_STAGGER_MS = 420
 export const HOME_REDUCED_MS = 160
 /* ---- end of the owner's tuning ---- */
 
-/** Cells from the centre to the blast's edge. */
-export const BLAST_HALF = (BLAST_SIDE - 1) / 2
+/** The two charges: Quarry Charge, and Quarry Charge+. */
+export type ChargeKind = 'charge' | 'plus'
+/** A blast's box: how many cells on every axis, an odd number, centred on its charge's own cell. */
+export interface BlastBox { side: number }
+const CHARGE_BOX: BlastBox = { side: BLAST_SIDE }
+const PLUS_BOX: BlastBox = { side: PLUS_BLAST_SIDE }
+export const boxOf = (c: { kind?: ChargeKind }): BlastBox => (c.kind === 'plus' ? PLUS_BOX : CHARGE_BOX)
 
-/** Every cell the blast of a charge at `centre` reaches: BLAST_SIDE cubed, the centre's own first. */
-export function blastCells(centre: readonly [number, number, number]): Cell[] {
+/** How many cells a box reaches below and above its charge's own cell on one axis: the same both ways. */
+function spans({ side }: BlastBox, _axis: 0 | 1 | 2): [number, number] {
+  const half = Math.floor(side / 2)
+  return [half, half]
+}
+
+/** Every cell the blast of a charge at `centre` reaches, the centre's own first. */
+export function blastCells(centre: readonly [number, number, number], box: BlastBox = CHARGE_BOX): Cell[] {
   const out: Cell[] = [[centre[0], centre[1], centre[2]]]
-  for (let dy = -BLAST_HALF; dy <= BLAST_HALF; dy++) for (let dz = -BLAST_HALF; dz <= BLAST_HALF; dz++) for (let dx = -BLAST_HALF; dx <= BLAST_HALF; dx++) {
+  const [x0, x1] = spans(box, 0), [y0, y1] = spans(box, 1), [z0, z1] = spans(box, 2)
+  for (let dy = -y0; dy <= y1; dy++) for (let dz = -z0; dz <= z1; dz++) for (let dx = -x0; dx <= x1; dx++) {
     if (dx || dy || dz) out.push([centre[0] + dx, centre[1] + dy, centre[2] + dz])
   }
   return out
 }
+
+/** The middle of a blast's box, for a charge in the cell `centre`. */
+export const blastMiddle = (centre: readonly [number, number, number], box: BlastBox): [number, number, number] =>
+  [0, 1, 2].map((a) => { const [lo, hi] = spans(box, a as 0 | 1 | 2); return centre[a] + 0.5 + (hi - lo) / 2 }) as [number, number, number]
 
 /** A place in cyberspace in whole gibsons, and its plane. */
 export interface Spot { x: bigint; y: bigint; z: bigint; plane: number }
@@ -73,11 +94,10 @@ const chunkFloor = (v: bigint): bigint => v - (((v % 32n) + 32n) % 32n)
  * The chunks the blast of a charge at `centre` reaches, by their base: the box's chunks, 1 to 8 of them. Its chunks stay
  * loaded while it burns (store/useTerrain.ts syncOnce), wherever you go.
  */
-export function blastChunkBases(centre: Spot): Spot[] {
-  const h = BigInt(BLAST_HALF)
-  const axis = (v: bigint): bigint[] => { const lo = chunkFloor(v - h), hi = chunkFloor(v + h); return lo === hi ? [lo] : [lo, hi] }
+export function blastChunkBases(centre: Spot, box: BlastBox = CHARGE_BOX): Spot[] {
+  const axis = (v: bigint, a: 0 | 1 | 2): bigint[] => { const [l, h] = spans(box, a); const lo = chunkFloor(v - BigInt(l)), hi = chunkFloor(v + BigInt(h)); return lo === hi ? [lo] : [lo, hi] }
   const out: Spot[] = []
-  for (const y of axis(centre.y)) for (const z of axis(centre.z)) for (const x of axis(centre.x)) out.push({ x, y, z, plane: centre.plane })
+  for (const y of axis(centre.y, 1)) for (const z of axis(centre.z, 2)) for (const x of axis(centre.x, 0)) out.push({ x, y, z, plane: centre.plane })
   return out
 }
 
@@ -185,6 +205,43 @@ export function packDrops(blocks: ReadonlyArray<{ at: readonly [number, number, 
         if (cells.length) d.cells = cells
       }
       out.push(d)
+    }
+  }
+  return out
+}
+
+/**
+ * A blast's drops, and for each the places in `taken` of its blocks: a block each while no more than `most` float, else
+ * each stands for a few of its kind that lay together, never from two chunks (the holes of one chunk are stored in one
+ * step, and its drops with them: store/useQuarry.ts).
+ */
+export function blastDrops(taken: ReadonlyArray<{ at: readonly [number, number, number]; carry: number }>, origin: { x: bigint; y: bigint; z: bigint }, plane: number, now: number, most = DROPS_MOST): { drops: Drop[]; blocks: number[][] } {
+  const out: { drops: Drop[]; blocks: number[][] } = { drops: [], blocks: [] }
+  const put = (host: number, blocks: number[]): void => {
+    const { at, carry } = taken[host]
+    const d = makeDrop(origin.x + BigInt(at[0]), origin.y + BigInt(at[1]), origin.z + BigInt(at[2]), plane, carry, now)
+    if (blocks.length > 1) d.n = blocks.length
+    out.drops.push(d)
+    out.blocks.push(blocks)
+  }
+  const carried = taken.flatMap((t, i) => (t.carry > 0 ? [i] : []))
+  if (carried.length <= most) { for (const i of carried) put(i, [i]); return out }
+  const groups = new Map<string, number[]>()
+  for (const i of carried) {
+    const { at: [x, y, z], carry } = taken[i]
+    const k = `${Math.floor(x / 32)},${Math.floor(y / 32)},${Math.floor(z / 32)},${carry}`
+    const l = groups.get(k)
+    if (l) l.push(i); else groups.set(k, [i])
+  }
+  // Two by two by two together, so a run of them is a lump, not a line.
+  const lump = (i: number): number[] => { const { at: [x, y, z] } = taken[i]; return [Math.floor(y / 2), Math.floor(z / 2), Math.floor(x / 2)] }
+  const spare = Math.max(0, most - groups.size)
+  for (const list of groups.values()) {
+    const sorted = list.map((i) => ({ i, k: lump(i) })).sort((a, b) => a.k[0] - b.k[0] || a.k[1] - b.k[1] || a.k[2] - b.k[2]).map((o) => o.i)
+    const drops = 1 + Math.floor(((sorted.length - 1) * spare) / Math.max(1, carried.length - groups.size))
+    for (let d = 0; d < drops; d++) {
+      const blocks = sorted.slice(Math.floor((d * sorted.length) / drops), Math.floor(((d + 1) * sorted.length) / drops))
+      put(blocks[blocks.length >> 1], blocks)
     }
   }
   return out
@@ -298,6 +355,8 @@ export interface KeptCharge {
   plane: number
   armedWall: number
   from: { x: string; y: string; z: string }
+  /** Quarry Charge+; absent for a Quarry Charge. */
+  kind?: 'plus'
 }
 
 /**
@@ -333,11 +392,13 @@ export function tidyKeptCharges(v: unknown, now: number): KeptCharge[] {
   const int = (n: unknown): n is string => typeof n === 'string' && INT.test(n)
   for (const c of v as Array<Partial<KeptCharge> | null>) {
     if (!c || typeof c !== 'object') continue
-    const { key, x, y, z, plane, armedWall, from } = c
+    const { key, x, y, z, plane, armedWall, from, kind } = c
     if (typeof key !== 'string' || !key || key.length > 80 || !int(x) || !int(y) || !int(z) || (plane !== 0 && plane !== 1)) continue
     if (typeof armedWall !== 'number' || !Number.isFinite(armedWall) || armedWall > now + DROP_LIFE_MS) continue
     if (!from || typeof from !== 'object' || !int(from.x) || !int(from.y) || !int(from.z)) continue
-    out.push({ key, x, y, z, plane, armedWall, from: { x: from.x, y: from.y, z: from.z } })
+    // A row an earlier version kept says which side its box of 14 reached further: the box is centred now.
+    const plus = kind === 'plus' ? { kind } : {}
+    out.push({ key, x, y, z, plane, armedWall, from: { x: from.x, y: from.y, z: from.z }, ...plus })
   }
   return out
 }

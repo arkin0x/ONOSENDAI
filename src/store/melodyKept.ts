@@ -19,7 +19,7 @@
 
 import { create } from 'zustand'
 import { kvGet, kvUpdate } from '../lib/kvStore'
-import { isMelody } from '../lib/melody/format'
+import { makesKey } from '../lib/melody/format'
 import { lockOfHex } from '../lib/locks'
 import type { OpeningKey } from '../lib/chests'
 import { useCyberspace } from './useCyberspace'
@@ -48,7 +48,7 @@ export function validMelody(lock: string, raw: unknown): KeptMelody | null {
   if (!HEX64.test(lock) || !raw || typeof raw !== 'object') return null
   const r = raw as Record<string, unknown>
   if (typeof r.key !== 'string' || !HEX64.test(r.key) || typeof r.salt !== 'string' || !/^[0-9a-f]{32}$/.test(r.salt)) return null
-  const notes = Array.isArray(r.notes) && isMelody(r.notes as number[]) ? (r.notes as number[]) : undefined
+  const notes = Array.isArray(r.notes) && makesKey(r.notes) ? r.notes : undefined
   const gaps = notes && Array.isArray(r.gaps) && r.gaps.length === notes.length - 1 && r.gaps.every((g) => typeof g === 'number' && g >= 0 && g < 60_000) ? (r.gaps as number[]) : undefined
   return { key: r.key, salt: r.salt, at: typeof r.at === 'number' && r.at > 0 ? r.at : 0, ...(notes ? { notes } : {}), ...(gaps ? { gaps } : {}) }
 }

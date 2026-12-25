@@ -22,11 +22,13 @@
  */
 
 import { create } from 'zustand'
+import { askingRelays } from '../lib/chainStore'
 import { clearCloudJob, loadCloudJob, type PendingCloudJob } from '../lib/cloud'
 import { HosakaError } from '../lib/hosaka'
 import { lineStateOf } from '../lib/hyperspace/ride'
 import { awaitsKeptJob, cloudBusy, cloudClient, paidMoveKept, rideOrderOut, setRideGate, useCyberspace, whyNoMove, type RideAnswer } from './useCyberspace'
 import { useDemo } from './useDemo'
+import { CHECK_BALANCE, RIDE_FAILED, useToast } from './useToast'
 import { useWalk } from './useWalk'
 
 /** How long HOSAKA has to say what became of the job before the question comes up without it, ms. */
@@ -106,8 +108,29 @@ function resume(): void {
     useCyberspace.getState().cancelPlan()
   }
   const order = orderHere()
-  if (order) { void order.settled.then(() => { if (paidRideHere()) void useCyberspace.getState().resumeCloudJob() }); return }
-  if (!cloudBusy(useCyberspace.getState())) void useCyberspace.getState().resumeCloudJob()
+  if (order) {
+    const me = useCyberspace.getState().identity.pubkey
+    void order.settled.then(() => {
+      // Given up before HOSAKA answered (FORFEIT): nothing to go on with, and nothing failed.
+      if (order.abort.signal.aborted) return
+      // Kept, though another line is in hand while the relays are asked which goes on: RESUME says so.
+      if (paidRideHere() || (askingRelays(me) && loadCloudJob(me)?.action === 'ride')) void useCyberspace.getState().resumeCloudJob(true)
+      else if (useCyberspace.getState().identity.pubkey === me) useToast.getState().fail({ about: 'ride', label: RIDE_FAILED, meta: `HOSAKA did not finish it. ${CHECK_BALANCE}`, mark: 'hosaka' })
+    })
+    return
+  }
+  if (!cloudBusy(useCyberspace.getState())) void useCyberspace.getState().resumeCloudJob(true)
+}
+
+/** RESUME on the ride's bar (hud/HyperspaceBar.tsx): the kept ride goes on. */
+export const resumePaidRide = (): void => { if (paidRideKept()) resume() }
+
+/** FORFEIT on the ride's bar, its second press: the kept ride is given up, here and in the other tabs. */
+export function forfeitPaidRide(): void {
+  if (!paidRideKept()) return
+  const { identity, prevEventId } = useCyberspace.getState()
+  if (prevEventId) tellTabs(identity.pubkey, prevEventId)
+  giveUp(paidRideHere())
 }
 
 /** What HOSAKA says of the job: gone (failed and refunded, or no such job), or still worth something. An answer that never comes is no reason to drop it. */

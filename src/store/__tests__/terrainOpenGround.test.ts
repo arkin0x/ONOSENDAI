@@ -62,7 +62,7 @@ import { resetKvForTests } from '../../lib/kvStore'
 import {
   CLAIM_MOVING, HOLD_OTHER_KEYS, NEWER_NEEDED, drawCachedChunks, shownFromCopy, chunkRead, chunkRegionKey, composeView, confirmTags, flush, planeLocked, prepareChunk, readChunks, resetShare, sceneDraws, setShareDeps, shownRevision, surveyedForYou, useShare,
 } from '../terrainShare'
-import { cardFor } from '../../terrain/surveyCard'
+import { cardFor } from '../../terrain/surveyCardState'
 import { META, SURVEYED, developKey, readOwner } from '../../lib/terrain/terrainDb'
 import { putMany, request } from '../../lib/idb'
 import { LayerCache, type LayerCacheLike } from '../../lib/terrain/layerCache'

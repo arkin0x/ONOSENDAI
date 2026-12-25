@@ -31,6 +31,7 @@ import { WorldBloom, resolveColourOnly } from './worldBloom'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { BackSide, Quaternion, Spherical, Vector3, type Fog, type Mesh, type PerspectiveCamera } from 'three'
+import { lockShift } from './lockFrame'
 import { applyLensShift, lensShift, stepShift, uncoveredBand, type Cover } from '../lib/coverBand'
 import { readCovers, setCoverWatch } from '../hooks/useCover'
 import { useBuilder } from '../store/useBuilder'
@@ -680,6 +681,8 @@ function LensShift(): null {
         aim.current = { covers, size: state.size, target }
       }
     }
+    // The Voidsiren raised at a chest or a door: that is seen beside it, or in its arch (lockFrame.ts).
+    if (!tv) target = lockShift(cam, state.size) ?? target
     const s = shift.current
     if (tv) { s.x = 0; s.y = 0 } else stepShift(s, target, dt, LENS_TAU, dragging.current.size > 0)
     applyLensShift(cam, width, height, s)
@@ -1606,10 +1609,10 @@ export function Rig(): JSX.Element {
         if (turn) turnAbout(along, s.axes(), turn.axis, turn.rad)
         const [lx, ly] = takeWalkLook(handDt)
         if (lx !== 0 || ly !== 0) along.copy(orbitOffset(along, lx, ly, lookRadPerPx(state.size.width)))
-        // LOOK's drags (hud/WalkLookSphere.tsx), already in radians.
-        // The stick pushed sideways behind you in VIEW (store/followView.ts): it turns you, gently at first.
+        // The stick pushed sideways behind you in VIEW, only were it to turn you (lib/followSettings.ts FOLLOW_STICK).
         const st = steerNow()
         if (st !== 0) walkSteerBy(st * Math.abs(st) * ((FOLLOW_STEER_DEG_S * Math.PI) / 180) * handDt)
+        // LOOK's drags (hud/WalkLookSphere.tsx), already in radians.
         const [rx, ry] = takeWalkLookRad(handDt)
         if (rx !== 0 || ry !== 0) along.copy(orbitOffset(along, rx, ry, 1))
       }

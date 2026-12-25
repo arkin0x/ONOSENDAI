@@ -105,6 +105,9 @@ it('a prize this version cannot give waits; a ship built where only the grant op
   const { inventoryRecordFor } = await import('../../store/inventorySync')
   const { inventoryFrom } = await import('../../lib/inventoryRecord')
   const { emptyInventory, ownsShip, tidyInventory } = await import('../../lib/terrain/terrainDb')
+  // Both words off to begin with, whatever is written (lib/ships/released.ts).
+  const shut = (): void => { setShipReleasedForTest('sailfin', false); setShipReleasedForTest('skiff', false) }
+  shut()
   const me = useCyberspace.getState().identity.pubkey
   await useBlueprints.getState().load(me)
   await useTerrain.getState().enter()
@@ -146,7 +149,7 @@ it('a prize this version cannot give waits; a ship built where only the grant op
 
   // The word off (a record a preview wrote, read in production): the made one is kept aside. Nothing owns it, and it is
   // on no bar, read from this device or from the record on a new one.
-  setShipReleasedForTest()
+  shut()
   expect(ownsShip(inv(), 'sailfin')).toBe(false)
   const here = grantedShips(tidyInventory(JSON.parse(JSON.stringify(inv()))))
   const there = grantedShips(inventoryFrom(emptyInventory(), { ...inventoryRecordFor(me), tools: { ...inventoryRecordFor(me).tools, ship_skiff: 1 } }))

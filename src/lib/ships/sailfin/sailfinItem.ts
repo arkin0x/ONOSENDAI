@@ -2,8 +2,8 @@
  * sailfinItem.ts - the Sailfin as an object: its prize toy and its cards' pictures, from the light build of its own
  * model, and its hotbar and bag picture (sailfin.png beside this file, 192 by 192, clear behind), as skiff/skiffItem.ts.
  *
- * The picture is drawn by the starter ship's lab outside the repository (ships/lab-starter, ?view=icon) from these same
- * modules; draw it again there if the ship changes.
+ * The picture is taken in the ship bay (scripts/ship-icon.entry.ts); draw it again if the ship changes:
+ *   node scripts/ship-icon.mjs sailfin
  */
 
 import { sailfinParts } from './model'

@@ -8,24 +8,34 @@
  * (the welcome). A longer explanation waits behind an EXPLAIN pill. NEXT
  * reads SKIP while a step waits, and the X is SKIP TUTORIAL, on every step.
  * No keys of its own: the player's keys are the scene's (WASD, Space).
+ *
+ * On a phone the open menu is the whole screen, and the card lay on what is in it (TV, 2026-12-22). So while
+ * the menu is open the card folds, and unfolds as the menu shuts, unless the player folded it; on a step about the menu
+ * it stays open, at the foot. Either way the menu has the rest of the screen and scrolls there, so nothing in it is
+ * ever under the card.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Bot, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Coffee, Earth, Gamepad2, LoaderCircle, Target, Wrench, type LucideIcon } from 'lucide-react'
 import { choiceOffered, runTutorialEffect, useTutorial } from '../store/useTutorial'
 import { useWorkshop } from '../store/useWorkshop'
+import { useShip } from '../store/useShip'
+import { useCyberspace } from '../store/useCyberspace'
 import { useDemo } from '../store/useDemo'
-import { useCover } from '../hooks/useCover'
+import { unseen, useCover } from '../hooks/useCover'
 import { useEscape } from '../hooks/useEscape'
+import { setMenuOpen, useMenuIsOpen } from '../hooks/useMenuOpen'
 import { CaptionText, useCoachOffsets } from './DemoCoach'
 import { useTutorialStage } from '../tutorial/director'
-import { placeCoach, type Box, type CoachSide } from '../tutorial/coachPlace'
+import { SEAT_SLOT } from '../tutorial/controls'
+import { MENU_UNDER_CARD, placeCoach, pointsIntoMenu, type Box, type CoachSide } from '../tutorial/coachPlace'
 import { ProfilePic } from './ProfileBadge'
 import { StraylightIdentity } from './StraylightIdentity'
 import { EarthTrips } from './EarthTrips'
 import { useNewcomerView } from '../newcomer/useNewcomer'
 import { NEWCOMER_CAPTIONS, plainText } from '../newcomer/names'
+import { touchCapable } from '../terrain/TerrainDock'
 import { ModalClose } from './ui/ModalClose'
 import { useFinishChestWait } from './useFinishChestWait'
 import { closeTutorialCard } from '../tutorial/decline'
@@ -93,7 +103,7 @@ function around(boxes: readonly Box[]): Box | null {
  * above: the menu button, the pad and its row of buttons, the deploy bar
  * (the ones that register as covering the bottom, hooks/useCover), the chat.
  */
-const DOCKED_AT_FOOT = '.hamburger-menu, .touchpad, .touchops, .deploybar, .chatdock'
+const DOCKED_AT_FOOT = '.hamburger-menu, .touchpad, .touchops, .deploybar, .chatdock, .terraindock, .terrain-hotbar, .viewhop, .nudgebtn'
 
 /** The safe area's top and bottom, px (a notch, a home indicator), read off a probe the size of them. */
 function safeArea(): { top: number; bottom: number } {
@@ -104,6 +114,38 @@ function safeArea(): { top: number; bottom: number } {
   const area = { top: parseFloat(cs.paddingTop) || 0, bottom: parseFloat(cs.paddingBottom) || 0 }
   probe.remove()
   return area
+}
+
+/**
+ * How far up from the screen's foot a coach there sits: above the safe area, and above whatever is docked there under it.
+ * `overMenu`: only what is in sight counts. The hotbar and the pad keep their boxes, hidden, under a phone's open menu.
+ */
+function footInset(coach: DOMRect, safeBottom: number, overMenu = false): number {
+  const vh = window.innerHeight
+  let inset = COACH_GAP + safeBottom
+  for (const el of document.querySelectorAll<HTMLElement>(DOCKED_AT_FOOT)) {
+    if (overMenu && unseen(el)) continue
+    const r = el.getBoundingClientRect()
+    if (r.width > 0 && r.height > 0 && r.bottom > vh / 2 && r.left < coach.right && coach.left < r.right) inset = Math.max(inset, vh - r.top + COACH_GAP)
+  }
+  return inset
+}
+
+/** Whether the menu is open and is the whole screen (MENU_UNDER_CARD). */
+function useMenuUnderCard(): boolean {
+  // Open but not drawn while a friend is watched, and in the newcomer view before the menu is shown (App.tsx showPanels).
+  const open = useMenuIsOpen((s) => s.open && s.toggleable)
+  const query = (): MediaQueryList | undefined => (typeof window === 'undefined' ? undefined : window.matchMedia?.(MENU_UNDER_CARD))
+  const [stacked, setStacked] = useState(() => query()?.matches === true)
+  useEffect(() => {
+    const mq = query()
+    if (!mq?.addEventListener) return
+    const on = (): void => setStacked(mq.matches)
+    on()
+    mq.addEventListener('change', on)
+    return () => mq.removeEventListener('change', on)
+  }, [])
+  return open && stacked
 }
 
 /** The nearest ancestor of `el` that scrolls it up and down: a phone's menu (.hud), a desktop column (.hud__col). */
@@ -125,7 +167,7 @@ export function TutorialCoach(): JSX.Element | null {
   // The guide's things could not be staged: said where the instruction goes.
   const stageError = useTutorialStage((s) => s.error)
   const stepNote = useTutorial((s) => s.stepNote)
-  // What the step points at now, when it changes as the player goes (the course step: the arrows, then COMMIT).
+  // What the step points at now, when it changes as the player goes (the course step: NUDGE, its arrows, then HOP HERE).
   const stepHighlight = useTutorial((s) => s.stepHighlight)
   // Never over the /demo tour (useTutorial pauses for it; this is the frame between),
   // nor over the workshop, which has the screen while it is open.
@@ -138,14 +180,52 @@ export function TutorialCoach(): JSX.Element | null {
   const shown = active && !touring && !workshop && !!step
   const ref = useRef<HTMLDivElement | null>(null)
   // Top, or the foot while the top would cover the menu panel the step points at (below).
-  const [spot, setSpot] = useState<CoachSpot>(AT_TOP)
+  const [placed, setSpot] = useState<CoachSpot>(AT_TOP)
+  // Over a phone's open menu (above): at the foot on a step about the menu, else folded at the top.
+  const underCard = useMenuUnderCard()
+  const overMenu = underCard && shown && !modal
+  const atFoot = overMenu && pointsIntoMenu(step)
+  const [footBottom, setFootBottom] = useState(COACH_GAP)
+  const spot: CoachSpot = !overMenu ? placed : atFoot ? { side: 'bottom', bottom: footBottom } : AT_TOP
+  const folded = minimized || (overMenu && !atFoot)
   const atTop = spot.side === 'top'
   // The step the menu was last scrolled for: once a step, so the player can scroll it afterwards.
   const scrolledFor = useRef(-1)
-  const coverRef = useCover(spot.side, shown && !modal && !minimized)
+  const coverRef = useCover(spot.side, shown && !modal && !folded)
   const panelRef = useCallback((el: HTMLDivElement | null) => { ref.current = el; coverRef(el) }, [coverRef])
   // The instruments make room under the coach only while it is at the top.
-  useCoachOffsets(ref, shown && !modal && atTop, minimized)
+  useCoachOffsets(ref, shown && !modal && atTop, folded)
+  // The menu keeps to the rest of the screen (styles.css .hud--menu), so whatever is in it scrolls clear of the card.
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!overMenu || !el) return
+    const root = document.documentElement
+    let safe = safeArea()
+    const put = (): void => {
+      const r = el.getBoundingClientRect()
+      if (atFoot) {
+        const bottom = footInset(r, safe.bottom, true)
+        setFootBottom(bottom)
+        root.style.setProperty('--menu-foot', `${Math.ceil(bottom + r.height)}px`)
+      } else root.style.setProperty('--menu-top', `${Math.ceil(r.bottom)}px`)
+    }
+    put()
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(put)
+    ro?.observe(el)
+    const resized = (): void => { safe = safeArea(); put() }
+    window.addEventListener('resize', resized)
+    return () => { ro?.disconnect(); window.removeEventListener('resize', resized); root.style.removeProperty('--menu-foot'); root.style.removeProperty('--menu-top') }
+  }, [overMenu, atFoot, folded])
+  // A menu still open from a step about it, or from under a modal card (Your AI, then a route picked), shuts as the next
+  // card comes: folded over a menu the player did not open there, its words would never be seen. One the player opens
+  // on a step stays open if that step moves on by itself.
+  const leftOpen = useRef(false)
+  useLayoutEffect(() => {
+    if (!underCard) { leftOpen.current = false; return }
+    if (!shown) return
+    if (modal || atFoot) { leftOpen.current = true; return }
+    if (leftOpen.current) { leftOpen.current = false; setMenuOpen(false) }
+  }, [underCard, shown, modal, atFoot])
   // The welcome is a modal like any other: Escape answers it (FIND IT), the
   // pad steps aside while it is up (useModalUp), and its button has the
   // focus, so Space presses it rather than committing a first move behind it.
@@ -156,7 +236,7 @@ export function TutorialCoach(): JSX.Element | null {
   const firstChoice = useRef<HTMLButtonElement | null>(null)
   useTutorial((s) => s.choicesVersion)
   // A choice under way (entering the dungeon publishes): its card waits, and why one did not go stays on it.
-  // Waiting is aria-disabled, not disabled: the focus stays on the card, so Space never falls through to COMMIT behind it.
+  // Waiting is aria-disabled, not disabled: the focus stays on the card, so Space never falls through to the scene behind it.
   const choosing = useTutorial((s) => s.choosing)
   const choiceNote = useTutorial((s) => s.choiceNote)
   // The routes already done this run, checked off on the choices card (item 10).
@@ -168,7 +248,12 @@ export function TutorialCoach(): JSX.Element | null {
   // The control a step points at wears the /demo tour's pulsing ring
   // (styles.css .demo-pulse) while the step waits; nothing is clicked.
   // A step with no wait points for as long as it is up; one that waits, until it is done.
-  const highlight = shown && (!done || !step?.wait) ? stepHighlight ?? step?.scene?.highlight : undefined
+  // At a ship's controls on a step done on foot (TutorialStep onFoot): its slot, the way out. Parked in a free VIEW, the
+  // step's own: RECALL is on screen there.
+  const atControls = useShip((s) => s.seated !== null)
+  const walking = useCyberspace((s) => s.walking)
+  const inSeat = atControls && walking && step?.onFoot === true && !done
+  const highlight = shown && (!done || !step?.wait) ? inSeat ? SEAT_SLOT : stepHighlight ?? step?.scene?.highlight : undefined
   useEffect(() => {
     if (!highlight) { setSpot(AT_TOP); return }
     let marked: Element[] = []
@@ -190,12 +275,7 @@ export function TutorialCoach(): JSX.Element | null {
       for (const el of inPanel) ro?.observe(el)
       const c = coach.getBoundingClientRect()
       const vh = window.innerHeight
-      // At the foot: above the safe area, and above whatever is docked there under the coach.
-      let bottomInset = COACH_GAP + safe.bottom
-      for (const el of document.querySelectorAll(DOCKED_AT_FOOT)) {
-        const r = el.getBoundingClientRect()
-        if (r.width > 0 && r.height > 0 && r.bottom > vh / 2 && r.left < c.right && c.left < r.right) bottomInset = Math.max(bottomInset, vh - r.top + COACH_GAP)
-      }
+      const bottomInset = footInset(c, safe.bottom, atFoot)
       const scroller = scrollerOf(inPanel[0])
       const index = useTutorial.getState().index
       const canScroll = scroller !== null && scrolledFor.current !== index
@@ -204,6 +284,7 @@ export function TutorialCoach(): JSX.Element | null {
         topInset: COACH_GAP + safe.top, bottomInset, gap: COACH_GAP,
         canScrollUp: canScroll ? scroller.scrollTop : 0,
         canScrollDown: canScroll ? scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop : 0,
+        foot: atFoot,
       })
       if (canScroll && at.scroll !== 0) {
         scrolledFor.current = index
@@ -223,11 +304,17 @@ export function TutorialCoach(): JSX.Element | null {
     place()
     const mo = new MutationObserver(update)
     // Class changes too: React writes a control's whole class when its state
-    // changes (a newcomer control arriving, COMMIT arming), which drops the
+    // changes (a newcomer control arriving, HOP HERE arming), which drops the
     // pulse; marking again puts it back, and finds nothing to change after.
     mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] })
     // A turn of the phone changes the safe area: read again (outside place, whose probe the observer would see).
-    const resized = (): void => { safe = safeArea(); update() }
+    // Turned, the menu is another length: what the step points at is scrolled to again.
+    let wide = window.innerWidth
+    const resized = (): void => {
+      safe = safeArea()
+      if (window.innerWidth !== wide) { wide = window.innerWidth; scrolledFor.current = -1 }
+      update()
+    }
     window.addEventListener('resize', resized)
     document.addEventListener('scroll', update, { capture: true, passive: true })
     return () => {
@@ -238,7 +325,7 @@ export function TutorialCoach(): JSX.Element | null {
       if (frame) cancelAnimationFrame(frame)
       for (const el of marked) el.classList.remove('demo-pulse')
     }
-  }, [highlight, minimized])
+  }, [highlight, folded, atFoot])
 
   const spotClass = atTop ? '' : ' demo--bottom'
   const spotStyle = atTop ? undefined : { bottom: `${spot.bottom}px` }
@@ -250,9 +337,11 @@ export function TutorialCoach(): JSX.Element | null {
   // A gate never holds when staging failed: NEXT is the way on (the box step has no SKIP otherwise).
   const held = step.gate === true && waiting && !stageError
   const own = plain ? NEWCOMER_CAPTIONS[step.id] : undefined
-  const caption = plainText(done && step.captionDone ? step.captionDone : own?.caption ?? step.caption, plain)
+  // The words for what is on this screen: the thumb buttons, or a mouse and keys (TutorialStep captionFinger).
+  const touch = touchCapable()
+  const caption = plainText(done && step.captionDone ? step.captionDone : own?.caption ?? (touch ? step.captionFinger : undefined) ?? step.caption, plain)
   const title = plain ? own?.title ?? step.title : step.title
-  const hint = plainText(own?.hint ?? step.hint, plain)
+  const hint = plainText(own?.hint ?? (touch ? step.hintFinger : undefined) ?? step.hint, plain)
   const note = plainText(stepNote ?? undefined, plain)
   // BACK shows once there is a step behind this one (not on the welcome). It
   // is the way back out of a branch too (feedback item 8).
@@ -299,15 +388,18 @@ export function TutorialCoach(): JSX.Element | null {
     )
   }
 
-  if (minimized) {
+  if (folded) {
+    // Over the menu the words have no room: the menu shuts for them, and for the next step's.
+    const unfold = (): void => { t.setMinimized(false); if (overMenu && !atFoot) setMenuOpen(false) }
+    const onward = (): void => { if (overMenu && !minimized) setMenuOpen(false); t.next() }
     return (
       <div className={`demo demo--min tutorial${spotClass}`} style={spotStyle} ref={ref} role="region" aria-label="Tutorial">
-        <button className="demo__bar" onClick={() => t.setMinimized(false)} title="Show the caption">
+        <button className="demo__bar" onClick={unfold} title="Show the caption">
           <span className="demo__tag">TUTORIAL</span>
           <span className="demo__bartitle">{title}</span>
           <ChevronDown size={14} aria-hidden />
         </button>
-        <button className="demo__icon" onClick={t.next} disabled={held} aria-label={(last || (step.branch && !step.then)) ? 'Finish' : waiting ? 'Skip this step' : 'Next'}><ChevronRight size={14} /></button>
+        <button className="demo__icon" onClick={onward} disabled={held} aria-label={(last || (step.branch && !step.then)) ? 'Finish' : waiting ? 'Skip this step' : 'Next'}><ChevronRight size={14} /></button>
       </div>
     )
   }
@@ -349,12 +441,13 @@ export function TutorialCoach(): JSX.Element | null {
         {step.explain && explaining && <p className="demo__caption tutorial__explain">{plainText(step.explain, plain)}</p>}
       </div>
       {step.wait ? (
-        <div className={`demo__wait ${done ? 'is-done' : ''}${chestWait ? ' is-loading' : ''}`} aria-live="polite" aria-busy={chestWait || undefined}>
+        // In a ship the line keeps its room, unseen: what it names is not on screen there (inSeat).
+        <div className={`demo__wait ${done ? 'is-done' : ''}${chestWait ? ' is-loading' : ''}${inSeat && !stageError ? ' is-inseat' : ''}`} aria-live="polite" aria-busy={chestWait || undefined}>
           <span>{done ? '✓ Done' : stageError ?? note ?? hint ?? 'Your turn.'}</span>
         </div>
-      ) : hint && (
-        // A step that waits on nothing still says where to go next (the menu, for a ride or an agent).
-        <div className="demo__wait"><span>{hint}</span></div>
+      ) : (note ?? hint) && (
+        // A step that waits on nothing still says where to go next (the menu, for a ride or an agent), or what is in the way of NEXT.
+        <div className="demo__wait"><span>{note ?? hint}</span></div>
       )}
       <div className="demo__foot">
         {step.action && (

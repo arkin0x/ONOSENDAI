@@ -8,7 +8,7 @@
  */
 
 import '../../../test/materialsOn'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { arrangementFrom } from '../../blueprint/arrangement'
 import { gameGifts, SHIP_GIFTS } from '../../blueprint/gameBlueprint'
 import { hiddenRecipeOf, isHiddenLookup, setHiddenRecipesForTest } from '../../blueprint/hiddenRecipes'
@@ -30,12 +30,25 @@ const deps = (): SmashDeps => ({
 // A stand-in for a hidden ship's recipe: the real one is never written here (lib/blueprint/hiddenRecipes.ts).
 const standIn = arrangementFrom([{ at: [0, 0, 0], id: COIL }, { at: [0, 1, 0], id: HULLPLATE }, { at: [1, 1, 0], id: STRUT }, { at: [1, 2, 0], id: STRUT }])!
 
+/** Both words off, whatever is written: each test here names the state it means. */
+const shutAll = (): void => { for (const k of SHIP_KINDS) setShipReleasedForTest(k.id, false) }
+beforeEach(shutAll)
 afterEach(() => { setShipReleasedForTest(); setShipGrantForTest(false) })
 
 describe('each ship\'s word', () => {
-  it('is written off for both, and nothing else lets a ship out but the grant', () => {
+  it('as written: the Sailfin is out and the Skiff is not', () => {
+    // The words as the file has them, not as the tests around this one set them.
+    setShipReleasedForTest(undefined)
+    expect([SAILFIN_RELEASED, SKIFF_RELEASED]).toEqual([true, false])
+    expect([shipReleased(SAILFIN.id), shipOpen(SAILFIN.id), shipReleased(SKIFF.id), shipOpen(SKIFF.id)]).toEqual([true, true, false, false])
+    // Out, the game gives its blueprint and knows its build; the Skiff's lookup still answers nothing.
+    expect(gameGifts().filter((g) => shipByCard(g.cardId)).map((g) => g.cardId)).toEqual([SAILFIN.cardId])
+    expect(gameBuilds().filter((b) => BLUEPRINT_SHIPS.some((k) => k.recipe === b.arrangement)).map((b) => b.name)).toEqual([SAILFIN.name])
+    expect(hiddenRecipeOf(SKIFF_LOOKUP)).toBeNull()
+  })
+
+  it('off for both, nothing else lets a ship out but the grant', () => {
     expect(materialsOn()).toBe(true)
-    expect([SAILFIN_RELEASED, SKIFF_RELEASED]).toEqual([false, false])
     for (const k of SHIP_KINDS) expect([k.id, shipReleased(k.id), shipOpen(k.id)]).toEqual([k.id, false, false])
     expect(shipOpen('nosuchship')).toBe(false)
     setShipGrantForTest(true)
@@ -83,7 +96,7 @@ describe('the Skiff, listed by its lookup alone', () => {
       setShipReleasedForTest(SKIFF.id)
       expect((await compile(standIn, deps())).found).toEqual([{ prize: { type: 'tool', tool: 'ship', ship: SKIFF.id }, name: 'The Test Ship', maker: 'game', lookup, record: null }])
       // And with the grant alone.
-      setShipReleasedForTest()
+      shutAll()
       setShipGrantForTest(true)
       expect((await compile(standIn, deps())).found).toHaveLength(1)
     } finally { setHiddenRecipesForTest([]) }
@@ -101,7 +114,7 @@ describe('a ship whose recipe the code holds', () => {
     expect(shipGifts()).toEqual(SHIP_GIFTS.map((g) => g.cardId))
     expect(shipBuilds()).toBe(BLUEPRINT_SHIPS.length)
     expect(gameGifts().length).toBe(closed + BLUEPRINT_SHIPS.length)
-    setShipReleasedForTest()
+    shutAll()
     setShipGrantForTest(true)
     expect(shipGifts()).toEqual(SHIP_GIFTS.map((g) => g.cardId))
   })
@@ -113,7 +126,7 @@ describe('a ship whose recipe the code holds', () => {
       setShipReleasedForTest(k.id)
       expect((await compile(k.recipe, deps())).found, k.id).toEqual([{ prize: { type: 'tool', tool: 'ship', ship: k.id }, name: k.name, maker: 'game', lookup: k.lookup, record: null }])
       expect(knownName(k.recipe, []), k.id).toBe(k.name)
-      setShipReleasedForTest()
+      shutAll()
     }
   }, 120_000)
 })

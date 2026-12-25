@@ -34,6 +34,7 @@ vi.mock('../../lib/relay', async (orig) => {
   const real = await orig<typeof import('../../lib/relay')>()
   return {
     ...real,
+    ...(await import('../../test/offlineRelay')).offlineRelay,
     publish: vi.fn(async () => ({ ok: true, accepted: [] })),
     publishMany: vi.fn(async () => ({ ok: true, accepted: [] })),
     query: vi.fn(async () => []),

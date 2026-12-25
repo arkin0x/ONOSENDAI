@@ -41,8 +41,10 @@
  */
 
 import { salvageOf } from '../salvage/salvage'
+import { shipNamesOf, shipsOf, withBuild } from '../ships/count'
 import { openDatabase, putMany, request } from '../idb'
 import { isLayer, type Layer } from './layer'
+import type { StepRow } from './chunkStore'
 import { OPEN_GROUND, storedRevision, type BaseGround } from './groundRevision'
 import { joinDrops, tidyDrops, type Drop, type DropJoin, type KeptCharge } from './quarry'
 import { flareBlockOfSlot, isFlareSlot, tidyFlares } from '../flare/flareItem'
@@ -52,6 +54,7 @@ import { previewHost } from '../blueprint/devGrant'
 import { CORE_BLOCK } from '../gravityWell/wellRules'
 import { shipOpen } from '../ships/released'
 import { SHIP_KINDS, isShipItem, shipByItem, shipKind, type ShipKind } from '../ships/shipDef'
+import { VOIDSIREN_ID, isVoidsiren, withoutVoidsiren, type Covered } from '../voidsiren/item'
 import { attachHeld, freeSlot, slotForShip, heldFromNewer, heldRow, keptTools, shiftWithHeld, slotEmpty, tidyHeld, type HeldEntry } from './hotbarSlots'
 
 export const TERRAIN_DB = 'onosendai:terrain'
@@ -160,6 +163,8 @@ export interface Inventory {
   slot: number
   compiler?: 'made' | 'granted'
   charges?: number
+  /** Quarry Charge+, once any was compiled: a count like the charges', with a slot of its own (withChargesPlus). */
+  chargesPlus?: number
   /**
    * This device's own entry in the synced inventory (store/inventorySync.ts):
    * its id for this identity and what it added and spent, kept beside the
@@ -175,6 +180,10 @@ export interface Inventory {
    * Kept under its own key (`<owner>|slots`), never in the inventory row.
    */
   held?: Array<HeldEntry | null>
+  /** In memory only: what the slot a lent Voidsiren stands in held (lib/voidsiren/item.ts). Never kept (inventoryRows). */
+  covered?: Covered
+  /** The Voidsiren (lib/voidsiren/item.ts): 'made' when this identity compiled its blueprint. Once, never spent; one lent for a visit is never written here. */
+  voidsiren?: 'made'
   /**
    * Beacon flares held, by the block that colours each (lib/flare/flareItem.ts): synced as `flare_<id>`, one a
    * compile, never spent by a lighting. Absent until the first one.
@@ -222,6 +231,8 @@ export interface Inventory {
    * counts or flies one. The day its kind opens it joins `ships` and the bar as one made that moment (shipsOpened).
    */
   shipsShut?: Record<string, 'made'>
+  /** What happened to your ships, by their names in the synced record, each with its date: how many you have is worked out from them (lib/ships/count.ts, shipsHeld). */
+  shipNames?: Record<string, number>
 }
 
 /** A device's entry in the synced inventory, as the TERRAIN row keeps it (lib/inventoryRecord.ts DeviceInventory). */
@@ -253,6 +264,8 @@ export const HOTBAR_SLOTS = 9
 export const COMPILER_ID = 1000
 /** The Quarry Charges' place in the hotbar: never a block id either. */
 export const QUARRY_ID = 1001
+/** Quarry Charge+'s place in the hotbar: a slot of its own beside the charges'. */
+export const QUARRY_PLUS_ID = 1004
 /** The swarm pod's place in the hotbar (DESIGN-2026-12-16 §1.1): after the Compiler's and the charges'. */
 export const POD_ID = 1002
 /** The Aurora's place in the hotbar (DECK-0010 §8.8): never a block id. */
@@ -279,17 +292,27 @@ export function carriedInto(inv: Inventory, id: number, n = 1): Inventory {
 
 /** Whether a hotbar entry is the Compiler. */
 export const isCompiler = (id: number): boolean => id === COMPILER_ID
-/** Whether a hotbar entry is the Quarry Charges. */
-export const isQuarry = (id: number): boolean => id === QUARRY_ID
+/** Whether a hotbar entry is a charge: the Quarry Charges, or Quarry Charge+. */
+export const isQuarry = (id: number): boolean => id === QUARRY_ID || id === QUARRY_PLUS_ID
+/** How many of the charge `id` (isQuarry) are left. */
+export const chargesOf = (inv: Pick<Inventory, 'charges' | 'chargesPlus'>, id: number): number => (id === QUARRY_PLUS_ID ? inv.chargesPlus : inv.charges) ?? 0
 
 /** Whether a hotbar entry is the swarm pod. */
 export const isPod = (id: number): boolean => id === POD_ID
 /** Whether a hotbar entry is a ship (lib/ships/shipDef.ts). */
 export const isShip = (id: number): boolean => isShipItem(id)
-/** Whether an inventory owns the ship `kind`: made, where its kind is open (lib/ships/released.ts), or granted on a preview build. */
-export const ownsShip = (inv: Pick<Inventory, 'ships'>, kind: string): boolean => (inv.ships?.[kind] === 'made' && shipOpen(kind)) || (inv.ships?.[kind] === 'granted' && previewHost())
+/** Whether an inventory owns the ship `kind`: made, one of them at least still yours, where its kind is open (lib/ships/released.ts), or granted on a preview build. */
+export const ownsShip = (inv: Pick<Inventory, 'ships' | 'shipNames'>, kind: string): boolean => (shipsHeld(inv, kind) > 0 && shipOpen(kind)) || (inv.ships?.[kind] === 'granted' && previewHost())
+/**
+ * How many ships of `kind` are yours: 0 for one only granted (it is lent), and one for a made one no name of which is
+ * known here yet (another version's row, before the record is read).
+ */
+export function shipsHeld(inv: Pick<Inventory, 'ships' | 'shipNames'>, kind: string): number {
+  if (inv.ships?.[kind] !== 'made') return 0
+  return inv.shipNames?.[`ship_${kind}`] === undefined ? Math.max(1, shipsOf(inv.shipNames ?? {}, kind)) : shipsOf(inv.shipNames, kind)
+}
 /** Whether an inventory owns the ship on the bar as `id`. */
-export const ownsShipItem = (inv: Pick<Inventory, 'ships'>, id: number): boolean => { const k = shipByItem(id); return !!k && ownsShip(inv, k.id) }
+export const ownsShipItem = (inv: Pick<Inventory, 'ships' | 'shipNames'>, id: number): boolean => { const k = shipByItem(id); return !!k && ownsShip(inv, k.id) }
 
 /**
  * A ship is yours. Made (or granted) for the first time it joins the bar in the first slot holding nothing, as an
@@ -318,6 +341,30 @@ export function withShip(inv: Inventory, kind: ShipKind, how: 'made' | 'granted'
   const hotbar = [...inv.hotbar]
   hotbar[free] = kind.itemId
   return { ...inv, ships, hotbar, slot: slotEmpty(inv, inv.slot) ? free : inv.slot }
+}
+
+/**
+ * The Voidsiren is yours. Made for the first time it joins the bar as a ship does (with no slot for it, it waits in the
+ * bag); already yours, nothing changes. One lent for this visit goes first, what it stood over back in its slot.
+ */
+export function withOwnVoidsiren(given: Inventory): Inventory {
+  if (given.voidsiren === 'made') return given
+  const inv: Inventory = { ...withoutVoidsiren(given), voidsiren: 'made' }
+  const free = slotForShip(inv)
+  if (free < 0) return inv
+  const hotbar = [...inv.hotbar]
+  hotbar[free] = VOIDSIREN_ID
+  return { ...inv, hotbar, slot: slotEmpty(inv, inv.slot) ? free : inv.slot }
+}
+
+/**
+ * One more ship of yours, built: `build` is its prize's own row, and the same one again is no other ship. In one change
+ * with the kind becoming yours, so the two are never stored apart (lib/ships/count.ts). `at`: now, seconds.
+ */
+export function withBuiltShip(inv: Inventory, kind: ShipKind, build: string, at: number): Inventory {
+  const names = withBuild(inv.shipNames, kind.id, build, at, inv.ships?.[kind.id] === 'made')
+  const next = withShip(inv, kind, 'made')
+  return names === inv.shipNames ? next : { ...next, shipNames: names }
 }
 
 /**
@@ -447,8 +494,8 @@ export function spentMissile(inv: Inventory): Inventory {
 /** What PLACE would put down from the chosen slot: a block with some left, the charges with some left, or null. */
 export function placeable(inv: Inventory): number | null {
   const id = inv.hotbar[inv.slot]
-  if (!id || isCompiler(id) || isPod(id) || isShip(id)) return null
-  if (isQuarry(id)) return (inv.charges ?? 0) > 0 ? id : null
+  if (!id || isCompiler(id) || isPod(id) || isShip(id) || isVoidsiren(id)) return null
+  if (isQuarry(id)) return chargesOf(inv, id) > 0 ? id : null
   if (isFlareSlot(id)) return flaresHeld(inv, flareBlockOfSlot(id)) > 0 ? id : null
   if (isAurora(id)) return aurorasHeld(inv) > 0 ? id : null
   return (inv.counts[id] ?? 0) > 0 ? id : null
@@ -469,7 +516,7 @@ function fitBar(list: Shifted[]): Shifted[] {
   const out = [...list]
   while (out.length > HOTBAR_SLOTS) {
     let k = out.length - 1
-    while (k >= 0 && (isCompiler(out[k].id) || isQuarry(out[k].id) || isPod(out[k].id) || isShip(out[k].id))) k--
+    while (k >= 0 && (isCompiler(out[k].id) || isQuarry(out[k].id) || isPod(out[k].id) || isShip(out[k].id) || isVoidsiren(out[k].id))) k--
     out.splice(k < 0 ? out.length - 1 : k, 1)
   }
   while (out.length < HOTBAR_SLOTS) out.push({ id: 0, from: -1 })
@@ -538,12 +585,31 @@ function withChargesIds(inv: Inventory, n: number): Inventory {
   const at = c >= 0 && c < HOTBAR_SLOTS - 1 ? c + 1 : 0
   if (inv.hotbar[at] === QUARRY_ID && inv.hotbar.indexOf(QUARRY_ID) === at && inv.hotbar.lastIndexOf(QUARRY_ID) === at) return { ...inv, charges: n }
   const slots = inv.hotbar.map((id, from) => ({ id, from }))
-  const before = slots.slice(0, at).map((x) => (isQuarry(x.id) ? { id: 0, from: -1 } : x))
-  const after = slots.slice(at).filter((x) => !isQuarry(x.id))
+  const before = slots.slice(0, at).map((x) => (x.id === QUARRY_ID ? { id: 0, from: -1 } : x))
+  const after = slots.slice(at).filter((x) => x.id !== QUARRY_ID)
   // The chosen slot follows what it held; with the charges in hand, their new slot.
-  const chosen = isQuarry(inv.hotbar[inv.slot]) ? -1 : inv.slot
+  const chosen = inv.hotbar[inv.slot] === QUARRY_ID ? -1 : inv.slot
   const { hotbar, slot } = settleShift(inv, [...before, { id: QUARRY_ID, from: -1 }, ...after], chosen)
   return { ...inv, hotbar, slot: chosen < 0 ? at : slot, charges: n }
+}
+
+/**
+ * Quarry Charge+, `charges` of them. The first joins the bar as a ship does (with no slot for it, it waits in the bag);
+ * after that only the count changes.
+ */
+export function withChargesPlus(inv: Inventory, charges: number): Inventory {
+  const n = Math.max(0, Math.floor(charges))
+  if (inv.chargesPlus === n) return inv
+  const next = { ...inv, chargesPlus: n }
+  return inv.chargesPlus !== undefined || inv.hotbar.includes(QUARRY_PLUS_ID) ? next : chargesPlusOnBar(next)
+}
+/** Quarry Charge+ on the bar, in the slot a ship would take; as it was with none. */
+export function chargesPlusOnBar(inv: Inventory): Inventory {
+  const free = slotForShip(inv)
+  if (free < 0) return inv
+  const hotbar = [...inv.hotbar]
+  hotbar[free] = QUARRY_PLUS_ID
+  return { ...inv, hotbar, slot: slotEmpty(inv, inv.slot) ? free : inv.slot }
 }
 
 /**
@@ -661,6 +727,7 @@ export function tidyInventory(v: unknown): Inventory {
   }
   // The charges, once any were compiled: a whole count, 0 or more (DECK-0010 §8.6).
   const charges = Number.isInteger(v.charges) && (v.charges as number) >= 0 ? v.charges as number : null
+  const chargesPlus = Number.isInteger(v.chargesPlus) && (v.chargesPlus as number) >= 0 ? v.chargesPlus as number : null
   const compiler = v.compiler === 'made' || v.compiler === 'granted' ? v.compiler : null
   // Blocks, and each tool you own kept where it was saved (hotbarSlots.ts keptTools): every build before the tools were
   // unpinned saved the Compiler in slot 1 and the charges after it, so an old bar reads exactly as it was, and nothing
@@ -690,21 +757,25 @@ export function tidyInventory(v: unknown): Inventory {
     else if (how === 'made' || shut[k.id] === 'made') shipsShut[k.id] = 'made'
     else if (how === 'granted' && previewHost()) ships[k.id] = how
   }
-  const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, charges: charges !== null, flare: (b) => flaresHeld({ flares }, b) > 0, pod: pod !== null, aurora: auroras !== null || aurorasGranted() > 0, ship: (id) => ownsShipItem({ ships }, id) })
+  const shipNames = shipNamesOf(v.shipNames && typeof v.shipNames === 'object' ? v.shipNames as Record<string, number> : undefined)
+  const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, charges: charges !== null, chargesPlus: chargesPlus !== null, flare: (b) => flaresHeld({ flares }, b) > 0, pod: pod !== null, aurora: auroras !== null || aurorasGranted() > 0, ship: (id) => ownsShipItem({ ships, shipNames }, id), voidsiren: v.voidsiren === 'made' })
   const slot = Number.isInteger(v.slot) && v.slot >= 0 && v.slot < HOTBAR_SLOTS ? v.slot : 0
   const out: Inventory = { counts, hotbar, slot }
   if (flares) out.flares = flares
   if (compiler) out.compiler = compiler
   if (charges !== null) out.charges = charges
+  if (chargesPlus !== null) out.chargesPlus = chargesPlus
   if (pod) out.pod = pod
   if (missiles !== null) out.missiles = missiles
   if (testMissiles !== null) out.testMissiles = testMissiles
   if (testCores !== null) out.testCores = testCores
   if (auroras !== null) out.auroras = auroras
+  if (v.voidsiren === 'made') out.voidsiren = 'made'
   if (Object.keys(ships).length) out.ships = ships
   if (Object.keys(shipsShut).length) out.shipsShut = shipsShut
   const salvage = salvageOf(v.salvage && typeof v.salvage === 'object' ? v.salvage as Record<string, number> : undefined)
   if (salvage) out.salvage = salvage
+  if (shipNames) out.shipNames = shipNames
   // The synced inventory's entry for this device, when kept.
   const own = tidyOwn(v.own)
   return own ? { ...out, own } : out
@@ -734,8 +805,12 @@ function noteSlots(owner: string, slots: unknown): void {
   else newerSlots.delete(owner)
 }
 
-/** The meta rows an inventory is kept as: the old row in its old shape (no typed slots in it), and the typed slots' own row when there are any (never over a later build's). */
-function inventoryRows(owner: string, inv: Inventory): Array<{ key: string; value: unknown }> {
+/**
+ * The meta rows an inventory is kept as: the old row in its old shape (no typed slots in it), and the typed slots' own
+ * row when there are any (never over a later build's). Every write goes through here, so a lent Voidsiren is never in one.
+ */
+function inventoryRows(owner: string, given: Inventory): Array<{ key: string; value: unknown }> {
+  const inv = withoutVoidsiren(given)
   const { held: _held, ...row } = inv
   void _held
   const slots = newerSlots.has(owner) ? null : heldRow(inv)
@@ -861,6 +936,36 @@ export function writeSurveyed(db: IDBDatabase, owner: string, chunk: string, t: 
 export function writeInventory(db: IDBDatabase, owner: string, inv: Inventory): Promise<void> {
   return putMany(db, META, inventoryRows(owner, inv))
 }
+/**
+ * The bag in a step under way (`meta` is its store): stored with what changed it, or neither is. `make` is asked once
+ * storage's turn has come, for the bag as it may be stored then; null writes none. This device's entry never goes back
+ * on what the row says (another tab may have counted since): its numbers only rise.
+ */
+export function putInventory(meta: IDBObjectStore, owner: string, make: () => Inventory | null): void {
+  const had = meta.get(metaKey(owner, 'inventory'))
+  had.onsuccess = () => {
+    const inv = make()
+    if (inv) for (const row of inventoryRows(owner, withOwnOf(inv, ((had.result as { value?: unknown } | undefined)?.value as Inventory | undefined)?.own))) meta.put(row)
+  }
+}
+function withOwnOf(inv: Inventory, was: OwnEntry | undefined): Inventory {
+  if (!inv.own || !was || was.d !== inv.own.d) return inv
+  const most = (a: Record<string, number>, b: Record<string, number> | undefined): Record<string, number> => {
+    const out = { ...a }
+    for (const [k, n] of Object.entries(b ?? {})) if (typeof n === 'number' && n > (out[k] ?? 0)) out[k] = n
+    return out
+  }
+  // With their numbers, the prizes another tab was given meanwhile: one without the other could be given again.
+  const given = Array.isArray(was.given) ? [...new Set([...was.given.filter((k) => typeof k === 'string'), ...inv.own.given ?? []])] : inv.own.given
+  return { ...inv, own: { ...inv.own, a: most(inv.own.a, was.a), s: most(inv.own.s, was.s), u: Math.max(inv.own.u, was.u || 0), ...(given ? { given } : {}) } }
+}
+/** The bag in a step of its own (putInventory), with `drops` floating for the same identity, if any, a row each: both or neither. */
+export function writeBag(db: IDBDatabase, owner: string, make: () => Inventory | null, drops: readonly DropLike[] = []): Promise<void> {
+  return inMeta(db, (meta) => {
+    putInventory(meta, owner, make)
+    for (const d of drops) meta.put({ key: dropRowKey(owner, d), value: d })
+  })
+}
 
 /** What a drop row needs of a drop: its cell's key, its kind and when it evaporates (lib/terrain/quarry.ts Drop). */
 interface DropLike { key: string; id: number; expires: number }
@@ -958,7 +1063,7 @@ export function removeDrops(db: IDBDatabase, owner: string, drops: readonly Drop
  * nothing is written then; 'rows' to let only the rows go, for a field whose inventory is not this storage's to write
  * (it never read it). Touches only the drops named.
  */
-export function carryDrops(db: IDBDatabase, owner: string, gone: readonly DropLike[], carry: (rows: unknown[]) => Inventory | 'rows' | null): Promise<void> {
+export function carryDrops(db: IDBDatabase, owner: string, gone: readonly DropLike[], carry: (rows: unknown[]) => (() => Inventory) | 'rows' | null): Promise<void> {
   if (!gone.length) return Promise.resolve()
   return inMeta(db, (store, tx) => {
     const rows: unknown[] = gone.map(() => null)
@@ -971,27 +1076,35 @@ export function carryDrops(db: IDBDatabase, owner: string, gone: readonly DropLi
         const inv = carry(rows)
         if (!inv) { tx.abort(); return }
         for (const g of gone) store.delete(dropRowKey(owner, g))
-        if (inv !== 'rows') for (const row of inventoryRows(owner, inv)) store.put(row)
+        if (inv !== 'rows') putInventory(store, owner, inv)
       }
     })
   })
 }
 
-/** What a smash brings back, kept while its answer is worked out (store/useQuarry.ts holdReturns): one row, never drops yet. */
-interface ReturnsRow { at: number; drops: Drop[] }
+/**
+ * What a smash brings back, kept while its answer is worked out (store/useQuarry.ts holdBack): one row, never drops yet.
+ * `named`: its page holds its name (lib/claimRow.ts) for as long as it lives, so with the name free nobody waits for it
+ * any more. An older app writes no such mark, and leaves it as it is.
+ */
+interface ReturnsRow { at: number; drops: Drop[]; named?: true }
 const returnsKey = (owner: string, key: string): string => `${owner}|returns|${key}`
 const returnsRange = (owner: string): IDBKeyRange => IDBKeyRange.bound(`${owner}|returns|`, `${owner}|returns|\uffff`)
 
-/** Keep a smash's returns until its answer: landDrops floats them, letGoReturns forgets them. */
-export function holdReturns(db: IDBDatabase, owner: string, key: string, drops: readonly Drop[], at: number): Promise<void> {
-  return inMeta(db, (store) => { store.put({ key: returnsKey(owner, key), value: { at, drops: [...drops] } satisfies ReturnsRow }) })
+/** Keep a smash's returns until its answer, in the step that takes its blocks away: landDrops floats them, letGoReturns forgets them. */
+export function putReturns(meta: IDBObjectStore, owner: string, key: string, drops: readonly Drop[], at: number, named: boolean): void {
+  meta.put({ key: returnsKey(owner, key), value: { at, drops: [...drops], ...(named ? { named: true as const } : {}) } satisfies ReturnsRow })
+}
+/** The same in a step of its own, for a field that stores no blocks. */
+export function holdReturns(db: IDBDatabase, owner: string, key: string, drops: readonly Drop[], at: number, named = false): Promise<void> {
+  return inMeta(db, (store) => putReturns(store, owner, key, drops, at, named))
 }
 
-/** Returns still waiting for their answer at `at`, the page that asked still open: no other page takes them for left (floatOldReturns). */
-export function keepReturns(db: IDBDatabase, owner: string, key: string, at: number): Promise<void> {
+/** Returns still waiting for their answer at `at`, the page that asked still open: no other page takes them for left (floatOldReturns). `named`: it holds their name now (ReturnsRow). */
+export function keepReturns(db: IDBDatabase, owner: string, key: string, at: number, named = false): Promise<void> {
   return inMeta(db, (store) => {
     const get = store.get(returnsKey(owner, key))
-    get.onsuccess = () => { const row = get.result as { key: string; value: ReturnsRow } | undefined; if (row) store.put({ ...row, value: { ...row.value, at } }) }
+    get.onsuccess = () => { const row = get.result as { key: string; value: ReturnsRow } | undefined; if (row) store.put({ ...row, value: { ...row.value, at, ...(named ? { named: true } : {}) } }) }
   })
 }
 
@@ -1039,12 +1152,13 @@ export function settleSmash(db: IDBDatabase, n: SmashNote, won: boolean): Promis
 
 /**
  * Returns kept by `before` or earlier whose answer never came (the page closed first), floated: their drops become
- * rows in the same transaction. `mine` names those this page still works on. Gives the drops floated, and when the
- * oldest one left was kept (null with none).
+ * rows in the same transaction. `mine` names those this page still works on, `left` those whose page is known to be
+ * gone, however lately they were kept. Gives the drops floated, when the oldest one left was kept (null with none), and
+ * which of those left have a page that holds their name (ReturnsRow).
  */
-export function floatOldReturns(db: IDBDatabase, owner: string, before: number, now: number, mine: ReadonlySet<string>): Promise<{ drops: Drop[]; next: number | null }> {
+export function floatOldReturns(db: IDBDatabase, owner: string, before: number, now: number, mine: ReadonlySet<string>, left?: ReadonlySet<string>): Promise<{ drops: Drop[]; next: number | null; named: string[] }> {
   return inMeta(db, (store) => {
-    const out: { drops: Drop[]; next: number | null } = { drops: [], next: null }
+    const out: { drops: Drop[]; next: number | null; named: string[] } = { drops: [], next: null, named: [] }
     // Those of a smash still to be answered wait for it.
     const asked = new Set<string | undefined>()
     const notes = store.getAll(smashRange(owner))
@@ -1056,7 +1170,7 @@ export function floatOldReturns(db: IDBDatabase, owner: string, before: number, 
         if (mine.has(key)) continue
         if (asked.has(key)) { out.next = Math.min(out.next ?? now, now); continue }
         const at = typeof r.value?.at === 'number' ? r.value.at : 0
-        if (at > before) { out.next = Math.min(out.next ?? at, at); continue }
+        if (at > before && !left?.has(key)) { out.next = Math.min(out.next ?? at, at); if (r.value?.named === true) out.named.push(key); continue }
         for (const d of tidyDrops(r.value?.drops, now)) { store.put({ key: dropRowKey(owner, d), value: d }); out.drops.push(d) }
         store.delete(r.key)
       }
@@ -1124,7 +1238,7 @@ export async function readCharges(db: IDBDatabase, owner: string): Promise<unkno
  * Change the charges row in one transaction, from the row as stored now (another tab may have written it since this one
  * read it). `f` gets the stored list and gives the new one, or null to leave it. Resolves to what `f` returned.
  */
-function updateCharges<T>(db: IDBDatabase, owner: string, f: (stored: unknown[]) => { next: unknown[] | null; out: T }): Promise<T> {
+function updateCharges<T>(db: IDBDatabase, owner: string, f: (stored: unknown[]) => { next: unknown[] | null; out: T }, bag?: () => Inventory | null): Promise<T> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(META, 'readwrite')
     const store = tx.objectStore(META)
@@ -1136,6 +1250,7 @@ function updateCharges<T>(db: IDBDatabase, owner: string, f: (stored: unknown[])
       const r = f(Array.isArray(v) ? v : [])
       out = r.out
       if (r.next) store.put({ key, value: r.next })
+      if (bag) putInventory(store, owner, bag)
     }
     tx.oncomplete = () => resolve(out)
     tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'))
@@ -1143,15 +1258,41 @@ function updateCharges<T>(db: IDBDatabase, owner: string, f: (stored: unknown[])
   })
 }
 
-/** Keep a charge just armed beside the others burning. */
-export function addCharge(db: IDBDatabase, owner: string, charge: KeptCharge): Promise<void> {
-  return updateCharges(db, owner, (stored) => ({ next: [...stored.filter((c) => (c as KeptCharge | null)?.key !== charge.key), charge], out: undefined }))
+/** Keep a charge just armed beside the others burning, and in the same step the bag without it (`bag`, putInventory). */
+export function addCharge(db: IDBDatabase, owner: string, charge: KeptCharge, bag?: () => Inventory | null): Promise<void> {
+  return updateCharges(db, owner, (stored) => ({ next: [...stored.filter((c) => (c as KeptCharge | null)?.key !== charge.key), charge], out: undefined }), bag)
 }
 
+/** How long a tab that set a charge off has it to itself, ms: gone before its blast is stored, the charge is any tab's again. */
+export const CLAIM_MS = 5000
+interface Claimed { key?: unknown; claim?: { by?: unknown; at?: unknown } }
+
 /**
- * Take a charge out of the row, by key, in one transaction: true when it was there. Its blast goes ahead only then, so
- * of two tabs holding the same charge (one reloaded mid-fuse) exactly one blasts it.
+ * A charge's fuse is over in the tab named `by`: it is that tab's to blast (`ours`), and still in the row until its blast
+ * is stored (chargeSpent). `theirs`: another tab has it just now; `gone`: it went off, or out.
  */
+export function claimCharge(db: IDBDatabase, owner: string, key: string, by: string, now: number): Promise<'ours' | 'theirs' | 'gone'> {
+  return updateCharges<'ours' | 'theirs' | 'gone'>(db, owner, (stored) => {
+    const at = stored.findIndex((c) => (c as Claimed | null)?.key === key)
+    if (at < 0) return { next: null, out: 'gone' }
+    const claim = (stored[at] as Claimed).claim
+    if (claim && claim.by !== by && typeof claim.at === 'number' && Math.abs(now - claim.at) < CLAIM_MS) return { next: null, out: 'theirs' }
+    return { next: stored.map((c, i) => (i === at ? { ...(c as object), claim: { by, at: now } } : c)), out: 'ours' }
+  })
+}
+
+/** A charge out of the row in the very step that stores its blast (chunkStore.ts StepRow): only while no other tab has it. */
+export function chargeSpent(owner: string, key: string, by: string): StepRow {
+  return {
+    key: metaKey(owner, 'charges'),
+    take: (value) => {
+      const stored = Array.isArray(value) ? value as Array<Claimed | null> : [], c = stored.find((l) => l?.key === key)
+      return !c || (c.claim && c.claim.by !== by) ? null : { next: stored.filter((l) => l !== c) }
+    },
+  }
+}
+
+/** Take a charge out of the row, by key, in one transaction: true when it was there. One that blasts goes with its blast instead (chargeSpent). */
 export function takeCharge(db: IDBDatabase, owner: string, key: string): Promise<boolean> {
   return updateCharges(db, owner, (stored) => {
     const left = stored.filter((c) => (c as KeptCharge | null)?.key !== key)

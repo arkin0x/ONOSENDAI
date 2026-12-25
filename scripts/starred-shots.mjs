@@ -109,7 +109,7 @@ for (const size of SIZES) {
   await page.waitForTimeout(6000)
 
   // 1. The survey card asking to star the chunk with two Glowcore.
-  await page.evaluate(async (key) => { (await import('/src/terrain/surveyCard.ts')).openSurveyCard(key) }, seeded.here)
+  await page.evaluate(async (key) => { (await import('/src/terrain/surveyCardState.ts')).openSurveyCard(key) }, seeded.here)
   await page.waitForTimeout(1500)
   const asking = await page.evaluate(() => ({ line: document.querySelector('.survey-star')?.textContent ?? '', asking: !!document.querySelector('.survey-card__star.is-asking') }))
   if (!/Glowcore.* here\. Star this chunk to find it again\./.test(asking.line) || !asking.asking) fail(size, `card prompt: ${JSON.stringify(asking)}`)

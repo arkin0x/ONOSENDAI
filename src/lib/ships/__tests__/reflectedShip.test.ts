@@ -27,6 +27,9 @@ beforeEach(() => { vi.resetModules(); now = 1000; vi.spyOn(performance, 'now').m
 afterEach(() => { vi.restoreAllMocks() })
 
 describe.each(['SKIFF', 'SAILFIN'] as const)('the %s', (which) => {
+  // The Skiff's whole hull is cut in these two. Measured 2026-12-22: inside the usual limit on a quiet machine, past the usual
+  // 5 s limit on a busy one, and 11.6 s for the first with a browser run beside it. Their own limit; the Sailfin keeps the usual.
+  const SLOW = which === 'SKIFF' ? 30_000 : undefined
   async function ship(lite: boolean) {
     const { shipOutside } = await import('../outside')
     const quality = await import('../skiff/quality')
@@ -38,7 +41,7 @@ describe.each(['SKIFF', 'SAILFIN'] as const)('the %s', (which) => {
     expect(triangles(light.object)).toBeGreaterThan(100)
     expect(triangles(light.object)).toBeLessThan(triangles(whole.object) / 4)
     whole.dispose(); light.dispose()
-  })
+  }, SLOW)
 
   it('reflected, drawn ten times a second for ten seconds: every ship\'s look stays as it was', async () => {
     const { made, quality } = await ship(true)
@@ -46,7 +49,7 @@ describe.each(['SKIFF', 'SAILFIN'] as const)('the %s', (which) => {
     drawn(made.object, 100, 10)
     expect(quality.skiffQuality()).toBe('full')
     made.dispose()
-  })
+  }, SLOW)
 
   it('in your view at that pace: the device is slow, and gets the simple look', async () => {
     const { made, quality } = await ship(false)

@@ -5,7 +5,8 @@
  *   the burn is a second, hotter arc outside it
  *   the way to the target is a small kite that sits on the arc at the target's own bearing, a thin leader running to it
  *     from the middle: turn until it comes to the middle. Further round than the arc shows, it lies on its side at that
- *     end, pointing out. Dead ahead, it fills.
+ *     end, pointing out. Dead ahead, it fills. Above or below the nose, it grows a fin on each side, both pointing up
+ *     or both down, taller the steeper: pitch until they are gone.
  *   the fuel (the Glowcore's; this ship runs out) is a shorter arc under the speed, the keel of the figure: full, it
  *     reaches both its ends; it drains toward the middle, so its length says how much is left. Green with plenty, red
  *     in the last fifth, eased between, one soft swell as it turns.
@@ -23,6 +24,7 @@ import {
 import { hudFont, speedText, type HudPanel, type HudValues } from '../skiff/hud'
 import { SOUND } from '../skiff/sound'
 import { HUD_TAG, HUD_TAG_BLEND } from '../look/hudGlow'
+import { ABOVE_FULL, ABOVE_LEVEL } from '../look/senses'
 
 /** Which arrangement: 'low' the whole arc under the clear window, over the nose; 'open' the arc parted and swept round the window. */
 export type WakeLayout = 'low' | 'open'
@@ -41,8 +43,31 @@ export const PHONE_CONTROLS = { throttleRight: 122, jumpLeft: 136, jumpTop: 261,
 /** The arc in panel heights, as the shader draws it: its radius, its apex over the panel's middle, and how far over it the afterburner's arc stands, and the top of the flick at that arc's ends. */
 const WAKE_RAD = 4, WAKE_APEX = 0.22, WAKE_BURN = 0.1, WAKE_TOP = 0.16
 
+/** A wide window lower than this (CSS px) has the display stand higher, by this share of the height it lacks (sailfinHudLayout). */
+export const SHORT_FROM = 720, SHORT_SHARE = 0.27
+/** The lowest window the lift is fitted for (px), and the height at and under which there is none: a phone on its side. */
+export const SHORT_TO = 580, SHORT_NEVER = 480
+/** The display on a phone on its side (SHORT_NEVER px high and under): its height and its middle. */
+export const SIDEWAYS = { h: 0.28, y: -0.32 }
+/** There the fins that say the target is above or below (the shader's uFin) are this much larger: the whole display is small. */
+export const SIDEWAYS_FIN = 1.4
+/**
+ * The wide display's panel, in its own heights. Wide enough for the target's kite lying at the arc's end with a fin
+ * outside it (markReach): at 3.2 the outer fin and the kite's point fell off the panel's edge (review of #1509).
+ */
+export const WIDE_RATIO = 3.6
+/**
+ * How far from the panel's middle, in its heights, the target's mark reaches when it lies at the arc's end: the kite on
+ * its side, the outer fin beyond it and the fin's soft shade. The numbers are the shader's own (the kite at RAD + 0.19,
+ * its point 0.06 long, the fin 0.092 out and 0.019 wide, both by uFin).
+ */
+export function markReach(half: number, fin = 1): number {
+  const kite = Math.sin(half) * (WAKE_RAD + 0.19)
+  return Math.max(kite + 0.06, kite + 0.092 + 0.019 * (fin - 1) + 0.019 * fin) + 0.02
+}
+
 /** `width`: the screen's width in CSS pixels, when known: upright, the arc's tips are then held between the throttle and JUMP. */
-export function sailfinHudLayout(aspect: number, layout: WakeLayout = WAKE_LAYOUT, width?: number): { wake: HudPanel; half: number; thin?: boolean; keel?: number; lift?: number } {
+export function sailfinHudLayout(aspect: number, layout: WakeLayout = WAKE_LAYOUT, width?: number): { wake: HudPanel; half: number; thin?: boolean; keel?: number; lift?: number; fin?: number } {
   if (layout === 'open') {
     // A square about the flight point, 1.8 clear windows each way: the arms stand just outside the window.
     const h = 2 * clearWindow(aspect) * 1.8 * 2
@@ -96,7 +121,38 @@ export function sailfinHudLayout(aspect: number, layout: WakeLayout = WAKE_LAYOU
     }
     return { wake, half }
   }
-  return { wake: { x: 0, y: -0.475, h: 0.34, depth: 2.4, ratio: 3.2, turn: 0 }, half: 0.384 }
+  // Wide. The display's size follows the window's height; the hotbar and the throttle's chip over it are a fixed number
+  // of pixels, so in a short window (a 1366x768 laptop has some 600 to 660 px inside the browser) they came up into the
+  // arc's right end and then the fuel's line. Under SHORT_FROM px of height the display stands higher by SHORT_SHARE of
+  // what is missing: whatever of it lies in the lowest SHORT_SHARE of the window keeps at least the room over the
+  // controls that it has at SHORT_FROM. From SHORT_FROM up nothing moves.
+  const wake: HudPanel = { x: 0, y: -0.475, h: 0.34, depth: 2.4, ratio: WIDE_RATIO, turn: 0 }
+  let fin = 1
+  if (width !== undefined && Number.isFinite(width) && width > 0) {
+    const high = width / aspect
+    // Fitted and pictured from SHORT_TO up: under it the display stands at the same share of the height as at SHORT_TO, and a phone on its side (SHORT_NEVER and under)
+    // is not lifted at all, where the display would climb onto the aiming point. It stands there as it always did.
+    // A phone on its side: the hotbar stood over the speed and the fuel's line. There the display is smaller and stands
+    // in the gap over the hotbar, its top at the edge of the clear window and its fuel line some 6 to 10 px over the bar.
+    if (high <= SHORT_NEVER) { wake.h = SIDEWAYS.h; wake.y = SIDEWAYS.y; fin = SIDEWAYS_FIN }
+    const h = Math.max(high, SHORT_TO)
+    if (high < SHORT_FROM && high > SHORT_NEVER) wake.y += (SHORT_SHARE * (SHORT_FROM - h)) / (h / 2)
+  }
+  return { wake, half: 0.384, fin }
+}
+
+/**
+ * Upright, the numbers stand over the console, and the console's amber strip ran straight through them: "18" read as
+ * 1|8, and on the afterburner its glow washed out the middle of "36" (coordinator, 2026-12-22). The strip is put out
+ * behind the display there: from over the arc down to just below the fuel's line, as shares of the screen's height
+ * from its top. Nothing when the display is not upright on a known width.
+ */
+export function wakeQuietBand(aspect: number, width?: number): { top: number; bottom: number } | null {
+  if (!(aspect < 1) || width === undefined || !Number.isFinite(width) || width <= 0) return null
+  const lay = sailfinHudLayout(aspect, 'low', width), high = width / aspect, panel = lay.wake.h * high / 2
+  // The arc's top as it is drawn (lifted or not); the fuel's line is 0.63 panel heights under it.
+  const apex = (high / 2) * (1 - lay.wake.y) - WAKE_APEX * panel
+  return { top: (apex - 0.3 * panel) / high, bottom: (apex + (0.63 + 0.07) * panel) / high }
 }
 
 /** Degrees of heading the arc shows each side of its middle. */
@@ -132,7 +188,7 @@ const keyOf = (v: HudValues): string => `${Math.round(v.heading) % 360}|${speedT
 const VERT = /* glsl */ `uniform mat4 uMove; varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * uMove * vec4(position, 1.0); }`
 const FRAG = /* glsl */ `
 uniform sampler2D face; uniform float uGain; uniform float uRatio; uniform float uHeading; uniform float uShare; uniform float uBurn;
-uniform vec4 uSteps; uniform float uStep; uniform float uTarget; uniform float uShow; uniform float uFuel; uniform float uLow; uniform float uSwell; uniform float uHalf; uniform float uThin; uniform float uKeel;
+uniform vec4 uSteps; uniform float uStep; uniform float uTarget; uniform float uShow; uniform float uAbove; uniform float uFin; uniform float uFuel; uniform float uLow; uniform float uSwell; uniform float uHalf; uniform float uThin; uniform float uKeel;
 varying vec2 vUv;
 ${SOUND}${HUD_TAG}
 const float RAD = ${WAKE_RAD.toFixed(1)}; const float APEX = ${WAKE_APEX.toFixed(2)}; const float PI = 3.14159265;
@@ -294,6 +350,21 @@ void main() {
   col += amber * (kite * 1.2 + lead * 0.6 * uShow); solid = max(solid, max(kite, lead * 0.6 * uShow));
   shade = max(shade, (1.0 - smoothstep(0.0, kpx * 5.0, kd)) * uShow);
 
+  // The target above or below the nose (uAbove, degrees, in the ship's own frame as the turn is): the kite grows a fin
+  // on each side, both pointing up or both down, taller the steeper it is; level, the kite alone. Pitch until they are
+  // gone. Upright on the screen wherever the kite sits. uFin: their size, larger where the whole display is small (a
+  // phone on its side).
+  float upward = uAbove < 0.0 ? -1.0 : 1.0;
+  float steep = clamp(abs(uAbove) / ${ABOVE_FULL.toFixed(1)}, 0.0, 1.0);
+  float tilted = smoothstep(${ABOVE_LEVEL.toFixed(1)}, ${(ABOVE_LEVEL + 3).toFixed(1)}, abs(uAbove)) * uShow;
+  vec2 ku = p - kc - vec2(0.0, 0.012);
+  float finH = mix(0.03, 0.075, steep) * uFin, finW = 0.019 * uFin;
+  vec2 fq = vec2(abs(ku.x) - mix(0.056, 0.092, far) - 0.019 * (uFin - 1.0), ku.y * upward + finH * 0.5);
+  float fd = max(-fq.y / finH, abs(fq.x) / finW + fq.y / finH - 1.0);
+  float fins = (1.0 - smoothstep(0.0, px / finW, fd)) * tilted;
+  col += amber * fins * 1.2; solid = max(solid, fins);
+  shade = max(shade, (1.0 - smoothstep(0.0, px * 5.0 / finW, fd)) * tilted);
+
   // The fuel: a keel under the speed. A faint track its whole length with a mark at each end and at the low line; the
   // light on it runs from the middle out to the fuel's share. Green, easing to red when low.
   float keelR = RAD - 0.63, keelHalf = uKeel;
@@ -357,8 +428,8 @@ export function buildSailfinHud(layout: WakeLayout = WAKE_LAYOUT): SailfinHud | 
   const move = new Matrix4()
   const blend = { transparent: true, depthTest: false, depthWrite: false, side: DoubleSide, forceSinglePass: true, blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor } as const
   const uniforms: Record<string, IUniform> = {
-    uMove: { value: move }, face: { value: face }, uGain: { value: 0 }, uRatio: { value: 3.2 }, uHeading: { value: 0 }, uShare: { value: 0 }, uBurn: { value: 0 },
-    uSteps: { value: new Vector4() }, uStep: { value: 0 }, uTarget: { value: 0 }, uShow: { value: 0 }, uFuel: { value: 1 }, uLow: { value: 0 }, uSwell: { value: 0 }, uHalf: { value: 0.384 }, uThin: { value: 0 }, uKeel: { value: 0.11 },
+    uMove: { value: move }, face: { value: face }, uGain: { value: 0 }, uRatio: { value: WIDE_RATIO }, uHeading: { value: 0 }, uShare: { value: 0 }, uBurn: { value: 0 },
+    uSteps: { value: new Vector4() }, uStep: { value: 0 }, uTarget: { value: 0 }, uShow: { value: 0 }, uAbove: { value: 0 }, uFin: { value: 1 }, uFuel: { value: 1 }, uLow: { value: 0 }, uSwell: { value: 0 }, uHalf: { value: 0.384 }, uThin: { value: 0 }, uKeel: { value: 0.11 },
   }
   const geo = new BufferGeometry()
   geo.setAttribute('position', new Float32BufferAttribute(new Float32Array(12), 3))
@@ -374,7 +445,7 @@ export function buildSailfinHud(layout: WakeLayout = WAKE_LAYOUT): SailfinHud | 
   for (const m of meshes) { m.frustumCulled = false; m.matrixAutoUpdate = false }
   const corner = new Vector3(), place = new Matrix4(), turn = new Matrix4()
   let laid = '', key = '', wait = 0, first = true, hadFont = false
-  let heading = 0, share = 0, burn = 0, target = 0, show = 0, gain = 0, left = 1, low = 0, swell = 0, wasLow = false
+  let heading = 0, share = 0, burn = 0, target = 0, above = 0, show = 0, gain = 0, left = 1, low = 0, swell = 0, wasLow = false
   return {
     meshes, move, bytes: NUM_W * NUM_H * 4,
     layout(aspect, tanHalfFov, width) {
@@ -383,7 +454,7 @@ export function buildSailfinHud(layout: WakeLayout = WAKE_LAYOUT): SailfinHud | 
       if (now === laid) return
       laid = now
       const lay = sailfinHudLayout(aspect, layout, width), p = lay.wake
-      uniforms.uHalf.value = lay.half; uniforms.uThin.value = lay.thin ? 1 : 0
+      uniforms.uHalf.value = lay.half; uniforms.uThin.value = lay.thin ? 1 : 0; uniforms.uFin.value = lay.fin ?? 1
       uniforms.uKeel.value = lay.keel ?? Math.min(lay.half * 0.5, 0.11)
       const hh = p.h * p.depth * tan, ww = hh * p.ratio
       place.makeTranslation(p.x * p.depth * tan * aspect, p.y * p.depth * tan, -p.depth).multiply(turn.makeRotationY(p.turn))
@@ -403,6 +474,8 @@ export function buildSailfinHud(layout: WakeLayout = WAKE_LAYOUT): SailfinHud | 
       share = ease(share, cruise > 0 ? Math.min(1, Math.max(0, v.speed) / cruise) : 0, 14)
       burn = ease(burn, Math.min(1, Math.max(0, v.burn)), 12)
       if (v.target !== null && Number.isFinite(v.target)) { const t = Math.max(-180, Math.min(180, v.target)); target = show < 0.05 ? t : ease(target, t, 18) }
+      // How far above the nose it stands glides as the turn does; with nothing said, level.
+      { const up = v.target !== null && v.above !== null && v.above !== undefined && Number.isFinite(v.above) ? Math.max(-90, Math.min(90, v.above)) : 0; above = show < 0.05 ? up : ease(above, up, 18) }
       show = ease(show, v.target === null ? 0 : 1, 8)
       const s = v.steps, at = (i: number): number => (cruise > 0 && s[i] > 0 ? Math.min(1, s[i] / cruise) : 0)
       ;(uniforms.uSteps.value as Vector4).set(at(0), at(1), at(2), 0)
@@ -414,7 +487,7 @@ export function buildSailfinHud(layout: WakeLayout = WAKE_LAYOUT): SailfinHud | 
       wasLow = isLow; swell = Math.max(0, swell - step * 1.4)
       uniforms.uFuel.value = left; uniforms.uLow.value = low; uniforms.uSwell.value = Math.sin(swell * Math.PI)
       uniforms.uStep.value = v.step; uniforms.uGain.value = gain; uniforms.uHeading.value = heading; uniforms.uShare.value = share
-      uniforms.uBurn.value = burn; uniforms.uTarget.value = target; uniforms.uShow.value = show
+      uniforms.uBurn.value = burn; uniforms.uTarget.value = target; uniforms.uShow.value = show; uniforms.uAbove.value = above
       wait -= dt
       const k = keyOf(v)
       // Drawn again when a number changes, and once more when its font comes in.

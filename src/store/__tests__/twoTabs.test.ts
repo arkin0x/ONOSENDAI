@@ -5,7 +5,7 @@
  */
 
 import 'fake-indexeddb/auto'
-import { IDBFactory, IDBObjectStore as Store } from 'fake-indexeddb'
+import { IDBFactory, IDBObjectStore as Store, IDBTransaction as Step } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { generateSecretKey, nip19 } from 'nostr-tools'
 
@@ -74,10 +74,16 @@ async function tab(disk: Disk, stored = true) {
   vi.resetModules()
   h.state.ls = disk.ls
   const none = (t: IDBFactory, k: string | symbol): unknown => (k === 'open' ? (name: string, v?: number) => { if (/terrain/i.test(name)) throw new DOMException('no', 'SecurityError'); return t.open(name, v) } : typeof Reflect.get(t, k) === 'function' ? (Reflect.get(t, k) as () => void).bind(t) : Reflect.get(t, k))
-  ;(globalThis as { indexedDB: unknown }).indexedDB = stored ? disk.idb : new Proxy(disk.idb, { get: none })
+  // Every database this page opens, so a write after it closed is seen (closedWrote).
+  const dbs: IDBDatabase[] = []
+  const factory = stored ? disk.idb : new Proxy(disk.idb, { get: none })
+  const seen = (t: IDBFactory, k: string | symbol): unknown => (k === 'open' ? (name: string, v?: number) => { const r = t.open(name, v); r.addEventListener('success', () => { dbs.push(r.result) }); return r } : typeof Reflect.get(t, k) === 'function' ? (Reflect.get(t, k) as () => void).bind(t) : Reflect.get(t, k))
+  ;(globalThis as { indexedDB: unknown }).indexedDB = new Proxy(factory, { get: seen })
   const { useCyberspace, chainReadyToDraw, chainStand } = await import('../useCyberspace'), terrain = await import('../useTerrain'), sync = await import('../inventorySync')
   const { startInventorySync } = await import('../inventorySyncLive'), { chunkKey, chunkOf } = await import('../../lib/terrain/coords')
   ;(await import('../useWalk')).useWalk.setState({ gravity: false })
+  // Loaded with the scene, before any field, as in the app: it reads what floats as each field is ready.
+  await import('../useQuarry')
   await chainReadyToDraw()
   await vi.waitFor(() => expect(chainStand()).not.toBe('reading'), { timeout: 20_000 })
   useCyberspace.setState({ position: { ...PLACE }, cursor: { ...PLACE }, anchor: { ...PLACE }, plane: 0, headPlane: 0, walking: false, spectate: null, exploreIndex: null, transit: null, live: true })
@@ -104,16 +110,21 @@ async function tab(disk: Disk, stored = true) {
   const close = async (): Promise<void> => {
     await share.flush('test')
     await T().exit()
-    await vi.waitFor(() => expect(terrain.terrainSession?.pending.size ?? 0).toBe(0), { timeout: 20_000 })
+    // With no storage they wait for it, as long as the page is open.
+    if (stored) await vi.waitFor(() => expect(terrain.terrainSession?.pending.size ?? 0).toBe(0), { timeout: 20_000 })
     await sync.syncInventory().catch(() => {})
     await sync.inventorySettled()
     await new Promise((r) => setTimeout(r, 60))
     sync.resetInventorySync()
+    // Gone, as a closed page is: what it still had in mind (a pickup to try again) finds no field of its own, and does
+    // nothing. Without storage its changes are this page's alone, and go with it.
+    terrain.setTerrainSession(null)
+    for (const db of dbs) { const real = db.transaction.bind(db); db.transaction = ((n: string[], m?: IDBTransactionMode) => { if (m === 'readwrite') closedWrote.n++; return real(n, m) }) as never }
   }
   open.push(close)
   const w = s.world, quarry = await import('../useQuarry'), smash = await import('../../lib/blueprint/smashRun'), { makeDrop } = await import('../../lib/terrain/quarry')
   return {
-    T, w, quarry, smash, makeDrop, session: s, key, terrain, close,
+    T, w, quarry, smash, makeDrop, session: s, key, terrain, sync, close,
     held: (id: number): number => T().inventory.counts[id] ?? 0,
     at: (c: Cell): number => w.blockCs(...c),
     send: () => share.flush('test'),
@@ -127,6 +138,9 @@ async function tab(disk: Disk, stored = true) {
   }
 }
 type Tab = Awaited<ReturnType<typeof tab>>
+
+/** Writes by pages already closed, since the test began: a closed page writes nothing. */
+const closedWrote = { n: 0 }
 
 /** Both tabs closed, and the app opened again on the same disk. */
 async function reload(disk: Disk): Promise<Tab> {
@@ -149,8 +163,16 @@ async function slowStorage(disk: Disk): Promise<() => Promise<void>> {
 const A: Cell = [18, 20, 18], B: Cell = [19, 20, 18], C: Cell = [20, 20, 18], D: Cell = [21, 20, 18]
 const emptied = async (t: Tab): Promise<void> => { for (const c of [A, B, C, D]) if (t.at(c)) t.mine(c); await t.settle() }
 
-beforeEach(() => { h.events.length = 0; h.sent.length = 0 })
-afterEach(async () => { for (const close of open.splice(0)) await close(); globalThis.BroadcastChannel = Channel })
+/** Every timer started here. A page that is closed takes its timers with it; the pages of a test end with the test, or they would work on beside every later one. */
+const timers = new Set<ReturnType<typeof setTimeout>>()
+for (const name of ['setTimeout', 'setInterval'] as const) {
+  const start = globalThis[name] as unknown as (...a: unknown[]) => ReturnType<typeof setTimeout>
+  globalThis[name] = ((...a: unknown[]) => { const t = start(...a); timers.add(t); return t }) as never
+}
+const endPages = (): void => { for (const t of timers) clearTimeout(t); timers.clear() }
+
+beforeEach(() => { h.events.length = 0; h.sent.length = 0; closedWrote.n = 0 })
+afterEach(async () => { vi.restoreAllMocks(); for (const close of open.splice(0)) await close(); endPages(); globalThis.BroadcastChannel = Channel })
 
 describe.each([['one kind', 42], ['another kind', 197], ['a third kind', 64]])('%s of block', (_, id) => {
   describe.each([['the note comes', true], ['no note comes', false]])('%s', (__, notes) => {
@@ -272,6 +294,101 @@ describe.each([['one kind', 42], ['another kind', 197], ['a third kind', 64]])('
   })
 })
 
+/**
+ * The page opened again: none of `solid` stands, and `all` blocks are kept, each once: in the bag, or floating where a
+ * pickup was not done before the page closed. Those picked up there, and the page opened once more: all in the bag. No
+ * page closed meanwhile wrote anything.
+ */
+async function keptOnce(disk: Disk, solid: readonly Cell[], all: number): Promise<void> {
+  const { dropBlocks } = await import('../../lib/terrain/quarry')
+  const count = (t: Tab): number => Object.values(t.T().inventory.counts).reduce((a, b) => a + b, 0)
+  const floats = (t: Tab): number => t.quarry.useQuarry.getState().drops.reduce((n, d) => n + dropBlocks(d), 0)
+  const again = await reload(disk)
+  expect(solid.filter((c) => again.at(c))).toEqual([])
+  await vi.waitFor(() => expect(count(again) + floats(again)).toBe(all), { timeout: 20_000 })
+  const Q = again.quarry.useQuarry
+  if (floats(again)) Q.getState().collectDrops([...Q.getState().drops])
+  await vi.waitFor(() => expect([floats(again), Q.getState().landing.length, count(again)]).toEqual([0, 0, all]), { timeout: 20_000 })
+  const last = await reload(disk)
+  await new Promise((r) => setTimeout(r, 1000))
+  expect([count(last), floats(last)]).toEqual([all, 0])
+  expect(closedWrote.n).toBe(0)
+}
+
+// Not to be relied on for the order of things once a save is done: the fake database tells every listener of its end first
+// and then whoever waits for the promise, a browser the promise's followers between two listeners (chunkStore.ts PutRows).
+// Two tabs in a real browser show that.
+it.each([['still floating', false, false], ['picked up at once', true, false], ['still floating, stored only later', false, true], ['picked up at once, stored only later', true, true]])('a Quarry Charge+ in one tab over blocks the other mines, its drops %s: each block is carried once', async (_what, picked, later) => {
+  const disk = newDisk()
+  await tab(disk)
+  const one = await reload(disk), other = await tab(disk)
+  const { blastCells, dropBlocks } = await import('../../lib/terrain/quarry')
+  const centre: Cell = [14, 6, 14], box = { side: 15 } as const, Q = other.quarry.useQuarry
+  const cells = blastCells(centre, box), solid = cells.filter((c) => other.at(c)), mined = solid.slice(0, 5)
+  const count = (t: Tab): number => Object.values(t.T().inventory.counts).reduce((a, b) => a + b, 0)
+  const floats = (): number => Q.getState().drops.reduce((n, d) => n + dropBlocks(d), 0)
+  const had = count(other), go = await slowStorage(disk)
+  for (const c of mined) expect(one.mine(c)).toBe(true)
+  // This tab's storage takes no change of a block at first: refused only when it does.
+  const db = other.session.db!, real = db.transaction.bind(db)
+  if (later) db.transaction = ((n: string[], m?: IDBTransactionMode) => { if (m === 'readwrite' && n.includes('ops')) throw new DOMException('full', 'QuotaExceededError'); return real(n, m) }) as never
+  other.quarry.blastAt(other.session, centre, box, PLACE)
+  expect(floats()).toBe(solid.length)
+  // Several blocks to a drop, so some hold a block of the other tab's beside this one's.
+  expect(Q.getState().drops.length).toBeLessThan(solid.length / 2)
+  if (picked) Q.getState().collectDrops([...Q.getState().drops])
+  await go()
+  await one.settle()
+  if (later) { await new Promise((r) => setTimeout(r, 400)); db.transaction = real as never }
+  await other.settle()
+  if (!picked) await vi.waitFor(() => expect(floats()).toBe(solid.length - 5), { timeout: 20_000 })
+  Q.getState().collectDrops([...Q.getState().drops])
+  await new Promise((r) => setTimeout(r, 1500))
+  expect(floats()).toBe(0)
+  await keptOnce(disk, solid, had + solid.length)
+}, 120_000)
+
+it.each([['beside it', 'beside'], ['once it left TERRAIN', 'left'], ['the tab that mined closed', 'theirs'], ['once it was closed', 'closed']] as const)('a Quarry Charge+ over blocks another tab mines, picked up at once and stored only later, another page opened before the pickup is done, %s: each block is kept once', async (_what, how) => {
+  const disk = newDisk()
+  await tab(disk)
+  const one = await reload(disk), other = await tab(disk)
+  const { blastCells, dropBlocks } = await import('../../lib/terrain/quarry')
+  const centre: Cell = [14, 6, 14], box = { side: 15 } as const, Q = other.quarry.useQuarry
+  const cells = blastCells(centre, box), solid = cells.filter((c) => other.at(c)), mined = solid.slice(0, 5)
+  const count = (t: Tab): number => Object.values(t.T().inventory.counts).reduce((a, b) => a + b, 0)
+  const floats = (t: Tab): number => t.quarry.useQuarry.getState().drops.reduce((n, d) => n + dropBlocks(d), 0)
+  // A pickup that finds its rows not stored yet tries again only after a long while: long enough for another page to open first.
+  const start = globalThis.setTimeout
+  globalThis.setTimeout = ((f: () => void, ms?: number, ...a: unknown[]) => start(f, ms === 2000 ? 10_000 : ms, ...a)) as never
+  try {
+    const had = count(other), go = await slowStorage(disk)
+    for (const c of mined) expect(one.mine(c)).toBe(true)
+    const db = other.session.db!, real = db.transaction.bind(db)
+    db.transaction = ((n: string[], m?: IDBTransactionMode) => { if (m === 'readwrite' && n.includes('ops')) throw new DOMException('full', 'QuotaExceededError'); return real(n, m) }) as never
+    other.quarry.blastAt(other.session, centre, box, PLACE)
+    expect(floats(other)).toBe(solid.length)
+    Q.getState().collectDrops([...Q.getState().drops])
+    await go()
+    await one.settle()
+    await new Promise((r) => setTimeout(r, 400))
+    db.transaction = real as never
+    await other.settle()
+    const closes = (t: Tab): Promise<void> => { open.splice(open.indexOf(t.close), 1); return t.close() }
+    if (how === 'left') await other.T().exit()
+    if (how === 'theirs') await closes(one)
+    if (how === 'closed') { await closes(other); await closes(one) }
+    // Opened now: what is not in the bag yet floats there, once.
+    const third = await tab(disk)
+    await vi.waitFor(() => expect(count(third) + floats(third)).toBe(had + solid.length), { timeout: 20_000 })
+    // The pickup is done in its own page, if that is still open.
+    if (how !== 'closed') {
+      await vi.waitFor(() => expect([Q.getState().landing.length, floats(other), other.session.open?.size ?? 0]).toEqual([0, 0, 0]), { timeout: 30_000 })
+      await new Promise((r) => setTimeout(r, 1500))
+    }
+    await keptOnce(disk, solid, had + solid.length)
+  } finally { globalThis.setTimeout = start }
+}, 180_000)
+
 it('the other tab shows what this one built, and what it took', async () => {
   const disk = newDisk()
   const one = await tab(disk)
@@ -326,7 +443,17 @@ function roomFor(t: Tab): void {
   expect(t.T().clear(room)).toBeNull()
 }
 
-it('both tabs strike one build', async () => {
+/** Each page hears `ms` late that its own blocks are stored, as on a busy device. They are stored at once. */
+function hearLate(ms: number): void {
+  const tell = Step.prototype.dispatchEvent
+  vi.spyOn(Step.prototype, 'dispatchEvent').mockImplementation(function (this: IDBTransaction, e: Event) {
+    if (e.type !== 'complete' || this.mode !== 'readwrite' || !this.objectStoreNames.contains('ops')) return tell.call(this, e)
+    setTimeout(() => tell.call(this, e), ms)
+    return true
+  })
+}
+
+it.each([['at once', 0], ['each hears late that its blocks are stored', 900]] as const)('both tabs strike one build: %s', async (_, late) => {
   const disk = newDisk(), one = await tab(disk)
   const { QUARRY_CHARGE_RECIPE: R } = await import('../../lib/blueprint/recipes'), { cellIndex } = await import('../../lib/blueprint/format')
   const cells: Cell[] = []
@@ -346,8 +473,9 @@ it('both tabs strike one build', async () => {
   const go = await slowStorage(disk)
   const struck = [one.smash.strike(cells[0], false), other.smash.strike(cells[0], false)]
   await go()
-  await new Promise((r) => setTimeout(r, 400))
-  expect(await kept()).toBe(1)
+  if (late) hearLate(late)
+  // The prize is stored once its page has heard that its blocks are: however long that takes.
+  await vi.waitFor(async () => expect(await kept()).toBe(1), { timeout: 20_000 })
   await Promise.all(struck)
   // One is told.
   expect([one, other].map((t) => t.T().message === t.smash.OTHER_TAB_LINE).sort(), JSON.stringify([one, other].map((t) => t.T().message))).toEqual([false, true])
@@ -529,6 +657,30 @@ it('both tabs strike one build that makes nothing', async () => {
   expect([one, other].map((t) => t.T().message === t.smash.OTHER_TAB_LINE).sort(), JSON.stringify([one, other].map((t) => t.T().message))).toEqual([false, true])
 }, 120_000)
 
+describe('what the other tab did to the bag, shown here', () => {
+  // A kind only the other tab changed is shown as stored once this tab's own next change is stored, not only after a reload.
+  it.each([['spent', false], ['took in', true]])('the other tab %s a kind this one never touches', async (_, gain) => {
+    const disk = newDisk(), first = await tab(disk)
+    await emptied(first)
+    first.T().carry(42, 3)
+    first.T().carry(197, 3)
+    if (gain) expect(first.place(A, 197)).toBe(true)
+    await first.settle()
+    const one = await reload(disk), other = await tab(disk), had = one.held(197)
+    expect(gain ? other.mine(A) : other.place(A, 197)).toBe(true)
+    await other.settle()
+    await other.sync.inventorySettled()
+    expect(one.place(B, 42)).toBe(true)
+    await one.settle()
+    await one.sync.inventorySettled()
+    await new Promise((r) => setTimeout(r, 50))
+    const want = had + (gain ? 1 : -1)
+    expect([one.held(197), one.held(42)]).toEqual([want, 2])
+    const last = await reload(disk)
+    expect([last.held(197), last.held(42)]).toEqual([want, 2])
+  }, 120_000)
+})
+
 describe('one tab, whatever its storage does', () => {
   /** Writes that fail as on a full disk: the next `n` of these stores. Returns what ends it. */
   function full(stores: readonly string[], n = Infinity): () => void {
@@ -655,7 +807,7 @@ describe('one tab, whatever its storage does', () => {
     const t = await tab(newDisk(), false)
     for (const c of [A, B, C, D]) if (t.at(c)) t.mine(c)
     t.T().carry(64, 3 - t.held(64))
-    expect(t.terrain.alreadyTaken(plays(t))).toBeNull()
+    expect((await t.terrain.alreadyTaken(plays(t))!).size).toBe(0)
     expect([t.at(A), t.at(B), t.at(C), t.held(64)]).toEqual([0, 0, 0, 0])
   }, 120_000)
 })

@@ -8,7 +8,8 @@
  *
  * Your own blueprint's tile shows every block, as you made it; a found one
  * shows what a finder sees. An item blueprint wears the orange mark (an
- * orange outline and a hammer tab). A tap opens the BAG on BLUEPRINTS at that
+ * orange outline and a hammer tab), and the hotbar icon of what it makes where
+ * that is known (terrain/PrizeIcon.tsx). A tap opens the BAG on BLUEPRINTS at that
  * row, picked for EQUIP and PLACE (terrain/openBag.ts openBagOn).
  */
 
@@ -18,8 +19,9 @@ import { useItemsSeen } from '../../store/useItemsSeen'
 import { NEW_MARK, TILE_PX } from '../ItemsGrid'
 import { Chamfer } from '../ui/Chamfer'
 import { BlueprintModel } from './BlueprintModel'
-import { ITEM_STYLE, ItemTab, NO_BLUEPRINTS, itemChamfer, useListedCards } from './BlueprintsModal'
+import { ItemTab, NO_BLUEPRINTS, itemChamfer, useListedCards } from './BlueprintsModal'
 import { openBagOn } from '../../terrain/openBag'
+import { CardPrizeCorner } from '../../terrain/PrizeIcon'
 
 export function BlueprintsGrid(): JSX.Element {
   const owner = useBlueprints((s) => s.owner)
@@ -37,10 +39,11 @@ export function BlueprintsGrid(): JSX.Element {
         const name = views.record.title
         const thumb = itemChamfer(card)
         return (
-          <button type="button" key={card.rowKey} className={`items-tile bp-items__tile${fresh ? ' is-new' : ''}`} style={ITEM_STYLE} data-tile={card.rowKey} data-item={thumb.item || undefined} onClick={() => open(card.rowKey)} title={name} aria-label={`${name}${thumb.item ? ', an item blueprint' : ''}${fresh ? ', new' : ''}`}>
+          <button type="button" key={card.rowKey} className={`items-tile bp-items__tile${fresh ? ' is-new' : ''}`} style={thumb.style} data-tile={card.rowKey} data-item={thumb.item || undefined} data-mark={thumb.mark ?? undefined} onClick={() => open(card.rowKey)} title={name} aria-label={`${name}${thumb.said}${fresh ? ', new' : ''}`}>
             <Chamfer size={TILE_PX} className={thumb.className || undefined}>
               <BlueprintModel view={views.full ?? views.finder} size={TILE_PX} label={name} />
-              {thumb.item && <ItemTab />}
+              <ItemTab mark={thumb.mark} />
+              <CardPrizeCorner card={card} record={views.record} size={TILE_PX} />
             </Chamfer>
             {fresh && <span className="items-tile__new" aria-hidden="true">{NEW_MARK}</span>}
           </button>

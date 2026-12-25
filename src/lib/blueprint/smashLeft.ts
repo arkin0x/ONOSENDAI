@@ -11,7 +11,7 @@ import { queryChecked, type CheckedRead } from '../relay'
 import { useBlueprints } from '../../store/useBlueprints'
 import { useCyberspace } from '../../store/useCyberspace'
 import { BLUEPRINT_RECORD_KIND } from './format'
-import { withDb } from '../../store/useQuarry'
+import { floatAnswered, withDb } from '../../store/useQuarry'
 import { compile, type Found, type SmashDeps } from './smash'
 import type { ToyRow } from './blueprintDb'
 
@@ -21,10 +21,10 @@ const ours = new Set<string>()
 
 export function smashBegun(n: SmashNote): void { ours.add(n.id); void holdName(lockOf(n.id)) }
 
-/** Answered: `won` once its prize is stored. `noted`: its blocks are in storage, or on their way, and the note with them. */
-export function smashAnswered(n: SmashNote, won: boolean, noted: boolean): void {
+/** Answered: `won` once its prize is stored. `noted`: done once its blocks are in storage, and the note with them; null when they never go there. */
+export function smashAnswered(n: SmashNote, won: boolean, noted: Promise<unknown> | null): void {
   if (!noted) { letGoOf(lockOf(n.id)); return }
-  void withDb(n.owner, (db) => settleSmash(db, n, won)).catch(() => { /* answered again when the app next opens, the same */ }).finally(() => letGoOf(lockOf(n.id)))
+  void noted.then(() => withDb(n.owner, (db) => settleSmash(db, n, won))).catch(() => { /* answered again when the app next opens, the same */ }).finally(() => letGoOf(lockOf(n.id)))
 }
 
 /** What a smash won, as rows: their ids are the smash's own, whichever page works them out. */
@@ -71,6 +71,7 @@ async function answerLeft(owner: string, depsFor: LeftDeps): Promise<boolean> {
         if ((!got || (!got.found.length && got.offline)) && !old) { all = false; continue }
         if (got?.found.length && !await useBlueprints.getState().addLeft(owner, prizesWon(n, got.found))) { all = false; continue }
         await settleSmash(db, n, !!got && (got.found.length > 0 || got.unknown > 0))
+        floatAnswered(owner)
       } catch { all = false } finally { letGoOf(lockOf(id)) }
     }
   } finally { db.close() }

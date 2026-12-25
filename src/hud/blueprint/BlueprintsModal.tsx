@@ -35,11 +35,13 @@
  *
  * Each row: the 80px chamfered smoke model, the title, who made it and who
  * left it there, its three settings in one short line, and its actions:
- * EXAMINE, PUT IN A CHEST and ARCHIVE (archived: EXAMINE, UNARCHIVE and
- * DELETE). On a wide screen they sit on the row
- * itself; on a phone (under 520px) one ACTIONS button opens them under the
- * row (InventoryPanel useRowActions: one row's actions open at a time across
- * ITEMS). Never both. A tap on the row picks it for the bag's EQUIP and
+ * EXAMINE, PIN, CHEST (put a copy in a new chest) and ARCHIVE (archived:
+ * EXAMINE, UNARCHIVE and DELETE; the game's own has no CHEST or DELETE). Only
+ * what the card can do, always shown, never behind a button (owner,
+ * 2026-12-25: "the ACTIONS button on blueprints. i dont like it. id rather
+ * have proper buttons always shown for what is available. i like the buttons
+ * on saved chunks and places"): SAVED's own buttons (hud/ui/ActButton.tsx),
+ * equally wide in one line under the row. A tap on the row picks it for the bag's EQUIP and
  * PLACE, or equips it straight into the slot the bag was opened for
  * (terrain/bagPlace.ts useBagRow); the game's own is never placed.
  *
@@ -49,7 +51,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
-import { Archive, Hammer, PackageCheck, Pin, PinOff, Rocket, DraftingCompass, Sparkles, Trash2, Undo2 } from 'lucide-react'
+import { Archive, ArchiveRestore, Hammer, PackageCheck, PackagePlus, Pin, PinOff, Rocket, DraftingCompass, ScanSearch, Sparkles, Trash2, Undo2 } from 'lucide-react'
 import { isShipPrize } from '../../lib/ships/shipDef'
 import { fromPayload } from 'sno-core/shards'
 import { useProfile } from '../../hooks/useProfile'
@@ -79,7 +81,8 @@ import { useItemsSeen } from '../../store/useItemsSeen'
 import { ItemThumb } from '../ItemThumb'
 import { Swatch } from '../../terrain/Swatch'
 import { CardPrizeCorner } from '../../terrain/PrizeIcon'
-import { NewChip, useOpenActions, useRowActions } from '../InventoryPanel'
+import { NewChip } from '../InventoryPanel'
+import { ActButton } from '../ui/ActButton'
 import { Chamfer, THUMB_PX } from '../ui/Chamfer'
 import { BlueprintModel } from './BlueprintModel'
 import { BlueprintGrid, BlueprintKind } from '../ItemRows'
@@ -173,29 +176,8 @@ export function itemChamfer(card: Pick<BlueprintCard, 'prizeKind' | 'source'>, c
   }
 }
 
-/** Below this width a row's actions fold behind one ACTIONS button. */
-export const NARROW_QUERY = '(max-width: 519.98px)'
 /** How long ARCHIVE's UNDO stays, in the row's place. */
 export const UNDO_MS = 6000
-
-function narrowNow(): boolean {
-  try { return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(NARROW_QUERY).matches } catch { return false }
-}
-
-/** Whether the screen is a phone's width, following it as it turns. */
-export function useNarrow(): boolean {
-  const [narrow, setNarrow] = useState(narrowNow)
-  useEffect(() => {
-    let mq: MediaQueryList | null = null
-    try { mq = typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(NARROW_QUERY) : null } catch { mq = null }
-    if (!mq) return
-    const on = (): void => setNarrow(mq?.matches ?? false)
-    on()
-    mq.addEventListener?.('change', on)
-    return () => mq?.removeEventListener?.('change', on)
-  }, [])
-  return narrow
-}
 
 /**
  * EXAMINE for a card held: what a finder gets, and for your own the switch to
@@ -251,7 +233,7 @@ export function BlueprintDelete({ card, name, onDeleted }: { card: Pick<Blueprin
   }
   return (
     <>
-      <button className="chest__act chest__act--danger" onClick={ask} title="Delete it from this device. Asks first">DELETE</button>
+      <ActButton icon={Trash2} word="DELETE" row extra="saved-act--remove" onPress={ask} label={`Delete ${name}`} title="Delete it from this device. Asks first" />
       {refusal && <span className="held__refusal" role="status">{refusal}</span>}
       {confirming && (
         <ConfirmModal
@@ -281,8 +263,6 @@ function useFocused(focused: boolean): RefObject<HTMLLIElement> {
  * DELETE FOREVER, so the list can offer UNDO.
  */
 export function BlueprintRow({ card, views, fresh = false, focused = false, onArchive, onDelete }: { card: BlueprintCard; views: CardViews; fresh?: boolean; focused?: boolean; onArchive?: () => void; onDelete?: (removed: Removed) => void }): JSX.Element {
-  const narrow = useNarrow()
-  const actions = useRowActions(card.rowKey, views.record.title, narrow)
   const ref = useFocused(focused)
   const [examining, setExamining] = useState(false)
   const [refusal, setRefusal] = useState<string | null>(null)
@@ -296,35 +276,30 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
     if (typeof why === 'string' && why) setRefusal(why)
   }
   const archive = (on: boolean): void => {
-    actions.close()
     useBlueprints.getState().archive(card.rowKey, on)
     if (on) onArchive?.()
   }
   const game = isGameCard(card)
   // The one blueprint held to hand (store/pinnedBlueprint.ts): ` or the button left of BAG shows it. Never an archived one.
   const pinned = usePinnedBlueprint((s) => s.rowKey === card.rowKey) && !card.archived
-  const pin = (): void => { actions.close(); if (pinned) unpinBlueprint(); else pinBlueprint(card.rowKey) }
+  const pin = (): void => { if (pinned) unpinBlueprint(); else pinBlueprint(card.rowKey) }
   // What the bag's EQUIP and PLACE act on (terrain/BagPick.tsx): never an archived card, never the game's own.
   const slotEntry: HeldEntry | null = !card.archived && !game ? { kind: 'blueprint', id: card.rowKey, name } : null
   const bag = useBagRow('blueprints', card.rowKey, name, slotEntry, card.archived ? BAG_ARCHIVED : game ? BAG_GAME_CARD : undefined, focused)
   // Its picture is its drag handle onto the hotbar, by the row's own EQUIP and guards (terrain/bagPlace.ts useRowGrab).
   const grab = useRowGrab('blueprints', slotEntry, bag.tap)
   const thumb = itemChamfer(card, `bp-items__thumb ${grab.className}`)
+  // Only what this card can do, each on its own button, as many columns as buttons.
+  const count = 2 + (card.archived ? (game ? 0 : 1) : (game ? 1 : 2))
   const acts = (
     <>
-      <button className="chest__act" onClick={() => setExamining(true)} title="Every clue on one drafting sheet">EXAMINE</button>
-      {!card.archived && (
-        <button className={`chest__act bp-items__pin${pinned ? ' is-on' : ''}`} aria-pressed={pinned} onClick={pin} title={pinned ? 'Unpin it' : 'Pin it to hand (`)'}>
-          {pinned ? <PinOff size={12} strokeWidth={2.25} aria-hidden /> : <Pin size={12} strokeWidth={2.25} aria-hidden />}{pinned ? 'UNPIN' : 'PIN'}
-        </button>
-      )}
-      {!card.archived && !game && <button className="chest__act" onClick={putInChest} title="Put a copy in a new chest of yours">PUT IN A CHEST</button>}
-      {/* The game's own is never deleted (it would only come back): a plain line says so where DELETE would be. */}
-      {card.archived && game && <span className="bp-items__gameline">{GAME_NOT_DELETED}</span>}
+      <ActButton icon={ScanSearch} word="EXAMINE" row onPress={() => setExamining(true)} label={`Examine ${name}`} title="Every clue on one drafting sheet" />
+      {!card.archived && <ActButton icon={pinned ? PinOff : Pin} word={pinned ? 'UNPIN' : 'PIN'} row on={pinned} onPress={pin} label={`${pinned ? 'Unpin' : 'Pin'} ${name}`} title={pinned ? 'Unpin it' : 'Pin it to hand (`)'} />}
+      {!card.archived && !game && <ActButton icon={PackagePlus} word="CHEST" row onPress={putInChest} label={`Put ${name} in a chest`} title="Put a copy in a new chest of yours" />}
       {card.archived
-        ? <button className="chest__act" onClick={() => archive(false)} title="Back to its list">UNARCHIVE</button>
-        : <button className="chest__act" onClick={() => archive(true)} title="File it away under ARCHIVED. UNDO brings it straight back">ARCHIVE</button>}
-      {card.archived && !game && <BlueprintDelete card={card} name={name} onDeleted={(r) => { actions.close(); onDelete?.(r) }} />}
+        ? <ActButton icon={ArchiveRestore} word="UNARCHIVE" row onPress={() => archive(false)} label={`Unarchive ${name}`} title="Back to its list" />
+        : <ActButton icon={Archive} word="ARCHIVE" row onPress={() => archive(true)} label={`Archive ${name}`} title="File it away under ARCHIVED. UNDO brings it straight back" />}
+      {card.archived && !game && <BlueprintDelete card={card} name={name} onDeleted={(r) => onDelete?.(r)} />}
     </>
   )
   return (
@@ -356,12 +331,9 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
           {card.archived && <span className="item__chip item__chip--dim" title="Filed away under ARCHIVED">ARCHIVED</span>}
         </span>
       </span>
-      {narrow ? (
-        <>
-          <span className="held__acts">{actions.button}</span>
-          {actions.group(acts)}
-        </>
-      ) : <span className="held__acts bp-items__acts" role="group" aria-label={`Actions for ${name}`}>{acts}</span>}
+      <span className="saved-acts bp-acts" id={`bp-acts-${card.rowKey}`} style={{ '--bp-acts': count } as CSSProperties} role="group" aria-label={`Actions for ${name}`}>{acts}</span>
+      {/* The game's own is never deleted (it would only come back): a plain line says so where DELETE would be. */}
+      {card.archived && game && <span className="bp-items__gameline">{GAME_NOT_DELETED}</span>}
       {refusal && <span className="held__refusal" role="status">{refusal}</span>}
       {examining && <BlueprintExamine card={card} views={views} onClose={() => setExamining(false)} />}
       <BlueprintGrid />
@@ -521,12 +493,11 @@ export function BagBlueprints(): JSX.Element {
     useItemsSeen.getState().markKind('blueprints', listed.map((l) => blueprintSeenAs(l.card)))
     useBlueprints.getState().markSeen()
   }, [seenReady, listed])
-  // A tile tapped for one row: its ACTIONS open and their button focused.
+  // A tile tapped for one row: its first button focused (by id, never a selector: a game card's row key holds '/' and ':').
   useEffect(() => {
     if (!focus) return
     useBagOpen.setState({ focus: null })
-    useOpenActions.setState({ open: focus })
-    if (typeof document !== 'undefined') document.getElementById?.(`held-actions-${focus}-toggle`)?.focus?.()
+    if (typeof document !== 'undefined') document.getElementById?.(`bp-acts-${focus}`)?.querySelector?.('button')?.focus?.()
   }, [focus])
 
   useEffect(() => {

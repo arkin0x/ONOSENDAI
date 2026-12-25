@@ -151,6 +151,8 @@ describe('what a found break leaves behind', () => {
     onRelays.set(pk, [spawn, hop1, misproved, hop3])
     const v = await readChain(pk, hop3.id)
     expect(v).toMatchObject({ actionId: hop3.id, spawnId: spawn.id, frozen: true, stand: { position: at(1n) } })
+    // And read at the step that failed itself.
+    expect(await readChain(pk, misproved.id)).toMatchObject({ actionId: misproved.id, frozen: true, stand: { position: at(1n) } })
   })
 
   it('found after they moved on to an action no read could place yet: read again, and home once it can be', async () => {

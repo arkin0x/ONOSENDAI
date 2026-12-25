@@ -18,7 +18,8 @@
  * A step the head check already passed is not checked again.
  *
  * NOT KNOWN YET. A check that could not answer (the exemption list did not load, or a slice ran past
- * PROOF_SLICE_TIMEOUT_MS) stops that player's checks as not known yet, never broken; the next read picks them up.
+ * PROOF_SLICE_TIMEOUT_MS) stops that player's checks as not known yet, never broken; the next read picks them up,
+ * after PROOF_COOLDOWN_MS when a slice ran out of time, so a step too slow for this device is not retried on every read.
  *
  * SLICES. The checks run in one worker kept for the page (workers/chainProof.worker.ts), in slices of about
  * PROOF_SLICE_MS, one player per slice. Between slices the player asked for most recently goes next, so someone who just
@@ -51,6 +52,8 @@ export const PROOF_SLICE_TIMEOUT_MS = 8_000
 export const PROOF_JOBS_CAP = 64
 /** How many players' passed steps are remembered: the most recently seen. */
 export const PROOFS_KEPT = 500
+/** After a slice of a player's ran past its time limit, ms: their checks wait this long, so a slow phone does not restart the worker on every read of them. */
+export const PROOF_COOLDOWN_MS = 10 * 60_000
 
 /** The tallest Cantor height a hop or sidestep crosses, from its `c` to its `C`: the bigger the move, the sooner it is checked. */
 export function moveSize(a: ActionEvent): number {
@@ -89,13 +92,13 @@ export const chainProofDeps: {
   restart: () => restartWorker(),
 }
 
-type Memory = { spawnId: string; passed: Set<string>; failed: string | null }
+type Memory = { spawnId: string; passed: Set<string>; failed: string | null; coolUntil: number }
 /** Per player, what is known under their current spawn, least recently seen first. */
 const memory = new Map<string, Memory>()
 
 function memoryOf(pubkey: string, spawnId: string): Memory {
   let m = memory.get(pubkey)
-  if (!m || m.spawnId !== spawnId) m = { spawnId, passed: new Set(), failed: null }
+  if (!m || m.spawnId !== spawnId) m = { spawnId, passed: new Set(), failed: null, coolUntil: 0 }
   memory.delete(pubkey)
   memory.set(pubkey, m)
   while (memory.size > PROOFS_KEPT) memory.delete(memory.keys().next().value as string)
@@ -120,6 +123,7 @@ let seq = 0
 export function proveChain(pubkey: string, spawnId: string, items: ProofItem[]): Promise<ProofOutcome> {
   const mem = memoryOf(pubkey, spawnId)
   if (mem.failed) return Promise.resolve({ broken: mem.failed })
+  if (Date.now() < mem.coolUntil) return Promise.resolve('unknown')
   const todo: ProofItem[] = []
   for (const item of items) {
     if (mem.passed.has(item.id)) continue
@@ -175,6 +179,7 @@ function pump(): void {
   let timer: ReturnType<typeof setTimeout> | null = null
   const late = new Promise<HeadVerdict[]>((resolve) => {
     timer = setTimeout(() => {
+      next.mem.coolUntil = Date.now() + PROOF_COOLDOWN_MS
       resolve([])
       chainProofDeps.restart()
     }, PROOF_SLICE_TIMEOUT_MS)

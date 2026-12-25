@@ -14,7 +14,7 @@ import { hexToBytes } from '@noble/hashes/utils.js'
 import { hopTemplate, parseAction, positionHex, spawnTemplate, type ActionEvent, type NostrEvent } from '../events'
 import { headCheck, headCheckDeps, headClaimOf, resetHeadChecks, type HeadClaim, type HeadVerdict } from '../headCheck'
 import {
-  PROOF_JOBS_CAP, PROOF_SLICE_TIMEOUT_MS, chainProofDeps, checkSlice, moveSize, proofFailureOf, proveChain, resetChainProofs,
+  PROOF_COOLDOWN_MS, PROOF_JOBS_CAP, PROOF_SLICE_TIMEOUT_MS, chainProofDeps, checkSlice, moveSize, proofFailureOf, proveChain, resetChainProofs,
   type ProofItem,
 } from '../chainProofs'
 
@@ -178,7 +178,7 @@ describe('checking a chain', () => {
     expect(await waiting[PROOF_JOBS_CAP - 1]).toBe('held')
   })
 
-  it('a slice stuck past its time limit is not known yet, and the worker is restarted for the next', async () => {
+  it('a slice stuck past its time limit is not known yet, the worker is restarted, and that player waits a while', async () => {
     vi.useFakeTimers()
     const restart = vi.fn()
     chainProofDeps.restart = restart
@@ -188,5 +188,15 @@ describe('checking a chain', () => {
     expect(await stuck).toBe('unknown')
     expect(restart).toHaveBeenCalledTimes(1)
     expect(proofFailureOf(pk, 'S')).toBeNull()
+    // That player waits out the cool-down: no slice, no restart, on every read meanwhile.
+    const run = vi.fn(async (items: Array<{ id: string }>) => items.map(() => 'pass' as const))
+    chainProofDeps.run = run
+    expect(await proveChain(pk, 'S', [step('a', 1)])).toBe('unknown')
+    expect(run).not.toHaveBeenCalled()
+    // Others are checked meanwhile; and once it is over, so are they.
+    expect(await proveChain('ef'.repeat(32), 'S', [step('o', 1)])).toBe('held')
+    vi.advanceTimersByTime(PROOF_COOLDOWN_MS)
+    expect(await proveChain(pk, 'S', [step('a', 1)])).toBe('held')
+    expect(restart).toHaveBeenCalledTimes(1)
   })
 })

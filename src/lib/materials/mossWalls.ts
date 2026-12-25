@@ -61,7 +61,7 @@ export function viewWithUp(view: Quaternion, up: AxisDirection): Quaternion {
   return turn.multiply(view).normalize()
 }
 
-/** How long after letting go no face takes you, in ms: the face you slide past as you fall is not one you moved into. */
+/** How long the face you just left may not take you again, in ms; any other face takes you at once (the owner: face to face). */
 export const LET_GO_REST_MS = 300
 
 /** A face that held the walk this long ago or less, in ms, is one you are moving into now. */
@@ -73,8 +73,8 @@ export const ARRIVE_MS = 1500
 /** Caught on a wall or a ceiling, a drop of this many blocks or more lets go (ruling 4). */
 export const LET_GO_DROP = 2
 
-/** How long the view takes to turn onto a face, and back, in ms (plan: about a quarter of a second). */
-export const VIEW_TURN_MS = 250
+/** How long the view takes to turn onto a face, and back, in ms: half a second, eased in and out (the owner, of a quarter of a second on his phone: "might be too quick"). */
+export const VIEW_TURN_MS = 500
 
 /**
  * The turn still to show. A change of view redraws the world turned at once (the scene has no ease of its own), so the

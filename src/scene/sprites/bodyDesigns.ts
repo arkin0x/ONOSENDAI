@@ -32,6 +32,8 @@ export interface BodyDesign {
   id: string
   /** Its body radius, in the sprite's body radii. */
   size: number
+  /** The heading it is pictured with (the CODEX's picture, hud/bodySnapshot.ts): the lab's. */
+  pose: readonly [number, number, number]
   /** The design's own number (iState.w). */
   extra?: (s: BodyInput) => number
   build: (t: BodyTemplate) => void
@@ -48,7 +50,7 @@ const P = (part: number, u = 0, v = 0): [number, number, number] => [part, u, v]
 // ---------------------------------------------------------------- organic light
 
 const jelly: Design = {
-  id: 'jelly', size: 1,
+  id: 'jelly', size: 1, pose: [0.35, 0.8, 0.45],
   build(t: BodyTemplate) {
     for (let m = 0; m < 9; m++) t.strand(m, 0, 1, 9)
     t.strand(20, 0, 1, 36); t.strand(21, 0, 1, 24, { w: 0.7 })
@@ -102,7 +104,7 @@ const jelly: Design = {
 }
 
 const moth: Design = {
-  id: 'moth', size: 1,
+  id: 'moth', size: 1, pose: [0.5, 0.72, 0.48],
   build(t: BodyTemplate) {
     for (const w of [0, 1]) {
       t.tri(P(w, 0.04, 0), P(w, 1, 0.75), P(w, 0.8, -0.45))
@@ -156,7 +158,7 @@ const moth: Design = {
 }
 
 const school: Design = {
-  id: 'school', size: 1.2,
+  id: 'school', size: 1.2, pose: [0.75, 0.1, 0.5],
   extra: (s) => Math.max(5, s.lights),
   build(t: BodyTemplate) { for (let k = 0; k < 21; k++) { t.tri(P(k, 0), P(k, 2), P(k, 1), 1.6); t.tri(P(k, 0), P(k, 1), P(k, 3), 1.6) } },
   glsl: /* glsl */ `
@@ -185,7 +187,7 @@ const school: Design = {
 }
 
 const eel: Design = {
-  id: 'eel', size: 1,
+  id: 'eel', size: 1, pose: [0.7, 0.3, 0.6],
   build(t: BodyTemplate) {
     t.strand(0, 0, 1, 26, { w: 1.3 }); t.strand(1, 0.02, 1, 24, { w: 0.8 }); t.strand(2, 0.02, 1, 24, { w: 0.8 })
     for (let j = 0; j < 20; j++) { t.seg(100 + j, 0, 0, 0, 1, 0.6); t.seg(200 + j, 0, 0, 0, 1, 0.6) }
@@ -238,7 +240,7 @@ const eel: Design = {
 }
 
 const ray: Design = {
-  id: 'ray', size: 2.2,
+  id: 'ray', size: 2.2, pose: [0.55, 0.62, 0.5],
   build(t: BodyTemplate) {
     for (let j = 0; j < 9; j++) for (const s of [-1, 1]) t.strand(j, 0.05, 1, 5, { v: s, w: 0.7 })
     for (const s of [-1, 1]) { t.strand(20, 0, 1, 16, { v: s, w: 1.2 }); t.strand(23, 0, 1, 4, { v: s }) }
@@ -284,7 +286,7 @@ const ray: Design = {
 }
 
 const crane: Design = {
-  id: 'crane', size: 1.6,
+  id: 'crane', size: 1.6, pose: [0.62, 0.38, 0.65],
   build(t: BodyTemplate) {
     t.tri(P(0, 0), P(0, 2), P(0, 1), 1.4); t.tri(P(0, 0), P(0, 1), P(0, 3), 1.4)
     for (const s of [1, 2]) {
@@ -358,7 +360,7 @@ const crane: Design = {
 // ---------------------------------------------------------------- geometric
 
 const fold: Design = {
-  id: 'fold', size: 1,
+  id: 'fold', size: 1, pose: [0.25, 0.45, 0.85],
   build(t: BodyTemplate) {
     for (let layer = 0; layer < 2; layer++) for (let half = 0; half < 2; half++) for (let i = 0; i < 6; i++) {
       const p = i + 8 * half + 16 * layer
@@ -409,7 +411,7 @@ const octEdges: [number, number][] = []
 for (let a = 0; a < 6; a++) for (let b = a + 1; b < 6; b++) if (Math.floor(a / 2) !== Math.floor(b / 2)) octEdges.push([a, b])
 
 const lattice: Design = {
-  id: 'lattice', size: 1.1,
+  id: 'lattice', size: 1.1, pose: [0.3, 0.3, 0.9],
   build(t: BodyTemplate) {
     if (icoEdges.length !== 30) throw new Error('icosahedron edges ' + icoEdges.length)
     for (const [a, b] of icoEdges) t.seg(a + 16 * b, 0, 0, 1, 0, 1)
@@ -450,7 +452,7 @@ const lattice: Design = {
 }
 
 const gyre: Design = {
-  id: 'gyre', size: 1.1,
+  id: 'gyre', size: 1.1, pose: [0.25, 0.2, 0.95],
   build(t: BodyTemplate) {
     for (let i = 0; i < 4; i++) {
       t.strand(i, 0, 1, 28, { w: 1.1 })
@@ -493,7 +495,7 @@ const gyre: Design = {
 }
 
 const glider: Design = {
-  id: 'glider', size: 1.8,
+  id: 'glider', size: 1.8, pose: [0.62, 0.5, 0.55],
   build(t: BodyTemplate) {
     t.tri(P(0, 0), P(0, 2), P(0, 1), 1.4); t.tri(P(0, 0), P(0, 1), P(0, 3), 1.4); t.tri(P(0, 0), P(0, 1), P(0, 4), 1.4)
     t.tri(P(0, 2), P(0, 5), P(0, 7), 1.6); t.tri(P(0, 3), P(0, 6), P(0, 8), 1.6)
@@ -544,7 +546,7 @@ const TESSEL: { c: [number, number]; v: [number, number][] }[] = []
 }
 
 const tessel: Design = {
-  id: 'tessel', size: 1.3,
+  id: 'tessel', size: 1.3, pose: [0.35, 0.25, 0.9],
   build(t: BodyTemplate) {
     for (const tile of TESSEL) {
       const part = Math.round(tile.c[0] * 6) + 32 + 128 * (Math.round((tile.c[1] * 6) / Math.sqrt(3)) + 32)
@@ -578,7 +580,7 @@ const tessel: Design = {
 // ---------------------------------------------------------------- mathematical
 
 const knot: Design = {
-  id: 'knot', size: 1.2,
+  id: 'knot', size: 1.2, pose: [0.2, 0.3, 0.93],
   build(t: BodyTemplate) { t.strand(0, 0, 1, KNOT_SEGS, { w: 1.2 }); t.strand(1, 0, 1, KNOT_SEGS, { w: 0.7 }); for (let m = 0; m < 3; m++) t.glow(10 + m, 0, 0, 1.3) },
   glsl: /* glsl */ `
   vec3 knotP(float s, float off) {
@@ -610,7 +612,7 @@ const knot: Design = {
 }
 
 const fern: Design = {
-  id: 'fern', size: 1.3,
+  id: 'fern', size: 1.3, pose: [0.25, 0.95, 0.2],
   build(t: BodyTemplate) {
     for (let l = 0; l < 5; l++) for (let j = 0; j < 2 ** l; j++) {
       t.seg(j, 0, l, 1, 0, 1.3 - 0.18 * l)
@@ -655,7 +657,7 @@ const fern: Design = {
 // ---------------------------------------------------------------- legend, landfall
 
 const seraph: Design = {
-  id: 'seraph', size: 3,
+  id: 'seraph', size: 3, pose: [0.35, 0.15, 0.92],
   build(t: BodyTemplate) {
     for (let w = 0; w < 6; w++) {
       t.tri(P(w, 0.03, 0), P(w, 0.45, 1), P(w, 1, 0), 1.3); t.tri(P(w, 0.03, 0), P(w, 1, 0), P(w, 0.4, -1), 1.3)
@@ -705,7 +707,7 @@ const seraph: Design = {
 }
 
 const corona: Design = {
-  id: 'corona', size: 1.6,
+  id: 'corona', size: 1.6, pose: [0.25, 0.5, 0.83],
   // The burst at a new block: seconds since one came.
   extra: (s) => s.sinceBlockS,
   build(t: BodyTemplate) {
@@ -747,7 +749,7 @@ const corona: Design = {
 // ---------------------------------------------------------------- pixel: orderly grids of lights
 
 const grid: Design = {
-  id: 'grid', size: 1,
+  id: 'grid', size: 1, pose: [0.6, 0.1, 0.6],
   extra: (s) => lampRung(s.dna[25]),
   build(t: BodyTemplate) { for (let r = 0; r < 9; r++) for (let c = 0; c < 9; c++) t.glow(c + 16 * r, 0, 0, 1) },
   glsl: /* glsl */ `
@@ -784,7 +786,7 @@ const grid: Design = {
 }
 
 const life: Design = {
-  id: 'life', size: 1.4,
+  id: 'life', size: 1.4, pose: [0.85, 0.0, 0.5],
   extra: (s) => lifeShip(s.dna[26]),
   build(t: BodyTemplate) { for (let y = 0; y < LIFE_H; y++) for (let x = 0; x < LIFE_W; x++) t.glow(x + 16 * y, 0, 0, 1) },
   glsl: /* glsl */ `

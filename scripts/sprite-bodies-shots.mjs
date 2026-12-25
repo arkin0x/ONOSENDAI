@@ -8,7 +8,7 @@
  */
 import { chromium } from 'playwright'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 
 const BASE = process.argv[2] ?? 'http://localhost:5341', OUT = process.argv[3] ?? 'sprite-bodies', TAG = process.argv[4] ?? 'bodies'
 mkdirSync(OUT, { recursive: true })
@@ -96,9 +96,43 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
   if (!cast || cast.bodies < kinds.length - 1) { wrong++; console.log(s, `WRONG: ${cast?.bodies} bodies drawn of ${kinds.length - 1} designed kinds`) }
   await shot('cast')
 
+  // The line-up for a person to judge: the 17 designed kinds alone, the HUD hidden, each named, each about the same size
+  // on screen (a larger kind drawn from further off), clear of the middle where your own cube stands.
+  const designed = await page.evaluate(async () => {
+    const { KINDS } = await import('/src/lib/sprites/kinds.ts')
+    const { BODIES } = await import('/src/scene/sprites/bodies.ts')
+    const { BODY_DESIGNS } = await import('/src/scene/sprites/bodyDesigns.ts')
+    return KINDS.filter((k) => BODIES[k.body]?.design).map((k) => ({ kind: k.id, name: k.name, size: BODY_DESIGNS[BODIES[k.body].design].size }))
+  })
+  {
+    const lc = wide ? 6 : 4, lr = Math.ceil(designed.length / lc)
+    const lx = (wide ? 1160 : 392) / lc, top = wide ? -330 : -380, bottom = wide ? 300 : 360
+    const rowsY = Array.from({ length: lr }, (_, r) => top + ((bottom - top) * r) / Math.max(1, lr - 1))
+    const items = designed.map((d, i) => ({ kind: d.kind, name: d.name, ahead: 30, px: (i % lc - (lc - 1) / 2) * lx, py: rowsY[Math.floor(i / lc)], sizePx: (wide ? 46 : 26) / Math.max(1, d.size * 0.7), drift: 0.15 }))
+    await page.evaluate((items) => window.__bodies.set(items), items)
+    await page.addStyleTag({ content: 'body * { visibility: hidden !important; } canvas { visibility: visible !important; } .lineup-name { visibility: visible !important; position: fixed; transform: translate(-50%, 0); font: 11px/1.2 ui-monospace, monospace; letter-spacing: 0.08em; color: #dff3ff; text-shadow: 0 0 4px #000; white-space: nowrap; pointer-events: none; z-index: 99999; }' })
+    await page.evaluate(([items, off]) => { for (const o of items) { const d = document.createElement('div'); d.className = 'lineup-name'; d.textContent = o.name; d.style.left = `${innerWidth / 2 + o.px}px`; d.style.top = `${innerHeight / 2 + o.py + off}px`; document.body.appendChild(d) } }, [items, wide ? 62 : 46])
+    await page.waitForTimeout(5000)
+    await shot('lineup')
+    await page.evaluate(() => { document.querySelectorAll('.lineup-name').forEach((d) => d.remove()) })
+    await page.addStyleTag({ content: 'body * { visibility: visible !important; }' })
+  }
+
+  // The CODEX's still of each kind (hud/bodySnapshot.ts), saved as it would be shown.
+  if (!wide) {
+    const stills = await page.evaluate(async () => {
+      const { bodySnapshot } = await import('/src/hud/bodySnapshot.ts')
+      return window.__bodies.list.map((o) => [o.kind, bodySnapshot(o.sprite)])
+    })
+    let made = 0
+    for (const [kind, url] of stills) { if (!url) continue; writeFileSync(`${OUT}/${TAG}-still-${kind}.png`, Buffer.from(url.split(',')[1], 'base64')); made++ }
+    console.log(s, 'stills', made)
+    if (made < kinds.length - 1) { wrong++; console.log(s, `WRONG: ${made} stills of ${kinds.length - 1}`) }
+  }
+
   // Close up, one at a time.
   for (const kind of ['wire-jelly', 'shard-school', 'lattice', 'ray', 'seraph', 'lamp-grid', 'lifeship', 'tessel', 'knot', 'corona']) {
-    await page.evaluate((kind) => window.__bodies.set([{ kind, ahead: 20, px: 0, py: 0, sizePx: 110, seed: 3, drift: 0.2 }]), kind)
+    await page.evaluate(([kind, wide]) => window.__bodies.set([{ kind, ahead: 20, px: 0, py: wide ? -170 : -250, sizePx: wide ? 110 : 80, seed: 3, drift: 0.2 }]), [kind, wide])
     await page.waitForTimeout(2500)
     await shot(`hero-${kind}`)
   }

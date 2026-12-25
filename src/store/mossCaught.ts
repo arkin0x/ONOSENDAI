@@ -203,9 +203,10 @@ export function mossCaughtFrame(): void {
     const walls = mossWallsOn()
     // A jump from Mossweave (stood on, or caught on any face): its fast crinkles that slow (lib/sfxMoss.ts MOSS_JUMP), for everyone. The second jump, in the air, is from nothing.
     if (fresh && jumped && (st.caught || frame.moss)) sfx.play('mossJump')
-    // Face to face (walls and ceilings on): a jump off a face lets go, so another face can take you in the air. Without
-    // them, one jump comes back caught, as ever.
-    frame.jumped = jumped && !walls
+    // One jump off a face and it still has you, floor, wall or ceiling: the jump goes out from the face and comes back
+    // down onto it (the owner, 2026-12-25, on a low wall: "i should come back down onto the wall i was on"). Another
+    // face met in that jump takes you from it (below); the second jump, or a tap on CAUGHT, lets go.
+    frame.jumped = jumped
     const had = st.caught
     const off = f !== null && walkFall.active ? walkFall.offset : 0
     // The rise is over: at rest in the air (a ceiling met, a bend), or lower than it has been.
@@ -226,6 +227,15 @@ export function mossCaughtFrame(): void {
     if (frame.able && !st.caught && arriving === null && walls) {
       const face = faceMet(frame.air, jumped || frame.doubled)
       if (face) take(face)
+    } else if (frame.able && st.caught && walls && f !== null && jumped && !f.doubled) {
+      // Face to face: in a jump off the face that has you, another face you meet takes you from it, and you are caught
+      // all the way across. The one you left rests, as any face left does.
+      const face = faceMet(true, true)
+      if (face) {
+        leave(stoodOn ?? upOf(walkDown()))
+        take(face)
+        sfx.play('mossCatch')
+      }
     }
     const before = stood
     frame.moss = frame.able && !frame.air && mossUnder()

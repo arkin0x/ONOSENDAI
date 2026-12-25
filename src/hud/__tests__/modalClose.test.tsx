@@ -100,6 +100,7 @@ const TOUCHED = [
   'hud/LoginModal.tsx',
   'hud/LookPicker.tsx',
   'hud/SpriteModal.tsx',
+  'hud/SkullCard.tsx',
   'hud/deploy/portalCards.tsx',
   'hud/LootDetail.tsx',
   'hud/MuteListModal.tsx',

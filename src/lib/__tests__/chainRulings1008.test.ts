@@ -143,7 +143,8 @@ describe('a fork ends the whole chain (ruling 5)', () => {
     const broken = firstBreak(chain)!
     expect(broken.index).toBe(0)
     expect(broken.lastValid).toBeNull()
-    expect(chain[0].fork).toEqual({ previousId: spawn.id, branchIds: [hop1.id, other.id] })
+    // The fork came to be when the second branch was signed (`other`, at 1_015; review of #1582).
+    expect(chain[0].fork).toEqual({ previousId: spawn.id, branchIds: [hop1.id, other.id], at: 1_015 })
     expect(chain[0].breakSince).toEqual(FORK_RULE)
     expect(chain[0].breaks).toMatch(/^a fork: two events \(.+ and .+\) both name row 0 \(event .+\) as the action before them\. A chain may only ever have one next action after each event, so a fork ends the whole chain/)
     expect(chain.every((a) => a.coordHex === pk)).toBe(true)

@@ -97,7 +97,7 @@ for (const size of SIZES) {
     const at = t.offsetOf(t.terrainSession, t.headNow()).map(Number)
     const shown = (el) => el && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden' && el.getClientRects().length > 0
     const pad = document.querySelector('.walkside .touchpad__key--down'), chip = document.querySelector('.terrain-gravity')
-    const face = shown(pad) ? pad.querySelector('.touchpad__sub')?.textContent ?? null : shown(chip) ? chip.firstChild?.textContent ?? null : null
+    const face = shown(pad) ? pad.querySelector('.touchpad__sub')?.textContent ?? null : shown(chip) ? chip.querySelector('.terrain-gravity__word')?.textContent ?? null : null
     const w = await import('/src/store/useWalk.ts'), f = w.fallState()
     const d = w.walkDown()
     const up = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState().axes().up

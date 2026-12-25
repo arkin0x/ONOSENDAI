@@ -133,14 +133,6 @@ async function drawMissile(): Promise<Pictures> {
   } catch { return {} }
 }
 
-/** The Missile Battery card's pictures: four of the missile's darts in a square of two by two (lib/swarm/missileModel.ts). */
-async function drawBattery(): Promise<Pictures> {
-  try {
-    const [{ batteryGeometry }, { geometryImages }] = await Promise.all([import('../swarm/missileModel'), import('./prizeViews')])
-    return geometryImages(batteryGeometry(), 'render', ['iso', 'z', 'y', 'x'])
-  } catch { return {} }
-}
-
 export const COMPILER_GIFT: GameGift = {
   cardId: COMPILER_CARD_ID, title: 'The Compiler', text: 'The Compiler: the hammer that compiles blueprints.',
   recipe: COMPILER_RECIPE, keyHex: COMPILER_KEY_HEX, lookup: COMPILER_LOOKUP, prize: { type: 'tool', tool: 'compiler' },
@@ -236,17 +228,18 @@ export const holdsMissileCard = (owner: string): boolean => holdsGameCard(owner,
 /**
  * The Missile Battery's (DECK-0010 §8.13; owner, 2026-12-18: "4 missile blueprint builds adjacent in a bundle of four
  * ... 400 missiles in one smash"): four missiles built as one, 400 missiles in one smash. Due once you hold the
- * Missile's blueprint, so it comes right after it, and checked after it (GAME_GIFTS). Its card shows the missile four
- * times, a bundle each (lib/swarm/missileModel.ts batteryGeometry), its PRIZE line "400 Missiles", and REQUIRES The
+ * Missile's blueprint, so it comes right after it, and checked after it (GAME_GIFTS). Its card shows its own model, four
+ * drums of the Swarm Pod's missiles racked round a mast (batteryModel.ts; owner, 2026-12-25), its PRIZE line "400 Missiles", and REQUIRES The
  * Swarm Pod, as the Missile's does (gameCard.ts gameRequires).
  */
 export const BATTERY_GIFT: GameGift = {
   cardId: BATTERY_CARD_ID, title: BATTERY_NAME, text: 'Four hundred missiles for the Swarm Pod, from four missiles built as one.',
   recipe: MISSILE_BATTERY_RECIPE, keyHex: BATTERY_KEY_HEX, lookup: BATTERY_LOOKUP, prize: { type: 'tool', tool: 'missile', count: MISSILE_BATTERY_COUNT },
   types: [CINDERROCK, BASALTINE, FROSTSHALE, PRISMITE], due: (owner) => holdsMissileCard(owner), found: BATTERY_FOUND,
-  // Its own look, so no other card's redraw moves it.
-  lookAt: 1_795_000_006,
-  draw: () => drawBattery(),
+  // Its own look, so no other card's redraw moves it: a card drawn with the four darts, at 1_795_000_006, is made
+  // again once with the rack's pictures.
+  lookAt: 1_798_200_000,
+  draw: () => drawModel(async () => (await import('./batteryModel')).batteryModel()),
 }
 
 /** What a screen reader hears when the Aurora's blueprint arrives. */

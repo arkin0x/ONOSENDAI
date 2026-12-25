@@ -12,9 +12,18 @@
  * click distance and propagation, so a test presses, releases and clicks as
  * a finger does. No DOM: the canvas is a record that takes listeners and
  * keeps none.
+ *
+ * R3F's clock is stepped 1/60 s a frame. With `frameClock`, so is
+ * performance.now while the root is up: the scene's own clocks read it (the
+ * walk clock and the camera's ease, Scene.tsx tickWalkClock), and on a busy
+ * machine the real time between two frames would move the camera further than
+ * any frame does. Unmount puts the real one back. It is asked for, not always
+ * on: tests that set their own times against performance.now (a fade begun
+ * "now", a hold since "now") read the real clock.
  */
 
 import { act, advance, createPointerEvents, createRoot, extend, type RootState } from '@react-three/fiber'
+import { vi } from 'vitest'
 import type { ReactNode } from 'react'
 import * as THREE from 'three'
 import type { Camera, Scene } from 'three'
@@ -36,7 +45,7 @@ export interface R3fRoot {
 
 const HANDLER = { pointerdown: 'onPointerDown', pointerup: 'onPointerUp', click: 'onClick' } as const
 
-export async function r3fRoot(size = { width: 800, height: 800 }): Promise<R3fRoot> {
+export async function r3fRoot(size = { width: 800, height: 800 }, opts: { frameClock?: boolean } = {}): Promise<R3fRoot> {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   const canvas = { addEventListener: () => {}, removeEventListener: () => {}, style: {} }
   const gl = {
@@ -50,6 +59,9 @@ export async function r3fRoot(size = { width: 800, height: 800 }): Promise<R3fRo
   root.configure({ gl: gl as never, size: { ...size, top: 0, left: 0 }, dpr: 1, frameloop: 'never', events: createPointerEvents, camera: { position: [0, 0, 10], fov: 50, near: 0.1, far: 1000 } })
   let store: { getState: () => RootState } | null = null
   let time = 0
+  // With frameClock, performance.now moves with the frames: where real time was when the root came up, plus 1000/60 ms a frame.
+  let nowMs = performance.now()
+  const clock = opts.frameClock ? vi.spyOn(performance, 'now').mockImplementation(() => nowMs) : null
   const state = (): RootState => store!.getState()
   const pointer = async (type: 'pointerdown' | 'pointerup' | 'click', x: number, y: number): Promise<void> => {
     const handler = (state().events.handlers as Record<string, ((e: unknown) => void) | undefined>)[HANDLER[type]]
@@ -60,9 +72,9 @@ export async function r3fRoot(size = { width: 800, height: 800 }): Promise<R3fRo
   return {
     state,
     render: async (children) => { await act(async () => { store = root.render(children) as never }); await act(async () => { gl.render(state().scene, state().camera) }) },
-    frame: async () => { time += 1 / 60; await act(async () => { advance(time, true, state()) }) },
+    frame: async () => { time += 1 / 60; nowMs += 1000 / 60; await act(async () => { advance(time, true, state()) }) },
     pointer,
     tap: async (x, y) => { await pointer('pointerdown', x, y); await pointer('pointerup', x, y); await pointer('click', x, y) },
-    unmount: async () => { await act(async () => { root.unmount() }) },
+    unmount: async () => { await act(async () => { root.unmount() }); clock?.mockRestore() },
   }
 }

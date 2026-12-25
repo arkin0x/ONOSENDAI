@@ -185,7 +185,8 @@ describe('SHARDS', () => {
       // plays no outline again.
       expect(cls(tiles(m)[1])).toContain('is-picked')
       await m.press('Lantern')
-      expect(m.buttons(/^PLACE$/)[0]?.props.disabled).toBe(false)
+      expect(m.buttons(/^PLACE$/)).toHaveLength(1)
+      expect(m.buttons(/^PLACE$/)[0]!.props.disabled).toBeFalsy()
       expect(useTerrain.getState().inventory).toBe(inv)
       expect(useSlotPulse.getState().n).toBe(1)
       // The line: NEW and PLACE, no EQUIP and no PICK A SLOT (MINING has neither).
@@ -199,7 +200,8 @@ describe('SHARDS', () => {
     const m = await mount(createElement(InventorySheet))
     try {
       await m.press('SHARDS')
-      expect(m.all().filter((h) => h.type === 'button' && cls(h).includes('bagpick__btn')).map(textOf)).toEqual(['NEW', 'PLACE'])
+      // Nothing picked: NEW alone, PLACE not drawn until it can act (owner, 2026-12-25).
+      expect(m.all().filter((h) => h.type === 'button' && cls(h).includes('bagpick__btn')).map(textOf)).toEqual(['NEW'])
       await m.press('Lantern')
       expect(heldAt(useTerrain.getState().inventory, 6)).toEqual({ kind: 'shard', id: 'lamp', name: 'Lantern' })
       expect(m.says('PICK A SLOT')).toBe(false)

@@ -7,7 +7,10 @@
  * - WATCHING: each sprite you WATCH, a row: its picture, its kind, how far it has travelled since you began and the
  *   block it was following then. The distance is the engine's own (lib/sprites/watch.ts), kept fresh while the
  *   section is open.
- * - DRIFTERS, NEBULA FLOCKS, CORE SPRITES: every sprite you have seen, the CODEX's own tiles: its picture (its
+ * - KINDS: every kind of sprite there is in a family of two kinds or more (none yet: no section), each its own entry: once you have seen one of it, its picture, its name and
+ *   the day you first saw one; until then a dark silhouette with no name, as any CODEX entry not yet found. A seen one
+ *   tapped opens the card of the first you saw (lib/codexSprites.ts kindTiles).
+ * - DRIFTERS, NEBULA FLOCKS, CORE SPRITES, VISITORS: every sprite you have seen, the CODEX's own tiles: its picture (its
  *   lights, in its colour), its name and the day you first saw it. A watched one carries the binoculars.
  *
  * GONE: one that the rules of 2026-12-21 left without a home (DECK-0011 §4.3) keeps its place in both lists, after the
@@ -20,12 +23,12 @@
 
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { heightWords } from '../lib/codex'
-import { goneTravel, spriteGroups, watchRows, type SpriteTile, type WatchRow } from '../lib/codexSprites'
-import { spriteClassName, spriteFamilyName, spriteRangeWords } from '../lib/sprites/detail'
+import { goneTravel, kindTiles, spriteGroups, watchRows, type KindTile, type SpriteTile, type WatchRow } from '../lib/codexSprites'
+import { spriteClassName, spriteKindName, spriteRangeWords } from '../lib/sprites/detail'
 import { useCyberspace } from '../store/useCyberspace'
 import { firstSpriteTravel, loadSprites, showSpriteTravel, useSpriteTravel, useSpriteWatch, type SpriteTravel } from '../store/spriteWatch'
 import { dateWords } from '../hud/MiningPanel'
-import { SpriteArt } from '../hud/SpriteArt'
+import { KindSilhouette, SpriteArt } from '../hud/SpriteArt'
 import { distanceWords, sinceWords, travelWords } from '../hud/spriteLook'
 import { openSpriteCard } from '../hud/spriteOffer'
 
@@ -58,6 +61,8 @@ export function CodexSprites(): JSX.Element {
     return () => { seen.disconnect(); firstSpriteTravel('codex', []) }
   }, [rowIds])
   const groups = useMemo(() => spriteGroups(mine ?? { watched: {}, seen: {} }), [mine])
+  const kinds = useMemo(() => kindTiles(mine ?? { seen: {} }), [mine])
+  const kindsFound = kinds.filter((k) => k.count > 0).length
   return (
     <div className="codex__scroll codex__scroll--sprites">
       <section className="codex__group" aria-label="WATCHING">
@@ -72,6 +77,16 @@ export function CodexSprites(): JSX.Element {
           </ul>
         )}
       </section>
+      {kinds.length > 0 && <section className="codex__group" aria-label="KINDS">
+        <h3 className="bagsection codex__head">
+          <span className="bagsection__word">KINDS</span>
+          <span className="bagsection__rule" aria-hidden="true" />
+          <span className="codex__count">{`${kindsFound} / ${kinds.length}`}</span>
+        </h3>
+        <ul className="codex__grid">
+          {kinds.map((k) => <KindTileView key={k.kind.id} tile={k} />)}
+        </ul>
+      </section>}
       {groups.map((g) => (
         <section key={g.family} className="codex__group" aria-label={g.word}>
           <h3 className="bagsection codex__head">
@@ -118,13 +133,38 @@ function WatchingRow({ row, travel }: { row: WatchRow; travel: SpriteTravel | un
       <button type="button" className="codexwatch__hit" onClick={(ev) => { ev?.currentTarget?.blur?.(); openSpriteCard(row.id) }}>
         <SpriteArt sprite={s} watched />
         <span className="codexwatch__words">
-          <span className="codexwatch__name">{spriteFamilyName(s.family)}</span>
+          <span className="codexwatch__name">{spriteKindName(s)}</span>
           <span className="codexwatch__kind">Class {s.n} {spriteClassName(s.n).toLowerCase()}, {spriteRangeWords(s.n)}</span>
           <span className="codexwatch__facts">
             <span className="codexwatch__fact"><span className="codexwatch__label">Traveled</span><span className="codexwatch__value">{gone ? (got === null ? 'Not known' : distanceWords(got)) : travelWords(travel)}</span></span>
             <span className="codexwatch__fact"><span className="codexwatch__label">Since</span><span className="codexwatch__value">{gone ? dateWords(Math.floor(row.mark.at / 1000)) ?? '' : capital(sinceWords(travel ?? row.mark))}</span></span>
           </span>
         </span>
+      </button>
+    </li>
+  )
+}
+
+/** A kind's entry: lit once one of it is seen, a silhouette before. */
+function KindTileView({ tile }: { tile: KindTile }): JSX.Element {
+  if (!tile.sprite || !tile.id) {
+    return (
+      <li className="codex__tile codex__tile--kind is-dark" aria-label="Not seen yet">
+        <span className="codex__hit">
+          <KindSilhouette kindId={tile.kind.id} />
+          <span className="codex__name codex__name--dark" aria-hidden />
+          <span className="codex__first" />
+        </span>
+      </li>
+    )
+  }
+  const id = tile.id
+  return (
+    <li className="codex__tile codex__tile--kind">
+      <button type="button" className="codex__hit" onClick={(ev) => { ev?.currentTarget?.blur?.(); openSpriteCard(id) }}>
+        <SpriteArt sprite={tile.sprite} />
+        <span className="codex__name">{tile.kind.name}</span>
+        <span className="codex__first">{tile.first === null ? '' : dateWords(tile.first) ?? ''}</span>
       </button>
     </li>
   )

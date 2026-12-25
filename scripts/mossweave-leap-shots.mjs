@@ -142,6 +142,9 @@ for (const size of SIZES) {
   check(s, 'on the rock floor nothing has you, and the button has no vines grown', !st.caught && st.gravity && b !== null && b.vines && !b.grown && b.drawn === 1 && !darkGreen(b), { st, b })
   await near('0-button-plain')
 
+  let heard = []
+  // FLOOR_ONLY=1: straight to part 6, for looking into it alone.
+  if (!process.env.FLOOR_ONLY) {
   // 1. The vines part grown, held at half their 0.6 s, then grown: the button said to be caught, by hand, for the picture.
   const held = await page.evaluate(async () => {
     const m = await import('/src/store/mossCaught.ts')
@@ -171,7 +174,7 @@ for (const size of SIZES) {
   const taken = await walk('KeyW', (x) => x.caught, 40)
   await page.waitForTimeout(1500)
   st = await state(); b = await settledButton(grownDark)
-  let heard = await played()
+  heard = await played()
   check(s, 'walked into, the wall ahead has you, the view has come round, and its vines are grown', taken.caught && st.caught && st.down === '+z' && st.up === '-z' && st.face === 'CAUGHT' && b.grown && b.drawn === 0 && darkGreen(b), { ...st, at: rel(st), b })
   check(s, 'being caught asks for the creeping vines sound, once', heard.filter((n) => n === 'mossCatch').length === 1 && !heard.includes('mossLetGo'), heard)
   await shot('2-on-the-first-wall')
@@ -236,6 +239,8 @@ for (const size of SIZES) {
   check(s, 'letting go asks for its quieter sound, and nothing asks for a jump', heard.includes('mossLetGo') && !heard.includes('mossJump'), heard)
   await shot('5-let-go')
 
+  }
+
   // 6. For everyone, the switch off: a jump from rock is silent, a jump from a Mossweave floor asks for the coil, and
   // landing back on it for the soft landing. Nothing has vines.
   await walls(false)
@@ -252,14 +257,43 @@ for (const size of SIZES) {
   const key = rel(st)[0] > x0 ? 'KeyD' : 'KeyA'
   await walk('KeyS', (x) => rel(x)[2] <= 1, 30)
   st = await walk(key, (x) => rel(x)[0] >= 7, 80)
-  await page.waitForTimeout(1200)
+  // Standing still before the jump, by the page's own frames: on a slow machine a walk still gliding carries the jump
+  // off the patch (a frame can be seconds long there, and 1.2 s by the clock is less than one of them).
+  const still = () => page.evaluate(async () => {
+    const t = await import('/src/store/useTerrain.ts'), fl = await import('/src/store/walkFluid.ts'), w = await import('/src/store/useWalk.ts')
+    const frame = () => new Promise((r) => requestAnimationFrame(r))
+    const now = () => { const m = fl.fluidMotion(), v = m.velocity; return `${t.offsetOf(t.terrainSession, t.headNow()).join(',')} ${Math.hypot(v.x, v.y, v.z) < 1e-3 ? 'rest' : 'moving'} ${w.fallState() || w.useWalk.getState().falling ? 'air' : 'down'}` }
+    let same = 0, was = '', frames = 0
+    for (const t0 = performance.now(); same < 4 && performance.now() - t0 < 30000; frames++) { await frame(); const is = now(); same = is === was && is.endsWith('rest down') ? same + 1 : 0; was = is }
+    return { still: same >= 4, frames, was }
+  })
+  const onPatch = (x) => rel(x)[0] >= 6 && rel(x)[0] <= 11 && rel(x)[2] >= -1 && rel(x)[2] <= 3 && rel(x)[1] === 0
+  const rest = await still()
   st = await state()
-  check(s, 'on the Mossweave floor', rel(st)[0] >= 6 && rel(st)[0] <= 11 && rel(st)[2] >= -1 && rel(st)[2] <= 3 && rel(st)[1] === 0, { at: rel(st) })
+  check(s, 'on the Mossweave floor, standing still', onPatch(st) && rest.still, { at: rel(st), ...rest })
   await played()
+  // Every frame of this jump and its landing, printed if the check below fails (always with TRACE=1). THROTTLE=n slows the page's processor n times.
+  if (process.env.THROTTLE) { const cdp = await ctx.newCDPSession(page); await cdp.send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.THROTTLE) }) }
+  await page.evaluate(async () => {
+    const t = await import('/src/store/useTerrain.ts'), w = await import('/src/store/useWalk.ts'), e = await import('/src/lib/walkEye.ts'), k = await import('/src/store/wellHold.ts')
+    const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
+    window.__land = []
+    const t0 = performance.now()
+    const tick = () => {
+      const f = w.fallState(), c = cs.getState(), u = w.useWalk.getState(), at = t.offsetOf(t.terrainSession, t.headNow()).map(Number)
+      const under = t.terrainSession.world.blockCs(at[0], at[1] - 1, at[2])
+      window.__land.push([Math.round(performance.now() - t0), at.join(','), `under=${under}`, f ? `fall v0=${f.v0} rose=${f.rose} dbl=${f.doubled}` : 'no fall', `off=${e.walkFall.active ? e.walkFall.offset.toFixed(2) : 'x'}`, u.falling ? 'falling' : '', c.walking ? '' : 'NOT-WALKING', c.atHead() ? '' : 'NOT-AT-HEAD', u.gravity ? '' : 'NO-GRAVITY', u.riding ? 'RIDING' : '', k.wellHold.active ? 'WELL' : '', `heard=${window.__played.join('+')}`].filter(Boolean).join(' '))
+      if (performance.now() - t0 < 20000 && !window.__landDone) requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
+  })
   await page.keyboard.press('Space')
   await page.waitForTimeout(400)
   st = await landed()
   heard = await played()
+  const frames = await page.evaluate(() => { window.__landDone = true; return window.__land })
+  if (process.env.TRACE || !heard.includes('mossLand')) for (const line of frames) console.log(`${s} frame ${line}`)
+  check(s, 'the jump came straight back down onto the Mossweave floor', onPatch(st) && st.gravity, { at: rel(st), gravity: st.gravity })
   check(s, 'without the switch, a jump from a Mossweave floor asks for its jump sound and its landing for the soft landing, and for no vines', heard.filter((n) => n === 'mossJump').length === 1 && heard.filter((n) => n === 'mossLand').length === 1 && !heard.includes('mossCatch') && !heard.includes('mossLetGo'), heard)
   await ctx.close()
 }

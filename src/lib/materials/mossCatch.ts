@@ -44,6 +44,8 @@ export interface CatchFrame {
   moss: boolean
   /** The feet stand higher or lower than on the last frame on the ground: a step was climbed or settled down. */
   stepped?: boolean
+  /** That step was a drop too deep to stay caught on a wall or a ceiling (lib/materials/mossWalls.ts LET_GO_DROP): it lets go, whatever it lands on. */
+  dropped?: boolean
 }
 
 export function freshCatch(): CatchState {
@@ -64,7 +66,7 @@ export function catchFrame(s: CatchState, f: CatchFrame): boolean {
     s.air = true
   } else {
     s.air = false
-    if (!f.moss) {
+    if (!f.moss || f.dropped) {
       s.caught = false
       s.released = false
     } else {

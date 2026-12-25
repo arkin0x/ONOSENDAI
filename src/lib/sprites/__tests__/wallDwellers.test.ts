@@ -50,6 +50,12 @@ describe('walls', () => {
     }
     // Walls at 896, 1024 and 1152 on each axis; patches 768 to 1152 on the others (4 x 4): 3 x 16 x 3.
     expect(near.length).toBe(144)
+    // None past the end of an axis: no wall at 2^85 and no patch beyond it, whose id would name one on the near side.
+    const edge = (1n << 85n) - 100n
+    const far = wallPatchesNear({ x: edge, y: edge, z: edge }, 300)
+    expect(far.length).toBeGreaterThan(0)
+    for (const [, ...b] of far) for (const v of b) expect(v <= (1n << 85n) - 1n).toBe(true)
+    expect(wallDwellerOf(0, 1n << 85n, 0n, 0n, 0, flat)).toBeNull()
     // None at 0.
     expect(wallPatchesNear({ x: 10n, y: 10n, z: 10n }, 100).filter(([a, ...b]) => b[a] === 0n)).toEqual([])
   })

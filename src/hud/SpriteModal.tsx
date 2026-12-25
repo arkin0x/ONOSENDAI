@@ -34,7 +34,7 @@
  */
 
 import { PATCH_BITS, TRAIL_SEEN_ID } from '../lib/sprites/constants'
-import { trailSpecimenOf } from '../lib/sprites/trailFollower'
+import { trailFollowerById, trailSpecimenOf } from '../lib/sprites/trailFollower'
 import { wallHx } from '../lib/sprites/wallDweller'
 import { hxLabel } from '../lib/hxWall'
 import { formatDistance } from 'sno-core/scale'
@@ -117,6 +117,12 @@ function view(d: SpriteDetail, at: Position, home: boolean): void {
 function route(d: SpriteDetail): void {
   if (useTerrain.getState().sheet) useTerrain.getState().setSheet(false)
   if (showSpriteRoute(d.id, `${d.name} route`.toUpperCase())) closeSpriteCard()
+}
+
+/** A Stirring's ROUTE: its run on one screen, traced, the one tapped followed; the card closes, and the bag under it. */
+function trailRoute(id: string): void {
+  if (useTerrain.getState().sheet) useTerrain.getState().setSheet(false)
+  if (showSpriteRoute(id, 'STIRRING ROUTE')) closeSpriteCard()
 }
 
 /** How far ahead VIEW SPRITE aims, ms: one step of the following, which keeps up from there. */
@@ -367,7 +373,7 @@ export function GoneSpriteCardView({ sprite: g, mark, onClose, onUnwatch }: { sp
  * A Stirring's card: the kind's, since one has no id of its own (lib/sprites/trailFollower.ts). It names the kind and
  * its family as the other cards do, says what it is, and why someone else may not see the same ones, in a player's words.
  */
-export function TrailCardView({ stir, onClose }: { stir: StirLook; onClose: () => void }): JSX.Element {
+export function TrailCardView({ stir, onClose, onRoute }: { stir: StirLook; onClose: () => void; onRoute?: () => void }): JSX.Element {
   // A Stirring has no id: the card is the kind's, drawn in the colour of the one tapped.
   const s = trailSpecimenOf(stir.colour)
   const name = spriteKindName(s)
@@ -394,6 +400,10 @@ export function TrailCardView({ stir, onClose }: { stir: StirLook; onClose: () =
             <div><dt>Where</dt><dd>{stir.own ? 'Your own trail' : 'Routes several people travel'}</dd></div>
             <div><dt>Stays</dt><dd>A day after the hops</dd></div>
           </dl>
+          {/* ROUTE, as on every sprite card: the run the one tapped crawls along, traced, and where it is now. */}
+          <div className="spritecard__acts">
+            <button type="button" className="spritecard__view spritecard__route spritecard__route--alone chamfered" disabled={!onRoute} onClick={onRoute}><Route size={13} strokeWidth={2.25} aria-hidden />ROUTE</button>
+          </div>
         </div>
       </div>
     </div>
@@ -473,7 +483,11 @@ function SpriteCard({ id }: { id: string }): JSX.Element | null {
   const owner = useCyberspace((c) => c.identity.pubkey)
   useStirColours((c) => c.version)
   // From a tap, the one tapped; from the CODEX, the rarest colour you have seen one in (white when none).
-  if (id === TRAIL_SEEN_ID) return <TrailCardView stir={stir ?? { colour: rarestStirColour(owner), own: false }} onClose={closeSpriteCard} />
+  if (id === TRAIL_SEEN_ID) {
+    // ROUTE for the one tapped, while this page still holds its leg; from the CODEX there is no one Stirring to show.
+    const tapped = stir?.id !== undefined && trailFollowerById(stir.id) !== null ? stir.id : null
+    return <TrailCardView stir={stir ?? { colour: rarestStirColour(owner), own: false }} onClose={closeSpriteCard} onRoute={tapped ? () => trailRoute(tapped) : undefined} />
+  }
   return <ResidentCard id={id} />
 }
 

@@ -313,3 +313,22 @@ export function setTrailSource(fn: (() => HeldHops) | null): void { source = fn 
 export const trailHopsNow = (): HeldHops => source()
 
 export const isTrailId = (id: string): boolean => id === TRAIL_SEEN_ID || id.startsWith(`${TRAIL_SEEN_ID}:`)
+
+/**
+ * The follower one drawn here names (`${TRAIL_SEEN_ID}:<its leg's event id>`), worked out again from the hops this page
+ * holds now (`held`): for ROUTE on the card of the one tapped (hud/SpriteModal.tsx). Never kept, shared or looked up
+ * anywhere else; null when the page no longer holds its leg, or the id names none.
+ */
+export function trailFollowerById(id: string, held: HeldHops = trailHopsNow(), k: KReader = kAt): TrailFollower | null {
+  if (!id.startsWith(`${TRAIL_SEEN_ID}:`)) return null
+  const hop = id.slice(TRAIL_SEEN_ID.length + 1)
+  if (held.own?.id === hop) return trailOwnFollowerOf(held.own, k)
+  const h = held.hops.find((x) => x.id === hop)
+  return h ? trailFollowerOf(h, k) : null
+}
+
+/** A follower's route for ROUTE: its run (the end of its leg it crawls along and back), as two points in sprite units from its leg's start. */
+export function trailRoutePoints(f: Pick<TrailFollower, 'stir'>): Float64Array {
+  const { a, b } = f.stir
+  return Float64Array.from([a[0], a[1], a[2], b[0], b[1], b[2]], (v) => Math.floor(v * 65536) + 0)
+}

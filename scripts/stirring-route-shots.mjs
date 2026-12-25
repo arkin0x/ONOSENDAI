@@ -157,10 +157,15 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
   const after = await page.evaluate(async () => {
     const f = (await import('/src/store/spriteFollow.ts')).useSpriteFollow.getState()
     const c = window.__store.getState()
-    return { card: !!document.querySelector('.spritecard'), route: f.route ? Array.from(f.route.points ?? []).length : 0, follow: f.follow?.label ?? null, focus: c.focus?.label ?? null }
+    return { card: !!document.querySelector('.spritecard'), route: f.route ? Array.from(f.route.points ?? []).length : 0, follow: f.follow?.label ?? null, focus: c.focus?.label ?? null, scale: c.scaleExp }
   })
   console.log(s, 'after ROUTE', JSON.stringify(after))
   if (after.card || !after.route || after.follow !== 'STIRRING ROUTE') { wrong++; console.log(s, 'WRONG: ROUTE should close the card and show its route') }
+  // Its run is a few dozen gibsons here: fitted close up, not from its class's far zooms.
+  if (after.scale > 3) { wrong++; console.log(s, `WRONG: ROUTE zoomed out to 2^${after.scale} for a short run`) }
+  // The tutorial's reminder away again, so the route has the screen.
+  await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'LATER')?.click())
+  await page.waitForTimeout(600)
   await shot('route')
   // A moment on: the one followed has crawled on along it.
   await page.evaluate(() => { window.__rarer.wall += 6000 })

@@ -23,7 +23,8 @@ if (typeof localStorage === 'undefined') {
 
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
-import { TRAIL_SEEN_ID } from '../../lib/sprites/constants'
+import { TRAIL_CLASS, TRAIL_SEEN_ID } from '../../lib/sprites/constants'
+import { routeFrame, routeScale } from '../../lib/sprites/route'
 import { setTrailSource, trailFollowerById, trailFollowerOf, trailPointAt, trailRoutePoints, type TrailHop } from '../../lib/sprites/trailFollower'
 import { LAG } from '../../lib/sprites/constants'
 import { glideNow } from '../../scene/SpriteRoute'
@@ -96,6 +97,13 @@ describe('ROUTE for a Stirring', () => {
     expect(Array.from(r.points)).toEqual(Array.from(trailRoutePoints(trailFollowerById(id)!)))
     expect(useSpriteFollow.getState().follow).toMatchObject({ id, label: 'STIRRING ROUTE' })
     expect(useCyberspace.getState().focus).toMatchObject({ label: 'STIRRING ROUTE', view: true })
+    // Fitted close up, as its run needs: not from its class's far zooms, where its few gibsons are a dot.
+    const f = trailFollowerById(id)!
+    const axes = useCyberspace.getState().axes()
+    const A = { x: 0, y: 1, z: 2 } as const
+    const frame = routeFrame([f.bx, f.by, f.bz], r.points, trailPointAt(f, Date.now()), [A[axes.right.axis], A[axes.up.axis]])
+    expect(useCyberspace.getState().scaleExp).toBe(routeScale(frame.radius, spriteFollowDeps.aspect(), 0, spriteFollowDeps.fov()))
+    expect(useCyberspace.getState().scaleExp).toBeLessThan(TRAIL_CLASS - 3)
     // Where it is now, by the wall clock, is what the following asks.
     const ms = 1_800_000_000_000
     expect(spriteFollowDeps.place(id, ms)!.P).toEqual(trailPointAt(trailFollowerById(id)!, ms))

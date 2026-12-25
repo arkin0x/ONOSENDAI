@@ -140,7 +140,8 @@ export function showSpriteRoute(id: string, label: string): boolean {
 function fitRoute(id: string, label: string, s: Sprite, points: Float64Array, last: number, P: Units): void {
   const axes = useCyberspace.getState().axes()
   const frame = routeFrame([s.bx, s.by, s.bz], points, P, [AXIS[axes.right.axis], AXIS[axes.up.axis]])
-  const floor = s.kind === 'traveller' ? 0 : Math.max(0, s.n - 3)
+  // A Stirring's run is a few hundred gibsons at most, drawn close up: fitted from the closest zoom, as a traveller is.
+  const floor = s.kind === 'traveller' || s.kind === 'trail' ? 0 : Math.max(0, s.n - 3)
   fittedScale = routeScale(frame.radius, spriteFollowDeps.aspect(), floor, spriteFollowDeps.fov())
   useCyberspace.getState().viewAt(frame.centre, s.plane, label, fittedScale)
   steps = 0

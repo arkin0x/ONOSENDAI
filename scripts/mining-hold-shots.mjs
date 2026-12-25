@@ -34,7 +34,7 @@ for (const size of SIZES) {
     const card = document.querySelector('.prize-card')
     return { hotbar: inv.hotbar.join(','), slot: inv.slot, card: card ? { name: card.querySelector('h2')?.textContent, what: card.querySelector('.prize-card__what')?.textContent, take: !!card.querySelector('.prize-card__take, button.btn-primary'), by: !!card.querySelector('.prize-card__by') } : null, bag: !!document.querySelector('.terrain-sheet') }
   })
-  const box = async (sel) => { const b = await page.locator(sel).first().boundingBox(); if (!b) throw new Error(`no ${sel}`); return { x: b.x + b.width / 2, y: b.y + b.height / 3 } }
+  const box = async (sel) => { await page.locator(sel).first().scrollIntoViewIfNeeded().catch(() => {}); await page.waitForTimeout(300); const b = await page.locator(sel).first().boundingBox(); if (!b) throw new Error(`no ${sel}`); return { x: b.x + b.width / 2, y: b.y + b.height / 3 } }
   const cdp = size.touch ? await ctx.newCDPSession(page) : null
   /** A finger held still on `sel` for `ms`; `look` runs while it is still down. */
   const touchHold = async (sel, ms, look) => {

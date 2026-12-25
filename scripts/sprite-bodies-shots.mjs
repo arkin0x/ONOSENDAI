@@ -105,12 +105,13 @@ for (const size of [{ w: 412, h: 915, touch: true }, { w: 1440, h: 900, touch: f
     return KINDS.filter((k) => BODIES[k.body]?.design).map((k) => ({ kind: k.id, name: k.name, size: BODY_DESIGNS[BODIES[k.body].design].size }))
   })
   {
-    const lc = wide ? 6 : 4, lr = Math.ceil(designed.length / lc)
-    const lx = (wide ? 1160 : 392) / lc, top = wide ? -330 : -380, bottom = wide ? 300 : 360
-    const rowsY = Array.from({ length: lr }, (_, r) => top + ((bottom - top) * r) / Math.max(1, lr - 1))
-    const items = designed.map((d, i) => ({ kind: d.kind, name: d.name, ahead: 30, px: (i % lc - (lc - 1) / 2) * lx, py: rowsY[Math.floor(i / lc)], sizePx: (wide ? 46 : 26) / Math.max(1, d.size * 0.7), drift: 0.15 }))
+    // Rows above and below the middle, where your own cube stands.
+    const lc = wide ? 6 : 4, lx = (wide ? 1160 : 392) / lc
+    const rowsY = wide ? [-330, -170, 210] : [-390, -250, -115, 175, 325]
+    const items = designed.map((d, i) => ({ kind: d.kind, name: d.name, ahead: 30, px: (i % lc - (lc - 1) / 2) * lx, py: rowsY[Math.floor(i / lc)], sizePx: (wide ? 46 : 26) / Math.max(1, d.size * 0.7), drift: 0 }))
     await page.evaluate((items) => window.__bodies.set(items), items)
-    await page.addStyleTag({ content: 'body * { visibility: hidden !important; } canvas { visibility: visible !important; } .lineup-name { visibility: visible !important; position: fixed; transform: translate(-50%, 0); font: 11px/1.2 ui-monospace, monospace; letter-spacing: 0.08em; color: #dff3ff; text-shadow: 0 0 4px #000; white-space: nowrap; pointer-events: none; z-index: 99999; }' })
+    await page.evaluate(() => { const cs = [...document.querySelectorAll('canvas')].sort((x, y) => y.width * y.height - x.width * x.height); if (cs[0]) cs[0].dataset.lineup = '1' })
+    await page.addStyleTag({ content: 'body * { visibility: hidden !important; } canvas[data-lineup] { visibility: visible !important; } .lineup-name { visibility: visible !important; position: fixed; transform: translate(-50%, 0); font: 11px/1.2 ui-monospace, monospace; letter-spacing: 0.08em; color: #dff3ff; text-shadow: 0 0 4px #000; white-space: nowrap; pointer-events: none; z-index: 99999; }' })
     await page.evaluate(([items, off]) => { for (const o of items) { const d = document.createElement('div'); d.className = 'lineup-name'; d.textContent = o.name; d.style.left = `${innerWidth / 2 + o.px}px`; d.style.top = `${innerHeight / 2 + o.py + off}px`; document.body.appendChild(d) } }, [items, wide ? 62 : 46])
     await page.waitForTimeout(5000)
     await shot('lineup')

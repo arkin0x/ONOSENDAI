@@ -286,12 +286,12 @@ void main() {
     float fa = fract(across) - 0.5;
     vec3 brush = dirOf(tU * br.x + tV * br.y), cross1 = dirOf(-tU * br.y + tV * br.x);
     n = dirOf(n + (cross1 * fa * 0.9 + brush * (hair - 0.5) * 0.5) * keep);
-    tint *= mix(1.0, 0.45 + 1.1 * hair * hair, keep);
+    tint *= mix(1.0, 0.3 + 1.5 * hair * hair, keep);
     rough = 0.95;
     float graze = 1.0 - max(dot(dirOf(vN) * (dot(dirOf(vN), v) < 0.0 ? -1.0 : 1.0), v), 0.0);
     // The sheen of the whole pile, far or near, and the single tips that stand out of it up close.
     float tip = smoothstep(0.86, 0.97, hair) * (1.0 - smoothstep(0.1, 0.34, abs(fa))) * keep;
-    line = vec3(0.49, 1.0, 0.81) * (0.11 * graze * graze * graze + 0.07 * tip * (0.35 + graze));
+    line = vec3(0.49, 1.0, 0.81) * (0.16 * graze * graze * graze + 0.09 * tip * (0.35 + graze));
     seam = 0.35 * keep * smoothstep(0.3, 0.5, abs(fa)) * (1.0 - hair);
 #ifdef FIELD
     // Your footfalls stay lit a few seconds, brightest at the tips, and a thin ring shows where you stand.
@@ -331,6 +331,8 @@ void main() {
   if (vF.z > 0.6) { mir = chrome(seen(r)); amb = vec3(0.0); }
   else { mir = env(seen(r), rough); amb = env(seen(n), 1.0); mir = mix(vec3(gray(mir)), mir, vF.z); amb = mix(vec3(gray(amb)), amb, vF.z); }
   vec3 col = mir * fres + amb * tint * 0.22;
+  // A pile is no mirror: it takes the light of the sky all round it, and only a breath of what it faces.
+  if (mode == 3) col = amb * tint * 1.5 + mir * fres * 0.06;
 #ifdef FIELD
   col *= lit(side);
 #endif

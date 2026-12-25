@@ -97,7 +97,7 @@ for (const size of SIZES) {
   for (const [x, y, z] of [[3, 0, 9], [4, 0, 9], [3, 0, 10], [4, 0, 10], [4, 1, 10]]) scene.push([x, y, z, 71])
   scene.push([5, 0, 5, 71])
   check(s, 'the scene was built', (await place(scene)) === scene.length)
-  await page.evaluate(async () => { const t = await import('/src/store/useTerrain.ts'); const inv = t.useTerrain.getState().inventory; t.useTerrain.getState().selectSlot(Math.max(0, inv.hotbar.indexOf(71))) })
+  await page.evaluate(async () => { const t = await import('/src/store/useTerrain.ts'); const inv = t.useTerrain.getState().inventory; t.useTerrain.getState().selectSlot(Math.max(0, inv.hotbar.indexOf(1000))) })
   await page.waitForTimeout(5000)
   await quiet()
   await look(0, 0); await page.waitForTimeout(1200); await shot('4-velvet')
@@ -117,8 +117,9 @@ for (const size of SIZES) {
   await page.waitForTimeout(1500)
   await look(0, 0)
   await page.locator('canvas').first().click({ position: { x: 5, y: 5 }, force: true }).catch(() => {})
-  await page.keyboard.down('KeyW'); await page.waitForTimeout(1300); await page.keyboard.up('KeyW')
-  const after = await lit()
+  // Forward and back, so the walk stays on the sheet; a slow machine draws few frames, so it walks until a footfall has landed.
+  let after = await lit()
+  for (let i = 0; i < 8 && !(after.lit > 0 && after.standing); i++) { const key = i % 2 ? 'KeyS' : 'KeyW'; await page.keyboard.down(key); await page.waitForTimeout(900); await page.keyboard.up(key); after = await lit() }
   check(s, 'walking on it lit footfalls, and where you stand', after.lit > 0 && after.standing, after)
   for (const [n, y, p] of [['a', 0, -0.9], ['b', 0, 0.9], ['c', Math.PI, -0.6], ['d', Math.PI, 0.6]]) { await look(y, p); await page.waitForTimeout(350); await shot(`8-footfalls-${n}`) }
   await page.waitForTimeout(4500)

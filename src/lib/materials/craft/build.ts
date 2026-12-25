@@ -143,7 +143,7 @@ function cellOf(g: Cells, p: V, k: Kit, gk: Kit | null, fine: boolean): void {
 /** Mossweave's bed, its lit seam and the points at its rim (owner, 2026-12-25: needle velvet, never a square cut). */
 const PILE: Mat = { c: [0.02, 0.3, 0.17], rough: 0.92, mode: VELVET, sat: 1 }
 const SEAM: Mat = { c: [0.0, 0.95, 0.62], rough: 0.5, emit: 0.1, sat: 1 }
-const TIP: Mat = { c: [0.2, 0.8, 0.56], rough: 0.6, sat: 1 }
+const TIP: Mat = { c: [0.2, 0.8, 0.56], rough: 0.6, emit: 0.16, sat: 1 }
 /** How far a sheet's panel stops short of its edge, and how far its points reach over what is beside it. */
 const MOSS_IN = 0.05, MOSS_OUT = 0.2
 

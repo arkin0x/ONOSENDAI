@@ -37,7 +37,8 @@ const cards = (): string[] => useBlueprints.getState().cards.map((c) => c.record
 const check = async (counts: Record<number, number> = {}): Promise<string[]> => { for (const g of gameGifts()) await grantGiftIfDue(g, me, counts, draw); return cards() }
 let inv: Inventory = emptyInventory()
 const salvaged = (from: number, count: number, room: (i: number) => number): void => {
-  const at = Array.from({ length: count }, (_, i): SalvagedAt => ({ x: String(BigInt(room(from + i)) * 4096n + 9n), y: String(from + i), z: '77', plane: 0 }))
+  // Each in its room, whatever its number: a room is 4096 gibsons a side.
+  const at = Array.from({ length: count }, (_, i): SalvagedAt => ({ x: String(BigInt(room(from + i)) * 4096n + 9n), y: String((from + i) % 4000), z: '77', plane: 0 }))
   inv = noteInventory(me, inv, carriedInto(inv, 1, count), at)
 }
 

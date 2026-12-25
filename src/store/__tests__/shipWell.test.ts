@@ -58,7 +58,7 @@ import { canonicalQuaternion, type Position, type ViewAxes } from '../../lib/spa
 import { walkKeyDown, walkKeyUp, walkKeysReleased } from '../../hooks/useKeyboard'
 import { emptyInventory, withShip } from '../../lib/terrain/terrainDb'
 import { SKIFF } from '../../lib/ships/shipDef'
-import { allStop, enterShip, exitShip, holdBurn, setThrottle, tickShip } from '../useShip'
+import { allStop, enterShip, exitShip, holdBurn, setThrottle, shipGravityHolds, tickShip } from '../useShip'
 import { resetDownPresses } from '../downGravity'
 import { wellHold } from '../wellHold'
 import { loadGravity } from '../walkGravity'
@@ -374,5 +374,107 @@ describe('getting out of a ship inside a gravity well\'s field: gravity comes ba
     exitShip()
     expect(useWalk.getState().gravity).toBe(true)
     expect(useToast.getState().toast).toBeNull()
+  })
+
+  it('the walk paused for the chain as you get out (wells hold nobody then): gravity comes back when the walk is fluid again', async () => {
+    floor(start)
+    await seatedIn(SAILFIN)
+    well([0, 14, 0], 1)
+    frames(500)
+    useFluidWalk.setState({ paused: true, resumedAt: 0 })
+    useToast.setState({ toast: null })
+    exitShip()
+    // Nothing could hold you yet, so nothing is switched and nothing is said.
+    expect(useWalk.getState().gravity).toBe(false)
+    expect(useToast.getState().toast).toBeNull()
+    // The pause ends (you are nowhere near 21 events ahead here: the next frame ends it).
+    frames(300)
+    expect(useFluidWalk.getState().paused).toBe(false)
+    expect(useWalk.getState().gravity).toBe(true)
+    expect(loadGravity()).toBe(true)
+    frames(1000)
+    expect(wellHold.active).toBe(true)
+  })
+
+  it('paused as you get out, and then you walked out of the field, or switched gravity yourself: nothing comes back later', async () => {
+    floor(start)
+    await seatedIn(SAILFIN)
+    well([0, 14, 0], 1)
+    frames(300)
+    useFluidWalk.setState({ paused: true, resumedAt: 0 })
+    exitShip()
+    // Your own switch, on and off again, before the pause ends.
+    useWalk.getState().setGravity(true)
+    useWalk.getState().setGravity(false)
+    frames(500)
+    expect(useFluidWalk.getState().paused).toBe(false)
+    expect(useWalk.getState().gravity).toBe(false)
+  })
+
+  it('fluid WALK switched off by you (wells never hold you on foot then): gravity is given back as it was', async () => {
+    floor(start)
+    await seatedIn(SAILFIN)
+    well([0, 14, 0], 1)
+    frames(300)
+    useFluidWalk.setState({ on: false, paused: false, resumedAt: 0 })
+    exitShip()
+    expect(useWalk.getState().gravity).toBe(false)
+    frames(500)
+    expect(useWalk.getState().gravity).toBe(false)
+  })
+
+  it('gravity held off by the tutorial before you sat down: getting out in a field leaves it held', async () => {
+    floor(start)
+    await seatedIn(SAILFIN)
+    well([0, 14, 0], 1)
+    frames(300)
+    shipGravityHolds.held = () => true
+    try {
+      exitShip()
+      expect(useWalk.getState().gravity).toBe(false)
+      expect(loadGravity()).toBe(false)
+    } finally { shipGravityHolds.held = null }
+  })
+
+  /** Seated in the Sailfin with the Skiff on the bar too; gives the Skiff's slot. */
+  async function twoShips(): Promise<number> {
+    const one = withShip({ ...emptyInventory(), counts: { 5: 4 }, hotbar: [0, 5, 0, 0, 0, 0, 0, 0, 0] }, SAILFIN, 'granted')
+    const inv = withShip(one, SKIFF, 'granted')
+    const slot = inv.hotbar.indexOf(SAILFIN.itemId)
+    useTerrain.setState({ active: true, sheet: false, inventory: { ...inv, slot } })
+    walk(false)
+    await wallsBuilt()
+    expect(enterShip(SAILFIN)).toBe(true)
+    return inv.hotbar.indexOf(SKIFF.itemId)
+  }
+  const pick = (slot: number): void => useTerrain.setState({ inventory: { ...useTerrain.getState().inventory, slot } })
+
+  it('from one ship straight into another inside a field: nothing comes back between the two seats, and it does when you get out', async () => {
+    floor(start)
+    const skiff = await twoShips()
+    well([0, 14, 0], 1)
+    frames(300)
+    useToast.setState({ toast: null })
+    pick(skiff)
+    expect(enterShip(SKIFF)).toBe(true)
+    expect(useWalk.getState().gravity).toBe(false)
+    expect(loadGravity()).toBe(false)
+    expect(useToast.getState().toast).toBeNull()
+    frames(300)
+    exitShip()
+    expect(useWalk.getState().gravity).toBe(true)
+  })
+
+  it('switched off in the first seat, then straight into another ship: your choice still stands when you get out', async () => {
+    floor(start)
+    const skiff = await twoShips()
+    well([0, 14, 0], 1)
+    useWalk.getState().setGravity(true)
+    useWalk.getState().setGravity(false)
+    pick(skiff)
+    expect(enterShip(SKIFF)).toBe(true)
+    frames(300)
+    exitShip()
+    expect(useWalk.getState().gravity).toBe(false)
   })
 })

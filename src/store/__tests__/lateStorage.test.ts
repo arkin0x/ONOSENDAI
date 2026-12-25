@@ -840,7 +840,7 @@ describe('storage opens late', () => {
     await firstVisit()
     const door = gate(one)
     let app = await boot(one, door)
-    app.T().gainVoidsiren()
+    app.T().gainVoidsiren('row-a')
     door.open()
     await app.stored()
     expect([app.T().inventory.voidsiren, app.T().inventory.hotbar.includes(VOIDSIREN_ID)]).toEqual(['made', true])

@@ -759,6 +759,38 @@ describe('what you hear (walls and ceilings on)', () => {
     expect(h.played).toEqual([])
   })
 
+  it('the landing is heard though the walk still calls itself falling for a frame after the fall is gone; once, and not after a new jump', () => {
+    h.moss = (_x, y) => y === 9
+    mossCaughtFrame()
+    jump()
+    mossCaughtFrame()
+    h.played.length = 0
+    h.fall = null
+    walkFall.active = false
+    h.walk.falling = true
+    mossCaughtFrame()
+    expect(h.played).toEqual([])
+    h.walk.falling = false
+    mossCaughtFrame()
+    mossCaughtFrame()
+    expect(h.played).toEqual(['mossLand'])
+    // The same, but a new jump begins before you are down: that fall landed on nothing.
+    h.moss = () => false
+    mossCaughtFrame()
+    jump()
+    mossCaughtFrame()
+    h.fall = null
+    h.walk.falling = true
+    mossCaughtFrame()
+    jump()
+    mossCaughtFrame()
+    h.moss = (_x, y) => y === 9
+    h.played.length = 0
+    walkFall.offset = -0.5
+    mossCaughtFrame()
+    expect(h.played).toEqual([])
+  })
+
   it('a fall onto Mossweave is heard; a step down of one block is not', () => {
     h.moss = (_x, y) => y === 9
     const fallBy = (by: number): void => {

@@ -15,7 +15,8 @@ import { positionAt, MtpBook } from '../motion'
 import { viewWidth } from '../near'
 import { rhoOf } from '../resident'
 import { spriteDetail } from '../detail'
-import { W_THRESHOLD, wallWords, wallBytes, wallDwellerOf, wallDwellersNear, wallHeight, wallPatchesNear, wallTargetAt, type WallDweller } from '../wallDweller'
+import { lineHeight } from '../../hxWall'
+import { W_THRESHOLD, wallHx, wallBytes, wallDwellerOf, wallDwellersNear, wallHeight, wallPatchesNear, wallTargetAt, type WallDweller } from '../wallDweller'
 import { fixtureBlocks, hash, MTP_FLOOR, spriteVectors as V, time } from './spritesFixture'
 
 const P = 1n << BigInt(PATCH_BITS)
@@ -112,8 +113,9 @@ describe('a wall dweller', () => {
     expect(f.show[i]).toBe(1)
   })
 
-  it('its wall is said in a player\'s words, never a number or an axis', () => {
-    expect([8, 11, 12, 15, 16, 40].map(wallWords)).toEqual(['On a tall wall', 'On a tall wall', 'On a very tall wall', 'On a very tall wall', 'On one of the tallest walls', 'On one of the tallest walls'])
+  it('its wall\'s hX is the number the first-person hX walls and the hX boxes give that wall', () => {
+    expect([8, 11, 12, 16, 40].map(wallHx)).toEqual([7, 10, 11, 15, 39])
+    for (const x of [128n, 384n, 1024n, 3n << 12n, 1n << 17n, 5n << 30n]) expect(wallHx(wallHeight(x))).toBe(lineHeight(x))
   })
 
   it('its card says its wall, and its home is the middle of its patch on the wall', () => {

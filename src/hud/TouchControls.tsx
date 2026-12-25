@@ -180,6 +180,21 @@ const MODE_TITLE: Record<PadMode, string> = {
  * the cursor keys come with the course step, the zoom with "Where next?".
  * Every key keeps its cell while it waits, so nothing moves when it arrives.
  */
+/** Whether a pad key carries Mossweave's vines: DOWN in WALK, with walls and ceilings on (lib/materials/mossWalls.ts). */
+function hasVines(b: Pick<PadKey, 'cell'>, walking: boolean): boolean {
+  return b.cell === 'down' && walking && mossWallsOn()
+}
+
+/** What the vines add to a pad key's classes: room for them, and the caught look while Mossweave has you. */
+export function padVinesClass(b: Pick<PadKey, 'cell' | 'caught'>, walking: boolean): string {
+  return hasVines(b, walking) ? ` has-vines${b.caught ? ' is-caught' : ''}` : ''
+}
+
+/** Mossweave's vines round DOWN (hud/MossVines.tsx): in the key whether or not it has you, grown while it does. */
+export function PadVines({ b, walking }: { b: Pick<PadKey, 'cell' | 'caught'>; walking: boolean }): JSX.Element | null {
+  return hasVines(b, walking) ? <MossVines on={!!b.caught} round /> : null
+}
+
 export function padKeyReveal(cell: string): RevealId {
   return cell === 'zoomout' || cell === 'zoomin' ? 'pad.zoom' : 'pad.arrows'
 }
@@ -592,14 +607,13 @@ export function TouchControls(): JSX.Element {
     { cell: 'zoomin', glyph: '−', title: 'Finer scale (E)', keyHint: 'E', act: scale(-1), disabled: scaleExp <= 0, scale: true },
   ]
 
-  const vinesOn = mossWallsOn()
   const padKey = (b: PadKey): JSX.Element => (
     <button
       key={b.cell}
       className={
         `touchpad__key touchpad__key--${b.cell}${b.hint ? ' is-zoomhint' : ''}${b.tone ? ` is-${b.tone}` : ''}${plated && !walking ? ' chamfered' : ''}` +
         // Mossweave's vines round DOWN (hud/MossVines.tsx), with walls and ceilings on.
-        (b.cell === 'down' && walking && vinesOn ? ` has-vines${b.caught ? ' is-caught' : ''}` : '') +
+        padVinesClass(b, walking) +
         // Emptied rather than removed: the cell keeps its place in the
         // grid, so the scale keys and the readout stay exactly where the
         // hand already knows to find them.
@@ -611,7 +625,7 @@ export function TouchControls(): JSX.Element {
       aria-pressed={b.pressed}
       {...(b.single ? padTap(b) : walking && b.hold ? padHold(b) : bind(b.act))}
     >
-      {b.cell === 'down' && walking && vinesOn && <MossVines on={!!b.caught} round />}
+      <PadVines b={b} walking={walking} />
       {b.glyph}
       {b.sub && <span className="touchpad__sub">{b.sub}</span>}
       {b.keyHint && <span className="touchpad__keyhint" aria-hidden>{b.keyHint}</span>}

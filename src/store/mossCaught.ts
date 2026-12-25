@@ -53,6 +53,8 @@ let arriving: number | null = null
 let left: AxisDirection | null = null
 let leftUntil = 0
 let leaping = false
+/** The face that had you at the end of last frame, by the way it looks; null when none did. */
+let stoodOn: AxisDirection | null = null
 /** This fall: the highest its eye has been, and whether the view was turned in it (its arc is no longer the jump's own). */
 let peak = 0
 let bent = false
@@ -131,6 +133,15 @@ function faceMet(inAir: boolean, jumpedUp: boolean): AxisDirection | null {
   return null
 }
 
+/** `face` takes you: the view turns to it, and you are on your way to standing on it (`arriving`). */
+function take(face: AxisDirection): void {
+  if (!home) home = upOf(walkDown())
+  arriving = walkNow()
+  leaping = false
+  st.released = false
+  turnTo(face)
+}
+
 /** The view back to the up it had before a face took you. */
 function turnHome(): void {
   if (!home) return
@@ -156,6 +167,8 @@ const LAND_FALL = 1.5
 const LAND_FULL = 8
 /** Where the eye was in the fall last frame, gibsons above where the fall began (below it: negative). */
 let low = 0
+/** A fall just over and not yet landed: whether a jump was in it, and how far it came down, gibsons. */
+let came: { leapt: boolean; fell: number } | null = null
 
 /** Whether the block under your feet is Mossweave; and, into `frame.stepped`, whether the feet stand higher or lower than last frame. */
 function mossUnder(): boolean {
@@ -184,7 +197,7 @@ export function mossCaughtFrame(): void {
     frame.air = f !== null || (frame.able && w.falling)
     const fresh = f !== null && seen === null
     // The fall of last frame is over: how it began and how far it came down, kept for the landing below.
-    const down = f === null && seen !== null ? { leapt: jumped || frame.doubled, fell: peak - low } : null
+    if (f === null && seen !== null) came = { leapt: jumped || frame.doubled, fell: peak - low }
     // `rose` where the fall has it: a ceiling met before the first frame leaves `v0` at rest.
     if (f === null) { seen = null; jumped = false; bent = false; peak = 0 } else if (seen === null) { seen = f; jumped = (f.rose ?? f.v0 > 0) && !f.doubled; bent = false; peak = 0 }
     const walls = mossWallsOn()
@@ -205,25 +218,25 @@ export function mossCaughtFrame(): void {
     if (!frame.able || frame.air) stood = null
     // The compass turned the view while a face had you: the view is the compass's now, and is not turned back. Down went
     // with it (store/useWalk.ts), so the face lets go below as any floor does that is no longer under you.
-    if (home && cs.view !== ours) { home = null; arriving = null; leaping = false; left = null }
+    // The face that has you, before this frame's rule: what a let-go below leaves. Kept from last frame: a compass turn
+    // has changed down already by now, and it is the wall you were on that rests, not the compass's floor.
+    const under = had ? stoodOn : null
+    if (home && cs.view !== ours) { home = null; arriving = null; leaping = false }
     // Walls and ceilings (preview): not caught, a Mossweave face you move into takes you, and the view turns to it.
     if (frame.able && !st.caught && arriving === null && walls) {
       const face = faceMet(frame.air, jumped || frame.doubled)
-      if (face) {
-        if (!home) home = upOf(walkDown())
-        arriving = walkNow()
-        leaping = false
-        st.released = false
-        turnTo(face)
-      }
+      if (face) take(face)
     }
-    // The face you stand on, before this frame's rule: what a let-go below leaves.
-    const under = had ? upOf(walkDown()) : null
     const before = stood
     frame.moss = frame.able && !frame.air && mossUnder()
     // A landing on Mossweave after a jump or a fall: the soft thud into the pile (lib/sfxMoss.ts), for everyone. A step
     // down of one block is a step, not a landing.
-    if (down && frame.moss && (down.leapt || down.fell >= LAND_FALL)) sfx.play('mossLand', Math.min(1, down.fell / LAND_FULL))
+    // Asked once you are down: the walk may still call itself falling for a frame after the fall is gone.
+    if (came && !frame.air) {
+      if (frame.moss && (came.leapt || came.fell >= LAND_FALL)) sfx.play('mossLand', Math.min(1, came.fell / LAND_FULL))
+      came = null
+    }
+    if (!frame.able) came = null
     // On a wall or a ceiling a drop of two or more lets go, whatever it lands on (ruling 4).
     if (home && arriving === null && frame.stepped && before !== null && stood !== null && stood - before >= LET_GO_DROP) frame.dropped = true
     if (catchFrame(st, frame)) publish()
@@ -231,6 +244,10 @@ export function mossCaughtFrame(): void {
       leave(under)
       // A jump off a face the view was turned to: the view stays while the jump rises, so it goes out from the face.
       leaping = walls && home !== null && frame.able && frame.air && jumped
+      // The face across may be met already, in this very frame: on a slow machine the whole rise is over before the
+      // first frame that sees the jump. Looked for now, before the rise is called over below.
+      const face = leaping ? faceMet(true, true) : null
+      if (face) take(face)
     }
     if (arriving !== null) {
       // Standing on it: arrived. On the ground on anything else, or too long on the way: given up.
@@ -241,9 +258,11 @@ export function mossCaughtFrame(): void {
       if (st.caught) leaping = false
       else if (!frame.able || !frame.air || sinking) turnHome()
     } else if (home && !st.caught) turnHome()
+    stoodOn = st.caught ? upOf(walkDown()) : null
   } catch {
     if (st.caught) { Object.assign(st, freshCatch()); publish() }
     turnHome()
+    stoodOn = null
   }
 }
 
@@ -265,8 +284,10 @@ export function resetMossCaught(): void {
   left = null
   leftUntil = 0
   leaping = false
+  stoodOn = null
   peak = 0
   low = 0
+  came = null
   bent = false
   ours = null
   endViewTurn()

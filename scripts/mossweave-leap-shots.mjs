@@ -96,7 +96,7 @@ for (const size of SIZES) {
     const at = t.offsetOf(t.terrainSession, t.headNow()).map(Number)
     const shown = (el) => el && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden' && el.getClientRects().length > 0
     const pad = document.querySelector('.walkside .touchpad__key--down'), chip = document.querySelector('.terrain-gravity')
-    const face = shown(pad) ? pad.querySelector('.touchpad__sub')?.textContent ?? null : shown(chip) ? chip.firstChild?.textContent ?? null : null
+    const face = shown(pad) ? pad.querySelector('.touchpad__sub')?.textContent ?? null : shown(chip) ? chip.querySelector('.terrain-gravity__word')?.textContent ?? null : null
     const w = await import('/src/store/useWalk.ts'), f = w.fallState()
     const d = w.walkDown()
     const up = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState().axes().up
@@ -125,10 +125,14 @@ for (const size of SIZES) {
     if (!b) return null
     const v = b.querySelector('.mossvines'), r = b.getBoundingClientRect(), stem = v?.querySelector('.mossvines__stem')
     const rgb = (c) => (c.match(/[\d.]+/g) ?? []).map(Number)
-    return { vines: !!v, grown: !!v?.classList.contains('is-on'), stems: v ? v.querySelectorAll('.mossvines__stem').length : 0, leaves: v ? v.querySelectorAll('.mossvines__leaf').length : 0, drawn: stem ? Number(getComputedStyle(stem).strokeDashoffset) : null, fill: rgb(getComputedStyle(b).backgroundColor), ink: rgb(getComputedStyle(b).color), box: [r.x, r.y, r.width, r.height].map((n) => Math.round(n * 10) / 10) }
+    return { vines: !!v, grown: !!v?.classList.contains('is-on'), stems: v ? v.querySelectorAll('.mossvines__stem').length : 0, leaves: v ? v.querySelectorAll('.mossvines__leaf').length : 0, drawn: stem ? parseFloat(getComputedStyle(stem).strokeDashoffset) : null, fill: rgb(getComputedStyle(b).backgroundColor), ink: rgb(getComputedStyle(b).color), box: [r.x, r.y, r.width, r.height].map((n) => Math.round(n * 10) / 10) }
   })
   const near = async (name) => { const b = await button(); if (!b) return; const pad = 26, [x, y, w, h] = b.box; await page.screenshot({ path: `${OUT}/${name}-${s}.png`, clip: { x: Math.max(0, x - pad), y: Math.max(0, y - pad), width: w + 2 * pad, height: h + 2 * pad } }); console.log(`${s} ${name}`) }
   const darkGreen = (b) => b && b.fill.length >= 3 && b.fill[1] > b.fill[0] * 2 && b.fill[1] > b.fill[2] && b.fill[1] < 110 && b.ink[0] > 240 && b.ink[1] > 240 && b.ink[2] > 240
+  // The button once its growing or going back is done: that is 0.6 s of the page's own frames, longer by the clock on a slow machine.
+  const grownDark = (b) => b && b.grown && b.drawn === 0 && darkGreen(b)
+  const plainAgain = (b) => b && !b.grown && b.drawn === 1 && !darkGreen(b)
+  const settledButton = async (done) => { let b = await button(); for (let i = 0; i < 40 && !done(b); i++) { await page.waitForTimeout(250); b = await button() } return b }
 
   // 0. The switch, and a button with nothing on it.
   check(s, 'opened with ?mosswalls=1 on a preview, the switch is on', await page.evaluate(async () => (await import('/src/lib/materials/mossWalls.ts')).mossWallsOn()))
@@ -158,34 +162,48 @@ for (const size of SIZES) {
   await near('1-vines-held'); await shot('1-vines-held-screen')
   // Put back: the next frame of the real rule says not caught, as it is.
   await page.evaluate(async () => (await import('/src/store/mossCaught.ts')).useMossCaught.setState({ caught: false }))
-  await page.waitForTimeout(900)
-  b = await button()
+  // Its going back is 0.6 s of the page's own frames: a slow machine takes longer by the clock.
+  b = await settledButton(plainAgain)
   check(s, 'let go, the vines are pulled back and the button is as it was', b !== null && !b.grown && b.drawn === 1 && !darkGreen(b), b)
   await played()
 
   // 2. The wall ahead has you: the vines grow, and stay while you walk on it.
   const taken = await walk('KeyW', (x) => x.caught, 40)
   await page.waitForTimeout(1500)
-  st = await state(); b = await button()
+  st = await state(); b = await settledButton(grownDark)
   let heard = await played()
   check(s, 'walked into, the wall ahead has you, the view has come round, and its vines are grown', taken.caught && st.caught && st.down === '+z' && st.up === '-z' && st.face === 'CAUGHT' && b.grown && b.drawn === 0 && darkGreen(b), { ...st, at: rel(st), b })
   check(s, 'being caught asks for the creeping vines sound, once', heard.filter((n) => n === 'mossCatch').length === 1 && !heard.includes('mossLetGo'), heard)
   await shot('2-on-the-first-wall')
   st = await walk('KeyW', (x) => rel(x)[1] >= 4 || !x.caught, 30)
   await page.waitForTimeout(800)
-  b = await button()
+  b = await settledButton(grownDark)
   check(s, 'walking up the wall, still caught, the vines stay', st.caught && rel(st)[1] >= 4 && b.grown && b.drawn === 0, { at: rel(st), caught: st.caught, b })
   await near('2-vines-stay')
   await played()
 
   // 3. A jump lets go, and the wall across takes you in the air.
+  // TRACE=1: every frame of the jump, for when it goes wrong.
+  if (process.env.TRACE) await page.evaluate(async () => {
+    const t = await import('/src/store/useTerrain.ts'), w = await import('/src/store/useWalk.ts'), e = await import('/src/lib/walkEye.ts'), m = await import('/src/store/mossCaught.ts')
+    const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
+    window.__trace = []
+    const t0 = performance.now()
+    const tick = () => {
+      const f = w.fallState(), d = w.walkDown(), up = cs.getState().axes().up
+      window.__trace.push([Math.round(performance.now() - t0), m.useMossCaught.getState().caught ? 'C' : '-', `${d.dir > 0 ? '+' : '-'}${d.axis}`, `${up.dir > 0 ? '+' : '-'}${up.axis}`, t.offsetOf(t.terrainSession, t.headNow()).map(Number).join(','), f ? `v0=${f.v0} rose=${f.rose} dbl=${f.doubled} top=${f.topN} met=${f.met ? t.offsetOf(t.terrainSession, f.met).map(Number).join(',') : null}` : 'no fall', `off=${e.walkFall.active ? e.walkFall.offset.toFixed(2) : 'x'}`, w.useWalk.getState().falling ? 'falling' : ''].join(' '))
+      if (performance.now() - t0 < 6000) requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
+  })
   await page.keyboard.press('Space')
   const gone = await until((x) => !x.caught, 3000)
   await shot('3-in-the-air')
   st = await until((x) => x.caught, 8000)
   await page.waitForTimeout(1500)
-  st = await state(); b = await button()
+  st = await state(); b = await settledButton(grownDark)
   heard = await played()
+  if (process.env.TRACE) for (const line of await page.evaluate(() => window.__trace)) console.log(`${s} trace ${line}`)
   check(s, 'a jump off the wall lets go', !gone.caught && gone.gravity, gone)
   check(s, 'and the wall across takes you in the air: down is into it, the view has come round, the vines are grown again', st.caught && st.down === '-z' && st.up === '+z' && rel(st)[2] === 0 && st.face === 'CAUGHT' && b.grown, { ...st, at: rel(st), b })
   check(s, 'the jump from Mossweave asks for the coil sound, the let-go and the new catch for theirs', heard.filter((n) => n === 'mossJump').length === 1 && heard.includes('mossLetGo') && heard.includes('mossCatch'), heard)
@@ -211,7 +229,7 @@ for (const size of SIZES) {
   if (size.touch) await page.locator('.walkside .touchpad__key--down').first().tap({ force: true })
   else await page.locator('.terrain-gravity').first().click()
   st = await broughtDown()
-  b = await button()
+  b = await settledButton(plainAgain)
   heard = await played()
   check(s, 'a tap on CAUGHT lets go: upright, on the floor, the vines pulled back, the button as it was', !st.caught && st.gravity && st.up === '+y' && rel(st)[1] === 0 && st.face === 'GRAVITY' && !b.grown && b.drawn === 1 && !darkGreen(b) && JSON.stringify(b.box) === JSON.stringify(box0), { ...st, at: rel(st), b })
   check(s, 'letting go asks for its quieter sound, and nothing asks for a jump', heard.includes('mossLetGo') && !heard.includes('mossJump'), heard)

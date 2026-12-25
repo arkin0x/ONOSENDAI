@@ -16479,7 +16479,8 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .terrain-gravity.has-vines { transition: background-color 0.6s ease, color 0.6s ease; }
 .terrain-gravity.has-vines.is-caught { color: #fff; --fill: rgba(5, 52, 34, 0.95); }
 .walkside .touchpad__key--down.has-vines { transition: background-color 0.6s ease, color 0.6s ease; }
-.app .walkside .touchpad__key--down.has-vines.is-caught:not(:active) { color: #fff; background: rgba(5, 52, 34, 0.95); }
+/* Over the pad's own lit face, wherever the pad is (.app:has(.touchpad--terrain) ... .is-gravity:not(:active), further down). */
+.app.app .walkside .touchpad__key--down.has-vines.is-caught.is-gravity:not(:active) { color: #fff; background: rgba(5, 52, 34, 0.95); }
 @media (prefers-reduced-motion: reduce) {
   .mossvines__stem, .mossvines.is-on .mossvines__stem, .mossvines__leaf, .mossvines.is-on .mossvines__leaf { transition: none; }
   .terrain-gravity.has-vines, .walkside .touchpad__key--down.has-vines { transition: none; }

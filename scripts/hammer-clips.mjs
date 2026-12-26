@@ -153,6 +153,17 @@ async function threeHits(page, kind) {
   await hand(page, 'hammer')
   await ready(page)
   const before = await page.evaluate(async (kind) => { const t = await import('/src/store/useTerrain.ts'); return t.useTerrain.getState().inventory.counts[kind] ?? 0 }, kind)
+  // A software-drawn page that is recording takes seconds to draw a hole, while a drop sets off for you on the wall
+  // clock (Date.now, store/quarryHoming.ts) well before then. So the wall clock is held from the first hit until the
+  // holes are drawn, the drops floating in them, then let go: they fly to you. The swing, the blow and the take run on
+  // their own clocks, at the game's speed.
+  await page.evaluate(() => {
+    const real = Date.now.bind(Date)
+    let held = null, behind = 0
+    Date.now = () => (held ?? real() - behind)
+    window.__clipHoldWall = (on) => { if (on) held = real() - behind; else if (held !== null) { behind = real() - held; held = null } }
+  })
+  await page.evaluate(() => window.__clipHoldWall(true))
   const seen = []
   for (const off of cells) {
     const r = await page.evaluate(async (off) => {
@@ -173,7 +184,9 @@ async function threeHits(page, kind) {
     seen.push({ took: r.took, ...after })
     await sleep(1900)
   }
-  await sleep(6000)
+  await sleep(9000)
+  await page.evaluate(() => window.__clipHoldWall(false))
+  await sleep(7000)
   const carried = await page.evaluate(async (kind) => { const t = await import('/src/store/useTerrain.ts'); return t.useTerrain.getState().inventory.counts[kind] ?? 0 }, kind) - before
   return { seen, carried }
 }
@@ -182,12 +195,12 @@ const CLIPS = {
   async 'drop-block'(page) {
     const { seen, carried } = await threeHits(page, 3)
     const ok = seen.every((x) => x.took && x.gone) && seen.some((x) => x.floating) && carried === 3
-    return { ok, what: `Three quick hits with the Hammer on placed blocks, at full speed: each swings (a different tilt each time), the block goes at the blow and floats where it was as a Quarry Charge drop, then flies to you and is carried with the charge's pickup sound (${seen.map((x) => (x.gone ? (x.floating ? 'floated' : 'gone') : 'stayed')).join(', ')}; ${carried} carried).` }
+    return { ok, what: `Three quick hits with the Hammer on placed blocks, at full speed: each swings (a different tilt each time), the block goes at the blow and floats where it was as a Quarry Charge drop, then flies to you and is carried with the charge's pickup sound (the wall clock held while the slow page draws the holes; ${seen.map((x) => (x.gone ? (x.floating ? 'floated' : 'gone') : 'stayed')).join(', ')}; ${carried} carried).` }
   },
   async 'drop-material'(page) {
     const { seen, carried } = await threeHits(page, 64)
     const ok = seen.every((x) => x.took && x.gone) && seen.some((x) => x.floating) && carried === 3
-    return { ok, what: `The same on a placed material (Hullplate): each floats as a charge drop at the blow, flies to you and is carried with the pickup sound (${seen.map((x) => (x.gone ? (x.floating ? 'floated' : 'gone') : 'stayed')).join(', ')}; ${carried} carried).` }
+    return { ok, what: `The same on a placed material (Hullplate): each floats as a charge drop at the blow, flies to you and is carried with the pickup sound (the wall clock held while the slow page draws the holes; ${seen.map((x) => (x.gone ? (x.floating ? 'floated' : 'gone') : 'stayed')).join(', ')}; ${carried} carried).` }
   },
   async tilts(page) {
     await carve(page, [], [[0, 0, 2]])

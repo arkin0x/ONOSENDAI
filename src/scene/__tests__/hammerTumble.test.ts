@@ -50,6 +50,21 @@ describe('the fall out of the block', () => {
     expect((DRIFT + LENGTH / 2) * Math.SQRT1_2).toBeLessThan(0.5)
   })
 
+  it('from a cell at eye level right beside you, it only ever moves farther from your eye as it falls (its small bounce aside)', () => {
+    // The eye half a cell over the body's middle; the cell one along, its middle at eye level (look review of #1609).
+    for (const [bx, bz] of [[0.5, 0.5], [0.9, 0.1], [0.2, 0.8]]) {
+      const body = { x: bx, y: 2.0, z: bz }, eye = { x: bx, y: 2.5, z: bz }, at = [1.5, 2.5, 0.5] as const
+      const w = awayOf(at, body)
+      let last = 0
+      for (let e = 0; e <= landS(REST_ON_GROUND) * 1000; e += 10) {
+        const k = tumble(e)
+        const far = Math.hypot(at[0] + w.x * k.drift - eye.x, at[1] + k.y - eye.y, at[2] + w.z * k.drift - eye.z)
+        expect(far).toBeGreaterThanOrEqual(last - 1e-9)
+        last = far
+      }
+    }
+  })
+
   it('rests on the block below, or hovers with none', () => {
     const world = (below: number) => ({ world: { blockCs: (_x: number, y: number) => (y === 4 ? below : 0) } }) as never
     expect(restOf(world(7), [3.5, 5.5, 9.5])).toBe(REST_ON_GROUND)

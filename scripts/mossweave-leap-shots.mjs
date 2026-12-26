@@ -311,6 +311,9 @@ for (const size of SIZES) {
     await played()
   }
 
+  // The walking keys as part 5c found them, for part 6: upright again the view is as it was, and a key tried anew near
+  // the floor's edge can run on off it (a slow machine's walk runs on a step or two).
+  let found = null
   // 5c. Corners and edges (the owner, 2026-12-25: "i feel like i should be able to walk up mossweave walls from another
   // mossweave wall, or walk easily over the top edge"; and where the Mossweave ends: "maybe reaching a corner stops you
   // and you press the CAUGHT button to disconnect").
@@ -318,6 +321,7 @@ for (const size of SIZES) {
     // The keys are found on the rock, with the switch off so that no wall met on the way takes you; then, with it on, along to the second patch.
     await walls(false)
     const back = await keyTo(2, -1), left = await keyTo(0, -1), ahead = await keyTo(2, 1)
+    found = { back, fwd: ahead, right: left === 'KeyA' ? 'KeyD' : left === 'KeyD' ? 'KeyA' : left === 'KeyW' ? 'KeyS' : left === 'KeyS' ? 'KeyW' : null }
     if (back) await walk(back, (x) => rel(x)[2] <= 3, 30)
     await still()
     await walls(true)
@@ -387,7 +391,9 @@ for (const size of SIZES) {
   heard = await played()
   check(s, 'without the switch, a jump from rock onto rock asks for no Mossweave sound', heard.length === 0, heard)
   // To the patch: back between the two tall walls' rows, then along. The keys are found by trying.
-  const back = await keyTo(2, -1), fwd = await keyTo(2, 1), key = await keyTo(0, 1)
+  const back = found ? found.back : await keyTo(2, -1), fwd = found ? found.fwd : await keyTo(2, 1), key = found ? found.right : await keyTo(0, 1)
+  st = await state()
+  check(s, 'still on the floor with GRAVITY on, the keys known, before the walk to the patch', back !== null && fwd !== null && key !== null && st.gravity && !st.air && rel(st)[1] === 0, { at: rel(st), gravity: st.gravity, back, fwd, key })
   if (back) await walk(back, (x) => rel(x)[2] <= 2, 30)
   await still()
   if (fwd) await walk(fwd, (x) => rel(x)[2] >= 0, 30)

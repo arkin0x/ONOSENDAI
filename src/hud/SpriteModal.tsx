@@ -477,15 +477,35 @@ export function SpriteCardView({ detail: d, yourPlane, onClose, onView, onRoute,
   )
 }
 
+/** How often an open card asks again whether the Stirring tapped is still drawn, ms: as often as the scene asks for the hops. */
+export const STIR_RECHECK_MS = 2000
+
+/**
+ * Whether the Stirring `id` is still drawn (lib/sprites/trailFollower.ts trailFollowerById), asked again every
+ * STIR_RECHECK_MS while the card is open: its leg dropped, or its route no longer stirring once the day turns, dims ROUTE.
+ */
+function useTrailDrawn(id: string | undefined): boolean {
+  const [drawn, setDrawn] = useState(() => id !== undefined && trailFollowerById(id) !== null)
+  useEffect(() => {
+    if (id === undefined) { setDrawn(false); return }
+    const check = (): void => setDrawn(trailFollowerById(id) !== null)
+    check()
+    const t = setInterval(check, STIR_RECHECK_MS)
+    return () => clearInterval(t)
+  }, [id])
+  return drawn
+}
+
 function SpriteCard({ id }: { id: string }): JSX.Element | null {
   useEscape('modal', id === TRAIL_SEEN_ID, closeSpriteCard)
   const stir = useSpriteCard((c) => c.stir)
   const owner = useCyberspace((c) => c.identity.pubkey)
   useStirColours((c) => c.version)
   // From a tap, the one tapped; from the CODEX, the rarest colour you have seen one in (white when none).
+  const drawn = useTrailDrawn(id === TRAIL_SEEN_ID ? stir?.id : undefined)
   if (id === TRAIL_SEEN_ID) {
-    // ROUTE for the one tapped, while this page still holds its leg; from the CODEX there is no one Stirring to show.
-    const tapped = stir?.id !== undefined && trailFollowerById(stir.id) !== null ? stir.id : null
+    // ROUTE for the one tapped, while it is still drawn; from the CODEX there is no one Stirring to show.
+    const tapped = stir?.id !== undefined && drawn ? stir.id : null
     return <TrailCardView stir={stir ?? { colour: rarestStirColour(owner), own: false }} onClose={closeSpriteCard} onRoute={tapped ? () => trailRoute(tapped) : undefined} />
   }
   return <ResidentCard id={id} />

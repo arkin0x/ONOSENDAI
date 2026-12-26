@@ -38,14 +38,14 @@ import { ShardOfferLine } from '../ShardOfferChip'
 import { openOfferedByKey } from '../blueprintUnlockKey'
 import { clearSpriteOffer, closeSpriteCard, installSpriteOfferTaps, offerSprite, openOfferedSprite, openSpriteCard, openSpriteOfferByKey, spritesListed, useSpriteCard, useSpriteOffer, type SpriteOffer } from '../spriteOffer'
 import { SpriteOfferChip, useSpriteOfferWatch } from '../SpriteOfferChip'
-import { awayWords, SPRITE_INTRO, SpriteCardView, SpriteModal, spriteViewScale, TrailCardView } from '../SpriteModal'
+import { awayWords, SPRITE_INTRO, STIR_RECHECK_MS, SpriteCardView, SpriteModal, spriteViewScale, TrailCardView } from '../SpriteModal'
 import { spriteCss, spriteSideName, stirColourWords, stirCss } from '../spriteLook'
 import { STIR_COLOURS, stirColourOf } from '../../lib/sprites/stirring'
-import { setTrailSource, trailFollowerOf, trailSpecimenOf, type TrailHop } from '../../lib/sprites/trailFollower'
+import { setTrailSource, trailDay, trailFollowerOf, trailRouteKey, trailRouteStirs, trailSpecimenOf, type HeldHops, type TrailHop } from '../../lib/sprites/trailFollower'
 import { useSpriteFollow, resetSpriteFollowForTest } from '../../store/spriteFollow'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
-import { TRAIL_SEEN_ID } from '../../lib/sprites/constants'
+import { TRAIL_DAY_S, TRAIL_SEEN_ID } from '../../lib/sprites/constants'
 import { spriteDetail, spriteDetailNow, spriteFamilyName, spriteOfId } from '../../lib/sprites'
 import { hash, MOVERS, spriteVectors as V, time } from '../../lib/sprites/__tests__/spritesFixture'
 import { escapeTop, modalUp, pointerEscapeOpen, registerEscape, topEscape } from '../../hooks/useEscape'
@@ -432,25 +432,45 @@ describe('the card', () => {
     await off.unmount()
   })
 
-  it('mounted in the app: the tapped one\'s ROUTE shows its run and closes the card; with its leg no longer held, ROUTE is dimmed', async () => {
+  /** A leg that rolls a Stirring, and what the page holds when it is drawn (a busy route, a day it stirs) or not (the day turned). */
+  function cardLeg(): { leg: TrailHop; held: (stirs: boolean) => HeldHops } {
     let leg: TrailHop | null = null
     for (let i = 0; !leg; i++) {
       const h: TrailHop = { id: bytesToHex(sha256(new TextEncoder().encode(`card leg ${i}`))), pubkey: 'q'.repeat(64), from: { x: 1n << 40n, y: 1n << 40n, z: 1n << 40n }, to: { x: (1n << 40n) + 30n, y: 1n << 40n, z: 1n << 40n }, plane: 0, at: 1_800_000_000 }
       if (trailFollowerOf(h, () => 8)) leg = h
     }
+    const h = leg
+    const more = (tag: string, who: string): TrailHop => ({ ...h, id: bytesToHex(sha256(new TextEncoder().encode(`${h.id} ${tag}`))), pubkey: who.repeat(64) })
+    const hops = [h, more('b', 'r'), more('c', 's')]
+    let version = 10
+    return {
+      leg: h,
+      held: (stirs) => {
+        let day = trailDay(h.at)
+        while (!trailRouteStirs(trailRouteKey(h), day)) day++
+        if (!stirs) while (trailRouteStirs(trailRouteKey(h), day)) day++
+        return { version: ++version, hops, nowS: day * TRAIL_DAY_S + 3600 }
+      },
+    }
+  }
+  const routeButton = (m: { all: () => Host[] }) => m.all().find((h) => h.type === 'button' && textOf(h) === 'ROUTE')!
+
+  it('mounted in the app: the tapped one\'s ROUTE shows its run and closes the card; with its leg no longer held, ROUTE is dimmed', async () => {
+    const { leg, held } = cardLeg()
     const id = `${TRAIL_SEEN_ID}:${leg.id}`
     const m = await mount(createElement(SpriteModal))
     try {
       setTrailSource(() => ({ version: 1, hops: [] }))
       openSpriteCard(TRAIL_SEEN_ID, { colour: 'white', own: false, id })
       await settled()
-      expect(m.all().find((h) => h.type === 'button' && textOf(h) === 'ROUTE')!.props.disabled).toBe(true)
+      expect(routeButton(m).props.disabled).toBe(true)
       closeSpriteCard()
       await settled()
-      setTrailSource(() => ({ version: 2, hops: [leg!] }))
+      const drawn = held(true)
+      setTrailSource(() => drawn)
       openSpriteCard(TRAIL_SEEN_ID, { colour: 'white', own: false, id })
       await settled()
-      const b = m.all().find((h) => h.type === 'button' && textOf(h) === 'ROUTE')!
+      const b = routeButton(m)
       expect(b.props.disabled).toBe(false)
       ;(b.props.onClick as () => void)()
       await settled()
@@ -460,6 +480,57 @@ describe('the card', () => {
       setTrailSource(null)
       resetSpriteFollowForTest()
       useCyberspace.getState().clearFocus()
+      await m.unmount()
+    }
+  })
+
+  it('a card already open for one no longer drawn, opened for one that is, has ROUTE at once', async () => {
+    const { leg, held } = cardLeg()
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const m = await mount(createElement(SpriteModal))
+    try {
+      const drawn = held(true)
+      setTrailSource(() => drawn)
+      openSpriteCard(TRAIL_SEEN_ID, { colour: 'white', own: false, id: `${TRAIL_SEEN_ID}:${'ab'.repeat(32)}` })
+      await settled()
+      expect(routeButton(m).props.disabled).toBe(true)
+      openSpriteCard(TRAIL_SEEN_ID, { colour: 'white', own: false, id: `${TRAIL_SEEN_ID}:${leg.id}` })
+      await settled()
+      expect(routeButton(m).props.disabled).toBe(false)
+    } finally {
+      vi.useRealTimers()
+      setTrailSource(null)
+      closeSpriteCard()
+      await m.unmount()
+    }
+  })
+
+  it('a card left open as the day turns and its route stops stirring dims ROUTE, as from the CODEX', async () => {
+    const { leg, held } = cardLeg()
+    const id = `${TRAIL_SEEN_ID}:${leg.id}`
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const m = await mount(createElement(SpriteModal))
+    try {
+      const drawn = held(true)
+      setTrailSource(() => drawn)
+      openSpriteCard(TRAIL_SEEN_ID, { colour: 'white', own: false, id })
+      await settled()
+      expect(routeButton(m).props.disabled).toBe(false)
+      // The day turns: the page holds the same legs, and their route no longer stirs.
+      const turned = held(false)
+      setTrailSource(() => turned)
+      vi.advanceTimersByTime(STIR_RECHECK_MS)
+      await settled()
+      expect(routeButton(m).props.disabled).toBe(true)
+      expect(useSpriteCard.getState().id).toBe(TRAIL_SEEN_ID)
+      // Closed, the card stops asking: no check left running behind it.
+      closeSpriteCard()
+      await settled()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+      setTrailSource(null)
+      closeSpriteCard()
       await m.unmount()
     }
   })

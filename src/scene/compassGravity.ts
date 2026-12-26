@@ -141,10 +141,13 @@ export function wellChunk(p: Position, was: Position | null): Position | null {
   let x = 0, y = 0, z = 0
   for (let i = 0; i < wellField.n; i++) {
     if (!wellField.coreFrom(i, p, plane, away)) continue
+    // The gibson its centre is in, from yours: a placed well's is whole already; a wild well's centre moves smoothly
+    // (lib/wildWells), so its chunk is the one the gibson under its centre is in.
+    const gx = Math.floor(away[0] + 0.5), gy = Math.floor(away[1] + 0.5), gz = Math.floor(away[2] + 0.5)
     // Your place in its chunk, from its low corner: exact, all of it within one room.
-    const cx = (Number(p.x & 4095n) + away[0] & IN_CHUNK) - away[0]
-    const cy = (Number(p.y & 4095n) + away[1] & IN_CHUNK) - away[1]
-    const cz = (Number(p.z & 4095n) + away[2] & IN_CHUNK) - away[2]
+    const cx = (Number(p.x & 4095n) + gx & IN_CHUNK) - gx
+    const cy = (Number(p.y & 4095n) + gy & IN_CHUNK) - gy
+    const cz = (Number(p.z & 4095n) + gz & IN_CHUNK) - gz
     const out = Math.max(-cx, -cy, -cz, cx - IN_CHUNK, cy - IN_CHUNK, cz - IN_CHUNK)
     const gap = Math.hypot(away[0], away[1], away[2]) - away[3]
     const shown = was !== null && was.x === p.x - BigInt(cx) && was.y === p.y - BigInt(cy) && was.z === p.z - BigInt(cz)

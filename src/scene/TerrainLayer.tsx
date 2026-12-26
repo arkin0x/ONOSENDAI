@@ -119,6 +119,7 @@ import { tvIsOn } from '../store/tvOn'
 import { lockSwallowedPress } from '../hooks/useMouseLock'
 import { ChunkOutlines } from './ChunkOutlines'
 import { shipDrive } from '../lib/ships/drive'
+import { keepOutOfMirror } from './wellMirror'
 
 /** Chunks meshing at once. */
 const meshInFlight = (): number => Math.max(2, workersNow())
@@ -1131,6 +1132,11 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
   const outlineMaterial = useMemo(() => makeOutlineMaterial(OUTLINE), [])
   useEffect(() => () => outlineMaterial.dispose(), [outlineMaterial])
   const ghostGroup = useRef<Group>(null)
+  // The targeted block's outline and PLACE's ghost: cursors, never in a gravity well's reflection (MirrorOut.tsx).
+  useEffect(() => {
+    const offs = [outline.current, ghostGroup.current].map((o) => (o ? keepOutOfMirror(o) : null))
+    return () => { for (const off of offs) off?.() }
+  }, [])
   /** The ghost's last answer (can a block go there?), asked again only when what it depends on changes, or every GHOST_RECHECK_MS; and the colours last set. */
   const ghostSeen = useRef({ cx: NaN, cy: NaN, cz: NaN, ex: NaN, ey: NaN, ez: NaN, head: null as unknown, version: -1, at: -Infinity, bad: false, drawnId: -1, drawnBad: false })
   const ghost = useMemo(() => {

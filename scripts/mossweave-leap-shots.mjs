@@ -179,9 +179,12 @@ for (const size of SIZES) {
   const held = await page.evaluate(async () => {
     const m = await import('/src/store/mossCaught.ts')
     m.useMossCaught.setState({ caught: true })
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
-    let n = 0
-    for (const a of document.getAnimations()) { const t = a.effect?.target; if (t?.closest?.('.has-vines')) { a.pause(); a.currentTime = 300; n++ } }
+    // Held the moment the growing starts, before any time passes: on a slow machine two frames can be longer than
+    // the whole 0.6 s, and then there is nothing left to hold (the runner, 2026-12-26, at 412: grown whole, 0 held).
+    const hold = () => { let n = 0; void document.body.offsetHeight; for (const a of document.getAnimations()) { const t = a.effect?.target; if (t?.closest?.('.has-vines')) { a.pause(); a.currentTime = 300; n++ } } return n }
+    for (let i = 0; i < 8; i++) await Promise.resolve()
+    let n = hold()
+    for (let i = 0; i < 2 && n === 0; i++) { await new Promise((r) => requestAnimationFrame(r)); n = hold() }
     return n
   })
   check(s, 'the vines grow in over time (their growing was stopped at 0.3 s for the picture)', held > 2, held)

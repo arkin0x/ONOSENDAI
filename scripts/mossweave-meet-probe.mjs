@@ -177,10 +177,14 @@ for (const size of SIZES) {
     let seen = null
     const inv = cam.matrixWorld.clone(), p = new V3()
     const drawn = () => {
-      if (!seen || seen.length === 0) { seen = []; root.traverse((o) => { if ((o.isMesh || o.isInstancedMesh || o.isLineSegments || o.isPoints) && o.visible && seen.length < 60) seen.push(o) }) }
+      // Listed anew for each meeting.
+      if (!seen || seen.length === 0 || window.__meet.rows.length === 0) { seen = []; root.traverse((o) => { if ((o.isMesh || o.isInstancedMesh || o.isLineSegments || o.isPoints) && o.visible && seen.length < 60) seen.push(o) }) }
       inv.copy(cam.matrixWorld).invert()
       // Only what is drawn: a thing hidden, or under a hidden group, is nowhere on screen.
-      return seen.map((o) => { for (let q = o; q; q = q.parent) if (!q.visible) return null; p.setFromMatrixPosition(o.matrixWorld).applyMatrix4(inv); return v3(p) })
+      // And only what is in the scene: a mesh the terrain has since built anew is out of it, its place never set
+      // again, and it read as a jump on the frame the view turned (the runner, 2026-12-26, at 412: a chunk's mesh
+      // listed for the first meeting, replaced before the second).
+      return seen.map((o) => { let q = o; for (; ; q = q.parent) { if (!q.visible) return null; if (!q.parent) break } if (q !== root) return null; p.setFromMatrixPosition(o.matrixWorld).applyMatrix4(inv); return v3(p) })
     }
     window.__meet = { rows: null, names: () => (seen ?? []).map((o) => { const up = []; for (let q = o; q && up.length < 4; q = q.parent) up.push(`${q.type}${q.name ? ':' + q.name : ''}${q.isInstancedMesh ? '#' + q.count : ''}`); return up.join('<') }) }
     let lastView = cs.getState().view
@@ -236,6 +240,12 @@ for (const size of SIZES) {
     await page.clock.runFor(FRAME)
     await page.keyboard.down(key)
     for (let i = 0; i < frames; i++) await page.clock.runFor(FRAME)
+    // On until the turn is over, and a few frames more: from a row further off the wall is met later (at 412 once
+    // the recording ended 80 degrees into the quarter turn).
+    for (let more = 0; more < 12; more++) {
+      if (await page.evaluate(() => { const r = window.__meet.rows; let since = 0; for (let i = r.length - 1; i >= 0 && r[i].left === 0 && !r[i].turned; i--) since++; return r.some((x) => x.turned) && since >= 6 })) break
+      for (let i = 0; i < 10; i++) await page.clock.runFor(FRAME)
+    }
     const rows = await page.evaluate(() => { const r = window.__meet.rows; window.__meet.rows = null; return r })
     const heard = await played()
     await page.keyboard.up(key)
@@ -314,10 +324,14 @@ for (const size of SIZES) {
   for (const [floor, x] of [['rock', 0], ['mossweave', 6]].filter(([f]) => !process.env.ONLY || process.env.ONLY === f)) {
     check(s, `${floor} floor: stood before the wall, facing it`, await stand(x), { at: rel(await state()) })
     // Looking a little down, at the wall's foot, as a player walking at a wall does.
-    await look(0, 25)
-    await meet(`${floor}-floor-face-first`, 'KeyW')
-    await look(0, -25)
-    await stand(x)
+    // WAY=face or WAY=strafe: one meeting alone (a slow machine does not get through both in the runner's time).
+    if (process.env.WAY !== 'strafe') {
+      await look(0, 25)
+      await meet(`${floor}-floor-face-first`, 'KeyW')
+      await look(0, -25)
+      await stand(x)
+    }
+    if (process.env.WAY === 'face') continue
     // Side on to the wall: a quarter turn of the look, and the key that strafes at the wall is found by trying.
     await look(90, 0)
     const side = await keyTo(2, 1)

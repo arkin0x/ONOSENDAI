@@ -28,13 +28,18 @@
  * or probe can find them.
  */
 
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
+import type { Group } from 'three'
 import { useChunkOutlines } from '../store/hudSwitches'
+import { keepOutOfMirror } from './wellMirror'
 
 /** The group the reach boxes and the SURVEY box sit in. */
 export const CHUNK_OUTLINES_GROUP = 'terrain-chunk-outlines'
 
 export function ChunkOutlines({ children, name = CHUNK_OUTLINES_GROUP }: { children: ReactNode; name?: string }): JSX.Element {
   const on = useChunkOutlines()
-  return <group name={name} visible={on}>{children}</group>
+  const group = useRef<Group>(null)
+  // A protocol picture: never in a gravity well's reflection (MirrorOut.tsx; owner, 2026-12-26).
+  useEffect(() => (group.current ? keepOutOfMirror(group.current) : undefined), [])
+  return <group ref={group} name={name} visible={on}>{children}</group>
 }

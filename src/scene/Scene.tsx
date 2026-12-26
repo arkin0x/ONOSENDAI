@@ -71,6 +71,7 @@ import { rollCamera, walkerUp, unrollCamera, wellTurn, wellUp } from './wellRoll
 import { steerCamera, turnCamera, unturnCamera } from './mossTurn'
 import { GravityWells } from './GravityWells'
 import { WildWells } from './WildWells'
+import { MirrorOut } from './MirrorOut'
 import { WildLens } from './WildLens'
 import { wildWellsOn } from '../lib/wildWells/switch'
 import { footstepFrame } from '../store/footsteps'
@@ -240,7 +241,8 @@ function TerrainField({ axes, idle, dots, nebulas, sprites }: { axes: ViewAxes; 
   if (idle && !sprites) return null
   return (
     <>
-      {!idle && dots && (DOT_LOOK ? <FollowDots axes={axes} look={DOT_LOOK} /> : <ShaderPointField volume={volume} win={win} />)}
+      {/* The terrain dots are the protocol's picture of K: never in a well's reflection (MirrorOut). */}
+      {!idle && dots && <MirrorOut name="terrain-dots">{DOT_LOOK ? <FollowDots axes={axes} look={DOT_LOOK} /> : <ShaderPointField volume={volume} win={win} />}</MirrorOut>}
       {/* Clouds where K is extreme (Settings > Nebulas). */}
       {!idle && nebulas && <NebulaField axes={axes} />}
       {/* The wildlife of cyberspace (Settings > Sprites; DECK-0011). They read no terrain volume, so they stay with the dots and the nebulas off. */}
@@ -322,7 +324,8 @@ export function World(): JSX.Element {
       <FrameCommit />
       {/* Runs before anything that reads travelOffset. */}
       <Travel axes={axes} />
-      <TargetMarkers axes={axes} />
+      {/* The protocol's own pictures stay out of the wells' reflections (MirrorOut; owner, 2026-12-26). */}
+      <MirrorOut name="mirror-out-targets"><TargetMarkers axes={axes} /></MirrorOut>
       {/* Hidden audio sounding where it is hidden, heard at the camera (DECK-0007). */}
       <HiddenAudio axes={axes} />
       {/* At infinity, so it draws behind everything regardless of tree order. */}
@@ -330,33 +333,39 @@ export function World(): JSX.Element {
       {/* The Aurora's sky over the room you stand in, behind everything (AuroraSky.tsx; DECK-0010 §8.8.9). */}
       <AuroraSky axes={axes} />
       <TerrainField axes={axes} idle={fieldIdle} dots={dotsOn} nebulas={nebulasOn} sprites={spritesOn} />
-      {boxesOn && <Rooms axes={axes} />}
-      <SectorBox axes={axes} />
+      <MirrorOut name="mirror-out-boxes">
+        {boxesOn && <Rooms axes={axes} />}
+        <SectorBox axes={axes} />
+      </MirrorOut>
       <Earth axes={axes} />
       {/* Hides what is past Earth's horizon from outside the planet, from 2^40 up (EarthHorizon.tsx). */}
       <EarthHorizon axes={axes} />
-      <CyberspaceLattice axes={axes} />
+      <MirrorOut name="mirror-out-lattice"><CyberspaceLattice axes={axes} /></MirrorOut>
       <EarthPatch axes={axes} />
-      <SphereOfInterest axes={axes} />
+      <MirrorOut name="mirror-out-interest"><SphereOfInterest axes={axes} /></MirrorOut>
       <EarthPin axes={axes} />
       {/* The hyperspace line's stops, placed true-size like the cage and the
           planet: ports in ideaspace, landfalls on Earth's surface. */}
-      <StopField axes={axes} />
-      <StopCubes axes={axes} />
-      <StopBurst axes={axes} />
-      <TourLine axes={axes} />
+      <MirrorOut name="mirror-out-line">
+        <StopField axes={axes} />
+        <StopCubes axes={axes} />
+        <StopBurst axes={axes} />
+        <TourLine axes={axes} />
+      </MirrorOut>
       <TransitAvatar axes={axes} />
-      <RidePath axes={axes} />
-      <CoveringBox axes={axes} />
-      <CrossingFlash axes={axes} />
-      <PathTrail axes={axes} scaleExp={scaleExp} />
-      <GameRegionBox axes={axes} />
-      <PrefixRegionBox axes={axes} />
-      <RegionSelectBox axes={axes} />
-      <SpawnMarker pubkey={pubkey} axes={axes} />
-      {/* The tutorial's hop target over the course's start, while the tutorial runs (owner, 2026-11-13). */}
-      <TutorialTarget axes={axes} />
-      <TutorialBoxMark axes={axes} />
+      <MirrorOut name="mirror-out-chain">
+        <RidePath axes={axes} />
+        <CoveringBox axes={axes} />
+        <CrossingFlash axes={axes} />
+        <PathTrail axes={axes} scaleExp={scaleExp} />
+        <GameRegionBox axes={axes} />
+        <PrefixRegionBox axes={axes} />
+        <RegionSelectBox axes={axes} />
+        <SpawnMarker pubkey={pubkey} axes={axes} />
+        {/* The tutorial's hop target over the course's start, while the tutorial runs (owner, 2026-11-13). */}
+        <TutorialTarget axes={axes} />
+        <TutorialBoxMark axes={axes} />
+      </MirrorOut>
       <TargetAvatars axes={axes} />
       <PresenceAvatars axes={axes} />
       <WorldShards axes={axes} />
@@ -369,7 +378,7 @@ export function World(): JSX.Element {
       {/* A far focus (spectating someone, or VIEW away from your field): the blocks round it as of now, where your own field holds none (FarTerrain). */}
       <FarTerrain axes={axes} />
       {/* In first person, a wall at each nearby 2^X line above h12, in its hX box's colour and named by its height (Settings > hX boundaries). */}
-      <HxWall axes={axes} />
+      <MirrorOut name="mirror-out-hx-walls"><HxWall axes={axes} /></MirrorOut>
       {/* What a smash compiled, waiting where the build stood (PrizeToys). */}
       <PrizeToys axes={axes} />
       {/* Beacon flares: the fuse while one is lit, then its plume (Flares.tsx). */}
@@ -387,25 +396,29 @@ export function World(): JSX.Element {
       <FarShardDots />
       <WorldMessages axes={axes} />
       {/* Each hidden sound's full-volume sphere, behind the Settings switch (AudioSpheres). */}
-      <AudioSpheres axes={axes} />
+      <MirrorOut name="mirror-out-audio"><AudioSpheres axes={axes} /></MirrorOut>
       <ChestLooks axes={axes} />
       {/* In build mode, dims the shards and looks above that stand between the camera and the build cursor. */}
       <BuildOccluders axes={axes} />
-      <StarredMarks axes={axes} />
-      <SkullMarks axes={axes} />
-      <ShardGhost axes={axes} />
-      <DeployRegionBox axes={axes} />
-      {/* SCAN mode's purple cube at the cursor (store/useScan.ts). */}
-      <ScanRegionBox axes={axes} />
+      <MirrorOut name="mirror-out-marks">
+        <StarredMarks axes={axes} />
+        <SkullMarks axes={axes} />
+        <ShardGhost axes={axes} />
+        <DeployRegionBox axes={axes} />
+        {/* SCAN mode's purple cube at the cursor (store/useScan.ts). */}
+        <ScanRegionBox axes={axes} />
+      </MirrorOut>
       <DoorRooms axes={axes} />
-      {/* A room you opened: one breath as its door opens or on SHOW, faint in VIEW while you stand in it. */}
-      <RoomOutline axes={axes} />
-      <StepBox axes={axes} />
-      <ChatRoomBox axes={axes} />
-      <SecretRegions axes={axes} />
-      <Cursor axes={axes} />
-      {/* VIEW's tap on a touch screen: the grid patch and the ghost cursor while a finger is down (ViewTapLayer). */}
-      <ViewTapLayer />
+      <MirrorOut name="mirror-out-cursor">
+        {/* A room you opened: one breath as its door opens or on SHOW, faint in VIEW while you stand in it. */}
+        <RoomOutline axes={axes} />
+        <StepBox axes={axes} />
+        <ChatRoomBox axes={axes} />
+        <SecretRegions axes={axes} />
+        <Cursor axes={axes} />
+        {/* VIEW's tap on a touch screen: the grid patch and the ghost cursor while a finger is down (ViewTapLayer). */}
+        <ViewTapLayer />
+      </MirrorOut>
       <Avatar />
       {import.meta.env.DEV && <WalkProbe axes={axes} />}
     </group>

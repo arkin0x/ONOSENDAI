@@ -12,6 +12,8 @@
  * view's. A place r under the old view is (new^-1 * old) r under the new one.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { PerspectiveCamera, Quaternion, Vector3 } from 'three'
 import { VIEW_TURN_MS, beginViewTurn, endViewTurn } from '../../lib/materials/mossWalls'
 import { forgetEye, noteEyeShift, shiftWithScene, turnCamera, unturnCamera } from '../mossTurn'
@@ -160,5 +162,19 @@ describe('the eye on the frame a wall takes you', () => {
     const back = frame(new Vector3(0, 0.875, 0), new Vector3(0, 0, 0), 1000 + 8 * FRAME, oldView)
     const wasUnderOld = on.clone().applyQuaternion(oldView.clone().invert().multiply(newView))
     expect(back.distanceTo(wasUnderOld)).toBeLessThan(1e-6)
+  })
+})
+
+describe("the scene's own shift under the eye", () => {
+  // The rig in a test root cannot show this: with no walk under it the rig frames the camera anew on a change of
+  // view, which the eye's hold takes for a cut and lets go of, so the shift is never reached with a hold on. What
+  // shiftWithScene does is tested above; that the rig is what calls it, with the camera, the walker's point and the
+  // whole shift, is read off the rig's own lines, as TerrainNebula's inside rule is (terrainNebula.test.ts).
+  it('is given to the eye by the rig: the camera, the walker\'s point and the shift, in one call', () => {
+    const src = readFileSync(fileURLToPath(new URL('../Scene.tsx', import.meta.url)), 'utf8')
+    expect(src).toContain('shiftWithScene(c.object, smooth.current, shift[0], shift[1], shift[2])')
+    // And nowhere does the rig move the camera by the shift itself, past the eye's hold.
+    expect(src).not.toMatch(/c\.object\.position\.(x|y|z) \+= shift\[/)
+    expect(src).not.toContain('c.object.position.add(shift')
   })
 })

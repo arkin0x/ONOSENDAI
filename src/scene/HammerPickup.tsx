@@ -20,6 +20,7 @@ import { terrainSession } from '../store/useTerrain'
 import { useCyberspace } from '../store/useCyberspace'
 import { collectHammer, dropHammer, dueOnVisit, forgetStaleDrop, useHammerDrop } from '../store/hammerFind'
 import { readBody } from '../store/quarryHoming'
+import { fxNow } from '../store/useLooseFx'
 import { MAX_SCALE, drawnScale, fieldMatrix } from './TerrainLayer'
 import type { ViewAxes } from '../lib/space'
 
@@ -81,7 +82,7 @@ export function HammerPickup({ axes }: { axes: ViewAxes }): JSX.Element | null {
   useFrame((state) => {
     const f = frame.current
     const s = terrainSession
-    const now = performance.now()
+    const now = fxNow()
     // On a visit, once the saved inventory is read: due, it appears a little ahead of you (asked twice a second at most).
     if (!drop && s && now - sim.lastCheck > 500) {
       sim.lastCheck = now

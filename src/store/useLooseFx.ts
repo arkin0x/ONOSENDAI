@@ -13,6 +13,15 @@ import { create } from 'zustand'
 
 export const WIGGLE_MS = 460
 export const LOOSE_MS = 420
+/**
+ * The clock the scene's shows read: performance.now(), or in a dev build the moment the browser harness holds it at
+ * (window.__hammerAt, as the held tool reads it: terrain/HeldCompiler.tsx), to shoot one moment.
+ */
+export function fxNow(): number {
+  const w = import.meta.env.DEV && typeof window !== 'undefined' ? (window as unknown as { __hammerAt?: number | null }) : null
+  return w && typeof w.__hammerAt === 'number' ? w.__hammerAt : performance.now()
+}
+
 /** The most shows at once: a thumb drumming on blocks never builds a pile. */
 const MOST = 6
 

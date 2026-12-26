@@ -16,7 +16,7 @@ import { useFrame } from '@react-three/fiber'
 import { BoxGeometry, Group, Matrix4, ShaderMaterial, Vector3, type Mesh } from 'three'
 import { terrainSession } from '../store/useTerrain'
 import { useCyberspace } from '../store/useCyberspace'
-import { LOOSE_MS, WIGGLE_MS, pruneLooseFx, useLooseFx, type LooseShow } from '../store/useLooseFx'
+import { LOOSE_MS, WIGGLE_MS, fxNow, pruneLooseFx, useLooseFx, type LooseShow } from '../store/useLooseFx'
 import { readBody } from '../store/quarryHoming'
 import { blockKind, kindId } from '../lib/terrain/blocks'
 import { crafted } from '../lib/materials/craft/cells'
@@ -83,7 +83,7 @@ function Show({ show, body }: { show: LooseShow; body: { x: number; y: number; z
   useFrame(() => {
     const g = group.current
     if (!g) return
-    const e = performance.now() - show.t
+    const e = fxNow() - show.t
     const [cx, cy, cz] = [show.cell[0] + 0.5, show.cell[1] + 0.5, show.cell[2] + 0.5]
     if (show.kind === 'stuck') {
       // Rocking about two axes at once and jolting, dying away: pulled, it will not come.
@@ -147,7 +147,7 @@ export function LooseFx({ axes }: { axes: ViewAxes }): JSX.Element {
     f.matrixWorldNeedsUpdate = true
     readBody(s, body)
     body.ok = true
-    const now = performance.now()
+    const now = fxNow()
     if (shows.some((x) => now - x.t >= (x.kind === 'stuck' ? WIGGLE_MS : LOOSE_MS))) pruneLooseFx(now)
   })
   return (

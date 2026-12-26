@@ -95,13 +95,14 @@ describe('how they move', () => {
   it('never leaves its region, core and all, members of a pair too', () => {
     for (const w of wells) {
       const side = 2 ** w.n
+      // The nearest any point comes to a wall, gathered first and checked once a well (a check per point is slow).
+      let lo = Infinity, hi = -Infinity
       for (let k = 0; k < 200; k++) {
         stateAt(w, now + k * 3_141_000, p, v)
-        for (let i = 0; i < 6; i++) {
-          expect(p[i] - w.core).toBeGreaterThanOrEqual(0)
-          expect(p[i] + w.core).toBeLessThanOrEqual(side)
-        }
+        for (let i = 0; i < 6; i++) { if (p[i] < lo) lo = p[i]; if (p[i] > hi) hi = p[i] }
       }
+      expect(lo - w.core).toBeGreaterThanOrEqual(0)
+      expect(hi + w.core).toBeLessThanOrEqual(side)
     }
   })
 

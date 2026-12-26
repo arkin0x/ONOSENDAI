@@ -27,7 +27,7 @@ for (const W of WIDTHS.length ? WIDTHS.map(Number) : [412, 1440]) {
     await ctx.routeWebSocket(/.*/, (ws) => { if (/^wss?:\/\/(localhost|127\.0\.0\.1)/.test(ws.url())) { ws.connectToServer(); return } ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') { sent++; ws.send(JSON.stringify(['OK', m[1].id, false, 'blocked: shots'])) } }) })
     const page = await ctx.newPage()
     page.on('pageerror', (e) => console.log('page error', e.message))
-    page.on('console', (m) => { if (m.type() === 'error' && /shader|GLSL|THREE|WebGL|program/i.test(m.text())) console.log('console', m.text().slice(0, 600)) })
+    page.on('console', (m) => { if ((m.type() === 'error' || m.type() === 'warning') && (process.env.DEBUG || /shader|GLSL|THREE|WebGL|program/i.test(m.text()))) console.log('console', m.type(), m.text().slice(0, 1500)) })
     const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
     await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
     await page.goto(URL, { waitUntil: 'load' })
@@ -92,33 +92,48 @@ for (const W of WIDTHS.length ? WIDTHS.map(Number) : [412, 1440]) {
         store.lookAround(at, 0)
         if (scene === 'block') store.useWildWells.setState({ blockAt: performance.now() - 600 })
         else store.useWildWells.setState({ blockAt: -Infinity })
-        window.__wild = { w, scene, look: scene === 'pair' ? (() => { const o2 = centreOf(w, 1).off; return [0, 1, 2].map((i) => off[i] + (o2[i] - off[i]) * 0.3) })() : off.map((x, i) => x + fwd[i] * w.core * 1.2) }
+        window.__wild = { at, w, scene, look: scene === 'pair' ? (() => { const o2 = centreOf(w, 1).off; return [0, 1, 2].map((i) => off[i] + (o2[i] - off[i]) * 0.3) })() : off.map((x, i) => x + fwd[i] * w.core * 1.2) }
         return { id: w.id, tier: w.tier, reach: w.reach, core: w.core, pair: w.pair, hardness: w.hardness, eyeFrom: Math.hypot(eye[0] - off[0], eye[1] - off[1], eye[2] - off[2]).toFixed(0) }
       }, scene)
       console.log(scene, W, JSON.stringify(set))
       if (set.error) { failed++; continue }
+      // Software drawing is about a frame a second: time for the walk and the drawing to settle where you were put.
+      await page.waitForTimeout(7000)
+      // Turn to it: face from where you stand to the point beside the well.
+      await page.evaluate(async () => {
+        const C = (await import('/src/store/useCyberspace.ts')).useCyberspace
+        const { faceWalkToward } = await import('/src/lib/walkLook.ts')
+        const { w, look } = window.__wild
+        const c = C.getState().cursor
+        faceWalkToward({ x: Number(w.bx - c.x) + look[0] - 0.5, y: Number(w.by - c.y) + look[1] - 1.2, z: Number(w.bz - c.z) + look[2] - 0.5 })
+      })
       await page.waitForTimeout(2500)
-      // Turn to it: the view that looks from the camera to the point beside the well.
-      for (let k = 0; k < 2; k++) {
-        await page.evaluate(async () => {
-          const { Matrix4, Quaternion, Vector3 } = await import('/node_modules/.vite/deps/three.js')
-          const { originMatrix, drawnScale } = await import('/src/scene/TerrainLayer.tsx')
-          const C = (await import('/src/store/useCyberspace.ts')).useCyberspace
-          const { w, look } = window.__wild
-          const m = new Matrix4()
-          originMatrix({ x: w.bx, y: w.by, z: w.bz }, C.getState().axes(), drawnScale(), m)
-          const target = new Vector3(look[0], look[1], look[2]).applyMatrix4(m)
-          const cam = window.__camera
-          const r = new Matrix4().lookAt(cam.position, target, new Vector3(0, 1, 0))
-          C.setState({ view: new Quaternion().setFromRotationMatrix(r) })
-        })
-        await page.waitForTimeout(1500)
-      }
       await page.waitForTimeout(1500)
       await page.screenshot({ path: `${OUT}/${scene}-${size.w}x${size.h}.png` })
+      if (process.env.DEBUG) {
+        // The scene drawn straight, without the passes after it (lens, bloom): what the lens starts from.
+        const raw = await page.evaluate(() => { const g = window.__gl; g.setRenderTarget(null); g.render(window.__scene, window.__camera); const c = document.createElement('canvas'); c.width = g.domElement.width; c.height = g.domElement.height; const x = c.getContext('2d'); x.fillStyle = '#000'; x.fillRect(0, 0, c.width, c.height); x.drawImage(g.domElement, 0, 0); return c.toDataURL('image/png') })
+        const { writeFileSync } = await import('node:fs')
+        writeFileSync(`${OUT}/${scene}-${size.w}x${size.h}-raw.png`, Buffer.from(raw.split(',')[1], 'base64'))
+        console.log('core', JSON.stringify(await page.evaluate(() => { const out = []; window.__scene.traverse((o) => { if (o.isMesh && o.material?.uniforms?.uLattice) { let vis = true; for (let n = o; n; n = n.parent) if (!n.visible) vis = false; const u = o.material.uniforms; out.push({ vis, fade: u.uFade.value, detail: u.uDetail.value, scale: o.scale.x, keys: Object.keys(u).filter((k) => !k.startsWith('uL')).slice(0, 30) }) } }); return out.slice(0, 4) })))
+      }
       console.log('shot', scene, size.w, size.h, JSON.stringify(await page.evaluate(async () => {
+        const { Matrix4, Vector3 } = await import('/node_modules/.vite/deps/three.js')
+        const { originMatrix, drawnScale, drawnAnchor } = await import('/src/scene/TerrainLayer.tsx')
+        const C = (await import('/src/store/useCyberspace.ts')).useCyberspace
         const s = (await import('/src/store/useWildWells.ts')).useWildWells.getState()
-        return { wells: s.wells.length, here: s.wells.some((x) => x.id === window.__wild.w.id) }
+        const { w, look } = window.__wild
+        const m = new Matrix4()
+        originMatrix({ x: w.bx, y: w.by, z: w.bz }, C.getState().axes(), drawnScale(), m)
+        const target = new Vector3(look[0], look[1], look[2]).applyMatrix4(m)
+        const cam = window.__camera
+        const fwd = new Vector3(0, 0, -1).applyQuaternion(cam.quaternion)
+        const to = target.clone().sub(cam.position)
+        const cores = []
+        window.__scene.traverse((o) => { if (o.isMesh && o.material?.uniforms?.uLattice && o.parent?.visible) { const p = new Vector3(); o.getWorldPosition(p); cores.push({ d: p.distanceTo(cam.position).toFixed(1), s: o.scale.x.toFixed(2) }) } })
+        const a = drawnAnchor(), cs = C.getState()
+        const at0 = window.__wild.at
+        return { moved: [Number(cs.cursor.x - at0.x), Number(cs.cursor.y - at0.y), Number(cs.cursor.z - at0.z)], wells: s.wells.length, here: s.wells.some((x) => x.id === w.id), dist: to.length().toFixed(1), angle: (fwd.angleTo(to) * 180 / Math.PI).toFixed(1), cores: cores.slice(0, 6), anchorIsCursor: a.x === cs.cursor.x && a.y === cs.cursor.y && a.z === cs.cursor.z, mode: (await import('/src/store/padMode.ts')).currentPadMode(), walking: cs.walking }
       })))
     }
   } finally {

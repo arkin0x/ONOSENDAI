@@ -1,10 +1,10 @@
 /**
- * mossweave-walls-shots.mjs: Mossweave catches you on walls and ceilings (preview switch `?mosswalls=1`), in a page
+ * mossweave-walls-shots.mjs: Mossweave catches you on walls and ceilings (on for everyone, nothing asked in the address), in a page
  * opened as a player opens it. A rock floor, a Mossweave wall ahead with a one-block Mossweave step on it and rock
  * beside it, and a Mossweave ceiling. With the switch off the wall is only a wall. On: walking into the wall, it has
  * you, the view comes round so the wall is under your feet and the button reads CAUGHT; you walk up it, over the step,
- * still caught; a tap on CAUGHT lets go, the view comes upright and the world's gravity has you; walking off its
- * Mossweave onto rock lets go the same; a jump into the ceiling has you, upside down; with GRAVITY off nothing does.
+ * still caught; a tap on CAUGHT lets go, the view comes upright and the world's gravity has you; walked sideways to where
+ * its Mossweave ends and rock carries on, you stop on the last Mossweave block, still caught, and a tap lets go; a jump into the ceiling has you, upside down; with GRAVITY off nothing does.
  * At 412x915 and 1440x900, in LOCAL with a throwaway key; every socket is answered here and every other host blocked,
  * so nothing reaches a relay.
  *
@@ -38,7 +38,7 @@ for (const size of SIZES) {
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch { /* none */ } }, [pk, ns])
   const shot = async (name) => { await page.screenshot({ path: `${OUT}/${name}-${s}.png` }); console.log(`${s} ${name}`) }
-  await page.goto(`${BASE}/?mosswalls=1`)
+  await page.goto(`${BASE}/`)
   await page.waitForTimeout(12000)
   await page.evaluate(async () => { const tu = (await import('/src/store/useTutorial.ts')).useTutorial; if (tu.getState().active) tu.getState().end('skipped') })
   // Asked until the terrain is there: a slow machine takes its time to open.
@@ -85,7 +85,8 @@ for (const size of SIZES) {
   for (let z = -6; z <= 6; z++) for (let x = -8; x <= 14; x++) scene.push([x, -1, z, 1])
   // The wall ahead, seventeen high: Mossweave from x -3 to 3, rock beside it. High on it, a Mossweave step one block proud, five long: a slow machine's walk does not pass over it between two looks.
   for (let y = 0; y <= 16; y++) for (let x = -3; x <= 6; x++) scene.push([x, y, 4, x <= 3 ? 71 : 1])
-  for (let x = -3; x <= 3; x++) for (let y = 7; y <= 11; y++) scene.push([x, y, 3, 71])
+  // The step leaves the wall's last two columns clear, so that let go there you come down to the floor, not onto it.
+  for (let x = -3; x <= 1; x++) for (let y = 7; y <= 11; y++) scene.push([x, y, 3, 71])
   // The ceiling, four over the floor, well clear of the wall.
   for (let z = -5; z <= -2; z++) for (let x = 4; x <= 9; x++) scene.push([x, 4, z, 71])
   check(s, 'the scene was built', (await place(scene)) === scene.length)
@@ -97,7 +98,7 @@ for (const size of SIZES) {
     const at = t.offsetOf(t.terrainSession, t.headNow()).map(Number)
     const shown = (el) => el && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden' && el.getClientRects().length > 0
     const pad = document.querySelector('.walkside .touchpad__key--down'), chip = document.querySelector('.terrain-gravity')
-    const face = shown(pad) ? pad.querySelector('.touchpad__sub')?.textContent ?? null : shown(chip) ? chip.firstChild?.textContent ?? null : null
+    const face = shown(pad) ? pad.querySelector('.touchpad__sub')?.textContent ?? null : shown(chip) ? chip.querySelector('.terrain-gravity__word')?.textContent ?? null : null
     const w = await import('/src/store/useWalk.ts'), f = w.fallState()
     const d = w.walkDown()
     const up = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState().axes().up
@@ -116,7 +117,7 @@ for (const size of SIZES) {
   await page.locator('canvas').first().click({ position: { x: 5, y: 5 }, force: true }).catch(() => {})
 
   // 0. The page was opened with the switch.
-  check(s, 'opened with ?mosswalls=1 on a preview, the switch is on', await page.evaluate(async () => (await import('/src/lib/materials/mossWalls.ts')).mossWallsOn()))
+  check(s, 'opened with nothing asked, Mossweave walls are on', await page.evaluate(async () => (await import('/src/lib/materials/mossWalls.ts')).mossWallsOn()))
   let st = await state()
   check(s, 'on the rock floor nothing has you', !st.caught && st.gravity && st.down === '-y' && st.up === '+y', st)
 
@@ -162,23 +163,41 @@ for (const size of SIZES) {
   check(s, 'and down off the step again, still caught', st.caught && rel(st)[1] >= 12 && rel(st)[2] === 3, { at: rel(st), caught: st.caught })
   await shot('4-high-on-the-wall')
 
-  // 5. Sideways off its Mossweave onto the rock beside it: it lets go.
+  // 5. Sideways to where its Mossweave ends and the wall carries on in rock (x 4): you stop on the last Mossweave
+  // block, still caught (the owner, 2026-12-25), and a tap on CAUGHT lets go.
   const side = rel(st)[0]
-  st = await walk('KeyD', (x) => !x.caught || rel(x)[0] <= -3, 60)
+  st = await walk('KeyD', (x) => !x.caught || rel(x)[0] !== side, 20)
   // Which of D and A is +x, seen here once: the floor's walk below goes by it.
   const dPlus = rel(st)[0] > side
-  if (st.caught) st = await walk('KeyA', (x) => !x.caught, 90)
+  const plus = dPlus ? 'KeyD' : 'KeyA'
+  st = await walk(plus, (x) => !x.caught || rel(x)[0] >= 3, 60)
+  // Pushed on at the rock: it does not move you, and it does not let go.
+  st = await walk(plus, () => false, 6)
+  check(s, 'walked sideways to where its Mossweave ends and rock carries on, you stop on the last Mossweave block, still caught', st.caught && st.down === '+z' && rel(st)[0] === 3 && rel(st)[2] === 3 && rel(st)[1] >= 12, { ...st, at: rel(st), side })
+  await shot('5-stopped-where-the-moss-ends')
+  if (size.touch) await page.locator('.walkside .touchpad__key--down').first().tap({ force: true })
+  else await page.locator('.terrain-gravity').first().click({ force: true })
   st = await broughtDown()
-  check(s, 'walked sideways off its Mossweave onto rock, it lets go: upright, and down to the floor', !st.caught && st.gravity && st.up === '+y' && rel(st)[1] === 0 && Math.abs(rel(st)[0]) >= 4 && rel(st)[0] !== side, { ...st, at: rel(st) })
+  check(s, 'a tap on CAUGHT there lets go: upright, and down to the floor', !st.caught && st.gravity && st.up === '+y' && rel(st)[1] === 0 && rel(st)[0] === 3, { ...st, at: rel(st), side })
   await shot('5-off-the-moss')
 
   // 6. The ceiling: a jump up into it and it has you, upside down. Z lets go.
   // Level keys on the floor: S is -z, and D is +x or -x as seen on the wall. Short presses: a held key runs on.
   const goTo = async (lo, hi, tz) => {
     let x = await state()
-    if (rel(x)[2] > tz) x = await walk('KeyS', (q) => rel(q)[2] <= tz, 60)
     const inside = (q) => rel(q)[0] >= lo && rel(q)[0] <= hi
-    if (!inside(x)) x = await walk((rel(x)[0] < lo) === dPlus ? 'KeyD' : 'KeyA', inside, 80)
+    const row = (q) => rel(q)[2] <= tz && rel(q)[2] >= tz - 1
+    const legs = [rel(x)]
+    // The keys go by the view, which need not lie square to the floor: a walk along one way may drift along the
+    // other. So each way is put right in turn until both are, and every leg is written down.
+    for (let round = 0; round < 4 && !(inside(x) && row(x)); round++) {
+      if (rel(x)[2] > tz) x = await walk('KeyS', (q) => rel(q)[2] <= tz, 60)
+      else if (rel(x)[2] < tz - 1) x = await walk('KeyW', (q) => rel(q)[2] >= tz - 1, 60)
+      legs.push(rel(x))
+      if (!inside(x)) x = await walk((rel(x)[0] < lo) === dPlus ? 'KeyD' : 'KeyA', inside, 80)
+      legs.push(rel(x))
+    }
+    console.log(`${s} walked to x ${lo}..${hi}, z ${tz - 1}..${tz}: ${JSON.stringify(legs)}`)
     await page.waitForTimeout(1200)
     return state()
   }

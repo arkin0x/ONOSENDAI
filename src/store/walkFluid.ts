@@ -25,7 +25,7 @@
 
 import { type AxisDirection, type AxisName, type Position, stepFor } from '../lib/space'
 import {
-  AXES, FLUID_ACCEL, FLUID_AIR_ACCEL, FLUID_AIR_DECEL, FLUID_DECEL, FLUID_EDGE_REACH, FLUID_EYE_GAP, FLUID_FACE_GAP, FLUID_RUN_SPEED,
+  AXES, FLUID_ACCEL, FLUID_AIR_ACCEL, FLUID_AIR_DECEL, FLUID_DECEL, FLUID_EDGE_REACH, FLUID_EYE_GAP, FLUID_FACE_GAP, FLUID_RUN_SPEED, MOSS_WALK_SPEED, mossCap,
   FLUID_WALL_REACH, accelerate, capFor, dueCrossing, easeRun, len, wishOf, zero, type Vec,
 } from '../lib/fluidWalk'
 import { moveDirection } from '../lib/moves'
@@ -52,6 +52,8 @@ import { STEP_DOWN_MAX, STEP_UP_MAX, standing, stepUpMax, walkStep } from './wal
 import { walkerBody } from './walkBody'
 import { DOUBLE_JUMP_SPEED, JUMP_SPEED, WALK_GRAVITY } from './walkGravity'
 import { shipDrive } from '../lib/ships/drive'
+import { rollOver } from '../lib/materials/mossCorner'
+import { mossUnderfoot } from '../lib/materials/mossSteps'
 
 /** How long the eye takes to glide onto a new anchor, in seconds (the time constant): about a third of a second to settle. */
 export const GLIDE_TAU_S = 0.09
@@ -85,6 +87,8 @@ const st = {
   v: zero(),
   /** The run's share of the speed cap, 0 walking to 1 running, eased (lib/fluidWalk.ts easeRun, capFor). */
   run: 0,
+  /** Mossweave underfoot's share of the speed cap: 0 off it, 1 on it, eased as the run is (lib/fluidWalk.ts mossCap). */
+  moss: 0,
   /** The smooth position, in steps from the anchor's middle. */
   frac: zero(),
   /** The eye's glide onto a new anchor (and a stair's rise), in steps: decays to nothing. */
@@ -193,6 +197,7 @@ export function resetFluid(): void {
   walkRise.offset = 0
   st.v = zero()
   st.run = 0
+  st.moss = 0
   st.frac = zero()
   st.glide = zero()
   st.anchor = null
@@ -323,7 +328,8 @@ export function tickFluid(now: number = walkNow()): boolean {
   const wish = wishNow(now, gravity, g)
   const level = gravity ? LEVEL[g.axis] : AXES
   // A crossing that pauses fluid (FLUID_PAUSE_AT) ends the frame's walking there: the next frame glides onto the anchor.
-  for (let left = dt; left > 1e-9 && fluidOn(); left -= SUB_DT) substep(Math.min(SUB_DT, left), now, wish, gravity, g, level, length)
+  // Over a Mossweave edge (rolledOver) down has turned: the rest of the frame's walking was asked of the old down, and is left.
+  for (let left = dt; left > 1e-9 && fluidOn() && !(gravity && !sameDir(walkDown(), g)); left -= SUB_DT) substep(Math.min(SUB_DT, left), now, wish, gravity, g, level, length)
   if (dt === 0) substep(0, now, wish, gravity, g, level, length)
   decay(dt)
   st.wasFalling = fallState() !== null
@@ -973,7 +979,10 @@ function substep(dt: number, now: number, wish: Vec, gravity: boolean, g: AxisDi
   if (!falling) st.run = easeRun(st.run, runHeld(), dt)
   // In a ship (lib/ships/drive.ts): the speed is the ship's own, in gibsons a second, and so are its push and its brakes.
   const ship = shipDrive.seated
-  const max = ship ? shipAsk.speed / Number(length) : capFor(st.run) * factor
+  // On Mossweave the walk is slower and there is no run (lib/fluidWalk.ts MOSS_WALK_SPEED): eased on and off as the
+  // run is, and as the run, only on the ground, so a jump keeps the speed it left with.
+  if (!falling) st.moss = easeRun(st.moss, !ship && mossUnderfoot(), dt)
+  const max = ship ? shipAsk.speed / Number(length) : mossCap(capFor(st.run), st.moss) * factor
   if (ship) accelerate(st.v, wish, max, shipDrive.accel / Number(length), shipDrive.decel / Number(length), dt)
   else if (falling) accelerate(st.v, wish, max, FLUID_AIR_ACCEL, FLUID_AIR_DECEL, dt)
   else accelerate(st.v, wish, max, FLUID_ACCEL, FLUID_DECEL, dt)
@@ -1017,11 +1026,12 @@ function substep(dt: number, now: number, wish: Vec, gravity: boolean, g: AxisDi
     // and back. Not while the walk waits for the chain.
     if (factor > 0 && now - h.at >= recheck && st.v[a] * dir > 0 && !(ship && shipWall({ axis: a, dir }, null, length))) {
       const res = fluidCross({ axis: a, dir }, null, edgeSafe(a))
+      if (res.kind === 'moved' && res.rolled) { rolledOver(res.rolled); return }
       if (res.kind === 'moved') { moved(res, { axis: a, dir }, null, length, falling ? g.axis : null); continue }
       h.at = now
     }
     st.frac[a] = dir * h.limit
-    if (st.v[a] * dir > 0) st.v[a] = 0
+    stopSpeed(a, dir, now)
   }
 
   // The eye ahead (eyeLimit): a move that would take it nearer a face in front than FLUID_EYE_GAP goes no nearer than that, or than it was.
@@ -1059,6 +1069,7 @@ function substep(dt: number, now: number, wish: Vec, gravity: boolean, g: AxisDi
     if (ship && shipWall(main, side, length)) { holdAt(main, FLUID_WALL_REACH, now, false); shipDrive.onWall?.(); continue }
     const res = fluidCross(main, side, edgeSafe(main.axis))
     fluidCounts[res.kind]++
+    if (res.kind === 'moved' && res.rolled) { rolledOver(res.rolled); return }
     if (res.kind === 'moved') { moved(res, main, side, length, falling ? g.axis : null); continue }
     if (res.kind === 'wait') { holdEdges(); break }
     // Held: by a wall, measured to its face; by the edge safety, near the edge.
@@ -1305,6 +1316,18 @@ function moved(res: { from: Position; to: Position }, main: AxisDirection, side:
   clearAsked()
 }
 
+/**
+ * The anchor went over a Mossweave edge (store/useWalk.ts fluidCross, lib/materials/mossCorner.ts): one gibson along
+ * the way walked and one down, and down has turned onto the face round the edge. The drawn point stays where it was
+ * and the speed carries on round the edge, so the walk never stops for it.
+ */
+function rolledOver(r: { along: AxisDirection; down: AxisDirection }): void {
+  rollOver(st.frac, st.glide, st.v, r.along, r.down)
+  for (const a of AXES) prevFrac[a] = st.frac[a]
+  st.anchor = { ...useCyberspace.getState().cursor }
+  clearAsked()
+}
+
 /** Bring the smooth position inside its gibson along `a`, no nearer than `limit` to the way `d`: the eye stays where it was and glides there. */
 function within(a: AxisName, d = 1, limit = 0.5 - 1e-3): void {
   let to = Math.max(-(0.5 - 1e-3), Math.min(0.5 - 1e-3, st.frac[a]))
@@ -1317,8 +1340,35 @@ function within(a: AxisName, d = 1, limit = 0.5 - 1e-3): void {
 function holdAt(d: AxisDirection, limit: number, now: number, edge: boolean): void {
   const a = d.axis
   if (st.frac[a] * d.dir > limit) st.frac[a] = d.dir * limit
-  if (st.v[a] * d.dir > 0) st.v[a] = 0
+  stopSpeed(a, d.dir, now)
   st.held.set(key(a, d.dir), { limit, at: now, edge })
+}
+
+/** The speed a face last stopped: which way it was going, how fast, and when. Kept a moment, for a face that turns the walk onto itself (fluidCarry). */
+const stopped = { axis: 'x' as AxisName, dir: 1 as 1 | -1, speed: 0, at: -Infinity }
+/** How long a stopped speed is still the speed you came with, in ms: the frame of the stop and a few after. */
+const CARRY_MS = 120
+
+/** The speed along `a` the way `dir` stops, as at a face. */
+function stopSpeed(a: AxisName, dir: 1 | -1, now: number): void {
+  if (!(st.v[a] * dir > 0)) return
+  const speed = Math.abs(st.v[a])
+  // Still pushing at the same face, the little speed picked up between two stops is not the speed you came with.
+  if (speed > stopped.speed || now - stopped.at > CARRY_MS || stopped.axis !== a || stopped.dir !== dir) { stopped.axis = a; stopped.dir = dir; stopped.speed = speed; stopped.at = now }
+  st.v[a] = 0
+}
+
+/**
+ * A face you walked `into` has turned the walk onto itself (store/mossCaught.ts: a Mossweave wall met on foot): the
+ * speed it stopped a moment ago carries on the way `to`, where the turn takes the way you were going, so meeting the
+ * wall is no stop (the owner, 2026-12-26: "walking face first into a mossweave isn't smooth").
+ */
+export function fluidCarry(into: Readonly<AxisDirection>, to: Readonly<AxisDirection>, now: number = walkNow()): void {
+  if (stopped.axis !== into.axis || stopped.dir !== into.dir || now - stopped.at > CARRY_MS || stopped.speed <= 0) return
+  // Onto Mossweave: no faster than you walk on it, from the first frame.
+  st.v[to.axis] = to.dir * Math.min(stopped.speed, MOSS_WALK_SPEED)
+  st.moss = 1
+  stopped.speed = 0
 }
 
 /** The glide fades toward nothing (GLIDE_TAU_S), whatever the frame rate. */

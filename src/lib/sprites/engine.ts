@@ -29,7 +29,7 @@ import type { Traveller } from './traveller'
 import { TravellerEngine } from './travellerEngine'
 import { LandfallPlaces, newestLandfall, swarmOf, type Swarm } from './landfallSwarm'
 import { wallDwellerOf, wallPatchesNear, wallTargetAt, type WallDweller } from './wallDweller'
-import { trailByArrival, trailFollowersOf, trailHopsNow, trailNear, trailOwnFollowerOf, trailPointAt, type HeldHops, type TrailFollower } from './trailFollower'
+import { trailHopsNow, trailNear, trailPointAt, trailsDrawn, type TrailFollower } from './trailFollower'
 import { landfallXyzApprox } from '../hyperspace/landfall'
 
 /** The block data sprites read: the clock height (DECK-0008 §4.1) and verified header times and hashes. */
@@ -125,21 +125,6 @@ const NO_TRAILS: readonly TrailFollower[] = []
 /** How often the hops this device holds are asked whether they changed (trailFollower.ts trailHopsNow), ms. */
 const TRAIL_POLL_MS = 2000
 
-/**
- * The followers of what the page holds (trailFollower.ts): your own trail's first, if one follows it now, then those of
- * other people's routes that stir; none whose crawl comes by where you loaded in or spawned.
- */
-function trailsOf(held: HeldHops, wallMs: number): readonly TrailFollower[] {
-  const all: TrailFollower[] = []
-  const own = held.own ? trailOwnFollowerOf(held.own) : null
-  if (own) all.push(own)
-  if (held.hops.length > 0) {
-    for (const f of trailFollowersOf(held.hops, { nowS: held.nowS ?? Math.floor(wallMs / 1000), me: held.me })) if (f.id !== own?.id) all.push(f)
-  }
-  const clear = held.clear ?? []
-  const kept = clear.length === 0 ? all : all.filter((f) => !clear.some((c) => trailByArrival(f, c.at, c.plane)))
-  return kept.length === 0 ? NO_TRAILS : kept
-}
 /** Wall dwellers are looked for again when the view moves into another cube of this many gibsons. */
 const WALL_STEP = 64n
 /** How long a swarm that has left its landfall stays in the frame, not to be seen, so it goes out rather than vanishing. */
@@ -440,7 +425,7 @@ export class SpriteEngine {
       const held = trailHopsNow()
       if (held.version !== this.trailVersion) {
         this.trailVersion = held.version
-        this.trailAll = trailsOf(held, wallMs)
+        this.trailAll = trailsDrawn(held, wallMs)
         this.trailNearKey = ''
       }
     }
@@ -448,7 +433,7 @@ export class SpriteEngine {
     const key = `${this.trailVersion}|${this.plane}|${at.x / WALL_STEP},${at.y / WALL_STEP},${at.z / WALL_STEP}`
     if (key !== this.trailNearKey) {
       this.trailNearKey = key
-      // At most TRAIL_NEAR_MAX: the first near (your own trail's first, then by hop id; trailsOf's order).
+      // At most TRAIL_NEAR_MAX: the first near (your own trail's first, then by hop id; trailsDrawn's order).
       const near: TrailFollower[] = []
       for (const f of this.trailAll) {
         if (near.length >= TRAIL_NEAR_MAX) break

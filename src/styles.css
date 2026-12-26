@@ -16440,6 +16440,52 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   .terrain-gravity:focus-visible { --border-w: 2px; --border-c: #fff; }
 }
 
+/* Mossweave has you (hud/MossVines.tsx): fine vines grow round the inside of the GRAVITY button's edge, a tendril each
+   way from the bottom left, in about 0.6 s, and stay while it has you; they pull back, quicker, when it lets go. Laid
+   over the button inside its own shape and under its word, so nothing moves. The tendril is one line drawn on
+   (pathLength 1); each leaf opens as the tendril reaches it (--at, 0 to 1 along it). */
+.mossvines { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+.mossvines--round { border-radius: 50%; overflow: hidden; }
+.mossvines svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; filter: none; }
+.mossvines__stem {
+  fill: none;
+  stroke: #1fd68a;
+  stroke-width: 1.15;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  transition: stroke-dashoffset 0.28s ease-in;
+}
+.mossvines__stem--lit { stroke: #c9ffe6; stroke-width: 0.45; opacity: 0.55; }
+.mossvines.is-on .mossvines__stem { stroke-dashoffset: 0; transition: stroke-dashoffset 0.6s cubic-bezier(0.3, 0.65, 0.25, 1); }
+.mossvines__leaf {
+  fill: #1fd68a;
+  transform: scale(0);
+  transform-box: fill-box;
+  transform-origin: 0% 50%;
+  transition: transform 0.14s ease-in;
+}
+.mossvines.is-on .mossvines__leaf { transform: scale(1); transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.3, 1) calc(var(--at, 0) * 0.5s); }
+/* The button's own word and picture stay over them. */
+.walkside .touchpad__key--down.has-vines > svg,
+.walkside .touchpad__key--down.has-vines > .touchpad__sub { position: relative; z-index: 1; }
+.walkside .touchpad__key--down.has-vines > .touchpad__keyhint { z-index: 1; }
+.terrain-gravity.has-vines { position: relative; }
+.terrain-gravity.has-vines > :not(.mossvines) { position: relative; z-index: 1; }
+/* While it has you the button itself goes a darker Mossweave green under the vines, its word white on it (owner,
+   2026-12-25: "the bg color of the gravity button should be darker green while caught"). It comes in with the vines
+   and goes back as they do; only colours change, so nothing moves. */
+.terrain-gravity.has-vines { transition: background-color 0.6s ease, color 0.6s ease; }
+.terrain-gravity.has-vines.is-caught { color: #fff; --fill: rgba(5, 52, 34, 0.95); }
+.walkside .touchpad__key--down.has-vines { transition: background-color 0.6s ease, color 0.6s ease; }
+/* Over the pad's own lit face, wherever the pad is (.app:has(.touchpad--terrain) ... .is-gravity:not(:active), further down). */
+.app.app .walkside .touchpad__key--down.has-vines.is-caught.is-gravity:not(:active) { color: #fff; background: rgba(5, 52, 34, 0.95); }
+@media (prefers-reduced-motion: reduce) {
+  .mossvines__stem, .mossvines.is-on .mossvines__stem, .mossvines__leaf, .mossvines.is-on .mossvines__leaf { transition: none; }
+  .terrain-gravity.has-vines, .walkside .touchpad__key--down.has-vines { transition: none; }
+}
+
 /* A block's picture: its tile, pixel for pixel, glowing kinds glowing. */
 .terrain-swatch {
   display: block;

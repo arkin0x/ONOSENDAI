@@ -314,17 +314,42 @@ export const trailHopsNow = (): HeldHops => source()
 
 export const isTrailId = (id: string): boolean => id === TRAIL_SEEN_ID || id.startsWith(`${TRAIL_SEEN_ID}:`)
 
+const NO_TRAILS: readonly TrailFollower[] = []
+/** The last list worked out per held set, with the day and reader it was for: a card and the following ask often. */
+const drawnMemo = new WeakMap<HeldHops, { day: number; k: KReader; list: readonly TrailFollower[] }>()
+
 /**
- * The follower one drawn here names (`${TRAIL_SEEN_ID}:<its leg's event id>`), worked out again from the hops this page
- * holds now (`held`): for ROUTE on the card of the one tapped (hud/SpriteModal.tsx). Never kept, shared or looked up
- * anywhere else; null when the page no longer holds its leg, or the id names none.
+ * The Stirrings drawn from what the page holds (`held`) at wall time `wallMs`: your own trail's first, if one follows
+ * it now, then those of other people's routes that stir that day; none whose crawl comes by where you loaded in or
+ * spawned. The scene draws these (lib/sprites/engine.ts), and a card's ROUTE asks the same (trailFollowerById).
  */
-export function trailFollowerById(id: string, held: HeldHops = trailHopsNow(), k: KReader = kAt): TrailFollower | null {
+export function trailsDrawn(held: HeldHops, wallMs: number, k: KReader = kAt): readonly TrailFollower[] {
+  const nowS = held.nowS ?? Math.floor(wallMs / 1000)
+  const day = trailDay(nowS)
+  const memo = drawnMemo.get(held)
+  if (memo && memo.day === day && memo.k === k) return memo.list
+  const all: TrailFollower[] = []
+  const own = held.own ? trailOwnFollowerOf(held.own, k) : null
+  if (own) all.push(own)
+  if (held.hops.length > 0) {
+    for (const f of trailFollowersOf(held.hops, { nowS, me: held.me }, k)) if (f.id !== own?.id) all.push(f)
+  }
+  const clear = held.clear ?? []
+  const kept = clear.length === 0 ? all : all.filter((f) => !clear.some((c) => trailByArrival(f, c.at, c.plane)))
+  const list = kept.length === 0 ? NO_TRAILS : kept
+  drawnMemo.set(held, { day, k, list })
+  return list
+}
+
+/**
+ * The Stirring one drawn here names (`${TRAIL_SEEN_ID}:<its leg's event id>`), found again among those drawn from the
+ * hops this page holds now (`held`, trailsDrawn): for ROUTE on the card of the one tapped (hud/SpriteModal.tsx). Never
+ * kept, shared or looked up anywhere else; null when it is no longer drawn (its leg dropped, or its route no longer
+ * stirs since the day turned), or the id names none.
+ */
+export function trailFollowerById(id: string, held: HeldHops = trailHopsNow(), k: KReader = kAt, wallMs: number = Date.now()): TrailFollower | null {
   if (!id.startsWith(`${TRAIL_SEEN_ID}:`)) return null
-  const hop = id.slice(TRAIL_SEEN_ID.length + 1)
-  if (held.own?.id === hop) return trailOwnFollowerOf(held.own, k)
-  const h = held.hops.find((x) => x.id === hop)
-  return h ? trailFollowerOf(h, k) : null
+  return trailsDrawn(held, wallMs, k).find((f) => f.id === id) ?? null
 }
 
 /** A follower's route for ROUTE: its run (the end of its leg it crawls along and back), as two points in sprite units from its leg's start. */

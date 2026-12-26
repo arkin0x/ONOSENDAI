@@ -275,13 +275,19 @@ for (const size of SIZES) {
       return most
     })
     const drawnStep = Math.max(...seenStep), drawnAt = seenStep.indexOf(drawnStep)
-    if (process.env.TRACE && drawnAt > 0) {
-      const r = rows[drawnAt], b4 = rows[drawnAt - 1]
-      for (let k = 0; k < r.drawn.length; k++) {
-        const a = r.drawn[k], b = b4.drawn[k]
-        if (!a || !b) { console.log(`${s} ${name} frame ${drawnAt} thing ${k} ${names[k]}: hidden`); continue }
-        const la = Math.hypot(...a), lb = Math.hypot(...b)
-        console.log(`${s} ${name} frame ${drawnAt} thing ${k} ${names[k]}: ${la < 8 || lb < 8 ? 'near' : deg(a.map((n) => n / la), b.map((n) => n / lb)).toFixed(1)} was ${b.join(',')} is ${a.join(',')}`)
+    // Named whenever the check below fails, not only when asked: a jump seen once on the runner and not again
+    // (2026-12-26, 1440, strafing, 9.58 at frame 19) had no name to go by. The frame before, the frame and the frame
+    // after, each thing with what it is, how far off it stands and how far it turned about the camera.
+    if ((process.env.TRACE || drawnStep >= 8) && drawnAt > 0) {
+      for (const i of [drawnAt - 1, drawnAt, drawnAt + 1]) {
+        if (i < 1 || i >= rows.length) continue
+        const r = rows[i], b4 = rows[i - 1]
+        for (let k = 0; k < r.drawn.length; k++) {
+          const a = r.drawn[k], b = b4.drawn[k]
+          if (!a || !b) { console.log(`${s} ${name} frame ${i} thing ${k} ${names[k]}: hidden`); continue }
+          const la = Math.hypot(...a), lb = Math.hypot(...b)
+          console.log(`${s} ${name} frame ${i} thing ${k} ${names[k]}: ${la < 8 || lb < 8 ? 'near' : deg(a.map((n) => n / la), b.map((n) => n / lb)).toFixed(2)} at ${la.toFixed(1)} off, was ${b.join(',')} is ${a.join(',')}`)
+        }
       }
     }
     const first = rows.findIndex((r) => r.held !== '' || r.turned)

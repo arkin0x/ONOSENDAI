@@ -7,16 +7,19 @@
  * LOCAL: a fresh key, every socket answered here, every other host blocked.
  *
  * Usage: start the dev server, then
- *   node scripts/well-surface-walk-shots.mjs [http://127.0.0.1:5173/] [out dir] [1440|390 ...]
+ *   node scripts/well-surface-walk-shots.mjs [http://127.0.0.1:5173/] [out dir] [1440|412|390 ...]
+ * WHEN=after draws only as it is. UP=8 sets the core's top that many gibsons under you (3 when left out) and
+ * adds a picture from there, before the walk begins.
  */
 import { chromium } from 'playwright'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 import { mkdirSync } from 'node:fs'
 const [, , URL = 'http://127.0.0.1:5173/', OUT = 'well-surface-walk-shots', ...WIDTHS] = process.argv
 const CORES = Number(process.env.CORES ?? 32)
+const UP = Number(process.env.UP ?? 3)
 mkdirSync(OUT, { recursive: true })
 for (const W of WIDTHS.length ? WIDTHS.map(Number) : [390, 1440]) for (const when of (process.env.WHEN ?? 'before,after').split(',')) {
-const size = W === 390 ? { w: 390, h: 844, touch: true } : { w: 1440, h: 900, touch: false }
+const size = W === 390 ? { w: 390, h: 844, touch: true } : W === 412 ? { w: 412, h: 915, touch: true } : { w: 1440, h: 900, touch: false }
 const browser = await chromium.launch({ args: ['--no-sandbox', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 let sent = 0
 try {
@@ -50,14 +53,14 @@ try {
   await page.evaluate(async () => (await import('/src/store/padMode.ts')).enterTerrainMode())
   await page.waitForTimeout(3000)
   // Another owner's well, its core's top two gibsons under your feet: into the store (what is drawn) and the field (what pulls).
-  console.log(W, when, 'well', JSON.stringify(await page.evaluate(async (cores) => {
+  console.log(W, when, 'well', JSON.stringify(await page.evaluate(async ([cores, up]) => {
     const { headNow } = await import('/src/store/useTerrain.ts')
     const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState()
     const { useGravityWells } = await import('/src/store/useGravityWells.ts')
     const { wellField } = await import('/src/store/wellHold.ts')
     const { placementKey } = await import('/src/lib/gravityWell/wellRules.ts')
     const h = headNow()
-    const well = { owner: 'f'.repeat(64), id: 'e'.repeat(64), at: { x: h.x, y: h.y - BigInt(cores + 3), z: h.z }, plane: cs.plane, cores, strength: '1', placed: 1, createdAt: 1, out: false }
+    const well = { owner: 'f'.repeat(64), id: 'e'.repeat(64), at: { x: h.x, y: h.y - BigInt(cores + up), z: h.z }, plane: cs.plane, cores, strength: '1', placed: 1, createdAt: 1, out: false }
     const set = () => {
       wellField.set([{ key: `${placementKey(well)}|1`, at: well.at, plane: well.plane, cores, strength: 1, instant: true }], performance.now())
       useGravityWells.setState((s) => ({ owners: [{ owner: well.owner, wells: [well] }], version: s.version + 1 }))
@@ -65,8 +68,17 @@ try {
     set()
     // The store's own reads may clear it: kept as set while the pictures are taken.
     window.__keepWell = setInterval(() => { if (useGravityWells.getState().owners[0]?.owner !== well.owner) set() }, 500)
-    return { cores, below: cores + 3, plane: cs.plane }
-  }, CORES)))
+    return { cores, below: cores + up, plane: cs.plane }
+  }, [CORES, UP])))
+  if (process.env.UP) {
+    // From above, looking down at it: WALK without gravity keeps your height.
+    await page.evaluate(async (px) => { const w = (await import('/src/store/useWalk.ts')).useWalk; w.getState().setGravity(false); w.getState().enter(); (await import('/src/lib/walkLook.ts')).walkLookBy(0, px) }, Math.round(size.w * 55 / 360))
+    await page.waitForTimeout(7000)
+    await page.screenshot({ timeout: 120000, path: `${OUT}/${size.w}-${when}-above.png` })
+    console.log(W, when, 'above', UP)
+    await page.evaluate(async (px) => { (await import('/src/lib/walkLook.ts')).walkLookBy(0, -px) }, Math.round(size.w * 55 / 360))
+    await page.waitForTimeout(1500)
+  }
   await page.evaluate(async () => { const w = (await import('/src/store/useWalk.ts')).useWalk; w.getState().setGravity(true); w.getState().enter() })
   await page.waitForTimeout(12000)
   const where = () => page.evaluate(async () => {

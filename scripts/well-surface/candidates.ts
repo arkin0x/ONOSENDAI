@@ -162,7 +162,7 @@ void wellSurface(vec3 p, vec3 n, float rc, float dist, float px, vec3 V, out flo
 }`
 
 /**
- * B: inlays. Pointed grains and slim needle stars set into the metal a little under a gibson apart, each turned its
+ * B: inlays (what ships; the roses it first had are `roses` below, the panels' seams took their place). Pointed grains and slim needle stars set into the metal a little under a gibson apart, each turned its
  * own way and catching the light as the eye passes, a few of them cyan or violet; and every dozen gibsons or so a
  * larger engraved rose.
  */
@@ -235,25 +235,148 @@ void wellSurface(vec3 p, vec3 n, float rc, float dist, float px, vec3 V, out flo
  * `reach` marks the pixels that are in reach of one, to count them.
  */
 const must = (from: string, to: string): string => { if (from === to) throw new Error('candidates.ts: the surface has changed under a measuring look'); return to }
-const untested = (surface: string): string => {
+/** What names the far marks of a surface (the panels of the pick, the roses before them), and the tests that skip their work. */
+interface Far { name: string; call: string; tests: RegExp[]; between: string }
+const PANELS: Far = { name: 'wsPanels', call: 'if (panels > 0.0) wsPanels(', between: '  shade = (dE + e + eB + ku.x + (slant ? 1.0 : 0.0)) * 0.00001;\n}\n',
+  tests: [/  if \(min\(min\(dE, o\.x \* across\.x \+ o\.y \* across\.y - [0-9.]+\), min\(abs\(e\) \* \(slant \? k \* [0-9.]+ : ku\.x\), eB \* ku\.y\)\) > [0-9.]+ \+ aa\) return;\n/] }
+const ROSE: Far = { name: 'wsRose', call: 'if (rose > 0.0) wsRose(', between: '  shade = r2 * 0.00001;\n}\n', tests: [/  if \(r2 > \(1\.5 \+ aa\) \* \(1\.5 \+ aa\)\) return;\n/] }
+const untested = (surface: string, far: Far): string => {
   let t = surface
   t = must(t, t.replace(/  if \(dist >= [0-9.]+ \|\| px >= 0\.5\) return;\n/, ''))
-  t = must(t, t.replace('if (rose > 0.0) wsRose(', 'wsRose('))
+  t = must(t, t.replace(far.call, `${far.name}(`))
   t = must(t, t.replace(/if \(dist < [0-9.]+ && px < [0-9.]+ && clear > 0\.0\) \{/, '{'))
   return t
 }
-const ROSE_TEST = /  if \(r2 > \(1\.5 \+ aa\) \* \(1\.5 \+ aa\)\) return;\n/
 const MARK_TEST = /  if \(h2\.z > ([0-9.]+) \|\| aa >= L \|\| max\(abs\(q\.x\), abs\(q\.y\)\) > L \* 1\.06 \+ aa\) return;\n/
-export const NO_TESTS = must(WELL_SURFACE, untested(WELL_SURFACE).replace(ROSE_TEST, '').replace(MARK_TEST, '')
-  .replace('float on = 1.0 - smoothstep(0.35, 1.0, aa * iL);', 'float on = (1.0 - smoothstep(0.35, 1.0, aa * iL)) * step(h2.z, 0.85);'))
-export const BETWEEN = untested(WELL_SURFACE)
-  .replace(/  if \(r2 > [\s\S]*?\n\}\n/, '  shade = r2 * 0.00001;\n}\n')
-  .replace(/  if \(h2\.z > [\s\S]*?\n\}\nvoid wsRose/, '  cov = (h2.z + L + q.x + q.y) * 0.00001;\n}\nvoid wsRose')
-export const REACH = WELL_SURFACE
-  .replace(/(  if \(r2 > [^\n]*\n)[\s\S]*?\n\}\n/, '$1  light = vec3(1.0);\n}\n')
-  .replace(/(  if \(h2\.z > [^\n]*\n)[\s\S]*?\n\}\nvoid wsRose/, '$1  cov = 1.0; tint = vec3(2.0);\n}\nvoid wsRose')
-  .replace(/  shade = 0\.0;\n  light = vec3\(0\.0\);\n  if \(dist >= [0-9.]+ \|\| px >= 0\.5\) return;/, (m) => m.replace('shade = 0.0;', 'shade = 0.3;'))
-  .replace('shade = max(shade, (seat * 0.55 + cov * 0.88) * seen);', 'shade = max(shade, 0.3);')
-for (const [name, look] of [['between', BETWEEN], ['reach', REACH]] as const) if (look.includes('wsStar4(q') || look.includes('vec3 stone')) throw new Error(`candidates.ts: ${name} still draws the marks`)
+/** From a far mark's first test to the end of its function. */
+const rest = (far: Far, keep: boolean): RegExp => new RegExp(`${keep ? '(' : ''}${far.tests[0].source.replace(/\\n$/, keep ? '\\n)' : '')}[\\s\\S]*?\\n\\}\\n`)
+const noTests = (surface: string, far: Far): string => {
+  let t = untested(surface, far)
+  for (const test of far.tests) t = must(t, t.replace(test, ''))
+  t = must(t, t.replace(MARK_TEST, ''))
+  return must(t, t.replace('float on = 1.0 - smoothstep(0.35, 1.0, aa * iL);', 'float on = (1.0 - smoothstep(0.35, 1.0, aa * iL)) * step(h2.z, 0.85);'))
+}
+const between = (surface: string, far: Far): string => {
+  let t = untested(surface, far)
+  t = must(t, t.replace(rest(far, false), far.between))
+  return must(t, t.replace(new RegExp(`  if \\(h2\\.z > [\\s\\S]*?\\n\\}\\nvoid ${far.name}`), `  cov = (h2.z + L + q.x + q.y) * 0.00001;\n}\nvoid ${far.name}`))
+}
+const reach = (surface: string, far: Far): string => {
+  let t = must(surface, surface.replace(rest(far, true), '$1  light = vec3(1.0);\n}\n'))
+  t = must(t, t.replace(new RegExp(`(  if \\(h2\\.z > [^\\n]*\\n)[\\s\\S]*?\\n\\}\\nvoid ${far.name}`), `$1  cov = 1.0; tint = vec3(2.0);\n}\nvoid ${far.name}`))
+  t = must(t, t.replace(/  shade = 0\.0;\n  light = vec3\(0\.0\);\n  if \(dist >= [0-9.]+ \|\| px >= 0\.5\) return;/, (m) => m.replace('shade = 0.0;', 'shade = 0.3;')))
+  return must(t, t.replace('shade = max(shade, (seat * 0.55 + cov * 0.88) * seen);', 'shade = max(shade, 0.3);'))
+}
 
-export const CANDIDATES: Record<string, string> = { none: NONE, arcs: ARCS, inlays: INLAYS, brushed: BRUSHED, 'inlays-first': INLAYS_FIRST, 'no-tests': NO_TESTS, between: BETWEEN, reach: REACH }
+/**
+ * The surface as it shipped before the panels (2.44.0), word for word: grains and stars, and an engraved rose to each
+ * cell of 13 gibsons in place of the panels' seams. Kept to set beside the panels and to measure their cost against.
+ */
+export const ROSES = `
+
+vec3 wsHash3(vec3 p) {
+  p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+  p += dot(p, p.yxz + 33.33);
+  return fract((p.xxy + p.yxx) * p.zyx);
+}
+vec2 wsFlat(vec2 d, float count, vec3 met) {
+  return (met.z / count) * vec2(met.x * d.x + met.y * d.y, d.y);
+}
+// A needle star of four equal points, long half arm 1: below 0 inside (times k, which makes it a distance).
+float wsStar4(vec2 q, float invSlim, float k) {
+  vec2 r = abs(q);
+  return (max(r.x, r.y) + min(r.x, r.y) * invSlim - 1.0) * k;
+}
+void wsMarks(vec2 g01, float seed, vec3 met, float count, float aa, float ia, vec3 V, out float cov, out float seat, out vec3 tint) {
+  vec2 g = g01 * count;
+  vec2 ci = clamp(floor(g), 0.0, count - 1.0);
+  vec3 h1 = wsHash3(vec3(ci, seed + 13.0 + count * 0.37));
+  vec3 h2 = fract(h1.yzx * vec3(47.31, 61.73, 53.97) + 0.123);
+  float big = step(0.84, h2.x);
+  float size = fract(h2.x * 31.0);
+  // Its long half arm, gibsons: a grain's or a star's, from its least to its most by the cell's own number.
+  float L = 0.045 + 0.055 * size + big * (0.065 + -0.01 * size);
+  cov = 0.0;
+  seat = 0.0;
+  tint = vec3(0.0);
+  vec2 q = wsFlat(g - ci - 0.5 - (h1.xy - 0.5) * (0.45 + -0.3 * big), count, met);
+  // Most pixels are nowhere near their cell's mark, or their cell has none, or the mark is under a pixel: nothing more is worked out for them.
+  if (h2.z > 0.85 || aa >= L || max(abs(q.x), abs(q.y)) > L * 1.06 + aa) return;
+  // Turned its own way: a point of the square |x| + |y| = 1 made a unit way (its length is never under 0.7).
+  float ta = h2.y * 2.0 - 1.0;
+  vec2 t = vec2(ta, 1.0 - abs(ta));
+  t *= inversesqrt(max(dot(t, t), 0.25));
+  float iL = 1.0 / L;
+  vec2 r = abs(vec2(t.x * q.x + t.y * q.y, t.x * q.y - t.y * q.x)) * iL;
+  // Two pointed lozenges crossed, a grain's or a star's slimness: what is below 0 is inside.
+  vec4 sh = vec4(4.16667, 5.20833, 0.23337, 0.17309) + big * vec4(4.92424, 6.1553, -0.12403, -0.08715);
+  float sd = min((r.x + r.y * sh.x - 1.0) * sh.z, (r.y * 2.5 + r.x * sh.y - 1.0) * sh.w) * L;
+  // Gone as a pixel nears the mark's own size: the grains first.
+  float on = 1.0 - smoothstep(0.35, 1.0, aa * iL);
+  float inner = clamp(0.5 - sd * ia, 0.0, 1.0);
+  cov = inner * on;
+  seat = (clamp(0.5 - (sd - L * 0.06) * ia, 0.0, 1.0) - inner) * on;
+  // Each catches the light from its own side: brighter and dimmer as the way to the eye swings past it.
+  float tw = abs(fract(dot(V, h1 - 0.5) * 1.5 + h2.z * 7.0) * 2.0 - 1.0);
+  vec3 stone = h1.z < 0.07 ? vec3(0.5, 0.82, 0.9) : h1.z < 0.12 ? vec3(0.7, 0.6, 0.93) : vec3(0.84, 0.87, 0.92);
+  tint = stone * (0.42 + 0.58 * tw * tw);
+}
+void wsRose(vec2 g01, float seed, vec3 met, float count, float amount, float px, float aa, float ia, out float shade, out vec3 light, out float clear) {
+  vec2 g = g01 * count;
+  vec2 ci = clamp(floor(g), 0.0, count - 1.0);
+  vec2 off = (fract(ci * vec2(0.7548777, 0.5698403) + ci.yx * vec2(0.3819660, 0.2360680) + seed * vec2(0.4142136, 0.7320508) + count * 0.37) - 0.5) * 0.4;
+  shade = 0.0;
+  light = vec3(0.0);
+  clear = 1.0;
+  vec2 q = wsFlat(g - ci - 0.5 - off, count, met);
+  float r2 = dot(q, q);
+  if (r2 > (1.5 + aa) * (1.5 + aa)) return;
+  float r = r2 * inversesqrt(max(r2, 1e-8));
+  // Eight points: four long (ROSE_REACH) and, between them, four of 0.6.
+  float star = min(wsStar4(q * 0.86957, 8.33333, 0.13702),
+    wsStar4(vec2(q.x + q.y, q.y - q.x) * 1.17851, 5.0, 0.11767));
+  float outside = clamp(star * ia + 0.5, 0.0, 1.0);
+  float rings = min(abs(r - 0.78), abs(r - 0.85));
+  // The rose's outline, a smaller one inside it, and the two rings where they are not behind the rose.
+  float d = min(min(abs(star), abs(star + 0.05)), mix(1000.0, rings, outside));
+  float cov = clamp((0.009 - d) * ia + 0.5, 0.0, 1.0) * min(1.0, 0.018 * ia);
+  float fine = (1.0 - smoothstep(0.03, 0.12, px)) * amount;
+  float broad = (1.0 - smoothstep(0.2, 0.5, px)) * amount;
+  float gem = clamp((0.06 - r) * ia + 0.5, 0.0, 1.0);
+  shade = cov * fine * 0.55;
+  light = vec3(0.025, 0.028, 0.035) * ((1.0 - outside) * broad * (1.0 - cov)) + vec3(0.25, 0.6, 0.7) * (gem * fine);
+  clear = smoothstep(1.25, 1.5, r);
+}
+void wellSurface(vec3 p, vec3 n, float rc, float dist, float px, vec3 V, out float shade, out vec3 light) {
+  shade = 0.0;
+  light = vec3(0.0);
+  if (dist >= 42.0 || px >= 0.5) return;
+  // The lattice the mesh carries: the face's number is whole, and a count is never under 1.
+  vec2 g01 = clamp(vLattice.xy, -1.0, 1.0) * 0.5 + 0.5;
+  float seed = floor(vLattice.z + 0.5);
+  vec3 met = vec3(vMeasure.xy, vMeasure.z * uLattice.x);
+  float aa = max(px, 1e-5);
+  float ia = 1.0 / aa;
+  float clear = 1.0;
+  float rose = clamp(uLattice.w, 0.0, 1.0) * (1.0 - smoothstep(18.0, 42.0, dist));
+  if (rose > 0.0) wsRose(g01, seed, met, max(uLattice.z, 1.0), rose, px, aa, ia, shade, light, clear);
+  if (dist < 22.0 && px < 0.155 && clear > 0.0) {
+    float cov; float seat; vec3 tint;
+    wsMarks(g01, seed, met, max(uLattice.y, 1.0), aa, ia, V, cov, seat, tint);
+    float seen = (1.0 - smoothstep(9.0, 22.0, dist)) * clear;
+    // Set in, not laid on: under a mark the silver itself gives way to it, so it shows on bright metal as on dark.
+    shade = max(shade, (seat * 0.55 + cov * 0.88) * seen);
+    light += tint * (cov * seen * 0.88);
+  }
+}`
+
+export const NO_TESTS = noTests(WELL_SURFACE, PANELS)
+export const BETWEEN = between(WELL_SURFACE, PANELS)
+export const REACH = reach(WELL_SURFACE, PANELS)
+const measuring: Record<string, string> = {
+  'no-tests': NO_TESTS, between: BETWEEN, reach: REACH,
+  'roses-no-tests': noTests(ROSES, ROSE), 'roses-between': between(ROSES, ROSE), 'roses-reach': reach(ROSES, ROSE),
+}
+for (const name of ['between', 'reach', 'roses-between', 'roses-reach']) if (measuring[name].includes('vec3 stone') || measuring[name].includes('float gem')) throw new Error(`candidates.ts: ${name} still draws the marks`)
+
+export const CANDIDATES: Record<string, string> = { roses: ROSES, none: NONE, arcs: ARCS, inlays: INLAYS, brushed: BRUSHED, 'inlays-first': INLAYS_FIRST, ...measuring }

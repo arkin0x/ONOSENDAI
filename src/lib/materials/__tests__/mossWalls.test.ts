@@ -4,7 +4,7 @@
  * wall, a half turn about the way you face for a ceiling, nothing when it is
  * up already, back again exactly, and always a view the compass can reach.
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Quaternion, Vector3 } from 'three'
 import { canonicalQuaternion, rotateView, viewAxes, type AxisDirection } from '../../space'
 import { viewDown } from '../../walkDown'
@@ -36,6 +36,28 @@ describe('the switch: on for everyone (the owner, 2026-12-26: "ship it")', () =>
     expect(mossWallsSwitch('?mosswalls=1', s)).toBe(true)
     expect(mossWallsSwitch('', s)).toBe(true)
     expect(s.m.size).toBe(0)
+  })
+})
+
+describe('the switch on a device whose storage cannot be read', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.resetModules() })
+
+  it('storage that throws leaves Mossweave walls on, as for everyone', async () => {
+    vi.stubGlobal('document', {})
+    vi.stubGlobal('location', { search: '' })
+    vi.stubGlobal('localStorage', { getItem: () => { throw new Error('blocked') }, setItem: () => { throw new Error('blocked') }, removeItem: () => { throw new Error('blocked') } })
+    vi.resetModules()
+    const fresh = await import('../mossWalls')
+    expect(fresh.mossWallsOn()).toBe(true)
+  })
+
+  it('the same page with storage that says off is off: the check above reads the storage, not a default', async () => {
+    vi.stubGlobal('document', {})
+    vi.stubGlobal('location', { search: '' })
+    vi.stubGlobal('localStorage', { getItem: () => '0', setItem: () => undefined, removeItem: () => undefined })
+    vi.resetModules()
+    const fresh = await import('../mossWalls')
+    expect(fresh.mossWallsOn()).toBe(false)
   })
 })
 

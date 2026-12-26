@@ -90,6 +90,8 @@ import { spriteTakesPress } from './sprites/spriteTap'
 import { spritePressTook } from './sprites/spritePress'
 import { SmashFx } from './SmashFx'
 import { QuarryFx } from './QuarryFx'
+import { LooseFx } from './LooseFx'
+import { HammerPickup } from './HammerPickup'
 import { SwarmFx } from './SwarmFx'
 import { SmashKick } from './SmashKick'
 import { LaunchKick } from './LaunchKick'
@@ -201,6 +203,12 @@ interface ChunkLight { tex: Data3DTexture; mats: ChunkMaterials }
 
 /** Past this zoom a chunk (32 gibsons) is a few pixels at most: not drawn. */
 export const MAX_SCALE = 6
+
+/**
+ * Each drawn chunk's light, its stored bytes (lib/terrain/light.ts), for what is drawn over the blocks and must look lit
+ * as they are (scene/LooseFx.tsx). None for a chunk drawn in full light (Block shading off, or not worked out yet).
+ */
+export const chunkLights = new WeakMap<object, Uint8Array>()
 
 /**
  * What the cursor points at now, for the HUD and the buttons (MINE and PLACE
@@ -437,6 +445,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     if (!l) return
     l.tex.dispose(); l.mats.dispose()
     lights.current.delete(slot)
+    chunkLights.delete(slot)
   }
   /**
    * A chunk's materials with no light of its own (full light: Block shading
@@ -859,6 +868,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         const had = lights.current.get(slot)
         if (had) {
           ;(had.tex.image.data as Uint8Array).set(bytes)
+          chunkLights.set(slot, had.tex.image.data as Uint8Array)
           had.tex.needsUpdate = true
           reveal(slot)
           return
@@ -866,6 +876,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         const tex = lightTexture(bytes)
         const mats = made.forChunk(tex, slot.off, appearFor(slot))
         lights.current.set(slot, { tex, mats })
+        chunkLights.set(slot, bytes)
         for (const m of meshes.current.get(slot) ?? []) m.material = dressed(m, mats)
         dropPlain(slot)
         reveal(slot)
@@ -1289,7 +1300,7 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     <group ref={frame} name="terrain-marks" visible={false} matrixAutoUpdate={false}>
       {/* The targeted block: a thin plain outline that never blooms (owner, 2026-11-24: "get rid of the block preview glow"). */}
       <lineSegments ref={outline} geometry={CURSOR_EDGES} renderOrder={5} material={outlineMaterial} />
-      {/* What a smash there would take, pulsing (SmashPreview.tsx): the Compiler in hand, or any hand while SMASH is held. */}
+      {/* What a smash there would take, pulsing (SmashPreview.tsx): the Compiler in hand, or the Hammer while SMASH is held. */}
       <SmashPreview />
       {/* The ghost at arm's length: the block in hand, see through, where PLACE puts it in open air. */}
       <group ref={ghostGroup} visible={false}>
@@ -1343,6 +1354,9 @@ export function TerrainLayer({ axes }: { axes: ViewAxes }): JSX.Element {
       <StarredChunkMarks axes={axes} />
       <SmashFx axes={axes} />
       <QuarryFx axes={axes} />
+      {/* A placed block stuck, or struck loose and flying into you; and the Hammer where it fell out (owner, 2026-12-26). */}
+      <LooseFx axes={axes} />
+      <HammerPickup axes={axes} />
       <SwarmFx axes={axes} />
       <SmashKick />
       <LaunchKick />

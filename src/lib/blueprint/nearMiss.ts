@@ -198,7 +198,7 @@ export const CAUSE_WORDS: Readonly<Record<MissCause, string>> = {
   turned: 'TURNED',
   ground: 'NOT AIR GAPPED',
   block: 'NOT AIR GAPPED',
-  big: 'TOO BIG FOR A BARE HAND',
+  big: 'TOO BIG FOR THE HAMMER',
 }
 
 /** A near miss's label by the cross, in the warning red: "WRONG BLOCK", "2 WRONG BLOCKS", "MISSING A BLOCK". */
@@ -210,8 +210,8 @@ export function missLabel(m: NearMiss): string {
 }
 
 
-/** The line after a bare-handed smash of a build too big for it. */
-export const TOO_BIG_LINE = 'Too big for bare hands: 3x3x3 at most. The Compiler takes 16x16x16.'
+/** The line after a Hammer smash of a build too big for it (the Hammer reaches what a bare hand did: lib/blueprint/smash.ts). */
+export const TOO_BIG_LINE = 'Too big for the Hammer: 3x3x3 at most. The Compiler takes 16x16x16.'
 
 /** The most sorts of wrong block named one by one. */
 const WRONG_LISTED = 3
@@ -302,7 +302,7 @@ function list(words: readonly string[], last = 'and'): string {
 export function confirmWords(count: number, rare: readonly string[], miss: NearMiss | null, compiled = false, tooBig = false): string {
   const blocks = `${count} block${count === 1 ? '' : 's'}`
   const incl = rare.length ? `, including placed ${list(rare)}` : ''
-  if (!miss) return `Won't compile${tooBig ? ': too big for bare hands, 3x3x3 at most' : ''}. Breaks ${blocks}${incl}.`
+  if (!miss) return `Won't compile${tooBig ? ': too big for the Hammer, 3x3x3 at most' : ''}. Breaks ${blocks}${incl}.`
   const outcome = compiled ? `Won't make ${wouldMake(miss)}` : "Won't compile"
   return `${missWords(outcome, miss)} Breaks ${blocks}${incl}.`
 }

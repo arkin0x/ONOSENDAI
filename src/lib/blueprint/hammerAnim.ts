@@ -324,3 +324,76 @@ export function nextClock(prev: HammerClock, hold: { since: number | null; ms: n
     cancelFrom: letGo ? Math.min(prev.ms, Math.max(0, now - (prev.since as number))) : prev.cancelFrom,
   }
 }
+
+/*
+ * ---- The quick hit (owner, 2026-12-26). ----
+ * With the Hammer or the Compiler in hand, a touch or Q on a placed block is one quick hit that loosens it: the tool
+ * comes up, strikes the block at the cross and goes back to the corner. It swings from one of a few angles, never the
+ * same one twice running, so repeated hits never look the same. A hit started while another is still moving begins
+ * from wherever the tool is, so nothing snaps. With reduced motion it only dips in the corner.
+ */
+
+/** The whole hit, from the press back to the corner. */
+export const HIT_MS = 440
+/** The tool comes up for this long, then strikes. */
+export const HIT_RAISE_MS = 140
+/** When the head meets the block: the clang, and the block coming loose. */
+export const HIT_IMPACT_MS = 220
+
+/** One swing: where the tool is drawn back to, and where it lands on the block. */
+export interface HitSwing { name: string; raise: HammerPose; strike: HammerPose }
+
+const HIT_STRIKE: HammerPose = { ...POSE_IDLE, x: 0.04, wide: 0, y: -0.5, depth: 3.3, pitch: 52 * DEG, yaw: -78 * DEG, roll: -4 * DEG }
+
+/** The swings, each from its own angle. */
+export const HIT_SWINGS: readonly HitSwing[] = [
+  { name: 'overhead', raise: { ...HIT_STRIKE, x: 0.08, y: 0.25, depth: 3.0, pitch: -35 * DEG, yaw: -85 * DEG, roll: -8 * DEG }, strike: HIT_STRIKE },
+  { name: 'from the right', raise: { ...HIT_STRIKE, x: 0.75, y: -0.1, depth: 3.2, pitch: 20 * DEG, yaw: -20 * DEG, roll: -92 * DEG }, strike: { ...HIT_STRIKE, x: -0.02, pitch: 40 * DEG, roll: 8 * DEG } },
+  { name: 'from the left', raise: { ...HIT_STRIKE, x: -0.6, y: 0.05, depth: 3.2, pitch: 15 * DEG, yaw: -140 * DEG, roll: 70 * DEG }, strike: { ...HIT_STRIKE, x: 0.06, pitch: 44 * DEG, roll: -14 * DEG } },
+  { name: 'rising', raise: { ...HIT_STRIKE, x: 0.5, y: -0.85, depth: 3.0, pitch: 72 * DEG, yaw: -50 * DEG, roll: -60 * DEG }, strike: { ...HIT_STRIKE, y: -0.42, pitch: 60 * DEG, roll: 10 * DEG } },
+]
+
+/** Reduced motion's hit: a small lift and dip in the corner. */
+const CALM_RAISE: HammerPose = { ...POSE_IDLE, pitch: POSE_IDLE.pitch - 6 * DEG }
+const CALM_STRIKE: HammerPose = { ...POSE_IDLE, y: POSE_IDLE.y - 0.04, pitch: POSE_IDLE.pitch + 14 * DEG }
+
+/** The hit's clock: when it began, its swing, and the pose it began from (null: the corner). */
+export interface HitClock { at: number | null; variant: number; from: HammerPose | null }
+
+export const IDLE_HIT: HitClock = { at: null, variant: -1, from: null }
+
+/** The next swing: any but `last`, by `r` (0 to 1). */
+export function nextHitVariant(last: number, r: number = Math.random()): number {
+  const choices = HIT_SWINGS.map((_, i) => i).filter((i) => i !== last)
+  return choices[Math.min(choices.length - 1, Math.max(0, Math.floor(r * choices.length)))]
+}
+
+/** Whether a hit is still moving at `now`. */
+export function hitBusy(now: number, c: HitClock): boolean {
+  return c.at !== null && now >= c.at && now - c.at < HIT_MS
+}
+
+/** A new hit at `now`: a swing other than the last, from where the last one has the tool, if it is still moving. */
+export function nextHit(prev: HitClock | null, now: number, r: number = Math.random(), calm = false): HitClock {
+  const from = prev && hitBusy(now, prev) ? hitPose(now, prev, calm, newPose()) : null
+  return { at: now, variant: nextHitVariant(prev ? prev.variant : -1, r), from }
+}
+
+/** The pose at `now` of the hit `c`, written into `out`; the corner before it begins and after it ends. */
+export function hitPose(now: number, c: HitClock, calm: boolean, out: HammerPose = newPose()): HammerPose {
+  if (c.at === null) return mixPose(POSE_IDLE, POSE_IDLE, 0, out)
+  const e = now - c.at
+  if (e <= 0) return mixPose(c.from ?? POSE_IDLE, c.from ?? POSE_IDLE, 0, out)
+  if (e >= HIT_MS) return mixPose(POSE_IDLE, POSE_IDLE, 0, out)
+  const swing = HIT_SWINGS[Math.max(0, Math.min(HIT_SWINGS.length - 1, c.variant))]
+  const raise = calm ? CALM_RAISE : swing.raise
+  const strike = calm ? CALM_STRIKE : swing.strike
+  if (e < HIT_RAISE_MS) mixPose(c.from ?? POSE_IDLE, raise, easeOutCubic(e / HIT_RAISE_MS), out)
+  else if (e < HIT_IMPACT_MS) { const k = (e - HIT_RAISE_MS) / (HIT_IMPACT_MS - HIT_RAISE_MS); mixPose(raise, strike, k * k, out) }
+  else mixPose(strike, POSE_IDLE, easeInOutCubic((e - HIT_IMPACT_MS) / (HIT_MS - HIT_IMPACT_MS)), out)
+  // Nothing glows but a short flash where the head lands.
+  out.charge = 0; out.sparks = 0; out.tremble = 0; out.trail = 0; out.camPitch = 0; out.camRoll = 0; out.shake = 0
+  const after = e - HIT_IMPACT_MS
+  out.flash = after >= 0 && after < 90 ? (calm ? 0.2 : 0.45) * (1 - after / 90) : 0
+  return out
+}

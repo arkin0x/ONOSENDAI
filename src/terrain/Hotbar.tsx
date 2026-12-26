@@ -29,7 +29,7 @@ import { create } from 'zustand'
 import { ArrowLeftRight, Eraser, LogOut } from 'lucide-react'
 import { useTerrain } from '../store/useTerrain'
 import { QUARRY_NAME, QUARRY_PLUS_NAME } from '../lib/blueprint/gameCard'
-import { QUARRY_PLUS_ID, aurorasHeld, chargesOf, isAurora, isCompiler, isPod, isQuarry, isShip, missilesHeld, shipsHeld, voidsirensHeld } from '../lib/terrain/terrainDb'
+import { QUARRY_PLUS_ID, aurorasHeld, chargesOf, isAurora, isCompiler, isHammer, isPod, isQuarry, isShip, missilesHeld, shipsHeld, voidsirensHeld } from '../lib/terrain/terrainDb'
 import { shipByItem } from '../lib/ships/shipDef'
 import { toggleShip, useShip } from '../store/useShip'
 import { playVoidsiren } from '../store/useVoidsiren'
@@ -177,6 +177,7 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
   // A ship's slot says what its tap does: get out while you sit in it, get in otherwise (where the tap works at all).
   const label = ship ? (seated ? `Get out of ${ship.name}, slot ${i + 1}` : `${offInView ? '' : 'Get in '}${ship.name}${fleet > 1 ? `, ${fleet} of them` : ''}, slot ${i + 1}`)
     : isCompiler(id) ? `The Compiler, slot ${i + 1}`
+    : isHammer(id) ? `The Hammer, slot ${i + 1}`
     : isQuarry(id) ? `${charges}, ${left} left, slot ${i + 1}`
     : isPod(id) ? `The Swarm Pod, ${left} missiles, slot ${i + 1}`
     : aurora ? `The Aurora, ${left} free, slot ${i + 1}`
@@ -185,9 +186,10 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
       : id ? `${blockName(id)}, ${n} carried, slot ${i + 1}`
         : thing ? `${thing.name}, slot ${i + 1}` : `Empty slot ${i + 1}: open the bag to equip something`
   const title = ship && !offInView ? `${ship.name}: ${seated ? 'tap to get out' : 'tap to get in'} (${i + 1}). Hold for EMPTY SLOT or MOVE`
-    : offInView && tool ? `${ship ? ship.name : isCompiler(id) ? 'The Compiler' : isPod(id) ? 'The Swarm Pod' : aurora ? 'The Aurora' : isVoidsiren(id) ? VOIDSIREN_NAME : flareBlock !== null ? flareName : charges}: works in MAIN, VIEW takes you back there (${i + 1})`
+    : offInView && tool ? `${ship ? ship.name : isCompiler(id) ? 'The Compiler' : isHammer(id) ? 'The Hammer' : isPod(id) ? 'The Swarm Pod' : aurora ? 'The Aurora' : isVoidsiren(id) ? VOIDSIREN_NAME : flareBlock !== null ? flareName : charges}: works in MAIN, VIEW takes you back there (${i + 1})`
     : flareBlock !== null ? `${flareName} (${i + 1}). Hold for EMPTY SLOT or MOVE`
     : isCompiler(id) ? `The Compiler: hold SMASH (${i + 1}). Hold for EMPTY SLOT or MOVE`
+    : isHammer(id) ? `The Hammer: hold SMASH (${i + 1}). Hold for EMPTY SLOT or MOVE`
     : isPod(id) ? `The Swarm Pod: ${left} missiles (${i + 1}). Hold for EMPTY SLOT or MOVE`
     : aurora ? `The Aurora: ${left} free (${i + 1}). Hold for EMPTY SLOT or MOVE`
     : isVoidsiren(id) ? `${VOIDSIREN_NAME}: play it with E (${i + 1}). Hold for EMPTY SLOT or MOVE`

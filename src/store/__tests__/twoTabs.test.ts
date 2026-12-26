@@ -48,6 +48,9 @@ const h = vi.hoisted(() => {
   }
 })
 
+// Taking a placed block is the subject elsewhere (store/__tests__/hammerTake.test.ts): here every block is taken as
+// ground is, as before the Hammer (owner, 2026-12-26).
+vi.mock('../../lib/hammer/hammerRules', async (orig) => ({ ...(await orig<typeof import('../../lib/hammer/hammerRules')>()), takeRule: () => 'take' }))
 vi.mock('../../lib/relay', async (orig) => {
   const real = await orig<typeof import('../../lib/relay')>()
   const url = real.CYBERSPACE_RELAY

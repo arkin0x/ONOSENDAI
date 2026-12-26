@@ -10,8 +10,8 @@ import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nos
 import { matchFilter } from 'nostr-tools/filter'
 import { v2 as nip44 } from 'nostr-tools/nip44'
 import { bytesToHex, hexToBytes, type NostrEvent } from '../../lib/events'
-import { CHARGE, COMPILER, INVENTORY_D, INVENTORY_KIND, decodeRecord, encodeRecord, newRecordKey, openRecord, recordContent, recordTemplate, sealRecord, totalsOf, type InventoryRecord } from '../../lib/inventoryRecord'
-import { carriedInto, emptyInventory, withCharges, withCompiler, withOwnVoidsiren, type Inventory } from '../../lib/terrain/terrainDb'
+import { CHARGE, COMPILER, HAMMER, INVENTORY_D, INVENTORY_KIND, decodeRecord, encodeRecord, newRecordKey, openRecord, recordContent, recordTemplate, sealRecord, totalsOf, type InventoryRecord } from '../../lib/inventoryRecord'
+import { carriedInto, emptyInventory, withCharges, withCompiler, withHammer, withOwnVoidsiren, type Inventory } from '../../lib/terrain/terrainDb'
 import {
   OWN_FLOOR_MS, QUIET_MS, READ_FLOOR_MS, WRITE_EVERY_MS, inventoryRecordFor, inventorySyncLine, isDirty, loadedInventory, localFor, noteInventory, nudgeInventory,
   inventorySettled, onInventoryMerged, resetInventorySync, setInventoryDeps, syncInventory, syncedInventory, useInventorySync, type InventoryDeps,
@@ -707,6 +707,20 @@ describe('the sync record lost (review of #972)', () => {
     expect(wiped.inv.voidsiren).toBe('made')
     await syncInventory()
     expect(onRelay()!.rec.tools.voidsiren).toBeDefined()
+  })
+
+  it('its record gone and its bag kept: the Hammer found is in the record again, for the other devices', async () => {
+    const d = device()
+    d.inv = withHammer(carriedInto(emptyInventory(), 3, 5))
+    await as(d)
+    expect(inventoryRecordFor(me).tools[HAMMER]).toBeDefined()
+    const wiped = device()
+    wiped.inv = d.inv
+    await as(wiped)
+    expect(wiped.inv.hammer).toBe('found')
+    expect(inventoryRecordFor(me).tools[HAMMER]).toBeDefined()
+    await syncInventory()
+    expect(onRelay()!.rec.tools[HAMMER]).toBeDefined()
   })
 
   it('kvStore blind: nothing migrated, nothing written to the relay; a row already counted comes back as it was', async () => {

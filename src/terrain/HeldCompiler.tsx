@@ -40,8 +40,11 @@ import { SHARD_FACES_TONE_MAPPED, ShardLights } from '../scene/shardLight'
 import { litFaceProps } from '../scene/shardFaces'
 import { glowProfile } from '../scene/glowBudget'
 import { compilerModel } from '../lib/blueprint/compilerModel'
+import { DEFAULT_HAMMER_HOLD, defaultHammerModel } from '../lib/blueprint/defaultHammerModel'
 import { SWING_MS } from '../lib/blueprint/smash'
-import { hammerBusy, hammerPose, newPose, phaseAt, smooth, type HammerPhase } from '../lib/blueprint/hammerAnim'
+import { hammerBusy, hammerPose, hitBusy, hitPose, newPose, phaseAt, smooth, type HammerPhase } from '../lib/blueprint/hammerAnim'
+import { toolHitClock, useToolHit } from './toolHit'
+import { preloadToolSfx } from '../lib/sfx'
 import { linearRgb } from '../lib/blueprint/shatter'
 import { BAR_FRAGMENT, BAR_VERTEX, HALO_FRAGMENT, QUAD_VERTEX, SPARK_FRAGMENT, SPARK_VERTEX, TRAIL_FRAGMENT, TRAIL_VERTEX, addMaterial } from './compilerGlow'
 import { preloadSmashSounds } from '../lib/blueprint/smashSound'
@@ -69,6 +72,24 @@ const RING_X = 2.3
 const RING_R = 1.42
 /** On a wide screen the forward poses stay within this share of the height each side of the middle. */
 const COLUMN = 1.15
+
+/**
+ * What differs between the two striking tools held this way: the model, where the hand holds it and where its head
+ * is (in the model's own units), where the blow lands, and whether it has the Compiler's lit rings, edges and faces
+ * and Salvage's rings. The Hammer is held as the Compiler is (owner, 2026-12-26: smaller than the Compiler, still two
+ * handed), drawn at the same scale, so it is the smaller of the two on screen.
+ */
+interface ToolLook {
+  model: () => Promise<ShardModel | null>
+  gripY: number
+  headY: number
+  /** Where the flash and the impact sparks are, along the head: the Compiler's middle, the Hammer's striking face. */
+  strikeX: number
+  /** The Compiler's glow: its ember rings, its head's edges and its two striking faces. */
+  rings: boolean
+}
+const COMPILER_LOOK: ToolLook = { model: compilerModel, gripY: GRIP_Y, headY: HEAD_Y, strikeX: 0, rings: true }
+const HAMMER_LOOK: ToolLook = { model: defaultHammerModel, gripY: DEFAULT_HAMMER_HOLD.gripY, headY: DEFAULT_HAMMER_HOLD.headY, strikeX: DEFAULT_HAMMER_HOLD.faceX, rings: false }
 
 /** How many sparks there can be at once, and how many a second a full charge throws. */
 const SPARKS = { phone: { pool: 160, rate: 140, burst: 50 }, desktop: { pool: 260, rate: 200, burst: 80 } } as const
@@ -183,8 +204,8 @@ function useWornRings(tier: 0 | SalvageTier): BufferGeometry | null {
   return g
 }
 
-function Held({ shard, calm }: { shard: ShardModel; calm: boolean }): JSX.Element {
-  const rings = useWornRings(useTerrain((s) => salvageTierNow('compiler', s.inventory)))
+function Held({ shard, calm, look }: { shard: ShardModel; calm: boolean; look: ToolLook }): JSX.Element {
+  const rings = useWornRings(useTerrain((s) => (look.rings ? salvageTierNow('compiler', s.inventory) : 0)))
   const orbit = useRef<Group>(null)
   const budget = useMemo(() => SPARKS[glowProfile()], [])
   const kit = useGlowKit(budget.pool)
@@ -209,8 +230,11 @@ function Held({ shard, calm }: { shard: ShardModel; calm: boolean }): JSX.Elemen
     const w = import.meta.env.DEV ? (window as unknown as { __hammerAt?: number | null }) : null
     const now = w && typeof w.__hammerAt === 'number' ? w.__hammerAt : performance.now()
     const clock = hammerClock()
-    const pose = hammerPose(now, clock, SWING_MS, calm, sim.pose)
+    let pose = hammerPose(now, clock, SWING_MS, calm, sim.pose)
     const { phase } = phaseAt(now, clock, SWING_MS, sim.now)
+    // A quick hit (terrain/toolHit.ts), while no smash moves the tool: one of its swings, from wherever it began.
+    const hit = toolHitClock()
+    if (phase === 'idle' && hitBusy(now, hit)) pose = hitPose(now, hit, calm, sim.pose)
     const dt = sim.last ? Math.min(0.05, Math.max(0, (now - sim.last) / 1000)) : 0
     sim.last = now
     const cam = state.camera as PerspectiveCamera
@@ -228,7 +252,7 @@ function Held({ shard, calm }: { shard: ShardModel; calm: boolean }): JSX.Elemen
     p.position.set(px + jx, pose.y * halfH + jy, -pose.depth)
     p.rotation.set(-pose.pitch, pose.yaw, pose.roll + jr, 'ZXY')
     p.updateMatrixWorld(true)
-    sim.head.set(0, HEAD_Y, 0).applyMatrix4(m.matrixWorld)
+    sim.head.set(look.strikeX, look.headY, 0).applyMatrix4(m.matrixWorld)
 
     // Salvage's rings turn round the neck as it charges, and rest with it.
     if (orbit.current && !calm) orbit.current.rotation.y += dt * 5 * pose.charge
@@ -264,14 +288,17 @@ function Held({ shard, calm }: { shard: ShardModel; calm: boolean }): JSX.Elemen
     const size = kit.sparks.attributes.aSize as BufferAttribute
     const P = pos.array as Float32Array, F = fade.array as Float32Array, Z = size.array as Float32Array
     const quiet = calm ? 0.25 : 1
-    sim.owed += pose.sparks * budget.rate * quiet * dt
+    sim.owed += (look.rings ? pose.sparks : pose.sparks * 0.5) * budget.rate * quiet * dt
     while (sim.owed >= 1) {
       sim.owed -= 1
       // A place on one of the two rings, flying out from the head's axis and a little along it.
       const side = Math.random() < 0.5 ? -1 : 1
       const a = Math.random() * Math.PI * 2
       const onRim = Math.random() < 0.3
-      sim.at.set(onRim ? side * HEAD_HALF : side * RING_X, HEAD_Y + Math.cos(a) * (onRim ? 1.0 : RING_R), Math.sin(a) * (onRim ? 0.85 : RING_R * 0.9)).applyMatrix4(m.matrixWorld)
+      // The Hammer has no rings: its sparks come off the rim of its striking face.
+      if (look.rings) sim.at.set(onRim ? side * HEAD_HALF : side * RING_X, HEAD_Y + Math.cos(a) * (onRim ? 1.0 : RING_R), Math.sin(a) * (onRim ? 0.85 : RING_R * 0.9))
+      else sim.at.set(look.strikeX, look.headY + Math.cos(a) * 0.7, Math.sin(a) * 0.6)
+      sim.at.applyMatrix4(m.matrixWorld)
       sim.dir.set(side * rand(0.1, 0.9), Math.cos(a), Math.sin(a)).transformDirection(m.matrixWorld)
       const v = rand(0.5, 1.9) * (0.6 + 0.6 * pose.charge)
       throwSpark(sim, P, Z, budget.pool, sim.at.x, sim.at.y, sim.at.z, sim.dir.x * v, sim.dir.y * v + rand(0.1, 0.7), sim.dir.z * v * 0.5, rand(0.3, 0.8), rand(0.05, 0.1))
@@ -327,7 +354,7 @@ function Held({ shard, calm }: { shard: ShardModel; calm: boolean }): JSX.Elemen
   return (
     <>
       <group ref={pivot} position={[0, -10, -5]}>
-        <group ref={model} scale={MODEL_SCALE} position={[0, -GRIP_Y * MODEL_SCALE, 0]}>
+        <group ref={model} scale={MODEL_SCALE} position={[0, -look.gripY * MODEL_SCALE, 0]}>
           <ShardMesh shard={shard} lit />
           {rings && (
             <group ref={orbit}>
@@ -336,14 +363,14 @@ function Held({ shard, calm }: { shard: ShardModel; calm: boolean }): JSX.Elemen
               </mesh>
             </group>
           )}
-          {/* The glow: the two ember rings, the head's edges and its striking faces, each lit by the charge. */}
-          {[-1, 1].map((side) => (
+          {/* The glow: the two ember rings, the head's edges and its striking faces, each lit by the charge (the Compiler's alone). */}
+          {look.rings && [-1, 1].map((side) => (
             <group key={side}>
               <mesh geometry={kit.torus} material={kit.ring} position={[side * RING_X, HEAD_Y, 0]} rotation={[Math.PI / 8, Math.PI / 2, 0, 'YXZ']} scale={[0.9, 1.04, 1]} />
               <mesh geometry={kit.face} material={kit.strike} position={[side * (HEAD_HALF + 0.06), HEAD_Y, 0]} rotation={[0, Math.PI / 2, 0]} scale={[1.7, 2.1, 1]} />
             </group>
           ))}
-          <mesh geometry={kit.edges} material={kit.edge} position={[0, HEAD_Y, 0]} />
+          {look.rings && <mesh geometry={kit.edges} material={kit.edge} position={[0, HEAD_Y, 0]} />}
         </group>
       </group>
       <pointLight ref={light} color="#ffb070" distance={3} intensity={0} />
@@ -370,11 +397,13 @@ function Pacer({ shown }: { shown: boolean }): null {
       invalidate()
       // The browser harness can hold the clock at a moment (window.__hammerAt), to shoot one phase.
       const held = import.meta.env.DEV && typeof (window as unknown as { __hammerAt?: number | null }).__hammerAt === 'number'
-      raf = held || hammerBusy(performance.now(), hammerClock(), SWING_MS) || sparksAlive ? requestAnimationFrame(tick) : 0
+      const now = performance.now()
+      raf = held || hammerBusy(now, hammerClock(), SWING_MS) || hitBusy(now, toolHitClock()) || sparksAlive ? requestAnimationFrame(tick) : 0
     }
     raf = requestAnimationFrame(tick)
     const stop = useSmashHold.subscribe(() => { if (!raf) raf = requestAnimationFrame(tick) })
-    return () => { stop(); cancelAnimationFrame(raf) }
+    const stopHit = useToolHit.subscribe(() => { if (!raf) raf = requestAnimationFrame(tick) })
+    return () => { stop(); stopHit(); cancelAnimationFrame(raf) }
   }, [invalidate, shown])
   return null
 }
@@ -388,24 +417,33 @@ function Pacer({ shown }: { shown: boolean }): null {
  * the owner's phone, 2026-12-06).
  */
 export function HeldCompiler({ shown = true }: { shown?: boolean }): JSX.Element | null {
+  return <HeldTool shown={shown} look={COMPILER_LOOK} />
+}
+
+/** The held Hammer (owner, 2026-12-26): held, smashing and hitting as the Compiler does, drawn from its own model. */
+export function HeldHammer({ shown = true }: { shown?: boolean }): JSX.Element | null {
+  return <HeldTool shown={shown} look={HAMMER_LOOK} />
+}
+
+function HeldTool({ shown, look }: { shown: boolean; look: ToolLook }): JSX.Element | null {
   const [shard, setShard] = useState<ShardModel | null>(null)
   const calm = useReducedMotion()
   const holding = useSmashHold((s) => s.since !== null)
   const walking = useWalk((w) => w.behind > 0 || w.open !== null)
   useEffect(() => {
     let live = true
-    void compilerModel().then((m) => { if (live) setShard(m) })
+    void look.model().then((m) => { if (live) setShard(m) })
     return () => { live = false }
-  }, [])
-  // The smash's sounds are fetched the first time the Compiler is in hand, so the first swing has them.
-  useEffect(() => { if (shown) preloadSmashSounds() }, [shown])
+  }, [look])
+  // The smash's sounds and the clangs are fetched the first time the tool is in hand, so the first swing has them.
+  useEffect(() => { if (shown) { preloadSmashSounds(); preloadToolSfx() } }, [shown])
   if (!shard) return null
   return (
     <div className={`terrain-compiler${holding ? ' is-holding' : ''}${walking ? ' is-walking' : ''}`} aria-hidden style={shown ? undefined : { visibility: 'hidden' }}>
       <HeldView shown={shown} camera={CAMERA} className="terrain-compiler__sway">
         <Pacer shown={shown} />
         <ShardLights />
-        <Held shard={shard} calm={calm} />
+        <Held shard={shard} calm={calm} look={look} />
       </HeldView>
     </div>
   )

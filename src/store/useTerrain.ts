@@ -76,7 +76,7 @@ import { MATERIALS_RELEASED, materialsSwitched } from '../lib/materials/released
 import { withMaterialKit } from '../lib/materials/materialGrant'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, chargesOf, chargesPlusOnBar, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withBuiltVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isQuarry, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withChargesPlus, withCompiler, withoutCompiler, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall, writeBag, putInventory,
+  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, chargesOf, chargesPlusOnBar, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withBuiltVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isHammer, isQuarry, withHammer, HAMMER_ID, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withChargesPlus, withCompiler, withoutCompiler, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall, writeBag, putInventory,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { foldStored, onChunkNote, readChunk, writeEdits, type CellEdit, type ChunkEdits, type EditsKept, type FoldAsk, type Owed, type PutRows, type StepRow } from '../lib/terrain/chunkStore'
@@ -119,11 +119,19 @@ import { pulseSlot } from '../terrain/slotPulseState'
 import { ahead, beside, chunkRank, FOOT_LEAN, fullOffsets, fullRank, keptMax } from '../terrain/ahead'
 import { wallsNear, wallsStillHold, type WallsGiven } from '../terrain/wallsHold'
 import { fieldRing } from '../terrain/fieldRing'
-import { preloadSfx, sfx } from '../lib/sfx'
-import { rareSoundOf } from '../lib/sfxFiles'
+import { preloadSfx, preloadToolSfx, sfx } from '../lib/sfx'
+import { loosenLine, takeRule } from '../lib/hammer/hammerRules'
+import { HIT_IMPACT_MS } from '../lib/blueprint/hammerAnim'
+import { startToolHit } from '../terrain/toolHit'
+import { noteLoose, noteStuck } from './useLooseFx'
+import { noteTake } from './hammerFind'
+import { COMPILER_CLANG, HAMMER_CLANG, rareSoundOf } from '../lib/sfxFiles'
 
 /** How long a message stays on screen, ms. */
 export const MESSAGE_MS = 3200
+
+/** Said when the Hammer is picked up with no hotbar slot free (store/hammerFind.ts): where it is. */
+export const HAMMER_IN_BAG = 'The Hammer is in your bag.'
 
 /**
  * How many chunks round you the surveyed ones (yours, and others' read from the
@@ -299,7 +307,12 @@ export interface TerrainState {
    * develop goes ahead (the bright flash waits for it).
    */
   develop: (key: string, taken?: () => void) => Promise<void>
-  /** Mine the block a ray hit (cs offsets). True when it was mined. */
+  /**
+   * Mine the block a ray hit (cs offsets). True when it was mined. A placed block or material (not natural ground) is
+   * never taken by a bare touch (owner, 2026-12-26): without the Hammer or the Compiler in hand it only wiggles, and one
+   * line names the tool; with one in hand it is struck, taken as any block is, and at the blow it pops free and flies
+   * into you.
+   */
   mine: (hit: RayHit | null) => boolean
   /**
    * Place the chosen block on the face a ray hit, or, when the ray hit
@@ -346,6 +359,8 @@ export interface TerrainState {
   gainShip: (kind: ShipKind, build: string) => void
   /** The Voidsiren is yours (made from its recipe: lib/voidsiren/recipe.ts): each build (`build`: its prize's own row) is one more of them; made again while off the bar, it comes back to a free slot. */
   gainVoidsiren: (build: string) => void
+  /** The Hammer is yours (picked up where it fell out: store/hammerFind.ts): on the bar the first time, kept for good, synced. */
+  gainHammer: () => void
   /** One more Aurora (DECK-0010 §8.8): on the bar in the first empty slot when it is not there yet. */
   gainAurora: () => void
   /** A Salvage taken (lib/salvage/salvage.ts), into the bag, on no tool yet: the prize `prize` makes one however often it is taken. */
@@ -497,10 +512,38 @@ export function yieldsAt(cells: ReadonlyArray<readonly [number, number, number]>
   })
 }
 
-/** Whether the Compiler is the chosen slot (otherwise the hand is bare: lib/blueprint/smash.ts). */
+/** Whether the Compiler is the chosen slot. */
 export function compilerInHand(): boolean {
   const inv = useTerrain.getState().inventory
   return isCompiler(inv.hotbar[inv.slot])
+}
+
+/**
+ * A quick hit on the placed block at `hit` with the striking tool in hand (owner, 2026-12-26): the tool swings
+ * (terrain/toolHit.ts), and at the blow its clang sounds (HAMMER_CLANG, or the Compiler's deeper COMPILER_CLANG) and
+ * the block is taken as any take does (mine with `loose`), so it keeps every rule a take follows. A visit that ended,
+ * or another identity on screen, by the blow takes nothing.
+ */
+/** Whether the person asked for less motion. */
+function calmNow(): boolean {
+  try { return typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches } catch { return false }
+}
+
+/** Whether the Hammer is the chosen slot. */
+export function hammerInHand(): boolean {
+  const inv = useTerrain.getState().inventory
+  return isHammer(inv.hotbar[inv.slot])
+}
+
+/** The striking tool in hand (the Hammer or the Compiler: they smash, and loosen placed blocks), or null. */
+export function strikerInHand(inv: Pick<Inventory, 'hotbar' | 'slot'> = useTerrain.getState().inventory): 'hammer' | 'compiler' | null {
+  const id = inv.hotbar[inv.slot]
+  return isCompiler(id) ? 'compiler' : isHammer(id) ? 'hammer' : null
+}
+
+/** The striking tool this inventory has, in hand or not, for the words that name it: the Compiler, else the Hammer (also before it is found). */
+export function strikerName(inv: Pick<Inventory, 'compiler'> = useTerrain.getState().inventory): 'Hammer' | 'Compiler' {
+  return inv.compiler === 'made' || inv.compiler === 'granted' ? 'Compiler' : 'Hammer'
 }
 
 /**
@@ -511,7 +554,7 @@ export function compilerInHand(): boolean {
 export function pickUpHand(inv: Pick<Inventory, 'counts'>, id: number | undefined): boolean {
   if (!id) return true
   if (isFlareSlot(id) || isAurora(id)) return true
-  if (isCompiler(id) || isQuarry(id) || isPod(id) || isShip(id) || isVoidsiren(id)) return false
+  if (isCompiler(id) || isHammer(id) || isQuarry(id) || isPod(id) || isShip(id) || isVoidsiren(id)) return false
   return !((inv.counts[id] ?? 0) > 0)
 }
 
@@ -953,6 +996,16 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       if (gone) record(s, gone)
       return !!gone
     }
+    // A placed block or material (owner, 2026-12-26): stuck without the Hammer or the Compiler in hand, struck loose with one.
+    // Struck, it is taken now, as a touch takes natural ground (the same rules, record and bag); what shows waits for
+    // the blow: the quick hit swings, and at its impact the clang and the take's sound, and the block pops free.
+    const rule = takeRule(s.world.naturalCs(dx, dy, dz), strikerInHand(get().inventory))
+    if (rule === 'stuck') {
+      noteStuck(s, hit.cell, id)
+      get().say(loosenLine(strikerName(get().inventory)))
+      return false
+    }
+    const struck = rule === 'loosen' ? strikerInHand(get().inventory) : null
     // What is yours in that cell: someone else's block mined is gone for you (and for whoever ranks you first), never carried; the base you were shown is.
     const yours = takeYield(at.slot, at.cell, id)
     const change = s.world.setCs(dx, dy, dz, EMPTY)
@@ -969,7 +1022,22 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     // Nobody else's mining sounds. The rare files are asked for again here (a no-op once they have come), for sound
     // switched on after TERRAIN opened.
     preloadSfx(true)
-    sfx.play(rareSoundOf(was) ?? (isMade(was) ? 'madeMine' : 'mine'))
+    const sound = rareSoundOf(was) ?? (isMade(was) ? 'madeMine' : 'mine')
+    if (struck) {
+      // Struck loose: the swing, then at its blow the clang and the take's sound, and a copy of the block that held its
+      // cell till then pops out and flies into you (scene/LooseFx.tsx).
+      const now = performance.now()
+      startToolHit(now, calmNow())
+      preloadToolSfx()
+      noteLoose(s, hit.cell, id, now + HIT_IMPACT_MS)
+      setTimeout(() => {
+        if (terrainSession !== s) return
+        sfx.play(struck === 'compiler' ? COMPILER_CLANG : HAMMER_CLANG)
+        sfx.play(sound)
+      }, HIT_IMPACT_MS)
+    } else sfx.play(sound)
+    // Every block taken counts toward the Hammer falling out (store/hammerFind.ts).
+    noteTake(s, hit.cell)
     if (was <= EMPTY || was === 255) return true
     const inv = get().inventory, next = carriedInto(inv, was, 1)
     if (next !== inv) saveInventory(next, false, true, tied)
@@ -1030,7 +1098,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     // choosing one (owner, 2026-12-05: no line explaining a dead end a button can fix).
     // A ship in hand places nothing, and never changes the slot under you (store/useShip.ts: another slot is the way out).
     if (isShip(id)) return false
-    if (isCompiler(id) || isPod(id)) {
+    if (isCompiler(id) || isHammer(id) || isPod(id)) {
       // Never Singularity cores: they open the well's card, which only cores chosen in the hand do (DECK-0010 §8.12.3).
       const at = inv.hotbar.findIndex((h, i) => i !== inv.slot && !!h && !isCompiler(h) && !isQuarry(h) && !isPod(h) && !isShip(h) && h !== CORE_BLOCK && (inv.counts[h] ?? 0) > 0)
       if (at < 0) { get().say('Nothing to place: mine a block.'); return false }
@@ -1259,6 +1327,15 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       if (at >= 0) { const hotbar = [...next.hotbar]; hotbar[at] = VOIDSIREN_ID; next = { ...next, hotbar, slot: slotEmpty(next, next.slot) ? at : next.slot } }
     }
     if (next !== inv) saveInventory(next)
+  },
+
+  gainHammer: () => {
+    const inv = get().inventory
+    const next = withHammer(inv)
+    if (next === inv) return
+    saveInventory(next)
+    // With the bar full it is in the bag (terrainDb.ts withHammer): said once, as it arrives.
+    if (next.hammer === 'found' && next.compiler !== 'made' && next.compiler !== 'granted' && !next.hotbar.includes(HAMMER_ID)) get().say(HAMMER_IN_BAG)
   },
 
   gainAurora: () => {

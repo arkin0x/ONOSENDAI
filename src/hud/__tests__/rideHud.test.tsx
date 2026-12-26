@@ -83,6 +83,7 @@ import { TouchControls } from '../TouchControls'
 import { TerrainDock } from '../../terrain/TerrainDock'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useTerrain } from '../../store/useTerrain'
+import { HAMMER_ID, POD_ID, emptyInventory, withHammer, withPod } from '../../lib/terrain/terrainDb'
 import { useWalk } from '../../store/useWalk'
 import { useRideRun } from '../../store/rideRun'
 import { padShows, RIDE_LOOK_LABEL, rideLook, rideNow, rideScreenNow, useRideFrom } from '../../store/rideScreen'
@@ -228,6 +229,16 @@ for (const from of ['go', 'view'] as const) {
         expect(count(hud, /class="terrain-slot[ "]/g)).toBe(9)
         expect(hud.includes('terrain-hotbar--view')).toBe(from === 'view')
         for (const tool of ['place', 'smash', 'survey']) expect(hud).toMatch(new RegExp(`<button[^>]*terrain-act--${tool}[^>]*disabled`))
+        // SMASH as MAIN has it (owner, 2026-12-26): only with the Hammer, the Compiler or the pod in hand, its place kept.
+        const hand = useTerrain.getState().inventory
+        useTerrain.setState({ inventory: { ...emptyInventory(), slot: 4 } })
+        expect(html(RideDock)).toMatch(/<span class="terrain-tools__slot terrain-tools__slot--smash"><button[^>]*class="terrain-act terrain-act--smash is-away"[^>]*disabled/)
+        const tools = withPod(withHammer(emptyInventory()))
+        for (const id of [HAMMER_ID, POD_ID]) {
+          useTerrain.setState({ inventory: { ...tools, slot: tools.hotbar.indexOf(id) } })
+          expect(html(RideDock)).toMatch(/<button[^>]*class="terrain-act terrain-act--smash"[^>]*disabled/)
+        }
+        useTerrain.setState({ inventory: hand })
         const pad = html(RidePad)
         expect(pad).toContain('walkstick-home')
         for (const key of ['jump', 'down']) expect(pad).toMatch(new RegExp(`<button[^>]*touchpad__key--${key}[^>]*disabled`))

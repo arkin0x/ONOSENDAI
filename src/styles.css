@@ -20680,6 +20680,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .terrain-tools__slot--smash { position: relative; }
 .terrain-tools__slot--smash > .terrain-act--smash { transition: opacity 150ms ease-out; }
 .terrain-tools__slot--smash.is-developing > .terrain-act--smash { opacity: 0; pointer-events: none; }
+/* SMASH with neither the Hammer, the Compiler nor the pod in hand (owner, 2026-12-26): not shown, its place kept. */
+.terrain-act--smash.is-away { visibility: hidden; pointer-events: none; }
 .terrain-act--develop {
   position: absolute;
   inset: 0;
@@ -24385,3 +24387,6 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 /* Your own skull's line on the broken chain notice, its VIEW on a row of its own under it, as SHOW THE ROW is. */
 .skullline__axes > span { white-space: nowrap; }
 .skullline__view { display: inline-flex; align-items: center; gap: 5px; }
+/* The Hammer's slot, whichever slot it is in: a worn yellow line, its head drawn in it as the Compiler's is. */
+.terrain-slot--hammer { --terrain-line: rgba(226, 186, 64, 0.7); color: #e8c25a; }
+.terrain-slot--hammer.is-on { --terrain-line: #e8c25a; }

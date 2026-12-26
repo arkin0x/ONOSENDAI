@@ -42,6 +42,11 @@ export function mossStand(p: P3 | null): void {
   stand[0] = p[0]; stand[1] = p[1]; stand[2] = p[2]
 }
 
+/** Whether you stand on Mossweave now (the walk is slower on it: store/walkFluid.ts). */
+export function mossUnderfoot(): boolean {
+  return stand !== null
+}
+
 /**
  * How strongly the ring where you stand is drawn, of its own strength: 1 always, in play. A picture taken of the same
  * spot at another strength sets it (scripts/mossweave-shots.mjs), so a change of the ring can be judged side by side.

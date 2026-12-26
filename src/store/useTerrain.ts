@@ -76,7 +76,7 @@ import { MATERIALS_RELEASED, materialsSwitched } from '../lib/materials/released
 import { withMaterialKit } from '../lib/materials/materialGrant'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, chargesOf, chargesPlusOnBar, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withBuiltVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isHammer, isQuarry, withHammer, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withChargesPlus, withCompiler, withoutCompiler, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall, writeBag, putInventory,
+  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, chargesOf, chargesPlusOnBar, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withBuiltVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isHammer, isQuarry, withHammer, HAMMER_ID, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withChargesPlus, withCompiler, withoutCompiler, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall, writeBag, putInventory,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { foldStored, onChunkNote, readChunk, writeEdits, type CellEdit, type ChunkEdits, type EditsKept, type FoldAsk, type Owed, type PutRows, type StepRow } from '../lib/terrain/chunkStore'
@@ -129,6 +129,9 @@ import { COMPILER_CLANG, HAMMER_CLANG, rareSoundOf } from '../lib/sfxFiles'
 
 /** How long a message stays on screen, ms. */
 export const MESSAGE_MS = 3200
+
+/** Said when the Hammer is picked up with no hotbar slot free (store/hammerFind.ts): where it is. */
+export const HAMMER_IN_BAG = 'The Hammer is in your bag.'
 
 /**
  * How many chunks round you the surveyed ones (yours, and others' read from the
@@ -1329,7 +1332,10 @@ export const useTerrain = create<TerrainState>((set, get) => ({
   gainHammer: () => {
     const inv = get().inventory
     const next = withHammer(inv)
-    if (next !== inv) saveInventory(next)
+    if (next === inv) return
+    saveInventory(next)
+    // With the bar full it is in the bag (terrainDb.ts withHammer): said once, as it arrives.
+    if (next.hammer === 'found' && next.compiler !== 'made' && next.compiler !== 'granted' && !next.hotbar.includes(HAMMER_ID)) get().say(HAMMER_IN_BAG)
   },
 
   gainAurora: () => {

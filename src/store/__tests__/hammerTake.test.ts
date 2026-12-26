@@ -204,3 +204,16 @@ describe('the Hammer falls out', () => {
     expect(dueOnVisit()).toBe(false)
   })
 })
+
+describe('picked up with the bar full', () => {
+  it('is in the bag, the bar as it was, and the line says where', async () => {
+    await openSurveyed()
+    const inv = emptyInventory()
+    const full = { ...inv, hotbar: inv.hotbar.map((_, i) => 2 + i), counts: Object.fromEntries(inv.hotbar.map((_, i) => [2 + i, 1])) }
+    useTerrain.setState({ inventory: full })
+    collectHammer()
+    expect(T().inventory.hammer).toBe('found')
+    expect(T().inventory.hotbar).toEqual(full.hotbar)
+    expect(T().message).toBe('The Hammer is in your bag.')
+  })
+})

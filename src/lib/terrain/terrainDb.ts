@@ -610,18 +610,26 @@ function withoutCompilerIds(inv: Inventory): Inventory {
 }
 
 /**
- * The Hammer is yours (it fell out of a block taken, and was picked up: lib/hammer/hammerFind.ts). Found for the first
- * time it joins the bar as the Compiler does: slot 1, the block slots shifted one along, the chosen slot following its
- * block. With the Compiler yours it is only noted: the Compiler replaces it. Found before, nothing changes.
+ * The Hammer is yours (it fell out of a block taken, and was picked up: store/hammerFind.ts). Found for the first time
+ * it goes into the first slot holding nothing, and nothing else on the bar moves (owner, 2026-12-26: no layout jumps,
+ * the tutorial's card asks for a block at that moment); with no slot free it is in the bag's TOOLS, to put on the bar
+ * from there (hammerSlot says which). With the Compiler yours it is only noted: the Compiler replaces it. Found before,
+ * nothing changes.
  */
 export function withHammer(inv: Inventory): Inventory {
   if (inv.hammer === 'found') return inv
   if (!ownsHammer({ ...inv, hammer: 'found' })) return { ...inv, hammer: 'found' }
-  return shiftWithHeld(inv, (i) => {
-    const rest = i.hotbar.map((id, from) => ({ id, from })).filter((x) => !isHammer(x.id))
-    const { hotbar, slot } = settleShift(i, [{ id: HAMMER_ID, from: -1 }, ...rest], i.slot)
-    return { ...i, hammer: 'found', hotbar, slot }
-  })
+  const at = hammerSlot(inv)
+  if (at < 0) return { ...inv, hammer: 'found' }
+  const hotbar = [...inv.hotbar]
+  hotbar[at] = HAMMER_ID
+  return { ...inv, hammer: 'found', hotbar }
+}
+
+/** The slot the Hammer goes into when found: the first holding nothing (no block, no tool, no typed entry), or -1 with the bar full. */
+export function hammerSlot(inv: Pick<Inventory, 'hotbar' | 'held'>): number {
+  for (let i = 0; i < HOTBAR_SLOTS; i++) if (!inv.hotbar[i] && !inv.held?.[i]) return i
+  return -1
 }
 
 /**

@@ -19,7 +19,7 @@
 
 import { useEffect } from 'react'
 import { Box, Hammer, Radar, Rocket } from 'lucide-react'
-import { useTerrain } from '../store/useTerrain'
+import { strikerInHand, useTerrain } from '../store/useTerrain'
 import { useWalk } from '../store/useWalk'
 import { useWorkshop } from '../store/useWorkshop'
 import { usePad } from '../store/usePad'
@@ -42,11 +42,13 @@ function RestingTools(): JSX.Element {
   const air = useRideFrom((s) => s.air)
   const launch = isPod(held)
   const Smash = launch ? Rocket : Hammer
+  // As MAIN's (terrain/TerrainView.tsx): SMASH only with the Hammer, the Compiler or the pod in hand, its place kept.
+  const away = useTerrain((s) => !isPod(s.inventory.hotbar[s.inventory.slot]) && !strikerInHand(s.inventory))
   return (
     <div className="terrain-tools" aria-label="Place, smash and survey">
       <button type="button" className="terrain-act terrain-act--place" disabled><Box size={15} strokeWidth={2.25} aria-hidden />PLACE<Key>E</Key></button>
       <span className="terrain-tools__slot terrain-tools__slot--smash">
-        <button type="button" className="terrain-act terrain-act--smash" disabled><Smash size={15} strokeWidth={2.25} aria-hidden />{launch ? 'LAUNCH' : 'SMASH'}<Key>F</Key></button>
+        <button type="button" className={`terrain-act terrain-act--smash${away ? ' is-away' : ''}`} disabled aria-hidden={away || undefined}><Smash size={15} strokeWidth={2.25} aria-hidden />{launch ? 'LAUNCH' : 'SMASH'}<Key>F</Key></button>
       </span>
       {air && <AirStepper resting />}
       <span className="terrain-tools__slot terrain-tools__slot--survey">

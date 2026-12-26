@@ -65,10 +65,13 @@ describe('SMASH shows the tool you smash with', () => {
       expect(icon(m)).toBe('hammer')
       expect((smash(m)!.props.style as Record<string, string>)['--hold-ms']).toBe(`${BARE_HOLD_MS}ms`)
       expect(smash(m)!.props.title).toBe('Smash with the Hammer (hold F)')
+      expect(String(smash(m)!.props.className)).not.toContain('is-away')
+      // An empty slot chosen: SMASH is not shown, its place kept (owner, 2026-12-26), and out of reach of keys and readers.
       useTerrain.setState({ inventory: { ...useTerrain.getState().inventory, slot: 3 } })
       await settled()
-      expect(icon(m)).toBe('hammer')
-      expect(smash(m)!.props.title).toBe('Smash (hold F)')
+      expect(String(smash(m)!.props.className)).toContain('is-away')
+      expect(smash(m)!.props['aria-hidden']).toBe(true)
+      expect(smash(m)!.props.tabIndex).toBe(-1)
     } finally {
       await m.unmount()
     }

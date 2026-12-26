@@ -1,0 +1,211 @@
+/**
+ * hammer-clips.mjs: short clips of the Hammer at 412x915 (a phone held upright), one per case the owner will try on
+ * the preview (2026-12-26): it falling out of a block down and a little away, hovering under a block above you,
+ * landing on a block just above your eye, SMASH hidden with nothing to smash with in MAIN and on a ride, and its face
+ * striking with the hook behind (quick hits slowed down, and a smash). Opens TERRAIN with a fresh throwaway key in
+ * LOCAL mode, sealed in an open room. Each clip is a .webm in the out dir, with one line in log.txt saying what it
+ * shows. Nothing reaches a relay: every socket is answered here and every other host is blocked.
+ *
+ * Usage: start the dev server (npx vite --port 5241), then
+ *   node scripts/hammer-clips.mjs [http://localhost:5241/] [out dir]     ONLY=fall,hover,...
+ */
+import { chromium } from 'playwright'
+import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
+import { mkdirSync, renameSync } from 'node:fs'
+
+const URL = (process.argv[2] ?? 'http://localhost:5241/').replace(/\/?$/, '/') + '?compiler=0'
+const OUT = process.argv[3] ?? 'hammer-clips'
+mkdirSync(OUT, { recursive: true })
+const W = 412, H = 915
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const lines = []
+let failed = 0
+
+/** A fresh page in TERRAIN, recording; `room` the cell offsets (from your head) to fill with a block, besides the room's walls. */
+async function open(browser) {
+  const ctx = await browser.newContext({ viewport: { width: W, height: H }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, recordVideo: { dir: `${OUT}/raw`, size: { width: W, height: H } } })
+  await ctx.route((u) => !/^https?:\/\/(localhost|127\.0\.0\.1)/.test(u.toString()), (r) => r.abort())
+  await ctx.routeWebSocket(/.*/, (ws) => { ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1]?.id ?? '', false, 'blocked: local test'])) }) })
+  const page = await ctx.newPage()
+  page.on('pageerror', (e) => console.log(`page error: ${e.message}`))
+  const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
+  await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
+  await page.goto(URL)
+  await page.waitForTimeout(9000)
+  await page.getByRole('button', { name: 'LATER' }).click({ timeout: 2000 }).catch(() => {})
+  await page.evaluate(async () => { const pm = await import('/src/store/padMode.ts'); pm.enterTerrainMode() })
+  await page.waitForTimeout(4000)
+  if (await page.locator('section.panel').first().isVisible().catch(() => false)) { await page.keyboard.press('m'); await page.waitForTimeout(800) }
+  return { ctx, page }
+}
+
+/** The room: open from your head's row up four and round you; `blocks` cells (offsets from your head) solid, `placed` ones placed. */
+const carve = (page, blocks = [], placed = []) => page.evaluate(async ({ blocks, placed }) => {
+  const t = await import('/src/store/useTerrain.ts')
+  const s = t.terrainSession
+  if (!s) return null
+  const [hx, hy, hz] = t.offsetOf(s, t.headNow())
+  const has = (list, x, y, z) => list.some((c) => c[0] + hx === x && c[1] + hy === y && c[2] + hz === z)
+  const open = (x, y, z) => x >= hx - 6 && x <= hx + 6 && y >= hy && y <= hy + 4 && z >= hz - 4 && z <= hz + 7
+  for (const slot of s.world.slots) {
+    const b = new Uint8Array(32768), g = new Uint8Array(32768)
+    for (let y = 0; y < 32; y++) for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) {
+      const X = 32 * slot.off[0] + x, Y = 32 * slot.off[1] + y, Z = 32 * slot.off[2] + z
+      const i = x | (z << 5) | (y << 10)
+      const p = has(placed, X, Y, Z)
+      b[i] = p ? 3 : open(X, Y, Z) && !has(blocks, X, Y, Z) ? 0 : 1
+      g[i] = p ? 0 : b[i]
+    }
+    s.world.setBlocks(slot.key, b.slice(), b)
+    slot.surveyed = true; slot.generated = g; slot.own = b.slice()
+  }
+  s.version++
+  return [hx, hy, hz]
+}, { blocks, placed })
+
+/** The hand: 'bare' (an empty slot), 'hammer', 'compiler' or 'pod'; every tool asked for is yours. */
+const hand = (page, which, tools = ['hammer', 'pod']) => page.evaluate(async ({ which, tools }) => {
+  const t = await import('/src/store/useTerrain.ts')
+  const db = await import('/src/lib/terrain/terrainDb.ts')
+  let inv = t.useTerrain.getState().inventory
+  if (tools.includes('hammer')) inv = db.withHammer(inv)
+  if (tools.includes('pod')) inv = db.withPod(inv)
+  if (tools.includes('compiler')) inv = db.withCompiler(inv, 'made')
+  const id = which === 'hammer' ? db.HAMMER_ID : which === 'compiler' ? db.COMPILER_ID : which === 'pod' ? db.POD_ID : 0
+  const slot = id ? inv.hotbar.indexOf(id) : inv.hotbar.findIndex((x, i) => x === 0 && !inv.held?.[i])
+  t.useTerrain.setState({ inventory: { ...inv, slot: Math.max(0, slot) }, message: null })
+}, { which, tools })
+
+/** The Hammer falls out of the cell at `off` from your head, as the third take makes it; not yours yet. */
+const drop = (page, off) => page.evaluate(async (off) => {
+  const t = await import('/src/store/useTerrain.ts')
+  const db = await import('/src/lib/terrain/terrainDb.ts')
+  const h = await import('/src/store/hammerFind.ts')
+  const inv = t.useTerrain.getState().inventory
+  const { hammer: _gone, ...rest } = inv
+  t.useTerrain.setState({ inventory: { ...rest, hotbar: inv.hotbar.map((id) => (id === db.HAMMER_ID ? 0 : id)) } })
+  const [hx, hy, hz] = t.offsetOf(t.terrainSession, t.headNow())
+  h.dropHammer(t.terrainSession, [hx + off[0] + 0.5, hy + off[1] + 0.5, hz + off[2] + 0.5], performance.now())
+}, off)
+const got = (page) => page.evaluate(async () => {
+  const t = await import('/src/store/useTerrain.ts')
+  const db = await import('/src/lib/terrain/terrainDb.ts')
+  return t.useTerrain.getState().inventory.hotbar.includes(db.HAMMER_ID)
+})
+const smashShown = (page) => page.evaluate(() => { const b = document.querySelector('.terrain-act--smash'); return !!b && getComputedStyle(b).visibility === 'visible' })
+
+const CLIPS = {
+  async fall(page) {
+    await carve(page) // the floor under the cell it falls out of: two ahead in your head's row, its middle just under your eye
+    await sleep(2500)
+    await drop(page, [0, 0, 2])
+    await sleep(4500)
+    const ok = await got(page)
+    return { ok, what: 'The Hammer falls out of a block ahead of you at eye height: it pops out, tumbles down and a little away onto the block below, then flies to you.' }
+  },
+  async hover(page) {
+    await carve(page)
+    await sleep(2500)
+    await drop(page, [0, 2, 3])
+    await sleep(4500)
+    const r = await page.evaluate(() => window.__hammerRest)
+    const ok = (await got(page)) && r?.sink && !r.ground
+    return { ok, what: `Taken from two above you and three ahead, nothing under it: it sinks part of the way down and away, hovers (rest ${r?.rest?.toFixed(2)}), then flies to you.` }
+  },
+  async land(page) {
+    await carve(page, [[1, 0, 3]])
+    await sleep(2500)
+    await drop(page, [1, 1, 3])
+    await sleep(4500)
+    const r = await page.evaluate(() => window.__hammerRest)
+    const ok = (await got(page)) && r?.sink && r.ground
+    return { ok, what: 'Taken from one above and one aside, a block under it just above your eye: it sinks down and away and lies on that block, mostly behind its edge, then flies to you.' }
+  },
+  async 'smash-main'(page) {
+    await carve(page)
+    const seen = []
+    for (const h of ['bare', 'hammer', 'bare', 'pod', 'bare', 'compiler', 'bare']) {
+      await hand(page, h, h === 'compiler' ? ['compiler', 'pod'] : ['hammer', 'pod'])
+      await sleep(1300)
+      seen.push(`${h} ${(await smashShown(page)) ? 'SMASH' : '-'}`)
+    }
+    const ok = seen.every((x) => x.endsWith(x.startsWith('bare') ? '-' : 'SMASH'))
+    return { ok, what: `MAIN: the hand changed bare, Hammer, bare, pod (LAUNCH), bare, Compiler, bare. SMASH shows only with a tool or the pod, in the same place; nothing else moves (${seen.join(', ')}).` }
+  },
+  async 'smash-ride'(page) {
+    await carve(page)
+    await hand(page, 'bare')
+    await sleep(800)
+    // Boarded on a ride (as hud/__tests__/rideHud.test.tsx boards): the ride's own dock, its tools dimmed.
+    await page.evaluate(async () => {
+      const c = await import('/src/store/useCyberspace.ts')
+      c.useCyberspace.setState({ transit: { previousId: 'e'.repeat(64), fromHeight: 3, plane: 0 } })
+    })
+    await sleep(2500)
+    const seen = []
+    for (const h of ['bare', 'hammer', 'bare', 'pod', 'bare']) {
+      await hand(page, h)
+      await sleep(1300)
+      seen.push(`${h} ${await page.evaluate(() => { const b = document.querySelector('.terrainview.is-riding .terrain-act--smash'); return b ? (getComputedStyle(b).visibility === 'visible' ? 'SMASH' : '-') : 'no ride dock' })}`)
+    }
+    await page.evaluate(async () => { const c = await import('/src/store/useCyberspace.ts'); c.useCyberspace.setState({ transit: null }) })
+    const ok = seen.every((x) => x.endsWith(x.startsWith('bare') ? ' -' : 'SMASH'))
+    return { ok, what: `On a ride: the dimmed SMASH (LAUNCH with the pod) follows the same rule, its place kept (${seen.join(', ')}).` }
+  },
+  async 'face-quick-hits'(page) {
+    // A patch of placed blocks ahead, three wide, four high and three deep (as scripts/hammer-play-shots.mjs has it).
+    const patch = []
+    for (let x = -1; x <= 1; x++) for (let y = -1; y <= 2; y++) for (let z = 4; z <= 6; z++) patch.push([x, y, z])
+    await carve(page, [], patch)
+    await hand(page, 'hammer')
+    await sleep(3000)
+    const hits = []
+    for (let n = 0; n < 3; n++) {
+      // A quick hit on a placed block, slowed ten times: the game's clock stepped 8 ms each 80 ms.
+      await page.evaluate(async () => {
+        const hit = await import('/src/terrain/toolHit.ts')
+        window.__hammerAt = null
+        const off = hit.useToolHit.subscribe((s) => { if (s.clock.at !== null) { window.__hammerAt = s.clock.at; window.__clipHit = s.clock; off() } })
+      })
+      await page.touchscreen.tap(W / 2, H / 2)
+      await sleep(200)
+      const c = await page.evaluate(() => window.__clipHit)
+      if (!c) { await page.evaluate(() => { window.__hammerAt = null }); continue }
+      hits.push(c.variant)
+      for (let ms = 0; ms <= 440; ms += 8) { await page.evaluate((t) => { window.__hammerAt = t }, c.at + ms); await sleep(80) }
+      await page.evaluate(() => { window.__hammerAt = null; window.__clipHit = null })
+      await sleep(900)
+    }
+    return { ok: hits.length > 0, what: `Quick hits on placed blocks with the Hammer, slowed ten times (swings ${hits.join(', ')} of overhead 0, from the right 1, from the left 2, rising 3): the striking face meets the block, the hook behind.` }
+  },
+  async 'face-smash'(page) {
+    await carve(page, [[0, 0, 2], [0, 1, 2], [1, 0, 2], [-1, 0, 2], [0, 0, 3], [0, 1, 3]])
+    await hand(page, 'hammer')
+    await sleep(3000)
+    // SMASH held on natural ground with the Hammer (7 s), the swing and the blow at the end (as holding the button does).
+    await page.evaluate(async () => { const r = await import('/src/lib/blueprint/smashRun.ts'); r.holdSmash() })
+    await sleep(500)
+    const began = await page.evaluate(async () => { const h = await import('/src/terrain/smashHold.ts'); return h.useSmashHold.getState().since !== null })
+    await sleep(9000)
+    return { ok: began, what: 'SMASH held with the Hammer on natural ground: the charge, the swing over and down, the striking face meeting the block, the hook behind.' }
+  },
+}
+
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+for (const [name, run] of Object.entries(CLIPS).filter(([n]) => !process.env.ONLY || process.env.ONLY.split(',').includes(n))) {
+  const { ctx, page } = await open(browser)
+  let r
+  try { r = await run(page) } catch (e) { r = { ok: false, what: `${name}: ${e.message}` } }
+  const video = page.video()
+  await ctx.close()
+  const file = `${OUT}/${name}.webm`
+  try { renameSync(await video.path(), file) } catch (e) { r.ok = false; r.what += ` (no clip: ${e.message})` }
+  lines.push(`${name}.webm: ${r.what}${r.ok ? '' : ' [CHECK FAILED]'}`)
+  console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${name}.webm: ${r.what}`)
+  if (!r.ok) failed++
+}
+await browser.close()
+const { writeFileSync } = await import('node:fs')
+writeFileSync(`${OUT}/clips.txt`, lines.join('\n') + '\n')
+console.log(failed ? `${failed} clips FAILED` : 'all clips ok')
+process.exit(failed ? 1 : 0)

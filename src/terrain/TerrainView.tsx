@@ -1543,11 +1543,14 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   const developing = useSurveyHold((s) => s.since !== null && s.mode === 'develop')
   const smashing = useSmashHold((s) => s.since !== null)
   const smashMs = useSmashHold((s) => s.ms)
-  // The Hammer in hand smashes as a bare hand did (BARE_HOLD_MS); with neither tool in hand SMASH only names the tool.
+  // The Hammer in hand smashes as a bare hand did (BARE_HOLD_MS).
   const striker = useTerrain((s) => strikerInHand(s.inventory))
   const bare = striker !== 'compiler'
   // The swarm pod in hand: SMASH reads LAUNCH (store/useSwarm.ts), its bar the spin-up, full while firing.
   const launching = useTerrain((s) => isPod(s.inventory.hotbar[s.inventory.slot]))
+  // Neither the Hammer, the Compiler nor the pod in hand: SMASH is not shown, its place kept empty so nothing moves
+  // (owner, 2026-12-26, in place of 2026-12-03's "SMASH is always there").
+  const smashAway = !launching && !striker
   const launchPhase = useSwarm((s) => s.phase)
   // The Voidsiren in hand: PLACE reads PLAY, and raises it (store/useVoidsiren.ts).
   const siren = useTerrain((s) => isVoidsiren(s.inventory.hotbar[s.inventory.slot]))
@@ -1624,15 +1627,16 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
             slot is always kept, so nothing moves. Mining is a tap on the scene. */}
         <div ref={toolsGuard} className={`terrain-tools${demo || flying ? ' is-tour-hidden' : ''}`} aria-label="Place, smash and survey" aria-hidden={demo || flying || undefined}>
           <button className={`terrain-act terrain-act--place${siren ? ' terrain-act--play' : ''}`} {...noCallout} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); if (backToLatest()) return; placeInHand() }} title={siren ? 'Play it (E, or right click)' : 'Place what is in your hand where you look (E, or right click)'} aria-label={siren ? 'Play the Voidsiren (E)' : 'Place (E)'}>{siren ? <><Music size={15} strokeWidth={2.25} aria-hidden />PLAY</> : <><Box size={15} strokeWidth={2.25} aria-hidden />PLACE</>}<Key>E</Key></button>
-          {/* SMASH, a hold (smashHold.ts; the times are lib/blueprint/smash.ts COMPILER_HOLD_MS and BARE_HOLD_MS). A hammer
-              icon, with the Hammer or the Compiler in hand, and with neither (owner, 2026-12-26: no more bare-hand smash: SMASH
-              then says which tool to use). Its slot is always there. */}
+          {/* SMASH, a hold (smashHold.ts; the times are lib/blueprint/smash.ts COMPILER_HOLD_MS and BARE_HOLD_MS), with a
+              hammer icon; LAUNCH with the pod. Shown only with the Hammer, the Compiler or the pod in hand (owner, 2026-12-26):
+              with none it is hidden in its slot, which stays, so PLACE, SURVEY, JUMP and DOWN never move, and DEVELOP still
+              rises into it. */}
           <span className={`terrain-tools__slot terrain-tools__slot--smash${offering ? ' is-developing' : ''}`}>
             <button
-              className={`terrain-act terrain-act--smash${smashing || (launching && launchPhase !== 'idle') ? ' is-holding' : ''}${bare && !launching ? ' is-bare' : ''}${launching ? ' is-launch' : ''}${launching && launchPhase === 'firing' ? ' is-firing' : ''}${launching && missilesLeft <= 0 ? ' is-out' : ''}`}
-              aria-hidden={offering || undefined}
+              className={`terrain-act terrain-act--smash${smashing || (launching && launchPhase !== 'idle') ? ' is-holding' : ''}${bare && !launching ? ' is-bare' : ''}${launching ? ' is-launch' : ''}${launching && launchPhase === 'firing' ? ' is-firing' : ''}${launching && missilesLeft <= 0 ? ' is-out' : ''}${smashAway ? ' is-away' : ''}`}
+              aria-hidden={offering || smashAway || undefined}
               aria-disabled={(launching && missilesLeft <= 0) || undefined}
-              tabIndex={offering ? -1 : undefined}
+              tabIndex={offering || smashAway ? -1 : undefined}
               style={{ ['--hold-ms' as string]: `${launching ? LAUNCH_SPINUP_MS : smashMs || (bare ? BARE_HOLD_MS : COMPILER_HOLD_MS)}ms` }}
               {...noCallout}
               onPointerDown={(e) => {

@@ -20680,6 +20680,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .terrain-tools__slot--smash { position: relative; }
 .terrain-tools__slot--smash > .terrain-act--smash { transition: opacity 150ms ease-out; }
 .terrain-tools__slot--smash.is-developing > .terrain-act--smash { opacity: 0; pointer-events: none; }
+/* SMASH with neither the Hammer, the Compiler nor the pod in hand (owner, 2026-12-26): not shown, its place kept. */
+.terrain-act--smash.is-away { visibility: hidden; pointer-events: none; }
 .terrain-act--develop {
   position: absolute;
   inset: 0;

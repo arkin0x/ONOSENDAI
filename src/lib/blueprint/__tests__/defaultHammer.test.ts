@@ -45,8 +45,9 @@ describe('the default hammer (a design study)', () => {
     expect(DEFAULT_HAMMER_HOLD.gripY).toBeGreaterThan(h.lo[1]!)
     expect(DEFAULT_HAMMER_HOLD.gripY).toBeLessThan(DEFAULT_HAMMER_HOLD.headY)
     expect(DEFAULT_HAMMER_HOLD.headY).toBeLessThan(h.hi[1]!)
-    expect(DEFAULT_HAMMER_HOLD.faceX).toBeCloseTo(h.hi[0]!, 1)
-    expect(DEFAULT_HAMMER_HOLD.hookX).toBeCloseTo(h.lo[0]!, 1)
+    // The face at -X, the hook at +X (turned half round the haft, owner 2026-12-26), the haft on the Y axis.
+    expect(DEFAULT_HAMMER_HOLD.faceX).toBeCloseTo(h.lo[0]!, 1)
+    expect(DEFAULT_HAMMER_HOLD.hookX).toBeCloseTo(h.hi[0]!, 1)
   })
 
   it('is drawn only by the held tool and the pickup: nothing else under src names its model', () => {
@@ -59,6 +60,6 @@ describe('the default hammer (a design study)', () => {
       }
     }
     walk('src')
-    expect(named.sort()).toEqual(['src/lib/blueprint/__tests__/defaultHammer.test.ts', 'src/lib/blueprint/defaultHammerModel.ts', 'src/scene/HammerPickup.tsx', 'src/terrain/HeldCompiler.tsx'])
+    expect(named.sort()).toEqual(['src/lib/blueprint/__tests__/defaultHammer.test.ts', 'src/lib/blueprint/defaultHammerModel.ts', 'src/scene/HammerPickup.tsx', 'src/terrain/HeldCompiler.tsx', 'src/terrain/__tests__/hammerFaceLeads.test.ts'])
   })
 })

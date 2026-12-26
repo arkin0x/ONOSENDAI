@@ -11,7 +11,8 @@
  * solid body with a colour on each face and its light baked in, its one glowing part (the finding band over the grip)
  * carried inside it (DECK-0003 §1.10), keyed under the zero pubkey, so it draws with no fetch; read only when first
  * drawn. Its axes are the Compiler's, so it can be held the same way (terrain/HeldCompiler.tsx): the haft along Y, the
- * head's long axis X with the striking face at +X and the hook at -X.
+ * head's long axis X with the striking face at -X and the hook at +X. (Turned half round its haft from the design
+ * study's, owner 2026-12-26: "its facing the wrong way": held so, its face leads the blow and the hook trails.)
  */
 
 import { fromPayload, type ShardModel } from 'sno-core/shards'
@@ -25,7 +26,7 @@ export const DEFAULT_HAMMER_AUTHOR = '0'.repeat(64)
  * HEAD_HALF 3.45): the top of the grip, the middle of the head, and how far the striking face and the hook's point
  * reach from the haft. The whole tool is 10.9 long, the Compiler 14.75.
  */
-export const DEFAULT_HAMMER_HOLD = { gripY: -1.6, headY: 4.25, faceX: 2.17, hookX: -3.4 } as const
+export const DEFAULT_HAMMER_HOLD = { gripY: -1.6, headY: 4.25, faceX: -2.17, hookX: 3.4 } as const
 
 let model: Promise<ShardModel | null> | null = null
 

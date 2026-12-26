@@ -17,7 +17,7 @@ import { useSmashPreview } from './smashPreview'
 import { knownNow } from '../../store/knownBuildsNow'
 import { knownName } from './knownBuilds'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { useTerrain, terrainSession, alreadyTaken, blocksStored, cellInReach, fieldLoaded, podInHand, strikerInHand, strikerName, salvageTierNow, whenTaken, yieldsAt } from '../../store/useTerrain'
+import { useTerrain, terrainSession, alreadyTaken, blocksStored, cellInReach, fieldLoaded, podInHand, strikerInHand, salvageTierNow, whenTaken, yieldsAt } from '../../store/useTerrain'
 import { floatReturns, forgetReturns, holdBack, takeBack, writeHeld, type HeldReturns } from '../../store/useQuarry'
 import { inventoryRecordFor } from '../../store/inventorySync'
 import { roomForTools } from '../inventoryRecord'
@@ -66,22 +66,23 @@ import { askBeforeSmash, askDue, dropSmashAsk, smashAsk, smashAsking } from './s
 // Whether the Compiler is the chosen slot: with the terrain store, where the preview asks it too.
 export { compilerInHand } from '../../store/useTerrain'
 
-/** What SMASH says with neither the Hammer nor the Compiler in hand (owner, 2026-12-26: no more bare-hand smash). */
-export const smashNeedsTool = (name: 'Hammer' | 'Compiler'): string => `Use ${name} to smash.`
-
 /** ": slot n" for a tool on the bar at index `at`, nothing for one off it. */
 const slotWord = (at: number): string => (at >= 0 ? `: slot ${at + 1}` : '')
 
 /**
  * Start the smash hold at the block under the cross: COMPILER_HOLD_MS with the Compiler, BARE_HOLD_MS with the Hammer
- * (lib/blueprint/smash.ts; the Hammer smashes what a bare hand did, 3x3x3 at most). With neither in hand nothing is
- * smashed (owner, 2026-12-26): one short line names the tool.
+ * (lib/blueprint/smash.ts; the Hammer smashes what a bare hand did, 3x3x3 at most). With neither in hand (nor the pod)
+ * F does nothing at all, not even over a prize toy (owner, 2026-12-26: SMASH shows only with the Hammer, the Compiler or
+ * the pod in hand; no line; a tap still opens a toy's card).
  */
 export function holdSmash(): void {
   // The camera is not at your eye (VIEW behind you, or on its way back): what the cross would hit is not what you see.
   if (toolsRest()) return
   // The swarm pod in hand: SMASH is LAUNCH (store/useSwarm.ts). In a tour its missiles fly and burst, writing nothing.
   if (podInHand()) { holdLaunch(); return }
+  // Neither the Hammer nor the Compiler in hand: nothing, and nothing said (SMASH is not even shown then).
+  const tool = strikerInHand()
+  if (!tool) return
   // The tour builds nothing (store/tourBuilds.ts): R starts no hold and no swing.
   if (tourBuildsNothing()) { useTerrain.getState().say(TOUR_BUILDS_NOTHING); return }
   const s = terrainSession
@@ -89,9 +90,6 @@ export function holdSmash(): void {
   // card, as a tap does, and never breaks the block behind it (review of #1327).
   const toy = useSmashHold.getState().since === null ? crossToy() : null
   if (toy) { usePrizePick.getState().select(toy); return }
-  // Neither the Hammer nor the Compiler in hand: no smash, only the line.
-  const tool = strikerInHand()
-  if (!tool) { if (useSmashHold.getState().since === null) useTerrain.getState().say(smashNeedsTool(strikerName())); return }
   const hit = terrainCursor.hit
   // Nothing to hit, or out of reach: a brief downswing at nothing, no words (owner, 2026-12-03, decision 3 (b): SMASH is
   // always there and always active, "swinging at nothing plays a brief downswing only, no ceremony").

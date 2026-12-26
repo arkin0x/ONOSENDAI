@@ -5,6 +5,7 @@
  */
 import { BufferAttribute, BufferGeometry, Color, FloatType, Mesh, PerspectiveCamera, Points, PointsMaterial, Raycaster, RGBAFormat, Scene, ShaderMaterial, Sphere, SphereGeometry, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget, Vector4 } from 'three'
 import { latticeOf } from '../../src/scene/wellSurface'
+import { WELL_CRAGS, cragsOf } from '../../src/scene/wellCrags'
 import { coreFragment, coreGeometry, coreMeshInset, coreQuads, CORE_VERTEX, surfaceAmount } from '../../src/scene/wellCore'
 import { silverUniforms, SILVER_FUNCTIONS } from '../../src/scene/silverEnv'
 import { CANDIDATES } from './candidates'
@@ -88,10 +89,11 @@ function material(look: string): ShaderMaterial {
   if (had) return had
   const mask = look.endsWith(':mask')
   const name = mask ? look.slice(0, -5) : look
-  const frag = name === 'today' ? OLD_FRAGMENT : mask ? coreFragment(CANDIDATES[name]).replace(/void main\(\) \{[\s\S]*$/, MASK_TAIL) : coreFragment(CANDIDATES[name])
+  const surface = name === 'crags' ? WELL_CRAGS : CANDIDATES[name]
+  const frag = name === 'today' ? OLD_FRAGMENT : mask ? coreFragment(surface).replace(/void main\(\) \{[\s\S]*$/, MASK_TAIL) : coreFragment(surface)
   const m = new ShaderMaterial({
     vertexShader: name === 'today' ? OLD_VERTEX : CORE_VERTEX, fragmentShader: frag,
-    uniforms: { uFade: { value: 1 }, uReflOn: { value: 0 }, uRefl: { value: null }, uReflD: { value: 1 }, uCentre: { value: new Vector3() }, uGib: { value: 1 }, uDetail: { value: 1 }, uLattice: { value: new Vector4(1, 1, 1, 0) }, ...silverUniforms() },
+    uniforms: { uFade: { value: 1 }, uReflOn: { value: 0 }, uRefl: { value: null }, uReflD: { value: 1 }, uCentre: { value: new Vector3() }, uGib: { value: 1 }, uDetail: { value: 1 }, uLattice: { value: new Vector4(1, 1, 1, 0) }, uCrag: { value: new Vector4(4, 1, 0, 0) }, ...silverUniforms() },
     toneMapped: false, fog: false,
   })
   materials.set(look, m)
@@ -102,7 +104,7 @@ const ball = new Mesh(OLD_GEOMETRY, material('today'))
 scene.add(ball)
 
 export interface Shot {
-  /** today, none, arcs, inlays, brushed; with ":mask" only the marks. */
+  /** today, none, arcs, inlays, brushed, crags (a wild well's); with ":mask" only the marks. */
   look: string
   /** The ball's radius, gibsons. */
   rc: number
@@ -124,6 +126,8 @@ export interface Shot {
   mesh?: 'old' | 'new'
   /** How much of the marks to show; the core's own share by its size when left out. */
   detail?: number
+  /** A wild well's id: its crags are its own (the look "crags", src/scene/wellCrags.ts). */
+  well?: string
 }
 
 const u0 = new Vector3(), t0 = new Vector3(), up = new Vector3(), fwd = new Vector3(), left = new Vector3(), look = new Vector3(), at = new Vector3()
@@ -143,6 +147,7 @@ export function draw(s: Shot): { inset: number; quads: number } {
   m.uniforms.uGib.value = 1 / unit
   m.uniforms.uDetail.value = s.detail ?? surfaceAmount(s.rc)
   ;(m.uniforms.uLattice.value as Vector4).fromArray(latticeOf(s.rc))
+  ;(m.uniforms.uCrag.value as Vector4).fromArray(cragsOf(s.well ?? 'wild', s.rc))
   u0.set(...(s.from ?? [0.31, 0.83, 0.46])).normalize()
   t0.set(...(s.toward ?? [0.74, -0.1, -0.66]))
   t0.addScaledVector(u0, -t0.dot(u0)).normalize()

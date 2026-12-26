@@ -27,6 +27,7 @@ import * as nip98 from 'nostr-tools/nip98'
 import { sha256 } from '@noble/hashes/sha2.js'
 import type { Plane } from 'cyberspace-core'
 import { bytesToHex, type EventTemplate, type NostrEvent } from './events'
+import { SANDBOX_REASON, wildSandbox } from './wildWells/switch'
 
 /** The production API. VITE_HOSAKA_URL overrides it (a local HOSAKA is
  * `HOSAKA_LOCAL_COMPUTE=1` on 127.0.0.1:8765). */
@@ -772,6 +773,9 @@ interface RequestInit {
   mayAsk?: () => boolean
 }
 
+/** The asks that cost nothing, allowed in a wild wells sandbox though they are POSTs: the prices. */
+export const FREE_IN_SANDBOX: ReadonlySet<string> = new Set(['/api/v1/quote', '/api/v1/ride/quote'])
+
 export function createHosaka(opts: HosakaClientOptions): HosakaClient {
   const apiUrl = opts.apiUrl.replace(/\/+$/, '')
   // Looked up per call so a test that stubs the global after construction still wins.
@@ -832,6 +836,10 @@ export function createHosaka(opts: HosakaClientOptions): HosakaClient {
   }
 
   const request = async <T>(path: string, init: RequestInit): Promise<T> => {
+    // A wild wells sandbox spends nothing (lib/wildWells/switch.ts): what it plays is never published, so no paid job is
+    // started or ordered and no deposit made or claimed. Prices and reads still come (FREE_IN_SANDBOX). Nothing is
+    // signed for it either.
+    if (wildSandbox() && init.method !== 'GET' && !FREE_IN_SANDBOX.has(path)) throw new HosakaError(0, 'sandbox', SANDBOX_REASON)
     const url = apiUrl + path
     const headers: Record<string, string> = { accept: 'application/json', ...(init.headers ?? {}) }
     if (init.body !== undefined) headers['content-type'] = 'application/json'

@@ -41,6 +41,7 @@
 
 import { create } from 'zustand'
 import type { PublishStatus } from '../store/useCyberspace'
+import { wildSandbox } from './wildWells/switch'
 
 /**
  * The release gate as the publisher last set it (publisher.ts), for the HUD:
@@ -156,7 +157,9 @@ export function gateAfter(open: boolean, prev: ChainFacts, next: ChainFacts): bo
  * | yes | open | no | no | yes |
  */
 export function maySend(s: { live: boolean; held: boolean; chainConflict?: unknown }, open: boolean): boolean {
-  return s.live && open && !s.held && !s.chainConflict
+  // A wild wells sandbox (lib/wildWells/switch.ts wildSandbox) sends nothing: the chain waits as it does LOCAL, so
+  // nothing is tried and failed over and over, and the send beneath refuses anyway.
+  return s.live && open && !s.held && !s.chainConflict && !wildSandbox()
 }
 
 /**

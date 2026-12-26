@@ -59,7 +59,7 @@ import type { HosakaDeposit } from '../../lib/hosaka'
 import { useSecrets } from '../useSecrets'
 import { generateSecretKey } from 'nostr-tools/pure'
 import { nip19 } from 'nostr-tools'
-import { useCyberspace } from '../useCyberspace'
+import { requestIdForTests, useCyberspace } from '../useCyberspace'
 import { placeSpawn } from '../fixtures/placeSpawn'
 import { useToast } from '../useToast'
 import { provedFor } from '../fixtures/provedHop'
@@ -101,6 +101,53 @@ function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void } {
   let resolve!: (v: T) => void
   const promise = new Promise<T>((res) => { resolve = res })
   return { promise, resolve }
+}
+
+/**
+ * Does `act`, then waits for `check` like vi.waitFor. When the wait gives
+ * up it says what the route, the cloud and the proof went through: each
+ * change of their status or message, the request id at each and around
+ * `act`, and the HOSAKA calls made. A step that never sends its proof then
+ * names the path it took.
+ */
+async function actThenWait(act: () => void, check: () => void): Promise<void> {
+  const before = requestIdForTests()
+  const seen = (): string => {
+    const st = S()
+    return [
+      `request ${requestIdForTests()}`,
+      `route ${st.plan?.status ?? 'none'}${st.plan?.requote ? ' (requote)' : ''}${st.plan?.awaiting ? ' (awaiting)' : ''}: ${st.plan?.message ?? '-'}`,
+      `cloud ${st.cloud.status}: ${st.cloud.message ?? '-'}`,
+      `proof ${st.proof.status}: ${st.proof.message ?? '-'}`,
+    ].join(' | ')
+  }
+  const lines = [`before ${seen()}`]
+  const unsub = useCyberspace.subscribe((st, prev) => {
+    if (st.plan?.status !== prev.plan?.status || st.plan?.message !== prev.plan?.message
+      || st.cloud.status !== prev.cloud.status || st.cloud.message !== prev.cloud.message
+      || st.proof.status !== prev.proof.status || st.proof.message !== prev.proof.message) lines.push(`change ${seen()}`)
+  })
+  let after = before
+  try {
+    act()
+    after = requestIdForTests()
+    await vi.waitFor(check)
+  } catch (err) {
+    const calls = Object.entries(fake)
+      .filter(([, fn]) => typeof fn === 'function' && 'mock' in fn)
+      .map(([name, fn]) => `${name} ${(fn as ReturnType<typeof vi.fn>).mock.calls.length}`)
+      .join(', ')
+    const now = requestIdForTests()
+    throw new Error([
+      String(err instanceof Error ? err.message : err),
+      `request id ${before} before, ${after} after, ${now} at the end: ${now === after ? 'nothing else took it over' : 'something else took it over during the wait'}`,
+      ...lines,
+      `end    ${seen()}`,
+      `HOSAKA calls: ${calls}`,
+    ].join('\n'), { cause: err })
+  } finally {
+    unsub()
+  }
 }
 
 const lastPosted = () => vi.mocked(postProof).mock.calls[vi.mocked(postProof).mock.calls.length - 1]?.[0]
@@ -159,8 +206,7 @@ describe('a route step whose position moved while the route waited', () => {
     const there = { ...from, y: from.y + 1n }
     const head = await moved(there)
     fake.balance.mockResolvedValue({ pubkey: S().identity.pubkey, balance_msats: 5000, ledger: [] })
-    S().resumePlan()
-    await vi.waitFor(() => { expect(postProof).toHaveBeenCalledTimes(1) })
+    await actThenWait(() => S().resumePlan(), () => { expect(postProof).toHaveBeenCalledTimes(1) })
 
     expect(lastPosted()).toMatchObject({ from: there, prevEventId: head })
     expect(S().plan?.step.from).toEqual(there)

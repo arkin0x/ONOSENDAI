@@ -17,7 +17,7 @@ mkdirSync(OUT, { recursive: true })
 const PREAMBLE = '<script type="module">import R from "/@react-refresh"; R.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => (t) => t; window.__vite_plugin_react_preamble_installed__ = true</script>'
 const PAGE = `<!doctype html><html><head><style>html,body{margin:0;background:#14171c}canvas{display:block}</style></head><body><div id="root"></div>${PREAMBLE}<script type="module" src="/scripts/default-hammer-lab.entry.tsx"></script></body></html>`
 
-/** name, query. The eye's direction is from the model's middle; the head's striking face is at +X, the hook at -X. */
+/** name, query. The eye's direction is from the model's middle; the head's striking face is at -X, the hook at +X (the views below were chosen before it was turned half round its haft). */
 const SHOTS = [
   ['hammer-three-quarter', 'job=scene&show=hammer&dir=0.55,0.28,0.8&k=0.92&px=900&py=1100'],
   ['hammer-three-quarter-back', 'job=scene&show=hammer&dir=-0.6,0.3,-0.75&k=0.92&px=900&py=1100'],

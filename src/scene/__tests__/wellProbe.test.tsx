@@ -23,6 +23,22 @@ afterEach(async () => {
   wildLensSwitch.on = true
 })
 
+describe('who can ask for it', () => {
+  const askedOn = async (host: string): Promise<boolean> => {
+    vi.resetModules()
+    vi.stubGlobal('location', { hostname: host, search: '?wellprobe=1' })
+    try { return (await import('../WellProbe')).wellProbeAsked() } finally { vi.unstubAllGlobals(); (globalThis as { window?: unknown }).window ??= globalThis }
+  }
+  it('a preview host with ?wellprobe=1 has it; the live site never does, whatever is asked', async () => {
+    expect(await askedOn('localhost')).toBe(true)
+    vi.stubEnv('DEV', false)
+    try {
+      expect(await askedOn('www.onosendai.tech')).toBe(false)
+      expect(await askedOn('onosendai.tech')).toBe(false)
+    } finally { vi.unstubAllEnvs() }
+  })
+})
+
 describe('the numbers', () => {
   it('quantile is the nearest rank, and 0 for none', () => {
     expect(quantile([], 0.5)).toBe(0)

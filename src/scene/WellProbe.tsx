@@ -1,7 +1,8 @@
 /**
  * WellProbe.tsx - the wells' frame-time probe, for a phone run (coordinator's ask, 2026-12-26): how long a frame takes
  * near a gravity well with its mirror and its lens each on and off. Console only: nothing on screen, nothing sent,
- * nothing kept. Asked for with `?wellprobe=1` on any host; without it nothing of this runs.
+ * nothing kept. Asked for with `?wellprobe=1` on a preview build, localhost or a dev server (lib/blueprint/devGrant.ts
+ * previewHost); never on the live site, whatever is asked. Without it nothing of this runs.
  *
  * It waits until a well's mirror is being drawn (a core large on screen), then runs five phases of PHASE_MS each,
  * the first SETTLE_MS of each left out: both on, mirror off, lens off, both off, and both on again (the last shows
@@ -14,6 +15,7 @@ import { useEffect, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { wellMirrorStats, wellMirrorSwitch } from './wellMirror'
 import { wildLensStats, wildLensSwitch } from './WildLens'
+import { previewHost } from '../lib/blueprint/devGrant'
 
 export const PROBE_TAG = '[wellprobe]'
 /** How long each phase runs, ms, and how much of its start is left out while the change settles. */
@@ -71,9 +73,9 @@ export function rowOf(phase: string, frameMs: readonly number[], mirrorFaces: nu
   }
 }
 
-/** Whether this page asked for the probe: `?wellprobe=1`, read once as the page loads. */
+/** Whether this page asked for the probe: `?wellprobe=1` on a preview host, read once as the page loads. */
 const asked = ((): boolean => {
-  try { return new URLSearchParams(location.search).get('wellprobe') === '1' } catch { return false }
+  try { return previewHost() && new URLSearchParams(location.search).get('wellprobe') === '1' } catch { return false }
 })()
 export function wellProbeAsked(): boolean {
   return asked

@@ -69,10 +69,9 @@ export const landS = (rest: number): number => (UP + Math.sqrt(UP * UP - 4 * FAL
  * bounce on the ground; hovering, it bobs a little and turns slowly). The turn eases to its end, so it settles with no
  * snap.
  */
-export function tumble(e: number, rest: number = REST_ON_GROUND, yaw = 0.4): { y: number; drift: number; rx: number; ry: number; rz: number } {
+export function tumble(e: number, rest: number = REST_ON_GROUND, yaw = 0.4, ground = rest > -0.5): { y: number; drift: number; rx: number; ry: number; rz: number } {
   const u = Math.max(0, e) / 1000
   const land = landS(rest)
-  const ground = rest > -0.5
   const p = clamp01(u / land)
   const ease = 1 - (1 - p) ** 2
   let y: number
@@ -103,6 +102,23 @@ export function awayOf(at: readonly [number, number, number], body: { x: number;
   return { x, z, yaw: Math.atan2(z, -x) }
 }
 
+/**
+ * Where it rests, kept from coming nearer your eye than it fell out: from a cell above your eye (a block taken over
+ * your head) a full fall would bring it down at your face, so it stops as low as it can while its distance from your
+ * eye, `drift` aside along `away`, is no less than at the start; there it hovers. `rest` is restOf's; `at` the
+ * cell's middle; `eye` your eye; all in the field's cells. With the rest it comes to, and whether that is lying on
+ * the ground (restOf's on-ground rest, untouched).
+ */
+export function restFromEye(rest: number, at: readonly [number, number, number], eye: { x: number; y: number; z: number }, away: { x: number; z: number }, drift: number = DRIFT): { rest: number; ground: boolean } {
+  const hx = at[0] - eye.x, hz = at[2] - eye.z, v = at[1] - eye.y
+  const start = hx * hx + hz * hz + v * v
+  const ex = hx + away.x * drift, ez = hz + away.z * drift
+  const room = start - (ex * ex + ez * ez)
+  if (v <= 0 || room <= 0) return { rest, ground: rest > -0.5 }
+  const low = Math.min(0, Math.sqrt(room) - v)
+  return low > rest ? { rest: low, ground: false } : { rest, ground: rest > -0.5 }
+}
+
 /** Where it rests below its cell (the middle of a cell at `at`): on the block below, or with none, hovering just under. */
 export function restOf(s: Pick<TerrainSession, 'world'>, at: readonly [number, number, number]): number {
   return s.world.blockCs(Math.floor(at[0]), Math.floor(at[1]) - 1, Math.floor(at[2])) !== EMPTY ? REST_ON_GROUND : REST_HOVERING
@@ -114,7 +130,7 @@ export function HammerPickup({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const frame = useRef<Group>(null)
   const item = useRef<Group>(null)
   const m = useMemo(() => new Matrix4(), [])
-  const sim = useMemo(() => ({ body: { x: 0, y: 0, z: 0 }, flyAt: null as number | null, from: new Vector3(), at: new Vector3(), cam: new Vector3(), ahead: new Vector3(), inv: new Matrix4(), lastCheck: 0, toward: null as Vector3 | null, rest: REST_ON_GROUND, yaw: 0.4 }), [])
+  const sim = useMemo(() => ({ body: { x: 0, y: 0, z: 0 }, flyAt: null as number | null, from: new Vector3(), at: new Vector3(), cam: new Vector3(), ahead: new Vector3(), inv: new Matrix4(), lastCheck: 0, toward: null as Vector3 | null, rest: REST_ON_GROUND, ground: true, yaw: 0.4 }), [])
   useEffect(() => {
     if (!drop || shard) return
     let live = true
@@ -165,9 +181,11 @@ export function HammerPickup({ axes }: { axes: ViewAxes }): JSX.Element | null {
       const w = awayOf(drop.at, sim.cam)
       sim.toward = new Vector3(w.x, 0, w.z)
       sim.yaw = w.yaw
-      sim.rest = restOf(s, drop.at)
+      const r = restFromEye(restOf(s, drop.at), drop.at, sim.cam, w)
+      sim.rest = r.rest
+      sim.ground = r.ground
     }
-    const k = tumble(e, sim.rest, sim.yaw)
+    const k = tumble(e, sim.rest, sim.yaw, sim.ground)
     sim.at.set(drop.at[0] + sim.toward.x * k.drift, drop.at[1] + k.y, drop.at[2] + sim.toward.z * k.drift)
     g.rotation.set(k.rx, k.ry, k.rz)
     g.scale.setScalar(SCALE)

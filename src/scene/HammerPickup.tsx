@@ -112,12 +112,16 @@ export function awayOf(at: readonly [number, number, number], body: { x: number;
  * `at` the cell's middle; `eye` your eye; all in the field's cells. With the rest it comes to, whether that is lying
  * on the ground, and whether it sinks.
  */
+/** How much the distance squared must be growing (over 2, per unit of the ease) as a sinking Hammer starts. */
+export const GROW_MARGIN = 0.01
+
 export function restFromEye(rest: number, at: readonly [number, number, number], eye: { x: number; y: number; z: number }, away: { x: number; z: number }, drift: number = DRIFT): { rest: number; ground: boolean; sink: boolean } {
   const hx = at[0] - eye.x, hz = at[2] - eye.z, v = at[1] - eye.y
   if (v <= 0) return { rest, ground: rest > -0.5, sink: false }
-  // Growing at the start: d/ds of |h + a*drift*s|^2 + (v + rest*s)^2 at s = 0, (a.h)*drift + rest*v, is no less than 0 (with a margin).
+  // Growing at the start: d/ds of |h + a*drift*s|^2 + (v + rest*s)^2 at s = 0, over 2, is (a.h)*drift + rest*v; kept at no
+  // less than a small margin, so rest >= (margin - (a.h)*drift) / v (and never above the cell's middle).
   const along = away.x * hx + away.z * hz
-  const growing = Math.min(0, ((along - 0.05) * drift) / v)
+  const growing = Math.min(0, (GROW_MARGIN - along * drift) / v)
   // A little farther at the end than at the start.
   const start = (Math.hypot(hx, hz, v) + 0.06) ** 2
   const ex = hx + away.x * drift, ez = hz + away.z * drift
@@ -181,6 +185,26 @@ export function HammerPickup({ axes }: { axes: ViewAxes }): JSX.Element | null {
     readBody(s, sim.body)
     const g = item.current
     const e = now - drop.t
+    // A dev build's pictures read how far it is from the eye, how it came to rest, and how near the camera's near cut it
+    // comes (scripts/tutorial-walk-shots.mjs, scripts/hammer-hover-shots.mjs).
+    const measure = (): void => {
+      if (!import.meta.env.DEV) return
+      const w = window as unknown as { __hammerFar?: number; __hammerRest?: unknown; __hammerNear?: { drop: number; gap: number; least: number; near: number } }
+      // The eye in the field's cells (the frame's matrix takes cells to the world).
+      state.camera.getWorldPosition(sim.cam)
+      const eyeWorld = sim.cam.clone()
+      sim.cam.applyMatrix4(sim.inv.copy(f.matrix).invert())
+      w.__hammerFar = sim.cam.distanceTo(g.position)
+      w.__hammerRest = { rest: sim.rest, ground: sim.ground, sink: sim.sink, at: [...drop.at] }
+      // In the world: from the eye to the nearest point of a ball round the model's pivot that holds all of it (its haft
+      // reaches 6.9 model units from the pivot, its head less), against the camera's near cut.
+      const cell = f.matrix.getMaxScaleOnAxis()
+      const gap = eyeWorld.distanceTo(g.getWorldPosition(sim.ahead)) - 7.2 * g.scale.x * cell
+      const near = state.camera.near
+      const prev = w.__hammerNear
+      const least = prev && prev.drop === drop.t ? Math.min(prev.least, gap) : gap
+      w.__hammerNear = { drop: drop.t, gap, least: g.visible ? least : prev?.least ?? least, near }
+    }
     // Out of its cell, falling a little away from you on the level, to rest on what is below (or hovering under the cell).
     if (!sim.toward) {
       // Away from the eye, not the body: the view may stand off the body's middle (look review of #1609, where a
@@ -208,17 +232,15 @@ export function HammerPickup({ axes }: { axes: ViewAxes }): JSX.Element | null {
       g.position.set(sim.from.x + (sim.body.x - sim.from.x) * kk, sim.from.y + (toY - sim.from.y) * kk + 0.4 * Math.sin(k * Math.PI), sim.from.z + (sim.body.z - sim.from.z) * kk)
       g.scale.setScalar(SCALE * (1 - 0.8 * k * k))
       g.visible = k < 0.9
+      f.updateMatrixWorld(true)
+      measure()
       if (k >= 1) { sim.flyAt = null; pickupSound(); collectHammer() }
       return
     }
     g.visible = true
     g.position.copy(sim.at)
-    // A dev build's pictures read how far it is from the eye at each moment (scripts/tutorial-walk-shots.mjs).
-    if (import.meta.env.DEV) {
-      // The eye in the field's cells (the frame's matrix takes cells to the world).
-      state.camera.getWorldPosition(sim.cam).applyMatrix4(sim.inv.copy(f.matrix).invert())
-      ;(window as unknown as { __hammerFar?: number }).__hammerFar = sim.cam.distanceTo(sim.at)
-    }
+    f.updateMatrixWorld(true)
+    measure()
   })
 
   if (!drop || !shard) return null

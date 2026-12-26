@@ -52,8 +52,11 @@ const FALL = 4.9
 /** Where it comes to rest, from the middle of its cell: lying on the block below (the cell's floor), or with nothing below, hovering just under the cell. */
 export const REST_ON_GROUND = -0.5 + 0.04
 export const REST_HOVERING = -0.68
-/** How far it falls away from you while it tumbles, in cells: a little, staying in the cell where the block was. */
-export const DRIFT = 0.22
+/**
+ * How far it falls away from you while it tumbles, in cells: a little, staying in the cell where the block was. Lying,
+ * its haft points the way it fell, so even looked down on from straight above its nearer end is off the aim.
+ */
+export const DRIFT = 0.3
 const BOUNCE_S = 0.16
 const BOUNCE = 0.03
 
@@ -66,7 +69,7 @@ export const landS = (rest: number): number => (UP + Math.sqrt(UP * UP - 4 * FAL
  * bounce on the ground; hovering, it bobs a little and turns slowly). The turn eases to its end, so it settles with no
  * snap.
  */
-export function tumble(e: number, rest: number = REST_ON_GROUND): { y: number; drift: number; rx: number; ry: number; rz: number } {
+export function tumble(e: number, rest: number = REST_ON_GROUND, yaw = 0.4): { y: number; drift: number; rx: number; ry: number; rz: number } {
   const u = Math.max(0, e) / 1000
   const land = landS(rest)
   const ground = rest > -0.5
@@ -82,9 +85,22 @@ export function tumble(e: number, rest: number = REST_ON_GROUND): { y: number; d
     drift: DRIFT * ease,
     // End over end, to lying flat (haft level: rz a quarter turn) with a whole turn on the way.
     rx: 0.5 + (2 * Math.PI - 0.5) * ease,
-    ry: 0.4 + (ground ? 0 : after * 0.9),
+    ry: yaw + (ground ? 0 : after * 0.9),
     rz: 0.25 + (Math.PI / 2 - 0.25) * ease,
   }
+}
+
+/**
+ * Which way it falls aside from the cell at `at` (its middle), seen from `body`: level and away from you; looked down on
+ * (or up at) from nearly straight above, toward one of the cell's corners, as level away would not move it off your aim.
+ * With the yaw that lays its haft along that way (tumble's `ry` at rest, its haft rz a quarter turn).
+ */
+export function awayOf(at: readonly [number, number, number], body: { x: number; y: number; z: number }): { x: number; z: number; yaw: number } {
+  const dx = at[0] - body.x, dz = at[2] - body.z, level = Math.hypot(dx, dz)
+  let x: number, z: number
+  if (level < 0.3 || level < 0.6 * Math.abs(at[1] - body.y)) { x = (Math.sign(dx) || 1) * Math.SQRT1_2; z = (Math.sign(dz) || 1) * Math.SQRT1_2 }
+  else { x = dx / level; z = dz / level }
+  return { x, z, yaw: Math.atan2(z, -x) }
 }
 
 /** Where it rests below its cell (the middle of a cell at `at`): on the block below, or with none, hovering just under. */
@@ -98,7 +114,7 @@ export function HammerPickup({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const frame = useRef<Group>(null)
   const item = useRef<Group>(null)
   const m = useMemo(() => new Matrix4(), [])
-  const sim = useMemo(() => ({ body: { x: 0, y: 0, z: 0 }, flyAt: null as number | null, from: new Vector3(), at: new Vector3(), cam: new Vector3(), ahead: new Vector3(), inv: new Matrix4(), lastCheck: 0, toward: null as Vector3 | null, rest: REST_ON_GROUND }), [])
+  const sim = useMemo(() => ({ body: { x: 0, y: 0, z: 0 }, flyAt: null as number | null, from: new Vector3(), at: new Vector3(), cam: new Vector3(), ahead: new Vector3(), inv: new Matrix4(), lastCheck: 0, toward: null as Vector3 | null, rest: REST_ON_GROUND, yaw: 0.4 }), [])
   useEffect(() => {
     if (!drop || shard) return
     let live = true
@@ -143,11 +159,12 @@ export function HammerPickup({ axes }: { axes: ViewAxes }): JSX.Element | null {
     const e = now - drop.t
     // Out of its cell, falling a little away from you on the level, to rest on what is below (or hovering under the cell).
     if (!sim.toward) {
-      const d = new Vector3(drop.at[0] - sim.body.x, 0, drop.at[2] - sim.body.z)
-      sim.toward = d.lengthSq() > 1e-6 ? d.normalize() : new Vector3(0, 0, 0)
+      const w = awayOf(drop.at, sim.body)
+      sim.toward = new Vector3(w.x, 0, w.z)
+      sim.yaw = w.yaw
       sim.rest = restOf(s, drop.at)
     }
-    const k = tumble(e, sim.rest)
+    const k = tumble(e, sim.rest, sim.yaw)
     sim.at.set(drop.at[0] + sim.toward.x * k.drift, drop.at[1] + k.y, drop.at[2] + sim.toward.z * k.drift)
     g.rotation.set(k.rx, k.ry, k.rz)
     g.scale.setScalar(SCALE)

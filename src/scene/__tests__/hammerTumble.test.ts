@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { DRIFT, LENGTH, REST_HOVERING, REST_ON_GROUND, SHOW_MS, landS, restOf, tumble } from '../HammerPickup'
+import { DRIFT, LENGTH, REST_HOVERING, REST_ON_GROUND, SHOW_MS, awayOf, landS, restOf, tumble } from '../HammerPickup'
 
 describe('the fall out of the block', () => {
   it('is drawn at its true size: about a third of a block long, never a block', () => {
@@ -31,6 +31,23 @@ describe('the fall out of the block', () => {
     expect(Math.abs(tumble(SHOW_MS, REST_HOVERING).y - REST_HOVERING)).toBeLessThan(0.04)
     // Away from you only a little: still where the block was.
     expect(DRIFT).toBeLessThan(0.5)
+  })
+
+  it('falls away from you on the level; looked down on from above, toward a corner, its haft along the way it fell', () => {
+    const side = awayOf([5.5, 2.5, 0.5], { x: 0.5, y: 3, z: 0.5 })
+    expect(side.x).toBeCloseTo(1, 5)
+    expect(side.z).toBeCloseTo(0, 5)
+    const above = awayOf([0.5, 0.5, 0.5], { x: 0.6, y: 2.4, z: 0.4 })
+    expect(Math.abs(above.x)).toBeCloseTo(Math.SQRT1_2, 5)
+    expect(Math.abs(above.z)).toBeCloseTo(Math.SQRT1_2, 5)
+    // Lying, the haft (the model's up, turned a quarter about z, then by the yaw) points the way it fell.
+    for (const w of [side, above]) {
+      expect(-Math.cos(w.yaw)).toBeCloseTo(w.x, 5)
+      expect(Math.sin(w.yaw)).toBeCloseTo(w.z, 5)
+    }
+    // Its nearer end is off the middle of the cell, and its far end still in the cell.
+    expect(DRIFT - LENGTH / 2).toBeGreaterThan(0.1)
+    expect((DRIFT + LENGTH / 2) * Math.SQRT1_2).toBeLessThan(0.5)
   })
 
   it('rests on the block below, or hovers with none', () => {

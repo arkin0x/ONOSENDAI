@@ -14,7 +14,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { PerspectiveCamera, Quaternion, Vector3 } from 'three'
 import { VIEW_TURN_MS, beginViewTurn, endViewTurn } from '../../lib/materials/mossWalls'
-import { forgetEye, noteEyeShift, turnCamera, unturnCamera } from '../mossTurn'
+import { forgetEye, noteEyeShift, shiftWithScene, turnCamera, unturnCamera } from '../mossTurn'
 
 const FRAME = 1000 / 60
 const oldView = new Quaternion()
@@ -110,6 +110,22 @@ describe('the eye on the frame a wall takes you', () => {
     const pivot = carried(new Vector3(0, 0.5, 0.5)).add(new Vector3(0, 0, -1))
     const on = frame(pivot.clone().add(new Vector3(0, 0.875, 0)), pivot, 1000 + FRAME, newView)
     expect(on.distanceTo(carried(was).add(new Vector3(0, 0, -1)))).toBeLessThan(1e-6)
+  })
+
+  it('as the rig moves with the scene (shiftWithScene): its camera and the walker\'s point go by the shift, and the eye before with them', () => {
+    const was = frame(new Vector3(0, 0.875, 0), new Vector3(0, 0, 0), 1000, oldView)
+    beginViewTurn(oldView, newView, 1000 + FRAME)
+    // The rig's frame: the scene's middle moves a cell, then the walker's point is found and the hold applied.
+    unturnCamera(camera)
+    const point = new Vector3(0, 0.5, 0.5)
+    camera.position.set(0, 1.375, 0.5)
+    shiftWithScene(camera, point, -1, 0, 0)
+    expect(camera.position.toArray()).toEqual([-1, 1.375, 0.5])
+    expect(point.toArray()).toEqual([-1, 0.5, 0.5])
+    const pivot = carried(new Vector3(0, 0.5, 0.5)).add(new Vector3(-1, 0, 0))
+    const on = frame(pivot.clone().add(new Vector3(0, 0.875, 0)), pivot, 1000 + FRAME, newView)
+    // Where it was, a cell back with everything else: not left a cell from where it had been in the world.
+    expect(on.distanceTo(carried(was).add(new Vector3(-1, 0, 0)))).toBeLessThan(1e-6)
   })
 
   it('a cut (the eye a long way from where it was) is not glided: the turn alone', () => {

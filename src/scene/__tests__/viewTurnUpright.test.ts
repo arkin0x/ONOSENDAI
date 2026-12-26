@@ -14,7 +14,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { Object3D, PerspectiveCamera, Quaternion, Vector3 } from 'three'
 import { VIEW_TURN_MS, beginViewTurn, endViewTurn } from '../../lib/materials/mossWalls'
 import { turnCamera, unturnCamera } from '../mossTurn'
-import { holdUpright, turnedOffset, uprightTurn } from '../viewTurnUpright'
+import { holdUpright, holdUprightFacing, turnedOffset, uprightTurn } from '../viewTurnUpright'
 
 const from = new Quaternion()
 const to = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2)
@@ -100,5 +100,30 @@ describe('what keeps itself upright comes round with the view', () => {
     const o = new Object3D()
     holdUpright(o, 1100)
     expect(screen.clone().invert().multiply(o.quaternion).angleTo(rig.clone().invert())).toBeCloseTo(0, 6)
+  })
+})
+
+describe('a beacon and the star at its end', () => {
+  beforeEach(() => { endViewTurn() })
+
+  it('the beacon comes round with the view and its star faces the camera the whole way', () => {
+    const beacon = new Object3D(), star = new Object3D()
+    beacon.add(star)
+    const camera = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), 0.7)
+    const world = new Quaternion()
+    holdUprightFacing(beacon, star, camera, 5000)
+    expect(beacon.quaternion.angleTo(new Quaternion())).toBeCloseTo(0, 9)
+    expect(star.quaternion.angleTo(camera)).toBeCloseTo(0, 9)
+    beginViewTurn(from, to, 5000)
+    for (const ms of TIMES) {
+      holdUprightFacing(beacon, star, camera, 5000 + ms)
+      // The beacon is turned by what is left of the view's turn: a quarter turn as it begins.
+      expect(beacon.quaternion.angleTo(uprightTurn(5000 + ms, new Quaternion()))).toBeCloseTo(0, 9)
+      if (ms === 0) expect(beacon.quaternion.angleTo(new Quaternion())).toBeCloseTo(Math.PI / 2, 6)
+      // And the star, a child of it, still faces the camera in the scene.
+      world.copy(beacon.quaternion).multiply(star.quaternion)
+      expect(world.angleTo(camera)).toBeCloseTo(0, 6)
+    }
+    endViewTurn()
   })
 })

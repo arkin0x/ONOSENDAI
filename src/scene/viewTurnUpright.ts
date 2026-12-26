@@ -29,6 +29,15 @@ export function holdUpright(o: { quaternion: Quaternion }, now: number): void {
   uprightTurn(now, o.quaternion)
 }
 
+/**
+ * `o` held upright as holdUpright holds it, and `face`, a child of it that faces the camera wherever it looks from (a
+ * beacon's star), still facing it whatever turn `o` now has.
+ */
+export function holdUprightFacing(o: { quaternion: Quaternion }, face: { quaternion: Quaternion }, camera: Quaternion, now: number): void {
+  holdUpright(o, now)
+  face.quaternion.copy(o.quaternion).invert().multiply(camera)
+}
+
 /** `offset`, a place by a mark in the scene's space (a label's drop under it), turned by what is left of the view's turn. */
 export function turnedOffset(offset: readonly [number, number, number], now: number, out: Vector3): Vector3 {
   out.set(offset[0], offset[1], offset[2])

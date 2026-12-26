@@ -69,7 +69,7 @@ import { tickFall, tickRide, useWalk, walkDown } from '../store/useWalk'
 import { fluidMotion, groundFluid, stepFloor, tickFluid } from '../store/walkFluid'
 import { viewTurnShare } from '../lib/materials/mossWalls'
 import { rollCamera, walkerUp, unrollCamera, wellTurn, wellUp } from './wellRoll'
-import { forgetEye, noteEyeShift, steerCamera, turnCamera, unturnCamera } from './mossTurn'
+import { forgetEye, shiftWithScene, steerCamera, turnCamera, unturnCamera } from './mossTurn'
 import { GravityWells } from './GravityWells'
 import { footstepFrame } from '../store/footsteps'
 import { STEP_UP_MAX } from '../store/walkStep'
@@ -1412,14 +1412,8 @@ export function Rig(): JSX.Element {
         c.object.position.copy(smooth.current).add(keptOffset())
         forgetEye()
       } else if (shift[0] !== 0 || shift[1] !== 0 || shift[2] !== 0) {
-        c.object.position.x += shift[0]
-        c.object.position.y += shift[1]
-        c.object.position.z += shift[2]
-        // Where the eye was drawn goes with it, for a turn of the view begun this frame (mossTurn.ts).
-        noteEyeShift(shift[0], shift[1], shift[2])
-        smooth.current.x += shift[0]
-        smooth.current.y += shift[1]
-        smooth.current.z += shift[2]
+        // The camera and the walker's point, and where the eye was drawn, for a turn of the view begun this frame (mossTurn.ts).
+        shiftWithScene(c.object, smooth.current, shift[0], shift[1], shift[2])
       }
     }
 

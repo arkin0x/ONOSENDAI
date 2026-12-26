@@ -43,7 +43,7 @@
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { holdUpright } from './viewTurnUpright'
+import { holdUprightFacing } from './viewTurnUpright'
 import {
   BoxGeometry, BufferAttribute, BufferGeometry, CylinderGeometry, DoubleSide, Group, Matrix4, Mesh, MeshBasicMaterial, Points, Quaternion, Shape, ShapeGeometry, ShaderMaterial, Color, Vector3,
 } from 'three'
@@ -453,9 +453,8 @@ export function StarredChunkMarks({ axes }: { axes: ViewAxes }): JSX.Element {
     b.scale.setScalar(k)
     // The beam going up, and the star at its end, are up for the view: they come round with it (viewTurnUpright.ts),
     // where they would have gone from the old up to the new in one frame.
-    holdUpright(b, now)
     // The star faces you wherever you look from, whatever the beacon's turn.
-    parts.star.quaternion.copy(b.quaternion).invert().multiply(state.camera.quaternion)
+    holdUprightFacing(b, parts.star, state.camera.quaternion, now)
     const glow = 0.75 + 0.25 * breath
     parts.core.uniforms.uOpacity.value = 0.9 * glow
     parts.glow.uniforms.uOpacity.value = 0.6 * glow

@@ -166,6 +166,16 @@ function farOffset(far: FarVolume, volume: TerrainVolume): [number, number, numb
   ) as [number, number, number]
 }
 
+/**
+ * Where a far level stands and how it is turned, for the volume and window now drawn: its middle from the window's,
+ * and, while it is still the one laid out for the view before this one, the turn that keeps it where it is in the
+ * world until its own comes (viewTurnUpright.ts laidTurn).
+ */
+export function farLevelPlace(far: Pick<FarVolume, 'centre' | 'axes'>, volume: Pick<TerrainVolume, 'centre' | 'axes' | 'scaleExp'>, win: Pick<ViewWindow, 'right' | 'up' | 'out'>): { position: [number, number, number]; quaternion: Quaternion } {
+  const [x, y, z] = farOffset(far as FarVolume, volume as TerrainVolume)
+  return { position: [win.right + x, win.up + y, win.out + z], quaternion: laidTurn(far.axes, volume.axes, new Quaternion()) }
+}
+
 /** What the chunk mask was last placed for (keepChunkMask). */
 interface MaskKey { anchor: Position | null; centre: Position | null; zoom: number; axes: ViewAxes | null; world: TerrainWorld | null }
 const maskFrame = new Matrix4()
@@ -340,11 +350,9 @@ export function TerrainNebula({ volume, win, idle = false }: Props): JSX.Element
         />
       </group>
       {farBuilt.map((f) => {
-        const [x, y, z] = farOffset(f.volume, volume)
+        const place = farLevelPlace(f.volume, volume, win)
         return (
-          // A level still laid out for the view before this one stands where it is in the world until its own comes
-          // (viewTurnUpright.ts laidTurn).
-          <group key={f.level} position={[win.right + x, win.up + y, win.out + z]} quaternion={laidTurn(f.volume.axes, volume.axes, new Quaternion())}>
+          <group key={f.level} position={place.position} quaternion={place.quaternion}>
             <mesh
               ref={(m: Mesh | null) => { if (m) farMeshes.current.set(f.level, m); else farMeshes.current.delete(f.level) }}
               geometry={f.geometry}

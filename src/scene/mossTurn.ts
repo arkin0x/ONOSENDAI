@@ -45,6 +45,16 @@ export function noteEyeShift(x: number, y: number, z: number): void {
   eye.shift.x += x; eye.shift.y += y; eye.shift.z += z
 }
 
+/**
+ * The scene is drawn from a new middle, everything in it `(x, y, z)` from where it was: the rig's camera and the
+ * walker's point go with it, and so does where the eye was drawn, for a turn of the view begun this frame.
+ */
+export function shiftWithScene(camera: { position: Vector3 }, point: Vector3, x: number, y: number, z: number): void {
+  camera.position.x += x; camera.position.y += y; camera.position.z += z
+  point.x += x; point.y += y; point.z += z
+  noteEyeShift(x, y, z)
+}
+
 /** No eye drawn before (a test, a walk begun). */
 export function forgetEye(): void {
   eye.valid = false

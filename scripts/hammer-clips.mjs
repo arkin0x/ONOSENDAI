@@ -196,7 +196,7 @@ const CLIPS = {
     const names = []
     for (let n = 0; n < 3; n++) {
       // The swing alone, as a hit starts it (terrain/toolHit.ts startToolHit), slowed ten times: the game's clock
-      // stepped 8 ms each 80 ms. (A real hit takes the block at the blow in the game's own time; drop-block shows that.)
+      // stepped 8 ms each 80 ms; the blow 2 ms each 80 ms. (A real hit takes the block at the blow in the game's own time; drop-block shows that.)
       const c = await page.evaluate(async () => {
         const h = await import('/src/terrain/toolHit.ts')
         const a = await import('/src/lib/blueprint/hammerAnim.ts')
@@ -205,12 +205,13 @@ const CLIPS = {
         return { at: clock.at, name: a.HAMMER_HIT_SWINGS[clock.variant].name }
       })
       names.push(c.name)
-      for (let ms = 0; ms <= 440; ms += 8) { await page.evaluate((t) => { window.__hammerAt = t }, c.at + ms); await sleep(80) }
+      // The blow itself (from the top of the arc to the block, 80 ms) forty times slower, so its lean shows.
+      for (let ms = 0; ms <= 440; ms += ms >= 130 && ms < 240 ? 2 : 8) { await page.evaluate((t) => { window.__hammerAt = t }, c.at + ms); await sleep(80) }
       await page.evaluate(() => { window.__hammerAt = null })
       await sleep(900)
     }
     const ok = names.length === 3 && names[0] !== names[1] && names[1] !== names[2]
-    return { ok, what: `Three Hammer swings in a row, slowed ten times: the Compiler's overhead smash arc, faster, each tilted its own way (${names.join('; ')}); the striking face leads every one onto the block, the hook trailing.` }
+    return { ok, what: `Three Hammer swings in a row, slowed ten times (the blow forty): the Compiler's overhead smash arc, faster, each tilted its own way (${names.join('; ')}); the striking face leads every one onto the block, the hook trailing.` }
   },
   async fall(page) {
     await carve(page) // the floor under the cell it falls out of: two ahead in your head's row, its middle just under your eye

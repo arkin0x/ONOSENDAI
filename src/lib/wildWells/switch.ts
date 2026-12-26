@@ -24,12 +24,16 @@ const cookieSays = (): boolean => { try { return document.cookie.split(';').some
 const keepCookie = (): void => { try { document.cookie = COOKIE_SET } catch { /* no cookies */ } }
 let on = false
 let sandboxed = false
+let near = false
 
 /** The switch and the sandbox as the page asks them, read once as it loads (and again by tests). */
 export function readWildSwitch(): void {
   on = false
   sandboxed = false
+  near = false
   if (typeof window === 'undefined' || !previewHost()) return
+  // Asked for this page load only: never kept.
+  try { near = new URLSearchParams(location.search).get('wildnear') === '1' } catch { /* no location */ }
   try {
     const asked = shipAsked(new URLSearchParams(location.search).get('wildwells'))
     if (asked === true) localStorage.setItem(KEY, '1')
@@ -70,6 +74,17 @@ export function setWildSandboxForTest(v: boolean | null): void { sandboxForced =
  * mark either.
  */
 export const wildSandbox = (): boolean => sandboxForced ?? (forced === true || (sandboxed && previewHost()))
+
+let nearForced: boolean | null = null
+/** For tests: `?wildnear=1` as given, on any host (null: as the page asked). */
+export function setWildNearForTest(v: boolean | null): void { nearForced = v }
+
+/**
+ * `?wildnear=1` (coordinator's ruling, 2026-12-26: the owner has about an hour a day): one small wild well planted a
+ * short way ahead of you for this page load, a copy of the nearest real one (store/useWildWells.ts). Only where the
+ * wild wells are on and the origin is already a sandbox, so it can never touch what is sent; never on production.
+ */
+export const wildNearOn = (): boolean => nearForced ?? (near && wildWellsOn() && wildSandbox())
 
 /** Why a send was not made: never shown, only kept where a send's answer is kept. */
 export const SANDBOX_REASON = 'not sent: this session is a sandbox'

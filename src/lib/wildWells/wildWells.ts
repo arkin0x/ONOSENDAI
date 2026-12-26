@@ -239,3 +239,46 @@ export function regionKey(x: bigint, y: bigint, z: bigint, plane: number): strin
 
 /** The field's key for one member of a wild well: never a placed well's (those are hex ids). */
 export const wildKey = (w: Pick<WildWell, 'id'>, member: number): string => `wild:${w.id}:${member}`
+
+/**
+ * The nearest real small wild well to the gibson (x, y, z) at Unix time `tMs`, its core's distance by member 0, or null
+ * when none is within `rings` small regions each way. Rings are searched outward and the search ends once no nearer
+ * one can be left (`?wildnear=1`, lib/wildWells/switch.ts wildNearOn).
+ */
+export function nearestSmall(x: bigint, y: bigint, z: bigint, plane: Plane, tMs: number, rings = 8, k: KReader = kAt): WildWell | null {
+  const s = BigInt(TIERS[0].n)
+  const size = Number(1n << s)
+  const rx = x >> s, ry = y >> s, rz = z >> s
+  const p = new Float64Array(6), v = new Float64Array(6)
+  let best: WildWell | null = null
+  let bestD = Infinity
+  for (let r = 0; r <= rings; r++) {
+    if ((r - 1) * size > bestD) break
+    const R = BigInt(r)
+    for (let i = -R; i <= R; i++) for (let j = -R; j <= R; j++) for (let l = -R; l <= R; l++) {
+      // The shell of ring r only: the inner rings were searched already.
+      if (i !== -R && i !== R && j !== -R && j !== R && l !== -R && l !== R) continue
+      const ax = rx + i, ay = ry + j, az = rz + l
+      if (ax < 0n || ay < 0n || az < 0n) continue
+      const w = wellOf(0, ax << s, ay << s, az << s, plane, k)
+      if (!w) continue
+      stateAt(w, tMs, p, v)
+      const d = Math.hypot(Number(w.bx - x) + p[0], Number(w.by - y) + p[1], Number(w.bz - z) + p[2])
+      if (d < bestD) { best = w; bestD = d }
+    }
+  }
+  return best
+}
+
+/**
+ * `w` whole, every element the same (size, reach, orbit, speed, pair, look), moved so its core (member 0) is at the
+ * gibson (x, y, z) at Unix time `tMs`: only its region base changes, and its id, so it is never taken for `w` itself.
+ */
+export function recentred(w: WildWell, x: bigint, y: bigint, z: bigint, tMs: number): WildWell {
+  const p = new Float64Array(6), v = new Float64Array(6)
+  stateAt(w, tMs, p, v)
+  // In whole gibsons from the target, so coordinates far past a float's whole numbers stay exact.
+  const base = (c: bigint, o: number): bigint => { const b = c - BigInt(Math.round(o)); return b < 0n ? 0n : b }
+  const bx = base(x, p[0]), by = base(y, p[1]), bz = base(z, p[2])
+  return { ...w, bx, by, bz, id: `near:${w.id}@${bx},${by},${bz}` }
+}

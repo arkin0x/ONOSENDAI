@@ -29,7 +29,7 @@ import { OrbitControls } from '@react-three/drei'
 import { EffectComposer } from '@react-three/postprocessing'
 import { WorldBloom, resolveColourOnly } from './worldBloom'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { flushSync, useFrame } from '@react-three/fiber'
 import { BackSide, Quaternion, Spherical, Vector3, type Fog, type Mesh, type PerspectiveCamera } from 'three'
 import { lockShift } from './lockFrame'
 import { applyLensShift, lensShift, stepShift, uncoveredBand, type Cover } from '../lib/coverBand'
@@ -1251,12 +1251,18 @@ export function Rig(): JSX.Element {
     // every moving object is drawn by (scene/animMotion.ts AnimGroups reads
     // the same reading, kept for the frame): the walls and the drawn never
     // stand at two moments.
+    const viewWas = useCyberspace.getState().view
     tickRide(readClock(state.clock, state.clock.elapsedTime).t)
     tickFluid()
     tickFall()
     groundFluid()
     // A footstep, if one is due: WALK under GRAVITY, on the ground, moving (store/footsteps.ts).
     footstepFrame()
+    // The view turned in this frame (a Mossweave face took you, a corner rolled you: store/mossCaught.ts). The camera
+    // below is the new view's, so the scene must be too, in this very frame: left to React's own time it is drawn once
+    // more as the old view had it, and for one frame the whole world is seen a quarter turn off, from far away (the
+    // owner, 2026-12-26: "i feel like the camera freaks out because of the collision").
+    if (useCyberspace.getState().view !== viewWas) flushSync(() => {})
     // So does the camera's offset from its orbit (ViewFly.ts): VIEW's fly
     // glides the view along the line of sight while the cursor waits, the
     // pan takes its frame, and a fly at rest long enough lands the cursor,

@@ -66,7 +66,7 @@ import { useShards, type WorldItem } from '../useShards'
 import { useWorkshop } from '../useWorkshop'
 import { clearWalls, sightLine, stepLimit, wallItemsAt, wallsBuilt } from '../walkWalls'
 import { setStepUpMax, standing } from '../walkStep'
-import { fluidState, fluidWalking, footHeight, groundFluid, resetFluid, tickFluid } from '../walkFluid'
+import { fluidCarry, fluidState, fluidWalking, footHeight, groundFluid, resetFluid, tickFluid } from '../walkFluid'
 import { FLUID_KEY, fluidOn, loadFluid, useFluidWalk, fluidFromUrl } from '../fluidSwitch'
 import { SYNC_SLOWDOWN_ON, syncSlowdownOn, walkSpeedFactor, walkWarnOpacity } from '../walkLimits'
 import { DOUBLE_JUMP_HEIGHT, JUMP_HEIGHT } from '../walkGravity'
@@ -74,8 +74,9 @@ import { walkFacing, walkFall, walkGlide } from '../../lib/walkEye'
 import { useCalibration } from '../../lib/calibration'
 import { withConstrain, type Constrain } from '../../lib/walkConstrain'
 import { STALL_DT_MIN, resetWalkClock, tickWalkClock } from '../../lib/stallDt'
-import { FLUID_ACCEL, FLUID_EASE_FROM, FLUID_HOLD_AT, FLUID_PAUSE_AT, FLUID_RESUME_AT, FLUID_SLOWEST, FLUID_WALK_SPEED, FLUID_RUN_SPEED, RUN_EASE_S, FLUID_NUDGE_STEPS, FLUID_WALL_REACH, len, onLine, syncSpeedFactor, syncWarnOpacity } from '../../lib/fluidWalk'
+import { FLUID_ACCEL, FLUID_EASE_FROM, FLUID_HOLD_AT, FLUID_PAUSE_AT, FLUID_RESUME_AT, FLUID_SLOWEST, FLUID_WALK_SPEED, FLUID_RUN_SPEED, RUN_EASE_S, MOSS_WALK_SPEED, mossCap, FLUID_NUDGE_STEPS, FLUID_WALL_REACH, len, onLine, syncSpeedFactor, syncWarnOpacity } from '../../lib/fluidWalk'
 import { eventsAhead } from '../walkAhead'
+import { mossStand } from '../../lib/materials/mossSteps'
 import { useLayers } from '../useLayers'
 import { canonicalQuaternion, type Position, type ViewAxes } from '../../lib/space'
 import { walkKeyDown, walkKeyUp, walkKeysReleased } from '../../hooks/useKeyboard'
@@ -903,6 +904,150 @@ describe('walls', () => {
     expect(c[0]).toBeLessThan(-6)
     // Nowhere it went is past the face: the face is still ahead of the anchor.
     expect(stepLimit(useCyberspace.getState().cursor, 'z', -1, 1n, wallItemsAt(useCyberspace.getState().plane, useCyberspace.getState().cursor)).reach).toBe(0n)
+  })
+})
+
+describe('a face that turns the walk onto itself (the owner, 2026-12-26: "walking face first into a mossweave isn\'t smooth")', () => {
+  /** Walk straight at a wall across -Z until it stops you; the speed you came with. */
+  async function stoppedAtTheWall(): Promise<number> {
+    world(start, [boxes('Wall', 'all', [[[-40, -5, -9], [40, 10, -6]]]), [0, 0, 0]])
+    walk()
+    await wallsBuilt()
+    down('KeyW')
+    let came = 0
+    for (let t = 0; t < 2500; t += 16) {
+      const before = fluidState().v.z
+      frame(16)
+      if (before < -1 && fluidState().v.z === 0) { came = -before; break }
+    }
+    return came
+  }
+
+  it('the speed the face stopped carries on the way the turn takes it, once; with no carry the walk is stopped dead, as at any wall', async () => {
+    const came = await stoppedAtTheWall()
+    // At the walking speed, or the frame's gain short of it.
+    expect(came).toBeGreaterThan(FLUID_WALK_SPEED * 0.9)
+    expect(fluidState().v).toMatchObject({ y: 0, z: 0 })
+    fluidCarry({ axis: 'z', dir: -1 }, { axis: 'y', dir: 1 }, clock)
+    // Onto Mossweave: at the speed you walk on it, no faster, and its cap is on from this frame (no pick-up and slow-down again).
+    expect(fluidState().v.y).toBeCloseTo(Math.min(came, MOSS_WALK_SPEED), 9)
+    expect(fluidState().moss).toBe(1)
+    // Spent: asked again, nothing more is given.
+    ;(fluidState().v as { y: number }).y = 0
+    fluidCarry({ axis: 'z', dir: -1 }, { axis: 'y', dir: 1 }, clock)
+    expect(fluidState().v.y).toBe(0)
+    up('KeyW')
+  })
+
+  it('only the face that stopped it, and only at once: another face or a moment later carries nothing', async () => {
+    const came = await stoppedAtTheWall()
+    expect(came).toBeGreaterThan(0)
+    fluidCarry({ axis: 'x', dir: 1 }, { axis: 'y', dir: 1 }, clock)
+    fluidCarry({ axis: 'z', dir: 1 }, { axis: 'y', dir: 1 }, clock)
+    expect(fluidState().v.y).toBe(0)
+    fluidCarry({ axis: 'z', dir: -1 }, { axis: 'y', dir: 1 }, clock + 200)
+    expect(fluidState().v.y).toBe(0)
+    // Still pushing at the wall, the little speed picked up between stops is not the speed you came with.
+    frames(64)
+    fluidCarry({ axis: 'z', dir: -1 }, { axis: 'y', dir: 1 }, clock)
+    expect(fluidState().v.y).toBe(Math.min(came, MOSS_WALK_SPEED))
+    up('KeyW')
+  })
+})
+
+describe('on Mossweave the walk is slower (the owner, 2026-12-26: "can we reduce the Max walk speed while walking on mossweave to like 6?")', () => {
+  const speed = (): number => len(fluidState().v)
+  async function floor(): Promise<void> {
+    world(start, [boxes('Floor', 'all', [[[-200, -1, -200], [200, 0, 200]]]), [0, -1, 0]])
+    walk(true)
+    await wallsBuilt()
+  }
+  afterEach(() => { mossStand(null); stickHold({ fwd: 0, strafe: 0, mag: 0 }, null) })
+
+  it('the cap: as it was off Mossweave, MOSS_WALK_SPEED on it for a walk and for a run, a slower cap left as it is, eased between', () => {
+    expect(MOSS_WALK_SPEED).toBe(6)
+    expect(mossCap(FLUID_WALK_SPEED, 0)).toBe(FLUID_WALK_SPEED)
+    expect(mossCap(FLUID_WALK_SPEED, 1)).toBe(MOSS_WALK_SPEED)
+    expect(mossCap(FLUID_RUN_SPEED, 1)).toBe(MOSS_WALK_SPEED)
+    expect(mossCap(3, 1)).toBe(3)
+    expect(mossCap(FLUID_WALK_SPEED, 0.5)).toBeCloseTo((FLUID_WALK_SPEED + MOSS_WALK_SPEED) / 2, 9)
+    let last = FLUID_WALK_SPEED
+    for (let b = 0.05; b <= 1; b += 0.05) { const c = mossCap(FLUID_WALK_SPEED, b); expect(c).toBeLessThan(last); expect(last - c).toBeLessThan(0.3); last = c }
+  })
+
+  it('standing on it, a held walk tops out at 6; Shift and the stick at its edge go no faster: there is no run on it', async () => {
+    await floor()
+    mossStand([0, 0, 0])
+    down('KeyW')
+    frames(1200)
+    expect(speed()).toBeCloseTo(MOSS_WALK_SPEED, 4)
+    down('ShiftLeft')
+    frames(1200)
+    expect(speed()).toBeCloseTo(MOSS_WALK_SPEED, 4)
+    up('ShiftLeft'); up('KeyW')
+    frames(400)
+    const edge = stickVector(0, -48, 48)
+    stickHold(edge, quantize8(edge)?.dir ?? null)
+    frames(1200)
+    expect(speed()).toBeCloseTo(MOSS_WALK_SPEED, 4)
+  })
+
+  it('the stick\'s slow range scales up to the new top: half its travel is the same share of 6 as it is of the walk off Mossweave', async () => {
+    await floor()
+    mossStand([0, 0, 0])
+    const half = stickVector(0, -(0.12 * 48 + 0.5 * 0.88 * 48), 48)
+    stickHold(half, quantize8(half)?.dir ?? null)
+    frames(1200)
+    expect(speed()).toBeCloseTo(MOSS_WALK_SPEED * stickWalkShare(0.5), 4)
+    const most = stickVector(0, -(0.12 * 48 + (STICK_RUN_FROM - 0.01) * 0.88 * 48), 48)
+    stickHold(most, quantize8(most)?.dir ?? null)
+    frames(1200)
+    expect(speed()).toBeCloseTo(MOSS_WALK_SPEED * stickWalkShare(STICK_RUN_FROM - 0.01), 4)
+  })
+
+  it('stepping onto it and off it the speed eases between 9.5 and 6 over RUN_EASE_S, never a snap', async () => {
+    await floor()
+    down('KeyW')
+    frames(1200)
+    expect(speed()).toBeCloseTo(FLUID_WALK_SPEED, 4)
+    mossStand([0, 0, 0])
+    let last = speed()
+    frame(16)
+    // Not at once.
+    expect(speed()).toBeGreaterThan(FLUID_WALK_SPEED - 0.1)
+    for (let t = 16; t < 1000; t += 16) {
+      last = speed()
+      frame(16)
+      expect(speed()).toBeLessThanOrEqual(last + 1e-9)
+      expect(last - speed()).toBeLessThan(0.3)
+      expect(speed()).toBeGreaterThan(MOSS_WALK_SPEED - 1e-6)
+      if (t < RUN_EASE_S * 400) expect(speed()).toBeGreaterThan((FLUID_WALK_SPEED + MOSS_WALK_SPEED) / 2)
+    }
+    expect(speed()).toBeCloseTo(MOSS_WALK_SPEED, 4)
+    mossStand(null)
+    frame(16)
+    expect(speed()).toBeLessThan(MOSS_WALK_SPEED + 0.1)
+    for (let t = 16; t < 1000; t += 16) {
+      last = speed()
+      frame(16)
+      expect(speed()).toBeGreaterThanOrEqual(last - 1e-9)
+      expect(speed() - last).toBeLessThan(0.3)
+    }
+    expect(speed()).toBeCloseTo(FLUID_WALK_SPEED, 4)
+    up('KeyW')
+  })
+
+  it('a jump off it keeps the speed it left with: the cap only changes on the ground', async () => {
+    await floor()
+    mossStand([0, 0, 0])
+    down('KeyW')
+    frames(1200)
+    down('Space'); up('Space')
+    frame(16)
+    // In the air nothing is underfoot.
+    mossStand(null)
+    for (let t = 0; t < 320 && fallState() !== null; t += 16) { frame(16); if (fallState() !== null) expect(speed()).toBeLessThan(MOSS_WALK_SPEED + 1e-6) }
+    up('KeyW')
   })
 })
 

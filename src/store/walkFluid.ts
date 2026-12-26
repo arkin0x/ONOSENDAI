@@ -25,7 +25,7 @@
 
 import { type AxisDirection, type AxisName, type Position, stepFor } from '../lib/space'
 import {
-  AXES, FLUID_ACCEL, FLUID_AIR_ACCEL, FLUID_AIR_DECEL, FLUID_DECEL, FLUID_EDGE_REACH, FLUID_EYE_GAP, FLUID_FACE_GAP, FLUID_RUN_SPEED,
+  AXES, FLUID_ACCEL, FLUID_AIR_ACCEL, FLUID_AIR_DECEL, FLUID_DECEL, FLUID_EDGE_REACH, FLUID_EYE_GAP, FLUID_FACE_GAP, FLUID_RUN_SPEED, MOSS_WALK_SPEED, mossCap,
   FLUID_WALL_REACH, accelerate, capFor, dueCrossing, easeRun, len, wishOf, zero, type Vec,
 } from '../lib/fluidWalk'
 import { moveDirection } from '../lib/moves'
@@ -53,6 +53,7 @@ import { walkerBody } from './walkBody'
 import { DOUBLE_JUMP_SPEED, JUMP_SPEED, WALK_GRAVITY } from './walkGravity'
 import { shipDrive } from '../lib/ships/drive'
 import { rollOver } from '../lib/materials/mossCorner'
+import { mossUnderfoot } from '../lib/materials/mossSteps'
 
 /** How long the eye takes to glide onto a new anchor, in seconds (the time constant): about a third of a second to settle. */
 export const GLIDE_TAU_S = 0.09
@@ -86,6 +87,8 @@ const st = {
   v: zero(),
   /** The run's share of the speed cap, 0 walking to 1 running, eased (lib/fluidWalk.ts easeRun, capFor). */
   run: 0,
+  /** Mossweave underfoot's share of the speed cap: 0 off it, 1 on it, eased as the run is (lib/fluidWalk.ts mossCap). */
+  moss: 0,
   /** The smooth position, in steps from the anchor's middle. */
   frac: zero(),
   /** The eye's glide onto a new anchor (and a stair's rise), in steps: decays to nothing. */
@@ -194,6 +197,7 @@ export function resetFluid(): void {
   walkRise.offset = 0
   st.v = zero()
   st.run = 0
+  st.moss = 0
   st.frac = zero()
   st.glide = zero()
   st.anchor = null
@@ -975,7 +979,10 @@ function substep(dt: number, now: number, wish: Vec, gravity: boolean, g: AxisDi
   if (!falling) st.run = easeRun(st.run, runHeld(), dt)
   // In a ship (lib/ships/drive.ts): the speed is the ship's own, in gibsons a second, and so are its push and its brakes.
   const ship = shipDrive.seated
-  const max = ship ? shipAsk.speed / Number(length) : capFor(st.run) * factor
+  // On Mossweave the walk is slower and there is no run (lib/fluidWalk.ts MOSS_WALK_SPEED): eased on and off as the
+  // run is, and as the run, only on the ground, so a jump keeps the speed it left with.
+  if (!falling) st.moss = easeRun(st.moss, !ship && mossUnderfoot(), dt)
+  const max = ship ? shipAsk.speed / Number(length) : mossCap(capFor(st.run), st.moss) * factor
   if (ship) accelerate(st.v, wish, max, shipDrive.accel / Number(length), shipDrive.decel / Number(length), dt)
   else if (falling) accelerate(st.v, wish, max, FLUID_AIR_ACCEL, FLUID_AIR_DECEL, dt)
   else accelerate(st.v, wish, max, FLUID_ACCEL, FLUID_DECEL, dt)
@@ -1358,7 +1365,9 @@ function stopSpeed(a: AxisName, dir: 1 | -1, now: number): void {
  */
 export function fluidCarry(into: Readonly<AxisDirection>, to: Readonly<AxisDirection>, now: number = walkNow()): void {
   if (stopped.axis !== into.axis || stopped.dir !== into.dir || now - stopped.at > CARRY_MS || stopped.speed <= 0) return
-  st.v[to.axis] = to.dir * stopped.speed
+  // Onto Mossweave: no faster than you walk on it, from the first frame.
+  st.v[to.axis] = to.dir * Math.min(stopped.speed, MOSS_WALK_SPEED)
+  st.moss = 1
   stopped.speed = 0
 }
 

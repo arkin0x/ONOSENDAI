@@ -70,8 +70,8 @@ async function open(browser) {
   return { ctx, page }
 }
 
-/** The room: open from your head's row up four and round you; `blocks` cells (offsets from your head) solid, `placed` ones placed. */
-const carve = (page, blocks = [], placed = []) => page.evaluate(async ({ blocks, placed }) => {
+/** The room: open from your head's row up four and round you; `blocks` cells (offsets from your head) solid, `placed` ones placed (as block `kind`). */
+const carve = (page, blocks = [], placed = [], kind = 3) => page.evaluate(async ({ blocks, placed, kind }) => {
   const t = await import('/src/store/useTerrain.ts')
   const s = t.terrainSession
   if (!s) return null
@@ -84,7 +84,7 @@ const carve = (page, blocks = [], placed = []) => page.evaluate(async ({ blocks,
       const X = 32 * slot.off[0] + x, Y = 32 * slot.off[1] + y, Z = 32 * slot.off[2] + z
       const i = x | (z << 5) | (y << 10)
       const p = has(placed, X, Y, Z)
-      b[i] = p ? 3 : open(X, Y, Z) && !has(blocks, X, Y, Z) ? 0 : 1
+      b[i] = p ? kind : open(X, Y, Z) && !has(blocks, X, Y, Z) ? 0 : 1
       g[i] = p ? 0 : b[i]
     }
     s.world.setBlocks(slot.key, b.slice(), b)
@@ -92,7 +92,7 @@ const carve = (page, blocks = [], placed = []) => page.evaluate(async ({ blocks,
   }
   s.version++
   return [hx, hy, hz]
-}, { blocks, placed })
+}, { blocks, placed, kind })
 
 /** The hand: 'bare' (an empty slot), 'hammer', 'compiler' or 'pod'; every tool asked for is yours. */
 const hand = (page, which, tools = ['hammer', 'pod']) => page.evaluate(async ({ which, tools }) => {
@@ -128,7 +128,76 @@ const got = (page) => page.evaluate(async () => {
 })
 const smashShown = (page) => page.evaluate(() => { const b = document.querySelector('.terrain-act--smash'); return !!b && getComputedStyle(b).visibility === 'visible' })
 
+/**
+ * Three quick hits with the Hammer on placed blocks of `kind` ahead of you (each as a touch on it does: useTerrain mine),
+ * at the game's own speed: each swings, and at its blow the block goes and floats where it was as a Quarry Charge's drop
+ * does, then flies to you and is carried (the charge's pickup, with its sound). Returns what was seen.
+ */
+async function threeHits(page, kind) {
+  const cells = [[0, 0, 2], [1, 0, 2], [-1, 0, 2]]
+  await carve(page, [], cells, kind)
+  await hand(page, 'hammer')
+  await ready(page)
+  const before = await page.evaluate(async (kind) => { const t = await import('/src/store/useTerrain.ts'); return t.useTerrain.getState().inventory.counts[kind] ?? 0 }, kind)
+  const seen = []
+  for (const off of cells) {
+    const r = await page.evaluate(async (off) => {
+      const t = await import('/src/store/useTerrain.ts')
+      const [hx, hy, hz] = t.offsetOf(t.terrainSession, t.headNow())
+      const cell = [hx + off[0], hy + off[1], hz + off[2]]
+      const took = t.useTerrain.getState().mine({ cell, normal: [0, 0, -1], distance: 2 })
+      return { took, cell, before: t.terrainSession.world.blockCs(...cell) }
+    }, off)
+    await sleep(600)
+    const after = await page.evaluate(async (cell) => {
+      const t = await import('/src/store/useTerrain.ts')
+      const q = await import('/src/store/useQuarry.ts')
+      const o = t.terrainSession.world.origin
+      const key = `${o.x + BigInt(cell[0])},${o.y + BigInt(cell[1])},${o.z + BigInt(cell[2])},${t.terrainSession.plane}`
+      return { gone: t.terrainSession.world.blockCs(...cell) === 0, floating: q.useQuarry.getState().drops.some((d) => d.key === key) || q.useQuarry.getState().landing.some((d) => d.key === key) }
+    }, r.cell)
+    seen.push({ took: r.took, ...after })
+    await sleep(1900)
+  }
+  await sleep(6000)
+  const carried = await page.evaluate(async (kind) => { const t = await import('/src/store/useTerrain.ts'); return t.useTerrain.getState().inventory.counts[kind] ?? 0 }, kind) - before
+  return { seen, carried }
+}
+
 const CLIPS = {
+  async 'drop-block'(page) {
+    const { seen, carried } = await threeHits(page, 3)
+    const ok = seen.every((x) => x.took && x.gone) && seen.some((x) => x.floating) && carried === 3
+    return { ok, what: `Three quick hits with the Hammer on placed blocks, at full speed: each swings (a different tilt each time), the block goes at the blow and floats where it was as a Quarry Charge drop, then flies to you and is carried with the charge's pickup sound (${seen.map((x) => (x.gone ? (x.floating ? 'floated' : 'gone') : 'stayed')).join(', ')}; ${carried} carried).` }
+  },
+  async 'drop-material'(page) {
+    const { seen, carried } = await threeHits(page, 64)
+    const ok = seen.every((x) => x.took && x.gone) && seen.some((x) => x.floating) && carried === 3
+    return { ok, what: `The same on a placed material (Hullplate): each floats as a charge drop at the blow, flies to you and is carried with the pickup sound (${seen.map((x) => (x.gone ? (x.floating ? 'floated' : 'gone') : 'stayed')).join(', ')}; ${carried} carried).` }
+  },
+  async tilts(page) {
+    await carve(page, [], [[0, 0, 2]])
+    await hand(page, 'hammer')
+    await ready(page)
+    const names = []
+    for (let n = 0; n < 3; n++) {
+      // The swing alone, as a hit starts it (terrain/toolHit.ts startToolHit), slowed ten times: the game's clock
+      // stepped 8 ms each 80 ms. (A real hit takes the block at the blow in the game's own time; drop-block shows that.)
+      const c = await page.evaluate(async () => {
+        const h = await import('/src/terrain/toolHit.ts')
+        const a = await import('/src/lib/blueprint/hammerAnim.ts')
+        const clock = h.startToolHit(performance.now(), false, 'hammer')
+        window.__hammerAt = clock.at
+        return { at: clock.at, name: a.HAMMER_HIT_SWINGS[clock.variant].name }
+      })
+      names.push(c.name)
+      for (let ms = 0; ms <= 440; ms += 8) { await page.evaluate((t) => { window.__hammerAt = t }, c.at + ms); await sleep(80) }
+      await page.evaluate(() => { window.__hammerAt = null })
+      await sleep(900)
+    }
+    const ok = names.length === 3 && names[0] !== names[1] && names[1] !== names[2]
+    return { ok, what: `Three Hammer swings in a row, slowed ten times: the Compiler's overhead smash arc, faster, each tilted its own way (${names.join('; ')}); the striking face leads every one onto the block, the hook trailing.` }
+  },
   async fall(page) {
     await carve(page) // the floor under the cell it falls out of: two ahead in your head's row, its middle just under your eye
     await ready(page)

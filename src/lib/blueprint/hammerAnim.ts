@@ -340,8 +340,11 @@ export const HIT_RAISE_MS = 140
 /** When the head meets the block: the clang, and the block coming loose. */
 export const HIT_IMPACT_MS = 220
 
-/** One swing: where the tool is drawn back to, and where it lands on the block. */
-export interface HitSwing { name: string; raise: HammerPose; strike: HammerPose }
+/**
+ * One swing: where the tool is drawn back to, and where it lands on the block; `fall`, how it speeds up on the way
+ * down (the power of the ease: 2 unless given).
+ */
+export interface HitSwing { name: string; raise: HammerPose; strike: HammerPose; fall?: number }
 
 const HIT_STRIKE: HammerPose = { ...POSE_IDLE, x: 0.04, wide: 0, y: -0.5, depth: 3.3, pitch: 52 * DEG, yaw: -78 * DEG, roll: -4 * DEG }
 
@@ -352,6 +355,24 @@ export const HIT_SWINGS: readonly HitSwing[] = [
   { name: 'from the left', raise: { ...HIT_STRIKE, x: -0.6, y: 0.05, depth: 3.2, pitch: 15 * DEG, yaw: -140 * DEG, roll: 70 * DEG }, strike: { ...HIT_STRIKE, x: 0.06, pitch: 44 * DEG, roll: -14 * DEG } },
   { name: 'rising', raise: { ...HIT_STRIKE, x: 0.5, y: -0.85, depth: 3.0, pitch: 72 * DEG, yaw: -50 * DEG, roll: -60 * DEG }, strike: { ...HIT_STRIKE, y: -0.42, pitch: 60 * DEG, roll: 10 * DEG } },
 ]
+
+/**
+ * The Hammer's own quick hits (owner, 2026-12-26: "the motion arc should be like the compiler overhead smash, but sped
+ * up and angled with different tilt for attack variation"): the smash's arc, from overhead and behind down onto the
+ * block (POSE_WINDUP to POSE_IMPACT, speeding up as the smash's swing does), in HIT_MS, each leaned its own way in the
+ * plane of the screen, so it comes down from above to the right or to the left by more or less. The striking face
+ * leads every one and meets the block where the smash's does. As many as HIT_SWINGS, so a hit's swing names one in
+ * either. The Compiler keeps HIT_SWINGS.
+ */
+export const HAMMER_HIT_TILTS: readonly number[] = [-30, -12, 12, 30]
+const tiltName = (deg: number): string => `${Math.abs(deg) > 20 ? 'well' : 'a little'} from the ${deg < 0 ? 'right' : 'left'}`
+export const HAMMER_HIT_SWINGS: readonly HitSwing[] = HAMMER_HIT_TILTS.map((deg) => ({
+  name: tiltName(deg),
+  // Overhead, leaned: the arc's top moved out to that side, the whole tool turned with it.
+  raise: { ...POSE_WINDUP, x: POSE_WINDUP.x - Math.sin(deg * DEG) * 0.9, roll: POSE_WINDUP.roll + deg * DEG },
+  strike: { ...POSE_IMPACT, roll: POSE_IMPACT.roll + deg * DEG },
+  fall: 2.4,
+}))
 
 /** Reduced motion's hit: a small lift and dip in the corner. */
 const CALM_RAISE: HammerPose = { ...POSE_IDLE, pitch: POSE_IDLE.pitch - 6 * DEG }
@@ -374,22 +395,25 @@ export function hitBusy(now: number, c: HitClock): boolean {
 }
 
 /** A new hit at `now`: a swing other than the last, from where the last one has the tool, if it is still moving. */
-export function nextHit(prev: HitClock | null, now: number, r: number = Math.random(), calm = false): HitClock {
-  const from = prev && hitBusy(now, prev) ? hitPose(now, prev, calm, newPose()) : null
+export function nextHit(prev: HitClock | null, now: number, r: number = Math.random(), calm = false, swings: readonly HitSwing[] = HIT_SWINGS): HitClock {
+  const from = prev && hitBusy(now, prev) ? hitPose(now, prev, calm, newPose(), swings) : null
   return { at: now, variant: nextHitVariant(prev ? prev.variant : -1, r), from }
 }
 
-/** The pose at `now` of the hit `c`, written into `out`; the corner before it begins and after it ends. */
-export function hitPose(now: number, c: HitClock, calm: boolean, out: HammerPose = newPose()): HammerPose {
+/**
+ * The pose at `now` of the hit `c`, written into `out`; the corner before it begins and after it ends. `swings`: the
+ * tool's own (HAMMER_HIT_SWINGS for the Hammer), HIT_SWINGS unless given.
+ */
+export function hitPose(now: number, c: HitClock, calm: boolean, out: HammerPose = newPose(), swings: readonly HitSwing[] = HIT_SWINGS): HammerPose {
   if (c.at === null) return mixPose(POSE_IDLE, POSE_IDLE, 0, out)
   const e = now - c.at
   if (e <= 0) return mixPose(c.from ?? POSE_IDLE, c.from ?? POSE_IDLE, 0, out)
   if (e >= HIT_MS) return mixPose(POSE_IDLE, POSE_IDLE, 0, out)
-  const swing = HIT_SWINGS[Math.max(0, Math.min(HIT_SWINGS.length - 1, c.variant))]
+  const swing = swings[Math.max(0, Math.min(swings.length - 1, c.variant))]
   const raise = calm ? CALM_RAISE : swing.raise
   const strike = calm ? CALM_STRIKE : swing.strike
   if (e < HIT_RAISE_MS) mixPose(c.from ?? POSE_IDLE, raise, easeOutCubic(e / HIT_RAISE_MS), out)
-  else if (e < HIT_IMPACT_MS) { const k = (e - HIT_RAISE_MS) / (HIT_IMPACT_MS - HIT_RAISE_MS); mixPose(raise, strike, k * k, out) }
+  else if (e < HIT_IMPACT_MS) { const k = (e - HIT_RAISE_MS) / (HIT_IMPACT_MS - HIT_RAISE_MS); mixPose(raise, strike, k ** (calm ? 2 : swing.fall ?? 2), out) }
   else mixPose(strike, POSE_IDLE, easeInOutCubic((e - HIT_IMPACT_MS) / (HIT_MS - HIT_IMPACT_MS)), out)
   // Nothing glows but a short flash where the head lands.
   out.charge = 0; out.sparks = 0; out.tremble = 0; out.trail = 0; out.camPitch = 0; out.camRoll = 0; out.shake = 0

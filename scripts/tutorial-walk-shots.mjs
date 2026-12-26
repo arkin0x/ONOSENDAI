@@ -601,6 +601,10 @@ async function walk(name) {
       // at each moment as it falls out (window.__hammerAt, a dev build's), since a frame here takes far longer than it.
       if (await until(() => run(page, `return !!window.__hammerSeen`), 10_000)) {
         hammerShot = true
+        // Turned to where it fell out (a tap after the third may have turned the view to another block).
+        await run(page, `const t = await m('/src/store/useTerrain.ts'), w = await m('/src/lib/walkLook.ts'), d = (await m('/src/store/hammerFind.ts')).useHammerDrop.getState().drop
+          const [x, y, z] = t.offsetOf(t.terrainSession, t.headNow())
+          if (d) w.faceWalkToward({ x: d.at[0] - x - 0.5, y: d.at[1] - y - 0.5, z: d.at[2] - z - 0.5 })`)
         await sleep(2500); await shot('09-hammer-out')
         await run(page, `window.__hammerAt = window.__hammerSeen + 420`); await sleep(2500); await shot('09-hammer-tumble')
         await run(page, `window.__hammerAt = window.__hammerSeen + 1300`); await sleep(2500); await shot('09-hammer-landed')

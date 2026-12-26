@@ -3,8 +3,10 @@
  * when it falls out and where). Drawn in the TERRAIN field's frame (TerrainLayer fieldMatrix), from its own model.
  *
  * It comes out of the block just taken, as if it had been inside (or, on a visit when it is due, a little ahead of
- * you): it pops up out of the cell, tumbling end over end, drops back, lands with a small bounce, and floats there
- * turning slowly, as the game's other pickups do. No line is said: the moment shows itself. Once it has settled
+ * you), at its true size: it pops out of the cell, tumbles down and a little away from you as a thing falls, and comes
+ * to rest on the block below, where the block was (with nothing below, hovering just under the cell). So it is off the
+ * cursor ring within about a quarter second (coordinator, 2026-12-26, after the look review of #1609). No line is
+ * said: the moment shows itself. Once it has settled
  * (SHOW_MS) and you are within reach of it (REACH cells of your body's middle), it flies into you and is yours
  * (collectHammer: on the bar, kept for good), with the pickup sound.
  */
@@ -16,7 +18,8 @@ import type { ShardModel } from 'sno-core/shards'
 import { ShardMesh } from './ShardMesh'
 import { defaultHammerModel } from '../lib/blueprint/defaultHammerModel'
 import { pickupSound } from '../lib/blueprint/smashSound'
-import { terrainSession } from '../store/useTerrain'
+import { terrainSession, type TerrainSession } from '../store/useTerrain'
+import { EMPTY } from '../lib/terrain/blocks'
 import { useCyberspace } from '../store/useCyberspace'
 import { collectHammer, dropHammer, dueOnVisit, forgetStaleDrop, useHammerDrop } from '../store/hammerFind'
 import { readBody } from '../store/quarryHoming'
@@ -32,36 +35,61 @@ export const REACH = 7
 export const FLY_MS = 420
 /** How far ahead of you it appears on a visit, in cells. */
 const AHEAD = 2.5
-/** The model is 10.9 units long; drawn this size it is about a block long, as if it had been inside the block. */
-const SCALE = 0.095
+/**
+ * Its true size in the world: a walker fills two cells, so a hammer about a third of a metre long is about a third of a
+ * block long (the model is 10.9 units). Never drawn larger (coordinator, 2026-12-26, after the look review of #1609: at
+ * a block long it filled half a phone's screen and sat on the cursor ring).
+ */
+export const SCALE = 0.032
+/** Its length in cells, drawn at SCALE. */
+export const LENGTH = 10.9 * SCALE
 
 const clamp01 = (t: number): number => (t <= 0 ? 0 : t >= 1 ? 1 : t)
 
-/** Its tumble out of the cell: up at UP cells a second, falling at FALL, landing REST below the middle of the cell. */
-const UP = 1.7
-const FALL = 3.6
-const REST = -0.2
-/** When it lands, in seconds: UP u - FALL u^2 = REST. */
-const LAND_S = (UP + Math.sqrt(UP * UP - 4 * FALL * REST)) / (2 * FALL)
-const BOUNCE_S = 0.2
-const BOUNCE = 0.06
-/** How far it drifts toward you while it tumbles, in cells. */
-const DRIFT = 0.35
+/** Out of the cell it pops up a little (cells a second) and falls as a thing does (cells a second squared, a cell being about half a metre). */
+const UP = 0.5
+const FALL = 4.9
+/** Where it comes to rest, from the middle of its cell: lying on the block below (the cell's floor), or with nothing below, hovering just under the cell. */
+export const REST_ON_GROUND = -0.5 + 0.04
+export const REST_HOVERING = -0.68
+/** How far it falls away from you while it tumbles, in cells: a little, staying in the cell where the block was. */
+export const DRIFT = 0.22
+const BOUNCE_S = 0.16
+const BOUNCE = 0.03
+
+/** When it comes to rest `rest` below its cell's middle, in seconds: UP u - FALL u^2 = rest. */
+export const landS = (rest: number): number => (UP + Math.sqrt(UP * UP - 4 * FALL * rest)) / (2 * FALL)
 
 /**
- * Where it is and how it is turned `e` ms after it fell out, from the middle of its cell: up, tumbling, down, a small
- * bounce, then floating and turning slowly. Its turn ends a whole turn on from where it began, so the tumble eases into
- * the slow turn with no snap.
+ * Where it is and how it is turned `e` ms after it fell out, from the middle of its cell: a little up, then down as a
+ * thing falls, a turn and a half end over end, coming to rest `rest` below (lying flat, its haft level, with one small
+ * bounce on the ground; hovering, it bobs a little and turns slowly). The turn eases to its end, so it settles with no
+ * snap.
  */
-export function tumble(e: number): { y: number; drift: number; rx: number; ry: number; rz: number } {
+export function tumble(e: number, rest: number = REST_ON_GROUND): { y: number; drift: number; rx: number; ry: number; rz: number } {
   const u = Math.max(0, e) / 1000
+  const land = landS(rest)
+  const ground = rest > -0.5
+  const p = clamp01(u / land)
+  const ease = 1 - (1 - p) ** 2
   let y: number
-  if (u < LAND_S) y = UP * u - FALL * u * u
-  else if (u < LAND_S + BOUNCE_S) y = REST + BOUNCE * Math.sin((Math.PI * (u - LAND_S)) / BOUNCE_S)
-  else y = REST + 0.06 * Math.sin((e - (LAND_S + BOUNCE_S) * 1000) / 520) * clamp01((u - LAND_S - BOUNCE_S) / 0.5)
-  const drift = DRIFT * (1 - (1 - clamp01(u / LAND_S)) ** 2)
-  const spin = 1 - Math.exp(-u / 0.2)
-  return { y, drift, rx: 0.35 + 2 * Math.PI * spin, ry: e / 900, rz: 0.5 - 2 * Math.PI * (1 - Math.exp(-u / 0.26)) }
+  if (u < land) y = UP * u - FALL * u * u
+  else if (ground) y = rest + (u < land + BOUNCE_S ? BOUNCE * Math.sin((Math.PI * (u - land)) / BOUNCE_S) : 0)
+  else y = rest + 0.03 * Math.sin((u - land) * 2.2) * clamp01((u - land) / 0.5)
+  const after = Math.max(0, u - land)
+  return {
+    y,
+    drift: DRIFT * ease,
+    // End over end, to lying flat (haft level: rz a quarter turn) with a whole turn on the way.
+    rx: 0.5 + (2 * Math.PI - 0.5) * ease,
+    ry: 0.4 + (ground ? 0 : after * 0.9),
+    rz: 0.25 + (Math.PI / 2 - 0.25) * ease,
+  }
+}
+
+/** Where it rests below its cell (the middle of a cell at `at`): on the block below, or with none, hovering just under. */
+export function restOf(s: Pick<TerrainSession, 'world'>, at: readonly [number, number, number]): number {
+  return s.world.blockCs(Math.floor(at[0]), Math.floor(at[1]) - 1, Math.floor(at[2])) !== EMPTY ? REST_ON_GROUND : REST_HOVERING
 }
 
 export function HammerPickup({ axes }: { axes: ViewAxes }): JSX.Element | null {
@@ -70,7 +98,7 @@ export function HammerPickup({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const frame = useRef<Group>(null)
   const item = useRef<Group>(null)
   const m = useMemo(() => new Matrix4(), [])
-  const sim = useMemo(() => ({ body: { x: 0, y: 0, z: 0 }, flyAt: null as number | null, from: new Vector3(), at: new Vector3(), cam: new Vector3(), ahead: new Vector3(), inv: new Matrix4(), lastCheck: 0, toward: null as Vector3 | null }), [])
+  const sim = useMemo(() => ({ body: { x: 0, y: 0, z: 0 }, flyAt: null as number | null, from: new Vector3(), at: new Vector3(), cam: new Vector3(), ahead: new Vector3(), inv: new Matrix4(), lastCheck: 0, toward: null as Vector3 | null, rest: REST_ON_GROUND }), [])
   useEffect(() => {
     if (!drop || shard) return
     let live = true
@@ -99,7 +127,7 @@ export function HammerPickup({ axes }: { axes: ViewAxes }): JSX.Element | null {
         const len = sim.ahead.length()
         if (len > 1e-6) sim.ahead.multiplyScalar(AHEAD / len)
         else sim.ahead.set(AHEAD, 0, 0)
-        dropHammer(s, [sim.body.x + sim.ahead.x, sim.body.y + sim.ahead.y * 0.3, sim.body.z + sim.ahead.z], now)
+        dropHammer(s, [sim.body.x + sim.ahead.x, sim.body.y - 0.5 + sim.ahead.y * 0.3, sim.body.z + sim.ahead.z], now)
       }
     }
     if (drop) forgetStaleDrop(s)
@@ -113,15 +141,16 @@ export function HammerPickup({ axes }: { axes: ViewAxes }): JSX.Element | null {
     readBody(s, sim.body)
     const g = item.current
     const e = now - drop.t
-    // Out of its cell, tumbling, toward you on the level; landed, it floats, turning.
+    // Out of its cell, falling a little away from you on the level, to rest on what is below (or hovering under the cell).
     if (!sim.toward) {
-      const d = new Vector3(sim.body.x - drop.at[0], 0, sim.body.z - drop.at[2])
+      const d = new Vector3(drop.at[0] - sim.body.x, 0, drop.at[2] - sim.body.z)
       sim.toward = d.lengthSq() > 1e-6 ? d.normalize() : new Vector3(0, 0, 0)
+      sim.rest = restOf(s, drop.at)
     }
-    const k = tumble(e)
+    const k = tumble(e, sim.rest)
     sim.at.set(drop.at[0] + sim.toward.x * k.drift, drop.at[1] + k.y, drop.at[2] + sim.toward.z * k.drift)
     g.rotation.set(k.rx, k.ry, k.rz)
-    g.scale.setScalar(SCALE * (0.5 + 0.5 * (1 - (1 - clamp01(e / 220)) ** 3)))
+    g.scale.setScalar(SCALE)
     const dx = sim.body.x - sim.at.x, dy = sim.body.y - sim.at.y, dz = sim.body.z - sim.at.z
     if (sim.flyAt === null && e >= SHOW_MS && dx * dx + dy * dy + dz * dz <= REACH * REACH) { sim.flyAt = now; sim.from.copy(sim.at) }
     if (sim.flyAt !== null) {

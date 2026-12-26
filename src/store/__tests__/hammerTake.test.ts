@@ -31,9 +31,9 @@ vi.mock('../../lib/sfxFiles', async (orig) => {
 
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
-import { fieldLoaded, setTerrainSession, terrainSession, useTerrain } from '../useTerrain'
+import { fieldLoaded, pickUpHand, setTerrainSession, terrainSession, useTerrain, type TerrainSession } from '../useTerrain'
 import { useLooseFx, resetLooseFx } from '../useLooseFx'
-import { dueOnVisit, resetHammerDrop, useHammerDrop, collectHammer } from '../hammerFind'
+import { dueOnVisit, dropHammer, forgetStaleDrop, resetHammerDrop, useHammerDrop, collectHammer } from '../hammerFind'
 import { sfx } from '../../lib/sfx'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { EMPTY } from '../../lib/terrain/blocks'
@@ -215,5 +215,49 @@ describe('picked up with the bar full', () => {
     expect(T().inventory.hammer).toBe('found')
     expect(T().inventory.hotbar).toEqual(full.hotbar)
     expect(T().message).toBe('The Hammer is in your bag.')
+  })
+})
+
+describe('edges (code review of #1609)', () => {
+  it('a field left before the blow: no clang in the next one', async () => {
+    await openSurveyed()
+    const c = placeOne()
+    useTerrain.setState({ inventory: hold(withHammer(T().inventory), HAMMER_ID) })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    expect(T().mine(hitAt(c))).toBe(true)
+    setTerrainSession({ ...terrainSession! } as TerrainSession)
+    vi.advanceTimersByTime(HIT_IMPACT_MS)
+    expect(play.mock.calls.map((x) => x[0])).not.toContain('hammerClang')
+  })
+
+  it('a Hammer lying in a field you left is gone', async () => {
+    await openSurveyed()
+    useTerrain.setState({ inventory: emptyInventory() })
+    dropHammer(terrainSession!, [1.5, 2.5, 3.5])
+    forgetStaleDrop(terrainSession)
+    expect(useHammerDrop.getState().drop).not.toBeNull()
+    forgetStaleDrop({ ...terrainSession! } as TerrainSession)
+    expect(useHammerDrop.getState().drop).toBeNull()
+  })
+
+  it('one Hammer lying at a time: a later take never moves it', async () => {
+    await openSurveyed()
+    useTerrain.setState({ inventory: emptyInventory() })
+    const cells = naturalCells(4)
+    for (const c of cells.slice(0, 3)) T().mine(hitAt(c))
+    const first = useHammerDrop.getState().drop!.at
+    T().mine(hitAt(cells[3]))
+    expect(useHammerDrop.getState().drop!.at).toEqual(first)
+  })
+
+  it('PLACE with the Hammer in hand places the first block you carry, and never picks up a flare', async () => {
+    await openSurveyed()
+    const [x, y, z] = naturalCells(1)[0]
+    T().carry(2, 3)
+    useTerrain.setState({ inventory: hold(withHammer(T().inventory), HAMMER_ID) })
+    expect(T().place(hitAt([x, y, z]), undefined)).toBe(true)
+    expect(terrainSession!.world.blockCs(x, y + 1, z)).toBe(2)
+    expect(T().inventory.counts[2]).toBe(2)
+    expect(pickUpHand(T().inventory, HAMMER_ID)).toBe(false)
   })
 })

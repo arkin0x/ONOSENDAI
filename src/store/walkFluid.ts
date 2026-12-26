@@ -1024,7 +1024,7 @@ function substep(dt: number, now: number, wish: Vec, gravity: boolean, g: AxisDi
       h.at = now
     }
     st.frac[a] = dir * h.limit
-    if (st.v[a] * dir > 0) st.v[a] = 0
+    stopSpeed(a, dir, now)
   }
 
   // The eye ahead (eyeLimit): a move that would take it nearer a face in front than FLUID_EYE_GAP goes no nearer than that, or than it was.
@@ -1333,8 +1333,33 @@ function within(a: AxisName, d = 1, limit = 0.5 - 1e-3): void {
 function holdAt(d: AxisDirection, limit: number, now: number, edge: boolean): void {
   const a = d.axis
   if (st.frac[a] * d.dir > limit) st.frac[a] = d.dir * limit
-  if (st.v[a] * d.dir > 0) st.v[a] = 0
+  stopSpeed(a, d.dir, now)
   st.held.set(key(a, d.dir), { limit, at: now, edge })
+}
+
+/** The speed a face last stopped: which way it was going, how fast, and when. Kept a moment, for a face that turns the walk onto itself (fluidCarry). */
+const stopped = { axis: 'x' as AxisName, dir: 1 as 1 | -1, speed: 0, at: -Infinity }
+/** How long a stopped speed is still the speed you came with, in ms: the frame of the stop and a few after. */
+const CARRY_MS = 120
+
+/** The speed along `a` the way `dir` stops, as at a face. */
+function stopSpeed(a: AxisName, dir: 1 | -1, now: number): void {
+  if (!(st.v[a] * dir > 0)) return
+  const speed = Math.abs(st.v[a])
+  // Still pushing at the same face, the little speed picked up between two stops is not the speed you came with.
+  if (speed > stopped.speed || now - stopped.at > CARRY_MS || stopped.axis !== a || stopped.dir !== dir) { stopped.axis = a; stopped.dir = dir; stopped.speed = speed; stopped.at = now }
+  st.v[a] = 0
+}
+
+/**
+ * A face you walked `into` has turned the walk onto itself (store/mossCaught.ts: a Mossweave wall met on foot): the
+ * speed it stopped a moment ago carries on the way `to`, where the turn takes the way you were going, so meeting the
+ * wall is no stop (the owner, 2026-12-26: "walking face first into a mossweave isn't smooth").
+ */
+export function fluidCarry(into: Readonly<AxisDirection>, to: Readonly<AxisDirection>, now: number = walkNow()): void {
+  if (stopped.axis !== into.axis || stopped.dir !== into.dir || now - stopped.at > CARRY_MS || stopped.speed <= 0) return
+  st.v[to.axis] = to.dir * stopped.speed
+  stopped.speed = 0
 }
 
 /** The glide fades toward nothing (GLIDE_TAU_S), whatever the frame rate. */

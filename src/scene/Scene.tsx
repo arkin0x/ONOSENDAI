@@ -68,7 +68,7 @@ import { tickWalkClock } from '../lib/stallDt'
 import { tickFall, tickRide, useWalk, walkDown } from '../store/useWalk'
 import { groundFluid, stepFloor, tickFluid } from '../store/walkFluid'
 import { rollCamera, walkerUp, unrollCamera, wellTurn, wellUp } from './wellRoll'
-import { turnCamera, unturnCamera } from './mossTurn'
+import { steerCamera, turnCamera, unturnCamera } from './mossTurn'
 import { GravityWells } from './GravityWells'
 import { footstepFrame } from '../store/footsteps'
 import { STEP_UP_MAX } from '../store/walkStep'
@@ -429,6 +429,8 @@ function ScreenAxes(): null {
   const right = useRef(new Vector3())
   const up = useRef(new Vector3())
   const out = useRef(new Vector3())
+  const steerRight = useRef(new Vector3())
+  const steerOut = useRef(new Vector3())
 
   useFrame((state) => {
     // The third basis vector is the camera's +Z, which points out of the screen
@@ -444,8 +446,17 @@ function ScreenAxes(): null {
     // WALK's facing, unsnapped, for a forward or backward press's diagonal
     // and wall slide (lib/walkSlide.ts); read before levelScreenAxes lays
     // the basis flat in place.
-    const walking = useCyberspace.getState().walking
-    if (walking) setWalkFacing(right.current, out.current, axes)
+    const live = useCyberspace.getState()
+    const walking = live.walking
+    // While the view comes round onto a Mossweave face the camera on screen is held back (mossTurn.ts): the walk goes by
+    // the rig's own camera, in the view as it now is, and for the frame before the rig has one, by the view's own axes.
+    const steer = walking ? steerCamera(performance.now()) : null
+    if (steer?.wait) walkFacing.valid = false
+    else if (steer?.own) {
+      steerRight.current.set(1, 0, 0).applyQuaternion(steer.own)
+      steerOut.current.set(0, 0, 1).applyQuaternion(steer.own)
+      setWalkFacing(steerRight.current, steerOut.current, live.view === view ? axes : live.axes())
+    } else if (walking) setWalkFacing(right.current, out.current, live.view === view ? axes : live.axes())
     else walkFacing.valid = false
     // The permutation itself is claimScreenAxes, in space.ts, so the property
     // that makes it correct (three different axes for any camera angle) can be

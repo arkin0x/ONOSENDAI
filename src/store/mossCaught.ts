@@ -20,13 +20,13 @@ import { ARRIVE_MS, LET_GO_DROP, LET_GO_REST_MS, PUSH_FRESH_MS, beginViewTurn, e
 import type { AxisDirection, AxisName } from '../lib/space'
 import { sameDir, upOf } from '../lib/walkDown'
 import { walkNow } from '../lib/stallDt'
-import { walkFall } from '../lib/walkEye'
+import { walkFacing, walkFall } from '../lib/walkEye'
 import { sfx } from '../lib/sfx'
 import { shipDrive } from '../lib/ships/drive'
 import { useCyberspace } from './useCyberspace'
 import { headNow, offsetOf, terrainSession } from './useTerrain'
 import { fallState, setCornerHook, useWalk, walkDown } from './useWalk'
-import { fluidState } from './walkFluid'
+import { fluidCarry, fluidState } from './walkFluid'
 import { setStepUpMax } from './walkStep'
 import { wellHold } from './wellHold'
 
@@ -61,6 +61,14 @@ let stoodOn: AxisDirection | null = null
 /** This fall: the highest its eye has been, and whether the view was turned in it (its arc is no longer the jump's own). */
 let peak = 0
 let bent = false
+/**
+ * On a wall or a ceiling: how high you stood on it last frame, along the up the view had before it took you, and
+ * whether the last change of that height was downward. Only a walk down a wall steps out onto the ground at its foot
+ * (below): walked into from the ground, the wall keeps you, whatever pushes at the ground for a moment as the view
+ * comes round.
+ */
+let wallHeight: number | null = null
+let sank = false
 /** The view as this last turned it: any other view while a face has you is the compass's, and the compass keeps it. */
 let ours: unknown = null
 
@@ -73,6 +81,8 @@ function turnTo(up: AxisDirection): void {
   if (view === cs.view) return
   beginViewTurn(cs.view, view, performance.now())
   ours = view
+  // The facing the walk goes by was read in the old view: nothing to go by until the scene has read it in the new one (scene/Scene.tsx ScreenAxes).
+  walkFacing.valid = false
   if (fallState()) bent = true
   useCyberspace.setState({ view })
 }
@@ -144,7 +154,7 @@ function groundMet(up: AxisDirection): boolean {
   const s = terrainSession
   if (!s) return false
   const held = fluidState().held.get(`${up.axis}${up.dir > 0 ? '-' : '+'}`)
-  if (!held || held.edge || walkNow() - held.at > PUSH_FRESH_MS) return false
+  if (!sank || !held || held.edge || walkNow() - held.at > PUSH_FRESH_MS) return false
   const c = offsetOf(s, headNow())
   c[AXES.indexOf(up.axis)] -= up.dir
   const id = s.world.blockCs(c[0], c[1], c[2])
@@ -153,11 +163,20 @@ function groundMet(up: AxisDirection): boolean {
 
 /** `face` takes you: the view turns to it, and you are on your way to standing on it (`arriving`). */
 function take(face: AxisDirection): void {
-  if (!home) home = upOf(walkDown())
+  const was = upOf(walkDown())
+  if (!home) home = was
+  wallHeight = null
+  sank = false
   arriving = walkNow()
   leaping = false
   st.released = false
   turnTo(face)
+  carry(face, was)
+}
+
+/** On foot, the speed the face stopped carries on where the turn takes it: the way that was up before (store/walkFluid.ts fluidCarry). */
+function carry(face: AxisDirection, was: AxisDirection): void {
+  if (!fallState()) fluidCarry({ axis: face.axis, dir: face.dir > 0 ? -1 : 1 }, was)
 }
 
 /**
@@ -170,7 +189,9 @@ function onto(face: AxisDirection): void {
     arriving = null
     leaping = false
     st.released = false
+    const was = upOf(walkDown())
     turnTo(face)
+    carry(face, was)
   } else take(face)
 }
 
@@ -191,7 +212,11 @@ setCornerHook((from, to, g, floored) => {
   // Over the edge the way you walked: that way is your new up.
   const i = b[0] !== a[0] ? 0 : b[1] !== a[1] ? 1 : 2
   const up: AxisDirection = { axis: AXES[i], dir: b[i] > a[i] ? 1 : -1 }
-  return () => onto(up)
+  return () => {
+    onto(up)
+    // Over the edge you came one gibson the way that was down: off an upright top, that is down the side you are now on.
+    sank = home !== null && sameDir(g, { axis: home.axis, dir: home.dir > 0 ? -1 : 1 })
+  }
 })
 
 /** The view back to the up it had before a face took you. */
@@ -275,6 +300,11 @@ export function mossCaughtFrame(): void {
     // has changed down already by now, and it is the wall you were on that rests, not the compass's floor.
     const under = had ? stoodOn : null
     if (home && cs.view !== ours) { home = null; arriving = null; leaping = false }
+    if (!home) { wallHeight = null; sank = false } else if (frame.able && had && !frame.air && terrainSession) {
+      const h = offsetOf(terrainSession, headNow())[AXES.indexOf(home.axis)] * home.dir
+      if (wallHeight !== null && h !== wallHeight) sank = h < wallHeight
+      wallHeight = h
+    }
     // Walls and ceilings (preview): not caught, a Mossweave face you move into takes you, and the view turns to it.
     if (frame.able && !st.caught && arriving === null && walls) {
       const face = faceMet(frame.air, jumped || frame.doubled)
@@ -356,6 +386,8 @@ export function resetMossCaught(): void {
   leftUntil = 0
   leaping = false
   stoodOn = null
+  wallHeight = null
+  sank = false
   peak = 0
   low = 0
   came = null

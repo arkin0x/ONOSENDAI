@@ -81,7 +81,7 @@ export const VIEW_TURN_MS = 500
  * camera is held back by what is left of the turn and let come round: `left` is that hold at `at`, a rotation in the
  * scene's space, and it eases to nothing over VIEW_TURN_MS. Display only: the walk, its down and the look never see it.
  */
-const turning = { on: false, at: 0, left: new Quaternion() }
+const turning = { on: false, at: 0, left: new Quaternion(), begun: 0 }
 const NONE = new Quaternion()
 const shown = new Quaternion()
 const inv = new Quaternion()
@@ -107,6 +107,12 @@ export function beginViewTurn(from: Quaternion, to: Quaternion, now: number): vo
   turning.left.normalize()
   turning.at = now
   turning.on = true
+  turning.begun++
+}
+
+/** How many turns have begun: one the rig has not yet drawn a frame of has a camera that is not the new view's (scene/mossTurn.ts). */
+export function viewTurnsBegun(): number {
+  return turning.begun
 }
 
 /** No turn left to show (the walk ended, a test). */

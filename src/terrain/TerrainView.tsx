@@ -59,6 +59,8 @@ import { SURVEY_WAITS, cardChunkHere, cellInReach, developOffered, headNow, offs
 import { backToLatest, inMainHistory } from '../store/mainHistory'
 import { useWalk } from '../store/useWalk'
 import { mossLetGo, useMossCaught } from '../store/mossCaught'
+import { mossWallsOn } from '../lib/materials/mossWalls'
+import { MossVines } from '../hud/MossVines'
 import { terrainCursor } from '../scene/TerrainLayer'
 import { crossToy } from '../scene/toySpots'
 import { DEVELOP_HOLD_MS, SURVEY_HOLD_MS, cancelSurveyHold, flashSurvey, startSurveyHold, switchSurveyHold, useSurveyHold } from './surveyHold'
@@ -346,16 +348,18 @@ export function GravityChip({ resting = false }: { resting?: boolean } = {}): JS
   const gravity = useWalk((w) => w.gravity)
   // Caught by Mossweave (owner, 2026-12-25; store/mossCaught.ts): it reads CAUGHT, and a click lets go; gravity stays on.
   const caught = useMossCaught((m) => m.caught) && gravity
+  // Its vines (hud/MossVines.tsx), with walls and ceilings on: kept in the chip, so their pulling back is seen too.
+  const vines = mossWallsOn()
   return (
     <button
       type="button"
-      className={`terrain-gravity chamfered${gravity ? ' is-on' : ''}`}
+      className={`terrain-gravity chamfered${gravity ? ' is-on' : ''}${vines ? ' has-vines' : ''}${vines && caught ? ' is-caught' : ''}`}
       aria-pressed={gravity}
       aria-keyshortcuts="Z"
       title={caught ? 'Mossweave has you. Click to let go (Z)' : 'Gravity (Z)'}
       disabled={resting}
       onClick={(e) => { e.currentTarget.blur(); if (backToLatest()) return; if (mossLetGo()) return; useWalk.getState().setGravity(!gravity) }}
-    ><span className="terrain-gravity__word">{caught ? 'CAUGHT' : 'GRAVITY'}</span><Key>Z</Key></button>
+    >{vines && <MossVines on={caught} />}<span className="terrain-gravity__word">{caught ? 'CAUGHT' : 'GRAVITY'}</span><Key>Z</Key></button>
   )
 }
 

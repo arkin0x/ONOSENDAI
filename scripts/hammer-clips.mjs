@@ -58,7 +58,7 @@ async function open(browser) {
   await ctx.routeWebSocket(/.*/, (ws) => { ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1]?.id ?? '', false, 'blocked: local test'])) }) })
   const page = await ctx.newPage()
   born = Date.now()
-  page.on('pageerror', (e) => console.log(`page error: ${e.message}`))
+  page.on('pageerror', (e) => { pageErrors.push(e.message); console.log(`page error: ${e.message}`) })
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
   await page.goto(URL)
@@ -396,11 +396,16 @@ const CLIPS = {
 }
 
 const marks = {}
+/** Errors thrown in the page of the clip being recorded. */
+const pageErrors = []
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 for (const [name, run] of Object.entries(CLIPS).filter(([n]) => !process.env.ONLY || process.env.ONLY.split(',').includes(n))) {
   const { ctx, page } = await open(browser)
   let r
   try { r = await run(page) } catch (e) { r = { ok: false, what: `${name}: ${e.message}` } }
+  // Any error thrown in the page while it ran fails the clip, whatever it drew.
+  if (pageErrors.length) { r.ok = false; r.what += ` (page errors: ${[...new Set(pageErrors)].join('; ')})` }
+  pageErrors.length = 0
   const video = page.video()
   await ctx.close()
   const file = `${OUT}/${name}.webm`

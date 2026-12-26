@@ -136,6 +136,21 @@ function faceMet(inAir: boolean, jumpedUp: boolean): AxisDirection | null {
   return null
 }
 
+/**
+ * Ground you walk into now that is not Mossweave, under the up the view had before a face took you (`up`): the walk is
+ * held, freshly, the way that is down for that up, by a solid block there.
+ */
+function groundMet(up: AxisDirection): boolean {
+  const s = terrainSession
+  if (!s) return false
+  const held = fluidState().held.get(`${up.axis}${up.dir > 0 ? '-' : '+'}`)
+  if (!held || held.edge || walkNow() - held.at > PUSH_FRESH_MS) return false
+  const c = offsetOf(s, headNow())
+  c[AXES.indexOf(up.axis)] -= up.dir
+  const id = s.world.blockCs(c[0], c[1], c[2])
+  return id !== MOSSWEAVE && solid(id)
+}
+
 /** `face` takes you: the view turns to it, and you are on your way to standing on it (`arriving`). */
 function take(face: AxisDirection): void {
   if (!home) home = upOf(walkDown())
@@ -160,17 +175,19 @@ function onto(face: AxisDirection): void {
 }
 
 /**
- * A step along a wall or a ceiling that has you (store/useWalk.ts fluidCross asks; the rule is
- * lib/materials/mossCorner.ts): on over Mossweave, over an outer edge onto the face round it, or stopped where the
- * Mossweave ends. A floor under the view's own up is ordinary ground: asked nothing, you walk off it freely.
+ * A step along a face that has you (store/useWalk.ts fluidCross asks; the rule is lib/materials/mossCorner.ts): on over
+ * Mossweave, over an outer edge onto the face round it, or, on a wall or a ceiling, stopped where the Mossweave ends.
+ * A floor under the view's own up rolls you over its edge too (the owner, 2026-12-25: "if im on mossweave and upright
+ * ... and i walk off the edge i dont stick to the mossweave"), but where it carries on in another material it is
+ * ordinary ground: you walk on, and it lets go as it always has.
  */
 setCornerHook((from, to, g, floored) => {
   const s = terrainSession
-  if (!s || !st.caught || home === null || arriving !== null || !mossWallsOn() || fallState()) return 'go'
+  if (!s || !st.caught || arriving !== null || !mossWallsOn() || fallState()) return 'go'
   const a = offsetOf(s, from), b = offsetOf(s, to)
   const block = (c: Cell): number => s.world.blockCs(c[0], c[1], c[2])
   const step = cornerStep(a, b, g, floored, (c) => block(c) === MOSSWEAVE, (c) => solid(block(c)))
-  if (step !== 'roll') return step
+  if (step !== 'roll') return home === null ? 'go' : step
   // Over the edge the way you walked: that way is your new up.
   const i = b[0] !== a[0] ? 0 : b[1] !== a[1] ? 1 : 2
   const up: AxisDirection = { axis: AXES[i], dir: b[i] > a[i] ? 1 : -1 }
@@ -268,6 +285,9 @@ export function mossCaughtFrame(): void {
       // another mossweave wall"). Only from the face that had you last frame: a face the compass has just turned you off is let go below.
       const face = faceMet(false, false)
       if (face) onto(face)
+      // The foot of a wall on other ground: walked on down to it you step out onto the ground, upright, and it lets go
+      // below as a floor does that is not Mossweave. No tap on CAUGHT to walk off a small patch: there is nothing to fall into.
+      else if (home && groundMet(home)) onto(home)
     } else if (frame.able && st.caught && walls && f !== null && jumped && !f.doubled) {
       // Face to face: in a jump off the face that has you, another face you meet takes you from it, and you are caught
       // all the way across. The one you left rests, as any face left does.

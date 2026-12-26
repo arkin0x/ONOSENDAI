@@ -14,7 +14,7 @@
  */
 import { chromium } from 'playwright'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 
 const BASE = process.argv[2] ?? 'http://localhost:5341'
 const OUT = process.argv[3] ?? 'mossweave-meet-probe'
@@ -193,6 +193,7 @@ for (const size of SIZES) {
         const st = fl.fluidState(), d = w.walkDown(), tl = mw.viewTurnLeft(performance.now(), left)
         rec.push({ t: r3(performance.now()), turned: view !== lastView, f: v6(f), u: v6(u), drawn: drawn(), eye: v3(r), at: t.offsetOf(t.terrainSession, t.headNow()).map(Number), frac: v3(st.frac), glide: v3(st.glide), v: v3(st.v), held: [...st.held].map(([k, h]) => k + (h.edge ? 'e' : '')).join(' '), down: `${d.dir > 0 ? '+' : '-'}${d.axis}`, caught: m.useMossCaught.getState().caught, left: tl ? r3((2 * Math.acos(Math.min(1, Math.abs(tl.w))) * 180) / Math.PI) : 0, air: w.fallState() !== null })
       }
+      if (window.__meet.want) { window.__meet.want = false; window.__meet.png = document.querySelector('canvas').toDataURL('image/png') }
       lastView = view
       requestAnimationFrame(frame)
     }
@@ -291,7 +292,13 @@ for (const size of SIZES) {
     if (process.env.TRACE || process.env.TRACE === name) for (const [i, r] of rows.entries()) console.log(`${s} ${name} ${String(i).padStart(2)} ${r.turned ? 'TURN' : '    '} up=${r.u.map((n) => n.toFixed(3)).join(',')} look=${r.f.map((n) => n.toFixed(3)).join(',')} came=${prog[i].toFixed(1)} drawn=${seenStep[i].toFixed(1)} left=${r.left} eye=${r.eye.join(',')} at=${r.at.map((n, k) => n - start[k]).join(',')} frac=${r.frac.join(',')} glide=${r.glide.join(',')} v=${r.v.join(',')} held=[${r.held}] down=${r.down} ${r.caught ? 'CAUGHT' : 'free'}${r.air ? ' air' : ''}`)
     console.log(`${s} ${name}: ${JSON.stringify(sum)}`)
     // The picture once the clock runs again (a stopped clock draws no frame to take one of); a picture that will not come is said, and is no check.
-    await page.screenshot({ path: `${OUT}/${name}-${s}.png`, timeout: 30000 }).then(() => console.log(`${s} ${name}`), () => console.log(`${s} no picture of ${name}`))
+    // The picture: the scene's own canvas, read by the recorder straight after a frame is drawn (the page's
+    // screenshot waits on frames the installed clock holds, and never comes).
+    await page.evaluate(() => { window.__meet.png = null; window.__meet.want = true })
+    let png = null
+    for (let t = 0; t < 30000 && !png; t += 250) { await page.waitForTimeout(250); png = await page.evaluate(() => window.__meet.png) }
+    if (png) { writeFileSync(`${OUT}/${name}-${s}.png`, Buffer.from(png.slice(png.indexOf(',') + 1), 'base64')); console.log(`${s} ${name}`) }
+    check(s, `${name}: its picture was taken`, !!png)
     check(s, `${name}: the wall takes you once and never lets go on the way: one turn of the view, one catch, no let-go heard`, after.caught && after.down === '+z' && sum.turns === 1 && sum.catches <= 1 && sum.letGoes === 0 && !heard.includes('mossLetGo') && heard.filter((n) => n === 'mossCatch').length <= 1, sum)
     check(s, `${name}: on the wall the walk is never pushed back down it`, sum.pushedBack === 0, sum)
     check(s, `${name}: the camera's up comes round a quarter turn one way only, with no step back and no jump`, sum.upCameRound > 88 && sum.upCameRound < 92 && sum.upWentBack < 0.5 && sum.upStep < 8 && sum.lookStep < 8, sum)

@@ -5192,6 +5192,9 @@ mark('onosendai:chain-loaded')
 
 let requestId = 0
 
+/** For tests: the current request id, read only, so a test that waits on a cloud step can say whether something else took it over. */
+export function requestIdForTests(): number { return requestId }
+
 /** The request id of the one hop a WALK step asked for, when it was not a route (a route says so on its plan, MovePlan.walk). */
 let walkHopId: number | null = null
 

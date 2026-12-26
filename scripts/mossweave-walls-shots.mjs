@@ -3,8 +3,8 @@
  * opened as a player opens it. A rock floor, a Mossweave wall ahead with a one-block Mossweave step on it and rock
  * beside it, and a Mossweave ceiling. With the switch off the wall is only a wall. On: walking into the wall, it has
  * you, the view comes round so the wall is under your feet and the button reads CAUGHT; you walk up it, over the step,
- * still caught; a tap on CAUGHT lets go, the view comes upright and the world's gravity has you; walking off its
- * Mossweave onto rock lets go the same; a jump into the ceiling has you, upside down; with GRAVITY off nothing does.
+ * still caught; a tap on CAUGHT lets go, the view comes upright and the world's gravity has you; walked sideways to where
+ * its Mossweave ends and rock carries on, you stop on the last Mossweave block, still caught, and a tap lets go; a jump into the ceiling has you, upside down; with GRAVITY off nothing does.
  * At 412x915 and 1440x900, in LOCAL with a throwaway key; every socket is answered here and every other host blocked,
  * so nothing reaches a relay.
  *
@@ -85,7 +85,8 @@ for (const size of SIZES) {
   for (let z = -6; z <= 6; z++) for (let x = -8; x <= 14; x++) scene.push([x, -1, z, 1])
   // The wall ahead, seventeen high: Mossweave from x -3 to 3, rock beside it. High on it, a Mossweave step one block proud, five long: a slow machine's walk does not pass over it between two looks.
   for (let y = 0; y <= 16; y++) for (let x = -3; x <= 6; x++) scene.push([x, y, 4, x <= 3 ? 71 : 1])
-  for (let x = -3; x <= 3; x++) for (let y = 7; y <= 11; y++) scene.push([x, y, 3, 71])
+  // The step leaves the wall's last two columns clear, so that let go there you come down to the floor, not onto it.
+  for (let x = -3; x <= 1; x++) for (let y = 7; y <= 11; y++) scene.push([x, y, 3, 71])
   // The ceiling, four over the floor, well clear of the wall.
   for (let z = -5; z <= -2; z++) for (let x = 4; x <= 9; x++) scene.push([x, 4, z, 71])
   check(s, 'the scene was built', (await place(scene)) === scene.length)
@@ -162,14 +163,22 @@ for (const size of SIZES) {
   check(s, 'and down off the step again, still caught', st.caught && rel(st)[1] >= 12 && rel(st)[2] === 3, { at: rel(st), caught: st.caught })
   await shot('4-high-on-the-wall')
 
-  // 5. Sideways off its Mossweave onto the rock beside it: it lets go.
+  // 5. Sideways to where its Mossweave ends and the wall carries on in rock (x 4): you stop on the last Mossweave
+  // block, still caught (the owner, 2026-12-25), and a tap on CAUGHT lets go.
   const side = rel(st)[0]
-  st = await walk('KeyD', (x) => !x.caught || rel(x)[0] <= -3, 60)
+  st = await walk('KeyD', (x) => !x.caught || rel(x)[0] !== side, 20)
   // Which of D and A is +x, seen here once: the floor's walk below goes by it.
   const dPlus = rel(st)[0] > side
-  if (st.caught) st = await walk('KeyA', (x) => !x.caught, 90)
+  const plus = dPlus ? 'KeyD' : 'KeyA'
+  st = await walk(plus, (x) => !x.caught || rel(x)[0] >= 3, 60)
+  // Pushed on at the rock: it does not move you, and it does not let go.
+  st = await walk(plus, () => false, 6)
+  check(s, 'walked sideways to where its Mossweave ends and rock carries on, you stop on the last Mossweave block, still caught', st.caught && st.down === '+z' && rel(st)[0] === 3 && rel(st)[2] === 3 && rel(st)[1] >= 12, { ...st, at: rel(st), side })
+  await shot('5-stopped-where-the-moss-ends')
+  if (size.touch) await page.locator('.walkside .touchpad__key--down').first().tap({ force: true })
+  else await page.locator('.terrain-gravity').first().click({ force: true })
   st = await broughtDown()
-  check(s, 'walked sideways off its Mossweave onto rock, it lets go: upright, and down to the floor', !st.caught && st.gravity && st.up === '+y' && rel(st)[1] === 0 && Math.abs(rel(st)[0]) >= 4 && rel(st)[0] !== side, { ...st, at: rel(st) })
+  check(s, 'a tap on CAUGHT there lets go: upright, and down to the floor', !st.caught && st.gravity && st.up === '+y' && rel(st)[1] === 0 && rel(st)[0] === 3, { ...st, at: rel(st), side })
   await shot('5-off-the-moss')
 
   // 6. The ceiling: a jump up into it and it has you, upside down. Z lets go.

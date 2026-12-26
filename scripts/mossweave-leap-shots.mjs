@@ -324,6 +324,8 @@ for (const size of SIZES) {
     const back = await keyTo(2, -1), left = await keyTo(0, -1), ahead = await keyTo(2, 1)
     found = { back, fwd: ahead, right: left === 'KeyA' ? 'KeyD' : left === 'KeyD' ? 'KeyA' : left === 'KeyW' ? 'KeyS' : left === 'KeyS' ? 'KeyW' : null }
     if (back) await walk(back, (x) => rel(x)[2] <= 3, 30)
+    // And up to it from the other side: the keys may have been found nearer than the patch's row.
+    if (ahead) await walk(ahead, (x) => rel(x)[2] >= 3, 30)
     await still()
     await walls(true)
     if (left) await walk(left, (x) => rel(x)[0] <= -12, 80)

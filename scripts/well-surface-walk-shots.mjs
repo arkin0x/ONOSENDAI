@@ -7,7 +7,8 @@
  * LOCAL: a fresh key, every socket answered here, every other host blocked.
  *
  * Usage: start the dev server, then
- *   node scripts/well-surface-walk-shots.mjs [http://127.0.0.1:5173/] [out dir] [1440|390 ...]
+ *   node scripts/well-surface-walk-shots.mjs [http://127.0.0.1:5173/] [out dir] [1440|412|390 ...]
+ * WHEN=after draws only as it is.
  */
 import { chromium } from 'playwright'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
@@ -16,7 +17,7 @@ const [, , URL = 'http://127.0.0.1:5173/', OUT = 'well-surface-walk-shots', ...W
 const CORES = Number(process.env.CORES ?? 32)
 mkdirSync(OUT, { recursive: true })
 for (const W of WIDTHS.length ? WIDTHS.map(Number) : [390, 1440]) for (const when of (process.env.WHEN ?? 'before,after').split(',')) {
-const size = W === 390 ? { w: 390, h: 844, touch: true } : { w: 1440, h: 900, touch: false }
+const size = W === 390 ? { w: 390, h: 844, touch: true } : W === 412 ? { w: 412, h: 915, touch: true } : { w: 1440, h: 900, touch: false }
 const browser = await chromium.launch({ args: ['--no-sandbox', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 let sent = 0
 try {

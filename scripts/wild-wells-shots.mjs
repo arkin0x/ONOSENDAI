@@ -7,18 +7,20 @@
  * published.
  *
  * Usage: start the dev server, then
- *   node scripts/wild-wells-shots.mjs [http://127.0.0.1:5173/] [out dir] [412|1440 ...]
+ *   node scripts/wild-wells-shots.mjs [http://127.0.0.1:5173/] [out dir] [390|412|1440 ...]
  */
 import { chromium } from 'playwright'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 import { mkdirSync } from 'node:fs'
 const [, , URL0 = 'http://127.0.0.1:5173/', OUT = 'wild-wells-shots', ...WIDTHS] = process.argv
-const URL = URL0 + (URL0.includes('?') ? '&' : '?') + 'wildwells=1'
+// NOWILD=1: the same places with the switch off, to compare what the app shows without wild wells.
+const NOWILD = !!process.env.NOWILD
+const URL = NOWILD ? URL0 : URL0 + (URL0.includes('?') ? '&' : '?') + 'wildwells=1'
 mkdirSync(OUT, { recursive: true })
-const SCENES = (process.env.ONLY ?? 'deep,nebula,far,pair,block').split(',')
+const SCENES = (process.env.ONLY ?? 'deep,close,stand,nebula,far,pair,block').split(',')
 let failed = 0
-for (const W of WIDTHS.length ? WIDTHS.map(Number) : [412, 1440]) {
-  const size = W === 412 ? { w: 412, h: 915, touch: true } : { w: 1440, h: 900, touch: false }
+for (const W of WIDTHS.length ? WIDTHS.map(Number) : [390, 412, 1440]) {
+  const size = W === 412 ? { w: 412, h: 915, touch: true } : W === 390 ? { w: 390, h: 844, touch: true } : { w: 1440, h: 900, touch: false }
   const browser = await chromium.launch({ args: ['--no-sandbox', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
   let sent = 0
   try {
@@ -47,7 +49,7 @@ for (const W of WIDTHS.length ? WIDTHS.map(Number) : [412, 1440]) {
 
     for (const scene of SCENES) {
       // The well, found from the coordinates; the clock held at T; you set down where the picture is taken from.
-      const set = await page.evaluate(async (scene) => {
+      const set = await page.evaluate(async ([scene, nowild]) => {
         const ww = await import('/src/lib/wildWells/wildWells.ts')
         const { kAt, hardness } = await import('/src/lib/terrain/generate.ts')
         const clock = await import('/src/store/wildClock.ts')
@@ -67,6 +69,9 @@ for (const W of WIDTHS.length ? WIDTHS.map(Number) : [412, 1440]) {
         }
         let w = null, dist = 0, lift = 0.28, along = -0.35, member = 0
         if (scene === 'deep' || scene === 'block') { w = pick(0, (w) => !w.pair && w.reach === 256 && w.hardness < 3); dist = 7.5 * w.core }
+        // Near enough for the engraved panels and the cyan seams (scene/wellSurface.ts: they fade out by 42 gibsons).
+        else if (scene === 'close') { w = pick(1, (w) => !w.pair && w.reach === 1024); dist = w.core + 14; lift = 0.35; along = -0.2 }
+        else if (scene === 'stand') { w = pick(1, (w) => !w.pair && w.reach === 1024) }
         else if (scene === 'pair') { w = pick(0, (w) => w.pair && w.reach >= 256) ?? pick(0, (w) => w.pair); dist = 0 }
         else if (scene === 'nebula') {
           w = pick(1, (w) => { if (w.pair) return false; const c = centreOf(w).off; return hardness(kAt(w.bx + BigInt(Math.floor(c[0])), w.by + BigInt(Math.floor(c[1])), w.bz + BigInt(Math.floor(c[2])), 0)) >= 6 }, 20000)
@@ -86,15 +91,16 @@ for (const W of WIDTHS.length ? WIDTHS.map(Number) : [412, 1440]) {
           const s2 = [u[2], 0, -u[0]]; const s2l = Math.hypot(...s2) || 1
           const back = Math.max(40, dl * 0.45)
           eye = [0, 1, 2].map((i) => off[i] - u[i] * back + (s2[i] / s2l) * back * 0.45 + (i === 1 ? back * 0.3 : 0))
-        } else eye = [0, 1, 2].map((i) => off[i] + side[i] * dist + (i === 1 ? dist * lift : 0) + fwd[i] * dist * along)
+        } else if (scene === 'stand') eye = [off[0], off[1] + w.core + 0.6, off[2]]
+        else eye = [0, 1, 2].map((i) => off[i] + side[i] * dist + (i === 1 ? dist * lift : 0) + fwd[i] * dist * along)
         const at = { x: w.bx + BigInt(Math.floor(eye[0])), y: w.by + BigInt(Math.floor(eye[1])), z: w.bz + BigInt(Math.floor(eye[2])) }
         C.setState({ position: { ...at }, cursor: { ...at }, anchor: { ...at }, scaleExp: 0, plane: 0, anchorPlane: 0, headPlane: 0 })
-        store.lookAround(at, 0)
+        if (!nowild) store.lookAround(at, 0)
         if (scene === 'block') store.useWildWells.setState({ blockAt: performance.now() - 600 })
         else store.useWildWells.setState({ blockAt: -Infinity })
-        window.__wild = { at, w, scene, look: scene === 'pair' ? (() => { const o2 = centreOf(w, 1).off; return [0, 1, 2].map((i) => off[i] + (o2[i] - off[i]) * 0.3) })() : off.map((x, i) => x + fwd[i] * w.core * 1.2) }
+        window.__wild = { at, w, scene, look: scene === 'stand' ? [off[0] + fwd[0] * w.core * 0.9, off[1] + w.core * 0.45, off[2] + fwd[2] * w.core * 0.9] : scene === 'pair' ? (() => { const o2 = centreOf(w, 1).off; return [0, 1, 2].map((i) => off[i] + (o2[i] - off[i]) * 0.3) })() : off.map((x, i) => x + fwd[i] * w.core * 1.2) }
         return { id: w.id, tier: w.tier, reach: w.reach, core: w.core, pair: w.pair, hardness: w.hardness, eyeFrom: Math.hypot(eye[0] - off[0], eye[1] - off[1], eye[2] - off[2]).toFixed(0) }
-      }, scene)
+      }, [scene, NOWILD])
       console.log(scene, W, JSON.stringify(set))
       if (set.error) { failed++; continue }
       // Software drawing is about a frame a second: time for the walk and the drawing to settle where you were put.
@@ -109,7 +115,7 @@ for (const W of WIDTHS.length ? WIDTHS.map(Number) : [412, 1440]) {
       })
       await page.waitForTimeout(2500)
       await page.waitForTimeout(1500)
-      await page.screenshot({ path: `${OUT}/${scene}-${size.w}x${size.h}.png` })
+      await page.screenshot({ path: `${OUT}/${scene}-${size.w}x${size.h}${NOWILD ? '-off' : ''}.png` })
       if (process.env.DEBUG) {
         // The scene drawn straight, without the passes after it (lens, bloom): what the lens starts from.
         const raw = await page.evaluate(() => { const g = window.__gl; g.setRenderTarget(null); g.render(window.__scene, window.__camera); const c = document.createElement('canvas'); c.width = g.domElement.width; c.height = g.domElement.height; const x = c.getContext('2d'); x.fillStyle = '#000'; x.fillRect(0, 0, c.width, c.height); x.drawImage(g.domElement, 0, 0); return c.toDataURL('image/png') })

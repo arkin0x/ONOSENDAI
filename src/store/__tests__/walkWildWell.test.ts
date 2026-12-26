@@ -233,6 +233,29 @@ describe('a wild well\'s core carries you (owner, 2026-12-25)', () => {
     expect(wellWalker.onCore).toBe(true)
     expect(wildCarryKey()).toBe('')
   })
+  it('no carry without a wild well in the field: none there, or the one there taken away, and nothing carries you', () => {
+    // None at all: walking, jumping, standing, the switch on.
+    walk(true)
+    frames(500)
+    tapJump()
+    frames(500)
+    expect(wildCarryKey()).toBe('')
+    useWalk.getState().exit()
+    resetFluid()
+    // One there, carrying you; then gone from the field (a region away): the carry ends with it, the next frame.
+    movingWell()
+    walk(true)
+    frames(3000)
+    expect(wildCarryKey()).not.toBe('')
+    wellField.setWild([], clock)
+    frames(200)
+    expect(wildCarryKey()).toBe('')
+    // Left behind: it goes on 3 gibsons a second, 48 over these 16 s; you do not (a few gibsons of sliding and
+    // falling off where it was, no more).
+    const from = feet()
+    frames(1000)
+    expect(Math.abs(feet()[2] - from[2])).toBeLessThan(8)
+  })
 })
 
 describe('with the switch off, nothing changes (?wildwells=1 not given)', () => {

@@ -10,7 +10,7 @@ export interface LensSlot {
   y: number
   /** Its core's radius on screen, as a share of the screen's height. */
   r: number
-  /** How far it is drawn from the camera, and its core's radius there, drawing units: what lies behind it is bent, nothing in front. */
+  /** How far it is drawn from the camera, and its core's radius there, drawing units. */
   dist: number
   reach: number
   /** 0 for none (out of sight, behind you, standing on it), to 1. */

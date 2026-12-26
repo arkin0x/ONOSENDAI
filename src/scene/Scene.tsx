@@ -379,6 +379,7 @@ export function World(): JSX.Element {
       <GravityWells axes={axes} />
       {/* Wild gravity wells, moving through space (WildWells.tsx), only with ?wildwells=1 on a preview. */}
       {wildWellsOn() && <WildWells axes={axes} />}
+      {wildWellsOn() && <WildLens />}
       <Flares axes={axes} />
       {/* Each seed's bloom, grown here from its DNA and the blocks since it was planted (DECK-0008). */}
       <WorldSeeds axes={axes} />
@@ -1926,8 +1927,7 @@ export const Scene = memo(function Scene(): JSX.Element {
   // render of this component, with their scenes, cameras and materials
   // (measured 2026-10-13: 406 EffectMaterials kept over 200 hops).
   // Cyberspace TV's tube rides last, its pass switched off while TV is off (TvScreenEffect).
-  // With ?wildwells=1 on a preview, the wild wells' lens first, over the picture before its bloom (WildLens.tsx).
-  const bloom = useMemo(() => (wildWellsOn() ? <><WildLens /><WorldBloom /><TvScreenEffect /></> : <><WorldBloom /><TvScreenEffect /></>), [])
+  const bloom = useMemo(() => <><WorldBloom /><TvScreenEffect /></>, [])
   return (
     <Canvas
       // Named so No HUD can leave it alone while it hides the rest of the screen (styles.css .app--nohud).

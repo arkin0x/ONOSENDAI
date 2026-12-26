@@ -1585,7 +1585,8 @@ const carryBy = vec3()
 function carryOn(dt: number): void {
   if (wildCarry.key === '') return
   const i = wellField.slotOf(wildCarry.key)
-  if (i < 0 || !wellField.isMoving(i)) { wildCarry.key = ''; return }
+  // Gone from the field, or going (ramping out: its core no longer solid), it carries nothing.
+  if (i < 0 || !wellField.isMoving(i) || !wellField.standing(i)) { wildCarry.key = ''; return }
   // A frame's move, exactly as the centre moved; after a gap (a hidden tab), as far as this frame's own length.
   if (wellField.tickGap <= WILD_GAP_MS) wellField.movedBy(i, carryBy)
   else { wellField.velocityOf(i, carryBy); carryBy[0] *= dt; carryBy[1] *= dt; carryBy[2] *= dt }

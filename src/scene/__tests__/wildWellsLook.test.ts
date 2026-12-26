@@ -51,25 +51,3 @@ describe('the lenses bent', () => {
   })
 })
 
-describe('the composer depth pictures', () => {
-  it('are given a source each, so the lens never reads the depth it draws into', async () => {
-    const { DepthTexture, WebGLRenderTarget } = await import('three')
-    const { ownDepths } = await import('../WildLens')
-    const a = new DepthTexture(4, 4)
-    const b = a.clone()
-    const s = a.clone()
-    expect(b.source).toBe(a.source)
-    const inputBuffer = new WebGLRenderTarget(4, 4)
-    const outputBuffer = new WebGLRenderTarget(4, 4)
-    const depthRenderTarget = new WebGLRenderTarget(4, 4)
-    inputBuffer.depthTexture = a
-    outputBuffer.depthTexture = b
-    depthRenderTarget.depthTexture = s
-    ownDepths({ inputBuffer, outputBuffer, depthRenderTarget })
-    expect(new Set([a.source, b.source, s.source]).size).toBe(3)
-    expect((b.image as { width: number }).width).toBe(4)
-    const again = b.source
-    ownDepths({ inputBuffer, outputBuffer, depthRenderTarget })
-    expect(b.source).toBe(again)
-  })
-})

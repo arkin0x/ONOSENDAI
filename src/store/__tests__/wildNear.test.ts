@@ -8,9 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AbstractSimplePool } from 'nostr-tools/abstract-pool'
 import { AbstractRelay } from 'nostr-tools/abstract-relay'
 import { SANDBOX_KEY, readWildSwitch, setWildNearForTest, setWildSandboxForTest, setWildWellsSwitchForTest, wildNearOn, wildSandbox } from '../../lib/wildWells/switch'
-import { SIGHT, nearestSmall, stateAt, wildKey, type WildWell } from '../../lib/wildWells/wildWells'
+import { SIGHT, nearestSmall, stateAt, wellOf, wildKey, type WildWell } from '../../lib/wildWells/wildWells'
 import { walkFacing } from '../../lib/walkEye'
-import { PLANT_ASIDE, lookAround, plantDistance, resetWildWellsForTest, useWildWells } from '../useWildWells'
+import { PLANT_ASIDE, PLANT_MARGIN, lookAround, nearestMember, resetWildWellsForTest, useWildWells } from '../useWildWells'
+import { SAILFIN } from '../../lib/ships/shipDef'
 import { setWildClockForTest } from '../wildClock'
 import { wellField } from '../wellHold'
 
@@ -107,7 +108,7 @@ describe('the planted well', () => {
     return [w.bx + BigInt(Math.round(p[0])), w.by + BigInt(Math.round(p[1])), w.bz + BigInt(Math.round(p[2]))]
   }
 
-  it('is the nearest real small well, every element the same, its core about 300 gibsons ahead (a little right) and in sight', () => {
+  it('is the nearest real small well, every element the same, its core just past its reach by two seconds of the Sailfin, a little right of ahead, and in sight', () => {
     walkFacing.forward = { x: 1, y: 0, z: 0 }
     walkFacing.right = { x: 0, y: 0, z: 1 }
     walkFacing.valid = true
@@ -122,11 +123,11 @@ describe('the planted well', () => {
     expect(elements).toEqual(realElements)
     expect(w.tier).toBe(0)
     const [cx, cy, cz] = centre(w)
-    const d = plantDistance(w.reach)
-    expect(d).toBeGreaterThanOrEqual(300)
-    expect(d).toBeGreaterThan(w.reach)
+    expect(w.pair).toBe(false)
+    expect(PLANT_MARGIN).toBe(Math.ceil(2 * SAILFIN.burn))
+    const d = w.reach + PLANT_MARGIN
     const dx = Number(cx - HERE.x), dy = Number(cy - HERE.y), dz = Number(cz - HERE.z)
-    expect(Math.hypot(dx, dy, dz)).toBeCloseTo(d, -1)
+    expect(Math.abs(Math.hypot(dx, dy, dz) - d)).toBeLessThanOrEqual(2)
     expect(Math.abs(dy)).toBeLessThanOrEqual(1)
     expect(dz / dx).toBeCloseTo(PLANT_ASIDE, 2)
     expect(d).toBeLessThan(SIGHT[0])
@@ -155,7 +156,36 @@ describe('the planted well', () => {
     const again = plantedOf()!
     expect(again.id).not.toBe(first.id)
     const c = centre(again)
-    expect(Math.hypot(Number(c[0] - far.x), Number(c[1] - far.y), Number(c[2] - far.z))).toBeCloseTo(plantDistance(again.reach), -1)
+    expect(nearestMember(again, far, T)).toBeGreaterThanOrEqual(again.reach + PLANT_MARGIN)
+    expect(Math.hypot(Number(c[0] - far.x), Number(c[1] - far.y), Number(c[2] - far.z))).toBeLessThan(SIGHT[0])
+  })
+
+  it('a pair: neither member starts you inside its pull, whichever way you face', () => {
+    let pair: WildWell | null = null
+    for (let i = 0; i < 40_000 && !pair; i++) {
+      const w = wellOf(0, (3_000_000n + BigInt(i)) << 12n, 77n << 12n, (4_000_000n + BigInt(i % 23)) << 12n, 0)
+      if (w?.pair) pair = w
+    }
+    expect(pair).not.toBeNull()
+    // Standing at its first member's core: it is the nearest real small well.
+    const p = new Float64Array(6), v = new Float64Array(6)
+    stateAt(pair!, T, p, v)
+    const at = { x: pair!.bx + BigInt(Math.round(p[0])), y: pair!.by + BigInt(Math.round(p[1])), z: pair!.bz + BigInt(Math.round(p[2])) }
+    expect(nearestSmall(at.x, at.y, at.z, 0, T)!.id).toBe(pair!.id)
+    const ways = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
+    for (const [x, y, z] of ways) {
+      resetWildWellsForTest()
+      walkFacing.forward = { x, y, z }
+      walkFacing.right = y === 0 ? { x: -z, y: 0, z: x } : { x: 1, y: 0, z: 0 }
+      walkFacing.valid = true
+      lookAround(at, 0)
+      const w = plantedOf()!
+      expect(w.pair).toBe(true)
+      const near = nearestMember(w, at, T)
+      expect(near).toBeGreaterThanOrEqual(w.reach + PLANT_MARGIN)
+      // Pushed out only as far as needed.
+      expect(near).toBeLessThan(w.reach + PLANT_MARGIN + 3)
+    }
   })
 
   it('without ?wildnear=1 there is none', () => {

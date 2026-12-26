@@ -18,6 +18,7 @@ import { SIGHT, nearestSmall, recentred, regionKey, stateAt, wellsNear, wildKey,
 import { wildNearOn, wildWellsOn } from '../lib/wildWells/switch'
 import { walkFacing } from '../lib/walkEye'
 import { faceWalkToward } from '../lib/walkLook'
+import { SAILFIN } from '../lib/ships/shipDef'
 import type { AppliedWell } from '../lib/gravityWell/wellField'
 import type { Position } from '../lib/space'
 import { useCyberspace } from './useCyberspace'
@@ -56,9 +57,13 @@ export function appliedOf(wells: readonly WildWell[]): AppliedWell[] {
   return out
 }
 
-/** How far ahead the `?wildnear=1` well is planted, gibsons: about 300, and always past its reach, so it starts in view and you start out of its pull. */
-export const PLANT_AHEAD = 300
-export const plantDistance = (reach: number): number => Math.max(PLANT_AHEAD, Math.ceil(reach * 1.25))
+/**
+ * How far past its reach the `?wildnear=1` well's nearest member is planted, gibsons (coordinator's ruling, 2026-12-26:
+ * as close as can be while you start outside every member's pull, by a couple of seconds of the Sailfin at its
+ * afterburner's top speed): 2 s x 36 = 72. Close enough for the core to read as a disc on a phone.
+ */
+export const PLANT_MARGIN_S = 2
+export const PLANT_MARGIN = Math.ceil(PLANT_MARGIN_S * SAILFIN.burn)
 /** How far to the right of straight ahead, as a share of ahead (about 19 degrees). */
 export const PLANT_ASIDE = 0.35
 
@@ -67,7 +72,7 @@ let planted: WildWell | null = null
 
 /**
  * `wells`, and with `?wildnear=1` (lib/wildWells/switch.ts wildNearOn) one more: the nearest real small wild well,
- * every element the same, moved whole so its core is plantDistance ahead of you, a little right of where you face (lib/walkEye.ts
+ * every element the same, moved whole so it stands ahead of you, a little right of where you face, every member PLANT_MARGIN past its reach (lib/walkEye.ts
  * walkFacing; WALK is asked to face it when it opens). Kept while it is within sight of you; planted again ahead of
  * you once it is not (a chain read after the page loads can put you far from where it was planted). It goes into the
  * same list everything else reads: the look, the lens, the pull and the carry are a real one's.
@@ -82,9 +87,19 @@ export function withPlanted(wells: WildWell[], at: Position, plane: Plane): Wild
   // A little to the right of straight ahead, so the cursor box in front of you never stands over it.
   const dir = { x: f.x + PLANT_ASIDE * r.x, y: f.y + PLANT_ASIDE * r.y, z: f.z + PLANT_ASIDE * r.z }
   const dl = Math.hypot(dir.x, dir.y, dir.z) || 1
-  const d = plantDistance(real.reach)
-  const step = (c: number): bigint => BigInt(Math.round((c / dl) * d))
-  planted = recentred(real, at.x + step(dir.x), at.y + step(dir.y), at.z + step(dir.z), t)
+  const want = real.reach + PLANT_MARGIN
+  // Member 0 set down `want` ahead, then moved further out along the same line until every member (a pair's other one
+  // too) is at least `want` from you.
+  let d = want
+  let w = real
+  for (let i = 0; i < 32; i++) {
+    const step = (c: number): bigint => BigInt(Math.round((c / dl) * d))
+    w = recentred(real, at.x + step(dir.x), at.y + step(dir.y), at.z + step(dir.z), t)
+    const short = want - nearestMember(w, at, t)
+    if (short <= 0) break
+    d += short + 1
+  }
+  planted = w
   if (!walkFacing.valid) faceWalkToward({ x: f.x, y: f.y, z: f.z })
   return [...wells, planted]
 }
@@ -94,6 +109,15 @@ function distanceOf(w: WildWell, at: Position, t: number): number {
   const p = new Float64Array(6), v = new Float64Array(6)
   stateAt(w, t, p, v)
   return Math.hypot(Number(w.bx - at.x) + p[0], Number(w.by - at.y) + p[1], Number(w.bz - at.z) + p[2])
+}
+
+/** How far the nearer member's core of a well is from the gibson `at` at time `t`, gibsons (member 0 alone if not a pair). */
+export function nearestMember(w: WildWell, at: Position, t: number): number {
+  const p = new Float64Array(6), v = new Float64Array(6)
+  stateAt(w, t, p, v)
+  const ox = Number(w.bx - at.x), oy = Number(w.by - at.y), oz = Number(w.bz - at.z)
+  const d0 = Math.hypot(ox + p[0], oy + p[1], oz + p[2])
+  return w.pair ? Math.min(d0, Math.hypot(ox + p[3], oy + p[4], oz + p[5])) : d0
 }
 
 /** Look round `at` in `plane` now: the store and the field. */

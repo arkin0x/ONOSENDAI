@@ -19,7 +19,8 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 const BASE = process.argv[2] ?? 'http://localhost:5341'
 const OUT = process.argv[3] ?? 'mossweave-meet-probe'
 mkdirSync(OUT, { recursive: true })
-const SIZES = [{ w: 1440, h: 900, touch: false }, { w: 412, h: 915, touch: true }].filter((s) => !process.env.W || Number(process.env.W) === s.w)
+// W=390 is the phone size the before and after pictures are asked at; with nothing asked, 1440 and 412 as ever.
+const SIZES = [{ w: 1440, h: 900, touch: false }, { w: 412, h: 915, touch: true }, { w: 390, h: 844, touch: true }].filter((s) => (process.env.W ? Number(process.env.W) === s.w : s.w !== 390))
 const LOCAL = /^(https?|wss?):\/\/(localhost|127\.0\.0\.1)(:\d+)?\//
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 let sent = 0
@@ -77,9 +78,26 @@ for (const size of SIZES) {
     return n
   }, blocks)
   // Turn the view as a drag on the scene does, by CSS pixels, and wait for it to settle.
-  const drag = async (dx, dy) => { await page.evaluate(async ([dx, dy]) => (await import('/src/lib/walkLook.ts')).walkLookBy(dx, dy), [dx, dy]); await page.waitForTimeout(1500) }
+  // Waited for by the page's own frames, not by the clock: on a slow runner a second and a half was once not the whole of
+  // the look's eased turn, the key found by trying was W again, and the walker went off the floor (run 51916422825).
+  const drag = async (dx, dy) => {
+    await page.evaluate(async ([dx, dy]) => (await import('/src/lib/walkLook.ts')).walkLookBy(dx, dy), [dx, dy])
+    return page.evaluate(async () => {
+      const cam = window.__camera, f = new cam.position.constructor(), was = new cam.position.constructor()
+      const frame = () => new Promise((r) => requestAnimationFrame(r))
+      let same = 0, frames = 0
+      for (const t0 = performance.now(); (same < 8 || frames < 20) && performance.now() - t0 < 120000; frames++) { await frame(); f.set(0, 0, -1).applyQuaternion(cam.quaternion); same = f.distanceTo(was) < 1e-5 ? same + 1 : 0; was.copy(f) }
+      // And the look in the world's own axes (the view times the camera), with the axes the walk's keys go by: a key
+      // that walks another way than the look says so here.
+      const c = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState(), ax = c.axes(), wl = f.clone().applyQuaternion(c.view)
+      const nm = (a) => `${a.dir > 0 ? '+' : '-'}${a.axis}`
+      return { rested: same >= 8, frames, looks: [f.x, f.y, f.z].map((n) => Math.round(n * 1000) / 1000), inWorld: [wl.x, wl.y, wl.z].map((n) => Math.round(n * 1000) / 1000), axes: `right ${nm(ax.right)} up ${nm(ax.up)} out ${nm(ax.out)}` }
+    })
+  }
   // In degrees, the same turn on every screen: a drag across the whole width is a full turn (lib/walkLook.ts).
-  const look = (right, down) => drag((right * size.w) / 360, (down * size.w) / 360)
+  // A look that never came to rest in the time it had is a setup that failed, and is said so: at 390 once it had ten
+  // frames in thirty seconds, the walk still faced the old way, and the key found for the strafe was W (run 51935376683).
+  const look = async (right, down) => { const l = await drag((right * size.w) / 360, (down * size.w) / 360); console.log(`${s} looked ${right} right, ${down} down: ${JSON.stringify(l)}`); if (!l.rested) check(s, `the look came to rest after turning ${right} right, ${down} down`, false, l); return l }
   const quiet = () => page.evaluate(async () => (await import('/src/store/blueprintUnlock.ts')).useBlueprintUnlock.setState({ queue: [] }))
 
 
@@ -88,6 +106,11 @@ for (const size of SIZES) {
   // A rock floor with a patch of Mossweave in it (x 4 to 8, z 0 to 3), and a tall Mossweave wall along it (z 4), fourteen high.
   for (let z = -4; z <= 6; z++) for (let x = -10; x <= 10; x++) scene.push([x, -1, z, x >= 4 && x <= 8 && z >= 0 && z <= 3 ? 71 : 1])
   for (let y = 0; y <= 13; y++) for (let x = -8; x <= 8; x++) scene.push([x, y, 4, 71])
+  // The click that gives the scene the keys, while the field is still empty: a click on the scene takes the block under
+  // it. Made once the wall stood, at 412 with the look 15 degrees down it took the wall's block at (-1, 3, 4), the walker
+  // went through the hole and off the floor (run 51935236277; shown again by hand, 2026-12-26).
+  await page.locator('canvas').first().click({ position: { x: 5, y: 5 }, force: true }).catch(() => {})
+  await page.waitForTimeout(1500)
   const built = await place(scene)
   check(s, 'the scene was built', built === scene.length, { built, of: scene.length })
   await page.evaluate(async () => { const t = await import('/src/store/useTerrain.ts'); const inv = t.useTerrain.getState().inventory; t.useTerrain.getState().selectSlot(Math.max(0, inv.hotbar.indexOf(1000))) })
@@ -102,10 +125,25 @@ for (const size of SIZES) {
     const w = await import('/src/store/useWalk.ts'), f = w.fallState()
     const d = w.walkDown()
     const up = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState().axes().up
-    return { caught: (await import('/src/store/mossCaught.ts')).useMossCaught.getState().caught, gravity: w.useWalk.getState().gravity, face, at, air: f !== null || w.useWalk.getState().falling, down: `${d.dir > 0 ? '+' : '-'}${d.axis}`, up: `${up.dir > 0 ? '+' : '-'}${up.axis}` }
+    // The walker's own place: its cell and how far it stands from the cell's middle (store/walkFluid.ts). The cell
+    // alone names the same place two ways (cell 1 and 0.268 on, or cell 2 and 0.732 back).
+    const fr = (await import('/src/store/walkFluid.ts')).fluidState().frac
+    return { exact: [at[0] + fr.x, at[1] + fr.y, at[2] + fr.z], caught: (await import('/src/store/mossCaught.ts')).useMossCaught.getState().caught, gravity: w.useWalk.getState().gravity, face, at, air: f !== null || w.useWalk.getState().falling, down: `${d.dir > 0 ? '+' : '-'}${d.axis}`, up: `${up.dir > 0 ? '+' : '-'}${up.axis}` }
   })
   const start = (await state()).at
   const rel = (st) => [st.at[0] - start[0], st.at[1] - start[1], st.at[2] - start[2]]
+  const exact = (st) => st.exact.map((n, i) => Math.round((n - start[i]) * 1000) / 1000)
+  // The wall's blocks that are no longer Mossweave, by where they are from the start: a meeting with a wall that has a
+  // hole in it is no meeting (at 412 once the walker went through one three blocks up, down the far side and off the
+  // floor: run 51935236277). Said at each step of the setup, so the step that made the hole is named.
+  const holes = () => page.evaluate(async (start) => {
+    const t = await import('/src/store/useTerrain.ts'), w = t.terrainSession.world, out = []
+    for (let y = 0; y <= 13; y++) for (let x = -8; x <= 8; x++) if (w.blockCs(start[0] + x, start[1] + y, start[2] + 4) !== 71) out.push([x, y, 4])
+    return out
+  }, start)
+  let holed = ''
+  const whole = async (step) => { const h = JSON.stringify(await holes()); if (h !== holed) console.log(`${s} the wall after ${step}: ${h === '[]' ? 'whole' : 'not Mossweave at ' + h}`); holed = h; return h === '[]' }
+  await whole('the scene was built')
   const walk = async (key, done, most = 90) => { let st = await state(); for (let i = 0; i < most && !done(st); i++) { await page.keyboard.down(key); await page.waitForTimeout(90); await page.keyboard.up(key); await page.waitForTimeout(260); st = await state() } return st }
   const until = async (done, ms = 10000) => { let x = await state(); for (let t = 0; t < ms && !done(x); t += 50) { await page.waitForTimeout(50); x = await state() } return x }
   const landed = async () => { await until((x) => !x.air); await page.waitForTimeout(1200); return state() }
@@ -123,19 +161,24 @@ for (const size of SIZES) {
   const broughtDown = async () => { await until((x) => !x.caught && x.up === '+y', 5000); await until((x) => x.air, 3000); return landed() }
   const walls = (on) => page.evaluate(async (on) => (await import('/src/lib/materials/mossWalls.ts')).setMossWallsForTest(on), on)
   // Which key walks which way is found by trying: the view starts as the page has it, and the jumps across turn it about.
+  // By the walker's exact place, not its cell: the cell alone read 1, 2, 1 for one place a quarter of a block past a
+  // cell's edge, and S, which walked straight back from the look, was taken for the key that walks at the wall (run
+  // 51943554410: the look 1,0,0 and the walk -9.5,0,0 on every frame). Each key's move is said, so a miss names itself.
   const keyTo = async (axis, sign) => {
     for (const key of ['KeyW', 'KeyS', 'KeyA', 'KeyD']) {
       // A press at a time until it has gone a block any way: a key that goes another way is not walked far along it.
-      const p0 = rel(await state())
-      const moved = rel(await walk(key, (x) => rel(x).some((v, i) => Math.abs(v - p0[i]) >= 1), 10))[axis] - p0[axis]
+      const p0 = exact(await state())
+      const p1 = exact(await walk(key, (x) => exact(x).some((v, i) => Math.abs(v - p0[i]) >= 1), 10))
       await still()
-      if (moved * sign >= 1) return key
+      const moved = p1.map((v, i) => Math.round((v - p0[i]) * 1000) / 1000), most = Math.max(...moved.map(Math.abs))
+      console.log(`${s} key ${key} walked ${JSON.stringify(moved)} (asked: ${sign > 0 ? '+' : '-'}${'xyz'[axis]})`)
+      if (moved[axis] * sign >= 0.5 && Math.abs(moved[axis]) === most) return key
     }
     return null
   }
   await page.evaluate(async () => { (await import('/src/store/useWalk.ts')).useWalk.getState().setGravity(true); (await import('/src/store/fluidSwitch.ts')).useFluidWalk.setState({ on: true, paused: false }) })
   await page.waitForTimeout(2500)
-  await page.locator('canvas').first().click({ position: { x: 5, y: 5 }, force: true }).catch(() => {})
+  await whole('gravity and the fluid walk were set')
 
   // Every sound asked for, by name: the real call still runs.
   await page.evaluate(async () => { const m = await import('/src/lib/sfx.ts'); window.__played = []; const real = m.sfx.play; m.sfx.play = (name, ...rest) => { window.__played.push(name); return real(name, ...rest) } })
@@ -161,7 +204,7 @@ for (const size of SIZES) {
   // turns the world at once leaves these as they were), the eye from the walker's point, and the walk.
   await page.evaluate(async () => {
     const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
-    const w = await import('/src/store/useWalk.ts'), fl = await import('/src/store/walkFluid.ts'), m = await import('/src/store/mossCaught.ts')
+    const w = await import('/src/store/useWalk.ts'), fl = await import('/src/store/walkFluid.ts'), m = await import('/src/store/mossCaught.ts'), wh = await import('/src/store/walkHold.ts')
     const eye = await import('/src/lib/walkEye.ts'), mw = await import('/src/lib/materials/mossWalls.ts'), t = await import('/src/store/useTerrain.ts')
     const cam = window.__camera, Q = cam.quaternion.constructor, V3 = cam.position.constructor
     const q = new Q(), f = new V3(), u = new V3(), r = new V3(), left = new Q()
@@ -186,7 +229,56 @@ for (const size of SIZES) {
       // listed for the first meeting, replaced before the second).
       return seen.map((o) => { let q = o; for (; ; q = q.parent) { if (!q.visible) return null; if (!q.parent) break } if (q !== root) return null; p.setFromMatrixPosition(o.matrixWorld).applyMatrix4(inv); return v3(p) })
     }
+    // And how each is turned, as the camera sees it: its own right and up, in the camera's space. A thing that keeps
+    // itself upright in the scene's space (the spawn marker, a beacon) turns in place on the frame the view turns,
+    // where it stands or not: that is a snap on screen too, and where it stands does not show it.
+    const mm = new cam.matrixWorld.constructor(), ax = new V3(), ay = new V3()
+    const turned = () => seen.map((o) => { let q = o; for (; ; q = q.parent) { if (!q.visible) return null; if (!q.parent) break } if (q !== root) return null; mm.multiplyMatrices(inv, o.matrixWorld); ax.setFromMatrixColumn(mm, 0).normalize(); ay.setFromMatrixColumn(mm, 1).normalize(); return [r3(ax.x), r3(ax.y), r3(ax.z), r3(ay.x), r3(ay.y), r3(ay.z)] })
+    // Where the camera is in the terrain's own space (a chunk's mesh, which nothing turns or moves but the walk): how
+    // far the eye went through the world in a frame, whatever the view and the rig say.
+    let ground = null
+    // The room boxes (scene/Rooms.tsx), each where it stands in the terrain's own space, with its side: for the rule
+    // below that tells a box laid about the next room from a jump.
+    const roomsIn = () => { if (!ground?.parent) return null; mm.copy(ground.matrixWorld).invert(); const unit = ground.matrixWorld.getMaxScaleOnAxis() || 1; return seen.map((o) => (o.parent?.name === 'rooms' ? (p.setFromMatrixPosition(o.matrixWorld).applyMatrix4(mm), [r3(p.x), r3(p.y), r3(p.z), r3(Math.max(o.scale.x, o.scale.y, o.scale.z) / unit), ground.id]) : null)) }
+    const inWorld = () => { if (!ground?.parent) { ground = null; root.traverse((o) => { if (!ground && o.isMesh && /^terrain-chunk-/.test(o.name)) ground = o }) } if (!ground) return null; mm.copy(ground.matrixWorld).invert(); p.setFromMatrixPosition(cam.matrixWorld).applyMatrix4(mm); return [r3(p.x), r3(p.y), r3(p.z), `${ground.name.slice(0, 40)}#${ground.id}`] }
     window.__meet = { rows: null, names: () => (seen ?? []).map((o) => { const up = []; for (let q = o; q && up.length < 4; q = q.parent) up.push(`${q.type}${q.name ? ':' + q.name : ''}${q.isInstancedMesh ? '#' + q.count : ''}`); return up.join('<') }) }
+    const peek = Object.assign(document.createElement('canvas'), { width: 16, height: 16 }).getContext('2d', { willReadFrequently: true })
+    // The pictures: read straight after the game's own draw, in the same turn of the page (a frame callback of the
+    // scene's own, after every other: the draw is one of them). Read later, the browser has often emptied the canvas
+    // already (no picture is kept between frames): of eight frames asked for round a catch, three came (2026-12-26).
+    const drew = (c) => {
+      peek.clearRect(0, 0, 16, 16); peek.drawImage(c, 0, 0, 16, 16)
+      const px = peek.getImageData(0, 0, 16, 16).data
+      let solid = 0
+      for (let i = 3; i < px.length; i += 4) if (px[i] > 0) solid++
+      return solid > 128
+    }
+    const afterDraw = () => {
+      const mt = window.__meet, c = document.querySelector('canvas')
+      // The one picture of the meeting: asked again on the next frame if this one was empty.
+      if (mt.want) {
+        if (drew(c)) { mt.want = false; mt.png = c.toDataURL('image/png') }
+        else if (++mt.empty > 600) { mt.want = false; mt.png = 'EMPTY' }
+      }
+      // The frames the wall takes you in, as drawn: the one before, the one the view turns in, and on through the
+      // turn (CATCH_AT frames after it).
+      if (mt.rows && mt.shots) {
+        const seenNow = cs.getState().view
+        const now = () => (drew(c) ? c.toDataURL('image/png') : 'EMPTY')
+        if (mt.shotView === null) mt.shotView = seenNow
+        if (mt.since < 0 && seenNow !== mt.shotView) { mt.since = 0; mt.shots.before = keptDrawn ? kept.canvas.toDataURL('image/png') : 'EMPTY' }
+        if (mt.since >= 0) { if (mt.catchAt.includes(mt.since)) mt.shots['t' + String(mt.since).padStart(2, '0')] = now(); mt.since++ }
+        // The frame before the turn is not known until the turn: every frame until then is kept as a plain copy (quick),
+        // and only the one that turned out to be it is made a picture (slow on the runner's software drawing).
+        else { keptDrawn = drew(c); if (keptDrawn) { if (kept.canvas.width !== c.width || kept.canvas.height !== c.height) { kept.canvas.width = c.width; kept.canvas.height = c.height } kept.clearRect(0, 0, c.width, c.height); kept.drawImage(c, 0, 0) } }
+      }
+    }
+    const kept = document.createElement('canvas').getContext('2d')
+    let keptDrawn = false
+    const rootStore = root.__r3f?.root
+    let drawHooked = false
+    if (rootStore?.getState?.().internal?.subscribe) { rootStore.getState().internal.subscribe({ current: afterDraw }, 100000, rootStore); drawHooked = true }
+    window.__meet.hooked = drawHooked
     let lastView = cs.getState().view
     const frame = () => {
       const rec = window.__meet.rows, view = cs.getState().view
@@ -195,9 +287,12 @@ for (const size of SIZES) {
         f.set(0, 0, -1).applyQuaternion(q); u.set(0, 1, 0).applyQuaternion(q)
         r.copy(cam.position).sub(eye.walkEye).applyQuaternion(view)
         const st = fl.fluidState(), d = w.walkDown(), tl = mw.viewTurnLeft(performance.now(), left)
-        rec.push({ t: r3(performance.now()), turned: view !== lastView, f: v6(f), u: v6(u), drawn: drawn(), eye: v3(r), at: t.offsetOf(t.terrainSession, t.headNow()).map(Number), frac: v3(st.frac), glide: v3(st.glide), v: v3(st.v), held: [...st.held].map(([k, h]) => k + (h.edge ? 'e' : '')).join(' '), down: `${d.dir > 0 ? '+' : '-'}${d.axis}`, caught: m.useMossCaught.getState().caught, left: tl ? r3((2 * Math.acos(Math.min(1, Math.abs(tl.w))) * 180) / Math.PI) : 0, air: w.fallState() !== null })
+        rec.push({ t: r3(performance.now()), turned: view !== lastView, f: v6(f), u: v6(u), drawn: drawn(), turnedTo: turned(), inWorld: inWorld(), rooms: roomsIn(), eye: v3(r), at: t.offsetOf(t.terrainSession, t.headNow()).map(Number), frac: v3(st.frac), glide: v3(st.glide), v: v3(st.v), stopped: [...st.held].map(([k, h]) => k + (h.edge ? 'e' : '')).join(' '), keys: (({ fwd, strafe, vert }) => `${fwd},${strafe},${vert}`)(wh.heldNow()), down: `${d.dir > 0 ? '+' : '-'}${d.axis}`, caught: m.useMossCaught.getState().caught, left: tl ? r3((2 * Math.acos(Math.min(1, Math.abs(tl.w))) * 180) / Math.PI) : 0, air: w.fallState() !== null })
       }
-      if (window.__meet.want) { window.__meet.want = false; window.__meet.png = document.querySelector('canvas').toDataURL('image/png') }
+      // The picture: the game draws no more than it must when nothing moves (scene/frameDriver.tsx), and on a frame it
+      // skipped the browser has already emptied the canvas: read then, the picture was all clear glass (three of
+      // about thirty runs, 2026-12-26). So it is looked at first, small, and asked again on the next frame if empty.
+      if (!drawHooked) afterDraw()
       lastView = view
       requestAnimationFrame(frame)
     }
@@ -207,6 +302,12 @@ for (const size of SIZES) {
   const OPP = { KeyW: 'KeyS', KeyS: 'KeyW', KeyA: 'KeyD', KeyD: 'KeyA' }
   const deg = (a, b) => (Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]))) * 180) / Math.PI
   const FRAME = 1000 / 60
+  // A far thing's turn about the camera is named in the log from here, a little under the limit of 8.
+  const NAMED_FROM = 7
+  // The frames pictured after the one the view turns in (the eye's path round the catch; the turn is 30 frames long).
+  const CATCH_AT = [0, 1, 2, 4, 8, 16, 30]
+  // What stands upright in the scene as one model with no turn of its own: checked for turning in place.
+  const UPRIGHT = /spawn-marker|starred-chunk-beacon/
   // Turn to face the wall (+z), by trying the keys with the switch off: W walks at it.
   const faceTheWall = async () => {
     await walls(false)
@@ -228,15 +329,20 @@ for (const size of SIZES) {
   }
   // One meeting: `key` held for `frames` frames of a sixtieth of a second, every frame read.
   const meet = async (name, key, frames = 60) => {
+    check(s, `${name}: the wall is whole before the meeting`, await whole(`the setup of ${name}`), { holes: holed })
     await walls(true)
     await still()
     // The look comes to rest too (its turn is eased).
     await page.waitForTimeout(2500)
     const before = await state()
-    await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 50))
+    // From the page's own now, with room: between reading it and the pause a slow runner once took more than the 50 ms
+    // there was, and the pause was refused as in the past (run 51916028453). Tried again with more room.
+    for (const room of [400, 2000, 8000]) {
+      try { await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + room)); break } catch (e) { if (room === 8000) throw e; console.log(`${s} ${name}: the clock would not pause with ${room} ms of room, trying with more`) }
+    }
     for (let i = 0; i < 4; i++) await page.clock.runFor(FRAME)
     await played()
-    await page.evaluate(() => { window.__meet.rows = [] })
+    await page.evaluate((catchAt) => { Object.assign(window.__meet, { rows: [], shots: {}, since: -1, prev: null, shotView: null, catchAt }) }, CATCH_AT)
     await page.clock.runFor(FRAME)
     await page.keyboard.down(key)
     for (let i = 0; i < frames; i++) await page.clock.runFor(FRAME)
@@ -247,6 +353,11 @@ for (const size of SIZES) {
       for (let i = 0; i < 10; i++) await page.clock.runFor(FRAME)
     }
     const rows = await page.evaluate(() => { const r = window.__meet.rows; window.__meet.rows = null; return r })
+    const caughtShots = await page.evaluate(() => { const c = window.__meet.shots; window.__meet.shots = null; return c })
+    for (const [tag, png] of Object.entries(caughtShots)) if (png && png !== 'EMPTY') writeFileSync(`${OUT}/${name}-catch-${tag}-${s}.png`, Buffer.from(png.slice(png.indexOf(',') + 1), 'base64'))
+    const caughtDrawn = ['before', 't00', 't01', 't02'].filter((tag) => caughtShots[tag] && caughtShots[tag] !== 'EMPTY')
+    console.log(`${s} ${name}: pictures are read ${(await page.evaluate(() => window.__meet.hooked)) ? 'straight after the draw' : 'on the next frame (the scene gave no hook)'}`)
+    console.log(`${s} ${name}: pictured round the catch: ${Object.entries(caughtShots).map(([tag, png]) => `${tag}${png && png !== 'EMPTY' ? '' : ' (not drawn)'}`).join(', ') || 'none'}`)
     const heard = await played()
     await page.keyboard.up(key)
     await page.clock.resume()
@@ -260,14 +371,34 @@ for (const size of SIZES) {
     let back = 0, step = 0, look = 0, eyeStep = 0, stopped = 0
     const names = await page.evaluate(() => window.__meet.names())
     // On screen, every frame, the frame the view turns in too: the most any far thing of the scene turned about the camera.
+    // Rule (a room box laid about the next room): the boxes drawn are those of the room you last came to rest in, at
+    // three sizes (8, 16 and 32 blocks a side), and they stay there while you walk, fly or fall. When the scene catches
+    // up with you in another room, each box whose room changed is laid about the new one in one frame: it moves by
+    // whole boxes, one wall staying where it was. That is the game as it is on 2.45.0 (92cb68453; flown and dropped
+    // there, 2026-12-26: the 8 box went 8 blocks when the flight ended, and on landing the three went 16, 16 and 32)
+    // and no jump of the view. So, only on a frame the view did not turn, and only for a box of Rooms that went a
+    // whole number of its own sides along each axis of the terrain's own space, it is said and not counted. A room
+    // box that moves any other way, or on the frame of a turn, is counted like anything else.
+    const relaid = []
+    const roomLaidAnew = (i, k) => {
+      const a = rows[i].rooms?.[k], b = rows[i - 1].rooms?.[k]
+      if (!a || !b || rows[i].turned || a[4] !== b[4] || a[3] !== b[3] || !(a[3] > 0)) return false
+      const by = [0, 1, 2].map((n) => (a[n] - b[n]) / a[3])
+      if (!by.some((n) => Math.abs(n) > 0.5) || by.some((n) => Math.abs(n - Math.round(n)) > 0.02)) return false
+      relaid.push(`${names[k]} (side ${a[3]}) at frame ${i}, by ${by.map(Math.round).join(',')} of its sides`)
+      return true
+    }
     const seenStep = rows.map((r, i) => {
       if (i === 0) return 0
       let most = 0
       for (let k = 0; k < r.drawn.length; k++) {
         const a = r.drawn[k], b = rows[i - 1].drawn[k]
-        // The far layers of the nebula are laid again a while after the view turns, not with it (TerrainNebula.tsx):
-        // as on every turn of the view before this one. Left out here, noted for its own fix.
+        // Not the nebula's far layers by where they stand: a layer is laid again about a new middle as you walk, its
+        // puffs moved the other way with it, so its own place steps a cell at a time with nothing seen to move (43
+        // degrees in a frame, ten frames before any turn, 2026-12-26). Their turn with the view has its own test
+        // (src/scene/__tests__/nebulaViewTurn.test.ts).
         if (!a || !b || /terrain-nebula-far/.test(names[k])) continue
+        if (roomLaidAnew(i, k)) continue
         const la = Math.hypot(...a), lb = Math.hypot(...b)
         if (la < 8 || lb < 8) continue
         most = Math.max(most, deg(a.map((n) => n / la), b.map((n) => n / lb)))
@@ -275,10 +406,40 @@ for (const size of SIZES) {
       return most
     })
     const drawnStep = Math.max(...seenStep), drawnAt = seenStep.indexOf(drawnStep)
-    // Named whenever the check below fails, not only when asked: a jump seen once on the runner and not again
+    for (const what of relaid) console.log(`${s} ${name}: a room box was laid about the next room (said, not counted): ${what}`)
+    // And the most any thing turned in place, as the camera sees it, in a frame: by its own right and its own up.
+    const worst = new Map()
+    // Checked for what is one model with no turn of its own, standing upright in the scene (UPRIGHT). The rest is said
+    // and not checked: rooms, the lights and the nebula are laid out anew for the view on the frame it turns, each
+    // point where it was in the world, so their own turn says nothing of what is seen.
+    let turnStep = 0, turnAt = 0, turnThing = ''
+    for (let i = 1; i < rows.length; i++) for (let k = 0; k < rows[i].turnedTo.length; k++) {
+      const a = rows[i].turnedTo[k], b = rows[i - 1].turnedTo[k]
+      if (!a || !b) continue
+      const d = Math.max(deg(a.slice(0, 3), b.slice(0, 3)), deg(a.slice(3), b.slice(3)))
+      if (UPRIGHT.test(names[k]) && d > turnStep) { turnStep = d; turnAt = i; turnThing = names[k] }
+      const short = names[k].replace(/:[0-9a-f]{12,}[0-9a-f:]*/g, '')
+      if (d > (worst.get(short)?.d ?? 0)) worst.set(short, { d, i })
+    }
+    // Every kind of thing that turned in place by more than the camera's own step, worst first: said every time.
+    for (const [what, w] of [...worst.entries()].filter(([, w]) => w.d >= NAMED_FROM).sort((a, b) => b[1].d - a[1].d).slice(0, 12)) console.log(`${s} ${name}: turned in place ${w.d.toFixed(2)} at frame ${w.i}: ${what}${UPRIGHT.test(what) ? ' (checked)' : ' (laid out anew for the view: said, not checked)'}`)
+    // How far the eye went through the world in a frame, in blocks, by the terrain's own mesh.
+    // Rule (the ground changed): a frame measured from another chunk's mesh than the frame before is not a step of
+    // the eye, and is left out. The mesh is known by its own number, not its name: two chunks' names begin alike, and
+    // flying 44 blocks back the first chunk left the scene, the next one stood 32 blocks over, and the eye read as
+    // having gone 31.848 blocks in a frame (local run, 2026-12-26).
+    let worldStep = 0, worldAt = 0
+    for (let i = 1; i < rows.length; i++) {
+      const a = rows[i].inWorld, b = rows[i - 1].inWorld
+      if (!a || !b || a[3] !== b[3]) continue
+      const d = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
+      if (d > worldStep) { worldStep = d; worldAt = i }
+    }
+    const viewTurnedAt = rows.findIndex((r) => r.turned)
+    // Named from a little under the limit (7.77 was seen once too, and said nothing), not only when asked: a jump seen once on the runner and not again
     // (2026-12-26, 1440, strafing, 9.58 at frame 19) had no name to go by. The frame before, the frame and the frame
     // after, each thing with what it is, how far off it stands and how far it turned about the camera.
-    if ((process.env.TRACE || drawnStep >= 8) && drawnAt > 0) {
+    if ((process.env.TRACE || drawnStep >= NAMED_FROM) && drawnAt > 0) {
       for (const i of [drawnAt - 1, drawnAt, drawnAt + 1]) {
         if (i < 1 || i >= rows.length) continue
         const r = rows[i], b4 = rows[i - 1]
@@ -290,7 +451,7 @@ for (const size of SIZES) {
         }
       }
     }
-    const first = rows.findIndex((r) => r.held !== '' || r.turned)
+    const first = rows.findIndex((r) => r.stopped !== '' || r.turned)
     const pos = (r) => [r.at[0] + r.frac[0] + r.glide[0], r.at[1] + r.frac[1] + r.glide[1], r.at[2] + r.frac[2] + r.glide[2]]
     // How fast the walk goes up the wall (the way that was up before it took you), once it has: never back down it.
     let pushedBack = 0
@@ -304,21 +465,25 @@ for (const size of SIZES) {
       const a = pos(rows[i]), b = pos(rows[i - 1])
       if (first >= 0 && i > first && Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 0.02) stopped++
     }
-    const sum = { frames: rows.length, turns: rows.filter((r) => r.turned).length, catches: rows.filter((r, i) => i > 0 && r.caught && !rows[i - 1].caught).length, letGoes: rows.filter((r, i) => i > 0 && !r.caught && rows[i - 1].caught).length, heard, pushedBack, upCameRound: +prog[prog.length - 1].toFixed(1), upWentBack: +back.toFixed(2), upStep: +step.toFixed(2), drawnStep: +drawnStep.toFixed(2), drawnAt, things: rows[0].drawn.length, lookStep: +look.toFixed(2), eyeStep: +eyeStep.toFixed(3), framesStopped: stopped, from: rel(before), to: rel(after), down: after.down, caught: after.caught }
-    if (process.env.TRACE || process.env.TRACE === name) for (const [i, r] of rows.entries()) console.log(`${s} ${name} ${String(i).padStart(2)} ${r.turned ? 'TURN' : '    '} up=${r.u.map((n) => n.toFixed(3)).join(',')} look=${r.f.map((n) => n.toFixed(3)).join(',')} came=${prog[i].toFixed(1)} drawn=${seenStep[i].toFixed(1)} left=${r.left} eye=${r.eye.join(',')} at=${r.at.map((n, k) => n - start[k]).join(',')} frac=${r.frac.join(',')} glide=${r.glide.join(',')} v=${r.v.join(',')} held=[${r.held}] down=${r.down} ${r.caught ? 'CAUGHT' : 'free'}${r.air ? ' air' : ''}`)
+    const sum = { frames: rows.length, turns: rows.filter((r) => r.turned).length, catches: rows.filter((r, i) => i > 0 && r.caught && !rows[i - 1].caught).length, letGoes: rows.filter((r, i) => i > 0 && !r.caught && rows[i - 1].caught).length, heard, pushedBack, upCameRound: +prog[prog.length - 1].toFixed(1), upWentBack: +back.toFixed(2), upStep: +step.toFixed(2), drawnStep: +drawnStep.toFixed(2), drawnAt, turnStep: +turnStep.toFixed(2), turnAt, turnThing: turnThing.slice(0, 60), worldStep: +worldStep.toFixed(3), worldAt, viewTurnedAt, things: rows[0].drawn.length, lookStep: +look.toFixed(2), eyeStep: +eyeStep.toFixed(3), framesStopped: stopped, from: rel(before), to: rel(after), down: after.down, caught: after.caught }
+    if (process.env.TRACE || process.env.TRACE === name) for (const [i, r] of rows.entries()) console.log(`${s} ${name} ${String(i).padStart(2)} ${r.turned ? 'TURN' : '    '} up=${r.u.map((n) => n.toFixed(3)).join(',')} look=${r.f.map((n) => n.toFixed(3)).join(',')} came=${prog[i].toFixed(1)} drawn=${seenStep[i].toFixed(1)} left=${r.left} eye=${r.eye.join(',')} at=${r.at.map((n, k) => n - start[k]).join(',')} frac=${r.frac.join(',')} glide=${r.glide.join(',')} v=${r.v.join(',')} keys=[${r.keys}] stopped=[${r.stopped}] world=${r.inWorld ? r.inWorld.slice(0, 3).join(',') : '-'} down=${r.down} ${r.caught ? 'CAUGHT' : 'free'}${r.air ? ' air' : ''}`)
     console.log(`${s} ${name}: ${JSON.stringify(sum)}`)
     // The picture once the clock runs again (a stopped clock draws no frame to take one of); a picture that will not come is said, and is no check.
     // The picture: the scene's own canvas, read by the recorder straight after a frame is drawn (the page's
     // screenshot waits on frames the installed clock holds, and never comes).
-    await page.evaluate(() => { window.__meet.png = null; window.__meet.want = true })
+    await page.evaluate(() => { window.__meet.png = null; window.__meet.empty = 0; window.__meet.want = true })
     let png = null
     for (let t = 0; t < 30000 && !png; t += 250) { await page.waitForTimeout(250); png = await page.evaluate(() => window.__meet.png) }
-    if (png) { writeFileSync(`${OUT}/${name}-${s}.png`, Buffer.from(png.slice(png.indexOf(',') + 1), 'base64')); console.log(`${s} ${name}`) }
-    check(s, `${name}: its picture was taken`, !!png)
+    const empty = png === 'EMPTY'
+    if (png && !empty) { writeFileSync(`${OUT}/${name}-${s}.png`, Buffer.from(png.slice(png.indexOf(',') + 1), 'base64')); console.log(`${s} ${name}`) }
+    check(s, `${name}: its picture was taken, of a frame the game drew (not an emptied canvas)`, !!png && !empty, { taken: !!png, empty })
+    check(s, `${name}: the frames round the catch were pictured: the one before, the one the view turns in and the two after`, caughtDrawn.length === 4, { drawn: caughtDrawn })
     check(s, `${name}: the wall takes you once and never lets go on the way: one turn of the view, one catch, no let-go heard`, after.caught && after.down === '+z' && sum.turns === 1 && sum.catches <= 1 && sum.letGoes === 0 && !heard.includes('mossLetGo') && heard.filter((n) => n === 'mossCatch').length <= 1, sum)
     check(s, `${name}: on the wall the walk is never pushed back down it`, sum.pushedBack === 0, sum)
     check(s, `${name}: the camera's up comes round a quarter turn one way only, with no step back and no jump`, sum.upCameRound > 88 && sum.upCameRound < 92 && sum.upWentBack < 0.5 && sum.upStep < 8 && sum.lookStep < 8, sum)
     check(s, `${name}: nothing far off jumps on screen in any frame, the frame the wall takes you too`, sum.things > 0 && sum.drawnStep < 8, sum)
+    check(s, `${name}: nothing turns in place on screen in any frame: what keeps itself upright comes round with the view`, sum.turnStep < 8 && names.some((n) => UPRIGHT.test(n)), sum)
+    check(s, `${name}: the eye does not jump through the world in any frame`, sum.worldStep < 0.35, sum)
     check(s, `${name}: the eye does not jump from the walker's point`, sum.eyeStep < 0.35, sum)
     check(s, `${name}: the walk is not stopped dead on the way`, sum.framesStopped <= 2, sum)
     // Let go and come down, for the next.
@@ -332,15 +497,20 @@ for (const size of SIZES) {
     // Looking a little down, at the wall's foot, as a player walking at a wall does.
     // WAY=face or WAY=strafe: one meeting alone (a slow machine does not get through both in the runner's time).
     if (process.env.WAY !== 'strafe') {
+      await whole(`standing before the wall on the ${floor} floor`)
       await look(0, 25)
       await meet(`${floor}-floor-face-first`, 'KeyW')
+      // WAY=face: the meeting is the whole run. Looking level again and standing again are for the strafe after it, and
+      // on the runner they ran past its time with every check of the meeting already good (run 51943563986).
+      if (process.env.WAY === 'face') continue
       await look(0, -25)
       await stand(x)
     }
-    if (process.env.WAY === 'face') continue
     // Side on to the wall: a quarter turn of the look, and the key that strafes at the wall is found by trying.
+    await whole(`the face-first meeting on the ${floor} floor and standing again`)
     await look(90, 0)
-    const side = await keyTo(2, 1)
+    let side = await keyTo(2, 1)
+    if (side !== 'KeyA' && side !== 'KeyD') { console.log(`${s} ${floor} floor: the key found for the strafe was ${side}: tried again`); if (side) { await walk(OPP[side], (st) => rel(st)[2] <= 1, 20); await still() } side = await keyTo(2, 1) }
     if (side) { await walk(OPP[side], (st) => rel(st)[2] <= 1, 20); await still() }
     check(s, `${floor} floor: stood side on to the wall`, side === 'KeyA' || side === 'KeyD', { side, at: rel(await state()) })
     if (side && !process.env.FACE_ONLY) await meet(`${floor}-floor-strafing`, side)

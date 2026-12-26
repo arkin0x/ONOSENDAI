@@ -22,6 +22,7 @@ import { Group, Quaternion, Vector3, type Object3D } from 'three'
 import { WORLD_FONT } from '../lib/font'
 import { CREDIT_FADE, LABEL_GAP_PX, MARK_RECEDE_FLOOR, NAME_FADE, fadeShare, labelLiftPx, projScaleOf, recedeShare, shapeTopPx, type LabelShape } from '../lib/markerSize'
 import { bearingDepth } from '../lib/bearing'
+import { turnedOffset } from './viewTurnUpright'
 import { headlampUniforms } from './headlamp'
 import { readGuards, setCoverWatch } from '../hooks/useCover'
 import { LABEL_HUD_AIR, LABEL_HUD_BACK_AIR, easeShare, farFromHud, meetsHud } from '../lib/labelClear'
@@ -295,7 +296,10 @@ export function WorldLabel({
 
     const anchor = follow ? follow() : at
     if (anchor) {
-      g.position.set(anchor[0] + offset[0], anchor[1] + offset[1], anchor[2] + offset[2])
+      // Its place by its mark comes round with the view (viewTurnUpright.ts): a drop under the mark is under it for
+      // the view as it now is, which on the frame the view turns would swing the label a quarter round its mark.
+      const off = turnedOffset(offset, performance.now(), scratch)
+      g.position.set(anchor[0] + off.x, anchor[1] + off.y, anchor[2] + off.z)
     }
 
     const cam = state.camera as unknown as { fov?: number; position: Vector3 }

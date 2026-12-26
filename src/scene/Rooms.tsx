@@ -277,7 +277,7 @@ interface Props {
  * multiples of the cell step, so the division is exact and offsets land on whole
  * cells.
  */
-function latticeOffsets(
+export function latticeOffsets(
   here: bigint, origin: bigint, scaleExp: number, height: number, span: number,
 ): number[] {
   const step = stepFor(scaleExp)
@@ -304,7 +304,7 @@ function latticeOffsets(
  * Each line runs only between the first and last plane of its own axis, so the
  * whole thing is a closed block of cells rather than an infinite grid.
  */
-function gridGeometry(
+export function gridGeometry(
   right: number[], up: number[], out: number[], axes: ViewAxes,
 ): BufferGeometry {
   const v: number[] = []

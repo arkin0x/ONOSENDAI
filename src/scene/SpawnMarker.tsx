@@ -21,6 +21,7 @@
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useGLTF } from '@react-three/drei'
 import { useFrame } from '@react-three/fiber'
+import { holdUpright } from './viewTurnUpright'
 import { coordToXyz, hexToCoord, type Plane } from 'cyberspace-core'
 import { Vector2, Vector3, type Group, type Material, type Mesh, type MeshStandardMaterial } from 'three'
 import { GRID_RADIUS, placeCentre, type Position, type ViewAxes } from '../lib/space'
@@ -163,6 +164,8 @@ function Model({ pubkey, axes }: Props): JSX.Element | null {
       const [from, to] = markerFade(eye.current)
       fade.value.set(from * scale, to * scale)
     }
+    // Upright in the scene's space, so it comes round with the view and does not turn in place (viewTurnUpright.ts).
+    holdUpright(g, performance.now())
     g.getWorldPosition(centre)
     // Within the ramp's end of the nearest its shells can be (they reach MARKER_REACH_RADII from the centre).
     const near = camera.position.distanceTo(centre) < (MARKER_FADE_TO_RADII + MARKER_REACH_RADII) * scale

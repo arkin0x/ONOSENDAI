@@ -66,9 +66,10 @@ import { clearWalkLook, lookRadPerPx, takeWalkFace, takeWalkLook, takeWalkLookRa
 import { readClock } from '../lib/worldClock'
 import { tickWalkClock } from '../lib/stallDt'
 import { tickFall, tickRide, useWalk, walkDown } from '../store/useWalk'
-import { groundFluid, stepFloor, tickFluid } from '../store/walkFluid'
+import { fluidMotion, groundFluid, stepFloor, tickFluid } from '../store/walkFluid'
+import { viewTurnShare } from '../lib/materials/mossWalls'
 import { rollCamera, walkerUp, unrollCamera, wellTurn, wellUp } from './wellRoll'
-import { steerCamera, turnCamera, unturnCamera } from './mossTurn'
+import { forgetEye, shiftWithScene, steerCamera, turnCamera, unturnCamera } from './mossTurn'
 import { GravityWells } from './GravityWells'
 import { footstepFrame } from '../store/footsteps'
 import { STEP_UP_MAX } from '../store/walkStep'
@@ -721,6 +722,9 @@ function LensShift(): null {
 const WALK_EYE = 0.001
 /** Scratch for the eye's line of sight, so the frame loop allocates nothing. */
 const walkDir = new Vector3()
+/** How far the walk goes in this frame, in the scene's space, while the view comes round (mossTurn.ts turnCamera). */
+const walkedNow = new Vector3()
+const viewBack = new Quaternion()
 /**
  * Where a fall's up (lib/walkEye.ts walkFallUp: cyberspace +Y unless the view
  * is turned) points in the render frame of a view: worked out once per view
@@ -1406,13 +1410,10 @@ export function Rig(): JSX.Element {
         glideLeft.current = 0
         smooth.current.set(tx, ty, tz)
         c.object.position.copy(smooth.current).add(keptOffset())
+        forgetEye()
       } else if (shift[0] !== 0 || shift[1] !== 0 || shift[2] !== 0) {
-        c.object.position.x += shift[0]
-        c.object.position.y += shift[1]
-        c.object.position.z += shift[2]
-        smooth.current.x += shift[0]
-        smooth.current.y += shift[1]
-        smooth.current.z += shift[2]
+        // The camera and the walker's point, and where the eye was drawn, for a turn of the view begun this frame (mossTurn.ts).
+        shiftWithScene(c.object, smooth.current, shift[0], shift[1], shift[2])
       }
     }
 
@@ -1426,6 +1427,7 @@ export function Rig(): JSX.Element {
       glideLeft.current = 0
       smooth.current.set(tx, ty, tz)
       c.object.position.copy(smooth.current).add(keptOffset())
+      forgetEye()
     }
 
     // The camera's offset from its orbit (a pan, a fly not yet landed, or the
@@ -1822,7 +1824,14 @@ export function Rig(): JSX.Element {
     // Under gravity wells the camera follows the walker's up (DECK-0010 §8.12.7), turned about its point: display only.
     rollCamera(state.camera, smooth.current, s.axes(), walkBody, s.walking ? walkLook.current : null)
     // The view coming round onto a Mossweave face, or back (mossTurn.ts): display only, undone before the next frame.
-    turnCamera(state.camera, smooth.current, performance.now())
+    const turnNow = performance.now()
+    let walked: Vector3 | undefined
+    if (s.walking && viewTurnShare(turnNow) > 0) {
+      // The walk's own speed is by cyberspace axis, in steps a second: a place r in the scene is view * r in those axes.
+      const v = fluidMotion().velocity
+      walked = walkedNow.set(v.x, v.y, v.z).multiplyScalar(dt).applyQuaternion(viewBack.copy(s.view).invert())
+    }
+    turnCamera(state.camera, smooth.current, turnNow, s.view, walked)
     // VIEW behind you, last of all (followCam.ts): a picture of the frame above, nothing more.
     const b = behind.current
     const ship = useShip.getState().seated

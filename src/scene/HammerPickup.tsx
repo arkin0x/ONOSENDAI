@@ -69,13 +69,14 @@ export const landS = (rest: number): number => (UP + Math.sqrt(UP * UP - 4 * FAL
  * bounce on the ground; hovering, it bobs a little and turns slowly). The turn eases to its end, so it settles with no
  * snap.
  */
-export function tumble(e: number, rest: number = REST_ON_GROUND, yaw = 0.4, ground = rest > -0.5): { y: number; drift: number; rx: number; ry: number; rz: number } {
+export function tumble(e: number, rest: number = REST_ON_GROUND, yaw = 0.4, ground = rest > -0.5, sink = false): { y: number; drift: number; rx: number; ry: number; rz: number } {
   const u = Math.max(0, e) / 1000
   const land = landS(rest)
   const p = clamp01(u / land)
   const ease = 1 - (1 - p) ** 2
   let y: number
-  if (u < land) y = UP * u - FALL * u * u
+  // Sinking (from a cell above your eye): no pop, it eases down to its rest as it eases aside, so it only ever goes farther from you.
+  if (u < land) y = sink ? rest * ease : UP * u - FALL * u * u
   else if (ground) y = rest + (u < land + BOUNCE_S ? BOUNCE * Math.sin((Math.PI * (u - land)) / BOUNCE_S) : 0)
   else y = rest + 0.03 * Math.sin((u - land) * 2.2) * clamp01((u - land) / 0.5)
   const after = Math.max(0, u - land)
@@ -103,20 +104,27 @@ export function awayOf(at: readonly [number, number, number], body: { x: number;
 }
 
 /**
- * Where it rests, kept from coming nearer your eye than it fell out: from a cell above your eye (a block taken over
- * your head) a full fall would bring it down at your face, so it stops as low as it can while its distance from your
- * eye, `drift` aside along `away`, is no less than at the start; there it hovers. `rest` is restOf's; `at` the
- * cell's middle; `eye` your eye; all in the field's cells. With the rest it comes to, and whether that is lying on
- * the ground (restOf's on-ground rest, untouched).
+ * Where it rests, kept from coming nearer your eye than it fell out. From a cell above your eye (a block taken over
+ * your head) a pop and a full fall would bring it back down toward your face, so it sinks instead (tumble's `sink`):
+ * no pop, easing down and aside together, to a rest no lower than keeps its distance from your eye growing all the way
+ * (the distance squared along the ease is a parabola that opens upward, so growing at the start it grows throughout)
+ * and ends a little farther than it began; there it hovers unless that is restOf's on-ground rest. `rest` is restOf's;
+ * `at` the cell's middle; `eye` your eye; all in the field's cells. With the rest it comes to, whether that is lying
+ * on the ground, and whether it sinks.
  */
-export function restFromEye(rest: number, at: readonly [number, number, number], eye: { x: number; y: number; z: number }, away: { x: number; z: number }, drift: number = DRIFT): { rest: number; ground: boolean } {
+export function restFromEye(rest: number, at: readonly [number, number, number], eye: { x: number; y: number; z: number }, away: { x: number; z: number }, drift: number = DRIFT): { rest: number; ground: boolean; sink: boolean } {
   const hx = at[0] - eye.x, hz = at[2] - eye.z, v = at[1] - eye.y
-  const start = hx * hx + hz * hz + v * v
+  if (v <= 0) return { rest, ground: rest > -0.5, sink: false }
+  // Growing at the start: d/ds of |h + a*drift*s|^2 + (v + rest*s)^2 at s = 0, (a.h)*drift + rest*v, is no less than 0 (with a margin).
+  const along = away.x * hx + away.z * hz
+  const growing = Math.min(0, ((along - 0.05) * drift) / v)
+  // A little farther at the end than at the start.
+  const start = (Math.hypot(hx, hz, v) + 0.06) ** 2
   const ex = hx + away.x * drift, ez = hz + away.z * drift
   const room = start - (ex * ex + ez * ez)
-  if (v <= 0 || room <= 0) return { rest, ground: rest > -0.5 }
-  const low = Math.min(0, Math.sqrt(room) - v)
-  return low > rest ? { rest: low, ground: false } : { rest, ground: rest > -0.5 }
+  const farther = room <= 0 ? rest : Math.min(0, Math.sqrt(room) - v)
+  const low = Math.max(rest, growing, farther)
+  return { rest: low, ground: low === rest && rest > -0.5, sink: true }
 }
 
 /** Where it rests below its cell (the middle of a cell at `at`): on the block below, or with none, hovering just under. */
@@ -130,7 +138,7 @@ export function HammerPickup({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const frame = useRef<Group>(null)
   const item = useRef<Group>(null)
   const m = useMemo(() => new Matrix4(), [])
-  const sim = useMemo(() => ({ body: { x: 0, y: 0, z: 0 }, flyAt: null as number | null, from: new Vector3(), at: new Vector3(), cam: new Vector3(), ahead: new Vector3(), inv: new Matrix4(), lastCheck: 0, toward: null as Vector3 | null, rest: REST_ON_GROUND, ground: true, yaw: 0.4 }), [])
+  const sim = useMemo(() => ({ body: { x: 0, y: 0, z: 0 }, flyAt: null as number | null, from: new Vector3(), at: new Vector3(), cam: new Vector3(), ahead: new Vector3(), inv: new Matrix4(), lastCheck: 0, toward: null as Vector3 | null, rest: REST_ON_GROUND, ground: true, sink: false, yaw: 0.4 }), [])
   useEffect(() => {
     if (!drop || shard) return
     let live = true
@@ -184,8 +192,9 @@ export function HammerPickup({ axes }: { axes: ViewAxes }): JSX.Element | null {
       const r = restFromEye(restOf(s, drop.at), drop.at, sim.cam, w)
       sim.rest = r.rest
       sim.ground = r.ground
+      sim.sink = r.sink
     }
-    const k = tumble(e, sim.rest, sim.yaw, sim.ground)
+    const k = tumble(e, sim.rest, sim.yaw, sim.ground, sim.sink)
     sim.at.set(drop.at[0] + sim.toward.x * k.drift, drop.at[1] + k.y, drop.at[2] + sim.toward.z * k.drift)
     g.rotation.set(k.rx, k.ry, k.rz)
     g.scale.setScalar(SCALE)

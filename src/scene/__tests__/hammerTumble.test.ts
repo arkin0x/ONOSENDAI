@@ -74,9 +74,16 @@ describe('the fall out of the block', () => {
       const w = awayOf(at, eye)
       for (const rest0 of [REST_ON_GROUND, REST_HOVERING]) {
         const r = restFromEye(rest0, at, eye, w)
-        const far = (e: number) => { const k = tumble(e, r.rest, w.yaw, r.ground); return Math.hypot(at[0] + w.x * k.drift - eye.x, at[1] + k.y - eye.y, at[2] + w.z * k.drift - eye.z) }
+        const far = (e: number) => { const k = tumble(e, r.rest, w.yaw, r.ground, r.sink); return Math.hypot(at[0] + w.x * k.drift - eye.x, at[1] + k.y - eye.y, at[2] + w.z * k.drift - eye.z) }
         const start = far(0)
         for (let e = 0; e <= 3000; e += 20) expect(far(e)).toBeGreaterThanOrEqual(start - 0.035)
+        // The pictures' check (scripts/tutorial-walk-shots.mjs): no nearer at 250 and 420 ms than at 120.
+        expect(far(250)).toBeGreaterThanOrEqual(far(120) - 0.01)
+        expect(far(420)).toBeGreaterThanOrEqual(far(120) - 0.01)
+        // From a cell above your eye it sinks, with no pop: farther every moment of its fall, and farther at rest than it began.
+        expect(r.sink).toBe(at[1] > eye.y)
+        if (r.sink) for (let e = 10; e <= 700; e += 10) expect(far(e)).toBeGreaterThanOrEqual(far(e - 10))
+        expect(far(1300)).toBeGreaterThan(far(0))
       }
     }
   })
@@ -88,8 +95,8 @@ describe('the fall out of the block', () => {
   })
 
   it('never jumps: every value moves a little from one ms to the next', () => {
-    for (const rest of [REST_ON_GROUND, REST_HOVERING]) for (let e = 0; e < 4000; e++) {
-      const a = tumble(e, rest), b = tumble(e + 1, rest)
+    for (const rest of [REST_ON_GROUND, REST_HOVERING, -0.2]) for (const sink of [false, true]) for (let e = 0; e < 4000; e++) {
+      const a = tumble(e, rest, 0.4, rest > -0.5, sink), b = tumble(e + 1, rest, 0.4, rest > -0.5, sink)
       expect(Math.abs(b.y - a.y)).toBeLessThan(0.01)
       expect(Math.abs(b.drift - a.drift)).toBeLessThan(0.01)
       expect(Math.abs(b.rx - a.rx)).toBeLessThan(0.05)

@@ -53,6 +53,14 @@ describe('the camera the walk goes by while the view comes round', () => {
     expect(steerCamera(1116).own).not.toBeNull()
   })
 
+  it('a second turn begun between frames (a tap on CAUGHT), the camera still held back for the first: wait, that camera is the old view\'s', () => {
+    beginViewTurn(from, to, 1000)
+    turnCamera(camera, pivot, 1016)
+    expect(steerCamera(1016).own).not.toBeNull()
+    beginViewTurn(to, from, 1020)
+    expect(steerCamera(1020)).toEqual({ own: null, wait: true })
+  })
+
   it('the turn over: the camera on screen again', () => {
     beginViewTurn(from, to, 1000)
     turnCamera(camera, pivot, 1016)

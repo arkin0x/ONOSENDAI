@@ -970,6 +970,8 @@ describe('corners and edges (walls and ceilings on)', () => {
     expect([caught(), up(), h.down]).toEqual([true, [-1, 0, 0], { axis: 'x', dir: 1 }])
     // Nothing let go and nothing took you anew: no sound for it.
     expect(h.played).toEqual([])
+    // No stop at the corner: the speed you came with carries on up the wall, the way that was up.
+    expect(h.carried).toEqual([[{ axis: 'x', dir: 1 }, { axis: 'y', dir: 1 }]])
     // It is a wall that has you now: let go, you come upright.
     h.held.clear()
     expect(mossLetGo()).toBe(true)
@@ -994,6 +996,7 @@ describe('corners and edges (walls and ceilings on)', () => {
     onWall()
     push('z+')
     mossCaughtFrame()
+    h.carried.length = 0
     expect([caught(), up(), h.down]).toEqual([true, [0, 0, -1], { axis: 'z', dir: 1 }])
     expect(h.played).toEqual([])
   })
@@ -1004,6 +1007,8 @@ describe('corners and edges (walls and ceilings on)', () => {
     push('y-')
     mossCaughtFrame()
     expect([caught(), up(), h.down]).toEqual([true, [0, 1, 0], { axis: 'y', dir: -1 }])
+    // No stop at the corner: the speed you came down the wall with carries on out along the floor, the way that was up on the wall.
+    expect(h.carried.at(-1)).toEqual([{ axis: 'y', dir: -1 }, { axis: 'x', dir: -1 }])
     h.held.clear()
     // Ordinary ground: a step off its edge is the walk's own, and off the Mossweave it lets go with no turn of the view.
     expect(ask([3, 10, 6], false)).toBe('go')

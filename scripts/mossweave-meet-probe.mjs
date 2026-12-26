@@ -179,7 +179,7 @@ for (const size of SIZES) {
       inv.copy(cam.matrixWorld).invert()
       return seen.map((o) => { p.set(10, 7, 3).applyMatrix4(o.matrixWorld).applyMatrix4(inv); return v3(p) })
     }
-    window.__meet = { rows: null }
+    window.__meet = { rows: null, names: () => (seen ?? []).map((o) => { const up = []; for (let q = o; q && up.length < 4; q = q.parent) up.push(`${q.type}${q.name ? ':' + q.name : ''}${q.isInstancedMesh ? '#' + q.count : ''}`); return up.join('<') }) }
     let lastView = cs.getState().view
     const frame = () => {
       const rec = window.__meet.rows, view = cs.getState().view
@@ -233,6 +233,7 @@ for (const size of SIZES) {
     await page.keyboard.down(key)
     for (let i = 0; i < frames; i++) await page.clock.runFor(FRAME)
     const rows = await page.evaluate(() => { const r = window.__meet.rows; window.__meet.rows = null; return r })
+    const names = await page.evaluate(() => window.__meet.names())
     const heard = await played()
     await page.keyboard.up(key)
     await page.clock.resume()
@@ -256,6 +257,13 @@ for (const size of SIZES) {
       return most
     })
     const drawnStep = Math.max(...seenStep), drawnAt = seenStep.indexOf(drawnStep)
+    if (process.env.TRACE && drawnAt > 0) {
+      const r = rows[drawnAt], b4 = rows[drawnAt - 1]
+      for (let k = 0; k < r.drawn.length; k++) {
+        const a = r.drawn[k], b = b4.drawn[k], la = Math.hypot(...a), lb = Math.hypot(...b)
+        console.log(`${s} ${name} frame ${drawnAt} thing ${k} ${names[k]}: ${la < 8 || lb < 8 ? 'near' : deg(a.map((n) => n / la), b.map((n) => n / lb)).toFixed(1)} was ${b.join(',')} is ${a.join(',')}`)
+      }
+    }
     const first = rows.findIndex((r) => r.held !== '' || r.turned)
     const pos = (r) => [r.at[0] + r.frac[0] + r.glide[0], r.at[1] + r.frac[1] + r.glide[1], r.at[2] + r.frac[2] + r.glide[2]]
     // How fast the walk goes up the wall (the way that was up before it took you), once it has: never back down it.

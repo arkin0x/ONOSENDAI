@@ -13,7 +13,8 @@
  * | wall | a rock floor, and a wall ahead that is rock in front of you and Mossweave from the next column on, the side you drift to | the wall has you while the block in front of your body is rock |
  * | floor | a rock floor that is Mossweave from the next column on, the side you drift to | Mossweave is underfoot (the slow walk, the ring, the soft footfall) or has you while the block under your body is rock |
  *
- * The wall walk also asks that the wall does take you once your body is in front of its Mossweave. Each line of the
+ * The wall walk also asks that the wall does take you, on the very frame your body comes in front of its Mossweave,
+ * and says how long that was after reaching the wall, by the walk's own clock. Each line of the
  * log gives the gibson, the smooth position, the block your body is at, and what was read.
  * At 412x915 and 1440x900, in LOCAL with a throwaway key; every socket is answered here and every other host blocked,
  * so nothing reaches a relay.
@@ -132,7 +133,7 @@ for (const size of SIZES) for (const walk of WALKS) {
   // Every frame of the walk, written down in the page: the gibson, the smooth position, what Mossweave read.
   await page.evaluate(async ([M, dir]) => {
     const t = await import('/src/store/useTerrain.ts'), fl = await import('/src/store/walkFluid.ts'), mc = await import('/src/store/mossCaught.ts')
-    const ms = await import('/src/lib/materials/mossSteps.ts'), w = await import('/src/store/useWalk.ts'), cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
+    const ms = await import('/src/lib/materials/mossSteps.ts'), w = await import('/src/store/useWalk.ts'), clock = await import('/src/lib/stallDt.ts'), cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
     const log = []
     const start = t.offsetOf(t.terrainSession, t.headNow())
     window.__probe = { log, start, on: true, zoom: cs.getState().scaleExp }
@@ -144,7 +145,7 @@ for (const size of SIZES) for (const walk of WALKS) {
       const blk = (p) => t.terrainSession.world.blockCs(p[0], p[1], p[2])
       const held = []
       for (const [k, h] of st.held) if (!h.edge) held.push(k)
-      log.push({ t: performance.now(), cell: c.slice(), frac, body, caught: mc.useMossCaught.getState().caught, moss: ms.mossUnderfoot(), down: `${d.dir > 0 ? '+' : '-'}${d.axis}`, held, air: w.fallState() !== null, anchored: st.anchor !== null, under: [blk([c[0], c[1] - 1, c[2]]), blk([body[0], body[1] - 1, body[2]])], ahead: [blk(c.map((v, i) => (i === M ? v + dir : v))), blk(body.map((v, i) => (i === M ? v + dir : v)))] })
+      log.push({ t: performance.now(), wt: clock.walkNow(), cell: c.slice(), frac, body, caught: mc.useMossCaught.getState().caught, moss: ms.mossUnderfoot(), down: `${d.dir > 0 ? '+' : '-'}${d.axis}`, held, air: w.fallState() !== null, anchored: st.anchor !== null, under: [blk([c[0], c[1] - 1, c[2]]), blk([body[0], body[1] - 1, body[2]])], ahead: [blk(c.map((v, i) => (i === M ? v + dir : v))), blk(body.map((v, i) => (i === M ? v + dir : v)))] })
       requestAnimationFrame(tick)
     }
     requestAnimationFrame(tick)
@@ -188,6 +189,10 @@ for (const size of SIZES) for (const walk of WALKS) {
       const first = log.findIndex((x, n) => n <= i && x.held.includes(key) && x.ahead[1] === 71)
       const rock = log.filter((x, n) => n < i && x.held.includes(key) && x.ahead[1] !== 71)
       check(s, 'it takes you the frame your body comes in front of the Mossweave, not later', first === i, { framesLate: first >= 0 ? i - first : null, msLate: first >= 0 ? Math.round(l.t - log[first].t) : null })
+      // From reaching the wall to being taken, by the walk's own clock (a stalled frame is not time passing there) and by
+      // how far the body slid along the wall meanwhile: the wait is the body coming in front of the Mossweave, nothing else.
+      const reach = log.findIndex((x, n) => n <= i && x.held.includes(key))
+      if (reach >= 0) console.log(`${s} reached the wall on frame ${reach}, taken on frame ${i}: ${Math.round(l.wt - log[reach].wt)} ms of the walk's clock (${Math.round(l.t - log[reach].t)} ms on this machine), the body ${Math.round(Math.abs(l.frac[S] - log[reach].frac[S]) * 1000) / 1000} of a block further along the wall; the offset to the side was ${Math.round(log[reach].frac[S] * sd * 1000) / 1000} on reaching it and ${Math.round(l.frac[S] * sd * 1000) / 1000} when taken`)
       console.log(`${s} held at the wall in front of rock for ${rock.length} frames${rock.length ? ` (${Math.round(log[i].t - rock[0].t)} ms before it took you)` : ''}; held with Mossweave in front of the body for ${first >= 0 ? Math.round(l.t - log[first].t) : 0} ms before it took you`)
     }
   } else {

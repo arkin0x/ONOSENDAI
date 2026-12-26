@@ -38,7 +38,18 @@ describe('the cell a body stands in', () => {
     expect(bodyCellOf([3, 10, 5], { x: -0.6, y: 0, z: -0.7 }, 1, open)).toEqual([2, 10, 4])
   })
 
+  it('exactly half a block out is still the gibson\'s, the same either way; a hair past it is the next', () => {
+    expect(bodyCellOf([3, 10, 5], { x: 0.5, y: 0, z: -0.5 }, 1, open)).toEqual([3, 10, 5])
+    expect(bodyCellOf([3, 10, 5], { x: -0.5, y: 0, z: 0.5 }, 1, open)).toEqual([3, 10, 5])
+    expect(bodyCellOf([3, 10, 5], { x: 0.5001, y: 0, z: -0.5001 }, 1, open)).toEqual([4, 10, 4])
+    expect(bodyCellOf([3, 10, 5], { x: -0.5001, y: 0, z: 0.5001 }, 1, open)).toEqual([2, 10, 6])
+    // And a block and a half out is one block, either way.
+    expect(bodyCellOf([3, 10, 5], { x: 1.5, y: 0, z: -1.5 }, 1, open)).toEqual([4, 10, 4])
+  })
+
   it('at a coarser zoom the smooth position is in steps of that many gibsons', () => {
+    expect(bodyCellOf([3, 10, 5], { x: -0.7, y: 0, z: 0.2 }, 2, open)).toEqual([2, 10, 5])
+    expect(bodyCellOf([3, 10, 5], { x: -0.7, y: 0, z: 0.3 }, 4, open)).toEqual([0, 10, 6])
     expect(bodyCellOf([3, 10, 5], { x: -0.4, y: 0, z: 0 }, 4, open)).toEqual([1, 10, 5])
   })
 
@@ -90,7 +101,13 @@ describe('yours, now', () => {
     h.frac = { x: -0.4, y: 0, z: 0 }
     h.zoom = 2
     expect(bodyCell(world)).toEqual([1, 10, 5])
+    h.zoom = 1
+    expect(bodyCell(world)).toEqual([2, 10, 5])
     h.zoom = undefined
     expect(bodyCell(world)).toEqual([3, 10, 5])
+    // The zoom is never under 0 (store/useCyberspace.ts); were it, a step is taken as one gibson, never a part of one.
+    h.frac = { x: -0.7, y: 0, z: 0 }
+    h.zoom = -2
+    expect(bodyCell(world)).toEqual([2, 10, 5])
   })
 })

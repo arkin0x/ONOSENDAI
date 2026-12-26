@@ -28,6 +28,7 @@ import { bodyCell } from './bodyCell'
 import { headNow, offsetOf, terrainSession } from './useTerrain'
 import { fallState, setCornerHook, useWalk, walkDown } from './useWalk'
 import { fluidCarry, fluidState } from './walkFluid'
+import { heldLevel } from './walkHold'
 import { setStepUpMax } from './walkStep'
 import { wellHold } from './wellHold'
 
@@ -60,10 +61,34 @@ let leaping = false
 /** The face that had you at the end of last frame, by the way it looks; null when none did. */
 let stoodOn: AxisDirection | null = null
 /**
- * A hold of the walk (store/walkFluid.ts `held`: its key, and when it was made) by Mossweave in front of the walk's
- * gibson, met while your body was still in front of the block beside it (store/bodyCell.ts); null for none.
+ * One push, remembered: a hold of the walk (store/walkFluid.ts `held`: its key, and when it was made) by Mossweave in
+ * front of the walk's gibson, met while your body was still in front of the block beside it (store/bodyCell.ts), with
+ * the gibson and the down it was met at; null for none. The walk makes no new hold while you push on at the same
+ * gibson (it asks again only every second), so without this the wall's end took you most of a second after your
+ * body came in front of it (probe of 2026-12-26). Forgotten the frame anything about it changes (stillPushed).
  */
-let beside: { key: string; at: number } | null = null
+let beside: { key: string; at: number; gibson: readonly number[]; down: AxisDirection } | null = null
+
+/** Whether the walk is pushed now, by what is held (the keys, the pad, the stick: store/walkHold.ts), the way `dir` along `axis`, the way you face. */
+function pushedInto(axis: AxisName, dir: number): boolean {
+  if (!walkFacing.valid) return false
+  const l = heldLevel()
+  return (walkFacing.forward[axis] * l.fwd + walkFacing.right[axis] * l.strafe) * dir > 1e-6
+}
+
+/**
+ * Whether the push remembered (`beside`) is still on, this frame, for the hold `k` made at `at` with `limit`: the same
+ * hold, at the same gibson, under the same down, your body still against the face, and the walk still pushed into it.
+ * Anything else (let go, turned away, another gibson, the view turned) and it is not: the caller forgets it, and only a
+ * fresh push takes you, as ever. In the air it is forgotten before this is asked (faceMet), and so it is on any frame
+ * that does not ask at all (mossCaughtFrame).
+ */
+function stillPushed(k: string, at: number, limit: number, axis: AxisName, dir: number, gibson: readonly number[], down: AxisDirection, frac: { x: number; y: number; z: number }): boolean {
+  const b = beside
+  if (!b || b.key !== k || b.at !== at || !sameDir(b.down, down)) return false
+  if (b.gibson[0] !== gibson[0] || b.gibson[1] !== gibson[1] || b.gibson[2] !== gibson[2]) return false
+  return frac[axis] * dir >= limit - 1e-6 && pushedInto(axis, dir)
+}
 /** This fall: the highest its eye has been, and whether the view was turned in it (its arc is no longer the jump's own). */
 let peak = 0
 let bent = false
@@ -118,6 +143,8 @@ function faceMet(inAir: boolean, jumpedUp: boolean): AxisDirection | null {
   const a = AXES.indexOf(down.axis)
   // In the air you are not where the walk last stood: the fall has carried you `walkFall.offset` gibsons up from there.
   if (inAir && walkFall.active) cell[a] -= down.dir * Math.round(walkFall.offset)
+  // In the air nothing is remembered: a jump, or a step off, and the push that was waited on is over.
+  if (inAir) beside = null
   if (inAir && jumpedUp && !bent) {
     // A ceiling, jumped up into: over your head in a jump, never in a fall off a ledge, and only on the jump's own arc.
     const over: AxisDirection = { axis: down.axis, dir: down.dir }
@@ -147,21 +174,19 @@ function faceMet(inAir: boolean, jumpedUp: boolean): AxisDirection | null {
   let wait: typeof beside = null
   for (const [k, held] of fluid.held) {
     if (held.edge) continue
-    // The same hold that was met beside its Mossweave (below) is not asked to be fresh again: it is one push, still on.
-    const waited = beside !== null && beside.key === k && beside.at === held.at
-    if (now - held.at > PUSH_FRESH_MS && !waited) continue
     const axis = k[0] as AxisName
     if (axis === down.axis) continue
     const dir = k[1] === '+' ? 1 : -1
-    // Waited for only while you are still against the face: stepped back from it, it is a wall you stand beside.
-    if (now - held.at > PUSH_FRESH_MS && !(fluid.frac[axis] * dir >= held.limit - 1e-6)) continue
+    const fresh = now - held.at <= PUSH_FRESH_MS
+    // The same hold that was met beside its Mossweave (below) is not asked to be fresh again while that one push is still on.
+    if (!fresh && !stillPushed(k, held.at, held.limit, axis, dir, gibson, down, fluid.frac)) continue
     const c = [cell[0], cell[1], cell[2]]
     c[AXES.indexOf(axis)] += dir
     const face: AxisDirection = { axis, dir: dir > 0 ? -1 : 1 }
     if (is(c[0], c[1], c[2]) && !resting(face)) { beside = null; return face }
-    // Held by Mossweave in front of the gibson while your body is still in front of the block beside it: it takes you
-    // the frame your body comes in front of it, as it would have at once, with no second push asked for.
-    if ((aside[0] || aside[1] || aside[2]) && is(c[0] - aside[0], c[1] - aside[1], c[2] - aside[2])) wait = { key: k, at: held.at }
+    // Held by Mossweave in front of the gibson while your body is still in front of the block beside it, and pushing
+    // into it: it takes you the frame your body comes in front of it, as it would have at once, with no second push.
+    if (!inAir && (aside[0] || aside[1] || aside[2]) && is(c[0] - aside[0], c[1] - aside[1], c[2] - aside[2]) && pushedInto(axis, dir)) wait = { key: k, at: held.at, gibson, down: { axis: down.axis, dir: down.dir } }
   }
   beside = wait
   return null
@@ -328,6 +353,8 @@ export function mossCaughtFrame(): void {
       wallHeight = h
     }
     // Walls and ceilings (preview): not caught, a Mossweave face you move into takes you, and the view turns to it.
+    // A push is remembered only from one frame that asks to the next: any frame that does not ask (caught, a turn under way, out of WALK) forgets it.
+    if (!(frame.able && !st.caught && arriving === null && walls)) beside = null
     if (frame.able && !st.caught && arriving === null && walls) {
       const face = faceMet(frame.air, jumped || frame.doubled)
       if (face) take(face)

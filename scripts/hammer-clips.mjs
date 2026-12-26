@@ -20,13 +20,44 @@ const W = 412, H = 915
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const lines = []
 let failed = 0
+// When the page (and its recording) began, and when each clip's case begins in it: the clips are cut there afterwards.
+let born = 0, mark = 0
+
+/**
+ * After the room is carved: a software-drawn page, recording, takes some seconds to draw it, so wait, put away the
+ * tutorial's card if it came, and mark the moment the clip's case begins.
+ */
+async function ready(page) {
+  await sleep(11000)
+  await page.getByRole('button', { name: 'LATER' }).click({ timeout: 1000 }).catch(() => {})
+  await sleep(800)
+  mark = Math.max(0, (Date.now() - born) / 1000 - 1)
+}
+
+/**
+ * The Hammer falls out of the cell at `off` (from your head) and the game's clock is stepped five times slower than
+ * life: the fall (1.6 s) in 16 ms steps each 80 ms, then the pull to you (FLY_MS 420) in 8 ms steps; then let go.
+ * Returns how it came to rest.
+ */
+async function slowFall(page, off) {
+  const t0 = await drop(page, off)
+  for (let ms = 0; ms <= 1600; ms += 16) { await page.evaluate((t) => { window.__hammerAt = t }, t0 + ms); await sleep(80) }
+  const rest = await page.evaluate(() => window.__hammerRest)
+  const fly = t0 + 1600
+  await sleep(1200)
+  for (let ms = 0; ms <= 440; ms += 8) { await page.evaluate((t) => { window.__hammerAt = t }, fly + ms); await sleep(80) }
+  await page.evaluate(() => { window.__hammerAt = null })
+  await sleep(2500)
+  return rest
+}
 
 /** A fresh page in TERRAIN, recording; `room` the cell offsets (from your head) to fill with a block, besides the room's walls. */
 async function open(browser) {
-  const ctx = await browser.newContext({ viewport: { width: W, height: H }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, recordVideo: { dir: `${OUT}/raw`, size: { width: W, height: H } } })
+  const ctx = await browser.newContext({ viewport: { width: W, height: H }, isMobile: true, hasTouch: true, deviceScaleFactor: 1, recordVideo: { dir: `${OUT}/raw`, size: { width: W, height: H } } })
   await ctx.route((u) => !/^https?:\/\/(localhost|127\.0\.0\.1)/.test(u.toString()), (r) => r.abort())
   await ctx.routeWebSocket(/.*/, (ws) => { ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1]?.id ?? '', false, 'blocked: local test'])) }) })
   const page = await ctx.newPage()
+  born = Date.now()
   page.on('pageerror', (e) => console.log(`page error: ${e.message}`))
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
@@ -85,7 +116,10 @@ const drop = (page, off) => page.evaluate(async (off) => {
   const { hammer: _gone, ...rest } = inv
   t.useTerrain.setState({ inventory: { ...rest, hotbar: inv.hotbar.map((id) => (id === db.HAMMER_ID ? 0 : id)) } })
   const [hx, hy, hz] = t.offsetOf(t.terrainSession, t.headNow())
-  h.dropHammer(t.terrainSession, [hx + off[0] + 0.5, hy + off[1] + 0.5, hz + off[2] + 0.5], performance.now())
+  const now = performance.now()
+  window.__hammerAt = now
+  h.dropHammer(t.terrainSession, [hx + off[0] + 0.5, hy + off[1] + 0.5, hz + off[2] + 0.5], now)
+  return now
 }, off)
 const got = (page) => page.evaluate(async () => {
   const t = await import('/src/store/useTerrain.ts')
@@ -97,32 +131,28 @@ const smashShown = (page) => page.evaluate(() => { const b = document.querySelec
 const CLIPS = {
   async fall(page) {
     await carve(page) // the floor under the cell it falls out of: two ahead in your head's row, its middle just under your eye
-    await sleep(2500)
-    await drop(page, [0, 0, 2])
-    await sleep(4500)
-    const ok = await got(page)
-    return { ok, what: 'The Hammer falls out of a block ahead of you at eye height: it pops out, tumbles down and a little away onto the block below, then flies to you.' }
+    await ready(page)
+    const r = await slowFall(page, [0, 0, 2])
+    const ok = (await got(page)) && r && !r.sink
+    return { ok, what: `The Hammer falls out of a block ahead of you at eye height, slowed five times: it pops out, tumbles down and a little away onto the block below (rest ${r?.rest?.toFixed(2)}), then flies to you.` }
   },
   async hover(page) {
     await carve(page)
-    await sleep(2500)
-    await drop(page, [0, 2, 3])
-    await sleep(4500)
-    const r = await page.evaluate(() => window.__hammerRest)
+    await ready(page)
+    const r = await slowFall(page, [0, 2, 3])
     const ok = (await got(page)) && r?.sink && !r.ground
-    return { ok, what: `Taken from two above you and three ahead, nothing under it: it sinks part of the way down and away, hovers (rest ${r?.rest?.toFixed(2)}), then flies to you.` }
+    return { ok, what: `Taken from two above you and three ahead, nothing under it, slowed five times: it sinks part of the way down and away, hovers (rest ${r?.rest?.toFixed(2)}), then flies to you.` }
   },
   async land(page) {
     await carve(page, [[1, 0, 3]])
-    await sleep(2500)
-    await drop(page, [1, 1, 3])
-    await sleep(4500)
-    const r = await page.evaluate(() => window.__hammerRest)
+    await ready(page)
+    const r = await slowFall(page, [1, 1, 3])
     const ok = (await got(page)) && r?.sink && r.ground
-    return { ok, what: 'Taken from one above and one aside, a block under it just above your eye: it sinks down and away and lies on that block, mostly behind its edge, then flies to you.' }
+    return { ok, what: `Taken from one above and one aside, a block under it just above your eye, slowed five times: it sinks down and away and lies on that block, mostly behind its edge, then flies to you.` }
   },
   async 'smash-main'(page) {
     await carve(page)
+    await ready(page)
     const seen = []
     for (const h of ['bare', 'hammer', 'bare', 'pod', 'bare', 'compiler', 'bare']) {
       await hand(page, h, h === 'compiler' ? ['compiler', 'pod'] : ['hammer', 'pod'])
@@ -135,7 +165,7 @@ const CLIPS = {
   async 'smash-ride'(page) {
     await carve(page)
     await hand(page, 'bare')
-    await sleep(800)
+    await ready(page)
     // Boarded on a ride (as hud/__tests__/rideHud.test.tsx boards): the ride's own dock, its tools dimmed.
     await page.evaluate(async () => {
       const c = await import('/src/store/useCyberspace.ts')
@@ -158,7 +188,7 @@ const CLIPS = {
     for (let x = -1; x <= 1; x++) for (let y = -1; y <= 2; y++) for (let z = 4; z <= 6; z++) patch.push([x, y, z])
     await carve(page, [], patch)
     await hand(page, 'hammer')
-    await sleep(3000)
+    await ready(page)
     const hits = []
     for (let n = 0; n < 3; n++) {
       // A quick hit on a placed block, slowed ten times: the game's clock stepped 8 ms each 80 ms.
@@ -181,7 +211,7 @@ const CLIPS = {
   async 'face-smash'(page) {
     await carve(page, [[0, 0, 2], [0, 1, 2], [1, 0, 2], [-1, 0, 2], [0, 0, 3], [0, 1, 3]])
     await hand(page, 'hammer')
-    await sleep(3000)
+    await ready(page)
     // SMASH held on natural ground with the Hammer (7 s), the swing and the blow at the end (as holding the button does).
     await page.evaluate(async () => { const r = await import('/src/lib/blueprint/smashRun.ts'); r.holdSmash() })
     await sleep(500)
@@ -191,6 +221,7 @@ const CLIPS = {
   },
 }
 
+const marks = {}
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 for (const [name, run] of Object.entries(CLIPS).filter(([n]) => !process.env.ONLY || process.env.ONLY.split(',').includes(n))) {
   const { ctx, page } = await open(browser)
@@ -200,6 +231,7 @@ for (const [name, run] of Object.entries(CLIPS).filter(([n]) => !process.env.ONL
   await ctx.close()
   const file = `${OUT}/${name}.webm`
   try { renameSync(await video.path(), file) } catch (e) { r.ok = false; r.what += ` (no clip: ${e.message})` }
+  marks[name] = +mark.toFixed(2)
   lines.push(`${name}.webm: ${r.what}${r.ok ? '' : ' [CHECK FAILED]'}`)
   console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${name}.webm: ${r.what}`)
   if (!r.ok) failed++
@@ -207,5 +239,7 @@ for (const [name, run] of Object.entries(CLIPS).filter(([n]) => !process.env.ONL
 await browser.close()
 const { writeFileSync } = await import('node:fs')
 writeFileSync(`${OUT}/clips.txt`, lines.join('\n') + '\n')
+// Where each clip's case begins (seconds into it), for cutting the loading off.
+writeFileSync(`${OUT}/marks.json`, JSON.stringify(marks, null, 2) + '\n')
 console.log(failed ? `${failed} clips FAILED` : 'all clips ok')
 process.exit(failed ? 1 : 0)

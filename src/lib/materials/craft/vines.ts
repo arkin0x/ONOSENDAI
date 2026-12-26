@@ -45,9 +45,20 @@ function spread(most: number): { side: number; step: number } {
 /** Floats a vine: its foot, its place in the thinning, the way it grows, the way it leans and coils, its shape (stem, loop radius, loops, where the coil begins), and its own chances (phase, hand, lean, shade), and which way its face looks (DIRS). */
 export const VINE_FLOATS = 19
 
+/**
+ * The most faces of a sheet one chunk grows its full thicket on: a guard on memory (a face is up to sixty vines of
+ * VINE_FLOATS numbers, held once on the page and once on the card). A chunk with more keeps every face and thins each
+ * one's thicket by the same share, so the whole sheet is even and no part of it is bare.
+ */
+export const VINE_FACES_FULL = 1024
+
 /** The vines of a list of Mossweave faces (build.ts vineFace: five numbers a face). */
 export function vinesOf(faces: ArrayLike<number>): Float32Array {
   const out: number[] = []
+  let sheet = 0
+  for (let f = 0; f < faces.length; f += 5) if (faces[f + 3] < VINE_PAD && faces[f + 3] !== 3) sheet++
+  // The share of each face's thicket that is grown: all of it, up to VINE_FACES_FULL faces.
+  const share = Math.min(1, VINE_FACES_FULL / Math.max(1, sheet))
   for (let f = 0; f < faces.length; f += 5) {
     const x = faces[f], y = faces[f + 1], z = faces[f + 2], pad = faces[f + 3] >= VINE_PAD, dir = faces[f + 3] % VINE_PAD, seed = faces[f + 4]
     // Top and side faces only: nothing hangs under a block.
@@ -56,7 +67,9 @@ export function vinesOf(faces: ArrayLike<number>): Float32Array {
     const n = DIRS[dir], top = dir === 2
     const t1 = n[0] !== 0 ? [0, 0, 1] : [1, 0, 0], t2 = n[1] !== 0 ? [0, 0, 1] : [0, 1, 0]
     const { side: G, step } = spread(cfg.most), first = Math.floor(rnd(seed, 20) * G * G), flip = Math.floor(rnd(seed, 21) * 8)
-    for (let i = 0; i < cfg.most; i++) {
+    // A thinned face keeps the first of its own order, which is spread over the whole face; the odd one is the face's own chance, so a sheet's count comes out even.
+    const kept = pad ? cfg.most : cfg.most * share, whole = Math.floor(kept), most = whole + (rnd(seed, 30) < kept - whole ? 1 : 0)
+    for (let i = 0; i < most; i++) {
       if (rnd(seed, 10 + i) > cfg.chance) continue
       const s = seed + 7919 * (i + 1)
       let a: number, b: number

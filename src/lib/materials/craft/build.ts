@@ -20,7 +20,7 @@ import { VINE_FLOATS, VINE_PAD, VINE_THICK, vinePoint, vinesOf } from './vines'
 import { chromeBlade, coilSpool, glassCube, hullAlone, SKIRT_HOLE, thrusterSkirt } from './forms'
 
 /** What a field's crafted cells are drawn as, or 'blocks' where there is more than a chunk may ask for even in sealed blocks: draw them as any other block (limit.ts). */
-export interface CraftPiece { solid: CraftFacets; glass: CraftFacets; /** Mossweave's faces open to the air, where its vines grow (terrain/mossVines.ts): five numbers a face, its middle, which of DIRS it looks along, and a number of its own from where it is. */ vines?: Float32Array }
+export interface CraftPiece { solid: CraftFacets; glass: CraftFacets; /** Mossweave's vines, grown from its faces open to the air (vines.ts vinesOf: VINE_FLOATS numbers a vine), worked out here with the build, in the blocks worker, so the page only draws them (terrain/mossVines.ts). */ vines?: Float32Array }
 
 /** The vine faces of the build in hand (buildCraft is never run twice at once). */
 let vineFaces: number[] | null = null
@@ -90,7 +90,7 @@ export function buildCraft(field: CraftField, see: Uint8Array, only?: (p: V) => 
   const lamps = new LampField(g), near = (c: V): readonly Lamp[] => lamps.near(c), solid = new Kit(near), glass = new Kit(near)
   let any = false, over = false
   vineFaces = fine && !only ? [] : null
-  if (plan) { sealed(field, plan, (id) => id !== 0 && !crafted(id) && see[id] === 0, solid, (p, na, plane) => uvOf(g, p, na, plane)); if (solid.corners > CORNERS_HARD) return 'blocks' }
+  if (plan) { sealed(field, plan, (id) => id !== 0 && !crafted(id) && see[id] === 0, solid, (p, na, plane) => uvOf(g, p, na, plane)); if (solid.corners > CORNERS_HARD) { vineFaces = null; return 'blocks' } }
   g.each(0, CRAFTED, (p) => {
     if (over || (only && !only(p))) return
     any = true
@@ -101,7 +101,7 @@ export function buildCraft(field: CraftField, see: Uint8Array, only?: (p: V) => 
   })
   const vines = vineFaces; vineFaces = null
   if (!any) return null
-  return over ? 'blocks' : { solid: solid.done(), glass: glass.done(), ...(vines?.length ? { vines: Float32Array.from(vines) } : {}) }
+  return over ? 'blocks' : { solid: solid.done(), glass: glass.done(), ...(vines?.length ? { vines: vinesOf(vines) } : {}) }
 }
 
 /** Whether a cell of a plain cube stands in a row that runs on into one that is not: a length of a row is its first cell's, so it is made all the same and no gap shows. */

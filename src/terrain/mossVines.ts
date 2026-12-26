@@ -9,7 +9,9 @@
  * A chunk past VINE_FAR from the eye draws no instance at all (its count is 0, set when the eye changes cell).
  *
  * Where a vine grows, how tall, how wide its loops and how many are worked out from where its block is in cyberspace
- * (lib/materials/craft/build.ts vineFace), so every device sees the same vines. Heights and radii are spread by a
+ * (lib/materials/craft/build.ts vineFace), so every device sees the same vines; and worked out with the chunk's build,
+ * in the blocks worker (or on the page where there is no worker, as the build itself is), so a chunk landing costs the
+ * page only its buffers. Heights and radii are spread by a
  * sequence that never lands two neighbours near each other; the thickness is one number for all.
  *
  * With reduced motion the sway is off and the vines hold their rest shape.
@@ -18,7 +20,7 @@
 import { DynamicDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, BufferAttribute, Mesh, NormalBlending, ShaderMaterial, Sphere, Vector3, Vector4, type IUniform } from 'three'
 import { reducedMotionNow } from '../lib/reducedMotion'
 import { BRIGHT_MAX, LIGHT_SIDE } from '../lib/terrain/light'
-import { VINE_FLOATS, VINE_PITCH, VINE_THICK, vinesOf } from '../lib/materials/craft/vines'
+import { VINE_FLOATS, VINE_PITCH, VINE_THICK } from '../lib/materials/craft/vines'
 
 /** Segments along a vine's ribbon: enough that its tightest loop is a curve, never corners. */
 const SEG = 44
@@ -165,14 +167,15 @@ const FACE = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1
 const SLACK = 3
 const smooth = (a: number, b: number, x: number): number => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
 
-/** A chunk's vines as one instanced mesh, in the chunk's own frame. */
-export function chunkVines(faces: Float32Array, shared: Record<string, IUniform>): ChunkVines {
+/** A chunk's vines (vines.ts vinesOf, worked out with the chunk's build) as one instanced mesh, in the chunk's own frame. */
+export function chunkVines(vines: Float32Array, shared: Record<string, IUniform>): ChunkVines {
   const g = new InstancedBufferGeometry(), r = ribbon()
   g.setAttribute('aS', new BufferAttribute(r.aS, 2))
   // Three wants a position; the ribbon's own numbers stand in for it.
   g.setAttribute('position', new BufferAttribute(new Float32Array((SEG + 1) * 6), 3))
   g.setIndex(new BufferAttribute(r.index, 1))
-  const all = vinesOf(faces), count = all.length / FLOATS
+  // Whole vines only: a list cut short draws those it has.
+  const count = Math.floor(vines.length / FLOATS), all = vines
   const PARTS = [['iBase', 4, 0], ['iN', 3, 4], ['iD', 3, 7], ['iShape', 4, 10], ['iRand', 4, 14]] as const
   const bufs = PARTS.map(([name, size]) => { const a = new Float32Array(Math.max(1, count) * size), at = new InstancedBufferAttribute(a, size); at.setUsage(DynamicDrawUsage); g.setAttribute(name, at); return a })
   const cut = (eye: readonly [number, number, number] | null): void => {
@@ -196,9 +199,10 @@ export function chunkVines(faces: Float32Array, shared: Record<string, IUniform>
     g.instanceCount = n
   }
   cut(null)
-  // The whole chunk's faces, and a vine's reach past them.
+  // Every vine's foot, and a vine's reach past it.
   const lo = new Vector3(Infinity, Infinity, Infinity), hi = new Vector3(-Infinity, -Infinity, -Infinity), p = new Vector3()
-  for (let f = 0; f < faces.length; f += 5) { p.set(faces[f], faces[f + 1], faces[f + 2]); lo.min(p); hi.max(p) }
+  for (let i = 0; i < count; i++) { p.set(all[i * FLOATS], all[i * FLOATS + 1], all[i * FLOATS + 2]); lo.min(p); hi.max(p) }
+  if (!count) { lo.set(0, 0, 0); hi.set(0, 0, 0) }
   g.boundingSphere = new Sphere(lo.clone().add(hi).multiplyScalar(0.5), lo.distanceTo(hi) / 2 + 1.6)
   // The chunk's own light: a copy of the one material (the same program), its light taken each frame from the piece it rides on, whose material changes as the light comes.
   const base = vineMaterial(shared), own = base.clone()

@@ -11,6 +11,7 @@ import { Cells, fieldOf, MOSS, type CraftField } from '../cells'
 import { BYTES, FLOATS, VELVET, type V } from '../kit'
 import { askOf, CORNERS_CHUNK } from '../limit'
 import { solidBoxes } from '../solid'
+import { VINE_FLOATS } from '../vines'
 
 const see = clearTable(), ROCK = 1
 type Read = (x: number, y: number, z: number) => number
@@ -34,6 +35,20 @@ const wall: Read = (x, y, z) => (z === 15 && x >= 10 && x < 20 && y >= 10 && y <
 const room: Read = (x, y, z) => { const inside = (v: number, pad: number): boolean => v >= 8 - pad && v < 24 + pad; return [x, y, z].every((v) => inside(v, 0)) ? 0 : [x, y, z].every((v) => inside(v, 1)) ? MOSS : ROCK }
 
 describe('Mossweave in the world', () => {
+  it('grows vines from the faces open to the air and from no other', () => {
+    const vines = (f: CraftField, only?: (p: V) => boolean): number[][] => { const p = buildCraft(f, see, only), v = p && p !== 'blocks' ? p.vines : undefined; return v ? Array.from({ length: v.length / VINE_FLOATS }, (_, i) => Array.from(v.subarray(i * VINE_FLOATS, (i + 1) * VINE_FLOATS))) : [] }
+    // Set in the ground only its top shows: dozens a face, every one rooted on the top plane and looking up, none on the sides the rock covers.
+    const top = vines(field(inlaid))
+    expect(top.length).toBeGreaterThan(100 * 40); expect(top.length).toBeLessThanOrEqual(100 * 60)
+    for (const a of top) { expect(a[1]).toBeCloseTo(11, 5); expect(a[18]).toBe(2) }
+    // A wall standing free: both sides, its ends and its top, and nothing hanging under it.
+    const dirs = new Set(vines(field(wall)).map((a) => a[18]))
+    expect([...dirs].sort()).toEqual([0, 1, 2, 4, 5])
+    // None from far off, and none when only some cells are asked for.
+    expect(vines(field(inlaid, 'far'))).toEqual([])
+    expect(vines(field(inlaid), () => true)).toEqual([])
+  })
+
   it('a sheet set in the ground is one flat panel a cell with the pile drawn on it, and a lit seam where it meets the rock', () => {
     const f = field(inlaid)
     expect(pile(f)).toBe(400)

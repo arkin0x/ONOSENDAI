@@ -135,7 +135,21 @@ const smashShown = (page) => page.evaluate(() => { const b = document.querySelec
  */
 async function threeHits(page, kind) {
   const cells = [[0, 0, 2], [1, 0, 2], [-1, 0, 2]]
-  await carve(page, [], cells, kind)
+  await carve(page)
+  // Placed as a player places them (useTerrain place, on the floor under each cell), so they are yours to take back.
+  const placed = await page.evaluate(async ({ cells, kind }) => {
+    const t = await import('/src/store/useTerrain.ts')
+    const T = () => t.useTerrain.getState()
+    T().carry(kind, cells.length)
+    const [hx, hy, hz] = t.offsetOf(t.terrainSession, t.headNow())
+    let n = 0
+    for (const off of cells) {
+      t.useTerrain.setState({ inventory: { ...T().inventory, slot: T().inventory.hotbar.indexOf(kind) } })
+      if (T().place({ cell: [hx + off[0], hy - 1, hz + off[2]], normal: [0, 1, 0], distance: 2 }, undefined)) n++
+    }
+    return n
+  }, { cells, kind })
+  if (placed !== cells.length) console.log(`placed ${placed} of ${cells.length}`)
   await hand(page, 'hammer')
   await ready(page)
   const before = await page.evaluate(async (kind) => { const t = await import('/src/store/useTerrain.ts'); return t.useTerrain.getState().inventory.counts[kind] ?? 0 }, kind)

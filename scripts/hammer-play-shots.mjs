@@ -48,7 +48,8 @@ for (const size of SIZES) {
   await page.getByRole('button', { name: 'LATER' }).click({ timeout: 2000 }).catch(() => {})
   await page.evaluate(async () => { const pm = await import('/src/store/padMode.ts'); pm.enterTerrainMode() })
   await page.waitForTimeout(4000)
-  const carved = await page.evaluate(async () => {
+  // The room, carved again before each tool: a take sends the field's change, and the field read again is the ground's own.
+  const carve = () => page.evaluate(async () => {
     const t = await import('/src/store/useTerrain.ts')
     const s = t.terrainSession
     if (!s) return 'no field'
@@ -73,7 +74,6 @@ for (const size of SIZES) {
     window.__room = [hx, hy, hz]
     return `${n} chunks round ${hx},${hy},${hz}`
   })
-  console.log(`${size.name}: carved ${carved}`)
   if (await page.locator('section.panel').first().isVisible().catch(() => false)) { await page.keyboard.press('m'); await page.waitForTimeout(800) }
   if (!size.touch) await page.mouse.move(size.w / 2, size.h / 2)
 
@@ -110,19 +110,10 @@ for (const size of SIZES) {
   }, kind)
   const check = (ok, what) => { console.log(`${size.name}: ${ok ? 'ok' : 'FAILED'}: ${what}`); if (!ok) failed++ }
 
-  /** The patch's face at the cross set again where a hit took it, so every hit is in reach of a placed block. */
-  const refill = () => page.evaluate(async () => {
-    const t = await import('/src/store/useTerrain.ts')
-    const s = t.terrainSession
-    const [hx, hy, hz] = window.__room
-    let n = 0
-    for (let x = hx - 1; x <= hx + 1; x++) for (let y = hy - 1; y <= hy + 2; y++) if (s.world.blockCs(x, y, hz + 4) === 0) { s.world.setCs(x, y, hz + 4, 3); n++ }
-    s.version++
-    return n
-  })
   for (const tool of ['hammer', 'compiler']) {
     const name = tool === 'hammer' ? 'Hammer' : 'Compiler'
-    console.log(`${size.name}: ${await refill()} cells set again`)
+    console.log(`${size.name}: carved ${await carve()}`)
+    await sleep(1500)
     // Stuck: no tool in hand.
     await setInv(`${tool}-none`)
     await sleep(2500)

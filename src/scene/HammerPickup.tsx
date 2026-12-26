@@ -32,8 +32,8 @@ export const REACH = 7
 export const FLY_MS = 420
 /** How far ahead of you it appears on a visit, in cells. */
 const AHEAD = 2.5
-/** The model is 10.9 units long; drawn this size it is about a cell and a half. */
-const SCALE = 0.14
+/** The model is 10.9 units long; drawn this size it is about a block long, as if it had been inside the block. */
+const SCALE = 0.095
 
 const clamp01 = (t: number): number => (t <= 0 ? 0 : t >= 1 ? 1 : t)
 

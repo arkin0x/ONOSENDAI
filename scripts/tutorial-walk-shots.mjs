@@ -595,20 +595,21 @@ async function walk(name) {
         if (finger) await tapAt({ x: size.viewport.width / 2, y: size.viewport.height / 2 })
         else if (i % 2) await page.keyboard.press('KeyQ')
         else { await page.mouse.move(size.viewport.width / 2, size.viewport.height / 2); await page.mouse.down(); await sleep(60); await page.mouse.up() }
-        // The Hammer out of the third block: tumbling, landed, then yours (scene/HammerPickup.tsx). The page's clock is held
-        // at each moment as it falls out (window.__hammerAt, a dev build's), since a frame here takes far longer than it.
-        if (!hammerShot && await run(page, `return !!window.__hammerSeen`)) {
-          hammerShot = true
-          await sleep(2500); await shot('09-hammer-out')
-          await run(page, `window.__hammerAt = window.__hammerSeen + 420`); await sleep(2500); await shot('09-hammer-tumble')
-          await run(page, `window.__hammerAt = window.__hammerSeen + 1300`); await sleep(2500); await shot('09-hammer-landed')
-          await run(page, `window.__hammerAt = null`)
-          check(await until(() => run(page, `return (await m('/src/store/useTerrain.ts')).useTerrain.getState().inventory.hammer === 'found'`), 20_000), 'the Hammer flies to you and is yours')
-          await sleep(1200); await shot('09-hammer-yours')
-          console.log(`${name}: the Hammer fell out after ${JSON.stringify(await blocks())}, the step ${await step()}`)
-        }
         await sleep(900)
       }
+      // The Hammer out of the third block: tumbling, landed, then yours (scene/HammerPickup.tsx). The page's clock is held
+      // at each moment as it falls out (window.__hammerAt, a dev build's), since a frame here takes far longer than it.
+      if (await until(() => run(page, `return !!window.__hammerSeen`), 10_000)) {
+        hammerShot = true
+        await sleep(2500); await shot('09-hammer-out')
+        await run(page, `window.__hammerAt = window.__hammerSeen + 420`); await sleep(2500); await shot('09-hammer-tumble')
+        await run(page, `window.__hammerAt = window.__hammerSeen + 1300`); await sleep(2500); await shot('09-hammer-landed')
+        await run(page, `window.__hammerAt = null`)
+        check(await until(() => run(page, `return (await m('/src/store/useTerrain.ts')).useTerrain.getState().inventory.hammer === 'found'`), 20_000), 'the Hammer flies to you and is yours')
+        await sleep(1200); await shot('09-hammer-yours')
+        console.log(`${name}: the Hammer fell out after ${JSON.stringify(await blocks())}, the step ${await step()}`)
+      }
+      await run(page, `window.__hammerAt = null`)
       check(hammerShot, 'the Hammer fell out of a block on the mine step')
       console.log(`${name}: ${JSON.stringify(await blocks())}`)
       await onward('mine')

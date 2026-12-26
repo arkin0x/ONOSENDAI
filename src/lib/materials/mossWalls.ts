@@ -102,6 +102,14 @@ export function viewTurnLeft(now: number, out: Quaternion): Quaternion | null {
   return out.copy(turning.left).slerp(NONE, k)
 }
 
+/** How much of the turn is left at `now`, 1 as it begins to 0 when it is over or none is on: the turn's own ease. */
+export function viewTurnShare(now: number): number {
+  if (!turning.on) return 0
+  const t = (now - turning.at) / VIEW_TURN_MS
+  if (!(t < 1)) return 0
+  return t <= 0 ? 1 : 1 - t * t * (3 - 2 * t)
+}
+
 /**
  * The view went from `from` to `to` at `now`: the picture stays as it was this instant and comes round from there. A
  * turn already on its way is carried into the new one, so a let-go in the middle of a catch never jumps.

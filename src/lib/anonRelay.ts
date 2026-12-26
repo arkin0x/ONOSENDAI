@@ -20,6 +20,7 @@
 import { AbstractRelay } from 'nostr-tools/abstract-relay'
 import type { Filter } from 'nostr-tools/filter'
 import type { NostrEvent } from './events'
+import { SANDBOX_REASON, wildSandbox } from './wildWells/switch'
 
 /** One relay's answer: `answered` its EOSE came, `refused` it closed the question (or the socket), `silent` neither in time. */
 export interface AnonAnswer {
@@ -91,6 +92,7 @@ export function anonAskEach(urls: string[], filter: Filter, ms: number, signal?:
 
 /** Send `event` to each relay on a connection of its own; ok where the relay said OK true. */
 export function anonPublish(urls: string[], event: NostrEvent, ms: number): Promise<AnonPublished[]> {
+  if (wildSandbox()) return Promise.resolve([...new Set(urls)].map((url): AnonPublished => ({ url, ok: false, reason: SANDBOX_REASON })))
   return Promise.all([...new Set(urls)].map(async (url): Promise<AnonPublished> => {
     const relay = openRelay(url)
     relay.publishTimeout = ms

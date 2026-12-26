@@ -14,7 +14,7 @@
  * then let go. Nothing reaches a relay: every socket is answered here and every other host is blocked.
  *
  * Usage: start the dev server (npx vite --port 5241), then
- *   node scripts/hammer-play-shots.mjs [http://localhost:5241/] [out dir] [tag]     ONLY=desktop|tall|phone
+ *   node scripts/hammer-play-shots.mjs [http://localhost:5241/] [out dir] [tag]     ONLY=desktop|tall|phone  HITS=110,220,300  TOOLS=hammer|compiler
  */
 import { chromium } from 'playwright'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
@@ -30,7 +30,8 @@ const SIZES = [
   { name: 'desktop', w: 1440, h: 900, touch: false },
   { name: 'phone', w: 390, h: 844, touch: true },
 ].filter((s) => !process.env.ONLY || process.env.ONLY.split(',').includes(s.name))
-const HITS = [110, 300, 380]
+// The quick hit's moments, in ms from its start (HITS=110,220,300 to choose; the blow lands at 220).
+const HITS = process.env.HITS ? process.env.HITS.split(',').map(Number) : [110, 300, 380]
 
 let failed = 0
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -110,7 +111,7 @@ for (const size of SIZES) {
   }, kind)
   const check = (ok, what) => { console.log(`${size.name}: ${ok ? 'ok' : 'FAILED'}: ${what}`); if (!ok) failed++ }
 
-  for (const tool of ['hammer', 'compiler']) {
+  for (const tool of (process.env.TOOLS ?? 'hammer,compiler').split(',')) {
     const name = tool === 'hammer' ? 'Hammer' : 'Compiler'
     console.log(`${size.name}: carved ${await carve()}`)
     await sleep(1500)

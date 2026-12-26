@@ -70,6 +70,9 @@ import { groundFluid, stepFloor, tickFluid } from '../store/walkFluid'
 import { rollCamera, walkerUp, unrollCamera, wellTurn, wellUp } from './wellRoll'
 import { steerCamera, turnCamera, unturnCamera } from './mossTurn'
 import { GravityWells } from './GravityWells'
+import { WildWells } from './WildWells'
+import { WildLens } from './WildLens'
+import { wildWellsOn } from '../lib/wildWells/switch'
 import { footstepFrame } from '../store/footsteps'
 import { STEP_UP_MAX } from '../store/walkStep'
 import { orbitOffset } from '../workshop/benchAxes'
@@ -374,6 +377,8 @@ export function World(): JSX.Element {
       <AuroraStones axes={axes} />
       {/* Each gravity well's dark core and faint ring, and the placing card's ghost (GravityWells.tsx; DECK-0010 §8.12). */}
       <GravityWells axes={axes} />
+      {/* Wild gravity wells, moving through space (WildWells.tsx), only with ?wildwells=1 on a preview. */}
+      {wildWellsOn() && <WildWells axes={axes} />}
       <Flares axes={axes} />
       {/* Each seed's bloom, grown here from its DNA and the blocks since it was planted (DECK-0008). */}
       <WorldSeeds axes={axes} />
@@ -1921,7 +1926,8 @@ export const Scene = memo(function Scene(): JSX.Element {
   // render of this component, with their scenes, cameras and materials
   // (measured 2026-10-13: 406 EffectMaterials kept over 200 hops).
   // Cyberspace TV's tube rides last, its pass switched off while TV is off (TvScreenEffect).
-  const bloom = useMemo(() => <><WorldBloom /><TvScreenEffect /></>, [])
+  // With ?wildwells=1 on a preview, the wild wells' lens first, over the picture before its bloom (WildLens.tsx).
+  const bloom = useMemo(() => (wildWellsOn() ? <><WildLens /><WorldBloom /><TvScreenEffect /></> : <><WorldBloom /><TvScreenEffect /></>), [])
   return (
     <Canvas
       // Named so No HUD can leave it alone while it hides the rest of the screen (styles.css .app--nohud).

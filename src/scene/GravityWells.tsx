@@ -45,17 +45,17 @@ export const SEEN_FROM_R = 2
 /** Its fade in, over the last share of that: fully drawn from SEEN_FROM_R x (1 - FADE_SHARE) in. */
 const FADE_SHARE = 0.25
 /** Within NEAR_TO core radii of the centre the ring fades, gone by NEAR_FROM: standing on the core, the bent light is not seen. */
-const NEAR_FROM = 1.6
-const NEAR_TO = 3
+export const NEAR_FROM = 1.6
+export const NEAR_TO = 3
 /** The ring's middle and width, in core radii. */
-const RING_AT = 2.2
-const RING_WIDTH = 0.12
+export const RING_AT = 2.2
+export const RING_WIDTH = 0.12
 /** How faint the ring is at its brightest: over the dark, about a fifteenth of white. */
-const RING_ALPHA = 0.07
+export const RING_ALPHA = 0.07
 /** The ghost's share of a well's look while the card is open. */
 const GHOST = 0.45
 
-const RING_GEOMETRY = new PlaneGeometry(2, 2)
+export const RING_GEOMETRY = new PlaneGeometry(2, 2)
 
 /** The core's shader: the silver, the live reflection, and over both the marks set in the metal (scene/wellCore.ts, scene/wellSurface.ts). */
 const CORE_FRAGMENT = coreFragment(WELL_SURFACE)
@@ -64,12 +64,12 @@ const CORE_FRAGMENT = coreFragment(WELL_SURFACE)
  * view's centre (two sets of spiral arms turning slowly against each other), darkest at the edges, thin over the middle
  * so the walker still shows.
  */
-const INSIDE_VERTEX = `
+export const INSIDE_VERTEX = `
 void main() {
   vec4 p = projectionMatrix * vec4(position, 1.0);
   gl_Position = vec4(p.xy, 0.0, p.w);
 }`
-const INSIDE_FRAGMENT = `
+export const INSIDE_FRAGMENT = `
 uniform float uInside;
 uniform float uTime;
 uniform vec2 uRes;
@@ -89,8 +89,8 @@ void main() {
   #include <colorspace_fragment>
 }`
 /** Under the surface the swirl fades in, over INSIDE_FROM down to INSIDE_TO of the core's radius from its centre: none while you stand on it, on the largest too. */
-const INSIDE_FROM = 1
-const INSIDE_TO = 0.92
+export const INSIDE_FROM = 1
+export const INSIDE_TO = 0.92
 /** How far your eye may be from the centre of the gibson you stand in, further out: past its corners, so nobody left standing on a core counts as in it. */
 const EYE_OUT = 0.875
 
@@ -110,7 +110,7 @@ export function wellDepth(was: WellDepth, stand: Position | null, eye: number | 
   const t = (INSIDE_FROM - was.from / coreRadiusOf(cores)) / (INSIDE_FROM - INSIDE_TO)
   return t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t)
 }
-const RING_VERTEX = `
+export const RING_VERTEX = `
 varying vec2 vP;
 void main() {
   vP = position.xy;

@@ -39,6 +39,7 @@ import { CORE_VERTEX, coreFragment, coreGeometry, surfaceAmount } from './wellCo
 import { WELL_SURFACE, latticeOf } from './wellSurface'
 import { setGoldSkyAxes } from './goldEnv'
 import { makeMirrorKit, mirrorFrame, registerMirrorWell, type MirrorWell } from './wellMirror'
+import { wildWellsOn } from '../lib/wildWells/switch'
 
 /** How far a well is seen from, in its radii: about twice its range (decision 5 A). */
 export const SEEN_FROM_R = 2
@@ -263,8 +264,9 @@ function touch(): boolean {
   try { return typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches } catch { return false }
 }
 
-/** The one live reflection (scene/wellMirror.ts): mounted while any well is listed here, its target made once. */
-function WellMirror(): null {
+/** The one live reflection (scene/wellMirror.ts): mounted while any well is listed here, its target made once. With the
+ * wild wells on, scene/WildWells.tsx mounts it instead, for placed and wild cores alike, so one mirror serves both. */
+export function WellMirror(): null {
   const gl = useThree((s) => s.gl)
   const kit = useMemo(() => makeMirrorKit(touch()), [])
   useEffect(() => () => { kit.target.dispose() }, [kit])
@@ -288,7 +290,7 @@ export function GravityWells({ axes }: { axes: ViewAxes }): JSX.Element | null {
   if (shown.length === 0 && !placing) return null
   return (
     <>
-      {shown.length > 0 && <WellMirror />}
+      {shown.length > 0 && !wildWellsOn() && <WellMirror />}
       {shown.length > 0 && <WellCurrent axes={axes} />}
       {shown.map((w) => <WellLook key={wellKey(w)} at={w.at} cores={w.cores} axes={axes} rampKey={wellKey(w)} />)}
       {placing && placing.plane === plane && <WellLook key="ghost" at={placing.at} cores={1} axes={axes} rampKey={null} ghost />}

@@ -30,9 +30,10 @@ import { silverUniforms } from './silverEnv'
 import { CORE_VERTEX, coreFragment, coreGeometry, surfaceAmount } from './wellCore'
 import { WELL_SURFACE, latticeOf } from './wellSurface'
 import { CRISP_LINE_BLEND } from './shardFaces'
-import { INSIDE_FRAGMENT, INSIDE_FROM, INSIDE_TO, INSIDE_VERTEX, NEAR_FROM, NEAR_TO, RING_AT, RING_GEOMETRY, RING_VERTEX, RING_WIDTH, RING_ALPHA } from './GravityWells'
+import { WellMirror, INSIDE_FRAGMENT, INSIDE_FROM, INSIDE_TO, INSIDE_VERTEX, NEAR_FROM, NEAR_TO, RING_AT, RING_GEOMETRY, RING_VERTEX, RING_WIDTH, RING_ALPHA } from './GravityWells'
 import { keepOutOfViews } from './portalRegistry'
 import { lensSlot, type LensSlot } from './wildLensRegistry'
+import { registerMirrorWell, type MirrorWell } from './wellMirror'
 
 const CORE_FRAGMENT = coreFragment(WELL_SURFACE)
 
@@ -171,6 +172,13 @@ function WildLook({ well, member, axes }: { well: WildWell; member: 0 | 1; axes:
   const pathLine = useMemo(() => new Line(pathGeo, pathMat), [pathGeo, pathMat])
   useEffect(() => () => { coreMat.dispose(); ringMat.dispose(); insideMat.dispose(); pointMat.dispose(); pathMat.dispose(); pointGeo.dispose(); pathGeo.dispose() }, [coreMat, ringMat, insideMat, pointMat, pathMat, pointGeo, pathGeo])
   useEffect(() => (inside.current ? keepOutOfViews(inside.current) : undefined), [])
+  // The placed wells' live reflection (scene/wellMirror.ts), so a wild core is the same dark mirror ball: written each
+  // frame, and out of it while drawn nearer than it stands (far off, too small to reflect anyway).
+  const mirror = useMemo<MirrorWell>(() => ({ group: null, centre: new Vector3(), rc: 0, shown: false, mat: coreMat }), [coreMat])
+  useEffect(() => {
+    mirror.group = group.current
+    return registerMirrorWell(mirror)
+  }, [mirror])
   // The lens's slot for this member (scene/WildLens.tsx reads them all).
   const slot = useMemo<LensSlot>(() => lensSlot(), [])
   useEffect(() => () => { slot.free() }, [slot])
@@ -212,12 +220,16 @@ function WildLook({ well, member, axes }: { well: WildWell; member: 0 | 1; axes:
     const on = seen > 0.002
     if (g.visible !== on) g.visible = on
     slot.strength = 0
+    mirror.shown = false
     if (!on) return
     // Past what the camera reaches: nearer along the same line, smaller by as much.
     const s = d > FAR_DRAW ? FAR_DRAW / d : 1
     drawn.copy(centre).sub(cam.position).multiplyScalar(s).add(cam.position)
     g.position.copy(drawn)
     const rcDraw = rc * k * s
+    mirror.shown = s === 1
+    mirror.centre.copy(drawn)
+    mirror.rc = rcDraw
     ;(coreMat.uniforms.uCentre.value as Vector3).copy(drawn)
     coreMat.uniforms.uGib.value = 1 / (k * s)
     coreMat.uniforms.uDetail.value = s < 1 ? 0 : surfaceAmount(rc)
@@ -301,9 +313,10 @@ export function WildWells({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const tutorial = useTutorial((s) => s.active)
   if (!on || tutorial) return null
   const shown = wells.filter((w) => w.plane === plane)
-  if (shown.length === 0) return null
+  // The one mirror for placed and wild cores alike (scene/GravityWells.tsx leaves it to this with the switch on).
   return (
     <>
+      <WellMirror />
       {shown.flatMap((w) => (w.pair ? [0, 1] as const : [0] as const).map((m) => <WildLook key={wildKey(w, m)} well={w} member={m} axes={axes} />))}
     </>
   )

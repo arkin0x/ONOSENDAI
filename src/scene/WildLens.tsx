@@ -27,11 +27,12 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import {
   AddEquation, Color, CustomBlending, HalfFloatType, LessEqualDepth, LinearFilter, OneFactor, PlaneGeometry, ReverseSubtractEquation,
-  ShaderMaterial, Vector2, Vector4, WebGLRenderTarget, ZeroFactor, type Camera, type Mesh, type WebGLRenderer,
+  ShaderMaterial, Vector2, Vector4, WebGLRenderTarget, ZeroFactor, type Camera, type Group, type Mesh, type WebGLRenderer,
 } from 'three'
 import { strongestLenses, type LensSlot } from './wildLensRegistry'
 import { NEBULA_ORDER } from './nebulaDraw'
 import { composerBufferType } from './composerBudget'
+import { keepOutOfViews } from './portalRegistry'
 
 /** The most wells bent at once. */
 export const LENSES = 4
@@ -142,6 +143,9 @@ export function WildLens(): JSX.Element {
   const sky = useMemo(() => new WebGLRenderTarget(1, 1, { type: composerBufferType(gl.getContext()) === HalfFloatType ? HalfFloatType : undefined, depthBuffer: false, stencilBuffer: false, magFilter: LinearFilter, minFilter: LinearFilter, generateMipmaps: false }), [gl])
   const mats = useMemo(() => Array.from({ length: LENSES }, () => [lensMaterial(false, sky), lensMaterial(true, sky)] as const), [sky])
   const meshes = useRef<(Mesh | null)[]>([])
+  // Drawn for your own eye alone: never in a window's view or a well's reflection, whose cameras it does not follow.
+  const root = useRef<Group>(null)
+  useEffect(() => (root.current ? keepOutOfViews(root.current) : undefined), [])
   const picked = useMemo<LensSlot[]>(() => [], [])
   const size = useMemo(() => new Vector2(), [])
   const found = useRef<{ mesh: Mesh | null; at: number }>({ mesh: null, at: -Infinity })
@@ -182,7 +186,7 @@ export function WildLens(): JSX.Element {
   }, 0.98)
 
   return (
-    <group name="wild-lens">
+    <group ref={root} name="wild-lens">
       {mats.map(([out, back], i) => [
         <mesh key={`o${i}`} ref={(m) => { meshes.current[2 * i] = m }} geometry={QUAD} material={out} renderOrder={LENS_ORDER + i * 0.01} frustumCulled={false} visible={false} raycast={() => {}} />,
         <mesh key={`b${i}`} ref={(m) => { meshes.current[2 * i + 1] = m }} geometry={QUAD} material={back} renderOrder={LENS_ORDER + 0.005 + i * 0.01} frustumCulled={false} visible={false} raycast={() => {}} />,

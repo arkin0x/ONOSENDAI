@@ -215,7 +215,7 @@ export class Cells {
 
   arms(p: V): V[] { return DIRS.filter((d) => this.solid(add(p, d))) }
 
-  /** A Mossweave with none of its own beside it: a low burr on what it leans on (the way to that, down where there is nothing). The rest of it fills its cell. */
+  /** A Mossweave with none of its own beside it: a low pad on what it leans on (the way to that, down where there is nothing). The rest of it fills its cell. */
   mossAlone(p: V): V | null {
     if (this.sameAxes(p, MOSS).length) return null
     return [DIRS[3], DIRS[0], DIRS[1], DIRS[4], DIRS[5], DIRS[2]].find((d) => this.solid(add(p, d))) ?? [0, -1, 0]

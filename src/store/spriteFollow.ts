@@ -189,7 +189,6 @@ let routeMtp: { book: MtpBook; version: number } | null = null
 let wantedAt = -Infinity
 const WANT_GAP_MS = 15_000
 
-/** The route of `id` now, from the page's block data; the headers it needs asked for when they are not here. */
 /** A Stirring's place (lib/sprites/trailFollower.ts): its crawl's head by the wall clock; null for any other id. */
 function trailPlaceNow(id: string, wallMs: number): { sprite: Sprite; P: Units; at: Position } | null {
   const f = trailFollowerById(id)
@@ -205,6 +204,7 @@ function trailRouteNow(id: string): { sprite: Sprite; P: Units; points: Float64A
   return { sprite: f, P: trailPointAt(f, Math.floor(worldNow() * 1000)), points: trailRoutePoints(f), last: 1 }
 }
 
+/** The route of `id` now, from the page's block data; the headers it needs asked for when they are not here. */
 function routeNow(id: string): { sprite: Sprite; P: Units; points: Float64Array; last: number } | null {
   const place = spritePlaceNow(id)
   if (!place) return null

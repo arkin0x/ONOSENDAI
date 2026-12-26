@@ -213,6 +213,7 @@ function onMoss(): [number, number, number] | null {
  * frame sound may be heard: never under MUTE ALL, Sound effects off or TV.
  */
 export function footstepFrame(now: number = performance.now()): void {
+  let stood = false
   try {
     if (!preloaded && useCyberspace.getState().walking) preloaded = preloadSfx()
     const frame = readFootstepFrame(now)
@@ -221,10 +222,15 @@ export function footstepFrame(now: number = performance.now()): void {
     // On Mossweave: where you stand is lit, each footfall is soft and leaves its print (lib/materials/mossSteps.ts).
     const foot = frame.onFoot ? onMoss() : null
     mossStand(foot)
+    stood = true
     if (!footstepDue(st, frame, now)) return
     if (foot) noteMossStep(foot, now / 1000)
     sfx.play('step', foot ? MOSS_STEP : 1, now)
-  } catch { /* never in the frame's way */ }
+  } catch {
+    // Never in the frame's way. A frame that could not say where you stand says nowhere: the walk is only slowed on
+    // Mossweave it knows is underfoot (store/walkFluid.ts), never by a stand left over from an earlier frame.
+    if (!stood) mossStand(null)
+  }
 }
 
 /** For tests: forget the counter and the last frame. */

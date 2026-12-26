@@ -53,6 +53,7 @@ import { setSfxOn, forgetSfxSwitch } from '../sfxSwitch'
 import { setTvOn } from '../tvOn'
 import { setBroadcastForTest } from '../../lib/tv/broadcast'
 import type { Position } from '../../lib/space'
+import { mossStand, mossUnderfoot } from '../../lib/materials/mossSteps'
 
 describe('the counter', () => {
   const on = (moved: number) => ({ onFoot: true, moved, moving: moved > 0 })
@@ -239,6 +240,15 @@ describe('the frame', () => {
     for (let i = 0; i < 5; i++) frame()
     await new Promise((r) => setTimeout(r, 0))
     expect(fetch).toHaveBeenCalledTimes(11)
+  })
+
+  it('a frame that throws before it knows where you stand leaves you standing on no Mossweave: the slower walk never sticks', () => {
+    mossStand([0, 0, 0])
+    expect(mossUnderfoot()).toBe(true)
+    const broken = vi.spyOn(useCyberspace, 'getState').mockImplementation(() => { throw new Error('broken') })
+    expect(() => footstepFrame(1000)).not.toThrow()
+    broken.mockRestore()
+    expect(mossUnderfoot()).toBe(false)
   })
 
   it('the frame allocates nothing: the same answer object, frame after frame', () => {

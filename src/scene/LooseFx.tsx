@@ -16,7 +16,7 @@
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { BoxGeometry, Group, Matrix4, ShaderMaterial, Vector3, type DataTexture, type Mesh } from 'three'
+import { BoxGeometry, Group, Matrix4, ShaderMaterial, Vector3, type DataTexture, type Mesh, type Object3D } from 'three'
 import { terrainSession } from '../store/useTerrain'
 import { useCyberspace } from '../store/useCyberspace'
 import { LOOSE_MS, WIGGLE_MS, fxNow, pruneLooseFx, useLooseFx, type LooseShow } from '../store/useLooseFx'
@@ -103,6 +103,20 @@ export function copyPiece(world: Pick<TerrainWorld, 'origin' | 'blockCs'> | null
   return pieceAt(id, [place(o.x, x), place(o.y, y), place(o.z, z)], (i, j, k) => world.blockCs(x + i, y + j, z + k), clearTable())
 }
 
+/**
+ * A stuck copy's place at `e` ms into its wiggle, in cell `cell`: rocking about two axes at once and jolting, dying
+ * away (pulled, it will not come); a crafted piece just over its own size, a block a little more.
+ */
+export function stuckPose(g: Object3D, e: number, cell: readonly [number, number, number], isCraft: boolean): void {
+  const [cx, cy, cz] = [cell[0] + 0.5, cell[1] + 0.5, cell[2] + 0.5]
+  const t = clamp01(e / WIGGLE_MS)
+  const fade = (1 - t) * (1 - t)
+  const sec = e / 1000
+  g.position.set(cx + 0.035 * fade * Math.sin(sec * 71), cy + 0.02 * fade * Math.sin(sec * 53 + 1.1), cz + 0.03 * fade * Math.sin(sec * 64 + 2.3))
+  g.rotation.set(0.07 * fade * Math.sin(sec * 58), 0.05 * fade * Math.sin(sec * 47 + 0.7), 0.08 * fade * Math.sin(sec * 66 + 1.9))
+  g.scale.setScalar(isCraft ? 1.02 : 1.09)
+}
+
 /** One show: a copy of the block, moved each frame. */
 function Show({ show, body }: { show: LooseShow; body: { x: number; y: number; z: number; ok: boolean } }): JSX.Element | null {
   const group = useRef<Group>(null)
@@ -149,13 +163,7 @@ function Show({ show, body }: { show: LooseShow; body: { x: number; y: number; z
     const s = terrainSession
     if (!lit.current && look && body.ok && s) { shineFor(s, show.cell, body, look.shine); lit.current = true }
     if (show.kind === 'stuck') {
-      // Rocking about two axes at once and jolting, dying away: pulled, it will not come.
-      const t = clamp01(e / WIGGLE_MS)
-      const fade = (1 - t) * (1 - t)
-      const sec = e / 1000
-      g.position.set(cx + 0.035 * fade * Math.sin(sec * 71), cy + 0.02 * fade * Math.sin(sec * 53 + 1.1), cz + 0.03 * fade * Math.sin(sec * 64 + 2.3))
-      g.rotation.set(0.07 * fade * Math.sin(sec * 58), 0.05 * fade * Math.sin(sec * 47 + 0.7), 0.08 * fade * Math.sin(sec * 66 + 1.9))
-      g.scale.setScalar(craft ? 1.02 : 1.09)
+      stuckPose(g, e, show.cell, isCraft)
       if (look) for (const m of look.materials) m.uniforms.uLevel.value = 1
       return
     }

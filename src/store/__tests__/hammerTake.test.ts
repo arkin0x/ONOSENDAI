@@ -287,6 +287,24 @@ describe('edges (code review of #1609)', () => {
     expect(was.world.blockCs(c[0], c[1], c[2])).toBe(2)
   })
 
+  it('struck twice before the first blow: taken once, counted as mined once', async () => {
+    await openSurveyed()
+    const c = placeOne()
+    useTerrain.setState({ inventory: hold(withHammer(T().inventory), HAMMER_ID) })
+    const mined = T().tally.mined
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    expect(T().mine(hitAt(c))).toBe(true)
+    vi.advanceTimersByTime(HIT_IMPACT_MS / 2)
+    // The block still stands until the blow, so a second hit swings at it too.
+    expect(T().mine(hitAt(c))).toBe(true)
+    vi.advanceTimersByTime(HIT_IMPACT_MS * 2)
+    expect(terrainSession!.world.blockCs(c[0], c[1], c[2])).toBe(EMPTY)
+    expect(T().tally.mined).toBe(mined + 1)
+    const o = terrainSession!.world.origin
+    const key = `${o.x + BigInt(c[0])},${o.y + BigInt(c[1])},${o.z + BigInt(c[2])},0`
+    expect(useQuarry.getState().drops.filter((d) => d.key === key)).toHaveLength(1)
+  })
+
   it('a Hammer lying in a field you left is gone', async () => {
     await openSurveyed()
     useTerrain.setState({ inventory: emptyInventory() })

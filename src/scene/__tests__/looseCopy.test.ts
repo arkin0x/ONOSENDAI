@@ -6,7 +6,9 @@
 
 import { describe, expect, it } from 'vitest'
 import type { DataTexture, ShaderMaterial } from 'three'
-import { BOX_FACE_TILES, copyLook, copyPiece } from '../LooseFx'
+import { Group } from 'three'
+import { BOX_FACE_TILES, copyLook, copyPiece, stuckPose } from '../LooseFx'
+import { WIGGLE_MS } from '../../store/useLooseFx'
 import { tileTexture } from '../quarryDrops'
 import { blockKind } from '../../lib/terrain/blocks'
 import { onePiece, pieceAt } from '../../lib/materials/craft/one'
@@ -59,5 +61,24 @@ describe("a stuck material's copy is the piece shown in its cell", () => {
     const alone = { origin: world.origin, blockCs: (x: number, y: number, z: number): number => (x === 5 && y === 5 && z === 6 ? GLASS : 0) }
     const at = copyPiece(alone as never, [5, 5, 6], GLASS)!
     expect(at.whole).toBe(true)
+  })
+})
+
+describe("the stuck wiggle's frame (LooseFx Show's useFrame calls stuckPose)", () => {
+  it('a placed material: rocks in its cell, just over its own size, and settles back', () => {
+    const g = new Group()
+    stuckPose(g, 37, [5, 5, 6], true)
+    expect(g.scale.x).toBeCloseTo(1.02)
+    expect(Math.abs(g.position.x - 5.5) + Math.abs(g.rotation.z)).toBeGreaterThan(0.001)
+    expect(Math.abs(g.position.x - 5.5)).toBeLessThan(0.05)
+    stuckPose(g, WIGGLE_MS, [5, 5, 6], true)
+    expect(g.position.x).toBeCloseTo(5.5, 9); expect(g.position.y).toBeCloseTo(5.5, 9); expect(g.position.z).toBeCloseTo(6.5, 9)
+    for (const r of [g.rotation.x, g.rotation.y, g.rotation.z]) expect(Math.abs(r)).toBe(0)
+  })
+
+  it('a block: a little bigger than a material', () => {
+    const g = new Group()
+    stuckPose(g, 37, [0, 0, 0], false)
+    expect(g.scale.x).toBeCloseTo(1.09)
   })
 })

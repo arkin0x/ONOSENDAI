@@ -44,7 +44,7 @@ let seen: unknown = null
 let jumped = false
 
 /**
- * Walls and ceilings (lib/materials/mossWalls.ts, preview only). `home` is the up the view had before a face took you,
+ * Walls and ceilings (lib/materials/mossWalls.ts). `home` is the up the view had before a face took you,
  * null while the view is its own; `arriving` is when the view was turned to a face you have not yet stood on, null otherwise;
  * `left` is the face you last left, by the way it looks, and `leftUntil` when it may take you again: only that face rests,
  * any other takes you at once (the owner, after his phone test: face to face, for obstacle courses). `leaping` is a jump off a face that

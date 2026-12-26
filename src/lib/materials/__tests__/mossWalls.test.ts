@@ -8,10 +8,36 @@ import { describe, expect, it } from 'vitest'
 import { Quaternion, Vector3 } from 'three'
 import { canonicalQuaternion, rotateView, viewAxes, type AxisDirection } from '../../space'
 import { viewDown } from '../../walkDown'
-import { VIEW_TURN_MS, beginViewTurn, endViewTurn, viewTurnLeft, viewWithUp } from '../mossWalls'
+import { VIEW_TURN_MS, beginViewTurn, endViewTurn, mossWallsOn, mossWallsSwitch, viewTurnLeft, viewWithUp } from '../mossWalls'
 
 const v = (d: AxisDirection): number[] => [d.axis === 'x' ? d.dir : 0, d.axis === 'y' ? d.dir : 0, d.axis === 'z' ? d.dir : 0]
 const axes = (q: ReturnType<typeof canonicalQuaternion>) => { const a = viewAxes(q); return { right: v(a.right), up: v(a.up), out: v(a.out) } }
+
+describe('the switch: on for everyone (the owner, 2026-12-26: "ship it")', () => {
+  const store = (had: Record<string, string> = {}) => {
+    const m = new Map(Object.entries(had))
+    return { m, getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v) }, removeItem: (k: string) => { m.delete(k) } }
+  }
+
+  it('with nothing asked and nothing kept, Mossweave walls are on: here, and on any page', () => {
+    expect(mossWallsOn()).toBe(true)
+    expect(mossWallsSwitch('', store())).toBe(true)
+    expect(mossWallsSwitch('?other=1', store())).toBe(true)
+  })
+
+  it('a device an earlier preview left switched on is on, as all are', () => {
+    expect(mossWallsSwitch('', store({ 'onosendai:mosswalls': '1' }))).toBe(true)
+  })
+
+  it('?mosswalls=0 turns them off on this device and is remembered; ?mosswalls=1 forgets that', () => {
+    const s = store()
+    expect(mossWallsSwitch('?mosswalls=0', s)).toBe(false)
+    expect(mossWallsSwitch('', s)).toBe(false)
+    expect(mossWallsSwitch('?mosswalls=1', s)).toBe(true)
+    expect(mossWallsSwitch('', s)).toBe(true)
+    expect(s.m.size).toBe(0)
+  })
+})
 
 describe('the view turned onto a face', () => {
   it('up already: the same view', () => {

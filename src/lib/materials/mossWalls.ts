@@ -1,6 +1,6 @@
 /**
  * mossWalls.ts - Mossweave on walls and ceilings (owner, rulings of
- * 2026-12-25; plan part 3): the preview switch, and the turn of the view.
+ * 2026-12-25; plan part 3): the switch, and the turn of the view.
  *
  * What has you is a direction: the way the face you hit looks. Caught on a
  * wall or a ceiling, that face is under your feet: the view turns so its up
@@ -8,30 +8,37 @@
  * has (lib/walkDown.ts), so stairs, falls and jumps are the walk's own along
  * the new down. Let go, the view turns back to the up it had.
  *
- * PREVIEW ONLY until the owner's phone test: off on production, whatever is
- * asked. A preview build or localhost opened with `?mosswalls=1` has it,
- * and that device remembers until `?mosswalls=0` (as lib/materials/released.ts
- * does for its own switch). Off, Mossweave catches on floors only, as part 2.
+ * ON FOR EVERYONE (the owner, 2026-12-26, after playing it on a preview: "ship it"). It was a preview's alone, asked
+ * for with `?mosswalls=1`. The switch is kept the other way round, to turn it off on one device if it ever must be:
+ * a page opened with `?mosswalls=0` has Mossweave catch on floors only, as part 2, and that device remembers until it
+ * is opened with `?mosswalls=1`.
  */
 
 import { Quaternion, Vector3 } from 'three'
-import { previewHost } from '../blueprint/devGrant'
 import type { AxisDirection } from '../space'
 
 const KEY = 'onosendai:mosswalls'
 
+/**
+ * The switch for a page opened at `search`, kept in `store`: on unless this device was told off. `?mosswalls=0` turns
+ * it off and is remembered; `?mosswalls=1` forgets that. A '1' an earlier preview left in the store is on, as all are.
+ */
+export function mossWallsSwitch(search: string, store: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>): boolean {
+  const asked = new URLSearchParams(search).get('mosswalls')
+  if (asked === '0') store.setItem(KEY, '0')
+  else if (asked === '1') store.removeItem(KEY)
+  return store.getItem(KEY) !== '0'
+}
+
 function switchedHere(): boolean {
   try {
-    if (!previewHost() || typeof document === 'undefined') return false
-    const asked = new URLSearchParams(location.search).get('mosswalls')
-    if (asked === '1') localStorage.setItem(KEY, '1')
-    else if (asked === '0') localStorage.removeItem(KEY)
-    return localStorage.getItem(KEY) === '1'
-  } catch { return false }
+    if (typeof document === 'undefined') return true
+    return mossWallsSwitch(location.search, localStorage)
+  } catch { return true }
 }
 let on = switchedHere()
 
-/** Whether Mossweave catches on walls and ceilings here: a preview with the switch, never production. */
+/** Whether Mossweave catches on walls and ceilings here: everywhere, unless this device was told off (`?mosswalls=0`). */
 export const mossWallsOn = (): boolean => on
 
 /** For tests and the pictures script: the switch, as if the page had been opened with it or without. */

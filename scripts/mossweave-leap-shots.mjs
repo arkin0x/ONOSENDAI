@@ -1,5 +1,5 @@
 /**
- * mossweave-leap-shots.mjs: Mossweave face to face (preview switch `?mosswalls=1`), in a page opened as a player
+ * mossweave-leap-shots.mjs: Mossweave face to face (on for everyone, nothing asked in the address), in a page opened as a player
  * opens it. Two Mossweave walls face each other across a rock floor. Walked into, the first has you: fine green vines
  * grow round the GRAVITY button, which goes a darker green and reads CAUGHT, and they stay while it has you. A jump
  * off a wall comes back down onto it, and a jump at the wall across is taken by it in the air: a chain. A Mossweave
@@ -42,7 +42,7 @@ for (const size of SIZES) {
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch { /* none */ } }, [pk, ns])
   const shot = async (name) => { await page.screenshot({ path: `${OUT}/${name}-${s}.png` }); console.log(`${s} ${name}`) }
-  await page.goto(`${BASE}/?mosswalls=1`)
+  await page.goto(`${BASE}/`)
   await page.waitForTimeout(12000)
   await page.evaluate(async () => { const tu = (await import('/src/store/useTutorial.ts')).useTutorial; if (tu.getState().active) tu.getState().end('skipped') })
   // Asked until the terrain is there: a slow machine takes its time to open.
@@ -165,7 +165,7 @@ for (const size of SIZES) {
   const settledButton = async (done) => { let b = await button(); for (let i = 0; i < 40 && !done(b); i++) { await page.waitForTimeout(250); b = await button() } return b }
 
   // 0. The switch, and a button with nothing on it.
-  check(s, 'opened with ?mosswalls=1 on a preview, the switch is on', await page.evaluate(async () => (await import('/src/lib/materials/mossWalls.ts')).mossWallsOn()))
+  check(s, 'opened with nothing asked, Mossweave walls are on', await page.evaluate(async () => (await import('/src/lib/materials/mossWalls.ts')).mossWallsOn()))
   let st = await state()
   let b = await button()
   const box0 = b?.box

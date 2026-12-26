@@ -86,12 +86,14 @@ for (const size of SIZES) {
       const cam = window.__camera, f = new cam.position.constructor(), was = new cam.position.constructor()
       const frame = () => new Promise((r) => requestAnimationFrame(r))
       let same = 0, frames = 0
-      for (const t0 = performance.now(); (same < 8 || frames < 20) && performance.now() - t0 < 30000; frames++) { await frame(); f.set(0, 0, -1).applyQuaternion(cam.quaternion); same = f.distanceTo(was) < 1e-5 ? same + 1 : 0; was.copy(f) }
+      for (const t0 = performance.now(); (same < 8 || frames < 20) && performance.now() - t0 < 120000; frames++) { await frame(); f.set(0, 0, -1).applyQuaternion(cam.quaternion); same = f.distanceTo(was) < 1e-5 ? same + 1 : 0; was.copy(f) }
       return { rested: same >= 8, frames, looks: [f.x, f.y, f.z].map((n) => Math.round(n * 1000) / 1000) }
     })
   }
   // In degrees, the same turn on every screen: a drag across the whole width is a full turn (lib/walkLook.ts).
-  const look = async (right, down) => { const l = await drag((right * size.w) / 360, (down * size.w) / 360); console.log(`${s} looked ${right} right, ${down} down: ${JSON.stringify(l)}`); return l }
+  // A look that never came to rest in the time it had is a setup that failed, and is said so: at 390 once it had ten
+  // frames in thirty seconds, the walk still faced the old way, and the key found for the strafe was W (run 51935376683).
+  const look = async (right, down) => { const l = await drag((right * size.w) / 360, (down * size.w) / 360); console.log(`${s} looked ${right} right, ${down} down: ${JSON.stringify(l)}`); if (!l.rested) check(s, `the look came to rest after turning ${right} right, ${down} down`, false, l); return l }
   const quiet = () => page.evaluate(async () => (await import('/src/store/blueprintUnlock.ts')).useBlueprintUnlock.setState({ queue: [] }))
 
 
@@ -100,6 +102,11 @@ for (const size of SIZES) {
   // A rock floor with a patch of Mossweave in it (x 4 to 8, z 0 to 3), and a tall Mossweave wall along it (z 4), fourteen high.
   for (let z = -4; z <= 6; z++) for (let x = -10; x <= 10; x++) scene.push([x, -1, z, x >= 4 && x <= 8 && z >= 0 && z <= 3 ? 71 : 1])
   for (let y = 0; y <= 13; y++) for (let x = -8; x <= 8; x++) scene.push([x, y, 4, 71])
+  // The click that gives the scene the keys, while the field is still empty: a click on the scene takes the block under
+  // it. Made once the wall stood, at 412 with the look 15 degrees down it took the wall's block at (-1, 3, 4), the walker
+  // went through the hole and off the floor (run 51935236277; shown again by hand, 2026-12-26).
+  await page.locator('canvas').first().click({ position: { x: 5, y: 5 }, force: true }).catch(() => {})
+  await page.waitForTimeout(1500)
   const built = await place(scene)
   check(s, 'the scene was built', built === scene.length, { built, of: scene.length })
   await page.evaluate(async () => { const t = await import('/src/store/useTerrain.ts'); const inv = t.useTerrain.getState().inventory; t.useTerrain.getState().selectSlot(Math.max(0, inv.hotbar.indexOf(1000))) })
@@ -118,6 +125,17 @@ for (const size of SIZES) {
   })
   const start = (await state()).at
   const rel = (st) => [st.at[0] - start[0], st.at[1] - start[1], st.at[2] - start[2]]
+  // The wall's blocks that are no longer Mossweave, by where they are from the start: a meeting with a wall that has a
+  // hole in it is no meeting (at 412 once the walker went through one three blocks up, down the far side and off the
+  // floor: run 51935236277). Said at each step of the setup, so the step that made the hole is named.
+  const holes = () => page.evaluate(async (start) => {
+    const t = await import('/src/store/useTerrain.ts'), w = t.terrainSession.world, out = []
+    for (let y = 0; y <= 13; y++) for (let x = -8; x <= 8; x++) if (w.blockCs(start[0] + x, start[1] + y, start[2] + 4) !== 71) out.push([x, y, 4])
+    return out
+  }, start)
+  let holed = ''
+  const whole = async (step) => { const h = JSON.stringify(await holes()); if (h !== holed) console.log(`${s} the wall after ${step}: ${h === '[]' ? 'whole' : 'not Mossweave at ' + h}`); holed = h; return h === '[]' }
+  await whole('the scene was built')
   const walk = async (key, done, most = 90) => { let st = await state(); for (let i = 0; i < most && !done(st); i++) { await page.keyboard.down(key); await page.waitForTimeout(90); await page.keyboard.up(key); await page.waitForTimeout(260); st = await state() } return st }
   const until = async (done, ms = 10000) => { let x = await state(); for (let t = 0; t < ms && !done(x); t += 50) { await page.waitForTimeout(50); x = await state() } return x }
   const landed = async () => { await until((x) => !x.air); await page.waitForTimeout(1200); return state() }
@@ -147,7 +165,7 @@ for (const size of SIZES) {
   }
   await page.evaluate(async () => { (await import('/src/store/useWalk.ts')).useWalk.getState().setGravity(true); (await import('/src/store/fluidSwitch.ts')).useFluidWalk.setState({ on: true, paused: false }) })
   await page.waitForTimeout(2500)
-  await page.locator('canvas').first().click({ position: { x: 5, y: 5 }, force: true }).catch(() => {})
+  await whole('gravity and the fluid walk were set')
 
   // Every sound asked for, by name: the real call still runs.
   await page.evaluate(async () => { const m = await import('/src/lib/sfx.ts'); window.__played = []; const real = m.sfx.play; m.sfx.play = (name, ...rest) => { window.__played.push(name); return real(name, ...rest) } })
@@ -232,10 +250,15 @@ for (const size of SIZES) {
         const seenNow = cs.getState().view
         const now = () => (drew(c) ? c.toDataURL('image/png') : 'EMPTY')
         if (mt.shotView === null) mt.shotView = seenNow
-        if (mt.since < 0 && seenNow !== mt.shotView) { mt.since = 0; mt.shots.before = mt.prev }
-        if (mt.since >= 0) { if (mt.catchAt.includes(mt.since)) mt.shots['t' + String(mt.since).padStart(2, '0')] = now(); mt.since++ } else mt.prev = now()
+        if (mt.since < 0 && seenNow !== mt.shotView) { mt.since = 0; mt.shots.before = keptDrawn ? kept.canvas.toDataURL('image/png') : 'EMPTY' }
+        if (mt.since >= 0) { if (mt.catchAt.includes(mt.since)) mt.shots['t' + String(mt.since).padStart(2, '0')] = now(); mt.since++ }
+        // The frame before the turn is not known until the turn: every frame until then is kept as a plain copy (quick),
+        // and only the one that turned out to be it is made a picture (slow on the runner's software drawing).
+        else { keptDrawn = drew(c); if (keptDrawn) { if (kept.canvas.width !== c.width || kept.canvas.height !== c.height) { kept.canvas.width = c.width; kept.canvas.height = c.height } kept.clearRect(0, 0, c.width, c.height); kept.drawImage(c, 0, 0) } }
       }
     }
+    const kept = document.createElement('canvas').getContext('2d')
+    let keptDrawn = false
     const rootStore = root.__r3f?.root
     let drawHooked = false
     if (rootStore?.getState?.().internal?.subscribe) { rootStore.getState().internal.subscribe({ current: afterDraw }, 100000, rootStore); drawHooked = true }
@@ -290,6 +313,7 @@ for (const size of SIZES) {
   }
   // One meeting: `key` held for `frames` frames of a sixtieth of a second, every frame read.
   const meet = async (name, key, frames = 60) => {
+    check(s, `${name}: the wall is whole before the meeting`, await whole(`the setup of ${name}`), { holes: holed })
     await walls(true)
     await still()
     // The look comes to rest too (its turn is eased).
@@ -434,6 +458,7 @@ for (const size of SIZES) {
     // Looking a little down, at the wall's foot, as a player walking at a wall does.
     // WAY=face or WAY=strafe: one meeting alone (a slow machine does not get through both in the runner's time).
     if (process.env.WAY !== 'strafe') {
+      await whole(`standing before the wall on the ${floor} floor`)
       await look(0, 25)
       await meet(`${floor}-floor-face-first`, 'KeyW')
       await look(0, -25)
@@ -441,6 +466,7 @@ for (const size of SIZES) {
     }
     if (process.env.WAY === 'face') continue
     // Side on to the wall: a quarter turn of the look, and the key that strafes at the wall is found by trying.
+    await whole(`the face-first meeting on the ${floor} floor and standing again`)
     await look(90, 0)
     const side = await keyTo(2, 1)
     if (side) { await walk(OPP[side], (st) => rel(st)[2] <= 1, 20); await still() }

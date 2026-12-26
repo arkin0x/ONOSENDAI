@@ -70,7 +70,15 @@ try {
     window.__keepWell = setInterval(() => { if (useGravityWells.getState().owners[0]?.owner !== well.owner) set() }, 500)
     return { cores, below: cores + up, plane: cs.plane }
   }, [CORES, UP])))
-  if (process.env.UP) { await page.waitForTimeout(6000); await page.screenshot({ timeout: 120000, path: `${OUT}/${size.w}-${when}-above.png` }); console.log(W, when, 'above', UP) }
+  if (process.env.UP) {
+    // From above, looking down at it: WALK without gravity keeps your height.
+    await page.evaluate(async (px) => { const w = (await import('/src/store/useWalk.ts')).useWalk; w.getState().setGravity(false); w.getState().enter(); (await import('/src/lib/walkLook.ts')).walkLookBy(0, px) }, Math.round(size.w * 55 / 360))
+    await page.waitForTimeout(7000)
+    await page.screenshot({ timeout: 120000, path: `${OUT}/${size.w}-${when}-above.png` })
+    console.log(W, when, 'above', UP)
+    await page.evaluate(async (px) => { (await import('/src/lib/walkLook.ts')).walkLookBy(0, -px) }, Math.round(size.w * 55 / 360))
+    await page.waitForTimeout(1500)
+  }
   await page.evaluate(async () => { const w = (await import('/src/store/useWalk.ts')).useWalk; w.getState().setGravity(true); w.getState().enter() })
   await page.waitForTimeout(12000)
   const where = () => page.evaluate(async () => {

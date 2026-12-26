@@ -1,5 +1,5 @@
 /**
- * mossweave-walls-shots.mjs: Mossweave catches you on walls and ceilings (preview switch `?mosswalls=1`), in a page
+ * mossweave-walls-shots.mjs: Mossweave catches you on walls and ceilings (on for everyone, nothing asked in the address), in a page
  * opened as a player opens it. A rock floor, a Mossweave wall ahead with a one-block Mossweave step on it and rock
  * beside it, and a Mossweave ceiling. With the switch off the wall is only a wall. On: walking into the wall, it has
  * you, the view comes round so the wall is under your feet and the button reads CAUGHT; you walk up it, over the step,
@@ -38,7 +38,7 @@ for (const size of SIZES) {
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch { /* none */ } }, [pk, ns])
   const shot = async (name) => { await page.screenshot({ path: `${OUT}/${name}-${s}.png` }); console.log(`${s} ${name}`) }
-  await page.goto(`${BASE}/?mosswalls=1`)
+  await page.goto(`${BASE}/`)
   await page.waitForTimeout(12000)
   await page.evaluate(async () => { const tu = (await import('/src/store/useTutorial.ts')).useTutorial; if (tu.getState().active) tu.getState().end('skipped') })
   // Asked until the terrain is there: a slow machine takes its time to open.
@@ -116,7 +116,7 @@ for (const size of SIZES) {
   await page.locator('canvas').first().click({ position: { x: 5, y: 5 }, force: true }).catch(() => {})
 
   // 0. The page was opened with the switch.
-  check(s, 'opened with ?mosswalls=1 on a preview, the switch is on', await page.evaluate(async () => (await import('/src/lib/materials/mossWalls.ts')).mossWallsOn()))
+  check(s, 'opened with nothing asked, Mossweave walls are on', await page.evaluate(async () => (await import('/src/lib/materials/mossWalls.ts')).mossWallsOn()))
   let st = await state()
   check(s, 'on the rock floor nothing has you', !st.caught && st.gravity && st.down === '-y' && st.up === '+y', st)
 

@@ -1,5 +1,5 @@
 /**
- * mossweave-meet-probe.mjs: meeting a Mossweave wall on foot (preview switch `?mosswalls=1`), frame by frame. The owner,
+ * mossweave-meet-probe.mjs: meeting a Mossweave wall on foot (on for everyone, nothing asked in the address), frame by frame. The owner,
  * 2026-12-26, on his phone: "walking face first into a mossweave isn't smooth. i feel like the camera freaks out because
  * of the collision. same with strafing sideways into the wall".
  *
@@ -42,7 +42,7 @@ for (const size of SIZES) {
   const shot = async (name) => { await page.screenshot({ path: `${OUT}/${name}-${s}.png` }); console.log(`${s} ${name}`) }
   // The page's clock can be stepped (the meetings below); until it is paused it runs as ever.
   await page.clock.install()
-  await page.goto(`${BASE}/?mosswalls=1`)
+  await page.goto(`${BASE}/`)
   await page.waitForTimeout(12000)
   await page.evaluate(async () => { const tu = (await import('/src/store/useTutorial.ts')).useTutorial; if (tu.getState().active) tu.getState().end('skipped') })
   // Asked until the terrain is there: a slow machine takes its time to open.
@@ -170,14 +170,17 @@ for (const size of SIZES) {
     const r6 = (n) => Math.round(n * 1e6) / 1e6
     const v6 = (v) => [r6(v.x), r6(v.y), r6(v.z)]
     // What is drawn, whatever the view and the rig say: where the things of the scene stand as the camera sees them,
-    // by the matrices the frame was drawn with. A thing that jumps here jumped on screen.
+    // by the matrices the frame was drawn with. A thing that jumps here jumped on screen. Where it stands, not how it
+    // is turned: a model that keeps itself upright on screen (the spawn marker, a beacon) turns in place when the view
+    // does, as it always has.
     const root = window.__scene
     let seen = null
     const inv = cam.matrixWorld.clone(), p = new V3()
     const drawn = () => {
       if (!seen || seen.length === 0) { seen = []; root.traverse((o) => { if ((o.isMesh || o.isInstancedMesh || o.isLineSegments || o.isPoints) && o.visible && seen.length < 60) seen.push(o) }) }
       inv.copy(cam.matrixWorld).invert()
-      return seen.map((o) => { p.set(10, 7, 3).applyMatrix4(o.matrixWorld).applyMatrix4(inv); return v3(p) })
+      // Only what is drawn: a thing hidden, or under a hidden group, is nowhere on screen.
+      return seen.map((o) => { for (let q = o; q; q = q.parent) if (!q.visible) return null; p.setFromMatrixPosition(o.matrixWorld).applyMatrix4(inv); return v3(p) })
     }
     window.__meet = { rows: null, names: () => (seen ?? []).map((o) => { const up = []; for (let q = o; q && up.length < 4; q = q.parent) up.push(`${q.type}${q.name ? ':' + q.name : ''}${q.isInstancedMesh ? '#' + q.count : ''}`); return up.join('<') }) }
     let lastView = cs.getState().view
@@ -195,7 +198,7 @@ for (const size of SIZES) {
     }
     requestAnimationFrame(frame)
   })
-  const tap = async () => { if (size.touch) await page.locator('.walkside .touchpad__key--down').first().tap({ force: true }); else await page.locator('.terrain-gravity').first().click() }
+  const tap = async () => { if (size.touch) await page.locator('.walkside .touchpad__key--down').first().tap({ force: true }); else await page.locator('.terrain-gravity').first().click({ force: true }) }
   const OPP = { KeyW: 'KeyS', KeyS: 'KeyW', KeyA: 'KeyD', KeyD: 'KeyA' }
   const deg = (a, b) => (Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]))) * 180) / Math.PI
   const FRAME = 1000 / 60
@@ -233,7 +236,6 @@ for (const size of SIZES) {
     await page.keyboard.down(key)
     for (let i = 0; i < frames; i++) await page.clock.runFor(FRAME)
     const rows = await page.evaluate(() => { const r = window.__meet.rows; window.__meet.rows = null; return r })
-    const names = await page.evaluate(() => window.__meet.names())
     const heard = await played()
     await page.keyboard.up(key)
     await page.clock.resume()
@@ -245,13 +247,18 @@ for (const size of SIZES) {
     const up0 = rows[at0].u
     const prog = rows.map((r, i) => (i < at0 ? 0 : deg(r.u, up0)))
     let back = 0, step = 0, look = 0, eyeStep = 0, stopped = 0
+    const names = await page.evaluate(() => window.__meet.names())
     // On screen, every frame, the frame the view turns in too: the most any far thing of the scene turned about the camera.
     const seenStep = rows.map((r, i) => {
       if (i === 0) return 0
       let most = 0
       for (let k = 0; k < r.drawn.length; k++) {
-        const a = r.drawn[k], b = rows[i - 1].drawn[k], la = Math.hypot(...a), lb = Math.hypot(...b)
-        if (!b || la < 8 || lb < 8) continue
+        const a = r.drawn[k], b = rows[i - 1].drawn[k]
+        // The far layers of the nebula are laid again a while after the view turns, not with it (TerrainNebula.tsx):
+        // as on every turn of the view before this one. Left out here, noted for its own fix.
+        if (!a || !b || /terrain-nebula-far/.test(names[k])) continue
+        const la = Math.hypot(...a), lb = Math.hypot(...b)
+        if (la < 8 || lb < 8) continue
         most = Math.max(most, deg(a.map((n) => n / la), b.map((n) => n / lb)))
       }
       return most
@@ -260,7 +267,9 @@ for (const size of SIZES) {
     if (process.env.TRACE && drawnAt > 0) {
       const r = rows[drawnAt], b4 = rows[drawnAt - 1]
       for (let k = 0; k < r.drawn.length; k++) {
-        const a = r.drawn[k], b = b4.drawn[k], la = Math.hypot(...a), lb = Math.hypot(...b)
+        const a = r.drawn[k], b = b4.drawn[k]
+        if (!a || !b) { console.log(`${s} ${name} frame ${drawnAt} thing ${k} ${names[k]}: hidden`); continue }
+        const la = Math.hypot(...a), lb = Math.hypot(...b)
         console.log(`${s} ${name} frame ${drawnAt} thing ${k} ${names[k]}: ${la < 8 || lb < 8 ? 'near' : deg(a.map((n) => n / la), b.map((n) => n / lb)).toFixed(1)} was ${b.join(',')} is ${a.join(',')}`)
       }
     }

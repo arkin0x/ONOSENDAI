@@ -77,7 +77,8 @@ export function tumble(e: number, rest: number = REST_ON_GROUND, yaw = 0.4, grou
   let y: number
   // Sinking (from a cell above your eye): no pop, it eases down to its rest as it eases aside, so it only ever goes farther from you.
   if (u < land) y = sink ? rest * ease : UP * u - FALL * u * u
-  else if (ground) y = rest + (u < land + BOUNCE_S ? BOUNCE * Math.sin((Math.PI * (u - land)) / BOUNCE_S) : 0)
+  // Sinking, it eases to a stop on what is below (no speed left to bounce), so it never comes back toward you.
+  else if (ground) y = rest + (!sink && u < land + BOUNCE_S ? BOUNCE * Math.sin((Math.PI * (u - land)) / BOUNCE_S) : 0)
   else y = rest + 0.03 * Math.sin((u - land) * 2.2) * clamp01((u - land) / 0.5)
   const after = Math.max(0, u - land)
   return {

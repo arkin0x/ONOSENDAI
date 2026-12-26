@@ -112,10 +112,19 @@ for (const size of SIZES) {
     check(far.every((x, i) => typeof x === 'number' && (i === 0 || x >= far[i - 1] - 1e-3)), `${c.name}: it only goes farther from your eye`)
     if (c.name === 'hover') check(rest?.sink && !rest.ground && rest.rest < -0.2 && rest.rest > -0.68, `${c.name}: it sinks part of the way and hovers`)
     else check(rest?.sink && rest.ground && Math.abs(rest.rest - -0.46) < 1e-6, `${c.name}: it sinks all the way and lies on the block below`)
-    // Let go: pulled to you, as any loose item within reach.
+    // Pulled to you, as any loose item within reach: its clock held through the flight (FLY_MS 420; drawn until 90% of
+    // it), so every moment of it is drawn and measured, then let go.
+    const fly = t0 + 1600
+    await hold(fly)
+    await sleep(1500)
+    for (const ms of [100, 250, 370]) {
+      await hold(fly + ms)
+      await sleep(1500)
+      const g = await page.evaluate(() => window.__hammerNear)
+      gaps.push(g)
+      if (ms === 250) await shot(`${c.name}-pulled`)
+    }
     await hold(null)
-    await sleep(300)
-    await shot(`${c.name}-pulled`)
     await sleep(2500)
     const got = await page.evaluate(async () => {
       const t = await import('/src/store/useTerrain.ts')
@@ -126,7 +135,7 @@ for (const size of SIZES) {
     })
     check(got.found && got.onBar && !got.lying, `${c.name}: it is pulled to you and is yours (${JSON.stringify({ found: got.found, onBar: got.onBar, lying: got.lying })})`)
     const n = got.near
-    console.log(`${size.name}: ${c.name}: nearest any part came to the camera, in the world: ${n?.least?.toFixed(4)}, the near cut ${n?.near}; at the moments: ${gaps.map((g) => g?.gap?.toFixed(4)).join(', ')}`)
+    console.log(`${size.name}: ${c.name}: nearest any part came to the camera, in the world: ${n?.least?.toFixed(4)}, the near cut ${n?.near}; at ${MOMENTS.join(', ')} ms and 100, 250, 370 ms into its flight to you: ${gaps.map((g) => g?.gap?.toFixed(4)).join(', ')}`)
     check(!!n && n.least > n.near, `${c.name}: never inside the camera's near cut, falling, resting or flying to you (${n?.least?.toFixed(4)} > ${n?.near})`)
   }
   await ctx.close()

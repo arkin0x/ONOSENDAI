@@ -83,6 +83,8 @@ describe('the fall out of the block', () => {
         expect(r.sink).toBe(at[1] > eye.y)
         // (Its fall, to its landing: at rest it bobs in place, by no more than the 0.035 above.)
         if (r.sink) for (let e = 1; e <= landS(r.rest) * 1000; e++) expect(far(e)).toBeGreaterThanOrEqual(far(e - 1) - 1e-6)
+        // Landed on the block below from a sink: still, no bounce back toward you.
+        if (r.sink && r.ground) for (let e = Math.ceil(landS(r.rest) * 1000); e <= 3000; e += 5) expect(far(e)).toBeGreaterThanOrEqual(far(e - 5) - 1e-6)
         expect(far(1300)).toBeGreaterThan(far(0))
       }
     }

@@ -8,9 +8,10 @@
  */
 
 import { Quaternion, Vector3, type Camera } from 'three'
-import { viewTurnLeft } from '../lib/materials/mossWalls'
+import { viewTurnLeft, viewTurnsBegun } from '../lib/materials/mossWalls'
 
-const kept = { applied: false, pos: new Vector3(), quat: new Quaternion() }
+const kept = { applied: false, pos: new Vector3(), quat: new Quaternion(), turn: -1 }
+const scratch = new Quaternion()
 const left = new Quaternion()
 const off = new Vector3()
 
@@ -29,8 +30,30 @@ export function turnCamera(camera: Camera, pivot: Vector3, now: number): void {
   kept.pos.copy(camera.position)
   kept.quat.copy(camera.quaternion)
   kept.applied = true
+  kept.turn = viewTurnsBegun()
   off.copy(camera.position).sub(pivot).applyQuaternion(q)
   camera.position.copy(pivot).add(off)
   camera.quaternion.premultiply(q)
   camera.updateMatrixWorld()
 }
+
+/**
+ * Which way the walk is to go by while the view comes round (scene/Scene.tsx ScreenAxes, lib/walkEye.ts walkFacing).
+ * The camera on screen is held back by what is left of the turn, so at the start of a turn onto a wall it still looks
+ * into the wall, which is down now: steered by it, forward was whatever little the look had along the wall, and a look
+ * a little down walked you back down the wall into the ground (the owner, 2026-12-26: "walking into a mossweave jumps
+ * and jitters 5 or 6 times rapidly until it finally accepts you for the turn"). The walk goes by the rig's own camera,
+ * the one in the view as it now is.
+ *
+ * `own`: that camera, once the rig has drawn a frame of this turn. `wait`: a turn has begun that the rig has not yet
+ * drawn a frame of, so no camera is the new view's yet, and the walk goes by the view's own axes for that frame. With
+ * no turn on, neither: the camera on screen is the rig's.
+ */
+export function steerCamera(now: number): { own: Quaternion | null; wait: boolean } {
+  if (!viewTurnLeft(now, scratch)) return STEER_NONE
+  if (kept.applied && kept.turn === viewTurnsBegun()) { STEER_OWN.own = kept.quat; return STEER_OWN }
+  return STEER_WAIT
+}
+const STEER_NONE = { own: null as Quaternion | null, wait: false }
+const STEER_OWN = { own: null as Quaternion | null, wait: false }
+const STEER_WAIT = { own: null as Quaternion | null, wait: true }

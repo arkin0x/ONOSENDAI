@@ -173,12 +173,14 @@ const CLIPS = {
     })
     await sleep(2500)
     const seen = []
+    // The ride's tunnel keeps a software-drawn page so busy that a call into it is now and then lost: asked again.
+    const again = async (fn) => { for (let i = 0; ; i++) { try { return await fn() } catch (e) { if (i === 3) throw e; await sleep(700) } } }
     for (const h of ['bare', 'hammer', 'bare', 'pod', 'bare']) {
-      await hand(page, h)
+      await again(() => hand(page, h))
       await sleep(1300)
-      seen.push(`${h} ${await page.evaluate(() => { const b = document.querySelector('.terrainview.is-riding .terrain-act--smash'); return b ? (getComputedStyle(b).visibility === 'visible' ? 'SMASH' : '-') : 'no ride dock' })}`)
+      seen.push(`${h} ${await again(() => page.evaluate(() => { const b = document.querySelector('.terrainview.is-riding .terrain-act--smash'); return b ? (getComputedStyle(b).visibility === 'visible' ? 'SMASH' : '-') : 'no ride dock' }))}`)
     }
-    await page.evaluate(async () => { const c = await import('/src/store/useCyberspace.ts'); c.useCyberspace.setState({ transit: null }) })
+    await again(() => page.evaluate(async () => { const c = await import('/src/store/useCyberspace.ts'); c.useCyberspace.setState({ transit: null }) }))
     const ok = seen.every((x) => x.endsWith(x.startsWith('bare') ? ' -' : 'SMASH'))
     return { ok, what: `On a ride: the dimmed SMASH (LAUNCH with the pod) follows the same rule, its place kept (${seen.join(', ')}).` }
   },

@@ -37,7 +37,7 @@ vi.mock('../../lib/relay', async (orig) => {
 })
 
 import { useCyberspace } from '../useCyberspace'
-import { tickFall, useWalk } from '../useWalk'
+import { crossingListenerErrors, tickFall, useWalk } from '../useWalk'
 import { useShards } from '../useShards'
 import { useWorkshop } from '../useWorkshop'
 import { clearWalls } from '../walkWalls'
@@ -53,6 +53,8 @@ import { setWildClockForTest } from '../wildClock'
 import { setWildWellsSwitchForTest } from '../../lib/wildWells/switch'
 import { T0_MS, stateAt, type Orbit } from '../../lib/wildWells/wildWells'
 import { resetWildWellsForTest, startWildWells, useWildWells } from '../useWildWells'
+import { wellChunk } from '../../scene/compassGravity'
+import { nowhere, seeHere } from '../../scene/Compass3D'
 
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
 const worldItemsOriginal = useShards.getState().worldItems
@@ -133,15 +135,15 @@ const SPEED = 3
  * A wild well of one core (reach 32) whose centre is 6 gibsons above the start at the test's first moment, going +Z at
  * SPEED: a lap so long (a = 4,000) that over the test it runs nearly straight.
  */
-function movingWell(): { orbit: Orbit; key: string } {
+function movingWell(height = 6.5, cores = 1): { orbit: Orbit; key: string } {
   const a = 4000
   const P = (2 * Math.PI * a) / SPEED
-  const off: V3 = [0.5, 6.5, 0.5]
+  const off: V3 = [0.5, height, 0.5]
   const orbit: Orbit = { a, b: a, P, Pp: 1e15, phase: 0, sense: 1, pair: false, C: [off[0] - a, off[1], off[2]], U0: [1, 0, 0], V0: [0, 0, 1] }
   // The first moment: a whole number of laps after time zero, so it stands at its phase, at `off`.
   world = T0_MS + Math.round(P * 1000) * 0 + P * 1000 * 50
   const k = 'wild:test:0'
-  wellField.setWild([{ key: k, at: { ...start }, plane: useCyberspace.getState().plane as 0 | 1, cores: 1, strength: 1, instant: true, move: { orbit, member: 0 } }], clock)
+  wellField.setWild([{ key: k, at: { ...start }, plane: useCyberspace.getState().plane as 0 | 1, cores, strength: 1, instant: true, move: { orbit, member: 0 } }], clock)
   wellField.tick(world)
   return { orbit, key: k }
 }
@@ -255,6 +257,109 @@ describe('a wild well\'s core carries you (owner, 2026-12-25)', () => {
     const from = feet()
     frames(1000)
     expect(Math.abs(feet()[2] - from[2])).toBeLessThan(8)
+  })
+})
+
+describe('smooth under a wild well (owner, 2026-12-26: "wild well moves as on a grid ... the pull is equally jarring")', () => {
+  /** The 3D compass's own listener (scene/Compass3D.tsx): your chunk, or the well's, looked up at every new gibson. */
+  function compassListening(): () => void {
+    const here = nowhere()
+    return useCyberspace.subscribe((s, was) => { if (s.cursor !== was.cursor) seeHere(here, s.cursor, wellChunk) })
+  }
+
+  /**
+   * Falling into a wild well 20 gibsons up, gibson after gibson, frame by frame: how the walk's speed and the eye's
+   * glide went at each, until it stands on the core.
+   */
+  function fallIn(held: () => void = () => {}): { frames: number; crossings: number; worstDrop: number; mostGlide: number; mostStep: number } {
+    movingWell(20.5, 2)
+    walk(true)
+    frame(16)
+    expect(wellHold.active).toBe(true)
+    held()
+    let crossings = 0, worstDrop = 1, mostGlide = 0, mostStep = 0, n = 0
+    let prevSpeed = 0
+    let prevCell = { ...useCyberspace.getState().cursor }
+    let prevFeet = feet()
+    for (let t = 0; t < 8000 && !wellWalker.onCore; t += 16) {
+      frame(16)
+      n++
+      const c = useCyberspace.getState().cursor
+      if (c.x !== prevCell.x || c.y !== prevCell.y || c.z !== prevCell.z) crossings++
+      prevCell = { ...c }
+      const f = fluidState()
+      const speed = Math.hypot(f.v.x, f.v.y, f.v.z)
+      if (!wellWalker.onCore && prevSpeed > 1) worstDrop = Math.min(worstDrop, speed / prevSpeed)
+      prevSpeed = speed
+      mostGlide = Math.max(mostGlide, Math.abs(f.glide.x), Math.abs(f.glide.y), Math.abs(f.glide.z))
+      const now = feet()
+      if (!wellWalker.onCore) mostStep = Math.max(mostStep, len(minus(now, prevFeet)))
+      prevFeet = now
+    }
+    return { frames: n, crossings, worstDrop, mostGlide, mostStep }
+  }
+
+  it('with the 3D compass listening, the pull carries you in smoothly: never stopped at a gibson, the eye never easing onto one', () => {
+    const off = compassListening()
+    try {
+      const r = fallIn()
+      expect(wellWalker.onCore).toBe(true)
+      expect(r.crossings).toBeGreaterThan(10)
+      // The speed only grows on the way in: never cut at a crossing (it was set to nothing at every one).
+      expect(r.worstDrop).toBeGreaterThan(0.9)
+      // The eye is the walker itself all the way: nothing to glide onto.
+      expect(r.mostGlide).toBeLessThan(0.05)
+      // No frame jumps: a 16 ms frame moves the walker well under a gibson even at the end of the fall.
+      expect(r.mostStep).toBeLessThan(0.75)
+      expect(crossingListenerErrors.count).toBe(0)
+    } finally { off() }
+  })
+
+  it('a store listener that throws at a crossing never stops the walk: logged, and the crossing stands', () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const was = crossingListenerErrors.count
+    let off = (): void => {}
+    try {
+      // From when the well holds you: its crossings, not WALK's own start.
+      const r = fallIn(() => { off = useCyberspace.subscribe((s, p) => { if (s.cursor !== p.cursor) throw new Error('a listener that throws') }) })
+      expect(wellWalker.onCore).toBe(true)
+      expect(crossingListenerErrors.count - was).toBeGreaterThan(10)
+      expect(errors).toHaveBeenCalled()
+      expect(r.worstDrop).toBeGreaterThan(0.9)
+      expect(r.mostGlide).toBeLessThan(0.05)
+    } finally { off() }
+  })
+
+  it('the compass\'s chunk at a wild well is a whole gibson\'s, whatever fraction its centre is at', () => {
+    movingWell(3.5, 2)
+    walk(true)
+    frames(3000)
+    expect(wellHold.active).toBe(true)
+    const p = useCyberspace.getState().cursor
+    for (let i = 0; i < 40; i++) {
+      frame(37)
+      const at = wellChunk(p, null)
+      expect(at).not.toBeNull()
+      const again = wellChunk(p, at)
+      expect(again).not.toBeNull()
+      for (const a of ['x', 'y', 'z'] as const) expect(typeof again![a]).toBe('bigint')
+    }
+  })
+
+  it('carried on the core, your path is its path frame by frame: no frame steps', () => {
+    const { orbit } = movingWell()
+    walk(true)
+    frames(3000)
+    expect(wellWalker.onCore).toBe(true)
+    let prevFeet = feet(), prevCore = centre(orbit), worst = 0
+    for (let i = 0; i < 300; i++) {
+      frame(16)
+      const f = feet(), c = centre(orbit)
+      worst = Math.max(worst, len(minus(minus(f, prevFeet), minus(c, prevCore))))
+      prevFeet = f; prevCore = c
+    }
+    // A frame's move is the core's to a hundredth of a gibson (3 gibsons a second is 0.048 a frame).
+    expect(worst).toBeLessThan(0.01)
   })
 })
 

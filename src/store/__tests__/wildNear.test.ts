@@ -161,31 +161,47 @@ describe('the planted well', () => {
   })
 
   it('a pair: neither member starts you inside its pull, whichever way you face', () => {
-    let pair: WildWell | null = null
-    for (let i = 0; i < 40_000 && !pair; i++) {
+    const pairs: WildWell[] = []
+    for (let i = 0; i < 200_000 && pairs.length < 3; i++) {
       const w = wellOf(0, (3_000_000n + BigInt(i)) << 12n, 77n << 12n, (4_000_000n + BigInt(i % 23)) << 12n, 0)
-      if (w?.pair) pair = w
+      if (w?.pair) pairs.push(w)
     }
-    expect(pair).not.toBeNull()
-    // Standing at its first member's core: it is the nearest real small well.
-    const p = new Float64Array(6), v = new Float64Array(6)
-    stateAt(pair!, T, p, v)
-    const at = { x: pair!.bx + BigInt(Math.round(p[0])), y: pair!.by + BigInt(Math.round(p[1])), z: pair!.bz + BigInt(Math.round(p[2])) }
-    expect(nearestSmall(at.x, at.y, at.z, 0, T)!.id).toBe(pair!.id)
-    const ways = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
-    for (const [x, y, z] of ways) {
-      resetWildWellsForTest()
-      walkFacing.forward = { x, y, z }
-      walkFacing.right = y === 0 ? { x: -z, y: 0, z: x } : { x: 1, y: 0, z: 0 }
-      walkFacing.valid = true
-      lookAround(at, 0)
-      const w = plantedOf()!
-      expect(w.pair).toBe(true)
-      const near = nearestMember(w, at, T)
-      expect(near).toBeGreaterThanOrEqual(w.reach + PLANT_MARGIN)
-      // Pushed out only as far as needed.
-      expect(near).toBeLessThan(w.reach + PLANT_MARGIN + 3)
+    expect(pairs).toHaveLength(3)
+    // Each member's core from `at`, straight from the orbit (stateAt), not from the code under test.
+    const members = (w: WildWell, at: { x: bigint; y: bigint; z: bigint }): [number, number] => {
+      const q = new Float64Array(6), qv = new Float64Array(6)
+      stateAt(w, T, q, qv)
+      const ox = Number(w.bx - at.x), oy = Number(w.by - at.y), oz = Number(w.bz - at.z)
+      return [Math.hypot(ox + q[0], oy + q[1], oz + q[2]), Math.hypot(ox + q[3], oy + q[4], oz + q[5])]
     }
+    // Every way round, the 26 of a cube's faces, edges and corners.
+    const ways: Array<[number, number, number]> = []
+    for (const x of [-1, 0, 1]) for (const y of [-1, 0, 1]) for (const z of [-1, 0, 1]) if (x || y || z) ways.push([x, y, z])
+    let secondNearer = 0
+    for (const pair of pairs) {
+      // Standing at its first member's core: it is the nearest real small well.
+      const p = new Float64Array(6), v = new Float64Array(6)
+      stateAt(pair, T, p, v)
+      const at = { x: pair.bx + BigInt(Math.round(p[0])), y: pair.by + BigInt(Math.round(p[1])), z: pair.bz + BigInt(Math.round(p[2])) }
+      expect(nearestSmall(at.x, at.y, at.z, 0, T)!.id).toBe(pair.id)
+      for (const [x, y, z] of ways) {
+        resetWildWellsForTest()
+        walkFacing.forward = { x, y, z }
+        walkFacing.right = x === 0 && z === 0 ? { x: 1, y: 0, z: 0 } : { x: -z, y: 0, z: x }
+        walkFacing.valid = true
+        lookAround(at, 0)
+        const w = plantedOf()!
+        expect(w.pair).toBe(true)
+        const [d0, d1] = members(w, at)
+        if (d1 < d0) secondNearer++
+        expect(d0).toBeGreaterThanOrEqual(w.reach + PLANT_MARGIN)
+        expect(d1).toBeGreaterThanOrEqual(w.reach + PLANT_MARGIN)
+        // Pushed out only as far as needed.
+        expect(Math.min(d0, d1)).toBeLessThan(w.reach + PLANT_MARGIN + 3)
+      }
+    }
+    // The case that matters was met: the other member nearer than the first.
+    expect(secondNearer).toBeGreaterThan(0)
   })
 
   it('without ?wildnear=1 there is none', () => {

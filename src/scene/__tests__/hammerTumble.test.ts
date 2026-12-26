@@ -67,8 +67,7 @@ describe('the fall out of the block', () => {
 
   it('from any cell near your eye, over your head too, it never comes nearer your eye than it fell out', () => {
     // Cells all round an eye at the origin, up to two cells off: beside, below, above, straight overhead.
-    const eye = { x: 0.3, y: 0.7, z: 0.4 }
-    for (let x = -2; x <= 2; x++) for (let y = -2; y <= 2; y++) for (let z = -2; z <= 2; z++) {
+    for (const eye of [{ x: 0.3, y: 0.7, z: 0.4 }, { x: 0.5, y: 0.875, z: 0.5 }, { x: 0.1, y: 0.2, z: 0.9 }]) for (let x = -2; x <= 2; x++) for (let y = -2; y <= 2; y++) for (let z = -2; z <= 2; z++) {
       if (!x && !y && !z) continue
       const at = [x + 0.5, y + 0.5, z + 0.5] as const
       const w = awayOf(at, eye)
@@ -82,10 +81,29 @@ describe('the fall out of the block', () => {
         expect(far(420)).toBeGreaterThanOrEqual(far(120) - 0.01)
         // From a cell above your eye it sinks, with no pop: farther every moment of its fall, and farther at rest than it began.
         expect(r.sink).toBe(at[1] > eye.y)
-        if (r.sink) for (let e = 10; e <= 700; e += 10) expect(far(e)).toBeGreaterThanOrEqual(far(e - 10))
+        // (Its fall, to its landing: at rest it bobs in place, by no more than the 0.035 above.)
+        if (r.sink) for (let e = 1; e <= landS(r.rest) * 1000; e++) expect(far(e)).toBeGreaterThanOrEqual(far(e - 1) - 1e-6)
         expect(far(1300)).toBeGreaterThan(far(0))
       }
     }
+  })
+
+  it('from a block above you and off to the side, it sinks as far as it can, to the block below when that keeps it going away', () => {
+    // code review of #1609: a wrong sign kept it at the cell's middle height. Eye a little under a cell one over and up.
+    const eye = { x: 0.5, y: 0.875, z: 0.5 }
+    const at = [1.5, 1.5, 0.5] as const
+    const w = awayOf(at, eye)
+    const r = restFromEye(REST_ON_GROUND, at, eye, w)
+    expect(r.sink).toBe(true)
+    expect(r.rest).toBe(REST_ON_GROUND)
+    expect(r.ground).toBe(true)
+    // With nothing below it sinks to below the cell's middle (well under it), not staying at its height.
+    const h = restFromEye(REST_HOVERING, at, eye, w)
+    expect(h.rest).toBeLessThan(-0.3)
+    // Straight overhead it barely sinks: going down there is going at you.
+    const o = restFromEye(REST_ON_GROUND, [0.5, 1.5, 0.5], eye, awayOf([0.5, 1.5, 0.5], eye))
+    expect(o.rest).toBeGreaterThan(REST_ON_GROUND)
+    expect(o.ground).toBe(false)
   })
 
   it('rests on the block below, or hovers with none', () => {

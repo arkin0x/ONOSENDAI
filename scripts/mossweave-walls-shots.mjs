@@ -185,9 +185,19 @@ for (const size of SIZES) {
   // Level keys on the floor: S is -z, and D is +x or -x as seen on the wall. Short presses: a held key runs on.
   const goTo = async (lo, hi, tz) => {
     let x = await state()
-    if (rel(x)[2] > tz) x = await walk('KeyS', (q) => rel(q)[2] <= tz, 60)
     const inside = (q) => rel(q)[0] >= lo && rel(q)[0] <= hi
-    if (!inside(x)) x = await walk((rel(x)[0] < lo) === dPlus ? 'KeyD' : 'KeyA', inside, 80)
+    const row = (q) => rel(q)[2] <= tz && rel(q)[2] >= tz - 1
+    const legs = [rel(x)]
+    // The keys go by the view, which need not lie square to the floor: a walk along one way may drift along the
+    // other. So each way is put right in turn until both are, and every leg is written down.
+    for (let round = 0; round < 4 && !(inside(x) && row(x)); round++) {
+      if (rel(x)[2] > tz) x = await walk('KeyS', (q) => rel(q)[2] <= tz, 60)
+      else if (rel(x)[2] < tz - 1) x = await walk('KeyW', (q) => rel(q)[2] >= tz - 1, 60)
+      legs.push(rel(x))
+      if (!inside(x)) x = await walk((rel(x)[0] < lo) === dPlus ? 'KeyD' : 'KeyA', inside, 80)
+      legs.push(rel(x))
+    }
+    console.log(`${s} walked to x ${lo}..${hi}, z ${tz - 1}..${tz}: ${JSON.stringify(legs)}`)
     await page.waitForTimeout(1200)
     return state()
   }

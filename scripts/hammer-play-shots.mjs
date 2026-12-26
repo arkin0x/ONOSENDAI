@@ -20,7 +20,8 @@ import { chromium } from 'playwright'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 import { mkdirSync } from 'node:fs'
 
-const URL = process.argv[2] ?? 'http://localhost:5241/'
+// The Compiler a dev server or a preview grants is turned off (lib/blueprint/devGrant.ts): the Hammer is the tool here.
+const URL = (process.argv[2] ?? 'http://localhost:5241/').replace(/\/?$/, '/') + '?compiler=0'
 const OUT = process.argv[3] ?? 'hammer-play-shots'
 const TAG = process.argv[4] ?? 'now'
 mkdirSync(OUT, { recursive: true })
@@ -116,10 +117,12 @@ for (const size of SIZES) {
     await arm('stuck')
     await touch()
     await sleep(300)
+    if ((await state()).show?.kind !== 'stuck') { await touch(); await sleep(300) }
     const st = await state()
     check(st.show?.kind === 'stuck', `${tool}: the placed block wiggles, stuck`)
     check(st.message === `Use ${name} to loosen a placed block`, `${tool}: the line is "${st.message}"`)
-    await sleep(2500)
+    // The line stands MESSAGE_MS (3.2 s): shot well inside it.
+    await sleep(700)
     await shot(`stuck-${tool}`)
     await hold(null)
     // The tool in hand.

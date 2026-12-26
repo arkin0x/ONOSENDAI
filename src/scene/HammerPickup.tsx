@@ -126,12 +126,16 @@ export function HammerPickup({ axes }: { axes: ViewAxes }): JSX.Element | null {
     if (sim.flyAt === null && e >= SHOW_MS && dx * dx + dy * dy + dz * dz <= REACH * REACH) { sim.flyAt = now; sim.from.copy(sim.at) }
     if (sim.flyAt !== null) {
       const k = clamp01((now - sim.flyAt) / FLY_MS)
-      const kk = k * k
-      g.position.set(sim.from.x + (sim.body.x - sim.from.x) * kk, sim.from.y + (sim.body.y - sim.from.y) * kk + 0.4 * Math.sin(k * Math.PI), sim.from.z + (sim.body.z - sim.from.z) * kk)
-      g.scale.setScalar(SCALE * (1 - 0.6 * kk))
+      // Most of the way into you, a little under your middle, shrinking, and gone before it could fill the screen.
+      const kk = 0.85 * k * k
+      const toY = sim.body.y - 0.3
+      g.position.set(sim.from.x + (sim.body.x - sim.from.x) * kk, sim.from.y + (toY - sim.from.y) * kk + 0.4 * Math.sin(k * Math.PI), sim.from.z + (sim.body.z - sim.from.z) * kk)
+      g.scale.setScalar(SCALE * (1 - 0.8 * k * k))
+      g.visible = k < 0.9
       if (k >= 1) { sim.flyAt = null; pickupSound(); collectHammer() }
       return
     }
+    g.visible = true
     g.position.copy(sim.at)
   })
 

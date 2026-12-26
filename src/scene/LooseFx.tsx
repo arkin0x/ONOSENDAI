@@ -23,6 +23,7 @@ import { crafted } from '../lib/materials/craft/cells'
 import { onePiece } from '../lib/materials/craft/one'
 import { craftMaterials, craftMeshes, HAND_LOOK } from '../terrain/craftMaterial'
 import { tileTexture } from './quarryDrops'
+import { NO_BLOOM_BLEND } from './shardFaces'
 import { MAX_SCALE, drawnScale, fieldMatrix } from './TerrainLayer'
 import type { ViewAxes } from '../lib/space'
 
@@ -32,8 +33,8 @@ const VERTEX = /* glsl */ `
   void main() {
     vUv = uv;
     vec3 n = normalize(normal);
-    // Top brightest, sides a little under, the bottom darkest: as the drops are shaded.
-    vShade = 0.72 + 0.28 * max(n.y, 0.0) - 0.18 * max(-n.y, 0.0) + 0.06 * abs(n.x);
+    // Top brightest, sides a little under, the bottom darkest: as the drops are shaded (scene/quarryDrops.ts).
+    vShade = n.y > 0.5 ? 1.0 : n.y < -0.5 ? 0.5 : abs(n.x) > 0.5 ? 0.78 : 0.66;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `
@@ -44,7 +45,7 @@ const FRAGMENT = /* glsl */ `
   varying float vShade;
   void main() {
     vec3 t = texture2D(uMap, vUv).rgb;
-    gl_FragColor = vec4(clamp(t * clamp(vShade, 0.0, 1.5), 0.0, 1.0), uLevel);
+    gl_FragColor = vec4(t * vShade * 0.85, uLevel);
   }
 `
 
@@ -59,7 +60,7 @@ function Show({ show, body }: { show: LooseShow; body: { x: number; y: number; z
   const look = useMemo(() => {
     if (craft || !kind) return null
     const map = tileTexture(kind)
-    const material = new ShaderMaterial({ vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms: { uMap: { value: map }, uLevel: { value: 1 } }, transparent: true, depthWrite: true, toneMapped: false })
+    const material = new ShaderMaterial({ vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms: { uMap: { value: map }, uLevel: { value: 1 } }, transparent: true, depthWrite: true, toneMapped: false, ...NO_BLOOM_BLEND })
     return { map, material }
   }, [craft, kind])
   useEffect(() => () => { look?.map.dispose(); look?.material.dispose() }, [look])
@@ -98,7 +99,8 @@ function Show({ show, body }: { show: LooseShow; body: { x: number; y: number; z
     }
     // Loose: out of its cell toward you, then into you.
     const t = clamp01(e / LOOSE_MS)
-    const to = body.ok ? new Vector3(body.x, body.y, body.z) : new Vector3(cx, cy + 1, cz)
+    // Into you a little under your middle, where the bag is: never through the eye.
+    const to = body.ok ? new Vector3(body.x, body.y - 0.3, body.z) : new Vector3(cx, cy + 1, cz)
     if (!pop.current) {
       const d = to.clone().sub(new Vector3(cx, cy, cz))
       const len = d.length()
@@ -113,11 +115,13 @@ function Show({ show, body }: { show: LooseShow; body: { x: number; y: number; z
       g.scale.setScalar(1 - 0.35 * k)
     } else {
       const k = ((t - POP) / (1 - POP)) ** 2
-      g.position.copy(out).lerp(to, k)
-      g.scale.setScalar(0.65 - 0.45 * k)
+      // Most of the way, never all of it: gone before it is close enough to fill the screen.
+      g.position.copy(out).lerp(to, 0.85 * k)
+      g.scale.setScalar(0.65 - 0.5 * k)
     }
     g.rotation.set(e * 0.006, e * 0.009, 0)
-    if (look) look.material.uniforms.uLevel.value = t > 0.92 ? (1 - t) / 0.08 : 1
+    if (look) look.material.uniforms.uLevel.value = t > 0.7 ? (1 - t) / 0.3 : 1
+    if (piece) g.visible = t < 0.95
   })
 
   if (!look && !piece) return null

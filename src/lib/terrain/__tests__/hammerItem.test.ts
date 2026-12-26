@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { COMPILER_ID, HAMMER_ID, emptyInventory, isStrikingTool, ownsHammer, tidyInventory, withCompiler, withHammer, withoutCompiler, type Inventory } from '../terrainDb'
+import { COMPILER_ID, HAMMER_ID, emptyInventory, hammerSlot, isStrikingTool, ownsHammer, tidyInventory, withCompiler, withHammer, withoutCompiler, type Inventory } from '../terrainDb'
 import { isTool, ownsTool, withSlotId } from '../hotbarSlots'
 
 const withBlocks = (...ids: number[]): Inventory => {
@@ -22,14 +22,29 @@ describe('the Hammer as a tool', () => {
     expect(inv.hotbar).not.toContain(HAMMER_ID)
   })
 
-  it('found, it joins the bar in slot 1, the blocks one along, the chosen slot following its block', () => {
+  it('found, it goes into the first empty slot and nothing else on the bar moves, the chosen slot too', () => {
     const inv = { ...withBlocks(2, 3, 4), slot: 1 }
     const out = withHammer(inv)
     expect(out.hammer).toBe('found')
-    expect(out.hotbar.slice(0, 4)).toEqual([HAMMER_ID, 2, 3, 4])
-    expect(out.slot).toBe(2)
+    expect(out.hotbar.slice(0, 5)).toEqual([2, 3, 4, HAMMER_ID, 0])
+    expect(out.slot).toBe(1)
     expect(ownsHammer(out)).toBe(true)
     expect(ownsTool(out, HAMMER_ID)).toBe(true)
+  })
+
+  it('a gap in the bar is the first empty slot', () => {
+    const inv = withBlocks(2, 3, 4)
+    inv.hotbar[1] = 0
+    expect(withHammer(inv).hotbar.slice(0, 3)).toEqual([2, HAMMER_ID, 4])
+  })
+
+  it('with the bar full it is yours in the bag, and the bar is as it was', () => {
+    const inv = withBlocks(2, 3, 4, 5, 6, 7, 8, 9, 10)
+    expect(hammerSlot(inv)).toBe(-1)
+    const out = withHammer(inv)
+    expect(out.hammer).toBe('found')
+    expect(out.hotbar).toEqual(inv.hotbar)
+    expect(ownsHammer(out)).toBe(true)
   })
 
   it('found again, nothing moves', () => {
@@ -61,7 +76,7 @@ describe('the Hammer as a tool', () => {
     const granted = withCompiler(withHammer(withBlocks(2, 3)), 'granted')
     const out = withoutCompiler(granted)
     expect(out.compiler).toBeUndefined()
-    expect(out.hotbar[0]).toBe(HAMMER_ID)
+    expect(out.hotbar[2]).toBe(HAMMER_ID)
     expect(ownsHammer(out)).toBe(true)
   })
 

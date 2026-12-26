@@ -7,7 +7,7 @@
  * go and leave gravity on, and a tap with nothing caught still turns gravity
  * off.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const h = vi.hoisted(() => ({
   walk: { gravity: true, riding: false, falling: false, setGravity: (on: boolean): void => { h.walk.gravity = on } },
@@ -31,6 +31,12 @@ const h = vi.hoisted(() => ({
   asked: [] as number[][],
   at: [3, 10, 5],
   down: { axis: 'y', dir: -1 },
+  /** Fluid WALK's own gibson and its smooth position from that gibson's middle (store/bodyCell.ts): none unless a test walks it. */
+  anchor: null as null | { x: bigint; y: bigint; z: bigint },
+  frac: { x: 0, y: 0, z: 0 },
+  head: {} as { x?: bigint; y?: bigint; z?: bigint },
+  /** What is held now, as the walk reads it (store/walkHold.ts heldLevel). */
+  push: { fwd: 0, strafe: 0 },
 }))
 
 vi.mock('../useWalk', () => ({
@@ -44,12 +50,13 @@ vi.mock('../useCyberspace', async () => {
   // The view set turns down with it at once, as the walk's own listener does (store/useWalk.ts refreshDown).
   return { useCyberspace: { getState: () => h.cs, setState: (p: { view?: unknown }) => { if (p.view) { h.cs.view = p.view; h.down = viewDown(p.view as never, h.down as never) } } } }
 })
-vi.mock('../walkFluid', () => ({ fluidState: () => ({ held: h.held }), fluidCarry: (into: unknown, to: unknown) => { h.carried.push([into, to]) } }))
+vi.mock('../walkFluid', () => ({ fluidState: () => ({ held: h.held, anchor: h.anchor, frac: h.frac }), fluidCarry: (into: unknown, to: unknown) => { h.carried.push([into, to]) } }))
+vi.mock('../walkHold', () => ({ heldLevel: () => h.push }))
 vi.mock('../../lib/sfx', () => ({ sfx: { play: (name: string, strength?: number) => { h.played.push(name); h.strengths.push(strength); return true } } }))
 vi.mock('../../lib/stallDt', () => ({ walkNow: () => h.now }))
 vi.mock('../useTerrain', () => ({
   get terrainSession() { return h.session ? { world: { blockCs: (x: number, y: number, z: number) => { h.asked.push([x, y, z]); if (h.block) return h.block(x, y, z); return h.moss ? (h.moss(x, y, z) ? 71 : 1) : h.under } } } : null },
-  headNow: () => ({}),
+  headNow: () => h.head,
   // The head is where the test says; any other position is itself.
   offsetOf: (_s: unknown, p?: { x?: bigint; y?: bigint; z?: bigint }) => (typeof p?.x === 'bigint' ? [Number(p.x), Number(p.y), Number(p.z)] : [...h.at]),
 }))
@@ -67,7 +74,7 @@ const caught = (): boolean => useMossCaught.getState().caught
 
 beforeEach(() => {
   Object.assign(h.walk, { gravity: true, riding: false, falling: false })
-  Object.assign(h, { fall: null, under: 71, session: true, seated: false, well: false, asked: [], at: [3, 10, 5], down: { axis: 'y', dir: -1 } })
+  Object.assign(h, { fall: null, under: 71, session: true, seated: false, well: false, asked: [], at: [3, 10, 5], down: { axis: 'y', dir: -1 }, anchor: null, frac: { x: 0, y: 0, z: 0 }, head: {}, push: { fwd: 0, strafe: 0 } })
   h.cs.walking = true
   h.cs.view = canonicalQuaternion()
   h.held.clear()
@@ -1230,5 +1237,340 @@ describe('corners and edges (walls and ceilings on)', () => {
     h.fall = null
     setMossWallsForTest(false)
     expect(ask([3, 13, 5], false)).toBe('go')
+  })
+})
+
+// Fluid WALK's smooth position is up to three quarters of a block from its gibson's middle after a diagonal step: the body
+// is then still in the block beside the gibson's (store/bodyCell.ts). Read by the gibson alone, a wall's end took you while
+// you stood in front of the rock beside it (probe of 2026-12-26, scripts/mossweave-body-cell-probe.mjs). Each of these
+// fails if its reader goes back to the gibson alone.
+describe('the block your body is at, not the gibson beside it (store/bodyCell.ts)', () => {
+  const up = (): number[] => { const u = viewAxes(h.cs.view as never).up; return [u.axis === 'x' ? u.dir : 0, u.axis === 'y' ? u.dir : 0, u.axis === 'z' ? u.dir : 0] }
+  const MOSS = 71, ROCK = 1
+  const push = (k: string): void => { h.held.set(k, { limit: 0, at: h.now, edge: false }) }
+  const pos = (c: number[]) => ({ x: BigInt(c[0]), y: BigInt(c[1]), z: BigInt(c[2]) })
+  /** The walk's gibson is at `at`, and its smooth position `frac` steps from the middle of it. */
+  const walked = (at: number[], frac: Partial<{ x: number; y: number; z: number }>): void => { h.at = at; h.head = pos(at); h.anchor = pos(at); h.frac = { x: 0, y: 0, z: 0, ...frac } }
+  /** A floor at y 9: `floor` says what each block of it is. Air over it, but for `more`. */
+  const land = (floor: (x: number, z: number) => number, more: (x: number, y: number, z: number) => number | null = () => null) => (x: number, y: number, z: number): number => more(x, y, z) ?? (y === 9 ? floor(x, z) : 0)
+
+  it('under your feet: Mossweave under the body has you though the gibson is over rock, and Mossweave under the gibson alone does not', () => {
+    // The gibson is at x 3, the body still at x 2.
+    h.block = land((x) => (x === 2 ? MOSS : ROCK))
+    walked([3, 10, 5], { x: -0.7 })
+    mossCaughtFrame()
+    expect(caught()).toBe(true)
+    expect(h.asked).toContainEqual([2, 9, 5])
+    resetMossCaught()
+    h.block = land((x) => (x === 3 ? MOSS : ROCK))
+    walked([3, 10, 5], { x: -0.7 })
+    mossCaughtFrame()
+    expect(caught()).toBe(false)
+    // Walked the last quarter: the body is in the gibson's block, and it has you.
+    walked([3, 10, 5], { x: -0.4 })
+    mossCaughtFrame()
+    expect(caught()).toBe(true)
+  })
+
+  it('a wall walked into: Mossweave in front of the gibson alone does not take you while your body is in front of the rock beside it', () => {
+    setMossWallsForTest(true)
+    // A wall at z 6: Mossweave at x 3, rock at x 2.
+    h.block = land(() => ROCK, (x, y, z) => (z === 6 && y >= 10 && y <= 12 ? (x === 3 ? MOSS : ROCK) : null))
+    walked([3, 10, 5], { x: -0.7, z: 0.3 })
+    push('z+')
+    mossCaughtFrame()
+    expect([caught(), up()]).toEqual([false, [0, 1, 0]])
+    // The body has come in front of the Mossweave on the next frame, the hold still fresh: it takes you.
+    walked([3, 10, 5], { x: -0.4, z: 0.3 })
+    mossCaughtFrame()
+    expect([caught(), up(), h.down]).toEqual([true, [0, 0, -1], { axis: 'z', dir: 1 }])
+  })
+
+  // The push remembered (store/mossCaught.ts `beside`). The walk makes its hold when the gibson meets the wall and asks
+  // again only every second; the gibson does not change when the body comes in front of the Mossweave. So the one hold
+  // is remembered while that push is still on, and forgotten the frame anything about it changes.
+  describe('one push, remembered while it is still on', () => {
+    /** A wall at z 6: Mossweave at x 3, rock at x 2. You face it (+z), pushing forward. */
+    const scene = land(() => ROCK, (x, y, z) => (z === 6 && y >= 10 && y <= 12 ? (x === 3 ? MOSS : ROCK) : null))
+    const was = { valid: false, forward: { x: 0, y: 0, z: -1 }, right: { x: 1, y: 0, z: 0 } }
+    const face = (x: number, z: number): void => { walkFacing.valid = true; walkFacing.forward = { x, y: 0, z }; walkFacing.right = { x: z, y: 0, z: -x } }
+    beforeEach(() => {
+      Object.assign(was, { valid: walkFacing.valid, forward: { ...walkFacing.forward }, right: { ...walkFacing.right } })
+      setMossWallsForTest(true)
+      h.block = scene
+      face(0, 1)
+      h.push = { fwd: 1, strafe: 0 }
+    })
+    afterEach(() => { walkFacing.valid = was.valid; walkFacing.forward = { ...was.forward }; walkFacing.right = { ...was.right } })
+    /** The gibson meets the wall, the body still in front of the rock beside its Mossweave: held, and nothing takes you. */
+    const met = (): void => {
+      walked([3, 10, 5], { x: -0.7, z: 0.3 })
+      h.held.set('z+', { limit: 0.3, at: h.now, edge: false })
+      mossCaughtFrame()
+      expect(caught()).toBe(false)
+    }
+    /** Most of a second on (the hold is no longer fresh: PUSH_FRESH_MS), the body comes in front of the Mossweave, still against the wall. */
+    const arrives = (): void => {
+      h.now += 800
+      walked([3, 10, 5], { x: -0.45, z: 0.3 })
+      mossCaughtFrame()
+    }
+    const taken = (): unknown[] => [caught(), up(), h.down]
+    const TAKEN = [true, [0, 0, -1], { axis: 'z', dir: 1 }]
+    const FREE = [false, [0, 1, 0], { axis: 'y', dir: -1 }]
+
+    it('it takes you the frame your body comes in front of the Mossweave, with no second push asked for (without the memory: a second late)', () => {
+      met()
+      // Still beside it, the hold no longer fresh: nothing yet.
+      h.now += 600
+      walked([3, 10, 5], { x: -0.55, z: 0.3 })
+      mossCaughtFrame()
+      expect(caught()).toBe(false)
+      h.now += 200
+      walked([3, 10, 5], { x: -0.45, z: 0.3 })
+      mossCaughtFrame()
+      expect(taken()).toEqual(TAKEN)
+    })
+
+    it('let go of the keys while you wait: forgotten, though your body coasts in front of it; and pressing again does not bring it back', () => {
+      met()
+      h.push = { fwd: 0, strafe: 0 }
+      arrives()
+      expect(taken()).toEqual(FREE)
+      h.push = { fwd: 1, strafe: 0 }
+      h.now += 16
+      mossCaughtFrame()
+      expect(taken()).toEqual(FREE)
+    })
+
+    it('let go for one frame while still beside it: forgotten for good', () => {
+      met()
+      h.now += 100
+      h.push = { fwd: 0, strafe: 0 }
+      mossCaughtFrame()
+      h.push = { fwd: 1, strafe: 0 }
+      arrives()
+      expect(taken()).toEqual(FREE)
+    })
+
+    it('never without a push: met while coasting, nothing is remembered, however you push after', () => {
+      h.push = { fwd: 0, strafe: 0 }
+      met()
+      h.push = { fwd: 1, strafe: 0 }
+      arrives()
+      expect(taken()).toEqual(FREE)
+    })
+
+    it('turned away, to walk along the wall or back from it: forgotten, and turning back does not bring it back', () => {
+      for (const [x, z] of [[1, 0], [0, -1]]) {
+        resetMossCaught()
+        h.held.clear()
+        face(0, 1)
+        met()
+        h.now += 100
+        face(x, z)
+        mossCaughtFrame()
+        face(0, 1)
+        arrives()
+        expect(taken()).toEqual(FREE)
+      }
+    })
+
+    it('a strafe into the wall is a push into it: the keys and the way you face, together', () => {
+      // Facing along the wall (+x), the wall on your left: strafing left pushes into it.
+      face(1, 0)
+      h.push = { fwd: 0, strafe: -1 }
+      met()
+      arrives()
+      expect(taken()).toEqual(TAKEN)
+    })
+
+    it('with no facing to go by (the view is turning) it is not a push', () => {
+      met()
+      walkFacing.valid = false
+      arrives()
+      expect(taken()).toEqual(FREE)
+    })
+
+    it('a jump: forgotten, though your body comes in front of the Mossweave in the air or after you land', () => {
+      met()
+      // In the air on the very frame the body arrives.
+      h.fall = { v0: 5, doubled: false }
+      arrives()
+      expect(caught()).toBe(false)
+      h.fall = null
+      h.now += 16
+      mossCaughtFrame()
+      expect(taken()).toEqual(FREE)
+    })
+
+    it('a step off the ground: forgotten the same way', () => {
+      met()
+      h.walk.falling = true
+      h.now += 100
+      mossCaughtFrame()
+      h.walk.falling = false
+      arrives()
+      expect(taken()).toEqual(FREE)
+    })
+
+    it('nothing is remembered from the air: met in a jump beside its Mossweave, landed and arrived, it asks for a fresh push', () => {
+      h.fall = { v0: 5, doubled: false }
+      met()
+      h.fall = null
+      arrives()
+      expect(taken()).toEqual(FREE)
+    })
+
+    it('the gibson changes: forgotten, though the same hold were still there and your body in front of the Mossweave', () => {
+      met()
+      // The gibson is the next one along, the body now in the block in front of the Mossweave. (The walk drops its holds
+      // when the gibson changes; were one left, it is still not the push that was remembered.)
+      h.now += 800
+      walked([4, 10, 5], { x: -0.7, z: 0.3 })
+      mossCaughtFrame()
+      expect(taken()).toEqual(FREE)
+    })
+
+    it('a new gibson beside the same wall is not late: the walk holds it afresh there, and that push takes you at once', () => {
+      // Body and gibson both in front of the rock, pushing: held, nothing.
+      walked([2, 10, 5], { x: 0.4, z: 0.3 })
+      h.held.set('z+', { limit: 0.3, at: h.now, edge: false })
+      mossCaughtFrame()
+      expect(caught()).toBe(false)
+      // Slid along the wall into the next gibson, in front of the Mossweave: the walk drops its holds and makes this one.
+      h.now += 800
+      h.held.clear()
+      h.held.set('z+', { limit: 0.3, at: h.now, edge: false })
+      walked([3, 10, 5], { x: -0.4, z: 0.3 })
+      mossCaughtFrame()
+      expect(taken()).toEqual(TAKEN)
+    })
+
+    it('the view turned (down is another way): forgotten', () => {
+      met()
+      h.now += 100
+      h.down = { axis: 'x', dir: 1 }
+      mossCaughtFrame()
+      h.down = { axis: 'y', dir: -1 }
+      arrives()
+      expect(taken()).toEqual(FREE)
+    })
+
+    it('a frame that does not ask (out of WALK for a moment): forgotten', () => {
+      met()
+      h.now += 100
+      h.cs.walking = false
+      mossCaughtFrame()
+      h.cs.walking = true
+      arrives()
+      expect(taken()).toEqual(FREE)
+    })
+
+    it('stepped back from the face: a wall you stand beside, though you push toward it', () => {
+      met()
+      h.now += 800
+      walked([3, 10, 5], { x: -0.45, z: 0.1 })
+      mossCaughtFrame()
+      expect(taken()).toEqual(FREE)
+    })
+
+    it('only that hold: one made at another time, or another face held since the same time, is not it', () => {
+      met()
+      const at = h.now
+      h.held.clear()
+      h.held.set('z+', { limit: 0.3, at: at + 50, edge: false })
+      arrives()
+      expect(taken()).toEqual(FREE)
+      // Another face, held since the very time the remembered one was: Mossweave at x 4, pushed at too.
+      resetMossCaught()
+      h.held.clear()
+      h.block = land(() => ROCK, (x, y, z) => (y >= 10 && y <= 12 ? (z === 6 ? (x === 3 ? MOSS : ROCK) : x === 4 && z === 5 ? MOSS : null) : null))
+      face(Math.SQRT1_2, Math.SQRT1_2)
+      met()
+      const t = h.now
+      h.held.clear()
+      h.held.set('x+', { limit: -1, at: t, edge: false })
+      arrives()
+      expect(taken()).toEqual(FREE)
+    })
+
+    it('a hold that was never met beside its Mossweave still has to be fresh, as ever', () => {
+      h.held.set('z+', { limit: 0.3, at: h.now - 600, edge: false })
+      walked([3, 10, 5], { x: -0.4, z: 0.3 })
+      mossCaughtFrame()
+      expect(taken()).toEqual(FREE)
+    })
+  })
+
+  it('a wall walked into: Mossweave in front of your body takes you though the gibson beside you faces rock', () => {
+    setMossWallsForTest(true)
+    h.block = land(() => ROCK, (x, y, z) => (z === 6 && y >= 10 && y <= 12 ? (x === 2 ? MOSS : ROCK) : null))
+    walked([3, 10, 5], { x: -0.7, z: 0.3 })
+    push('z+')
+    mossCaughtFrame()
+    expect([caught(), up(), h.down]).toEqual([true, [0, 0, -1], { axis: 'z', dir: 1 }])
+  })
+
+  it('a corner cut on a diagonal: the block beside the gibson is filled, no body is in it, and the gibson is read', () => {
+    h.block = land((x) => (x === 3 ? MOSS : ROCK), (x, y, z) => (x === 2 && y === 10 && z === 5 ? ROCK : null))
+    walked([3, 10, 5], { x: -0.7 })
+    mossCaughtFrame()
+    expect(caught()).toBe(true)
+  })
+
+  /** A rock floor at y 9 and a Mossweave wall at x 4, from y 10 to 12 and z 3 to 7; `more` is read first. Caught on it, down into it. */
+  const wall = (more: (x: number, y: number, z: number) => number | null = () => null) => (x: number, y: number, z: number): number => more(x, y, z) ?? (y === 9 ? ROCK : x === 4 && y >= 10 && y <= 12 && z >= 3 && z <= 7 ? MOSS : 0)
+  const onWall = (): void => {
+    push('x+')
+    mossCaughtFrame()
+    h.held.clear()
+    expect([caught(), up(), h.down]).toEqual([true, [-1, 0, 0], { axis: 'x', dir: 1 }])
+    h.played.length = 0
+  }
+
+  it('the ground at a wall\'s foot steps you out when it is under your body, whatever is under the gibson beside it', () => {
+    setMossWallsForTest(true)
+    // The ground under the gibson's column (z 5) is Mossweave; under the body's (z 4) it is rock.
+    h.block = wall((_x, y, z) => (y === 9 && z === 5 ? MOSS : null))
+    onWall()
+    walked([3, 11, 5], {})
+    mossCaughtFrame()
+    walked([3, 10, 5], { z: -0.7 })
+    mossCaughtFrame()
+    expect(caught()).toBe(true)
+    push('y-')
+    mossCaughtFrame()
+    expect([caught(), up(), h.played]).toEqual([false, [0, 1, 0], ['mossLetGo']])
+  })
+
+  it('and does not when only the gibson beside you is over it: with no ground under your body the wall keeps you', () => {
+    setMossWallsForTest(true)
+    // The other way round: rock under the gibson's column, a gap in the ground under the body's.
+    h.block = wall((_x, y, z) => (y === 9 && z === 4 ? 0 : null))
+    onWall()
+    walked([3, 11, 5], {})
+    mossCaughtFrame()
+    walked([3, 10, 5], { z: -0.7 })
+    mossCaughtFrame()
+    push('y-')
+    mossCaughtFrame()
+    expect([caught(), up()]).toEqual([true, [-1, 0, 0]])
+  })
+
+  it('how high you are on the wall is your body\'s height: come down a block by the body, the ground under it steps you out', () => {
+    setMossWallsForTest(true)
+    // A rock ledge at the wall, one under where the body comes down to.
+    h.block = wall((x, y, z) => (x === 3 && y === 10 && z === 6 ? ROCK : null))
+    onWall()
+    walked([3, 12, 5], {})
+    mossCaughtFrame()
+    // The gibson is still at y 12, a column along; the body is a block lower already.
+    walked([3, 12, 6], { y: -0.7 })
+    mossCaughtFrame()
+    expect(caught()).toBe(true)
+    push('y-')
+    mossCaughtFrame()
+    expect([caught(), up(), h.played]).toEqual([false, [0, 1, 0], ['mossLetGo']])
   })
 })

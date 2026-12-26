@@ -25,7 +25,7 @@ import { sfx } from '../lib/sfx'
 import { shipDrive } from '../lib/ships/drive'
 import { useCyberspace } from './useCyberspace'
 import { bodyCell } from './bodyCell'
-import { offsetOf, terrainSession } from './useTerrain'
+import { headNow, offsetOf, terrainSession } from './useTerrain'
 import { fallState, setCornerHook, useWalk, walkDown } from './useWalk'
 import { fluidCarry, fluidState } from './walkFluid'
 import { setStepUpMax } from './walkStep'
@@ -59,6 +59,11 @@ let leftUntil = 0
 let leaping = false
 /** The face that had you at the end of last frame, by the way it looks; null when none did. */
 let stoodOn: AxisDirection | null = null
+/**
+ * A hold of the walk (store/walkFluid.ts `held`: its key, and when it was made) by Mossweave in front of the walk's
+ * gibson, met while your body was still in front of the block beside it (store/bodyCell.ts); null for none.
+ */
+let beside: { key: string; at: number } | null = null
 /** This fall: the highest its eye has been, and whether the view was turned in it (its arc is no longer the jump's own). */
 let peak = 0
 let bent = false
@@ -106,6 +111,9 @@ function faceMet(inAir: boolean, jumpedUp: boolean): AxisDirection | null {
   const down = walkDown()
   // Where your body is, not the walk's gibson alone (store/bodyCell.ts): the wall in front of you is the one that takes you.
   const cell = bodyCell(s)
+  // How far that is from the gibson, in blocks: nothing, but for a moment after a diagonal step.
+  const gibson = offsetOf(s, headNow())
+  const aside = [cell[0] - gibson[0], cell[1] - gibson[1], cell[2] - gibson[2]]
   const is = (x: number, y: number, z: number): boolean => s.world.blockCs(x, y, z) === MOSSWEAVE
   const a = AXES.indexOf(down.axis)
   // In the air you are not where the walk last stood: the fall has carried you `walkFall.offset` gibsons up from there.
@@ -135,16 +143,27 @@ function faceMet(inAir: boolean, jumpedUp: boolean): AxisDirection | null {
   }
   // A wall, moved into, on the ground or in the air: a face that holds the walk now (store/walkFluid.ts), across your down.
   const now = walkNow()
-  for (const [k, held] of fluidState().held) {
-    if (held.edge || now - held.at > PUSH_FRESH_MS) continue
+  const fluid = fluidState()
+  let wait: typeof beside = null
+  for (const [k, held] of fluid.held) {
+    if (held.edge) continue
+    // The same hold that was met beside its Mossweave (below) is not asked to be fresh again: it is one push, still on.
+    const waited = beside !== null && beside.key === k && beside.at === held.at
+    if (now - held.at > PUSH_FRESH_MS && !waited) continue
     const axis = k[0] as AxisName
     if (axis === down.axis) continue
     const dir = k[1] === '+' ? 1 : -1
+    // Waited for only while you are still against the face: stepped back from it, it is a wall you stand beside.
+    if (now - held.at > PUSH_FRESH_MS && !(fluid.frac[axis] * dir >= held.limit - 1e-6)) continue
     const c = [cell[0], cell[1], cell[2]]
     c[AXES.indexOf(axis)] += dir
     const face: AxisDirection = { axis, dir: dir > 0 ? -1 : 1 }
-    if (is(c[0], c[1], c[2]) && !resting(face)) return face
+    if (is(c[0], c[1], c[2]) && !resting(face)) { beside = null; return face }
+    // Held by Mossweave in front of the gibson while your body is still in front of the block beside it: it takes you
+    // the frame your body comes in front of it, as it would have at once, with no second push asked for.
+    if ((aside[0] || aside[1] || aside[2]) && is(c[0] - aside[0], c[1] - aside[1], c[2] - aside[2])) wait = { key: k, at: held.at }
   }
+  beside = wait
   return null
 }
 
@@ -389,6 +408,7 @@ export function resetMossCaught(): void {
   leftUntil = 0
   leaping = false
   stoodOn = null
+  beside = null
   wallHeight = null
   sank = false
   peak = 0

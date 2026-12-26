@@ -1283,6 +1283,44 @@ describe('the block your body is at, not the gibson beside it (store/bodyCell.ts
     expect([caught(), up(), h.down]).toEqual([true, [0, 0, -1], { axis: 'z', dir: 1 }])
   })
 
+  it('it takes you the frame your body comes in front of it, with no second push asked for, while you are still against it', () => {
+    setMossWallsForTest(true)
+    h.block = land(() => ROCK, (x, y, z) => (z === 6 && y >= 10 && y <= 12 ? (x === 3 ? MOSS : ROCK) : null))
+    walked([3, 10, 5], { x: -0.7, z: 0.3 })
+    h.held.set('z+', { limit: 0.3, at: h.now, edge: false })
+    mossCaughtFrame()
+    expect(caught()).toBe(false)
+    // Most of a second later the same hold is no longer fresh (PUSH_FRESH_MS), and the body is still beside it: nothing.
+    h.now += 600
+    walked([3, 10, 5], { x: -0.55, z: 0.3 })
+    mossCaughtFrame()
+    expect(caught()).toBe(false)
+    h.now += 200
+    walked([3, 10, 5], { x: -0.45, z: 0.3 })
+    mossCaughtFrame()
+    expect([caught(), up(), h.down]).toEqual([true, [0, 0, -1], { axis: 'z', dir: 1 }])
+  })
+
+  it('not once you have stepped back from the wall; and a hold that was never met beside its Mossweave still has to be fresh', () => {
+    setMossWallsForTest(true)
+    h.block = land(() => ROCK, (x, y, z) => (z === 6 && y >= 10 && y <= 12 ? (x === 3 ? MOSS : ROCK) : null))
+    walked([3, 10, 5], { x: -0.7, z: 0.3 })
+    h.held.set('z+', { limit: 0.3, at: h.now, edge: false })
+    mossCaughtFrame()
+    h.now += 600
+    // Stepped back from the face, the body in front of the Mossweave now: a wall you stand beside.
+    walked([3, 10, 5], { x: -0.45, z: 0.1 })
+    mossCaughtFrame()
+    expect(caught()).toBe(false)
+    // A hold made a while ago with the body in the gibson's own block all along: never waited for.
+    resetMossCaught()
+    h.held.clear()
+    h.held.set('z+', { limit: 0.3, at: h.now - 600, edge: false })
+    walked([3, 10, 5], { x: -0.4, z: 0.3 })
+    mossCaughtFrame()
+    expect(caught()).toBe(false)
+  })
+
   it('a wall walked into: Mossweave in front of your body takes you though the gibson beside you faces rock', () => {
     setMossWallsForTest(true)
     h.block = land(() => ROCK, (x, y, z) => (z === 6 && y >= 10 && y <= 12 ? (x === 2 ? MOSS : ROCK) : null))
@@ -1312,7 +1350,7 @@ describe('the block your body is at, not the gibson beside it (store/bodyCell.ts
   it('the ground at a wall\'s foot steps you out when it is under your body, whatever is under the gibson beside it', () => {
     setMossWallsForTest(true)
     // The ground under the gibson's column (z 5) is Mossweave; under the body's (z 4) it is rock.
-    h.block = wall((x, y, z) => (y === 9 && z === 5 ? MOSS : null))
+    h.block = wall((_x, y, z) => (y === 9 && z === 5 ? MOSS : null))
     onWall()
     walked([3, 11, 5], {})
     mossCaughtFrame()
@@ -1327,7 +1365,7 @@ describe('the block your body is at, not the gibson beside it (store/bodyCell.ts
   it('and does not when only the gibson beside you is over it: with no ground under your body the wall keeps you', () => {
     setMossWallsForTest(true)
     // The other way round: rock under the gibson's column, a gap in the ground under the body's.
-    h.block = wall((x, y, z) => (y === 9 && z === 4 ? 0 : null))
+    h.block = wall((_x, y, z) => (y === 9 && z === 4 ? 0 : null))
     onWall()
     walked([3, 11, 5], {})
     mossCaughtFrame()

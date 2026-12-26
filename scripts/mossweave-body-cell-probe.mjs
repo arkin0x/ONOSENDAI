@@ -187,6 +187,7 @@ for (const size of SIZES) for (const walk of WALKS) {
       // How long you were held at the wall with Mossweave in front of your body before it took you.
       const first = log.findIndex((x, n) => n <= i && x.held.includes(key) && x.ahead[1] === 71)
       const rock = log.filter((x, n) => n < i && x.held.includes(key) && x.ahead[1] !== 71)
+      check(s, 'it takes you the frame your body comes in front of the Mossweave, not later', first === i, { framesLate: first >= 0 ? i - first : null, msLate: first >= 0 ? Math.round(l.t - log[first].t) : null })
       console.log(`${s} held at the wall in front of rock for ${rock.length} frames${rock.length ? ` (${Math.round(log[i].t - rock[0].t)} ms before it took you)` : ''}; held with Mossweave in front of the body for ${first >= 0 ? Math.round(l.t - log[first].t) : 0} ms before it took you`)
     }
   } else {

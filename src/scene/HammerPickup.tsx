@@ -185,8 +185,9 @@ export function HammerPickup({ axes }: { axes: ViewAxes }): JSX.Element | null {
     g.position.copy(sim.at)
     // A dev build's pictures read how far it is from the eye at each moment (scripts/tutorial-walk-shots.mjs).
     if (import.meta.env.DEV) {
-      g.updateWorldMatrix(true, false)
-      ;(window as unknown as { __hammerFar?: number }).__hammerFar = g.getWorldPosition(sim.cam).distanceTo(state.camera.getWorldPosition(sim.ahead)) / drawnScale()
+      // The eye in the field's cells (the frame's matrix takes cells to the world).
+      state.camera.getWorldPosition(sim.cam).applyMatrix4(sim.inv.copy(f.matrix).invert())
+      ;(window as unknown as { __hammerFar?: number }).__hammerFar = sim.cam.distanceTo(sim.at)
     }
   })
 

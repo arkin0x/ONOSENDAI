@@ -6,7 +6,7 @@
  * button to disconnect"). The rule, as numbers, with nothing of the walk in
  * it (store/mossCaught.ts reads the walk; store/useWalk.ts takes the step).
  *
- * Caught on a wall or a ceiling, a step along the face is one of three:
+ * Caught on a face, a step along it is one of three:
  *
  * - `go`: Mossweave under the gibson it steps to (level, a step up of one, a
  *   step down of one). The walk's own step.
@@ -17,9 +17,13 @@
  *   material, or steps down onto one). You stay on the last Mossweave block,
  *   still caught, until a tap on CAUGHT or the second jump lets go.
  *
- * A Mossweave floor under the world's own gravity is ordinary ground: asked
- * nothing here, you walk off it freely. An inner corner (a Mossweave face met
- * ahead) is a wall moved into, taken as any face is (store/mossCaught.ts).
+ * A Mossweave floor under the world's own gravity rolls you over its edge as
+ * any face does (the owner, 2026-12-25: "if im on mossweave and upright ...
+ * and i walk off the edge i dont stick to the mossweave"), but never stops
+ * you: where it carries on in another material you walk on, and it lets go
+ * as a floor always has (store/mossCaught.ts). An inner corner (a Mossweave
+ * face met ahead) is a wall moved into, taken as any face is; and the foot of
+ * a wall on other ground is stepped out onto, upright (the same file).
  */
 
 import type { AxisDirection, AxisName } from '../space'

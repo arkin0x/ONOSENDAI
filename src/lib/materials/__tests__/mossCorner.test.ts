@@ -37,6 +37,9 @@ describe('a step along a Mossweave wall that has you', () => {
   it('holds a slant over an edge', () => {
     expect(step({ '0,0,1': MOSS }, [0, 0, 0], [1, 1, 0])).toBe('stop')
   })
+  it('never rolls for a step that is not along the face (one gibson straight out from it)', () => {
+    expect(step({}, [0, 0, 0], [0, 0, -1])).toBe('stop')
+  })
   it('reads down as it is given: a ceiling, a wall the other way', () => {
     const w = world({ '0,1,0': MOSS })
     expect(cornerStep([0, 0, 0], [1, 0, 0], { axis: 'y', dir: 1 }, false, w.moss, w.solid)).toBe('roll')

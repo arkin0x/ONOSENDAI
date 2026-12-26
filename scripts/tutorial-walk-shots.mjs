@@ -606,6 +606,7 @@ async function walk(name) {
           const [x, y, z] = t.offsetOf(t.terrainSession, t.headNow())
           if (d) w.faceWalkToward({ x: d.at[0] - x - 0.5, y: d.at[1] - y - 0.5, z: d.at[2] - z - 0.5 })`)
         await sleep(2500); await shot('09-hammer-out')
+        await run(page, `window.__hammerAt = window.__hammerSeen + 250`); await sleep(2500); await shot('09-hammer-falling')
         await run(page, `window.__hammerAt = window.__hammerSeen + 420`); await sleep(2500); await shot('09-hammer-tumble')
         await run(page, `window.__hammerAt = window.__hammerSeen + 1300`); await sleep(2500); await shot('09-hammer-landed')
         await run(page, `window.__hammerAt = null`)

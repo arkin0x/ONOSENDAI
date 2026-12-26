@@ -24,7 +24,10 @@ import { onePiece } from '../lib/materials/craft/one'
 import { craftMaterials, craftMeshes, HAND_LOOK } from '../terrain/craftMaterial'
 import { tileTexture } from './quarryDrops'
 import { NO_BLOOM_BLEND } from './shardFaces'
-import { MAX_SCALE, drawnScale, fieldMatrix } from './TerrainLayer'
+import { MAX_SCALE, chunkLights, drawnScale, fieldMatrix } from './TerrainLayer'
+import { SHADE } from '../lib/terrain/mesh'
+import { shineAt } from '../lib/terrain/light'
+import type { TerrainSession } from '../store/useTerrain'
 import type { ViewAxes } from '../lib/space'
 
 const VERTEX = /* glsl */ `
@@ -33,23 +36,44 @@ const VERTEX = /* glsl */ `
   void main() {
     vUv = uv;
     vec3 n = normalize(normal);
-    // Top brightest, sides a little under, the bottom darkest: as the drops are shaded (scene/quarryDrops.ts).
-    vShade = n.y > 0.5 ? 1.0 : n.y < -0.5 ? 0.5 : abs(n.x) > 0.5 ? 0.78 : 0.66;
+    // Each face as the block's own is shaded (lib/terrain/mesh.ts SHADE: -x, +x, -y, +y, -z, +z).
+    vShade = n.y > 0.5 ? ${SHADE[3]!.toFixed(3)} : n.y < -0.5 ? ${SHADE[2]!.toFixed(3)} : n.x > 0.5 ? ${SHADE[1]!.toFixed(3)} : n.x < -0.5 ? ${SHADE[0]!.toFixed(3)} : n.z > 0.5 ? ${SHADE[5]!.toFixed(3)} : ${SHADE[4]!.toFixed(3)};
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `
 const FRAGMENT = /* glsl */ `
   uniform sampler2D uMap;
   uniform float uLevel;
+  uniform vec3 uShine;
   varying vec2 vUv;
   varying float vShade;
   void main() {
     vec3 t = texture2D(uMap, vUv).rgb;
-    gl_FragColor = vec4(t * vShade * 0.85, uLevel);
+    gl_FragColor = vec4(t * vShade * uShine, uLevel);
   }
 `
 
 const BOX = new BoxGeometry(1, 1, 1)
+
+/** The faintest a copy is drawn, as the blocks' own floor and the glimmer at your eye (terrainMaterial.ts). */
+const SHINE_FLOOR = 0.05
+/**
+ * The light on the block at `cell` as you see it: the light of the open cell beside it on your side (the chunk's own,
+ * lib/terrain/light.ts shineAt), so its copy is drawn as dark or as bright as the block itself. Full light where the
+ * chunk has none worked out (Block shading off).
+ */
+export function shineFor(s: Pick<TerrainSession, 'world'>, cell: readonly [number, number, number], from: { x: number; y: number; z: number }, out: Vector3): Vector3 {
+  const d = [from.x - (cell[0] + 0.5), from.y - (cell[1] + 0.5), from.z - (cell[2] + 0.5)]
+  const ax = Math.abs(d[0]!) >= Math.abs(d[1]!) && Math.abs(d[0]!) >= Math.abs(d[2]!) ? 0 : Math.abs(d[1]!) >= Math.abs(d[2]!) ? 1 : 2
+  const at = [cell[0], cell[1], cell[2]]
+  at[ax]! += d[ax]! >= 0 ? 1 : -1
+  const slot = s.world.slotAtCs(cell[0], cell[1], cell[2])
+  const light = slot ? chunkLights.get(slot) : undefined
+  if (!slot || !light) return out.set(1, 1, 1)
+  const [r, g, b] = shineAt(light, at[0]! - 32 * slot.off[0], at[1]! - 32 * slot.off[1], at[2]! - 32 * slot.off[2])
+  const c = (v: number): number => Math.min(1.2, Math.max(SHINE_FLOOR, v))
+  return out.set(c(r), c(g), c(b))
+}
 const clamp01 = (t: number): number => (t <= 0 ? 0 : t >= 1 ? 1 : t)
 
 /** One show: a copy of the block, moved each frame. */
@@ -60,7 +84,7 @@ function Show({ show, body }: { show: LooseShow; body: { x: number; y: number; z
   const look = useMemo(() => {
     if (craft || !kind) return null
     const map = tileTexture(kind)
-    const material = new ShaderMaterial({ vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms: { uMap: { value: map }, uLevel: { value: 1 } }, transparent: true, depthWrite: true, toneMapped: false, ...NO_BLOOM_BLEND })
+    const material = new ShaderMaterial({ vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms: { uMap: { value: map }, uLevel: { value: 1 }, uShine: { value: new Vector3(1, 1, 1) } }, transparent: true, depthWrite: true, toneMapped: false, ...NO_BLOOM_BLEND })
     return { map, material }
   }, [craft, kind])
   useEffect(() => () => { look?.map.dispose(); look?.material.dispose() }, [look])
@@ -78,21 +102,24 @@ function Show({ show, body }: { show: LooseShow; body: { x: number; y: number; z
     return { g, wear, meshes }
   }, [craft])
   useEffect(() => () => { if (piece) { for (const m of piece.meshes) m.geometry.dispose(); piece.wear.dispose() } }, [piece])
-  // The direction it first pops, toward you, worked out once.
+  // The direction it first pops, toward you, worked out once; and the light on it, once you can be read.
   const pop = useRef<Vector3 | null>(null)
+  const lit = useRef(false)
 
   useFrame(() => {
     const g = group.current
     if (!g) return
     const e = fxNow() - show.t
     const [cx, cy, cz] = [show.cell[0] + 0.5, show.cell[1] + 0.5, show.cell[2] + 0.5]
+    const s = terrainSession
+    if (!lit.current && look && body.ok && s) { shineFor(s, show.cell, body, look.material.uniforms.uShine.value as Vector3); lit.current = true }
     if (show.kind === 'stuck') {
       // Rocking about two axes at once and jolting, dying away: pulled, it will not come.
       const t = clamp01(e / WIGGLE_MS)
       const fade = (1 - t) * (1 - t)
-      const s = e / 1000
-      g.position.set(cx + 0.035 * fade * Math.sin(s * 71), cy + 0.02 * fade * Math.sin(s * 53 + 1.1), cz + 0.03 * fade * Math.sin(s * 64 + 2.3))
-      g.rotation.set(0.07 * fade * Math.sin(s * 58), 0.05 * fade * Math.sin(s * 47 + 0.7), 0.08 * fade * Math.sin(s * 66 + 1.9))
+      const sec = e / 1000
+      g.position.set(cx + 0.035 * fade * Math.sin(sec * 71), cy + 0.02 * fade * Math.sin(sec * 53 + 1.1), cz + 0.03 * fade * Math.sin(sec * 64 + 2.3))
+      g.rotation.set(0.07 * fade * Math.sin(sec * 58), 0.05 * fade * Math.sin(sec * 47 + 0.7), 0.08 * fade * Math.sin(sec * 66 + 1.9))
       g.scale.setScalar(craft ? 1.02 : 1.09)
       if (look) look.material.uniforms.uLevel.value = 1
       return

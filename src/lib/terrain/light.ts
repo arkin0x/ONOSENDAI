@@ -339,6 +339,18 @@ export function lightAt(light: Uint8Array, x: number, y: number, z: number): [nu
 }
 
 /**
+ * The light a face lit from the open cell at (x, y, z) shows, as [red, green, blue] (1 is full open light, up to
+ * BRIGHT_MAX): the cell's stored light over its open share, squared, as the shaders decode it (terrainMaterial.ts,
+ * craftMaterial.ts lit). For a copy of a block drawn over the world (scene/LooseFx.tsx) to look as the block does.
+ */
+export function shineAt(light: Uint8Array, x: number, y: number, z: number): [number, number, number] {
+  const o = 4 * texelIndex(x, y, z)
+  const a = Math.max(light[o + 3]!, 1)
+  const one = (v: number): number => { const r = Math.min(v / a, 1); return r * r * BRIGHT_MAX }
+  return [one(light[o]!), one(light[o + 1]!), one(light[o + 2]!)]
+}
+
+/**
  * The brightness the block shader reads at a corner of a face, as [red,
  * green, blue] (1 is full open light): the open cells among the four round
  * the corner in the layer in front of the face, averaged over the open ones

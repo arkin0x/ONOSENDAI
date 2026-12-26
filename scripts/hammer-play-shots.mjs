@@ -70,6 +70,7 @@ for (const size of SIZES) {
       n++
     }
     s.version++
+    window.__room = [hx, hy, hz]
     return `${n} chunks round ${hx},${hy},${hz}`
   })
   console.log(`${size.name}: carved ${carved}`)
@@ -109,8 +110,19 @@ for (const size of SIZES) {
   }, kind)
   const check = (ok, what) => { console.log(`${size.name}: ${ok ? 'ok' : 'FAILED'}: ${what}`); if (!ok) failed++ }
 
+  /** The patch's face at the cross set again where a hit took it, so every hit is in reach of a placed block. */
+  const refill = () => page.evaluate(async () => {
+    const t = await import('/src/store/useTerrain.ts')
+    const s = t.terrainSession
+    const [hx, hy, hz] = window.__room
+    let n = 0
+    for (let x = hx - 1; x <= hx + 1; x++) for (let y = hy - 1; y <= hy + 2; y++) if (s.world.blockCs(x, y, hz + 4) === 0) { s.world.setCs(x, y, hz + 4, 3); n++ }
+    s.version++
+    return n
+  })
   for (const tool of ['hammer', 'compiler']) {
     const name = tool === 'hammer' ? 'Hammer' : 'Compiler'
+    console.log(`${size.name}: ${await refill()} cells set again`)
     // Stuck: no tool in hand.
     await setInv(`${tool}-none`)
     await sleep(2500)
@@ -130,11 +142,13 @@ for (const size of SIZES) {
     await sleep(3500)
     if (tool === 'hammer') await shot('hammer-held')
     await arm('hit')
+    const before = (await state()).hitAt
     await touch()
     await sleep(800)
+    if ((await state()).hitAt === before) { await touch(); await sleep(800) }
     const after = await state()
     const at = after.hitAt
-    check(at !== null, `${tool}: a quick hit begins`)
+    check(at !== null && at !== before, `${tool}: a quick hit begins`)
     check(after.show?.kind === 'loose', `${tool}: the block pops free and flies to you`)
     for (const ms of HITS) {
       // Before the blow, from the hit's start; after it, from the loose show's (the blow lands at 220 ms).

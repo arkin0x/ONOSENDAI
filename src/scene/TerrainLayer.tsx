@@ -204,6 +204,12 @@ interface ChunkLight { tex: Data3DTexture; mats: ChunkMaterials }
 export const MAX_SCALE = 6
 
 /**
+ * Each drawn chunk's light, its stored bytes (lib/terrain/light.ts), for what is drawn over the blocks and must look lit
+ * as they are (scene/LooseFx.tsx). None for a chunk drawn in full light (Block shading off, or not worked out yet).
+ */
+export const chunkLights = new WeakMap<object, Uint8Array>()
+
+/**
  * What the cursor points at now, for the HUD and the buttons (MINE and PLACE
  * act on it); with no block in reach, the ghost at arm's length PLACE would
  * fill (`air`, lib/terrain/airPlace.ts), while a block is in hand.
@@ -436,6 +442,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     if (!l) return
     l.tex.dispose(); l.mats.dispose()
     lights.current.delete(slot)
+    chunkLights.delete(slot)
   }
   /**
    * A chunk's materials with no light of its own (full light: Block shading
@@ -845,6 +852,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         const had = lights.current.get(slot)
         if (had) {
           ;(had.tex.image.data as Uint8Array).set(bytes)
+          chunkLights.set(slot, had.tex.image.data as Uint8Array)
           had.tex.needsUpdate = true
           reveal(slot)
           return
@@ -852,6 +860,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         const tex = lightTexture(bytes)
         const mats = made.forChunk(tex, slot.off, appearFor(slot))
         lights.current.set(slot, { tex, mats })
+        chunkLights.set(slot, bytes)
         for (const m of meshes.current.get(slot) ?? []) m.material = dressed(m, mats)
         dropPlain(slot)
         reveal(slot)

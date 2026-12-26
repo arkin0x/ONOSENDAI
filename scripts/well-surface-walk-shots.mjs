@@ -8,7 +8,7 @@
  *
  * Usage: start the dev server, then
  *   node scripts/well-surface-walk-shots.mjs [http://127.0.0.1:5173/] [out dir] [1440|412|390 ...]
- * WHEN=after draws only as it is.
+ * WHEN=after draws only as it is. UP=1 adds pictures from a jump's height.
  */
 import { chromium } from 'playwright'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
@@ -97,6 +97,18 @@ try {
   await page.waitForTimeout(2500)
   await shot('reflection-off')
   await page.evaluate(async () => { (await import('/src/scene/wellMirror.ts')).wellMirrorSwitch.on = true; (await import('/src/lib/walkLook.ts')).walkLookBy(0, -260) })
+  // A little way up: a jump and a double jump, looking down at the core (UP=1). The height each picture was taken at is in the log.
+  if (process.env.UP) {
+    await page.evaluate(async () => { (await import('/src/lib/walkLook.ts')).walkLookBy(0, 170) })
+    await page.waitForTimeout(2000)
+    for (const [name, wait] of [['up-1', Number(process.env.UP_WAIT ?? 450)], ['up-2', 350], ['up-3', 250]]) {
+      await page.keyboard.press('Space')
+      await page.waitForTimeout(wait)
+      await shot(name)
+    }
+    await page.waitForTimeout(6000)
+    await page.evaluate(async () => { (await import('/src/lib/walkLook.ts')).walkLookBy(0, -170) })
+  }
   // VIEW: third person.
   await page.evaluate(async () => (await import('/src/store/viewToggle.ts')).pressView())
   await page.waitForTimeout(7000)

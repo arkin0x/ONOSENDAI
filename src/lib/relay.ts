@@ -21,6 +21,7 @@ import type { Filter } from 'nostr-tools/filter'
 import type { EventTemplate, VerifiedEvent } from 'nostr-tools/core'
 import type { NostrEvent } from './events'
 import { neverSent } from './blueprint/neverSent'
+import { SANDBOX_REASON, wildSandbox } from './wildWells/switch'
 import { currentRelays, DEFAULT_RELAY, PINNED_RELAYS, READ_FALLBACK_RELAY, isReadFallbackRelay, isRetiredRelay, readRelays } from '../store/useRelays'
 import { LiveRegistry, type Transport } from './liveSub'
 import { signerHeld } from './authOpen'
@@ -1446,6 +1447,7 @@ export const RECORD_KEPT_REASON = 'this blueprint stays on this device'
 const keptRecord = (event: NostrEvent): boolean => event.kind === 33343 && (event.tags ?? []).some((t) => t[0] === 'd' && neverSent(t[1]))
 
 async function publishOnce(listed: string[], event: NostrEvent, onAccept?: (url: string) => void, deliberate = false): Promise<OnceResult> {
+  if (wildSandbox()) return { ok: false, reason: SANDBOX_REASON }
   if (event.kind === CARD_KIND_NEVER_ALONE) return { ok: false, reason: CARD_ALONE_REASON }
   if (event.kind === AURORA_KIND_NEVER_ALONE) return { ok: false, reason: AURORA_ALONE_REASON }
   if (event.kind === WELL_KIND_NEVER_ALONE) return { ok: false, reason: WELL_ALONE_REASON }
@@ -1632,6 +1634,7 @@ export function countMost(filter: Filter, maxWait = MAX_WAIT_MS): Promise<number
  * (store/useTvWatching) is the one caller. Whether it was sent.
  */
 export async function publishLight(event: NostrEvent): Promise<boolean> {
+  if (wildSandbox()) return false
   if (event.kind === CARD_KIND_NEVER_ALONE || event.kind === AURORA_KIND_NEVER_ALONE || event.kind === WELL_KIND_NEVER_ALONE || keptRecord(event)) return false
   const url = normalizeURL(CYBERSPACE_RELAY)
   if (!pool?.listConnectionStatus().get(url) || authPending(url)) return false

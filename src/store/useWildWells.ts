@@ -66,6 +66,8 @@ export const PLANT_MARGIN_S = 2
 export const PLANT_MARGIN = Math.ceil(PLANT_MARGIN_S * SAILFIN.burn)
 /** How far to the right of straight ahead, as a share of ahead (about 19 degrees). */
 export const PLANT_ASIDE = 0.35
+/** How many times the planted well is moved further out before none is planted. */
+export const PLANT_TRIES = 32
 
 /** The well planted with `?wildnear=1`: in memory, for this page load only. */
 let planted: WildWell | null = null
@@ -73,11 +75,12 @@ let planted: WildWell | null = null
 /**
  * `wells`, and with `?wildnear=1` (lib/wildWells/switch.ts wildNearOn) one more: the nearest real small wild well,
  * every element the same, moved whole so it stands ahead of you, a little right of where you face, every member PLANT_MARGIN past its reach (lib/walkEye.ts
- * walkFacing; WALK is asked to face it when it opens). Kept while it is within sight of you; planted again ahead of
+ * walkFacing; before WALK has a facing of its own, it is asked to open looking the way the well was set down from, so the
+ * well stands a little right of ahead). None at all if no spot that far out is found. Kept while it is within sight of you; planted again ahead of
  * you once it is not (a chain read after the page loads can put you far from where it was planted). It goes into the
  * same list everything else reads: the look, the lens, the pull and the carry are a real one's.
  */
-export function withPlanted(wells: WildWell[], at: Position, plane: Plane): WildWell[] {
+export function withPlanted(wells: WildWell[], at: Position, plane: Plane, tries = PLANT_TRIES): WildWell[] {
   if (!wildNearOn()) return wells
   const t = wildClock.now()
   if (planted && planted.plane === plane && distanceOf(planted, at, t) <= SIGHT[0]) return [...wells, planted]
@@ -91,14 +94,16 @@ export function withPlanted(wells: WildWell[], at: Position, plane: Plane): Wild
   // Member 0 set down `want` ahead, then moved further out along the same line until every member (a pair's other one
   // too) is at least `want` from you.
   let d = want
-  let w = real
-  for (let i = 0; i < 32; i++) {
+  let w: WildWell | null = null
+  for (let i = 0; i < tries; i++) {
     const step = (c: number): bigint => BigInt(Math.round((c / dl) * d))
-    w = recentred(real, at.x + step(dir.x), at.y + step(dir.y), at.z + step(dir.z), t)
-    const short = want - nearestMember(w, at, t)
-    if (short <= 0) break
+    const tried = recentred(real, at.x + step(dir.x), at.y + step(dir.y), at.z + step(dir.z), t)
+    const short = want - nearestMember(tried, at, t)
+    if (short <= 0) { w = tried; break }
     d += short + 1
   }
+  // Still inside a pull after every try (a base held at zero near the edge of space can keep it there): none planted.
+  if (!w) return wells
   planted = w
   if (!walkFacing.valid) faceWalkToward({ x: f.x, y: f.y, z: f.z })
   return [...wells, planted]

@@ -731,19 +731,25 @@ export function setCornerHook(hook: CornerHook | null): void {
 
 /** How many times a store listener threw on a fluid crossing's cursor (crossingCursor): for tests and the console. */
 export const crossingListenerErrors = { count: 0 }
+/** The errors already logged, by message: one that keeps throwing at every crossing is logged once a page load. */
+const crossingLogged = new Set<string>()
 
 /**
  * A fluid crossing's cursor into the store. The store tells every listener as it is set, inside the walk's frame: one
  * that throws (a wild well's compass once did) would otherwise unwind the frame mid-crossing, so the walk's own record
  * of the step never ran, the next frame took the move for a jump, stopped the walker dead and eased the eye onto it.
- * Logged instead, and the crossing stands; the listeners after it hear of the cursor at the next change.
+ * Logged instead (each kind of error once), and the crossing stands; the listeners after it hear of the cursor at the
+ * next change.
  */
 function crossingCursor(at: Position): void {
   try {
     useCyberspace.setState({ cursor: { ...at } })
   } catch (e) {
     crossingListenerErrors.count++
-    console.error('[walk] a store listener threw on a crossing; the crossing stands', e)
+    const kind = e instanceof Error ? `${e.name}: ${e.message}` : String(e)
+    if (crossingLogged.has(kind)) return
+    crossingLogged.add(kind)
+    console.error('[walk] a store listener threw on a crossing; the crossing stands (logged once)', e)
   }
 }
 

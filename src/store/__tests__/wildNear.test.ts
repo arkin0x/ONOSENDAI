@@ -8,9 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AbstractSimplePool } from 'nostr-tools/abstract-pool'
 import { AbstractRelay } from 'nostr-tools/abstract-relay'
 import { SANDBOX_KEY, readWildSwitch, setWildNearForTest, setWildSandboxForTest, setWildWellsSwitchForTest, wildNearOn, wildSandbox } from '../../lib/wildWells/switch'
-import { SIGHT, nearestSmall, stateAt, wellOf, wildKey, type WildWell } from '../../lib/wildWells/wildWells'
+import { SIGHT, TIERS, nearestSmall, recentred, stateAt, wellOf, wildKey, type WildWell } from '../../lib/wildWells/wildWells'
 import { walkFacing } from '../../lib/walkEye'
-import { PLANT_ASIDE, PLANT_MARGIN, lookAround, nearestMember, resetWildWellsForTest, useWildWells } from '../useWildWells'
+import { PLANT_ASIDE, PLANT_MARGIN, lookAround, nearestMember, resetWildWellsForTest, useWildWells, withPlanted } from '../useWildWells'
 import { SAILFIN } from '../../lib/ships/shipDef'
 import { setWildClockForTest } from '../wildClock'
 import { wellField } from '../wellHold'
@@ -202,6 +202,67 @@ describe('the planted well', () => {
     }
     // The case that matters was met: the other member nearer than the first.
     expect(secondNearer).toBeGreaterThan(0)
+  })
+
+  it('if no spot outside every pull is found, none is planted', () => {
+    walkFacing.forward = { x: 1, y: 0, z: 0 }
+    walkFacing.right = { x: 0, y: 0, z: 1 }
+    walkFacing.valid = true
+    // No try at all: nothing found, so nothing planted, and the wells as they were.
+    const none: WildWell[] = []
+    expect(withPlanted(none, HERE, 0, 0)).toBe(none)
+    // And wherever one is planted, even pressed against the edge of space, where its base can go no lower than zero,
+    // it never starts you inside a pull.
+    walkFacing.forward = { x: -1, y: 0, z: 0 }
+    walkFacing.right = { x: 0, y: 0, z: -1 }
+    for (const at of [{ x: 40n, y: 40n, z: 40n }, { x: 3000n, y: 10n, z: 5000n }, { x: 0n, y: 0n, z: 0n }]) {
+      resetWildWellsForTest()
+      const got = withPlanted([], at, 0)
+      for (const w of got) expect(nearestMember(w, at, T)).toBeGreaterThanOrEqual(w.reach + PLANT_MARGIN)
+    }
+  })
+
+  it('the nearest real small well is the nearest: the search never stops at the first one it finds', () => {
+    const size = 1n << BigInt(TIERS[0].n)
+    const p = new Float64Array(6), v = new Float64Array(6)
+    const distanceTo = (w: WildWell, at: typeof HERE): number => { stateAt(w, T, p, v); return Math.hypot(Number(w.bx - at.x) + p[0], Number(w.by - at.y) + p[1], Number(w.bz - at.z) + p[2]) }
+    let firstWasNot = 0
+    for (let n = 0; n < 12; n++) {
+      const at = { x: HERE.x + BigInt(n * 7919) * 211n, y: HERE.y + BigInt(n * 104729) % size, z: HERE.z - BigInt(n * 3571) * 97n }
+      // Every region within two each way, by hand, in the same order the search goes ring by ring.
+      let best: WildWell | null = null, bestD = Infinity, first: WildWell | null = null
+      const rx = at.x / size, ry = at.y / size, rz = at.z / size
+      for (let r = 0n; r <= 2n; r++) for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) for (let l = -r; l <= r; l++) {
+        if (i !== -r && i !== r && j !== -r && j !== r && l !== -r && l !== r) continue
+        const w = wellOf(0, (rx + i) * size, (ry + j) * size, (rz + l) * size, 0)
+        if (!w) continue
+        first ??= w
+        const d = distanceTo(w, at)
+        if (d < bestD) { best = w; bestD = d }
+      }
+      const got = nearestSmall(at.x, at.y, at.z, 0, T, 2)
+      expect(got?.id).toBe(best?.id)
+      if (first && best && first.id !== best.id) firstWasNot++
+    }
+    // The case that matters was met: the first found was not the nearest, and the search went on past it.
+    expect(firstWasNot).toBeGreaterThan(0)
+  })
+
+  it('moved toward the edge of space, a copy\'s region base stops at zero and never goes below it', () => {
+    let real: WildWell | null = null
+    for (let i = 0n; i < 200n && !real; i++) real = wellOf(0, i << 12n, 0n, 0n, 0)
+    expect(real).not.toBeNull()
+    const w = recentred(real!, 3n, 2n, 1n, T)
+    expect(w.bx).toBe(0n)
+    expect(w.by).toBe(0n)
+    expect(w.bz).toBe(0n)
+    // Away from the edge it is exactly where it was asked: its core in the gibson given.
+    const far = recentred(real!, 50_000n, 60_000n, 70_000n, T)
+    const q = new Float64Array(6), qv = new Float64Array(6)
+    stateAt(far, T, q, qv)
+    expect(far.bx + BigInt(Math.round(q[0]))).toBe(50_000n)
+    expect(far.by + BigInt(Math.round(q[1]))).toBe(60_000n)
+    expect(far.bz + BigInt(Math.round(q[2]))).toBe(70_000n)
   })
 
   it('without ?wildnear=1 there is none', () => {

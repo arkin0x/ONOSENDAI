@@ -76,7 +76,7 @@ import { MATERIALS_RELEASED, materialsSwitched } from '../lib/materials/released
 import { withMaterialKit } from '../lib/materials/materialGrant'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, chargesOf, chargesPlusOnBar, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withBuiltVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isHammer, isQuarry, ownsHammer, withHammer, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withChargesPlus, withCompiler, withoutCompiler, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall, writeBag, putInventory,
+  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, chargesOf, chargesPlusOnBar, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withBuiltVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isHammer, isQuarry, withHammer, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withChargesPlus, withCompiler, withoutCompiler, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall, writeBag, putInventory,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { foldStored, onChunkNote, readChunk, writeEdits, type CellEdit, type ChunkEdits, type EditsKept, type FoldAsk, type Owed, type PutRows, type StepRow } from '../lib/terrain/chunkStore'
@@ -305,12 +305,12 @@ export interface TerrainState {
    */
   develop: (key: string, taken?: () => void) => Promise<void>
   /**
-   * Mine the block a ray hit (cs offsets). True when it was mined, or a quick hit began that loosens it. A placed block
-   * or material (not natural ground) is never taken this way (owner, 2026-12-26): without the Hammer or the Compiler in
-   * hand it only wiggles, and one line names the tool; with one in hand it is struck, and at the blow (`loose`, the
-   * hit's own call) it is taken as any block is and flies into you.
+   * Mine the block a ray hit (cs offsets). True when it was mined. A placed block or material (not natural ground) is
+   * never taken by a bare touch (owner, 2026-12-26): without the Hammer or the Compiler in hand it only wiggles, and one
+   * line names the tool; with one in hand it is struck, taken as any block is, and at the blow it pops free and flies
+   * into you.
    */
-  mine: (hit: RayHit | null, loose?: boolean) => boolean
+  mine: (hit: RayHit | null) => boolean
   /**
    * Place the chosen block on the face a ray hit, or, when the ray hit
    * nothing, in the open-air cell of the ghost at arm's length (`air`,
@@ -524,18 +524,6 @@ export function compilerInHand(): boolean {
 /** Whether the person asked for less motion. */
 function calmNow(): boolean {
   try { return typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches } catch { return false }
-}
-
-function loosenAt(s: TerrainSession, hit: RayHit): void {
-  const tool = strikerInHand(useTerrain.getState().inventory)
-  const struck: RayHit = { cell: [hit.cell[0], hit.cell[1], hit.cell[2]], normal: [hit.normal[0], hit.normal[1], hit.normal[2]], distance: hit.distance }
-  startToolHit(performance.now(), calmNow())
-  preloadToolSfx()
-  setTimeout(() => {
-    if (terrainSession !== s) return
-    sfx.play(tool === 'compiler' ? COMPILER_CLANG : HAMMER_CLANG)
-    useTerrain.getState().mine(struck, true)
-  }, HIT_IMPACT_MS)
 }
 
 /** Whether the Hammer is the chosen slot. */
@@ -986,7 +974,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
 
   develop: (key, taken) => claimChunk(key, 'develop', taken),
 
-  mine: (hit, loose = false) => {
+  mine: (hit) => {
     const s = terrainSession
     if (!s || !hit) return false
     // The tour builds nothing (store/tourBuilds.ts): a scene tap or Q mines nothing, and nothing waits to be sent.
@@ -1006,15 +994,15 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       return !!gone
     }
     // A placed block or material (owner, 2026-12-26): stuck without the Hammer or the Compiler in hand, struck loose with one.
-    if (!loose) {
-      const rule = takeRule(s.world.naturalCs(dx, dy, dz), strikerInHand(get().inventory))
-      if (rule === 'stuck') {
-        noteStuck(s, hit.cell, id)
-        get().say(loosenLine(strikerName(get().inventory)))
-        return false
-      }
-      if (rule === 'loosen') { loosenAt(s, hit); return true }
+    // Struck, it is taken now, as a touch takes natural ground (the same rules, record and bag); what shows waits for
+    // the blow: the quick hit swings, and at its impact the clang and the take's sound, and the block pops free.
+    const rule = takeRule(s.world.naturalCs(dx, dy, dz), strikerInHand(get().inventory))
+    if (rule === 'stuck') {
+      noteStuck(s, hit.cell, id)
+      get().say(loosenLine(strikerName(get().inventory)))
+      return false
     }
+    const struck = rule === 'loosen' ? strikerInHand(get().inventory) : null
     // What is yours in that cell: someone else's block mined is gone for you (and for whoever ranks you first), never carried; the base you were shown is.
     const yours = takeYield(at.slot, at.cell, id)
     const change = s.world.setCs(dx, dy, dz, EMPTY)
@@ -1031,9 +1019,20 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     // Nobody else's mining sounds. The rare files are asked for again here (a no-op once they have come), for sound
     // switched on after TERRAIN opened.
     preloadSfx(true)
-    sfx.play(rareSoundOf(was) ?? (isMade(was) ? 'madeMine' : 'mine'))
-    // Struck loose: a copy of it pops out and flies into you (scene/LooseFx.tsx).
-    if (loose) noteLoose(s, hit.cell, id)
+    const sound = rareSoundOf(was) ?? (isMade(was) ? 'madeMine' : 'mine')
+    if (struck) {
+      // Struck loose: the swing, then at its blow the clang and the take's sound, and a copy of the block that held its
+      // cell till then pops out and flies into you (scene/LooseFx.tsx).
+      const now = performance.now()
+      startToolHit(now, calmNow())
+      preloadToolSfx()
+      noteLoose(s, hit.cell, id, now + HIT_IMPACT_MS)
+      setTimeout(() => {
+        if (terrainSession !== s) return
+        sfx.play(struck === 'compiler' ? COMPILER_CLANG : HAMMER_CLANG)
+        sfx.play(sound)
+      }, HIT_IMPACT_MS)
+    } else sfx.play(sound)
     // Every block taken counts toward the Hammer falling out (store/hammerFind.ts).
     noteTake(s, hit.cell)
     if (was <= EMPTY || was === 255) return true

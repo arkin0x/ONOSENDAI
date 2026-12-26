@@ -21,7 +21,8 @@
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
 
-const BASE = process.argv[2] ?? 'http://127.0.0.1:5461/'
+// COMPILER=0: the Compiler a dev server grants every identity turned off (lib/blueprint/devGrant.ts), as a new player has none.
+const BASE = (process.argv[2] ?? 'http://127.0.0.1:5461/') + (process.env.COMPILER === '0' ? '?compiler=0' : '')
 const OUT = process.argv[3] ?? '/tmp/tutorial-walk'
 const PREFIX = process.argv[4] ?? 'after'
 const JUMP = process.env.JUMP === '1'

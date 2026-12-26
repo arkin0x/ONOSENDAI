@@ -45,7 +45,8 @@ let next = 1
 function add(kind: LooseShow['kind'], field: object, cell: readonly [number, number, number], id: number, t: number): void {
   // A new wiggle of the same block starts it again, rather than two copies shaking over each other.
   const kept = useLooseFx.getState().shows.filter((s) => t - s.t < (s.kind === 'stuck' ? WIGGLE_MS : LOOSE_MS) && !(s.kind === kind && s.field === field && s.cell[0] === cell[0] && s.cell[1] === cell[1] && s.cell[2] === cell[2]))
-  useLooseFx.setState({ shows: [...kept, { key: next++, kind, cell: [cell[0], cell[1], cell[2]], id, t, field }].slice(-MOST) })
+  const show: LooseShow = { key: next++, kind, cell: [cell[0], cell[1], cell[2]], id, t, field }
+  useLooseFx.setState({ shows: [...kept, show].slice(-MOST) })
 }
 
 /** A placed block touched without a striking tool: it wiggles. */
@@ -53,7 +54,7 @@ export function noteStuck(field: object, cell: readonly [number, number, number]
   add('stuck', field, cell, id, t)
 }
 
-/** A placed block struck loose: it flies into you. */
+/** A placed block struck loose: its copy holds the cell until `t` (the blow), then pops out and flies into you. */
 export function noteLoose(field: object, cell: readonly [number, number, number], id: number, t: number = performance.now()): void {
   add('loose', field, cell, id, t)
 }

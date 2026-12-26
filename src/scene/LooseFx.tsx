@@ -4,8 +4,8 @@
  *
  * - stuck: a copy of the block over it, a hair larger so the block itself never shows through, rocking and jolting
  *   in its cell as something stuck fast does when pulled, dying away over WIGGLE_MS;
- * - loose: a copy pops a little out of its cell toward you, then flies into your body's middle, turning and
- *   shrinking, over LOOSE_MS (the block is in the bag already).
+ * - loose: a copy holds the cell until the quick hit's blow (the block is in the bag already), then pops a little out
+ *   of its cell toward you and flies in, turning, shrinking and fading, over LOOSE_MS.
  *
  * A block's copy wears its kind's tile, shaded by its faces as the drops are (scene/quarryDrops.ts); a crafted
  * material's is its own piece in its own metal (scene/CraftToy.tsx), never a cube. Nothing is drawn with no show.
@@ -97,7 +97,15 @@ function Show({ show, body }: { show: LooseShow; body: { x: number; y: number; z
       if (look) look.material.uniforms.uLevel.value = 1
       return
     }
-    // Loose: out of its cell toward you, then into you.
+    // Loose: in its cell until the blow (the block is taken already; this copy stands in for it), then out of its cell
+    // toward you, then into you.
+    if (e < 0) {
+      g.position.set(cx, cy, cz)
+      g.rotation.set(0, 0, 0)
+      g.scale.setScalar(1.004)
+      if (look) look.material.uniforms.uLevel.value = 1
+      return
+    }
     const t = clamp01(e / LOOSE_MS)
     // Into you a little under your middle, where the bag is: never through the eye.
     const to = body.ok ? new Vector3(body.x, body.y - 0.3, body.z) : new Vector3(cx, cy + 1, cz)

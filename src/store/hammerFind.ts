@@ -33,7 +33,7 @@ export const useHammerDrop = create<{ drop: HammerDrop | null }>(() => ({ drop: 
 /** The takes seen for `owner`: this device's count, or MINING's blocks mined. */
 export function takesFor(owner: string): number {
   let mined = 0
-  try { mined = totalsOf(miningRecordFor(owner)).mined } catch { mined = 0 }
+  try { mined = totalsOf(miningRecordFor(owner)).c.mined } catch { mined = 0 }
   return takesSeen(kvGet(takesKey(owner)), mined)
 }
 

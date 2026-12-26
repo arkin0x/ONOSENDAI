@@ -33,6 +33,9 @@ const host = vi.hoisted(() => ({
   /** Returns float in storage only once this does. */
   floats: null as Promise<void> | null,
 }))
+// Taking a placed block is the subject elsewhere (store/__tests__/hammerTake.test.ts): here every block is taken as
+// ground is, as before the Hammer (owner, 2026-12-26).
+vi.mock('../../hammer/hammerRules', async (orig) => ({ ...(await orig<typeof import('../../hammer/hammerRules')>()), takeRule: () => 'take' }))
 vi.mock('../../blueprint/keyClient', async (orig) => {
   const real = await orig<typeof import('../../blueprint/keyClient')>()
   return { ...real, keyOf: async (...a: Parameters<typeof real.keyOf>) => { await host.asked; return real.keyOf(...a) } }

@@ -123,21 +123,25 @@ describe('a placed block', () => {
     expect(T().message).toBe('Use Compiler to loosen a placed block')
   })
 
-  it('with the Hammer in hand: a quick hit, then at the blow the clang, and the block in the bag', async () => {
+  it('with the Hammer in hand: taken at once into the bag, a quick hit, and at the blow the clang and the block popping free', async () => {
     await openSurveyed()
     const c = placeOne()
     const before = T().inventory.counts[2] ?? 0
     useTerrain.setState({ inventory: hold(withHammer(T().inventory), HAMMER_ID) })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const t0 = performance.now()
     expect(T().mine(hitAt(c))).toBe(true)
     expect(useToolHit.getState().clock.at).not.toBeNull()
-    // Not yet: the block goes at the blow.
-    expect(terrainSession!.world.blockCs(c[0], c[1], c[2])).toBe(2)
-    vi.advanceTimersByTime(HIT_IMPACT_MS)
-    expect(play.mock.calls.map((x) => x[0])).toContain('hammerClang')
     expect(terrainSession!.world.blockCs(c[0], c[1], c[2])).toBe(EMPTY)
     expect(T().inventory.counts[2]).toBe(before + 1)
-    expect(useLooseFx.getState().shows.map((s) => s.kind)).toContain('loose')
+    // Its copy holds the cell until the blow, and the sounds wait for it too.
+    const show = useLooseFx.getState().shows.find((s) => s.kind === 'loose')!
+    expect(show.t - t0).toBeGreaterThanOrEqual(HIT_IMPACT_MS)
+    expect(play.mock.calls.map((x) => x[0])).not.toContain('hammerClang')
+    expect(play.mock.calls.map((x) => x[0])).not.toContain('mine')
+    vi.advanceTimersByTime(HIT_IMPACT_MS)
+    expect(play.mock.calls.map((x) => x[0])).toContain('hammerClang')
+    expect(play.mock.calls.map((x) => x[0])).toContain('mine')
   })
 
   it('with the Compiler in hand: its deeper clang', async () => {

@@ -63,10 +63,14 @@ for (const size of SIZES) {
       if (b.closest('.terrain-tools__slot--smash') || b.closest('.terrain-hotbar, .terrain-slots, [class*="hotbar"]')) continue
       const r = b.getBoundingClientRect(), c = getComputedStyle(b)
       if (!r.width || !r.height || c.visibility !== 'visible' || c.display === 'none') continue
+      // The controls: the lower half (the notices and chips up top come and go on their own).
+      if (r.top < innerHeight * 0.45) continue
       const key = (b.getAttribute('aria-label') || b.textContent || '').trim().slice(0, 40)
       if (key) others[key] = [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]
     }
-    return { shown: !!s && s.visibility === 'visible' && s.display !== 'none', text: smash?.textContent ?? '', slot: slotBox ? [Math.round(slotBox.left), Math.round(slotBox.top), Math.round(slotBox.width), Math.round(slotBox.height)] : null, others }
+    const place = document.querySelector('.terrain-act--place')
+    const column = !!place && getComputedStyle(place).visibility === 'visible' && place.getBoundingClientRect().width > 0
+    return { column, shown: !!s && s.visibility === 'visible' && s.display !== 'none' && (smash?.getBoundingClientRect().width ?? 0) > 0, text: smash?.textContent ?? '', slot: slotBox ? [Math.round(slotBox.left), Math.round(slotBox.top), Math.round(slotBox.width), Math.round(slotBox.height)] : null, others }
   })
 
   let base = null
@@ -76,6 +80,23 @@ for (const size of SIZES) {
     const r = await read()
     await page.screenshot({ path: `${OUT}/${TAG}-${size.w}x${size.h}-${hand}.png` })
     console.log(`${size.name}: ${hand}: slot ${c.slot}, SMASH ${r.shown ? `shown "${r.text.replace(/\s+/g, ' ').trim()}"` : 'hidden'}, its place ${JSON.stringify(r.slot)}`)
+    // With a mouse the tool column is not drawn at all (PLACE, SURVEY and SMASH are E, G and F): only the keys to check.
+    if (!r.column) {
+      console.log(`${size.name}: ${hand}: the tool column is not drawn here (keys E, G, F); SMASH ${r.shown ? 'SHOWN' : 'not drawn'}`)
+      check(!r.shown, `${hand}: nothing of SMASH drawn without the tool column`)
+      if (!size.touch && hand !== 'pod') {
+        await page.keyboard.down('f'); await sleep(400)
+        const f = await page.evaluate(async () => {
+          const t = await import('/src/store/useTerrain.ts')
+          const h = await import('/src/terrain/smashHold.ts')
+          return { message: t.useTerrain.getState().message, since: h.useSmashHold.getState().since, swingAt: h.useSmashHold.getState().swingAt }
+        })
+        await page.keyboard.up('f'); await sleep(1500)
+        if (hand === 'bare') check(!f.message && f.since === null && f.swingAt === null, `bare hand: F does nothing and says nothing (${JSON.stringify(f)})`)
+        else check(f.since !== null || f.swingAt !== null, `${hand}: F smashes (a hold or a swing starts: ${JSON.stringify(f)})`)
+      }
+      continue
+    }
     if (hand === 'bare') {
       check(!r.shown, 'bare hand: SMASH is not shown')
       check(!!r.slot && r.slot[2] > 0 && r.slot[3] > 0, 'bare hand: its place is kept')

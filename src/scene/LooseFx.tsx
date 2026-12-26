@@ -119,10 +119,12 @@ function Show({ show, body }: { show: LooseShow; body: { x: number; y: number; z
   useEffect(() => () => { if (look) { for (const m of look.maps) m.dispose(); for (const m of new Set(look.materials)) m.dispose() } }, [look])
   const piece = useMemo(() => {
     // The piece in that cell as drawn, read while it is still there (a stuck block never goes; a loose one's show is made as it is struck).
-    const at = isCraft ? copyPiece((show.field as { world?: TerrainWorld }).world ?? null, show.cell, kindId(show.id)) : null
+    const world = (show.field as { world?: TerrainWorld }).world ?? null
+    const at = isCraft ? copyPiece(world, show.cell, kindId(show.id)) : null
     if (!at?.piece) return null
-    // Held loose (all its own), in the hand's metal; in the field among others, only its cell, in the field's.
-    const wear = at.whole ? craftMaterials({ look: HAND_LOOK }) : craftMaterials({ look: FIELD_LOOK, ghost: 1 })
+    // In the field's metal, as the world wears it (the hand's only with no field to read); among others, only its cell.
+    const look = world ? FIELD_LOOK : HAND_LOOK
+    const wear = at.whole ? craftMaterials({ look }) : craftMaterials({ look, ghost: 1 })
     if (!at.whole) wear.showCell(at.corner + 0.5, at.corner + 0.5, at.corner + 0.5, 0.499)
     const g = new Group()
     const meshes: Mesh[] = craftMeshes(at.piece, wear)

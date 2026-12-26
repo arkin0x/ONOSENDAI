@@ -7,21 +7,26 @@
  * - loose: a copy holds the cell until the quick hit's blow (the block is in the bag already), then pops a little out
  *   of its cell toward you and flies in, turning, shrinking and fading, over LOOSE_MS.
  *
- * A block's copy wears its kind's tile, shaded by its faces as the drops are (scene/quarryDrops.ts); a crafted
- * material's is its own piece in its own metal (scene/CraftToy.tsx), never a cube. Nothing is drawn with no show.
+ * A block's copy wears its kind's own tiles, the top's on its top, the sides' on its sides and the bottom's below, as
+ * the block itself is drawn (lib/terrain/tiles.ts; owner, 2026-12-26: Mossveil's copy wore its side tile on top), shaded
+ * by its faces as the drops are (scene/quarryDrops.ts). A crafted material's is the piece that stands in that cell,
+ * joined to the blocks round it as the world draws it (a Darkglass wedge in a slope, not a cube: owner, 2026-12-26), in
+ * the field's metal. Nothing is drawn with no show.
  */
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { BoxGeometry, Group, Matrix4, ShaderMaterial, Vector3, type Mesh } from 'three'
+import { BoxGeometry, Group, Matrix4, ShaderMaterial, Vector3, type DataTexture, type Mesh } from 'three'
 import { terrainSession } from '../store/useTerrain'
 import { useCyberspace } from '../store/useCyberspace'
 import { LOOSE_MS, WIGGLE_MS, fxNow, pruneLooseFx, useLooseFx, type LooseShow } from '../store/useLooseFx'
 import { readBody } from '../store/quarryHoming'
-import { blockKind, kindId } from '../lib/terrain/blocks'
+import { blockKind, clearTable, kindId, type BlockKind } from '../lib/terrain/blocks'
+import type { TerrainWorld } from '../lib/terrain/world'
 import { crafted } from '../lib/materials/craft/cells'
-import { onePiece } from '../lib/materials/craft/one'
-import { craftMaterials, craftMeshes, HAND_LOOK } from '../terrain/craftMaterial'
+import { onePiece, pieceAt } from '../lib/materials/craft/one'
+import type { CraftPiece } from '../lib/materials/craft/build'
+import { craftMaterials, craftMeshes, FIELD_LOOK, HAND_LOOK } from '../terrain/craftMaterial'
 import { tileTexture } from './quarryDrops'
 import { NO_BLOOM_BLEND } from './shardFaces'
 import { MAX_SCALE, chunkLights, drawnScale, fieldMatrix } from './TerrainLayer'
@@ -76,31 +81,59 @@ export function shineFor(s: Pick<TerrainSession, 'world'>, cell: readonly [numbe
 }
 const clamp01 = (t: number): number => (t <= 0 ? 0 : t >= 1 ? 1 : t)
 
+/** Which of a kind's tiles (lib/terrain/tiles.ts: 0 top, 1 side, 2 bottom) each face of a box wears, in BoxGeometry's order (+x, -x, +y, -y, +z, -z). */
+export const BOX_FACE_TILES: readonly number[] = [1, 1, 0, 2, 1, 1]
+
+/** A block's copy: a material for each face of its box, each with its kind's tile for that face, as the block is drawn. */
+export function copyLook(kind: BlockKind): { maps: DataTexture[]; materials: ShaderMaterial[] } {
+  const maps = [0, 1, 2].map((face) => tileTexture(kind, face))
+  const made = maps.map((map) => new ShaderMaterial({ vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms: { uMap: { value: map }, uLevel: { value: 1 }, uShine: { value: new Vector3(1, 1, 1) } }, transparent: true, depthWrite: true, toneMapped: false, ...NO_BLOOM_BLEND }))
+  return { maps, materials: BOX_FACE_TILES.map((t) => made[t]!) }
+}
+
+/**
+ * The crafted piece that stands in `cell` (cs offsets) of `world` as the world draws it, joined to the blocks round it
+ * (as the placing ghost is: scene/CraftGhost.ts), with where the cell's low corner is in it and whether it is all that
+ * cell's own; on its own, its loose piece. Null for a block that is not crafted.
+ */
+export function copyPiece(world: Pick<TerrainWorld, 'origin' | 'blockCs'> | null, cell: readonly [number, number, number], id: number): { piece: CraftPiece | null; corner: number; whole: boolean } | null {
+  if (!crafted(id)) return null
+  if (!world) return { piece: onePiece(id), corner: 0, whole: true }
+  const [x, y, z] = cell, o = world.origin, place = (v: bigint, d: number): number => Number((v + BigInt(d)) & 255n)
+  return pieceAt(id, [place(o.x, x), place(o.y, y), place(o.z, z)], (i, j, k) => world.blockCs(x + i, y + j, z + k), clearTable())
+}
+
 /** One show: a copy of the block, moved each frame. */
 function Show({ show, body }: { show: LooseShow; body: { x: number; y: number; z: number; ok: boolean } }): JSX.Element | null {
   const group = useRef<Group>(null)
   const kind = blockKind(kindId(show.id))
-  const craft = crafted(kindId(show.id)) ? onePiece(kindId(show.id)) : null
+  const isCraft = crafted(kindId(show.id))
   const look = useMemo(() => {
-    if (craft || !kind) return null
-    const map = tileTexture(kind)
-    const material = new ShaderMaterial({ vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms: { uMap: { value: map }, uLevel: { value: 1 }, uShine: { value: new Vector3(1, 1, 1) } }, transparent: true, depthWrite: true, toneMapped: false, ...NO_BLOOM_BLEND })
-    return { map, material }
-  }, [craft, kind])
-  useEffect(() => () => { look?.map.dispose(); look?.material.dispose() }, [look])
+    if (isCraft || !kind) return null
+    const l = copyLook(kind)
+    // One shine for every face (set below, once you can be read).
+    const shine = new Vector3(1, 1, 1)
+    for (const m of new Set(l.materials)) m.uniforms.uShine.value = shine
+    return { ...l, shine }
+  }, [isCraft, kind])
+  useEffect(() => () => { if (look) { for (const m of look.maps) m.dispose(); for (const m of new Set(look.materials)) m.dispose() } }, [look])
   const piece = useMemo(() => {
-    if (!craft) return null
-    const wear = craftMaterials({ look: HAND_LOOK })
+    // The piece in that cell as drawn, read while it is still there (a stuck block never goes; a loose one's show is made as it is struck).
+    const at = isCraft ? copyPiece((show.field as { world?: TerrainWorld }).world ?? null, show.cell, kindId(show.id)) : null
+    if (!at?.piece) return null
+    // Held loose (all its own), in the hand's metal; in the field among others, only its cell, in the field's.
+    const wear = at.whole ? craftMaterials({ look: HAND_LOOK }) : craftMaterials({ look: FIELD_LOOK, ghost: 1 })
+    if (!at.whole) wear.showCell(at.corner + 0.5, at.corner + 0.5, at.corner + 0.5, 0.499)
     const g = new Group()
-    const meshes: Mesh[] = craftMeshes(craft, wear)
+    const meshes: Mesh[] = craftMeshes(at.piece, wear)
     for (const m of meshes) {
-      m.position.set(-0.5, -0.5, -0.5)
+      m.position.set(-at.corner - 0.5, -at.corner - 0.5, -at.corner - 0.5)
       m.frustumCulled = false
       m.onBeforeRender = () => wear.turnTo(m)
       g.add(m)
     }
     return { g, wear, meshes }
-  }, [craft])
+  }, [isCraft, show])
   useEffect(() => () => { if (piece) { for (const m of piece.meshes) m.geometry.dispose(); piece.wear.dispose() } }, [piece])
   // The direction it first pops, toward you, worked out once; and the light on it, once you can be read.
   const pop = useRef<Vector3 | null>(null)
@@ -112,7 +145,7 @@ function Show({ show, body }: { show: LooseShow; body: { x: number; y: number; z
     const e = fxNow() - show.t
     const [cx, cy, cz] = [show.cell[0] + 0.5, show.cell[1] + 0.5, show.cell[2] + 0.5]
     const s = terrainSession
-    if (!lit.current && look && body.ok && s) { shineFor(s, show.cell, body, look.material.uniforms.uShine.value as Vector3); lit.current = true }
+    if (!lit.current && look && body.ok && s) { shineFor(s, show.cell, body, look.shine); lit.current = true }
     if (show.kind === 'stuck') {
       // Rocking about two axes at once and jolting, dying away: pulled, it will not come.
       const t = clamp01(e / WIGGLE_MS)
@@ -121,7 +154,7 @@ function Show({ show, body }: { show: LooseShow; body: { x: number; y: number; z
       g.position.set(cx + 0.035 * fade * Math.sin(sec * 71), cy + 0.02 * fade * Math.sin(sec * 53 + 1.1), cz + 0.03 * fade * Math.sin(sec * 64 + 2.3))
       g.rotation.set(0.07 * fade * Math.sin(sec * 58), 0.05 * fade * Math.sin(sec * 47 + 0.7), 0.08 * fade * Math.sin(sec * 66 + 1.9))
       g.scale.setScalar(craft ? 1.02 : 1.09)
-      if (look) look.material.uniforms.uLevel.value = 1
+      if (look) for (const m of look.materials) m.uniforms.uLevel.value = 1
       return
     }
     // Loose: in its cell until the blow (the block is taken already; this copy stands in for it), then out of its cell
@@ -130,7 +163,7 @@ function Show({ show, body }: { show: LooseShow; body: { x: number; y: number; z
       g.position.set(cx, cy, cz)
       g.rotation.set(0, 0, 0)
       g.scale.setScalar(1.004)
-      if (look) look.material.uniforms.uLevel.value = 1
+      if (look) for (const m of look.materials) m.uniforms.uLevel.value = 1
       return
     }
     const t = clamp01(e / LOOSE_MS)
@@ -155,14 +188,14 @@ function Show({ show, body }: { show: LooseShow; body: { x: number; y: number; z
       g.scale.setScalar(0.65 - 0.5 * k)
     }
     g.rotation.set(e * 0.006, e * 0.009, 0)
-    if (look) look.material.uniforms.uLevel.value = t > 0.7 ? (1 - t) / 0.3 : 1
+    if (look) for (const m of look.materials) m.uniforms.uLevel.value = t > 0.7 ? (1 - t) / 0.3 : 1
     if (piece) g.visible = t < 0.95
   })
 
   if (!look && !piece) return null
   return (
     <group ref={group} renderOrder={4}>
-      {look && <mesh geometry={BOX} material={look.material} frustumCulled={false} raycast={() => {}} />}
+      {look && <mesh geometry={BOX} material={look.materials} frustumCulled={false} raycast={() => {}} />}
       {piece && <primitive object={piece.g} />}
     </group>
   )

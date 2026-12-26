@@ -54,6 +54,9 @@ import { DOUBLE_JUMP_SPEED, JUMP_SPEED, WALK_GRAVITY } from './walkGravity'
 import { shipDrive } from '../lib/ships/drive'
 import { rollOver } from '../lib/materials/mossCorner'
 import { mossUnderfoot } from '../lib/materials/mossSteps'
+import { WILD_GAP_MS } from '../lib/gravityWell/wellField'
+import { wildWellsOn } from '../lib/wildWells/switch'
+import { wildClock } from './wildClock'
 
 /** How long the eye takes to glide onto a new anchor, in seconds (the time constant): about a third of a second to settle. */
 export const GLIDE_TAU_S = 0.09
@@ -194,6 +197,7 @@ export function resetFluid(): void {
   noPull()
   wellHold.stand = null
   wellSettle.axis = -1
+  wildCarry.key = ''
   walkRise.offset = 0
   st.v = zero()
   st.run = 0
@@ -1429,6 +1433,8 @@ function outpullsWorld(plane: number): boolean {
 function wellFrame(gravity: boolean, g: AxisDirection, plane: number, length: bigint, realNow: number, dt: number): boolean {
   const field = wellField
   field.io[NOW] = realNow
+  // Wild wells (behind ?wildwells=1) to where they are now, by the world clock; off, nothing.
+  if (wildWellsOn()) field.tick(wildClock.now())
   const d = wellEnv.down
   d[0] = 0; d[1] = 0; d[2] = 0
   d[AX_I[g.axis]] = g.dir
@@ -1471,6 +1477,7 @@ function wellFrame(gravity: boolean, g: AxisDirection, plane: number, length: bi
   } else if (!reach && wellHold.active) {
     // Letting go: the walk's own gravity again; in the air, a fall, at the speed it had up (store/useWalk.ts wellsLetGo).
     wellHold.active = false
+    wildCarry.key = ''
     noPull()
     wellSettle.axis = -1
     clearAsked()
@@ -1537,11 +1544,13 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
   subIo[SUB_NOW] = now
   subIo[SUB_K] = k
   bodyFromWalk(k)
+  carryOn(dt)
   for (subIo[SUB_LEFT] = dt; subIo[SUB_LEFT] > 1e-9 && fluidOn() && wellHold.active; subIo[SUB_LEFT] -= SUB_DT) {
     subIo[SUB_DT_I] = Math.min(SUB_DT, subIo[SUB_LEFT])
     wellSubstep(length, plane)
   }
   walkFromBody(k)
+  carryNext()
   // Standing again: the double jump is back.
   if (b.grounded) wellAir.spent = false
   // The up, once a frame, toward -G (§8.12.7).
@@ -1551,6 +1560,51 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
   wellView.up.set(b.up)
   wellView.turned = true
   tellPull(dt)
+}
+
+// ---------------------------------------------------------------------------
+// A WILD WELL'S CORE CARRIES YOU (WILD-WELLS-PLAN.md §4; owner, 2026-12-25: "jumping should keep you relative to it
+// until you turn off gravity"). Behind ?wildwells=1: placed wells never move, so none of this happens without it.
+//
+// | When | What |
+// |---|---|
+// | standing on a moving core | the core's own move each frame is the walker's too, before its steps: it rides along, its walking and jumping its own on top |
+// | jumping, or walking off it | still carried: the jump goes up and comes down where it would on a still core, and lands on the same spot of it |
+// | landing on another core | that one carries it, or none if it is a placed well's |
+// | standing on a block or a shard | blocks win where you stand: nothing carries it |
+// | gravity off, or out of every well's reach | the wells let go, and so does the carry |
+//
+// Nothing published by it: the walk records the gibsons crossed, as it records every walk under the wells.
+
+/** The wild well carrying the walker: its key in the field ('' for none). */
+const wildCarry = { key: '' }
+/** The carry's move this frame, gibsons. */
+const carryBy = vec3()
+
+/** The carrying core's move this frame onto the walker's point (gibsons), before its steps. */
+function carryOn(dt: number): void {
+  if (wildCarry.key === '') return
+  const i = wellField.slotOf(wildCarry.key)
+  // Gone from the field, or going (ramping out: its core no longer solid), it carries nothing.
+  if (i < 0 || !wellField.isMoving(i) || !wellField.standing(i)) { wildCarry.key = ''; return }
+  // A frame's move, exactly as the centre moved; after a gap (a hidden tab), as far as this frame's own length.
+  if (wellField.tickGap <= WILD_GAP_MS) wellField.movedBy(i, carryBy)
+  else { wellField.velocityOf(i, carryBy); carryBy[0] *= dt; carryBy[1] *= dt; carryBy[2] *= dt }
+  const p = wellWalker.p
+  p[0] += carryBy[0]; p[1] += carryBy[1]; p[2] += carryBy[2]
+}
+
+/** After the frame's steps: what carries the walker next frame. */
+function carryNext(): void {
+  const b = wellWalker
+  if (!wildWellsOn()) wildCarry.key = ''
+  else if (b.onCore && b.core >= 0) wildCarry.key = wellField.isMoving(b.core) ? wellField.keyOf(b.core) : ''
+  else if (b.grounded) wildCarry.key = ''
+}
+
+/** The wild well carrying the walker now ('' for none): for tests and the look. */
+export function wildCarryKey(): string {
+  return wildCarry.key
 }
 
 /** What is held now (or a tap's nudge), laid across the walker's up, gibsons a second, into the step's wish. */

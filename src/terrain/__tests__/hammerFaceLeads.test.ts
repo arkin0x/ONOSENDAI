@@ -3,14 +3,14 @@
  * hammer needs to be rotated 180° around the handle axis ... its facing the wrong way"). The held tool's pose is
  * built as terrain/HeldCompiler.tsx builds it: the pose's place and turn (Euler ZXY: -pitch, yaw, roll) on the pivot,
  * the model under it at MODEL_SCALE with its grip on the pivot. At the blow, in the smash and in every quick hit, the
- * line from its hook to its striking face points away from you and down, toward the block; in the smash and the
- * overhead hit the head is moving that way too, the face leading. Turned the old way round, every one of these fails.
+ * line from its hook to its striking face points away from you and down, toward the block, and the head is moving that
+ * way too, the face leading (its quick hits are the smash's arc, leaned: owner, 2026-12-26). Turned the old way round, every one of these fails.
  */
 
 import { Euler, Matrix4, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_HAMMER_HOLD } from '../../lib/blueprint/defaultHammerModel'
-import { HIT_IMPACT_MS, HIT_SWINGS, POSE_IMPACT, POSE_WINDUP, hitPose, mixPose, newPose, type HammerPose } from '../../lib/blueprint/hammerAnim'
+import { HAMMER_HIT_SWINGS, HIT_IMPACT_MS, POSE_IMPACT, POSE_WINDUP, hitPose, mixPose, newPose, type HammerPose } from '../../lib/blueprint/hammerAnim'
 
 // As in HeldCompiler.tsx.
 const FOV = 50, MODEL_SCALE = 1 / 8, COLUMN = 1.15
@@ -43,15 +43,14 @@ describe('the Hammer strikes with its face', () => {
       expect(facing.dot(AWAY)).toBeGreaterThan(0.4)
       expect(facing.dot(DOWN)).toBeGreaterThan(0.4)
     })
-    HIT_SWINGS.forEach((swing, variant) => {
-      it(`the quick hit "${swing.name}": at the blow the face is toward the block, away from you and down ${tag}`, () => {
+    HAMMER_HIT_SWINGS.forEach((swing, variant) => {
+      it(`the quick hit "${swing.name}": the face leads the head onto the block, away from you and down, the hook trailing ${tag}`, () => {
         const clock = { at: 0, variant, from: null }
-        const { moving, facing } = ways(hitPose(HIT_IMPACT_MS - 20, clock, false, newPose()), hitPose(HIT_IMPACT_MS - 1, clock, false, newPose()), aspect)
+        const { moving, facing } = ways(hitPose(HIT_IMPACT_MS - 12, clock, false, newPose(), HAMMER_HIT_SWINGS), hitPose(HIT_IMPACT_MS - 1, clock, false, newPose(), HAMMER_HIT_SWINGS), aspect)
         expect(facing.dot(AWAY)).toBeGreaterThan(0.4)
         expect(facing.dot(DOWN)).toBeGreaterThan(0.4)
-        // The overhead hit comes down as the smash does: its face leads. (The others come in from a side, or up from
-        // below, so their way of moving is across the face or up the back of the head; the face still meets the block.)
-        if (swing.name === 'overhead') expect(moving.dot(facing)).toBeGreaterThan(0.9)
+        // Every one comes down as the smash does (owner, 2026-12-26), so the face leads every one.
+        expect(moving.dot(facing)).toBeGreaterThan(0.85)
       })
     })
   }

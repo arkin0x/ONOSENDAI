@@ -30,6 +30,10 @@ vi.mock('../../lib/blueprint/devGrant', async (orig) => {
   const mod = await orig<typeof import('../../lib/blueprint/devGrant')>()
   return { ...mod, hammerAgain: () => again.on }
 })
+vi.mock('../../lib/blueprint/smashSound', async (orig) => {
+  const mod = await orig<typeof import('../../lib/blueprint/smashSound')>()
+  return { ...mod, pickupSound: vi.fn() }
+})
 vi.mock('../../lib/sfxFiles', async (orig) => {
   const mod = await orig<typeof import('../../lib/sfxFiles')>()
   return { ...mod, preloadSfxFiles: () => {} }
@@ -39,6 +43,8 @@ import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
 import { fieldLoaded, pickUpHand, setTerrainSession, terrainSession, useTerrain, type TerrainSession } from '../useTerrain'
 import { useLooseFx, resetLooseFx } from '../useLooseFx'
+import { useQuarry } from '../useQuarry'
+import { pickupSound } from '../../lib/blueprint/smashSound'
 import { dueOnVisit, dropHammer, forgetStaleDrop, resetHammerDrop, useHammerDrop, collectHammer } from '../hammerFind'
 import { sfx } from '../../lib/sfx'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
@@ -129,25 +135,37 @@ describe('a placed block', () => {
     expect(T().message).toBe('Use Compiler to loosen a placed block')
   })
 
-  it('with the Hammer in hand: taken at once into the bag, a quick hit, and at the blow the clang and the block popping free', async () => {
+  it('with the Hammer in hand: a quick hit, and at the blow the clang and the block gone, floating where it was as a Quarry Charge drop', async () => {
     await openSurveyed()
     const c = placeOne()
     const before = T().inventory.counts[2] ?? 0
     useTerrain.setState({ inventory: hold(withHammer(T().inventory), HAMMER_ID) })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    const t0 = performance.now()
     expect(T().mine(hitAt(c))).toBe(true)
     expect(useToolHit.getState().clock.at).not.toBeNull()
-    expect(terrainSession!.world.blockCs(c[0], c[1], c[2])).toBe(EMPTY)
-    expect(T().inventory.counts[2]).toBe(before + 1)
-    // Its copy holds the cell until the blow, and the sounds wait for it too.
-    const show = useLooseFx.getState().shows.find((s) => s.kind === 'loose')!
-    expect(show.t - t0).toBeGreaterThanOrEqual(HIT_IMPACT_MS)
+    // Until the blow: the block in its cell, nothing carried, nothing heard.
+    expect(terrainSession!.world.blockCs(c[0], c[1], c[2])).toBe(2)
+    expect(T().inventory.counts[2]).toBe(before)
     expect(play.mock.calls.map((x) => x[0])).not.toContain('hammerClang')
-    expect(play.mock.calls.map((x) => x[0])).not.toContain('mine')
     vi.advanceTimersByTime(HIT_IMPACT_MS)
     expect(play.mock.calls.map((x) => x[0])).toContain('hammerClang')
-    expect(play.mock.calls.map((x) => x[0])).toContain('mine')
+    // Gone from its cell, floating there as the charge's drops float (store/useQuarry.ts), not in the bag yet, and no
+    // take's sound or delete-style show of its own.
+    expect(terrainSession!.world.blockCs(c[0], c[1], c[2])).toBe(EMPTY)
+    const o = terrainSession!.world.origin
+    const key = `${o.x + BigInt(c[0])},${o.y + BigInt(c[1])},${o.z + BigInt(c[2])},0`
+    const drop = useQuarry.getState().drops.find((d) => d.key === key)!
+    expect(drop).toBeTruthy()
+    expect(drop.id).toBe(2)
+    expect(T().inventory.counts[2]).toBe(before)
+    expect(play.mock.calls.map((x) => x[0])).not.toContain('mine')
+    expect(useLooseFx.getState().shows.filter((s) => s.kind === 'loose')).toEqual([])
+    // Picked up as a charge's drop is: carried, with the pickup's sound.
+    vi.useRealTimers()
+    expect(useQuarry.getState().collectDrops([drop])).toBe(1)
+    for (let i = 0; i < 200 && (T().inventory.counts[2] ?? 0) === before; i++) await new Promise((r) => setTimeout(r, 5))
+    expect(T().inventory.counts[2]).toBe(before + 1)
+    expect(pickupSound).toHaveBeenCalled()
   })
 
   it('with the Compiler in hand: its deeper clang', async () => {
@@ -160,6 +178,7 @@ describe('a placed block', () => {
     vi.advanceTimersByTime(HIT_IMPACT_MS)
     expect(play.mock.calls.map((x) => x[0])).toContain('compilerClang')
     expect(terrainSession!.world.blockCs(c[0], c[1], c[2])).toBe(EMPTY)
+    expect(useQuarry.getState().drops.some((d) => d.id === 2)).toBe(true)
   })
 })
 
@@ -260,9 +279,12 @@ describe('edges (code review of #1609)', () => {
     useTerrain.setState({ inventory: hold(withHammer(T().inventory), HAMMER_ID) })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     expect(T().mine(hitAt(c))).toBe(true)
+    const was = terrainSession!
     setTerrainSession({ ...terrainSession! } as TerrainSession)
     vi.advanceTimersByTime(HIT_IMPACT_MS)
     expect(play.mock.calls.map((x) => x[0])).not.toContain('hammerClang')
+    // Nothing taken either: the block stays where it was.
+    expect(was.world.blockCs(c[0], c[1], c[2])).toBe(2)
   })
 
   it('a Hammer lying in a field you left is gone', async () => {

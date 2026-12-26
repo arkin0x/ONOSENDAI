@@ -42,7 +42,7 @@ import { glowProfile } from '../scene/glowBudget'
 import { compilerModel } from '../lib/blueprint/compilerModel'
 import { DEFAULT_HAMMER_HOLD, defaultHammerModel } from '../lib/blueprint/defaultHammerModel'
 import { SWING_MS } from '../lib/blueprint/smash'
-import { hammerBusy, hammerPose, hitBusy, hitPose, newPose, phaseAt, smooth, type HammerPhase } from '../lib/blueprint/hammerAnim'
+import { HAMMER_HIT_SWINGS, HIT_SWINGS, hammerBusy, hammerPose, hitBusy, hitPose, newPose, phaseAt, smooth, type HammerPhase, type HitSwing } from '../lib/blueprint/hammerAnim'
 import { toolHitClock, useToolHit } from './toolHit'
 import { preloadToolSfx } from '../lib/sfx'
 import { linearRgb } from '../lib/blueprint/shatter'
@@ -87,9 +87,11 @@ interface ToolLook {
   strikeX: number
   /** The Compiler's glow: its ember rings, its head's edges and its two striking faces. */
   rings: boolean
+  /** Its quick hits: the Compiler's HIT_SWINGS, the Hammer's own HAMMER_HIT_SWINGS. */
+  hits: readonly HitSwing[]
 }
-const COMPILER_LOOK: ToolLook = { model: compilerModel, gripY: GRIP_Y, headY: HEAD_Y, strikeX: 0, rings: true }
-const HAMMER_LOOK: ToolLook = { model: defaultHammerModel, gripY: DEFAULT_HAMMER_HOLD.gripY, headY: DEFAULT_HAMMER_HOLD.headY, strikeX: DEFAULT_HAMMER_HOLD.faceX, rings: false }
+const COMPILER_LOOK: ToolLook = { model: compilerModel, gripY: GRIP_Y, headY: HEAD_Y, strikeX: 0, rings: true, hits: HIT_SWINGS }
+const HAMMER_LOOK: ToolLook = { model: defaultHammerModel, gripY: DEFAULT_HAMMER_HOLD.gripY, headY: DEFAULT_HAMMER_HOLD.headY, strikeX: DEFAULT_HAMMER_HOLD.faceX, rings: false, hits: HAMMER_HIT_SWINGS }
 
 /** How many sparks there can be at once, and how many a second a full charge throws. */
 const SPARKS = { phone: { pool: 160, rate: 140, burst: 50 }, desktop: { pool: 260, rate: 200, burst: 80 } } as const
@@ -234,7 +236,7 @@ function Held({ shard, calm, look }: { shard: ShardModel; calm: boolean; look: T
     const { phase } = phaseAt(now, clock, SWING_MS, sim.now)
     // A quick hit (terrain/toolHit.ts), while no smash moves the tool: one of its swings, from wherever it began.
     const hit = toolHitClock()
-    if (phase === 'idle' && hitBusy(now, hit)) pose = hitPose(now, hit, calm, sim.pose)
+    if (phase === 'idle' && hitBusy(now, hit)) pose = hitPose(now, hit, calm, sim.pose, look.hits)
     const dt = sim.last ? Math.min(0.05, Math.max(0, (now - sim.last) / 1000)) : 0
     sim.last = now
     const cam = state.camera as PerspectiveCamera

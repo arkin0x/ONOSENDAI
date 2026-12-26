@@ -123,7 +123,7 @@ import { preloadSfx, preloadToolSfx, sfx } from '../lib/sfx'
 import { loosenLine, takeRule } from '../lib/hammer/hammerRules'
 import { HIT_IMPACT_MS } from '../lib/blueprint/hammerAnim'
 import { startToolHit } from '../terrain/toolHit'
-import { noteLoose, noteStuck } from './useLooseFx'
+import { noteStuck } from './useLooseFx'
 import { noteTake } from './hammerFind'
 import { COMPILER_CLANG, HAMMER_CLANG, rareSoundOf } from '../lib/sfxFiles'
 
@@ -1006,6 +1006,28 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       return false
     }
     const struck = rule === 'loosen' ? strikerInHand(get().inventory) : null
+    if (struck) {
+      // Struck loose (owner, 2026-12-26: "the block is supposed to go away and produce a floating block or material just
+      // like the quarry charge produces"): the quick hit swings, and at its blow the clang, and the block goes from its
+      // cell and floats there as a Quarry Charge's drop does (store/useQuarry.ts looseAt): the same look, float and pull
+      // to you, carried when picked up, with the pickup's sound. Taken as the charge takes a block, from where you stood
+      // at the touch; a field gone from the screen by the blow takes nothing.
+      const now = performance.now()
+      startToolHit(now, calmNow(), struck)
+      preloadToolSfx()
+      preloadSfx(true)
+      const from = headNow()
+      setTimeout(() => {
+        if (terrainSession !== s) return
+        sfx.play(struck === 'compiler' ? COMPILER_CLANG : HAMMER_CLANG)
+        if (!quarryHooks.loose?.(s, hit.cell, from)) return
+        count('mined')
+        noteMining({ type: 'mine', kind: kindId(id) }, s.owner)
+        // Every block taken counts toward the Hammer falling out (store/hammerFind.ts).
+        noteTake(s, hit.cell)
+      }, HIT_IMPACT_MS)
+      return true
+    }
     // What is yours in that cell: someone else's block mined is gone for you (and for whoever ranks you first), never carried; the base you were shown is.
     const yours = takeYield(at.slot, at.cell, id)
     const change = s.world.setCs(dx, dy, dz, EMPTY)
@@ -1022,20 +1044,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     // Nobody else's mining sounds. The rare files are asked for again here (a no-op once they have come), for sound
     // switched on after TERRAIN opened.
     preloadSfx(true)
-    const sound = rareSoundOf(was) ?? (isMade(was) ? 'madeMine' : 'mine')
-    if (struck) {
-      // Struck loose: the swing, then at its blow the clang and the take's sound, and a copy of the block that held its
-      // cell till then pops out and flies into you (scene/LooseFx.tsx).
-      const now = performance.now()
-      startToolHit(now, calmNow())
-      preloadToolSfx()
-      noteLoose(s, hit.cell, id, now + HIT_IMPACT_MS)
-      setTimeout(() => {
-        if (terrainSession !== s) return
-        sfx.play(struck === 'compiler' ? COMPILER_CLANG : HAMMER_CLANG)
-        sfx.play(sound)
-      }, HIT_IMPACT_MS)
-    } else sfx.play(sound)
+    sfx.play(rareSoundOf(was) ?? (isMade(was) ? 'madeMine' : 'mine'))
     // Every block taken counts toward the Hammer falling out (store/hammerFind.ts).
     noteTake(s, hit.cell)
     if (was <= EMPTY || was === 255) return true

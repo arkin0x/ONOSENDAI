@@ -20,6 +20,7 @@
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from './events'
 import type { EventTemplate, NostrEvent } from './events'
+import { SANDBOX_REASON, wildSandbox } from './wildWells/switch'
 
 export const BLOSSOM_AUTH_KIND = 24242
 export const SERVER_LIST_KIND = 10063
@@ -197,6 +198,8 @@ export function watched<T>(ms: number, words: (ms: number) => string, work: (sig
  * shows for the upload token (kind 24242 content).
  */
 export async function uploadBlob(server: string, file: Blob, sign: Sign, fetchImpl: FetchLike = fetch, reason?: string): Promise<BlobDescriptor> {
+  // A wild wells sandbox sends nothing anywhere (lib/wildWells/switch.ts): nothing is signed for it and nothing leaves.
+  if (wildSandbox()) throw new Error(SANDBOX_REASON)
   const bytes = new Uint8Array(await file.arrayBuffer())
   const hash = sha256Hex(bytes)
   const type = file.type || 'application/octet-stream'

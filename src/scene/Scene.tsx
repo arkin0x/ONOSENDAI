@@ -243,7 +243,7 @@ function TerrainField({ axes, idle, dots, nebulas, sprites }: { axes: ViewAxes; 
   return (
     <>
       {/* The terrain dots are the protocol's picture of K: never in a well's reflection (MirrorOut). */}
-      {!idle && dots && <MirrorOut name="terrain-dots">{DOT_LOOK ? <FollowDots axes={axes} look={DOT_LOOK} /> : <ShaderPointField volume={volume} win={win} />}</MirrorOut>}
+      {!idle && dots && <MirrorOut name="mirror-out-dots">{DOT_LOOK ? <FollowDots axes={axes} look={DOT_LOOK} /> : <ShaderPointField volume={volume} win={win} />}</MirrorOut>}
       {/* Clouds where K is extreme (Settings > Nebulas). */}
       {!idle && nebulas && <NebulaField axes={axes} />}
       {/* The wildlife of cyberspace (Settings > Sprites; DECK-0011). They read no terrain volume, so they stay with the dots and the nebulas off. */}

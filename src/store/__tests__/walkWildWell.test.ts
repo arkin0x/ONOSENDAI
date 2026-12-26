@@ -324,7 +324,9 @@ describe('smooth under a wild well (owner, 2026-12-26: "wild well moves as on a 
       const r = fallIn(() => { off = useCyberspace.subscribe((s, p) => { if (s.cursor !== p.cursor) throw new Error('a listener that throws') }) })
       expect(wellWalker.onCore).toBe(true)
       expect(crossingListenerErrors.count - was).toBeGreaterThan(10)
-      expect(errors).toHaveBeenCalled()
+      // Counted at every crossing, logged once: a listener that keeps throwing never floods the console.
+      const logged = errors.mock.calls.filter((c) => c.some((a) => a instanceof Error && a.message === 'a listener that throws'))
+      expect(logged).toHaveLength(1)
       expect(r.worstDrop).toBeGreaterThan(0.9)
       expect(r.mostGlide).toBeLessThan(0.05)
     } finally { off() }

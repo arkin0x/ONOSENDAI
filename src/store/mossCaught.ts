@@ -24,7 +24,8 @@ import { walkFacing, walkFall } from '../lib/walkEye'
 import { sfx } from '../lib/sfx'
 import { shipDrive } from '../lib/ships/drive'
 import { useCyberspace } from './useCyberspace'
-import { headNow, offsetOf, terrainSession } from './useTerrain'
+import { bodyCell } from './bodyCell'
+import { offsetOf, terrainSession } from './useTerrain'
 import { fallState, setCornerHook, useWalk, walkDown } from './useWalk'
 import { fluidCarry, fluidState } from './walkFluid'
 import { setStepUpMax } from './walkStep'
@@ -103,7 +104,8 @@ function faceMet(inAir: boolean, jumpedUp: boolean): AxisDirection | null {
   const s = terrainSession
   if (!s) return null
   const down = walkDown()
-  const cell = offsetOf(s, headNow())
+  // Where your body is, not the walk's gibson alone (store/bodyCell.ts): the wall in front of you is the one that takes you.
+  const cell = bodyCell(s)
   const is = (x: number, y: number, z: number): boolean => s.world.blockCs(x, y, z) === MOSSWEAVE
   const a = AXES.indexOf(down.axis)
   // In the air you are not where the walk last stood: the fall has carried you `walkFall.offset` gibsons up from there.
@@ -155,7 +157,7 @@ function groundMet(up: AxisDirection): boolean {
   if (!s) return false
   const held = fluidState().held.get(`${up.axis}${up.dir > 0 ? '-' : '+'}`)
   if (!sank || !held || held.edge || walkNow() - held.at > PUSH_FRESH_MS) return false
-  const c = offsetOf(s, headNow())
+  const c = bodyCell(s)
   c[AXES.indexOf(up.axis)] -= up.dir
   const id = s.world.blockCs(c[0], c[1], c[2])
   return id !== MOSSWEAVE && solid(id)
@@ -252,7 +254,8 @@ function mossUnder(): boolean {
   const s = terrainSession
   if (!s) return false
   const down = walkDown()
-  const under = offsetOf(s, headNow())
+  // The block under your body, not under the walk's gibson alone (store/bodyCell.ts).
+  const under = bodyCell(s)
   const a = down.axis === 'x' ? 0 : down.axis === 'y' ? 1 : 2
   const h = under[a] * down.dir
   // Down turned (the compass tips the view): heights along the old down say nothing of a step.
@@ -301,7 +304,7 @@ export function mossCaughtFrame(): void {
     const under = had ? stoodOn : null
     if (home && cs.view !== ours) { home = null; arriving = null; leaping = false }
     if (!home) { wallHeight = null; sank = false } else if (frame.able && had && !frame.air && terrainSession) {
-      const h = offsetOf(terrainSession, headNow())[AXES.indexOf(home.axis)] * home.dir
+      const h = bodyCell(terrainSession)[AXES.indexOf(home.axis)] * home.dir
       if (wallHeight !== null && h !== wallHeight) sank = h < wallHeight
       wallHeight = h
     }

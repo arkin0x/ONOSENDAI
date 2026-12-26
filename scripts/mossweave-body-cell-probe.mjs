@@ -32,6 +32,7 @@ const ANGLE = Number(process.env.ANGLE ?? 2)
 const RUN = Number(process.env.RUN ?? 10)
 const SIZES = [{ w: 1440, h: 900, touch: false }, { w: 412, h: 915, touch: true }].filter((s) => !process.env.W || Number(process.env.W) === s.w)
 const WALKS = ['wall', 'floor'].filter((w) => !process.env.ONLY || process.env.ONLY === w)
+const AX = ['x', 'y', 'z']
 const LOCAL = /^(https?|wss?):\/\/(localhost|127\.0\.0\.1)(:\d+)?\//
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 let sent = 0
@@ -99,14 +100,17 @@ for (const size of SIZES) for (const walk of WALKS) {
     const main = Math.abs(f.forward.x) > Math.abs(f.forward.z) ? 'x' : 'z', side = main === 'x' ? 'z' : 'x'
     return { valid: f.valid, main, side, dir: f.forward[main] > 0 ? 1 : -1, off: (Math.atan2(f.forward[side], Math.abs(f.forward[main])) * 180) / Math.PI }
   })
-  const f0 = await facing()
+  // Asked until it has come round: on a slow machine the scene writes it a frame or two after the look.
+  const turned = async (from) => { let x = await facing(); for (let i = 0; i < 40 && (!x.valid || (from !== null && Math.abs(x.off - from) < 0.05)); i++) { await page.waitForTimeout(250); x = await facing() } return x }
+  const f0 = await turned(null)
   await look(ANGLE)
-  const f1 = await facing()
+  const f1 = await turned(f0.off)
   // What a degree of look turns the facing, as measured; then the rest of the way to ANGLE off straight.
   const gain = (f1.off - f0.off) / ANGLE
   const want = f1.off >= 0 ? ANGLE : -ANGLE
-  if (Math.abs(gain) > 0.2) await look((want - f1.off) / gain)
-  const f = await facing()
+  const more = Math.abs(gain) > 0.2 ? (want - f1.off) / gain : 0
+  if (Math.abs(more) > 0.02) await look(more)
+  const f = Math.abs(more) > 0.02 ? await turned(f1.off) : f1
   check(s, `you face ${ANGLE} degrees off straight, within 0.3`, f.valid && f.main === f0.main && Math.abs(Math.abs(f.off) - ANGLE) <= 0.3, { before: f0.off, after: f.off, main: f.main, dir: f.dir })
   const M = f.main === 'x' ? 0 : 2, S = f.main === 'x' ? 2 : 0
   const sd = f.off >= 0 ? 1 : -1
@@ -126,7 +130,7 @@ for (const size of SIZES) for (const walk of WALKS) {
   await page.evaluate(async () => (await import('/src/store/blueprintUnlock.ts')).useBlueprintUnlock.setState({ queue: [] }))
 
   // Every frame of the walk, written down in the page: the gibson, the smooth position, what Mossweave read.
-  await page.evaluate(async () => {
+  await page.evaluate(async ([M, dir]) => {
     const t = await import('/src/store/useTerrain.ts'), fl = await import('/src/store/walkFluid.ts'), mc = await import('/src/store/mossCaught.ts')
     const ms = await import('/src/lib/materials/mossSteps.ts'), w = await import('/src/store/useWalk.ts'), cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
     const log = []
@@ -140,11 +144,11 @@ for (const size of SIZES) for (const walk of WALKS) {
       const blk = (p) => t.terrainSession.world.blockCs(p[0], p[1], p[2])
       const held = []
       for (const [k, h] of st.held) if (!h.edge) held.push(k)
-      log.push({ t: performance.now(), cell: c.slice(), frac, body, caught: mc.useMossCaught.getState().caught, moss: ms.mossUnderfoot(), down: `${d.dir > 0 ? '+' : '-'}${d.axis}`, held, air: w.fallState() !== null, anchored: st.anchor !== null, under: [blk([c[0], c[1] - 1, c[2]]), blk([body[0], body[1] - 1, body[2]])] })
+      log.push({ t: performance.now(), cell: c.slice(), frac, body, caught: mc.useMossCaught.getState().caught, moss: ms.mossUnderfoot(), down: `${d.dir > 0 ? '+' : '-'}${d.axis}`, held, air: w.fallState() !== null, anchored: st.anchor !== null, under: [blk([c[0], c[1] - 1, c[2]]), blk([body[0], body[1] - 1, body[2]])], ahead: [blk(c.map((v, i) => (i === M ? v + dir : v))), blk(body.map((v, i) => (i === M ? v + dir : v)))] })
       requestAnimationFrame(tick)
     }
     requestAnimationFrame(tick)
-  })
+  }, [M, f.dir])
   const begun = await page.evaluate(() => ({ start: window.__probe.start, zoom: window.__probe.zoom }))
   await page.keyboard.down('KeyW')
   // Until the wall has you (and a moment more), or the floor walk has gone its length, or too long.
@@ -171,15 +175,19 @@ for (const size of SIZES) for (const walk of WALKS) {
     const i = log.findIndex((l) => l.caught)
     check(s, 'the wall takes you', i >= 0, { waited, last: log.length ? line(log[log.length - 1]) : null })
     if (i >= 0) {
-      // The frame it took you, and the one before: the view starts to turn on that frame, the walk has not moved for it yet.
+      // The frame it took you (the view starts to turn on it; the gibson has not moved for it), and the one before.
       const l = log[i], was = log[Math.max(0, i - 1)]
-      const ahead = (c) => { const p = c.slice(); p[M] += f.dir; return p }
-      const blocks = await page.evaluate(async ([a, b]) => { const t = await import('/src/store/useTerrain.ts'); const w = t.terrainSession.world; return [w.blockCs(a[0], a[1], a[2]), w.blockCs(b[0], b[1], b[2])] }, [ahead(was.cell), ahead(was.body)])
       const name = (id) => (id === 71 ? 'Mossweave' : id === 1 ? 'rock' : `block ${id}`)
+      const key = `${AX[M]}${f.dir > 0 ? '+' : '-'}`
       console.log(`${s} the frame before it took you: ${JSON.stringify(line(was))}`)
       console.log(`${s} the frame it took you: ${JSON.stringify(line(l))}`)
-      console.log(`${s} in front of the gibson: ${name(blocks[0])}; in front of the body: ${name(blocks[1])}`)
-      check(s, 'the wall that has you is Mossweave in front of your body, not only in front of the gibson beside you', blocks[1] === 71, { gibsonColumn: rel(was.cell).side, bodyColumn: rel(was.body).side, offsetSide: Math.round(was.frac[S] * sd * 1000) / 1000, inFrontOfGibson: name(blocks[0]), inFrontOfBody: name(blocks[1]) })
+      console.log(`${s} that frame, in front of the gibson: ${name(l.ahead[0])}; in front of the body: ${name(l.ahead[1])}`)
+      check(s, 'the wall that takes you is the one the walk is held by, the way you face', l.down === `${f.dir > 0 ? '+' : '-'}${AX[M]}` && l.held.includes(key), { down: l.down, held: l.held })
+      check(s, 'the wall that has you is Mossweave in front of your body, not only in front of the gibson beside you', l.ahead[1] === 71, { gibsonColumn: rel(l.cell).side, bodyColumn: rel(l.body).side, offsetSide: Math.round(l.frac[S] * sd * 1000) / 1000, inFrontOfGibson: name(l.ahead[0]), inFrontOfBody: name(l.ahead[1]) })
+      // How long you were held at the wall with Mossweave in front of your body before it took you.
+      const first = log.findIndex((x, n) => n <= i && x.held.includes(key) && x.ahead[1] === 71)
+      const rock = log.filter((x, n) => n < i && x.held.includes(key) && x.ahead[1] !== 71)
+      console.log(`${s} held at the wall in front of rock for ${rock.length} frames${rock.length ? ` (${Math.round(log[i].t - rock[0].t)} ms before it took you)` : ''}; held with Mossweave in front of the body for ${first >= 0 ? Math.round(l.t - log[first].t) : 0} ms before it took you`)
     }
   } else {
     // On the ground only, and before the walk has gone its length: Mossweave read while the block under the body is rock.

@@ -41,6 +41,7 @@ import { fluidNudge } from './fluidSwitch'
 import { walkNow } from '../lib/stallDt'
 import { footPoint, mossStand, noteMossStep } from '../lib/materials/mossSteps'
 import { MOSSWEAVE } from '../lib/materials/materialRecipes'
+import { bodyCell } from './bodyCell'
 import { headNow, offsetOf, terrainSession } from './useTerrain'
 import { mossCaughtFrame } from './mossCaught'
 
@@ -192,15 +193,19 @@ export function readFootstepFrame(now: number): FootstepFrame {
 /** How loud a footfall on Mossweave is, of an ordinary one: it is soft underfoot. */
 export const MOSS_STEP = 0.35
 
-/** The point your foot is on now when the block under you is Mossweave (cs offsets, as the blocks are drawn); null on anything else. */
-function onMoss(): [number, number, number] | null {
+/**
+ * The point your foot is on now when the block under you is Mossweave (cs offsets, as the blocks are drawn); null on
+ * anything else. The block under your body, not under the walk's gibson alone (store/bodyCell.ts); the point is the
+ * smooth position's, from the gibson it counts from.
+ */
+export function onMoss(): [number, number, number] | null {
   const s = terrainSession
   if (!s) return null
   const down = wellHold.active ? null : walkDown()
   if (!down) return null
   const cell = offsetOf(s, headNow())
   const a = down.axis === 'x' ? 0 : down.axis === 'y' ? 1 : 2
-  const under: [number, number, number] = [cell[0], cell[1], cell[2]]
+  const under = bodyCell(s)
   under[a] += down.dir
   if (s.world.blockCs(under[0], under[1], under[2]) !== MOSSWEAVE) return null
   const fluid = fluidState()

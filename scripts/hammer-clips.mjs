@@ -191,7 +191,82 @@ async function threeHits(page, kind) {
   return { seen, carried }
 }
 
+/**
+ * A placed block touched with nothing to loosen it (the Hammer owned, not in hand): it wiggles, stuck. Its wiggle
+ * slowed twenty times (the scene's clock, window.__hammerAt, stepped 4 ms each 80 ms), with a still at its middle.
+ * Returns whether it wiggled.
+ */
+async function wiggle(page, cell, still) {
+  const t = await page.evaluate(async (off) => {
+    const tr = await import('/src/store/useTerrain.ts')
+    const fx = await import('/src/store/useLooseFx.ts')
+    const [hx, hy, hz] = tr.offsetOf(tr.terrainSession, tr.headNow())
+    tr.useTerrain.getState().mine({ cell: [hx + off[0], hy + off[1], hz + off[2]], normal: [0, 1, 0], distance: 2 })
+    const show = fx.useLooseFx.getState().shows.find((x) => x.kind === 'stuck')
+    if (show) window.__hammerAt = show.t
+    return show ? show.t : null
+  }, cell)
+  if (t === null) return false
+  for (let ms = 0; ms <= 470; ms += 4) {
+    await page.evaluate((v) => { window.__hammerAt = v }, t + ms)
+    await sleep(80)
+    if (ms === 120 && still) await page.screenshot({ path: `${OUT}/${still}` })
+  }
+  await page.evaluate(() => { window.__hammerAt = null })
+  await sleep(600)
+  return true
+}
+
 const CLIPS = {
+  async 'stuck-mossveil'(page) {
+    // A placed Mossveil block in the floor ahead, below your eye so its moss top shows.
+    await carve(page, [], [[0, -1, 2]], 4)
+    await hand(page, 'bare')
+    await ready(page)
+    await page.screenshot({ path: `${OUT}/stuck-mossveil-still.png` })
+    const ok = (await wiggle(page, [0, -1, 2], 'stuck-mossveil-mid.png')) && (await wiggle(page, [0, -1, 2], null))
+    return { ok, what: 'A placed Mossveil block touched with no tool in hand, its wiggle slowed twenty times, twice: the shaking copy wears the block\'s own moss top and drip sides, exactly as the block shown (stills: stuck-mossveil-still.png at rest, stuck-mossveil-mid.png mid-wiggle).' }
+  },
+  async 'stuck-material'(page) {
+    // A row of three placed Darkglass ahead at eye level: the row's own pieces, pointed at its ends, not cubes.
+    await carve(page, [], [[-1, 0, 2], [0, 0, 2], [1, 0, 2]], 66)
+    await hand(page, 'bare')
+    await ready(page)
+    await page.screenshot({ path: `${OUT}/stuck-material-still.png` })
+    const ok = (await wiggle(page, [1, 0, 2], 'stuck-material-end-mid.png')) && (await wiggle(page, [0, 0, 2], 'stuck-material-middle-mid.png'))
+    return { ok, what: 'A row of placed Darkglass touched with no tool in hand, the end piece then the middle one, wiggles slowed twenty times: the shaking piece is the one shown in that cell, in its own shape, not a cube (stills: stuck-material-still.png at rest, stuck-material-end-mid.png and stuck-material-middle-mid.png mid-wiggle).' }
+  },
+  async glow(page) {
+    await carve(page)
+    // No Hammer yet; an empty slot chosen. Then found, as picking it up does (store/hammerFind.ts collectHammer).
+    await page.evaluate(async () => {
+      const t = await import('/src/store/useTerrain.ts')
+      const db = await import('/src/lib/terrain/terrainDb.ts')
+      const inv = t.useTerrain.getState().inventory
+      const { hammer: _gone, ...rest } = inv
+      t.useTerrain.setState({ inventory: { ...rest, hotbar: inv.hotbar.map((id) => (id === db.HAMMER_ID ? 0 : id)), slot: 8 } })
+    })
+    await ready(page)
+    await page.evaluate(async () => { const h = await import('/src/store/hammerFind.ts'); h.collectHammer() })
+    await sleep(1500)
+    const at = await page.evaluate(async () => { const t = await import('/src/store/useTerrain.ts'); const db = await import('/src/lib/terrain/terrainDb.ts'); return t.useTerrain.getState().inventory.hotbar.indexOf(db.HAMMER_ID) })
+    const lit = () => page.evaluate((i) => document.querySelector(`[data-hotbar-slot="${i}"]`)?.classList.contains('is-new') ?? false, at)
+    const before = await lit()
+    await page.screenshot({ path: `${OUT}/glow-on-a.png` })
+    await sleep(1200)
+    await page.screenshot({ path: `${OUT}/glow-on-b.png` })
+    await sleep(2500)
+    await page.locator(`[data-hotbar-slot="${at}"]`).tap()
+    await sleep(1500)
+    const picked = await lit()
+    await page.screenshot({ path: `${OUT}/glow-picked.png` })
+    await page.locator('[data-hotbar-slot="8"]').tap()
+    await sleep(2000)
+    const after = await lit()
+    await page.screenshot({ path: `${OUT}/glow-after.png` })
+    const ok = at >= 0 && before && !picked && !after
+    return { ok, what: `The Hammer found (as picking it up does): its slot glows, a slow cyan halo in the slot's own cut shape, until it is tapped; then gone, and still gone after another slot is chosen (glow ${before ? 'on' : 'off'}, after the tap ${picked ? 'on' : 'off'}, after another slot ${after ? 'on' : 'off'}; stills glow-on-a.png, glow-on-b.png, glow-picked.png, glow-after.png).` }
+  },
   async 'drop-block'(page) {
     const { seen, carried } = await threeHits(page, 3)
     const ok = seen.every((x) => x.took && x.gone) && seen.some((x) => x.floating) && carried === 3

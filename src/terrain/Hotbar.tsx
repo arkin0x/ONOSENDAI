@@ -29,7 +29,7 @@ import { create } from 'zustand'
 import { ArrowLeftRight, Eraser, LogOut } from 'lucide-react'
 import { useTerrain } from '../store/useTerrain'
 import { QUARRY_NAME, QUARRY_PLUS_NAME } from '../lib/blueprint/gameCard'
-import { QUARRY_PLUS_ID, aurorasHeld, chargesOf, isAurora, isCompiler, isHammer, isPod, isQuarry, isShip, missilesHeld, shipsHeld, voidsirensHeld } from '../lib/terrain/terrainDb'
+import { HAMMER_ID, QUARRY_PLUS_ID, aurorasHeld, chargesOf, isAurora, isCompiler, isHammer, isPod, isQuarry, isShip, missilesHeld, shipsHeld, voidsirensHeld } from '../lib/terrain/terrainDb'
 import { shipByItem } from '../lib/ships/shipDef'
 import { toggleShip, useShip } from '../store/useShip'
 import { playVoidsiren } from '../store/useVoidsiren'
@@ -41,6 +41,7 @@ import { flaresHeld } from '../lib/flare/flareGrant'
 import { flareWorking, useFlares } from '../store/useFlares'
 import { FlareWork } from '../hud/flare/FlareWork'
 import { useCyberspace } from '../store/useCyberspace'
+import { hammerGlows, noteSlotChosen, useHammerGlow } from '../store/hammerGlow'
 import { heldAt, isTool, slotEmpty } from '../lib/terrain/hotbarSlots'
 import { blockName } from '../lib/terrain/blocks'
 import { resolveHeld, placeHeldFromView, placingOverBar, slotOffWhilePlacing, useHotbarReturn, usePlacingOverBar } from '../store/hotbarPlace'
@@ -138,6 +139,10 @@ export function pressSlot(i: number, view = false): void {
 /** One slot's button, with its long press. */
 function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
   const inv = useTerrain((s) => s.inventory)
+  // The Hammer's slot glows from its find until it is first picked (store/hammerGlow.ts).
+  const owner = useCyberspace((s) => s.identity.pubkey || 'local')
+  useHammerGlow((s) => s.version)
+  const glows = hammerGlows(owner, inv)
   const menuOpen = useSlotMenu((s) => s.open === i)
   const moving = useSlotMenu((s) => s.moving)
   const [over, setOver] = useState(false)
@@ -217,6 +222,7 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
   if (menuOpen) cls.push('is-menu')
   if (moving !== null) cls.push(moving === i ? 'is-moving' : 'is-move-target')
   if (over || (bagLoad && bagDropTakes(bagLoad, inv, i))) cls.push('is-over')
+  if (glows && isHammer(id)) cls.push('is-new')
   return (
     <button
       className={cls.join(' ')}
@@ -307,6 +313,10 @@ function SeatRing(): JSX.Element | null {
 /** The bar: nine slots, the slot menu over it, and whatever sits beside it (`after`: GRAVITY in MAIN). */
 export function HotbarSlots({ view = false, after }: { view?: boolean; after?: JSX.Element }): JSX.Element {
   const n = useTerrain((s) => s.inventory.hotbar.length)
+  // The Hammer's slot picked for the first time, however it was picked (a tap, its number key): its glow ends for good.
+  const owner = useCyberspace((s) => s.identity.pubkey || 'local')
+  const hammerChosen = useTerrain((s) => s.inventory.hotbar[s.inventory.slot] === HAMMER_ID)
+  useEffect(() => { if (hammerChosen) noteSlotChosen(owner, useTerrain.getState().inventory) }, [hammerChosen, owner])
   // A target marker on the screen's edge stands clear of the hotbar (hooks/useCover useGuard).
   const guardRef = useGuard()
   // A long press's menu, or a MOVE waiting, goes with its bar (TERRAIN left, VIEW shut): never a stale prompt on the next.

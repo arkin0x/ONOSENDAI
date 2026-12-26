@@ -16384,6 +16384,16 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   cursor: pointer;
 }
 .terrain-slot.is-on { --terrain-line: var(--terrain); filter: drop-shadow(0 0 6px rgba(124, 255, 196, 0.6)); }
+/* The Hammer's slot, from its find until it is first picked (store/hammerGlow.ts): a calm cyan halo in the slot's own
+   cut shape, breathing slowly. Nothing moves or grows; picked once, it never comes back. */
+.terrain-slot.is-new { --terrain-line: rgba(0, 229, 255, 0.85); animation: hammer-new 2.4s ease-in-out infinite; }
+@keyframes hammer-new {
+  0%, 100% { filter: drop-shadow(0 0 2px rgba(0, 229, 255, 0.35)); }
+  50% { filter: drop-shadow(0 0 7px rgba(0, 229, 255, 0.85)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .terrain-slot.is-new { animation: none; filter: drop-shadow(0 0 5px rgba(0, 229, 255, 0.7)); }
+}
 .terrain-slot.is-out .terrain-swatch { opacity: 0.3; }
 .terrain-slot__num {
   position: absolute;

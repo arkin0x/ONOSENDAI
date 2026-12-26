@@ -124,6 +124,7 @@ import { loosenLine, takeRule } from '../lib/hammer/hammerRules'
 import { HIT_IMPACT_MS } from '../lib/blueprint/hammerAnim'
 import { startToolHit } from '../terrain/toolHit'
 import { noteStuck } from './useLooseFx'
+import { armHammerGlow } from './hammerGlow'
 import { noteTake } from './hammerFind'
 import { COMPILER_CLANG, HAMMER_CLANG, rareSoundOf } from '../lib/sfxFiles'
 
@@ -1343,6 +1344,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const next = withHammer(inv)
     if (next === inv) return
     saveInventory(next)
+    // Found here, not yours before: its slot glows until it is first picked (store/hammerGlow.ts; this device only).
+    if (inv.hammer !== 'found' && next.hammer === 'found') armHammerGlow(useCyberspace.getState().identity.pubkey || 'local')
     // With the bar full it is in the bag (terrainDb.ts withHammer): said once, as it arrives.
     if (next.hammer === 'found' && next.compiler !== 'made' && next.compiler !== 'granted' && !next.hotbar.includes(HAMMER_ID)) get().say(HAMMER_IN_BAG)
   },

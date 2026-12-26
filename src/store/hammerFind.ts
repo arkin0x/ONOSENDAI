@@ -15,7 +15,8 @@
 
 import { create } from 'zustand'
 import { kvGet, kvSet } from '../lib/kvStore'
-import { hammerDue, takesKey, takesSeen } from '../lib/hammer/hammerRules'
+import { HAMMER_AFTER_TAKES, hammerDue, takesKey, takesSeen } from '../lib/hammer/hammerRules'
+import { hammerAgain } from '../lib/blueprint/devGrant'
 import { totalsOf } from '../lib/miningRecord'
 import { miningRecordFor } from './miningStats'
 import { fieldLoaded, terrainSession, useTerrain, type TerrainSession } from './useTerrain'
@@ -43,7 +44,10 @@ export function noteTake(s: TerrainSession, cell: readonly [number, number, numb
   const n = takesSeen(kvGet(takesKey(s.owner)), 0) + 1
   kvSet(takesKey(s.owner), String(n))
   if (useHammerDrop.getState().drop?.field === s) return
-  if (!hammerDue(useTerrain.getState().inventory, Math.max(n, takesFor(s.owner)))) return
+  const inv = useTerrain.getState().inventory
+  // A preview's ?hammer=again: every third take, the Hammer yours or not (never with the Compiler).
+  const again = hammerAgain() && n % HAMMER_AFTER_TAKES === 0 && inv.compiler !== 'made' && inv.compiler !== 'granted'
+  if (!again && !hammerDue(inv, Math.max(n, takesFor(s.owner)))) return
   dropHammer(s, [cell[0] + 0.5, cell[1] + 0.5, cell[2] + 0.5])
 }
 
@@ -71,7 +75,7 @@ export function forgetStaleDrop(s: TerrainSession | null = terrainSession): void
   const d = useHammerDrop.getState().drop
   if (!d) return
   const inv = useTerrain.getState().inventory
-  if (d.field !== s || inv.hammer === 'found' || inv.compiler === 'made' || inv.compiler === 'granted') useHammerDrop.setState({ drop: null })
+  if (d.field !== s || (inv.hammer === 'found' && !hammerAgain()) || inv.compiler === 'made' || inv.compiler === 'granted') useHammerDrop.setState({ drop: null })
 }
 
 /** For tests. */

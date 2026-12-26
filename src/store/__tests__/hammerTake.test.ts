@@ -24,6 +24,12 @@ vi.mock('../../lib/relay', () => ({
   query: vi.fn(async () => []),
   relaySet: () => ['wss://relay.test'],
 }))
+// A preview's ?hammer=again, switched by each test (lib/blueprint/devGrant.ts; its host gate is hammerAgainProduction.test.ts).
+const again = vi.hoisted(() => ({ on: false }))
+vi.mock('../../lib/blueprint/devGrant', async (orig) => {
+  const mod = await orig<typeof import('../../lib/blueprint/devGrant')>()
+  return { ...mod, hammerAgain: () => again.on }
+})
 vi.mock('../../lib/sfxFiles', async (orig) => {
   const mod = await orig<typeof import('../../lib/sfxFiles')>()
   return { ...mod, preloadSfxFiles: () => {} }
@@ -193,6 +199,35 @@ describe('the Hammer falls out', () => {
     useTerrain.setState({ inventory: withCompiler(emptyInventory()) })
     for (const c of naturalCells(4)) T().mine(hitAt(c))
     expect(useHammerDrop.getState().drop).toBeNull()
+  })
+
+  it('on a preview with ?hammer=again, out of every third take even once it is yours; never without it', async () => {
+    await openSurveyed()
+    useTerrain.setState({ inventory: emptyInventory() })
+    again.on = true
+    try {
+      const cells = naturalCells(9)
+      for (const c of cells.slice(0, 3)) T().mine(hitAt(c))
+      expect(useHammerDrop.getState().drop).not.toBeNull()
+      collectHammer()
+      expect(T().inventory.hammer).toBe('found')
+      T().mine(hitAt(cells[3])); T().mine(hitAt(cells[4]))
+      expect(useHammerDrop.getState().drop).toBeNull()
+      T().mine(hitAt(cells[5]))
+      const d = useHammerDrop.getState().drop
+      expect(d!.at).toEqual([cells[5][0] + 0.5, cells[5][1] + 0.5, cells[5][2] + 0.5])
+      // Yours already, it still lies there until picked up; picked up, the bar is as it was.
+      forgetStaleDrop()
+      expect(useHammerDrop.getState().drop).not.toBeNull()
+      const bar = [...T().inventory.hotbar]
+      collectHammer()
+      expect(T().inventory.hotbar).toEqual(bar)
+      again.on = false
+      for (const c of cells.slice(6, 9)) T().mine(hitAt(c))
+      expect(useHammerDrop.getState().drop).toBeNull()
+    } finally {
+      again.on = false
+    }
   })
 
   it('a player past the third take finds it due on the next visit', async () => {

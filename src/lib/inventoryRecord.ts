@@ -83,7 +83,7 @@ import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate'
 import type { EventTemplate, NostrEvent } from './events'
 import { fromBase64, newRecordKey, openShard, sealShard, shardContent, toBase64 } from './hidesRecord'
 import { extrasOf, flatOf, isDeviceId, mergeExtra, newDeviceId, type Extra } from './miningRecord'
-import { HOTBAR_SLOTS, realCoresOf, testCoresOf, withAuroras, withCharges, withChargesPlus, withCompiler, withMissiles, withPod, withShip, withOwnVoidsiren, type Inventory } from './terrain/terrainDb'
+import { HOTBAR_SLOTS, realCoresOf, testCoresOf, withAuroras, withCharges, withChargesPlus, withCompiler, withHammer, withMissiles, withPod, withShip, withOwnVoidsiren, type Inventory } from './terrain/terrainDb'
 import { SHIP_KINDS, shipToolName } from './ships/shipDef'
 import { isShipName, shipNamesOf } from './ships/count'
 import { CORE_BLOCK } from './gravityWell/wellRules'
@@ -106,6 +106,8 @@ export const CHARGE_PLUS = 'charge_plus'
 export const COMPILER = 'compiler'
 /** The swarm pod, as a tool (DESIGN-2026-12-16 §1.1): owned once any device made it. An older client carries it through. */
 export const SWARM_POD = 'swarm_pod'
+/** The Hammer, as a tool: found once on any device (it fell out of a block taken). An older client carries it through. */
+export const HAMMER = 'hammer'
 /** The Voidsiren, as a tool: owned once any device made it (one lent never counts). An older client carries it through. */
 export const VOIDSIREN = 'voidsiren'
 /** Missiles, as an item: 10 a compile, 1 a launch. A preview's test missiles are never counted. */
@@ -479,6 +481,7 @@ export function deltaOf(prev: Inventory, next: Inventory): InventoryDelta {
   if (next.pod === 'made' && prev.pod !== 'made') out.pod = true
   const tools = SHIP_KINDS.filter((k) => next.ships?.[k.id] === 'made' && prev.ships?.[k.id] !== 'made').map(shipToolName)
   if (next.voidsiren === 'made' && prev.voidsiren !== 'made') tools.push(VOIDSIREN)
+  if (next.hammer === 'found' && prev.hammer !== 'found') tools.push(HAMMER)
   if (tools.length) out.tools = tools
   for (const [k, t] of Object.entries(next.salvage ?? {})) if (prev.salvage?.[k] === undefined) (out.salvage ??= {})[k] = t
   for (const [k, t] of Object.entries(next.shipNames ?? {})) if (prev.shipNames?.[k] === undefined) (out.shipNames ??= {})[k] = t
@@ -577,6 +580,8 @@ export function inventoryFrom(inv: Inventory, r: InventoryRecord): Inventory {
   }
   const sameCounts = Object.keys(counts).length === Object.keys(inv.counts).length && Object.entries(counts).every(([k, n]) => inv.counts[Number(k)] === n)
   let out: Inventory = sameCounts && hotbar === inv.hotbar ? inv : { ...inv, counts: sameCounts ? inv.counts : counts, hotbar }
+  // The Hammer once any device found it, before the Compiler, which then takes its slot (terrainDb.ts withHammer, withCompiler).
+  if (r.tools[HAMMER] !== undefined && out.hammer !== 'found') out = withHammer(out)
   if (r.tools[COMPILER] !== undefined && out.compiler !== 'made') out = withCompiler(out, 'made')
   // The charges once any device had any, or this one shows them: on the bar the first time, then only the count (terrainDb.ts withCharges).
   if (out.charges !== undefined || knowsItem(r, CHARGE)) out = withCharges(out, heldOf(totals, CHARGE))

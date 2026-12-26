@@ -45,6 +45,8 @@ import { EMPTY } from '../../lib/terrain/blocks'
 import { readProgress, setTutorialSwitch } from '../gate'
 import { TUTORIAL_SCRIPT } from '../script'
 import { CORE_BLOCK } from '../../lib/gravityWell/wellRules'
+import { HAMMER_ID } from '../../lib/terrain/terrainDb'
+import { collectHammer, resetHammerDrop, useHammerDrop } from '../../store/hammerFind'
 import { alreadyNote, BLOCKS, COURSE_CHUNK, outOfBlocks, pickABlock, SURVEY_INSTEAD, minedNote, placedNote, terrainRouteMemory } from '../terrainRoute'
 import { useTutorialStage } from '../director'
 import { CONTROLS, hopFromMainNote } from '../controls'
@@ -87,6 +89,17 @@ function cellToMine(): [number, number, number] {
   }
   throw new Error('no solid cell')
 }
+/** `n` such cells in different columns, natural ground all (a placed block is not taken by hand: owner, 2026-12-26). */
+function cellsToMine(n: number): Array<[number, number, number]> {
+  const s = terrainSession!
+  const out: Array<[number, number, number]> = []
+  for (let z = 0; z < 32 && out.length < n; z++) for (let x = 0; x < 32 && out.length < n; x++) for (let y = 1; y < 32; y++) {
+    if (x === 16 && z === 16) break
+    if (s.world.blockCs(x, y, z) !== EMPTY && s.world.blockCs(x, y - 1, z) !== EMPTY && s.world.naturalCs(x, y, z)) { out.push([x, y, z]); break }
+  }
+  if (out.length < n) throw new Error('not enough solid cells')
+  return out
+}
 const mineAt = (c: [number, number, number]): boolean => T().mine({ cell: c, normal: [0, 1, 0], distance: 1 })
 const placeAt = (c: [number, number, number]): boolean => T().place({ cell: [c[0], c[1] - 1, c[2]], normal: [0, 1, 0], distance: 1 })
 
@@ -125,6 +138,7 @@ beforeEach(async () => {
   useCyberspace.setState({ events: [] })
   useNewcomer.setState({ pubkey: null, record: { seen: [] } })
   setTutorialSwitch(true)
+  resetHammerDrop()
   as(A)
 })
 
@@ -201,12 +215,23 @@ describe('each card is done by the real thing', () => {
     expect(stepId()).toBe('mine')
     expect(tut().stepNote).toBe(null)
 
-    // Three mined, counted on the card.
-    const c = cellToMine()
+    // Three mined, counted on the card. The third is the player's third take: the Hammer falls out of it, where it stood
+    // (owner, 2026-12-26), and the card is done all the same.
+    const cells = cellsToMine(BLOCKS + 2)
     for (let i = 1; i <= BLOCKS; i++) {
-      expect(mineAt(c)).toBe(true)
-      if (i < BLOCKS) { expect(tut().done).toBe(false); expect(tut().stepNote).toBe(minedNote(i)); expect(placeAt(c)).toBe(true) }
+      expect(mineAt(cells[i - 1]!)).toBe(true)
+      if (i < BLOCKS) { expect(tut().done).toBe(false); expect(tut().stepNote).toBe(minedNote(i)); expect(useHammerDrop.getState().drop).toBeNull() }
     }
+    expect(tut().done).toBe(true)
+    const third = cells[BLOCKS - 1]!
+    expect(useHammerDrop.getState().drop?.at).toEqual([third[0] + 0.5, third[1] + 0.5, third[2] + 0.5])
+    expect(T().inventory.hotbar).not.toContain(HAMMER_ID)
+    // Picked up (it flies to you): on the bar, the block in hand still in hand, and the card still the mine card's.
+    const inHand = T().inventory.hotbar[T().inventory.slot]
+    collectHammer()
+    expect(T().inventory.hotbar).toContain(HAMMER_ID)
+    expect(T().inventory.hotbar[T().inventory.slot]).toBe(inHand)
+    expect(stepId()).toBe('mine')
     expect(tut().done).toBe(true)
     tut().next()
     expect(stepId()).toBe('place-blocks')
@@ -214,13 +239,15 @@ describe('each card is done by the real thing', () => {
     // The block mined last is in hand: PLACE glows (the scene's own), and the count goes up.
     expect(tut().stepHighlight).toBe(null)
     expect(tut().stepNote).toBe(null)
-    expect(placeAt(c)).toBe(true)
-    // Out of blocks: the card says to mine more, and the cross glows.
-    expect(tut().stepNote).toBe(`${placedNote(1)} ${outOfBlocks()}`)
-    expect(tut().stepHighlight).toBe('.terrain-crosshair')
+    expect(placeAt(third)).toBe(true)
+    // Out of that block: another in the hotbar is asked for, or more mined; either way the three get placed.
     for (let i = 2; i <= BLOCKS; i++) {
-      expect(mineAt(c)).toBe(true)
-      expect(placeAt(c)).toBe(true)
+      const at = cells[BLOCKS - i]!
+      const inv = T().inventory
+      const pick = inv.hotbar.findIndex((id, k) => id > EMPTY && id !== HAMMER_ID && (inv.counts[id] ?? 0) > 0 && k >= 0)
+      if (pick >= 0) T().selectSlot(pick)
+      else expect(mineAt(cells[BLOCKS + i - 2]!)).toBe(true)
+      expect(placeAt(at)).toBe(true)
     }
     expect(tut().done).toBe(true)
     // On by itself to the way back, in VIEW, where HOP HERE is.
@@ -294,6 +321,27 @@ describe('skip, back, resume', () => {
     await settle(0)
     expect(stepId()).toBe('open-terrain')
     expect(terrainRouteMemory().returnTo).toBe('place-blocks')
+  })
+
+  it('with the blocks cards skipped, the third block taken after the first survey drops the Hammer, where it stood', async () => {
+    tut().start({ at: 'to-chunk' })
+    tut().next()
+    expect(stepId()).toBe('back-to-course')
+    tut().pause()
+    enterTerrainMode()
+    await settle(60)
+    expect(T().active).toBe(true)
+    await terrainSession!.ready
+    await T().survey(headKey())
+    const cells = cellsToMine(3)
+    expect(mineAt(cells[0]!)).toBe(true)
+    expect(mineAt(cells[1]!)).toBe(true)
+    expect(useHammerDrop.getState().drop).toBeNull()
+    expect(mineAt(cells[2]!)).toBe(true)
+    expect(useHammerDrop.getState().drop?.at).toEqual([cells[2]![0] + 0.5, cells[2]![1] + 0.5, cells[2]![2] + 0.5])
+    collectHammer()
+    expect(T().inventory.hammer).toBe('found')
+    expect(T().inventory.hotbar).toContain(HAMMER_ID)
   })
 
   it('SKIP on the block tools passes every blocks card (they may not open: never a wall); BACK goes to the hop out and puts them away', async () => {

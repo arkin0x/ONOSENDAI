@@ -2,12 +2,12 @@
  * devGrant.ts - a Compiler to test with, on preview builds only.
  *
  * Nobody starts with a Compiler: the only way to one is building its recipe
- * from real blocks and smashing it with a bare hand (owner, 2026-11-26). On
+ * from real blocks and smashing it with the Hammer (owner, 2026-11-26; a bare hand until 2026-12-26). On
  * a Vercel preview deployment (VERCEL_ENV 'preview') and on localhost the owner wants to try it at once
  * (owner, 2026-11-27: "on the vercel preview we can start with the compiler
  * to try it out"), so there every identity starts with one, marked
  * 'granted' (lib/terrain/terrainDb.ts). `?compiler=0` turns the grant off on
- * this device (to try the bare-hand recipe), `?compiler=1` back on. On the
+ * this device (to try the Hammer and the recipe), `?compiler=1` back on. On the
  * production host none of this is honoured, in any build: the grant is
  * never on there, and a granted Compiler is taken off the bar.
  */

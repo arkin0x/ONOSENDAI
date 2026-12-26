@@ -1,7 +1,7 @@
 /**
  * smashHold.ts - SMASH is a hold, like SURVEY (terrain/surveyHold.ts), so it
  * is never done by accident: COMPILER_HOLD_MS with the Compiler in hand,
- * BARE_HOLD_MS with a bare hand (lib/blueprint/smash.ts; the owner tunes them). The bar fills as SURVEY's does; letting go,
+ * BARE_HOLD_MS with the Hammer (what a bare hand had until 2026-12-26) (lib/blueprint/smash.ts; the owner tunes them). The bar fills as SURVEY's does; letting go,
  * the mouse sliding off, or F coming up before the end cancels with nothing
  * spent. A finger holds on till it lifts, wherever it slides, and drags to
  * look meanwhile (holdLook.ts). The block hit is fixed when the hold starts. When the hold completes
@@ -19,7 +19,7 @@ export interface SmashHoldState {
   ms: number
   /** The block the hold aims at, in the field's cs offsets. */
   target: readonly [number, number, number] | null
-  /** With a bare hand (not the Compiler). */
+  /** With the Hammer (not the Compiler). */
   bare: boolean
   /** When the last swing began (performance.now): the held Compiler's swing, the comet trail. */
   swingAt: number | null

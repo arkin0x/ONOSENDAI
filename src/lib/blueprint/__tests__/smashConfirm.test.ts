@@ -42,6 +42,7 @@ import { SMASH_ASK_OFF_PREFIX, answerSmash, forgetSmashAsk, smashAskingFor, useS
 import { FERROVEIN, GLOWCORE, GRIDSTONE, RUSTBAND } from '../recipes'
 import { chunkKey, chunkOf } from '../../terrain/coords'
 import { kvGet, movesToKv } from '../../kvStore'
+import { HAMMER_ID, withHammer } from '../../terrain/terrainDb'
 
 let identityNo = 0
 let A = ''
@@ -58,6 +59,9 @@ async function openSurveyed(): Promise<void> {
   await T().enter()
   const key = chunkKey(chunkOf(HEAD.x, HEAD.y, HEAD.z, 0))
   if (!terrainSession!.world.slotByKey(key)?.surveyed) await T().survey(key)
+  // The Hammer in hand: it smashes as a bare hand did (owner, 2026-12-26: no more bare-hand smash).
+  const inv = withHammer(useTerrain.getState().inventory)
+  useTerrain.setState({ inventory: { ...inv, slot: inv.hotbar.indexOf(HAMMER_ID) } })
 }
 
 /** How the T is built: on natural ground (the owner's), on a placed block, or lifted with a gap all round. */

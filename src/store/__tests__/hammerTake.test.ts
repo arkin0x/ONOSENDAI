@@ -1,0 +1,202 @@
+/**
+ * hammerTake.test.ts: taking placed blocks and finding the Hammer, at TERRAIN's real code paths (store/useTerrain.ts
+ * mine; store/hammerFind.ts; owner, 2026-12-26). A placed block is stuck without the Hammer or the Compiler in hand: it
+ * wiggles, the line names the tool, nothing is taken. With one in hand a quick hit begins, its clang sounds at the
+ * blow and the block is taken then, into the bag, as a take does. Natural ground is taken as always. The third take
+ * makes the Hammer fall out. IndexedDB is fake-indexeddb; the relay is mocked.
+ */
+
+import 'fake-indexeddb/auto'
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
+
+if (typeof localStorage === 'undefined') {
+  const mem = new Map<string, string>()
+  ;(globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, String(v)) },
+    removeItem: (k: string) => { mem.delete(k) },
+    clear: () => { mem.clear() },
+  }
+}
+
+vi.mock('../../lib/relay', () => ({
+  publishMany: vi.fn(async () => ({ ok: true })),
+  query: vi.fn(async () => []),
+  relaySet: () => ['wss://relay.test'],
+}))
+vi.mock('../../lib/sfxFiles', async (orig) => {
+  const mod = await orig<typeof import('../../lib/sfxFiles')>()
+  return { ...mod, preloadSfxFiles: () => {} }
+})
+
+import { useCyberspace } from '../useCyberspace'
+import { useWalk } from '../useWalk'
+import { fieldLoaded, setTerrainSession, terrainSession, useTerrain } from '../useTerrain'
+import { useLooseFx, resetLooseFx } from '../useLooseFx'
+import { dueOnVisit, resetHammerDrop, useHammerDrop, collectHammer } from '../hammerFind'
+import { sfx } from '../../lib/sfx'
+import { chunkKey, chunkOf } from '../../lib/terrain/coords'
+import { EMPTY } from '../../lib/terrain/blocks'
+import { HAMMER_ID, emptyInventory, withCompiler, withHammer, type Inventory } from '../../lib/terrain/terrainDb'
+import { HIT_IMPACT_MS } from '../../lib/blueprint/hammerAnim'
+import { useToolHit, resetToolHit } from '../../terrain/toolHit'
+import { kvSet } from '../../lib/kvStore'
+import { takesKey } from '../../lib/hammer/hammerRules'
+import type { RayHit } from '../../lib/terrain/raycast'
+
+let identityNo = 0
+let A = ''
+const HEAD = { x: 0x1234567890abcdef12350n, y: 0xfedcba0987654321fed90n, z: 0x0f0f0f0f0f0f0f0f0f0f0n }
+const T = () => useTerrain.getState()
+const hitAt = (c: readonly [number, number, number]): RayHit => ({ cell: [c[0], c[1], c[2]], normal: [0, 1, 0], distance: 1 })
+
+/** Natural cells with ground under them, away from where you stand. */
+function naturalCells(n: number): Array<[number, number, number]> {
+  const s = terrainSession!
+  const out: Array<[number, number, number]> = []
+  for (let y = 1; y < 32 && out.length < n; y++) for (let z = 0; z < 32 && out.length < n; z++) for (let x = 0; x < 32 && out.length < n; x++) {
+    if (x === 16 && z === 16) continue
+    if (s.world.blockCs(x, y, z) !== EMPTY && s.world.naturalCs(x, y, z) && s.world.blockCs(x, y + 1, z) === EMPTY) out.push([x, y, z])
+  }
+  return out
+}
+
+async function openSurveyed(): Promise<void> {
+  await T().enter()
+  const key = chunkKey(chunkOf(HEAD.x, HEAD.y, HEAD.z, 0))
+  if (!terrainSession!.world.slotByKey(key)?.surveyed) await T().survey(key)
+  // The saved inventory read: until then the bag is not the field's.
+  for (let i = 0; i < 200 && !fieldLoaded(terrainSession); i++) await new Promise((r) => setTimeout(r, 5))
+  expect(fieldLoaded(terrainSession)).toBe(true)
+}
+
+/** A block placed on top of natural ground: returns its cell. */
+function placeOne(): [number, number, number] {
+  const [x, y, z] = naturalCells(1)[0]
+  const id = 2
+  T().carry(id, 5)
+  useTerrain.setState({ inventory: { ...T().inventory, slot: T().inventory.hotbar.indexOf(id) } })
+  expect(T().place(hitAt([x, y, z]), undefined)).toBe(true)
+  expect(T().inventory.counts[id]).toBe(4)
+  expect(terrainSession!.world.naturalCs(x, y + 1, z)).toBe(false)
+  expect(terrainSession!.world.blockCs(x, y + 1, z)).toBe(id)
+  return [x, y + 1, z]
+}
+
+const hold = (inv: Inventory, id: number): Inventory => ({ ...inv, slot: inv.hotbar.indexOf(id) })
+
+let play: MockInstance<typeof sfx.play>
+
+beforeEach(async () => {
+  vi.useRealTimers()
+  if (T().active) await T().exit()
+  setTerrainSession(null)
+  useTerrain.setState({ active: false, loading: false })
+  identityNo++
+  A = identityNo.toString(16).padStart(64, 'a')
+  useWalk.setState({ gravity: false })
+  useCyberspace.setState({ identity: { pubkey: A, npub: '' }, position: { ...HEAD }, cursor: { ...HEAD }, anchor: { ...HEAD }, plane: 0, walking: false, spectate: null, exploreIndex: null, transit: null })
+  resetLooseFx(); resetHammerDrop(); resetToolHit()
+  play = vi.spyOn(sfx, 'play')
+})
+afterEach(() => {
+  play.mockRestore()
+  vi.useRealTimers()
+})
+
+describe('a placed block', () => {
+  it('without the Hammer or the Compiler in hand is stuck: it wiggles, the line names the tool, nothing is taken', async () => {
+    await openSurveyed()
+    const c = placeOne()
+    useTerrain.setState({ inventory: { ...T().inventory, slot: 7 } })
+    expect(T().mine(hitAt(c))).toBe(false)
+    expect(terrainSession!.world.blockCs(c[0], c[1], c[2])).toBe(2)
+    expect(T().message).toBe('Use Hammer to loosen a placed block')
+    expect(useLooseFx.getState().shows.map((s) => s.kind)).toEqual(['stuck'])
+  })
+
+  it('with the Compiler yours, the line names the Compiler', async () => {
+    await openSurveyed()
+    const c = placeOne()
+    useTerrain.setState({ inventory: { ...withCompiler(T().inventory), slot: 7 } })
+    expect(T().mine(hitAt(c))).toBe(false)
+    expect(T().message).toBe('Use Compiler to loosen a placed block')
+  })
+
+  it('with the Hammer in hand: a quick hit, then at the blow the clang, and the block in the bag', async () => {
+    await openSurveyed()
+    const c = placeOne()
+    const before = T().inventory.counts[2] ?? 0
+    useTerrain.setState({ inventory: hold(withHammer(T().inventory), HAMMER_ID) })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    expect(T().mine(hitAt(c))).toBe(true)
+    expect(useToolHit.getState().clock.at).not.toBeNull()
+    // Not yet: the block goes at the blow.
+    expect(terrainSession!.world.blockCs(c[0], c[1], c[2])).toBe(2)
+    vi.advanceTimersByTime(HIT_IMPACT_MS)
+    expect(play.mock.calls.map((x) => x[0])).toContain('hammerClang')
+    expect(terrainSession!.world.blockCs(c[0], c[1], c[2])).toBe(EMPTY)
+    expect(T().inventory.counts[2]).toBe(before + 1)
+    expect(useLooseFx.getState().shows.map((s) => s.kind)).toContain('loose')
+  })
+
+  it('with the Compiler in hand: its deeper clang', async () => {
+    await openSurveyed()
+    const c = placeOne()
+    const inv = withCompiler(T().inventory)
+    useTerrain.setState({ inventory: hold(inv, inv.hotbar.find((h) => h === 1000)!) })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    expect(T().mine(hitAt(c))).toBe(true)
+    vi.advanceTimersByTime(HIT_IMPACT_MS)
+    expect(play.mock.calls.map((x) => x[0])).toContain('compilerClang')
+    expect(terrainSession!.world.blockCs(c[0], c[1], c[2])).toBe(EMPTY)
+  })
+})
+
+describe('natural ground', () => {
+  it('is taken at once, as always, with or without a tool', async () => {
+    await openSurveyed()
+    const [c1, c2] = naturalCells(2)
+    useTerrain.setState({ inventory: { ...T().inventory, slot: 8 } })
+    expect(T().mine(hitAt(c1))).toBe(true)
+    expect(terrainSession!.world.blockCs(c1[0], c1[1], c1[2])).toBe(EMPTY)
+    useTerrain.setState({ inventory: hold(withHammer(T().inventory), HAMMER_ID) })
+    expect(T().mine(hitAt(c2))).toBe(true)
+    expect(terrainSession!.world.blockCs(c2[0], c2[1], c2[2])).toBe(EMPTY)
+    expect(play.mock.calls.map((x) => x[0])).not.toContain('hammerClang')
+  })
+})
+
+describe('the Hammer falls out', () => {
+  it('on the third take, where the block stood; picked up, it is on the bar for good', async () => {
+    await openSurveyed()
+    useTerrain.setState({ inventory: emptyInventory() })
+    const cells = naturalCells(3)
+    T().mine(hitAt(cells[0])); T().mine(hitAt(cells[1]))
+    expect(useHammerDrop.getState().drop).toBeNull()
+    T().mine(hitAt(cells[2]))
+    const d = useHammerDrop.getState().drop
+    expect(d).not.toBeNull()
+    expect(d!.at).toEqual([cells[2][0] + 0.5, cells[2][1] + 0.5, cells[2][2] + 0.5])
+    collectHammer()
+    expect(useHammerDrop.getState().drop).toBeNull()
+    expect(T().inventory.hammer).toBe('found')
+    expect(T().inventory.hotbar).toContain(HAMMER_ID)
+  })
+
+  it('never with the Compiler', async () => {
+    await openSurveyed()
+    useTerrain.setState({ inventory: withCompiler(emptyInventory()) })
+    for (const c of naturalCells(4)) T().mine(hitAt(c))
+    expect(useHammerDrop.getState().drop).toBeNull()
+  })
+
+  it('a player past the third take finds it due on the next visit', async () => {
+    kvSet(takesKey(A), '12')
+    await openSurveyed()
+    useTerrain.setState({ inventory: emptyInventory() })
+    expect(dueOnVisit()).toBe(true)
+    useTerrain.setState({ inventory: withHammer(emptyInventory()) })
+    expect(dueOnVisit()).toBe(false)
+  })
+})

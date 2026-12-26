@@ -89,6 +89,8 @@ import { spriteTakesPress } from './sprites/spriteTap'
 import { spritePressTook } from './sprites/spritePress'
 import { SmashFx } from './SmashFx'
 import { QuarryFx } from './QuarryFx'
+import { LooseFx } from './LooseFx'
+import { HammerPickup } from './HammerPickup'
 import { SwarmFx } from './SwarmFx'
 import { SmashKick } from './SmashKick'
 import { LaunchKick } from './LaunchKick'
@@ -1273,7 +1275,7 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     <group ref={frame} name="terrain-marks" visible={false} matrixAutoUpdate={false}>
       {/* The targeted block: a thin plain outline that never blooms (owner, 2026-11-24: "get rid of the block preview glow"). */}
       <lineSegments ref={outline} geometry={CURSOR_EDGES} renderOrder={5} material={outlineMaterial} />
-      {/* What a smash there would take, pulsing (SmashPreview.tsx): the Compiler in hand, or any hand while SMASH is held. */}
+      {/* What a smash there would take, pulsing (SmashPreview.tsx): the Compiler in hand, or the Hammer while SMASH is held. */}
       <SmashPreview />
       {/* The ghost at arm's length: the block in hand, see through, where PLACE puts it in open air. */}
       <group ref={ghostGroup} visible={false}>
@@ -1327,6 +1329,9 @@ export function TerrainLayer({ axes }: { axes: ViewAxes }): JSX.Element {
       <StarredChunkMarks axes={axes} />
       <SmashFx axes={axes} />
       <QuarryFx axes={axes} />
+      {/* A placed block stuck, or struck loose and flying into you; and the Hammer where it fell out (owner, 2026-12-26). */}
+      <LooseFx axes={axes} />
+      <HammerPickup axes={axes} />
       <SwarmFx axes={axes} />
       <SmashKick />
       <LaunchKick />

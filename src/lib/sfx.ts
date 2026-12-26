@@ -76,6 +76,7 @@ export type SfxVoice = (ac: AudioContext, t0: number, strength: number) => void
 export const SFX_GAP_MS: Record<SfxName, number> = {
   bounce: 150, blueprint: 1500, mine: 60, place: 60, step: 180, madeMine: 60, madePlace: 60,
   glowcore: 60, voidpearl: 60, auroric: 60, chronite: 60, gibsonite: 60, singularity: 60, relic: 60, genesis: 60,
+  hammerClang: 70, compilerClang: 70,
 }
 
 /** The loudest a bounce gets: about the message chime's (lib/chime.ts, 0.08). */
@@ -214,6 +215,7 @@ const rareVoice = (sound: RareSound): SfxVoice => (ac, t0, strength) => {
 const VOICES = {
   bounce: DEFAULT_BOUNCE, blueprint: NEW_BLUEPRINT, mine: fileVoice('mine'), place: fileVoice('place'), step: fileVoice('step'),
   madeMine: struck(620, 0.3), madePlace: struck(410, 0.22),
+  hammerClang: fileVoice('hammerClang'), compilerClang: fileVoice('compilerClang'),
   ...Object.fromEntries(Object.keys(RARE_FILES).map((r) => [r, rareVoice(r as RareSound)])),
 } as Record<SfxName, SfxVoice>
 
@@ -259,6 +261,13 @@ export function preloadSfx(rare = false): boolean {
   if (!sfxAllowed()) return false
   preloadSfxFiles()
   if (rare) preloadSfxFiles(Date.now(), 'rare')
+  return true
+}
+
+/** Fetch the striking tools' clangs (lib/sfxFiles.ts TOOL_FILES), under the same gates: the first time a Hammer or a Compiler is in hand. */
+export function preloadToolSfx(): boolean {
+  if (!sfxAllowed()) return false
+  preloadSfxFiles(Date.now(), 'tools')
   return true
 }
 

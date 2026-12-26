@@ -107,7 +107,7 @@ const DROP_FRAGMENT = /* glsl */ `
 `
 
 /** A kind's side tile as a texture, raw channels as the blocks' own (terrain/terrainMaterial.ts). */
-function tileTexture(kind: BlockKind): DataTexture {
+export function tileTexture(kind: BlockKind): DataTexture {
   const data = new Uint8Array(16 * 16 * 4)
   makeTile(kind, 1).forEach((p, i) => {
     const g = 1 + p[3] * 0.6

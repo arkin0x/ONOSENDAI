@@ -49,7 +49,7 @@ describe('the default hammer (a design study)', () => {
     expect(DEFAULT_HAMMER_HOLD.hookX).toBeCloseTo(h.lo[0]!, 1)
   })
 
-  it('is not in the game: nothing under src but this test names its model', () => {
+  it('is drawn only by the held tool and the pickup: nothing else under src names its model', () => {
     const named: string[] = []
     const walk = (dir: string): void => {
       for (const name of readdirSync(dir)) {
@@ -59,6 +59,6 @@ describe('the default hammer (a design study)', () => {
       }
     }
     walk('src')
-    expect(named.sort()).toEqual(['src/lib/blueprint/__tests__/defaultHammer.test.ts', 'src/lib/blueprint/defaultHammerModel.ts'])
+    expect(named.sort()).toEqual(['src/lib/blueprint/__tests__/defaultHammer.test.ts', 'src/lib/blueprint/defaultHammerModel.ts', 'src/scene/HammerPickup.tsx', 'src/terrain/HeldCompiler.tsx'])
   })
 })

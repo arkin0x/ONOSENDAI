@@ -171,7 +171,7 @@ export function MiningStats(): JSX.Element {
         <Group icon={<Hammer {...icon} />} title="Smashes" pairs>
           <Tile value={num(c.smashes)} label="Smashes" />
           <Tile value={num(c.smashCompiler)} label="With the Compiler" />
-          <Tile value={num(c.smashBare)} label="Bare-handed" />
+          <Tile value={num(c.smashBare)} label="With the Hammer" />
           <Tile value={num(c.smashed)} label="Blocks smashed" />
         </Group>
         <Group icon={<Bomb {...icon} />} title="Quarry Charges" pairs>

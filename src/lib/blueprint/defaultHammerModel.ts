@@ -4,8 +4,8 @@
  * handle side ... more chunky in the hilt and overall smaller than the compiler, but still a 2 hander. the head of the
  * hammer should be a fireman style with a hook on the back, also spraypainted yellow and worn").
  *
- * NOT IN THE GAME YET: nothing reads this but the pictures' page (scripts/default-hammer-lab.entry.tsx). It is not in
- * any inventory, has no slot and no mechanics.
+ * In the game as the Hammer (lib/terrain/terrainDb.ts HAMMER_ID): held as the Compiler is (terrain/HeldCompiler.tsx
+ * HeldHammer), and lying in the world where it falls out of the third block taken (scene/HammerPickup.tsx).
  *
  * An original model made for the app, bundled as a built-in object the way the Compiler is (compilerModel.ts): one
  * solid body with a colour on each face and its light baked in, its one glowing part (the finding band over the grip)

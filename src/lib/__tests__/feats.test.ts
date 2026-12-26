@@ -7,7 +7,7 @@ import {
   FEATS, NO_FEATS, NO_NUMBERS, afterBlast, afterSurvey, afterSweep, earnedAt, elsewhereOf, earnedTier, evaluateFeats, featsEarned, featsUnseen,
   mergeFeats, readFeats, tierKey, tierOf, withMarks, writeFeats, type FeatFacts, type FeatProgress,
 } from '../feats/feats'
-import { RARE_BAND, rareKindsIn, sweptBy } from '../feats/ground'
+import { RARE_BAND, groundLeft, rareKindsIn, sweptAlready, sweptBy } from '../feats/ground'
 
 const feat = (id: string) => FEATS.find((f) => f.id === id)!
 const facts = (p: FeatProgress, stats: Record<string, number> = {}, streak = 0, rareKinds = 0): FeatFacts => ({ n: p.n, begun: p.begun, stats, streak, rareKinds })
@@ -216,5 +216,57 @@ describe('what a chunk holds', () => {
     // An air cell of the ground, built on and cleared.
     const holed = ground({ 7: 0 })
     expect(sweptBy({ generated: holed, revision: 5, own: bare }, 7, 9)).toBe(false)
+  })
+
+  it('holes the player did not dig count as dug: what stands is read as drawn', () => {
+    const g = ground({})
+    // The player's own blocks still hold the ground everywhere but the cell just dug; what stands is empty: someone else
+    // (or another device of the player's) dug the rest.
+    const own = g.slice(); own[7] = 0
+    const shown = new Uint8Array(cells)
+    const allBase = () => true
+    expect(sweptBy({ generated: g, revision: 5, own, blocks: shown }, 7, 1, allBase)).toBe(true)
+    // Drawn from another layer (theirs, or another device's), empty: dug.
+    expect(sweptBy({ generated: g, revision: 5, own, blocks: shown }, 7, 1, () => false)).toBe(true)
+    // Not drawn yet: only the player's own blocks are read, and those still hold ground.
+    expect(sweptBy({ generated: g, revision: 5, own, blocks: shown }, 7, 1, null)).toBe(false)
+    expect(sweptBy({ generated: g, revision: 5, own, blocks: shown }, 7, 1)).toBe(false)
+  })
+
+  it('a ground block still standing as drawn stops the sweep; a block someone else put over the ground does not', () => {
+    const g = ground({})
+    const own = g.slice(); own[7] = 0
+    // One cell of the ground still stands, untouched by any layer.
+    const shown = new Uint8Array(cells); shown[30] = 1
+    expect(groundLeft({ generated: g, own, blocks: shown }, () => true)).toBe(true)
+    expect(sweptBy({ generated: g, revision: 5, own, blocks: shown }, 7, 1, () => true)).toBe(false)
+    // The same cell drawn from someone else's layer (their block over the ground): not the ground's.
+    expect(sweptBy({ generated: g, revision: 5, own, blocks: shown }, 7, 1, (c) => c !== 30)).toBe(true)
+    // Another revision's ground shown where the player's own ground is air, untouched: it still stands.
+    const holed = ground({ 40: 0 })
+    const own2 = holed.slice(); own2[7] = 0
+    const shown2 = new Uint8Array(cells); shown2[40] = 3
+    expect(sweptBy({ generated: holed, revision: 5, own: own2, blocks: shown2 }, 7, 1, () => true)).toBe(false)
+    // A block the player placed (their own blocks are not the ground's there), drawn stale as the base: not the ground's.
+    const own3 = new Uint8Array(cells); own3[30] = 9
+    expect(sweptBy({ generated: g, revision: 5, own: own3, blocks: shown }, 7, 1, () => true)).toBe(true)
+  })
+
+  it('a chunk already mined out is found when drawn, only where the player dug ground and nothing of it stands', () => {
+    const g = ground({})
+    const bare = new Uint8Array(cells)
+    expect(sweptAlready({ generated: g, revision: 5, own: bare, blocks: bare }, () => true)).toBe(true)
+    // Not drawn: the player's own blocks alone, all dug.
+    expect(sweptAlready({ generated: g, revision: 5, own: bare, blocks: bare }, null)).toBe(true)
+    // The player dug nothing there: holes all someone else's.
+    expect(sweptAlready({ generated: g, revision: 5, own: g.slice(), blocks: bare }, () => false)).toBe(false)
+    // One of the player's own, the rest someone else's: it counts.
+    const own = g.slice(); own[3] = 0
+    expect(sweptAlready({ generated: g, revision: 5, own, blocks: bare }, () => false)).toBe(true)
+    // Ground still standing; a developed chunk; not the player's.
+    const left = new Uint8Array(cells); left[20] = 1
+    expect(sweptAlready({ generated: g, revision: 5, own: left, blocks: left }, () => true)).toBe(false)
+    expect(sweptAlready({ generated: g, revision: 0, own: bare, blocks: bare }, () => true)).toBe(false)
+    expect(sweptAlready({ generated: g, revision: 5, own: null, blocks: bare }, () => true)).toBe(false)
   })
 })

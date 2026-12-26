@@ -100,7 +100,7 @@ import type { RayHit } from '../lib/terrain/raycast'
 import { airProblem, bodyCells, placeTarget, type Cell } from '../lib/terrain/airPlace'
 import {
   aboutToLetGo, addExplicit, applyCarried, connectShareHost, explicitAfter, explicitCells, explicitKnown, fieldClosing, liveChanged, noteChange, noteChanges, noteMove, owesShown, oweStored, othersRevision, othersSurveys, planeLocked, prepareChunk, publishedPlane, rereadRow, READ_RING, identityLeaving, fieldKept,
-  drawAhead, drawLook, readNear, sharedKeys, shownFromBase, shownFromYourOtherDevice, shownRevision, surveyedForYou, terrainClosed, terrainOpened, viewOf, NEWER_NEEDED,
+  baseShown, drawAhead, drawLook, readNear, sharedKeys, shownFromBase, shownFromYourOtherDevice, shownRevision, surveyedForYou, terrainClosed, terrainOpened, viewOf, NEWER_NEEDED,
   authorClaims, chunkRead, homeOwnerHere, rewrittenDevelop, saidAtByYourOthers, saidByYourOthers, takenBy, shownFromCopy, cellAuthor, othersHomeHere,
 } from './terrainShare'
 import { loadBuilder, releaseBuilderDb } from '../lib/terrain/builderKey'
@@ -111,7 +111,7 @@ import { blastChunkBases, exactOffset } from '../lib/terrain/quarry'
 import './terrainShareLive'
 import { noteMining } from './miningStats'
 import { noteDug, stayWallFor } from '../terrain/stayLock'
-import { rareKindsIn, sweptBy } from '../lib/feats/ground'
+import { rareKindsIn, sweptAlready, sweptBy } from '../lib/feats/ground'
 import { flushInventorySoon, inventoryRecordFor, loadedInventory, noteDelta, holdPrize, noteInventory, nudgeInventory, onInventoryMerged, prizeGiven, recordDrives, recordHeldPrize, syncedInventory, untied, type Tied } from './inventorySync'
 import { LOOK_LINGER_MS, lookCentre, lookKeeps, lookRing, type LookHeld } from '../terrain/lookCentre'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
@@ -1442,7 +1442,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     // All of it or none: a group another tab took a block of meanwhile is no longer the group that was struck.
     const first = recordMany(s, changes, undefined, true, also)
     if (first) takenFirst.set(cells, first)
-    // No sweep: a smash spends its blocks, it does not mine them (CLEAN SWEEP counts what your tools mined).
+    // CLEAN SWEEP: a smash with the Compiler or the Hammer digs ground as a mine does.
+    noteSweeps(s, changes)
     return null
   },
 
@@ -1737,10 +1738,11 @@ async function storing(s: TerrainSession, fresh: ReadonlyMap<string, PendingChan
 }
 
 /**
- * CLEAN SWEEP (lib/feats/ground.ts sweptBy): after your own tool's digging is recorded (a mine, a Quarry Charge's
- * blast, a missile's strike; never a smash, which spends blocks without mining them), each chunk
- * it left mined out is told once to MINING's listeners (store/useFeats.ts counts a chunk once). One scan a chunk at
- * most, and only when a block of the ground itself was dug.
+ * CLEAN SWEEP (lib/feats/ground.ts sweptBy): after your own digging is recorded (a mine, a smash with the Compiler or
+ * the Hammer, a Quarry Charge's blast, a missile's strike), each chunk it left mined out is told once to MINING's
+ * listeners (store/useFeats.ts counts a chunk once). One scan a chunk at most, and only when a block of the ground
+ * itself was dug. Holes you did not dig yourself (someone else's, another device's of yours) count as dug: what stands
+ * is read as drawn.
  */
 function noteSweeps(s: TerrainSession, changes: readonly Change[]): void {
   const done = new Set<string>()
@@ -1749,8 +1751,29 @@ function noteSweeps(s: TerrainSession, changes: readonly Change[]): void {
     const slot = s.world.slotByKey(change.chunk)
     if (!slot?.generated || slot.generated[change.cell] !== change.was) continue
     done.add(change.chunk)
-    if (sweptBy(slot, change.cell, change.was)) noteMining({ type: 'sweep', chunk: change.chunk }, s.owner)
+    if (sweptBy(slot, change.cell, change.was, baseShown(change.chunk))) sweep(s, change.chunk)
   }
+}
+
+/** The chunks this field has told as swept: each is told once a visit (store/useFeats.ts counts it once for good). */
+const sweptHere = new WeakMap<TerrainSession, Set<string>>()
+
+function sweep(s: TerrainSession, chunk: string): void {
+  let told = sweptHere.get(s)
+  if (!told) sweptHere.set(s, (told = new Set()))
+  if (told.has(chunk)) return
+  told.add(chunk)
+  noteMining({ type: 'sweep', chunk }, s.owner)
+}
+
+/**
+ * A chunk of yours drawn with no ground left in it, which you dug in (lib/feats/ground.ts sweptAlready): a chunk mined
+ * out before CLEAN SWEEP counted it, its last block taken by a smash, or its last holes dug by someone else. Told as
+ * swept, once.
+ */
+function noteSweptAlready(s: TerrainSession, slot: ChunkSlot): void {
+  if (sweptHere.get(s)?.has(slot.key)) return
+  if (sweptAlready(slot, baseShown(slot.key))) sweep(s, slot.key)
 }
 
 /** Whoever listens to a batch (whenTaken) hears which of it is never stored. */
@@ -2344,6 +2367,7 @@ async function buildNow(s: TerrainSession, slot: ChunkSlot, forLook: boolean): P
     s.world.setBlocks(slot.key, g.blocks, viewOf(slot.key, g.blocks, own, revision, s.revisions.get(slot.key)?.surveyed))
     slot.revision = revision
     s.version++
+    if (own) noteSweptAlready(s, slot)
     useTerrain.setState({ waiting: countWaiting(s) })
     // A develop of yours an earlier build published again as a survey of the same date goes out again as the develop (§3.10a).
     const kept = s.revisions.get(slot.key)
@@ -3180,6 +3204,7 @@ function redisplay(key: string): void {
   }
   s.world.setBlocks(key, slot.generated, viewOf(key, slot.generated, slot.own ?? null, slot.revision ?? 2, s.revisions.get(key)?.surveyed))
   s.version++
+  if (slot.own) noteSweptAlready(s, slot)
 }
 
 /** A chunk you never surveyed, drawn again over its ground at another revision (redisplay). */

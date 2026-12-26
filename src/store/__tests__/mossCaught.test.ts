@@ -20,6 +20,8 @@ const h = vi.hoisted(() => ({
   /** A world of blocks by id (0 is air), when a test needs air in it: read before `moss` and `under`. */
   block: null as null | ((x: number, y: number, z: number) => number),
   /** What the walk asks of a step, as store/mossCaught.ts set it (store/useWalk.ts setCornerHook). */
+  /** Speeds asked to carry on round a turn (store/walkFluid.ts fluidCarry): [the way into the face, the way it carries on]. */
+  carried: [] as unknown[][],
   hook: null as null | ((from: unknown, to: unknown, g: unknown, floored: boolean) => 'go' | 'stop' | (() => void)),
   fall: null as { v0: number; doubled: boolean; rose?: boolean; met?: { x: bigint; y: bigint; z: bigint } | null } | null,
   under: 71,
@@ -42,7 +44,7 @@ vi.mock('../useCyberspace', async () => {
   // The view set turns down with it at once, as the walk's own listener does (store/useWalk.ts refreshDown).
   return { useCyberspace: { getState: () => h.cs, setState: (p: { view?: unknown }) => { if (p.view) { h.cs.view = p.view; h.down = viewDown(p.view as never, h.down as never) } } } }
 })
-vi.mock('../walkFluid', () => ({ fluidState: () => ({ held: h.held }) }))
+vi.mock('../walkFluid', () => ({ fluidState: () => ({ held: h.held }), fluidCarry: (into: unknown, to: unknown) => { h.carried.push([into, to]) } }))
 vi.mock('../../lib/sfx', () => ({ sfx: { play: (name: string, strength?: number) => { h.played.push(name); h.strengths.push(strength); return true } } }))
 vi.mock('../../lib/stallDt', () => ({ walkNow: () => h.now }))
 vi.mock('../useTerrain', () => ({
@@ -58,7 +60,7 @@ import { mossCaughtFrame, mossLetGo, resetMossCaught, useMossCaught } from '../m
 import { STEP_UP_MAX, stepUpMax } from '../walkStep'
 import { downFace, pressDownUnderGravity, pressGravityOff, resetDownPresses } from '../downGravity'
 import { canonicalQuaternion, viewAxes } from '../../lib/space'
-import { walkFall } from '../../lib/walkEye'
+import { walkFacing, walkFall } from '../../lib/walkEye'
 import { ARRIVE_MS, LET_GO_REST_MS, setMossWallsForTest, viewWithUp } from '../../lib/materials/mossWalls'
 
 const caught = (): boolean => useMossCaught.getState().caught
@@ -71,6 +73,7 @@ beforeEach(() => {
   h.held.clear()
   h.moss = null
   h.block = null
+  h.carried.length = 0
   h.now = 5000
   h.played.length = 0
   h.strengths.length = 0
@@ -1080,13 +1083,56 @@ describe('corners and edges (walls and ceilings on)', () => {
     expect([caught(), h.cs.view === view]).toEqual([true, true])
   })
 
-  it('the foot of any Mossweave wall on other ground: walked down to it you step out, upright', () => {
+  it('the foot of any Mossweave wall on other ground: walked up it and back down to the ground you step out, upright', () => {
     h.block = wall()
     onWall()
     h.played.length = 0
+    h.at = [3, 11, 5]
+    mossCaughtFrame()
+    h.at = [3, 10, 5]
+    mossCaughtFrame()
+    expect(caught()).toBe(true)
     push('y-')
     mossCaughtFrame()
     expect([caught(), up(), h.played]).toEqual([false, [0, 1, 0], ['mossLetGo']])
+  })
+
+  // The owner, 2026-12-26, on the preview with the step out: "walking into a mossweave jumps and jitters 5 or 6 times
+  // rapidly until it finally accepts you for the turn". The wall took you, the walk was pushed at the ground for a
+  // moment as the view came round, the step out stood you up, and the wall took you again: over and over.
+  it('walked into from the ground, the wall takes you once: pushed at the ground at its foot before you have climbed, it keeps you', () => {
+    h.block = wall()
+    walkFacing.valid = true
+    push('x+')
+    mossCaughtFrame()
+    expect([caught(), up(), h.played]).toEqual([true, [-1, 0, 0], ['mossCatch']])
+    // The facing the walk went by was read in the old view: it is not gone by until read again.
+    expect(walkFacing.valid).toBe(false)
+    // The speed you came with carries on up the wall: into the wall (+x) becomes the way that was up (+y).
+    expect(h.carried).toEqual([[{ axis: 'x', dir: 1 }, { axis: 'y', dir: 1 }]])
+    // Frame after frame at its foot, the walk pushed at the ground and at the wall by turns, as the view comes round.
+    for (let i = 0; i < 12; i++) {
+      h.now += 16
+      h.held.clear()
+      push(i % 2 ? 'x+' : 'y-')
+      mossCaughtFrame()
+      expect([caught(), up()]).toEqual([true, [-1, 0, 0]])
+    }
+    expect(h.played).toEqual(['mossCatch'])
+  })
+
+  it('nor after climbing: only walking down to the ground steps you out, and coming up from it again does not', () => {
+    h.block = wall()
+    onWall()
+    h.played.length = 0
+    h.at = [3, 11, 5]
+    mossCaughtFrame()
+    h.at = [3, 12, 5]
+    mossCaughtFrame()
+    // Still going up: a push the way of the ground (the view half round) is nothing.
+    push('y-')
+    mossCaughtFrame()
+    expect([caught(), h.played]).toEqual([true, []])
   })
 
   it('a Mossweave platform one block high, or level with the ground round it: walking off it is a plain step', () => {

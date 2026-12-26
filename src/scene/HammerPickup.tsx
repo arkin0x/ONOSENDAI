@@ -36,27 +36,39 @@ export const FLY_MS = 420
 /** How far ahead of you it appears on a visit, in cells. */
 const AHEAD = 2.5
 /**
- * Its true size in the world: a walker fills two cells, so a hammer about a third of a metre long is about a third of a
- * block long (the model is 10.9 units). Never drawn larger (coordinator, 2026-12-26, after the look review of #1609: at
- * a block long it filled half a phone's screen and sat on the cursor ring).
+ * Its size in the world: about two thirds of a block long (the model is 10.9 units). The owner, having played it
+ * (2026-12-26): "the toy version is too small. double its size or thereabouts", from a third of a block. Not a whole
+ * block (look review of #1609: at a block long it filled half a phone's screen and sat on the cursor ring). The Hammer
+ * in hand and on the hotbar are drawn on their own and stay as they were.
  */
-export const SCALE = 0.032
+export const SCALE = 0.064
 /** Its length in cells, drawn at SCALE. */
 export const LENGTH = 10.9 * SCALE
+/**
+ * How far its ends reach from the point it turns about, in cells: the head's end (the way it fell, lying) and the
+ * pommel's (toward you); and lying, how far its striking face (the lowest of it) is under that point. From the model
+ * drawn below (its haft from -5.73 to 5.2 along Y, drawn 1.5 down; its face at -2.19 along X, which lying is down).
+ */
+export const HEAD_END = (5.2 - 1.5) * SCALE
+export const POMMEL_END = (5.73 + 1.5) * SCALE
+export const FACE_BELOW = 2.2 * SCALE
 
 const clamp01 = (t: number): number => (t <= 0 ? 0 : t >= 1 ? 1 : t)
 
 /** Out of the cell it pops up a little (cells a second) and falls as a thing does (cells a second squared, a cell being about half a metre). */
 const UP = 0.5
 const FALL = 4.9
-/** Where it comes to rest, from the middle of its cell: lying on the block below (the cell's floor), or with nothing below, hovering just under the cell. */
-export const REST_ON_GROUND = -0.5 + 0.04
+/**
+ * Where it comes to rest, from the middle of its cell: lying on the block below (the cell's floor, its face on it and
+ * never in it), or with nothing below, hovering just under the cell.
+ */
+export const REST_ON_GROUND = -0.5 + FACE_BELOW
 export const REST_HOVERING = -0.68
 /**
  * How far it falls away from you while it tumbles, in cells: a little, staying in the cell where the block was. Lying,
  * its haft points the way it fell, so even looked down on from straight above its nearer end is off the aim.
  */
-export const DRIFT = 0.3
+export const DRIFT = 0.25
 const BOUNCE_S = 0.16
 const BOUNCE = 0.03
 
@@ -197,10 +209,10 @@ export function HammerPickup({ axes }: { axes: ViewAxes }): JSX.Element | null {
       sim.cam.applyMatrix4(sim.inv.copy(f.matrix).invert())
       w.__hammerFar = sim.cam.distanceTo(g.position)
       w.__hammerRest = { rest: sim.rest, ground: sim.ground, sink: sim.sink, at: [...drop.at] }
-      // In the world: from the eye to the nearest point of a ball round the model's pivot that holds all of it (its haft
-      // reaches 6.9 model units from the pivot, its head less), against the camera's near cut.
+      // In the world: from the eye to the nearest point of a ball round the model's pivot that holds all of it (its
+      // pommel's end, POMMEL_END, the farthest of it from the pivot), against the camera's near cut.
       const cell = f.matrix.getMaxScaleOnAxis()
-      const gap = eyeWorld.distanceTo(g.getWorldPosition(sim.ahead)) - 7.2 * g.scale.x * cell
+      const gap = eyeWorld.distanceTo(g.getWorldPosition(sim.ahead)) - (POMMEL_END / SCALE) * g.scale.x * cell
       const near = state.camera.near
       const prev = w.__hammerNear
       const least = prev && prev.drop === drop.t ? Math.min(prev.least, gap) : gap

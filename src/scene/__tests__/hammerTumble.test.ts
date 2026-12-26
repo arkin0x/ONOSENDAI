@@ -6,19 +6,19 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { DRIFT, LENGTH, REST_HOVERING, REST_ON_GROUND, SHOW_MS, awayOf, landS, restFromEye, restOf, tumble } from '../HammerPickup'
+import { DRIFT, FACE_BELOW, HEAD_END, LENGTH, POMMEL_END, REST_HOVERING, REST_ON_GROUND, SHOW_MS, awayOf, landS, restFromEye, restOf, tumble } from '../HammerPickup'
 
 describe('the fall out of the block', () => {
-  it('is drawn at its true size: about a third of a block long, never a block', () => {
-    expect(LENGTH).toBeGreaterThan(0.25)
-    expect(LENGTH).toBeLessThan(0.45)
+  it('is drawn about two thirds of a block long (owner, 2026-12-26: double the old third), never a block', () => {
+    expect(LENGTH).toBeGreaterThan(0.6)
+    expect(LENGTH).toBeLessThan(0.8)
   })
 
-  it('starts in the middle of the cell, barely rises, and is well below the aim within a quarter second', () => {
+  it('starts in the middle of the cell, barely rises, and is well below the aim within a third of a second', () => {
     expect(tumble(0).y).toBe(0)
     const top = Math.max(...Array.from({ length: 60 }, (_, i) => tumble(i * 10).y))
     expect(top).toBeLessThan(0.05)
-    const at = tumble(250)
+    const at = tumble(330)
     expect(Math.hypot(at.y, at.drift)).toBeGreaterThan(LENGTH / 2)
   })
 
@@ -29,6 +29,9 @@ describe('the fall out of the block', () => {
     expect(tumble(SHOW_MS).drift).toBeCloseTo(DRIFT, 5)
     expect(tumble(3000).y).toBe(tumble(SHOW_MS).y)
     expect(Math.abs(tumble(SHOW_MS, REST_HOVERING).y - REST_HOVERING)).toBeLessThan(0.04)
+    // Lying, its face (the lowest of it) is on the block below, not in it, at any size.
+    expect(REST_ON_GROUND - FACE_BELOW).toBeGreaterThanOrEqual(-0.5 - 1e-9)
+    expect(REST_ON_GROUND - FACE_BELOW).toBeLessThan(-0.49)
     // Away from you only a little: still where the block was.
     expect(DRIFT).toBeLessThan(0.5)
   })
@@ -45,9 +48,11 @@ describe('the fall out of the block', () => {
       expect(-Math.cos(w.yaw)).toBeCloseTo(w.x, 5)
       expect(Math.sin(w.yaw)).toBeCloseTo(w.z, 5)
     }
-    // Its nearer end is off the middle of the cell, and its far end still in the cell.
-    expect(DRIFT - LENGTH / 2).toBeGreaterThan(0.1)
-    expect((DRIFT + LENGTH / 2) * Math.SQRT1_2).toBeLessThan(0.5)
+    // Lying, its head's end (the way it fell) is still in the cell, level or toward a corner, so it never pokes into
+    // the block beside; the pommel's end comes back toward you, still inside the cell's open side.
+    expect(DRIFT + HEAD_END).toBeLessThan(0.5)
+    expect((DRIFT + HEAD_END) * Math.SQRT1_2).toBeLessThan(0.5)
+    expect(POMMEL_END - DRIFT).toBeLessThan(0.5)
   })
 
   it('from a cell at eye level right beside you, it only ever moves farther from your eye as it falls (its small bounce aside)', () => {

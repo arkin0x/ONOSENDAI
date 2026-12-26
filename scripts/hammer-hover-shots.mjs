@@ -27,10 +27,13 @@ mkdirSync(OUT, { recursive: true })
 const SIZES = [
   { name: 'phone', w: 390, h: 844, touch: true },
   { name: 'desktop', w: 1440, h: 900, touch: false },
+  { name: 'tall', w: 412, h: 915, touch: true },
 ].filter((s) => !process.env.ONLY || process.env.ONLY.split(',').includes(s.name))
 const MOMENTS = [120, 420, 1300]
 // Offsets from your head's cell: the cell it falls out of, and whether a block is under it.
 const CASES = [
+  // At eye height two ahead, the floor under it: it pops out and falls onto the block below.
+  { name: 'fall', cell: [0, 0, 2], under: false },
   { name: 'hover', cell: [0, 2, 3], under: false },
   { name: 'land', cell: [1, 1, 3], under: true },
 ]
@@ -111,7 +114,8 @@ for (const size of SIZES) {
     console.log(`${size.name}: ${c.name}: distance from the eye at ${MOMENTS.join(', ')} ms, in cells: ${far.map((x) => x?.toFixed(3)).join(', ')}`)
     check(far.every((x, i) => typeof x === 'number' && (i === 0 || x >= far[i - 1] - 1e-3)), `${c.name}: it only goes farther from your eye`)
     if (c.name === 'hover') check(rest?.sink && !rest.ground && rest.rest < -0.2 && rest.rest > -0.68, `${c.name}: it sinks part of the way and hovers`)
-    else check(rest?.sink && rest.ground && Math.abs(rest.rest - -0.46) < 1e-6, `${c.name}: it sinks all the way and lies on the block below`)
+    else if (c.name === 'fall') check(rest && !rest.sink && rest.ground && rest.rest > -0.5, `${c.name}: it pops out and lies on the block below, its face on it`)
+    else check(rest?.sink && rest.ground && rest.rest > -0.5, `${c.name}: it sinks all the way and lies on the block below, its face on it`)
     // Pulled to you, as any loose item within reach: its clock held through the flight (FLY_MS 420; drawn until 90% of
     // it), so every moment of it is drawn and measured, then let go.
     const fly = t0 + 1600

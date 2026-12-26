@@ -5,7 +5,7 @@
  * pool's publish, the cairns' own relay connections and the Blossom upload. No socket is opened and nothing is sent:
  * the spies stand where the bytes would go.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AbstractSimplePool } from 'nostr-tools/abstract-pool'
 import { AbstractRelay } from 'nostr-tools/abstract-relay'
 import type { NostrEvent } from '../../events'
@@ -114,6 +114,10 @@ describe('in a sandbox nothing leaves, by any path', () => {
   let poolSends: ReturnType<typeof vi.spyOn>
   let relaySends: ReturnType<typeof vi.spyOn>
   let relayOpens: ReturnType<typeof vi.spyOn>
+  // The real module, not the tests' offline stand-in (src/test/offlineRelay.ts), loaded once and outside any one test's
+  // time: on a busy machine the import alone takes seconds.
+  let relay: typeof import('../../relay')
+  beforeAll(async () => { relay = await vi.importActual<typeof import('../../relay')>('../../relay') }, 60_000)
   beforeEach(() => {
     setWildSandboxForTest(true)
     poolSends = vi.spyOn(AbstractSimplePool.prototype, 'publish')
@@ -122,8 +126,11 @@ describe('in a sandbox nothing leaves, by any path', () => {
   })
 
   it('every send of lib/relay (the shared pool and the TV ping), for every kind this client signs', async () => {
-    // The real module, not the tests' offline stand-in (src/test/offlineRelay.ts).
-    const relay = await vi.importActual<typeof import('../../relay')>('../../relay')
+    // The canonical relay reads as open with no AUTH pending, so the TV ping's own checks would let it through: only the
+    // sandbox stops it. And were anything to reach the pool, it is answered here, never by a socket.
+    relay.getPool()
+    vi.spyOn(AbstractSimplePool.prototype, 'listConnectionStatus').mockReturnValue({ get: () => true } as unknown as Map<string, boolean>)
+    poolSends.mockImplementation(() => [Promise.resolve('')])
     const kinds = [0, 1, 3, 5, 7, 14, 1059, 1111, 1738, 3333, 10000, 10002, 11333, 13334, 23330, 23334, 30078, 33330, 33331, 33335, 33339, 33343]
     for (const k of kinds) {
       const ev = event(k)

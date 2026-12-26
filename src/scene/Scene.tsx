@@ -73,6 +73,7 @@ import { GravityWells } from './GravityWells'
 import { WildWells } from './WildWells'
 import { MirrorOut } from './MirrorOut'
 import { WildLens } from './WildLens'
+import { WellProbe, wellProbeAsked } from './WellProbe'
 import { wildWellsOn } from '../lib/wildWells/switch'
 import { footstepFrame } from '../store/footsteps'
 import { STEP_UP_MAX } from '../store/walkStep'
@@ -386,9 +387,11 @@ export function World(): JSX.Element {
       <AuroraStones axes={axes} />
       {/* Each gravity well's dark core and faint ring, and the placing card's ghost (GravityWells.tsx; DECK-0010 §8.12). */}
       <GravityWells axes={axes} />
-      {/* Wild gravity wells, moving through space (WildWells.tsx), only with ?wildwells=1 on a preview. */}
+      {/* Wild gravity wells, moving through space (WildWells.tsx): for everyone unless turned off (lib/wildWells/switch.ts). */}
       {wildWellsOn() && <WildWells axes={axes} />}
       {wildWellsOn() && <WildLens />}
+      {/* ?wellprobe=1: the wells' frame times with the mirror and the lens on and off, in the console only (WellProbe.tsx). */}
+      {wellProbeAsked() && <WellProbe />}
       <Flares axes={axes} />
       {/* Each seed's bloom, grown here from its DNA and the blocks since it was planted (DECK-0008). */}
       <WorldSeeds axes={axes} />

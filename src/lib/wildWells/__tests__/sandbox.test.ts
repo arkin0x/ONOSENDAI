@@ -1,7 +1,8 @@
 /**
- * sandbox.test.ts - the wild wells switch and its sandbox (lib/wildWells/switch.ts): on only on a preview host, and
- * once on in an origin, nothing from that origin is sent, in that session or any later one, until its site data is
- * cleared (coordinator's ruling, 2026-12-26). Every place a send leaves the device is watched from beneath: the shared
+ * sandbox.test.ts - the wild wells switch and its sandbox (lib/wildWells/switch.ts): on for everyone with normal
+ * sending, off on a device that asked `?wildwells=0` (coordinator's ruling after 2.46.0, 2026-12-26), and on a preview
+ * host `?wildwells=1` makes the origin a sandbox: nothing from that origin is sent, in that session or any later one,
+ * until its site data is cleared (coordinator's ruling, 2026-12-26). Every place a send leaves the device is watched from beneath: the shared
  * pool's publish, the cairns' own relay connections and the Blossom upload. No socket is opened and nothing is sent:
  * the spies stand where the bytes would go.
  */
@@ -9,7 +10,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { AbstractSimplePool } from 'nostr-tools/abstract-pool'
 import { AbstractRelay } from 'nostr-tools/abstract-relay'
 import type { NostrEvent } from '../../events'
-import { SANDBOX_COOKIE, SANDBOX_KEY, readWildSwitch, setWildSandboxForTest, setWildWellsSwitchForTest, wildSandbox, wildWellsOn } from '../switch'
+import { OFF_KEY, SANDBOX_COOKIE, SANDBOX_KEY, WILD_WELLS_LIVE, readWildSwitch, setWildSandboxForTest, setWildWellsSwitchForTest, wildSandbox, wildWellsOn } from '../switch'
 
 /** A page at `host` with `search`, its own storage and cookies (kept across "reloads" until cleared). */
 function page(host: string, search: string, store: Map<string, string>, jar: Set<string>): void {
@@ -29,7 +30,11 @@ function page(host: string, search: string, store: Map<string, string>, jar: Set
 
 const event = (kind: number): NostrEvent => ({ id: 'a'.repeat(64), pubkey: 'b'.repeat(64), created_at: 1_800_000_000, kind, tags: [], content: '', sig: 'c'.repeat(128) })
 
+/** The live default as the app has it (tests start with it off: src/test/wildWellsOff.ts). */
+const liveDefault = (v: boolean | undefined): void => { (globalThis as { __ONOSENDAI_WILD_DEFAULT__?: boolean }).__ONOSENDAI_WILD_DEFAULT__ = v }
+
 afterEach(() => {
+  liveDefault(false)
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   setWildWellsSwitchForTest(null)
@@ -37,36 +42,87 @@ afterEach(() => {
   readWildSwitch()
 })
 
-describe('the switch is on only on a preview host', () => {
-  it('on localhost, ?wildwells=1 turns it on and makes the origin a sandbox', () => {
-    page('localhost', '?wildwells=1', new Map(), new Set())
-    expect(wildWellsOn()).toBe(true)
-    expect(wildSandbox()).toBe(true)
+describe('on for everyone, with normal sending', () => {
+  it('the live switch is on in this build', () => {
+    expect(WILD_WELLS_LIVE).toBe(true)
   })
 
-  it('on the production host, ?wildwells=1 and a stored 1 and a sandbox mark all give nothing, and nothing is written', () => {
+  it('on the production host they are on, and ?wildwells=1, a stored switch and the sandbox marks make no sandbox; nothing is written', () => {
+    liveDefault(undefined)
     for (const host of ['www.onosendai.tech', 'onosendai.tech']) {
       const store = new Map([['onosendai:wild-wells', '1'], [SANDBOX_KEY, '1']])
       const jar = new Set([`${SANDBOX_COOKIE}=1`])
       page(host, '?wildwells=1', store, jar)
-      expect(wildWellsOn()).toBe(false)
+      expect(wildWellsOn()).toBe(true)
       expect(wildSandbox()).toBe(false)
       const fresh = new Map<string, string>()
       const freshJar = new Set<string>()
+      page(host, '', fresh, freshJar)
+      expect(wildWellsOn()).toBe(true)
+      expect(wildSandbox()).toBe(false)
       page(host, '?wildwells=1', fresh, freshJar)
       expect(fresh.size).toBe(0)
       expect(freshJar.size).toBe(0)
     }
   })
 
-  it('wherever previewHost says no (a production deployment on a vercel.app address), a stored 1 gives nothing', () => {
-    const store = new Map([['onosendai:wild-wells', '1']])
+  it('a production deployment on a vercel.app address: on, never a sandbox, whatever is stored', () => {
+    liveDefault(undefined)
+    const store = new Map([['onosendai:wild-wells', '1'], [SANDBOX_KEY, '1']])
     // No VITE_VERCEL_ENV in tests: a vercel.app address is not a preview here, as a production deployment's is not.
     vi.stubEnv('DEV', false)
-    page('onosendai-v2.vercel.app', '?wildwells=1', store, new Set())
-    expect(wildWellsOn()).toBe(false)
+    page('onosendai-v2.vercel.app', '?wildwells=1', store, new Set([`${SANDBOX_COOKIE}=1`]))
+    expect(wildWellsOn()).toBe(true)
     expect(wildSandbox()).toBe(false)
     vi.unstubAllEnvs()
+  })
+
+  it('a preview opened without the switch: on, and it sends as the live site does', () => {
+    liveDefault(undefined)
+    const store = new Map<string, string>()
+    const jar = new Set<string>()
+    page('localhost', '', store, jar)
+    expect(wildWellsOn()).toBe(true)
+    expect(wildSandbox()).toBe(false)
+    expect(store.size).toBe(0)
+    expect(jar.size).toBe(0)
+  })
+
+  it('?wildwells=0 turns them off on this device, on any host, until ?wildwells=1', () => {
+    liveDefault(undefined)
+    vi.stubEnv('DEV', false)
+    const store = new Map<string, string>()
+    const jar = new Set<string>()
+    page('www.onosendai.tech', '?wildwells=0', store, jar)
+    expect(wildWellsOn()).toBe(false)
+    expect(store.get(OFF_KEY)).toBe('1')
+    page('www.onosendai.tech', '', store, jar)
+    expect(wildWellsOn()).toBe(false)
+    page('www.onosendai.tech', '?wildwells=1', store, jar)
+    expect(wildWellsOn()).toBe(true)
+    expect(store.has(OFF_KEY)).toBe(false)
+    expect(wildSandbox()).toBe(false)
+    expect(jar.size).toBe(0)
+    vi.unstubAllEnvs()
+  })
+
+  it('with the live default off ("becalm"), the live site has none, and a preview has them only with its switch, in its sandbox', () => {
+    liveDefault(false)
+    vi.stubEnv('DEV', false)
+    page('www.onosendai.tech', '?wildwells=1', new Map(), new Set())
+    expect(wildWellsOn()).toBe(false)
+    vi.unstubAllEnvs()
+    page('localhost', '', new Map(), new Set())
+    expect(wildWellsOn()).toBe(false)
+    page('localhost', '?wildwells=1', new Map(), new Set())
+    expect(wildWellsOn()).toBe(true)
+    expect(wildSandbox()).toBe(true)
+  })
+
+  it('on localhost, ?wildwells=1 turns them on and makes the origin a sandbox', () => {
+    page('localhost', '?wildwells=1', new Map(), new Set())
+    expect(wildWellsOn()).toBe(true)
+    expect(wildSandbox()).toBe(true)
   })
 })
 

@@ -34,6 +34,11 @@ import { NEBULA_ORDER } from './nebulaDraw'
 import { composerBufferType } from './composerBudget'
 import { keepOutOfViews } from './portalRegistry'
 
+/** Off for the frame-time probe's comparison (scene/WellProbe.tsx): no lens drawn, nothing it costs. */
+export const wildLensSwitch = { on: true }
+/** Frames a lens was drawn in, since the page loaded (the probe reads them). */
+export const wildLensStats = { frames: 0 }
+
 /** The most wells bent at once. */
 export const LENSES = 4
 /** The Einstein ring's radius, in core radii, and where the bending has faded to nothing, in Einstein radii. */
@@ -159,7 +164,7 @@ export function WildLens(): JSX.Element {
       found.current = { mesh: (scene.getObjectByName(COMPOSITE_NAME) as Mesh | undefined) ?? null, at: now }
     }
     const composite = found.current.mesh
-    let on = n > 0 && !!composite && composite.visible
+    let on = wildLensSwitch.on && n > 0 && !!composite && composite.visible
     if (on && composite) {
       for (let p = composite.parent; p; p = p.parent) if (!p.visible) on = false
     }
@@ -168,6 +173,7 @@ export function WildLens(): JSX.Element {
       const w = Math.max(1, Math.ceil(size.x / SKY_DIV)), h = Math.max(1, Math.ceil(size.y / SKY_DIV))
       if (sky.width !== w || sky.height !== h) sky.setSize(w, h)
       drawSky(gl, composite, state.camera, sky)
+      wildLensStats.frames++
     }
     const aspect = size.x / Math.max(1, size.y)
     for (let i = 0; i < LENSES; i++) {

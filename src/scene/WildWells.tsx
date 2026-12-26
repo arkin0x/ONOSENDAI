@@ -311,9 +311,11 @@ export function WildWells({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const wells = useWildWells((s) => s.wells)
   const plane = useCyberspace((s) => s.anchorPlane)
   const tutorial = useTutorial((s) => s.active)
-  if (!on || tutorial) return null
+  if (!on) return null
+  // The one mirror for placed and wild cores alike (scene/GravityWells.tsx leaves it to this with the switch on): kept
+  // in the tutorial too, where no wild well is, for any placed well it shows.
+  if (tutorial) return <WellMirror />
   const shown = wells.filter((w) => w.plane === plane)
-  // The one mirror for placed and wild cores alike (scene/GravityWells.tsx leaves it to this with the switch on).
   return (
     <>
       <WellMirror />

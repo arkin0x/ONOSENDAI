@@ -44,18 +44,18 @@ afterEach(() => {
 })
 
 describe('SMASH with neither the Hammer nor the Compiler in hand', () => {
-  it('swings nothing and names the tool: the Hammer, or the Compiler once it is yours', () => {
+  it('does nothing and says nothing (owner, 2026-12-26: no "Use Hammer to smash." line), not even over a prize toy', () => {
     terrainCursor.hit = { cell: [0, 0, 2], normal: [0, 0, -1], distance: 2 } as typeof terrainCursor.hit
-    useTerrain.setState({ inventory: emptyInventory() })
+    useTerrain.setState({ inventory: emptyInventory(), message: '' })
     holdSmash()
     expect(useSmashHold.getState().since).toBeNull()
     expect(useSmashHold.getState().swingAt).toBeNull()
-    expect(useTerrain.getState().message).toBe('Use Hammer to smash.')
+    expect(useTerrain.getState().message).toBe('')
     const c = withCompiler(emptyInventory())
     useTerrain.setState({ inventory: { ...c, slot: 5 } })
     holdSmash()
     expect(useSmashHold.getState().since).toBeNull()
-    expect(useTerrain.getState().message).toBe('Use Compiler to smash.')
+    expect(useTerrain.getState().message).toBe('')
   })
 })
 

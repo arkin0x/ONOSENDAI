@@ -81,7 +81,8 @@ vi.mock('zustand', async (importOriginal) => {
   return { ...real, create: (init?: Parameters<typeof real.create>[0]) => (init === undefined ? live : live(init)) }
 })
 
-import { TouchControls, walkPad } from '../TouchControls'
+import { PadVines, padVinesClass, TouchControls, walkPad } from '../TouchControls'
+import { setMossWallsForTest } from '../../lib/materials/mossWalls'
 import { useMenuIsOpen } from '../../hooks/useMenuOpen'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useBuilder } from '../../store/useBuilder'
@@ -184,6 +185,23 @@ describe('the WALK pad', () => {
     expect([down(true, true).sub, down(true, true).tone, down(true, true).keyHint, down(true, true).single, down(true, true).label]).toEqual(['CAUGHT', 'gravity', 'Z', true, 'Mossweave has you. Tap to let go'])
     expect(down(true, false).sub).toBe('GRAVITY')
     expect(down(false, true).sub).toBe('DOWN')
+  })
+
+  it('DOWN carries Mossweave\'s vines in WALK with walls and ceilings on: grown and darker only while it has you (owner, 2026-12-25)', () => {
+    const drawn = (b: { cell: string; caught?: boolean }, walking: boolean): string => renderToString(createElement(PadVines, { b, walking }))
+    const grown = (html: string): boolean => /class="mossvines[^"]* is-on"/.test(html)
+    try {
+      setMossWallsForTest(true)
+      expect(padVinesClass({ cell: 'down', caught: true }, true)).toBe(' has-vines is-caught')
+      expect(padVinesClass({ cell: 'down' }, true)).toBe(' has-vines')
+      expect([padVinesClass({ cell: 'down', caught: true }, false), padVinesClass({ cell: 'jump', caught: true }, true)]).toEqual(['', ''])
+      const held = drawn({ cell: 'down', caught: true }, true), plain = drawn({ cell: 'down' }, true)
+      expect([held.includes('mossvines--round'), grown(held), (held.match(/mossvines__leaf/g) ?? []).length > 5]).toEqual([true, true, true])
+      expect([plain.includes('mossvines--round'), grown(plain)]).toEqual([true, false])
+      expect([drawn({ cell: 'down', caught: true }, false), drawn({ cell: 'jump', caught: true }, true)]).toEqual(['', ''])
+      setMossWallsForTest(false)
+      expect([padVinesClass({ cell: 'down', caught: true }, true), drawn({ cell: 'down', caught: true }, true)]).toEqual(['', ''])
+    } finally { setMossWallsForTest(false) }
   })
 
   it('caught by Mossweave, Z lets go and gravity stays on; the next Z is gravity\'s own switch (owner, 2026-12-25)', () => {

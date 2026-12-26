@@ -5,13 +5,14 @@
  *
  * Usage: start the dev server, then
  *   node scripts/well-surface-shots.mjs [http://127.0.0.1:5173/] [out dir] [part ...]
- * Parts (all when none is named): strips, sizes, ways, beside, speed, finite, cost, film. LOOKS=today,inlays picks the looks.
+ * Parts (all when none is named): strips, sizes, ways, beside, speed, finite, cost, film; and, only when named, panels
+ * (the panels' seams beside the roses they took the place of, on a phone and a desktop). LOOKS=today,inlays picks the looks.
  * The first argument may be the page itself (a file: address of a bundled copy).
  */
 import { chromium } from 'playwright'
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 const [, , URL = 'http://127.0.0.1:5173/', OUT = 'well-surface-shots', ...PARTS] = process.argv
-const part = (p) => PARTS.length === 0 || PARTS.includes(p)
+const part = (p) => (PARTS.length === 0 && p !== 'panels') || PARTS.includes(p)
 const LOOKS = (process.env.LOOKS ?? 'today,arcs,inlays,brushed').split(',')
 const PICK = process.env.PICK ?? 'inlays'
 mkdirSync(OUT, { recursive: true })
@@ -76,6 +77,41 @@ try {
     await sheet(`${look}-off-10-60`, [walk(look, 32, { eye: 10, down: 60 }), walk(look, 32, { eye: 60, down: 90, fov: 55 })])
     // A core of two gibsons: standing on it, and from six gibsons off.
     await sheet(`${look}-r2`, [walk(look, 2, { down: 35 }), walk(look, 2, { eye: 6, down: 90, fov: 55 })])
+  }
+
+  if (part('panels')) {
+    // The panels' seams (the pick) and the roses before them, one picture each: a phone upright and a desktop, standing
+    // on a core of 32 gibsons and a little way up, and cores of 9 and 5. The silver's black sun is in each, once.
+    const upright = (w, h) => (w < h ? (Math.atan(Math.tan((55 * Math.PI) / 360) / (w / h)) * 360) / Math.PI : 55)
+    // Where to stand to see the sun in the silver: the sun is out along z here (the page leaves the sky's frame as it
+    // is made), so from `eye` gibsons over the ball, the place where the silver shows it at `slant` degrees off straight
+    // down into the metal is in the middle of the view; `more` degrees further down puts the sun higher in the picture.
+    const sunView = (rc, eye, slant, more = 0, round = 0.9) => {
+      const c = Math.cos((slant * Math.PI) / 180), s = Math.sin((slant * Math.PI) / 180)
+      const n = [s * Math.cos(round), s * Math.sin(round), c]
+      const v = [2 * c * n[0], 2 * c * n[1], 2 * c * n[2] - 1]
+      const l = -rc * c + Math.sqrt(rc * rc * c * c + 2 * rc * eye + eye * eye)
+      const e = n.map((x, i) => rc * x + l * v[i])
+      const el = Math.hypot(...e)
+      const down = (Math.asin(v.reduce((a, x, i) => a + (x * e[i]) / el, 0)) * 180) / Math.PI
+      return { rc, eye, from: e, toward: v.map((x) => -x), down: down + more, walked: 0 }
+    }
+    const views = {
+      'standing-r32': sunView(32, EYE, 72, 7),
+      'feet-r32': sunView(32, EYE, 48, 6),
+      'up-6-r32': sunView(32, 6, 56, 8),
+      'up-16-r32': sunView(32, 16, 42, 8),
+      'up-30-r32': sunView(32, 30, 28, 6),
+      'standing-r9': sunView(9, EYE, 66, 8),
+      'up-8-r5': sunView(5, 8, 30, 4),
+    }
+    const named = (name) => !process.env.VIEWS || process.env.VIEWS.split(',').includes(name)
+    for (const [w, h, dpr] of [[412, 915, 2], [1440, 900, 1]]) for (const [look, tag] of [['roses', 'before'], [PICK, 'after']]) {
+      if (process.env.TAGS && !process.env.TAGS.split(',').includes(tag)) continue
+      for (const [name, shot] of Object.entries(views)) if (named(name)) await sheet(`${tag}-${name}-${w}x${h}`, [{ look, fov: upright(w, h), ...shot }], { w, h, dpr })
+    }
+    // The pattern alone, white on black, straight down from 26 gibsons: three places of a core of 32, and a core of 9.
+    if (named('pattern')) await sheet('after-pattern-r32-r9', [[32, 0.9], [32, 2.6], [32, 4.4], [9, 0.9]].map(([rc, round]) => ({ look: `${PICK}:mask`, ...sunView(rc, rc === 9 ? 12 : 26, 30, 0, round), down: 90, fov: 70, detail: 1 })), { w: 700, h: 700, cols: 2 })
   }
 
   if (part('beside')) {
@@ -170,11 +206,12 @@ try {
     // processor time the drawing process itself used (all its threads), which other work on the server does not move.
     // The share of today's is what counts.
     const looks = [...new Set(['today', 'none', ...LOOKS.filter((l) => l !== 'today')])]
-    const shot = walk('today', 32, { walked: 40, down: 25 })
+    // COST_WALKED, COST_EYE, COST_DOWN move the walker: at 40 gibsons walked a rose of the old surface lies under the feet, and a seam of the panels.
+    const shot = walk('today', 32, { walked: Number(process.env.COST_WALKED ?? 40), down: Number(process.env.COST_DOWN ?? 25), eye: Number(process.env.COST_EYE ?? EYE) })
     await page.evaluate(() => window.well.size(390, 844, 3))
     const drawer = drawingProcess()
     const wall = {}, used = {}
-    const ROUNDS = 24, EACH = 3
+    const ROUNDS = Number(process.env.ROUNDS ?? 24), EACH = 3
     for (const look of looks) if (look !== 'none-old-mesh') await page.evaluate(({ shot, look }) => window.well.cost({ ...shot, look }, 1), { shot, look })
     for (let round = 0; round < ROUNDS; round++) for (const look of looks) {
       const before = drawer ? processorMs(drawer) : 0
@@ -187,19 +224,19 @@ try {
     console.log('frame cost, 1170 x 2532, ms on the wall (least):', round1(wall))
     console.log('frame cost, 1170 x 2532, ms of processor (mean):', round1(used))
     for (const k of looks) if (k !== 'today') console.log(`  ${k}: ${(wall[k] / wall.today).toFixed(2)} x today on the wall, ${drawer ? (used[k] / used.today).toFixed(2) : '?'} x today by processor`)
-    if (wall['no-tests'] && wall.between) {
+    for (const pre of ['', 'roses-']) if (wall[`${pre}no-tests`] && wall[`${pre}between`]) {
       // A chip that skips what a branch rules out: every pixel pays `between`, and those in reach of a mark the rest.
-      const [ball, reach] = await page.evaluate(({ shot }) => {
-        window.well.draw({ ...shot, look: 'reach:mask' })
+      const [ball, reach] = await page.evaluate(({ shot, look }) => {
+        window.well.draw({ ...shot, look })
         const { data } = window.well.pixels()
         let ball = 0, reach = 0
         for (let i = 0; i < data.length; i += 4) { if (data[i] > 50) ball++; if (data[i] > 240) reach++ }
         return [ball, reach]
-      }, { shot })
+      }, { shot, look: `${pre}reach:mask` })
       const share = reach / Math.max(1, ball)
-      const skipping = (o) => (o.between + share * (o['no-tests'] - o.between)) / o.today
-      console.log(`  pixels of the ball in reach of a mark: ${(share * 100).toFixed(1)}% of ${ball}`)
-      console.log(`  a chip that skips, worked out from the parts: ${skipping(wall).toFixed(2)} x today on the wall, ${drawer ? skipping(used).toFixed(2) : '?'} x today by processor`)
+      const skipping = (o) => (o[`${pre}between`] + share * (o[`${pre}no-tests`] - o[`${pre}between`])) / o.today
+      console.log(`  ${pre || 'the pick: '}pixels of the ball in reach of a mark: ${(share * 100).toFixed(1)}% of ${ball}`)
+      console.log(`  ${pre || 'the pick: '}a chip that skips, worked out from the parts: ${skipping(wall).toFixed(2)} x today on the wall, ${drawer ? skipping(used).toFixed(2) : '?'} x today by processor`)
     }
   }
 

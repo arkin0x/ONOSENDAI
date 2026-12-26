@@ -1010,6 +1010,102 @@ describe('corners and edges (walls and ceilings on)', () => {
     expect([caught(), h.cs.view === view]).toEqual([false, true])
   })
 
+  // The owner, 2026-12-25, on the preview: "its great. only problem is if im on mossweave and upright (Y+ standard up)
+  // and i walk off the edge i dont stick to the mossweave".
+  it('an outer edge of an upright Mossweave floor: walked off it you roll over onto the side face below the edge, caught', () => {
+    // A Mossweave slab three thick, its top at y 9, ending at x 3: nothing beyond or below.
+    h.block = (x, y) => (y <= 9 && y >= 7 && x <= 3 ? MOSS : 0)
+    mossCaughtFrame()
+    expect([caught(), up()]).toEqual([true, [0, 1, 0]])
+    h.played.length = 0
+    const over = ask([4, 10, 5], false)
+    expect(typeof over).toBe('function')
+    h.at = [4, 9, 5]
+    ;(over as () => void)()
+    expect([up(), h.down]).toEqual([[1, 0, 0], { axis: 'x', dir: -1 }])
+    mossCaughtFrame()
+    expect([caught(), h.played]).toEqual([true, []])
+    // It is a wall that has you now: a tap on CAUGHT brings you upright.
+    expect(mossLetGo()).toBe(true)
+    mossCaughtFrame()
+    expect([caught(), up()]).toEqual([false, [0, 1, 0]])
+  })
+
+  it('an upright Mossweave floor is ordinary ground in every other way: a step down of one, and on onto another material, are the walk\'s own', () => {
+    // The floor steps down one onto rock at x 4, and carries on in rock at z 6.
+    h.block = (x, y, z) => (y === 9 && x <= 3 ? (z >= 6 ? ROCK : MOSS) : y === 8 && x === 4 ? ROCK : 0)
+    mossCaughtFrame()
+    expect(caught()).toBe(true)
+    expect(ask([4, 10, 5], false)).toBe('go')
+    expect(ask([3, 10, 6], true)).toBe('go')
+  })
+
+  // The coordinator, 2026-12-26, for small Mossweave patches: no tap on CAUGHT to walk off one. Where a side face
+  // meets ordinary ground below you step out onto the ground, upright; there is nothing to fall into.
+  it('a Mossweave platform two blocks high on rock: off its edge you roll onto its side, and walked on down to the rock at its foot you step out onto it, upright', () => {
+    h.block = (x, y) => (y === 7 ? ROCK : (y === 8 || y === 9) && x <= 3 ? MOSS : 0)
+    mossCaughtFrame()
+    const over = ask([4, 10, 5], false)
+    expect(typeof over).toBe('function')
+    h.at = [4, 9, 5]
+    ;(over as () => void)()
+    mossCaughtFrame()
+    // Down the side one block: Mossweave under the step, the walk's own.
+    expect(ask([4, 8, 5], true)).toBe('go')
+    h.at = [4, 8, 5]
+    mossCaughtFrame()
+    expect([caught(), up()]).toEqual([true, [1, 0, 0]])
+    h.played.length = 0
+    // Walked on down into the rock ground at its foot: upright on the rock, and it lets go, as walking off Mossweave does.
+    push('y-')
+    mossCaughtFrame()
+    expect([caught(), up(), h.down, h.played]).toEqual([false, [0, 1, 0], { axis: 'y', dir: -1 }, ['mossLetGo']])
+    // Still pushing the same way a moment on, nothing takes you back.
+    h.now += 50
+    push('y-')
+    mossCaughtFrame()
+    expect([caught(), up()]).toEqual([false, [0, 1, 0]])
+  })
+
+  it('only the ground below does that: other material met along a wall, or over your head, is a wall, and the Mossweave keeps you', () => {
+    // On the wall at x 4; a rock wall at z 6 beside you, and a rock roof at y 11 over you.
+    h.block = wall((_x, y, z) => (z === 6 || y === 11 ? ROCK : null))
+    onWall()
+    const view = h.cs.view
+    push('z+')
+    mossCaughtFrame()
+    expect([caught(), h.cs.view === view]).toEqual([true, true])
+    push('y+')
+    mossCaughtFrame()
+    expect([caught(), h.cs.view === view]).toEqual([true, true])
+  })
+
+  it('the foot of any Mossweave wall on other ground: walked down to it you step out, upright', () => {
+    h.block = wall()
+    onWall()
+    h.played.length = 0
+    push('y-')
+    mossCaughtFrame()
+    expect([caught(), up(), h.played]).toEqual([false, [0, 1, 0], ['mossLetGo']])
+  })
+
+  it('a Mossweave platform one block high, or level with the ground round it: walking off it is a plain step', () => {
+    h.block = (x, y) => (y === 8 ? ROCK : y === 9 && x <= 3 ? MOSS : 0)
+    mossCaughtFrame()
+    expect(ask([4, 10, 5], false)).toBe('go')
+    h.block = (x, y) => (y === 9 ? (x <= 3 ? MOSS : ROCK) : 0)
+    expect(ask([4, 10, 5], true)).toBe('go')
+  })
+
+  it('let go by hand on an upright floor, its edge is walked off freely', () => {
+    h.block = (x, y) => (y <= 9 && y >= 7 && x <= 3 ? MOSS : 0)
+    mossCaughtFrame()
+    expect(mossLetGo()).toBe(true)
+    mossCaughtFrame()
+    expect(caught()).toBe(false)
+    expect(ask([4, 10, 5], false)).toBe('go')
+  })
+
   it('an outer edge, wall to top: walked up over the top edge you roll onto the top face, upright, still caught', () => {
     h.block = wall()
     h.at = [3, 12, 5]
@@ -1022,8 +1118,8 @@ describe('corners and edges (walls and ceilings on)', () => {
     expect([up(), h.down]).toEqual([[0, 1, 0], { axis: 'y', dir: -1 }])
     mossCaughtFrame()
     expect([caught(), h.played]).toEqual([true, []])
-    // Upright, the top is ordinary ground: its far edge is walked off freely.
-    expect(ask([5, 13, 5], false)).toBe('go')
+    // Upright on the top, its far edge rolls you over too, onto the wall's other side.
+    expect(typeof ask([5, 13, 5], false)).toBe('function')
   })
 
   it('an outer edge, wall to wall round its end: you roll onto the end face, still caught, and let go you come upright', () => {

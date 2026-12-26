@@ -4,7 +4,8 @@
  * grow round the GRAVITY button, which goes a darker green and reads CAUGHT, and they stay while it has you. A jump
  * off a wall comes back down onto it, and a jump at the wall across is taken by it in the air: a chain. A Mossweave
  * wall met from a Mossweave floor carries you up onto it, its top edge is walked over onto the top, and where the
- * Mossweave ends in rock you stop, still caught, until a tap on CAUGHT. Each catch, let-go,
+ * Mossweave ends in rock you stop, still caught, until a tap on CAUGHT. Upright on the top, walked off its edge you
+ * roll onto the side below it. Each catch, let-go,
  * jump from Mossweave and landing on it asks for its sound, which is counted here (nothing can be heard in a run).
  * The vines are also shown part grown, held at 0.3 s of their 0.6 s. With the switch off a jump from a Mossweave floor
  * still asks for the jump and the landing sounds, and nothing has vines.
@@ -85,8 +86,8 @@ for (const size of SIZES) {
   await page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).useTerrain.getState(); t.carry(71, 600); t.carry(1, 1200) })
   const scene = []
   // A rock floor, with a patch of Mossweave in it off to one side (x 6 to 11: wide, a slow machine's walk runs on a step or two) for the jump on the level.
-  // A second patch before the far end of the low wall (x -15 to -12, z 2 to 4), for the corner walked up from a floor.
-  for (let z = -6; z <= 9; z++) for (let x = -17; x <= 12; x++) scene.push([x, -1, z, (x >= 6 && x <= 11 && z >= -1 && z <= 3) || (x >= -15 && x <= -12 && z >= 2 && z <= 4) ? 71 : 1])
+  // A second patch before the far end of the low wall (x -14 to -11, z 2 to 4: the wall's last Mossweave column, x -15, has rock at its foot), for the corner walked up from a floor.
+  for (let z = -6; z <= 9; z++) for (let x = -17; x <= 12; x++) scene.push([x, -1, z, (x >= 6 && x <= 11 && z >= -1 && z <= 3) || (x >= -14 && x <= -11 && z >= 2 && z <= 4) ? 71 : 1])
   // Two walls of Mossweave facing each other, twelve high: one ahead (z 4), one behind you (z -1). Caught on one, the
   // other is four over your head, as far as a jump goes.
   for (let y = 0; y <= 11; y++) for (let x = -3; x <= 3; x++) { scene.push([x, y, 4, 71]); scene.push([x, y, -1, 71]) }
@@ -311,6 +312,9 @@ for (const size of SIZES) {
     await played()
   }
 
+  // The walking keys as part 5c found them, for part 6: upright again the view is as it was, and a key tried anew near
+  // the floor's edge can run on off it (a slow machine's walk runs on a step or two).
+  let found = null
   // 5c. Corners and edges (the owner, 2026-12-25: "i feel like i should be able to walk up mossweave walls from another
   // mossweave wall, or walk easily over the top edge"; and where the Mossweave ends: "maybe reaching a corner stops you
   // and you press the CAUGHT button to disconnect").
@@ -318,13 +322,14 @@ for (const size of SIZES) {
     // The keys are found on the rock, with the switch off so that no wall met on the way takes you; then, with it on, along to the second patch.
     await walls(false)
     const back = await keyTo(2, -1), left = await keyTo(0, -1), ahead = await keyTo(2, 1)
+    found = { back, fwd: ahead, right: left === 'KeyA' ? 'KeyD' : left === 'KeyD' ? 'KeyA' : left === 'KeyW' ? 'KeyS' : left === 'KeyS' ? 'KeyW' : null }
     if (back) await walk(back, (x) => rel(x)[2] <= 3, 30)
     await still()
     await walls(true)
-    if (left) await walk(left, (x) => rel(x)[0] <= -13, 80)
+    if (left) await walk(left, (x) => rel(x)[0] <= -12, 80)
     await still()
     st = await state()
-    check(s, 'on the Mossweave floor before the wall, it has you, upright', left !== null && ahead !== null && st.caught && st.down === '-y' && rel(st)[0] <= -12 && rel(st)[0] >= -15 && rel(st)[1] === 0 && rel(st)[2] >= 2 && rel(st)[2] <= 4, { ...st, at: rel(st), left, ahead })
+    check(s, 'on the Mossweave floor before the wall, it has you, upright', left !== null && ahead !== null && st.caught && st.down === '-y' && rel(st)[0] <= -11 && rel(st)[0] >= -14 && rel(st)[1] === 0 && rel(st)[2] >= 2 && rel(st)[2] <= 4, { ...st, at: rel(st), left, ahead })
     await shot('7-on-the-floor-before-the-wall')
     await played()
     // Every frame from here to the top: whether it has you.
@@ -368,11 +373,27 @@ for (const size of SIZES) {
     const lost = frames.filter((c) => !c).length
     check(s, 'from the floor to the top it let go only at the tap on CAUGHT, and the corner and the edge asked for no sound', frames.length > 0 && heard.filter((n) => n === 'mossLetGo').length === 1 && !heard.includes('mossJump'), { frames: frames.length, lost, heard })
     await shot('7-over-the-top-edge')
-    // Down off the top and back onto the rock, for what follows: upright, the top is ordinary ground, walked off freely.
+    // Upright on the top, walked back off its edge: you roll over onto the side face below the edge, caught (the owner,
+    // 2026-12-25: "if im on mossweave and upright ... and i walk off the edge i dont stick to the mossweave").
+    await played()
+    if (back) await walk(back, (x) => x.down === '+z' || !x.caught || x.air, 20)
+    await still()
+    st = await state(); b = await settledButton(grownDark)
+    heard = await played()
+    check(s, 'upright on the top, walked back off its edge you roll over onto the side face below it, still caught, with no sound', st.caught && st.gravity && !st.air && st.down === '+z' && st.up === '-z' && rel(st)[1] === 2 && rel(st)[2] === 4 && b !== null && b.grown && heard.length === 0, { ...st, at: rel(st), heard })
+    await shot('8-off-the-top-edge-onto-the-side')
+    // On down the side to the rock at its foot: you step out onto the ground, upright, with no tap on CAUGHT (the
+    // coordinator, 2026-12-26, for small Mossweave patches). The key that walked off the top walks down the side.
+    if (back) await walk(back, (x) => x.up === '+y' || !x.caught, 20)
+    await still()
+    st = await state()
+    heard = await played()
+    check(s, 'walked on down the side to the rock at its foot you step out onto it, upright, and the Mossweave lets go', !st.caught && st.gravity && !st.air && st.up === '+y' && rel(st)[1] === 0 && rel(st)[2] === 4 && heard.filter((n) => n === 'mossLetGo').length === 1 && !heard.includes('mossCatch'), { ...st, at: rel(st), heard })
+    await shot('8-stepped-out-at-the-foot')
     if (back) await walk(back, (x) => !x.air && rel(x)[1] === 0 && rel(x)[2] <= 1, 40)
     st = await landed(); await still()
     st = await state()
-    check(s, 'upright on the top it is ordinary ground: walked back off its edge you come down to the floor, and off the Mossweave nothing has you', !st.caught && st.gravity && st.up === '+y' && rel(st)[1] === 0, { ...st, at: rel(st) })
+    check(s, 'down on the floor and walked off the Mossweave onto rock, nothing has you', !st.caught && st.gravity && st.up === '+y' && rel(st)[1] === 0, { ...st, at: rel(st) })
     await played()
   }
 
@@ -387,7 +408,9 @@ for (const size of SIZES) {
   heard = await played()
   check(s, 'without the switch, a jump from rock onto rock asks for no Mossweave sound', heard.length === 0, heard)
   // To the patch: back between the two tall walls' rows, then along. The keys are found by trying.
-  const back = await keyTo(2, -1), fwd = await keyTo(2, 1), key = await keyTo(0, 1)
+  const back = found ? found.back : await keyTo(2, -1), fwd = found ? found.fwd : await keyTo(2, 1), key = found ? found.right : await keyTo(0, 1)
+  st = await state()
+  check(s, 'still on the floor with GRAVITY on, the keys known, before the walk to the patch', back !== null && fwd !== null && key !== null && st.gravity && !st.air && rel(st)[1] === 0, { at: rel(st), gravity: st.gravity, back, fwd, key })
   if (back) await walk(back, (x) => rel(x)[2] <= 2, 30)
   await still()
   if (fwd) await walk(fwd, (x) => rel(x)[2] >= 0, 30)

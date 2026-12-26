@@ -601,14 +601,17 @@ async function walk(name) {
       // at each moment as it falls out (window.__hammerAt, a dev build's), since a frame here takes far longer than it.
       if (await until(() => run(page, `return !!window.__hammerSeen`), 10_000)) {
         hammerShot = true
+        const far = []
         // Turned to where it fell out (a tap after the third may have turned the view to another block).
         await run(page, `const t = await m('/src/store/useTerrain.ts'), w = await m('/src/lib/walkLook.ts'), d = (await m('/src/store/hammerFind.ts')).useHammerDrop.getState().drop
           const [x, y, z] = t.offsetOf(t.terrainSession, t.headNow())
           if (d) w.faceWalkToward({ x: d.at[0] - x - 0.5, y: d.at[1] - y - 0.5, z: d.at[2] - z - 0.5 })`)
-        await sleep(2500); await shot('09-hammer-out')
-        await run(page, `window.__hammerAt = window.__hammerSeen + 250`); await sleep(2500); await shot('09-hammer-falling')
-        await run(page, `window.__hammerAt = window.__hammerSeen + 420`); await sleep(2500); await shot('09-hammer-tumble')
-        await run(page, `window.__hammerAt = window.__hammerSeen + 1300`); await sleep(2500); await shot('09-hammer-landed')
+        await sleep(2500); await shot('09-hammer-out'); far.push(await page.evaluate(() => window.__hammerFar ?? null))
+        await run(page, `window.__hammerAt = window.__hammerSeen + 250`); await sleep(2500); await shot('09-hammer-falling'); far.push(await page.evaluate(() => window.__hammerFar ?? null))
+        await run(page, `window.__hammerAt = window.__hammerSeen + 420`); await sleep(2500); await shot('09-hammer-tumble'); far.push(await page.evaluate(() => window.__hammerFar ?? null))
+        await run(page, `window.__hammerAt = window.__hammerSeen + 1300`); await sleep(2500); await shot('09-hammer-landed'); far.push(await page.evaluate(() => window.__hammerFar ?? null))
+        console.log(`${name}: the Hammer's distance from the eye at 120, 250, 420 and 1300 ms, in cells: ${far.map((d) => d == null ? '?' : d.toFixed(3)).join(', ')}`)
+        check(far.every((d) => d != null) && far[1] > far[0] - 0.01 && far[2] > far[0] - 0.01, 'the Hammer falls away from the eye, never toward it')
         await run(page, `window.__hammerAt = null`)
         check(await until(() => run(page, `return (await m('/src/store/useTerrain.ts')).useTerrain.getState().inventory.hammer === 'found'`), 20_000), 'the Hammer flies to you and is yours')
         await sleep(1200); await shot('09-hammer-yours')

@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { DRIFT, LENGTH, REST_HOVERING, REST_ON_GROUND, SHOW_MS, awayOf, landS, restOf, tumble } from '../HammerPickup'
+import { DRIFT, LENGTH, REST_HOVERING, REST_ON_GROUND, SHOW_MS, awayOf, landS, restFromEye, restOf, tumble } from '../HammerPickup'
 
 describe('the fall out of the block', () => {
   it('is drawn at its true size: about a third of a block long, never a block', () => {
@@ -50,6 +50,44 @@ describe('the fall out of the block', () => {
     expect((DRIFT + LENGTH / 2) * Math.SQRT1_2).toBeLessThan(0.5)
   })
 
+  it('from a cell at eye level right beside you, it only ever moves farther from your eye as it falls (its small bounce aside)', () => {
+    // The eye half a cell over the body's middle; the cell one along, its middle at eye level (look review of #1609).
+    for (const [bx, bz] of [[0.5, 0.5], [0.9, 0.1], [0.2, 0.8]]) {
+      const body = { x: bx, y: 2.0, z: bz }, eye = { x: bx, y: 2.5, z: bz }, at = [1.5, 2.5, 0.5] as const
+      const w = awayOf(at, body)
+      let last = 0
+      for (let e = 0; e <= landS(REST_ON_GROUND) * 1000; e += 10) {
+        const k = tumble(e)
+        const far = Math.hypot(at[0] + w.x * k.drift - eye.x, at[1] + k.y - eye.y, at[2] + w.z * k.drift - eye.z)
+        expect(far).toBeGreaterThanOrEqual(last - 1e-9)
+        last = far
+      }
+    }
+  })
+
+  it('from any cell near your eye, over your head too, it never comes nearer your eye than it fell out', () => {
+    // Cells all round an eye at the origin, up to two cells off: beside, below, above, straight overhead.
+    const eye = { x: 0.3, y: 0.7, z: 0.4 }
+    for (let x = -2; x <= 2; x++) for (let y = -2; y <= 2; y++) for (let z = -2; z <= 2; z++) {
+      if (!x && !y && !z) continue
+      const at = [x + 0.5, y + 0.5, z + 0.5] as const
+      const w = awayOf(at, eye)
+      for (const rest0 of [REST_ON_GROUND, REST_HOVERING]) {
+        const r = restFromEye(rest0, at, eye, w)
+        const far = (e: number) => { const k = tumble(e, r.rest, w.yaw, r.ground, r.sink); return Math.hypot(at[0] + w.x * k.drift - eye.x, at[1] + k.y - eye.y, at[2] + w.z * k.drift - eye.z) }
+        const start = far(0)
+        for (let e = 0; e <= 3000; e += 20) expect(far(e)).toBeGreaterThanOrEqual(start - 0.035)
+        // The pictures' check (scripts/tutorial-walk-shots.mjs): no nearer at 250 and 420 ms than at 120.
+        expect(far(250)).toBeGreaterThanOrEqual(far(120) - 0.01)
+        expect(far(420)).toBeGreaterThanOrEqual(far(120) - 0.01)
+        // From a cell above your eye it sinks, with no pop: farther every moment of its fall, and farther at rest than it began.
+        expect(r.sink).toBe(at[1] > eye.y)
+        if (r.sink) for (let e = 10; e <= 700; e += 10) expect(far(e)).toBeGreaterThanOrEqual(far(e - 10))
+        expect(far(1300)).toBeGreaterThan(far(0))
+      }
+    }
+  })
+
   it('rests on the block below, or hovers with none', () => {
     const world = (below: number) => ({ world: { blockCs: (_x: number, y: number) => (y === 4 ? below : 0) } }) as never
     expect(restOf(world(7), [3.5, 5.5, 9.5])).toBe(REST_ON_GROUND)
@@ -57,8 +95,8 @@ describe('the fall out of the block', () => {
   })
 
   it('never jumps: every value moves a little from one ms to the next', () => {
-    for (const rest of [REST_ON_GROUND, REST_HOVERING]) for (let e = 0; e < 4000; e++) {
-      const a = tumble(e, rest), b = tumble(e + 1, rest)
+    for (const rest of [REST_ON_GROUND, REST_HOVERING, -0.2]) for (const sink of [false, true]) for (let e = 0; e < 4000; e++) {
+      const a = tumble(e, rest, 0.4, rest > -0.5, sink), b = tumble(e + 1, rest, 0.4, rest > -0.5, sink)
       expect(Math.abs(b.y - a.y)).toBeLessThan(0.01)
       expect(Math.abs(b.drift - a.drift)).toBeLessThan(0.01)
       expect(Math.abs(b.rx - a.rx)).toBeLessThan(0.05)

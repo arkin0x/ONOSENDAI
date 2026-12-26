@@ -106,6 +106,8 @@ import { usePlacingLayout } from '../terrain/placingLayout'
 import { usePlaceCrossing } from '../store/placeCrossing'
 import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
 import { useMossCaught } from '../store/mossCaught'
+import { mossWallsOn } from '../lib/materials/mossWalls'
+import { MossVines } from './MossVines'
 import { mainReachable, notePadMode, pressView, recallsBehind, toggleScanVisor, useViewToggle } from '../store/viewToggle'
 import { HOP_HOLD_EASE, HOP_HOLD_MS, liftHopHold, pressHopHold, useHopHold } from '../store/hopHold'
 import { mainPlacing } from '../store/mainPlace'
@@ -178,6 +180,21 @@ const MODE_TITLE: Record<PadMode, string> = {
  * the cursor keys come with the course step, the zoom with "Where next?".
  * Every key keeps its cell while it waits, so nothing moves when it arrives.
  */
+/** Whether a pad key carries Mossweave's vines: DOWN in WALK, with walls and ceilings on (lib/materials/mossWalls.ts). */
+function hasVines(b: Pick<PadKey, 'cell'>, walking: boolean): boolean {
+  return b.cell === 'down' && walking && mossWallsOn()
+}
+
+/** What the vines add to a pad key's classes: room for them, and the caught look while Mossweave has you. */
+export function padVinesClass(b: Pick<PadKey, 'cell' | 'caught'>, walking: boolean): string {
+  return hasVines(b, walking) ? ` has-vines${b.caught ? ' is-caught' : ''}` : ''
+}
+
+/** Mossweave's vines round DOWN (hud/MossVines.tsx): in the key whether or not it has you, grown while it does. */
+export function PadVines({ b, walking }: { b: Pick<PadKey, 'cell' | 'caught'>; walking: boolean }): JSX.Element | null {
+  return hasVines(b, walking) ? <MossVines on={!!b.caught} round /> : null
+}
+
 export function padKeyReveal(cell: string): RevealId {
   return cell === 'zoomout' || cell === 'zoomin' ? 'pad.zoom' : 'pad.arrows'
 }
@@ -186,6 +203,8 @@ export function padKeyReveal(cell: string): RevealId {
 /** One key of the pad: the grid cell it stands in, what it shows, and what a press does. */
 export interface PadKey {
   cell: string
+  /** Mossweave has you: DOWN's CAUGHT face (its vines are grown, hud/MossVines.tsx). */
+  caught?: boolean
   glyph: ReactNode
   sub?: string
   title: string
@@ -247,7 +266,7 @@ export function walkPad(gravity: boolean, move: (name: MoveName) => () => void, 
     // off; DOWN while it is off, a quick double press turns it on.
     // Caught by Mossweave (owner, 2026-12-25): the same button reads CAUGHT, and a tap lets go; gravity stays on.
     downFace(gravity, caught) === 'caught'
-      ? { cell: 'down', tone: 'gravity', glyph: <ArrowDownToLine size={20} strokeWidth={2} aria-hidden />, sub: 'CAUGHT', title: `Mossweave has you. Tap to let go ${keys}`, label: 'Mossweave has you. Tap to let go', keyHint: 'Z', act: () => { pressGravityOff() }, single: true, pressed: true }
+      ? { cell: 'down', tone: 'gravity', glyph: <ArrowDownToLine size={20} strokeWidth={2} aria-hidden />, sub: 'CAUGHT', title: `Mossweave has you. Tap to let go ${keys}`, label: 'Mossweave has you. Tap to let go', keyHint: 'Z', act: () => { pressGravityOff() }, single: true, pressed: true, caught: true }
       : downFace(gravity) === 'gravity'
       ? { cell: 'down', tone: 'gravity', glyph: <ArrowDownToLine size={20} strokeWidth={2} aria-hidden />, sub: 'GRAVITY', title: `Gravity is on. Tap to turn it off ${keys}`, label: 'Gravity is on. Tap to turn it off', keyHint: 'Z', act: () => { pressGravityOff() }, single: true, pressed: true }
       : { cell: 'down', glyph: <ArrowBigDownDash size={20} strokeWidth={2} aria-hidden />, sub: 'DOWN', title: `Down one cell (C). Double press to turn gravity on ${keys}`, label: 'Down. Double press to turn gravity on', keyHint: 'C', onPress: () => pressDown() === 'gravity', ...key('down', true) },
@@ -593,6 +612,8 @@ export function TouchControls(): JSX.Element {
       key={b.cell}
       className={
         `touchpad__key touchpad__key--${b.cell}${b.hint ? ' is-zoomhint' : ''}${b.tone ? ` is-${b.tone}` : ''}${plated && !walking ? ' chamfered' : ''}` +
+        // Mossweave's vines round DOWN (hud/MossVines.tsx), with walls and ceilings on.
+        padVinesClass(b, walking) +
         // Emptied rather than removed: the cell keeps its place in the
         // grid, so the scale keys and the readout stay exactly where the
         // hand already knows to find them.
@@ -604,6 +625,7 @@ export function TouchControls(): JSX.Element {
       aria-pressed={b.pressed}
       {...(b.single ? padTap(b) : walking && b.hold ? padHold(b) : bind(b.act))}
     >
+      <PadVines b={b} walking={walking} />
       {b.glyph}
       {b.sub && <span className="touchpad__sub">{b.sub}</span>}
       {b.keyHint && <span className="touchpad__keyhint" aria-hidden>{b.keyHint}</span>}

@@ -81,6 +81,7 @@ export function handleBlocks(req: BlocksRequest): { answer: BlocksAnswer; transf
     }
     const transfer: Transferable[] = [mesh.vertices.buffer, mesh.indices.buffer, mesh.clearVertices.buffer, mesh.clearIndices.buffer]
     if (craft) for (const f of [craft.solid, craft.glass]) transfer.push(f.floats.buffer, f.signed.buffer, f.bytes.buffer, f.indices.buffer)
+    if (craft?.vines) transfer.push(craft.vines.buffer)
     return { answer: { type: 'mesh', id: req.id, mesh, craft, ms: performance.now() - t0 }, transfer }
   } catch (err) {
     return { answer: { type: 'error', id: req.id, message: err instanceof Error ? err.message : String(err) }, transfer: [] }

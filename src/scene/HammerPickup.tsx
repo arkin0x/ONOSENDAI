@@ -69,14 +69,14 @@ export const landS = (rest: number): number => (UP + Math.sqrt(UP * UP - 4 * FAL
  * bounce on the ground; hovering, it bobs a little and turns slowly). The turn eases to its end, so it settles with no
  * snap.
  */
-export function tumble(e: number, rest: number = REST_ON_GROUND, yaw = 0.4): { y: number; drift: number; rx: number; ry: number; rz: number } {
+export function tumble(e: number, rest: number = REST_ON_GROUND, yaw = 0.4, ground = rest > -0.5, sink = false): { y: number; drift: number; rx: number; ry: number; rz: number } {
   const u = Math.max(0, e) / 1000
   const land = landS(rest)
-  const ground = rest > -0.5
   const p = clamp01(u / land)
   const ease = 1 - (1 - p) ** 2
   let y: number
-  if (u < land) y = UP * u - FALL * u * u
+  // Sinking (from a cell above your eye): no pop, it eases down to its rest as it eases aside, so it only ever goes farther from you.
+  if (u < land) y = sink ? rest * ease : UP * u - FALL * u * u
   else if (ground) y = rest + (u < land + BOUNCE_S ? BOUNCE * Math.sin((Math.PI * (u - land)) / BOUNCE_S) : 0)
   else y = rest + 0.03 * Math.sin((u - land) * 2.2) * clamp01((u - land) / 0.5)
   const after = Math.max(0, u - land)
@@ -91,7 +91,7 @@ export function tumble(e: number, rest: number = REST_ON_GROUND, yaw = 0.4): { y
 }
 
 /**
- * Which way it falls aside from the cell at `at` (its middle), seen from `body`: level and away from you; looked down on
+ * Which way it falls aside from the cell at `at` (its middle), seen from your eye at `body`: level and away from you; looked down on
  * (or up at) from nearly straight above, toward one of the cell's corners, as level away would not move it off your aim.
  * With the yaw that lays its haft along that way (tumble's `ry` at rest, its haft rz a quarter turn).
  */
@@ -101,6 +101,30 @@ export function awayOf(at: readonly [number, number, number], body: { x: number;
   if (level < 0.3 || level < 0.6 * Math.abs(at[1] - body.y)) { x = (Math.sign(dx) || 1) * Math.SQRT1_2; z = (Math.sign(dz) || 1) * Math.SQRT1_2 }
   else { x = dx / level; z = dz / level }
   return { x, z, yaw: Math.atan2(z, -x) }
+}
+
+/**
+ * Where it rests, kept from coming nearer your eye than it fell out. From a cell above your eye (a block taken over
+ * your head) a pop and a full fall would bring it back down toward your face, so it sinks instead (tumble's `sink`):
+ * no pop, easing down and aside together, to a rest no lower than keeps its distance from your eye growing all the way
+ * (the distance squared along the ease is a parabola that opens upward, so growing at the start it grows throughout)
+ * and ends a little farther than it began; there it hovers unless that is restOf's on-ground rest. `rest` is restOf's;
+ * `at` the cell's middle; `eye` your eye; all in the field's cells. With the rest it comes to, whether that is lying
+ * on the ground, and whether it sinks.
+ */
+export function restFromEye(rest: number, at: readonly [number, number, number], eye: { x: number; y: number; z: number }, away: { x: number; z: number }, drift: number = DRIFT): { rest: number; ground: boolean; sink: boolean } {
+  const hx = at[0] - eye.x, hz = at[2] - eye.z, v = at[1] - eye.y
+  if (v <= 0) return { rest, ground: rest > -0.5, sink: false }
+  // Growing at the start: d/ds of |h + a*drift*s|^2 + (v + rest*s)^2 at s = 0, (a.h)*drift + rest*v, is no less than 0 (with a margin).
+  const along = away.x * hx + away.z * hz
+  const growing = Math.min(0, ((along - 0.05) * drift) / v)
+  // A little farther at the end than at the start.
+  const start = (Math.hypot(hx, hz, v) + 0.06) ** 2
+  const ex = hx + away.x * drift, ez = hz + away.z * drift
+  const room = start - (ex * ex + ez * ez)
+  const farther = room <= 0 ? rest : Math.min(0, Math.sqrt(room) - v)
+  const low = Math.max(rest, growing, farther)
+  return { rest: low, ground: low === rest && rest > -0.5, sink: true }
 }
 
 /** Where it rests below its cell (the middle of a cell at `at`): on the block below, or with none, hovering just under. */
@@ -114,7 +138,7 @@ export function HammerPickup({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const frame = useRef<Group>(null)
   const item = useRef<Group>(null)
   const m = useMemo(() => new Matrix4(), [])
-  const sim = useMemo(() => ({ body: { x: 0, y: 0, z: 0 }, flyAt: null as number | null, from: new Vector3(), at: new Vector3(), cam: new Vector3(), ahead: new Vector3(), inv: new Matrix4(), lastCheck: 0, toward: null as Vector3 | null, rest: REST_ON_GROUND, yaw: 0.4 }), [])
+  const sim = useMemo(() => ({ body: { x: 0, y: 0, z: 0 }, flyAt: null as number | null, from: new Vector3(), at: new Vector3(), cam: new Vector3(), ahead: new Vector3(), inv: new Matrix4(), lastCheck: 0, toward: null as Vector3 | null, rest: REST_ON_GROUND, ground: true, sink: false, yaw: 0.4 }), [])
   useEffect(() => {
     if (!drop || shard) return
     let live = true
@@ -159,12 +183,18 @@ export function HammerPickup({ axes }: { axes: ViewAxes }): JSX.Element | null {
     const e = now - drop.t
     // Out of its cell, falling a little away from you on the level, to rest on what is below (or hovering under the cell).
     if (!sim.toward) {
-      const w = awayOf(drop.at, sim.body)
+      // Away from the eye, not the body: the view may stand off the body's middle (look review of #1609, where a
+      // fall away from the body came toward the camera on a phone). The eye in the field's cells.
+      state.camera.getWorldPosition(sim.cam).applyMatrix4(sim.inv.copy(m).invert())
+      const w = awayOf(drop.at, sim.cam)
       sim.toward = new Vector3(w.x, 0, w.z)
       sim.yaw = w.yaw
-      sim.rest = restOf(s, drop.at)
+      const r = restFromEye(restOf(s, drop.at), drop.at, sim.cam, w)
+      sim.rest = r.rest
+      sim.ground = r.ground
+      sim.sink = r.sink
     }
-    const k = tumble(e, sim.rest, sim.yaw)
+    const k = tumble(e, sim.rest, sim.yaw, sim.ground, sim.sink)
     sim.at.set(drop.at[0] + sim.toward.x * k.drift, drop.at[1] + k.y, drop.at[2] + sim.toward.z * k.drift)
     g.rotation.set(k.rx, k.ry, k.rz)
     g.scale.setScalar(SCALE)
@@ -183,6 +213,12 @@ export function HammerPickup({ axes }: { axes: ViewAxes }): JSX.Element | null {
     }
     g.visible = true
     g.position.copy(sim.at)
+    // A dev build's pictures read how far it is from the eye at each moment (scripts/tutorial-walk-shots.mjs).
+    if (import.meta.env.DEV) {
+      // The eye in the field's cells (the frame's matrix takes cells to the world).
+      state.camera.getWorldPosition(sim.cam).applyMatrix4(sim.inv.copy(f.matrix).invert())
+      ;(window as unknown as { __hammerFar?: number }).__hammerFar = sim.cam.distanceTo(sim.at)
+    }
   })
 
   if (!drop || !shard) return null

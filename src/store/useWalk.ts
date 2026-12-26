@@ -715,7 +715,19 @@ export const useWalk = create<WalkState>((set, get) => ({
  * to where; held by a wall (`by`) or by the edge safety; or waiting for
  * walls on their way, to be asked again next frame.
  */
-export type FluidCross = { kind: 'moved'; from: Position; to: Position } | { kind: 'held'; by: boolean } | { kind: 'wait' }
+export type FluidCross = { kind: 'moved'; from: Position; to: Position; rolled?: { along: AxisDirection; down: AxisDirection } } | { kind: 'held'; by: boolean } | { kind: 'wait' }
+
+/**
+ * Mossweave's corners (lib/materials/mossCorner.ts; store/mossCaught.ts sets this, so the walk knows nothing of what has
+ * you). Asked of every step on foot on the ground under GRAVITY, from `from` to `to` with down `g`; `floored`: the walk
+ * stands at `to`. `go`: the walk's own step. `stop`: held where you are. A function: over the edge, one gibson on along
+ * the step and one down, and the function is called once you are there, to turn down onto the face round the edge.
+ */
+export type CornerHook = (from: Position, to: Position, g: Readonly<AxisDirection>, floored: boolean) => 'go' | 'stop' | (() => void)
+let cornerHook: CornerHook | null = null
+export function setCornerHook(hook: CornerHook | null): void {
+  cornerHook = hook
+}
 
 /**
  * Fluid WALK (store/walkFluid.ts, lib/fluidWalk.ts): the smooth position's
@@ -775,6 +787,9 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
     return { kind: 'held', by: move.by !== null }
   }
   if (edgeSafe && stands && !stands(move.to) && stands(from)) return { kind: 'held', by: false }
+  // Mossweave that has you on a wall or a ceiling: its edge is gone over, and where it ends you stop (the owner, 2026-12-25).
+  const corner = gravity && !ride && stands && cornerHook ? cornerHook(from, move.to, g, stands(move.to)) : 'go'
+  if (corner === 'stop') return { kind: 'held', by: true }
   // A moving object across the way from where the walker is drawn to the gibson it crosses into: held, as by a wall, whatever the frame's
   // length (a run in a long frame crosses several gibsons at once, and a thin bar between two middles is met by no gibson's own check).
   // In contact at its side (pushed or stuck, not standing on it): from the body, as the ride has it.
@@ -810,6 +825,24 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
     if (open) closeOpen()
     openSegment(from, next, move.along, move.side, items, stairs ? g.axis : null)
     pump()
+  }
+  if (typeof corner === 'function') {
+    // Over the edge: one more gibson, the way that was down, as a step of its own; then down turns onto the face round
+    // the edge (the hook turns the view, and down follows it: refreshDown), so nothing falls in between.
+    const over = raised(next, g, -1n)
+    const along: AxisDirection = { axis: move.along.axis, dir: move.along.dir }
+    const now = useWalk.getState().open
+    if (now && segmentGrows(now, over, cs.plane, items)) {
+      useWalk.setState({ open: { ...now, end: over } })
+    } else {
+      if (now) closeOpen()
+      openSegment(next, over, { axis: g.axis, dir: g.dir }, null, items, null)
+      pump()
+    }
+    useCyberspace.setState({ cursor: { ...over } })
+    armSettle()
+    corner()
+    return { kind: 'moved', from, to: over, rolled: { along, down: { axis: g.axis, dir: g.dir } } }
   }
   useCyberspace.setState({ cursor: { ...next } })
   armSettle()

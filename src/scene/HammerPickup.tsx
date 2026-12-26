@@ -91,7 +91,7 @@ export function tumble(e: number, rest: number = REST_ON_GROUND, yaw = 0.4): { y
 }
 
 /**
- * Which way it falls aside from the cell at `at` (its middle), seen from `body`: level and away from you; looked down on
+ * Which way it falls aside from the cell at `at` (its middle), seen from your eye at `body`: level and away from you; looked down on
  * (or up at) from nearly straight above, toward one of the cell's corners, as level away would not move it off your aim.
  * With the yaw that lays its haft along that way (tumble's `ry` at rest, its haft rz a quarter turn).
  */
@@ -159,7 +159,10 @@ export function HammerPickup({ axes }: { axes: ViewAxes }): JSX.Element | null {
     const e = now - drop.t
     // Out of its cell, falling a little away from you on the level, to rest on what is below (or hovering under the cell).
     if (!sim.toward) {
-      const w = awayOf(drop.at, sim.body)
+      // Away from the eye, not the body: the view may stand off the body's middle (look review of #1609, where a
+      // fall away from the body came toward the camera on a phone). The eye in the field's cells.
+      state.camera.getWorldPosition(sim.cam).applyMatrix4(sim.inv.copy(m).invert())
+      const w = awayOf(drop.at, sim.cam)
       sim.toward = new Vector3(w.x, 0, w.z)
       sim.yaw = w.yaw
       sim.rest = restOf(s, drop.at)

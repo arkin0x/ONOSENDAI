@@ -64,7 +64,17 @@ const DISTANCE = 4000
 /** When in the frame the sun is placed and faced: after the camera has moved (0, 0.5), before the composer draws (1). */
 const SUN_PRIORITY = 0.9
 
+
 const OUTER = 450
+
+/**
+ * The words stand under the ring: a drop from the sun's own middle, so it comes round with the view as every label's
+ * place by its mark does (WorldLabel, viewTurnUpright.ts). As the label's own place it was under the ring for the new
+ * view on the frame the view turned, and the words swung a quarter round the ring in that frame: 6.42 degrees of sky
+ * (scripts/mossweave-meet-probe.mjs, 2026-12-26).
+ */
+const SUN_CENTRE: [number, number, number] = [0, 0, 0]
+const WORDS_DROP: [number, number, number] = [0, -OUTER - 0.4, 0]
 const INNER = 372
 
 interface Props {
@@ -140,9 +150,9 @@ export function BlackSun({ axes }: Props): JSX.Element {
       <WorldLabel
         text={`BLACK SUN\n+Z`}
         color={BLACK_SUN}
-        at={[0, -OUTER, 0]}
+        at={SUN_CENTRE}
         align="center"
-        offset={[0, -0.4, 0]}
+        offset={WORDS_DROP}
         px={11}
         opacity={0.75}
         fromCamera={fromCamera}

@@ -49,7 +49,8 @@
 
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { Color, InstancedBufferAttribute, InstancedBufferGeometry, Matrix4, type Camera, type Fog, type Mesh, type ShaderMaterial } from 'three'
+import { Color, InstancedBufferAttribute, InstancedBufferGeometry, Matrix4, Quaternion, type Camera, type Fog, type Mesh, type ShaderMaterial } from 'three'
+import { laidTurn } from './viewTurnUpright'
 import { useNebulaFar, type FarVolume } from '../hooks/useNebulaFar'
 import { VOLUME_RADIUS, VOLUME_SIZE, type TerrainVolume } from '../hooks/useTerrainVolume'
 import type { ViewWindow } from '../hooks/useViewWindow'
@@ -341,7 +342,9 @@ export function TerrainNebula({ volume, win, idle = false }: Props): JSX.Element
       {farBuilt.map((f) => {
         const [x, y, z] = farOffset(f.volume, volume)
         return (
-          <group key={f.level} position={[win.right + x, win.up + y, win.out + z]}>
+          // A level still laid out for the view before this one stands where it is in the world until its own comes
+          // (viewTurnUpright.ts laidTurn).
+          <group key={f.level} position={[win.right + x, win.up + y, win.out + z]} quaternion={laidTurn(f.volume.axes, volume.axes, new Quaternion())}>
             <mesh
               ref={(m: Mesh | null) => { if (m) farMeshes.current.set(f.level, m); else farMeshes.current.delete(f.level) }}
               geometry={f.geometry}

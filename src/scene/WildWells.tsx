@@ -4,7 +4,7 @@
  *
  * | Part | Look |
  * |---|---|
- * | the core | a placed well's own: the polished silver ball with its engraved panels and seams (scene/wellCore.ts, scene/wellSurface.ts, scene/silverEnv.ts), at its true size, where its orbit puts it now |
+ * | the core | a placed well's polished silver ball (scene/wellCore.ts, scene/silverEnv.ts), cracked where a placed one is cut into panels: jagged crags, some with an orange to red ember in them, every well its own way (scene/wellCrags.ts; a pair's two cores apart, a nearer copy as its original), at its true size, where its orbit puts it now |
  * | the ring | the placed wells' faint pale ring, facing you; for a few seconds after each new Bitcoin block it brightens softly and fades back (owner, 2026-12-25: the look only) |
  * | the lens | the sky behind the core bent round it, a dark ring of nothing hugging the core (scene/WildLens.tsx): drawn after the scene, so only what lies behind the well moves |
  * | far off | while the core is under 3 pixels across, a pale point, never brighter than the brightest stars; past four reaches, the path ahead (the next twelfth of a lap) as a thin line fading to nothing, so a pilot can see which way it goes and lead it |
@@ -28,14 +28,21 @@ import { useTutorial } from '../store/useTutorial'
 import { drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
 import { silverUniforms } from './silverEnv'
 import { CORE_VERTEX, coreFragment, coreGeometry, surfaceAmount } from './wellCore'
-import { WELL_SURFACE, latticeOf } from './wellSurface'
+import { latticeOf } from './wellSurface'
+import { WELL_CRAGS, cragsOf } from './wellCrags'
 import { CRISP_LINE_BLEND } from './shardFaces'
 import { WellMirror, INSIDE_FRAGMENT, INSIDE_FROM, INSIDE_TO, INSIDE_VERTEX, NEAR_FROM, NEAR_TO, RING_AT, RING_GEOMETRY, RING_VERTEX, RING_WIDTH, RING_ALPHA } from './GravityWells'
 import { keepOutOfViews } from './portalRegistry'
 import { lensSlot, type LensSlot } from './wildLensRegistry'
 import { registerMirrorWell, type MirrorWell } from './wellMirror'
 
-const CORE_FRAGMENT = coreFragment(WELL_SURFACE)
+const CORE_FRAGMENT = coreFragment(WELL_CRAGS)
+
+/** What a core's cracks are seeded by: the well's own id (a nearer copy's original, so it looks the same), and a pair's second core apart from its first. */
+export function cragIdOf(well: WildWell, member: 0 | 1): string {
+  const id = /^near:(.*)@[^@]*$/.exec(well.id)?.[1] ?? well.id
+  return member === 1 ? `${id}/1` : id
+}
 
 /** Past this, drawing units, a well is drawn nearer along the same line at a smaller size (the camera's far plane is 6,000). */
 export const FAR_DRAW = 4000
@@ -133,11 +140,12 @@ function WildLook({ well, member, axes }: { well: WildWell; member: 0 | 1; axes:
   const point = useRef<Points>(null)
   const path = useRef<Line>(null)
   const rc = well.core
+  const cragId = cragIdOf(well, member)
   const coreMat = useMemo(() => new ShaderMaterial({
     vertexShader: CORE_VERTEX, fragmentShader: CORE_FRAGMENT,
-    uniforms: { uFade: { value: 0 }, uReflOn: { value: 0 }, uRefl: { value: null }, uReflD: { value: 1 }, uCentre: { value: new Vector3() }, uGib: { value: 1 }, uDetail: { value: 0 }, uLattice: { value: new Vector4().fromArray(latticeOf(rc)) }, ...silverUniforms() },
+    uniforms: { uFade: { value: 0 }, uReflOn: { value: 0 }, uRefl: { value: null }, uReflD: { value: 1 }, uCentre: { value: new Vector3() }, uGib: { value: 1 }, uDetail: { value: 0 }, uLattice: { value: new Vector4().fromArray(latticeOf(rc)) }, uCrag: { value: new Vector4().fromArray(cragsOf(cragId, rc)) }, ...silverUniforms() },
     transparent: false, depthWrite: true, toneMapped: false, fog: false, ...CRISP_LINE_BLEND,
-  }), [rc])
+  }), [rc, cragId])
   const half = RING_AT + RING_WIDTH * 4
   const ringMat = useMemo(() => new ShaderMaterial({
     vertexShader: RING_VERTEX, fragmentShader: RING_FRAGMENT,

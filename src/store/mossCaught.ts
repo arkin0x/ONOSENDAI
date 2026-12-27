@@ -26,8 +26,8 @@ import { shipDrive } from '../lib/ships/drive'
 import { useCyberspace } from './useCyberspace'
 import { headNow, offsetOf, terrainSession } from './useTerrain'
 import { fallState, setCornerHook, useWalk, walkDown } from './useWalk'
-import { fluidCarry, fluidState } from './walkFluid'
-import { setStepUpMax } from './walkStep'
+import { fluidCarry, fluidState, fluidWish } from './walkFluid'
+import { setLiftCap, setStepUpMax } from './walkStep'
 import { wellHold } from './wellHold'
 
 /** Mossweave has you: the down button reads CAUGHT, and a tap on it lets go. */
@@ -202,21 +202,49 @@ function onto(face: AxisDirection): void {
  * ... and i walk off the edge i dont stick to the mossweave"), but where it carries on in another material it is
  * ordinary ground: you walk on, and it lets go as it always has.
  */
-setCornerHook((from, to, g, floored) => {
+setCornerHook((from, to, g, floored, main) => {
   const s = terrainSession
-  if (!s || !st.caught || arriving !== null || !mossWallsOn() || fallState()) return 'go'
+  // Asked again before the frame after a turn has run (a lone block, a slow frame: the next edge is one gibson on): the
+  // face just taken has you already, and its edge is an edge all the same.
+  if (!s || !st.caught || !mossWallsOn() || fallState()) return 'go'
   const a = offsetOf(s, from), b = offsetOf(s, to)
   const block = (c: Cell): number => s.world.blockCs(c[0], c[1], c[2])
-  const step = cornerStep(a, b, g, floored, (c) => block(c) === MOSSWEAVE, (c) => solid(block(c)))
-  if (step !== 'roll') return home === null ? 'go' : step
-  // Over the edge the way you walked: that way is your new up.
-  const i = b[0] !== a[0] ? 0 : b[1] !== a[1] ? 1 : 2
-  const up: AxisDirection = { axis: AXES[i], dir: b[i] > a[i] ? 1 : -1 }
-  return () => {
-    onto(up)
-    // Over the edge you came one gibson the way that was down: off an upright top, that is down the side you are now on.
-    sank = home !== null && sameDir(g, { axis: home.axis, dir: home.dir > 0 ? -1 : 1 })
+  // More toward the edge than along it (the owner, 2026-12-26: "within 45° of the edge"), by what is pushed; coasting, never.
+  const toward = (axis: AxisName): boolean => {
+    const mine = Math.abs(fluidWish[axis])
+    return mine > 1e-9 && AXES.every((o) => o === axis || o === g.axis || mine >= Math.abs(fluidWish[o]) - 1e-9)
   }
+  const step = cornerStep(a, b, g, floored, (c) => block(c) === MOSSWEAVE, (c) => solid(block(c)), toward, main.axis)
+  // An edge met mostly along it holds you, whatever face you are on.
+  if (step === 'hold') return 'stop'
+  if (typeof step === 'string') return home === null ? 'go' : step
+  // Over the edge the way you walked: that way is your new up.
+  const up: AxisDirection = { axis: step.over.axis, dir: step.over.dir }
+  return {
+    along: up,
+    turn: () => {
+      onto(up)
+      // Over the edge you came one gibson the way that was down: off an upright top, that is down the side you are now on.
+      sank = home !== null && sameDir(g, { axis: home.axis, dir: home.dir > 0 ? -1 : 1 })
+    },
+  }
+})
+
+/**
+ * A Mossweave face two blocks high is a wall, not a stair (the owner, 2026-12-26: "for some reason i step up a 2 block
+ * high mossweave stack"): where the block in the way at your feet and the one over it are both Mossweave, a step is
+ * lifted one block at most, so the walk is held by the face and the face takes you as any Mossweave wall does. One
+ * block high it is a step, as ever. Only where Mossweave can take you: on foot under GRAVITY, walls on (`can`).
+ */
+let can = false
+setLiftCap((at, axis, dir, down) => {
+  const s = terrainSession
+  if (!s || !can || !mossWallsOn()) return null
+  const c = offsetOf(s, at)
+  c[AXES.indexOf(axis)] += dir
+  if (s.world.blockCs(c[0], c[1], c[2]) !== MOSSWEAVE) return null
+  c[AXES.indexOf(down.axis)] -= down.dir
+  return s.world.blockCs(c[0], c[1], c[2]) === MOSSWEAVE ? 1n : null
 })
 
 /** The view back to the up it had before a face took you. */
@@ -270,6 +298,7 @@ export function mossCaughtFrame(): void {
     const cs = useCyberspace.getState()
     const w = useWalk.getState()
     frame.able = cs.walking && cs.atHead() && w.gravity && !w.riding && !shipDrive.seated && !wellHold.active && terrainSession !== null
+    can = frame.able
     const f = frame.able ? fallState() : null
     frame.air = f !== null || (frame.able && w.falling)
     const fresh = f !== null && seen === null
@@ -388,6 +417,7 @@ export function resetMossCaught(): void {
   stoodOn = null
   wallHeight = null
   sank = false
+  can = false
   peak = 0
   low = 0
   came = null

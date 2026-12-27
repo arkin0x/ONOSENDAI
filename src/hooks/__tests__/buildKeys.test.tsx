@@ -317,13 +317,19 @@ describe('G, V and Tab in VIEW', () => {
     }
   })
 
-  it('V and Tab in a free VIEW are RECALL, the cursor off your avatar or on it: behind you, GO going on (owner, 2026-12-21); again, first person', () => {
+  it('V and Tab in a free VIEW are RECALL: the cursor off your avatar, home first and VIEW stays (owner, 2026-12-27); on it, behind you, GO going on (owner, 2026-12-21); again, first person', () => {
     for (const code of ['KeyV', 'Tab']) for (const off of [true, false]) {
       if (S().walking) useWalk.getState().exit()
       S().clearFocus()
       S().viewHere()
       useViewToggle.setState({ fromMain: true })
-      if (off) away()
+      if (off) {
+        away()
+        press(code)
+        expect(S().viewing(), `${code}, the cursor off you`).toBe(true)
+        expect(following(), `${code}, the cursor off you`).toBe(false)
+        expect(S().cursor).toEqual(S().position)
+      }
       press(code)
       expect(S().viewing(), code).toBe(false)
       expect(following(), code).toBe(true)

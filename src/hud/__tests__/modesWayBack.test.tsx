@@ -255,9 +255,15 @@ describe('MAIN\'s VIEW button (owner, 2026-12-03: the decluttered layout; store/
     openFreeView()
     expect(currentPadMode()).toBe('view')
     expect(bar()).toBe('')
-    // RECALL brings the camera back behind you, the cursor on you.
+    // RECALL with the cursor off you brings it home, still in VIEW (owner, 2026-12-27); again, the camera goes back
+    // behind you.
     S().moveCursor({ axis: 'x', dir: 1 })
     expect(samePosition(S().cursor, S().position)).toBe(false)
+    recall()
+    expect(following()).toBe(false)
+    expect(currentPadMode()).toBe('view')
+    expect(bar()).toBe('')
+    expect(samePosition(S().cursor, S().position)).toBe(true)
     recall()
     expect(following()).toBe(true)
     expect(bar()).toBe('')

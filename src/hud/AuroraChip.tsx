@@ -7,8 +7,13 @@
  *   - for someone else's: a switch (off sets their wells aside for this session) and a mute mark (MUTE their wells
  *     in this room, private; BLOCK them);
  *   - for yours: each well's strength (0.5x, 1x, 2x) and PICK UP.
- * While a well pulls you a red triangle pulses slowly on the chip, and in the list beside each well that does (owner,
- * 2026-12-20; store/wellPull.ts). Its place is kept, so nothing moves as it comes and goes.
+ * While a well pulls you, landed or not, a red triangle pulses slowly on the chip, and in the list beside each well that
+ * does (owner, 2026-12-20 and 2026-12-27; store/wellPull.ts). The chip grows to hold it: the row's last chip, so nothing
+ * else moves. In the list its place is kept, so nothing moves as it comes and goes.
+ *
+ * The list (owner, 2026-12-27: "please improve"): each row its name line, then a line per well with its facts, then its
+ * actions, every one a bordered chamfered button; on a phone on its side the actions end the facts' line. Every well's
+ * triangle in one place: under the row's mark, at the start of its facts line.
  *
  * Wild wells show on the chip too, while one's pull reaches you (owner, 2026-12-26; store/wildWatch.ts useWildHere):
  * counted with the wells, a row each after them, read only (nobody owns one and nothing changes one: owner, "obviously
@@ -178,14 +183,14 @@ function AuroraRow({ a, me, lookupId, onColor }: { a: RoomAurora; me: string; lo
       <span className="auroralist__swatch chamfer-clip" aria-hidden />
       {mine ? (
         <span className="auroralist__acts">
-          <button type="button" className="auroralist__act" onClick={onColor} aria-label="Change the colour" title="Colour"><Palette size={14} strokeWidth={2.25} aria-hidden /></button>
-          <button type="button" className="auroralist__act" onClick={() => void pickUpAurora(lookupId)} aria-label="Pick it up" title="Pick up"><ArrowDownToLine size={14} strokeWidth={2.25} aria-hidden /></button>
+          <button type="button" className="auroralist__act chamfered" onClick={onColor} aria-label="Change the colour" title="Colour"><Palette size={14} strokeWidth={2.25} aria-hidden /></button>
+          <button type="button" className="auroralist__act chamfered" onClick={() => void pickUpAurora(lookupId)} aria-label="Pick it up" title="Pick up"><ArrowDownToLine size={14} strokeWidth={2.25} aria-hidden /></button>
         </span>
       ) : muted ? (
         <span className="auroralist__acts">
           <button
             type="button"
-            className="auroralist__act auroralist__act--word"
+            className="auroralist__act auroralist__act--word chamfered"
             disabled={busy}
             onClick={() => void act(async () => result(useMutes.getState().muted.pubkeys.has(a.owner) ? await useMutes.getState().unblock(a.owner) : await useMutes.getState().unmuteAurora(a.owner, lookupId)))}
             title="Remove it from your mute list"
@@ -196,7 +201,7 @@ function AuroraRow({ a, me, lookupId, onColor }: { a: RoomAurora; me: string; lo
       ) : (
         <span className="auroralist__acts">
           <Switch className="auroralist__switch" checked={!off} onCheckedChange={() => toggleAurora(a.owner)} aria-label={off ? `Show ${name}'s Aurora` : `Hide ${name}'s Aurora for now`} />
-          <button type="button" className={`auroralist__act${asking ? ' is-on' : ''}`} onClick={() => setAsking(!asking)} aria-expanded={asking} aria-label={`Mute ${name}'s Aurora`} title="Mute"><EyeOff size={14} strokeWidth={2.25} aria-hidden /></button>
+          <button type="button" className={`auroralist__act chamfered${asking ? ' is-on' : ''}`} onClick={() => setAsking(!asking)} aria-expanded={asking} aria-label={`Mute ${name}'s Aurora`} title="Mute"><EyeOff size={14} strokeWidth={2.25} aria-hidden /></button>
         </span>
       )}
       {asking && !mine && !muted && (
@@ -217,14 +222,23 @@ function AuroraRow({ a, me, lookupId, onColor }: { a: RoomAurora; me: string; lo
 /** How a strength reads: 0.5X, 1X, 2X. */
 const strengthWord = (s: Strength): string => `${s}X`
 
-/** The mark beside a well in the list while it pulls you. Its place is there always. */
-function PullMark({ w }: { w: Well }): JSX.Element {
-  const pulls = useWellPull((s) => s.warned.has(wellKey(w)))
+/** A well's pull as a fact, after its cores. */
+function PullShown({ s }: { s: Strength | number }): JSX.Element {
+  return <span className="welllist__strength-shown">{`${s}X`}</span>
+}
+
+/** The place of the mark beside a well in the list, and the mark while it pulls you. The place is there always. */
+function PullPlace({ pulls, size }: { pulls: boolean; size: number }): JSX.Element {
   return (
     <span className="welllist__pull" role={pulls ? 'img' : undefined} aria-label={pulls ? 'Pulling you' : undefined} title={pulls ? 'Pulling you' : undefined}>
-      {pulls && <TriangleAlert className="pullmark" size={18} strokeWidth={2} aria-hidden />}
+      {pulls && <TriangleAlert className="pullmark" size={size} strokeWidth={2} aria-hidden />}
     </span>
   )
+}
+
+/** A placed well's mark. */
+function PullMark({ w }: { w: Well }): JSX.Element {
+  return <PullPlace pulls={useWellPull((s) => s.warned.has(wellKey(w)))} size={18} />
 }
 
 /** One of your wells: its cores, its strength (a choice of three), and PICK UP. */
@@ -234,6 +248,7 @@ function OwnWell({ w, lookupId }: { w: Well; lookupId: string }): JSX.Element {
     <span className="welllist__well">
       <PullMark w={w} />
       <span className="welllist__size">{w.cores === 1 ? '1 CORE' : `${w.cores} CORES`}</span>
+      <span className="welllist__wellacts">
       <span className="welllist__strengths" role="radiogroup" aria-label="Strength">
         {(['0.5', '1', '2'] as const).map((s) => (
           <button
@@ -246,7 +261,8 @@ function OwnWell({ w, lookupId }: { w: Well; lookupId: string }): JSX.Element {
           >{strengthWord(s)}</button>
         ))}
       </span>
-      <button type="button" className="auroralist__act" onClick={() => void pickUpWell(lookupId, w.id)} aria-label="Pick it up" title="Pick up"><ArrowDownToLine size={14} strokeWidth={2.25} aria-hidden /></button>
+      <button type="button" className="auroralist__choice welllist__pickup chamfered" onClick={() => void pickUpWell(lookupId, w.id)} aria-label="Pick it up" title="Pick up"><ArrowDownToLine size={13} strokeWidth={2.25} aria-hidden />PICK UP</button>
+      </span>
       {refusal && <span className="auroralist__refusal" role="status">{refusal}</span>}
     </span>
   )
@@ -276,7 +292,7 @@ function WellRow({ o, me, lookupId }: { o: OwnerWells; me: string; lookupId: str
       {mine ? null : (
         <span className="auroralist__acts">
           <Switch className="auroralist__switch" checked={!off} onCheckedChange={() => toggleWells(o.owner)} aria-label={off ? `Feel ${name}'s wells` : `Set ${name}'s wells aside for now`} />
-          <button type="button" className={`auroralist__act${asking ? ' is-on' : ''}`} onClick={() => setAsking(!asking)} aria-expanded={asking} aria-label={`Mute ${name}'s wells`} title="Mute"><EyeOff size={14} strokeWidth={2.25} aria-hidden /></button>
+          <button type="button" className={`auroralist__act chamfered${asking ? ' is-on' : ''}`} onClick={() => setAsking(!asking)} aria-expanded={asking} aria-label={`Mute ${name}'s wells`} title="Mute"><EyeOff size={14} strokeWidth={2.25} aria-hidden /></button>
         </span>
       )}
       <span className="welllist__wells">
@@ -284,7 +300,7 @@ function WellRow({ o, me, lookupId }: { o: OwnerWells; me: string; lookupId: str
           <span key={w.id} className="welllist__well">
             <PullMark w={w} />
             <span className="welllist__size">{w.cores === 1 ? '1 CORE' : `${w.cores} CORES`}</span>
-            <span className="welllist__strength-shown">{strengthWord(w.strength)}</span>
+            <PullShown s={w.strength} />
           </span>
         )))}
       </span>
@@ -319,7 +335,7 @@ function MutedWellRow({ owner, lookupId }: { owner: string; lookupId: string }):
       <ProfileTap pubkey={owner} title={name}><ProfilePic pubkey={owner} size={20} /></ProfileTap>
       <span className="presence__name auroralist__name">{name}</span>
       <span className="auroralist__acts">
-        <button type="button" className="auroralist__act auroralist__act--word" disabled={busy} onClick={() => void unmute()} title="Remove their wells from your mute list">
+        <button type="button" className="auroralist__act auroralist__act--word chamfered" disabled={busy} onClick={() => void unmute()} title="Remove their wells from your mute list">
           <Undo2 size={13} strokeWidth={2.25} aria-hidden />{busy ? 'SIGNING…' : 'UNMUTE'}
         </button>
       </span>
@@ -345,33 +361,35 @@ function WildWellRow({ w, details, onDetails, inline }: { w: WildWell; details: 
     <li className="presence__row auroralist__row welllist__row welllist__row--wild">
       <span className="welllist__wild-mark" aria-hidden><CircleLetterG size={20} strokeWidth={2} /></span>
       <span className="presence__name auroralist__name">{`${wildSizeWords(w).toUpperCase()} WILD WELL`}</span>
-      {/* Bordered, as every choice in the panel is (owner, 2026-12-27: "I hate buttons without borders"). */}
-      <span className="auroralist__acts">
-        <button
-          type="button"
-          className={`auroralist__choice welllist__wildact chamfered${details ? ' is-on' : ''}`}
-          aria-expanded={details}
-          disabled={!can}
-          onClick={onDetails}
-        ><Info size={13} strokeWidth={2.25} aria-hidden />DETAILS</button>
-        <button
-          type="button"
-          className={`auroralist__choice welllist__wildact chamfered${watched ? ' is-on' : ''}`}
-          aria-pressed={watched}
-          disabled={!can}
-          onClick={() => void setWildWatch(w.id, !watched)}
-        ><Binoculars size={13} strokeWidth={2.25} aria-hidden />{watched ? 'UNWATCH' : 'WATCH'}</button>
-      </span>
+      {/* Its facts on one line (a pair's two wells are alike), then its actions: at the line's end where there is room, a
+          line of their own where not. Bordered, as every choice in the panel is (owner, 2026-12-27: "I hate buttons
+          without borders"). */}
       <span className="welllist__wells">
-        {keys.map((k, i) => (
-          <span key={k} className="welllist__well">
-            <span className="welllist__pull" role={pulls[i] ? 'img' : undefined} aria-label={pulls[i] ? 'Pulling you' : undefined} title={pulls[i] ? 'Pulling you' : undefined}>
-              {pulls[i] && <TriangleAlert className="pullmark" size={18} strokeWidth={2} aria-hidden />}
-            </span>
-            <span className="welllist__size">{cores}</span>
-            <span className="welllist__strength-shown">{`${w.strength}X`}</span>
+        <span className="welllist__well">
+          {/* Each of its wells' "Pulling you" place where a placed well's is, at the start of its facts line under the
+              mark; a pair's two stacked there, in order. */}
+          {keys.length === 1 ? <PullPlace pulls={pulls[0]} size={18} /> : (
+            <span className="welllist__pulls">{keys.map((k, i) => <PullPlace key={k} pulls={pulls[i]} size={14} />)}</span>
+          )}
+          <span className="welllist__size">{cores}</span>
+          <PullShown s={w.strength} />
+          <span className="auroralist__acts welllist__wildacts">
+            <button
+              type="button"
+              className={`auroralist__choice welllist__wildact chamfered${details ? ' is-on' : ''}`}
+              aria-expanded={details}
+              disabled={!can}
+              onClick={onDetails}
+            ><Info size={13} strokeWidth={2.25} aria-hidden />DETAILS</button>
+            <button
+              type="button"
+              className={`auroralist__choice welllist__wildact chamfered${watched ? ' is-on' : ''}`}
+              aria-pressed={watched}
+              disabled={!can}
+              onClick={() => void setWildWatch(w.id, !watched)}
+            ><Binoculars size={13} strokeWidth={2.25} aria-hidden />{watched ? 'UNWATCH' : 'WATCH'}</button>
           </span>
-        ))}
+        </span>
       </span>
       {details && can && inline && <WildDetails id={w.id} />}
     </li>
@@ -389,6 +407,30 @@ function WildDetails({ id, card = false }: { id: string; card?: boolean }): JSX.
   useEffect(() => { if (!card) showDetails(at.current) }, [card])
   if (card) return <div className="hudplate chamfered welllist__card" role="region" aria-label="Wild well details"><WellDetails id={id} mark={mark} now={now} artPx={CARD_ART_PX} /></div>
   return <span ref={at} className="welllist__details"><WellDetails id={id} mark={mark} now={now} /></span>
+}
+
+/**
+ * A list that snaps to its rows' starts (a phone on its side) ends with room enough under its last row for that row to
+ * rise to the top, while the list scrolls at all: every stop is a row's start, never a row cut at the top. Kept up as
+ * the list or its rows change; nothing under it while it does not scroll, or off.
+ */
+export function whole(el: HTMLUListElement | null, on: boolean): (() => void) | undefined {
+  if (!el || typeof el.getBoundingClientRect !== 'function') return
+  const fit = (): void => {
+    const last = el.lastElementChild as HTMLElement | null
+    const pad = parseFloat(el.style.paddingBottom) || 0
+    const content = el.scrollHeight - pad
+    const want = on && last && content > el.clientHeight + 1 ? Math.max(0, el.clientHeight - last.offsetHeight) : 0
+    if (Math.abs(want - pad) > 0.5) el.style.paddingBottom = want ? `${want}px` : ''
+  }
+  fit()
+  if (!on) return
+  const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(fit)
+  ro?.observe(el)
+  for (const c of el.children) ro?.observe(c)
+  const mo = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => { for (const c of el.children) ro?.observe(c); fit() })
+  mo?.observe(el, { childList: true })
+  return () => { ro?.disconnect(); mo?.disconnect(); el.style.paddingBottom = '' }
 }
 
 /** The details card's picture on a phone on its side, CSS px: smaller than a row's, so the card ends above the reticle. */
@@ -440,7 +482,7 @@ function MutedRow({ owner, lookupId }: { owner: string; lookupId: string }): JSX
       <ProfileTap pubkey={owner} title={name}><ProfilePic pubkey={owner} size={20} /></ProfileTap>
       <span className="presence__name auroralist__name">{name}</span>
       <span className="auroralist__acts">
-        <button type="button" className="auroralist__act auroralist__act--word" disabled={busy} onClick={() => void unmute()} title="Remove it from your mute list">
+        <button type="button" className="auroralist__act auroralist__act--word chamfered" disabled={busy} onClick={() => void unmute()} title="Remove it from your mute list">
           <Undo2 size={13} strokeWidth={2.25} aria-hidden />{busy ? 'SIGNING…' : 'UNMUTE'}
         </button>
       </span>
@@ -465,7 +507,7 @@ export function AuroraChip(): JSX.Element | null {
   useGravityWells((s) => s.version)
   // The wells that reach you now, by the walk itself: what the chip counts, and its warning while there is one.
   // A well just changed or picked up still pulls while it eases out: the triangle says so, the number counts only wells listed.
-  // On a core you have arrived: the well still counts, and the triangle is out (wellPull.ts).
+  // Landed or not, the triangle is on while any well pulls you (wellPull.ts), and the chip grows to hold it.
   const pulls = useWellPull((s) => s.wells)
   const pulled = useWellPull((s) => s.warned.size > 0)
   const wild = useWildHere((s) => s.wells)
@@ -479,6 +521,9 @@ export function AuroraChip(): JSX.Element | null {
   const sideways = useSideways()
   useEffect(() => { if (!open) setDetailsOf(null) }, [open])
   const wrap = useRef<HTMLDivElement>(null)
+  const list = useRef<HTMLUListElement>(null)
+  // On a phone on its side the list scrolls a whole row at a time: room under the last row lets it rise to the top too.
+  useLayoutEffect(() => whole(list.current, open && sideways), [open, sideways, picking])
   const lookupId = room?.lookupId ?? ''
   const active = standing.filter((a) => a.owner === me || !auroraMuted(a.owner, lookupId, muted))
   const listed = [...standing].sort((a, b) => (a.owner === me ? -1 : b.owner === me ? 1 : a.placed - b.placed || (a.owner < b.owner ? -1 : 1)))
@@ -505,7 +550,13 @@ export function AuroraChip(): JSX.Element | null {
     const el = wrap.current
     const row = el?.parentElement
     if (!el || !row) return
-    const check = (): void => { el.style.display = flareChipFits(el) ? '' : 'none' }
+    // Measured as if pulled (the triangle's room in it), so the chip never goes from the row just as a well starts to pull.
+    const check = (): void => {
+      el.classList.add('statchip-wrap--measure')
+      const fits = flareChipFits(el)
+      el.classList.remove('statchip-wrap--measure')
+      el.style.display = fits ? '' : 'none'
+    }
     check()
     if (typeof ResizeObserver === 'undefined') return
     const ro = new ResizeObserver(check)
@@ -513,7 +564,7 @@ export function AuroraChip(): JSX.Element | null {
     const mo = typeof MutationObserver === 'undefined' ? null : new MutationObserver(check)
     mo?.observe(row, { childList: true })
     return () => { ro.disconnect(); mo?.disconnect() }
-  }, [shown, active.length, wellCount])
+  }, [shown, active.length, wellCount > 0 || pulled])
   if (!shown) return null
   const lead = active.find((a) => a.owner === seen) ?? active[0] ?? null
   const things = active.length + wellCount
@@ -544,8 +595,8 @@ export function AuroraChip(): JSX.Element | null {
         {active.length > 0 && <span className={`aurora-mark${glowing ? '' : ' is-still'}`}><Sparkles size={14} strokeWidth={2.25} aria-hidden /></span>}
         {wellCount > 0 && <span className={`aurora-mark well-mark${wellsOn > 0 ? '' : ' is-still'}`}><CircleLetterG size={14} strokeWidth={2.25} aria-hidden /></span>}
         {/* Its room is kept while there could be a number: one coming as you walk never moves the row. */}
-        {things > 1 && <span className={`statchip__plus${pulled ? ' statchip__plus--under' : ''}`} style={more > 0 ? undefined : { visibility: 'hidden' }}>+{Math.max(1, more)}</span>}
-        {pulled && <TriangleAlert className="pullmark statchip__pull" size={18} strokeWidth={2} aria-hidden />}
+        {things > 1 && <span className="statchip__plus" style={more > 0 ? undefined : { visibility: 'hidden' }}>+{Math.max(1, more)}</span>}
+        {(wellCount > 0 || pulled) && <span className={`statchip__pullslot${pulled ? ' is-on' : ''}`}>{pulled && <TriangleAlert className="pullmark statchip__pull" size={18} strokeWidth={2} aria-hidden />}</span>}
       </button>
       {open && (
         <div className="hyperbar presence is-open hudplate hudpanel chamfered auroralist">
@@ -556,7 +607,7 @@ export function AuroraChip(): JSX.Element | null {
           {picking && own ? (
             <AuroraPicker from={own.fields.color || lastColor(me)} onDone={() => setPicking(false)} />
           ) : (
-            <ul className="presence__list auroralist__list">
+            <ul ref={list} className="presence__list auroralist__list">
               {listed.map((a) => <AuroraRow key={a.owner} a={a} me={me} lookupId={lookupId} onColor={() => setPicking(true)} />)}
               {mutedHere.filter((o) => !standing.some((a) => a.owner === o)).map((o) => <MutedRow key={o} owner={o} lookupId={lookupId} />)}
               {wellsListed.map((o) => <WellRow key={`well:${o.owner}`} o={o} me={me} lookupId={wellRoom} />)}

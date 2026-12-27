@@ -43,7 +43,7 @@ vi.mock('../../lib/relay', () => ({
 import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { mount, textOf, type Host } from '../../test/elementRoot'
-import { AuroraChip } from '../AuroraChip'
+import { AuroraChip, whole } from '../AuroraChip'
 import { setStatusPanel } from '../statusPanels'
 import { CodexWells } from '../../terrain/BagCodexWells'
 import { useWellPull } from '../../store/wellPull'
@@ -109,6 +109,9 @@ afterEach(() => {
 })
 
 const classed = (m: { all: () => Host[] }, cls: string): Host[] => m.all().filter((h) => String(h.props.className ?? '').split(' ').includes(cls))
+/** The same, inside one host. */
+const under = (h: Host): Host[] => [h, ...h.children.flatMap((c) => (typeof c === 'string' ? [] : under(c)))]
+const classedIn = (h: Host, cls: string): Host[] => classed({ all: () => under(h) }, cls)
 
 describe('the room chip near a wild well', () => {
   it('shows while its pull reaches you, counts it, and warns while it pulls', async () => {
@@ -215,7 +218,24 @@ describe('DETAILS beside a wild well: the codex row\'s details, watched or not',
   })
 })
 
-describe('a phone on its side: each well\'s "Pulling you" on the name line', () => {
+describe('each wild well\'s "Pulling you": under its mark, at the start of its facts line, where a placed well\'s is', () => {
+  it('a wild well that pulls you: its triangle in its facts line; not pulling, its place kept and empty', async () => {
+    beside()
+    const m = await mount(createElement(AuroraChip))
+    setStatusPanel('auroras', true); await settle()
+    const line = (): Host => classedIn(classed(m, 'welllist__row--wild')[0], 'welllist__well')[0]
+    const place = (): Host => classedIn(line(), 'welllist__pull')[0]
+    expect(place()).toBeDefined()
+    expect([place().props['aria-label'] ?? null, place().children.length]).toEqual([null, 0])
+    const k = wildKey(well, 0)
+    useWellPull.setState({ wells: new Set([k]), warned: new Set([k]) }); await settle()
+    expect(place().props['aria-label']).toBe('Pulling you')
+    expect(under(line()).filter((h) => String(h.props.className ?? '').includes('pullmark'))).toHaveLength(1)
+    // First in its line, before its cores.
+    expect((line().children.find((c) => typeof c !== 'string') as Host).props.className).toBe('welllist__pull')
+    await m.unmount()
+  })
+
   it('a pair says which of its wells pulls: one triangle place each, in order, on the row', async () => {
     let pair: WildWell | null = null
     const n = BigInt(TIERS[0].n)
@@ -234,19 +254,55 @@ describe('a phone on its side: each well\'s "Pulling you" on the name line', () 
     const places = classed(m, 'welllist__pull')
     expect(row).toBeDefined()
     expect(places).toHaveLength(2)
+    // Stacked together in the one place under the mark.
+    expect(classedIn(classedIn(row, 'welllist__pulls')[0], 'welllist__pull')).toHaveLength(2)
     expect(places.map((p) => p.props['aria-label'] ?? null)).toEqual([null, 'Pulling you'])
     await m.unmount()
   })
 
-  it('there the stylesheet hides only the cores and the pull, never the triangles, and keeps the name whole', () => {
+  it('there the stylesheet hides nothing: the cores, the pull and the triangles shown, the actions ending the facts\' line, the name whole', () => {
     const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')
     const at = css.indexOf('.auroralist:has(.welllist__row--wild) { --hudpanel-bottom')
     expect(at).toBeGreaterThan(0)
     const block = css.slice(css.lastIndexOf('@media (orientation: landscape) and (max-height: 520px)', at), css.indexOf('\n}\n', at))
-    expect(block).toMatch(/\.welllist__row--wild :is\(\.welllist__size, \.welllist__strength-shown\) \{ display: none; \}/)
+    expect(block).toMatch(/\.welllist__well :is\(\.welllist__wellacts, \.welllist__wildacts\) \{ flex: 0 0 auto; display: flex; margin-left: auto;/)
+    expect(block).not.toMatch(/display: none/)
     expect(block).not.toMatch(/\.welllist__wells \{[^}]*display: none/)
     expect(block).not.toMatch(/\.welllist__pull \{[^}]*display: none/)
     expect(block).not.toMatch(/\.auroralist__name \{[^}]*(ellipsis|display: none)/)
+  })
+})
+
+describe('a phone on its side: the list scrolls in whole rows', () => {
+  it('room under the last row for it to rise to the top, only while the list scrolls, none when off', () => {
+    const el = { getBoundingClientRect: () => ({}), lastElementChild: { offsetHeight: 55 }, style: { paddingBottom: '' }, scrollHeight: 116, clientHeight: 61, children: [] }
+    const off = whole(el as unknown as HTMLUListElement, true)
+    expect(el.style.paddingBottom).toBe('6px')
+    // Already padded: worked out from the rows alone, so it holds.
+    el.scrollHeight = 122
+    whole(el as unknown as HTMLUListElement, true)
+    expect(el.style.paddingBottom).toBe('6px')
+    off?.()
+    expect(el.style.paddingBottom).toBe('')
+    // Not scrolling (it all fits): nothing under it.
+    el.scrollHeight = 55
+    whole(el as unknown as HTMLUListElement, true)
+    expect(el.style.paddingBottom).toBe('')
+    // Off (upright, or a desktop): nothing.
+    el.scrollHeight = 116
+    whole(el as unknown as HTMLUListElement, false)
+    expect(el.style.paddingBottom).toBe('')
+    // Padded, then the list shrinks to fit (a row gone): worked out from its rows, not its padding, so the room goes.
+    whole(el as unknown as HTMLUListElement, true)
+    expect(el.style.paddingBottom).toBe('6px')
+    el.scrollHeight = 55 + 6
+    whole(el as unknown as HTMLUListElement, true)
+    expect(el.style.paddingBottom).toBe('')
+  })
+
+  it('only on a phone on its side: the panel asks for it while open there, and an upright list gets none', () => {
+    const chip = readFileSync(new URL('../AuroraChip.tsx', import.meta.url), 'utf8')
+    expect(chip).toContain('useLayoutEffect(() => whole(list.current, open && sideways), [open, sideways, picking])')
   })
 })
 

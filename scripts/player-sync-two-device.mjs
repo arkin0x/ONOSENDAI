@@ -131,6 +131,16 @@ async function device(name, viewport) {
     await sleep(600)
     return text
   }
+  /** SAVED on its PLACES tab, pictured. */
+  d.saved = async (file) => {
+    await d.page.evaluate(async () => (await import('/src/terrain/savedChunksUi.ts')).openSaved('places'))
+    await sleep(1500)
+    await d.page.screenshot({ path: `${out}/${file}.png` })
+    const text = await d.page.evaluate(() => document.querySelector('.saved-modal')?.textContent?.slice(0, 400) ?? '')
+    await d.page.evaluate(async () => (await import('/src/terrain/savedChunksUi.ts')).closeSavedChunks())
+    await sleep(600)
+    return text
+  }
   d.badges = async (file, view = 'badges') => {
     await d.page.evaluate(async () => (await import('/src/store/padMode.ts')).enterTerrainMode())
     await sleep(2000)
@@ -278,13 +288,13 @@ const listed = await until(async () => {
   return l.places.length === 2 && l.places.some((x) => x.endsWith('|Base camp')) && p.targets.includes(OTHER) && p.respawns === 3 && l.respawns === 3 && l.tutorial === 'finished'
 }, 150_000, 5000)
 ok('places and targets: starred and renamed on the phone, tracked on the laptop, respawns added up, the tutorial\'s end on both', listed !== null, `phone ${JSON.stringify(await phone.state())} laptop ${JSON.stringify(await laptop.state())}`)
-await laptop.page.screenshot({ path: `${out}/05-laptop-starred-and-targets.png` })
+console.log('laptop SAVED PLACES:', await laptop.saved('05-laptop-saved-places'))
 await place(laptop, 2002, 'remove')
 await sleep(25_000)
 await phone.tabBack()
 const unstarred = await until(async () => { await phone.tabBack(); const p = await phone.state(); return p.places.length === 1 && p.places[0].endsWith('|Base camp') }, 120_000, 5000)
 ok('a place taken off on the laptop goes from the phone', unstarred !== null, JSON.stringify((await phone.state()).places))
-await phone.page.screenshot({ path: `${out}/05-phone-after-unstar.png` })
+console.log('phone SAVED PLACES after unstar:', await phone.saved('05-phone-saved-places-after-unstar'))
 
 // ---- prompts and privacy ----
 ok('prompts: record signatures stay few', signedBy.phone + signedBy.laptop <= 20, `phone ${signedBy.phone}, laptop ${signedBy.laptop}`)

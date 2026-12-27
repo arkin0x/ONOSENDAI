@@ -16384,6 +16384,16 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   cursor: pointer;
 }
 .terrain-slot.is-on { --terrain-line: var(--terrain); filter: drop-shadow(0 0 6px rgba(124, 255, 196, 0.6)); }
+/* The Hammer's slot, from its find until it is first picked (store/hammerGlow.ts): a calm cyan halo in the slot's own
+   cut shape, breathing slowly. Nothing moves or grows; picked once, it never comes back. */
+.terrain-slot.is-new { --terrain-line: rgba(0, 229, 255, 0.85); animation: hammer-new 2.4s ease-in-out infinite; }
+@keyframes hammer-new {
+  0%, 100% { filter: drop-shadow(0 0 2px rgba(0, 229, 255, 0.35)); }
+  50% { filter: drop-shadow(0 0 7px rgba(0, 229, 255, 0.85)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .terrain-slot.is-new { animation: none; filter: drop-shadow(0 0 5px rgba(0, 229, 255, 0.7)); }
+}
 .terrain-slot.is-out .terrain-swatch { opacity: 0.3; }
 .terrain-slot__num {
   position: absolute;
@@ -20680,6 +20690,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .terrain-tools__slot--smash { position: relative; }
 .terrain-tools__slot--smash > .terrain-act--smash { transition: opacity 150ms ease-out; }
 .terrain-tools__slot--smash.is-developing > .terrain-act--smash { opacity: 0; pointer-events: none; }
+/* SMASH with neither the Hammer, the Compiler nor the pod in hand (owner, 2026-12-26): not shown, its place kept. */
+.terrain-act--smash.is-away { visibility: hidden; pointer-events: none; }
 .terrain-act--develop {
   position: absolute;
   inset: 0;
@@ -24385,3 +24397,6 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 /* Your own skull's line on the broken chain notice, its VIEW on a row of its own under it, as SHOW THE ROW is. */
 .skullline__axes > span { white-space: nowrap; }
 .skullline__view { display: inline-flex; align-items: center; gap: 5px; }
+/* The Hammer's slot, whichever slot it is in: a worn yellow line, its head drawn in it as the Compiler's is. */
+.terrain-slot--hammer { --terrain-line: rgba(226, 186, 64, 0.7); color: #e8c25a; }
+.terrain-slot--hammer.is-on { --terrain-line: #e8c25a; }

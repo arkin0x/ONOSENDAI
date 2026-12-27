@@ -21,6 +21,9 @@ if (typeof localStorage === 'undefined') {
   }
 }
 
+// Taking a placed block is the subject elsewhere (store/__tests__/hammerTake.test.ts): here every block is taken as
+// ground is, as before the Hammer (owner, 2026-12-26).
+vi.mock('../../lib/hammer/hammerRules', async (orig) => ({ ...(await orig<typeof import('../../lib/hammer/hammerRules')>()), takeRule: () => 'take' }))
 vi.mock('../../lib/relay', () => ({
   publishMany: vi.fn(async () => ({ ok: true })),
   query: vi.fn(async () => []),

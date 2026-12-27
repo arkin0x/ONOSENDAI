@@ -78,12 +78,30 @@ export const RARE_FILES = {
 } as const satisfies Record<typeof RARE_TIERS[number]['sound'], readonly string[]>
 
 export type RareSound = keyof typeof RARE_FILES
-export type SfxFileSound = keyof typeof SFX_FILES | RareSound
-export type SfxFile = typeof SFX_FILES[keyof typeof SFX_FILES][number] | typeof RARE_FILES[RareSound][number]
+
+/**
+ * The striking tools' clangs (public/audio/tools; owner, 2026-12-26: "clang on each hit ... the Compiler's clang is
+ * deeper"): one on each quick hit that loosens a placed block, four variants each, never the same twice running. Cut
+ * from one CC0 anvil recording (public/audio/tools/CREDITS.md); the Compiler's has a synthesised body under it.
+ * Fetched the first time a striking tool is in hand (preloadSfxFiles 'tools').
+ */
+export const TOOL_FILES = {
+  /** HAMMER_CLANG: the Hammer's hit. */
+  hammerClang: ['hammer-1', 'hammer-2', 'hammer-3', 'hammer-4'],
+  /** COMPILER_CLANG: the Compiler's hit, deeper. */
+  compilerClang: ['compiler-1', 'compiler-2', 'compiler-3', 'compiler-4'],
+} as const
+export type ToolSound = keyof typeof TOOL_FILES
+/** The hook names the clangs go by: HAMMER_CLANG and COMPILER_CLANG. */
+export const HAMMER_CLANG: ToolSound = 'hammerClang'
+export const COMPILER_CLANG: ToolSound = 'compilerClang'
+
+export type SfxFileSound = keyof typeof SFX_FILES | RareSound | ToolSound
+export type SfxFile = typeof SFX_FILES[keyof typeof SFX_FILES][number] | typeof RARE_FILES[RareSound][number] | typeof TOOL_FILES[ToolSound][number]
 export type SfxFileBuffers = Partial<Record<SfxFile, AudioBuffer>>
 
 /** Every sound's variants. */
-const FILES_OF: Readonly<Record<SfxFileSound, readonly SfxFile[]>> = { ...SFX_FILES, ...RARE_FILES }
+const FILES_OF: Readonly<Record<SfxFileSound, readonly SfxFile[]>> = { ...SFX_FILES, ...RARE_FILES, ...TOOL_FILES }
 
 const RARE_BY_ID: ReadonlyMap<number, RareSound> = new Map(RARE_TIERS.map((t) => [t.id, t.sound]))
 
@@ -110,6 +128,8 @@ export const SFX_FILE_LEVEL: Record<SfxFileSound, number> = {
   mine: 0.2, place: 0.18, step: 0.07,
   // The rare tiers open as loud as the mine clink and ring on under it: they grow by richness and length, never volume.
   glowcore: 0.18, voidpearl: 0.18, auroric: 0.17, chronite: 0.18, gibsonite: 0.18, singularity: 0.18, relic: 0.17, genesis: 0.18,
+  // The clangs: their files peak near -3 dBFS and ring on, so they sit a little over the mine clink they come with.
+  hammerClang: 0.3, compilerClang: 0.28,
 }
 
 /**
@@ -120,6 +140,7 @@ export const SFX_FILE_LEVEL: Record<SfxFileSound, number> = {
 export const SFX_FILE_PITCH: Record<SfxFileSound, number> = {
   mine: 0.08, place: 0.06, step: 0.08,
   glowcore: 0.04, voidpearl: 0.04, auroric: 0.03, chronite: 0.03, gibsonite: 0.02, singularity: 0.02, relic: 0.02, genesis: 0.02,
+  hammerClang: 0.03, compilerClang: 0.02,
 }
 
 /** How far each play's level may wander from SFX_FILE_LEVEL, either way, as a share of it. */
@@ -136,7 +157,7 @@ const RETRY_MAX_MS = 10 * 60_000
  * TERRAIN opens or WALK runs under GRAVITY, and `rare` (the rare tiers),
  * asked for only when TERRAIN opens, since only mining plays them.
  */
-export type SfxBank = 'blocks' | 'rare'
+export type SfxBank = 'blocks' | 'rare' | 'tools'
 
 interface BankState {
   files: readonly SfxFile[]
@@ -149,14 +170,17 @@ interface BankState {
 const banks: Record<SfxBank, BankState> = {
   blocks: { files: Object.values(SFX_FILES).flat(), loading: null, retryAt: -Infinity, wait: 0 },
   rare: { files: Object.values(RARE_FILES).flat(), loading: null, retryAt: -Infinity, wait: 0 },
+  tools: { files: Object.values(TOOL_FILES).flat(), loading: null, retryAt: -Infinity, wait: 0 },
 }
 
 /** The bank a sound's files are in. */
-export const bankOf = (sound: SfxFileSound): SfxBank => (isRareSound(sound) ? 'rare' : 'blocks')
+export const bankOf = (sound: SfxFileSound): SfxBank => (isRareSound(sound) ? 'rare' : sound in TOOL_FILES ? 'tools' : 'blocks')
+
+const TOOL_FILE_NAMES: ReadonlySet<string> = new Set(Object.values(TOOL_FILES).flat())
 
 /** Where a file is served from. */
 export function sfxFileUrl(name: SfxFile): string {
-  return `${import.meta.env.BASE_URL}audio/blocks/${name}.mp3`
+  return `${import.meta.env.BASE_URL}audio/${TOOL_FILE_NAMES.has(name) ? 'tools' : 'blocks'}/${name}.mp3`
 }
 
 /**

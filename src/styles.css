@@ -5020,6 +5020,12 @@ select.avatars__input option:checked {
   .orbsquare.walklook { width: 88px; height: 88px; }
   .orbsquare.walklook .benchorb--inside { padding-bottom: 6px; }
 }
+/* While TERRAIN is on, the ball's picture stands under what you hold (owner, 2026-12-27: "I like the position, but I don't like
+   them being covered"; hud/WalkLookSphere.tsx): the button keeps its place over everything and takes the drag, drawing
+   nothing; a copy of the ball in the same place, touching nothing, is drawn at the hand's layer (.terrain-compiler,
+   .terrain-held: z-index 0, later in the page), so the Compiler, the Hammer or a block in hand shows over it. */
+.orbsquare.walklook.is-under > .benchorb--inside { visibility: hidden; }
+.orbsquare.walklook.walklook--picture { z-index: 0; pointer-events: none; cursor: default; }
 
 /* VIEW's fly, forward over back (ViewFlyButtons.tsx; arkinox, 2026-11-02):
    the LOOK ball's glass, at the menu button's size, in the dock above the
@@ -13502,6 +13508,15 @@ a.feed__act { text-decoration: none; }
   .orbsquare.walklook {
     right: calc(var(--controls-right) + var(--walkside-width) + var(--routeov-gap));
     bottom: max(calc(50% + 18px), calc(var(--walkside-bottom) + var(--walkside-lift) + var(--air-raise, 0px)));
+  }
+}
+/* With TERRAIN on there, the right thumb's column (SMASH, SURVEY, PLACE: 44 + 44 + 54 tall with its two 4px gaps, from
+   --tools-bottom) stands under the ball's side: the ball stands a gap over the column's top, never under SMASH (review of
+   #1622: what you hold is drawn over the ball's picture, and SMASH over it too, so SMASH must not be where the ball's
+   button takes the finger), and never past the top of the screen. */
+@media (max-height: 520px) {
+  .app:has(.terrainview) .orbsquare.walklook {
+    bottom: min(calc(100% - 88px - 8px), max(calc(50% + 18px), calc(var(--walkside-bottom) + var(--walkside-lift) + var(--air-raise, 0px)), calc(var(--tools-bottom) + 150px + var(--routeov-gap))));
   }
 }
 

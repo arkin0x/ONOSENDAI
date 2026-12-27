@@ -143,9 +143,9 @@ export const STAR_WHITE_SHARE = 0.55
 /** The hues a star leans toward, as multipliers of white. */
 export const STAR_HUES = {
   amber: [1, 0.7, 0.35] as const,
-  blue: [0.5, 0.68, 1] as const,
-  rose: [1, 0.55, 0.72] as const,
-  teal: [0.45, 0.95, 0.88] as const,
+  blue: [0.42, 0.6, 1] as const,
+  rose: [1, 0.5, 0.7] as const,
+  teal: [0.35, 0.95, 0.85] as const,
 }
 
 /** A star's look from its look bytes at `o` in `look` (lookBytesOf: the merkle root's last six bytes, last first). */
@@ -162,7 +162,7 @@ export function starLook(look: Uint8Array, o = 0): StarLook {
   const toward = hue < 0.38 ? STAR_HUES.amber : hue < 0.76 ? STAR_HUES.blue : hue < 0.88 ? STAR_HUES.rose : STAR_HUES.teal
   // How far from white by the sixth byte: just over half the stars stay near white, the rest show their hue plainly.
   const k = b(5)
-  const amount = k < STAR_WHITE_SHARE ? 0.12 * (k / STAR_WHITE_SHARE) : 0.45 + 0.4 * ((k - STAR_WHITE_SHARE) / (1 - STAR_WHITE_SHARE))
+  const amount = k < STAR_WHITE_SHARE ? 0.12 * (k / STAR_WHITE_SHARE) : 0.6 + 0.35 * ((k - STAR_WHITE_SHARE) / (1 - STAR_WHITE_SHARE))
   const tint: [number, number, number] = [0, 1, 2].map((c) => 1 + (toward[c] - 1) * amount) as [number, number, number]
   return { size, rate, phase, depth, tint }
 }

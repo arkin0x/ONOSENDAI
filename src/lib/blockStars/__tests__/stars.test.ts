@@ -112,9 +112,9 @@ describe('starLook', () => {
       if (Math.min(cr, cg, cb) > 0.9) { white++; continue }
       // A coloured star is plainly so: its weakest channel well under its strongest.
       expect(Math.max(cr, cg, cb) - Math.min(cr, cg, cb)).toBeGreaterThan(0.2)
-      if (cb < 0.8 && cr === 1) seen.amber++
-      else if (cr < 0.8 && cb === 1) seen.blue++
-      else if (cr === 1 && cg < cb) seen.rose++
+      if (cr === 1 && cg > cb) seen.amber++
+      else if (cr === 1) seen.rose++
+      else if (cb === 1) seen.blue++
       else seen.teal++
     }
     expect(white / 2000).toBeGreaterThan(0.5)

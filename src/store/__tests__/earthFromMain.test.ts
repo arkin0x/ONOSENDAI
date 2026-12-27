@@ -66,9 +66,22 @@ async function main(before = 0): Promise<void> {
   await settle()
 }
 
+/**
+ * RECALL from a look that took the cursor away (EARTH, a place): the cursor home first, still in VIEW (owner,
+ * 2026-12-27: "when my cursor is not on my avatar, pressing recall should return my cursor to my avatar"); RECALL
+ * again, behind you (owner, 2026-12-21).
+ */
+function recallHomeThenBehind(): void {
+  recall()
+  expect(cs().viewing()).toBe(true)
+  expect(following()).toBe(false)
+  expect(cs().cursor).toEqual(cs().position)
+  recall()
+}
+
 /** RECALL (behind you, owner 2026-12-21), then VIEW back to first person: the pad's own way home. */
 async function recallThenView(): Promise<void> {
-  recall()
+  recallHomeThenBehind()
   expect(following()).toBe(true)
   pressView()
   await settle()
@@ -141,6 +154,10 @@ describe('RECALL from a far look (owner, 2026-12-11: "recall from a far look lik
     expect(cs().scaleExp).toBe(EARTH_SCALE_EXP)
     expect(cs().farLook).toBe(3)
     recall()
+    // The cursor home first, VIEW staying, at the zoom from before EARTH (owner, 2026-12-27).
+    expect(cs().viewing()).toBe(true)
+    expect(cs().scaleExp).toBe(3)
+    recall()
     // Behind you, in GO, at its 2^0 (owner, 2026-12-21); the zoom from before EARTH is the one VIEW opens at next.
     expect(following()).toBe(true)
     expect(cs().scaleExp).toBe(0)
@@ -155,7 +172,7 @@ describe('RECALL from a far look (owner, 2026-12-11: "recall from a far look lik
     await settle()
     cs().viewAt({ x: 5000n, y: 6000n, z: 7000n }, 0, 'EARTH · A PLACE')
     expect(cs().scaleExp).toBe(EARTH_SCALE_EXP)
-    recall()
+    recallHomeThenBehind()
     expect(following()).toBe(true)
     zoomNext(3)
   })
@@ -166,7 +183,7 @@ describe('RECALL from a far look (owner, 2026-12-11: "recall from a far look lik
     viewEarth()
     await settle()
     expect(cs().farLook).toBe(7)
-    recall()
+    recallHomeThenBehind()
     expect(following()).toBe(true)
     zoomNext(7)
   })
@@ -186,7 +203,7 @@ describe('RECALL from a far look (owner, 2026-12-11: "recall from a far look lik
     cs().adjustScale(2)
     cs().viewAt({ x: 5000n, y: 6000n, z: 7000n }, 0, 'SCANNED PLACE')
     expect(cs().farLook).toBeNull()
-    recall()
+    recallHomeThenBehind()
     expect(following()).toBe(true)
     zoomNext(5)
   })
@@ -221,7 +238,7 @@ describe('EARTH and back with a fresh identity that spawned in ideaspace, nothin
   it('RECALL brings the scene back to ideaspace at the zoom from before EARTH, the spawn\'s mark drawn; VIEW back to MAIN keeps it', async () => {
     viewEarth()
     await settle()
-    recall()
+    recallHomeThenBehind()
     // Home in ideaspace, and EARTH was a far look: at the zoom from before it, TERRAIN's 2^0 (owner, 2026-12-11).
     expect(following()).toBe(true)
     expect(cs().anchorPlane).toBe(1)

@@ -6,7 +6,7 @@
  * the avatar; the cursor stepped off, the readout up and meeting none of the reticle's middle, the NUDGE pad, SCAN,
  * HOP HERE, RECALL, ROUTE, the compass or the gravity chip, with NUDGE shut and open; then RECALL, and it hides again.
  * Its figures are checked against estimateHopCost for the same two places. Then, at 412x915, the time a frame takes
- * while the cursor is stepped every 33 ms (a held key), with the readout and with it hidden (?noreadout via the store).
+ * while the cursor is stepped every 33 ms (a held key), with the readout and without it (NOPERF=1 skips this).
  *
  * Never publishes: LOCAL mode, every socket is answered here (EOSE to a REQ, OK false to an EVENT), every other host
  * blocked.
@@ -56,13 +56,13 @@ function measure(sels) {
 }
 const meet = (a, b) => a.l < b.r - 0.5 && b.l < a.r - 0.5 && a.t < b.b - 0.5 && b.t < a.b - 0.5
 
-const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
-for (const size of SIZES) {
-  const label = size.name
+async function openView(size, stub = false) {
   const ctx = await browser.newContext(size.touch
     ? { viewport: { width: size.w, height: size.h }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, serviceWorkers: 'block' }
     : { viewport: { width: size.w, height: size.h }, deviceScaleFactor: 1, serviceWorkers: 'block' })
   await ctx.route((u) => !/^https?:\/\/(localhost|127\.0\.0\.1)/.test(u.toString()), (r) => r.abort())
+  // Without the readout, for the frame-time comparison: its module answered with one that draws nothing.
+  if (stub) await ctx.route(/\/src\/hud\/CursorReadout\.tsx/, (r) => r.fulfill({ contentType: 'application/javascript', body: 'export function CursorReadout() { return null }\n' }))
   await ctx.routeWebSocket(/.*/, (ws) => {
     ws.onMessage((raw) => {
       let m; try { m = JSON.parse(String(raw)) } catch { return }
@@ -88,6 +88,13 @@ for (const size of SIZES) {
   // VIEW, free (the camera off you, the cursor yours to move), as a drag from VIEW behind you opens it.
   await page.evaluate(async () => (await import('/src/store/viewToggle.ts')).openFreeView())
   await settle(page, 2500)
+  return { ctx, page }
+}
+
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
+for (const size of SIZES) {
+  const label = size.name
+  const { ctx, page } = await openView(size)
   check(await page.evaluate(() => window.__store.getState().viewing()), `${label}: VIEW is up`)
   const shown = () => page.evaluate(() => { const e = document.querySelector('.cursorreadout'); return !!e && !e.classList.contains('is-away') && getComputedStyle(e).visibility !== 'hidden' })
   check(!(await shown()), `${label}: no readout with the cursor on the avatar`)
@@ -112,13 +119,18 @@ for (const size of SIZES) {
   })
   console.log(`${label}: ${JSON.stringify(figures)}`)
   for (const k of ['k', 'x', 'y', 'z']) check(figures.got[k] === figures.want[k], `${label}: ${k} reads ${figures.got[k]}, estimateHopCost says ${figures.want[k]}`)
-  for (const nudge of ['shut', 'open']) {
+  for (const nudge of ['shut', 'open', 'open-route-on']) {
+    if (nudge === 'open-route-on') {
+      // ROUTE on: its plan over VIEW's row, right of NUDGE's arrows.
+      await page.evaluate(async () => (await import('/src/store/routePlan.ts')).useRoutePlan.setState({ on: true }))
+      await settle(page, 1500)
+    }
     if (nudge === 'open') {
-      await page.evaluate(() => document.querySelector('.nudgebtn')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })))
+      // A click of its own toggles NUDGE (a keyboard's, TalkBack's), as a finger's press does.
       await page.evaluate(() => document.querySelector('.nudgebtn')?.click())
       await settle(page, 900)
     }
-    await page.screenshot({ path: `${OUT}/${label}-${nudge === 'shut' ? 1 : 2}-off-avatar-nudge-${nudge}.png` })
+    await page.screenshot({ path: `${OUT}/${label}-${nudge === 'shut' ? 1 : nudge === 'open' ? 2 : 3}-off-avatar-nudge-${nudge}.png` })
     const r = await page.evaluate(`(${measure.toString()})(${JSON.stringify(OTHERS)})`)
     console.log(`${label} NUDGE ${nudge}: ${JSON.stringify(r)}`)
     const ro = r.readout[0]
@@ -129,40 +141,55 @@ for (const size of SIZES) {
       for (const b of boxes) check(!meet(ro, b), `${label} NUDGE ${nudge}: clear of ${k}`)
     }
   }
-  if (PERF && label === '412x915') {
-    // A held key: one step every 33 ms for 4 s, the frames timed with requestAnimationFrame.
-    const run = (hide) => page.evaluate(async (hide) => {
-      document.documentElement.toggleAttribute('data-perf-noreadout', hide)
-      const s = window.__store.getState(); const ax = s.axes()
-      const times = []; let last = performance.now(); let on = true
-      const tick = (t) => { times.push(t - last); last = t; if (on) requestAnimationFrame(tick) }
-      requestAnimationFrame(tick)
-      for (let i = 0; i < 120; i++) {
-        const a = [ax.right, ax.up, ax.out][i % 3]
-        window.__store.getState().moveCursor({ axis: a.axis, dir: i % 6 < 3 ? a.dir : -a.dir })
-        await new Promise((r) => setTimeout(r, 33))
-      }
-      on = false
-      times.sort((a, b) => a - b)
-      const mean = times.reduce((a, b) => a + b, 0) / times.length
-      return { frames: times.length, mean: +mean.toFixed(1), p50: +times[Math.floor(times.length / 2)].toFixed(1), p95: +times[Math.floor(times.length * 0.95)].toFixed(1) }
-    }, hide)
-    const off = await run(true); const on = await run(false); const off2 = await run(true); const on2 = await run(false)
-    console.log(`PERF ${label} dragging: readout hidden ${JSON.stringify(off)} ${JSON.stringify(off2)}; readout shown ${JSON.stringify(on)} ${JSON.stringify(on2)}`)
-    const cost = await page.evaluate(async () => {
-      const { readoutFigures } = await import('/src/hud/CursorReadout.tsx')
-      const s = window.__store.getState()
-      const t0 = performance.now(); let n = 0
-      for (let i = 0; i < 200; i++) { readoutFigures(s.position, { ...s.cursor, x: s.cursor.x + BigInt(i) }, 0); n++ }
-      return +((performance.now() - t0) / n).toFixed(3)
-    }).catch((e) => `n/a ${String(e).slice(0, 80)}`)
-    console.log(`PERF ${label}: one readout's figures ${cost} ms`)
-  }
   // RECALL: the cursor back on the avatar, and the readout goes.
   await page.evaluate(() => { const s = window.__store.getState(); window.__store.setState({ cursor: { ...s.cursor, x: s.position.x, y: s.position.y, z: s.position.z } }) })
   await settle(page, 900)
   check(!(await shown()), `${label}: the readout hides with the cursor back on the avatar`)
   await ctx.close()
+}
+
+if (PERF) {
+  // The time a frame takes while the cursor is stepped every 33 ms (a held arrow key) for 4 s, at 412x915, with the
+  // readout and without it (its module swapped for one that draws nothing), twice each, alternating.
+  const size = ALL[0]
+  const held = (page) => page.evaluate(async () => {
+    const ax = window.__store.getState().axes()
+    const times = []; let last = performance.now(); let on = true
+    const tick = (t) => { times.push(t - last); last = t; if (on) requestAnimationFrame(tick) }
+    requestAnimationFrame(tick)
+    for (let i = 0; i < 120; i++) {
+      const a = [ax.right, ax.up, ax.out][i % 3]
+      window.__store.getState().moveCursor({ axis: a.axis, dir: i % 6 < 3 ? a.dir : -a.dir })
+      await new Promise((r) => setTimeout(r, 33))
+    }
+    on = false
+    times.shift()
+    times.sort((a, b) => a - b)
+    const mean = times.reduce((a, b) => a + b, 0) / times.length
+    return { frames: times.length, mean: +mean.toFixed(1), p50: +times[Math.floor(times.length / 2)].toFixed(1), p95: +times[Math.floor(times.length * 0.95)].toFixed(1) }
+  })
+  const results = { with: [], without: [] }
+  for (const round of [0, 1]) {
+    for (const variant of ['with', 'without']) {
+      const { ctx, page } = await openView(size, variant === 'without')
+      await page.evaluate(() => { const s = window.__store.getState(); const ax = s.axes(); s.moveCursor({ axis: ax.right.axis, dir: ax.right.dir }) })
+      await settle(page, 1500)
+      results[variant].push(await held(page))
+      if (variant === 'with' && round === 0) {
+        const cost = await page.evaluate(async () => {
+          const { readoutFigures } = await import('/src/hud/CursorReadout.tsx')
+          const s = window.__store.getState()
+          const t0 = performance.now()
+          for (let i = 0; i < 500; i++) readoutFigures(s.position, { ...s.cursor, x: s.cursor.x + BigInt(i) }, 0)
+          return +((performance.now() - t0) / 500).toFixed(3)
+        })
+        console.log(`PERF ${size.name}: one step's figures (estimateHopCost, distance, words) ${cost} ms`)
+      }
+      await ctx.close()
+    }
+  }
+  console.log(`PERF ${size.name} held key, readout shown: ${JSON.stringify(results.with)}`)
+  console.log(`PERF ${size.name} held key, no readout:   ${JSON.stringify(results.without)}`)
 }
 await browser.close()
 console.log(fails.length ? `${fails.length} failure(s)` : 'all good')

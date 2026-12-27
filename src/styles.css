@@ -22403,9 +22403,10 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .touchops__hop.is-holding.is-offload { color: var(--cloud, #ffd27d); }
 /* ---------- VIEW's cursor readout (hud/CursorReadout.tsx; owner, 2026-12-13 and 2026-12-27) ----------
  * DISTANCE, OPS, K and LCA while the cursor is off your avatar in VIEW: the HUD plate (.hudplate, the house chamfer),
- * white figures, small dim labels, LCA's axes in the compass's colours (scene/Compass3D AXIS_COLOR). Under the compass
- * and the room RECENTER takes, its right edge on the compass's, so it never meets the reticle, the bottom rows or the
- * stack. A fixed width (its widest figures), so nothing moves as the figures change; hidden in place, never unmounted. */
+ * white figures right-aligned in one column, small dim labels, LCA's axes in the compass's colours (scene/Compass3D
+ * AXIS_COLOR). Under the compass and the room RECENTER takes, its right edge on the compass's, narrow (the widest
+ * figure, 13 characters), so it stays out of the stack's way on the left, the reticle and every bottom row. A fixed
+ * size, so nothing moves as the figures change; hidden in place, never unmounted. */
 .cursorreadout {
   position: fixed;
   top: calc(var(--viewmenu-top) + var(--planechip-h) + 6px);
@@ -22413,26 +22414,30 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   z-index: 10;
   box-sizing: border-box;
   pointer-events: none;
-  padding: 7px 10px 8px;
+  padding: 6px 9px 7px;
   --chamfer: 7px;
   font-size: 11px;
-  line-height: 1.25;
-  letter-spacing: 0.06em;
+  line-height: 1.2;
+  letter-spacing: 0.04em;
 }
 .cursorreadout.is-away { visibility: hidden; }
 .cursorreadout__grid {
   display: grid;
-  grid-template-columns: auto 13ch;
-  column-gap: 10px;
+  grid-template-columns: 4ch 11.6ch;
+  column-gap: 1ch;
   row-gap: 3px;
   margin: 0;
 }
 .cursorreadout__cell { display: contents; }
-.cursorreadout dt { color: rgba(255, 255, 255, 0.6); font-size: 9px; letter-spacing: 0.16em; align-self: center; }
+.cursorreadout dt { color: rgba(255, 255, 255, 0.6); font-size: 9px; letter-spacing: 0.14em; align-self: center; }
 .cursorreadout dd { grid-column: 2; margin: 0; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.cursorreadout__sub { color: rgba(255, 255, 255, 0.75); font-size: 10px; margin-top: -2px !important; }
-.cursorreadout__lca { display: flex; justify-content: flex-end; gap: 0.7ch; }
-.cursorreadout__axis { display: inline-flex; gap: 0.15ch; min-width: 3ch; justify-content: flex-end; }
+/* DISTANCE across the plate: its label, then gibsons and the metric words under it. */
+.cursorreadout__cell--dist dt,
+.cursorreadout__cell--dist dd { grid-column: 1 / -1; }
+.cursorreadout__cell--dist dt { margin-bottom: -3px; }
+.cursorreadout__sub { color: rgba(255, 255, 255, 0.75); font-size: 10px; margin-bottom: 2px !important; }
+.cursorreadout__lca { display: flex; justify-content: flex-end; gap: 0.6ch; }
+.cursorreadout__axis { display: inline-flex; gap: 0.1ch; min-width: 3ch; justify-content: flex-end; }
 .cursorreadout__axisname { font-weight: 700; }
 .cursorreadout__axis--x .cursorreadout__axisname { color: #ff4444; }
 .cursorreadout__axis--y .cursorreadout__axisname { color: #44ff44; }

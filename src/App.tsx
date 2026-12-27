@@ -799,7 +799,7 @@ export default function App(): JSX.Element {
             no route to show. */}
         {shows('route') && showPad && !offerUp && !deploying && <RouteOverlay />}
         {/* VIEW's cursor readout: DISTANCE, OPS, K and LCA while the cursor is off your avatar (hud/CursorReadout.tsx). */}
-        {showPad && !offerUp && !deploying && <CursorReadout />}
+        {showPad && !offerUp && !deploying && <CursorReadout hidden={viewMenuOpen || crowded} />}
         {/* WALK's look ball, in the bottom right over JUMP and DOWN
             (WalkLookSphere.tsx). It folds away with the pad, which a tap on
             the scene folds; not while the menu covers the scene or while placing. */}

@@ -12,8 +12,9 @@
  * the cursor, in the plane the hop lands in (hopPlane), as HOP HERE prices it, so the two never disagree.
  *
  * Only in VIEW, with the cursor off your avatar, and not while something else has the screen: SCAN, BUILD or a
- * placing session, HOP HERE's hold (its own panel says what the hop costs), the newcomer view (which hides movement
- * proof terms, newcomer/reveal.ts 'proof-labels', as the old label did) and WALK. Always mounted while it may show, its
+ * placing session, HOP HERE's hold (its own panel says what the hop costs), the view menu (which opens in its corner),
+ * the newcomer view (which hides movement proof terms, newcomer/reveal.ts 'proof-labels', as the old label did) and
+ * WALK. Under the compass, on the right (styles.css): the bottom band is NUDGE's arrows and ROUTE's plan. Always mounted while it may show, its
  * slot kept and only hidden (visibility), so nothing moves when it comes or goes; each cell is as wide as its widest
  * figure, so nothing inside moves as the figures change.
  *
@@ -122,8 +123,9 @@ const Plate = memo(function Plate({ f }: { f: ReadoutFigures | null }): JSX.Elem
   )
 })
 
-export function CursorReadout(): JSX.Element {
-  const shown = useCursorReadoutShown()
+/** `hidden`: something else has the corner under the compass (the view menu), so the plate steps aside in place. */
+export function CursorReadout({ hidden = false }: { hidden?: boolean }): JSX.Element {
+  const shown = useCursorReadoutShown() && !hidden
   const position = useCyberspace((s) => s.position)
   const cursor = useCyberspace((s) => s.cursor)
   const plane = useCyberspace(hopPlane)

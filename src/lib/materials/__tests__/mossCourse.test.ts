@@ -4,6 +4,11 @@ const host = vi.hoisted(() => ({ preview: true }))
 const held = vi.hoisted(() => ({ marked: 0 }))
 vi.mock('../../blueprint/devGrant', () => ({ previewHost: () => host.preview }))
 vi.mock('../../swarm/swarmGrant', () => ({ markSwarmHeld: () => { held.marked++ } }))
+// The stores the course starts, never reached here: the course waits on a clock these tests hold still.
+vi.mock('../../../store/padMode', () => ({ enterTerrainMode: () => undefined }))
+vi.mock('../../../store/useTerrain', () => ({ terrainSession: null, offsetOf: () => [0, 0, 0], headNow: () => ({}) }))
+vi.mock('../../../store/useWalk', () => ({ useWalk: { getState: () => ({ setGravity: () => undefined }) } }))
+vi.mock('../../walkLook', () => ({ faceWalkToward: () => undefined }))
 
 import { COURSE_BOX, LANES, LANE_BOX, LANE_GAP, ROW_GAP, courseCells, courseStands, laneStart, layMossCourse, mossCourseLane, mossCourseOn, startMossCourse } from '../mossCourse'
 
@@ -118,5 +123,22 @@ describe('the Mossweave test course (preview only)', () => {
     expect(mossCourseOn()).toBe(false)
     await startMossCourse()
     expect(held.marked).toBe(0)
+  })
+
+  it('on a preview with the switch, this device publishes nothing of its own from the first moment, before anything is laid', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.stubGlobal('location', { search: '?mosscourse=1&mossrow=4b', hostname: 'localhost' })
+      let sockets = 0
+      vi.stubGlobal('WebSocket', class { constructor() { sockets++ } })
+      void startMossCourse()
+      expect(held.marked).toBe(1)
+      // Asked again, it does not start twice.
+      void startMossCourse()
+      expect(held.marked).toBe(1)
+      expect(sockets).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

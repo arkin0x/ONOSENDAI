@@ -64,6 +64,12 @@ describe('a step along a Mossweave wall that has you', () => {
     // The side you would stand on is at z 1; the block at 0,2,1 is where your body would be.
     expect(step({ '0,0,1': MOSS, '0,2,1': ROCK }, [0, 0, 0], [0, 1, 0])).toBe('go')
   })
+  it('a way with a block level ahead is no edge: a slant along a wall of another material goes over only the open way', () => {
+    // Rock stands level ahead along x; the Mossweave's edge is across y.
+    const w = world({ '0,0,1': MOSS, '1,0,0': ROCK })
+    expect(cornerStep([0, 0, 0], [1, 1, 0], down, false, w.moss, w.solid, (a) => a === 'x', 'x')).toBe('hold')
+    expect(cornerStep([0, 0, 0], [1, 1, 0], down, false, w.moss, w.solid, (a) => a === 'y', 'x')).toEqual(over('y', 1))
+  })
   it('not on Mossweave yourself: never an edge of it', () => {
     expect(step({ '0,0,1': ROCK }, [0, 0, 0], [0, 1, 0])).toBe('go')
   })

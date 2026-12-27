@@ -25,9 +25,9 @@ export interface StarAnswer { type: 'field'; gen: number; field: StarField; ms: 
 /** Posted once the module has loaded. */
 export interface StarReady { type: 'ready' }
 
-let xyz = new Float64Array(0)
-let looks = new Uint8Array(0)
-let heights = new Uint32Array(0)
+let xyz: Float64Array = new Float64Array(0)
+let looks: Uint8Array = new Uint8Array(0)
+let heights: Uint32Array = new Uint32Array(0)
 
 self.onmessage = (event: MessageEvent<StarLine | StarAsk>) => {
   const m = event.data

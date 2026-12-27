@@ -170,13 +170,18 @@ export function orbitPoints(w: WildWell, now: number): Float64Array {
 /** From this many gibsons a drift is said as the markers say a distance, as a sprite's travel turns to chunks: the row's narrow box. */
 export const DRIFT_GIBSONS_UNDER = 100_000
 
-/** How far, as every marker says it ("EARTH 23100 AU"; sno-core formatDistance): short at any distance. */
+/** What the row says for a distance it cannot work out, as it says for a drift it cannot (BagCodexWells.tsx). */
+export const DISTANCE_NOT_KNOWN = 'Not known'
+
+/** How far, as every marker says it ("EARTH 23100 AU"; sno-core formatDistance): short at any distance; never a throw for a distance that is not a number. */
 export function farWords(gibsons: number): string {
+  if (!Number.isFinite(gibsons)) return DISTANCE_NOT_KNOWN
   return formatDistance(BigInt(Math.max(0, Math.round(gibsons))))
 }
 
 /** How far a well has drifted: gibsons while it is near, then as the markers say a distance. */
 export function driftWords(gibsons: number): string {
+  if (!Number.isFinite(gibsons)) return DISTANCE_NOT_KNOWN
   const n = Math.max(0, Math.round(gibsons))
   return n < DRIFT_GIBSONS_UNDER ? `${n.toLocaleString('en-US')} ${n === 1 ? 'gibson' : 'gibsons'}` : farWords(n)
 }

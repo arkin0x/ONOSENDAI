@@ -54,8 +54,10 @@ export interface ListSpec<T> {
   /** When an entry was made, for one the ledger has never seen (ms); else now. */
   born?: (item: T) => number
   valid: (v: unknown) => T | null
-  /** The list for `me`, as the relay's copy leaves it. */
+  /** The list for `me`, as the relay's copy leaves it (newest first; a list with a cap keeps the first `cap`). */
   apply: (me: string, items: T[]) => void
+  /** The most the list holds: what the cap cuts is not taken off, and comes back when there is room. */
+  cap?: number
 }
 
 const ledgerKey = (name: string, me: string): string => `onosendai:list-ledger:${name}:${me}`
@@ -77,6 +79,18 @@ export function listPart<T>(spec: ListSpec<T>, now: () => number = Date.now): Pl
     return typeof o.at === 'number' && Number.isFinite(o.at) && o.at > 0 && item ? { at: o.at, v: item } : null
   })
   const keep = (me: string, ledger: Record<string, Watch<Kept<T>>>): void => { try { kvSet(ledgerKey(spec.name, me), JSON.stringify(ledger)) } catch { /* full: worked out again next time */ } }
+  const shownKey = (me: string): string => `${ledgerKey(spec.name, me)}:shown`
+  const readShown = (me: string): Set<string> => { try { const a = JSON.parse(kvGet(shownKey(me)) ?? '[]'); return new Set(Array.isArray(a) ? a.filter((x) => typeof x === 'string') : []) } catch { return new Set() } }
+  const keepShown = (me: string, keys: string[]): void => {
+    const text = JSON.stringify([...keys].sort())
+    try { if (kvGet(shownKey(me)) !== text) kvSet(shownKey(me), text) } catch { /* full: nothing taken off from here meanwhile */ }
+  }
+  let restored = ''
+  /** The list laid in, and what it shows remembered (a cap cuts the oldest). */
+  const laid = (me: string, all: T[]): void => {
+    spec.apply(me, all)
+    keepShown(me, (spec.cap !== undefined ? all.slice(0, spec.cap) : all).map(spec.key))
+  }
   const local = (me: string, into: SelfRecord): void => {
     const ledger = readLedger(spec.name, me, rule)
     const items = spec.items(me)
@@ -92,12 +106,26 @@ export function listPart<T>(spec: ListSpec<T>, now: () => number = Date.now): Pl
         ledger[k] = { m: { at, v: it }, ...(was?.x !== undefined ? { x: was.x } : {}) }
         changed = true
       }
+      // Only what this list showed can have been taken off here: an entry it never showed (cut by the cap, not
+      // laid in yet) is left alone. On a full list, one no newer than its oldest fell off the end, and stays too.
+      const shown = readShown(me)
+      const full = spec.cap !== undefined && here.size >= spec.cap
+      const oldest = full ? Math.min(...[...here.keys()].map((k) => ledger[k]?.m?.at ?? Infinity)) : 0
+      let hidden = false
       for (const [k, w] of Object.entries(ledger)) {
         if (!w.m || here.has(k)) continue
+        if (!shown.has(k) || (full && w.m.at <= oldest)) { hidden = true; continue }
         ledger[k] = { x: Math.max(t, w.m.at, w.x ?? 0) }
         changed = true
       }
       if (changed) keep(me, ledger)
+      keepShown(me, [...here.keys()])
+      // Room on the list again: what the cap cut comes back, once for each such list.
+      if (hidden && !full) {
+        const all = Object.values(standing<Kept<T>>(ledger)).sort((a, b) => b.at - a.at).map((x) => x.v)
+        const sig = `${me}|${all.map(spec.key).join(',')}`
+        if (sig !== restored) { restored = sig; laid(me, all) }
+      }
     }
     if (Object.keys(ledger).length > 0) into[spec.section] = ledger
   }
@@ -118,7 +146,7 @@ export function listPart<T>(spec: ListSpec<T>, now: () => number = Date.now): Pl
       if (!changed) return
       keep(me, ledger)
       const items = Object.values(standing<Kept<T>>(ledger)).sort((a, b) => b.at - a.at).map((k) => k.v)
-      spec.apply(me, items)
+      laid(me, items)
     },
   }
 }
@@ -134,6 +162,7 @@ export const placesPart = made<StarredPlace>({
   key: placeKey,
   born: (p) => p.at,
   valid: (v) => cleanPlaces([v])[0] ?? null,
+  cap: MAX_STARRED,
   apply: (me, places) => {
     const list = places.slice(0, MAX_STARRED)
     showPlaces(list, me)
@@ -230,8 +259,10 @@ export const restPart: PlayerPart = {
     const others = Object.entries(counts).reduce((a, [d, c]) => a + (d === mine ? 0 : c), 0)
     const own = Math.max(0, loadRespawns(me) - othersOf(me), counts[mine] ?? 0)
     if (others !== othersOf(me) || own + others !== loadRespawns(me)) {
-      try { localStorage.setItem(othersKey(me), String(others)) } catch { /* kept for this page */ }
-      setRespawns(me, own + others)
+      // Only with the others' share kept: else this device would later send the total as its own.
+      let kept = true
+      try { localStorage.setItem(othersKey(me), String(others)) } catch { kept = false }
+      if (kept) setRespawns(me, own + others)
     }
     const takes = (remote.ht as Record<string, number> | undefined)?.n
     if (takes && takes > (Number(kvGet(takesKey(me))) || 0)) { try { kvSet(takesKey(me), String(takes)) } catch { /* full */ } }

@@ -108,6 +108,45 @@ describe('a list with no times of its own', () => {
   })
 })
 
+describe('a list with a cap', () => {
+  it('places that fall off a full list are not taken off anywhere', () => {
+    const capped = (name: string) => {
+      const d = { list: [] as Place[] | null, part: null as unknown as PlayerPart }
+      d.part = listPart<Place>({ section: 'sp', name, items: () => d.list, key: (p) => p.id, born: (p) => p.at, valid: (v) => v as Place, apply: (_me, items) => { d.list = items.slice(0, 3) }, cap: 3 }, () => clock)
+      return d
+    }
+    const a = capped('A')
+    const b = capped('B')
+    a.list = [{ id: 'a2', name: '', at: 20 }, { id: 'a1', name: '', at: 10 }]
+    b.list = [{ id: 'b2', name: '', at: 25 }, { id: 'b1', name: '', at: 15 }]
+    let relay = mergeSelf(rules(a), out(a), out(b))
+    read(a, relay)
+    read(b, relay)
+    relay = mergeSelf(rules(a), relay, mergeSelf(rules(a), out(a), out(b)))
+    read(a, relay)
+    expect(ids(a)).toEqual(['a2:', 'b1:', 'b2:'])
+    // a1 is still a place of yours, on the relay and ready for a list with room.
+    expect((relay.sp as Record<string, { m?: unknown; x?: number }>).a1.x).toBeUndefined()
+    expect((relay.sp as Record<string, { m?: unknown }>).a1.m).toBeDefined()
+    // One taken off for real is; the one the cap cut comes back into the room it leaves, not taken off.
+    clock += 1000
+    a.list = a.list!.filter((p) => p.id !== 'b1')
+    const after = out(a).sp as Record<string, { m?: unknown; x?: number }>
+    expect(after.b1.x).toBeDefined()
+    expect(after.a1.x).toBeUndefined()
+    expect(ids(a)).toEqual(['a1:', 'a2:', 'b2:'])
+  })
+
+  it('an entry added since the record was last made is not lost when the relay\'s copy comes in', () => {
+    const a = device('A')
+    a.list = [{ id: 'p1', name: 'x', at: 1 }]
+    out(a)
+    a.list = [...a.list, { id: 'p2', name: 'y', at: 2 }]
+    read(a, { sp: { p3: { m: { at: 5, v: { id: 'p3', name: 'z', at: 5 } } } } })
+    expect(ids(a)).toEqual(['p1:x', 'p2:y', 'p3:z'])
+  })
+})
+
 describe('the rest of the player record', () => {
   it('respawns: each device\'s own count, shown added up on both', () => {
     // Device A respawned twice, device B once.
@@ -127,6 +166,16 @@ describe('the rest of the player record', () => {
     // Read again: still 3, not counted twice.
     restPart.adopt(me, relay)
     expect(loadRespawns(me)).toBe(3)
+    // B makes its record again: it sends its own 1, not the 3 shown. One more respawn here: 2 of its own, 4 shown.
+    const again: SelfRecord = {}
+    restPart.local(me, again)
+    expect(again.rs).toEqual({ ['b'.repeat(16)]: 1 })
+    setRespawns(me, 4)
+    const more: SelfRecord = {}
+    restPart.local(me, more)
+    expect(more.rs).toEqual({ ['b'.repeat(16)]: 2 })
+    restPart.adopt(me, mergeSelf(restPart.rules, relay, more))
+    expect(loadRespawns(me)).toBe(4)
     void keptA
   })
 

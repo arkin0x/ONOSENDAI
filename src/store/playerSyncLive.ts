@@ -70,6 +70,8 @@ export function startPlayerSync(): void {
     look = setTimeout(() => { look = null; sync.changed() }, LOOK_MS)
   }
 
+  const targetKey = (t: Record<string, { name: string | null }>): string => Object.keys(t).sort().map((k) => `${k}:${t[k].name ?? ''}`).join(',')
+  let tracked = ''
   /** A list read for the identity on screen since the last sync: the relay's copy is laid into it now. */
   const ready = { places: '', targets: '' }
   const listsRead = (): void => {
@@ -85,7 +87,9 @@ export function startPlayerSync(): void {
   useCyberspace.subscribe((s, prev) => {
     if (s.identity.pubkey !== prev.identity.pubkey) sync.identityChanged()
     else if (s.live && !prev.live) void sync.sync(true)
-    if (s.targets !== prev.targets || s.respawns !== prev.respawns) { listsRead(); changed() }
+    // A tracked target's chain moving replaces `targets`: only who is tracked, and their names, count.
+    if (s.targets !== prev.targets) { const now = targetKey(s.targets); if (now !== tracked) { tracked = now; listsRead(); changed() } }
+    if (s.respawns !== prev.respawns) changed()
   })
   useStarred.subscribe((s, p) => { if (s.places !== p.places) { listsRead(); changed() } })
   useNotifications.subscribe((s, p) => { if (s.lastSeen !== p.lastSeen) changed() })

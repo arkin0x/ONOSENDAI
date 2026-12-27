@@ -369,6 +369,8 @@ export function PrizeRow({ toy }: { toy: ToyRow }): JSX.Element {
   const shard = own ?? turned
   const [refusal, setRefusal] = useState<string | null>(null)
   const tool = toy.prize.type !== 'sno'
+  // The game's own earned prizes name no source (owner, 2026-12-27).
+  const unsourced = toy.maker === 'game' && (isQuarryPlusPrize(toy.prize) || isVoidsirenPrize(toy.prize) || isShipPrize(toy.prize))
   return (
     <li className="secrets__row held__row held__row--loot bp-items__row bp-items__row--prize" data-prize={toy.rowKey}>
       {shard
@@ -377,8 +379,8 @@ export function PrizeRow({ toy }: { toy: ToyRow }): JSX.Element {
       <span className="item__line held__line">
         <span className="item__name" title={toy.name}>{toy.name}</span>
         <span className="item__meta held__meta">
-          <span className="held__src">{isQuarryPlusPrize(toy.prize) || isVoidsirenPrize(toy.prize) || isShipPrize(toy.prize) ? 'from its own recipe' : <>by {toy.maker === 'game' ? 'a starter recipe' : <Who pubkey={toy.maker} />}</>}</span>
-          <span className="held__age">{' · built '}<span title={formatStamp(toy.made)}>{formatAgo(toy.made)}</span></span>
+          {!unsourced && <span className="held__src">by {toy.maker === 'game' ? 'a starter recipe' : <Who pubkey={toy.maker} />}</span>}
+          <span className="held__age">{unsourced ? 'built ' : ' · built '}<span title={formatStamp(toy.made)}>{formatAgo(toy.made)}</span></span>
         </span>
         <span className="bp-items__settings">{tool ? toolWhat(toy.prize) : 'A shard. TAKE puts it in OTHER LOOT.'}</span>
       </span>

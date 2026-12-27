@@ -60,7 +60,7 @@ export const AURORA_CARD_ID = 'game:aurora'
 /** What its prize is called. */
 export const AURORA_NAME = 'The Aurora'
 /** What the Aurora's blueprint says where DEPLOY would be. */
-export const AURORA_NO_DEPLOY = 'Everyone gets this one. Place the Aurora and it colours the sky of the room you are in.'
+export const AURORA_NO_DEPLOY = 'Everyone gets this one. Place the Aurora and it colours the sky of the h12 region you are in.'
 /** The Voidsiren's card id in BLUEPRINTS: one per identity. Its recipe, key and lookup: lib/voidsiren/recipe.ts. */
 export const VOIDSIREN_CARD_ID = 'game:voidsiren'
 /** What the Voidsiren's blueprint says where DEPLOY would be. */
@@ -155,7 +155,7 @@ export const isSalvagePrize = (p: { type: string; tool?: string; tier?: number }
 /** Whether a prize is blocks (a material's). */
 export const isBlockPrize = (p: { type: string }): p is { type: 'block'; block: number; count?: number } => p.type === 'block'
 /** What a prize of blocks is called: "8 Hullplate", or its name alone for one. */
-export const blocksName = (p: { type: 'block'; block: number; count?: number }): string => ((p.count ?? 1) === 1 ? blockName(p.block) : `${p.count} ${blockName(p.block)}`)
+export const blocksName = (p: { type: 'block'; block: number; count?: number }): string => ((p.count ?? 1) === 1 ? blockName(p.block) : `${p.count} ${blockName(p.block) === 'Lens' ? 'Lenses' : blockName(p.block)}`)
 /** Whether a prize is the Compiler. */
 export const isCompilerPrize = (p: { type: string; tool?: string }): boolean => p.type === 'tool' && p.tool === 'compiler'
 /** What a tool this version has no name for is called where it waits, and what is said of it: never another tool's name. */
@@ -168,15 +168,15 @@ export function toolWhat(p: { type: string; tool?: string; tier?: number; block?
   const ship = shipOfPrize(p)
   if (ship) return ship.about ?? `${ship.name}. It joins your hotbar: tap its slot to get in, and again to get out.`
   if (isBlockPrize(p)) return MATERIAL_RECIPES.find((m) => m.id === p.block)?.about ?? 'Blocks to build with.'
-  if (isFlarePrize(p)) return 'A beacon you set down and light from your hotbar. It burns in its own colour, to mark a place.'
+  if (isFlarePrize(p)) return 'A beacon you set down and light from your hotbar. For a short time it can be seen in its own colour from anywhere in Cyberspace.'
   if (isSalvagePrize(p)) return `An upgrade you fit to your tools, so smashing gives blocks back. ${salvageWhat(p.tier)}`
-  if (isPodPrize(p)) return 'A missile launcher for your back. It blasts the ground you aim at, while other players\' builds and homes resist.'
-  if (isAuroraPrize(p)) return 'A sky projector. Place it and it colours the sky of the room you are in.'
+  if (isPodPrize(p)) return 'A missile launcher for your back. It fires at whatever you aim at, and its missiles destroy only blocks.'
+  if (isAuroraPrize(p)) return 'A sky projector. Place it and it colours the sky of the h12 region you are in.'
   if (isVoidsirenPrize(p)) return 'The Voidsiren, a kalimba grown in the void. Play it anywhere, or use it to open what a melody has locked.'
   if (isBatteryPrize(p)) return 'Four hundred missiles, the ammunition the Swarm Pod fires.'
   // What a compile makes now (MISSILE_COUNT), whatever count a card saved before the owner's 50 (2026-12-17) carries.
   if (isMissilePrize(p)) return `${MISSILE_COUNT === 50 ? 'Fifty' : MISSILE_COUNT} missiles, the ammunition the Swarm Pod fires.`
-  if (isCompilerPrize(p)) return 'A heavy hammer that smashes builds up to 16 blocks across, and compiles the ones that match a blueprint. It is quicker than bare hands.'
+  if (isCompilerPrize(p)) return 'A heavy hammer that smashes builds up to 16 blocks across, and compiles the ones that match a blueprint.'
   if (isQuarryPlusPrize(p)) return `${p.count === 7 ? 'Seven' : p.count ?? 1} ${QUARRY_PLUS_NAME}. Set one down and it loosens every block in a 15x15x15 area, ready to collect.`
   if (!isQuarryPrize(p)) return LATER_WHAT
   const n = p.count ?? 1

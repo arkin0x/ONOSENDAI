@@ -31,7 +31,7 @@
  */
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDownToLine, Ban, Binoculars, Check, EyeOff, Palette, Sparkles, TriangleAlert, Undo2 } from 'lucide-react'
+import { ArrowDownToLine, Ban, Binoculars, Check, EyeOff, Info, Palette, Sparkles, TriangleAlert, Undo2 } from 'lucide-react'
 import { CircleLetterG } from './ui/CircleLetterG'
 import { flareChipFits } from './InstrumentStack'
 import { setStatusPanel, useStatusPanelOpen } from './statusPanels'
@@ -55,6 +55,8 @@ import {
 import { wellKey, type Strength, type Well } from '../lib/gravityWell/wellRules'
 import { useWellPull } from '../store/wellPull'
 import { followWildHere, loadWildWatch, setWildWatch, useWildHere, useWildWatch } from '../store/wildWatch'
+import { WELLS_TICK_MS, WellDetails } from '../terrain/BagCodexWells'
+import { wildClock } from '../store/wildClock'
 import { isWildId, wildKeysOf, wildSizeWords } from '../lib/wildWells/watch'
 import type { WildWell } from '../lib/wildWells/wildWells'
 
@@ -338,15 +340,24 @@ function WildWellRow({ w }: { w: WildWell }): JSX.Element {
   const me = useCyberspace((s) => s.identity.pubkey)
   const watched = useWildWatch((s) => s.owner === me && s.record.watched[w.id] !== undefined)
   const can = isWildId(w.id)
+  const [details, setDetails] = useState(false)
   const cores = w.core === 1 ? '1 CORE' : `${w.core} CORES`
   return (
     <li className="presence__row auroralist__row welllist__row welllist__row--wild">
       <span className="welllist__wild-mark" aria-hidden><CircleLetterG size={20} strokeWidth={2} /></span>
       <span className="presence__name auroralist__name">{`${wildSizeWords(w).toUpperCase()} WILD WELL`}</span>
+      {/* Bordered, as every choice in the panel is (owner, 2026-12-27: "I hate buttons without borders"). */}
       <span className="auroralist__acts">
         <button
           type="button"
-          className={`auroralist__act auroralist__act--word${watched ? ' is-on' : ''}`}
+          className={`auroralist__choice welllist__wildact chamfered${details ? ' is-on' : ''}`}
+          aria-expanded={details}
+          disabled={!can}
+          onClick={() => setDetails(!details)}
+        ><Info size={13} strokeWidth={2.25} aria-hidden />DETAILS</button>
+        <button
+          type="button"
+          className={`auroralist__choice welllist__wildact chamfered${watched ? ' is-on' : ''}`}
           aria-pressed={watched}
           disabled={!can}
           onClick={() => void setWildWatch(w.id, !watched)}
@@ -363,8 +374,21 @@ function WildWellRow({ w }: { w: WildWell }): JSX.Element {
           </span>
         ))}
       </span>
+      {details && can && <WildDetails id={w.id} />}
     </li>
   )
+}
+
+/** DETAILS: the well as the CODEX's WELLS row shows it (terrain/BagCodexWells.tsx WellDetails), watched or not, worked out again each second while open. */
+function WildDetails({ id }: { id: string }): JSX.Element {
+  const me = useCyberspace((s) => s.identity.pubkey)
+  const mark = useWildWatch((s) => (s.owner === me ? s.record.watched[id] ?? null : null))
+  const [now, setNow] = useState(() => wildClock.now())
+  useEffect(() => { const t = setInterval(() => setNow(wildClock.now()), WELLS_TICK_MS); return () => clearInterval(t) }, [])
+  // Opened at the foot of the list: brought into it, the list scrolling, nothing else moving.
+  const at = useRef<HTMLSpanElement>(null)
+  useEffect(() => { at.current?.scrollIntoView?.({ block: 'nearest' }) }, [])
+  return <span ref={at} className="welllist__details"><WellDetails id={id} mark={mark} now={now} /></span>
 }
 
 /** An Aurora of this room you muted: left out of the read before it counts (§8.8.8), so only its owner and UNMUTE. */

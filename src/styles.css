@@ -21296,6 +21296,15 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .auroralist__choice--danger { --border-c: rgba(255, 79, 123, 0.75); color: #ff8aa6; }
 .auroralist__choice:disabled { opacity: 0.5; cursor: default; }
+/* A wild well's DETAILS and WATCH (AuroraChip.tsx WildWellRow): the panel's bordered choices, lit while on. */
+.auroralist__choice.welllist__wildact.is-on { --border-c: var(--accent, #00e5ff); color: var(--accent, #00e5ff); }
+.auroralist__choice.welllist__wildact svg { color: var(--accent, #00e5ff); }
+/* Its details, as the CODEX's WELLS row shows them, under the row across the panel; the list has the room for them
+   while they are open, and scrolls past that, as it does. */
+.welllist__details { flex: 1 0 100%; display: block; padding: 4px 0 4px; }
+.welllist__details .codexwatch__hit { cursor: default; align-items: flex-start; padding: 4px 0; }
+.welllist__details .codexwatch__acts { margin-bottom: 0; }
+.auroralist .presence__list:has(.welllist__details) { max-height: min(440px, calc(100dvh - 140px)); }
 .auroralist__refusal, .aurorapick__refusal { flex: 1 0 100%; font-size: 10.5px; color: #ffb547; }
 .aurorapick { display: flex; flex-direction: column; gap: 10px; padding: 8px 10px 10px; }
 /* The sky as it will look: the colour as drawn at its brightest, to black at the horizon. */

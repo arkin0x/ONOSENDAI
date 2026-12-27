@@ -125,7 +125,7 @@ describe('the room chip near a wild well', () => {
     await m.unmount()
   })
 
-  it('its row is read only: its size, its cores and pull, and WATCH, nothing that changes it', async () => {
+  it('its row is read only: its size, its cores and pull, DETAILS and WATCH, nothing that changes it', async () => {
     beside()
     const m = await mount(createElement(AuroraChip))
     setStatusPanel('auroras', true); await settle()
@@ -135,7 +135,9 @@ describe('the room chip near a wild well', () => {
     expect(textOf(row)).toContain(`${well.core} CORES`)
     expect(textOf(row)).toContain(`${well.strength}X`)
     const buttons = (h: Host): Host[] => [h, ...h.children.flatMap((c) => (typeof c === 'string' ? [] : buttons(c)))].filter((x) => x.type === 'button')
-    expect(buttons(row).map(textOf)).toEqual(['WATCH'])
+    expect(buttons(row).map(textOf)).toEqual(['DETAILS', 'WATCH'])
+    // Bordered and chamfered, as the panel's other choices (owner, 2026-12-27: "I hate buttons without borders").
+    for (const b of buttons(row)) expect(String(b.props.className).split(' ')).toEqual(expect.arrayContaining(['auroralist__choice', 'chamfered']))
     // No switch, no strengths, no pick up, no mute: none of a placed well's controls.
     for (const cls of ['welllist__strengths', 'welllist__strength', 'auroralist__switch', 'auroralist__ask']) expect(classed(m, cls)).toHaveLength(0)
     expect(m.all().some((h) => h.props['aria-label'] === 'Pick it up')).toBe(false)
@@ -152,6 +154,61 @@ describe('the room chip near a wild well', () => {
     expect(m.says('UNWATCH')).toBe(true)
     await m.press('UNWATCH'); await settle()
     expect(useWildWatch.getState().record.watched).toEqual({})
+    expect(published.n).toBe(0)
+    await m.unmount()
+  })
+})
+
+describe('DETAILS beside a wild well: the codex row\'s details, watched or not', () => {
+  const buttonsIn = (h: Host): Host[] => [h, ...h.children.flatMap((c) => (typeof c === 'string' ? [] : buttonsIn(c)))].filter((x) => x.type === 'button')
+
+  it('not watched: its core, size, pull, distance and home, ROUTE and ORBIT, with nothing to count from; DETAILS again closes it', async () => {
+    beside()
+    const m = await mount(createElement(AuroraChip))
+    setStatusPanel('auroras', true); await settle()
+    expect(classed(m, 'welllist__details')).toHaveLength(0)
+    await m.press('DETAILS'); await settle()
+    const open = classed(m, 'welllist__details')
+    expect(open).toHaveLength(1)
+    // The codex's own view, not a copy of it.
+    expect(classed(m, 'codexwatch__hit')).toHaveLength(1)
+    expect(classed(m, 'codex-art--well')).toHaveLength(1)
+    const words = textOf(open[0])
+    for (const w of ['Wild well', 'Small', 'Pull', `${well.strength}X`, 'Since', 'Drifted', 'Distance', 'Home']) expect(words).toContain(w)
+    expect(classed(m, 'codexwatch__value').map(textOf).slice(1, 3)).toEqual(['Not watched', 'Not watched'])
+    expect(buttonsIn(open[0]).map(textOf)).toEqual(['ROUTE', 'ORBIT'])
+    expect(classed(m, 'codex-frame__pin')).toHaveLength(0)
+    expect(m.buttons('DETAILS')[0].props['aria-expanded']).toBe(true)
+    await m.press('DETAILS'); await settle()
+    expect(classed(m, 'welllist__details')).toHaveLength(0)
+    expect(published.n).toBe(0)
+    await m.unmount()
+  })
+
+  it('watched: the block it was watched at and how far it drifted; WATCH and UNWATCH while open keep it open', async () => {
+    beside()
+    const m = await mount(createElement(AuroraChip))
+    setStatusPanel('auroras', true); await settle()
+    await m.press('DETAILS'); await settle()
+    await m.press(/^WATCH$/); await settle()
+    expect(classed(m, 'welllist__details')).toHaveLength(1)
+    useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000 } } } }); await settle()
+    const values = classed(m, 'codexwatch__value').map(textOf)
+    expect(values[1]).toBe('Block 930,000')
+    expect(values[2]).toMatch(/gibson/)
+    expect(classed(m, 'codex-frame__pin')).toHaveLength(1)
+    // One UNWATCH, the row's own: the details add only ROUTE and ORBIT.
+    expect(m.buttons('UNWATCH')).toHaveLength(1)
+    const view = vi.spyOn(useCyberspace.getState(), 'viewAt').mockImplementation(() => {})
+    try {
+      await m.press('ORBIT'); await settle()
+      expect(useWildOrbit.getState().shown?.well.id).toBe(well.id)
+      await m.press('ROUTE'); await settle()
+      expect(view.mock.calls[view.mock.calls.length - 1][0]).toEqual(wildCentreAt(well, NOW))
+    } finally { view.mockRestore() }
+    await m.press('UNWATCH'); await settle()
+    expect(classed(m, 'welllist__details')).toHaveLength(1)
+    expect(classed(m, 'codexwatch__value').map(textOf).slice(1, 3)).toEqual(['Not watched', 'Not watched'])
     expect(published.n).toBe(0)
     await m.unmount()
   })

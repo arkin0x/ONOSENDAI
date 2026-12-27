@@ -124,10 +124,14 @@ describe('X in VIEW with NUDGE open', () => {
     expect(away()).toBe(true)
   })
 
-  it('NUDGE shut, X is RECALL again: the cursor home, and you behind yourself at the controls, at their 2^0 (owner, 2026-12-21)', async () => {
+  it('NUDGE shut, X is RECALL again: the cursor home, still in VIEW (owner, 2026-12-27); again, you behind yourself at the controls, at their 2^0 (owner, 2026-12-21)', async () => {
     useNudge.setState({ open: false })
     await settled()
     expect(xOn()).toEqual({ scale: false, recall: true })
+    w.key('KeyX')
+    expect(away()).toBe(false)
+    expect(following()).toBe(false)
+    expect(S().viewing()).toBe(true)
     w.key('KeyX')
     expect(away()).toBe(false)
     expect(following()).toBe(true)

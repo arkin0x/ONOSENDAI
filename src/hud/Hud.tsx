@@ -604,7 +604,7 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
       ['Arrow keys', 'move the cursor one cell on screen'],
       ['Space', 'hold: HOP HERE, a full bar hops to the cursor'],
       ['Shift + Space', 'HOP HERE at once'],
-      ['X', 'recall: the camera back behind you (region mode: reset the cursor, collapse the region)'],
+      ['X', 'recall: the cursor back to your avatar; there already, the camera back behind you (region mode: reset the cursor, collapse the region)'],
       ['X (NUDGE open)', 'scale back to 2^0'],
       ['Q / E', 'scale step out / in (zoom)'],
       ['N', 'SCAN on / off'],

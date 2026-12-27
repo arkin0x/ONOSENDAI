@@ -9,7 +9,11 @@
 
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+// Mid-ride the ball stands at rest in its place (hud/RideDock.tsx): which ride screen is on, set here.
+const ride = vi.hoisted(() => ({ screen: 'off' as string }))
+vi.mock('../../store/rideScreen', async (orig) => ({ ...(await orig<typeof import('../../store/rideScreen')>()), useRideScreen: () => ride.screen }))
 
 ;(globalThis as { window?: unknown }).window ??= globalThis
 ;(globalThis as { addEventListener?: unknown }).addEventListener ??= () => {}
@@ -50,6 +54,7 @@ beforeEach(() => {
   usePad.setState({ open: true })
 })
 afterEach(() => {
+  ride.screen = 'off'
   useTerrain.setState({ active: false })
   useCyberspace.setState({ walking: false })
 })
@@ -84,6 +89,33 @@ describe('the LOOK ball and what you hold', () => {
       await settled()
       expect(balls(m)).toHaveLength(1)
       expect(cls(balls(m)[0]!)).not.toContain('is-under')
+    } finally { await m.unmount() }
+  })
+
+  it('mid-ride at rest in TERRAIN: the resting button drawing nothing, and the picture, resting too', async () => {
+    useTerrain.setState({ active: true })
+    ride.screen = 'home'
+    const m = await mount(createElement(WalkLookSphere))
+    try {
+      const [b, pic, ...rest] = balls(m)
+      expect(rest).toEqual([])
+      expect(b!.type).toBe('button')
+      expect(cls(b!)).toEqual(expect.arrayContaining(['is-riding', 'is-under']))
+      expect(pic!.type).toBe('span')
+      expect(cls(pic!)).toEqual(expect.arrayContaining(['walklook--picture', 'is-riding']))
+    } finally { await m.unmount() }
+  })
+
+  it('TERRAIN opening or closing keeps the same button on the page (a drag on it goes on)', async () => {
+    const m = await mount(createElement(WalkLookSphere))
+    try {
+      const before = balls(m)[0]
+      useTerrain.setState({ active: true })
+      await settled()
+      expect(balls(m)[0]).toBe(before)
+      useTerrain.setState({ active: false })
+      await settled()
+      expect(balls(m)[0]).toBe(before)
     } finally { await m.unmount() }
   })
 

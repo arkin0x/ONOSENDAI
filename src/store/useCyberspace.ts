@@ -221,6 +221,7 @@ import { stepHeight, walkCeilings, walkHopCeiling, walkStepKind } from '../lib/w
 import { computeEnterProof } from '../lib/hyperspace/enter'
 import { addRecentView } from '../lib/viewAt'
 import { personalList } from './personalLists'
+import { noteAdded, noteRemoved } from './listLedger'
 import { endOfChainLabel } from '../lib/chainBreak'
 import { chainStopOf, onV1HopList, relayFreezeOf, respawnPointOf } from '../lib/chainStop'
 import { moveStepOf } from '../lib/buildCursor'
@@ -2448,6 +2449,9 @@ function cleanTargets(raw: unknown): KeptTarget[] {
  * first read. A target already resolved keeps its position when the list is
  * shown again; the tracker (lib/tracker.ts) resolves the rest.
  */
+/** The targets' ledger name, for the player record (store/listLedger.ts, store/playerLists.ts). */
+export const TARGETS_LEDGER = 'targets'
+
 const targetsList = personalList<KeptTarget[]>({
   name: 'targets',
   legacy: () => {
@@ -9229,6 +9233,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const next = { ...targets, [pubkey]: unresolvedTarget(pubkey, name) }
     set({ targets: next })
     saveTargets(next)
+    noteAdded(TARGETS_LEDGER, targetsList.owner(), pubkey, { pubkey, name })
   },
 
   removeTarget: (pubkey) => {
@@ -9238,6 +9243,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     delete next[pubkey]
     set({ targets: next })
     saveTargets(next)
+    // Taken off for good, the moment it is (store/listLedger.ts): on every device, over any older copy.
+    noteRemoved(TARGETS_LEDGER, targetsList.owner(), pubkey)
   },
 
   toggleTarget: (pubkey, name = null) => {

@@ -13,24 +13,26 @@
  * | `rs` | respawns, each device's own count | store/useCyberspace.ts | each device's the higher; shown added up |
  * | `ht` | blocks taken before the Hammer falls out | lib/hammer/hammerRules.ts | the higher |
  *
- * A LIST THAT HAS NO TIMES of its own (a starred place renamed, a target taken off) gets them here: a ledger per list
- * and identity on this device (`onosendai:list-ledger:<list>:<pubkey>`) keeps, for each entry, when it was last
- * changed and when it was taken off, worked out by comparing the list with the ledger each time the record is made.
+ * A LIST THAT HAS NO TIMES of its own (a starred place renamed, a target taken off) gets them from a ledger per list
+ * and identity on this device (store/listLedger.ts): when each entry was last changed, and when it was taken off. A
+ * removal is noted by the list's store the moment it is made; stars and renames are found by comparing the list with
+ * the ledger each time the record is made.
  * The relay's copy is laid into the ledger first and then into the list, so what came from another device is never
  * taken for a change made here. A list not read yet for the identity on screen is left out: its emptiness is never
  * taken for removals.
  */
 
 import { kvGet, kvSet } from '../lib/kvStore'
-import { canonical, firstRule, lastRule, lastSoft, standing, watchRule, type Rules, type SectionRule, type SelfRecord, type Watch } from '../lib/selfRecord'
+import { canonical, firstRule, lastRule, lastSoft, standing, watchRule, type Rules, type SectionRule, type SelfRecord } from '../lib/selfRecord'
+import { readLedgerRaw, writeLedger, type Kept, type Ledger } from './listLedger'
 import { MAX_STARRED, cleanPlaces, placeKey, type StarredPlace } from '../lib/starred'
 import { noteFoundGame, notedGames } from '../lib/games/discovered'
 import { readProgress, writeProgress, type TutorialProgress } from '../tutorial/gate'
 import { takesKey } from '../lib/hammer/hammerRules'
 import { adoptNewcomer, readRecord as readNewcomer } from '../newcomer/useNewcomer'
 import { adoptNotificationsSeen, notificationsSeen } from './useNotifications'
-import { adoptTargets, loadRespawns, setRespawns, targetsKept, useCyberspace } from './useCyberspace'
-import { showPlaces, starredList, useStarred } from './useStarred'
+import { TARGETS_LEDGER, adoptTargets, loadRespawns, setRespawns, targetsKept, useCyberspace } from './useCyberspace'
+import { STARRED_LIST, showPlaces, starredList, useStarred } from './useStarred'
 import { useTutorial } from './useTutorial'
 
 /** One part of the record: its sections' rules, what the stores hold, and the relay's copy handed back. */
@@ -42,33 +44,20 @@ export interface PlayerPart {
 
 // -- a list with a ledger ----------------------------------------------------------
 
-/** An entry as the record carries it: when it was last changed (ms) and the entry itself. */
-interface Kept<T> { at: number; v: T }
-
 export interface ListSpec<T> {
   section: string
+  /** The ledger's name (store/listLedger.ts), the one the list's store notes removals and stars under. */
   name: string
   /** The list for `me`, or null while it has not been read for `me`. */
   items: (me: string) => readonly T[] | null
   key: (item: T) => string
-  /** When an entry was made, for one the ledger has never seen (ms); else now. */
+  /** When an entry was made (ms), if it says: an entry the ledger has taken off comes back only if made after. */
   born?: (item: T) => number
   valid: (v: unknown) => T | null
-  /** The list for `me`, as the relay's copy leaves it (newest first; a list with a cap keeps the first `cap`). */
+  /** The list for `me`, as the relay's copy leaves it (newest first; a list with a cap keeps what fits). */
   apply: (me: string, items: T[]) => void
-  /** The most the list holds: what the cap cuts is not taken off, and comes back when there is room. */
+  /** The most the list shows (the rest stand on the relay and come back when there is room). */
   cap?: number
-}
-
-const ledgerKey = (name: string, me: string): string => `onosendai:list-ledger:${name}:${me}`
-
-function readLedger<T>(name: string, me: string, rule: SectionRule<Watch<Kept<T>>>): Record<string, Watch<Kept<T>>> {
-  try {
-    const raw = JSON.parse(kvGet(ledgerKey(name, me)) ?? '{}') as Record<string, unknown>
-    const out: Record<string, Watch<Kept<T>>> = {}
-    for (const [k, v] of Object.entries(raw ?? {})) { const w = rule.valid(v); if (w) out[k] = w }
-    return out
-  } catch { return {} }
 }
 
 export function listPart<T>(spec: ListSpec<T>, now: () => number = Date.now): PlayerPart {
@@ -78,55 +67,43 @@ export function listPart<T>(spec: ListSpec<T>, now: () => number = Date.now): Pl
     const item = spec.valid(o.v)
     return typeof o.at === 'number' && Number.isFinite(o.at) && o.at > 0 && item ? { at: o.at, v: item } : null
   })
-  const keep = (me: string, ledger: Record<string, Watch<Kept<T>>>): void => { try { kvSet(ledgerKey(spec.name, me), JSON.stringify(ledger)) } catch { /* full: worked out again next time */ } }
-  const shownKey = (me: string): string => `${ledgerKey(spec.name, me)}:shown`
-  const readShown = (me: string): Set<string> => { try { const a = JSON.parse(kvGet(shownKey(me)) ?? '[]'); return new Set(Array.isArray(a) ? a.filter((x) => typeof x === 'string') : []) } catch { return new Set() } }
-  const keepShown = (me: string, keys: string[]): void => {
-    const text = JSON.stringify([...keys].sort())
-    try { if (kvGet(shownKey(me)) !== text) kvSet(shownKey(me), text) } catch { /* full: nothing taken off from here meanwhile */ }
+  const read = (me: string): Ledger<T> => {
+    const out: Ledger<T> = {}
+    for (const [k, v] of Object.entries(readLedgerRaw(spec.name, me))) { const w = rule.valid(v); if (w) out[k] = w }
+    return out
   }
-  let restored = ''
-  /** The list laid in, and what it shows remembered (a cap cuts the oldest). */
-  const laid = (me: string, all: T[]): void => {
-    spec.apply(me, all)
-    keepShown(me, (spec.cap !== undefined ? all.slice(0, spec.cap) : all).map(spec.key))
-  }
+  /**
+   * The ledger brought up to the list: a new entry, a renamed one. Nothing is taken off here: removals are noted
+   * by the list's store as they are made (listLedger.ts noteRemoved), and an entry missing from the list (a full
+   * list's oldest, one not laid in yet) is not one. An entry the ledger has taken off stays off unless it was made
+   * after (a star, an UNDO: noteAdded), so another tab's stale copy never brings it back.
+   */
   const local = (me: string, into: SelfRecord): void => {
-    const ledger = readLedger(spec.name, me, rule)
     const items = spec.items(me)
     if (items) {
+      const ledger = read(me)
       const t = now()
-      let changed = false
-      const here = new Map(items.map((it) => [spec.key(it), it]))
-      for (const [k, it] of here) {
+      const first = Object.keys(ledger).length === 0
+      const changes: Ledger<T> = {}
+      for (const it of items) {
+        const k = spec.key(it)
         const was = ledger[k]
         if (was?.m && canonical(was.m.v) === canonical(it)) continue
-        // A change or a new entry: newer than anything it replaces, a tombstone included.
-        const at = was ? Math.max(t, (was.m?.at ?? 0) + 1, (was.x ?? 0) + 1) : (spec.born?.(it) ?? t)
-        ledger[k] = { m: { at, v: it }, ...(was?.x !== undefined ? { x: was.x } : {}) }
-        changed = true
+        if (was && !was.m) {
+          // Taken off: only an entry made after that is back.
+          const born = spec.born?.(it)
+          if (born === undefined || born <= (was.x ?? 0)) continue
+          changes[k] = { m: { at: Math.max(born, (was.x ?? 0) + 1), v: it }, x: was.x }
+          continue
+        }
+        // A change, newer than what it replaces; a new entry, from when it was made (the first time, long ago, so
+        // a removal another device made of it wins).
+        const at = was?.m ? Math.max(t, was.m.at + 1, (was.x ?? 0) + 1) : (spec.born?.(it) ?? (first ? 1 : t))
+        changes[k] = { m: { at, v: it }, ...(was?.x !== undefined ? { x: was.x } : {}) }
       }
-      // Only what this list showed can have been taken off here: an entry it never showed (cut by the cap, not
-      // laid in yet) is left alone. On a full list, one no newer than its oldest fell off the end, and stays too.
-      const shown = readShown(me)
-      const full = spec.cap !== undefined && here.size >= spec.cap
-      const oldest = full ? Math.min(...[...here.keys()].map((k) => ledger[k]?.m?.at ?? Infinity)) : 0
-      let hidden = false
-      for (const [k, w] of Object.entries(ledger)) {
-        if (!w.m || here.has(k)) continue
-        if (!shown.has(k) || (full && w.m.at <= oldest)) { hidden = true; continue }
-        ledger[k] = { x: Math.max(t, w.m.at, w.x ?? 0) }
-        changed = true
-      }
-      if (changed) keep(me, ledger)
-      keepShown(me, [...here.keys()])
-      // Room on the list again: what the cap cut comes back, once for each such list.
-      if (hidden && !full) {
-        const all = Object.values(standing<Kept<T>>(ledger)).sort((a, b) => b.at - a.at).map((x) => x.v)
-        const sig = `${me}|${all.map(spec.key).join(',')}`
-        if (sig !== restored) { restored = sig; laid(me, all) }
-      }
+      writeLedger(spec.name, me, changes)
     }
+    const ledger = read(me)
     if (Object.keys(ledger).length > 0) into[spec.section] = ledger
   }
   return {
@@ -137,16 +114,19 @@ export function listPart<T>(spec: ListSpec<T>, now: () => number = Date.now): Pl
       if (!theirs || spec.items(me) === null) return
       // The ledger as this list stands first, so a change made here is not taken for the relay's.
       local(me, {})
-      const ledger = readLedger(spec.name, me, rule)
-      let changed = false
-      for (const [k, w] of Object.entries(theirs as Record<string, Watch<Kept<T>>>)) {
+      const ledger = read(me)
+      const take: Ledger<T> = {}
+      for (const [k, w] of Object.entries(theirs as Ledger<T>)) {
         const merged = ledger[k] ? rule.merge(ledger[k], w) : w
-        if (canonical(merged) !== canonical(ledger[k] ?? null)) { ledger[k] = merged; changed = true }
+        if (canonical(merged) !== canonical(ledger[k] ?? null)) take[k] = merged
       }
-      if (!changed) return
-      keep(me, ledger)
-      const items = Object.values(standing<Kept<T>>(ledger)).sort((a, b) => b.at - a.at).map((k) => k.v)
-      laid(me, items)
+      writeLedger(spec.name, me, take)
+      const standingNow = Object.values(standing<Kept<T>>(read(me))).sort((a, b) => b.at - a.at).map((k) => k.v)
+      // Laid in when the relay changed something, or the list differs from what stands (an entry taken off left
+      // on it, room for one a full list had cut).
+      const shown = (spec.items(me) ?? []).map(spec.key).sort()
+      const due = standingNow.slice(0, spec.cap ?? standingNow.length).map(spec.key).sort()
+      if (Object.keys(take).length > 0 || canonical(shown) !== canonical(due)) spec.apply(me, standingNow)
     },
   }
 }
@@ -157,7 +137,7 @@ const made = <T>(spec: ListSpec<T>): PlayerPart => listPart(spec)
 
 export const placesPart = made<StarredPlace>({
   section: 'sp',
-  name: 'starred-places',
+  name: STARRED_LIST,
   items: (me) => (starredList.ready() === me ? useStarred.getState().places : null),
   key: placeKey,
   born: (p) => p.at,
@@ -173,7 +153,7 @@ export const placesPart = made<StarredPlace>({
 interface Target { pubkey: string; name: string | null }
 export const targetsPart = made<Target>({
   section: 'tg',
-  name: 'targets',
+  name: TARGETS_LEDGER,
   items: (me) => targetsKept(me),
   key: (t) => t.pubkey,
   valid: (v) => {

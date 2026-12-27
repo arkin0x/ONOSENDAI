@@ -20,7 +20,8 @@ if (typeof localStorage === 'undefined') {
 
 import type { SelfRecord } from '../../lib/selfRecord'
 import { placeKey, type StarredPlace } from '../../lib/starred'
-import { placesPart } from '../playerLists'
+import { placesPart, targetsPart } from '../playerLists'
+import { MAX_STARRED } from '../../lib/starred'
 import { starredList, useStarred } from '../useStarred'
 
 const ME = 'c'.repeat(64)
@@ -51,5 +52,38 @@ describe('starred places in the player record, with the real list', () => {
     expect(sp[placeKey(place(9, 0))].m).toBeUndefined()
     expect(sp[placeKey(place(1, 0))].m?.v.input).toBe('1, 2, 3')
     await starredList.flush()
+  })
+
+  it('a full list: the oldest taken off and a new star at once, before any sync, stays off on the relay', async () => {
+    const ME2 = 'e'.repeat(64)
+    await starredList.setOwner(ME2)
+    const spot = (x: number) => ({ position: { x: BigInt(x), y: 2n, z: 3n }, plane: 0 as const, label: `${x}, 2, 3`, input: `${x}, 2, 3` })
+    for (let i = 1; i <= MAX_STARRED; i++) useStarred.getState().add(spot(i))
+    const first: SelfRecord = {}
+    placesPart.local(ME2, first)
+    expect(Object.keys(first.sp as object)).toHaveLength(MAX_STARRED)
+    // The oldest (1) taken off, and 1000 starred, with no record made between.
+    useStarred.getState().remove({ input: '1, 2, 3', plane: 0 })
+    useStarred.getState().add(spot(1000))
+    // And a star on the full list, which pushes 2 off this list without taking it off.
+    useStarred.getState().add(spot(1001))
+    const after: SelfRecord = {}
+    placesPart.local(ME2, after)
+    const sp = after.sp as Record<string, Entry>
+    expect(sp['0:1, 2, 3'].m).toBeUndefined()
+    expect(sp['0:1, 2, 3'].x).toBeDefined()
+    expect(sp['0:2, 2, 3'].m).toBeDefined()
+    expect(sp['0:2, 2, 3'].x).toBeUndefined()
+    expect(sp['0:1000, 2, 3'].m).toBeDefined()
+    await starredList.flush()
+  })
+
+  it('TARGET: nothing sent and nothing taken in before the list is read for you', () => {
+    const r: SelfRecord = {}
+    targetsPart.local(ME, r)
+    expect(r.tg).toBeUndefined()
+    targetsPart.adopt(ME, { tg: { ['f'.repeat(64)]: { m: { at: 5, v: { pubkey: 'f'.repeat(64), name: null } } } } })
+    targetsPart.local(ME, r)
+    expect(r.tg).toBeUndefined()
   })
 })

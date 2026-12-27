@@ -52,8 +52,8 @@ import type { Position } from '../../lib/space'
 const cs = () => useCyberspace.getState()
 
 /** What the readout shows: whether it is up, and each figure by its data-v. */
-function plate(): { up: boolean; v: Record<string, string> } {
-  const html = renderToString(createElement(CursorReadout))
+function plate(hidden = false): { up: boolean; v: Record<string, string> } {
+  const html = renderToString(createElement(CursorReadout, { hidden }))
   const v: Record<string, string> = {}
   for (const m of html.matchAll(/data-v="(\w+)"[^>]*>([^<]*)</g)) v[m[1]] = m[2]
   return { up: /<div[^>]*class="cursortag[ "]/.test(html), v }
@@ -94,7 +94,7 @@ describe('when it shows', () => {
 })
 
 describe('it steps aside', () => {
-  it('while SCAN is on and while HOP HERE is held (its own panel says what the hop costs)', () => {
+  it('while SCAN is on, while HOP HERE is held (its own panel says what the hop costs) and under the bag or a menu', () => {
     cs().viewHere()
     const at = cs().position
     place(at, { ...at, z: at.z - 5n })
@@ -105,6 +105,7 @@ describe('it steps aside', () => {
     useHopHold.setState({ phase: 'holding' })
     expect(plate().up).toBe(false)
     useHopHold.setState({ phase: null })
+    expect(plate(true).up).toBe(false)
     expect(plate().up).toBe(true)
   })
 })

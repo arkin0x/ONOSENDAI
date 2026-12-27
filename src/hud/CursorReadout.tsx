@@ -17,7 +17,8 @@
  *
  * Only in VIEW, with the cursor off your avatar, and not while something else has the screen: SCAN, BUILD or a
  * placing session, HOP HERE's hold (its own panel says what the hop costs), the newcomer view (which hides movement
- * proof terms, newcomer/reveal.ts 'proof-labels', as the old label did) and WALK.
+ * proof terms, newcomer/reveal.ts 'proof-labels', as the old label did), WALK, and the bag, the phone's menu or the
+ * view menu open (App.tsx `hidden`).
  *
  * Cheap on a phone: one estimate per cursor step (memoized on the two places and the plane: three XORs and the four
  * hashes of terrainK, about 0.1 ms), the distance in plain numbers while it is small enough to be exact in them. It adds
@@ -128,11 +129,12 @@ const Words = memo(function Words({ f }: { f: ReadoutFigures | null }): JSX.Elem
 })
 
 /**
- * The readout's words, mounted while it shows. Hidden (visibility) until scene/CursorTagAnchor.tsx has placed it
+ * The readout's words, mounted while it shows. `hidden`: the bag, the phone's menu or the view menu is open, and the
+ * readout goes rather than lie under them. Hidden (visibility) until scene/CursorTagAnchor.tsx has placed it
  * beside the cursor; its unscaled size measured here as its figures change, so the scene reads no layout per frame.
  */
-export function CursorReadout(): JSX.Element | null {
-  const shown = useCursorReadoutShown()
+export function CursorReadout({ hidden = false }: { hidden?: boolean } = {}): JSX.Element | null {
+  const shown = useCursorReadoutShown() && !hidden
   const position = useCyberspace((s) => s.position)
   const cursor = useCyberspace((s) => s.cursor)
   const plane = useCyberspace(hopPlane)

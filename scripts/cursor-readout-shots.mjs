@@ -6,7 +6,7 @@
  * At 412x915, 360x800, 915x412 (touch) and 2000x1248: VIEW (free) from MAIN, no readout with the cursor on the avatar;
  * the cursor stepped off (near), the readout beside it, wholly on screen and meeting none of the cursor's cube, its
  * mark, the NUDGE pad, SCAN, HOP HERE, RECALL, ROUTE, the compass or the gravity chip, with NUDGE shut and
- * open and ROUTE on; the cursor far off (the widest figures); the cursor drawn near each edge of the screen (the
+ * open and ROUTE on; none with the bag open or a phone's menu open; the cursor far off (the widest figures); the cursor drawn near each edge of the screen (the
  * view's lens slid by this script, as BUILD's framing slides it); the orbit pulled in, at its usual length and pulled
  * back (smaller as it pulls back, not drawn far out); the same orbit at two 2^x zooms (the same size); then RECALL, and
  * it goes. Its figures are checked against estimateHopCost for the same two places. Then, at 412x915, the time a frame
@@ -208,6 +208,26 @@ for (const size of SIZES) {
   await page.evaluate(async () => (await import('/src/store/routePlan.ts')).useRoutePlan.setState({ on: false }))
   await page.evaluate(() => document.querySelector('.nudgebtn')?.click())
   await settle(page, 900)
+
+  // The bag open, and on a phone the menu: the readout goes rather than lie under them.
+  await page.evaluate(async () => (await import('/src/store/useTerrain.ts')).useTerrain.getState().setSheet(true))
+  await settle(page, 1200)
+  await page.screenshot({ path: `${OUT}/${label}-3b-bag-open.png` })
+  check((await tagState(page)) === null, `${label}: no readout with the bag open`)
+  await page.evaluate(async () => (await import('/src/store/useTerrain.ts')).useTerrain.getState().setSheet(false))
+  await settle(page, 1200)
+  check((await tagState(page)) !== null, `${label}: the readout back with the bag shut`)
+  if (size.touch) {
+    await page.evaluate(() => document.querySelector('.hamburger-menu')?.click())
+    await settle(page, 1200)
+    await page.screenshot({ path: `${OUT}/${label}-3c-menu-open.png` })
+    const menuUp = await page.evaluate(() => [...document.querySelectorAll('section.panel')].some((e) => e.getBoundingClientRect().width > 0))
+    check(menuUp, `${label}: the menu is open`)
+    check((await tagState(page)) === null, `${label}: no readout with the menu open`)
+    await page.evaluate(() => document.querySelector('.hamburger-menu')?.click())
+    await settle(page, 1200)
+    check((await tagState(page)) !== null, `${label}: the readout back with the menu shut`)
+  }
 
   // The cursor drawn near each edge of the screen.
   // The bottom of the open scene: just over the bottom row of VIEW's controls (a cursor drawn under them is hidden by them).

@@ -220,7 +220,7 @@ describe('VIEW WELL from the CODEX, and back', () => {
     expect(history.state).toEqual({ onosendaiCodexBack: useCodexBack.getState().back?.entry })
     await m.unmount()
     resetCodexSection()
-    history.back(); await settle()
+    history.back(); await vi.waitFor(() => expect(useTerrain.getState().sheet).toBe(true))
     expect(useCodexBack.getState().back).toBeNull()
     expect(useCyberspace.getState().focus?.label).not.toBe(wellLabel)
     expect(useTerrain.getState().sheet).toBe(true)
@@ -261,7 +261,7 @@ describe('the device\'s back, kept right', () => {
     expect(history.at).toBe(1)
     expect(history.state).toEqual({ onosendaiCodexBack: first })
     await m.unmount()
-    history.back(); await settle()
+    history.back(); await vi.waitFor(() => expect(useTerrain.getState().sheet).toBe(true))
     expect(useCodexBack.getState().back).toBeNull()
     expect(useWildOrbit.getState().shown).toBeNull()
     expect(useTerrain.getState().sheet).toBe(true)
@@ -292,7 +292,7 @@ describe('the device\'s back, kept right', () => {
     // And the device's back from there goes to the CODEX.
     history.hold = false
     await again.unmount()
-    history.back(); await settle()
+    history.back(); await vi.waitFor(() => expect(useTerrain.getState().sheet).toBe(true))
     expect(useCodexBack.getState().back).toBeNull()
     expect(useTerrain.getState().sheet).toBe(true)
   })
@@ -306,7 +306,7 @@ describe('the device\'s back, kept right', () => {
     expect(entry).not.toBe('old:1')
     expect(history.at).toBe(2)
     await m.unmount()
-    history.back(); await settle()
+    history.back(); await vi.waitFor(() => expect(useTerrain.getState().sheet).toBe(true))
     // Back lands on the old entry: the way back all the same.
     expect(useCodexBack.getState().back).toBeNull()
     expect(useTerrain.getState().sheet).toBe(true)

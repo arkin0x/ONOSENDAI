@@ -52,7 +52,7 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { useGravityWells, pickUpWell, setWellStrength } from '../../store/useGravityWells'
 import { useWildWells, appliedOf } from '../../store/useWildWells'
 import { useWildWatch, useWildHere, checkWildHere } from '../../store/wildWatch'
-import { useWildOrbit } from '../../store/wildOrbit'
+import { orbitLabel, useWildOrbit } from '../../store/wildOrbit'
 import { wellField } from '../../store/wellHold'
 import { setWildClockForTest } from '../../store/wildClock'
 import { setWildWellsSwitchForTest } from '../../lib/wildWells/switch'
@@ -75,6 +75,7 @@ const me = (): string => useCyberspace.getState().identity.pubkey
 const ask = useProfiles.getState().request
 const cursorWas = useCyberspace.getState().cursor
 const planeWas = useCyberspace.getState().plane
+const focusWas = useCyberspace.getState().focus
 
 /** You stand at the well's core now, in its plane. */
 function beside(): void {
@@ -100,7 +101,7 @@ afterEach(() => {
   useWildWells.setState({ wells: [] })
   useWildHere.setState({ wells: [] })
   useWildOrbit.setState({ shown: null })
-  useCyberspace.setState({ cursor: cursorWas, plane: planeWas })
+  useCyberspace.setState({ cursor: cursorWas, plane: planeWas, focus: focusWas })
   useProfiles.setState({ request: ask })
   setWildWellsSwitchForTest(null)
   setWildClockForTest(null)
@@ -153,6 +154,55 @@ describe('the room chip near a wild well', () => {
     expect(useWildWatch.getState().record.watched).toEqual({})
     expect(published.n).toBe(0)
     await m.unmount()
+  })
+})
+
+describe('the guards: the switch, the identity, the view', () => {
+  it('with wild wells off on this device, no wild well is near and the chip has no wild row', async () => {
+    setWildWellsSwitchForTest(false)
+    beside()
+    expect(useWildHere.getState().wells).toEqual([])
+    const m = await mount(createElement(AuroraChip))
+    setStatusPanel('auroras', true); await settle()
+    expect(classed(m, 'welllist__row--wild')).toHaveLength(0)
+    expect(classed(m, 'statchip--aurora')).toHaveLength(0)
+    await m.unmount()
+  })
+
+  it('another identity\'s watches show neither on the chip nor in the codex', async () => {
+    beside()
+    const other = 'f'.repeat(64)
+    expect(other).not.toBe(me())
+    const theirs = { v: 1 as const, watched: { [well.id]: { at: NOW - 60_000, block: 930_000 } } }
+    useWildWatch.setState({ owner: other, record: theirs })
+    localStorage.setItem(WILD_WATCH_PREFIX + other, JSON.stringify(theirs))
+    const chip = await mount(createElement(AuroraChip))
+    setStatusPanel('auroras', true); await settle()
+    // Theirs is not loaded over: what is held is still another's, and the row offers WATCH, not UNWATCH.
+    useWildWatch.setState({ owner: other, record: theirs }); await settle()
+    const row = classed(chip, 'welllist__row--wild')[0]
+    expect(textOf(row)).toContain('WATCH')
+    expect(textOf(row)).not.toContain('UNWATCH')
+    await chip.unmount()
+    const codex = await mount(createElement(CodexWells))
+    useWildWatch.setState({ owner: other, record: theirs }); await settle()
+    expect(classed(codex, 'codexwatch__row--well')).toHaveLength(0)
+    await codex.unmount()
+  })
+
+  it('ORBIT goes when its view ends, or something else is looked at', () => {
+    const shown = { well, plane: well.plane, label: orbitLabel(well), points: new Float64Array(6) }
+    const focus = { position: wildCentreAt(well, NOW), plane: well.plane, label: orbitLabel(well), view: true }
+    useCyberspace.setState({ focus })
+    useWildOrbit.setState({ shown })
+    useCyberspace.setState({ focus: { ...focus } })
+    expect(useWildOrbit.getState().shown).toBe(shown)
+    useCyberspace.setState({ focus: { ...focus, label: 'EARTH' } })
+    expect(useWildOrbit.getState().shown).toBeNull()
+    useCyberspace.setState({ focus })
+    useWildOrbit.setState({ shown })
+    useCyberspace.setState({ focus: null })
+    expect(useWildOrbit.getState().shown).toBeNull()
   })
 })
 

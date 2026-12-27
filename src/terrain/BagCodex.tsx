@@ -50,11 +50,14 @@ import { CodexSprites } from './BagCodexSprites'
 import { CodexWells } from './BagCodexWells'
 import { CircleLetterG } from '../hud/ui/CircleLetterG'
 import type { LucideIcon } from 'lucide-react'
+import { wildWellsOn } from '../lib/wildWells/switch'
 
 // The wells' circle-letter-g is drawn as lucide draws its icons (hud/ui/CircleLetterG.tsx), with the same props.
 const ICONS: Record<CodexSection, LucideIcon> = { ground: Layers, sprites: Bird, wells: CircleLetterG as unknown as LucideIcon, stats: ChartColumn, landmarks: Landmark }
 
 const SECTION_TABS: ReadonlyArray<ChipTab<CodexSection>> = CODEX_SECTIONS.map((s) => ({ id: s.id, label: s.word, icon: ICONS[s.id] }))
+/** With wild wells off on this device (?wildwells=0), no WELLS: the codex is as it was. */
+const NO_WELLS_TABS = SECTION_TABS.filter((t) => t.id !== 'wells')
 
 /** The section shown, kept for the page while the bag closes and opens. */
 let lastSection: CodexSection = 'ground'
@@ -71,7 +74,9 @@ export const LANDFALLS_SHOWN = 24
 interface Tile { entry: CodexEntry; first: number | null; found: boolean; coordHex?: string }
 
 export function BagCodex(): JSX.Element {
-  const [section, setSection] = useState<CodexSection>(lastSection)
+  const [chosen, setSection] = useState<CodexSection>(lastSection)
+  const wells = wildWellsOn()
+  const section: CodexSection = chosen === 'wells' && !wells ? 'ground' : chosen
   const [picked, setPicked] = useState<string | null>(null)
   const show = (s: CodexSection): void => { lastSection = s; setSection(s); setPicked(null) }
   const me = useCyberspace((s) => s.identity.pubkey)
@@ -99,7 +104,7 @@ export function BagCodex(): JSX.Element {
   return (
     <div className="codex">
       <div className="codex__bar">
-        <ChipTabs tabs={SECTION_TABS} value={section} onChange={show} label="Codex sections" className="codex__sections" tabClass="bagshards__chip codex__section" dataName="section" />
+        <ChipTabs tabs={wells ? SECTION_TABS : NO_WELLS_TABS} value={section} onChange={show} label="Codex sections" className="codex__sections" tabClass="bagshards__chip codex__section" dataName="section" />
       </div>
       {section === 'stats'
         ? <div className="codex__scroll codex__scroll--stats"><MiningStats /></div>

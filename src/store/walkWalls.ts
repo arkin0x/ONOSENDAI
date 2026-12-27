@@ -1613,7 +1613,14 @@ export function anyBounce(): boolean {
   return bounceBuilt
 }
 
+/** How many walls were built: for tests (a step with nothing changed builds none). */
+let wallsMade = 0
+export function wallBuildsMade(): number {
+  return wallsMade
+}
+
 function build(w: WallItem, placed: readonly Placed[], starved = false, first = false): Entry {
+  wallsMade++
   const pose = placedPose(WALL_AXES, w.shard.up && w.plane === 0 ? { at: w.at, spin: w.shard.spin } : undefined)
   // Measured from the walker's point, the centre of the shard's gibson. A
   // shard that says "origin": "corner" is drawn from its gibson's low corner

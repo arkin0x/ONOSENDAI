@@ -26,7 +26,7 @@ vi.hoisted(() => {
 })
 
 import type { AxisName, Position } from '../../lib/space'
-import { bodyWalls, clearWalls, eyePlace, faceDistance, groundUnder, stepLimit, wallIndexesMade, wallItems, wallsLookedAt, type WallItem } from '../walkWalls'
+import { bodyWalls, clearWalls, eyePlace, faceDistance, groundUnder, setWallIndex, stepLimit, wallBuildsMade, wallIndexesMade, wallItems, wallsLookedAt, type WallItem } from '../walkWalls'
 import { standing, walkStep } from '../walkStep'
 import { planWalkMove, type Stepper } from '../../lib/walkSlide'
 import { CHUNK_SIDE, STAY_WALL_NAME, stayHull, stayWallItem } from '../../lib/terrain/chunkWall'
@@ -224,8 +224,12 @@ describe('with the lock on, a step costs the same however many chunks are loaded
     return terrainWallItems(world)
   }
 
-  /** What a frame of WALK asks, many times over, with the lock's wall last (as publishWalls gives it): the indexes made meanwhile, and the shards looked at. */
-  function walkAbout(items: readonly WallItem[]): { made: number; looked: number } {
+  /**
+   * What a frame of WALK asks, many times over, with the lock's wall last (as publishWalls gives it): the indexes made
+   * and the walls built in the first two rounds (`first`, `firstBuilt`), then in three more (`made`, `built`), and the
+   * shards those three looked at.
+   */
+  function walkAbout(items: readonly WallItem[]): { first: number; firstBuilt: number; made: number; built: number; looked: number } {
     const ask = (): void => {
       for (let x = 2; x < 30; x += 3) {
         const p = at(x, 13, ((x * 5) % 30) + 1)
@@ -237,15 +241,16 @@ describe('with the lock on, a step costs the same however many chunks are loaded
       }
     }
     // The first round builds every wall it meets, the second files each list again with them all built.
+    const made0 = wallIndexesMade(), built0 = wallBuildsMade()
     ask()
     ask()
-    const made = wallIndexesMade(), looked = wallsLookedAt().looked
+    const made = wallIndexesMade(), built = wallBuildsMade(), looked = wallsLookedAt().looked
     for (let r = 0; r < 3; r++) ask()
-    return { made: wallIndexesMade() - made, looked: wallsLookedAt().looked - looked }
+    return { first: made - made0, firstBuilt: built - built0, made: wallIndexesMade() - made, built: wallBuildsMade() - built, looked: wallsLookedAt().looked - looked }
   }
 
   it('the body\'s walls stand for the same world: measuring them never lets go of the lock\'s wall, so nothing is filed again', () => {
-    const seen: Array<{ made: number; looked: number }> = []
+    const seen: Array<ReturnType<typeof walkAbout>> = []
     for (const n of [9, 81]) {
       clearWalls()
       const blocks = wideField(n)
@@ -253,14 +258,33 @@ describe('with the lock on, a step costs the same however many chunks are loaded
       expect(bodyWalls(items)).toHaveLength(blocks.length)
       seen.push(walkAbout(items))
     }
+    // The counts count: the first rounds build the walls and file the lists.
+    for (const s of seen) { expect(s.first).toBeGreaterThan(0); expect(s.firstBuilt).toBeGreaterThan(0) }
     // Before, each step let the lock's wall go and built it again, and every list was filed again from every wall in it.
     expect(seen.map((s) => s.made)).toEqual([0, 0])
+    expect(seen.map((s) => s.built)).toEqual([0, 0])
     // And the broad phase looks at the same shards near you, nine chunks loaded or eighty-one.
     expect(seen[1].looked).toBe(seen[0].looked)
   })
 
   it('the same with the lock off', () => {
     clearWalls()
-    expect(walkAbout(wideField(25)).made).toBe(0)
+    const s = walkAbout(wideField(25))
+    expect(s.first).toBeGreaterThan(0)
+    expect(s.made).toBe(0)
+    expect(s.built).toBe(0)
+  })
+
+  it('a list too short to file (looked at whole): the lock\'s wall is still kept, never built again step after step', () => {
+    clearWalls()
+    // Every list looked at whole, as one shorter than INDEX_MIN is.
+    setWallIndex(false)
+    try {
+      const s = walkAbout([...wideField(4), stayWallItem(BASE, KEY)])
+      expect(s.firstBuilt).toBeGreaterThan(0)
+      expect(s.built).toBe(0)
+    } finally {
+      setWallIndex(true)
+    }
   })
 })

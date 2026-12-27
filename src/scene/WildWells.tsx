@@ -7,6 +7,7 @@
  * | the core | a placed well's polished silver ball (scene/wellCore.ts, scene/silverEnv.ts), cracked where a placed one is cut into panels: jagged crags, some with an orange to red ember in them, every well its own way (scene/wellCrags.ts; a pair's two cores apart, a nearer copy as its original), at its true size, where its orbit puts it now |
  * | the ring | the placed wells' faint pale ring, facing you; for a few seconds after each new Bitcoin block it brightens softly and fades back (owner, 2026-12-25: the look only) |
  * | the lens | the sky behind the core bent round it, a dark ring of nothing hugging the core (scene/WildLens.tsx): drawn after the scene, so only what lies behind the well moves |
+ * | its size, from far off | the ring's quad tells it (lib/gravityWell/farSize.ts, scene/GravityWells.tsx WELL_RING_FRAGMENT; owner, 2026-12-27): a small well a modest ring or two, a large one and a giant a brighter, wider ring with fainter rings beyond and a soft violet halo reaching many core radii out; a core too small to see keeps a least size by its size, an ember at its heart. Within about a reach nothing of this shows |
  * | far off | while the core is under 3 pixels across, a pale point, never brighter than the brightest stars; past four reaches, the path ahead (the next twelfth of a lap) as a thin line fading to nothing, so a pilot can see which way it goes and lead it |
  * | inside the core | the placed wells' dark swirl over the picture |
  *
@@ -30,8 +31,9 @@ import { silverUniforms } from './silverEnv'
 import { CORE_VERTEX, coreFragment, coreGeometry, surfaceAmount } from './wellCore'
 import { latticeOf } from './wellSurface'
 import { WELL_CRAGS, cragsOf } from './wellCrags'
-import { CRISP_LINE_BLEND } from './shardFaces'
-import { WellMirror, INSIDE_FRAGMENT, INSIDE_FROM, INSIDE_TO, INSIDE_VERTEX, NEAR_FROM, NEAR_TO, RING_AT, RING_GEOMETRY, RING_VERTEX, RING_WIDTH, RING_ALPHA } from './GravityWells'
+import { CRISP_LINE_BLEND, NO_BLOOM_BLEND } from './shardFaces'
+import { WellMirror, HEART_EMBER, INSIDE_FRAGMENT, INSIDE_FROM, INSIDE_TO, INSIDE_VERTEX, NEAR_FROM, NEAR_TO, RING_AT, RING_GEOMETRY, RING_HALF, RING_VERTEX, WELL_RING_FRAGMENT, ringFar, ringUniforms } from './GravityWells'
+import { farSign } from '../lib/gravityWell/farSize'
 import { keepOutOfViews } from './portalRegistry'
 import { lensSlot, type LensSlot } from './wildLensRegistry'
 import { registerMirrorWell, type MirrorWell } from './wellMirror'
@@ -83,21 +85,6 @@ export function seenAt(d: number, tier: number): number {
   return FAINT * (1 - t) * (1 - t)
 }
 
-const RING_FRAGMENT = `
-uniform float uFade;
-uniform float uAt;
-uniform float uWidth;
-varying vec2 vP;
-void main() {
-  float r = length(vP);
-  float d = abs(r - uAt) / max(uWidth, 1e-4);
-  float band = exp(-d * d * 2.5);
-  float inner = smoothstep(uAt * 0.55, uAt, r) * (1.0 - smoothstep(uAt, 1.0, r)) * 0.1;
-  float a = clamp((band + inner) * ${RING_ALPHA.toFixed(3)} * uFade, 0.0, 1.0);
-  if (a < 0.002) discard;
-  gl_FragColor = vec4(vec3(0.86, 0.9, 0.96), a);
-}`
-
 const POINT_VERTEX = `
 uniform float uSize;
 void main() {
@@ -146,12 +133,13 @@ function WildLook({ well, member, axes }: { well: WildWell; member: 0 | 1; axes:
     uniforms: { uFade: { value: 0 }, uReflOn: { value: 0 }, uRefl: { value: null }, uReflD: { value: 1 }, uCentre: { value: new Vector3() }, uGib: { value: 1 }, uDetail: { value: 0 }, uLattice: { value: new Vector4().fromArray(latticeOf(rc)) }, uCrag: { value: new Vector4().fromArray(cragsOf(cragId, rc)) }, ...silverUniforms() },
     transparent: false, depthWrite: true, toneMapped: false, fog: false, ...CRISP_LINE_BLEND,
   }), [rc, cragId])
-  const half = RING_AT + RING_WIDTH * 4
+  // The ring's quad, and from far off the sign of the well's size in it (lib/gravityWell/farSize.ts), an ember at its heart.
   const ringMat = useMemo(() => new ShaderMaterial({
-    vertexShader: RING_VERTEX, fragmentShader: RING_FRAGMENT,
-    uniforms: { uFade: { value: 0 }, uAt: { value: RING_AT / half }, uWidth: { value: RING_WIDTH / half } },
-    transparent: true, depthWrite: false, toneMapped: false, fog: false, ...CRISP_LINE_BLEND,
-  }), [half])
+    vertexShader: RING_VERTEX, fragmentShader: WELL_RING_FRAGMENT,
+    uniforms: ringUniforms(HEART_EMBER),
+    transparent: true, depthWrite: false, toneMapped: false, fog: false, ...NO_BLOOM_BLEND,
+  }), [])
+  const sign = useMemo(() => farSign(rc, RING_AT, RING_HALF), [rc])
   const insideMat = useMemo(() => new ShaderMaterial({
     vertexShader: INSIDE_VERTEX, fragmentShader: INSIDE_FRAGMENT,
     uniforms: { uInside: { value: 0 }, uTime: { value: 0 }, uRes: { value: [1, 1] } },
@@ -251,9 +239,10 @@ function WildLook({ well, member, axes }: { well: WildWell; member: 0 | 1; axes:
     const away = dG / rc
     const outside = away >= NEAR_TO ? 1 : away <= NEAR_FROM ? 0 : (away - NEAR_FROM) / (NEAR_TO - NEAR_FROM)
     const glow = blockGlow((performance.now() - useWildWells.getState().blockAt) / 1000)
-    r.scale.setScalar(rcDraw * half)
+    r.scale.setScalar(rcDraw * ringFar(ringMat.uniforms, sign, rc, away, px))
     r.quaternion.copy(cam.quaternion)
-    ringMat.uniforms.uFade.value = seen * outside * (1 + BLOCK_GAIN * glow)
+    ringMat.uniforms.uFade.value = seen * outside
+    ringMat.uniforms.uBlock.value = 1 + BLOCK_GAIN * glow
     if (r.visible !== outside > 0) r.visible = outside > 0
     // Too small to see as a ball: the pale point.
     const showPoint = px * 2 < POINT_UNDER_PX

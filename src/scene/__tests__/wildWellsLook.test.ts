@@ -7,6 +7,8 @@ import { blockGlow, cragIdOf, seenAt } from '../WildWells'
 import { cragsOf } from '../wellCrags'
 import { lensSlot, strongestLenses, type LensSlot } from '../wildLensRegistry'
 import { SIGHT, type WildWell } from '../../lib/wildWells/wildWells'
+import { HEART_EMBER, RING_AT, RING_HALF, ringFar, ringUniforms } from '../GravityWells'
+import { farSign, floorPx } from '../../lib/gravityWell/farSize'
 
 describe('a new block brightens the ring for a few seconds (owner, 2026-12-25: the look only)', () => {
   it('comes up softly, is whole at 0.6 s, and is gone by 4 s; nothing before the block', () => {
@@ -63,5 +65,41 @@ describe('each wild core cracked its own way (scene/wellCrags.ts)', () => {
     expect(cragIdOf(a, 1)).not.toBe(cragIdOf(a, 0))
     expect(cragsOf(cragIdOf(a, 0), 32)[3]).not.toBe(cragsOf(cragIdOf(a, 1), 32)[3])
     expect(cragsOf(cragIdOf(a, 0), 32)[3]).not.toBe(cragsOf(cragIdOf(of('2:11,20,30:0'), 0), 32)[3])
+  })
+})
+
+describe('the ring\'s quad from far off (scene/GravityWells.tsx ringFar)', () => {
+  const sign = (core: number) => farSign(core, RING_AT, RING_HALF)
+  it('near, nothing is changed: the quad the faint ring alone needs, the far sign off', () => {
+    for (const core of [1, 32, 256]) {
+      const u = ringUniforms(HEART_EMBER)
+      expect(ringFar(u, sign(core), core, 6, 120)).toBe(RING_HALF)
+      expect(u.uFar.value).toBe(0)
+      expect(u.uHalf.value).toBe(RING_HALF)
+      expect((u.uHeart.value as { w: number }).w).toBe(0)
+    }
+  })
+  it('far, a giant\'s quad reaches many times further than a small well\'s, and its ring is stronger', () => {
+    const small = ringUniforms(HEART_EMBER), giant = ringUniforms(HEART_EMBER)
+    const hs = ringFar(small, sign(4), 4, 100, 20)
+    const hg = ringFar(giant, sign(256), 256, 100, 20)
+    expect(hg).toBeGreaterThan(hs * 4)
+    expect(giant.uGain.value as number).toBeGreaterThan((small.uGain.value as number) * 2)
+    expect(giant.uRings.value as number).toBeGreaterThan(small.uRings.value as number)
+    expect((small.uHalo.value as { y: number }).y).toBe(0)
+    expect((giant.uHalo.value as { y: number }).y).toBeGreaterThan(0)
+  })
+  it('a core too small to see keeps its least size, a line never thinner than a pixel, and a heart', () => {
+    const u = ringUniforms(HEART_EMBER)
+    const s = sign(16)
+    const half = ringFar(u, s, 16, 400, 0.5)
+    // Drawn floorPx / 0.5 times larger than life.
+    expect(half).toBeCloseTo(s.half * (floorPx(16) / 0.5), 6)
+    expect((u.uWide.value as number) * floorPx(16)).toBeGreaterThanOrEqual(1)
+    expect((u.uHeart.value as { w: number }).w).toBeGreaterThan(0.3)
+    // At its true size there is no heart: the core itself is there.
+    const v = ringUniforms(HEART_EMBER)
+    ringFar(v, s, 16, 60, 13)
+    expect((v.uHeart.value as { w: number }).w).toBe(0)
   })
 })

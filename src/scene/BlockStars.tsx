@@ -85,7 +85,8 @@ void main() {
   vec2 c = gl_PointCoord - vec2(0.5);
   float r = clamp(length(c) * 2.0, 0.0, 1.0);
   float core = 1.0 - smoothstep(0.0, 1.0, r);
-  float a = clamp(core * core * vAlpha * uShow, 0.0, 1.0);
+  // A third brighter than the plain core, still with no halo beyond the point.
+  float a = clamp(core * core * vAlpha * uShow * 1.35, 0.0, 1.0);
   if (a < 0.003) discard;
   gl_FragColor = vec4(clamp(vColour, 0.0, 1.0), a);
 }

@@ -131,8 +131,21 @@ export interface StarLook {
   phase: number
   /** How much the twinkle dims it at most, 0.08 to 0.3: gentle, never a strobe. */
   depth: number
-  /** Its colour, near white with a faint hue, 0..1 channels. */
+  /** Its colour, white or leaning amber, blue, rose or teal, 0..1 channels. */
   tint: [number, number, number]
+}
+
+/** The smallest and largest star, in CSS pixels before the device's pixel ratio. */
+export const STAR_SIZE_MIN = 1.0
+export const STAR_SIZE_MAX = 2.9
+/** The share of stars that stay near white; the rest show their hue at a glance. */
+export const STAR_WHITE_SHARE = 0.55
+/** The hues a star leans toward, as multipliers of white. */
+export const STAR_HUES = {
+  amber: [1, 0.7, 0.35] as const,
+  blue: [0.5, 0.68, 1] as const,
+  rose: [1, 0.55, 0.72] as const,
+  teal: [0.45, 0.95, 0.88] as const,
 }
 
 /** A star's look from its look bytes at `o` in `look` (lookBytesOf: the merkle root's last six bytes, last first). */
@@ -140,15 +153,16 @@ export function starLook(look: Uint8Array, o = 0): StarLook {
   const b = (i: number): number => look[o + i] / 255
   // Squared, so most stars are small and a few are larger, as in a real sky.
   const s = b(0)
-  const size = 0.9 + 1.2 * s * s
+  const size = STAR_SIZE_MIN + (STAR_SIZE_MAX - STAR_SIZE_MIN) * s * s
   const rate = 0.5 + 1.5 * b(1)
   const phase = 2 * Math.PI * b(2)
   const depth = 0.08 + 0.22 * b(3)
-  // A faint hue: from warm (orange) through white to cool (blue), how far from white by the sixth byte, at most a fifth.
-  const hue = b(4), strength = 0.2 * b(5)
-  const warm: [number, number, number] = [1, 0.78, 0.55], cool: [number, number, number] = [0.62, 0.76, 1]
-  const toward = hue < 0.5 ? warm : cool
-  const amount = strength * Math.abs(hue - 0.5) * 2
+  // The hue family by the fifth byte: mostly amber or blue, a few rose or teal.
+  const hue = b(4)
+  const toward = hue < 0.38 ? STAR_HUES.amber : hue < 0.76 ? STAR_HUES.blue : hue < 0.88 ? STAR_HUES.rose : STAR_HUES.teal
+  // How far from white by the sixth byte: just over half the stars stay near white, the rest show their hue plainly.
+  const k = b(5)
+  const amount = k < STAR_WHITE_SHARE ? 0.12 * (k / STAR_WHITE_SHARE) : 0.45 + 0.4 * ((k - STAR_WHITE_SHARE) / (1 - STAR_WHITE_SHARE))
   const tint: [number, number, number] = [0, 1, 2].map((c) => 1 + (toward[c] - 1) * amount) as [number, number, number]
   return { size, rate, phase, depth, tint }
 }

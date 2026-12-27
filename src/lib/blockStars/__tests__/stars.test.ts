@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { coordToXyz, xyzToCoord } from 'cyberspace-core'
-import { LANDFALL_MIN_SPREAD, LANDFALL_STARS, LOOK_BYTES, PORT_STARS, REPICK_SHARE, axesRows, coordsToXyz, lookBytesOf, nearestRows, needsRepick, seenDirection, shiftOf, splitLine, skySpread, splitStarField, starField, starLook } from '../stars'
+import { LANDFALL_MIN_SPREAD, LANDFALL_STARS, LOOK_BYTES, PORT_STARS, REPICK_SHARE, STAR_HUES, STAR_SIZE_MAX, STAR_SIZE_MIN, STAR_WHITE_SHARE, axesRows, coordsToXyz, lookBytesOf, nearestRows, needsRepick, seenDirection, shiftOf, splitLine, skySpread, splitStarField, starField, starLook } from '../stars'
 
 /** A seeded generator, so every run tests the same numbers. */
 function rng(seed: number): () => number {
@@ -85,7 +85,7 @@ describe('starLook', () => {
     const a = starLook(lookBytesOf(root, 1)), b = starLook(lookBytesOf(Uint8Array.from(root), 1))
     expect(a).toEqual(b)
     // Pinned, so a change to how a star looks is a deliberate one.
-    expect(a.size).toBeCloseTo(0.9 + 1.2 * (0x3d / 255) ** 2, 10)
+    expect(a.size).toBeCloseTo(1.0 + 1.9 * (0x3d / 255) ** 2, 10)
     expect(a.rate).toBeCloseTo(0.5 + 1.5 * (0x1a / 255), 10)
     expect(a.phase).toBeCloseTo(2 * Math.PI * (0x08 / 255), 10)
     expect(a.depth).toBeCloseTo(0.08 + 0.22 * (0xf6 / 255), 10)
@@ -97,16 +97,38 @@ describe('starLook', () => {
     expect(LOOK_BYTES).toBe(6)
   })
 
-  it('keeps every star small, gentle and near white', () => {
+  it('keeps every star small and gentle, most near white and a plain mix of hues in the rest', () => {
     const r = rng(3)
+    let white = 0
+    const seen = { amber: 0, blue: 0, rose: 0, teal: 0 }
     for (let i = 0; i < 2000; i++) {
       const bytes = new Uint8Array(LOOK_BYTES).map(() => Math.floor(r() * 256))
       const l = starLook(bytes)
-      expect(l.size).toBeGreaterThanOrEqual(0.9); expect(l.size).toBeLessThanOrEqual(2.1)
+      expect(l.size).toBeGreaterThanOrEqual(STAR_SIZE_MIN); expect(l.size).toBeLessThanOrEqual(STAR_SIZE_MAX)
       expect(l.rate).toBeGreaterThanOrEqual(0.5); expect(l.rate).toBeLessThanOrEqual(2.0)
       expect(l.depth).toBeGreaterThanOrEqual(0.08); expect(l.depth).toBeLessThanOrEqual(0.3)
-      for (const c of l.tint) { expect(c).toBeGreaterThanOrEqual(0.9); expect(c).toBeLessThanOrEqual(1) }
+      for (const c of l.tint) { expect(c).toBeGreaterThanOrEqual(0.3); expect(c).toBeLessThanOrEqual(1) }
+      const [cr, cg, cb] = l.tint
+      if (Math.min(cr, cg, cb) > 0.9) { white++; continue }
+      // A coloured star is plainly so: its weakest channel well under its strongest.
+      expect(Math.max(cr, cg, cb) - Math.min(cr, cg, cb)).toBeGreaterThan(0.2)
+      if (cb < 0.8 && cr === 1) seen.amber++
+      else if (cr < 0.8 && cb === 1) seen.blue++
+      else if (cr === 1 && cg < cb) seen.rose++
+      else seen.teal++
     }
+    expect(white / 2000).toBeGreaterThan(0.5)
+    expect(white / 2000).toBeLessThan(0.6)
+    // Amber and blue the most, a few rose and teal: about 1 in 20 each, so a patch of a hundred stars shows them all.
+    expect(seen.amber).toBeGreaterThan(250); expect(seen.blue).toBeGreaterThan(250)
+    expect(seen.rose).toBeGreaterThan(60); expect(seen.teal).toBeGreaterThan(60)
+  })
+
+  it('keeps the smallest star small and the largest about a third larger than before', () => {
+    expect(STAR_SIZE_MIN).toBeLessThanOrEqual(1.0)
+    expect(STAR_SIZE_MAX / 2.1).toBeGreaterThan(1.3); expect(STAR_SIZE_MAX / 2.1).toBeLessThan(1.45)
+    expect(STAR_WHITE_SHARE).toBeGreaterThan(0.5)
+    expect(Object.keys(STAR_HUES)).toEqual(['amber', 'blue', 'rose', 'teal'])
   })
 
   it('gives different blocks different looks', () => {

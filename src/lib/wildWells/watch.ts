@@ -13,6 +13,7 @@
 
 import type { Plane } from 'cyberspace-core'
 import type { Position } from '../space'
+import { formatDistance } from 'sno-core/scale'
 import { T0_MS, TIERS, stateAt, wellOf, wildKey, type WildWell } from './wildWells'
 
 /** The record's prefix; the pubkey follows (lib/kvStore.ts MOVED_PREFIXES). */
@@ -164,4 +165,18 @@ export function orbitPoints(w: WildWell, now: number): Float64Array {
     out[i * 3] = c[0]; out[i * 3 + 1] = c[1]; out[i * 3 + 2] = c[2]
   }
   return out
+}
+
+/** From this many gibsons a drift is said as the markers say a distance, as a sprite's travel turns to chunks: the row's narrow box. */
+export const DRIFT_GIBSONS_UNDER = 100_000
+
+/** How far, as every marker says it ("EARTH 23100 AU"; sno-core formatDistance): short at any distance. */
+export function farWords(gibsons: number): string {
+  return formatDistance(BigInt(Math.max(0, Math.round(gibsons))))
+}
+
+/** How far a well has drifted: gibsons while it is near, then as the markers say a distance. */
+export function driftWords(gibsons: number): string {
+  const n = Math.max(0, Math.round(gibsons))
+  return n < DRIFT_GIBSONS_UNDER ? `${n.toLocaleString('en-US')} ${n === 1 ? 'gibson' : 'gibsons'}` : farWords(n)
 }

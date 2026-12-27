@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest'
 import { T0_MS, TIERS, stateAt, wellOf, type WildWell } from '../wildWells'
 import {
-  NO_WILD_WATCH, driftBetween, homeDistance, isWildId, memberDistances, orbitPoints, readWildWatch, wildCentreAt, wildCyclical, wildCycleS,
+  DRIFT_GIBSONS_UNDER, NO_WILD_WATCH, driftBetween, driftWords, farWords, homeDistance, isWildId, memberDistances, orbitPoints, readWildWatch, wildCentreAt, wildCyclical, wildCycleS,
   wildHomeOffset, wildKeysOf, wildSizeWords, wildWellOfId, wildWellsHere, withWildWatch, withoutWildWatch, writeWildWatch,
 } from '../watch'
 
@@ -111,5 +111,24 @@ describe('HOME, and the ORBIT round to it', () => {
     const at = { x: w.bx + BigInt(Math.floor(h[0])), y: w.by + BigInt(Math.floor(h[1])), z: w.bz + BigInt(Math.floor(h[2])) }
     expect(homeDistance(w, at)).toBeLessThan(2)
     expect(homeDistance(w, { ...at, y: at.y + 100n })).toBeGreaterThan(98)
+  })
+})
+
+describe('distances in the WELLS row: short at any distance, never cut off', () => {
+  it('how far, as every marker says it: "1230 AU", never a long count of gibsons', () => {
+    expect(farWords(1583895360352689300000000)).toBe('1230 AU')
+    expect(farWords(2 ** 85)).toBe('30100 AU')
+    expect(farWords(1e12)).toBe('116 m')
+    expect(farWords(28)).toBe('3.26 nm')
+    expect(farWords(0)).toBe('0')
+    for (const g of [1, 7, 999, 123_456, 1e9, 1e15, 1e20, 1e24, 2 ** 85, 2 ** 90]) expect(farWords(g).length).toBeLessThanOrEqual(10)
+  })
+  it('how far it drifted: gibsons while near, then as the markers say it', () => {
+    expect(driftWords(0)).toBe('0 gibsons')
+    expect(driftWords(1)).toBe('1 gibson')
+    expect(driftWords(28.4)).toBe('28 gibsons')
+    expect(driftWords(DRIFT_GIBSONS_UNDER - 1)).toBe('99,999 gibsons')
+    expect(driftWords(DRIFT_GIBSONS_UNDER)).toBe(farWords(DRIFT_GIBSONS_UNDER))
+    expect(driftWords(1e20)).toBe('0.0778 AU')
   })
 })

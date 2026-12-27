@@ -216,6 +216,11 @@ describe('the CODEX\'s WELLS section', () => {
     expect(row).toBeDefined()
     const words = textOf(row)
     for (const w of ['Wild well', 'Small', 'Pull', `${well.strength}X`, 'Since', 'Block 930,000', 'Drifted', 'Distance', 'Home']) expect(words).toContain(w)
+    // Every fact short: no long count of gibsons that the row would cut off.
+    const values = classed(m, 'codexwatch__value').map(textOf)
+    expect(values.length).toBe(5)
+    for (const v of values) expect(v.length).toBeLessThanOrEqual(16)
+    expect(values.join(' ')).not.toMatch(/\d{1,3}(,\d{3}){3,}/)
     expect(m.buttons(/ROUTE|ORBIT|UNWATCH/).map(textOf)).toEqual(['ROUTE', 'ORBIT', 'UNWATCH'])
     const view = vi.spyOn(useCyberspace.getState(), 'viewAt').mockImplementation(() => {})
     try {

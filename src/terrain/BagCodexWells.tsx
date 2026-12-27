@@ -18,7 +18,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Binoculars, Orbit, Route } from 'lucide-react'
 import { heightWords } from '../lib/codex'
 import { cragSeed } from '../scene/wellCrags'
-import { driftBetween, homeDistance, memberDistances, wildCentreAt, wildSizeWords, wildWellOfId, type WildMark } from '../lib/wildWells/watch'
+import { driftBetween, driftWords, farWords, homeDistance, memberDistances, wildCentreAt, wildSizeWords, wildWellOfId, type WildMark } from '../lib/wildWells/watch'
 import { hideWildOrbit, showWildOrbit, useWildOrbit } from '../store/wildOrbit'
 import { routeScale } from '../lib/sprites/route'
 import type { WildWell } from '../lib/wildWells/wildWells'
@@ -28,7 +28,7 @@ import { loadWildWatch, setWildWatch, useWildWatch } from '../store/wildWatch'
 import { wildClock } from '../store/wildClock'
 import { sceneFov } from '../store/portraitFov'
 import { Chamfer } from '../hud/ui/Chamfer'
-import { distanceWords, sinceWords } from '../hud/spriteLook'
+import { sinceWords } from '../hud/spriteLook'
 
 /** How often the rows' distances are worked out again while the section shows, ms: the wells drift. */
 export const WELLS_TICK_MS = 1000
@@ -87,9 +87,9 @@ function WellRow({ id, mark, now }: { id: string; mark: WildMark; now: number })
           <span className="codexwatch__facts">
             <span className="codexwatch__fact"><span className="codexwatch__label">Pull</span><span className="codexwatch__value">{well ? `${well.strength}X` : 'Not known'}</span></span>
             <span className="codexwatch__fact"><span className="codexwatch__label">Since</span><span className="codexwatch__value">{capital(sinceWords(mark))}</span></span>
-            <span className="codexwatch__fact"><span className="codexwatch__label">Drifted</span><span className="codexwatch__value">{drift === null ? 'Not known' : distanceWords(Math.round(drift))}</span></span>
-            <span className="codexwatch__fact"><span className="codexwatch__label">Distance</span><span className="codexwatch__value">{away === null ? 'Another plane' : distanceWords(Math.round(away))}</span></span>
-            <span className="codexwatch__fact"><span className="codexwatch__label">Home</span><span className="codexwatch__value">{home === null ? 'Another plane' : distanceWords(Math.round(home))}</span></span>
+            <span className="codexwatch__fact"><span className="codexwatch__label">Drifted</span><span className="codexwatch__value">{drift === null ? 'Not known' : driftWords(drift)}</span></span>
+            <span className="codexwatch__fact"><span className="codexwatch__label">Distance</span><span className="codexwatch__value">{away === null ? 'Another plane' : farWords(away)}</span></span>
+            <span className="codexwatch__fact"><span className="codexwatch__label">Home</span><span className="codexwatch__value">{home === null ? 'Another plane' : farWords(home)}</span></span>
           </span>
           {/* A sprite card's half-width buttons, in pairs: ROUTE and ORBIT, then UNWATCH. */}
           <span className="spritecard__acts codexwatch__acts">

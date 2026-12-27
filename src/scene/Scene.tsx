@@ -376,7 +376,7 @@ export function World(): JSX.Element {
       <PortalMirrors axes={axes} />
       {/* The blocks of the chunks you surveyed, in every mode, and TERRAIN's marks (TerrainLayer). */}
       <TerrainLayer axes={axes} />
-      {/* The Bitcoin blocks nearest you as stars on a far sky, preview only (?blockstars=1, BlockStars). */}
+      {/* The Bitcoin blocks nearest you as stars on a far sky, unless Settings has them off (BlockStars). */}
       <BlockStars axes={axes} />
       {/* The cockpit of the ship you sit in (store/useShip.ts), drawn last, over the world. */}
       <ShipCockpitLayer />

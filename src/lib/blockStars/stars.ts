@@ -7,9 +7,11 @@
  * The sky holds the nearest PORT_STARS ports and the nearest LANDFALL_STARS
  * landfalls, each by real distance, so above Earth its landfalls shine as the
  * ports do (owner: "landfalls would appear the same way in the sky if earth
- * is near you") while the ports still fill the rest of the sky. From far
- * enough off that Earth's landfalls would all fall within a pixel or two
- * they are not drawn and ports take their place. As you travel they
+ * is near you") while the ports still fill the rest of the sky. The
+ * landfalls are thinned to LANDFALL_DENSITY per steradian of the patch they
+ * cover, so close to Earth they are many separate points and from farther
+ * off only a few, never one bright ball; where none would be left ports take
+ * their place. As you travel they
  * shift as the real stops would; you never reach them.
  *
  * The stops come from the line the app already holds and keeps on the device
@@ -63,13 +65,31 @@ const AXIS_BITS = 85
  * bit 0 is the plane, bit 1 + 3i is z's bit i, 2 + 3i y's, 3 + 3i x's
  * (cyberspace-core coordToXyz).
  */
-export function coordsToXyz(coords: Uint8Array, count: number): Float64Array {
+export function coordsToXyz(coords: Uint8Array, count: number, stride: number = COORD_BYTES): Float64Array {
   const out = new Float64Array(count * 3)
+  coordsInto(coords, count, stride, out, null, null)
+  return out
+}
+
+/**
+ * How many leading bytes of a coordinate coordsToXyz reads: the top 53 bits
+ * of each axis sit in bits 97 to 255, bytes 0 to 19. The handover sends only
+ * these (HEAD_BYTES a stop, not 32), so the copy is smaller.
+ */
+export const HEAD_BYTES = 20
+
+/**
+ * The places of `count` coordinates `stride` bytes apart (each at least
+ * HEAD_BYTES long), written to `out` at slot `slot[r]` of row r when given,
+ * else at row r; with `keep`, only the rows it says are written.
+ */
+function coordsInto(coords: Uint8Array, count: number, stride: number, out: Float64Array, slot: Uint32Array | null, keep: ((r: number) => boolean) | null): void {
   // The 53 axis bits from the top, then scaled by the bits left out.
   const low = AXIS_BITS - 53
   const scale = 2 ** low
   for (let r = 0; r < count; r++) {
-    const o = r * COORD_BYTES
+    if (keep && !keep(r)) continue
+    const o = r * stride
     let x = 0, y = 0, z = 0
     for (let i = AXIS_BITS - 1; i >= low; i--) {
       const zb = 1 + 3 * i, yb = zb + 1, xb = zb + 2
@@ -77,11 +97,11 @@ export function coordsToXyz(coords: Uint8Array, count: number): Float64Array {
       y = y * 2 + ((coords[o + 31 - (yb >> 3)] >> (yb & 7)) & 1)
       z = z * 2 + ((coords[o + 31 - (zb >> 3)] >> (zb & 7)) & 1)
     }
-    out[r * 3] = x * scale
-    out[r * 3 + 1] = y * scale
-    out[r * 3 + 2] = z * scale
+    const at = (slot ? slot[r] : r) * 3
+    out[at] = x * scale
+    out[at + 1] = y * scale
+    out[at + 2] = z * scale
   }
-  return out
 }
 
 /**
@@ -90,15 +110,20 @@ export function coordsToXyz(coords: Uint8Array, count: number): Float64Array {
  * stop and a partial sort, in a worker (about 20 ms on a computer for the
  * whole line of 2026, some 975,000 stops).
  */
+let scratchD2 = new Float64Array(0)
+let scratchIdx = new Uint32Array(0)
+
 export function nearestRows(xyz: Float64Array, at: readonly [number, number, number], k: number): { rows: Uint32Array; d2: Float64Array } {
   const n = xyz.length / 3
   const take = Math.max(0, Math.min(k, n))
-  const d2 = new Float64Array(n)
+  // Scratch kept between picks (grown when the line is longer), so a pick makes no large arrays to throw away.
+  if (scratchD2.length < n) { scratchD2 = new Float64Array(n); scratchIdx = new Uint32Array(n) }
+  const d2 = scratchD2
   for (let i = 0; i < n; i++) {
     const dx = xyz[i * 3] - at[0], dy = xyz[i * 3 + 1] - at[1], dz = xyz[i * 3 + 2] - at[2]
     d2[i] = dx * dx + dy * dy + dz * dz
   }
-  const idx = new Uint32Array(n)
+  const idx = scratchIdx
   for (let i = 0; i < n; i++) idx[i] = i
   const less = (a: number, b: number): boolean => d2[a] < d2[b] || (d2[a] === d2[b] && a < b)
   // Quickselect: the `take` nearest end up in idx[0..take), in any order.
@@ -198,60 +223,94 @@ export interface StarField {
 /** One group of stars as picked: its rows in the line and their squared distances, nearest first. */
 interface Group { rows: Uint32Array; d2: Float64Array }
 
+/** Where a group's rows point: the places, look bytes and heights of one set of stops. */
+interface Columns { xyz: Float64Array; looks: Uint8Array; heights: Uint32Array }
+
 /** The field from picked groups, nearest first over all of them. */
-function fieldOf(xyz: Float64Array, lookBytes: Uint8Array, heights: Uint32Array, at: readonly [number, number, number], groups: Group[]): StarField {
-  const all: Array<{ row: number; d2: number; depth: number }> = []
+function fieldOf(at: readonly [number, number, number], groups: Array<Group & { of: Columns }>): StarField {
+  const all: Array<{ row: number; d2: number; depth: number; of: Columns; h: number }> = []
   let reach = Infinity
   for (const g of groups) {
     const n = g.rows.length
     if (n === 0) continue
     const lo = Math.sqrt(g.d2[0]), hi = Math.sqrt(g.d2[n - 1]), span = hi - lo
     reach = Math.min(reach, hi)
-    for (let i = 0; i < n; i++) all.push({ row: g.rows[i], d2: g.d2[i], depth: span > 0 ? (Math.sqrt(g.d2[i]) - lo) / span : 0 })
+    for (let i = 0; i < n; i++) all.push({ row: g.rows[i], d2: g.d2[i], depth: span > 0 ? (Math.sqrt(g.d2[i]) - lo) / span : 0, of: g.of, h: g.of.heights[g.rows[i]] })
   }
-  all.sort((a, b) => a.d2 - b.d2 || a.row - b.row)
+  all.sort((a, b) => a.d2 - b.d2 || a.h - b.h)
   const count = all.length
   const far = count > 0 ? Math.sqrt(all[count - 1].d2) : 1
   const near = count > 0 ? Math.sqrt(all[0].d2) : 1
   const places = new Float32Array(count * 3), looks = new Float32Array(count * 4), tints = new Float32Array(count * 3), depths = new Float32Array(count), hs = new Uint32Array(count)
   const unit = far > 0 ? far : 1
   for (let i = 0; i < count; i++) {
-    const r = all[i].row
-    for (let a = 0; a < 3; a++) places[i * 3 + a] = (xyz[r * 3 + a] - at[a]) / unit
-    const look = starLook(lookBytes, r * LOOK_BYTES)
+    const r = all[i].row, of = all[i].of
+    for (let a = 0; a < 3; a++) places[i * 3 + a] = (of.xyz[r * 3 + a] - at[a]) / unit
+    const look = starLook(of.looks, r * LOOK_BYTES)
     looks.set([look.size, look.rate, look.phase, look.depth], i * 4)
     tints.set(look.tint, i * 3)
     depths[i] = all[i].depth
-    hs[i] = heights[r]
+    hs[i] = all[i].h
   }
   return { count, at: [at[0], at[1], at[2]], far, near, reach: Number.isFinite(reach) ? reach : far, places, looks, tints, depths, heights: hs }
 }
 
 /** The star field round `at`: the `k` nearest stops of any kind, placed and with their looks. */
 export function starField(xyz: Float64Array, lookBytes: Uint8Array, heights: Uint32Array, at: readonly [number, number, number], k: number = STAR_COUNT): StarField {
-  return fieldOf(xyz, lookBytes, heights, at, [nearestRows(xyz, at, k)])
+  return fieldOf(at, [{ ...nearestRows(xyz, at, k), of: { xyz, looks: lookBytes, heights } }])
 }
 
 /** How many of the stars are ports, and how many landfalls (coordinator, 2026-12-27): so above Earth its landfalls shine and the rest of the sky still has its ports. */
 export const PORT_STARS = 1500
 export const LANDFALL_STARS = 500
 
-/** The line split by kind, once per handover: each kind's places and its rows in the line. */
-export interface SplitLine { portRows: Uint32Array; portXyz: Float64Array; fallRows: Uint32Array; fallXyz: Float64Array }
+/**
+ * The line split by kind, once per handover: each kind's places, look bytes
+ * and heights, and nothing else kept (no whole-line copy beside them).
+ */
+export interface SplitLine { ports: Columns; falls: Columns }
 
-/** Splits the line's places by kind: `kinds` one byte a row, bit 1 set for a port (lib/hyperspace/compactIndex.ts kinds). */
-export function splitLine(xyz: Float64Array, kinds: Uint8Array): SplitLine {
+/** Splits a line already placed (`xyz`) by kind: `kinds` one byte a row, bit 1 set for a port (lib/hyperspace/compactIndex.ts kinds). */
+export function splitLine(xyz: Float64Array, kinds: Uint8Array, looks: Uint8Array = new Uint8Array(kinds.length * LOOK_BYTES), heights: Uint32Array = new Uint32Array(kinds.length)): SplitLine {
+  const { ports, falls, slot } = splitShape(kinds)
+  for (let i = 0; i < kinds.length; i++) (kinds[i] & 1 ? ports : falls).xyz.set(xyz.subarray(i * 3, i * 3 + 3), slot[i] * 3)
+  fillLooksHeights(kinds, slot, looks, heights, ports, falls)
+  return { ports, falls }
+}
+
+/**
+ * Splits the line straight from its coordinates (`stride` bytes a stop, at
+ * least HEAD_BYTES), so no whole-line places are ever made: what the worker
+ * keeps is each kind's columns alone.
+ */
+export function splitCoords(coords: Uint8Array, stride: number, kinds: Uint8Array, looks: Uint8Array, heights: Uint32Array): SplitLine {
+  const { ports, falls, slot } = splitShape(kinds)
+  coordsInto(coords, kinds.length, stride, ports.xyz, slot, (r) => (kinds[r] & 1) === 1)
+  coordsInto(coords, kinds.length, stride, falls.xyz, slot, (r) => (kinds[r] & 1) === 0)
+  fillLooksHeights(kinds, slot, looks, heights, ports, falls)
+  return { ports, falls }
+}
+
+function splitShape(kinds: Uint8Array): { ports: Columns; falls: Columns; slot: Uint32Array } {
   const n = kinds.length
-  let ports = 0
-  for (let i = 0; i < n; i++) ports += kinds[i] & 1
-  const portRows = new Uint32Array(ports), fallRows = new Uint32Array(n - ports)
-  const portXyz = new Float64Array(ports * 3), fallXyz = new Float64Array((n - ports) * 3)
+  const slot = new Uint32Array(n)
   let p = 0, f = 0
-  for (let i = 0; i < n; i++) {
-    if (kinds[i] & 1) { portRows[p] = i; portXyz.set(xyz.subarray(i * 3, i * 3 + 3), p * 3); p++ }
-    else { fallRows[f] = i; fallXyz.set(xyz.subarray(i * 3, i * 3 + 3), f * 3); f++ }
+  for (let i = 0; i < n; i++) slot[i] = kinds[i] & 1 ? p++ : f++
+  const cols = (m: number): Columns => ({ xyz: new Float64Array(m * 3), looks: new Uint8Array(m * LOOK_BYTES), heights: new Uint32Array(m) })
+  return { ports: cols(p), falls: cols(f), slot }
+}
+
+function fillLooksHeights(kinds: Uint8Array, slot: Uint32Array, looks: Uint8Array, heights: Uint32Array, ports: Columns, falls: Columns): void {
+  for (let i = 0; i < kinds.length; i++) {
+    const c = kinds[i] & 1 ? ports : falls, j = slot[i]
+    c.looks.set(looks.subarray(i * LOOK_BYTES, (i + 1) * LOOK_BYTES), j * LOOK_BYTES)
+    c.heights[j] = heights[i]
   }
-  return { portRows, portXyz, fallRows, fallXyz }
+}
+
+/** How many stops a split line holds. */
+export function splitCount(line: SplitLine): number {
+  return line.ports.heights.length + line.falls.heights.length
 }
 
 /**
@@ -294,11 +353,45 @@ export function skySpread(xyz: Float64Array, rows: Uint32Array, at: readonly [nu
  * the landfalls would all fall within a pixel or two (LANDFALL_MIN_SPREAD),
  * none is drawn and the nearest `ports + landfalls` ports are instead.
  */
-export function splitStarField(line: SplitLine, xyz: Float64Array, lookBytes: Uint8Array, heights: Uint32Array, at: readonly [number, number, number], ports: number = PORT_STARS, landfalls: number = LANDFALL_STARS): StarField {
-  const inLine = (g: Group, rows: Uint32Array): Group => ({ rows: g.rows.map((r) => rows[r]), d2: g.d2 })
-  const falls = inLine(nearestRows(line.fallXyz, at, landfalls), line.fallRows)
-  if (falls.rows.length > 1 && skySpread(xyz, falls.rows, at) < LANDFALL_MIN_SPREAD) return fieldOf(xyz, lookBytes, heights, at, [inLine(nearestRows(line.portXyz, at, ports + landfalls), line.portRows)])
-  return fieldOf(xyz, lookBytes, heights, at, [inLine(nearestRows(line.portXyz, at, ports), line.portRows), falls])
+export function splitStarField(line: SplitLine, at: readonly [number, number, number], ports: number = PORT_STARS, landfalls: number = LANDFALL_STARS): StarField {
+  const falls = thinLandfalls(nearestRows(line.falls.xyz, at, landfalls), line.falls.xyz, line.falls.heights, at)
+  const portGroup = { ...nearestRows(line.ports.xyz, at, ports + landfalls - falls.rows.length), of: line.ports }
+  if (falls.rows.length === 0) return fieldOf(at, [portGroup])
+  return fieldOf(at, [portGroup, { ...falls, of: line.falls }])
+}
+
+/**
+ * The most landfall stars drawn per steradian of sky (about four times the
+ * ports' own density over the whole sky). Close to Earth its nearest
+ * landfalls spread over a wide patch and every one is drawn; from farther
+ * off they crowd into a small patch, and only this many per steradian of it
+ * are kept, so a fully synced line never piles them into one bright ball.
+ */
+export const LANDFALL_DENSITY = 400
+
+/** A stable number in [0, 1) for a block, from its height: which landfalls stay when they are thinned. */
+export function keepRank(height: number): number {
+  return (Math.imul(height >>> 0, 2654435761) >>> 0) / 2 ** 32
+}
+
+/**
+ * The nearest landfalls, thinned to at most LANDFALL_DENSITY per steradian
+ * of the patch of sky they cover; the same blocks stay as you move (keepRank).
+ * None when even one would be too many there (then their slots go to ports),
+ * or when they all sit within LANDFALL_MIN_SPREAD. A lone landfall is kept.
+ */
+function thinLandfalls(g: Group, xyz: Float64Array, heights: Uint32Array, at: readonly [number, number, number]): Group {
+  const n = g.rows.length
+  if (n <= 1) return g
+  const spread = skySpread(xyz, g.rows, at)
+  if (spread < LANDFALL_MIN_SPREAD) return { rows: new Uint32Array(0), d2: new Float64Array(0) }
+  const solid = 2 * Math.PI * (1 - Math.cos(Math.min(spread, Math.PI)))
+  const share = (LANDFALL_DENSITY * solid) / n
+  if (share >= 1) return g
+  if (share * n < 1) return { rows: new Uint32Array(0), d2: new Float64Array(0) }
+  const rows: number[] = [], d2: number[] = []
+  for (let i = 0; i < n; i++) if (keepRank(heights[g.rows[i]]) < share) { rows.push(g.rows[i]); d2.push(g.d2[i]) }
+  return { rows: Uint32Array.from(rows), d2: Float64Array.from(d2) }
 }
 
 /** Whether you have moved far enough from the last pick (made at `at`, its farthest star `far` away) to pick again. */
@@ -470,7 +563,8 @@ export class LineCopy {
   constructor(src: LineSource, count: number) {
     this.src = { coords: src.coords, merkles: src.merkles, heights: src.heights, kinds: src.kinds }
     this.count = count
-    this.coords = new Uint8Array(count * COORD_BYTES)
+    // Only the leading bytes the places are read from (HEAD_BYTES of each 32).
+    this.coords = new Uint8Array(count * HEAD_BYTES)
     this.looks = new Uint8Array(count * LOOK_BYTES)
     this.heights = new Uint32Array(count)
     this.kinds = new Uint8Array(count)
@@ -480,7 +574,8 @@ export class LineCopy {
 
   step(rows: number = HANDOVER_ROWS): boolean {
     const from = this.row, to = Math.min(this.count, from + Math.max(1, rows))
-    this.coords.set(this.src.coords.subarray(from * COORD_BYTES, to * COORD_BYTES), from * COORD_BYTES)
+    const sc = this.src.coords, dc = this.coords
+    for (let r = from; r < to; r++) dc.set(sc.subarray(r * COORD_BYTES, r * COORD_BYTES + HEAD_BYTES), r * HEAD_BYTES)
     this.heights.set(this.src.heights.subarray(from, to), from)
     this.kinds.set(this.src.kinds.subarray(from, to), from)
     const merkles = this.src.merkles

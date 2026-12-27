@@ -98,7 +98,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   setStatusPanel('auroras', false)
-  useWellPull.setState({ wells: new Set(), warned: new Set() })
+  useWellPull.setState({ wells: new Set(), warned: new Set(), on: true })
   useWildWells.setState({ wells: [] })
   useWildHere.setState({ wells: [] })
   useWildOrbit.setState({ shown: null })
@@ -270,6 +270,62 @@ describe('each wild well\'s "Pulling you": under its mark, at the start of its f
     expect(block).not.toMatch(/\.welllist__wells \{[^}]*display: none/)
     expect(block).not.toMatch(/\.welllist__pull \{[^}]*display: none/)
     expect(block).not.toMatch(/\.auroralist__name \{[^}]*(ellipsis|display: none)/)
+  })
+})
+
+describe('the triangle with gravity off: an outline where a well would pull you (owner, 2026-12-27: "the gravity well alert icon needs to show whether you have gravity turned on or off")', () => {
+  const triangles = (m: { all: () => Host[] }): Host[] => m.all().filter((h) => String(h.props.className ?? '').split(' ').includes('pullmark'))
+  const classes = (h: Host): string[] => String(h.props.className).split(' ').filter((c) => !c.startsWith('lucide')).sort()
+
+  it('inside a pull with gravity on: solid; off: an outline; outside: none, on the chip and on its row', async () => {
+    beside()
+    const m = await mount(createElement(AuroraChip))
+    const k = wildKey(well, 0)
+    const chip = (): Host => classed(m, 'statchip--aurora')[0]
+    // Outside every pull: no triangle, gravity on or off.
+    for (const on of [true, false]) {
+      useWellPull.setState({ wells: new Set(), warned: new Set(), on }); await settle()
+      expect(triangles(m)).toHaveLength(0)
+      expect(String(chip().props['aria-label'])).not.toMatch(/pull/)
+    }
+    useWellPull.setState({ wells: new Set([k]), warned: new Set([k]), on: true }); await settle()
+    expect(triangles(m).map(classes)).toEqual([['pullmark', 'statchip__pull']])
+    expect(String(chip().props['aria-label'])).toContain('You are being pulled.')
+    useWellPull.setState({ on: false }); await settle()
+    expect(triangles(m).map(classes)).toEqual([['is-would', 'pullmark', 'statchip__pull']])
+    expect(String(chip().props['aria-label'])).toContain('A well would pull you.')
+    expect(String(chip().props['aria-label'])).not.toContain('You are being pulled.')
+    // The opened list: the same rule beside the well.
+    setStatusPanel('auroras', true); await settle()
+    const place = (): Host => classedIn(classed(m, 'welllist__row--wild')[0], 'welllist__pull')[0]
+    expect(place().props['aria-label']).toBe('Would pull you')
+    expect(classedIn(place(), 'pullmark').map(classes)).toEqual([['is-would', 'pullmark']])
+    useWellPull.setState({ on: true }); await settle()
+    expect(place().props['aria-label']).toBe('Pulling you')
+    expect(classedIn(place(), 'pullmark').map(classes)).toEqual([['pullmark']])
+    await m.unmount()
+  })
+
+  it('turning gravity on or off changes its look alone: the same place, the same size, the same chip, the same count', async () => {
+    beside()
+    const m = await mount(createElement(AuroraChip))
+    const k = wildKey(well, 0)
+    const shape = (h: Host): unknown => h.props.className === undefined ? h.type : [h.type, String(h.props.className).split(' ').filter((c) => c !== 'is-would').join(' '), h.props.width ?? null, h.props.height ?? null, h.props.size ?? null, h.props.strokeWidth ?? null, h.children.map((c) => (typeof c === 'string' ? c : shape(c)))]
+    const chip = (): Host => classed(m, 'statchip--aurora')[0]
+    const seen: unknown[] = []
+    for (const on of [true, false, true, false]) {
+      useWellPull.setState({ wells: new Set([k]), warned: new Set([k]), on }); await settle()
+      seen.push(JSON.stringify(shape(chip())))
+      expect(classed(m, 'statchip__pullslot').map((h) => h.props.className)).toEqual(['statchip__pullslot is-on'])
+    }
+    expect(new Set(seen).size).toBe(1)
+    // The stylesheet: the outline changes colour, fill, glow and fade alone, never a size or a place.
+    const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')
+    const rule = css.match(/\.pullmark\.is-would \{([^}]*)\}/)
+    expect(rule).not.toBeNull()
+    expect(rule![1]).toMatch(/fill: none/)
+    expect(rule![1]).not.toMatch(/width|height|margin|padding|display|position|transform|stroke-width/)
+    await m.unmount()
   })
 })
 

@@ -9,7 +9,9 @@
  *   - for yours: each well's strength (0.5x, 1x, 2x) and PICK UP.
  * While a well pulls you, landed or not, a red triangle pulses slowly on the chip, and in the list beside each well that
  * does (owner, 2026-12-20 and 2026-12-27; store/wellPull.ts). The chip grows to hold it: the row's last chip, so nothing
- * else moves. In the list its place is kept, so nothing moves as it comes and goes.
+ * else moves. In the list its place is kept, so nothing moves as it comes and goes. With gravity off it shows too, as an
+ * outline, where a well would pull you if you turned it on (owner, 2026-12-27): the same place and size, so turning
+ * gravity on or off changes its look alone.
  *
  * The list (owner, 2026-12-27: "please improve"): each row its name line, then a line per well with its facts, then its
  * actions, every one a bordered chamfered button; on a phone on its side the actions end the facts' line. Every well's
@@ -227,11 +229,23 @@ function PullShown({ s }: { s: Strength | number }): JSX.Element {
   return <span className="welllist__strength-shown">{`${s}X`}</span>
 }
 
+/** No wells. */
+const NO_KEYS: ReadonlySet<string> = new Set()
+
+/** What the triangle says: a well pulls you (gravity on), or would if gravity were on (gravity off: an outline). */
+const pullSaid = (on: boolean): string => (on ? 'Pulling you' : 'Would pull you')
+
+/** The triangle, solid while wells pull you, an outline while they would with gravity on. */
+function PullTriangle({ on, size, chip = false }: { on: boolean; size: number; chip?: boolean }): JSX.Element {
+  return <TriangleAlert className={`pullmark${on ? '' : ' is-would'}${chip ? ' statchip__pull' : ''}`} size={size} strokeWidth={2} aria-hidden />
+}
+
 /** The place of the mark beside a well in the list, and the mark while it pulls you. The place is there always. */
 function PullPlace({ pulls, size }: { pulls: boolean; size: number }): JSX.Element {
+  const on = useWellPull((s) => s.on)
   return (
-    <span className="welllist__pull" role={pulls ? 'img' : undefined} aria-label={pulls ? 'Pulling you' : undefined} title={pulls ? 'Pulling you' : undefined}>
-      {pulls && <TriangleAlert className="pullmark" size={size} strokeWidth={2} aria-hidden />}
+    <span className="welllist__pull" role={pulls ? 'img' : undefined} aria-label={pulls ? pullSaid(on) : undefined} title={pulls ? pullSaid(on) : undefined}>
+      {pulls && <PullTriangle on={on} size={size} />}
     </span>
   )
 }
@@ -508,8 +522,11 @@ export function AuroraChip(): JSX.Element | null {
   // The wells that reach you now, by the walk itself: what the chip counts, and its warning while there is one.
   // A well just changed or picked up still pulls while it eases out: the triangle says so, the number counts only wells listed.
   // Landed or not, the triangle is on while any well pulls you (wellPull.ts), and the chip grows to hold it.
-  const pulls = useWellPull((s) => s.wells)
+  // With gravity off the triangle is an outline for the wells that would pull you, and the number counts as it did: only
+  // wells that pull you.
+  const pulls = useWellPull((s) => (s.on ? s.wells : NO_KEYS))
   const pulled = useWellPull((s) => s.warned.size > 0)
+  const pullOn = useWellPull((s) => s.on)
   const wild = useWildHere((s) => s.wells)
   const reaching = wellOwners.reduce((n, o) => n + o.wells.filter((w) => pulls.has(wellKey(w))).length, 0) + wild.filter((w) => wildKeysOf(w).some((k) => pulls.has(k))).length
   useEffect(() => followWildHere(), [])
@@ -588,7 +605,7 @@ export function AuroraChip(): JSX.Element | null {
         style={{ ['--aurora' as string]: tint }}
         onClick={() => setStatusPanel('auroras', !open)}
         aria-expanded={open}
-        aria-label={`${said[0].toUpperCase()}${said.slice(1)} in this room.${pulled ? ' You are being pulled.' : ''} Show ${things === 1 ? 'it' : 'them'}.`}
+        aria-label={`${said[0].toUpperCase()}${said.slice(1)} in this room.${pulled ? (pullOn ? ' You are being pulled.' : ' A well would pull you.') : ''} Show ${things === 1 ? 'it' : 'them'}.`}
         title={label}
       >
         {/* The Aurora's Sparkles, the well's circle-letter-g (owner, 2026-12-18), each while its kind is here. */}
@@ -596,7 +613,7 @@ export function AuroraChip(): JSX.Element | null {
         {wellCount > 0 && <span className={`aurora-mark well-mark${wellsOn > 0 ? '' : ' is-still'}`}><CircleLetterG size={14} strokeWidth={2.25} aria-hidden /></span>}
         {/* Its room is kept while there could be a number: one coming as you walk never moves the row. */}
         {things > 1 && <span className="statchip__plus" style={more > 0 ? undefined : { visibility: 'hidden' }}>+{Math.max(1, more)}</span>}
-        {(wellCount > 0 || pulled) && <span className={`statchip__pullslot${pulled ? ' is-on' : ''}`}>{pulled && <TriangleAlert className="pullmark statchip__pull" size={18} strokeWidth={2} aria-hidden />}</span>}
+        {(wellCount > 0 || pulled) && <span className={`statchip__pullslot${pulled ? ' is-on' : ''}`}>{pulled && <PullTriangle on={pullOn} size={18} chip />}</span>}
       </button>
       {open && (
         <div className="hyperbar presence is-open hudplate hudpanel chamfered auroralist">

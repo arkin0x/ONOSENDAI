@@ -21449,6 +21449,10 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* Its opacity alone, glow and all: the browser fades it without painting it again. */
 @keyframes pullmark { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .pullmark { animation: none; } }
+/* Gravity off, a well would pull you were it on (owner, 2026-12-27): the same triangle as an outline, red, a little dimmer. */
+.pullmark.is-would { color: #e8202c; fill: none; filter: drop-shadow(0 0 4px rgba(255, 45, 45, 0.5)); animation-name: pullmark-would; }
+@keyframes pullmark-would { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.8; } }
+@media (prefers-reduced-motion: reduce) { .pullmark.is-would { opacity: 0.8; } }
 .statchip--aurora { position: relative; }
 /* The chip grows to hold it (owner, 2026-12-27: "sized appropriately"), after the marks and the count: the row's last
    chip, so nothing else moves. Whether the chip fits the row is measured with its room in (statchip-wrap--measure), so

@@ -5020,6 +5020,12 @@ select.avatars__input option:checked {
   .orbsquare.walklook { width: 88px; height: 88px; }
   .orbsquare.walklook .benchorb--inside { padding-bottom: 6px; }
 }
+/* In TERRAIN the ball's picture stands under what you hold (owner, 2026-12-27: "I like the position, but I don't like
+   them being covered"; hud/WalkLookSphere.tsx): the button keeps its place over everything and takes the drag, drawing
+   nothing; a copy of the ball in the same place, touching nothing, is drawn at the hand's layer (.terrain-compiler,
+   .terrain-held: z-index 0, later in the page), so the Compiler, the Hammer or a block in hand shows over it. */
+.orbsquare.walklook.is-under > .benchorb--inside { visibility: hidden; }
+.orbsquare.walklook.walklook--picture { z-index: 0; pointer-events: none; cursor: default; }
 
 /* VIEW's fly, forward over back (ViewFlyButtons.tsx; arkinox, 2026-11-02):
    the LOOK ball's glass, at the menu button's size, in the dock above the

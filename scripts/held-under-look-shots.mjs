@@ -1,0 +1,130 @@
+/**
+ * held-under-look-shots.mjs - what you hold in TERRAIN, drawn over the LOOK ball, both where they stand (owner,
+ * 2026-12-27: "I like the position, but I don't like them being covered"; hud/WalkLookSphere.tsx LookBallPicture).
+ *
+ *   node scripts/held-under-look-shots.mjs <app address> <out folder> [after|before]
+ *
+ * Each held thing in turn (the Compiler, the Hammer, the Quarry Charge, the swarm pod, a Glowcore flare, a Genesis
+ * shard, a shard of your own, a block, a crafted material) at rest, at a 412x915 phone upright, a 2000x1248 tablet and a
+ * 915x412 phone on their sides, all touch. "before" puts back how the ball was drawn (its own picture over the hand) by
+ * a style on the page, so the same build shows both. Each shot is checked: the button is still the one a finger finds
+ * at the ball's middle, and the picture stands exactly in the button's box. Also a still with no tool in hand.
+ */
+import { chromium } from 'playwright'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { getPublicKey, nip19 } from 'nostr-tools'
+
+const URL = (process.argv[2] ?? 'http://localhost:5241/').replace(/\/?$/, '/') + '?compiler=0'
+const OUT = process.argv[3] ?? '/tmp/held-under-look'
+const TAG = process.argv[4] ?? 'after'
+mkdirSync(OUT, { recursive: true })
+const SK = Uint8Array.from(Buffer.from('7f3c1d0b9a8e6f5d4c3b2a1908f7e6d5c4b3a29180f7e6d5c4b3a29180f7e6d5', 'hex'))
+const PK = getPublicKey(SK); const NS = nip19.nsecEncode(SK)
+const SIZES = [
+  { name: '412x915', w: 412, h: 915 },
+  { name: '2000x1248', w: 2000, h: 1248 },
+  { name: '915x412', w: 915, h: 412 },
+].filter((s) => !process.env.ONLY || process.env.ONLY.split(',').includes(s.name))
+// How the ball was drawn before: its own picture, over everything with the button; no copy under the hand.
+const BEFORE = '.orbsquare.walklook.is-under > .benchorb--inside { visibility: visible !important; } .walklook--picture { display: none !important; }'
+const ITEMS = ['compiler', 'hammer', 'charge', 'pod', 'flare', 'genesis', 'shard', 'block', 'material', 'empty']
+
+const lines = []
+let failed = 0
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
+for (const size of SIZES) {
+  const ctx = await browser.newContext({ viewport: { width: size.w, height: size.h }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 })
+  await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
+  await ctx.routeWebSocket(/.*/, (ws) => { if (/^wss?:\/\/(localhost|127\.0\.0\.1)/.test(ws.url())) { ws.connectToServer(); return } ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1]?.id ?? '', false, 'blocked: probe'])) }) })
+  const page = await ctx.newPage()
+  await (await ctx.newCDPSession(page)).send('Emulation.setEmulatedMedia', { features: [{ name: 'hover', value: 'none' }, { name: 'pointer', value: 'coarse' }, { name: 'any-hover', value: 'none' }, { name: 'any-pointer', value: 'coarse' }] })
+  const errors = []
+  page.on('pageerror', (e) => { errors.push(e.message); console.log(`${size.name} page error: ${e.message}`) })
+  await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [PK, NS])
+  await page.goto(URL)
+  await page.waitForTimeout(9000)
+  for (let i = 0; i < 3; i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(300) }
+  await page.evaluate(async () => {
+    const tu = (await import('/src/store/useTutorial.ts')).useTutorial
+    if (tu.getState().active) tu.getState().end('skipped')
+    const nc = (await import('/src/newcomer/useNewcomer.ts')).useNewcomer
+    nc.setState({ record: { ...nc.getState().record, stage: 'graduated', choice: undefined } })
+  })
+  await page.getByRole('button', { name: 'LATER' }).click({ timeout: 2000 }).catch(() => {})
+  const entered = await page.evaluate(async () => {
+    await (await import('/src/store/padMode.ts')).enterTerrainMode()
+    const t = await import('/src/store/useTerrain.ts')
+    if (!t.useTerrain.getState().active) await t.useTerrain.getState().enter()
+    return t.useTerrain.getState().active
+  })
+  if (!entered) { console.log(`FAIL ${size.name}: TERRAIN did not open`); failed++; await ctx.close(); continue }
+  await page.waitForTimeout(4000)
+  // Everything held made yours, one slot each (as scripts/held-canvas-shots.mjs), plus the Hammer and a Darkglass.
+  const slots = await page.evaluate(async () => {
+    const t = await import('/src/store/useTerrain.ts')
+    const db = await import('/src/lib/terrain/terrainDb.ts')
+    const hs = await import('/src/lib/terrain/hotbarSlots.ts')
+    const fi = await import('/src/lib/flare/flareItem.ts')
+    const { useWorkshop } = await import('/src/store/useWorkshop.ts')
+    let inv = db.withCharges(db.withCompiler(t.useTerrain.getState().inventory, 'made'), 3)
+    if (!inv.hotbar.some(db.isPod)) inv = db.withMissiles(db.withPod(inv, 'granted'), 24)
+    t.useTerrain.setState({ inventory: inv })
+    if (!t.useTerrain.getState().inventory.hotbar.includes(fi.flareSlotOf(42))) t.useTerrain.getState().gainFlare(42)
+    inv = t.useTerrain.getState().inventory
+    inv = { ...inv, hotbar: inv.hotbar.map((id) => (id === db.HAMMER_ID ? 0 : id)) }
+    const free = () => inv.hotbar.findIndex((id, i) => !id && !(inv.held ?? [])[i])
+    const put = (id, n) => { const at = free(); inv = { ...inv, hotbar: inv.hotbar.map((x, i) => (i === at ? id : x)), counts: n ? { ...inv.counts, [id]: n } : inv.counts } }
+    put(197, 5)
+    put(db.HAMMER_ID); inv = { ...inv, hammer: 'found' }
+    put(66, 5)
+    const F = [[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1], [2, 3, 7], [2, 7, 6], [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]]
+    const v = [], f = []
+    for (const { at: o, size, c } of [{ at: [-3, 0, -3], size: [6, 1, 6], c: [0.55, 0.45, 0.35] }, { at: [-1, 1, -1], size: [2, 26, 2], c: [0.9, 0.85, 0.7] }, { at: [-1, 27, -1], size: [2, 3, 2], c: [1, 0.6, 0.15] }]) {
+      const base = v.length
+      for (const x of [0, 1]) for (const y of [0, 1]) for (const z of [0, 1]) v.push({ p: [o[0] + x * size[0], o[1] + y * size[1], o[2] + z * size[2]], c })
+      for (const tri of F) f.push(tri.map((k) => k + base))
+    }
+    const made = useWorkshop.getState().addShard({ unit: 0, extent: 64, mode: 'solid', vertices: v, faces: f, up: false, spin: 0 }, 'Candle Stand')
+    if (made) await made.saved
+    inv = hs.withHeld(inv, { kind: 'shard', id: made.id, name: 'Candle Stand' }, free())
+    if (!inv.hotbar.includes(5)) put(5, 9)
+    else inv = { ...inv, counts: { ...inv.counts, 5: 9 } }
+    const empty = free()
+    t.useTerrain.setState({ inventory: { ...inv, slot: inv.hotbar.indexOf(5) } })
+    inv = t.useTerrain.getState().inventory
+    return {
+      compiler: inv.hotbar.indexOf(db.COMPILER_ID), hammer: inv.hotbar.indexOf(db.HAMMER_ID), charge: inv.hotbar.indexOf(db.QUARRY_ID), pod: inv.hotbar.findIndex(db.isPod),
+      flare: inv.hotbar.indexOf(fi.flareSlotOf(42)), genesis: inv.hotbar.indexOf(197), shard: (inv.held ?? []).findIndex((h) => h?.kind === 'shard'),
+      block: inv.hotbar.indexOf(5), material: inv.hotbar.indexOf(66), empty,
+    }
+  })
+  console.log(`${size.name}: slots ${JSON.stringify(slots)}`)
+  if (TAG === 'before') await page.addStyleTag({ content: BEFORE })
+  const choose = (slot) => page.evaluate(async (n) => { (await import('/src/store/useTerrain.ts')).useTerrain.getState().selectSlot(n) }, slot)
+  for (const item of ITEMS) {
+    if (slots[item] < 0) { console.log(`FAIL ${size.name} ${item}: no slot for it`); failed++; continue }
+    await choose(slots[item])
+    await page.waitForTimeout(3500)
+    await page.evaluate(() => { for (const a of document.getAnimations()) { a.pause(); a.currentTime = 0 } })
+    await page.waitForTimeout(400)
+    const check = await page.evaluate(() => {
+      const b = document.querySelector('button.walklook'), p = document.querySelector('.walklook--picture')
+      if (!b) return { ball: false }
+      const r = b.getBoundingClientRect(), q = p?.getBoundingClientRect()
+      const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+      return { ball: true, box: [r.left, r.top, r.width, r.height].map((x) => +x.toFixed(1)), finger: !!top && b.contains(top), picture: q ? [q.left, q.top, q.width, q.height].map((x) => +x.toFixed(1)) : null }
+    })
+    await page.screenshot({ path: `${OUT}/${TAG}-${size.name}-${item}.png`, timeout: 180_000 })
+    const same = check.picture && check.box && check.picture.every((x, i) => Math.abs(x - check.box[i]) < 0.6)
+    const ok = check.ball && check.finger && (TAG === 'before' || same)
+    if (!ok) failed++
+    const line = `${ok ? 'ok  ' : 'FAIL'} ${size.name} ${item}: LOOK ball ${check.ball ? `at ${check.box}` : 'not shown'}; a finger at its middle ${check.finger ? 'finds the ball' : 'finds something else'}; picture ${check.picture ? (same ? 'in the same box' : `at ${check.picture}`) : 'none'}`
+    console.log(line); lines.push(line)
+  }
+  if (errors.length) { failed++; lines.push(`FAIL ${size.name}: page errors: ${[...new Set(errors)].join('; ')}`) }
+  await ctx.close()
+}
+await browser.close()
+writeFileSync(`${OUT}/${TAG}-checks.txt`, lines.join('\n') + '\n')
+console.log(failed ? `${failed} checks FAILED` : 'all checks ok')
+process.exit(failed ? 1 : 0)

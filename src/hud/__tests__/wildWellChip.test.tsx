@@ -238,12 +238,13 @@ describe('a phone on its side: each well\'s "Pulling you" on the name line', () 
     await m.unmount()
   })
 
-  it('there the stylesheet hides only the cores and the pull, never the triangles, and keeps the name whole', () => {
+  it('there the stylesheet hides nothing: the cores, the pull and the triangles shown, the actions ending the facts\' line, the name whole', () => {
     const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')
     const at = css.indexOf('.auroralist:has(.welllist__row--wild) { --hudpanel-bottom')
     expect(at).toBeGreaterThan(0)
     const block = css.slice(css.lastIndexOf('@media (orientation: landscape) and (max-height: 520px)', at), css.indexOf('\n}\n', at))
-    expect(block).toMatch(/\.welllist__row--wild :is\(\.welllist__size, \.welllist__strength-shown\) \{ display: none; \}/)
+    expect(block).toMatch(/\.welllist__well :is\(\.welllist__wellacts, \.welllist__wildacts\) \{ flex: 0 0 auto; display: flex; margin-left: auto;/)
+    expect(block).not.toMatch(/display: none/)
     expect(block).not.toMatch(/\.welllist__wells \{[^}]*display: none/)
     expect(block).not.toMatch(/\.welllist__pull \{[^}]*display: none/)
     expect(block).not.toMatch(/\.auroralist__name \{[^}]*(ellipsis|display: none)/)

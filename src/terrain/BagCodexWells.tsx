@@ -1,0 +1,167 @@
+/**
+ * BagCodexWells.tsx - the CODEX's WELLS section: the wild gravity wells you WATCH (owner, 2026-12-26: "inside, the wild
+ * well should have a watch button to put it in the codex"), as the SPRITES section's WATCHING rows are
+ * (terrain/BagCodexSprites.tsx). The record is store/wildWatch.ts: this device's own, per identity, never published.
+ *
+ * - WATCHING: a row a watched well: its core (the cracked silver of a wild well, each its own way), its size, its pull,
+ *   the block you began to watch it at, how far it has drifted since, how far it is from you now, how far its HOME is
+ *   (where each cycle of its drift begins, and ends: lib/wildWells/watch.ts wildHomeOffset), and a sprite card's
+ *   buttons: ROUTE (a VIEW on where it is now, the bag closing), ORBIT (its whole path drawn, HOME round to HOME:
+ *   store/wildOrbit.ts; again, it goes) and UNWATCH (owner, 2026-12-26). A wild well drifts, so it is followed by its id
+ *   and the world clock, worked out again once a second while this shows.
+ *
+ * A well in another plane than yours is not here: its distance says so and ROUTE stands off. Nothing else to do: a
+ * wild well is nobody's, and nothing changes one.
+ */
+
+import { useEffect, useMemo, useState } from 'react'
+import { Binoculars, Orbit, Route } from 'lucide-react'
+import { heightWords } from '../lib/codex'
+import { cragSeed } from '../scene/wellCrags'
+import { driftBetween, driftWords, farWords, homeDistance, memberDistances, wildCentreAt, wildSizeWords, wildWellOfId, type WildMark } from '../lib/wildWells/watch'
+import { hideWildOrbit, showWildOrbit, useWildOrbit } from '../store/wildOrbit'
+import { routeScale } from '../lib/sprites/route'
+import type { WildWell } from '../lib/wildWells/wildWells'
+import { useCyberspace } from '../store/useCyberspace'
+import { useTerrain } from '../store/useTerrain'
+import { loadWildWatch, setWildWatch, useWildWatch } from '../store/wildWatch'
+import { wildClock } from '../store/wildClock'
+import { sceneFov } from '../store/portraitFov'
+import { Chamfer } from '../hud/ui/Chamfer'
+import { sinceWords } from '../hud/spriteLook'
+
+/** How often the rows' distances are worked out again while the section shows, ms: the wells drift. */
+export const WELLS_TICK_MS = 1000
+
+export function CodexWells(): JSX.Element {
+  const me = useCyberspace((s) => s.identity.pubkey)
+  const owner = useWildWatch((s) => s.owner)
+  const record = useWildWatch((s) => s.record)
+  useEffect(() => { loadWildWatch() }, [me])
+  const [now, setNow] = useState(() => wildClock.now())
+  useEffect(() => { const t = setInterval(() => setNow(wildClock.now()), WELLS_TICK_MS); return () => clearInterval(t) }, [])
+  // Oldest watch first, as a list that only grows at its end.
+  const rows = useMemo(() => (owner === me ? Object.entries(record.watched).sort((a, b) => a[1].at - b[1].at) : []), [owner, me, record])
+  return (
+    <div className="codex__scroll codex__scroll--wells">
+      <section className="codex__group" aria-label="WATCHING">
+        <h3 className="bagsection codex__head">
+          <span className="bagsection__word">WATCHING</span>
+          <span className="bagsection__rule" aria-hidden="true" />
+          <span className="codex__count">{heightWords(rows.length)}</span>
+        </h3>
+        {rows.length > 0 && (
+          <ul className="codexwatch">
+            {rows.map(([id, mark]) => <WellRow key={id} id={id} mark={mark} now={now} />)}
+          </ul>
+        )}
+      </section>
+    </div>
+  )
+}
+
+/** ROUTE: a VIEW on where the well is now, its reach on the screen; the bag closes. */
+export function routeToWell(w: WildWell, now: number): void {
+  if (useTerrain.getState().sheet) useTerrain.getState().setSheet(false)
+  const aspect = typeof window === 'undefined' || !(window.innerHeight > 0) ? 1 : window.innerWidth / window.innerHeight
+  useCyberspace.getState().viewAt(wildCentreAt(w, now), w.plane, `${wildSizeWords(w)} wild well`.toUpperCase(), routeScale(w.reach, aspect, 0, sceneFov()))
+}
+
+function WellRow({ id, mark, now }: { id: string; mark: WildMark; now: number }): JSX.Element {
+  const well = useMemo(() => wildWellOfId(id), [id])
+  const here = useCyberspace((c) => c.cursor ?? c.position)
+  const plane = useCyberspace((c) => c.plane)
+  const there = well !== null && well.plane === plane
+  const away = there && here ? Math.min(...memberDistances(well, here, now)) : null
+  const drift = well ? driftBetween(well, mark.at, now) : null
+  const home = there && here ? homeDistance(well, here) : null
+  const orbiting = useWildOrbit((s) => s.shown?.well.id === id)
+  const size = well ? `${wildSizeWords(well)}, ${well.core === 1 ? '1 core' : `${well.core} cores`}${well.pair ? ' each' : ''}` : 'Not known'
+  return (
+    <li className="codexwatch__row codexwatch__row--well" data-well={id}>
+      <div className="codexwatch__hit">
+        <WellArt id={id} />
+        <span className="codexwatch__words">
+          <span className="codexwatch__name">Wild well</span>
+          <span className="codexwatch__kind">{size}</span>
+          <span className="codexwatch__facts">
+            <span className="codexwatch__fact"><span className="codexwatch__label">Pull</span><span className="codexwatch__value">{well ? `${well.strength}X` : 'Not known'}</span></span>
+            <span className="codexwatch__fact"><span className="codexwatch__label">Since</span><span className="codexwatch__value">{capital(sinceWords(mark))}</span></span>
+            <span className="codexwatch__fact"><span className="codexwatch__label">Drifted</span><span className="codexwatch__value">{drift === null ? 'Not known' : driftWords(drift)}</span></span>
+            <span className="codexwatch__fact"><span className="codexwatch__label">Distance</span><span className="codexwatch__value">{away === null ? 'Another plane' : farWords(away)}</span></span>
+            <span className="codexwatch__fact"><span className="codexwatch__label">Home</span><span className="codexwatch__value">{home === null ? 'Another plane' : farWords(home)}</span></span>
+          </span>
+          {/* A sprite card's half-width buttons, in pairs: ROUTE and ORBIT, then UNWATCH. */}
+          <span className="spritecard__acts codexwatch__acts">
+            <button type="button" className="spritecard__view spritecard__route chamfered" disabled={!there} onClick={() => { if (well) routeToWell(well, wildClock.now()) }}><Route size={13} strokeWidth={2.25} aria-hidden />ROUTE</button>
+            <button type="button" className={`spritecard__view spritecard__route chamfered${orbiting ? ' is-on' : ''}`} aria-pressed={orbiting} disabled={!there} onClick={() => { if (orbiting) hideWildOrbit(); else if (well) showWildOrbit(well) }}><Orbit size={13} strokeWidth={2.25} aria-hidden />ORBIT</button>
+            <button type="button" className="spritecard__view spritecard__watch chamfered is-on" aria-pressed onClick={() => void setWildWatch(id, false)}><Binoculars size={13} strokeWidth={2.25} aria-hidden />UNWATCH</button>
+          </span>
+        </span>
+      </div>
+    </li>
+  )
+}
+
+const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
+
+/** A small number from the well's own (scene/wellCrags.ts cragSeed), and the next, as the picture's cracks run. */
+function rng(seed: number): () => number {
+  let a = Math.floor(seed * 4096) >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+/** The picture's cracks: a few jagged runs across the ball, by the well's own number. */
+export function wellArtCracks(id: string): Array<{ points: string; lit: boolean }> {
+  const r = rng(cragSeed(id) + 1)
+  const out: Array<{ points: string; lit: boolean }> = []
+  const runs = 4 + Math.floor(r() * 3)
+  for (let k = 0; k < runs; k++) {
+    // From a point on the rim, across, in sharp turns.
+    const a0 = r() * Math.PI * 2
+    let x = 29 + 25 * Math.cos(a0), y = 29 + 25 * Math.sin(a0)
+    let dir = a0 + Math.PI + (r() - 0.5) * 1.2
+    const pts = [`${x.toFixed(1)},${y.toFixed(1)}`]
+    const steps = 4 + Math.floor(r() * 4)
+    for (let i = 0; i < steps; i++) {
+      dir += (r() - 0.5) * 1.6
+      const len = 4 + r() * 6
+      x += Math.cos(dir) * len
+      y += Math.sin(dir) * len
+      if ((x - 29) ** 2 + (y - 29) ** 2 > 26 * 26) break
+      pts.push(`${x.toFixed(1)},${y.toFixed(1)}`)
+    }
+    if (pts.length > 1) out.push({ points: pts.join(' '), lit: r() < 0.55 })
+  }
+  return out
+}
+
+/** A wild well's core, small: polished silver, cracked its own way, some cracks with an ember in them. */
+function WellArt({ id }: { id: string }): JSX.Element {
+  const cracks = useMemo(() => wellArtCracks(id), [id])
+  const grad = `wellart-${id.replace(/[^0-9a-z]/gi, '')}`
+  return (
+    <Chamfer className="codex-frame is-found is-pinned">
+      <span className="codex-art codex-art--well">
+        <svg viewBox="0 0 58 58" width="58" height="58" aria-hidden>
+          <defs>
+            <radialGradient id={grad} cx="0.38" cy="0.32" r="0.75">
+              <stop offset="0" stopColor="#f4f7fa" />
+              <stop offset="0.45" stopColor="#aab3bd" />
+              <stop offset="1" stopColor="#3c434c" />
+            </radialGradient>
+          </defs>
+          <circle cx="29" cy="29" r="26" fill={`url(#${grad})`} />
+          {cracks.map((c, i) => <polyline key={i} points={c.points} fill="none" stroke={c.lit ? '#ff6a1a' : 'rgba(30, 34, 40, 0.75)'} strokeWidth={c.lit ? 1.1 : 0.8} strokeLinejoin="miter" strokeLinecap="round" />)}
+        </svg>
+      </span>
+      <span className="codex-frame__pin"><Binoculars size={11} strokeWidth={2.5} aria-hidden /></span>
+    </Chamfer>
+  )
+}

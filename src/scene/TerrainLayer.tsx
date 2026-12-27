@@ -1305,11 +1305,11 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
   return (
     <group ref={frame} name="terrain-marks" visible={false} matrixAutoUpdate={false}>
       {/* The targeted block: a thin plain outline that never blooms (owner, 2026-11-24: "get rid of the block preview glow"). */}
-      <lineSegments ref={outline} geometry={CURSOR_EDGES} renderOrder={5} material={outlineMaterial} />
+      <lineSegments ref={outline} name="terrain-target-outline" geometry={CURSOR_EDGES} renderOrder={5} material={outlineMaterial} />
       {/* What a smash there would take, pulsing (SmashPreview.tsx): the Compiler in hand, or the Hammer while SMASH is held. */}
       <SmashPreview />
       {/* The ghost at arm's length: the block in hand, see through, where PLACE puts it in open air. */}
-      <group ref={ghostGroup} visible={false}>
+      <group ref={ghostGroup} name="terrain-place-ghost" visible={false}>
         <mesh geometry={GHOST_BOX} material={ghost.fill} renderOrder={4} raycast={() => {}} />
         <primitive object={ghost.lines} renderOrder={5} />
       </group>

@@ -105,6 +105,33 @@ describe('a mark over each wild well you watch, and no other', () => {
   })
 })
 
+describe('a shown mark keeps showing as the wells round you change', () => {
+  it('a new list of the same wells (crossing into a new region) never starts its fade again', async () => {
+    const was = { raf: globalThis.requestAnimationFrame, caf: globalThis.cancelAnimationFrame }
+    const started: number[] = [], stopped: number[] = []
+    let n = 0
+    globalThis.requestAnimationFrame = ((): number => { started.push(++n); return n }) as typeof requestAnimationFrame
+    globalThis.cancelAnimationFrame = ((id: number): void => { stopped.push(id) }) as typeof cancelAnimationFrame
+    try {
+      watch(me(), a.id)
+      const m = await mount(createElement(WatchedWellMarks))
+      expect(started.length).toBe(1)
+      useWildWells.setState({ wells: [a, b] })
+      await new Promise((r) => setTimeout(r, 20))
+      expect(stopped).toEqual([])
+      expect(started.length).toBe(1)
+      // A well you watch coming into the list does start it afresh, for the new mark.
+      watch(me(), a.id, b.id)
+      await new Promise((r) => setTimeout(r, 20))
+      expect(stopped).toEqual([1])
+      await m.unmount()
+    } finally {
+      globalThis.requestAnimationFrame = was.raf
+      globalThis.cancelAnimationFrame = was.caf
+    }
+  })
+})
+
 describe('where a mark goes and how much it shows', () => {
   const W = 400, H = 800
   it('just over its core\'s top edge, the same size however far', () => {

@@ -58,9 +58,14 @@ export function WatchedWellMarks(): JSX.Element | null {
     return [...out]
   }, [on, record, wells, plane])
   const host = useRef<HTMLDivElement | null>(null)
+  // How much each mark shows now, kept across changes to the wells loaded round you, so crossing into a new region never
+  // starts a shown mark's fade again from nothing.
+  const shownRef = useRef(new Map<string, number>())
+  const key = ids.join(',')
   useEffect(() => {
     if (ids.length === 0 || typeof requestAnimationFrame === 'undefined') return
-    const shown = new Map<string, number>()
+    const shown = shownRef.current
+    for (const id of [...shown.keys()]) if (!ids.includes(id)) shown.delete(id)
     let raf = 0, last = performance.now()
     const tick = (): void => {
       raf = requestAnimationFrame(tick)
@@ -83,7 +88,8 @@ export function WatchedWellMarks(): JSX.Element | null {
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
-  }, [ids])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the ids themselves, not each new list of them
+  }, [key])
   if (ids.length === 0) return null
   return (
     <div className="wellmarks" ref={host} aria-hidden>

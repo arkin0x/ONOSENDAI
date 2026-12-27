@@ -142,6 +142,21 @@ for (const size of SIZES) {
       for (const b of boxes) check(!meet(ro, b), `${label} NUDGE ${nudge}: clear of ${k}`)
     }
   }
+  // The widest figures (a cursor about 2^84 away on every axis: tens of yotta gibsons, two-digit LCA heights): the plate
+  // keeps its size, nothing wraps.
+  const plateBox = () => page.evaluate(() => { const r = document.querySelector('.cursorreadout').getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height) } })
+  const near = await plateBox()
+  await page.evaluate(() => {
+    const s = window.__store.getState(); const p = s.position; const far = 1n << 84n
+    const away = (v) => (v >= far ? v - far + 12345n : v + far - 12345n)
+    window.__store.setState({ cursor: { ...s.cursor, x: away(p.x), y: away(p.y), z: away(p.z) } })
+  })
+  await settle(page, 1200)
+  const wide = await plateBox()
+  const farText = await page.evaluate(() => document.querySelector('.cursorreadout')?.innerText.replace(/\s+/g, ' '))
+  console.log(`${label}: far cursor reads "${farText}"; plate ${JSON.stringify(near)} near, ${JSON.stringify(wide)} far`)
+  check(near.w === wide.w && near.h === wide.h, `${label}: the plate keeps its size with the widest figures`)
+  await page.screenshot({ path: `${OUT}/${label}-4-far-cursor.png` })
   // RECALL: the cursor back on the avatar, and the readout goes.
   await page.evaluate(() => { const s = window.__store.getState(); window.__store.setState({ cursor: { ...s.cursor, x: s.position.x, y: s.position.y, z: s.position.z } }) })
   await settle(page, 900)

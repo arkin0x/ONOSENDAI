@@ -41,7 +41,7 @@ vi.mock('zustand', async (importOriginal) => {
   return { ...real, create: (init?: Parameters<typeof real.create>[0]) => (init === undefined ? live : live(init)) }
 })
 
-import { CursorReadout, cursorGibsons, readoutFigures } from '../CursorReadout'
+import { CursorReadout, cursorGibsons, gibsonWords, readoutFigures } from '../CursorReadout'
 import { gibsonsBetween } from '../../lib/portal'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useScan } from '../../store/useScan'
@@ -122,7 +122,7 @@ describe('its figures are estimateHopCost\'s', () => {
     expect(f.k).toBe(terrainK(to.x, to.y, to.z, 0))
     expect(f.lca).toEqual({ x: e.lcaX, y: e.lcaY, z: e.lcaZ })
     expect(f.gibsons).toBe(8n)
-    expect(f.distG).toBe('8 G')
+    expect(f.distG).toBe('8 gibsons')
     expect(f.distM).toBe(formatDistance(8n))
   })
 
@@ -151,6 +151,15 @@ describe('its figures are estimateHopCost\'s', () => {
 })
 
 describe('the distance', () => {
+  it('is spelled out in gibsons, compact past a thousand, never wider than the plate', () => {
+    expect(gibsonWords(1n)).toBe('1 gibson')
+    expect(gibsonWords(3n)).toBe('3 gibsons')
+    expect(gibsonWords(999n)).toBe('999 gibsons')
+    expect(gibsonWords(1040n)).toBe('1.04K gibsons')
+    for (const g of [999n, 123_456n, 999_999_999n, 1n << 52n, 1n << 84n, (1n << 85n) * 2n]) expect(gibsonWords(g).length).toBeLessThanOrEqual(13)
+  })
+
+
   it('is gibsonsBetween\'s, near and far', () => {
     const a = { x: 10n, y: 20n, z: 30n }
     const cases: Position[] = [

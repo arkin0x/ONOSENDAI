@@ -6,7 +6,7 @@
  *
  * The old readout was the move label under the cursor (scene/CoveringBox.tsx), drawn only at your head, so it went
  * when moving the cursor became VIEW's (#1093, #1105). This is its figures on a HUD plate instead: DISTANCE in gibsons
- * and in the app's metric words (sno-core formatDistance, as the chips say how far a person or a portal is), OPS (the
+ * (spelled out, gibsonWords) and in the app's metric words (sno-core formatDistance, as the chips say how far a person or a portal is), OPS (the
  * estimate's Cantor ops, formatOps), K (the terrain height at the cursor, as POSITION and VIEW show it) and LCA, the
  * boundary height on each axis, in the compass's axis colours. Every figure is estimateHopCost's for your avatar and
  * the cursor, in the plane the hop lands in (hopPlane), as HOP HERE prices it, so the two never disagree.
@@ -28,7 +28,6 @@ import { estimateHopCost, type Plane } from 'cyberspace-core'
 import { formatDistance } from 'sno-core/scale'
 import { formatOps, type Position } from '../lib/space'
 import { gibsonsBetween } from '../lib/portal'
-import { distanceWords } from './HopHoldPanel'
 import { hopPlane, MAX_COMPUTE_HEIGHT, samePosition, useCyberspace } from '../store/useCyberspace'
 import { useBuilder } from '../store/useBuilder'
 import { useScan } from '../store/useScan'
@@ -38,7 +37,7 @@ import { useNewcomerView } from '../newcomer/useNewcomer'
 export interface ReadoutFigures {
   /** The cursor's straight-line distance from your avatar, whole gibsons. */
   gibsons: bigint
-  /** That in gibsons ("1,234 G", "2^40 G") and in metric words ("143 nm"). */
+  /** That in gibsons ("3 gibsons", "1.04K gibsons") and in metric words ("143 nm"). */
   distG: string
   distM: string
   /** The estimate's Cantor ops, compact ("2.05K"). */
@@ -65,13 +64,24 @@ export function cursorGibsons(a: Position, b: Position): bigint {
   return BigInt(r)
 }
 
+/**
+ * Gibsons spelled out, as SCALE and the well details say them ("1 gibson", "4 gibsons"), whole below a thousand and
+ * compact past it with the OPS figure's prefixes ("1.04K gibsons", "38.7Y gibsons"): never wider than 13 characters, the
+ * plate's fixed width.
+ */
+export function gibsonWords(g: bigint): string {
+  if (g === 1n) return '1 gibson'
+  if (g < 1000n) return `${g} gibsons`
+  return `${formatOps(Number(g))} gibsons`
+}
+
 /** The readout's figures for a hop from `position` to `cursor` landing in `plane`: estimateHopCost's, worded. */
 export function readoutFigures(position: Position, cursor: Position, plane: Plane): ReadoutFigures {
   const est = estimateHopCost(position.x, position.y, position.z, cursor.x, cursor.y, cursor.z, plane, MAX_COMPUTE_HEIGHT)
   const gibsons = cursorGibsons(position, cursor)
   return {
     gibsons,
-    distG: distanceWords(gibsons),
+    distG: gibsonWords(gibsons),
     distM: formatDistance(gibsons),
     ops: formatOps(est.totalOps),
     k: est.terrainK,

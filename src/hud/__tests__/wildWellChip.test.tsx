@@ -1,0 +1,254 @@
+/**
+ * wildWellChip.test.tsx - wild wells on the room chip and in the CODEX (owner, 2026-12-26: "wild wells should show the
+ * gravity chip. inside, the wild well should have a watch button to put it in the codex"; "obviously you can't change
+ * the options nor pick up wild wells"; the WELLS row's HOME and ORBIT):
+ * - near one, the chip shows, counts it and warns while it pulls; its row is read only, with WATCH alone;
+ * - WATCH keeps it on this device (nothing published), and the CODEX's WELLS section has its row: size, pull, since,
+ *   drifted, distance, home, ROUTE, ORBIT (on and off again) and UNWATCH;
+ * - nothing edits a wild well: the placed wells' own changes refuse its id, and a change of placed wells keeps it pulling.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.hoisted(() => {
+  ;(globalThis as { WebSocket?: unknown }).WebSocket = class {
+    static OPEN = 1
+    readyState = 0
+    onopen = null; onclose = null; onerror = null; onmessage = null
+    send(): void {}
+    close(): void {}
+    addEventListener(): void {}
+    removeEventListener(): void {}
+  }
+  const m = new Map<string, string>()
+  ;(globalThis as { localStorage?: Storage }).localStorage = {
+    get length() { return m.size },
+    clear: () => m.clear(),
+    getItem: (k: string) => m.get(k) ?? null,
+    key: (i: number) => [...m.keys()][i] ?? null,
+    removeItem: (k: string) => { m.delete(k) },
+    setItem: (k: string, v: string) => { m.set(k, String(v)) },
+  }
+})
+
+const published = vi.hoisted(() => ({ n: 0 }))
+vi.mock('../../lib/workers', () => ({ postProof: vi.fn(), cancelProof: vi.fn(), setProofHandler: vi.fn() }))
+vi.mock('../../lib/relay', () => ({
+  publishMany: vi.fn(async () => { published.n++; return { ok: true } }),
+  publish: vi.fn(async () => { published.n++; return { ok: true } }),
+  query: vi.fn(async () => []),
+  relaySet: () => ['wss://relay.test'],
+}))
+
+import { createElement } from 'react'
+import { mount, textOf, type Host } from '../../test/elementRoot'
+import { AuroraChip } from '../AuroraChip'
+import { setStatusPanel } from '../statusPanels'
+import { CodexWells } from '../../terrain/BagCodexWells'
+import { useWellPull } from '../../store/wellPull'
+import { useTutorial } from '../../store/useTutorial'
+import { useProfiles } from '../../store/useProfiles'
+import { useCyberspace } from '../../store/useCyberspace'
+import { useGravityWells, pickUpWell, setWellStrength } from '../../store/useGravityWells'
+import { useWildWells, appliedOf } from '../../store/useWildWells'
+import { useWildWatch, useWildHere, checkWildHere } from '../../store/wildWatch'
+import { orbitLabel, useWildOrbit } from '../../store/wildOrbit'
+import { wellField } from '../../store/wellHold'
+import { setWildClockForTest } from '../../store/wildClock'
+import { setWildWellsSwitchForTest } from '../../lib/wildWells/switch'
+import { TIERS, T0_MS, wellOf, wildKey, type WildWell } from '../../lib/wildWells/wildWells'
+import { WILD_WATCH_PREFIX, wildCentreAt } from '../../lib/wildWells/watch'
+
+const NOW = T0_MS + 555_000_000_000
+const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 5))
+
+function firstWell(): WildWell {
+  const n = BigInt(TIERS[0].n)
+  for (let i = 0; i < 40000; i++) {
+    const w = wellOf(0, (300_000n + BigInt(i)) << n, 77n << n, (400_000n + BigInt(i % 7)) << n, 0)
+    if (w && !w.pair) return w
+  }
+  throw new Error('no well')
+}
+const well = firstWell()
+const me = (): string => useCyberspace.getState().identity.pubkey
+const ask = useProfiles.getState().request
+const cursorWas = useCyberspace.getState().cursor
+const planeWas = useCyberspace.getState().plane
+const focusWas = useCyberspace.getState().focus
+
+/** You stand at the well's core now, in its plane. */
+function beside(): void {
+  const at = wildCentreAt(well, NOW)
+  useCyberspace.setState({ cursor: at, plane: well.plane })
+  useWildWells.setState({ wells: [well] })
+  checkWildHere()
+}
+
+beforeEach(() => {
+  published.n = 0
+  setWildWellsSwitchForTest(true)
+  setWildClockForTest(() => NOW)
+  useProfiles.setState({ request: () => {} })
+  useTutorial.setState({ active: false })
+  useGravityWells.setState({ owners: [], off: new Set() })
+  useWildWatch.setState({ owner: '', record: { v: 1, watched: {} } })
+  localStorage.clear()
+})
+afterEach(() => {
+  setStatusPanel('auroras', false)
+  useWellPull.setState({ wells: new Set(), warned: new Set() })
+  useWildWells.setState({ wells: [] })
+  useWildHere.setState({ wells: [] })
+  useWildOrbit.setState({ shown: null })
+  useCyberspace.setState({ cursor: cursorWas, plane: planeWas, focus: focusWas })
+  useProfiles.setState({ request: ask })
+  setWildWellsSwitchForTest(null)
+  setWildClockForTest(null)
+})
+
+const classed = (m: { all: () => Host[] }, cls: string): Host[] => m.all().filter((h) => String(h.props.className ?? '').split(' ').includes(cls))
+
+describe('the room chip near a wild well', () => {
+  it('shows while its pull reaches you, counts it, and warns while it pulls', async () => {
+    useCyberspace.setState({ cursor: { x: 0n, y: 0n, z: 0n } })
+    const m = await mount(createElement(AuroraChip))
+    expect(classed(m, 'statchip--aurora')).toHaveLength(0)
+    beside(); await settle()
+    const chip = classed(m, 'statchip--aurora')[0]
+    expect(chip).toBeDefined()
+    expect(String(chip.props['aria-label'])).toContain('A gravity well in this room.')
+    expect(classed(m, 'well-mark')).toHaveLength(1)
+    const k = wildKey(well, 0)
+    useWellPull.setState({ wells: new Set([k]), warned: new Set([k]) }); await settle()
+    expect(String(classed(m, 'statchip--aurora')[0].props['aria-label'])).toContain('You are being pulled.')
+    await m.unmount()
+  })
+
+  it('its row is read only: its size, its cores and pull, and WATCH, nothing that changes it', async () => {
+    beside()
+    const m = await mount(createElement(AuroraChip))
+    setStatusPanel('auroras', true); await settle()
+    const row = classed(m, 'welllist__row--wild')[0]
+    expect(row).toBeDefined()
+    expect(textOf(row)).toContain('SMALL WILD WELL')
+    expect(textOf(row)).toContain(`${well.core} CORES`)
+    expect(textOf(row)).toContain(`${well.strength}X`)
+    const buttons = (h: Host): Host[] => [h, ...h.children.flatMap((c) => (typeof c === 'string' ? [] : buttons(c)))].filter((x) => x.type === 'button')
+    expect(buttons(row).map(textOf)).toEqual(['WATCH'])
+    // No switch, no strengths, no pick up, no mute: none of a placed well's controls.
+    for (const cls of ['welllist__strengths', 'welllist__strength', 'auroralist__switch', 'auroralist__ask']) expect(classed(m, cls)).toHaveLength(0)
+    expect(m.all().some((h) => h.props['aria-label'] === 'Pick it up')).toBe(false)
+    await m.unmount()
+  })
+
+  it('WATCH keeps it on this device alone, UNWATCH takes it off; nothing is published', async () => {
+    beside()
+    const m = await mount(createElement(AuroraChip))
+    setStatusPanel('auroras', true); await settle()
+    await m.press('WATCH'); await settle()
+    expect(Object.keys(useWildWatch.getState().record.watched)).toEqual([well.id])
+    expect(JSON.parse(String(localStorage.getItem(WILD_WATCH_PREFIX + me()))).watched[well.id].at).toBe(NOW)
+    expect(m.says('UNWATCH')).toBe(true)
+    await m.press('UNWATCH'); await settle()
+    expect(useWildWatch.getState().record.watched).toEqual({})
+    expect(published.n).toBe(0)
+    await m.unmount()
+  })
+})
+
+describe('the guards: the switch, the identity, the view', () => {
+  it('with wild wells off on this device, no wild well is near and the chip has no wild row', async () => {
+    setWildWellsSwitchForTest(false)
+    beside()
+    expect(useWildHere.getState().wells).toEqual([])
+    const m = await mount(createElement(AuroraChip))
+    setStatusPanel('auroras', true); await settle()
+    expect(classed(m, 'welllist__row--wild')).toHaveLength(0)
+    expect(classed(m, 'statchip--aurora')).toHaveLength(0)
+    await m.unmount()
+  })
+
+  it('another identity\'s watches show neither on the chip nor in the codex', async () => {
+    beside()
+    const other = 'f'.repeat(64)
+    expect(other).not.toBe(me())
+    const theirs = { v: 1 as const, watched: { [well.id]: { at: NOW - 60_000, block: 930_000 } } }
+    useWildWatch.setState({ owner: other, record: theirs })
+    localStorage.setItem(WILD_WATCH_PREFIX + other, JSON.stringify(theirs))
+    const chip = await mount(createElement(AuroraChip))
+    setStatusPanel('auroras', true); await settle()
+    // Theirs is not loaded over: what is held is still another's, and the row offers WATCH, not UNWATCH.
+    useWildWatch.setState({ owner: other, record: theirs }); await settle()
+    const row = classed(chip, 'welllist__row--wild')[0]
+    expect(textOf(row)).toContain('WATCH')
+    expect(textOf(row)).not.toContain('UNWATCH')
+    await chip.unmount()
+    const codex = await mount(createElement(CodexWells))
+    useWildWatch.setState({ owner: other, record: theirs }); await settle()
+    expect(classed(codex, 'codexwatch__row--well')).toHaveLength(0)
+    await codex.unmount()
+  })
+
+  it('ORBIT goes when its view ends, or something else is looked at', () => {
+    const shown = { well, plane: well.plane, label: orbitLabel(well), points: new Float64Array(6) }
+    const focus = { position: wildCentreAt(well, NOW), plane: well.plane, label: orbitLabel(well), view: true }
+    useCyberspace.setState({ focus })
+    useWildOrbit.setState({ shown })
+    useCyberspace.setState({ focus: { ...focus } })
+    expect(useWildOrbit.getState().shown).toBe(shown)
+    useCyberspace.setState({ focus: { ...focus, label: 'EARTH' } })
+    expect(useWildOrbit.getState().shown).toBeNull()
+    useCyberspace.setState({ focus })
+    useWildOrbit.setState({ shown })
+    useCyberspace.setState({ focus: null })
+    expect(useWildOrbit.getState().shown).toBeNull()
+  })
+})
+
+describe('the CODEX\'s WELLS section', () => {
+  it('a row a watched well: size, pull, since, drifted, distance, home; ROUTE, ORBIT on and off, UNWATCH', async () => {
+    beside()
+    useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000 } } } })
+    localStorage.setItem(WILD_WATCH_PREFIX + me(), JSON.stringify(useWildWatch.getState().record))
+    const m = await mount(createElement(CodexWells))
+    const row = classed(m, 'codexwatch__row--well')[0]
+    expect(row).toBeDefined()
+    const words = textOf(row)
+    for (const w of ['Wild well', 'Small', 'Pull', `${well.strength}X`, 'Since', 'Block 930,000', 'Drifted', 'Distance', 'Home']) expect(words).toContain(w)
+    // Every fact short: no long count of gibsons that the row would cut off.
+    const values = classed(m, 'codexwatch__value').map(textOf)
+    expect(values.length).toBe(5)
+    for (const v of values) expect(v.length).toBeLessThanOrEqual(16)
+    expect(values.join(' ')).not.toMatch(/\d{1,3}(,\d{3}){3,}/)
+    expect(m.buttons(/ROUTE|ORBIT|UNWATCH/).map(textOf)).toEqual(['ROUTE', 'ORBIT', 'UNWATCH'])
+    const view = vi.spyOn(useCyberspace.getState(), 'viewAt').mockImplementation(() => {})
+    try {
+      await m.press('ORBIT'); await settle()
+      expect(useWildOrbit.getState().shown?.well.id).toBe(well.id)
+      expect(useWildOrbit.getState().shown?.points.length).toBeGreaterThan(96 * 3 * 6)
+      await m.press('ORBIT'); await settle()
+      expect(useWildOrbit.getState().shown).toBeNull()
+      await m.press('ROUTE'); await settle()
+      expect(view).toHaveBeenCalled()
+      const at = view.mock.calls[view.mock.calls.length - 1][0]
+      expect(at).toEqual(wildCentreAt(well, NOW))
+    } finally { view.mockRestore() }
+    await m.press('UNWATCH'); await settle()
+    expect(classed(m, 'codexwatch__row--well')).toHaveLength(0)
+    expect(published.n).toBe(0)
+    await m.unmount()
+  })
+})
+
+describe('nothing changes or removes a wild well', () => {
+  it('the placed wells\' own changes refuse its id, and placed wells changing keep it in the field', async () => {
+    expect(await pickUpWell('any-room', well.id)).toBe(false)
+    expect(setWellStrength('any-room', well.id, '2')).not.toBeNull()
+    wellField.setWild(appliedOf([well]), 0)
+    wellField.set([], 0, true)
+    expect(wellField.slotOf(wildKey(well, 0))).toBeGreaterThanOrEqual(0)
+    wellField.setWild([], 0)
+    expect(published.n).toBe(0)
+  })
+})

@@ -670,6 +670,8 @@ describe('a wild well\'s facts: EFFECT, its orbit, distances in gibsons and metr
     // On a phone on its side the card's table sits beside its picture, no name line, all seven facts one table.
     expect(css).toMatch(/\.welllist__card \.codexwatch__hit--well \{ grid-template-columns: auto minmax\(0, 1fr\) auto; grid-template-areas: "art more acts";/)
     expect(css).toMatch(/\.welllist__card \.codexwatch__words \{ display: none; \}/)
+    // A label stays beside its value's first line when the value wraps.
+    expect(css).toMatch(/\.codexwatch__hit--well \.codexwatch__label \{ align-self: start; line-height: 15px; \}/)
     // The flat orbit's metres under its gibsons when narrow, the dot only while they share a line.
     expect(css).toMatch(/\.codexwatch__parts \{ display: flex; flex-wrap: wrap; margin-left: -1\.6em; \}/)
     expect(css).toMatch(/\.codexwatch__value \{[^}]*overflow: hidden/)

@@ -7571,6 +7571,12 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   overflow: hidden;
 }
 
+/* The marks over the wild wells you watch (hud/WatchedWellMarks.tsx): under the panels, as the target markers are; white,
+   thin, the same size at any distance. */
+.wellmarks { position: absolute; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; }
+.wellmark { position: absolute; top: 0; left: 0; display: inline-flex; align-items: center; gap: 4px; color: #fff; font-size: 10px; line-height: 12px; letter-spacing: 0.1em; font-variant-numeric: tabular-nums; text-shadow: 0 0 3px rgba(0, 0, 0, 0.8); will-change: transform, opacity; }
+.wellmark svg { flex: none; filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.8)); }
+
 .target {
   position: absolute;
   top: 0;
@@ -16951,6 +16957,8 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .codexwatch__hit--well > .chamfer { grid-area: art; }
 .codexwatch__hit--well > .codexwatch__words { grid-area: words; }
 .codexwatch__hit--well .codexwatch__facts { grid-template-columns: 58px minmax(0, 1fr); }
+/* A label beside its value's first line, as tall as that line: a value that wraps goes on under it, the label stays put. */
+.codexwatch__hit--well .codexwatch__label { align-self: start; line-height: 15px; }
 .codexwatch__hit--well > .codexwatch__facts--all { grid-area: more; margin-top: 0; align-self: start; }
 .codexwatch__hit--well > .codexwatch__acts { grid-area: acts; display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 8px; margin: 0; }
 .codexwatch__hit--well > .codexwatch__acts:has(> :nth-child(4)) { grid-template-columns: 1fr 1fr; }
@@ -21399,7 +21407,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .welllist__card .codexwatch__hit--well > .codexwatch__acts { display: flex; flex-direction: column; gap: 6px; }
 /* Every fact in the card's height on a phone on its side, a line a little closer. */
 .welllist__card .codexwatch__facts { row-gap: 0; }
-.welllist__card .codexwatch__value { line-height: 14px; }
+.welllist__card .codexwatch__value, .welllist__card .codexwatch__hit--well .codexwatch__label { line-height: 14px; }
 /* Its picture small, the row's UNWATCH says it is watched: no pin over the ball. */
 .welllist__card .codex-frame__pin { display: none; }
 .welllist__card .codexwatch__hit--well > .codexwatch__acts > * { flex: none; height: 30px; }
@@ -21462,6 +21470,12 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .welllist__strength-shown { flex: none; font-size: 10.5px; letter-spacing: 0.08em; color: #fff; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .welllist__strength-shown::before { content: '\00b7'; margin-right: 8px; color: var(--dim); }
 /* A placed well's EFFECT, how far its pull reaches: the details' small label, then its value, after a dim dot. */
+/* A well's code (lib/wildWells/wellCode.ts): four hex digits, white, the digits all one width. After a name, a dot before it;
+   at the start of a placed well's facts, a dot after it. */
+.wellcode { font-variant-numeric: tabular-nums; letter-spacing: 0.08em; color: #fff; white-space: nowrap; }
+.wellcode--name::before { content: '\00b7'; margin: 0 0.45em; color: var(--dim); }
+.welllist__code { flex: none; font-size: 10.5px; }
+.welllist__code + .welllist__size::before { content: '\00b7'; margin-right: 8px; color: var(--dim); }
 .welllist__effect { flex: none; display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; }
 .welllist__effect::before { content: '\00b7'; margin-right: 2px; color: var(--dim); }
 .welllist__effect-value { font-size: 10.5px; letter-spacing: 0.08em; color: #fff; font-variant-numeric: tabular-nums; }

@@ -65,6 +65,7 @@ import { followWildHere, loadWildWatch, setWildWatch, useWildHere, useWildWatch 
 import { WELLS_TICK_MS, WellDetails } from '../terrain/BagCodexWells'
 import { wildClock } from '../store/wildClock'
 import { effectWords, isWildId, wildKeysOf, wildSizeWords } from '../lib/wildWells/watch'
+import { placedCode, wildCode } from '../lib/wildWells/wellCode'
 import type { WildWell } from '../lib/wildWells/wildWells'
 
 /** Keep the room you stand in read while the app is open. */
@@ -269,6 +270,7 @@ function OwnWell({ w, lookupId }: { w: Well; lookupId: string }): JSX.Element {
   return (
     <span className="welllist__well">
       <PullMark w={w} />
+      <span className="wellcode welllist__code">{placedCode(w.id)}</span>
       <span className="welllist__size">{w.cores === 1 ? '1 CORE' : `${w.cores} CORES`}</span>
       <PlacedEffect cores={w.cores} />
       <span className="welllist__wellacts">
@@ -322,6 +324,7 @@ function WellRow({ o, me, lookupId }: { o: OwnerWells; me: string; lookupId: str
         {o.wells.map((w) => (mine ? <OwnWell key={w.id} w={w} lookupId={lookupId} /> : (
           <span key={w.id} className="welllist__well">
             <PullMark w={w} />
+            <span className="wellcode welllist__code">{placedCode(w.id)}</span>
             <span className="welllist__size">{w.cores === 1 ? '1 CORE' : `${w.cores} CORES`}</span>
             <PullShown s={w.strength} />
             <PlacedEffect cores={w.cores} />
@@ -384,7 +387,7 @@ function WildWellRow({ w, details, onDetails, inline }: { w: WildWell; details: 
   return (
     <li className="presence__row auroralist__row welllist__row welllist__row--wild">
       <span className="welllist__wild-mark" aria-hidden><CircleLetterG size={20} strokeWidth={2} /></span>
-      <span className="presence__name auroralist__name">{`${wildSizeWords(w).toUpperCase()} WILD WELL`}</span>
+      <span className="presence__name auroralist__name">{`${wildSizeWords(w).toUpperCase()} WILD WELL`}<span className="wellcode wellcode--name">{wildCode(w.id)}</span></span>
       {/* Its facts on one line (a pair's two wells are alike), then its actions: at the line's end where there is room, a
           line of their own where not. Bordered, as every choice in the panel is (owner, 2026-12-27: "I hate buttons
           without borders"). */}

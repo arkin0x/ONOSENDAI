@@ -38,6 +38,7 @@ import { farSign } from '../lib/gravityWell/farSize'
 import { keepOutOfViews } from './portalRegistry'
 import { lensSlot, type LensSlot } from './wildLensRegistry'
 import { registerMirrorWell, type MirrorWell } from './wellMirror'
+import { dropWellMark, wellMarkOf } from './wellMarkRegistry'
 
 const CORE_FRAGMENT = coreFragment(WELL_CRAGS)
 
@@ -177,6 +178,10 @@ function WildLook({ well, member, axes }: { well: WildWell; member: 0 | 1; axes:
   }, [mirror])
   // The lens's slot for this member (scene/WildLens.tsx reads them all).
   const slot = useMemo<LensSlot>(() => lensSlot(), [])
+  // Where it is on screen for the HUD's mark over a watched well (hud/WatchedWellMarks.tsx): the first core of a pair.
+  const markId = cragIdOf(well, 0)
+  const mark = useMemo(() => (member === 0 ? wellMarkOf(markId) : null), [member, markId])
+  useEffect(() => (mark ? () => dropWellMark(markId) : undefined), [mark, markId])
   useEffect(() => () => { slot.free() }, [slot])
 
   const m = useMemo(() => new Matrix4(), [])
@@ -217,6 +222,7 @@ function WildLook({ well, member, axes }: { well: WildWell; member: 0 | 1; axes:
     if (g.visible !== on) g.visible = on
     slot.strength = 0
     mirror.shown = false
+    if (mark) mark.seen = 0
     if (!on) return
     // Past what the camera reaches: nearer along the same line, smaller by as much.
     const s = d > FAR_DRAW ? FAR_DRAW / d : 1
@@ -290,6 +296,7 @@ function WildLook({ well, member, axes }: { well: WildWell; member: 0 | 1; axes:
     slot.dist = d * s
     slot.reach = rcDraw
     slot.strength = ahead ? seen * outside : 0
+    if (mark) { mark.x = slot.x; mark.y = slot.y; mark.r = slot.r; mark.seen = ahead ? seen : 0 }
   })
   return (
     <group ref={group} visible={false}>

@@ -168,6 +168,8 @@ export const MOVED_PREFIXES: readonly string[] = [
   'onosendai:melodies-out:',
   // When each private record of yours (store/selfRecordSync.ts: the player record) was last written from this device, per player.
   'onosendai:self-sync:',
+  // When each entry of a list with no times of its own was changed or taken off, per list and player (store/playerLists.ts).
+  'onosendai:list-ledger:',
 ]
 
 /**

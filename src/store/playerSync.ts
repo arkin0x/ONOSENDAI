@@ -16,6 +16,7 @@
  * | `ft` | FEATS tiers earned | store/useFeats.ts | the first time |
  * | `bs` | when BADGES and FEATS were last looked at (the dot) | store/useLadder.ts, store/useFeats.ts | the latest (soft) |
  * | `cm` | things made that leave no other mark | store/craftMarks.ts | the first time |
+ * | `sp` `tg` `gf` `tu` `nc` `ns` `rs` `ht` | starred places, TARGET, games found, the tutorial's end, the newcomer tour, NOTIFICATIONS read, respawns, takes | store/playerLists.ts | there |
  *
  * Not in it, because they already follow you: the chain itself and the CODEX finds it proves (public), your pins
  * (your kind 0), the rare blocks and materials and STATS (MINING's record), FEATS' numbers (ride in MINING's record),
@@ -44,6 +45,7 @@ import { adoptLadder, ladderFor } from './useLadder'
 import { adoptFeats, featsFor } from './useFeats'
 import { adoptCraftMarks, craftMarks } from './craftMarks'
 import { adoptStirColours, stirColoursOf } from './stirColours'
+import { PLAYER_LIST_PARTS } from './playerLists'
 
 export const PLAYER_D_PREFIX = 'onosendai/player/'
 
@@ -100,6 +102,8 @@ export const PLAYER_RULES: Rules = {
   ft: firstRule,
   bs: lastSoft,
   cm: firstRule,
+  // Starred places, TARGET, games found, the tutorial's end, the newcomer tour, NOTIFICATIONS read, respawns, takes.
+  ...Object.assign({}, ...PLAYER_LIST_PARTS.map((p) => p.rules)),
 }
 
 /** A list's watches and tombstones as a watch section. */
@@ -146,6 +150,7 @@ export function playerLocal(me: string): SelfRecord {
   if (feats.seen > 0) seen.feats = feats.seen
   put(rec, 'bs', seen)
   put(rec, 'cm', { ...craftMarks(me) })
+  for (const part of PLAYER_LIST_PARTS) part.local(me, rec)
   return rec
 }
 
@@ -190,6 +195,8 @@ export function playerAdopt(me: string, remote: SelfRecord): void {
 
   const crafts = (remote.cm ?? {}) as Record<string, number>
   if (nonEmpty(crafts)) adoptCraftMarks(me, crafts)
+
+  for (const part of PLAYER_LIST_PARTS) { try { part.adopt(me, remote) } catch { /* that store keeps its own; read again next time */ } }
 }
 
 export const playerSync: SelfSync = createSelfSync({ name: 'player', prefix: PLAYER_D_PREFIX, rules: PLAYER_RULES, local: playerLocal, adopt: playerAdopt })

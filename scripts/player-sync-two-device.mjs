@@ -12,6 +12,8 @@
  * | follow | the laptop stays open; the phone watches more, earns a badge, finds a landfall; the laptop has them on tab return |
  * | unwatch | the phone unwatches; the laptop, offline with the old mark, watches another; both end with only the new one |
  * | offline | both change things with the relay silent; both come back; both hold everything |
+ * | places | starred places added and renamed on the phone are on the laptop; one taken off on the laptop goes from the phone |
+ * | targets | a TARGET added on the laptop is tracked on the phone; respawns on both add up; the tutorial's end follows |
  * | prompts | how many record events each device signed (each one is one signature) |
  * | private | the record's events carry only a `d` tag, and no well id in plain text |
  *
@@ -103,7 +105,12 @@ async function device(name, viewport) {
     const past = (await import('/src/store/codexPast.ts')).pastFinds(pk)
     const cm = (await import('/src/store/craftMarks.ts')).craftMarks(pk)
     const st = (await import('/src/store/playerSync.ts')).playerSync.use.getState()
-    return { wells: Object.keys(ww.watched).sort(), sprites: Object.keys(sp.watched).sort(), seen: Object.keys(sp.seen).length, rungs: Object.keys(lad.earned).sort(), tiers: Object.keys(ft.earned).sort(), arrivals: Object.keys(past.arrivals).sort(), crafts: Object.keys(cm).sort(), status: st.status, note: st.note }
+    const places = (await import('/src/store/useStarred.ts')).useStarred.getState().places.map((p) => `${p.input}|${p.nickname ?? ''}`).sort()
+    const cs = await import('/src/store/useCyberspace.ts')
+    const targets = Object.keys(cs.useCyberspace.getState().targets).sort()
+    const respawns = cs.loadRespawns(pk)
+    const tutorial = (await import('/src/tutorial/gate.ts')).readProgress(pk)?.ended ?? null
+    return { places, targets, respawns, tutorial, wells: Object.keys(ww.watched).sort(), sprites: Object.keys(sp.watched).sort(), seen: Object.keys(sp.seen).length, rungs: Object.keys(lad.earned).sort(), tiers: Object.keys(ft.earned).sort(), arrivals: Object.keys(past.arrivals).sort(), crafts: Object.keys(cm).sort(), status: st.status, note: st.note }
   }, pk)
   /** The tab coming back: what the app does on visibilitychange to visible. */
   d.tabBack = () => d.page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
@@ -245,10 +252,44 @@ ok('offline: both devices come to the same watches; nothing lost, the unwatch ma
 await phone.codex('WELLS', '04-phone-wells-after-offline')
 await laptop.codex('WELLS', '04-laptop-wells-after-offline')
 
+// ---- places, targets, respawns, the tutorial's end ----
+const place = (d, x, act, name) => d.run(async ([x, act, name]) => {
+  const st = await import('/src/lib/starred.ts')
+  const spot = st.placeSpot({ x: BigInt(x), y: 7n, z: 9n }, 0)
+  const s = (await import('/src/store/useStarred.ts')).useStarred.getState()
+  if (act === 'add') s.add(spot)
+  else if (act === 'rename') s.rename(spot, name)
+  else s.remove(spot)
+}, [x, act, name])
+await place(phone, 1001, 'add')
+await place(phone, 2002, 'add')
+await place(phone, 1001, 'rename', 'Base camp')
+const OTHER = 'f'.repeat(64)
+await laptop.run(async (o) => { const cs = await import('/src/store/useCyberspace.ts'); cs.useCyberspace.getState().addTarget(o, 'friend'); cs.addRespawn(cs.useCyberspace.getState().identity.pubkey); cs.addRespawn(cs.useCyberspace.getState().identity.pubkey) }, OTHER)
+await phone.run(async (pk) => { const cs = await import('/src/store/useCyberspace.ts'); cs.addRespawn(pk); (await import('/src/tutorial/gate.ts')).writeProgress(pk, { step: 'last', ended: 'finished' }) }, pk)
+// The respawn count and the tutorial's end are not watched for changes: they go with the next change of anything.
+await sleep(25_000)
+await laptop.tabBack()
+await sleep(25_000)
+await phone.tabBack()
+const listed = await until(async () => {
+  await phone.tabBack(); await laptop.tabBack()
+  const [p, l] = [await phone.state(), await laptop.state()]
+  return l.places.length === 2 && l.places.some((x) => x.endsWith('|Base camp')) && p.targets.includes(OTHER) && p.respawns === 3 && l.respawns === 3 && l.tutorial === 'finished'
+}, 150_000, 5000)
+ok('places and targets: starred and renamed on the phone, tracked on the laptop, respawns added up, the tutorial\'s end on both', listed !== null, `phone ${JSON.stringify(await phone.state())} laptop ${JSON.stringify(await laptop.state())}`)
+await laptop.page.screenshot({ path: `${out}/05-laptop-starred-and-targets.png` })
+await place(laptop, 2002, 'remove')
+await sleep(25_000)
+await phone.tabBack()
+const unstarred = await until(async () => { await phone.tabBack(); const p = await phone.state(); return p.places.length === 1 && p.places[0].endsWith('|Base camp') }, 120_000, 5000)
+ok('a place taken off on the laptop goes from the phone', unstarred !== null, JSON.stringify((await phone.state()).places))
+await phone.page.screenshot({ path: `${out}/05-phone-after-unstar.png` })
+
 // ---- prompts and privacy ----
-ok('prompts: record signatures stay few', signedBy.phone + signedBy.laptop <= 12, `phone ${signedBy.phone}, laptop ${signedBy.laptop}`)
+ok('prompts: record signatures stay few', signedBy.phone + signedBy.laptop <= 20, `phone ${signedBy.phone}, laptop ${signedBy.laptop}`)
 // The app's signer tags every event it signs with ["client", "ONOSENDAI"]; nothing else may be public.
-const leaks = recordOnRelay().filter((e) => e.tags.some((t) => t[0] !== 'd' && !(t[0] === 'client' && t[1] === 'ONOSENDAI')) || wells.some((w) => e.content.includes(w)) || /first-survey|clean-sweep|missile_battery|840000/.test(e.content))
+const leaks = recordOnRelay().filter((e) => e.tags.some((t) => t[0] !== 'd' && !(t[0] === 'client' && t[1] === 'ONOSENDAI')) || wells.some((w) => e.content.includes(w)) || /first-survey|clean-sweep|missile_battery|840000|Base camp|friend/.test(e.content) || e.content.includes(OTHER))
 ok('private: only the d tag (and the app\'s client tag) is public; no well, badge or landfall in plain text', leaks.length === 0 && recordOnRelay().length > 0, `${recordOnRelay().length} event(s), tags ${JSON.stringify(recordOnRelay().map((e) => e.tags))}`)
 const errors = [...phone.errors, ...laptop.errors]
 ok('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '))

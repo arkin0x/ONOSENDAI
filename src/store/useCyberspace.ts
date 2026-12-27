@@ -740,6 +740,15 @@ export function loadRespawns(pubkey: string): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : 0
 }
 
+/** Set `pubkey`'s respawn count (the player record: this device's own and the others' added up). */
+export function setRespawns(pubkey: string, n: number): void {
+  const table = respawnTable()
+  if (table[pubkey] === n) return
+  table[pubkey] = n
+  try { localStorage.setItem(RESPAWNS_KEY, JSON.stringify(table)) } catch { /* storage unavailable */ }
+  if (useCyberspace.getState().identity.pubkey === pubkey) useCyberspace.setState({ respawns: n })
+}
+
 export function addRespawn(pubkey: string): number {
   const table = respawnTable()
   const next = loadRespawns(pubkey) + 1
@@ -2458,6 +2467,22 @@ const targetsList = personalList<KeptTarget[]>({
     useCyberspace.setState({ targets })
   },
 })
+
+/** The people `me` tracks, as kept, once their list has been read for `me`; null before (the player record, store/playerLists.ts). */
+export function targetsKept(me: string): KeptTarget[] | null {
+  if (!me || targetsList.ready() !== me) return null
+  return Object.values(useCyberspace.getState().targets).map((t) => ({ pubkey: t.pubkey, name: t.name }))
+}
+
+/** The list another device of `me`'s keeps (the player record): shown, and kept here. */
+export function adoptTargets(me: string, list: KeptTarget[]): void {
+  if (!me || targetsList.ready() !== me) return
+  const was = useCyberspace.getState().targets
+  const targets: Record<string, TrackedTarget> = {}
+  for (const t of cleanTargets(list)) targets[t.pubkey] = was[t.pubkey] ? { ...was[t.pubkey], name: t.name ?? was[t.pubkey].name } : unresolvedTarget(t.pubkey, t.name)
+  useCyberspace.setState({ targets })
+  saveTargets(targets)
+}
 
 function saveTargets(targets: Record<string, TrackedTarget>): void {
   targetsList.save(Object.values(targets).map((t) => ({ pubkey: t.pubkey, name: t.name })))

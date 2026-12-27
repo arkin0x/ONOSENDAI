@@ -2,6 +2,9 @@
  * playerSyncLive.ts - the player record (store/playerSync.ts) wired to the app: the relays, the signer, the tutorial,
  * the tab coming and going, and the stores whose changes it carries. Started once from App.
  *
+ * Starred places and TARGET are read from this device's database a moment after an identity comes on screen: once a
+ * list has been read, the relay's copy is laid into it (store/playerLists.ts never takes a list not read for removals).
+ *
  * READ on start, on every identity switch, when LIVE comes on, when the tab is shown again, and every READ_EVERY_MS
  * while it is shown. A change in a store it carries sets the next write (store/selfRecordSync.ts: hard changes soon,
  * soft ones later, never two tries within the floor). Hiding the page writes what waits.
@@ -20,6 +23,12 @@ import { useFeats } from './useFeats'
 import { useStirColours } from './stirColours'
 import { onCraftMarks } from './craftMarks'
 import { useCodexFinds } from './codexFinds'
+import { starredList, useStarred } from './useStarred'
+import { useNotifications } from './useNotifications'
+import { useTutorial } from './useTutorial'
+import { useFoundGames } from '../lib/games/discovered'
+import { useNewcomer } from '../newcomer/useNewcomer'
+import { targetsKept } from './useCyberspace'
 
 const sameRelay = (a: string, b: string): boolean => a.trim().toLowerCase().replace(/\/+$/, '') === b.trim().toLowerCase().replace(/\/+$/, '')
 /** A person may be reading the signer's prompt. */
@@ -61,10 +70,28 @@ export function startPlayerSync(): void {
     look = setTimeout(() => { look = null; sync.changed() }, LOOK_MS)
   }
 
+  /** A list read for the identity on screen since the last sync: the relay's copy is laid into it now. */
+  const ready = { places: '', targets: '' }
+  const listsRead = (): void => {
+    const me = useCyberspace.getState().identity.pubkey
+    const places = starredList.ready() === me ? me : ''
+    const targets = targetsKept(me) ? me : ''
+    if (places === ready.places && targets === ready.targets) return
+    const fresh = (places && places !== ready.places) || (targets && targets !== ready.targets)
+    ready.places = places
+    ready.targets = targets
+    if (fresh) void sync.sync(true)
+  }
   useCyberspace.subscribe((s, prev) => {
     if (s.identity.pubkey !== prev.identity.pubkey) sync.identityChanged()
     else if (s.live && !prev.live) void sync.sync(true)
+    if (s.targets !== prev.targets || s.respawns !== prev.respawns) { listsRead(); changed() }
   })
+  useStarred.subscribe((s, p) => { if (s.places !== p.places) { listsRead(); changed() } })
+  useNotifications.subscribe((s, p) => { if (s.lastSeen !== p.lastSeen) changed() })
+  useTutorial.subscribe((s, p) => { if (s.active !== p.active) changed() })
+  useFoundGames.subscribe(changed)
+  useNewcomer.subscribe((s, p) => { if (s.record !== p.record) changed() })
   useWildWatch.subscribe((s, p) => { if (s.record !== p.record) changed() })
   // A watched sprite's travel (how far along it is) changes as it moves and is not in the record: only the marks count.
   const marksOf = (w: SpriteRecord['watched']): string => Object.keys(w).sort().map((id) => `${id}:${w[id].at}:${w[id].from ? w[id].block : -1}`).join(',')

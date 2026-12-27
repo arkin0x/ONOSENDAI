@@ -428,12 +428,13 @@ export const SOUND_VOICES: Readonly<Record<string, SpriteVoiceDesign>> = {
 
 /**
  * Each sound's level, so all are about as loud touching the sprite (the same RMS, 0.006, none peaking past
- * SPRITE_PEAK): measured with `node scripts/sprite-sounds-render.mjs <folder> --measure`.
+ * SPRITE_PEAK over 40 s, the slowest swells included), then a tenth under that, for the notes that fall otherwise
+ * for another sprite of the kind: measured with `node scripts/sprite-sounds-render.mjs <folder> --measure`.
  */
 export const SOUND_LEVEL: Readonly<Record<string, number>> = {
-  breath: 0.0221, flutter: 0.0819, fold: 0.0145, glass: 0.0501, glide: 0.0195, wood: 0.054,
-  ember: 0.0604, crystal: 0.0368, circle: 0.151, blips: 0.103, whistle: 0.0556, sweep: 0.06,
-  choir: 0.284, paper: 0.123, twang: 0.0516, fizz: 0.0776, hum: 0.0478, heartbeat: 0.0574,
+  breath: 0.0217, flutter: 0.0616, fold: 0.0131, glass: 0.0437, glide: 0.0175, wood: 0.0398,
+  ember: 0.036, crystal: 0.0308, circle: 0.121, blips: 0.0927, whistle: 0.0523, sweep: 0.0381,
+  choir: 0.104, paper: 0.0999, twang: 0.0429, fizz: 0.0618, hum: 0.0442, heartbeat: 0.0449,
 }
 
 /** A number from -1 to 1 for a sprite's id: how its voice varies (the same for everyone). */

@@ -10,9 +10,9 @@ const audio = vi.hoisted(() => ({ ctx: null as unknown }))
 vi.mock('../../audioContext', () => ({ audioContext: () => audio.ctx, wantSound: () => undefined }))
 vi.mock('../../audioWake', () => ({ wakeAudio: () => undefined, whenRunning: () => true, SFX_LATE_MS: 400 }))
 
-import { HEAR_GIBSONS, KIND_IDS, MAX_VOICES, SOUND_OF, hearGain, pickVoices, type HeardSprite } from '../spriteSound'
+import { HEAR_GIBSONS, KEEP_MARGIN, KIND_IDS, MAX_VOICES, SOUND_OF, hearGain, pickVoices, type HeardSprite } from '../spriteSound'
 import { LOOKAHEAD, SOUND_LEVEL, SOUND_VOICES, SPRITE_PEAK, varyOf } from '../spriteVoices'
-import { installSpriteSoundGates, SpriteSoundBank } from '../spriteSoundBank'
+import { installSpriteSoundGates, SpriteSoundBank, STALE_MS, TOGETHER_MOST, WATCH_MS } from '../spriteSoundBank'
 import { useSoundMutes } from '../../../store/useSoundMutes'
 import { forgetSfxSwitch, setSfxOn } from '../../../store/sfxSwitch'
 import { setBroadcastForTest } from '../../tv/broadcast'
@@ -89,7 +89,8 @@ function fakeContext(state: 'running' | 'suspended' = 'running') {
 let fake: ReturnType<typeof fakeContext>
 const allowedNow = { v: true }
 const later: (() => void)[] = []
-const bank = (): SpriteSoundBank => new SpriteSoundBank({ allowed: () => allowedNow.v, later: (f) => { later.push(f) } })
+const clock = { ms: 0 }
+const bank = (): SpriteSoundBank => new SpriteSoundBank({ allowed: () => allowedNow.v, later: (f) => { later.push(f) }, clock: () => clock.ms })
 const near = (id: string, kindId: string, d: number, pan = 0): HeardSprite => ({ id, kindId, d, pan })
 
 beforeEach(() => {
@@ -212,6 +213,29 @@ describe('the nearest few only', () => {
     expect(fake.gains.filter((g) => g.disconnected).length).toBeGreaterThanOrEqual(4)
   })
 
+  it('a sounding sprite keeps its place unless a newcomer is clearly nearer', () => {
+    const b = bank()
+    b.update([near('a', 'lattice', 1), near('b', 'gyre', 1.2), near('c', 'fold', 1.4), near('d', 'knot', 2)])
+    expect(b.sounding().map((s) => s.id)).toEqual(['a', 'b', 'c'])
+    // d edges a little nearer than c: c keeps its place.
+    b.update([near('a', 'lattice', 1), near('b', 'gyre', 1.2), near('c', 'fold', 1.4), near('d', 'knot', 1.3)])
+    expect(b.sounding().map((s) => s.id).sort()).toEqual(['a', 'b', 'c'])
+    // d comes clearly nearer: it takes c's place.
+    b.update([near('a', 'lattice', 1), near('b', 'gyre', 1.2), near('c', 'fold', 1.4), near('d', 'knot', 1.4 - KEEP_MARGIN - 0.1)])
+    expect(b.sounding().map((s) => s.id).sort()).toEqual(['a', 'b', 'd'])
+  })
+
+  it('three together are turned down alike, never adding up past TOGETHER_MOST voices', () => {
+    const b = bank()
+    b.update([near('a', 'lattice', 0), near('b', 'gyre', 0), near('c', 'fold', 0)])
+    const sum = b.sounding().reduce((t, s) => t + s.gain / SOUND_LEVEL[s.sound], 0)
+    expect(sum).toBeCloseTo(TOGETHER_MOST, 6)
+    // One alone is at its full level.
+    const one = bank()
+    one.update([near('a', 'lattice', 0)])
+    expect(one.sounding()[0].gain).toBeCloseTo(SOUND_LEVEL.crystal, 6)
+  })
+
   it('nothing is made with nothing in range', () => {
     const b = bank()
     b.update([near('a', 'gyre', 5), near('b', 'fold', 30)])
@@ -304,6 +328,40 @@ describe('what keeps it quiet', () => {
     b.update([near('a', 'knot', 1)])
     expect(b.voices).toBe(0)
     expect(fake.sources.length).toBe(0)
+  })
+
+  it('when the frames stop (the workshop bench, a game), the watchdog fades every voice out', () => {
+    const b = bank()
+    clock.ms = 1000
+    b.update([near('a', 'seraph', 1)])
+    b.watch()
+    expect(b.voices).toBe(1)
+    clock.ms = 1000 + STALE_MS - 1
+    b.watch()
+    expect(b.voices).toBe(1)
+    clock.ms = 1000 + STALE_MS + 1
+    b.watch()
+    expect(b.voices).toBe(0)
+    expect(fake.sounding(fake.ctx.currentTime + 1)).toBe(0)
+    // Frames again: it comes back.
+    b.update([near('a', 'seraph', 1)])
+    expect(b.voices).toBe(1)
+  })
+
+  it('the gates run the watchdog on a timer', () => {
+    vi.useFakeTimers()
+    try {
+      const b = bank()
+      const off = installSpriteSoundGates(b, () => true)
+      clock.ms = 0
+      b.update([near('a', 'seraph', 1)])
+      clock.ms = STALE_MS + WATCH_MS
+      vi.advanceTimersByTime(WATCH_MS * 3)
+      expect(b.voices).toBe(0)
+      off()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('going away (the scene unmounted) stops every voice', () => {

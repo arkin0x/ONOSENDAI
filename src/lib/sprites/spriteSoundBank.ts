@@ -10,8 +10,10 @@
  *
  * It goes through the one audio context (lib/audioContext) and the Sound effects gates (lib/sfx.ts sfxAllowed: the
  * Settings switch, MUTE ALL, TV, a hidden page): while any is shut, every voice fades out at once and none starts
- * (installSpriteSoundGates hears a mute or the page hidden even while no frame is drawn). While the browser holds
- * sound back nothing is made, and it is asked to let it out (lib/audioWake).
+ * (installSpriteSoundGates hears a mute or the page hidden even while no frame is drawn, and a watchdog fades every
+ * voice out when the updates stop, as they do under the workshop bench or a game). While the browser holds sound
+ * back nothing is made, and it is asked to let it out (lib/audioWake). Each sound peaks at SPRITE_PEAK touching
+ * it (its SOUND_LEVEL), and those sounding together are turned down alike past TOGETHER_MOST.
  */
 
 import { audioContext } from '../audioContext'
@@ -26,6 +28,18 @@ import { SOUND_LEVEL, SOUND_VOICES, varyOf, type SpriteVoice } from './spriteVoi
 export const FADE_S = 0.3
 /** How far a pan is drawn in toward the middle: a sprite beside you is heard to that side, never in one ear only. */
 export const PAN_SHARE = 0.7
+/**
+ * Without an update for this long, ms, every voice fades out: the scene's frames have stopped (the workshop bench or a
+ * game covering it, or anything else that pauses them), and a loop must not go on at its last level meanwhile.
+ */
+export const STALE_MS = 500
+/** How often the watchdog looks, ms. */
+export const WATCH_MS = 250
+/**
+ * The most the sprites sounding together add up to, in voices touching you (hearGain 1 each): past it all are turned
+ * down alike, so three near you are never much louder than one beside you.
+ */
+export const TOGETHER_MOST = 1.2
 /** Changes of level smaller than this share are not sent. */
 const LEVEL_EPSILON = 0.03
 
@@ -48,6 +62,8 @@ export interface BankDeps {
   wake: (ac: AudioContext) => void
   /** Let a voice's last nodes go after they have stopped. */
   later: (f: () => void, ms: number) => void
+  /** The clock the watchdog reads, ms. */
+  clock: () => number
 }
 
 const DEPS: BankDeps = {
@@ -55,11 +71,13 @@ const DEPS: BankDeps = {
   allowed: sfxAllowed,
   wake: wakeAudio,
   later: (f, ms) => { setTimeout(f, ms) },
+  clock: () => performance.now(),
 }
 
 export class SpriteSoundBank {
   private live = new Map<string, Live>()
   private deps: BankDeps
+  private updated = -Infinity
 
   constructor(deps: Partial<BankDeps> = {}) {
     this.deps = { ...DEPS, ...deps }
@@ -75,9 +93,10 @@ export class SpriteSoundBank {
 
   /** The sprites near you now: the nearest in range sound, the rest go quiet. */
   update(heard: readonly HeardSprite[]): void {
+    this.updated = this.deps.clock()
     try {
       if (!this.deps.allowed()) { this.silence(); return }
-      const pick = pickVoices(heard, MAX_VOICES)
+      const pick = pickVoices(heard, MAX_VOICES, this.live)
       if (pick.length === 0 && this.live.size === 0) return
       const ac = pick.length > 0 ? this.deps.context() : this.contextIfMade()
       if (!ac) { this.drop(); return }
@@ -89,8 +108,11 @@ export class SpriteSoundBank {
       const now = ac.currentTime
       const keep = new Set(pick.map((p) => p.id))
       for (const [id, l] of this.live) if (!keep.has(id) || pick.find((p) => p.id === id)?.sound !== l.sound) this.fadeOut(id, l, now)
+      let together = 0
+      for (const p of pick) together += p.gain
+      const share = together > TOGETHER_MOST ? TOGETHER_MOST / together : 1
       for (const p of pick) {
-        const gain = p.gain * (SOUND_LEVEL[p.sound] ?? 0)
+        const gain = p.gain * share * (SOUND_LEVEL[p.sound] ?? 0)
         const pan = Math.max(-1, Math.min(1, p.pan)) * PAN_SHARE
         let l = this.live.get(p.id)
         if (!l) {
@@ -111,6 +133,11 @@ export class SpriteSoundBank {
     } catch {
       this.drop()
     }
+  }
+
+  /** The watchdog: no update for STALE_MS (the frames have stopped), every voice fades out. */
+  watch(): void {
+    if (this.live.size > 0 && this.deps.clock() - this.updated > STALE_MS) this.silence()
   }
 
   /** Every voice fades out at once and stops: the gates shut, the scene gone. */
@@ -164,15 +191,18 @@ export class SpriteSoundBank {
 
 /**
  * Silence `bank` the moment a gate shuts, even while no frame is drawn (a hidden page draws none): MUTE ALL, the
- * Sound effects switch, the page hidden. Returns the uninstall.
+ * Sound effects switch, the page hidden; and its watchdog (bank.watch), for frames that stop with the page still
+ * showing. Returns the uninstall.
  */
 export function installSpriteSoundGates(bank: SpriteSoundBank, allowed: () => boolean = sfxAllowed): () => void {
   const check = (): void => { if (!allowed()) bank.silence() }
+  const watchdog = setInterval(() => bank.watch(), WATCH_MS)
   const offMutes = useSoundMutes.subscribe(check)
   const offSwitch = useSfxSwitch.subscribe(check)
   const d = typeof document !== 'undefined' && typeof document.addEventListener === 'function' ? document : null
   d?.addEventListener('visibilitychange', check)
   return () => {
+    clearInterval(watchdog)
     offMutes()
     offSwitch()
     d?.removeEventListener('visibilitychange', check)

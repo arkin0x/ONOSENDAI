@@ -2,7 +2,8 @@
  * sprite-sounds-render.entry.ts - the page scripts/sprite-sounds-render.mjs opens: each sprite kind's sound
  * (src/lib/sprites/spriteVoices.ts) played into an offline audio context as the game plays it touching the sprite
  * (hearGain 1, its SOUND_LEVEL), handed back as 16-bit stereo WAV bytes, base64, with its level in the game. `walk`
- * renders one walking past it instead: from 7 gibsons in to touching it and out again (lib/sprites/spriteSound.ts).
+ * renders one walking past it instead; `salt` makes it another sprite of the kind (its pitch and notes a little apart).
+ * It: from 7 gibsons in to touching it and out again (lib/sprites/spriteSound.ts).
  */
 import { KINDS } from '../src/lib/sprites/kinds'
 import { HEAR_GIBSONS, SOUND_OF, hearGain } from '../src/lib/sprites/spriteSound'
@@ -11,7 +12,7 @@ import { SOUND_LEVEL, SOUND_VOICES, varyOf } from '../src/lib/sprites/spriteVoic
 const RATE = 48000
 
 /** `gain`: the files are made louder than the game plays them (it is quiet on purpose), all by the same amount. `unit`: at level 1, to measure. */
-async function render(kindId: string, seconds: number, gain: number, unit: boolean, walk: boolean): Promise<string> {
+async function render(kindId: string, seconds: number, gain: number, unit: boolean, walk: boolean, salt = ''): Promise<string> {
   const sound = SOUND_OF[kindId]
   const ac = new OfflineAudioContext(2, Math.ceil(RATE * seconds), RATE)
   const level = ac.createGain()
@@ -28,7 +29,7 @@ async function render(kindId: string, seconds: number, gain: number, unit: boole
     level.gain.setTargetAtTime(0, seconds - 0.4, 0.08)
   }
   level.connect(ac.destination)
-  const voice = SOUND_VOICES[sound](ac, level, 0.02, varyOf(`render-${kindId}`))
+  const voice = SOUND_VOICES[sound](ac, level, 0.02, varyOf(`render-${kindId}${salt}`))
   for (let t = 0; t < seconds; t += 0.1) voice.tick(t)
   voice.stop(seconds)
   const buf = await ac.startRendering()

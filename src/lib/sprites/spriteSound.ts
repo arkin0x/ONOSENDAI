@@ -75,20 +75,27 @@ export interface Voiced extends HeardSprite {
 }
 
 /**
- * The sprites to sound now: those in range with a sound, the nearest first, at most `max`. A sprite listed twice
- * (a follower the engine still lists) sounds once.
+ * A sprite already sounding keeps its place against a newcomer unless the newcomer is nearer by this many gibsons:
+ * two of a kind side by side, or a shard school, would otherwise trade places every update, each swap a fade out and
+ * a fresh start.
  */
-export function pickVoices(heard: readonly HeardSprite[], max: number = MAX_VOICES): Voiced[] {
-  const out: Voiced[] = []
+export const KEEP_MARGIN = 0.75
+
+/**
+ * The sprites to sound now: those in range with a sound, the nearest first, at most `max`; those in `sounding` ranked
+ * KEEP_MARGIN nearer than they are. A sprite listed twice (a follower the engine still lists) sounds once.
+ */
+export function pickVoices(heard: readonly HeardSprite[], max: number = MAX_VOICES, sounding?: { has(id: string): boolean }): Voiced[] {
+  const out: (Voiced & { rank: number })[] = []
   for (const h of heard) {
     const gain = hearGain(h.d)
     if (gain <= 0) continue
     const sound = soundOf(h.kindId)
     if (sound === undefined) continue
     if (out.some((o) => o.id === h.id)) continue
-    out.push({ ...h, sound, gain })
+    out.push({ ...h, sound, gain, rank: sounding?.has(h.id) ? h.d - KEEP_MARGIN : h.d })
   }
-  out.sort((a, b) => a.d - b.d)
+  out.sort((a, b) => a.rank - b.rank)
   if (out.length > max) out.length = Math.max(0, max)
-  return out
+  return out.map(({ rank: _rank, ...v }) => v)
 }

@@ -67,6 +67,9 @@ const SUN_PRIORITY = 0.9
 const OUTER = 450
 const INNER = 372
 
+/** The ring's outer radius over its distance: the tangent of the angle it spans from its middle, at every zoom and orbit (the cursor readout keeps off it, hud/cursorTag.ts). */
+export const SUN_OUTER_TAN = OUTER / DISTANCE
+
 interface Props {
   axes: ViewAxes
 }

@@ -6,7 +6,10 @@
  * (walkStep, the stepped WALK) and in fluid WALK (faceDistance, what its
  * glide stops at). The hull is open, so it is never a solid you stand in.
  * And the blocks' walls carry it only while the lock is on in TERRAIN
- * (store/useTerrain.ts publishWalls).
+ * (store/useTerrain.ts publishWalls). And with it on, a step costs the same
+ * however many chunks are loaded round you (owner, 2026-12-27: "if I have a
+ * lot of chunks surveyed nearby, turning on chunk lock totally tanks
+ * performance").
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -23,7 +26,7 @@ vi.hoisted(() => {
 })
 
 import type { AxisName, Position } from '../../lib/space'
-import { bodyWalls, clearWalls, eyePlace, faceDistance, stepLimit, wallItems, type WallItem } from '../walkWalls'
+import { bodyWalls, clearWalls, eyePlace, faceDistance, groundUnder, setWallIndex, stepLimit, wallBuildsMade, wallIndexesMade, wallItems, wallsLookedAt, type WallItem } from '../walkWalls'
 import { standing, walkStep } from '../walkStep'
 import { planWalkMove, type Stepper } from '../../lib/walkSlide'
 import { CHUNK_SIDE, STAY_WALL_NAME, stayHull, stayWallItem } from '../../lib/terrain/chunkWall'
@@ -199,6 +202,89 @@ describe('WALK\'s walls carry the lock only while it is on in TERRAIN', () => {
       useTerrain.setState({ active: false })
       setTerrainSession(null)
       resetStay()
+    }
+  })
+})
+
+describe('with the lock on, a step costs the same however many chunks are loaded', () => {
+  /** `n` chunks side by side round the locked one, each with rough ground up to about y 10 and a few holes. */
+  function wideField(n: number): WallItem[] {
+    const world = new TerrainWorld(BASE, { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } })
+    const cells: Array<[number, number]> = []
+    for (let dz = -6; dz <= 6; dz++) for (let dx = -6; dx <= 6; dx++) cells.push([dx, dz])
+    cells.sort((a, b) => Math.max(Math.abs(a[0]), Math.abs(a[1])) - Math.max(Math.abs(b[0]), Math.abs(b[1])))
+    for (const [dx, dz] of cells.slice(0, n)) {
+      const slot = world.slotAt(dx, 0, dz, true)!
+      const b = new Uint8Array(CELLS)
+      for (let y = 0; y < 12; y++) for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) {
+        if (y < 8 + ((x * 7 + z * 13 + dx * 3 + dz * 5) % 5) && (x * 31 + z * 17 + y) % 23 !== 0) b[x + 32 * z + 1024 * y] = 1
+      }
+      world.setBlocks(slot.key, b, b.slice())
+    }
+    return terrainWallItems(world)
+  }
+
+  /**
+   * What a frame of WALK asks, many times over, with the lock's wall last (as publishWalls gives it): the indexes made
+   * and the walls built in the first two rounds (`first`, `firstBuilt`), then in three more (`made`, `built`), and the
+   * shards those three looked at.
+   */
+  function walkAbout(items: readonly WallItem[]): { first: number; firstBuilt: number; made: number; built: number; looked: number } {
+    const ask = (): void => {
+      for (let x = 2; x < 30; x += 3) {
+        const p = at(x, 13, ((x * 5) % 30) + 1)
+        walkStep(p, 'x', 1, 1n, items, true, DOWN)
+        walkStep(p, 'z', -1, 1n, items, true, DOWN)
+        faceDistance(p, 'x', 1, bodyWalls(items))
+        groundUnder(p, [0.3, 0, 0.2], items, DOWN, 1, 3)
+        eyePlace(p, [0, 0, 0], [0, 1.33, 0], 0.03, bodyWalls(items), { axis: 'y', dir: 1 }, undefined, 1)
+      }
+    }
+    // The first round builds every wall it meets, the second files each list again with them all built.
+    const made0 = wallIndexesMade(), built0 = wallBuildsMade()
+    ask()
+    ask()
+    const made = wallIndexesMade(), built = wallBuildsMade(), looked = wallsLookedAt().looked
+    for (let r = 0; r < 3; r++) ask()
+    return { first: made - made0, firstBuilt: built - built0, made: wallIndexesMade() - made, built: wallBuildsMade() - built, looked: wallsLookedAt().looked - looked }
+  }
+
+  it('the body\'s walls stand for the same world: measuring them never lets go of the lock\'s wall, so nothing is filed again', () => {
+    const seen: Array<ReturnType<typeof walkAbout>> = []
+    for (const n of [9, 81]) {
+      clearWalls()
+      const blocks = wideField(n)
+      const items = [...blocks, stayWallItem(BASE, KEY)]
+      expect(bodyWalls(items)).toHaveLength(blocks.length)
+      seen.push(walkAbout(items))
+    }
+    // The counts count: the first rounds build the walls and file the lists.
+    for (const s of seen) { expect(s.first).toBeGreaterThan(0); expect(s.firstBuilt).toBeGreaterThan(0) }
+    // Before, each step let the lock's wall go and built it again, and every list was filed again from every wall in it.
+    expect(seen.map((s) => s.made)).toEqual([0, 0])
+    expect(seen.map((s) => s.built)).toEqual([0, 0])
+    // And the broad phase looks at the same shards near you, nine chunks loaded or eighty-one.
+    expect(seen[1].looked).toBe(seen[0].looked)
+  })
+
+  it('the same with the lock off', () => {
+    clearWalls()
+    const s = walkAbout(wideField(25))
+    expect(s.first).toBeGreaterThan(0)
+    expect(s.made).toBe(0)
+    expect(s.built).toBe(0)
+  })
+
+  it('a list too short to file (looked at whole): the lock\'s wall is still kept, never built again step after step', () => {
+    clearWalls()
+    // Every list looked at whole, as one shorter than INDEX_MIN is.
+    setWallIndex(false)
+    try {
+      const s = walkAbout([...wideField(4), stayWallItem(BASE, KEY)])
+      expect(s.firstBuilt).toBeGreaterThan(0)
+      expect(s.built).toBe(0)
+    } finally {
+      setWallIndex(true)
     }
   })
 })

@@ -139,14 +139,39 @@ export type WallItem = Pick<WorldItem, 'key' | 'at' | 'height' | 'plane'> & Part
 const bodyLists = new WeakMap<readonly WallItem[], readonly WallItem[]>()
 
 /**
+ * The keys of the shards in the world a list of walls stands for, made once per list (WallIndex `keys`: measureStep
+ * keeps the walls of those and lets go the rest). A list's own keys; for bodyWalls' list, the whole list's, as it is the
+ * same world with the feet-only walls set aside. Were it its own, a step measured on the body's walls would let go
+ * STAY IN THIS CHUNK's wall, the next measured on the whole list would build it again, and every index of every list
+ * would be made again from every block's walls, step after step: the more chunks surveyed, the slower (owner,
+ * 2026-12-27: "if I have a lot of chunks surveyed nearby, turning on chunk lock totally tanks performance").
+ */
+const listKeys = new WeakMap<readonly WallItem[], Set<string>>()
+
+function keysOf(items: readonly WallItem[]): Set<string> {
+  let keys = listKeys.get(items)
+  if (!keys) {
+    keys = new Set<string>()
+    for (const w of items) keys.add(w.key)
+    listKeys.set(items, keys)
+  }
+  return keys
+}
+
+/**
  * The walls the walker's body and eye meet: `items` less those that hold only
  * its feet (WallItem `feet`). The same list when there are none; otherwise
- * kept per list, so asking again for the same walls makes nothing.
+ * kept per list, so asking again for the same walls makes nothing. It stands
+ * for the same world as `items` (keysOf).
  */
 export function bodyWalls(items: readonly WallItem[]): readonly WallItem[] {
   if (!items.some((w) => w.feet)) return items
   let body = bodyLists.get(items)
-  if (!body) { body = items.filter((w) => !w.feet); bodyLists.set(items, body) }
+  if (!body) {
+    body = items.filter((w) => !w.feet)
+    bodyLists.set(items, body)
+    listKeys.set(body, keysOf(items))
+  }
   return body
 }
 
@@ -1171,12 +1196,17 @@ interface WallIndex {
   hollowGrid: WallGrid
   /** The largest of the filed shards' mesh reach in gibsons (tolerance's `reach`): the pads questions allow grow with it. */
   maxReach: number
-  /** Every item's key: measureStep's world, the shards whose walls are kept. */
+  /** Every item's key: measureStep's world, the shards whose walls are kept (keysOf: the same set for the same list, made again or not). */
   keys: Set<string>
 }
 
 /** The indexes made, by list: the same list asked again finds its own. */
 const indexes = new WeakMap<readonly WallItem[], WallIndex>()
+/** How many indexes were made: for tests (a step with nothing changed makes none). */
+let indexesMade = 0
+export function wallIndexesMade(): number {
+  return indexesMade
+}
 
 /** A list shorter than this is looked at whole: filing it costs more than it saves (a frame's body list, store/useWalk.ts). */
 export const INDEX_MIN = 32
@@ -1248,11 +1278,10 @@ function wallIndex(items: readonly WallItem[], from: Position): WallIndex {
   const always: number[] = []
   const hollowFiled: number[] = []
   const hollowAlways: number[] = []
-  const keys = new Set<string>()
+  const keys = keysOf(items)
   let maxReach = 0
   const far = (box: bigint[] | null): box is bigint[] => box !== null && box.every((v) => v >= -INDEX_FAR_N && v <= INDEX_FAR_N)
   items.forEach((w, i) => {
-    keys.add(w.key)
     const e = entries.get(w.key)
     let box: bigint[] | null
     const walls = indexable(w, e)
@@ -1281,6 +1310,7 @@ function wallIndex(items: readonly WallItem[], from: Position): WallIndex {
   })
   const made: WallIndex = { epoch: entriesEpoch, origin, always, grid: buildWallGrid(lo, hi, filed), walled, hollowAlways, hollowGrid: buildWallGrid(lo, hi, hollowFiled), maxReach, keys }
   indexes.set(items, made)
+  indexesMade++
   return made
 }
 
@@ -1583,7 +1613,14 @@ export function anyBounce(): boolean {
   return bounceBuilt
 }
 
+/** How many walls were built: for tests (a step with nothing changed builds none). */
+let wallsMade = 0
+export function wallBuildsMade(): number {
+  return wallsMade
+}
+
 function build(w: WallItem, placed: readonly Placed[], starved = false, first = false): Entry {
+  wallsMade++
   const pose = placedPose(WALL_AXES, w.shard.up && w.plane === 0 ? { at: w.at, spin: w.shard.spin } : undefined)
   // Measured from the walker's point, the centre of the shard's gibson. A
   // shard that says "origin": "corner" is drawn from its gibson's low corner
@@ -2173,12 +2210,13 @@ function measureStep(from: Position, axis: AxisName, dir: 1 | -1, length: bigint
   qlo[i] = Math.min(0, reachAlong) - 1
   qhi[i] = Math.max(0, reachAlong) + 1
   const near = wallsNear(items, from, qlo, qhi, Number(length))
-  // The shards in the world, whose walls are kept (below): the list's own, or gathered as they are looked at.
-  const keep = near ? near.keys : new Set<string>()
+  // The shards in the world, whose walls are kept (below): the list's own (keysOf), or gathered as they are looked at.
+  const known = near ? near.keys : listKeys.get(items) ?? null
+  const keep = known ?? new Set<string>()
   const count = near ? near.list.length : items.length
   for (let k = 0; k < count; k++) {
     const w = items[near ? near.list[k] : k]
-    if (!near) keep.add(w.key)
+    if (!known) keep.add(w.key)
     // A shard whose region this step cannot enter cannot hold it: not built,
     // and nothing it places resolved, until a step can.
     if (!regionReached(w, from, axis, dir, length)) continue

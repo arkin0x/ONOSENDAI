@@ -10,6 +10,8 @@
  *   store/wildOrbit.ts; again, it goes) and UNWATCH (owner, 2026-12-26). A wild well drifts, so it is followed by its id
  *   and the world clock, worked out again once a second while this shows.
  *
+ * The same details open from the gravity chip's DETAILS beside a wild well (WellDetails), watched or not.
+ *
  * A well in another plane than yours is not here: its distance says so and ROUTE stands off. Nothing else to do: a
  * wild well is nobody's, and nothing changes one.
  */
@@ -68,40 +70,54 @@ export function routeToWell(w: WildWell, now: number): void {
 }
 
 function WellRow({ id, mark, now }: { id: string; mark: WildMark; now: number }): JSX.Element {
+  return (
+    <li className="codexwatch__row codexwatch__row--well" data-well={id}>
+      <WellDetails id={id} mark={mark} now={now} unwatch />
+    </li>
+  )
+}
+
+/**
+ * A wild well's details, as its WELLS row shows them: its core, size, pull, the block you began to watch it at and how
+ * far it has drifted since (with no mark: not watched), how far it is and its HOME, ROUTE and ORBIT, and UNWATCH where
+ * asked. The gravity chip's DETAILS shows the same, for a well watched or not (hud/AuroraChip.tsx).
+ */
+export function WellDetails({ id, mark, now, unwatch = false, artPx }: { id: string; mark: WildMark | null; now: number; unwatch?: boolean; artPx?: number }): JSX.Element {
   const well = useMemo(() => wildWellOfId(id), [id])
   const here = useCyberspace((c) => c.cursor ?? c.position)
   const plane = useCyberspace((c) => c.plane)
   const there = well !== null && well.plane === plane
   const away = there && here ? Math.min(...memberDistances(well, here, now)) : null
-  const drift = well ? driftBetween(well, mark.at, now) : null
+  const drift = well && mark ? driftBetween(well, mark.at, now) : null
   const home = there && here ? homeDistance(well, here) : null
   const orbiting = useWildOrbit((s) => s.shown?.well.id === id)
   const size = well ? `${wildSizeWords(well)}, ${well.core === 1 ? '1 core' : `${well.core} cores`}${well.pair ? ' each' : ''}` : 'Not known'
   return (
-    <li className="codexwatch__row codexwatch__row--well" data-well={id}>
-      <div className="codexwatch__hit">
-        <WellArt id={id} />
-        <span className="codexwatch__words">
-          <span className="codexwatch__name">Wild well</span>
-          <span className="codexwatch__kind">{size}</span>
-          <span className="codexwatch__facts">
-            <span className="codexwatch__fact"><span className="codexwatch__label">Pull</span><span className="codexwatch__value">{well ? `${well.strength}X` : 'Not known'}</span></span>
-            <span className="codexwatch__fact"><span className="codexwatch__label">Since</span><span className="codexwatch__value">{capital(sinceWords(mark))}</span></span>
-            <span className="codexwatch__fact"><span className="codexwatch__label">Drifted</span><span className="codexwatch__value">{drift === null ? 'Not known' : driftWords(drift)}</span></span>
-            <span className="codexwatch__fact"><span className="codexwatch__label">Distance</span><span className="codexwatch__value">{away === null ? 'Another plane' : farWords(away)}</span></span>
-            <span className="codexwatch__fact"><span className="codexwatch__label">Home</span><span className="codexwatch__value">{home === null ? 'Another plane' : farWords(home)}</span></span>
-          </span>
-          {/* A sprite card's half-width buttons, in pairs: ROUTE and ORBIT, then UNWATCH. */}
-          <span className="spritecard__acts codexwatch__acts">
-            <button type="button" className="spritecard__view spritecard__route chamfered" disabled={!there} onClick={() => { if (well) routeToWell(well, wildClock.now()) }}><Route size={13} strokeWidth={2.25} aria-hidden />ROUTE</button>
-            <button type="button" className={`spritecard__view spritecard__route chamfered${orbiting ? ' is-on' : ''}`} aria-pressed={orbiting} disabled={!there} onClick={() => { if (orbiting) hideWildOrbit(); else if (well) showWildOrbit(well) }}><Orbit size={13} strokeWidth={2.25} aria-hidden />ORBIT</button>
-            <button type="button" className="spritecard__view spritecard__watch chamfered is-on" aria-pressed onClick={() => void setWildWatch(id, false)}><Binoculars size={13} strokeWidth={2.25} aria-hidden />UNWATCH</button>
-          </span>
+    <div className="codexwatch__hit">
+      <WellArt id={id} pinned={mark !== null} size={artPx} />
+      <span className="codexwatch__words">
+        <span className="codexwatch__name">Wild well</span>
+        <span className="codexwatch__kind">{size}</span>
+        <span className="codexwatch__facts">
+          <span className="codexwatch__fact"><span className="codexwatch__label">Pull</span><span className="codexwatch__value">{well ? `${well.strength}X` : 'Not known'}</span></span>
+          <span className="codexwatch__fact"><span className="codexwatch__label">Since</span><span className="codexwatch__value">{mark ? capital(sinceWords(mark)) : NOT_WATCHED}</span></span>
+          <span className="codexwatch__fact"><span className="codexwatch__label">Drifted</span><span className="codexwatch__value">{!mark ? NOT_WATCHED : drift === null ? 'Not known' : driftWords(drift)}</span></span>
+          <span className="codexwatch__fact"><span className="codexwatch__label">Distance</span><span className="codexwatch__value">{away === null ? 'Another plane' : farWords(away)}</span></span>
+          <span className="codexwatch__fact"><span className="codexwatch__label">Home</span><span className="codexwatch__value">{home === null ? 'Another plane' : farWords(home)}</span></span>
         </span>
-      </div>
-    </li>
+        {/* A sprite card's half-width buttons, in pairs: ROUTE and ORBIT, then UNWATCH. */}
+        <span className="spritecard__acts codexwatch__acts">
+          <button type="button" className="spritecard__view spritecard__route chamfered" disabled={!there} onClick={() => { if (well) routeToWell(well, wildClock.now()) }}><Route size={13} strokeWidth={2.25} aria-hidden />ROUTE</button>
+          <button type="button" className={`spritecard__view spritecard__route chamfered${orbiting ? ' is-on' : ''}`} aria-pressed={orbiting} disabled={!there} onClick={() => { if (orbiting) hideWildOrbit(); else if (well) showWildOrbit(well) }}><Orbit size={13} strokeWidth={2.25} aria-hidden />ORBIT</button>
+          {unwatch && <button type="button" className="spritecard__view spritecard__watch chamfered is-on" aria-pressed onClick={() => void setWildWatch(id, false)}><Binoculars size={13} strokeWidth={2.25} aria-hidden />UNWATCH</button>}
+        </span>
+      </span>
+    </div>
   )
 }
+
+/** Since and Drifted for a well not watched: there is no block to count from. */
+export const NOT_WATCHED = 'Not watched'
 
 const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
 
@@ -143,13 +159,15 @@ export function wellArtCracks(id: string): Array<{ points: string; lit: boolean 
 }
 
 /** A wild well's core, small: polished silver, cracked its own way, some cracks with an ember in them. */
-function WellArt({ id }: { id: string }): JSX.Element {
+function WellArt({ id, pinned = true, size }: { id: string; pinned?: boolean; size?: number }): JSX.Element {
   const cracks = useMemo(() => wellArtCracks(id), [id])
   const grad = `wellart-${id.replace(/[^0-9a-z]/gi, '')}`
+  // The ball at its own 58px, or inside a smaller frame with its line's room round it.
+  const ball = size ? Math.min(58, size - 6) : 58
   return (
-    <Chamfer className="codex-frame is-found is-pinned">
+    <Chamfer size={size} className={`codex-frame is-found${pinned ? ' is-pinned' : ''}`}>
       <span className="codex-art codex-art--well">
-        <svg viewBox="0 0 58 58" width="58" height="58" aria-hidden>
+        <svg viewBox="0 0 58 58" width={ball} height={ball} aria-hidden>
           <defs>
             <radialGradient id={grad} cx="0.38" cy="0.32" r="0.75">
               <stop offset="0" stopColor="#f4f7fa" />
@@ -161,7 +179,7 @@ function WellArt({ id }: { id: string }): JSX.Element {
           {cracks.map((c, i) => <polyline key={i} points={c.points} fill="none" stroke={c.lit ? '#ff6a1a' : 'rgba(30, 34, 40, 0.75)'} strokeWidth={c.lit ? 1.1 : 0.8} strokeLinejoin="miter" strokeLinecap="round" />)}
         </svg>
       </span>
-      <span className="codex-frame__pin"><Binoculars size={11} strokeWidth={2.5} aria-hidden /></span>
+      {pinned && <span className="codex-frame__pin"><Binoculars size={11} strokeWidth={2.5} aria-hidden /></span>}
     </Chamfer>
   )
 }

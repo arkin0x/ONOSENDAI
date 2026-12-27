@@ -31,7 +31,7 @@
  */
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDownToLine, Ban, Binoculars, Check, EyeOff, Palette, Sparkles, TriangleAlert, Undo2 } from 'lucide-react'
+import { ArrowDownToLine, Ban, Binoculars, Check, EyeOff, Info, Palette, Sparkles, TriangleAlert, Undo2 } from 'lucide-react'
 import { CircleLetterG } from './ui/CircleLetterG'
 import { flareChipFits } from './InstrumentStack'
 import { setStatusPanel, useStatusPanelOpen } from './statusPanels'
@@ -55,6 +55,8 @@ import {
 import { wellKey, type Strength, type Well } from '../lib/gravityWell/wellRules'
 import { useWellPull } from '../store/wellPull'
 import { followWildHere, loadWildWatch, setWildWatch, useWildHere, useWildWatch } from '../store/wildWatch'
+import { WELLS_TICK_MS, WellDetails } from '../terrain/BagCodexWells'
+import { wildClock } from '../store/wildClock'
 import { isWildId, wildKeysOf, wildSizeWords } from '../lib/wildWells/watch'
 import type { WildWell } from '../lib/wildWells/wildWells'
 
@@ -330,7 +332,7 @@ function MutedWellRow({ owner, lookupId }: { owner: string; lookupId: string }):
  * A wild well whose pull reaches you: what it is, read only, and WATCH (store/wildWatch.ts). Nobody owns it, so no
  * face, no switch, no mute, no strength and no pick up.
  */
-function WildWellRow({ w }: { w: WildWell }): JSX.Element {
+function WildWellRow({ w, details, onDetails, inline }: { w: WildWell; details: boolean; onDetails: () => void; inline: boolean }): JSX.Element {
   const keys = wildKeysOf(w)
   // One word for both members, so the store is asked for a string, never a new array.
   const pulling = useWellPull((s) => keys.map((k) => (s.warned.has(k) ? '1' : '0')).join(''))
@@ -343,10 +345,18 @@ function WildWellRow({ w }: { w: WildWell }): JSX.Element {
     <li className="presence__row auroralist__row welllist__row welllist__row--wild">
       <span className="welllist__wild-mark" aria-hidden><CircleLetterG size={20} strokeWidth={2} /></span>
       <span className="presence__name auroralist__name">{`${wildSizeWords(w).toUpperCase()} WILD WELL`}</span>
+      {/* Bordered, as every choice in the panel is (owner, 2026-12-27: "I hate buttons without borders"). */}
       <span className="auroralist__acts">
         <button
           type="button"
-          className={`auroralist__act auroralist__act--word${watched ? ' is-on' : ''}`}
+          className={`auroralist__choice welllist__wildact chamfered${details ? ' is-on' : ''}`}
+          aria-expanded={details}
+          disabled={!can}
+          onClick={onDetails}
+        ><Info size={13} strokeWidth={2.25} aria-hidden />DETAILS</button>
+        <button
+          type="button"
+          className={`auroralist__choice welllist__wildact chamfered${watched ? ' is-on' : ''}`}
           aria-pressed={watched}
           disabled={!can}
           onClick={() => void setWildWatch(w.id, !watched)}
@@ -363,8 +373,55 @@ function WildWellRow({ w }: { w: WildWell }): JSX.Element {
           </span>
         ))}
       </span>
+      {details && can && inline && <WildDetails id={w.id} />}
     </li>
   )
+}
+
+/** DETAILS: the well as the CODEX's WELLS row shows it (terrain/BagCodexWells.tsx WellDetails), watched or not, worked out again each second while open. */
+function WildDetails({ id, card = false }: { id: string; card?: boolean }): JSX.Element {
+  const me = useCyberspace((s) => s.identity.pubkey)
+  const mark = useWildWatch((s) => (s.owner === me ? s.record.watched[id] ?? null : null))
+  const [now, setNow] = useState(() => wildClock.now())
+  useEffect(() => { const t = setInterval(() => setNow(wildClock.now()), WELLS_TICK_MS); return () => clearInterval(t) }, [])
+  // Opened at the foot of the list: the list scrolls to show them, never past DETAILS and WATCH; nothing else moves.
+  const at = useRef<HTMLSpanElement>(null)
+  useEffect(() => { if (!card) showDetails(at.current) }, [card])
+  if (card) return <div className="hudplate chamfered welllist__card" role="region" aria-label="Wild well details"><WellDetails id={id} mark={mark} now={now} artPx={CARD_ART_PX} /></div>
+  return <span ref={at} className="welllist__details"><WellDetails id={id} mark={mark} now={now} /></span>
+}
+
+/** The details card's picture on a phone on its side, CSS px: smaller than a row's, so the card ends above the reticle. */
+const CARD_ART_PX = 46
+/** A phone on its side (as the stylesheet's short landscape): no room under the list, so the details open beside it. */
+const SIDEWAYS = '(orientation: landscape) and (max-height: 520px)'
+function useSideways(): boolean {
+  const query = (): MediaQueryList | null => (typeof globalThis.matchMedia === 'function' ? globalThis.matchMedia(SIDEWAYS) : null)
+  const [on, setOn] = useState(() => query()?.matches ?? false)
+  useEffect(() => {
+    const q = query()
+    if (!q) return
+    const change = (): void => setOn(q.matches)
+    change()
+    q.addEventListener?.('change', change)
+    return () => q.removeEventListener?.('change', change)
+  }, [])
+  return on
+}
+
+/**
+ * Details just opened under a row: the list scrolls only as far as it takes to show them whole, and never past the
+ * row's buttons, so DETAILS and WATCH stay in view (on a short screen the rest scrolls inside the list).
+ */
+function showDetails(el: HTMLElement | null): void {
+  const row = el?.closest?.('li')
+  const list = row?.closest?.('ul')
+  const acts = row?.querySelector?.('.auroralist__acts')
+  if (!el || !row || !list || !acts || typeof el.getBoundingClientRect !== 'function') return
+  const short = el.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom
+  const room = acts.getBoundingClientRect().top - list.getBoundingClientRect().top
+  const by = Math.min(short, room)
+  if (by > 0) list.scrollTop += by
 }
 
 /** An Aurora of this room you muted: left out of the read before it counts (§8.8.8), so only its owner and UNMUTE. */
@@ -417,6 +474,10 @@ export function AuroraChip(): JSX.Element | null {
   useEffect(() => { loadWildWatch() }, [me])
   const open = useStatusPanelOpen('auroras')
   const [picking, setPicking] = useState(false)
+  // The wild well whose DETAILS are open, one at a time: under its row, or on a phone on its side in a card beside the panel.
+  const [detailsOf, setDetailsOf] = useState<string | null>(null)
+  const sideways = useSideways()
+  useEffect(() => { if (!open) setDetailsOf(null) }, [open])
   const wrap = useRef<HTMLDivElement>(null)
   const lookupId = room?.lookupId ?? ''
   const active = standing.filter((a) => a.owner === me || !auroraMuted(a.owner, lookupId, muted))
@@ -500,11 +561,12 @@ export function AuroraChip(): JSX.Element | null {
               {mutedHere.filter((o) => !standing.some((a) => a.owner === o)).map((o) => <MutedRow key={o} owner={o} lookupId={lookupId} />)}
               {wellsListed.map((o) => <WellRow key={`well:${o.owner}`} o={o} me={me} lookupId={wellRoom} />)}
               {wellsMutedHere.map((o) => <MutedWellRow key={`well-muted:${o}`} owner={o} lookupId={wellRoom} />)}
-              {wild.map((w) => <WildWellRow key={`wild:${w.id}`} w={w} />)}
+              {wild.map((w) => <WildWellRow key={`wild:${w.id}`} w={w} details={detailsOf === w.id} onDetails={() => setDetailsOf(detailsOf === w.id ? null : w.id)} inline={!sideways} />)}
             </ul>
           )}
         </div>
       )}
+      {open && !picking && sideways && detailsOf !== null && isWildId(detailsOf) && wild.some((w) => w.id === detailsOf) && <WildDetails key={detailsOf} id={detailsOf} card />}
     </div>
   )
 }

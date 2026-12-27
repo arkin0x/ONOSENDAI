@@ -32,6 +32,8 @@ import { terrainCursor } from '../TerrainLayer'
 import { holdSmash } from '../../lib/blueprint/smashRun'
 import { cancelSmashHold, useSmashHold } from '../../terrain/smashHold'
 import { usePrizePick } from '../../store/usePrizePick'
+import { useTerrain } from '../../store/useTerrain'
+import { HAMMER_ID, emptyInventory, withHammer } from '../../lib/terrain/terrainDb'
 
 afterEach(() => {
   spots.clear()
@@ -139,6 +141,9 @@ describe('a toy behind a block takes the tap', () => {
   })
 
   it('SMASH over a toy opens its card and starts no hold on the block in front of it', () => {
+    // SMASH needs the Hammer or the Compiler in hand (owner, 2026-12-26).
+    const inv = withHammer(emptyInventory())
+    useTerrain.setState({ inventory: { ...inv, slot: inv.hotbar.indexOf(HAMMER_ID) } })
     spots.set('toy', new Vector3(0.5, 0.5, 6.5))
     terrainCursor.eye = [0, 0, 0]
     terrainCursor.look = [0, 0, 1]
@@ -148,5 +153,16 @@ describe('a toy behind a block takes the tap', () => {
     expect(usePrizePick.getState().open).toBe('toy')
     expect(useSmashHold.getState().since).toBeNull()
     expect(useSmashHold.getState().swingAt).toBeNull()
+  })
+
+  it('with no tool in hand F does nothing over a toy (owner, 2026-12-26); a tap still opens it (TerrainLayer pickToy)', () => {
+    useTerrain.setState({ inventory: emptyInventory() })
+    spots.set('toy', new Vector3(0.5, 0.5, 6.5))
+    terrainCursor.eye = [0, 0, 0]
+    terrainCursor.look = [0, 0, 1]
+    expect(crossToy()).toBe('toy')
+    holdSmash()
+    expect(usePrizePick.getState().open).toBeNull()
+    expect(pickToy(new Vector3(0.5, 0.5, 0.5), new Vector3(0, 0, 1))).toBe('toy')
   })
 })

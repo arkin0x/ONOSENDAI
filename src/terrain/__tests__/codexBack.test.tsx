@@ -84,16 +84,27 @@ const classed = (m: { all: () => Host[] }, cls: string): Host[] => m.all().filte
  * A history of its own, as a browser's: entries and where you are among them; a push drops what was ahead; back() lands
  * a moment later, on the entry before the one current when it was asked, its popstate then.
  */
-function fakeHistory(): CodexHistory & { stack: unknown[]; at: number; pops: number } {
+interface FakeHistory extends CodexHistory { stack: unknown[]; at: number; pops: number; hold: boolean; held: Array<() => void>; land: () => void }
+function fakeHistory(): FakeHistory {
   const h = {
     stack: [{ other: 1 }] as unknown[],
     at: 0,
     pops: 0,
+    /** Held: a back() lands only when the test says (land), as a slow one would. */
+    hold: false,
+    held: [] as Array<() => void>,
     get state() { return h.stack[h.at] },
     pushState(state: unknown) { h.stack = h.stack.slice(0, h.at + 1); h.stack.push(state); h.at++ },
-    back() { const to = h.at - 1; if (to < 0) return; setTimeout(() => { h.at = to; h.pops++; onCodexPop() }, 0) },
+    back() {
+      const to = h.at - 1
+      if (to < 0) return
+      const lands = (): void => { h.at = to; h.pops++; onCodexPop() }
+      if (h.hold) h.held.push(lands)
+      else setTimeout(lands, 0)
+    },
+    land() { for (const f of h.held.splice(0)) f() },
   }
-  return h as unknown as CodexHistory & { stack: unknown[]; at: number; pops: number }
+  return h as unknown as FakeHistory
 }
 
 /** You beside the well, watching it, the bag open on the CODEX's WELLS, its list scrolled down. */
@@ -113,7 +124,7 @@ async function openOnWells(scroll: number): Promise<Awaited<ReturnType<typeof mo
   return m
 }
 
-let history: ReturnType<typeof fakeHistory>
+let history: FakeHistory
 beforeEach(() => {
   published.n = 0
   setWildWellsSwitchForTest(true)
@@ -260,18 +271,30 @@ describe('the device\'s back, kept right', () => {
   it('a VIEW kept while the last entry is still being taken off waits for it, then has its own', async () => {
     const m = await openOnWells(0)
     await m.press('VIEW WELL'); await settle()
+    const first = useCodexBack.getState().back?.entry
     await m.unmount()
-    backToCodex()
-    // At once, before the back lands: open the CODEX and VIEW WELL again.
+    const again = await mount(createElement(CodexWells))
+    history.hold = true
+    backToCodex(); await settle()
+    // Before the back lands: the CODEX open again, and VIEW WELL again.
     useTerrain.setState({ sheet: true })
     useBagOpen.setState({ tab: 'codex' })
-    const again = await mount(createElement(CodexWells))
-    await again.press('VIEW WELL'); await settle(); await settle()
+    await again.press('VIEW WELL'); await settle()
     const b = useCodexBack.getState().back
     expect(b?.label).toBe(wellLabel)
+    expect(b?.entry).not.toBe(first)
+    // Not pushed yet: still over the old entry, whose back is on its way.
+    expect(history.at).toBe(1)
+    expect(history.state).toEqual({ onosendaiCodexBack: first })
+    history.land(); await settle()
     expect(history.at).toBe(1)
     expect(history.state).toEqual({ onosendaiCodexBack: b?.entry })
+    // And the device's back from there goes to the CODEX.
+    history.hold = false
     await again.unmount()
+    history.back(); await settle()
+    expect(useCodexBack.getState().back).toBeNull()
+    expect(useTerrain.getState().sheet).toBe(true)
   })
 
   it('an entry of an earlier load (kept over a reload) is not taken for ours', async () => {

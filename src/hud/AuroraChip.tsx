@@ -409,6 +409,30 @@ function WildDetails({ id, card = false }: { id: string; card?: boolean }): JSX.
   return <span ref={at} className="welllist__details"><WellDetails id={id} mark={mark} now={now} /></span>
 }
 
+/**
+ * A list that snaps to its rows' starts (a phone on its side) ends with room enough under its last row for that row to
+ * rise to the top, while the list scrolls at all: every stop is a row's start, never a row cut at the top. Kept up as
+ * the list or its rows change; nothing under it while it does not scroll, or off.
+ */
+export function whole(el: HTMLUListElement | null, on: boolean): (() => void) | undefined {
+  if (!el || typeof el.getBoundingClientRect !== 'function') return
+  const fit = (): void => {
+    const last = el.lastElementChild as HTMLElement | null
+    const pad = parseFloat(el.style.paddingBottom) || 0
+    const content = el.scrollHeight - pad
+    const want = on && last && content > el.clientHeight + 1 ? Math.max(0, el.clientHeight - last.offsetHeight) : 0
+    if (Math.abs(want - pad) > 0.5) el.style.paddingBottom = want ? `${want}px` : ''
+  }
+  fit()
+  if (!on) return
+  const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(fit)
+  ro?.observe(el)
+  for (const c of el.children) ro?.observe(c)
+  const mo = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => { for (const c of el.children) ro?.observe(c); fit() })
+  mo?.observe(el, { childList: true })
+  return () => { ro?.disconnect(); mo?.disconnect(); el.style.paddingBottom = '' }
+}
+
 /** The details card's picture on a phone on its side, CSS px: smaller than a row's, so the card ends above the reticle. */
 const CARD_ART_PX = 46
 /** A phone on its side (as the stylesheet's short landscape): no room under the list, so the details open beside it. */
@@ -497,6 +521,9 @@ export function AuroraChip(): JSX.Element | null {
   const sideways = useSideways()
   useEffect(() => { if (!open) setDetailsOf(null) }, [open])
   const wrap = useRef<HTMLDivElement>(null)
+  const list = useRef<HTMLUListElement>(null)
+  // On a phone on its side the list scrolls a whole row at a time: room under the last row lets it rise to the top too.
+  useLayoutEffect(() => whole(list.current, open && sideways), [open, sideways, picking])
   const lookupId = room?.lookupId ?? ''
   const active = standing.filter((a) => a.owner === me || !auroraMuted(a.owner, lookupId, muted))
   const listed = [...standing].sort((a, b) => (a.owner === me ? -1 : b.owner === me ? 1 : a.placed - b.placed || (a.owner < b.owner ? -1 : 1)))
@@ -537,7 +564,7 @@ export function AuroraChip(): JSX.Element | null {
     const mo = typeof MutationObserver === 'undefined' ? null : new MutationObserver(check)
     mo?.observe(row, { childList: true })
     return () => { ro.disconnect(); mo?.disconnect() }
-  }, [shown, active.length, wellCount])
+  }, [shown, active.length, wellCount > 0 || pulled])
   if (!shown) return null
   const lead = active.find((a) => a.owner === seen) ?? active[0] ?? null
   const things = active.length + wellCount
@@ -569,7 +596,7 @@ export function AuroraChip(): JSX.Element | null {
         {wellCount > 0 && <span className={`aurora-mark well-mark${wellsOn > 0 ? '' : ' is-still'}`}><CircleLetterG size={14} strokeWidth={2.25} aria-hidden /></span>}
         {/* Its room is kept while there could be a number: one coming as you walk never moves the row. */}
         {things > 1 && <span className="statchip__plus" style={more > 0 ? undefined : { visibility: 'hidden' }}>+{Math.max(1, more)}</span>}
-        {wellCount > 0 && <span className={`statchip__pullslot${pulled ? ' is-on' : ''}`}>{pulled && <TriangleAlert className="pullmark statchip__pull" size={18} strokeWidth={2} aria-hidden />}</span>}
+        {(wellCount > 0 || pulled) && <span className={`statchip__pullslot${pulled ? ' is-on' : ''}`}>{pulled && <TriangleAlert className="pullmark statchip__pull" size={18} strokeWidth={2} aria-hidden />}</span>}
       </button>
       {open && (
         <div className="hyperbar presence is-open hudplate hudpanel chamfered auroralist">
@@ -580,7 +607,7 @@ export function AuroraChip(): JSX.Element | null {
           {picking && own ? (
             <AuroraPicker from={own.fields.color || lastColor(me)} onDone={() => setPicking(false)} />
           ) : (
-            <ul className="presence__list auroralist__list">
+            <ul ref={list} className="presence__list auroralist__list">
               {listed.map((a) => <AuroraRow key={a.owner} a={a} me={me} lookupId={lookupId} onColor={() => setPicking(true)} />)}
               {mutedHere.filter((o) => !standing.some((a) => a.owner === o)).map((o) => <MutedRow key={o} owner={o} lookupId={lookupId} />)}
               {wellsListed.map((o) => <WellRow key={`well:${o.owner}`} o={o} me={me} lookupId={wellRoom} />)}

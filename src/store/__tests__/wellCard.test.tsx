@@ -222,8 +222,13 @@ describe('the red triangle while a well pulls you (owner, 2026-12-20: "I want a 
     const m = await mount(createElement(AuroraChip))
     const chip = (): string => String(m.all().find((h) => String(h.props.className).includes('statchip--aurora '))?.props['aria-label'])
     expect([marks(m, 'statchip__pull'), chip().includes('being pulled')]).toEqual([0, false])
+    // Its room is in the chip while a well is counted, nothing pulling: the same slot lit when one does, so whether the
+    // chip fits the row never changes as a pull starts.
+    const slot = (): string[] => m.all().filter((h) => String(h.props.className ?? '').split(' ')[0] === 'statchip__pullslot').map((h) => String(h.props.className))
+    expect(slot()).toEqual(['statchip__pullslot'])
     pull([wells[1]]); await settle()
     expect([marks(m, 'statchip__pull'), chip().includes('being pulled')]).toEqual([1, true])
+    expect(slot()).toEqual(['statchip__pullslot is-on'])
     // Counted with nothing warned (a moment the store never holds now: wellPull.ts lights every well that pulls): no triangle.
     pull([wells[1]], false); await settle()
     expect([marks(m, 'statchip__pull'), chip().includes('being pulled')]).toEqual([0, false])
@@ -277,7 +282,7 @@ describe('the red triangle while a well pulls you (owner, 2026-12-20: "I want a 
     expect(chip.indexOf('className="pullmark statchip__pull"')).toBeGreaterThan(chip.indexOf('className="statchip__plus"'))
     // Whether it fits the row is measured with the triangle's room in, so pulling never takes the chip off the row.
     expect(chip).toContain("el.classList.add('statchip-wrap--measure')")
-    expect(chip).toContain('}, [shown, active.length, wellCount])')
+    expect(chip).toContain('}, [shown, active.length, wellCount > 0 || pulled])')
     // The row's last chip: growing moves nothing after it.
     const app = readFileSync(new URL('../../App.tsx', import.meta.url), 'utf8')
     expect(app).toContain('<AuroraChip /></>}')

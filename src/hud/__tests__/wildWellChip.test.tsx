@@ -43,7 +43,7 @@ vi.mock('../../lib/relay', () => ({
 import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { mount, textOf, type Host } from '../../test/elementRoot'
-import { AuroraChip } from '../AuroraChip'
+import { AuroraChip, whole } from '../AuroraChip'
 import { setStatusPanel } from '../statusPanels'
 import { CodexWells } from '../../terrain/BagCodexWells'
 import { useWellPull } from '../../store/wellPull'
@@ -270,6 +270,28 @@ describe('each wild well\'s "Pulling you": under its mark, at the start of its f
     expect(block).not.toMatch(/\.welllist__wells \{[^}]*display: none/)
     expect(block).not.toMatch(/\.welllist__pull \{[^}]*display: none/)
     expect(block).not.toMatch(/\.auroralist__name \{[^}]*(ellipsis|display: none)/)
+  })
+})
+
+describe('a phone on its side: the list scrolls in whole rows', () => {
+  it('room under the last row for it to rise to the top, only while the list scrolls, none when off', () => {
+    const el = { getBoundingClientRect: () => ({}), lastElementChild: { offsetHeight: 55 }, style: { paddingBottom: '' }, scrollHeight: 116, clientHeight: 61, children: [] }
+    const off = whole(el as unknown as HTMLUListElement, true)
+    expect(el.style.paddingBottom).toBe('6px')
+    // Already padded: worked out from the rows alone, so it holds.
+    el.scrollHeight = 122
+    whole(el as unknown as HTMLUListElement, true)
+    expect(el.style.paddingBottom).toBe('6px')
+    off?.()
+    expect(el.style.paddingBottom).toBe('')
+    // Not scrolling (it all fits): nothing under it.
+    el.scrollHeight = 55
+    whole(el as unknown as HTMLUListElement, true)
+    expect(el.style.paddingBottom).toBe('')
+    // Off (upright, or a desktop): nothing.
+    el.scrollHeight = 116
+    whole(el as unknown as HTMLUListElement, false)
+    expect(el.style.paddingBottom).toBe('')
   })
 })
 

@@ -73,6 +73,7 @@ import { GravityWells } from './GravityWells'
 import { WildWells } from './WildWells'
 import { MirrorOut } from './MirrorOut'
 import { WildLens } from './WildLens'
+import { WildOrbit } from './WildOrbit'
 import { WellProbe, wellProbeAsked } from './WellProbe'
 import { wildWellsOn } from '../lib/wildWells/switch'
 import { footstepFrame } from '../store/footsteps'
@@ -390,6 +391,8 @@ export function World(): JSX.Element {
       {/* Wild gravity wells, moving through space (WildWells.tsx): for everyone unless turned off (lib/wildWells/switch.ts). */}
       {wildWellsOn() && <WildWells axes={axes} />}
       {wildWellsOn() && <WildLens />}
+      {/* A watched wild well's whole path, while its ORBIT is open (store/wildOrbit.ts). */}
+      {wildWellsOn() && <WildOrbit axes={axes} />}
       {/* ?wellprobe=1: the wells' frame times with the mirror and the lens on and off, in the console only (WellProbe.tsx). */}
       {wellProbeAsked() && <WellProbe />}
       <Flares axes={axes} />

@@ -9,7 +9,9 @@
  * - UNWATCH sticks, against a stale device and against a write that lands during a signer prompt;
  * - a device whose relay did not answer writes nothing and loses nothing;
  * - LOCAL, the tutorial and a signer without NIP-44 keep everything on the device;
- * - the signer's cost: a run of watches is one signature, a load is one decrypt;
+ * - the signer's cost: a run of watches is one signature, a load is one decrypt, a record key one encrypt; a sprite
+ *   seen waits its time even when the tab comes back; a signer that said no is not asked again until a new change;
+ * - a record past MAX_SHARDS leaves out its soft sections, never the watches; a new watch signs only its own shard;
  * - only the `d` tag is public.
  */
 
@@ -65,11 +67,14 @@ interface Device {
   asks: boolean
   signed: number
   decrypts: number
+  encrypts: number
+  /** The signer says no to every signature. */
+  refuse: boolean
   sync: SelfSync
 }
 
 function device(): Device {
-  const d = { wells: NO_WILD_WATCH, seen: {}, book: new Map(), live: true, tutorial: false, nip44: true, asks: true, signed: 0, decrypts: 0 } as unknown as Device
+  const d = { wells: NO_WILD_WATCH, seen: {}, book: new Map(), live: true, tutorial: false, nip44: true, asks: true, signed: 0, decrypts: 0, encrypts: 0, refuse: false } as unknown as Device
   d.sync = createSelfSync({
     name: 'test',
     prefix: PREFIX,
@@ -97,13 +102,14 @@ function as(d: Device): Device {
     tutorial: () => d.tutorial,
     asks: () => d.asks,
     crypto: () => (d.nip44 ? {
-      nip44Encrypt: async (text: string) => nip44.encrypt(text, selfKey),
+      nip44Encrypt: async (text: string) => { d.encrypts++; return nip44.encrypt(text, selfKey) },
       nip44Decrypt: async (payload: string) => { d.decrypts++; return nip44.decrypt(payload, selfKey) },
     } : {}),
     fetch: (f) => relay.fetch(f),
     publish: (ev) => relay.publish(ev),
     sign: async (t) => {
       d.signed++
+      if (d.refuse) throw new Error('rejected')
       const hook = relay.duringSign
       if (hook) { relay.duringSign = null; await hook() }
       return finalizeEvent(t, sk) as NostrEvent
@@ -295,4 +301,76 @@ describe('the player record across devices', () => {
     expect(onRelay().ss).toEqual({ [S1]: 500 })
     expect(SOFT_MS).toBeGreaterThan(QUIET_MS)
   })
+
+  it('a sprite seen alone is not written on a read (tab back, timer) before its time; after it, it is', async () => {
+    const a = device()
+    as(a)
+    watch(a, W1)
+    await a.sync.sync()
+    a.seen[S1] = 500
+    for (let i = 0; i < 4; i++) { later(); await a.sync.sync(true) }
+    expect(a.signed).toBe(1)
+    later(SOFT_MS)
+    await a.sync.sync(true)
+    expect(a.signed).toBe(2)
+    expect(onRelay().ss).toEqual({ [S1]: 500 })
+  })
+
+  it('a signer that said no is not asked again until something changes, then it is', async () => {
+    const a = device()
+    as(a)
+    watch(a, W1)
+    a.refuse = true
+    await a.sync.sync()
+    expect(a.signed).toBe(1)
+    for (let i = 0; i < 4; i++) { later(); await a.sync.sync(true) }
+    expect(a.signed).toBe(1)
+    expect(a.sync.use.getState().status).toBe('error')
+    a.seen[S1] = 9
+    later()
+    await a.sync.sync(true)
+    expect(a.signed).toBe(1)
+    a.refuse = false
+    watch(a, W2)
+    later()
+    await a.sync.sync(true)
+    expect(a.signed).toBe(2)
+    expect(Object.keys(standing(onRelay().ww)).sort()).toEqual([W1, W2].sort())
+  })
+
+  it('many shards: a new watch signs only its own; the record key is encrypted once', async () => {
+    const a = device()
+    as(a)
+    a.asks = false
+    for (let i = 0; i < 6000; i++) a.seen[`${hex(i)}:1`] = 1_700_000_000 + i
+    await a.sync.sync()
+    const k = relay.events.length
+    expect(k).toBeGreaterThan(1)
+    expect(a.signed).toBe(k)
+    watch(a, W1)
+    later()
+    await a.sync.sync()
+    expect(a.signed).toBe(k + 1)
+    expect(a.encrypts).toBe(1)
+    expect(Object.keys(onRelay().ss ?? {})).toHaveLength(6000)
+  })
+
+  it('a record too large for every shard leaves out the soft sections and still saves the watches', async () => {
+    const a = device()
+    as(a)
+    a.asks = false
+    for (let i = 0; i < 16 * 900; i++) a.seen[`${hex(i)}:1`] = 1_700_000_000 + i
+    watch(a, W1)
+    await a.sync.sync()
+    expect(Object.keys(standing(onRelay().ww))).toEqual([W1])
+    expect(onRelay().ss).toBeUndefined()
+    expect(a.seen[`${hex(5)}:1`]).toBeDefined()
+    expect(a.sync.use.getState().status).toBe('synced')
+  }, 60_000)
 })
+
+/** A sprite id's 64 hex characters, from `i`, that do not squeeze down. */
+function hex(i: number): string {
+  const mix = (h: number): number => { h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); return (h ^ (h >>> 16)) >>> 0 }
+  return Array.from({ length: 8 }, (_, j) => mix(Math.imul(i + 1, 0x9e3779b1) + j * 0x7f4a7c15).toString(16).padStart(8, '0')).join('')
+}

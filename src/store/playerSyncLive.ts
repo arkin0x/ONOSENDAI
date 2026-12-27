@@ -14,6 +14,7 @@ import { useCyberspace } from './useCyberspace'
 import { tutorialRunFor } from './useTutorial'
 import { useWildWatch } from './wildWatch'
 import { useSpriteWatch } from './spriteWatch'
+import type { SpriteRecord } from '../lib/sprites/watch'
 import { useLadder } from './useLadder'
 import { useFeats } from './useFeats'
 import { useStirColours } from './stirColours'
@@ -65,7 +66,14 @@ export function startPlayerSync(): void {
     else if (s.live && !prev.live) void sync.sync(true)
   })
   useWildWatch.subscribe((s, p) => { if (s.record !== p.record) changed() })
-  useSpriteWatch.subscribe((s, p) => { if (s.record.watched !== p.record.watched || s.record.seen !== p.record.seen || s.record.off !== p.record.off) changed() })
+  // A watched sprite's travel (how far along it is) changes as it moves and is not in the record: only the marks count.
+  const marksOf = (w: SpriteRecord['watched']): string => Object.keys(w).sort().map((id) => `${id}:${w[id].at}:${w[id].from ? w[id].block : -1}`).join(',')
+  let marks = ''
+  useSpriteWatch.subscribe((s, p) => {
+    let moved = s.record.seen !== p.record.seen || s.record.off !== p.record.off
+    if (s.record.watched !== p.record.watched) { const now = marksOf(s.record.watched); if (now !== marks) { marks = now; moved = true } }
+    if (moved) changed()
+  })
   useLadder.subscribe((s, p) => { if (s.progress !== p.progress) changed() })
   useFeats.subscribe((s, p) => { if (s.progress !== p.progress) changed() })
   useStirColours.subscribe(changed)

@@ -116,12 +116,13 @@ describe('the player record and the stores', () => {
       cm: { missile_battery: 800, shard: 950 },
       sc: { magenta: 0 },
       pf: { 'nebula:blue:1': 500, 'block:0': 600 },
-      pa: { 840000: { height: 840000, first: 700, landfall: true, coordHex: COORD } },
+      pa: { 840000: { f: 700, c: COORD }, 840001: { f: 650 } },
     })
     expect(craftMarks(me)).toEqual({ shard: 900, missile_battery: 800 })
     expect(rarestStirColour(me)).toBe('magenta')
     expect(pastFinds(me).firsts).toEqual({ 'nebula:blue:1': 400, 'block:0': 600 })
     expect(pastFinds(me).arrivals[840000]).toEqual({ height: 840000, first: 700, landfall: true, coordHex: COORD })
+    expect(pastFinds(me).arrivals[840001]).toMatchObject({ height: 840001, first: 650, landfall: false })
   })
 
   it('after the relay\'s copy is handed back, the record made here holds everything of both: nothing lost', async () => {

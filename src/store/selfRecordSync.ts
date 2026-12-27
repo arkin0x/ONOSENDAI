@@ -20,9 +20,14 @@
  *   - a SOFT change (a sprite seen, a find read from the relay: SectionRule soft) rides along with the next hard one,
  *     or goes after SOFT_MS;
  *   - never two tries within the floor: FLOOR_REMOTE_MS with a signer that asks, FLOOR_LOCAL_MS with a key held here;
- *   - hiding the page writes what is waiting, held to the same floor.
+ *   - hiding the page writes what is waiting, held to the same floor;
+ *   - a read (the tab back, the timer, LIVE on) writes a hard change that waits, never a soft one before its time;
+ *   - a signer that said no (a refused signature or encrypt) is not asked again on this load until something hard
+ *     changes here.
  * One write is one signature per shard whose content changed (most players have one shard), plus one encrypt only
- * the first time, to wrap a new record key. Nothing waits on a signer: play goes on, and a signer that takes minutes
+ * the first time, to wrap a new record key. When more shards are needed, the new ones are sent first and the ones the
+ * relay already holds last, so a write cut off halfway leaves the relay with no less than before. A record too large
+ * even for MAX_SHARDS leaves out its largest soft sections (finds read from the chain again) rather than stop the rest. Nothing waits on a signer: play goes on, and a signer that takes minutes
  * only delays the write.
  *
  * NEVER WRITTEN: in LOCAL; during a tutorial run; when a relay that was asked did not answer (a record rebuilt from
@@ -42,7 +47,7 @@ import { bytesToHex, hexToBytes, type EventTemplate, type NostrEvent } from '../
 import { kvGet, kvSet } from '../lib/kvStore'
 import type { PublishResult } from '../lib/relay'
 import {
-  canonical, decodeShard, isSoft, mergeSelf, newRecordKey, newestShards, openShard, planShards, sameSelf, sealShard, shardContent, shardTags, shardTemplate,
+  SelfTooLarge, canonical, decodeShard, isSoft, mergeSelf, newRecordKey, newestShards, openShard, planShards, sameSelf, sealShard, shardContent, shardTags, shardTemplate,
   type Rules, type SelfRecord,
 } from '../lib/selfRecord'
 
@@ -62,6 +67,8 @@ export const READ_FLOOR_MS = 20_000
 export const VERIFY_MS = 9_000
 /** A read older than this device's own last write is not written over for this long. */
 const STALE_PATIENCE_S = 86_400
+/** What the player is told when the signer said no. */
+const REFUSED = 'Your signer did not sign it, so it is not asked again until you change something.'
 /** The furthest past this device's clock an event is dated. */
 const MAX_AHEAD_S = 60
 
@@ -115,6 +122,8 @@ interface Book {
   triedAt: number
   /** The newest created_at this device wrote. */
   wroteAt: number
+  /** Since when only soft changes have waited (ms); 0 when none. */
+  softAt: number
 }
 
 type Outcome = { wrote: boolean; raced?: boolean }
@@ -196,19 +205,27 @@ export function createSelfSync(spec: SelfSpec): SelfSync {
     try {
       const v = JSON.parse(D.get(bookKey(me)) ?? 'null') as Partial<Book> | null
       const n = (x: unknown): number => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : 0)
-      return { triedAt: n(v?.triedAt), wroteAt: n(v?.wroteAt) }
-    } catch { return { triedAt: 0, wroteAt: 0 } }
+      return { triedAt: n(v?.triedAt), wroteAt: n(v?.wroteAt), softAt: n(v?.softAt) }
+    } catch { return { triedAt: 0, wroteAt: 0, softAt: 0 } }
   }
   const keepBook = (me: string, D: SelfDeps, b: Book): void => D.set(bookKey(me), JSON.stringify(b))
 
-  function waiting(me = shared.self()): 'none' | 'soft' | 'hard' {
-    if (!me) return 'none'
+  const hardOnly = (sec: string): boolean => !isSoft(spec.rules, sec)
+  /** The hard sections' text: what a refusal is remembered by. */
+  const hardText = (r: SelfRecord): string => canonical(Object.fromEntries(Object.entries(r).filter(([sec]) => hardOnly(sec))))
+  /** Per identity, the hard sections as they stood when the signer said no this load. */
+  const refused = new Map<string, string>()
+
+  function detail(me: string): { w: 'none' | 'soft' | 'hard'; merged: SelfRecord } {
     const remote = lastRemote.get(me) ?? {}
     let local: SelfRecord
-    try { local = spec.local(me) } catch { return 'none' }
+    try { local = spec.local(me) } catch { return { w: 'none', merged: remote } }
     const merged = mergeSelf(spec.rules, remote, local)
-    if (sameSelf(merged, remote)) return 'none'
-    return sameSelf(merged, remote, (s) => !isSoft(spec.rules, s)) ? 'soft' : 'hard'
+    if (sameSelf(merged, remote)) return { w: 'none', merged }
+    return { w: sameSelf(merged, remote, hardOnly) ? 'soft' : 'hard', merged }
+  }
+  function waiting(me = shared.self()): 'none' | 'soft' | 'hard' {
+    return me ? detail(me).w : 'none'
   }
 
   interface Read {
@@ -289,22 +306,47 @@ export function createSelfSync(spec: SelfSpec): SelfSync {
     const merged = mergeSelf(spec.rules, remote.rec, local)
     if (sameSelf(merged, remote.rec)) return done('synced')
     if (!write || !mayWrite(D, me)) return done('idle')
+    const hardNow = hardText(merged)
+    if (refused.get(me) === hardNow) return done('error', REFUSED)
+    refused.delete(me)
     const b = book(me, D)
     const gap = D.asks() ? FLOOR_REMOTE_MS : FLOOR_LOCAL_MS
     if (floor && b.triedAt > 0 && D.now() - b.triedAt < gap) return done('idle')
+    // Only soft changes: they wait their time (or the next hard change), whatever called for the sync. The first
+    // write of all (nothing on the relay yet) does not wait: it is what was kept only here.
+    if (floor && sameSelf(merged, remote.rec, hardOnly) && remote.ids.size > 0) {
+      const since = b.softAt || D.now()
+      if (!b.softAt) keepBook(me, D, { ...b, softAt: since })
+      if (D.now() - since < SOFT_MS) return done('idle')
+    }
     const nowS = Math.floor(D.now() / 1000)
     if (remote.newest > 0 && remote.newest < b.wroteAt && nowS - b.wroteAt < STALE_PATIENCE_S) return done('error', 'The relay answered with an older copy, so it was left as it is for now.')
     let plan: ReturnType<typeof planShards>
-    try { plan = planShards(merged, remote.k) } catch (err) { return done('error', err instanceof Error ? err.message : String(err)) }
+    let note: string | null = null
+    try { plan = planShards(merged, remote.k) } catch (err) {
+      if (!(err instanceof SelfTooLarge)) return done('error', err instanceof Error ? err.message : String(err))
+      // Too large even in MAX_SHARDS: the largest soft sections are left out (each device keeps its own), never the rest.
+      const soft = Object.keys(merged).filter((sec) => !hardOnly(sec)).sort((x, y) => canonical(merged[y]).length - canonical(merged[x]).length)
+      const less: SelfRecord = { ...merged }
+      let got: ReturnType<typeof planShards> | null = null
+      for (const sec of soft) {
+        delete less[sec]
+        try { got = planShards(less, remote.k); break } catch (e) { if (!(e instanceof SelfTooLarge)) throw e }
+      }
+      if (!got) return done('error', err.message)
+      plan = got
+      note = 'Some of what the CODEX found is kept on each device: there is too much of it to save to the relay.'
+    }
     // Only the shards whose content changed: a new watch is one signature.
     const resharded = plan.k !== remote.k
     const changedAll = plan.parts.flatMap((part, i) => (!resharded && remote.ids.has(i) && sameSelf(part, remote.parts.get(i) ?? {}) ? [] : [i]))
     if (changedAll.length === 0) return done('synced')
     // A signer that asks a person: shards changed only by what changes on its own (sprites seen, finds read) go one a
     // write, so a long-time player's many shards are never a run of prompts. The rest go with the next writes.
-    const hardOnly = (sec: string): boolean => !isSoft(spec.rules, sec)
     const hardShards = changedAll.filter((i) => resharded || !sameSelf(plan.parts[i], remote.parts.get(i) ?? {}, hardOnly))
-    const changedShards = D.asks() && !resharded ? [...hardShards, ...changedAll.filter((i) => !hardShards.includes(i)).slice(0, 1)] : changedAll
+    const picked = D.asks() && !resharded ? [...hardShards, ...changedAll.filter((i) => !hardShards.includes(i)).slice(0, 1)] : changedAll
+    // New shards first, the relay's own last: cut off halfway, the relay holds the old whole and part of the new.
+    const changedShards = [...picked.filter((i) => i >= remote.k), ...picked.filter((i) => i < remote.k)]
     keepBook(me, D, { ...book(me, D), triedAt: D.now() })
     const keys = keysFor(me)
     let key = remote.key ?? keys.made
@@ -313,7 +355,8 @@ export function createSelfSync(spec: SelfSpec): SelfSync {
       const k = newRecordKey()
       let wrapped: string
       try { wrapped = await crypto.nip44Encrypt(bytesToHex(k)) } catch (err) {
-        return done('error', `Your signer did not encrypt it: ${err instanceof Error ? err.message : String(err)}`)
+        if (D.self() === me) refused.set(me, hardNow)
+        return done('error', `${REFUSED} (${err instanceof Error ? err.message : String(err)})`)
       }
       key = { wrapped, key: k }
       keys.keys.set(wrapped, k)
@@ -325,7 +368,8 @@ export function createSelfSync(spec: SelfSpec): SelfSync {
     for (const i of changedShards) {
       let ev: NostrEvent
       try { ev = await D.sign(shardTemplate(spec.prefix, i, sealShard(plan.texts[i], key.key, key.wrapped), createdAt)) } catch (err) {
-        return done('error', `It was not signed: ${err instanceof Error ? err.message : String(err)}`)
+        if (D.self() === me) refused.set(me, hardNow)
+        return done('error', `${REFUSED} (${err instanceof Error ? err.message : String(err)})`)
       }
       if (ev.pubkey !== me || !mayWrite(D, me)) return quit()
       signed.push(ev)
@@ -341,10 +385,14 @@ export function createSelfSync(spec: SelfSpec): SelfSync {
       const res = await D.publish(ev)
       if (!res.ok) return done('error', `It was not saved to the relay (${res.reason}).`)
     }
-    keepBook(me, D, { ...book(me, D), wroteAt: Math.max(book(me, D).wroteAt, createdAt) })
     // What the relay holds now: its copy, with the shards just written.
-    lastRemote.set(me, changedShards.reduce((r, i) => mergeSelf(spec.rules, r, plan.parts[i]), remote.rec))
-    use.setState({ status: 'synced', note: null })
+    const held = changedShards.reduce((r, i) => mergeSelf(spec.rules, r, plan.parts[i]), remote.rec)
+    lastRemote.set(me, held)
+    const left = mergeSelf(spec.rules, held, local)
+    // Soft changes still waiting (one soft shard a write, with a signer that asks) wait their time again from now.
+    const softLeft = !sameSelf(left, held) && sameSelf(left, held, hardOnly)
+    keepBook(me, D, { ...book(me, D), wroteAt: Math.max(book(me, D).wroteAt, createdAt), softAt: softLeft ? D.now() : 0 })
+    use.setState({ status: 'synced', note })
     return { wrote: true }
   }
 
@@ -390,11 +438,13 @@ export function createSelfSync(spec: SelfSpec): SelfSync {
     if (!me || !D.live() || D.tutorial(me)) return
     // Nothing read yet this load: the first read decides (it writes what waits).
     if (!lastRemote.has(me)) return
-    const w = waiting(me)
-    if (w === 'none') { cancel(); return }
+    const { w, merged } = detail(me)
+    if (w === 'none' || refused.get(me) === hardText(merged)) { cancel(); return }
     const now = D.now()
     const gap = D.asks() ? FLOOR_REMOTE_MS : FLOOR_LOCAL_MS
-    const due = Math.max(now + (w === 'hard' ? QUIET_MS : SOFT_MS), book(me, D).triedAt + gap)
+    const b = book(me, D)
+    if (w === 'soft' && !b.softAt) D.set(bookKey(me), JSON.stringify({ ...b, softAt: now }))
+    const due = Math.max(w === 'hard' ? now + QUIET_MS : (b.softAt || now) + SOFT_MS, b.triedAt + gap)
     if (timer && timerAt <= due) return
     cancel()
     timerAt = due
@@ -426,6 +476,7 @@ export function createSelfSync(spec: SelfSpec): SelfSync {
   function reset(): void {
     opened = { me: '', keys: new Map(), failed: new Set(), made: null }
     lastRemote.clear()
+    refused.clear()
     lastReadAt = 0
     cancel()
     if (verifyTimer) clearTimeout(verifyTimer)

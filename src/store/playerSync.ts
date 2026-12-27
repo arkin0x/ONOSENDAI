@@ -62,21 +62,30 @@ function readSpriteMark(v: unknown): SpriteMark | null {
   return { at: Math.floor(o.at), block, from: block >= 0 ? from : null }
 }
 
-const arrivalRule: SectionRule<Arrival> = {
+/**
+ * An arrival as the record carries it, keyed by its block height: when first (`f`), and for a landfall its place
+ * (`c`, the coordinate the LANDFALLS tile draws). A port's place is shown nowhere, so it is left out: a long-time
+ * player's thousands of arrivals stay a few shards.
+ */
+export interface ArrivalMark { f: number; c?: string }
+const arrivalRule: SectionRule<ArrivalMark> = {
   soft: true,
   valid: (v) => {
     if (!v || typeof v !== 'object') return null
     const a = v as Record<string, unknown>
-    if (!finite(a.height) || a.height < 0 || !finite(a.first) || a.first < 0 || typeof a.landfall !== 'boolean' || typeof a.coordHex !== 'string' || !/^[0-9a-f]{64}$/.test(a.coordHex)) return null
-    return { height: Math.floor(a.height), first: Math.floor(a.first), landfall: a.landfall, coordHex: a.coordHex }
+    if (!finite(a.f) || a.f < 0) return null
+    if (a.c !== undefined && (typeof a.c !== 'string' || !/^[0-9a-f]{64}$/.test(a.c))) return null
+    return { f: Math.floor(a.f), ...(a.c !== undefined ? { c: a.c as string } : {}) }
   },
   // codex.ts joinArrival, with a fixed order on a tie so either side first gives the same.
   merge: (a, b) => {
-    const rank = (x: Arrival): string => `${x.landfall ? 0 : 1}:${String(x.first).padStart(15, '0')}:${x.coordHex}`
+    const rank = (x: ArrivalMark): string => `${x.c ? 0 : 1}:${String(x.f).padStart(15, '0')}:${x.c ?? ''}`
     const best = rank(a) <= rank(b) ? a : b
-    return { height: a.height, first: Math.min(a.first, b.first), landfall: a.landfall || b.landfall, coordHex: best.coordHex }
+    return { f: Math.min(a.f, b.f), ...(best.c ? { c: best.c } : {}) }
   },
 }
+/** An arrival as the record carries it. */
+export const arrivalMark = (a: Arrival): ArrivalMark => ({ f: a.first, ...(a.landfall ? { c: a.coordHex } : {}) })
 
 const presentRule: SectionRule<number> = { ...firstSoft }
 
@@ -126,7 +135,7 @@ export function playerLocal(me: string): SelfRecord {
   put(rec, 'ss', { ...sprites.seen })
   const past = pastFinds(me)
   put(rec, 'pf', { ...past.firsts })
-  put(rec, 'pa', Object.fromEntries(Object.values(past.arrivals).map((a) => [String(a.height), { height: a.height, first: a.first, landfall: a.landfall, coordHex: a.coordHex }])))
+  put(rec, 'pa', Object.fromEntries(Object.values(past.arrivals).map((a) => [String(a.height), arrivalMark(a)])))
   put(rec, 'sc', Object.fromEntries(stirColoursOf(me).map((c) => [c, 0])))
   const ladder = ladderFor(me)
   put(rec, 'lr', { ...ladder.earned })
@@ -156,11 +165,15 @@ export function playerAdopt(me: string, remote: SelfRecord): void {
 
   const firsts = (remote.pf ?? {}) as Record<string, number>
   const arrivals: Record<number, Arrival> = {}
-  for (const a of Object.values((remote.pa ?? {}) as Record<string, Arrival>)) arrivals[a.height] = a
+  for (const [h, m] of Object.entries((remote.pa ?? {}) as Record<string, ArrivalMark>)) {
+    const height = Number(h)
+    if (Number.isSafeInteger(height) && height >= 0) arrivals[height] = { height, first: m.f, landfall: !!m.c, coordHex: m.c ?? '' }
+  }
   if (nonEmpty(firsts) || nonEmpty(arrivals)) {
     // Only what adds something: a past that already holds all of it is not written again.
     const had = pastFinds(me)
-    if (canonical({ ...had.firsts, ...firsts }) !== canonical(had.firsts) || Object.values(arrivals).some((a) => canonical(had.arrivals[a.height]) !== canonical(a))) {
+    const adds = (a: Arrival): boolean => { const was = had.arrivals[a.height]; return !was || canonical(arrivalRule.merge(arrivalMark(was), arrivalMark(a))) !== canonical(arrivalMark(was)) }
+    if (Object.entries(firsts).some(([id, t]) => !(had.firsts[id] <= t)) || Object.values(arrivals).some(adds)) {
       keepPast(me, { firsts, arrivals })
       showPastFinds(me)
     }

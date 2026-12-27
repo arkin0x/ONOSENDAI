@@ -340,7 +340,12 @@ export function createSelfSync(spec: SelfSpec): SelfSync {
     // Only the shards whose content changed: a new watch is one signature.
     const resharded = plan.k !== remote.k
     const changedAll = plan.parts.flatMap((part, i) => (!resharded && remote.ids.has(i) && sameSelf(part, remote.parts.get(i) ?? {}) ? [] : [i]))
-    if (changedAll.length === 0) return done('synced')
+    if (changedAll.length === 0) {
+      // Nothing to sign, though the record is not all on the relay (soft sections left out for size): not tried again
+      // before their time comes round once more.
+      keepBook(me, D, { ...b, triedAt: D.now(), softAt: D.now() })
+      return done('synced', note)
+    }
     // A signer that asks a person: shards changed only by what changes on its own (sprites seen, finds read) go one a
     // write, so a long-time player's many shards are never a run of prompts. The rest go with the next writes.
     const hardShards = changedAll.filter((i) => resharded || !sameSelf(plan.parts[i], remote.parts.get(i) ?? {}, hardOnly))

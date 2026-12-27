@@ -3,8 +3,9 @@
  * hud/NextChip.tsx), the dot on the Bag's BADGES button (hud/BadgesPanel.tsx), and the rungs' rewards. The rungs are
  * lib/ladder/rungs.ts, the rules lib/ladder/ladder.ts.
  *
- * DEVICE-LOCAL. Nothing here is published: no NIP-58 award, no issuer, no event of any kind (decisions 2 to 4 of
- * MILESTONE-LADDER-2026-12-11 are still open). Most triggers read records that already follow an identity between
+ * NOT PUBLIC. No NIP-58 award, no issuer (decisions 2 to 4 of MILESTONE-LADDER-2026-12-11 are still open). What was
+ * earned, and when BADGES was last seen, go to your other devices in your private player record (store/playerSync.ts,
+ * sealed to you), merged in by adoptLadder: a rung earned on one device is earned on all, at its first time. Most triggers read records that already follow an identity between
  * devices (MINING's totals, the TERRAIN inventory record), so on a new device the same rungs are found met again, at
  * that device's time.
  *
@@ -210,6 +211,19 @@ async function giveBackLost(me: string): Promise<void> {
     lookedFor.add(key)
     try { await giveBackGift(gift, me, rewardDraw ?? gift.draw) } catch { /* the next page looks again */ }
   }
+}
+
+/**
+ * What another device of `pubkey`'s earned (the player record): each rung by its earliest time, BADGES' last look by the
+ * latest. Kept quietly, as a first check is: no decode, no toast. Rewards stay this device's own (`rewarded` is written
+ * only once the card is here), and a rung earned elsewhere is paid here as any rung is, once the card can be granted.
+ */
+export function adoptLadder(pubkey: string, other: Pick<LadderProgress, 'earned' | 'seen'>): void {
+  if (!pubkey) return
+  const before = ladderFor(pubkey)
+  const next = save(pubkey, mergeProgress(before, { earned: other.earned, rewarded: {}, seen: other.seen }))
+  if (useLadder.getState().owner === pubkey) useLadder.setState({ progress: next })
+  void payRewards(pubkey)
 }
 
 /** BADGES was seen in the Bag: what was earned until now is no longer new (its dot goes). */

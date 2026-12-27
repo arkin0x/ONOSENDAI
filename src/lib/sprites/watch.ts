@@ -7,8 +7,9 @@
  * Pure: the record one identity keeps on a device (which sprites are watched
  * and from when, which were seen and when first), and the path a watched
  * sprite took from its mark to now. The store that keeps the record and runs
- * this in idle time is store/spriteWatch.ts. Nothing here is published, and
- * nothing here is a rule of the DECK: a mark is this reader's own.
+ * this in idle time is store/spriteWatch.ts; your other devices get it through
+ * your private player record (store/playerSync.ts, sealed to you). Nothing
+ * here is a rule of the DECK: a mark is this reader's own.
  *
  * THE PATH. A sprite glides from one block's target to the next (DECK-0011
  * §5.4): at sprite time s it is between T(kLo - 1) and T(k), where k is the
@@ -145,12 +146,15 @@ export function withWatch(r: SpriteRecord, id: string, mark: WatchMark): SpriteR
   return withSeen({ ...r, watched: { ...r.watched, [id]: mark } }, [id], Math.floor(mark.at / 1000))
 }
 
-/** `r` with `id` no longer watched, and that kept (`off`). It stays seen. */
-export function withoutWatch(r: SpriteRecord, id: string): SpriteRecord {
+/**
+ * `r` with `id` no longer watched, and that kept (`off`): at `now` (wall time, Unix ms), never before the mark taken
+ * off, so no copy of any mark made before it (another device's own watch of the same sprite) comes back. It stays seen.
+ */
+export function withoutWatch(r: SpriteRecord, id: string, now = 0): SpriteRecord {
   if (!r.watched[id]) return r
   const watched = { ...r.watched }
   delete watched[id]
-  return { ...r, watched, off: { ...r.off, [id]: r.watched[id].at } }
+  return { ...r, watched, off: { ...r.off, [id]: Math.max(now, r.watched[id].at, r.off?.[id] ?? 0) } }
 }
 
 /** `r` with a watched sprite's mark replaced (its path summed further). Not watched: `r` as it was. */

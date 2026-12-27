@@ -144,6 +144,21 @@ function update(pubkey: string, change: (rec: NewcomerRecord) => NewcomerRecord)
   if (useNewcomer.getState().pubkey === pubkey) useNewcomer.setState({ record: next })
 }
 
+/**
+ * What another device of `pubkey`'s holds (the player record): the tour steps seen there are seen here too, and a
+ * player who graduated there (or never was a newcomer) is not a newcomer here. Settings > Interface stays this
+ * device's own.
+ */
+export function adoptNewcomer(pubkey: string, other: { graduated: boolean; seen: readonly string[] }): void {
+  if (!pubkey) return
+  update(pubkey, (rec) => {
+    const seen = [...rec.seen, ...other.seen.filter((s) => !rec.seen.includes(s))]
+    const stage = other.graduated && rec.stage === 'newcomer' ? 'graduated' : rec.stage
+    if (seen.length === rec.seen.length && stage === rec.stage) return rec
+    return { ...rec, seen, ...(stage ? { stage } : {}) }
+  })
+}
+
 /** Settings > Interface: "Show everything" or "Newcomer view", for the identity on screen. */
 export function setHudChoice(choice: HudChoice): void {
   const pubkey = useNewcomer.getState().pubkey ?? useCyberspace.getState().identity.pubkey

@@ -21305,12 +21305,39 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .welllist__details .codexwatch__hit { cursor: default; align-items: flex-start; padding: 4px 0; }
 .welllist__details .codexwatch__acts { margin-bottom: 0; }
 .auroralist .presence__list:has(.welllist__details) { max-height: min(440px, calc(100dvh - 140px)); }
-/* On a phone on its side the movement pad stands bottom left, under the panel: while the details are open the panel
-   ends above it (the pad's top is 204px up), and its list scrolls inside. */
+/* On a phone on its side the walking pad stands bottom left, under the panel (not far right, as :root assumes for the
+   other pads): with a wild well listed the panel ends
+   above it (the pad's top is 204px up), and its list scrolls inside. Its details open in a card beside the panel
+   (AuroraChip.tsx WildDetails card), on the panel's top line, ending above the reticle at the screen's middle. */
 @media (orientation: landscape) and (max-height: 520px) {
-  .auroralist:has(.welllist__details) { --hudpanel-bottom: 212px; display: flex; flex-direction: column; overflow: hidden; }
-  .auroralist:has(.welllist__details) .presence__list { flex: 1 1 auto; min-height: 0; max-height: none; }
+  .auroralist:has(.welllist__row--wild) { --hudpanel-bottom: 212px; display: flex; flex-direction: column; overflow: hidden; }
+  .auroralist:has(.welllist__row--wild) .presence__list { flex: 1 1 auto; min-height: 0; max-height: none; }
+  /* DETAILS and WATCH on the name's line, the name short, so the buttons are in the little room there is. */
+  .welllist__row--wild .auroralist__name { flex: 1 1 0; }
 }
+.welllist__card {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: calc(min(280px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px))) + 8px);
+  z-index: var(--hudpanel-z);
+  pointer-events: auto;
+  width: max-content;
+  max-width: calc(100vw - 296px - var(--compass-reserve, 0px));
+  max-height: calc(50dvh - 30px - max(12px, env(safe-area-inset-top, 0px)) - var(--statusrow-h, var(--row-h, 44px)) - 6px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  --fill: var(--hudplate-panel);
+  --border-c: var(--hudplate-line);
+}
+.welllist__card .codexwatch__hit { cursor: default; align-items: flex-start; padding: 0; gap: 8px; }
+/* The panel's row already names it and its cores: the card is the facts, and ROUTE and ORBIT beside them. */
+.welllist__card .codexwatch__name, .welllist__card .codexwatch__kind { display: none; }
+.welllist__card .codexwatch__words { display: grid; grid-template-columns: auto auto; align-items: start; gap: 0 8px; }
+.welllist__card .codexwatch__facts { margin-top: 0; column-gap: 8px; }
+.welllist__card .codexwatch__label { letter-spacing: 0.1em; }
+.welllist__card .codexwatch__acts { display: flex; flex-direction: column; gap: 6px; margin: 0; }
+.welllist__card .spritecard__view { min-width: 0; padding-left: 8px; padding-right: 8px; }
 .auroralist__refusal, .aurorapick__refusal { flex: 1 0 100%; font-size: 10.5px; color: #ffb547; }
 .aurorapick { display: flex; flex-direction: column; gap: 10px; padding: 8px 10px 10px; }
 /* The sky as it will look: the colour as drawn at its brightest, to black at the horizon. */
@@ -23313,7 +23340,7 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .instruments:has(.presence--drop) :is(.statchip--presence, .presence--drop),
 .instruments:has(.nowplaying__drop) :is(.statchip--audio, .nowplaying__drop),
 .instruments:has(.flarelist) :is(.statchip--flare, .flarelist),
-.instruments:has(.auroralist) :is(.statchip--aurora, .auroralist),
+.instruments:has(.auroralist) :is(.statchip--aurora, .auroralist, .welllist__card),
 .instruments:has(.nextcard) :is(.nextchip-wrap, .nextchip, .nextcard),
 .instruments:has(.livechip__drop) :is(.statchip--live, .livechip__drop),
 .instruments:has(.hudnotices__rest) .hudnotices,

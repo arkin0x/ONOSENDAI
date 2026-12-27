@@ -214,6 +214,36 @@ describe('DETAILS beside a wild well: the codex row\'s details, watched or not',
   })
 })
 
+describe('DETAILS on a phone on its side: a card beside the panel', () => {
+  it('opens beside the list, not in it, with the same details; DETAILS again, or closing the panel, takes it away', async () => {
+    const was = (globalThis as { matchMedia?: unknown }).matchMedia
+    ;(globalThis as { matchMedia?: unknown }).matchMedia = (q: string) => ({ matches: q.includes('landscape'), media: q, addEventListener: () => {}, removeEventListener: () => {} })
+    try {
+      beside()
+      const m = await mount(createElement(AuroraChip))
+      setStatusPanel('auroras', true); await settle()
+      await m.press('DETAILS'); await settle()
+      const card = classed(m, 'welllist__card')
+      expect(card).toHaveLength(1)
+      expect(classed(m, 'welllist__details')).toHaveLength(0)
+      const list = classed(m, 'auroralist__list')[0]
+      const inside = (h: Host, x: Host): boolean => h === x || h.children.some((c) => typeof c !== 'string' && inside(c, x))
+      expect(inside(list, card[0])).toBe(false)
+      expect(classed(m, 'codexwatch__hit')).toHaveLength(1)
+      expect(textOf(card[0])).toContain('Distance')
+      expect(textOf(card[0])).toContain('ROUTE')
+      expect(textOf(card[0])).toContain('ORBIT')
+      await m.press('DETAILS'); await settle()
+      expect(classed(m, 'welllist__card')).toHaveLength(0)
+      await m.press('DETAILS'); await settle()
+      setStatusPanel('auroras', false); await settle()
+      setStatusPanel('auroras', true); await settle()
+      expect(classed(m, 'welllist__card')).toHaveLength(0)
+      await m.unmount()
+    } finally { (globalThis as { matchMedia?: unknown }).matchMedia = was }
+  })
+})
+
 describe('DETAILS: kept up to date while open, and only yours', () => {
   it('worked out again each second while open, and its clock stops when it closes', async () => {
     beside()

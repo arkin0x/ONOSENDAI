@@ -82,7 +82,7 @@ function WellRow({ id, mark, now }: { id: string; mark: WildMark; now: number })
  * far it has drifted since (with no mark: not watched), how far it is and its HOME, ROUTE and ORBIT, and UNWATCH where
  * asked. The gravity chip's DETAILS shows the same, for a well watched or not (hud/AuroraChip.tsx).
  */
-export function WellDetails({ id, mark, now, unwatch = false }: { id: string; mark: WildMark | null; now: number; unwatch?: boolean }): JSX.Element {
+export function WellDetails({ id, mark, now, unwatch = false, artPx }: { id: string; mark: WildMark | null; now: number; unwatch?: boolean; artPx?: number }): JSX.Element {
   const well = useMemo(() => wildWellOfId(id), [id])
   const here = useCyberspace((c) => c.cursor ?? c.position)
   const plane = useCyberspace((c) => c.plane)
@@ -94,7 +94,7 @@ export function WellDetails({ id, mark, now, unwatch = false }: { id: string; ma
   const size = well ? `${wildSizeWords(well)}, ${well.core === 1 ? '1 core' : `${well.core} cores`}${well.pair ? ' each' : ''}` : 'Not known'
   return (
     <div className="codexwatch__hit">
-      <WellArt id={id} pinned={mark !== null} />
+      <WellArt id={id} pinned={mark !== null} size={artPx} />
       <span className="codexwatch__words">
         <span className="codexwatch__name">Wild well</span>
         <span className="codexwatch__kind">{size}</span>
@@ -159,13 +159,15 @@ export function wellArtCracks(id: string): Array<{ points: string; lit: boolean 
 }
 
 /** A wild well's core, small: polished silver, cracked its own way, some cracks with an ember in them. */
-function WellArt({ id, pinned = true }: { id: string; pinned?: boolean }): JSX.Element {
+function WellArt({ id, pinned = true, size }: { id: string; pinned?: boolean; size?: number }): JSX.Element {
   const cracks = useMemo(() => wellArtCracks(id), [id])
   const grad = `wellart-${id.replace(/[^0-9a-z]/gi, '')}`
+  // The ball at its own 58px, or inside a smaller frame with its line's room round it.
+  const ball = size ? Math.min(58, size - 6) : 58
   return (
-    <Chamfer className={`codex-frame is-found${pinned ? ' is-pinned' : ''}`}>
+    <Chamfer size={size} className={`codex-frame is-found${pinned ? ' is-pinned' : ''}`}>
       <span className="codex-art codex-art--well">
-        <svg viewBox="0 0 58 58" width="58" height="58" aria-hidden>
+        <svg viewBox="0 0 58 58" width={ball} height={ball} aria-hidden>
           <defs>
             <radialGradient id={grad} cx="0.38" cy="0.32" r="0.75">
               <stop offset="0" stopColor="#f4f7fa" />

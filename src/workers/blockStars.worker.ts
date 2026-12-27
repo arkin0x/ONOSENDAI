@@ -22,6 +22,8 @@ export interface StarAsk { type: 'pick'; gen: number; at: [number, number, numbe
 export interface StarLineTaken { type: 'line-taken'; count: number; ms: number }
 /** An answer. */
 export interface StarAnswer { type: 'field'; gen: number; field: StarField; ms: number; stops: number }
+/** Something could not be done: the line could not be taken, or the pick `gen` could not be made. */
+export interface StarFailed { type: 'failed'; what: 'line' | 'pick'; gen: number }
 /** Posted once the module has loaded. */
 export interface StarReady { type: 'ready' }
 
@@ -33,20 +35,31 @@ let split: SplitLine = splitLine(xyz, new Uint8Array(0))
 self.onmessage = (event: MessageEvent<StarLine | StarAsk>) => {
   const m = event.data
   if (m.type === 'line') {
-    const t = performance.now()
-    xyz = coordsToXyz(new Uint8Array(m.coords), m.count)
-    looks = new Uint8Array(m.looks)
-    heights = new Uint32Array(m.heights)
-    split = splitLine(xyz, new Uint8Array(m.kinds))
-    const taken: StarLineTaken = { type: 'line-taken', count: m.count, ms: performance.now() - t }
-    self.postMessage(taken)
+    try {
+      const t = performance.now()
+      xyz = coordsToXyz(new Uint8Array(m.coords), m.count)
+      looks = new Uint8Array(m.looks)
+      heights = new Uint32Array(m.heights)
+      split = splitLine(xyz, new Uint8Array(m.kinds))
+      const taken: StarLineTaken = { type: 'line-taken', count: m.count, ms: performance.now() - t }
+      self.postMessage(taken)
+    } catch {
+      const failed: StarFailed = { type: 'failed', what: 'line', gen: 0 }
+      self.postMessage(failed)
+    }
     return
   }
   if (m.type === 'pick') {
-    const t = performance.now()
-    const field = splitStarField(split, xyz, looks, heights, m.at, m.ports, m.landfalls)
-    const answer: StarAnswer = { type: 'field', gen: m.gen, field, ms: performance.now() - t, stops: heights.length }
-    ;(self as unknown as Worker).postMessage(answer, [field.places.buffer, field.looks.buffer, field.tints.buffer, field.depths.buffer, field.heights.buffer])
+    try {
+      const t = performance.now()
+      const field = splitStarField(split, xyz, looks, heights, m.at, m.ports, m.landfalls)
+      const answer: StarAnswer = { type: 'field', gen: m.gen, field, ms: performance.now() - t, stops: heights.length }
+      ;(self as unknown as Worker).postMessage(answer, [field.places.buffer, field.looks.buffer, field.tints.buffer, field.depths.buffer, field.heights.buffer])
+    } catch {
+      // The page asks again once you move (lib/blockStars/stars.ts wantsPick).
+      const failed: StarFailed = { type: 'failed', what: 'pick', gen: m.gen }
+      self.postMessage(failed)
+    }
   }
 }
 

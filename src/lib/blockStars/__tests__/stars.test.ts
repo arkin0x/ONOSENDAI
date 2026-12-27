@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { coordToXyz, xyzToCoord } from 'cyberspace-core'
-import { LANDFALL_MIN_SPREAD, LANDFALL_STARS, LOOK_BYTES, PORT_STARS, REPICK_SHARE, STAR_HUES, STAR_SIZE_MAX, STAR_SIZE_MIN, STAR_WHITE_SHARE, axesRows, coordsToXyz, lookBytesOf, nearestRows, needsRepick, seenDirection, shiftOf, splitLine, skySpread, splitStarField, starField, starLook } from '../stars'
+import { LANDFALL_MIN_SPREAD, LANDFALL_STARS, LOOK_BYTES, PORT_STARS, HANDOVER_ROWS, LineCopy, REPICK_SHARE, SHIFT_LIMIT, STAR_HUES, STAR_POINT_MAX, STAR_SIZE_MAX, STAR_SIZE_MIN, STAR_WHITE_SHARE, axesRows, safeShift, saneField, starVertex, twinkleTime, wantsPick, coordsToXyz, lookBytesOf, nearestRows, needsRepick, seenDirection, shiftOf, splitLine, skySpread, splitStarField, starField, starLook } from '../stars'
 
 /** A seeded generator, so every run tests the same numbers. */
 function rng(seed: number): () => number {
@@ -298,5 +298,108 @@ describe('splitStarField', () => {
     const f = splitStarField(few, new Float64Array([1, 2, 3, 4, 5, 6, 7, 8, 9]), new Uint8Array(3 * LOOK_BYTES), Uint32Array.from([5, 6, 7]), [0, 0, 0])
     expect(f.count).toBe(3)
     expect(Array.from(f.heights)).toEqual([5, 6, 7])
+  })
+})
+
+describe('never a NaN on the graphics card', () => {
+  const finite = (v: { dir: number[]; size: number; alpha: number }): void => {
+    for (const c of v.dir) expect(Number.isFinite(c)).toBe(true)
+    expect(Number.isFinite(v.size)).toBe(true); expect(v.size).toBeGreaterThanOrEqual(1); expect(v.size).toBeLessThanOrEqual(STAR_POINT_MAX)
+    expect(Number.isFinite(v.alpha)).toBe(true); expect(v.alpha).toBeGreaterThanOrEqual(0); expect(v.alpha).toBeLessThanOrEqual(1)
+  }
+  const look = [1.5, 1, 1, 0.2]
+
+  it('a star exactly where you are, or at no distance after a move, is finite and gives no light', () => {
+    const atStar = starVertex([0.3, -0.2, 0.1], look, 0.5, [0.3, -0.2, 0.1], 10, 2)
+    finite(atStar); expect(atStar.alpha).toBe(0)
+    const zero = starVertex([0, 0, 0], look, 0, [0, 0, 0], 10, 2)
+    finite(zero); expect(zero.alpha).toBe(0)
+  })
+
+  it('a huge distance, a huge shift or a huge clock stays finite', () => {
+    finite(starVertex([1, 0, 0], look, 0.2, [1e300, -1e300, 0], 1e12, 2))
+    const f = { at: [0, 0, 0] as [number, number, number], far: 1e-300 }
+    const s = safeShift(f, [1e300, 0, -Infinity])
+    for (const c of s) { expect(Number.isFinite(c)).toBe(true); expect(Math.abs(c)).toBeLessThanOrEqual(SHIFT_LIMIT) }
+    finite(starVertex([1, 0, 0], look, 0.2, s, 1e12, 2))
+    expect(twinkleTime(1e15)).toBeLessThan(3600); expect(twinkleTime(NaN)).toBe(0); expect(twinkleTime(-5)).toBe(0)
+  })
+
+  it('bad numbers in any part of a star, or in the pixel ratio, stay finite and dark', () => {
+    finite(starVertex([NaN, 0, 0], look, 0.2, [0, 0, 0], 1, 2))
+    expect(starVertex([NaN, 0, 0], look, 0.2, [0, 0, 0], 1, 2).alpha).toBe(0)
+    finite(starVertex([Infinity, 0, 0], look, 0.2, [0, 0, 0], 1, 2))
+    finite(starVertex([1, 0, 0], [NaN, NaN, NaN, NaN], NaN, [0, 0, 0], NaN, NaN))
+    finite(starVertex([1, 0, 0], [1e9, 1e9, -1e9, 1e9], -3, [0, 0, 0], 1, 1e9))
+    // An ordinary star gives light.
+    expect(starVertex([1, 0, 0], look, 0.2, [0, 0, 0], 1, 2).alpha).toBeGreaterThan(0.3)
+  })
+
+  it('picked from exactly where a stop is, or with every stop on you, the field is finite', () => {
+    const xyz = new Float64Array([5, 5, 5, 6, 5, 5, 5, 9, 5])
+    const looksB = new Uint8Array(3 * LOOK_BYTES).fill(200)
+    const h = Uint32Array.from([1, 2, 3])
+    const on = starField(xyz, looksB, h, [5, 5, 5], 3)
+    for (const v of on.places) expect(Number.isFinite(v)).toBe(true)
+    const all = starField(new Float64Array([5, 5, 5, 5, 5, 5]), looksB, h, [5, 5, 5], 2)
+    for (const v of all.places) expect(Number.isFinite(v)).toBe(true)
+    expect(Number.isFinite(all.far)).toBe(true)
+    for (let i = 0; i < all.count; i++) finite(starVertex(Array.from(all.places.subarray(i * 3, i * 3 + 3)), Array.from(all.looks.subarray(i * 4, i * 4 + 4)), all.depths[i], safeShift(all, [5, 5, 5]), 1, 2))
+  })
+
+  it('saneField hides a star with a bad number and holds the rest to their ranges', () => {
+    const f = starField(new Float64Array([1, 0, 0, 0, 2, 0]), new Uint8Array(2 * LOOK_BYTES).fill(9), Uint32Array.from([1, 2]), [0, 0, 0], 2)
+    f.places[0] = NaN; f.looks[5] = Infinity; f.tints[4] = 7; f.depths[1] = -2
+    saneField(f)
+    expect(Array.from(f.places.subarray(0, 3))).toEqual([0, 0, 0]); expect(f.depths[0]).toBe(1)
+    expect(starVertex(Array.from(f.places.subarray(0, 3)), Array.from(f.looks.subarray(0, 4)), f.depths[0], [0, 0, 0], 1, 2).alpha).toBe(0)
+    // The second had a bad look: hidden too. A clean one is clamped instead.
+    expect(f.depths[1]).toBe(1)
+    const g = starField(new Float64Array([1, 0, 0]), new Uint8Array(LOOK_BYTES).fill(9), Uint32Array.from([1]), [0, 0, 0], 1)
+    g.tints[1] = 7; g.depths[0] = -2; g.looks[0] = 99
+    saneField(g)
+    expect(g.tints[1]).toBe(1); expect(g.depths[0]).toBe(0); expect(g.looks[0]).toBeCloseTo(STAR_SIZE_MAX, 5)
+  })
+})
+
+describe('a failed pick', () => {
+  it('is asked again on the next move, not every frame and not never', () => {
+    const here: [number, number, number] = [1, 2, 3]
+    expect(wantsPick({ busy: true, at: null, failedAt: null }, 0, here)).toBe(false)
+    expect(wantsPick({ busy: false, at: null, failedAt: null }, 0, here)).toBe(true)
+    // Failed here: not again until you move.
+    expect(wantsPick({ busy: false, at: null, failedAt: here }, 0, here)).toBe(false)
+    expect(wantsPick({ busy: false, at: null, failedAt: here }, 0, [1, 2, 4])).toBe(true)
+  })
+})
+
+describe('the handover a slice at a time', () => {
+  it('copies the line in slices to exactly what one copy would give', () => {
+    const n = 1003
+    const r = rng(11)
+    const src = {
+      coords: new Uint8Array(n * 32).map(() => Math.floor(r() * 256)),
+      merkles: new Uint8Array(n * 32).map(() => Math.floor(r() * 256)),
+      heights: Uint32Array.from({ length: n }, (_, i) => i * 3),
+      kinds: Uint8Array.from({ length: n }, (_, i) => i % 3),
+    }
+    const c = new LineCopy(src, n)
+    let slices = 0
+    while (!c.step(100)) slices++
+    expect(slices + 1).toBe(Math.ceil(n / 100))
+    expect(c.done).toBe(true)
+    expect(Array.from(c.coords)).toEqual(Array.from(src.coords))
+    expect(Array.from(c.looks)).toEqual(Array.from(lookBytesOf(src.merkles, n)))
+    expect(Array.from(c.heights)).toEqual(Array.from(src.heights))
+    expect(Array.from(c.kinds)).toEqual(Array.from(src.kinds))
+    // A slice is small enough to stay well inside a frame on a phone.
+    expect(HANDOVER_ROWS).toBeLessThanOrEqual(50000)
+  })
+
+  it('copies only the rows there were when it began, even if the line grows', () => {
+    const src = { coords: new Uint8Array(64).fill(1), merkles: new Uint8Array(64).fill(2), heights: Uint32Array.from([7, 8]), kinds: Uint8Array.from([0, 1]) }
+    const c = new LineCopy(src, 1)
+    c.step()
+    expect(c.count).toBe(1); expect(Array.from(c.heights)).toEqual([7])
   })
 })

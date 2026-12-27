@@ -348,3 +348,147 @@ export function axesRows(axes: AxesLike): number[] {
   })
   return e
 }
+
+/** The largest shift handed to the shader, either way on each axis: far inside a float32, so the shader never sees an infinity. */
+export const SHIFT_LIMIT = 1e30
+
+/**
+ * The shift as the shader gets it: shiftOf, with anything that is not a
+ * finite number read as no shift and every part held within SHIFT_LIMIT.
+ */
+export function safeShift(field: Pick<StarField, 'at' | 'far'>, now: readonly [number, number, number]): [number, number, number] {
+  const s = shiftOf(field, now)
+  return s.map((v) => (Number.isFinite(v) ? Math.max(-SHIFT_LIMIT, Math.min(SHIFT_LIMIT, v)) : 0)) as [number, number, number]
+}
+
+/** The twinkle clock as the shader gets it: seconds, wrapped each hour so a long visit keeps the twinkle smooth. */
+export function twinkleTime(seconds: number): number {
+  return Number.isFinite(seconds) && seconds > 0 ? seconds % 3600 : 0
+}
+
+const clampTo = (v: number, lo: number, hi: number): number => (v >= lo ? (v <= hi ? v : hi) : lo)
+
+/**
+ * Makes a field safe to draw, in place: a star with any part that is not a
+ * finite number is hidden (no light at all), and every look, hue and depth is
+ * held to its range. A bad star then never reaches the graphics card as a
+ * NaN pixel that the bloom spreads into a black square.
+ */
+export function saneField(f: StarField): StarField {
+  for (let i = 0; i < f.count; i++) {
+    const p = i * 3, l = i * 4
+    const ok = Number.isFinite(f.places[p]) && Number.isFinite(f.places[p + 1]) && Number.isFinite(f.places[p + 2]) &&
+      Number.isFinite(f.looks[l]) && Number.isFinite(f.looks[l + 1]) && Number.isFinite(f.looks[l + 2]) && Number.isFinite(f.looks[l + 3]) &&
+      Number.isFinite(f.tints[p]) && Number.isFinite(f.tints[p + 1]) && Number.isFinite(f.tints[p + 2]) && Number.isFinite(f.depths[i])
+    if (!ok) {
+      f.places.fill(0, p, p + 3); f.looks.fill(0, l, l + 4); f.tints.fill(0, p, p + 3)
+      // The far edge of its group: faded out entirely.
+      f.depths[i] = 1
+      continue
+    }
+    for (let c = 0; c < 3; c++) f.places[p + c] = clampTo(f.places[p + c], -4, 4)
+    f.looks[l] = clampTo(f.looks[l], STAR_SIZE_MIN, STAR_SIZE_MAX)
+    f.looks[l + 1] = clampTo(f.looks[l + 1], 0, 4)
+    f.looks[l + 2] = clampTo(f.looks[l + 2], 0, 2 * Math.PI)
+    f.looks[l + 3] = clampTo(f.looks[l + 3], 0, 0.5)
+    for (let c = 0; c < 3; c++) f.tints[p + c] = clampTo(f.tints[p + c], 0, 1)
+    f.depths[i] = clampTo(f.depths[i], 0, 1)
+  }
+  return f
+}
+
+/** The largest point the shader draws, in device pixels. */
+export const STAR_POINT_MAX = 16
+
+/**
+ * One star as the vertex shader works it out (scene/BlockStars.tsx: keep the
+ * two in step), for the tests: its direction, its point size in device pixels
+ * and how much light it gives. Every number out is finite whatever goes in;
+ * a star that cannot be placed gives no light.
+ */
+export function starVertex(place: readonly number[], look: readonly number[], depth: number, shift: readonly number[], time: number, px: number): { dir: [number, number, number]; size: number; alpha: number } {
+  const rel = [place[0] - shift[0], place[1] - shift[1], place[2] - shift[2]]
+  const m = Math.max(Math.abs(rel[0]), Math.abs(rel[1]), Math.abs(rel[2]))
+  const placed = m > 1e-30 && m < 1e34
+  let dir: [number, number, number] = [0, 0, 1]
+  if (placed) {
+    const v = [rel[0] / m, rel[1] / m, rel[2] / m]
+    const d = Math.hypot(v[0], v[1], v[2])
+    dir = [v[0] / d, v[1] / d, v[2] / d]
+  }
+  const t = clampTo(Number.isNaN(depth) ? 1 : depth, 0, 1)
+  const smooth = (e0: number, e1: number, x: number): number => { const k = clampTo((x - e0) / (e1 - e0), 0, 1); return k * k * (3 - 2 * k) }
+  const edge = 1 - smooth(0.85, 1, t)
+  const size = clampTo(Number.isNaN(look[0]) ? 0 : look[0], 0, STAR_SIZE_MAX)
+  const rate = clampTo(Number.isNaN(look[1]) ? 0 : look[1], 0, 4)
+  const phase = clampTo(Number.isNaN(look[2]) ? 0 : look[2], 0, 2 * Math.PI)
+  const dim = clampTo(Number.isNaN(look[3]) ? 0 : look[3], 0, 0.5)
+  const tw = 1 - dim * (0.5 + 0.5 * Math.sin(twinkleTime(time) * rate + phase))
+  const alpha = placed ? clampTo((1 + (0.4 - 1) * Math.sqrt(t)) * edge * tw, 0, 1) : 0
+  const ratio = clampTo(Number.isNaN(px) ? 1 : px, 0.5, 4)
+  const pointSize = clampTo(size * (1.15 + (0.85 - 1.15) * t) * ratio, 1, STAR_POINT_MAX)
+  return { dir, size: pointSize, alpha }
+}
+
+/** The pick bookkeeping on the page's side (scene/BlockStars.tsx). */
+export interface PickState { busy: boolean; at: [number, number, number] | null; failedAt: [number, number, number] | null }
+
+/**
+ * Whether to ask the worker for a pick now: never while one is out; after a
+ * failed pick, again only once you have moved from where it failed (so a
+ * pick that keeps failing is tried once per move, not every frame); else
+ * when needsRepick says so.
+ */
+export function wantsPick(s: PickState, reach: number, now: readonly [number, number, number]): boolean {
+  if (s.busy) return false
+  if (s.failedAt && s.failedAt[0] === now[0] && s.failedAt[1] === now[1] && s.failedAt[2] === now[2]) return false
+  return needsRepick(s.at, reach, now)
+}
+
+/** What the page's side keeps of the app's stop line, only what is handed over. */
+export interface LineSource { coords: Uint8Array; merkles: Uint8Array; heights: Uint32Array; kinds: Uint8Array }
+
+/** Stops copied per slice of the handover: about a millisecond and a half on a phone. */
+export const HANDOVER_ROWS = 40000
+
+/**
+ * The line copied for the worker a slice at a time, so a load or an update of
+ * nearly a million stops never holds a frame: step() copies up to `rows`
+ * more and says whether it is done. The arrays are read from the source as
+ * it was when the copy began; rows already there never change, and a line
+ * that has grown since is copied again later.
+ */
+export class LineCopy {
+  readonly count: number
+  readonly coords: Uint8Array
+  readonly looks: Uint8Array
+  readonly heights: Uint32Array
+  readonly kinds: Uint8Array
+  private row = 0
+  private readonly src: LineSource
+
+  constructor(src: LineSource, count: number) {
+    this.src = { coords: src.coords, merkles: src.merkles, heights: src.heights, kinds: src.kinds }
+    this.count = count
+    this.coords = new Uint8Array(count * COORD_BYTES)
+    this.looks = new Uint8Array(count * LOOK_BYTES)
+    this.heights = new Uint32Array(count)
+    this.kinds = new Uint8Array(count)
+  }
+
+  get done(): boolean { return this.row >= this.count }
+
+  step(rows: number = HANDOVER_ROWS): boolean {
+    const from = this.row, to = Math.min(this.count, from + Math.max(1, rows))
+    this.coords.set(this.src.coords.subarray(from * COORD_BYTES, to * COORD_BYTES), from * COORD_BYTES)
+    this.heights.set(this.src.heights.subarray(from, to), from)
+    this.kinds.set(this.src.kinds.subarray(from, to), from)
+    const merkles = this.src.merkles
+    for (let r = from; r < to; r++) {
+      const o = r * 32 + 31, l = r * LOOK_BYTES
+      for (let i = 0; i < LOOK_BYTES; i++) this.looks[l + i] = merkles[o - i]
+    }
+    this.row = to
+    return this.done
+  }
+}

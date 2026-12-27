@@ -80,15 +80,20 @@ const was = { cursor: useCyberspace.getState().cursor, plane: useCyberspace.getS
 
 const classed = (m: { all: () => Host[] }, cls: string): Host[] => m.all().filter((h) => String(h.props.className ?? '').split(' ').includes(cls))
 
-/** A history of its own: entries pushed and taken off, back heard as the page's popstate is. */
-function fakeHistory(): CodexHistory & { stack: unknown[] } {
+/**
+ * A history of its own, as a browser's: entries and where you are among them; a push drops what was ahead; back() lands
+ * a moment later, on the entry before the one current when it was asked, its popstate then.
+ */
+function fakeHistory(): CodexHistory & { stack: unknown[]; at: number; pops: number } {
   const h = {
-    stack: [null] as unknown[],
-    get state() { return h.stack[h.stack.length - 1] },
-    pushState(state: unknown) { h.stack.push(state) },
-    back() { if (h.stack.length > 1) { h.stack.pop(); onCodexPop() } },
+    stack: [{ other: 1 }] as unknown[],
+    at: 0,
+    pops: 0,
+    get state() { return h.stack[h.at] },
+    pushState(state: unknown) { h.stack = h.stack.slice(0, h.at + 1); h.stack.push(state); h.at++ },
+    back() { const to = h.at - 1; if (to < 0) return; setTimeout(() => { h.at = to; h.pops++; onCodexPop() }, 0) },
   }
-  return h as CodexHistory & { stack: unknown[] }
+  return h as unknown as CodexHistory & { stack: unknown[]; at: number; pops: number }
 }
 
 /** You beside the well, watching it, the bag open on the CODEX's WELLS, its list scrolled down. */
@@ -160,7 +165,7 @@ describe('VIEW WELL from the CODEX, and back', () => {
     resetCodexSection()
     await back.press('CODEX'); await settle()
     expect(useCodexBack.getState().back).toBeNull()
-    expect(useCyberspace.getState().focus).toBeNull()
+    expect(useCyberspace.getState().focus?.label).not.toBe(wellLabel)
     expect(useTerrain.getState().sheet).toBe(true)
     expect(useBagOpen.getState().tab).toBe('codex')
     // The bag's CODEX as it opens: WELLS, not the GROUND it would open on, its list scrolled where it was.
@@ -169,8 +174,8 @@ describe('VIEW WELL from the CODEX, and back', () => {
     expect(list).toBeDefined()
     expect(list.scrollTop).toBe(240)
     expect(classed(again, 'codexwatch__row--well')).toHaveLength(1)
-    // Its history entry taken off as it went.
-    expect(history.stack).toHaveLength(1)
+    // Its history entry taken off as it went, back where the page was.
+    expect(history.at).toBe(0)
     expect(back.buttons(/./)).toHaveLength(0)
     expect(published.n).toBe(0)
     await again.unmount()
@@ -200,12 +205,13 @@ describe('VIEW WELL from the CODEX, and back', () => {
   it('the device\'s back goes back too', async () => {
     const m = await openOnWells(180)
     await m.press('VIEW WELL'); await settle()
-    expect(history.stack).toHaveLength(2)
+    expect(history.at).toBe(1)
+    expect(history.state).toEqual({ onosendaiCodexBack: useCodexBack.getState().back?.entry })
     await m.unmount()
     resetCodexSection()
     history.back(); await settle()
     expect(useCodexBack.getState().back).toBeNull()
-    expect(useCyberspace.getState().focus).toBeNull()
+    expect(useCyberspace.getState().focus?.label).not.toBe(wellLabel)
     expect(useTerrain.getState().sheet).toBe(true)
     const again = await mount(createElement(BagCodex))
     expect((classed(again, 'codex__scroll--wells')[0] as Host & { scrollTop?: number }).scrollTop).toBe(180)
@@ -220,12 +226,80 @@ describe('VIEW WELL from the CODEX, and back', () => {
     const f = useCyberspace.getState().focus
     useCyberspace.setState({ focus: f ? { ...f, label: 'EARTH' } : null })
     expect(useCodexBack.getState().back).toBeNull()
-    expect(history.stack).toHaveLength(1)
     // Nothing reopens: the back that took the entry off is not a way back.
     await settle()
+    expect(history.at).toBe(0)
+    expect(history.pops).toBe(1)
     expect(useTerrain.getState().sheet).toBe(false)
     backToCodex(); await settle()
     expect(useTerrain.getState().sheet).toBe(false)
+  })
+})
+
+describe('the device\'s back, kept right', () => {
+  it('a second VIEW from the CODEX over the first keeps one entry, and back still goes to the CODEX', async () => {
+    const m = await openOnWells(120)
+    await m.press('VIEW WELL'); await settle()
+    const first = useCodexBack.getState().back?.entry
+    expect(history.at).toBe(1)
+    // The bag open on the CODEX again over that VIEW, and ORBIT this time.
+    useTerrain.setState({ sheet: true })
+    useBagOpen.setState({ tab: 'codex' })
+    await m.press('ORBIT'); await settle(); await settle()
+    expect(useCodexBack.getState().back).toMatchObject({ label: orbitLabel(well), entry: first })
+    expect(history.at).toBe(1)
+    expect(history.state).toEqual({ onosendaiCodexBack: first })
+    await m.unmount()
+    history.back(); await settle()
+    expect(useCodexBack.getState().back).toBeNull()
+    expect(useWildOrbit.getState().shown).toBeNull()
+    expect(useTerrain.getState().sheet).toBe(true)
+    expect(useBagOpen.getState().tab).toBe('codex')
+  })
+
+  it('a VIEW kept while the last entry is still being taken off waits for it, then has its own', async () => {
+    const m = await openOnWells(0)
+    await m.press('VIEW WELL'); await settle()
+    await m.unmount()
+    backToCodex()
+    // At once, before the back lands: open the CODEX and VIEW WELL again.
+    useTerrain.setState({ sheet: true })
+    useBagOpen.setState({ tab: 'codex' })
+    const again = await mount(createElement(CodexWells))
+    await again.press('VIEW WELL'); await settle(); await settle()
+    const b = useCodexBack.getState().back
+    expect(b?.label).toBe(wellLabel)
+    expect(history.at).toBe(1)
+    expect(history.state).toEqual({ onosendaiCodexBack: b?.entry })
+    await again.unmount()
+  })
+
+  it('an entry of an earlier load (kept over a reload) is not taken for ours', async () => {
+    history.stack = [{ other: 1 }, { onosendaiCodexBack: 'old:1' }]
+    history.at = 1
+    const m = await openOnWells(0)
+    await m.press('VIEW WELL'); await settle()
+    const entry = useCodexBack.getState().back?.entry
+    expect(entry).not.toBe('old:1')
+    expect(history.at).toBe(2)
+    await m.unmount()
+    history.back(); await settle()
+    // Back lands on the old entry: the way back all the same.
+    expect(useCodexBack.getState().back).toBeNull()
+    expect(useTerrain.getState().sheet).toBe(true)
+  })
+
+  it('opened from the menu, it is still the menu\'s after the way back', async () => {
+    useTerrain.setState({ sheet: true })
+    useBagOpen.setState({ tab: 'codex', menuBack: true })
+    const place = codexPlace()
+    useTerrain.setState({ sheet: false })
+    useBagOpen.setState({ menuBack: false })
+    useCyberspace.getState().viewAt(wildCentreAt(well, NOW), well.plane, wellLabel)
+    keepCodexPlace(place, wellLabel)
+    backToCodex(); await settle()
+    expect(useTerrain.getState().sheet).toBe(true)
+    expect(useBagOpen.getState().menuBack).toBe(true)
   })
 })
 
@@ -241,7 +315,7 @@ describe('only from the CODEX', () => {
     await m.press('VIEW WELL'); await settle()
     expect(useCyberspace.getState().focus?.label).toBe(wellLabel)
     expect(useCodexBack.getState().back).toBeNull()
-    expect(history.stack).toHaveLength(1)
+    expect(history.at).toBe(0)
     await m.unmount()
   })
 
@@ -259,7 +333,11 @@ describe('only from the CODEX', () => {
     useCyberspace.setState({ focus: null })
     keepCodexPlace(codexPlace(), wellLabel)
     expect(useCodexBack.getState().back).toBeNull()
-    expect(history.stack).toHaveLength(1)
+    // Another VIEW up is not the one it was for.
+    useCyberspace.getState().viewAt(wildCentreAt(well, NOW), well.plane, 'EARTH')
+    keepCodexPlace(codexPlace(), wellLabel)
+    expect(useCodexBack.getState().back).toBeNull()
+    expect(history.at).toBe(0)
   })
 })
 

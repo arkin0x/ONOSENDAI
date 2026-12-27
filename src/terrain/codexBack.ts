@@ -41,7 +41,7 @@ export interface CodexPlace {
 /** A place kept while the VIEW of `label` lasts; `entry` is its entry in the page's history. */
 export interface CodexBack extends CodexPlace {
   label: string
-  entry: number
+  entry: string
 }
 
 export const useCodexBack = create<{ back: CodexBack | null }>(() => ({ back: null }))
@@ -86,6 +86,8 @@ export function codexPlace(): CodexPlace | null {
 }
 
 const STATE_KEY = 'onosendaiCodexBack'
+/** This page load's own: the browser keeps an entry's state over a reload, and an entry of an earlier load is not ours. */
+const LOAD = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
 let entries = 0
 
 /** The page's history, as much of it as this uses. */
@@ -98,31 +100,54 @@ const pageHistory = (): CodexHistory | null => (historyForTest !== undefined ? h
 export function setCodexHistoryForTest(h: CodexHistory | null | undefined): void {
   historyForTest = h
 }
-const ours = (entry: number): boolean => (pageHistory()?.state as Record<string, unknown> | null)?.[STATE_KEY] === entry
+const ours = (entry: string | null): boolean => entry !== null && (pageHistory()?.state as Record<string, unknown> | null)?.[STATE_KEY] === entry
+
+/** Our entry in the page's history, pushed and not yet taken off (null: none). */
+let pushed: string | null = null
+/** Our entry being taken off: back() lands a moment later, and its popstate is not a way back. */
+let leaving: string | null = null
+/** An entry to push once the one being taken off has gone (a push before the back lands would be lost under it). */
+let toPush: string | null = null
+
+function push(entry: string): void {
+  // Ours alone: another's marker (a /C/ link's, TV's, the tour's) copied up here would have it step back off ours.
+  try { pageHistory()?.pushState({ [STATE_KEY]: entry }, ''); pushed = entry } catch { pushed = null /* no history here: the button and Escape still go back */ }
+}
+
+function takeOff(entry: string): void {
+  pushed = null
+  leaving = entry
+  try { pageHistory()?.back() } catch { leaving = null }
+}
 
 /** The VIEW of `label` is up, opened from the CODEX at `place`: kept while it lasts. Nothing when it was not (place null) or is not up. */
 export function keepCodexPlace(place: CodexPlace | null, label: string): void {
   if (!place) return
   const f = useCyberspace.getState().focus
   if (!f || f.view !== true || f.label !== label) return
-  const old = useCodexBack.getState().back
-  const entry = old ? old.entry : ++entries
-  if (!old) {
-    try { pageHistory()?.pushState({ ...(pageHistory()?.state ?? {}), [STATE_KEY]: entry }, '') } catch { /* no history here: the button and Escape still go back */ }
+  // One entry while places follow one another (a place let go a moment ago leaves its entry for the next): no new one.
+  let entry = pushed !== null && ours(pushed) ? pushed : toPush
+  if (entry === null) {
+    entry = `${LOAD}:${++entries}`
+    if (leaving !== null) toPush = entry
+    else push(entry)
   }
   useCodexBack.setState({ back: { ...place, label, entry } })
 }
 
-/** The place let go (its VIEW over): its history entry taken back off, so the device's back is as it was. */
+/**
+ * The place let go (its VIEW over): its history entry taken back off a moment later, so the device's back is as it
+ * was, unless another place has taken the entry on by then.
+ */
 function letGo(): void {
-  const b = useCodexBack.getState().back
-  if (!b) return
+  if (!useCodexBack.getState().back) return
   useCodexBack.setState({ back: null })
-  if (ours(b.entry)) { leaving = b.entry; try { pageHistory()?.back() } catch { leaving = 0 } }
+  setTimeout(() => {
+    if (useCodexBack.getState().back !== null) return
+    if (toPush !== null) { toPush = null; return }
+    if (pushed !== null && ours(pushed)) takeOff(pushed)
+  }, 0)
 }
-
-/** The history entry being taken off by letGo, whose back is not a way back to the CODEX. */
-let leaving = 0
 
 /** What waits for the CODEX to open: its place, taken as it opens (terrain/BagCodex.tsx). */
 let waiting: { place: CodexPlace; at: number } | null = null
@@ -142,9 +167,11 @@ const WAITS_MS = 1500
 export function backToCodex(): void {
   const b = useCodexBack.getState().back
   if (!b) return
-  // The device's back takes the entry off; from the button or Escape it is taken off here, and its back heard as ours.
-  if (ours(b.entry)) { useCodexBack.setState({ back: null }); leaving = b.entry; try { pageHistory()?.back() } catch { leaving = 0 } }
-  else useCodexBack.setState({ back: null })
+  useCodexBack.setState({ back: null })
+  toPush = null
+  // From the button or Escape the entry is taken off here, and its back heard as ours.
+  if (ours(b.entry)) takeOff(b.entry)
+  else pushed = null
   reopenCodex(b)
 }
 
@@ -168,10 +195,16 @@ function reopenCodex(b: CodexPlace): void {
 
 /** The device's back over the entry: the way back, unless it is letGo or backToCodex taking the entry off. Exported for tests. */
 export function onCodexPop(): void {
-  if (leaving) { leaving = 0; return }
+  if (leaving !== null) {
+    leaving = null
+    // A place kept while that back was on its way: its entry now.
+    if (toPush !== null) { const e = toPush; toPush = null; if (useCodexBack.getState().back?.entry === e) push(e) }
+    return
+  }
   const b = useCodexBack.getState().back
   if (!b || ours(b.entry)) return
   useCodexBack.setState({ back: null })
+  pushed = null
   reopenCodex(b)
 }
 
@@ -189,5 +222,7 @@ export function resetCodexBack(): void {
   useCodexBack.setState({ back: null })
   list = null
   waiting = null
-  leaving = 0
+  pushed = null
+  leaving = null
+  toPush = null
 }

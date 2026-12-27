@@ -21353,7 +21353,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   max-height: calc(50dvh - 30px - max(12px, env(safe-area-inset-top, 0px)) - var(--statusrow-h, var(--row-h, 44px)) - 6px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 6px;
+  padding: 4px 6px;
   --fill: var(--hudplate-panel);
   --border-c: var(--hudplate-line);
 }

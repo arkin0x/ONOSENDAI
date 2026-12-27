@@ -69,13 +69,14 @@ interface Device {
   decrypts: number
   encrypts: number
   fetches: number
+  gone: boolean
   /** The signer says no to every signature. */
   refuse: boolean
   sync: SelfSync
 }
 
 function device(): Device {
-  const d = { wells: NO_WILD_WATCH, seen: {}, book: new Map(), live: true, tutorial: false, nip44: true, asks: true, signed: 0, decrypts: 0, encrypts: 0, fetches: 0, refuse: false } as unknown as Device
+  const d = { wells: NO_WILD_WATCH, seen: {}, book: new Map(), live: true, tutorial: false, nip44: true, asks: true, signed: 0, decrypts: 0, encrypts: 0, fetches: 0, gone: false, refuse: false } as unknown as Device
   d.sync = createSelfSync({
     name: 'test',
     prefix: PREFIX,
@@ -98,7 +99,7 @@ function device(): Device {
 /** Act as device `d` from here. */
 function as(d: Device): Device {
   setSelfDeps({
-    self: () => me,
+    self: () => (d.gone ? '' : me),
     live: () => d.live,
     tutorial: () => d.tutorial,
     asks: () => d.asks,
@@ -106,7 +107,8 @@ function as(d: Device): Device {
       nip44Encrypt: async (text: string) => { d.encrypts++; return nip44.encrypt(text, selfKey) },
       nip44Decrypt: async (payload: string) => { d.decrypts++; return nip44.decrypt(payload, selfKey) },
     } : {}),
-    fetch: (f) => { d.fetches++; return relay.fetch(f) },
+    // A sync reading the relay over and over is cut short here (the device signs out, which ends any loop), so a test of it fails fast.
+    fetch: (f) => { d.fetches++; if (d.fetches > 12) d.gone = true; return relay.fetch(f) },
     publish: (ev) => relay.publish(ev),
     sign: async (t) => {
       d.signed++
@@ -357,6 +359,7 @@ describe('the player record across devices', () => {
   })
 
   it('a record too large for every shard leaves out the soft sections and still saves the watches', async () => {
+    vi.useFakeTimers({ now: clock })
     const a = device()
     as(a)
     a.asks = false
@@ -368,12 +371,13 @@ describe('the player record across devices', () => {
     expect(a.seen[`${hex(5)}:1`]).toBeDefined()
     expect(a.sync.use.getState().status).toBe('synced')
     // Left as it is: no tight loop of reads once the soft sections' time comes round, and nothing more signed.
-    vi.useFakeTimers({ now: clock })
     const signed = a.signed
     a.fetches = 0
     a.sync.changed()
     for (let m = 0; m < 45; m++) { clock += 60_000; await vi.advanceTimersByTimeAsync(60_000) }
-    expect(a.fetches).toBeLessThanOrEqual(4)
+    // Its time comes round at 20 and 40 minutes (and the read back after a write): a read or two each, no more.
+    expect(a.fetches).toBeGreaterThan(0)
+    expect(a.fetches).toBeLessThanOrEqual(6)
     expect(a.signed).toBe(signed)
   }, 120_000)
 

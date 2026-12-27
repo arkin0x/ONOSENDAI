@@ -64,9 +64,16 @@ describe('a wild well\'s tail', () => {
     const w = wells(0, false, 1)[0]
     const out = new Float64Array(TAIL_POINTS * 3)
     // A core as big as most of the tail: the first points are all on its surface, in one spot.
-    const big = Math.hypot(...(() => { const o = new Float64Array(TAIL_POINTS * 3); tailInto(w, 0, NOW, 0, o, scratch()); const i = 20; return [o[3 * i], o[3 * i + 1], o[3 * i + 2]] })())
+    const raw = new Float64Array(TAIL_POINTS * 3)
+    tailInto(w, 0, NOW, 0, raw, scratch())
+    const big = Math.hypot(raw[60], raw[61], raw[62])
     tailInto(w, 0, NOW, big, out, scratch())
     expect(Math.hypot(out[0], out[1], out[2])).toBeCloseTo(big, 6)
+    // On the surface toward the first point outside it, where the line goes on from.
+    let f = 0
+    while (Math.hypot(raw[3 * f], raw[3 * f + 1], raw[3 * f + 2]) < big) f++
+    const df = Math.hypot(raw[3 * f], raw[3 * f + 1], raw[3 * f + 2])
+    for (let k = 0; k < 3; k++) expect(out[k]).toBeCloseTo((raw[3 * f + k] / df) * big, 6)
     for (let i = 1; i < 20; i++) for (let k = 0; k < 3; k++) expect(out[3 * i + k]).toBeCloseTo(out[k], 9)
     expect(Math.hypot(out[3 * 21], out[3 * 21 + 1], out[3 * 21 + 2])).toBeGreaterThan(big)
   })

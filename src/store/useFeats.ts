@@ -109,6 +109,17 @@ function worthSaving(p: FeatProgress, was: FeatProgress): boolean {
   return far(p.n.hoard, was.n.hoard) || far(p.n.chain, was.n.chain)
 }
 
+/**
+ * The tiers another device of `pubkey`'s earned, and when it last saw BADGES (the player record): each tier by its
+ * earliest time, the look by the latest. The numbers themselves ride in MINING's record as before.
+ */
+export function adoptFeats(pubkey: string, other: Pick<FeatProgress, 'earned' | 'seen'>): void {
+  if (!pubkey) return
+  const p = featsFor(pubkey)
+  const next = save(pubkey, mergeFeats(p, { ...NO_FEATS, earned: other.earned, seen: other.seen }, p.dev))
+  if (useFeats.getState().owner === pubkey) useFeats.setState({ progress: next })
+}
+
 /** Store what this tab holds and has not stored yet. */
 export function flushFeats(): void {
   for (const [pk, p] of memory) if (stored.get(pk) !== p) save(pk, p)

@@ -438,12 +438,31 @@ function WildDetails({ id, card = false }: { id: string; card?: boolean }): JSX.
 
 /**
  * A list that snaps to its rows' starts (a phone on its side) ends with room enough under its last row for that row to
- * rise to the top, while the list scrolls at all: every stop is a row's start, never a row cut at the top. Kept up as
- * the list or its rows change; nothing under it while it does not scroll, or off.
+ * rise to the top, while the list scrolls at all: every stop is a row's start, never a row cut at the top. And while it
+ * scrolls, it is only as tall as the whole rows that fit in it, so no row is cut at its foot either (a shorter phone on
+ * its side, 812 by 375: one row whole, the next under the edge). Kept up as the list, its rows or the screen change;
+ * nothing cut and nothing under it while it does not scroll, or off.
  */
 export function whole(el: HTMLUListElement | null, on: boolean): (() => void) | undefined {
   if (!el || typeof el.getBoundingClientRect !== 'function') return
   const fit = (): void => {
+    // The list's height with nothing cut, CSS px: the cut taken off to read it and put back in the same moment, so
+    // nothing is drawn between and a cut that stays the same is no change at all.
+    const cut = el.style.maxHeight
+    if (cut) el.style.maxHeight = ''
+    const room = el.clientHeight
+    const rows = Array.from(el.children) as HTMLElement[]
+    // Where its rows start from: inside its border, as its height is read; scrolled or not.
+    const top = el.getBoundingClientRect().top + (el.clientTop || 0) - (el.scrollTop || 0)
+    let end = 0
+    if (on && el.scrollHeight - (parseFloat(el.style.paddingBottom) || 0) > room + 1) {
+      for (const r of rows) {
+        const bottom = r.getBoundingClientRect().bottom - top
+        if (bottom <= room + 1) end = Math.max(end, Math.min(bottom, room))
+      }
+    }
+    const limit = end > 0 ? `${Math.round(end)}px` : ''
+    if (limit) el.style.maxHeight = limit
     const last = el.lastElementChild as HTMLElement | null
     const pad = parseFloat(el.style.paddingBottom) || 0
     const content = el.scrollHeight - pad
@@ -457,7 +476,9 @@ export function whole(el: HTMLUListElement | null, on: boolean): (() => void) | 
   for (const c of el.children) ro?.observe(c)
   const mo = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => { for (const c of el.children) ro?.observe(c); fit() })
   mo?.observe(el, { childList: true })
-  return () => { ro?.disconnect(); mo?.disconnect(); el.style.paddingBottom = '' }
+  // The screen changed (turned, resized): worked out again.
+  if (typeof window !== 'undefined') window.addEventListener('resize', fit)
+  return () => { ro?.disconnect(); mo?.disconnect(); if (typeof window !== 'undefined') window.removeEventListener('resize', fit); el.style.paddingBottom = ''; el.style.maxHeight = '' }
 }
 
 /**

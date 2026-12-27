@@ -302,6 +302,7 @@ describe('each wild well\'s "Pulling you": under its mark, at the start of its f
     expect(shortBlock).toMatch(/\.welllist__card \{ max-height: calc\(50dvh - 20px - /)
     expect(shortBlock).toMatch(/\.welllist__card \.codexwatch__hit--well \{ grid-template-columns: minmax\(0, 1fr\) auto; grid-template-areas: "more acts"; \}/)
     expect(shortBlock).toMatch(/\.welllist__card \.codexwatch__hit--well > \.codexwatch__acts > \* \{ height: 26px; \}/)
+    expect(shortBlock).toMatch(/\.welllist__card \.codexwatch__hit--well > \.chamfer \{ display: none; \}/)
     expect(css.lastIndexOf('@media (orientation: landscape) and (max-height: 400px) {', css.indexOf('  /* The details card on a shorter phone'))).toBeGreaterThan(css.indexOf('.welllist__card .spritecard__view {'))
     const src = readFileSync(new URL('../AuroraChip.tsx', import.meta.url), 'utf8')
     expect(src).toMatch(/aria-label="Pick it up" title="Pick up"><ArrowDownToLine size=\{13\} strokeWidth=\{2\.25\} aria-hidden \/><span className="welllist__pickup-word">PICK UP<\/span><\/button>/)
@@ -390,6 +391,30 @@ describe('a phone on its side: the list scrolls in whole rows', () => {
     el.scrollHeight = 61 + 6
     whole(el as unknown as HTMLUListElement, true)
     expect(el.style.paddingBottom).toBe('')
+  })
+
+  it('while it scrolls, only as tall as its whole rows: one row whole and the next under the edge, never one cut at its foot', () => {
+    // A 77px list (812 by 375), rows 44 and 45 tall from its top at 1: the first ends at 45, the second at 90, past it.
+    const row = (top: number, h: number): unknown => ({ offsetHeight: h, getBoundingClientRect: () => ({ top: 100 + top, bottom: 100 + top + h }) })
+    const rows = [row(1, 44), row(45, 45)]
+    const el = { getBoundingClientRect: () => ({ top: 100 }), scrollTop: 0, lastElementChild: rows[1], style: { paddingBottom: '', maxHeight: '' }, scrollHeight: 90, clientHeight: 77, children: rows }
+    const off = whole(el as unknown as HTMLUListElement, true)
+    expect(el.style.maxHeight).toBe('45px')
+    // Worked out again (its rows changed, the screen turned): the same cut. Its height as read counts the room under it.
+    el.scrollHeight = 90 + (parseFloat(el.style.paddingBottom) || 0)
+    whole(el as unknown as HTMLUListElement, true)
+    expect(el.style.maxHeight).toBe('45px')
+    off?.()
+    expect(el.style.maxHeight).toBe('')
+    // Both rows fit (a taller screen): nothing cut.
+    el.clientHeight = 92
+    el.scrollHeight = 90
+    whole(el as unknown as HTMLUListElement, true)
+    expect(el.style.maxHeight).toBe('')
+    // Off: nothing cut.
+    el.clientHeight = 77
+    whole(el as unknown as HTMLUListElement, false)
+    expect(el.style.maxHeight).toBe('')
   })
 
   it('only on a phone on its side: the panel asks for it while open there, and an upright list gets none', () => {

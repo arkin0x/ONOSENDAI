@@ -2,8 +2,10 @@
  * watch.ts - the wild wells you WATCH (owner, 2026-12-26: "wild wells should show the gravity chip. inside, the wild
  * well should have a watch button to put it in the codex"), and which of them are here.
  *
- * DEVICE-LOCAL, as a watched sprite (store/spriteWatch.ts): nothing is published, no event of any kind. A mark is the
- * well's id, when WATCH was pressed and the block then. The id names the well for ever (its size and its region:
+ * KEPT PER IDENTITY on the device, and on your other devices through your private player record (store/playerSync.ts:
+ * sealed to you, nothing readable on the relay). A mark is the well's id, when WATCH was pressed and the block then.
+ * UNWATCH leaves a tombstone (`off`): no later than when it was pressed and never before the mark it took off, so a
+ * copy on another device that still has the mark does not bring it back, and a watch pressed after it stands. The id names the well for ever (its size and its region:
  * wildWells.ts wellOf), and where it is at any moment comes from the id and the world clock alone, so a watched well is
  * followed as it drifts, and how far it has drifted since is worked out, never kept: no place is stored.
  *
@@ -31,6 +33,8 @@ export interface WildWatchRecord {
   v: 1
   /** Each watched well's mark, by its id. */
   watched: Readonly<Record<string, WildMark>>
+  /** Each well taken off the list, by its id, with when (Unix ms): a mark made at or before it is gone. */
+  off?: Readonly<Record<string, number>>
 }
 
 export const NO_WILD_WATCH: WildWatchRecord = { v: 1, watched: {} }
@@ -49,30 +53,61 @@ export function readWildWatch(text: string | null): WildWatchRecord {
   let raw: unknown
   try { raw = JSON.parse(text) } catch { return NO_WILD_WATCH }
   const w = (raw as { watched?: unknown } | null)?.watched
-  if (!w || typeof w !== 'object') return NO_WILD_WATCH
+  const o = (raw as { off?: unknown } | null)?.off
+  const off: Record<string, number> = {}
+  if (o && typeof o === 'object') for (const [id, t] of Object.entries(o as Record<string, unknown>)) if (isWildId(id) && typeof t === 'number' && Number.isFinite(t) && t >= 0) off[id] = t
   const watched: Record<string, WildMark> = {}
-  for (const [id, m] of Object.entries(w as Record<string, unknown>)) {
-    const at = (m as { at?: unknown } | null)?.at
-    const block = (m as { block?: unknown } | null)?.block
-    if (!isWildId(id) || typeof at !== 'number' || !Number.isFinite(at)) continue
-    watched[id] = { at, block: typeof block === 'number' && Number.isInteger(block) && block >= 0 ? block : -1 }
+  if (w && typeof w === 'object') {
+    for (const [id, m] of Object.entries(w as Record<string, unknown>)) {
+      const mark = readWildMark(m)
+      if (!isWildId(id) || !mark || mark.at <= (off[id] ?? -1)) continue
+      watched[id] = mark
+    }
   }
-  return { v: 1, watched }
+  return Object.keys(off).length > 0 ? { v: 1, watched, off } : { v: 1, watched }
+}
+
+/** A mark read back, or null. */
+export function readWildMark(m: unknown): WildMark | null {
+  const at = (m as { at?: unknown } | null)?.at
+  const block = (m as { block?: unknown } | null)?.block
+  if (typeof at !== 'number' || !Number.isFinite(at) || at < 0) return null
+  return { at, block: typeof block === 'number' && Number.isInteger(block) && block >= 0 ? block : -1 }
 }
 
 export const writeWildWatch = (r: WildWatchRecord): string => JSON.stringify(r)
 
-/** Watched from `mark`; one already watched keeps its first mark. */
+/** Watched from `mark`; one already watched keeps its first mark. Always later than the last UNWATCH of it, though a clock was set back. */
 export function withWildWatch(r: WildWatchRecord, id: string, mark: WildMark): WildWatchRecord {
   if (!isWildId(id) || r.watched[id] !== undefined) return r
-  return { v: 1, watched: { ...r.watched, [id]: mark } }
+  const gone = r.off?.[id]
+  const at = gone !== undefined && gone >= mark.at ? gone + 1 : mark.at
+  return { ...r, v: 1, watched: { ...r.watched, [id]: { ...mark, at } } }
 }
 
-export function withoutWildWatch(r: WildWatchRecord, id: string): WildWatchRecord {
-  if (r.watched[id] === undefined) return r
+/** Watched no more, from `now` (Unix ms): a tombstone at least as late as the mark, so no copy of that mark comes back. */
+export function withoutWildWatch(r: WildWatchRecord, id: string, now = 0): WildWatchRecord {
+  const mark = r.watched[id]
+  if (mark === undefined) return r
   const watched = { ...r.watched }
   delete watched[id]
-  return { v: 1, watched }
+  return { v: 1, watched, off: { ...r.off, [id]: Math.max(now, mark.at, r.off?.[id] ?? 0) } }
+}
+
+/**
+ * Two copies of one identity's record as one (another device's, another tab's): each tombstone the later, and each
+ * well watched in either by the later mark that no tombstone covers. Which comes first makes no difference.
+ */
+export function mergeWildWatch(a: WildWatchRecord, b: WildWatchRecord): WildWatchRecord {
+  const off: Record<string, number> = { ...a.off }
+  for (const [id, t] of Object.entries(b.off ?? {})) off[id] = Math.max(off[id] ?? -1, t)
+  const watched: Record<string, WildMark> = {}
+  for (const id of new Set([...Object.keys(a.watched), ...Object.keys(b.watched)])) {
+    const live = [a.watched[id], b.watched[id]].filter((m): m is WildMark => !!m && m.at > (off[id] ?? -1))
+    if (live.length === 0) continue
+    watched[id] = live.length === 1 || live[0].at > live[1].at || (live[0].at === live[1].at && live[0].block >= live[1].block) ? live[0] : live[1]
+  }
+  return Object.keys(off).length > 0 ? { v: 1, watched, off } : { v: 1, watched }
 }
 
 /** The well an id names, worked out again from its region (null for an id that names none). */

@@ -6,7 +6,7 @@
  * does not start it again. The relay is mocked.
  */
 import 'fake-indexeddb/auto'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 if (typeof localStorage === 'undefined') {
   const mem = new Map<string, string>()
@@ -29,11 +29,34 @@ import { holdSmash, swingAtNothing } from '../smashRun'
 import { cancelSmashHold, useSmashHold } from '../../../terrain/smashHold'
 import { terrainCursor } from '../../../scene/TerrainLayer'
 import { SWING_MS } from '../smash'
+import { HAMMER_ID, emptyInventory, withCompiler, withHammer } from '../../terrain/terrainDb'
+
+beforeEach(() => {
+  // The Hammer in hand (owner, 2026-12-26: SMASH needs the Hammer or the Compiler).
+  const inv = withHammer(emptyInventory())
+  useTerrain.setState({ inventory: { ...inv, slot: inv.hotbar.indexOf(HAMMER_ID) } })
+})
 
 afterEach(() => {
   cancelSmashHold()
   useSmashHold.setState({ swingAt: null })
   terrainCursor.hit = null
+})
+
+describe('SMASH with neither the Hammer nor the Compiler in hand', () => {
+  it('does nothing and says nothing (owner, 2026-12-26: no "Use Hammer to smash." line), not even over a prize toy', () => {
+    terrainCursor.hit = { cell: [0, 0, 2], normal: [0, 0, -1], distance: 2 } as typeof terrainCursor.hit
+    useTerrain.setState({ inventory: emptyInventory(), message: '' })
+    holdSmash()
+    expect(useSmashHold.getState().since).toBeNull()
+    expect(useSmashHold.getState().swingAt).toBeNull()
+    expect(useTerrain.getState().message).toBe('')
+    const c = withCompiler(emptyInventory())
+    useTerrain.setState({ inventory: { ...c, slot: 5 } })
+    holdSmash()
+    expect(useSmashHold.getState().since).toBeNull()
+    expect(useTerrain.getState().message).toBe('')
+  })
 })
 
 describe('SMASH at nothing', () => {

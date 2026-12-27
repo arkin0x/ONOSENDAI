@@ -162,6 +162,12 @@ export interface Inventory {
   hotbar: number[]
   slot: number
   compiler?: 'made' | 'granted'
+  /**
+   * The Hammer (owner, 2026-12-26): 'found' once it fell out of a block taken and was picked up (lib/hammer/hammerFind.ts).
+   * Kept for good, synced as `hammer`, but the Compiler replaces it: while the Compiler is yours the Hammer is off the
+   * bar and out of the bag (ownsHammer), and a Compiler made takes the Hammer's slot (withCompiler).
+   */
+  hammer?: 'found'
   charges?: number
   /** Quarry Charge+, once any was compiled: a count like the charges', with a slot of its own (withChargesPlus). */
   chargesPlus?: number
@@ -270,6 +276,8 @@ export const QUARRY_PLUS_ID = 1004
 export const POD_ID = 1002
 /** The Aurora's place in the hotbar (DECK-0010 §8.8): never a block id. */
 export const AURORA_ID = 1003
+/** The Hammer's place in the hotbar: never a block id. */
+export const HAMMER_ID = 1005
 
 /**
  * `n` more blocks of kind `id` carried: a kind newly carried takes the first
@@ -292,6 +300,12 @@ export function carriedInto(inv: Inventory, id: number, n = 1): Inventory {
 
 /** Whether a hotbar entry is the Compiler. */
 export const isCompiler = (id: number): boolean => id === COMPILER_ID
+/** Whether a hotbar entry is the Hammer. */
+export const isHammer = (id: number): boolean => id === HAMMER_ID
+/** Whether the Hammer is yours to use: found, and no Compiler, which replaces it (owner, 2026-12-26). */
+export const ownsHammer = (inv: Pick<Inventory, 'hammer' | 'compiler'>): boolean => inv.hammer === 'found' && inv.compiler !== 'made' && inv.compiler !== 'granted'
+/** Whether a hotbar entry is a striking tool: the Hammer or the Compiler (they loosen placed blocks and smash). */
+export const isStrikingTool = (id: number): boolean => id === HAMMER_ID || id === COMPILER_ID
 /** Whether a hotbar entry is a charge: the Quarry Charges, or Quarry Charge+. */
 export const isQuarry = (id: number): boolean => id === QUARRY_ID || id === QUARRY_PLUS_ID
 /** How many of the charge `id` (isQuarry) are left. */
@@ -559,6 +573,8 @@ export function withCompiler(inv: Inventory, how: 'made' | 'granted' = 'made'): 
   // Made beats granted: a Compiler made by hand is kept whatever the preview switch says.
   const compiler = inv.compiler === 'made' ? 'made' : how
   if (inv.compiler === 'made' || inv.compiler === 'granted') return inv.compiler === compiler ? inv : { ...inv, compiler }
+  // The Compiler replaces the Hammer (owner, 2026-12-26): it takes the Hammer's slot, and nothing else moves.
+  if (inv.hotbar.includes(HAMMER_ID)) return { ...inv, compiler, hotbar: inv.hotbar.map((id) => (id === HAMMER_ID ? COMPILER_ID : id)) }
   // The typed slots ride along with the block slots (hotbarSlots.ts shiftWithHeld).
   return shiftWithHeld(inv, (i) => withCompilerIds(i, compiler))
 }
@@ -579,6 +595,11 @@ export function withoutCompiler(inv: Inventory): Inventory {
 
 function withoutCompilerIds(inv: Inventory): Inventory {
   if (!inv.compiler && !inv.hotbar.some(isCompiler)) return inv
+  // A Hammer found before is yours again: it takes the Compiler's slot back (a preview's grant switched off).
+  if (inv.hammer === 'found' && inv.hotbar.includes(COMPILER_ID) && !inv.hotbar.includes(HAMMER_ID)) {
+    const { compiler: _c, ...rest } = inv
+    return { ...rest, hotbar: inv.hotbar.map((id) => (id === COMPILER_ID ? HAMMER_ID : id)) }
+  }
   const blocks = inv.hotbar.filter((id) => !isCompiler(id))
   const hotbar = [...blocks, ...new Array(HOTBAR_SLOTS).fill(0)].slice(0, HOTBAR_SLOTS)
   const at = inv.hotbar.indexOf(COMPILER_ID)
@@ -586,6 +607,29 @@ function withoutCompilerIds(inv: Inventory): Inventory {
   // Everything else it holds stays (the charges among it).
   const { compiler: _compiler, ...rest } = inv
   return { ...rest, hotbar, slot }
+}
+
+/**
+ * The Hammer is yours (it fell out of a block taken, and was picked up: store/hammerFind.ts). Found for the first time
+ * it goes into the first slot holding nothing, and nothing else on the bar moves (owner, 2026-12-26: no layout jumps,
+ * the tutorial's card asks for a block at that moment); with no slot free it is in the bag's TOOLS, to put on the bar
+ * from there (hammerSlot says which). With the Compiler yours it is only noted: the Compiler replaces it. Found before,
+ * nothing changes.
+ */
+export function withHammer(inv: Inventory): Inventory {
+  if (inv.hammer === 'found') return inv
+  if (!ownsHammer({ ...inv, hammer: 'found' })) return { ...inv, hammer: 'found' }
+  const at = hammerSlot(inv)
+  if (at < 0) return { ...inv, hammer: 'found' }
+  const hotbar = [...inv.hotbar]
+  hotbar[at] = HAMMER_ID
+  return { ...inv, hammer: 'found', hotbar }
+}
+
+/** The slot the Hammer goes into when found: the first holding nothing (no block, no tool, no typed entry), or -1 with the bar full. */
+export function hammerSlot(inv: Pick<Inventory, 'hotbar' | 'held'>): number {
+  for (let i = 0; i < HOTBAR_SLOTS; i++) if (!inv.hotbar[i] && !inv.held?.[i]) return i
+  return -1
 }
 
 /**
@@ -749,6 +793,7 @@ export function tidyInventory(v: unknown): Inventory {
   const charges = Number.isInteger(v.charges) && (v.charges as number) >= 0 ? v.charges as number : null
   const chargesPlus = Number.isInteger(v.chargesPlus) && (v.chargesPlus as number) >= 0 ? v.chargesPlus as number : null
   const compiler = v.compiler === 'made' || v.compiler === 'granted' ? v.compiler : null
+  const hammer = v.hammer === 'found' ? 'found' : null
   // Blocks, and each tool you own kept where it was saved (hotbarSlots.ts keptTools): every build before the tools were
   // unpinned saved the Compiler in slot 1 and the charges after it, so an old bar reads exactly as it was, and nothing
   // is moved or pushed off the bar on reading.
@@ -778,11 +823,12 @@ export function tidyInventory(v: unknown): Inventory {
     else if (how === 'granted' && previewHost()) ships[k.id] = how
   }
   const shipNames = shipNamesOf(v.shipNames && typeof v.shipNames === 'object' ? v.shipNames as Record<string, number> : undefined)
-  const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, charges: charges !== null, chargesPlus: chargesPlus !== null, flare: (b) => flaresHeld({ flares }, b) > 0, pod: pod !== null, aurora: auroras !== null || aurorasGranted() > 0, ship: (id) => ownsShipItem({ ships, shipNames }, id), voidsiren: v.voidsiren === 'made' })
+  const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, hammer: hammer !== null && compiler === null, charges: charges !== null, chargesPlus: chargesPlus !== null, flare: (b) => flaresHeld({ flares }, b) > 0, pod: pod !== null, aurora: auroras !== null || aurorasGranted() > 0, ship: (id) => ownsShipItem({ ships, shipNames }, id), voidsiren: v.voidsiren === 'made' })
   const slot = Number.isInteger(v.slot) && v.slot >= 0 && v.slot < HOTBAR_SLOTS ? v.slot : 0
   const out: Inventory = { counts, hotbar, slot }
   if (flares) out.flares = flares
   if (compiler) out.compiler = compiler
+  if (hammer) out.hammer = hammer
   if (charges !== null) out.charges = charges
   if (chargesPlus !== null) out.chargesPlus = chargesPlus
   if (pod) out.pod = pod

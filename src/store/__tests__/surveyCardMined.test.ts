@@ -25,6 +25,9 @@ if (typeof localStorage === 'undefined') {
 
 // A home whose owner surveyed at another revision: the base you are shown there (store/terrainShare.ts shownRevision).
 const home = vi.hoisted(() => ({ key: null as string | null, revision: 2 as 2 | 3 }))
+// Taking a placed block is the subject elsewhere (store/__tests__/hammerTake.test.ts): here every block is taken as
+// ground is, as before the Hammer (owner, 2026-12-26).
+vi.mock('../../lib/hammer/hammerRules', async (orig) => ({ ...(await orig<typeof import('../../lib/hammer/hammerRules')>()), takeRule: () => 'take' }))
 vi.mock('../terrainShare', async (orig) => {
   const real = await orig<typeof import('../terrainShare')>()
   return { ...real, shownRevision: (key: string) => (key === home.key ? home.revision : real.shownRevision(key)) }

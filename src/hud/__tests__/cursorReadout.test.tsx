@@ -44,13 +44,15 @@ vi.mock('zustand', async (importOriginal) => {
 import { CursorReadout, cursorGibsons, readoutFigures } from '../CursorReadout'
 import { gibsonsBetween } from '../../lib/portal'
 import { useCyberspace } from '../../store/useCyberspace'
+import { useScan } from '../../store/useScan'
+import { useHopHold } from '../../store/hopHold'
 import type { Position } from '../../lib/space'
 
 const cs = () => useCyberspace.getState()
 
 /** What the plate shows: whether it is up, and each figure by its data-v. */
-function plate(): { up: boolean; v: Record<string, string> } {
-  const html = renderToString(createElement(CursorReadout))
+function plate(hidden = false): { up: boolean; v: Record<string, string> } {
+  const html = renderToString(createElement(CursorReadout, { hidden }))
   const cls = html.match(/<div class="(cursorreadout[^"]*)"/)?.[1] ?? ''
   const v: Record<string, string> = {}
   for (const m of html.matchAll(/data-v="(\w+)"[^>]*>([^<]*)</g)) v[m[1]] = m[2]
@@ -62,7 +64,11 @@ function place(position: Position, cursor: Position): void {
   useCyberspace.setState({ position, cursor })
 }
 
-afterEach(() => { cs().clearFocus() })
+afterEach(() => {
+  cs().clearFocus()
+  useScan.setState({ active: false })
+  useHopHold.setState({ phase: null })
+})
 
 describe('when it shows', () => {
   it('not at your head, even with the cursor off the avatar: only VIEW has it', () => {
@@ -85,6 +91,23 @@ describe('when it shows', () => {
     expect(plate().up).toBe(true)
     place(at, at)
     expect(plate().up).toBe(false)
+  })
+})
+
+describe('it steps aside', () => {
+  it('while SCAN is on, while HOP HERE is held (its own panel says what the hop costs) and under the view menu', () => {
+    cs().viewHere()
+    const at = cs().position
+    place(at, { ...at, z: at.z - 5n })
+    expect(plate().up).toBe(true)
+    useScan.setState({ active: true })
+    expect(plate().up).toBe(false)
+    useScan.setState({ active: false })
+    useHopHold.setState({ phase: 'holding' })
+    expect(plate().up).toBe(false)
+    useHopHold.setState({ phase: null })
+    expect(plate(true).up).toBe(false)
+    expect(plate().up).toBe(true)
   })
 })
 

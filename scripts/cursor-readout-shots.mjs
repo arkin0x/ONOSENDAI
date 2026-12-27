@@ -38,6 +38,7 @@ const OTHERS = {
   pad: '.touchpad', routebtn: '.routebtn', gravity: '.terrain-gravity', viewbtn: '.touchops__commit.is-view',
   dock: '.terraindock--view', menu: '.hamburger-menu', hudline: '.hud-line', planechip: '.planechip',
   recentre: '.recentre', viewmenu: '.viewmenu', route: '.routeov', stack: '.instruments__group > *', fly: '.flyorbs',
+  panels: 'section.panel',
 }
 function measure(sels) {
   const box = (e) => {
@@ -152,7 +153,19 @@ if (PERF) {
   // The time a frame takes while the cursor is stepped every 33 ms (a held arrow key) for 4 s, at 412x915, with the
   // readout and without it (its module swapped for one that draws nothing), twice each, alternating.
   const size = ALL[0]
-  const held = (page) => page.evaluate(async () => {
+  // The main thread's own work over the run (Chrome's counters: script, style, layout), so the 3D view drawn in software
+  // here, a few frames a second, does not hide what the readout adds to each step.
+  const held = async (page) => {
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('Performance.enable')
+    const metric = async () => Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map((m) => [m.name, m.value]))
+    const a = await metric()
+    const frames = await heldFrames(page)
+    const b = await metric()
+    const ms = (k) => +(((b[k] - a[k]) * 1000) / 120).toFixed(3)
+    return { ...frames, perStepMs: { script: ms('ScriptDuration'), style: ms('RecalcStyleDuration'), layout: ms('LayoutDuration'), task: ms('TaskDuration') } }
+  }
+  const heldFrames = (page) => page.evaluate(async () => {
     const ax = window.__store.getState().axes()
     const times = []; let last = performance.now(); let on = true
     const tick = (t) => { times.push(t - last); last = t; if (on) requestAnimationFrame(tick) }
@@ -169,7 +182,7 @@ if (PERF) {
     return { frames: times.length, mean: +mean.toFixed(1), p50: +times[Math.floor(times.length / 2)].toFixed(1), p95: +times[Math.floor(times.length * 0.95)].toFixed(1) }
   })
   const results = { with: [], without: [] }
-  for (const round of [0, 1]) {
+  for (const round of [0, 1, 2]) {
     for (const variant of ['with', 'without']) {
       const { ctx, page } = await openView(size, variant === 'without')
       await page.evaluate(() => { const s = window.__store.getState(); const ax = s.axes(); s.moveCursor({ axis: ax.right.axis, dir: ax.right.dir }) })
@@ -190,6 +203,8 @@ if (PERF) {
   }
   console.log(`PERF ${size.name} held key, readout shown: ${JSON.stringify(results.with)}`)
   console.log(`PERF ${size.name} held key, no readout:   ${JSON.stringify(results.without)}`)
+  const avg = (rs, k) => +(rs.reduce((t, r) => t + r.perStepMs[k], 0) / rs.length).toFixed(3)
+  for (const k of ['script', 'style', 'layout', 'task']) console.log(`PERF ${size.name} per step, ${k}: ${avg(results.with, k)} ms with, ${avg(results.without, k)} ms without, +${(avg(results.with, k) - avg(results.without, k)).toFixed(3)} ms`)
 }
 await browser.close()
 console.log(fails.length ? `${fails.length} failure(s)` : 'all good')

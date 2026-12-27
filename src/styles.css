@@ -6942,9 +6942,11 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .compassdock,
 .recentre,
 .viewmenu,
+.cursorreadout,
 .instruments .hudpanel { transition: var(--compass-ease); }
 .recentre,
-.viewmenu { --viewmenu-top: calc(12px + var(--compass-size) + 6px); }
+.viewmenu,
+.cursorreadout { --viewmenu-top: calc(12px + var(--compass-size) + 6px); }
 .instruments .hudpanel { --compass-reserve: calc(var(--compass-right) + var(--compass-size) + 8px); }
 /* A panel is new as it opens: it starts at the full compass's reserve, so it widens as the compass eases small. */
 @starting-style {
@@ -15388,6 +15390,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .compassdock,
 .viewmenu,
 .recentre,
+.cursorreadout,
 .touchhint,
 .spectate {
   translate: calc(-1 * var(--hud-shift-r)) 0;
@@ -15409,6 +15412,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   .compassdock,
   .viewmenu,
   .recentre,
+  .cursorreadout,
   .touchhint,
   .spectate,
   .chatdock__chip,
@@ -15417,7 +15421,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   transition: var(--hud-slide);
 }
 /* Sliding with a column, the compass's dock, RECENTER and the view menu still ease the compass's size (above). */
-:root[data-hud-slide] :is(.compassdock, .viewmenu, .recentre) { transition: var(--hud-slide), var(--compass-ease); }
+:root[data-hud-slide] :is(.compassdock, .viewmenu, .recentre, .cursorreadout) { transition: var(--hud-slide), var(--compass-ease); }
 /* These already ease something of their own; the slide joins it. */
 :root[data-hud-slide] .hamburger-menu { transition: background 0.2s ease, transform 0.2s ease, var(--hud-slide); }
 :root[data-hud-slide] :is(.touchpad, .walkside) { transition: bottom 160ms ease, var(--hud-slide); }

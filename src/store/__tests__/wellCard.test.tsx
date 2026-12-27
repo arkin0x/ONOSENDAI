@@ -243,6 +243,8 @@ describe('the red triangle while a well pulls you (owner, 2026-12-20: "I want a 
     // The pull's own radius (wellRules radiusOf: 32 gibsons a core), spelled out as the rest of the row is.
     const effects = m.all().filter((h) => h.props.className === 'welllist__effect-value').map((h) => textOf(h))
     expect(effects).toEqual(['32 GIBSONS', '64 GIBSONS', '128 GIBSONS'])
+    // Each with its code first, from the id of the event that placed it (lib/wildWells/wellCode.ts).
+    expect(m.all().filter((h) => String(h.props.className ?? '').includes('welllist__code')).map((h) => textOf(h))).toEqual(['A000', 'B000', 'C000'])
     await m.unmount()
     // Another's row (whose switch needs a page to mount) says it the same way, after its strength.
     const src = readFileSync(new URL('../../hud/AuroraChip.tsx', import.meta.url), 'utf8')

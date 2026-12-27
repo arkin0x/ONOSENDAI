@@ -58,6 +58,7 @@ import { wellField } from '../../store/wellHold'
 import { setWildClockForTest } from '../../store/wildClock'
 import { setWildWellsSwitchForTest } from '../../lib/wildWells/switch'
 import { TIERS, T0_MS, wellOf, wildKey, type WildWell } from '../../lib/wildWells/wildWells'
+import { wildCode } from '../../lib/wildWells/wellCode'
 import { WILD_WATCH_PREFIX, orbitWords, wildCentreAt, wildHomeAt } from '../../lib/wildWells/watch'
 import { cameraPose } from '../../lib/cameraPose'
 import { Vector3 } from 'three'
@@ -138,6 +139,9 @@ describe('the room chip near a wild well', () => {
     const row = classed(m, 'welllist__row--wild')[0]
     expect(row).toBeDefined()
     expect(textOf(row)).toContain('SMALL WILD WELL')
+    // Its code after its name (lib/wildWells/wellCode.ts).
+    expect(textOf(classedIn(row, 'auroralist__name')[0])).toBe(`SMALL WILD WELL${wildCode(well.id)}`)
+    expect(classedIn(row, 'wellcode').map(textOf)).toEqual([wildCode(well.id)])
     expect(textOf(row)).toContain(`${well.core} CORES`)
     expect(textOf(row)).toContain(`${well.strength}X`)
     const buttons = (h: Host): Host[] => [h, ...h.children.flatMap((c) => (typeof c === 'string' ? [] : buttons(c)))].filter((x) => x.type === 'button')
@@ -285,7 +289,7 @@ describe('each wild well\'s "Pulling you": under its mark, at the start of its f
     expect(block).toMatch(new RegExp(`${esc} > \\.welllist__wells, ${esc} \\.welllist__well \\{ display: contents; \\}`))
     expect(block).toMatch(new RegExp(`${esc} \\.welllist__wellacts \\{ order: 1; \\}`))
     expect(block).toMatch(new RegExp(`${esc}::after \\{ content: ''; order: 2; flex-basis: 100%; \\}`))
-    expect(block).toMatch(new RegExp(`${esc} :is\\(\\.welllist__pull, \\.welllist__size, \\.welllist__effect\\) \\{ order: 3; \\}`))
+    expect(block).toMatch(new RegExp(`${esc} :is\\(\\.welllist__pull, \\.welllist__code, \\.welllist__size, \\.welllist__effect\\) \\{ order: 3; \\}`))
     // The word tucked away for the eye alone, never display: none, so a screen reader still reads PICK UP.
     expect(block).toMatch(/\.welllist__pickup-word \{ position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset\(50%\); white-space: nowrap; \}/)
     // A shorter phone on its side: the rows a little tighter so two show whole above MOVE.
@@ -570,6 +574,8 @@ describe('a wild well\'s facts: EFFECT, its orbit, distances in gibsons and metr
     const a = facts(chip), b = facts(codex)
     expect(Object.keys(a)).toEqual(['Pull', 'Effect', 'Orbit', 'Since', 'Drifted', 'Distance', 'Home'])
     expect(a).toEqual(b)
+    // Its code after its name, in the chip's details and in the CODEX alike.
+    for (const m of [chip, codex]) expect(classed(m, 'codexwatch__name').map(textOf)).toEqual([`Wild well${wildCode(well.id)}`])
     expect(a.Effect).toBe(`${well.reach.toLocaleString('en-US')} gibsons`)
     expect(a.Orbit).toBe(orbitWords(well))
     for (const k of ['Distance', 'Home']) expect(a[k]).toMatch(/^([\d,]+|2\^\d+) gibsons? · [\d.]+ \S+$/)

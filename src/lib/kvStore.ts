@@ -133,6 +133,8 @@ export const MOVED_PREFIXES: readonly string[] = [
   'onosendai:people-pointers:',
   'onosendai:no-hud:',
   'onosendai:xor-bits:',
+  // The wild gravity wells you WATCH per player (store/wildWatch.ts): each one's id and when.
+  'onosendai:wildwatch:',
   // Settings > Protocol visualization > Chunk outlines and Chunk walls up close per player (store/hudSwitches.ts): on or off, on when unset.
   'onosendai:chunk-outlines:',
   'onosendai:chunk-walls:',

@@ -117,7 +117,7 @@ afterEach(() => {
 })
 
 describe('the CODEX', () => {
-  it('is an icon button on the title line, left of BADGES, CREW and ADVANCED (owner, 2026-12-19), not a worded tab, lit while shown, and opens on GROUND with its four sections as chips (SPRITES since 2026-12-19)', async () => {
+  it('is an icon button on the title line, left of BADGES, CREW and ADVANCED (owner, 2026-12-19), not a worded tab, lit while shown, and opens on GROUND with its five sections as chips (SPRITES since 2026-12-19, WELLS since 2026-12-26)', async () => {
     const m = await mount(createElement(InventorySheet))
     try {
       const worded = m.all().filter((h) => h.type === 'button' && has(h, 'terrain-sheet__tab')).map((h) => [h.props.children].flat().filter((c) => typeof c === 'string').join(''))
@@ -128,7 +128,7 @@ describe('the CODEX', () => {
       expect(icons.filter((h) => has(h, 'is-on')).map(textOf)).toEqual(['CODEX'])
       expect(icons[0]!.props['aria-selected']).toBe(true)
       const chips = m.all().filter((h) => h.type === 'button' && has(h, 'codex__section'))
-      expect(chips.map(textOf)).toEqual(['GROUND', 'SPRITES', 'STATS', 'LANDMARKS'])
+      expect(chips.map(textOf)).toEqual(['GROUND', 'SPRITES', 'WELLS', 'STATS', 'LANDMARKS'])
       // A lucide icon on each, no emoji anywhere.
       for (const c of chips) expect(c.children.some((k) => typeof k !== 'string' && k.type === 'svg')).toBe(true)
       expect(chips.filter((h) => has(h, 'is-on')).map(textOf)).toEqual(['GROUND'])

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { coordToXyz, xyzToCoord } from 'cyberspace-core'
-import { LANDFALL_STARS, LOOK_BYTES, PORT_STARS, REPICK_SHARE, axesRows, coordsToXyz, lookBytesOf, nearestRows, needsRepick, seenDirection, shiftOf, splitLine, splitStarField, starField, starLook } from '../stars'
+import { LANDFALL_MIN_SPREAD, LANDFALL_STARS, LOOK_BYTES, PORT_STARS, REPICK_SHARE, axesRows, coordsToXyz, lookBytesOf, nearestRows, needsRepick, seenDirection, shiftOf, splitLine, skySpread, splitStarField, starField, starLook } from '../stars'
 
 /** A seeded generator, so every run tests the same numbers. */
 function rng(seed: number): () => number {
@@ -241,6 +241,34 @@ describe('splitStarField', () => {
     const t = [xyz[row * 3] - above[0], xyz[row * 3 + 1] - above[1], xyz[row * 3 + 2] - above[2]], td = Math.hypot(t[0], t[1], t[2])
     expect(Math.hypot(f.places[0], f.places[1], f.places[2])).toBeLessThan(1e-6)
     for (let a = 0; a < 3; a++) expect(seen[a]).toBeCloseTo(t[a] / td, 4)
+  })
+
+  it('far from Earth, draws no landfalls and gives their slots to ports', () => {
+    // A thousand Earth radii off: every landfall within a pixel of the next.
+    const far: [number, number, number] = [C + 1000 * R, C, C]
+    const f = splitStarField(line, xyz, looks, heights, far)
+    expect(f.count).toBe(2000)
+    expect(Array.from(f.heights).every((h) => kindOf(h) === 1)).toBe(true)
+  })
+
+  it('draws landfalls from a few Earth radii in, and spread across the sky when close', () => {
+    for (const radii of [10, 3, 1.1]) {
+      const near: [number, number, number] = [C, C, C - radii * R]
+      const f = splitStarField(line, xyz, looks, heights, near)
+      expect(Array.from(f.heights).filter((h) => kindOf(h) === 0).length).toBe(500)
+    }
+    const close: [number, number, number] = [C, C, C - 1.1 * R]
+    const f = splitStarField(line, xyz, looks, heights, close)
+    const fallRows = Uint32Array.from(Array.from(f.heights).filter((h) => kindOf(h) === 0).map((h) => h - 1000))
+    // Over a third of a radian (about 20 degrees) from their middle: many separate points, not one clump.
+    expect(skySpread(xyz, fallRows, close)).toBeGreaterThan(0.35)
+  })
+
+  it('measures how far a group spreads over the sky', () => {
+    const pts = new Float64Array([100, 0, 0, 100, 1, 0, 100, -1, 0])
+    expect(skySpread(pts, Uint32Array.from([0, 1, 2]), [0, 0, 0])).toBeCloseTo(Math.atan(1 / 100), 4)
+    expect(skySpread(pts, Uint32Array.from([0]), [0, 0, 0])).toBe(0)
+    expect(LANDFALL_MIN_SPREAD).toBeGreaterThan(0.001)
   })
 
   it('gives fewer when the line holds fewer of a kind', () => {

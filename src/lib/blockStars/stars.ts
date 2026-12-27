@@ -7,8 +7,9 @@
  * The sky holds the nearest PORT_STARS ports and the nearest LANDFALL_STARS
  * landfalls, each by real distance, so above Earth its landfalls shine as the
  * ports do (owner: "landfalls would appear the same way in the sky if earth
- * is near you") while the ports still fill the rest of the sky; far from
- * Earth its landfalls are one bright point where Earth is. As you travel they
+ * is near you") while the ports still fill the rest of the sky. From far
+ * enough off that Earth's landfalls would all fall within a pixel or two
+ * they are not drawn and ports take their place. As you travel they
  * shift as the real stops would; you never reach them.
  *
  * The stops come from the line the app already holds and keeps on the device
@@ -239,10 +240,51 @@ export function splitLine(xyz: Float64Array, kinds: Uint8Array): SplitLine {
   return { portRows, portXyz, fallRows, fallXyz }
 }
 
-/** The star field round `at`: the `ports` nearest ports and the `landfalls` nearest landfalls, each by real distance, as one set nearest first. */
+/**
+ * The landfalls are drawn only while they spread over at least this much of
+ * the sky (radians from their middle to the farthest of them; a pixel of a
+ * phone's view is about 0.001): from farther off, Earth and all its
+ * landfalls are one point, and their slots go to ports.
+ */
+export const LANDFALL_MIN_SPREAD = 0.004
+
+/** How far the stars of a group spread over the sky as seen from `at`: the largest angle, in radians, between their mean direction and any one of them. */
+export function skySpread(xyz: Float64Array, rows: Uint32Array, at: readonly [number, number, number]): number {
+  const n = rows.length
+  if (n < 2) return 0
+  const dirs = new Float64Array(n * 3)
+  const mean = [0, 0, 0]
+  for (let i = 0; i < n; i++) {
+    const r = rows[i]
+    const x = xyz[r * 3] - at[0], y = xyz[r * 3 + 1] - at[1], z = xyz[r * 3 + 2] - at[2]
+    const m = Math.max(Math.abs(x), Math.abs(y), Math.abs(z))
+    if (!(m > 0)) continue
+    const d = Math.hypot(x / m, y / m, z / m)
+    dirs.set([x / m / d, y / m / d, z / m / d], i * 3)
+    mean[0] += x / m / d; mean[1] += y / m / d; mean[2] += z / m / d
+  }
+  const ml = Math.hypot(mean[0], mean[1], mean[2])
+  // Spread over more than half the sky: as wide as it gets.
+  if (!(ml > 1e-9)) return Math.PI
+  let widest = 0
+  for (let i = 0; i < n; i++) {
+    const c = (dirs[i * 3] * mean[0] + dirs[i * 3 + 1] * mean[1] + dirs[i * 3 + 2] * mean[2]) / ml
+    widest = Math.max(widest, Math.acos(Math.min(1, Math.max(-1, c))))
+  }
+  return widest
+}
+
+/**
+ * The star field round `at`: the `ports` nearest ports and the `landfalls`
+ * nearest landfalls, each by real distance, as one set nearest first. Where
+ * the landfalls would all fall within a pixel or two (LANDFALL_MIN_SPREAD),
+ * none is drawn and the nearest `ports + landfalls` ports are instead.
+ */
 export function splitStarField(line: SplitLine, xyz: Float64Array, lookBytes: Uint8Array, heights: Uint32Array, at: readonly [number, number, number], ports: number = PORT_STARS, landfalls: number = LANDFALL_STARS): StarField {
   const inLine = (g: Group, rows: Uint32Array): Group => ({ rows: g.rows.map((r) => rows[r]), d2: g.d2 })
-  return fieldOf(xyz, lookBytes, heights, at, [inLine(nearestRows(line.portXyz, at, ports), line.portRows), inLine(nearestRows(line.fallXyz, at, landfalls), line.fallRows)])
+  const falls = inLine(nearestRows(line.fallXyz, at, landfalls), line.fallRows)
+  if (falls.rows.length > 1 && skySpread(xyz, falls.rows, at) < LANDFALL_MIN_SPREAD) return fieldOf(xyz, lookBytes, heights, at, [inLine(nearestRows(line.portXyz, at, ports + landfalls), line.portRows)])
+  return fieldOf(xyz, lookBytes, heights, at, [inLine(nearestRows(line.portXyz, at, ports), line.portRows), falls])
 }
 
 /** Whether you have moved far enough from the last pick (made at `at`, its farthest star `far` away) to pick again. */

@@ -64,7 +64,7 @@ import { useWellPull } from '../store/wellPull'
 import { followWildHere, loadWildWatch, setWildWatch, useWildHere, useWildWatch } from '../store/wildWatch'
 import { WELLS_TICK_MS, WellDetails } from '../terrain/BagCodexWells'
 import { wildClock } from '../store/wildClock'
-import { isWildId, wildKeysOf, wildSizeWords } from '../lib/wildWells/watch'
+import { effectWords, isWildId, wildKeysOf, wildSizeWords } from '../lib/wildWells/watch'
 import type { WildWell } from '../lib/wildWells/wildWells'
 
 /** Keep the room you stand in read while the app is open. */
@@ -255,6 +255,14 @@ function PullMark({ w }: { w: Well }): JSX.Element {
   return <PullPlace pulls={useWellPull((s) => s.warned.has(wellKey(w)))} size={18} />
 }
 
+/**
+ * A placed well's EFFECT, how far its pull reaches (owner, 2026-12-27: "the distance where you start getting pulled toward
+ * it"): the same radius the pull uses (lib/wildWells/watch.ts effectWords), in its facts line, as a wild well's details say it.
+ */
+function PlacedEffect({ cores }: { cores: number }): JSX.Element {
+  return <span className="welllist__effect"><span className="codexwatch__label">Effect</span><span className="welllist__effect-value">{effectWords(cores).toUpperCase()}</span></span>
+}
+
 /** One of your wells: its cores, its strength (a choice of three), and PICK UP. */
 function OwnWell({ w, lookupId }: { w: Well; lookupId: string }): JSX.Element {
   const [refusal, setRefusal] = useState<string | null>(null)
@@ -262,6 +270,7 @@ function OwnWell({ w, lookupId }: { w: Well; lookupId: string }): JSX.Element {
     <span className="welllist__well">
       <PullMark w={w} />
       <span className="welllist__size">{w.cores === 1 ? '1 CORE' : `${w.cores} CORES`}</span>
+      <PlacedEffect cores={w.cores} />
       <span className="welllist__wellacts">
       <span className="welllist__strengths" role="radiogroup" aria-label="Strength">
         {(['0.5', '1', '2'] as const).map((s) => (
@@ -315,6 +324,7 @@ function WellRow({ o, me, lookupId }: { o: OwnerWells; me: string; lookupId: str
             <PullMark w={w} />
             <span className="welllist__size">{w.cores === 1 ? '1 CORE' : `${w.cores} CORES`}</span>
             <PullShown s={w.strength} />
+            <PlacedEffect cores={w.cores} />
           </span>
         )))}
       </span>
@@ -447,8 +457,11 @@ export function whole(el: HTMLUListElement | null, on: boolean): (() => void) | 
   return () => { ro?.disconnect(); mo?.disconnect(); el.style.paddingBottom = '' }
 }
 
-/** The details card's picture on a phone on its side, CSS px: smaller than a row's, so the card ends above the reticle. */
-const CARD_ART_PX = 46
+/**
+ * The details card's picture on a phone on its side, CSS px: smaller than a row's, so the card ends above the reticle, and
+ * as tall as the two facts beside it, so every fact fits the card's height with nothing empty under the picture.
+ */
+const CARD_ART_PX = 32
 /** A phone on its side (as the stylesheet's short landscape): no room under the list, so the details open beside it. */
 const SIDEWAYS = '(orientation: landscape) and (max-height: 520px)'
 function useSideways(): boolean {

@@ -16943,6 +16943,23 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 /* VIEW WELL on one line in its half of the row, as ROUTE was: the words a little closer, never wrapped. */
 .codexwatch__acts .spritecard__view { white-space: nowrap; gap: 5px; padding: 0 6px; letter-spacing: 0.1em; }
 .codexwatch__acts .spritecard__route.is-on { --fill: rgba(0, 229, 255, 0.18); --border-c: var(--accent); }
+/* A wild well's details (BagCodexWells.tsx WellDetails; owner, 2026-12-27: "We don't need all that empty space under
+   the well picture. use it."): its picture with its name and first facts beside it, the rest of its facts across the
+   whole width under them, then its buttons in one row under everything, as wide as each other; four (UNWATCH too) two
+   and two. Its labels one width, so the values start in one line. */
+.codexwatch__hit--well { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "art words" "more more" "acts acts"; column-gap: 12px; row-gap: 6px; align-items: start; }
+.codexwatch__hit--well > .chamfer { grid-area: art; }
+.codexwatch__hit--well > .codexwatch__words { grid-area: words; }
+.codexwatch__hit--well .codexwatch__facts { grid-template-columns: 58px minmax(0, 1fr); }
+.codexwatch__hit--well > .codexwatch__facts--more { grid-area: more; margin-top: 0; }
+.codexwatch__hit--well > .codexwatch__acts { grid-area: acts; display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 8px; margin: 0; }
+.codexwatch__hit--well > .codexwatch__acts:has(> :nth-child(4)) { grid-template-columns: 1fr 1fr; }
+.codexwatch__hit--well .codexwatch__acts .spritecard__view { padding: 0 5px; }
+/* A long value (a flat orbit's two radii) goes on under itself at its dot where the line is narrow, never cut off. */
+.codexwatch__value--wrap { white-space: normal; }
+.codexwatch__value--wrap > span { white-space: nowrap; }
+/* The way to it and to its HOME, SAVED's arrow (terrain/SavedChunks.tsx Arrow), before the distance. */
+.codexwatch__value .saved-arrow { color: #fff; margin-right: 5px; vertical-align: -1px; }
 /* PIN: the bag's PLACE look, its icon before its word, one width whatever it says. */
 .codex__pin { min-width: 96px; }
 /* MINING in the CODEX: the menu's tiles as they were, scrolling under the chips. */
@@ -21371,7 +21388,14 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .welllist__card .codexwatch__hit { cursor: default; align-items: flex-start; padding: 0; gap: 8px; }
 /* The panel's row names it: the card is the facts, and ROUTE and ORBIT beside them. */
 .welllist__card .codexwatch__name, .welllist__card .codexwatch__kind { display: none; }
-.welllist__card .codexwatch__words { display: grid; grid-template-columns: auto auto; align-items: start; gap: 0 8px; }
+/* Its facts beside the picture, the rest under it, its buttons a column at the right: the card no taller than its facts. */
+.welllist__card .codexwatch__hit--well { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "art words acts" "more more acts"; column-gap: 8px; row-gap: 2px; }
+.welllist__card .codexwatch__words { display: flex; }
+.welllist__card .codexwatch__hit--well > .codexwatch__acts { display: flex; flex-direction: column; gap: 6px; }
+/* Every fact in the card's height on a phone on its side, a line a little closer. */
+.welllist__card .codexwatch__facts { row-gap: 0; }
+.welllist__card .codexwatch__value { line-height: 14px; }
+.welllist__card .codexwatch__hit--well > .codexwatch__acts > * { flex: none; height: 30px; }
 .welllist__card .codexwatch__facts { margin-top: 0; column-gap: 8px; }
 .welllist__card .codexwatch__label { letter-spacing: 0.1em; }
 .welllist__card .codexwatch__acts { display: flex; flex-direction: column; gap: 6px; margin: 0; }
@@ -21430,6 +21454,10 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .welllist__size { flex: none; font-size: 10.5px; letter-spacing: 0.08em; color: #fff; white-space: nowrap; }
 .welllist__strength-shown { flex: none; font-size: 10.5px; letter-spacing: 0.08em; color: #fff; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .welllist__strength-shown::before { content: '\00b7'; margin-right: 8px; color: var(--dim); }
+/* A placed well's EFFECT, how far its pull reaches: the details' small label, then its value, after a dim dot. */
+.welllist__effect { flex: none; display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.welllist__effect::before { content: '\00b7'; margin-right: 2px; color: var(--dim); }
+.welllist__effect-value { font-size: 10.5px; letter-spacing: 0.08em; color: #fff; font-variant-numeric: tabular-nums; }
 /* Its actions: your well's strengths and PICK UP on a line of their own, at its two ends; a wild well's DETAILS and
    WATCH halves of a line, as a sprite card's. */
 .welllist__wellacts { flex: 1 0 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; }

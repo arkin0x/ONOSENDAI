@@ -190,6 +190,7 @@ function walk(gravity = false): void {
 import { wellField, wellHold, wellView, wellWalker, resetWellHold } from '../wellHold'
 import { sameRoom } from '../../lib/gravityWell/wellRules'
 import { noPull, tellPull, useWellPull } from '../wellPull'
+import { shipDrive } from '../../lib/ships/drive'
 import { NOW } from '../../lib/gravityWell/wellField'
 import inspector from 'node:inspector'
 import { afterFirst } from '../../test/leastOf'
@@ -387,6 +388,20 @@ describe('with gravity off, the wells that would pull you (owner, 2026-12-27: "i
     wellField.set([], clock, true)
     frames(800)
     expect(state()).toEqual([[], true])
+  })
+
+  it('seated in a ship, nothing: wells do not pull ships, and turning gravity on would not change that', () => {
+    world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
+    walk(false)
+    shipDrive.seated = true
+    try {
+      wellField.set([{ key: 'near', at: { ...start, y: start.y + 14n }, plane: plane(), cores: 1, strength: 1 }], clock, true)
+      frames(1000)
+      expect(state()).toEqual([[], true])
+    } finally { shipDrive.seated = false }
+    // Out of it, walking with gravity off: the outline again (lit long enough that nothing lingers into the next test).
+    frames(1000)
+    expect(state()).toEqual([['near'], false])
   })
 
   it('a well out of reach with gravity off lights nothing', () => {

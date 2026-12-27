@@ -16,6 +16,8 @@
 import type { Plane } from 'cyberspace-core'
 import type { Position } from '../space'
 import { formatDistance } from 'sno-core/scale'
+import { radiusOf } from '../gravityWell/wellRules'
+import { PLAIN_COUNT_MAX, roundedLog2 } from '../terrain/starredChunk'
 import { T0_MS, TIERS, stateAt, wellOf, wildKey, type WildWell } from './wildWells'
 
 /** The record's prefix; the pubkey follows (lib/kvStore.ts MOVED_PREFIXES). */
@@ -127,6 +129,27 @@ export function memberDistances(w: WildWell, at: Position, t: number): number[] 
   return w.pair ? [d0, Math.hypot(ox + p[3], oy + p[4], oz + p[5])] : [d0]
 }
 
+/** Where its nearer member's core centre is at time `t` (Unix ms), from the gibson `at`: a gibson (a single well: itself). */
+export function nearerMemberAt(w: WildWell, at: Position, t: number): Position {
+  const p = new Float64Array(6), v = new Float64Array(6)
+  stateAt(w, t, p, v)
+  const d = memberDistances(w, at, t)
+  const j = d.length > 1 && d[1] < d[0] ? 3 : 0
+  return { x: w.bx + BigInt(Math.floor(p[j])), y: w.by + BigInt(Math.floor(p[j + 1])), z: w.bz + BigInt(Math.floor(p[j + 2])) }
+}
+
+/**
+ * A distance in gibsons and in metres (owner, 2026-12-27: "we need gibsons as well as the metric for distance"): the
+ * gibsons in full up to 2^17 and as a power of 2 past it, as the app writes long counts (lib/terrain/starredChunk.ts
+ * countWords), the metres as every marker says a distance: "8,220 gibsons · 954 nm", "2^72 gibsons · 31800 AU".
+ */
+export function farBothWords(gibsons: number): string {
+  if (!Number.isFinite(gibsons)) return DISTANCE_NOT_KNOWN
+  const n = BigInt(Math.max(0, Math.round(gibsons)))
+  const g = n > PLAIN_COUNT_MAX ? `2^${roundedLog2(n)}` : n.toLocaleString('en-US')
+  return `${g} ${n === 1n ? 'gibson' : 'gibsons'} · ${farWords(gibsons)}`
+}
+
 /** Where member 0's core centre is at time `t` (Unix ms), gibsons from its region's base corner. */
 function centreAt(w: WildWell, t: number): [number, number, number] {
   const p = new Float64Array(6), v = new Float64Array(6)
@@ -174,6 +197,54 @@ export function wildCyclical(w: Pick<WildWell, 'P' | 'Pp'>): boolean {
 /** Where the well's HOME is, gibsons from its region's base: member 0 at time zero (wildWells.ts T0_MS), where each cycle begins. */
 export function wildHomeOffset(w: WildWell): [number, number, number] {
   return centreAt(w, T0_MS)
+}
+
+/** Where the well's HOME is, a gibson: what VIEW HOME looks at (owner, 2026-12-27: "we need a home button too"). */
+export function wildHomeAt(w: WildWell): Position {
+  return wildCentreAt(w, T0_MS)
+}
+
+/**
+ * The orbit a well of it travels, gibsons: the ellipse's long and short radii (a pair's two wells circle on it at half
+ * size, wildWells.ts stateAt).
+ */
+export function orbitRadii(w: Pick<WildWell, 'a' | 'b' | 'pair'>): [number, number] {
+  const k = w.pair ? 0.5 : 1
+  return [w.a * k, w.b * k]
+}
+
+/** Under this share of its long radius, an orbit is flat enough that its short radius is said too. */
+export const ORBIT_FLAT_UNDER = 0.9
+
+/**
+ * A well's orbit in gibsons and in metres (owner, 2026-12-27: "orbit radius in gibsons and metric"): its long radius,
+ * and its short one too when it is flat, the metres as every marker says a distance (sno-core formatDistance):
+ * "2,048 gibsons · 238 nm", "2,048 × 1,610 gibsons · 238 × 187 nm". Gibsons spelled out, as the rest of the HUD says
+ * them: a lone G beside a well reads as gravity.
+ */
+export function orbitWords(w: Pick<WildWell, 'a' | 'b' | 'pair'>): string {
+  const [a, b] = orbitRadii(w)
+  const g = (n: number): string => Math.round(n).toLocaleString('en-US')
+  const m = (n: number): string => formatDistance(BigInt(Math.max(1, Math.round(n))))
+  if (!(b < a * ORBIT_FLAT_UNDER)) return `${g(a)} gibsons · ${m(a)}`
+  const ma = m(a), mb = m(b)
+  const ua = ma.slice(ma.lastIndexOf(' ') + 1), ub = mb.slice(mb.lastIndexOf(' ') + 1)
+  const metres = ua === ub ? `${ma.slice(0, ma.lastIndexOf(' '))} × ${mb}` : `${ma} × ${mb}`
+  return `${g(a)} × ${g(b)} gibsons · ${metres}`
+}
+
+/** A count of gibsons as the details say one: "2,048 gibsons". */
+export function gibsonsWords(n: number): string {
+  const r = Math.max(0, Math.round(n))
+  return `${r.toLocaleString('en-US')} ${r === 1 ? 'gibson' : 'gibsons'}`
+}
+
+/**
+ * A well's EFFECT (owner, 2026-12-27: "the distance where you start getting pulled toward it"): its pull's reach, the
+ * very radius the pull itself uses (lib/gravityWell/wellRules.ts radiusOf, wellField.ts), placed or wild.
+ */
+export function effectWords(cores: number): string {
+  return gibsonsWords(radiusOf(cores))
 }
 
 /** How far the well's HOME is from the gibson `at`, gibsons. */

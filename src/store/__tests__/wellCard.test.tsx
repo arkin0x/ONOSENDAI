@@ -211,7 +211,7 @@ describe('the red triangle while a well pulls you (owner, 2026-12-20: "I want a 
   const one = (id: string, cores: number): Well => ({ owner: me, id, at: { ...AIM.at, x: AIM.at.x + BigInt(cores) }, plane: 0, cores, strength: '1', placed: 1, createdAt: 1, out: false })
   const wells = [one('a', 1), one('b', 2), one('c', 4)]
   const marks = (m: { all: () => Array<{ type: string; props: Record<string, unknown> }> }, cls: string): number => m.all().filter((h) => h.type === 'svg' && String(h.props.className).includes('pullmark') && String(h.props.className).includes(cls)).length
-  const pull = (by: Well[], warn = true): void => { const keys = new Set(by.map(wellKey)); useWellPull.setState({ wells: keys, warned: warn ? keys : new Set() }) }
+  const pull = (by: Well[], warn = true, on = true): void => { const keys = new Set(by.map(wellKey)); useWellPull.setState({ wells: keys, warned: warn ? keys : new Set(), on }) }
   const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 5))
   // Names and pictures are the profiles' own, and would ask a relay.
   const ask = useProfiles.getState().request
@@ -237,6 +237,19 @@ describe('the red triangle while a well pulls you (owner, 2026-12-20: "I want a 
     await m.unmount()
   })
 
+  it('each placed well says its EFFECT, how far its pull reaches, in its facts line: yours and another\'s alike', async () => {
+    const m = await mount(createElement(AuroraChip))
+    setStatusPanel('auroras', true); await settle()
+    // The pull's own radius (wellRules radiusOf: 32 gibsons a core), spelled out as the rest of the row is.
+    const effects = m.all().filter((h) => h.props.className === 'welllist__effect-value').map((h) => textOf(h))
+    expect(effects).toEqual(['32 GIBSONS', '64 GIBSONS', '128 GIBSONS'])
+    await m.unmount()
+    // Another's row (whose switch needs a page to mount) says it the same way, after its strength.
+    const src = readFileSync(new URL('../../hud/AuroraChip.tsx', import.meta.url), 'utf8')
+    expect(src).toMatch(/<span className="welllist__size">\{w\.cores === 1 \? '1 CORE' : `\$\{w\.cores\} CORES`\}<\/span>\s*<PlacedEffect cores=\{w\.cores\} \/>\s*<span className="welllist__wellacts">/)
+    expect(src).toMatch(/<PullShown s=\{w\.strength\} \/>\s*<PlacedEffect cores=\{w\.cores\} \/>/)
+  })
+
   it('in the open chip, beside each well that pulls you and no other, in a place every well keeps', async () => {
     const m = await mount(createElement(AuroraChip))
     setStatusPanel('auroras', true); await settle()
@@ -260,6 +273,12 @@ describe('the red triangle while a well pulls you (owner, 2026-12-20: "I want a 
       pull(wells.slice(0, n)); await settle()
       expect(plus()).toEqual({ text, hidden })
     }
+    // Gravity off (owner, 2026-12-27): the triangle is an outline for the wells that would pull you, and the number counts
+    // only wells that pull you, as it always has: none, so turning gravity off or on never changes it.
+    pull(wells, true, false); await settle()
+    expect([plus(), marks(m, 'statchip__pull')]).toEqual([{ text: '+1', hidden: true }, 1])
+    pull(wells, true, true); await settle()
+    expect(plus()).toEqual({ text: '+2', hidden: false })
     // One well set to 2X, or picked up: as it was it still pulls while it eases out, and is not counted a second time.
     const strong: Well = { ...wells[0], strength: '2' }
     useGravityWells.setState({ owners: [{ owner: me, wells: [strong, wells[1], wells[2]] }] })
@@ -279,7 +298,7 @@ describe('the red triangle while a well pulls you (owner, 2026-12-20: "I want a 
     expect(css).not.toContain('statchip__plus--under')
     const chip = readFileSync(new URL('../../hud/AuroraChip.tsx', import.meta.url), 'utf8')
     expect(chip.indexOf('className="statchip__plus"')).toBeGreaterThan(chip.indexOf('<CircleLetterG size={14}'))
-    expect(chip.indexOf('className="pullmark statchip__pull"')).toBeGreaterThan(chip.indexOf('className="statchip__plus"'))
+    expect(chip.indexOf('<PullTriangle on={pullOn} size={18} chip />')).toBeGreaterThan(chip.indexOf('className="statchip__plus"'))
     // Whether it fits the row is measured with the triangle's room in, so pulling never takes the chip off the row.
     expect(chip).toContain("el.classList.add('statchip-wrap--measure')")
     expect(chip).toContain('}, [shown, active.length, wellCount > 0 || pulled])')

@@ -9,7 +9,9 @@
  *   - for yours: each well's strength (0.5x, 1x, 2x) and PICK UP.
  * While a well pulls you, landed or not, a red triangle pulses slowly on the chip, and in the list beside each well that
  * does (owner, 2026-12-20 and 2026-12-27; store/wellPull.ts). The chip grows to hold it: the row's last chip, so nothing
- * else moves. In the list its place is kept, so nothing moves as it comes and goes.
+ * else moves. In the list its place is kept, so nothing moves as it comes and goes. With gravity off it shows too, as an
+ * outline, where a well would pull you if you turned it on (owner, 2026-12-27): the same place and size, so turning
+ * gravity on or off changes its look alone.
  *
  * The list (owner, 2026-12-27: "please improve"): each row its name line, then a line per well with its facts, then its
  * actions, every one a bordered chamfered button; on a phone on its side the actions end the facts' line. Every well's
@@ -62,7 +64,7 @@ import { useWellPull } from '../store/wellPull'
 import { followWildHere, loadWildWatch, setWildWatch, useWildHere, useWildWatch } from '../store/wildWatch'
 import { WELLS_TICK_MS, WellDetails } from '../terrain/BagCodexWells'
 import { wildClock } from '../store/wildClock'
-import { isWildId, wildKeysOf, wildSizeWords } from '../lib/wildWells/watch'
+import { effectWords, isWildId, wildKeysOf, wildSizeWords } from '../lib/wildWells/watch'
 import type { WildWell } from '../lib/wildWells/wildWells'
 
 /** Keep the room you stand in read while the app is open. */
@@ -227,11 +229,23 @@ function PullShown({ s }: { s: Strength | number }): JSX.Element {
   return <span className="welllist__strength-shown">{`${s}X`}</span>
 }
 
+/** No wells. */
+const NO_KEYS: ReadonlySet<string> = new Set()
+
+/** What the triangle says: a well pulls you (gravity on), or would if gravity were on (gravity off: an outline). */
+const pullSaid = (on: boolean): string => (on ? 'Pulling you' : 'Would pull you')
+
+/** The triangle, solid while wells pull you, an outline while they would with gravity on. */
+function PullTriangle({ on, size, chip = false }: { on: boolean; size: number; chip?: boolean }): JSX.Element {
+  return <TriangleAlert className={`pullmark${on ? '' : ' is-would'}${chip ? ' statchip__pull' : ''}`} size={size} strokeWidth={2} aria-hidden />
+}
+
 /** The place of the mark beside a well in the list, and the mark while it pulls you. The place is there always. */
 function PullPlace({ pulls, size }: { pulls: boolean; size: number }): JSX.Element {
+  const on = useWellPull((s) => s.on)
   return (
-    <span className="welllist__pull" role={pulls ? 'img' : undefined} aria-label={pulls ? 'Pulling you' : undefined} title={pulls ? 'Pulling you' : undefined}>
-      {pulls && <TriangleAlert className="pullmark" size={size} strokeWidth={2} aria-hidden />}
+    <span className="welllist__pull" role={pulls ? 'img' : undefined} aria-label={pulls ? pullSaid(on) : undefined} title={pulls ? pullSaid(on) : undefined}>
+      {pulls && <PullTriangle on={on} size={size} />}
     </span>
   )
 }
@@ -241,6 +255,14 @@ function PullMark({ w }: { w: Well }): JSX.Element {
   return <PullPlace pulls={useWellPull((s) => s.warned.has(wellKey(w)))} size={18} />
 }
 
+/**
+ * A placed well's EFFECT, how far its pull reaches (owner, 2026-12-27: "the distance where you start getting pulled toward
+ * it"): the same radius the pull uses (lib/wildWells/watch.ts effectWords), in its facts line, as a wild well's details say it.
+ */
+function PlacedEffect({ cores }: { cores: number }): JSX.Element {
+  return <span className="welllist__effect"><span className="codexwatch__label">Effect</span><span className="welllist__effect-value">{effectWords(cores).toUpperCase()}</span></span>
+}
+
 /** One of your wells: its cores, its strength (a choice of three), and PICK UP. */
 function OwnWell({ w, lookupId }: { w: Well; lookupId: string }): JSX.Element {
   const [refusal, setRefusal] = useState<string | null>(null)
@@ -248,6 +270,7 @@ function OwnWell({ w, lookupId }: { w: Well; lookupId: string }): JSX.Element {
     <span className="welllist__well">
       <PullMark w={w} />
       <span className="welllist__size">{w.cores === 1 ? '1 CORE' : `${w.cores} CORES`}</span>
+      <PlacedEffect cores={w.cores} />
       <span className="welllist__wellacts">
       <span className="welllist__strengths" role="radiogroup" aria-label="Strength">
         {(['0.5', '1', '2'] as const).map((s) => (
@@ -261,7 +284,7 @@ function OwnWell({ w, lookupId }: { w: Well; lookupId: string }): JSX.Element {
           >{strengthWord(s)}</button>
         ))}
       </span>
-      <button type="button" className="auroralist__choice welllist__pickup chamfered" onClick={() => void pickUpWell(lookupId, w.id)} aria-label="Pick it up" title="Pick up"><ArrowDownToLine size={13} strokeWidth={2.25} aria-hidden />PICK UP</button>
+      <button type="button" className="auroralist__choice welllist__pickup chamfered" onClick={() => void pickUpWell(lookupId, w.id)} aria-label="Pick it up" title="Pick up"><ArrowDownToLine size={13} strokeWidth={2.25} aria-hidden /><span className="welllist__pickup-word">PICK UP</span></button>
       </span>
       {refusal && <span className="auroralist__refusal" role="status">{refusal}</span>}
     </span>
@@ -301,6 +324,7 @@ function WellRow({ o, me, lookupId }: { o: OwnerWells; me: string; lookupId: str
             <PullMark w={w} />
             <span className="welllist__size">{w.cores === 1 ? '1 CORE' : `${w.cores} CORES`}</span>
             <PullShown s={w.strength} />
+            <PlacedEffect cores={w.cores} />
           </span>
         )))}
       </span>
@@ -411,12 +435,31 @@ function WildDetails({ id, card = false }: { id: string; card?: boolean }): JSX.
 
 /**
  * A list that snaps to its rows' starts (a phone on its side) ends with room enough under its last row for that row to
- * rise to the top, while the list scrolls at all: every stop is a row's start, never a row cut at the top. Kept up as
- * the list or its rows change; nothing under it while it does not scroll, or off.
+ * rise to the top, while the list scrolls at all: every stop is a row's start, never a row cut at the top. And while it
+ * scrolls, it is only as tall as the whole rows that fit in it, so no row is cut at its foot either (a shorter phone on
+ * its side, 812 by 375: one row whole, the next under the edge). Kept up as the list, its rows or the screen change;
+ * nothing cut and nothing under it while it does not scroll, or off.
  */
 export function whole(el: HTMLUListElement | null, on: boolean): (() => void) | undefined {
   if (!el || typeof el.getBoundingClientRect !== 'function') return
   const fit = (): void => {
+    // The list's height with nothing cut, CSS px: the cut taken off to read it and put back in the same moment, so
+    // nothing is drawn between and a cut that stays the same is no change at all.
+    const cut = el.style.maxHeight
+    if (cut) el.style.maxHeight = ''
+    const room = el.clientHeight
+    const rows = Array.from(el.children) as HTMLElement[]
+    // Where its rows start from: inside its border, as its height is read; scrolled or not.
+    const top = el.getBoundingClientRect().top + (el.clientTop || 0) - (el.scrollTop || 0)
+    let end = 0
+    if (on && el.scrollHeight - (parseFloat(el.style.paddingBottom) || 0) > room + 1) {
+      for (const r of rows) {
+        const bottom = r.getBoundingClientRect().bottom - top
+        if (bottom <= room + 1) end = Math.max(end, Math.min(bottom, room))
+      }
+    }
+    const limit = end > 0 ? `${Math.round(end)}px` : ''
+    if (limit) el.style.maxHeight = limit
     const last = el.lastElementChild as HTMLElement | null
     const pad = parseFloat(el.style.paddingBottom) || 0
     const content = el.scrollHeight - pad
@@ -430,11 +473,16 @@ export function whole(el: HTMLUListElement | null, on: boolean): (() => void) | 
   for (const c of el.children) ro?.observe(c)
   const mo = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => { for (const c of el.children) ro?.observe(c); fit() })
   mo?.observe(el, { childList: true })
-  return () => { ro?.disconnect(); mo?.disconnect(); el.style.paddingBottom = '' }
+  // The screen changed (turned, resized): worked out again.
+  if (typeof window !== 'undefined') window.addEventListener('resize', fit)
+  return () => { ro?.disconnect(); mo?.disconnect(); if (typeof window !== 'undefined') window.removeEventListener('resize', fit); el.style.paddingBottom = ''; el.style.maxHeight = '' }
 }
 
-/** The details card's picture on a phone on its side, CSS px: smaller than a row's, so the card ends above the reticle. */
-const CARD_ART_PX = 46
+/**
+ * The details card's picture on a phone on its side, CSS px: smaller than a row's, so the card ends above the reticle and
+ * leaves the width to the one table of facts beside it.
+ */
+const CARD_ART_PX = 32
 /** A phone on its side (as the stylesheet's short landscape): no room under the list, so the details open beside it. */
 const SIDEWAYS = '(orientation: landscape) and (max-height: 520px)'
 function useSideways(): boolean {
@@ -508,8 +556,11 @@ export function AuroraChip(): JSX.Element | null {
   // The wells that reach you now, by the walk itself: what the chip counts, and its warning while there is one.
   // A well just changed or picked up still pulls while it eases out: the triangle says so, the number counts only wells listed.
   // Landed or not, the triangle is on while any well pulls you (wellPull.ts), and the chip grows to hold it.
-  const pulls = useWellPull((s) => s.wells)
+  // With gravity off the triangle is an outline for the wells that would pull you, and the number counts as it did: only
+  // wells that pull you.
+  const pulls = useWellPull((s) => (s.on ? s.wells : NO_KEYS))
   const pulled = useWellPull((s) => s.warned.size > 0)
+  const pullOn = useWellPull((s) => s.on)
   const wild = useWildHere((s) => s.wells)
   const reaching = wellOwners.reduce((n, o) => n + o.wells.filter((w) => pulls.has(wellKey(w))).length, 0) + wild.filter((w) => wildKeysOf(w).some((k) => pulls.has(k))).length
   useEffect(() => followWildHere(), [])
@@ -588,7 +639,7 @@ export function AuroraChip(): JSX.Element | null {
         style={{ ['--aurora' as string]: tint }}
         onClick={() => setStatusPanel('auroras', !open)}
         aria-expanded={open}
-        aria-label={`${said[0].toUpperCase()}${said.slice(1)} in this room.${pulled ? ' You are being pulled.' : ''} Show ${things === 1 ? 'it' : 'them'}.`}
+        aria-label={`${said[0].toUpperCase()}${said.slice(1)} in this room.${pulled ? (pullOn ? ' You are being pulled.' : ' A well would pull you.') : ''} Show ${things === 1 ? 'it' : 'them'}.`}
         title={label}
       >
         {/* The Aurora's Sparkles, the well's circle-letter-g (owner, 2026-12-18), each while its kind is here. */}
@@ -596,7 +647,7 @@ export function AuroraChip(): JSX.Element | null {
         {wellCount > 0 && <span className={`aurora-mark well-mark${wellsOn > 0 ? '' : ' is-still'}`}><CircleLetterG size={14} strokeWidth={2.25} aria-hidden /></span>}
         {/* Its room is kept while there could be a number: one coming as you walk never moves the row. */}
         {things > 1 && <span className="statchip__plus" style={more > 0 ? undefined : { visibility: 'hidden' }}>+{Math.max(1, more)}</span>}
-        {(wellCount > 0 || pulled) && <span className={`statchip__pullslot${pulled ? ' is-on' : ''}`}>{pulled && <TriangleAlert className="pullmark statchip__pull" size={18} strokeWidth={2} aria-hidden />}</span>}
+        {(wellCount > 0 || pulled) && <span className={`statchip__pullslot${pulled ? ' is-on' : ''}`}>{pulled && <PullTriangle on={pullOn} size={18} chip />}</span>}
       </button>
       {open && (
         <div className="hyperbar presence is-open hudplate hudpanel chamfered auroralist">

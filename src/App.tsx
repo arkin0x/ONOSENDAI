@@ -227,6 +227,8 @@ export default function App(): JSX.Element {
   }, [])
   // ?traveller on a preview build: the view is taken to one passing (scene/sprites/seekTraveller.ts).
   useEffect(() => { startSeekTraveller() }, [])
+  // PREVIEW ONLY: the Mossweave test course laid where you stand, on a page opened with ?mosscourse=1 (lib/materials/mossCourse.ts). Nothing elsewhere.
+  useEffect(() => { void import('./lib/materials/mossCourse').then((m) => m.startMossCourse(), () => { /* no course this visit */ }) }, [])
   // onosendai.tech/G/<hex>: a cairn's glyphs, looked up in the View panel's
   // GLYPHS (store/useCairns.ts); the address goes back to the root.
   useEffect(() => { startGlyphRoute() }, [])

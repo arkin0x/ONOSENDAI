@@ -180,6 +180,12 @@ export function walkLookDirection(): { valid: boolean; forward: Vec; right: Vec 
   return { valid: walkFacing.valid, forward: { ...walkFacing.forward }, right: { ...walkFacing.right } }
 }
 
+/**
+ * The way the walk is pushed now, in cyberspace axes: what is held (or a tap's nudge), as this frame read it; all zeros
+ * with nothing held. Read by Mossweave's edges (store/mossCaught.ts): walked at more than along, an edge takes you over.
+ */
+export const fluidWish: Vec = zero()
+
 /** Fluid WALK's state, for tests and the DEV handle: read only. */
 export function fluidState(): Readonly<typeof st> {
   return st
@@ -330,6 +336,7 @@ export function tickFluid(now: number = walkNow()): boolean {
     st.v[g.axis] = 0
   }
   const wish = wishNow(now, gravity, g)
+  fluidWish.x = wish.x; fluidWish.y = wish.y; fluidWish.z = wish.z
   const level = gravity ? LEVEL[g.axis] : AXES
   // A crossing that pauses fluid (FLUID_PAUSE_AT) ends the frame's walking there: the next frame glides onto the anchor.
   // Over a Mossweave edge (rolledOver) down has turned: the rest of the frame's walking was asked of the old down, and is left.

@@ -5020,7 +5020,7 @@ select.avatars__input option:checked {
   .orbsquare.walklook { width: 88px; height: 88px; }
   .orbsquare.walklook .benchorb--inside { padding-bottom: 6px; }
 }
-/* In TERRAIN the ball's picture stands under what you hold (owner, 2026-12-27: "I like the position, but I don't like
+/* While TERRAIN is on, the ball's picture stands under what you hold (owner, 2026-12-27: "I like the position, but I don't like
    them being covered"; hud/WalkLookSphere.tsx): the button keeps its place over everything and takes the drag, drawing
    nothing; a copy of the ball in the same place, touching nothing, is drawn at the hand's layer (.terrain-compiler,
    .terrain-held: z-index 0, later in the page), so the Compiler, the Hammer or a block in hand shows over it. */
@@ -13510,7 +13510,7 @@ a.feed__act { text-decoration: none; }
     bottom: max(calc(50% + 18px), calc(var(--walkside-bottom) + var(--walkside-lift) + var(--air-raise, 0px)));
   }
 }
-/* In TERRAIN there, the right thumb's column (SMASH, SURVEY, PLACE: 44 + 44 + 54 tall with its two 4px gaps, from
+/* With TERRAIN on there, the right thumb's column (SMASH, SURVEY, PLACE: 44 + 44 + 54 tall with its two 4px gaps, from
    --tools-bottom) stands under the ball's side: the ball stands a gap over the column's top, never under SMASH (review of
    #1622: what you hold is drawn over the ball's picture, and SMASH over it too, so SMASH must not be where the ball's
    button takes the finger), and never past the top of the screen. */

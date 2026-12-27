@@ -33,7 +33,7 @@ import type { StarAnswer, StarAsk, StarLine, StarLineTaken, StarReady } from '..
 
 /** Above this zoom the stops themselves are in view (scene/StopField.tsx): no sky of them. */
 export const STARS_MAX_SCALE = 40
-/** The line is handed to the worker again once it has grown by this many stops. */
+/** Once loaded, the line is handed to the worker again when it has grown by this many stops (while loading: by a quarter). */
 export const LINE_REGROW = 5000
 /** How long the sky takes to come in the first time, ms. */
 const SHOW_MS = 1500
@@ -178,11 +178,18 @@ function StarSky({ axes }: { axes: ViewAxes }): JSX.Element {
       if (shownAt.current === null) shownAt.current = performance.now()
     }
     // The line, handed over once it is there and again once it has grown.
+    let sentReady = false
     const sendLine = (): void => {
       const index = getStopIndex()
       const n = index.size
-      if (n === 0 || n - lineCount.current < (lineCount.current === 0 ? 1 : LINE_REGROW)) return
+      // While the line loads, again only once it has grown by a quarter, so a first visit's load is a few handovers, not dozens.
+      const ready = useHyperspace.getState().sync.status === 'ready'
+      const had = lineCount.current
+      if (n === 0 || n <= had) return
+      if (had > 0 && !ready && n < had * 1.25) return
+      if (had > 0 && ready && sentReady && n - had < LINE_REGROW) return
       lineCount.current = n
+      sentReady = ready
       const coords = index.coords.slice(0, n * 32)
       const looks = new Uint8Array(n * LOOK_BYTES)
       const merkles = index.merkles

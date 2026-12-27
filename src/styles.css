@@ -6942,11 +6942,9 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .compassdock,
 .recentre,
 .viewmenu,
-.cursorreadout,
 .instruments .hudpanel { transition: var(--compass-ease); }
 .recentre,
-.viewmenu,
-.cursorreadout { --viewmenu-top: calc(12px + var(--compass-size) + 6px); }
+.viewmenu { --viewmenu-top: calc(12px + var(--compass-size) + 6px); }
 .instruments .hudpanel { --compass-reserve: calc(var(--compass-right) + var(--compass-size) + 8px); }
 /* A panel is new as it opens: it starts at the full compass's reserve, so it widens as the compass eases small. */
 @starting-style {
@@ -15390,7 +15388,6 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .compassdock,
 .viewmenu,
 .recentre,
-.cursorreadout,
 .touchhint,
 .spectate {
   translate: calc(-1 * var(--hud-shift-r)) 0;
@@ -15412,7 +15409,6 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   .compassdock,
   .viewmenu,
   .recentre,
-  .cursorreadout,
   .touchhint,
   .spectate,
   .chatdock__chip,
@@ -15421,7 +15417,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   transition: var(--hud-slide);
 }
 /* Sliding with a column, the compass's dock, RECENTER and the view menu still ease the compass's size (above). */
-:root[data-hud-slide] :is(.compassdock, .viewmenu, .recentre, .cursorreadout) { transition: var(--hud-slide), var(--compass-ease); }
+:root[data-hud-slide] :is(.compassdock, .viewmenu, .recentre) { transition: var(--hud-slide), var(--compass-ease); }
 /* These already ease something of their own; the slide joins it. */
 :root[data-hud-slide] .hamburger-menu { transition: background 0.2s ease, transform 0.2s ease, var(--hud-slide); }
 :root[data-hud-slide] :is(.touchpad, .walkside) { transition: bottom 160ms ease, var(--hud-slide); }
@@ -22405,50 +22401,48 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 /* Held, the lit button's dark words would sit on the dark held fill and vanish: they take the border's colour. */
 .touchops__hop.is-holding { color: var(--accent, #00e5ff); }
 .touchops__hop.is-holding.is-offload { color: var(--cloud, #ffd27d); }
-/* ---------- VIEW's cursor readout (hud/CursorReadout.tsx; owner, 2026-12-13 and 2026-12-27) ----------
- * DISTANCE, OPS, K and LCA while the cursor is off your avatar in VIEW: the HUD plate (.hudplate, the house chamfer),
- * white figures right-aligned in one column, small dim labels, LCA's axes in the compass's colours (scene/Compass3D
- * AXIS_COLOR). Under the compass and the room RECENTER takes, its right edge on the compass's, narrow (the widest
- * figure, 13 characters), so it stays out of the stack's way on the left, the reticle and every bottom row. A fixed
- * size, so nothing moves as the figures change; hidden in place, never unmounted. */
-.cursorreadout {
+/* ---------- VIEW's cursor readout, beside the cursor (hud/CursorReadout.tsx, hud/cursorTag.ts; owner, 2026-12-13 and 2026-12-27) ----------
+ * DISTANCE, OPS, K and LCA in the scene next to the cursor while it is off your avatar in VIEW: white words over the
+ * scene on a faint chamfered shade (no frame), small dim labels, LCA's axes in the compass's colours (scene/Compass3D
+ * AXIS_COLOR). scene/CursorTagAnchor.tsx moves and scales it each frame (transform only, from its top left corner), so
+ * it is never laid out again as it moves; hidden until it has a place. */
+.cursortag {
   position: fixed;
-  top: calc(var(--viewmenu-top) + var(--planechip-h) + 6px);
-  right: var(--compass-right);
-  z-index: 10;
+  left: 0;
+  top: 0;
+  /* Over the scene, under every HUD box (the menu columns are z-index 1): it is the scene's word, not a control. */
+  z-index: 0;
   box-sizing: border-box;
   pointer-events: none;
-  padding: 6px 9px 7px;
-  --chamfer: 7px;
+  transform-origin: 0 0;
+  visibility: hidden;
+  padding: 3px 7px 4px;
+  --chamfer: 5px;
+  background: rgba(0, 0, 0, 0.32);
+  color: #fff;
+  font-family: var(--mono);
   font-size: 11px;
-  line-height: 1.2;
-  letter-spacing: 0.04em;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  will-change: transform;
 }
-.cursorreadout.is-away { visibility: hidden; }
-.cursorreadout__grid {
-  display: grid;
-  grid-template-columns: 4ch 11.6ch;
-  column-gap: 1ch;
-  row-gap: 3px;
-  margin: 0;
-}
-.cursorreadout__cell { display: contents; }
-.cursorreadout dt { color: rgba(255, 255, 255, 0.6); font-size: 9px; letter-spacing: 0.14em; align-self: center; }
-.cursorreadout dd { grid-column: 2; margin: 0; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-/* DISTANCE across the plate: its label, then gibsons and the metric words under it. */
-.cursorreadout__cell--dist dt,
-.cursorreadout__cell--dist dd { grid-column: 1 / -1; }
-.cursorreadout__cell--dist dt { margin-bottom: -3px; }
-.cursorreadout__sub { color: rgba(255, 255, 255, 0.75); font-size: 10px; margin-bottom: 2px !important; }
-.cursorreadout__lca { display: flex; justify-content: flex-end; gap: 0.6ch; }
-.cursorreadout__axis { display: inline-flex; gap: 0.1ch; min-width: 3ch; justify-content: flex-end; }
-.cursorreadout__axisname { font-weight: 700; }
-.cursorreadout__axis--x .cursorreadout__axisname { color: #ff4444; }
-.cursorreadout__axis--y .cursorreadout__axisname { color: #44ff44; }
-.cursorreadout__axis--z .cursorreadout__axisname { color: #4488ff; }
-.cursorreadout__axis--x [data-v] { color: #ffb3b3; }
-.cursorreadout__axis--y [data-v] { color: #b3ffb3; }
-.cursorreadout__axis--z [data-v] { color: #b8d0ff; }
+.cursortag.is-placed { visibility: visible; }
+.cursortag__line { display: block; }
+.cursortag__k { color: rgba(255, 255, 255, 0.55); font-size: 9px; letter-spacing: 0.12em; margin-right: 0.5ch; }
+.cursortag__k + .cursortag__v + .cursortag__k { margin-left: 1.2ch; }
+.cursortag__sub { color: rgba(255, 255, 255, 0.7); margin-left: 1ch; }
+.cursortag__axis { margin-right: 0.9ch; }
+.cursortag__axis:last-child { margin-right: 0; }
+.cursortag__axisname { font-weight: 700; margin-right: 0.15ch; }
+.cursortag__axis--x .cursortag__axisname { color: #ff4444; }
+.cursortag__axis--y .cursortag__axisname { color: #44ff44; }
+.cursortag__axis--z .cursortag__axisname { color: #4488ff; }
+.cursortag__axis--x [data-v] { color: #ffb3b3; }
+.cursortag__axis--y [data-v] { color: #b3ffb3; }
+.cursortag__axis--z [data-v] { color: #b8d0ff; }
 /* SCAN, VIEW's visor (TouchControls toggleScanVisor; PROPOSAL-v2.md 2.2): over the row's right end, across from NUDGE,
    the same plate and height; lit purple while on, SCAN's own colour. */
 .scanvisor {

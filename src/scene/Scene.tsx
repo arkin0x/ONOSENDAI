@@ -132,6 +132,7 @@ import { TutorialBoxMark, TutorialTarget } from './TutorialTarget'
 import { TargetAvatars } from './TargetAvatars'
 import { PresenceAvatars } from './PresenceAvatars'
 import { PortalMirrors } from './PortalMirrors'
+import { CursorTagAnchor } from './CursorTagAnchor'
 import { WorldShards } from './WorldShards'
 import { TerrainLayer } from './TerrainLayer'
 import { ShipCockpitLayer } from './ShipCockpitLayer'
@@ -422,6 +423,8 @@ export function World(): JSX.Element {
         <ChatRoomBox axes={axes} />
         <SecretRegions axes={axes} />
         <Cursor axes={axes} />
+        {/* VIEW's cursor readout, words in the page moved beside the cursor each frame; draws nothing here (CursorTagAnchor). */}
+        <CursorTagAnchor axes={axes} />
         {/* VIEW's tap on a touch screen: the grid patch and the ghost cursor while a finger is down (ViewTapLayer). */}
         <ViewTapLayer />
       </MirrorOut>

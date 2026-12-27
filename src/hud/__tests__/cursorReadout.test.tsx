@@ -5,7 +5,8 @@
  * the rest).
  *
  * Up only in VIEW with the cursor off your avatar; its figures are estimateHopCost's for the two places (and its K the
- * place's terrainK, as POSITION and VIEW show it); hidden in place once the cursor is back on the avatar.
+ * place's terrainK, as POSITION and VIEW show it), in the plane the hop lands in; gone once the cursor is back on the
+ * avatar. Where it stands beside the cursor, and how big: cursorTag.test.ts.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -43,20 +44,19 @@ vi.mock('zustand', async (importOriginal) => {
 
 import { CursorReadout, cursorGibsons, gibsonWords, readoutFigures } from '../CursorReadout'
 import { gibsonsBetween } from '../../lib/portal'
-import { useCyberspace } from '../../store/useCyberspace'
+import { hopPlane, useCyberspace } from '../../store/useCyberspace'
 import { useScan } from '../../store/useScan'
 import { useHopHold } from '../../store/hopHold'
 import type { Position } from '../../lib/space'
 
 const cs = () => useCyberspace.getState()
 
-/** What the plate shows: whether it is up, and each figure by its data-v. */
-function plate(hidden = false): { up: boolean; v: Record<string, string> } {
-  const html = renderToString(createElement(CursorReadout, { hidden }))
-  const cls = html.match(/<div class="(cursorreadout[^"]*)"/)?.[1] ?? ''
+/** What the readout shows: whether it is up, and each figure by its data-v. */
+function plate(): { up: boolean; v: Record<string, string> } {
+  const html = renderToString(createElement(CursorReadout))
   const v: Record<string, string> = {}
   for (const m of html.matchAll(/data-v="(\w+)"[^>]*>([^<]*)</g)) v[m[1]] = m[2]
-  return { up: !cls.includes('is-away'), v }
+  return { up: /<div[^>]*class="cursortag[ "]/.test(html), v }
 }
 
 /** The avatar at `position` (the store's own head place), the cursor at `cursor`. */
@@ -78,15 +78,14 @@ describe('when it shows', () => {
     expect(plate().up).toBe(false)
   })
 
-  it('in VIEW with the cursor off the avatar, and hidden in place once it is back on it', () => {
+  it('in VIEW with the cursor off the avatar, and gone once it is back on it', () => {
     cs().viewHere()
     expect(cs().viewing()).toBe(true)
     const at = cs().position
     place(at, at)
     const home = plate()
     expect(home.up).toBe(false)
-    // Hidden, not gone: the plate keeps its slot and every figure's cell, empty.
-    expect(home.v.k).toBe('')
+    expect(home.v.k).toBeUndefined()
     place(at, { x: at.x + 3n, y: at.y + 2n, z: at.z })
     expect(plate().up).toBe(true)
     place(at, at)
@@ -95,7 +94,7 @@ describe('when it shows', () => {
 })
 
 describe('it steps aside', () => {
-  it('while SCAN is on, while HOP HERE is held (its own panel says what the hop costs) and under the view menu', () => {
+  it('while SCAN is on and while HOP HERE is held (its own panel says what the hop costs)', () => {
     cs().viewHere()
     const at = cs().position
     place(at, { ...at, z: at.z - 5n })
@@ -106,7 +105,6 @@ describe('it steps aside', () => {
     useHopHold.setState({ phase: 'holding' })
     expect(plate().up).toBe(false)
     useHopHold.setState({ phase: null })
-    expect(plate(true).up).toBe(false)
     expect(plate().up).toBe(true)
   })
 })
@@ -130,7 +128,27 @@ describe('its figures are estimateHopCost\'s', () => {
     expect(readoutFigures(from, to, 1).k).toBe(6)
   })
 
-  it('on the plate in VIEW, the figures for your avatar and the cursor', () => {
+  it('in a VIEW of the other plane, the figures of the plane the hop lands in, as HOP HERE prices it', () => {
+    cs().viewHere()
+    const own = cs().plane
+    const other = own === 0 ? 1 : 0
+    useCyberspace.setState({ anchorPlane: other })
+    expect(cs().viewing()).toBe(true)
+    expect(hopPlane(cs())).toBe(other)
+    place(from, to)
+    const e = estimateHopCost(from.x, from.y, from.z, to.x, to.y, to.z, other)
+    const { up, v } = plate()
+    expect(up).toBe(true)
+    // (4104, 0, 0): K 11 in dataspace, 6 in ideaspace.
+    expect(v.k).toBe(String(other === 0 ? 11 : 6))
+    expect(v.k).toBe(String(e.terrainK))
+    expect(v.ops).toBe(readoutFigures(from, to, other).ops)
+    expect([v.x, v.y, v.z]).toEqual([String(e.lcaX), String(e.lcaY), String(e.lcaZ)])
+    useCyberspace.setState({ anchorPlane: own })
+    expect(plate().v.k).toBe(String(own === 0 ? 11 : 6))
+  })
+
+  it('in VIEW, the figures for your avatar and the cursor', () => {
     cs().viewHere()
     const at = cs().position
     const cur = { x: at.x + 1000n, y: at.y - 37n, z: at.z + (1n << 30n) }
@@ -151,7 +169,7 @@ describe('its figures are estimateHopCost\'s', () => {
 })
 
 describe('the distance', () => {
-  it('is spelled out in gibsons, compact past a thousand, never wider than the plate', () => {
+  it('is spelled out in gibsons, compact past a thousand, never wider than 13 characters', () => {
     expect(gibsonWords(1n)).toBe('1 gibson')
     expect(gibsonWords(3n)).toBe('3 gibsons')
     expect(gibsonWords(999n)).toBe('999 gibsons')

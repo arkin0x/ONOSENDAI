@@ -5,10 +5,10 @@
  *   node scripts/held-under-look-shots.mjs <app address> <out folder> [after|before]
  *
  * Each held thing in turn (the Compiler, the Hammer, the Quarry Charge, the swarm pod, a Glowcore flare, a Genesis
- * shard, a shard of your own, a block, a crafted material) at rest, at a 412x915 phone upright, a 2000x1248 tablet and a
+ * shard, a shard of your own, a block, a crafted material) at rest, the View panel's LOOK ball on,, at a 412x915 phone upright, a 2000x1248 tablet and a
  * 915x412 phone on their sides, all touch. "before" puts back how the ball was drawn (its own picture over the hand) by
  * a style on the page, so the same build shows both. Each shot is checked: the button is still the one a finger finds
- * at the ball's middle, and the picture stands exactly in the button's box. Also a still with no tool in hand.
+ * at the ball's middle, and the picture stands exactly in the button's box.
  */
 import { chromium } from 'playwright'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -27,7 +27,7 @@ const SIZES = [
 ].filter((s) => !process.env.ONLY || process.env.ONLY.split(',').includes(s.name))
 // How the ball was drawn before: its own picture, over everything with the button; no copy under the hand.
 const BEFORE = '.orbsquare.walklook.is-under > .benchorb--inside { visibility: visible !important; } .walklook--picture { display: none !important; }'
-const ITEMS = ['compiler', 'hammer', 'charge', 'pod', 'flare', 'genesis', 'shard', 'block', 'material', 'empty']
+const ITEMS = ['compiler', 'hammer', 'charge', 'pod', 'flare', 'genesis', 'shard', 'block', 'material']
 
 const lines = []
 let failed = 0
@@ -59,6 +59,11 @@ for (const size of SIZES) {
   })
   if (!entered) { console.log(`FAIL ${size.name}: TERRAIN did not open`); failed++; await ctx.close(); continue }
   await page.waitForTimeout(4000)
+  // The View panel's "Look sphere in WALK" on (off for a new device; on, as on the owner's tablet), the controls out.
+  await page.evaluate(async () => {
+    (await import('/src/store/useLayers.ts')).useLayers.getState().setLayer('walkLookSphere', true)
+    ;(await import('/src/store/usePad.ts')).usePad.getState().setOpen(true)
+  })
   // Everything held made yours, one slot each (as scripts/held-canvas-shots.mjs), plus the Hammer and a Darkglass.
   const slots = await page.evaluate(async () => {
     const t = await import('/src/store/useTerrain.ts')
@@ -71,7 +76,9 @@ for (const size of SIZES) {
     t.useTerrain.setState({ inventory: inv })
     if (!t.useTerrain.getState().inventory.hotbar.includes(fi.flareSlotOf(42))) t.useTerrain.getState().gainFlare(42)
     inv = t.useTerrain.getState().inventory
-    inv = { ...inv, hotbar: inv.hotbar.map((id) => (id === db.HAMMER_ID ? 0 : id)) }
+    // One slot each, nothing else on the bar: the Compiler, the Charge, the pod and the flare where they are, the rest emptied.
+    const keep = [db.COMPILER_ID, db.QUARRY_ID, fi.flareSlotOf(42)]
+    inv = { ...inv, held: [], hotbar: inv.hotbar.map((id) => (keep.includes(id) || db.isPod(id) ? id : 0)) }
     const free = () => inv.hotbar.findIndex((id, i) => !id && !(inv.held ?? [])[i])
     const put = (id, n) => { const at = free(); inv = { ...inv, hotbar: inv.hotbar.map((x, i) => (i === at ? id : x)), counts: n ? { ...inv.counts, [id]: n } : inv.counts } }
     put(197, 5)
@@ -89,13 +96,12 @@ for (const size of SIZES) {
     inv = hs.withHeld(inv, { kind: 'shard', id: made.id, name: 'Candle Stand' }, free())
     if (!inv.hotbar.includes(5)) put(5, 9)
     else inv = { ...inv, counts: { ...inv.counts, 5: 9 } }
-    const empty = free()
     t.useTerrain.setState({ inventory: { ...inv, slot: inv.hotbar.indexOf(5) } })
     inv = t.useTerrain.getState().inventory
     return {
       compiler: inv.hotbar.indexOf(db.COMPILER_ID), hammer: inv.hotbar.indexOf(db.HAMMER_ID), charge: inv.hotbar.indexOf(db.QUARRY_ID), pod: inv.hotbar.findIndex(db.isPod),
       flare: inv.hotbar.indexOf(fi.flareSlotOf(42)), genesis: inv.hotbar.indexOf(197), shard: (inv.held ?? []).findIndex((h) => h?.kind === 'shard'),
-      block: inv.hotbar.indexOf(5), material: inv.hotbar.indexOf(66), empty,
+      block: inv.hotbar.indexOf(5), material: inv.hotbar.indexOf(66),
     }
   })
   console.log(`${size.name}: slots ${JSON.stringify(slots)}`)

@@ -21,6 +21,9 @@ const STOP = vi.hoisted(() => ({ after: null as number | null }))
 const CUT = vi.hoisted(() => ({ after: null as string | null }))
 /** Storage takes no blocks while on. */
 const NOWRITE = vi.hoisted(() => ({ on: false }))
+// Taking a placed block is the subject elsewhere (store/__tests__/hammerTake.test.ts): here every block is taken as
+// ground is, as before the Hammer (owner, 2026-12-26).
+vi.mock('../../lib/hammer/hammerRules', async (orig) => ({ ...(await orig<typeof import('../../lib/hammer/hammerRules')>()), takeRule: () => 'take' }))
 vi.mock('../../lib/terrain/terrainDb', async (real) => {
   const m = await real<typeof import('../../lib/terrain/terrainDb')>()
   return {

@@ -382,3 +382,29 @@ describe('folds by two devices (review of #972)', () => {
     expect(totalsOf(m)['3']).toBe(18)
   })
 })
+
+describe('the Hammer in the record', () => {
+  it('found here is a tool in the record, and the record gives it to another device', async () => {
+    const { HAMMER } = await import('../inventoryRecord')
+    const { HAMMER_ID, withHammer, ownsHammer } = await import('../terrain/terrainDb')
+    const before = emptyInventory()
+    const delta = deltaOf(before, withHammer(before))
+    expect(delta.tools).toContain(HAMMER)
+    const r = withDelta(emptyRecord(), A, delta, T0)
+    expect(r.tools[HAMMER]).toBe(T0)
+    const there = inventoryFrom(emptyInventory(), r)
+    expect(there.hammer).toBe('found')
+    expect(there.hotbar[0]).toBe(HAMMER_ID)
+    expect(ownsHammer(there)).toBe(true)
+  })
+
+  it('a record with the Compiler and the Hammer gives the Compiler alone, in the Hammer slot', async () => {
+    const { HAMMER } = await import('../inventoryRecord')
+    const { HAMMER_ID } = await import('../terrain/terrainDb')
+    const r: InventoryRecord = { devices: {}, tools: { [HAMMER]: T0, [COMPILER]: T0 + 5 } }
+    const there = inventoryFrom(emptyInventory(), r)
+    expect(there.compiler).toBe('made')
+    expect(there.hotbar).not.toContain(HAMMER_ID)
+    expect(there.hotbar[0]).toBe(COMPILER_ID)
+  })
+})

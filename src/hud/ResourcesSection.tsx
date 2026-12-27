@@ -35,9 +35,10 @@ import { useEffect, useMemo, useState } from 'react'
 import { Pickaxe } from 'lucide-react'
 import quarryIcon from '../assets/quarry-charge.png'
 import quarryPlusIcon from '../assets/quarry-charge-plus.png'
+import hammerIcon from '../assets/default-hammer-head.png'
 import { compilerArt } from '../terrain/salvageArt'
 import { blockName, isMade } from '../lib/terrain/blocks'
-import type { Inventory } from '../lib/terrain/terrainDb'
+import { ownsHammer, type Inventory } from '../lib/terrain/terrainDb'
 import { Swatch } from '../terrain/Swatch'
 import { useCyberspace } from '../store/useCyberspace'
 import { QUARRY_PLUS_NAME } from '../lib/blueprint/gameCard'
@@ -74,11 +75,14 @@ export interface Resource {
 export const blockNote = (name: string, n: number): string => `${name}: ${n}. Equip it in your BAG.`
 /** What a tile says of the Compiler. */
 export const COMPILER_NOTE = 'Compiler: hold SMASH in MAIN.'
+/** What a tile says of the Hammer. */
+export const HAMMER_NOTE = 'Hammer: hold SMASH in MAIN.'
 
 /** The tiles for an inventory, in TERRAIN's order: the Compiler, the Quarry Charges, Quarry Charge+, then the blocks held by DECK id (the bag's). */
 export function resourcesOf(inv: Inventory): Resource[] {
   const out: Resource[] = []
   if (inv.compiler) out.push({ key: 'compiler', id: null, name: 'Compiler', count: null, note: COMPILER_NOTE })
+  if (ownsHammer(inv)) out.push({ key: 'hammer', id: null, name: 'Hammer', count: null, note: HAMMER_NOTE })
   if (inv.charges !== undefined) {
     const n = inv.charges
     out.push({ key: 'quarry', id: null, name: 'Quarry Charges', count: n, note: n > 0 ? `Quarry Charges: ${n}. Equip them in your BAG.` : NO_CHARGES, out: n === 0 })
@@ -148,6 +152,8 @@ function ResourceTile({ r }: { r: Resource }): JSX.Element {
           ? <Swatch id={r.id} />
           : r.key === 'compiler'
             ? <img className="compiler-art" src={compilerArt(useTerrain.getState().inventory)} alt="" aria-hidden draggable={false} />
+            : r.key === 'hammer'
+            ? <img className="compiler-art" src={hammerIcon} alt="" aria-hidden draggable={false} />
             : <img className="items-res__charge" src={r.key === 'quarry-plus' ? quarryPlusIcon : quarryIcon} alt="" aria-hidden draggable={false} />}
       </Chamfer>
       {r.count !== null && <span className="items-res__count" aria-hidden="true">{r.count}</span>}

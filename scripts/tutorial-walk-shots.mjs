@@ -14,12 +14,15 @@
  * Nothing reaches a relay: every request but the dev server's is refused, every socket is answered here (EOSE, and a
  * refusal for anything sent), and LOCAL is set before the page loads.
  *
- *   node scripts/tutorial-walk-shots.mjs [url] [out dir] [prefix]     SIZE=phone|side|desktop  JUMP=1  FROM=<step id>  AWAY=1 (TV and the tour from the items step, and back)  TOUR=1 (only the tour's cards on a phone on its side)  MENU=1 (only the open menu under every step's card, on upright phones, or on their side with SIZE=side, and a phone turned with it open; ONLY=<step,step> just those steps, and the turns; AT=915x320,... just those sizes)
+ * The Hammer falls out of the third block mined (owner, 2026-12-26): shot as it tumbles out, lands, and once it is yours.
+ *
+ *   node scripts/tutorial-walk-shots.mjs [url] [out dir] [prefix]     SIZE=phone|tall|side|desktop (tall: 412x915)  JUMP=1  FROM=<step id>  AWAY=1 (TV and the tour from the items step, and back)  TOUR=1 (only the tour's cards on a phone on its side)  MENU=1 (only the open menu under every step's card, on upright phones, or on their side with SIZE=side, and a phone turned with it open; ONLY=<step,step> just those steps, and the turns; AT=915x320,... just those sizes)
  */
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
 
-const BASE = process.argv[2] ?? 'http://127.0.0.1:5461/'
+// COMPILER=0: the Compiler a dev server grants every identity turned off (lib/blueprint/devGrant.ts), as a new player has none.
+const BASE = (process.argv[2] ?? 'http://127.0.0.1:5461/') + (process.env.COMPILER === '0' ? '?compiler=0' : '')
 const OUT = process.argv[3] ?? '/tmp/tutorial-walk'
 const PREFIX = process.argv[4] ?? 'after'
 const JUMP = process.env.JUMP === '1'
@@ -27,6 +30,7 @@ mkdirSync(OUT, { recursive: true })
 
 const SIZES = {
   phone: { viewport: { width: 390, height: 844 }, touch: true },
+  tall: { viewport: { width: 412, height: 915 }, touch: true },
   side: { viewport: { width: 844, height: 390 }, touch: true },
   desktop: { viewport: { width: 1440, height: 900 }, touch: false },
 }
@@ -566,8 +570,13 @@ async function walk(name) {
       else { await page.keyboard.down('KeyG'); await sleep(2500); await shot('hold-survey'); await sleep(3500); await page.keyboard.up('KeyG') }
       await onward('survey')
     })
+    let hammerShot = false
     await part('mine', async () => {
       await arrive('mine')
+      // The moment the Hammer falls out, held as it happens (before a frame is drawn past it): 120 ms in.
+      const armHammer = () => run(page, `const d = (await m('/src/store/hammerFind.ts')).useHammerDrop
+        window.__hammerSeen = null
+        const off = d.subscribe((s) => { if (s.drop && !window.__hammerSeen) { window.__hammerSeen = s.drop.t; window.__hammerAt = s.drop.t + 120; off() } })`)
       if (finger) {
         await page.reload({ waitUntil: 'domcontentloaded' })
         await until(async () => (await tut(page).catch(() => ({}))).active, 90_000, 1000)
@@ -578,6 +587,7 @@ async function walk(name) {
         await sleep(3000)
         await shot('09-mine-reloaded')
       }
+      await armHammer()
       for (let i = 0; i < 20 && await step() === 'mine' && !(await tut(page)).done; i++) {
         await faceBlock(h, i % 6)
         await sleep(900)
@@ -587,6 +597,28 @@ async function walk(name) {
         else { await page.mouse.move(size.viewport.width / 2, size.viewport.height / 2); await page.mouse.down(); await sleep(60); await page.mouse.up() }
         await sleep(900)
       }
+      // The Hammer out of the third block: tumbling, landed, then yours (scene/HammerPickup.tsx). The page's clock is held
+      // at each moment as it falls out (window.__hammerAt, a dev build's), since a frame here takes far longer than it.
+      if (await until(() => run(page, `return !!window.__hammerSeen`), 10_000)) {
+        hammerShot = true
+        const far = []
+        // Turned to where it fell out (a tap after the third may have turned the view to another block).
+        await run(page, `const t = await m('/src/store/useTerrain.ts'), w = await m('/src/lib/walkLook.ts'), d = (await m('/src/store/hammerFind.ts')).useHammerDrop.getState().drop
+          const [x, y, z] = t.offsetOf(t.terrainSession, t.headNow())
+          if (d) w.faceWalkToward({ x: d.at[0] - x - 0.5, y: d.at[1] - y - 0.5, z: d.at[2] - z - 0.5 })`)
+        await sleep(2500); await shot('09-hammer-out'); far.push(await page.evaluate(() => window.__hammerFar ?? null))
+        await run(page, `window.__hammerAt = window.__hammerSeen + 250`); await sleep(2500); await shot('09-hammer-falling'); far.push(await page.evaluate(() => window.__hammerFar ?? null))
+        await run(page, `window.__hammerAt = window.__hammerSeen + 420`); await sleep(2500); await shot('09-hammer-tumble'); far.push(await page.evaluate(() => window.__hammerFar ?? null))
+        await run(page, `window.__hammerAt = window.__hammerSeen + 1300`); await sleep(2500); await shot('09-hammer-landed'); far.push(await page.evaluate(() => window.__hammerFar ?? null))
+        console.log(`${name}: the Hammer's distance from the eye at 120, 250, 420 and 1300 ms, in cells: ${far.map((d) => d == null ? '?' : d.toFixed(3)).join(', ')}`)
+        check(far.every((d) => d != null) && far[1] > far[0] - 0.01 && far[2] > far[0] - 0.01, 'the Hammer falls away from the eye, never toward it')
+        await run(page, `window.__hammerAt = null`)
+        check(await until(() => run(page, `return (await m('/src/store/useTerrain.ts')).useTerrain.getState().inventory.hammer === 'found'`), 20_000), 'the Hammer flies to you and is yours')
+        await sleep(1200); await shot('09-hammer-yours')
+        console.log(`${name}: the Hammer fell out after ${JSON.stringify(await blocks())}, the step ${await step()}`)
+      }
+      await run(page, `window.__hammerAt = null`)
+      check(hammerShot, 'the Hammer fell out of a block on the mine step')
       console.log(`${name}: ${JSON.stringify(await blocks())}`)
       await onward('mine')
     })

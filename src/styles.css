@@ -21427,7 +21427,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .welllist__card .codexwatch__hit--well > .codexwatch__acts { display: flex; flex-direction: column; gap: 6px; }
 /* Every fact in the card's height on a phone on its side, a line a little closer. */
 .welllist__card .codexwatch__facts { row-gap: 0; }
-.welllist__card .codexwatch__value, .welllist__card .codexwatch__hit--well .codexwatch__label { line-height: 14px; }
+/* Lines 12px tall, so all seven facts, and a giant's flat orbit on two lines, fit above the reticle. */
+.welllist__card .codexwatch__value, .welllist__card .codexwatch__hit--well .codexwatch__label { line-height: 12px; }
 /* Its picture small, the row's UNWATCH says it is watched: no pin over the ball. */
 .welllist__card .codex-frame__pin { display: none; }
 .welllist__card .codexwatch__hit--well > .codexwatch__acts > * { flex: none; height: 30px; }
@@ -21435,6 +21436,20 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .welllist__card .codexwatch__label { letter-spacing: 0.1em; }
 .welllist__card .codexwatch__acts { display: flex; flex-direction: column; gap: 6px; margin: 0; }
 .welllist__card .spritecard__view { min-width: 0; padding-left: 8px; padding-right: 8px; }
+@media (orientation: landscape) and (max-height: 400px) {
+  /* The details card on a shorter phone on its side (844 by 390, 812 by 375): every fact and button whole above the
+     reticle, a flat orbit's gibsons and metres on one line. Its picture gives its width to the facts (the row beside it
+     is the well's), the values set a little closer, and the buttons a little shorter. */
+  /* Room for a giant's flat orbit wrapped onto a second line: the card may end 20px over the reticle's middle, still
+     clear of its 20px ring. */
+  .welllist__card { max-height: calc(50dvh - 20px - max(12px, env(safe-area-inset-top, 0px)) - var(--statusrow-h, var(--row-h, 44px)) - 6px); }
+  .welllist__card .codexwatch__hit--well { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "more acts"; }
+  .welllist__card .codexwatch__hit--well .codexwatch__facts { grid-template-columns: 50px minmax(0, 1fr); column-gap: 6px; }
+  .welllist__card .codexwatch__hit--well > .chamfer { display: none; }
+  .welllist__card .codexwatch__value { font-size: 10.5px; letter-spacing: 0; }
+  .welllist__card .codexwatch__hit--well > .codexwatch__acts { gap: 3px; }
+  .welllist__card .codexwatch__hit--well > .codexwatch__acts > * { height: 26px; }
+}
 .auroralist__refusal, .aurorapick__refusal { flex: 1 0 100%; font-size: 10.5px; color: #ffb547; }
 .aurorapick { display: flex; flex-direction: column; gap: 10px; padding: 8px 10px 10px; }
 /* The sky as it will look: the colour as drawn at its brightest, to black at the horizon. */

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { coordToXyz, xyzToCoord } from 'cyberspace-core'
-import { LANDFALL_MIN_SPREAD, LANDFALL_STARS, LOOK_BYTES, PORT_STARS, HANDOVER_ROWS, HEAD_BYTES, splitCoords, splitCount, LANDFALL_DENSITY, LineCopy, keepRank, REPICK_SHARE, SHIFT_LIMIT, STAR_HUES, STAR_POINT_MAX, STAR_SIZE_MAX, STAR_SIZE_MIN, STAR_WHITE_SHARE, axesRows, safeShift, saneField, starVertex, twinkleTime, wantsPick, coordsToXyz, lookBytesOf, nearestRows, needsRepick, seenDirection, shiftOf, splitLine, skySpread, splitStarField, starField, starLook } from '../stars'
+import { LANDFALL_MIN_SPREAD, LANDFALL_STARS, LOOK_BYTES, PORT_STARS, HANDOVER_ROWS, HEAD_BYTES, splitCoords, splitCount, LANDFALL_DENSITY, LineCopy, keepRank, thinLandfalls, REPICK_SHARE, SHIFT_LIMIT, STAR_HUES, STAR_POINT_MAX, STAR_SIZE_MAX, STAR_SIZE_MIN, STAR_WHITE_SHARE, axesRows, safeShift, saneField, starVertex, twinkleTime, wantsPick, coordsToXyz, lookBytesOf, nearestRows, needsRepick, seenDirection, shiftOf, splitLine, skySpread, splitStarField, starField, starLook } from '../stars'
 
 /** A seeded generator, so every run tests the same numbers. */
 function rng(seed: number): () => number {
@@ -319,6 +319,24 @@ describe('splitStarField', () => {
     }
   })
 
+  it('keeps the same blocks whatever order the nearest come in: chosen by height, not by place in the list', () => {
+    // A patch of landfalls a few radii off, thick enough to be thinned.
+    const rr = rng(8)
+    const m = 400
+    const px = new Float64Array(m * 3)
+    for (let i = 0; i < m; i++) px.set([1e6 + rr() * 2e5, rr() * 2e5, rr() * 2e5], i * 3)
+    const hs = Uint32Array.from({ length: m }, (_, i) => 50000 + i * 7)
+    const at: [number, number, number] = [0, 0, 0]
+    const rows = Uint32Array.from({ length: m }, (_, i) => i)
+    const d2 = Float64Array.from(rows, (r) => px[r * 3] ** 2 + px[r * 3 + 1] ** 2 + px[r * 3 + 2] ** 2)
+    const a = thinLandfalls({ rows, d2 }, px, hs, at)
+    expect(a.rows.length).toBeGreaterThan(0); expect(a.rows.length).toBeLessThan(m)
+    const order = Array.from(rows).sort(() => rr() - 0.5)
+    const b = thinLandfalls({ rows: Uint32Array.from(order), d2: Float64Array.from(order, (r) => d2[r]) }, px, hs, at)
+    const heightsOf = (g: { rows: Uint32Array }): number[] => Array.from(g.rows, (r) => hs[r]).sort((x, y) => x - y)
+    expect(heightsOf(b)).toEqual(heightsOf(a))
+  })
+
   it('keeps the same blocks when it thins them: a stable share by height', () => {
     expect(keepRank(12345)).toBe(keepRank(12345))
     const r = Array.from({ length: 10000 }, (_, i) => keepRank(800000 + i))
@@ -435,7 +453,7 @@ describe('the handover a slice at a time', () => {
     expect(Array.from(c.heights)).toEqual(Array.from(src.heights))
     expect(Array.from(c.kinds)).toEqual(Array.from(src.kinds))
     // A slice is small enough to stay well inside a frame on a phone.
-    expect(HANDOVER_ROWS).toBeLessThanOrEqual(50000)
+    expect(HANDOVER_ROWS).toBeLessThanOrEqual(25000)
   })
 
   it('copies only the rows there were when it began, even if the line grows', () => {

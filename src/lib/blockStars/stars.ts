@@ -221,7 +221,7 @@ export interface StarField {
 }
 
 /** One group of stars as picked: its rows in the line and their squared distances, nearest first. */
-interface Group { rows: Uint32Array; d2: Float64Array }
+export interface Group { rows: Uint32Array; d2: Float64Array }
 
 /** Where a group's rows point: the places, look bytes and heights of one set of stops. */
 interface Columns { xyz: Float64Array; looks: Uint8Array; heights: Uint32Array }
@@ -380,7 +380,7 @@ export function keepRank(height: number): number {
  * None when even one would be too many there (then their slots go to ports),
  * or when they all sit within LANDFALL_MIN_SPREAD. A lone landfall is kept.
  */
-function thinLandfalls(g: Group, xyz: Float64Array, heights: Uint32Array, at: readonly [number, number, number]): Group {
+export function thinLandfalls(g: Group, xyz: Float64Array, heights: Uint32Array, at: readonly [number, number, number]): Group {
   const n = g.rows.length
   if (n <= 1) return g
   const spread = skySpread(xyz, g.rows, at)
@@ -541,8 +541,8 @@ export function wantsPick(s: PickState, reach: number, now: readonly [number, nu
 /** What the page's side keeps of the app's stop line, only what is handed over. */
 export interface LineSource { coords: Uint8Array; merkles: Uint8Array; heights: Uint32Array; kinds: Uint8Array }
 
-/** Stops copied per slice of the handover: about a millisecond and a half on a phone. */
-export const HANDOVER_ROWS = 40000
+/** Stops copied per slice of the handover: about a millisecond on a computer, a few on a phone. */
+export const HANDOVER_ROWS = 25000
 
 /**
  * The line copied for the worker a slice at a time, so a load or an update of
@@ -574,8 +574,12 @@ export class LineCopy {
 
   step(rows: number = HANDOVER_ROWS): boolean {
     const from = this.row, to = Math.min(this.count, from + Math.max(1, rows))
+    // A plain byte loop: no view or call per row, so a slice stays well inside a frame.
     const sc = this.src.coords, dc = this.coords
-    for (let r = from; r < to; r++) dc.set(sc.subarray(r * COORD_BYTES, r * COORD_BYTES + HEAD_BYTES), r * HEAD_BYTES)
+    for (let r = from; r < to; r++) {
+      const si = r * COORD_BYTES, di = r * HEAD_BYTES
+      for (let j = 0; j < HEAD_BYTES; j++) dc[di + j] = sc[si + j]
+    }
     this.heights.set(this.src.heights.subarray(from, to), from)
     this.kinds.set(this.src.kinds.subarray(from, to), from)
     const merkles = this.src.merkles

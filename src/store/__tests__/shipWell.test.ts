@@ -534,3 +534,49 @@ describe('getting out of a ship inside a gravity well\'s field: gravity comes ba
     expect(useWalk.getState().gravity).toBe(false)
   })
 })
+
+describe('gravity on as you sit down beside a well: on foot again, you fall', () => {
+  /** In WALK under gravity, in TERRAIN, `place` set up first, then seated in the Sailfin. */
+  async function seatedUnderGravity(place: () => void): Promise<void> {
+    const inv = withShip({ ...emptyInventory(), counts: { 5: 4 }, hotbar: [0, 5, 0, 0, 0, 0, 0, 0, 0] }, SAILFIN, 'granted')
+    useTerrain.setState({ active: true, sheet: false, inventory: { ...inv, slot: 0 } })
+    place()
+    walk(true)
+    await wallsBuilt()
+    frames(1500)
+    expect(enterShip(SAILFIN)).toBe(true)
+    expect(useWalk.getState().gravity).toBe(false)
+  }
+  const breath = async (): Promise<void> => { await Promise.resolve(); await Promise.resolve() }
+  const moved = (a: V3, b: V3): number => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])
+
+  it('held by the well when you sat, out in its field: gravity is on and the well has you again', async () => {
+    await seatedUnderGravity(() => well([0, -12, 0], 2))
+    setThrottle(1)
+    frames(600)
+    allStop()
+    frames(1500)
+    exitShip()
+    await breath()
+    expect(useWalk.getState().gravity).toBe(true)
+    const p0 = where()
+    frames(1500)
+    expect(wellHold.active).toBe(true)
+    expect(moved(p0, where())).toBeGreaterThan(1)
+  })
+
+  it('flown out of its field over a floor far below: gravity is on and you fall to it', async () => {
+    await seatedUnderGravity(() => { well([0, -12, 0], 1); const plane = useCyberspace.getState().plane as WorldItem['plane']; const items: WorldItem[] = [{ key: 'floor', type: 'shard', at: { x: start.x, y: start.y - 120n, z: start.z }, plane, height: 84, mine: false, shard: box([-400, -1, -400], [400, 0, 400]) }]; useShards.setState({ worldItems: () => items }) })
+    setThrottle(2)
+    for (let t = 0; t < 30000 && rel(start)[2] > -80; t += 16) frame(16)
+    allStop()
+    frames(1500)
+    exitShip()
+    await breath()
+    await wallsBuilt()
+    expect(useWalk.getState().gravity).toBe(true)
+    const p0 = where()
+    frames(2000)
+    expect(where()[1]).toBeLessThan(p0[1] - 5)
+  })
+})

@@ -10,6 +10,10 @@
  * While a well pulls you a red triangle pulses slowly on the chip, and in the list beside each well that does (owner,
  * 2026-12-20; store/wellPull.ts). Its place is kept, so nothing moves as it comes and goes.
  *
+ * Wild wells show on the chip too, while one's pull reaches you (owner, 2026-12-26; store/wildWatch.ts useWildHere):
+ * counted with the wells, a row each after them, read only (nobody owns one and nothing changes one: owner, "obviously
+ * you can't change the options nor pick up wild wells"), with WATCH, which puts it in the CODEX (lib/wildWells/watch.ts).
+ *
  * The chip: a lucide Sparkles in the colour of the Aurora you see (and lucide's circle-letter-g beside it while a well is
  * here, hud/ui/CircleLetterG.tsx), glowing slowly (still under reduced motion), +N
  * for the others standing. Drawn only while at least one is standing that you have not muted, and only where it fits
@@ -27,7 +31,7 @@
  */
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDownToLine, Ban, Check, EyeOff, Palette, Sparkles, TriangleAlert, Undo2 } from 'lucide-react'
+import { ArrowDownToLine, Ban, Binoculars, Check, EyeOff, Palette, Sparkles, TriangleAlert, Undo2 } from 'lucide-react'
 import { CircleLetterG } from './ui/CircleLetterG'
 import { flareChipFits } from './InstrumentStack'
 import { setStatusPanel, useStatusPanelOpen } from './statusPanels'
@@ -50,6 +54,9 @@ import {
 } from '../store/useGravityWells'
 import { wellKey, type Strength, type Well } from '../lib/gravityWell/wellRules'
 import { useWellPull } from '../store/wellPull'
+import { followWildHere, loadWildWatch, setWildWatch, useWildHere, useWildWatch } from '../store/wildWatch'
+import { isWildId, wildKeysOf, wildSizeWords } from '../lib/wildWells/watch'
+import type { WildWell } from '../lib/wildWells/wildWells'
 
 /** Keep the room you stand in read while the app is open. */
 export function useAurorasLoop(): void {
@@ -319,6 +326,47 @@ function MutedWellRow({ owner, lookupId }: { owner: string; lookupId: string }):
   )
 }
 
+/**
+ * A wild well whose pull reaches you: what it is, read only, and WATCH (store/wildWatch.ts). Nobody owns it, so no
+ * face, no switch, no mute, no strength and no pick up.
+ */
+function WildWellRow({ w }: { w: WildWell }): JSX.Element {
+  const keys = wildKeysOf(w)
+  // One word for both members, so the store is asked for a string, never a new array.
+  const pulling = useWellPull((s) => keys.map((k) => (s.warned.has(k) ? '1' : '0')).join(''))
+  const pulls = [...pulling].map((c) => c === '1')
+  const me = useCyberspace((s) => s.identity.pubkey)
+  const watched = useWildWatch((s) => s.owner === me && s.record.watched[w.id] !== undefined)
+  const can = isWildId(w.id)
+  const cores = w.core === 1 ? '1 CORE' : `${w.core} CORES`
+  return (
+    <li className="presence__row auroralist__row welllist__row welllist__row--wild">
+      <span className="welllist__wild-mark" aria-hidden><CircleLetterG size={20} strokeWidth={2} /></span>
+      <span className="presence__name auroralist__name">{`${wildSizeWords(w).toUpperCase()} WILD WELL`}</span>
+      <span className="auroralist__acts">
+        <button
+          type="button"
+          className={`auroralist__act auroralist__act--word${watched ? ' is-on' : ''}`}
+          aria-pressed={watched}
+          disabled={!can}
+          onClick={() => void setWildWatch(w.id, !watched)}
+        ><Binoculars size={13} strokeWidth={2.25} aria-hidden />{watched ? 'UNWATCH' : 'WATCH'}</button>
+      </span>
+      <span className="welllist__wells">
+        {keys.map((k, i) => (
+          <span key={k} className="welllist__well">
+            <span className="welllist__pull" role={pulls[i] ? 'img' : undefined} aria-label={pulls[i] ? 'Pulling you' : undefined} title={pulls[i] ? 'Pulling you' : undefined}>
+              {pulls[i] && <TriangleAlert className="pullmark" size={18} strokeWidth={2} aria-hidden />}
+            </span>
+            <span className="welllist__size">{cores}</span>
+            <span className="welllist__strength-shown">{`${w.strength}X`}</span>
+          </span>
+        ))}
+      </span>
+    </li>
+  )
+}
+
 /** An Aurora of this room you muted: left out of the read before it counts (§8.8.8), so only its owner and UNMUTE. */
 function MutedRow({ owner, lookupId }: { owner: string; lookupId: string }): JSX.Element {
   const profile = useProfile(owner)
@@ -363,7 +411,10 @@ export function AuroraChip(): JSX.Element | null {
   // On a core you have arrived: the well still counts, and the triangle is out (wellPull.ts).
   const pulls = useWellPull((s) => s.wells)
   const pulled = useWellPull((s) => s.warned.size > 0)
-  const reaching = wellOwners.reduce((n, o) => n + o.wells.filter((w) => pulls.has(wellKey(w))).length, 0)
+  const wild = useWildHere((s) => s.wells)
+  const reaching = wellOwners.reduce((n, o) => n + o.wells.filter((w) => pulls.has(wellKey(w))).length, 0) + wild.filter((w) => wildKeysOf(w).some((k) => pulls.has(k))).length
+  useEffect(() => followWildHere(), [])
+  useEffect(() => { loadWildWatch() }, [me])
   const open = useStatusPanelOpen('auroras')
   const [picking, setPicking] = useState(false)
   const wrap = useRef<HTMLDivElement>(null)
@@ -377,8 +428,9 @@ export function AuroraChip(): JSX.Element | null {
   })
   // Gravity wells: owners with wells standing here (muted ones are left out of the read), yours first.
   const wellsListed = [...wellOwners].sort((a, b) => (a.owner === me ? -1 : b.owner === me ? 1 : (a.wells[0]?.placed ?? 0) - (b.wells[0]?.placed ?? 0)))
-  const wellsOn = wellsActive({ owners: wellOwners, off: wellsOff })
-  const wellCount = wellOwners.reduce((n, o) => n + o.wells.length, 0)
+  // A wild well is never set aside: each one here glows.
+  const wellsOn = wellsActive({ owners: wellOwners, off: wellsOff }) + wild.length
+  const wellCount = wellOwners.reduce((n, o) => n + o.wells.length, 0) + wild.length
   const wellsMutedHere = [...(muted.wells ?? [])].flatMap((k) => {
     const [owner, lookup] = k.split(':')
     return lookup === wellRoom && !muted.pubkeys.has(owner) && !wellOwners.some((o) => o.owner === owner) ? [owner] : []
@@ -448,6 +500,7 @@ export function AuroraChip(): JSX.Element | null {
               {mutedHere.filter((o) => !standing.some((a) => a.owner === o)).map((o) => <MutedRow key={o} owner={o} lookupId={lookupId} />)}
               {wellsListed.map((o) => <WellRow key={`well:${o.owner}`} o={o} me={me} lookupId={wellRoom} />)}
               {wellsMutedHere.map((o) => <MutedWellRow key={`well-muted:${o}`} owner={o} lookupId={wellRoom} />)}
+              {wild.map((w) => <WildWellRow key={`wild:${w.id}`} w={w} />)}
             </ul>
           )}
         </div>

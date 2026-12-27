@@ -14,6 +14,7 @@ import { PLANT_ASIDE, PLANT_MARGIN, lookAround, nearestMember, resetWildWellsFor
 import { SAILFIN } from '../../lib/ships/shipDef'
 import { setWildClockForTest } from '../wildClock'
 import { wellField } from '../wellHold'
+import { useTutorial } from '../useTutorial'
 
 /** A page at `host` with `search`, its own storage and cookies (kept across "reloads" until cleared). */
 function page(host: string, search: string, store: Map<string, string>, jar: Set<string>): void {
@@ -208,9 +209,36 @@ describe('the planted well', () => {
     walkFacing.forward = { x: 1, y: 0, z: 0 }
     walkFacing.right = { x: 0, y: 0, z: 1 }
     walkFacing.valid = true
-    // No try at all: nothing found, so nothing planted, and the wells as they were.
+    // One try only, where that first spot leaves a pair's other member inside its pull: nothing planted, and the wells
+    // as they were. (With every try the same spot gets one, pushed further out; so the first try was short.)
     const none: WildWell[] = []
-    expect(withPlanted(none, HERE, 0, 0)).toBe(none)
+    let shortFirst = 0
+    for (let i = 0; i < 200_000 && shortFirst < 2; i++) {
+      const pair = wellOf(0, (3_000_000n + BigInt(i)) << 12n, 77n << 12n, (4_000_000n + BigInt(i % 23)) << 12n, 0)
+      if (!pair?.pair) continue
+      const p = new Float64Array(6), v = new Float64Array(6)
+      stateAt(pair, T, p, v)
+      const at = { x: pair.bx + BigInt(Math.round(p[0])), y: pair.by + BigInt(Math.round(p[1])), z: pair.bz + BigInt(Math.round(p[2])) }
+      for (const [x, z] of [[1, 0], [0, 1], [-1, 0], [0, -1]] as const) {
+        walkFacing.forward = { x, y: 0, z }
+        walkFacing.right = { x: -z, y: 0, z: x }
+        walkFacing.valid = true
+        resetWildWellsForTest()
+        const all = withPlanted([], at, 0)
+        if (all.length !== 1) continue
+        const want = all[0].reach + PLANT_MARGIN
+        // Where member 0 of the first try would stand: `want` ahead. Pushed further, the first try fell short.
+        const q = new Float64Array(6), qv = new Float64Array(6)
+        stateAt(all[0], T, q, qv)
+        const d0 = Math.hypot(Number(all[0].bx - at.x) + q[0], Number(all[0].by - at.y) + q[1], Number(all[0].bz - at.z) + q[2])
+        if (d0 < want + 2) continue
+        resetWildWellsForTest()
+        expect(withPlanted(none, at, 0, 1)).toBe(none)
+        shortFirst++
+        break
+      }
+    }
+    expect(shortFirst).toBeGreaterThan(0)
     // And wherever one is planted, even pressed against the edge of space, where its base can go no lower than zero,
     // it never starts you inside a pull.
     walkFacing.forward = { x: -1, y: 0, z: 0 }
@@ -263,6 +291,24 @@ describe('the planted well', () => {
     expect(far.bx + BigInt(Math.round(q[0]))).toBe(50_000n)
     expect(far.by + BigInt(Math.round(q[1]))).toBe(60_000n)
     expect(far.bz + BigInt(Math.round(q[2]))).toBe(70_000n)
+  })
+
+  it('the tutorial has no wild well at all, planted or real, and none pulls there', () => {
+    walkFacing.forward = { x: 1, y: 0, z: 0 }
+    walkFacing.right = { x: 0, y: 0, z: 1 }
+    walkFacing.valid = true
+    lookAround(HERE, 0)
+    expect(useWildWells.getState().wells.length).toBeGreaterThan(0)
+    useTutorial.setState({ active: true })
+    const given = vi.spyOn(wellField, 'setWild')
+    try {
+      lookAround(HERE, 0)
+      expect(useWildWells.getState().wells).toEqual([])
+      // The field is given none: what it had eases out, as a well left behind does.
+      expect(given).toHaveBeenLastCalledWith([], expect.any(Number))
+    } finally { useTutorial.setState({ active: false }); given.mockRestore() }
+    lookAround(HERE, 0)
+    expect(plantedOf()).toBeDefined()
   })
 
   it('without ?wildnear=1 there is none', () => {

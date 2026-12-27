@@ -9,11 +9,16 @@
  */
 
 import { afterEach, describe, expect, it } from 'vitest'
+
+;(globalThis as { window?: unknown }).window ??= globalThis
+;(globalThis as { matchMedia?: unknown }).matchMedia ??= (q: string) => ({ matches: false, media: q, addEventListener: () => {}, removeEventListener: () => {} })
+
 import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { PerspectiveCamera, Scene, Vector3, type Object3D, type WebGLRenderer } from 'three'
 import { MirrorOut } from '../MirrorOut'
 import { ChunkOutlines } from '../ChunkOutlines'
+import { Marks } from '../TerrainLayer'
 import { makeMirrorKit, mirrorFrame, registerMirrorWell, type MirrorWell } from '../wellMirror'
 import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
 
@@ -96,6 +101,23 @@ describe('the protocol\'s pictures and a well\'s reflection', () => {
     outlines.visible = false
     mirrorView(() => outlines.visible)
     expect(outlines.visible).toBe(false)
+  })
+})
+
+describe('the block cursors in TerrainLayer\'s Marks', () => {
+  it('the targeted block\'s outline and PLACE\'s ghost are left out of each face, and put back as they were', async () => {
+    root = await r3fRoot({ width: 412, height: 915 })
+    await root.render(createElement(Marks, { axes: { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } } }))
+    await root.frame()
+    const scene = root.state().scene
+    const outline = named(scene, 'terrain-target-outline'), ghost = named(scene, 'terrain-place-ghost')
+    outline.visible = true
+    ghost.visible = true
+    expect(mirrorView(() => [outline.visible, ghost.visible])).toEqual([[false, false]])
+    expect([outline.visible, ghost.visible]).toEqual([true, true])
+    ghost.visible = false
+    expect(mirrorView(() => [outline.visible, ghost.visible])).toEqual([[false, false]])
+    expect([outline.visible, ghost.visible]).toEqual([true, false])
   })
 })
 

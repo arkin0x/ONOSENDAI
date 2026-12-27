@@ -125,6 +125,11 @@ export interface FeatProgress {
   begun: boolean
   /** Chunks already counted as swept, by a short hash of their key: each counts once. */
   swept: readonly string[]
+  /**
+   * Chunks swept under an earlier device id of this device's (onDevice), by the same hash: counted under that id, which
+   * MINING's record still adds as another device's, so never counted again here. Absent when there are none.
+   */
+  gone?: readonly string[]
   /** Each tier earned, by tierKey, with when it was first seen reached. */
   earned: Readonly<Record<string, number>>
   /** When BADGES was last seen: a tier earned after it puts the dot on the Bag's BADGES button. */
@@ -201,7 +206,7 @@ export function afterBlast(p: FeatProgress, placed: number, burning = 0): FeatPr
 
 /** The chunk named by `hash` was mined out. Counted once. */
 export function afterSweep(p: FeatProgress, hash: string): FeatProgress {
-  if (!hash || p.swept.includes(hash)) return p
+  if (!hash || p.swept.includes(hash) || p.gone?.includes(hash)) return p
   return { ...p, swept: [...p.swept, hash].slice(-MAX_SWEPT), n: { ...p.n, sweeps: p.n.sweeps + 1 } }
 }
 
@@ -272,7 +277,9 @@ export function adoptRiders(p: FeatProgress, best: Readonly<Record<string, numbe
 export function onDevice(p: FeatProgress, device: string): FeatProgress {
   if (!device || p.dev === device) return p
   if (!p.dev) return { ...p, dev: device }
-  return { ...p, dev: device, begun: false, swept: [], n: { ...p.n, blasts: 0, sweeps: 0, blast0: 0 } }
+  // The chunks swept under the old id are kept apart (`gone`): a chunk still counts once, whichever id counted it.
+  const gone = [...new Set([...(p.gone ?? []), ...p.swept])].slice(-MAX_SWEPT)
+  return { ...p, dev: device, begun: false, swept: [], ...(gone.length ? { gone } : {}), n: { ...p.n, blasts: 0, sweeps: 0, blast0: 0 } }
 }
 
 /** What the player's other devices counted: every device's two counts in MINING's record but `ownId`'s. */
@@ -303,14 +310,16 @@ export function readFeats(raw: string | null): FeatProgress {
   for (const k of Object.keys(NO_NUMBERS) as Array<keyof FeatNumbers>) n[k] = k === 'chain' ? count(src[k]) : Math.floor(count(src[k]))
   const earned: Record<string, number> = {}
   if (o.earned && typeof o.earned === 'object') for (const [k, t] of Object.entries(o.earned as Record<string, unknown>)) if (count(t) > 0) earned[k] = Math.floor(count(t))
-  const swept = Array.isArray(o.swept) ? [...new Set(o.swept.filter((s): s is string => typeof s === 'string' && s.length > 0 && s.length <= 64))].slice(-MAX_SWEPT) : []
+  const hashes = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((s): s is string => typeof s === 'string' && s.length > 0 && s.length <= 64))].slice(-MAX_SWEPT) : [])
+  const swept = hashes(o.swept)
+  const gone = hashes(o.gone)
   const dev = typeof o.dev === 'string' && /^[0-9a-f]{16}$/.test(o.dev) ? { dev: o.dev } : {}
-  return { n, runAt: count(o.runAt), begun: o.begun === true, swept, earned, seen: Math.floor(count(o.seen)), ...dev }
+  return { n, runAt: count(o.runAt), begun: o.begun === true, swept, ...(gone.length ? { gone } : {}), earned, seen: Math.floor(count(o.seen)), ...dev }
 }
 
 /** A record as it is stored. */
 export function writeFeats(p: FeatProgress): string {
-  return JSON.stringify({ v: 1, n: p.n, runAt: p.runAt, begun: p.begun, swept: p.swept, earned: p.earned, seen: p.seen, ...(p.dev ? { dev: p.dev } : {}) })
+  return JSON.stringify({ v: 1, n: p.n, runAt: p.runAt, begun: p.begun, swept: p.swept, ...(p.gone?.length ? { gone: p.gone } : {}), earned: p.earned, seen: p.seen, ...(p.dev ? { dev: p.dev } : {}) })
 }
 
 /**
@@ -330,9 +339,10 @@ export function mergeFeats(a: FeatProgress, b: FeatProgress, own = ''): FeatProg
   for (const k of Object.keys(NO_NUMBERS) as Array<keyof FeatNumbers>) n[k] = Math.max(a.n[k], b.n[k])
   n.run = a.runAt >= b.runAt ? a.n.run : b.n.run
   const swept = [...new Set([...a.swept, ...b.swept])].slice(-MAX_SWEPT)
+  const gone = [...new Set([...(a.gone ?? []), ...(b.gone ?? [])])].slice(-MAX_SWEPT)
   // Each chunk known was counted once, so the count is never under how many are known.
   n.sweeps = Math.max(n.sweeps, swept.length)
   const earned: Record<string, number> = { ...a.earned }
   for (const [k, t] of Object.entries(b.earned)) earned[k] = earned[k] === undefined ? t : Math.min(earned[k], t)
-  return { n, runAt: Math.max(a.runAt, b.runAt), begun: a.begun || b.begun, swept, earned, seen: Math.max(a.seen, b.seen), ...(dev ? { dev } : {}) }
+  return { n, runAt: Math.max(a.runAt, b.runAt), begun: a.begun || b.begun, swept, ...(gone.length ? { gone } : {}), earned, seen: Math.max(a.seen, b.seen), ...(dev ? { dev } : {}) }
 }

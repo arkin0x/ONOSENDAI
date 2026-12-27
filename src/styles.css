@@ -21290,7 +21290,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    above and under each. --auroralist-max: the panel's widest, wider on a phone on its side (the card beside it follows). */
 .statchip-wrap--aurora { --auroralist-max: 300px; }
 .auroralist { width: min(var(--auroralist-max, 300px), calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px))); }
-.auroralist .presence__list { margin-top: 4px; padding-top: 0; max-height: min(320px, 44vh); }
+.auroralist .presence__list { margin-top: 4px; padding-top: 0; gap: 0; max-height: min(320px, 44vh); }
 .auroralist__row { flex: none; gap: 6px 8px; flex-wrap: wrap; min-height: 32px; padding: 8px 0; }
 .auroralist__list > li + li { border-top: 1px solid rgba(255, 255, 255, 0.1); }
 .auroralist__row.is-off .auroralist__swatch, .auroralist__row.is-muted .auroralist__swatch { opacity: 0.35; }
@@ -21344,7 +21344,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .statchip-wrap--aurora { --auroralist-max: 340px; }
   .auroralist .presence__droptop { padding-top: 4px; padding-bottom: 0; }
   .auroralist:has(.welllist__row--wild) .auroralist__list { margin-bottom: 0; padding-top: 0; }
-  .auroralist__row { padding: 3px 0; row-gap: 3px; }
+  .auroralist__row { padding: 2px 0; row-gap: 3px; scroll-snap-align: start; }
+  /* Scrolled in whole rows: a row is all in view or out of it, never cut through its buttons. */
+  .auroralist .presence__list { scroll-snap-type: y mandatory; }
   .welllist__well :is(.welllist__wellacts, .welllist__wildacts) { flex: 0 0 auto; display: flex; margin-left: auto; gap: 6px; }
   .welllist__well :is(.auroralist__choice, .welllist__strength) { height: 28px; }
   .welllist__well .auroralist__choice { padding: 0 8px; gap: 5px; }
@@ -21449,13 +21451,15 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 @media (prefers-reduced-motion: reduce) { .pullmark { animation: none; } }
 .statchip--aurora { position: relative; }
 /* The chip grows to hold it (owner, 2026-12-27: "sized appropriately"), after the marks and the count: the row's last
-   chip, so nothing else moves. */
-.statchip__pull { flex: none; margin-right: -2px; pointer-events: none; }
+   chip, so nothing else moves. Whether the chip fits the row is measured with its room in (statchip-wrap--measure), so
+   it never leaves the row as a well starts to pull. */
+.statchip__pullslot { display: none; flex: none; width: 18px; height: 18px; margin-right: -2px; pointer-events: none; }
+.statchip__pullslot.is-on, .statchip-wrap--measure .statchip__pullslot { display: inline-flex; }
 /* In the space under the owner's picture, so a well's line is exactly as wide as it was. */
 .welllist__pull { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin-left: -28px; }
-/* A wild well's after its name, on the line that names it (a pair's two side by side). */
-.welllist__row--wild .auroralist__name { flex: 0 1 auto; }
-.welllist__row--wild .welllist__pull { margin-left: 0; }
+/* A pair's two, stacked in that same place, in order: 14px each, the column 20px wide and 28px high. */
+.welllist__pulls { flex: none; display: flex; flex-direction: column; width: 20px; margin-left: -28px; }
+.welllist__pulls .welllist__pull { width: 20px; height: 14px; margin-left: 0; }
 
 /* Placing a gravity well (WellPlaceCard.tsx): over the hotbar, as a deploy card stands. It lives inside .terrainview,
    which lets the pointer through to the scene: the card takes it back, so a click or a tap (the captured mouse's

@@ -325,6 +325,18 @@ describe('which wells are pulling you, for the chip (owner, 2026-12-20: "I want 
       expect(warned()).toEqual([])
     })
 
+    it('never a blink inside the walk either: a frame with nothing pulling keeps it lit until 0.6 s, then out', () => {
+      useWalk.getState().exit(); resetFluid(); frames(700)
+      wellField.set([{ key: 'a|1', at: { ...start, y: start.y + 8n }, plane: useCyberspace.getState().plane as 0 | 1, cores: 1, strength: 1 }], clock, true)
+      wellField.pulls[0] = 1
+      tellPull(0.016)
+      expect(warned()).toEqual(['a|1'])
+      wellField.pulls[0] = 0
+      for (let t = 0; t < 0.5; t += 0.05) { tellPull(0.05); expect(warned()).toEqual(['a|1']) }
+      for (let t = 0; t < 0.2; t += 0.05) tellPull(0.05)
+      expect(warned()).toEqual([])
+    })
+
     it('every well pulling you is lit, on its core, on ground that is no core, or off it', () => {
       land(1)
       const own = { key: 'a|1', at: { ...start, y: start.y + 8n }, plane: useCyberspace.getState().plane as 0 | 1, cores: 1, strength: 1 as const }

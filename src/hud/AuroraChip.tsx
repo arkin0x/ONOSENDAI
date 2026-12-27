@@ -12,7 +12,8 @@
  * else moves. In the list its place is kept, so nothing moves as it comes and goes.
  *
  * The list (owner, 2026-12-27: "please improve"): each row its name line, then a line per well with its facts, then its
- * actions, every one a bordered chamfered button; on a phone on its side the actions end the facts' line.
+ * actions, every one a bordered chamfered button; on a phone on its side the actions end the facts' line. Every well's
+ * triangle in one place: under the row's mark, at the start of its facts line.
  *
  * Wild wells show on the chip too, while one's pull reaches you (owner, 2026-12-26; store/wildWatch.ts useWildHere):
  * counted with the wells, a row each after them, read only (nobody owns one and nothing changes one: owner, "obviously
@@ -226,14 +227,18 @@ function PullShown({ s }: { s: Strength | number }): JSX.Element {
   return <span className="welllist__strength-shown">{`${s}X`}</span>
 }
 
-/** The mark beside a well in the list while it pulls you. Its place is there always. */
-function PullMark({ w }: { w: Well }): JSX.Element {
-  const pulls = useWellPull((s) => s.warned.has(wellKey(w)))
+/** The place of the mark beside a well in the list, and the mark while it pulls you. The place is there always. */
+function PullPlace({ pulls, size }: { pulls: boolean; size: number }): JSX.Element {
   return (
     <span className="welllist__pull" role={pulls ? 'img' : undefined} aria-label={pulls ? 'Pulling you' : undefined} title={pulls ? 'Pulling you' : undefined}>
-      {pulls && <TriangleAlert className="pullmark" size={18} strokeWidth={2} aria-hidden />}
+      {pulls && <TriangleAlert className="pullmark" size={size} strokeWidth={2} aria-hidden />}
     </span>
   )
+}
+
+/** A placed well's mark. */
+function PullMark({ w }: { w: Well }): JSX.Element {
+  return <PullPlace pulls={useWellPull((s) => s.warned.has(wellKey(w)))} size={18} />
 }
 
 /** One of your wells: its cores, its strength (a choice of three), and PICK UP. */
@@ -356,17 +361,16 @@ function WildWellRow({ w, details, onDetails, inline }: { w: WildWell; details: 
     <li className="presence__row auroralist__row welllist__row welllist__row--wild">
       <span className="welllist__wild-mark" aria-hidden><CircleLetterG size={20} strokeWidth={2} /></span>
       <span className="presence__name auroralist__name">{`${wildSizeWords(w).toUpperCase()} WILD WELL`}</span>
-      {/* Each of its wells' "Pulling you" place after its name, a pair's two in order. */}
-      {keys.map((k, i) => (
-        <span key={k} className="welllist__pull" role={pulls[i] ? 'img' : undefined} aria-label={pulls[i] ? 'Pulling you' : undefined} title={pulls[i] ? 'Pulling you' : undefined}>
-          {pulls[i] && <TriangleAlert className="pullmark" size={18} strokeWidth={2} aria-hidden />}
-        </span>
-      ))}
       {/* Its facts on one line (a pair's two wells are alike), then its actions: at the line's end where there is room, a
           line of their own where not. Bordered, as every choice in the panel is (owner, 2026-12-27: "I hate buttons
           without borders"). */}
       <span className="welllist__wells">
         <span className="welllist__well">
+          {/* Each of its wells' "Pulling you" place where a placed well's is, at the start of its facts line under the
+              mark; a pair's two stacked there, in order. */}
+          {keys.length === 1 ? <PullPlace pulls={pulls[0]} size={18} /> : (
+            <span className="welllist__pulls">{keys.map((k, i) => <PullPlace key={k} pulls={pulls[i]} size={14} />)}</span>
+          )}
           <span className="welllist__size">{cores}</span>
           <PullShown s={w.strength} />
           <span className="auroralist__acts welllist__wildacts">
@@ -519,7 +523,13 @@ export function AuroraChip(): JSX.Element | null {
     const el = wrap.current
     const row = el?.parentElement
     if (!el || !row) return
-    const check = (): void => { el.style.display = flareChipFits(el) ? '' : 'none' }
+    // Measured as if pulled (the triangle's room in it), so the chip never goes from the row just as a well starts to pull.
+    const check = (): void => {
+      el.classList.add('statchip-wrap--measure')
+      const fits = flareChipFits(el)
+      el.classList.remove('statchip-wrap--measure')
+      el.style.display = fits ? '' : 'none'
+    }
     check()
     if (typeof ResizeObserver === 'undefined') return
     const ro = new ResizeObserver(check)
@@ -527,7 +537,7 @@ export function AuroraChip(): JSX.Element | null {
     const mo = typeof MutationObserver === 'undefined' ? null : new MutationObserver(check)
     mo?.observe(row, { childList: true })
     return () => { ro.disconnect(); mo?.disconnect() }
-  }, [shown, active.length, wellCount, pulled])
+  }, [shown, active.length, wellCount])
   if (!shown) return null
   const lead = active.find((a) => a.owner === seen) ?? active[0] ?? null
   const things = active.length + wellCount
@@ -559,7 +569,7 @@ export function AuroraChip(): JSX.Element | null {
         {wellCount > 0 && <span className={`aurora-mark well-mark${wellsOn > 0 ? '' : ' is-still'}`}><CircleLetterG size={14} strokeWidth={2.25} aria-hidden /></span>}
         {/* Its room is kept while there could be a number: one coming as you walk never moves the row. */}
         {things > 1 && <span className="statchip__plus" style={more > 0 ? undefined : { visibility: 'hidden' }}>+{Math.max(1, more)}</span>}
-        {pulled && <TriangleAlert className="pullmark statchip__pull" size={18} strokeWidth={2} aria-hidden />}
+        {wellCount > 0 && <span className={`statchip__pullslot${pulled ? ' is-on' : ''}`}>{pulled && <TriangleAlert className="pullmark statchip__pull" size={18} strokeWidth={2} aria-hidden />}</span>}
       </button>
       {open && (
         <div className="hyperbar presence is-open hudplate hudpanel chamfered auroralist">

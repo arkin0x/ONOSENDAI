@@ -109,6 +109,9 @@ afterEach(() => {
 })
 
 const classed = (m: { all: () => Host[] }, cls: string): Host[] => m.all().filter((h) => String(h.props.className ?? '').split(' ').includes(cls))
+/** The same, inside one host. */
+const under = (h: Host): Host[] => [h, ...h.children.flatMap((c) => (typeof c === 'string' ? [] : under(c)))]
+const classedIn = (h: Host, cls: string): Host[] => classed({ all: () => under(h) }, cls)
 
 describe('the room chip near a wild well', () => {
   it('shows while its pull reaches you, counts it, and warns while it pulls', async () => {
@@ -215,7 +218,24 @@ describe('DETAILS beside a wild well: the codex row\'s details, watched or not',
   })
 })
 
-describe('a phone on its side: each well\'s "Pulling you" on the name line', () => {
+describe('each wild well\'s "Pulling you": under its mark, at the start of its facts line, where a placed well\'s is', () => {
+  it('a wild well that pulls you: its triangle in its facts line; not pulling, its place kept and empty', async () => {
+    beside()
+    const m = await mount(createElement(AuroraChip))
+    setStatusPanel('auroras', true); await settle()
+    const line = (): Host => classedIn(classed(m, 'welllist__row--wild')[0], 'welllist__well')[0]
+    const place = (): Host => classedIn(line(), 'welllist__pull')[0]
+    expect(place()).toBeDefined()
+    expect([place().props['aria-label'] ?? null, place().children.length]).toEqual([null, 0])
+    const k = wildKey(well, 0)
+    useWellPull.setState({ wells: new Set([k]), warned: new Set([k]) }); await settle()
+    expect(place().props['aria-label']).toBe('Pulling you')
+    expect(under(line()).filter((h) => String(h.props.className ?? '').includes('pullmark'))).toHaveLength(1)
+    // First in its line, before its cores.
+    expect((line().children.find((c) => typeof c !== 'string') as Host).props.className).toBe('welllist__pull')
+    await m.unmount()
+  })
+
   it('a pair says which of its wells pulls: one triangle place each, in order, on the row', async () => {
     let pair: WildWell | null = null
     const n = BigInt(TIERS[0].n)
@@ -234,6 +254,8 @@ describe('a phone on its side: each well\'s "Pulling you" on the name line', () 
     const places = classed(m, 'welllist__pull')
     expect(row).toBeDefined()
     expect(places).toHaveLength(2)
+    // Stacked together in the one place under the mark.
+    expect(classedIn(classedIn(row, 'welllist__pulls')[0], 'welllist__pull')).toHaveLength(2)
     expect(places.map((p) => p.props['aria-label'] ?? null)).toEqual([null, 'Pulling you'])
     await m.unmount()
   })

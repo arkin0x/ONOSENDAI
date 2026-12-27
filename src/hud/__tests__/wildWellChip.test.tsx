@@ -289,7 +289,7 @@ describe('each wild well\'s "Pulling you": under its mark, at the start of its f
     expect(block).toMatch(new RegExp(`${esc} > \\.welllist__wells, ${esc} \\.welllist__well \\{ display: contents; \\}`))
     expect(block).toMatch(new RegExp(`${esc} \\.welllist__wellacts \\{ order: 1; \\}`))
     expect(block).toMatch(new RegExp(`${esc}::after \\{ content: ''; order: 2; flex-basis: 100%; \\}`))
-    expect(block).toMatch(new RegExp(`${esc} :is\\(\\.welllist__pull, \\.welllist__code, \\.welllist__size, \\.welllist__effect\\) \\{ order: 3; \\}`))
+    expect(block).toMatch(new RegExp(`${esc} :is\\(\\.welllist__pull, \\.welllist__size, \\.welllist__effect\\) \\{ order: 3; \\}`))
     // The word tucked away for the eye alone, never display: none, so a screen reader still reads PICK UP.
     expect(block).toMatch(/\.welllist__pickup-word \{ position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset\(50%\); white-space: nowrap; \}/)
     // A shorter phone on its side: the rows a little tighter so two show whole above MOVE.
@@ -415,6 +415,32 @@ describe('a phone on its side: the list scrolls in whole rows', () => {
     el.clientHeight = 77
     whole(el as unknown as HTMLUListElement, false)
     expect(el.style.maxHeight).toBe('')
+  })
+
+  it('the cut follows the room: turned to a taller screen it grows to the rows that fit now, and scrolled it cuts the same', () => {
+    // A list whose height is its room, or its cut where cut, as a page lays it out.
+    const row = (top: number, h: number): { offsetHeight: number; getBoundingClientRect: () => { top: number; bottom: number } } => ({ offsetHeight: h, getBoundingClientRect: () => ({ top: 100 + top - el.scrollTop, bottom: 100 + top + h - el.scrollTop }) })
+    let room = 77
+    const style = { paddingBottom: '', maxHeight: '' }
+    const el = {
+      getBoundingClientRect: () => ({ top: 100 }), clientTop: 0, scrollTop: 0, style,
+      get clientHeight() { return style.maxHeight ? Math.min(parseFloat(style.maxHeight), room) : room },
+      get scrollHeight() { return 135 + (parseFloat(style.paddingBottom) || 0) },
+      children: [] as unknown[], lastElementChild: null as unknown,
+    }
+    el.children = [row(1, 44), row(45, 45), row(90, 45)]
+    el.lastElementChild = el.children[2]
+    const off = whole(el as unknown as HTMLUListElement, true)
+    expect(style.maxHeight).toBe('45px')
+    // Turned to a taller screen: its room read through no cut, so two rows show now.
+    room = 92
+    whole(el as unknown as HTMLUListElement, true)
+    expect(style.maxHeight).toBe('90px')
+    // Scrolled down a row: the same rows fit, the same cut.
+    el.scrollTop = 44
+    whole(el as unknown as HTMLUListElement, true)
+    expect(style.maxHeight).toBe('90px')
+    off?.()
   })
 
   it('only on a phone on its side: the panel asks for it while open there, and an upright list gets none', () => {

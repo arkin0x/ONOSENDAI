@@ -248,7 +248,7 @@ describe('the red triangle while a well pulls you (owner, 2026-12-20: "I want a 
     await m.unmount()
     // Another's row (whose switch needs a page to mount) says it the same way, after its strength.
     const src = readFileSync(new URL('../../hud/AuroraChip.tsx', import.meta.url), 'utf8')
-    expect(src).toMatch(/<span className="welllist__size">\{w\.cores === 1 \? '1 CORE' : `\$\{w\.cores\} CORES`\}<\/span>\s*<PlacedEffect cores=\{w\.cores\} \/>\s*<span className="welllist__wellacts">/)
+    expect(src).toMatch(/<span className="welllist__size"><span className="wellcode welllist__code">\{placedCode\(w\.id\)\}<\/span>\{w\.cores === 1 \? '1 CORE' : `\$\{w\.cores\} CORES`\}<\/span>\s*<PlacedEffect cores=\{w\.cores\} \/>\s*<span className="welllist__wellacts">/)
     expect(src).toMatch(/<PullShown s=\{w\.strength\} \/>\s*<PlacedEffect cores=\{w\.cores\} \/>/)
   })
 

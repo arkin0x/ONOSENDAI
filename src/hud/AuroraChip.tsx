@@ -270,8 +270,7 @@ function OwnWell({ w, lookupId }: { w: Well; lookupId: string }): JSX.Element {
   return (
     <span className="welllist__well">
       <PullMark w={w} />
-      <span className="wellcode welllist__code">{placedCode(w.id)}</span>
-      <span className="welllist__size">{w.cores === 1 ? '1 CORE' : `${w.cores} CORES`}</span>
+      <span className="welllist__size"><span className="wellcode welllist__code">{placedCode(w.id)}</span>{w.cores === 1 ? '1 CORE' : `${w.cores} CORES`}</span>
       <PlacedEffect cores={w.cores} />
       <span className="welllist__wellacts">
       <span className="welllist__strengths" role="radiogroup" aria-label="Strength">
@@ -324,8 +323,7 @@ function WellRow({ o, me, lookupId }: { o: OwnerWells; me: string; lookupId: str
         {o.wells.map((w) => (mine ? <OwnWell key={w.id} w={w} lookupId={lookupId} /> : (
           <span key={w.id} className="welllist__well">
             <PullMark w={w} />
-            <span className="wellcode welllist__code">{placedCode(w.id)}</span>
-            <span className="welllist__size">{w.cores === 1 ? '1 CORE' : `${w.cores} CORES`}</span>
+            <span className="welllist__size"><span className="wellcode welllist__code">{placedCode(w.id)}</span>{w.cores === 1 ? '1 CORE' : `${w.cores} CORES`}</span>
             <PullShown s={w.strength} />
             <PlacedEffect cores={w.cores} />
           </span>

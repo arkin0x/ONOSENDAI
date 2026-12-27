@@ -133,7 +133,7 @@ const Words = memo(function Words({ f }: { f: ReadoutFigures | null }): JSX.Elem
  * readout goes rather than lie under them. Hidden (visibility) until scene/CursorTagAnchor.tsx has placed it
  * beside the cursor; its unscaled size measured here as its figures change, so the scene reads no layout per frame.
  */
-export function CursorReadout({ hidden = false }: { hidden?: boolean } = {}): JSX.Element | null {
+export function CursorReadout({ hidden = false }: { hidden?: boolean }): JSX.Element | null {
   const shown = useCursorReadoutShown() && !hidden
   const position = useCyberspace((s) => s.position)
   const cursor = useCyberspace((s) => s.cursor)

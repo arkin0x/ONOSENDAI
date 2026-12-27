@@ -167,3 +167,21 @@ describe('a moment\'s crowding', () => {
     expect(held.right).toBe(VW - TAG_MARGIN)
   })
 })
+
+describe('keeping its side as the cursor glides toward it', () => {
+  it('stays on its side over the mark, clear of the cube, rather than flip across', () => {
+    const y = 400
+    // At the middle of a phone, right of the cursor with its mark.
+    let x = VW / 2
+    let r = placeTag(standOff(cubeAt(x, y, 4), x, y), W, H, VW, VH, [], null, cubeAt(x, y, 4))
+    expect(r.side).toBe('e')
+    // A step's glide carries the cursor 30 px right: no room beside the mark, room beside the cube.
+    x += 30
+    const cube = cubeAt(x, y, 4)
+    expect(placeTag(standOff(cube, x, y), W, H, VW, VH, [], null).side).not.toBe('e')
+    r = placeTag(standOff(cube, x, y), W, H, VW, VH, [], 'e', cube)
+    expect(r.side).toBe('e')
+    expect(meets(r.box, cube)).toBe(false)
+    expect(onScreen(r.box)).toBe(true)
+  })
+})

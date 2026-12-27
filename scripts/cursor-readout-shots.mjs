@@ -171,7 +171,7 @@ for (const size of SIZES) {
   const { ctx, page } = await openView(size)
   check(await page.evaluate(() => window.__store.getState().viewing()), `${label}: VIEW is up`)
   check((await tagState(page)) === null, `${label}: no readout with the cursor on the avatar`)
-  await page.screenshot({ path: `${OUT}/${label}-0-on-avatar.png` })
+  await page.screenshot({ timeout: 120_000, path: `${OUT}/${label}-0-on-avatar.png` })
 
   // Near: three steps right, two up, one away (the store's own moves, as the pad's keys make).
   await page.evaluate(() => {
@@ -181,7 +181,7 @@ for (const size of SIZES) {
     s.moveCursor({ axis: ax.out.axis, dir: -ax.out.dir })
   })
   await settle(page, 1500)
-  await page.screenshot({ path: `${OUT}/${label}-1-near.png` })
+  await page.screenshot({ timeout: 120_000, path: `${OUT}/${label}-1-near.png` })
   check((await tagState(page)) !== null, `${label}: the readout shows beside the cursor off the avatar`)
   const figures = await page.evaluate(async () => {
     const { estimateHopCost } = await import('/node_modules/cyberspace-core/dist/index.js')
@@ -199,11 +199,11 @@ for (const size of SIZES) {
   // NUDGE open, then ROUTE on too.
   await page.evaluate(() => document.querySelector('.nudgebtn')?.click())
   await settle(page, 900)
-  await page.screenshot({ path: `${OUT}/${label}-2-near-nudge-open.png` })
+  await page.screenshot({ timeout: 120_000, path: `${OUT}/${label}-2-near-nudge-open.png` })
   await placed(page, size, 'near, NUDGE open')
   await page.evaluate(async () => (await import('/src/store/routePlan.ts')).useRoutePlan.setState({ on: true }))
   await settle(page, 1500)
-  await page.screenshot({ path: `${OUT}/${label}-3-near-nudge-open-route-on.png` })
+  await page.screenshot({ timeout: 120_000, path: `${OUT}/${label}-3-near-nudge-open-route-on.png` })
   await placed(page, size, 'near, NUDGE open, ROUTE on')
   await page.evaluate(async () => (await import('/src/store/routePlan.ts')).useRoutePlan.setState({ on: false }))
   await page.evaluate(() => document.querySelector('.nudgebtn')?.click())
@@ -212,7 +212,7 @@ for (const size of SIZES) {
   // The bag open, and on a phone the menu: the readout goes rather than lie under them.
   await page.evaluate(async () => (await import('/src/store/useTerrain.ts')).useTerrain.getState().setSheet(true))
   await settle(page, 1200)
-  await page.screenshot({ path: `${OUT}/${label}-3b-bag-open.png` })
+  await page.screenshot({ timeout: 120_000, path: `${OUT}/${label}-3b-bag-open.png` })
   check((await tagState(page)) === null, `${label}: no readout with the bag open`)
   await page.evaluate(async () => (await import('/src/store/useTerrain.ts')).useTerrain.getState().setSheet(false))
   await settle(page, 1200)
@@ -220,7 +220,7 @@ for (const size of SIZES) {
   if (size.touch) {
     await page.evaluate(() => document.querySelector('.hamburger-menu')?.click())
     await settle(page, 1200)
-    await page.screenshot({ path: `${OUT}/${label}-3c-menu-open.png` })
+    await page.screenshot({ timeout: 120_000, path: `${OUT}/${label}-3c-menu-open.png` })
     const menuUp = await page.evaluate(() => [...document.querySelectorAll('section.panel')].some((e) => e.getBoundingClientRect().width > 0))
     check(menuUp, `${label}: the menu is open`)
     check((await tagState(page)) === null, `${label}: no readout with the menu open`)
@@ -245,7 +245,7 @@ for (const size of SIZES) {
   for (const [edge, fx, fy] of [['right', rx, 0.5], ['left', lx, 0.5], ['top', 0.5, 0.1], ['bottom', 0.5, low], ['top-right', rx, 0.12], ['bottom-left', lx, low]]) {
     await slideLens(page, Math.round(size.w * (0.5 - fx)), Math.round(size.h * (0.5 - fy)))
     await settle(page, 700)
-    await page.screenshot({ path: `${OUT}/${label}-4-edge-${edge}.png` })
+    await page.screenshot({ timeout: 120_000, path: `${OUT}/${label}-4-edge-${edge}.png` })
     const got = await placed(page, size, `cursor near the ${edge} edge`)
     if (got) {
       const [mx, my] = got.cursorAt
@@ -276,7 +276,7 @@ for (const size of SIZES) {
     const t = await tagState(page)
     const at = await orbitNow(page)
     console.log(`${label} orbit ${name} (${at} cells): ${JSON.stringify(t)}`)
-    await page.screenshot({ path: `${OUT}/${label}-5-orbit-${name}.png` })
+    await page.screenshot({ timeout: 120_000, path: `${OUT}/${label}-5-orbit-${name}.png` })
     orbitSizes.push({ name, d: at, t })
   }
   const [oin, ous, oback, ofar] = orbitSizes
@@ -288,11 +288,11 @@ for (const size of SIZES) {
   await setOrbit(page, 26)
   await settle(page, 900)
   const z0 = { t: await tagState(page), d: await orbitNow(page), x: await page.evaluate(() => window.__store.getState().scaleExp) }
-  await page.screenshot({ path: `${OUT}/${label}-6-zoom-a.png` })
+  await page.screenshot({ timeout: 120_000, path: `${OUT}/${label}-6-zoom-a.png` })
   await page.evaluate(() => window.__store.getState().adjustScale(3))
   await settle(page, 1500)
   const z1 = { t: await tagState(page), d: await orbitNow(page), x: await page.evaluate(() => window.__store.getState().scaleExp) }
-  await page.screenshot({ path: `${OUT}/${label}-6-zoom-b.png` })
+  await page.screenshot({ timeout: 120_000, path: `${OUT}/${label}-6-zoom-b.png` })
   console.log(`${label} zoom 2^${z0.x} orbit ${z0.d}: ${JSON.stringify(z0.t)}; zoom 2^${z1.x} orbit ${z1.d}: ${JSON.stringify(z1.t)}`)
   check(z0.x !== z1.x, `${label}: the zoom changed (2^${z0.x} to 2^${z1.x})`)
   check(Math.abs(z0.d - z1.d) < 0.05, `${label}: the orbit kept across the zoom (${z0.d}, ${z1.d})`)
@@ -310,7 +310,7 @@ for (const size of SIZES) {
   await settle(page, 1800)
   await setOrbit(page, 26)
   await settle(page, 900)
-  await page.screenshot({ path: `${OUT}/${label}-7-far.png` })
+  await page.screenshot({ timeout: 120_000, path: `${OUT}/${label}-7-far.png` })
   console.log(`${label}: far cursor reads ${JSON.stringify(await tagState(page))}`)
   await placed(page, size, 'far')
 

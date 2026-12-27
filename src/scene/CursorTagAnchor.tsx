@@ -65,7 +65,8 @@ export function CursorTagAnchor({ axes }: { axes: ViewAxes }): JSX.Element {
       const x = (corner.x + 1) / 2 * vw, y = (1 - corner.y) / 2 * vh
       l = Math.min(l, x); r = Math.max(r, x); t = Math.min(t, y); b = Math.max(b, y)
     }
-    const cube = standOff({ left: l, top: t, right: r, bottom: b }, cx, cy)
+    const drawn = { left: l, top: t, right: r, bottom: b }
+    const cube = standOff(drawn, cx, cy)
     // The HUD's boxes are the page's; the cube's the canvas's, which may stand off the page's corner.
     const now = performance.now()
     const read = readTagHud(now)
@@ -76,7 +77,7 @@ export function CursorTagAnchor({ axes }: { axes: ViewAxes }): JSX.Element {
     })
     const w = Math.ceil(cursorTag.w * scale), h = Math.ceil(cursorTag.h * scale)
     const prev = cursorTag.side
-    let { side, box } = placeTag(cube, w, h, vw, vh, hud, prev)
+    let { side, box } = placeTag(cube, w, h, vw, vh, hud, prev, drawn)
     if (prev !== null && side !== prev) {
       crowdedSince.current ??= now
       // A moment's crowding (a step's glide): it waits on its side, kept on screen.

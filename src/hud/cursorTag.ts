@@ -183,21 +183,27 @@ function slides(side: TagSide, w: number, h: number): number[] {
 }
 
 /**
- * Where the readout stands, `w` by `h`, beside the cube `cube` on a `vw` by `vh` screen with the HUD `hud`: on the side
- * it stood on last (`prev`) while that is still wholly on screen and clear of the HUD, else the first such side; on a
+ * Where the readout stands, `w` by `h`, beside `cube` (the cube and the cursor's mark, standOff) on a `vw` by `vh`
+ * screen with the HUD `hud`: on the side it stood on last (`prev`) while that is still wholly on screen and clear of the
+ * HUD, beside `cube` or at least beside `keep` (the cube alone), else the first such side beside `cube`; on a
  * side, slid along it the least that clears a control (so it moves smoothly past one as the cursor does, never jumps).
  * Nowhere clear: the place beside the cube that overlaps the HUD least, kept on screen.
  */
-export function placeTag(cube: Box, w: number, h: number, vw: number, vh: number, hud: ReadonlyArray<HudGuard>, prev: TagSide | null): { side: TagSide; box: Box } {
-  const good = (side: TagSide): Box | null => {
-    const base = tagBox(side, cube, w, h)
+export function placeTag(cube: Box, w: number, h: number, vw: number, vh: number, hud: ReadonlyArray<HudGuard>, prev: TagSide | null, keep: Box = cube): { side: TagSide; box: Box } {
+  const good = (side: TagSide, from: Box = cube): Box | null => {
+    const base = tagBox(side, from, w, h)
     for (const by of slides(side, w, h)) {
       const b = slide(side, along(side, base, by), vw, vh)
       if (onScreen(b, vw, vh) && !meetsHud(b, hud, TAG_HUD_AIR)) return b
     }
     return null
   }
-  if (prev) { const b = good(prev); if (b) return { side: prev, box: b } }
+  if (prev) {
+    // The side it stands on is kept while it is clear of the cube itself (`keep`), the mark round it allowed: a stricter
+    // stand-off only for taking a new side, so a cursor gliding toward the readout never flips it across.
+    const b = good(prev) ?? good(prev, keep)
+    if (b) return { side: prev, box: b }
+  }
   for (const side of ORDER) { if (side === prev) continue; const b = good(side); if (b) return { side, box: b } }
   let best: { side: TagSide; box: Box } | null = null
   let least = Infinity

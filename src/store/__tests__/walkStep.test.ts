@@ -30,7 +30,7 @@ import { fromPayload, newShard, type ShardModel, type ShardPayload } from 'sno-c
 import { withConstrain, type Constrain } from '../../lib/walkConstrain'
 import type { AxisName, Position } from '../../lib/space'
 import { clearWalls, stepLimit, type WallItem } from '../walkWalls'
-import { STEP_UP_MAX, setStepUpMax, standing, stepUpMax, walkStep } from '../walkStep'
+import { STEP_UP_MAX, liftMost, setLiftCap, setStepUpMax, standing, stepUpMax, walkStep } from '../walkStep'
 import hallStairs from '../fixtures/maze-kit-basilica-hall-stairs.json'
 import aqCascade from '../fixtures/maze-kit-basilica-civic-aq-cascade.json'
 
@@ -117,6 +117,35 @@ describe('a riser', () => {
       setStepUpMax(null)
     }
     expect(stepUpMax()).toBe(STEP_UP_MAX)
+    clearWalls()
+    expect(off(walkStepG(rel(0, 1, 1), 'z', 1, 1n, riser(2)).to)[1]).toBe(3)
+  })
+
+  it('row 11: a riser that says so is lifted no higher than it says, there and only there (Mossweave two high is a wall: store/mossCaught.ts)', () => {
+    const asked: Array<[number, number, number, string, number]> = []
+    // Capped to one block where the step is from x 0 or more; the walk's own to the left of it.
+    setLiftCap((at, axis, dir) => { asked.push([...off(at), axis, dir]); return off(at)[0] >= 0 ? 1n : null })
+    try {
+      const items = riser(2)
+      const held = walkStepG(rel(0, 1, 1), 'z', 1, 1n, items)
+      expect(held.to).toEqual(rel(0, 1, 1))
+      expect(held.by?.shard.name).toBe('Riser 2')
+      expect(asked).toContainEqual([0, 1, 1, 'z', 1])
+      expect(liftMost(rel(0, 1, 1), 'z', 1, { axis: 'y', dir: -1 })).toBe(1n)
+      // One block high is still a step there.
+      clearWalls()
+      expect(off(walkStepG(rel(0, 1, 1), 'z', 1, 1n, riser(1)).to)).toEqual([0, 2, 2])
+      // Where the riser says nothing, the walk's own stair climbs two.
+      clearWalls()
+      expect(off(walkStepG(rel(-3, 1, 1), 'z', 1, 1n, riser(2)).to)).toEqual([-3, 3, 2])
+      // Never more than the walk's own stair, whatever a riser says; never under none.
+      setLiftCap(() => 5n)
+      expect(liftMost(rel(0, 1, 1), 'z', 1, { axis: 'y', dir: -1 })).toBe(STEP_UP_MAX)
+      setLiftCap(() => -1n)
+      expect(liftMost(rel(0, 1, 1), 'z', 1, { axis: 'y', dir: -1 })).toBe(0n)
+    } finally {
+      setLiftCap(null)
+    }
     clearWalls()
     expect(off(walkStepG(rel(0, 1, 1), 'z', 1, 1n, riser(2)).to)[1]).toBe(3)
   })

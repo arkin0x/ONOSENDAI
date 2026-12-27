@@ -720,10 +720,11 @@ export type FluidCross = { kind: 'moved'; from: Position; to: Position; rolled?:
 /**
  * Mossweave's corners (lib/materials/mossCorner.ts; store/mossCaught.ts sets this, so the walk knows nothing of what has
  * you). Asked of every step on foot on the ground under GRAVITY, from `from` to `to` with down `g`; `floored`: the walk
- * stands at `to`. `go`: the walk's own step. `stop`: held where you are. A function: over the edge, one gibson on along
- * the step and one down, and the function is called once you are there, to turn down onto the face round the edge.
+ * stands at `to`; `main`: of a slanted step's two ways, the one that came due. `go`: the walk's own step. `stop`: held
+ * where you are. `{ along, turn }`: over the edge, one gibson level the way `along` (whatever the walk's own step would
+ * have settled onto) and one down, and `turn` is called once you are there, to turn down onto the face round the edge.
  */
-export type CornerHook = (from: Position, to: Position, g: Readonly<AxisDirection>, floored: boolean) => 'go' | 'stop' | (() => void)
+export type CornerHook = (from: Position, to: Position, g: Readonly<AxisDirection>, floored: boolean, main: Readonly<AxisDirection>) => 'go' | 'stop' | { along: AxisDirection; turn: () => void }
 let cornerHook: CornerHook | null = null
 export function setCornerHook(hook: CornerHook | null): void {
   cornerHook = hook
@@ -812,15 +813,18 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
   }
   if (edgeSafe && stands && !stands(move.to) && stands(from)) return { kind: 'held', by: false }
   // Mossweave that has you on a wall or a ceiling: its edge is gone over, and where it ends you stop (the owner, 2026-12-25).
-  const corner = gravity && !ride && stands && cornerHook ? cornerHook(from, move.to, g, stands(move.to)) : 'go'
+  const corner = gravity && !ride && stands && cornerHook ? cornerHook(from, move.to, g, stands(move.to), main) : 'go'
   if (corner === 'stop') return { kind: 'held', by: true }
+  // Over an edge: the step is one gibson level the way of the edge, never the settle the walk's own step would have made.
+  const over = typeof corner === 'object' ? corner : null
+  const rollTo = over ? { ...from, [over.along.axis]: from[over.along.axis] + BigInt(over.along.dir) * stepFor(cs.scaleExp) } as Position : null
   // A moving object across the way from where the walker is drawn to the gibson it crosses into: held, as by a wall, whatever the frame's
   // length (a run in a long frame crosses several gibsons at once, and a thin bar between two middles is met by no gibson's own check).
   // In contact at its side (pushed or stuck, not standing on it): from the body, as the ride has it.
   const atSide = ride && !ride.on ? [Number(ride.start.x - from.x) + ride.q[0], Number(ride.start.y - from.y) + ride.q[1], Number(ride.start.z - from.z) + ride.q[2]] : null
   // Asked only with a moving object near the way (movingNear, nothing but a look at the moving shards' swept boxes): with none, a crossing
   // costs nothing more than it did before contact with moving objects was asked here.
-  let to = move.to
+  let to = rollTo ?? move.to
   if (gravity && (!ride || atSide) && movingNear(from, cs.plane, acrossMargin(from, to))) {
     const qd = atSide ?? drawnOffset(g, true)
     if (moverAcross(from, to, items, g, qd)) {
@@ -847,26 +851,26 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
     useWalk.setState({ open: { ...open, end: next } })
   } else {
     if (open) closeOpen()
-    openSegment(from, next, move.along, move.side, items, stairs ? g.axis : null)
+    openSegment(from, next, over ? over.along : move.along, over ? null : move.side, items, stairs ? g.axis : null)
     pump()
   }
-  if (typeof corner === 'function') {
+  if (over) {
     // Over the edge: one more gibson, the way that was down, as a step of its own; then down turns onto the face round
     // the edge (the hook turns the view, and down follows it: refreshDown), so nothing falls in between.
-    const over = raised(next, g, -1n)
-    const along: AxisDirection = { axis: move.along.axis, dir: move.along.dir }
+    const round = raised(next, g, -1n)
+    const along: AxisDirection = { axis: over.along.axis, dir: over.along.dir }
     const now = useWalk.getState().open
-    if (now && segmentGrows(now, over, cs.plane, items)) {
-      useWalk.setState({ open: { ...now, end: over } })
+    if (now && segmentGrows(now, round, cs.plane, items)) {
+      useWalk.setState({ open: { ...now, end: round } })
     } else {
       if (now) closeOpen()
-      openSegment(next, over, { axis: g.axis, dir: g.dir }, null, items, null)
+      openSegment(next, round, { axis: g.axis, dir: g.dir }, null, items, null)
       pump()
     }
-    crossingCursor(over)
+    crossingCursor(round)
     armSettle()
-    corner()
-    return { kind: 'moved', from, to: over, rolled: { along, down: { axis: g.axis, dir: g.dir } } }
+    over.turn()
+    return { kind: 'moved', from, to: round, rolled: { along, down: { axis: g.axis, dir: g.dir } } }
   }
   crossingCursor(next)
   armSettle()

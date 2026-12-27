@@ -289,7 +289,7 @@ describe('each wild well\'s "Pulling you": under its mark, at the start of its f
     expect(block).toMatch(new RegExp(`${esc} > \\.welllist__wells, ${esc} \\.welllist__well \\{ display: contents; \\}`))
     expect(block).toMatch(new RegExp(`${esc} \\.welllist__wellacts \\{ order: 1; \\}`))
     expect(block).toMatch(new RegExp(`${esc}::after \\{ content: ''; order: 2; flex-basis: 100%; \\}`))
-    expect(block).toMatch(new RegExp(`${esc} :is\\(\\.welllist__pull, \\.welllist__size, \\.welllist__effect\\) \\{ order: 3; \\}`))
+    expect(block).toMatch(new RegExp(`${esc} :is\\(\\.welllist__pull, \\.welllist__facts\\) \\{ order: 3; \\}`))
     // The word tucked away for the eye alone, never display: none, so a screen reader still reads PICK UP.
     expect(block).toMatch(/\.welllist__pickup-word \{ position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset\(50%\); white-space: nowrap; \}/)
     // A shorter phone on its side: the rows a little tighter so two show whole above MOVE.

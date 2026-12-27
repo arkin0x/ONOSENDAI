@@ -248,8 +248,19 @@ describe('the red triangle while a well pulls you (owner, 2026-12-20: "I want a 
     await m.unmount()
     // Another's row (whose switch needs a page to mount) says it the same way, after its strength.
     const src = readFileSync(new URL('../../hud/AuroraChip.tsx', import.meta.url), 'utf8')
-    expect(src).toMatch(/<span className="welllist__size"><span className="wellcode welllist__code">\{placedCode\(w\.id\)\}<\/span>\{w\.cores === 1 \? '1 CORE' : `\$\{w\.cores\} CORES`\}<\/span>\s*<PlacedEffect cores=\{w\.cores\} \/>\s*<span className="welllist__wellacts">/)
+    expect(src).toMatch(/<span className="welllist__facts">\s*<span className="welllist__size"><span className="wellcode welllist__code">\{placedCode\(w\.id\)\}<\/span>\{w\.cores === 1 \? '1 CORE' : `\$\{w\.cores\} CORES`\}<\/span>\s*<PlacedEffect cores=\{w\.cores\} \/>\s*<\/span>\s*<span className="welllist__wellacts">/)
     expect(src).toMatch(/<PullShown s=\{w\.strength\} \/>\s*<PlacedEffect cores=\{w\.cores\} \/>/)
+    expect(src).toMatch(/<span className="welllist__facts">\s*<span className="welllist__size">[^\n]*\n\s*<PullShown s=\{w\.strength\} \/>\s*<PlacedEffect cores=\{w\.cores\} \/>\s*<\/span>/)
+  })
+
+  it('a dim dot between each two facts on a line, EFFECT\'s too, and none leading a line where the facts break', () => {
+    const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')
+    // Each fact after the first has a dot hung in the gap before it...
+    expect(css).toMatch(/\.welllist__facts \{ --facts-sep: (\d+)px; flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px var\(--facts-sep\); overflow-x: clip; \}/)
+    expect(css).toMatch(/\.welllist__facts > \* \+ \*::before \{ content: '\\00b7'; position: absolute; top: 50%; left: calc\(var\(--facts-sep\) \/ -2\);/)
+    // ...so a fact that starts a line has its dot outside the run, clipped, and no fact brings a dot of its own.
+    expect(css).not.toMatch(/\.welllist__effect::before/)
+    expect(css).not.toMatch(/\.welllist__size::before/)
   })
 
   it('in the open chip, beside each well that pulls you and no other, in a place every well keeps', async () => {

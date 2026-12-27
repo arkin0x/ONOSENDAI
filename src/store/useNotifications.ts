@@ -48,6 +48,17 @@ function loadSeen(me: string): number {
   try { return Number(localStorage.getItem(SEEN_KEY(me))) || 0 } catch { return 0 }
 }
 
+/** How far `me` has read the notifications (unix seconds): the player record's. */
+export const notificationsSeen = (me: string): number => (me ? loadSeen(me) : 0)
+
+/** Read that far on another device: kept here, the later of the two. */
+export function adoptNotificationsSeen(me: string, upTo: number): void {
+  if (!me || upTo <= loadSeen(me)) return
+  try { localStorage.setItem(SEEN_KEY(me), String(upTo)) } catch { return }
+  const s = useNotifications.getState()
+  if (s.me === me && upTo > s.lastSeen) useNotifications.setState({ lastSeen: upTo })
+}
+
 /**
  * Chat lines that tagged you (arkinox, 2026-10-13). Chat is ephemeral and no
  * relay keeps it, so these are the one kind of notification made on this

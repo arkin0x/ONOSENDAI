@@ -5850,7 +5850,7 @@ select.avatars__input option:checked {
   padding: 0;
 }
 
-.touchpad__key:active {
+.touchpad__key:is(:active, .is-pressed) {
   background: rgba(0, 229, 255, 0.3);
   border-color: var(--accent, #00e5ff);
 }
@@ -5918,7 +5918,7 @@ select.avatars__input option:checked {
   background-image: linear-gradient(rgba(0, 229, 255, 0.16), rgba(0, 229, 255, 0.16));
 }
 
-.touchpad__hub:active {
+.touchpad__hub:is(:active, .is-pressed) {
   background-image: linear-gradient(rgba(0, 229, 255, 0.3), rgba(0, 229, 255, 0.3));
   border-color: var(--accent, #00e5ff);
 }
@@ -13077,11 +13077,11 @@ a.feed__act { text-decoration: none; }
  * yellow, WALK red, over the same dark ground, so what a press will do is
  * readable before it is pressed. A tint layered as an image over the key's
  * own background, and not while pressed, so the pressed flash is unchanged. */
-.touchpad--mode-hop .touchpad__key:not(:active),
+.touchpad--mode-hop .touchpad__key:not(:active, .is-pressed),
 .touchops--mode-hop .touchops__cancel:not(:active) {
   background-image: linear-gradient(rgba(0, 229, 255, 0.09), rgba(0, 229, 255, 0.09));
 }
-.touchpad--mode-view .touchpad__key:not(:active),
+.touchpad--mode-view .touchpad__key:not(:active, .is-pressed),
 .touchops--mode-view .touchops__cancel:not(:active) {
   background-image: linear-gradient(rgba(255, 176, 32, 0.16), rgba(255, 176, 32, 0.16));
   border-color: rgba(255, 176, 32, 0.35);
@@ -13562,14 +13562,14 @@ a.feed__act { text-decoration: none; }
   --scan: #a98bff;
   --scan-rgb: 169, 139, 255;
 }
-.touchpad--mode-scan .touchpad__key:not(:active),
+.touchpad--mode-scan .touchpad__key:not(:active, .is-pressed),
 .touchops--mode-scan .touchops__cancel:not(:active) {
   background-image: linear-gradient(rgba(var(--scan-rgb), 0.16), rgba(var(--scan-rgb), 0.16));
   border-color: rgba(var(--scan-rgb), 0.42);
 }
 .touchpad--mode-scan .touchpad__key,
 .touchops--mode-scan .touchops__cancel { color: var(--scan); }
-.touchpad--mode-scan .touchpad__key:active {
+.touchpad--mode-scan .touchpad__key:is(:active, .is-pressed) {
   background: rgba(var(--scan-rgb), 0.32);
   border-color: var(--scan);
 }
@@ -16943,6 +16943,29 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 /* VIEW WELL on one line in its half of the row, as ROUTE was: the words a little closer, never wrapped. */
 .codexwatch__acts .spritecard__view { white-space: nowrap; gap: 5px; padding: 0 6px; letter-spacing: 0.1em; }
 .codexwatch__acts .spritecard__route.is-on { --fill: rgba(0, 229, 255, 0.18); --border-c: var(--accent); }
+/* A wild well's details (BagCodexWells.tsx WellDetails; owner, 2026-12-27: "We don't need all that empty space under
+   the well picture. use it."): its picture with its name and first facts beside it, the rest of its facts across the
+   whole width under them, then its buttons in one row under everything, as wide as each other; four (UNWATCH too) two
+   and two. Its labels one width, so the values start in one line. */
+.codexwatch__hit--well { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "art words" "more more" "acts acts"; column-gap: 12px; row-gap: 6px; align-items: center; }
+.codexwatch__hit--well > .chamfer { grid-area: art; }
+.codexwatch__hit--well > .codexwatch__words { grid-area: words; }
+.codexwatch__hit--well .codexwatch__facts { grid-template-columns: 58px minmax(0, 1fr); }
+/* A label beside its value's first line, as tall as that line: a value that wraps goes on under it, the label stays put. */
+.codexwatch__hit--well .codexwatch__label { align-self: start; line-height: 15px; }
+.codexwatch__hit--well > .codexwatch__facts--all { grid-area: more; margin-top: 0; align-self: start; }
+.codexwatch__hit--well > .codexwatch__acts { grid-area: acts; display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 8px; margin: 0; }
+.codexwatch__hit--well > .codexwatch__acts:has(> :nth-child(4)) { grid-template-columns: 1fr 1fr; }
+.codexwatch__hit--well .codexwatch__acts .spritecard__view { padding: 0 5px; }
+/* A long value (a flat orbit's gibsons and metres): its metres on a line of their own under its gibsons where the line
+   is too narrow for both, starting in the value column, never cut off. The dot between them shows only while they share
+   a line: a part's dot sits in the room before it, and a part that starts a line has that room clipped away. */
+.codexwatch__value--wrap { white-space: normal; }
+.codexwatch__parts { display: flex; flex-wrap: wrap; margin-left: -1.6em; }
+.codexwatch__parts > span { position: relative; padding-left: 1.6em; white-space: nowrap; }
+.codexwatch__parts > span::before { content: '\00b7'; position: absolute; left: 0.5em; }
+/* The way to it and to its HOME, SAVED's arrow (terrain/SavedChunks.tsx Arrow), before the distance. */
+.codexwatch__value .saved-arrow { color: #fff; margin-right: 5px; vertical-align: -1px; }
 /* PIN: the bag's PLACE look, its icon before its word, one width whatever it says. */
 .codex__pin { min-width: 96px; }
 /* MINING in the CODEX: the menu's tiles as they were, scrolling under the chips. */
@@ -21344,13 +21367,33 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .statchip-wrap--aurora { --auroralist-max: 340px; }
   .auroralist .presence__droptop { padding-top: 4px; padding-bottom: 0; }
   .auroralist:has(.welllist__row--wild) .auroralist__list { margin-bottom: 0; padding-top: 0; }
-  .auroralist__row { padding: 2px 0; row-gap: 3px; scroll-snap-align: start; }
+  .auroralist__row { padding: 1px 0; row-gap: 2px; scroll-snap-align: start; }
   /* Scrolled in whole rows: a row is all in view or out of it, never cut through its buttons. */
   .auroralist .presence__list { scroll-snap-type: y mandatory; }
   .welllist__well :is(.welllist__wellacts, .welllist__wildacts) { flex: 0 0 auto; display: flex; margin-left: auto; gap: 6px; }
   .welllist__well :is(.auroralist__choice, .welllist__strength) { height: 28px; }
   .welllist__well .auroralist__choice { padding: 0 8px; gap: 5px; }
-  .welllist__well .welllist__strength { min-width: 36px; }
+  .welllist__well .welllist__strength { min-width: 30px; padding: 0 6px; }
+  /* Your well's row in its two lines, EFFECT and all (coordinator, 2026-12-27: "keep each well row to the height it had
+     before"): its strengths and PICK UP on its name's line, where another's switches are, tightened to fit (PICK UP its
+     arrow alone, its word kept for screen readers); its cores and EFFECT on the line under. Two wells of yours: each
+     keeps its own line of buttons. A name too long for the buttons beside it puts them on a line of their own, whole. Its
+     facts start under its name, its triangle under its picture, as upright. */
+  .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) > .welllist__wells, .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) .welllist__well { display: contents; }
+  .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) .welllist__wellacts { order: 1; }
+  .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts)::after { content: ''; order: 2; flex-basis: 100%; }
+  .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) :is(.welllist__pull, .welllist__size, .welllist__effect) { order: 3; }
+  .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) .welllist__pull { margin-left: 0; }
+  .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) .auroralist__refusal { order: 4; flex-basis: 100%; }
+  .welllist__well .welllist__pickup { width: 30px; padding: 0; justify-content: center; }
+  .welllist__pickup-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+/* A shorter phone on its side (844 by 390): the room between the chip and MOVE holds two whole rows only with the rows a
+   little tighter, its buttons 24px tall, rather than the list running over MOVE. */
+@media (orientation: landscape) and (max-height: 400px) {
+  .auroralist:has(.welllist__row--wild) .presence__list { padding-top: 1px; }
+  .auroralist__row { padding: 0; row-gap: 0; }
+  .welllist__well :is(.auroralist__choice, .welllist__strength), .welllist__row .auroralist__act { height: 24px; }
 }
 .welllist__card {
   position: absolute;
@@ -21371,11 +21414,36 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .welllist__card .codexwatch__hit { cursor: default; align-items: flex-start; padding: 0; gap: 8px; }
 /* The panel's row names it: the card is the facts, and ROUTE and ORBIT beside them. */
 .welllist__card .codexwatch__name, .welllist__card .codexwatch__kind { display: none; }
-.welllist__card .codexwatch__words { display: grid; grid-template-columns: auto auto; align-items: start; gap: 0 8px; }
+/* Its facts beside the picture, the rest under it, its buttons a column at the right: the card no taller than its facts. */
+.welllist__card .codexwatch__hit--well { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "art more acts"; column-gap: 8px; row-gap: 2px; align-items: start; }
+/* The row it opens from already names it: no name or size line, so its table starts at the card's top. */
+.welllist__card .codexwatch__words { display: none; }
+.welllist__card .codexwatch__hit--well > .codexwatch__acts { display: flex; flex-direction: column; gap: 6px; }
+/* Every fact in the card's height on a phone on its side, a line a little closer. */
+.welllist__card .codexwatch__facts { row-gap: 0; }
+/* Lines 12px tall, so all seven facts, and a giant's flat orbit on two lines, fit above the reticle. */
+.welllist__card .codexwatch__value, .welllist__card .codexwatch__hit--well .codexwatch__label { line-height: 12px; }
+/* Its picture small, the row's UNWATCH says it is watched: no pin over the ball. */
+.welllist__card .codex-frame__pin { display: none; }
+.welllist__card .codexwatch__hit--well > .codexwatch__acts > * { flex: none; height: 30px; }
 .welllist__card .codexwatch__facts { margin-top: 0; column-gap: 8px; }
 .welllist__card .codexwatch__label { letter-spacing: 0.1em; }
 .welllist__card .codexwatch__acts { display: flex; flex-direction: column; gap: 6px; margin: 0; }
 .welllist__card .spritecard__view { min-width: 0; padding-left: 8px; padding-right: 8px; }
+@media (orientation: landscape) and (max-height: 400px) {
+  /* The details card on a shorter phone on its side (844 by 390, 812 by 375): every fact and button whole above the
+     reticle, a flat orbit's gibsons and metres on one line. Its picture gives its width to the facts (the row beside it
+     is the well's), the values set a little closer, and the buttons a little shorter. */
+  /* Room for a giant's flat orbit wrapped onto a second line: the card may end 20px over the reticle's middle, still
+     clear of its 20px ring. */
+  .welllist__card { max-height: calc(50dvh - 20px - max(12px, env(safe-area-inset-top, 0px)) - var(--statusrow-h, var(--row-h, 44px)) - 6px); }
+  .welllist__card .codexwatch__hit--well { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "more acts"; }
+  .welllist__card .codexwatch__hit--well .codexwatch__facts { grid-template-columns: 50px minmax(0, 1fr); column-gap: 6px; }
+  .welllist__card .codexwatch__hit--well > .chamfer { display: none; }
+  .welllist__card .codexwatch__value { font-size: 10.5px; letter-spacing: 0; }
+  .welllist__card .codexwatch__hit--well > .codexwatch__acts { gap: 3px; }
+  .welllist__card .codexwatch__hit--well > .codexwatch__acts > * { height: 26px; }
+}
 .auroralist__refusal, .aurorapick__refusal { flex: 1 0 100%; font-size: 10.5px; color: #ffb547; }
 .aurorapick { display: flex; flex-direction: column; gap: 10px; padding: 8px 10px 10px; }
 /* The sky as it will look: the colour as drawn at its brightest, to black at the horizon. */
@@ -21430,6 +21498,10 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .welllist__size { flex: none; font-size: 10.5px; letter-spacing: 0.08em; color: #fff; white-space: nowrap; }
 .welllist__strength-shown { flex: none; font-size: 10.5px; letter-spacing: 0.08em; color: #fff; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .welllist__strength-shown::before { content: '\00b7'; margin-right: 8px; color: var(--dim); }
+/* A placed well's EFFECT, how far its pull reaches: the details' small label, then its value, after a dim dot. */
+.welllist__effect { flex: none; display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.welllist__effect::before { content: '\00b7'; margin-right: 2px; color: var(--dim); }
+.welllist__effect-value { font-size: 10.5px; letter-spacing: 0.08em; color: #fff; font-variant-numeric: tabular-nums; }
 /* Its actions: your well's strengths and PICK UP on a line of their own, at its two ends; a wild well's DETAILS and
    WATCH halves of a line, as a sprite card's. */
 .welllist__wellacts { flex: 1 0 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -21449,6 +21521,10 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* Its opacity alone, glow and all: the browser fades it without painting it again. */
 @keyframes pullmark { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .pullmark { animation: none; } }
+/* Gravity off, a well would pull you were it on (owner, 2026-12-27): the same triangle as an outline, red, a little dimmer. */
+.pullmark.is-would { color: #e8202c; fill: none; filter: drop-shadow(0 0 4px rgba(255, 45, 45, 0.5)); animation-name: pullmark-would; }
+@keyframes pullmark-would { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.8; } }
+@media (prefers-reduced-motion: reduce) { .pullmark.is-would { opacity: 0.8; } }
 .statchip--aurora { position: relative; }
 /* The chip grows to hold it (owner, 2026-12-27: "sized appropriately"), after the marks and the count: the row's last
    chip, so nothing else moves. Whether the chip fits the row is measured with its room in (statchip-wrap--measure), so
@@ -22712,8 +22788,8 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   border-radius: 0;
   background-image: none;
 }
-.app .touchpad .touchpad__key.chamfered:active,
-.app .touchpad .touchpad__hub.chamfered:active { --fill: var(--hudplate-press); --border-c: var(--accent, #00e5ff); }
+.app .touchpad .touchpad__key.chamfered:is(:active, .is-pressed),
+.app .touchpad .touchpad__hub.chamfered:is(:active, .is-pressed) { --fill: var(--hudplate-press); --border-c: var(--accent, #00e5ff); }
 .app .touchpad .touchpad__key.chamfered:disabled { --border-c: rgba(0, 229, 255, 0.18); }
 .app .touchpad .touchpad__key.chamfered:focus-visible,
 .app .touchpad .touchpad__hub.chamfered:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }

@@ -139,6 +139,7 @@ import { ShipCockpitLayer } from './ShipCockpitLayer'
 import { shipThumb, useShip } from '../store/useShip'
 import { shipReach, shipViewShare } from '../lib/ships/outside'
 import { FarTerrain } from './FarTerrain'
+import { BlockStars } from './BlockStars'
 import { HxWall } from './HxWall'
 import { PrizeToys } from './PrizeToys'
 import { Flares } from './Flares'
@@ -376,6 +377,8 @@ export function World(): JSX.Element {
       <PortalMirrors axes={axes} />
       {/* The blocks of the chunks you surveyed, in every mode, and TERRAIN's marks (TerrainLayer). */}
       <TerrainLayer axes={axes} />
+      {/* The Bitcoin blocks nearest you as stars on a far sky, unless Settings has them off (BlockStars). */}
+      <BlockStars axes={axes} />
       {/* The cockpit of the ship you sit in (store/useShip.ts), drawn last, over the world. */}
       <ShipCockpitLayer />
       {/* A far focus (spectating someone, or VIEW away from your field): the blocks round it as of now, where your own field holds none (FarTerrain). */}

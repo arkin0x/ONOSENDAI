@@ -7,7 +7,7 @@
 import { BUILT_IN, SALVAGE_SHARES, SALVAGE_TIERS, salvageName, type SalvageTier } from '../salvage/salvage'
 import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
 import { BLUEPRINT_SHIPS, SHIP_KINDS, shipByCard, shipOfPrize } from '../ships/shipDef'
-import { materialByCard } from '../materials/materialRecipes'
+import { MATERIAL_RECIPES, materialByCard } from '../materials/materialRecipes'
 import { blockName } from '../terrain/blocks'
 import { VOIDSIREN_NAME } from '../voidsiren/recipe'
 
@@ -60,7 +60,7 @@ export const AURORA_CARD_ID = 'game:aurora'
 /** What its prize is called. */
 export const AURORA_NAME = 'The Aurora'
 /** What the Aurora's blueprint says where DEPLOY would be. */
-export const AURORA_NO_DEPLOY = 'Everyone gets this one. Place the Aurora and it colours the sky of the room you are in.'
+export const AURORA_NO_DEPLOY = 'Everyone gets this one. Place the Aurora and it colours the sky of the h12 region you are in.'
 /** The Voidsiren's card id in BLUEPRINTS: one per identity. Its recipe, key and lookup: lib/voidsiren/recipe.ts. */
 export const VOIDSIREN_CARD_ID = 'game:voidsiren'
 /** What the Voidsiren's blueprint says where DEPLOY would be. */
@@ -117,14 +117,16 @@ export const gameRequires = (cardId?: string): string | undefined => (salvageOfC
 /** Whether a card is the game's own (never placed, never put in a chest). */
 export const isGameCard = (card: { source?: string }): boolean => card.source === 'game'
 /** What a material's blueprint says there. */
-export const MATERIAL_NO_DEPLOY = 'Everyone gets this one. A material to build with, and an ingredient for other blueprints.'
+export const materialNoDeploy = (about: string): string => `Everyone gets this one. ${about}`
 /** What a game card says where DEPLOY would be: its own line. */
 export const gameNoDeploy = (card: { record?: { id?: string } }): string => {
   const id = card.record?.id
-  if (shipByCard(id)) return SHIP_NO_DEPLOY
+  const ship = shipByCard(id)
+  if (ship) return ship.about ? `Everyone gets this one. ${ship.about}` : SHIP_NO_DEPLOY
   const salvage = salvageOfCard(id)
   if (salvage) return salvageWhat(salvage)
-  if (materialByCard(id)) return MATERIAL_NO_DEPLOY
+  const material = materialByCard(id)
+  if (material) return materialNoDeploy(material.about)
   return id === QUARRY_CARD_ID ? QUARRY_NO_DEPLOY : id === QUARRY_PLUS_CARD_ID ? QUARRY_PLUS_NO_DEPLOY : id === FLARE_CARD_ID ? FLARE_NO_DEPLOY : id === POD_CARD_ID ? POD_NO_DEPLOY : id === MISSILE_CARD_ID ? MISSILE_NO_DEPLOY : id === BATTERY_CARD_ID ? BATTERY_NO_DEPLOY : id === AURORA_CARD_ID ? AURORA_NO_DEPLOY : id === VOIDSIREN_CARD_ID ? VOIDSIREN_NO_DEPLOY : GAME_NO_DEPLOY
 }
 /** What a ship's blueprint says there. */
@@ -153,7 +155,7 @@ export const isSalvagePrize = (p: { type: string; tool?: string; tier?: number }
 /** Whether a prize is blocks (a material's). */
 export const isBlockPrize = (p: { type: string }): p is { type: 'block'; block: number; count?: number } => p.type === 'block'
 /** What a prize of blocks is called: "8 Hullplate", or its name alone for one. */
-export const blocksName = (p: { type: 'block'; block: number; count?: number }): string => ((p.count ?? 1) === 1 ? blockName(p.block) : `${p.count} ${blockName(p.block)}`)
+export const blocksName = (p: { type: 'block'; block: number; count?: number }): string => ((p.count ?? 1) === 1 ? blockName(p.block) : `${p.count} ${blockName(p.block) === 'Lens' ? 'Lenses' : blockName(p.block)}`)
 /** Whether a prize is the Compiler. */
 export const isCompilerPrize = (p: { type: string; tool?: string }): boolean => p.type === 'tool' && p.tool === 'compiler'
 /** What a tool this version has no name for is called where it waits, and what is said of it: never another tool's name. */
@@ -161,23 +163,24 @@ export const LATER_NAME = 'A prize from a newer version'
 export const LATER_WHAT = 'This version cannot open it yet. It waits here.'
 /** What a tool prize is called. */
 export const toolName = (p: { type: string; tool?: string; tier?: number }): string => (shipOfPrize(p) ? shipOfPrize(p)!.name : isSalvagePrize(p) ? salvageName(p.tier) : isQuarryPrize(p) ? QUARRY_NAME : isQuarryPlusPrize(p) ? QUARRY_PLUS_NAME : isFlarePrize(p) ? 'Beacon Flare' : isPodPrize(p) ? POD_NAME : isMissilePrize(p) ? MISSILE_NAME : isAuroraPrize(p) ? AURORA_NAME : isVoidsirenPrize(p) ? VOIDSIREN_NAME : isCompilerPrize(p) ? 'The Compiler' : LATER_NAME)
-/** What a tool or a block prize is, in one line where it waits to be taken. */
-export function toolWhat(p: { type: string; tool?: string; tier?: number; count?: number }): string {
-  if (shipOfPrize(p)) return `${shipOfPrize(p)!.name}. It joins your hotbar: tap its slot to get in, and again to get out.`
-  if (isBlockPrize(p)) return 'A material: blocks to build with.'
-  if (isFlarePrize(p)) return 'A beacon flare. It joins your hotbar: PLACE it to light it.'
-  if (isSalvagePrize(p)) return `It goes in your bag. ${salvageWhat(p.tier)}`
-  if (isPodPrize(p)) return 'The Swarm Pod. It joins your hotbar: hold LAUNCH with it.'
-  if (isAuroraPrize(p)) return 'The Aurora. It joins your hotbar: PLACE it to colour the sky of the room you are in.'
-  if (isVoidsirenPrize(p)) return 'The Voidsiren. It joins your hotbar: tap its slot to play it.'
-  if (isBatteryPrize(p)) return 'Four hundred missiles. They show on the Swarm Pod\'s slot.'
+/** What a tool or a block prize does, where it waits to be taken and in what you hold (owner, 2026-12-27: "a proper description" that "explains what it does"). */
+export function toolWhat(p: { type: string; tool?: string; tier?: number; block?: number; count?: number }): string {
+  const ship = shipOfPrize(p)
+  if (ship) return ship.about ?? `${ship.name}. It joins your hotbar: tap its slot to get in, and again to get out.`
+  if (isBlockPrize(p)) return MATERIAL_RECIPES.find((m) => m.id === p.block)?.about ?? 'Blocks to build with.'
+  if (isFlarePrize(p)) return 'A beacon you set down and light from your hotbar. For a short time it can be seen in its own colour from anywhere in Cyberspace.'
+  if (isSalvagePrize(p)) return `An upgrade you fit to your tools, so smashing gives blocks back. ${salvageWhat(p.tier)}`
+  if (isPodPrize(p)) return 'A missile launcher for your back. It fires at whatever you aim at, and its missiles destroy only blocks.'
+  if (isAuroraPrize(p)) return 'A sky projector. Place it and it colours the sky of the h12 region you are in.'
+  if (isVoidsirenPrize(p)) return 'The Voidsiren, a kalimba grown in the void. Play it anywhere, or use it to open what a melody has locked.'
+  if (isBatteryPrize(p)) return 'Four hundred missiles, the ammunition the Swarm Pod fires.'
   // What a compile makes now (MISSILE_COUNT), whatever count a card saved before the owner's 50 (2026-12-17) carries.
-  if (isMissilePrize(p)) return `${MISSILE_COUNT === 50 ? 'Fifty' : MISSILE_COUNT} missiles. They show on the Swarm Pod's slot.`
-  if (isCompilerPrize(p)) return 'A tool. It joins your hotbar: hold SMASH with it.'
-  if (isQuarryPlusPrize(p)) return `${p.count === 7 ? 'Seven' : p.count ?? 1} ${QUARRY_PLUS_NAME}. They join your hotbar: PLACE one and it clears a 15x15x15 area.`
+  if (isMissilePrize(p)) return `${MISSILE_COUNT === 50 ? 'Fifty' : MISSILE_COUNT} missiles, the ammunition the Swarm Pod fires.`
+  if (isCompilerPrize(p)) return 'A heavy hammer that smashes builds up to 16 blocks across, and compiles the ones that match a blueprint.'
+  if (isQuarryPlusPrize(p)) return `${p.count === 7 ? 'Seven' : p.count ?? 1} ${QUARRY_PLUS_NAME}. Set one down and it loosens every block in a 15x15x15 area, ready to collect.`
   if (!isQuarryPrize(p)) return LATER_WHAT
   const n = p.count ?? 1
-  return `${n === 7 ? 'Seven' : n} Quarry Charges. They join your hotbar: PLACE one and it clears the blocks round it.`
+  return `${n === 7 ? 'Seven' : n} Quarry Charges. Set one down and it loosens every block in a 7x7x7 area, ready to collect.`
 }
 
 /**

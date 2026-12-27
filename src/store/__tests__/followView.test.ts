@@ -320,8 +320,12 @@ describe('RECALL', () => {
     expect(following()).toBe(false)
     expect(currentPadMode()).toBe('terrain')
   })
-  it('from a far place too, by V, the cursor home; from SCAN with its visor off', () => {
+  it('from a far place too, by V, the cursor home first, still in VIEW; then behind you; from SCAN with its visor off', () => {
     openViewAt(far(), S().plane, 'THERE')
+    viewKey(() => false)
+    expect(following()).toBe(false)
+    expect(currentPadMode()).toBe('view')
+    expect(S().cursor).toEqual(S().position)
     viewKey(() => false)
     expect(following()).toBe(true)
     expect(S().cursor).toEqual(S().position)

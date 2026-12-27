@@ -22,8 +22,8 @@
  * your own signed hyperjump all the same. Nor are an earlier chain's nebula tiers read from the relay: those need the
  * terrain under every action it holds.
  *
- * Kept in IndexedDB, one record per pubkey, `onosendai:codex-past:<pubkey>` (lib/kvStore.ts MOVED_PREFIXES). Nothing
- * is published.
+ * Kept in IndexedDB, one record per pubkey, `onosendai:codex-past:<pubkey>` (lib/kvStore.ts MOVED_PREFIXES); the finds
+ * (never how far the relay was read) go to your other devices in your private player record (store/playerSync.ts).
  */
 
 import type { Filter } from 'nostr-tools/filter'
@@ -94,6 +94,12 @@ function save(pubkey: string, record: PastRecord): void {
 export function forgetCodexPast(): void {
   memory.clear()
   run++
+}
+
+/** What `pubkey`'s earlier chains proved, as kept here (what the player record is made from). */
+export function pastFinds(pubkey: string): Pick<ChainFinds, 'firsts' | 'arrivals'> {
+  const { firsts, arrivals } = recordFor(pubkey)
+  return { firsts, arrivals }
 }
 
 /** `finds` (the current chain's) with what `pubkey`'s earlier chains proved; `finds` itself when they proved nothing. */

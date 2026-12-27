@@ -88,6 +88,7 @@ vi.mock('../TargetProjector', async (real) => ({ ...(await real<object>()), Targ
 vi.mock('../Travel', async (real) => ({ ...(await real<object>()), Travel: stub('Travel') }))
 vi.mock('../TvLayer', async (real) => ({ ...(await real<object>()), TvLayer: stub('TvLayer') }))
 vi.mock('../TvScreenEffect', async (real) => ({ ...(await real<object>()), TvScreenEffect: stub('TvScreenEffect') }))
+vi.mock('../BlockStars', async (real) => ({ ...(await real<object>()), BlockStars: stub('BlockStars') }))
 
 import { createElement } from 'react'
 import { mount, settled, type Mounted } from '../../test/elementRoot'

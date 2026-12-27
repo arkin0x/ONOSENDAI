@@ -39,7 +39,7 @@ import { NOW, UP_TAU_S, W_OUT, easeUp, vec3 } from '../lib/gravityWell/wellField
 import { UP_HOLD } from '../lib/gravityWell/wellRules'
 import { GRIP_STATIC, wellDoubleJump, wellJump, wellScratch, wellStandOn, wellStep, wishAcross, type WellStepEnv, type WishInput } from '../lib/gravityWell/wellWalk'
 import { wellField, wellHold, wellView, wellWalker } from './wellHold'
-import { noPull, tellPull } from './wellPull'
+import { noPull, tellPull, useWellPull } from './wellPull'
 import { clearFluidPause, fluidNudge, fluidOn, fluidPauseCheck, useFluidWalk } from './fluidSwitch'
 import { heldLevel, heldNow, runHeld } from './walkHold'
 import { stickShipShare } from '../lib/walkStick'
@@ -321,8 +321,9 @@ export function tickFluid(now: number = walkNow()): boolean {
   // Gravity wells (DECK-0010 §8.12.7): where their field reaches the walker, under gravity, their own step moves it.
   // Never a seated ship: wells do not pull ships yet, so nothing may say one is pulled (the streaks, the red triangle and
   // the chip's pulse all follow this hold). When wells pull ships (#1430, ?shipwells=1), the display goes on here
-  // together with the pull, never one without the other.
-  if (wellFrame(gravity && !shipDrive.seated, g, cs.plane, length, real, dt)) {
+  // together with the pull, never one without the other. With gravity off, walking, the triangle still says which wells
+  // would pull you if it were on (an outline, store/wellPull.ts), and nothing else.
+  if (wellFrame(gravity && !shipDrive.seated, !gravity && !shipDrive.seated, g, cs.plane, length, real, dt)) {
     wellWalk(dt, now, length, cs.plane)
     decay(dt)
     st.wasFalling = false
@@ -1436,8 +1437,17 @@ function outpullsWorld(plane: number): boolean {
   return x * x + y * y + z * z > world * world
 }
 
-/** Whether the wells hold the walker this frame: taking hold, keeping it, or letting go. The walk's down is `g`. */
-function wellFrame(gravity: boolean, g: AxisDirection, plane: number, length: bigint, realNow: number, dt: number): boolean {
+/** How hard each well would pull the walker were gravity on, and where it is, for the warning alone (wellFrame). */
+const wouldPull = new Float64Array(wellField.pulls.length)
+const wouldAt = vec3()
+const wouldG = vec3()
+
+/**
+ * Whether the wells hold the walker this frame: taking hold, keeping it, or letting go. The walk's down is `g`.
+ * `idle`: gravity is off, walking; the wells whose pull reaches the walker are told to the warning as ones that would
+ * pull it, and nothing else is done with them.
+ */
+function wellFrame(gravity: boolean, idle: boolean, g: AxisDirection, plane: number, length: bigint, realNow: number, dt: number): boolean {
   const field = wellField
   field.io[NOW] = realNow
   // Wild wells (behind ?wildwells=1) to where they are now, by the world clock; off, nothing.
@@ -1496,6 +1506,13 @@ function wellFrame(gravity: boolean, g: AxisDirection, plane: number, length: bi
     wellAir.groundAt = -1
   }
   if (!wellHold.active) {
+    if (idle && field.any() && st.anchor) {
+      field.setAnchor(st.anchor)
+      wouldAt[0] = st.frac.x * k; wouldAt[1] = st.frac.y * k; wouldAt[2] = st.frac.z * k
+      field.gravityAt(wouldAt, plane, d, wouldG, wouldPull)
+      if (field.io[W_OUT] > 0) tellPull(dt, wouldPull, false)
+      else noPull()
+    } else if (!useWellPull.getState().on) noPull()
     wellHome(g, dt)
     // Standing on the ground outside every field (no fall in the air for a moment): the next well's air has its double jump.
     if (fallState() !== null) wellAir.groundAt = -1

@@ -138,7 +138,7 @@ describe('which pictures are the protocol\'s (Scene.tsx)', () => {
     'RidePath', 'CoveringBox', 'CrossingFlash', 'PathTrail', 'GameRegionBox', 'PrefixRegionBox', 'RegionSelectBox', 'SpawnMarker', 'TutorialTarget',
     'TutorialBoxMark', 'HxWall', 'AudioSpheres', 'StarredMarks', 'SkullMarks', 'ShardGhost', 'DeployRegionBox', 'ScanRegionBox', 'RoomOutline',
     'StepBox', 'ChatRoomBox', 'SecretRegions', 'Cursor', 'ViewTapLayer', 'ShaderPointField', 'FollowDots']
-  const KEPT = ['BlackSun', 'AuroraSky', 'NebulaField', 'Sprites', 'Earth', 'EarthHorizon', 'EarthPatch', 'EarthPin', 'TransitAvatar', 'TargetAvatars',
+  const KEPT = ['BlackSun', 'AuroraSky', 'NebulaField', 'Sprites', 'BlockStars', 'Earth', 'EarthHorizon', 'EarthPatch', 'EarthPin', 'TransitAvatar', 'TargetAvatars',
     'PresenceAvatars', 'WorldShards', 'PortalMirrors', 'TerrainLayer', 'ShipCockpitLayer', 'FarTerrain', 'PrizeToys', 'AuroraStones', 'GravityWells',
     'WildWells', 'Flares', 'WorldSeeds', 'FarShardDots', 'WorldMessages', 'ChestLooks', 'DoorRooms', 'Avatar']
   it.each(DROPPED)('%s is left out of the reflection', (name) => { expect(inside.has(name)).toBe(true) })

@@ -272,6 +272,26 @@ describe('each wild well\'s "Pulling you": under its mark, at the start of its f
     expect(block).not.toMatch(/\.welllist__wells \{[^}]*display: none/)
     expect(block).not.toMatch(/\.welllist__pull \{[^}]*display: none/)
     expect(block).not.toMatch(/\.auroralist__name \{[^}]*(ellipsis|display: none)/)
+    // EFFECT kept (coordinator, 2026-12-27: keep EFFECT, no half-cut rows): never hidden here.
+    expect(block).not.toMatch(/welllist__effect[^{]*\{[^}]*(display: none|visibility: hidden)/)
+  })
+
+  it('your well\'s row keeps its two lines with EFFECT: its buttons on its name\'s line, its cores and EFFECT under; PICK UP its arrow, its word for screen readers', () => {
+    const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')
+    const at = css.indexOf('.auroralist:has(.welllist__row--wild) { --hudpanel-bottom')
+    const block = css.slice(css.lastIndexOf('@media (orientation: landscape) and (max-height: 520px)', at), css.indexOf('\n}\n', at))
+    const own = '.welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts)'
+    const esc = own.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    expect(block).toMatch(new RegExp(`${esc} > \\.welllist__wells, ${esc} \\.welllist__well \\{ display: contents; \\}`))
+    expect(block).toMatch(new RegExp(`${esc} \\.welllist__wellacts \\{ order: 1; \\}`))
+    expect(block).toMatch(new RegExp(`${esc}::after \\{ content: ''; order: 2; flex-basis: 100%; \\}`))
+    expect(block).toMatch(new RegExp(`${esc} :is\\(\\.welllist__pull, \\.welllist__size, \\.welllist__effect\\) \\{ order: 3; \\}`))
+    // The word tucked away for the eye alone, never display: none, so a screen reader still reads PICK UP.
+    expect(block).toMatch(/\.welllist__pickup-word \{ position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset\(50%\); white-space: nowrap; \}/)
+    // A shorter phone on its side: the rows a little tighter so two show whole above MOVE.
+    expect(css).toMatch(/@media \(orientation: landscape\) and \(max-height: 400px\) \{\n[^}]*\}\n  \.auroralist__row \{ padding: 0; row-gap: 0; \}\n  \.welllist__well :is\(\.auroralist__choice, \.welllist__strength\), \.welllist__row \.auroralist__act \{ height: 24px; \}/)
+    const src = readFileSync(new URL('../AuroraChip.tsx', import.meta.url), 'utf8')
+    expect(src).toMatch(/aria-label="Pick it up" title="Pick up"><ArrowDownToLine size=\{13\} strokeWidth=\{2\.25\} aria-hidden \/><span className="welllist__pickup-word">PICK UP<\/span><\/button>/)
   })
 })
 

@@ -21373,13 +21373,33 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .statchip-wrap--aurora { --auroralist-max: 340px; }
   .auroralist .presence__droptop { padding-top: 4px; padding-bottom: 0; }
   .auroralist:has(.welllist__row--wild) .auroralist__list { margin-bottom: 0; padding-top: 0; }
-  .auroralist__row { padding: 2px 0; row-gap: 3px; scroll-snap-align: start; }
+  .auroralist__row { padding: 1px 0; row-gap: 2px; scroll-snap-align: start; }
   /* Scrolled in whole rows: a row is all in view or out of it, never cut through its buttons. */
   .auroralist .presence__list { scroll-snap-type: y mandatory; }
   .welllist__well :is(.welllist__wellacts, .welllist__wildacts) { flex: 0 0 auto; display: flex; margin-left: auto; gap: 6px; }
   .welllist__well :is(.auroralist__choice, .welllist__strength) { height: 28px; }
   .welllist__well .auroralist__choice { padding: 0 8px; gap: 5px; }
-  .welllist__well .welllist__strength { min-width: 36px; }
+  .welllist__well .welllist__strength { min-width: 30px; padding: 0 6px; }
+  /* Your well's row in its two lines, EFFECT and all (coordinator, 2026-12-27: "keep each well row to the height it had
+     before"): its strengths and PICK UP on its name's line, where another's switches are, tightened to fit (PICK UP its
+     arrow alone, its word kept for screen readers); its cores and EFFECT on the line under. Two wells of yours: each
+     keeps its own line of buttons. A name too long for the buttons beside it puts them on a line of their own, whole. Its
+     facts start under its name, its triangle under its picture, as upright. */
+  .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) > .welllist__wells, .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) .welllist__well { display: contents; }
+  .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) .welllist__wellacts { order: 1; }
+  .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts)::after { content: ''; order: 2; flex-basis: 100%; }
+  .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) :is(.welllist__pull, .welllist__size, .welllist__effect) { order: 3; }
+  .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) .welllist__pull { margin-left: 0; }
+  .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) .auroralist__refusal { order: 4; flex-basis: 100%; }
+  .welllist__well .welllist__pickup { width: 30px; padding: 0; justify-content: center; }
+  .welllist__pickup-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+/* A shorter phone on its side (844 by 390): the room between the chip and MOVE holds two whole rows only with the rows a
+   little tighter, its buttons 24px tall, rather than the list running over MOVE. */
+@media (orientation: landscape) and (max-height: 400px) {
+  .auroralist:has(.welllist__row--wild) .presence__list { padding-top: 1px; }
+  .auroralist__row { padding: 0; row-gap: 0; }
+  .welllist__well :is(.auroralist__choice, .welllist__strength), .welllist__row .auroralist__act { height: 24px; }
 }
 .welllist__card {
   position: absolute;

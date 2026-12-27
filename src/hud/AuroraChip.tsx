@@ -286,7 +286,7 @@ function OwnWell({ w, lookupId }: { w: Well; lookupId: string }): JSX.Element {
           >{strengthWord(s)}</button>
         ))}
       </span>
-      <button type="button" className="auroralist__choice welllist__pickup chamfered" onClick={() => void pickUpWell(lookupId, w.id)} aria-label="Pick it up" title="Pick up"><ArrowDownToLine size={13} strokeWidth={2.25} aria-hidden />PICK UP</button>
+      <button type="button" className="auroralist__choice welllist__pickup chamfered" onClick={() => void pickUpWell(lookupId, w.id)} aria-label="Pick it up" title="Pick up"><ArrowDownToLine size={13} strokeWidth={2.25} aria-hidden /><span className="welllist__pickup-word">PICK UP</span></button>
       </span>
       {refusal && <span className="auroralist__refusal" role="status">{refusal}</span>}
     </span>

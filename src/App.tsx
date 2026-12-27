@@ -134,6 +134,7 @@ import { ViewFlyButtons } from './hud/ViewFlyButtons'
 import { ScanControls } from './hud/ScanControls'
 import { SyncWarning } from './hud/SyncWarning'
 import { RouteOverlay } from './hud/RouteOverlay'
+import { CursorReadout } from './hud/CursorReadout'
 import { ViewMenu } from './hud/ViewMenu'
 import { MenuButton } from './hud/MenuButton'
 import { Compass3D } from './scene/Compass3D'
@@ -797,6 +798,8 @@ export default function App(): JSX.Element {
             (arkinox, 2026-10-12), and placing moves no avatar, so there is
             no route to show. */}
         {shows('route') && showPad && !offerUp && !deploying && <RouteOverlay />}
+        {/* VIEW's cursor readout: DISTANCE, OPS, K and LCA while the cursor is off your avatar (hud/CursorReadout.tsx). */}
+        {showPad && !offerUp && !deploying && <CursorReadout />}
         {/* WALK's look ball, in the bottom right over JUMP and DOWN
             (WalkLookSphere.tsx). It folds away with the pad, which a tap on
             the scene folds; not while the menu covers the scene or while placing. */}

@@ -109,10 +109,19 @@ for (const size of SIZES) {
   const choose = (slot) => page.evaluate(async (n) => { (await import('/src/store/useTerrain.ts')).useTerrain.getState().selectSlot(n) }, slot)
   for (const item of ITEMS) {
     if (slots[item] < 0) { console.log(`FAIL ${size.name} ${item}: no slot for it`); failed++; continue }
+    // The Hammer is held only before the Compiler is yours (it takes the Hammer's place): for its shot the Compiler is
+    // set aside, then given back.
+    await page.evaluate(async (h) => {
+      const t = await import('/src/store/useTerrain.ts')
+      const inv = t.useTerrain.getState().inventory
+      if (h && inv.compiler) { window.__compilerAside = inv.compiler; t.useTerrain.setState({ inventory: { ...inv, compiler: undefined } }) }
+      if (!h && window.__compilerAside) { t.useTerrain.setState({ inventory: { ...inv, compiler: window.__compilerAside } }); window.__compilerAside = undefined }
+    }, item === 'hammer')
     await choose(slots[item])
     await page.waitForTimeout(3500)
     await page.evaluate(() => { for (const a of document.getAnimations()) { a.pause(); a.currentTime = 0 } })
     await page.waitForTimeout(400)
+    const drawn = await page.evaluate(() => [...document.querySelectorAll('.terrain-held, .terrain-compiler')].some((e) => getComputedStyle(e).visibility !== 'hidden' && e.querySelector('canvas, .terrain-held__cube')))
     const check = await page.evaluate(() => {
       const b = document.querySelector('button.walklook'), p = document.querySelector('.walklook--picture')
       if (!b) return { ball: false }
@@ -122,9 +131,9 @@ for (const size of SIZES) {
     })
     await page.screenshot({ path: `${OUT}/${TAG}-${size.name}-${item}.png`, timeout: 180_000 })
     const same = check.picture && check.box && check.picture.every((x, i) => Math.abs(x - check.box[i]) < 0.6)
-    const ok = check.ball && check.finger && (TAG === 'before' || same)
+    const ok = check.ball && check.finger && drawn && (TAG === 'before' || same)
     if (!ok) failed++
-    const line = `${ok ? 'ok  ' : 'FAIL'} ${size.name} ${item}: LOOK ball ${check.ball ? `at ${check.box}` : 'not shown'}; a finger at its middle ${check.finger ? 'finds the ball' : 'finds something else'}; picture ${check.picture ? (same ? 'in the same box' : `at ${check.picture}`) : 'none'}`
+    const line = `${ok ? 'ok  ' : 'FAIL'} ${size.name} ${item}: LOOK ball ${check.ball ? `at ${check.box}` : 'not shown'}; a finger at its middle ${check.finger ? 'finds the ball' : 'finds something else'}; picture ${check.picture ? (same ? 'in the same box' : `at ${check.picture}`) : 'none'}; the hand ${drawn ? 'drawn' : 'NOT drawn'}`
     console.log(line); lines.push(line)
   }
   if (errors.length) { failed++; lines.push(`FAIL ${size.name}: page errors: ${[...new Set(errors)].join('; ')}`) }

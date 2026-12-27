@@ -134,6 +134,7 @@ import { DEFAULT_MODES, MAIN_VIEW_MODES, customModesApply, modeInfo, nextInRing,
 import { useCover, useGuard, type GuardFolds } from '../hooks/useCover'
 import { VIEW_PAD_KEYS, cursorMoveKeys } from './cursorMoves'
 import { stepCursor } from '../store/cursorStep'
+import { pressNearestKey } from './padGap'
 import { WalkStickHome, WalkStickZone } from './WalkStick'
 import { ShipThrottle } from './ShipThrottle'
 import { ShipRefuel } from './ShipRefuel'
@@ -681,8 +682,9 @@ export function TouchControls(): JSX.Element {
   const cursorStays = !viewFollow.cursor && !building
   const cursorHome = !armed && (cursorStays || (!viewAway && !flown))
   // Past the tour the slot is RECALL's in every free VIEW, wherever its cursor and camera are (owner, 2026-12-21: a drag
-  // "will change the VIEW button to RECALL"): it takes the camera back behind you, where the button is VIEW and one press
-  // is GO (store/followView.ts). A placement's cards keep the rule above.
+  // "will change the VIEW button to RECALL"): with the cursor off your avatar it brings the cursor home and VIEW stays
+  // (owner, 2026-12-27); with it on you it takes the camera back behind you, where the button is VIEW and one press is GO
+  // (store/followView.ts, store/padMode.ts viewToAvatar). A placement's cards keep the rule above.
   const touring = useDemo((s) => s.active)
   const recallInViewSlot = viewFromMain && !walking && (!cursorHome || (!building && !touring && recallsBehind()))
   const stopInView = !recallInViewSlot && (computing || stopping || (!resting && !rideOn) || (regionActive && regionGrown))
@@ -816,7 +818,7 @@ export function TouchControls(): JSX.Element {
         : regionActive && regionGrown ? 'Reset the region to its size when region mode started (RECALL)'
         : building ? 'Bring the build cursor back to your avatar, still in BUILD (X)'
         : regionActive ? 'Recall the cursor to where region mode started; there already, end region mode and recall it home, still in VIEW'
-        : viewing && recallsBehind() ? `Recall: the camera back behind you${xIsScale ? '' : ' (X)'}`
+        : viewing && recallsBehind() && cursorOnYou ? `Recall: the camera back behind you${xIsScale ? '' : ' (X)'}`
         : scanning ? `Recall the cursor and the view to your avatar, still in SCAN${xIsScale ? '' : ' (X)'}`
         : viewing ? `Recall the cursor and the view to your avatar, still in VIEW${xIsScale ? '' : ' (X)'}` : 'Recall cursor (X)'}
       {...noCallout}
@@ -889,7 +891,9 @@ export function TouchControls(): JSX.Element {
 
   return (
     <>
-      <div ref={padRef} className={`touchpad touchpad--mode-${mode}${terrainOn ? ' touchpad--terrain' : ''}${atHead ? '' : ' touchpad--scale'}${viewDock ? ` touchpad--nudge${nudgeOpen && nudgeShown ? ' is-open' : ''}` : ''}`} role="group" aria-label={walking ? 'Walk' : 'Move cursor and change scale'}>
+      <div ref={padRef} className={`touchpad touchpad--mode-${mode}${terrainOn ? ' touchpad--terrain' : ''}${atHead ? '' : ' touchpad--scale'}${viewDock ? ` touchpad--nudge${nudgeOpen && nudgeShown ? ' is-open' : ''}` : ''}`} role="group" aria-label={walking ? 'Walk' : 'Move cursor and change scale'}
+        // NUDGE's pad: a press between its keys, or on a key's cut corner, lands on the nearest key (hud/padGap.ts).
+        onPointerDown={viewDock && !walking ? pressNearestKey : undefined}>
         {/* The purple cube: the scale key taken to its end, 2^84, in one press.
             It changes the scale and nothing else, so whatever you are looking
             at stays what you are looking at, only seen from the top of the

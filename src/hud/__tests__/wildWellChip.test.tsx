@@ -242,6 +242,38 @@ describe('DETAILS on a phone on its side: a card beside the panel', () => {
       await m.unmount()
     } finally { (globalThis as { matchMedia?: unknown }).matchMedia = was }
   })
+
+  it('goes when its well is no longer near: wild wells turned off, or you walk out of its reach', async () => {
+    const was = (globalThis as { matchMedia?: unknown }).matchMedia
+    ;(globalThis as { matchMedia?: unknown }).matchMedia = (q: string) => ({ matches: q.includes('landscape'), media: q, addEventListener: () => {}, removeEventListener: () => {} })
+    // A placed well of yours in the room too, so the panel stays open when the wild one goes.
+    const at0 = wildCentreAt(well, NOW)
+    useGravityWells.setState({ owners: [{ owner: me(), wells: [{ owner: me(), id: 'mine', at: at0, plane: well.plane, cores: 1, strength: '1', placed: 1, createdAt: 1, out: false }] }] })
+    try {
+      beside()
+      const m = await mount(createElement(AuroraChip))
+      setStatusPanel('auroras', true); await settle()
+      await m.press('DETAILS'); await settle()
+      expect(classed(m, 'welllist__card')).toHaveLength(1)
+      setWildWellsSwitchForTest(false)
+      checkWildHere(); await settle()
+      expect(classed(m, 'auroralist')).toHaveLength(1)
+      expect(classed(m, 'welllist__card')).toHaveLength(0)
+      await m.unmount()
+      setWildWellsSwitchForTest(true)
+      beside()
+      const n = await mount(createElement(AuroraChip))
+      setStatusPanel('auroras', true); await settle()
+      await n.press('DETAILS'); await settle()
+      expect(classed(n, 'welllist__card')).toHaveLength(1)
+      const at = wildCentreAt(well, NOW)
+      useCyberspace.setState({ cursor: { ...at, x: at.x + BigInt(Math.ceil(well.reach * 4)) } })
+      checkWildHere(); await settle()
+      expect(classed(n, 'auroralist')).toHaveLength(1)
+      expect(classed(n, 'welllist__card')).toHaveLength(0)
+      await n.unmount()
+    } finally { (globalThis as { matchMedia?: unknown }).matchMedia = was }
+  })
 })
 
 describe('DETAILS: kept up to date while open, and only yours', () => {

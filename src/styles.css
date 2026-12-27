@@ -21310,10 +21310,13 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    above it (the pad's top is 204px up), and its list scrolls inside. Its details open in a card beside the panel
    (AuroraChip.tsx WildDetails card), on the panel's top line, ending above the reticle at the screen's middle. */
 @media (orientation: landscape) and (max-height: 520px) {
-  .auroralist:has(.welllist__row--wild) { --hudpanel-bottom: 212px; display: flex; flex-direction: column; overflow: hidden; }
-  .auroralist:has(.welllist__row--wild) .presence__list { flex: 1 1 auto; min-height: 0; max-height: none; }
-  /* DETAILS and WATCH on the name's line, the name short, so the buttons are in the little room there is. */
-  .welllist__row--wild .auroralist__name { flex: 1 1 0; }
+  .auroralist:has(.welllist__row--wild) { --hudpanel-bottom: 206px; display: flex; flex-direction: column; overflow: hidden; }
+  .auroralist:has(.welllist__row--wild) .presence__list { flex: 1 1 auto; min-height: 0; max-height: none; margin-top: 0; margin-bottom: 2px; padding-top: 3px; }
+  /* In the little room there is: the well's name in full on its line, DETAILS and WATCH under it; its cores and pull
+     are in its details. */
+  .welllist__row--wild { min-height: 0; row-gap: 2px; }
+  .welllist__row--wild .auroralist__name { flex: 1 0 calc(100% - 28px); }
+  .welllist__row--wild .welllist__wells { display: none; }
 }
 .welllist__card {
   position: absolute;
@@ -21331,7 +21334,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   --border-c: var(--hudplate-line);
 }
 .welllist__card .codexwatch__hit { cursor: default; align-items: flex-start; padding: 0; gap: 8px; }
-/* The panel's row already names it and its cores: the card is the facts, and ROUTE and ORBIT beside them. */
+/* The panel's row names it: the card is the facts, and ROUTE and ORBIT beside them. */
 .welllist__card .codexwatch__name, .welllist__card .codexwatch__kind { display: none; }
 .welllist__card .codexwatch__words { display: grid; grid-template-columns: auto auto; align-items: start; gap: 0 8px; }
 .welllist__card .codexwatch__facts { margin-top: 0; column-gap: 8px; }

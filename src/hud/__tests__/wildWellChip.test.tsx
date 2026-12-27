@@ -532,7 +532,7 @@ describe('the guards: the switch, the identity, the view', () => {
 })
 
 describe('a wild well\'s facts: EFFECT, its orbit, distances in gibsons and metres with the way to them, the same in the chip and the CODEX', () => {
-  const facts = (m: { all: () => Host[] }): Record<string, string> => Object.fromEntries(classed(m, 'codexwatch__fact').map((f) => [textOf(f.children[0] as Host), textOf(f.children[1] as Host)]))
+  const facts = (m: { all: () => Host[] }): Record<string, string> => Object.fromEntries(classed(m, 'codexwatch__fact').map((f) => { const v = f.children[1] as Host; return [textOf(f.children[0] as Host), String(v.props['aria-label'] ?? textOf(v))] }))
   it('in the chip\'s DETAILS and in the CODEX row alike', async () => {
     beside()
     useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000 } } } })
@@ -594,6 +594,9 @@ describe('a wild well\'s facts: EFFECT, its orbit, distances in gibsons and metr
     expect(css).toMatch(/\.codexwatch__hit--well > \.codexwatch__acts \{ grid-area: acts; display: grid; grid-template-columns: repeat\(auto-fit, minmax\(88px, 1fr\)\);/)
     expect(css).toMatch(/\.codexwatch__hit--well > \.codexwatch__acts:has\(> :nth-child\(4\)\) \{ grid-template-columns: 1fr 1fr; \}/)
     expect(css).toMatch(/\.codexwatch__value--wrap \{ white-space: normal; \}/)
+    // The flat orbit's metres under its gibsons when narrow, the dot only while they share a line.
+    expect(css).toMatch(/\.codexwatch__parts \{ display: flex; flex-wrap: wrap; margin-left: -1\.6em; \}/)
+    expect(css).toMatch(/\.codexwatch__value \{[^}]*overflow: hidden/)
   })
 })
 

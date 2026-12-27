@@ -18,7 +18,7 @@
  * wild well is nobody's, and nothing changes one.
  */
 
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Binoculars, Eye, House, Orbit } from 'lucide-react'
 import { heightWords } from '../lib/codex'
 import { cragSeed } from '../scene/wellCrags'
@@ -148,7 +148,7 @@ export function WellDetails({ id, mark, now, unwatch = false, artPx }: { id: str
         </span>
       </span>
       <span className="codexwatch__facts codexwatch__facts--more">
-          {well && <span className="codexwatch__fact"><span className="codexwatch__label">Orbit</span><span className="codexwatch__value codexwatch__value--wrap">{orbitWords(well).split(' · ').map((part, i) => <Fragment key={i}>{i > 0 && ' · '}<span>{part}</span></Fragment>)}</span></span>}
+          {well && <span className="codexwatch__fact"><span className="codexwatch__label">Orbit</span><span className="codexwatch__value codexwatch__value--wrap" aria-label={orbitWords(well)}><span className="codexwatch__parts">{orbitWords(well).split(' · ').map((part, i) => <span key={i}>{part}</span>)}</span></span></span>}
           <span className="codexwatch__fact"><span className="codexwatch__label">Since</span><span className="codexwatch__value">{mark ? capital(sinceWords(mark)) : NOT_WATCHED}</span></span>
           <span className="codexwatch__fact"><span className="codexwatch__label">Drifted</span><span className="codexwatch__value">{!mark ? NOT_WATCHED : drift === null ? 'Not known' : driftWords(drift)}</span></span>
           <span className="codexwatch__fact"><span className="codexwatch__label">Distance</span><span className="codexwatch__value">{away === null ? 'Another plane' : <>{wellWay && <Arrow w={wellWay} size={11} />}{farBothWords(away)}</>}</span></span>

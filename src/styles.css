@@ -16955,9 +16955,13 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .codexwatch__hit--well > .codexwatch__acts { grid-area: acts; display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 8px; margin: 0; }
 .codexwatch__hit--well > .codexwatch__acts:has(> :nth-child(4)) { grid-template-columns: 1fr 1fr; }
 .codexwatch__hit--well .codexwatch__acts .spritecard__view { padding: 0 5px; }
-/* A long value (a flat orbit's two radii) goes on under itself at its dot where the line is narrow, never cut off. */
+/* A long value (a flat orbit's gibsons and metres): its metres on a line of their own under its gibsons where the line
+   is too narrow for both, starting in the value column, never cut off. The dot between them shows only while they share
+   a line: a part's dot sits in the room before it, and a part that starts a line has that room clipped away. */
 .codexwatch__value--wrap { white-space: normal; }
-.codexwatch__value--wrap > span { white-space: nowrap; }
+.codexwatch__parts { display: flex; flex-wrap: wrap; margin-left: -1.6em; }
+.codexwatch__parts > span { position: relative; padding-left: 1.6em; white-space: nowrap; }
+.codexwatch__parts > span::before { content: '\00b7'; position: absolute; left: 0.5em; }
 /* The way to it and to its HOME, SAVED's arrow (terrain/SavedChunks.tsx Arrow), before the distance. */
 .codexwatch__value .saved-arrow { color: #fff; margin-right: 5px; vertical-align: -1px; }
 /* PIN: the bag's PLACE look, its icon before its word, one width whatever it says. */
@@ -21395,6 +21399,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* Every fact in the card's height on a phone on its side, a line a little closer. */
 .welllist__card .codexwatch__facts { row-gap: 0; }
 .welllist__card .codexwatch__value { line-height: 14px; }
+/* Its picture small, the row's UNWATCH says it is watched: no pin over the ball. */
+.welllist__card .codex-frame__pin { display: none; }
 .welllist__card .codexwatch__hit--well > .codexwatch__acts > * { flex: none; height: 30px; }
 .welllist__card .codexwatch__facts { margin-top: 0; column-gap: 8px; }
 .welllist__card .codexwatch__label { letter-spacing: 0.1em; }

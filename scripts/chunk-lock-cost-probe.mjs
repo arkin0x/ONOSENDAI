@@ -184,6 +184,44 @@ async function walk(page, ms, keep = null) {
 
 const avg = (a, b) => ({ n: a.n + b.n, ms: Math.round(((a.ms + b.ms) / 2) * 10) / 10, p95: Math.max(a.p95, b.p95), calls: Math.max(a.calls, b.calls), busy: Math.round(((a.busy + b.busy) / 2) * 10) / 10 })
 
+/**
+ * What WALK's walls cost a step, in this page with its own field: the walls WALK walks among here (wallItemsAt, the
+ * lock's wall in them while it is on), and ROUNDS of what a step asks of them (a step each way along x, held or not,
+ * and the body's way ahead, as fluid WALK asks it), timed in the page. The frame times above move with this
+ * machine's load; this does not, and it is the work a phone's slower processor does each step.
+ */
+const ROUNDS = Number(process.env.ROUNDS ?? 60)
+const stepCost = (page) => page.evaluate(async (rounds) => {
+  const w = await import('/src/store/walkWalls.ts')
+  const { walkStep } = await import('/src/store/walkStep.ts')
+  const t = await import('/src/store/useTerrain.ts')
+  const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState()
+  const at = t.headNow()
+  const down = { axis: 'y', dir: -1 }
+  const items = w.wallItemsAt(cs.plane, at)
+  const round = () => {
+    walkStep(at, 'x', 1, 1n, items, true, down)
+    w.faceDistance(at, 'x', 1, w.bodyWalls(items))
+    walkStep(at, 'x', -1, 1n, items, true, down)
+    w.faceDistance(at, 'z', 1, w.bodyWalls(items))
+  }
+  round(); round()
+  const t0 = performance.now()
+  for (let r = 0; r < rounds; r++) round()
+  return { us: Math.round(((performance.now() - t0) * 1000) / rounds), walls: items.length, stay: items.some((x) => x.feet === true) }
+}, ROUNDS)
+
+/** stepCost three times, the middle one. */
+async function stepCostMid(page) {
+  const a = []
+  for (let i = 0; i < 3; i++) a.push(await stepCost(page))
+  a.sort((x, y) => x.us - y.us)
+  return a[1]
+}
+
+/** The renderer's programs by name, so a walk that compiles new ones says which. */
+const programs = (page) => page.evaluate(() => (window.__gl?.info.programs ?? []).map((p) => `${p.name}#${p.id}`))
+
 const lock = (page, on) => page.evaluate(async (on) => {
   const c = await import('/src/terrain/chunkStay.ts')
   if (on) return c.stayIn(c.chunkHere())
@@ -202,6 +240,16 @@ try {
     await page.evaluate(async () => { const ti = (await import('/src/terrain/terrainInput.ts')).terrainInput; ti.pitch = -0.35; ti.yaw = 0.6 })
     // The resolution governor steps down on slow frames: let it finish first.
     await frames(page, 15_000)
+    // A walk each way with the lock on and off first, measured by nothing: what comes into view on a walk (the lock's
+    // glow wall among it) has its shaders compiled once for the page, which would land on whichever walk came first.
+    const had = new Set(await programs(page))
+    for (const on of [true, false]) {
+      await lock(page, on)
+      await page.keyboard.down('w'); await page.waitForTimeout(MS / 2); await page.keyboard.up('w')
+      await page.keyboard.down('s'); await page.waitForTimeout(MS / 2); await page.keyboard.up('s')
+    }
+    const fresh = (await programs(page)).filter((p) => !had.has(p))
+    if (fresh.length) console.log(`${LABEL}: programs compiled on the first walks (not measured): ${fresh.join(', ')}`)
     const keep = (what) => (PROFILE ? `${OUT}/${LABEL}-${what}.cpuprofile` : null)
     // Off and on twice each, alternating, so a slow moment of this machine lands on both sides alike.
     const offStill1 = await measured(page, MS, keep('off-still'))
@@ -218,6 +266,11 @@ try {
     const onStill2 = await measured(page, MS)
     await lock(page, false)
     const offStill = avg(offStill1, offStill2), onStill = avg(onStill1, onStill2)
+    const offStep = await stepCostMid(page)
+    await lock(page, true)
+    const onStep = await stepCostMid(page)
+    await lock(page, false)
+    if (offStep.stay || !onStep.stay) { console.log(`${LABEL}: PROBLEM: the lock's wall was not where it should be in the step test`); bad++ }
     const offWalk = await walk(page, MS, keep('off-walk'))
     await lock(page, true)
     const onWalk = await walk(page, MS, keep('on-walk'))
@@ -229,7 +282,7 @@ try {
     await page.screenshot({ path: `${OUT}/${LABEL}-on-edge.png` })
     if (!(await lock(page, true))) { console.log(`${LABEL}: PROBLEM: the lock let go during the walk`); bad++ }
     await lock(page, false)
-    const row = { n: laid.chunks, generated: s.blocks, offStill, onStill, offWalk, onWalk, sent: sent(), sockets: [...socks] }
+    const row = { n: laid.chunks, generated: s.blocks, offStill, onStill, offWalk, onWalk, offStep, onStep, sent: sent(), sockets: [...socks] }
     rows.push(row)
     console.log(`${LABEL}: ${JSON.stringify(row)}`)
     if (sent() !== 0) console.log(`${LABEL}: events answered at the socket (none reached a relay): ${sent()}`)
@@ -240,6 +293,10 @@ try {
   console.log('|---|---|---|---|---|')
   const cell = (m) => `${m.ms} (${m.busy}), ${m.calls} draws`
   for (const r of rows) console.log(`| ${r.n} | ${cell(r.offStill)} | ${cell(r.onStill)} | ${cell(r.offWalk)} | ${cell(r.onWalk)} |`)
+  console.log('\nWALK\'s walls, one round of a step\'s questions (microseconds)')
+  console.log('| surveyed | chunks with blocks | walls | lock off | lock on |')
+  console.log('|---|---|---|---|---|')
+  for (const r of rows) console.log(`| ${r.n} | ${r.generated} | ${r.offStep.walls} | ${r.offStep.us} | ${r.onStep.us} |`)
   writeFileSync(`${OUT}/rows.json`, JSON.stringify(rows, null, 2))
   console.log(bad ? `PROBLEMS: ${bad}` : 'ALL GOOD')
 } finally {

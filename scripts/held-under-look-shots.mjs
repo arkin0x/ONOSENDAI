@@ -181,7 +181,7 @@ for (const size of SIZES) {
       base: { open: async () => true, close: async () => {} },
       menu: { open: () => tapIf(page.getByRole('button', { name: 'Show panels' })), close: async () => { await tapIf(page.getByRole('button', { name: 'Hide panels' })); await esc() } },
       chain: { open: () => tapIf(page.locator('.chipfold, .chainchip, [aria-label*="chain" i]').filter({ hasText: 'CHAIN' })), close: esc },
-      blueprint: { open: () => tapIf(page.getByRole('button', { name: /^OPEN/ })), close: esc },
+      blueprint: { open: () => tapIf(page.locator('.bp-unlock__open')), close: async () => { await esc(); await tapIf(page.locator('.terraindock__btn--bag.is-on')) } },
       chat: { open: () => tapIf(page.locator('.chatdock__chip')), close: esc },
       view: { open: () => tapIf(page.locator('.compass-3d')), close: esc },
       card: { open: async () => { if (await tapIf(page.getByRole('button', { name: 'Survey card (G)' }))) return true; await page.keyboard.press('g'); return true }, close: esc },

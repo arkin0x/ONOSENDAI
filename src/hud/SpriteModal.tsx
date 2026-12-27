@@ -61,6 +61,7 @@ import { ModalClose } from './ui/ModalClose'
 import { SpriteArt } from './SpriteArt'
 import { distanceWords, gibsonsWords, sinceWords, spriteCss, spriteCssOf, spriteSideName, stirColourWords, travelWords } from './spriteLook'
 import { closeSpriteCard, useSpriteCard, type StirLook } from './spriteOffer'
+import { codexPlace, keepCodexPlace } from '../terrain/codexBack'
 import { rarestStirColour, useStirColours } from '../store/stirColours'
 
 /** The one line a newcomer reads first. */
@@ -102,21 +103,25 @@ const kindWords = (name: string, cls: number, className: string): string => `${n
 
 /**
  * Look at a place of the sprite's, at the zoom its class is drawn at; the card closes, and the bag under it when it was
- * opened from the CODEX. The sprite itself is followed from there (store/spriteFollow.ts); its home stays put.
+ * opened from the CODEX, with a way back to it (terrain/codexBack.ts). The sprite itself is followed from there (store/spriteFollow.ts); its home stays put.
  */
 function view(d: SpriteDetail, at: Position, home: boolean): void {
+  const place = codexPlace()
   if (useTerrain.getState().sheet) useTerrain.getState().setSheet(false)
   endSpriteFollow()
   const label = `${d.name}${home ? ' home' : ''}`.toUpperCase()
   useCyberspace.getState().viewAt(at, d.plane, label, spriteViewScale(d.cls))
   if (!home) followSprite(d.id, d.plane, label)
   closeSpriteCard()
+  keepCodexPlace(place, label)
 }
 
 /** ROUTE: the whole route on one screen, traced, the sprite followed; the card closes, and the bag under it. */
 function route(d: SpriteDetail): void {
+  const place = codexPlace()
   if (useTerrain.getState().sheet) useTerrain.getState().setSheet(false)
-  if (showSpriteRoute(d.id, `${d.name} route`.toUpperCase())) closeSpriteCard()
+  const label = `${d.name} route`.toUpperCase()
+  if (showSpriteRoute(d.id, label)) { closeSpriteCard(); keepCodexPlace(place, label) }
 }
 
 /** A Stirring's ROUTE: its run on one screen, traced, the one tapped followed; the card closes, and the bag under it. */

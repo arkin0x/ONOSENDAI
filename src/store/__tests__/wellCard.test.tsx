@@ -222,9 +222,14 @@ describe('the red triangle while a well pulls you (owner, 2026-12-20: "I want a 
     const m = await mount(createElement(AuroraChip))
     const chip = (): string => String(m.all().find((h) => String(h.props.className).includes('statchip--aurora '))?.props['aria-label'])
     expect([marks(m, 'statchip__pull'), chip().includes('being pulled')]).toEqual([0, false])
+    // Its room is in the chip while a well is counted, nothing pulling: the same slot lit when one does, so whether the
+    // chip fits the row never changes as a pull starts.
+    const slot = (): string[] => m.all().filter((h) => String(h.props.className ?? '').split(' ')[0] === 'statchip__pullslot').map((h) => String(h.props.className))
+    expect(slot()).toEqual(['statchip__pullslot'])
     pull([wells[1]]); await settle()
     expect([marks(m, 'statchip__pull'), chip().includes('being pulled')]).toEqual([1, true])
-    // On a core: it still counts, and there is nothing to warn of (wellPull.ts).
+    expect(slot()).toEqual(['statchip__pullslot is-on'])
+    // Counted with nothing warned (a moment the store never holds now: wellPull.ts lights every well that pulls): no triangle.
     pull([wells[1]], false); await settle()
     expect([marks(m, 'statchip__pull'), chip().includes('being pulled')]).toEqual([0, false])
     pull([]); await settle()
@@ -266,9 +271,21 @@ describe('the red triangle while a well pulls you (owner, 2026-12-20: "I want a 
     await m.unmount()
   })
 
-  it('takes no room of its own in the chip, and is still under reduced motion', () => {
+  it('the chip grows to hold it, after the marks and the count, and it is still under reduced motion (owner, 2026-12-27: "sized appropriately")', () => {
     const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')
-    expect(css).toMatch(/\.statchip__pull \{ position: absolute;/)
+    expect(css).toMatch(/\.statchip__pullslot \{ display: none; flex: none; width: 18px;/)
+    expect(css).toMatch(/\.statchip__pullslot\.is-on, \.statchip-wrap--measure \.statchip__pullslot \{ display: inline-flex; \}/)
+    expect(css).not.toMatch(/\.statchip__pull \{[^}]*position: absolute/)
+    expect(css).not.toContain('statchip__plus--under')
+    const chip = readFileSync(new URL('../../hud/AuroraChip.tsx', import.meta.url), 'utf8')
+    expect(chip.indexOf('className="statchip__plus"')).toBeGreaterThan(chip.indexOf('<CircleLetterG size={14}'))
+    expect(chip.indexOf('className="pullmark statchip__pull"')).toBeGreaterThan(chip.indexOf('className="statchip__plus"'))
+    // Whether it fits the row is measured with the triangle's room in, so pulling never takes the chip off the row.
+    expect(chip).toContain("el.classList.add('statchip-wrap--measure')")
+    expect(chip).toContain('}, [shown, active.length, wellCount > 0 || pulled])')
+    // The row's last chip: growing moves nothing after it.
+    const app = readFileSync(new URL('../../App.tsx', import.meta.url), 'utf8')
+    expect(app).toContain('<AuroraChip /></>}')
     expect(css).toMatch(/prefers-reduced-motion: reduce\) \{ \.pullmark \{ animation: none; \} \}/)
   })
 })

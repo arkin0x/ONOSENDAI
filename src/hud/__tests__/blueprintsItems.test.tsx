@@ -435,19 +435,23 @@ describe('the bag\'s BLUEPRINTS', () => {
     // Quarry Charge+, a ship and the Voidsiren are earned, not starter recipes.
     const plus: ToyRow = { ...toy('Quarry Charge+'), prize: { type: 'tool', tool: 'quarry-charge-plus', count: 7 } }
     const siren: ToyRow = { ...toy('Voidsiren'), prize: { type: 'tool', tool: 'voidsiren' } }, ship: ToyRow = { ...toy('Sailfin'), prize: { type: 'tool', tool: 'ship', ship: 'sailfin' } }
-    holdBlueprints([shrine], [toy('Compiler'), plus, siren, ship])
+    const theirs: ToyRow = { ...toy('Lantern'), prize: { type: 'block', block: 5, count: 8 }, maker: me }
+    holdBlueprints([shrine], [toy('Compiler'), plus, siren, ship, theirs])
     const m = await mountItemsAndBag()
     await m.press(/^BLUEPRINTS · 1$/)
-    await m.press(/^BUILT 5$/)
+    await m.press(/^BUILT 6$/)
     expect(m.says('WAITING TO BE TAKEN')).toBe(true)
     const prizes = rows(m).filter((r) => r.props['data-prize'] !== undefined), prize = prizes.find((r) => textOf(r).includes('Compiler'))!
     for (const name of ['Quarry Charge+', 'Voidsiren', 'Sailfin']) {
       const earned = textOf(prizes.find((r) => textOf(r).includes(name))!)
-      expect(earned, name).toContain('from its own recipe')
-      expect(earned, name).not.toContain('starter')
+      expect(earned, name).not.toContain('recipe')
+      expect(earned, name).not.toMatch(/\bby\b|·/)
+      expect(earned, name).toContain('built ')
     }
     expect(textOf(prize)).toContain('Compiler')
     expect(textOf(prize)).toContain('by a starter recipe')
+    // A prize drawn from a player's blueprint still names them.
+    expect(textOf(prizes.find((r) => textOf(r).includes('Lantern'))!)).toMatch(/by .+· built /)
     expect(under(prize, (n) => n.type === 'button').map(textOf)).toEqual(['TAKE'])
     expect(m.says('YOU HAVE BUILT')).toBe(true)
     expect(textOf(rowOf(m, shrine.rowKey))).toContain('BUILT 2 TIMES')

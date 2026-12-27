@@ -30,6 +30,8 @@ export interface ShipKind {
   itemId: number
   /** Its blueprint's card id in BLUEPRINTS. */
   cardId: string
+  /** What it does, on its prize's card (lib/blueprint/gameCard.ts toolWhat); without one, the card's plain line. */
+  about?: string
   /**
    * The arrangement that compiles into it, with its key and lookup (PBKDF2-SHA256, checked by test against the real
    * derivation). Left out for a ship whose recipe this code does not hold: a hidden one is known here by its lookup
@@ -93,6 +95,7 @@ export const SAILFIN: ShipKind = {
   name: 'The Sailfin',
   itemId: 1101,
   cardId: 'game:ship-sailfin',
+  about: 'A small ship you fly from your hotbar, far faster than you can walk. It burns Glowcore for fuel.',
   recipe: SAILFIN_BUILD,
   keyHex: 'd49c86d2453f8bdda066cd625bde7d81c3936cfa9081e1eac6af14d69546ef57',
   lookup: '596649a195b3b5ff36f9c5b9b235226f305112a83ac26c8f2369405a85ba98cc',

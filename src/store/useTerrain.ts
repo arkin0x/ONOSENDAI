@@ -100,7 +100,7 @@ import type { RayHit } from '../lib/terrain/raycast'
 import { airProblem, bodyCells, placeTarget, type Cell } from '../lib/terrain/airPlace'
 import {
   aboutToLetGo, addExplicit, applyCarried, connectShareHost, explicitAfter, explicitCells, explicitKnown, fieldClosing, liveChanged, noteChange, noteChanges, noteMove, owesShown, oweStored, othersRevision, othersSurveys, planeLocked, prepareChunk, publishedPlane, rereadRow, READ_RING, identityLeaving, fieldKept,
-  baseShown, drawAhead, drawLook, readNear, sharedKeys, shownFromBase, shownFromYourOtherDevice, shownRevision, surveyedForYou, terrainClosed, terrainOpened, viewOf, NEWER_NEEDED,
+  baseShown, drawAhead, drawLook, readNear, sharedKeys, shownFromBase, shownFromYourOtherDevice, shownRevision, surveyedForYou, terrainClosed, terrainOpened, viewOf, yourOthersHere, NEWER_NEEDED,
   authorClaims, chunkRead, homeOwnerHere, rewrittenDevelop, saidAtByYourOthers, saidByYourOthers, takenBy, shownFromCopy, cellAuthor, othersHomeHere,
 } from './terrainShare'
 import { loadBuilder, releaseBuilderDb } from '../lib/terrain/builderKey'
@@ -1769,10 +1769,11 @@ function sweep(s: TerrainSession, chunk: string): void {
 /**
  * A chunk of yours drawn with no ground left in it, which you dug in (lib/feats/ground.ts sweptAlready): a chunk mined
  * out before CLEAN SWEEP counted it, its last block taken by a smash, or its last holes dug by someone else. Told as
- * swept, once.
+ * swept, once. Never where another device of yours dug too (terrainShare.ts yourOthersHere): whichever device took the
+ * last block counted it, and each device's count is added to the others', so this one would count it twice.
  */
 function noteSweptAlready(s: TerrainSession, slot: ChunkSlot): void {
-  if (sweptHere.get(s)?.has(slot.key)) return
+  if (sweptHere.get(s)?.has(slot.key) || yourOthersHere(slot.key)) return
   if (sweptAlready(slot, baseShown(slot.key))) sweep(s, slot.key)
 }
 

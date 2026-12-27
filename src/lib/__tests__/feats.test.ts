@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   FEATS, NO_FEATS, NO_NUMBERS, afterBlast, afterSurvey, afterSweep, earnedAt, elsewhereOf, earnedTier, evaluateFeats, featsEarned, featsUnseen,
-  mergeFeats, readFeats, tierKey, tierOf, withMarks, writeFeats, type FeatFacts, type FeatProgress,
+  mergeFeats, onDevice, readFeats, tierKey, tierOf, withMarks, writeFeats, type FeatFacts, type FeatProgress,
 } from '../feats/feats'
 import { RARE_BAND, groundLeft, rareKindsIn, sweptAlready, sweptBy } from '../feats/ground'
 
@@ -146,6 +146,24 @@ describe('CLEAN SWEEP, HOARD and CHAIN', () => {
     expect(afterSweep(p, 'aa')).toBe(p)
     p = afterSweep(p, 'bb')
     expect(p.n.sweeps).toBe(2)
+  })
+  it('a chunk swept under an earlier device id is never counted again under the new one', () => {
+    let p = onDevice(NO_FEATS, '0123456789abcdef')
+    p = afterSweep(afterSweep(p, 'aa'), 'bb')
+    // MINING gives this device a new id: its own counts start again (the old id's are added as another device's).
+    const moved = onDevice(p, 'fedcba9876543210')
+    expect(moved.n.sweeps).toBe(0)
+    expect(moved.swept).toEqual([])
+    expect([...(moved.gone ?? [])].sort()).toEqual(['aa', 'bb'])
+    expect(afterSweep(moved, 'aa')).toBe(moved)
+    expect(afterSweep(moved, 'cc').n.sweeps).toBe(1)
+    // Kept, read back, merged with a copy under the old id, and moved again: still known.
+    const back = readFeats(writeFeats(moved))
+    expect(back.gone).toEqual(moved.gone)
+    const merged = mergeFeats(back, p, 'fedcba9876543210')
+    expect(merged.n.sweeps).toBe(0)
+    expect(afterSweep(merged, 'bb')).toBe(merged)
+    expect(afterSweep(onDevice(merged, '1111111111111111'), 'aa').n.sweeps).toBe(0)
   })
   it('the high marks only rise', () => {
     let p = withMarks(NO_FEATS, { carried: 300, chain: 12.5 })

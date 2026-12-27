@@ -20,6 +20,21 @@ if (typeof localStorage === 'undefined') {
 }
 
 const publishMany = vi.fn(async () => ({ ok: true }))
+// A chunk far east of where these tests stand has thin ground (a 4 by 4 column of it), so a test can dig one out to its
+// last block in a few hundred changes (CLEAN SWEEP).
+vi.mock('../../lib/terrain/generate', async (orig) => {
+  const real = await orig<typeof import('../../lib/terrain/generate')>()
+  return {
+    ...real,
+    generate: (...a: Parameters<typeof real.generate>) => {
+      const g = real.generate(...a)
+      if (a[0].x - 0x1234567890abcdef12350n < 0x8000n) return g
+      const blocks = g.blocks.slice()
+      for (let c = 0; c < blocks.length; c++) { const x = c & 31, z = (c >> 5) & 31; if (x < 12 || x > 15 || z < 12 || z > 15) blocks[c] = 0 }
+      return { ...g, blocks }
+    },
+  }
+})
 vi.mock('../../lib/relay', () => ({
   publishMany: (...a: unknown[]) => publishMany(...(a as [])),
   query: vi.fn(async () => []),
@@ -49,9 +64,13 @@ const hitAt = (dx: number, dy: number, dz: number): RayHit => ({ cell: [dx, dy, 
 const heard: MiningEvent[] = []
 let stop: (() => void) | null = null
 
-async function openSurveyed(): Promise<string> {
+/** Where the thin ground is (the generate mock above). */
+const THIN = { ...HEAD, x: HEAD.x + 0x10000n }
+
+async function openSurveyed(at = HEAD): Promise<string> {
+  if (at !== HEAD) useCyberspace.setState({ position: { ...at }, cursor: { ...at }, anchor: { ...at } })
   await T().enter()
-  const key = chunkKey(chunkOf(HEAD.x, HEAD.y, HEAD.z, 0))
+  const key = chunkKey(chunkOf(at.x, at.y, at.z, 0))
   if (!terrainSession!.world.slotByKey(key)?.surveyed) await T().survey(key)
   return key
 }
@@ -221,6 +240,28 @@ describe('FEATS hears TERRAIN', () => {
     expect(heard.filter((e) => e.type === 'sweep')).toEqual([{ type: 'sweep', chunk: key }])
     expect(featsFor(A).n.sweeps).toBe(1)
   })
+
+  it('a chunk mined out before is counted when it is first drawn on the next visit', async () => {
+    const key = await openSurveyed(THIN)
+    const slot = terrainSession!.world.slotByKey(key)!
+    const [ox, oy, oz] = slot.off
+    const all: Array<[number, number, number]> = []
+    for (let c = 0; c < slot.generated!.length; c++) if (slot.generated![c] !== EMPTY && slot.blocks![c] !== EMPTY) all.push([32 * ox + (c & 31), 32 * oy + (c >> 10), 32 * oz + ((c >> 5) & 31)])
+    expect(all.length).toBeGreaterThan(0)
+    expect(all.length).toBeLessThan(600)
+    expect(T().clear(all)).toBeNull()
+    expect(heard.filter((e) => e.type === 'sweep')).toEqual([{ type: 'sweep', chunk: key }])
+    await T().exit()
+    // A new visit, its field made afresh from what this device kept.
+    setTerrainSession(null)
+    useTerrain.setState({ active: false, loading: false })
+    heard.length = 0
+    // Back: the chunk is built from what was kept, with no ground left in it, and told as swept (counted once still).
+    await T().enter()
+    await vi.waitFor(() => expect(terrainSession!.world.slotByKey(key)?.own).toBeTruthy(), { timeout: 20_000 })
+    expect(heard.filter((e) => e.type === 'sweep')).toEqual([{ type: 'sweep', chunk: key }])
+    expect(featsFor(A).n.sweeps).toBe(1)
+  }, 60_000)
 
   it('a chunk mined out before is counted when it is drawn, once; one with ground left is not', async () => {
     const key = await openSurveyed()

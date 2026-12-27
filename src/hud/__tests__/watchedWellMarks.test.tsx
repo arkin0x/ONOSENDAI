@@ -1,7 +1,7 @@
 /**
  * watchedWellMarks.test.tsx - the marks over the wild wells you watch (hud/WatchedWellMarks.tsx): a binoculars and the
- * well's code over each watched well the scene draws, none over any other; just over the core, faded near the reticle and
- * out of sight; drawn on the page, never in the scene, so no mirror reflects it.
+ * well's code over each watched well the scene draws, none over any other; just over the core, faded near the reticle,
+ * never under MARK_FAR_SHOW for distance, gone behind you or out of sight; drawn on the page, never in the scene, so no mirror reflects it.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -22,7 +22,7 @@ vi.mock('../../lib/relay', () => ({ publishMany: vi.fn(), publish: vi.fn(), quer
 import { readFileSync, readdirSync } from 'node:fs'
 import { createElement } from 'react'
 import { mount, textOf, type Host } from '../../test/elementRoot'
-import { MARK_CLEAR_FROM_PX, MARK_CLEAR_TO_PX, MARK_LIFT_PX, WatchedWellMarks, markPlace } from '../WatchedWellMarks'
+import { MARK_CLEAR_FROM_PX, MARK_CLEAR_TO_PX, MARK_FAR_SHOW, MARK_LIFT_PX, WatchedWellMarks, markPlace } from '../WatchedWellMarks'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useWildWells } from '../../store/useWildWells'
 import { useWildWatch } from '../../store/wildWatch'
@@ -119,8 +119,17 @@ describe('where a mark goes and how much it shows', () => {
     expect(markPlace(undefined, W, H).show).toBe(0)
   })
 
-  it('faded in as the well comes into sight', () => {
-    expect(markPlace({ x: 0.25, y: 0.75, r: 0.05, seen: 0.2 }, W, H).show).toBeCloseTo(0.3)
+  it('far but in sight: never fainter than MARK_FAR_SHOW, so a saved well stays easy to spot', () => {
+    expect(MARK_FAR_SHOW).toBe(0.7)
+    for (const seen of [0.003, 0.05, 0.2, 0.4]) {
+      expect(markPlace({ x: 0.25, y: 0.75, r: 0.05, seen }, W, H).show).toBeCloseTo(MARK_FAR_SHOW)
+    }
+    expect(markPlace({ x: 0.25, y: 0.75, r: 0.05, seen: 0.6 }, W, H).show).toBeCloseTo(0.9)
+  })
+
+  it('far and near the reticle: the reticle still clears it', () => {
+    const p = markPlace({ x: 0.5, y: 0.5 - MARK_LIFT_PX / H, r: 0, seen: 0.05 }, W, H)
+    expect(p.show).toBeCloseTo(0, 9)
   })
 
   it('gone over the reticle, fading in away from it, whole past it', () => {

@@ -3,8 +3,9 @@
  * and the well's code (lib/wildWells/wellCode.ts), white, the same size on screen however far the well is.
  *
  * Only wells you watch, and only while the scene draws them (scene/wellMarkRegistry.ts). Drawn on the page over the 3D
- * view, so a well's mirror never reflects it. It sits just over the core's top edge, fades in and out as the well comes
- * into and goes out of sight, and fades away near the reticle so it never sits on what you aim at. Moved on its own
+ * view, so a well's mirror never reflects it. It sits just over the core's top edge and stays bright however far the well
+ * is (never under MARK_FAR_SHOW, coordinator 2026-12-27: the point is spotting the wells you saved), goes when the well is
+ * behind you or out of sight, and fades away near the reticle so it never sits on what you aim at. Moved on its own
  * animation frame, never by a render, and only for the few wells you watch, so many wells round you cost nothing.
  */
 
@@ -22,6 +23,8 @@ export const MARK_LIFT_PX = 8
 /** Within this many CSS px of the screen's middle (the reticle) a mark is gone; it is whole past MARK_CLEAR_TO_PX. */
 export const MARK_CLEAR_FROM_PX = 40
 export const MARK_CLEAR_TO_PX = 80
+/** The least a mark shows for distance alone, while the well is in sight ahead of you. */
+export const MARK_FAR_SHOW = 0.7
 /** How quickly a mark fades in or out, per second. */
 const FADE_RATE = 6
 
@@ -29,8 +32,8 @@ const FADE_RATE = 6
 const realId = (id: string): string => /^near:(.*)@[^@]*$/.exec(id)?.[1] ?? id
 
 /**
- * Where a mark goes and how much it shows, on a screen `w` by `h` CSS px: just over the core's top edge, faded by how much
- * of the well is seen and, near the reticle, by how near it is.
+ * Where a mark goes and how much it shows, on a screen `w` by `h` CSS px: just over the core's top edge; never under
+ * MARK_FAR_SHOW for distance while the well is in sight ahead, none behind you or out of sight, faded near the reticle.
  */
 export function markPlace(m: WellMark | undefined, w: number, h: number): { x: number; y: number; show: number } {
   if (!m || !(m.seen > 0)) return { x: 0, y: 0, show: 0 }
@@ -38,7 +41,7 @@ export function markPlace(m: WellMark | undefined, w: number, h: number): { x: n
   const y = (1 - m.y) * h - m.r * h - MARK_LIFT_PX
   const d = Math.hypot(x - w / 2, y - h / 2)
   const clear = Math.max(0, Math.min(1, (d - MARK_CLEAR_FROM_PX) / (MARK_CLEAR_TO_PX - MARK_CLEAR_FROM_PX)))
-  return { x, y, show: Math.min(1, m.seen * 1.5) * clear }
+  return { x, y, show: Math.max(MARK_FAR_SHOW, Math.min(1, m.seen * 1.5)) * clear }
 }
 
 export function WatchedWellMarks(): JSX.Element | null {

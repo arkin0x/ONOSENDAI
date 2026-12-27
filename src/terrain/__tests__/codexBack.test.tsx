@@ -60,7 +60,8 @@ import { orbitLabel, useWildOrbit } from '../../store/wildOrbit'
 import { setWildClockForTest } from '../../store/wildClock'
 import { setWildWellsSwitchForTest } from '../../lib/wildWells/switch'
 import { TIERS, T0_MS, wellOf, type WildWell } from '../../lib/wildWells/wildWells'
-import { WILD_WATCH_PREFIX, wildCentreAt, wildSizeWords } from '../../lib/wildWells/watch'
+import { WILD_WATCH_PREFIX, wildCentreAt, wildHomeAt, wildSizeWords } from '../../lib/wildWells/watch'
+import { homeLabel } from '../BagCodexWells'
 
 const NOW = T0_MS + 555_000_000_000
 const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 5))
@@ -153,7 +154,7 @@ describe('VIEW WELL from the CODEX, and back', () => {
   it('the row says VIEW WELL, as a sprite card says VIEW SPRITE', async () => {
     const m = await openOnWells(0)
     const row = classed(m, 'codexwatch__row--well')[0]
-    expect(m.buttons(/VIEW WELL|ORBIT|UNWATCH/).map(textOf)).toEqual(['VIEW WELL', 'ORBIT', 'UNWATCH'])
+    expect(m.buttons(/VIEW WELL|VIEW HOME|ORBIT|UNWATCH/).map(textOf)).toEqual(['VIEW WELL', 'VIEW HOME', 'ORBIT', 'UNWATCH'])
     expect(textOf(row)).not.toContain('ROUTE')
     const view = m.buttons('VIEW WELL')[0]
     expect(String(view.props.className).split(' ')).toEqual(['spritecard__view', 'chamfered'])
@@ -244,6 +245,37 @@ describe('VIEW WELL from the CODEX, and back', () => {
     expect(useTerrain.getState().sheet).toBe(false)
     backToCodex(); await settle()
     expect(useTerrain.getState().sheet).toBe(false)
+  })
+})
+
+describe('VIEW HOME from the CODEX, and back (owner, 2026-12-27: "it says home but there is no way to view the home, so we need a home button too")', () => {
+  it('beside VIEW WELL, the same bordered chamfered button; it views the well\'s HOME, and CODEX goes back to WELLS where it was', async () => {
+    const m = await openOnWells(150)
+    const back = await mount(createElement(CodexBackButton))
+    const home = m.buttons('VIEW HOME')[0]
+    expect(String(home.props.className).split(' ')).toEqual(expect.arrayContaining(['spritecard__view', 'chamfered']))
+    const view = vi.spyOn(useCyberspace.getState(), 'viewAt')
+    await m.press('VIEW HOME'); await settle()
+    const call = view.mock.calls[view.mock.calls.length - 1]
+    view.mockRestore()
+    // The place its HOME line measures to, in its plane, at the scale VIEW WELL views the well at.
+    expect([call[0], call[1], call[2]]).toEqual([wildHomeAt(well), well.plane, homeLabel(well)])
+    expect(call[0]).not.toEqual(wildCentreAt(well, NOW))
+    expect(useTerrain.getState().sheet).toBe(false)
+    expect(useCyberspace.getState().focus?.label).toBe(homeLabel(well))
+    expect(useCodexBack.getState().back).toMatchObject({ section: 'wells', scroll: 150, label: homeLabel(well) })
+    await m.unmount()
+    resetCodexSection()
+    await back.press('CODEX'); await settle()
+    expect(useCodexBack.getState().back).toBeNull()
+    expect(useCyberspace.getState().focus?.label).not.toBe(homeLabel(well))
+    expect([useTerrain.getState().sheet, useBagOpen.getState().tab]).toEqual([true, 'codex'])
+    const again = await mount(createElement(BagCodex))
+    expect((classed(again, 'codex__scroll--wells')[0] as Host & { scrollTop?: number }).scrollTop).toBe(150)
+    expect(history.at).toBe(0)
+    expect(published.n).toBe(0)
+    await again.unmount()
+    await back.unmount()
   })
 })
 

@@ -2,9 +2,9 @@
  * wildWatch.ts - the wild wells you WATCH, on this device (lib/wildWells/watch.ts), and the wild wells whose pull
  * reaches you now, for the room chip (hud/AuroraChip.tsx).
  *
- * DEVICE-LOCAL. One record per identity, `onosendai:wildwatch:<pubkey>`, through lib/kvStore.ts (the prefix is in its
- * MOVED_PREFIXES). Nothing is published: no event of any kind. A change is made to the record as stored at that moment
- * (kvUpdate), so another tab's watches are never written away.
+ * One record per identity, `onosendai:wildwatch:<pubkey>`, through lib/kvStore.ts (the prefix is in its MOVED_PREFIXES).
+ * A change is made to the record as stored at that moment (kvUpdate), so another tab's watches are never written away.
+ * Your other devices get it through your private player record (store/playerSync.ts), merged in by adoptWildWatch.
  *
  * HERE. Wild wells drift, so which reach you is asked again once a second while the chip is mounted, from the wells
  * looked up round you (store/useWildWells.ts) and the world clock: the store changes only when that list does.
@@ -13,7 +13,7 @@
 import { create } from 'zustand'
 import { kvGet, kvUpdate } from '../lib/kvStore'
 import {
-  NO_WILD_WATCH, WILD_WATCH_PREFIX, readWildWatch, wildWellsHere, withWildWatch, withoutWildWatch, writeWildWatch, type WildWatchRecord,
+  NO_WILD_WATCH, WILD_WATCH_PREFIX, mergeWildWatch, readWildWatch, wildWellsHere, withWildWatch, withoutWildWatch, writeWildWatch, type WildWatchRecord,
 } from '../lib/wildWells/watch'
 import type { WildWell } from '../lib/wildWells/wildWells'
 import { wildWellsOn } from '../lib/wildWells/switch'
@@ -44,11 +44,27 @@ export function setWildWatch(id: string, on: boolean, now: number = wildClock.no
   const owner = me()
   if (!owner) return Promise.resolve()
   const block = useHyperspace.getState().tipHeight ?? -1
-  const change = (r: WildWatchRecord): WildWatchRecord => (on ? withWildWatch(r, id, { at: now, block }) : withoutWildWatch(r, id))
+  const change = (r: WildWatchRecord): WildWatchRecord => (on ? withWildWatch(r, id, { at: now, block }) : withoutWildWatch(r, id, now))
   const s = useWildWatch.getState()
   useWildWatch.setState({ owner, record: change(s.owner === owner ? s.record : readWildWatch(kvGet(WILD_WATCH_PREFIX + owner))) })
   return kvUpdate(WILD_WATCH_PREFIX + owner, (stored) => writeWildWatch(change(readWildWatch(stored)))).then((text) => {
     if (me() === owner && text !== null) useWildWatch.setState({ owner, record: readWildWatch(text) })
+  }, () => { /* kept on the page; saved with the next change */ })
+}
+
+/** The record as stored for `owner` (what the player record is made from). */
+export function wildWatchFor(owner: string): WildWatchRecord {
+  const s = useWildWatch.getState()
+  return s.owner === owner ? s.record : owner ? readWildWatch(kvGet(WILD_WATCH_PREFIX + owner)) : NO_WILD_WATCH
+}
+
+/** Another device's copy (the player record), merged into `owner`'s: shown at once, and saved on top of what is stored. */
+export function adoptWildWatch(owner: string, other: WildWatchRecord): Promise<void> {
+  if (!owner) return Promise.resolve()
+  const s = useWildWatch.getState()
+  if (s.owner === owner) useWildWatch.setState({ owner, record: mergeWildWatch(s.record, other) })
+  return kvUpdate(WILD_WATCH_PREFIX + owner, (stored) => writeWildWatch(mergeWildWatch(readWildWatch(stored), other))).then((text) => {
+    if (useWildWatch.getState().owner === owner && text !== null) useWildWatch.setState({ owner, record: mergeWildWatch(useWildWatch.getState().record, readWildWatch(text)) })
   }, () => { /* kept on the page; saved with the next change */ })
 }
 

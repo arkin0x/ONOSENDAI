@@ -16951,6 +16951,8 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .codexwatch__hit--well > .chamfer { grid-area: art; }
 .codexwatch__hit--well > .codexwatch__words { grid-area: words; }
 .codexwatch__hit--well .codexwatch__facts { grid-template-columns: 58px minmax(0, 1fr); }
+/* A label beside its value's first line, as tall as that line: a value that wraps goes on under it, the label stays put. */
+.codexwatch__hit--well .codexwatch__label { align-self: start; line-height: 15px; }
 .codexwatch__hit--well > .codexwatch__facts--all { grid-area: more; margin-top: 0; align-self: start; }
 .codexwatch__hit--well > .codexwatch__acts { grid-area: acts; display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 8px; margin: 0; }
 .codexwatch__hit--well > .codexwatch__acts:has(> :nth-child(4)) { grid-template-columns: 1fr 1fr; }
@@ -21365,13 +21367,33 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .statchip-wrap--aurora { --auroralist-max: 340px; }
   .auroralist .presence__droptop { padding-top: 4px; padding-bottom: 0; }
   .auroralist:has(.welllist__row--wild) .auroralist__list { margin-bottom: 0; padding-top: 0; }
-  .auroralist__row { padding: 2px 0; row-gap: 3px; scroll-snap-align: start; }
+  .auroralist__row { padding: 1px 0; row-gap: 2px; scroll-snap-align: start; }
   /* Scrolled in whole rows: a row is all in view or out of it, never cut through its buttons. */
   .auroralist .presence__list { scroll-snap-type: y mandatory; }
   .welllist__well :is(.welllist__wellacts, .welllist__wildacts) { flex: 0 0 auto; display: flex; margin-left: auto; gap: 6px; }
   .welllist__well :is(.auroralist__choice, .welllist__strength) { height: 28px; }
   .welllist__well .auroralist__choice { padding: 0 8px; gap: 5px; }
-  .welllist__well .welllist__strength { min-width: 36px; }
+  .welllist__well .welllist__strength { min-width: 30px; padding: 0 6px; }
+  /* Your well's row in its two lines, EFFECT and all (coordinator, 2026-12-27: "keep each well row to the height it had
+     before"): its strengths and PICK UP on its name's line, where another's switches are, tightened to fit (PICK UP its
+     arrow alone, its word kept for screen readers); its cores and EFFECT on the line under. Two wells of yours: each
+     keeps its own line of buttons. A name too long for the buttons beside it puts them on a line of their own, whole. Its
+     facts start under its name, its triangle under its picture, as upright. */
+  .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) > .welllist__wells, .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) .welllist__well { display: contents; }
+  .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) .welllist__wellacts { order: 1; }
+  .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts)::after { content: ''; order: 2; flex-basis: 100%; }
+  .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) :is(.welllist__pull, .welllist__size, .welllist__effect) { order: 3; }
+  .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) .welllist__pull { margin-left: 0; }
+  .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) .auroralist__refusal { order: 4; flex-basis: 100%; }
+  .welllist__well .welllist__pickup { width: 30px; padding: 0; justify-content: center; }
+  .welllist__pickup-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+/* A shorter phone on its side (844 by 390): the room between the chip and MOVE holds two whole rows only with the rows a
+   little tighter, its buttons 24px tall, rather than the list running over MOVE. */
+@media (orientation: landscape) and (max-height: 400px) {
+  .auroralist:has(.welllist__row--wild) .presence__list { padding-top: 1px; }
+  .auroralist__row { padding: 0; row-gap: 0; }
+  .welllist__well :is(.auroralist__choice, .welllist__strength), .welllist__row .auroralist__act { height: 24px; }
 }
 .welllist__card {
   position: absolute;
@@ -21399,7 +21421,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .welllist__card .codexwatch__hit--well > .codexwatch__acts { display: flex; flex-direction: column; gap: 6px; }
 /* Every fact in the card's height on a phone on its side, a line a little closer. */
 .welllist__card .codexwatch__facts { row-gap: 0; }
-.welllist__card .codexwatch__value { line-height: 14px; }
+.welllist__card .codexwatch__value, .welllist__card .codexwatch__hit--well .codexwatch__label { line-height: 14px; }
 /* Its picture small, the row's UNWATCH says it is watched: no pin over the ball. */
 .welllist__card .codex-frame__pin { display: none; }
 .welllist__card .codexwatch__hit--well > .codexwatch__acts > * { flex: none; height: 30px; }

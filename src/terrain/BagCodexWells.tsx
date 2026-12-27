@@ -34,6 +34,7 @@ import { sceneFov } from '../store/portraitFov'
 import { Chamfer } from '../hud/ui/Chamfer'
 import { sinceWords } from '../hud/spriteLook'
 import { codexList, codexPlace, keepCodexPlace } from './codexBack'
+import { wildCode } from '../lib/wildWells/wellCode'
 import { Arrow, useFacing } from './SavedChunks'
 import { whereAt, type Where } from '../lib/terrain/starredChunk'
 import { chunkOf } from '../lib/terrain/coords'
@@ -147,7 +148,7 @@ export function WellDetails({ id, mark, now, unwatch = false, artPx, facing: giv
     <div className="codexwatch__hit codexwatch__hit--well">
       <WellArt id={id} pinned={mark !== null} size={artPx ?? DETAILS_ART_PX} />
       <span className="codexwatch__words">
-        <span className="codexwatch__name">Wild well</span>
+        <span className="codexwatch__name">Wild well<span className="wellcode wellcode--name">{wildCode(id)}</span></span>
         <span className="codexwatch__kind">{size}</span>
       </span>
       <span className="codexwatch__facts codexwatch__facts--all">

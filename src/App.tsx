@@ -120,6 +120,7 @@ import { useDiscovery } from './hooks/useDiscovery'
 import { Hud } from './hud/Hud'
 import { KeyLockGate } from './hud/KeyLock'
 import { Targets } from './hud/Targets'
+import { WatchedWellMarks } from './hud/WatchedWellMarks'
 import { PersonModal } from './hud/PersonModal'
 import { ProfileView } from './hud/ProfileView'
 import { ProfileModal } from './hud/ProfileModal'
@@ -652,6 +653,8 @@ export default function App(): JSX.Element {
           shows why, over the rest of the screen, instead of a black page. */}
       <SceneGuard />
       {!crowded && !offerUp && <TargetsHere />}
+      {/* Over each wild well you watch, its code (hud/WatchedWellMarks.tsx), under the panels as the markers are. */}
+      {!crowded && !offerUp && <WatchedWellMarks />}
       {!crowded && !secretOpen && !offerUp && !deploying && (
         <div ref={chipsRef} className={`instruments instruments--${chipPhase}`}>
           {/* Grouped, not ordered by hand (InstrumentStack.tsx): chips with a

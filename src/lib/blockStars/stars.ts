@@ -1,14 +1,19 @@
 /**
  * stars.ts - block stars (owner, 2026-12-27): the void never looks empty. The
- * Bitcoin blocks nearest you that are ports (DECK-0001 v3: a block whose
- * merkle root's plane bit is 1, standing in ideaspace at its merkle root, the
- * stops of HYPERSPACE) are drawn as tiny points of light on a far sky, each in
- * its true direction from you but never at its true distance. As you travel
- * they shift as the real ports would; you never reach them.
+ * Bitcoin blocks nearest you, as the stops of HYPERSPACE (DECK-0001 v3: a
+ * port in ideaspace at its merkle root, or a landfall on Earth's surface at
+ * the point its block hash picks), are drawn as tiny points of light on a far
+ * sky, each in its true direction from you but never at its true distance.
+ * The sky holds the nearest PORT_STARS ports and the nearest LANDFALL_STARS
+ * landfalls, each by real distance, so above Earth its landfalls shine as the
+ * ports do (owner: "landfalls would appear the same way in the sky if earth
+ * is near you") while the ports still fill the rest of the sky; far from
+ * Earth its landfalls are one bright point where Earth is. As you travel they
+ * shift as the real stops would; you never reach them.
  *
- * The ports come from the stop line the app already holds and keeps on the
- * device (lib/hyperspace/anchors.ts: the header blobs, kind 321 anchors for
- * the tail, the IndexedDB snapshot). Nothing here fetches, signs or sends.
+ * The stops come from the line the app already holds and keeps on the device
+ * (lib/hyperspace/anchors.ts: the header blobs, kind 321 anchors for the
+ * tail, the IndexedDB snapshot). Nothing here fetches, signs or sends.
  *
  * Owner, on the look: "twinkling little points of light. the size, twinkle,
  * and slight coloration could be derived from the block's merkle root or block
@@ -22,7 +27,7 @@
  * scene/BlockStars.tsx use it, and the tests hold it.
  */
 
-/** How many stars at most: the nearest this many stops. */
+/** How many stars at most when kinds are not told apart (starField): the nearest this many stops. */
 export const STAR_COUNT = 2000
 
 /**
@@ -157,33 +162,87 @@ export interface StarField {
   far: number
   /** The nearest star's distance, gibsons. */
   near: number
+  /**
+   * The distance whose share (REPICK_SHARE) moved picks again: the nearer of
+   * the two groups' farthest stars, so the landfalls are picked again as you
+   * cross Earth's neighbourhood even though the ports are far beyond.
+   */
+  reach: number
   /** Each star's offset from `at` over `far` (so every length is at most 1), x, y, z. */
   places: Float32Array
   /** Each star's size, rate, phase, depth. */
   looks: Float32Array
   /** Each star's tint, r, g, b. */
   tints: Float32Array
+  /** Where each star stands in its own group at the pick, 0 its nearest to 1 its farthest: what dims, shrinks and fades it. */
+  depths: Float32Array
   /** The heights of the blocks drawn, nearest first. */
   heights: Uint32Array
 }
 
-/** The star field round `at`: the `k` nearest stops, placed and with their looks. */
-export function starField(xyz: Float64Array, lookBytes: Uint8Array, heights: Uint32Array, at: readonly [number, number, number], k: number = STAR_COUNT): StarField {
-  const { rows, d2 } = nearestRows(xyz, at, k)
-  const count = rows.length
-  const far = count > 0 ? Math.sqrt(d2[count - 1]) : 1
-  const near = count > 0 ? Math.sqrt(d2[0]) : 1
-  const places = new Float32Array(count * 3), looks = new Float32Array(count * 4), tints = new Float32Array(count * 3), hs = new Uint32Array(count)
+/** One group of stars as picked: its rows in the line and their squared distances, nearest first. */
+interface Group { rows: Uint32Array; d2: Float64Array }
+
+/** The field from picked groups, nearest first over all of them. */
+function fieldOf(xyz: Float64Array, lookBytes: Uint8Array, heights: Uint32Array, at: readonly [number, number, number], groups: Group[]): StarField {
+  const all: Array<{ row: number; d2: number; depth: number }> = []
+  let reach = Infinity
+  for (const g of groups) {
+    const n = g.rows.length
+    if (n === 0) continue
+    const lo = Math.sqrt(g.d2[0]), hi = Math.sqrt(g.d2[n - 1]), span = hi - lo
+    reach = Math.min(reach, hi)
+    for (let i = 0; i < n; i++) all.push({ row: g.rows[i], d2: g.d2[i], depth: span > 0 ? (Math.sqrt(g.d2[i]) - lo) / span : 0 })
+  }
+  all.sort((a, b) => a.d2 - b.d2 || a.row - b.row)
+  const count = all.length
+  const far = count > 0 ? Math.sqrt(all[count - 1].d2) : 1
+  const near = count > 0 ? Math.sqrt(all[0].d2) : 1
+  const places = new Float32Array(count * 3), looks = new Float32Array(count * 4), tints = new Float32Array(count * 3), depths = new Float32Array(count), hs = new Uint32Array(count)
   const unit = far > 0 ? far : 1
   for (let i = 0; i < count; i++) {
-    const r = rows[i]
+    const r = all[i].row
     for (let a = 0; a < 3; a++) places[i * 3 + a] = (xyz[r * 3 + a] - at[a]) / unit
     const look = starLook(lookBytes, r * LOOK_BYTES)
     looks.set([look.size, look.rate, look.phase, look.depth], i * 4)
     tints.set(look.tint, i * 3)
+    depths[i] = all[i].depth
     hs[i] = heights[r]
   }
-  return { count, at: [at[0], at[1], at[2]], far, near, places, looks, tints, heights: hs }
+  return { count, at: [at[0], at[1], at[2]], far, near, reach: Number.isFinite(reach) ? reach : far, places, looks, tints, depths, heights: hs }
+}
+
+/** The star field round `at`: the `k` nearest stops of any kind, placed and with their looks. */
+export function starField(xyz: Float64Array, lookBytes: Uint8Array, heights: Uint32Array, at: readonly [number, number, number], k: number = STAR_COUNT): StarField {
+  return fieldOf(xyz, lookBytes, heights, at, [nearestRows(xyz, at, k)])
+}
+
+/** How many of the stars are ports, and how many landfalls (coordinator, 2026-12-27): so above Earth its landfalls shine and the rest of the sky still has its ports. */
+export const PORT_STARS = 1500
+export const LANDFALL_STARS = 500
+
+/** The line split by kind, once per handover: each kind's places and its rows in the line. */
+export interface SplitLine { portRows: Uint32Array; portXyz: Float64Array; fallRows: Uint32Array; fallXyz: Float64Array }
+
+/** Splits the line's places by kind: `kinds` one byte a row, bit 1 set for a port (lib/hyperspace/compactIndex.ts kinds). */
+export function splitLine(xyz: Float64Array, kinds: Uint8Array): SplitLine {
+  const n = kinds.length
+  let ports = 0
+  for (let i = 0; i < n; i++) ports += kinds[i] & 1
+  const portRows = new Uint32Array(ports), fallRows = new Uint32Array(n - ports)
+  const portXyz = new Float64Array(ports * 3), fallXyz = new Float64Array((n - ports) * 3)
+  let p = 0, f = 0
+  for (let i = 0; i < n; i++) {
+    if (kinds[i] & 1) { portRows[p] = i; portXyz.set(xyz.subarray(i * 3, i * 3 + 3), p * 3); p++ }
+    else { fallRows[f] = i; fallXyz.set(xyz.subarray(i * 3, i * 3 + 3), f * 3); f++ }
+  }
+  return { portRows, portXyz, fallRows, fallXyz }
+}
+
+/** The star field round `at`: the `ports` nearest ports and the `landfalls` nearest landfalls, each by real distance, as one set nearest first. */
+export function splitStarField(line: SplitLine, xyz: Float64Array, lookBytes: Uint8Array, heights: Uint32Array, at: readonly [number, number, number], ports: number = PORT_STARS, landfalls: number = LANDFALL_STARS): StarField {
+  const inLine = (g: Group, rows: Uint32Array): Group => ({ rows: g.rows.map((r) => rows[r]), d2: g.d2 })
+  return fieldOf(xyz, lookBytes, heights, at, [inLine(nearestRows(line.portXyz, at, ports), line.portRows), inLine(nearestRows(line.fallXyz, at, landfalls), line.fallRows)])
 }
 
 /** Whether you have moved far enough from the last pick (made at `at`, its farthest star `far` away) to pick again. */
@@ -202,10 +261,12 @@ export function needsRepick(at: readonly [number, number, number] | null, far: n
  * where you are (never in practice).
  */
 export function seenDirection(place: readonly [number, number, number], shift: readonly [number, number, number]): [number, number, number] | null {
+  // Scaled by the largest part first, as the shader does: a landfall near Earth can be 2^-34 of the farthest port.
   const x = place[0] - shift[0], y = place[1] - shift[1], z = place[2] - shift[2]
-  const d = Math.hypot(x, y, z)
-  if (!(d > 1e-9)) return null
-  return [x / d, y / d, z / d]
+  const m = Math.max(Math.abs(x), Math.abs(y), Math.abs(z))
+  if (!(m > 1e-30)) return null
+  const d = Math.hypot(x / m, y / m, z / m)
+  return [x / m / d, y / m / d, z / m / d]
 }
 
 /** The shift since the pick in the field's unit: (now - at) / far, worked out in float64 before it goes to the shader. */

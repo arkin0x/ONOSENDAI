@@ -10,9 +10,10 @@
  *
  * The stops are the line the app already holds (store/useHyperspace.ts
  * getStopIndex). It is handed to the worker (workers/blockStars.worker.ts)
- * once it is there, and again when it has grown by LINE_REGROW stops; the
- * worker picks the nearest STAR_COUNT again whenever you have moved
- * REPICK_SHARE of the farthest one's distance (needsRepick).
+ * once it is there, and again when it has grown; the worker picks the
+ * nearest PORT_STARS ports and LANDFALL_STARS landfalls again whenever you
+ * have moved REPICK_SHARE of the nearer group's farthest star (needsRepick,
+ * StarField.reach).
  *
  * The sky is drawn behind everything (on the far plane, depth tested, writing
  * no depth), so blocks, shards and Earth hide the stars behind them. No fog,
@@ -27,7 +28,7 @@ import type { ViewAxes } from '../lib/space'
 import { getStopIndex, useHyperspace } from '../store/useHyperspace'
 import { useCyberspace } from '../store/useCyberspace'
 import { drawnAnchor } from './TerrainLayer'
-import { LOOK_BYTES, STAR_COUNT, axesRows, needsRepick, shiftOf, type StarField } from '../lib/blockStars/stars'
+import { LANDFALL_STARS, LOOK_BYTES, PORT_STARS, axesRows, needsRepick, shiftOf, type StarField } from '../lib/blockStars/stars'
 import { blockStarsOn } from '../lib/blockStars/switch'
 import type { StarAnswer, StarAsk, StarLine, StarLineTaken, StarReady } from '../workers/blockStars.worker'
 
@@ -46,27 +47,26 @@ export const starStats = { lineMs: 0, lineStops: 0, pickMs: [] as number[], pick
 const vertex = /* glsl */ `
 attribute vec4 aLook;
 attribute vec3 aTint;
+attribute float aDepth;
 uniform vec3 uShift;
 uniform mat3 uAxes;
 uniform float uTime;
 uniform float uPx;
-uniform float uNear;
 varying vec3 vColour;
 varying float vAlpha;
 void main() {
-  // Where the star is seen from now, in the field's unit (every length about 1 or less: no large numbers here).
+  // Where the star is seen from now, in the field's unit (every length 1 or less: no large numbers here).
+  // Landfalls near Earth can be 2^-34 of the farthest port: scaled by the largest part first, so the length is never tiny.
   vec3 rel = position - uShift;
-  float d = length(rel);
-  vec3 dir = d > 1e-6 ? rel / d : vec3(0.0, 0.0, 1.0);
+  float m = max(abs(rel.x), max(abs(rel.y), abs(rel.z)));
+  vec3 dir = m > 1e-30 ? normalize(rel / m) : vec3(0.0, 0.0, 1.0);
   // Its direction in the scene, on the far plane: never in front of anything.
   vec3 sceneDir = uAxes * dir;
   vec4 view = viewMatrix * vec4(sceneDir, 0.0);
   gl_Position = projectionMatrix * vec4(view.xyz * 1000.0, 1.0);
   gl_Position.z = gl_Position.w * 0.999999;
-  // Nearer stars a little larger and brighter; the farthest fade out, so a new pick never pops one in.
-  float span = max(1.0 - uNear, 1e-3);
-  float t = clamp((d - uNear) / span, 0.0, 1.0);
-  // Faded by where it stands between the nearest and the farthest: above Earth they are all nearly as far.
+  // Nearer stars of each group (ports, landfalls) a little larger and brighter; each group's farthest fade out, so a new pick never pops one in.
+  float t = clamp(aDepth, 0.0, 1.0);
   float edge = 1.0 - smoothstep(0.85, 1.0, t);
   // Twinkle: a gentle dimming, its speed, phase and depth the block's own.
   float tw = 1.0 - aLook.w * (0.5 + 0.5 * sin(uTime * aLook.y + aLook.z));
@@ -100,7 +100,6 @@ function makeMaterial(): ShaderMaterial {
       uAxes: { value: new Matrix3() },
       uTime: { value: 0 },
       uPx: { value: 1 },
-      uNear: { value: 0 },
       uShow: { value: 0 },
     },
     transparent: true,
@@ -173,8 +172,8 @@ function StarSky({ axes }: { axes: ViewAxes }): JSX.Element {
       g.setAttribute('position', new BufferAttribute(f.places, 3))
       g.setAttribute('aLook', new BufferAttribute(f.looks, 4))
       g.setAttribute('aTint', new BufferAttribute(f.tints, 3))
+      g.setAttribute('aDepth', new BufferAttribute(f.depths, 1))
       g.setDrawRange(0, f.count)
-      material.uniforms.uNear.value = f.far > 0 ? f.near / f.far : 0
       if (shownAt.current === null) shownAt.current = performance.now()
     }
     // The line, handed over once it is there and again once it has grown.
@@ -198,8 +197,9 @@ function StarSky({ axes }: { axes: ViewAxes }): JSX.Element {
         for (let i = 0; i < LOOK_BYTES; i++) looks[l + i] = merkles[o - i]
       }
       const heights = index.heights.slice(0, n)
-      const line: StarLine = { type: 'line', count: n, coords: coords.buffer, looks: looks.buffer, heights: heights.buffer }
-      w.postMessage(line, [coords.buffer, looks.buffer, heights.buffer])
+      const kinds = index.kinds.slice(0, n)
+      const line: StarLine = { type: 'line', count: n, coords: coords.buffer, looks: looks.buffer, heights: heights.buffer, kinds: kinds.buffer }
+      w.postMessage(line, [coords.buffer, looks.buffer, heights.buffer, kinds.buffer])
     }
     sendLine()
     const timer = setInterval(sendLine, LINE_LOOK_MS)
@@ -222,9 +222,9 @@ function StarSky({ axes }: { axes: ViewAxes }): JSX.Element {
     if (memo.anchor !== anchor) { memo.anchor = anchor; memo.at = [Number(anchor.x), Number(anchor.y), Number(anchor.z)] }
     const at = memo.at
     const a = asked.current
-    if (worker.current && lineCount.current > 0 && !a.busy && needsRepick(a.at, field.current?.far ?? 0, at)) {
+    if (worker.current && lineCount.current > 0 && !a.busy && needsRepick(a.at, field.current?.reach ?? 0, at)) {
       a.gen++; a.busy = true; a.at = at
-      const ask: StarAsk = { type: 'pick', gen: a.gen, at, k: STAR_COUNT }
+      const ask: StarAsk = { type: 'pick', gen: a.gen, at, ports: PORT_STARS, landfalls: LANDFALL_STARS }
       worker.current.postMessage(ask)
     }
     const f = field.current

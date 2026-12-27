@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { coordToXyz, xyzToCoord } from 'cyberspace-core'
-import { LOOK_BYTES, REPICK_SHARE, axesRows, coordsToXyz, lookBytesOf, nearestRows, needsRepick, seenDirection, shiftOf, starField, starLook } from '../stars'
+import { LANDFALL_STARS, LOOK_BYTES, PORT_STARS, REPICK_SHARE, axesRows, coordsToXyz, lookBytesOf, nearestRows, needsRepick, seenDirection, shiftOf, splitLine, splitStarField, starField, starLook } from '../stars'
 
 /** A seeded generator, so every run tests the same numbers. */
 function rng(seed: number): () => number {
@@ -166,5 +166,87 @@ describe('the projection', () => {
     expect(apply([0, 0, 1])).toEqual([-1, 0, 0])
     expect(apply([0, 1, 0])).toEqual([0, 1, 0])
     expect(apply([1, 0, 0])).toEqual([0, 0, 1])
+  })
+})
+
+describe('splitStarField', () => {
+  // Ports scattered through the whole space, landfalls on Earth's surface (radius 2^55.6 round the axis centre).
+  const r = rng(11)
+  const ports = 4000, falls = 3000, n = ports + falls
+  const C = 2 ** 84, R = 2 ** 55.6
+  const xyz = new Float64Array(n * 3)
+  const kinds = new Uint8Array(n)
+  // Kinds mixed through the line, as heights mix them.
+  const order = Array.from({ length: n }, (_, i) => i).sort(() => r() - 0.5)
+  order.forEach((row, i) => {
+    if (i < ports) { kinds[row] = 1; xyz.set([r() * 2 ** 85, r() * 2 ** 85, r() * 2 ** 85], row * 3) }
+    else {
+      const u = r() * 2 - 1, t = r() * 2 * Math.PI, s = Math.sqrt(1 - u * u)
+      xyz.set([C + R * s * Math.cos(t), C + R * s * Math.sin(t), C + R * u], row * 3)
+    }
+  })
+  const looks = new Uint8Array(n * LOOK_BYTES).map(() => Math.floor(r() * 256))
+  const heights = Uint32Array.from({ length: n }, (_, i) => 1000 + i)
+  const line = splitLine(xyz, kinds)
+  const kindOf = (h: number): number => kinds[h - 1000]
+  const above: [number, number, number] = [C, C, C - 3 * R]
+
+  it('holds the nearest 1,500 ports and the nearest 500 landfalls, each by real distance', () => {
+    expect(PORT_STARS).toBe(1500)
+    expect(LANDFALL_STARS).toBe(500)
+    const f = splitStarField(line, xyz, looks, heights, above)
+    expect(f.count).toBe(2000)
+    const drawn = Array.from(f.heights)
+    expect(drawn.filter((h) => kindOf(h) === 1).length).toBe(1500)
+    expect(drawn.filter((h) => kindOf(h) === 0).length).toBe(500)
+    const d2 = (row: number): number => (xyz[row * 3] - above[0]) ** 2 + (xyz[row * 3 + 1] - above[1]) ** 2 + (xyz[row * 3 + 2] - above[2]) ** 2
+    for (const kind of [1, 0]) {
+      const want = Array.from({ length: n }, (_, i) => i).filter((i) => kinds[i] === kind).sort((a, b) => d2(a) - d2(b) || a - b).slice(0, kind ? 1500 : 500)
+      expect(new Set(drawn.filter((h) => kindOf(h) === kind).map((h) => h - 1000))).toEqual(new Set(want))
+    }
+  })
+
+  it('above Earth: the landfalls come first, and the ports still fill the rest of the sky', () => {
+    const f = splitStarField(line, xyz, looks, heights, above)
+    expect(Array.from(f.heights.subarray(0, 500)).every((h) => kindOf(h) === 0)).toBe(true)
+    // The ports' directions cover the whole sky: some star in every octant.
+    const octants = new Set<number>()
+    for (let i = 500; i < f.count; i++) octants.add((f.places[i * 3] > 0 ? 1 : 0) | (f.places[i * 3 + 1] > 0 ? 2 : 0) | (f.places[i * 3 + 2] > 0 ? 4 : 0))
+    expect(octants.size).toBe(8)
+  })
+
+  it('picks again by the nearer group: the landfalls, near Earth', () => {
+    const f = splitStarField(line, xyz, looks, heights, above)
+    const landfallFar = Math.sqrt(Math.max(...Array.from(f.heights).map((h, i) => (kindOf(h) === 0 ? (f.places[i * 3] ** 2 + f.places[i * 3 + 1] ** 2 + f.places[i * 3 + 2] ** 2) : 0)))) * f.far
+    expect(f.reach).toBeCloseTo(landfallFar, -40)
+    expect(f.reach).toBeLessThan(f.far / 1000)
+    expect(needsRepick(f.at, f.reach, [above[0] + REPICK_SHARE * f.reach * 1.01, above[1], above[2]])).toBe(true)
+  })
+
+  it('dims each group by its own depth, 0 at its nearest to 1 at its farthest', () => {
+    const f = splitStarField(line, xyz, looks, heights, above)
+    const byKind = (k: number): number[] => Array.from(f.depths).filter((_, i) => kindOf(f.heights[i]) === k)
+    for (const k of [0, 1]) {
+      const d = byKind(k)
+      expect(Math.min(...d)).toBe(0)
+      expect(Math.max(...d)).toBe(1)
+    }
+  })
+
+  it('shows a landfall in its true direction even when it is a tiny share of the farthest port', () => {
+    const f = splitStarField(line, xyz, looks, heights, above)
+    const i = 0
+    const row = f.heights[i] - 1000
+    const seen = seenDirection([f.places[0], f.places[1], f.places[2]], shiftOf(f, above))!
+    const t = [xyz[row * 3] - above[0], xyz[row * 3 + 1] - above[1], xyz[row * 3 + 2] - above[2]], td = Math.hypot(t[0], t[1], t[2])
+    expect(Math.hypot(f.places[0], f.places[1], f.places[2])).toBeLessThan(1e-6)
+    for (let a = 0; a < 3; a++) expect(seen[a]).toBeCloseTo(t[a] / td, 4)
+  })
+
+  it('gives fewer when the line holds fewer of a kind', () => {
+    const few = splitLine(new Float64Array([1, 2, 3, 4, 5, 6, 7, 8, 9]), Uint8Array.from([1, 0, 1]))
+    const f = splitStarField(few, new Float64Array([1, 2, 3, 4, 5, 6, 7, 8, 9]), new Uint8Array(3 * LOOK_BYTES), Uint32Array.from([5, 6, 7]), [0, 0, 0])
+    expect(f.count).toBe(3)
+    expect(Array.from(f.heights)).toEqual([5, 6, 7])
   })
 })

@@ -64,13 +64,22 @@ export function tagScale(orbit: number): number | null {
 /** Half the cursor's own mark round its middle (the glowing ring drawn the same size at every zoom), CSS pixels. */
 export const MARK_HALF = 32
 
-/** The box the readout stands clear of: the cube as drawn, and the cursor's mark round its middle (`cx`, `cy`). */
-export function standOff(cube: Box, cx: number, cy: number): Box {
-  return {
+/**
+ * The box the readout stands clear of: the cube as drawn and the cursor's mark round its middle (`cx`, `cy`), and the
+ * black sun's ring (`sun`, its box on screen) with them where it reaches them, as it does in the canonical view, the
+ * sun straight behind the cursor: the readout then stands outside the ring, not over its glow.
+ */
+export function standOff(cube: Box, cx: number, cy: number, sun: Box | null = null): Box {
+  const b = {
     left: Math.min(cube.left, cx - MARK_HALF), top: Math.min(cube.top, cy - MARK_HALF),
     right: Math.max(cube.right, cx + MARK_HALF), bottom: Math.max(cube.bottom, cy + MARK_HALF),
   }
+  if (!sun || !(sun.left < b.right && b.left < sun.right && sun.top < b.bottom && b.top < sun.bottom)) return b
+  return { left: Math.min(b.left, sun.left), top: Math.min(b.top, sun.top), right: Math.max(b.right, sun.right), bottom: Math.max(b.bottom, sun.bottom) }
 }
+
+/** Room kept round the black sun's ring for its glow, CSS pixels. */
+export const SUN_AIR = 10
 
 /**
  * The HUD it keeps clear of beyond the measured guards (hooks/useCover readGuards): VIEW's controls and the corners'
@@ -108,13 +117,21 @@ export function forgetTagHud(): void {
   hudAt = -Infinity
 }
 
-/** The readout's box on `side` of the cube `cube` (screen pixels), whole pixels. */
+/**
+ * The cube as drawn (`cube`, round the cursor's middle `cx`, `cy`), as far as the readout stands clear of it: a cube
+ * zoomed bigger than TAG_REACH round the middle only that far, so the readout stays near the cursor.
+ */
+export function nearCube(cube: Box, cx: number, cy: number): Box {
+  return {
+    left: Math.max(cube.left, cx - TAG_REACH), top: Math.max(cube.top, cy - TAG_REACH),
+    right: Math.min(cube.right, cx + TAG_REACH), bottom: Math.min(cube.bottom, cy + TAG_REACH),
+  }
+}
+
+/** The readout's box on `side` of `cube` (the box it stands clear of, screen pixels), whole pixels. */
 export function tagBox(side: TagSide, cube: Box, w: number, h: number): Box {
   const cx = (cube.left + cube.right) / 2, cy = (cube.top + cube.bottom) / 2
-  // A cube bigger than TAG_REACH round its middle is stood clear of only that far: the readout stays near the middle.
-  // (A cube half off the screen leans its middle; near enough, as the cursor's own middle is what the eye follows.)
-  const l = Math.max(cube.left, cx - TAG_REACH), r = Math.min(cube.right, cx + TAG_REACH)
-  const t = Math.max(cube.top, cy - TAG_REACH), b = Math.min(cube.bottom, cy + TAG_REACH)
+  const l = cube.left, r = cube.right, t = cube.top, b = cube.bottom
   let left: number, top: number
   switch (side) {
     case 'e': left = r + TAG_GAP; top = cy - h / 2; break

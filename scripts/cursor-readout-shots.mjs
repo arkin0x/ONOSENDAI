@@ -45,7 +45,7 @@ const OTHERS = {
   recentre: '.recentre', viewmenu: '.viewmenu', route: '.routeov', stack: '.instruments__group > *', fly: '.flyorbs',
   panels: 'section.panel',
 }
-function measure(sels) {
+async function measure(sels) {
   const box = (e) => {
     if (!e) return null
     const cs = getComputedStyle(e)
@@ -75,6 +75,18 @@ function measure(sels) {
     // The cursor's own mark, the glowing ring round its middle, the same size at every zoom.
     out.mark = [{ l: mx - 30, t: my - 30, r: mx + 30, b: my + 30 }]
     out.cursorAt = [mx, my]
+  }
+  // The black sun's ring (scene/BlackSun.tsx: a fixed angle across, at +Z), its glow's room with it.
+  const { renderDirection } = await import('/src/lib/space.ts')
+  const { SUN_OUTER_TAN } = await import('/src/scene/BlackSun.tsx')
+  const cam = window.__camera
+  const d = renderDirection(window.__store.getState().axes(), 'z')
+  const v = new cam.position.constructor(d[0], d[1], d[2]).transformDirection(cam.matrixWorldInverse)
+  if (v.z < 0) {
+    const rim = v.clone(); rim.y += SUN_OUTER_TAN
+    rim.applyMatrix4(cam.projectionMatrix); v.applyMatrix4(cam.projectionMatrix)
+    const x = (v.x + 1) / 2 * innerWidth, y = (1 - v.y) / 2 * innerHeight, r = Math.abs(rim.y - v.y) / 2 * innerHeight + 4
+    out.sun = [{ l: x - r, t: y - r, r: x + r, b: y + r }]
   }
   return out
 }

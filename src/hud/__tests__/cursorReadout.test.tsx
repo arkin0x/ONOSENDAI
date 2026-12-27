@@ -170,14 +170,16 @@ describe('its figures are estimateHopCost\'s', () => {
 })
 
 describe('the distance', () => {
-  it('is spelled out in gibsons, compact past a thousand, never wider than 13 characters', () => {
+  it('is spelled out in gibsons as SAVED and the wells say them: in full to 131,072, a power of 2 past it', () => {
     expect(gibsonWords(1n)).toBe('1 gibson')
     expect(gibsonWords(3n)).toBe('3 gibsons')
     expect(gibsonWords(999n)).toBe('999 gibsons')
-    expect(gibsonWords(1040n)).toBe('1.04K gibsons')
-    for (const g of [999n, 123_456n, 999_999_999n, 1n << 52n, 1n << 84n, (1n << 85n) * 2n]) expect(gibsonWords(g).length).toBeLessThanOrEqual(13)
+    expect(gibsonWords(1040n)).toBe('1,040 gibsons')
+    expect(gibsonWords(131_072n)).toBe('131,072 gibsons')
+    expect(gibsonWords(1n << 84n)).toBe('2^84 gibsons')
+    expect(gibsonWords(gibsonsBetween({ x: 0n, y: 0n, z: 0n }, { x: 1n << 84n, y: 1n << 84n, z: 1n << 84n }))).toBe('2^85 gibsons')
+    for (const g of [999n, 123_456n, 999_999_999n, 1n << 52n, 1n << 84n, (1n << 85n) * 2n]) expect(gibsonWords(g).length).toBeLessThanOrEqual(15)
   })
-
 
   it('is gibsonsBetween\'s, near and far', () => {
     const a = { x: 10n, y: 20n, z: 30n }

@@ -10,7 +10,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Box } from '../../lib/coverBand'
 import {
-  heldBox, MARK_HALF, placeTag, standOff, TAG_GAP, TAG_MARGIN, TAG_SCALE_MAX, TAG_SCALE_MIN, TAG_SCALE_REF, tagScale,
+  heldBox, MARK_HALF, nearCube, placeTag, standOff, TAG_GAP, TAG_MARGIN, TAG_SCALE_MAX, TAG_SCALE_MIN, TAG_SCALE_REF, tagScale,
   type TagSide,
 } from '../cursorTag'
 
@@ -111,7 +111,7 @@ describe('where it stands', () => {
 
   it('holds at a zoomed-in cube bigger than the screen: near its middle, still on screen', () => {
     const huge = cubeAt(VW / 2, VH / 2, 600)
-    const { box } = placeTag(standOff(huge, VW / 2, VH / 2), W, H, VW, VH, [], null)
+    const { box } = placeTag(standOff(nearCube(huge, VW / 2, VH / 2), VW / 2, VH / 2), W, H, VW, VH, [], null)
     expect(onScreen(box)).toBe(true)
   })
 })
@@ -183,5 +183,23 @@ describe('keeping its side as the cursor glides toward it', () => {
     expect(r.side).toBe('e')
     expect(meets(r.box, cube)).toBe(false)
     expect(onScreen(r.box)).toBe(true)
+  })
+})
+
+describe('the black sun', () => {
+  it('stands outside the sun\'s ring when the ring is round the cursor, as in the canonical view', () => {
+    const x = 1000, y = 624
+    const sun = { left: x - 130, top: y - 130, right: x + 130, bottom: y + 130 }
+    const cube = cubeAt(x, y, 6)
+    const off = standOff(cube, x, y, sun)
+    expect(off).toEqual(sun)
+    const { box } = placeTag(off, W, H, 2000, 1248, [{ box: sun }], null, cube)
+    expect(meets(box, sun)).toBe(false)
+  })
+
+  it('a sun away from the cursor only keeps the readout off it', () => {
+    const cube = cubeAt(200, 300, 6)
+    const sun = { left: 600, top: 100, right: 800, bottom: 300 }
+    expect(standOff(cube, 200, 300, sun)).toEqual(standOff(cube, 200, 300))
   })
 })

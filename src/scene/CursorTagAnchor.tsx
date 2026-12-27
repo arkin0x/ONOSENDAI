@@ -2,8 +2,8 @@
  * CursorTagAnchor.tsx - moves VIEW's cursor readout (hud/CursorReadout.tsx) beside the cursor's cube each frame.
  *
  * The cube as drawn (scene/Cursor.tsx: the same cell, the same glide of VIEW's fly landing) is projected to the screen;
- * hud/cursorTag.ts picks the side of it the readout stands on, clear of the screen's edges, the HUD and the cursor's mark,
- * and keeps that side while it stays good, so dragging never makes it hop; a moment's crowding (a step's glide carrying
+ * hud/cursorTag.ts picks the side of it the readout stands on, clear of the screen's edges, the HUD, the cursor's mark
+ * and the black sun's ring, and keeps that side while it stays good, so dragging never makes it hop; a moment's crowding (a step's glide carrying
  * the cursor off the view's middle) it waits out on its side (TAG_SIDE_GRACE_MS). Its size follows the orbit's length
  * (cursorTag.ts tagScale), never the 2^x zoom. Off screen, behind the camera or pulled back too far: hidden.
  *
@@ -12,18 +12,40 @@
  * when it changes; the HUD's boxes are read at most four times a second (cursorTag.ts readTagHud).
  */
 
-import { useRef } from 'react'
+import { useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { Group, Vector3 } from 'three'
-import { aimCentres, type ViewAxes } from '../lib/space'
+import { aimCentres, renderDirection, type ViewAxes } from '../lib/space'
 import { cubeAt } from '../lib/buildCursor'
 import { cursorGlide } from '../lib/viewCamera'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { useBuilder } from '../store/useBuilder'
-import { cursorTag, heldBox, placeTag, readTagHud, standOff, TAG_SIDE_GRACE_MS, tagScale } from '../hud/cursorTag'
+import { cursorTag, heldBox, nearCube, placeTag, readTagHud, standOff, SUN_AIR, TAG_SIDE_GRACE_MS, tagScale } from '../hud/cursorTag'
+import { SUN_OUTER_TAN } from './BlackSun'
+import type { Box } from '../lib/coverBand'
+import type { Camera } from 'three'
 
 const corner = new Vector3()
 const centre = new Vector3()
+const sunAt = new Vector3()
+const sunRim = new Vector3()
+const UP = new Vector3(0, 1, 0)
+
+/**
+ * The black sun's ring on screen (scene/BlackSun.tsx: +Z at infinity, a fixed angle across), its glow's room with it;
+ * null behind the camera. Worked from the camera's turn alone, as the sun is drawn, so a camera far from the render
+ * origin loses nothing.
+ */
+function sunBox(cam: Camera, dir: readonly [number, number, number], vw: number, vh: number): Box | null {
+  sunAt.set(dir[0], dir[1], dir[2]).transformDirection(cam.matrixWorldInverse)
+  if (sunAt.z >= 0) return null
+  // The ring faces the camera, its outer radius SUN_OUTER_TAN of its distance: one unit along the bearing here.
+  sunRim.copy(sunAt).addScaledVector(UP, SUN_OUTER_TAN).applyMatrix4(cam.projectionMatrix)
+  sunAt.applyMatrix4(cam.projectionMatrix)
+  const x = (sunAt.x + 1) / 2 * vw, y = (1 - sunAt.y) / 2 * vh
+  const r = Math.abs(sunRim.y - sunAt.y) / 2 * vh + SUN_AIR
+  return { left: x - r, top: y - r, right: x + r, bottom: y + r }
+}
 
 /** Hides the readout until it has a place again. */
 function unplace(el: HTMLElement): void {
@@ -34,6 +56,7 @@ function unplace(el: HTMLElement): void {
 export function CursorTagAnchor({ axes }: { axes: ViewAxes }): JSX.Element {
   const probe = useRef<Group>(null)
   const controls = useThree((s) => s.controls) as unknown as { target?: Vector3 } | null
+  const sunDir = useMemo(() => renderDirection(axes, 'z'), [axes])
   const last = useRef('')
   // When the side it stands on was first found crowded (null while it is not): it changes side only once that lasts.
   const crowdedSince = useRef<number | null>(null)
@@ -65,16 +88,19 @@ export function CursorTagAnchor({ axes }: { axes: ViewAxes }): JSX.Element {
       const x = (corner.x + 1) / 2 * vw, y = (1 - corner.y) / 2 * vh
       l = Math.min(l, x); r = Math.max(r, x); t = Math.min(t, y); b = Math.max(b, y)
     }
-    const drawn = { left: l, top: t, right: r, bottom: b }
-    const cube = standOff(drawn, cx, cy)
+    const drawn = nearCube({ left: l, top: t, right: r, bottom: b }, cx, cy)
+    const sun = sunBox(cam, sunDir, vw, vh)
+    const cube = standOff(drawn, cx, cy, sun)
     // The HUD's boxes are the page's; the cube's the canvas's, which may stand off the page's corner.
     const now = performance.now()
     const read = readTagHud(now)
-    const hud = ox === 0 && oy === 0 ? read : read.map((h) => {
+    const page = ox === 0 && oy === 0 ? read : read.map((h) => {
       const shift = (box: { left: number; top: number; right: number; bottom: number }) =>
         ({ left: box.left - ox, top: box.top - oy, right: box.right - ox, bottom: box.bottom - oy })
       return { ...h, box: shift(h.box), live: h.live ? shift(h.live) : undefined }
     })
+    // The sun's ring is kept clear of like a control, wherever it stands from the cursor.
+    const hud = sun ? [...page, { box: sun }] : page
     const w = Math.ceil(cursorTag.w * scale), h = Math.ceil(cursorTag.h * scale)
     const prev = cursorTag.side
     let { side, box } = placeTag(cube, w, h, vw, vh, hud, prev, drawn)

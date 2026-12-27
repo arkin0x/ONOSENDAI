@@ -6,7 +6,7 @@
  *
  * The old readout was the move label beside the cursor (scene/CoveringBox.tsx), drawn only at your head, so it went
  * when moving the cursor became VIEW's (#1093, #1105). This is its figures back beside the cursor: DISTANCE in gibsons
- * (spelled out, gibsonWords) and in the app's metric words (sno-core formatDistance), OPS (the estimate's Cantor ops,
+ * (spelled out as SAVED and the wells say them, gibsonWords) and in the app's metric words (sno-core formatDistance), OPS (the estimate's Cantor ops,
  * formatOps), K (the terrain height at the cursor) and LCA, the boundary height on each axis, in the compass's axis
  * colours. Every figure is estimateHopCost's for your avatar and the cursor, in the plane the hop lands in (hopPlane),
  * as HOP HERE prices it, so the two never disagree.
@@ -30,6 +30,7 @@ import { estimateHopCost, type Plane } from 'cyberspace-core'
 import { formatDistance } from 'sno-core/scale'
 import { formatOps, type Position } from '../lib/space'
 import { gibsonsBetween } from '../lib/portal'
+import { gibsonWords } from '../lib/terrain/starredChunk'
 import { hopPlane, MAX_COMPUTE_HEIGHT, samePosition, useCyberspace } from '../store/useCyberspace'
 import { useBuilder } from '../store/useBuilder'
 import { useScan } from '../store/useScan'
@@ -68,14 +69,10 @@ export function cursorGibsons(a: Position, b: Position): bigint {
 }
 
 /**
- * Gibsons spelled out, as SCALE and the well details say them ("1 gibson", "4 gibsons"), whole below a thousand and
- * compact past it with the OPS figure's prefixes ("1.04K gibsons", "38.7Y gibsons"): never wider than 13 characters.
+ * Gibsons spelled out as SAVED and the well details say them (lib/terrain/starredChunk.ts gibsonWords): "1 gibson",
+ * "1,040 gibsons", in full up to 131,072 and as a power of 2 past it ("2^84 gibsons"), never wider than 15 characters.
  */
-export function gibsonWords(g: bigint): string {
-  if (g === 1n) return '1 gibson'
-  if (g < 1000n) return `${g} gibsons`
-  return `${formatOps(Number(g))} gibsons`
-}
+export { gibsonWords }
 
 /** The readout's figures for a hop from `position` to `cursor` landing in `plane`: estimateHopCost's, worded. */
 export function readoutFigures(position: Position, cursor: Position, plane: Plane): ReadoutFigures {

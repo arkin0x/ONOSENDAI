@@ -128,4 +128,17 @@ describe('the LOOK ball and what you hold', () => {
     expect(rule('.terrain-held')).toMatch(/z-index: 0;/)
     expect(rule('.orbsquare.walklook')).toMatch(/z-index: 100;/)
   })
+
+  it('on a short screen in TERRAIN the ball stands a gap over the thumb column, so no tool is under its button', () => {
+    // The column: 44 + 44 + 54 with two 4px gaps, from --tools-bottom (the rows written where the column is laid out).
+    expect(CSS).toContain('grid-template-rows: 44px 44px 54px;\n  column-gap: 4px;\n  row-gap: 4px;')
+    const at = CSS.indexOf('@media (max-height: 520px) {\n  .app:has(.terrainview) .orbsquare.walklook {')
+    expect(at).toBeGreaterThan(0)
+    const body = CSS.slice(at, CSS.indexOf('}', at))
+    expect(body).toContain('calc(var(--tools-bottom) + 150px + var(--routeov-gap))')
+    // Never past the top of the screen.
+    expect(body).toContain('min(calc(100% - 88px - 8px),')
+    // After the short-screen place it lifts.
+    expect(at).toBeGreaterThan(CSS.indexOf('@media (max-height: 520px) {\n  .orbsquare.walklook {\n    right:'))
+  })
 })

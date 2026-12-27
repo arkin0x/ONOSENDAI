@@ -13510,6 +13510,15 @@ a.feed__act { text-decoration: none; }
     bottom: max(calc(50% + 18px), calc(var(--walkside-bottom) + var(--walkside-lift) + var(--air-raise, 0px)));
   }
 }
+/* In TERRAIN there, the right thumb's column (SMASH, SURVEY, PLACE: 44 + 44 + 54 tall with its two 4px gaps, from
+   --tools-bottom) stands under the ball's side: the ball stands a gap over the column's top, never under SMASH (review of
+   #1622: what you hold is drawn over the ball's picture, and SMASH over it too, so SMASH must not be where the ball's
+   button takes the finger), and never past the top of the screen. */
+@media (max-height: 520px) {
+  .app:has(.terrainview) .orbsquare.walklook {
+    bottom: min(calc(100% - 88px - 8px), max(calc(50% + 18px), calc(var(--walkside-bottom) + var(--walkside-lift) + var(--air-raise, 0px)), calc(var(--tools-bottom) + 150px + var(--routeov-gap))));
+  }
+}
 
 /* BUILD: white, the build cursor's color (--build; lib/palette.ts BUILD), as
  * HOP is blue, VIEW yellow and WALK red (arkinox, 2026-11-02: "Build mode

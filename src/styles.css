@@ -16947,11 +16947,11 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
    the well picture. use it."): its picture with its name and first facts beside it, the rest of its facts across the
    whole width under them, then its buttons in one row under everything, as wide as each other; four (UNWATCH too) two
    and two. Its labels one width, so the values start in one line. */
-.codexwatch__hit--well { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "art words" "more more" "acts acts"; column-gap: 12px; row-gap: 6px; align-items: start; }
+.codexwatch__hit--well { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "art words" "more more" "acts acts"; column-gap: 12px; row-gap: 6px; align-items: center; }
 .codexwatch__hit--well > .chamfer { grid-area: art; }
 .codexwatch__hit--well > .codexwatch__words { grid-area: words; }
 .codexwatch__hit--well .codexwatch__facts { grid-template-columns: 58px minmax(0, 1fr); }
-.codexwatch__hit--well > .codexwatch__facts--more { grid-area: more; margin-top: 0; }
+.codexwatch__hit--well > .codexwatch__facts--all { grid-area: more; margin-top: 0; align-self: start; }
 .codexwatch__hit--well > .codexwatch__acts { grid-area: acts; display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 8px; margin: 0; }
 .codexwatch__hit--well > .codexwatch__acts:has(> :nth-child(4)) { grid-template-columns: 1fr 1fr; }
 .codexwatch__hit--well .codexwatch__acts .spritecard__view { padding: 0 5px; }
@@ -21393,8 +21393,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* The panel's row names it: the card is the facts, and ROUTE and ORBIT beside them. */
 .welllist__card .codexwatch__name, .welllist__card .codexwatch__kind { display: none; }
 /* Its facts beside the picture, the rest under it, its buttons a column at the right: the card no taller than its facts. */
-.welllist__card .codexwatch__hit--well { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "art words acts" "more more acts"; column-gap: 8px; row-gap: 2px; }
-.welllist__card .codexwatch__words { display: flex; }
+.welllist__card .codexwatch__hit--well { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "art more acts"; column-gap: 8px; row-gap: 2px; align-items: start; }
+/* The row it opens from already names it: no name or size line, so its table starts at the card's top. */
+.welllist__card .codexwatch__words { display: none; }
 .welllist__card .codexwatch__hit--well > .codexwatch__acts { display: flex; flex-direction: column; gap: 6px; }
 /* Every fact in the card's height on a phone on its side, a line a little closer. */
 .welllist__card .codexwatch__facts { row-gap: 0; }

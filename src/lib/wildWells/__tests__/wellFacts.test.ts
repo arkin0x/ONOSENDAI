@@ -84,6 +84,8 @@ describe('its distances, in gibsons and in metres', () => {
     expect(farBothWords(8220)).toBe(`8,220 gibsons · ${formatDistance(8220n)}`)
     expect(farBothWords(1)).toBe(`1 gibson · ${formatDistance(1n)}`)
     expect(farBothWords(131072)).toBe(`131,072 gibsons · ${formatDistance(131072n)}`)
+    // One past the app's plain counts (lib/terrain/starredChunk.ts PLAIN_COUNT_MAX, 2^17): as a power of 2.
+    expect(farBothWords(131073)).toBe(`2^17 gibsons · ${formatDistance(131073n)}`)
     expect(farBothWords(2 ** 72)).toBe(`2^72 gibsons · ${formatDistance(2n ** 72n)}`)
     expect(farBothWords(Number.NaN)).toBe('Not known')
   })

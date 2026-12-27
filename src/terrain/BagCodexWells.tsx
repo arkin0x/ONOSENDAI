@@ -39,6 +39,9 @@ import { whereAt, type Where } from '../lib/terrain/starredChunk'
 import { chunkOf } from '../lib/terrain/coords'
 import type { Position } from '../lib/space'
 
+/** Which way you face, as SAVED's arrows read it (terrain/SavedChunks.tsx useFacing). */
+type Facing = ReturnType<typeof useFacing>
+
 /** How often the rows' distances are worked out again while the section shows, ms: the wells drift. */
 export const WELLS_TICK_MS = 1000
 
@@ -51,6 +54,8 @@ export function CodexWells(): JSX.Element {
   useEffect(() => { const t = setInterval(() => setNow(wildClock.now()), WELLS_TICK_MS); return () => clearInterval(t) }, [])
   // Oldest watch first, as a list that only grows at its end.
   const rows = useMemo(() => (owner === me ? Object.entries(record.watched).sort((a, b) => a[1].at - b[1].at) : []), [owner, me, record])
+  // Which way you face, followed once for the whole list (as SAVED does), not once a row.
+  const facing = useFacing(true)
   return (
     <div className="codex__scroll codex__scroll--wells" ref={codexList}>
       <section className="codex__group" aria-label="WATCHING">
@@ -61,7 +66,7 @@ export function CodexWells(): JSX.Element {
         </h3>
         {rows.length > 0 && (
           <ul className="codexwatch">
-            {rows.map(([id, mark]) => <WellRow key={id} id={id} mark={mark} now={now} />)}
+            {rows.map(([id, mark]) => <WellRow key={id} id={id} mark={mark} now={now} facing={facing} />)}
           </ul>
         )}
       </section>
@@ -102,10 +107,10 @@ function orbitWell(w: WildWell): void {
   keepCodexPlace(place, orbitLabel(w))
 }
 
-function WellRow({ id, mark, now }: { id: string; mark: WildMark; now: number }): JSX.Element {
+function WellRow({ id, mark, now, facing }: { id: string; mark: WildMark; now: number; facing: Facing }): JSX.Element {
   return (
     <li className="codexwatch__row codexwatch__row--well" data-well={id}>
-      <WellDetails id={id} mark={mark} now={now} unwatch />
+      <WellDetails id={id} mark={mark} now={now} facing={facing} unwatch />
     </li>
   )
 }
@@ -117,10 +122,10 @@ function WellRow({ id, mark, now }: { id: string; mark: WildMark; now: number })
  * watched or not (hud/AuroraChip.tsx).
  *
  * Laid out with no room left empty (owner, 2026-12-27: "We don't need all that empty space under the well picture. use
- * it."): its picture with its name and first facts beside it, the rest of its facts under them across the whole width,
- * then its buttons in one row under everything.
+ * it."): its picture, small, with its name and size beside it, then every fact in one table across the whole width
+ * (one label column, one value column), then its buttons in one row under everything.
  */
-export function WellDetails({ id, mark, now, unwatch = false, artPx }: { id: string; mark: WildMark | null; now: number; unwatch?: boolean; artPx?: number }): JSX.Element {
+export function WellDetails({ id, mark, now, unwatch = false, artPx, facing: given }: { id: string; mark: WildMark | null; now: number; unwatch?: boolean; artPx?: number; facing?: Facing }): JSX.Element {
   const well = useMemo(() => wildWellOfId(id), [id])
   const here = useCyberspace((c) => c.cursor ?? c.position)
   const plane = useCyberspace((c) => c.plane)
@@ -131,23 +136,23 @@ export function WellDetails({ id, mark, now, unwatch = false, artPx }: { id: str
   const orbiting = useWildOrbit((s) => s.shown?.well.id === id)
   const size = well ? `${wildSizeWords(well)}, ${well.core === 1 ? '1 core' : `${well.core} cores`}${well.pair ? ' each' : ''}` : 'Not known'
   // The way to it and to its HOME, as SAVED's arrows point (terrain/SavedChunks.tsx Arrow), following the view.
-  const facing = useFacing(true)
+  // A list passes the way you face down; a lone details card follows it itself.
+  const own = useFacing(given === undefined)
+  const facing = given ?? own
   const way = (to: Position | null): Where | null => (to && here && well ? whereAt(here, plane, to, chunkOf(to.x, to.y, to.z, well.plane), facing) : null)
   const wellWay = there ? way(here ? nearerMemberAt(well, here, now) : null) : null
   const homeWay = there ? way(wildHomeAt(well)) : null
   const fact = (label: string, value: string): JSX.Element => <span className="codexwatch__fact"><span className="codexwatch__label">{label}</span><span className="codexwatch__value">{value}</span></span>
   return (
     <div className="codexwatch__hit codexwatch__hit--well">
-      <WellArt id={id} pinned={mark !== null} size={artPx} />
+      <WellArt id={id} pinned={mark !== null} size={artPx ?? DETAILS_ART_PX} />
       <span className="codexwatch__words">
         <span className="codexwatch__name">Wild well</span>
         <span className="codexwatch__kind">{size}</span>
-        <span className="codexwatch__facts codexwatch__facts--top">
+      </span>
+      <span className="codexwatch__facts codexwatch__facts--all">
           {fact('Pull', well ? `${well.strength}X` : 'Not known')}
           {well && fact('Effect', effectWords(well.core))}
-        </span>
-      </span>
-      <span className="codexwatch__facts codexwatch__facts--more">
           {well && <span className="codexwatch__fact"><span className="codexwatch__label">Orbit</span><span className="codexwatch__value codexwatch__value--wrap" aria-label={orbitWords(well)}><span className="codexwatch__parts">{orbitWords(well).split(' · ').map((part, i) => <span key={i}>{part}</span>)}</span></span></span>}
           <span className="codexwatch__fact"><span className="codexwatch__label">Since</span><span className="codexwatch__value">{mark ? capital(sinceWords(mark)) : NOT_WATCHED}</span></span>
           <span className="codexwatch__fact"><span className="codexwatch__label">Drifted</span><span className="codexwatch__value">{!mark ? NOT_WATCHED : drift === null ? 'Not known' : driftWords(drift)}</span></span>
@@ -164,6 +169,12 @@ export function WellDetails({ id, mark, now, unwatch = false, artPx }: { id: str
     </div>
   )
 }
+
+/**
+ * The details' picture, CSS px: about as tall as the name and size beside it, so no empty band opens under it and every
+ * fact can sit in the one table under both (look review, 2026-12-27: one label column and one value column for all).
+ */
+export const DETAILS_ART_PX = 48
 
 /** Since and Drifted for a well not watched: there is no block to count from. */
 export const NOT_WATCHED = 'Not watched'

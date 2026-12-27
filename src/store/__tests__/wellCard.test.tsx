@@ -237,6 +237,19 @@ describe('the red triangle while a well pulls you (owner, 2026-12-20: "I want a 
     await m.unmount()
   })
 
+  it('each placed well says its EFFECT, how far its pull reaches, in its facts line: yours and another\'s alike', async () => {
+    const m = await mount(createElement(AuroraChip))
+    setStatusPanel('auroras', true); await settle()
+    // The pull's own radius (wellRules radiusOf: 32 gibsons a core), spelled out as the rest of the row is.
+    const effects = m.all().filter((h) => h.props.className === 'welllist__effect-value').map((h) => textOf(h))
+    expect(effects).toEqual(['32 GIBSONS', '64 GIBSONS', '128 GIBSONS'])
+    await m.unmount()
+    // Another's row (whose switch needs a page to mount) says it the same way, after its strength.
+    const src = readFileSync(new URL('../../hud/AuroraChip.tsx', import.meta.url), 'utf8')
+    expect(src).toMatch(/<span className="welllist__size">\{w\.cores === 1 \? '1 CORE' : `\$\{w\.cores\} CORES`\}<\/span>\s*<PlacedEffect cores=\{w\.cores\} \/>\s*<span className="welllist__wellacts">/)
+    expect(src).toMatch(/<PullShown s=\{w\.strength\} \/>\s*<PlacedEffect cores=\{w\.cores\} \/>/)
+  })
+
   it('in the open chip, beside each well that pulls you and no other, in a place every well keeps', async () => {
     const m = await mount(createElement(AuroraChip))
     setStatusPanel('auroras', true); await settle()

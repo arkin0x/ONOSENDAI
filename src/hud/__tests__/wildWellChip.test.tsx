@@ -58,7 +58,9 @@ import { wellField } from '../../store/wellHold'
 import { setWildClockForTest } from '../../store/wildClock'
 import { setWildWellsSwitchForTest } from '../../lib/wildWells/switch'
 import { TIERS, T0_MS, wellOf, wildKey, type WildWell } from '../../lib/wildWells/wildWells'
-import { WILD_WATCH_PREFIX, orbitWords, wildCentreAt } from '../../lib/wildWells/watch'
+import { WILD_WATCH_PREFIX, orbitWords, wildCentreAt, wildHomeAt } from '../../lib/wildWells/watch'
+import { cameraPose } from '../../lib/cameraPose'
+import { Vector3 } from 'three'
 
 const NOW = T0_MS + 555_000_000_000
 const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 5))
@@ -560,12 +562,15 @@ describe('a wild well\'s facts: EFFECT, its orbit, distances in gibsons and metr
       const arrows = values.map((v) => classedIn(v, 'saved-arrow').length)
       expect(arrows).toEqual([0, 0, 0, 0, 0, 1, 1])
     }
-    // The picture, its name and first facts beside it; the rest under them; the buttons in one row under everything.
+    // The picture with its name and size beside it; every fact in one table under them (one label column, one value
+    // column: never two tables); the buttons in one row under everything.
     const hit = classed(chip, 'codexwatch__hit')[0]
     const parts = (hit.children as Host[]).filter((h) => typeof h !== 'string').map((h) => String(h.props.className ?? ''))
     expect(parts.length).toBe(4)
-    expect(parts.map((c, i) => c.includes(['codex-frame', 'codexwatch__words', 'codexwatch__facts--more', 'codexwatch__acts'][i]))).toEqual([true, true, true, true])
-    expect(classedIn(classedIn(hit, 'codexwatch__words')[0], 'codexwatch__fact').map((f) => textOf(f.children[0] as Host))).toEqual(['Pull', 'Effect'])
+    expect(parts.map((c, i) => c.includes(['codex-frame', 'codexwatch__words', 'codexwatch__facts--all', 'codexwatch__acts'][i]))).toEqual([true, true, true, true])
+    expect(classedIn(hit, 'codexwatch__facts').length).toBe(1)
+    expect(classedIn(classedIn(hit, 'codexwatch__words')[0], 'codexwatch__fact').length).toBe(0)
+    expect(classedIn(classedIn(hit, 'codexwatch__facts--all')[0], 'codexwatch__fact').map((f) => textOf(f.children[0] as Host))).toEqual(['Pull', 'Effect', 'Orbit', 'Since', 'Drifted', 'Distance', 'Home'])
     await chip.unmount()
     await codex.unmount()
   })
@@ -588,12 +593,83 @@ describe('a wild well\'s facts: EFFECT, its orbit, distances in gibsons and metr
     await chip.unmount()
   })
 
-  it('the stylesheet: picture and first facts, the rest across, the buttons one row of equal widths; four in two rows of two', () => {
+  it('the HOME arrow points to its home, not to the well: home to your right, its arrow turns right and the well\'s does not', async () => {
+    beside()
+    const axes = useCyberspace.getState().axes()
+    const h = wildHomeAt(well)
+    const at = { ...h }
+    at[axes.right.axis] = h[axes.right.axis] - 100n * BigInt(axes.right.dir)
+    useCyberspace.setState({ cursor: at, plane: well.plane })
+    checkWildHere()
+    useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000 } } } })
+    localStorage.setItem(WILD_WATCH_PREFIX + me(), JSON.stringify(useWildWatch.getState().record))
+    const codex = await mount(createElement(CodexWells)); await settle()
+    const deg = (i: number): string => (classedIn(classed(codex, 'codexwatch__value')[i], 'saved-arrow')[0].props.style as Record<string, string>)['--deg']
+    expect(deg(6)).toBe('90deg')
+    expect(deg(5)).not.toBe('90deg')
+    await codex.unmount()
+  })
+
+  it('the arrows follow the view, in the chip and in the CODEX: a quarter turn left, the arrow to your right points ahead', async () => {
+    const g = globalThis as { requestAnimationFrame?: unknown; cancelAnimationFrame?: unknown }
+    const real = { raf: g.requestAnimationFrame, cancel: g.cancelAnimationFrame }
+    const frames: Array<(t: number) => void> = []
+    g.requestAnimationFrame = (cb: (t: number) => void): number => frames.push(cb)
+    g.cancelAnimationFrame = (): void => {}
+    const frame = async (): Promise<void> => { for (const cb of frames.splice(0)) cb(0); await settle() }
+    beside()
+    const axes = useCyberspace.getState().axes()
+    const c = wildCentreAt(well, NOW)
+    const at = { ...c }
+    at[axes.right.axis] = c[axes.right.axis] - 100n * BigInt(axes.right.dir)
+    useCyberspace.setState({ cursor: at, plane: well.plane })
+    checkWildHere()
+    useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000 } } } })
+    localStorage.setItem(WILD_WATCH_PREFIX + me(), JSON.stringify(useWildWatch.getState().record))
+    const chip = await mount(createElement(AuroraChip))
+    setStatusPanel('auroras', true); await settle()
+    await chip.press('DETAILS'); await settle()
+    const codex = await mount(createElement(CodexWells)); await settle()
+    const deg = (m: { all: () => Host[] }): string => (classedIn(classed(m, 'codexwatch__value')[5], 'saved-arrow')[0].props.style as Record<string, string>)['--deg']
+    try {
+      await frame()
+      expect([deg(chip), deg(codex)]).toEqual(['90deg', '90deg'])
+      // Only the camera turns, a quarter to the right: the well, on your right before, is ahead now.
+      const was = cameraPose.clone()
+      cameraPose.setFromAxisAngle(new Vector3(0, 1, 0), -Math.PI / 2)
+      try {
+        await frame()
+        expect([deg(chip), deg(codex)]).toEqual(['0deg', '0deg'])
+      } finally { cameraPose.copy(was) }
+    } finally {
+      await chip.unmount()
+      await codex.unmount()
+      g.requestAnimationFrame = real.raf
+      g.cancelAnimationFrame = real.cancel
+    }
+  })
+
+  it('in another plane, nothing to view: VIEW WELL, VIEW HOME and ORBIT stand off, its distances say so', async () => {
+    useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000 } } } })
+    localStorage.setItem(WILD_WATCH_PREFIX + me(), JSON.stringify(useWildWatch.getState().record))
+    useCyberspace.setState({ cursor: wildCentreAt(well, NOW), plane: well.plane === 0 ? 1 : 0 })
+    const codex = await mount(createElement(CodexWells)); await settle()
+    const buttons = codex.all().filter((h) => h.type === 'button')
+    const off = Object.fromEntries(buttons.map((b) => [textOf(b), b.props.disabled === true]))
+    expect(off).toEqual({ 'VIEW WELL': true, 'VIEW HOME': true, ORBIT: true, UNWATCH: false })
+    expect([facts(codex).Distance, facts(codex).Home]).toEqual(['Another plane', 'Another plane'])
+    await codex.unmount()
+  })
+
+  it('the stylesheet: picture and name, one table of facts across, the buttons one row of equal widths; four in two rows of two', () => {
     const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')
     expect(css).toMatch(/\.codexwatch__hit--well \{ display: grid; grid-template-columns: auto minmax\(0, 1fr\); grid-template-areas: "art words" "more more" "acts acts";/)
     expect(css).toMatch(/\.codexwatch__hit--well > \.codexwatch__acts \{ grid-area: acts; display: grid; grid-template-columns: repeat\(auto-fit, minmax\(88px, 1fr\)\);/)
     expect(css).toMatch(/\.codexwatch__hit--well > \.codexwatch__acts:has\(> :nth-child\(4\)\) \{ grid-template-columns: 1fr 1fr; \}/)
     expect(css).toMatch(/\.codexwatch__value--wrap \{ white-space: normal; \}/)
+    // On a phone on its side the card's table sits beside its picture, no name line, all seven facts one table.
+    expect(css).toMatch(/\.welllist__card \.codexwatch__hit--well \{ grid-template-columns: auto minmax\(0, 1fr\) auto; grid-template-areas: "art more acts";/)
+    expect(css).toMatch(/\.welllist__card \.codexwatch__words \{ display: none; \}/)
     // The flat orbit's metres under its gibsons when narrow, the dot only while they share a line.
     expect(css).toMatch(/\.codexwatch__parts \{ display: flex; flex-wrap: wrap; margin-left: -1\.6em; \}/)
     expect(css).toMatch(/\.codexwatch__value \{[^}]*overflow: hidden/)

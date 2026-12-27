@@ -458,8 +458,8 @@ export function whole(el: HTMLUListElement | null, on: boolean): (() => void) | 
 }
 
 /**
- * The details card's picture on a phone on its side, CSS px: smaller than a row's, so the card ends above the reticle, and
- * as tall as the two facts beside it, so every fact fits the card's height with nothing empty under the picture.
+ * The details card's picture on a phone on its side, CSS px: smaller than a row's, so the card ends above the reticle and
+ * leaves the width to the one table of facts beside it.
  */
 const CARD_ART_PX = 32
 /** A phone on its side (as the stylesheet's short landscape): no room under the list, so the details open beside it. */

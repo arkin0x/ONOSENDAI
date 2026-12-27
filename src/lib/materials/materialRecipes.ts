@@ -78,7 +78,7 @@ export const MATERIAL_RECIPES: readonly MaterialRecipe[] = [
     keyHex: 'f83a0f346ea40fefa483c0186984b6de376fc75128c550896c5925fe6c07b674', lookup: '37c73acf796dd35ff5e6b121bc60d8649690204d98aa1a684d9997e61f1b72a7' },
   { cardId: 'game:thruster', title: 'Thruster', id: THRUSTER, count: 1, about: 'An engine block with an ember-lit mouth that turns toward open air. The Sailfin is built with it.', recipe: THRUSTER_BUILD,
     keyHex: '1ff567acc10d9e215e8b4033610f9761e045013de5cbd8591b91a45c976bf818', lookup: '2cda33308f0cdbea7397586548d9504d4457e8beb48da7cb79471da0f8d461fd' },
-  { cardId: 'game:lens', title: 'Lens', id: LENS, count: 3, about: 'A lamp block that lights the dark around it in amber. Lenses in a row make one unbroken line of light.', recipe: column([CANOPY_GLASS, PRISMITE, CANOPY_GLASS]),
+  { cardId: 'game:lens', title: 'Lens', id: LENS, count: 3, about: 'A lamp that casts amber light into the dark. With a glowing block behind it, its glass shines in that colour, unbroken along a row of Lenses.', recipe: column([CANOPY_GLASS, PRISMITE, CANOPY_GLASS]),
     keyHex: 'b4afd4c7c0be4989cd17d2f85757d8b1ee245805d822dc2649830abebcfa4776', lookup: '619d55c6b5926abd76fc4366ef0bdaa8d38b6a806c4eeb31bf9f70a179f13fdf' },
   // A layer of Mossveil on a layer of Umberslate (owner, 2026-12-25): 18 in, 12 out, by a bare hand.
   { cardId: 'game:mossweave', title: 'Mossweave', id: MOSSWEAVE, count: 12, about: 'A block you can walk on and climb. With gravity on, it holds your feet to its walls and ceilings, so they become your floor.', recipe: sandwich([UMBERSLATE, MOSSVEIL], 3), placedOnly: true,

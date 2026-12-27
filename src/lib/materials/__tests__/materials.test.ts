@@ -146,7 +146,7 @@ describe('the prize', () => {
     expect(toolWhat(toy.prize)).toBe(MATERIAL_RECIPES.find((m) => m.id === (toy.prize as { block: number }).block)!.about)
     expect(gamePrizeName('game:hullplate-bulk')).toBe('40 Hullplate')
     expect(gamePrizeName('game:thruster')).toBe('Thruster')
-    expect(gameNoDeploy({ record: { id: 'game:lens' } })).toMatch(/^Everyone gets this one\. A lamp block/)
+    expect(gameNoDeploy({ record: { id: 'game:lens' } })).toMatch(/^Everyone gets this one\. A lamp that casts/)
   })
 
   it('is a made block only, and never honoured from someone\'s record', async () => {

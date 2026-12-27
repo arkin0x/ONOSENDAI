@@ -170,7 +170,7 @@ export function toolWhat(p: { type: string; tool?: string; tier?: number; block?
   if (isBlockPrize(p)) return MATERIAL_RECIPES.find((m) => m.id === p.block)?.about ?? 'Blocks to build with.'
   if (isFlarePrize(p)) return 'A beacon you set down and light from your hotbar. It burns in its own colour, to mark a place.'
   if (isSalvagePrize(p)) return `An upgrade you fit to your tools, so smashing gives blocks back. ${salvageWhat(p.tier)}`
-  if (isPodPrize(p)) return 'A missile launcher for your back. It fires at whatever you aim at and destroys what it hits.'
+  if (isPodPrize(p)) return 'A missile launcher for your back. It blasts the ground you aim at, while other players\' builds and homes resist.'
   if (isAuroraPrize(p)) return 'A sky projector. Place it and it colours the sky of the room you are in.'
   if (isVoidsirenPrize(p)) return 'The Voidsiren, a kalimba grown in the void. Play it anywhere, or use it to open what a melody has locked.'
   if (isBatteryPrize(p)) return 'Four hundred missiles, the ammunition the Swarm Pod fires.'

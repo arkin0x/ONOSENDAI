@@ -23,7 +23,7 @@
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { BufferAttribute, BufferGeometry, CustomBlending, AddEquation, Matrix3, OneFactor, Points, ShaderMaterial, SrcAlphaFactor, ZeroFactor } from 'three'
+import { BufferAttribute, BufferGeometry, CustomBlending, AddEquation, DynamicDrawUsage, Matrix3, OneFactor, Points, ShaderMaterial, SrcAlphaFactor, ZeroFactor } from 'three'
 import type { ViewAxes } from '../lib/space'
 import { getStopIndex, useHyperspace } from '../store/useHyperspace'
 import { useCyberspace } from '../store/useCyberspace'
@@ -132,8 +132,14 @@ export function BlockStars({ axes }: { axes: ViewAxes }): JSX.Element | null {
 function StarSky({ axes }: { axes: ViewAxes }): JSX.Element {
   const material = useMemo(makeMaterial, [])
   const points = useMemo(() => {
+    // Buffers of the most stars there can be, made once and filled again at each pick: never a new one on the graphics card.
+    const most = PORT_STARS + LANDFALL_STARS
     const g = new BufferGeometry()
-    g.setAttribute('position', new BufferAttribute(new Float32Array(0), 3))
+    g.setAttribute('position', new BufferAttribute(new Float32Array(most * 3), 3).setUsage(DynamicDrawUsage))
+    g.setAttribute('aLook', new BufferAttribute(new Float32Array(most * 4), 4).setUsage(DynamicDrawUsage))
+    g.setAttribute('aTint', new BufferAttribute(new Float32Array(most * 3), 3).setUsage(DynamicDrawUsage))
+    g.setAttribute('aDepth', new BufferAttribute(new Float32Array(most), 1).setUsage(DynamicDrawUsage))
+    g.setDrawRange(0, 0)
     const p = new Points(g, material)
     p.frustumCulled = false
     p.matrixAutoUpdate = false
@@ -169,11 +175,19 @@ function StarSky({ axes }: { axes: ViewAxes }): JSX.Element {
       const f = m.field
       field.current = f
       const g = points.geometry
-      g.setAttribute('position', new BufferAttribute(f.places, 3))
-      g.setAttribute('aLook', new BufferAttribute(f.looks, 4))
-      g.setAttribute('aTint', new BufferAttribute(f.tints, 3))
-      g.setAttribute('aDepth', new BufferAttribute(f.depths, 1))
-      g.setDrawRange(0, f.count)
+      const count = Math.min(f.count, PORT_STARS + LANDFALL_STARS)
+      const fill = (name: string, from: Float32Array, size: number): void => {
+        const at = g.getAttribute(name) as BufferAttribute
+        ;(at.array as Float32Array).set(from.subarray(0, count * size))
+        at.clearUpdateRanges()
+        at.addUpdateRange(0, count * size)
+        at.needsUpdate = true
+      }
+      fill('position', f.places, 3)
+      fill('aLook', f.looks, 4)
+      fill('aTint', f.tints, 3)
+      fill('aDepth', f.depths, 1)
+      g.setDrawRange(0, count)
       if (shownAt.current === null) shownAt.current = performance.now()
     }
     // The line, handed over once it is there and again once it has grown.

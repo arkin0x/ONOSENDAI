@@ -290,6 +290,15 @@ describe('each wild well\'s "Pulling you": under its mark, at the start of its f
     expect(block).toMatch(/\.welllist__pickup-word \{ position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset\(50%\); white-space: nowrap; \}/)
     // A shorter phone on its side: the rows a little tighter so two show whole above MOVE.
     expect(css).toMatch(/@media \(orientation: landscape\) and \(max-height: 400px\) \{\n[^}]*\}\n  \.auroralist__row \{ padding: 0; row-gap: 0; \}\n  \.welllist__well :is\(\.auroralist__choice, \.welllist__strength\), \.welllist__row \.auroralist__act \{ height: 24px; \}/)
+    // The details card beside the list: lines 12px tall, so seven facts and a wrapped orbit fit above the reticle; on a
+    // shorter phone on its side its picture gives way to the facts and it may end 20px over the reticle's middle.
+    expect(css).toMatch(/\.welllist__card \.codexwatch__value, \.welllist__card \.codexwatch__hit--well \.codexwatch__label \{ line-height: 12px; \}/)
+    const short = css.slice(css.indexOf('  /* The details card on a shorter phone on its side'))
+    const shortBlock = short.slice(0, short.indexOf('\n}'))
+    expect(shortBlock).toMatch(/\.welllist__card \{ max-height: calc\(50dvh - 20px - /)
+    expect(shortBlock).toMatch(/\.welllist__card \.codexwatch__hit--well \{ grid-template-columns: minmax\(0, 1fr\) auto; grid-template-areas: "more acts"; \}/)
+    expect(shortBlock).toMatch(/\.welllist__card \.codexwatch__hit--well > \.codexwatch__acts > \* \{ height: 26px; \}/)
+    expect(css.lastIndexOf('@media (orientation: landscape) and (max-height: 400px) {', css.indexOf('  /* The details card on a shorter phone'))).toBeGreaterThan(css.indexOf('.welllist__card .spritecard__view {'))
     const src = readFileSync(new URL('../AuroraChip.tsx', import.meta.url), 'utf8')
     expect(src).toMatch(/aria-label="Pick it up" title="Pick up"><ArrowDownToLine size=\{13\} strokeWidth=\{2\.25\} aria-hidden \/><span className="welllist__pickup-word">PICK UP<\/span><\/button>/)
   })

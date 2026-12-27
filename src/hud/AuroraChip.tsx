@@ -385,10 +385,25 @@ function WildDetails({ id }: { id: string }): JSX.Element {
   const mark = useWildWatch((s) => (s.owner === me ? s.record.watched[id] ?? null : null))
   const [now, setNow] = useState(() => wildClock.now())
   useEffect(() => { const t = setInterval(() => setNow(wildClock.now()), WELLS_TICK_MS); return () => clearInterval(t) }, [])
-  // Opened at the foot of the list: brought into it, the list scrolling, nothing else moving.
+  // Opened at the foot of the list: the list scrolls to show them, never past DETAILS and WATCH; nothing else moves.
   const at = useRef<HTMLSpanElement>(null)
-  useEffect(() => { at.current?.scrollIntoView?.({ block: 'nearest' }) }, [])
+  useEffect(() => { showDetails(at.current) }, [])
   return <span ref={at} className="welllist__details"><WellDetails id={id} mark={mark} now={now} /></span>
+}
+
+/**
+ * Details just opened under a row: the list scrolls only as far as it takes to show them whole, and never past the
+ * row's buttons, so DETAILS and WATCH stay in view (on a short screen the rest scrolls inside the list).
+ */
+function showDetails(el: HTMLElement | null): void {
+  const row = el?.closest?.('li')
+  const list = row?.closest?.('ul')
+  const acts = row?.querySelector?.('.auroralist__acts')
+  if (!el || !row || !list || !acts || typeof el.getBoundingClientRect !== 'function') return
+  const short = el.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom
+  const room = acts.getBoundingClientRect().top - list.getBoundingClientRect().top
+  const by = Math.min(short, room)
+  if (by > 0) list.scrollTop += by
 }
 
 /** An Aurora of this room you muted: left out of the read before it counts (§8.8.8), so only its owner and UNMUTE. */

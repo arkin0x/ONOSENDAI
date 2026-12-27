@@ -214,6 +214,63 @@ describe('DETAILS beside a wild well: the codex row\'s details, watched or not',
   })
 })
 
+describe('DETAILS: kept up to date while open, and only yours', () => {
+  it('worked out again each second while open, and its clock stops when it closes', async () => {
+    beside()
+    const m = await mount(createElement(AuroraChip))
+    setStatusPanel('auroras', true); await settle()
+    useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000 } } } }); await settle()
+    const made: unknown[] = [], cleared: unknown[] = []
+    const set = globalThis.setInterval, clear = globalThis.clearInterval
+    const s1 = vi.spyOn(globalThis, 'setInterval').mockImplementation(((fn: () => void, ms?: number) => { const id = set(fn, ms); made.push(id); return id }) as typeof setInterval)
+    const s2 = vi.spyOn(globalThis, 'clearInterval').mockImplementation(((id?: Parameters<typeof clearInterval>[0]) => { cleared.push(id); clear(id) }) as typeof clearInterval)
+    try {
+      await m.press('DETAILS'); await settle()
+      const drifted = (): string => classed(m, 'codexwatch__value').map(textOf)[2]
+      const before = drifted()
+      // A quarter of a lap on: the well is well along its way.
+      const later = NOW + well.P * 250
+      setWildClockForTest(() => later)
+      // You go along with it, so it still reaches you.
+      useCyberspace.setState({ cursor: wildCentreAt(well, later) })
+      checkWildHere()
+      await new Promise((r) => setTimeout(r, 1100)); await settle()
+      expect(drifted()).not.toBe(before)
+      expect(made.length).toBeGreaterThan(0)
+      await m.press('DETAILS'); await settle()
+      for (const id of made) expect(cleared).toContain(id)
+    } finally { s1.mockRestore(); s2.mockRestore() }
+    await m.unmount()
+  })
+
+  it('another identity\'s watch is not shown in DETAILS: nothing to count from', async () => {
+    beside()
+    const other = 'e'.repeat(64)
+    const theirs = { v: 1 as const, watched: { [well.id]: { at: NOW - 60_000, block: 930_000 } } }
+    const m = await mount(createElement(AuroraChip))
+    setStatusPanel('auroras', true); await settle()
+    await m.press('DETAILS'); await settle()
+    useWildWatch.setState({ owner: other, record: theirs }); await settle()
+    expect(classed(m, 'codexwatch__value').map(textOf).slice(1, 3)).toEqual(['Not watched', 'Not watched'])
+    expect(classed(m, 'codex-frame__pin')).toHaveLength(0)
+    await m.unmount()
+  })
+
+  it('a well that is not a real wild well (a test copy) has no DETAILS to open', async () => {
+    const copy = { ...well, id: `near:${well.id}@1,2,3` }
+    useCyberspace.setState({ cursor: wildCentreAt(well, NOW), plane: well.plane })
+    useWildWells.setState({ wells: [copy] })
+    checkWildHere()
+    const m = await mount(createElement(AuroraChip))
+    setStatusPanel('auroras', true); await settle()
+    const details = m.buttons('DETAILS')
+    expect(details).toHaveLength(1)
+    expect(details[0].props.disabled).toBe(true)
+    expect(classed(m, 'welllist__details')).toHaveLength(0)
+    await m.unmount()
+  })
+})
+
 describe('the guards: the switch, the identity, the view', () => {
   it('with wild wells off on this device, no wild well is near and the chip has no wild row', async () => {
     setWildWellsSwitchForTest(false)

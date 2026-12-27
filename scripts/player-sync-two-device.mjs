@@ -219,10 +219,10 @@ await laptop.codex('SPRITES', '02-laptop-sprites')
 // The sprite unwatched on the laptop stays off on the phone.
 await laptop.run(async () => (await import('/src/store/spriteWatch.ts')).unwatchSprite(`${'ab'.repeat(32)}:3`))
 const lb = recordOnRelay()[0]?.id
-await until(() => recordOnRelay()[0]?.id !== lb, 90_000)
-await phone.tabBack()
-const spriteOff = await until(async () => { const p = await phone.state(); return p.sprites.length === 0 && p.seen >= 2 }, 60_000)
-ok('sprite unwatch on the laptop reaches the phone; seen stays', spriteOff !== null, JSON.stringify(await phone.state()))
+const laptopWrote = await until(() => recordOnRelay()[0]?.id !== lb, 90_000)
+// A tab coming back reads at most once in 20 s: each try is a fresh return.
+const spriteOff = await until(async () => { await phone.tabBack(); const p = await phone.state(); return p.sprites.length === 0 && p.seen >= 2 }, 90_000, 5000)
+ok('sprite unwatch on the laptop reaches the phone; seen stays', spriteOff !== null, `laptop wrote: ${laptopWrote !== null}; phone ${JSON.stringify(await phone.state())}`)
 
 // ---- unwatch: the phone unwatches W1; the laptop, offline with the old mark, watches W3 ----
 silent.add('laptop')

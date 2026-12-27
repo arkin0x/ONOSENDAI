@@ -103,12 +103,13 @@ for (const size of SIZES) {
   if (process.env.CLIP === '1') {
     const dir = `${OUT}/clip-${TAG}-${size.name}`
     mkdirSync(dir, { recursive: true })
-    // Across the wall and back: the view turned about up, 28 degrees each side of the label, a frame every degree.
+    const t0 = Date.now()
+    // Across the wall and back: the view turned about up, 20 degrees each side of the label, a frame every 4 degrees.
     const base = await page.evaluate(() => { const c = window.__camera; c.updateMatrixWorld(); const d = c.getWorldDirection(c.position.clone()); return [d.x, d.y, d.z] })
     const yaws = []
-    for (let a = 0; a <= 28; a++) yaws.push(a)
-    for (let a = 28; a >= -28; a--) yaws.push(a)
-    for (let a = -28; a <= 0; a++) yaws.push(a)
+    for (let a = 0; a <= 20; a += 4) yaws.push(a)
+    for (let a = 16; a >= -20; a -= 4) yaws.push(a)
+    for (let a = -16; a <= 0; a += 4) yaws.push(a)
     let n = 0
     for (const deg of yaws) {
       await page.evaluate(async ([deg, aimAt]) => {
@@ -122,10 +123,10 @@ for (const size of SIZES) {
         const r = deg * Math.PI / 180, cs = Math.cos(r), sn = Math.sin(r)
         ;(await import('/src/lib/walkLook.ts')).faceWalkToward({ x: d[0] * cs - d[2] * sn, y: d[1], z: d[0] * sn + d[2] * cs })
       }, [deg, first.label])
-      await page.waitForTimeout(140)
-      await page.screenshot({ path: `${dir}/f${String(n++).padStart(4, '0')}.png` })
+      await page.waitForTimeout(100)
+      await page.screenshot({ path: `${dir}/f${String(n++).padStart(4, '0')}.png`, scale: 'css' })
     }
-    console.log(`${size.name}: ${n} clip frames in ${dir} (base ${base.map((v) => v.toFixed(2))})`)
+    console.log(`${size.name}: ${n} clip frames in ${dir}, ${((Date.now() - t0) / 1000).toFixed(0)} s (base ${base.map((v) => v.toFixed(2))})`)
   }
   await ctx.close()
 }

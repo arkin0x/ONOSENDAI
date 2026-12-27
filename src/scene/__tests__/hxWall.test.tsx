@@ -22,7 +22,8 @@ import type { BufferGeometry, Color, Mesh, ShaderMaterial, Vector3 } from 'three
 import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
 import { HxWall } from '../HxWall'
 import { HX_FAR, HX_MIN, HX_NEAR, hxColour, hxLabel, hxStrength, lineHeight, makeHxFaces, nearHxFaces } from '../../lib/hxWall'
-import { LABEL_BOX, LABEL_PERIOD, LABEL_TILE } from '../HxWall'
+import { LABEL_BOX, LABEL_PERIOD, LABEL_TILE, makeHxMaterial } from '../HxWall'
+import { FACE_AXES } from '../ChunkWall'
 import { wallTextAnchor } from '../wallText'
 import { boundaryColor, latticeShade } from '../../lib/palette'
 import { DEFAULT_LAYERS, loadLayers, useLayers } from '../../store/useLayers'
@@ -30,6 +31,7 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { viewAxes, type Position } from '../../lib/space'
 
 const B = 1n << 40n
+const KEYS = ['x', 'y', 'z'] as const
 const at = (x: bigint, y: bigint, z: bigint): Position => ({ x, y, z })
 /** A gibson on no line above h12 on any axis: 2^40 plus half of 2^13 on each. */
 const MIDDLE = at(B + 4096n, B + 4096n, B + 4096n)
@@ -249,16 +251,28 @@ describe('the hX wall in the scene', () => {
     expect((u().uFlip.value as Array<{ x: number; y: number }>)[0].y).toBe(0)
   })
 
-  it('the label grid is pinned to the wall\'s own gibsons: its shift is the frame\'s origin mod the grid\'s period', async () => {
-    const p = at((1n << 17n) - 6n, B + 4096n + 3n, B + 4096n + 11n)
+  it('the label grid is pinned to the wall\'s own gibsons: its shift is the frame\'s origin mod the grid\'s period, on every face', async () => {
+    // Off every axis's period, so a shift left at nothing shows: x 3 short of the 2^17 line, y and z near their 2^17 lines too.
+    const p = at((1n << 17n) - 3n, (5n << 17n) + 2n, (9n << 17n) - 4n)
     await stand(p)
-    // The wall across x: along z, up y (FACE_AXES); a jump this far moved the frame's origin to you.
-    const a = (u().uAnchor.value as Array<{ x: number; y: number }>)[0]
-    expect(a.x).toBe(wallTextAnchor(p.z, LABEL_PERIOD[0]))
-    expect(a.y).toBe(wallTextAnchor(p.y, LABEL_PERIOD[1]))
+    expect(strengths().every((x) => x > 0)).toBe(true)
+    const expected = FACE_AXES.map(([ua, va]) => [wallTextAnchor(p[KEYS[ua]], LABEL_PERIOD[0]), wallTextAnchor(p[KEYS[va]], LABEL_PERIOD[1])])
+    // Every one off zero, so the test cannot pass with the shift never written.
+    for (const [eu, ev] of expected) { expect(eu).not.toBe(0); expect(ev).not.toBe(0) }
+    const anchors = (): number[][] => (u().uAnchor.value as Array<{ x: number; y: number }>).map((a) => [a.x, a.y])
+    // The faces in order of their axes (lib/hxWall.ts makeHxFaces): face f stands across axis f.
+    expect(anchors()).toEqual(expected)
     // A step along the wall keeps the origin, and so the shift: the labels stay on the same gibsons.
     await stand(at(p.x, p.y, p.z + 1n))
-    expect((u().uAnchor.value as Array<{ x: number; y: number }>)[0].x).toBe(wallTextAnchor(p.z, LABEL_PERIOD[0]))
+    expect(anchors()).toEqual(expected)
+  })
+
+  it('the shader lays the labels out from the shifted point, never the frame\'s own', () => {
+    const mat = makeHxMaterial()
+    expect(mat.vertexShader).toMatch(/vText = vGrid \+ uAnchor\[f\];/)
+    expect(mat.fragmentShader).toMatch(/wallTextCentre\(vText, uTile\)/)
+    expect(mat.fragmentShader).toMatch(/wallTextUv\(vText,/)
+    mat.dispose()
   })
 
   it('a landing never re-renders it: it reads where you are in its frame loop, not by subscribing', async () => {

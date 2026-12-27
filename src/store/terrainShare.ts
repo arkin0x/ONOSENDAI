@@ -1133,6 +1133,26 @@ export function shownFromBase(key: string, cell: number): boolean {
 }
 
 /**
+ * Which cells of a chunk, as last drawn, show the base: shownFromBase for the whole chunk at once (CLEAN SWEEP,
+ * lib/feats/ground.ts groundLeft). Null when the chunk has not been drawn.
+ */
+export function baseShown(key: string): ((cell: number) => boolean) | null {
+  const v = sessionFor()?.views.get(key)
+  if (!v) return null
+  const from = v.from
+  return (cell) => from[cell] < 0
+}
+
+/**
+ * Whether a chunk, as last read, holds a layer of yours from another device (or a key this device no longer uses):
+ * what was dug there is partly that device's, which counts its own CLEAN SWEEP (store/useTerrain.ts noteSweptAlready).
+ */
+export function yourOthersHere(key: string): boolean {
+  const s = sessionFor()
+  return !!s && (s.others.get(key)?.layers ?? []).some((l) => l.author === s.owner)
+}
+
+/**
  * What your other devices' layers say of a chunk's cells, the newest that changed each: a value, or null where none
  * did. Only layers read from the relay and counted (stackChunk: signature checked, and their builder key named on this
  * identity's own signed chain), never one that only carries your name. `copyToo`: from the device's copy as well.

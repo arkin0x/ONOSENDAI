@@ -9,7 +9,9 @@
  * 915x412 phone on their sides, all touch. "before" puts back how the ball was drawn (its own picture over the hand) by
  * a style on the page, so the same build shows both. Each shot is checked: the button is still the one a finger finds
  * at the ball's middle, the picture stands exactly in the button's box, and nothing else a finger takes or an eye
- * reads (a button, a hotbar slot, the compass, the line by the cross) is under the ball's box.
+ * reads (a button, a hotbar slot, the compass, the line by the cross) is under the ball's box. PANELS=1 then opens,
+ * in turn, each panel that can stand over the ball's place (the menu, the chain chip, a blueprint, the chat, the view
+ * menu, the survey card, the bag, its codex) and checks the ball's button steals no tap from any of them.
  */
 import { chromium } from 'playwright'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -29,6 +31,30 @@ const ITEMS = (process.env.ITEMS ? process.env.ITEMS.split(',') : ['compiler', '
 // How the ball was drawn before: its own picture, over everything with the button; no copy under the hand.
 const BEFORE = '.orbsquare.walklook.is-under > .benchorb--inside { visibility: visible !important; } .walklook--picture { display: none !important; }'
 
+/**
+ * In the page: whether the LOOK button takes a finger anywhere something else is (a 7x7 grid over the ball): where the
+ * button is the first thing hit, the next thing hit under it (pointer-events none never counts: the picture, the hand)
+ * must be only the scene, or a box the whole screen wide (the page itself). Anything else (a button, a slot, an open
+ * panel) is a tap the invisible button steals. Where the button is not first (a panel over it), it takes nothing there.
+ */
+const STOLEN = () => {
+  const b = document.querySelector('button.walklook')
+  if (!b || getComputedStyle(b).visibility === 'hidden' || b.getClientRects().length === 0) return { ball: false, stolen: [] }
+  const r = b.getBoundingClientRect(), W = innerWidth, H = innerHeight
+  const page = (e) => { const k = e.getBoundingClientRect(); return k.width >= W - 1 && k.height >= H - 1 }
+  const name = (e) => (e.getAttribute('aria-label') || e.getAttribute('title') || e.className?.toString().split(' ')[0] || e.tagName).slice(0, 48)
+  const stolen = new Set()
+  let takes = 0
+  for (let i = 1; i <= 7; i++) for (let j = 1; j <= 7; j++) {
+    const x = r.left + (r.width * i) / 8, y = r.top + (r.height * j) / 8
+    const hits = document.elementsFromPoint(x, y)
+    if (!hits.length || !b.contains(hits[0])) continue
+    takes++
+    const under = hits.find((e) => !b.contains(e) && e.tagName !== 'CANVAS' && e !== document.documentElement && e !== document.body && !page(e))
+    if (under) stolen.add(name(under))
+  }
+  return { ball: true, takes, stolen: [...stolen] }
+}
 const lines = []
 let failed = 0
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
@@ -138,10 +164,42 @@ for (const size of SIZES) {
     })
     await page.screenshot({ path: `${OUT}/${TAG}-${size.name}-${item}.png`, timeout: 180_000 })
     const same = check.picture && check.box && check.picture.every((x, i) => Math.abs(x - check.box[i]) < 0.6)
+    const st = await page.evaluate(STOLEN)
+    if (st.stolen.length) check.under.push(...st.stolen.map((x) => `${x} (taken by LOOK)`))
     const ok = check.ball && check.finger && drawn && (TAG === 'before' || (same && check.under.length === 0))
     if (!ok) failed++
     const line = `${ok ? 'ok  ' : 'FAIL'} ${size.name} ${item}: LOOK ball ${check.ball ? `at ${check.box}` : 'not shown'}; a finger at its middle ${check.finger ? 'finds the ball' : 'finds something else'}; picture ${check.picture ? (same ? 'in the same box' : `at ${check.picture}`) : 'none'}; the hand ${drawn ? 'drawn' : 'NOT drawn'}; under the ball ${check.under?.length ? check.under.join(', ') : 'nothing'}`
     console.log(line); lines.push(line)
+  }
+  // PANELS=1: with the Compiler in hand, each panel that can open over the ball's place, in turn.
+  if (process.env.PANELS) {
+    await choose(slots.compiler)
+    await page.waitForTimeout(2500)
+    const esc = async () => { for (let i = 0; i < 3; i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(250) } }
+    const tapIf = async (loc) => { if (!(await loc.count())) return false; await loc.first().click({ force: true, timeout: 3000 }).catch(() => {}); return true }
+    const PANELS = {
+      base: { open: async () => true, close: async () => {} },
+      menu: { open: () => tapIf(page.getByRole('button', { name: 'Show panels' })), close: async () => { await tapIf(page.getByRole('button', { name: 'Hide panels' })); await esc() } },
+      chain: { open: () => tapIf(page.locator('.chipfold, .chainchip, [aria-label*="chain" i]').filter({ hasText: 'CHAIN' })), close: esc },
+      blueprint: { open: () => tapIf(page.getByRole('button', { name: /^OPEN/ })), close: esc },
+      chat: { open: () => tapIf(page.locator('.chatdock__chip')), close: esc },
+      view: { open: () => tapIf(page.locator('.compass-3d')), close: esc },
+      card: { open: async () => { if (await tapIf(page.getByRole('button', { name: 'Survey card (G)' }))) return true; await page.keyboard.press('g'); return true }, close: esc },
+      bag: { open: () => tapIf(page.locator('.terraindock__btn--bag')), close: async () => { await tapIf(page.locator('.terraindock__btn--bag.is-on')); await esc() } },
+      codex: { open: async () => { await tapIf(page.locator('.terraindock__btn--bag')); await page.waitForTimeout(800); return tapIf(page.locator('[role="tab"][data-tab="codex"]')) }, close: async () => { await tapIf(page.locator('.terraindock__btn--bag.is-on')); await esc() } },
+    }
+    for (const [pn, pv] of Object.entries(PANELS)) {
+      const opened = await pv.open()
+      await page.waitForTimeout(1500)
+      const c = await page.evaluate(STOLEN)
+      await page.screenshot({ path: `${OUT}/${TAG}-${size.name}-panel-${pn}.png`, timeout: 180_000 })
+      const ok = !c.ball || c.stolen.length === 0
+      if (!ok) failed++
+      const line = `${ok ? 'ok  ' : 'FAIL'} ${size.name} panel ${pn}${opened ? '' : ' (no way to open it here)'}: LOOK ${c.ball ? `takes ${c.takes}/49 points of its box` : 'not shown'}; taps it would steal: ${c.stolen.length ? c.stolen.join(', ') : 'none'}`
+      console.log(line); lines.push(line)
+      await pv.close()
+      await page.waitForTimeout(800)
+    }
   }
   if (errors.length) { failed++; lines.push(`FAIL ${size.name}: page errors: ${[...new Set(errors)].join('; ')}`) }
   await ctx.close()

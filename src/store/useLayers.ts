@@ -38,7 +38,9 @@
  * volume is scanned while either the dots or the nebulas are on. An eleventh,
  * sprites, the Settings row "Sprites" (arkinox, 2026-12-19), draws the
  * wildlife of cyberspace (DECK-0011; scene/Sprites.tsx); it defaults on, and
- * reads no terrain volume. These are view
+ * reads no terrain volume. A twelfth, blockStars, the Settings row "Block
+ * stars" (owner, 2026-12-27), draws the Bitcoin blocks nearest you as distant
+ * stars (scene/BlockStars.tsx); it defaults on, saved before or after. These are view
  * preferences only: nothing about the proof, the movement, the cursor or the
  * chain reads them.
  *
@@ -60,13 +62,13 @@
 
 import { create } from 'zustand'
 
-export type SceneLayer = 'dots' | 'boxes' | 'walkAvatarHidden' | 'walkLookSphere' | 'headlamp' | 'spatialAudio' | 'glow' | 'walkLimits' | 'blockShading' | 'hxWalls' | 'nebulas' | 'sprites'
+export type SceneLayer = 'dots' | 'boxes' | 'walkAvatarHidden' | 'walkLookSphere' | 'headlamp' | 'spatialAudio' | 'glow' | 'walkLimits' | 'blockShading' | 'hxWalls' | 'nebulas' | 'sprites' | 'blockStars'
 
 export type SceneLayers = Record<SceneLayer, boolean>
 
 export const LAYERS_KEY = 'onosendai:layers'
 
-export const DEFAULT_LAYERS: SceneLayers = { dots: true, boxes: true, walkAvatarHidden: false, walkLookSphere: false, headlamp: true, spatialAudio: false, glow: true, walkLimits: true, blockShading: true, hxWalls: true, nebulas: true, sprites: true }
+export const DEFAULT_LAYERS: SceneLayers = { dots: true, boxes: true, walkAvatarHidden: false, walkLookSphere: false, headlamp: true, spatialAudio: false, glow: true, walkLimits: true, blockShading: true, hxWalls: true, nebulas: true, sprites: true, blockStars: true }
 
 /**
  * Spatial Audio as stored: on only when the Spatial Audio switch itself was
@@ -138,6 +140,8 @@ export function loadLayers(): SceneLayers {
       // Sprites: on unless explicitly off. Saved before they existed, they follow the nebulas (which follow the
       // dots): a device that turned those off to spare itself is not handed a new layer to draw.
       sprites: p?.sprites === undefined ? (p?.nebulas === undefined ? p?.dots !== false : p.nebulas !== false) : p.sprites !== false,
+      // Block stars: on unless explicitly off, for every device, whatever it saved before they existed.
+      blockStars: p?.blockStars !== false,
     }
   } catch {
     return { ...DEFAULT_LAYERS }
@@ -155,7 +159,7 @@ interface LayersState extends SceneLayers {
 
 export const useLayers = create<LayersState>((set, get) => {
   const put = (layer: SceneLayer, on: boolean): void => {
-    const next = { dots: get().dots, boxes: get().boxes, walkAvatarHidden: get().walkAvatarHidden, walkLookSphere: get().walkLookSphere, headlamp: get().headlamp, spatialAudio: get().spatialAudio, glow: get().glow, walkLimits: get().walkLimits, blockShading: get().blockShading, hxWalls: get().hxWalls, nebulas: get().nebulas, sprites: get().sprites, [layer]: on }
+    const next = { dots: get().dots, boxes: get().boxes, walkAvatarHidden: get().walkAvatarHidden, walkLookSphere: get().walkLookSphere, headlamp: get().headlamp, spatialAudio: get().spatialAudio, glow: get().glow, walkLimits: get().walkLimits, blockShading: get().blockShading, hxWalls: get().hxWalls, nebulas: get().nebulas, sprites: get().sprites, blockStars: get().blockStars, [layer]: on }
     set({ [layer]: on })
     saveLayers(next)
   }

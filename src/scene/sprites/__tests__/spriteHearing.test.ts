@@ -5,22 +5,23 @@
  */
 import { describe, expect, it } from 'vitest'
 import { Matrix4, Vector3 } from 'three'
-import { avatarInFrame, hearSprites } from '../spriteHearing'
+import { avatarInFrame, SpriteHearing } from '../spriteHearing'
 import type { FieldFrame, FieldSprite } from '../spriteField'
-import type { HeardSprite } from '../../../lib/sprites/spriteSound'
+import { HEAR_GIBSONS, HEAR_MAX, hearRadius, type HeardSprite } from '../../../lib/sprites/spriteSound'
 
 const sprite = (id: string, kindId: string): FieldSprite => ({ id, kindId } as unknown as FieldSprite)
 
-function frame(centres: number[][], rho: number[], show?: number[]): FieldFrame {
+function frame(centres: number[][], rho: number[], show?: number[], units?: number[][]): FieldFrame {
   return {
     count: centres.length,
     sprites: centres.map((_c, i) => sprite(`s${i}`, 'gyre')),
     centre: centres.flat(),
-    units: centres.flat(),
+    units: (units ?? centres).flat().map((x) => x * 65536),
     rho,
     show,
   }
 }
+const hearSprites = (fr: FieldFrame, fa: typeof f, m: typeof me, right: number[], out: HeardSprite[]) => new SpriteHearing().hear(fr, fa, m, right, out, 0)
 
 // The field's cells are gibsons (zoom 2^0), its axes the world's, drawn where the world is.
 const f = { cell: 1, axis: [0, 1, 2], dir: [1, 1, 1], matrix: new Matrix4().elements }
@@ -48,6 +49,47 @@ describe('hearing the sprites near you', () => {
     const out: HeardSprite[] = []
     hearSprites(frame([[13, 10, 10]], [0]), { ...f, dir: [-1, 1, 1] }, me, [1, 0, 0], out)
     expect(out[0].pan).toBeCloseTo(-1, 6)
+  })
+
+  it('a still sprite: its radius is its size alone', () => {
+    const out: HeardSprite[] = []
+    hearSprites(frame([[13, 10, 10]], [1]), f, me, [1, 0, 0], out)
+    expect(out[0].r).toBeCloseTo(hearRadius(1, 0), 9)
+  })
+
+  it('a fast sprite is heard from further, its speed read from its units as it moves', () => {
+    const ears = new SpriteHearing()
+    const out: HeardSprite[] = []
+    // 12 gibsons off: out of a still sprite's reach. It comes at you at 10 gibsons a second.
+    for (let k = 0; k <= 10; k++) {
+      const t = k * 0.1
+      const x = 22 - 10 * t
+      ears.hear(frame([[x + 10, 10, 10]], [0], undefined, [[x, 0, 0]]), f, me, [1, 0, 0], out, t)
+    }
+    expect(ears.speedOf('s0')).toBeGreaterThan(8)
+    expect(out).toHaveLength(1)
+    expect(out[0].d).toBeCloseTo(12, 6)
+    expect(out[0].r).toBeGreaterThan(12)
+    expect(out[0].r).toBeLessThanOrEqual(HEAR_MAX)
+    // The same sprite standing still there is not heard.
+    hearSprites(frame([[22, 10, 10]], [0]), f, me, [1, 0, 0], out)
+    expect(out).toHaveLength(0)
+  })
+
+  it('the view moving does not make a still sprite fast: speed is read from its units, not where it is drawn', () => {
+    const ears = new SpriteHearing()
+    const out: HeardSprite[] = []
+    for (let k = 0; k <= 10; k++) ears.hear(frame([[13 + k * 5, 10, 10]], [0], undefined, [[3, 0, 0]]), f, { x: 10 + k * 5, y: 10, z: 10 }, [1, 0, 0], out, k * 0.1)
+    expect(ears.speedOf('s0')).toBe(0)
+    expect(out[0].r).toBe(HEAR_GIBSONS)
+  })
+
+  it('a jump (a sprite starting over elsewhere) is not a speed', () => {
+    const ears = new SpriteHearing()
+    const out: HeardSprite[] = []
+    ears.hear(frame([[13, 10, 10]], [0], undefined, [[3, 0, 0]]), f, me, [1, 0, 0], out, 0)
+    ears.hear(frame([[13, 10, 10]], [0], undefined, [[3000, 0, 0]]), f, me, [1, 0, 0], out, 0.1)
+    expect(ears.speedOf('s0')).toBe(0)
   })
 
   it('your avatar in the frame: unknown when never drawn or stale', () => {

@@ -10,7 +10,7 @@ const audio = vi.hoisted(() => ({ ctx: null as unknown }))
 vi.mock('../../audioContext', () => ({ audioContext: () => audio.ctx, wantSound: () => undefined }))
 vi.mock('../../audioWake', () => ({ wakeAudio: () => undefined, whenRunning: () => true, SFX_LATE_MS: 400 }))
 
-import { HEAR_GIBSONS, KEEP_MARGIN, KIND_IDS, MAX_VOICES, SOUND_OF, hearGain, pickVoices, type HeardSprite } from '../spriteSound'
+import { HEAR_GIBSONS, HEAR_MAX, KEEP_MARGIN, KIND_IDS, LEAD_S, MAX_VOICES, SIZE_SHARE, SOUND_OF, hearGain, hearRadius, pickVoices, type HeardSprite } from '../spriteSound'
 import { LOOKAHEAD, SOUND_LEVEL, SOUND_VOICES, SPRITE_PEAK, varyOf } from '../spriteVoices'
 import { installSpriteSoundGates, SpriteSoundBank, STALE_MS, TOGETHER_MOST, WATCH_MS } from '../spriteSoundBank'
 import { useSoundMutes } from '../../../store/useSoundMutes'
@@ -135,6 +135,62 @@ describe('how loud, by how near', () => {
   })
 })
 
+describe('a bigger or faster sprite is heard from further', () => {
+  it('a small, slow sprite: HEAR_GIBSONS, never less', () => {
+    expect(hearRadius(0, 0)).toBe(HEAR_GIBSONS)
+    expect(hearRadius(-3, -2)).toBe(HEAR_GIBSONS)
+    expect(hearRadius(NaN, 0)).toBe(HEAR_GIBSONS)
+    // A resident (body 0.3 to 1.5 gibsons, all but still): barely past 5.
+    expect(hearRadius(1, 0.01)).toBeLessThan(6)
+  })
+
+  it('grows with its size and with its speed, each alone and both together', () => {
+    expect(hearRadius(10, 0)).toBeCloseTo(HEAR_GIBSONS + SIZE_SHARE * 10, 9)
+    expect(hearRadius(0, 4)).toBeCloseTo(HEAR_GIBSONS + LEAD_S * 4, 9)
+    expect(hearRadius(4, 3)).toBeGreaterThan(hearRadius(4, 1))
+    expect(hearRadius(8, 1)).toBeGreaterThan(hearRadius(2, 1))
+  })
+
+  it('a fast one is heard about LEAD_S before it reaches you', () => {
+    const speed = 8
+    const r = hearRadius(0, speed)
+    expect((r - HEAR_GIBSONS) / speed).toBeCloseTo(LEAD_S, 9)
+  })
+
+  it('never past HEAR_MAX, however big or fast', () => {
+    expect(hearRadius(1000, 0)).toBe(HEAR_MAX)
+    expect(hearRadius(0, 400)).toBe(HEAR_MAX)
+    expect(hearRadius(4, 38)).toBe(HEAR_MAX)
+    expect(hearRadius(Infinity, 0)).toBe(HEAR_GIBSONS)
+  })
+
+  it('the fade is still smooth over the larger radius: silent at it, rising toward you', () => {
+    const r = hearRadius(6, 5)
+    expect(hearGain(r, r)).toBe(0)
+    expect(hearGain(r + 1, r)).toBe(0)
+    let last = 0
+    for (let d = r - 0.1; d >= 0; d -= 0.1) { const g = hearGain(d, r); expect(g).toBeGreaterThan(last); last = g }
+    expect(hearGain(0, r)).toBe(1)
+    // Heard where a small one would not be.
+    expect(hearGain(7, r)).toBeGreaterThan(0)
+    expect(hearGain(7)).toBe(0)
+    // A radius past HEAR_MAX is held to it, and one under HEAR_GIBSONS raised to it.
+    expect(hearGain(HEAR_MAX + 1, 500)).toBe(0)
+    expect(hearGain(4.5, 1)).toBeGreaterThan(0)
+  })
+
+  it('the loudest sound, not the nearest: a far fast one heard over a near small one at its edge', () => {
+    const picked = pickVoices([near('small', 'lattice', 4.8), { ...near('fast', 'ray', 6), r: 20 }], 1)
+    expect(picked.map((p) => p.id)).toEqual(['fast'])
+  })
+
+  it('the cap on voices holds with large radii', () => {
+    const b = bank()
+    b.update(KIND_IDS.slice(0, 8).map((k, i) => ({ ...near(`s${i}`, k, 10 + i), r: HEAR_MAX })))
+    expect(b.voices).toBe(MAX_VOICES)
+  })
+})
+
 describe('every kind its own sound', () => {
   it('each kind has a sound, and no two kinds share one', () => {
     expect(KIND_IDS.length).toBe(18)
@@ -143,9 +199,23 @@ describe('every kind its own sound', () => {
     expect(new Set(Object.values(SOUND_OF)).size).toBe(KIND_IDS.length)
   })
 
-  it('the Stirring and the Lights have theirs', () => {
-    expect(SOUND_OF.lifeship).toBe('heartbeat')
+  it('the Stirring, the Seraph and the Lights have theirs', () => {
+    expect(SOUND_OF.lifeship).toBe('bells')
+    expect(SOUND_OF.seraph).toBe('fire')
     expect(SOUND_OF.lights).toBe('ember')
+  })
+
+  it("the Stirring's bells wander through their arpeggio at uneven times, never one fixed pattern", () => {
+    const f = fakeContext()
+    const v = SOUND_VOICES.bells(f.ctx as unknown as AudioContext, f.ctx.destination as unknown as AudioNode, 0, 0.3)
+    for (let t = 0; t < 30; t += 0.1) v.tick(t)
+    const firsts = f.sources.filter((s) => s.freqs[0] < 2100).map((s) => Math.round(s.freqs[0]))
+    expect(new Set(firsts).size).toBeGreaterThanOrEqual(4)
+    // Not a strict cycle: the run of notes does not simply repeat every few.
+    const strict = [2, 3, 4, 5, 6].some((p) => firsts.slice(p).every((x, i) => x === firsts[i]))
+    expect(strict).toBe(false)
+    // High and soft: every bell above the Lattice and under the glass's lowest note.
+    for (const x of firsts) { expect(x).toBeGreaterThan(800); expect(x).toBeLessThan(2100) }
   })
 
   it('every sound has a voice and a level, and each voice is made differently', () => {

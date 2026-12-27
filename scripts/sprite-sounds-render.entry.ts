@@ -2,27 +2,32 @@
  * sprite-sounds-render.entry.ts - the page scripts/sprite-sounds-render.mjs opens: each sprite kind's sound
  * (src/lib/sprites/spriteVoices.ts) played into an offline audio context as the game plays it touching the sprite
  * (hearGain 1, its SOUND_LEVEL), handed back as 16-bit stereo WAV bytes, base64, with its level in the game. `walk`
- * renders one walking past it instead; `salt` makes it another sprite of the kind (its pitch and notes a little apart).
- * It: from 7 gibsons in to touching it and out again (lib/sprites/spriteSound.ts).
+ * renders one going past you instead: a sprite of body radius `rho` at `speed` gibsons a second, `closest` gibsons
+ * from your avatar at the middle of the render, heard over its hearing radius (lib/sprites/spriteSound.ts hearRadius).
+ * `salt` makes it another sprite of the kind (its pitch and notes a little apart).
  */
 import { KINDS } from '../src/lib/sprites/kinds'
-import { HEAR_GIBSONS, SOUND_OF, hearGain } from '../src/lib/sprites/spriteSound'
+import { HEAR_GIBSONS, SOUND_OF, hearGain, hearRadius } from '../src/lib/sprites/spriteSound'
 import { SOUND_LEVEL, SOUND_VOICES, varyOf } from '../src/lib/sprites/spriteVoices'
 
 const RATE = 48000
 
 /** `gain`: the files are made louder than the game plays them (it is quiet on purpose), all by the same amount. `unit`: at level 1, to measure. */
-async function render(kindId: string, seconds: number, gain: number, unit: boolean, walk: boolean, salt = ''): Promise<string> {
+/** `still`: the sprite holds still and you walk past it at `speed` (its radius is its size alone). */
+interface Walk { rho: number; speed: number; closest: number; still?: boolean }
+
+async function render(kindId: string, seconds: number, gain: number, unit: boolean, walk: Walk | null, salt = ''): Promise<string> {
   const sound = SOUND_OF[kindId]
   const ac = new OfflineAudioContext(2, Math.ceil(RATE * seconds), RATE)
   const level = ac.createGain()
   const top = unit ? 1 : SOUND_LEVEL[sound]
   level.gain.setValueAtTime(0, 0)
   if (walk) {
-    // Walking past at a steady pace: 7 gibsons off, through it, and 7 off the other side, the level set as the bank sets it, ten times a second.
+    // Going past at a steady speed, the level set as the bank sets it, ten times a second.
+    const r = hearRadius(walk.rho, walk.still ? 0 : walk.speed)
     for (let t = 0; t <= seconds; t += 0.1) {
-      const d = Math.abs(7 - (14 * t) / seconds)
-      level.gain.setTargetAtTime(top * hearGain(d), t, 0.1)
+      const d = Math.max(0, Math.hypot(walk.closest, walk.speed * (t - seconds / 2)) - walk.rho)
+      level.gain.setTargetAtTime(top * hearGain(d, r), t, 0.1)
     }
   } else {
     level.gain.setTargetAtTime(top, 0.02, 0.1)
@@ -54,4 +59,4 @@ async function render(kindId: string, seconds: number, gain: number, unit: boole
   return JSON.stringify({ kindId, sound, peak, rms: Math.sqrt(sum / Math.max(1, counted)), wav: btoa(bin) })
 }
 
-;(window as unknown as { spriteSounds: unknown }).spriteSounds = { kinds: KINDS.map((k) => ({ id: k.id, name: k.name })), render, hear: HEAR_GIBSONS }
+;(window as unknown as { spriteSounds: unknown }).spriteSounds = { kinds: KINDS.map((k) => ({ id: k.id, name: k.name })), render, hear: HEAR_GIBSONS, radius: hearRadius }

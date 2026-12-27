@@ -17,12 +17,12 @@
  *   blips      Lamp grid     a quiet, regular run of electronic blips, lamps clicking on in turn
  *   whistle    Dart          a thin, high whistle with a quick flutter, passing
  *   sweep      Ray           a slow, deep whoosh, a wing sweeping
- *   choir      Seraph        a faint, airy choir chord
+ *   fire       Seraph        a soft fire: a low, flickering roar with crackles and now and then a pop
  *   paper      Paper crane   slow, soft paper wingflaps
  *   twang      Knot          a low, rubbery plucked note now and then, bending as it settles
  *   fizz       Corona        a bright, delicate fizz of sparks over a faint ring
  *   hum        Tessel        a low, hollow hum of a wall, opening and closing slowly
- *   heartbeat  Stirring      a soft, muffled, slow heartbeat
+ *   bells      Stirring      soft high bells in a gentle arpeggio, its notes and timing loosely random, stuttering
  *
  * A voice is made with `vary` (-1 to 1, from the sprite's id), which moves its pitch and pace by a couple of
  * percent, so two of a kind side by side are not one loop doubled. Each is brought to about the same loudness by
@@ -326,24 +326,23 @@ const sweep: SpriteVoiceDesign = (ac, out, t0, vary) => {
   return held([hiss(ac, t0, 1, low, 1.3), deep, wing])
 }
 
-/** Seraph: a faint, airy choir chord, sung on "ah". */
-const choir: SpriteVoiceDesign = (ac, out, t0, vary) => {
-  const swell = amp(ac, 0.6, t0, out)
-  const ah = amp(ac, 1, t0)
-  const f1 = filter(ac, 'bandpass', 800, 4, t0, swell), f2 = filter(ac, 'bandpass', 1150, 5, t0, amp(ac, 0.6, t0, swell))
-  ah.connect(f1); ah.connect(f2)
-  const vib = osc(ac, 'sine', by(5, vary), t0)
-  const vibDepth = amp(ac, 8, t0)
-  vib.connect(vibDepth)
-  const sources: AudioScheduledSourceNode[] = [vib, lfo(ac, t0, by(0.08, vary), 0.35, swell.gain)]
-  for (const [f, cents] of [[220, -6], [277.18, 4], [329.63, -2]] as const) {
-    const o = osc(ac, 'sawtooth', by(f, vary), t0)
-    o.detune.setValueAtTime(cents, t0)
-    vibDepth.connect(o.detune)
-    o.connect(amp(ac, 0.2, t0, ah))
-    sources.push(o)
-  }
-  return held(sources)
+/**
+ * Seraph: a soft fire (owner, 2026-12-27: "a fire sound"). A low roar of noise that flickers at random, a breath of
+ * brighter air over it, and crackles in uneven bursts with now and then a deeper pop, as a fire in a hearth. Still quiet.
+ */
+const fire: SpriteVoiceDesign = (ac, out, t0, vary) => {
+  const roar = amp(ac, 0.35, t0, out)
+  const low = filter(ac, 'lowpass', by(520, vary), 0.5, t0, roar)
+  // The roar's flicker: slow noise, through a low pass, moving its level a few times a second.
+  const flicker = filter(ac, 'lowpass', 6, 0.7, t0)
+  flicker.connect(roar.gain)
+  const air = filter(ac, 'bandpass', 1500, 0.7, t0, amp(ac, 0.08, t0, out))
+  const crackle = filter(ac, 'bandpass', by(2600, vary), 0.9, t0, out)
+  const pop = filter(ac, 'bandpass', by(850, vary), 1.2, t0, out)
+  return notes(t0, vary, 0.05, (r) => 0.03 + 0.45 * r() ** 2.5, (at, _i, r) => {
+    if (r() < 0.12) brush(ac, at, 0.5 + 0.4 * r(), 0.03 + 0.03 * r(), pop, r, 0.002)
+    else brush(ac, at, 0.15 + 0.45 * r(), 0.005 + 0.015 * r(), crackle, r, 0.001)
+  }, [hiss(ac, t0, 0.5, low, 0.2), hiss(ac, t0, 0.2, amp(ac, 9, t0, flicker), 1.1), hiss(ac, t0, 1, air, 0.7)])
 }
 
 /** Paper crane: slow, soft paper wingflaps, a stroke down and a lighter one up. */
@@ -398,32 +397,35 @@ const hum: SpriteVoiceDesign = (ac, out, t0, vary) => {
   return held([a, b, lfo(ac, t0, by(0.05, vary), 120, hollow.frequency)])
 }
 
-/** Stirring: a soft, muffled, slow heartbeat. */
-const heartbeat: SpriteVoiceDesign = (ac, out, t0, vary) => {
-  const muffle = filter(ac, 'lowpass', 450, 0.7, t0, out)
-  const beat = (at: number, f: number, level: number, len: number): void => {
-    const g = ac.createGain()
-    g.gain.setValueAtTime(0.0001, at)
-    g.gain.exponentialRampToValueAtTime(level, at + 0.015)
-    g.gain.exponentialRampToValueAtTime(0.0001, at + len)
-    g.connect(muffle)
-    const o = ac.createOscillator()
-    o.type = 'triangle'
-    o.frequency.setValueAtTime(f, at)
-    o.frequency.exponentialRampToValueAtTime(f * 0.78, at + len)
-    o.connect(g)
-    o.start(at)
-    o.stop(at + len + 0.02)
-  }
-  return notes(t0, vary, 0.1, (r) => by(1.25, -vary) + 0.04 * (r() - 0.5), (at) => {
-    beat(at, by(70, vary), 0.6, 0.18)
-    beat(at + 0.28, by(62, vary), 0.42, 0.14)
+const BELLS = [880, 1108.73, 1318.51, 1661.22, 1975.53]
+/**
+ * Stirring: soft high bells in a gentle arpeggio (owner, 2026-12-27: "subtle, random, soft high bells" at "glitchy
+ * intervals"; "maybe stirring should be described as a soft arpeggio, but kinda random"). Up through A major's notes
+ * (A5 to B6, under the Shard school's glass) mostly a step at a time, now and then a skip or a step back; each a bell
+ * of two partials that rings out for most of a second. The timing stutters: mostly an easy pace, sometimes a quick
+ * double, sometimes a beat dropped, and a rest between runs.
+ */
+const bells: SpriteVoiceDesign = (ac, out, t0, vary) => {
+  let at = 0
+  return notes(t0, vary, 0.1, (r) => {
+    const x = r()
+    return x < 0.14 ? 0.9 + 0.9 * r() : x < 0.34 ? 0.06 + 0.05 * r() : x < 0.5 ? 0.42 + 0.3 * r() : 0.17 + 0.12 * r()
+  }, (when, _i, r) => {
+    const x = r()
+    at = x < 0.68 ? at + 1 : x < 0.84 ? at + 2 : at - 1
+    if (at >= BELLS.length || at < 0) at = r() < 0.5 ? 0 : 1
+    const f = by(BELLS[at], vary)
+    const level = 0.22 + 0.16 * r()
+    ping(ac, when, f, level, 0.85, out, 'sine', 0.008)
+    ping(ac, when, f * 2.76, level * 0.16, 0.3, out, 'sine', 0.008)
+    // A glitch now and then: the same bell struck again at once, softer.
+    if (r() < 0.12) ping(ac, when + 0.045, f, level * 0.5, 0.4, out, 'sine', 0.006)
   })
 }
 
 /** Every sound, by its id (lib/sprites/spriteSound.ts SOUND_OF). */
 export const SOUND_VOICES: Readonly<Record<string, SpriteVoiceDesign>> = {
-  breath, flutter, fold, glass, glide, wood, ember, crystal, circle, blips, whistle, sweep, choir, paper, twang, fizz, hum, heartbeat,
+  breath, flutter, fold, glass, glide, wood, ember, crystal, circle, blips, whistle, sweep, fire, paper, twang, fizz, hum, bells,
 }
 
 /**
@@ -434,7 +436,7 @@ export const SOUND_VOICES: Readonly<Record<string, SpriteVoiceDesign>> = {
 export const SOUND_LEVEL: Readonly<Record<string, number>> = {
   breath: 0.0217, flutter: 0.0616, fold: 0.0131, glass: 0.0437, glide: 0.0175, wood: 0.0398,
   ember: 0.036, crystal: 0.0308, circle: 0.121, blips: 0.0927, whistle: 0.0523, sweep: 0.0381,
-  choir: 0.104, paper: 0.0999, twang: 0.0429, fizz: 0.0618, hum: 0.0442, heartbeat: 0.0449,
+  fire: 0.0465, paper: 0.0999, twang: 0.0429, fizz: 0.0618, hum: 0.0442, bells: 0.047,
 }
 
 /** A number from -1 to 1 for a sprite's id: how its voice varies (the same for everyone). */

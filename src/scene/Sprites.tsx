@@ -32,7 +32,7 @@
  * owner, 2026-12-21), captured or free: a captured one is the middle of the
  * screen's, and in MAIN it is a sprite's only where it would mine nothing.
  *
- * Each kind has its own soft sound, heard only within a few gibsons of your avatar and the nearest few at once
+ * Each kind has its own soft sound, heard only within a few gibsons of your avatar (further for a big or fast one) and the loudest few at once
  * (owner, 2026-12-25; lib/sprites/spriteSoundBank.ts): read off the frame drawn, a few times a second.
  *
  * Not here yet: its codex card, bookmarks, sightings and firsts.
@@ -77,7 +77,7 @@ import { cellInReach, terrainSession, useTerrain } from '../store/useTerrain'
 import { terrainInput } from '../terrain/terrainInput'
 import { installSpriteSoundGates, SpriteSoundBank } from '../lib/sprites/spriteSoundBank'
 import type { HeardSprite } from '../lib/sprites/spriteSound'
-import { avatarInFrame, hearSprites } from './sprites/spriteHearing'
+import { avatarInFrame, SpriteHearing } from './sprites/spriteHearing'
 import { disposeSpriteRig, drawSpriteBuffer, newSpriteRig, SPRITE_LAYER, SPRITE_ORDER, SPRITE_PRIORITY, spriteGeometry, spritesDirect, type SpriteRig } from './sprites/spriteLights'
 
 /** The furthest zoom out at which any sprite is drawn: a traveller's 192 gibsons are three cells of 2^6 (lib/sprites travellerReach). Residents stop at 2^5. */
@@ -260,7 +260,7 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
   // The sprites near you, heard (lib/sprites/spriteSoundBank.ts): silent the moment a gate shuts, and when this goes.
   const sounds = useMemo(() => new SpriteSoundBank(), [])
   useEffect(() => installSpriteSoundGates(sounds), [sounds])
-  const hearing = useMemo(() => ({ at: -1, me: { x: 0, y: 0, z: 0 }, right: [1, 0, 0], heard: [] as HeardSprite[] }), [])
+  const hearing = useMemo(() => ({ at: -1, me: { x: 0, y: 0, z: 0 }, right: [1, 0, 0], heard: [] as HeardSprite[], ears: new SpriteHearing() }), [])
   const buffers = useMemo<FieldOut>(() => ({
     head: (geometry.getAttribute('aHead') as InstancedBufferAttribute).array as Float32Array,
     tail: (geometry.getAttribute('aTail') as InstancedBufferAttribute).array as Float32Array,
@@ -386,7 +386,7 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
       if (t - hearing.at >= HEAR_EVERY_S) {
         hearing.at = t
         hearing.right[0] = e[0]; hearing.right[1] = e[1]; hearing.right[2] = e[2]
-        if (avatarInFrame(fv, hearing.me, t * 1000)) sounds.update(hearSprites(drawnFrame, fv, hearing.me, hearing.right, hearing.heard))
+        if (avatarInFrame(fv, hearing.me, t * 1000)) sounds.update(hearing.ears.hear(drawnFrame, fv, hearing.me, hearing.right, hearing.heard, t))
         else sounds.update([])
       }
     } else if (t - hearing.at >= HEAR_EVERY_S) {

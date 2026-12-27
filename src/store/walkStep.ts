@@ -88,6 +88,23 @@ let upMax = STEP_UP_MAX
 export function stepUpMax(): bigint {
   return upMax
 }
+/**
+ * A riser that is climbed no higher than the walk's own stair, wherever it stands (Mossweave: store/mossCaught.ts sets
+ * this, so the walk knows nothing of what the riser is made of). Asked of a step from `at` held by a face the way
+ * `dir` along `axis`, with down `down`: the most gibsons that step may be lifted, or null for the walk's own.
+ */
+export type LiftCap = (at: Position, axis: AxisName, dir: 1 | -1, down: Readonly<AxisDirection>) => bigint | null
+let liftCap: LiftCap | null = null
+export function setLiftCap(cap: LiftCap | null): void {
+  liftCap = cap
+}
+/** The highest riser a step from `at` the way `dir` along `axis` climbs: the walk's own (stepUpMax), or less where a riser says so (setLiftCap). */
+export function liftMost(at: Position, axis: AxisName, dir: 1 | -1, down: AxisDirection): bigint {
+  const own = stepUpMax()
+  const cap = liftCap ? liftCap(at, axis, dir, down) : null
+  return cap === null || cap > own ? own : cap < 0n ? 0n : cap
+}
+
 /** Hold the climb to `most` gibsons (never over STEP_UP_MAX); null for the walk's own. */
 export function setStepUpMax(most: bigint | null): void {
   upMax = most === null || most > STEP_UP_MAX ? STEP_UP_MAX : most < 0n ? 0n : most
@@ -389,7 +406,7 @@ export function walkStep(from: Position, axis: AxisName, dir: 1 | -1, length: bi
     }
     // Held at the point with the feet's level clear: the body alone again.
     if (ahead.reach !== 1n && !byBody && body > 0 && feetClear(at, axis, dir, items, down)) byBody = true
-    const lift = ahead.reach === 1n ? null : lifted(at, axis, dir, items, down, body, byBody ? 1n : stepUpMax())
+    const lift = ahead.reach === 1n ? null : lifted(at, axis, dir, items, down, body, byBody ? 1n : liftMost(at, axis, dir, down))
     const next = lift ? lift.on : moved(at, axis, dir, 1n)
     // Held: the press stops on the last gibson it reached.
     // A lid overhead says nothing of its faces' owner (judged by the shard), a face over the landing what the walls said; else the stop ahead.

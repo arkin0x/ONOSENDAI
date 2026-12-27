@@ -3,52 +3,81 @@
  * 2026-12-25: "i feel like i should be able to walk up mossweave walls from
  * another mossweave wall, or walk easily over the top edge", and of where the
  * Mossweave ends: "maybe reaching a corner stops you and you press the CAUGHT
- * button to disconnect"). The rule, as numbers, with nothing of the walk in
- * it (store/mossCaught.ts reads the walk; store/useWalk.ts takes the step).
+ * button to disconnect"; and the rule sheet he approved on 2026-12-26). The
+ * rule, as numbers, with nothing of the walk in it (store/mossCaught.ts reads
+ * the walk; store/useWalk.ts takes the step).
  *
- * Caught on a face, a step along it is one of three:
+ * Mossweave decides, never what lies beside or under it (the owner,
+ * 2026-12-26: "behavior is different when there is another floor below versus
+ * not"). Caught on a face, a step along it is one of these:
  *
  * - `go`: Mossweave under the gibson it steps to (level, a step up of one, a
  *   step down of one). The walk's own step.
- * - `roll`: an outer edge, nothing under the gibson ahead for two or more. You
- *   go over the edge onto the side of the block you stood on, which is
- *   Mossweave as it is, and down becomes that face.
- * - `stop`: anything else is under it (the wall carries on in another
- *   material, or steps down onto one). You stay on the last Mossweave block,
- *   still caught, until a tap on CAUGHT or the second jump lets go.
+ * - over an edge (`{ over }`): where the Mossweave you stand on ends in open
+ *   space, you go over its edge onto its side, which is Mossweave as it is,
+ *   and down becomes that face. Whatever stands behind the edge or lies below
+ *   it: open space, other ground one or two lower ("i dont go over the edge
+ *   when the result would be a 1-wide mossweave next to a non-mossweave
+ *   block. i should"), Mossweave two lower. Only when you walk more toward
+ *   the edge than along it (the owner: "within 45° of the edge").
+ * - `hold`: an edge met while walking mostly along it. You are held at it,
+ *   still caught, as a slant always was.
+ * - `stop`: the face carries on level in another material. On a wall or a
+ *   ceiling you stay on the last Mossweave block, still caught, until a tap
+ *   on CAUGHT or the second jump lets go. A Mossweave floor under the world's
+ *   own gravity never stops you there: you walk on, and it lets go as a floor
+ *   always has (store/mossCaught.ts).
  *
- * A Mossweave floor under the world's own gravity rolls you over its edge as
- * any face does (the owner, 2026-12-25: "if im on mossweave and upright ...
- * and i walk off the edge i dont stick to the mossweave"), but never stops
- * you: where it carries on in another material you walk on, and it lets go
- * as a floor always has (store/mossCaught.ts). An inner corner (a Mossweave
- * face met ahead) is a wall moved into, taken as any face is; and the foot of
- * a wall on other ground is stepped out onto, upright (the same file).
+ * An inner corner (a Mossweave face met ahead) is a wall moved into, taken as
+ * any face is; and the foot of a wall on other ground is stepped out onto,
+ * upright (the same file).
  */
 
 import type { AxisDirection, AxisName } from '../space'
 
 export type Cell = readonly [number, number, number]
-export type CornerStep = 'go' | 'roll' | 'stop'
+export type CornerStep = 'go' | 'stop' | 'hold' | { over: AxisDirection }
 type Vec = { x: number; y: number; z: number }
 
 const AXES: readonly AxisName[] = ['x', 'y', 'z']
 
 /**
- * A step from `from` to `to`, gibsons, on a face whose down is `down`. `floored`: the walk stands at `to` (a floor of
- * any kind under it). `moss` and `solid` read a gibson's block.
+ * A step from `from` to `to`, gibsons, on a face whose down is `down`. `to` is where the walk's own step would stand:
+ * settled onto a floor up to two lower, or lifted one. `floored`: the walk stands at `to` (a floor of any kind under
+ * it). `moss` and `solid` read a gibson's block. `toward(axis)`: the walk goes more that way than across it. `first`:
+ * of a slanted step's two ways, the one asked first.
  */
-export function cornerStep(from: Cell, to: Cell, down: Readonly<AxisDirection>, floored: boolean, moss: (c: Cell) => boolean, solid: (c: Cell) => boolean): CornerStep {
+export function cornerStep(from: Cell, to: Cell, down: Readonly<AxisDirection>, floored: boolean, moss: (c: Cell) => boolean, solid: (c: Cell) => boolean, toward: (axis: AxisName) => boolean = () => true, first: AxisName | null = null): CornerStep {
   const a = AXES.indexOf(down.axis)
-  const below = (n: number): Cell => { const c: [number, number, number] = [to[0], to[1], to[2]]; c[a] += down.dir * n; return c }
-  if (moss(below(1))) return 'go'
-  if (floored || solid(below(1))) return 'stop'
-  if (!solid(below(2))) {
-    // An edge: over it, when the step is one gibson straight along the face. A slant over an edge is held: straighten up.
-    const d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]]
-    return d[a] === 0 && Math.abs(d[0]) + Math.abs(d[1]) + Math.abs(d[2]) === 1 ? 'roll' : 'stop'
+  const by = (c: Cell, i: number, n: number): Cell => { const o: [number, number, number] = [c[0], c[1], c[2]]; o[i] += n; return o }
+  const d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]]
+  // How far down the walk's step settled (up: under 0).
+  const sank = d[a] * down.dir
+  const under = by(to, a, down.dir)
+  const ways = [0, 1, 2].filter((i) => i !== a && d[i] !== 0)
+  const straight = ways.length === 1
+  // Mossweave under where it steps to: level, up one, down one.
+  if (sank <= 1 && moss(under)) return 'go'
+  // Lifted onto, or level on, anything else: the face carries on in another material.
+  if (straight && (sank < 0 || (sank === 0 && floored))) return 'stop'
+  // An outer edge of the Mossweave you stand on, across one of the ways the step goes: nothing level ahead, nothing
+  // beside the block under you, no Mossweave a step down, and room for you on its side.
+  const edge = (i: number): AxisDirection | null => {
+    if (Math.abs(d[i]) !== 1 || !moss(by(from, a, down.dir))) return null
+    const level = by(from, i, d[i]), beside = by(level, a, down.dir)
+    if (solid(level) || solid(beside) || moss(by(beside, a, down.dir)) || solid(by(beside, i, d[i]))) return null
+    return { axis: AXES[i], dir: d[i] > 0 ? 1 : -1 }
   }
-  return moss(below(2)) ? 'go' : 'stop'
+  let held = false
+  for (const i of ways.slice().sort((x, y) => (AXES[y] === first ? 1 : 0) - (AXES[x] === first ? 1 : 0))) {
+    const e = edge(i)
+    if (!e) continue
+    if (toward(e.axis)) return { over: e }
+    held = true
+  }
+  if (held) return 'hold'
+  // No edge of the Mossweave's own: a straight step is the walk's (off it, and it lets go); a slant over a gap is held.
+  return straight ? (floored || solid(under) ? 'stop' : 'go') : 'stop'
 }
 
 /** How near its gibson's edge the smooth position is put as it comes over, in steps from the middle. */

@@ -21,14 +21,17 @@ import { Quaternion, Vector3 as V3c } from 'three'
 import type { BufferGeometry, Color, Mesh, ShaderMaterial, Vector3 } from 'three'
 import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
 import { HxWall } from '../HxWall'
-import { HX_FAR, HX_MIN, HX_NEAR, LABEL_CLEAR_ANGLE, LABEL_FADE_TO, aimOnPlane, labelAngle, labelFade, hxColour, hxLabel, hxStrength, labelOffReticle, lineHeight, makeHxFaces, nearHxFaces } from '../../lib/hxWall'
-import { LABEL_BOX } from '../HxWall'
+import { HX_FAR, HX_MIN, HX_NEAR, hxColour, hxLabel, hxStrength, lineHeight, makeHxFaces, nearHxFaces } from '../../lib/hxWall'
+import { LABEL_BOX, LABEL_PERIOD, LABEL_TILE, makeHxMaterial } from '../HxWall'
+import { FACE_AXES } from '../ChunkWall'
+import { wallTextAnchor } from '../wallText'
 import { boundaryColor, latticeShade } from '../../lib/palette'
 import { DEFAULT_LAYERS, loadLayers, useLayers } from '../../store/useLayers'
 import { useCyberspace } from '../../store/useCyberspace'
 import { viewAxes, type Position } from '../../lib/space'
 
 const B = 1n << 40n
+const KEYS = ['x', 'y', 'z'] as const
 const at = (x: bigint, y: bigint, z: bigint): Position => ({ x, y, z })
 /** A gibson on no line above h12 on any axis: 2^40 plus half of 2^13 on each. */
 const MIDDLE = at(B + 4096n, B + 4096n, B + 4096n)
@@ -87,73 +90,18 @@ describe('the hX wall\'s numbers', () => {
   })
 })
 
-describe('no label near the reticle', () => {
-  // The wall x = 6 in its frame, seen from the origin; along it z (u) and y (v), as FACE_AXES has a wall across x.
-  const eye = [0, 0, 0] as const
-  const box = LABEL_BOX
-  const shown = (look: readonly [number, number, number], centre: [number, number]): boolean => {
-    const aim = aimOnPlane(eye, look, 0, 6, 2, 1, [0, 0])
-    return labelOffReticle(eye, look, 0, 6, 2, 1, centre, box, aim)
-  }
-
-  it('the aim point is where the line of sight meets the wall, or the wall\'s part nearest it when looking away', () => {
-    expect(aimOnPlane(eye, [1, 0, 0], 0, 6, 2, 1, [0, 0])).toEqual([0, 0])
-    const s = aimOnPlane(eye, [1, 0, 0.8], 0, 6, 2, 1, [0, 0])
-    expect(s[0]).toBeCloseTo(4.8)
-    expect(s[1]).toBeCloseTo(0)
-    // Looking away, the part of the wall straight on along the look: far along +z.
-    expect(aimOnPlane(eye, [-1, 0, 0.5], 0, 6, 2, 1, [0, 0])[0]).toBeGreaterThan(100)
-  })
-
-  it('straight on: a label over the reticle is hidden, its edge near it too; one well clear shows', () => {
-    expect(shown([1, 0, 0], [0, 0])).toBe(false)
-    // Its near end a gibson right of where you look: within the clear angle at 6 steps.
-    expect(shown([1, 0, 0], [1 + box[0] / 2, 0])).toBe(false)
-    // A row up and well along: clear.
-    expect(shown([1, 0, 0], [box[0] / 2 + 2, 2.6])).toBe(true)
-  })
-
-  it('at a slant: the label where the line of sight meets the wall is hidden, though far from the wall\'s nearest point', () => {
-    const look = [1, -0.1, 0.8] as const
-    const aim = aimOnPlane(eye, look, 0, 6, 2, 1, [0, 0])
-    expect(shown(look, [aim[0], aim[1]])).toBe(false)
-    expect(shown(look, [aim[0] + box[0] / 2 + 0.4, aim[1]])).toBe(false)
-    // Every label whose box comes within the clear angle is hidden; one far along the wall is shown.
-    expect(shown(look, [aim[0] + box[0] / 2 + 8, aim[1]])).toBe(true)
-    expect(LABEL_CLEAR_ANGLE).toBeGreaterThan(0.17)
-  })
-
-  it('a label at the edge eases in and out as a whole: nothing inside the clear angle, all past the fade, smooth between', () => {
-    expect(labelFade(0)).toBe(0)
-    expect(labelFade(LABEL_CLEAR_ANGLE)).toBe(0)
-    expect(labelFade(LABEL_FADE_TO)).toBe(1)
-    const mid = labelFade((LABEL_CLEAR_ANGLE + LABEL_FADE_TO) / 2)
-    expect(mid).toBeGreaterThan(0.3)
-    expect(mid).toBeLessThan(0.7)
-    // A tiny wobble of the look at the edge moves the label's alpha a tiny amount, never from 0 to 1.
-    const a = labelFade(0.23), b = labelFade(0.2305)
-    expect(Math.abs(a - b)).toBeLessThan(0.05)
-  })
-
-  it('nearly edge on and close to the wall, no part of a label comes near the reticle', () => {
-    // The eye 1.5 gibsons from the wall, looking along it at 8 degrees.
-    const near = [4.5, 0, 0] as const
-    const look = [Math.sin(0.14), 0, Math.cos(0.14)] as const
-    const aim = aimOnPlane(near, look, 0, 6, 2, 1, [0, 0])
-    for (let cu = -20; cu <= 40; cu += 0.5) {
-      for (const cv of [-2.6, 0, 2.6]) {
-        const ang = labelAngle(near, look, 0, 6, 2, 1, [cu, cv], box, aim)
-        if (labelFade(ang) > 0) {
-          // Every sampled point of a shown label is clear of the line of sight.
-          for (let k = -10; k <= 10; k++) {
-            const pu = cu + (k / 20) * box[0]
-            const d = [6 - near[0], cv - near[1], pu - near[2]]
-            const cos = (d[0] * look[0] + d[1] * look[1] + d[2] * look[2]) / Math.hypot(d[0], d[1], d[2])
-            expect(Math.acos(Math.min(1, cos))).toBeGreaterThan(LABEL_CLEAR_ANGLE - 0.02)
-          }
-        }
-      }
-    }
+// Owner, 2026-12-27: "the h13+ boundary walls don't let you look at the text on them directly, or it rearranges the
+// text so it's never in the center of your field of view (reticle) and it's kinda annoying." The labels used to fade
+// out within about 12 degrees of the line of sight and off the patch's middle; now they sit still on the wall.
+describe('the labels sit still on the wall', () => {
+  it('a label fits its cell with room round it, and the grid repeats in whole gibsons along and up', () => {
+    expect(LABEL_BOX[0]).toBeLessThan(LABEL_TILE[0] - 1)
+    expect(LABEL_BOX[1]).toBeLessThan(LABEL_TILE[1] - 1)
+    expect(Number.isInteger(LABEL_PERIOD[0])).toBe(true)
+    expect(Number.isInteger(LABEL_PERIOD[1])).toBe(true)
+    // As large and as far apart as before (box 5.23 by 0.72, cells 7.23 by 2.6), within a quarter gibson.
+    expect(Math.abs(LABEL_TILE[0] - (LABEL_BOX[0] + 2))).toBeLessThan(0.25)
+    expect(Math.abs(LABEL_TILE[1] - 2.6)).toBeLessThan(0.25)
   })
 })
 
@@ -275,21 +223,56 @@ describe('the hX wall in the scene', () => {
     expect(wall().visible).toBe(true)
   })
 
-  it('writes where the line of sight meets the wall, at a slant too', async () => {
+  it('no uniform carries the line of sight: nothing fades or moves a label for where you look', async () => {
+    await stand(at((1n << 17n) - 6n, B + 4096n, B + 4096n))
+    for (const name of ['uAim', 'uEye', 'uLook', 'uFadeFrom', 'uFadeTo', 'uClear']) expect(u()[name]).toBeUndefined()
+  })
+
+  it('turning across the wall moves no label: everything but which way the words read stays put', async () => {
     await stand(at((1n << 17n) - 6n, B + 4096n, B + 4096n))
     const m = wall()
     m.updateWorldMatrix(true, false)
-    // A point on the wall in its frame (the line is at x 6 from your gibson's low corner), off to the side and up.
-    const target = new V3c(6, 2.5, 4.5).applyMatrix4(m.matrixWorld)
-    const eyeW = new V3c(0.5, 0.5, 0.5).applyMatrix4(m.matrixWorld)
     const cam = root.state().camera
-    cam.position.copy(eyeW)
-    cam.lookAt(target)
-    cam.updateMatrixWorld()
-    await root.frame()
-    const aim = (u().uAim.value as Array<{ x: number; y: number }>)[0]
-    expect(aim.x).toBeCloseTo(4.5, 3)
-    expect(aim.y).toBeCloseTo(2.5, 3)
+    const eyeW = new V3c(0.5, 0.5, 0.5).applyMatrix4(m.matrixWorld)
+    const look = async (z: number): Promise<string> => {
+      cam.position.copy(eyeW)
+      cam.lookAt(new V3c(6, 0.8, z).applyMatrix4(m.matrixWorld))
+      cam.updateMatrixWorld()
+      await root.frame()
+      const uu = u()
+      return JSON.stringify(['uCentre', 'uU', 'uV', 'uAt', 'uAnchor', 'uStrength', 'uHeights', 'uTile', 'uBox'].map((n) => uu[n].value))
+    }
+    // Let the patch settle where you stand, then sweep the line of sight across the wall, left to right.
+    for (let i = 0; i < 40; i++) await root.frame()
+    const first = await look(-8)
+    for (let z = -7; z <= 9; z += 0.5) expect(await look(z)).toBe(first)
+    // Straight at the wall, the words read left to right: not turned over.
+    await look(0.5)
+    expect((u().uFlip.value as Array<{ x: number; y: number }>)[0].y).toBe(0)
+  })
+
+  it('the label grid is pinned to the wall\'s own gibsons: its shift is the frame\'s origin mod the grid\'s period, on every face', async () => {
+    // Off every axis's period, so a shift left at nothing shows: x 3 short of the 2^17 line, y and z near their 2^17 lines too.
+    const p = at((1n << 17n) - 3n, (5n << 17n) + 2n, (9n << 17n) - 4n)
+    await stand(p)
+    expect(strengths().every((x) => x > 0)).toBe(true)
+    const expected = FACE_AXES.map(([ua, va]) => [wallTextAnchor(p[KEYS[ua]], LABEL_PERIOD[0]), wallTextAnchor(p[KEYS[va]], LABEL_PERIOD[1])])
+    // Every one off zero, so the test cannot pass with the shift never written.
+    for (const [eu, ev] of expected) { expect(eu).not.toBe(0); expect(ev).not.toBe(0) }
+    const anchors = (): number[][] => (u().uAnchor.value as Array<{ x: number; y: number }>).map((a) => [a.x, a.y])
+    // The faces in order of their axes (lib/hxWall.ts makeHxFaces): face f stands across axis f.
+    expect(anchors()).toEqual(expected)
+    // A step along the wall keeps the origin, and so the shift: the labels stay on the same gibsons.
+    await stand(at(p.x, p.y, p.z + 1n))
+    expect(anchors()).toEqual(expected)
+  })
+
+  it('the shader lays the labels out from the shifted point, never the frame\'s own', () => {
+    const mat = makeHxMaterial()
+    expect(mat.vertexShader).toMatch(/vText = vGrid \+ uAnchor\[f\];/)
+    expect(mat.fragmentShader).toMatch(/wallTextCentre\(vText, uTile\)/)
+    expect(mat.fragmentShader).toMatch(/wallTextUv\(vText,/)
+    mat.dispose()
   })
 
   it('a landing never re-renders it: it reads where you are in its frame loop, not by subscribing', async () => {

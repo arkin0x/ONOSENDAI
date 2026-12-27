@@ -349,9 +349,10 @@ describe('a phone on its side: the list scrolls in whole rows', () => {
     whole(el as unknown as HTMLUListElement, false)
     expect(el.style.paddingBottom).toBe('')
     // Padded, then the list shrinks to fit (a row gone): worked out from its rows, not its padding, so the room goes.
+    // Its rows now fill it exactly (61 of 61) and its padding (6) is still on: counting the padding as rows would keep it.
     whole(el as unknown as HTMLUListElement, true)
     expect(el.style.paddingBottom).toBe('6px')
-    el.scrollHeight = 55 + 6
+    el.scrollHeight = 61 + 6
     whole(el as unknown as HTMLUListElement, true)
     expect(el.style.paddingBottom).toBe('')
   })

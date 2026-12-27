@@ -68,13 +68,14 @@ interface Device {
   signed: number
   decrypts: number
   encrypts: number
+  fetches: number
   /** The signer says no to every signature. */
   refuse: boolean
   sync: SelfSync
 }
 
 function device(): Device {
-  const d = { wells: NO_WILD_WATCH, seen: {}, book: new Map(), live: true, tutorial: false, nip44: true, asks: true, signed: 0, decrypts: 0, encrypts: 0, refuse: false } as unknown as Device
+  const d = { wells: NO_WILD_WATCH, seen: {}, book: new Map(), live: true, tutorial: false, nip44: true, asks: true, signed: 0, decrypts: 0, encrypts: 0, fetches: 0, refuse: false } as unknown as Device
   d.sync = createSelfSync({
     name: 'test',
     prefix: PREFIX,
@@ -105,7 +106,7 @@ function as(d: Device): Device {
       nip44Encrypt: async (text: string) => { d.encrypts++; return nip44.encrypt(text, selfKey) },
       nip44Decrypt: async (payload: string) => { d.decrypts++; return nip44.decrypt(payload, selfKey) },
     } : {}),
-    fetch: (f) => relay.fetch(f),
+    fetch: (f) => { d.fetches++; return relay.fetch(f) },
     publish: (ev) => relay.publish(ev),
     sign: async (t) => {
       d.signed++
@@ -366,7 +367,47 @@ describe('the player record across devices', () => {
     expect(onRelay().ss).toBeUndefined()
     expect(a.seen[`${hex(5)}:1`]).toBeDefined()
     expect(a.sync.use.getState().status).toBe('synced')
-  }, 60_000)
+    // Left as it is: no tight loop of reads once the soft sections' time comes round, and nothing more signed.
+    vi.useFakeTimers({ now: clock })
+    const signed = a.signed
+    a.fetches = 0
+    a.sync.changed()
+    for (let m = 0; m < 45; m++) { clock += 60_000; await vi.advanceTimersByTimeAsync(60_000) }
+    expect(a.fetches).toBeLessThanOrEqual(4)
+    expect(a.signed).toBe(signed)
+  }, 120_000)
+
+  it('a write waits out the floor after the last try, and new shards go out before the ones the relay had', async () => {
+    const a = device()
+    as(a)
+    watch(a, W1)
+    await a.sync.sync()
+    watch(a, W2)
+    later(60_000)
+    await a.sync.sync()
+    expect(a.signed).toBe(1)
+    later()
+    await a.sync.sync()
+    expect(a.signed).toBe(2)
+    // Grows past one shard: the new indices are published first.
+    a.asks = false
+    const order: string[] = []
+    const pub = relay.publish
+    relay.publish = async (ev) => { order.push(ev.tags[0][1]); return pub(ev) }
+    for (let i = 0; i < 6000; i++) a.seen[`${hex(i)}:1`] = 1_700_000_000 + i
+    watch(a, `16:1,2,3:0`)
+    later()
+    await a.sync.sync()
+    expect(order.length).toBeGreaterThan(1)
+    expect(order[order.length - 1]).toBe(`${PREFIX}0`)
+  })
+
+  it('a tombstone at the same time as a mark takes it off', () => {
+    const w = PLAYER_RULES.ww
+    const m = { m: { at: 100, block: 1 } }
+    const x = { x: 100 }
+    expect(standing(mergeSelf({ ww: w }, { ww: { [W1]: m } }, { ww: { [W1]: x } }).ww)[W1]).toBeUndefined()
+  })
 })
 
 /** A sprite id's 64 hex characters, from `i`, that do not squeeze down. */

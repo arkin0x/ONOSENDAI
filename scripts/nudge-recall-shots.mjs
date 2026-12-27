@@ -10,7 +10,8 @@
  *   3 RECALL with the cursor off your avatar (before), 4 after it: the cursor home, still in VIEW;
  *   5 RECALL again with the cursor on you: back to third person.
  *
- * Never publishes: LOCAL mode, and every EVENT the page sends over any socket is answered here with OK false.
+ * Never publishes: LOCAL mode, every socket is answered here (EOSE to a REQ, OK false to an EVENT, nothing forwarded), every
+ * other host refused.
  *
  * Usage: start a fresh dev server (npx vite --port 53xx), then
  *   PLAYWRIGHT_BROWSERS_PATH=/data/claude/ms-playwright node scripts/nudge-recall-shots.mjs http://localhost:53xx/ <out dir>
@@ -33,13 +34,16 @@ const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=sw
 async function run(width, height) {
   const tag = `${width}x${height}`
   const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, serviceWorkers: 'block' })
+  // Nothing leaves this machine: every other host refused, every socket answered here (EOSE to a REQ, OK false to an
+  // EVENT, nothing to anything else, AUTH included), never forwarded to a relay.
+  await ctx.route((u) => !/^https?:\/\/(localhost|127\.0\.0\.1)/.test(u.toString()), (r) => r.abort())
   await ctx.routeWebSocket(/.*/, (ws) => {
-    const server = ws.connectToServer()
-    ws.onMessage((msg) => {
-      try { const m = JSON.parse(String(msg)); if (Array.isArray(m) && m[0] === 'EVENT') { ws.send(JSON.stringify(['OK', m[1]?.id ?? '', false, 'blocked: probe'])); return } } catch { /* pass */ }
-      server.send(msg)
+    ws.onMessage((raw) => {
+      let m; try { m = JSON.parse(String(raw)) } catch { return }
+      if (!Array.isArray(m)) return
+      if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]]))
+      else if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1]?.id ?? '', false, 'blocked: probe']))
     })
-    server.onMessage((msg) => ws.send(msg))
   })
   const page = await ctx.newPage()
   page.on('pageerror', (e) => console.log(`PAGEERROR ${String(e).slice(0, 160)}`))

@@ -135,6 +135,52 @@ describe('the nearest key', () => {
   })
 })
 
+describe('only a key on screen takes a press from the gap', () => {
+  /** Two keys side by side, 4px apart; `left` hidden one way or another. */
+  function twoKeys(hide: (el: Record<string, unknown>) => void): { pad: Record<string, unknown>; got: string[] } {
+    const got: string[] = []
+    const key = (name: string, b: KeyBox): Record<string, unknown> => ({
+      tagName: 'BUTTON', disabled: false, name,
+      getAttribute: () => null,
+      getBoundingClientRect: () => b,
+      classList: { add: () => {}, remove: () => {} },
+      setPointerCapture: () => {}, hasPointerCapture: () => true,
+      dispatchEvent: (e: Event) => { got.push(`${name} ${e.type}`); return true },
+    })
+    const left = key('left', { left: 0, top: 0, right: 44, bottom: 44 })
+    const right = key('right', { left: 48, top: 0, right: 92, bottom: 44 })
+    hide(left)
+    const pad = { children: [left, right], contains: (x: unknown) => x === left || x === right }
+    return { pad, got }
+  }
+  const press = (pad: Record<string, unknown>, x: number): void => pressNearestKey({ currentTarget: pad, target: pad, clientX: x, clientY: 22, pointerId: 3, pointerType: 'touch', isPrimary: true, preventDefault: () => {}, stopPropagation: () => {} } as never)
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('passes over a key hidden in its place, folded to nothing, unseen or not to be pressed', () => {
+    vi.stubGlobal('window', { addEventListener: () => {}, removeEventListener: () => {} })
+    const ways: Array<[string, (el: Record<string, unknown>) => void]> = [
+      ['aria-hidden', (el) => { el.getAttribute = (n: string) => (n === 'aria-hidden' ? 'true' : null) }],
+      ['no size', (el) => { el.getBoundingClientRect = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }) }],
+      ['visibility hidden', (el) => { el.hiddenStyle = { visibility: 'hidden' } }],
+      ['pointer-events none', (el) => { el.hiddenStyle = { pointerEvents: 'none' } }],
+      ['opacity 0', (el) => { el.hiddenStyle = { opacity: '0' } }],
+    ]
+    for (const [how, hide] of ways) {
+      vi.stubGlobal('getComputedStyle', (el: Record<string, unknown>) => ({ visibility: 'visible', pointerEvents: 'auto', display: 'block', opacity: '1', ...(el.hiddenStyle as object | undefined) }))
+      const { pad, got } = twoKeys(hide)
+      press(pad, 45)
+      expect(got, how).toEqual(['right pointerdown'])
+    }
+  })
+
+  it('shown, the nearer key takes it', () => {
+    vi.stubGlobal('window', { addEventListener: () => {}, removeEventListener: () => {} })
+    const { pad, got } = twoKeys(() => {})
+    press(pad, 45)
+    expect(got).toEqual(['left pointerdown'])
+  })
+})
+
 // ---- The pad mounted, pressed in its gaps as a finger presses it ----
 
 type Listener = (e: unknown) => void
@@ -256,8 +302,14 @@ describe('NUDGE\'s pad: a press between its keys lands on the nearest one', () =
   })
   const pad = (): Host => on!.all().find((h) => h.type === 'div' && wears(h, 'touchpad--nudge'))!
 
-  it('the pad answers a press of its own, and only behind NUDGE', () => {
+  it('the pad answers a press of its own, and only behind NUDGE: never WALK\'s pad', async () => {
     expect(pad().props.onPointerDown).toBe(pressNearestKey)
+    await useTerrain.getState().enter()
+    await settled()
+    const walkPad = on!.all().find((h) => h.type === 'div' && wears(h, 'touchpad'))
+    expect(S().walking).toBe(true)
+    expect(walkPad?.props.onPointerDown).toBeUndefined()
+    await useTerrain.getState().exit()
   })
 
   it('steps the cursor the way of the key nearest the press, in every gap, cut corner and corner of the six', async () => {
@@ -362,14 +414,17 @@ describe('RECALL in VIEW (owner, 2026-12-27)', () => {
     await settled()
     expect(home()).toBe(false)
     expect(recallButton(), 'RECALL in VIEW\'s slot').toBeTruthy()
+    expect(String(recallButton().props.title)).toContain('still in VIEW')
+    expect(String(recallButton().props.title)).not.toContain('behind you')
     press(recallButton())
     await settled()
     expect(home()).toBe(true)
     expect(S().viewing()).toBe(true)
     expect(currentPadMode()).toBe('view')
     expect(following()).toBe(false)
-    // The button keeps its name: RECALL still, in its place.
+    // The button keeps its name: RECALL still, in its place; its title says what the next press does.
     expect(recallButton()).toBeTruthy()
+    expect(String(recallButton().props.title)).toContain('behind you')
     press(recallButton())
     await settled()
     expect(following()).toBe(true)

@@ -48,7 +48,8 @@ export const LANES: readonly Lane[] = [
   lane('15', [15], 'A wall on your right: strafe sideways into it. It takes you as if walked into face first.', (o) => box(o, 3, 3, 0, 3, -2, 6, MOSS)),
   lane('16', [16], 'A wide slab: walk over its far edge at a slant. More toward the edge than along it takes you over; mostly along it holds you.', (o) => box(o, -4, 4, 0, 0, 3, 9, MOSS)),
   lane('17', [17], 'A Mossweave ceiling: stand under it and jump. It takes you, and you walk upside down.', (o) => box(o, -2, 2, 3, 3, 1, 6, MOSS)),
-  lane('21', [21, 17], 'A lone block floating over the ground: jump up into it from under, then walk all the way round it, every edge.', (o) => box(o, 0, 0, 3, 3, 2, 2, MOSS)),
+  // Two blocks, side by side: one Mossweave with none of its own beside it is a low pad, not a block (craft/cells.ts mossAlone).
+  lane('21', [21, 17], 'A lone piece floating over the ground, one block deep: jump up into it from under, then walk all the way round it, every edge.', (o) => box(o, 0, 1, 3, 3, 2, 2, MOSS)),
 ]
 
 /** The places lanes stand at, as [column, row] from where you start: yours first, then the rest of your row, the row ahead, the row behind. */

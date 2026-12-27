@@ -42,7 +42,7 @@ describe('the Mossweave test course (preview only)', () => {
     expect(COURSE_BOX.x0 >= -32 && COURSE_BOX.x1 <= 31 && COURSE_BOX.z0 >= -32 && COURSE_BOX.z1 <= 31).toBe(true)
   })
 
-  it('the shapes are the sheet\'s: a two-high face, a one-thick wall with taller rock behind, a slab on the ground, a lone floating block', () => {
+  it('the shapes are the sheet\'s: a two-high face, a one-thick wall with taller rock behind, a slab on the ground, a lone floating piece', () => {
     const of = (name: string) => LANES.find((l) => l.name === name)!.blocks()
     const tall = (cells: ReturnType<typeof of>, id: number): number => Math.max(...cells.filter((c) => c[3] === id).map((c) => c[1])) + 1
     expect(tall(of('4b'), 71)).toBe(2)
@@ -51,7 +51,9 @@ describe('the Mossweave test course (preview only)', () => {
     const three = of('3')
     expect(new Set(three.filter((c) => c[3] === 71).map((c) => c[2])).size).toBe(1)
     expect(tall(three, 1)).toBeGreaterThan(tall(three, 71))
-    expect(of('21').filter((c) => c[3] === 71).length).toBe(1)
+    // One block deep the way you walk, and two wide: a Mossweave with none of its own beside it is a low pad, not a block.
+    expect(of('21').filter((c) => c[3] === 71).length).toBe(2)
+    expect(new Set(of('21').map((c) => c[2])).size).toBe(1)
     expect(of('21')[0][1]).toBeGreaterThanOrEqual(2)
   })
 

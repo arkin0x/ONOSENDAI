@@ -204,7 +204,9 @@ function onto(face: AxisDirection): void {
  */
 setCornerHook((from, to, g, floored, main) => {
   const s = terrainSession
-  if (!s || !st.caught || arriving !== null || !mossWallsOn() || fallState()) return 'go'
+  // Asked again before the frame after a turn has run (a lone block, a slow frame: the next edge is one gibson on): the
+  // face just taken has you already, and its edge is an edge all the same.
+  if (!s || !st.caught || !mossWallsOn() || fallState()) return 'go'
   const a = offsetOf(s, from), b = offsetOf(s, to)
   const block = (c: Cell): number => s.world.blockCs(c[0], c[1], c[2])
   // More toward the edge than along it (the owner, 2026-12-26: "within 45° of the edge"), by what is pushed; coasting, never.

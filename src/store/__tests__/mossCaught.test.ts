@@ -1210,6 +1210,30 @@ describe('corners and edges (walls and ceilings on)', () => {
     expect([caught(), up()]).toEqual([true, [0, 1, 0]])
   })
 
+  it('row 21: a lone floating block, two edges met with no frame between them (a slow frame): the second takes you over too, never a fall', () => {
+    // One block of Mossweave at 3,13,5, high over the rock floor; you hang under it, caught on its underside.
+    h.block = (x, y, z) => (y === 9 ? ROCK : x === 3 && y === 13 && z === 5 ? MOSS : 0)
+    h.at = [3, 12, 5]
+    h.down = { axis: 'y', dir: 1 }
+    h.cs.view = viewWithUp(h.cs.view as never, { axis: 'y', dir: -1 }) as never
+    mossCaughtFrame()
+    expect([caught(), h.down]).toEqual([true, { axis: 'y', dir: 1 }])
+    // Over its edge onto the side at +x...
+    const first = ask([4, 12, 5], false)
+    expect(typeof first).toBe('function')
+    h.at = [4, 13, 5]
+    ;(first as () => void)()
+    expect(h.down).toEqual({ axis: 'x', dir: -1 })
+    // ...and, before any frame has run, on up over the next edge onto its top.
+    const second = ask([4, 14, 5], false)
+    expect(typeof second).toBe('function')
+    h.at = [3, 14, 5]
+    ;(second as () => void)()
+    expect(h.down).toEqual({ axis: 'y', dir: -1 })
+    mossCaughtFrame()
+    expect(caught()).toBe(true)
+  })
+
   it('row 16: an edge walked at more than along it takes you over; mostly along it, or coasting, it holds you, on any face', () => {
     h.block = (x, y) => (y <= 9 && y >= 7 && x <= 3 ? MOSS : 0)
     mossCaughtFrame()

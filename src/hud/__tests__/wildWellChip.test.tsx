@@ -4,7 +4,7 @@
  * the options nor pick up wild wells"; the WELLS row's HOME and ORBIT):
  * - near one, the chip shows, counts it and warns while it pulls; its row is read only, with WATCH alone;
  * - WATCH keeps it on this device (nothing published), and the CODEX's WELLS section has its row: size, pull, since,
- *   drifted, distance, home, ROUTE, ORBIT (on and off again) and UNWATCH;
+ *   drifted, distance, home, VIEW WELL, ORBIT (on and off again) and UNWATCH;
  * - nothing edits a wild well: the placed wells' own changes refuse its id, and a change of placed wells keeps it pulling.
  */
 
@@ -40,6 +40,7 @@ vi.mock('../../lib/relay', () => ({
   relaySet: () => ['wss://relay.test'],
 }))
 
+import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { mount, textOf, type Host } from '../../test/elementRoot'
 import { AuroraChip } from '../AuroraChip'
@@ -162,7 +163,7 @@ describe('the room chip near a wild well', () => {
 describe('DETAILS beside a wild well: the codex row\'s details, watched or not', () => {
   const buttonsIn = (h: Host): Host[] => [h, ...h.children.flatMap((c) => (typeof c === 'string' ? [] : buttonsIn(c)))].filter((x) => x.type === 'button')
 
-  it('not watched: its core, size, pull, distance and home, ROUTE and ORBIT, with nothing to count from; DETAILS again closes it', async () => {
+  it('not watched: its core, size, pull, distance and home, VIEW WELL and ORBIT, with nothing to count from; DETAILS again closes it', async () => {
     beside()
     const m = await mount(createElement(AuroraChip))
     setStatusPanel('auroras', true); await settle()
@@ -176,7 +177,7 @@ describe('DETAILS beside a wild well: the codex row\'s details, watched or not',
     const words = textOf(open[0])
     for (const w of ['Wild well', 'Small', 'Pull', `${well.strength}X`, 'Since', 'Drifted', 'Distance', 'Home']) expect(words).toContain(w)
     expect(classed(m, 'codexwatch__value').map(textOf).slice(1, 3)).toEqual(['Not watched', 'Not watched'])
-    expect(buttonsIn(open[0]).map(textOf)).toEqual(['ROUTE', 'ORBIT'])
+    expect(buttonsIn(open[0]).map(textOf)).toEqual(['VIEW WELL', 'ORBIT'])
     expect(classed(m, 'codex-frame__pin')).toHaveLength(0)
     expect(m.buttons('DETAILS')[0].props['aria-expanded']).toBe(true)
     await m.press('DETAILS'); await settle()
@@ -197,13 +198,13 @@ describe('DETAILS beside a wild well: the codex row\'s details, watched or not',
     expect(values[1]).toBe('Block 930,000')
     expect(values[2]).toMatch(/gibson/)
     expect(classed(m, 'codex-frame__pin')).toHaveLength(1)
-    // One UNWATCH, the row's own: the details add only ROUTE and ORBIT.
+    // One UNWATCH, the row's own: the details add only VIEW WELL and ORBIT.
     expect(m.buttons('UNWATCH')).toHaveLength(1)
     const view = vi.spyOn(useCyberspace.getState(), 'viewAt').mockImplementation(() => {})
     try {
       await m.press('ORBIT'); await settle()
       expect(useWildOrbit.getState().shown?.well.id).toBe(well.id)
-      await m.press('ROUTE'); await settle()
+      await m.press('VIEW WELL'); await settle()
       expect(view.mock.calls[view.mock.calls.length - 1][0]).toEqual(wildCentreAt(well, NOW))
     } finally { view.mockRestore() }
     await m.press('UNWATCH'); await settle()
@@ -211,6 +212,41 @@ describe('DETAILS beside a wild well: the codex row\'s details, watched or not',
     expect(classed(m, 'codexwatch__value').map(textOf).slice(1, 3)).toEqual(['Not watched', 'Not watched'])
     expect(published.n).toBe(0)
     await m.unmount()
+  })
+})
+
+describe('a phone on its side: each well\'s "Pulling you" on the name line', () => {
+  it('a pair says which of its wells pulls: one triangle place each, in order, on the row', async () => {
+    let pair: WildWell | null = null
+    const n = BigInt(TIERS[0].n)
+    for (let i = 0; i < 80000 && !pair; i++) {
+      const w = wellOf(0, (300_000n + BigInt(i)) << n, 77n << n, (400_000n + BigInt(i % 7)) << n, 0)
+      if (w && w.pair) pair = w
+    }
+    if (!pair) throw new Error('no pair')
+    useCyberspace.setState({ cursor: wildCentreAt(pair, NOW), plane: pair.plane })
+    useWildWells.setState({ wells: [pair] })
+    checkWildHere()
+    useWellPull.setState({ warned: new Set([wildKey(pair, 1)]) })
+    const m = await mount(createElement(AuroraChip))
+    setStatusPanel('auroras', true); await settle()
+    const row = classed(m, 'welllist__row--wild')[0]
+    const places = classed(m, 'welllist__pull')
+    expect(row).toBeDefined()
+    expect(places).toHaveLength(2)
+    expect(places.map((p) => p.props['aria-label'] ?? null)).toEqual([null, 'Pulling you'])
+    await m.unmount()
+  })
+
+  it('there the stylesheet hides only the cores and the pull, never the triangles, and keeps the name whole', () => {
+    const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')
+    const at = css.indexOf('.auroralist:has(.welllist__row--wild) { --hudpanel-bottom')
+    expect(at).toBeGreaterThan(0)
+    const block = css.slice(css.lastIndexOf('@media (orientation: landscape) and (max-height: 520px)', at), css.indexOf('\n}\n', at))
+    expect(block).toMatch(/\.welllist__row--wild :is\(\.welllist__size, \.welllist__strength-shown\) \{ display: none; \}/)
+    expect(block).not.toMatch(/\.welllist__wells \{[^}]*display: none/)
+    expect(block).not.toMatch(/\.welllist__pull \{[^}]*display: none/)
+    expect(block).not.toMatch(/\.auroralist__name \{[^}]*(ellipsis|display: none)/)
   })
 })
 
@@ -231,7 +267,7 @@ describe('DETAILS on a phone on its side: a card beside the panel', () => {
       expect(inside(list, card[0])).toBe(false)
       expect(classed(m, 'codexwatch__hit')).toHaveLength(1)
       expect(textOf(card[0])).toContain('Distance')
-      expect(textOf(card[0])).toContain('ROUTE')
+      expect(textOf(card[0])).toContain('VIEW WELL')
       expect(textOf(card[0])).toContain('ORBIT')
       await m.press('DETAILS'); await settle()
       expect(classed(m, 'welllist__card')).toHaveLength(0)
@@ -383,7 +419,7 @@ describe('the guards: the switch, the identity, the view', () => {
 })
 
 describe('the CODEX\'s WELLS section', () => {
-  it('a row a watched well: size, pull, since, drifted, distance, home; ROUTE, ORBIT on and off, UNWATCH', async () => {
+  it('a row a watched well: size, pull, since, drifted, distance, home; VIEW WELL, ORBIT on and off, UNWATCH', async () => {
     beside()
     useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000 } } } })
     localStorage.setItem(WILD_WATCH_PREFIX + me(), JSON.stringify(useWildWatch.getState().record))
@@ -397,7 +433,7 @@ describe('the CODEX\'s WELLS section', () => {
     expect(values.length).toBe(5)
     for (const v of values) expect(v.length).toBeLessThanOrEqual(16)
     expect(values.join(' ')).not.toMatch(/\d{1,3}(,\d{3}){3,}/)
-    expect(m.buttons(/ROUTE|ORBIT|UNWATCH/).map(textOf)).toEqual(['ROUTE', 'ORBIT', 'UNWATCH'])
+    expect(m.buttons(/VIEW WELL|ORBIT|UNWATCH/).map(textOf)).toEqual(['VIEW WELL', 'ORBIT', 'UNWATCH'])
     const view = vi.spyOn(useCyberspace.getState(), 'viewAt').mockImplementation(() => {})
     try {
       await m.press('ORBIT'); await settle()
@@ -405,7 +441,7 @@ describe('the CODEX\'s WELLS section', () => {
       expect(useWildOrbit.getState().shown?.points.length).toBeGreaterThan(96 * 3 * 6)
       await m.press('ORBIT'); await settle()
       expect(useWildOrbit.getState().shown).toBeNull()
-      await m.press('ROUTE'); await settle()
+      await m.press('VIEW WELL'); await settle()
       expect(view).toHaveBeenCalled()
       const at = view.mock.calls[view.mock.calls.length - 1][0]
       expect(at).toEqual(wildCentreAt(well, NOW))

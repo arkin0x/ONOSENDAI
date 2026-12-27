@@ -6,22 +6,24 @@
  * - WATCHING: a row a watched well: its core (the cracked silver of a wild well, each its own way), its size, its pull,
  *   the block you began to watch it at, how far it has drifted since, how far it is from you now, how far its HOME is
  *   (where each cycle of its drift begins, and ends: lib/wildWells/watch.ts wildHomeOffset), and a sprite card's
- *   buttons: ROUTE (a VIEW on where it is now, the bag closing), ORBIT (its whole path drawn, HOME round to HOME:
+ *   buttons: VIEW WELL (a VIEW on where it is now, the bag closing), ORBIT (its whole path drawn, HOME round to HOME:
  *   store/wildOrbit.ts; again, it goes) and UNWATCH (owner, 2026-12-26). A wild well drifts, so it is followed by its id
  *   and the world clock, worked out again once a second while this shows.
  *
  * The same details open from the gravity chip's DETAILS beside a wild well (WellDetails), watched or not.
  *
- * A well in another plane than yours is not here: its distance says so and ROUTE stands off. Nothing else to do: a
+ * VIEW WELL and ORBIT from here leave a way back to the CODEX as it was (terrain/codexBack.ts).
+ *
+ * A well in another plane than yours is not here: its distance says so and VIEW WELL stands off. Nothing else to do: a
  * wild well is nobody's, and nothing changes one.
  */
 
 import { useEffect, useMemo, useState } from 'react'
-import { Binoculars, Orbit, Route } from 'lucide-react'
+import { Binoculars, Eye, Orbit } from 'lucide-react'
 import { heightWords } from '../lib/codex'
 import { cragSeed } from '../scene/wellCrags'
 import { driftBetween, driftWords, farWords, homeDistance, memberDistances, wildCentreAt, wildSizeWords, wildWellOfId, type WildMark } from '../lib/wildWells/watch'
-import { hideWildOrbit, showWildOrbit, useWildOrbit } from '../store/wildOrbit'
+import { hideWildOrbit, orbitLabel, showWildOrbit, useWildOrbit } from '../store/wildOrbit'
 import { routeScale } from '../lib/sprites/route'
 import type { WildWell } from '../lib/wildWells/wildWells'
 import { useCyberspace } from '../store/useCyberspace'
@@ -31,6 +33,7 @@ import { wildClock } from '../store/wildClock'
 import { sceneFov } from '../store/portraitFov'
 import { Chamfer } from '../hud/ui/Chamfer'
 import { sinceWords } from '../hud/spriteLook'
+import { codexList, codexPlace, keepCodexPlace } from './codexBack'
 
 /** How often the rows' distances are worked out again while the section shows, ms: the wells drift. */
 export const WELLS_TICK_MS = 1000
@@ -45,7 +48,7 @@ export function CodexWells(): JSX.Element {
   // Oldest watch first, as a list that only grows at its end.
   const rows = useMemo(() => (owner === me ? Object.entries(record.watched).sort((a, b) => a[1].at - b[1].at) : []), [owner, me, record])
   return (
-    <div className="codex__scroll codex__scroll--wells">
+    <div className="codex__scroll codex__scroll--wells" ref={codexList}>
       <section className="codex__group" aria-label="WATCHING">
         <h3 className="bagsection codex__head">
           <span className="bagsection__word">WATCHING</span>
@@ -62,11 +65,21 @@ export function CodexWells(): JSX.Element {
   )
 }
 
-/** ROUTE: a VIEW on where the well is now, its reach on the screen; the bag closes. */
+/** VIEW WELL: a VIEW on where the well is now, its reach on the screen; the bag closes, with a way back to the CODEX. */
 export function routeToWell(w: WildWell, now: number): void {
+  const place = codexPlace()
   if (useTerrain.getState().sheet) useTerrain.getState().setSheet(false)
   const aspect = typeof window === 'undefined' || !(window.innerHeight > 0) ? 1 : window.innerWidth / window.innerHeight
-  useCyberspace.getState().viewAt(wildCentreAt(w, now), w.plane, `${wildSizeWords(w)} wild well`.toUpperCase(), routeScale(w.reach, aspect, 0, sceneFov()))
+  const label = `${wildSizeWords(w)} wild well`.toUpperCase()
+  useCyberspace.getState().viewAt(wildCentreAt(w, now), w.plane, label, routeScale(w.reach, aspect, 0, sceneFov()))
+  keepCodexPlace(place, label)
+}
+
+/** ORBIT from a row: its path drawn and a VIEW on it, with a way back to the CODEX. */
+function orbitWell(w: WildWell): void {
+  const place = codexPlace()
+  showWildOrbit(w)
+  keepCodexPlace(place, orbitLabel(w))
 }
 
 function WellRow({ id, mark, now }: { id: string; mark: WildMark; now: number }): JSX.Element {
@@ -79,7 +92,7 @@ function WellRow({ id, mark, now }: { id: string; mark: WildMark; now: number })
 
 /**
  * A wild well's details, as its WELLS row shows them: its core, size, pull, the block you began to watch it at and how
- * far it has drifted since (with no mark: not watched), how far it is and its HOME, ROUTE and ORBIT, and UNWATCH where
+ * far it has drifted since (with no mark: not watched), how far it is and its HOME, VIEW WELL and ORBIT, and UNWATCH where
  * asked. The gravity chip's DETAILS shows the same, for a well watched or not (hud/AuroraChip.tsx).
  */
 export function WellDetails({ id, mark, now, unwatch = false, artPx }: { id: string; mark: WildMark | null; now: number; unwatch?: boolean; artPx?: number }): JSX.Element {
@@ -105,10 +118,10 @@ export function WellDetails({ id, mark, now, unwatch = false, artPx }: { id: str
           <span className="codexwatch__fact"><span className="codexwatch__label">Distance</span><span className="codexwatch__value">{away === null ? 'Another plane' : farWords(away)}</span></span>
           <span className="codexwatch__fact"><span className="codexwatch__label">Home</span><span className="codexwatch__value">{home === null ? 'Another plane' : farWords(home)}</span></span>
         </span>
-        {/* A sprite card's half-width buttons, in pairs: ROUTE and ORBIT, then UNWATCH. */}
+        {/* A sprite card's half-width buttons, in pairs: VIEW WELL (as a sprite card's VIEW SPRITE) and ORBIT, then UNWATCH. */}
         <span className="spritecard__acts codexwatch__acts">
-          <button type="button" className="spritecard__view spritecard__route chamfered" disabled={!there} onClick={() => { if (well) routeToWell(well, wildClock.now()) }}><Route size={13} strokeWidth={2.25} aria-hidden />ROUTE</button>
-          <button type="button" className={`spritecard__view spritecard__route chamfered${orbiting ? ' is-on' : ''}`} aria-pressed={orbiting} disabled={!there} onClick={() => { if (orbiting) hideWildOrbit(); else if (well) showWildOrbit(well) }}><Orbit size={13} strokeWidth={2.25} aria-hidden />ORBIT</button>
+          <button type="button" className="spritecard__view chamfered" disabled={!there} onClick={() => { if (well) routeToWell(well, wildClock.now()) }}><Eye size={13} strokeWidth={2.25} aria-hidden />VIEW WELL</button>
+          <button type="button" className={`spritecard__view spritecard__route chamfered${orbiting ? ' is-on' : ''}`} aria-pressed={orbiting} disabled={!there} onClick={() => { if (orbiting) hideWildOrbit(); else if (well) orbitWell(well) }}><Orbit size={13} strokeWidth={2.25} aria-hidden />ORBIT</button>
           {unwatch && <button type="button" className="spritecard__view spritecard__watch chamfered is-on" aria-pressed onClick={() => void setWildWatch(id, false)}><Binoculars size={13} strokeWidth={2.25} aria-hidden />UNWATCH</button>}
         </span>
       </span>

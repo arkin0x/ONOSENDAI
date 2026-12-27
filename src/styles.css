@@ -16940,6 +16940,8 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 /* A watched wild well's row (BagCodexWells.tsx): not a button itself, its ROUTE, ORBIT and UNWATCH are, a sprite card's. */
 .codexwatch__row--well .codexwatch__hit { cursor: default; align-items: flex-start; }
 .codexwatch__acts { margin: 8px 0 0; }
+/* VIEW WELL on one line in its half of the row, as ROUTE was: the words a little closer, never wrapped. */
+.codexwatch__acts .spritecard__view { white-space: nowrap; gap: 5px; padding: 0 6px; letter-spacing: 0.1em; }
 .codexwatch__acts .spritecard__route.is-on { --fill: rgba(0, 229, 255, 0.18); --border-c: var(--accent); }
 /* PIN: the bag's PLACE look, its icon before its word, one width whatever it says. */
 .codex__pin { min-width: 96px; }
@@ -21160,6 +21162,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .spritecard__view svg { color: var(--accent); }
 .spritecard__view:hover, .spritecard__view:focus-visible { --fill: rgba(0, 229, 255, 0.18); --border-c: var(--accent); outline: none; }
 .spritecard__view:disabled { opacity: 0.4; cursor: default; }
+/* CODEX, back to the CODEX from what one of its rows showed (hud/CodexBackButton.tsx): the row's own button, in the
+   instruments under the status row, where a view's bar stands; it opts back into the pointer, as the bars do. */
+.codexback { pointer-events: auto; align-self: flex-start; width: max-content; padding: 0 12px; }
 /* ROUTE under VIEW HOME and WATCH beside it, and under both what watching shows: how far it has travelled since, and
    the block it was following then. The readout keeps its place and its height whether or not the sprite is watched,
    so WATCH moves nothing. Watched, the button is lit in the sprite's own colour. */
@@ -21327,11 +21332,15 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 @media (orientation: landscape) and (max-height: 520px) {
   .auroralist:has(.welllist__row--wild) { --hudpanel-bottom: 206px; display: flex; flex-direction: column; overflow: hidden; }
   .auroralist:has(.welllist__row--wild) .presence__list { flex: 1 1 auto; min-height: 0; max-height: none; margin-top: 0; margin-bottom: 2px; padding-top: 3px; }
-  /* In the little room there is: the well's name in full on its line, DETAILS and WATCH under it; its cores and pull
-     are in its details. */
+  /* In the little room there is: the well's name in full on its line, with each of its wells' "Pulling you" triangle
+     after it (a pair's two, in order), and DETAILS and WATCH under it; its cores and pull are in its details. */
   .welllist__row--wild { min-height: 0; row-gap: 2px; }
-  .welllist__row--wild .auroralist__name { flex: 1 0 calc(100% - 28px); }
-  .welllist__row--wild .welllist__wells { display: none; }
+  .welllist__row--wild .auroralist__name { flex: 0 1 auto; }
+  .welllist__row--wild .welllist__wells { order: 1; flex: 1 0 0; flex-direction: row; gap: 4px; padding: 0; }
+  .welllist__row--wild .welllist__well { flex: none; min-height: 0; gap: 0; }
+  .welllist__row--wild .welllist__pull { margin-left: 0; }
+  .welllist__row--wild :is(.welllist__size, .welllist__strength-shown) { display: none; }
+  .welllist__row--wild .auroralist__acts { order: 2; flex: 1 0 100%; }
 }
 .welllist__card {
   position: absolute;
@@ -21344,7 +21353,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   max-height: calc(50dvh - 30px - max(12px, env(safe-area-inset-top, 0px)) - var(--statusrow-h, var(--row-h, 44px)) - 6px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 6px;
+  padding: 4px 6px;
   --fill: var(--hudplate-panel);
   --border-c: var(--hudplate-line);
 }

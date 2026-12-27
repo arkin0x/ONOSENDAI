@@ -89,7 +89,7 @@ afterEach(() => { resetSpriteWatchForTest(); closeSpriteCard() })
 
 describe('the CODEX has a SPRITES section', () => {
   it('its chip stands after GROUND, and shows WATCHING, the KINDS to find and every family', async () => {
-    expect(CODEX_SECTIONS.map((s) => s.word)).toEqual(['GROUND', 'SPRITES', 'STATS', 'LANDMARKS'])
+    expect(CODEX_SECTIONS.map((s) => s.word)).toEqual(['GROUND', 'SPRITES', 'WELLS', 'STATS', 'LANDMARKS'])
     const m = await mount(createElement(BagCodex))
     const chip = m.all().find((h) => h.type === 'button' && has(h, 'codex__section') && textOf(h) === 'SPRITES')!
     ;(chip.props.onClick as () => void)()

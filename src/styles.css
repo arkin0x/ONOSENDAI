@@ -16922,6 +16922,10 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .codexwatch__fact { display: contents; }
 .codexwatch__label { align-self: center; font-size: 8px; letter-spacing: 0.16em; text-transform: uppercase; color: #8fb4c4; }
 .codexwatch__value { min-width: 0; font-size: 11px; line-height: 15px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A watched wild well's row (BagCodexWells.tsx): not a button itself, its ROUTE, ORBIT and UNWATCH are, a sprite card's. */
+.codexwatch__row--well .codexwatch__hit { cursor: default; align-items: flex-start; }
+.codexwatch__acts { margin: 8px 0 0; }
+.codexwatch__acts .spritecard__route.is-on { --fill: rgba(0, 229, 255, 0.18); --border-c: var(--accent); }
 /* PIN: the bag's PLACE look, its icon before its word, one width whatever it says. */
 .codex__pin { min-width: 96px; }
 /* MINING in the CODEX: the menu's tiles as they were, scrolling under the chips. */
@@ -21339,6 +21343,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* Gravity wells in the room chip's list (AuroraChip.tsx WellRow; DECK-0010 §8.12). The chip holds still while nothing pulls. */
 .aurora-mark.is-still { animation: none; filter: none; opacity: 0.6; }
 .welllist__wells { flex: 1 0 100%; display: flex; flex-direction: column; gap: 4px; padding: 0 0 4px 28px; }
+/* A wild well's place for a face: the well's own mark, the size of a face (AuroraChip.tsx WildWellRow). */
+.welllist__wild-mark { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; color: rgba(255, 255, 255, 0.85); }
 .welllist__well { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 26px; }
 .welllist__size { flex: 1 1 auto; min-width: 0; font-size: 10.5px; letter-spacing: 0.08em; color: var(--fg); }
 .welllist__strength-shown { font-size: 10.5px; letter-spacing: 0.08em; color: var(--dim); font-variant-numeric: tabular-nums; }

@@ -3,9 +3,10 @@
  * brightening after a new block and back, how seen a well is with distance, and which lenses are bent.
  */
 import { describe, expect, it } from 'vitest'
-import { blockGlow, seenAt } from '../WildWells'
+import { blockGlow, cragIdOf, seenAt } from '../WildWells'
+import { cragsOf } from '../wellCrags'
 import { lensSlot, strongestLenses, type LensSlot } from '../wildLensRegistry'
-import { SIGHT } from '../../lib/wildWells/wildWells'
+import { SIGHT, type WildWell } from '../../lib/wildWells/wildWells'
 
 describe('a new block brightens the ring for a few seconds (owner, 2026-12-25: the look only)', () => {
   it('comes up softly, is whole at 0.6 s, and is gone by 4 s; nothing before the block', () => {
@@ -51,3 +52,16 @@ describe('the lenses bent', () => {
   })
 })
 
+
+describe('each wild core cracked its own way (scene/wellCrags.ts)', () => {
+  const of = (id: string): WildWell => ({ id }) as WildWell
+  it('a nearer copy is cracked as its original, a pair\'s two cores apart, two wells apart', () => {
+    const a = of('2:10,20,30:0')
+    expect(cragIdOf(a, 0)).toBe('2:10,20,30:0')
+    expect(cragIdOf(of('near:2:10,20,30:0@4,5,6'), 0)).toBe('2:10,20,30:0')
+    expect(cragIdOf(of('near:2:10,20,30:0@4,5,6'), 1)).toBe(cragIdOf(a, 1))
+    expect(cragIdOf(a, 1)).not.toBe(cragIdOf(a, 0))
+    expect(cragsOf(cragIdOf(a, 0), 32)[3]).not.toBe(cragsOf(cragIdOf(a, 1), 32)[3])
+    expect(cragsOf(cragIdOf(a, 0), 32)[3]).not.toBe(cragsOf(cragIdOf(of('2:11,20,30:0'), 0), 32)[3])
+  })
+})

@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  FAR_FROM, FAR_TO, FLOOR_MOST, FLOOR_PX, HALO_ALPHA, HALO_REACH, RING_STEP, STEP_MAX,
+  FAR_FROM, FAR_TO, FLOOR_MOST, FLOOR_PX, HALO_ALPHA, HALO_REACH, RINGS_MOST, RING_FAINT, RING_OUT, RING_SOFT, STEP_MAX,
   farRingAlpha, farRingWidth, farShare, farSign, farSignSwitch, floorPx, floorScale, grandeur, haloAlpha, haloReach, ringCount, sizeStep,
 } from '../farSize'
 import { CORE_STEPS, GIBSONS_PER_CORE, coreRadiusOf } from '../wellRules'
@@ -44,7 +44,16 @@ describe('a larger well reads as larger', () => {
       expect(farRingWidth(ALL[i])).toBeGreaterThan(farRingWidth(ALL[i - 1]))
       expect(floorPx(ALL[i])).toBeGreaterThan(floorPx(ALL[i - 1]))
     }
-    expect(ALL.map(ringCount)).toEqual([1, 1, 2, 2, 3, 3, 4, 4, 5])
+    expect(ALL.map(ringCount)).toEqual([1, 1, 1, 2, 2, 2, 3, 3, 3])
+  })
+  it('never a target: three rings at the most, the gaps growing outward, each ripple fainter and softer than the one inside it', () => {
+    for (const c of [...ALL, 1e9]) expect(ringCount(c)).toBeLessThanOrEqual(RINGS_MOST)
+    expect(RING_OUT).toHaveLength(RINGS_MOST)
+    for (let k = 1; k < RINGS_MOST; k++) {
+      expect(RING_FAINT[k]).toBeLessThan(RING_FAINT[k - 1] * 0.5)
+      expect(RING_SOFT[k]).toBeGreaterThan(RING_SOFT[k - 1] * 1.5)
+    }
+    expect(RING_OUT[2] - RING_OUT[1]).toBeGreaterThan((RING_OUT[1] - RING_OUT[0]) * 1.5)
   })
   it('the small stay modest: no halo on the smallest, and the giant\'s reaches much farther than its core', () => {
     for (const c of [1, 2, 4]) { expect(haloReach(c)).toBe(0); expect(haloAlpha(c)).toBe(0) }
@@ -107,7 +116,7 @@ describe('the sign, worked out once a well', () => {
       const s = farSign(c, 2.2, 2.68)
       expect(s.rings).toBe(ringCount(c))
       expect(s.half).toBeGreaterThanOrEqual(2.68)
-      expect(s.half).toBeGreaterThanOrEqual(2.2 + (s.rings - 1) * RING_STEP + s.ringWidth * 4 - 1e-9)
+      expect(s.half).toBeGreaterThanOrEqual(2.2 + RING_OUT[s.rings - 1] + s.ringWidth * RING_SOFT[s.rings - 1] * 4 - 1e-9)
       expect(s.half).toBeGreaterThanOrEqual(s.haloReach)
     }
     expect(farSign(256, 2.2, 2.68).half).toBe(HALO_REACH)

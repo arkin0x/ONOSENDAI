@@ -14,15 +14,15 @@
  * | from far off | the ring's own quad tells the well's size (lib/gravityWell/farSize.ts; owner, 2026-12-27): a larger well's ring is brighter and wider with fainter rings beyond it, and from 8 cores up a soft violet halo reaches many core radii out, fading to nothing with no edge. Within about a third of its range nothing of this shows |
  *
  * Both come in as the camera comes within about twice the well's radius, fade with the well's own 2 s ramp
- * (lib/gravityWell/wellField.ts), and never bloom (shardFaces.ts CRISP_LINE_BLEND for the core, NO_BLOOM_BLEND for the ring
- * and its halo, so whatever glows behind the halo keeps its glow).
+ * (lib/gravityWell/wellField.ts), and never bloom (shardFaces.ts CRISP_LINE_BLEND; from far off the ring's quad
+ * keeps the alpha under it, as NO_BLOOM_BLEND, so whatever glows behind the halo keeps its glow).
  *
  * Every frame reads the camera and writes a few numbers in place: nothing allocated in a frame.
  */
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { BackSide, Group, Matrix4, Mesh, PlaneGeometry, ShaderMaterial, Vector2, Vector3, Vector4, type PerspectiveCamera } from 'three'
+import { BackSide, OneFactor, ZeroFactor, Group, Matrix4, Mesh, PlaneGeometry, ShaderMaterial, Vector2, Vector3, Vector4, type PerspectiveCamera } from 'three'
 import { useThree } from '@react-three/fiber'
 import type { Position, ViewAxes } from '../lib/space'
 import { eyePoint } from './followCam'
@@ -33,8 +33,8 @@ import { useTutorial } from '../store/useTutorial'
 import { useGravityWells, wellPlaceChoice } from '../store/useGravityWells'
 import { wellField } from '../store/wellHold'
 import { coreRadiusOf, radiusOf, wellKey, type Well } from '../lib/gravityWell/wellRules'
-import { CRISP_LINE_BLEND, NO_BLOOM_BLEND } from './shardFaces'
-import { RING_STEP, farShare, farSign, floorScale, grandeur, type FarSign } from '../lib/gravityWell/farSize'
+import { CRISP_LINE_BLEND } from './shardFaces'
+import { RING_FAINT, RING_OUT, RING_SOFT, farShare, farSign, floorScale, grandeur, type FarSign } from '../lib/gravityWell/farSize'
 import { WellCurrent } from './WellCurrent'
 import { drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
 import { silverUniforms } from './silverEnv'
@@ -134,12 +134,12 @@ const v3 = (c: readonly number[]): string => `vec3(${c.map((x) => x.toFixed(3)).
 /**
  * The ring's quad, for placed and wild wells alike. The quad spans -1..1 and uHalf core radii each way. Near (uFar 0)
  * it is the one faint pale ring at RING_AT core radii, as ever. From far off (uFar up to 1; lib/gravityWell/farSize.ts)
- * the same quad carries the well's size: the ring brighter and wider (uGain, uWide), fainter rings beyond it (uRings
- * in all, RING_STEP apart), a soft violet halo out to uHalo.x core radii that fades to nothing with no edge (a little
- * noise in it, so the gradient never shows as bands), and where the core itself is too small to see a small warm or
- * cool heart (uHeart). uBlock brightens the ring alone after a new block (wild wells).
+ * the same quad carries the well's size: the ring brighter and wider (uGain, uWide), one or two ripples beyond it
+ * (uRings in all; each further out, fainter and softer: RING_OUT, RING_FAINT, RING_SOFT), a soft violet halo out to uHalo.x core radii that fades to nothing with no edge (a little
+ * noise in it, so the gradient never shows as bands), and where the core itself is too small to see a soft warm or
+ * cool glow at its heart (uHeart). uBlock brightens the ring alone after a new block (wild wells).
  *
- * A pixel pays for one ring (the nearest), one gradient and one exponential: no loop, no texture, and nothing where
+ * A pixel pays for three rings, one gradient and one more exponential: no loop, no texture, and nothing where
  * the far sign is off. No pow, no trigonometry, every division held off zero (BUILDER-RULES, black squares).
  */
 export const WELL_RING_FRAGMENT = `
@@ -155,17 +155,18 @@ uniform vec4 uHeart;
 varying vec2 vP;
 void main() {
   float r = length(vP) * uHalf;
-  float k = clamp(floor((r - ${RING_AT.toFixed(3)}) / ${RING_STEP.toFixed(3)} + 0.5), 0.0, max(uRings - 1.0, 0.0));
   float w = max(mix(${RING_WIDTH.toFixed(3)}, uWide, uFar), 1e-4);
-  float d = abs(r - (${RING_AT.toFixed(3)} + k * ${RING_STEP.toFixed(3)})) / w;
-  float echo = k < 0.5 ? 1.0 : uFar * mix(0.62, 0.22, (k - 1.0) / max(uRings - 2.0, 1.0));
-  float band = exp(-min(d * d * 2.5, 40.0)) * echo;
+  float d0 = (r - ${RING_AT.toFixed(3)}) / w;
+  float d1 = (r - ${(RING_AT + RING_OUT[1]).toFixed(3)}) / (w * ${RING_SOFT[1].toFixed(3)});
+  float d2 = (r - ${(RING_AT + RING_OUT[2]).toFixed(3)}) / (w * ${RING_SOFT[2].toFixed(3)});
+  float ripples = step(1.5, uRings) * ${RING_FAINT[1].toFixed(3)} * exp(-min(d1 * d1 * 2.5, 40.0)) + step(2.5, uRings) * ${RING_FAINT[2].toFixed(3)} * exp(-min(d2 * d2 * 2.5, 40.0));
+  float band = exp(-min(d0 * d0 * 2.5, 40.0)) + uFar * ripples;
   float inner = smoothstep(${(RING_AT * 0.55).toFixed(3)}, ${RING_AT.toFixed(3)}, r) * (1.0 - smoothstep(${RING_AT.toFixed(3)}, ${RING_HALF.toFixed(3)}, r)) * 0.1;
   float ringA = (band + inner) * mix(${RING_ALPHA.toFixed(3)}, uGain, uFar) * uFade * uBlock;
   float far = uFar * uFade * (1.0 + 0.12 * (uBlock - 1.0));
   float h = clamp(1.0 - r / max(uHalo.x, 1e-3), 0.0, 1.0);
   float haloA = h * (0.22 + 0.78 * h) * uHalo.y * far;
-  float heartA = exp(-min(r * r * 0.9, 40.0)) * uHeart.a * far;
+  float heartA = exp(-min(r * r * 0.28, 40.0)) * uHeart.a * far;
   float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
   haloA = max(haloA + n * (1.5 / 255.0) * step(0.0005, haloA), 0.0);
   float a = clamp(ringA + haloA + heartA, 0.0, 1.0);
@@ -186,10 +187,18 @@ export function ringUniforms(heart: readonly [number, number, number]): Record<s
  * The far sign for this frame, written into the ring's uniforms: `away` is how many core radii off the camera is,
  * `truePx` the core's radius on screen, pixels. Returns how many core radii (as drawn) the quad's half side must be:
  * RING_HALF near, where nothing is changed. A few numbers, nothing allocated.
+ *
+ * The blend goes with it (coordinator's ruling, 2026-12-27: close up exactly as it was): near, the ring is the crisp
+ * line it always was (CRISP_LINE_BLEND: never bloomed whatever lies under it); far off it keeps the alpha under it
+ * (NO_BLOOM_BLEND), so whatever glows behind the wide halo keeps its glow.
  */
-export function ringFar(u: Record<string, { value: unknown }>, sign: FarSign, core: number, away: number, truePx: number): number {
+export interface RingMaterial { uniforms: Record<string, { value: unknown }>; blendDstAlpha: number | null }
+export function ringFar(mat: RingMaterial, sign: FarSign, core: number, away: number, truePx: number): number {
+  const u = mat.uniforms
   const far = farShare(away)
   u.uFar.value = far
+  // Blend state alone, read at each draw: no program is made again.
+  mat.blendDstAlpha = far > 0 ? OneFactor : ZeroFactor
   if (far <= 0) { u.uHalf.value = RING_HALF; return RING_HALF }
   const grow = 1 + (floorScale(truePx, core) - 1) * far
   const px = Math.max(truePx * grow, 1e-3)
@@ -199,7 +208,7 @@ export function ringFar(u: Record<string, { value: unknown }>, sign: FarSign, co
   u.uWide.value = Math.max(sign.ringWidth, LINE_PX / px)
   ;(u.uHalo.value as Vector2).set(sign.haloReach, sign.haloAlpha)
   // The heart only where the core is drawn smaller than its sign: at its true size the core itself is there.
-  ;(u.uHeart.value as Vector4).w = (0.45 + 0.4 * grandeur(core)) * (1 - 1 / grow)
+  ;(u.uHeart.value as Vector4).w = (0.26 + 0.22 * grandeur(core)) * (1 - 1 / grow)
   return sign.half * grow
 }
 
@@ -233,8 +242,8 @@ function WellLook({ at, cores, axes, rampKey, ghost = false }: { at: Position; c
   const ringMat = useMemo(() => new ShaderMaterial({
     vertexShader: RING_VERTEX, fragmentShader: WELL_RING_FRAGMENT,
     uniforms: ringUniforms(HEART_COOL),
-    // Never bloomed, and whatever glows behind it keeps its glow (NO_BLOOM_BLEND): the halo lies over a wide stretch of the scene.
-    transparent: true, depthWrite: false, toneMapped: false, fog: false, ...NO_BLOOM_BLEND,
+    // Never bloomed (CRISP_LINE_BLEND tags it so); from far off ringFar lets what glows behind the halo keep its glow.
+    transparent: true, depthWrite: false, toneMapped: false, fog: false, ...CRISP_LINE_BLEND,
   }), [])
   const sign = useMemo(() => farSign(coreRadiusOf(cores), RING_AT, RING_HALF), [cores])
   useEffect(() => () => { coreMat.dispose(); ringMat.dispose(); insideMat.dispose() }, [coreMat, ringMat, insideMat])
@@ -318,7 +327,7 @@ function WellLook({ at, cores, axes, rampKey, ghost = false }: { at: Position; c
     // From far off the ring's quad carries the well's size; the ghost never does.
     const cam = state.camera as PerspectiveCamera
     const truePx = ((rc / Math.max(d, 1e-6)) / Math.tan((cam.fov * Math.PI) / 360)) * (state.size.height / 2)
-    r.scale.setScalar(rc * (ghost ? RING_HALF : ringFar(ringMat.uniforms, sign, coreRadiusOf(n), away, truePx)))
+    r.scale.setScalar(rc * (ghost ? RING_HALF : ringFar(ringMat, sign, coreRadiusOf(n), away, truePx)))
     r.quaternion.copy(state.camera.quaternion)
     ;(ringMat.uniforms.uFade as { value: number }).value = seen * outside
     if (r.visible !== outside > 0) r.visible = outside > 0

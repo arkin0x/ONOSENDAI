@@ -5,16 +5,17 @@
  *
  * | Scene | What |
  * |---|---|
- * | sky | wild wells of every size at several distances at once: a giant at mid distance, its halo over a good part of the view, a large one far, small ones near, mid and at sight range, a pair, a giant at sight range |
+ * | sky | wild wells of every size at several distances at once: a giant at mid distance right behind the reticle, its halo over a good part of the view, a large one far, small ones near, mid and at sight range, a pair, a giant at sight range |
  * | sight | every wild size (cores of 4 to 256 gibsons) at the edge of its plain sight, smallest at the bottom |
  * | placed | placed wells of 1, 2, 4, 8, 16 and 32 cores, each as far off as it is seen whole, smallest at the bottom |
+ * | close | a large wild well and a placed well of 8 cores close by: the two pictures are the same, nothing near is changed |
  *
  * The wild wells are real ones found by the app's own code, moved whole to where the picture needs them; the placed
  * ones are set straight into this page's own stores. The clock is held still. LOCAL: a fresh key, every socket
  * answered here, every other host blocked; nothing is signed for a relay or published.
  *
  * Usage: start the dev server, then
- *   node scripts/well-size-far-shots.mjs [http://127.0.0.1:5173/] [out dir] [412x915|915x412 ...]
+ *   node scripts/well-size-far-shots.mjs [http://127.0.0.1:5173/] [out dir] [412x915|915x412|1440x900 ...]
  */
 import { chromium } from 'playwright'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
@@ -22,14 +23,14 @@ import { mkdirSync } from 'node:fs'
 const [, , URL0 = 'http://127.0.0.1:5173/', OUT = 'well-size-far-shots', ...SIZES] = process.argv
 const URL = URL0 + (URL0.includes('?') ? '&' : '?') + 'wildwells=1'
 mkdirSync(OUT, { recursive: true })
-const SCENES = (process.env.ONLY ?? 'sky,sight,placed').split(',')
+const SCENES = (process.env.ONLY ?? 'sky,sight,placed,close').split(',')
 let failed = 0
 for (const S of SIZES.length ? SIZES : ['412x915', '915x412']) {
   const [w, h] = S.split('x').map(Number)
   const browser = await chromium.launch({ args: ['--no-sandbox', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
   let sent = 0
   try {
-    const ctx = await browser.newContext({ viewport: { width: w, height: h }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 })
+    const ctx = await browser.newContext({ viewport: { width: w, height: h }, isMobile: w < 1000, hasTouch: w < 1000, deviceScaleFactor: 1 })
     await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
     await ctx.routeWebSocket(/.*/, (ws) => { if (/^wss?:\/\/(localhost|127\.0\.0\.1)/.test(ws.url())) { ws.connectToServer(); return } ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') { sent++; ws.send(JSON.stringify(['OK', m[1].id, false, 'blocked: shots'])) } }) })
     const page = await ctx.newPage()
@@ -117,7 +118,7 @@ for (const S of SIZES.length ? SIZES : ['412x915', '915x412']) {
         }
         const S = ww.SIGHT
         if (scene === 'sky') {
-          addWild(256, 30 * 256, 0, 0.2)
+          addWild(256, 30 * 256, 0, 0.03)
           addWild(128, 0.9 * S[2], 0.55, 0.56)
           addWild(64, 0.5 * S[1], -0.5, 0.58)
           addWild(32, 0.9 * S[1], -0.62, 0.08)
@@ -128,6 +129,9 @@ for (const S of SIZES.length ? SIZES : ['412x915', '915x412']) {
         } else if (scene === 'sight') {
           const cores = [4, 8, 16, 32, 64, 128, 256]
           cores.forEach((c, i) => addWild(c, 0.9 * S[c <= 16 ? 0 : c <= 64 ? 1 : 2], i % 2 ? 0.42 : -0.42, -0.4 + i * 0.165))
+        } else if (scene === 'close') {
+          addWild(32, 8 * 32, 0.3, 0.12)
+          addPlaced(8, 9 * 8, -0.35, -0.05)
         } else if (scene === 'placed') {
           const cores = [1, 2, 4, 8, 16, 32]
           cores.forEach((c, i) => addPlaced(c, 48 * c, i % 2 ? 0.42 : -0.42, -0.4 + i * 0.19))

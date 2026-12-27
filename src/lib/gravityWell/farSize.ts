@@ -10,7 +10,7 @@
  *
  * | Part | Small | Giant |
  * |---|---|---|
- * | the ring | the one faint ring, a little plainer | brighter and wider, with fainter rings beyond it, one more every two doublings |
+ * | the ring | the one faint ring, a little plainer | brighter and wider, with one or two ripples beyond it, each further out, fainter and softer than the last, dying away |
  * | the halo | none to speak of | a soft violet gradient reaching many core radii out, fading to nothing with no edge |
  * | the least size | a few pixels | twice that: a larger well never shrinks to the same dot as a smaller one |
  *
@@ -31,11 +31,20 @@ export function sizeStep(core: number): number {
 /** The same as a share: 0 the smallest placed well, 1 the largest giant. */
 export const grandeur = (core: number): number => sizeStep(core) / STEP_MAX
 
-/** How many rings it shows from far off: the one every well has, and one more every two doublings (1 to 5). */
-export const ringCount = (core: number): number => 1 + Math.floor(sizeStep(core) / 2 + 1e-9)
+/**
+ * How many rings it shows from far off: the one every well has, and a ripple more every three doublings, never more
+ * than three in all (more, evenly set, read as a target; look review, 2026-12-27).
+ */
+export const RINGS_MOST = 3
+export const ringCount = (core: number): number => Math.min(RINGS_MOST, 1 + Math.floor(sizeStep(core) / 3 + 1e-9))
 
-/** Each further ring's distance beyond the one before, core radii. */
-export const RING_STEP = 0.8
+/**
+ * The ripples: how far beyond the first ring each is (core radii; the gaps grow outward), how strong beside the first
+ * ring, and how many times softer its line: each fainter and softer than the one inside it, dying out.
+ */
+export const RING_OUT: readonly number[] = [0, 1.1, 2.9]
+export const RING_FAINT: readonly number[] = [1, 0.34, 0.12]
+export const RING_SOFT: readonly number[] = [1, 2, 3.6]
 
 /** How strong the ring is from far off, at its brightest: from and to, by size (close, it is the scene's own faint RING_ALPHA). */
 export const FAR_RING_ALPHA: readonly [number, number] = [0.16, 0.6]
@@ -64,7 +73,7 @@ export function haloAlpha(core: number): number {
   const s = sizeStep(core)
   if (s <= HALO_FROM_STEP) return 0
   const t = (s - HALO_FROM_STEP) / (STEP_MAX - HALO_FROM_STEP)
-  return HALO_ALPHA * (0.25 + 0.75 * t)
+  return HALO_ALPHA * (0.4 + 0.6 * t)
 }
 
 /** The least radius a core's sign keeps on screen, pixels: from and to, by size. */
@@ -108,6 +117,6 @@ export function farSign(core: number, ringAt: number, least: number): FarSign {
   const rings = ringCount(core)
   const ringWidth = farRingWidth(core)
   const reach = haloReach(core)
-  const outer = ringAt + (rings - 1) * RING_STEP + ringWidth * 4
+  const outer = ringAt + RING_OUT[rings - 1] + ringWidth * RING_SOFT[rings - 1] * 4
   return { rings, ringAlpha: farRingAlpha(core), ringWidth, haloReach: reach, haloAlpha: haloAlpha(core), half: Math.max(least, outer, reach) }
 }

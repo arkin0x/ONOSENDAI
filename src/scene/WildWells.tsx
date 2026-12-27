@@ -31,7 +31,7 @@ import { silverUniforms } from './silverEnv'
 import { CORE_VERTEX, coreFragment, coreGeometry, surfaceAmount } from './wellCore'
 import { latticeOf } from './wellSurface'
 import { WELL_CRAGS, cragsOf } from './wellCrags'
-import { CRISP_LINE_BLEND, NO_BLOOM_BLEND } from './shardFaces'
+import { CRISP_LINE_BLEND } from './shardFaces'
 import { WellMirror, HEART_EMBER, INSIDE_FRAGMENT, INSIDE_FROM, INSIDE_TO, INSIDE_VERTEX, NEAR_FROM, NEAR_TO, RING_AT, RING_GEOMETRY, RING_HALF, RING_VERTEX, WELL_RING_FRAGMENT, ringFar, ringUniforms } from './GravityWells'
 import { farSign } from '../lib/gravityWell/farSize'
 import { keepOutOfViews } from './portalRegistry'
@@ -137,7 +137,7 @@ function WildLook({ well, member, axes }: { well: WildWell; member: 0 | 1; axes:
   const ringMat = useMemo(() => new ShaderMaterial({
     vertexShader: RING_VERTEX, fragmentShader: WELL_RING_FRAGMENT,
     uniforms: ringUniforms(HEART_EMBER),
-    transparent: true, depthWrite: false, toneMapped: false, fog: false, ...NO_BLOOM_BLEND,
+    transparent: true, depthWrite: false, toneMapped: false, fog: false, ...CRISP_LINE_BLEND,
   }), [])
   const sign = useMemo(() => farSign(rc, RING_AT, RING_HALF), [rc])
   const insideMat = useMemo(() => new ShaderMaterial({
@@ -239,7 +239,7 @@ function WildLook({ well, member, axes }: { well: WildWell; member: 0 | 1; axes:
     const away = dG / rc
     const outside = away >= NEAR_TO ? 1 : away <= NEAR_FROM ? 0 : (away - NEAR_FROM) / (NEAR_TO - NEAR_FROM)
     const glow = blockGlow((performance.now() - useWildWells.getState().blockAt) / 1000)
-    r.scale.setScalar(rcDraw * ringFar(ringMat.uniforms, sign, rc, away, px))
+    r.scale.setScalar(rcDraw * ringFar(ringMat, sign, rc, away, px))
     r.quaternion.copy(cam.quaternion)
     ringMat.uniforms.uFade.value = seen * outside
     ringMat.uniforms.uBlock.value = 1 + BLOCK_GAIN * glow

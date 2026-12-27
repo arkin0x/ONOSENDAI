@@ -36,12 +36,14 @@ import type { ActionEvent } from './events'
 import { RARE_TIERS } from './sfxFiles'
 import { KINDS, isMade } from './terrain/blocks'
 
-export type CodexSection = 'ground' | 'sprites' | 'stats' | 'landmarks'
+export type CodexSection = 'ground' | 'sprites' | 'wells' | 'stats' | 'landmarks'
 
 /** The sections, in the tab's order. */
 export const CODEX_SECTIONS: ReadonlyArray<{ id: CodexSection; word: string }> = [
   { id: 'ground', word: 'GROUND' },
   { id: 'sprites', word: 'SPRITES' },
+  // The wild gravity wells you WATCH (terrain/BagCodexWells.tsx; owner, 2026-12-26).
+  { id: 'wells', word: 'WELLS' },
   { id: 'stats', word: 'STATS' },
   { id: 'landmarks', word: 'LANDMARKS' },
 ]

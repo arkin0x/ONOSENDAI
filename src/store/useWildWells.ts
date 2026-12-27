@@ -23,6 +23,7 @@ import type { AppliedWell } from '../lib/gravityWell/wellField'
 import type { Position } from '../lib/space'
 import { useCyberspace } from './useCyberspace'
 import { useHyperspace } from './useHyperspace'
+import { useTutorial } from './useTutorial'
 import { wellField } from './wellHold'
 import { wildClock } from './wildClock'
 
@@ -127,7 +128,8 @@ export function nearestMember(w: WildWell, at: Position, t: number): number {
 
 /** Look round `at` in `plane` now: the store and the field. */
 export function lookAround(at: Position, plane: Plane): void {
-  const wells = withPlanted(wellsNear(at.x, at.y, at.z, plane), at, plane)
+  // The tutorial has none: a newcomer's first steps are never pulled by a well the tutorial does not draw.
+  const wells = useTutorial.getState().active ? [] : withPlanted(wellsNear(at.x, at.y, at.z, plane), at, plane)
   useWildWells.setState({ wells, at: { ...at }, plane })
   wellField.setWild(appliedOf(wells), performance.now())
   wellField.tick(wildClock.now())
@@ -159,6 +161,8 @@ export function startWildWells(): void {
   started = true
   check()
   unsubs.push(useCyberspace.subscribe((s, b) => { if (s.cursor !== b.cursor || s.position !== b.position || s.plane !== b.plane) check() }))
+  // The tutorial begun or over: looked up again at once, so its wells go or come back with it.
+  unsubs.push(useTutorial.subscribe((s, b) => { if (s.active !== b.active) { lastKey = ''; check() } }))
   unsubs.push(useHyperspace.subscribe((s, b) => {
     // A block landing: the tip going up from one already known (the first one learned is no new block).
     if (s.tipHeight !== null && b.tipHeight !== null && s.tipHeight > b.tipHeight) useWildWells.setState({ blockAt: performance.now() })

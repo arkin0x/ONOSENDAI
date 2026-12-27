@@ -215,19 +215,19 @@ describe('a bare hand compiles anything that fits its reach of 3 (owner, 2026-11
     expect(previewLine(p.state, 3, previewCause(p))).toBe('COMPILES')
   })
 
-  it('an isolated build 4 long, bare-handed: BREAKS · TOO BIG FOR A BARE HAND; with the Compiler it compiles', () => {
+  it('an isolated build 4 long, bare-handed: BREAKS · TOO BIG FOR THE HAMMER; with the Compiler it compiles', () => {
     const four: Read = (x, y, z) => (y === 1 && z === 0 && x >= 0 && x <= 3 ? GRIDSTONE : ground(x, y, z))
     for (const x of [0, 1, 3]) {
       const p = smashPreview(four, [x, 1, 0], true)!
       expect(p.state, `x ${x}`).toBe('breaks')
       expect(p.tooBig).toBe(true)
-      expect(previewLabel(p)).toBe(`BREAKS ${p.cells.length} · TOO BIG FOR A BARE HAND`)
+      expect(previewLabel(p)).toBe(`BREAKS ${p.cells.length} · TOO BIG FOR THE HAMMER`)
       expect(previewColor(p.state, previewCause(p))).toBe(PREVIEW_NEAR_MISS)
       const held = smashPreview(four, [x, 1, 0], false)!
       expect(held.state).toBe('compiles')
       expect(previewCause(held)).toBeNull()
     }
-    expect(TOO_BIG_LINE).toBe('Too big for bare hands: 3x3x3 at most. The Compiler takes 16x16x16.')
+    expect(TOO_BIG_LINE).toBe('Too big for the Hammer: 3x3x3 at most. The Compiler takes 16x16x16.')
   })
 
   it('a 4-long build touching the ground is not too big, only not a construction', () => {
@@ -238,7 +238,7 @@ describe('a bare hand compiles anything that fits its reach of 3 (owner, 2026-11
   it('too big with a placed Glowcore in it: the confirm says so', () => {
     const m = new Map<string, number>([[key([0, 1, 0]), GRIDSTONE], [key([1, 1, 0]), GLOWCORE], [key([2, 1, 0]), GRIDSTONE], [key([3, 1, 0]), GRIDSTONE]])
     const ask = smashAsk(reader(m, ground), [1, 1, 0], true, nat)!
-    expect(ask.words).toBe(`Won't compile: too big for bare hands, 3x3x3 at most. Breaks ${ask.count} blocks, including placed Glowcore.`)
+    expect(ask.words).toBe(`Won't compile: too big for the Hammer, 3x3x3 at most. Breaks ${ask.count} blocks, including placed Glowcore.`)
   })
 })
 

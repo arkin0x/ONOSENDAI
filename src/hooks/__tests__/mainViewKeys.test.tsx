@@ -75,6 +75,7 @@ import { terrainKeys } from '../../terrain/TerrainView'
 import { closeSavedChunks, useSavedChunksUi } from '../../terrain/savedChunksUi'
 import { useBlueprintTool } from '../../store/useBlueprintTool'
 import { useTerrain } from '../../store/useTerrain'
+import { HAMMER_ID, withHammer } from '../../lib/terrain/terrainDb'
 import { useBagOpen } from '../../terrain/bagOpen'
 import { postProof } from '../../lib/workers'
 import { setFlyStopper, useViewFly } from '../../lib/viewFly'
@@ -1565,8 +1566,10 @@ describe('TERRAIN\'s own keys in MAIN (terrainKeys): T and Escape never leave MA
       expect(up).not.toBe(home)
       later()
       expect(tap('KeyC'), 'C steps down, back home').toBe(home)
-      // F held: SMASH, as R was. Nothing under the cross in a test: its swing at nothing (lib/blueprint/smashRun.ts).
+      // F held: SMASH, as R was. Nothing under the cross in a test: its swing at nothing (lib/blueprint/smashRun.ts), with
+      // the Hammer in hand (owner, 2026-12-26: SMASH needs the Hammer or the Compiler).
       useSmashHold.setState({ since: null, target: null, swingAt: null })
+      { const inv = withHammer(useTerrain.getState().inventory); useTerrain.setState({ inventory: { ...inv, slot: inv.hotbar.indexOf(HAMMER_ID) } }) }
       later()
       press('KeyF')
       expect(useSmashHold.getState().swingAt, 'F swings').not.toBeNull()

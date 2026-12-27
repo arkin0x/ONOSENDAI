@@ -64,6 +64,13 @@ const w = vi.hoisted(() => {
   }
   return w
 })
+// Taking a placed block is the subject elsewhere (store/__tests__/hammerTake.test.ts): here every block is taken as
+// ground is, as before the Hammer (owner, 2026-12-26).
+// The Hammer falling out of the third block taken (scene/HammerPickup.tsx) and the stuck and loose blocks are drawn
+// elsewhere (store/__tests__/hammerTake.test.ts, scene/__tests__/hammerTumble.test.ts): not this test's subject.
+vi.mock('../HammerPickup', () => ({ HammerPickup: () => null }))
+vi.mock('../LooseFx', () => ({ LooseFx: () => null }))
+vi.mock('../../lib/hammer/hammerRules', async (orig) => ({ ...(await orig<typeof import('../../lib/hammer/hammerRules')>()), takeRule: () => 'take' }))
 vi.mock('../../lib/relay', () => ({ publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), relaySet: () => ['wss://relay.test'] }))
 
 import { generateSecretKey } from 'nostr-tools/pure'

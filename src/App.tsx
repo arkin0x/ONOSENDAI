@@ -26,6 +26,7 @@ import { StashModals } from './hud/StashModals'
 import { ThumbHost } from './scene/ThumbStage'
 import { PublicShardModal, SecretModal } from './hud/SecretModal'
 import { FocusBar } from './hud/FocusBar'
+import { CodexBackButton } from './hud/CodexBackButton'
 import { BuildBar } from './hud/BuildBar'
 import { ChipFold, useChipFoldPhase, useChipStops } from './hud/ChipFold'
 import { RoomChip } from './hud/RoomChip'
@@ -675,6 +676,8 @@ export default function App(): JSX.Element {
             return: <>
               <HyperspaceViewBar />
               <FocusBar />
+              {/* Back to the CODEX from what one of its rows showed (hud/CodexBackButton.tsx). */}
+              <CodexBackButton />
               {/* BUILD mode, where the free view's bar would be: it rides that view. */}
               <BuildBar />
               {/* Region mode's readout, under RETURN (hud/RegionChip.tsx):

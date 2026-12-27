@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest'
 import { T0_MS, TIERS, stateAt, wellOf, type WildWell } from '../wildWells'
 import {
-  DRIFT_GIBSONS_UNDER, NO_WILD_WATCH, driftBetween, driftWords, farWords, homeDistance, isWildId, memberDistances, orbitPoints, readWildWatch, wildCentreAt, wildCyclical, wildCycleS,
+  DISTANCE_NOT_KNOWN, DRIFT_GIBSONS_UNDER, NO_WILD_WATCH, driftBetween, driftWords, farWords, homeDistance, isWildId, memberDistances, orbitPoints, readWildWatch, wildCentreAt, wildCyclical, wildCycleS,
   wildHomeOffset, wildKeysOf, wildSizeWords, wildWellOfId, wildWellsHere, withWildWatch, withoutWildWatch, writeWildWatch,
 } from '../watch'
 
@@ -130,5 +130,12 @@ describe('distances in the WELLS row: short at any distance, never cut off', () 
     expect(driftWords(DRIFT_GIBSONS_UNDER - 1)).toBe('99,999 gibsons')
     expect(driftWords(DRIFT_GIBSONS_UNDER)).toBe(farWords(DRIFT_GIBSONS_UNDER))
     expect(driftWords(1e20)).toBe('0.0778 AU')
+  })
+  it('a distance that is not a number says it is not known, and never stops the row drawing', () => {
+    for (const bad of [NaN, Infinity, -Infinity]) {
+      expect(farWords(bad)).toBe(DISTANCE_NOT_KNOWN)
+      expect(driftWords(bad)).toBe(DISTANCE_NOT_KNOWN)
+    }
+    expect(DISTANCE_NOT_KNOWN).toBe('Not known')
   })
 })

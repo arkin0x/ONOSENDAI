@@ -8,7 +8,8 @@
  * shard, a shard of your own, a block, a crafted material) at rest, the View panel's LOOK ball on,, at a 412x915 phone upright, a 2000x1248 tablet and a
  * 915x412 phone on their sides, all touch. "before" puts back how the ball was drawn (its own picture over the hand) by
  * a style on the page, so the same build shows both. Each shot is checked: the button is still the one a finger finds
- * at the ball's middle, and the picture stands exactly in the button's box.
+ * at the ball's middle, the picture stands exactly in the button's box, and nothing else a finger takes or an eye
+ * reads (a button, a hotbar slot, the compass, the line by the cross) is under the ball's box.
  */
 import { chromium } from 'playwright'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -20,14 +21,13 @@ const TAG = process.argv[4] ?? 'after'
 mkdirSync(OUT, { recursive: true })
 const SK = Uint8Array.from(Buffer.from('7f3c1d0b9a8e6f5d4c3b2a1908f7e6d5c4b3a29180f7e6d5c4b3a29180f7e6d5', 'hex'))
 const PK = getPublicKey(SK); const NS = nip19.nsecEncode(SK)
-const SIZES = [
-  { name: '412x915', w: 412, h: 915 },
-  { name: '2000x1248', w: 2000, h: 1248 },
-  { name: '915x412', w: 915, h: 412 },
-].filter((s) => !process.env.ONLY || process.env.ONLY.split(',').includes(s.name))
+// SIZES=WxH,WxH... for others (phones on their sides of every height up to 520, where the ball stands beside the column).
+const SIZES = (process.env.SIZES ? process.env.SIZES.split(',') : ['412x915', '2000x1248', '915x412'])
+  .map((n) => { const [w, h] = n.split('x').map(Number); return { name: n, w, h } })
+  .filter((s) => !process.env.ONLY || process.env.ONLY.split(',').includes(s.name))
+const ITEMS = (process.env.ITEMS ? process.env.ITEMS.split(',') : ['compiler', 'hammer', 'charge', 'pod', 'flare', 'genesis', 'shard', 'block', 'material'])
 // How the ball was drawn before: its own picture, over everything with the button; no copy under the hand.
 const BEFORE = '.orbsquare.walklook.is-under > .benchorb--inside { visibility: visible !important; } .walklook--picture { display: none !important; }'
-const ITEMS = ['compiler', 'hammer', 'charge', 'pod', 'flare', 'genesis', 'shard', 'block', 'material']
 
 const lines = []
 let failed = 0
@@ -127,13 +127,20 @@ for (const size of SIZES) {
       if (!b) return { ball: false }
       const r = b.getBoundingClientRect(), q = p?.getBoundingClientRect()
       const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
-      return { ball: true, box: [r.left, r.top, r.width, r.height].map((x) => +x.toFixed(1)), finger: !!top && b.contains(top), picture: q ? [q.left, q.top, q.width, q.height].map((x) => +x.toFixed(1)) : null }
+      // Whatever else on the page takes a finger or is read, under the ball's box: it would draw over the ball's
+      // picture while the ball's button took its taps.
+      const seen = (e) => { const cs = getComputedStyle(e); if (cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity === 0) return false; const k = e.getBoundingClientRect(); return k.width > 0 && k.height > 0 }
+      const under = [...document.querySelectorAll('button, .terrain-slot, .compass-3d:not(.compass-3d--hidden), .terrain-hint > *, .hudline, .walkstick-home, .chatdock__chip')]
+        .filter((e) => !b.contains(e) && !e.contains(b) && seen(e))
+        .map((e) => { const k = e.getBoundingClientRect(); const x = Math.min(r.right, k.right) - Math.max(r.left, k.left), y = Math.min(r.bottom, k.bottom) - Math.max(r.top, k.top); return x > 0.5 && y > 0.5 ? `${(e.getAttribute('aria-label') || e.className.toString().split(' ')[0] || e.tagName).slice(0, 40)} ${x.toFixed(0)}x${y.toFixed(0)}` : null })
+        .filter(Boolean)
+      return { ball: true, box: [r.left, r.top, r.width, r.height].map((x) => +x.toFixed(1)), finger: !!top && b.contains(top), picture: q ? [q.left, q.top, q.width, q.height].map((x) => +x.toFixed(1)) : null, under }
     })
     await page.screenshot({ path: `${OUT}/${TAG}-${size.name}-${item}.png`, timeout: 180_000 })
     const same = check.picture && check.box && check.picture.every((x, i) => Math.abs(x - check.box[i]) < 0.6)
-    const ok = check.ball && check.finger && drawn && (TAG === 'before' || same)
+    const ok = check.ball && check.finger && drawn && (TAG === 'before' || (same && check.under.length === 0))
     if (!ok) failed++
-    const line = `${ok ? 'ok  ' : 'FAIL'} ${size.name} ${item}: LOOK ball ${check.ball ? `at ${check.box}` : 'not shown'}; a finger at its middle ${check.finger ? 'finds the ball' : 'finds something else'}; picture ${check.picture ? (same ? 'in the same box' : `at ${check.picture}`) : 'none'}; the hand ${drawn ? 'drawn' : 'NOT drawn'}`
+    const line = `${ok ? 'ok  ' : 'FAIL'} ${size.name} ${item}: LOOK ball ${check.ball ? `at ${check.box}` : 'not shown'}; a finger at its middle ${check.finger ? 'finds the ball' : 'finds something else'}; picture ${check.picture ? (same ? 'in the same box' : `at ${check.picture}`) : 'none'}; the hand ${drawn ? 'drawn' : 'NOT drawn'}; under the ball ${check.under?.length ? check.under.join(', ') : 'nothing'}`
     console.log(line); lines.push(line)
   }
   if (errors.length) { failed++; lines.push(`FAIL ${size.name}: page errors: ${[...new Set(errors)].join('; ')}`) }

@@ -76,7 +76,7 @@ import { MATERIALS_RELEASED, materialsSwitched } from '../lib/materials/released
 import { withMaterialKit } from '../lib/materials/materialGrant'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, chargesOf, chargesPlusOnBar, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withBuiltVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isHammer, isQuarry, withHammer, HAMMER_ID, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withChargesPlus, withCompiler, withoutCompiler, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall, writeBag, putInventory,
+  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, chargesOf, chargesPlusOnBar, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withBuiltVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, roundsHeld, spentRounds, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isHammer, isQuarry, withHammer, HAMMER_ID, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withChargesPlus, withCompiler, withoutCompiler, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall, writeBag, putInventory,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { foldStored, onChunkNote, readChunk, writeEdits, type CellEdit, type ChunkEdits, type EditsKept, type FoldAsk, type Owed, type PutRows, type StepRow } from '../lib/terrain/chunkStore'
@@ -372,6 +372,8 @@ export interface TerrainState {
   gainMissiles: (n: number) => void
   /** One missile spent at a launch (store/useSwarm.ts): a preview's test missile first. False with none left. */
   spendMissile: () => boolean
+  /** `n` gatling rounds spent (terrainDb.ts spentRounds): how many were. */
+  spendRounds: (n: number) => number
   /**
    * A swarm pod strike (lib/swarm/swarmRules.ts planStrike): the cells given emptied as edits in your own layer in one
    * batch, as a Quarry Charge's blast is, with no reach check (missiles only, RULED 12-14) but only in the chunks you
@@ -1385,6 +1387,17 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     // Twenty a second (owner, 2026-12-16): the count at once, its row written at most every INVENTORY_WRITE_MS.
     saveInventory(next, true)
     return true
+  },
+
+  spendRounds: (n) => {
+    const inv = get().inventory
+    const had = roundsHeld(inv)
+    if (had <= 0 || !(n > 0)) return 0
+    const next = spentRounds(inv, n)
+    if (next === inv) return 0
+    // Many a second while FIRE is held: the count at once, its row written at most every INVENTORY_WRITE_MS (as missiles).
+    saveInventory(next, true)
+    return had - roundsHeld(next)
   },
 
   testWall: (ahead = 24) => {

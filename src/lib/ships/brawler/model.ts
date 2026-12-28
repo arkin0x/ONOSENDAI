@@ -78,6 +78,8 @@ export function muzzleOf(place: LauncherPlace | null, side: 1 | -1): { at: Vecto
 /** One mesh, gathered from parts of the model. */
 class Gather implements Piece {
   pos: number[] = []; nor: number[] = []; col: number[] = []; fx: number[] = []; uv: number[] = []
+  /** Materials drawn matte black here (the seat's interior: SEAT_MATTE), by their palette index. */
+  matte: ((mat: number) => boolean) | null = null
   get triangles(): number { return this.pos.length / 9 }
   /** Every triangle of `part` that `keep` keeps, turned by `m`, mirrored across X when `mirror`. */
   add(part: BrawlerPart, keep: (mat: number, kind: number, flags: number) => boolean, light: boolean, m?: Matrix4, mirror = false): this {
@@ -99,11 +101,13 @@ class Gather implements Piece {
       if (!(l > 1e-12)) continue
       n.multiplyScalar(1 / l)
       const p = pal[mat]
+      const dull = !light && !!this.matte?.(mat)
+      const c = dull ? SEAT_MATTE.c : p.c, rough = dull ? SEAT_MATTE.rough : p.rough
       for (const j of order) {
         this.pos.push(v[j].x, v[j].y, v[j].z); this.nor.push(n.x, n.y, n.z)
-        this.col.push(p.c[0], p.c[1], p.c[2])
+        this.col.push(c[0], c[1], c[2])
         // A light: how much it glows and what it answers. Metal: how rough, no panels, its material as the seed.
-        if (light) this.fx.push(p.emit, p.rough, 0, kind); else this.fx.push(0, p.rough, 0, mat)
+        if (light) this.fx.push(p.emit, p.rough, 0, kind); else this.fx.push(0, rough, 0, mat)
         this.uv.push(v[j].x * 0.25, v[j].z, 4)
       }
     }
@@ -116,6 +120,14 @@ class Gather implements Piece {
     return g
   }
 }
+
+/**
+ * The seat's interior, matte black (owner, 2026-12-28: "create a matte black interior so the whole thing isn't
+ * reflective ... the reflective parts can be around the edge"): from the seat the broad plates (the polished hull and
+ * the pale armour) are a dull black; the frame and the bright edges keep their mirror, so the metal rims the view.
+ */
+export const SEAT_MATTE = { names: ['Hull: polished gunmetal', 'Armour: pale steel'], c: [0.028, 0.03, 0.034], rough: 0.95 } as const
+const seatMatte = (mat: number): boolean => (SEAT_MATTE.names as readonly string[]).includes(brawlerData()?.PALETTE[mat]?.name ?? '')
 
 const isGlass = (mat: number): boolean => brawlerData()?.PALETTE[mat]?.name === 'Canopy: smoked glass'
 
@@ -145,6 +157,7 @@ export function brawlerParts(view: BrawlerView, opts: { pod?: boolean; place?: L
   if (!hull || !launcher || !barrels || !sill) return { solid: empty(), glass: empty(), lights: empty(), launchers: empty(), launcherLights: empty(), barrels: empty() }
   const lite = view === 'lite', seat = view === 'seat'
   const solid = new Gather(), glass = new Gather(), lights = new Gather(), launchers = new Gather(), launcherLights = new Gather(), bar = new Gather()
+  if (seat) solid.matte = seatMatte
   const lit = (k: number): boolean => k !== LIGHT.SOLID
   // The hull: from the seat without the helm (you sit in its open canopy), with the sill in its place.
   const inHull = (_mat: number, _k: number, f: number): boolean => !(seat && f & HELM)

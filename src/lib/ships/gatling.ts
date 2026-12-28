@@ -1,0 +1,79 @@
+/**
+ * gatling.ts - the Brawler's gatling as plain numbers (owner, 2026-12-28, onosendai/ships/SHIP-CAPABILITIES.md §1:
+ * "it loosens blocks, an alternative to normal mining ... 100% of the blocks it breaks free, none destroyed"; "very
+ * tight, so loosening a whole chunk takes a lot of work"; "rounds per block: set by the chunk's hardness plus the K value
+ * of that block's gibson"). The firing itself is store/seatGun.ts; what it shows is scene/GatlingFx.tsx and the HUD.
+ *
+ * | Number | Value | Whose call |
+ * |---|---|---|
+ * | rounds to loosen a block | ceil((3 + hardness) x weight): hardness the terrain's own of the gibson's K (generate.ts hardness, abs(K - 8), 0 to 8), weight the block's (BLOCK_WEIGHT, 2 for common rock). A common block 6 to 10, the rare band far more | coordinator, 2026-12-28 |
+ * | range | 64 gibsons | coordinator, 2026-12-28 |
+ * | rounds a ship starts with | 9,999 | owner, 2026-12-28 |
+ * | rate | 20 rounds a second once the barrels are up to speed | coordinator, 2026-12-28 |
+ * | spread | 0.003 radians round the aim: under a quarter of a block at the range's end | coordinator, 2026-12-28 |
+ */
+
+import { B, hardness } from '../terrain/generate'
+
+/** How far a round reaches, gibsons (coordinator's call, 2026-12-28). */
+export const GATLING_RANGE = 64
+/** Rounds a second at full speed. */
+export const GATLING_RATE = 20
+/** The spread round the aim, radians: very tight. */
+export const GATLING_SPREAD = 0.003
+/** The hardness every block starts from, so even the softest takes a few rounds. */
+export const ROUNDS_BASE = 3
+
+/**
+ * How much a block holds together, by kind: common rock 2; the veins and Prismite 3; the made materials 3; Glowcore 6;
+ * and the rare band by how rare it is, Gibsonite 12 up to the Genesis shard 48.
+ */
+export const BLOCK_WEIGHT: Readonly<Record<number, number>> = {
+  [B.PRISMITE]: 3, 40: 3, 41: 3, 42: 6, [B.GIBSONITE]: 12,
+  [B.VOIDPEARL]: 16, [B.AURORIC]: 20, [B.CHRONITE]: 24, [B.SINGULARITY]: 32, [B.RELIC]: 40, [B.GENESIS]: 48,
+}
+const weightOf = (id: number): number => BLOCK_WEIGHT[id] ?? (id >= 64 && id <= 191 ? 3 : 2)
+
+/** Rounds it takes to loosen a block of kind `id` on a gibson of terrain K `k` (0 to 16). */
+export function roundsFor(id: number, k: number): number {
+  const h = Number.isFinite(k) ? Math.max(0, Math.min(8, hardness(Math.round(k)))) : 0
+  return Math.ceil((ROUNDS_BASE + h) * weightOf(id))
+}
+
+/**
+ * The direction of one round: the look `look` (a unit vector) turned by up to GATLING_SPREAD toward a point drawn by
+ * `rand` (0 to 1, twice), in the plane square to it. Written into `out`.
+ */
+export function spreadDir(look: readonly number[], rand: () => number, out: number[]): number[] {
+  const [lx, ly, lz] = look
+  // Two axes square to the look.
+  let ax = Math.abs(ly) < 0.9 ? 0 : 1, ay = Math.abs(ly) < 0.9 ? 1 : 0, az = 0
+  let rx = ly * az - lz * ay, ry = lz * ax - lx * az, rz = lx * ay - ly * ax
+  const rl = Math.hypot(rx, ry, rz) || 1
+  rx /= rl; ry /= rl; rz /= rl
+  ax = ry * lz - rz * ly; ay = rz * lx - rx * lz; az = rx * ly - ry * lx
+  const a = rand() * Math.PI * 2, r = Math.sqrt(rand()) * GATLING_SPREAD
+  const u = Math.cos(a) * r, v = Math.sin(a) * r
+  out[0] = lx + u * rx + v * ax; out[1] = ly + u * ry + v * ay; out[2] = lz + u * rz + v * az
+  const l = Math.hypot(out[0], out[1], out[2]) || 1
+  out[0] /= l; out[1] /= l; out[2] /= l
+  return out
+}
+
+/** Rounds taken so far by each block being shot at, by its cell: what loosens it once enough. */
+export class HitTally {
+  private readonly hits = new Map<string, { n: number; need: number }>()
+  /** One round into `key` needing `need` in all: whether this one loosens it (and then it is forgotten). */
+  hit(key: string, need: number): boolean {
+    const h = this.hits.get(key) ?? { n: 0, need }
+    h.n++
+    if (h.n >= h.need) { this.hits.delete(key); return true }
+    this.hits.set(key, h)
+    // Never more than a few hundred blocks remembered: the oldest go first.
+    if (this.hits.size > 512) { const first = this.hits.keys().next().value; if (first !== undefined) this.hits.delete(first) }
+    return false
+  }
+  /** How far a block is, 0 to 1, toward loosening. */
+  share(key: string): number { const h = this.hits.get(key); return h ? h.n / h.need : 0 }
+  clear(): void { this.hits.clear() }
+}

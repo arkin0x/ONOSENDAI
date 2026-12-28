@@ -24406,6 +24406,12 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .ship-throttle.is-burn .ship-throttle__handle { filter: drop-shadow(0 0 8px rgba(255, 154, 60, 0.9)) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.6)); }
 .ship-throttle.is-burn .ship-throttle__handle polygon { fill: rgba(255, 154, 60, 0.4); stroke: #ffb03c; }
 .ship-throttle.is-reverse .ship-throttle__handle polygon { fill: rgba(255, 255, 255, 0.16); stroke: #fff; }
+/* A throttle with an analog band (lib/ships/analogThrottle.ts; owner, 2026-12-28, the Brawler's: "a custom orange
+   throttle UI"): the same lever in orange, its foot a wedge that fills as the lever eases up and empties as it springs back. */
+.ship-throttle.is-analog.is-orange { --stick-rgb: 255, 138, 36; }
+.ship-throttle__wedge { fill: rgba(var(--stick-rgb), 0.08); stroke: rgba(var(--stick-rgb), 0.45); stroke-width: 1; stroke-linejoin: miter; }
+.ship-throttle__wedge.is-lit { fill: rgba(var(--stick-rgb), 0.62); stroke: rgb(var(--stick-rgb)); filter: drop-shadow(0 0 4px rgba(var(--stick-rgb), 0.8)); }
+.ship-throttle.is-analog .ship-throttle__notch.is-zero { stroke: rgba(var(--stick-rgb), 0.8); }
 .ship-throttle__word {
   position: absolute;
   left: 0;

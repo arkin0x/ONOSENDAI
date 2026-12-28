@@ -1,0 +1,137 @@
+/**
+ * seatGun.ts - the Brawler's gatling firing (owner, 2026-12-28; the numbers are lib/ships/gatling.ts): while FIRE is
+ * held from a seat whose WEAPON has it (store/useSeatWeapon.ts), the barrels spin up over two seconds, then rounds
+ * leave at GATLING_RATE along the aim (the flight line: scene/TerrainLayer.tsx keeps the eye and the look in such a
+ * seat), each within a very tight spread, as far as GATLING_RANGE. A block struck takes rounds; once it has taken enough
+ * (roundsFor: its gibson's hardness and its kind) it comes LOOSE whole, floating as a missile's or a Quarry Charge's
+ * loose block does (store/useSwarm.ts strikeCells: the same record, the same drop, carried when picked up). None is
+ * ever destroyed. A block someone else placed resists, as it does a missile (useTerrain.ts strikeResists).
+ *
+ * The loosened blocks are written together, a batch every STRIKE_COALESCE_MS as the missiles' are, and held back while
+ * WALK is FLUID_PAUSE_AT events ahead of the chain (store/walkAhead.ts), so the chain is never outrun.
+ *
+ * Every round spends one of the ship's rounds (useTerrain.ts spendRounds: a preview's test rounds first). With none
+ * left the barrels only turn.
+ */
+
+import { GATLING_RANGE, GATLING_RATE, HitTally, roundsFor, spreadDir } from '../lib/ships/gatling'
+import { gunFx, noteTracer, seatGun, turnGun } from '../lib/ships/seatWeapon'
+import { gunShot, gunWhine } from '../lib/ships/sound/gatlingSound'
+import { terrainCursor } from '../lib/terrain/terrainCursor'
+import { aimTest, raycast } from '../lib/terrain/raycast'
+import { kAt } from '../lib/terrain/generate'
+import { STRIKE_COALESCE_MS } from '../lib/swarm/swarmRules'
+import { FLUID_PAUSE_AT } from '../lib/fluidWalk'
+import { strikeGate, strikeResists, terrainSession, useTerrain, type TerrainSession } from './useTerrain'
+import { strikeCells } from './useSwarm'
+import { useSeatGun } from './useSeatWeapon'
+import { eventsAhead } from './walkAhead'
+
+/** How often the gun is looked at while held or still turning, ms. */
+const TICK_MS = 33
+/** Where the rounds leave from, from the eye: forward and down, cells (the barrels under the nose: brawler/model.ts). */
+const MUZZLE_AHEAD = 2.6, MUZZLE_DOWN = 1.35
+
+const tally = new HitTally()
+let owed = 0, last = 0
+let timer: ReturnType<typeof setInterval> | null = null
+let pending: Array<[number, number, number]> = []
+let pendingField: TerrainSession | null = null
+let flushAt = 0
+let rand = 0x9e3779b9
+const next = (): number => { rand ^= rand << 13; rand ^= rand >>> 17; rand ^= rand << 5; return ((rand >>> 0) % 100000) / 100000 }
+const dir = [0, 0, 0], from = [0, 0, 0], to = [0, 0, 0]
+
+/** The cell's absolute gibson, for its K. */
+function kOfCell(s: TerrainSession, c: readonly number[]): number {
+  const o = s.world.origin
+  return kAt(o.x + BigInt(c[0]), o.y + BigInt(c[1]), o.z + BigInt(c[2]), s.plane)
+}
+
+/** The aim as it stands: how far the block under it is, and whether it resists (for the reticle). */
+function aimNow(s: TerrainSession, eye: readonly number[], look: readonly number[]): void {
+  const hit = raycast([eye[0], eye[1], eye[2]], [look[0], look[1], look[2]], GATLING_RANGE, aimTest((i, j, k) => s.world.blockCs(i, j, k)))
+  gunFx.aim.distance = hit ? hit.distance : null
+  gunFx.aim.resists = !!hit && strikeResists(hit.cell, s)
+}
+
+/** One round, now, along the aim. Whether it struck a block. */
+function fireOne(s: TerrainSession, eye: readonly number[], look: readonly number[], now: number): boolean {
+  spreadDir(look, next, dir)
+  // Up, square to the look: the barrels sit below the eye.
+  const ux = -look[1] * look[0], uy = 1 - look[1] * look[1], uz = -look[1] * look[2]
+  const ul = Math.hypot(ux, uy, uz) || 1
+  for (let a = 0; a < 3; a++) from[a] = eye[a] + 0.5 + look[a] * MUZZLE_AHEAD - ([ux, uy, uz][a] / ul) * MUZZLE_DOWN
+  const read = (i: number, j: number, k: number): number => s.world.blockCs(i, j, k)
+  const hit = raycast([eye[0], eye[1], eye[2]], [dir[0], dir[1], dir[2]], GATLING_RANGE, aimTest(read))
+  const reach = hit ? hit.distance : GATLING_RANGE
+  for (let a = 0; a < 3; a++) to[a] = eye[a] + 0.5 + dir[a] * reach
+  noteTracer(from, to, !!hit, now)
+  gunShot()
+  if (!hit) return false
+  const c = hit.cell
+  // Out of the ring you publish from, in a chunk you cannot build in, or someone else's block: it takes nothing.
+  if (strikeGate(s)(c) || strikeResists(c, s)) return true
+  const id = s.world.blockCs(c[0], c[1], c[2])
+  if (tally.hit(`${c[0]},${c[1]},${c[2]}`, roundsFor(id, kOfCell(s, c)))) {
+    if (pendingField !== s) { pending = []; pendingField = s }
+    pending.push([c[0], c[1], c[2]])
+  }
+  return true
+}
+
+/** The blocks loosened since the last batch, written together; held back while the walk is too far ahead of the chain. */
+function flush(now: number, force = false): void {
+  if (!pending.length) return
+  if (!force && now < flushAt) return
+  const s = terrainSession
+  if (!s || s !== pendingField) { pending = []; pendingField = null; return }
+  if (eventsAhead() >= FLUID_PAUSE_AT) return
+  flushAt = now + STRIKE_COALESCE_MS
+  const cells = pending.map((at) => ({ at, loose: true }))
+  pending = []
+  strikeCells(s, cells)
+}
+
+/** One look at the gun: the barrels turned, rounds owed fired, the loosened written. Exported for tests. */
+export function gunTick(now: number = performance.now()): void {
+  const dt = last > 0 ? Math.min(0.25, Math.max(0, (now - last) / 1000)) : 0
+  last = now
+  turnGun(now)
+  const s = terrainSession, eye = terrainCursor.eye, look = terrainCursor.look
+  if (s && eye && look) aimNow(s, eye, look)
+  else gunFx.aim.distance = null
+  if (!seatGun.held || seatGun.speed < 1 || !s || !eye || !look) owed = 0
+  else {
+    owed += dt * GATLING_RATE
+    const n = Math.floor(owed)
+    owed -= n
+    const got = n > 0 ? useTerrain.getState().spendRounds(n) : 0
+    for (let i = 0; i < got; i++) fireOne(s, eye, look, now)
+  }
+  flush(now)
+  if (!seatGun.held && seatGun.speed <= 0 && !pending.length) stop()
+}
+
+function start(): void {
+  if (timer !== null) return
+  last = 0
+  timer = setInterval(() => gunTick(), TICK_MS)
+}
+function stop(): void {
+  if (timer !== null) { clearInterval(timer); timer = null }
+  owed = 0
+}
+
+// FIRE taken hold of: the whine climbs and the loop runs; let go, it winds down and the loop ends once the barrels stop.
+useSeatGun.subscribe((g, prev) => {
+  if ((g.since !== null) === (prev.since !== null)) return
+  gunWhine(g.since !== null, seatGun.speed)
+  if (g.since !== null) start()
+  else flush(performance.now(), true)
+})
+
+/** For tests: everything back to rest. */
+export function resetSeatGunForTest(): void {
+  stop(); tally.clear(); pending = []; pendingField = null; flushAt = 0; last = 0; owed = 0
+}

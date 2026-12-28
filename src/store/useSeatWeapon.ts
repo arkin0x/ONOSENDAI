@@ -2,8 +2,8 @@
  * useSeatWeapon.ts - what a ship's seat adds to the controls when its kind has a WEAPON (owner's rulings, 2026-12-28,
  * onosendai/ships/SHIP-CAPABILITIES.md; lib/ships/shipDef.ts ShipKind weapon, the Brawler's first). In its seat SMASH's
  * place holds WEAPON; a tap opens its holds beside it, as DEVELOP rises out of SURVEY:
- *   FIRE    the gatling: held, its barrels spin up over two seconds and keep turning while held. It loosens nothing yet,
- *           so it only turns (lib/ships/seatWeapon.ts turnGun).
+ *   FIRE    the gatling: held, its barrels spin up over two seconds, then it fires while held (store/seatGun.ts):
+ *           each block struck takes rounds and comes loose whole once it has taken enough.
  *   LAUNCH  your swarm pod's missiles, from the ship's own launchers (lib/ships/flight.ts ShipLook launchFrom).
  * Keys in the seat: R FIRE and F LAUNCH, held, with nothing opened first.
  *
@@ -15,7 +15,7 @@
 import { create } from 'zustand'
 import type { WeaponHold } from '../lib/ships/shipDef'
 import { seatGun, seatPod } from '../lib/ships/seatWeapon'
-import { missilesHeld, ownsPod, type Inventory } from '../lib/terrain/terrainDb'
+import { missilesHeld, ownsPod, roundsHeld, type Inventory } from '../lib/terrain/terrainDb'
 import { useShip } from './useShip'
 import { salvageTierNow, useTerrain } from './useTerrain'
 
@@ -68,12 +68,13 @@ export function podShown(inv: Inventory): { docked: boolean; missiles: number; s
 function showPod(inv: Inventory): void {
   const p = podShown(inv)
   seatPod.docked = p.docked; seatPod.missiles = p.missiles; seatPod.salvage = p.salvage
+  seatPod.rounds = seatHas('fire') ? roundsHeld(inv) : null
 }
 showPod(useTerrain.getState().inventory)
 useTerrain.subscribe((t, prev) => { if (t.inventory !== prev.inventory) showPod(t.inventory) })
 
 // Out of the seat (or into another ship), WEAPON closes and the gun lets go.
-useShip.subscribe((s, prev) => { if (s.seated !== prev.seated) { closeWeaponMenu(); releaseFire() } })
+useShip.subscribe((s, prev) => { if (s.seated !== prev.seated) { closeWeaponMenu(); releaseFire(); showPod(useTerrain.getState().inventory) } })
 
 /** For tests. */
 export function resetSeatWeaponForTest(): void {

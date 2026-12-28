@@ -93,6 +93,7 @@ import { QuarryFx } from './QuarryFx'
 import { LooseFx } from './LooseFx'
 import { HammerPickup } from './HammerPickup'
 import { SwarmFx } from './SwarmFx'
+import { GatlingFx } from './GatlingFx'
 import { SmashKick } from './SmashKick'
 import { LaunchKick } from './LaunchKick'
 import { SmashPreview } from './SmashPreview'
@@ -121,6 +122,7 @@ import { tvIsOn } from '../store/tvOn'
 import { lockSwallowedPress } from '../hooks/useMouseLock'
 import { ChunkOutlines } from './ChunkOutlines'
 import { shipDrive } from '../lib/ships/drive'
+import { useShip } from '../store/useShip'
 import { keepOutOfMirror } from './wellMirror'
 
 /** Chunks meshing at once. */
@@ -1174,13 +1176,30 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     const flying = shipDrive.seated
     if (lookingBackNow || flying) { terrainInput.action = null; terrainCursor.ahead = null }
     const on = !!s && st.active && s.plane === cs.plane && !lookingBackNow && !flying
+    // A seat with a WEAPON (store/useSeatWeapon.ts) aims along the flight line: the eye and the look are kept, so its
+    // LAUNCH and FIRE know where they point, while still nothing is outlined, ghosted, mined or placed from the seat.
+    const seatAims = !!s && flying && st.active && s.plane === cs.plane && !lookingBackNow && !!useShip.getState().seated?.weapon?.length
     f.visible = on
     // The eye and the look go too: nothing (crossToy, SMASH over a toy) is aimed by the last frame's ray.
-    if (!s || !on) { terrainCursor.hit = null; terrainCursor.air = null; terrainCursor.eye = null; terrainCursor.look = null; useAirPlace.getState().setGhost('off'); return }
+    if (!s || (!on && !seatAims)) { terrainCursor.hit = null; terrainCursor.air = null; terrainCursor.eye = null; terrainCursor.look = null; useAirPlace.getState().setGhost('off'); return }
     fieldMatrix(s, axes, drawnScale(), f.matrix)
     f.matrixWorldNeedsUpdate = true
     // The cross, the mouse or a tap, cast into the blocks: in the field's frame, where a cell d is centred on d + 0.5.
     inverse.copy(f.matrix).invert()
+    if (!on) {
+      terrainCursor.hit = null; terrainCursor.air = null
+      useAirPlace.getState().setGhost('off')
+      ndc.set(0, 0)
+      ray.setFromCamera(ndc, state.camera)
+      from.copy(ray.ray.origin).applyMatrix4(inverse)
+      toward.copy(ray.ray.origin).add(ray.ray.direction).applyMatrix4(inverse).sub(from)
+      eyeNow[0] = from.x - 0.5; eyeNow[1] = from.y - 0.5; eyeNow[2] = from.z - 0.5
+      terrainCursor.eye = eyeNow
+      const len = Math.hypot(toward.x, toward.y, toward.z) || 1
+      lookNow[0] = toward.x / len; lookNow[1] = toward.y / len; lookNow[2] = toward.z / len
+      terrainCursor.look = lookNow
+      return
+    }
     const aim = (p: { x: number; y: number } | null): RayHit | null => {
       ndc.set(p?.x ?? 0, p?.y ?? 0)
       ray.setFromCamera(ndc, state.camera)
@@ -1359,6 +1378,7 @@ export function TerrainLayer({ axes }: { axes: ViewAxes }): JSX.Element {
       <LooseFx axes={axes} />
       <HammerPickup axes={axes} />
       <SwarmFx axes={axes} />
+      <GatlingFx axes={axes} />
       <SmashKick />
       <LaunchKick />
       {/* What the blocks hide takes no tap, in every mode; in TERRAIN a tap on them mines (TapOccluder.tsx). */}

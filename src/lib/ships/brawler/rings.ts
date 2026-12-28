@@ -12,17 +12,21 @@
 import { BufferGeometry, DoubleSide, Float32BufferAttribute, Matrix4, Mesh, NoBlending, ShaderMaterial, type IUniform } from 'three'
 import { salvageRing } from '../../salvage/salvageModel'
 import { SOUND } from '../skiff/sound'
+import { SHARD_FACE_GLSL } from '../../../scene/shardLight'
 
-/** Each ring's place behind the launcher's mount, down its line (its own +Z), and its lean (degrees about X and Y), and which way it turns. */
+/**
+ * Each ring's place down the launcher's line (its own +Z; the mouth is at -0.55), and its lean (degrees about X and Y),
+ * and which way it turns. Round the mouth (owner, 2026-12-28: "they seem too large"), each a little behind the one before.
+ */
 const RINGS: ReadonlyArray<{ back: number; lean: readonly [number, number]; turn: 1 | -1 }> = [
-  { back: 0, lean: [0, 0], turn: 1 },
-  { back: 0.18, lean: [5, 3], turn: -1 },
-  { back: 0.36, lean: [-4, 5], turn: 1 },
+  { back: -0.46, lean: [0, 0], turn: 1 },
+  { back: -0.36, lean: [5, 3], turn: -1 },
+  { back: -0.26, lean: [-4, 5], turn: 1 },
 ]
-/** How far round each ring is, in the model's units. */
-export const RING_RADIUS = 0.68
-/** How fast the rings turn, radians a second, at rest and just after a launch. */
-export const RING_TURN = 0.9, RING_TURN_LAUNCH = 7
+/** How far round each ring is, in the model's units: snug round the launcher's mouth (it was 0.68). */
+export const RING_RADIUS = 0.46
+/** How fast the rings turn, radians a second, at rest and just after a launch: calm at the edge of sight (owner, 2026-12-28: "spin slower"). */
+export const RING_TURN = 0.4, RING_TURN_LAUNCH = 3
 
 const VERT = /* glsl */ `
 attribute vec3 color;
@@ -30,23 +34,31 @@ uniform mat4 uPlace;
 #ifdef RIG
 uniform mat4 uRig;
 #endif
-varying vec3 vC;
+varying vec3 vC; varying vec3 vV;
 void main() {
   vC = color;
 #ifdef RIG
-  gl_Position = projectionMatrix * (uRig * (uPlace * vec4(position, 1.0)));
+  vec4 v = uRig * (uPlace * vec4(position, 1.0));
 #else
-  gl_Position = projectionMatrix * modelViewMatrix * (uPlace * vec4(position, 1.0));
+  vec4 v = modelViewMatrix * (uPlace * vec4(position, 1.0));
 #endif
+  vV = v.xyz;
+  gl_Position = projectionMatrix * v;
 }`
 const FRAG = /* glsl */ `
 uniform float uGain;
-varying vec3 vC;
-${SOUND}
+varying vec3 vC; varying vec3 vV;
+${SOUND}${SHARD_FACE_GLSL}
 void main() {
+  // Lit as the Compiler's rings are (terrain/HeldCompiler.tsx: flat faces under ShardLights, scene/shardLight.tsx):
+  // each facet its own shade, so the ring glints as it turns. The face's normal from the surface itself, toward the eye.
+  vec3 n = cross(dFdx(vV), dFdy(vV));
+  float l2 = dot(n, n);
+  n = l2 > 1e-20 ? n * inversesqrt(l2) : vec3(0.0, 0.0, 1.0);
+  if (dot(n, vV) > 0.0) n = -n;
   // The rings' colours are written as the blocks' (sRGB); the scene's last pass encodes linear light.
   vec3 c = clamp(vC, vec3(0.0), vec3(1.0));
-  gl_FragColor = vec4(sound(c * c * 0.95 * uGain), 0.0);
+  gl_FragColor = vec4(sound(clamp(c * c * shardFace(n) * uGain, vec3(0.0), vec3(8.0))), 0.0);
 }`
 
 const deg = (d: number): number => (d * Math.PI) / 180
@@ -77,7 +89,7 @@ export function buildBrawlerRings(opts: { rig?: Matrix4 } = {}): BrawlerRings {
     const uniforms: Record<string, IUniform> = { uPlace: { value: new Matrix4() }, uGain: { value: 1 } }
     const defines: Record<string, string> = {}
     if (opts.rig) { defines.RIG = ''; uniforms.uRig = { value: opts.rig } }
-    const m = new Mesh(geos[t], new ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms, defines, side: DoubleSide, forceSinglePass: true, blending: NoBlending, transparent: !!opts.rig }))
+    const m = new Mesh(geos[t], new ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms, defines, extensions: { derivatives: true } as never, side: DoubleSide, forceSinglePass: true, blending: NoBlending, transparent: !!opts.rig }))
     m.frustumCulled = false
     m.visible = false
     m.name = `brawler-ring-${side ? 'left' : 'right'}-${t + 1}`

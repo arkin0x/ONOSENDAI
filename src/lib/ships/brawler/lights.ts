@@ -42,6 +42,8 @@ export interface BrawlerLightState {
   /** A missile just left the left (-1) or the right (1) launcher: the count of launches so far on that side. */
   firedLeft?: number
   firedRight?: number
+  /** The gatling's muzzle flash, 0 to 1: a round just left (seatWeapon.ts gunFx). */
+  gun?: number
 }
 
 /** The glow at which a light that answers something starts to bloom; from 1 up it blooms whole. */
@@ -73,7 +75,7 @@ void main() {
 const K = LIGHT
 const FRAG = /* glsl */ `
 uniform float uStep; uniform float uBurn; uniform float uStrafe; uniform float uBrake; uniform float uBeat; uniform float uSpeed;
-uniform float uPod; uniform float uSalvage; uniform float uFlareL; uniform float uFlareR; uniform float uWake; uniform float uSmooth; uniform float uTime;
+uniform float uPod; uniform float uSalvage; uniform float uFlareL; uniform float uFlareR; uniform float uWake; uniform float uSmooth; uniform float uTime; uniform float uGun;
 varying vec3 vC; varying float vEmit; varying float vKind; varying float vSide; varying float vFar; varying vec3 vN; varying float vZ;
 ${SOUND}${BLOOM_PART}
 bool is(float k) { return abs(vKind - k) < 0.5; }
@@ -102,7 +104,8 @@ void main() {
     float run = clamp(0.5 + 0.5 * sin(vZ * 9.0 + uTime * 2.4), 0.0, 1.0);
     level = mix(0.1, 0.55 + 0.35 * run, uPod) + 1.2 * max(uFlareL, uFlareR);
   }
-  else if (is(${K.FLASH.toFixed(1)}) || is(${K.GATHER.toFixed(1)})) { level = 0.14; }
+  else if (is(${K.FLASH.toFixed(1)})) { level = 0.14 + 2.6 * uGun; c = mix(c, vec3(1.0, 0.95, 0.7), uGun * 0.5); }
+  else if (is(${K.GATHER.toFixed(1)})) { level = 0.14; }
   // Woken from the core outwards; asleep, an ember.
   float woke = smoothstep(vFar - 0.12, vFar + 0.02, uWake * 1.14);
   float glow = vEmit * level * mix(0.16, 1.0, woke) * 0.6;
@@ -134,7 +137,7 @@ const share = (v: number | undefined): number => (Number.isFinite(v) ? Math.min(
 export function buildBrawlerLights(kit: Piece, opts: { rig?: Matrix4; direct?: boolean; probe?: SoundProbe } = {}): BrawlerLights {
   const uniforms: Record<string, IUniform> = {
     uStep: { value: 0 }, uBurn: { value: 0 }, uStrafe: { value: 0 }, uBrake: { value: 0 }, uBeat: { value: 0 }, uSpeed: { value: 0 },
-    uPod: { value: 0 }, uSalvage: { value: 0 }, uFlareL: { value: 0 }, uFlareR: { value: 0 }, uWake: { value: 0 }, uSmooth: { value: 0 }, uTime: { value: 0 },
+    uPod: { value: 0 }, uSalvage: { value: 0 }, uFlareL: { value: 0 }, uFlareR: { value: 0 }, uWake: { value: 0 }, uSmooth: { value: 0 }, uTime: { value: 0 }, uGun: { value: 0 },
     uCoreAt: { value: new Vector3(...BRAWLER_VENT) }, uReach: { value: BRAWLER_REACH + 4 },
   }
   const defines: Record<string, string> = {}
@@ -177,6 +180,7 @@ export function buildBrawlerLights(kit: Piece, opts: { rig?: Matrix4; direct?: b
       u.uSpeed.value = speed; u.uPod.value = pod; u.uSalvage.value = salvage; u.uWake.value = wake
       u.uBeat.value = state.on ? beat : 0.25 * beat; u.uTime.value = still ? 0 : clock
       u.uFlareL.value = still ? flareL * 0.5 : flareL; u.uFlareR.value = still ? flareR * 0.5 : flareR
+      u.uGun.value = share(state.gun) * (still ? 0.5 : 1)
     },
     dispose() { geometry.dispose(); material.dispose() },
   }

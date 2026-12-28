@@ -305,7 +305,12 @@ export function launchOne(now: number = performance.now()): boolean {
   const read = (i: number, j: number, k: number): number => s.world.blockCs(i, j, k)
   // The reticle's block along the look, as far as the drawn ring: with none, nothing launches and nothing is spent.
   const hit = raycast([eye[0], eye[1], eye[2]], [look[0], look[1], look[2]], LAUNCH_RANGE, aimTest(read))
-  if (!hit) return false
+  // From a seat whose WEAPON launches: out of the ship's own launchers, along the flight line (flight.ts ShipLook
+  // launchFrom). With nothing in range it still leaves, and bursts at the ring's end, striking nothing (owner,
+  // 2026-12-28: "the weapons dont work" when held over open space).
+  const seated = seatPodReady() ? useShip.getState().seated : null
+  const ship = seated ? shipLook(seated.id).launchFrom ?? null : null
+  if (!hit && !ship) return false
   const touring = tourBuildsNothing()
   if (!touring && !useTerrain.getState().spendMissile()) return false
   const st = useSwarm.getState()
@@ -315,12 +320,12 @@ export function launchOne(now: number = performance.now()): boolean {
   const frame = frameOf(look)
   for (let a = 0; a < 3; a++) eyeD[a] = eye[a] + 0.5
   // The aim: the reticle's face, then scattered round it in the plane square to the look.
-  const centre = faceCentre(hit.cell, hit.normal, rand, [0, 0, 0])
+  const centre: Vec3 = hit ? faceCentre(hit.cell, hit.normal, rand, [0, 0, 0]) : [eyeD[0] + look[0] * LAUNCH_RANGE, eyeD[1] + look[1] * LAUNCH_RANGE, eyeD[2] + look[2] * LAUNCH_RANGE]
   scatterOffset(rand, scatterNow(), frame.R, frame.V, off)
   const aim: Vec3 = [centre[0] + off[0], centre[1] + off[1], centre[2] + off[2]]
   const dir = [aim[0] - eyeD[0], aim[1] - eyeD[1], aim[2] - eyeD[2]]
   const along = Math.hypot(dir[0], dir[1], dir[2])
-  const struck = along > 1e-3 ? raycast([eye[0], eye[1], eye[2]], dir as Vec3, along + LAUNCH_RANGE, aimTest(read)) : hit
+  const struck = along > 1e-3 ? raycast([eye[0], eye[1], eye[2]], dir as Vec3, hit ? along + LAUNCH_RANGE : along, aimTest(read)) : hit
   let cell: [number, number, number] | null = null
   if (struck) {
     cell = [struck.cell[0], struck.cell[1], struck.cell[2]]
@@ -328,9 +333,6 @@ export function launchOne(now: number = performance.now()): boolean {
   } else { p3[0] = aim[0]; p3[1] = aim[1]; p3[2] = aim[2] }
   const from = side
   side = side === 1 ? -1 : 1
-  // From a seat whose WEAPON launches: out of the ship's own launchers, along the flight line (flight.ts ShipLook launchFrom).
-  const seated = seatPodReady() ? useShip.getState().seated : null
-  const ship = seated ? shipLook(seated.id).launchFrom ?? null : null
   if (ship) ship.at(eyeD, frame, from, index, p0)
   else launcherAt(eyeD, frame, from, p0)
   // A slot for it: never one whose missile is still flying (freeSlot).

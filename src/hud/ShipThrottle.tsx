@@ -18,8 +18,8 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { DETENT_PX, ThrottleDrag, type ThrottleAsk } from '../lib/ships/throttleDrag'
-import { allStop, holdBurn, holdReverse, pushSide, setThrottle, shipThumb, useShip } from '../store/useShip'
+import { AnalogDrag, BAND_DETENTS, DETENT_PX, ThrottleDrag, type AnalogAsk, type ThrottleAsk } from '../lib/ships/throttleDrag'
+import { allStop, holdBurn, holdReverse, letBandGo, pushSide, setEase, setThrottle, shipThumb, useShip } from '../store/useShip'
 import { noCallout } from '../hooks/useRepeatable'
 import { useCover } from '../hooks/useCover'
 
@@ -37,8 +37,10 @@ const FULL: LeverFit = { burnY: FULL_BURN_Y, topY: FULL_TOP_Y, foot: 40, gap: DE
 const SHORT: LeverFit = { burnY: 20, topY: 48, foot: 34, gap: 12 }
 const high = (n: number, f: LeverFit): number => f.topY + (n - 1) * f.gap + f.foot
 
-/** The lever's height for a kind with `n` steps (stationary included). */
-export const heightFor = (n: number): number => high(n, FULL)
+/** The lever's notches counted as a plain lever's: an analog band takes BAND_DETENTS detents where a plain lever's first step takes one. */
+const spanOf = (n: number, analog: boolean): number => (analog ? n + BAND_DETENTS - 1 : n)
+/** The lever's height for a kind with `n` steps (stationary included); `analog`, its band under the first step is BAND_DETENTS detents tall. */
+export const heightFor = (n: number, analog = false): number => high(spanOf(n, analog), FULL)
 
 /** Under this many px of window height (a phone on its side) the lever makes room for the chips over it. */
 export const SIDEWAYS_UNDER = 480
@@ -80,6 +82,7 @@ function roomUnderChips(el: HTMLElement): number {
 export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: boolean }): JSX.Element | null {
   const kind = useShip((s) => s.seated)
   const step = useShip((s) => s.step)
+  const ease = useShip((s) => s.ease)
   const burn = useShip((s) => s.burn)
   const reverse = useShip((s) => s.reverse)
   // An empty tank: no step is lit, in the gauge's red; the handle stays on the step asked for, which fuel picks up again.
@@ -99,20 +102,23 @@ export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: bo
     window.addEventListener('resize', look)
     return () => { clearInterval(t); window.removeEventListener('resize', look) }
   }, [on])
-  const drag = useRef<{ id: number; x: number; y: number; d: ThrottleDrag; last: ThrottleAsk } | null>(null)
+  const drag = useRef<{ id: number; x: number; y: number; d: ThrottleDrag | AnalogDrag; last: ThrottleAsk | AnalogAsk } | null>(null)
 
   const lift = (id: number | null): void => {
     const g = drag.current
     if (!g || (id !== null && g.id !== id)) return
     drag.current = null
     shipThumb.on = false
-    const stay = g.d.end(g.last)
+    const stay = g.d instanceof AnalogDrag ? g.d.end(g.last as AnalogAsk) : g.d.end(g.last)
     holdBurn(false)
     holdReverse(false)
     pushSide(0)
     setSide(0)
-    // Not seated any more (the ship was left mid drag): nothing to set.
-    if (useShip.getState().seated) setThrottle(stay)
+    // Not seated any more (the ship was left mid drag): nothing to set. Below an analog band's first step the lever
+    // springs back to 0 (lib/ships/analogThrottle.ts).
+    if (!useShip.getState().seated) return
+    if (g.d instanceof AnalogDrag && stay === 0) letBandGo()
+    else setThrottle(stay)
   }
 
   // A finger that lifts anywhere, a lost focus or a hidden page lets go, as the MOVE stick does.
@@ -135,9 +141,15 @@ export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: bo
   // With a mouse the throttle is the chip beside the hotbar (terrain/TerrainView.tsx ShipKeysChip).
   if (!kind || !finger) return null
   const n = kind.steps.length
-  const fit = leverFit(n, room)
-  const H = high(n, fit)
-  const stepY = (step: number): number => fit.topY + (n - 1 - step) * fit.gap
+  // An analog band (shipDef.ts ShipKind analog): the foot of the lever eases, in the kind's own colour, and the steps over it hold.
+  const analog = kind.analog ?? null
+  const span = spanOf(n, !!analog)
+  const fit = leverFit(span, room)
+  const H = high(span, fit)
+  /** y of a position in detents from the foot (an analog band's run 0 to BAND_DETENTS, then a detent a step). */
+  const atY = (at: number): number => fit.topY + (span - 1 - at) * fit.gap
+  const posOf = (st: number): number => (analog && st > 0 ? BAND_DETENTS + st - 1 : st)
+  const stepY = (st: number): number => atY(posOf(st))
   const BURN_Y = fit.burnY, TOP_Y = fit.topY
 
   const down = (e: ReactPointerEvent<HTMLDivElement>): void => {
@@ -145,23 +157,29 @@ export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: bo
     e.preventDefault(); e.stopPropagation()
     try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* the window hears the lift */ }
     shipThumb.on = true
-    const d = new ThrottleDrag(useShip.getState().step, n - 1, performance.now())
-    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, d, last: { step: useShip.getState().step, burn: false, reverse: false, side: 0 } }
+    const now = useShip.getState()
+    const d = analog ? new AnalogDrag(now.step, now.ease, n - 1) : new ThrottleDrag(now.step, n - 1, performance.now())
+    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, d, last: { step: now.step, ease: now.ease, burn: false, reverse: false, side: 0 } }
   }
   const move = (e: ReactPointerEvent<HTMLDivElement>): void => {
     const g = drag.current
     if (!g || g.id !== e.pointerId) return
-    const ask = g.d.move(e.clientX - g.x, e.clientY - g.y, performance.now())
+    const band = g.d instanceof AnalogDrag ? g.d.move(e.clientX - g.x, e.clientY - g.y) : null
+    const ask: ThrottleAsk = band ?? (g.d as ThrottleDrag).move(e.clientX - g.x, e.clientY - g.y, performance.now())
     g.last = ask
     if (ask.burn) { if (useShip.getState().step !== ask.step) setThrottle(ask.step); holdBurn(true) }
     else if (ask.reverse) holdReverse(true)
+    else if (band && band.step === 0) { holdReverse(false); setEase(band.ease) }
     else setThrottle(ask.step)
     pushSide(ask.side)
     setSide(ask.side)
   }
 
-  const y = burn ? BURN_Y : reverse ? stepY(0) + 16 : stepY(step)
-  const cls = `ship-throttle${terrain ? ' is-terrain' : ''}${burn ? ' is-burn' : ''}${reverse ? ' is-reverse' : ''}${empty ? ' is-empty' : ''}`
+  const y = burn ? BURN_Y : reverse ? stepY(0) + 16 : analog && step === 0 ? atY(ease * BAND_DETENTS) : stepY(step)
+  const cls = `ship-throttle${terrain ? ' is-terrain' : ''}${burn ? ' is-burn' : ''}${reverse ? ' is-reverse' : ''}${empty ? ' is-empty' : ''}${analog ? ` is-analog is-${analog.tone}` : ''}`
+  // The band: a wedge from a point at zero to the first step's width, filled to where the lever stands.
+  const bandTop = stepY(1), bandFoot = stepY(0), fillY = step > 0 || burn ? bandTop : atY(ease * BAND_DETENTS)
+  const wedge = (top: number): string => { const w = (yy: number): number => 3 + ((bandFoot - yy) / Math.max(1, bandFoot - bandTop)) * 11; return `${W / 2 - w(top)},${top} ${W / 2 + w(top)},${top} ${W / 2 + 3},${bandFoot} ${W / 2 - 3},${bandFoot}` }
   return (
     <div
       ref={hold} className={cls} style={{ height: H }} role="slider" aria-orientation="vertical" aria-label="Throttle"
@@ -177,6 +195,10 @@ export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: bo
           <path d={`M ${W / 2 - 13} ${BURN_Y + 11} L ${W / 2} ${BURN_Y + 1} L ${W / 2 + 13} ${BURN_Y + 11}`} />
         </g>
         <line className="ship-throttle__track" x1={W / 2} y1={TOP_Y - 12} x2={W / 2} y2={stepY(0) + 8} />
+        {analog && <g className="ship-throttle__band">
+          <polygon className="ship-throttle__wedge" points={wedge(bandTop)} />
+          {fillY < bandFoot - 0.5 && <polygon className="ship-throttle__wedge is-lit" points={wedge(fillY)} />}
+        </g>}
         {kind.steps.map((_, s) => {
           // A notch a step, wider the faster, lit up to the step you are on.
           const half = s === 0 ? 7 : 9 + s * 5

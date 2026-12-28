@@ -71,7 +71,7 @@ import { otherPadPress, pressDown, pressDownUnderGravity } from '../store/downGr
 import { mossLetGo } from '../store/mossCaught'
 import { holdEnd, holdReleaseAll, holdStart, setRunKey } from '../store/walkHold'
 import { addWalkInputCloser, setWalkMenuCovering, walkInputOpen, walkMenuCovering } from '../store/walkInput'
-import { allStop, gravityChoice, holdBurn, holdReverse, stepThrottle, useShip, shipParked } from '../store/useShip'
+import { allStop, gravityChoice, holdBurn, holdReverse, useShip, shipParked, throttleDown, throttleUp, throttleUpLet } from '../store/useShip'
 import { refuel, useFuelPlate } from '../store/shipFuel'
 import { canFly, stopFlyHere, useViewFly, type FlyDir } from '../lib/viewFly'
 import { useRegion } from '../store/useRegion'
@@ -224,9 +224,10 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
     if (up || down) {
       event.preventDefault()
       if (event.repeat || !walkInputOpen(true)) return true
-      if (up) stepThrottle(1)
+      // W on a kind with an analog band (lib/ships/analogThrottle.ts): a nudge up the band, easing on while held.
+      if (up) throttleUp()
       else if (useShip.getState().step === 0) holdReverse(true)
-      else stepThrottle(-1)
+      else throttleDown()
       return true
     }
     if (event.code === 'KeyX') { event.preventDefault(); if (!event.repeat) allStop(); return true }
@@ -284,6 +285,7 @@ export function walkKeyUp(code: string, shiftKey = false): void {
   if (useShip.getState().seated) {
     if (isShift(code)) holdBurn(false)
     if (code === 'KeyS' || code === 'ArrowDown') holdReverse(false)
+    if (code === 'KeyW' || code === 'ArrowUp') throttleUpLet()
   }
   holdEnd(`key:${code}`)
   if (isShift(code) || !shiftKey) setRunKey(false)

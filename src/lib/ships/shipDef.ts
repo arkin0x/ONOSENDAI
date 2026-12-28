@@ -61,7 +61,21 @@ export interface ShipKind {
    * gatling, LAUNCH your swarm pod from the ship's own launchers). Left out, the seat has no WEAPON.
    */
   weapon?: readonly WeaponHold[]
+  /**
+   * A throttle of its own below the first step (owner, 2026-12-28, the Brawler's): the lever eases smoothly from 0 up to
+   * steps[1] and springs back to 0 when let go; steps[1] and up are detents that hold. Left out, every step is a detent,
+   * as the Sailfin's and the Skiff's are.
+   */
+  analog?: AnalogThrottle
+  /** The gatling's rounds a new ship of this kind comes with (owner, 2026-12-28: "let's start with 9999 bullets"). */
+  rounds?: number
 }
+
+/**
+ * A ship's analog band (ShipKind analog): how long W held takes to lock the first step, ms; a tap's nudge up the band,
+ * 0 to 1; how long the lever takes to spring back to 0 once let go, ms; the colour its throttle is drawn in.
+ */
+export interface AnalogThrottle { lockMs: number; tap: number; springMs: number; tone: 'orange' }
 
 /** A hold under a seat's WEAPON (store/useSeatWeapon.ts). */
 export type WeaponHold = 'fire' | 'launch'
@@ -121,7 +135,7 @@ export const SAILFIN: ShipKind = {
 
 /**
  * The Brawler, the third ship (owner, 2026-12-28; onosendai/ships/ship3-design-2026-12-28/DESIGN.md): a heavy armoured
- * worker with a launcher of hex tubes high on each side, on a Singularity core. Heavy and steady: its steps 8, 12 and
+ * worker with a launcher of hex tubes high on each side, on a Singularity core. Heavy and steady: its steps 4, 8, 12 and
  * 16 are under the Sailfin's slowest, its afterburner 24; it takes about a second to reach its top step and longer to
  * stop, where the Sailfin snaps. Its side thrusters are the weakest, and its afterburner the slowest to come on.
  *
@@ -138,13 +152,16 @@ export const BRAWLER: ShipKind = {
   keyHex: '235617663dc7dd4d99a86a368b994bf1d7f72e7fbc64123fdf217f80eeb6c4ab',
   lookup: '7b1de3dd9d723347e011e3ddbdd59939a20c1e5794c399ab5dfa5243bc37be3e',
   unlock: [],
-  steps: [0, 8, 12, 16],
+  steps: [0, 4, 8, 12, 16],
   burn: 24,
   accel: 16,
   decel: 14,
   thrust: 7,
   burnEase: 0.9,
   weapon: ['fire', 'launch'],
+  // Its own throttle (owner, 2026-12-28): 0 to 4 eased like a stick and sprung back to 0; 8, 12 and 16 held; W held 2 s locks 4.
+  analog: { lockMs: 2000, tap: 0.3, springMs: 350, tone: 'orange' },
+  rounds: 9999,
 }
 
 /** Every kind of ship, in the order their blueprints are listed: the starter first. */

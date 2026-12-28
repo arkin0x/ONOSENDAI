@@ -21,6 +21,8 @@ export interface ShipFlight {
   speed: number
   /** How fast it is asked to go forward: the step's speed, or the top speed while the afterburner is held. */
   asked: number
+  /** A kind with an analog band (shipDef.ts ShipKind analog): the lever's share of the band at step 0, 0 to 1; else 0. */
+  ease?: number
   /** The afterburner's top speed. */
   top: number
   /** The afterburner, 0 off to 1 fully on, eased. */

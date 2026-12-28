@@ -205,6 +205,13 @@ export interface Inventory {
   /** Missiles held, once any were compiled: 10 a compile, 1 a launch, no cap. Shown on the pod's slot. Synced as `missile`. */
   missiles?: number
   /**
+   * A ship's gatling rounds (shipDef.ts ShipKind rounds; owner, 2026-12-28: "let's start with 9999 bullets"): a new ship
+   * of a kind with a gatling comes with its rounds, in the same step as the ship; one a shot. Synced as `gatling_round`.
+   */
+  rounds?: number
+  /** Rounds a preview build gave with its granted ships, spent before real ones: never synced, never read on production. */
+  testRounds?: number
+  /**
    * Auroras held (DECK-0010 §8.7, §8.8): one a compile, never spent by placing. A placed Aurora is out in a room's
    * sky and back in the bag when picked up, so its slot shows one fewer while it stands (store/useAuroras.ts
    * aurorasFree). Synced as `aurora`. On the bar as AURORA_ID: an older build reads that slot as 0.
@@ -340,6 +347,9 @@ export function withShip(inv: Inventory, kind: ShipKind, how: 'made' | 'granted'
   const now = had === 'made' ? 'made' : how
   if (had === now) return inv
   const ships = { ...(inv.ships ?? {}), [kind.id]: now }
+  // A ship made comes with its gatling's rounds, in the same step (synced with it); a granted one with test rounds.
+  if (kind.rounds && now === 'made' && had !== 'made' && inv.rounds === undefined) inv = { ...inv, rounds: kind.rounds }
+  if (kind.rounds && now === 'granted' && inv.testRounds === undefined) inv = { ...inv, testRounds: kind.rounds }
   // Made now, so no longer aside.
   if (now === 'made' && inv.shipsShut?.[kind.id]) {
     const { [kind.id]: _k, ...shut } = inv.shipsShut
@@ -429,8 +439,8 @@ export function withoutGrantedShips(inv: Inventory): Inventory {
   const ships = { ...(inv.ships ?? {}) }
   for (const k of granted) delete ships[k]
   const gone = new Set(granted.map((k) => shipKind(k)?.itemId ?? -1))
-  const { ships: _s, ...rest } = inv
-  void _s
+  const { ships: _s, testRounds: _r, ...rest } = inv
+  void _s; void _r
   return { ...rest, ...(Object.keys(ships).length ? { ships } : {}), hotbar: inv.hotbar.map((id) => (gone.has(id) ? 0 : id)) }
 }
 
@@ -516,6 +526,29 @@ export const ownsPod = (inv: Pick<Inventory, 'pod'>): boolean => inv.pod === 'ma
 /** Missiles an inventory holds for LAUNCH: its own, and test missiles on a preview build. */
 export function missilesHeld(inv: Pick<Inventory, 'missiles' | 'testMissiles'>): number {
   return Math.max(0, inv.missiles ?? 0) + (previewHost() ? Math.max(0, inv.testMissiles ?? 0) : 0)
+}
+
+/** Gatling rounds an inventory holds: its own, and a preview's test rounds there. */
+export function roundsHeld(inv: Pick<Inventory, 'rounds' | 'testRounds'>): number {
+  return Math.max(0, inv.rounds ?? 0) + (previewHost() ? Math.max(0, inv.testRounds ?? 0) : 0)
+}
+
+/** `n` rounds spent (as many as there are): test rounds first, then real ones. Unchanged with none. */
+export function spentRounds(inv: Inventory, n: number): Inventory {
+  let left = Math.max(0, Math.floor(n))
+  if (!left) return inv
+  let out = inv
+  const test = previewHost() ? Math.max(0, inv.testRounds ?? 0) : 0
+  if (test > 0) { const t = Math.min(test, left); out = { ...out, testRounds: test - t }; left -= t }
+  const real = Math.max(0, inv.rounds ?? 0)
+  if (left > 0 && real > 0) out = { ...out, rounds: real - Math.min(real, left) }
+  return out
+}
+
+/** The rounds, `n` of them (0 or more). */
+export function withRounds(inv: Inventory, n: number): Inventory {
+  const m = Math.max(0, Math.floor(n))
+  return inv.rounds === m ? inv : { ...inv, rounds: m }
 }
 
 /** One missile spent: a test missile first, then a real one. Unchanged with none. */
@@ -802,6 +835,8 @@ export function tidyInventory(v: unknown): Inventory {
   const pod = v.pod === 'made' || (v.pod === 'granted' && previewHost()) ? v.pod : null
   const missiles = Number.isInteger(v.missiles) && (v.missiles as number) >= 0 ? v.missiles as number : null
   const testMissiles = previewHost() && Number.isInteger(v.testMissiles) && (v.testMissiles as number) >= 0 ? v.testMissiles as number : null
+  const rounds = Number.isInteger(v.rounds) && (v.rounds as number) >= 0 ? v.rounds as number : null
+  const testRounds = previewHost() && Number.isInteger(v.testRounds) && (v.testRounds as number) >= 0 ? v.testRounds as number : null
   // A preview's test cores: kept on a preview build, no more than the cores counted; anywhere else taken out of the count.
   const givenCores = Number.isInteger(v.testCores) && (v.testCores as number) > 0 ? Math.min(v.testCores as number, counts[CORE_BLOCK] ?? 0) : 0
   const testCores = previewHost() && givenCores > 0 ? givenCores : null
@@ -834,6 +869,8 @@ export function tidyInventory(v: unknown): Inventory {
   if (pod) out.pod = pod
   if (missiles !== null) out.missiles = missiles
   if (testMissiles !== null) out.testMissiles = testMissiles
+  if (rounds !== null) out.rounds = rounds
+  if (testRounds !== null) out.testRounds = testRounds
   if (testCores !== null) out.testCores = testCores
   if (auroras !== null) out.auroras = auroras
   if (v.voidsiren === 'made') out.voidsiren = 'made'

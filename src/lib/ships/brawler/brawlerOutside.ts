@@ -19,7 +19,7 @@ import { brawlerMetal } from './brawlerCockpit'
 import { buildBrawlerFire } from './fire'
 import { buildBrawlerLights, type BrawlerLightState, type BrawlerLights } from './lights'
 import { buildBrawlerRings } from './rings'
-import { seatGun, seatPod, turnGun } from '../seatWeapon'
+import { gunFlash, seatGun, seatPod, turnGun } from '../seatWeapon'
 import { BRAWLER_EYE, brawlerLaunchers, brawlerParts, brawlerPieces, launcherMatrix } from './model'
 
 export type BrawlerFlight = FireState & BrawlerLightState
@@ -119,7 +119,7 @@ export function buildBrawlerOutside(opts: BrawlerOutsideOptions = {}): BrawlerOu
     mine.burn = shipFlight.burn
     mine.strafe = shipFlight.strafe
     mine.brake = shipFlight.top > 0 ? Math.min(1, Math.max(0, ((Math.abs(shipFlight.speed) - Math.abs(shipFlight.asked)) / shipFlight.top) * 4)) : 0
-    mine.pod = seatPod.docked; mine.salvage = seatPod.salvage; mine.firedLeft = seatPod.left; mine.firedRight = seatPod.right
+    mine.pod = seatPod.docked; mine.salvage = seatPod.salvage; mine.firedLeft = seatPod.left; mine.firedRight = seatPod.right; mine.gun = gunFlash(typeof performance !== 'undefined' ? performance.now() : 0)
     return mine
   }
   const flight = opts.flight ?? own

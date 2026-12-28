@@ -23,7 +23,9 @@ import { buildBrawlerHud } from './hud'
 import { buildBrawlerLights } from './lights'
 import { buildBrawlerRings } from './rings'
 import { brawlerSeat } from './launch'
-import { seatPod, turnGun } from '../seatWeapon'
+import { gunFlash, gunFx, seatGun, seatPod, turnGun } from '../seatWeapon'
+import { shipFlight } from '../flight'
+import type { BrowGun } from './hud'
 import { BRAWLER_CORE_LIGHT, BRAWLER_EYE, BRAWLER_VENT, SEAT_UPRIGHT, SEAT_WIDE, brawlerLaunchers, brawlerParts, brawlerPieces, launcherMatrix, type LauncherPlace } from './model'
 
 /** How far the eye looks down from level, radians. */
@@ -117,6 +119,7 @@ export function buildBrawlerCockpit(opts: BrawlerCockpitOptions = {}): Cockpit {
     target = way ? way.turn : null; above = way ? way.above : null
   }
 
+  const gunShown: BrowGun = { held: false, speed: 0, aim: null, resists: false, hitAt: -Infinity, firedAt: -Infinity }
   const values: HudValues = { seated: false, speed: 0, top: 1, steps: [], step: 0, burn: 0, heading: 0, target: null }
   const rungs: { from?: readonly number[]; steps: readonly number[] } = { steps: [] }
   const seenCam = { heading: 0, target: null as number | null, above: null as number | null }
@@ -145,7 +148,7 @@ export function buildBrawlerCockpit(opts: BrawlerCockpitOptions = {}): Cockpit {
       metal.uniforms.uBurn.value = 0
 
       const more = state as unknown as { strafe?: number; brake?: number }
-      const light = { on: state.seated, step: state.step, speed: speedShare(state), burn, strafe: more.strafe ?? 0, brake: more.brake ?? 0, pod: seatPod.docked, salvage: seatPod.salvage, firedLeft: seatPod.left, firedRight: seatPod.right }
+      const light = { on: state.seated, step: state.step, speed: speedShare(state), burn, strafe: more.strafe ?? 0, brake: more.brake ?? 0, pod: seatPod.docked, salvage: seatPod.salvage, firedLeft: seatPod.left, firedRight: seatPod.right, gun: gunFlash(typeof performance !== 'undefined' ? performance.now() : 0) }
       lights.update(light, step, still)
       launcherLights.update(light, step, still)
       rings.update(seatPod.docked ? seatPod.salvage : 0, seatPod.left + seatPod.right, step, still, state.seated ? 1 : 0.4)
@@ -154,7 +157,10 @@ export function buildBrawlerCockpit(opts: BrawlerCockpitOptions = {}): Cockpit {
         hud.move.copy(sway.motion)
         seenCam.heading = heading; seenCam.target = target; seenCam.above = above
         fillHudValues(values, state, burn, seenCam, rungs)
-        hud.update(values, step, still, strafe, seatPod)
+        const t = typeof performance !== 'undefined' ? performance.now() : 0
+        gunShown.held = seatGun.held; gunShown.speed = seatGun.speed; gunShown.aim = gunFx.aim.distance; gunShown.resists = gunFx.aim.resists
+        gunShown.hitAt = gunFx.aim.hitAt; gunShown.firedAt = gunFx.aim.firedAt
+        hud.update(values, step, still, strafe, seatPod, seatPod.rounds === null ? null : gunShown, shipFlight.ease ?? 0, t)
       }
     },
     stats() {

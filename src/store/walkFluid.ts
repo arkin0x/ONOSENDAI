@@ -40,6 +40,7 @@ import { UP_HOLD } from '../lib/gravityWell/wellRules'
 import { GRIP_STATIC, wellDoubleJump, wellJump, wellScratch, wellStandOn, wellStep, wishAcross, type WellStepEnv, type WishInput } from '../lib/gravityWell/wellWalk'
 import { wellField, wellHold, wellView, wellWalker } from './wellHold'
 import { noPull, tellPull, useWellPull } from './wellPull'
+import { hearCore } from './wellSounds'
 import { clearFluidPause, fluidNudge, fluidOn, fluidPauseCheck, useFluidWalk } from './fluidSwitch'
 import { heldLevel, heldNow, runHeld } from './walkHold'
 import { stickShipShare } from '../lib/walkStick'
@@ -1568,6 +1569,8 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
   subIo[SUB_NOW] = now
   subIo[SUB_K] = k
   bodyFromWalk(k)
+  // Its speed coming in, for how hard a landing on a core sounds (store/wellSounds.ts).
+  const speed = Math.sqrt(b.v[0] * b.v[0] + b.v[1] * b.v[1] + b.v[2] * b.v[2])
   carryOn(dt)
   for (subIo[SUB_LEFT] = dt; subIo[SUB_LEFT] > 1e-9 && fluidOn() && wellHold.active; subIo[SUB_LEFT] -= SUB_DT) {
     subIo[SUB_DT_I] = Math.min(SUB_DT, subIo[SUB_LEFT])
@@ -1584,6 +1587,7 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
   wellView.up.set(b.up)
   wellView.turned = true
   tellPull(dt)
+  hearCore(b.onCore, b.onCore && b.core >= 0 && wellField.isMoving(b.core), speed, now)
 }
 
 // ---------------------------------------------------------------------------

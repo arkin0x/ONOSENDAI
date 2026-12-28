@@ -1,22 +1,221 @@
 /**
- * gatlingSound.ts - the Brawler's gatling heard (owner, 2026-12-28: "excellent sound design"; store/seatGun.ts plays
- * it): the barrels' whine climbing over the two second spin-up and held while they turn, wound down when let go; and
- * each round a short hard crack over a low thump, a little different every time. Synthesised, no files. Every gate the
- * other sound effects pass (lib/sfx.ts sfxAllowed) applies; a failure is silent.
+ * gatlingSound.ts - the Brawler's gatling heard (store/seatGun.ts plays it). Since the owner's "sound demo A is good"
+ * (2026-12-28) it is recordings (lib/sfxFiles.ts GUN_FILES, public/audio/brawler; made from a real GAU-8 and a Phalanx,
+ * public/audio/brawler/CREDITS.md):
+ *
+ *   FIRE held   the spin-up (2 s, GUN_SPINUP_MS), crossfaded over GUN_XFADE_S into the fire loop, which runs
+ *               seamlessly while it is held and is never started again during one hold;
+ *   let go      the loop fades over GUN_LETGO_S as the spin-down comes in and the thunder tail starts, the tail as loud
+ *               as the burst was long (none under TAIL_FROM_S of fire, full from TAIL_FULL_S); let go during the
+ *               spin-up, the spin-down only, as loud as the barrels had come up, and no tail;
+ *   a hit       a round on a block: one of three hits, a little detuned, at most one every GUN_HIT_GAP_MS, quieter
+ *               further away.
+ *
+ * Every sound goes through one gate on the app's one audio context, into the shared smash output: closed under MUTE
+ * ALL, with Sound effects off, under TV or while the page is hidden (lib/sfx.ts sfxAllowed), asked again while anything
+ * sounds and when the page is shown or hidden. Until the files have come, the synthesised gun the files replace plays
+ * in their place (a whine and a crack each round). The ship's engine voice is its own and is not touched. A failure is
+ * silent.
  */
 
 import { audioContext } from '../../audioContext'
 import { wakeAudio } from '../../audioWake'
 import { sfxAllowed } from '../../sfx'
 import { smashOut } from '../../blueprint/smashSound'
+import { GUN_FILES, preloadSfxFiles, sfxBuffer } from '../../sfxFiles'
+import { GATLING_RANGE } from '../gatling'
 import { GUN_SPINDOWN_MS, GUN_SPINUP_MS } from '../seatWeapon'
+
+/** The fire loop's file holds the 3 s loop twice: it loops from here to GUN_LOOP_END, s, away from the file's ends. */
+export const GUN_LOOP_START = 1.5
+export const GUN_LOOP_END = 4.5
+/** Where the loop is started from: the loop's own first sample, which the spin-up was made to lead into. */
+export const GUN_LOOP_AT = 3
+/** The spin-up into the loop: an equal-power crossfade this long, s, ending as the first round leaves. */
+export const GUN_XFADE_S = 0.05
+/** Let go: how fast the loop and the spin-up fade, and the spin-down comes in, s. */
+export const GUN_LETGO_S = 0.04
+/** The least time between two hits heard, ms: at this rate of fire they are a texture. */
+export const GUN_HIT_GAP_MS = 80
+/** Fire shorter than this gets no tail, s; from TAIL_FULL_S the full tail. */
+export const TAIL_FROM_S = 0.3
+export const TAIL_FULL_S = 1
+/** Levels into the smash output (the loop is mastered loud, RMS about -10 dBFS; the hits peak at -6 dBFS). */
+export const GUN_LEVEL = 0.6
+export const GUN_HIT_LEVEL = 0.5
+
+/** How loud the tail is after `fired` seconds of fire, 0 to 1. */
+export const tailShare = (fired: number): number => Math.max(0, Math.min(1, (fired - TAIL_FROM_S) / (TAIL_FULL_S - TAIL_FROM_S)))
 
 function ctx(): AudioContext | null {
   if (!sfxAllowed()) return null
   try { const ac = audioContext(); if (!ac) return null; wakeAudio(ac); return ac.state === 'running' ? ac : null } catch { return null }
 }
 
-let whine: { gain: GainNode; oscs: OscillatorNode[] } | null = null
+/** Fetch the gun's files, while a sound may be heard: when you sit in a seat with FIRE, and on each press. */
+export function preloadGunSounds(): void {
+  if (sfxAllowed()) preloadSfxFiles(Date.now(), 'brawler')
+}
+
+/** A recording playing: its source, its own level (`level`: the crossfade) and its let-go fade (`fade`). */
+interface Voice { src: AudioBufferSourceNode; level: GainNode; fade: GainNode }
+
+interface Hold { ac: AudioContext; up: Voice | null; loop: Voice; firesAt: number }
+
+/** The one gate every recorded gun sound goes through, per context. */
+let gate: { ac: AudioContext; gain: GainNode } | null = null
+let hold: Hold | null = null
+/** The spin-down playing (a new press fades it). */
+let down: Voice | null = null
+/** Until when (the context's clock) a recorded sound may still be heard: the gate is watched until then. */
+let liveUntil = 0
+let watch: ReturnType<typeof setInterval> | null = null
+let lastHit = -Infinity
+let listening = false
+
+function gateOf(ac: AudioContext): GainNode {
+  if (gate && gate.ac === ac) return gate.gain
+  const g = ac.createGain()
+  g.gain.setValueAtTime(1, ac.currentTime)
+  g.connect(smashOut(ac))
+  gate = { ac, gain: g }
+  return g
+}
+
+/** Open or close the gate to the app's switches now; stop watching once nothing sounds. */
+function regate(): void {
+  const g = gate
+  if (!g) return
+  try { g.gain.gain.setTargetAtTime(sfxAllowed() ? 1 : 0, g.ac.currentTime, 0.015) } catch { /* gone */ }
+  if (!hold && g.ac.currentTime > liveUntil && watch !== null) { clearInterval(watch); watch = null }
+}
+
+function watchGate(until: number): void {
+  liveUntil = Math.max(liveUntil, until)
+  if (!listening && typeof document !== 'undefined') { listening = true; document.addEventListener('visibilitychange', regate) }
+  if (watch === null) watch = setInterval(regate, 200)
+}
+
+/** Start `buf` at `t` (from `offset`) at `level` through the gate; `loop` loops GUN_LOOP_START to GUN_LOOP_END. */
+function voice(ac: AudioContext, buf: AudioBuffer, t: number, level: number, offset = 0, rate = 1, loop = false): Voice {
+  const src = ac.createBufferSource()
+  src.buffer = buf
+  if (loop) { src.loop = true; src.loopStart = GUN_LOOP_START; src.loopEnd = GUN_LOOP_END }
+  if (rate !== 1) src.playbackRate.setValueAtTime(rate, t)
+  // Set now, before anything scheduled at `t` (a crossfade's curve may not share its start with another event).
+  const now = ac.currentTime
+  const lv = ac.createGain(); lv.gain.setValueAtTime(level, now)
+  const fade = ac.createGain(); fade.gain.setValueAtTime(1, now)
+  src.connect(lv); lv.connect(fade); fade.connect(gateOf(ac))
+  src.start(t, offset)
+  return { src, level: lv, fade }
+}
+
+/** Fade a voice out from `t` over `len` and stop it. */
+function fadeOut(v: Voice | null, t: number, len = GUN_LETGO_S): void {
+  if (!v) return
+  try {
+    v.fade.gain.cancelScheduledValues(t); v.fade.gain.setValueAtTime(v.fade.gain.value, t); v.fade.gain.linearRampToValueAtTime(0, t + len)
+    v.src.stop(t + len + 0.01)
+  } catch { /* gone */ }
+}
+
+/** An equal-power half curve up to `peak`: rising (sin) or falling (cos). */
+function xfade(rising: boolean, peak: number): Float32Array {
+  const n = 32, c = new Float32Array(n)
+  for (let i = 0; i < n; i++) { const a = (i / (n - 1)) * Math.PI / 2; c[i] = peak * (rising ? Math.sin(a) : Math.cos(a)) }
+  return c
+}
+
+/** The barrels taken hold of (`on`), from `speed` (0 to 1, where they are now), or let go at `speed`. */
+export function gunHold(on: boolean, speed = 0): void {
+  const s = Math.max(0, Math.min(1, speed))
+  if (on) {
+    if (hold || synth) return
+    preloadGunSounds()
+    const ac = ctx()
+    if (!ac) return
+    const upBuf = sfxBuffer('gun-spin-up'), loopBuf = sfxBuffer('gun-fire-loop')
+    if (!upBuf || !loopBuf) { synthWhine(ac, s); return }
+    try {
+      const t = ac.currentTime
+      fadeOut(down, t); down = null
+      // The first round leaves when the barrels are up to speed (lib/ships/seatWeapon.ts turnGun): the loop is in by then.
+      const left = (1 - s) * GUN_SPINUP_MS / 1000
+      const into = Math.max(t, t + left - GUN_XFADE_S)
+      let up: Voice | null = null
+      const loop = voice(ac, loopBuf, into, 0, GUN_LOOP_AT, 1, true)
+      if (left > GUN_XFADE_S) {
+        up = voice(ac, upBuf, t, GUN_LEVEL, s * GUN_SPINUP_MS / 1000)
+        try {
+          up.level.gain.setValueCurveAtTime(xfade(false, GUN_LEVEL), into, GUN_XFADE_S)
+          loop.level.gain.setValueCurveAtTime(xfade(true, GUN_LEVEL), into, GUN_XFADE_S)
+        } catch {
+          up.level.gain.setValueAtTime(GUN_LEVEL, into); up.level.gain.linearRampToValueAtTime(0, into + GUN_XFADE_S)
+          loop.level.gain.setValueAtTime(0, into); loop.level.gain.linearRampToValueAtTime(GUN_LEVEL, into + GUN_XFADE_S)
+        }
+      } else loop.level.gain.linearRampToValueAtTime(GUN_LEVEL, t + GUN_LETGO_S)
+      hold = { ac, up, loop, firesAt: t + left }
+      watchGate(Infinity)
+      regate()
+    } catch { hold = null }
+    return
+  }
+  if (synth) { stopSynth(GUN_SPINDOWN_MS / 1000); return }
+  const h = hold
+  hold = null
+  if (!h) return
+  try {
+    const ac = h.ac, t = ac.currentTime
+    fadeOut(h.up, t)
+    fadeOut(h.loop, t)
+    const fired = t - h.firesAt
+    const downBuf = sfxBuffer('gun-spin-down'), tailBuf = sfxBuffer('gun-tail')
+    // Let go before the loop came in: the barrels only wind down, from as far as they had come.
+    const level = fired >= -GUN_XFADE_S ? GUN_LEVEL : GUN_LEVEL * s
+    let end = t
+    if (downBuf && sfxAllowed()) {
+      down = voice(ac, downBuf, t, level)
+      down.fade.gain.setValueAtTime(0, t); down.fade.gain.linearRampToValueAtTime(1, t + GUN_LETGO_S)
+      end = Math.max(end, t + downBuf.duration)
+    }
+    const share = tailShare(fired)
+    if (tailBuf && share > 0 && sfxAllowed()) {
+      voice(ac, tailBuf, t, GUN_LEVEL * share)
+      end = Math.max(end, t + tailBuf.duration)
+    }
+    liveUntil = end
+    watchGate(end)
+  } catch { /* silent */ }
+}
+
+/** A round on a block `distance` cells away: one of the hits, at most one every GUN_HIT_GAP_MS. Whether one sounded. */
+export function gunHit(distance: number, now: number = performance.now(), random: () => number = Math.random): boolean {
+  if (now - lastHit < GUN_HIT_GAP_MS) return false
+  const ac = ctx()
+  if (!ac) return false
+  const have = GUN_FILES.hit.map((n) => sfxBuffer(n)).filter((b): b is AudioBuffer => !!b)
+  if (!have.length) { preloadGunSounds(); return false }
+  try {
+    const buf = have[Math.min(have.length - 1, Math.floor(random() * have.length))]
+    // Up to a semitone either way.
+    const rate = Math.pow(2, (random() * 2 - 1) / 12)
+    const near = Math.max(0.25, 1 - Math.max(0, distance) / GATLING_RANGE)
+    voice(ac, buf, ac.currentTime, GUN_HIT_LEVEL * near, 0, rate)
+    lastHit = now
+    watchGate(ac.currentTime + buf.duration / rate)
+    return true
+  } catch { return false }
+}
+
+/** One round leaves: heard on its own only from the stand-in (the recordings' loop is every round). */
+export function gunRound(): void {
+  if (synth) synthShot()
+}
+
+// ---- the stand-in until the files have come: the synthesised gun (owner, 2026-12-28: "excellent sound design") ----
+
+let synth: { gain: GainNode; oscs: OscillatorNode[] } | null = null
 let noiseBuf: AudioBuffer | null = null
 
 function noiseOf(ac: AudioContext): AudioBuffer {
@@ -28,34 +227,29 @@ function noiseOf(ac: AudioContext): AudioBuffer {
   return b
 }
 
-/** The barrels taken hold of (`on`), from `speed` (0 to 1, where they are now), or let go. */
-export function gunWhine(on: boolean, speed = 0): void {
-  const ac = ctx()
-  if (!ac) { if (!on) stopWhine(0); return }
+/** The barrels' whine climbing over the spin-up from `speed`, held while they turn. */
+function synthWhine(ac: AudioContext, speed: number): void {
   try {
     const t = ac.currentTime
-    if (on) {
-      if (whine) stopWhine(0.05)
-      const left = Math.max(0.05, (1 - Math.max(0, Math.min(1, speed))) * GUN_SPINUP_MS / 1000)
-      const gain = ac.createGain()
-      gain.gain.setValueAtTime(0.0001, t)
-      gain.gain.exponentialRampToValueAtTime(0.16, t + left)
-      const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(260, t); lp.frequency.exponentialRampToValueAtTime(1900, t + left)
-      lp.connect(gain); gain.connect(smashOut(ac))
-      const oscs: OscillatorNode[] = []
-      for (const [type, from, to, detune] of [['sawtooth', 38, 150, -5], ['triangle', 76, 300, 4], ['sine', 19, 75, 0]] as const) {
-        const o = ac.createOscillator(); o.type = type; o.detune.setValueAtTime(detune, t)
-        o.frequency.setValueAtTime(from + (to - from) * speed, t); o.frequency.exponentialRampToValueAtTime(to, t + left)
-        o.connect(lp); o.start(t); oscs.push(o)
-      }
-      whine = { gain, oscs }
-    } else stopWhine(GUN_SPINDOWN_MS / 1000)
-  } catch { whine = null }
+    const left = Math.max(0.05, (1 - speed) * GUN_SPINUP_MS / 1000)
+    const gain = ac.createGain()
+    gain.gain.setValueAtTime(0.0001, t)
+    gain.gain.exponentialRampToValueAtTime(0.16, t + left)
+    const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(260, t); lp.frequency.exponentialRampToValueAtTime(1900, t + left)
+    lp.connect(gain); gain.connect(smashOut(ac))
+    const oscs: OscillatorNode[] = []
+    for (const [type, from, to, detune] of [['sawtooth', 38, 150, -5], ['triangle', 76, 300, 4], ['sine', 19, 75, 0]] as const) {
+      const o = ac.createOscillator(); o.type = type; o.detune.setValueAtTime(detune, t)
+      o.frequency.setValueAtTime(from + (to - from) * speed, t); o.frequency.exponentialRampToValueAtTime(to, t + left)
+      o.connect(lp); o.start(t); oscs.push(o)
+    }
+    synth = { gain, oscs }
+  } catch { synth = null }
 }
 
-function stopWhine(fall: number): void {
-  const w = whine
-  whine = null
+function stopSynth(fall: number): void {
+  const w = synth
+  synth = null
   if (!w) return
   try {
     const ac = w.gain.context, t = ac.currentTime
@@ -66,7 +260,7 @@ function stopWhine(fall: number): void {
 }
 
 /** One round: a crack and a thump. */
-export function gunShot(): void {
+function synthShot(): void {
   const ac = ctx()
   if (!ac) return
   try {
@@ -82,4 +276,10 @@ export function gunShot(): void {
     const og = ac.createGain(); og.gain.setValueAtTime(0.0001, t); og.gain.exponentialRampToValueAtTime(0.38, t + 0.003); og.gain.exponentialRampToValueAtTime(0.0001, t + 0.09)
     o.connect(og); og.connect(out); o.start(t); o.stop(t + 0.1)
   } catch { /* silent */ }
+}
+
+/** For tests: everything back to rest. */
+export function resetGatlingSoundForTest(): void {
+  hold = null; down = null; synth = null; gate = null; liveUntil = 0; lastHit = -Infinity
+  if (watch !== null) { clearInterval(watch); watch = null }
 }

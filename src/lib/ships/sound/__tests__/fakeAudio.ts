@@ -11,11 +11,13 @@ export function fakeContext(state: 'running' | 'suspended' | 'interrupted' = 'ru
     const p: FakeParam & Record<string, unknown> = { value: v, target: v, sets: 0 }
     const set = (x: number): void => { p.target = x; p.sets++ }
     p.setTargetAtTime = set; p.setValueAtTime = set; p.linearRampToValueAtTime = set; p.exponentialRampToValueAtTime = set; p.cancelScheduledValues = () => undefined
+    p.setValueCurveAtTime = (c: ArrayLike<number>) => set(c[c.length - 1])
     return p
   }
   const node = (kind: string, more: Record<string, unknown> = {}): FakeNode => {
     const n: FakeNode = { kind, connected: 0, started: false, stoppedAt: false, disconnected: false, onended: null, ...more }
-    n.connect = () => { n.connected++ }
+    n.outputs = [] as unknown[]
+    n.connect = (to?: unknown) => { n.connected++; (n.outputs as unknown[]).push(to) }
     n.disconnect = () => { n.disconnected = true }
     n.start = vi.fn(() => { n.started = true })
     n.stop = () => { n.stoppedAt = true }
@@ -37,7 +39,7 @@ export function fakeContext(state: 'running' | 'suspended' | 'interrupted' = 'ru
     createOscillator: () => node('osc', { type: 'sine', frequency: param(440), detune: param(0) }),
     createBiquadFilter: () => node('filter', { type: 'lowpass', frequency: param(350), Q: param(1) }),
     createStereoPanner: () => node('pan', { pan: param(0) }),
-    createBufferSource: () => node('source', { buffer: null, loop: false }),
+    createBufferSource: () => node('source', { buffer: null, loop: false, playbackRate: param(1) }),
     createDynamicsCompressor: () => node('comp', { threshold: param(), knee: param(), ratio: param(), attack: param(), release: param() }),
     createWaveShaper: () => node('shaper', { curve: null }),
     createBuffer: (_c: number, n: number) => { const d = new Float32Array(n); return { getChannelData: () => d, length: n } },

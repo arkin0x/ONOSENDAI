@@ -1,0 +1,161 @@
+/**
+ * gatlingSound.test.ts - the Brawler's gatling from its recordings (owner, 2026-12-28: "sound demo A is good"): FIRE
+ * held plays the spin-up, then the fire loop (crossfaded in, never started again while held); let go, the spin-down
+ * and the tail; a hit on a block one of three hits, never more than one every GUN_HIT_GAP_MS; and nothing under MUTE
+ * ALL. The audio context is a recording fake and the files are stand-ins: nothing plays, nothing is fetched or sent.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fakeContext, type FakeContext, type FakeNode, type FakeParam } from './fakeAudio'
+
+const audio = vi.hoisted(() => ({ ctx: null as unknown, bufs: {} as Record<string, unknown> }))
+vi.mock('../../../audioContext', () => ({ audioContext: () => audio.ctx, wantSound: () => undefined }))
+vi.mock('../../../audioWake', async (orig) => ({ ...(await orig<typeof import('../../../audioWake')>()), wakeAudio: () => undefined }))
+vi.mock('../../../sfxFiles', async (orig) => ({
+  ...(await orig<typeof import('../../../sfxFiles')>()),
+  sfxBuffer: (n: string) => audio.bufs[n] ?? null,
+  preloadSfxFiles: vi.fn(),
+}))
+
+import { GUN_HIT_GAP_MS, GUN_LEVEL, GUN_LOOP_AT, GUN_LOOP_END, GUN_LOOP_START, GUN_XFADE_S, gunHit, gunHold, gunRound, resetGatlingSoundForTest } from '../gatlingSound'
+import { useSoundMutes } from '../../../../store/useSoundMutes'
+import { forgetSfxSwitch } from '../../../../store/sfxSwitch'
+import { setTvOn } from '../../../../store/tvOn'
+import { setBroadcastForTest } from '../../../tv/broadcast'
+
+const FILES: Record<string, number> = { 'gun-spin-up': 2, 'gun-fire-loop': 6, 'gun-spin-down': 1.5, 'gun-tail': 4.6, 'gun-hit-1': 0.62, 'gun-hit-2': 0.62, 'gun-hit-3': 0.62 }
+
+let ac: FakeContext
+const sources = (): FakeNode[] => ac.made.filter((n) => n.kind === 'source' && (n.buffer as { name?: string } | null)?.name)
+const named = (name: string): FakeNode[] => sources().filter((n) => (n.buffer as { name: string }).name === name)
+const startOf = (n: FakeNode): unknown[] => (n.start as ReturnType<typeof vi.fn>).mock.calls[0]
+/** The level gain a source plays through (source -> level -> fade -> gate). */
+const levelOf = (n: FakeNode): FakeParam => ((n.outputs as FakeNode[])[0].gain as FakeParam)
+
+beforeEach(() => {
+  ac = fakeContext()
+  audio.ctx = ac
+  audio.bufs = Object.fromEntries(Object.entries(FILES).map(([name, duration]) => [name, { name, duration }]))
+  setBroadcastForTest(false)
+  setTvOn(false)
+  useSoundMutes.setState({ master: false })
+  forgetSfxSwitch()
+  resetGatlingSoundForTest()
+})
+
+afterEach(() => {
+  resetGatlingSoundForTest()
+  setBroadcastForTest(null)
+  useSoundMutes.setState({ master: false })
+  vi.useRealTimers()
+})
+
+describe('FIRE held and let go', () => {
+  it('plays the spin-up, then the loop crossfaded in as the first round leaves; let go, the spin-down and the tail', () => {
+    ac.currentTime = 10
+    gunHold(true, 0)
+    const [up] = named('gun-spin-up'), [loop] = named('gun-fire-loop')
+    expect(startOf(up)).toEqual([10, 0])
+    // The loop comes in GUN_XFADE_S before the barrels are up to speed (2 s), from its own start, looping its middle.
+    expect(startOf(loop)[0]).toBeCloseTo(12 - GUN_XFADE_S, 6)
+    expect(startOf(loop)[1]).toBe(GUN_LOOP_AT)
+    expect(loop).toMatchObject({ loop: true, loopStart: GUN_LOOP_START, loopEnd: GUN_LOOP_END })
+    // Equal power: the spin-up falls to silence as the loop rises to full.
+    expect(levelOf(up).target).toBeCloseTo(0, 6)
+    expect(levelOf(loop).target).toBeCloseTo(GUN_LEVEL, 6)
+    expect(named('gun-spin-down')).toHaveLength(0)
+    expect(named('gun-tail')).toHaveLength(0)
+
+    ac.currentTime = 13.5
+    gunHold(false, 1)
+    expect(loop.stoppedAt).toBe(true)
+    const [down] = named('gun-spin-down'), [tail] = named('gun-tail')
+    expect(startOf(down)).toEqual([13.5, 0])
+    expect(startOf(tail)).toEqual([13.5, 0])
+    // 1.5 s of fire: the full tail.
+    expect(levelOf(tail).target).toBeCloseTo(GUN_LEVEL, 6)
+  })
+
+  it('never starts the loop again while FIRE is held', () => {
+    ac.currentTime = 10
+    gunHold(true, 0)
+    ac.currentTime = 12.5
+    gunHold(true, 1)
+    for (let i = 0; i < 40; i++) gunRound()
+    ac.currentTime = 16
+    gunHold(true, 1)
+    expect(named('gun-fire-loop')).toHaveLength(1)
+    expect(named('gun-spin-up')).toHaveLength(1)
+  })
+
+  it('let go during the spin-up: the spin-down as loud as the barrels had come, the loop never heard, no tail', () => {
+    ac.currentTime = 10
+    gunHold(true, 0)
+    ac.currentTime = 10.5
+    gunHold(false, 0.25)
+    expect(named('gun-fire-loop')[0].stoppedAt).toBe(true)
+    expect(levelOf(named('gun-spin-down')[0]).target).toBeCloseTo(GUN_LEVEL * 0.25, 6)
+    expect(named('gun-tail')).toHaveLength(0)
+  })
+
+  it('a short burst has no tail; held again while the barrels still turn, the spin-up starts part way', () => {
+    ac.currentTime = 10
+    gunHold(true, 0)
+    ac.currentTime = 12.2
+    gunHold(false, 1)
+    expect(named('gun-spin-down')).toHaveLength(1)
+    expect(named('gun-tail')).toHaveLength(0)
+    ac.currentTime = 12.6
+    gunHold(true, 0.5)
+    expect(named('gun-spin-down')[0].stoppedAt).toBe(true)
+    expect(startOf(named('gun-spin-up')[1])).toEqual([12.6, 1])
+    expect(startOf(named('gun-fire-loop')[1])[0]).toBeCloseTo(13.6 - GUN_XFADE_S, 6)
+  })
+})
+
+describe('hits on a block', () => {
+  it('one of the three, at most one every GUN_HIT_GAP_MS', () => {
+    const heard = [1000, 1030, 1000 + GUN_HIT_GAP_MS - 1, 1000 + GUN_HIT_GAP_MS, 1100, 1300].map((t) => gunHit(5, t))
+    expect(heard).toEqual([true, false, false, true, false, true])
+    const hits = sources().filter((n) => /^gun-hit-[123]$/.test((n.buffer as { name: string }).name))
+    expect(hits).toHaveLength(3)
+  })
+
+  it('quieter further away', () => {
+    gunHit(0, 1000, () => 0.5)
+    gunHit(60, 2000, () => 0.5)
+    const [near, far] = sources()
+    expect(levelOf(far).target).toBeLessThan(levelOf(near).target)
+  })
+})
+
+describe('the app\'s switches', () => {
+  it('nothing under MUTE ALL', () => {
+    useSoundMutes.setState({ master: true })
+    gunHold(true, 0)
+    expect(gunHit(5, 1000)).toBe(false)
+    expect(sources()).toHaveLength(0)
+  })
+
+  it('muted while held: the gate closes on the loop', () => {
+    vi.useFakeTimers()
+    gunHold(true, 0)
+    const gate = ac.made.find((n) => n.kind === 'gain' && (n.outputs as FakeNode[]).some((o) => o?.kind === 'comp'))!
+    expect((gate.gain as FakeParam).target).toBe(1)
+    useSoundMutes.setState({ master: true })
+    vi.advanceTimersByTime(250)
+    expect((gate.gain as FakeParam).target).toBe(0)
+    useSoundMutes.setState({ master: false })
+    vi.advanceTimersByTime(250)
+    expect((gate.gain as FakeParam).target).toBe(1)
+  })
+
+  it('until the files have come, the synthesised gun plays in their place', () => {
+    audio.bufs = {}
+    gunHold(true, 0)
+    expect(ac.made.filter((n) => n.kind === 'osc').length).toBeGreaterThan(0)
+    const before = ac.made.length
+    gunRound()
+    expect(ac.made.length).toBeGreaterThan(before)
+    gunHold(false, 1)
+  })
+})

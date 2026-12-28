@@ -16,7 +16,7 @@
 
 import { GATLING_RANGE, GATLING_RATE, HitTally, roundsFor, spreadDir } from '../lib/ships/gatling'
 import { gunFx, noteTracer, seatGun, turnGun } from '../lib/ships/seatWeapon'
-import { gunShot, gunWhine } from '../lib/ships/sound/gatlingSound'
+import { gunHit, gunHold, gunRound, preloadGunSounds } from '../lib/ships/sound/gatlingSound'
 import { terrainCursor } from '../lib/terrain/terrainCursor'
 import { aimTest, raycast } from '../lib/terrain/raycast'
 import { kAt } from '../lib/terrain/generate'
@@ -24,7 +24,8 @@ import { STRIKE_COALESCE_MS } from '../lib/swarm/swarmRules'
 import { FLUID_PAUSE_AT } from '../lib/fluidWalk'
 import { strikeGate, strikeResists, terrainSession, useTerrain, type TerrainSession } from './useTerrain'
 import { strikeCells } from './useSwarm'
-import { useSeatGun } from './useSeatWeapon'
+import { seatHas, useSeatGun } from './useSeatWeapon'
+import { useShip } from './useShip'
 import { eventsAhead } from './walkAhead'
 
 /** How often the gun is looked at while held or still turning, ms. */
@@ -67,8 +68,9 @@ function fireOne(s: TerrainSession, eye: readonly number[], look: readonly numbe
   const reach = hit ? hit.distance : GATLING_RANGE
   for (let a = 0; a < 3; a++) to[a] = eye[a] + 0.5 + dir[a] * reach
   noteTracer(from, to, !!hit, now, hit ? hit.normal : undefined)
-  gunShot()
+  gunRound()
   if (!hit) return false
+  gunHit(hit.distance, now)
   const c = hit.cell
   // Out of the ring you publish from, in a chunk you cannot build in, or someone else's block: it takes nothing.
   if (strikeGate(s)(c) || strikeResists(c, s)) return true
@@ -123,13 +125,17 @@ function stop(): void {
   owed = 0
 }
 
-// FIRE taken hold of: the whine climbs and the loop runs; let go, it winds down and the loop ends once the barrels stop.
+// FIRE taken hold of: the spin-up, then the fire loop, and the tick runs; let go, the spin-down and the tail, and the tick
+// ends once the barrels stop.
 useSeatGun.subscribe((g, prev) => {
   if ((g.since !== null) === (prev.since !== null)) return
-  gunWhine(g.since !== null, seatGun.speed)
+  gunHold(g.since !== null, seatGun.speed)
   if (g.since !== null) start()
   else flush(performance.now(), true)
 })
+
+// Sat in a seat with FIRE: the gun's sounds are fetched, so the first press is heard as recorded.
+useShip.subscribe((s, prev) => { if (s.seated !== prev.seated && s.seated && seatHas('fire')) preloadGunSounds() })
 
 /** For tests: everything back to rest. */
 export function resetSeatGunForTest(): void {

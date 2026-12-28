@@ -174,3 +174,13 @@ export function wornRings(tool: keyof typeof WORN, tier: 1 | 2 | 3): ToyGeometry
   }
   return toy(s)
 }
+
+/**
+ * One ring alone, the `tier`'s own (1, 2 or 3), a unit round the origin in the XZ plane, with no spurs: for a tool that
+ * turns its rings itself (the Brawler's launchers, lib/ships/brawler/rings.ts).
+ */
+export function salvageRing(tier: 1 | 2 | 3): ToyGeometry {
+  const s = new Soup()
+  ring(s, 1, RINGS[tier - 1], (p) => p, false)
+  return toy(s)
+}

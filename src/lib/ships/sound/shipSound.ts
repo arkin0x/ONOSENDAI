@@ -74,8 +74,8 @@ export function voiceInputOf(s: ShipFlightState): VoiceInput {
 
 interface Live { ac: AudioContext; voice: ShipVoice; gate: GainNode; open: boolean; hushed: boolean; meter: AnalyserNode | null; onState: () => void; onVisible: () => void; timer: ReturnType<typeof setTimeout> | null }
 
-/** A ship's sound. `def` is what makes it that ship's. */
-export function makeShipSound(def: ShipVoiceDef = FIRST_SHIP_VOICE): ShipSound {
+/** A ship's sound. `def` is what makes it that ship's; `build`, a ship whose voice is a graph of its own (sound/brawlerVoice.ts). */
+export function makeShipSound(def: ShipVoiceDef = FIRST_SHIP_VOICE, build?: (ac: BaseAudioContext, dest: AudioNode) => ShipVoice): ShipSound {
   let live: Live | null = null
   let last: VoiceInput | null = null
   let sentAt = -1, gatedAt = -1, triedAt = -Infinity
@@ -131,7 +131,7 @@ export function makeShipSound(def: ShipVoiceDef = FIRST_SHIP_VOICE): ShipSound {
       const g = ac.createGain()
       g.gain.value = 0
       g.connect(ac.destination)
-      const voice = buildShipVoice(ac, def, g)
+      const voice = build ? build(ac, g) : buildShipVoice(ac, def, g)
       const l: Live = {
         ac, voice, gate: g, open: false, hushed: false, meter: null, timer: null,
         // Running again after the browser held it back: the gate and the flight are sent again, on the new clock.

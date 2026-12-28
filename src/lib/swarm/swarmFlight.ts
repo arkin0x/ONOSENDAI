@@ -127,8 +127,10 @@ export function launcherAt(eye: readonly number[], f: Frame, side: 1 | -1, out: 
 /**
  * One missile's path, written into `out` at `at` (PATH_FLOATS floats): from the launcher `p0` (side 1 right, -1 left)
  * to the target `p3`, launched at `launchS` (the scene's clock, s), with its seed. Returns its flight time, s.
+ * `lead`: cells it first flies straight along the look before it turns for the target, its sweep mostly given up (the
+ * Brawler's launchers fire along the ship's flight line: lib/ships/brawler/launch.ts).
  */
-export function planFlight(out: Float32Array, at: number, o: { p0: readonly number[]; p3: readonly number[]; frame: Frame; side: 1 | -1; launchS: number; seed: number; reduced?: boolean; tuning?: FlightTuning }): number {
+export function planFlight(out: Float32Array, at: number, o: { p0: readonly number[]; p3: readonly number[]; frame: Frame; side: 1 | -1; launchS: number; seed: number; reduced?: boolean; tuning?: FlightTuning; lead?: number }): number {
   const tun = o.tuning ?? DEFAULT_TUNING
   const rand = seeded(o.seed)
   const { F, R, U } = o.frame
@@ -155,6 +157,8 @@ export function planFlight(out: Float32Array, at: number, o: { p0: readonly numb
       -0.5 * F[2] + Math.cos(phi) * R[2] + Math.sin(phi) * U[2] + 0.25 * U[2],
     ])
     for (let a = 0; a < 3; a++) p1[a] = p0[a] + len * s[a]
+    // Fired along the flight line: straight ahead first, with a fifth of the sweep left so no two fly the same line.
+    if (o.lead !== undefined && o.lead > 0) for (let a = 0; a < 3; a++) p1[a] = p0[a] + o.lead * F[a] + 0.2 * len * s[a]
     // Never past half way along the axis (launcher to target): a sweep longer than a near target is far would carry
     // the missile beyond it and back, a turn back on itself.
     const axis = norm([p3[0] - p0[0], p3[1] - p0[1], p3[2] - p0[2]])

@@ -53,6 +53,7 @@ import { aurorasGranted } from '../aurora/auroraGrant'
 import { previewHost } from '../blueprint/devGrant'
 import { CORE_BLOCK } from '../gravityWell/wellRules'
 import { shipOpen } from '../ships/released'
+import { grantHolds } from '../ships/shipGrant'
 import { SHIP_KINDS, isShipItem, shipByItem, shipKind, type ShipKind } from '../ships/shipDef'
 import { VOIDSIREN_ID, isVoidsiren, withoutVoidsiren, type Covered } from '../voidsiren/item'
 import { attachHeld, freeSlot, slotForShip, heldFromNewer, heldRow, keptTools, shiftWithHeld, slotEmpty, tidyHeld, type HeldEntry } from './hotbarSlots'
@@ -316,7 +317,7 @@ export const isPod = (id: number): boolean => id === POD_ID
 /** Whether a hotbar entry is a ship (lib/ships/shipDef.ts). */
 export const isShip = (id: number): boolean => isShipItem(id)
 /** Whether an inventory owns the ship `kind`: made, one of them at least still yours, where its kind is open (lib/ships/released.ts), or granted on a preview build. */
-export const ownsShip = (inv: Pick<Inventory, 'ships' | 'shipNames'>, kind: string): boolean => (shipsHeld(inv, kind) > 0 && shipOpen(kind)) || (inv.ships?.[kind] === 'granted' && previewHost())
+export const ownsShip = (inv: Pick<Inventory, 'ships' | 'shipNames'>, kind: string): boolean => (shipsHeld(inv, kind) > 0 && shipOpen(kind)) || (inv.ships?.[kind] === 'granted' && grantHolds(kind))
 /**
  * How many ships of `kind` are yours: 0 for one only granted (it is lent), and one for a made one no name of which is
  * known here yet (another version's row, before the record is read).
@@ -422,9 +423,12 @@ export function shipsOpened(inv: Inventory): Inventory {
   return out
 }
 
-/** Every granted ship gone (a preview's grant switched off, or a production page): its slot empties. One made stays. */
-export function withoutGrantedShips(inv: Inventory): Inventory {
-  const granted = Object.entries(inv.ships ?? {}).filter(([, how]) => how === 'granted').map(([k]) => k)
+/**
+ * Every granted ship gone (a preview's grant switched off, or a production page): its slot empties. One made stays.
+ * `which`: only the kinds it says (a grant of one kind switched off while another's stays).
+ */
+export function withoutGrantedShips(inv: Inventory, which: (kind: string) => boolean = () => true): Inventory {
+  const granted = Object.entries(inv.ships ?? {}).filter(([k, how]) => how === 'granted' && which(k)).map(([k]) => k)
   if (!granted.length) return inv
   const ships = { ...(inv.ships ?? {}) }
   for (const k of granted) delete ships[k]
@@ -820,7 +824,7 @@ export function tidyInventory(v: unknown): Inventory {
     const how = v.ships && typeof v.ships === 'object' ? (v.ships as Record<string, unknown>)[k.id] : undefined
     if (how === 'made' && shipOpen(k.id)) ships[k.id] = how
     else if (how === 'made' || shut[k.id] === 'made') shipsShut[k.id] = 'made'
-    else if (how === 'granted' && previewHost()) ships[k.id] = how
+    else if (how === 'granted' && grantHolds(k.id)) ships[k.id] = how
   }
   const shipNames = shipNamesOf(v.shipNames && typeof v.shipNames === 'object' ? v.shipNames as Record<string, number> : undefined)
   const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, hammer: hammer !== null && compiler === null, charges: charges !== null, chargesPlus: chargesPlus !== null, flare: (b) => flaresHeld({ flares }, b) > 0, pod: pod !== null, aurora: auroras !== null || aurorasGranted() > 0, ship: (id) => ownsShipItem({ ships, shipNames }, id), voidsiren: v.voidsiren === 'made' })

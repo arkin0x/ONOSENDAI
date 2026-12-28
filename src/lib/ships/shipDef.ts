@@ -110,8 +110,32 @@ export const SAILFIN: ShipKind = {
   power: 'glowcore',
 }
 
+/**
+ * The Brawler, the third ship (owner, 2026-12-28; onosendai/ships/ship3-design-2026-12-28/DESIGN.md): a heavy armoured
+ * worker with a launcher of hex tubes high on each side, on a Singularity core. Heavy and steady: its steps 8, 12 and
+ * 16 are under the Sailfin's slowest, its afterburner 24; it takes about a second to reach its top step and longer to
+ * stop, where the Sailfin snaps. Its side thrusters are the weakest, and its afterburner the slowest to come on.
+ *
+ * How you get one is not decided: no recipe and no blueprint here. Off everywhere (released.ts) but on a preview build
+ * with its own switch, `?brawler=1` (shipGrant.ts).
+ */
+export const BRAWLER: ShipKind = {
+  id: 'brawler',
+  name: 'The Brawler',
+  itemId: 1102,
+  cardId: 'game:ship-brawler',
+  about: 'A heavy armoured ship with two launchers for your swarm pod. It can survey from the seat.',
+  unlock: [],
+  steps: [0, 8, 12, 16],
+  burn: 24,
+  accel: 16,
+  decel: 14,
+  thrust: 7,
+  burnEase: 0.9,
+}
+
 /** Every kind of ship, in the order their blueprints are listed: the starter first. */
-export const SHIP_KINDS: readonly ShipKind[] = [SAILFIN, SKIFF]
+export const SHIP_KINDS: readonly ShipKind[] = [SAILFIN, SKIFF, BRAWLER]
 
 /** A kind whose recipe this code holds: one with a blueprint to show and to build. */
 export type BlueprintShip = ShipKind & { recipe: Arrangement; keyHex: string; lookup: string }
@@ -119,7 +143,7 @@ const hasRecipe = (k: ShipKind): k is BlueprintShip => !!k.recipe && !!k.keyHex 
 
 /**
  * The kinds whose blueprint this code can show and build, each once it is out (released.ts): those whose recipe it
- * holds. The Sailfin; the Skiff's is hidden.
+ * holds. The Sailfin; the Skiff's is hidden, and the Brawler has none yet.
  */
 export const BLUEPRINT_SHIPS: readonly BlueprintShip[] = SHIP_KINDS.filter(hasRecipe)
 

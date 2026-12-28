@@ -20767,6 +20767,24 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .terrain-act--develop { animation: none; }
   .terrain-tools__slot--smash > .terrain-act--smash { transition: none; }
 }
+/* ===== The Brawler's seat: WEAPON and UTILITY (store/useBrawler.ts; owner, 2026-12-28) ===== */
+/* In SMASH's and SURVEY's places, PLACE's kept empty, so nothing moves getting in or out. A tap opens its two holds in a
+   column just left of it, each sliding out of it as DEVELOP rises out of SURVEY (the second a breath later); UTILITY's
+   column stands level with UTILITY. FIRE and GATHER are shown dimmed until they are built. */
+.terrain-tools--brawler > .terrain-act--place.is-kept { visibility: hidden; pointer-events: none; }
+.terrain-act--brawler.is-open { --terrain-line: #ffc259; --terrain-face: rgba(255, 194, 89, 0.16); color: #fff; }
+.terrain-tools__reveal { position: absolute; top: 0; right: calc(100% + 4px); display: flex; flex-direction: column; gap: 4px; pointer-events: auto; }
+.terrain-tools__reveal.is-utility { top: 48px; }
+.terrain-tools__reveal > .terrain-act { height: 44px; animation: terrain-brawler-reveal 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.terrain-tools__reveal > .terrain-act:nth-child(2) { animation-delay: 40ms; }
+.terrain-tools__reveal > .terrain-act[aria-disabled="true"] { opacity: 0.42; }
+@keyframes terrain-brawler-reveal {
+  from { transform: translateX(42px) scale(0.92); opacity: 0; }
+  to { transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .terrain-tools__reveal > .terrain-act { animation: none; }
+}
 /* A key only a keyboard uses (DEVELOP's Shift): shown on a desktop, never on a touch screen. */
 @media (hover: none), (pointer: coarse) {
   .terrainview .terrain-key--desktop { display: none; }

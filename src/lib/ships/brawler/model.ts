@@ -82,13 +82,13 @@ class Gather implements Piece {
   matte: ((mat: number) => boolean) | null = null
   get triangles(): number { return this.pos.length / 9 }
   /** Every triangle of `part` that `keep` keeps, turned by `m`, mirrored across X when `mirror`. */
-  add(part: BrawlerPart, keep: (mat: number, kind: number, flags: number) => boolean, light: boolean, m?: Matrix4, mirror = false): this {
+  add(part: BrawlerPart, keep: (mat: number, kind: number, flags: number, tri: number) => boolean, light: boolean, m?: Matrix4, mirror = false): this {
     const pal = brawlerData()?.PALETTE
     if (!pal) return this
     const v = [new Vector3(), new Vector3(), new Vector3()], e1 = new Vector3(), e2 = new Vector3(), n = new Vector3()
     for (let t = 0; t < part.tris; t++) {
       const mat = part.meta[t * 3], kind = part.meta[t * 3 + 1], flags = part.meta[t * 3 + 2]
-      if (!keep(mat, kind, flags)) continue
+      if (!keep(mat, kind, flags, t)) continue
       for (let j = 0; j < 3; j++) {
         v[j].set(part.pos[t * 9 + j * 3], part.pos[t * 9 + j * 3 + 1], part.pos[t * 9 + j * 3 + 2])
         if (m) v[j].applyMatrix4(m)
@@ -175,21 +175,45 @@ export function brawlerParts(view: BrawlerView, opts: { pod?: boolean; place?: L
   return { solid, glass, lights, launchers, launcherLights, barrels: bar }
 }
 
-/** Both launchers into `into`: their metal, or (`lights`) only their lights; `all` every triangle as metal (the light ship). */
-function addLaunchers(into: Gather, place: LauncherPlace | null, part: BrawlerPart, all: boolean, lights = false): void {
+/** Both launchers into `into`: their metal, or (`lights`) only their lights; `all` every triangle as metal (the light ship); `skip` triangles left out. */
+function addLaunchers(into: Gather, place: LauncherPlace | null, part: BrawlerPart, all: boolean, lights = false, skip: ReadonlySet<number> | null = null): void {
   const m = launcherMatrix(place, 1)
+  const out = (t: number): boolean => !skip || !skip.has(t)
   for (const side of [1, -1] as const) {
-    if (all && !lights) into.add(part, () => true, false, m, side < 0)
-    else if (lights) into.add(part, (_m, k) => k !== LIGHT.SOLID, true, m, side < 0)
-    else into.add(part, (_m, k) => k === LIGHT.SOLID, false, m, side < 0)
+    if (all && !lights) into.add(part, (_m, _k, _f, t) => out(t), false, m, side < 0)
+    else if (lights) into.add(part, (_m, k, _f, t) => k !== LIGHT.SOLID && out(t), true, m, side < 0)
+    else into.add(part, (_m, k, _f, t) => k === LIGHT.SOLID && out(t), false, m, side < 0)
   }
 }
 
-/** Both launchers alone, placed for the seat (or at their true place): their metal and their lights, with a pod docked or not. */
-export function brawlerLaunchers(place: LauncherPlace | null, pod: boolean): { launchers: Piece; launcherLights: Piece } {
+let missileTris: Set<number> | null = null, missilesOf: BrawlerPart | null = null
+/**
+ * The missiles in the tubes: the triangles of the launcher with a pod docked (part `launcher`) that the empty one
+ * (part `empty`) has not, by their index in `launcher`. Drawn apart (tubeMissiles.ts), so each can leave and come back.
+ */
+export function tubeMissileTris(): ReadonlySet<number> {
+  const full = brawlerPart('launcher'), bare = brawlerPart('empty')
+  if (!full || !bare) return new Set()
+  if (missileTris && missilesOf === full) return missileTris
+  const key = (p: Float32Array, t: number): string => Array.from(p.subarray(t * 9, t * 9 + 9), (x) => x.toFixed(4)).join(',')
+  const there = new Set<string>()
+  for (let t = 0; t < bare.tris; t++) there.add(key(bare.pos, t))
+  const out = new Set<number>()
+  for (let t = 0; t < full.tris; t++) if (!there.has(key(full.pos, t))) out.add(t)
+  missileTris = out; missilesOf = full
+  return out
+}
+
+/**
+ * Both launchers alone, placed for the seat (or at their true place): their metal and their lights, with a pod docked
+ * or not. `apart`: the missiles in the tubes are left out, drawn on their own (tubeMissiles.ts) so each can leave and
+ * come back.
+ */
+export function brawlerLaunchers(place: LauncherPlace | null, pod: boolean, apart = true): { launchers: Piece; launcherLights: Piece } {
   const part = brawlerPart(pod ? 'launcher' : 'empty')
+  const skip = pod && apart ? tubeMissileTris() : null
   const launchers = new Gather(), launcherLights = new Gather()
-  if (part) { addLaunchers(launchers, place, part, false); addLaunchers(launcherLights, place, part, true, true) }
+  if (part) { addLaunchers(launchers, place, part, false, false, skip); addLaunchers(launcherLights, place, part, true, true, skip) }
   return { launchers, launcherLights }
 }
 

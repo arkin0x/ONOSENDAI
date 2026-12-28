@@ -53,7 +53,7 @@ import { MAX_SCALE, drawnAnchor, drawnScale, fieldMatrix } from './TerrainLayer'
 import { blockKind } from '../lib/terrain/blocks'
 import { linearRgb } from '../lib/blueprint/shatter'
 import { PATH_FLOATS, WOBBLE_WAVES } from '../lib/swarm/swarmFlight'
-import { DART_BODY, DART_FIN, DART_TIP, dartTriangles } from '../lib/swarm/dartShape'
+import { DART_BODY, DART_FIN, DART_TIP, PRISMITE_TIP_GLSL, dartTriangles } from '../lib/swarm/dartShape'
 import { BLAST_REACH, BLAST_SHAPE } from '../lib/swarm/swarmRules'
 import { swarmGranted } from '../lib/swarm/swarmGrant'
 import type { ViewAxes } from '../lib/space'
@@ -216,6 +216,7 @@ const BODY_VERTEX = /* glsl */ `
 `
 
 const BODY_FRAGMENT = /* glsl */ `
+  ${PRISMITE_TIP_GLSL}
   uniform vec3 uBody;
   uniform vec3 uFin;
   uniform vec3 uTip;
@@ -228,7 +229,7 @@ const BODY_FRAGMENT = /* glsl */ `
     float rim = pow(1.0 - max(0.0, dot(n, vView)), 2.0);
     if (vPart > 0.75) {
       // The Prismite tip: its own light, so the bloom takes it.
-      vec3 c = uTip * (1.6 + 0.8 * rim);
+      vec3 c = prismiteTip(uTip, rim);
       gl_FragColor = vec4(c, 1.0);
     } else {
       // A bright white body and red fins (owner, 2026-12-17: the grey body blended in), lit softly and darkened a

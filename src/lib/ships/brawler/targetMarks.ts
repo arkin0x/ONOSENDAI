@@ -2,7 +2,8 @@
  * targetMarks.ts - the swarm pod's missiles in a seat's display (owner, 2026-12-28: "a target triangle in the hud for
  * each missile, and the triangle grows and disappears when the missile explodes. when the triangle fades in, its three
  * sides fade in and come together while they all rotate around the center until they lock into place, flat side up,
- * point at the bottom, equilateral"), as plain numbers: what each of a mark's three sides does at a moment of its
+ * point at the bottom, equilateral"; and after the preview: "i want the triangle to be on the point where the missile will
+ * land, not the missile itself"), as plain numbers: what each of a mark's three sides does at a moment of its
  * missile's flight. Drawn by scene/SeatMarks.tsx over the scene, in the Brawler display's amber.
  *
  * | When | The mark |
@@ -60,3 +61,13 @@ export function markPose(since: number, burst: number, calm: boolean, out: MarkP
 }
 
 export const newMarkPose = (): MarkPose => ({ grow: 1, opacity: 1, sides: [{ turn: 0, scale: 1, opacity: 0 }, { turn: 0, scale: 1, opacity: 0 }, { turn: 0, scale: 1, opacity: 0 }] })
+
+/**
+ * Where the missile whose path starts at `at` in `paths` (lib/swarm/swarmFlight.ts planFlight's layout) will land, in
+ * the drawn frame, into `out`: its curve's end, or, when it flies on past it (setDash), its dash's end, where it blows.
+ */
+export function landingPoint(paths: ArrayLike<number>, at: number, out: number[]): number[] {
+  const dash = paths[at + 23] > 0
+  for (let a = 0; a < 3; a++) out[a] = dash ? paths[at + 20 + a] : paths[at + 12 + a]
+  return out
+}

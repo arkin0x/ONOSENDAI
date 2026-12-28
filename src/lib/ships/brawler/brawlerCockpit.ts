@@ -23,6 +23,8 @@ import { buildBrawlerHud } from './hud'
 import { buildBrawlerLights } from './lights'
 import { buildBrawlerRings } from './rings'
 import { buildMuzzleFlash } from './muzzleFlash'
+import { buildTubeMissiles } from './tubeMissiles'
+import { stepRack } from './tubeRack'
 import { brawlerSeat } from './launch'
 import { gunFlash, gunFx, seatGun, seatPod, turnGun } from '../seatWeapon'
 import { shipFlight } from '../flight'
@@ -67,7 +69,9 @@ export function buildBrawlerCockpit(opts: BrawlerCockpitOptions = {}): Cockpit {
   let launcherLights = buildBrawlerLights({ triangles: 0, geometry: () => new Mesh().geometry }, { rig })
   const rings = buildBrawlerRings({ rig })
   const flash = buildMuzzleFlash({ rig })
-  const meshes: Mesh[] = [hull, lights.mesh, launchers, launcherLights.mesh, ...rings.meshes, ...flash.meshes, ...(hud ? hud.meshes : [])]
+  // The missiles in the tubes, each its own: one leaves as it is launched, and the tube loads again (tubeMissiles.ts).
+  const missiles = buildTubeMissiles({ rig })
+  const meshes: Mesh[] = [hull, lights.mesh, launchers, launcherLights.mesh, ...missiles.meshes, ...rings.meshes, ...flash.meshes, ...(hud ? hud.meshes : [])]
   const order = (): void => meshes.forEach((m, i) => { m.frustumCulled = false; m.renderOrder = COCKPIT_ORDER + i; m.matrixAutoUpdate = false; if (m.parent !== group) group.add(m) })
   order()
   const once = hullOnce(hull)
@@ -89,6 +93,7 @@ export function buildBrawlerCockpit(opts: BrawlerCockpitOptions = {}): Cockpit {
     order()
     rings.place(launcherMatrix(place, 1), launcherMatrix(place, -1))
     flash.place(launcherMatrix(place, 1), launcherMatrix(place, -1))
+    missiles.place(launcherMatrix(place, 1), launcherMatrix(place, -1))
   }
 
   let heading = 0, target: number | null = null, above: number | null = null
@@ -155,7 +160,10 @@ export function buildBrawlerCockpit(opts: BrawlerCockpitOptions = {}): Cockpit {
       lights.update(light, step, still)
       launcherLights.update(light, step, still)
       rings.update(seatPod.docked ? seatPod.salvage : 0, seatPod.left + seatPod.right, step, still, state.seated ? 1 : 0.4)
-      flash.update(typeof performance !== 'undefined' ? performance.now() : 0)
+      const now = typeof performance !== 'undefined' ? performance.now() : 0
+      flash.update(now)
+      stepRack(now, seatPod.docked ? seatPod.missiles : 0)
+      missiles.update(now, seatPod.docked, true)
 
       if (hud) {
         hud.move.copy(sway.motion)
@@ -168,10 +176,10 @@ export function buildBrawlerCockpit(opts: BrawlerCockpitOptions = {}): Cockpit {
       }
     },
     stats() {
-      return { draws: meshes.length + 1, triangles: 2 * parts.solid.triangles + (launcherGeo ? launcherGeo.getAttribute('position').count / 3 : 0) + launcherLights.triangles + (hud ? 4 : 0) }
+      return { draws: meshes.length + 1, triangles: 2 * parts.solid.triangles + (launcherGeo ? launcherGeo.getAttribute('position').count / 3 : 0) + launcherLights.triangles + missiles.triangles + (hud ? 4 : 0) }
     },
     dispose() {
-      geometry.dispose(); launcherGeo?.dispose(); once.dispose(); metal.dispose(); lights.dispose(); launcherLights.dispose(); rings.dispose(); flash.dispose(); hud?.dispose()
+      geometry.dispose(); launcherGeo?.dispose(); once.dispose(); metal.dispose(); lights.dispose(); launcherLights.dispose(); rings.dispose(); flash.dispose(); missiles.dispose(); hud?.dispose()
       group.clear()
     },
   }

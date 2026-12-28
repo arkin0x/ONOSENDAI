@@ -1,8 +1,8 @@
 /**
  * SeatMarks.tsx - what a seat with a WEAPON marks over the scene, in the Brawler display's amber (brawler/hud.ts):
- *   - a triangle on each of your swarm pod's missiles in flight (lib/ships/brawler/targetMarks.ts): its three sides
- *     turning in round its centre as it leaves, locked flat side up and point down while it flies, growing and fading
- *     as it blows (owner, 2026-12-28);
+ *   - a triangle for each of your swarm pod's missiles in flight, on the point where it will land (owner, 2026-12-28),
+ *     not on the missile (lib/ships/brawler/targetMarks.ts): its three sides turning in round its centre as the target
+ *     is set, locked flat side up and point down while it flies, growing and fading as it blows there;
  *   - from VIEW behind the ship (owner, 2026-12-28: "i cant use the weapons in 3rd person"), the aim's reticle where
  *     the ship's nose points, while FIRE or LAUNCH is held: the seat's own reticle is on its display, unseen from there.
  * One small SVG laid over the canvas, a fixed pool of marks, moved each frame from the missiles' own paths (the pool
@@ -16,8 +16,8 @@ import { swarmPool, useSwarm } from '../store/useSwarm'
 import { terrainSession } from '../store/useTerrain'
 import { useCyberspace } from '../store/useCyberspace'
 import { useShip } from '../store/useShip'
-import { PATH_FLOATS, drawnPoint, pathU } from '../lib/swarm/swarmFlight'
-import { MARK_CORNERS, MARK_SIDES, markPose, newMarkPose } from '../lib/ships/brawler/targetMarks'
+import { PATH_FLOATS } from '../lib/swarm/swarmFlight'
+import { MARK_CORNERS, MARK_SIDES, landingPoint, markPose, newMarkPose } from '../lib/ships/brawler/targetMarks'
 import { shipDrive } from '../lib/ships/drive'
 import { gunFx, seatGun } from '../lib/ships/seatWeapon'
 import { terrainCursor } from '../lib/terrain/terrainCursor'
@@ -103,9 +103,9 @@ export function SeatMarks({ axes }: { axes: ViewAxes }): null {
       const burst = since - (tf + ext)
       const pose = markPose(since, burst, calm, kit.pose)
       if (!pose) continue
-      // Where the missile is: on its curve, then its dash on, then where it blew.
-      if (since <= tf) drawnPoint(p, at, pathU(since, tf, p[at + 24] || undefined), p[at + 25], kit.at)
-      else { const k = ext > 0 ? Math.min(1, (since - tf) / ext) : 1; for (let a = 0; a < 3; a++) kit.at[a] = p[at + 12 + a] + (p[at + 20 + a] - p[at + 12 + a]) * k }
+      // Where the missile will land, not the missile (owner, 2026-12-28: "i want the triangle to be on the point where
+      // the missile will land"): its curve's end, or, flying on past it, its dash's end, where it blows.
+      landingPoint(p, at, kit.at)
       const xy = screen(kit.at[0], kit.at[1], kit.at[2])
       if (!xy) continue
       const mark = kit.marks[m++]

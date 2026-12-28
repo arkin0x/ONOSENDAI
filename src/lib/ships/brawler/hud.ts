@@ -3,7 +3,8 @@
  * window round the flight point (owner, 2026-12-28: "the ship HUD is too faint when floating above ... bring it down to
  * the bottom where it can fill some of the empty space of the cockpit"), on a dark chamfered backing so it reads bright
  * over anything. Thin Monaspace Krypton.
- *   a short compass tape across its top, ticks hanging from it, the heading's number over a caret at its middle
+ *   a short compass tape across its top, ticks hanging from it, a caret at its middle; the heading's number over the
+ *     caret, on an upright phone under the speed (dashParts)
  *   the speed in large thin digits in the middle
  *   left of the speed, the throttle: a chevron for each step, lit to the step chosen, a double chevron over them for the
  *     afterburner; under the first, a thin wedge that fills as the analog band eases up (shipDef.ts ShipKind analog);
@@ -67,9 +68,21 @@ export interface BrowGun {
 
 /** The plate's width over its height, wide and upright. */
 export const DASH_RATIO = { wide: 3.4, upright: 4.6 } as const
-/** Where the plate's parts sit, in its heights from its middle: the tape's line and half length, the throttle's and the weapons' middles, the foot line and its half length. */
-export function dashParts(upright: boolean): { tapeY: number; tapeHalf: number; side: number; browY: number; browHalf: number } {
-  return upright ? { tapeY: 0.3, tapeHalf: 0.55, side: 1.35, browY: -0.44, browHalf: 2.05 } : { tapeY: 0.3, tapeHalf: 0.6, side: 1.05, browY: -0.44, browHalf: 1.5 }
+/**
+ * Where the plate's parts sit, in its heights from its middle: the tape's line and half length, the throttle's and the
+ * weapons' middles, the foot line and its half length; the heading's number and the speed's (each its middle and its
+ * row's height); and how dark the plate is behind them.
+ *
+ * On an upright phone (owner, 2026-12-28: "on narrow phone, the degrees world rotation is too small to read and in front
+ * of a glaring dash. maybe need to move it below the speed, but keep the compass line where it is") the heading sits
+ * under the speed, twice its height on the wide screen, the speed a little smaller over it, the tape and its caret where
+ * they were; and the plate is darker, so no bright patch of the dash shows through the numbers.
+ */
+export interface DashParts { tapeY: number; tapeHalf: number; side: number; browY: number; browHalf: number; headY: number; headH: number; speedY: number; speedH: number; back: number }
+export function dashParts(upright: boolean): DashParts {
+  return upright
+    ? { tapeY: 0.3, tapeHalf: 0.55, side: 1.35, browY: -0.44, browHalf: 2.05, headY: -0.27, headH: 0.26, speedY: 0.06, speedH: 0.32, back: 0.78 }
+    : { tapeY: 0.3, tapeHalf: 0.6, side: 1.05, browY: -0.44, browHalf: 1.5, headY: 0.41, headH: 0.13, speedY: -0.11, speedH: 0.44, back: 0.42 }
 }
 /** Degrees of heading the tape shows each side of its middle. */
 export const BROW_SPAN = 40
@@ -158,6 +171,7 @@ uniform float uHeading; uniform float uStep; uniform float uSteps; uniform float
 uniform float uTarget; uniform float uShow; uniform float uAbove; uniform float uStrafe; uniform float uPod; uniform float uFlareL; uniform float uFlareR; uniform float uCount;
 uniform float uRounds; uniform float uGunLit;
 uniform float uTapeY; uniform float uTapeHalf; uniform float uSide; uniform float uBrowY; uniform float uBrowHalf;
+uniform float uHeadY; uniform float uHeadH; uniform float uSpeedY; uniform float uSpeedH; uniform float uBack;
 ${COMMON}
 void main() {
   vec2 p = vec2((vUv.x - 0.5) * uRatio, vUv.y - 0.5);
@@ -284,15 +298,15 @@ void main() {
   }
 
   // The numbers, each from its own row: the heading over the caret, the speed, the missiles over the launchers, the rounds under the gatling.
-  vec4 t = row(p, vec2(0.0, uTapeY + 0.11), 0.13, ${(NUM_W / HEAD_H).toFixed(4)}, ${rowV(ROWS.head, HEAD_H)});
-  vec4 sp = row(p, vec2(0.0, -0.11), 0.44, ${(NUM_W / SPEED_H).toFixed(4)}, ${rowV(ROWS.speed, SPEED_H)});
+  vec4 t = row(p, vec2(0.0, uHeadY), uHeadH, ${(NUM_W / HEAD_H).toFixed(4)}, ${rowV(ROWS.head, HEAD_H)});
+  vec4 sp = row(p, vec2(0.0, uSpeedY), uSpeedH, ${(NUM_W / SPEED_H).toFixed(4)}, ${rowV(ROWS.speed, SPEED_H)});
   vec4 mi = row(p, wc + vec2(0.0, RP + 0.065), 0.12, ${(NUM_W / ROW_H).toFixed(4)}, ${rowV(ROWS.missiles, ROW_H)}) * uCount;
   vec4 ro = row(p, gc + vec2(0.0, -RP - 0.065), 0.12, ${(NUM_W / ROW_H).toFixed(4)}, ${rowV(ROWS.rounds, ROW_H)}) * step(0.1, uRounds);
   vec3 ink = lift(t) + lift(sp) + lift(mi) + lift(ro);
   float inkA = clamp(t.a + sp.a + mi.a + ro.a, 0.0, 1.0);
 
   vec3 light = (col + ink * 1.3) * uGain;
-  float alpha = clamp(max(max(solid * 0.95, inPlate * 0.42), inkA), 0.0, 1.0) * uGain;
+  float alpha = clamp(max(max(solid * 0.95, inPlate * uBack), inkA), 0.0, 1.0) * uGain;
 #ifdef TAG
   gl_FragColor = vec4(0.0, 0.0, 0.0, hudTag(light));
 #else
@@ -378,6 +392,7 @@ export function buildBrawlerHud(): BrawlerHud | null {
     uTarget: { value: 0 }, uShow: { value: 0 }, uAbove: { value: 0 }, uStrafe: { value: 0 }, uPod: { value: 0 }, uFlareL: { value: 0 }, uFlareR: { value: 0 }, uCount: { value: 0 },
     uRounds: { value: 0 }, uGunLit: { value: 0 },
     uTapeY: { value: 0.3 }, uTapeHalf: { value: 0.6 }, uSide: { value: 1.05 }, uBrowY: { value: -0.44 }, uBrowHalf: { value: 1.5 },
+    uHeadY: { value: 0.41 }, uHeadH: { value: 0.13 }, uSpeedY: { value: -0.11 }, uSpeedH: { value: 0.44 }, uBack: { value: 0.42 },
   }
   const ret: Record<string, IUniform> = { uMove: { value: move }, face: { value: face }, uGain: { value: 0 }, uRatio: { value: 1 }, uSpin: { value: 0 }, uFlash: { value: 0 }, uRange: { value: 0 }, uResist: { value: 0 } }
   const quad = (): BufferGeometry => {
@@ -421,6 +436,7 @@ export function buildBrawlerHud(): BrawlerHud | null {
       uniforms.uTapeY.value = parts.tapeY; uniforms.uTapeHalf.value = parts.tapeHalf
       uniforms.uSide.value = Math.min(parts.side, p.ratio / 2 - 0.3)
       uniforms.uBrowY.value = parts.browY; uniforms.uBrowHalf.value = Math.min(parts.browHalf, p.ratio / 2 - 0.16)
+      uniforms.uHeadY.value = parts.headY; uniforms.uHeadH.value = parts.headH; uniforms.uSpeedY.value = parts.speedY; uniforms.uSpeedH.value = parts.speedH; uniforms.uBack.value = parts.back
       uniforms.uRatio.value = p.ratio
       lay(geo, p, tan, aspect)
       lay(retGeo, { x: 0, y: 0, h: upright ? RETICLE_H.upright : RETICLE_H.wide, depth: 2.4, ratio: 1, turn: 0 }, tan, aspect)

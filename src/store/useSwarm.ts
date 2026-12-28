@@ -285,6 +285,8 @@ function tick(n: number): void {
 
 const eyeD: Vec3 = [0, 0, 0]
 const p0: Vec3 = [0, 0, 0]
+/** The way a ship's launch leaves (flight.ts ShipLook launchFrom): its tube's. */
+const leadDir: Vec3 = [0, 0, -1]
 const p3: Vec3 = [0, 0, 0]
 const off = [0, 0, 0]
 
@@ -333,7 +335,7 @@ export function launchOne(now: number = performance.now()): boolean {
   } else { p3[0] = aim[0]; p3[1] = aim[1]; p3[2] = aim[2] }
   const from = side
   side = side === 1 ? -1 : 1
-  if (ship) ship.at(eyeD, frame, from, index, p0)
+  if (ship) ship.at(eyeD, frame, from, index, p0, leadDir)
   else launcherAt(eyeD, frame, from, p0)
   // A slot for it: never one whose missile is still flying (freeSlot).
   const slot = freeSlot(now)
@@ -344,7 +346,7 @@ export function launchOne(now: number = performance.now()): boolean {
   const f = swarmPool.flights[slot]
   // A missile still flying whose slot is taken (never, sized as the pool is) never lands: counted as clearing nothing.
   if (f.timer !== null) { clearTimeout(f.timer); noteLanded(0, 'other') }
-  const tf = planFlight(swarmPool.paths, slot * PATH_FLOATS, { p0, p3, frame, side: from, launchS: swarmClock(now), seed, reduced: prefersReducedMotion(), tuning: tuningNow(), lead: ship ? ship.lead : undefined })
+  const tf = planFlight(swarmPool.paths, slot * PATH_FLOATS, { p0, p3, frame, side: from, launchS: swarmClock(now), seed, reduced: prefersReducedMotion(), tuning: tuningNow(), lead: ship ? ship.lead : undefined, leadDir: ship ? leadDir : undefined })
   ship?.fired?.(from, index)
   f.live = true
   f.at = now

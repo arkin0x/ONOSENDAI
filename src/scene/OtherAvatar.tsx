@@ -48,14 +48,13 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { Quaternion, type Group, type Vector3 } from 'three'
+import type { Group, Quaternion, Vector3 } from 'three'
 import { AVATAR_LERP_MS, AvatarLerp, glideMsFor, stepOf, walkStepsBetween, type Vec3 } from '../lib/avatarLerp'
 import { renderDirection, type Position } from '../lib/space'
 import { useCyberspace } from '../store/useCyberspace'
 import { REST_FLOOR } from '../store/walkWalls'
 import { easeRest, restShift, useRestDrop } from './useRestDrop'
 import { drawnAvatars } from '../lib/targets'
-import { yawOnly } from '../lib/avatarEye'
 import { NO_MOVES, keepSeen, seeMove, seenOf, seenTurn, type SeenMoves } from '../lib/facing'
 import { TurnEase } from '../lib/turnEase'
 import { useAvatarFace } from '../store/avatarFace'
@@ -88,9 +87,10 @@ interface Props {
   /** Where a position is drawn in the current render frame (lib/space placeCentre). */
   place: (p: Position) => Vec3
   /**
-   * The turn to face, when the caller knows it: Cyberspace TV, from the tape.
-   * Left out, as everywhere else, the avatar faces the way its own moves
-   * seen here went (seeMove).
+   * The turn to face, when the caller knows it: Cyberspace TV, from the tape,
+   * already laid for the avatar's facing mode (lib/tv/tapeFacing.ts) and
+   * drawn as it is. Left out, as everywhere else, the avatar faces the way
+   * its own moves seen here went (seeMove).
    */
   turn?: Quaternion
   /** Their newest action is a spawn: the move to it is a respawn, which faces nothing, not a heading. */
@@ -263,11 +263,11 @@ export function OtherAvatar({ pubkey, color, center, position, movedAt = null, m
     const was = aimed.current
     const e = ease.current!
     if (!was || was.seen !== seen.current || was.turn !== turn || was.face !== face || was.view !== s.view) {
-      // UPRIGHT (DECK-0003 §1.18): a caller's turn laid level about your
-      // view's up, render +Y, so they stand on their feet on your screen
-      // however the compass has turned the world. Idempotent on a turn
-      // already level; seenTurn lays its own.
-      const target = turn ? (face === 'upright' ? yawOnly(turn, new Quaternion()) : turn) : seenTurn(seen.current, s.axes(), face)
+      // A caller's turn is laid for their facing mode already (Cyberspace TV:
+      // lib/tv/tapeFacing.ts), and is drawn as it is: one standing on a
+      // Mossweave wall is not to be laid level about your view's up again.
+      // seenTurn lays UPRIGHT level itself (DECK-0003 §1.18).
+      const target = turn ?? seenTurn(seen.current, s.axes(), face)
       if (!was || was.view !== s.view || was.face !== face) e.snap(target)
       else e.aim(target, now)
       aimed.current = { seen: seen.current, turn, face, view: s.view }

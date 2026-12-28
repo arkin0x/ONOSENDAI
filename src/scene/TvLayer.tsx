@@ -32,7 +32,7 @@ import { Vector3 } from 'three'
 import { GRID_RADIUS, originShift, placeCentre, renderDirection, type Position, type ViewAxes } from '../lib/space'
 import type { Framing } from '../lib/tv/director'
 import { drawnAvatars } from '../lib/targets'
-import { crossesUp, facingTurn } from '../lib/facing'
+import { tapeTurn, tvBlocksNear, type TapeFacing } from '../lib/tv/tapeFacing'
 import { useAvatarFace } from '../store/avatarFace'
 import { committedAnchor, committedScale } from '../lib/renderFrame'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
@@ -78,7 +78,7 @@ export function grownAt(born: number | undefined, now: number): number {
   return 1 - (1 - t) ** 3
 }
 
-function TapeAvatar({ pubkey, centre, position, at, from, born, place, subject, scaleExp, plane, ground, axes }: { pubkey: string; centre: [number, number, number]; position: Position; at?: number; from?: Position; born?: number; place: (p: Position) => [number, number, number]; subject: boolean; scaleExp: number; plane: number; ground: boolean; axes: ViewAxes }): JSX.Element {
+function TapeAvatar({ pubkey, centre, position, at, from, born, place, subject, scaleExp, plane, ground, blocks, axes }: { pubkey: string; centre: [number, number, number]; position: Position; at?: number; from?: Position; born?: number; place: (p: Position) => [number, number, number]; subject: boolean; scaleExp: number; plane: number; ground: boolean; blocks: boolean; axes: ViewAxes }): JSX.Element {
   const profile = useProfile(pubkey)
   // A TERRAIN shot's walker steps over the blocks it crosses rather than gliding through them (lib/tv/terrainGlide.ts).
   const glide = useMemo(() => new GroundGlide(), [])
@@ -87,23 +87,19 @@ function TapeAvatar({ pubkey, centre, position, at, from, born, place, subject, 
     glide.on = ground ? { position, from, plane, centre, axes, voxels: tvTerrainVoxels } : null
   }, [glide, ground, position, from, plane, centre, axes])
   const text = tvName(pubkey, profile?.name)
-  // Facing the way it went, from where it was to where it is, as every
-  // avatar does after a move (lib/facing.ts; arkinox, 2026-10-18: "when my
-  // avatar moves, it always faces the same direction").
-  // UPRIGHT (DECK-0003 §1.18) keeps its heading on a move straight up or
-  // down the view: the last tape move that went across the view's up.
+  // Facing the way it went, from where it was to where it is, UPRIGHT
+  // keeping its heading on a climb, and standing on a Mossweave wall or
+  // ceiling as the walker's own game draws it, read off TERRAIN's blocks
+  // where they are drawn (lib/tv/tapeFacing.ts).
   const face = useAvatarFace(pubkey)
   const view = useCyberspace((s) => s.view)
-  const level = useRef<[Position, Position] | null>(null)
+  const keep = useRef<TapeFacing>({ level: null })
   const turn = useMemo(() => {
-    const axes = useCyberspace.getState().axes()
+    const s = useCyberspace.getState()
     const move: [Position, Position] | null = from ? [from, position] : null
-    if (face !== 'upright') return facingTurn(axes, move, face)
-    if (move && crossesUp(move[0], move[1], axes)) level.current = move
-    // A kept move counts only while it still goes across the view's up: a compass turn can make it a climb.
-    const kept = level.current && crossesUp(level.current[0], level.current[1], axes) ? level.current : null
-    return facingTurn(axes, kept ?? move, face)
-  }, [from, position, face, view])
+    const near = blocks && move ? { to: tvBlocksNear(tvTerrainVoxels, move[1], plane), from: tvBlocksNear(tvTerrainVoxels, move[0], plane) } : null
+    return tapeTurn(keep.current, s.view, s.axes(), move, face, near)
+  }, [from, position, face, view, blocks, plane])
   // As large as the stream's text asked, for its share of the frame (lib/tv/broadcast); as it is on the site.
   const frameW = useThree((st) => st.size.width)
   const labelPx = TV_LABEL_PX * broadcastScale(TV_LABEL_PX, frameW)
@@ -449,7 +445,7 @@ export function TvLayer({ axes }: { axes: ViewAxes }): JSX.Element {
       {/* Trails always, never behind the Chain trail switch (see the top of this file). */}
       {near.map((p) => (p.a.path && p.a.path.length > 1 ? <TvTrail key={`trail-${p.pk}`} pubkey={p.pk} path={p.a.path} place={place} /> : null))}
       {near.map((p) => (
-        <TapeAvatar key={p.pk} pubkey={p.pk} centre={p.centre} position={p.a.position} at={p.a.at} from={p.a.from} born={p.a.born} place={place} subject={shot?.kind === 'trip' && p.pk === shot.pubkey} scaleExp={scaleExp} plane={p.a.plane} ground={terrainShot && scaleExp === 0 && shot?.kind === 'trip' && p.pk === shot.pubkey} axes={axes} />
+        <TapeAvatar key={p.pk} pubkey={p.pk} centre={p.centre} position={p.a.position} at={p.a.at} from={p.a.from} born={p.a.born} place={place} subject={shot?.kind === 'trip' && p.pk === shot.pubkey} scaleExp={scaleExp} plane={p.a.plane} ground={terrainShot && scaleExp === 0 && shot?.kind === 'trip' && p.pk === shot.pubkey} blocks={terrainShot && scaleExp === 0} axes={axes} />
       ))}
     </>
   )

@@ -6,8 +6,9 @@
  *
  * One chunk of blocks made here (a stone floor at y 4 and a Mossweave wall in x = 20, its face looking -X), meshed by
  * the page's own blocks worker and handed to TV as a TERRAIN shot's drawn chunk and voxels. Scenes:
- * - flat: the red icosahedron walking the floor, the camera orbiting it a little above level;
- * - wall: a small dart (white nose, yellow fin on top, feet at its origin) walking along the wall, chased;
+ * - flat: the dart walking the floor, the camera orbiting it a little above level (a worn shape's origin is its feet;
+ *   the icosahedron's half height already stands it on the floor);
+ * - wall: the dart (white nose, yellow fin on top, feet at its origin) walking along the wall, chased;
  * - vines: the icosahedron walking toward the wall, the camera behind it looking at the wall's face.
  *
  * Logs, for each picture, how far the drawn avatar is from its cell's centre (blocks, cyberspace axes) and how many
@@ -84,7 +85,7 @@ async function scene(page, which, walker) {
     const cell = (x, y, z) => ({ x: B + BigInt(x), y: B + BigInt(y), z: B + BigInt(z) })
     const moves = { flat: [cell(10, 5, 9), cell(10, 5, 15)], wall: [cell(19, 10, 9), cell(19, 10, 15)], vines: [cell(14, 5, 15), cell(16, 5, 15)] }
     const [from, to] = moves[which]
-    if (which === 'wall') {
+    if (which !== 'vines') {
       const v = (x, y, z, c) => ({ p: [0, 0, 0], t: [x, y, z], c })
       const dart = { id: 'dart', name: 'Dart', unit: 0, extent: 1, mode: 'solid', up: false, spin: 0,
         vertices: [v(0, 12, 60, [1, 1, 1]), v(-36, 0, -36, [1, 0.15, 0.15]), v(36, 0, -36, [1, 0.15, 0.15]), v(0, 66, -36, [1, 0.9, 0.1])],

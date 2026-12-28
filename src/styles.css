@@ -24740,3 +24740,8 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .markerform__wait { font-variant-numeric: tabular-nums; }
 .markerform__refusal { font-size: 10.5px; color: #ffb547; }
 .markerplace { width: min(300px, calc(100vw - 24px)); }
+/* A phone held upright: the card is taller than the well's, so it stands over JUMP and DOWN (which are drawn over
+   TERRAIN), 8px clear of their top, never under them. */
+@media (max-width: 899px) and (min-height: 521px) {
+  .app:has(.terrainview .terraindock--touch) .markerplace { bottom: calc(var(--walkside-bottom) + var(--walkside-lift) + var(--air-raise, 0px) + var(--walkside-h) + 8px); }
+}

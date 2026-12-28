@@ -83,8 +83,8 @@ for (const size of SIZES) {
   const bar = page.locator('.terrain-hotbar').first()
   if (await bar.count()) await bar.screenshot({ path: `${OUT}/${size.name}-2-hotbar.png` }).catch(() => {})
 
-  // 2. PLACE: two cells ahead on the floor, as the terrain's PLACE does (store/useTerrain.ts -> beginMarkerPlacing).
-  const begun = await page.evaluate(async () => {
+  // 2. PLACE: two cells ahead on the floor (four on a desktop, whose view starts closer), as the terrain's PLACE does (store/useTerrain.ts -> beginMarkerPlacing).
+  const begun = await page.evaluate(async (ahead) => {
     const t = await import('/src/store/useTerrain.ts')
     const m = await import('/src/store/useMarkers.ts')
     const db = await import('/src/lib/terrain/terrainDb.ts')
@@ -94,16 +94,22 @@ for (const size of SIZES) {
     const f = walkLookDirection().forward
     const len = Math.hypot(f.x, f.z) || 1
     const fx = len > 0.05 ? f.x / len : 1, fz = len > 0.05 ? f.z / len : 0
-    const x = Math.round(w[0] + fx * 2), y = w[1] - 1, z = Math.round(w[2] + fz * 2)
+    const x = Math.round(w[0] + fx * ahead), y = w[1] - 1, z = Math.round(w[2] + fz * ahead)
     const o = s.world.origin
     return m.beginMarkerPlacing({ x: o.x + BigInt(x), y: o.y + BigInt(y), z: o.z + BigInt(z) }, s.plane, t.headNow(), db.markersHeld(t.useTerrain.getState().inventory)) ?? 'open'
-  })
+  }, size.touch ? 2 : 4)
   await page.waitForTimeout(800)
   const card = page.locator('.markerplace')
   note(begun === 'open' && (await card.count()) === 1, `${size.name}: the card ${begun}`)
   await page.locator('.markerform__title').fill('Quiet Stacks').catch(() => {})
   await page.locator('.markerform__desc').fill('Old servers, kept warm.\nWalk in slowly.').catch(() => {})
   await page.waitForTimeout(400)
+  const clear = await page.evaluate(() => {
+    const c = document.querySelector('.markerplace')?.getBoundingClientRect()
+    const keys = [...document.querySelectorAll('.walkside .touchpad__key')].filter((e) => e.getClientRects().length).map((e) => e.getBoundingClientRect())
+    return !!c && c.top >= 0 && keys.every((k) => k.right <= c.left || k.left >= c.right || k.bottom <= c.top || k.top >= c.bottom)
+  })
+  note(clear, `${size.name}: the card stands clear of JUMP and DOWN, all on screen`)
   await shot('3-place-card')
   await page.locator('.markerform__go').click().catch(() => {})
   const seen = await page.evaluate(async () => {

@@ -189,6 +189,7 @@ import { countingLanes, laneRecord } from '../lib/walkLaneStats'
 import { walkNow } from '../lib/stallDt'
 import { RAMP_MS } from '../lib/gravityWell/wellField'
 import { wellHold } from './wellHold'
+import { noteStepPush, noteStepPushes } from './stepPush'
 import { ANCHOR_EVERY_MS, anchorPath, noteAnchorMiss, splitStep, type Clear } from '../lib/walkAnchor'
 import { shipDrive } from '../lib/ships/drive'
 
@@ -653,11 +654,19 @@ export const useWalk = create<WalkState>((set, get) => ({
     takeWallWait()
     // Under gravity a diagonal ends where it walks off a floor, and a slide is taken only onto one (lib/walkSlide.ts).
     const stands = gravity ? (at: Position): boolean => standing(at, items, true, g) : undefined
-    const move = planWalkMove(from, heading ?? { main: dir, side: null, lean: null }, length, stepAlong, { stands, down: g })
+    const way = heading ?? { main: dir, side: null, lean: null }
+    const move = planWalkMove(from, way, length, stepAlong, { stands, down: g })
     if (waitedForWalls(() => get().press(name, strafe, view))) return
     if (move.by) wallChip(move.by)
+    // Each way pushed that did not go, as fluid WALK keeps the faces that hold it: a Mossweave wall walked into takes you (store/stepPush.ts).
+    noteStepPushes(from, move.along ? move.to : from, way, nowMs())
     if (!move.along || samePosition(move.to, from)) return
-    const next: Position = { ...move.to }
+    // Mossweave's corners and edges, asked as fluid WALK asks them (fluidCross), with this press's own way as the push.
+    const corner = gravity && !ride && stands && cornerHook ? cornerHook(from, move.to, g, stands(move.to), way.main, stepWish(way)) : 'go'
+    if (corner === 'stop') { noteStepPush(way.main, nowMs()); return }
+    // Over an edge: one gibson level the way of the edge, never the settle the walk's own step would have made.
+    const over = typeof corner === 'object' ? corner : null
+    const next: Position = over ? { ...from, [over.along.axis]: from[over.along.axis] + BigInt(over.along.dir) * length } as Position : { ...move.to }
     const sign = move.along.dir
     const side = move.side
     // Riding: a step on the moving object is no move of the chain's; a step off it ends the ride (rideStep).
@@ -682,8 +691,25 @@ export const useWalk = create<WalkState>((set, get) => ({
       // step more than a segment may cost: the open one goes to be proved and
       // this step starts the next.
       if (open) closeOpen()
-      openSegment(from, next, { axis: move.along.axis, dir: sign }, side, items, gravity ? g.axis : null)
+      openSegment(from, next, over ? over.along : { axis: move.along.axis, dir: sign }, over ? null : side, items, gravity ? g.axis : null)
       pump()
+    }
+    if (over) {
+      // Over the edge: one more gibson, the way that was down, as a step of its own; then down turns onto the face
+      // round the edge (the hook turns the view, and down follows it), so nothing falls in between. As fluidCross.
+      const round = raised(next, g, -1n)
+      const cur = get().open
+      if (cur && segmentGrows(cur, round, cs.plane, items)) {
+        set({ open: { ...cur, end: round } })
+      } else {
+        if (cur) closeOpen()
+        openSegment(next, round, { axis: g.axis, dir: g.dir }, null, items, null)
+        pump()
+      }
+      useCyberspace.setState({ cursor: { ...round } })
+      armSettle()
+      over.turn()
+      return
     }
     // The view and the avatar go now; the proof catches up.
     useCyberspace.setState({ cursor: { ...next } })
@@ -723,9 +749,18 @@ export type FluidCross = { kind: 'moved'; from: Position; to: Position; rolled?:
  * stands at `to`; `main`: of a slanted step's two ways, the one that came due. `go`: the walk's own step. `stop`: held
  * where you are. `{ along, turn }`: over the edge, one gibson level the way `along` (whatever the walk's own step would
  * have settled onto) and one down, and `turn` is called once you are there, to turn down onto the face round the edge.
+ * `wish`: the way the walk is pushed, in cyberspace axes; fluid WALK's own (store/walkFluid.ts fluidWish) when absent,
+ * a step WALK press's heading (stepWish) when it asks.
  */
-export type CornerHook = (from: Position, to: Position, g: Readonly<AxisDirection>, floored: boolean, main: Readonly<AxisDirection>) => 'go' | 'stop' | { along: AxisDirection; turn: () => void }
+export type CornerHook = (from: Position, to: Position, g: Readonly<AxisDirection>, floored: boolean, main: Readonly<AxisDirection>, wish?: Readonly<{ x: number; y: number; z: number }>) => 'go' | 'stop' | { along: AxisDirection; turn: () => void }
 let cornerHook: CornerHook | null = null
+/** A step WALK press's way as a push (CornerHook's `wish`): a whole step along its axis, and its side's for a diagonal. */
+function stepWish(way: WalkHeading): { x: number; y: number; z: number } {
+  const w = { x: 0, y: 0, z: 0 }
+  w[way.main.axis] = way.main.dir
+  if (way.side) w[way.side.axis] = way.side.dir
+  return w
+}
 export function setCornerHook(hook: CornerHook | null): void {
   cornerHook = hook
 }
@@ -1621,6 +1656,8 @@ function airStep(f: Fall, heading: WalkHeading, fluid: boolean): FluidCross {
     return { kind: 'wait' }
   }
   if (move.by) wallChip(move.by)
+  // A press in the air pushes as one on the ground does (press): a Mossweave wall met in a jump takes you. Fluid WALK keeps its own.
+  if (!fluid) noteStepPushes(at, move.along ? move.to : at, heading, now)
   if (!move.along || samePosition(move.to, at)) return { kind: 'held', by: move.by !== null }
   const { axis, dir: sign } = move.along
   const side = move.side

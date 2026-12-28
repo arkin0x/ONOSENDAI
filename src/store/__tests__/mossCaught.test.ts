@@ -22,7 +22,7 @@ const h = vi.hoisted(() => ({
   /** What the walk asks of a step, as store/mossCaught.ts set it (store/useWalk.ts setCornerHook). */
   /** Speeds asked to carry on round a turn (store/walkFluid.ts fluidCarry): [the way into the face, the way it carries on]. */
   carried: [] as unknown[][],
-  hook: null as null | ((from: unknown, to: unknown, g: unknown, floored: boolean, main: unknown) => 'go' | 'stop' | { along: { axis: string; dir: number }; turn: () => void }),
+  hook: null as null | ((from: unknown, to: unknown, g: unknown, floored: boolean, main: unknown, wish?: { x: number; y: number; z: number }) => 'go' | 'stop' | { along: { axis: string; dir: number }; turn: () => void }),
   /** The way the walk is pushed (store/walkFluid.ts fluidWish). */
   wish: { x: 0, y: 0, z: 0 },
   fall: null as { v0: number; doubled: boolean; rose?: boolean; met?: { x: bigint; y: bigint; z: bigint } | null } | null,
@@ -64,6 +64,7 @@ import { downFace, pressDownUnderGravity, pressGravityOff, resetDownPresses } fr
 import { canonicalQuaternion, viewAxes } from '../../lib/space'
 import { walkFacing, walkFall } from '../../lib/walkEye'
 import { ARRIVE_MS, LET_GO_REST_MS, setMossWallsForTest, viewWithUp } from '../../lib/materials/mossWalls'
+import { clearStepPushes, noteStepPushes } from '../stepPush'
 
 const caught = (): boolean => useMossCaught.getState().caught
 
@@ -73,6 +74,7 @@ beforeEach(() => {
   h.cs.walking = true
   h.cs.view = canonicalQuaternion()
   h.held.clear()
+  clearStepPushes()
   h.moss = null
   h.block = null
   h.carried.length = 0
@@ -1368,5 +1370,92 @@ describe('corners and edges (walls and ceilings on)', () => {
     h.fall = null
     setMossWallsForTest(false)
     expect(ask([3, 13, 5], false)).toBe('go')
+  })
+})
+
+// The owner, 2026-12-28: "bug: mossweave does not work in non-fluid walk mode". The step WALK has no fluid frame to
+// keep the faces that held it (store/walkFluid.ts fluidState().held is fluid's alone, and stays empty), so its presses
+// note their own pushes (store/stepPush.ts), and its steps ask the corner hook with their own way as the push.
+describe('the step WALK (fluid off): Mossweave as fluid WALK has it, from the presses', () => {
+  const up = (): number[] => { const u = viewAxes(h.cs.view as never).up; return [u.axis === 'x' ? u.dir : 0, u.axis === 'y' ? u.dir : 0, u.axis === 'z' ? u.dir : 0] }
+  const MOSS = 71, ROCK = 1
+  const pos = (c: number[]) => ({ x: BigInt(c[0]), y: BigInt(c[1]), z: BigInt(c[2]) })
+  /** A press from where you are the way `main` that a face held: it went nowhere. */
+  const press = (main: { axis: 'x' | 'y' | 'z'; dir: 1 | -1 }): void => { noteStepPushes(pos(h.at), pos(h.at), { main, side: null, lean: null }, h.now) }
+  /** A rock floor at y 9 and a Mossweave wall at x 4, from the floor up to y 12 and from z 3 to z 7. */
+  const wall = (x: number, y: number, z: number): number => (y === 9 ? ROCK : x === 4 && y >= 10 && y <= 12 && z >= 3 && z <= 7 ? MOSS : 0)
+  beforeEach(() => { setMossWallsForTest(true) })
+
+  it('a Mossweave wall a press walks into takes you: the view turns so the wall is under your feet, and the button reads CAUGHT', () => {
+    h.block = wall
+    press({ axis: 'x', dir: 1 })
+    mossCaughtFrame()
+    expect([caught(), up(), h.down]).toEqual([true, [-1, 0, 0], { axis: 'x', dir: 1 }])
+  })
+
+  it('not a press that went, not one longer ago than a push stays fresh, and not a press into rock', () => {
+    h.block = wall
+    noteStepPushes(pos(h.at), pos([4, 10, 5]), { main: { axis: 'x', dir: 1 }, side: null, lean: null }, h.now)
+    mossCaughtFrame()
+    expect(caught()).toBe(false)
+    press({ axis: 'x', dir: 1 })
+    h.now += 301
+    mossCaughtFrame()
+    expect(caught()).toBe(false)
+    h.block = (x, y) => (y === 9 ? ROCK : x === 4 ? ROCK : 0)
+    press({ axis: 'x', dir: 1 })
+    mossCaughtFrame()
+    expect([caught(), up()]).toEqual([false, [0, 1, 0]])
+  })
+
+  it('caught on a Mossweave floor, a press into a Mossweave wall carries you up onto it', () => {
+    h.block = (x, y, z) => (y === 9 ? MOSS : wall(x, y, z))
+    mossCaughtFrame()
+    expect([caught(), up()]).toEqual([true, [0, 1, 0]])
+    press({ axis: 'x', dir: 1 })
+    mossCaughtFrame()
+    expect([caught(), up(), h.down]).toEqual([true, [-1, 0, 0], { axis: 'x', dir: 1 }])
+  })
+
+  it('walked up the wall and back down to the rock at its foot, the press into the ground steps you out, upright', () => {
+    h.block = wall
+    press({ axis: 'x', dir: 1 })
+    mossCaughtFrame()
+    clearStepPushes()
+    h.at = [3, 11, 5]
+    mossCaughtFrame()
+    h.at = [3, 10, 5]
+    mossCaughtFrame()
+    expect(caught()).toBe(true)
+    press({ axis: 'y', dir: -1 })
+    mossCaughtFrame()
+    expect([caught(), up()]).toEqual([false, [0, 1, 0]])
+  })
+
+  it('a press in a jump off a Mossweave floor into a Mossweave wall: the wall has you', () => {
+    h.block = (x, y, z) => (y === 9 ? MOSS : wall(x, y, z))
+    mossCaughtFrame()
+    h.fall = { v0: 25.8, doubled: false }
+    walkFall.active = true
+    walkFall.offset = 1
+    mossCaughtFrame()
+    h.at = [3, 10, 5]
+    press({ axis: 'x', dir: 1 })
+    mossCaughtFrame()
+    expect([caught(), up()]).toEqual([true, [-1, 0, 0]])
+  })
+
+  it('off the edge of an upright Mossweave floor, a press rolls you over onto its side by its own way, with nothing in fluid WALK\'s push', () => {
+    // A Mossweave slab three thick, its top at y 9, ending at x 3: nothing beyond or below.
+    h.block = (x, y) => (y <= 9 && y >= 7 && x <= 3 ? MOSS : 0)
+    mossCaughtFrame()
+    Object.assign(h.wish, { x: 0, y: 0, z: 0 })
+    const r = h.hook!(pos(h.at), pos([4, 10, 5]), h.down, false, { axis: 'x', dir: 1 }, { x: 1, y: 0, z: 0 })
+    expect(typeof r).toBe('object')
+    h.at = [4, 9, 5]
+    ;(r as { turn: () => void }).turn()
+    expect([up(), h.down]).toEqual([[1, 0, 0], { axis: 'x', dir: -1 }])
+    mossCaughtFrame()
+    expect(caught()).toBe(true)
   })
 })

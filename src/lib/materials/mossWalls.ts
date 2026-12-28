@@ -16,6 +16,8 @@
 
 import { Quaternion, Vector3 } from 'three'
 import type { AxisDirection } from '../space'
+import { solid } from '../terrain/blocks'
+import { MOSSWEAVE } from './materialRecipes'
 
 const KEY = 'onosendai:mosswalls'
 
@@ -66,6 +68,47 @@ export function viewWithUp(view: Quaternion, up: AxisDirection): Quaternion {
   if (dot < -0.5) turn.setFromAxisAngle(new Vector3(0, 0, -1).applyQuaternion(view).normalize(), Math.PI)
   else turn.setFromAxisAngle(now.cross(want).normalize(), Math.PI / 2)
   return turn.multiply(view).normalize()
+}
+
+/**
+ * The ways a Mossweave face can look and have a walker, its way out being the walker's up: the four walls, then a
+ * ceiling. A floor is the up the view has of its own (cyberspace +Y), which turns nothing.
+ */
+const WAYS: readonly AxisDirection[] = [
+  { axis: 'x', dir: 1 }, { axis: 'x', dir: -1 }, { axis: 'z', dir: 1 }, { axis: 'z', dir: -1 }, { axis: 'y', dir: -1 },
+]
+
+/** The block `dx, dy, dz` cells from a walker's own, along cyberspace x, y, z: its id, or -1 where it is not known. */
+export type BlockNear = (dx: number, dy: number, dz: number) => number
+
+/**
+ * The Mossweave faces a walker standing in a cell could be on, by the way each looks (its way out, the walker's up),
+ * for whoever sees only where walkers stand: Cyberspace TV (a walk's down is never published: store/mossCaught.ts).
+ * Ground under the feet, cyberspace -Y, is a floor and turns nothing: none, as there are none where that block is not
+ * known. Otherwise each Mossweave block beside the cell or over it is a wall or a ceiling that holds it there.
+ */
+export function mossFacesAt(block: BlockNear): AxisDirection[] {
+  const under = block(0, -1, 0)
+  if (under < 0 || solid(under)) return []
+  const faces: AxisDirection[] = []
+  for (const w of WAYS) {
+    // The block a face looking `w` belongs to lies the other way from the walker.
+    const o = -w.dir
+    if (block(w.axis === 'x' ? o : 0, w.axis === 'y' ? o : 0, w.axis === 'z' ? o : 0) === MOSSWEAVE) faces.push(w)
+  }
+  return faces
+}
+
+/**
+ * The Mossweave face a walker's move ends on, by the way it looks; null on the ground or off Mossweave. `to` reads the
+ * blocks round where the move ended, `from` round where it began: a face under both ends first (a walk along a wall),
+ * else the first under the end alone (onto it round a corner).
+ */
+export function mossFaceOfMove(to: BlockNear, from: BlockNear | null): AxisDirection | null {
+  const end = mossFacesAt(to)
+  if (end.length === 0) return null
+  const start = from ? mossFacesAt(from) : []
+  return end.find((f) => start.some((g) => g.axis === f.axis && g.dir === f.dir)) ?? end[0]
 }
 
 /** How long the face you just left may not take you again, in ms; any other face takes you at once (the owner: face to face). */

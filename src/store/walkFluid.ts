@@ -40,7 +40,7 @@ import { UP_HOLD } from '../lib/gravityWell/wellRules'
 import { GRIP_STATIC, wellDoubleJump, wellJump, wellScratch, wellStandOn, wellStep, wishAcross, type WellStepEnv, type WishInput } from '../lib/gravityWell/wellWalk'
 import { wellField, wellHold, wellView, wellWalker } from './wellHold'
 import { noPull, tellPull, useWellPull } from './wellPull'
-import { armLanding, hearCore } from './wellSounds'
+import { armLanding, forgetCore, hearCore } from './wellSounds'
 import { clearFluidPause, fluidNudge, fluidOn, fluidPauseCheck, useFluidWalk } from './fluidSwitch'
 import { heldLevel, heldNow, runHeld } from './walkHold'
 import { stickShipShare } from '../lib/walkStick'
@@ -1475,8 +1475,9 @@ function wellFrame(gravity: boolean, idle: boolean, g: AxisDirection, plane: num
     if (!standing) for (const a of AXES) st.glide[a] += walkGlide[a] - (st.frac[a] + st.glide[a])
     const was = st.anchor ? { ...st.anchor } : null
     wellHold.active = true
-    // Taken by the wells: the next time it comes to stand on a core may be a landing (store/wellSounds.ts).
-    armLanding()
+    // Taken by the wells in the air: the next time it comes to stand on a core may be a landing (store/wellSounds.ts).
+    // Taken standing (gravity turned on where it stands), it is no landing.
+    if (!standing) armLanding()
     clearAsked()
     wellsTakeHold()
     const cs = useCyberspace.getState()
@@ -1499,6 +1500,8 @@ function wellFrame(gravity: boolean, idle: boolean, g: AxisDirection, plane: num
     wellHold.active = false
     wildCarry.key = ''
     noPull()
+    // Its landings start again from nothing the next time the wells take it: nothing heard while they did not.
+    forgetCore()
     wellSettle.axis = -1
     clearAsked()
     // Standing on ground that is the walk's own too: the feet stay on it.
@@ -1589,7 +1592,7 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
   wellView.up.set(b.up)
   wellView.turned = true
   tellPull(dt)
-  hearCore(b.onCore, b.onCore && b.core >= 0 && wellField.isMoving(b.core), down, now)
+  hearCore(b.onCore, b.onCore && b.core >= 0 && wellField.isMoving(b.core), down, now, b.grounded)
 }
 
 // ---------------------------------------------------------------------------

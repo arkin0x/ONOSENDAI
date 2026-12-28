@@ -10,7 +10,7 @@
  * | the globe | a dark gray ball at the centre, WELL_GLOBE_R in radius (WELL_GLOBE_R_CHUNK in TERRAIN, in place of the cube, whose edges and dot fade out as it grows), laid along the cyberspace axes so it turns with the arrows: a cube pressed onto it, and each of its six faces tinted, faintly, by the colour of the axis it lies on (X red, Y green, Z blue), a + face fuller than its - face; a placed well's is cut into panels by fine seams with a hairline of the placed wells' cyan where two faces meet, a wild well's cracked by jagged crags with embers in some, as the wells themselves are (scene/wellSurface.ts, scene/wellCrags.ts) |
  * | the arrows, X Y Z, the black sun | where they always are: the arrows stand out of the ball (TERRAIN has none), the letters and the sun as before |
  * | your dot | the red dot TERRAIN's cube has, on the ball's surface the way you are from the well's centre (wellDotAt); drawn through the ball, dimmer, when that side is turned away |
- * | the swap | eased both ways over WELL_EASE_S: the ball grows out of the centre dot as the silver balls and the flow fade, and shrinks back into it; nothing jumps |
+ * | the swap | eased both ways over WELL_EASE_S: the ball grows out of the centre dot as the silver balls and the flow fade, and shrinks back into it; nothing jumps. It comes as the pull takes you and goes only after WELL_LEAVE_S out of every pull, so the edge of a reach never pulses it |
  *
  * The well is the one you stand on, or else the one pulling you hardest (mainBall). Read on the compass's own frames
  * into one object, written in place: nothing allocated.
@@ -30,6 +30,11 @@ export const WELL_GLOBE_R = 0.66
 export const WELL_GLOBE_R_CHUNK = 0.8
 /** How long the swap takes either way, seconds. */
 export const WELL_EASE_S = 0.45
+/**
+ * Out of every pull this long, seconds, before the ball goes (it comes at once): walking along the edge of a well's
+ * reach, in and out of it, the compass stays the well instead of pulsing.
+ */
+export const WELL_LEAVE_S = 1.5
 /** Your dot on it, and its dark rim. */
 export const WELL_DOT_R = 0.1
 export const WELL_DOT_RIM = WELL_DOT_R * 1.3
@@ -46,12 +51,16 @@ export interface WellGlobe {
   at: V3
   /** The well is a wild one. */
   wild: boolean
-  /** Its slot in the field, -1 for none. */
-  slot: number
+  /** The well's key in the field ('' for none): what kind it is, and its cracks, follow the well, never a slot reused by another. */
+  key: string
+  /** The ball is wanted: a pull took you, and you have not been out of every pull for WELL_LEAVE_S since. */
+  held: boolean
+  /** How long you have been out of every pull while it is held, seconds. */
+  out: number
 }
 
 export function noWellGlobe(): WellGlobe {
-  return { mix: 0, shown: 0, has: false, at: vec3(0, 1, 0), wild: false, slot: -1 }
+  return { mix: 0, shown: 0, has: false, at: vec3(0, 1, 0), wild: false, key: '', held: false, out: 0 }
 }
 
 /** Whether the well compass shows: a well pulls you (the chip's warning, lit, with gravity on) and you walk at your head. */
@@ -72,19 +81,26 @@ export function mainBall(g: CompassGravity): number {
 
 const easeOf = (m: number): number => m * m * (3 - 2 * m)
 
+/** What the compass knows of a field slot: its well's key, and whether that well is wild. */
+export interface WellKinds { keyOf: (slot: number) => string; wild: (slot: number) => boolean }
+
 /**
- * One compass frame, `dt` seconds after the last: the swap eased toward `on`, and your place on the well read from `g`
- * (you from the main ball's centre: g.point less its ballAt, both from the anchor gibson). While no ball is seen (the
- * warning lingering a moment after the pull), the last place is kept. `wild(slot)` says what kind of well a slot is.
- * True when anything drawn changed.
+ * One compass frame, `dt` seconds after the last: the swap eased in at once when `on` (a well pulls you, wellCompassOn),
+ * and out only once you have been out of every pull for WELL_LEAVE_S or stop walking at your head (g.flow); your place
+ * on the well read from `g` (you from the main ball's centre: g.point less its ballAt, both from the anchor gibson).
+ * While no ball is seen (just after the pull), the last place is kept. `kinds` tells the well of a slot. True when
+ * anything drawn changed.
  */
-export function stepWellGlobe(s: WellGlobe, on: boolean, g: CompassGravity, dt: number, wild: (slot: number) => boolean): boolean {
+export function stepWellGlobe(s: WellGlobe, on: boolean, g: CompassGravity, dt: number, kinds: WellKinds): boolean {
   const was = s.shown
   const step = dt > 0 ? dt / WELL_EASE_S : 0
-  s.mix = on ? Math.min(1, s.mix + step) : Math.max(0, s.mix - step)
+  if (on) { s.held = true; s.out = 0 }
+  else if (!g.flow) { s.held = false; s.out = 0 }
+  else if (s.held) { s.out += Math.max(0, dt); if (s.out >= WELL_LEAVE_S) { s.held = false; s.out = 0 } }
+  s.mix = s.held ? Math.min(1, s.mix + step) : Math.max(0, s.mix - step)
   s.shown = easeOf(s.mix)
   let moved = s.shown !== was
-  const k = on ? mainBall(g) : -1
+  const k = s.held ? mainBall(g) : -1
   if (k >= 0) {
     for (let c = 0; c < 3; c++) {
       const v = g.point[c] - g.ballAt[3 * k + c]
@@ -92,7 +108,8 @@ export function stepWellGlobe(s: WellGlobe, on: boolean, g: CompassGravity, dt: 
     }
     s.has = true
     const slot = g.ballSlot[k]
-    if (slot !== s.slot) { s.slot = slot; s.wild = slot >= 0 && wild(slot); moved = true }
+    const key = slot >= 0 ? kinds.keyOf(slot) : ''
+    if (key !== s.key) { s.key = key; s.wild = key !== '' && kinds.wild(slot); moved = true }
   }
   return moved
 }

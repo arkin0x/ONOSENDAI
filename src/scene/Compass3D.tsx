@@ -710,8 +710,8 @@ const WELL_INVERSE = new Quaternion()
 /** Your dot's opacity: facing you, and turned away behind the ball (drawn through it, dimmer). */
 const WELL_DOT_NEAR = 1
 const WELL_DOT_FAR = 0.4
-/** Wild or not, by a slot of the field. */
-const wildSlot = (slot: number): boolean => wellField.isMoving(slot)
+/** A field slot's well: its key, and whether it is wild. */
+const WELL_KINDS = { keyOf: (slot: number): string => wellField.keyOf(slot), wild: (slot: number): boolean => wellField.isMoving(slot) }
 
 /** The flow and the ball (see above), and the well compass: read and moved on the compass's own frames, before it draws. */
 function GravityFlow({ dirs, chunk, drawn, here, pose, centre, wellShare }: { dirs: Dirs; chunk: boolean; drawn: { current: Drawn }; here: { current: Here }; pose: Quaternion; centre: { current: Mesh | null }; wellShare: { current: number } }): JSX.Element {
@@ -729,7 +729,7 @@ function GravityFlow({ dirs, chunk, drawn, here, pose, centre, wellShare }: { di
   const globeGroup = useRef<Group>(null)
   const globeBall = useRef<Mesh>(null)
   const globeDot = useRef<Mesh>(null)
-  const globeSlot = useRef(-2)
+  const globeKey = useRef<string | null>(null)
   // Whether the compass's canvas is on screen, kept by the browser (IntersectionObserver), never measured in a frame.
   const gl = useThree((s) => s.gl)
   const seen = useRef(true)
@@ -746,7 +746,7 @@ function GravityFlow({ dirs, chunk, drawn, here, pose, centre, wellShare }: { di
     const dt = Number.isFinite(was.frameAt) ? Math.min(0.1, Math.max(0, (now - was.frameAt) / 1000)) : 0
     was.frameAt = now
     // The well compass: eased in and out with the pull.
-    if (stepWellGlobe(globe, wellCompassOn(useWellPull.getState(), g.flow), g, dt, wildSlot)) drawn.current.again = true
+    if (stepWellGlobe(globe, wellCompassOn(useWellPull.getState(), g.flow), g, dt, WELL_KINDS)) drawn.current.again = true
     const m = globe.shown
     wellShare.current = m
     const plainShare = 1 - m
@@ -761,9 +761,9 @@ function GravityFlow({ dirs, chunk, drawn, here, pose, centre, wellShare }: { di
       u.uX.value.copy(dirs.x); u.uY.value.copy(dirs.y); u.uZ.value.copy(dirs.z)
       u.uFade.value = m
       u.uWild.value = globe.wild ? 1 : 0
-      if (globe.slot !== globeSlot.current) {
-        globeSlot.current = globe.slot
-        u.uSeed.value = globe.slot >= 0 && globe.slot < wellField.n ? wellSeedOf(wellField.keyOf(globe.slot)) : 0
+      if (globe.key !== globeKey.current) {
+        globeKey.current = globe.key
+        u.uSeed.value = globe.key !== '' ? wellSeedOf(globe.key) : 0
       }
       globeBall.current?.scale.setScalar(Math.max(0.001, globeR * m))
       const d = globeDot.current

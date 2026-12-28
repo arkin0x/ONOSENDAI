@@ -8,13 +8,13 @@ import { describe, expect, it } from 'vitest'
 import { Vector3 } from 'three'
 import { noCompassGravity, type CompassGravity } from '../compassGravity'
 import { localDir } from '../Compass3D'
-import { WELL_EASE_S, WELL_GLOBE_FRAGMENT, WELL_GLOBE_R, WELL_GLOBE_VERTEX, mainBall, noWellGlobe, stepWellGlobe, wellCompassOn, wellDotAt, wellFaceOf, wellSeedOf } from '../compassWell'
+import { WELL_EASE_S, WELL_LEAVE_S, WELL_GLOBE_FRAGMENT, WELL_GLOBE_R, WELL_GLOBE_VERTEX, mainBall, noWellGlobe, stepWellGlobe, wellCompassOn, wellDotAt, wellFaceOf, wellSeedOf } from '../compassWell'
 import { useWellPull, tellPull, noPull, pullOut } from '../../store/wellPull'
 import { wellField } from '../../store/wellHold'
 
 const NONE: ReadonlySet<string> = new Set()
 const STRAIGHT = { x: new Vector3(1, 0, 0), y: new Vector3(0, 1, 0), z: new Vector3(0, 0, 1) }
-const notWild = (): boolean => false
+const notWild = { keyOf: (slot: number): string => `k${slot}`, wild: (): boolean => false }
 
 /** A compass's gravity with one well, its centre `at` from the anchor gibson, and you at `point`. */
 function oneWell(at: [number, number, number], point: [number, number, number] = [0, 0, 0], slot = 0): CompassGravity {
@@ -71,18 +71,34 @@ describe('when the well compass shows', () => {
     const g = oneWell([0, -10, 0])
     const into = run(s, true, g, WELL_EASE_S + 0.05)
     expect(into[into.length - 1]).toBe(1)
-    const out = run(s, false, g, WELL_EASE_S + 0.05)
+    const out = run(s, false, g, WELL_LEAVE_S + WELL_EASE_S + 0.05)
     expect(out[out.length - 1]).toBe(0)
     const all = [0, ...into, ...out]
     for (let i = 1; i < all.length; i++) expect(Math.abs(all[i] - all[i - 1])).toBeLessThan(0.07)
-    // Turned back half way: it goes back from where it is.
+    // Turned back half way (you stopped walking): it goes back from where it is.
     run(s, true, g, WELL_EASE_S / 2)
     const mid = s.shown
     expect(mid).toBeGreaterThan(0.3)
     expect(mid).toBeLessThan(0.7)
+    g.flow = false
     stepWellGlobe(s, false, g, 1 / 60, notWild)
     expect(s.shown).toBeLessThan(mid)
     expect(mid - s.shown).toBeLessThan(0.07)
+  })
+
+  it('comes as the pull takes you, but goes only after WELL_LEAVE_S out of every pull: the edge of a reach never pulses it', () => {
+    const s = noWellGlobe()
+    const g = oneWell([0, -10, 0])
+    run(s, true, g, WELL_EASE_S + 0.05)
+    // In and out of the reach every 0.3 s (the warning holds 0.6 s at least, so it flickers no faster) for 10 s.
+    const edge: number[] = []
+    for (let i = 0; i < 33; i++) edge.push(...run(s, i % 2 === 0, g, 0.3))
+    expect(Math.min(...edge)).toBe(1)
+    // Out for a little under WELL_LEAVE_S: still the well.
+    expect(Math.min(...run(s, false, g, WELL_LEAVE_S - 0.1))).toBe(1)
+    // Out for longer: it goes.
+    run(s, false, g, 0.1 + WELL_EASE_S + 0.05)
+    expect(s.shown).toBe(0)
   })
 
   it('says when a frame must be drawn: while it eases and when you move on the ball, not when nothing changes', () => {
@@ -95,12 +111,18 @@ describe('when the well compass shows', () => {
     expect(stepWellGlobe(s, true, g, 1 / 60, notWild)).toBe(true)
   })
 
-  it('a wild well\'s ball is a wild one', () => {
+  it('a wild well\'s ball is a wild one, by the well, never by a slot another well took over', () => {
     const s = noWellGlobe()
-    stepWellGlobe(s, true, oneWell([0, -10, 0], [0, 0, 0], 3), 1 / 60, (slot) => slot === 3)
-    expect(s.wild).toBe(true)
-    stepWellGlobe(s, true, oneWell([0, -10, 0], [0, 0, 0], 1), 1 / 60, (slot) => slot === 3)
-    expect(s.wild).toBe(false)
+    const field = new Map<number, [string, boolean]>([[3, ['wild:a:0', true]], [1, ['placed-b', false]]])
+    const kinds = { keyOf: (slot: number) => field.get(slot)?.[0] ?? '', wild: (slot: number) => field.get(slot)?.[1] ?? false }
+    stepWellGlobe(s, true, oneWell([0, -10, 0], [0, 0, 0], 3), 1 / 60, kinds)
+    expect([s.wild, s.key]).toEqual([true, 'wild:a:0'])
+    stepWellGlobe(s, true, oneWell([0, -10, 0], [0, 0, 0], 1), 1 / 60, kinds)
+    expect([s.wild, s.key]).toEqual([false, 'placed-b'])
+    // The field rebuilt: slot 1 is now another, wild well. Same slot, another well: read again.
+    field.set(1, ['wild:c:0', true])
+    expect(stepWellGlobe(s, true, oneWell([0, -10, 0], [0, 0, 0], 1), 1 / 60, kinds)).toBe(true)
+    expect([s.wild, s.key]).toEqual([true, 'wild:c:0'])
   })
 })
 

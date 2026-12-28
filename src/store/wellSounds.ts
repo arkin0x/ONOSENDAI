@@ -50,9 +50,19 @@ const heard = {
   armed: false,
 }
 
-/** The wells took hold of the walker, or it jumped: the next time it comes to stand on a core may be a landing. */
+/** The wells took hold of the walker in the air, or it jumped: the next time it comes to stand on a core may be a landing. */
 export function armLanding(): void {
   heard.armed = true
+}
+
+/**
+ * The wells let the walker go (gravity off, out of every reach, a ship): what was heard of its feet is forgotten, so a
+ * hold taken again later starts clean (never armed, never standing on a core it may have left).
+ */
+export function forgetCore(): void {
+  heard.armed = false
+  heard.onCore = false
+  heard.offAt = -Infinity
 }
 
 /**
@@ -85,13 +95,15 @@ export function hearPull(wells: ReadonlySet<string>, on: boolean, now: number, w
 
 /**
  * The walker under the wells, once a frame (store/walkFluid.ts): standing on a core or not (`onCore`, the core a wild
- * well's: `wild`), and its speed down along its up, gibsons a second, before the frame's steps. Plays the landing once
+ * well's: `wild`; standing on anything: `grounded`), and its speed down along its up, gibsons a second, before the frame's steps. Plays the landing once
  * it comes to stand on a core, armed (armLanding), after LAND_AIR_MS or more off it, at LAND_MIN_SPEED or faster, and
  * LAND_GAP_MS or more since the last. Coming to stand spends the arming, sound or none. Returns whether it played.
  */
-export function hearCore(onCore: boolean, wild: boolean, down: number, now: number): boolean {
+export function hearCore(onCore: boolean, wild: boolean, down: number, now: number, grounded: boolean = onCore): boolean {
   const h = heard
   let landed = false
+  // Standing on something that is not a core (a block, a shard): that was the jump's end, and spends the arming.
+  if (grounded && !onCore) h.armed = false
   if (onCore && !h.onCore) {
     if (h.armed && down >= LAND_MIN_SPEED && now - h.offAt >= LAND_AIR_MS && now - h.landedAt >= LAND_GAP_MS) {
       h.landedAt = now

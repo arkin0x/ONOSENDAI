@@ -16,7 +16,7 @@ import { setTvOn } from '../tvOn'
 import { useSoundMutes } from '../useSoundMutes'
 import { forgetSfxSwitch, setSfxOn } from '../sfxSwitch'
 import { useWellPull } from '../wellPull'
-import { LAND_AIR_MS, LAND_GAP_MS, LAND_HARD, LAND_MIN_SPEED, REENTER_MS, armLanding, hearCore, hearPull, resetWellSounds } from '../wellSounds'
+import { LAND_AIR_MS, LAND_GAP_MS, LAND_HARD, LAND_MIN_SPEED, REENTER_MS, armLanding, forgetCore, hearCore, hearPull, resetWellSounds } from '../wellSounds'
 
 /** A fake audio context that counts the sources each sound starts (oscillators and noise). */
 function fakeContext() {
@@ -157,6 +157,37 @@ describe('landing on the core', () => {
     hearCore(false, false, -20, clock += 16)
     expect(hearCore(true, false, 22, clock += 700)).toBe(true)
     expect(play).toHaveBeenCalledTimes(1)
+  })
+
+  it('gravity off and on standing on a core, then a hop onto a small core: no thump', () => {
+    const play = vi.spyOn(sfx, 'play')
+    // Standing on a core.
+    armLanding()
+    hearCore(false, false, 20, clock)
+    hearCore(true, false, 20, clock += 500)
+    expect(play).toHaveBeenCalledTimes(1)
+    // Gravity off: the wells let go, nothing is heard while they do not hold you. Then on where you stand: taken standing,
+    // so not armed (store/walkFluid.ts), and held on the floor's face, not the core, for a while.
+    forgetCore()
+    for (let i = 0; i < 60; i++) { clock += 16; hearCore(false, false, 0, clock, true) }
+    // A hop off the curve onto a small core, fast enough and long enough to pass for a landing.
+    for (let i = 0; i < 20; i++) { clock += 16; hearCore(false, false, 12, clock, false) }
+    expect(hearCore(true, false, 12, clock += LAND_GAP_MS)).toBe(false)
+    expect(play).toHaveBeenCalledTimes(1)
+  })
+
+  it('forgetting while armed (a jump, then gravity off) leaves it unarmed; a jump that ends on a block spends the arming', () => {
+    const play = vi.spyOn(sfx, 'play')
+    armLanding()
+    hearCore(false, false, 0, clock)
+    forgetCore()
+    expect(hearCore(true, false, 20, clock += 1000)).toBe(false)
+    armLanding()
+    hearCore(false, false, 0, clock += 16, false)
+    hearCore(false, false, 0, clock += 400, true)
+    hearCore(false, false, 0, clock += 400, false)
+    expect(hearCore(true, false, 20, clock += 400)).toBe(false)
+    expect(play).not.toHaveBeenCalled()
   })
 
   it('only coming down at LAND_MIN_SPEED or faster, and the arming is spent either way', () => {

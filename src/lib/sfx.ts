@@ -222,13 +222,19 @@ const rareVoice = (sound: RareSound): SfxVoice => (ac, t0, strength) => {
   if (!playSfxFile(ac, t0, sound, strength)) playSfxFile(ac, t0, 'mine', strength)
 }
 
+/** A well's voice: its recording (lib/sfxFiles.ts WELL_FILES), or while that has not come, the plainer synthesised one. */
+const wellVoice = (sound: WellSound, plain: SfxVoice): SfxVoice => (ac, t0, strength) => {
+  if (!playSfxFile(ac, t0, sound, strength)) plain(ac, t0, strength)
+}
+
 /** Each sound's voice. Bounce: the shim above, until DECK-0003 gives shards sounds. */
 const VOICES = {
   bounce: DEFAULT_BOUNCE, blueprint: NEW_BLUEPRINT, mine: fileVoice('mine'), place: fileVoice('place'), step: fileVoice('step'),
   madeMine: struck(620, 0.3), madePlace: struck(410, 0.22),
   hammerClang: fileVoice('hammerClang'), compilerClang: fileVoice('compilerClang'),
   mossCatch: MOSS_CATCH, mossLetGo: MOSS_LET_GO, mossJump: MOSS_JUMP, mossLand: MOSS_LAND,
-  wellEnter: WELL_ENTER, wellEnterWild: WELL_ENTER_WILD, wellLand: WELL_LAND, wellLandWild: WELL_LAND_WILD,
+  wellEnter: wellVoice('wellEnter', WELL_ENTER), wellEnterWild: wellVoice('wellEnterWild', WELL_ENTER_WILD),
+  wellLand: wellVoice('wellLand', WELL_LAND), wellLandWild: wellVoice('wellLandWild', WELL_LAND_WILD),
   ...Object.fromEntries(Object.keys(RARE_FILES).map((r) => [r, rareVoice(r as RareSound)])),
 } as Record<SfxName, SfxVoice>
 
@@ -267,12 +273,14 @@ function play(name: SfxName, strength: number = name === 'bounce' ? 0 : 1, now: 
  * be heard: under MUTE ALL, Sound effects off, TV or a hidden page nothing is
  * fetched and no audio context is made. Callers ask again later
  * (store/footsteps.ts asks every frame in WALK until they are asked for).
+ * The wells' come with them (WALK, where wells pull you).
  * `rare` asks for the rare tiers' too (TERRAIN, where blocks are mined);
  * WALK never fetches them. True when the files were asked for (or already are).
  */
 export function preloadSfx(rare = false): boolean {
   if (!sfxAllowed()) return false
   preloadSfxFiles()
+  preloadSfxFiles(Date.now(), 'wells')
   if (rare) preloadSfxFiles(Date.now(), 'rare')
   return true
 }

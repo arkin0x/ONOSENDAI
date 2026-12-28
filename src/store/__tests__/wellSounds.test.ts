@@ -10,7 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const audio = vi.hoisted(() => ({ ctx: null as unknown }))
 vi.mock('../../lib/audioContext', () => ({ audioContext: () => audio.ctx, wantSound: () => undefined }))
 
-import { resetSfx, sfx } from '../../lib/sfx'
+import { preloadSfx, resetSfx, sfx } from '../../lib/sfx'
+import { WELL_FILES, resetSfxFiles, sfxFileUrl } from '../../lib/sfxFiles'
 import { setBroadcastForTest } from '../../lib/tv/broadcast'
 import { setTvOn } from '../tvOn'
 import { useSoundMutes } from '../useSoundMutes'
@@ -20,7 +21,7 @@ import { LAND_AIR_MS, LAND_GAP_MS, LAND_HARD, LAND_MIN_SPEED, REENTER_MS, armLan
 
 /** A fake audio context that counts the sources each sound starts (oscillators and noise). */
 function fakeContext() {
-  const made = { sources: 0 }
+  const made = { sources: 0, buffers: [] as unknown[] }
   const param = () => ({ setValueAtTime: () => undefined, exponentialRampToValueAtTime: () => undefined })
   const node = () => ({ connect: () => undefined })
   const ctx = {
@@ -32,7 +33,12 @@ function fakeContext() {
     createBiquadFilter: () => ({ ...node(), type: '', frequency: param(), Q: param() }),
     createOscillator: () => { made.sources++; return { ...node(), type: '', frequency: param(), start: () => undefined, stop: () => undefined } },
     createBuffer: (_c: number, n: number) => ({ getChannelData: () => new Float32Array(n) }),
-    createBufferSource: () => { made.sources++; return { ...node(), buffer: null, loop: false, playbackRate: param(), start: () => undefined, stop: () => undefined } },
+    createBufferSource: () => {
+      made.sources++
+      const src = { ...node(), buffer: null as unknown, loop: false, playbackRate: param(), start: () => { made.buffers.push(src.buffer) }, stop: () => undefined }
+      return src
+    },
+    decodeAudioData: (bytes: ArrayBuffer, ok: (b: unknown) => void) => { ok({ tag: bytes.byteLength }) },
   }
   return { ctx, made }
 }
@@ -56,6 +62,7 @@ beforeEach(() => {
   forgetSfxSwitch()
   useWellPull.setState({ wells: NONE, warned: NONE, on: true })
   resetWellSounds()
+  resetSfxFiles()
 })
 
 afterEach(() => {
@@ -63,6 +70,44 @@ afterEach(() => {
   setBroadcastForTest(null)
   useSoundMutes.setState({ master: false })
   vi.restoreAllMocks()
+})
+
+describe('the recordings (owner, 2026-12-28: "can we jazz it up a bit?")', () => {
+  const NAMES = Object.values(WELL_FILES).flat()
+  /** fetch answering each well file with bytes as long as its place in NAMES plus one, so a played buffer says which. */
+  const byFile = () => vi.fn(async (url: string) => {
+    const i = NAMES.findIndex((n) => String(url).endsWith(`/audio/wells/${n}.mp3`))
+    return i < 0 ? { ok: false } : { ok: true, arrayBuffer: async () => new ArrayBuffer(i + 1) }
+  })
+  const played = (): string[] => fake.made.buffers.map((b) => NAMES[(b as { tag: number }).tag - 1])
+
+  it('each of the four plays its own file, once it has come with the walk\'s sounds', async () => {
+    expect(sfxFileUrl('well-land-wild')).toMatch(/\/audio\/wells\/well-land-wild\.mp3$/)
+    const fetch = byFile()
+    vi.stubGlobal('fetch', fetch)
+    try {
+      expect(preloadSfx()).toBe(true)
+      await vi.waitFor(() => expect(fetch.mock.calls.filter(([u]) => String(u).includes('/audio/wells/'))).toHaveLength(4))
+      await new Promise((r) => setTimeout(r, 0))
+      pull(wells('a'))
+      pull(NONE); clock += REENTER_MS + 1
+      hearPull(wells('w'), true, clock, (k) => k === 'w')
+      armLanding(); hearCore(false, false, 20, clock); hearCore(true, false, 20, clock += 500)
+      armLanding(); hearCore(false, false, 20, clock += 16); hearCore(true, true, 20, clock += LAND_GAP_MS)
+      expect(played()).toEqual(['well-enter', 'well-enter-wild', 'well-land', 'well-land-wild'])
+      // A recording is all that plays: no synthesised voice over it.
+      expect(fake.made.sources).toBe(4)
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it('before the files come, the plainer synthesised sound plays in their place', () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false })))
+    try {
+      pull(wells('a'))
+      expect(fake.made.sources).toBeGreaterThan(1)
+      expect(fake.made.buffers.every((b) => !(b && typeof b === 'object' && 'tag' in b))).toBe(true)
+    } finally { vi.unstubAllGlobals() }
+  })
 })
 
 describe('entering the pull', () => {

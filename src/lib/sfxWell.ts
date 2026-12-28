@@ -5,6 +5,10 @@
  * 'wellLandWild'; store/wellSounds.ts says when). Our own: no files, nothing to license. Nothing here reads a setting:
  * lib/sfx.ts is the one door, with the mute and the sound settings. scripts/sfx-render.mjs renders each to a WAV.
  *
+ * Since the owner's "these sfx sound very basic... can we jazz it up a bit?" (2026-12-28) these are the stand-ins:
+ * each well sound plays its recording (lib/sfxFiles.ts WELL_FILES, made by scripts/well-sfx-render.mjs), and one of
+ * these only while that file has not come yet (or would not decode).
+ *
  * | Sound | What |
  * |---|---|
  * | entering the pull | a deep, airy swell: a low tone sinking under a breath of air that rises and settles, about 1.9 s, quiet |

@@ -235,11 +235,12 @@ describe('the frame', () => {
     expect(fetch).not.toHaveBeenCalled()
     setTvOn(false)
     frame()
-    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(11))
+    // The block sounds (11) and the wells' (4), since wells pull you in WALK.
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(15))
     // Asked once: later frames ask nothing more.
     for (let i = 0; i < 5; i++) frame()
     await new Promise((r) => setTimeout(r, 0))
-    expect(fetch).toHaveBeenCalledTimes(11)
+    expect(fetch).toHaveBeenCalledTimes(15)
   })
 
   it('a frame that throws before it knows where you stand leaves you standing on no Mossweave: the slower walk never sticks', () => {

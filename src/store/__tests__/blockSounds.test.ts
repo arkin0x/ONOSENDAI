@@ -88,9 +88,9 @@ beforeEach(async () => {
 afterEach(() => { play.mockRestore() })
 
 describe('the block sounds', () => {
-  it('opening TERRAIN fetches the files, the rare tiers\' with them', async () => {
+  it('opening TERRAIN fetches the files, the wells\' and the rare tiers\' with them', async () => {
     await T().enter()
-    expect(files.banks).toEqual(['blocks', 'rare'])
+    expect(files.banks).toEqual(['blocks', 'wells', 'rare'])
   })
 
   it('opening TERRAIN under MUTE ALL, Sound effects off or TV fetches nothing', async () => {

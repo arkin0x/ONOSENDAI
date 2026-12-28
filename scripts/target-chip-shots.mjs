@@ -118,7 +118,16 @@ for (const screen of SCREENS) {
   await page.waitForTimeout(2500)
   const target = () => page.evaluate(async () => { const sc = await import('/src/store/starredChunks.ts'); const w = window.__near; sc.setWellTarget({ kind: 'wild', id: w.id, well: w }, true) })
   const stored = () => page.evaluate(async () => { const s = (await import('/src/store/starredChunks.ts')).useStarredChunks.getState(); return { well: s.well?.id ?? null, place: s.place, hud: !!s.guide?.hud } })
-  const pointer = () => page.evaluate(async () => { const { targetWay } = await import('/src/lib/ships/look/senses.ts'); const { targetScreens } = await import('/src/lib/targets.ts'); const t = targetScreens['starred-well']; return t ? targetWay({ t }, new Map()) : null })
+  // The ship's pointer as a ship reads it (lib/ships/look/senses.ts targetWay): twice, a few frames apart, with one memory,
+  // so a record the projector no longer writes (a target taken off) reads as gone, as it does to the ship.
+  const pointer = () => page.evaluate(async () => {
+    const { targetWay } = await import('/src/lib/ships/look/senses.ts')
+    const { targetScreens } = await import('/src/lib/targets.ts')
+    const last = new Map()
+    targetWay(targetScreens, last)
+    await new Promise((r) => setTimeout(r, 400))
+    return targetWay(targetScreens, last)
+  })
 
   const round = async (where, inShip) => {
     const none = await page.evaluate(read)

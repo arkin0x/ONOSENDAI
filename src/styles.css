@@ -7571,6 +7571,12 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   overflow: hidden;
 }
 
+/* The marks over the wild wells you watch (hud/WatchedWellMarks.tsx): under the panels, as the target markers are; white,
+   thin, the same size at any distance. */
+.wellmarks { position: absolute; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; }
+.wellmark { position: absolute; top: 0; left: 0; display: inline-flex; align-items: center; gap: 4px; color: #fff; font-size: 10px; line-height: 12px; letter-spacing: 0.1em; font-variant-numeric: tabular-nums; text-shadow: 0 0 3px rgba(0, 0, 0, 0.8); will-change: transform, opacity; }
+.wellmark svg { flex: none; filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.8)); }
+
 .target {
   position: absolute;
   top: 0;
@@ -21382,7 +21388,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) > .welllist__wells, .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) .welllist__well { display: contents; }
   .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) .welllist__wellacts { order: 1; }
   .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts)::after { content: ''; order: 2; flex-basis: 100%; }
-  .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) :is(.welllist__pull, .welllist__size, .welllist__effect) { order: 3; }
+  .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) :is(.welllist__pull, .welllist__facts) { order: 3; }
   .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) .welllist__pull { margin-left: 0; }
   .welllist__row:has(> .welllist__wells > .welllist__well:only-child > .welllist__wellacts) .auroralist__refusal { order: 4; flex-basis: 100%; }
   .welllist__well .welllist__pickup { width: 30px; padding: 0; justify-content: center; }
@@ -21498,9 +21504,19 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .welllist__size { flex: none; font-size: 10.5px; letter-spacing: 0.08em; color: #fff; white-space: nowrap; }
 .welllist__strength-shown { flex: none; font-size: 10.5px; letter-spacing: 0.08em; color: #fff; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .welllist__strength-shown::before { content: '\00b7'; margin-right: 8px; color: var(--dim); }
-/* A placed well's EFFECT, how far its pull reaches: the details' small label, then its value, after a dim dot. */
+/* A well's code (lib/wildWells/wellCode.ts): four hex digits, white, the digits all one width. After a name, a dot before it;
+   at the start of a placed well's cores, in the same unbroken run, a dot after it. */
+.wellcode { font-variant-numeric: tabular-nums; letter-spacing: 0.08em; color: #fff; white-space: nowrap; }
+.wellcode--name::before { content: '\00b7'; margin: 0 0.45em; color: var(--dim); }
+.welllist__code::after { content: '\00b7'; margin: 0 8px; color: var(--dim); }
+/* A placed well's EFFECT, how far its pull reaches: the details' small label, then its value. */
 .welllist__effect { flex: none; display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; }
-.welllist__effect::before { content: '\00b7'; margin-right: 2px; color: var(--dim); }
+/* A placed well's facts (cores, pull, EFFECT) in a run of their own after its triangle: a dim dot between each two on a
+   line, and none leading a line where the run breaks (another's well, upright, has EFFECT on a line of its own). Each
+   dot hangs in the gap before its fact, so a fact starting a line has its dot outside the run, clipped. */
+.welllist__facts { --facts-sep: 20px; flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px var(--facts-sep); overflow-x: clip; }
+.welllist__facts > * + * { position: relative; }
+.welllist__facts > * + *::before { content: '\00b7'; position: absolute; top: 50%; left: calc(var(--facts-sep) / -2); margin: 0; transform: translate(-50%, -50%); font-size: 10.5px; line-height: 1; letter-spacing: 0; color: var(--dim); }
 .welllist__effect-value { font-size: 10.5px; letter-spacing: 0.08em; color: #fff; font-variant-numeric: tabular-nums; }
 /* Its actions: your well's strengths and PICK UP on a line of their own, at its two ends; a wild well's DETAILS and
    WATCH halves of a line, as a sprite card's. */

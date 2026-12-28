@@ -1,5 +1,6 @@
 /**
- * sfx-render.mjs - renders the synthesised Mossweave sounds (src/lib/sfxMoss.ts) to WAV files to listen to:
+ * sfx-render.mjs - renders the synthesised Mossweave and gravity well sounds (src/lib/sfxMoss.ts, src/lib/sfxWell.ts) to
+ * WAV files to listen to:
  *
  *   node scripts/sfx-render.mjs <out folder> [--gain 6]
  *
@@ -16,8 +17,10 @@ import { build } from 'esbuild'
 import { chromium } from 'playwright'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const OUT = resolve(process.argv[2] ?? 'sfx-render')
-const g = process.argv.indexOf('--gain'), GAIN = g < 0 ? 6 : Number(process.argv[g + 1])
+// Run by the pictures' workflow (bin/onosendai-shots), it is handed the dev server's address first: the folder is next.
+const ARGS = process.argv.slice(2).filter((a) => !/^https?:\/\//.test(a))
+const OUT = resolve(ARGS[0] ?? 'sfx-render')
+const g = ARGS.indexOf('--gain'), GAIN = g < 0 ? 6 : Number(ARGS[g + 1])
 mkdirSync(OUT, { recursive: true })
 const dir = mkdtempSync(join(tmpdir(), 'sfx-render-'))
 await build({ entryPoints: [join(ROOT, 'scripts/sfx-render.entry.ts')], bundle: true, format: 'iife', outfile: join(dir, 'page.js'), logLevel: 'error' })

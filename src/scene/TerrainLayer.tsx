@@ -75,7 +75,7 @@ import { terrainInput } from '../terrain/terrainInput'
 import { blockDropped, chunkDrawn, chunkNear, lightTexture, makeTerrainMaterial, seamsHeld, type ChunkMaterials, type FieldReach, type SeamWatch } from '../terrain/terrainMaterial'
 import { craftMark, craftMeshes, craftStruggles } from '../terrain/craftMaterial'
 import { craftLooks, type CraftAsk } from '../terrain/craftBudget'
-import { chunkVines, vineFrame, type ChunkVines } from '../terrain/mossVines'
+import { vineFrame, vinesOn, type ChunkVines } from '../terrain/mossVines'
 import { comesIn, fieldRing, setAheadEdge } from '../terrain/fieldRing'
 import { ahead, beside, chunkMode, chunkRank, drawnFull, fullEnd, keepRank, noteAhead } from '../terrain/ahead'
 import { dropFaces, faceTo, keepFaces, type Faces } from './chunkFaces'
@@ -787,14 +787,9 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
               made2.push(mesh)
               // The Mossweave's vines ride on its own mesh, shown, hidden and let go with it.
               if (m.craft.vines && !vines.current.has(slot)) {
-                // Never at the cost of the chunk: vines that cannot be made are left out.
-                try {
-                  const v = chunkVines(m.craft.vines, matsFor(slot).craft().solid.uniforms)
-                  v.cut(Number.isFinite(craftEyeV.x + craftEyeV.y + craftEyeV.z) ? [craftEyeV.x - 32 * slot.off[0], craftEyeV.y - 32 * slot.off[1], craftEyeV.z - 32 * slot.off[2]] : null)
-                  mesh.add(v.mesh)
-                  vines.current.set(slot, v)
-                  mesh.geometry.addEventListener('dispose', () => { v.dispose(); if (vines.current.get(slot) === v) vines.current.delete(slot) })
-                } catch { /* no vines on this chunk */ }
+                // Never at the cost of the chunk: vines that cannot be made are left out (vinesOn).
+                const v = vinesOn(mesh, m.craft.vines, matsFor(slot).craft().solid.uniforms, Number.isFinite(craftEyeV.x + craftEyeV.y + craftEyeV.z) ? [craftEyeV.x - 32 * slot.off[0], craftEyeV.y - 32 * slot.off[1], craftEyeV.z - 32 * slot.off[2]] : null, (w) => { if (vines.current.get(slot) === w) vines.current.delete(slot) })
+                if (v) vines.current.set(slot, v)
               }
             }
           }

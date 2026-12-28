@@ -16,6 +16,7 @@ import { useFrame } from '@react-three/fiber'
 import { BufferGeometry, Float32BufferAttribute, Line, LineBasicMaterial, Vector3 } from 'three'
 import type { Position } from '../lib/space'
 import { drawnAvatars } from '../lib/targets'
+import { restedFrom } from './useRestDrop'
 import { TRAIL_INK } from './PathTrail'
 
 /** After the avatars' glide (priority 0), before the composer draws (1). */
@@ -38,7 +39,8 @@ export function TvTrail({ pubkey, path, place }: { pubkey: string; path: Positio
     const g = drawnAvatars[pubkey]
     const attr = line.geometry.attributes.position
     if (!g || !line.parent) return
-    line.parent.worldToLocal(g.getWorldPosition(at))
+    // Its gibson's centre, as every other point of the trail is (useRestDrop.ts restedFrom), not where its feet stand.
+    line.parent.worldToLocal(restedFrom(g, at))
     const arr = attr.array as Float32Array
     const n = arr.length
     // As float32, as the array stores them, so an avatar standing still costs no upload.

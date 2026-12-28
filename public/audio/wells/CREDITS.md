@@ -4,8 +4,8 @@
 | --- | --- | --- |
 | well-enter.mp3 | a well's pull takes you: a low rumble throbbing and rising, a woosh and air over it (2.7 s) | synthesis (the sub, its saw body, the air) and Mixkit 1486 |
 | well-enter-wild.mp3 | a wild well's pull: the rumble lurching, under a jungle twisted out of shape (2.9 s) | synthesis and Mixkit 2414, 322, 2419, 2436, 105 |
-| well-land.mp3 | two feet landing on a placed well's core, then the core ringing like a struck plate (3.0 s) | Mixkit 753, 1270, 3158 and synthesis (the body thumps, the plate's partials) |
-| well-land-wild.mp3 | two feet landing on a wild well's core: it cracks, dirt crumbles and trickles away, a flame whooshes up (2.8 s) | Mixkit 753, 1270, 1273, 756, 404, 402, 1345 and synthesis (the body thumps) |
+| well-land.mp3 | two feet landing on a placed well's core, the soles grinding on the metal as the weight settles, then the core ringing like a struck plate (3.0 s) | Mixkit 753, 1270, 200, 3158 and synthesis (the body thumps, the plate's partials) |
+| well-land-wild.mp3 | two feet landing on a wild well's core: it cracks, dirt crumbles and trickles away, a flame whooshes up, and under it a deep bell tolls out of tune, the dark mirror of the placed core's ring (3.0 s) | Mixkit 753, 1270, 1273, 756, 404, 402, 1345 and synthesis (the body thumps, the bell's partials) |
 
 **These four files are not covered by this repository's licence.** They
 contain recordings under the
@@ -18,7 +18,7 @@ of it. The synthesised layers in them are our own.
 ## The Mixkit recordings
 
 Free to use in a project, no attribution required; not to be redistributed on
-their own. Each is Mixkit sound effect number _n_, downloaded on 2026-12-28 from
+their own. Each is Mixkit sound effect number _n_, downloaded on 2026-12-28 (200 later the same day) from
 `https://assets.mixkit.co/active_storage/sfx/<n>/<n>-preview.mp3`. None of them
 is in this repository as it came: only cut, slowed, filtered and mixed into the
 four files above.
@@ -27,6 +27,7 @@ four files above.
 | --- | --- | --- |
 | 753 | Heavy fall into mud | the two feet (its two hits, slowed and warmed) |
 | 1270 | Footsteps on stones loop | the scuff of each sole |
+| 200 | Industrial metal sliding door | the soles grinding on the placed core (slowed, narrowed, juddering) |
 | 3158 | Thin metal plate drop | the metal of the contact under the ring |
 | 1486 | Cinematic tunnel reverb woosh | the woosh over the rumble |
 | 2414 | Night forest with insects | the insect bed, slowed, through a phaser |

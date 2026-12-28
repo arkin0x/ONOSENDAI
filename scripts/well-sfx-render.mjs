@@ -7,10 +7,11 @@
  *   well-enter-wild  a wild well's: the same rumble, lurching, under a jungle twisted out of shape (insects through a
  *                    phaser, chitters scattered as grains through a comb filter, distant calls pitched down, one wail
  *                    swelling in out of a reverse reverb);
- *   well-land        two feet landing on a placed well's core, left then right, with weight, then the core rings like a
- *                    struck plate for about 2.5 s (inharmonic partials, each a detuned pair, so it shimmers);
+ *   well-land        two feet landing on a placed well's core, left then right, with weight, the soles grinding on the
+ *                    metal as the weight settles, then the core rings like a struck plate for about 2.5 s (inharmonic
+ *                    partials, each a detuned pair, so it shimmers);
  *   well-land-wild   two feet landing on a wild well's core: it cracks, dirt crumbles and trickles away, and a flame
- *                    whooshes up.
+ *                    whooshes up; under it a deep bell tolls out of tune, the dark mirror of the placed core's ring.
  *
  * Layered from Mixkit recordings (public/audio/wells/CREDITS.md, under the Mixkit Sound Effects Free License, so the
  * files are excluded from the repository's licence: NOTICE.md) and synthesis made here (the sub, the saw body that
@@ -355,11 +356,48 @@ function plate(len, { f0 = 168, seed = 21, strikes = [[0, 1]], t0 = 3.4 }) {
   return out
 }
 
+/**
+ * The soles grinding on the metal as the weight settles, `len` seconds (owner, 2026-12-28: "a longer scuff sound for
+ * the feet landing"): a metal door's slide, slowed and narrowed, juddering, dying away under the start of the ring.
+ */
+function grind(len = 0.65) {
+  const g = rate(cut(rec(200), 0.15, 0.15 + len * 0.86, 0.004, 0.08), 0.86)
+  biquad(g, 'hp', 380); biquad(g, 'lp', 4200); biquad(g, 'peak', 1700, 1.2, 3)
+  return scale(g, (t) => Math.min(1, t / 0.02) * Math.exp(-Math.max(0, t - 0.07) / 0.25) * (1 + 0.35 * Math.sin(2 * Math.PI * 11 * t)))
+}
+
+/**
+ * A deep bell out of tune with itself (owner, 2026-12-28: "a deeper detuned bell sound under this that is a foil to the
+ * well land sound"): a church bell's partials (hum, prime, minor third, fifth, nominal and up), each pulled a little
+ * sour and doubled a few hertz apart so it beats, with a long toll. Lower than the placed well's ring: its dark mirror.
+ */
+function sourBell(len, { f0 = 98, t0 = 5, seed = 33, at = 0 } = {}) {
+  const parts = [[0.5, 1, 1], [1, 0.8, 0.85], [1.19, 0.55, 0.7], [1.51, 0.35, 0.55], [2.02, 0.7, 0.5], [2.51, 0.35, 0.35], [2.68, 0.28, 0.3], [3.03, 0.32, 0.4], [4.08, 0.26, 0.34], [5.0, 0.15, 0.25], [6.1, 0.1, 0.18]]
+  const rnd = noise(seed)
+  const out = buffer(len)
+  const a = Math.round(at * SR)
+  for (const [ratio, amp, life] of parts) {
+    const f = f0 * ratio * (1 + 0.022 * rnd())
+    const beat = 1.2 + 2.2 * Math.abs(rnd())
+    const t60 = t0 * life
+    const p0 = Math.PI * rnd(), p1 = Math.PI * rnd()
+    for (let i = a; i < out.length; i++) {
+      const t = (i - a) / SR
+      const e = Math.exp(-6.9 * t / t60) * Math.min(1, t / 0.004)
+      out[i] += amp * e * (Math.sin(2 * Math.PI * f * t + p0) + 0.85 * Math.sin(2 * Math.PI * (f - beat) * t + p1)) * 0.5
+    }
+  }
+  return saturate(out, 2)
+}
+
 function fadeOut(buf, tail = 0.12) {
   const n = Math.round(tail * SR)
   for (let i = 0; i < n && i < buf.length; i++) buf[buf.length - 1 - i] *= (i / n) * (i / n)
   return buf
 }
+
+/** How loud the wild landing's bell sits under the rest. */
+const BELL = Number(process.env.WELL_BELL ?? 0.3)
 
 // ---- The four sounds --------------------------------------------------------------------------------------------------
 
@@ -429,6 +467,9 @@ function wellLand() {
   const gap = 0.09
   const out = buffer(len)
   mix(out, feet({ gap }), 0)
+  // The soles grind on the core as the weight settles, a slide under each foot.
+  mix(out, grind(0.65), 0.012, 0.95)
+  mix(out, grind(0.45), gap + 0.01, 0.6)
   // The core rings, struck by both feet.
   const ring = plate(len, { f0: 220, t0: 4, strikes: [[0.003, 1], [gap + 0.003, 0.7]] })
   biquad(ring, 'hp', 150)
@@ -442,7 +483,7 @@ function wellLand() {
 }
 
 function wellLandWild() {
-  const len = 2.8
+  const len = 3.0
   const gap = 0.088
   const out = buffer(len)
   mix(out, feet({ gap, slow: 0.78, bright: 3200 }), 0)
@@ -464,6 +505,10 @@ function wellLandWild() {
   const flame = rate(cut(rec(1345), 0.32, 2.3, 0.02, 0.5), 0.9)
   biquad(flame, 'hp', 90); biquad(flame, 'lp', 8000)
   mix(out, flame, 0.06, 1.0)
+  // Under it all, the dark mirror of the placed core's ring: a deep bell, sour, tolling long.
+  const toll = sourBell(len, { f0: 98, t0: 5, at: 0.004 })
+  biquad(toll, 'hp', 40)
+  mix(out, toll, 0, BELL)
   const room = reverb(out, { size: 0.78, damp: 0.4, wet: 0.2, tail: 0 })
   return fadeOut(room.subarray(0, Math.round(len * SR)).slice(), 0.35)
 }

@@ -108,9 +108,9 @@ export const WELL_FILES = {
   wellEnter: ['well-enter'],
   /** A wild well's: the rumble lurching, under a twisted jungle. */
   wellEnterWild: ['well-enter-wild'],
-  /** Two feet landing on a placed well's core, and the core ringing like a struck plate. */
+  /** Two feet landing on a placed well's core, the soles grinding as they settle, and the core ringing like a struck plate. */
   wellLand: ['well-land'],
-  /** Two feet landing on a wild well's core: it cracks, dirt crumbles, a flame whooshes up. */
+  /** Two feet landing on a wild well's core: it cracks, dirt crumbles, a flame whooshes up, a deep sour bell tolls under it. */
   wellLandWild: ['well-land-wild'],
 } as const
 export type WellFileSound = keyof typeof WELL_FILES

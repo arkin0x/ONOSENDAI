@@ -82,7 +82,7 @@ for (const size of SIZES) {
     await page.evaluate(() => { for (const a of document.getAnimations()) { a.pause(); a.currentTime = 0 } })
     await page.waitForTimeout(400)
     const check = await page.evaluate(() => {
-      const held = [...document.querySelectorAll('.terrain-held, .terrain-compiler')].filter((e) => getComputedStyle(e).visibility !== 'hidden' && e.querySelector('canvas, .terrain-held__cube'))
+      const held = [...document.querySelectorAll('.terrain-held, .terrain-compiler')].filter((e) => getComputedStyle(e).visibility !== 'hidden' && e.getClientRects().length > 0 && e.querySelector('canvas, .terrain-held__cube'))
       const b = document.querySelector('button.walklook')
       const r = b?.getBoundingClientRect()
       const top = r ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : null

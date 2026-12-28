@@ -1,0 +1,83 @@
+/**
+ * markerRecipe.test.ts - the Region Marker's recipe (owner, 2026-12-27; read as drawn, 2026-12-28) and its switch
+ * (lib/marker/markerFlag.ts): 22 blocks, 3 by 5 by 3, the Compiler's to compile; its real key and lookup; and OFF means
+ * nothing changes: no blueprint, no compile, no slot, no Markers held.
+ */
+
+import { bytesToHex } from '@noble/hashes/utils.js'
+import { afterEach, describe, expect, it } from 'vitest'
+import { isPrize } from '../../blueprint/format'
+import { MARKER_GIFT, gameGifts } from '../../blueprint/gameBlueprint'
+import { MARKER_CARD_ID, MARKER_NO_DEPLOY, MARKER_PRIZE_NAME, TOOL_CARD_ORDER, gameNoDeploy, gamePrizeName, toolName, toolWhat } from '../../blueprint/gameCard'
+import { keyOf } from '../../blueprint/keyClient'
+import { CARD_BUILDS, GAME_BUILDS } from '../../blueprint/knownBuilds'
+import { sameArrangement } from '../../blueprint/recipes'
+import { isHiddenLookup } from '../../blueprint/hiddenRecipes'
+import { CHROMEBLADE, LENS, STRUT } from '../../materials/materialRecipes'
+import { VOIDPEARL } from '../../voidsiren/recipe'
+import { MARKER_ID, emptyInventory, markersHeld, placeable, withMarkers } from '../../terrain/terrainDb'
+import { keptTools, ownsTool } from '../../terrain/hotbarSlots'
+import { MARKER_KEY_HEX, MARKER_LOOKUP, MARKER_RECIPE, MARKER_TYPES } from '../markerRecipe'
+import { MARKER_RELEASED, markerAsked, markerOn, markersGranted, setMarkerGrantForTest, setMarkerOnForTest } from '../markerFlag'
+
+afterEach(() => { setMarkerOnForTest(null); setMarkerGrantForTest(0) })
+
+describe('the Region Marker recipe', () => {
+  it('is 22 blocks in 3 by 5 by 3: one Lens, three Voidpearl, two Struts and sixteen Chromeblade', () => {
+    const n: Record<number, number> = {}
+    for (const id of MARKER_RECIPE.cells) if (id) n[id] = (n[id] ?? 0) + 1
+    expect(MARKER_RECIPE.size).toEqual([3, 5, 3])
+    expect(n).toEqual({ [CHROMEBLADE]: 16, [LENS]: 1, [VOIDPEARL]: 3, [STRUT]: 2 })
+    expect([...MARKER_TYPES].sort()).toEqual([CHROMEBLADE, LENS, STRUT, VOIDPEARL].sort())
+  })
+  it('its key and lookup are the real ones, and no other recipe is it', async () => {
+    const k = await keyOf(MARKER_RECIPE)
+    expect([bytesToHex(k.key), k.lookup]).toEqual([MARKER_KEY_HEX, MARKER_LOOKUP])
+    expect(isHiddenLookup(MARKER_LOOKUP)).toBe(false)
+    for (const b of [...GAME_BUILDS, ...CARD_BUILDS]) expect(sameArrangement(b.arrangement, MARKER_RECIPE)).toBe(b.name === MARKER_PRIZE_NAME)
+  }, 30_000)
+  it('its card and its prize say its name', () => {
+    const { prize } = MARKER_GIFT
+    expect([isPrize(prize), gamePrizeName(MARKER_CARD_ID), gameNoDeploy({ record: { id: MARKER_CARD_ID } }), toolName(prize as never)]).toEqual([true, MARKER_PRIZE_NAME, MARKER_NO_DEPLOY, MARKER_PRIZE_NAME])
+    expect(toolWhat(prize as never)).toContain('takes the name you give it')
+    expect(TOOL_CARD_ORDER).toContain(MARKER_CARD_ID)
+  })
+})
+
+describe('the switch', () => {
+  it('is off by default, everywhere, and reads only 0 to 9', () => {
+    expect(MARKER_RELEASED).toBe(false)
+    expect(markerOn()).toBe(false)
+    expect(markersGranted()).toBe(0)
+    expect([markerAsked('3'), markerAsked('0'), markerAsked('10'), markerAsked('x'), markerAsked(null)]).toEqual([3, 0, null, null, null])
+  })
+
+  it('off: no blueprint, no compile, no slot and none held, the count kept', async () => {
+    expect(gameGifts()).not.toContain(MARKER_GIFT)
+    // Its build, smashed while off, is a build like any other: no Region Marker comes of it.
+    const { compile } = await import('../../blueprint/smash')
+    const deps = { known: async () => [], relay: async () => [], remember: () => {}, me: () => 'a'.repeat(64), follows: () => new Set<string>(), muted: () => new Set<string>(), lockHeights: () => [], regionKey: () => null }
+    expect((await compile(MARKER_RECIPE, deps)).found).toEqual([])
+    setMarkerOnForTest(true)
+    expect((await compile(MARKER_RECIPE, deps)).found.map((f) => f.prize)).toEqual([{ type: 'tool', tool: 'region-marker' }])
+    setMarkerOnForTest(null)
+    const inv = withMarkers(emptyInventory(), 2)
+    expect(inv.markers).toBe(2)
+    expect(inv.hotbar).not.toContain(MARKER_ID)
+    expect(markersHeld(inv)).toBe(0)
+    expect(ownsTool(inv, MARKER_ID)).toBe(false)
+    expect(placeable({ ...inv, hotbar: [MARKER_ID, ...inv.hotbar.slice(1)], slot: 0 })).toBeNull()
+    expect(keptTools([MARKER_ID], { compiler: false, charges: false, marker: false })[0]).toBe(0)
+  }, 30_000)
+
+  it('on: the blueprint is given, the slot joins the bar once, and placing never spends one', () => {
+    setMarkerOnForTest(true)
+    expect(gameGifts()).toContain(MARKER_GIFT)
+    const inv = withMarkers(emptyInventory(), 1)
+    expect(inv.hotbar[0]).toBe(MARKER_ID)
+    expect(markersHeld(inv)).toBe(1)
+    expect(placeable(inv)).toBe(MARKER_ID)
+    expect(withMarkers(inv, 3).hotbar.filter((h) => h === MARKER_ID)).toHaveLength(1)
+    expect(withMarkers(inv, 0).hotbar).not.toContain(MARKER_ID)
+  })
+})

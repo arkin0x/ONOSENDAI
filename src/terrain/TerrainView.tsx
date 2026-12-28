@@ -32,6 +32,7 @@
  */
 
 import { WellPlaceCard } from '../hud/WellPlaceCard'
+import { MarkerPlaceCard } from '../hud/MarkerChip'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Award, Backpack, BookOpen, Box, Cloud, CloudOff, Hammer, LandPlot, Music, Rocket, Radar, ScrollText, SlidersHorizontal, Star, Users } from 'lucide-react'
 import { HeldCharge } from './HeldCharge'
@@ -44,6 +45,7 @@ import { useBlueprintsUnseen } from '../store/blueprintsUnseen'
 import { LAUNCH_SPINUP_MS } from '../lib/swarm/swarmRules'
 import { HeldFlare } from './HeldFlare'
 import { HeldAurora } from './HeldAurora'
+import { HeldMarker } from './HeldMarker'
 import { HeldShard } from './HeldShard'
 import { HeldGenesis, genesisInHand } from './HeldGenesis'
 import { craftInHand, HeldCraft } from './HeldCraft'
@@ -57,6 +59,7 @@ import { compilerArt, podArt, salvageArt } from './salvageArt'
 import { SalvageCard, openSalvageCard, salvageFace } from './SalvageCard'
 import { salvageName } from '../lib/salvage/salvage'
 import auroraIcon from '../assets/aurora.png'
+import markerIcon from '../assets/region-marker.png'
 import { SURVEY_WAITS, cardChunkHere, cellInReach, developOffered, headNow, offsetOf, podInHand, strikerInHand, surveyTarget as targetNow, surveyWaits, terrainSession, useTerrain } from '../store/useTerrain'
 import { backToLatest, inMainHistory } from '../store/mainHistory'
 import { useWalk } from '../store/useWalk'
@@ -91,7 +94,7 @@ import { ShareLine } from './ShareLine'
 import { TerrainCrew, crewChipAsking } from './TerrainCrew'
 import { CrewLayer, CrewPanel, closeCrewLayer } from './CrewPanel'
 import { QUARRY_PLUS_NAME } from '../lib/blueprint/gameCard'
-import { AURORA_ID, COMPILER_ID, HAMMER_ID, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, aurorasHeld, isAurora, isCompiler, isHammer, ownsHammer, isPod, isQuarry, isShip, missilesHeld, ownsPod as ownsPodOf, ownsShip, shipsHeld, voidsirensHeld } from '../lib/terrain/terrainDb'
+import { AURORA_ID, MARKER_ID, COMPILER_ID, HAMMER_ID, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, aurorasHeld, markersHeld, isMarker, isAurora, isCompiler, isHammer, ownsHammer, isPod, isQuarry, isShip, missilesHeld, ownsPod as ownsPodOf, ownsShip, shipsHeld, voidsirensHeld } from '../lib/terrain/terrainDb'
 import { SHIP_KINDS } from '../lib/ships/shipDef'
 import { ShipFace } from './ShipFace'
 import { ShipCockpit } from './ShipCockpit'
@@ -99,6 +102,7 @@ import { useShip } from '../store/useShip'
 import { ShipSpeed } from './ShipSpeed'
 import { ShipRefuel } from '../hud/ShipRefuel'
 import { aurorasFree, useAuroras } from '../store/useAuroras'
+import { markersFree, useMarkers } from '../store/useMarkers'
 import { flareSlotOf } from '../lib/flare/flareItem'
 import { VOIDSIREN_ID, isVoidsiren, voidsirenLent } from '../lib/voidsiren/item'
 import voidsirenIcon from '../assets/voidsiren.png'
@@ -471,9 +475,13 @@ function BagResources(): JSX.Element {
   useAuroras((st) => st.version)
   const auroraHeld = aurorasHeld(inv)
   const auroraFree = aurorasFree(auroraHeld, useCyberspace.getState().identity.pubkey)
+  // The Region Marker's the same, only while it is on (store/useMarkers.ts).
+  useMarkers((st) => st.version)
+  const markerHeld = markersHeld(inv)
+  const markerFree = markersFree(markerHeld, useCyberspace.getState().identity.pubkey)
   const ships = SHIP_KINDS.filter((k) => ownsShip(inv, k.id))
   const sirens = voidsirensHeld(inv), siren = sirens > 0
-  const tools = compiler || hammer || charges || plus || pod || !!salvage || flareBlocks.length > 0 || auroraHeld > 0 || ships.length > 0 || siren
+  const tools = compiler || hammer || charges || plus || pod || !!salvage || flareBlocks.length > 0 || auroraHeld > 0 || markerHeld > 0 || ships.length > 0 || siren
   return (
     <>
       {tools && (
@@ -541,6 +549,13 @@ function BagResources(): JSX.Element {
                 <Chamfer size={64}><img className="terrain-kind__aurora-art" src={auroraIcon} alt="" aria-hidden draggable={false} /></Chamfer>
                 <span className="terrain-kind__name">Aurora</span>
                 <span className="terrain-kind__count">{auroraFree}</span>
+              </button>
+            )}
+            {markerHeld > 0 && (
+              <button className={`terrain-kind terrain-kind--aurora${markerFree === 0 ? ' is-out' : ''}${isMarker(inv.hotbar[inv.slot]) ? ' is-on' : ''}`} onClick={() => tileToSlot(MARKER_ID)} {...holdCardProps(() => openMiningCard({ name: 'Region Marker', prize: { type: 'tool', tool: 'region-marker' } }))} aria-label={`The Region Marker, ${markerFree} free: ${inv.hotbar.some(isMarker) ? 'choose it' : 'equip it'}`}>
+                <Chamfer size={64}><img className="terrain-kind__aurora-art" src={markerIcon} alt="" aria-hidden draggable={false} /></Chamfer>
+                <span className="terrain-kind__name">Region Marker</span>
+                <span className="terrain-kind__count">{markerFree}</span>
               </button>
             )}
             {flareBlocks.map((block) => {
@@ -840,7 +855,7 @@ export function TerrainView({ covered = false }: { covered?: boolean }): JSX.Ele
   // The Aurora in hand (HeldAurora.tsx) reads its own slot, as a flare does; its model is read when first chosen.
   // A crafted material in hand (HeldCraft.tsx), from the first one held this visit.
   const craft = useTerrain((s) => craftInHand(s.inventory))
-  return active ? <><ShipCockpit />{owns && <HeldCompiler shown={compiler} />}{ownsHammerNow && <HeldHammer shown={hammer} />}{ownsCharges && <HeldCharge shown={charge} />}{ownsPod && <HeldLaunchPanel shown={pod} />}{!charge && !compiler && !hammer && !pod && !ship && <HeldBlock />}{ownsGenesis && <HeldGenesis shown={genesis} />}<HeldCraft id={craft} /><HeldFlare /><HeldAurora /><HeldShard />{siren && <VoidsirenHand covered={covered} />}<TerrainScreen covered={covered} /></> : null
+  return active ? <><ShipCockpit />{owns && <HeldCompiler shown={compiler} />}{ownsHammerNow && <HeldHammer shown={hammer} />}{ownsCharges && <HeldCharge shown={charge} />}{ownsPod && <HeldLaunchPanel shown={pod} />}{!charge && !compiler && !hammer && !pod && !ship && <HeldBlock />}{ownsGenesis && <HeldGenesis shown={genesis} />}<HeldCraft id={craft} /><HeldFlare /><HeldAurora /><HeldMarker /><HeldShard />{siren && <VoidsirenHand covered={covered} />}<TerrainScreen covered={covered} /></> : null
 }
 
 /** A press held longer than this is not a tap: it does not mine. */
@@ -1732,6 +1747,8 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
         <ShipSpeed />
         {/* PLACE with Singularity cores in hand: the gravity well's card (WellPlaceCard.tsx; DECK-0010 §8.12.3). */}
         <WellPlaceCard />
+        {/* PLACE with a Region Marker in hand: its card, for the name (hud/MarkerChip.tsx; DECK-0010 §8.19.3). */}
+        <MarkerPlaceCard />
         {/* MAIN's bottom row under the hotbar (menu, chat, the star, STOP, the bag, VIEW). No key line under it: every
             button has its key on it (owner, 2026-12-03); the whole list is in the menu's Controls. */}
         <TerrainDock />

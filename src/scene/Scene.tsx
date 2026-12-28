@@ -141,6 +141,9 @@ import { shipReach, shipViewShare } from '../lib/ships/outside'
 import { FarTerrain } from './FarTerrain'
 import { BlockStars } from './BlockStars'
 import { HxWall } from './HxWall'
+import { MarkerWall } from './MarkerWall'
+import { RegionMarkers } from './RegionMarkers'
+import { markerOn } from '../lib/marker/markerFlag'
 import { PrizeToys } from './PrizeToys'
 import { Flares } from './Flares'
 import { WorldSeeds } from './WorldSeeds'
@@ -385,11 +388,15 @@ export function World(): JSX.Element {
       <FarTerrain axes={axes} />
       {/* In first person, a wall at each nearby 2^X line above h12, in its hX box's colour and named by its height (Settings > hX boundaries). */}
       <MirrorOut name="mirror-out-hx-walls"><HxWall axes={axes} /></MirrorOut>
+      {/* The Region Marker's walk-through sign on the faces of your h12 room, NOW ENTERING and NOW LEAVING (MarkerWall.tsx), only while it is on. */}
+      {markerOn() && <MirrorOut name="mirror-out-marker-walls"><MarkerWall axes={axes} /></MirrorOut>}
       {/* What a smash compiled, waiting where the build stood (PrizeToys). */}
       <PrizeToys axes={axes} />
       {/* Beacon flares: the fuse while one is lit, then its plume (Flares.tsx). */}
       {/* Each Aurora's stone at its coordinate (AuroraSky.tsx). */}
       <AuroraStones axes={axes} />
+      {/* Each Region Marker standing here, at its coordinate (RegionMarkers.tsx), only while it is on. */}
+      {markerOn() && <RegionMarkers axes={axes} />}
       {/* Each gravity well's dark core and faint ring, and the placing card's ghost (GravityWells.tsx; DECK-0010 §8.12). */}
       <GravityWells axes={axes} />
       {/* Wild gravity wells, moving through space (WildWells.tsx): for everyone unless turned off (lib/wildWells/switch.ts). */}

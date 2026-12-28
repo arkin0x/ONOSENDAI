@@ -32,6 +32,8 @@ import { SALVAGE_TIERS, salvageName } from '../salvage/salvage'
 import { flareOf } from '../flare/flareRecipe'
 import { AURORA_RECIPE } from '../aurora/auroraRecipe'
 import { VOIDSIREN_LOOKUP, VOIDSIREN_NAME, VOIDSIREN_RECIPE } from '../voidsiren/recipe'
+import { MARKER_LOOKUP, MARKER_RECIPE } from '../marker/markerRecipe'
+import { MARKER_CARD_ID, MARKER_PRIZE_NAME } from './gameCard'
 import { MATERIAL_RECIPES } from '../materials/materialRecipes'
 import { materialsOn } from '../materials/released'
 import { isMade } from '../terrain/blocks'
@@ -110,6 +112,8 @@ export const CARD_BUILDS: ReadonlyArray<GameBuild & { cardId: string; lookup: st
     lookup: SALVAGE_KEYS[tier].lookup, prize: { type: 'tool' as const, tool: 'salvage' as const, tier },
   })),
   { name: VOIDSIREN_NAME, one: 'Voidsiren', cardId: VOIDSIREN_CARD_ID, arrangement: VOIDSIREN_RECIPE, lookup: VOIDSIREN_LOOKUP, prize: { type: 'tool', tool: 'voidsiren' } },
+  // The Region Marker's, whose card comes only while the Marker is on (lib/marker/markerFlag.ts); smash.ts compiles it only then.
+  { name: MARKER_PRIZE_NAME, one: 'Region Marker', cardId: MARKER_CARD_ID, arrangement: MARKER_RECIPE, lookup: MARKER_LOOKUP, prize: { type: 'tool', tool: 'region-marker' } },
   { name: QUARRY_PLUS_NAME, makes: QUARRY_PLUS_NAME, one: QUARRY_PLUS_NAME, cardId: QUARRY_PLUS_CARD_ID, arrangement: QUARRY_PLUS_RECIPE, lookup: QUARRY_PLUS_LOOKUP, prize: { type: 'tool', tool: 'quarry-charge-plus', count: QUARRY_PLUS_COUNT } },
 ]
 

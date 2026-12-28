@@ -103,6 +103,7 @@ const TOUCHED = [
   'hud/SkullCard.tsx',
   'hud/deploy/portalCards.tsx',
   'hud/LootDetail.tsx',
+  'hud/MarkerChip.tsx',
   'hud/MuteListModal.tsx',
   'hud/NearbyLootModal.tsx',
   'hud/Notifications.tsx',

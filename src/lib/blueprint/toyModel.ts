@@ -18,11 +18,12 @@ import { salvageGeometry } from '../salvage/salvageModel'
 import { materialShape } from '../materials/materialShape'
 import { missileGeometry } from '../swarm/missileModel'
 import { batteryModel } from './batteryModel'
-import { isAuroraPrize, isVoidsirenPrize } from './gameCard'
+import { isAuroraPrize, isMarkerPrize, isVoidsirenPrize } from './gameCard'
 import { isShipPrize, shipOfPrize } from '../ships/shipDef'
 import { shipToyGeometry } from '../ships/shipToy'
 import { shipLook } from '../ships/flight'
 import { auroraModel } from '../aurora/auroraModel'
+import { markerModel } from '../marker/markerModel'
 
 /** A toy made in code: triangles in render axes (as ShardMesh draws a shard's), each corner coloured (sRGB 0..1). */
 export interface ToyGeometry {
@@ -39,6 +40,8 @@ export function toyModelFor(prize: { type: string; tool?: string }): (() => Prom
   if (isMissilePrize(prize) || isShipPrize(prize) || isBlockPrize(prize) || isSalvagePrize(prize) || isVoidsirenPrize(prize)) return null
   // The Aurora's Sky Projector, the machine that stands in the room (lib/aurora/auroraModel.ts).
   if (isAuroraPrize(prize)) return auroraModel
+  // The Region Marker's Tablet Disc (lib/marker/markerModel.ts).
+  if (isMarkerPrize(prize)) return markerModel
   if (isPodPrize(prize)) return podModel
   if (isQuarryPrize(prize)) return quarryModel
   if (isQuarryPlusPrize(prize)) return plusModel

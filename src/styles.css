@@ -24642,3 +24642,101 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 /* The Hammer's slot, whichever slot it is in: a worn yellow line, its head drawn in it as the Compiler's is. */
 .terrain-slot--hammer { --terrain-line: rgba(226, 186, 64, 0.7); color: #e8c25a; }
 .terrain-slot--hammer.is-on { --terrain-line: #e8c25a; }
+
+/* ---------- The Region Marker (hud/MarkerChip.tsx; DECK-0010 §8.19, owner 2026-12-28) ----------
+ * Its own line above the status row, kept while the Marker is on so nothing under it moves as a name comes and goes.
+ * The chip: the status row's plate and height, a Signpost and the name in the HUD's capitals, cut with "..." when long;
+ * one glow as you cross into a named room. The sheet opens under it as the Aurora's list does. */
+.markerline {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  min-height: var(--row-h);
+  pointer-events: none;
+  max-width: calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px));
+}
+.statchip--marker {
+  gap: 7px;
+  max-width: 100%;
+  padding: 0 12px 0 10px;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+}
+.statchip--marker svg { color: #fff; flex: none; filter: drop-shadow(0 0 2px rgba(220, 236, 255, 0.6)); }
+.statchip__marker { overflow: hidden; text-overflow: clip; min-width: 0; }
+.statchip--marker.is-crossed { animation: marker-crossed 2.4s ease-out 1; }
+@keyframes marker-crossed {
+  0% { --border-c: rgba(255, 255, 255, 0.95); filter: drop-shadow(0 0 8px rgba(220, 236, 255, 0.85)); }
+  100% { --border-c: var(--hudplate-line); filter: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .statchip--marker.is-crossed { animation: none; --border-c: rgba(255, 255, 255, 0.9); }
+}
+.markersheet { --auroralist-max: 320px; width: min(320px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px))); }
+.markersheet__head { display: flex; flex-direction: column; gap: 8px; padding: 6px 12px 10px; }
+.markersheet__title {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  line-height: 1.25;
+  color: #fff;
+  overflow-wrap: anywhere;
+  text-shadow: 0 0 8px rgba(220, 236, 255, 0.35);
+}
+.markersheet__desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.markersheet__by { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.markersheet__name { font-size: 11px; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.markersheet__dates { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; font-size: 10px; }
+.markersheet__dates > div { display: flex; gap: 6px; }
+.markersheet__dates dt { color: var(--dim); letter-spacing: 0.14em; text-transform: uppercase; }
+.markersheet__dates dd { margin: 0; color: #fff; font-variant-numeric: tabular-nums; }
+.markersheet__acts { display: flex; gap: 6px; padding: 0 12px 10px; }
+.markersheet__acts .auroralist__choice { flex: 1 1 0; justify-content: center; }
+.markerlist { border-top: 1px solid rgba(255, 255, 255, 0.1); padding: 0 12px; }
+.markerlist__name { display: flex; flex-direction: column; gap: 2px; }
+.markerlist__title { font-size: 10.5px; letter-spacing: 0.12em; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.markerlist__by { font-size: 10px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.markerlist__row.is-off .markerlist__title { color: var(--dim); }
+/* The fields, in the sheet and on the placing card. */
+.markerform { display: flex; flex-direction: column; gap: 8px; padding: 4px 12px 12px; }
+.markerplace .markerform { padding: 0; }
+.markerform__field { display: grid; grid-template-columns: 1fr auto; gap: 4px; align-items: baseline; }
+.markerform__label { font-size: 9.5px; letter-spacing: 0.14em; color: var(--dim); }
+.markerform__count { font-size: 9.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.markerform__title, .markerform__desc {
+  grid-column: 1 / -1;
+  box-sizing: border-box;
+  width: 100%;
+  border: 0;
+  outline: none;
+  --chamfer: 6px; --border-c: var(--hudplate-line); --fill: rgba(4, 10, 16, 0.72);
+  color: #fff;
+  font-family: var(--mono);
+  font-size: 13px;
+  padding: 8px 10px;
+  pointer-events: auto;
+}
+.markerform__title { height: 36px; letter-spacing: 0.06em; }
+.markerform__desc { resize: none; line-height: 1.4; min-height: 64px; }
+.markerform__title:focus, .markerform__desc:focus { --border-c: var(--accent, #00e5ff); }
+.markerform__title[aria-invalid='true'], .markerform__desc[aria-invalid='true'] { --border-c: rgba(255, 181, 71, 0.8); }
+.markerform__go {
+  height: 34px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  --chamfer: 8px; --border-c: var(--ok); --fill: var(--ok);
+  border: 0; color: #05070d; font: inherit; font-size: 11px; font-weight: 800; letter-spacing: 0.14em; cursor: pointer;
+  pointer-events: auto;
+}
+.markerform__go:disabled { --border-c: rgba(82, 227, 159, 0.4); --fill: rgba(82, 227, 159, 0.16); color: rgba(200, 245, 255, 0.5); cursor: default; }
+.markerform__wait { font-variant-numeric: tabular-nums; }
+.markerform__refusal { font-size: 10.5px; color: #ffb547; }
+.markerplace { width: min(300px, calc(100vw - 24px)); }

@@ -83,7 +83,7 @@ import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate'
 import type { EventTemplate, NostrEvent } from './events'
 import { fromBase64, newRecordKey, openShard, sealShard, shardContent, toBase64 } from './hidesRecord'
 import { extrasOf, flatOf, isDeviceId, mergeExtra, newDeviceId, type Extra } from './miningRecord'
-import { HOTBAR_SLOTS, realCoresOf, testCoresOf, withAuroras, withCharges, withChargesPlus, withCompiler, withHammer, withMissiles, withPod, withShip, withOwnVoidsiren, type Inventory } from './terrain/terrainDb'
+import { HOTBAR_SLOTS, realCoresOf, testCoresOf, withAuroras, withMarkers, withCharges, withChargesPlus, withCompiler, withHammer, withMissiles, withPod, withShip, withOwnVoidsiren, type Inventory } from './terrain/terrainDb'
 import { SHIP_KINDS, shipToolName } from './ships/shipDef'
 import { isShipName, shipNamesOf } from './ships/count'
 import { CORE_BLOCK } from './gravityWell/wellRules'
@@ -114,6 +114,8 @@ export const VOIDSIREN = 'voidsiren'
 export const MISSILE = 'missile'
 /** Auroras, as an item: 1 a compile, never spent by placing (DECK-0010 §8.8). An older client carries it through. */
 export const AURORA = 'aurora'
+/** Region Markers, as an item: 1 a compile, never spent by placing (DECK-0010 §8.19). An older client carries it through. */
+export const MARKER = 'marker'
 
 /** One device's own numbers. Only that device ever raises them. */
 export interface DeviceInventory {
@@ -494,6 +496,7 @@ export function deltaOf(prev: Inventory, next: Inventory): InventoryDelta {
   // Missiles: only real ones; a preview's test missiles (Inventory.testMissiles) are never counted.
   note(MISSILE, (next.missiles ?? 0) - (prev.missiles ?? 0))
   note(AURORA, (next.auroras ?? 0) - (prev.auroras ?? 0))
+  note(MARKER, (next.markers ?? 0) - (prev.markers ?? 0))
   // Beacon flares, one item per colour (lib/flare/flareItem.ts): a lighting never changes the count, a compile adds one.
   for (const b of new Set([...Object.keys(prev.flares ?? {}), ...Object.keys(next.flares ?? {})])) note(flareItem(Number(b)), (next.flares?.[Number(b)] ?? 0) - (prev.flares?.[Number(b)] ?? 0))
   return out
@@ -598,6 +601,8 @@ export function inventoryFrom(inv: Inventory, r: InventoryRecord): Inventory {
   if (r.tools[VOIDSIREN] !== undefined) out = withOwnVoidsiren(out)
   // Auroras, once any device compiled one: the count as the totals say (on the bar the first time, terrainDb.ts withAuroras).
   if (out.auroras !== undefined || knowsItem(r, AURORA)) out = withAuroras(out, heldOf(totals, AURORA))
+  // Region Markers the same (terrainDb.ts withMarkers: off the bar while the Marker is off, the count kept).
+  if (out.markers !== undefined || knowsItem(r, MARKER)) out = withMarkers(out, heldOf(totals, MARKER))
   // Salvages made and fitted, on any device (lib/salvage/salvage.ts).
   const salvage = salvageOf(r.tools)
   if (salvage && (!out.salvage || Object.keys(salvage).length !== Object.keys(out.salvage).length || Object.entries(salvage).some(([k, t]) => out.salvage![k] !== t))) out = { ...out, salvage }
@@ -641,6 +646,10 @@ export function heldAfter(next: Inventory, r: InventoryRecord, delta: InventoryD
     }
     if (k === AURORA) {
       out = withAuroras(out, heldOf(totals, AURORA))
+      continue
+    }
+    if (k === MARKER) {
+      out = withMarkers(out, heldOf(totals, MARKER))
       continue
     }
     const fb = flareItemBlock(k)

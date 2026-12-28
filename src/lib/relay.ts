@@ -1441,6 +1441,9 @@ export const AURORA_ALONE_REASON = 'an Aurora goes only inside a bag'
 /** A gravity well entry (kind 3345, DECK-0010 §8.12.4) is the same: only ever inside its owner's bag of the room. */
 export const WELL_KIND_NEVER_ALONE = 3345
 export const WELL_ALONE_REASON = 'a gravity well goes only inside a bag'
+/** A Region Marker entry (kind 3346, DECK-0010 §8.19.4) is the same: only ever inside its owner's bag of the room. */
+export const MARKER_KIND_NEVER_ALONE = 3346
+export const MARKER_ALONE_REASON = 'a Region Marker goes only inside a bag'
 
 /** A blueprint's record (kind 33343) on the never-sent list (lib/blueprint/neverSent.ts): whoever asks, it is not sent. */
 export const RECORD_KEPT_REASON = 'this blueprint stays on this device'
@@ -1451,6 +1454,7 @@ async function publishOnce(listed: string[], event: NostrEvent, onAccept?: (url:
   if (event.kind === CARD_KIND_NEVER_ALONE) return { ok: false, reason: CARD_ALONE_REASON }
   if (event.kind === AURORA_KIND_NEVER_ALONE) return { ok: false, reason: AURORA_ALONE_REASON }
   if (event.kind === WELL_KIND_NEVER_ALONE) return { ok: false, reason: WELL_ALONE_REASON }
+  if (event.kind === MARKER_KIND_NEVER_ALONE) return { ok: false, reason: MARKER_ALONE_REASON }
   if (keptRecord(event)) return { ok: false, reason: RECORD_KEPT_REASON }
   const relays = skipHung(listed)
   if (relays.length === 0) return { ok: false, reason: HUNG_REASON }
@@ -1635,7 +1639,7 @@ export function countMost(filter: Filter, maxWait = MAX_WAIT_MS): Promise<number
  */
 export async function publishLight(event: NostrEvent): Promise<boolean> {
   if (wildSandbox()) return false
-  if (event.kind === CARD_KIND_NEVER_ALONE || event.kind === AURORA_KIND_NEVER_ALONE || event.kind === WELL_KIND_NEVER_ALONE || keptRecord(event)) return false
+  if (event.kind === CARD_KIND_NEVER_ALONE || event.kind === AURORA_KIND_NEVER_ALONE || event.kind === WELL_KIND_NEVER_ALONE || event.kind === MARKER_KIND_NEVER_ALONE || keptRecord(event)) return false
   const url = normalizeURL(CYBERSPACE_RELAY)
   if (!pool?.listConnectionStatus().get(url) || authPending(url)) return false
   await paceSends([url], event.kind)

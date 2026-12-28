@@ -43,6 +43,7 @@ import { useSwarm } from '../store/useSwarm'
 import { useBlueprintsUnseen } from '../store/blueprintsUnseen'
 import { LAUNCH_SPINUP_MS } from '../lib/swarm/swarmRules'
 import { HeldFlare } from './HeldFlare'
+import { HeldAurora } from './HeldAurora'
 import { HeldShard } from './HeldShard'
 import { HeldGenesis, genesisInHand } from './HeldGenesis'
 import { craftInHand, HeldCraft } from './HeldCraft'
@@ -836,9 +837,10 @@ export function TerrainView({ covered = false }: { covered?: boolean }): JSX.Ele
   const ship = useTerrain((s) => isShip(s.inventory.hotbar[s.inventory.slot]))
   // A Voidsiren of your own, or one lent for the visit.
   const siren = useTerrain((s) => s.inventory.voidsiren === 'made') || voidsirenLent()
+  // The Aurora in hand (HeldAurora.tsx) reads its own slot, as a flare does; its model is read when first chosen.
   // A crafted material in hand (HeldCraft.tsx), from the first one held this visit.
   const craft = useTerrain((s) => craftInHand(s.inventory))
-  return active ? <><ShipCockpit />{owns && <HeldCompiler shown={compiler} />}{ownsHammerNow && <HeldHammer shown={hammer} />}{ownsCharges && <HeldCharge shown={charge} />}{ownsPod && <HeldLaunchPanel shown={pod} />}{!charge && !compiler && !hammer && !pod && !ship && <HeldBlock />}{ownsGenesis && <HeldGenesis shown={genesis} />}<HeldCraft id={craft} /><HeldFlare /><HeldShard />{siren && <VoidsirenHand covered={covered} />}<TerrainScreen covered={covered} /></> : null
+  return active ? <><ShipCockpit />{owns && <HeldCompiler shown={compiler} />}{ownsHammerNow && <HeldHammer shown={hammer} />}{ownsCharges && <HeldCharge shown={charge} />}{ownsPod && <HeldLaunchPanel shown={pod} />}{!charge && !compiler && !hammer && !pod && !ship && <HeldBlock />}{ownsGenesis && <HeldGenesis shown={genesis} />}<HeldCraft id={craft} /><HeldFlare /><HeldAurora /><HeldShard />{siren && <VoidsirenHand covered={covered} />}<TerrainScreen covered={covered} /></> : null
 }
 
 /** A press held longer than this is not a tap: it does not mine. */
@@ -1481,7 +1483,7 @@ export function terrainKeys(on: EventTarget): () => void {
       if (code === 'Space') spaceHeld = false
       if (code === 'KeyG') { gHeld = false; gQuiet = false; abandonCard(); cancelSurveyHold() }
       if (code === 'ShiftLeft' || code === 'ShiftRight') switchSurveyHold('survey')
-      if (code === 'KeyF') cancelSmashHold()
+      if (code === 'KeyF') cancelSmashHold(ev.timeStamp)
       return
     }
     if (code === 'Space') spaceHeld = false
@@ -1493,7 +1495,7 @@ export function terrainKeys(on: EventTarget): () => void {
       if (!quiet && !releaseCard()) cancelSurveyHold()
     }
     if (code === 'ShiftLeft' || code === 'ShiftRight') switchSurveyHold('survey')
-    if (code === 'KeyF') cancelSmashHold()
+    if (code === 'KeyF') cancelSmashHold(ev.timeStamp)
   }
   // The holds end, and the fingers on their buttons are forgotten (holdLook.ts): no lift may come back to this window.
   const blur = (): void => { gHeld = false; gQuiet = false; spaceHeld = false; stopFinger(); abandonCard(); cancelSurveyHold(); cancelSmashHold(); forgetHoldLooks() }
@@ -1647,12 +1649,13 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
                 // In MAIN's history a press comes back to the latest, and only that (store/mainHistory.ts).
                 if (backToLatest()) return
                 // Followed before the hold starts, so a missed lift's hold ends first (holdLook.ts).
-                holdLook(e, e.currentTarget, { up: cancelSmashHold })
+                // A let-go's own time goes with it: one once the bar was full smashes (terrain/smashHold.ts heldToEnd).
+                holdLook(e, e.currentTarget, { up: (at) => cancelSmashHold(at) })
                 holdSmash()
               }}
-              onPointerUp={cancelSmashHold}
+              onPointerUp={(e) => cancelSmashHold(e.timeStamp)}
               onPointerLeave={(e) => { if (!holdLookHeld(e.pointerId)) cancelSmashHold() }}
-              onPointerCancel={cancelSmashHold}
+              onPointerCancel={() => cancelSmashHold()}
               title={launching ? 'Launch (hold F)' : striker === 'compiler' ? 'Smash with the Compiler (hold F)' : striker === 'hammer' ? 'Smash with the Hammer (hold F)' : 'Smash (hold F)'}
               aria-label={launching ? 'Hold to launch (hold F)' : 'Hold to smash (hold F)'}
             >

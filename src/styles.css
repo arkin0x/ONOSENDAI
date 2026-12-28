@@ -22493,6 +22493,45 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 /* Held, the lit button's dark words would sit on the dark held fill and vanish: they take the border's colour. */
 .touchops__hop.is-holding { color: var(--accent, #00e5ff); }
 .touchops__hop.is-holding.is-offload { color: var(--cloud, #ffd27d); }
+/* ---------- VIEW's cursor readout, beside the cursor (hud/CursorReadout.tsx, hud/cursorTag.ts; owner, 2026-12-13 and 2026-12-27) ----------
+ * DIST, OPS, K, CELL and LCA in the scene next to the cursor while it is off your avatar in VIEW: white words over the
+ * scene on a faint chamfered shade (no frame), small dim labels, LCA's axes gray but for the largest, white (owner,
+ * 2026-12-28). scene/CursorTagAnchor.tsx moves and scales it each frame (transform only, from its top left corner), so
+ * it is never laid out again as it moves; hidden until it has a place. */
+.cursortag {
+  position: fixed;
+  left: 0;
+  top: 0;
+  /* Over the scene, under every HUD box (the menu columns are z-index 1): it is the scene's word, not a control. */
+  z-index: 0;
+  box-sizing: border-box;
+  pointer-events: none;
+  transform-origin: 0 0;
+  visibility: hidden;
+  padding: 3px 7px 4px;
+  --chamfer: 5px;
+  background: rgba(0, 0, 0, 0.32);
+  color: #fff;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  will-change: transform;
+}
+.cursortag.is-placed { visibility: visible; }
+.cursortag__line { display: block; }
+.cursortag__k { color: rgba(255, 255, 255, 0.55); font-size: 9px; letter-spacing: 0.12em; margin-right: 0.5ch; }
+.cursortag__k + .cursortag__v + .cursortag__k { margin-left: 1.2ch; }
+.cursortag__sub { color: rgba(255, 255, 255, 0.7); margin-left: 1ch; }
+.cursortag__axis { margin-right: 0.9ch; }
+.cursortag__axis:last-child { margin-right: 0; }
+.cursortag__axisname { font-weight: 700; margin-right: 0.15ch; }
+/* LCA: every axis gray like the metric above it, the largest white (every one tied for it). */
+.cursortag__axis { color: rgba(255, 255, 255, 0.7); }
+.cursortag__axis.is-top { color: #fff; }
 /* SCAN, VIEW's visor (TouchControls toggleScanVisor; PROPOSAL-v2.md 2.2): over the row's right end, across from NUDGE,
    the same plate and height; lit purple while on, SCAN's own colour. */
 .scanvisor {

@@ -4,7 +4,9 @@
  *     not on the missile (lib/ships/brawler/targetMarks.ts): its three sides turning in round its centre as the target
  *     is set, locked flat side up and point down while it flies, growing and fading as it blows there;
  *   - from VIEW behind the ship (owner, 2026-12-28: "i cant use the weapons in 3rd person"), the aim's reticle where
- *     the ship's nose points, while FIRE or LAUNCH is held: the seat's own reticle is on its display, unseen from there.
+ *     the ship's nose points, while FIRE or LAUNCH is held: the seat's own reticle is on its display, unseen from there;
+ *     in the seat, the same reticle while LAUNCH is held (owner, 2026-12-28: "we need the launch reticle in first
+ *     person"): FIRE's is on the display.
  * One small SVG laid over the canvas, a fixed pool of marks, moved each frame from the missiles' own paths (the pool
  * store/useSwarm.ts writes); nothing is drawn, and nothing done, out of a seat. No words.
  */
@@ -120,9 +122,12 @@ export function SeatMarks({ axes }: { axes: ViewAxes }): null {
     }
     for (let k = m; k < MARKS; k++) if (kit.marks[k].g.getAttribute('visibility') !== 'hidden') kit.marks[k].g.setAttribute('visibility', 'hidden')
 
-    // The reticle from behind, while FIRE or LAUNCH is held.
+    // The reticle: from behind while FIRE or LAUNCH is held; in the seat while LAUNCH is (owner, 2026-12-28: "we need the
+    // launch reticle in first person"), FIRE having its own on the display there (brawler/hud.ts).
     const eye = terrainCursor.eye, look = terrainCursor.look
-    const aiming = shipDrive.outsideAim && !!eye && !!look && (seatGun.held || seatGun.speed > 0.02 || useSwarm.getState().phase !== 'idle')
+    const launching = useSwarm.getState().phase !== 'idle'
+    const gun = seatGun.held || seatGun.speed > 0.02
+    const aiming = !!eye && !!look && (shipDrive.outsideAim ? gun || launching : launching && !seatGun.held)
     let rxy: [number, number] | null = null
     if (aiming && eye && look) {
       const d = gunFx.aim.distance ?? AIM_AHEAD

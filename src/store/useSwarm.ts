@@ -58,14 +58,14 @@ import { PATH_FLOATS, arrival, dashTime, frameOf, impactOf, launcherAt, planFlig
 import { SALVAGE_SHARES } from '../lib/salvage/salvage'
 import { salvageGranted } from '../lib/salvage/salvageGrant'
 import { fireEveryNow, flyOnNow, panelTimingNow, salvageNow, scatterNow, tuningNow } from '../lib/swarm/swarmTuning'
-import { profileNow, useSwarmProfile } from '../lib/swarm/swarmProfiles'
+import { profileNow, useSwarmProfile, type SwarmProfileId } from '../lib/swarm/swarmProfiles'
 import { swarmGranted } from '../lib/swarm/swarmGrant'
 import { prefersReducedMotion } from '../hooks/useReducedMotion'
 import * as sound from '../lib/swarm/swarmSound'
 import { COVER_CLOSE_MS } from '../lib/swarm/panelMotion'
 import { KickLog } from '../lib/swarm/launchKick'
 import { shipLook } from '../lib/ships/flight'
-import { seatPodReady } from './useSeatWeapon'
+import { seatPodReady, setLaunchingProbe } from './useSeatWeapon'
 import { useShip } from './useShip'
 
 /** Every launch's moment and side, for the view's kick (scene/LaunchKick.tsx; owner, 2026-12-17). */
@@ -169,6 +169,15 @@ let gridEvery = LAUNCH_EVERY_MS
 let beatAt = 0
 let side: 1 | -1 = 1
 
+/**
+ * The profile a volley fires with: a seat whose WEAPON launches fires with its ship's own (shipDef.ts ShipKind
+ * swarmProfile; the Brawler's always SCATTER), the pod in hand with the item's (lib/swarm/swarmProfiles.ts profileNow).
+ */
+export function volleyProfile(): SwarmProfileId {
+  if (podInHand()) return profileNow()
+  return (seatPodReady() ? useShip.getState().seated?.swarmProfile : undefined) ?? profileNow()
+}
+
 /** Hold LAUNCH: the spin-up, then the barrage while still held. A hold already under way goes on. */
 export function holdLaunch(now: number = performance.now()): void {
   // The pod in hand, or a seat whose WEAPON launches, with a pod of yours: the ship's launchers fire it (store/useSeatWeapon.ts).
@@ -230,7 +239,7 @@ function beginFiring(now: number = performance.now()): void {
   startVolley()
   useSwarm.setState({ phase: 'firing', since: null, firingAt: now, launched: 0 })
   gridAt = now
-  gridEvery = fireEveryNow()
+  gridEvery = fireEveryNow(volleyProfile())
   tick(0)
 }
 
@@ -241,7 +250,7 @@ function beginFiring(now: number = performance.now()): void {
 function rebeat(): void {
   const st = useSwarm.getState()
   if (st.phase !== 'firing' || fireTimer === null) return
-  const every = fireEveryNow()
+  const every = fireEveryNow(volleyProfile())
   if (every === gridEvery) return
   gridAt = beatAt; gridEvery = every
   const now = performance.now()
@@ -275,7 +284,7 @@ function tick(n: number): void {
   if (missilesInHand() <= 0 && !tourBuildsNothing()) { stopFiring(); return }
   const now = performance.now()
   // The profile's beat changed in a way rebeat did not see (its numbers tuned on a preview): laid again from this beat.
-  const every = fireEveryNow()
+  const every = fireEveryNow(volleyProfile())
   if (every !== gridEvery) { gridAt = beatAt; gridEvery = every; n = 0 }
   const beat = nextBeat(gridAt, n, now, gridEvery)
   fireTimer = setTimeout(() => tick(beat.n), Math.max(0, beat.at - now))
@@ -323,7 +332,7 @@ export function launchOne(now: number = performance.now()): boolean {
   for (let a = 0; a < 3; a++) eyeD[a] = eye[a] + 0.5
   // The aim: the reticle's face, then scattered round it in the plane square to the look.
   const centre: Vec3 = hit ? faceCentre(hit.cell, hit.normal, rand, [0, 0, 0]) : [eyeD[0] + look[0] * LAUNCH_RANGE, eyeD[1] + look[1] * LAUNCH_RANGE, eyeD[2] + look[2] * LAUNCH_RANGE]
-  scatterOffset(rand, scatterNow(), frame.R, frame.V, off)
+  scatterOffset(rand, scatterNow(volleyProfile()), frame.R, frame.V, off)
   const aim: Vec3 = [centre[0] + off[0], centre[1] + off[1], centre[2] + off[2]]
   const dir = [aim[0] - eyeD[0], aim[1] - eyeD[1], aim[2] - eyeD[2]]
   const along = Math.hypot(dir[0], dir[1], dir[2])
@@ -346,7 +355,7 @@ export function launchOne(now: number = performance.now()): boolean {
   const f = swarmPool.flights[slot]
   // A missile still flying whose slot is taken (never, sized as the pool is) never lands: counted as clearing nothing.
   if (f.timer !== null) { clearTimeout(f.timer); noteLanded(0, 'other') }
-  const tf = planFlight(swarmPool.paths, slot * PATH_FLOATS, { p0, p3, frame, side: from, launchS: swarmClock(now), seed, reduced: prefersReducedMotion(), tuning: tuningNow(), lead: ship ? ship.lead : undefined, leadDir: ship ? leadDir : undefined })
+  const tf = planFlight(swarmPool.paths, slot * PATH_FLOATS, { p0, p3, frame, side: from, launchS: swarmClock(now), seed, reduced: prefersReducedMotion(), tuning: tuningNow(volleyProfile()), lead: ship ? ship.lead : undefined, leadDir: ship ? leadDir : undefined })
   ship?.fired?.(from, index)
   f.live = true
   f.at = now
@@ -363,7 +372,7 @@ export function launchOne(now: number = performance.now()): boolean {
   launchKicks.note(now, from)
   // A preview's missiles count for nothing in MINING (review of #1301).
   if (!touring && !swarmGranted()) noteMining({ type: 'missile' }, s.owner)
-  noteFired(profileNow())
+  noteFired(volleyProfile())
   sound.launch(from)
   // One hiss for every RUSH_EVERY missiles (five a second): twenty would only be noise.
   if (index % sound.RUSH_EVERY === 0) sound.flight(from, panOf(p3, eyeD, frame), tf)
@@ -595,6 +604,9 @@ export function resetSwarmForTest(): void {
 }
 
 // The pod put down (another slot chosen) or TERRAIN left: the hold and the barrage end.
+// WEAPON never folds back while LAUNCH is held from it (store/useSeatWeapon.ts foldWeaponOnTap).
+setLaunchingProbe(() => useSwarm.getState().phase !== 'idle')
+
 // A profile chosen while firing takes its beat at once (rebeat).
 useSwarmProfile.subscribe((p, prev) => { if (p.active !== prev.active) rebeat() })
 

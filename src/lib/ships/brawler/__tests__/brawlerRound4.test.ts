@@ -2,7 +2,7 @@
  * The Brawler, round 4 (owner, 2026-12-28, after flying the preview):
  * - "the missiles still dont look like they are coming out of the tubes. the pointy missiles in the tubes never change":
  *   a launch takes the next tube in a fixed order, its missile leaves it, the flying missile starts in that tube along
- *   its way, and the empty tubes load again one at a time with a short slide in, while the pod has missiles;
+ *   its way, and the empty tubes load again with a short slide in, while the pod has missiles;
  * - "the pointy missiles in the tubes need to be the same purple prismite color that the tips of the actual missiles are";
  * - "on narrow phone, the degrees world rotation is too small to read ... move it below the speed, but keep the compass
  *   line where it is";
@@ -42,25 +42,22 @@ describe('the tubes: a launch takes the next in a fixed order and its missile le
     expect(loaded(-1, 1000)).toEqual([1, 1, 1, 1, 1, 1, 1])
   })
 
-  it('an empty tube waits, then its missile slides in, and the tubes load one at a time', () => {
+  it('an empty tube waits, then its missile slides in; each emptied tube loads on its own clock', () => {
     claimTube(1, 0); claimTube(1, 10); claimTube(1, 20)
     stepRack(RELOAD_WAIT_MS - 1, 100)
-    expect(tubeRack.right.loading).toBeNull()
+    expect(tubeRack.right.loading).toEqual([])
     expect(loaded(1, RELOAD_WAIT_MS - 1).slice(0, 3)).toEqual([0, 0, 0])
     const t0 = RELOAD_WAIT_MS
     stepRack(t0, 100)
-    expect(tubeRack.right.loading?.tube).toBe(0)
+    expect(tubeRack.right.loading.map((l) => l.tube)).toEqual([0])
     // Out of sight until the slide, then sliding in, then home.
     expect(tubeLoad(1, 0, t0 + RELOAD_MS - SLIDE_MS - 1)).toBe(0)
     const mid = tubeLoad(1, 0, t0 + RELOAD_MS - SLIDE_MS / 2)
     expect(mid).toBeGreaterThan(0); expect(mid).toBeLessThan(1)
-    // Only one tube loads at a time.
-    expect(tubeLoad(1, 1, t0 + RELOAD_MS - 1)).toBe(0)
-    stepRack(t0 + RELOAD_MS, 100)
-    expect(tubeLoad(1, 0, t0 + RELOAD_MS)).toBe(1)
-    expect(tubeRack.right.loading?.tube).toBe(1)
-    stepRack(t0 + 2 * RELOAD_MS, 100); stepRack(t0 + 3 * RELOAD_MS, 100)
-    expect(loaded(1, t0 + 3 * RELOAD_MS)).toEqual([1, 1, 1, 1, 1, 1, 1])
+    stepRack(t0 + 20, 100)
+    expect(tubeRack.right.loading.map((l) => l.tube)).toEqual([0, 1, 2])
+    stepRack(t0 + 20 + RELOAD_MS, 100)
+    expect(loaded(1, t0 + 20 + RELOAD_MS)).toEqual([1, 1, 1, 1, 1, 1, 1])
   })
 
   it('a barrage every 200 ms, the sides in turn: the tubes keep up, a tube or two empty at a time', () => {
@@ -68,7 +65,7 @@ describe('the tubes: a launch takes the next in a fixed order and its missile le
     for (let t = 0; t < 10_000; t += 16) {
       if (t % 192 === 0) { claimTube(side, t); side = side === 1 ? -1 : 1 }
       stepRack(t, 500)
-      emptiest = Math.max(emptiest, tubeRack.right.empty.length, tubeRack.left.empty.length)
+      emptiest = Math.max(emptiest, tubeRack.right.empty.length + tubeRack.right.loading.length, tubeRack.left.empty.length + tubeRack.left.loading.length)
     }
     expect(emptiest).toBeLessThanOrEqual(2)
   })
@@ -80,12 +77,12 @@ describe('the tubes: a launch takes the next in a fixed order and its missile le
     // The next launches still have their missiles: each side's first tubes are the ones kept.
     expect(tubeLoad(1, 0, 0)).toBe(1); expect(tubeLoad(-1, 0, 0)).toBe(1)
     stepRack(5000, 5)
-    expect(tubeRack.right.loading).toBeNull(); expect(tubeRack.left.loading).toBeNull()
-    // No pod: every tube empty. Docked again with plenty: they load one at a time.
+    expect(tubeRack.right.loading).toEqual([]); expect(tubeRack.left.loading).toEqual([])
+    // No pod: every tube empty. Docked again with plenty: they load.
     stepRack(6000, 0)
     expect(shown()).toBe(0)
     stepRack(6000 + RELOAD_WAIT_MS, 50)
-    expect(tubeRack.right.loading).not.toBeNull()
+    expect(tubeRack.right.loading.length).toBeGreaterThan(0)
   })
 })
 

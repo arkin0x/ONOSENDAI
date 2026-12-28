@@ -6,6 +6,8 @@
  *   - the tracers: a short bright yellow streak a round, flying from the barrels under the nose to where it went in
  *     under a tenth of a second, white at its head; one draw;
  *   - the flashes: a yellow flash at the barrels as each round leaves, and a hot spark where one strikes; one draw.
+ *   - a block broken loose bursts into small pieces in its colour that fly off spinning and fade (round 5;
+ *     lib/ships/brawler/blockBurst.ts), one instanced mesh;
  *   - where a round strikes a block (owner, 2026-12-28: "ricochets and sparks and smoke"): a burst of round sparks
  *     thrown off the face, slowing as they fly; two or three short ricochet streaks glancing off it the way the round
  *     would bounce; and a small dark puff of smoke that swells and drifts off the face. A fixed pool, a slot a round (the
@@ -25,6 +27,7 @@ import { GUN_TRACERS, gunFx } from '../lib/ships/seatWeapon'
 import { MAX_SCALE, drawnScale, fieldMatrix } from './TerrainLayer'
 import type { ViewAxes } from '../lib/space'
 import { prefersReducedMotion } from '../hooks/useReducedMotion'
+import { BURST_LIFE_S, buildBurstMesh } from '../lib/ships/brawler/blockBurst'
 
 /** How long a tracer takes to reach where it went, and how long it lingers after, s. */
 export const TRACER_FLY_S = 0.08, TRACER_AFTER_S = 0.05
@@ -239,11 +242,14 @@ export function GatlingFx({ axes }: { axes: ViewAxes }): JSX.Element {
     const sparkMat = new ShaderMaterial({ vertexShader: HIT_SPARK_VERT, fragmentShader: HIT_SPARK_FRAG, uniforms: { uPx: { value: 400 } }, transparent: true, depthWrite: false, ...GLOW_ADD })
     const ricoMat = new ShaderMaterial({ vertexShader: RICOCHET_VERT, fragmentShader: RICOCHET_FRAG, side: DoubleSide, forceSinglePass: true, transparent: true, depthWrite: false, ...GLOW_ADD })
     const smokeMat = new ShaderMaterial({ vertexShader: SMOKE_VERT, fragmentShader: SMOKE_FRAG, uniforms: { uPx: { value: 400 } }, transparent: true, depthWrite: false, ...NO_BLOOM_BLEND })
-    return { tracer, flash, tracerMat, flashMat, sparks, rico, smoke, sparkMat, ricoMat, smokeMat }
+    // A block broken loose bursts into pieces (lib/ships/brawler/blockBurst.ts): one instanced mesh, made once.
+    const burst = buildBurstMesh(undefined, NO_BLOOM_BLEND)
+    return { tracer, flash, tracerMat, flashMat, sparks, rico, smoke, sparkMat, ricoMat, smokeMat, burst }
   }, [])
   useEffect(() => () => {
     fx.tracer.dispose(); fx.flash.dispose(); fx.tracerMat.dispose(); fx.flashMat.dispose()
     fx.sparks.dispose(); fx.rico.dispose(); fx.smoke.dispose(); fx.sparkMat.dispose(); fx.ricoMat.dispose(); fx.smokeMat.dispose()
+    fx.burst.dispose()
   }, [fx])
 
   useFrame((state) => {
@@ -252,8 +258,9 @@ export function GatlingFx({ axes }: { axes: ViewAxes }): JSX.Element {
     const now = performance.now()
     const s = terrainSession
     const zoom = drawnScale()
-    const recent = now - gunFx.aim.firedAt < (TRACER_FLY_S + Math.max(TRACER_AFTER_S + SPARK_S, HIT_SMOKE_S)) * 1000 + 50
-    const on = recent && !!s && s.plane === useCyberspace.getState().plane && zoom <= MAX_SCALE
+    const recent = now - gunFx.aim.firedAt < (TRACER_FLY_S + Math.max(TRACER_AFTER_S + SPARK_S, HIT_SMOKE_S, BURST_LIFE_S[1])) * 1000 + 50
+    // On while rounds fly, and while a broken block's pieces do (they outlive the last round).
+    const on = (recent || fx.burst.mesh.visible) && !!s && s.plane === useCyberspace.getState().plane && zoom <= MAX_SCALE
     f.visible = on
     if (!on || !s) return
     fieldMatrix(s, axes, zoom, f.matrix)
@@ -286,6 +293,7 @@ export function GatlingFx({ axes }: { axes: ViewAxes }): JSX.Element {
     for (const b of [sp, sn, sa, rp, rn, ri, ra, mp, mn, ma]) b.needsUpdate = true
     fx.sparkMat.uniforms.uPx.value = state.gl.domElement.height * 0.06
     fx.smokeMat.uniforms.uPx.value = state.gl.domElement.height * 0.06
+    fx.burst.update(now)
   })
 
   return (
@@ -295,6 +303,7 @@ export function GatlingFx({ axes }: { axes: ViewAxes }): JSX.Element {
       <points geometry={fx.smoke} material={fx.smokeMat} frustumCulled={false} renderOrder={5} />
       <points geometry={fx.sparks} material={fx.sparkMat} frustumCulled={false} renderOrder={6} />
       <mesh geometry={fx.rico} material={fx.ricoMat} frustumCulled={false} renderOrder={6} />
+      <primitive object={fx.burst.mesh} />
     </group>
   )
 }

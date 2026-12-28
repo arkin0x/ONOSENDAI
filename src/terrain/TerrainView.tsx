@@ -41,7 +41,7 @@ import { SwarmProfileChips } from './SwarmProfileChips'
 import { useSwarmProfile } from '../lib/swarm/swarmProfiles'
 import { holdLaunch, useSwarm } from '../store/useSwarm'
 import '../store/seatGun'
-import { GUN_SPINUP_MS, holdFire, releaseFire, seatHas, seatPodReady, seatWeapon, toggleWeaponMenu, useSeatGun, useWeaponMenu } from '../store/useSeatWeapon'
+import { GUN_SPINUP_MS, foldWeaponOnTap, holdFire, releaseFire, seatHas, seatPodReady, seatWeapon, toggleWeaponMenu, useSeatGun, useWeaponMenu } from '../store/useSeatWeapon'
 import { useBlueprintsUnseen } from '../store/blueprintsUnseen'
 import { LAUNCH_SPINUP_MS } from '../lib/swarm/swarmRules'
 import { HeldFlare } from './HeldFlare'
@@ -1526,9 +1526,12 @@ export function terrainKeys(on: EventTarget): () => void {
 
 /**
  * A seat's WEAPON (owner, 2026-12-28; store/useSeatWeapon.ts), for a ship kind with one (shipDef.ts ShipKind weapon):
- * WEAPON in SMASH's place, SURVEY's and PLACE's slots kept empty, so nothing moves getting in or out. A tap on WEAPON
- * opens the kind's holds in a column beside it, sliding out of it as DEVELOP rises out of SURVEY; a tap again closes it.
- * FIRE spins the gatling up (it loosens nothing yet); LAUNCH is the swarm pod's, from the ship's launchers.
+ * WEAPON in SMASH's place, PLACE's slot kept empty, so nothing moves getting in or out. A tap on WEAPON splits it in
+ * two where it stands (owner, 2026-12-28: "you can press the weapon button and it disappears and the fire and launch
+ * buttons fade in where it was. tapping anywhere else and they revert back to a single weapon button"): WEAPON fades,
+ * FIRE comes up in its place and LAUNCH slides down out of it into the slot under it (SURVEY's, empty in a seat), as
+ * DEVELOP rises out of SURVEY. A tap anywhere else folds them back into WEAPON, never while one of them is held.
+ * FIRE spins the gatling up; LAUNCH is the swarm pod's, from the ship's launchers.
  */
 export function SeatWeaponTools({ holds }: { holds: readonly WeaponHold[] }): JSX.Element {
   const open = useWeaponMenu((s) => s.open)
@@ -1536,24 +1539,27 @@ export function SeatWeaponTools({ holds }: { holds: readonly WeaponHold[] }): JS
   const missilesLeft = useTerrain((s) => missilesHeld(s.inventory))
   const launchPhase = useSwarm((s) => s.phase)
   const firing = useSeatGun((s) => s.since !== null)
+  // Open, a tap anywhere but FIRE or LAUNCH folds them back into WEAPON (store/useSeatWeapon.ts foldWeaponOnTap).
+  useEffect(() => {
+    if (!open || typeof window === 'undefined') return
+    const tap = (e: Event): void => { foldWeaponOnTap(e.target) }
+    window.addEventListener('pointerdown', tap, true)
+    return () => window.removeEventListener('pointerdown', tap, true)
+  }, [open])
   return (
-    <div className="terrain-tools terrain-tools--weapon" role="group" aria-label="Weapon">
+    <div className={`terrain-tools terrain-tools--weapon${open ? ' is-split' : ''}`} role="group" aria-label="Weapon">
       <span className="terrain-tools__slot terrain-tools__slot--smash">
         <button
-          className={`terrain-act terrain-act--weapon${open ? ' is-open' : ''}`}
+          className={`terrain-act terrain-act--weapon${open ? ' is-split' : ''}`}
           {...noCallout}
           aria-expanded={open}
-          aria-controls="weapon-reveal"
-          onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); toggleWeaponMenu() }}
+          aria-hidden={open || undefined}
+          tabIndex={open ? -1 : undefined}
+          onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); if (!open) toggleWeaponMenu() }}
           title="Weapon"
         ><Swords size={15} strokeWidth={2.25} aria-hidden data-icon="weapon" />WEAPON</button>
-      </span>
-      <span className="terrain-tools__slot terrain-tools__slot--survey is-kept" aria-hidden />
-      <span className="terrain-act terrain-act--place is-kept" aria-hidden />
-      {open && (
-        <span id="weapon-reveal" className="terrain-tools__reveal" role="group" aria-label="Weapon holds">
-          {holds.includes('fire') && <button
-            className={`terrain-act terrain-act--fire${firing ? ' is-holding' : ''}`}
+        {open && holds.includes('fire') && <button
+            className={`terrain-act terrain-act--split terrain-act--fire${firing ? ' is-holding' : ''}`}
             style={{ ['--hold-ms' as string]: `${GUN_SPINUP_MS}ms` }}
             {...noCallout}
             onPointerDown={(e) => {
@@ -1572,8 +1578,10 @@ export function SeatWeaponTools({ holds }: { holds: readonly WeaponHold[] }): JS
             <Crosshair size={15} strokeWidth={2.25} aria-hidden data-icon="fire" />FIRE<Key>R</Key>
             <span className="terrain-act__bar" aria-hidden />
           </button>}
-          {holds.includes('launch') && <button
-            className={`terrain-act terrain-act--smash terrain-act--launch is-launch${launchPhase !== 'idle' ? ' is-holding' : ''}${launchPhase === 'firing' ? ' is-firing' : ''}${missilesLeft <= 0 ? ' is-out' : ''}`}
+      </span>
+      <span className="terrain-tools__slot terrain-tools__slot--survey terrain-tools__slot--split">
+        {open && holds.includes('launch') && <button
+            className={`terrain-act terrain-act--split terrain-act--split-down terrain-act--smash terrain-act--launch is-launch${launchPhase !== 'idle' ? ' is-holding' : ''}${launchPhase === 'firing' ? ' is-firing' : ''}${missilesLeft <= 0 ? ' is-out' : ''}`}
             aria-disabled={!pod || missilesLeft <= 0 || undefined}
             style={{ ['--hold-ms' as string]: `${LAUNCH_SPINUP_MS}ms` }}
             {...noCallout}
@@ -1593,8 +1601,8 @@ export function SeatWeaponTools({ holds }: { holds: readonly WeaponHold[] }): JS
             <Rocket size={15} strokeWidth={2.25} aria-hidden data-icon="launch" />LAUNCH<Key>F</Key>
             <span className="terrain-act__bar" aria-hidden />
           </button>}
-        </span>
-      )}
+      </span>
+      <span className="terrain-act terrain-act--place is-kept" aria-hidden />
     </div>
   )
 }

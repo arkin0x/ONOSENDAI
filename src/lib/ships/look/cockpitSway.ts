@@ -42,8 +42,9 @@ export interface CockpitSway {
   update(state: ShipFlightState, step: number, still: boolean, rig: Matrix4): { burn: number; strafe: number }
 }
 
-/** The sway of a cockpit with the eye at `eye` (ship units) looking down by `dip` radians. */
-export function cockpitSway(feel: SwayFeel, eye: readonly [number, number, number], dip: number): CockpitSway {
+/** The sway of a cockpit with the eye at `eye` (ship units) looking down by `dip` radians (a number, or read each frame). */
+export function cockpitSway(feel: SwayFeel, eye: readonly [number, number, number], dip: number | (() => number)): CockpitSway {
+  const dipNow = typeof dip === 'function' ? dip : (): number => dip
   let roll = 0, tilt = 0, swing = 0, slide = 0, rise = 0, press = 0, lastShare = 0, clock = 0, seen = false
   const mRoll = new Matrix4(), mTilt = new Matrix4(), mSwing = new Matrix4(), mMove = new Matrix4(), mEye = new Matrix4(), mDip = new Matrix4(), motion = new Matrix4()
   const f = feel
@@ -74,7 +75,7 @@ export function cockpitSway(feel: SwayFeel, eye: readonly [number, number, numbe
       const sx = shake * (Math.sin(clock * a) + Math.sin(clock * b)) * 0.5
       const sy = shake * (Math.sin(clock * c + 1.3) + Math.sin(clock * d)) * 0.5 + float * Math.sin(clock * f.floatHz)
       mEye.makeTranslation(-eye[0], -eye[1], -eye[2])
-      mDip.makeRotationX(dip)
+      mDip.makeRotationX(dipNow())
       mSwing.makeRotationY(swing)
       mTilt.makeRotationX(tilt)
       mRoll.makeRotationZ(roll)

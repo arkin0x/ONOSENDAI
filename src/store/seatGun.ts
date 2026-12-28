@@ -20,6 +20,8 @@ import { gunHit, gunHold, gunRound, preloadGunSounds } from '../lib/ships/sound/
 import { terrainCursor } from '../lib/terrain/terrainCursor'
 import { aimTest, raycast } from '../lib/terrain/raycast'
 import { kAt } from '../lib/terrain/generate'
+import { UNKNOWN_KIND, blockKind, kindId } from '../lib/terrain/blocks'
+import { burstBlock, burstColour, gunBursts } from '../lib/ships/brawler/blockBurst'
 import { STRIKE_COALESCE_MS } from '../lib/swarm/swarmRules'
 import { FLUID_PAUSE_AT } from '../lib/fluidWalk'
 import { strikeGate, strikeResists, terrainSession, useTerrain, type TerrainSession } from './useTerrain'
@@ -41,7 +43,7 @@ let pendingField: TerrainSession | null = null
 let flushAt = 0
 let rand = 0x9e3779b9
 const next = (): number => { rand ^= rand << 13; rand ^= rand >>> 17; rand ^= rand << 5; return ((rand >>> 0) % 100000) / 100000 }
-const dir = [0, 0, 0], from = [0, 0, 0], to = [0, 0, 0]
+const dir = [0, 0, 0], from = [0, 0, 0], to = [0, 0, 0], rgb = [0, 0, 0]
 
 /** The cell's absolute gibson, for its K. */
 function kOfCell(s: TerrainSession, c: readonly number[]): number {
@@ -76,6 +78,8 @@ function fireOne(s: TerrainSession, eye: readonly number[], look: readonly numbe
   if (strikeGate(s)(c) || strikeResists(c, s)) return true
   const id = s.world.blockCs(c[0], c[1], c[2])
   if (tally.hit(`${c[0]},${c[1]},${c[2]}`, roundsFor(id, kOfCell(s, c)))) {
+    // It breaks loose: a burst of small pieces in its colour where it stood (lib/ships/brawler/blockBurst.ts).
+    burstBlock(gunBursts, [c[0] + 0.5, c[1] + 0.5, c[2] + 0.5], burstColour((blockKind(kindId(id)) ?? UNKNOWN_KIND).color, rgb), now)
     if (pendingField !== s) { pending = []; pendingField = s }
     pending.push([c[0], c[1], c[2]])
   }

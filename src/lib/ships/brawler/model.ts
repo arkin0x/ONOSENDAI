@@ -47,9 +47,9 @@ const HELM = 1
  */
 export interface LauncherPlace { pull: number; lift: number; fwd: number; toe: number; tilt: number }
 /** On an upright phone (the design study's own, drawn at 390x844). */
-export const SEAT_UPRIGHT: LauncherPlace = { pull: 0.1, lift: 0.95, fwd: 0.6, toe: 14, tilt: -24 }
+export const SEAT_UPRIGHT: LauncherPlace = { pull: 0.1, lift: 1.35, fwd: 0.6, toe: 14, tilt: -24 }
 /** On a wide screen: brought in and forward a little, so they stand in the upper corners (at their true place they are just outside the frame). */
-export const SEAT_WIDE: LauncherPlace = { pull: 0.3, lift: 0.15, fwd: 0.8, toe: 8, tilt: -12 }
+export const SEAT_WIDE: LauncherPlace = { pull: 0.3, lift: 0.22, fwd: 0.8, toe: 8, tilt: -12 }
 
 const deg = (d: number): number => (d * Math.PI) / 180
 

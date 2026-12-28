@@ -104,7 +104,8 @@ export function brawlerHudLayout(aspect: number, width?: number): HudPanel {
   const high = (h * (w / aspect)) / 2
   const left = Math.min(w * 0.33, THROTTLE_PX), right = w - 8
   const ratio = Math.max(3, Math.min(DASH_RATIO.upright, (right - left) / high))
-  return { x: (left + right - w) / w, y: -0.215, h, depth: 2.4, ratio, turn: 0 }
+  // Low enough to sit on the dash the seat's look lowers (brawlerCockpit.ts BRAWLER_DIP_UPRIGHT), clear of WEAPON under it.
+  return { x: (left + right - w) / w, y: -0.28, h, depth: 2.4, ratio, turn: 0 }
 }
 
 /** The touch throttle's width from the screen's left edge, CSS px, and a little room (hud/ShipThrottle.tsx). */

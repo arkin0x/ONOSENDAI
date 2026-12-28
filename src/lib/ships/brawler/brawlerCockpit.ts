@@ -31,8 +31,14 @@ import { shipFlight } from '../flight'
 import type { BrowGun } from './hud'
 import { BRAWLER_CORE_LIGHT, BRAWLER_EYE, BRAWLER_VENT, SEAT_UPRIGHT, SEAT_WIDE, brawlerLaunchers, brawlerParts, brawlerPieces, launcherMatrix, type LauncherPlace } from './model'
 
-/** How far the eye looks down from level, radians. */
-export const BRAWLER_DIP = 0.03
+/**
+ * How far the seat's eye looks down from level, radians (negative: up), by layout (round 5, owner: "not enough viewing
+ * angle between the focal point and the bottom of the canopy"): it looks up a little, so the dash and the canopy's lower
+ * edge sit lower on the screen and more of the view opens between the flight point (the screen's middle) and the dash,
+ * most on an upright phone. The launchers' places (model.ts SEAT_UPRIGHT, SEAT_WIDE) are lifted to keep them high.
+ */
+export const BRAWLER_DIP_UPRIGHT = -0.17
+export const BRAWLER_DIP_WIDE = -0.04
 
 /**
  * Its feel in the seat (look/cockpitSway.ts): heavier than the Sailfin's, it leans less and later and comes back slowly;
@@ -132,14 +138,15 @@ export function buildBrawlerCockpit(opts: BrawlerCockpitOptions = {}): Cockpit {
   const rungs: { from?: readonly number[]; steps: readonly number[] } = { steps: [] }
   const seenCam = { heading: 0, target: null as number | null, above: null as number | null }
   let laid = false, upright = false
-  const sway = cockpitSway(BRAWLER_SWAY, BRAWLER_EYE, BRAWLER_DIP)
-  brawlerSeat.dip = BRAWLER_DIP
+  const sway = cockpitSway(BRAWLER_SWAY, BRAWLER_EYE, () => brawlerSeat.dip)
+  brawlerSeat.dip = BRAWLER_DIP_WIDE
 
   return {
     group,
     layout(aspect, view) {
       laid = true
       upright = aspect < 1
+      brawlerSeat.dip = upright ? BRAWLER_DIP_UPRIGHT : BRAWLER_DIP_WIDE
       placeLaunchers(upright ? SEAT_UPRIGHT : SEAT_WIDE, seatPod.docked)
       hud?.layout(aspect, view && view.tanHalfFov > 0 ? view.tanHalfFov : 0, view?.width)
     },

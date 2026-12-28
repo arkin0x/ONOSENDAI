@@ -20768,26 +20768,32 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .terrain-tools__slot--smash > .terrain-act--smash { transition: none; }
 }
 /* ===== A seat's WEAPON (store/useSeatWeapon.ts; owner, 2026-12-28; the Brawler's first) ===== */
-/* In SMASH's place, SURVEY's and PLACE's kept empty, so nothing moves getting in or out. A tap opens its two holds in a
-   column just left of it, each sliding out of it as DEVELOP rises out of SURVEY (the second a breath later). */
+/* In SMASH's place, PLACE's kept empty, so nothing moves getting in or out. A tap splits it where it stands: WEAPON
+   fades, FIRE comes up in its place and LAUNCH slides down out of it into the slot under it (SURVEY's, empty in a
+   seat), as DEVELOP rises out of SURVEY (owner, 2026-12-28: "the fire and launch buttons fade in where it was"). */
 .terrain-tools--weapon > .is-kept { visibility: hidden; pointer-events: none; }
-.terrain-act--weapon.is-open { --terrain-line: #ffc259; --terrain-face: rgba(255, 194, 89, 0.16); color: #fff; }
-.terrain-tools__reveal { position: absolute; top: 0; right: calc(100% + 4px); display: flex; flex-direction: column; gap: 4px; pointer-events: auto; }
-.terrain-tools__reveal > .terrain-act { height: 44px; animation: terrain-weapon-reveal 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-.terrain-tools__reveal > .terrain-act:nth-child(2) { animation-delay: 40ms; }
-.terrain-tools__reveal > .terrain-act[aria-disabled="true"] { opacity: 0.42; }
+.terrain-tools--weapon > .terrain-tools__slot--split { position: relative; }
+.terrain-act--weapon { transition: opacity 150ms ease-out; }
+.terrain-act--weapon.is-split { opacity: 0; pointer-events: none; }
+.terrain-act--split { position: absolute; inset: 0; height: 100%; animation: terrain-weapon-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.terrain-act--split-down { animation-name: terrain-weapon-down; animation-delay: 40ms; }
+.terrain-act--split[aria-disabled="true"] { opacity: 0.42; }
+@keyframes terrain-weapon-in {
+  from { transform: scale(0.92); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes terrain-weapon-down {
+  from { transform: translateY(-48px) scale(0.92); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .terrain-act--split, .terrain-act--weapon { animation: none; transition: none; }
+}
 /* FIRE: the gatling's two-second spin-up fills its bar in the tracers' yellow. */
 .terrain-act--fire .terrain-act__bar { background: rgba(255, 214, 92, 0.2); }
 .terrain-act--fire .terrain-act__bar::after { background: linear-gradient(90deg, #ffb400, #ffe27a, #fff); }
 .terrain-act--fire.is-holding { --terrain-line: #ffd65c; color: #fff; }
 .terrain-act--fire.is-holding .terrain-act__bar::after { animation: terrain-hold var(--hold-ms, 2s) linear forwards; }
-@keyframes terrain-weapon-reveal {
-  from { transform: translateX(42px) scale(0.92); opacity: 0; }
-  to { transform: none; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .terrain-tools__reveal > .terrain-act { animation: none; }
-}
 /* A key only a keyboard uses (DEVELOP's Shift): shown on a desktop, never on a touch screen. */
 @media (hover: none), (pointer: coarse) {
   .terrainview .terrain-key--desktop { display: none; }
@@ -22080,8 +22086,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .terrainview.is-weapon-behind .terrain-tools--weapon { visibility: visible; pointer-events: auto; }
 .terrainview.is-weapon-behind .terrain-tools--weapon > .terrain-tools__slot--smash,
 .terrainview.is-weapon-behind .terrain-tools--weapon > .terrain-tools__slot--smash *,
-.terrainview.is-weapon-behind .terrain-tools--weapon .terrain-tools__reveal,
-.terrainview.is-weapon-behind .terrain-tools--weapon .terrain-tools__reveal * { visibility: visible !important; pointer-events: auto !important; }
+.terrainview.is-weapon-behind .terrain-tools--weapon > .terrain-tools__slot--split,
+.terrainview.is-weapon-behind .terrain-tools--weapon > .terrain-tools__slot--split * { visibility: visible !important; pointer-events: auto !important; }
+.terrainview.is-weapon-behind .terrain-tools--weapon .terrain-act--weapon.is-split { pointer-events: none !important; }
 body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-held-vignette, .terrain-held-halo) { visibility: hidden !important; }
 /* Two columns between the star and STOP, held empty on MAIN and in VIEW alike for HOP HERE (TerrainDock.tsx DockBack;
    owner, 2026-12-03: "that 2-wide slot is reserved for HOP HERE"). */
@@ -22248,7 +22255,7 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   .app:has(.terraindock:not(.terraindock--touch)) .terrain-tools > :is(.terrain-act--place, .terrain-tools__slot--smash, .terrain-tools__slot--survey) { visibility: hidden; pointer-events: none; }
   /* A seat's WEAPON stays with a mouse (store/useSeatWeapon.ts): its holds carry their keys (R, F), and nothing else on
      the screen says the seat has them. */
-  .app:has(.terraindock:not(.terraindock--touch)) .terrain-tools--weapon > .terrain-tools__slot--smash { visibility: visible; pointer-events: auto; }
+  .app:has(.terraindock:not(.terraindock--touch)) .terrain-tools--weapon > :is(.terrain-tools__slot--smash, .terrain-tools__slot--split) { visibility: visible; pointer-events: auto; }
   /* The distance for a mouse (and the wheel) at its own size, in its place beside PLACE's cell, as before: no JUMP or
      DOWN here to tuck it under. */
   .app:has(.terraindock:not(.terraindock--touch)) .terrain-tools > .terrain-tools__slot--air { grid-column: 1; grid-row: 3; align-self: end; position: relative; left: auto; bottom: auto; width: auto; height: 38px; }

@@ -35,6 +35,24 @@ export function toggleWeaponMenu(): void {
   useWeaponMenu.setState((s) => ({ open: !s.open }))
 }
 
+/**
+ * A tap (pointerdown) anywhere while WEAPON is split: unless it is on FIRE or LAUNCH (.terrain-act--split), they fold
+ * back into WEAPON (owner, 2026-12-28: "tapping anywhere else and they revert back to a single weapon button"). Never
+ * while FIRE or LAUNCH is held: the other thumb steers then.
+ */
+export function foldWeaponOnTap(target: EventTarget | null): void {
+  if (!useWeaponMenu.getState().open) return
+  const el = target as { closest?: (s: string) => unknown } | null
+  if (el && typeof el.closest === 'function' && el.closest('.terrain-act--split')) return
+  if (seatGun.held || useSeatGun.getState().since !== null || launching()) return
+  closeWeaponMenu()
+}
+
+/** Whether a LAUNCH hold is under way (store/useSwarm.ts sets it; read late, as useSwarm imports this file). */
+let launching = (): boolean => false
+/** For store/useSwarm.ts: how to tell a LAUNCH hold is under way. */
+export function setLaunchingProbe(probe: () => boolean): void { launching = probe }
+
 /** Close WEAPON. */
 export const closeWeaponMenu = (): void => { if (useWeaponMenu.getState().open) useWeaponMenu.setState({ open: false }) }
 

@@ -35,7 +35,7 @@ import { SeatWeaponTools } from '../../../../terrain/TerrainView'
 import { BLUEPRINT_SHIPS, BRAWLER, SAILFIN, SHIP_KINDS, SINGULARITY_CORE, shipKind } from '../../shipDef'
 import { BRAWLER_RELEASED, shipOpen } from '../../released'
 import { GUN_SPINUP_MS, seatGun, turnGun } from '../../seatWeapon'
-import { holdFire, releaseFire, resetSeatWeaponForTest, toggleWeaponMenu, useSeatGun, useWeaponMenu } from '../../../../store/useSeatWeapon'
+import { foldWeaponOnTap, holdFire, releaseFire, resetSeatWeaponForTest, toggleWeaponMenu, useSeatGun, useWeaponMenu } from '../../../../store/useSeatWeapon'
 import { useShip } from '../../../../store/useShip'
 import { buildShipVoice } from '../../sound/shipVoice'
 import { BRAWLER_VOICE } from '../../sound/brawlerVoice'
@@ -110,25 +110,54 @@ describe('its seat: WEAPON, and no UTILITY', () => {
   const byClass = (m: Mounted, cls: string): Host | undefined => m.all().find((h) => String(h.props.className ?? '').split(' ').includes(cls))
   const tap = (h: Host): void => { (h.props.onPointerDown as (e: unknown) => void)({ preventDefault() {}, stopPropagation() {}, pointerId: 1, pointerType: 'touch', currentTarget: { releasePointerCapture() {} } }) }
 
-  it('shows WEAPON only, opening to FIRE and LAUNCH; no SURVEY, GATHER or UTILITY anywhere', async () => {
+  it('shows WEAPON only; a tap splits it into FIRE and LAUNCH in its place; no SURVEY, GATHER or UTILITY anywhere', async () => {
     seat(true)
     const m = await mount(createElement(SeatWeaponTools, { holds: BRAWLER.weapon! }))
     try {
       const all = (): string => m.all().map((h) => textOf(h)).join(' ')
       expect(all()).toContain('WEAPON')
+      expect(byClass(m, 'terrain-act--fire')).toBeUndefined()
       for (const word of ['UTILITY', 'SURVEY', 'GATHER']) expect(all()).not.toContain(word)
-      // SURVEY's and PLACE's slots are kept, hidden, so nothing moves.
-      expect(m.all().filter((h) => String(h.props.className ?? '').includes('is-kept'))).toHaveLength(2)
+      // PLACE's slot is kept, hidden, so nothing moves.
+      expect(m.all().filter((h) => String(h.props.className ?? '').includes('is-kept'))).toHaveLength(1)
       tap(byClass(m, 'terrain-act--weapon')!)
       await settled()
       expect(useWeaponMenu.getState().open).toBe(true)
+      // WEAPON fades where it stands; FIRE takes its place, LAUNCH the slot under it.
+      expect(String(byClass(m, 'terrain-act--weapon')!.props.className)).toContain('is-split')
       expect(all()).toContain('FIRE')
       expect(all()).toContain('LAUNCH')
       for (const word of ['UTILITY', 'SURVEY', 'GATHER']) expect(all()).not.toContain(word)
       expect(byClass(m, 'terrain-act--fire')!.props['aria-disabled']).toBeUndefined()
+      // Tapping WEAPON's faded place again does not fold it: only a tap elsewhere does.
       tap(byClass(m, 'terrain-act--weapon')!)
       await settled()
+      expect(useWeaponMenu.getState().open).toBe(true)
+    } finally { await m.unmount() }
+  })
+
+  it('open, a tap anywhere else folds FIRE and LAUNCH back into WEAPON; a tap on FIRE, or one while FIRE is held, does not', async () => {
+    seat(true)
+    const m = await mount(createElement(SeatWeaponTools, { holds: BRAWLER.weapon! }))
+    try {
+      tap(byClass(m, 'terrain-act--weapon')!)
+      await settled()
+      expect(useWeaponMenu.getState().open).toBe(true)
+      // On FIRE or LAUNCH: they stay.
+      foldWeaponOnTap({ closest: (sel: string) => (sel === '.terrain-act--split' ? {} : null) } as unknown as EventTarget)
+      expect(useWeaponMenu.getState().open).toBe(true)
+      // FIRE held: a tap elsewhere (the other thumb steering) leaves them open.
+      holdFire()
+      window.dispatchEvent(new Event('pointerdown'))
+      expect(useWeaponMenu.getState().open).toBe(true)
+      releaseFire()
+      // Anywhere else: back to WEAPON alone.
+      window.dispatchEvent(new Event('pointerdown'))
+      await settled()
+      expect(useWeaponMenu.getState().open).toBe(false)
       expect(byClass(m, 'terrain-act--fire')).toBeUndefined()
+      expect(byClass(m, 'terrain-act--launch')).toBeUndefined()
+      expect(String(byClass(m, 'terrain-act--weapon')!.props.className)).not.toContain('is-split')
     } finally { await m.unmount() }
   })
 

@@ -18,6 +18,7 @@
  */
 
 import type { Arrangement } from '../blueprint/format'
+import type { SwarmProfileId } from '../swarm/swarmProfiles'
 import { SAILFIN_BUILD } from './sailfinRecipe'
 import { BRAWLER_BUILD } from './brawlerRecipe'
 import type { ShipPower } from './fuel'
@@ -61,6 +62,11 @@ export interface ShipKind {
    * gatling, LAUNCH your swarm pod from the ship's own launchers). Left out, the seat has no WEAPON.
    */
   weapon?: readonly WeaponHold[]
+  /**
+   * The swarm pod profile its launchers always fire with (lib/swarm/swarmProfiles.ts), whatever the pod item is set to;
+   * the item's own setting is left as it is. Left out, the item's profile.
+   */
+  swarmProfile?: SwarmProfileId
   /**
    * A throttle of its own below the first step (owner, 2026-12-28, the Brawler's): the lever eases smoothly from 0 up to
    * steps[1] and springs back to 0 when let go; steps[1] and up are detents that hold. Left out, every step is a detent,
@@ -160,6 +166,8 @@ export const BRAWLER: ShipKind = {
   thrust: 7,
   burnEase: 0.9,
   weapon: ['fire', 'launch'],
+  // Its volley always spreads wide (coordinator, 2026-12-28, after the owner's "the volley should aim at a wider area").
+  swarmProfile: 'scatter',
   // Its own throttle (owner, 2026-12-28): 0 to 7 eased like a stick and sprung back to 0; 8, 12 and 16 held; W held 2 s locks 7.
   // The sides and the back thrust the same 0 to 7 on the same curve (store/useShip.ts axesFrame); `thrust` is up and down only.
   analog: { lockMs: 2000, tap: 0.3, springMs: 350, tone: 'orange' },

@@ -1446,6 +1446,25 @@ describe('the Brawler\'s seat (owner, 2026-12-28: "with working guns and missile
     releaseLaunch()
   })
 
+  it('its volley always flies SCATTER (radius 8), even with the pod item set to FOCUS, which stays FOCUS', async () => {
+    await openWithPod(60)
+    useSwarmProfile.getState().choose('focus')
+    seatBrawler()
+    const g = aimDownAt(12, 12)
+    let far = 0
+    for (let i = 0; i < 30; i++) {
+      expect(launchOne()).toBe(true)
+      const k = (swarmPool.next + swarmPool.size - 1) % swarmPool.size, at = k * PATH_FLOATS, p = swarmPool.paths
+      const D = Math.hypot(p[at + 12] - p[at], p[at + 13] - p[at + 1], p[at + 14] - p[at + 2])
+      expect(p[at + 7]).toBeCloseTo(flightTime(D, SWARM_PROFILES.scatter.tuning), 4)
+      const f = swarmPool.flights[k]
+      if (f.cell) far = Math.max(far, Math.hypot(f.cell[0] - g[0], f.cell[2] - g[2]))
+    }
+    // FOCUS keeps every strike within 2 cells; SCATTER's spread past it.
+    expect(far).toBeGreaterThan(SWARM_PROFILES.focus.scatter + 1)
+    expect(useSwarmProfile.getState().active).toBe('focus')
+  })
+
   it('LAUNCH in the seat with no pod of yours starts nothing: no smash, no launch', async () => {
     await openWithPod(0)
     useTerrain.setState({ inventory: { ...T().inventory, pod: undefined } })

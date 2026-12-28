@@ -132,7 +132,7 @@ describe('the room chip near a wild well', () => {
     await m.unmount()
   })
 
-  it('its row is read only: its size, its cores and pull, DETAILS and WATCH, nothing that changes it', async () => {
+  it('its row is read only: its size, its cores and pull, DETAILS, WATCH and TARGET, nothing that changes it', async () => {
     beside()
     const m = await mount(createElement(AuroraChip))
     setStatusPanel('auroras', true); await settle()
@@ -145,7 +145,7 @@ describe('the room chip near a wild well', () => {
     expect(textOf(row)).toContain(`${well.core} CORES`)
     expect(textOf(row)).toContain(`${well.strength}X`)
     const buttons = (h: Host): Host[] => [h, ...h.children.flatMap((c) => (typeof c === 'string' ? [] : buttons(c)))].filter((x) => x.type === 'button')
-    expect(buttons(row).map(textOf)).toEqual(['DETAILS', 'WATCH'])
+    expect(buttons(row).map(textOf)).toEqual(['DETAILS', 'WATCH', 'TARGET'])
     // Bordered and chamfered, as the panel's other choices (owner, 2026-12-27: "I hate buttons without borders").
     for (const b of buttons(row)) expect(String(b.props.className).split(' ')).toEqual(expect.arrayContaining(['auroralist__choice', 'chamfered']))
     // No switch, no strengths, no pick up, no mute: none of a placed well's controls.
@@ -735,14 +735,14 @@ describe('a wild well\'s facts: EFFECT, its orbit, distances in gibsons and metr
     }
   })
 
-  it('in another plane, nothing to view: VIEW WELL, VIEW HOME and ORBIT stand off, its distances say so', async () => {
+  it('in another plane, nothing to view: VIEW WELL, VIEW HOME, ORBIT and TARGET stand off, its distances say so', async () => {
     useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000 } } } })
     localStorage.setItem(WILD_WATCH_PREFIX + me(), JSON.stringify(useWildWatch.getState().record))
     useCyberspace.setState({ cursor: wildCentreAt(well, NOW), plane: well.plane === 0 ? 1 : 0 })
     const codex = await mount(createElement(CodexWells)); await settle()
     const buttons = codex.all().filter((h) => h.type === 'button')
     const off = Object.fromEntries(buttons.map((b) => [textOf(b), b.props.disabled === true]))
-    expect(off).toEqual({ 'VIEW WELL': true, 'VIEW HOME': true, ORBIT: true, UNWATCH: false })
+    expect(off).toEqual({ 'VIEW WELL': true, 'VIEW HOME': true, ORBIT: true, TARGET: true, UNWATCH: false })
     expect([facts(codex).Distance, facts(codex).Home]).toEqual(['Another plane', 'Another plane'])
     await codex.unmount()
   })

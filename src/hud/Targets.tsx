@@ -44,7 +44,7 @@
 
 import { useEffect, useRef } from 'react'
 import { formatDistance } from 'sno-core/scale'
-import { targetDistance, targetScreens, viewAxis, viewLens, type CyberTarget, type TargetScreen } from '../lib/targets'
+import { hudChosen, targetDistance, targetScreens, viewAxis, viewLens, type CyberTarget, type TargetScreen } from '../lib/targets'
 import { labelDrop } from '../lib/avatarLabel'
 import { verdictFadeAt } from '../lib/verdictFade'
 import { Flame } from 'lucide-react'
@@ -420,11 +420,11 @@ export function Targets({ targets }: Props): JSX.Element {
         }
       }
 
-      // The HUD target on screen (a saved chunk or place) keeps its name readable: left of its circle when the right
+      // The HUD target on screen (a saved chunk, place or well) keeps its name readable: left of its circle when the right
       // would touch another marker or the screen's side, and back only once the right is well clear.
       for (let i = 0; i < n; i++) {
         const plan = list[i], { m, s } = plan
-        if (!plan.shown || plan.under || (s.chosen !== 'chunk' && s.chosen !== 'place') || !Number.isFinite(plan.px) || !Number.isFinite(plan.py)) { m.left = false; continue }
+        if (!plan.shown || plan.under || !hudChosen(s.chosen) || !Number.isFinite(plan.px) || !Number.isFinite(plan.py)) { m.left = false; continue }
         const near: Box[] = []
         for (let j = 0; j < n; j++) {
           const o = list[j]
@@ -503,8 +503,8 @@ export function Targets({ targets }: Props): JSX.Element {
           }
         }
         if (dist) {
-          // The HUD target (a saved chunk or place) is told in chunks as well (lib/targets.ts targetDistance).
-          const text = s.chosen === 'chunk' || s.chosen === 'place' ? targetDistance(s.distance) : formatDistance(s.distance)
+          // The HUD target (a saved chunk, place or well) is told in chunks as well (lib/targets.ts targetDistance).
+          const text = hudChosen(s.chosen) ? targetDistance(s.distance) : formatDistance(s.distance)
           if (last.dist !== text) {
             last.dist = text
             dist.textContent = text

@@ -371,23 +371,32 @@ function grind(len = 0.65) {
  * well land sound"): a church bell's partials (hum, prime, minor third, fifth, nominal and up), each pulled a little
  * sour and doubled a few hertz apart so it beats, with a long toll. Lower than the placed well's ring: its dark mirror.
  */
-function sourBell(len, { f0 = 98, t0 = 5, seed = 33, at = 0 } = {}) {
-  const parts = [[0.5, 1, 1], [1, 0.8, 0.85], [1.19, 0.55, 0.7], [1.51, 0.35, 0.55], [2.02, 0.7, 0.5], [2.51, 0.35, 0.35], [2.68, 0.28, 0.3], [3.03, 0.32, 0.4], [4.08, 0.26, 0.34], [5.0, 0.15, 0.25], [6.1, 0.1, 0.18]]
+function sourBell(len, { f0 = 131, t0 = 4.2, seed = 33, at = 0 } = {}) {
+  // [ratio to the prime, level, share of t0 it rings for]: hum, prime, minor third, fifth, nominal, and the partials over
+  // them, the 200 Hz to 2 kHz a phone or a laptop can play ringing longest, so the toll reads on any speaker.
+  const parts = [[0.5, 0.55, 1], [1, 0.8, 0.95], [1.19, 0.75, 0.9], [1.51, 0.6, 0.85], [2.02, 1, 0.9], [2.48, 0.55, 0.75],
+    [2.69, 0.5, 0.7], [3.03, 0.45, 0.62], [4.07, 0.4, 0.5], [5.04, 0.3, 0.4], [6.11, 0.22, 0.32], [8.2, 0.14, 0.22], [10.9, 0.08, 0.15]]
   const rnd = noise(seed)
   const out = buffer(len)
   const a = Math.round(at * SR)
   for (const [ratio, amp, life] of parts) {
-    const f = f0 * ratio * (1 + 0.022 * rnd())
-    const beat = 1.2 + 2.2 * Math.abs(rnd())
+    const f = f0 * ratio * (1 + 0.02 * rnd())
+    const beat = 1.1 + 2.4 * Math.abs(rnd())
     const t60 = t0 * life
     const p0 = Math.PI * rnd(), p1 = Math.PI * rnd()
     for (let i = a; i < out.length; i++) {
       const t = (i - a) / SR
-      const e = Math.exp(-6.9 * t / t60) * Math.min(1, t / 0.004)
-      out[i] += amp * e * (Math.sin(2 * Math.PI * f * t + p0) + 0.85 * Math.sin(2 * Math.PI * (f - beat) * t + p1)) * 0.5
+      const e = Math.exp(-6.9 * t / t60) * Math.min(1, t / 0.002)
+      out[i] += amp * e * (Math.sin(2 * Math.PI * f * t + p0) + 0.9 * Math.sin(2 * Math.PI * (f - beat) * t + p1)) * 0.5
     }
   }
-  return saturate(out, 2)
+  // The strike: a short clank of bright noise where the clapper meets the bronze.
+  const rn = noise(seed + 1)
+  const hit = buffer(0.08)
+  for (let i = 0; i < hit.length; i++) hit[i] = rn() * Math.exp(-i / SR / 0.012)
+  biquad(hit, 'bp', 1900, 1.5)
+  mix(out, hit, at, 2.2)
+  return saturate(out, 1.3)
 }
 
 function fadeOut(buf, tail = 0.12) {
@@ -397,7 +406,7 @@ function fadeOut(buf, tail = 0.12) {
 }
 
 /** How loud the wild landing's bell sits under the rest. */
-const BELL = Number(process.env.WELL_BELL ?? 0.3)
+const BELL = Number(process.env.WELL_BELL ?? 0.5)
 
 // ---- The four sounds --------------------------------------------------------------------------------------------------
 
@@ -483,7 +492,7 @@ function wellLand() {
 }
 
 function wellLandWild() {
-  const len = 3.0
+  const len = 3.5
   const gap = 0.088
   const out = buffer(len)
   mix(out, feet({ gap, slow: 0.78, bright: 3200 }), 0)
@@ -506,8 +515,8 @@ function wellLandWild() {
   biquad(flame, 'hp', 90); biquad(flame, 'lp', 8000)
   mix(out, flame, 0.06, 1.0)
   // Under it all, the dark mirror of the placed core's ring: a deep bell, sour, tolling long.
-  const toll = sourBell(len, { f0: 98, t0: 5, at: 0.004 })
-  biquad(toll, 'hp', 40)
+  const toll = sourBell(len, { f0: 131, t0: 7, at: 0.004 })
+  biquad(toll, 'hp', 50)
   mix(out, toll, 0, BELL)
   const room = reverb(out, { size: 0.78, damp: 0.4, wet: 0.2, tail: 0 })
   return fadeOut(room.subarray(0, Math.round(len * SR)).slice(), 0.35)

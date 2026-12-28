@@ -28,6 +28,7 @@ import { headNow, offsetOf, terrainSession } from './useTerrain'
 import { fallState, setCornerHook, useWalk, walkDown } from './useWalk'
 import { fluidCarry, fluidState, fluidWish } from './walkFluid'
 import { setLiftCap, setStepUpMax } from './walkStep'
+import { stepPushes } from './stepPush'
 import { wellHold } from './wellHold'
 
 /** Mossweave has you: the down button reads CAUGHT, and a tap on it lets go. */
@@ -98,6 +99,17 @@ function leave(face: AxisDirection = upOf(walkDown())): void {
   leftUntil = walkNow() + LET_GO_REST_MS
 }
 
+/**
+ * The ways the walk is pushed into and held now, by key (`x+`): the faces that held fluid WALK's crossings (not its
+ * edge safety), then the step WALK's presses that did not go (store/stepPush.ts), each no more than PUSH_FRESH_MS ago.
+ */
+function pushedNow(now: number): string[] {
+  const keys: string[] = []
+  for (const [k, held] of fluidState().held) if (!held.edge && now - held.at <= PUSH_FRESH_MS) keys.push(k)
+  for (const [k, at] of stepPushes()) if (now - at <= PUSH_FRESH_MS && !keys.includes(k)) keys.push(k)
+  return keys
+}
+
 /** A Mossweave face you are moving into now, as the way it looks (its way out is your new up); null for none. */
 function faceMet(inAir: boolean, jumpedUp: boolean): AxisDirection | null {
   const s = terrainSession
@@ -131,10 +143,8 @@ function faceMet(inAir: boolean, jumpedUp: boolean): AxisDirection | null {
       }
     }
   }
-  // A wall, moved into, on the ground or in the air: a face that holds the walk now (store/walkFluid.ts), across your down.
-  const now = walkNow()
-  for (const [k, held] of fluidState().held) {
-    if (held.edge || now - held.at > PUSH_FRESH_MS) continue
+  // A wall, moved into, on the ground or in the air: a face that holds the walk now (pushedNow), across your down.
+  for (const k of pushedNow(walkNow())) {
     const axis = k[0] as AxisName
     if (axis === down.axis) continue
     const dir = k[1] === '+' ? 1 : -1
@@ -153,8 +163,7 @@ function faceMet(inAir: boolean, jumpedUp: boolean): AxisDirection | null {
 function groundMet(up: AxisDirection): boolean {
   const s = terrainSession
   if (!s) return false
-  const held = fluidState().held.get(`${up.axis}${up.dir > 0 ? '-' : '+'}`)
-  if (!sank || !held || held.edge || walkNow() - held.at > PUSH_FRESH_MS) return false
+  if (!sank || !pushedNow(walkNow()).includes(`${up.axis}${up.dir > 0 ? '-' : '+'}`)) return false
   const c = offsetOf(s, headNow())
   c[AXES.indexOf(up.axis)] -= up.dir
   const id = s.world.blockCs(c[0], c[1], c[2])
@@ -196,13 +205,14 @@ function onto(face: AxisDirection): void {
 }
 
 /**
- * A step along a face that has you (store/useWalk.ts fluidCross asks; the rule is lib/materials/mossCorner.ts): on over
+ * A step along a face that has you (store/useWalk.ts fluidCross asks, and a step WALK press with its own way as the
+ * wish; the rule is lib/materials/mossCorner.ts): on over
  * Mossweave, over an outer edge onto the face round it, or, on a wall or a ceiling, stopped where the Mossweave ends.
  * A floor under the view's own up rolls you over its edge too (the owner, 2026-12-25: "if im on mossweave and upright
  * ... and i walk off the edge i dont stick to the mossweave"), but where it carries on in another material it is
  * ordinary ground: you walk on, and it lets go as it always has.
  */
-setCornerHook((from, to, g, floored, main) => {
+setCornerHook((from, to, g, floored, main, wish = fluidWish) => {
   const s = terrainSession
   // Asked again before the frame after a turn has run (a lone block, a slow frame: the next edge is one gibson on): the
   // face just taken has you already, and its edge is an edge all the same.
@@ -211,8 +221,8 @@ setCornerHook((from, to, g, floored, main) => {
   const block = (c: Cell): number => s.world.blockCs(c[0], c[1], c[2])
   // More toward the edge than along it (the owner, 2026-12-26: "within 45° of the edge"), by what is pushed; coasting, never.
   const toward = (axis: AxisName): boolean => {
-    const mine = Math.abs(fluidWish[axis])
-    return mine > 1e-9 && AXES.every((o) => o === axis || o === g.axis || mine >= Math.abs(fluidWish[o]) - 1e-9)
+    const mine = Math.abs(wish[axis])
+    return mine > 1e-9 && AXES.every((o) => o === axis || o === g.axis || mine >= Math.abs(wish[o]) - 1e-9)
   }
   const step = cornerStep(a, b, g, floored, (c) => block(c) === MOSSWEAVE, (c) => solid(block(c)), toward, main.axis)
   // An edge met mostly along it holds you, whatever face you are on.

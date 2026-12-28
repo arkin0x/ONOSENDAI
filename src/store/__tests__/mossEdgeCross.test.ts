@@ -59,6 +59,7 @@ import { useToast } from '../useToast'
 import { useWorkshop } from '../useWorkshop'
 import { useCalibration } from '../../lib/calibration'
 import { withConstrain, type Constrain } from '../../lib/walkConstrain'
+import { clearStepPushes, stepPushes } from '../stepPush'
 
 /** Right +X, up +Y, toward the camera +Z: 'away' walks -Z. Level, as GRAVITY keeps the keys. */
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
@@ -203,5 +204,55 @@ describe('rows 3, 4 and 6: over an edge the walk steps level and then down the s
     expect(r.kind === 'moved' && at(start, r.to)).toEqual([0, 0, -1])
     expect(at(start)).toEqual([0, 0, 0])
     expect(seen.turns).toBe(0)
+  })
+})
+
+// The owner, 2026-12-28: "bug: mossweave does not work in non-fluid walk mode". The step WALK's press (fluid off, as
+// every test here starts) asks the same corner hook as fluidCross, with its own way as the push, and notes each way it
+// pushed and did not go (store/stepPush.ts), which Mossweave's walls read (store/mossCaught.ts).
+describe('the step WALK: a press asks Mossweave\'s corners and notes its pushes, as fluid WALK does', () => {
+  beforeEach(() => { clearStepPushes() })
+
+  it('over an edge: one level out and one down the side, the turn made once, the press\'s way as the push, and one segment for it', () => {
+    world(start, [boxes('Ledge', 'all', [LEDGE, lowFloor(1)]), [0, -1, 0]])
+    walk(true)
+    const seen = { asked: [] as unknown[], turns: 0 }
+    setCornerHook((_from, to, _g, floored, main, wish) => { seen.asked.push({ to: at(start, to), floored, main: { ...main }, wish: wish && { ...wish } }); return { along: { axis: 'z', dir: -1 }, turn: () => { seen.turns++ } } })
+    useWalk.getState().press('away')
+    expect(at(start)).toEqual([0, -1, -1])
+    expect(seen.turns).toBe(1)
+    expect(seen.asked).toEqual([{ to: [0, -1, -1], floored: true, main: { axis: 'z', dir: -1 }, wish: { x: 0, y: 0, z: -1 } }])
+    expect(fallState()).toBeNull()
+    // One straight segment from where you stood to the side of the edge: the chain sees whole gibsons, one hop.
+    const open = useWalk.getState().open
+    expect(open && [at(start, open.from), at(start, open.end)]).toEqual([[0, 0, 0], [0, -1, -1]])
+  })
+
+  it('a hook that says stop holds the press where it is, and the way it pushed is noted', () => {
+    world(start, [boxes('Ledge', 'all', [LEDGE, lowFloor(2)]), [0, -1, 0]])
+    walk(true)
+    setCornerHook(() => 'stop')
+    useWalk.getState().press('away')
+    expect(at(start)).toEqual([0, 0, 0])
+    expect(useWalk.getState().open).toBeNull()
+    expect(typeof stepPushes().get('z-')).toBe('number')
+  })
+
+  it('a press a wall holds notes the way it pushed; a press that goes notes nothing', () => {
+    world(start, [boxes('Room', 'all', [[[-10, -1, -10], [10, 0, 10]], [[-10, 0, -1.5], [10, 3, -0.5]]]), [0, -1, 0]])
+    walk(true)
+    useWalk.getState().press('right')
+    expect(at(start)).toEqual([1, 0, 0])
+    expect(stepPushes().size).toBe(0)
+    useWalk.getState().press('away')
+    expect(at(start)).toEqual([1, 0, 0])
+    expect([...stepPushes().keys()]).toEqual(['z-'])
+  })
+
+  it('with nothing set, the press is the walk\'s own as ever: settled onto the floor one lower', () => {
+    world(start, [boxes('Ledge', 'all', [LEDGE, lowFloor(1)]), [0, -1, 0]])
+    walk(true)
+    useWalk.getState().press('away')
+    expect(at(start)).toEqual([0, -1, -1])
   })
 })

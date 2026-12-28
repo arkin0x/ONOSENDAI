@@ -21533,7 +21533,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .welllist__wellacts .welllist__target { padding: 0 8px; }
 .welllist__wellacts .welllist__pickup { width: 30px; padding: 0; justify-content: center; }
 .welllist__wellacts .welllist__pickup-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.welllist__wildacts { flex: 1 0 100%; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.welllist__wildacts { flex: 1 0 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+/* Three across the panel's width, each whole: a little tighter inside. */
+.welllist__wildacts > .auroralist__choice { padding: 0 4px; gap: 4px; }
 .welllist__row.is-off .welllist__wells, .welllist__row.is-muted .welllist__wells { opacity: 0.45; }
 .welllist__strengths { display: inline-flex; gap: 4px; }
 .welllist__strength {

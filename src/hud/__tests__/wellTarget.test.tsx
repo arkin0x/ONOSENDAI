@@ -426,7 +426,7 @@ describe('TARGET on the chip and in the details', () => {
     expect(m.buttons('TARGET')[0].props['aria-pressed']).toBe(true)
     const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')
     expect(css).toMatch(/\.codexwatch__hit--well > \.codexwatch__acts:has\(> :nth-child\(5\)\) \{ grid-template-columns: repeat\(3, 1fr\); \}/)
-    expect(css).toMatch(/\.welllist__wildacts \{ flex: 1 0 100%; display: grid; grid-template-columns: repeat\(3, 1fr\); gap: 8px; \}/)
+    expect(css).toMatch(/\.welllist__wildacts \{ flex: 1 0 100%; display: grid; grid-template-columns: repeat\(3, minmax\(0, 1fr\)\); gap: 6px; \}/)
     expect(published.n).toBe(0)
     await m.unmount()
   })

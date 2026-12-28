@@ -107,9 +107,15 @@ for (const screen of SCREENS) {
   check(name, 'the chip: TARGET on your well\'s row and on the wild well\'s', rows.some((r) => !r.wild && r.acts.includes('TARGET')) && rows.some((r) => r.wild && r.acts.join() === 'DETAILS,WATCH,TARGET'), JSON.stringify(rows))
   await page.locator('.welllist__row--wild button', { hasText: 'TARGET' }).click()
   await page.waitForTimeout(1200)
-  const lit = await page.evaluate(async () => ({ on: document.querySelector('.welllist__row--wild button.is-on')?.textContent, well: (await import('/src/store/starredChunks.ts')).useStarredChunks.getState().well?.id ?? null }))
+  const lit = await page.evaluate(async () => {
+    const list = document.querySelector('.auroralist .presence__list'), panel = document.querySelector('.auroralist')?.getBoundingClientRect()
+    // Every button whole inside the panel, and the list never scrolled sideways to show one.
+    const out = [...document.querySelectorAll('.auroralist .welllist__row button')].filter((b) => { const r = b.getBoundingClientRect(); return r.right > panel.right - 4 || r.left < panel.left + 4 }).map((b) => b.textContent)
+    return { on: document.querySelector('.welllist__row--wild button.is-on')?.textContent, well: (await import('/src/store/starredChunks.ts')).useStarredChunks.getState().well?.id ?? null, scrolled: list?.scrollLeft ?? -1, wide: list ? list.scrollWidth - list.clientWidth : -1, out }
+  })
   await shot('2-chip-targeted')
   check(name, 'TARGET pressed: lit, and the wild well is the HUD target', lit.on?.includes('TARGET') && lit.well === made.near, JSON.stringify(lit))
+  check(name, 'every button whole inside the panel, nothing scrolled sideways', lit.scrolled === 0 && lit.wide <= 0 && lit.out.length === 0, JSON.stringify(lit))
   await page.evaluate(async () => (await import('/src/hud/statusPanels.ts')).setStatusPanel('auroras', false))
   await page.waitForTimeout(1500)
   const marker = () => page.evaluate(() => { const m = document.querySelector('.target[data-target="starred-well"]'); if (!m) return null; const t = new DOMMatrix(getComputedStyle(m).transform); return { mode: m.dataset.mode, x: Math.round(t.m41), y: Math.round(t.m42), name: m.querySelector('.target__label')?.textContent, dist: m.querySelector('.target__dist')?.textContent, opacity: getComputedStyle(m).opacity } })

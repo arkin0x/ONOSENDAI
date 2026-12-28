@@ -4,27 +4,29 @@
  * Compiler wear (lib/salvage/salvageModel.ts), each a little behind the one before, leaning its own way, turning about
  * the launcher's line of fire: the first and third one way, the second the other. A launch spins them up for a moment.
  *
- * Where they sit is the model's own (brawler-final-pivots.json: the rings' middles 0.18 apart down the launcher's line,
- * 0.68 round, leaning 0/0, 5/3 and -4/5 degrees), given here in the launcher's own frame, so the same rings ride the
- * launcher wherever the seat places it. One small mesh a ring; their colours are the rings' own, never bloomed.
+ * They sit back on the launcher's body, slim round it, a tenth apart (owner, 2026-12-28: "the salvage upgrade is in the
+ * way, and it's too far forward", "much smaller"): from the seat no more than a glint at the screen's top corners. Given
+ * in the launcher's own frame, so the same rings ride the launcher wherever the seat places it. One small mesh a ring,
+ * lit exactly as the Compiler's rings in the hand (lib/salvage/ringLook.ts): no emissive, no bloom, as there.
  */
 
 import { BufferGeometry, DoubleSide, Float32BufferAttribute, Matrix4, Mesh, NoBlending, ShaderMaterial, type IUniform } from 'three'
 import { salvageRing } from '../../salvage/salvageModel'
 import { SOUND } from '../skiff/sound'
-import { SHARD_FACE_GLSL } from '../../../scene/shardLight'
+import { SALVAGE_RING_GLSL } from '../../salvage/ringLook'
 
 /**
- * Each ring's place down the launcher's line (its own +Z; the mouth is at -0.55), and its lean (degrees about X and Y),
- * and which way it turns. Round the mouth (owner, 2026-12-28: "they seem too large"), each a little behind the one before.
+ * Each ring's place down the launcher's line (its own +Z, toward the seat; the tubes' mouths are at its -Z end, about
+ * -1.4), its lean (degrees about X and Y) and which way it turns. Back on the body, behind the middle (they were round the
+ * mouth end, -0.46 to -0.26, in the way), each a little behind the one before.
  */
-const RINGS: ReadonlyArray<{ back: number; lean: readonly [number, number]; turn: 1 | -1 }> = [
-  { back: -0.46, lean: [0, 0], turn: 1 },
-  { back: -0.36, lean: [5, 3], turn: -1 },
-  { back: -0.26, lean: [-4, 5], turn: 1 },
+export const RINGS: ReadonlyArray<{ back: number; lean: readonly [number, number]; turn: 1 | -1 }> = [
+  { back: 0.25, lean: [0, 0], turn: 1 },
+  { back: 0.35, lean: [4, 2], turn: -1 },
+  { back: 0.45, lean: [-3, 4], turn: 1 },
 ]
-/** How far round each ring is, in the model's units: snug round the launcher's mouth (it was 0.68). */
-export const RING_RADIUS = 0.46
+/** How far round each ring is, in the model's units: slim round the seven tubes, which reach about 0.55 from the line, its outer edge (1.16 of this) a hair outside them. */
+export const RING_RADIUS = 0.52
 /** How fast the rings turn, radians a second, at rest and just after a launch: calm at the edge of sight (owner, 2026-12-28: "spin slower"). */
 export const RING_TURN = 0.4, RING_TURN_LAUNCH = 3
 
@@ -48,17 +50,16 @@ void main() {
 const FRAG = /* glsl */ `
 uniform float uGain;
 varying vec3 vC; varying vec3 vV;
-${SOUND}${SHARD_FACE_GLSL}
+${SOUND}${SALVAGE_RING_GLSL}
 void main() {
-  // Lit as the Compiler's rings are (terrain/HeldCompiler.tsx: flat faces under ShardLights, scene/shardLight.tsx):
-  // each facet its own shade, so the ring glints as it turns. The face's normal from the surface itself, toward the eye.
+  // The Compiler's rings in the hand, the same sum (lib/salvage/ringLook.ts): flat faces, each its own shade, so the ring
+  // glints as it turns. The face's normal from the surface itself, toward the eye, guarded against a face of no size.
   vec3 n = cross(dFdx(vV), dFdy(vV));
   float l2 = dot(n, n);
   n = l2 > 1e-20 ? n * inversesqrt(l2) : vec3(0.0, 0.0, 1.0);
   if (dot(n, vV) > 0.0) n = -n;
-  // The rings' colours are written as the blocks' (sRGB); the scene's last pass encodes linear light.
-  vec3 c = clamp(vC, vec3(0.0), vec3(1.0));
-  gl_FragColor = vec4(sound(clamp(c * c * shardFace(n) * uGain, vec3(0.0), vec3(8.0))), 0.0);
+  float gain = clamp(uGain, 0.0, 1.0);
+  gl_FragColor = vec4(sound(salvageRingLit(vC, n) * gain), 0.0);
 }`
 
 const deg = (d: number): number => (d * Math.PI) / 180

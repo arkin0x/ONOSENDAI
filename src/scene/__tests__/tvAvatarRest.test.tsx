@@ -40,11 +40,11 @@ import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
 import { OtherAvatar } from '../OtherAvatar'
 import { alignedOrigin, useCyberspace } from '../../store/useCyberspace'
 import { commitAnchor, commitScale } from '../../lib/renderFrame'
-import { placeCentre, renderDirection, type AxisDirection, type Position } from '../../lib/space'
+import { placeCentre, renderDirection, type AxisDirection, type Position, type ViewAxes } from '../../lib/space'
 import { MARKER_LIFT } from '../avatarMarker'
 import { spectatorScale } from '../../lib/avatar'
 import { REST_FLOOR } from '../../store/walkWalls'
-import { AvatarRest, restedFrom } from '../useRestDrop'
+import { AvatarRest, restedFrom, upOfAxis } from '../useRestDrop'
 import { drawnAvatars } from '../../lib/targets'
 
 const BASE = 1n << 70n
@@ -146,9 +146,11 @@ describe('an avatar on Cyberspace TV stands on the floor, as in the game', () =>
 })
 
 describe('AvatarRest, how an avatar settles on a new surface', () => {
-  const at = (rest: AvatarRest, left: number, now: number, up: [number, number, number], lift = 0): Vector3 => {
+  /** The view unturned: render x, y, z are cyberspace x, y, z. */
+  const SAME: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
+  const at = (rest: AvatarRest, left: number, now: number, up: readonly [number, number, number], lift = 0, axes: ViewAxes = SAME): Vector3 => {
     const p = new Vector3()
-    rest.shift(p, left, now, REST_FLOOR, lift, 0, up)
+    rest.shift(p, left, now, REST_FLOOR, lift, 0, up, axes)
     return p
   }
   it('stands at once where it is first drawn', () => {
@@ -170,11 +172,33 @@ describe('AvatarRest, how an avatar settles on a new surface', () => {
   it('keeps a walker on the ground exactly as before: the drop blended along the glide', () => {
     const rest = new AvatarRest()
     const p = new Vector3()
-    rest.shift(p, 0, 0, 0.2, 0, 0, [0, 1, 0])
+    rest.shift(p, 0, 0, 0.2, 0, 0, [0, 1, 0], SAME)
     expect(p.y).toBeCloseTo(-0.2, 9)
     rest.moved(2)
     p.set(0, 0, 0)
-    rest.shift(p, 1, 50, 0.5, 0, 0, [0, 1, 0])
+    rest.shift(p, 1, 50, 0.5, 0, 0, [0, 1, 0], SAME)
     expect(p.y).toBeCloseTo(-0.35, 9)
+  })
+  it('a turn of the view moves the rest with the world at once, never sliding it off the floor (the live game)', () => {
+    const rest = new AvatarRest()
+    // Settled on the floor, cyberspace +Y up, in the unturned view.
+    for (let t = 0; t < 1000; t += 16) at(rest, 0, t, upOfAxis(null))
+    // The view turned so cyberspace +Y is drawn along render +X (and render up is cyberspace -X): on the very next frame
+    // the drop is along render -X, whole, with nothing left over along the old way.
+    const turned: ViewAxes = { right: { axis: 'y', dir: 1 }, up: { axis: 'x', dir: -1 }, out: { axis: 'z', dir: 1 } }
+    const p = at(rest, 0, 1016, upOfAxis(null), 0, turned)
+    expect(p.x).toBeCloseTo(-REST_FLOOR, 9)
+    expect(p.y).toBeCloseTo(0, 9)
+    expect(p.z).toBeCloseTo(0, 9)
+    // And back again, as at once.
+    const q = at(rest, 0, 1032, upOfAxis(null))
+    expect(q.y).toBeCloseTo(-REST_FLOOR, 9)
+    expect(q.x).toBeCloseTo(0, 9)
+  })
+  it('upOfAxis gives each of the six ways, cyberspace +Y for none', () => {
+    expect(upOfAxis(null)).toEqual([0, 1, 0])
+    expect(upOfAxis({ axis: 'x', dir: -1 })).toEqual([-1, 0, 0])
+    expect(upOfAxis({ axis: 'z', dir: 1 })).toEqual([0, 0, 1])
+    expect(upOfAxis({ axis: 'y', dir: -1 })).toBe(upOfAxis({ axis: 'y', dir: -1 }))
   })
 })

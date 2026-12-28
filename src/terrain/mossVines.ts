@@ -21,7 +21,7 @@ import { DynamicDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, Bu
 import { reducedMotionNow } from '../lib/reducedMotion'
 import { BRIGHT_MAX, LIGHT_SIDE } from '../lib/terrain/light'
 import { VINE_FLOATS, VINE_PITCH, VINE_THICK } from '../lib/materials/craft/vines'
-import { TV_CUT_DISCARD_GLSL, TV_CUT_UNIFORMS_GLSL } from './tvCutGlsl'
+import { TV_CUT_DISCARD_GLSL, TV_CUT_UNIFORMS_GLSL, TV_VINE_LINE_GLSL, TV_VINE_NEAR_GLSL } from './tvCutGlsl'
 
 /** Segments along a vine's ribbon: enough that its tightest loop is a curve, never corners. */
 const SEG = 44
@@ -112,6 +112,10 @@ void main() {
   float drawn = max(wide, 1.6 * px);
   p0.xyz += side * aS.y * drawn * 0.5;
   vS = s; vAcross = aS.y; vAlpha = fade * (wide / drawn); vDist = length(p0.xyz); vTint = iRand.w;
+#ifdef TV_CUTAWAY
+  // Never over TV's camera (tvCutGlsl.ts VINE_NEAR).
+${TV_VINE_NEAR_GLSL}
+#endif
   gl_Position = projectionMatrix * p0;
 }
 `
@@ -121,11 +125,14 @@ varying float vS; varying float vAcross; varying float vAlpha; varying float vDi
 #ifdef TV_CUTAWAY
 // Cyberspace TV's ant-farm cutaway, as the blocks they grow on wear it: a vine on a block cut away is cut with it.
 varying vec3 vCutWorld;
+uniform float uCutLine;
 ${TV_CUT_UNIFORMS_GLSL}
 #endif
 void main() {
 #ifdef TV_CUTAWAY
 ${TV_CUT_DISCARD_GLSL}
+  // Never between TV's camera and the walker it follows (tvCutGlsl.ts).
+${TV_VINE_LINE_GLSL}
 #endif
   // A round stem from a flat ribbon: lit down its middle, dark and soft at its two edges.
   float a = abs(vAcross), round = sqrt(max(1.0 - a * a, 0.0));
@@ -148,11 +155,12 @@ ${TV_CUT_DISCARD_GLSL}
 
 const made = new WeakMap<object, ShaderMaterial>()
 /** The names of Cyberspace TV's cutaway uniforms (scene/tvTerrainCamera.ts tvCutaway), which its blocks' uniforms carry. */
-const CUT = ['uCutEye', 'uCutTarget', 'uCutParams', 'uCutRadius', 'uCutSoft', 'uCutKeep'] as const
+const CUT = ['uCutEye', 'uCutTarget', 'uCutParams', 'uCutRadius', 'uCutSoft', 'uCutKeep', 'uCutLine'] as const
 
 /**
  * The one material every chunk's vines wear, reading the field's own fog (terrainMaterial.ts uniforms). On Cyberspace
- * TV's blocks (scene/TvTerrain.tsx), whose uniforms carry its ant-farm cutaway, the vines wear the cutaway too.
+ * TV's blocks (scene/TvTerrain.tsx), whose uniforms carry its ant-farm cutaway, the vines wear the cutaway too, and
+ * never stand in the way of TV's camera (tvCutGlsl.ts VINE_NEAR, TV_VINE_LINE_GLSL).
  */
 function vineMaterial(shared: Record<string, IUniform>): ShaderMaterial {
   let m = made.get(shared.bg)

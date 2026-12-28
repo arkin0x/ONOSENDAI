@@ -318,7 +318,7 @@ describe('the shader', () => {
     expect(u.seamCut.value.toArray()).toEqual([44, -1])
     made.setReach(reach)
     expect(u.seamCut.value.toArray()).toEqual([-1, -1])
-    const tv = makeTerrainMaterial({ cutaway: { uCutEye: { value: null as never }, uCutTarget: { value: null as never }, uCutParams: { value: null as never }, uCutRadius: { value: 0 }, uCutSoft: { value: 0 }, uCutKeep: { value: 0 } } })
+    const tv = makeTerrainMaterial({ cutaway: { uCutEye: { value: null as never }, uCutTarget: { value: null as never }, uCutParams: { value: null as never }, uCutRadius: { value: 0 }, uCutSoft: { value: 0 }, uCutKeep: { value: 0 }, uCutLine: { value: 0 } } })
     expect(tv.material.uniforms.seamCut.value.toArray()).toEqual([-1, -1])
     expect(tv.material.defines).toHaveProperty('TV_CUTAWAY')
     chunk.material.dispose(); chunk.clearMaterial.dispose(); made.dispose(); tv.dispose()

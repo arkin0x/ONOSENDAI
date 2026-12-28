@@ -6,6 +6,8 @@
  * - They keep the field's cost limits: only those in reach of TV's camera are sent, none when it is far.
  * - They wear TV's ant-farm cutaway, as the blocks they grow on do.
  * - They are let go with the chunk.
+ * - They never stand in the way of TV's camera: faded out near it, and cut away along its line to the walker while its
+ *   chase runs, whether or not blocks hide the walker (look review of #1658); the rest of the wall keeps them.
  *
  * Real TvTerrain in a real R3F root (test/r3fRoot.ts), its blocks handed in through store/useTvTerrain.ts.
  */
@@ -32,6 +34,8 @@ import type { Position } from '../../lib/space'
 import { BYTES, FLOATS, SIGNED } from '../../lib/materials/craft/kit'
 import { VINE_FLOATS, vinesOf } from '../../lib/materials/craft/vines'
 import { chunkVines } from '../../terrain/mossVines'
+import { VINE_NEAR, vineLineCut, vineNearFade } from '../../terrain/tvCutGlsl'
+import { tvCutaway } from '../tvTerrainCamera'
 
 const BASE = 1n << 70n
 const ANCHOR: Position = { x: BASE, y: BASE, z: BASE }
@@ -121,5 +125,36 @@ describe('Mossweave vines on Cyberspace TV', () => {
     useTvTerrain.setState({ drawn: [] })
     await r.frame()
     expect(vinesIn()).toHaveLength(0)
+  })
+
+  it('fade out near TV\'s camera and keep out of its line to the walker, in their shader', async () => {
+    await r.render(createElement(TvTerrain, { axes: useCyberspace.getState().axes() }))
+    await r.frame()
+    const m = vinesIn()[0].material as ShaderMaterial
+    expect(m.uniforms.uCutLine).toBe(tvCutaway.uCutLine)
+    expect(m.vertexShader).toContain(`smoothstep(${VINE_NEAR[0].toFixed(2)}, ${VINE_NEAR[1].toFixed(2)}`)
+    expect(m.fragmentShader).toContain('uCutLine > 0.5')
+  })
+})
+
+describe('the vines and TV\'s camera (the sums the shader does)', () => {
+  it('are gone within a block and a half of the camera and whole from two and a half', () => {
+    expect(vineNearFade(0.5)).toBe(0)
+    expect(vineNearFade(1.5)).toBe(0)
+    expect(vineNearFade(2)).toBeGreaterThan(0)
+    expect(vineNearFade(2)).toBeLessThan(1)
+    expect(vineNearFade(2.5)).toBe(1)
+    expect(vineNearFade(9)).toBe(1)
+  })
+  it('are cut along the line from the camera to the walker and round the walker, and kept on the rest of the wall', () => {
+    // The chase hugging a wall in x = 0.5: the camera at z 4, the walker at z -1, both half a block off the wall.
+    const eye = [0, 0.5, 4], walker = [0, 0, -1]
+    // On the wall beside the line, halfway, and beside the walker: cut.
+    expect(vineLineCut(eye, walker, [0.5, 0.3, 1.5])).toBeGreaterThan(0.9)
+    expect(vineLineCut(eye, walker, [0.5, 0.2, -1])).toBe(1)
+    // Further along the wall past the walker, behind the camera, and well up the wall: kept.
+    expect(vineLineCut(eye, walker, [0.5, 0, -4])).toBe(0)
+    expect(vineLineCut(eye, walker, [0.5, 0.5, 6])).toBe(0)
+    expect(vineLineCut(eye, walker, [0.5, 3.5, 1])).toBe(0)
   })
 })

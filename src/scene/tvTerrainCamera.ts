@@ -60,6 +60,7 @@ export const tvCutaway: CutawayUniforms = {
   uCutRadius: { value: CUT_RADIUS },
   uCutSoft: { value: CUT_SOFT },
   uCutKeep: { value: CUT_KEEP },
+  uCutLine: { value: 0 },
 }
 
 /** One frame's reading for TvTerrainRig.frame. */
@@ -218,6 +219,7 @@ export class TvTerrainRig {
     this.started = false
     this.fade.reset()
     tvCutaway.uCutParams.value.z = 0
+    if (tvCutaway.uCutLine.value !== 0) tvCutaway.uCutLine.value = 0
   }
 
   /** The ant-farm cutaway: the cone from the eye to the avatar, faded in while blocks hide it. */
@@ -235,9 +237,11 @@ export class TvTerrainRig {
     const level = this.fade.level
     const params = u.uCutParams.value
     params.z = level
-    if (level === 0) return
+    // The line from the eye to the avatar, every frame: Mossweave's vines keep out of it with no block in the way (tvCutGlsl.ts).
     u.uCutEye.value.copy(this.eye)
     u.uCutTarget.value.copy(i.subject)
+    if (u.uCutLine.value !== 1) u.uCutLine.value = 1
+    if (level === 0) return
     const ex = this.eye.x - i.subject.x, ey = this.eye.y - i.subject.y, ez = this.eye.z - i.subject.z
     params.x = Math.max(0, Math.sqrt(ex * ex + ey * ey + ez * ez) - CUT_END)
     params.y = i.subject.y - CUT_FLOOR

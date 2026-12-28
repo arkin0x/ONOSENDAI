@@ -53,7 +53,7 @@ import { AVATAR_LERP_MS, AvatarLerp, glideMsFor, stepOf, walkStepsBetween, type 
 import { renderDirection, type AxisDirection, type Position } from '../lib/space'
 import { useCyberspace } from '../store/useCyberspace'
 import { REST_FLOOR } from '../store/walkWalls'
-import { AvatarRest, REST_KEY, restShift, useRestDrop } from './useRestDrop'
+import { AvatarRest, REST_KEY, restShift, upOfAxis, useRestDrop } from './useRestDrop'
 import { drawnAvatars } from '../lib/targets'
 import { NO_MOVES, keepSeen, seeMove, seenOf, seenTurn, type SeenMoves } from '../lib/facing'
 import { TurnEase } from '../lib/turnEase'
@@ -247,7 +247,7 @@ export function OtherAvatar({ pubkey, color, center, position, movedAt = null, m
     // A TV TERRAIN walker's glide goes over the blocks it crosses, from footing to footing (lib/tv/terrainGlide.ts):
     // first, as that puts it at a footing's centre, then stood on its floor as every avatar is.
     if (rise) rise.apply(g.position)
-    rest.current!.shift(g.position, Math.hypot(o[0], o[1], o[2]), now, dropTo.current, lift, zoom, upIn(useCyberspace.getState().axes(), up))
+    rest.current!.shift(g.position, Math.hypot(o[0], o[1], o[2]), now, dropTo.current, lift, zoom, upOfAxis(up), useCyberspace.getState().axes())
     if (size && drawn.current) drawn.current.scale.setScalar(Math.max(1e-4, size()))
   }
   // On every commit as well as every frame, so the group is never left at

@@ -731,6 +731,8 @@ export interface CutawayUniforms {
   uCutRadius: { value: number }
   uCutSoft: { value: number }
   uCutKeep: { value: number }
+  /** 1 while TV's chase runs, which writes uCutEye and uCutTarget every frame: Mossweave's vines keep out of its line of sight (tvCutGlsl.ts). 0 otherwise. */
+  uCutLine: { value: number }
 }
 
 /**

@@ -33,7 +33,7 @@ import { givingPrize, prizeKept } from '../../store/inventorySync'
 import { useMutes } from '../../store/useMutes'
 import { followsKnown } from '../../store/terrainShare'
 import { toolsRest } from '../../store/followView'
-import { cancelSmashHold as cancelHold, startSmashHold, startSwing, useSmashHold } from '../../terrain/smashHold'
+import { cancelSmashHold as cancelHold, heldToEnd, startSmashHold, startSwing, useSmashHold } from '../../terrain/smashHold'
 import { humStart, humStop, impact, whoosh } from './smashSound'
 import { terrainCursor } from '../../scene/TerrainLayer'
 import { crossToy } from '../../scene/toySpots'
@@ -131,11 +131,16 @@ export function swingAtNothing(now: number = performance.now()): boolean {
   return true
 }
 
-/** Let go before the end: nothing is spent. */
-export function cancelSmashHold(): void {
+/**
+ * Let go before the end: nothing is spent. `at`, the let-go's own time (a key-up's or a lift's): one that came once the
+ * hold was complete, heard before the hold's timer on a busy page, smashes as the end of the hold would have
+ * (terrain/smashHold.ts heldToEnd).
+ */
+export function cancelSmashHold(at?: number): void {
   // LAUNCH let go: the spin-up empties or the barrage ends.
   if (useSwarm.getState().phase !== 'idle') { releaseLaunch(); return }
   if (useSmashHold.getState().since === null) return
+  if (heldToEnd(at)) { cancelHold(at); return }
   humStop(true)
   cancelHold()
 }

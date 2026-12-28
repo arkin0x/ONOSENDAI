@@ -438,7 +438,7 @@ export function TouchControls(): JSX.Element {
   const gravity = useWalk((s) => s.gravity)
   // Caught by Mossweave: the same button reads CAUGHT (store/mossCaught.ts).
   const caught = useMossCaught((s) => s.caught)
-  // A finger on a touch screen: the stick; a mouse or keys: W A S D printed in its place (hooks/useFingerInput.ts).
+  // A finger on a touch screen: the stick; a mouse: W A S D printed in its place (hooks/useFingerInput.ts).
   const finger = useFingerInput()
   // The stick held: its resting ring steps back (hud/WalkStick.tsx).
   const [stickHeld, setStickHeld] = useState(false)

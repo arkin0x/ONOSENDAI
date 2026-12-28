@@ -43,14 +43,16 @@ vi.mock('../../lib/relay', () => ({
   query: vi.fn(async () => []),
   relaySet: () => ['wss://relay.test'],
 }))
-vi.mock('../../hooks/useCover', () => ({ readCovers: () => [], readGuards: () => [], setCoverWatch: () => {} }))
+/** The HUD the markers keep clear of (hooks/useCover): none, unless a test puts the compass there. */
+const hudGuards = vi.hoisted(() => ({ list: [] as Array<{ box: { left: number; top: number; right: number; bottom: number } }> }))
+vi.mock('../../hooks/useCover', () => ({ readCovers: () => [], readGuards: () => hudGuards.list, setCoverWatch: () => {} }))
 
 import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { PerspectiveCamera, Vector3 } from 'three'
 import { mount, textOf, type Host, type Mounted } from '../../test/elementRoot'
 import { AuroraChip } from '../AuroraChip'
-import { Targets } from '../Targets'
+import { Targets, reachFor } from '../Targets'
 import { setStatusPanel } from '../statusPanels'
 import { CodexWells } from '../../terrain/BagCodexWells'
 import { TargetProjector, screenPoint } from '../../scene/TargetProjector'
@@ -60,7 +62,8 @@ import { MAX_SCALE_EXP, type Position, type ViewAxes } from '../../lib/space'
 import { targetWay } from '../../lib/ships/look/senses'
 import { setHudTarget, setPlaceTarget, setWellTarget, useStarredChunks, type WellTarget } from '../../store/starredChunks'
 import { useCyberspace } from '../../store/useCyberspace'
-import { useGravityWells } from '../../store/useGravityWells'
+import { keepWellTarget, useGravityWells } from '../../store/useGravityWells'
+import { wellHold } from '../../store/wellHold'
 import { useProfiles } from '../../store/useProfiles'
 import { useTutorial } from '../../store/useTutorial'
 import { useWellPull } from '../../store/wellPull'
@@ -71,7 +74,7 @@ import { setWildWellsSwitchForTest } from '../../lib/wildWells/switch'
 import { TIERS, T0_MS, stateAt, wellOf, type WildWell } from '../../lib/wildWells/wildWells'
 import { WILD_WATCH_PREFIX, wildCentreAt } from '../../lib/wildWells/watch'
 import { placedCode, wildCode } from '../../lib/wildWells/wellCode'
-import type { Well } from '../../lib/gravityWell/wellRules'
+import { placementKey, type Well } from '../../lib/gravityWell/wellRules'
 
 const NOW = T0_MS + 555_000_000_000
 const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 5))
@@ -222,15 +225,15 @@ describe('a placed well\'s target', () => {
   const w = placed('b'.repeat(64), 'ab12'.padEnd(64, '0'), at)
 
   it('is where the well stands, named by its code, in its own plane only', () => {
-    const t = wellTargetMarker({ kind: 'placed', id: w.id, at: w.at, plane: 0 }, 0)!
+    const t = wellTargetMarker({ kind: 'placed', id: placementKey(w), event: w.id, at: w.at, plane: 0 }, 0)!
     expect(t).toMatchObject({ id: WELL_TARGET, label: `WELL ${placedCode(w.id)}`, at })
     expect(t.track).toBeUndefined()
     expect(chosenKind(t)).toBe('well')
-    expect(wellTargetMarker({ kind: 'placed', id: w.id, at: w.at, plane: 0 }, 1)).toBeNull()
+    expect(wellTargetMarker({ kind: 'placed', id: placementKey(w), event: w.id, at: w.at, plane: 0 }, 1)).toBeNull()
   })
 
   it('one HUD target: a well takes a place\'s or a chunk\'s off, and either takes the well\'s; again, off', () => {
-    const tw: WellTarget = { kind: 'placed', id: w.id, at, plane: 0 }
+    const tw: WellTarget = { kind: 'placed', id: placementKey(w), event: w.id, at, plane: 0 }
     setPlaceTarget('0:1,2,3', true)
     setWellTarget(tw, true)
     expect(useStarredChunks.getState()).toMatchObject({ well: tw, place: null })
@@ -250,11 +253,53 @@ describe('a placed well\'s target', () => {
     setWellTarget(wildTarget(), false)
     expect(useStarredChunks.getState().well).toBeNull()
   })
+
+  describe('while it stands, and no longer', () => {
+    const mine = placed('c'.repeat(64), 'ef56'.padEnd(64, '0'), at)
+    const target = (): WellTarget => ({ kind: 'placed', id: placementKey(mine), event: mine.id, at, plane: 0 })
+    afterEach(() => { wellHold.known = null; useGravityWells.setState({ owners: [] }) })
+    const standing = (wells: Well[]): void => { useGravityWells.setState({ owners: [{ owner: mine.owner, wells }] }); keepWellTarget() }
+
+    it('picked up (by hand, on the chip, or by its owner elsewhere): the target is let go once its room is read', () => {
+      wellHold.known = () => true
+      setWellTarget(target(), true)
+      standing([mine])
+      expect(useStarredChunks.getState().well).toEqual(target())
+      standing([])
+      expect(useStarredChunks.getState().well).toBeNull()
+    })
+
+    it('out of its room, or before the relays answer, it is kept as it was', () => {
+      wellHold.known = () => false
+      setWellTarget(target(), true)
+      standing([])
+      expect(useStarredChunks.getState().well).toEqual(target())
+    })
+
+    it('a change of strength keeps it, and its code follows the entry it stands as now; TARGET again turns it off', () => {
+      wellHold.known = () => true
+      setWellTarget(target(), true)
+      const stronger = { ...mine, id: '9a0b'.padEnd(64, '1'), strength: '2' as const }
+      standing([stronger])
+      expect(useStarredChunks.getState().well).toMatchObject({ id: placementKey(mine), event: stronger.id })
+      expect(wellTargetMarker(useStarredChunks.getState().well, 0)).toMatchObject({ label: `WELL ${placedCode(stronger.id)}`, at })
+      setWellTarget({ ...target(), event: stronger.id }, false)
+      expect(useStarredChunks.getState().well).toBeNull()
+    })
+
+    it('every way a well stops standing reaches the check: each read of the room and each change applied', () => {
+      const src = readFileSync(new URL('../../store/useGravityWells.ts', import.meta.url), 'utf8')
+      expect(src).toMatch(/bump\(\{ owners, capped \}\)\s*keepWellTarget\(\)/)
+      expect(src).toMatch(/if \(r\.answered\) knownBase = r\.base\s*keepWellTarget\(\)/)
+      // The terrain's PICK UP and the chip's both write through pickUpWell, whose write reads the room again.
+      expect(readFileSync(new URL('../../store/useTerrain.ts', import.meta.url), 'utf8')).toMatch(/void pickUpWell\(well\.lookupId, well\.id\)/)
+    })
+  })
 })
 
 describe('a target always stays on screen', () => {
   // The HUD's markers' layer and its elements as stand-ins (no DOM), as hud/__tests__/targetsBehind.test.tsx has them.
-  const W = 390, H = 844
+  let W = 390, H = 844
   interface Fake { style: Record<string, string>; dataset: Record<string, string>; textContent?: string }
   const markers = new Map<string, Fake & { isConnected: boolean; querySelector: (sel: string) => Fake | null }>()
   let hudFrames: Array<(t: number) => void> = []
@@ -318,6 +363,57 @@ describe('a target always stays on screen', () => {
     await h.unmount()
     await proj.unmount()
     expect(checked).toBe(zooms.length * offsets.length * ways.length)
+  })
+
+  // Where the name and distance stand: right of the chevron, or left of it when flipped (lib/behindMarker mirrorReach;
+  // the reach of a body not measured yet, hud/Targets.tsx BODY_GUESS).
+  const labelBox = (id: string): { left: number; top: number; right: number; bottom: number } => {
+    const p = placeOf(id)!
+    const r = reachFor(96, 20)
+    const flip = markers.get(id)!.dataset.flip === 'yes'
+    return flip ? { left: p.x - r.right, top: p.y + r.top, right: p.x - r.left, bottom: p.y + r.bottom } : { left: p.x + r.left, top: p.y + r.top, right: p.x + r.right, bottom: p.y + r.bottom }
+  }
+  const aim = (x: number, y: number, behind = false): void => {
+    targetScreens[WELL_TARGET] = { x, y, onScreen: false, behind, vx: x, vy: y, vz: behind ? 1 : -0.2, distance: 3_400n, chosen: 'well' } as (typeof targetScreens)[string]
+  }
+  afterEach(() => { W = 390; H = 844; hudGuards.list = []; delete targetScreens[WELL_TARGET] })
+
+  it('off the screen to any side, at any size, its name and distance stay whole on the screen', async () => {
+    const t: CyberTarget = { id: WELL_TARGET, label: 'SMALL WILD WELL AB12', color: '#ffd23f', at: { x: 0n, y: 0n, z: 0n } }
+    for (const [w, h] of [[360, 800], [390, 844], [915, 412], [1440, 900]]) {
+      W = w; H = h
+      const m = await hud([t])
+      for (const [x, y] of [[6, 0], [6, 0.9], [6, -0.9], [-6, 0], [0, 6], [0, -6], [6, 6], [-6, -6], [6, -6], [-6, 6], [1.4, 0.2]]) {
+        aim(x, y)
+        hudFrame(); hudFrame()
+        const b = labelBox(WELL_TARGET)
+        const what = `${w}x${h}, aimed ${x},${y}: ${JSON.stringify(b)}`
+        expect(markers.get(WELL_TARGET)!.dataset.mode, what).toBe('off')
+        expect(b.left, what).toBeGreaterThanOrEqual(0); expect(b.right, what).toBeLessThanOrEqual(w)
+        expect(b.top, what).toBeGreaterThanOrEqual(0); expect(b.bottom, what).toBeLessThanOrEqual(h)
+        // Off to the right, the name stands left of the chevron, as on a desktop.
+        if (x > 1) expect(markers.get(WELL_TARGET)!.dataset.flip, what).toBe('yes')
+      }
+      await m.unmount()
+    }
+  })
+
+  it('its name is never under the HUD in a corner (the compass, top right): it turns the other way, or moves along', async () => {
+    const t: CyberTarget = { id: WELL_TARGET, label: 'SMALL WILD WELL AB12', color: '#ffd23f', at: { x: 0n, y: 0n, z: 0n } }
+    const compass = { left: 250, top: 12, right: 378, bottom: 140 }
+    hudGuards.list = [{ box: compass }]
+    const m = await hud([t])
+    // Straight up a little right of the middle: the chevron on the top edge, its name heading into the compass.
+    for (const x of [0.05, 0.2, 0.4, 0.6, 2]) {
+      aim(x, 6)
+      hudFrame(); hudFrame()
+      const b = labelBox(WELL_TARGET)
+      const what = `aimed ${x}: ${JSON.stringify(b)}`
+      const under = b.left < compass.right && compass.left < b.right && b.top < compass.bottom && compass.top < b.bottom
+      expect(under, what).toBe(false)
+      expect(b.left, what).toBeGreaterThanOrEqual(0); expect(b.right, what).toBeLessThanOrEqual(W)
+    }
+    await m.unmount()
   })
 
   it('a point the projection cannot divide is pointed at by its bearing, and one on the camera is dead ahead', () => {
@@ -402,7 +498,7 @@ describe('TARGET on the chip and in the details', () => {
     const acts = classed(m, 'welllist__wellacts')[0]
     expect(buttonsIn(acts).map((b) => b.props['aria-label'] ?? textOf(b))).toEqual(['0.5X', '1X', '2X', 'TARGET', 'Pick it up'])
     await m.press('TARGET'); await settle()
-    expect(useStarredChunks.getState().well).toEqual({ kind: 'placed', id: w.id, at, plane: 0 })
+    expect(useStarredChunks.getState().well).toEqual({ kind: 'placed', id: placementKey(w), event: w.id, at, plane: 0 })
     useCyberspace.setState({ anchorPlane: 0 })
     expect(wellTargetMarker(useStarredChunks.getState().well, 0)).toMatchObject({ id: WELL_TARGET, at, label: `WELL ${placedCode(w.id)}` })
     await m.unmount()

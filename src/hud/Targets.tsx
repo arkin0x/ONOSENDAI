@@ -48,7 +48,7 @@ import { hudChosen, targetDistance, targetScreens, viewAxis, viewLens, type Cybe
 import { labelDrop } from '../lib/avatarLabel'
 import { verdictFadeAt } from '../lib/verdictFade'
 import { Flame } from 'lucide-react'
-import { edgePlace, hiddenByCover, markerBox, stackClear, type Reach } from '../lib/markerClear'
+import { boxesOverlap, edgePlace, hiddenByCover, markerBox, stackClear, type Reach } from '../lib/markerClear'
 import { backDirection, backMode, edgeRect, flipFrom, labelLeft, mirrorReach, onFrame, perimeterClear, perimeterOf, pickSide, type BackSide } from '../lib/behindMarker'
 import type { Box, Cover } from '../lib/coverBand'
 import { readCovers, readGuards, setCoverWatch, type Guard } from '../hooks/useCover'
@@ -286,6 +286,8 @@ export function Targets({ targets }: Props): JSX.Element {
       let others: Box[] | null = null
       // The chevrons for targets in front placed so far, which a later one in the same place stacks clear of (stackClear).
       let fronts: Box[] | null = null
+      // The HUD target's chevrons in front this frame, which keep clear of the HUD (its guards measured meanwhile).
+      let hudFronts = 0
       for (const t of targets) {
         const s = targetScreens[t.id]
         if (!s) continue
@@ -386,12 +388,23 @@ export function Targets({ targets }: Props): JSX.Element {
         else if (!shown) {
           // A chevron, or a marker behind you stopped beside a panel: the
           // markers behind you on the edge keep clear of it.
-          if (side) m.flip = px > flipFrom(w, m.reach)
-          else if (Number.isFinite(px) && Number.isFinite(py)) {
+          // Near the screen's right side the name stands left of the chevron, on the screen: a chevron in front as one
+          // behind you (owner, 2026-12-27: "a target is always visible").
+          m.flip = px > flipFrom(w, m.reach)
+          if (!side && Number.isFinite(px) && Number.isFinite(py)) {
             // Two chevrons in one place (you and someone near you, from a far view): the later stands clear of the
             // first, up or down the screen, its bearing kept (lib/markerClear stackClear).
-            if (fronts) plan.py = py = stackClear(px, py, m.reach, fronts, h)
-            ;(fronts ??= []).push(markerBox(px, py, m.reach))
+            const facing = m.flip ? mirrorReach(m.reach) : m.reach
+            if (fronts) plan.py = py = stackClear(px, py, facing, fronts, h)
+            ;(fronts ??= []).push(markerBox(px, py, facing))
+            // The HUD target's chevron is never under the HUD in a corner (the compass, the chips, the hotbar): its
+            // name goes to the other side if that is clear and on the screen, else it moves along the edge to the
+            // nearest place clear of them, as a marker behind you does (lib/behindMarker perimeterClear).
+            if (hudChosen(s.chosen)) {
+              hudFronts++
+              const spot = clearOfHud(px, py, m.reach, m.flip, lg.boxes, rect, w)
+              if (spot) { plan.px = px = spot.x; plan.py = py = spot.y; m.flip = spot.flip }
+            }
           }
           ;(others ??= []).push(markerBox(px, py, m.flip ? mirrorReach(m.reach) : m.reach))
         }
@@ -438,7 +451,7 @@ export function Targets({ targets }: Props): JSX.Element {
       // stands on the edge, and a little after (hooks/useCover).
       const gw = guardWatch.current
       const now = performance.now()
-      if (edges > 0 && watching.current) {
+      if ((edges > 0 || hudFronts > 0) && watching.current) {
         gw.seen = now
         if (!gw.on) { gw.on = true; setCoverWatch(true, 'guards') }
       } else if (gw.on && (!watching.current || now - gw.seen > GUARD_LINGER_MS)) {
@@ -523,6 +536,20 @@ export function Targets({ targets }: Props): JSX.Element {
       ))}
     </div>
   )
+}
+
+/**
+ * Where the HUD target's chevron stands clear of the HUD boxes `blocks` (guards and covers), its name included: as it is
+ * if clear; its name on the other side if that is clear and on the screen (width `w`); else the nearest clear place
+ * along the frame `rect` when it stands on it. Null: as it is.
+ */
+export function clearOfHud(px: number, py: number, reach: Reach, flip: boolean, blocks: readonly Box[], rect: ReturnType<typeof edgeRect>, w: number): { x: number; y: number; flip: boolean } | null {
+  if (blocks.length === 0) return null
+  const hits = (f: boolean): boolean => { const b = markerBox(px, py, f ? mirrorReach(reach) : reach); return b.left < 2 || b.right > w - 2 || blocks.some((o) => boxesOverlap(b, o)) }
+  if (!hits(flip)) return null
+  if (!hits(!flip)) return { x: px, y: py, flip: !flip }
+  if (!onFrame(rect, px, py)) return null
+  return perimeterClear(rect, w, px, py, reach, blocks)
 }
 
 /**

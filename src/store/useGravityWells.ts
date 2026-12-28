@@ -42,12 +42,13 @@ import { inRoom, roomBaseOf } from '../lib/aurora/auroraEntry'
 import { ChangeGate } from '../lib/aurora/auroraSky'
 import {
   CORE_BLOCK, MAX_WELLS, WELL_HEIGHT, WELL_KIND, fieldsOf, placingFields, pickUpFields, pool, readWellEntry,
-  readWellRoom, strengthFields, strengthOf, wellKey, wellOrder, wellTemplate, type Strength, type Well, type WellFields, type WellMutes,
+  placementKey, readWellRoom, strengthFields, strengthOf, wellKey, wellOrder, wellTemplate, type Strength, type Well, type WellFields, type WellMutes,
   type WellReadContext,
 } from '../lib/gravityWell/wellRules'
 import type { AppliedWell } from '../lib/gravityWell/wellField'
 import { goneWith, ownWellRooms, ownWellsIn, pendingWellRooms, setOwnWells, keepRelayWells, onOwnWells, updateOwnWells, wellLine, type OwnWells } from './wellOwn'
 import { wellField, wellHold } from './wellHold'
+import { setWellTarget, useStarredChunks } from './starredChunks'
 import { isTestWell, onTestWells, setTestWells, testWellRooms, testWellsIn, type TestWells } from './wellTest'
 
 /** One owner's wells in the room, as applied. */
@@ -269,6 +270,22 @@ async function readWells(r: RoomBags): Promise<void> {
   }
   apply(read.capped)
   if (r.answered) knownBase = r.base
+  keepWellTarget()
+}
+
+/**
+ * A placed well set as the HUD target, against the wells standing in its room once that room is read (the relays'
+ * answer included): let go when it stands no more (picked up by hand or on the chip, or by its owner elsewhere), so the
+ * ship's pointer never heads for an empty place; its entry kept up when its strength changes, for its code. Out of its
+ * room it is kept as it was.
+ */
+export function keepWellTarget(): void {
+  const t = useStarredChunks.getState().well
+  if (!t || t.kind !== 'placed' || !wellHold.known?.(t.at)) return
+  let now: Well | undefined
+  for (const o of useGravityWells.getState().owners) now ??= o.wells.find((w) => placementKey(w) === t.id)
+  if (!now) setWellTarget(t, false)
+  else if (now.id !== t.event) useStarredChunks.setState({ well: { ...t, event: now.id } })
 }
 
 /** What the gate has applied, into the store and the field; the next waiting change timed. */
@@ -291,6 +308,7 @@ function apply(capped = useGravityWells.getState().capped): void {
   wellField.set(pulling, deps.clock())
   firstApply = false
   bump({ owners, capped })
+  keepWellTarget()
   if (gateTimer !== null) clearTimeout(gateTimer)
   gateTimer = null
   const due = gate.nextDue()

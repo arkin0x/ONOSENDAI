@@ -21526,13 +21526,13 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    well its TARGET alone at the end; a wild well's DETAILS, WATCH and TARGET thirds of a line, as a sprite card's halves. */
 .welllist__wellacts { flex: 1 0 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .welllist__wellacts > .welllist__target { margin-left: auto; }
-/* Your well's line holds its three strengths, TARGET and PICK UP in the panel's width: a little tighter, and PICK UP its
-   arrow alone, its word kept for screen readers, as on a phone on its side. */
-.welllist__wellacts:has(> .welllist__pickup) { gap: 6px; }
-@media not all and (orientation: landscape) and (max-height: 520px) { .welllist__wellacts .welllist__strength { min-width: 36px; } }
-.welllist__wellacts .welllist__target { padding: 0 8px; }
-.welllist__wellacts .welllist__pickup { width: 30px; padding: 0; justify-content: center; }
-.welllist__wellacts .welllist__pickup-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* Your well, upright: its three strengths on a line, then TARGET and PICK UP a labelled pair of halves under them. (On a
+   phone on its side the row keeps its two lines: the block above.) */
+@media not all and (orientation: landscape) and (max-height: 520px) {
+  .welllist__wellacts:has(> .welllist__pickup) { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; }
+  .welllist__wellacts:has(> .welllist__pickup) > .welllist__strengths { grid-column: 1 / -1; }
+  .welllist__wellacts:has(> .welllist__pickup) > :is(.welllist__target, .welllist__pickup) { margin-left: 0; min-width: 0; }
+}
 .welllist__wildacts { flex: 1 0 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 /* Three across the panel's width, each whole: a little tighter inside. */
 .welllist__wildacts > .auroralist__choice { padding: 0 4px; gap: 4px; }

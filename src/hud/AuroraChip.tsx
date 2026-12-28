@@ -64,7 +64,7 @@ import { cappedZenith, linToHex } from '../lib/aurora/auroraSky'
 import {
   muteWells, pickUpWell, setWellStrength, startGravityWells, toggleWells, useGravityWells, wellsActive, wellsMuted, type OwnerWells,
 } from '../store/useGravityWells'
-import { wellKey, type Strength, type Well } from '../lib/gravityWell/wellRules'
+import { placementKey, wellKey, type Strength, type Well } from '../lib/gravityWell/wellRules'
 import { useWellPull } from '../store/wellPull'
 import { followWildHere, loadWildWatch, setWildWatch, useWildHere, useWildWatch } from '../store/wildWatch'
 import { WELLS_TICK_MS, WellDetails } from '../terrain/BagCodexWells'
@@ -270,8 +270,8 @@ function PlacedEffect({ cores }: { cores: number }): JSX.Element {
   return <span className="welllist__effect"><span className="codexwatch__label">Effect</span><span className="welllist__effect-value">{effectWords(cores).toUpperCase()}</span></span>
 }
 
-/** A placed well as the HUD target: where it stands. */
-const placedTarget = (w: Well): WellTarget => ({ kind: 'placed', id: w.id, at: { ...w.at }, plane: w.plane })
+/** A placed well as the HUD target: where it stands, known by its placement, which a change of strength keeps. */
+const placedTarget = (w: Well): WellTarget => ({ kind: 'placed', id: placementKey(w), event: w.id, at: { ...w.at }, plane: w.plane })
 
 /** TARGET: the well as the HUD target, or off again; bordered and chamfered as every choice in the panel. */
 function WellTargetButton({ target, className }: { target: () => WellTarget; className: string }): JSX.Element {

@@ -133,10 +133,12 @@ export type StarredStatus = 'idle' | 'syncing' | 'synced' | 'off' | 'local' | 'u
  * wells) so you can navigate there in a ship"). A placed well stands still: where it stands, kept as it was read, so the
  * marker stays when you leave its room. A wild well moves: the well itself, and where it is comes from its orbit and the
  * world clock every frame (hooks/useTargets.ts), as it is drawn. Kept for this visit only, as a chunk's or a place's
- * target is: nothing saved, nothing to sync.
+ * target is: nothing saved, nothing to sync. A placed well's `id` is its placement (lib/gravityWell/wellRules.ts
+ * placementKey), which a change of strength keeps; `event`, the entry it stands as now, for its code. It is let go when
+ * the well no longer stands (store/useGravityWells.ts keepWellTarget).
  */
 export type WellTarget =
-  | { kind: 'placed'; id: string; at: Position; plane: Plane }
+  | { kind: 'placed'; id: string; event: string; at: Position; plane: Plane }
   | { kind: 'wild'; id: string; well: WildWell }
 
 /** The guide to one saved chunk: its beacon and its marker, each on or off. */

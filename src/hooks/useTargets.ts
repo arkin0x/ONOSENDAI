@@ -89,7 +89,7 @@ export function presenceTags(
  */
 export function wellTargetMarker(t: WellTarget | null, plane: number, now: () => number = () => wildClock.now()): CyberTarget | null {
   if (!t) return null
-  if (t.kind === 'placed') return t.plane === plane ? { id: WELL_TARGET, label: `WELL ${placedCode(t.id)}`, color: STAR_GOLD, at: t.at } : null
+  if (t.kind === 'placed') return t.plane === plane ? { id: WELL_TARGET, label: `WELL ${placedCode(t.event)}`, color: STAR_GOLD, at: t.at } : null
   const w = t.well
   if (w.plane !== plane || !wildWellsOn()) return null
   return { id: WELL_TARGET, label: `${wildSizeWords(w).toUpperCase()} WILD WELL ${wildCode(w.id)}`, color: STAR_GOLD, at: wildCentreAt(w, now()), track: () => wildCentreAt(w, now()) }

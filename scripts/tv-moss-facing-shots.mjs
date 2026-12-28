@@ -85,7 +85,7 @@ async function scene(page, which, walker) {
     useLayers.getState().setLayer('blockShading', false)
     const cell = (x, y, z) => ({ x: B + BigInt(x), y: B + BigInt(y), z: B + BigInt(z) })
     // Along the wall toward +Z, or along the ceiling toward +X.
-    const [from, to] = which === 'wall' ? [cell(19, 12, 9), cell(19, 12, 15)] : [cell(8, 19, 14), cell(14, 19, 14)]
+    const [from, to] = which === 'wall' ? [cell(19, 12, 9), cell(19, 12, 15)] : [cell(5, 19, 14), cell(10, 19, 14)]
     // A small dart: nose ahead (+Z, white), fin on top (+Y, yellow), feet at its origin.
     const v = (x, y, z, c) => ({ p: [0, 0, 0], t: [x, y, z], c })
     const dart = { id: 'dart', name: 'Dart', unit: 0, extent: 1, mode: 'solid', up: false, spin: 0,
@@ -98,9 +98,9 @@ async function scene(page, which, walker) {
     useCyberspace.getState().focusOn(to, 0, 'CYBERSPACE TV', 0)
     useTv.setState({
       on: true, status: 'playing', shot, played: 1, tapeTime: T, scaleExp: 0, cutAt: performance.now() - 10_000, jump: null, ad: null, stats: null,
-      framing: { from: 7, to: 7, polar: which === 'wall' ? 1.15 : 2.25, name: 'close', view: which === 'wall' ? 'side' : 'below', sun: false, spin: 1 },
+      framing: { from: 7, to: 7, polar: which === 'wall' ? 1.15 : 1.75, name: 'close', view: which === 'wall' ? 'side' : 'below', sun: false, spin: 1 },
       // The chase TV gives a TERRAIN shot, as space allows, with its cutaway; no establishing orbit, no first-person stretch.
-      // Under a ceiling the chase has no room over the shoulder: an orbit from below, through the open room, instead.
+      // Under a ceiling the chase has no room over the shoulder: an orbit a little below level, under the ceiling, instead.
       terrain: which === 'wall' ? { mode: 'chase', establish: false, firstPerson: null, shot: id } : { mode: 'orbit', shot: id },
       avatars: { [walker]: { position: to, plane: 0, at: T, from, path: [from, to] } },
     })

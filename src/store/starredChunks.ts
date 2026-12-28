@@ -480,6 +480,16 @@ export function setWellTarget(t: WellTarget, on: boolean): void {
   const g = s.guide
   useStarredChunks.setState({ well: t, place: null, guide: g && g.waypoint ? { ...g, hud: false } : null })
 }
+/**
+ * The HUD target off, whichever it is (hud/TargetChip.tsx; owner, 2026-12-28: "tap it to cancel your target"): a chunk's
+ * (its beacon, a thing of the chunk's own, stays), a place's or a well's. Nothing set, nothing changes.
+ */
+export function clearHudTarget(): void {
+  const s = useStarredChunks.getState()
+  const g = s.guide
+  if (!s.place && !s.well && !g?.hud) return
+  useStarredChunks.setState({ place: null, well: null, guide: g && g.waypoint ? { ...g, hud: false } : null })
+}
 /** Whether the well `id` (placed or wild) is the HUD target. */
 export const wellTargeted = (s: { well: WellTarget | null }, id: string): boolean => s.well?.id === id
 export function endGuide(): void { if (useStarredChunks.getState().guide) useStarredChunks.setState({ guide: null }) }

@@ -18,7 +18,7 @@ import { wellField } from './wellHold'
 /** Out of a well's pull at least this long, ms, before entering it again sounds again. */
 export const REENTER_MS = 4000
 /** Off the core at least this long, ms, for coming to stand on it to be a landing. */
-export const LAND_AIR_MS = 350
+export const LAND_AIR_MS = 180
 /** Two landings at least this far apart, ms. */
 export const LAND_GAP_MS = 1200
 /** The speed onto the core, gibsons a second, that lands at full strength; slower is softer. */

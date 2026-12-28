@@ -27,11 +27,11 @@ import type { CompassGravity } from './compassGravity'
 /** The ball's radius in the compass's units: the arrowheads (from 0.7 out, with the sun) stand clear of it. */
 export const WELL_GLOBE_R = 0.66
 /** In TERRAIN, where the cube's letters sit on its faces 0.9 out: the ball a little larger, the letters just clear of it. */
-export const WELL_GLOBE_R_CHUNK = 0.74
+export const WELL_GLOBE_R_CHUNK = 0.8
 /** How long the swap takes either way, seconds. */
 export const WELL_EASE_S = 0.45
 /** Your dot on it, and its dark rim. */
-export const WELL_DOT_R = 0.085
+export const WELL_DOT_R = 0.1
 export const WELL_DOT_RIM = WELL_DOT_R * 1.3
 
 /** What the well compass shows, written in place on each compass frame. */
@@ -187,7 +187,7 @@ void main() {
   if (sgn < 0.0) face += 1.0;
 
   vec3 col = vec3(0.125, 0.13, 0.14) * (0.42 + 0.9 * diff);
-  col += tint * (sgn >= 0.0 ? 0.085 : 0.04) * (0.55 + 0.45 * diff);
+  col += tint * (sgn >= 0.0 ? 0.15 : 0.07) * (0.55 + 0.45 * diff);
   // Where this face meets the next.
   float edge = 1.0 - max(abs(uv.x), abs(uv.y));
   float border = 1.0 - smoothstep(0.0, px, max(edge - 0.014, 0.0));
@@ -199,7 +199,7 @@ void main() {
     col = mix(col, CYAN * (0.3 + 0.35 * diff), border * 0.6);
   } else {
     // A wild well's crags: the edges of a jittered lattice of plates, each face its own, an ember in some.
-    vec2 p = (uv + 1.0) * 1.3 + vec2(face * 7.0 + uSeed, uSeed * 0.5);
+    vec2 p = (uv + 1.0) * 1.7 + vec2(face * 7.0 + uSeed, uSeed * 0.5);
     vec2 cell = floor(p);
     vec2 fr = p - cell;
     float d1 = 8.0;
@@ -215,8 +215,8 @@ void main() {
       }
     }
     float gap = sqrt(max(d2, 0.0)) - sqrt(max(d1, 0.0));
-    float crag = 1.0 - smoothstep(0.0, px * 1.3, max(gap - 0.035, 0.0));
-    float lit = step(0.55, hash2(id + 3.1).x);
+    float crag = 1.0 - smoothstep(0.0, px * 1.7, max(gap - 0.022, 0.0));
+    float lit = step(0.7, hash2(id + 3.1).x);
     col *= 1.0 - 0.6 * max(crag, border);
     col += EMBER * crag * lit * 0.5;
   }

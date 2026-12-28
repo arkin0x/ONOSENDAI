@@ -13,6 +13,7 @@
  */
 
 import { useEffect, useRef, type MutableRefObject } from 'react'
+import type { Object3D, Vector3 } from 'three'
 import { CONTINUOUS_SCALE_MIN, type Position } from '../lib/space'
 import { useShards } from '../store/useShards'
 import { REST_FLOOR, restDrop } from '../store/walkWalls'
@@ -66,4 +67,79 @@ export function restShift(lift: number, drop: number, scaleExp: number): number 
 export function easeRest(now: number, to: number, dt: number): number {
   const next = now + (to - now) * (1 - Math.exp(-Math.max(0, dt) / REST_TAU_S))
   return Math.abs(next - to) < 1e-4 ? to : next
+}
+
+/** A point or vector in render space, read and written in place (a three Vector3 is one). */
+export interface XYZ { x: number; y: number; z: number }
+
+/**
+ * Where another person's avatar stands each frame (scene/OtherAvatar.tsx), its origin on the surface under it and the
+ * icosahedron lifted onto it, the live game's and Cyberspace TV's alike (owner, 2026-12-28: TV parity with the game).
+ *
+ * `shift` moves the drawn point `p` (its gibson's centre, glide included) up by restShift along `up`, the render
+ * direction of the avatar's up: cyberspace +Y on the ground, a Mossweave face's way out on a wall or a ceiling (TV:
+ * lib/tv/tapeFacing.ts tapeUp). A move under way goes from the drop and the up it left with to the new ones as it
+ * glides, so a walker on a slope keeps its feet on it and one stepping from the floor onto a wall swings onto it; at
+ * rest they settle (easeRest). `moved` notes a new move: how far its glide has to go, render cells.
+ *
+ * Nothing allocated in a frame.
+ */
+export class AvatarRest {
+  private dropNow: number | null = null
+  private dropFrom: number | null = null
+  private glideLen = 0
+  private at: number | null = null
+  private readonly upNow: [number, number, number] = [0, 1, 0]
+  private upSet = false
+  private readonly upFrom: [number, number, number] = [0, 1, 0]
+  private upFromSet = false
+  /** The shift `shift` applied last, render cells: what restedFrom takes back off. */
+  readonly last: XYZ = { x: 0, y: 0, z: 0 }
+
+  /** A move starts, its glide `glideLen` render cells long: the drop and the up it leaves with are blended from. */
+  moved(glideLen: number): void {
+    this.dropFrom = this.dropNow
+    this.upFromSet = this.upSet
+    this.upFrom[0] = this.upNow[0]; this.upFrom[1] = this.upNow[1]; this.upFrom[2] = this.upNow[2]
+    this.glideLen = glideLen
+  }
+
+  /**
+   * One frame at `now` (ms): `left` the glide's offset still to go (render cells), `dropTo` the drop under its gibson
+   * (useRestDrop), `lift` the icosahedron's (scene/avatarLift.ts liftOf), `zoom` the scale's exponent, `up` the
+   * avatar's up in render space (unit). Moves `p` in place.
+   */
+  shift(p: XYZ, left: number, now: number, dropTo: number, lift: number, zoom: number, up: readonly [number, number, number]): void {
+    const gliding = left > 1e-3 && this.glideLen > 1e-9
+    const t = gliding ? Math.min(1, Math.max(0, 1 - left / this.glideLen)) : 1
+    const dt = this.at === null ? 0 : (now - this.at) / 1000
+    if (this.dropNow === null) this.dropNow = dropTo
+    else if (gliding && this.dropFrom !== null) this.dropNow = this.dropFrom + (dropTo - this.dropFrom) * t
+    else this.dropNow = easeRest(this.dropNow, dropTo, dt)
+    const u = this.upNow
+    if (!this.upSet) { u[0] = up[0]; u[1] = up[1]; u[2] = up[2]; this.upSet = true }
+    else if (gliding && this.upFromSet) for (let i = 0; i < 3; i++) u[i] = this.upFrom[i] + (up[i] - this.upFrom[i]) * t
+    else for (let i = 0; i < 3; i++) u[i] = easeRest(u[i], up[i], dt)
+    this.at = now
+    const k = restShift(lift, this.dropNow, zoom)
+    this.last.x = u[0] * k; this.last.y = u[1] * k; this.last.z = u[2] * k
+    p.x += this.last.x
+    p.y += this.last.y
+    p.z += this.last.z
+  }
+}
+
+/** Where OtherAvatar keeps its AvatarRest's `last` on the group it registers (lib/targets drawnAvatars). */
+export const REST_KEY = 'restShift'
+
+/**
+ * Where a drawn avatar's group `g` (lib/targets drawnAvatars) is placed before AvatarRest stood it on its surface, into
+ * `out`, world space: its gibson's centre, glide included. What Cyberspace TV's camera and trails follow, as they did
+ * before TV stood avatars on the floor, so its framing, cutaway and trail ends are as they were.
+ */
+export function restedFrom(g: Object3D, out: Vector3): Vector3 {
+  g.getWorldPosition(out)
+  const r = g.userData[REST_KEY] as XYZ | undefined
+  if (r) { out.x -= r.x; out.y -= r.y; out.z -= r.z }
+  return out
 }

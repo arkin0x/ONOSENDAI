@@ -32,7 +32,7 @@ import { Vector3 } from 'three'
 import { GRID_RADIUS, originShift, placeCentre, renderDirection, type Position, type ViewAxes } from '../lib/space'
 import type { Framing } from '../lib/tv/director'
 import { drawnAvatars } from '../lib/targets'
-import { tapeTurn, tvBlocksNear, type TapeFacing } from '../lib/tv/tapeFacing'
+import { tapeTurn, tapeUp, tvBlocksNear, type TapeFacing } from '../lib/tv/tapeFacing'
 import { useAvatarFace } from '../store/avatarFace'
 import { committedAnchor, committedScale } from '../lib/renderFrame'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
@@ -40,6 +40,7 @@ import { broadcastScale } from '../lib/tv/broadcast'
 import { framingProgress, shotElapsed, shownAvatars, useTv } from '../store/useTv'
 import { useProfile } from '../hooks/useProfile'
 import { OtherAvatar } from './OtherAvatar'
+import { restedFrom } from './useRestDrop'
 import { tvName } from '../lib/tv/text'
 import { AVATAR_RED } from './tvPainter'
 import { TvBoxes } from './TvBoxes'
@@ -94,11 +95,12 @@ function TapeAvatar({ pubkey, centre, position, at, from, born, place, subject, 
   const face = useAvatarFace(pubkey)
   const view = useCyberspace((s) => s.view)
   const keep = useRef<TapeFacing>({ level: null })
-  const turn = useMemo(() => {
+  // Its feet on that face too, as every avatar stands on what is under it (OtherAvatar `up`).
+  const { turn, up } = useMemo(() => {
     const s = useCyberspace.getState()
     const move: [Position, Position] | null = from ? [from, position] : null
     const near = blocks && move ? { to: tvBlocksNear(tvTerrainVoxels, move[1], plane), from: tvBlocksNear(tvTerrainVoxels, move[0], plane) } : null
-    return tapeTurn(keep.current, s.view, s.axes(), move, face, near)
+    return { turn: tapeTurn(keep.current, s.view, s.axes(), move, face, near), up: tapeUp(move, near) }
   }, [from, position, face, view, blocks, plane])
   // As large as the stream's text asked, for its share of the frame (lib/tv/broadcast); as it is on the site.
   const frameW = useThree((st) => st.size.width)
@@ -110,7 +112,7 @@ function TapeAvatar({ pubkey, centre, position, at, from, born, place, subject, 
   // label above the avatar is a little too small"): the tube's bend and a
   // phone's labelShrink both take some off.
   // A walk's moves, now every 10 s while it keeps moving, glide over the screen time between them (MAX_STEP_S at most), not in a dash.
-  return <OtherAvatar pubkey={pubkey} color={AVATAR_RED} center={centre} position={position} movedAt={at ?? null} glideCapMs={MAX_STEP_S * 1000} place={place} turn={turn} label={text} labelOpacity={subject ? 0.9 : 0.5} tappable={false} keepShape size={() => grownAt(born, performance.now())} labelPx={labelPx} scaleExp={scaleExp} rise={ground ? glide : undefined} />
+  return <OtherAvatar pubkey={pubkey} color={AVATAR_RED} center={centre} position={position} movedAt={at ?? null} glideCapMs={MAX_STEP_S * 1000} place={place} turn={turn} label={text} labelOpacity={subject ? 0.9 : 0.5} tappable={false} keepShape size={() => grownAt(born, performance.now())} labelPx={labelPx} scaleExp={scaleExp} rise={ground ? glide : undefined} up={up} />
 }
 
 /** The avatars' name labels on TV, CSS px before labelShrink. */
@@ -312,7 +314,8 @@ function TvCamera({ axes }: { axes: ViewAxes }): null {
       scaleExp: drawnExp,
       cutAt: tv.cutAt,
       live: s.cursorOffset(),
-      subject: subject ? subject.getWorldPosition(subjectAt) : null,
+      // Its gibson's centre, as the camera always framed it: not where it is stood on the floor (useRestDrop.ts restedFrom).
+      subject: subject ? restedFrom(subject, subjectAt) : null,
     }, axes, 1 - Math.exp(-dt / TV_FOLLOW_TAU), at)
     // Held: the last frame's camera again, undoing whatever the Rig did
     // with this one.

@@ -15,7 +15,7 @@
 import type { Quaternion } from 'three'
 import { crossesUp, facingTurn, standingTurn, type FaceMode } from '../facing'
 import { mossFaceOfMove, type BlockNear } from '../materials/mossWalls'
-import type { Position, ViewAxes } from '../space'
+import type { AxisDirection, Position, ViewAxes } from '../space'
 import { cellAt, newVoxelFrame, setVoxelFrame, type TvVoxels } from './terrainCamera'
 
 /** What one avatar's facing keeps between its moves: UPRIGHT's last move across the view's up. */
@@ -35,13 +35,23 @@ export interface MoveBlocks {
  */
 export function tapeTurn(keep: TapeFacing, view: Quaternion, axes: ViewAxes, move: [Position, Position] | null, face: FaceMode, blocks: MoveBlocks | null): Quaternion {
   // A Mossweave face has it: standing on it, whatever it wears.
-  const up = move && blocks ? mossFaceOfMove(blocks.to, blocks.from) : null
+  const up = tapeUp(move, blocks)
   if (up && move) return standingTurn(view, up, move)
   if (face !== 'upright') return facingTurn(axes, move, face)
   if (move && crossesUp(move[0], move[1], axes)) keep.level = move
   // A kept move counts only while it still goes across the view's up: a compass turn can make it a climb.
   const kept = keep.level && crossesUp(keep.level[0], keep.level[1], axes) ? keep.level : null
   return facingTurn(axes, kept ?? move, face)
+}
+
+/**
+ * The up an avatar stands with after `move` (cyberspace, by the way the face looks), where it is not cyberspace +Y: the
+ * Mossweave wall or ceiling the move ends on, read off `blocks` round its two ends; null on the ground, off Mossweave,
+ * before any move or where TV has no blocks. Its feet stand on that face (scene/OtherAvatar.tsx `up`) as its turn
+ * stands it there (tapeTurn).
+ */
+export function tapeUp(move: [Position, Position] | null, blocks: MoveBlocks | null): AxisDirection | null {
+  return move && blocks ? mossFaceOfMove(blocks.to, blocks.from) : null
 }
 
 /** Cyberspace's own axes, so a voxel frame reads cells along cyberspace x, y, z. */

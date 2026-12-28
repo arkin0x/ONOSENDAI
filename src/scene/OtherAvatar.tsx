@@ -50,10 +50,10 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import type { Group, Quaternion, Vector3 } from 'three'
 import { AVATAR_LERP_MS, AvatarLerp, glideMsFor, stepOf, walkStepsBetween, type Vec3 } from '../lib/avatarLerp'
-import { renderDirection, type Position } from '../lib/space'
+import { renderDirection, type AxisDirection, type Position } from '../lib/space'
 import { useCyberspace } from '../store/useCyberspace'
 import { REST_FLOOR } from '../store/walkWalls'
-import { easeRest, restShift, useRestDrop } from './useRestDrop'
+import { AvatarRest, REST_KEY, restShift, useRestDrop } from './useRestDrop'
 import { drawnAvatars } from '../lib/targets'
 import { NO_MOVES, keepSeen, seeMove, seenOf, seenTurn, type SeenMoves } from '../lib/facing'
 import { TurnEase } from '../lib/turnEase'
@@ -118,6 +118,11 @@ interface Props {
    * it each frame. Left out everywhere else.
    */
   rise?: { apply: (p: Vector3) => void }
+  /**
+   * Their up, when the caller knows it is not cyberspace +Y: Cyberspace TV, for a walker on a Mossweave wall or
+   * ceiling (lib/tv/tapeFacing.ts tapeUp), whose feet stand on the face. Left out, or null: cyberspace +Y.
+   */
+  up?: AxisDirection | null
   /** How much of them is drawn, 0 to 1: a proven break's move fades them out and in (scene/verdictFade.ts). */
   fade?: number
   /**
@@ -131,7 +136,25 @@ interface Props {
 /** A worn shape's name is measured from its origin, its feet (lib/avatarNameLabel.ts). */
 const ORIGIN: [number, number, number] = [0, 0, 0]
 
-export function OtherAvatar({ pubkey, color, center, position, movedAt = null, movedKind = null, glideCapMs, place, turn, spawned = false, label, labelOpacity, tappable = true, size, keepShape = false, labelPx = 11, scaleExp, rise, fade = 1, registerAs }: Props): JSX.Element {
+const PLUS_Y: AxisDirection = { axis: 'y', dir: 1 }
+/** An avatar's up (cyberspace +Y unless `up` says otherwise) in render space, by the view's axes. */
+function upIn(axes: Parameters<typeof renderDirection>[0], up: AxisDirection | null): [number, number, number] {
+  const u = up ?? PLUS_Y
+  const r = renderDirection(axes, u.axis)
+  r[0] *= u.dir; r[1] *= u.dir; r[2] *= u.dir
+  return r
+}
+
+/**
+ * The marker's name over the marker's cell, where it stood before the rest moved the group by `k` along `up`
+ * (render): as it always was on the ground, and off a wall the same way.
+ */
+function markerNameAt(k: number, up: readonly [number, number, number] | null): [number, number, number] {
+  if (!up) return [0, NAME_OVER_MARKER - k, 0]
+  return [-up[0] * k, NAME_OVER_MARKER - up[1] * k, -up[2] * k]
+}
+
+export function OtherAvatar({ pubkey, color, center, position, movedAt = null, movedKind = null, glideCapMs, place, turn, spawned = false, label, labelOpacity, tappable = true, size, keepShape = false, labelPx = 11, scaleExp, rise, up = null, fade = 1, registerAs }: Props): JSX.Element {
   const drawn = useRef<Group>(null)
   const placed = useRef<Group>(null)
   const lerp = useRef(new AvatarLerp())
@@ -151,10 +174,9 @@ export function OtherAvatar({ pubkey, color, center, position, movedAt = null, m
   const aimed = useRef<{ seen: SeenMoves; turn: Quaternion | undefined; face: string; view: Quaternion } | null>(null)
   // Whether the shape still has to be written: while a turn is under way, and once more as it lands.
   const unsettled = useRef(true)
-  /** The drop a move left with, and how far its glide had to go (render cells): apply blends the drop along it. */
-  const dropFrom = useRef<number | null>(null)
-  const glideLen = useRef(0)
-  const dropNow = useRef<number | null>(null)
+  /** Where it stands on the surface under it, eased and blended along each glide (useRestDrop.ts AvatarRest). */
+  const rest = useRef<AvatarRest | null>(null)
+  if (rest.current === null) rest.current = new AvatarRest()
   // Its key among what may block the build cursor, only while the Builder is
   // on; unique to this one drawing, since two lists may draw the same pubkey.
   const id = useId()
@@ -189,17 +211,19 @@ export function OtherAvatar({ pubkey, color, center, position, movedAt = null, m
     lastStep.current = stepOf(dx, dy, dz)
     const now = performance.now()
     lerp.current.move([was[0] - center[0], was[1] - center[1], was[2] - center[2]], now, now, glideCapMs !== undefined ? Math.min(glide, Math.max(AVATAR_LERP_MS, glideCapMs)) : glide)
-    // The height it leaves with, blended onto the new one as the glide goes (apply).
-    dropFrom.current = dropNow.current
-    glideLen.current = Math.hypot(was[0] - center[0], was[1] - center[1], was[2] - center[2])
+    // The height and the up it leaves with, blended onto the new ones as the glide goes (apply).
+    rest.current!.moved(Math.hypot(was[0] - center[0], was[1] - center[1], was[2] - center[2]))
     // place and center are read at the moment of the move on purpose, as
     // Travel reads its frame: a zoom mid-glide must not restart it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [moveKey])
   // Their origin stands on the surface under their gibson, else on its
   // floor, as yours does, the icosahedron lifted onto it (useRestDrop,
-  // useAvatarLift; arkinox, 2026-11-17). Not on Cyberspace TV (`scaleExp`
-  // given), whose frame and zoom are its own: drawn there as before.
+  // useAvatarLift; arkinox, 2026-11-17). On Cyberspace TV too (`scaleExp`
+  // given; owner, 2026-12-28, TV parity: they floated half a block over the
+  // floor), on its gibson's floor: TV draws no placed shards to stand on,
+  // and a block fills its cell, so the floor is where its top is. A walker
+  // on a Mossweave wall or ceiling stands on the face (`up`).
   const tv = scaleExp !== undefined
   const plane = useCyberspace((st) => st.plane)
   const zoom = useCyberspace((st) => st.scaleExp)
@@ -211,7 +235,6 @@ export function OtherAvatar({ pubkey, color, center, position, movedAt = null, m
   // always was. The same object while the shard and its scale hold.
   const namePoints = avatarNamePoints(drawnAs.shard, drawnAs.draw)
   const nameClear = useMemo<LabelClear | undefined>(() => (namePoints ? { object: drawn, points: namePoints } : undefined), [namePoints])
-  const dropAt = useRef<number | null>(null)
   // PATH or UPRIGHT, from the shape they wear (DECK-0003 §1.18).
   const face = useAvatarFace(pubkey)
   const apply = (): void => {
@@ -221,24 +244,10 @@ export function OtherAvatar({ pubkey, color, center, position, movedAt = null, m
     turnShape(now)
     const o = lerp.current.offset(now, out.current)
     g.position.set(center[0] + o[0], center[1] + o[1], center[2] + o[2])
-    if (!tv) {
-      // A move under way goes from the height it left with to the new one as
-      // it glides, so a walker on a slope keeps its feet on it; at rest it settles.
-      const left = Math.hypot(o[0], o[1], o[2])
-      if (dropNow.current === null) dropNow.current = dropTo.current
-      else if (left > 1e-3 && dropFrom.current !== null && glideLen.current > 1e-9) {
-        const t = Math.min(1, Math.max(0, 1 - left / glideLen.current))
-        dropNow.current = dropFrom.current + (dropTo.current - dropFrom.current) * t
-      } else dropNow.current = easeRest(dropNow.current, dropTo.current, dropAt.current === null ? 0 : (now - dropAt.current) / 1000)
-      dropAt.current = now
-      const up = renderDirection(useCyberspace.getState().axes(), 'y')
-      const k = restShift(lift, dropNow.current, zoom)
-      g.position.x += up[0] * k
-      g.position.y += up[1] * k
-      g.position.z += up[2] * k
-    }
-    // A TV TERRAIN walker keeps its feet on the blocks it crosses (lib/tv/terrainGlide.ts).
+    // A TV TERRAIN walker's glide goes over the blocks it crosses, from footing to footing (lib/tv/terrainGlide.ts):
+    // first, as that puts it at a footing's centre, then stood on its floor as every avatar is.
     if (rise) rise.apply(g.position)
+    rest.current!.shift(g.position, Math.hypot(o[0], o[1], o[2]), now, dropTo.current, lift, zoom, upIn(useCyberspace.getState().axes(), up))
     if (size && drawn.current) drawn.current.scale.setScalar(Math.max(1e-4, size()))
   }
   // On every commit as well as every frame, so the group is never left at
@@ -250,6 +259,8 @@ export function OtherAvatar({ pubkey, color, center, position, movedAt = null, m
     const g = drawn.current
     if (!g) return
     drawnAvatars[key] = g
+    // How far it was stood off its gibson's centre, for those that follow the centre (useRestDrop.ts restedFrom).
+    g.userData[REST_KEY] = rest.current!.last
     return () => { if (drawnAvatars[key] === g) delete drawnAvatars[key] }
   }, [key])
   // The heading to face, worked out again only when what it comes from
@@ -284,7 +295,7 @@ export function OtherAvatar({ pubkey, color, center, position, movedAt = null, m
       </group>
       {tappable && fade > 0 && <TapTarget measure={drawn} occluder={occluder} onTap={() => usePersonCard.getState().open(pubkey)} />}
       {/* Keyed by which rule places it: WorldLabel lifts its text itself under `clear` and leaves it lifted when `clear` goes. */}
-      <WorldLabel key={nameClear ? 'shape' : 'marker'} text={label} color={color} at={nameClear ? ORIGIN : [0, tv ? NAME_OVER_MARKER : NAME_OVER_MARKER - restShift(lift, REST_FLOOR, zoom), 0]} clear={nameClear} align="center" px={labelPx} opacity={(labelOpacity ?? 1) * fade} />
+      <WorldLabel key={nameClear ? 'shape' : 'marker'} text={label} color={color} at={nameClear ? ORIGIN : markerNameAt(restShift(lift, REST_FLOOR, zoom), up ? upIn(useCyberspace.getState().axes(), up) : null)} clear={nameClear} align="center" px={labelPx} opacity={(labelOpacity ?? 1) * fade} />
     </group>
   )
 }

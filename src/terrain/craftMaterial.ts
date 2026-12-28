@@ -23,7 +23,6 @@ import { STENCIL_MARK } from '../scene/shardFaces'
 import { BRIGHT_MAX, LIGHT_SIDE } from '../lib/terrain/light'
 import { HELD_SIDE } from '../lib/terrain/heldLight'
 import { DROP_GROUP } from '../lib/terrain/mesh'
-import { DITHER_GLSL } from '../game/occlusion'
 import { DISTANCE_FLOOR, FALL_SHARE, NEAR_SHARE } from '../scene/headlamp'
 import { BYTES, EMIT_SCALE, FLOATS, LAMP_REACH, LAMP_SCALE, SIGNED, type CraftFacets } from '../lib/materials/craft/kit'
 import { CUBE_CUT, CUBE_DUSK, CUBE_SIDE } from '../lib/materials/craft/forms'
@@ -32,6 +31,7 @@ import { bakeSky, releaseSky } from '../lib/ships/skiff/sky'
 import { skiffQuality, skiffStruggles } from '../lib/ships/skiff/quality'
 import { touchFirst } from '../lib/frameGate'
 import { SOUND } from '../lib/ships/skiff/sound'
+import { TV_CUT_DISCARD_GLSL, TV_CUT_UNIFORMS_GLSL } from './tvCutGlsl'
 
 /** The least a piece shows of its mirror where no light reaches: dimmed, never black, as the Genesis shard's gold is. */
 export const CRAFT_DARK_FLOOR = 0.22
@@ -109,8 +109,7 @@ uniform vec3 bg; uniform float fogNear; uniform float fogFar; uniform float unit
 varying float vDist; varying float vEdge;
 #ifdef TV_CUTAWAY
 varying vec3 vCutWorld;
-uniform vec3 uCutEye; uniform vec3 uCutTarget; uniform float uCutRadius; uniform float uCutSoft; uniform float uCutKeep; uniform vec3 uCutParams;
-${DITHER_GLSL}
+${TV_CUT_UNIFORMS_GLSL}
 #endif
 #endif
 float hash1(float n) { return fract(sin(n * 127.1) * 43758.5453); }
@@ -150,17 +149,7 @@ vec3 seen(vec3 d) { return dirOf(uTurn * d); }
 #ifdef FIELD
 void cutaway() {
 #ifdef TV_CUTAWAY
-  if (uCutParams.z > 0.0) {
-    vec3 cutAb = uCutTarget - uCutEye;
-    float cutLen = max(length(cutAb), 1e-6);
-    vec3 cutP = vCutWorld - uCutEye;
-    float cutS = dot(cutP, cutAb) / cutLen;
-    float cutC = clamp(cutS, 0.0, cutLen) / cutLen;
-    float cutD = length(cutP - cutAb * cutC);
-    float cutR = max(uCutRadius * cutC, 1e-3);
-    float cut = uCutParams.z * (1.0 - uCutKeep) * (1.0 - smoothstep(cutR * uCutSoft, cutR, cutD)) * (1.0 - smoothstep(uCutParams.x - 0.2, uCutParams.x, cutS)) * step(uCutParams.y, vCutWorld.y);
-    if (cut > 0.0 && gfBayer4(gl_FragCoord.xy) + 0.03125 < cut) discard;
-  }
+${TV_CUT_DISCARD_GLSL}
 #endif
 }
 /** The light that reaches the piece here: the chunk's, a glowing block in hand's, the lamp at your eye and its fall with distance (terrainMaterial.ts). */

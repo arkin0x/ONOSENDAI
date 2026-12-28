@@ -21,6 +21,7 @@ import { DynamicDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, Bu
 import { reducedMotionNow } from '../lib/reducedMotion'
 import { BRIGHT_MAX, LIGHT_SIDE } from '../lib/terrain/light'
 import { VINE_FLOATS, VINE_PITCH, VINE_THICK } from '../lib/materials/craft/vines'
+import { TV_CUT_DISCARD_GLSL, TV_CUT_UNIFORMS_GLSL } from './tvCutGlsl'
 
 /** Segments along a vine's ribbon: enough that its tightest loop is a curve, never corners. */
 const SEG = 44
@@ -48,6 +49,9 @@ attribute vec2 aS;
 attribute vec4 iBase; attribute vec3 iN; attribute vec3 iD; attribute vec4 iShape; attribute vec4 iRand;
 uniform vec4 uVine; uniform vec2 uFade; uniform vec3 uThin;
 varying float vS; varying float vAcross; varying float vAlpha; varying float vDist; varying float vTint;
+#ifdef TV_CUTAWAY
+varying vec3 vCutWorld;
+#endif
 vec3 curve(float s) {
   float Hs = iShape.x, R = iShape.y, L = iShape.z, s0 = iShape.w;
   float u = min(s / s0, 1.0), v = max((s - s0) / (1.0 - s0), 0.0);
@@ -91,7 +95,11 @@ void main() {
     float nearEye = clamp(1.0 - away / eyeReach, 0.0, 1.0);
     vLight = mix(vec3(0.22), vec3(1.0), min(max(lv * lv * ${BRIGHT_MAX.toFixed(2)}, vec3(eyeLight * nearEye * nearEye)), vec3(1.2)));
   }
-  vec4 p0 = modelViewMatrix * vec4(curve(s), 1.0);
+  vec3 c0 = curve(s);
+  vec4 p0 = modelViewMatrix * vec4(c0, 1.0);
+#ifdef TV_CUTAWAY
+  vCutWorld = (modelMatrix * vec4(c0, 1.0)).xyz;
+#endif
   vec4 p1 = modelViewMatrix * vec4(curve(s + 0.012), 1.0);
   vec3 tn = p1.xyz - p0.xyz;
   vec3 side = cross(tn, p0.xyz);
@@ -110,7 +118,15 @@ void main() {
 const FRAG = /* glsl */ `
 uniform vec3 bg; uniform float fogNear; uniform float fogFar; uniform float unit; uniform vec4 uVine;
 varying float vS; varying float vAcross; varying float vAlpha; varying float vDist; varying float vTint; varying vec3 vLight;
+#ifdef TV_CUTAWAY
+// Cyberspace TV's ant-farm cutaway, as the blocks they grow on wear it: a vine on a block cut away is cut with it.
+varying vec3 vCutWorld;
+${TV_CUT_UNIFORMS_GLSL}
+#endif
 void main() {
+#ifdef TV_CUTAWAY
+${TV_CUT_DISCARD_GLSL}
+#endif
   // A round stem from a flat ribbon: lit down its middle, dark and soft at its two edges.
   float a = abs(vAcross), round = sqrt(max(1.0 - a * a, 0.0));
   float edge = 1.0 - smoothstep(1.0 - max(fwidth(vAcross) * 1.5, 0.05), 1.0, a);
@@ -131,13 +147,21 @@ void main() {
 `
 
 const made = new WeakMap<object, ShaderMaterial>()
-/** The one material every chunk's vines wear, reading the field's own fog (terrainMaterial.ts uniforms). */
+/** The names of Cyberspace TV's cutaway uniforms (scene/tvTerrainCamera.ts tvCutaway), which its blocks' uniforms carry. */
+const CUT = ['uCutEye', 'uCutTarget', 'uCutParams', 'uCutRadius', 'uCutSoft', 'uCutKeep'] as const
+
+/**
+ * The one material every chunk's vines wear, reading the field's own fog (terrainMaterial.ts uniforms). On Cyberspace
+ * TV's blocks (scene/TvTerrain.tsx), whose uniforms carry its ant-farm cutaway, the vines wear the cutaway too.
+ */
 function vineMaterial(shared: Record<string, IUniform>): ShaderMaterial {
   let m = made.get(shared.bg)
   if (!m) {
+    const cut = CUT.every((k) => k in shared)
     m = new ShaderMaterial({
       vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, blending: NormalBlending,
-      uniforms: { light: { value: null }, shading: shared.shading, eyeLight: shared.eyeLight, eyeReach: shared.eyeReach, bg: shared.bg, fogNear: shared.fogNear, fogFar: shared.fogFar, unit: shared.unit, uVine, uFade: { value: VINE_FADE.slice() }, uThin: { value: VINE_THIN.slice() } },
+      ...(cut ? { defines: { TV_CUTAWAY: '' } } : {}),
+      uniforms: { light: { value: null }, shading: shared.shading, eyeLight: shared.eyeLight, eyeReach: shared.eyeReach, bg: shared.bg, fogNear: shared.fogNear, fogFar: shared.fogFar, unit: shared.unit, uVine, uFade: { value: VINE_FADE.slice() }, uThin: { value: VINE_THIN.slice() }, ...(cut ? Object.fromEntries(CUT.map((k) => [k, shared[k]])) : {}) },
     })
     made.set(shared.bg, m)
   }
@@ -163,7 +187,7 @@ export interface ChunkVines {
   dispose: () => void
 }
 const FACE = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] as const
-/** How far the eye may move before the next cut (TerrainLayer cuts when it changes a cell of two blocks), allowed for in every test. */
+/** How far the eye may move before the next cut (TerrainLayer and TvTerrain cut when it changes a cell of two blocks), allowed for in every test. */
 const SLACK = 3
 const smooth = (a: number, b: number, x: number): number => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
 
@@ -216,4 +240,23 @@ export function chunkVines(vines: Float32Array, shared: Record<string, IUniform>
     if (worn?.uniforms?.light) own.uniforms.light.value = worn.uniforms.light.value
   }
   return { mesh, cut, dispose: () => { g.dispose(); own.dispose() } }
+}
+
+/**
+ * A chunk's vines (`vines`, its crafted pieces' `craft.vines`) riding on one of its crafted meshes `on`, shown, hidden
+ * and let go with it: let go when its geometry is, `gone` told then. Cut for the eye `eye` (in the chunk's own blocks,
+ * null when not known). Never at the cost of the chunk: null when there are none, or they cannot be made. The live
+ * field's (scene/TerrainLayer.tsx) and Cyberspace TV's (scene/TvTerrain.tsx) alike.
+ */
+export function vinesOn(on: Mesh, vines: Float32Array | undefined, shared: Record<string, IUniform>, eye: readonly [number, number, number] | null, gone?: (v: ChunkVines) => void): ChunkVines | null {
+  if (!vines) return null
+  try {
+    const v = chunkVines(vines, shared)
+    v.cut(eye)
+    on.add(v.mesh)
+    on.geometry.addEventListener('dispose', () => { v.dispose(); gone?.(v) })
+    return v
+  } catch {
+    return null
+  }
 }

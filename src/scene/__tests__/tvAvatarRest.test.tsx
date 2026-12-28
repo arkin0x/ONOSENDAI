@@ -1,0 +1,165 @@
+/**
+ * tvAvatarRest.test.tsx: on Cyberspace TV an avatar stands on the surface under it as it does in the live game (owner,
+ * 2026-12-28, TV parity: TV drew every avatar half a block over the floor).
+ *
+ * - On TV (OtherAvatar given `scaleExp`) its origin stands on its gibson's floor and the icosahedron is lifted onto it,
+ *   exactly where the live game draws the same avatar.
+ * - A TERRAIN walker's glide (`rise`) puts it at a footing's centre; it then stands on that footing's floor.
+ * - On a Mossweave wall (`up`, lib/tv/tapeFacing.ts tapeUp) its feet are on the wall, not on the floor.
+ * - Stepping from the floor onto a wall it swings onto the wall along the glide, and settles there (AvatarRest).
+ * - TV's camera and trail still follow its gibson's centre (restedFrom), so their framing is as it was.
+ *
+ * Real OtherAvatar in a real R3F root (test/r3fRoot.ts), the shape and the label stubbed, as avatarInOwnCell does.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+if (typeof localStorage === 'undefined') {
+  const mem = new Map<string, string>()
+  ;(globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, String(v)) },
+    removeItem: (k: string) => { mem.delete(k) },
+    clear: () => { mem.clear() },
+  }
+}
+
+vi.mock('../AvatarShape', async () => {
+  const { createElement } = await import('react')
+  return { AvatarShape: () => createElement('group', { name: 'avatar-shape' }) }
+})
+vi.mock('../TapTarget', async (real) => ({ ...(await real<object>()), TapTarget: () => null }))
+vi.mock('../WorldLabel', () => ({ WorldLabel: () => null }))
+vi.mock('../../store/useAvatars', async (real) => ({ ...(await real<object>()), useAvatarShard: () => null }))
+
+import { createElement } from 'react'
+import { Vector3 } from 'three'
+import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
+import { OtherAvatar } from '../OtherAvatar'
+import { alignedOrigin, useCyberspace } from '../../store/useCyberspace'
+import { commitAnchor, commitScale } from '../../lib/renderFrame'
+import { placeCentre, renderDirection, type AxisDirection, type Position } from '../../lib/space'
+import { MARKER_LIFT } from '../avatarMarker'
+import { spectatorScale } from '../../lib/avatar'
+import { REST_FLOOR } from '../../store/walkWalls'
+import { AvatarRest, restedFrom } from '../useRestDrop'
+import { drawnAvatars } from '../../lib/targets'
+
+const BASE = 1n << 70n
+const ANCHOR: Position = { x: BASE, y: BASE, z: BASE }
+const THEM: Position = { x: BASE + 3n, y: BASE, z: BASE + 2n }
+const PK = 'e'.repeat(64)
+/** The icosahedron's lift onto its lowest vertex at a gibson a cell (avatarLift.ts liftOf). */
+const LIFT = MARKER_LIFT * spectatorScale(0)
+
+let r: R3fRoot
+let before: ReturnType<typeof useCyberspace.getState>
+
+beforeEach(async () => {
+  before = useCyberspace.getState()
+  useCyberspace.setState({ anchor: ANCHOR, position: ANCHOR, cursor: ANCHOR, plane: 0, anchorPlane: 0, scaleExp: 0, walking: false, spectate: null, focus: null })
+  commitAnchor(ANCHOR)
+  commitScale(0)
+  r = await r3fRoot()
+})
+
+afterEach(async () => {
+  await r?.unmount()
+  useCyberspace.setState({ anchor: before.anchor, position: before.position, cursor: before.cursor, focus: before.focus, scaleExp: before.scaleExp, plane: before.plane, anchorPlane: before.anchorPlane, walking: false })
+})
+
+const place = (q: Position): [number, number, number] => placeCentre(q, alignedOrigin(ANCHOR, 0), 0, useCyberspace.getState().axes())
+
+async function drawnAt(): Promise<Vector3> {
+  for (let i = 0; i < 30; i++) await r.frame()
+  const shape = r.state().scene.getObjectByName('avatar-shape')
+  expect(shape).toBeDefined()
+  return shape!.getWorldPosition(new Vector3())
+}
+
+/** Render direction of `up` in the store's view. */
+const upOf = (up: AxisDirection): Vector3 => new Vector3(...renderDirection(useCyberspace.getState().axes(), up.axis)).multiplyScalar(up.dir)
+
+function avatar(tv: boolean, extra: Record<string, unknown> = {}) {
+  const centre = place(THEM)
+  return createElement(OtherAvatar, { pubkey: PK, color: '#f00', center: centre, position: THEM, place, label: 'them', labelOpacity: 1, ...(tv ? { scaleExp: 0, keepShape: true, tappable: false } : {}), ...extra })
+}
+
+describe('an avatar on Cyberspace TV stands on the floor, as in the game', () => {
+  it('on TV: its origin on its gibson\'s floor, the icosahedron lifted onto it, not at the cell\'s centre', async () => {
+    await r.render(avatar(true))
+    const p = await drawnAt()
+    const c = new Vector3(...place(THEM))
+    const up = upOf({ axis: 'y', dir: 1 })
+    const want = c.clone().addScaledVector(up, LIFT - REST_FLOOR)
+    expect(p.distanceTo(want)).toBeLessThan(1e-6)
+    // What TV drew before: the cell's centre, half a block up less the lift.
+    expect(p.distanceTo(c)).toBeGreaterThan(0.1)
+  })
+
+  it('where the live game draws the same avatar', async () => {
+    await r.render(avatar(false))
+    const live = await drawnAt()
+    await r.render(null)
+    await r.render(avatar(true))
+    const tv = await drawnAt()
+    expect(tv.distanceTo(live)).toBeLessThan(1e-6)
+  })
+
+  it('a TERRAIN walker\'s glide puts it at a footing\'s centre, and it stands on that footing\'s floor', async () => {
+    // A stand-in for lib/tv/terrainGlide.ts GroundGlide: the footing it walks onto is centred 2 cells up.
+    const footing = place(THEM)[1] + 2
+    await r.render(avatar(true, { rise: { apply: (q: Vector3) => { q.y = footing } } }))
+    const p = await drawnAt()
+    expect(p.y).toBeCloseTo(footing + LIFT - REST_FLOOR, 6)
+  })
+
+  it('leaves TV\'s camera and trail following its gibson\'s centre', async () => {
+    await r.render(avatar(true, { up: { axis: 'x', dir: 1 } }))
+    await drawnAt()
+    const g = drawnAvatars[PK]
+    expect(g).toBeDefined()
+    expect(restedFrom(g, new Vector3()).distanceTo(new Vector3(...place(THEM)))).toBeLessThan(1e-6)
+  })
+
+  it('on a Mossweave wall its feet are on the wall', async () => {
+    const wall: AxisDirection = { axis: 'x', dir: -1 }
+    await r.render(avatar(true, { up: wall }))
+    const p = await drawnAt()
+    const want = new Vector3(...place(THEM)).addScaledVector(upOf(wall), LIFT - REST_FLOOR)
+    expect(p.distanceTo(want)).toBeLessThan(1e-6)
+  })
+})
+
+describe('AvatarRest, how an avatar settles on a new surface', () => {
+  const at = (rest: AvatarRest, left: number, now: number, up: [number, number, number], lift = 0): Vector3 => {
+    const p = new Vector3()
+    rest.shift(p, left, now, REST_FLOOR, lift, 0, up)
+    return p
+  }
+  it('stands at once where it is first drawn', () => {
+    expect(at(new AvatarRest(), 0, 0, [0, 1, 0]).y).toBeCloseTo(-REST_FLOOR, 9)
+  })
+  it('swings from the floor onto a wall along the glide, and is on the wall when it lands', () => {
+    const rest = new AvatarRest()
+    at(rest, 0, 0, [0, 1, 0])
+    rest.moved(4)
+    const mid = at(rest, 2, 100, [1, 0, 0])
+    expect(mid.x).toBeCloseTo(-REST_FLOOR / 2, 9)
+    expect(mid.y).toBeCloseTo(-REST_FLOOR / 2, 9)
+    // Landed, then settled.
+    let end = at(rest, 0, 200, [1, 0, 0])
+    for (let t = 300; t < 3000; t += 16) end = at(rest, 0, t, [1, 0, 0])
+    expect(end.x).toBeCloseTo(-REST_FLOOR, 4)
+    expect(end.y).toBeCloseTo(0, 4)
+  })
+  it('keeps a walker on the ground exactly as before: the drop blended along the glide', () => {
+    const rest = new AvatarRest()
+    const p = new Vector3()
+    rest.shift(p, 0, 0, 0.2, 0, 0, [0, 1, 0])
+    expect(p.y).toBeCloseTo(-0.2, 9)
+    rest.moved(2)
+    p.set(0, 0, 0)
+    rest.shift(p, 1, 50, 0.5, 0, 0, [0, 1, 0])
+    expect(p.y).toBeCloseTo(-0.35, 9)
+  })
+})

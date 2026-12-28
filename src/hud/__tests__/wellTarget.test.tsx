@@ -256,7 +256,7 @@ describe('a placed well\'s target', () => {
 
   describe('while it stands, and no longer', () => {
     const mine = placed('c'.repeat(64), 'ef56'.padEnd(64, '0'), at)
-    const target = (): WellTarget => ({ kind: 'placed', id: placementKey(mine), event: mine.id, at, plane: 0 })
+    const target = (): Extract<WellTarget, { kind: 'placed' }> => ({ kind: 'placed', id: placementKey(mine), event: mine.id, at, plane: 0 })
     afterEach(() => { wellHold.known = null; useGravityWells.setState({ owners: [] }) })
     const standing = (wells: Well[]): void => { useGravityWells.setState({ owners: [{ owner: mine.owner, wells }] }); keepWellTarget() }
 

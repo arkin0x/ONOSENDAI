@@ -22075,6 +22075,13 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* The tools are first person's: they, the hint over them and the thing in hand step aside, their places kept. */
 .terrainview.is-behind :is(.terrain-tools, .terrain-hint, .terrain-smash-preview) { visibility: hidden; pointer-events: none; }
 .terrainview.is-behind .terrain-tools * { visibility: hidden !important; pointer-events: none !important; }
+/* A seat's WEAPON stays behind you (owner, 2026-12-28: "i cant use the weapons in 3rd person"): FIRE and LAUNCH aim
+   from the ship's nose there. Its kept places stay empty. */
+.terrainview.is-weapon-behind .terrain-tools--weapon { visibility: visible; pointer-events: auto; }
+.terrainview.is-weapon-behind .terrain-tools--weapon > .terrain-tools__slot--smash,
+.terrainview.is-weapon-behind .terrain-tools--weapon > .terrain-tools__slot--smash *,
+.terrainview.is-weapon-behind .terrain-tools--weapon .terrain-tools__reveal,
+.terrainview.is-weapon-behind .terrain-tools--weapon .terrain-tools__reveal * { visibility: visible !important; pointer-events: auto !important; }
 body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-held-vignette, .terrain-held-halo) { visibility: hidden !important; }
 /* Two columns between the star and STOP, held empty on MAIN and in VIEW alike for HOP HERE (TerrainDock.tsx DockBack;
    owner, 2026-12-03: "that 2-wide slot is reserved for HOP HERE"). */

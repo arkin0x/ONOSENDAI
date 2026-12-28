@@ -11,6 +11,7 @@
 
 import { Matrix4, Vector3 } from 'three'
 import { BRAWLER_EYE, BRAWLER_SCALE, launcherMatrix, type LauncherPlace } from './model'
+import { shipDrive } from '../drive'
 
 /** The right launcher's seven tube mouths, the middle first, in the ship's units (the model's own pivots). */
 const TUBES_SHIP: ReadonlyArray<readonly [number, number, number]> = [
@@ -28,18 +29,24 @@ export const brawlerSeat: { place: LauncherPlace | null; dip: number } = { place
 
 const m = new Matrix4(), v = new Vector3()
 
+/** Which of the seven tubes a launch takes: they take turns, the sides one after another (wraps). */
+export const tubeOf = (tube: number): number => { const n = TUBES_LOCAL.length; return (((Math.floor(Number.isFinite(tube) ? tube : 0)) % n) + n) % n }
+
 /**
  * The mouth a missile leaves from, in the world: from the eye `eye` (the drawn frame) looking along the frame's F, with
- * its right R and its up V. `side` 1 the right launcher, -1 the left; `tube` which of the seven (it wraps).
+ * its right R and its up V. `side` 1 the right launcher, -1 the left; `tube` which of the seven (it wraps). From the
+ * seat the launchers are where the seat draws them; seen from outside (shipDrive.outsideAim: VIEW behind you, the eye the
+ * pilot's and F the ship's nose) where the model has them, with no seat dip.
  */
 export function brawlerMuzzle(eye: readonly number[], f: { F: readonly number[]; R: readonly number[]; V: readonly number[] }, side: 1 | -1, tube: number, out: number[]): number[] {
-  const n = TUBES_LOCAL.length
-  const t = TUBES_LOCAL[(((Math.floor(Number.isFinite(tube) ? tube : 0)) % n) + n) % n]
-  launcherMatrix(brawlerSeat.place, side, m)
+  const t = TUBES_LOCAL[tubeOf(tube)]
+  const outside = shipDrive.outsideAim
+  launcherMatrix(outside ? null : brawlerSeat.place, side, m)
   v.set(t[0], t[1], t[2]).applyMatrix4(m)
   // Into the eye's space as the cockpit draws it: from the eye, looking down by the seat's dip.
   v.x -= BRAWLER_EYE[0]; v.y -= BRAWLER_EYE[1]; v.z -= BRAWLER_EYE[2]
-  const c = Math.cos(brawlerSeat.dip), s = Math.sin(brawlerSeat.dip)
+  const dip = outside ? 0 : brawlerSeat.dip
+  const c = Math.cos(dip), s = Math.sin(dip)
   const y = v.y * c - v.z * s, z = v.y * s + v.z * c
   const k = BRAWLER_SCALE
   for (let a = 0; a < 3; a++) out[a] = eye[a] + k * (v.x * f.R[a] + y * f.V[a] - z * f.F[a])

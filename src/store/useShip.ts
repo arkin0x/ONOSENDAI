@@ -44,7 +44,7 @@ import { pullOut } from './wellPull'
 import { shipDrive, resetShipDrive } from '../lib/ships/drive'
 import { shipFlight, shipLook } from '../lib/ships/flight'
 import { EMPTY_CRAWL, EMPTY_DECEL } from '../lib/ships/fuel'
-import { askedSpeed, bandEase, bandLocks, springEase } from '../lib/ships/analogThrottle'
+import { askedSpeed, bandEase, bandLocks, springEase, axisFrame, newAxis } from '../lib/ships/analogThrottle'
 import type { ShipKind } from '../lib/ships/shipDef'
 import type { Position } from '../lib/space'
 import { walkFacing } from '../lib/walkEye'
@@ -85,8 +85,20 @@ export interface ShipState {
 export const useShip = create<ShipState>(() => ({ seated: null, step: 0, burn: false, reverse: false, empty: false, ease: 0 }))
 
 /** W held up the band (its press time, ms), and the lever let go (when, and from where), for an analog band. */
-const band = { heldAt: null as number | null, springAt: null as number | null, springFrom: 0 }
-const clearBand = (): void => { band.heldAt = null; band.springAt = null; band.springFrom = 0 }
+const band = { heldAt: null as number | null, springAt: null as number | null, springFrom: 0, letAt: null as number | null, letHeldAt: null as number | null }
+/**
+ * A key let go and pressed again within this many ms is still held: some keyboards and remote desktops send a held key's
+ * repeats as a let go and a press each (owner, 2026-12-28: "with the keyboard I can't get the throttle to stage 1").
+ */
+export const REPEAT_GAP_MS = 150
+/** A press held at least this long before such a let go is a hold, not a tap: a quick second tap is still a tap. */
+export const REPEAT_AFTER_MS = 200
+/** W on the keyboard: since when it is held (the first press of a hold), and when it was last let go. */
+const wKey = { since: null as number | null, upAt: null as number | null }
+/** The Brawler's sides and back thrust on the band's curve (lib/ships/analogThrottle.ts axisFrame). */
+const sides = newAxis(), back = newAxis()
+const clearAxes = (): void => { Object.assign(sides, newAxis()); Object.assign(back, newAxis()); shipDrive.analogSide = useShip.getState().seated?.analog ? 0 : null }
+const clearBand = (): void => { band.heldAt = null; band.springAt = null; band.springFrom = 0; band.letAt = null; band.letHeldAt = null }
 
 /** GRAVITY as it was when you sat down (or as switched since): given back on getting out. */
 let gravityWas = false
@@ -137,8 +149,11 @@ function apply(): void {
   const s = useShip.getState()
   const k = s.seated
   if (!k) return
-  shipDrive.cruise = s.reverse ? -k.thrust : s.burn ? k.burn : askedSpeed(k.steps, s.step, s.ease, !!k.analog)
+  shipDrive.cruise = k.analog ? analogCruise() : s.reverse ? -k.thrust : s.burn ? k.burn : askedSpeed(k.steps, s.step, s.ease, false)
   shipDrive.thrust = k.thrust
+  // The sides of a kind with an analog band: on the band's curve, to the band's top (bandFrame).
+  shipDrive.analogSide = k.analog ? sides.value : null
+  shipDrive.sideTop = k.analog ? k.steps[1] ?? 0 : k.thrust
   shipDrive.accel = k.accel
   shipDrive.decel = k.decel
   if (!shipFuel.empty) return
@@ -265,8 +280,16 @@ export function setEase(ease: number): void {
 export function throttleUp(now: number = performance.now()): void {
   const s = useShip.getState()
   const a = s.seated?.analog
-  if (!a || s.step > 0 || s.burn) { stepThrottle(1); return }
+  // Let go a moment ago from a hold: a repeat sent as a let go and a press, the same hold going on.
+  const pair = !!a && wKey.since !== null && wKey.upAt !== null && now - wKey.upAt >= 0 && now - wKey.upAt <= REPEAT_GAP_MS && wKey.upAt - wKey.since >= REPEAT_AFTER_MS
+  if (!pair) wKey.since = now
+  wKey.upAt = null
+  if (!a || s.step > 0 || s.burn) { if (!pair) stepThrottle(1); return }
   if (s.reverse) holdReverse(false)
+  if (pair && band.letAt !== null && band.letHeldAt !== null) {
+    band.heldAt = band.letHeldAt; band.springAt = null; band.letAt = null; band.letHeldAt = null
+    return
+  }
   band.heldAt = now; band.springAt = null
   setEase(Math.max(useShip.getState().ease, bandEase(0, a)))
 }
@@ -285,9 +308,22 @@ export function throttleDown(now: number = performance.now()): void {
 
 /** W (or up) let go: below the first step, the analog lever springs back to 0. */
 export function throttleUpLet(now: number = performance.now()): void {
+  wKey.upAt = now
   if (band.heldAt === null) return
+  const held = band.heldAt
   band.heldAt = null
   letBandGo(now)
+  band.letAt = now; band.letHeldAt = held
+}
+
+/**
+ * W's repeat while held (the keyboard's own): on a kind with an analog band, a hold that never began (its first press
+ * fell while the input was shut) begins now; one under way goes on. Nothing on a step.
+ */
+export function throttleHeld(now: number = performance.now()): void {
+  const s = useShip.getState()
+  if (!s.seated?.analog || s.step > 0 || s.burn || band.heldAt !== null) return
+  throttleUp(now)
 }
 
 /** The lever let go below the first step (a key or a thumb): it springs back to 0 from where it is. */
@@ -300,6 +336,7 @@ export function letBandGo(now: number = performance.now()): void {
 
 /** The analog band, a frame at `now`: W held eases up and locks the first step; a lever let go springs back. */
 export function bandFrame(now: number = performance.now()): void {
+  axesFrame(now)
   const s = useShip.getState()
   const a = s.seated?.analog
   if (!a || s.step > 0 || s.burn || s.reverse) { band.springAt = null; if (!a || s.step > 0) band.heldAt = null; return }
@@ -312,6 +349,29 @@ export function bandFrame(now: number = performance.now()): void {
     if (e <= 0) band.springAt = null
     setEase(e)
   }
+}
+
+/** Forward asked on a kind with an analog band: the step's, the afterburner's, or the band's lever less the back thrust. */
+function analogCruise(): number {
+  const s = useShip.getState()
+  const k = s.seated
+  if (!k) return 0
+  if (s.burn) return k.burn
+  if (s.step > 0) return k.steps[s.step] ?? 0
+  return (k.steps[1] ?? 0) * (Math.max(0, Math.min(1, s.ease)) - back.value)
+}
+
+/** The sides and the back thrust of a kind with an analog band, a frame: eased while held, sprung back once let go. */
+function axesFrame(now: number): void {
+  const s = useShip.getState()
+  const a = s.seated?.analog
+  if (!a) { if (shipDrive.analogSide !== null) clearAxes(); shipDrive.analogSide = null; return }
+  axisFrame(sides, Math.max(-1, Math.min(1, heldLevel(stickShipShare).strafe + push)), now, a)
+  axisFrame(back, s.reverse && s.step === 0 && !s.burn ? 1 : 0, now, a)
+  if (back.value < 0) back.value = 0
+  shipDrive.analogSide = sides.value
+  shipDrive.sideTop = s.seated!.steps[1] ?? 0
+  shipDrive.cruise = analogCruise()
 }
 
 /** The afterburner held or let go: let go, the throttle is the step it was on. */
@@ -351,6 +411,7 @@ export function allStop(): void {
   if (!s.seated) return
   pushSide(0)
   clearBand()
+  clearAxes()
   if (s.step !== 0 || s.burn || s.reverse || s.ease !== 0) { useShip.setState({ step: 0, burn: false, reverse: false, ease: 0 }); apply() }
 }
 
@@ -447,7 +508,7 @@ function writeFlight(dt: number): void {
   const toward = s.burn ? 1 : 0
   const ease = k.burnEase > 0 && dt > 0 ? dt / k.burnEase : 1
   f.burn = toward === 1 ? Math.min(1, f.burn + ease) : Math.max(0, f.burn - ease)
-  f.strafe = Math.max(-1, Math.min(1, heldLevel(stickShipShare).strafe + shipDrive.side))
+  f.strafe = k.analog ? sides.value : Math.max(-1, Math.min(1, heldLevel(stickShipShare).strafe + shipDrive.side))
   f.lift = heldNow().vert
   f.reverse = s.reverse
   f.fuel = shipFuel.gauge

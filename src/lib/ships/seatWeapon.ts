@@ -7,9 +7,23 @@
 /** What the seat's launchers show: a pod of yours docked, its missiles, its Salvage tier, how many left each side; and the gatling's rounds (null without FIRE). */
 export const seatPod = { docked: false, missiles: 0, salvage: 0, left: 0, right: 0, rounds: null as number | null }
 
-/** A missile left the `side` launcher: counted for its lamps, its rings and the display. */
-export function noteSeatLaunch(side: 1 | -1): void {
+/** The last launch from each launcher: which tube (0 to 6) and when (performance.now, ms), for its muzzle flash. */
+export const seatShot = { right: { tube: 0, at: -Infinity }, left: { tube: 0, at: -Infinity } }
+
+/** A missile left the `side` launcher (from its `tube`): counted for its lamps, its rings and the display, and flashed at its mouth. */
+export function noteSeatLaunch(side: 1 | -1, tube = 0, now: number = performance.now()): void {
   if (side > 0) seatPod.right++; else seatPod.left++
+  const shot = side > 0 ? seatShot.right : seatShot.left
+  shot.tube = tube; shot.at = now
+}
+
+/** How long a tube's muzzle flash lasts, ms. */
+export const MUZZLE_FLASH_MS = 110
+
+/** A launcher's muzzle flash at `now`: 0 to 1, bright as a missile leaves, gone in MUZZLE_FLASH_MS. */
+export function muzzleFlash(side: 1 | -1, now: number): number {
+  const a = now - (side > 0 ? seatShot.right : seatShot.left).at
+  return Number.isFinite(a) && a >= 0 && a < MUZZLE_FLASH_MS ? 1 - a / MUZZLE_FLASH_MS : 0
 }
 
 /** How long the gatling's barrels take to come up to speed, ms (owner, 2026-12-28: "a 2 second spin-up"). */
@@ -40,8 +54,8 @@ export function turnGun(now: number): void {
 /** How many tracers fly at once at most (scene/GatlingFx.tsx). */
 export const GUN_TRACERS = 32
 
-/** One round seen: from the muzzle `from` to where it went `to` (the TERRAIN field's frame, cells), when (ms), whether it struck a block. */
-export interface GunTracer { from: [number, number, number]; to: [number, number, number]; at: number; hit: boolean }
+/** One round seen: from the muzzle `from` to where it went `to` (the TERRAIN field's frame, cells), when (ms), whether it struck a block, and the face it struck (its outward normal, for the sparks and the ricochets). */
+export interface GunTracer { from: [number, number, number]; to: [number, number, number]; at: number; hit: boolean; normal: [number, number, number] }
 
 /**
  * What the gatling shows, written by store/seatGun.ts and read by the scene (scene/GatlingFx.tsx) and the seat's
@@ -49,16 +63,16 @@ export interface GunTracer { from: [number, number, number]; to: [number, number
  * (gibsons, null with none in range), whether that block resists (someone else's), when a round last struck (ms).
  */
 export const gunFx = {
-  tracers: Array.from({ length: GUN_TRACERS }, (): GunTracer => ({ from: [0, 0, 0], to: [0, 0, 0], at: -Infinity, hit: false })),
+  tracers: Array.from({ length: GUN_TRACERS }, (): GunTracer => ({ from: [0, 0, 0], to: [0, 0, 0], at: -Infinity, hit: false, normal: [0, 1, 0] })),
   next: 0,
   aim: { distance: null as number | null, resists: false, hitAt: -Infinity, firedAt: -Infinity },
 }
 
-/** A round fired at `now` (ms) from `from` to `to`; `hit` it struck a block there. */
-export function noteTracer(from: readonly number[], to: readonly number[], hit: boolean, now: number): void {
+/** A round fired at `now` (ms) from `from` to `to`; `hit` it struck a block there, on the face whose outward normal is `normal`. */
+export function noteTracer(from: readonly number[], to: readonly number[], hit: boolean, now: number, normal: readonly number[] = [0, 1, 0]): void {
   const t = gunFx.tracers[gunFx.next]
   gunFx.next = (gunFx.next + 1) % GUN_TRACERS
-  for (let a = 0; a < 3; a++) { t.from[a] = from[a]; t.to[a] = to[a] }
+  for (let a = 0; a < 3; a++) { t.from[a] = from[a]; t.to[a] = to[a]; t.normal[a] = Number.isFinite(normal[a]) ? normal[a] : 0 }
   t.at = now; t.hit = hit
   gunFx.aim.firedAt = now
   if (hit) gunFx.aim.hitAt = now

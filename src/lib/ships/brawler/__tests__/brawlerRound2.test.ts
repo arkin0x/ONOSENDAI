@@ -3,7 +3,7 @@
  * - its own throttle: an analog band from 0 up to the first step that springs back once let go; the steps 4, 8, 12 and
  *   16 hold; Shift is the afterburner at 24. W tapped is a short push up the band, never the first step; W held eases up
  *   and locks the first step after two seconds; S on the first step drops back into the band. Every other ship as it was.
- * - the gatling's rounds: a common block some 6 to 12, the rare ones far more; a block takes them, then comes loose.
+ * - the gatling's rounds: a common block some 3 to 6 (halved in round 3), the rare ones far more; a block takes them, then comes loose.
  * - 9,999 rounds come with a Brawler made, kept with the ship and carried to your other devices; a preview grant's are
  *   its own and never synced.
  * The strikes themselves (LAUNCH in the seat, FIRE loosening a block, others' blocks resisting) are in
@@ -172,14 +172,14 @@ describe('the Brawler\'s throttle (owner, 2026-12-28)', () => {
 })
 
 describe('the gatling\'s rounds (coordinator, 2026-12-28)', () => {
-  it('a common block takes some 6 to 12 rounds; the rare ones far more', () => {
+  it('a common block takes some 3 to 6 rounds (halved in round 3: "the blocks seem too resilient"); the rare ones far more', () => {
     for (let k = 5; k <= 11; k++) {
       const n = roundsFor(1, k)
-      expect(n).toBeGreaterThanOrEqual(6)
-      expect(n).toBeLessThanOrEqual(12)
+      expect(n).toBeGreaterThanOrEqual(3)
+      expect(n).toBeLessThanOrEqual(6)
     }
-    expect(roundsFor(1, 8)).toBe(6)
-    expect(roundsFor(B.GENESIS, 8)).toBeGreaterThan(100)
+    expect(roundsFor(1, 8)).toBe(3)
+    expect(roundsFor(B.GENESIS, 8)).toBeGreaterThan(50)
     expect(roundsFor(B.RELIC, 8)).toBeGreaterThan(roundsFor(B.GIBSONITE, 8))
     expect(BLOCK_WEIGHT[B.GENESIS]).toBeGreaterThan(BLOCK_WEIGHT[B.GIBSONITE])
     expect(GATLING_RANGE).toBe(64)

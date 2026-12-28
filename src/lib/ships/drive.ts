@@ -35,6 +35,12 @@ export const shipDrive = {
   thrust: 0,
   /** The throttle's own side push, -1 (left) to 1 (right). */
   side: 0,
+  /** A kind with an analog band (the Brawler's): its sides already eased, -1 to 1, in place of the holds and the push; null for every other. */
+  analogSide: null as number | null,
+  /** What a full side push is then, gibsons a second (the band's top). */
+  sideTop: 0,
+  /** The seat's weapons aim from the ship seen from outside (VIEW behind you): its launchers at their own place, no seat dip. */
+  outsideAim: false,
   /** Gibsons a second per second. */
   accel: 0,
   decel: 0,
@@ -58,6 +64,9 @@ export function resetShipDrive(): void {
   shipDrive.cruise = 0
   shipDrive.thrust = 0
   shipDrive.side = 0
+  shipDrive.analogSide = null
+  shipDrive.sideTop = 0
+  shipDrive.outsideAim = false
   shipDrive.accel = 0
   shipDrive.decel = 0
   shipDrive.cap = Infinity

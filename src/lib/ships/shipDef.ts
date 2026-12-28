@@ -137,7 +137,8 @@ export const SAILFIN: ShipKind = {
  * The Brawler, the third ship (owner, 2026-12-28; onosendai/ships/ship3-design-2026-12-28/DESIGN.md): a heavy armoured
  * worker with a launcher of hex tubes high on each side, on a Singularity core. Heavy and steady: its steps 4, 8, 12 and
  * 16 are under the Sailfin's slowest, its afterburner 24; it takes about a second to reach its top step and longer to
- * stop, where the Sailfin snaps. Its side thrusters are the weakest, and its afterburner the slowest to come on.
+ * stop, where the Sailfin snaps. Its sides and its back thrust ease on the band's own curve up to the band's top, 4, as
+ * forward does (owner, 2026-12-28), and spring back to 0; up and down keep `thrust`. Its afterburner is the slowest to come on.
  *
  * Its blueprint is the game's own from day one, as the Sailfin's is (owner, 2026-12-28): shown by crafting any of the
  * materials it asks for. 68 blocks round one Singularity core (brawlerRecipe.ts; the recipe is the coordinator's call).
@@ -160,6 +161,7 @@ export const BRAWLER: ShipKind = {
   burnEase: 0.9,
   weapon: ['fire', 'launch'],
   // Its own throttle (owner, 2026-12-28): 0 to 4 eased like a stick and sprung back to 0; 8, 12 and 16 held; W held 2 s locks 4.
+  // The sides and the back thrust the same 0 to 4 on the same curve (store/useShip.ts axesFrame); `thrust` is up and down only.
   analog: { lockMs: 2000, tap: 0.3, springMs: 350, tone: 'orange' },
   rounds: 9999,
 }

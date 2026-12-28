@@ -174,7 +174,7 @@ export function planFlight(out: Float32Array, at: number, o: { p0: readonly numb
     }
   }
   const seed01 = (o.seed % 100003) / 100003
-  out.set([p0[0], p0[1], p0[2], o.launchS, p1[0], p1[1], p1[2], tf, p2[0], p2[1], p2[2], seed01, p3[0], p3[1], p3[2], o.side, jink[0], jink[1], jink[2], wobble, p3[0], p3[1], p3[2], 0, tun.exponent, o.reduced ? 0 : tun.wobbleGrowth, 0, 0], at)
+  out.set([p0[0], p0[1], p0[2], o.launchS, p1[0], p1[1], p1[2], tf, p2[0], p2[1], p2[2], seed01, p3[0], p3[1], p3[2], o.side, jink[0], jink[1], jink[2], wobble, p3[0], p3[1], p3[2], 0, tun.exponent, o.reduced ? 0 : tun.wobbleGrowth, o.lead !== undefined && o.lead > 0 ? 1 : 0, 0], at)
   return tf
 }
 

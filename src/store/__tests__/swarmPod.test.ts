@@ -64,7 +64,7 @@ import { useSmashHold } from '../../terrain/smashHold'
 import { BRAWLER } from '../../lib/ships/shipDef'
 import '../../lib/ships/looks'
 import { GUN_SPINUP_MS } from '../../lib/ships/seatWeapon'
-import { GATLING_RATE, roundsFor } from '../../lib/ships/gatling'
+import { roundsFor } from '../../lib/ships/gatling'
 import { kAt } from '../../lib/terrain/generate'
 import { useFollowView } from '../followView'
 import { POOL_DESKTOP, POOL_PHONE, SLOT_CLEAR_MS, flushStrikes, flyOn, freeSlot, holdLaunch, launchOne, nextBeat, releaseLaunch, resetSwarmForTest, swarmImpacts, swarmPool, useSwarm } from '../useSwarm'
@@ -1486,8 +1486,9 @@ describe('the Brawler\'s seat (owner, 2026-12-28: "with working guns and missile
     holdFire()
     vi.advanceTimersByTime(GUN_SPINUP_MS - 100)
     expect(T().inventory.rounds).toBe(500)
-    // Up to speed, a few rounds short of what it takes: still there.
-    vi.advanceTimersByTime(100 + ((need - 3) / GATLING_RATE) * 1000)
+    // Up to speed, the first round leaves (a common block takes only some 3 since round 3): it is still there.
+    expect(need).toBeGreaterThanOrEqual(2)
+    for (let i = 0; i < 60 && T().inventory.rounds === 500; i++) vi.advanceTimersByTime(10)
     expect(T().inventory.rounds).toBeLessThan(500)
     expect(terrainSession!.world.blockCs(c[0], c[1], c[2])).toBe(id)
     vi.advanceTimersByTime(1500)

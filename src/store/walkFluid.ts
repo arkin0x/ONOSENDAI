@@ -1142,7 +1142,7 @@ function shipWish(): Vec {
   const right: Vec = walkFacing.valid ? walkFacing.right : axisVec(moveDirection(axes, 'right'))
   const f = unitOf(forward)
   const r = unitOf({ ...right, [up.axis]: 0 })
-  const side = Math.max(-1, Math.min(1, level.strafe + shipDrive.side)) * shipDrive.thrust
+  const side = shipDrive.analogSide !== null ? Math.max(-1, Math.min(1, shipDrive.analogSide)) * shipDrive.sideTop : Math.max(-1, Math.min(1, level.strafe + shipDrive.side)) * shipDrive.thrust
   const lift = held.vert * shipDrive.thrust
   const t: Vec = { x: f.x * shipDrive.cruise + r.x * side, y: f.y * shipDrive.cruise + r.y * side, z: f.z * shipDrive.cruise + r.z * side }
   t[up.axis] += up.dir * lift

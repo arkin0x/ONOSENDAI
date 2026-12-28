@@ -97,6 +97,14 @@ export function toolsRest(): boolean {
 }
 
 /**
+ * Whether a seat's WEAPON rests now: as the tools do, but never while VIEW is behind a ship you sit in (owner, 2026-12-28:
+ * "i cant use the weapons in 3rd person"): FIRE and LAUNCH aim from the ship's nose there (scene/TerrainLayer.tsx).
+ */
+export function weaponsRest(): boolean {
+  return toolsRest() && !(following() && shipDrive.seated)
+}
+
+/**
  * Whether you are being carried or are in the air: on a moving object or landing the steps of one, in a jump or a fall,
  * off a gravity well's ground.
  * Letting go of you now would end it (a ride goes back to where it was boarded), so a gesture waits (viewToggle letGo).

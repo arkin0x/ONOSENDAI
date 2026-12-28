@@ -195,7 +195,9 @@ const BODY_VERTEX = /* glsl */ `
     bool dash = t > tf;
     vec3 at = posAt(p, t);
     // Out of the pack behind your shoulder: unseen for its first cell, grown in over the next, so it never fills the view.
-    float out0 = smoothstep(1.0, 2.2, distance(at, p.a.xyz));
+    // From a ship's launcher (p.g.z, swarmFlight.ts planFlight's lead) it is whole from the tube's mouth (owner,
+    // 2026-12-28: "the missiles don't look like they are coming from the actual swarm pod launchers").
+    float out0 = p.g.z > 0.5 ? 1.0 : smoothstep(1.0, 2.2, distance(at, p.a.xyz));
     if (out0 <= 0.0) { ${OFF} return; }
     vec3 fwd = normalize((dash ? p.f.xyz - p.d.xyz : pathPos(p, min(1.0, u + 0.01)) - pathPos(p, max(0.0, u - 0.01))) + vec3(0.0, 0.0, 1e-5));
     vec3 side = normalize(cross(fwd, abs(fwd.y) < 0.95 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
@@ -282,7 +284,7 @@ const RIBBON_VERTEX = /* glsl */ `
     vec3 sideV = normalize(cross(normalize(d), normalize(a.xyz)));
     a.xyz += sideV * aSide * width * cell;
     // Nothing right at the shoulder, where it would fill the view: it fades in over the first few cells out.
-    vNear = smoothstep(1.2, 4.0, distance(q, p.a.xyz));
+    vNear = p.g.z > 0.5 ? smoothstep(0.1, 0.8, distance(q, p.a.xyz)) : smoothstep(1.2, 4.0, distance(q, p.a.xyz));
     vS = aS;
     vAge = age / uLen;
     vSide = aSide;
@@ -384,7 +386,8 @@ const FLASH_VERTEX = /* glsl */ `
     float dur = aKind > 0.5 ? ${IMPACT_FLASH_S.toFixed(2)} : 0.14;
     if (tf <= 0.0 || since < 0.0 || since > dur) { ${OFF} return; }
     // The puff a little out of the pack (never on your shoulder, in your face); the flash at the hit.
-    vec3 at = aKind > 0.5 ? p.f.xyz : p.a.xyz + normalize(p.b.xyz - p.a.xyz + vec3(1e-4)) * 1.6;
+    // From a ship's launcher (p.g.z) the puff is at the tube's mouth.
+    vec3 at = aKind > 0.5 ? p.f.xyz : p.a.xyz + normalize(p.b.xyz - p.a.xyz + vec3(1e-4)) * (p.g.z > 0.5 ? 0.15 : 1.6);
     // The impact flash and its white core grow with the blocks its strike cleared (flashShare, flashRadius).
     float r6 = pow(clamp(aCleared / ${BLAST_SHAPE.length.toFixed(1)}, 0.0, 1.0), 1.0 / 3.0);
     float rad = max(${FLASH_MIN_RADIUS.toFixed(2)}, ${FLASH_FULL_RADIUS.toFixed(2)} * r6);

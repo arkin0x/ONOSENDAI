@@ -19,6 +19,7 @@ import { brawlerMetal } from './brawlerCockpit'
 import { buildBrawlerFire } from './fire'
 import { buildBrawlerLights, type BrawlerLightState, type BrawlerLights } from './lights'
 import { buildBrawlerRings } from './rings'
+import { buildMuzzleFlash } from './muzzleFlash'
 import { gunFlash, seatGun, seatPod, turnGun } from '../seatWeapon'
 import { BRAWLER_EYE, brawlerLaunchers, brawlerParts, brawlerPieces, launcherMatrix } from './model'
 
@@ -88,10 +89,13 @@ export function buildBrawlerOutside(opts: BrawlerOutsideOptions = {}): BrawlerOu
   launchers.renderOrder = 10
   let launcherGeo: BufferGeometry | null = null, launcherLights: BrawlerLights | null = null, docked: boolean | null = null
   const rings = lite ? null : buildBrawlerRings()
+  // Only the ship you fly flashes its tubes: another's launches are not this seat's.
+  const flash = lite || opts.flight ? null : buildMuzzleFlash()
   if (!lite) {
     ship.add(launchers); metalMeshes.push(launchers); draws += 2
     for (const m of rings!.meshes) { m.renderOrder = 10; ship.add(m) }
     rings!.place(launcherMatrix(null, 1), launcherMatrix(null, -1))
+    if (flash) { for (const m of flash.meshes) { m.renderOrder = 12; ship.add(m) } flash.place(launcherMatrix(null, 1), launcherMatrix(null, -1)) }
   }
   const dock = (pod: boolean): void => {
     if (lite || pod === docked) return
@@ -103,7 +107,7 @@ export function buildBrawlerOutside(opts: BrawlerOutsideOptions = {}): BrawlerOu
     launcherLights.mesh.renderOrder = 10; ship.add(launcherLights.mesh)
   }
   dock(seatPod.docked)
-  undo.push(() => { launcherGeo?.dispose(); launcherLights?.dispose(); rings?.dispose() })
+  undo.push(() => { launcherGeo?.dispose(); launcherLights?.dispose(); rings?.dispose(); flash?.dispose() })
 
   const fire = buildBrawlerFire(lite, opts.probe)
   fire.mesh.renderOrder = 13; ship.add(fire.mesh); draws++; triangles += fire.triangles
@@ -156,6 +160,7 @@ export function buildBrawlerOutside(opts: BrawlerOutsideOptions = {}): BrawlerOu
     for (const l of lights) l.update(f, dt, still)
     launcherLights?.update(f, dt, still)
     rings?.update(f.pod ? f.salvage ?? 0 : 0, (f.firedLeft ?? 0) + (f.firedRight ?? 0), dt, still)
+    flash?.update(now)
     metal.uniforms.uLit.value = f.on ? 1 : 0.6
     // Only the ship you fly has your gun's turn; another's stands still.
     if (!opts.flight) {
@@ -166,7 +171,7 @@ export function buildBrawlerOutside(opts: BrawlerOutsideOptions = {}): BrawlerOu
   // Coming and going (look/outsideKit.ts shipFade); the rings go with the glass.
   const fade = shipFade(
     () => ({ hullish: [solid.material as Material, ...lights.map((l) => l.mesh.material as Material), ...(launcherLights ? [launcherLights.mesh.material as Material] : [])], fire: fire.mesh.material as Material, glass: glassMesh }),
-    (o) => { if (rings && o < 0.5) for (const m of rings.meshes) m.visible = false },
+    (o) => { if (rings && o < 0.5) for (const m of rings.meshes) m.visible = false; if (flash && o < 0.5) for (const m of flash.meshes) m.visible = false },
   )
   return { object, fade, dispose: () => { for (const u of undo) u() }, stats: { draws, triangles } }
 }

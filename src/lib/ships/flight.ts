@@ -85,7 +85,7 @@ export interface ShipLook {
    * `eye` along the frame's F, its right R and up V; `side` 1 right, -1 left; `shot` the barrage's count. Written into
    * `out`. And how far it first flies straight along the flight line, cells. Left out, the pod's own launchers.
    */
-  launchFrom?: { at: (eye: readonly number[], f: { F: readonly number[]; R: readonly number[]; V: readonly number[] }, side: 1 | -1, shot: number, out: number[]) => number[]; lead: number; fired?: (side: 1 | -1) => void }
+  launchFrom?: { at: (eye: readonly number[], f: { F: readonly number[]; R: readonly number[]; V: readonly number[] }, side: 1 | -1, shot: number, out: number[]) => number[]; lead: number; fired?: (side: 1 | -1, shot: number) => void }
 }
 
 const looks = new Map<string, ShipLook>()

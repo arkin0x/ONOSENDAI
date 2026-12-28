@@ -6,7 +6,7 @@
  *
  * | Number | Value | Whose call |
  * |---|---|---|
- * | rounds to loosen a block | ceil((3 + hardness) x weight): hardness the terrain's own of the gibson's K (generate.ts hardness, abs(K - 8), 0 to 8), weight the block's (BLOCK_WEIGHT, 2 for common rock). A common block 6 to 10, the rare band far more | coordinator, 2026-12-28 |
+ * | rounds to loosen a block | ceil((3 + hardness) x weight / 2): hardness the terrain's own of the gibson's K (generate.ts hardness, abs(K - 8), 0 to 8), weight the block's (BLOCK_WEIGHT, 2 for common rock). A common block 3 to 6, the rare band far more. Halved from round 2's (owner: "the blocks seem too resilient") | coordinator, 2026-12-28 |
  * | range | 64 gibsons | coordinator, 2026-12-28 |
  * | rounds a ship starts with | 9,999 | owner, 2026-12-28 |
  * | rate | 20 rounds a second once the barrels are up to speed | coordinator, 2026-12-28 |
@@ -23,6 +23,8 @@ export const GATLING_RATE = 20
 export const GATLING_SPREAD = 0.003
 /** The hardness every block starts from, so even the softest takes a few rounds. */
 export const ROUNDS_BASE = 3
+/** Round 2's count is halved (owner, 2026-12-28: "the blocks seem too resilient"; the coordinator's call). */
+export const ROUNDS_SHARE = 0.5
 
 /**
  * How much a block holds together, by kind: common rock 2; the veins and Prismite 3; the made materials 3; Glowcore 6;
@@ -37,7 +39,7 @@ const weightOf = (id: number): number => BLOCK_WEIGHT[id] ?? (id >= 64 && id <= 
 /** Rounds it takes to loosen a block of kind `id` on a gibson of terrain K `k` (0 to 16). */
 export function roundsFor(id: number, k: number): number {
   const h = Number.isFinite(k) ? Math.max(0, Math.min(8, hardness(Math.round(k)))) : 0
-  return Math.ceil((ROUNDS_BASE + h) * weightOf(id))
+  return Math.max(1, Math.ceil((ROUNDS_BASE + h) * weightOf(id) * ROUNDS_SHARE))
 }
 
 /**

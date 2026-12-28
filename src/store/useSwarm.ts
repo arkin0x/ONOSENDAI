@@ -345,7 +345,7 @@ export function launchOne(now: number = performance.now()): boolean {
   // A missile still flying whose slot is taken (never, sized as the pool is) never lands: counted as clearing nothing.
   if (f.timer !== null) { clearTimeout(f.timer); noteLanded(0, 'other') }
   const tf = planFlight(swarmPool.paths, slot * PATH_FLOATS, { p0, p3, frame, side: from, launchS: swarmClock(now), seed, reduced: prefersReducedMotion(), tuning: tuningNow(), lead: ship ? ship.lead : undefined })
-  ship?.fired?.(from)
+  ship?.fired?.(from, index)
   f.live = true
   f.at = now
   f.hitAt = now + tf * 1000

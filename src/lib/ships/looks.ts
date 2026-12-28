@@ -24,7 +24,7 @@ import { registerShipLook, shipFlight, type ShipFlight, type ShipLook } from './
 import { BRAWLER, SAILFIN, SHIP_KINDS, SKIFF, type ShipKind } from './shipDef'
 import { buildBrawlerCockpit } from './brawler/brawlerCockpit'
 import { brawlerData, loadBrawler } from './brawler/data'
-import { brawlerMuzzle } from './brawler/launch'
+import { brawlerMuzzle, tubeOf } from './brawler/launch'
 import { noteSeatLaunch } from './seatWeapon'
 import { brawlerToyGeometry } from './brawler/model'
 import brawlerIcon from './brawler/brawler.png'
@@ -65,7 +65,7 @@ export const SHIP_PARTS: Record<string, ShipParts> = {
     voice: BRAWLER_VOICE, cockpit: buildBrawlerCockpit, icon: brawlerIcon, geometry: brawlerToyGeometry,
     model: { load: loadBrawler, loaded: () => brawlerData() !== null },
     // Its tubes take turns, the sides one after another; each missile flies three cells along the flight line first.
-    launchFrom: { at: (eye, f, side, shot, out) => brawlerMuzzle(eye, f, side, Math.floor(shot / 2), out), lead: 3, fired: noteSeatLaunch },
+    launchFrom: { at: (eye, f, side, shot, out) => brawlerMuzzle(eye, f, side, Math.floor(shot / 2), out), lead: 3, fired: (side, shot) => noteSeatLaunch(side, tubeOf(Math.floor(shot / 2))) },
   },
 }
 

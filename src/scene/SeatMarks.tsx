@@ -1,0 +1,138 @@
+/**
+ * SeatMarks.tsx - what a seat with a WEAPON marks over the scene, in the Brawler display's amber (brawler/hud.ts):
+ *   - a triangle on each of your swarm pod's missiles in flight (lib/ships/brawler/targetMarks.ts): its three sides
+ *     turning in round its centre as it leaves, locked flat side up and point down while it flies, growing and fading
+ *     as it blows (owner, 2026-12-28);
+ *   - from VIEW behind the ship (owner, 2026-12-28: "i cant use the weapons in 3rd person"), the aim's reticle where
+ *     the ship's nose points, while FIRE or LAUNCH is held: the seat's own reticle is on its display, unseen from there.
+ * One small SVG laid over the canvas, a fixed pool of marks, moved each frame from the missiles' own paths (the pool
+ * store/useSwarm.ts writes); nothing is drawn, and nothing done, out of a seat. No words.
+ */
+
+import { useEffect, useMemo } from 'react'
+import { useFrame, useThree } from '@react-three/fiber'
+import { Matrix4, Vector3 } from 'three'
+import { swarmPool, useSwarm } from '../store/useSwarm'
+import { terrainSession } from '../store/useTerrain'
+import { useCyberspace } from '../store/useCyberspace'
+import { useShip } from '../store/useShip'
+import { PATH_FLOATS, drawnPoint, pathU } from '../lib/swarm/swarmFlight'
+import { MARK_CORNERS, MARK_SIDES, markPose, newMarkPose } from '../lib/ships/brawler/targetMarks'
+import { shipDrive } from '../lib/ships/drive'
+import { gunFx, seatGun } from '../lib/ships/seatWeapon'
+import { terrainCursor } from '../lib/terrain/terrainCursor'
+import { drawnScale, fieldMatrix } from './TerrainLayer'
+import type { ViewAxes } from '../lib/space'
+import { prefersReducedMotion } from '../hooks/useReducedMotion'
+
+const NS = 'http://www.w3.org/2000/svg'
+/** The display's amber (brawler/hud.ts AMBER) and its line, CSS pixels. */
+const AMBER = '#ffc259', LINE = 1.5
+/** Marks at most: the pool's own size. */
+const MARKS = 48
+/** How far ahead the reticle stands with nothing under the aim, cells. */
+const AIM_AHEAD = 24
+
+function el<K extends keyof SVGElementTagNameMap>(name: K, attrs: Record<string, string | number>): SVGElementTagNameMap[K] {
+  const e = document.createElementNS(NS, name)
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v))
+  return e
+}
+
+export function SeatMarks({ axes }: { axes: ViewAxes }): null {
+  const gl = useThree((s) => s.gl)
+  const kit = useMemo(() => {
+    if (typeof document === 'undefined') return null
+    const svg = el('svg', { 'aria-hidden': 'true', class: 'seat-marks' })
+    svg.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;'
+    const marks = Array.from({ length: MARKS }, () => {
+      const g = el('g', { visibility: 'hidden' })
+      const sides = MARK_SIDES.map(([a, b]) => {
+        const s = el('g', {})
+        s.appendChild(el('line', { x1: MARK_CORNERS[a][0].toFixed(2), y1: MARK_CORNERS[a][1].toFixed(2), x2: MARK_CORNERS[b][0].toFixed(2), y2: MARK_CORNERS[b][1].toFixed(2), stroke: AMBER, 'stroke-width': LINE, 'stroke-linecap': 'square', 'vector-effect': 'non-scaling-stroke' }))
+        g.appendChild(s)
+        return s
+      })
+      svg.appendChild(g)
+      return { g, sides }
+    })
+    // The reticle from behind: a broken ring, a dot, and four short ticks out from it.
+    const reticle = el('g', { visibility: 'hidden' })
+    const ring = el('circle', { r: 15, fill: 'none', stroke: AMBER, 'stroke-width': LINE, 'stroke-dasharray': '17.5 6.06' })
+    reticle.appendChild(ring)
+    reticle.appendChild(el('circle', { r: 1.6, fill: AMBER }))
+    for (const [x1, y1, x2, y2] of [[0, -20, 0, -26], [0, 20, 0, 26], [-20, 0, -26, 0], [20, 0, 26, 0]]) reticle.appendChild(el('line', { x1, y1, x2, y2, stroke: AMBER, 'stroke-width': LINE }))
+    svg.appendChild(reticle)
+    return { svg, marks, reticle, ring, pose: newMarkPose(), field: new Matrix4(), p: new Vector3(), at: [0, 0, 0] }
+  }, [])
+
+  useEffect(() => {
+    const parent = gl.domElement.parentElement
+    if (!kit || !parent) return
+    parent.appendChild(kit.svg)
+    return () => { kit.svg.remove() }
+  }, [gl, kit])
+
+  useFrame((state) => {
+    if (!kit) return
+    const seated = useShip.getState().seated
+    const s = terrainSession
+    const on = !!seated?.weapon?.length && !!s && s.plane === useCyberspace.getState().plane
+    kit.svg.style.display = on ? '' : 'none'
+    if (!on || !s) return
+    const w = gl.domElement.clientWidth, h = gl.domElement.clientHeight
+    fieldMatrix(s, axes, drawnScale(), kit.field)
+    const calm = prefersReducedMotion()
+    const now = performance.now()
+    const cam = state.camera
+    /** A point of the field's frame on the screen, CSS pixels, or null behind the eye or far off it. */
+    const screen = (x: number, y: number, z: number): [number, number] | null => {
+      const v = kit.p.set(x, y, z).applyMatrix4(kit.field).project(cam)
+      if (!Number.isFinite(v.x) || !Number.isFinite(v.y) || v.z < -1 || v.z > 1 || Math.abs(v.x) > 1.3 || Math.abs(v.y) > 1.3) return null
+      return [((v.x + 1) / 2) * w, ((1 - v.y) / 2) * h]
+    }
+    let m = 0
+    const n = Math.min(swarmPool.size, swarmPool.flights.length)
+    for (let i = 0; i < n && m < MARKS; i++) {
+      const f = swarmPool.flights[i]
+      if (!f.live || f.field !== s) continue
+      const at = i * PATH_FLOATS, p = swarmPool.paths
+      const tf = Math.max(1e-3, p[at + 7]), ext = Math.max(0, p[at + 23])
+      const since = (now - f.at) / 1000
+      const burst = since - (tf + ext)
+      const pose = markPose(since, burst, calm, kit.pose)
+      if (!pose) continue
+      // Where the missile is: on its curve, then its dash on, then where it blew.
+      if (since <= tf) drawnPoint(p, at, pathU(since, tf, p[at + 24] || undefined), p[at + 25], kit.at)
+      else { const k = ext > 0 ? Math.min(1, (since - tf) / ext) : 1; for (let a = 0; a < 3; a++) kit.at[a] = p[at + 12 + a] + (p[at + 20 + a] - p[at + 12 + a]) * k }
+      const xy = screen(kit.at[0], kit.at[1], kit.at[2])
+      if (!xy) continue
+      const mark = kit.marks[m++]
+      mark.g.setAttribute('visibility', 'visible')
+      mark.g.setAttribute('transform', `translate(${xy[0].toFixed(1)} ${xy[1].toFixed(1)}) scale(${pose.grow.toFixed(3)})`)
+      mark.g.setAttribute('opacity', pose.opacity.toFixed(3))
+      for (let k = 0; k < 3; k++) {
+        const sp = pose.sides[k]
+        mark.sides[k].setAttribute('transform', `rotate(${((sp.turn * 180) / Math.PI).toFixed(1)}) scale(${sp.scale.toFixed(3)})`)
+        mark.sides[k].setAttribute('opacity', sp.opacity.toFixed(3))
+      }
+    }
+    for (let k = m; k < MARKS; k++) if (kit.marks[k].g.getAttribute('visibility') !== 'hidden') kit.marks[k].g.setAttribute('visibility', 'hidden')
+
+    // The reticle from behind, while FIRE or LAUNCH is held.
+    const eye = terrainCursor.eye, look = terrainCursor.look
+    const aiming = shipDrive.outsideAim && !!eye && !!look && (seatGun.held || seatGun.speed > 0.02 || useSwarm.getState().phase !== 'idle')
+    let rxy: [number, number] | null = null
+    if (aiming && eye && look) {
+      const d = gunFx.aim.distance ?? AIM_AHEAD
+      rxy = screen(eye[0] + 0.5 + look[0] * d, eye[1] + 0.5 + look[1] * d, eye[2] + 0.5 + look[2] * d)
+    }
+    kit.reticle.setAttribute('visibility', rxy ? 'visible' : 'hidden')
+    if (rxy) {
+      kit.reticle.setAttribute('transform', `translate(${rxy[0].toFixed(1)} ${rxy[1].toFixed(1)})`)
+      kit.ring.setAttribute('transform', `rotate(${calm ? 0 : ((seatGun.angle * 180) / Math.PI / 3).toFixed(1)})`)
+      kit.reticle.setAttribute('opacity', gunFx.aim.resists ? '0.5' : '1')
+    }
+  })
+  return null
+}

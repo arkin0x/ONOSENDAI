@@ -111,7 +111,7 @@ import { FlareFace } from '../hud/flare/FlareFace'
 import { useFlares } from '../store/useFlares'
 import { inventorySyncLine, localFor as inventoryLocalFor, nudgeInventory, useInventorySync } from '../store/inventorySync'
 import { useCyberspace } from '../store/useCyberspace'
-import { closeFollow, following, toolsRest, useFollowView, zoomFollow } from '../store/followView'
+import { closeFollow, following, toolsRest, useFollowView, weaponsRest, zoomFollow } from '../store/followView'
 import { letGo } from '../store/viewToggle'
 import { stepCursor } from '../store/cursorStep'
 import { VIEW_ARROW_KEYS } from '../hooks/viewArrows'
@@ -1437,8 +1437,8 @@ export function terrainKeys(on: EventTarget): () => void {
     // A seat with a WEAPON has its own keys (store/useSeatWeapon.ts): F holds LAUNCH from the ship's launchers, R holds
     // FIRE (the gatling's spin-up); Q, G and E do nothing there.
     if (useShip.getState().seated && seatWeapon().length) {
-      if (e.code === 'KeyF') { take(); if (!e.repeat && !toolsRest() && seatHas('launch')) holdLaunch(); return }
-      if (e.code === 'KeyR') { take(); if (!e.repeat && !toolsRest()) holdFire(); return }
+      if (e.code === 'KeyF') { take(); if (!e.repeat && !weaponsRest() && seatHas('launch')) holdLaunch(); return }
+      if (e.code === 'KeyR') { take(); if (!e.repeat && !weaponsRest()) holdFire(); return }
       if (e.code === 'KeyQ' || e.code === 'KeyG' || e.code === 'KeyE') { take(); return }
     } else if (useShip.getState().seated && (e.code === 'KeyF' || e.code === 'KeyQ' || e.code === 'KeyG' || e.code === 'KeyE')) { take(); return }
     // Behind you in VIEW the tools' keys rest; the arrows and Q are VIEW's own, on a cursor and a zoom that leave you.
@@ -1559,7 +1559,7 @@ export function SeatWeaponTools({ holds }: { holds: readonly WeaponHold[] }): JS
             onPointerDown={(e) => {
               e.preventDefault(); e.stopPropagation()
               if (!holdLooks(e)) try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* not captured */ }
-              if (toolsRest()) return
+              if (weaponsRest()) return
               holdLook(e, e.currentTarget, { up: () => releaseFire() })
               holdFire()
             }}
@@ -1580,7 +1580,7 @@ export function SeatWeaponTools({ holds }: { holds: readonly WeaponHold[] }): JS
             onPointerDown={(e) => {
               e.preventDefault(); e.stopPropagation()
               if (!holdLooks(e)) try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* not captured */ }
-              if (toolsRest() || !seatPodReady()) return
+              if (weaponsRest() || !seatPodReady()) return
               holdLook(e, e.currentTarget, { up: (at) => cancelSmashHold(at) })
               holdLaunch()
             }}
@@ -1682,7 +1682,7 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
           (owner, 2026-12-22), on every screen, as it already is in VIEW. */}
       <span className={`terrain-crosshair${covered || resting || flying ? ' is-covered' : ''}`} aria-hidden />
       <span className="terrain-crosshair-ring" aria-hidden />
-      <div className={`terrainview${covered ? ' is-covered' : ''}${bag ? ' is-bag' : ''}${folded ? ' is-folded' : ''}${resting ? ' is-behind' : ''}`} role="group" aria-label="TERRAIN: block tools" aria-hidden={covered || undefined}>
+      <div className={`terrainview${covered ? ' is-covered' : ''}${bag ? ' is-bag' : ''}${folded ? ' is-folded' : ''}${resting ? ' is-behind' : ''}${behind && weapon && weapon.length > 0 ? ' is-weapon-behind' : ''}`} role="group" aria-label="TERRAIN: block tools" aria-hidden={covered || undefined}>
         {/* A SMASH or SURVEY hold's progress round the cross, where you look, not under your thumb (owner, 2026-11-27). */}
         <HoldRing />
         {/* What a smash at the cross would do, just over the ring's place, or beside it on a screen on its side (it stays put whether a ring is up or not). */}

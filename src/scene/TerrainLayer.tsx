@@ -57,8 +57,8 @@ import { useCyberspace, ownStand } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
 import { aimTest, raycast, type RayHit } from '../lib/terrain/raycast'
 import { mainCell, terrainCursor } from '../lib/terrain/terrainCursor'
-import { toolsRest } from '../store/followView'
-import { eyePoint } from './followCam'
+import { following, toolsRest } from '../store/followView'
+import { eyePoint, followCam } from './followCam'
 import { CURSOR_REACH, stampOf, TerrainWorld, type ChunkSlot } from '../lib/terrain/world'
 import { borderSlab, FLOATS_PER_VERTEX, type Borders } from '../lib/terrain/mesh'
 import { lightChunkAsync, meshChunkAsync } from '../lib/terrain/blocksClient'
@@ -93,6 +93,7 @@ import { QuarryFx } from './QuarryFx'
 import { LooseFx } from './LooseFx'
 import { HammerPickup } from './HammerPickup'
 import { SwarmFx } from './SwarmFx'
+import { SeatMarks } from './SeatMarks'
 import { GatlingFx } from './GatlingFx'
 import { SmashKick } from './SmashKick'
 import { LaunchKick } from './LaunchKick'
@@ -1178,7 +1179,11 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     const on = !!s && st.active && s.plane === cs.plane && !lookingBackNow && !flying
     // A seat with a WEAPON (store/useSeatWeapon.ts) aims along the flight line: the eye and the look are kept, so its
     // LAUNCH and FIRE know where they point, while still nothing is outlined, ghosted, mined or placed from the seat.
-    const seatAims = !!s && flying && st.active && s.plane === cs.plane && !lookingBackNow && !!useShip.getState().seated?.weapon?.length
+    // From VIEW behind you (owner, 2026-12-28: "i cant use the weapons in 3rd person") it aims from the ship itself: its
+    // pilot's eye and its nose, as the ship is drawn there (scene/ships/ShipOutside.tsx).
+    const behindShip = flying && following() && followCam.applied
+    const seatAims = !!s && flying && st.active && s.plane === cs.plane && (!lookingBackNow || behindShip) && !!useShip.getState().seated?.weapon?.length
+    shipDrive.outsideAim = seatAims && behindShip
     f.visible = on
     // The eye and the look go too: nothing (crossToy, SMASH over a toy) is aimed by the last frame's ray.
     if (!s || (!on && !seatAims)) { terrainCursor.hit = null; terrainCursor.air = null; terrainCursor.eye = null; terrainCursor.look = null; useAirPlace.getState().setGhost('off'); return }
@@ -1189,10 +1194,15 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     if (!on) {
       terrainCursor.hit = null; terrainCursor.air = null
       useAirPlace.getState().setGhost('off')
-      ndc.set(0, 0)
-      ray.setFromCamera(ndc, state.camera)
-      from.copy(ray.ray.origin).applyMatrix4(inverse)
-      toward.copy(ray.ray.origin).add(ray.ray.direction).applyMatrix4(inverse).sub(from)
+      if (shipDrive.outsideAim) {
+        from.copy(followCam.eye).applyMatrix4(inverse)
+        toward.set(0, 0, -1).applyQuaternion(followCam.pilot).add(followCam.eye).applyMatrix4(inverse).sub(from)
+      } else {
+        ndc.set(0, 0)
+        ray.setFromCamera(ndc, state.camera)
+        from.copy(ray.ray.origin).applyMatrix4(inverse)
+        toward.copy(ray.ray.origin).add(ray.ray.direction).applyMatrix4(inverse).sub(from)
+      }
       eyeNow[0] = from.x - 0.5; eyeNow[1] = from.y - 0.5; eyeNow[2] = from.z - 0.5
       terrainCursor.eye = eyeNow
       const len = Math.hypot(toward.x, toward.y, toward.z) || 1
@@ -1379,6 +1389,7 @@ export function TerrainLayer({ axes }: { axes: ViewAxes }): JSX.Element {
       <HammerPickup axes={axes} />
       <SwarmFx axes={axes} />
       <GatlingFx axes={axes} />
+      <SeatMarks axes={axes} />
       <SmashKick />
       <LaunchKick />
       {/* What the blocks hide takes no tap, in every mode; in TERRAIN a tap on them mines (TapOccluder.tsx). */}

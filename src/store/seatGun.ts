@@ -66,7 +66,7 @@ function fireOne(s: TerrainSession, eye: readonly number[], look: readonly numbe
   const hit = raycast([eye[0], eye[1], eye[2]], [dir[0], dir[1], dir[2]], GATLING_RANGE, aimTest(read))
   const reach = hit ? hit.distance : GATLING_RANGE
   for (let a = 0; a < 3; a++) to[a] = eye[a] + 0.5 + dir[a] * reach
-  noteTracer(from, to, !!hit, now)
+  noteTracer(from, to, !!hit, now, hit ? hit.normal : undefined)
   gunShot()
   if (!hit) return false
   const c = hit.cell

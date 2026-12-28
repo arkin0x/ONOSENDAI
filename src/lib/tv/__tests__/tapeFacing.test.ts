@@ -11,7 +11,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { Quaternion, Vector3 } from 'three'
-import { tapeTurn, tvBlocksNear, type MoveBlocks } from '../tapeFacing'
+import { tapeTurn, tapeUp, tvBlocksNear, type MoveBlocks } from '../tapeFacing'
 import type { TvVoxels } from '../terrainCamera'
 import { idx } from '../../terrain/coords'
 import { MOSSWEAVE } from '../../materials/materialRecipes'
@@ -156,5 +156,31 @@ describe('the face, and the walker\'s view', () => {
     const shared = viewAxes(VIEW)
     standingTurn(VIEW, { axis: 'x', dir: -1 }, [at(0, 0, -3), at(0)])
     expect(viewAxes(VIEW)).toBe(shared)
+  })
+})
+
+describe('the up a TV avatar stands with (its feet on the face, scene/OtherAvatar.tsx `up`)', () => {
+  it('is the wall\'s way out on a Mossweave wall, the same face its turn stands it on', () => {
+    const v = voxels()
+    wallAtPlusX(v)
+    const move: [Position, Position] = [at(0, 0, -3), at(0, 0, 0)]
+    expect(tapeUp(move, blocksOf(v, move))).toEqual({ axis: 'x', dir: -1 })
+    near(top(tapeTurn({ level: null }, VIEW, AXES, move, 'upright', blocksOf(v, move))), drawnAs(VIEW, 'x', -1))
+  })
+  it('is cyberspace down under a Mossweave ceiling', () => {
+    const v = voxels()
+    for (let dx = -8; dx <= 8; dx++) for (let dz = -8; dz <= 8; dz++) put(v, dx, 1, dz, MOSSWEAVE)
+    const move: [Position, Position] = [at(-3, 0, 0), at(0, 0, 0)]
+    expect(tapeUp(move, blocksOf(v, move))).toEqual({ axis: 'y', dir: -1 })
+  })
+  it('is none on the ground, at the foot of a wall, before any move and where TV has no blocks', () => {
+    const v = voxels()
+    for (let dx = -8; dx <= 8; dx++) for (let dz = -8; dz <= 8; dz++) put(v, dx, -1, dz, GRIDSTONE)
+    const move: [Position, Position] = [at(-3, 0, 0), at(0, 0, 0)]
+    expect(tapeUp(move, blocksOf(v, move))).toBeNull()
+    wallAtPlusX(v)
+    expect(tapeUp(move, blocksOf(v, move))).toBeNull()
+    expect(tapeUp(null, blocksOf(v, move))).toBeNull()
+    expect(tapeUp(move, null)).toBeNull()
   })
 })

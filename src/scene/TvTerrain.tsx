@@ -19,11 +19,17 @@
  * during TV. The same drawing serves a spectation away from TV
  * (scene/FarTerrain.tsx): the blocks round the avatar you spectate, as
  * of now, without the cutaway.
+ *
+ * Mossweave's vines grow on TV's blocks as on your own field's (owner,
+ * 2026-12-28, TV parity): the same instanced draw a chunk, built from the
+ * chunk's own mesh (terrain/mossVines.ts vinesOn), the same clock, cut to
+ * those in reach of the eye when it moves a cell of two blocks, none drawn
+ * past VINE_FADE, and cut away with the blocks they grow on.
  */
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { BufferAttribute, BufferGeometry, Group, InterleavedBuffer, InterleavedBufferAttribute, Mesh, type Data3DTexture, type Matrix4, type ShaderMaterial } from 'three'
+import { BufferAttribute, BufferGeometry, Group, InterleavedBuffer, InterleavedBufferAttribute, Matrix4, Mesh, Vector3, type Data3DTexture, type ShaderMaterial } from 'three'
 import { tvLighting, tvTerrainEdits, useTvTerrain, type DrawnChunk } from '../store/useTvTerrain'
 import { TvEditsFx } from './tvTerrainEditsFx'
 import type { ChunkBase } from '../lib/terrain/coords'
@@ -31,13 +37,20 @@ import { useCyberspace } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
 import { lightTexture, makeTerrainMaterial, type ChunkMaterials } from '../terrain/terrainMaterial'
 import { craftMeshes } from '../terrain/craftMaterial'
+import { vineFrame, vinesOn, type ChunkVines } from '../terrain/mossVines'
+import { eyePoint } from './followCam'
 import { FLOATS_PER_VERTEX } from '../lib/terrain/mesh'
 import { MAX_SCALE, drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
 import type { ViewAxes } from '../lib/space'
 import { tvCutaway } from './tvTerrainCamera'
 import { setNebulaFrontTargets } from './nebulaDraw'
 
-interface Built { chunk: DrawnChunk; meshes: Mesh[]; lit: { tex: Data3DTexture; mats: ChunkMaterials } | null; mats: ChunkMaterials | null }
+/**
+ * What one chunk put in the scene. `vines`: its Mossweave's (terrain/mossVines.ts), riding on its crafted mesh and let
+ * go with it; `toChunk` takes the TV group's frame into the chunk's own blocks, as it is placed (originMatrix
+ * inverted), and `eyeCell` is the cell of the eye they were last cut for.
+ */
+interface Built { chunk: DrawnChunk; meshes: Mesh[]; lit: { tex: Data3DTexture; mats: ChunkMaterials } | null; mats: ChunkMaterials | null; vines: ChunkVines | null; toChunk: Matrix4; eyeCell: Int32Array }
 
 function drop(b: Built, g: Group): void {
   for (const m of b.meshes) { g.remove(m); m.geometry.dispose() }
@@ -81,7 +94,7 @@ export function TvTerrain({ axes, cutaway = true }: { axes: ViewAxes; cutaway?: 
     made.dispose()
   }, [made])
 
-  useFrame(() => {
+  useFrame((state) => {
     const g = group.current
     if (!g) return
     const drawn = useTvTerrain.getState().drawn
@@ -103,7 +116,9 @@ export function TvTerrain({ axes, cutaway = true }: { axes: ViewAxes; cutaway?: 
         const lit = d.light ? (() => { const tex = lightTexture(d.light); return { tex, mats: made.forChunk(tex) } })() : null
         // Unlit, the shared pair; its crafted pieces need a pair of their own all the same.
         const mats = lit?.mats ?? (d.mesh.craft ? made.forChunk(null) : null)
-        built.current.set(d.key, { chunk: d, meshes: buildMeshes(d, mats ?? made, g, mats), lit, mats })
+        const b: Built = { chunk: d, meshes: [], lit, mats, vines: null, toChunk: new Matrix4(), eyeCell: new Int32Array(3).fill(NO_CELL) }
+        b.meshes = buildMeshes(d, mats ?? made, g, mats, b)
+        built.current.set(d.key, b)
         added = true
       }
     }
@@ -119,28 +134,63 @@ export function TvTerrain({ axes, cutaway = true }: { axes: ViewAxes; cutaway?: 
     const a = drawnAnchor()
     const place = `${a.x},${a.y},${a.z}|${zoom}|${axes.right.axis}${axes.right.dir}${axes.up.axis}${axes.up.dir}${axes.out.axis}${axes.out.dir}`
     const placeKey = `${place}|${shading}`
-    if (placeKey === placedFor.current && !added && !fxDirty.current) return
-    fxDirty.current = false
-    placedFor.current = placeKey
-    fxPlace.current.axes = axes
-    fxPlace.current.zoom = zoom
-    fx.place(placeFx, plane)
-    for (const b of built.current.values()) {
-      // A chunk with no light of its own is not drawn while shading is on (as the field holds one back until its light comes).
-      const inPlane = b.chunk.base.plane === plane && (!shading || b.lit !== null)
-      for (const m of b.meshes) {
-        m.visible = inPlane
-        originMatrix(b.chunk.base, axes, zoom, m.matrix)
-        m.matrixWorldNeedsUpdate = true
+    if (placeKey !== placedFor.current || added || fxDirty.current) {
+      fxDirty.current = false
+      placedFor.current = placeKey
+      fxPlace.current.axes = axes
+      fxPlace.current.zoom = zoom
+      fx.place(placeFx, plane)
+      for (const b of built.current.values()) {
+        // A chunk with no light of its own is not drawn while shading is on (as the field holds one back until its light comes).
+        const inPlane = b.chunk.base.plane === plane && (!shading || b.lit !== null)
+        for (const m of b.meshes) {
+          m.visible = inPlane
+          originMatrix(b.chunk.base, axes, zoom, m.matrix)
+          m.matrixWorldNeedsUpdate = true
+        }
+        // Where the eye is in its blocks, for its vines: placed anew, so cut again.
+        if (b.vines && b.meshes.length > 0) { b.toChunk.copy(b.meshes[0].matrix).invert(); b.eyeCell.fill(NO_CELL) }
       }
     }
+    // Its Mossweave's vines, cut to the eye's reach as it moves (terrain/mossVines.ts).
+    cutVines(built.current, g, eyePoint(state.camera), state.size.height * state.viewport.dpr)
   })
 
   return <group ref={group} name="tv-terrain" />
 }
 
-/** A chunk's meshes from its greedy mesh: the solid blocks, then the see-through ones drawn after them. */
-function buildMeshes(d: DrawnChunk, made: { material: ShaderMaterial; clearMaterial: ShaderMaterial }, g: Group, mats: ChunkMaterials | null): Mesh[] {
+const eyeAt = new Vector3()
+/** A chunk's eye cell before its first cut, and after it is placed anew: never a cell. */
+const NO_CELL = -0x80000000
+
+/**
+ * Each chunk's vines cut to those that can show from the eye (`eye`, render), only when it moves to another cell of
+ * two blocks in the chunk's own blocks, as your field cuts its own (scene/TerrainLayer.tsx); and the vines' clock,
+ * once a frame, `screenPx` the screen's height in its own pixels. Nothing when no chunk has vines; nothing allocated
+ * but on a cut.
+ */
+function cutVines(built: ReadonlyMap<string, Built>, g: Group, eye: Vector3, screenPx: number): void {
+  let any = false
+  for (const b of built.values()) {
+    if (!b.vines) continue
+    any = true
+    eyeAt.copy(eye)
+    g.worldToLocal(eyeAt).applyMatrix4(b.toChunk)
+    if (!Number.isFinite(eyeAt.x + eyeAt.y + eyeAt.z)) continue
+    const i = Math.floor(eyeAt.x / 2), j = Math.floor(eyeAt.y / 2), k = Math.floor(eyeAt.z / 2)
+    const c = b.eyeCell
+    if (c[0] === i && c[1] === j && c[2] === k) continue
+    c[0] = i; c[1] = j; c[2] = k
+    b.vines.cut([eyeAt.x, eyeAt.y, eyeAt.z])
+  }
+  if (any) vineFrame(screenPx)
+}
+
+/**
+ * A chunk's meshes from its greedy mesh: the solid blocks, then the see-through ones drawn after them, then its
+ * crafted pieces, its Mossweave's vines riding on the first of them (into `b`).
+ */
+function buildMeshes(d: DrawnChunk, made: { material: ShaderMaterial; clearMaterial: ShaderMaterial }, g: Group, mats: ChunkMaterials | null, b: Built): Mesh[] {
   const out: Mesh[] = []
   const m = d.mesh
   for (const [vertices, indices, material, order] of [[m.vertices, m.indices, made.material, 0], [m.clearVertices, m.clearIndices, made.clearMaterial, 1]] as const) {
@@ -165,6 +215,8 @@ function buildMeshes(d: DrawnChunk, made: { material: ShaderMaterial; clearMater
     mesh.name = `tv-terrain-${d.key}-craft`
     g.add(mesh)
     out.push(mesh)
+    // Its vines, as your own field grows them (scene/TerrainLayer.tsx): cut for the eye once the chunk is placed.
+    if (!b.vines && d.mesh.craft.vines) b.vines = vinesOn(mesh, d.mesh.craft.vines, mats.craft().solid.uniforms, null, () => { b.vines = null })
   }
   return out
 }

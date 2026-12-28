@@ -21,7 +21,9 @@
  *
  * The blocks are the camera's: the 3 by 3 by 3 chunks round the avatar as of
  * tape time (store/useTvTerrain.ts tvTerrainVoxels), read through the same
- * voxel frame (lib/tv/terrainCamera.ts). Render space, up is render +Y, as
+ * voxel frame (lib/tv/terrainCamera.ts). The glide lands on a footing's
+ * centre; OtherAvatar then stands the avatar on that footing's floor, as
+ * every avatar stands (scene/useRestDrop.ts AvatarRest). Render space, up is render +Y, as
  * TV's camera has it. Per frame: a few dozen cell reads and nothing
  * allocated; the frame's BigInt sums run only on a move or a re-anchor.
  */

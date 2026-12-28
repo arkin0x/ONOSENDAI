@@ -78,8 +78,7 @@ export const FIRST_CLEAR = 3
  * never cut (the avatar's cell spans half a block either way, the top of
  * the block under it half a block down).
  */
-export const CUT_RADIUS = 1.6
-export const CUT_SOFT = 0.45
+export { CUT_RADIUS, CUT_SOFT } from '../../terrain/tvCutCone'
 export const CUT_KEEP = 0.15
 export const CUT_END = 0.5
 export const CUT_FLOOR = 0.45

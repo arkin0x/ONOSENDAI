@@ -100,6 +100,28 @@ export function projectorOrigin(s: { anchor: Position; scaleExp: number }): Posi
   return alignedOrigin(committedAnchor() ?? s.anchor, s.scaleExp)
 }
 
+/** How far out a marker placed by its bearing alone is put, in normalised device coordinates: past every edge, on the bearing. */
+const BEARING_REACH = 1e6
+
+/**
+ * Where a target's marker goes on the screen, from its projection (`px`, `py`, after the perspective divide) and its
+ * direction in the camera's frame (`v`, of length `len`). Behind the camera the projection is mirrored back about the
+ * line of sight (`axis`). When the projection is not a number (a point in the camera's own plane, or on the camera
+ * itself, or one too far for the divide), the marker goes out along its bearing past the edge, where the edge chevron
+ * points the right way; with no bearing at all (the camera standing on it) it is dead ahead, on the screen: `ahead`.
+ * Never a value the HUD cannot draw.
+ */
+export function screenPoint(
+  px: number, py: number, behind: boolean, axis: { x: number; y: number }, v: { x: number; y: number; z: number }, len: number,
+): { x: number; y: number; ahead: boolean } {
+  if (Number.isFinite(px) && Number.isFinite(py)) return { x: behind ? 2 * axis.x - px : px, y: behind ? 2 * axis.y - py : py, ahead: false }
+  const ux = Number.isFinite(v.x / len) ? v.x / len : 0
+  const uy = Number.isFinite(v.y / len) ? v.y / len : 0
+  const side = Math.hypot(ux, uy)
+  if (!(side > 1e-9)) return { x: axis.x, y: axis.y, ahead: true }
+  return { x: axis.x + (ux / side) * BEARING_REACH, y: axis.y + (uy / side) * BEARING_REACH, ahead: false }
+}
+
 export function TargetProjector({ axes, targets }: Props): null {
   const scratch = useMemo(() => new Vector3(), [])
   const forward = useMemo(() => new Vector3(), [])
@@ -129,7 +151,9 @@ export function TargetProjector({ axes, targets }: Props): null {
     viewLens.y = state.camera.projectionMatrix.elements[5]
 
     for (const t of targets) {
-      const [x, y, z] = targetPoint(t, origin, s.scaleExp, axes)
+      // A target that moves (a wild well) where it is this frame; anything else where the list put it.
+      const at = t.track ? t.track() : t.at
+      const [x, y, z] = targetPoint({ at, radius: t.radius }, origin, s.scaleExp, axes)
       scratch.set(x, y, z)
 
       const depth = Math.max(0.001, cam.position.distanceTo(scratch))
@@ -154,11 +178,16 @@ export function TargetProjector({ axes, targets }: Props): null {
       // perspective divide is by a negative w there. That is the only case that
       // needs undoing. The mirror is about the line of sight, which a lens
       // shift moves off the window's middle; the shift itself is not mirrored.
-      const sx = behind ? 2 * axis.x - scratch.x : scratch.x
-      const sy = behind ? 2 * axis.y - scratch.y : scratch.y
+      // A point the divide cannot place (in the camera's own plane, or on the
+      // camera itself) is pointed at by its bearing instead, so a marker is
+      // never lost at any zoom or distance (owner, 2026-12-27: "a target is
+      // always visible"): see screenPoint.
+      const placed = screenPoint(scratch.x, scratch.y, behind, axis, inView, len)
+      const sx = placed.x
+      const sy = placed.y
 
       const dist = (a: 'x' | 'y' | 'z'): bigint => {
-        const d = t.at[a] - s.anchor[a]
+        const d = at[a] - s.anchor[a]
         return d < 0n ? -d : d
       }
       // Chebyshev rather than Euclidean: no bigint square root, and for "how far
@@ -179,7 +208,7 @@ export function TargetProjector({ axes, targets }: Props): null {
         ...(chosen ? { chosen } : {}),
         x: sx,
         y: sy,
-        onScreen: !behind && Math.abs(sx) <= 1 && Math.abs(sy) <= 1,
+        onScreen: placed.ahead || (!behind && Math.abs(sx) <= 1 && Math.abs(sy) <= 1),
         behind,
         vx: inView.x / len,
         vy: inView.y / len,

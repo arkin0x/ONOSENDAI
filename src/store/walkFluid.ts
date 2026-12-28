@@ -1569,8 +1569,8 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
   subIo[SUB_NOW] = now
   subIo[SUB_K] = k
   bodyFromWalk(k)
-  // Its speed coming in, for how hard a landing on a core sounds (store/wellSounds.ts).
-  const speed = Math.sqrt(b.v[0] * b.v[0] + b.v[1] * b.v[1] + b.v[2] * b.v[2])
+  // Its speed down along its up coming in: whether coming to stand on a core is a landing, and how hard (store/wellSounds.ts).
+  const down = -(b.v[0] * b.up[0] + b.v[1] * b.up[1] + b.v[2] * b.up[2])
   carryOn(dt)
   for (subIo[SUB_LEFT] = dt; subIo[SUB_LEFT] > 1e-9 && fluidOn() && wellHold.active; subIo[SUB_LEFT] -= SUB_DT) {
     subIo[SUB_DT_I] = Math.min(SUB_DT, subIo[SUB_LEFT])
@@ -1587,7 +1587,7 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
   wellView.up.set(b.up)
   wellView.turned = true
   tellPull(dt)
-  hearCore(b.onCore, b.onCore && b.core >= 0 && wellField.isMoving(b.core), speed, now)
+  hearCore(b.onCore, b.onCore && b.core >= 0 && wellField.isMoving(b.core), down, now)
 }
 
 // ---------------------------------------------------------------------------

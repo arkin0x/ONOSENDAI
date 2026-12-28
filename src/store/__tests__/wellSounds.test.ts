@@ -15,7 +15,7 @@ import { setTvOn } from '../tvOn'
 import { useSoundMutes } from '../useSoundMutes'
 import { forgetSfxSwitch, setSfxOn } from '../sfxSwitch'
 import { useWellPull } from '../wellPull'
-import { LAND_AIR_MS, LAND_GAP_MS, REENTER_MS, hearCore, hearPull, resetWellSounds } from '../wellSounds'
+import { LAND_AIR_MS, LAND_GAP_MS, LAND_HARD, LAND_MIN_SPEED, REENTER_MS, hearCore, hearPull, resetWellSounds } from '../wellSounds'
 
 /** A fake audio context that counts the sources each sound starts (oscillators and noise). */
 function fakeContext() {
@@ -136,26 +136,38 @@ describe('landing on the core', () => {
     expect(play).toHaveBeenCalledTimes(1)
     expect(play.mock.calls[0][0]).toBe('wellLand')
     // Walking round it: the curve leaves the core for a frame now and then.
-    for (let i = 0; i < 200; i++) { clock += 16; hearCore(i % 9 !== 0, false, 9, clock) }
+    for (let i = 0; i < 200; i++) { clock += 16; hearCore(i % 9 !== 0, false, 1, clock) }
+    expect(play).toHaveBeenCalledTimes(1)
+    // Walking round a weak wild well's small core: long, slow hops off the curve, coming back at a few gibsons a second.
+    for (let i = 0; i < 400; i++) { clock += 16; hearCore(i % 40 >= 30, true, 3, clock) }
+    expect(play).toHaveBeenCalledTimes(1)
+  })
+
+  it('only coming down at LAND_MIN_SPEED or faster', () => {
+    const play = vi.spyOn(sfx, 'play')
+    hearCore(false, false, 0, clock)
+    expect(hearCore(true, false, LAND_MIN_SPEED - 0.5, clock += 1000)).toBe(false)
+    hearCore(false, false, 0, clock += 16)
+    expect(hearCore(true, false, LAND_MIN_SPEED, clock += 1000)).toBe(true)
     expect(play).toHaveBeenCalledTimes(1)
   })
 
   it('a short hop is no landing; a jump that is off the core long enough is, LAND_GAP_MS after the last', () => {
     const play = vi.spyOn(sfx, 'play')
     hearCore(false, false, 0, clock)
-    hearCore(true, false, 10, clock += LAND_AIR_MS)
+    hearCore(true, false, 20, clock += LAND_AIR_MS)
     expect(play).toHaveBeenCalledTimes(1)
     // Off for less than LAND_AIR_MS.
-    hearCore(false, false, 5, clock += 16)
-    hearCore(true, false, 5, clock += LAND_AIR_MS - 30)
+    hearCore(false, false, 20, clock += 16)
+    hearCore(true, false, 20, clock += LAND_AIR_MS - 30)
     expect(play).toHaveBeenCalledTimes(1)
     // A real jump, but within LAND_GAP_MS of the last landing.
-    hearCore(false, false, 5, clock += 16)
-    hearCore(true, false, 5, clock += LAND_AIR_MS)
+    hearCore(false, false, 20, clock += 16)
+    hearCore(true, false, 20, clock += LAND_AIR_MS)
     expect(play).toHaveBeenCalledTimes(1)
     // A real jump after it.
-    hearCore(false, false, 5, clock += LAND_GAP_MS)
-    hearCore(true, false, 5, clock += LAND_AIR_MS)
+    hearCore(false, false, 20, clock += LAND_GAP_MS)
+    hearCore(true, false, 20, clock += LAND_AIR_MS)
     expect(play).toHaveBeenCalledTimes(2)
   })
 
@@ -165,8 +177,8 @@ describe('landing on the core', () => {
     hearCore(true, true, 48, clock += 1000)
     expect(play).toHaveBeenLastCalledWith('wellLandWild', 1)
     hearCore(false, false, 0, clock += 16)
-    hearCore(true, false, 6, clock += LAND_GAP_MS)
-    expect(play).toHaveBeenLastCalledWith('wellLand', 0.25)
+    hearCore(true, false, LAND_HARD / 2, clock += LAND_GAP_MS)
+    expect(play).toHaveBeenLastCalledWith('wellLand', 0.5)
   })
 })
 

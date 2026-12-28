@@ -6,7 +6,7 @@
  * | Sound | When | Not again |
  * |---|---|---|
  * | entering the pull ('wellEnter', a wild well's 'wellEnterWild') | a well starts to pull you (store/wellPull.ts `wells` with gravity on, the same signal as the gravity chip's warning): falling into its reach, or turning gravity on inside it | for that well, until you have been out of its pull for REENTER_MS: jittering at the edge of its reach, or gravity off and on again, is one entry |
- * | landing on the core ('wellLand', a wild core's 'wellLandWild') | your walker comes to stand on a core (lib/gravityWell/wellWalk.ts onCore), after LAND_AIR_MS or more off it | within LAND_GAP_MS of the last: walking over a core, its small hops off the curve, is no landing |
+ * | landing on the core ('wellLand', a wild core's 'wellLandWild') | your walker comes to stand on a core (lib/gravityWell/wellWalk.ts onCore) after LAND_AIR_MS or more off it, coming down onto it at LAND_MIN_SPEED or faster | within LAND_GAP_MS of the last: walking over a core, its small hops off the curve (slow onto it, however long they float on a weak well), is no landing |
  *
  * Only your own walker: nobody else's well sounds, as no other sound effect does. Nothing is published.
  */
@@ -21,8 +21,14 @@ export const REENTER_MS = 4000
 export const LAND_AIR_MS = 180
 /** Two landings at least this far apart, ms. */
 export const LAND_GAP_MS = 1200
-/** The speed onto the core, gibsons a second, that lands at full strength; slower is softer. */
-export const LAND_HARD = 24
+/**
+ * The least speed down onto the core, gibsons a second, for a landing: a jump comes down at about 26 (JUMP_SPEED), a
+ * fall of a gibson or two at 12 to 16; walking over the curve of a small core, or of a weak wild one, leaves it and
+ * comes back at a few.
+ */
+export const LAND_MIN_SPEED = 8
+/** The speed down onto the core, gibsons a second, that lands at full strength (a jump's); slower is softer. */
+export const LAND_HARD = 26
 
 const NONE: ReadonlySet<string> = new Set()
 
@@ -73,15 +79,16 @@ export function hearPull(wells: ReadonlySet<string>, on: boolean, now: number, w
 
 /**
  * The walker under the wells, once a frame (store/walkFluid.ts): standing on a core or not (`onCore`, the core a wild
- * well's: `wild`), and its speed, gibsons a second, before the frame's steps. Plays the landing once it comes to stand
- * on a core after LAND_AIR_MS or more off it, and LAND_GAP_MS or more since the last. Returns whether it played.
+ * well's: `wild`), and its speed down along its up, gibsons a second, before the frame's steps. Plays the landing once
+ * it comes to stand on a core after LAND_AIR_MS or more off it, at LAND_MIN_SPEED or faster, and LAND_GAP_MS or more
+ * since the last. Returns whether it played.
  */
-export function hearCore(onCore: boolean, wild: boolean, speed: number, now: number): boolean {
+export function hearCore(onCore: boolean, wild: boolean, down: number, now: number): boolean {
   const h = heard
   let landed = false
-  if (onCore && !h.onCore && now - h.offAt >= LAND_AIR_MS && now - h.landedAt >= LAND_GAP_MS) {
+  if (onCore && !h.onCore && down >= LAND_MIN_SPEED && now - h.offAt >= LAND_AIR_MS && now - h.landedAt >= LAND_GAP_MS) {
     h.landedAt = now
-    sfx.play(wild ? 'wellLandWild' : 'wellLand', Math.min(1, Math.max(0, speed / LAND_HARD)))
+    sfx.play(wild ? 'wellLandWild' : 'wellLand', Math.min(1, Math.max(0, down / LAND_HARD)))
     landed = true
   }
   if (!onCore && h.onCore) h.offAt = now

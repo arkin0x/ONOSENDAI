@@ -114,6 +114,11 @@ type FadingText = Object3D & { fillOpacity: number; outlineOpacity: number }
 
 /** Drawn after everything else in the scene (`onTop`): after the terrain and Mossweave's vines, and after the walker it names. */
 export const ON_TOP_ORDER = 20
+/**
+ * The soft dark halo round a line drawn over the scene (`onTop`), past its outline, in its own heights: over a bright
+ * floor or wall the outline alone left a red name pale (TV's flat ground, look review of #1658).
+ */
+export const ON_TOP_HALO = 0.25
 
 /**
  * A line drawn over the scene (`onTop`): no wall, floor or vine hides it, its outline included (troika draws the
@@ -427,6 +432,7 @@ export function WorldLabel({
           fillOpacity={opacity}
           outlineWidth={0.06}
           outlineColor="#05070d"
+          outlineBlur={onTop ? ON_TOP_HALO : 0}
           position={small === undefined ? undefined : [-0.14, 0, 0]}
         >
           {text}
@@ -442,6 +448,7 @@ export function WorldLabel({
             fillOpacity={opacity}
             outlineWidth={0.06}
             outlineColor="#05070d"
+            outlineBlur={onTop ? ON_TOP_HALO : 0}
             position={[0.14, 0, 0]}
           >
             {small}
@@ -459,6 +466,7 @@ export function WorldLabel({
             fillOpacity={opacity * subOpacity}
             outlineWidth={0.06}
             outlineColor="#05070d"
+            outlineBlur={onTop ? ON_TOP_HALO : 0}
             position={[0, -subCentre(subScale), 0]}
           >
             {sub}

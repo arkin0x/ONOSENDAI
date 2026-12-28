@@ -32,6 +32,9 @@ import { useFingerInput } from '../../hooks/useFingerInput'
 import { useShip } from '../../store/useShip'
 import { SAILFIN } from '../../lib/ships/shipDef'
 import { mount, settled, type Host, type Mounted } from '../../test/elementRoot'
+import { walkKeyDown, walkKeyUp } from '../../hooks/useKeyboard'
+import { holding, holdReleaseAll } from '../../store/walkHold'
+import { useCyberspace } from '../../store/useCyberspace'
 
 /** An event as the browser hands it to the window's listeners. */
 const fire = async (type: string, more: Record<string, unknown> = {}): Promise<void> => {
@@ -52,6 +55,7 @@ afterEach(async () => {
   await open?.unmount()
   open = null
   useShip.setState({ seated: null })
+  holdReleaseAll()
 })
 
 /**
@@ -72,11 +76,12 @@ async function holdW(drawn: () => boolean, { beats = 30, repeat = true, look = f
   return { gone, changes, reads }
 }
 
+function Seat(): JSX.Element { return <ShipThrottle finger={useFingerInput()} terrain /> }
+function OnFoot(): JSX.Element { return <WalkStickHome finger={useFingerInput()} held={false} terrain /> }
+const throttle = (): boolean => !!open?.all().some((h) => wears(h, 'ship-throttle'))
+const stick = (): boolean => !!open?.all().some((h) => wears(h, 'walkstick-home') && !wears(h, 'walkstick-home--keys'))
+
 describe('W held on a tablet\'s keyboard', () => {
-  function Seat(): JSX.Element { return <ShipThrottle finger={useFingerInput()} terrain /> }
-  function OnFoot(): JSX.Element { return <WalkStickHome finger={useFingerInput()} held={false} terrain /> }
-  const throttle = (): boolean => !!open?.all().some((h) => wears(h, 'ship-throttle'))
-  const stick = (): boolean => !!open?.all().some((h) => wears(h, 'walkstick-home') && !wears(h, 'walkstick-home--keys'))
 
   it('seated: the throttle stays, with the repeat, without it, and with a thumb looking meanwhile', async () => {
     useShip.setState({ seated: SAILFIN })
@@ -108,6 +113,50 @@ describe('W held on a tablet\'s keyboard', () => {
     await fire('pointermove', { pointerType: 'mouse', pointerId: 1 })
     expect(throttle()).toBe(false)
     await thumb('pointerdown')
+    expect(throttle()).toBe(true)
+  })
+})
+
+describe('what W itself does, as before (hooks/useKeyboard.ts beside the window\'s listeners)', () => {
+  const press = async (repeat: boolean): Promise<void> => {
+    const e = { code: 'KeyW', key: 'w', repeat, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, preventDefault: () => {} }
+    walkKeyDown(e)
+    await fire('keydown', e)
+  }
+  const lift = async (): Promise<void> => { walkKeyUp('KeyW'); await fire('keyup', { code: 'KeyW', key: 'w', repeat: false }) }
+
+  it('on foot: W walks from the press, its repeats add nothing, the key-up stops it, and the stick stays', async () => {
+    useCyberspace.setState({ walking: true })
+    open = await mount(<OnFoot />)
+    await thumb('pointerdown'); await thumb('pointerup')
+    await press(false)
+    expect(holding()).toBe(true)
+    expect(stick()).toBe(true)
+    for (let i = 0; i < 10; i++) {
+      await press(true)
+      expect(holding()).toBe(true)
+      expect(stick()).toBe(true)
+    }
+    await lift()
+    expect(holding()).toBe(false)
+    expect(stick()).toBe(true)
+  })
+
+  it('seated: W steps the throttle once, its repeats add nothing, the key-up keeps the step, and the throttle stays', async () => {
+    useCyberspace.setState({ walking: true })
+    useShip.setState({ seated: SAILFIN, step: 0 })
+    open = await mount(<Seat />)
+    await thumb('pointerdown'); await thumb('pointerup')
+    await press(false)
+    expect(useShip.getState().step).toBe(1)
+    expect(throttle()).toBe(true)
+    for (let i = 0; i < 10; i++) {
+      await press(true)
+      expect(useShip.getState().step).toBe(1)
+      expect(throttle()).toBe(true)
+    }
+    await lift()
+    expect(useShip.getState().step).toBe(1)
     expect(throttle()).toBe(true)
   })
 })

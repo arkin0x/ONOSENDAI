@@ -2,10 +2,9 @@
  * LinksPanel.tsx: the menu's Official panel, the official places to read
  * about and build on Cyberspace, each a link that opens in a new tab.
  *
- * The last two rows are arkinox himself (arkinox, 2026-11-21: "lets add my X
- * profile to the onosendai menu official links, as well as my nostr profile
- * under that. put an appropriate icon for each"): his X account, then his
- * nostr profile, each with its mark (BrandMarks.tsx). The nostr row is a real
+ * The last row is arkinox himself: his nostr profile, with its mark
+ * (BrandMarks.tsx). His X account was taken off the list (arkinox,
+ * 2026-12-28: "remove my X handle from the official links"). The nostr row is a real
  * link to his profile on njump, the page ONOSENDAI already falls back to for
  * nostr addresses (sno-core sellerLink), so a long press, a copy or a middle
  * click gets a page that opens anywhere; a plain tap opens his profile right
@@ -15,7 +14,7 @@
 import { nip19 } from 'nostr-tools'
 import type { MouseEvent } from 'react'
 import { Explanation } from './Explanation'
-import { NostrMark, XMark } from './BrandMarks'
+import { NostrMark } from './BrandMarks'
 import { STRAYLIGHT_INVITE } from '../tutorial/straylight'
 import { useProfileView } from '../store/useProfileView'
 
@@ -39,7 +38,6 @@ export const OFFICIAL: OfficialLink[] = [
   { href: 'https://snocrash.art', name: 'SnoCrash', what: 'SNO format 3D model builder' },
   { href: 'https://github.com/arkin0x/ONOSENDAI/tree/v2', name: 'ONOSENDAI v2 Codebase', what: 'this client on GitHub' },
   { href: 'https://www.youtube.com/@onosendaitv', name: 'Cyberspace TV', what: 'the 24/7 live stream' },
-  { href: 'https://x.com/arkinoxreturns', name: 'arkinox on X', what: 'the author of Cyberspace', mark: XMark },
   { href: `https://njump.me/${nip19.npubEncode(ARKINOX_PUBKEY)}`, name: 'arkinox on nostr', what: 'the author of Cyberspace', mark: NostrMark, pubkey: ARKINOX_PUBKEY },
 ]
 
@@ -81,9 +79,9 @@ export function LinksPanel(): JSX.Element {
         chat on Armada where people exploring cyberspace hang out. cyberspace.international is for teaching
         Cyberspace and bringing more people and apps to it. SnoCrash builds 3D
         models in the SNO format that Cyberspace objects use. The ONOSENDAI v2
-        Codebase is the source code of this client on GitHub. The last two are
-        arkinox, the author of Cyberspace, on X and on nostr; his nostr profile
-        opens right here instead.
+        Codebase is the source code of this client on GitHub. The last is
+        arkinox, the author of Cyberspace, on nostr; his profile opens right
+        here instead.
       </Explanation>
     </section>
   )

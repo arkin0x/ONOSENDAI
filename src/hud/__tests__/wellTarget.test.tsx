@@ -203,6 +203,13 @@ describe('a wild well\'s target follows the well', () => {
     await m.unmount()
   })
 
+  it('by the wild wells\' own clock, as it is at each frame: a clock set after the marker was made is the one read', () => {
+    const t = wellTargetMarker(wildTarget(), well.plane)!
+    expect(t.track!()).toEqual(wildCentreAt(well, NOW))
+    setWildClockForTest(() => NOW + 90_000)
+    expect(t.track!()).toEqual(wildCentreAt(well, NOW + 90_000))
+  })
+
   it('none in another plane, and none while wild wells are off', () => {
     expect(wellTargetMarker(wildTarget(), 1 - well.plane)).toBeNull()
     setWildWellsSwitchForTest(false)

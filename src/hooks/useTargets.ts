@@ -87,7 +87,7 @@ export function presenceTags(
  * orbit and the wild wells' clock every frame, the same as the scene draws it from (scene/WildWells.tsx), so a ship's
  * pointer always heads to where it is now. None while wild wells are off.
  */
-export function wellTargetMarker(t: WellTarget | null, plane: number, now: () => number = wildClock.now): CyberTarget | null {
+export function wellTargetMarker(t: WellTarget | null, plane: number, now: () => number = () => wildClock.now()): CyberTarget | null {
   if (!t) return null
   if (t.kind === 'placed') return t.plane === plane ? { id: WELL_TARGET, label: `WELL ${placedCode(t.id)}`, color: STAR_GOLD, at: t.at } : null
   const w = t.well

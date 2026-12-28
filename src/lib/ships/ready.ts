@@ -15,6 +15,13 @@ import { isCut, keepCut, type ShipView } from './cut'
 import type { ShipPart, ShipWant } from './cutJob'
 import { skiffQuality } from './skiff/quality'
 import { giveSky, skyKnown } from './skiff/sky'
+import { shipLook } from './flight'
+
+/**
+ * A kind whose model comes in a chunk of its own (flight.ts ShipLook model, the Brawler's) is cut on the page once it has
+ * come, not in the worker: it is ready as soon as its model is.
+ */
+const ownModel = (id: string): boolean => !!shipLook(id).model
 
 /** In the order they are wanted. */
 const VIEWS: readonly ShipView[] = ['seat', 'lite', 'outside']
@@ -68,7 +75,7 @@ function giveUp(): void { failed = true; stop(); changed() }
 function next(): ShipWant | null {
   if (skiffQuality() === 'full' && !skyKnown() && !given.has('sky')) return { sky: true }
   const rest: Array<{ id: string; view: ShipView }> = []
-  for (const view of VIEWS) for (const id of ships) if (!isCut(id, view) && !given.has(`${id} ${view}`)) rest.push({ id, view })
+  for (const view of VIEWS) for (const id of ships) if (!ownModel(id) && !isCut(id, view) && !given.has(`${id} ${view}`)) rest.push({ id, view })
   const rank = (w: { id: string; view: ShipView }): number => (w.view === 'seat' ? 0 : 2) + (w.id === sitting ? 0 : 1)
   return rest.sort((a, b) => rank(a) - rank(b))[0] ?? null
 }
@@ -103,6 +110,7 @@ function go(): void {
 export function prepareShip(id: string): void {
   if (ships.has(id)) return
   ships.add(id)
+  shipLook(id).model?.load().then(changed, () => { ships.delete(id) })
   go()
 }
 
@@ -119,9 +127,11 @@ export function sitInShip(id: string | null): void {
 
 /** Whether `view` of the ship `id` can be drawn without the page standing still for it (or nothing better is to come). */
 export function shipReady(id: string, view: ShipView): boolean {
+  const model = shipLook(id).model
+  if (model && !model.loaded()) return false
   if (noWorker() || (overdue && id === sitting && view === 'seat')) return true
   // The light ship wears the simple metal, which mirrors no sky.
-  return isCut(id, view) && (view === 'lite' || skiffQuality() !== 'full' || skyKnown())
+  return (ownModel(id) || isCut(id, view)) && (view === 'lite' || skiffQuality() !== 'full' || skyKnown())
 }
 
 const subscribe = (l: () => void): (() => void) => { listeners.add(l); return () => { listeners.delete(l) } }

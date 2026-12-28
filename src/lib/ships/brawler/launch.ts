@@ -5,10 +5,8 @@
  * an upright phone), so a missile starts on the same line of sight as the mouth it is drawn leaving: the mouth in the
  * eye's own space, carried into the world at the ship's own size (BRAWLER_SCALE gibsons a unit). It leaves along the
  * flight line, straight ahead, before it turns for its target.
- *
- * And what the seat shows of the launchers (brawlerPod): a pod docked, the missiles you have, its Salvage, and how many
- * have left each side, written by the store (store/useSwarm.ts, store/useBrawler.ts) and read by the cockpit, its
- * display and the ship from outside. A few numbers, nothing kept.
+
+ * What the launchers show of your pod is the seat's (lib/ships/seatWeapon.ts seatPod).
  */
 
 import { Matrix4, Vector3 } from 'three'
@@ -25,15 +23,8 @@ export const TUBES_LOCAL: ReadonlyArray<readonly [number, number, number]> = (()
   return TUBES_SHIP.map((p) => { const v = new Vector3(...p).applyMatrix4(inv); return [v.x, v.y, v.z] as const })
 })()
 
-/** What the seat shows of the launchers. */
-export const brawlerPod = { docked: false, missiles: 0, salvage: 0, left: 0, right: 0 }
 /** Where the seat draws the launchers now (the cockpit's layout sets it; null for their true place), and how far the eye looks down. */
 export const brawlerSeat: { place: LauncherPlace | null; dip: number } = { place: null, dip: 0.03 }
-
-/** A missile left the `side` launcher: counted for its lamps, its rings and the display. */
-export function noteBrawlerLaunch(side: 1 | -1): void {
-  if (side > 0) brawlerPod.right++; else brawlerPod.left++
-}
 
 const m = new Matrix4(), v = new Vector3()
 

@@ -20,8 +20,15 @@
  * shipDef.ts. A new ship is one entry in each and a folder of its own.
  */
 
-import { registerShipLook, shipFlight, type ShipFlight } from './flight'
-import { SAILFIN, SHIP_KINDS, SKIFF, type ShipKind } from './shipDef'
+import { registerShipLook, shipFlight, type ShipFlight, type ShipLook } from './flight'
+import { BRAWLER, SAILFIN, SHIP_KINDS, SKIFF, type ShipKind } from './shipDef'
+import { buildBrawlerCockpit } from './brawler/brawlerCockpit'
+import { brawlerData, loadBrawler } from './brawler/data'
+import { brawlerMuzzle } from './brawler/launch'
+import { noteSeatLaunch } from './seatWeapon'
+import { brawlerToyGeometry } from './brawler/model'
+import brawlerIcon from './brawler/brawler.png'
+import { BRAWLER_VOICE } from './sound/brawlerVoice'
 import { buildSailfinCockpit } from './sailfin/sailfinCockpit'
 import { sailfinToyGeometry } from './sailfin/sailfinItem'
 import sailfinIcon from './sailfin/sailfin.png'
@@ -44,12 +51,22 @@ export interface ShipParts {
   /** The hotbar's picture, and its toy as a model made in code. */
   icon: string
   geometry: () => { positions: Float32Array; colors: Float32Array; index: number[] }
+  /** A model in a chunk of its own, and where its WEAPON's LAUNCH leaves from (flight.ts ShipLook). */
+  model?: ShipLook['model']
+  launchFrom?: ShipLook['launchFrom']
 }
 
 /** Each kind's own parts, by its id (lib/ships/shipDef.ts). */
 export const SHIP_PARTS: Record<string, ShipParts> = {
   [SKIFF.id]: { voice: FIRST_SHIP_VOICE, cockpit: buildSkiffCockpit, icon: skiffIcon, geometry: skiffToyGeometry },
   [SAILFIN.id]: { voice: SAILFIN_VOICE, cockpit: buildSailfinCockpit, icon: sailfinIcon, geometry: sailfinToyGeometry },
+  // The Brawler's model comes in a chunk of its own (brawler/data.ts).
+  [BRAWLER.id]: {
+    voice: BRAWLER_VOICE, cockpit: buildBrawlerCockpit, icon: brawlerIcon, geometry: brawlerToyGeometry,
+    model: { load: loadBrawler, loaded: () => brawlerData() !== null },
+    // Its tubes take turns, the sides one after another; each missile flies three cells along the flight line first.
+    launchFrom: { at: (eye, f, side, shot, out) => brawlerMuzzle(eye, f, side, Math.floor(shot / 2), out), lead: 3, fired: noteSeatLaunch },
+  },
 }
 
 const clamp01 = (n: number): number => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0)
@@ -94,6 +111,8 @@ function wire(kind: ShipKind, parts: ShipParts, sound: Voice): void {
     state,
     icon: parts.icon,
     geometry: parts.geometry,
+    model: parts.model,
+    launchFrom: parts.launchFrom,
     sound: {
       enter: () => sound.enter(toLookState(state, shipFlight, kind.steps)),
       update: (f) => sound.update(toLookState(state, f, kind.steps)),
@@ -108,6 +127,10 @@ for (const kind of SHIP_KINDS) {
   const parts = SHIP_PARTS[kind.id]
   if (parts) wire(kind, parts, kind.id === SKIFF.id ? shipSound : makeShipSound(parts.voice))
 }
+
+// A model in a chunk of its own is fetched once the page has settled: its blueprint's pictures and its toy need it,
+// whoever has never sat in it (gameBlueprint.ts drawShip waits for it too).
+if (typeof window !== 'undefined') setTimeout(() => { for (const p of Object.values(SHIP_PARTS)) p.model?.load().catch(() => undefined) }, 8000)
 
 /** The Skiff's flight as its cockpit and its voice read it. */
 export const skiffLookState: ShipFlightState = shipLookState(SKIFF.id)!

@@ -37,7 +37,7 @@ export function fakeContext(state: 'running' | 'suspended' | 'interrupted' = 'ru
     createOscillator: () => node('osc', { type: 'sine', frequency: param(440), detune: param(0) }),
     createBiquadFilter: () => node('filter', { type: 'lowpass', frequency: param(350), Q: param(1) }),
     createStereoPanner: () => node('pan', { pan: param(0) }),
-    createBufferSource: () => node('source', { buffer: null, loop: false, playbackRate: param(1) }),
+    createBufferSource: () => node('source', { buffer: null, loop: false }),
     createDynamicsCompressor: () => node('comp', { threshold: param(), knee: param(), ratio: param(), attack: param(), release: param() }),
     createWaveShaper: () => node('shaper', { curve: null }),
     createBuffer: (_c: number, n: number) => { const d = new Float32Array(n); return { getChannelData: () => d, length: n } },

@@ -9,7 +9,9 @@
 import type { Object3D } from 'three'
 import { FOLLOW_DISTANCE, FOLLOW_DISTANCE_PER_CELL } from '../followSettings'
 import { shipFlight } from './flight'
-import { SAILFIN, SKIFF } from './shipDef'
+import { BRAWLER, SAILFIN, SKIFF } from './shipDef'
+import { BRAWLER_ENGINE, BRAWLER_REACH, BRAWLER_SCALE, BRAWLER_SPAN, BRAWLER_TIPS } from './brawler/model'
+import { buildBrawlerOutside } from './brawler/brawlerOutside'
 import { SAILFIN_ENGINE, SAILFIN_REACH, SAILFIN_SPAN, SAILFIN_TIPS } from './sailfin/model'
 import { buildSailfinOutside } from './sailfin/sailfinOutside'
 import { SKIFF_REACH } from './skiff/model'
@@ -49,6 +51,15 @@ const LOOKS: Record<string, ShipOutsideLook> = {
     span: SAILFIN_SPAN,
     tips: SAILFIN_TIPS,
     build: (lite) => buildSailfinOutside({ cruise: Math.max(...SAILFIN.steps), lite }),
+  },
+  // The Brawler (brawler/brawlerOutside.ts): twice the Sailfin's size, its three violet exhausts its own fire.
+  [BRAWLER.id]: {
+    scale: BRAWLER_SCALE,
+    reach: BRAWLER_REACH,
+    engine: { at: [0, BRAWLER_ENGINE[1], BRAWLER_ENGINE[2]], size: 0 },
+    span: BRAWLER_SPAN,
+    tips: BRAWLER_TIPS,
+    build: (lite) => buildBrawlerOutside({ cruise: Math.max(...BRAWLER.steps), lite }),
   },
 }
 

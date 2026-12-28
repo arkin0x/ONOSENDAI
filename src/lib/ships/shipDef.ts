@@ -19,6 +19,7 @@
 
 import type { Arrangement } from '../blueprint/format'
 import { SAILFIN_BUILD } from './sailfinRecipe'
+import { BRAWLER_BUILD } from './brawlerRecipe'
 import type { ShipPower } from './fuel'
 
 export interface ShipKind {
@@ -55,7 +56,15 @@ export interface ShipKind {
   burnEase: number
   /** What it runs on (lib/ships/fuel.ts): a Singularity core never runs out, which is also what saying nothing means; a Glowcore is a tank that does. */
   power?: ShipPower
+  /**
+   * What its seat adds to the controls (owner, 2026-12-28): WEAPON in SMASH's place, opening to these holds (FIRE the
+   * gatling, LAUNCH your swarm pod from the ship's own launchers). Left out, the seat has no WEAPON.
+   */
+  weapon?: readonly WeaponHold[]
 }
+
+/** A hold under a seat's WEAPON (store/useSeatWeapon.ts). */
+export type WeaponHold = 'fire' | 'launch'
 
 /** The Singularity core (lib/terrain/blocks.ts id 196). */
 export const SINGULARITY_CORE = 196
@@ -116,15 +125,18 @@ export const SAILFIN: ShipKind = {
  * 16 are under the Sailfin's slowest, its afterburner 24; it takes about a second to reach its top step and longer to
  * stop, where the Sailfin snaps. Its side thrusters are the weakest, and its afterburner the slowest to come on.
  *
- * How you get one is not decided: no recipe and no blueprint here. Off everywhere (released.ts) but on a preview build
- * with its own switch, `?brawler=1` (shipGrant.ts).
+ * Its blueprint is the game's own from day one, as the Sailfin's is (owner, 2026-12-28): shown by crafting any of the
+ * materials it asks for. 68 blocks round one Singularity core (brawlerRecipe.ts; the recipe is the coordinator's call).
  */
 export const BRAWLER: ShipKind = {
   id: 'brawler',
   name: 'The Brawler',
   itemId: 1102,
   cardId: 'game:ship-brawler',
-  about: 'A heavy armoured ship with two launchers for your swarm pod. It can survey from the seat.',
+  about: 'A heavy armoured ship on a Singularity core. Your swarm pod fires from its two launchers.',
+  recipe: BRAWLER_BUILD,
+  keyHex: '235617663dc7dd4d99a86a368b994bf1d7f72e7fbc64123fdf217f80eeb6c4ab',
+  lookup: '7b1de3dd9d723347e011e3ddbdd59939a20c1e5794c399ab5dfa5243bc37be3e',
   unlock: [],
   steps: [0, 8, 12, 16],
   burn: 24,
@@ -132,6 +144,7 @@ export const BRAWLER: ShipKind = {
   decel: 14,
   thrust: 7,
   burnEase: 0.9,
+  weapon: ['fire', 'launch'],
 }
 
 /** Every kind of ship, in the order their blueprints are listed: the starter first. */

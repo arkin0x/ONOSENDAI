@@ -15,7 +15,7 @@
 
 import { BufferGeometry, Float32BufferAttribute, Matrix4, Vector3 } from 'three'
 import { shipPieces, type Piece, type ShipView } from '../cut'
-import { BRAWLER_ID } from '../shipGrant'
+import { BRAWLER } from '../shipDef'
 import { brawlerData, brawlerPart, type BrawlerPart } from './data'
 
 /** The pilot's eye, in ship units (the model's own mark). */
@@ -47,7 +47,7 @@ const HELM = 1
  */
 export interface LauncherPlace { pull: number; lift: number; fwd: number; toe: number; tilt: number }
 /** On an upright phone (the design study's own, drawn at 390x844). */
-export const SEAT_UPRIGHT: LauncherPlace = { pull: 0.8, lift: 0.8, fwd: 1.5, toe: 14, tilt: -24 }
+export const SEAT_UPRIGHT: LauncherPlace = { pull: 0.1, lift: 0.95, fwd: 0.6, toe: 14, tilt: -24 }
 /** On a wide screen: brought in and forward a little, so they stand in the upper corners (at their true place they are just outside the frame). */
 export const SEAT_WIDE: LauncherPlace = { pull: 0.3, lift: 0.15, fwd: 0.8, toe: 8, tilt: -12 }
 
@@ -147,7 +147,7 @@ export function brawlerParts(view: BrawlerView, opts: { pod?: boolean; place?: L
   const solid = new Gather(), glass = new Gather(), lights = new Gather(), launchers = new Gather(), launcherLights = new Gather(), bar = new Gather()
   const lit = (k: number): boolean => k !== LIGHT.SOLID
   // The hull: from the seat without the helm (you sit in its open canopy), with the sill in its place.
-  const inHull = (mat: number, k: number, f: number): boolean => !(seat && f & HELM)
+  const inHull = (_mat: number, _k: number, f: number): boolean => !(seat && f & HELM)
   if (lite) solid.add(hull, (mat, k, f) => inHull(mat, k, f), false)
   else {
     solid.add(hull, (mat, k, f) => inHull(mat, k, f) && !lit(k) && !isGlass(mat), false)
@@ -195,5 +195,5 @@ export function brawlerToyGeometry(): { positions: Float32Array; colors: Float32
 /** A view's pieces, cut once and kept (cut.ts shipPieces), but never kept empty: before the model has come they are made each time, and are empty. */
 export function brawlerPieces<T extends object>(view: ShipView, model: () => T): { [K in keyof T]: Piece } {
   if (!brawlerData()) return model() as unknown as { [K in keyof T]: Piece }
-  return shipPieces(BRAWLER_ID, view, model)
+  return shipPieces(BRAWLER.id, view, model)
 }

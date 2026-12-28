@@ -7,12 +7,13 @@
  * people's and for weak phones: one mesh of a few hundred triangles in the simple metal, and its fire.
  */
 
-import { AddEquation, ConstantAlphaFactor, CustomBlending, Group, Mesh, NoBlending, OneFactor, OneMinusConstantAlphaFactor, ZeroFactor, type Material, type Object3D, type WebGLRenderer } from 'three'
+import { Group, Mesh, type Material, type Object3D, type WebGLRenderer } from 'three'
 import { shipFlight } from '../flight'
+import { lessMotion, outsideNet, shipFade } from '../look/outsideKit'
 import { shipPieces } from '../cut'
 import { SAILFIN } from '../shipDef'
 import { type FireState } from '../skiff/fire'
-import { noteTrouble, plainMetal, shaderTrouble, skiffCheck, skiffState } from '../skiff/check'
+import { skiffCheck, skiffState } from '../skiff/check'
 import { skiffQuality, skiffStruggles, type SkiffQuality } from '../skiff/quality'
 import type { SoundProbe } from '../skiff/sound'
 import { buildSailfinFire } from './fire'
@@ -41,10 +42,6 @@ export interface SailfinOutside { object: Object3D; fade: (opacity: number) => v
 
 /** How far the blade leans at most, radians. */
 export const SAILFIN_FIN_LEAN = 0.14
-
-function lessMotion(): boolean {
-  try { return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches } catch { return false }
-}
 
 /** Build one Sailfin, seen from outside. */
 export function buildSailfinOutside(opts: SailfinOutsideOptions = {}): SailfinOutside {
@@ -122,23 +119,11 @@ export function buildSailfinOutside(opts: SailfinOutsideOptions = {}): SailfinOu
     metal = sailfinMetal({ simple: true, direct: opts.direct }); wear(metal.material); old.dispose()
     if (glassMesh && glassMetal) { const was = glassMetal; glassMetal = sailfinGlass({ simple: true, direct: opts.direct }); glassMesh.material = glassMetal.material; was.dispose() }
   }
-  const net = (renderer: WebGLRenderer): void => {
-    const where = lite ? 'light sailfin' : 'sailfin outside'
-    if (solid.material === metal.material) {
-      const bad = shaderTrouble(renderer, metal.material)
-      if (bad) {
-        noteTrouble(`${where} ${simple ? 'simple' : 'full'} metal`, bad)
-        if (!simple) toSimple(); else { const m = plainMetal(); plain.push(m); wear(m) }
-      }
-    }
-    if (glassMesh && glassMetal && glassMesh.material === glassMetal.material) {
-      const bad = shaderTrouble(renderer, glassMetal.material)
-      if (bad) { noteTrouble(`${where} glass`, bad); const m = plainMetal(true); plain.push(m); glassMesh.material = m }
-    }
-    for (const l of lights) if (l.mesh.visible) { const bad = shaderTrouble(renderer, l.mesh.material as Material); if (bad) { noteTrouble(`${where} lights`, bad); l.mesh.visible = false } }
-    if (fire.mesh.visible) { const bad = shaderTrouble(renderer, fire.mesh.material as Material); if (bad) { noteTrouble(`${where} fire`, bad); fire.mesh.visible = false } }
-    if (!lite) skiffState.outside = solid.material === metal.material ? (simple ? 'simple' : 'full') : 'plain'
-  }
+  const net = outsideNet({
+    name: 'sailfin', lite, solid, metal: () => metal.material, simple: () => simple, toSimple, wear, plain, fire: fire.mesh,
+    glass: () => (glassMesh && glassMetal ? { mesh: glassMesh, material: glassMetal.material } : null),
+    lights: () => lights.map((l) => l.mesh),
+  })
   fire.mesh.onBeforeRender = (renderer: WebGLRenderer) => {
     if (frames < 240) { frames++; net(renderer) }
     if (!lite && !opts.direct) skiffCheck(renderer)
@@ -162,28 +147,7 @@ export function buildSailfinOutside(opts: SailfinOutsideOptions = {}): SailfinOu
     lean += (want - lean) * (1 - Math.exp(-(dt || 1) * 5))
     hinge.rotation.z = lean
   }
-  // Coming and going, as the Skiff's: the hull laid over what is behind it by a share the blend holds (the pixel's own
-  // alpha is the bloom's tag and is left alone), the fire's light by the same share. Whole, it is drawn as ever.
-  let shown = 1
-  const fade = (opacity: number): void => {
-    const o = Math.min(1, Math.max(0, opacity))
-    if (o === shown) return
-    const whole = o >= 0.999, was = shown >= 0.999
-    shown = o
-    const hullish = [solid.material as Material, ...lights.map((l) => l.mesh.material as Material)]
-    const f = fire.mesh.material as Material
-    if (whole !== was) {
-      for (const m of hullish) {
-        m.transparent = !whole; m.depthWrite = true
-        m.blending = whole ? NoBlending : CustomBlending
-        m.blendEquation = AddEquation; m.blendSrc = ConstantAlphaFactor; m.blendDst = OneMinusConstantAlphaFactor; m.blendSrcAlpha = ZeroFactor; m.blendDstAlpha = OneFactor
-        m.needsUpdate = true
-      }
-      f.blendSrc = whole ? OneFactor : ConstantAlphaFactor; f.blendSrcAlpha = whole ? OneFactor : ConstantAlphaFactor
-    }
-    for (const m of hullish) m.blendAlpha = o
-    f.blendAlpha = o
-    if (glassMesh) glassMesh.visible = o > 0.5
-  }
+  // Coming and going (look/outsideKit.ts shipFade).
+  const fade = shipFade(() => ({ hullish: [solid.material as Material, ...lights.map((l) => l.mesh.material as Material)], fire: fire.mesh.material as Material, glass: glassMesh }))
   return { object, fade, dispose: () => { for (const u of undo) u() }, stats: { draws, triangles } }
 }

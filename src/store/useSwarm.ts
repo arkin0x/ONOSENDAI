@@ -64,8 +64,8 @@ import { prefersReducedMotion } from '../hooks/useReducedMotion'
 import * as sound from '../lib/swarm/swarmSound'
 import { COVER_CLOSE_MS } from '../lib/swarm/panelMotion'
 import { KickLog } from '../lib/swarm/launchKick'
-import { brawlerMuzzle, noteBrawlerLaunch } from '../lib/ships/brawler/launch'
-import { brawlerPodReady } from './useBrawler'
+import { shipLook } from '../lib/ships/flight'
+import { seatPodReady } from './useSeatWeapon'
 import { useShip } from './useShip'
 
 /** Every launch's moment and side, for the view's kick (scene/LaunchKick.tsx; owner, 2026-12-17). */
@@ -171,8 +171,8 @@ let side: 1 | -1 = 1
 
 /** Hold LAUNCH: the spin-up, then the barrage while still held. A hold already under way goes on. */
 export function holdLaunch(now: number = performance.now()): void {
-  // The pod in hand, or the Brawler's seat with a pod of yours: its launchers fire it (lib/ships/brawler/launch.ts).
-  if (!podInHand() && !brawlerPodReady()) return
+  // The pod in hand, or a seat whose WEAPON launches, with a pod of yours: the ship's launchers fire it (store/useSeatWeapon.ts).
+  if (!podInHand() && !seatPodReady()) return
   if (useSwarm.getState().phase !== 'idle' || useSmashHold.getState().since !== null) return
   useSwarm.setState({ phase: 'spinning', since: now, firingAt: null, launched: 0 })
   // Held again while the lid was still coming down: it opens again from there, and never lands, so no click.
@@ -284,8 +284,6 @@ function tick(n: number): void {
 /* ---- one missile ---- */
 
 const eyeD: Vec3 = [0, 0, 0]
-/** How far a missile from the Brawler's launchers flies straight along the flight line before it turns, cells. */
-export const BRAWLER_LEAD = 3
 const p0: Vec3 = [0, 0, 0]
 const p3: Vec3 = [0, 0, 0]
 const off = [0, 0, 0]
@@ -330,9 +328,10 @@ export function launchOne(now: number = performance.now()): boolean {
   } else { p3[0] = aim[0]; p3[1] = aim[1]; p3[2] = aim[2] }
   const from = side
   side = side === 1 ? -1 : 1
-  // From the Brawler's seat: out of its launchers' tubes, one after another, along the flight line.
-  const ship = brawlerPodReady()
-  if (ship) brawlerMuzzle(eyeD, frame, from, Math.floor(index / 2), p0)
+  // From a seat whose WEAPON launches: out of the ship's own launchers, along the flight line (flight.ts ShipLook launchFrom).
+  const seated = seatPodReady() ? useShip.getState().seated : null
+  const ship = seated ? shipLook(seated.id).launchFrom ?? null : null
+  if (ship) ship.at(eyeD, frame, from, index, p0)
   else launcherAt(eyeD, frame, from, p0)
   // A slot for it: never one whose missile is still flying (freeSlot).
   const slot = freeSlot(now)
@@ -343,8 +342,8 @@ export function launchOne(now: number = performance.now()): boolean {
   const f = swarmPool.flights[slot]
   // A missile still flying whose slot is taken (never, sized as the pool is) never lands: counted as clearing nothing.
   if (f.timer !== null) { clearTimeout(f.timer); noteLanded(0, 'other') }
-  const tf = planFlight(swarmPool.paths, slot * PATH_FLOATS, { p0, p3, frame, side: from, launchS: swarmClock(now), seed, reduced: prefersReducedMotion(), tuning: tuningNow(), lead: ship ? BRAWLER_LEAD : undefined })
-  if (ship) noteBrawlerLaunch(from)
+  const tf = planFlight(swarmPool.paths, slot * PATH_FLOATS, { p0, p3, frame, side: from, launchS: swarmClock(now), seed, reduced: prefersReducedMotion(), tuning: tuningNow(), lead: ship ? ship.lead : undefined })
+  ship?.fired?.(from)
   f.live = true
   f.at = now
   f.hitAt = now + tf * 1000
@@ -597,12 +596,12 @@ useSwarmProfile.subscribe((p, prev) => { if (p.active !== prev.active) rebeat() 
 
 useTerrain.subscribe((t, prev) => {
   if (t.inventory === prev.inventory && t.active === prev.active) return
-  if (useSwarm.getState().phase !== 'idle' && (!t.active || (!podInHand(t.inventory) && !brawlerPodReady(t.inventory)))) releaseLaunch()
+  if (useSwarm.getState().phase !== 'idle' && (!t.active || (!podInHand(t.inventory) && !seatPodReady(t.inventory)))) releaseLaunch()
 })
-// Out of the Brawler's seat while its launchers fire: the barrage ends, unless the pod is in hand.
+// Out of a seat while its launchers fire: the barrage ends, unless the pod is in hand.
 useShip.subscribe((s, prev) => {
   if (s.seated === prev.seated || useSwarm.getState().phase === 'idle') return
-  if (!podInHand() && !brawlerPodReady()) releaseLaunch()
+  if (!podInHand() && !seatPodReady()) releaseLaunch()
 })
 
 // Development only: the swarm, for browser probes (never in a production build).

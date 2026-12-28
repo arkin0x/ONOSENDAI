@@ -78,6 +78,18 @@ export interface ShipVoiceFlavor {
    * up. Low, it dips and sags a little; empty, it sputters, the whistle gone thin. Left out, the ship never starves.
    */
   starve?: { hz: number }
+  /**
+   * A heavy engine's grit (the Brawler; owner, 2026-12-28: "mean, grumbly"): how hard the reeds are driven into a soft
+   * clip after their tone, 0 to 1. Left out, no clip.
+   */
+  growl?: number
+  /**
+   * A lope: the engine chopped in uneven pulses, turns a second at idle and with the throttle fully asked, and how deep
+   * the chop is, 0 to 1. The throttle closes the gaps. Left out, the engine runs smooth.
+   */
+  lope?: { idle: number; full: number; depth: number }
+  /** A sub under everything: a sine and its octave under a low-pass, Hz and how loud. Left out, none. */
+  sub?: { hz: number; level: number }
   /** How the afterburner catches and lets go: the first ship's low boom and falling sigh, or a canvas snapping full and a soft fall. */
   ignite?: 'boom' | 'snap'
   /**
@@ -182,6 +194,7 @@ export function buildShipVoice(ac: BaseAudioContext, def: ShipVoiceDef, dest: Au
   const burnBand = fl.burnTone ?? [500, 1500], burnLevel = fl.burnLevel ?? 0.16
   const nodes = new Set<AudioNode>()
   const sources: AudioScheduledSourceNode[] = []
+  let lopeLate: OscillatorNode | null = null
   const keep = <T extends AudioNode>(n: T): T => { nodes.add(n); return n }
   const gain = (v: number): GainNode => { const g = keep(ac.createGain()); g.gain.value = v; return g }
   const osc = (type: OscillatorType, hz: number): OscillatorNode => { const o = keep(ac.createOscillator()); o.type = type; o.frequency.value = hz; sources.push(o); return o }
@@ -216,7 +229,20 @@ export function buildShipVoice(ac: BaseAudioContext, def: ShipVoiceDef, dest: Au
   // ENGINE: two saws and their fundamental, through the lowpass the throttle opens.
   const e1 = osc(fl.engineWave ?? 'sawtooth', def.engineHz), e2 = osc(fl.engineWave ?? 'sawtooth', def.engineHz * spread), e3 = osc('sine', def.engineHz)
   const engTone = filter('lowpass', fl.engineOpen ?? 320, 1.6), engOut = gain(0.02), engLow = gain(0.008)
-  e1.connect(engTone); e2.connect(engTone); engTone.connect(engOut); engOut.connect(bus); e3.connect(engLow); engLow.connect(bus)
+  e1.connect(engTone); e2.connect(engTone); engOut.connect(bus); e3.connect(engLow); engLow.connect(bus)
+  // Grit (flavor.growl): the reeds' tone through a soft clip; without one, straight on, as ever.
+  if (fl.growl) {
+    const clip = keep(ac.createWaveShaper()), k = 1 + 24 * clamp(fl.growl, 0, 1), n = 1024, curve = new Float32Array(n)
+    for (let i = 0; i < n; i++) { const x = (i / (n - 1)) * 2 - 1; curve[i] = Math.tanh(k * x) / Math.tanh(k) }
+    clip.curve = curve
+    engTone.connect(clip); clip.connect(engOut)
+  } else engTone.connect(engOut)
+  // A lope (flavor.lope): a lopsided pulse riding the engine's level, uneven so it limps at idle.
+  const lope = fl.lope ? osc('square', fl.lope.idle) : null, lopeAmp = fl.lope ? gain(0) : null
+  if (lope && lopeAmp) { const late = osc('square', (fl.lope?.idle ?? 1) * 0.5), lateAmp = gain(0.45); lope.connect(lopeAmp); late.connect(lateAmp); lateAmp.connect(lopeAmp); lopeAmp.connect(engOut.gain); lopeLate = late }
+  // A sub (flavor.sub): a sine and its octave, low-passed, the weight you feel.
+  const subOut = fl.sub ? gain(0) : null
+  if (fl.sub && subOut) { const a = osc('sine', fl.sub.hz), b = osc('sine', fl.sub.hz * 1.99), bg = gain(0.35), low = filter('lowpass', 90, 0.7); a.connect(low); b.connect(bg); bg.connect(low); low.connect(subOut); subOut.connect(bus) }
   // An engine that is not quite even at idle: one slow waver on a reed's pitch and on the engine's level.
   const wobblePitch = fl.wobble ? gain(0) : null, wobbleAmp = fl.wobble ? gain(0) : null
   if (fl.wobble && wobblePitch && wobbleAmp) { const w = osc('sine', fl.wobble.hz); w.connect(wobblePitch); wobblePitch.connect(e1.detune); w.connect(wobbleAmp); wobbleAmp.connect(engOut.gain) }
@@ -408,6 +434,13 @@ export function buildShipVoice(ac: BaseAudioContext, def: ShipVoiceDef, dest: Au
       if (starveAmp) { set(starveAmp.gain, engGain * (hungry >= 1 ? 0.5 : 0.22 * hungry * 2) , t, 0.05); set(e2.detune, 34 * strain - 70 * hungry, t, 0.08) }
       if (fl.wobble && wobblePitch && wobbleAmp) { const idle = Math.max(0, 1 - 2.2 * drive) * (1 - b); set(wobblePitch.gain, 26 * fl.wobble.depth * idle, t, 0.1); set(wobbleAmp.gain, 0.012 * fl.wobble.depth * idle * engLevel, t, 0.1) }
       set(engLow.gain, 0.008 + 0.03 * drive, t, 0.06)
+      if (fl.lope && lope && lopeAmp) {
+        const hz = fl.lope.idle + (fl.lope.full - fl.lope.idle) * a
+        set(lope.frequency, hz, t, 0.1); if (lopeLate) set(lopeLate.frequency, hz * 0.5, t, 0.1)
+        // The chop is deepest at idle and closes as the throttle opens.
+        set(lopeAmp.gain, engGain * fl.lope.depth * (1 - 0.6 * a) * 0.5, t, 0.05)
+      }
+      if (fl.sub && subOut) set(subOut.gain, fl.sub.level * (0.6 + 0.4 * drive + 0.3 * b), t, 0.1)
 
       set(air.frequency, 400 + 2600 * s, t, 0.12); set(airOut.gain, (0.24 * Math.pow(s, 1.3) + luff * Math.max(0, s - a)) * airLevel, t, 0.12)
       set(rail.frequency, def.railHz * (1 + (def.railRise - 1) * s), t, 0.1); set(railOut.gain, 2.4 * Math.pow(s, 0.9) * railLevel * (fl.starve && (v.starve ?? 0) >= 1 ? 0.3 : 1), t, 0.12)

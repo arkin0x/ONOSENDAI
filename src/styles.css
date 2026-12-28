@@ -20767,18 +20767,21 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .terrain-act--develop { animation: none; }
   .terrain-tools__slot--smash > .terrain-act--smash { transition: none; }
 }
-/* ===== The Brawler's seat: WEAPON and UTILITY (store/useBrawler.ts; owner, 2026-12-28) ===== */
-/* In SMASH's and SURVEY's places, PLACE's kept empty, so nothing moves getting in or out. A tap opens its two holds in a
-   column just left of it, each sliding out of it as DEVELOP rises out of SURVEY (the second a breath later); UTILITY's
-   column stands level with UTILITY. FIRE and GATHER are shown dimmed until they are built. */
-.terrain-tools--brawler > .terrain-act--place.is-kept { visibility: hidden; pointer-events: none; }
-.terrain-act--brawler.is-open { --terrain-line: #ffc259; --terrain-face: rgba(255, 194, 89, 0.16); color: #fff; }
+/* ===== A seat's WEAPON (store/useSeatWeapon.ts; owner, 2026-12-28; the Brawler's first) ===== */
+/* In SMASH's place, SURVEY's and PLACE's kept empty, so nothing moves getting in or out. A tap opens its two holds in a
+   column just left of it, each sliding out of it as DEVELOP rises out of SURVEY (the second a breath later). */
+.terrain-tools--weapon > .is-kept { visibility: hidden; pointer-events: none; }
+.terrain-act--weapon.is-open { --terrain-line: #ffc259; --terrain-face: rgba(255, 194, 89, 0.16); color: #fff; }
 .terrain-tools__reveal { position: absolute; top: 0; right: calc(100% + 4px); display: flex; flex-direction: column; gap: 4px; pointer-events: auto; }
-.terrain-tools__reveal.is-utility { top: 48px; }
-.terrain-tools__reveal > .terrain-act { height: 44px; animation: terrain-brawler-reveal 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.terrain-tools__reveal > .terrain-act { height: 44px; animation: terrain-weapon-reveal 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 .terrain-tools__reveal > .terrain-act:nth-child(2) { animation-delay: 40ms; }
 .terrain-tools__reveal > .terrain-act[aria-disabled="true"] { opacity: 0.42; }
-@keyframes terrain-brawler-reveal {
+/* FIRE: the gatling's two-second spin-up fills its bar in the tracers' yellow. */
+.terrain-act--fire .terrain-act__bar { background: rgba(255, 214, 92, 0.2); }
+.terrain-act--fire .terrain-act__bar::after { background: linear-gradient(90deg, #ffb400, #ffe27a, #fff); }
+.terrain-act--fire.is-holding { --terrain-line: #ffd65c; color: #fff; }
+.terrain-act--fire.is-holding .terrain-act__bar::after { animation: terrain-hold var(--hold-ms, 2s) linear forwards; }
+@keyframes terrain-weapon-reveal {
   from { transform: translateX(42px) scale(0.92); opacity: 0; }
   to { transform: none; }
 }
@@ -22236,6 +22239,9 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   /* The cards' NUDGE pad is no thumb button: a mouse opens it from NUDGE over the cards, in GO as in VIEW (hud/PlaceNudge.tsx). */
   .app:has(.terraindock:not(.terraindock--touch)) :is(.touchpad:not(.touchpad--place), .walkside) { display: none; }
   .app:has(.terraindock:not(.terraindock--touch)) .terrain-tools > :is(.terrain-act--place, .terrain-tools__slot--smash, .terrain-tools__slot--survey) { visibility: hidden; pointer-events: none; }
+  /* A seat's WEAPON stays with a mouse (store/useSeatWeapon.ts): its holds carry their keys (R, F), and nothing else on
+     the screen says the seat has them. */
+  .app:has(.terraindock:not(.terraindock--touch)) .terrain-tools--weapon > .terrain-tools__slot--smash { visibility: visible; pointer-events: auto; }
   /* The distance for a mouse (and the wheel) at its own size, in its place beside PLACE's cell, as before: no JUMP or
      DOWN here to tuck it under. */
   .app:has(.terraindock:not(.terraindock--touch)) .terrain-tools > .terrain-tools__slot--air { grid-column: 1; grid-row: 3; align-self: end; position: relative; left: auto; bottom: auto; width: auto; height: 38px; }

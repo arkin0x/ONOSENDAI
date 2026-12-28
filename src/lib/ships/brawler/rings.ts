@@ -9,7 +9,7 @@
  * launcher wherever the seat places it. One small mesh a ring; their colours are the rings' own, never bloomed.
  */
 
-import { BufferGeometry, DoubleSide, Float32BufferAttribute, Matrix4, Mesh, ShaderMaterial, type IUniform } from 'three'
+import { BufferGeometry, DoubleSide, Float32BufferAttribute, Matrix4, Mesh, NoBlending, ShaderMaterial, type IUniform } from 'three'
 import { salvageRing } from '../../salvage/salvageModel'
 import { SOUND } from '../skiff/sound'
 
@@ -77,7 +77,7 @@ export function buildBrawlerRings(opts: { rig?: Matrix4 } = {}): BrawlerRings {
     const uniforms: Record<string, IUniform> = { uPlace: { value: new Matrix4() }, uGain: { value: 1 } }
     const defines: Record<string, string> = {}
     if (opts.rig) { defines.RIG = ''; uniforms.uRig = { value: opts.rig } }
-    const m = new Mesh(geos[t], new ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms, defines, side: DoubleSide, forceSinglePass: true, transparent: !!opts.rig }))
+    const m = new Mesh(geos[t], new ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms, defines, side: DoubleSide, forceSinglePass: true, blending: NoBlending, transparent: !!opts.rig }))
     m.frustumCulled = false
     m.visible = false
     m.name = `brawler-ring-${side ? 'left' : 'right'}-${t + 1}`

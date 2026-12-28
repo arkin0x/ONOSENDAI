@@ -33,14 +33,14 @@
 
 import { WellPlaceCard } from '../hud/WellPlaceCard'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import { Award, Backpack, BookOpen, Box, Cloud, CloudOff, Crosshair, Hammer, LandPlot, Magnet, Music, Rocket, Radar, ScrollText, SlidersHorizontal, Star, Swords, Users, Wrench } from 'lucide-react'
+import { Award, Backpack, BookOpen, Box, Cloud, CloudOff, Crosshair, Hammer, LandPlot, Music, Rocket, Radar, ScrollText, SlidersHorizontal, Star, Swords, Users } from 'lucide-react'
 import { HeldCharge } from './HeldCharge'
 import { HeldLaunchPanel } from './HeldLaunchPanel'
 import { SwarmTuningPanel } from './SwarmTuningPanel'
 import { SwarmProfileChips } from './SwarmProfileChips'
 import { useSwarmProfile } from '../lib/swarm/swarmProfiles'
 import { holdLaunch, useSwarm } from '../store/useSwarm'
-import { brawlerPodReady, inBrawler, toggleBrawlerMenu, useBrawlerUi, type BrawlerMenu } from '../store/useBrawler'
+import { GUN_SPINUP_MS, holdFire, releaseFire, seatHas, seatPodReady, seatWeapon, toggleWeaponMenu, useSeatGun, useWeaponMenu } from '../store/useSeatWeapon'
 import { useBlueprintsUnseen } from '../store/blueprintsUnseen'
 import { LAUNCH_SPINUP_MS } from '../lib/swarm/swarmRules'
 import { HeldFlare } from './HeldFlare'
@@ -93,7 +93,7 @@ import { TerrainCrew, crewChipAsking } from './TerrainCrew'
 import { CrewLayer, CrewPanel, closeCrewLayer } from './CrewPanel'
 import { QUARRY_PLUS_NAME } from '../lib/blueprint/gameCard'
 import { AURORA_ID, COMPILER_ID, HAMMER_ID, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, aurorasHeld, isAurora, isCompiler, isHammer, ownsHammer, isPod, isQuarry, isShip, missilesHeld, ownsPod as ownsPodOf, ownsShip, shipsHeld, voidsirensHeld } from '../lib/terrain/terrainDb'
-import { BRAWLER, SHIP_KINDS } from '../lib/ships/shipDef'
+import { SHIP_KINDS, type WeaponHold } from '../lib/ships/shipDef'
 import { ShipFace } from './ShipFace'
 import { ShipCockpit } from './ShipCockpit'
 import { useShip } from '../store/useShip'
@@ -1433,11 +1433,12 @@ export function terrainKeys(on: EventTarget): () => void {
       if (!e.repeat) { spaceHeld = true; spaceAt = performance.now() }
     }
     // In a ship SMASH (F), MINE (Q), SURVEY (G) and PLACE (E) do nothing: taken, so nothing else answers them either.
-    // The Brawler's seat has its own (store/useBrawler.ts): F holds LAUNCH from its launchers, G holds SURVEY (below,
-    // as on foot); R (FIRE) and Q (GATHER) are kept for what is not built yet, and E does nothing.
-    if (useShip.getState().seated && inBrawler()) {
-      if (e.code === 'KeyF') { take(); if (!e.repeat && !toolsRest()) holdLaunch(); return }
-      if (e.code === 'KeyR' || e.code === 'KeyQ' || e.code === 'KeyE') { take(); return }
+    // A seat with a WEAPON has its own keys (store/useSeatWeapon.ts): F holds LAUNCH from the ship's launchers, R holds
+    // FIRE (the gatling's spin-up); Q, G and E do nothing there.
+    if (useShip.getState().seated && seatWeapon().length) {
+      if (e.code === 'KeyF') { take(); if (!e.repeat && !toolsRest() && seatHas('launch')) holdLaunch(); return }
+      if (e.code === 'KeyR') { take(); if (!e.repeat && !toolsRest()) holdFire(); return }
+      if (e.code === 'KeyQ' || e.code === 'KeyG' || e.code === 'KeyE') { take(); return }
     } else if (useShip.getState().seated && (e.code === 'KeyF' || e.code === 'KeyQ' || e.code === 'KeyG' || e.code === 'KeyE')) { take(); return }
     // Behind you in VIEW the tools' keys rest; the arrows and Q are VIEW's own, on a cursor and a zoom that leave you.
     if (following()) {
@@ -1490,6 +1491,7 @@ export function terrainKeys(on: EventTarget): () => void {
       if (code === 'KeyG') { gHeld = false; gQuiet = false; abandonCard(); cancelSurveyHold() }
       if (code === 'ShiftLeft' || code === 'ShiftRight') switchSurveyHold('survey')
       if (code === 'KeyF') cancelSmashHold(ev.timeStamp)
+      if (code === 'KeyR') releaseFire()
       return
     }
     if (code === 'Space') spaceHeld = false
@@ -1502,9 +1504,10 @@ export function terrainKeys(on: EventTarget): () => void {
     }
     if (code === 'ShiftLeft' || code === 'ShiftRight') switchSurveyHold('survey')
     if (code === 'KeyF') cancelSmashHold(ev.timeStamp)
+    if (code === 'KeyR') releaseFire()
   }
   // The holds end, and the fingers on their buttons are forgotten (holdLook.ts): no lift may come back to this window.
-  const blur = (): void => { gHeld = false; gQuiet = false; spaceHeld = false; stopFinger(); abandonCard(); cancelSurveyHold(); cancelSmashHold(); forgetHoldLooks() }
+  const blur = (): void => { gHeld = false; gQuiet = false; spaceHeld = false; stopFinger(); abandonCard(); cancelSurveyHold(); cancelSmashHold(); releaseFire(); forgetHoldLooks() }
   on.addEventListener('keydown', down, true)
   on.addEventListener('keyup', up, true)
   const win = typeof window !== 'undefined' ? window : null
@@ -1521,93 +1524,74 @@ export function terrainKeys(on: EventTarget): () => void {
 }
 
 /**
- * The Brawler's seat controls (owner, 2026-12-28; store/useBrawler.ts): WEAPON in SMASH's place and UTILITY in SURVEY's,
- * PLACE's slot kept empty, so nothing moves getting in or out. A tap on one opens its two holds in a column beside it,
- * sliding out of it as DEVELOP rises out of SURVEY; a tap again, or on the other, closes it. FIRE and GATHER are shown and
- * do nothing yet (the gatling and the gather beam come later); LAUNCH is the swarm pod's from the ship's launchers, and
- * SURVEY the survey you know, from the seat.
+ * A seat's WEAPON (owner, 2026-12-28; store/useSeatWeapon.ts), for a ship kind with one (shipDef.ts ShipKind weapon):
+ * WEAPON in SMASH's place, SURVEY's and PLACE's slots kept empty, so nothing moves getting in or out. A tap on WEAPON
+ * opens the kind's holds in a column beside it, sliding out of it as DEVELOP rises out of SURVEY; a tap again closes it.
+ * FIRE spins the gatling up (it loosens nothing yet); LAUNCH is the swarm pod's, from the ship's launchers.
  */
-export function BrawlerTools(): JSX.Element {
-  const open = useBrawlerUi((s) => s.open)
+export function SeatWeaponTools({ holds }: { holds: readonly WeaponHold[] }): JSX.Element {
+  const open = useWeaponMenu((s) => s.open)
   const pod = useTerrain((s) => ownsPodOf(s.inventory))
   const missilesLeft = useTerrain((s) => missilesHeld(s.inventory))
   const launchPhase = useSwarm((s) => s.phase)
-  const holding = useSurveyHold((s) => s.since !== null)
-  const surveying = useTerrain((s) => s.surveying.length > 0)
-  const { target } = useSurveyTarget()
-  const canSurvey = !!target || holding
-  const parent = (menu: BrawlerMenu, icon: JSX.Element, word: string): JSX.Element => (
-    <button
-      className={`terrain-act terrain-act--brawler terrain-act--${menu}${open === menu ? ' is-open' : ''}`}
-      {...noCallout}
-      aria-expanded={open === menu}
-      aria-controls="brawler-reveal"
-      onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); toggleBrawlerMenu(menu) }}
-      title={word}
-    >{icon}{word}</button>
-  )
+  const firing = useSeatGun((s) => s.since !== null)
   return (
-    <div className="terrain-tools terrain-tools--brawler" role="group" aria-label="Brawler: weapon and utility">
-      <span className="terrain-tools__slot terrain-tools__slot--smash">{parent('weapon', <Swords size={15} strokeWidth={2.25} aria-hidden data-icon="weapon" />, 'WEAPON')}</span>
-      <span className="terrain-tools__slot terrain-tools__slot--survey">{parent('utility', <Wrench size={15} strokeWidth={2.25} aria-hidden data-icon="utility" />, 'UTILITY')}</span>
+    <div className="terrain-tools terrain-tools--weapon" role="group" aria-label="Weapon">
+      <span className="terrain-tools__slot terrain-tools__slot--smash">
+        <button
+          className={`terrain-act terrain-act--weapon${open ? ' is-open' : ''}`}
+          {...noCallout}
+          aria-expanded={open}
+          aria-controls="weapon-reveal"
+          onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); toggleWeaponMenu() }}
+          title="Weapon"
+        ><Swords size={15} strokeWidth={2.25} aria-hidden data-icon="weapon" />WEAPON</button>
+      </span>
+      <span className="terrain-tools__slot terrain-tools__slot--survey is-kept" aria-hidden />
       <span className="terrain-act terrain-act--place is-kept" aria-hidden />
       {open && (
-        <span id="brawler-reveal" key={open} className={`terrain-tools__reveal is-${open}`} role="group" aria-label={open === 'weapon' ? 'Weapon' : 'Utility'}>
-          {open === 'weapon' ? (
-            <>
-              <button className="terrain-act terrain-act--fire" aria-disabled {...noCallout} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation() }} title="Fire (hold R)" aria-label="Fire (hold R)">
-                <Crosshair size={15} strokeWidth={2.25} aria-hidden data-icon="fire" />FIRE<Key>R</Key>
-              </button>
-              <button
-                className={`terrain-act terrain-act--smash terrain-act--launch is-launch${launchPhase !== 'idle' ? ' is-holding' : ''}${launchPhase === 'firing' ? ' is-firing' : ''}${missilesLeft <= 0 ? ' is-out' : ''}`}
-                aria-disabled={!pod || missilesLeft <= 0 || undefined}
-                style={{ ['--hold-ms' as string]: `${LAUNCH_SPINUP_MS}ms` }}
-                {...noCallout}
-                onPointerDown={(e) => {
-                  e.preventDefault(); e.stopPropagation()
-                  if (!holdLooks(e)) try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* not captured */ }
-                  if (toolsRest() || !brawlerPodReady()) return
-                  holdLook(e, e.currentTarget, { up: (at) => cancelSmashHold(at) })
-                  holdLaunch()
-                }}
-                onPointerUp={(e) => cancelSmashHold(e.timeStamp)}
-                onPointerLeave={(e) => { if (!holdLookHeld(e.pointerId)) cancelSmashHold() }}
-                onPointerCancel={() => cancelSmashHold()}
-                title="Launch (hold F)"
-                aria-label="Hold to launch (hold F)"
-              >
-                <Rocket size={15} strokeWidth={2.25} aria-hidden data-icon="launch" />LAUNCH<Key>F</Key>
-                <span className="terrain-act__bar" aria-hidden />
-              </button>
-            </>
-          ) : (
-            <>
-              <button className="terrain-act terrain-act--gather" aria-disabled {...noCallout} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation() }} title="Gather (hold Q)" aria-label="Gather (hold Q)">
-                <Magnet size={15} strokeWidth={2.25} aria-hidden data-icon="gather" />GATHER<Key>Q</Key>
-              </button>
-              <button
-                className={`terrain-act terrain-act--survey terrain-act--seat-survey${holding ? ' is-holding' : ''}`}
-                style={{ ['--hold-ms' as string]: `${SURVEY_HOLD_MS}ms` }}
-                aria-disabled={!canSurvey || surveying || undefined}
-                {...noCallout}
-                onPointerDown={(e) => {
-                  e.preventDefault(); e.stopPropagation()
-                  if (!holdLooks(e)) try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* not captured */ }
-                  if (surveying || !canSurvey) return
-                  surveyFinger(e, e.currentTarget)
-                  holdSurvey()
-                }}
-                onPointerUp={() => { stopFinger(); cancelSurveyHold() }}
-                onPointerLeave={(e) => { if (!holdLookHeld(e.pointerId)) { stopFinger(); cancelSurveyHold() } }}
-                onPointerCancel={() => { stopFinger(); cancelSurveyHold() }}
-                title="Survey this chunk (hold G)"
-                aria-label="Hold to survey (hold G)"
-              >
-                <Radar size={15} strokeWidth={2.25} aria-hidden data-icon="survey" />{surveying ? '...' : holding ? 'Surveying' : 'SURVEY'}<Key>G</Key>
-                <span className="terrain-act__bar" aria-hidden />
-              </button>
-            </>
-          )}
+        <span id="weapon-reveal" className="terrain-tools__reveal" role="group" aria-label="Weapon holds">
+          {holds.includes('fire') && <button
+            className={`terrain-act terrain-act--fire${firing ? ' is-holding' : ''}`}
+            style={{ ['--hold-ms' as string]: `${GUN_SPINUP_MS}ms` }}
+            {...noCallout}
+            onPointerDown={(e) => {
+              e.preventDefault(); e.stopPropagation()
+              if (!holdLooks(e)) try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* not captured */ }
+              if (toolsRest()) return
+              holdLook(e, e.currentTarget, { up: () => releaseFire() })
+              holdFire()
+            }}
+            onPointerUp={() => releaseFire()}
+            onPointerLeave={(e) => { if (!holdLookHeld(e.pointerId)) releaseFire() }}
+            onPointerCancel={() => releaseFire()}
+            title="Fire (hold R)"
+            aria-label="Hold to fire (hold R)"
+          >
+            <Crosshair size={15} strokeWidth={2.25} aria-hidden data-icon="fire" />FIRE<Key>R</Key>
+            <span className="terrain-act__bar" aria-hidden />
+          </button>}
+          {holds.includes('launch') && <button
+            className={`terrain-act terrain-act--smash terrain-act--launch is-launch${launchPhase !== 'idle' ? ' is-holding' : ''}${launchPhase === 'firing' ? ' is-firing' : ''}${missilesLeft <= 0 ? ' is-out' : ''}`}
+            aria-disabled={!pod || missilesLeft <= 0 || undefined}
+            style={{ ['--hold-ms' as string]: `${LAUNCH_SPINUP_MS}ms` }}
+            {...noCallout}
+            onPointerDown={(e) => {
+              e.preventDefault(); e.stopPropagation()
+              if (!holdLooks(e)) try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* not captured */ }
+              if (toolsRest() || !seatPodReady()) return
+              holdLook(e, e.currentTarget, { up: (at) => cancelSmashHold(at) })
+              holdLaunch()
+            }}
+            onPointerUp={(e) => cancelSmashHold(e.timeStamp)}
+            onPointerLeave={(e) => { if (!holdLookHeld(e.pointerId)) cancelSmashHold() }}
+            onPointerCancel={() => cancelSmashHold()}
+            title="Launch (hold F)"
+            aria-label="Hold to launch (hold F)"
+          >
+            <Rocket size={15} strokeWidth={2.25} aria-hidden data-icon="launch" />LAUNCH<Key>F</Key>
+            <span className="terrain-act__bar" aria-hidden />
+          </button>}
         </span>
       )}
     </div>
@@ -1673,8 +1657,8 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   const demo = useDemo((s) => s.active)
   // In a ship PLACE, SMASH and SURVEY are hidden where they stand (owner, 2026-12-21): every slot kept, so they are back in the same places on getting out.
   const flying = useShip((s) => s.seated !== null)
-  // In the Brawler's seat its own WEAPON and UTILITY stand where SMASH and SURVEY were (BrawlerTools).
-  const brawler = useShip((s) => s.seated?.id === BRAWLER.id)
+  // In a seat with a WEAPON it stands where SMASH was (SeatWeaponTools).
+  const weapon = useShip((s) => s.seated?.weapon)
 
   // TERRAIN's own keys, ahead of the rest (capture): the tools, T and Esc. WALK's keys go on to WALK (hooks/useKeyboard.ts).
   useEffect(() => terrainKeys(window), [])
@@ -1829,7 +1813,7 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
           </span>
         </div>
 
-        {brawler && !demo && <BrawlerTools />}
+        {weapon && weapon.length > 0 && !demo && <SeatWeaponTools holds={weapon} />}
         <TerrainCrew />
         <HotbarSlots view={behind} after={<ShipOrGravityChip />} />
         <ShipSpeed />

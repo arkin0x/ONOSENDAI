@@ -18,8 +18,8 @@ import { neverSent } from '../../blueprint/neverSent'
 import { compile, type SmashDeps } from '../../blueprint/smash'
 import { COIL, HULLPLATE, STRUT } from '../../materials/materialRecipes'
 import { materialsOn } from '../../materials/released'
-import { SAILFIN_RELEASED, SKIFF_RELEASED, setShipReleasedForTest, shipOpen, shipReleased } from '../released'
-import { BLUEPRINT_SHIPS, SAILFIN, SHIP_KINDS, SKIFF, shipByCard } from '../shipDef'
+import { BRAWLER_RELEASED, SAILFIN_RELEASED, SKIFF_RELEASED, setShipReleasedForTest, shipOpen, shipReleased } from '../released'
+import { BLUEPRINT_SHIPS, BRAWLER, SAILFIN, SHIP_KINDS, SKIFF, shipByCard } from '../shipDef'
 import { setShipGrantForTest } from '../shipGrant'
 
 const SKIFF_LOOKUP = '06b068d717d87fb5185396abe77ea387c12c74641f1af7eb3aad045cd9f23293'
@@ -36,14 +36,14 @@ beforeEach(shutAll)
 afterEach(() => { setShipReleasedForTest(); setShipGrantForTest(false) })
 
 describe('each ship\'s word', () => {
-  it('as written: the Sailfin is out and the Skiff is not', () => {
+  it('as written: the Sailfin and the Brawler are out and the Skiff is not', () => {
     // The words as the file has them, not as the tests around this one set them.
     setShipReleasedForTest(undefined)
-    expect([SAILFIN_RELEASED, SKIFF_RELEASED]).toEqual([true, false])
-    expect([shipReleased(SAILFIN.id), shipOpen(SAILFIN.id), shipReleased(SKIFF.id), shipOpen(SKIFF.id)]).toEqual([true, true, false, false])
+    expect([SAILFIN_RELEASED, SKIFF_RELEASED, BRAWLER_RELEASED]).toEqual([true, false, true])
+    expect([shipReleased(SAILFIN.id), shipOpen(SAILFIN.id), shipReleased(SKIFF.id), shipOpen(SKIFF.id), shipReleased(BRAWLER.id), shipOpen(BRAWLER.id)]).toEqual([true, true, false, false, true, true])
     // Out, the game gives its blueprint and knows its build; the Skiff's lookup still answers nothing.
-    expect(gameGifts().filter((g) => shipByCard(g.cardId)).map((g) => g.cardId)).toEqual([SAILFIN.cardId])
-    expect(gameBuilds().filter((b) => BLUEPRINT_SHIPS.some((k) => k.recipe === b.arrangement)).map((b) => b.name)).toEqual([SAILFIN.name])
+    expect(gameGifts().filter((g) => shipByCard(g.cardId)).map((g) => g.cardId)).toEqual([SAILFIN.cardId, BRAWLER.cardId])
+    expect(gameBuilds().filter((b) => BLUEPRINT_SHIPS.some((k) => k.recipe === b.arrangement)).map((b) => b.name)).toEqual([SAILFIN.name, BRAWLER.name])
     expect(hiddenRecipeOf(SKIFF_LOOKUP)).toBeNull()
   })
 

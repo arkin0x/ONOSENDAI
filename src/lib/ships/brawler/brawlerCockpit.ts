@@ -11,7 +11,8 @@
 import { Group, Matrix3, Matrix4, Mesh, type BufferGeometry, type Camera, type Material, type WebGLRenderer } from 'three'
 import { COCKPIT_ORDER, type Cockpit } from '../look/cockpit'
 import { hullOnce } from '../look/hullOnce'
-import { clampTo, speedShare, type ShipFlightState } from '../look/shipFlightState'
+import { cockpitSway, fillHudValues, type SwayFeel } from '../look/cockpitSway'
+import { speedShare, type ShipFlightState } from '../look/shipFlightState'
 import { targetScreens, type TargetScreen } from '../../targets'
 import { headingOf, type HudValues } from '../skiff/hud'
 import { targetWay } from '../skiff/skiffCockpit'
@@ -21,13 +22,21 @@ import { skiffMetal } from '../skiff/metal'
 import { buildBrawlerHud } from './hud'
 import { buildBrawlerLights } from './lights'
 import { buildBrawlerRings } from './rings'
-import { brawlerPod, brawlerSeat } from './launch'
+import { brawlerSeat } from './launch'
+import { seatPod, turnGun } from '../seatWeapon'
 import { BRAWLER_CORE_LIGHT, BRAWLER_EYE, BRAWLER_VENT, SEAT_UPRIGHT, SEAT_WIDE, brawlerLaunchers, brawlerParts, brawlerPieces, launcherMatrix, type LauncherPlace } from './model'
 
 /** How far the eye looks down from level, radians. */
 export const BRAWLER_DIP = 0.03
 
-const ease = (now: number, to: number, dt: number, rate: number): number => now + (to - now) * (1 - Math.exp(-dt * rate))
+/**
+ * Its feel in the seat (look/cockpitSway.ts): heavier than the Sailfin's, it leans less and later and comes back slowly;
+ * the afterburner rumbles the frame, slow and heavy, and at rest it sits on its lift with a slow sway.
+ */
+export const BRAWLER_SWAY: SwayFeel = {
+  roll: [0.1, 0.045, 0.04, 4], swing: [0.05, 0.02, 3.5], tilt: [0.05, 0.025, 3.5], slide: [0.025, 5], rise: [0.022, 5],
+  press: [-0.04, 0.07, 0.12, 0.035, 3], shake: 0.006, shakeHz: [41.3, 67.7, 53.1, 79.9], float: 0.0035, floatHz: 0.8,
+}
 
 export interface BrawlerCockpitOptions { quality?: SkiffQuality; /** For pictures of the cockpit alone: no display. */ noHud?: boolean }
 
@@ -109,9 +118,10 @@ export function buildBrawlerCockpit(opts: BrawlerCockpitOptions = {}): Cockpit {
   }
 
   const values: HudValues = { seated: false, speed: 0, top: 1, steps: [], step: 0, burn: 0, heading: 0, target: null }
-  let steps: readonly number[] = [], stepsFrom: readonly number[] | undefined
-  let roll = 0, tilt = 0, swing = 0, slide = 0, rise = 0, press = 0, lastShare = 0, clock = 0, seen = false, laid = false, upright = false
-  const mRoll = new Matrix4(), mTilt = new Matrix4(), mSwing = new Matrix4(), mMove = new Matrix4(), mEye = new Matrix4(), mDip = new Matrix4(), motion = new Matrix4()
+  const rungs: { from?: readonly number[]; steps: readonly number[] } = { steps: [] }
+  const seenCam = { heading: 0, target: null as number | null, above: null as number | null }
+  let laid = false, upright = false
+  const sway = cockpitSway(BRAWLER_SWAY, BRAWLER_EYE, BRAWLER_DIP)
   brawlerSeat.dip = BRAWLER_DIP
 
   return {
@@ -119,63 +129,32 @@ export function buildBrawlerCockpit(opts: BrawlerCockpitOptions = {}): Cockpit {
     layout(aspect, view) {
       laid = true
       upright = aspect < 1
-      placeLaunchers(upright ? SEAT_UPRIGHT : SEAT_WIDE, brawlerPod.docked)
+      placeLaunchers(upright ? SEAT_UPRIGHT : SEAT_WIDE, seatPod.docked)
       hud?.layout(aspect, view && view.tanHalfFov > 0 ? view.tanHalfFov : 0, view?.width)
     },
     update(state: ShipFlightState, dt, still) {
       if (!laid) this.layout(2)
-      placeLaunchers(upright ? SEAT_UPRIGHT : SEAT_WIDE, brawlerPod.docked)
+      placeLaunchers(upright ? SEAT_UPRIGHT : SEAT_WIDE, seatPod.docked)
       if (!opts.quality && quality !== 'simple' && skiffStruggles(dt, quality)) toSimple()
+      // The gatling turns on while you sit, seen or not (seatWeapon.ts turnGun keeps its own time).
+      turnGun(typeof performance !== 'undefined' ? performance.now() : Date.now())
       const step = Math.min(0.1, Math.max(0, dt))
-      const share = speedShare(state), burn = clampTo(state.burn, 0, 1)
-      const yaw = clampTo(state.yawRate, -4, 4), pitch = clampTo(state.pitchRate, -4, 4)
-      const strafe = clampTo(state.strafe, -1, 1), lift = clampTo(state.lift, -1, 1)
-      clock += step
-      const gain = seen && step > 0 ? (share - lastShare) / step : 0
-      lastShare = share; seen = true
-      if (still) {
-        roll = tilt = swing = slide = rise = press = 0
-      } else {
-        // Heavier than the Sailfin's: it leans less and later, and comes back slowly.
-        roll = ease(roll, Math.max(-0.1, Math.min(0.1, yaw * 0.045 - strafe * 0.04)), step, 4)
-        swing = ease(swing, Math.max(-0.05, Math.min(0.05, yaw * 0.02)), step, 3.5)
-        tilt = ease(tilt, Math.max(-0.05, Math.min(0.05, -pitch * 0.025)), step, 3.5)
-        slide = ease(slide, -strafe * 0.025, step, 5)
-        rise = ease(rise, -lift * 0.022, step, 5)
-        press = ease(press, Math.max(-0.04, Math.min(0.07, gain * 0.12)) + burn * 0.035, step, 3)
-      }
-      // The afterburner rumbles the frame, slow and heavy; at rest it sits on its lift with a slow sway.
-      const shake = still ? 0 : burn * 0.006
-      const float = still ? 0 : 0.0035
-      const sx = shake * (Math.sin(clock * 41.3) + Math.sin(clock * 67.7)) * 0.5
-      const sy = shake * (Math.sin(clock * 53.1 + 1.3) + Math.sin(clock * 79.9)) * 0.5 + float * Math.sin(clock * 0.8)
-      mEye.makeTranslation(-BRAWLER_EYE[0], -BRAWLER_EYE[1], -BRAWLER_EYE[2])
-      mDip.makeRotationX(BRAWLER_DIP)
-      mSwing.makeRotationY(swing)
-      mTilt.makeRotationX(tilt)
-      mRoll.makeRotationZ(roll)
-      mMove.makeTranslation(slide + sx, rise + sy - press * 0.25, -press)
-      motion.copy(mMove).multiply(mRoll).multiply(mTilt).multiply(mSwing)
-      rig.copy(motion).multiply(mDip).multiply(mEye)
+      const { burn, strafe } = sway.update(state, step, still, rig)
 
       metal.uniforms.uLit.value = state.seated ? 1 : 0.25
       metal.uniforms.uBurn.value = 0
 
       const more = state as unknown as { strafe?: number; brake?: number }
-      const light = { on: state.seated, step: state.step, speed: speedShare(state), burn, strafe: more.strafe ?? 0, brake: more.brake ?? 0, pod: brawlerPod.docked, salvage: brawlerPod.salvage, firedLeft: brawlerPod.left, firedRight: brawlerPod.right }
+      const light = { on: state.seated, step: state.step, speed: speedShare(state), burn, strafe: more.strafe ?? 0, brake: more.brake ?? 0, pod: seatPod.docked, salvage: seatPod.salvage, firedLeft: seatPod.left, firedRight: seatPod.right }
       lights.update(light, step, still)
       launcherLights.update(light, step, still)
-      rings.update(brawlerPod.docked ? brawlerPod.salvage : 0, brawlerPod.left + brawlerPod.right, step, still, state.seated ? 1 : 0.4)
+      rings.update(seatPod.docked ? seatPod.salvage : 0, seatPod.left + seatPod.right, step, still, state.seated ? 1 : 0.4)
 
       if (hud) {
-        hud.move.copy(motion)
-        if (state.steps !== stepsFrom) { stepsFrom = state.steps; steps = (state.steps ?? []).filter((s) => s > 0) }
-        values.seated = state.seated; values.speed = state.speed; values.top = state.topSpeed; values.steps = steps
-        values.step = state.step; values.burn = burn
-        const given = state as unknown as { heading?: number; target?: number | null; targetAbove?: number | null }
-        values.heading = Number.isFinite(given.heading) ? (given.heading as number) : heading; values.target = given.target !== undefined ? given.target : target
-        values.above = given.targetAbove !== undefined ? given.targetAbove : above
-        hud.update(values, step, still, strafe, brawlerPod)
+        hud.move.copy(sway.motion)
+        seenCam.heading = heading; seenCam.target = target; seenCam.above = above
+        fillHudValues(values, state, burn, seenCam, rungs)
+        hud.update(values, step, still, strafe, seatPod)
       }
     },
     stats() {

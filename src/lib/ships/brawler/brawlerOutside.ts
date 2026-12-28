@@ -7,9 +7,10 @@
  * `lite` is the same ship for a gravity well's reflection and for weak phones: one mesh in the simple metal, and its fire.
  */
 
-import { AddEquation, ConstantAlphaFactor, CustomBlending, Group, Mesh, NoBlending, OneFactor, OneMinusConstantAlphaFactor, ZeroFactor, type BufferGeometry, type Material, type Object3D, type WebGLRenderer } from 'three'
+import { Group, Mesh, type BufferGeometry, type Material, type Object3D, type WebGLRenderer } from 'three'
 import { shipFlight } from '../flight'
-import { noteTrouble, plainMetal, shaderTrouble, skiffCheck, skiffState } from '../skiff/check'
+import { lessMotion, outsideNet, shipFade } from '../look/outsideKit'
+import { skiffCheck, skiffState } from '../skiff/check'
 import { skiffQuality, skiffStruggles, type SkiffQuality } from '../skiff/quality'
 import { skiffGlass } from '../skiff/metal'
 import type { SoundProbe } from '../skiff/sound'
@@ -18,10 +19,13 @@ import { brawlerMetal } from './brawlerCockpit'
 import { buildBrawlerFire } from './fire'
 import { buildBrawlerLights, type BrawlerLightState, type BrawlerLights } from './lights'
 import { buildBrawlerRings } from './rings'
-import { brawlerPod } from './launch'
+import { seatGun, seatPod, turnGun } from '../seatWeapon'
 import { BRAWLER_EYE, brawlerLaunchers, brawlerParts, brawlerPieces, launcherMatrix } from './model'
 
 export type BrawlerFlight = FireState & BrawlerLightState
+
+/** A point on the line the gatling's barrels turn about (the line runs along the nose, -Z), ship units. */
+const GUN_AXIS: readonly [number, number, number] = [0, -0.86, -1.75]
 
 export interface BrawlerOutsideOptions {
   quality?: SkiffQuality
@@ -36,10 +40,6 @@ export interface BrawlerOutsideOptions {
 }
 
 export interface BrawlerOutside { object: Object3D; fade: (opacity: number) => void; dispose: () => void; stats: { draws: number; triangles: number } }
-
-function lessMotion(): boolean {
-  try { return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches } catch { return false }
-}
 
 /** Build one Brawler, seen from outside. The model must have come (data.ts loadBrawler): until then it is empty but for its fire. */
 export function buildBrawlerOutside(opts: BrawlerOutsideOptions = {}): BrawlerOutside {
@@ -59,9 +59,14 @@ export function buildBrawlerOutside(opts: BrawlerOutsideOptions = {}): BrawlerOu
   solid.renderOrder = 10; ship.add(solid); draws++; triangles += parts.solid.triangles
   undo.push(() => { solidGeo.dispose(); metal.dispose() })
   const metalMeshes: Mesh[] = [solid]
+  // The gatling's barrels turn about their own line (brawler-final-pivots.json barrels) as FIRE spins them (seatWeapon.ts turnGun).
+  const spin = new Group()
+  spin.position.set(GUN_AXIS[0], GUN_AXIS[1], GUN_AXIS[2])
+  ship.add(spin)
   if (parts.barrels.triangles > 0) {
     const g = parts.barrels.geometry(), m = new Mesh(g, metal.material)
-    m.renderOrder = 10; ship.add(m); metalMeshes.push(m); draws++; triangles += parts.barrels.triangles
+    m.position.set(-GUN_AXIS[0], -GUN_AXIS[1], -GUN_AXIS[2])
+    m.renderOrder = 10; spin.add(m); metalMeshes.push(m); draws++; triangles += parts.barrels.triangles
     undo.push(() => g.dispose())
   }
   let glassMesh: Mesh | null = null, glassMetal: ReturnType<typeof skiffGlass> | null = null
@@ -97,7 +102,7 @@ export function buildBrawlerOutside(opts: BrawlerOutsideOptions = {}): BrawlerOu
     launcherLights = buildBrawlerLights(l.launcherLights, { direct: opts.direct, probe: opts.probe })
     launcherLights.mesh.renderOrder = 10; ship.add(launcherLights.mesh)
   }
-  dock(brawlerPod.docked)
+  dock(seatPod.docked)
   undo.push(() => { launcherGeo?.dispose(); launcherLights?.dispose(); rings?.dispose() })
 
   const fire = buildBrawlerFire(lite, opts.probe)
@@ -114,7 +119,7 @@ export function buildBrawlerOutside(opts: BrawlerOutsideOptions = {}): BrawlerOu
     mine.burn = shipFlight.burn
     mine.strafe = shipFlight.strafe
     mine.brake = shipFlight.top > 0 ? Math.min(1, Math.max(0, ((Math.abs(shipFlight.speed) - Math.abs(shipFlight.asked)) / shipFlight.top) * 4)) : 0
-    mine.pod = brawlerPod.docked; mine.salvage = brawlerPod.salvage; mine.firedLeft = brawlerPod.left; mine.firedRight = brawlerPod.right
+    mine.pod = seatPod.docked; mine.salvage = seatPod.salvage; mine.firedLeft = seatPod.left; mine.firedRight = seatPod.right
     return mine
   }
   const flight = opts.flight ?? own
@@ -128,23 +133,11 @@ export function buildBrawlerOutside(opts: BrawlerOutsideOptions = {}): BrawlerOu
     metal = brawlerMetal({ simple: true, direct: opts.direct }); wear(metal.material); old.dispose()
     if (glassMesh && glassMetal) { const was = glassMetal; glassMetal = skiffGlass({ simple: true, direct: opts.direct }); glassMesh.material = glassMetal.material; was.dispose() }
   }
-  const net = (renderer: WebGLRenderer): void => {
-    const where = lite ? 'light brawler' : 'brawler outside'
-    if (solid.material === metal.material) {
-      const bad = shaderTrouble(renderer, metal.material)
-      if (bad) {
-        noteTrouble(`${where} ${simple ? 'simple' : 'full'} metal`, bad)
-        if (!simple) toSimple(); else { const m = plainMetal(); plain.push(m); wear(m) }
-      }
-    }
-    if (glassMesh && glassMetal && glassMesh.material === glassMetal.material) {
-      const bad = shaderTrouble(renderer, glassMetal.material)
-      if (bad) { noteTrouble(`${where} glass`, bad); const m = plainMetal(true); plain.push(m); glassMesh.material = m }
-    }
-    for (const l of [...lights, ...(launcherLights ? [launcherLights] : [])]) if (l.mesh.visible) { const bad = shaderTrouble(renderer, l.mesh.material as Material); if (bad) { noteTrouble(`${where} lights`, bad); l.mesh.visible = false } }
-    if (fire.mesh.visible) { const bad = shaderTrouble(renderer, fire.mesh.material as Material); if (bad) { noteTrouble(`${where} fire`, bad); fire.mesh.visible = false } }
-    if (!lite) skiffState.outside = solid.material === metal.material ? (simple ? 'simple' : 'full') : 'plain'
-  }
+  const net = outsideNet({
+    name: 'brawler', lite, solid, metal: () => metal.material, simple: () => simple, toSimple, wear, plain, fire: fire.mesh,
+    glass: () => (glassMesh && glassMetal ? { mesh: glassMesh, material: glassMetal.material } : null),
+    lights: () => [...lights, ...(launcherLights ? [launcherLights] : [])].map((l) => l.mesh),
+  })
   fire.mesh.onBeforeRender = (renderer: WebGLRenderer) => {
     if (frames < 240) { frames++; net(renderer) }
     if (!lite && !opts.direct) skiffCheck(renderer)
@@ -164,28 +157,16 @@ export function buildBrawlerOutside(opts: BrawlerOutsideOptions = {}): BrawlerOu
     launcherLights?.update(f, dt, still)
     rings?.update(f.pod ? f.salvage ?? 0 : 0, (f.firedLeft ?? 0) + (f.firedRight ?? 0), dt, still)
     metal.uniforms.uLit.value = f.on ? 1 : 0.6
-  }
-  let shown = 1
-  const fade = (opacity: number): void => {
-    const o = Math.min(1, Math.max(0, opacity))
-    if (o === shown) return
-    const whole = o >= 0.999, was = shown >= 0.999
-    shown = o
-    const hullish = [solid.material as Material, ...lights.map((l) => l.mesh.material as Material), ...(launcherLights ? [launcherLights.mesh.material as Material] : [])]
-    const f = fire.mesh.material as Material
-    if (whole !== was) {
-      for (const m of hullish) {
-        m.transparent = !whole; m.depthWrite = true
-        m.blending = whole ? NoBlending : CustomBlending
-        m.blendEquation = AddEquation; m.blendSrc = ConstantAlphaFactor; m.blendDst = OneMinusConstantAlphaFactor; m.blendSrcAlpha = ZeroFactor; m.blendDstAlpha = OneFactor
-        m.needsUpdate = true
-      }
-      f.blendSrc = whole ? OneFactor : ConstantAlphaFactor; f.blendSrcAlpha = whole ? OneFactor : ConstantAlphaFactor
+    // Only the ship you fly has your gun's turn; another's stands still.
+    if (!opts.flight) {
+      turnGun(now)
+      if (!still) spin.rotation.z = seatGun.angle
     }
-    for (const m of hullish) m.blendAlpha = o
-    f.blendAlpha = o
-    if (glassMesh) glassMesh.visible = o > 0.5
-    if (rings) for (const m of rings.meshes) if (o < 0.5) m.visible = false
   }
+  // Coming and going (look/outsideKit.ts shipFade); the rings go with the glass.
+  const fade = shipFade(
+    () => ({ hullish: [solid.material as Material, ...lights.map((l) => l.mesh.material as Material), ...(launcherLights ? [launcherLights.mesh.material as Material] : [])], fire: fire.mesh.material as Material, glass: glassMesh }),
+    (o) => { if (rings && o < 0.5) for (const m of rings.meshes) m.visible = false },
+  )
   return { object, fade, dispose: () => { for (const u of undo) u() }, stats: { draws, triangles } }
 }

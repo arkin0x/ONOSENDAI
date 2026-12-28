@@ -73,6 +73,17 @@ export interface ShipLook {
   geometry?: () => { positions: Float32Array; colors: Float32Array; index: number[] }
   /** The hotbar's picture (an image URL). */
   icon?: string
+  /**
+   * A model that comes in a chunk of its own (brawler/data.ts): `load` fetches it (once), `loaded` says whether it has
+   * come. Until then nothing of the ship is drawn (ready.ts) and its geometry is empty. Left out, the model is in the page.
+   */
+  model?: { load: () => Promise<unknown>; loaded: () => boolean }
+  /**
+   * Where a missile fired from the seat (its WEAPON's LAUNCH, store/useSwarm.ts) leaves from, in the world: from the eye
+   * `eye` along the frame's F, its right R and up V; `side` 1 right, -1 left; `shot` the barrage's count. Written into
+   * `out`. And how far it first flies straight along the flight line, cells. Left out, the pod's own launchers.
+   */
+  launchFrom?: { at: (eye: readonly number[], f: { F: readonly number[]; R: readonly number[]; V: readonly number[] }, side: 1 | -1, shot: number, out: number[]) => number[]; lead: number; fired?: (side: 1 | -1) => void }
 }
 
 const looks = new Map<string, ShipLook>()

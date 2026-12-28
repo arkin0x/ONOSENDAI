@@ -264,6 +264,8 @@ export const AURORA_GIFT: GameGift = {
 async function drawShip(kind: ShipKind): Promise<Pictures> {
   try {
     const [{ shipToyGeometry }, { geometryImages }, { shipLook }] = await Promise.all([import('../ships/shipToy'), import('./prizeViews'), import('../ships/flight'), import('../ships/looks')])
+    // A model in a chunk of its own (the Brawler's) is waited for, or its pictures would be empty.
+    await shipLook(kind.id).model?.load()
     return geometryImages((shipLook(kind.id).geometry ?? (() => shipToyGeometry(kind)))(), 'render', ['iso', 'z', 'y', 'x'])
   } catch { return {} }
 }

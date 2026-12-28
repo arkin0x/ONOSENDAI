@@ -22494,9 +22494,9 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .touchops__hop.is-holding { color: var(--accent, #00e5ff); }
 .touchops__hop.is-holding.is-offload { color: var(--cloud, #ffd27d); }
 /* ---------- VIEW's cursor readout, beside the cursor (hud/CursorReadout.tsx, hud/cursorTag.ts; owner, 2026-12-13 and 2026-12-27) ----------
- * DISTANCE, OPS, K and LCA in the scene next to the cursor while it is off your avatar in VIEW: white words over the
- * scene on a faint chamfered shade (no frame), small dim labels, LCA's axes in the compass's colours (scene/Compass3D
- * AXIS_COLOR). scene/CursorTagAnchor.tsx moves and scales it each frame (transform only, from its top left corner), so
+ * DIST, OPS, K, CELL and LCA in the scene next to the cursor while it is off your avatar in VIEW: white words over the
+ * scene on a faint chamfered shade (no frame), small dim labels, LCA's axes gray but for the largest, white (owner,
+ * 2026-12-28). scene/CursorTagAnchor.tsx moves and scales it each frame (transform only, from its top left corner), so
  * it is never laid out again as it moves; hidden until it has a place. */
 .cursortag {
   position: fixed;
@@ -22529,12 +22529,9 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .cursortag__axis { margin-right: 0.9ch; }
 .cursortag__axis:last-child { margin-right: 0; }
 .cursortag__axisname { font-weight: 700; margin-right: 0.15ch; }
-.cursortag__axis--x .cursortag__axisname { color: #ff4444; }
-.cursortag__axis--y .cursortag__axisname { color: #44ff44; }
-.cursortag__axis--z .cursortag__axisname { color: #4488ff; }
-.cursortag__axis--x [data-v] { color: #ffb3b3; }
-.cursortag__axis--y [data-v] { color: #b3ffb3; }
-.cursortag__axis--z [data-v] { color: #b8d0ff; }
+/* LCA: every axis gray like the metric above it, the largest white (every one tied for it). */
+.cursortag__axis { color: rgba(255, 255, 255, 0.7); }
+.cursortag__axis.is-top { color: #fff; }
 /* SCAN, VIEW's visor (TouchControls toggleScanVisor; PROPOSAL-v2.md 2.2): over the row's right end, across from NUDGE,
    the same plate and height; lit purple while on, SCAN's own colour. */
 .scanvisor {

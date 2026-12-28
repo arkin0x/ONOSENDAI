@@ -5,11 +5,13 @@
  * it", and its size follows the orbit's pull-back, the same at every 2^x zoom).
  *
  * The old readout was the move label beside the cursor (scene/CoveringBox.tsx), drawn only at your head, so it went
- * when moving the cursor became VIEW's (#1093, #1105). This is its figures back beside the cursor: DISTANCE in gibsons
- * (spelled out as SAVED and the wells say them, gibsonWords) and in the app's metric words (sno-core formatDistance), OPS (the estimate's Cantor ops,
- * formatOps), K (the terrain height at the cursor) and LCA, the boundary height on each axis, in the compass's axis
- * colours. Every figure is estimateHopCost's for your avatar and the cursor, in the plane the hop lands in (hopPlane),
- * as HOP HERE prices it, so the two never disagree.
+ * when moving the cursor became VIEW's (#1093, #1105). This is its figures back beside the cursor: DIST in gibsons
+ * (spelled out as SAVED and the wells say them, gibsonWords) and in the app's metric words (sno-core formatDistance),
+ * OPS (the estimate's Cantor ops, formatOps), K (the terrain height at the cursor), CELL (the cursor's cell's width at
+ * the zoom, SCALE's CURSOR row in short form: sno-core formatCellSize beside its formatCellSizeLong) and LCA, the
+ * boundary height on each axis, gray but for the largest, white (owner, 2026-12-28). Every figure is estimateHopCost's
+ * for your avatar and the cursor, in the plane the hop lands in (hopPlane), as HOP HERE prices it, so the two never
+ * disagree.
  *
  * Words laid in the page over the scene, not a mesh in it: never in a well's reflection, and laid out once per figure
  * change, not per frame. scene/CursorTagAnchor.tsx moves and scales it each frame beside the cursor's cube as drawn
@@ -20,14 +22,14 @@
  * proof terms, newcomer/reveal.ts 'proof-labels', as the old label did), WALK, and the bag, the phone's menu or the
  * view menu open (App.tsx `hidden`).
  *
- * Cheap on a phone: one estimate per cursor step (memoized on the two places and the plane: three XORs and the four
+ * Cheap on a phone: one estimate per cursor step (memoized on the two places, the plane and the zoom: three XORs and the four
  * hashes of terrainK, about 0.1 ms), the distance in plain numbers while it is small enough to be exact in them. It adds
  * no player state.
  */
 
 import { memo, useLayoutEffect, useMemo, useRef } from 'react'
 import { estimateHopCost, type Plane } from 'cyberspace-core'
-import { formatDistance } from 'sno-core/scale'
+import { formatCellSize, formatDistance } from 'sno-core/scale'
 import { formatOps, type Position } from '../lib/space'
 import { gibsonsBetween } from '../lib/portal'
 import { gibsonWords } from '../lib/terrain/starredChunk'
@@ -41,15 +43,25 @@ import { cursorTag } from './cursorTag'
 export interface ReadoutFigures {
   /** The cursor's straight-line distance from your avatar, whole gibsons. */
   gibsons: bigint
-  /** That in gibsons ("3 gibsons", "1.04K gibsons") and in metric words ("143 nm"). */
+  /** That in gibsons ("3 gibsons", "2^84 gibsons") and in metric words ("143 nm"). */
   distG: string
   distM: string
   /** The estimate's Cantor ops, compact ("2.05K"). */
   ops: string
   /** Terrain K at the cursor, 0 to 16. */
   k: number
+  /** The width of the cursor's cell at the zoom, in metric words ("116 pm"), as SCALE's CURSOR row says it. */
+  cell: string
   /** The LCA height per axis. */
   lca: { x: number; y: number; z: number }
+  /** The axes whose LCA height is the largest (every one tied for it): drawn white, the rest gray. */
+  top: ReadonlySet<'x' | 'y' | 'z'>
+}
+
+/** The axes whose LCA height is the largest of the three, every one tied for it. */
+export function lcaTop(lca: { x: number; y: number; z: number }): ReadonlySet<'x' | 'y' | 'z'> {
+  const most = Math.max(lca.x, lca.y, lca.z)
+  return new Set((['x', 'y', 'z'] as const).filter((a) => lca[a] === most))
 }
 
 /** Below this on every axis the squared distance is exact in a double (3 x 2^48 < 2^53), and so is its square root's floor. */
@@ -74,17 +86,20 @@ export function cursorGibsons(a: Position, b: Position): bigint {
  */
 export { gibsonWords }
 
-/** The readout's figures for a hop from `position` to `cursor` landing in `plane`: estimateHopCost's, worded. */
-export function readoutFigures(position: Position, cursor: Position, plane: Plane): ReadoutFigures {
+/** The readout's figures for a hop from `position` to `cursor` landing in `plane`, the zoom at 2^`scaleExp`: estimateHopCost's, worded. */
+export function readoutFigures(position: Position, cursor: Position, plane: Plane, scaleExp = 0): ReadoutFigures {
   const est = estimateHopCost(position.x, position.y, position.z, cursor.x, cursor.y, cursor.z, plane, MAX_COMPUTE_HEIGHT)
   const gibsons = cursorGibsons(position, cursor)
+  const lca = { x: est.lcaX, y: est.lcaY, z: est.lcaZ }
   return {
     gibsons,
     distG: gibsonWords(gibsons),
     distM: formatDistance(gibsons),
     ops: formatOps(est.totalOps),
     k: est.terrainK,
-    lca: { x: est.lcaX, y: est.lcaY, z: est.lcaZ },
+    cell: formatCellSize(scaleExp),
+    lca,
+    top: lcaTop(lca),
   }
 }
 
@@ -105,17 +120,19 @@ const Words = memo(function Words({ f }: { f: ReadoutFigures | null }): JSX.Elem
   return (
     <>
       <span className="cursortag__line">
-        <span data-v="dist">{f ? f.distG : ''}</span>
+        <span className="cursortag__k">DIST</span>
+        <span className="cursortag__v" data-v="dist">{f ? f.distG : ''}</span>
         <span className="cursortag__sub" data-v="metric">{f ? f.distM : ''}</span>
       </span>
       <span className="cursortag__line">
         <span className="cursortag__k">OPS</span><span className="cursortag__v" data-v="ops">{f ? f.ops : ''}</span>
         <span className="cursortag__k">K</span><span className="cursortag__v" data-v="k">{f ? f.k : ''}</span>
+        <span className="cursortag__k">CELL</span><span className="cursortag__v" data-v="cell">{f ? f.cell : ''}</span>
       </span>
       <span className="cursortag__line">
         <span className="cursortag__k">LCA</span>
         {AXES.map((a) => (
-          <span key={a} className={`cursortag__axis cursortag__axis--${a}`}>
+          <span key={a} className={`cursortag__axis${f?.top.has(a) ? ' is-top' : ''}`} data-axis={a}>
             <span className="cursortag__axisname">{a.toUpperCase()}</span>
             <span data-v={a}>{f ? f.lca[a] : ''}</span>
           </span>
@@ -135,8 +152,9 @@ export function CursorReadout({ hidden = false }: { hidden?: boolean }): JSX.Ele
   const position = useCyberspace((s) => s.position)
   const cursor = useCyberspace((s) => s.cursor)
   const plane = useCyberspace(hopPlane)
+  const scaleExp = useCyberspace((s) => s.scaleExp)
   // Worked out only while shown, once per cursor step.
-  const figures = useMemo(() => (shown ? readoutFigures(position, cursor, plane) : null), [shown, position, cursor, plane])
+  const figures = useMemo(() => (shown ? readoutFigures(position, cursor, plane, scaleExp) : null), [shown, position, cursor, plane, scaleExp])
   const el = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const e = el.current

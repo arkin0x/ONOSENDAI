@@ -1,15 +1,16 @@
 /**
  * cursor-readout-shots.mjs: VIEW's cursor readout beside the cursor (hud/CursorReadout.tsx, hud/cursorTag.ts,
- * scene/CursorTagAnchor.tsx; owner, 2026-12-13 and 2026-12-27): the cursor's distance, OPS, K and LCA per axis while
+ * scene/CursorTagAnchor.tsx; owner, 2026-12-13 and 2026-12-27): DIST, OPS, K, CELL and LCA per axis while
  * the cursor is off your avatar in VIEW, in the scene next to the cursor, its size the orbit's.
  *
- * At 412x915, 360x800, 915x412 (touch) and 2000x1248: VIEW (free) from MAIN, no readout with the cursor on the avatar;
+ * At 412x915, 360x800, 915x412, 390x844 (touch), 2000x1248 and 1440x900: VIEW (free) from MAIN, no readout with the cursor on the avatar;
  * the cursor stepped off (near), the readout beside it, wholly on screen and meeting none of the cursor's cube, its
  * mark, the NUDGE pad, SCAN, HOP HERE, RECALL, ROUTE, the compass or the gravity chip, with NUDGE shut and
  * open and ROUTE on; none with the bag open or a phone's menu open; the cursor far off (the widest figures); the cursor drawn near each edge of the screen (the
  * view's lens slid by this script, as BUILD's framing slides it); the orbit pulled in, at its usual length and pulled
  * back (smaller as it pulls back, not drawn far out); the same orbit at two 2^x zooms (the same size); then RECALL, and
- * it goes. Its figures are checked against estimateHopCost for the same two places. Then, at 412x915, the time a frame
+ * it goes. Its figures are checked against estimateHopCost for the same two places, CELL against SCALE's CURSOR and LCA's
+ * white against the largest (owner, 2026-12-28). Then, at 412x915, the time a frame
  * takes while the cursor is stepped every 33 ms (a held key), with the readout and without it (NOPERF=1 skips this).
  *
  * Never publishes: LOCAL mode, every socket is answered here (EOSE to a REQ, OK false to an EVENT), every other host
@@ -30,6 +31,8 @@ const ALL = [
   { name: '360x800', w: 360, h: 800, touch: true },
   { name: '915x412', w: 915, h: 412, touch: true },
   { name: '2000x1248', w: 2000, h: 1248, touch: false },
+  { name: '390x844', w: 390, h: 844, touch: true },
+  { name: '1440x900', w: 1440, h: 900, touch: false },
 ]
 const SIZES = ONLY.length ? ALL.filter((s) => ONLY.includes(s.name)) : ALL
 const PERF = !process.env.NOPERF
@@ -201,11 +204,26 @@ for (const size of SIZES) {
     const s = window.__store.getState(); const p = s.position, c = s.cursor
     const e = estimateHopCost(p.x, p.y, p.z, c.x, c.y, c.z, hopPlane(s), MAX_COMPUTE_HEIGHT)
     const t = (sel) => document.querySelector(`.cursortag ${sel}`)?.textContent ?? null
-    return { want: { k: String(e.terrainK), x: String(e.lcaX), y: String(e.lcaY), z: String(e.lcaZ) }, got: { k: t('[data-v="k"]'), x: t('[data-v="x"]'), y: t('[data-v="y"]'), z: t('[data-v="z"]'), ops: t('[data-v="ops"]'), dist: t('[data-v="dist"]'), metric: t('[data-v="metric"]') } }
+    const { formatCellSize, formatCellSizeLong } = await import('/node_modules/sno-core/dist/scale.js')
+    const most = Math.max(e.lcaX, e.lcaY, e.lcaZ)
+    const tops = [...document.querySelectorAll('.cursortag [data-axis]')].map((el) => [el.dataset.axis, el.classList.contains('is-top'), getComputedStyle(el.querySelector('[data-v]')).color])
+    const look = {
+      labels: [...document.querySelectorAll('.cursortag .cursortag__k')].map((el) => el.textContent),
+      cell: t('[data-v="cell"]'), cellWant: formatCellSize(s.scaleExp), cursorRow: formatCellSizeLong(s.scaleExp),
+      tops, topsWant: { x: e.lcaX === most, y: e.lcaY === most, z: e.lcaZ === most },
+    }
+    return { look, want: { k: String(e.terrainK), x: String(e.lcaX), y: String(e.lcaY), z: String(e.lcaZ) }, got: { k: t('[data-v="k"]'), x: t('[data-v="x"]'), y: t('[data-v="y"]'), z: t('[data-v="z"]'), ops: t('[data-v="ops"]'), dist: t('[data-v="dist"]'), metric: t('[data-v="metric"]') } }
   })
   console.log(`${label}: ${JSON.stringify(figures)}`)
   for (const k of ['k', 'x', 'y', 'z']) check(figures.got[k] === figures.want[k], `${label}: ${k} reads ${figures.got[k]}, estimateHopCost says ${figures.want[k]}`)
   check(/gibsons?$/.test(figures.got.dist ?? ''), `${label}: the distance spelled out in gibsons ("${figures.got.dist}")`)
+  const lk = figures.look
+  check(lk.labels.join(' ') === 'DIST OPS K CELL LCA', `${label}: labels ${lk.labels.join(' ')}`)
+  check(lk.cell === lk.cellWant && lk.cell.split(' ')[0] === lk.cursorRow.split(' ')[0], `${label}: CELL ${lk.cell}, SCALE's CURSOR ${lk.cursorRow}`)
+  for (const [a, top, color] of lk.tops) {
+    check(top === lk.topsWant[a], `${label}: LCA ${a} ${top ? 'white' : 'gray'} as the largest rule says`)
+    check(color === (top ? 'rgb(255, 255, 255)' : 'rgba(255, 255, 255, 0.7)'), `${label}: LCA ${a} drawn ${color}`)
+  }
   await placed(page, size, 'near')
 
   // NUDGE open, then ROUTE on too.

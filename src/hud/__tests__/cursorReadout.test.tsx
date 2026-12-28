@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { estimateHopCost, terrainK } from 'cyberspace-core'
-import { formatDistance } from 'sno-core/scale'
+import { formatCellSize, formatCellSizeLong, formatDistance } from 'sno-core/scale'
 
 if (typeof localStorage === 'undefined') {
   const mem = new Map<string, string>()
@@ -42,7 +42,7 @@ vi.mock('zustand', async (importOriginal) => {
   return { ...real, create: (init?: Parameters<typeof real.create>[0]) => (init === undefined ? live : live(init)) }
 })
 
-import { CursorReadout, cursorGibsons, gibsonWords, readoutFigures } from '../CursorReadout'
+import { CursorReadout, cursorGibsons, gibsonWords, lcaTop, readoutFigures } from '../CursorReadout'
 import { gibsonsBetween } from '../../lib/portal'
 import { hopPlane, useCyberspace } from '../../store/useCyberspace'
 import { useScan } from '../../store/useScan'
@@ -57,6 +57,11 @@ function plate(hidden = false): { up: boolean; v: Record<string, string> } {
   const v: Record<string, string> = {}
   for (const m of html.matchAll(/data-v="(\w+)"[^>]*>([^<]*)</g)) v[m[1]] = m[2]
   return { up: /<div[^>]*class="cursortag[ "]/.test(html), v }
+}
+
+/** The readout's markup as rendered now. */
+function html(): string {
+  return renderToString(createElement(CursorReadout, {}))
 }
 
 /** The avatar at `position` (the store's own head place), the cursor at `cursor`. */
@@ -192,5 +197,64 @@ describe('the distance', () => {
     ]
     for (const b of cases) expect(cursorGibsons(a, b)).toBe(gibsonsBetween(a, b))
     expect(cursorGibsons(a, { x: 13n, y: 24n, z: 30n })).toBe(5n)
+  })
+})
+
+describe('its words (owner, 2026-12-28)', () => {
+  it('the first line starts DIST, then the gibsons and the metric', () => {
+    cs().viewHere()
+    const at = cs().position
+    const cur = { x: at.x + 13n, y: at.y, z: at.z }
+    place(at, cur)
+    const h = html()
+    const first = h.match(/<span class="cursortag__line">(.*?)<\/span><span class="cursortag__line">/)?.[1] ?? ''
+    expect(first).toMatch(/^<span class="cursortag__k">DIST<\/span><span class="cursortag__v" data-v="dist">13 gibsons<\/span><span class="cursortag__sub" data-v="metric">/)
+    expect(plate().v.metric).toBe(formatDistance(13n))
+  })
+
+  it('the second line is OPS, K, then CELL', () => {
+    cs().viewHere()
+    const at = cs().position
+    place(at, { ...at, x: at.x + 13n })
+    const labels = [...html().matchAll(/class="cursortag__k">(\w+)</g)].map((m) => m[1])
+    expect(labels).toEqual(['DIST', 'OPS', 'K', 'CELL', 'LCA'])
+  })
+
+  it('CELL is the cursor cell\'s width at the zoom, SCALE\'s CURSOR in short form, as the zoom changes', () => {
+    cs().viewHere()
+    const at = cs().position
+    place(at, { ...at, x: at.x + 13n })
+    const own = cs().scaleExp
+    for (const exp of [0, 4, 33, 50, 85]) {
+      useCyberspace.setState({ scaleExp: exp })
+      // SCALE's CURSOR row is formatCellSizeLong of the same store scaleExp: the same figure, the unit's symbol.
+      expect(plate().v.cell).toBe(formatCellSize(exp))
+      expect(plate().v.cell.split(' ')[0]).toBe(formatCellSizeLong(exp).split(' ')[0])
+    }
+    useCyberspace.setState({ scaleExp: 0 })
+    expect(plate().v.cell).toBe('116 pm')
+    useCyberspace.setState({ scaleExp: own })
+  })
+
+  it('the short and long forms agree at every zoom', () => {
+    for (let exp = 0; exp <= 85; exp++) expect(formatCellSize(exp).split(' ')[0]).toBe(formatCellSizeLong(exp).split(' ')[0])
+  })
+
+  it('LCA: the largest white, ties all white, the rest gray; no axis colours', () => {
+    expect([...lcaTop({ x: 3, y: 9, z: 1 })]).toEqual(['y'])
+    expect([...lcaTop({ x: 7, y: 2, z: 7 })]).toEqual(['x', 'z'])
+    expect([...lcaTop({ x: 0, y: 0, z: 0 })]).toEqual(['x', 'y', 'z'])
+    cs().viewHere()
+    const at = cs().position
+    const cur = { x: at.x + (1n << 20n), y: at.y + 2n, z: at.z }
+    place(at, cur)
+    const f = readoutFigures(at, cur, hopPlane(cs()), cs().scaleExp)
+    const h = html()
+    const lit = [...h.matchAll(/class="cursortag__axis( is-top)?" data-axis="(\w)"/g)].map((m) => [m[2], Boolean(m[1])])
+    expect(lit.map(([a]) => a)).toEqual(['x', 'y', 'z'])
+    const most = Math.max(f.lca.x, f.lca.y, f.lca.z)
+    for (const [a, top] of lit) expect(top).toBe(f.lca[a as 'x' | 'y' | 'z'] === most)
+    expect(lit.filter(([, top]) => top).length).toBeGreaterThan(0)
+    expect(h).not.toMatch(/cursortag__axis--/)
   })
 })

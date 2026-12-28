@@ -20,7 +20,6 @@ import { applyEdit, auroraMuteKey, mutedBy } from '../../muteList'
 
 const base: Position = { x: BigInt(vectors.room.base.x), y: BigInt(vectors.room.base.y), z: BigInt(vectors.room.base.z) }
 const BAG_AUTHOR = '1'.repeat(64)
-const NONE: MarkerMutes = { owners: new Set(), markers: new Set() }
 
 type VEntry = { kind: number; pubkey: string; created_at: number; content: string; tags: string[][]; id?: string }
 type VBag = { pubkey: string; created_at: number; id: string; markers: VEntry[] }

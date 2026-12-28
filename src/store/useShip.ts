@@ -41,6 +41,7 @@
 
 import { create } from 'zustand'
 import { pullOut } from './wellPull'
+import { forgetCore } from './wellSounds'
 import { shipDrive, resetShipDrive } from '../lib/ships/drive'
 import { shipFlight, shipLook } from '../lib/ships/flight'
 import { EMPTY_CRAWL, EMPTY_DECEL } from '../lib/ships/fuel'
@@ -188,6 +189,7 @@ export function enterShip(kind: ShipKind): boolean {
   gravityOwed = false
   shipGravityHold(true)
   pullOut()
+  forgetCore()
   resetShipDrive()
   shipDrive.seated = true
   clearBand()

@@ -40,6 +40,7 @@ import { UP_HOLD } from '../lib/gravityWell/wellRules'
 import { GRIP_STATIC, wellDoubleJump, wellJump, wellScratch, wellStandOn, wellStep, wishAcross, type WellStepEnv, type WishInput } from '../lib/gravityWell/wellWalk'
 import { wellField, wellHold, wellView, wellWalker } from './wellHold'
 import { noPull, tellPull, useWellPull } from './wellPull'
+import { armLanding, forgetCore, hearCore } from './wellSounds'
 import { clearFluidPause, fluidNudge, fluidOn, fluidPauseCheck, useFluidWalk } from './fluidSwitch'
 import { heldLevel, heldNow, runHeld } from './walkHold'
 import { stickShipShare } from '../lib/walkStick'
@@ -1474,6 +1475,9 @@ function wellFrame(gravity: boolean, idle: boolean, g: AxisDirection, plane: num
     if (!standing) for (const a of AXES) st.glide[a] += walkGlide[a] - (st.frac[a] + st.glide[a])
     const was = st.anchor ? { ...st.anchor } : null
     wellHold.active = true
+    // Taken by the wells in the air: the next time it comes to stand on a core may be a landing (store/wellSounds.ts).
+    // Taken standing (gravity turned on where it stands), it is no landing.
+    if (!standing) armLanding()
     clearAsked()
     wellsTakeHold()
     const cs = useCyberspace.getState()
@@ -1496,6 +1500,8 @@ function wellFrame(gravity: boolean, idle: boolean, g: AxisDirection, plane: num
     wellHold.active = false
     wildCarry.key = ''
     noPull()
+    // Its landings start again from nothing the next time the wells take it: nothing heard while they did not.
+    forgetCore()
     wellSettle.axis = -1
     clearAsked()
     // Standing on ground that is the walk's own too: the feet stay on it.
@@ -1568,6 +1574,8 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
   subIo[SUB_NOW] = now
   subIo[SUB_K] = k
   bodyFromWalk(k)
+  // Its speed down along its up coming in: whether coming to stand on a core is a landing, and how hard (store/wellSounds.ts).
+  const down = -(b.v[0] * b.up[0] + b.v[1] * b.up[1] + b.v[2] * b.up[2])
   carryOn(dt)
   for (subIo[SUB_LEFT] = dt; subIo[SUB_LEFT] > 1e-9 && fluidOn() && wellHold.active; subIo[SUB_LEFT] -= SUB_DT) {
     subIo[SUB_DT_I] = Math.min(SUB_DT, subIo[SUB_LEFT])
@@ -1584,6 +1592,7 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
   wellView.up.set(b.up)
   wellView.turned = true
   tellPull(dt)
+  hearCore(b.onCore, b.onCore && b.core >= 0 && wellField.isMoving(b.core), down, now, b.grounded)
 }
 
 // ---------------------------------------------------------------------------
@@ -2218,6 +2227,7 @@ function wellJumpNow(): void {
   const b = wellWalker
   b.v[0] = st.v.x * k; b.v[1] = st.v.y * k; b.v[2] = st.v.z * k
   if (!wellJump(b, JUMP_SPEED)) return
+  armLanding()
   wellSettle.axis = -1
   standOn(null)
   st.v.x = b.v[0] / k; st.v.y = b.v[1] / k; st.v.z = b.v[2] / k
@@ -2245,6 +2255,7 @@ function wellDoubleJumpNow(): boolean {
   if (b.grounded) return false
   b.v[0] = st.v.x * k; b.v[1] = st.v.y * k; b.v[2] = st.v.z * k
   if (!wellDoubleJump(b, DOUBLE_JUMP_SPEED)) return false
+  armLanding()
   st.v.x = b.v[0] / k; st.v.y = b.v[1] / k; st.v.z = b.v[2] / k
   wellAir.spent = true
   return true

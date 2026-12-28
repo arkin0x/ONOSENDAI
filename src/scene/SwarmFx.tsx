@@ -57,6 +57,15 @@ import { DART_BODY, DART_FIN, DART_TIP, PRISMITE_TIP_GLSL, dartTriangles } from 
 import { BLAST_REACH, BLAST_SHAPE } from '../lib/swarm/swarmRules'
 import { swarmGranted } from '../lib/swarm/swarmGrant'
 import type { ViewAxes } from '../lib/space'
+import { useShip } from '../store/useShip'
+import { useFollowView } from '../store/followView'
+import { shipDrive } from '../lib/ships/drive'
+import { BRAWLER } from '../lib/ships/shipDef'
+import { BRAWLER_SCALE } from '../lib/ships/brawler/model'
+import { COCKPIT_ORDER } from '../lib/ships/look/cockpit'
+
+/** How far from its tube, in the ship's units, a seat's missile is drawn in the cockpit's pass (bodyNear). */
+const NEAR_SHIP_UNITS = 8
 
 const GLOW_ADD = {
   blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneFactor, blendSrcAlpha: OneFactor, blendDstAlpha: OneFactor,
@@ -184,6 +193,10 @@ const BODY_VERTEX = /* glsl */ `
   attribute float aSlot;
   attribute float aPart;
   uniform float uRoll;
+#ifdef NEAR_PASS
+  uniform float uNearScale;
+  uniform float uNearReach;
+#endif
   varying float vPart;
   varying vec3 vN;
   varying vec3 vView;
@@ -199,6 +212,10 @@ const BODY_VERTEX = /* glsl */ `
     // 2026-12-28: "the missiles don't look like they are coming from the actual swarm pod launchers").
     float out0 = p.g.z > 0.5 ? 1.0 : smoothstep(1.0, 2.2, distance(at, p.a.xyz));
     if (out0 <= 0.0) { ${OFF} return; }
+#ifdef NEAR_PASS
+    // The seat's pass (bodyNear): only a ship launcher's missile, over its first uNearReach.
+    if (uNearScale <= 0.0 || p.g.z < 0.5 || distance(at, p.a.xyz) > uNearReach) { ${OFF} return; }
+#endif
     vec3 fwd = normalize((dash ? p.f.xyz - p.d.xyz : pathPos(p, min(1.0, u + 0.01)) - pathPos(p, max(0.0, u - 0.01))) + vec3(0.0, 0.0, 1e-5));
     vec3 side = normalize(cross(fwd, abs(fwd.y) < 0.95 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
     vec3 up = cross(side, fwd);
@@ -209,6 +226,10 @@ const BODY_VERTEX = /* glsl */ `
     vec3 w = at + (side * xy.x + up * xy.y + fwd * position.z) * out0;
     vN = normalize(normalMatrix * (side * nxy.x + up * nxy.y + fwd * normal.z));
     vec4 mv = modelViewMatrix * vec4(w, 1.0);
+#ifdef NEAR_PASS
+    // Into the cockpit's own units round the eye: the same place on the screen, its depth the cockpit's.
+    mv.xyz *= uNearScale;
+#endif
     vView = normalize(-mv.xyz);
     vPart = aPart;
     gl_Position = projectionMatrix * mv;
@@ -528,7 +549,7 @@ const slots = (n: number, repeat = 1): Float32Array => Float32Array.from({ lengt
 
 interface Fx {
   tex: DataTexture
-  body: ShaderMaterial; trail: ShaderMaterial; smoke: ShaderMaterial; spark: ShaderMaterial; flash: ShaderMaterial; debris: ShaderMaterial
+  body: ShaderMaterial; bodyNear: ShaderMaterial; trail: ShaderMaterial; smoke: ShaderMaterial; spark: ShaderMaterial; flash: ShaderMaterial; debris: ShaderMaterial
   bodyG: InstancedBufferGeometry; trailG: InstancedBufferGeometry; flashG: InstancedBufferGeometry; sparkG: BufferGeometry; debrisG: InstancedBufferGeometry
   debrisNext: number
 }
@@ -545,6 +566,12 @@ function makeFx(budget: SwarmBudget): Fx {
   const spark = new ShaderMaterial({ vertexShader: SPARK_VERTEX, fragmentShader: SPARK_FRAGMENT, uniforms: { ...path(), uPer: { value: budget.sparks }, uPx: { value: 600 } }, ...glow })
   const flash = new ShaderMaterial({ vertexShader: FLASH_VERTEX, fragmentShader: FLASH_FRAGMENT, uniforms: { ...path(), uRing: { value: budget.ring ? 1 : 0 }, uCalm: { value: 0 }, uMid: { value: linearRgb(FIREBALL_MID) } }, side: DoubleSide, ...glow })
   const debris = new ShaderMaterial({ vertexShader: DEBRIS_VERTEX, fragmentShader: DEBRIS_FRAGMENT, uniforms: { uNow: { value: 0 } }, side: DoubleSide, ...glow })
+  // From the seat the cockpit is drawn over the world in its own units round the eye (lib/ships/look/cockpit.ts, the
+  // depth cleared before it), so a missile leaving a drawn tube's mouth was hidden behind the launcher it left (owner,
+  // 2026-12-28: "missiles still are behind the swarm pod from the cockpit perspective"). The same bodies drawn again
+  // after the cockpit, near the launchers only, their depth in the cockpit's units: in front of a tube, over it; inside
+  // it, hidden. uNearScale 0 (out of the seat) draws nothing.
+  const bodyNear = new ShaderMaterial({ vertexShader: BODY_VERTEX, fragmentShader: BODY_FRAGMENT, defines: { NEAR_PASS: 1 }, uniforms: { ...body.uniforms, uNearScale: { value: 0 }, uNearReach: { value: 0 } }, toneMapped: false })
   // Shared uniform objects: the clock and the paths set once a frame for all of them.
   for (const m of [trail, smoke, spark, flash]) for (const k of ['uPaths', 'uNow', 'uThin']) m.uniforms[k] = body.uniforms[k]
 
@@ -565,7 +592,7 @@ function makeFx(budget: SwarmBudget): Fx {
     aStart: { size: 4, data: new Float32Array(D * 4).fill(-1e6) }, aMotion: { size: 4, data: new Float32Array(D * 4) },
     aSpin: { size: 4, data: new Float32Array(D * 4) }, aColor: { size: 3, data: new Float32Array(D * 3) },
   })
-  return { tex, body, trail, smoke, spark, flash, debris, bodyG, trailG, flashG, sparkG, debrisG, debrisNext: 0 }
+  return { tex, body, bodyNear, trail, smoke, spark, flash, debris, bodyG, trailG, flashG, sparkG, debrisG, debrisNext: 0 }
 }
 
 /** Write a strike's broken blocks into the debris ring: a few triangles a block, each its own way (so a bigger roll, more blocks, more debris). */
@@ -642,7 +669,7 @@ export function SwarmFx({ axes }: { axes: ViewAxes }): JSX.Element {
 
   useEffect(() => () => {
     fx.tex.dispose()
-    for (const mat of [fx.body, fx.trail, fx.smoke, fx.spark, fx.flash, fx.debris]) mat.dispose()
+    for (const mat of [fx.body, fx.bodyNear, fx.trail, fx.smoke, fx.spark, fx.flash, fx.debris]) mat.dispose()
     for (const g of [fx.bodyG, fx.trailG, fx.flashG, fx.sparkG, fx.debrisG]) g.dispose()
   }, [fx])
 
@@ -691,6 +718,12 @@ export function SwarmFx({ axes }: { axes: ViewAxes }): JSX.Element {
     u.uNow.value = now
     fx.debris.uniforms.uNow.value = now
     u.uRoll.value = reduced ? 0 : 1
+    // The seat's near pass: in a seat that launches, while its cockpit is drawn (not from behind the ship).
+    const nu = fx.bodyNear.uniforms
+    const seat = useShip.getState().seated
+    const k = seat && seat.id === BRAWLER.id && !shipDrive.outsideAim && !useFollowView.getState().outside ? BRAWLER_SCALE * f.matrix.getMaxScaleOnAxis() : 0
+    nu.uNearScale.value = k > 0 ? 1 / k : 0
+    nu.uNearReach.value = NEAR_SHIP_UNITS * BRAWLER_SCALE
     fx.flash.uniforms.uCalm.value = reduced ? 1 : 0
     fx.flash.uniforms.uRing.value = budget.ring && !reduced ? 1 : 0
     fx.spark.uniforms.uPx.value = gl.domElement.height * 0.9
@@ -715,6 +748,7 @@ export function SwarmFx({ axes }: { axes: ViewAxes }): JSX.Element {
     <group ref={frame} matrixAutoUpdate={false} visible={false} name="swarm-fx">
       <mesh geometry={fx.trailG} material={fx.smoke} frustumCulled={false} renderOrder={3} />
       <mesh geometry={fx.bodyG} material={fx.body} frustumCulled={false} />
+      <mesh geometry={fx.bodyG} material={fx.bodyNear} frustumCulled={false} renderOrder={COCKPIT_ORDER + 1000} />
       <mesh geometry={fx.trailG} material={fx.trail} frustumCulled={false} renderOrder={4} />
       {!reduced && <points geometry={fx.sparkG} material={fx.spark} frustumCulled={false} renderOrder={5} />}
       <mesh geometry={fx.flashG} material={fx.flash} frustumCulled={false} renderOrder={6} />

@@ -24469,6 +24469,25 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .ship-throttle__wedge { fill: rgba(var(--stick-rgb), 0.08); stroke: rgba(var(--stick-rgb), 0.45); stroke-width: 1; stroke-linejoin: miter; }
 .ship-throttle__wedge.is-lit { fill: rgba(var(--stick-rgb), 0.62); stroke: rgb(var(--stick-rgb)); filter: drop-shadow(0 0 4px rgba(var(--stick-rgb), 0.8)); }
 .ship-throttle.is-analog .ship-throttle__notch.is-zero { stroke: rgba(var(--stick-rgb), 0.8); }
+/* ===== Seated on a phone held upright (owner, 2026-12-28: "inside the ship we can shore up the space between the
+   hotbar and the jump/down buttons in order to free up space for the hud and ui") ===== */
+/* JUMP and DOWN, and WEAPON (FIRE and LAUNCH when it is open), come down together as one group, each keeping its place
+   beside the others (owner: "moving the jump/down buttons down includes the weapon button down too"). They drop by
+   the height of PLACE's row, empty in a seat, and its gap (--seat-drop): LAUNCH, the group's lowest, then stands where
+   PLACE did, 8px over the hotbar, and the dash HUD over them is clear of every one (lib/ships/brawler/hud.ts
+   SEAT_CONTROLS_PX). Every ship's seat; a mouse has no JUMP or DOWN, and its WEAPON keeps its place. */
+@media (hover: none) and (orientation: portrait), (pointer: coarse) and (orientation: portrait) {
+  .app:has(.ship-throttle):not(:has(.terraindock:not(.terraindock--touch))) { --seat-drop: 58px; }
+  .app:has(.ship-throttle):not(:has(.terraindock:not(.terraindock--touch))) :is(.walkside, .terrain-tools--weapon) { transform: translateY(var(--seat-drop)); }
+  /* VIEW's speed plate (terrain/ShipSpeed.tsx) stood in PLACE's empty row, where LAUNCH now opens: over WEAPON instead,
+     8px clear of its top (its slot's top is 150px over --tools-bottom, less the drop). */
+  .app:has(.ship-throttle):has(.terrain-tools--weapon):not(:has(.terraindock:not(.terraindock--touch))) .ship-speed { bottom: calc(var(--tools-bottom, 120px) + 150px - var(--seat-drop) + 8px); }
+  /* The Brawler's throttle in the middle of the room left of its dash HUD (owner: "the throttle ui has a wide gap on
+     the left side. it could be centered between the left edge of the screen and the ship hud resting position"). Its
+     plate is 94px wide, 14px in from each side of the lever's box; the HUD starts at min(33% of the width, 128px)
+     (brawler/hud.ts brawlerHudLayout, THROTTLE_PX); the box's own left is the walk pad's. */
+  .ship-throttle.is-analog.is-orange { left: calc((min(33vw, 128px) - 94px) / 2 - 14px - var(--walkpad-left)); }
+}
 .ship-throttle__word {
   position: absolute;
   left: 0;

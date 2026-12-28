@@ -1475,13 +1475,25 @@ describe('the Brawler\'s seat (owner, 2026-12-28: "with working guns and missile
     expect(useSmashHold.getState().since).toBeNull()
   })
 
-  it('a seat launch with nothing under the cross still flies, to the end of its range', async () => {
+  it('aimed at empty space, the Brawler fires no missiles, as the pod in hand: a held LAUNCH spends nothing (owner, 2026-12-28)', async () => {
     await openWithPod(10)
     seatBrawler()
     const g = groundAt(16, 16)
     clearAbove(g[1] + 1)
     terrainCursor.eye = [g[0], g[1] + 3, g[2]]
     terrainCursor.look = [0, 1, 0]
+    const v = swarmPool.version
+    expect(launchOne()).toBe(false)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    holdLaunch()
+    vi.advanceTimersByTime(LAUNCH_SPINUP_MS + 10 * LAUNCH_EVERY_MS)
+    releaseLaunch()
+    vi.useRealTimers()
+    expect(useSwarm.getState().launched).toBe(0)
+    expect(T().inventory.missiles).toBe(10)
+    expect(swarmPool.version).toBe(v)
+    // Back on a block, it fires again.
+    aimDownAt(16, 16)
     expect(launchOne()).toBe(true)
     expect(T().inventory.missiles).toBe(9)
   })

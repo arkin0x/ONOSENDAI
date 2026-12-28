@@ -104,9 +104,22 @@ export function brawlerHudLayout(aspect: number, width?: number): HudPanel {
   const high = (h * (w / aspect)) / 2
   const left = Math.min(w * 0.33, THROTTLE_PX), right = w - 8
   const ratio = Math.max(3, Math.min(DASH_RATIO.upright, (right - left) / high))
-  // Low enough to sit on the dash the seat's look lowers (brawlerCockpit.ts BRAWLER_DIP_UPRIGHT), clear of WEAPON under it.
-  return { x: (left + right - w) / w, y: -0.28, h, depth: 2.4, ratio, turn: 0 }
+  // Low enough to sit on the dash the seat's look lowers (brawlerCockpit.ts BRAWLER_DIP_UPRIGHT), and on a short screen
+  // raised just enough that its foot stays SEAT_CONTROLS_PX over the screen's bottom, clear of JUMP, DOWN and WEAPON
+  // (owner, 2026-12-28, on a phone: WEAPON and JUMP covered the heading).
+  const tall = w / aspect
+  const y = Math.max(-0.28, -(1 - (2 * SEAT_CONTROLS_PX) / tall) + h / 2)
+  return { x: (left + right - w) / w, y, h, depth: 2.4, ratio, turn: 0 }
 }
+
+/**
+ * How far over the screen's bottom, CSS px, the dash HUD's foot stays on a phone held upright: the tops of JUMP and
+ * WEAPON in a seat (styles.css --seat-drop: about 202px, more over a phone's own bottom inset) and a gap.
+ */
+export const SEAT_CONTROLS_PX = 228
+
+/** The missiles' and the rounds' rows, in the plate's half heights: on a phone held upright near twice as tall, the heading's size. */
+export const COUNT_H = { wide: 0.12, upright: 0.22 } as const
 
 /** The touch throttle's width from the screen's left edge, CSS px, and a little room (hud/ShipThrottle.tsx). */
 export const THROTTLE_PX = 128
@@ -122,11 +135,16 @@ const AMBER = '#ffc259', HOT = '#fff0d2', ORANGE = '#ff8a24', RED = '#ff4a3a'
 const lin = (hex: string): string => `vec3(${[1, 3, 5].map((i) => Math.pow(parseInt(hex.slice(i, i + 2), 16) / 255, 2.2).toFixed(4)).join(', ')})`
 /** Thin: the lightest of the HUD's own cuts (skiff/hud.ts HUD_FONT_WEIGHTS). */
 const WEIGHT = 200
-const fontOf = (px: number): string => `${WEIGHT} ${Math.round(px)}px 'Skiff HUD', 'Monaspace Krypton', ui-monospace, monospace`
+/**
+ * The missiles and the rounds: the HUD's heaviest cut (owner, 2026-12-28, on a phone: "i also cant read the ammo counts
+ * in the hud on my phone, its too small and light"; light meant the weight), and drawn larger (COUNT_H).
+ */
+const COUNT_WEIGHT = 400
+const fontOf = (px: number, weight: number = WEIGHT): string => `${weight} ${Math.round(px)}px 'Skiff HUD', 'Monaspace Krypton', ui-monospace, monospace`
 
 type Ctx = CanvasRenderingContext2D
-function number(c: Ctx, s: string, x: number, y: number, px: number, color: string): void {
-  c.font = fontOf(px); c.textAlign = 'center'; c.textBaseline = 'middle'
+function number(c: Ctx, s: string, x: number, y: number, px: number, color: string, weight: number = WEIGHT): void {
+  c.font = fontOf(px, weight); c.textAlign = 'center'; c.textBaseline = 'middle'
   c.save(); c.shadowColor = 'rgba(0,0,0,0.9)'; c.shadowBlur = Math.max(8, px * 0.16); c.globalAlpha = 0.3; c.fillStyle = '#000000'; c.fillText(s, x, y); c.fillText(s, x, y); c.restore()
   c.globalAlpha = 1; c.fillStyle = color; c.fillText(s, x, y)
 }
@@ -138,8 +156,8 @@ export function drawDashNumbers(c: Ctx, v: Shown): void {
   c.clearRect(0, 0, NUM_W, NUM_H)
   number(c, v.heading, NUM_W / 2, ROWS.head + HEAD_H / 2 + 2, 50, AMBER)
   number(c, v.speed, NUM_W / 2, ROWS.speed + SPEED_H / 2 + 4, 124, v.hot ? HOT : AMBER)
-  if (v.missiles !== null) number(c, v.missiles, NUM_W / 2, ROWS.missiles + ROW_H / 2 + 2, 52, AMBER)
-  if (v.rounds !== null) number(c, v.rounds, NUM_W / 2, ROWS.rounds + ROW_H / 2 + 2, 52, AMBER)
+  if (v.missiles !== null) number(c, v.missiles, NUM_W / 2, ROWS.missiles + ROW_H / 2 + 2, 52, AMBER, COUNT_WEIGHT)
+  if (v.rounds !== null) number(c, v.rounds, NUM_W / 2, ROWS.rounds + ROW_H / 2 + 2, 52, AMBER, COUNT_WEIGHT)
   if (v.range !== null) number(c, v.range, NUM_W / 2, ROWS.range + ROW_H / 2 + 2, 50, AMBER)
 }
 const keyOf = (v: Shown): string => `${v.heading}|${v.speed}|${v.hot ? 1 : 0}|${v.missiles ?? '-'}|${v.rounds ?? '-'}|${v.range ?? '-'}`
@@ -172,7 +190,7 @@ uniform float uHeading; uniform float uStep; uniform float uSteps; uniform float
 uniform float uTarget; uniform float uShow; uniform float uAbove; uniform float uStrafe; uniform float uPod; uniform float uFlareL; uniform float uFlareR; uniform float uCount;
 uniform float uRounds; uniform float uGunLit;
 uniform float uTapeY; uniform float uTapeHalf; uniform float uSide; uniform float uBrowY; uniform float uBrowHalf;
-uniform float uHeadY; uniform float uHeadH; uniform float uSpeedY; uniform float uSpeedH; uniform float uBack;
+uniform float uCountH; uniform float uHeadY; uniform float uHeadH; uniform float uSpeedY; uniform float uSpeedH; uniform float uBack;
 ${COMMON}
 void main() {
   vec2 p = vec2((vUv.x - 0.5) * uRatio, vUv.y - 0.5);
@@ -301,8 +319,9 @@ void main() {
   // The numbers, each from its own row: the heading over the caret, the speed, the missiles over the launchers, the rounds under the gatling.
   vec4 t = row(p, vec2(0.0, uHeadY), uHeadH, ${(NUM_W / HEAD_H).toFixed(4)}, ${rowV(ROWS.head, HEAD_H)});
   vec4 sp = row(p, vec2(0.0, uSpeedY), uSpeedH, ${(NUM_W / SPEED_H).toFixed(4)}, ${rowV(ROWS.speed, SPEED_H)});
-  vec4 mi = row(p, wc + vec2(0.0, RP + 0.065), 0.12, ${(NUM_W / ROW_H).toFixed(4)}, ${rowV(ROWS.missiles, ROW_H)}) * uCount;
-  vec4 ro = row(p, gc + vec2(0.0, -RP - 0.065), 0.12, ${(NUM_W / ROW_H).toFixed(4)}, ${rowV(ROWS.rounds, ROW_H)}) * step(0.1, uRounds);
+  // The counts, uCountH tall (twice as tall on a phone held upright, the heading's size), clear of the hexes.
+  vec4 mi = row(p, wc + vec2(0.0, RP + 0.065 + 0.5 * (uCountH - 0.12)), uCountH, ${(NUM_W / ROW_H).toFixed(4)}, ${rowV(ROWS.missiles, ROW_H)}) * uCount;
+  vec4 ro = row(p, gc + vec2(0.0, -RP - 0.065 - 0.5 * (uCountH - 0.12)), uCountH, ${(NUM_W / ROW_H).toFixed(4)}, ${rowV(ROWS.rounds, ROW_H)}) * step(0.1, uRounds);
   vec3 ink = lift(t) + lift(sp) + lift(mi) + lift(ro);
   float inkA = clamp(t.a + sp.a + mi.a + ro.a, 0.0, 1.0);
 
@@ -384,7 +403,7 @@ export function buildBrawlerHud(): BrawlerHud | null {
     c2 = ctx; face = new CanvasTexture(cv); face.minFilter = LinearFilter; face.magFilter = LinearFilter; face.generateMipmaps = false
   } catch { return null }
   let fontIn = false
-  void hudFont(WEIGHT).then((ok) => { fontIn = ok })
+  void Promise.all([hudFont(WEIGHT), hudFont(COUNT_WEIGHT)]).then(([a, b]) => { fontIn = a && b })
   const move = new Matrix4()
   const blend = { transparent: true, depthTest: false, depthWrite: false, side: DoubleSide, forceSinglePass: true, blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor } as const
   const uniforms: Record<string, IUniform> = {
@@ -393,7 +412,7 @@ export function buildBrawlerHud(): BrawlerHud | null {
     uTarget: { value: 0 }, uShow: { value: 0 }, uAbove: { value: 0 }, uStrafe: { value: 0 }, uPod: { value: 0 }, uFlareL: { value: 0 }, uFlareR: { value: 0 }, uCount: { value: 0 },
     uRounds: { value: 0 }, uGunLit: { value: 0 },
     uTapeY: { value: 0.3 }, uTapeHalf: { value: 0.6 }, uSide: { value: 1.05 }, uBrowY: { value: -0.44 }, uBrowHalf: { value: 1.5 },
-    uHeadY: { value: 0.41 }, uHeadH: { value: 0.13 }, uSpeedY: { value: -0.11 }, uSpeedH: { value: 0.44 }, uBack: { value: 0.42 },
+    uCountH: { value: COUNT_H.wide }, uHeadY: { value: 0.41 }, uHeadH: { value: 0.13 }, uSpeedY: { value: -0.11 }, uSpeedH: { value: 0.44 }, uBack: { value: 0.42 },
   }
   const ret: Record<string, IUniform> = { uMove: { value: move }, face: { value: face }, uGain: { value: 0 }, uRatio: { value: 1 }, uSpin: { value: 0 }, uFlash: { value: 0 }, uRange: { value: 0 }, uResist: { value: 0 } }
   const quad = (): BufferGeometry => {
@@ -436,6 +455,7 @@ export function buildBrawlerHud(): BrawlerHud | null {
       const p = brawlerHudLayout(aspect, width), parts = dashParts(upright)
       uniforms.uTapeY.value = parts.tapeY; uniforms.uTapeHalf.value = parts.tapeHalf
       uniforms.uSide.value = Math.min(parts.side, p.ratio / 2 - 0.3)
+      uniforms.uCountH.value = upright ? COUNT_H.upright : COUNT_H.wide
       uniforms.uBrowY.value = parts.browY; uniforms.uBrowHalf.value = Math.min(parts.browHalf, p.ratio / 2 - 0.16)
       uniforms.uHeadY.value = parts.headY; uniforms.uHeadH.value = parts.headH; uniforms.uSpeedY.value = parts.speedY; uniforms.uSpeedH.value = parts.speedH; uniforms.uBack.value = parts.back
       uniforms.uRatio.value = p.ratio

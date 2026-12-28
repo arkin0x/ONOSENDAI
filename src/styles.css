@@ -7587,7 +7587,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   will-change: transform;
 }
 
-/* The HUD target (a saved chunk or place) is drawn over the other markers: where two meet, its name is the one read. */
+/* The HUD target (a saved chunk, place or well) is drawn over the other markers: where two meet, its name is the one read. */
 .target[data-target^='starred-'] { z-index: 1; }
 
 /* Everything hangs off the marker's own centre. */
@@ -16962,6 +16962,10 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .codexwatch__hit--well > .codexwatch__facts--all { grid-area: more; margin-top: 0; align-self: start; }
 .codexwatch__hit--well > .codexwatch__acts { grid-area: acts; display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 8px; margin: 0; }
 .codexwatch__hit--well > .codexwatch__acts:has(> :nth-child(4)) { grid-template-columns: 1fr 1fr; }
+/* Five (TARGET with UNWATCH, in the CODEX): two rows of three. */
+.codexwatch__hit--well > .codexwatch__acts:has(> :nth-child(5)) { grid-template-columns: repeat(3, 1fr); }
+.codexwatch__acts .spritecard__target svg { color: var(--accent); }
+.codexwatch__acts .spritecard__target.is-on { --fill: rgba(0, 229, 255, 0.18); --border-c: var(--accent); }
 .codexwatch__hit--well .codexwatch__acts .spritecard__view { padding: 0 5px; }
 /* A long value (a flat orbit's gibsons and metres): its metres on a line of their own under its gibsons where the line
    is too narrow for both, starting in the value column, never cut off. The dot between them shows only while they share
@@ -21352,9 +21356,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .auroralist__choice--danger { --border-c: rgba(255, 79, 123, 0.75); color: #ff8aa6; }
 .auroralist__choice:disabled { opacity: 0.5; cursor: default; }
-/* A wild well's DETAILS and WATCH (AuroraChip.tsx WildWellRow): the panel's bordered choices, lit while on. */
-.auroralist__choice.welllist__wildact.is-on { --border-c: var(--accent, #00e5ff); color: var(--accent, #00e5ff); }
-.auroralist__choice.welllist__wildact svg, .welllist__pickup svg { color: var(--accent, #00e5ff); }
+/* A wild well's DETAILS, WATCH and TARGET, and a placed well's TARGET (AuroraChip.tsx): the panel's bordered choices, lit while on. */
+.auroralist__choice:is(.welllist__wildact, .welllist__target).is-on { --border-c: var(--accent, #00e5ff); color: var(--accent, #00e5ff); }
+.auroralist__choice:is(.welllist__wildact, .welllist__target) svg, .welllist__pickup svg { color: var(--accent, #00e5ff); }
 .auroralist__choice:not(:disabled):is(:hover, :focus-visible) { --border-c: var(--accent, #00e5ff); outline: none; }
 /* Its details, as the CODEX's WELLS row shows them, under the row across the panel; the list has the room for them
    while they are open, and scrolls past that, as it does. */
@@ -21518,10 +21522,20 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .welllist__facts > * + * { position: relative; }
 .welllist__facts > * + *::before { content: '\00b7'; position: absolute; top: 50%; left: calc(var(--facts-sep) / -2); margin: 0; transform: translate(-50%, -50%); font-size: 10.5px; line-height: 1; letter-spacing: 0; color: var(--dim); }
 .welllist__effect-value { font-size: 10.5px; letter-spacing: 0.08em; color: #fff; font-variant-numeric: tabular-nums; }
-/* Its actions: your well's strengths and PICK UP on a line of their own, at its two ends; a wild well's DETAILS and
-   WATCH halves of a line, as a sprite card's. */
+/* Its actions: your well's strengths at the start of a line of their own, TARGET and PICK UP at its end; someone else's
+   well its TARGET alone at the end; a wild well's DETAILS, WATCH and TARGET thirds of a line, as a sprite card's halves. */
 .welllist__wellacts { flex: 1 0 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.welllist__wildacts { flex: 1 0 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.welllist__wellacts > .welllist__target { margin-left: auto; }
+/* Your well, upright: its three strengths on a line, then TARGET and PICK UP a labelled pair of halves under them. (On a
+   phone on its side the row keeps its two lines: the block above.) */
+@media not all and (orientation: landscape) and (max-height: 520px) {
+  .welllist__wellacts:has(> .welllist__pickup) { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; }
+  .welllist__wellacts:has(> .welllist__pickup) > .welllist__strengths { grid-column: 1 / -1; }
+  .welllist__wellacts:has(> .welllist__pickup) > :is(.welllist__target, .welllist__pickup) { margin-left: 0; min-width: 0; }
+}
+.welllist__wildacts { flex: 1 0 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+/* Three across the panel's width, each whole: a little tighter inside. */
+.welllist__wildacts > .auroralist__choice { padding: 0 4px; gap: 4px; }
 .welllist__row.is-off .welllist__wells, .welllist__row.is-muted .welllist__wells { opacity: 0.45; }
 .welllist__strengths { display: inline-flex; gap: 4px; }
 .welllist__strength {

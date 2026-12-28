@@ -6,7 +6,7 @@
  */
 
 import type { Camera } from 'three'
-import { targetScreens, type TargetScreen } from '../../targets'
+import { hudChosen, targetScreens, type TargetScreen } from '../../targets'
 import type { ShipFlightState } from './shipFlightState'
 
 /** The heading, degrees 0 to 360, of a nose pointing along (x, z) in the scene: 0 toward the Black Sun (the scene's -Z), turning right as it grows. */
@@ -18,8 +18,8 @@ export function headingOf(x: number, z: number): number {
 
 /**
  * The way from the nose to what the player chose to be pointed at, degrees, above zero to the right; null with nothing
- * chosen, and then a ship shows no mark at all. Only what they chose (lib/targets.ts `chosen`): the saved chunk or place
- * set as the HUD target first, else the nearest player on their targets list. Never Earth, YOU, a stranger in the sector or a
+ * chosen, and then a ship shows no mark at all. Only what they chose (lib/targets.ts `chosen`): the saved chunk, place or
+ * gravity well set as the HUD target first, else the nearest player on their targets list. Never Earth, YOU, a stranger in the sector or a
  * flare (owner, 2026-12-22: the mark pointed at Earth and nobody could tell what it meant).
  *
  * Read from what the scene's projector wrote this frame (lib/targets.ts targetScreens); a record it did not write
@@ -43,8 +43,8 @@ export function aboveOf(s: Pick<TargetScreen, 'vx' | 'vy' | 'vz'>): number {
 
 /**
  * The way to what the player chose, as nearestTarget picks it: the `turn` from the nose (degrees, above zero to the
- * right) and how far `above` it (aboveOf); null with nothing chosen. A saved place set as the HUD target ranks as the
- * saved chunk does: there is one of the two at most (store/starredChunks.ts).
+ * right) and how far `above` it (aboveOf); null with nothing chosen. A saved place or a well set as the HUD target ranks
+ * as the saved chunk does: there is one of the three at most (store/starredChunks.ts).
  */
 export function targetWay(screens: Record<string, TargetScreen>, last: Map<string, TargetScreen>): { turn: number; above: number } | null {
   let chunk: TargetScreen | null = null, player: TargetScreen | null = null
@@ -54,7 +54,7 @@ export function targetWay(screens: Record<string, TargetScreen>, last: Map<strin
     last.set(id, s)
     if (!fresh || !s.chosen || s.distance <= 1n) continue
     if (!Number.isFinite(s.vx) || !Number.isFinite(s.vz) || (s.vx === 0 && s.vz === 0)) continue
-    if (s.chosen === 'chunk' || s.chosen === 'place') { if (!chunk || s.distance < chunk.distance) chunk = s }
+    if (hudChosen(s.chosen)) { if (!chunk || s.distance < chunk.distance) chunk = s }
     else if (!player || s.distance < player.distance) player = s
   }
   const best = chunk ?? player

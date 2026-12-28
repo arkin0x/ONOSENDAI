@@ -58,6 +58,9 @@ import {
 } from '../lib/starredChunksRecord'
 import { sameSnapshot } from '../lib/terrain/starredChunk'
 import type { PublishResult } from '../lib/relay'
+import type { Plane } from 'cyberspace-core'
+import type { Position } from '../lib/space'
+import type { WildWell } from '../lib/wildWells/wildWells'
 
 /** At most one write in this long, however much changes. */
 export const WRITE_EVERY_MS = 10 * 60_000
@@ -125,6 +128,19 @@ export interface StarredLocal {
 
 export type StarredStatus = 'idle' | 'syncing' | 'synced' | 'off' | 'local' | 'unsupported' | 'error'
 
+/**
+ * A gravity well set as the HUD TARGET (owner, 2026-12-27: "the well chip overlay needs a TARGET command (placed and wild
+ * wells) so you can navigate there in a ship"). A placed well stands still: where it stands, kept as it was read, so the
+ * marker stays when you leave its room. A wild well moves: the well itself, and where it is comes from its orbit and the
+ * world clock every frame (hooks/useTargets.ts), as it is drawn. Kept for this visit only, as a chunk's or a place's
+ * target is: nothing saved, nothing to sync. A placed well's `id` is its placement (lib/gravityWell/wellRules.ts
+ * placementKey), which a change of strength keeps; `event`, the entry it stands as now, for its code. It is let go when
+ * the well no longer stands (store/useGravityWells.ts keepWellTarget).
+ */
+export type WellTarget =
+  | { kind: 'placed'; id: string; event: string; at: Position; plane: Plane }
+  | { kind: 'wild'; id: string; well: WildWell }
+
 /** The guide to one saved chunk: its beacon and its marker, each on or off. */
 export interface ChunkGuide {
   key: string
@@ -144,9 +160,12 @@ interface StarredState {
   guide: ChunkGuide | null
   /**
    * The saved place set as the HUD TARGET (lib/starred.ts placeKey), or null. There is one target: a chunk's
-   * (`guide.hud`) or a place's, never both; setting one takes the other off (setHudTarget, setPlaceTarget).
+   * (`guide.hud`), a place's or a well's, never two; setting one takes the others off (setHudTarget, setPlaceTarget,
+   * setWellTarget).
    */
   place: string | null
+  /** The gravity well set as the HUD TARGET, or null. */
+  well: WellTarget | null
   /** The chunk just removed, for UNDO, until `until` (ms). */
   removed: { entry: StarEntry; until: number } | null
   setEnabled: (on: boolean) => void
@@ -164,6 +183,7 @@ export const useStarredChunks = create<StarredState>((set) => ({
   keys: new Set(),
   guide: null,
   place: null,
+  well: null,
   removed: null,
   setEnabled: (on) => {
     try { deps.prefs?.setItem(SETTING_KEY, on ? '1' : '0') } catch { /* private mode */ }
@@ -429,8 +449,8 @@ function setGuide(key: string, part: 'waypoint' | 'hud', on: boolean): void {
   const g = useStarredChunks.getState().guide
   const base: ChunkGuide = g && g.key === key ? g : { key, waypoint: false, hud: false }
   const next = { ...base, [part]: on }
-  // A chunk taken as the target takes a place's target off: there is one.
-  useStarredChunks.setState({ guide: next.waypoint || next.hud ? next : null, ...(next.hud ? { place: null } : {}) })
+  // A chunk taken as the target takes a place's or a well's target off: there is one.
+  useStarredChunks.setState({ guide: next.waypoint || next.hud ? next : null, ...(next.hud ? { place: null, well: null } : {}) })
 }
 
 /** SET WAYPOINT: the gold beacon over the chunk `key`, on or off. Picking another chunk moves the guide to it. */
@@ -438,7 +458,7 @@ export function setWaypoint(key: string, on: boolean): void { setGuide(key, 'way
 /** HUD TARGET: the marker on screen for the chunk `key`, on or off. Picking another chunk moves the guide to it. */
 export function setHudTarget(key: string, on: boolean): void { setGuide(key, 'hud', on) }
 /** Both on: NAVIGATE's way to point at it. */
-export function guideTo(key: string): void { useStarredChunks.setState({ guide: { key, waypoint: true, hud: true }, place: null }) }
+export function guideTo(key: string): void { useStarredChunks.setState({ guide: { key, waypoint: true, hud: true }, place: null, well: null }) }
 /**
  * HUD TARGET for a saved place (`key`: lib/starred.ts placeKey), on or off: the same marker a chunk's TARGET puts on
  * screen. On, it takes a chunk's target off (its beacon, a thing of the chunk's own, stays); picking another place
@@ -448,8 +468,20 @@ export function setPlaceTarget(key: string, on: boolean): void {
   const s = useStarredChunks.getState()
   if (!on) { if (s.place === key) useStarredChunks.setState({ place: null }); return }
   const g = s.guide
-  useStarredChunks.setState({ place: key, guide: g && g.waypoint ? { ...g, hud: false } : null })
+  useStarredChunks.setState({ place: key, well: null, guide: g && g.waypoint ? { ...g, hud: false } : null })
 }
+/**
+ * HUD TARGET for a gravity well, on or off: the same marker a place's TARGET puts on screen. On, it takes a chunk's or a
+ * place's target off (a chunk's beacon stays); picking another well moves it; off only when it is the well targeted.
+ */
+export function setWellTarget(t: WellTarget, on: boolean): void {
+  const s = useStarredChunks.getState()
+  if (!on) { if (s.well?.id === t.id) useStarredChunks.setState({ well: null }); return }
+  const g = s.guide
+  useStarredChunks.setState({ well: t, place: null, guide: g && g.waypoint ? { ...g, hud: false } : null })
+}
+/** Whether the well `id` (placed or wild) is the HUD target. */
+export const wellTargeted = (s: { well: WellTarget | null }, id: string): boolean => s.well?.id === id
 export function endGuide(): void { if (useStarredChunks.getState().guide) useStarredChunks.setState({ guide: null }) }
 
 // -- the relay's side ----------------------------------------------------------
@@ -687,7 +719,7 @@ export function nudgeStarred(why: 'hide' | 'panel'): void {
 /** Another identity on screen: its own list, its own timer, and no guide carried over. */
 export function identityChanged(): void {
   cancelTimer()
-  useStarredChunks.setState({ status: 'idle', note: null, guide: null, place: null, removed: null })
+  useStarredChunks.setState({ status: 'idle', note: null, guide: null, place: null, well: null, removed: null })
   publishList()
   schedule()
 }
@@ -752,5 +784,5 @@ export function resetStarredChunks(): void {
   verifyTimer = null
   queue = Promise.resolve()
   writes = Promise.resolve()
-  useStarredChunks.setState({ status: 'idle', note: null, entries: [], keys: new Set(), guide: null, place: null, removed: null })
+  useStarredChunks.setState({ status: 'idle', note: null, entries: [], keys: new Set(), guide: null, place: null, well: null, removed: null })
 }

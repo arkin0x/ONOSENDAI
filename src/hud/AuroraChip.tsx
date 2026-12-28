@@ -21,6 +21,11 @@
  * counted with the wells, a row each after them, read only (nobody owns one and nothing changes one: owner, "obviously
  * you can't change the options nor pick up wild wells"), with WATCH, which puts it in the CODEX (lib/wildWells/watch.ts).
  *
+ * Every well, placed or wild, has TARGET (owner, 2026-12-27: "the well chip overlay needs a TARGET command (placed and
+ * wild wells) so you can navigate there in a ship"): the HUD target's marker on it, as SAVED's TARGET puts one on a
+ * place, and a ship's pointer heads there; a wild well's follows it round its orbit (hooks/useTargets.ts). Pressed
+ * again, off. There is one HUD target: a well's takes a chunk's or a place's off (store/starredChunks.ts).
+ *
  * The chip: a lucide Sparkles in the colour of the Aurora you see (and lucide's circle-letter-g beside it while a well is
  * here, hud/ui/CircleLetterG.tsx), glowing slowly (still under reduced motion), +N
  * for the others standing. Drawn only while at least one is standing that you have not muted, and only where it fits
@@ -38,7 +43,7 @@
  */
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDownToLine, Ban, Binoculars, Check, EyeOff, Info, Palette, Sparkles, TriangleAlert, Undo2 } from 'lucide-react'
+import { ArrowDownToLine, Ban, Binoculars, Check, Crosshair, EyeOff, Info, Palette, Sparkles, TriangleAlert, Undo2 } from 'lucide-react'
 import { CircleLetterG } from './ui/CircleLetterG'
 import { flareChipFits } from './InstrumentStack'
 import { setStatusPanel, useStatusPanelOpen } from './statusPanels'
@@ -59,7 +64,7 @@ import { cappedZenith, linToHex } from '../lib/aurora/auroraSky'
 import {
   muteWells, pickUpWell, setWellStrength, startGravityWells, toggleWells, useGravityWells, wellsActive, wellsMuted, type OwnerWells,
 } from '../store/useGravityWells'
-import { wellKey, type Strength, type Well } from '../lib/gravityWell/wellRules'
+import { placementKey, wellKey, type Strength, type Well } from '../lib/gravityWell/wellRules'
 import { useWellPull } from '../store/wellPull'
 import { followWildHere, loadWildWatch, setWildWatch, useWildHere, useWildWatch } from '../store/wildWatch'
 import { WELLS_TICK_MS, WellDetails } from '../terrain/BagCodexWells'
@@ -67,6 +72,7 @@ import { wildClock } from '../store/wildClock'
 import { effectWords, isWildId, wildKeysOf, wildSizeWords } from '../lib/wildWells/watch'
 import { placedCode, wildCode } from '../lib/wildWells/wellCode'
 import type { WildWell } from '../lib/wildWells/wildWells'
+import { setWellTarget, useStarredChunks, wellTargeted, type WellTarget } from '../store/starredChunks'
 
 /** Keep the room you stand in read while the app is open. */
 export function useAurorasLoop(): void {
@@ -264,7 +270,25 @@ function PlacedEffect({ cores }: { cores: number }): JSX.Element {
   return <span className="welllist__effect"><span className="codexwatch__label">Effect</span><span className="welllist__effect-value">{effectWords(cores).toUpperCase()}</span></span>
 }
 
-/** One of your wells: its cores, its strength (a choice of three), and PICK UP. */
+/** A placed well as the HUD target: where it stands, known by its placement, which a change of strength keeps. */
+const placedTarget = (w: Well): WellTarget => ({ kind: 'placed', id: placementKey(w), event: w.id, at: { ...w.at }, plane: w.plane })
+
+/** TARGET: the well as the HUD target, or off again; bordered and chamfered as every choice in the panel. */
+function WellTargetButton({ target, className }: { target: () => WellTarget; className: string }): JSX.Element {
+  const id = target().id
+  const on = useStarredChunks((s) => wellTargeted(s, id))
+  return (
+    <button
+      type="button"
+      className={`auroralist__choice ${className} chamfered${on ? ' is-on' : ''}`}
+      aria-pressed={on}
+      title="TARGET: the marker on screen with the distance"
+      onClick={() => setWellTarget(target(), !on)}
+    ><Crosshair size={13} strokeWidth={2.25} aria-hidden />TARGET</button>
+  )
+}
+
+/** One of your wells: its cores, its strength (a choice of three), TARGET and PICK UP. */
 function OwnWell({ w, lookupId }: { w: Well; lookupId: string }): JSX.Element {
   const [refusal, setRefusal] = useState<string | null>(null)
   return (
@@ -287,7 +311,8 @@ function OwnWell({ w, lookupId }: { w: Well; lookupId: string }): JSX.Element {
           >{strengthWord(s)}</button>
         ))}
       </span>
-      <button type="button" className="auroralist__choice welllist__pickup chamfered" onClick={() => void pickUpWell(lookupId, w.id)} aria-label="Pick it up" title="Pick up"><ArrowDownToLine size={13} strokeWidth={2.25} aria-hidden /><span className="welllist__pickup-word">PICK UP</span></button>
+      <WellTargetButton target={() => placedTarget(w)} className="welllist__target" />
+      <button type="button" className="auroralist__choice welllist__pickup chamfered" onClick={() => void pickUpWell(lookupId, w.id).then((done) => { if (done) setWellTarget(placedTarget(w), false) })} aria-label="Pick it up" title="Pick up"><ArrowDownToLine size={13} strokeWidth={2.25} aria-hidden /><span className="welllist__pickup-word">PICK UP</span></button>
       </span>
       {refusal && <span className="auroralist__refusal" role="status">{refusal}</span>}
     </span>
@@ -329,6 +354,9 @@ function WellRow({ o, me, lookupId }: { o: OwnerWells; me: string; lookupId: str
               <span className="welllist__size"><span className="wellcode welllist__code">{placedCode(w.id)}</span>{w.cores === 1 ? '1 CORE' : `${w.cores} CORES`}</span>
               <PullShown s={w.strength} />
               <PlacedEffect cores={w.cores} />
+            </span>
+            <span className="welllist__wellacts welllist__wellacts--theirs">
+              <WellTargetButton target={() => placedTarget(w)} className="welllist__target" />
             </span>
           </span>
         )))}
@@ -417,6 +445,8 @@ function WildWellRow({ w, details, onDetails, inline }: { w: WildWell; details: 
               disabled={!can}
               onClick={() => void setWildWatch(w.id, !watched)}
             ><Binoculars size={13} strokeWidth={2.25} aria-hidden />{watched ? 'UNWATCH' : 'WATCH'}</button>
+            {/* TARGET needs no real id: the well itself is followed, a test copy as well. */}
+            <WellTargetButton target={() => ({ kind: 'wild', id: w.id, well: w })} className="welllist__wildact" />
           </span>
         </span>
       </span>
@@ -434,8 +464,9 @@ function WildDetails({ id, card = false }: { id: string; card?: boolean }): JSX.
   // Opened at the foot of the list: the list scrolls to show them, never past DETAILS and WATCH; nothing else moves.
   const at = useRef<HTMLSpanElement>(null)
   useEffect(() => { if (!card) showDetails(at.current) }, [card])
-  if (card) return <div className="hudplate chamfered welllist__card" role="region" aria-label="Wild well details"><WellDetails id={id} mark={mark} now={now} artPx={CARD_ART_PX} /></div>
-  return <span ref={at} className="welllist__details"><WellDetails id={id} mark={mark} now={now} /></span>
+  // No TARGET in them: the well's row has it, beside DETAILS.
+  if (card) return <div className="hudplate chamfered welllist__card" role="region" aria-label="Wild well details"><WellDetails id={id} mark={mark} now={now} artPx={CARD_ART_PX} target={false} /></div>
+  return <span ref={at} className="welllist__details"><WellDetails id={id} mark={mark} now={now} target={false} /></span>
 }
 
 /**

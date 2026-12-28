@@ -150,11 +150,13 @@ export function farBothWords(gibsons: number): string {
   return `${g} ${n === 1n ? 'gibson' : 'gibsons'} · ${farWords(gibsons)}`
 }
 
+/** Scratch for centreAt: a target on a wild well asks where it is every frame (scene/TargetProjector.tsx). */
+const centreP = new Float64Array(6), centreV = new Float64Array(6)
+
 /** Where member 0's core centre is at time `t` (Unix ms), gibsons from its region's base corner. */
 function centreAt(w: WildWell, t: number): [number, number, number] {
-  const p = new Float64Array(6), v = new Float64Array(6)
-  stateAt(w, t, p, v)
-  return [p[0], p[1], p[2]]
+  stateAt(w, t, centreP, centreV)
+  return [centreP[0], centreP[1], centreP[2]]
 }
 
 /** How far a well has drifted between two moments (Unix ms), gibsons, as the crow flies. */
@@ -165,8 +167,8 @@ export function driftBetween(w: WildWell, from: number, to: number): number {
 
 /** The gibson member 0's core centre is in at time `t` (Unix ms): where a ROUTE to it looks. */
 export function wildCentreAt(w: WildWell, t: number): Position {
-  const c = centreAt(w, t)
-  return { x: w.bx + BigInt(Math.floor(c[0])), y: w.by + BigInt(Math.floor(c[1])), z: w.bz + BigInt(Math.floor(c[2])) }
+  stateAt(w, t, centreP, centreV)
+  return { x: w.bx + BigInt(Math.floor(centreP[0])), y: w.by + BigInt(Math.floor(centreP[1])), z: w.bz + BigInt(Math.floor(centreP[2])) }
 }
 
 /** The wild wells whose pull reaches the gibson `at` in `plane` at time `t`: those the room chip shows. */

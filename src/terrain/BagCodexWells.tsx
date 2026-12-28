@@ -7,8 +7,9 @@
  *   the block you began to watch it at, how far it has drifted since, how far it is from you now, how far its HOME is
  *   (where each cycle of its drift begins, and ends: lib/wildWells/watch.ts wildHomeOffset), and a sprite card's
  *   buttons: VIEW WELL (a VIEW on where it is now, the bag closing), ORBIT (its whole path drawn, HOME round to HOME:
- *   store/wildOrbit.ts; again, it goes) and UNWATCH (owner, 2026-12-26). A wild well drifts, so it is followed by its id
- *   and the world clock, worked out again once a second while this shows.
+ *   store/wildOrbit.ts; again, it goes), TARGET (the HUD target's marker on it, following it round its orbit, and a
+ *   ship's pointer to it: owner, 2026-12-27) and UNWATCH (owner, 2026-12-26). A wild well drifts, so it is followed by
+ *   its id and the world clock, worked out again once a second while this shows.
  *
  * The same details open from the gravity chip's DETAILS beside a wild well (WellDetails), watched or not.
  *
@@ -19,7 +20,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react'
-import { Binoculars, Eye, House, Orbit } from 'lucide-react'
+import { Binoculars, Crosshair, Eye, House, Orbit } from 'lucide-react'
 import { heightWords } from '../lib/codex'
 import { cragSeed } from '../scene/wellCrags'
 import { driftBetween, driftWords, effectWords, farBothWords, homeDistance, memberDistances, nearerMemberAt, orbitWords, wildCentreAt, wildHomeAt, wildSizeWords, wildWellOfId, type WildMark } from '../lib/wildWells/watch'
@@ -39,6 +40,7 @@ import { Arrow, useFacing } from './SavedChunks'
 import { whereAt, type Where } from '../lib/terrain/starredChunk'
 import { chunkOf } from '../lib/terrain/coords'
 import type { Position } from '../lib/space'
+import { setWellTarget, useStarredChunks, wellTargeted } from '../store/starredChunks'
 
 /** Which way you face, as SAVED's arrows read it (terrain/SavedChunks.tsx useFacing). */
 type Facing = ReturnType<typeof useFacing>
@@ -119,15 +121,16 @@ function WellRow({ id, mark, now, facing }: { id: string; mark: WildMark; now: n
 /**
  * A wild well's details, as its WELLS row shows them: its core, size, pull, EFFECT (how far its pull reaches), its orbit,
  * the block you began to watch it at and how far it has drifted since (with no mark: not watched), how far it is and its
- * HOME, VIEW WELL, VIEW HOME and ORBIT, and UNWATCH where asked. The gravity chip's DETAILS shows the same, for a well
- * watched or not (hud/AuroraChip.tsx).
+ * HOME, VIEW WELL, VIEW HOME, ORBIT and TARGET, and UNWATCH where asked. The gravity chip's DETAILS shows the same, for a
+ * well watched or not (hud/AuroraChip.tsx), less TARGET, which its row has.
  *
  * Laid out with no room left empty (owner, 2026-12-27: "We don't need all that empty space under the well picture. use
  * it."): its picture, small, with its name and size beside it, then every fact in one table across the whole width
  * (one label column, one value column), then its buttons in one row under everything.
  */
-export function WellDetails({ id, mark, now, unwatch = false, artPx, facing: given }: { id: string; mark: WildMark | null; now: number; unwatch?: boolean; artPx?: number; facing?: Facing }): JSX.Element {
+export function WellDetails({ id, mark, now, unwatch = false, target = true, artPx, facing: given }: { id: string; mark: WildMark | null; now: number; unwatch?: boolean; target?: boolean; artPx?: number; facing?: Facing }): JSX.Element {
   const well = useMemo(() => wildWellOfId(id), [id])
+  const targeted = useStarredChunks((s) => wellTargeted(s, id))
   const here = useCyberspace((c) => c.cursor ?? c.position)
   const plane = useCyberspace((c) => c.plane)
   const there = well !== null && well.plane === plane
@@ -160,11 +163,12 @@ export function WellDetails({ id, mark, now, unwatch = false, artPx, facing: giv
           <span className="codexwatch__fact"><span className="codexwatch__label">Distance</span><span className="codexwatch__value">{away === null ? 'Another plane' : <>{wellWay && <Arrow w={wellWay} size={11} />}{farBothWords(away)}</>}</span></span>
           <span className="codexwatch__fact"><span className="codexwatch__label">Home</span><span className="codexwatch__value">{home === null ? 'Another plane' : <>{homeWay && <Arrow w={homeWay} size={11} />}{farBothWords(home)}</>}</span></span>
       </span>
-      {/* A sprite card's buttons, in one row under everything: VIEW WELL (as a sprite card's VIEW SPRITE), VIEW HOME and ORBIT, then UNWATCH. */}
+      {/* A sprite card's buttons, under everything: VIEW WELL (as a sprite card's VIEW SPRITE), VIEW HOME and ORBIT, then TARGET and UNWATCH. */}
       <span className="spritecard__acts codexwatch__acts">
           <button type="button" className="spritecard__view chamfered" disabled={!there} onClick={() => { if (well) routeToWell(well, wildClock.now()) }}><Eye size={13} strokeWidth={2.25} aria-hidden />VIEW WELL</button>
           <button type="button" className="spritecard__view spritecard__home chamfered" disabled={!there} onClick={() => { if (well) routeToHome(well) }}><House size={13} strokeWidth={2.25} aria-hidden />VIEW HOME</button>
           <button type="button" className={`spritecard__view spritecard__route chamfered${orbiting ? ' is-on' : ''}`} aria-pressed={orbiting} disabled={!there} onClick={() => { if (orbiting) hideWildOrbit(); else if (well) orbitWell(well) }}><Orbit size={13} strokeWidth={2.25} aria-hidden />ORBIT</button>
+          {target && <button type="button" className={`spritecard__view spritecard__target chamfered${targeted ? ' is-on' : ''}`} aria-pressed={targeted} disabled={!well || (!there && !targeted)} title="TARGET: the marker on screen with the distance" onClick={() => { if (well) setWellTarget({ kind: 'wild', id, well }, !targeted) }}><Crosshair size={13} strokeWidth={2.25} aria-hidden />TARGET</button>}
           {unwatch && <button type="button" className="spritecard__view spritecard__watch chamfered is-on" aria-pressed onClick={() => void setWildWatch(id, false)}><Binoculars size={13} strokeWidth={2.25} aria-hidden />UNWATCH</button>}
       </span>
     </div>

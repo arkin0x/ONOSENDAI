@@ -2,8 +2,9 @@
  * tvAvatarRest.test.tsx: on Cyberspace TV an avatar stands on the surface under it as it does in the live game (owner,
  * 2026-12-28, TV parity: TV drew every avatar half a block over the floor).
  *
- * - On TV (OtherAvatar given `scaleExp`) its origin stands on its gibson's floor and the icosahedron is lifted onto it,
- *   exactly where the live game draws the same avatar.
+ * - On TV (OtherAvatar given `scaleExp`) a worn shape's origin, its feet, stands on its gibson's floor, exactly where
+ *   the live game draws the same avatar. The icosahedron is lifted onto the floor by its half height, half a block,
+ *   so it stays where it was.
  * - A TERRAIN walker's glide (`rise`) puts it at a footing's centre; it then stands on that footing's floor.
  * - On a Mossweave wall (`up`, lib/tv/tapeFacing.ts tapeUp) its feet are on the wall, not on the floor.
  * - Stepping from the floor onto a wall it swings onto the wall along the glide, and settles there (AvatarRest).
@@ -29,7 +30,9 @@ vi.mock('../AvatarShape', async () => {
 })
 vi.mock('../TapTarget', async (real) => ({ ...(await real<object>()), TapTarget: () => null }))
 vi.mock('../WorldLabel', () => ({ WorldLabel: () => null }))
-vi.mock('../../store/useAvatars', async (real) => ({ ...(await real<object>()), useAvatarShard: () => null }))
+/** What the walker wears: a worn shape (its origin its feet), or null for the icosahedron. */
+const wear = vi.hoisted(() => ({ shard: null as unknown }))
+vi.mock('../../store/useAvatars', async (real) => ({ ...(await real<object>()), useAvatarShard: () => wear.shard }))
 
 import { createElement } from 'react'
 import { Vector3 } from 'three'
@@ -50,6 +53,10 @@ const THEM: Position = { x: BASE + 3n, y: BASE, z: BASE + 2n }
 const PK = 'e'.repeat(64)
 /** The icosahedron's lift onto its lowest vertex at a gibson a cell (avatarLift.ts liftOf). */
 const LIFT = MARKER_LIFT * spectatorScale(0)
+/** A small dart, its feet at its origin, as a worn shape is: no lift. */
+const v = (x: number, y: number, z: number) => ({ p: [0, 0, 0], t: [x, y, z], c: [1, 0.5, 0.2] })
+const DART = { id: 'dart', name: 'Dart', unit: 0, extent: 1, mode: 'solid', up: false, spin: 0,
+  vertices: [v(0, 12, 60), v(-36, 0, -36), v(36, 0, -36), v(0, 66, -36)], faces: [[0, 2, 1], [0, 3, 2], [0, 1, 3], [1, 2, 3]] }
 
 let r: R3fRoot
 let before: ReturnType<typeof useCyberspace.getState>
@@ -59,6 +66,7 @@ beforeEach(async () => {
   useCyberspace.setState({ anchor: ANCHOR, position: ANCHOR, cursor: ANCHOR, plane: 0, anchorPlane: 0, scaleExp: 0, walking: false, spectate: null, focus: null })
   commitAnchor(ANCHOR)
   commitScale(0)
+  wear.shard = DART
   r = await r3fRoot()
 })
 
@@ -79,21 +87,28 @@ async function drawnAt(): Promise<Vector3> {
 /** Render direction of `up` in the store's view. */
 const upOf = (up: AxisDirection): Vector3 => new Vector3(...renderDirection(useCyberspace.getState().axes(), up.axis)).multiplyScalar(up.dir)
 
-function avatar(tv: boolean, extra: Record<string, unknown> = {}) {
+function avatar(tv: boolean, extra: Partial<Parameters<typeof OtherAvatar>[0]> = {}) {
   const centre = place(THEM)
   return createElement(OtherAvatar, { pubkey: PK, color: '#f00', center: centre, position: THEM, place, label: 'them', labelOpacity: 1, ...(tv ? { scaleExp: 0, keepShape: true, tappable: false } : {}), ...extra })
 }
 
 describe('an avatar on Cyberspace TV stands on the floor, as in the game', () => {
-  it('on TV: its origin on its gibson\'s floor, the icosahedron lifted onto it, not at the cell\'s centre', async () => {
+  it('on TV: a worn shape\'s feet on its gibson\'s floor, not at the cell\'s centre', async () => {
     await r.render(avatar(true))
     const p = await drawnAt()
     const c = new Vector3(...place(THEM))
-    const up = upOf({ axis: 'y', dir: 1 })
-    const want = c.clone().addScaledVector(up, LIFT - REST_FLOOR)
+    const want = c.clone().addScaledVector(upOf({ axis: 'y', dir: 1 }), -REST_FLOOR)
     expect(p.distanceTo(want)).toBeLessThan(1e-6)
-    // What TV drew before: the cell's centre, half a block up less the lift.
-    expect(p.distanceTo(c)).toBeGreaterThan(0.1)
+    // What TV drew before: the cell's centre, half a block over the floor.
+    expect(p.distanceTo(c)).toBeGreaterThan(0.4)
+  })
+
+  it('the icosahedron, lifted onto the floor by its half height, stays where it was', async () => {
+    wear.shard = null
+    await r.render(avatar(true))
+    const p = await drawnAt()
+    const want = new Vector3(...place(THEM)).addScaledVector(upOf({ axis: 'y', dir: 1 }), LIFT - REST_FLOOR)
+    expect(p.distanceTo(want)).toBeLessThan(1e-6)
   })
 
   it('where the live game draws the same avatar', async () => {
@@ -110,7 +125,7 @@ describe('an avatar on Cyberspace TV stands on the floor, as in the game', () =>
     const footing = place(THEM)[1] + 2
     await r.render(avatar(true, { rise: { apply: (q: Vector3) => { q.y = footing } } }))
     const p = await drawnAt()
-    expect(p.y).toBeCloseTo(footing + LIFT - REST_FLOOR, 6)
+    expect(p.y).toBeCloseTo(footing - REST_FLOOR, 6)
   })
 
   it('leaves TV\'s camera and trail following its gibson\'s centre', async () => {
@@ -125,7 +140,7 @@ describe('an avatar on Cyberspace TV stands on the floor, as in the game', () =>
     const wall: AxisDirection = { axis: 'x', dir: -1 }
     await r.render(avatar(true, { up: wall }))
     const p = await drawnAt()
-    const want = new Vector3(...place(THEM)).addScaledVector(upOf(wall), LIFT - REST_FLOOR)
+    const want = new Vector3(...place(THEM)).addScaledVector(upOf(wall), -REST_FLOOR)
     expect(p.distanceTo(want)).toBeLessThan(1e-6)
   })
 })

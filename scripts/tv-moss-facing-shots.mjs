@@ -94,7 +94,7 @@ async function scene(page, which, walker) {
     useAvatars.setState({ shards: { ...useAvatars.getState().shards, [walker]: dart } })
     const T = 1798000000
     const id = `moss-${which}`
-    const shot = { id, kind: 'trip', pubkey: walker, beats: [{ id, pubkey: walker, at: T, action: { type: 'hop', position: to, plane: 0 } }], start: T, end: T, offsets: [1], length: 120 }
+    const shot = { id, kind: 'trip', pubkey: walker, beats: [{ id, pubkey: walker, at: T, action: { id, pubkey: walker, createdAt: T, type: 'hop', name: 'hop', role: 'base', position: to, plane: 0 }, from: { position: from, plane: 0 } }], start: T, end: T, offsets: [1], length: 120 }
     useCyberspace.getState().focusOn(to, 0, 'CYBERSPACE TV', 0)
     useTv.setState({
       on: true, status: 'playing', shot, played: 1, tapeTime: T, scaleExp: 0, cutAt: performance.now() - 10_000, jump: null, ad: null, stats: null,

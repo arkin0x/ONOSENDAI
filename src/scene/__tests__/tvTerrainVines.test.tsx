@@ -23,6 +23,7 @@ if (typeof localStorage === 'undefined') {
   }
 }
 
+import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { Vector3, type InstancedBufferGeometry, type Mesh, type ShaderMaterial } from 'three'
 import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
@@ -158,3 +159,18 @@ describe('the vines and TV\'s camera (the sums the shader does)', () => {
     expect(vineLineCut(eye, walker, [0.5, 3.5, 1])).toBe(0)
   })
 })
+
+describe('the live game\'s vines carry none of TV\'s code', () => {
+  /** The modules a file imports, from its source. */
+  const importsOf = (file: string): string[] =>
+    [...readFileSync(new URL(file, import.meta.url), 'utf8').matchAll(/^import[^'"]*['"]([^'"]+)['"]/gm)].map((m) => m[1])
+
+  it('mossVines.ts, the cut\'s GLSL and the cut\'s cone import nothing from lib/tv or TV\'s scene', () => {
+    // The cone's size lives with no imports; TV's camera re-exports it (review of #1658: the vines pulled in lib/tv/director).
+    expect(importsOf('../../terrain/tvCutCone.ts')).toEqual([])
+    for (const f of ['../../terrain/mossVines.ts', '../../terrain/tvCutGlsl.ts']) {
+      for (const m of importsOf(f)) expect(m).not.toMatch(/(^|\/)(lib\/)?tv\/|\/Tv[A-Z]|tvTerrain/)
+    }
+  })
+})
+

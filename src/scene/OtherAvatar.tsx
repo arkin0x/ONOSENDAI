@@ -295,7 +295,7 @@ export function OtherAvatar({ pubkey, color, center, position, movedAt = null, m
       </group>
       {tappable && fade > 0 && <TapTarget measure={drawn} occluder={occluder} onTap={() => usePersonCard.getState().open(pubkey)} />}
       {/* Keyed by which rule places it: WorldLabel lifts its text itself under `clear` and leaves it lifted when `clear` goes. */}
-      <WorldLabel key={nameClear ? 'shape' : 'marker'} text={label} color={color} at={nameClear ? ORIGIN : markerNameAt(restShift(lift, REST_FLOOR, zoom), up ? upIn(useCyberspace.getState().axes(), up) : null)} clear={nameClear} align="center" px={labelPx} opacity={(labelOpacity ?? 1) * fade} />
+      <WorldLabel key={nameClear ? 'shape' : 'marker'} text={label} color={color} at={nameClear ? ORIGIN : markerNameAt(restShift(lift, REST_FLOOR, zoom), up ? upIn(useCyberspace.getState().axes(), up) : null)} clear={nameClear} align="center" px={labelPx} opacity={(labelOpacity ?? 1) * fade} onTop={tv} />
     </group>
   )
 }

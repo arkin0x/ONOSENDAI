@@ -177,7 +177,10 @@ describe('what a flight burns', () => {
     await seated()
     let writes = 0
     const set = store.set.bind(store)
-    store.set = (k, v) => { if (k.startsWith('onosendai:inventory:')) writes++; return set(k, v) }
+    // Writes of the fuel: the odometer keeps its own on a clock of its own (store/shipOdometer.ts).
+    let spent = ''
+    const fuelOf = (v: string): string => JSON.stringify(Object.values((JSON.parse(v) as { rec: { devices: Record<string, { s: Record<string, number> }> } }).rec.devices).map((d) => d.s.fuel_ember ?? 0))
+    store.set = (k, v) => { if (k.startsWith('onosendai:inventory:') && fuelOf(v) !== spent) { spent = fuelOf(v); writes++ } return set(k, v) }
     setThrottle(3)
     for (let i = 0; i < 31; i++) { frames(1_000); await settle() }
     expect(writes).toBe(Math.floor(31 / SAVE_EVERY_S))
@@ -191,14 +194,16 @@ describe('what a flight burns', () => {
 
   it('the Skiff never burns, and shows nothing', async () => {
     await seated(SKIFF)
-    const before = [...store.values()].join()
+    // The odometer is kept as it flies (store/shipOdometer.ts): everything but it stays as it was.
+    const noOdo = (t: string): string => t.replace(/,?"odo_[a-z0-9_]+":\d+/g, '').replace(/"real":\d+/g, '"real":_')
+    const before = noOdo([...store.values()].join())
     setThrottle(3); holdBurn(true)
     frames(30_000)
     expect(shipFlight).toMatchObject({ fuel: 1, fuelLow: false, fuelEmpty: false, thrustShare: 1 })
     expect(useFuelPlate.getState().on).toBe(false)
     expect(await refuel(clock)).toBe(false)
     shipPageAway(); exitShip(); await settle()
-    expect([...store.values()].join()).toBe(before)
+    expect(noOdo([...store.values()].join())).toBe(before)
     expect(cores()).toBe(2)
   })
 })

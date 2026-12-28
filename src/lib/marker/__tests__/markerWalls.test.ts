@@ -4,7 +4,8 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { crossedIn, markerFaces, neighboursToRead, roomKey, wallLabels, NEIGHBOUR_NEAR, ROOM_SPAN } from '../markerWalls'
+import { crossedIn, insideTitle, markerFaces, neighboursToRead, roomKey, wallLabels, NEIGHBOUR_NEAR, ROOM_SPAN } from '../markerWalls'
+import { easeAngle, faceToward } from '../markerStand'
 import { HX_FAR } from '../../hxWall'
 
 const base = { x: 12288n, y: 8192n, z: 28672n }
@@ -60,5 +61,30 @@ describe('the sign on crossing in', () => {
     expect(s.see('a', false)).toBe(false)
     expect(s.see('a', true)).toBe(true)
     expect(s.see('a', true)).toBe(false)
+  })
+})
+
+describe('the name for the room you stand in', () => {
+  const seen = { title: 'Quiet Stacks' }
+  it('is the seen Marker\'s only while the read is of the room at your feet', () => {
+    expect(insideTitle({ base }, seen, { x: base.x + 5n, y: base.y + 5n, z: base.z + 5n })).toBe('Quiet Stacks')
+    // Just over the line, before the new room is read: never the old room's name on the new room's walls.
+    expect(insideTitle({ base }, seen, { x: base.x + ROOM_SPAN, y: base.y + 5n, z: base.z + 5n })).toBeNull()
+    expect(insideTitle({ base }, seen, { x: base.x - 1n, y: base.y + 5n, z: base.z + 5n })).toBeNull()
+    expect(insideTitle(null, seen, base)).toBeNull()
+    expect(insideTitle({ base }, null, base)).toBeNull()
+  })
+})
+
+describe('a placed Marker\'s turn', () => {
+  it('puts its carved face toward you, and eases the short way round', () => {
+    expect(faceToward(0, 1)).toBe(0)
+    expect(faceToward(1, 0)).toBeCloseTo(Math.PI / 2)
+    expect(Math.abs(faceToward(0, -1)!)).toBeCloseTo(Math.PI)
+    expect(faceToward(0, 0)).toBeNull()
+    expect(easeAngle(0, 1, 1)).toBeCloseTo(1)
+    expect(easeAngle(0, 1, 0.5)).toBeCloseTo(0.5)
+    // From just short of half round one way to just past it: the short way, through PI, not back through 0.
+    expect(easeAngle(Math.PI - 0.1, -Math.PI + 0.1, 0.5)).toBeCloseTo(Math.PI)
   })
 })

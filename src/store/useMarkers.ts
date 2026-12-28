@@ -44,7 +44,7 @@ import { auroraMuteKey } from '../lib/muteList'
 import { ChangeGate, CHANGE_GAP_MS } from '../lib/aurora/auroraSky'
 import { tourBuildsNothing, TOUR_BUILDS_NOTHING } from './tourBuilds'
 import {
-  MARKER_HEIGHT, MARKER_KIND, editFields, inRoom, markerFieldsOf, markerMutedHere, markerSeen, markerTemplate, pickUpFields,
+  MARKER_HEIGHT, MARKER_KIND, editFields, inRoom, markerFieldsOf, markerMutedHere, markerSeen, markerTemplate, newerEntry, pickUpFields,
   placingFields, readMarkerEntry, readMarkerRoom, roomBaseOf, tidyText, type Marker, type MarkerFields, type MarkerMutes,
   type MarkerReadContext,
 } from '../lib/marker/markerEntry'
@@ -113,7 +113,8 @@ export interface MarkerDeps {
   room: () => { lookupId: string; key: Uint8Array; base: Position } | null
   readAgain: () => void
   /** Every bag of a room next door, read until `alive` says it is no longer wanted. */
-  readBags: (lookupId: string, alive: () => boolean) => Promise<NostrEvent[]>
+  /** A room's bags; `complete` false when the read stopped short (relay trouble, or the room left). */
+  readBags: (lookupId: string, alive: () => boolean) => Promise<{ events: NostrEvent[]; complete: boolean }>
   openBag: (bag: NostrEvent, key: Uint8Array) => Promise<unknown[]>
   verify: (ev: NostrEvent) => boolean
   mutes: () => { pubkeys: ReadonlySet<string>; markers?: ReadonlySet<string> }
@@ -129,7 +130,7 @@ const APP_DEPS: MarkerDeps = {
   regionKey: (at) => regionKeyOffThread(at, MARKER_HEIGHT, MAX_COMPUTE_HEIGHT),
   room: () => roomNow(),
   readAgain: () => readRoomAgain(),
-  readBags: async (lookupId, alive) => (await readPages(queryChecked, { kinds: [HIDDEN_KIND], '#d': [lookupId] }, 500, 40, { oneEach: (e) => e.pubkey, alive })).events,
+  readBags: async (lookupId, alive) => { const r = await readPages(queryChecked, { kinds: [HIDDEN_KIND], '#d': [lookupId] }, 500, 40, { oneEach: (e) => e.pubkey, alive }); return { events: r.events, complete: r.complete } },
   openBag: openRoomBag,
   verify: verifyOnce,
   mutes: () => useMutes.getState().muted,
@@ -203,8 +204,8 @@ function leave(): void {
 function newestOwn(me: string, lookupId: string, keyHex: string, relayEntries: readonly unknown[]): OwnMarker | null {
   const local = ownMarkerIn(me, lookupId)
   const mine = relayEntries.filter((e): e is NostrEvent => !!e && typeof e === 'object' && !Array.isArray(e) && (e as NostrEvent).kind === MARKER_KIND && (e as NostrEvent).pubkey === me)
-  const relay = mine.reduce<NostrEvent | null>((a, b) => (!a || b.created_at > a.created_at ? b : a), null)
-  if (relay && (!local || relay.created_at > local.entry.created_at)) {
+  const relay = mine.reduce<NostrEvent | null>((a, b) => (!a || newerEntry(a, b) ? b : a), null)
+  if (relay && (!local || (relay.id !== local.entry.id && newerEntry(local.entry, relay)))) {
     const row: OwnMarker = { entry: relay, keyHex, published: true, changedAt: local?.changedAt ?? 0 }
     keepOwnMarker(me, lookupId, row)
     return row
@@ -275,13 +276,21 @@ function apply(): void {
 
 // ---- the rooms next door ----
 
-interface NextRoom { lookupId: string; key: Uint8Array; base: Position; markers: Map<string, Marker | null>; at: number }
+/** A room next door as read: `sure` only when the read was whole, so its names (or its having none) hold for NEXT_FRESH_MS. */
+interface NextRoom { lookupId: string; key: Uint8Array; base: Position; markers: Map<string, Marker | null>; at: number; sure: boolean }
 /** The rooms next door worked out this session, by room key. */
 const nextRooms = new Map<string, NextRoom>()
 /** Room keys being worked out now. */
 const nextWorking = new Set<string>()
 /** A room next door read longer ago than this is read again when you come near it. */
 const NEXT_FRESH_MS = 3 * 60_000
+/** Rooms next door whose key or read failed, or came back short: how many times running, and when last. */
+const nextTrouble = new Map<string, { tries: number; at: number }>()
+/** The wait before such a room is tried again: 5 s, doubling each time, never over 2 minutes. */
+export const nextRetryMs = (tries: number): number => Math.min(120_000, 5_000 * 2 ** Math.max(0, tries - 1))
+function troubleAt(k: string): void {
+  nextTrouble.set(k, { tries: (nextTrouble.get(k)?.tries ?? 0) + 1, at: deps.now() })
+}
 
 /** The name you see in a room next door, from its read: your own first, then the first placed not muted. */
 function nextName(n: NextRoom): string | null {
@@ -303,7 +312,9 @@ export function checkNextRooms(): void {
   for (const base of wanted) {
     const k = roomKey(base)
     const had = nextRooms.get(k)
-    if (nextWorking.has(k) || (had && deps.now() - had.at < NEXT_FRESH_MS)) continue
+    if (nextWorking.has(k) || (had?.sure && deps.now() - had.at < NEXT_FRESH_MS)) continue
+    const trouble = nextTrouble.get(k)
+    if (trouble && deps.now() - trouble.at < nextRetryMs(trouble.tries)) continue
     if (nextWorking.size > 0) return
     nextWorking.add(k)
     void readNext(base, k).finally(() => { nextWorking.delete(k); checkNextRooms() })
@@ -316,7 +327,8 @@ async function readNext(base: Position, k: string): Promise<void> {
   try {
     const rk = await deps.regionKey(base)
     if (!still()) return
-    const events = await deps.readBags(rk.lookupId, still)
+    const { events, complete } = await deps.readBags(rk.lookupId, still)
+    if (!still()) return
     // Each author's newest bag only.
     const by = new Map<string, NostrEvent>()
     for (const e of events) { const had = by.get(e.pubkey); if (!had || e.created_at > had.created_at || (e.created_at === had.created_at && e.id < had.id)) by.set(e.pubkey, e) }
@@ -329,9 +341,15 @@ async function readNext(base: Position, k: string): Promise<void> {
       return entries
     }
     const markers = await readOneRoom({ lookupId: rk.lookupId, key: rk.key, base, bags: [...by.values()], open }, deps.me())
-    nextRooms.set(k, { lookupId: rk.lookupId, key: rk.key, base, markers, at: deps.now() })
+    // A short read shows what it found but is never taken as the room's whole answer: tried again, later each time.
+    nextRooms.set(k, { lookupId: rk.lookupId, key: rk.key, base, markers, at: deps.now(), sure: complete })
+    if (complete) nextTrouble.delete(k)
+    else troubleAt(k)
     showNext()
-  } catch { /* no key or no answer: no name, never a wrong one */ }
+  } catch {
+    // No key or no answer: no name, never a wrong one, and no try again at once (a failing key worker would loop).
+    troubleAt(k)
+  }
 }
 
 // ---- yours ----
@@ -544,7 +562,7 @@ export function startMarkers(): void {
   unsubs.push(onOwnMarkers(() => { bump({}); if (room) deps.readAgain() }))
   let last = 0
   unsubs.push(useCyberspace.subscribe((s, p) => {
-    if (s.identity.pubkey !== p.identity.pubkey) { nextRooms.clear(); bump({ off: new Set(), placing: null, sheet: false, next: {} }); return }
+    if (s.identity.pubkey !== p.identity.pubkey) { nextRooms.clear(); nextTrouble.clear(); bump({ off: new Set(), placing: null, sheet: false, next: {} }); return }
     if (s.position === p.position && s.cursor === p.cursor && s.walking === p.walking) return
     const t = deps.now()
     if (t - last < 500) return
@@ -571,6 +589,7 @@ export function resetMarkersForTest(): void {
   gate.clear()
   nextRooms.clear()
   nextWorking.clear()
+  nextTrouble.clear()
   if (gateTimer !== null) clearTimeout(gateTimer)
   gateTimer = null
   crossing.see(null, false)

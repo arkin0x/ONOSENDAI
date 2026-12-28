@@ -5,7 +5,7 @@
  * room next door, and the chip's glow on crossing in.
  *
  *   node scripts/region-marker-shots.mjs <app address> <out folder>
- *   Env: SIZES=390x844,915x412,1440x900 (the default)
+ *   Env: SIZES=360x800,390x844,915x412,1440x900 (the default)
  *
  * Each step checks what it shows (the hand drawn, the card open, the Marker standing and seen, the wall drawn with
  * its words, the crossing counted) and the run fails if one does not. Nothing reaches a relay: every other host is
@@ -18,7 +18,7 @@ import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 const URL = (process.argv[2] ?? 'http://localhost:5241/').replace(/\/?$/, '/') + '?marker=3'
 const OUT = process.argv[3] ?? '/tmp/region-marker-shots'
 mkdirSync(OUT, { recursive: true })
-const SIZES = (process.env.SIZES ? process.env.SIZES.split(',') : ['390x844', '915x412', '1440x900'])
+const SIZES = (process.env.SIZES ? process.env.SIZES.split(',') : ['360x800', '390x844', '915x412', '1440x900'])
   .map((n) => { const [w, h] = n.split('x').map(Number); return { name: n, w, h, touch: !(w >= 1200 && h >= 700) } })
 const LOCAL = /^(https?|wss?):\/\/(localhost|127\.0\.0\.1)(:\d+)?\//
 const lines = []

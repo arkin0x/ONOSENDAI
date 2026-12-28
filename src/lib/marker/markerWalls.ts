@@ -21,7 +21,7 @@
 import { alignTo, type AxisName, type Position } from '../space'
 import { AXIS_MAX } from 'cyberspace-core'
 import { HX_FAR, HX_NEAR, hxStrength } from '../hxWall'
-import { MARKER_HEIGHT } from './markerEntry'
+import { MARKER_HEIGHT, roomBaseOf } from './markerEntry'
 
 export { HX_FAR as MARKER_WALL_FAR, HX_NEAR as MARKER_WALL_NEAR }
 
@@ -102,4 +102,14 @@ export function crossedIn(): { see: (room: string | null, named: boolean) => boo
       return true
     },
   }
+}
+
+/**
+ * The name the walls give the room you stand in: the Marker seen, only while the read it came from is of the room at
+ * `at`. Just over a line, before the new room is read, the old room's name is never put on the new room's faces.
+ */
+export function insideTitle(room: { base: Position } | null, seen: { title: string } | null, at: Position): string | null {
+  if (!room || !seen) return null
+  const b = roomBaseOf(at)
+  return room.base.x === b.x && room.base.y === b.y && room.base.z === b.z ? seen.title : null
 }

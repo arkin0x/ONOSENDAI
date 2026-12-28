@@ -25,9 +25,10 @@ import { HELD_CAMERA, heldChargeFit } from './HeldCharge'
 const FIT = heldChargeFit(MARKER_BOX)
 /**
  * How the Marker is held: the charge's fit, a little smaller (it is tall), barely tipped so the tablet reads, and turned
- * half round with a quarter to the side: its face is its -Z side, the struts and pennant behind (its hotbar picture's view).
+ * a little to the side, its carved face and Lens toward you. The model's face is its -Z side, which ShardMesh draws
+ * toward +Z, the held view's camera (region-marker-design NOTES: the design's cameras sit at +Z to see the front).
  */
-export const MARKER_HELD = { scale: FIT.scale * 0.92, tilt: 0.16, turn: Math.PI - 0.6, lean: -0.04 } as const
+export const MARKER_HELD = { scale: FIT.scale * 0.92, tilt: 0.16, turn: -0.6, lean: -0.04 } as const
 
 /** Draws once each time what it shows changes (the model is still). */
 function Redraw({ shown }: { shown: boolean }): null {

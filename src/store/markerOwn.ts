@@ -9,7 +9,7 @@
  */
 
 import type { NostrEvent } from '../lib/events'
-import { MARKER_KIND } from '../lib/marker/markerEntry'
+import { MARKER_KIND, newerEntry } from '../lib/marker/markerEntry'
 
 /** One room's own entry. */
 export interface OwnMarker {
@@ -78,7 +78,9 @@ export function onOwnMarkers(fn: () => void): () => void {
 export function keepOwnMarker(owner: string, lookupId: string, row: OwnMarker): boolean {
   const all = { ...ownMarkers(owner) }
   const had = all[lookupId]
-  if (had && (had.entry.created_at > row.entry.created_at || (had.entry.id === row.entry.id && had.published === row.published && had.changedAt === row.changedAt))) return false
+  // The same rule as the record's merge (markerSync.ts newerMark): the later written, a tie to the lower id.
+  if (had && had.entry.id !== row.entry.id && !newerEntry(had.entry, row.entry)) return false
+  if (had && had.entry.id === row.entry.id && had.published === row.published && had.changedAt === row.changedAt) return false
   all[lookupId] = row
   memory.set(owner, all)
   try { storage()?.setItem(KEY(owner), JSON.stringify(all)) } catch { /* private mode: this visit's own */ }

@@ -37,7 +37,7 @@ import { drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
 import { hxWallStand, HX_FILL, HX_GRID, LABEL_TILE as HX_TILE } from './HxWall'
 import { HX_MIN, HX_PATCH_RADIUS, HX_PATCH_SOFT_FROM, hxColour, lineHeight } from '../lib/hxWall'
 import { WALL_TEXT_GLSL, WORLD_FAMILY, readsFlipped, wallTextAnchor } from './wallText'
-import { markerFaces, roomKey, wallLabels, type MarkerFace, type WallLabel } from '../lib/marker/markerWalls'
+import { insideTitle, markerFaces, roomKey, wallLabels, type MarkerFace, type WallLabel } from '../lib/marker/markerWalls'
 import { markerOn } from '../lib/marker/markerFlag'
 import type { Position, ViewAxes } from '../lib/space'
 
@@ -293,7 +293,7 @@ export function MarkerWall({ axes }: { axes: ViewAxes }): JSX.Element | null {
         k.faces = markerFaces(at)
       }
       // The name you see in the room you stand in, when its read is of that room.
-      const here = ms.room && k.faces.length ? ms.seen?.title ?? null : null
+      const here = k.faces.length ? insideTitle(ms.room, ms.seen, at) : null
       const labels = faceLabels(k.faces, here, ms.next)
       const counts = u.uCount.value as number[]
       labels.forEach((ls, f) => { counts[f] = ls.length })

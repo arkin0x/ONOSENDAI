@@ -13,11 +13,12 @@ import { markerTemplate, placingFields, MARKER_KIND } from '../../lib/marker/mar
 import { setMarkerOnForTest } from '../../lib/marker/markerFlag'
 import { auroraMuteKey } from '../../lib/muteList'
 import {
-  NONE_LEFT, TOO_FAR, beginMarkerPlacing, markersFree, ownMarkerStandingAt, pickUpMarker, placeMarker, resetMarkersForTest,
+  NONE_LEFT, TOO_FAR, beginMarkerPlacing, checkNextRooms, nextRetryMs, markersFree, ownMarkerStandingAt, pickUpMarker, placeMarker, resetMarkersForTest,
   setMarkerDeps, takeMarkerRoom, toggleMarker, useMarkers,
 } from '../useMarkers'
-import { ownMarkerIn, resetOwnMarkersForTest } from '../markerOwn'
-import { markersAdopt, markersLocal, MARKER_RULES } from '../markerSync'
+import { keepOwnMarker, ownMarkerIn, resetOwnMarkersForTest } from '../markerOwn'
+import { roomKey, ROOM_SPAN } from '../../lib/marker/markerWalls'
+import { markersAdopt, markersLocal, newerMark, MARKER_RULES } from '../markerSync'
 import type { RoomBags } from '../useAuroras'
 
 const LOOKUP = 'f'.repeat(63) + '1'
@@ -54,7 +55,9 @@ beforeEach(() => {
   clock = (T + 1000) * 1000
   muted = { pubkeys: new Set() }
   written = []
-  setMarkerDeps({
+  setMarkerDeps(baseDeps())
+})
+const baseDeps = (): Parameters<typeof setMarkerDeps>[0] & object => ({
     now: () => clock,
     me: () => me.pk,
     head: () => at(0n),
@@ -63,12 +66,11 @@ beforeEach(() => {
     regionKey: async () => ({ key: KEY, lookupId: LOOKUP }),
     room: () => ({ lookupId: LOOKUP, key: KEY, base }),
     readAgain: () => {},
-    readBags: async () => [],
+    readBags: async () => ({ events: [], complete: true }),
     openBag: async () => [],
     verify: (e) => verifyEvent(e),
     mutes: () => muted,
     inGame: () => false,
-  })
 })
 afterEach(() => { resetMarkersForTest(); setMarkerDeps(null); setMarkerOnForTest(null) })
 
@@ -186,5 +188,103 @@ describe('the sign on crossing in', () => {
     takeMarkerRoom(named)
     await wait()
     expect(crossed()).toBe(2)
+  })
+})
+
+describe('a tie in your own entries', () => {
+  it('goes to the lower id, on this device as in the synced record', () => {
+    const a = signed(me, 'A', T), b = signed(me, 'B', T)
+    const [lo, hi] = a.id < b.id ? [a, b] : [b, a]
+    const tie = { ...hi, created_at: lo.created_at }
+    keepOwnMarker(me.pk, LOOKUP, { entry: tie, keyHex: '', published: true, changedAt: 0 })
+    expect(keepOwnMarker(me.pk, LOOKUP, { entry: lo, keyHex: '', published: true, changedAt: 0 })).toBe(true)
+    expect(keepOwnMarker(me.pk, LOOKUP, { entry: tie, keyHex: '', published: true, changedAt: 0 })).toBe(false)
+    expect(ownMarkerIn(me.pk, LOOKUP)?.entry.id).toBe(lo.id)
+    expect(newerMark({ e: tie, k: '' }, { e: lo, k: '' }).e.id).toBe(lo.id)
+    expect(newerMark({ e: lo, k: '' }, { e: tie, k: '' }).e.id).toBe(lo.id)
+  })
+})
+
+describe('the rooms next door', () => {
+  // Standing 10 gibsons inside the room's -x face: the room across it is read for its name.
+  const nb: Position = { ...base, x: base.x - ROOM_SPAN }
+  const NB_LOOKUP = 'e'.repeat(64)
+  const near: Position = { x: base.x + 10n, y: base.y + 2048n, z: base.z + 2048n }
+  const nextName = (): string | null | undefined => useMarkers.getState().next[roomKey(nb)]
+  const settle = async (): Promise<void> => { for (let i = 0; i < 6; i++) await wait() }
+  const neighbour = (over: Partial<Parameters<typeof setMarkerDeps>[0] & object>): { keys: number; reads: number } => {
+    const count = { keys: 0, reads: 0 }
+    const owner = who()
+    const entry = finalizeEvent(markerTemplate(placingFields({ x: nb.x + 100n, y: nb.y + 10n, z: nb.z + 10n }, 0, 'Neon Row', '', T)), owner.sk) as NostrEvent
+    const bag = bagOf(owner, T + 10, [entry])
+    setMarkerOnForTest(true)
+    setMarkerDeps({
+      ...baseDeps(),
+      head: () => near,
+      regionKey: async () => { count.keys++; return { key: KEY, lookupId: NB_LOOKUP } },
+      readBags: async () => { count.reads++; return { events: [bag.bag], complete: true } },
+      openBag: async (b) => (b === bag.bag ? bag.entries : []),
+      ...over,
+    })
+    return count
+  }
+
+  it('reads the room across the face you stand near, and holds its name for 3 minutes', async () => {
+    const count = neighbour({})
+    checkNextRooms()
+    await settle()
+    expect(nextName()).toBe('Neon Row')
+    clock += 60_000
+    checkNextRooms()
+    await settle()
+    expect(count.reads).toBe(1)
+    clock += 3 * 60_000
+    checkNextRooms()
+    await settle()
+    expect(count.reads).toBe(2)
+  })
+
+  it('a key that fails is tried again later each time, never at once', async () => {
+    let keys = 0
+    neighbour({ regionKey: async () => { keys++; throw new Error('worker gone') } })
+    checkNextRooms()
+    await settle()
+    expect(keys).toBe(1)
+    checkNextRooms()
+    await settle()
+    expect(keys).toBe(1)
+    expect([nextRetryMs(1), nextRetryMs(2), nextRetryMs(3), nextRetryMs(20)]).toEqual([5_000, 10_000, 20_000, 120_000])
+    clock += 5_000
+    checkNextRooms()
+    await settle()
+    expect(keys).toBe(2)
+    clock += 5_000
+    checkNextRooms()
+    await settle()
+    expect(keys).toBe(2)
+    clock += 5_000
+    checkNextRooms()
+    await settle()
+    expect(keys).toBe(3)
+    expect(nextName()).toBeUndefined()
+  })
+
+  it('a read cut short is never held as the room having no name: tried again in seconds, not minutes', async () => {
+    let complete = false
+    const count = neighbour({})
+    setMarkerDeps({ ...baseDeps(), head: () => near, regionKey: async () => ({ key: KEY, lookupId: NB_LOOKUP }), readBags: async () => { count.reads++; return { events: [], complete } } })
+    checkNextRooms()
+    await settle()
+    expect(nextName()).toBeNull()
+    expect(count.reads).toBe(1)
+    clock += 5_000
+    complete = true
+    checkNextRooms()
+    await settle()
+    expect(count.reads).toBe(2)
+    clock += 60_000
+    checkNextRooms()
+    await settle()
+    expect(count.reads).toBe(2)
   })
 })

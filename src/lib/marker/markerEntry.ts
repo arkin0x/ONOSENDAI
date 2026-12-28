@@ -306,10 +306,15 @@ export function isMarkerOf(e: unknown, owner: string): boolean {
  * The owner's one Marker entry in a bag a writer is about to rewrite (§8.19.4: never a second): among `owner`'s 3346
  * entries the newest written (created_at, then the lower id) is kept. Every other kind, and others' entries, pass.
  */
+/** Whether entry `b` replaces `a` as one owner's newest: the later written, a tie to the lower id (as markerSync.ts newerMark). */
+export function newerEntry(a: Pick<NostrEvent, 'created_at' | 'id'>, b: Pick<NostrEvent, 'created_at' | 'id'>): boolean {
+  return b.created_at > a.created_at || (b.created_at === a.created_at && b.id < a.id)
+}
+
 export function oneMarkerEntry<T>(entries: readonly T[], owner: string): T[] {
   const mine = entries.filter((e): e is T & NostrEvent => isMarkerOf(e, owner))
   if (mine.length <= 1) return [...entries]
-  const keep = mine.reduce((a, b) => (b.created_at > a.created_at || (b.created_at === a.created_at && b.id < a.id) ? b : a))
+  const keep = mine.reduce((a, b) => (newerEntry(a, b) ? b : a))
   return entries.filter((e) => !isMarkerOf(e, owner) || e === keep)
 }
 

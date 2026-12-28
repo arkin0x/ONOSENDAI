@@ -19,7 +19,7 @@
 
 import type { NostrEvent } from '../lib/events'
 import type { SectionRule, SelfRecord } from '../lib/selfRecord'
-import { MARKER_KIND } from '../lib/marker/markerEntry'
+import { MARKER_KIND, newerEntry } from '../lib/marker/markerEntry'
 import { markerOn } from '../lib/marker/markerFlag'
 import { createSelfSync, setSelfDeps, READ_EVERY_MS, type SelfSync } from './selfRecordSync'
 import { keepOwnMarker, onOwnMarkers, ownMarkerIn, ownMarkers } from './markerOwn'
@@ -47,8 +47,7 @@ export function readMarkerMark(v: unknown): MarkerMark | null {
 }
 
 /** The newer of two: created_at, then the lower id. */
-export const newerMark = (a: MarkerMark, b: MarkerMark): MarkerMark =>
-  b.e.created_at > a.e.created_at || (b.e.created_at === a.e.created_at && b.e.id < a.e.id) ? b : a
+export const newerMark = (a: MarkerMark, b: MarkerMark): MarkerMark => (newerEntry(a.e, b.e) ? b : a)
 
 export const MARKER_RULES = { mk: { valid: readMarkerMark, merge: newerMark } satisfies SectionRule<MarkerMark> }
 

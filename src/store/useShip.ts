@@ -59,6 +59,7 @@ import { stickShipShare } from '../lib/walkStick'
 import { crossingNow, onCrossed } from './followView'
 import { walkInputOpen } from './walkInput'
 import { fuelEnter, fuelExit, fuelFrame, fuelNews, fuelStop, shipFuel } from './shipFuel'
+import { odoEnter, odoExit, odoFrame, odoStop } from './shipOdometer'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { wellHold } from './wellHold'
 import { useFluidWalk } from './fluidSwitch'
@@ -169,6 +170,7 @@ export function enterShip(kind: ShipKind): boolean {
   shipDrive.seated = true
   useShip.setState({ seated: kind, step: 0, burn: false, reverse: false })
   fuelEnter(kind, useCyberspace.getState().identity.pubkey)
+  odoEnter(kind, useCyberspace.getState().identity.pubkey)
   apply()
   last.at = null
   last.valid = false
@@ -200,6 +202,7 @@ export function exitShip(): void {
   const fluid = useFluidWalk.getState()
   const forWell = !gravityWas && !gravitySwitched && !shipGravityHolds.held?.() && fluid.on && !!wellHold.reachesHere?.()
   fuelExit()
+  odoExit()
   pushSide(0)
   resetShipDrive()
   useShip.setState({ seated: null, step: 0, burn: false, reverse: false })
@@ -341,6 +344,7 @@ export function tickShip(now: number = performance.now()): void {
   // A modal or the menu up: nothing flies under it, and nothing flies on when it closes.
   if (!walkInputOpen()) allStop()
   fuelFrame(dt)
+  odoFrame(dt)
   writeFlight(dt)
   try { shipLook(s.seated.id).sound?.update(shipFlight, dt) } catch { /* a sound that fails never stops the ship */ }
 }
@@ -460,7 +464,7 @@ useCyberspace.subscribe((s, prev) => {
 })
 
 /** The page is hidden or the window lost focus: nothing cruises unseen. Still seated. */
-export function shipPageAway(): void { allStop(); fuelStop() }
+export function shipPageAway(): void { allStop(); fuelStop(); odoStop() }
 /** The device went offline: out, on foot, where WALK's own offline handling takes over. */
 export function shipOffline(): void { exitShip() }
 

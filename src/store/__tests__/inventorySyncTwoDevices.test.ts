@@ -23,6 +23,7 @@ import { hexToBytes, type NostrEvent } from '../../lib/events'
 import { INVENTORY_KIND, decodeRecord, openRecord, recordContent, totalsOf } from '../../lib/inventoryRecord'
 import { carriedInto, emptyInventory, type Inventory } from '../../lib/terrain/terrainDb'
 import { fitName, madeName, salvageProgress, salvageState } from '../../lib/salvage/salvage'
+import { odoDelta, odoOf } from '../../lib/ships/odometer'
 
 type Sync = typeof import('../inventorySync')
 
@@ -358,5 +359,31 @@ describe('Salvage on two devices (lib/salvage/salvage.ts)', () => {
     for (let i = 0; i < 6; i++) { salvaged(one, i * 2, 1); salvaged(two, i * 2 + 1, 1); await vi.advanceTimersByTimeAsync(300) }
     await vi.advanceTimersByTimeAsync(30_000)
     expect(salvageProgress(one.sync.inventoryRecordFor(me)).cells).toBe(12)
+  })
+})
+
+describe('a ship\'s odometer on two devices (lib/ships/odometer.ts, store/shipOdometer.ts)', () => {
+  const fly = (d: Device, gibsons: number, quiet = false): Promise<void> => d.sync.applyInventory(me, () => odoDelta('sailfin', gibsons), quiet)
+  const odo = (d: Device): number => odoOf(d.sync.inventoryRecordFor(me), 'sailfin')
+
+  it('two devices flying at once, their writes crossing, both end with every gibson either flew, once; a third device reads the same', async () => {
+    const a = await boot()
+    const b = await boot()
+    // A long flight on each, kept quietly every ten seconds, then landed: both write at about the same moment.
+    for (let i = 0; i < 3; i++) { await fly(a, 100, true); await fly(b, 160, true) }
+    await fly(a, 25)
+    await fly(b, 20)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect([odo(a), odo(b)]).toEqual([825, 825])
+    expect(relayTotals().odo_sailfin).toBe(825)
+    // More on A: B follows, and nothing is counted twice however often the record goes round.
+    await fly(a, 75)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect([odo(a), odo(b)]).toEqual([900, 900])
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect([odo(a), odo(b), relayTotals().odo_sailfin]).toEqual([900, 900, 900])
+    const c = await boot()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(odo(c)).toBe(900)
   })
 })

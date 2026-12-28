@@ -24460,6 +24460,56 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .ship-cockpit__frame path { fill: rgba(4, 9, 15, 0.62); }
 .ship-cockpit__frame .ship-cockpit__line { fill: none; stroke: rgba(var(--terrain-mode-rgb), 0.55); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 
+/* TRIP and ODO (hud/ShipOdometer.tsx): two small numbers tucked into a corner of the ship's display, in the light cut
+ * of Krypton every ship writes its numbers in, a little see-through, with smoke under them and only a trace of glow.
+ * Each kind its own corner and colours (--odo-n the numbers, --odo-l the labels); never in the clear middle. The width
+ * is fixed (five figures, lib/ships/odometer.ts odoText), so nothing moves as the numbers grow. */
+.ship-odo {
+  --odo-n: 255, 194, 89;
+  --odo-l: 255, 194, 89;
+  position: fixed;
+  /* The plain place, a kind with none of its own: top right, just under the compass, following it as it grows and shrinks. */
+  top: calc(12px + var(--compass-size) + 10px);
+  right: var(--compass-right);
+  z-index: 3;
+  display: grid;
+  gap: 2px;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  font-family: 'Skiff HUD', 'Monaspace Krypton', ui-monospace, monospace;
+  font-weight: 300;
+  line-height: 1;
+}
+.ship-odo__row { display: flex; align-items: baseline; justify-content: flex-end; gap: 7px; }
+.ship-odo__label {
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  color: rgba(var(--odo-l), 0.62);
+  text-shadow: 0 0 6px rgba(0, 0, 0, 0.9);
+}
+.ship-odo__n {
+  width: 5ch;
+  white-space: pre;
+  text-align: right;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(var(--odo-n), 0.86);
+  text-shadow: 0 0 1px rgba(var(--odo-n), 0.35), 0 0 7px rgba(0, 0, 0, 0.85);
+}
+
+/* The Sailfin: the Wake's amber figures under its cyan marks, top right under the compass, where its low arc leaves the
+ * sky empty (lib/ships/sailfin/hud.ts). */
+.ship-odo--sailfin { --odo-n: 255, 194, 89; --odo-l: 95, 242, 255; }
+/* The Skiff: its amber figures and mint marks (lib/ships/skiff/hud.ts). Its heading stands top right on a phone and its
+ * canopy's struts run through the top corners, so it keeps the bottom right corner, under the struts' feet; upright,
+ * where the hotbar and GO fill the bottom, just over JUMP (lib/ships/sailfin/hud.ts PHONE_CONTROLS: JUMP's top 261px
+ * from the bottom on every phone). */
+.ship-odo--skiff { --odo-n: 255, 176, 46; --odo-l: 124, 255, 196; top: auto; bottom: 12px; }
+@media (orientation: portrait) {
+  .ship-odo--skiff { bottom: 272px; }
+}
+
 /* The speed from behind you in VIEW (terrain/ShipSpeed.tsx), centred over the hotbar, where the tools' column stands empty. */
 .ship-speed {
   --chamfer: 6px;

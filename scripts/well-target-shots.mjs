@@ -158,7 +158,18 @@ for (const screen of SCREENS) {
   await page.evaluate(async () => (await import('/src/hud/statusPanels.ts')).setStatusPanel('auroras', false))
   await page.waitForTimeout(1500)
 
-  // The CODEX's WELLS: the watched real well's details, with TARGET; pressed, it lights.
+  // The CODEX's WELLS: the watched real well's details, with TARGET; pressed, it lights. The watch kept as WATCH keeps
+  // it, in the store and on this device (nothing signed), set again here in case the record was read in meanwhile.
+  const watched = await page.evaluate(async () => {
+    const me = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState().identity.pubkey
+    const { WILD_WATCH_PREFIX } = await import('/src/lib/wildWells/watch.ts')
+    const ww = await import('/src/store/wildWatch.ts')
+    const rec = { v: 1, watched: { [window.__real.id]: { at: window.__t0 - 3_600_000, block: 930_000 } } }
+    localStorage.setItem(WILD_WATCH_PREFIX + me, JSON.stringify(rec))
+    ww.useWildWatch.setState({ owner: me, record: rec })
+    return Object.keys(ww.useWildWatch.getState().record.watched ?? {}).length
+  })
+  check(name, 'the real well watched', watched === 1, String(watched))
   await page.evaluate(async () => { (await import('/src/store/useTerrain.ts')).useTerrain.getState().setSheet(true) })
   await page.waitForTimeout(1500)
   await page.evaluate(async () => (await import('/src/terrain/bagOpen.ts')).showTab('codex'))
@@ -168,7 +179,7 @@ for (const screen of SCREENS) {
   const codexTarget = page.locator('.codexwatch__row--well .spritecard__target')
   const had = await codexTarget.count()
   if (had) { await codexTarget.first().scrollIntoViewIfNeeded(); await codexTarget.first().click(); await page.waitForTimeout(1000) }
-  const cx = await page.evaluate(async () => ({ acts: [...document.querySelectorAll('.codexwatch__row--well button')].map((b) => `${b.textContent.trim()}${b.classList.contains('is-on') ? '*' : ''}`), well: (await import('/src/store/starredChunks.ts')).useStarredChunks.getState().well?.id ?? null }))
+  const cx = await page.evaluate(async () => ({ record: Object.keys((await import('/src/store/wildWatch.ts')).useWildWatch.getState().record.watched ?? {}).length, acts: [...document.querySelectorAll('.codexwatch__row--well button')].map((b) => `${b.textContent.trim()}${b.classList.contains('is-on') ? '*' : ''}`), well: (await import('/src/store/starredChunks.ts')).useStarredChunks.getState().well?.id ?? null }))
   await shot('2b-codex-details-target')
   check(name, 'the CODEX\'s wild well details: TARGET, pressed and lit, the well the HUD target', had === 1 && cx.acts.includes('TARGET*') && cx.well === made.real, JSON.stringify(cx))
   await page.evaluate(async () => { (await import('/src/store/useTerrain.ts')).useTerrain.getState().setSheet(false); const sc = await import('/src/store/starredChunks.ts'); const w = window.__wells.near; sc.setWellTarget({ kind: 'wild', id: w.id, well: w }, true) })

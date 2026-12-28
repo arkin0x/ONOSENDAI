@@ -24,9 +24,10 @@
 import { Quaternion, Vector3 } from 'three'
 import { drawnFace, type FaceMode } from 'sno-core/face'
 import type { ShardModel } from 'sno-core/shards'
-import type { AxisDirection, Position, ViewAxes } from './space'
+import { axesOfView, type AxisDirection, type Position, type ViewAxes } from './space'
 import { composePose, renderPose, viewPose, type Pose, type V3 } from './pose'
 import { yawOnly } from './avatarEye'
+import { viewWithUp } from './materials/mossWalls'
 
 export type { FaceMode }
 
@@ -182,6 +183,21 @@ export function uprightTurn(axes: ViewAxes, move: readonly [Position, Position] 
 /** The turn an avatar's group carries for its facing mode: avatarTurn for PATH, uprightTurn for UPRIGHT. */
 export function facingTurn(axes: ViewAxes, move: readonly [Position, Position] | null, face: FaceMode): Quaternion {
   return face === 'upright' ? uprightTurn(axes, move) : avatarTurn(axes, move)
+}
+
+/**
+ * The turn an avatar's group carries in the view `view` while it stands on a face whose way out is `up`: a Mossweave
+ * wall or ceiling has it (lib/materials/mossWalls.ts), so its up is not yours. Drawn as the walker's own game draws it:
+ * the view turned so its up is the face's way out (viewWithUp, as store/mossCaught.ts turns it), the avatar standing
+ * in that view on its feet, turned about that up alone (uprightTurn: in WALK the body turns about the view's up only,
+ * whatever it wears, scene/Avatar.tsx walkBody), its nose along `move`. Then carried into `view`: a direction drawn
+ * at r under the walker's view is drawn at (view^-1 * walker's) r under `view` (beginViewTurn). With `up` already
+ * the view's own, uprightTurn of `move` in it.
+ */
+export function standingTurn(view: Quaternion, up: AxisDirection, move: readonly [Position, Position] | null): Quaternion {
+  const theirs = viewWithUp(view, up)
+  const turn = uprightTurn(axesOfView(theirs), move)
+  return new Quaternion().copy(view).invert().multiply(theirs).multiply(turn).normalize()
 }
 
 /**

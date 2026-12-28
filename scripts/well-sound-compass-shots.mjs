@@ -2,7 +2,7 @@
  * well-sound-compass-shots.mjs - the 3D compass inside a gravity well's pull (owner, 2026-12-27: "inside a well's pull the
  * 3D compass changes entirely to a dark gray sphere that looks like a gravity well ... and a dot showing where you are on
  * the well's surface"): the plain compass first, then standing on a placed well's core, then on a wild well's, each as
- * the whole screen and the compass alone, and the compass as you walk round each. The wild well's clock is held, so it
+ * the whole screen and the compass alone, the compass part way into the swap, and the compass as you walk round each. The wild well's clock is held, so it
  * stands still for its pictures. Logs whether each well's sound was let through (lib/sfx.ts) as you came in and landed.
  * LOCAL: a fresh key, every socket answered here, every other host blocked; nothing is signed for a relay or published.
  *
@@ -109,10 +109,17 @@ for (const W of WIDTHS.length ? WIDTHS.map(Number) : [390, 1440]) {
       G.useGravityWells.setState({ owners: [{ owner: well.owner, wells: [well] }] })
       const keep = () => wellField.set([{ key: wellKey(well), at: well.at, plane, cores: 4, strength: 1 }], performance.now(), true)
       keep(); window.__keep = setInterval(keep, 20)
+      const wk = (await import('/src/store/useWalk.ts')).useWalk; wk.getState().setGravity(false)
       const you = { x: at.x + 3n, y: at.y + 7n, z: at.z + 2n }
       C.setState({ position: { ...you }, cursor: { ...you } })
+      await new Promise((r) => setTimeout(r, 600))
+      wk.getState().setGravity(true)
       return wellKey(well)
     }))
+    // Half way into the swap, then settled.
+    await page.waitForTimeout(220)
+    const mid = await box()
+    if (mid) await page.screenshot({ timeout: 120000, path: `${OUT}/${W}-2-placed-easing-compass.png`, clip: mid })
     await page.waitForTimeout(7000)
     console.log(W, 'placed', JSON.stringify(await state()))
     await shoot('2-placed')

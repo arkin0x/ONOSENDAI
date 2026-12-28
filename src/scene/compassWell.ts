@@ -6,9 +6,9 @@
  *
  * | Part | What |
  * |---|---|
- * | when | a well pulls you (store/wellPull.ts `warned` with gravity on: the gravity chip's warning, lit) while you walk at your head (compassGravity.ts flow); the plain compass, never TERRAIN's chunk cube or the bench |
- * | the globe | a dark gray ball at the centre, WELL_GLOBE_R across, laid along the cyberspace axes so it turns with the arrows: a cube pressed onto it, and each of its six faces tinted, faintly, by the colour of the axis it lies on (X red, Y green, Z blue), a + face fuller than its - face; a placed well's is cut into panels by fine seams with a hairline of the placed wells' cyan where two faces meet, a wild well's cracked by jagged crags with embers in some, as the wells themselves are (scene/wellSurface.ts, scene/wellCrags.ts) |
- * | the arrows, X Y Z, the black sun | where they always are: the arrows stand out of the ball, the labels and the sun as before |
+ * | when | a well pulls you (store/wellPull.ts `warned` with gravity on: the gravity chip's warning, lit) while you walk at your head (compassGravity.ts flow); the plain compass and TERRAIN's chunk cube alike ("changes entirely"), never the bench |
+ * | the globe | a dark gray ball at the centre, WELL_GLOBE_R in radius (WELL_GLOBE_R_CHUNK in TERRAIN, in place of the cube, whose edges and dot fade out as it grows), laid along the cyberspace axes so it turns with the arrows: a cube pressed onto it, and each of its six faces tinted, faintly, by the colour of the axis it lies on (X red, Y green, Z blue), a + face fuller than its - face; a placed well's is cut into panels by fine seams with a hairline of the placed wells' cyan where two faces meet, a wild well's cracked by jagged crags with embers in some, as the wells themselves are (scene/wellSurface.ts, scene/wellCrags.ts) |
+ * | the arrows, X Y Z, the black sun | where they always are: the arrows stand out of the ball (TERRAIN has none), the letters and the sun as before |
  * | your dot | the red dot TERRAIN's cube has, on the ball's surface the way you are from the well's centre (wellDotAt); drawn through the ball, dimmer, when that side is turned away |
  * | the swap | eased both ways over WELL_EASE_S: the ball grows out of the centre dot as the silver balls and the flow fade, and shrinks back into it; nothing jumps |
  *
@@ -26,6 +26,8 @@ import type { CompassGravity } from './compassGravity'
 
 /** The ball's radius in the compass's units: the arrowheads (from 0.7 out, with the sun) stand clear of it. */
 export const WELL_GLOBE_R = 0.66
+/** In TERRAIN, where the cube's letters sit on its faces 0.9 out: the ball a little larger, the letters just clear of it. */
+export const WELL_GLOBE_R_CHUNK = 0.74
 /** How long the swap takes either way, seconds. */
 export const WELL_EASE_S = 0.45
 /** Your dot on it, and its dark rim. */

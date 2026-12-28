@@ -61,9 +61,10 @@
  * grows the further out it would be (sunFrame), so its side still reads.
  * Every other mode keeps the arrows, the labels and the white centre dot.
  *
- * Inside a gravity well's pull the plain compass becomes the well (scene/compassWell.ts; owner, 2026-12-27): a dark
- * gray ball at the centre, its six faces tinted by the axis each lies on, your red dot on it where you stand, the
- * arrows, the letters and the sun where they always are.
+ * Inside a gravity well's pull the compass becomes the well (scene/compassWell.ts; owner, 2026-12-27: "changes
+ * entirely"), the plain compass and TERRAIN's cube alike: a dark gray ball at the centre, its six faces tinted by the
+ * axis each lies on, your red dot on it where you stand, the arrows (on the plain compass), the letters and the sun
+ * where they always are. The cube's edges and its dot fade out as the ball grows, and come back as it goes.
  */
 
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
@@ -78,7 +79,7 @@ import { outlineMaterial, sizeOutline } from './hiddenParts'
 import { N } from '../lib/terrain/coords'
 import { compassDpr } from './renderBudget'
 import { BALLS_MAX, wellChunk, flowFrameDue, noCompassGravity, readCompassGravity, type CompassGravity } from './compassGravity'
-import { WELL_DOT_R, WELL_DOT_RIM, WELL_GLOBE_FRAGMENT, WELL_GLOBE_R, WELL_GLOBE_VERTEX, noWellGlobe, stepWellGlobe, wellCompassOn, wellDotAt, wellSeedOf } from './compassWell'
+import { WELL_DOT_R, WELL_DOT_RIM, WELL_GLOBE_FRAGMENT, WELL_GLOBE_R, WELL_GLOBE_R_CHUNK, WELL_GLOBE_VERTEX, noWellGlobe, stepWellGlobe, wellCompassOn, wellDotAt, wellSeedOf } from './compassWell'
 import { useWellPull } from '../store/wellPull'
 import { wellField } from '../store/wellHold'
 
@@ -713,8 +714,9 @@ const WELL_DOT_FAR = 0.4
 const wildSlot = (slot: number): boolean => wellField.isMoving(slot)
 
 /** The flow and the ball (see above), and the well compass: read and moved on the compass's own frames, before it draws. */
-function GravityFlow({ dirs, chunk, drawn, here, pose, centre }: { dirs: Dirs; chunk: boolean; drawn: { current: Drawn }; here: { current: Here }; pose: Quaternion; centre: { current: Mesh | null } }): JSX.Element {
+function GravityFlow({ dirs, chunk, drawn, here, pose, centre, wellShare }: { dirs: Dirs; chunk: boolean; drawn: { current: Drawn }; here: { current: Here }; pose: Quaternion; centre: { current: Mesh | null }; wellShare: { current: number } }): JSX.Element {
   const kind = chunk ? 'chunk' : 'plain'
+  const globeR = chunk ? WELL_GLOBE_R_CHUNK : WELL_GLOBE_R
   const state = useMemo(noCompassGravity, [])
   const dashes = useRef<Array<Mesh | null>>([])
   const balls = useRef<Array<Mesh | null>>([])
@@ -743,9 +745,10 @@ function GravityFlow({ dirs, chunk, drawn, here, pose, centre }: { dirs: Dirs; c
     const now = performance.now()
     const dt = Number.isFinite(was.frameAt) ? Math.min(0.1, Math.max(0, (now - was.frameAt) / 1000)) : 0
     was.frameAt = now
-    // The well compass: eased in and out with the pull, on the plain compass only.
-    if (stepWellGlobe(globe, !chunk && wellCompassOn(useWellPull.getState(), g.flow), g, dt, wildSlot)) drawn.current.again = true
+    // The well compass: eased in and out with the pull.
+    if (stepWellGlobe(globe, wellCompassOn(useWellPull.getState(), g.flow), g, dt, wildSlot)) drawn.current.again = true
     const m = globe.shown
+    wellShare.current = m
     const plainShare = 1 - m
     if (globeGroup.current && globeGroup.current.visible !== m > 0) globeGroup.current.visible = m > 0
     if (centre.current) {
@@ -762,15 +765,15 @@ function GravityFlow({ dirs, chunk, drawn, here, pose, centre }: { dirs: Dirs; c
         globeSlot.current = globe.slot
         u.uSeed.value = globe.slot >= 0 && globe.slot < wellField.n ? wellSeedOf(wellField.keyOf(globe.slot)) : 0
       }
-      globeBall.current?.scale.setScalar(Math.max(0.001, WELL_GLOBE_R * m))
+      globeBall.current?.scale.setScalar(Math.max(0.001, globeR * m))
       const d = globeDot.current
       if (d) {
         if (d.visible !== globe.has) d.visible = globe.has
-        wellDotAt(dirs, globe.at, WELL_GLOBE_R * m, d.position)
+        wellDotAt(dirs, globe.at, globeR * m, d.position)
         d.scale.setScalar(Math.max(0.001, m))
         // Turned away behind the ball: drawn through it, dimmer.
         WELL_INVERSE.copy(pose).invert()
-        const z = WELL_SEEN.copy(d.position).applyQuaternion(WELL_INVERSE).z / Math.max(1e-6, WELL_GLOBE_R * m)
+        const z = WELL_SEEN.copy(d.position).applyQuaternion(WELL_INVERSE).z / Math.max(1e-6, globeR * m)
         const t = Math.min(1, Math.max(0, (z + 0.25) / 0.5))
         const near = t * t * (3 - 2 * t)
         ;(d.material as MeshBasicMaterial).opacity = WELL_DOT_FAR + (WELL_DOT_NEAR - WELL_DOT_FAR) * near
@@ -835,7 +838,7 @@ function GravityFlow({ dirs, chunk, drawn, here, pose, centre }: { dirs: Dirs; c
       ))}
     </group>
   )
-  const well = !chunk && (
+  const well = (
     // The well compass (scene/compassWell.ts): the ball, written to depth so the arrows' shafts go into it and their
     // heads stand out; your dot drawn over it (dimmer from behind), with TERRAIN's dark rim.
     <group ref={globeGroup} name="compass-well-globe" visible={false}>
@@ -882,6 +885,8 @@ export function CompassScene({ onLabelsUpdate, onSun, pose, given, sun, chunk = 
   const labels = useRef<LabelPosition[]>(AXES.map((axis) => ({ axis, screen: { x: 0, y: 0 } })))
   const dot = useRef<Mesh>(null)
   const centre = useRef<Mesh>(null)
+  // How far the well compass has taken over (scene/compassWell.ts), 0 to 1: the cube and its dot fade by it.
+  const wellShare = useRef(0)
   const here = useRef(nowhere())
   // Your cell, looked at on each store change and acted on only when it
   // changes: a new cell asks for one more frame, which places the dot.
@@ -915,10 +920,16 @@ export function CompassScene({ onLabelsUpdate, onSun, pose, given, sun, chunk = 
       camera.quaternion.copy(pose)
       camera.position.set(0, 0, CAMERA_DISTANCE).applyQuaternion(pose)
       if (sun) onSun(chunk ? placeTerrainSun(sunParts.current, dirs.z, pose, (size.width || 1) / (size.height || 1)) : placeSun(sunParts.current, dirs.z, pose))
-      if (cube) sizeOutline(cube.edges.material, size)
+      const plainShare = 1 - wellShare.current
+      if (cube) {
+        sizeOutline(cube.edges.material, size)
+        cube.edges.visible = plainShare > 0.001
+        cube.edges.material.opacity = CHUNK_EDGE_OPACITY * plainShare
+      }
       const d = dot.current
       if (d) {
-        d.visible = !Number.isNaN(here.current.cell[0])
+        d.visible = !Number.isNaN(here.current.cell[0]) && plainShare > 0.001
+        d.scale.setScalar(Math.max(0.001, plainShare))
         const { cell, off } = here.current
         for (let c = 0; c < 3; c++) DOT_CELL[c] = cell[c] + off[c]
         dotAt(DOT_CELL, dirs, d.position)
@@ -937,7 +948,7 @@ export function CompassScene({ onLabelsUpdate, onSun, pose, given, sun, chunk = 
   return (
     <group>
       {/* Gravity's flow and the well's silver ball (scene/compassGravity.ts): the main view's compass only, never the bench. */}
-      {gravity && <GravityFlow dirs={dirs} chunk={chunk} drawn={drawn} here={here} pose={pose} centre={centre} />}
+      {gravity && <GravityFlow dirs={dirs} chunk={chunk} drawn={drawn} here={here} pose={pose} centre={centre} wellShare={wellShare} />}
       {!chunk && (
         <>
           <Arrow dir={dirs.x} color={AXIS_COLOR.x} length={arrowLength} />

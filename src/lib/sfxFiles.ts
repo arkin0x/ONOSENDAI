@@ -96,12 +96,31 @@ export type ToolSound = keyof typeof TOOL_FILES
 export const HAMMER_CLANG: ToolSound = 'hammerClang'
 export const COMPILER_CLANG: ToolSound = 'compilerClang'
 
-export type SfxFileSound = keyof typeof SFX_FILES | RareSound | ToolSound
-export type SfxFile = typeof SFX_FILES[keyof typeof SFX_FILES][number] | typeof RARE_FILES[RareSound][number] | typeof TOOL_FILES[ToolSound][number]
+/**
+ * The gravity wells' sounds (public/audio/wells; owner, 2026-12-27: "one when you enter their pull, one when you land on
+ * their surface", and 2026-12-28: "can we jazz it up a bit?"): a placed well's and a wild one's of each, one file each,
+ * about 80 KB together. Layered from Mixkit recordings and our own synthesis by scripts/well-sfx-render.mjs
+ * (public/audio/wells/CREDITS.md); not under the code licence (NOTICE.md). Fetched with the block sounds when WALK runs
+ * (lib/sfx.ts preloadSfx); until they come, lib/sfxWell.ts synthesises a plainer sound in their place.
+ */
+export const WELL_FILES = {
+  /** A well's pull takes you: a low rumble throbbing and rising, a woosh and air over it. */
+  wellEnter: ['well-enter'],
+  /** A wild well's: the rumble lurching, under a twisted jungle. */
+  wellEnterWild: ['well-enter-wild'],
+  /** Two feet landing on a placed well's core, the soles grinding as they settle, and the core ringing like a struck plate. */
+  wellLand: ['well-land'],
+  /** Two feet landing on a wild well's core: it cracks, dirt crumbles, a flame whooshes up, a deep sour bell tolls under it. */
+  wellLandWild: ['well-land-wild'],
+} as const
+export type WellFileSound = keyof typeof WELL_FILES
+
+export type SfxFileSound = keyof typeof SFX_FILES | RareSound | ToolSound | WellFileSound
+export type SfxFile = typeof SFX_FILES[keyof typeof SFX_FILES][number] | typeof RARE_FILES[RareSound][number] | typeof TOOL_FILES[ToolSound][number] | typeof WELL_FILES[WellFileSound][number]
 export type SfxFileBuffers = Partial<Record<SfxFile, AudioBuffer>>
 
 /** Every sound's variants. */
-const FILES_OF: Readonly<Record<SfxFileSound, readonly SfxFile[]>> = { ...SFX_FILES, ...RARE_FILES, ...TOOL_FILES }
+const FILES_OF: Readonly<Record<SfxFileSound, readonly SfxFile[]>> = { ...SFX_FILES, ...RARE_FILES, ...TOOL_FILES, ...WELL_FILES }
 
 const RARE_BY_ID: ReadonlyMap<number, RareSound> = new Map(RARE_TIERS.map((t) => [t.id, t.sound]))
 
@@ -130,6 +149,9 @@ export const SFX_FILE_LEVEL: Record<SfxFileSound, number> = {
   glowcore: 0.18, voidpearl: 0.18, auroric: 0.17, chronite: 0.18, gibsonite: 0.18, singularity: 0.18, relic: 0.17, genesis: 0.18,
   // The clangs: their files peak near -3 dBFS and ring on, so they sit a little over the mine clink they come with.
   hammerClang: 0.3, compilerClang: 0.28,
+  // The wells': long, low and full, so they sit by their loudness over 400 ms (about -28 dBFS, as the swarm pod's
+  // warm-up), not their peak; a landing's strength (how hard you came down) scales it.
+  wellEnter: 0.2, wellEnterWild: 0.18, wellLand: 0.22, wellLandWild: 0.19,
 }
 
 /**
@@ -141,6 +163,7 @@ export const SFX_FILE_PITCH: Record<SfxFileSound, number> = {
   mine: 0.08, place: 0.06, step: 0.08,
   glowcore: 0.04, voidpearl: 0.04, auroric: 0.03, chronite: 0.03, gibsonite: 0.02, singularity: 0.02, relic: 0.02, genesis: 0.02,
   hammerClang: 0.03, compilerClang: 0.02,
+  wellEnter: 0.02, wellEnterWild: 0.02, wellLand: 0.03, wellLandWild: 0.03,
 }
 
 /** How far each play's level may wander from SFX_FILE_LEVEL, either way, as a share of it. */
@@ -157,7 +180,7 @@ const RETRY_MAX_MS = 10 * 60_000
  * TERRAIN opens or WALK runs under GRAVITY, and `rare` (the rare tiers),
  * asked for only when TERRAIN opens, since only mining plays them.
  */
-export type SfxBank = 'blocks' | 'rare' | 'tools'
+export type SfxBank = 'blocks' | 'rare' | 'tools' | 'wells'
 
 interface BankState {
   files: readonly SfxFile[]
@@ -171,16 +194,18 @@ const banks: Record<SfxBank, BankState> = {
   blocks: { files: Object.values(SFX_FILES).flat(), loading: null, retryAt: -Infinity, wait: 0 },
   rare: { files: Object.values(RARE_FILES).flat(), loading: null, retryAt: -Infinity, wait: 0 },
   tools: { files: Object.values(TOOL_FILES).flat(), loading: null, retryAt: -Infinity, wait: 0 },
+  wells: { files: Object.values(WELL_FILES).flat(), loading: null, retryAt: -Infinity, wait: 0 },
 }
 
 /** The bank a sound's files are in. */
-export const bankOf = (sound: SfxFileSound): SfxBank => (isRareSound(sound) ? 'rare' : sound in TOOL_FILES ? 'tools' : 'blocks')
+export const bankOf = (sound: SfxFileSound): SfxBank => (isRareSound(sound) ? 'rare' : sound in TOOL_FILES ? 'tools' : sound in WELL_FILES ? 'wells' : 'blocks')
 
 const TOOL_FILE_NAMES: ReadonlySet<string> = new Set(Object.values(TOOL_FILES).flat())
+const WELL_FILE_NAMES: ReadonlySet<string> = new Set(Object.values(WELL_FILES).flat())
 
 /** Where a file is served from. */
 export function sfxFileUrl(name: SfxFile): string {
-  return `${import.meta.env.BASE_URL}audio/${TOOL_FILE_NAMES.has(name) ? 'tools' : 'blocks'}/${name}.mp3`
+  return `${import.meta.env.BASE_URL}audio/${TOOL_FILE_NAMES.has(name) ? 'tools' : WELL_FILE_NAMES.has(name) ? 'wells' : 'blocks'}/${name}.mp3`
 }
 
 /**

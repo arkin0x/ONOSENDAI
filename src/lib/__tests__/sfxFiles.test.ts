@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const audio = vi.hoisted(() => ({ ctx: null as unknown, make: null as null | (() => unknown) }))
 vi.mock('../audioContext', () => ({ audioContext: () => (audio.make ? audio.make() : audio.ctx), wantSound: () => undefined }))
 
-import { RARE_FILES, RARE_TIERS, SFX_FILES, SFX_FILE_LEVEL, SFX_FILE_PITCH, loadSfxFiles, pickSfxFile, playSfxFile, preloadSfxFiles, rareSoundOf, rareTierOf, resetSfxFiles, sfxFileUrl, type SfxFileBuffers } from '../sfxFiles'
+import { RARE_FILES, RARE_TIERS, SFX_FILES, SFX_FILE_LEVEL, SFX_FILE_PITCH, loadSfxFiles, pickSfxFile, playSfxFile, preloadSfxFiles, rareSoundOf, rareTierOf, resetSfxFiles, sfxFileUrl, WELL_FILES, type SfxFileBuffers } from '../sfxFiles'
 import { EMPTY, KINDS, blockName } from '../terrain/blocks'
 import { B, RARE, RARE_HOURS_R4 } from '../terrain/generate'
 import { preloadSfx, resetSfx, sfx } from '../sfx'
@@ -298,16 +298,18 @@ describe('the rare tiers (owner, 2026-12-11: "special sounds for mining rare blo
   it('fetched only when asked for by TERRAIN: the blocks bank (WALK) never fetches them', async () => {
     const fetch = byFile()
     vi.stubGlobal('fetch', fetch)
+    // WALK asks for the block sounds (11) and the wells' (4).
+    const WALK = 11 + Object.values(WELL_FILES).flat().length
     expect(preloadSfx()).toBe(true)
-    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(11))
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(WALK))
     await new Promise((r) => setTimeout(r, 0))
     expect(fetch.mock.calls.some((c) => String(c[0]).includes('rare-'))).toBe(false)
     expect(preloadSfx(true)).toBe(true)
-    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(11 + RARE_COUNT))
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(WALK + RARE_COUNT))
     await new Promise((r) => setTimeout(r, 0))
     // Asked again, once they have all come: nothing.
     preloadSfx(true)
-    expect(fetch).toHaveBeenCalledTimes(11 + RARE_COUNT)
+    expect(fetch).toHaveBeenCalledTimes(WALK + RARE_COUNT)
   })
 
   it('a rare bank that would not come keeps its own pause; the blocks bank is not held back by it', async () => {

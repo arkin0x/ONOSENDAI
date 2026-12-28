@@ -64,12 +64,15 @@ export interface CompassGravity {
   ballAt: Float64Array
   ballWeight: Float64Array
   ballLocked: Uint8Array
+  /** Ball i's well's slot in the field (wellField), for what kind of well it is (scene/compassWell.ts). */
+  ballSlot: Int32Array
 }
 
 export function noCompassGravity(): CompassGravity {
   return {
     flow: false, dir: vec3(0, -1, 0), point: vec3(), balls: 0,
     ballDir: new Float64Array(BALLS_MAX * 3), ballAt: new Float64Array(BALLS_MAX * 3), ballWeight: new Float64Array(BALLS_MAX), ballLocked: new Uint8Array(BALLS_MAX),
+    ballSlot: new Int32Array(BALLS_MAX).fill(-1),
   }
 }
 
@@ -101,6 +104,7 @@ export function compassGravityFrom(i: CompassGravityIn, out: CompassGravity): Co
     const share = most > 0 ? w.pull[k] / most : 1
     const mine = locked && w.slot[k] === i.locked
     out.ballLocked[k] = mine ? 1 : 0
+    out.ballSlot[k] = w.slot[k]
     out.ballWeight[k] = mine ? BALL_LOCKED : lo + (hi - lo) * share
   }
   out.balls = n

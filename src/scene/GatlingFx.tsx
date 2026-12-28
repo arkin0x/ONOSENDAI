@@ -101,7 +101,7 @@ export function GatlingFx({ axes }: { axes: ViewAxes }): JSX.Element {
     const kinds = new Float32Array(n * 2)
     for (let i = 0; i < n; i++) kinds[i * 2 + 1] = 1
     flash.setAttribute('aKind', new BufferAttribute(kinds, 1))
-    const tracerMat = new ShaderMaterial({ vertexShader: TRACER_VERT, fragmentShader: TRACER_FRAG, side: DoubleSide, transparent: true, depthWrite: false, ...GLOW_ADD })
+    const tracerMat = new ShaderMaterial({ vertexShader: TRACER_VERT, fragmentShader: TRACER_FRAG, side: DoubleSide, forceSinglePass: true, transparent: true, depthWrite: false, ...GLOW_ADD })
     const flashMat = new ShaderMaterial({ vertexShader: FLASH_VERT, fragmentShader: FLASH_FRAG, uniforms: { uPx: { value: 400 } }, transparent: true, depthWrite: false, ...GLOW_ADD })
     return { tracer, flash, tracerMat, flashMat }
   }, [])

@@ -44,7 +44,9 @@ async function context(size) {
   })
   const page = await ctx.newPage()
   page.setDefaultNavigationTimeout(120_000)
-  page.on('pageerror', (e) => console.log(`${size.name} page error: ${e.message}`))
+  // Each kind of page error once, with where it came from.
+  const seen = new Set()
+  page.on('pageerror', (e) => { if (seen.has(e.message)) return; seen.add(e.message); console.log(`${size.name} page error: ${e.message}\n${(e.stack ?? '').split('\n').slice(0, 8).join('\n')}`) })
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
   return { ctx, page }
@@ -97,7 +99,8 @@ async function scene(page, which, walker) {
     useTv.setState({
       on: true, status: 'playing', shot, played: 1, tapeTime: T, scaleExp: 0, cutAt: performance.now() - 10_000, jump: null, ad: null, stats: null,
       framing: { from: 7, to: 7, polar: which === 'wall' ? 1.15 : 2.1, name: 'close', view: which === 'wall' ? 'side' : 'below', sun: false, spin: 1 },
-      terrain: { mode: 'orbit', shot: id },
+      // The chase TV gives a TERRAIN shot, as space allows, with its cutaway; no establishing orbit, no first-person stretch.
+      terrain: { mode: 'chase', establish: false, firstPerson: null, shot: id },
       avatars: { [walker]: { position: to, plane: 0, at: T, from, path: [from, to] } },
     })
     useTvTerrain.setState({ drawn: [{ key: id, base, meshKey: id, mesh, light: null, lightKey: null, t: T, sig: id }] })
@@ -114,7 +117,11 @@ async function pose(page, walker) {
     const q = g.getWorldQuaternion(g.quaternion.clone())
     const V = g.position.constructor
     const name = (v) => { const a = [['+X', v.x], ['-X', -v.x], ['+Y', v.y], ['-Y', -v.y], ['+Z', -v.z], ['-Z', v.z]]; a.sort((p, r) => r[1] - p[1]); return `${a[0][0]} (${a[0][1].toFixed(2)})` }
-    return `top ${name(new V(0, 1, 0).applyQuaternion(q))}, nose ${name(new V(0, 0, 1).applyQuaternion(q))}`
+    const cam = document.querySelector('canvas') ? (await import('/src/scene/tvTerrainCamera.ts')) : null
+    const at = g.getWorldPosition(g.position.clone())
+    const eye = cam ? cam.tvCutaway.uCutEye.value : null
+    const off = eye ? `camera ${(eye.x - at.x).toFixed(1)}, ${(eye.y - at.y).toFixed(1)}, ${(eye.z - at.z).toFixed(1)} from it; ` : ''
+    return `${off}top ${name(new V(0, 1, 0).applyQuaternion(q))}, nose ${name(new V(0, 0, 1).applyQuaternion(q))}`
   }, walker)
 }
 
@@ -130,9 +137,9 @@ for (const size of SIZES) {
       const made = await scene(page, which, walker)
       console.log(`${size.name} ${which}: chunk quads ${made.quads}, crafted ${made.craft}`)
       for (const n of [1, 2]) {
-        await sleep(n === 1 ? 8000 : 6000)
+        await sleep(n === 1 ? 10_000 : 6000)
         console.log(`${size.name} ${which} ${n}: ${await pose(page, walker)}`)
-        await page.screenshot({ path: `${OUT}/${size.name}-${size.w}x${size.h}-${which}-${n}.png` })
+        await page.screenshot({ timeout: 90_000, path: `${OUT}/${size.name}-${size.w}x${size.h}-${which}-${n}.png` })
       }
     }
   } catch (e) {

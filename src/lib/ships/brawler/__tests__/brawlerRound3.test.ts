@@ -2,7 +2,7 @@
  * brawlerRound3.test.ts - the Brawler, round 3 (owner, 2026-12-28; onosendai/ships/SHIP-CAPABILITIES.md):
  * - W held on the keyboard locks the first step after two seconds, whatever the keyboard sends while it is held: its
  *   repeats, or a let go and a press for each repeat, or a first press the seat never heard.
- * - the sides and the back thrust ease on the forward band's own curve up to its top, 4, and spring back to 0 when let
+ * - the sides and the back thrust ease on the forward band's own curve up to its top, 7, and spring back to 0 when let
  *   go; every other ship as it was.
  */
 
@@ -66,7 +66,7 @@ describe('W held on the keyboard reaches the first step (owner, 2026-12-28: "wit
     walkKeyUp('KeyW')
     frames(1000)
     expect(S().step).toBe(1)
-    expect(shipDrive.cruise).toBe(4)
+    expect(shipDrive.cruise).toBe(7)
   })
 
   it('a keyboard that sends each repeat as a let go and a press is still one hold', () => {
@@ -105,16 +105,16 @@ describe('W held on the keyboard reaches the first step (owner, 2026-12-28: "wit
 })
 
 describe('the sides and the back thrust on the band\'s curve (owner, 2026-12-28: "the forward speed should be the same as the sideways speeds")', () => {
-  it('S held at a standstill eases back to 4 over the band\'s time, and springs to 0 let go', () => {
+  it('S held at a standstill eases back to 7 over the band\'s time, and springs to 0 let go', () => {
     sit(BRAWLER)
     walkKeyDown(key('KeyS'))
     frames(32)
     expect(shipDrive.cruise).toBeLessThan(0)
-    expect(shipDrive.cruise).toBeGreaterThan(-4 * (a.tap + 0.1))
+    expect(shipDrive.cruise).toBeGreaterThan(-7 * (a.tap + 0.1))
     frames(a.lockMs)
-    expect(shipDrive.cruise).toBeCloseTo(-4, 6)
+    expect(shipDrive.cruise).toBeCloseTo(-7, 6)
     frames(1000)
-    expect(shipDrive.cruise).toBeCloseTo(-4, 6)
+    expect(shipDrive.cruise).toBeCloseTo(-7, 6)
     walkKeyUp('KeyS')
     frames(32)
     expect(shipDrive.cruise).toBeLessThan(0)
@@ -122,13 +122,14 @@ describe('the sides and the back thrust on the band\'s curve (owner, 2026-12-28:
     expect(shipDrive.cruise).toBe(0)
   })
 
-  it('a side push eases to 4 a second sideways on the same curve and springs back; up and down keep their thrust', () => {
+  it('a side push eases to 7 a second sideways on the same curve and springs back; up and down keep their thrust', () => {
     sit(BRAWLER)
     pushSide(1)
     frames(32)
     expect(shipDrive.analogSide).toBeGreaterThan(0)
     expect(shipDrive.analogSide).toBeLessThan(a.tap + 0.1)
     expect(shipDrive.sideTop).toBe(BRAWLER.steps[1])
+    expect(shipDrive.sideTop).toBe(7)
     frames(a.lockMs)
     expect(shipDrive.analogSide).toBe(1)
     pushSide(-1)
@@ -138,6 +139,7 @@ describe('the sides and the back thrust on the band\'s curve (owner, 2026-12-28:
     frames(a.springMs + 32)
     expect(shipDrive.analogSide).toBe(0)
     expect(shipDrive.thrust).toBe(BRAWLER.thrust)
+    expect(BRAWLER.thrust).toBe(7)
   })
 
   it('the Sailfin as it was: back thrust at once, no eased sides', () => {

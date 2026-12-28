@@ -1,6 +1,6 @@
 /**
  * brawlerRound2.test.ts - the Brawler, round 2 (owner, 2026-12-28; onosendai/ships/SHIP-CAPABILITIES.md):
- * - its own throttle: an analog band from 0 up to the first step that springs back once let go; the steps 4, 8, 12 and
+ * - its own throttle: an analog band from 0 up to the first step that springs back once let go; the steps 7, 8, 12 and
  *   16 hold; Shift is the afterburner at 24. W tapped is a short push up the band, never the first step; W held eases up
  *   and locks the first step after two seconds; S on the first step drops back into the band. Every other ship as it was.
  * - the gatling's rounds: a common block some 3 to 6 (halved in round 3), the rare ones far more; a block takes them, then comes loose.
@@ -42,14 +42,14 @@ const a = BRAWLER.analog!
 afterEach(() => { throttleUpLet(0); useShip.setState({ seated: null, step: 0, burn: false, reverse: false, ease: 0 }) })
 
 describe('the Brawler\'s throttle (owner, 2026-12-28)', () => {
-  it('is its own: steps 4, 8, 12 and 16 over an analog band, the afterburner 24; the Sailfin and the Skiff have none', () => {
-    expect(BRAWLER.steps).toEqual([0, 4, 8, 12, 16])
+  it('is its own: steps 7, 8, 12 and 16 over an analog band, the afterburner 24; the Sailfin and the Skiff have none', () => {
+    expect(BRAWLER.steps).toEqual([0, 7, 8, 12, 16])
     expect(BRAWLER.burn).toBe(24)
     expect(a.lockMs).toBe(2000)
     expect(a.tone).toBe('orange')
     expect(SAILFIN.analog).toBeUndefined()
     expect(SKIFF.analog).toBeUndefined()
-    expect(askedSpeed(BRAWLER.steps, 0, 0.5, true)).toBe(2)
+    expect(askedSpeed(BRAWLER.steps, 0, 0.5, true)).toBe(3.5)
     expect(askedSpeed(SAILFIN.steps, 0, 0.5, false)).toBe(0)
   })
 
@@ -94,7 +94,7 @@ describe('the Brawler\'s throttle (owner, 2026-12-28)', () => {
     throttleUpLet(a.lockMs + 10)
     bandFrame(a.lockMs + 2000)
     expect(S().step).toBe(1)
-    expect(shipDrive.cruise).toBe(4)
+    expect(shipDrive.cruise).toBe(7)
   })
 
   it('from the first step W and S step through the detents, which hold; S on the first drops back into the band and springs to 0', () => {

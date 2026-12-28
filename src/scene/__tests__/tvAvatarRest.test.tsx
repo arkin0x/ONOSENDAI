@@ -9,6 +9,8 @@
  * - On a Mossweave wall (`up`, lib/tv/tapeFacing.ts tapeUp) its feet are on the wall, not on the floor.
  * - Stepping from the floor onto a wall it swings onto the wall along the glide, and settles there (AvatarRest).
  * - TV's camera and trail still follow its gibson's centre (restedFrom), so their framing is as it was.
+ * - Its name is drawn over the scene on TV (WorldLabel onTop, drawOver): standing at a wall's foot, half the name was
+ *   inside the wall and the wall hid it. The live game's names keep the depth test.
  *
  * Real OtherAvatar in a real R3F root (test/r3fRoot.ts), the shape and the label stubbed, as avatarInOwnCell does.
  */
@@ -29,13 +31,15 @@ vi.mock('../AvatarShape', async () => {
   return { AvatarShape: () => createElement('group', { name: 'avatar-shape' }) }
 })
 vi.mock('../TapTarget', async (real) => ({ ...(await real<object>()), TapTarget: () => null }))
-vi.mock('../WorldLabel', () => ({ WorldLabel: () => null }))
+/** The name label's props as last drawn: the label itself is stubbed (troika fetches a font). */
+const named = vi.hoisted(() => ({ props: null as null | { onTop?: boolean } }))
+vi.mock('../WorldLabel', async (real) => ({ ...(await real<object>()), WorldLabel: (p: { onTop?: boolean }) => { named.props = p; return null } }))
 /** What the walker wears: a worn shape (its origin its feet), or null for the icosahedron. */
 const wear = vi.hoisted(() => ({ shard: null as unknown }))
 vi.mock('../../store/useAvatars', async (real) => ({ ...(await real<object>()), useAvatarShard: () => wear.shard }))
 
 import { createElement } from 'react'
-import { Vector3 } from 'three'
+import { BufferGeometry, Mesh, MeshBasicMaterial, Vector3 } from 'three'
 import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
 import { OtherAvatar } from '../OtherAvatar'
 import { alignedOrigin, useCyberspace } from '../../store/useCyberspace'
@@ -46,6 +50,7 @@ import { spectatorScale } from '../../lib/avatar'
 import { REST_FLOOR } from '../../store/walkWalls'
 import { AvatarRest, restedFrom, upOfAxis } from '../useRestDrop'
 import { drawnAvatars } from '../../lib/targets'
+import { ON_TOP_ORDER, drawOver } from '../WorldLabel'
 
 const BASE = 1n << 70n
 const ANCHOR: Position = { x: BASE, y: BASE, z: BASE }
@@ -145,6 +150,33 @@ describe('an avatar on Cyberspace TV stands on the floor, as in the game', () =>
   })
 })
 
+describe('its name on Cyberspace TV', () => {
+  it('is drawn over the scene on TV, so a wall at its feet cannot hide it', async () => {
+    await r.render(avatar(true, { up: { axis: 'x', dir: -1 } }))
+    await drawnAt()
+    expect(named.props?.onTop).toBe(true)
+  })
+
+  it('keeps the depth test in the live game', async () => {
+    await r.render(avatar(false))
+    await drawnAt()
+    expect(named.props?.onTop).toBe(false)
+  })
+
+  it('drawOver: the line and its outline skip the depth test, drawn after the terrain and the vines', () => {
+    // A troika line with an outline draws as one mesh of two materials, the outline first.
+    const mats = [new MeshBasicMaterial({ transparent: true }), new MeshBasicMaterial({ transparent: true })]
+    const t = new Mesh(new BufferGeometry(), mats)
+    drawOver(t)
+    for (const m of mats) {
+      expect(m.depthTest).toBe(false)
+      expect(m.depthWrite).toBe(false)
+    }
+    expect(t.renderOrder).toBe(ON_TOP_ORDER)
+    expect(ON_TOP_ORDER).toBeGreaterThan(10)
+  })
+})
+
 describe('AvatarRest, how an avatar settles on a new surface', () => {
   /** The view unturned: render x, y, z are cyberspace x, y, z. */
   const SAME: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
@@ -194,6 +226,34 @@ describe('AvatarRest, how an avatar settles on a new surface', () => {
     const q = at(rest, 0, 1032, upOfAxis(null))
     expect(q.y).toBeCloseTo(-REST_FLOOR, 9)
     expect(q.x).toBeCloseTo(0, 9)
+  })
+  it('a turn of the view during a glide moves the rest with the world at once (the live game)', () => {
+    const turned: ViewAxes = { right: { axis: 'y', dir: 1 }, up: { axis: 'x', dir: -1 }, out: { axis: 'z', dir: 1 } }
+    const rest = new AvatarRest()
+    for (let t = 0; t < 1000; t += 16) at(rest, 0, t, upOfAxis(null))
+    // A walk along the floor: halfway along its glide, the view turns.
+    rest.moved(4)
+    at(rest, 3, 1016, upOfAxis(null))
+    const p = at(rest, 2, 1032, upOfAxis(null), 0, turned)
+    expect(p.x).toBeCloseTo(-REST_FLOOR, 9)
+    expect(p.y).toBeCloseTo(0, 9)
+    expect(p.z).toBeCloseTo(0, 9)
+    // Turned back, mid glide still: back on the floor at once.
+    const q = at(rest, 1, 1048, upOfAxis(null))
+    expect(q.y).toBeCloseTo(-REST_FLOOR, 9)
+    expect(q.x).toBeCloseTo(0, 9)
+  })
+  it('a turn of the view while it swings onto a wall keeps the swing where it was in the world (TV Mossweave)', () => {
+    const turned: ViewAxes = { right: { axis: 'y', dir: 1 }, up: { axis: 'x', dir: -1 }, out: { axis: 'z', dir: 1 } }
+    const rest = new AvatarRest()
+    at(rest, 0, 0, upOfAxis(null))
+    rest.moved(4)
+    // Halfway from the floor (cyberspace +Y) onto a wall (cyberspace +X): its up is half of each, in cyberspace.
+    const p = at(rest, 2, 100, upOfAxis({ axis: 'x', dir: 1 }), 0, turned)
+    // In the turned view cyberspace +Y is render +X, and cyberspace +X is render -Y.
+    expect(p.x).toBeCloseTo(-REST_FLOOR / 2, 9)
+    expect(p.y).toBeCloseTo(REST_FLOOR / 2, 9)
+    expect(p.z).toBeCloseTo(0, 9)
   })
   it('upOfAxis gives each of the six ways, cyberspace +Y for none', () => {
     expect(upOfAxis(null)).toEqual([0, 1, 0])

@@ -5,7 +5,7 @@
  */
 
 import { DITHER_GLSL } from '../game/occlusion'
-import { CUT_RADIUS, CUT_SOFT } from '../lib/tv/terrainCamera'
+import { CUT_RADIUS, CUT_SOFT } from './tvCutCone'
 
 /**
  * Cyberspace TV's ant-farm cutaway on a fragment (scene/tvTerrainCamera.ts tvCutaway, the game's cut-out term for

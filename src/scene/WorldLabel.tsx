@@ -18,7 +18,7 @@
 import { useEffect, useMemo, useRef, type MutableRefObject } from 'react'
 import { Text } from '@react-three/drei'
 import { useFrame, type RootState } from '@react-three/fiber'
-import { Group, Quaternion, Vector3, type Object3D } from 'three'
+import { Group, Quaternion, Vector3, type Material, type Object3D } from 'three'
 import { WORLD_FONT } from '../lib/font'
 import { CREDIT_FADE, LABEL_GAP_PX, MARK_RECEDE_FLOOR, NAME_FADE, fadeShare, labelLiftPx, projScaleOf, recedeShare, shapeTopPx, type LabelShape } from '../lib/markerSize'
 import { bearingDepth } from '../lib/bearing'
@@ -111,6 +111,24 @@ export const LABEL_PRIORITY = 0.9
 
 /** A troika text mesh as far as a fade needs it: drei's Text forwards its ref to one. */
 type FadingText = Object3D & { fillOpacity: number; outlineOpacity: number }
+
+/** Drawn after everything else in the scene (`onTop`): after the terrain and Mossweave's vines, and after the walker it names. */
+export const ON_TOP_ORDER = 20
+
+/**
+ * A line drawn over the scene (`onTop`): no wall, floor or vine hides it, its outline included (troika draws the
+ * outline as a first material on the same mesh). Set once, on the line's own materials, so it costs nothing per frame.
+ */
+export function drawOver(t: (Object3D & { material?: Material | Material[] }) | null): void {
+  if (!t) return
+  t.renderOrder = ON_TOP_ORDER
+  const m = t.material
+  if (!m) return
+  for (const x of Array.isArray(m) ? m : [m]) {
+    x.depthTest = false
+    x.depthWrite = false
+  }
+}
 
 /** Show a line at `alpha` of its own opacity, its outline with it; hidden outright at 0, so it costs no draw. */
 function fadeTo(t: FadingText | null, base: number, alpha: number): void {
@@ -254,6 +272,12 @@ interface Props {
    * `px` is not read with it, and it takes no `clear` or `recede`.
    */
   side?: number
+  /**
+   * Drawn over the scene, never hidden behind it (drawOver): Cyberspace TV's walker names, whose walker stands at a
+   * wall's foot or on the wall, half its name inside the wall's plane (owner, 2026-12-28, TV parity). The live game
+   * leaves it off: there a wall in front hides a name, as it hides the one it names.
+   */
+  onTop?: boolean
 }
 
 /** How far under the name's middle its credit line's middle is, in the name's line heights. */
@@ -268,7 +292,7 @@ export function subBottom(subScale: number): number {
 
 export function WorldLabel({
   text, color, at, follow, offset = [0, 0, 0], offsetPx = [0, 0], px = 14, opacity = 1, fade, align = 'left',
-  small, smallScale = 0.68, sub, subScale = 0.72, subColor, subOpacity = 0.7, clear, fromCamera, recede, side,
+  small, smallScale = 0.68, sub, subScale = 0.72, subColor, subOpacity = 0.7, clear, fromCamera, recede, side, onTop = false,
 }: Props): JSX.Element {
   const group = useRef<Group>(null)
   const inner = useRef<Group>(null)
@@ -288,6 +312,15 @@ export function WorldLabel({
   /** The HUD share last put on its lines, so a label clear of the HUD costs nothing frame to frame. */
   const hudShown = useRef(1)
   useEffect(labelUp, [])
+  // Over the scene, once its lines are made (onTop); a line that comes later (`small`, `sub`) is set as it comes.
+  const hasSmall = small !== undefined
+  const hasSub = sub !== undefined
+  useEffect(() => {
+    if (!onTop) return
+    drawOver(line.current as never)
+    drawOver(second.current as never)
+    drawOver(caption.current as never)
+  }, [onTop, hasSmall, hasSub])
 
   useFrame((state: RootState, dt: number) => {
     const g = group.current

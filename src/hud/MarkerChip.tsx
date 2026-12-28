@@ -22,7 +22,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDownToLine, Ban, Check, EyeOff, PencilLine, Signpost, Undo2 } from 'lucide-react'
+import { ArrowDownToLine, Ban, Check, EyeOff, Pencil, Signpost, Undo2 } from 'lucide-react'
 import { ModalClose } from './ui/ModalClose'
 import { Switch } from './ui/Switch'
 import { ProfilePic, ProfileTap } from './ProfileBadge'
@@ -300,7 +300,7 @@ export function MarkerLine(): JSX.Element | null {
                   <SeenHead m={seen} />
                   {seen.owner === me && own && (
                     <div className="markersheet__acts">
-                      <button type="button" className="auroralist__choice chamfered" onClick={() => setEditing(true)}><PencilLine size={13} strokeWidth={2.25} aria-hidden />EDIT</button>
+                      <button type="button" className="auroralist__choice chamfered" onClick={() => setEditing(true)}><Pencil size={13} strokeWidth={2.25} aria-hidden />EDIT</button>
                       <button type="button" className="auroralist__choice chamfered" onClick={() => void pickUpMarker()}><ArrowDownToLine size={13} strokeWidth={2.25} aria-hidden />PICK UP</button>
                     </div>
                   )}

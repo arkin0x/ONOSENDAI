@@ -66,7 +66,7 @@ export const MARKER_CARD_ID = 'game:region-marker'
 /** The Region Marker's name. */
 export const MARKER_PRIZE_NAME = 'The Region Marker'
 /** What the Region Marker's blueprint says where DEPLOY would be, and what it does where it waits (its designer's words, 2026-12-28). */
-export const MARKER_WHAT = 'Plant it and the region you stand in takes the name you give it. Everyone who comes here sees that name on a chip and on the walls as they enter and leave. Pick it up whenever you like.'
+export const MARKER_WHAT = 'Plant it and the region you are in takes the name you give it. Everyone who comes here sees that name on a chip and on the walls as they enter and leave. Pick it up whenever you like.'
 export const MARKER_NO_DEPLOY = `Everyone gets this one. ${MARKER_WHAT}`
 /** The Voidsiren's card id in BLUEPRINTS: one per identity. Its recipe, key and lookup: lib/voidsiren/recipe.ts. */
 export const VOIDSIREN_CARD_ID = 'game:voidsiren'

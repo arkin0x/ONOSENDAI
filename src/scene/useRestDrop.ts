@@ -14,7 +14,7 @@
 
 import { useEffect, useRef, type MutableRefObject } from 'react'
 import type { Object3D, Vector3 } from 'three'
-import { CONTINUOUS_SCALE_MIN, type Position } from '../lib/space'
+import { CONTINUOUS_SCALE_MIN, type AxisDirection, type Position, type ViewAxes } from '../lib/space'
 import { useShards } from '../store/useShards'
 import { REST_FLOOR, restDrop } from '../store/walkWalls'
 
@@ -82,6 +82,10 @@ export interface XYZ { x: number; y: number; z: number }
  * glides, so a walker on a slope keeps its feet on it and one stepping from the floor onto a wall swings onto it; at
  * rest they settle (easeRest). `moved` notes a new move: how far its glide has to go, render cells.
  *
+ * The up is kept in cyberspace's axes and laid into the view's each frame, so only a change of the face stood on (TV,
+ * Mossweave) eases; a turn of the view moves every avatar with the world at once, as it always did (review of #1658:
+ * eased in render space, a view turn slid every avatar off its floor for a moment).
+ *
  * Nothing allocated in a frame.
  */
 export class AvatarRest {
@@ -89,6 +93,7 @@ export class AvatarRest {
   private dropFrom: number | null = null
   private glideLen = 0
   private at: number | null = null
+  /** The up now and the up the move left with, in cyberspace's axes (x, y, z). */
   private readonly upNow: [number, number, number] = [0, 1, 0]
   private upSet = false
   private readonly upFrom: [number, number, number] = [0, 1, 0]
@@ -107,9 +112,9 @@ export class AvatarRest {
   /**
    * One frame at `now` (ms): `left` the glide's offset still to go (render cells), `dropTo` the drop under its gibson
    * (useRestDrop), `lift` the icosahedron's (scene/avatarLift.ts liftOf), `zoom` the scale's exponent, `up` the
-   * avatar's up in render space (unit). Moves `p` in place.
+   * avatar's up (cyberspace's axes, upOfAxis), `axes` the view's. Moves `p` (render space) in place.
    */
-  shift(p: XYZ, left: number, now: number, dropTo: number, lift: number, zoom: number, up: readonly [number, number, number]): void {
+  shift(p: XYZ, left: number, now: number, dropTo: number, lift: number, zoom: number, up: readonly [number, number, number], axes: ViewAxes): void {
     const gliding = left > 1e-3 && this.glideLen > 1e-9
     const t = gliding ? Math.min(1, Math.max(0, 1 - left / this.glideLen)) : 1
     const dt = this.at === null ? 0 : (now - this.at) / 1000
@@ -122,11 +127,22 @@ export class AvatarRest {
     else for (let i = 0; i < 3; i++) u[i] = easeRest(u[i], up[i], dt)
     this.at = now
     const k = restShift(lift, this.dropNow, zoom)
-    this.last.x = u[0] * k; this.last.y = u[1] * k; this.last.z = u[2] * k
+    // Into the view's axes: render x, y, z are its right, up and out (lib/space.ts renderDirection).
+    this.last.x = u[AXIS[axes.right.axis]] * axes.right.dir * k
+    this.last.y = u[AXIS[axes.up.axis]] * axes.up.dir * k
+    this.last.z = u[AXIS[axes.out.axis]] * axes.out.dir * k
     p.x += this.last.x
     p.y += this.last.y
     p.z += this.last.z
   }
+}
+
+const AXIS = { x: 0, y: 1, z: 2 } as const
+/** The six ways, +x, -x, +y, -y, +z, -z. */
+const UPS: ReadonlyArray<readonly [number, number, number]> = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
+/** An up as AvatarRest takes it, cyberspace's axes, from one of the six ways (null: cyberspace +Y). The same array each time. */
+export function upOfAxis(up: AxisDirection | null): readonly [number, number, number] {
+  return up ? UPS[AXIS[up.axis] * 2 + (up.dir < 0 ? 1 : 0)] : UPS[2]
 }
 
 /** Where OtherAvatar keeps its AvatarRest's `last` on the group it registers (lib/targets drawnAvatars). */

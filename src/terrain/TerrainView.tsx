@@ -1481,7 +1481,7 @@ export function terrainKeys(on: EventTarget): () => void {
       if (code === 'Space') spaceHeld = false
       if (code === 'KeyG') { gHeld = false; gQuiet = false; abandonCard(); cancelSurveyHold() }
       if (code === 'ShiftLeft' || code === 'ShiftRight') switchSurveyHold('survey')
-      if (code === 'KeyF') cancelSmashHold()
+      if (code === 'KeyF') cancelSmashHold(ev.timeStamp)
       return
     }
     if (code === 'Space') spaceHeld = false
@@ -1493,7 +1493,7 @@ export function terrainKeys(on: EventTarget): () => void {
       if (!quiet && !releaseCard()) cancelSurveyHold()
     }
     if (code === 'ShiftLeft' || code === 'ShiftRight') switchSurveyHold('survey')
-    if (code === 'KeyF') cancelSmashHold()
+    if (code === 'KeyF') cancelSmashHold(ev.timeStamp)
   }
   // The holds end, and the fingers on their buttons are forgotten (holdLook.ts): no lift may come back to this window.
   const blur = (): void => { gHeld = false; gQuiet = false; spaceHeld = false; stopFinger(); abandonCard(); cancelSurveyHold(); cancelSmashHold(); forgetHoldLooks() }
@@ -1647,12 +1647,13 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
                 // In MAIN's history a press comes back to the latest, and only that (store/mainHistory.ts).
                 if (backToLatest()) return
                 // Followed before the hold starts, so a missed lift's hold ends first (holdLook.ts).
-                holdLook(e, e.currentTarget, { up: cancelSmashHold })
+                // A let-go's own time goes with it: one once the bar was full smashes (terrain/smashHold.ts heldToEnd).
+                holdLook(e, e.currentTarget, { up: (at) => cancelSmashHold(at) })
                 holdSmash()
               }}
-              onPointerUp={cancelSmashHold}
+              onPointerUp={(e) => cancelSmashHold(e.timeStamp)}
               onPointerLeave={(e) => { if (!holdLookHeld(e.pointerId)) cancelSmashHold() }}
-              onPointerCancel={cancelSmashHold}
+              onPointerCancel={() => cancelSmashHold()}
               title={launching ? 'Launch (hold F)' : striker === 'compiler' ? 'Smash with the Compiler (hold F)' : striker === 'hammer' ? 'Smash with the Hammer (hold F)' : 'Smash (hold F)'}
               aria-label={launching ? 'Hold to launch (hold F)' : 'Hold to smash (hold F)'}
             >

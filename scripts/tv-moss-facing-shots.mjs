@@ -98,9 +98,10 @@ async function scene(page, which, walker) {
     useCyberspace.getState().focusOn(to, 0, 'CYBERSPACE TV', 0)
     useTv.setState({
       on: true, status: 'playing', shot, played: 1, tapeTime: T, scaleExp: 0, cutAt: performance.now() - 10_000, jump: null, ad: null, stats: null,
-      framing: { from: 7, to: 7, polar: which === 'wall' ? 1.15 : 2.1, name: 'close', view: which === 'wall' ? 'side' : 'below', sun: false, spin: 1 },
+      framing: { from: 7, to: 7, polar: which === 'wall' ? 1.15 : 2.25, name: 'close', view: which === 'wall' ? 'side' : 'below', sun: false, spin: 1 },
       // The chase TV gives a TERRAIN shot, as space allows, with its cutaway; no establishing orbit, no first-person stretch.
-      terrain: { mode: 'chase', establish: false, firstPerson: null, shot: id },
+      // Under a ceiling the chase has no room over the shoulder: an orbit from below, through the open room, instead.
+      terrain: which === 'wall' ? { mode: 'chase', establish: false, firstPerson: null, shot: id } : { mode: 'orbit', shot: id },
       avatars: { [walker]: { position: to, plane: 0, at: T, from, path: [from, to] } },
     })
     useTvTerrain.setState({ drawn: [{ key: id, base, meshKey: id, mesh, light: null, lightKey: null, t: T, sig: id }] })

@@ -42,7 +42,8 @@ function el<K extends keyof SVGElementTagNameMap>(name: K, attrs: Record<string,
 export function SeatMarks({ axes }: { axes: ViewAxes }): null {
   const gl = useThree((s) => s.gl)
   const kit = useMemo(() => {
-    if (typeof document === 'undefined') return null
+    // No page to draw on (a test's stand-in document): nothing drawn.
+    if (typeof document === 'undefined' || typeof document.createElementNS !== 'function') return null
     const svg = el('svg', { 'aria-hidden': 'true', class: 'seat-marks' })
     svg.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;'
     const marks = Array.from({ length: MARKS }, () => {

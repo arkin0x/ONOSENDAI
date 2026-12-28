@@ -40,7 +40,7 @@ import { UP_HOLD } from '../lib/gravityWell/wellRules'
 import { GRIP_STATIC, wellDoubleJump, wellJump, wellScratch, wellStandOn, wellStep, wishAcross, type WellStepEnv, type WishInput } from '../lib/gravityWell/wellWalk'
 import { wellField, wellHold, wellView, wellWalker } from './wellHold'
 import { noPull, tellPull, useWellPull } from './wellPull'
-import { hearCore } from './wellSounds'
+import { armLanding, hearCore } from './wellSounds'
 import { clearFluidPause, fluidNudge, fluidOn, fluidPauseCheck, useFluidWalk } from './fluidSwitch'
 import { heldLevel, heldNow, runHeld } from './walkHold'
 import { stickShipShare } from '../lib/walkStick'
@@ -1475,6 +1475,8 @@ function wellFrame(gravity: boolean, idle: boolean, g: AxisDirection, plane: num
     if (!standing) for (const a of AXES) st.glide[a] += walkGlide[a] - (st.frac[a] + st.glide[a])
     const was = st.anchor ? { ...st.anchor } : null
     wellHold.active = true
+    // Taken by the wells: the next time it comes to stand on a core may be a landing (store/wellSounds.ts).
+    armLanding()
     clearAsked()
     wellsTakeHold()
     const cs = useCyberspace.getState()
@@ -2222,6 +2224,7 @@ function wellJumpNow(): void {
   const b = wellWalker
   b.v[0] = st.v.x * k; b.v[1] = st.v.y * k; b.v[2] = st.v.z * k
   if (!wellJump(b, JUMP_SPEED)) return
+  armLanding()
   wellSettle.axis = -1
   standOn(null)
   st.v.x = b.v[0] / k; st.v.y = b.v[1] / k; st.v.z = b.v[2] / k
@@ -2249,6 +2252,7 @@ function wellDoubleJumpNow(): boolean {
   if (b.grounded) return false
   b.v[0] = st.v.x * k; b.v[1] = st.v.y * k; b.v[2] = st.v.z * k
   if (!wellDoubleJump(b, DOUBLE_JUMP_SPEED)) return false
+  armLanding()
   st.v.x = b.v[0] / k; st.v.y = b.v[1] / k; st.v.z = b.v[2] / k
   wellAir.spent = true
   return true

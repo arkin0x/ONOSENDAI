@@ -1,7 +1,8 @@
 /**
  * wellSounds.test.ts - a gravity well's two sounds (store/wellSounds.ts; owner, 2026-12-27: "one when you enter their
- * pull, one when you land on their surface"): each once an entry and once a landing, a wild well's its own, never again
- * while you jitter at the edge of the pull or walk over the core, and silent under MUTE ALL or with Sound effects off.
+ * pull, one when you land on their surface"): each once an entry and once a landing (after the wells take hold or a
+ * jump), a wild well's its own, never again while you jitter at the edge of the pull or walk over the core, and silent
+ * under MUTE ALL or with Sound effects off.
  * The audio context is a recording fake; nothing plays.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,7 +16,7 @@ import { setTvOn } from '../tvOn'
 import { useSoundMutes } from '../useSoundMutes'
 import { forgetSfxSwitch, setSfxOn } from '../sfxSwitch'
 import { useWellPull } from '../wellPull'
-import { LAND_AIR_MS, LAND_GAP_MS, LAND_HARD, LAND_MIN_SPEED, REENTER_MS, hearCore, hearPull, resetWellSounds } from '../wellSounds'
+import { LAND_AIR_MS, LAND_GAP_MS, LAND_HARD, LAND_MIN_SPEED, REENTER_MS, armLanding, hearCore, hearPull, resetWellSounds } from '../wellSounds'
 
 /** A fake audio context that counts the sources each sound starts (oscillators and noise). */
 function fakeContext() {
@@ -127,9 +128,10 @@ describe('entering the pull', () => {
 })
 
 describe('landing on the core', () => {
-  it('sounds once on touching down, and not while you walk on it', () => {
+  it('sounds once on touching down after the wells take hold, and not while you walk on it', () => {
     const play = vi.spyOn(sfx, 'play')
-    // Falling in, then down onto the core.
+    // Taken hold of in the air, falling in, then down onto the core.
+    armLanding()
     for (let i = 0; i < 30; i++) { clock += 16; hearCore(false, false, 20, clock) }
     clock += 16
     expect(hearCore(true, false, 20, clock)).toBe(true)
@@ -138,34 +140,56 @@ describe('landing on the core', () => {
     // Walking round it: the curve leaves the core for a frame now and then.
     for (let i = 0; i < 200; i++) { clock += 16; hearCore(i % 9 !== 0, false, 1, clock) }
     expect(play).toHaveBeenCalledTimes(1)
-    // Walking round a weak wild well's small core: long, slow hops off the curve, coming back at a few gibsons a second.
-    for (let i = 0; i < 400; i++) { clock += 16; hearCore(i % 40 >= 30, true, 3, clock) }
+    // Walking round a small or weak core that lets go of you and takes you back: long hops, even fast onto it. No jump, no landing.
+    for (let i = 0; i < 600; i++) { clock += 16; hearCore(i % 60 >= 30, true, 14, clock) }
     expect(play).toHaveBeenCalledTimes(1)
   })
 
-  it('only coming down at LAND_MIN_SPEED or faster', () => {
+  it('a jump lands with a sound; a hold taken standing on the core settles with none', () => {
     const play = vi.spyOn(sfx, 'play')
+    // Gravity turned on standing on a core: taken hold of, off it for a substep, then standing.
+    hearCore(true, false, 0, clock)
+    armLanding()
+    hearCore(false, false, 0, clock += 16)
+    expect(hearCore(true, false, 6, clock += 16)).toBe(false)
+    // A jump: off it, up and down.
+    armLanding()
+    hearCore(false, false, -20, clock += 16)
+    expect(hearCore(true, false, 22, clock += 700)).toBe(true)
+    expect(play).toHaveBeenCalledTimes(1)
+  })
+
+  it('only coming down at LAND_MIN_SPEED or faster, and the arming is spent either way', () => {
+    const play = vi.spyOn(sfx, 'play')
+    armLanding()
     hearCore(false, false, 0, clock)
     expect(hearCore(true, false, LAND_MIN_SPEED - 0.5, clock += 1000)).toBe(false)
+    hearCore(false, false, 0, clock += 16)
+    expect(hearCore(true, false, LAND_MIN_SPEED, clock += 1000)).toBe(false)
+    armLanding()
     hearCore(false, false, 0, clock += 16)
     expect(hearCore(true, false, LAND_MIN_SPEED, clock += 1000)).toBe(true)
     expect(play).toHaveBeenCalledTimes(1)
   })
 
-  it('a short hop is no landing; a jump that is off the core long enough is, LAND_GAP_MS after the last', () => {
+  it('a short hop is no landing; a jump off the core long enough is, LAND_GAP_MS after the last', () => {
     const play = vi.spyOn(sfx, 'play')
+    armLanding()
     hearCore(false, false, 0, clock)
     hearCore(true, false, 20, clock += LAND_AIR_MS)
     expect(play).toHaveBeenCalledTimes(1)
-    // Off for less than LAND_AIR_MS.
+    // A jump pressed, but off for less than LAND_AIR_MS.
+    armLanding()
     hearCore(false, false, 20, clock += 16)
     hearCore(true, false, 20, clock += LAND_AIR_MS - 30)
     expect(play).toHaveBeenCalledTimes(1)
     // A real jump, but within LAND_GAP_MS of the last landing.
+    armLanding()
     hearCore(false, false, 20, clock += 16)
     hearCore(true, false, 20, clock += LAND_AIR_MS)
     expect(play).toHaveBeenCalledTimes(1)
     // A real jump after it.
+    armLanding()
     hearCore(false, false, 20, clock += LAND_GAP_MS)
     hearCore(true, false, 20, clock += LAND_AIR_MS)
     expect(play).toHaveBeenCalledTimes(2)
@@ -173,9 +197,11 @@ describe('landing on the core', () => {
 
   it('a wild core has its own, and a harder landing is louder', () => {
     const play = vi.spyOn(sfx, 'play')
+    armLanding()
     hearCore(false, true, 0, clock)
     hearCore(true, true, 48, clock += 1000)
     expect(play).toHaveBeenLastCalledWith('wellLandWild', 1)
+    armLanding()
     hearCore(false, false, 0, clock += 16)
     hearCore(true, false, LAND_HARD / 2, clock += LAND_GAP_MS)
     expect(play).toHaveBeenLastCalledWith('wellLand', 0.5)
@@ -186,6 +212,7 @@ describe('what keeps them quiet', () => {
   it('MUTE ALL: no source is started for either', () => {
     useSoundMutes.setState({ master: true })
     pull(wells('a'))
+    armLanding()
     hearCore(false, false, 0, clock)
     hearCore(true, false, 20, clock += 1000)
     expect(fake.made.sources).toBe(0)
@@ -195,6 +222,7 @@ describe('what keeps them quiet', () => {
     setSfxOn(false)
     try {
       pull(wells('a'))
+      armLanding()
       hearCore(false, false, 0, clock)
       hearCore(true, false, 20, clock += 1000)
       expect(fake.made.sources).toBe(0)
@@ -217,6 +245,7 @@ describe('what keeps them quiet', () => {
     pull(wells('a'))
     const entered = fake.made.sources
     expect(entered).toBeGreaterThan(0)
+    armLanding()
     hearCore(false, false, 0, clock)
     hearCore(true, false, 20, clock += 1000)
     expect(fake.made.sources).toBeGreaterThan(entered)

@@ -6,7 +6,7 @@
  * | Sound | When | Not again |
  * |---|---|---|
  * | entering the pull ('wellEnter', a wild well's 'wellEnterWild') | a well starts to pull you (store/wellPull.ts `wells` with gravity on, the same signal as the gravity chip's warning): falling into its reach, or turning gravity on inside it | for that well, until you have been out of its pull for REENTER_MS: jittering at the edge of its reach, or gravity off and on again, is one entry |
- * | landing on the core ('wellLand', a wild core's 'wellLandWild') | your walker comes to stand on a core (lib/gravityWell/wellWalk.ts onCore) after LAND_AIR_MS or more off it, coming down onto it at LAND_MIN_SPEED or faster | within LAND_GAP_MS of the last: walking over a core, its small hops off the curve (slow onto it, however long they float on a weak well), is no landing |
+ * | landing on the core ('wellLand', a wild core's 'wellLandWild') | your walker comes to stand on a core (lib/gravityWell/wellWalk.ts onCore) after the wells took hold of it or after a jump (armLanding), LAND_AIR_MS or more off it, coming down onto it at LAND_MIN_SPEED or faster | until the next jump or hold: walking over a core, its hops off the curve (a small or weak core lets go of a walker and takes it back now and then), is no landing; and never within LAND_GAP_MS of the last |
  *
  * Only your own walker: nobody else's well sounds, as no other sound effect does. Nothing is published.
  */
@@ -23,10 +23,9 @@ export const LAND_AIR_MS = 180
 export const LAND_GAP_MS = 1200
 /**
  * The least speed down onto the core, gibsons a second, for a landing: a jump comes down at about 26 (JUMP_SPEED), a
- * fall of a gibson or two at 12 to 16; walking over the curve of a small core, or of a weak wild one, leaves it and
- * comes back at a few.
+ * fall of a gibson at about 11; slower is the walker settling onto it.
  */
-export const LAND_MIN_SPEED = 8
+export const LAND_MIN_SPEED = 4
 /** The speed down onto the core, gibsons a second, that lands at full strength (a jump's); slower is softer. */
 export const LAND_HARD = 26
 
@@ -47,6 +46,13 @@ const heard = {
   onCore: false,
   offAt: -Infinity,
   landedAt: -Infinity,
+  /** The next time it comes to stand on a core may be a landing: set by a hold or a jump, spent by standing. */
+  armed: false,
+}
+
+/** The wells took hold of the walker, or it jumped: the next time it comes to stand on a core may be a landing. */
+export function armLanding(): void {
+  heard.armed = true
 }
 
 /**
@@ -80,16 +86,19 @@ export function hearPull(wells: ReadonlySet<string>, on: boolean, now: number, w
 /**
  * The walker under the wells, once a frame (store/walkFluid.ts): standing on a core or not (`onCore`, the core a wild
  * well's: `wild`), and its speed down along its up, gibsons a second, before the frame's steps. Plays the landing once
- * it comes to stand on a core after LAND_AIR_MS or more off it, at LAND_MIN_SPEED or faster, and LAND_GAP_MS or more
- * since the last. Returns whether it played.
+ * it comes to stand on a core, armed (armLanding), after LAND_AIR_MS or more off it, at LAND_MIN_SPEED or faster, and
+ * LAND_GAP_MS or more since the last. Coming to stand spends the arming, sound or none. Returns whether it played.
  */
 export function hearCore(onCore: boolean, wild: boolean, down: number, now: number): boolean {
   const h = heard
   let landed = false
-  if (onCore && !h.onCore && down >= LAND_MIN_SPEED && now - h.offAt >= LAND_AIR_MS && now - h.landedAt >= LAND_GAP_MS) {
-    h.landedAt = now
-    sfx.play(wild ? 'wellLandWild' : 'wellLand', Math.min(1, Math.max(0, down / LAND_HARD)))
-    landed = true
+  if (onCore && !h.onCore) {
+    if (h.armed && down >= LAND_MIN_SPEED && now - h.offAt >= LAND_AIR_MS && now - h.landedAt >= LAND_GAP_MS) {
+      h.landedAt = now
+      sfx.play(wild ? 'wellLandWild' : 'wellLand', Math.min(1, Math.max(0, down / LAND_HARD)))
+      landed = true
+    }
+    h.armed = false
   }
   if (!onCore && h.onCore) h.offAt = now
   h.onCore = onCore
@@ -103,6 +112,7 @@ export function resetWellSounds(): void {
   heard.onCore = false
   heard.offAt = -Infinity
   heard.landedAt = -Infinity
+  heard.armed = false
 }
 
 // The pull's store changes only when a well starts or stops pulling you, or gravity turns on or off: heard then.

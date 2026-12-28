@@ -24110,6 +24110,49 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 /* Its card open, the rest of the stack is out of sight: "One chip open" above. */
 @media (prefers-reduced-motion: reduce) { .nextchip__plate { transition: none; } }
 
+/* The HUD target's chip (hud/TargetChip.tsx; owner, 2026-12-28: "a small chip in the hud that simply lets you cancel
+ * your target. it should have the orange target icon"). Right of the fold arrow on its row, the arrow's plate (26px,
+ * the 6px chamfer, the HUD plate's line and glass, the same hover, press and focus) and the arrow's width on a touch
+ * screen, TARGET's Crosshair in the gold a lit TARGET and the marker wear, with the dark edge every mark over the scene
+ * has. Nothing after it, so its coming and going moves nothing. It fades as the chips fold (it would cross the arrow
+ * sliding off with them) and back as they return. */
+.targetchip-wrap { position: relative; display: flex; flex: none; pointer-events: none; }
+.targetchip {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 40px;
+  height: 26px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #ffcf4a;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+/* A finger's 44 to tap, as the arrow's: 7px over the plate, 11px under it, 2px either side (the row's gap is 6px). */
+.targetchip::after { content: ''; position: absolute; inset: -7px -2px -11px; }
+.targetchip__plate { position: absolute; inset: 0; --chamfer: 6px; }
+.targetchip__icon { position: relative; flex: none; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.9)); }
+.targetchip:active .targetchip__plate { --fill: var(--hudplate-press); }
+.targetchip:focus-visible { outline: none; }
+.targetchip:focus-visible .targetchip__plate { --border-w: 2px; --border-c: #fff; }
+@media (hover: hover) and (pointer: fine) {
+  .targetchip:hover .targetchip__plate { --border-c: var(--accent, #00e5ff); }
+}
+.instruments--leaving .foldrow > .targetchip-wrap,
+.instruments--arriving .foldrow > .targetchip-wrap { opacity: 0; }
+.instruments--leaving .foldrow > .targetchip-wrap *,
+.instruments--arriving .foldrow > .targetchip-wrap * { pointer-events: none !important; }
+.instruments--leaving .foldrow > .targetchip-wrap { transition: opacity 160ms ease-in; }
+.instruments--entering .foldrow > .targetchip-wrap { transition: opacity var(--fold-slide) ease-out 120ms; }
+
 /* The NEXT card (hud/NextChip.tsx GoalCard): laid over what is under the chip (.hudpanel, as XOR BITS' grid), never
  * pushing it. The badge's medal on the left at the card size, the name on the title line with the shared ✕, the
  * directions under it in plain white, and OPEN BADGES small at the foot, chamfered in the house cyan. Drawn after the

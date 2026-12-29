@@ -20314,6 +20314,12 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 @media (prefers-reduced-motion: reduce) {
   .ureport-group__body, .ureport-group__chev svg { transition: none; }
 }
+/* The report sums 27 chunks, so LEFT runs to seven figures ("104,308"): its column a little wider here than on a
+   chunk's card, in every row and in both headings alike, so the numbers stay inside it and under LEFT. */
+.ureport .survey-card__section-n:last-child { width: 54px; }
+.ureport .survey-row { grid-template-columns: 34px minmax(0, auto) minmax(4px, 1fr) 40px 54px; }
+.ureport .ureport-group__head { grid-template-columns: 34px minmax(0, auto) minmax(4px, 1fr) 40px 54px 26px; }
+.ureport .ureport-find__open { grid-template-columns: 38px minmax(0, auto) minmax(4px, 1fr) 40px 54px; }
 .ureport-find { display: flex; align-items: center; gap: 6px; }
 .ureport-find__open {
   flex: 1 1 auto;

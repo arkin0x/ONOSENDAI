@@ -130,7 +130,13 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || process.e
   // Glowcore opened.
   const glowHead = page.locator('.ureport-group[data-kind="42"] .ureport-group__head')
   await tap(glowHead)
-  await page.waitForTimeout(2000)
+  // A software renderer draws the scene behind slowly, and the easing moves a frame at a time: wait for it to finish.
+  await page.waitForFunction(() => {
+    const body = document.querySelector('.ureport-group[data-kind="42"] .ureport-group__body')
+    const list = body?.querySelector('.ureport-group__chunks')
+    return !!body && !!list && Math.abs(body.getBoundingClientRect().height - list.getBoundingClientRect().height) < 1 && list.getBoundingClientRect().height > 60
+  }, null, { timeout: 60000, polling: 250 }).catch(() => undefined)
+  await page.waitForTimeout(500)
   const opened = await page.evaluate(() => {
     const g = document.querySelector('.ureport-group[data-kind="42"]')
     const body = g?.querySelector('.ureport-group__body')

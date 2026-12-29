@@ -11,6 +11,7 @@
  *   - The cubes: the side x side x side chunks round you, seen from above at an angle (hud/chunkCube.ts, the shape of
  *     the HUD's cluster, turned so every chunk stands apart), each scanned one lit, each not yet scanned dark, yours edged in white; beside them how many
  *     are surveyed.
+ *   (Order, owner 2026-12-29 "aggregate the common materials, and then list the FINDS": COMMON MATERIALS first.)
  *   - FINDS: one row for each find in each chunk, never summed: a small copy of the cubes with only its chunk lit, the
  *     find's own row, and the star that saves that chunk (store/starredChunks.ts, the card's own star). A tap on the
  *     row opens that chunk's card over the report, with BACK to it.
@@ -144,14 +145,14 @@ export function UltraReport(): JSX.Element | null {
               </span>
             </div>
             <p className="survey-card__tally">{tallyLine(d.minedTotal, d.total)}</p>
-            <Section name="FINDS" star />
-            {d.finds.length > 0
-              ? <ul className="survey-card__list">{d.finds.map((f) => <FindRow key={`${f.key}|${f.row.id}`} f={f} side={side} starred={starred.has(f.key)} />)}</ul>
-              : <p className="survey-card__empty">None.</p>}
             <Section name="COMMON MATERIALS" />
             {d.common.length > 0
               ? <ul className="survey-card__list">{d.common.map((r) => <Row key={r.id} row={r} />)}</ul>
               : <p className="survey-card__empty">{d.scanned > 0 ? 'Open space.' : 'None.'}</p>}
+            <Section name="FINDS" star />
+            {d.finds.length > 0
+              ? <ul className="survey-card__list">{d.finds.map((f) => <FindRow key={`${f.key}|${f.row.id}`} f={f} side={side} starred={starred.has(f.key)} />)}</ul>
+              : <p className="survey-card__empty">None.</p>}
             <p className="survey-card__foot"><span>Survey material audit.</span><span>{`${side} x ${side} x ${side} chunks`}</span></p>
           </div>
         </div>

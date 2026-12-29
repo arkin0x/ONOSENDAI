@@ -355,7 +355,7 @@ export function shineAt(light: Uint8Array, x: number, y: number, z: number): [nu
  * must be lit as the blocks round it are (scene/quarryDrops.ts). A solid cell (no open share) takes its brightest open
  * neighbour's. Returns `out`.
  */
-export function shineInto(light: Uint8Array, x: number, y: number, z: number, out: { set: (r: number, g: number, b: number) => unknown }): typeof out {
+export function shineInto<T extends { set: (r: number, g: number, b: number) => unknown }>(light: Uint8Array, x: number, y: number, z: number, out: T): T {
   let o = 4 * texelIndex(x, y, z)
   if (!light[o + 3]) {
     let best = -1

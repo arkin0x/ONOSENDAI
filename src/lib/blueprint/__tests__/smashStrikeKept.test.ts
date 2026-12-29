@@ -192,8 +192,9 @@ for (const tool of ['hammer', 'compiler'] as const) {
       holdSmash()
       vi.advanceTimersByTime(HOLD[tool])
       const swingAt = H().swingAt as number
-      holdSmash(swingAt + strikeMs(SWING_MS))
-      expect(H().since).toBe(swingAt + strikeMs(SWING_MS))
+      // A millisecond past its end, so no rounding in the sum puts the press back inside it.
+      holdSmash(swingAt + strikeMs(SWING_MS) + 1)
+      expect(H().since).toBe(swingAt + strikeMs(SWING_MS) + 1)
     })
   })
 }

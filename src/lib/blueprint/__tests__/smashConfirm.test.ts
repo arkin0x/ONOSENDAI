@@ -198,8 +198,9 @@ describe('the confirm before a wasted smash, on the real smash path', () => {
     // Rebuilt: no question this time.
     const again = place('natural')
     // Pressed once the first strike is over (hammerAnim.ts striking): the fake timers moved on, performance.now did not.
+    // A millisecond past its end, so no rounding in the sum puts the press back inside it.
     const first = useSmashHold.getState().swingAt as number
-    holdSmash(first + strikeMs(SWING_MS))
+    holdSmash(first + strikeMs(SWING_MS) + 1)
     vi.advanceTimersByTime(BARE_HOLD_MS)
     expect(useSmashConfirm.getState().ask).toBeNull()
     expect(useSmashHold.getState().swingAt).not.toBe(first)

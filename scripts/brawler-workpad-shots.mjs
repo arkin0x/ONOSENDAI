@@ -98,11 +98,11 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || process.e
     const cell = (u, v, h) => { const c = [at[0], at[1], at[2]]; c[b[0]] += u; c[b[1]] += v; c[a] -= d.dir * h; return c }
     // The chunks round you surveyed first, so their blocks are there to change.
     const keys = new Set()
-    for (const u of [-8, 7]) for (const v of [-8, 7]) { const c = cell(u, v, -1); const sl = s.world.slotAtCs(c[0], c[1], c[2]); if (sl && !sl.own) keys.add(sl.key) }
+    for (const u of [-14, 0, 14]) for (const v of [-14, 0, 14]) { const c = cell(u, v, -1); const sl = s.world.slotAtCs(c[0], c[1], c[2]); if (sl && !sl.own) keys.add(sl.key) }
     for (const k of keys) { try { await t.useTerrain.getState().survey(k, { anyReach: true }) } catch {} }
     await new Promise((r) => setTimeout(r, 4000))
     let n = 0
-    for (let u = -10; u <= 30; u++) for (let v = -10; v <= 10; v++) {
+    for (let u = -16; u <= 30; u++) for (let v = -16; v <= 16; v++) {
       for (let h = 0; h <= 8; h++) { const c = cell(u, v, h); if (s.world.setCs(c[0], c[1], c[2], 0)) n++ }
       const f = cell(u, v, -1)
       s.world.setCs(f[0], f[1], f[2], v <= 2 ? 1 : 0)
@@ -119,7 +119,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || process.e
   check(name, 'seated in the Brawler', st.seated === 'brawler', JSON.stringify(st))
   // Flying: a little forward thrust, then the pad set down in flight.
   await page.evaluate(async () => { (await import('/src/store/useShip.ts')).setThrottle(1) })
-  await page.waitForTimeout(700)
+  await page.waitForTimeout(350)
   const shipAt = (await state()).at
   if (opts.hasTouch) await page.locator('.terrain-tools--weapon .terrain-act--pad').tap().catch(async () => page.evaluate(async () => { (await import('/src/store/workPadStore.ts')).toggleWorkPad() }))
   else await page.keyboard.press('KeyE')

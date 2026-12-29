@@ -95,8 +95,12 @@ export interface ShipKind {
   gather?: { deg: number; reach: number }
   /** ULTRASURVEY (lib/ships/ultrasurvey.ts): held `holdMs`, it surveys the `side` x `side` x `side` chunks round the ship. */
   ultrasurvey?: { holdMs: number; side: number }
-  /** A WORK PAD it sets down on when landed (lib/ships/workPad.ts): a hologram floor `side` x `side` blocks, this device's alone. */
-  pad?: { side: number }
+  /**
+   * A WORK PAD it sets down (lib/ships/workPad.ts): a hologram floor `side` x `side` blocks, this device's alone, set out
+   * behind the ship clear of its hull, which reaches `hull` gibsons level from its gibson's centre whichever way it is
+   * turned (its model's level corners, as drawn).
+   */
+  pad?: { side: number; hull: number }
 }
 
 /** A hold under a seat's UTILITY (store/useSeatUtility.ts); `workpad` sets the kind's `pad` down (store/workPadStore.ts). */
@@ -210,7 +214,8 @@ export const BRAWLER: ShipKind = {
   utility: ['gather', 'ultrasurvey', 'workpad'],
   gather: { deg: 30, reach: 24 },
   ultrasurvey: { holdMs: 10_000, side: 3 },
-  pad: { side: 16 },
+  // Its hull reaches 2.82 gibsons to the nose and 2.42 to each side at 0.68 a unit: 3.72 at a corner.
+  pad: { side: 16, hull: 3.75 },
 }
 
 /** Every kind of ship, in the order their blueprints are listed: the starter first. */

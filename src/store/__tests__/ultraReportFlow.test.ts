@@ -33,6 +33,7 @@ import { BRAWLER, type ShipKind } from '../../lib/ships/shipDef'
 import { ultraOffsets } from '../../lib/ships/ultrasurvey'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { resetSurveyCards, useSurveyCard } from '../../terrain/surveyCardState'
+import type { ChunkSlot } from '../../lib/terrain/world'
 
 let run = 0
 const HEAD = { x: 0x1234567890abcdef12350n, y: 0xfedcba0987654321fed90n, z: 0x0f0f0f0f0f0f0f0f0f0f0n }
@@ -51,7 +52,7 @@ function sitIn(kind: ShipKind): void {
 }
 
 /** The 27 chunks round you, as loaded. */
-function round(): Array<{ key: string; own?: Uint8Array }> {
+function round(): ChunkSlot[] {
   const s = terrainSession!
   const at = offsetOf(s, headNow())
   return ultraOffsets(3).map((o) => s.world.slotAtCs(at[0] + o[0] * 32, at[1] + o[1] * 32, at[2] + o[2] * 32)).filter((sl): sl is NonNullable<typeof sl> => !!sl && sl.inSpace)
@@ -92,7 +93,7 @@ describe('ULTRASURVEY skips what is scanned, and opens its report', () => {
 
   it('with every chunk scanned, the charge and burst still run, nothing is surveyed, and the report opens round you', async () => {
     // Every chunk round you yours already (as after a survey of each): nothing for SURVEY to take.
-    for (const sl of round()) (sl as { own?: Uint8Array }).own = new Uint8Array(0)
+    for (const sl of round()) sl.own = new Uint8Array(0)
     expect(ultraChunks()).toEqual([])
     const survey = vi.fn(async () => {})
     useTerrain.setState({ survey })
@@ -109,12 +110,12 @@ describe('ULTRASURVEY skips what is scanned, and opens its report', () => {
   it('with some unscanned, it surveys just those, and the report opens once the last has landed', async () => {
     const slots = round()
     const left = slots.slice(-2).map((s) => s.key)
-    for (const sl of slots.slice(0, -2)) (sl as { own?: Uint8Array }).own = new Uint8Array(0)
+    for (const sl of slots.slice(0, -2)) sl.own = new Uint8Array(0)
     const surveyed: string[] = []
     const survey = vi.fn(async (k: string) => {
       await wait(5)
       surveyed.push(k)
-      const sl = terrainSession!.world.slotByKey(k) as { own?: Uint8Array } | null
+      const sl = terrainSession!.world.slotByKey(k)
       if (sl) sl.own = new Uint8Array(0)
       terrainSession!.surveyedKeys.add(k)
     })

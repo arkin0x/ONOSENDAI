@@ -17100,14 +17100,19 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .chiptabs__tab > svg { flex: none; }
 .chiptabs__count { font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.6); }
 .chiptabs__tab.is-on .chiptabs__count { color: inherit; }
-/* BLUEPRINTS' six tabs (hud/blueprint/BlueprintsModal.tsx; owner, 2026-12-23): one row across the card, or on a phone two
-   rows of three of one width; never a sideways scroll. The chip's height and look, its words closer to its edges. */
+/* BLUEPRINTS' seven tabs (hud/blueprint/BlueprintsModal.tsx; owner, 2026-12-23, and VEHICLES 2026-12-29): two rows
+   at every size, TOOLS VEHICLES MATERIALS SHARDS over OBTAINED MY DESIGNS BUILT, each row filling the card's width
+   (seven in one row no longer fit the card on a desktop); never a sideways scroll. The chip's height and look, its
+   words closer to its edges. */
 .bp-lists__tab { gap: 4px; padding: 0 2px; letter-spacing: 0; }
-.bp-lists > .bp-lists__tab { flex: 1 1 auto; }
+.bp-lists { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); }
+.bp-lists > .bp-lists__tab { grid-column: span 3; }
+.bp-lists > .bp-lists__tab:nth-child(n + 5) { grid-column: span 4; }
 .bagpick > .bp-lists__tab { flex: none; padding: 0 8px; }
 @media (max-width: 519.98px) {
-  .bp-lists { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .bp-lists__tab { letter-spacing: 0.04em; }
+  /* Four across the top row: MATERIALS' word needs the room its spacing would take. */
+  .bp-lists > .bp-lists__tab:nth-child(-n + 4) { letter-spacing: 0; }
 }
 @media (max-width: 359.98px) {
   .bp-lists__tab { padding: 0 1px; font-size: 10px; letter-spacing: 0; }
@@ -18770,6 +18775,12 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .terrain-tools .terrain-act .terrain-key { position: absolute; top: 2px; right: 2px; margin: 0; padding: 0 2px; font-size: 7.5px; line-height: 1.2; opacity: 0.7; }
   .terrain-tools .terrain-act--survey { padding-top: 2px; }
   .terrain-tools .terrain-act--survey svg { width: 13px; height: 13px; }
+  /* REPORT above ULTRASURVEY (round 11): on a phone the ship's dash display sits just over the cluster, so here it is a
+     short bar across both columns, its icon and word in one row, clear of the display. */
+  .app:has(.terrainview) .terrain-tools .terrain-tools__slot .terrain-act.terrain-act--split-up-up { inset: auto 0 calc(100% + 3px) calc(-100% - 8px); width: auto; height: 24px; min-height: 0; flex-direction: row; gap: 5px; }
+}
+@media (max-width: 379px) and (min-height: 521px) {
+  .app:has(.terrainview) .terrain-tools .terrain-tools__slot .terrain-act.terrain-act--split-up-up { left: -50px; }
 }
 .terrain-act--smash .terrain-act__bar { background: rgba(255, 154, 60, 0.2); }
 .terrain-act--smash .terrain-act__bar::after { background: linear-gradient(90deg, #ff5a1a, #ffd27a, #fff); }
@@ -20957,6 +20968,44 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    GATHER, ULTRASURVEY and the WORK PAD drop their own lines and faces for the holds' colour on the dark plate. */
 .terrain-tools--themed .terrain-act:is(.terrain-act--gather, .terrain-act--ultra, .terrain-act--pad) { --terrain-line: var(--terrain-key-line); --terrain-face: var(--terrain-key-plate); color: #fff; }
 .terrain-tools--themed .terrain-act.terrain-act--pad.is-on { --terrain-line: var(--seat-sub); filter: drop-shadow(0 0 6px var(--seat-sub)); }
+/* The WORK PAD's warm-up (round 11, store/workPadStore.ts holdWorkPad): its bar fills over the kind's pad holdMs, in the
+   pad's cyan, or the ship's holds' colour where it has its own. */
+.terrain-act--pad .terrain-act__bar { background: rgba(160, 235, 255, 0.2); }
+.terrain-act--pad .terrain-act__bar::after { background: #a8f2ff; }
+.terrain-tools--themed .terrain-act--pad .terrain-act__bar { background: color-mix(in srgb, var(--seat-sub) 22%, transparent); }
+.terrain-tools--themed .terrain-act--pad .terrain-act__bar::after { background: var(--seat-sub); }
+.terrain-act--pad.is-holding .terrain-act__bar::after { animation: terrain-hold var(--hold-ms, 2s) linear forwards; }
+/* REPORT (round 11, splitMenu.ts UTILITY_MENU 'up-up'): above ULTRASURVEY, a slot higher, a button's height and a gap
+   over HARDPOINT's slot, rising out of the slot under it. */
+.terrain-act--split-up-up { inset: auto 0 calc(100% + 8px) 0; height: 100%; animation-name: terrain-weapon-up-up; animation-delay: 60ms; }
+.terrain-act--split-up-up.is-folding { animation-name: terrain-weapon-up-up-fold; }
+@keyframes terrain-weapon-up-up { from { opacity: 0; transform: translateY(96px) scale(0.92); } to { opacity: 1; transform: none; } }
+@keyframes terrain-weapon-up-up-fold { from { transform: none; opacity: 1; } to { transform: translateY(96px) scale(0.92); opacity: 0; } }
+.terrain-act--report { --terrain-line: rgba(255, 194, 89, 0.75); color: #ffe2b0; }
+.terrain-tools--themed .terrain-act.terrain-act--report { --terrain-line: var(--terrain-key-line); --terrain-face: var(--terrain-key-plate); color: #fff; }
+/* The pad set down (round 11: "an indicator next to the UTILITY button. it goes away when UTILITY or HARDPOINT opens"):
+   a small chip to UTILITY's left, its icon alone, in the ship's holds' colour (the Brawler's throttle orange), or the
+   pad's cyan. Never pressed: the pad is stowed from the throttle's plate or WORK PAD. */
+.seat-pad-mark {
+  position: absolute;
+  top: 50%;
+  right: calc(100% + 8px);
+  width: 30px;
+  height: 30px;
+  translate: 0 -50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  --chamfer: 6px;
+  --border-c: #a8f2ff;
+  --fill: rgba(5, 6, 8, 0.82);
+  color: #a8f2ff;
+  pointer-events: none;
+  animation: seat-pad-mark-in 180ms ease-out both;
+}
+.terrain-tools--themed .seat-pad-mark { --border-c: var(--seat-sub); --fill: var(--seat-bg); color: var(--seat-sub); filter: drop-shadow(0 0 5px color-mix(in srgb, var(--seat-sub) 55%, transparent)); }
+@keyframes seat-pad-mark-in { from { opacity: 0; transform: scale(0.85); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .seat-pad-mark { animation: none; } }
 /* ULTRASURVEY's cluster at the flight point (hud/UltraHud.tsx): the 27 chunks as wireframe cubes in the dash's amber,
    drawing in over the hold, a pulse ringing out at the burst, each filling as its survey lands. */
 .ultra-hud { position: fixed; left: 50%; top: 50%; width: 150px; height: 150px; translate: -50% -50%; pointer-events: none; z-index: 6; }

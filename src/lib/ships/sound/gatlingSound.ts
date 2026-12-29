@@ -9,7 +9,16 @@
  *               as the burst was long (none under TAIL_FROM_S of fire, full from TAIL_FULL_S); let go during the
  *               spin-up, the spin-down only, as loud as the barrels had come up, and no tail;
  *   a hit       a round on a block: one of three hits, a little detuned, at most one every GUN_HIT_GAP_MS, quieter
- *               further away.
+ *               further away;
+ *   run dry     the rounds out and no Ammo Can (owner, 2026-12-29, round 11: "it should change to a rapid metallic
+ *               spinning noise, indicating its out of ammo. then the normal spindown noise when the user lets go"):
+ *               the fire loop out and the tail, the bolt closing on nothing, then the dry spin (the owner's pick, A;
+ *               lib/sfxFiles.ts DRY_SPIN_SET) for as long as FIRE is held; let go, the spin-down and no tail. FIRE
+ *               taken hold of with nothing to fire: the spin-up into the dry spin;
+ *   a reload    an Ammo Can opening by itself (round 11: "might need to interrupt the BRRRRRRR sound while it plays so
+ *               users notice the reload"; the designer's notes: cut, not ducked): the fire loop CUT for GUN_RELOAD_S,
+ *               the bolt's clack and the dry spin low under the can loading (store/seatGun.ts plays that), then the
+ *               fire loop back.
  *
  * Every sound goes through one gate on the app's one audio context, into the shared smash output: closed under MUTE
  * ALL, with Sound effects off, under TV or while the page is hidden (lib/sfx.ts sfxAllowed), asked again while anything
@@ -40,6 +49,18 @@ export const GUN_HIT_GAP_MS = 80
 /** Fire shorter than this gets no tail, s; from TAIL_FULL_S the full tail. */
 export const TAIL_FROM_S = 0.3
 export const TAIL_FULL_S = 1
+/** The dry spin's file holds its 3 s loop three times: it loops the middle one, s, and is started there. */
+export const GUN_DRY_LOOP: readonly [number, number] = [3, 6]
+/** Run dry: the clack this long after the fire stops, the dry spin this long after, fading in over GUN_DRY_IN_S. */
+export const DRY_CLACK_AT_S = 0.03
+export const DRY_SPIN_AT_S = 0.09
+export const GUN_DRY_IN_S = 0.06
+/** A reload: how long the fire loop is cut (the rounds stop as long: store/seatGun.ts), the dry spin's share under the load, and the loop's way back in, s. */
+export const GUN_RELOAD_S = 1.0
+export const RELOAD_DRY_SHARE = 0.35
+export const RELOAD_BACK_S = 0.03
+/** When the can's load sound starts into a reload, s (store/seatGun.ts plays it at GUN_LEVEL: here it is the thing to hear). */
+export const RELOAD_LOAD_AT_S = 0.1
 /** Levels into the smash output (the loop is mastered loud, RMS about -10 dBFS; the hits peak at -6 dBFS). */
 export const GUN_LEVEL = 0.6
 export const GUN_HIT_LEVEL = 0.5
@@ -60,7 +81,11 @@ export function preloadGunSounds(): void {
 /** A recording playing: its source, its own level (`level`: the crossfade) and its let-go fade (`fade`). */
 interface Voice { src: AudioBufferSourceNode; level: GainNode; fade: GainNode }
 
-interface Hold { ac: AudioContext; up: Voice | null; loop: Voice; firesAt: number }
+/**
+ * FIRE held: the spin-up (until the loop is in), the fire loop (null once run dry), the dry spin (run dry, or low under
+ * a reload), when the first round left, the tail already played (run dry), and a reload's end on the context's clock.
+ */
+interface Hold { ac: AudioContext; up: Voice | null; loop: Voice | null; dry: Voice | null; firesAt: number; tailed: boolean; reloadEnd: number }
 
 /** The one gate every recorded gun sound goes through, per context. */
 let gate: { ac: AudioContext; gain: GainNode } | null = null
@@ -96,11 +121,13 @@ function watchGate(until: number): void {
   if (watch === null) watch = setInterval(regate, 200)
 }
 
-/** Start `buf` at `t` (from `offset`) at `level` through the gate; `loop` loops GUN_LOOP_START to GUN_LOOP_END. */
-function voice(ac: AudioContext, buf: AudioBuffer, t: number, level: number, offset = 0, rate = 1, loop = false): Voice {
+const FIRE_LOOP: readonly [number, number] = [GUN_LOOP_START, GUN_LOOP_END]
+
+/** Start `buf` at `t` (from `offset`) at `level` through the gate; `loop` loops between its two times, s. */
+function voice(ac: AudioContext, buf: AudioBuffer, t: number, level: number, offset = 0, rate = 1, loop: readonly [number, number] | null = null): Voice {
   const src = ac.createBufferSource()
   src.buffer = buf
-  if (loop) { src.loop = true; src.loopStart = GUN_LOOP_START; src.loopEnd = GUN_LOOP_END }
+  if (loop) { src.loop = true; src.loopStart = loop[0]; src.loopEnd = loop[1] }
   if (rate !== 1) src.playbackRate.setValueAtTime(rate, t)
   // Set now, before anything scheduled at `t` (a crossfade's curve may not share its start with another event).
   const now = ac.currentTime
@@ -120,6 +147,31 @@ function fadeOut(v: Voice | null, t: number, len = GUN_LETGO_S): void {
   } catch { /* gone */ }
 }
 
+/** A voice's level from 0 at `t` up to `level` over `len`. */
+function fadeIn(v: Voice, t: number, level: number, len: number): void {
+  v.level.gain.setValueAtTime(0, t); v.level.gain.linearRampToValueAtTime(level, t + len)
+}
+
+/** The bolt closing on nothing, at `t`, up to half a semitone either way. */
+function clack(ac: AudioContext, t: number, random: () => number = Math.random): void {
+  const buf = sfxBuffer(GUN_FILES.dryClack[0])
+  if (buf) voice(ac, buf, t, GUN_LEVEL, 0, Math.pow(2, ((random() * 2 - 1) * 0.5) / 12))
+}
+
+/** The dry spin from `t`, fading in to `level`; null until its file has come. */
+function drySpin(ac: AudioContext, t: number, level: number): Voice | null {
+  const buf = sfxBuffer(GUN_FILES.drySpin[0])
+  if (!buf) return null
+  const v = voice(ac, buf, t, 0, GUN_DRY_LOOP[0], 1, GUN_DRY_LOOP)
+  fadeIn(v, t, level, GUN_DRY_IN_S)
+  return v
+}
+
+/** A reload over: the fire loop is the sound again. */
+function settle(h: Hold): void {
+  if (h.reloadEnd > 0 && h.ac.currentTime >= h.reloadEnd) { h.dry = null; h.reloadEnd = 0 }
+}
+
 /** An equal-power half curve up to `peak`: rising (sin) or falling (cos). */
 function xfade(rising: boolean, peak: number): Float32Array {
   const n = 32, c = new Float32Array(n)
@@ -127,15 +179,18 @@ function xfade(rising: boolean, peak: number): Float32Array {
   return c
 }
 
-/** The barrels taken hold of (`on`), from `speed` (0 to 1, where they are now), or let go at `speed`. */
-export function gunHold(on: boolean, speed = 0): void {
+/**
+ * The barrels taken hold of (`on`), from `speed` (0 to 1, where they are now), or let go at `speed`. `empty`: taken hold
+ * of with no round and no can, so the spin-up goes into the dry spin, with the clack where the first round would have left.
+ */
+export function gunHold(on: boolean, speed = 0, empty = false): void {
   const s = Math.max(0, Math.min(1, speed))
   if (on) {
     if (hold || synth) return
     preloadGunSounds()
     const ac = ctx()
     if (!ac) return
-    const upBuf = sfxBuffer('gun-spin-up'), loopBuf = sfxBuffer('gun-fire-loop')
+    const upBuf = sfxBuffer('gun-spin-up'), loopBuf = sfxBuffer(empty ? GUN_FILES.drySpin[0] : 'gun-fire-loop')
     if (!upBuf || !loopBuf) { synthWhine(ac, s); return }
     try {
       const t = ac.currentTime
@@ -144,7 +199,8 @@ export function gunHold(on: boolean, speed = 0): void {
       const left = (1 - s) * GUN_SPINUP_MS / 1000
       const into = Math.max(t, t + left - GUN_XFADE_S)
       let up: Voice | null = null
-      const loop = voice(ac, loopBuf, into, 0, GUN_LOOP_AT, 1, true)
+      const loop = empty ? voice(ac, loopBuf, into, 0, GUN_DRY_LOOP[0], 1, GUN_DRY_LOOP) : voice(ac, loopBuf, into, 0, GUN_LOOP_AT, 1, FIRE_LOOP)
+      if (empty) clack(ac, t + left)
       if (left > GUN_XFADE_S) {
         up = voice(ac, upBuf, t, GUN_LEVEL, s * GUN_SPINUP_MS / 1000)
         try {
@@ -155,7 +211,7 @@ export function gunHold(on: boolean, speed = 0): void {
           loop.level.gain.setValueAtTime(0, into); loop.level.gain.linearRampToValueAtTime(GUN_LEVEL, into + GUN_XFADE_S)
         }
       } else loop.level.gain.linearRampToValueAtTime(GUN_LEVEL, t + GUN_LETGO_S)
-      hold = { ac, up, loop, firesAt: t + left }
+      hold = empty ? { ac, up, loop: null, dry: loop, firesAt: t + left, tailed: true, reloadEnd: 0 } : { ac, up, loop, dry: null, firesAt: t + left, tailed: false, reloadEnd: 0 }
       watchGate(Infinity)
       regate()
     } catch { hold = null }
@@ -167,8 +223,12 @@ export function gunHold(on: boolean, speed = 0): void {
   if (!h) return
   try {
     const ac = h.ac, t = ac.currentTime
+    // Let go during a reload: the fire loop due back never comes, the can's load plays on (store/seatGun.ts).
+    const reloading = h.reloadEnd > t
+    settle(h)
     fadeOut(h.up, t)
     fadeOut(h.loop, t)
+    fadeOut(h.dry, t)
     const fired = t - h.firesAt
     const downBuf = sfxBuffer('gun-spin-down'), tailBuf = sfxBuffer('gun-tail')
     // Let go before the loop came in: the barrels only wind down, from as far as they had come.
@@ -179,7 +239,8 @@ export function gunHold(on: boolean, speed = 0): void {
       down.fade.gain.setValueAtTime(0, t); down.fade.gain.linearRampToValueAtTime(1, t + GUN_LETGO_S)
       end = Math.max(end, t + downBuf.duration)
     }
-    const share = tailShare(fired)
+    // No tail from the dry spin (it played as the rounds ran out) nor from a reload's break.
+    const share = h.tailed || h.dry || reloading ? 0 : tailShare(fired)
     if (tailBuf && share > 0 && sfxAllowed()) {
       voice(ac, tailBuf, t, GUN_LEVEL * share)
       end = Math.max(end, t + tailBuf.duration)
@@ -187,6 +248,68 @@ export function gunHold(on: boolean, speed = 0): void {
     liveUntil = end
     watchGate(end)
   } catch { /* silent */ }
+}
+
+/**
+ * FIRE still held and the rounds out with no can (`on`): the fire loop out over GUN_LETGO_S and the tail as for letting
+ * go, the clack DRY_CLACK_AT_S later, the dry spin in at DRY_SPIN_AT_S for as long as it is held (the designer's notes,
+ * brawler-dry-spin-sound-2026-12-29 A). Rounds back while still held (`on` false): the fire loop again. Nothing without
+ * a hold, or with its files not come yet.
+ */
+export function gunDry(on: boolean, random: () => number = Math.random): void {
+  const h = hold
+  if (!h) return
+  settle(h)
+  try {
+    const ac = h.ac, t = ac.currentTime
+    if (on) {
+      if (!h.loop || h.reloadEnd > 0) return
+      const tailBuf = sfxBuffer('gun-tail')
+      fadeOut(h.up, t); h.up = null
+      fadeOut(h.loop, t); h.loop = null
+      const share = tailShare(t - h.firesAt)
+      if (tailBuf && share > 0) { voice(ac, tailBuf, t, GUN_LEVEL * share); liveUntil = Math.max(liveUntil, t + tailBuf.duration) }
+      h.tailed = true
+      clack(ac, t + DRY_CLACK_AT_S, random)
+      h.dry = drySpin(ac, t + DRY_SPIN_AT_S, GUN_LEVEL)
+      return
+    }
+    if (h.loop || !h.dry) return
+    const loopBuf = sfxBuffer('gun-fire-loop')
+    if (!loopBuf) return
+    fadeOut(h.dry, t); h.dry = null
+    h.loop = voice(ac, loopBuf, t, 0, GUN_LOOP_AT, 1, FIRE_LOOP)
+    fadeIn(h.loop, t, GUN_LEVEL, RELOAD_BACK_S)
+    h.firesAt = t; h.tailed = false
+  } catch { /* silent */ }
+}
+
+/**
+ * An Ammo Can opened by itself while FIRE is held (the designer's notes: "Cut the fire loop, do not duck it. The
+ * interruption is 1.0 s"): the fire loop out over GUN_LETGO_S with no tail, the clack, the dry spin low
+ * (RELOAD_DRY_SHARE) while the can feeds, and at GUN_RELOAD_S the fire loop back over RELOAD_BACK_S as the dry spin goes.
+ * The can's own sound is store/seatGun.ts's (at RELOAD_LOAD_AT_S). Whether the break began.
+ */
+export function gunReload(random: () => number = Math.random): boolean {
+  const h = hold
+  if (!h) return false
+  settle(h)
+  if (!h.loop || h.reloadEnd > 0) return false
+  const loopBuf = sfxBuffer('gun-fire-loop')
+  if (!loopBuf) return false
+  try {
+    const ac = h.ac, t = ac.currentTime, back = t + GUN_RELOAD_S
+    fadeOut(h.up, t); h.up = null
+    fadeOut(h.loop, t)
+    clack(ac, t + DRY_CLACK_AT_S, random)
+    const dry = drySpin(ac, t + DRY_SPIN_AT_S, GUN_LEVEL * RELOAD_DRY_SHARE)
+    if (dry) fadeOut(dry, back, GUN_DRY_IN_S)
+    h.loop = voice(ac, loopBuf, back, 0, GUN_LOOP_AT, 1, FIRE_LOOP)
+    fadeIn(h.loop, back, GUN_LEVEL, RELOAD_BACK_S)
+    h.dry = dry
+    h.reloadEnd = back
+    return true
+  } catch { return false }
 }
 
 /** A round on a block `distance` cells away: one of the hits, at most one every GUN_HIT_GAP_MS. Whether one sounded. */

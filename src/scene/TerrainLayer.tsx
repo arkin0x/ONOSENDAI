@@ -60,7 +60,7 @@ import { useCyberspace, ownStand } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
 import { aimTest, raycast, type RayHit } from '../lib/terrain/raycast'
 import { mainCell, terrainCursor, trackEye } from '../lib/terrain/terrainCursor'
-import { following, toolsRest } from '../store/followView'
+import { following, seatAimOf, toolsRest } from '../store/followView'
 import { eyePoint, followCam } from './followCam'
 import { CURSOR_REACH, stampOf, TerrainWorld, type ChunkSlot } from '../lib/terrain/world'
 import { borderSlab, FLOATS_PER_VERTEX, type Borders } from '../lib/terrain/mesh'
@@ -1191,9 +1191,11 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     // LAUNCH and FIRE know where they point, while still nothing is outlined, ghosted, mined or placed from the seat.
     // From VIEW behind you (owner, 2026-12-28: "i cant use the weapons in 3rd person") it aims from the ship itself: its
     // pilot's eye and its nose, as the ship is drawn there (scene/ships/ShipOutside.tsx).
-    const behindShip = flying && following() && followCam.applied
-    const seatAims = !!s && flying && st.active && s.plane === cs.plane && (!lookingBackNow || behindShip) && !!useShip.getState().seated?.weapon?.length
-    shipDrive.outsideAim = seatAims && behindShip
+    // And with the camera slid back into the cockpit for want of room, through the camera at the eye (store/followView.ts
+    // seatAimOf): held weapons go on firing (owner, 2026-12-29, round 11).
+    const seatAim = seatAimOf(flying, lookingBackNow, following(), followCam.applied)
+    const seatAims = !!s && seatAim !== null && st.active && s.plane === cs.plane && !!useShip.getState().seated?.weapon?.length
+    shipDrive.outsideAim = seatAims && seatAim === 'ship'
     f.visible = on
     // The eye and the look go too: nothing (crossToy, SMASH over a toy) is aimed by the last frame's ray.
     if (!s || (!on && !seatAims)) { terrainCursor.hit = null; terrainCursor.air = null; terrainCursor.eye = null; terrainCursor.look = null; useAirPlace.getState().setGhost('off'); return }

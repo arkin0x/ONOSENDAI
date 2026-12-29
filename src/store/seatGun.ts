@@ -11,14 +11,16 @@
  * WALK is FLUID_PAUSE_AT events ahead of the chain (store/walkAhead.ts), so the chain is never outrun.
  *
  * Every round spends one of the ship's rounds (useTerrain.ts spendRounds: a preview's test rounds first). As they run
- * out an Ammo Can in the bag opens by itself into AMMO_CAN_ROUNDS more (lib/ships/ammoCan.ts), heard as canLoaded. With
- * none left and no can, the barrels only turn.
+ * out an Ammo Can in the bag opens by itself into AMMO_CAN_ROUNDS more (lib/ships/ammoCan.ts), heard as canLoaded. The
+ * gun then stops for GUN_RELOAD_S while the can feeds, its fire loop cut and no round leaving, so the reload is noticed
+ * (owner, 2026-12-29, round 11: "the automatic reload worked well but the sound was missable"; no round is lost, they
+ * only wait). With none left and no can, the barrels only turn, heard as the dry spin (gatlingSound.ts gunDry).
  */
 
 import { padBlockAt, withPadBlocks } from '../lib/ships/workPad'
 import { GATLING_RANGE, GATLING_RATE, GATLING_TRACER_S, HitTally, coilDir, coilHalfAngle, roundsFor } from '../lib/ships/gatling'
 import { gunFx, noteTracer, seatGun, turnGun } from '../lib/ships/seatWeapon'
-import { blockBreak, gunHit, gunHold, gunRound, preloadGunSounds } from '../lib/ships/sound/gatlingSound'
+import { GUN_LEVEL, GUN_RELOAD_S, RELOAD_LOAD_AT_S, blockBreak, gunDry, gunHit, gunHold, gunReload, gunRound, preloadGunSounds } from '../lib/ships/sound/gatlingSound'
 import { terrainCursor } from '../lib/terrain/terrainCursor'
 import { aimTest, raycast } from '../lib/terrain/raycast'
 import { kAt } from '../lib/terrain/generate'
@@ -31,7 +33,7 @@ import { strikeCells } from './useSwarm'
 import { seatHas, useSeatGun } from './useSeatWeapon'
 import { useShip } from './useShip'
 import { eventsAhead } from './walkAhead'
-import { ammoCansHeld } from '../lib/terrain/terrainDb'
+import { ammoCansHeld, roundsHeld } from '../lib/terrain/terrainDb'
 import { canLoaded } from '../lib/ships/sound/ammoCanSound'
 
 /** How often the gun is looked at while held or still turning, ms. */
@@ -41,6 +43,12 @@ const MUZZLE_AHEAD = 2.6, MUZZLE_DOWN = 1.35
 
 const tally = new HitTally()
 let owed = 0, last = 0, barrel = 0
+/** The rounds out and no can, FIRE held: the dry spin plays. Until when (performance.now) a reload holds the rounds back. */
+let dry = false, reloadUntil = 0
+/** Whether FIRE taken hold of now has nothing to fire: no round and no can. */
+const emptyNow = (): boolean => { const inv = useTerrain.getState().inventory; return roundsHeld(inv) <= 0 && ammoCansHeld(inv) <= 0 }
+/** The gun as heard and held back now (for tests): run dry, and whether a reload holds the rounds back. */
+export const gunState = (now: number = performance.now()): { dry: boolean; reloading: boolean } => ({ dry, reloading: now < reloadUntil })
 /** Blocks broken loose in this look. */
 let broke = 0
 let timer: ReturnType<typeof setInterval> | null = null
@@ -140,15 +148,22 @@ export function gunTick(now: number = performance.now()): void {
   const s = terrainSession, eye = terrainCursor.eye, look = terrainCursor.look
   if (s && eye && look) aimNow(s, eye, look)
   else gunFx.aim.distance = null
-  if (!seatGun.held || seatGun.speed < 1 || !s || !eye || !look) owed = 0
+  // A reload's break: no round leaves until the can has fed (the fire loop is cut as long).
+  if (!seatGun.held || seatGun.speed < 1 || !s || !eye || !look || now < reloadUntil) owed = 0
   else {
     owed += dt * GATLING_RATE
     const n = Math.floor(owed)
     owed -= n
     const cans = n > 0 ? ammoCansHeld(useTerrain.getState().inventory) : 0
     const got = n > 0 ? useTerrain.getState().spendRounds(n) : 0
-    // The rounds ran out and an Ammo Can opened in their place (useTerrain.ts spendRounds): its sound, a PLACEHOLDER.
-    if (n > 0 && ammoCansHeld(useTerrain.getState().inventory) < cans) canLoaded()
+    // The rounds ran out and an Ammo Can opened in their place (useTerrain.ts spendRounds): the break, cut into the fire
+    // loop, the load heard in it.
+    if (n > 0 && ammoCansHeld(useTerrain.getState().inventory) < cans) {
+      reloadUntil = now + GUN_RELOAD_S * 1000
+      if (gunReload()) canLoaded({ delay: RELOAD_LOAD_AT_S, level: GUN_LEVEL }); else canLoaded()
+    }
+    // Nothing to fire: the dry spin; rounds again (a can made while held): the fire loop.
+    if (n > 0 && (got === 0) !== dry) { dry = got === 0; gunDry(dry) }
     broke = 0
     for (let i = 0; i < got; i++) fireOne(s, eye, look, now)
     // Several broken loose in one look sound as one, a little louder.
@@ -166,13 +181,18 @@ function start(): void {
 function stop(): void {
   if (timer !== null) { clearInterval(timer); timer = null }
   owed = 0
+  dry = false; reloadUntil = 0
 }
 
 // FIRE taken hold of: the spin-up, then the fire loop, and the tick runs; let go, the spin-down and the tail, and the tick
 // ends once the barrels stop.
 useSeatGun.subscribe((g, prev) => {
   if ((g.since !== null) === (prev.since !== null)) return
-  gunHold(g.since !== null, seatGun.speed)
+  // Taken hold of with nothing to fire: the spin-up into the dry spin.
+  const empty = g.since !== null && emptyNow()
+  dry = empty
+  if (g.since === null) reloadUntil = 0
+  gunHold(g.since !== null, seatGun.speed, empty)
   if (g.since !== null) start()
   else flush(performance.now(), true)
 })
@@ -182,5 +202,5 @@ useShip.subscribe((s, prev) => { if (s.seated !== prev.seated && s.seated && sea
 
 /** For tests: everything back to rest. */
 export function resetSeatGunForTest(): void {
-  stop(); tally.clear(); pending = []; pendingKeys.clear(); pendingField = null; flushAt = 0; last = 0; owed = 0; barrel = 0
+  stop(); dry = false; reloadUntil = 0; tally.clear(); pending = []; pendingKeys.clear(); pendingField = null; flushAt = 0; last = 0; owed = 0; barrel = 0
 }

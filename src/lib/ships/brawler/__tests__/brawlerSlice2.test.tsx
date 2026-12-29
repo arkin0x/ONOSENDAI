@@ -54,10 +54,10 @@ afterEach(() => {
 
 describe('the Brawler\'s kind: UTILITY, GATHER, ULTRASURVEY and the WORK PAD are its fields', () => {
   it('has them; the Sailfin has none', () => {
-    expect(BRAWLER.utility).toEqual(['gather', 'ultrasurvey', 'workpad'])
+    expect(BRAWLER.utility).toEqual(['gather', 'ultrasurvey', 'workpad', 'report'])
     expect(BRAWLER.gather).toEqual({ deg: 30, reach: 24 })
     expect(BRAWLER.ultrasurvey).toEqual({ holdMs: 10_000, side: 3, reportKey: 'KeyH' })
-    expect(BRAWLER.pad).toEqual({ side: 16, hull: 3.75 })
+    expect(BRAWLER.pad).toEqual({ side: 16, hull: 3.75, holdMs: 2000 })
     expect(SAILFIN.utility).toBeUndefined()
     expect(SAILFIN.pad).toBeUndefined()
   })

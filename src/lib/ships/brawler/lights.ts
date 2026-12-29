@@ -3,8 +3,11 @@
  * no light added to the scene. The packed model says what each light answers (model.ts LIGHT):
  *   GILL1-3  the louvres on the shoulders' gill vents, one for each throttle step: the step you are on and the ones under it lit
  *   BURN     the waist strips: an ember, white-hot on the afterburner
- *   SIDE     the shoulder stones and the sill's, red: always lit and blooming (owner, 2026-12-29, round 10: "the red
+ *   SIDE     the shoulder stones outside the hull, red: always lit and blooming (owner, 2026-12-29, round 10: "the red
  *            lights should always be illuminated - right now they are dull"); the side you slide toward brighter still
+ *   DASH     the sill's two in the cockpit, ahead of the pilot: an ember, lit only while you slide their way (round 11:
+ *            "they used to indicate strafing and turned on when you went that direction ... I prefer when they were
+ *            functional"), as they were before round 10
  *   BRAKE    the skid strips, the deck's front strip and the cheek lamps: braking washes them pale and bright
  *   ENGINE   the throats of the two side exhausts, core violet: brighter with the speed, pale on the burn
  *   CORE     the middle exhaust, the same violet: one slow, even breath, never dark
@@ -52,6 +55,12 @@ export interface BrawlerLightState {
 
 /** The glow at which a light that answers something starts to bloom; from 1 up it blooms whole. */
 export const GLOW_FROM = 0.8
+/**
+ * How bright the red side lights are, at rest and added at a full slide their way: the shoulder stones (SIDE) always lit
+ * (round 10), the cockpit's two on the sill (DASH) an ember until you slide (round 11, as before round 10).
+ */
+export const SIDE_LEVEL = { rest: 1.2, slide: 1.0 } as const
+export const DASH_LEVEL = { rest: 0.3, slide: 1.8 } as const
 /** The core's breath: how long one takes, and its light at the breath's softest. */
 export const CORE_BREATH_S = 5, CORE_SOFT = 0.35
 
@@ -93,7 +102,8 @@ void main() {
     c = mix(c, vec3(1.0, 0.82, 0.55), uBurn * 0.5);
   }
   else if (is(${K.BURN.toFixed(1)})) { level = 0.22 + 0.25 * uSpeed + 1.8 * uBurn; c = mix(c, vec3(1.0, 0.9, 0.72), uBurn * 0.65); }
-  else if (is(${K.SIDE.toFixed(1)})) { level = 1.2 + 1.0 * clamp(uStrafe * vSide, 0.0, 1.0); }
+  else if (is(${K.SIDE.toFixed(1)})) { level = ${SIDE_LEVEL.rest.toFixed(2)} + ${SIDE_LEVEL.slide.toFixed(2)} * clamp(uStrafe * vSide, 0.0, 1.0); }
+  else if (is(${K.DASH.toFixed(1)})) { level = ${DASH_LEVEL.rest.toFixed(2)} + ${DASH_LEVEL.slide.toFixed(2)} * clamp(uStrafe * vSide, 0.0, 1.0); }
   else if (is(${K.BRAKE.toFixed(1)})) { level = 0.45 + 1.7 * uBrake; c = mix(c, vec3(1.0, 0.86, 0.62), uBrake * 0.7); }
   else if (is(${K.ENGINE.toFixed(1)})) { level = 0.35 + 0.75 * uSpeed + 0.9 * uBurn; c = mix(c, vec3(0.9, 0.85, 1.0), uBurn * 0.55); }
   else if (is(${K.CORE.toFixed(1)})) {

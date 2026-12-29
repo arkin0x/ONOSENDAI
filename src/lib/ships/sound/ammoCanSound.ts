@@ -22,8 +22,12 @@ export const CAN_LOADED_LEVEL = GUN_LEVEL * Math.pow(10, -3 / 20)
 /** When the load now playing ends, on its context's clock. */
 let playing: { ac: AudioContext; until: number } | null = null
 
-/** An Ammo Can opened and its rounds fed to the gun. Whether a sound began: not while the last one still plays. */
-export function canLoaded(): boolean {
+/**
+ * An Ammo Can opened and its rounds fed to the gun. Whether a sound began: not while the last one still plays. `delay`
+ * (s) and `level`: into a reload's break with FIRE held (lib/ships/sound/gatlingSound.ts gunReload: RELOAD_LOAD_AT_S, at
+ * the fire loop's own level, as the designer's notes ask, since there it is the thing to be heard).
+ */
+export function canLoaded(opts: { delay?: number; level?: number } = {}): boolean {
   if (!sfxAllowed()) return false
   try {
     const ac = audioContext()
@@ -35,10 +39,11 @@ export function canLoaded(): boolean {
     if (!buf) { preloadSfxFiles(Date.now(), 'brawler'); return false }
     const src = ac.createBufferSource(), gain = ac.createGain()
     src.buffer = buf
-    gain.gain.setValueAtTime(CAN_LOADED_LEVEL, ac.currentTime)
+    const at = ac.currentTime + Math.max(0, opts.delay ?? 0)
+    gain.gain.setValueAtTime(opts.level ?? CAN_LOADED_LEVEL, ac.currentTime)
     src.connect(gain); gain.connect(smashOut(ac))
-    src.start()
-    playing = { ac, until: ac.currentTime + buf.duration }
+    src.start(at)
+    playing = { ac, until: at + buf.duration }
     return true
   } catch { return false }
 }

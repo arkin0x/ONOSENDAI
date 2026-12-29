@@ -58,7 +58,13 @@ export const BRAWLER_GLOWS: ReadonlyArray<GlowLight> = [
 ]
 
 /** What each light answers (lights.ts). The same numbers the packed model carries. */
-export const LIGHT = { SOLID: 0, BURN: 2, SIDE: 3, BRAKE: 4, ENGINE: 5, CORE: 6, FLASH: 7, GATHER: 8, LAMP: 9, STEADY: 10, GILL1: 11, GILL2: 12, GILL3: 13, RING: 14, WALL: 15, HUB: 16 } as const
+export const LIGHT = { SOLID: 0, BURN: 2, SIDE: 3, BRAKE: 4, ENGINE: 5, CORE: 6, FLASH: 7, GATHER: 8, LAMP: 9, STEADY: 10, GILL1: 11, GILL2: 12, GILL3: 13, RING: 14, WALL: 15, HUB: 16, DASH: 17 } as const
+/**
+ * The packed model marks the sill's two strafe lights (the cockpit's dashboard, x +-0.36 ahead of the pilot) SIDE, as
+ * it marks the shoulder stones' red outside the hull (x +-3.56). From the seat the sill's are drawn as DASH (brawlerParts):
+ * they light only while you slide their way (owner, 2026-12-29, round 11), where the shoulder stones never go dark.
+ */
+const asDash = (k: number): number => (k === LIGHT.SIDE ? LIGHT.DASH : k)
 /** A triangle of the helm, left out from the seat. */
 const HELM = 1
 
@@ -172,7 +178,7 @@ class Gather implements Piece {
   matte: ((mat: number) => boolean) | null = null
   get triangles(): number { return this.pos.length / 9 }
   /** Every triangle of `part` that `keep` keeps, turned by `m`, mirrored across X when `mirror`. */
-  add(part: BrawlerPart, keep: (mat: number, kind: number, flags: number, tri: number) => boolean, light: boolean, m?: Matrix4, mirror = false): this {
+  add(part: BrawlerPart, keep: (mat: number, kind: number, flags: number, tri: number) => boolean, light: boolean, m?: Matrix4, mirror = false, kindAs?: (k: number) => number): this {
     const pal = brawlerData()?.PALETTE
     if (!pal) return this
     const v = [new Vector3(), new Vector3(), new Vector3()], e1 = new Vector3(), e2 = new Vector3(), n = new Vector3()
@@ -197,7 +203,7 @@ class Gather implements Piece {
         this.pos.push(v[j].x, v[j].y, v[j].z); this.nor.push(n.x, n.y, n.z)
         this.col.push(c[0], c[1], c[2])
         // A light: how much it glows and what it answers. Metal: how rough, no panels, its material as the seed.
-        if (light) this.fx.push(p.emit, p.rough, 0, kind); else this.fx.push(0, rough, 0, mat)
+        if (light) this.fx.push(p.emit, p.rough, 0, kindAs ? kindAs(kind) : kind); else this.fx.push(0, rough, 0, mat)
         this.uv.push(v[j].x * 0.25, v[j].z, 4)
       }
     }
@@ -257,7 +263,7 @@ export function brawlerParts(view: BrawlerView, opts: { pod?: boolean; place?: L
     lights.add(hull, (mat, k, f) => inHull(mat, k, f) && lit(k), true)
     if (!seat) glass.add(hull, (mat, k) => !lit(k) && isGlass(mat), false)
   }
-  if (seat) { solid.add(sill, (_m, k) => !lit(k), false); lights.add(sill, (_m, k) => lit(k), true) }
+  if (seat) { solid.add(sill, (_m, k) => !lit(k), false); lights.add(sill, (_m, k) => lit(k), true, undefined, false, asDash) }
   // The launchers, each from its own frame; the left the right's mirror.
   if (lite) addLaunchers(solid, null, launcher, true)
   else if (opts.launchers !== false) { addLaunchers(launchers, seat ? opts.place ?? null : null, launcher, false); addLaunchers(launcherLights, seat ? opts.place ?? null : null, launcher, true, true) }

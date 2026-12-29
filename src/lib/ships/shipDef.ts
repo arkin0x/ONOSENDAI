@@ -103,13 +103,17 @@ export interface ShipKind {
   /**
    * A WORK PAD it sets down (lib/ships/workPad.ts): a hologram floor `side` x `side` blocks, this device's alone, set out
    * behind the ship clear of its hull, which reaches `hull` gibsons level from its gibson's centre whichever way it is
-   * turned (its model's level corners, as drawn).
+   * turned (its model's level corners, as drawn). Set down once WORK PAD (or its key) is held `holdMs` (owner,
+   * 2026-12-29, round 11: "a 2 second warm-up on deploying the build pad so I don't bump it accidentally"); stowed at once.
    */
-  pad?: { side: number; hull: number }
+  pad?: { side: number; hull: number; holdMs?: number }
 }
 
-/** A hold under a seat's UTILITY (store/useSeatUtility.ts); `workpad` sets the kind's `pad` down (store/workPadStore.ts). */
-export type UtilityHold = 'gather' | 'ultrasurvey' | 'workpad'
+/**
+ * A hold under a seat's UTILITY (store/useSeatUtility.ts); `workpad` sets the kind's `pad` down (store/workPadStore.ts);
+ * `report` is a tap, the kind's ULTRASURVEY report (terrain/UltraReport.tsx).
+ */
+export type UtilityHold = 'gather' | 'ultrasurvey' | 'workpad' | 'report'
 
 /**
  * A ship's analog band (ShipKind analog): how long W held takes to lock the first step, ms; a tap's nudge up the band,
@@ -216,12 +220,15 @@ export const BRAWLER: ShipKind = {
   // UTILITY (owner, 2026-12-28): GATHER's forward cone (coordinator's numbers, about 30 degrees and 24 gibsons), and
   // ULTRASURVEY, its only survey: 10 s held, the 3 x 3 x 3 chunks round it. And the 16 x 16 WORK PAD, set down anywhere
   // there is room (owner, 2026-12-29: "the work pad button can come out of the utility button").
-  utility: ['gather', 'ultrasurvey', 'workpad'],
+  // And REPORT above ULTRASURVEY, its report (owner, 2026-12-29, round 11: "Add a REPORT button above ULTRASURVEY with
+  // the key hint H").
+  utility: ['gather', 'ultrasurvey', 'workpad', 'report'],
   gather: { deg: 30, reach: 24 },
   // H: the report for the 27 chunks round it, from the surveys known (owner, 2026-12-29; out of the seat H is HOP).
   ultrasurvey: { holdMs: 10_000, side: 3, reportKey: 'KeyH' },
   // Its hull reaches 2.82 gibsons to the nose and 2.42 to each side at 0.68 a unit: 3.72 at a corner.
-  pad: { side: 16, hull: 3.75 },
+  // Held 2 s to set down, stowed at once (owner, 2026-12-29, round 11).
+  pad: { side: 16, hull: 3.75, holdMs: 2000 },
 }
 
 /** Every kind of ship, in the order their blueprints are listed: the starter first. */
@@ -236,6 +243,19 @@ const hasRecipe = (k: ShipKind): k is BlueprintShip => !!k.recipe && !!k.keyHex 
  * holds. The Sailfin; the Skiff's is hidden, and the Brawler has none yet.
  */
 export const BLUEPRINT_SHIPS: readonly BlueprintShip[] = SHIP_KINDS.filter(hasRecipe)
+
+/**
+ * THE VEHICLES (owner, 2026-12-29: "it's time to separate the vehicles from tools"): every kind in this registry is a
+ * vehicle, the ships now and the vehicles to come (the Cyber Hornet), each added here. The Bag's VEHICLES sections, in
+ * MINING and in BLUEPRINTS, ask these and never a list of names. Items a ship uses (the Ammo Can) are not vehicles.
+ */
+export const VEHICLE_KINDS: readonly ShipKind[] = SHIP_KINDS
+/** Whether a hotbar entry is a vehicle. */
+export const isVehicleItem = (itemId: number): boolean => VEHICLE_KINDS.some((k) => k.itemId === itemId)
+/** Whether a blueprint's card id is a vehicle's. */
+export const isVehicleCard = (cardId: string | undefined): boolean => VEHICLE_KINDS.some((k) => k.cardId === cardId)
+/** Whether a prize is a vehicle. */
+export const isVehiclePrize = (p: { type: string; tool?: string; ship?: unknown }): boolean => isShipPrize(p) && VEHICLE_KINDS.some((k) => k.id === p.ship)
 
 /** The lowest hotbar id a ship takes: each kind's `itemId` is at or past it, and under SHIP_ID_END. */
 export const SHIP_ID_BASE = 1100

@@ -61,7 +61,7 @@ export function shutSplit(s: SplitStore): void {
  * Where a split menu's holds come out of its button (owner, 2026-12-29, round 9: "when you press HARDPOINT, the
  * hardpoint button will turn into BACK"; its holds "shoot out" beside it): the button stays where it is, turned into BACK, and each hold slides out that way into the slot beside it.
  */
-export type SplitWay = 'left' | 'down' | 'up' | 'up-left'
+export type SplitWay = 'left' | 'down' | 'up' | 'up-left' | 'up-up'
 
 /** Each hold of a menu and the way it comes out. */
 export interface SplitMenu<H extends string = string> { holds: ReadonlyArray<{ hold: H; way: SplitWay }> }
@@ -73,10 +73,11 @@ export const HARDPOINT_MENU: SplitMenu<'fire' | 'launch'> = { holds: [{ hold: 'l
  * UTILITY's (store/useSeatUtility.ts; owner, 2026-12-29: "same with UTILITY: it becomes BACK and GATHER shoots out to the
  * left"): GATHER to the left; UTILITY stands at the bottom of the column, over the hotbar, so nothing can go down, and
  * ULTRASURVEY goes up into HARDPOINT's slot (HARDPOINT hidden while it is open) and the WORK PAD up and to the left
- * (coordinator, 2026-12-29). With BACK, a two by two block, as HARDPOINT's is.
+ * (coordinator, 2026-12-29). With BACK, a two by two block, as HARDPOINT's is. REPORT above ULTRASURVEY, a slot higher
+ * (owner, 2026-12-29, round 11: "Add a REPORT button above ULTRASURVEY").
  */
-export const UTILITY_MENU: SplitMenu<'gather' | 'ultrasurvey' | 'workpad'> = {
-  holds: [{ hold: 'gather', way: 'left' }, { hold: 'ultrasurvey', way: 'up' }, { hold: 'workpad', way: 'up-left' }],
+export const UTILITY_MENU: SplitMenu<'gather' | 'ultrasurvey' | 'workpad' | 'report'> = {
+  holds: [{ hold: 'gather', way: 'left' }, { hold: 'ultrasurvey', way: 'up' }, { hold: 'workpad', way: 'up-left' }, { hold: 'report', way: 'up-up' }],
 }
 
 /** The way `hold` comes out of `menu`, or null when it has none. */

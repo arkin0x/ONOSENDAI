@@ -6,7 +6,8 @@
 
 import { BUILT_IN, SALVAGE_SHARES, SALVAGE_TIERS, salvageName, type SalvageTier } from '../salvage/salvage'
 import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
-import { BLUEPRINT_SHIPS, SHIP_KINDS, shipByCard, shipOfPrize } from '../ships/shipDef'
+import { BLUEPRINT_SHIPS, SHIP_KINDS, isVehicleCard, isVehiclePrize, shipByCard, shipOfPrize } from '../ships/shipDef'
+import { hiddenPrizeOf } from './hiddenRecipes'
 import { MATERIAL_RECIPES, materialByCard } from '../materials/materialRecipes'
 import { blockName } from '../terrain/blocks'
 import { VOIDSIREN_NAME } from '../voidsiren/recipe'
@@ -206,14 +207,23 @@ export function isShipCard(rowKey: string): boolean {
 
 /**
  * What an obtained blueprint makes, as BLUEPRINTS' tabs sort it (owner, 2026-12-23: "all other blueprints
- * created by users will yield shards"): a tool or a material only for
+ * created by users will yield shards"): a tool, a vehicle or a material only for
  * the game's own (isGameCard), by its card's id, never by a title or a maker's words; every player's is a shard's,
  * whatever it shows of its prize. Null for a game card this version does not know: it says nothing of its kind.
+ *
+ * VEHICLES (owner, 2026-12-29: "it's time to separate the vehicles from tools ... In blueprints, same order. Tools,
+ * vehicles, materials, shards"): a game card whose id is a vehicle's in the ship registry (shipDef.ts isVehicleCard),
+ * and a card found in the world whose lookup is a listed hidden recipe yielding a vehicle (the Skiff's: hiddenRecipes.ts),
+ * shown exactly as before, only in VEHICLES.
  */
-export function makesOf(card: { source?: string; rowKey: string; record: { id: string } }): 'tools' | 'materials' | 'shards' | null {
-  if (!isGameCard(card)) return 'shards'
+export function makesOf(card: { source?: string; rowKey: string; record: { id: string }; lookup?: string }): 'tools' | 'vehicles' | 'materials' | 'shards' | null {
+  if (!isGameCard(card)) {
+    const hidden = hiddenPrizeOf(card.lookup)
+    return hidden && isVehiclePrize(hidden) ? 'vehicles' : 'shards'
+  }
   if (materialByCard(card.record.id)) return 'materials'
-  return toolRank(card.rowKey) >= 0 || isShipCard(card.rowKey) ? 'tools' : null
+  if (isVehicleCard(card.record.id) || isShipCard(card.rowKey)) return 'vehicles'
+  return toolRank(card.rowKey) >= 0 ? 'tools' : null
 }
 
 /** A card's place among the tools by its row key, or -1 for every other blueprint. */

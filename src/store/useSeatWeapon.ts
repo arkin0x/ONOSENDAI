@@ -15,6 +15,7 @@
 import { create } from 'zustand'
 import type { WeaponHold } from '../lib/ships/shipDef'
 import { seatGun, seatPod } from '../lib/ships/seatWeapon'
+import { tapFolds } from '../lib/ships/splitMenu'
 import { missilesHeld, ownsPod, roundsHeld, type Inventory } from '../lib/terrain/terrainDb'
 import { useShip } from './useShip'
 import { salvageTierNow, useTerrain } from './useTerrain'
@@ -42,10 +43,7 @@ export function toggleWeaponMenu(): void {
  */
 export function foldWeaponOnTap(target: EventTarget | null): void {
   if (!useWeaponMenu.getState().open) return
-  const el = target as { closest?: (s: string) => unknown } | null
-  if (el && typeof el.closest === 'function' && el.closest('.terrain-act--split')) return
-  if (seatGun.held || useSeatGun.getState().since !== null || launching()) return
-  closeWeaponMenu()
+  if (tapFolds(target, seatGun.held || useSeatGun.getState().since !== null || launching())) closeWeaponMenu()
 }
 
 /** Whether a LAUNCH hold is under way (store/useSwarm.ts sets it; read late, as useSwarm imports this file). */

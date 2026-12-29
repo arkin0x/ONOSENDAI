@@ -16,7 +16,7 @@
 
 import { GATLING_RANGE, GATLING_RATE, HitTally, roundsFor, spreadDir } from '../lib/ships/gatling'
 import { gunFx, noteTracer, seatGun, turnGun } from '../lib/ships/seatWeapon'
-import { gunHit, gunHold, gunRound, preloadGunSounds } from '../lib/ships/sound/gatlingSound'
+import { blockBreak, gunHit, gunHold, gunRound, preloadGunSounds } from '../lib/ships/sound/gatlingSound'
 import { terrainCursor } from '../lib/terrain/terrainCursor'
 import { aimTest, raycast } from '../lib/terrain/raycast'
 import { kAt } from '../lib/terrain/generate'
@@ -37,6 +37,8 @@ const MUZZLE_AHEAD = 2.6, MUZZLE_DOWN = 1.35
 
 const tally = new HitTally()
 let owed = 0, last = 0
+/** Blocks broken loose in this look. */
+let broke = 0
 let timer: ReturnType<typeof setInterval> | null = null
 let pending: Array<[number, number, number]> = []
 let pendingField: TerrainSession | null = null
@@ -80,6 +82,8 @@ function fireOne(s: TerrainSession, eye: readonly number[], look: readonly numbe
   if (tally.hit(`${c[0]},${c[1]},${c[2]}`, roundsFor(id, kOfCell(s, c)))) {
     // It breaks loose: a burst of small pieces in its colour where it stood (lib/ships/brawler/blockBurst.ts).
     burstBlock(gunBursts, [c[0] + 0.5, c[1] + 0.5, c[2] + 0.5], burstColour((blockKind(kindId(id)) ?? UNKNOWN_KIND).color, rgb), now)
+    // And its sound: the confirmation that it came loose (owner, 2026-12-29, approved; rate-limited there).
+    broke++
     if (pendingField !== s) { pending = []; pendingField = s }
     pending.push([c[0], c[1], c[2]])
   }
@@ -113,7 +117,10 @@ export function gunTick(now: number = performance.now()): void {
     const n = Math.floor(owed)
     owed -= n
     const got = n > 0 ? useTerrain.getState().spendRounds(n) : 0
+    broke = 0
     for (let i = 0; i < got; i++) fireOne(s, eye, look, now)
+    // Several broken loose in one look sound as one, a little louder.
+    if (broke) blockBreak(broke, now)
   }
   flush(now)
   if (!seatGun.held && seatGun.speed <= 0 && !pending.length) stop()

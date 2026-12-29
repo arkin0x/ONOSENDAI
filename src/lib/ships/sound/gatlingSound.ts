@@ -22,7 +22,7 @@ import { audioContext } from '../../audioContext'
 import { wakeAudio } from '../../audioWake'
 import { sfxAllowed } from '../../sfx'
 import { smashOut } from '../../blueprint/smashSound'
-import { GUN_FILES, preloadSfxFiles, sfxBuffer } from '../../sfxFiles'
+import { BRAWLER_MORE_FILES, GUN_FILES, preloadSfxFiles, sfxBuffer } from '../../sfxFiles'
 import { GATLING_RANGE } from '../gatling'
 import { GUN_SPINDOWN_MS, GUN_SPINUP_MS } from '../seatWeapon'
 
@@ -204,6 +204,39 @@ export function gunHit(distance: number, now: number = performance.now(), random
     voice(ac, buf, ac.currentTime, GUN_HIT_LEVEL * near, 0, rate)
     lastHit = now
     watchGate(ac.currentTime + buf.duration / rate)
+    return true
+  } catch { return false }
+}
+
+/** At most one block-break sound every this many ms (the sound designer's notes, 2026-12-29). */
+export const BLOCK_BREAK_GAP_MS = 60
+/** How loud a block breaking loose is: on top of the fire loop, past the gun's own gate (notes: gain 0.9 against 1.0). */
+export const BLOCK_BREAK_LEVEL = 0.9 * GUN_LEVEL
+let lastBreak = -Infinity
+let lastBreakFile = -1
+
+/**
+ * A block breaks loose under the gatling (owner, 2026-12-29, approved): one of three at random, never the same twice in
+ * a row, up to a semitone either way, at most one every BLOCK_BREAK_GAP_MS; several at once sound as one, 2 dB louder.
+ * A confirmation: not quieter with distance, not panned, sent past the gun's gate. Whether one sounded.
+ */
+export function blockBreak(count = 1, now: number = performance.now(), random: () => number = Math.random): boolean {
+  if (count <= 0 || now - lastBreak < BLOCK_BREAK_GAP_MS) return false
+  const ac = ctx()
+  if (!ac) return false
+  const files = BRAWLER_MORE_FILES.blockBreak
+  let i = Math.min(files.length - 1, Math.floor(random() * files.length))
+  if (i === lastBreakFile) i = (i + 1) % files.length
+  const buf = sfxBuffer(files[i]) ?? files.map((n) => sfxBuffer(n)).find((b): b is AudioBuffer => !!b) ?? null
+  if (!buf) { preloadGunSounds(); return false }
+  try {
+    const src = ac.createBufferSource(), g = ac.createGain()
+    src.buffer = buf
+    src.playbackRate.setValueAtTime(Math.pow(2, (random() * 2 - 1) / 12), ac.currentTime)
+    g.gain.setValueAtTime(BLOCK_BREAK_LEVEL * (count > 1 ? Math.pow(10, 2 / 20) : 1), ac.currentTime)
+    src.connect(g); g.connect(smashOut(ac))
+    src.start()
+    lastBreak = now; lastBreakFile = i
     return true
   } catch { return false }
 }

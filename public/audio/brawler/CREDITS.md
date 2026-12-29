@@ -8,7 +8,7 @@
 | gun-tail.mp3 | the thunder after you let go: the cannon's ring-out, the burst rolling back darker four times, the GAU-8's growl heard from the ground, thunder under it (4.6 s) | Freesound 163119, DVIDS 151088, Mixkit 1296, 1690 and synthesis |
 | gun-hit-1.mp3, gun-hit-2.mp3, gun-hit-3.mp3 | a heavy round on a block: a low punch, a crack, struck metal, falling stone; 2 and 3 with a ricochet (0.62 s each) | Mixkit 2980, 403 (1); 2177, 404 (2); 2183, 400 (3); and synthesis |
 
-**These seven files are not covered by this repository's licence.** They
+**These seven files, and the twenty below (block breaks, tractor beam, ULTRASURVEY, work pad), are not covered by this repository's licence.** They
 contain recordings under the
 [Mixkit Sound Effects Free License](https://mixkit.co/license/#sfxFree), not
 CC BY-SA 4.0 (`LICENSE`), and are excluded from it (`NOTICE.md`, Third-party
@@ -69,3 +69,79 @@ its seam stays clean (encoded as two copies of the loop, so the encoder's
 padding falls outside the part that loops). About 145 KB together. They play
 through the one audio context (lib/ships/sound/gatlingSound.ts, lib/sfxFiles.ts
 GUN_FILES), behind lib/sfx.ts's gates.
+
+# The Brawler's other sounds (2026-12-29)
+
+| File | What |
+| --- | --- |
+| block-break-1.mp3, block-break-2.mp3, block-break-3.mp3 | a block the gatling breaks loose: struck steel over a heavy metal hit (0.15 s) |
+| tractor-start.mp3 | GATHER on: the emitter switch, a transformer winding up, the beam opening (1.2 s) |
+| tractor-loop.mp3 | GATHER held: a deep hum pulling 2.5 times a second, glass shimmer, air, crackle; a 4 s seamless loop three times over (the app loops the middle copy) |
+| tractor-stop.mp3 | GATHER let go: the beam falling and darkening, the emitter shutting (1.1 s) |
+| tractor-catch-1.mp3, tractor-catch-2.mp3, tractor-catch-3.mp3 | a block docking: an in-rush of air, a heavy clunk with a latch (0.42 s) |
+| ultrasurvey-charge.mp3 | ULTRASURVEY held: clamps locking, a ratchet winding faster, a rocket engine building (10 s) |
+| ultrasurvey-burst.mp3 | ULTRASURVEY's burst: a sub drop, an underground blast, ground collapsing, stones raining down (5.6 s) |
+| workpad-on.mp3, workpad-off.mp3 | the work pad set down (a glass chord, glass pings, two guard latches) and folded away (2.5 s, 2.0 s) |
+
+Each is real recordings first, with a synthesised layer under them (a sub or a thump). Rendered as 48 kHz WAVs and
+encoded as the gatling's are: 44.1 kHz mono MP3, LAME VBR quality 6, quality 2 for the loop.
+
+## Freesound recordings, CC0 1.0
+
+| Source | Title | Author | Used for |
+| --- | --- | --- | --- |
+| [Freesound 386130](https://freesound.org/people/ldezem/sounds/386130/) | Anvil - Lokomo 125 kg - Hammer on 6mm steel 1 time short | ldezem | the tink in every block break |
+| [Freesound 784157](https://freesound.org/people/loganzsound/sounds/784157/) | Metal Plate Hit 6 | loganzsound | block break 2 |
+| [Freesound 270589](https://freesound.org/people/michorvath/sounds/270589/) | Anvil Hit 1 | michorvath | block break 3; the work pad guards |
+| [Freesound 478038](https://freesound.org/people/bozerikje/sounds/478038/) | Glass and chrystal ping ding | bozerikje | block break 1; the work pad tiles |
+| [Freesound 745014](https://freesound.org/people/tix99/sounds/745014/) | Glass Ping | tix99 | the work pad tiles |
+| [Freesound 435223](https://freesound.org/people/dersinnsspace/sounds/435223/) | Tube hit 08, high+ringing | dersinnsspace | metal resonance: tractor start, catches, clamps, guards |
+| [Freesound 189217](https://freesound.org/people/Starvolt/sounds/189217/) | Axe Drop 1 Rear.wav | Starvolt | the catch clunk |
+| [Freesound 349688](https://freesound.org/people/thaighaudio/sounds/349688/) | 070916 Machine room transformer hum 1.wav | thaighaudio | the hum of the tractor beam, the charge and the work pad |
+| [Freesound 547900](https://freesound.org/people/nicotep/sounds/547900/) | EDF_Electrical_substation.wav | nicotep | the tractor loop and the work pad |
+| [Freesound 362975](https://freesound.org/people/follytowers/sounds/362975/) | Big Tesla coil sound cut.wav | follytowers | crackle: tractor loop, charge, burst |
+| [Freesound 396293](https://freesound.org/people/BJCurlee/sounds/396293/) | Wine Glass Ringing/Singing | BJCurlee | shimmer: tractor loop, charge, the work pad bloom |
+| [Freesound 723700](https://freesound.org/people/HECKFRICKER/sounds/723700/) | Ventilation Ouput, Large, Airy | HECKFRICKER | the air in the tractor loop |
+
+With thanks to every author above; HECKFRICKER and dersinnsspace asked for a mention.
+
+## Mixkit recordings (Mixkit Sound Effects Free License)
+
+Each is Mixkit sound effect number _n_, downloaded on 2026-12-29 from
+`https://assets.mixkit.co/active_storage/sfx/<n>/<n>-preview.mp3`, only cut, pitched, filtered and mixed into the files
+above.
+
+| Number | Title | Used for |
+| --- | --- | --- |
+| 2980 | Factory metal hard hit | the weight under the block break |
+| 904 | Electricity reactor buzz | the body of the tractor loop |
+| 2138 | Electricity intense hum | the edge of the tractor loop |
+| 1808 | Electric switch | the emitter switch |
+| 2857 | Gear fast lock tap | the emitter switch; the charge's ratchet; the work pad settling |
+| 3201 | Electric charge hum | the tractor start |
+| 1465 | Vacuum swoosh transition | the in-breath of the tractor start and the end of the charge |
+| 1811 | Electric kitchen mixer stop | the tractor stop's motor |
+| 2604 | Deep air woosh | the tractor stop's air |
+| 1458 | Steam swoosh | the tractor stop's air |
+| 2853 | Safe lock | the emitter shutting; catch 1's latch; a clamp |
+| 2608 | Air zoom vacuum | the in-rush before each catch; the end of the work pad folding |
+| 201 | Prison metal door close | the low end of catches, clamps and guards |
+| 3154 | Mechanical crate pick up | catch 2's latch |
+| 2849 | Shut and lock | catch 3's latch |
+| 2858 | Gear metallic lock sound | clamps; a guard |
+| 2856 | Gear lock sound | clamps; a guard |
+| 2850 | Robotic metallic lock process | a clamp |
+| 1715 | Rocket engine ignition rumble | the charge's building bed |
+| 1720 | Space rocket full power turbine | the charge from 4 s |
+| 2603 | Electric welding and sparkles | the charge's last 4 s |
+| 1686 | Underground explosion impact echo | the burst's low blast |
+| 783 | Submarine metal impact | the hull taking the burst |
+| 1703 | Explosion with rocks debris | the burst |
+| 2958 | Collapsing structure | the burst |
+| 2599 | Heavy electric shockwave impact | the burst's pulse |
+| 1296 | Thunder deep rumble | under the burst's tail |
+| 403, 400, 404 | Stone debris falling; Stones and rocks falling; Dusty debris short fall | earth and stones burying the ship |
+| 2936 | Wine glass clink | the work pad bloom |
+
+How they are made: the sound designer's render script and notes, kept with the owner's project files (not in this
+repository), from the recordings above.

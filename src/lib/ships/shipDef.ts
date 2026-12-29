@@ -75,7 +75,21 @@ export interface ShipKind {
   analog?: AnalogThrottle
   /** The gatling's rounds a new ship of this kind comes with (owner, 2026-12-28: "let's start with 9999 bullets"). */
   rounds?: number
+  /**
+   * What its seat's UTILITY opens (owner, 2026-12-28, RULED: "sounds perfect"): GATHER and ULTRASURVEY, in PLACE's slot,
+   * split where it stands as WEAPON is (store/useSeatUtility.ts). Left out, the seat has no UTILITY.
+   */
+  utility?: readonly UtilityHold[]
+  /** GATHER's tractor beam (lib/ships/gatherBeam.ts): a forward cone `deg` wide and `reach` gibsons long, aimed by the ship. */
+  gather?: { deg: number; reach: number }
+  /** ULTRASURVEY (lib/ships/ultrasurvey.ts): held `holdMs`, it surveys the `side` x `side` x `side` chunks round the ship. */
+  ultrasurvey?: { holdMs: number; side: number }
+  /** A WORK PAD it sets down on when landed (lib/ships/workPad.ts): a hologram floor `side` x `side` blocks, this device's alone. */
+  pad?: { side: number }
 }
+
+/** A hold under a seat's UTILITY (store/useSeatUtility.ts). */
+export type UtilityHold = 'gather' | 'ultrasurvey'
 
 /**
  * A ship's analog band (ShipKind analog): how long W held takes to lock the first step, ms; a tap's nudge up the band,
@@ -172,6 +186,12 @@ export const BRAWLER: ShipKind = {
   // The sides and the back thrust the same 0 to 7 on the same curve (store/useShip.ts axesFrame); `thrust` is up and down only.
   analog: { lockMs: 2000, tap: 0.3, springMs: 350, tone: 'orange' },
   rounds: 9999,
+  // UTILITY (owner, 2026-12-28): GATHER's forward cone (coordinator's numbers, about 30 degrees and 24 gibsons), and
+  // ULTRASURVEY, its only survey: 10 s held, the 3 x 3 x 3 chunks round it. And the 16 x 16 WORK PAD when landed.
+  utility: ['gather', 'ultrasurvey'],
+  gather: { deg: 30, reach: 24 },
+  ultrasurvey: { holdMs: 10_000, side: 3 },
+  pad: { side: 16 },
 }
 
 /** Every kind of ship, in the order their blueprints are listed: the starter first. */

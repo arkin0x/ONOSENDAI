@@ -95,6 +95,7 @@ import { HammerPickup } from './HammerPickup'
 import { SwarmFx } from './SwarmFx'
 import { SeatMarks } from './SeatMarks'
 import { GatlingFx } from './GatlingFx'
+import { UtilityFx } from './UtilityFx'
 import { SmashKick } from './SmashKick'
 import { LaunchKick } from './LaunchKick'
 import { SmashPreview } from './SmashPreview'
@@ -1391,6 +1392,7 @@ export function TerrainLayer({ axes }: { axes: ViewAxes }): JSX.Element {
       <HammerPickup axes={axes} />
       <SwarmFx axes={axes} />
       <GatlingFx axes={axes} />
+      <UtilityFx axes={axes} />
       <SeatMarks axes={axes} />
       <SmashKick />
       <LaunchKick />

@@ -59,7 +59,9 @@ import { useWalk } from './useWalk'
 import { useBlueprintTool } from './useBlueprintTool'
 import { walkLookDirection } from './walkFluid'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
-import { setTerrainWalls } from './walkWalls'
+import { setTerrainWalls, type WallItem } from './walkWalls'
+import { escapeState } from '../lib/ships/ultrasurvey'
+import { padWall } from '../lib/ships/workPad'
 import { takeSceneTaps, usePad } from './usePad'
 import { CELLS, chunkOf, chunkKey, parseChunkKey, type ChunkBase } from '../lib/terrain/coords'
 import { RING, TerrainWorld, REACH, type Change, type ChunkSlot } from '../lib/terrain/world'
@@ -3105,7 +3107,8 @@ function wallsStale(world: TerrainWorld): boolean {
   return i !== keys.length
 }
 /** The blocks' walls with STAY IN THIS CHUNK's wall after them (terrain/stayLock.ts), kept while neither changed. */
-let stayMemo: { items: ReturnType<typeof terrainWallItems>; stay: ReturnType<typeof stayWallFor>; out: ReturnType<typeof terrainWallItems> } | null = null
+let stayMemo: { items: ReturnType<typeof terrainWallItems>; stay: ReturnType<typeof stayWallFor>; pad: WallItem | null; out: ReturnType<typeof terrainWallItems> } | null = null
+const NO_WALLS: ReturnType<typeof terrainWallItems> = []
 
 /**
  * WALK's walls hear of the field's chunks (lib/terrain/walls.ts), so WALK walks on blocks: the same list while nothing
@@ -3137,10 +3140,30 @@ function publishWalls(): void {
       } else wallsGiven = cell && ahead.on ? { at: performance.now(), cell, near: wallsNear(travelSpeed()) } : null
     }
     const stay = useTerrain.getState().active ? stayWallFor(s.owner, plane) : null
-    if (!stay) return wallMemo.items
-    if (stayMemo?.items !== wallMemo.items || stayMemo.stay !== stay) stayMemo = { items: wallMemo.items, stay, out: [...wallMemo.items, stay] }
+    // THE WAY OUT (lib/ships/ultrasurvey.ts): a ship sealed in where its gatling cannot dig flies through the blocks.
+    const blocks = escapeState.on ? NO_WALLS : wallMemo.items
+    // A ship's WORK PAD set down here (lib/ships/workPad.ts): solid to WALK, this device's alone.
+    const pad = padWall.field === s && padWall.item?.plane === plane ? padWall.item : null
+    if (!stay && !pad) return blocks
+    if (stayMemo?.items !== blocks || stayMemo.stay !== stay || stayMemo.pad !== pad) {
+      const out = [...blocks]
+      if (stay) out.push(stay)
+      if (pad) out.push(pad)
+      stayMemo = { items: blocks, stay, pad, out }
+    }
     return stayMemo.out
   })
+}
+
+/** Whether SURVEY would fill a chunk: one nobody has surveyed for you, in reach (surveyTarget's rule). */
+function surveyOpen(s: TerrainSession, sl: ChunkSlot): boolean {
+  return sl.inSpace && !sl.own && !s.unknown.has(sl.key) && slotInReach(s, sl.key) && (!surveyedForYou(sl.key) || homeWaiting(s, sl))
+}
+
+/** Whether SURVEY would fill the chunk `key` (ULTRASURVEY's skip: store/useSeatUtility.ts). Changes nothing. */
+export function surveyOpenKey(key: string, s: TerrainSession | null = terrainSession): boolean {
+  const sl = s?.world.slotByKey(key)
+  return !!s && !!sl && surveyOpen(s, sl)
 }
 
 /**
@@ -3154,7 +3177,7 @@ export function surveyTarget(s: TerrainSession | null = terrainSession): string 
   const here = s.world.slotAtCs(w[0], w[1], w[2])
   // Only chunks nobody has surveyed for you: one someone else surveyed is built in at once (surveyShown), except in your own
   // home, where a chunk only others claimed waits for your SURVEY or DEVELOP (homeWaiting).
-  const open = (sl: ChunkSlot): boolean => sl.inSpace && !sl.own && !s.unknown.has(sl.key) && slotInReach(s, sl.key) && (!surveyedForYou(sl.key) || homeWaiting(s, sl))
+  const open = (sl: ChunkSlot): boolean => surveyOpen(s, sl)
   if (here && open(here)) return here.key
   const look = walkLookDirection()
   if (!look.valid) return null

@@ -20789,6 +20789,44 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 @media (prefers-reduced-motion: reduce) {
   .terrain-act--split, .terrain-act--weapon { animation: none; transition: none; }
 }
+/* ===== A seat's UTILITY (store/useSeatUtility.ts; owner, 2026-12-28, RULED) ===== */
+/* Under WEAPON, in SURVEY's slot (empty in a seat). Each splits where it stands into the two slots they share: WEAPON's
+   LAUNCH slides down over UTILITY, UTILITY's ULTRASURVEY slides up over WEAPON, and one open hides the other. So the
+   seat's column keeps its two rows, clear of the dash HUD and the hotbar. The WORK PAD toggle stands beside UTILITY,
+   only while landed. */
+.terrain-tools__slot--survey > .terrain-act--utility { height: 100%; }
+.terrain-tools > .terrain-tools__slot--pad { grid-column: 1; grid-row: 2; height: 38px; position: relative; }
+.app:has(.terrainview) .terrain-tools > .terrain-tools__slot--pad { grid-column: 1; grid-row: 2; height: 44px; width: var(--col-w); }
+.terrain-act--split-up { animation-name: terrain-weapon-up; animation-delay: 40ms; }
+/* ULTRASURVEY's eleven letters in the right thumb's narrow column: a touch smaller and tighter, so the word stays whole. */
+.app:has(.terrainview) .terrain-tools .terrain-act.terrain-act--ultra { font-size: 7px; letter-spacing: 0; }
+@keyframes terrain-weapon-up {
+  from { transform: translateY(48px) scale(0.92); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+.terrain-act--gather { --terrain-line: rgba(120, 230, 255, 0.75); color: #c8f4ff; }
+.terrain-act--gather.is-holding { --terrain-line: #8ff0ff; --terrain-face: rgba(120, 230, 255, 0.22); color: #fff; }
+.terrain-act--ultra { --terrain-line: rgba(255, 194, 89, 0.75); color: #ffe2b0; }
+.terrain-act--ultra .terrain-act__bar { background: rgba(255, 194, 89, 0.2); }
+.terrain-act--ultra .terrain-act__bar::after { background: linear-gradient(90deg, #ff8a24, #ffc259, #fff0d2); }
+.terrain-act--ultra.is-holding { --terrain-line: #ffc259; color: #fff; }
+.terrain-act--ultra.is-holding .terrain-act__bar::after { animation: terrain-hold var(--hold-ms, 10s) linear forwards; }
+.terrain-act--pad { position: absolute; inset: 0; height: 100%; --terrain-line: rgba(160, 235, 255, 0.6); color: #d4f6ff; animation: terrain-weapon-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.terrain-act--pad.is-on { --terrain-line: #a8f2ff; --terrain-face: rgba(140, 230, 255, 0.24); color: #fff; }
+@media (prefers-reduced-motion: reduce) { .terrain-act--pad { animation: none; } }
+/* ULTRASURVEY's cluster at the flight point (hud/UltraHud.tsx): the 27 chunks as wireframe cubes in the dash's amber,
+   drawing in over the hold, a pulse ringing out at the burst, each filling as its survey lands. */
+.ultra-hud { position: fixed; left: 50%; top: 50%; width: 150px; height: 150px; translate: -50% -50%; pointer-events: none; z-index: 6; }
+.ultra-hud__svg { width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 0 2.5px rgba(255, 160, 50, 0.6)); }
+.ultra-hud__track { fill: none; stroke: rgba(255, 194, 89, 0.16); stroke-width: 1; }
+.ultra-hud__arc { fill: none; stroke: #ffc259; stroke-width: 1.4; stroke-linecap: round; }
+.ultra-hud__pulse { fill: none; stroke: #fff0d2; stroke-width: 1.6; }
+.ultra-hud__cube polygon { fill: rgba(255, 194, 89, calc(0.05 + 0.5 * var(--hit, 0))); stroke: rgba(255, 194, 89, 0.85); stroke-width: 0.8; stroke-linejoin: miter; }
+.ultra-hud__cube.is-none polygon { fill: none; stroke: rgba(255, 194, 89, 0.22); }
+.ultra-hud__cube.is-before polygon { fill: rgba(255, 194, 89, 0.16); stroke: rgba(255, 194, 89, 0.45); }
+.ultra-hud__cube.is-done polygon { fill: rgba(255, 194, 89, 0.55); stroke: #fff0d2; }
+.ultra-hud__cube.is-hit polygon { stroke: #fff0d2; }
+.ultra-hud__count { position: absolute; left: 50%; top: calc(50% + 62px); translate: -50% 0; padding: 1px 6px; font: 400 12px 'Monaspace Krypton', ui-monospace, monospace; letter-spacing: 0.08em; color: #ffc259; background: rgba(8, 6, 2, 0.55); clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px); text-shadow: 0 0 4px rgba(255, 160, 50, 0.6); }
 /* FIRE: the gatling's two-second spin-up fills its bar in the tracers' yellow. */
 .terrain-act--fire .terrain-act__bar { background: rgba(255, 214, 92, 0.2); }
 .terrain-act--fire .terrain-act__bar::after { background: linear-gradient(90deg, #ffb400, #ffe27a, #fff); }

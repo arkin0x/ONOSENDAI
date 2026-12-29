@@ -1,0 +1,257 @@
+/**
+ * brawlerPadFloor.test.ts - standing on the Brawler's WORK PAD with GRAVITY on (owner, 2026-12-29: "when i turn on
+ * gravity, i fall thorugh the build pad"; again: "i should be able to stand with gravity on the build pad").
+ *
+ * The cause: the pad was one of WALK's walls placed off any aligned corner, and WALK reads a wall only inside its region
+ * (the aligned cube of its height round where it is placed). Where the pad straddled that region's border, the part
+ * outside held nobody. Now it is cut into one wall per aligned 32-cube and given to WALK as its extra solids
+ * (store/walkWalls.ts setExtraWalls), so it holds wherever it is set down. In a real TERRAIN field, the room dug out
+ * under the pad so nothing but the pad can hold you:
+ *
+ * - standing with gravity on, wherever the pad is set down (several offsets from the chunk grid);
+ * - stepping off the edge falls; a pad block one high is climbed, three high stops you; a jump lands back on the pad,
+ *   and a jump onto a block lands on it;
+ * - the pad stowed under you: you fall from where you stand;
+ * - a reload with the pad set down: you stand on it at once.
+ *
+ * Nothing is published: the relay is mocked.
+ *
+ * - finding 3: setting the WORK PAD down, boarding the ship on it and getting out onto it move the walker with the
+ *   walk's own checks (store/useWalk.ts walkerPlaceable: h12, this machine's budget, the planner's walkCrosses). A hop a
+ *   WALK step would not make is refused with one short line, and the walker stays where it is;
+ * - finding 4: a pad holds at most PAD_MAX_BLOCKS; PLACE past it says PAD_FULL;
+ * - note 1: a survey that fills the walker's own cell still lets THE WAY OUT free them (useSeatUtility.ts seatTick).
+ *
+ * Nothing is published: the relay is mocked.
+ */
+import 'fake-indexeddb/auto'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+if (typeof localStorage === 'undefined') {
+  const mem = new Map<string, string>()
+  ;(globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, String(v)) },
+    removeItem: (k: string) => { mem.delete(k) },
+    clear: () => { mem.clear() },
+  }
+}
+
+vi.mock('../../lib/relay', async (orig) => {
+  const mod = await orig<typeof import('../../lib/relay')>()
+  const { offlineRelay } = await import('../../test/offlineRelay')
+  return { ...mod, ...offlineRelay, publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), queryAny: vi.fn(async () => []) }
+})
+vi.mock('../../lib/blueprint/devGrant', async (orig) => ({ ...(await orig<typeof import('../../lib/blueprint/devGrant')>()), previewHost: () => true }))
+
+import { useCyberspace } from '../useCyberspace'
+import { placeWalker, useWalk, walkerPlaceable } from '../useWalk'
+import { headNow, offsetOf, setTerrainSession, terrainSession, useTerrain } from '../useTerrain'
+import { enterShip, exitShip, useShip } from '../useShip'
+import { NO_HOP_PAD, NO_HOP_SHIP, onPadArea, stowWorkPad, toggleWorkPad, useWorkPad } from '../workPadStore'
+import { resetSeatUtilityForTest, seatTick } from '../useSeatUtility'
+import { BRAWLER } from '../../lib/ships/shipDef'
+import { PAD_FULL, PAD_MAX_BLOCKS, layoutCount, layoutWith, padCell, type PadLayout } from '../../lib/ships/workPad'
+import { padWall, padLocal, type PadBox } from '../../lib/ships/workPad'
+import { fallState, tickFall } from '../useWalk'
+import { wallsBuilt } from '../walkWalls'
+import { loadPlace } from '../workPadStore'
+import { escapeState } from '../../lib/ships/ultrasurvey'
+import { chunkKey, chunkOf } from '../../lib/terrain/coords'
+import { withShip } from '../../lib/terrain/terrainDb'
+import type { Position } from '../../lib/space'
+
+let identityNo = 0
+let HEAD = { x: 0x1234567890abcdef12350n, y: 0xfedcba0987654321fed90n, z: 0x0f0f0f0f0f0f0f0f0f0f0n }
+const T = () => useTerrain.getState()
+const walkCrossesOriginal = useCyberspace.getState().walkCrosses
+const here = (): [number, number, number] => offsetOf(terrainSession!, headNow())
+const same = (a: Position, b: Position): boolean => a.x === b.x && a.y === b.y && a.z === b.z
+/**
+ * The walk's open segment gone out, as after the first step (the chain at where you stand): a move back to where it
+ * began would otherwise owe nothing, and is rightly allowed whatever the line between.
+ */
+const settled = (): void => {
+  const at = { ...useCyberspace.getState().cursor }
+  useWalk.setState({ open: null, queue: [] })
+  useCyberspace.setState({ position: at, anchor: at })
+}
+
+/** TERRAIN open round HEAD, a wide room dug round you, WALK on, the Brawler on the bar and chosen. */
+async function ready(): Promise<void> {
+  await T().enter()
+  const key = chunkKey(chunkOf(HEAD.x, HEAD.y, HEAD.z, 0))
+  if (!terrainSession!.world.slotByKey(key)?.surveyed) await T().survey(key)
+  const s = terrainSession!
+  const at = here()
+  for (let x = -12; x <= 12; x++) for (let y = -3; y <= 8; y++) for (let z = -12; z <= 12; z++) s.world.setCs(at[0] + x, at[1] + y, at[2] + z, 0)
+  s.version++
+  useWalk.getState().enter()
+  const inv = withShip({ ...T().inventory, counts: { ...T().inventory.counts, 1: 600 } }, BRAWLER, 'granted')
+  const bar = [...inv.hotbar]
+  bar[0] = BRAWLER.itemId
+  bar[1] = 1
+  useTerrain.setState({ inventory: { ...inv, hotbar: bar, slot: 0 } })
+}
+
+/** Seated in the Brawler. */
+async function seated(): Promise<void> {
+  await ready()
+  expect(useCyberspace.getState().walking).toBe(true)
+  expect(enterShip(BRAWLER)).toBe(true)
+}
+
+beforeEach(async () => {
+  vi.useRealTimers()
+  exitShip()
+  stowWorkPad()
+  if (T().active) await T().exit()
+  setTerrainSession(null)
+  useTerrain.setState({ active: false, loading: false, message: null })
+  identityNo++
+  const A = identityNo.toString(16).padStart(64, 'd')
+  useWalk.setState({ gravity: false })
+  useCyberspace.setState({ identity: { pubkey: A, npub: '' }, position: { ...HEAD }, cursor: { ...HEAD }, anchor: { ...HEAD }, plane: 0, walking: false, spectate: null, exploreIndex: null, transit: null, walkCrosses: walkCrossesOriginal })
+})
+afterEach(() => {
+  useCyberspace.setState({ walkCrosses: walkCrossesOriginal })
+  exitShip()
+  stowWorkPad()
+  resetSeatUtilityForTest()
+  useWalk.getState().exit()
+})
+
+
+const BASE = { ...HEAD }
+const pad = (): PadBox => useWorkPad.getState().pad!
+/** Where you stand in the pad's own axes (u, h, v), or null off it. */
+const onIt = (): [number, number, number] | null => padLocal(pad(), ...here())
+/** The pad's blocks, as your bag keeps them. */
+const putBlocks = (cells: Array<[number, number, number]>): void => {
+  const kind = useWorkPad.getState().placed!.kind
+  let l: PadLayout | null = null
+  for (const [u, h, v] of cells) l = layoutWith(l, u, h, v, 1, 100 + cells.length)
+  useTerrain.setState({ inventory: { ...T().inventory, pads: { ...T().inventory.pads, [kind]: l! } } })
+}
+
+/** The Brawler's pad set down round HEAD shifted by (dx, dy, dz), you on it, its walls built, GRAVITY on. */
+async function onPad(dx = 0, dy = 0, dz = 0): Promise<void> {
+  HEAD = { x: BASE.x + BigInt(dx), y: BASE.y + BigInt(dy), z: BASE.z + BigInt(dz) }
+  useCyberspace.setState({ position: { ...HEAD }, cursor: { ...HEAD }, anchor: { ...HEAD } })
+  await seated()
+  expect(toggleWorkPad()).toBe(true)
+  settled()
+  await wallsBuilt()
+  expect(onIt()).not.toBeNull()
+  useWalk.getState().setGravity(true)
+  await wallsBuilt()
+}
+
+/** The walk's clock, held by the test so a fall can be run out. */
+let clock = 5_000_000
+function fallOut(maxMs = 20_000): void {
+  for (let t = 0; t < maxMs && fallState(); t += 16) { clock += 16; tickFall() }
+}
+
+afterEach(() => { HEAD = { ...BASE }; vi.restoreAllMocks() })
+
+describe('standing on the work pad with GRAVITY on', () => {
+  for (const [dx, dy, dz] of [[0, 0, 0], [16, 0, 0], [5, 20, 0], [0, 0, 13], [27, 9, 19], [31, 31, 31]]) {
+    it(`holds you wherever it is set down (shifted ${dx}, ${dy}, ${dz} from the chunk grid)`, async () => {
+      await onPad(dx, dy, dz)
+      expect(fallState()).toBeNull()
+      // Walked about on it: still on its floor, never falling.
+      const start = onIt()!
+      for (const n of ['left', 'left', 'away', 'right', 'right', 'right', 'toward', 'toward'] as const) {
+        useWalk.getState().press(n)
+        expect(fallState()).toBeNull()
+        expect(onIt()?.[1]).toBe(0)
+      }
+      expect(onIt()).not.toEqual(start)
+    })
+  }
+
+  it('stepping off its edge falls', async () => {
+    await onPad(16, 0, 0)
+    for (let k = 0; k < 20 && onIt(); k++) {
+      useWalk.getState().press('right')
+      if (onIt()) expect(fallState()).toBeNull()
+    }
+    expect(onIt()).toBeNull()
+    expect(fallState()).not.toBeNull()
+  })
+
+  it('its blocks are solid: one high is climbed, three high stops you', async () => {
+    await onPad(5, 20, 0)
+    const [u, , v] = onIt()!
+    putBlocks([[u + 1, 0, v], [u - 1, 0, v], [u - 1, 1, v], [u - 1, 2, v]])
+    await wallsBuilt()
+    expect(fallState()).toBeNull()
+    // Into the wall of three: you stay where you are, on the floor.
+    useWalk.getState().press('left')
+    expect(onIt()).toEqual([u, 0, v])
+    // Onto the one-high block: you stand on it.
+    useWalk.getState().press('right')
+    expect(onIt()).toEqual([u + 1, 1, v])
+    expect(fallState()).toBeNull()
+  })
+
+  it('a jump lands back on the pad, and a jump onto a block lands on it', async () => {
+    vi.spyOn(performance, 'now').mockImplementation(() => clock)
+    await onPad(27, 9, 19)
+    const [u, , v] = onIt()!
+    useWalk.getState().press('up')
+    expect(fallState()).not.toBeNull()
+    fallOut()
+    expect(fallState()).toBeNull()
+    expect(onIt()).toEqual([u, 0, v])
+    // A block two high beside you (too high to step onto): jumped onto.
+    putBlocks([[u + 1, 0, v], [u + 1, 1, v]])
+    await wallsBuilt()
+    useWalk.getState().press('up')
+    for (let t = 0; t < 2000 && fallState() && !(onIt()![1] >= 2); t += 16) { clock += 16; tickFall() }
+    useWalk.getState().press('right')
+    fallOut()
+    expect(fallState()).toBeNull()
+    expect(onIt()).toEqual([u + 1, 2, v])
+  })
+
+  it('stowed while you stand on it: you fall from where you stand', async () => {
+    await onPad(0, 0, 13)
+    const at = here()
+    expect(fallState()).toBeNull()
+    stowWorkPad()
+    expect(fallState()).not.toBeNull()
+    expect(fallState()!.start).toEqual(useCyberspace.getState().cursor)
+    expect(here()).toEqual(at)
+  })
+
+  it('a reload with it set down: you stand on it at once', async () => {
+    await onPad(16, 0, 0)
+    const at = { ...useCyberspace.getState().cursor }
+    const me = useCyberspace.getState().identity.pubkey
+    // The page goes: WALK and TERRAIN with it, and everything this module worked out.
+    useWalk.getState().exit()
+    await T().exit()
+    setTerrainSession(null)
+    padWall.items = []; padWall.field = null; padWall.block = null; padWall.floor = null
+    useWorkPad.setState({ placed: null, pad: null })
+    // And comes back: the pad as kept on this device, TERRAIN, the same room, WALK with GRAVITY on.
+    useWorkPad.setState({ placed: loadPlace(me) })
+    expect(useWorkPad.getState().placed).not.toBeNull()
+    await T().enter()
+    const s = terrainSession!
+    const c = offsetOf(s, HEAD)
+    for (let x = -12; x <= 12; x++) for (let y = -3; y <= 8; y++) for (let z = -12; z <= 12; z++) s.world.setCs(c[0] + x, c[1] + y, c[2] + z, 0)
+    s.version++
+    useWalk.setState({ gravity: true })
+    useWalk.getState().enter()
+    await wallsBuilt()
+    expect(same(useCyberspace.getState().cursor, at)).toBe(true)
+    expect(onIt()).not.toBeNull()
+    expect(fallState()).toBeNull()
+    useWalk.getState().press('left')
+    expect(fallState()).toBeNull()
+    expect(onIt()?.[1]).toBe(0)
+  })
+})

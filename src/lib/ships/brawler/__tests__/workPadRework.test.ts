@@ -14,7 +14,7 @@ import { shipDrive, resetShipDrive } from '../../drive'
 const down = { axis: 'y' as const, dir: -1 as const }
 const none = (): boolean => false
 
-afterEach(() => { resetShipDrive(); padWall.item = null; padWall.field = null; padWall.block = null; padWall.floor = null })
+afterEach(() => { resetShipDrive(); padWall.items = []; padWall.field = null; padWall.block = null; padWall.floor = null })
 
 describe('the WORK PAD sets down anywhere there is room', () => {
   const p = padBox([0, 10, 0], down, 16)

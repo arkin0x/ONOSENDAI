@@ -26,7 +26,7 @@
 
 import { create } from 'zustand'
 import type { Position, AxisDirection } from '../lib/space'
-import { padBox, padHooks, padLocal, padReader, padRoom, padSpot, padWall, padWallItem, shipRoom, levelAxis, type PadBox, type PadLayout } from '../lib/ships/workPad'
+import { padBox, padHooks, padLocal, padReader, padRoom, padSpot, padWall, padWallItems, shipRoom, levelAxis, type PadBox, type PadLayout } from '../lib/ships/workPad'
 import { padSound } from '../lib/ships/sound/utilitySounds'
 import { shipDrive } from '../lib/ships/drive'
 import { shipKind, type ShipKind } from '../lib/ships/shipDef'
@@ -38,6 +38,7 @@ import { headNow, offsetOf, terrainSession, useTerrain, type TerrainSession } fr
 import { allStop, exitShip, seatHooks, useShip } from './useShip'
 import { placeWalker, walkDown, walkerPlaceable } from './useWalk'
 import { useCyberspace } from './useCyberspace'
+import { extraWallsChanged, setExtraWalls } from './walkWalls'
 
 /** Where a ship's pad was set down: the ship's kind and its gibson (absolute), the plane, its down, the ship's level heading (cyberspace x, y, z), and its side. */
 export interface PadPlace { kind: string; at: { x: bigint; y: bigint; z: bigint }; plane: number; down: AxisDirection; fwd: [number, number, number]; side: number }
@@ -119,24 +120,31 @@ export const padLayoutOf = (kind: string): PadLayout | null => useTerrain.getSta
 
 let shownFor: { s: TerrainSession | null; layout: PadLayout | null; placed: PadPlace | null } = { s: null, layout: null, placed: null }
 
-/** WALK's wall, the blocks' lookup and the store's box, worked out again for the field on screen (lib/ships/workPad.ts padWall). */
-export function refreshPad(): void {
+/**
+ * WALK's walls, the blocks' lookup and the store's box, worked out again for the field on screen (lib/ships/workPad.ts
+ * padWall). WALK hears that its extra solids changed (a walker on a pad just stowed falls from there), unless `quiet`:
+ * asked from inside WALK's own question for its walls, which reads the new ones already.
+ */
+export function refreshPad(quiet = false): void {
   const s = terrainSession
   const p = useWorkPad.getState().placed
   const box = padIn(s, p)
   const layout = p ? padLayoutOf(p.kind) : null
   shownFor = { s, layout, placed: p }
   if (!s || !p || !box) {
-    padWall.item = null; padWall.field = null; padWall.block = null; padWall.floor = null
+    const had = padWall.items.length > 0
+    padWall.items = []; padWall.field = null; padWall.block = null; padWall.floor = null
     if (useWorkPad.getState().pad) useWorkPad.setState({ pad: null })
+    if (had && !quiet) extraWallsChanged()
     return
   }
-  padWall.item = padWallItem(box, s.world.origin, s.plane, layout)
+  padWall.items = padWallItems(box, s.world.origin, s.plane, layout)
   padWall.field = s
   padWall.block = padReader(box, layout)
   padWall.floor = box
   const was = useWorkPad.getState().pad
   if (!was || was.lo.some((v, i) => v !== box.lo[i]) || was.hi.some((v, i) => v !== box.hi[i]) || was.down.axis !== box.down.axis || was.down.dir !== box.down.dir) useWorkPad.setState({ pad: box })
+  if (!quiet) extraWallsChanged()
 }
 
 /** Whether what the pad was worked out for has changed: another field, its blocks, another pad. */
@@ -144,6 +152,17 @@ const padStale = (): boolean => {
   const p = useWorkPad.getState().placed
   return shownFor.s !== terrainSession || shownFor.placed !== p || (!!p && shownFor.layout !== padLayoutOf(p.kind))
 }
+
+const NO_WALLS: readonly never[] = []
+/**
+ * The pad and its blocks as WALK's extra solids (store/walkWalls.ts setExtraWalls): solid to stand on, land on and
+ * walk into, as the field's blocks are, in the field on screen. Worked out again first when it is stale (another field
+ * come up, the bag's layout changed), so a walker asking right after a reload or a new field never misses it.
+ */
+setExtraWalls('workpad', (plane) => {
+  if (padStale()) refreshPad(true)
+  return padWall.field === terrainSession && padWall.items[0]?.plane === plane ? padWall.items : NO_WALLS
+})
 
 // The cells of the pad's area, for PLACE, MINE and SMASH (store/useTerrain.ts).
 padHooks.area = (s, x, y, z) => {
@@ -307,7 +326,7 @@ useCyberspace.subscribe((s, prev) => {
   else if (s.plane !== prev.plane) watchPad()
 })
 // Another field coming up has no store change of its own here: looked at now and then while a pad is set down.
-if (typeof setInterval === 'function') setInterval(() => { if (useWorkPad.getState().placed || padWall.item) watchPad() }, 500)
+if (typeof setInterval === 'function') setInterval(() => { if (useWorkPad.getState().placed || padWall.items.length) watchPad() }, 500)
 {
   const first = loadPlace(me())
   if (first) useWorkPad.setState({ placed: first })
@@ -317,7 +336,7 @@ if (typeof setInterval === 'function') setInterval(() => { if (useWorkPad.getSta
 export function resetWorkPadForTest(who?: string): void {
   if (who) save(who, null)
   useWorkPad.setState({ placed: null, pad: null, since: 0 })
-  padWall.item = null; padWall.field = null; padWall.block = null; padWall.floor = null
+  padWall.items = []; padWall.field = null; padWall.block = null; padWall.floor = null
   shownFor = { s: null, layout: null, placed: null }
   shipDrive.frozen = false
 }

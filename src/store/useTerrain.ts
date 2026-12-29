@@ -1642,7 +1642,7 @@ const padStamp = (l: PadLayout | undefined): number => Math.max(Date.now(), (l?.
 
 /** The cells of `cells` that hold a block of a ship's WORK PAD (store/workPadStore.ts). */
 function padCells(s: TerrainSession, cells: ReadonlyArray<readonly [number, number, number]>): Array<readonly [number, number, number]> {
-  if (!padWall.item) return []
+  if (!padWall.items.length) return []
   const inv = useTerrain.getState().inventory
   return cells.filter((c) => { const p = padAreaAt(s, c[0], c[1], c[2]); return !!p && layoutAt(inv.pads?.[p.kind], p.u, p.h, p.v) > 0 })
 }
@@ -3189,7 +3189,7 @@ function wallsStale(world: TerrainWorld): boolean {
   return i !== keys.length
 }
 /** The blocks' walls with STAY IN THIS CHUNK's wall after them (terrain/stayLock.ts), kept while neither changed. */
-let stayMemo: { items: ReturnType<typeof terrainWallItems>; stay: ReturnType<typeof stayWallFor>; pad: WallItem | null; out: ReturnType<typeof terrainWallItems> } | null = null
+let stayMemo: { items: ReturnType<typeof terrainWallItems>; stay: ReturnType<typeof stayWallFor>; out: ReturnType<typeof terrainWallItems> } | null = null
 const NO_WALLS: ReturnType<typeof terrainWallItems> = []
 
 /**
@@ -3223,16 +3223,10 @@ function publishWalls(): void {
     }
     const stay = useTerrain.getState().active ? stayWallFor(s.owner, plane) : null
     // THE WAY OUT (lib/ships/ultrasurvey.ts): a ship sealed in where its gatling cannot dig flies through the blocks.
+    // (A ship's WORK PAD is WALK's extra solids, given by store/workPadStore.ts: walkWalls setExtraWalls.)
     const blocks = escapeState.on ? NO_WALLS : wallMemo.items
-    // A ship's WORK PAD set down here (lib/ships/workPad.ts): solid to WALK, this device's alone.
-    const pad = padWall.field === s && padWall.item?.plane === plane ? padWall.item : null
-    if (!stay && !pad) return blocks
-    if (stayMemo?.items !== blocks || stayMemo.stay !== stay || stayMemo.pad !== pad) {
-      const out = [...blocks]
-      if (stay) out.push(stay)
-      if (pad) out.push(pad)
-      stayMemo = { items: blocks, stay, pad, out }
-    }
+    if (!stay) return blocks
+    if (stayMemo?.items !== blocks || stayMemo.stay !== stay) stayMemo = { items: blocks, stay, out: [...blocks, stay] }
     return stayMemo.out
   })
 }

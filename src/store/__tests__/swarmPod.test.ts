@@ -89,6 +89,7 @@ import { scanSwarmLeftovers, setSwarmGrantForTest, swarmHeld } from '../../lib/s
 import { cardFor } from '../../terrain/surveyCardState'
 import { solid } from '../../lib/terrain/blocks'
 import type { Position } from '../../lib/space'
+import { AMMO_CAN_ROUNDS } from '../../lib/ships/ammoCan'
 
 let run = 0
 let A = ''
@@ -1499,9 +1500,19 @@ describe('the Brawler\'s seat (owner, 2026-12-28: "with working guns and missile
     expect(T().inventory.missiles).toBe(9)
   })
 
+  /**
+   * Seated in the Brawler with `rounds` rounds (under AMMO_CAN_ROUNDS), aimed down at the ground. The rounds come through
+   * the bag's own path, an Ammo Can opened and the rest spent, so the synced record holds them too: its totals are what
+   * you hold after every spend (lib/inventoryRecord.ts heldAfter), and rounds only set in the store would read as none.
+   */
   async function gunAt(rounds: number): Promise<[number, number, number]> {
     await openWithPod(0)
-    seatBrawler(rounds)
+    seatBrawler(0)
+    if (rounds > 0) {
+      T().gainAmmoCans(1)
+      T().spendRounds(AMMO_CAN_ROUNDS - rounds)
+    }
+    expect(T().inventory.rounds ?? 0).toBe(rounds)
     return aimDownAt(12, 12)
   }
   const needFor = (c: readonly number[]): number => {
@@ -1510,18 +1521,18 @@ describe('the Brawler\'s seat (owner, 2026-12-28: "with working guns and missile
   }
 
   it('FIRE held: nothing leaves in the spin-up; then blocks round the aim take their rounds and come loose whole, drops, never mined', async () => {
-    const c = await gunAt(500)
+    const c = await gunAt(400)
     const need = needFor(c)
     const id = terrainSession!.world.blockCs(c[0], c[1], c[2])
     const drops = useQuarry.getState().drops.length
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'performance'] })
     holdFire()
     vi.advanceTimersByTime(GUN_SPINUP_MS - 100)
-    expect(T().inventory.rounds).toBe(500)
+    expect(T().inventory.rounds).toBe(400)
     // Up to speed, the first round leaves (a common block takes only some 3 since round 3): it is still there.
     expect(need).toBeGreaterThanOrEqual(2)
-    for (let i = 0; i < 60 && T().inventory.rounds === 500; i++) vi.advanceTimersByTime(10)
-    expect(T().inventory.rounds).toBeLessThan(500)
+    for (let i = 0; i < 60 && T().inventory.rounds === 400; i++) vi.advanceTimersByTime(10)
+    expect(T().inventory.rounds).toBeLessThan(400)
     expect(terrainSession!.world.blockCs(c[0], c[1], c[2])).toBe(id)
     vi.advanceTimersByTime(1500)
     releaseFire()
@@ -1539,7 +1550,7 @@ describe('the Brawler\'s seat (owner, 2026-12-28: "with working guns and missile
   })
 
   it('someone else\'s block resists: rounds leave, it never comes loose', async () => {
-    const c = await gunAt(500)
+    const c = await gunAt(400)
     const id = terrainSession!.world.blockCs(c[0], c[1], c[2])
     homes.others = () => true
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'performance'] })
@@ -1548,7 +1559,7 @@ describe('the Brawler\'s seat (owner, 2026-12-28: "with working guns and missile
     releaseFire()
     vi.advanceTimersByTime(3000)
     vi.useRealTimers()
-    expect(T().inventory.rounds).toBeLessThan(500)
+    expect(T().inventory.rounds).toBeLessThan(400)
     expect(terrainSession!.world.blockCs(c[0], c[1], c[2])).toBe(id)
   })
 

@@ -21,6 +21,7 @@ import { materialsOn } from '../../materials/released'
 import { BRAWLER_RELEASED, SAILFIN_RELEASED, SKIFF_RELEASED, setShipReleasedForTest, shipOpen, shipReleased } from '../released'
 import { BLUEPRINT_SHIPS, BRAWLER, SAILFIN, SHIP_KINDS, SKIFF, shipByCard } from '../shipDef'
 import { setShipGrantForTest } from '../shipGrant'
+import { AMMO_CAN_CARD_ID } from '../ammoCan'
 
 const SKIFF_LOOKUP = '06b068d717d87fb5185396abe77ea387c12c74641f1af7eb3aad045cd9f23293'
 const deps = (): SmashDeps => ({
@@ -110,10 +111,13 @@ describe('a ship whose recipe the code holds', () => {
     expect(shipGifts()).toEqual([])
     expect(shipBuilds()).toBe(0)
     const closed = gameGifts().length
+    // The Ammo Can's is given only once a ship with a gatling is out (lib/blueprint/gameBlueprint.ts ammoGifts).
+    expect(gameGifts().map((g) => g.cardId)).not.toContain(AMMO_CAN_CARD_ID)
     for (const k of BLUEPRINT_SHIPS) setShipReleasedForTest(k.id)
     expect(shipGifts()).toEqual(SHIP_GIFTS.map((g) => g.cardId))
     expect(shipBuilds()).toBe(BLUEPRINT_SHIPS.length)
-    expect(gameGifts().length).toBe(closed + BLUEPRINT_SHIPS.length)
+    expect(gameGifts().map((g) => g.cardId)).toContain(AMMO_CAN_CARD_ID)
+    expect(gameGifts().length).toBe(closed + BLUEPRINT_SHIPS.length + 1)
     shutAll()
     setShipGrantForTest(true)
     expect(shipGifts()).toEqual(SHIP_GIFTS.map((g) => g.cardId))

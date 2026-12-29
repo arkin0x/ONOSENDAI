@@ -67,8 +67,8 @@ const captions = (m: M): string[] => m.all().filter((h) => h.type === 'figcaptio
 const row = (card: BlueprintCard): Promise<M> => mount(createElement(BlueprintRow, { card, views: cardViews(card)! } as Parameters<typeof BlueprintRow>[0]))
 const sheet = (card: BlueprintCard): Promise<M> => mount(createElement(BlueprintExamine, { card, views: cardViews(card)!, onClose: () => {} }))
 
-/** Known prizes with no slot of their own: missiles sit on the Swarm Pod's, a Salvage in the bag. Each shows the picture it has. */
-const SLOTLESS = new Set(['game:missile', 'game:missile-battery', 'game:salvage-1', 'game:salvage-2', 'game:salvage-3'])
+/** Known prizes with no slot of their own: missiles sit on the Swarm Pod's, a Salvage and the Ammo Cans in the bag. Each shows the picture it has. */
+const SLOTLESS = new Set(['game:missile', 'game:missile-battery', 'game:salvage-1', 'game:salvage-2', 'game:salvage-3', 'game:ammo-can'])
 
 describe('the hotbar icon on a blueprint', () => {
   it('every game blueprint carries what it makes, in the list and on the sheet; one with no hotbar slot is on the sheet IN THE WORLD alone', async () => {

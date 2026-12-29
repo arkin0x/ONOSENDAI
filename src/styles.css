@@ -24692,6 +24692,17 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 }
 .ship-throttle__stow > span:nth-child(2) { font-size: 9px; letter-spacing: 0.14em; }
 .ship-throttle__stow .terrain-key { margin-top: 4px; }
+/* W or S pressed while the pad holds the ship (store/useShip.ts useThrustBlocked): one short pulse of the plate, its
+   outline and fill lit in the lever's colour and back, replayed on each press, so the player sees why nothing moved. */
+.ship-throttle.is-stow.is-pulse { animation: stow-pulse 560ms ease-out 1; }
+.ship-throttle.is-stow.is-pulse .ship-throttle__plate { animation: stow-pulse-plate 560ms ease-out 1; }
+@keyframes stow-pulse {
+  0%, 100% { filter: none; }
+  25% { filter: drop-shadow(0 0 10px rgba(var(--stick-rgb), 0.85)) brightness(1.3); }
+}
+@keyframes stow-pulse-plate {
+  25% { fill: rgba(var(--stick-rgb), 0.3); stroke: rgb(var(--stick-rgb)); stroke-width: 2.5; }
+}
 .ship-throttle__word {
   position: absolute;
   left: 0;
@@ -24822,6 +24833,14 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .terrain-shipkeys--stow { position: relative; cursor: pointer; }
 .terrain-shipkeys__ghost { display: contents; visibility: hidden; }
 .terrain-shipkeys__stow { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 6px; color: #fff; white-space: nowrap; }
+/* Its pulse, on W or S while the pad holds the ship: a wash of its own mint over the fill and back, under the words
+   (the chip is clipped to its chamfer, so a glow outside it would not show). */
+.terrain-shipkeys--stow::after { content: ''; position: absolute; inset: 0; z-index: 0; background: rgba(124, 255, 196, 0); pointer-events: none; }
+.terrain-shipkeys--stow .terrain-shipkeys__stow { z-index: 1; }
+.terrain-shipkeys--stow.is-pulse::after { animation: stow-pulse-chip 560ms ease-out 1; }
+.terrain-shipkeys--stow.is-pulse .terrain-shipkeys__stow { animation: stow-pulse-words 560ms ease-out 1; }
+@keyframes stow-pulse-chip { 25% { background: rgba(124, 255, 196, 0.34); } }
+@keyframes stow-pulse-words { 25% { text-shadow: 0 0 6px rgba(124, 255, 196, 0.9); } }
 
 /* ---- MELODY LOCKS (hud/melody/): the pads, the marks and the music bar. ----
    Every pad is cut and lined by the house chamfer; its note's light is a layer

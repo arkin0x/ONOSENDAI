@@ -10,7 +10,7 @@
  * | the lever | a chamfered plate with a notch a step (stationary at the foot, the kind's steps above it) and the afterburner's cell at the top; the handle stands on the step you are on |
  * | a thumb (lib/ships/throttleDrag.ts) | lands anywhere on the lever and drags: a notch up or down a step, past the top for the afterburner while held, sideways for the side thrusters. One thumb flies it; the other looks, and has JUMP and DOWN for the vertical thrusters, as in WALK |
  * | a mouse or keys | TERRAIN draws no walk pad there: the throttle is the chip beside the hotbar, with its keys printed (terrain/TerrainView.tsx ShipKeysChip; hooks/useKeyboard.ts walkKeyDown) |
- * | the ship's WORK PAD set down (store/workPadStore.ts) | the same plate, its shape, size and outline, holds STOW WORKPAD (E) in place of the lever: a tap stows the pad and the lever is back. Nothing flies until then |
+ * | the ship's WORK PAD set down (store/workPadStore.ts) | the same plate, its shape, size and outline, holds STOW WORKPAD (E) in place of the lever: a tap stows the pad and the lever is back. Nothing flies until then. Shown with a mouse and keys too (owner, 2026-12-29: with the keys alone he could not see why the throttle did nothing), and W or S pressed meanwhile gives it a short pulse (store/useShip.ts useThrustBlocked) |
  *
  * It stands on the walk pad's box, the same width, rising above it; nothing
  * else moves when you sit down or get out. It never folds with a tap on the
@@ -20,7 +20,7 @@
 
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { AnalogDrag, BAND_DETENTS, DETENT_PX, ThrottleDrag, type AnalogAsk, type ThrottleAsk } from '../lib/ships/throttleDrag'
-import { allStop, holdBurn, holdReverse, letBandGo, pushSide, setEase, setThrottle, shipThumb, useShip } from '../store/useShip'
+import { allStop, holdBurn, holdReverse, letBandGo, pushSide, setEase, setThrottle, shipThumb, useShip, useThrustBlocked } from '../store/useShip'
 import { noCallout } from '../hooks/useRepeatable'
 import { useCover } from '../hooks/useCover'
 import { stowWorkPad, useWorkPad } from '../store/workPadStore'
@@ -86,6 +86,18 @@ function roomUnderChips(el: HTMLElement): number {
 const cls = (analog: { tone: string } | null, terrain: boolean, burn: boolean, reverse: boolean, empty: boolean): string =>
   `ship-throttle${terrain ? ' is-terrain' : ''}${burn ? ' is-burn' : ''}${reverse ? ' is-reverse' : ''}${empty ? ' is-empty' : ''}${analog ? ` is-analog is-${analog.tone}` : ''}`
 
+/**
+ * STOW WORKPAD's pulse (here and terrain/TerrainView.tsx ShipKeysChip): W or S pressed while the pad holds the ship
+ * (store/useShip.ts useThrustBlocked). `key` changes with each press, so a control keyed by it plays its pulse again
+ * every time; `on` once a press has come since the pad was set down, never for one from before.
+ */
+export function useStowPulse(padOut: boolean): { key: number; on: boolean } {
+  const n = useThrustBlocked((b) => b.n)
+  const [from, setFrom] = useState(n)
+  useEffect(() => { if (!padOut) setFrom(n) }, [padOut, n])
+  return { key: n, on: padOut && n !== from }
+}
+
 export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: boolean }): JSX.Element | null {
   const kind = useShip((s) => s.seated)
   const step = useShip((s) => s.step)
@@ -96,11 +108,13 @@ export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: bo
   const empty = useShip((s) => s.empty)
   // Its WORK PAD set down: the plate is STOW WORKPAD (store/workPadStore.ts).
   const padOut = useWorkPad((s) => !!kind && s.placed?.kind === kind.id)
+  const pulse = useStowPulse(padOut)
   const [side, setSide] = useState(0)
   // A phone on its side: the chips at the top left come and go, so the room under them is looked at now and then.
   const box = useRef<HTMLDivElement | null>(null)
   const [room, setRoom] = useState(Infinity)
-  const on = !!kind && finger
+  // What stands in the lever's place while the pad is out shows for every input; the lever itself only under a finger.
+  const on = !!kind && (finger || padOut)
   const cover = useCover('left', on)
   const hold = useCallback((el: HTMLDivElement | null) => { box.current = el; cover(el) }, [cover])
   useEffect(() => {
@@ -147,8 +161,8 @@ export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: bo
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // With a mouse the throttle is the chip beside the hotbar (terrain/TerrainView.tsx ShipKeysChip).
-  if (!kind || !finger) return null
+  // With a mouse the throttle is the chip beside the hotbar (terrain/TerrainView.tsx ShipKeysChip); STOW WORKPAD shows here for both.
+  if (!kind || (!finger && !padOut)) return null
   const n = kind.steps.length
   // An analog band (shipDef.ts ShipKind analog): the foot of the lever eases, in the kind's own colour, and the steps over it hold.
   const analog = kind.analog ?? null
@@ -165,7 +179,7 @@ export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: bo
     const plate = `26,2 ${W - 26},2 ${W - 14},14 ${W - 14},${H - 14} ${W - 26},${H - 2} 26,${H - 2} 14,${H - 14} 14,14`
     return (
       <div
-        ref={hold} className={`${cls(analog, terrain, false, false, false)} is-stow`} style={{ height: H }}
+        key={pulse.key} ref={hold} className={`${cls(analog, terrain, false, false, false)} is-stow${pulse.on ? ' is-pulse' : ''}`} style={{ height: H }}
         role="button" aria-label="Stow work pad (E)" tabIndex={0} {...noCallout}
         onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); stowWorkPad() }}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); stowWorkPad() } }}

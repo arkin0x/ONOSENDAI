@@ -188,6 +188,14 @@ export const seatHooks = {
 /** Whether the ship you sit in may not move: its WORK PAD is set down (lib/ships/drive.ts frozen). Nothing asks the throttle then, so nothing flies on once it is stowed. */
 const frozen = (): boolean => shipDrive.seated && shipDrive.frozen
 
+/**
+ * Thrust asked (W or S) while the ship may not move: counted, so whatever stands in the throttle's place then (STOW
+ * WORKPAD, hud/ShipThrottle.tsx and terrain/TerrainView.tsx ShipKeysChip) gives a short pulse and the player sees why
+ * (owner, 2026-12-29: throttle "no longer works with the keyboard" with the pad set down).
+ */
+export const useThrustBlocked = create<{ n: number }>(() => ({ n: 0 }))
+const thrustBlocked = (): void => { useThrustBlocked.setState((b) => ({ n: b.n + 1 })) }
+
 /** Whether a ship can be sat in now: TERRAIN open, walking, at your own head. */
 export function canSit(): boolean {
   const cs = useCyberspace.getState()
@@ -300,7 +308,7 @@ export function setEase(ease: number): void {
  * band that keeps easing up while held and locks the first step after its lockMs (lib/ships/analogThrottle.ts).
  */
 export function throttleUp(now: number = performance.now()): void {
-  if (frozen()) return
+  if (frozen()) { thrustBlocked(); return }
   const s = useShip.getState()
   const a = s.seated?.analog
   // Let go a moment ago from a hold: a repeat sent as a let go and a press, the same hold going on.
@@ -326,7 +334,7 @@ export function throttleUp(now: number = performance.now()): void {
  * band: the lever drops from the band's top and springs back to 0.
  */
 export function throttleDown(now: number = performance.now()): void {
-  if (frozen()) return
+  if (frozen()) { thrustBlocked(); return }
   const s = useShip.getState()
   if (!s.seated?.analog || s.step !== 1 || s.burn || s.reverse) { stepThrottle(-1); return }
   setThrottle(0)
@@ -414,7 +422,8 @@ export function holdBurn(on: boolean, now: number = performance.now()): void {
 /** Back thrust held or let go. */
 export function holdReverse(on: boolean, now: number = performance.now()): void {
   const s = useShip.getState()
-  if (!s.seated || s.reverse === on || (on && frozen())) return
+  if (s.seated && on && frozen()) { thrustBlocked(); return }
+  if (!s.seated || s.reverse === on) return
   useShip.setState({ reverse: on, burn: on ? false : s.burn })
   apply()
   if (!on) bandAfterHold(now)

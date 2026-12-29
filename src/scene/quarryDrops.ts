@@ -34,7 +34,7 @@ import { makeTile } from '../lib/terrain/tiles'
 import { DROP_FADE_MS, DROP_SIZE, HOME_ACCEL, dropPlace, HOME_MAX_SPEED, HOME_REDUCED_MS, type Drop } from '../lib/terrain/quarry'
 import type { Flight } from '../store/quarryHoming'
 import { NO_BLOOM_BLEND } from './shardFaces'
-import { SHIP_GLOWS, shipGlowUniforms } from '../lib/ships/shipGlow'
+import { SHIP_GLOW_MOST, SHIP_GLOWS, shipGlowUniforms } from '../lib/ships/shipGlow'
 
 /** The faintest a drop is drawn, as the blocks' floor and a loose block's copy (scene/LooseFx.tsx SHINE_FLOOR), and the brightest its cell's light makes it. */
 export const DROP_SHINE = { floor: 0.05, most: 1.2 } as const
@@ -121,14 +121,16 @@ const DROP_VERTEX = /* glsl */ `
     // And a ship's lights, as they light the blocks (terrainMaterial.ts).
     if (shipGlowN > 0) {
       vec3 wn = normalize(mat3(modelMatrix) * n);
+      vec3 sg = vec3(0.0);
       for (int i = 0; i < ${SHIP_GLOWS}; i++) {
         if (i >= shipGlowN) break;
         vec3 d = shipGlowPos[i].xyz - wp.xyz;
         float r = max(shipGlowPos[i].w, 1e-4);
         float q = clamp(1.0 - dot(d, d) / (r * r), 0.0, 1.0);
         float facing = clamp(dot(wn, d) * inversesqrt(max(dot(d, d), 1e-8)) * 0.8 + 0.2, 0.0, 1.0);
-        lit += shipGlowCol[i].rgb * (q * q * facing);
+        sg += shipGlowCol[i].rgb * (q * q * facing);
       }
+      lit += sg * (${SHIP_GLOW_MOST.toFixed(3)} / max(${SHIP_GLOW_MOST.toFixed(3)}, max(sg.r, max(sg.g, sg.b))));
     }
     vLight = lit;
   }

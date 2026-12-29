@@ -46,15 +46,15 @@ const fromEye = (x: number, y: number, z: number): readonly [number, number, num
  * ahead. above: yellow lights. below: green lights under hull should cast a green glow ... behind: purple glow from the
  * boosters". Each just off the hull by the lights it stands for: the shoulder stones' red (x 3.56), the gather mouth's
  * green under the chest, the deck's yellow over it, the exhausts' violet behind. Reaches in gibsons; the ship is about
- * five across.
+ * five across, so a wall a few blocks off takes its colour.
  */
 export const BRAWLER_GLOWS: ReadonlyArray<GlowLight> = [
-  { at: fromEye(-4.0, 0.42, 0.2), color: [1.0, 0.1, 0.05], strength: 1.15, radius: 7 },
-  { at: fromEye(4.0, 0.42, 0.2), color: [1.0, 0.1, 0.05], strength: 1.15, radius: 7 },
-  { at: fromEye(0, 0.1, -4.6), color: [0.62, 0.3, 1.0], strength: 1.1, radius: 9 },
-  { at: fromEye(0, 2.7, 0.9), color: [1.0, 0.76, 0.25], strength: 0.9, radius: 7 },
-  { at: fromEye(0, -1.9, -0.9), color: [0.2, 1.0, 0.5], strength: 1.0, radius: 7 },
-  { at: fromEye(0, 0.4, 4.0), color: [0.62, 0.3, 1.0], strength: 1.0, radius: 7 },
+  { at: fromEye(-4.0, 0.42, 0.2), color: [1.0, 0.1, 0.05], strength: 0.75, radius: 8 },
+  { at: fromEye(4.0, 0.42, 0.2), color: [1.0, 0.1, 0.05], strength: 0.75, radius: 8 },
+  { at: fromEye(0, 0.1, -4.6), color: [0.62, 0.3, 1.0], strength: 0.7, radius: 9 },
+  { at: fromEye(0, 2.7, 0.9), color: [1.0, 0.76, 0.25], strength: 0.5, radius: 7 },
+  { at: fromEye(0, -1.9, -0.9), color: [0.2, 1.0, 0.5], strength: 0.65, radius: 7 },
+  { at: fromEye(0, 0.4, 4.0), color: [0.62, 0.3, 1.0], strength: 0.55, radius: 7 },
 ]
 
 /** What each light answers (lights.ts). The same numbers the packed model carries. */

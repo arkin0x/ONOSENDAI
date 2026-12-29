@@ -46,7 +46,7 @@ import { keyLabel, pressSeatKey, releaseSeatKey, releaseSeatKeys, resetSeatKeysF
 import { drawDashNumbers } from '../hud'
 import { Matrix4, Quaternion, Vector3 } from 'three'
 import { shipOutside } from '../../outside'
-import { SHIP_GLOWS, clearShipGlow, resetShipGlowForTest, shipGlowUniforms, writeShipGlow } from '../../shipGlow'
+import { SHIP_GLOW_MOST, SHIP_GLOWS, clearShipGlow, resetShipGlowForTest, shipGlowUniforms, writeShipGlow } from '../../shipGlow'
 import { SKIFF } from '../../shipDef'
 import { BRAWLER_SCALE } from '../model'
 import { makeTerrainMaterial } from '../../../../terrain/terrainMaterial'
@@ -390,6 +390,7 @@ describe('the Brawler\'s lights glow onto the blocks round it', () => {
       chunk.dispose()
       expect(own.material.fragmentShader).toContain(`uniform vec4 shipGlowPos[${SHIP_GLOWS}]`)
       expect(own.material.fragmentShader).toContain('if (shipGlowN > 0)')
+      expect(own.material.fragmentShader).toContain(`sg *= ${SHIP_GLOW_MOST.toFixed(3)} / max(`)
     } finally { own.dispose() }
     const cut = { uCutEye: { value: new Vector3() }, uCutTarget: { value: new Vector3() }, uCutParams: { value: new Vector3() }, uCutRadius: { value: 0 }, uCutSoft: { value: 0 }, uCutKeep: { value: 0 }, uCutLine: { value: 0 } }
     const tv = makeTerrainMaterial({ cutaway: cut })
@@ -466,6 +467,8 @@ describe('the floating drops are lit as the blocks round them, and smaller', () 
       expect(k.material.uniforms.shipGlowN).toBe(shipGlowUniforms.shipGlowN)
       expect(k.material.uniforms.uLamp).toBe(f.lamp)
       expect(k.material.vertexShader).toContain('if (shipGlowN > 0)')
+      // Together never past SHIP_GLOW_MOST of its colour, as on the blocks: no white wash in a tunnel.
+      expect(k.material.vertexShader).toContain(`${SHIP_GLOW_MOST.toFixed(3)} / max(`)
       expect(k.material.fragmentShader).toContain('vLight')
     }
     f.dispose()

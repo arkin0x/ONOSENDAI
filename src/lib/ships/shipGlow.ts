@@ -18,6 +18,12 @@ import { Vector3, Vector4, type Matrix4 } from 'three'
 export const SHIP_GLOWS = 6
 
 /**
+ * The most the glows together add to a block (or a drop), as a share of its own colour, on its brightest channel; the
+ * hue is kept. Up close, in a tunnel, every light reaches the wall at once: without this they sum to a white wash.
+ */
+export const SHIP_GLOW_MOST = 0.7
+
+/**
  * One light glowing onto the blocks: `at` its place from the pilot's eye in the ship's own axes at scale 1 (the nose
  * toward -Z, up +Y, right +X, as outside.ts builds it); `color` linear 0 to 1; `strength` how bright at its heart;
  * `radius` how far it reaches, gibsons (nothing past it).

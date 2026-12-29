@@ -116,7 +116,7 @@ import { BASE_RING, edgeFarOf, edgeNearOf, fieldEdge } from './fieldRing'
 import { withEveryFace } from '../scene/chunkFaces'
 import { fieldCraft, type CraftPair } from './craftMaterial'
 import { STEPS, writeMossSteps } from '../lib/materials/mossSteps'
-import { SHIP_GLOWS, shipGlowUniforms } from '../lib/ships/shipGlow'
+import { SHIP_GLOW_MOST, SHIP_GLOWS, shipGlowUniforms } from '../lib/ships/shipGlow'
 
 /** Where the fog starts and is whole, in blocks from the eye, for Cyberspace TV's blocks; your own field takes the scene's fog (setReach). */
 export const FOG_NEAR = 24
@@ -617,6 +617,7 @@ void main() {
       float facing = clamp(dot(sgN, d) * inversesqrt(max(dot(d, d), 1e-8)) * 0.8 + 0.2, 0.0, 1.0);
       sg += shipGlowCol[i].rgb * (q * q * facing);
     }
+    sg *= ${SHIP_GLOW_MOST.toFixed(3)} / max(${SHIP_GLOW_MOST.toFixed(3)}, max(sg.r, max(sg.g, sg.b)));
     col += tex.rgb * (1.0 - em) * sg;
   }
   // The Genesis shard's gold strips: the hyperspace blocks' polished gold, reflecting this world's sky (GOLD_TILE); its

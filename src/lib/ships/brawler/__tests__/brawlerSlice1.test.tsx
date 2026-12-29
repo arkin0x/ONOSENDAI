@@ -1,6 +1,6 @@
 /**
  * brawlerSlice1.test.tsx - the Brawler, slice 1 (owner, 2026-12-28; onosendai/ships/SHIP-CAPABILITIES.md):
- * - out for everyone, its blueprint the game's own like the Sailfin's: 68 blocks round one Singularity core, mirrored,
+ * - out for everyone, its blueprint the game's own like the Sailfin's: 164 blocks round one Singularity core, mirrored,
  *   in one piece, unlike every other recipe, with the key and lookup the format derives;
  * - on its Singularity core (no tank), heavier and slower than the Sailfin, its own voice on the shared engine;
  * - its seat shows WEAPON (FIRE, LAUNCH) and no UTILITY at all: no SURVEY, no GATHER, no ULTRASURVEY (the owner's
@@ -64,13 +64,13 @@ describe('the Brawler is out, its blueprint the game\'s own', () => {
     expect(BRAWLER.unlock).toEqual([])
   })
 
-  it('is 68 blocks round one Singularity core, mirrored, in one piece, unlike any other recipe, keyed as the format derives', async () => {
+  it('is 164 blocks round one Singularity core, mirrored, in one piece, unlike any other recipe, keyed as the format derives', async () => {
     const a = BRAWLER.recipe!
-    expect(a.size).toEqual([7, 3, 10])
+    expect(a.size).toEqual([11, 5, 12])
     const count: Record<number, number> = {}
     for (const id of a.cells) if (id) count[id] = (count[id] ?? 0) + 1
-    // 48 Hullplate, 3 Chromeblade, 3 Darkglass, 4 Strut, 4 Coil, 3 Thruster, 2 Lens and the core.
-    expect(count).toEqual({ 64: 48, 65: 3, 66: 3, 67: 4, 68: 4, 69: 3, 70: 2, [SINGULARITY_CORE]: 1 })
+    // 117 Hullplate, 12 Chromeblade, 4 Darkglass, 8 Strut, 17 Coil, 3 Thruster, 2 Lens and the core.
+    expect(count).toEqual({ 64: 117, 65: 12, 66: 4, 67: 8, 68: 17, 69: 3, 70: 2, [SINGULARITY_CORE]: 1 })
     const at = (x: number, y: number, z: number): number => a.cells[x + a.size[0] * (z + a.size[2] * y)]
     for (let y = 0; y < a.size[1]; y++) for (let z = 0; z < a.size[2]; z++) for (let x = 0; x < a.size[0]; x++) expect(at(x, y, z), `${x},${y},${z}`).toBe(at(a.size[0] - 1 - x, y, z))
     const inside = (x: number, y: number, z: number): boolean => x >= 0 && y >= 0 && z >= 0 && x < a.size[0] && y < a.size[1] && z < a.size[2]
@@ -82,7 +82,7 @@ describe('the Brawler is out, its blueprint the game\'s own', () => {
         if (inside(x + dx, y + dy, z + dz) && a.cells[j] && !seen.has(j)) { seen.add(j); queue.push(j) }
       }
     }
-    expect(seen.size).toBe(68)
+    expect(seen.size).toBe(164)
     // The core is sealed: a block on each of its six faces.
     const core = a.cells.indexOf(SINGULARITY_CORE), cx = core % a.size[0], cz = Math.floor(core / a.size[0]) % a.size[2], cy = Math.floor(core / (a.size[0] * a.size[2]))
     for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) expect(at(cx + dx, cy + dy, cz + dz)).toBeGreaterThan(0)

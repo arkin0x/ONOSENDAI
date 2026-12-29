@@ -20787,7 +20787,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    under UTILITY. */
 .terrain-act--split-up-left { inset: 0 calc(100% + 8px) 0 auto; width: 100%; animation-name: terrain-weapon-up-left; animation-delay: 40ms; }
 @keyframes terrain-weapon-up-left { from { opacity: 0; transform: translate(60%, 48px) scale(0.92); } to { opacity: 1; transform: none; } }
-@media (max-width: 379px) { .app:has(.terrainview) .terrain-tools .terrain-act:is(.terrain-act--split-left, .terrain-act--split-up-left) { right: calc(100% + 4px); width: 46px; } }
+@media (max-width: 379px) { .app:has(.terrainview) .terrain-tools .terrain-act:is(.terrain-act--split-left, .terrain-act--split-up-left) { right: calc(100% + 4px); width: 46px; letter-spacing: 0.02em; } }
 /* A ship's own colours (shipDef.ts ShipKind seatButtons, splitMenu.ts seatButtonStyle): the cluster's buttons in its
    main colour, their holds in its second, on a dark plate, words and icons white. */
 .terrain-tools--themed .terrain-act { --terrain-key-plate: var(--seat-bg); --terrain-key-tint: transparent; --terrain-key-line: var(--seat-main); --terrain-key-lit: var(--seat-main); color: #fff; }

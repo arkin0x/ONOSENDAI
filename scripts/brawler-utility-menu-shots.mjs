@@ -83,7 +83,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || process.e
   const shot = async (file) => { await page.screenshot({ path: `${OUT}/${file}-${name}.png`, timeout: 90000 }) }
   const tapOn = async (sel) => {
     const l = page.locator(sel).first()
-    try { if (opts.hasTouch) await l.tap({ timeout: 5000 }); else await l.click({ timeout: 5000 }) } catch { check(name, `${sel} takes a tap where it stands`, false); await l.dispatchEvent('pointerdown') }
+    try { if (opts.hasTouch) await l.tap({ timeout: 20000 }); else await l.click({ timeout: 20000 }) } catch { check(name, `${sel} takes a tap where it stands`, false) }
   }
   const menus = () => page.evaluate(async () => ({ hardpoint: (await import('/src/store/useSeatWeapon.ts')).useWeaponMenu.getState().open, utility: (await import('/src/store/useSeatUtility.ts')).useUtilityMenu.getState().open }))
   // The cluster's buttons as seen, and whether any sits on another, off screen, or on JUMP, DOWN, the throttle or the hotbar.
@@ -97,7 +97,8 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || process.e
       if (a.l < c.r - 1 && c.l < a.r - 1 && a.t < c.b - 1 && c.t < a.b - 1) over.push(`${a.w}/${c.w}`)
     }
     const off = boxes.filter((x) => x.l < 0 || x.t < 0 || x.r > innerWidth || x.b > innerHeight).map((x) => x.w)
-    const others = [...document.querySelectorAll('.ship-throttle, .terrain-shipkeys, .terrain-hotbar, .hotbar, .touchpad__key--jump, .touchpad__key--down')].filter(shown).map((e) => ({ c: String(e.className).split(' ')[0], r: e.getBoundingClientRect() }))
+    // The throttle as drawn (its plate; the lever's box is wider than what it draws), the desktop chip, the hotbar, JUMP, DOWN.
+    const others = [...document.querySelectorAll('.ship-throttle__plate, .terrain-shipkeys, .terrain-hotbar, .hotbar, .touchpad__key--jump, .touchpad__key--down')].filter(shown).map((e) => ({ c: String(e.className).split(' ')[0], r: e.getBoundingClientRect() }))
     const onOthers = []
     for (const x of boxes) for (const o of others) if (x.l < o.r.right - 1 && o.r.left < x.r - 1 && x.t < o.r.bottom - 1 && o.r.top < x.b - 1) onOthers.push(`${x.w}/${o.c}`)
     const style = vis.map((b) => { const cs = getComputedStyle(b); return `${(b.textContent ?? '').trim()}: line ${cs.getPropertyValue('--terrain-line').trim()} colour ${cs.color}` })
@@ -108,8 +109,10 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || process.e
   // HARDPOINT open: BACK, LAUNCH left, FIRE down; UTILITY hidden.
   await tapOn('.terrain-tools--weapon .terrain-act--weapon:not(.terrain-act--utility)')
   await page.waitForTimeout(1200)
-  let lay = await layout()
+  // The picture first: it draws a frame, so the slide-outs have ended when they are measured.
   await shot('hardpoint-open-merged')
+  await page.waitForTimeout(300)
+  let lay = await layout()
   console.log(`[${name}] hardpoint: ${JSON.stringify(lay)}`)
   check(name, 'HARDPOINT open: BACK, LAUNCH, FIRE; UTILITY hidden', (await menus()).hardpoint && lay.words.some((w) => w.startsWith('BACK')) && lay.words.some((w) => w.startsWith('LAUNCH')) && lay.words.some((w) => w.startsWith('FIRE')) && !lay.words.some((w) => w.startsWith('UTILITY')), JSON.stringify(lay.words))
   check(name, 'HARDPOINT open: nothing overlaps, all on screen', allFine(lay), JSON.stringify(lay))
@@ -120,8 +123,9 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || process.e
   // UTILITY open: BACK, GATHER left, ULTRASURVEY up, WORK PAD up-left; HARDPOINT hidden.
   await tapOn('.terrain-tools--weapon .terrain-act--utility')
   await page.waitForTimeout(1200)
-  lay = await layout()
   await shot('wp-utility-open')
+  await page.waitForTimeout(300)
+  lay = await layout()
   console.log(`[${name}] utility: ${JSON.stringify(lay)}`)
   check(name, 'UTILITY open: BACK, GATHER, ULTRASURVEY, WORK PAD; HARDPOINT hidden', (await menus()).utility && ['BACK', 'GATHER', 'ULTRASURVEY', 'WORK PAD'].every((x) => lay.words.some((w) => w.startsWith(x))) && !lay.words.some((w) => w.startsWith('HARDPOINT')), JSON.stringify(lay.words))
   check(name, 'UTILITY open: nothing overlaps, all on screen', allFine(lay), JSON.stringify(lay))

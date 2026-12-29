@@ -72,43 +72,10 @@ export function landingPoint(paths: ArrayLike<number>, at: number, out: number[]
   return out
 }
 
-/** Marks closer than this on the screen, CSS pixels, are one (about a mark's own size, corner to corner). */
-export const GATHER_PX = 2 * MARK_R
-
-/** One missile's mark this frame: where it lands on the screen, and its `since` and `burst` (markPose). */
-export interface MarkAt { x: number; y: number; since: number; burst: number }
-/** One drawn mark: its centre, how many of its missiles have yet to blow, and the `since` and `burst` it is drawn at. */
-export interface MarkGroup { x: number; y: number; count: number; members: number; since: number; burst: number; sx: number; sy: number }
-
-export const newMarkGroup = (): MarkGroup => ({ x: 0, y: 0, count: 0, members: 0, since: 0, burst: -1, sx: 0, sy: 0 })
-
 /**
- * The marks gathered (owner, 2026-12-28: "you can aggregate the target triangles, they do stack up so I cant see what im
- * shooting at"): each of the first `n` of `marks` joins the first group whose centre stands within GATHER_PX of it, or
- * starts one; a group stands at its marks' middle. It locks in with its first missile (the longest `since`), never
- * again as more join; `count` is its missiles yet to blow; once none is left it grows and fades from the last blast
- * (the least `burst`). Writes into `out` (grown as needed) and returns how many groups.
+ * How strongly a mark's lines are drawn, 0 to 1 (owner, 2026-12-29, round 9: "the orange triangle numbers made the
+ * triangles jump-cut around and it looks bad. i'd rather go back to how it was and maybe reduce the triangle opacity by
+ * 50%"): one mark a missile again, never gathered (round 6's gathering and its numbers are gone), at half the full
+ * strength they had before round 6, so a stack of them never hides the target.
  */
-export function gatherMarks(marks: readonly MarkAt[], n: number, out: MarkGroup[], px: number = GATHER_PX): number {
-  let g = 0
-  for (let i = 0; i < n; i++) {
-    const m = marks[i]
-    let into = -1
-    for (let k = 0; k < g; k++) if (Math.hypot(out[k].x - m.x, out[k].y - m.y) <= px) { into = k; break }
-    if (into < 0) {
-      if (out.length <= g) out.push(newMarkGroup())
-      const o = out[g]
-      o.sx = o.x = m.x; o.sy = o.y = m.y; o.members = 1; o.since = m.since
-      o.count = m.burst >= 0 ? 0 : 1; o.burst = m.burst >= 0 ? m.burst : Infinity
-      g++
-      continue
-    }
-    const o = out[into]
-    o.members++; o.sx += m.x; o.sy += m.y; o.x = o.sx / o.members; o.y = o.sy / o.members
-    if (m.since > o.since) o.since = m.since
-    if (m.burst >= 0) o.burst = Math.min(o.burst, m.burst); else o.count++
-  }
-  // A group with a missile still flying does not blow yet.
-  for (let k = 0; k < g; k++) if (out[k].count > 0 || !Number.isFinite(out[k].burst)) out[k].burst = -1
-  return g
-}
+export const MARK_INK = 0.5

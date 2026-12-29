@@ -41,7 +41,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import {
   AddEquation, BufferAttribute, BufferGeometry, CustomBlending, DataTexture, DoubleSide, FloatType, Group, InstancedBufferAttribute, InstancedBufferGeometry,
-  Matrix4, Mesh, NearestFilter, NoBlending, OneFactor, PlaneGeometry, RGBAFormat, ShaderMaterial, Vector3, Vector4, WebGLRenderTarget,
+  Matrix4, Mesh, NearestFilter, NoBlending, OneFactor, PlaneGeometry, RGBAFormat, ShaderMaterial, Vector3, WebGLRenderTarget,
 } from 'three'
 import { terrainSession, useTerrain, podInHand } from '../store/useTerrain'
 import { useCyberspace } from '../store/useCyberspace'
@@ -53,7 +53,7 @@ import { MAX_SCALE, drawnAnchor, drawnScale, fieldMatrix } from './TerrainLayer'
 import { blockKind } from '../lib/terrain/blocks'
 import { linearRgb } from '../lib/blueprint/shatter'
 import { DASH_WAIT_S, PATH_FLOATS, WOBBLE_WAVES } from '../lib/swarm/swarmFlight'
-import { DART_BODY, DART_FIN, DART_NOSE, DART_NOSE_BASE, DART_NOSE_R, DART_TIP, PRISMITE_TIP_GLSL, dartTriangles } from '../lib/swarm/dartShape'
+import { DART_BODY, DART_FIN, DART_TIP, PRISMITE_TIP_GLSL, dartTriangles } from '../lib/swarm/dartShape'
 import { BLAST_REACH, BLAST_SHAPE } from '../lib/swarm/swarmRules'
 import { swarmGranted } from '../lib/swarm/swarmGrant'
 import type { ViewAxes } from '../lib/space'
@@ -61,10 +61,9 @@ import { useShip } from '../store/useShip'
 import { useFollowView } from '../store/followView'
 import { shipDrive } from '../lib/ships/drive'
 import { BRAWLER } from '../lib/ships/shipDef'
-import { BRAWLER_SCALE, launcherAngles, launcherMount, type LauncherPlace } from '../lib/ships/brawler/model'
-import { SEAT_LEAVE, brawlerSeat } from '../lib/ships/brawler/launch'
-import { tubeMissileShape, type TubeMissileShape } from '../lib/ships/brawler/tubeMissiles'
-import { TUBES } from '../lib/ships/brawler/tubeRack'
+import { BRAWLER_SCALE } from '../lib/ships/brawler/model'
+import { brawlerSeat } from '../lib/ships/brawler/launch'
+import { swarmDrawn, swarmFrame, swarmGone } from '../lib/swarm/swarmDrawn'
 import { COCKPIT_ORDER } from '../lib/ships/look/cockpit'
 
 /** How far from its tube, in the ship's units, a seat's missile is drawn in the cockpit's pass (bodyNear). */
@@ -200,8 +199,6 @@ const PATH_GLSL = /* glsl */ `
     return p.d.xyz + d / max(len, 1e-6) * (v * tau);
   }
   float hash(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
-  // How far a seat's missile has come out along its tube, ship units: its own way, not the ship's (launch.ts SEAT_LEAVE).
-  float seatTravel(Path p, float t) { return length(pathPos(p, uAt(p, t)) - p.a.xyz) / ${BRAWLER_SCALE.toFixed(4)}; }
 `
 
 const OFF = 'gl_Position = vec4(2.0, 2.0, 2.0, 1.0);'
@@ -211,25 +208,9 @@ const BODY_VERTEX = /* glsl */ `
   attribute float aSlot;
   attribute float aPart;
   uniform float uRoll;
-  uniform float uSeatOn;
 #ifdef NEAR_PASS
   uniform float uNearScale;
   uniform float uNearReach;
-  uniform mat4 uSeatRig;
-  uniform vec3 uSeatMount;
-  uniform vec4 uSeatAngles;
-  // The launcher a seat's missile left, as it pointed when it left (its swing out: lib/ships/brawler/splay.ts, the
-  // path's p.g.w), the right's frame or the left's mirror: model.ts launcherMatrix, the same sums.
-  mat4 seatPlace(bool right, float e) {
-    float toe = mix(uSeatAngles.x, uSeatAngles.z, e), tilt = mix(uSeatAngles.y, uSeatAngles.w, e);
-    float cy = cos(toe), sy = sin(toe), cx = cos(tilt), sx = sin(tilt);
-    mat3 r = mat3(cy, 0.0, -sy, 0.0, 1.0, 0.0, sy, 0.0, cy) * mat3(1.0, 0.0, 0.0, 0.0, cx, sx, 0.0, -sx, cx);
-    mat4 m = mat4(vec4(r[0], 0.0), vec4(r[1], 0.0), vec4(r[2], 0.0), vec4(uSeatMount, 1.0));
-    if (!right) { m[0].x = -m[0].x; m[1].x = -m[1].x; m[2].x = -m[2].x; m[3].x = -m[3].x; }
-    return m;
-  }
-  uniform vec4 uSeatTips[${TUBES}];
-  uniform vec4 uSeatShape;
 #endif
   varying float vPart;
   varying vec3 vN;
@@ -246,14 +227,11 @@ const BODY_VERTEX = /* glsl */ `
     // 2026-12-28: "the missiles don't look like they are coming from the actual swarm pod launchers").
     float out0 = p.g.z > 0.5 ? 1.0 : smoothstep(1.0, 2.2, distance(at, p.a.xyz));
     if (out0 <= 0.0) { ${OFF} return; }
-    // A missile leaving a seat's tube: the seat's pass draws it until it is handed over (launch.ts SEAT_LEAVE).
-    bool seat = uSeatOn > 0.5 && p.h.w > 0.5;
-    float trav = seat ? seatTravel(p, t) : 1e9;
 #ifdef NEAR_PASS
-    // The seat's pass (bodyNear): only a ship launcher's missile, over its first uNearReach, and a seat's from its tube.
-    if (uNearScale <= 0.0 || p.g.z < 0.5 || (distance(at, p.a.xyz) > uNearReach && trav >= ${SEAT_LEAVE.to.toFixed(2)})) { ${OFF} return; }
-#else
-    if (trav < ${SEAT_LEAVE.to.toFixed(2)}) { ${OFF} return; }
+    // The seat's pass (bodyNear): only a ship launcher's missile, over its first uNearReach. Since round 9 every
+    // missile starts at its tube's mouth as the cockpit draws it (lib/ships/brawler/launch.ts drawnMouth), so this pass
+    // only puts it over the launcher it leaves, in the cockpit's depth.
+    if (uNearScale <= 0.0 || p.g.z < 0.5 || distance(at, p.a.xyz) > uNearReach) { ${OFF} return; }
 #endif
     vec3 fwd = normalize((dash ? p.d.xyz - p.c.xyz : pathPos(p, min(1.0, u + 0.01)) - pathPos(p, max(0.0, u - 0.01))) + vec3(0.0, 0.0, 1e-5));
     vec3 side = normalize(cross(fwd, abs(fwd.y) < 0.95 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
@@ -268,33 +246,6 @@ const BODY_VERTEX = /* glsl */ `
 #ifdef NEAR_PASS
     // Into the cockpit's own units round the eye: the same place on the screen, its depth the cockpit's.
     mv.xyz *= uNearScale;
-    if (trav < ${SEAT_LEAVE.to.toFixed(2)}) {
-      // Leaving its tube (launch.ts seatLeavePoint, the same sums): the very missile that sat there, drawn through the
-      // cockpit's own matrix and the launcher's, sliding out along the tube and growing to a dart, then handed over to
-      // its place in the world.
-      vec4 tip = uSeatTips[int(clamp(p.h.w - 0.5, 0.0, ${(TUBES - 1).toFixed(1)}))];
-      float g = smoothstep(0.0, ${SEAT_LEAVE.grow.toFixed(2)}, trav);
-      vec3 sc = mix(vec3(uSeatShape.x / ${DART_NOSE_R.toFixed(4)}, uSeatShape.x / ${DART_NOSE_R.toFixed(4)}, uSeatShape.y / ${(DART_NOSE - DART_NOSE_BASE).toFixed(4)}), vec3(${(1 / BRAWLER_SCALE).toFixed(5)}), g);
-      float ra = tip.w + uRoll * t * 9.0 * p.d.w, ca = cos(ra), sa = sin(ra);
-      vec3 dp = vec3(ca * position.x - sa * position.y, sa * position.x + ca * position.y, position.z - ${DART_NOSE.toFixed(4)});
-      vec3 dn = vec3(ca * normal.x - sa * normal.y, sa * normal.x + ca * normal.y, normal.z);
-      // Its base cut at the tube's rake while it is the tube's missile (uSeatShape.zw), none once it is a dart.
-      float h = 1.0 - g;
-      vec3 lp = vec3(sc.x * dp.x, -sc.y * dp.y, 0.0);
-      lp.z = -sc.z * dp.z + h * (uSeatShape.z * lp.x + uSeatShape.w * lp.y);
-      mat4 m = uSeatRig * seatPlace(p.d.w > 0.0, clamp(p.g.w, 0.0, 1.0));
-      vec4 ea = m * vec4(tip.xyz + lp - vec3(0.0, 0.0, trav), 1.0);
-      vec3 na = mat3(m) * vec3(dn.x / sc.x + h * uSeatShape.z * dn.z / sc.z, -dn.y / sc.y + h * uSeatShape.w * dn.z / sc.z, -dn.z / sc.z);
-      float b = smoothstep(${SEAT_LEAVE.from.toFixed(2)}, ${SEAT_LEAVE.to.toFixed(2)}, trav);
-      // Its middle follows its flight from the first frame (owner, 2026-12-29: no jump): the tube's own middle (eaC)
-      // plus how far the flight has strayed from the tube's straight line (mvC - mvS), that offset given up as it is
-      // handed over; its shape the tube missile's, turning into the dart's (launch.ts seatDrawn's sums, seatTrace.ts).
-      vec3 eaC = (m * vec4(tip.xyz + vec3(0.0, 0.0, sc.z * ${DART_NOSE.toFixed(4)} - trav), 1.0)).xyz;
-      vec3 mvC = (modelViewMatrix * vec4(at, 1.0)).xyz * uNearScale;
-      vec3 mvS = (modelViewMatrix * vec4(p.a.xyz + normalize(p.b.xyz - p.a.xyz + vec3(1e-6)) * (trav * ${BRAWLER_SCALE.toFixed(4)}), 1.0)).xyz * uNearScale;
-      mv = vec4(mix(ea.xyz - eaC, mv.xyz - mvC, b) + mvC + (eaC - mvS) * (1.0 - b), 1.0);
-      vN = normalize(mix(na / max(length(na), 1e-6), vN, b) + vec3(0.0, 0.0, 1e-6));
-    }
 #endif
     vView = normalize(-mv.xyz);
     vPart = aPart;
@@ -626,7 +577,7 @@ function makeFx(budget: SwarmBudget): Fx {
   tex.needsUpdate = true
   const path = (): Record<string, { value: unknown }> => ({ uPaths: { value: tex }, uNow: { value: 0 }, uThin: { value: 0 } })
   const glow = { transparent: true, depthWrite: false, toneMapped: false, ...GLOW_ADD }
-  const body = new ShaderMaterial({ vertexShader: BODY_VERTEX, fragmentShader: BODY_FRAGMENT, uniforms: { ...path(), uRoll: { value: 1 }, uSeatOn: { value: 0 }, uBody: { value: linearRgb(DART_BODY) }, uFin: { value: linearRgb(DART_FIN) }, uTip: { value: linearRgb(DART_TIP) } }, toneMapped: false })
+  const body = new ShaderMaterial({ vertexShader: BODY_VERTEX, fragmentShader: BODY_FRAGMENT, uniforms: { ...path(), uRoll: { value: 1 }, uBody: { value: linearRgb(DART_BODY) }, uFin: { value: linearRgb(DART_FIN) }, uTip: { value: linearRgb(DART_TIP) } }, toneMapped: false })
   const trail = new ShaderMaterial({ vertexShader: RIBBON_VERTEX, fragmentShader: TRAIL_FRAGMENT, uniforms: { ...path(), uLen: { value: TRAIL_S }, uWidth: { value: 0.03 }, uSmoke: { value: 0 } }, side: DoubleSide, forceSinglePass: true, transparent: true, depthWrite: false, toneMapped: false, ...NO_BLOOM_BLEND })
   const smoke = new ShaderMaterial({ vertexShader: RIBBON_VERTEX, fragmentShader: SMOKE_FRAGMENT, uniforms: { ...path(), uLen: { value: SMOKE_S }, uWidth: { value: 0.1 }, uSmoke: { value: 1 }, uLevel: { value: 1 } }, side: DoubleSide, forceSinglePass: true, transparent: true, depthWrite: false, ...NO_BLOOM_BLEND })
   const spark = new ShaderMaterial({ vertexShader: SPARK_VERTEX, fragmentShader: SPARK_FRAGMENT, uniforms: { ...path(), uPer: { value: budget.sparks }, uPx: { value: 600 } }, ...glow })
@@ -645,8 +596,7 @@ function makeFx(budget: SwarmBudget): Fx {
     // and every cockpit material is in it): solid, but in that list, so its order puts it after its launcher.
     vertexShader: BODY_VERTEX, fragmentShader: BODY_FRAGMENT, defines: { NEAR_PASS: 1 }, side: DoubleSide, toneMapped: false, transparent: true, forceSinglePass: true, blending: NoBlending,
     uniforms: {
-      ...body.uniforms, uNearScale: { value: 0 }, uNearReach: { value: 0 }, uSeatRig: { value: new Matrix4() }, uSeatMount: { value: new Vector3() }, uSeatAngles: { value: new Vector4() },
-      uSeatTips: { value: Array.from({ length: TUBES }, () => new Vector4()) }, uSeatShape: { value: new Vector4(0.1, 0.4, 0, 0) },
+      ...body.uniforms, uNearScale: { value: 0 }, uNearReach: { value: 0 },
     },
   })
   // Shared uniform objects: the clock and the paths set once a frame for all of them.
@@ -713,7 +663,7 @@ export function SwarmFx({ axes }: { axes: ViewAxes }): JSX.Element {
   const frame = useRef<Group>(null)
   const near = useRef<Mesh>(null)
   const { gl, camera } = useThree()
-  const seen = useRef({ paths: -1, impacts: 0, until: -Infinity, compiled: false, slow: 0, lastAt: 0, anchor: null as unknown, scale: NaN, origin: null as unknown, place: undefined as LauncherPlace | null | undefined, shape: null as TubeMissileShape | null })
+  const seen = useRef({ paths: -1, impacts: 0, until: -Infinity, compiled: false, slow: 0, lastAt: 0, anchor: null as unknown, scale: NaN, origin: null as unknown })
   const m = useRef(new Matrix4())
 
   // Compile every material the first time the pod's slot is chosen, so the first barrage never waits on a shader.
@@ -744,6 +694,8 @@ export function SwarmFx({ axes }: { axes: ViewAxes }): JSX.Element {
 
   // The numbers, for the preview's measurements only (the grant is never on in production).
   useEffect(() => { if (swarmGranted()) exposeSwarmPerf() }, [])
+  // Gone, the field's last frame is no longer where anything is drawn (lib/swarm/swarmDrawn.ts).
+  useEffect(() => swarmGone, [])
 
   useEffect(() => () => {
     fx.tex.dispose()
@@ -789,17 +741,24 @@ export function SwarmFx({ axes }: { axes: ViewAxes }): JSX.Element {
     }
     const s = terrainSession
     const zoom = drawnScale()
+    // The field's frame, made again only when what it hangs on moved; kept up while nothing flies too, so a launch
+    // starts from where its launcher is drawn now (lib/swarm/swarmDrawn.ts, lib/ships/brawler/launch.ts drawnMouth).
+    if (s) {
+      const anchor = drawnAnchor()
+      if (anchor !== sn.anchor || zoom !== sn.scale || s.world.origin !== sn.origin) {
+        sn.anchor = anchor; sn.scale = zoom; sn.origin = s.world.origin
+        fieldMatrix(s, axes, zoom, m.current)
+        f.matrix.copy(m.current)
+        f.matrixWorldNeedsUpdate = true
+      }
+      f.updateWorldMatrix(true, false)
+      swarmDrawn.field.copy(f.matrixWorld)
+      swarmFrame(t0)
+    } else swarmGone()
+    swarmDrawn.hand = hand
     const on = now < sn.until && !!s && s.plane === useCyberspace.getState().plane && zoom <= MAX_SCALE
     f.visible = on
     if (!on || !s) { sn.slow = 0; return }
-    // The field's frame, made again only when what it hangs on moved.
-    const anchor = drawnAnchor()
-    if (anchor !== sn.anchor || zoom !== sn.scale || s.world.origin !== sn.origin) {
-      sn.anchor = anchor; sn.scale = zoom; sn.origin = s.world.origin
-      fieldMatrix(s, axes, zoom, m.current)
-      f.matrix.copy(m.current)
-      f.matrixWorldNeedsUpdate = true
-    }
     const u = fx.body.uniforms
     u.uNow.value = now
     fx.debris.uniforms.uNow.value = now
@@ -810,25 +769,7 @@ export function SwarmFx({ axes }: { axes: ViewAxes }): JSX.Element {
     const k = seat && seat.id === BRAWLER.id && !shipDrive.outsideAim && !useFollowView.getState().outside ? BRAWLER_SCALE * f.matrix.getMaxScaleOnAxis() : 0
     nu.uNearScale.value = k > 0 ? 1 / k : 0
     nu.uNearReach.value = NEAR_SHIP_UNITS * BRAWLER_SCALE
-    // A seat's leaving missile, through the cockpit's own matrix (the very object it draws with) and the launchers' places.
-    const shape = k > 0 && brawlerSeat.rig ? tubeMissileShape() : null
-    u.uSeatOn.value = shape ? 1 : 0
     if (near.current) near.current.renderOrder = brawlerSeat.order ?? COCKPIT_ORDER + 1000
-    if (shape && brawlerSeat.rig) {
-      nu.uSeatRig.value = brawlerSeat.rig
-      if (sn.place !== brawlerSeat.place) {
-        sn.place = brawlerSeat.place
-        ;(nu.uSeatMount.value as Vector3).set(...launcherMount(brawlerSeat.place))
-        const rest = launcherAngles(brawlerSeat.place, 0), out = launcherAngles(brawlerSeat.place, 1), r = Math.PI / 180
-        ;(nu.uSeatAngles.value as Vector4).set(rest[0] * r, rest[1] * r, out[0] * r, out[1] * r)
-      }
-      if (sn.shape !== shape) {
-        sn.shape = shape
-        const tips = nu.uSeatTips.value as Vector4[]
-        for (let i = 0; i < TUBES; i++) tips[i].set(shape.tips[4 * i], shape.tips[4 * i + 1], shape.tips[4 * i + 2], shape.tips[4 * i + 3])
-        ;(nu.uSeatShape.value as Vector4).set(shape.radius, shape.length, shape.rake[0], shape.rake[1])
-      }
-    }
     fx.flash.uniforms.uCalm.value = reduced ? 1 : 0
     fx.flash.uniforms.uRing.value = budget.ring && !reduced ? 1 : 0
     fx.spark.uniforms.uPx.value = gl.domElement.height * 0.9

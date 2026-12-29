@@ -17,6 +17,7 @@
  * The reasoning for the Skiff's numbers is onosendai/ships/DESIGN.md.
  */
 
+import type { SeatButtonTheme } from './splitMenu'
 import type { Arrangement } from '../blueprint/format'
 import type { SwarmProfileId } from '../swarm/swarmProfiles'
 import { SAILFIN_BUILD } from './sailfinRecipe'
@@ -62,6 +63,8 @@ export interface ShipKind {
    * gatling, LAUNCH your swarm pod from the ship's own launchers). Left out, the seat has no WEAPON.
    */
   weapon?: readonly WeaponHold[]
+  /** Its seat buttons in its own colours (lib/ships/splitMenu.ts SeatButtonTheme). Left out, the controls' own look. */
+  seatButtons?: SeatButtonTheme
   /**
    * The swarm pod profile its launchers always fire with (lib/swarm/swarmProfiles.ts), whatever the pod item is set to;
    * the item's own setting is left as it is. Left out, the item's profile.
@@ -166,6 +169,9 @@ export const BRAWLER: ShipKind = {
   thrust: 7,
   burnEase: 0.9,
   weapon: ['fire', 'launch'],
+  // Its seat buttons in its display's yellow, their holds in its throttle's orange, on a dark plate (owner, 2026-12-29;
+  // lib/ships/brawler/hud.ts AMBER, styles.css .ship-throttle.is-orange).
+  seatButtons: { main: '#ffc259', sub: '#ff8a24', bg: 'rgba(5, 6, 8, 0.88)' },
   // Its volley always spreads wide (coordinator, 2026-12-28, after the owner's "the volley should aim at a wider area").
   swarmProfile: 'scatter',
   // Its own throttle (owner, 2026-12-28): 0 to 7 eased like a stick and sprung back to 0; 8, 12 and 16 held; W held 2 s locks 7.

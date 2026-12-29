@@ -129,12 +129,12 @@ export function launcherAt(eye: readonly number[], f: Frame, side: 1 | -1, out: 
 /**
  * One missile's path, written into `out` at `at` (PATH_FLOATS floats): from the launcher `p0` (side 1 right, -1 left)
  * to the target `p3`, launched at `launchS` (the scene's clock, s), with its seed. Returns its flight time, s.
- * `lead`: cells it first flies straight along the look before it turns for the target, its sweep mostly given up (the
- * Brawler's launchers fire along the ship's flight line: lib/ships/brawler/launch.ts). `leadDir` (unit): the way that
- * first straight goes in place of the look (the way the Brawler's tube points), and none of the sweep, so the missile
- * leaves along its tube.
+ * `lead`: cells it first flies straight along the look before it turns for the target, its sweep mostly given up, or
+ * 'sweep': the sweep's own length (the pod's peel-back, chaos and all). `leadDir` (unit): the way that first straight
+ * goes in place of the look (the way the Brawler's tube points), and none of the sweep's own way, so the missile
+ * leaves along its tube (round 9: its tubes flipped up, back and out, so it peels back as the pod's do).
  */
-export function planFlight(out: Float32Array, at: number, o: { p0: readonly number[]; p3: readonly number[]; frame: Frame; side: 1 | -1; launchS: number; seed: number; reduced?: boolean; tuning?: FlightTuning; lead?: number; leadDir?: readonly number[]; carry?: readonly number[]; tube?: number; splay?: number }): number {
+export function planFlight(out: Float32Array, at: number, o: { p0: readonly number[]; p3: readonly number[]; frame: Frame; side: 1 | -1; launchS: number; seed: number; reduced?: boolean; tuning?: FlightTuning; lead?: number | 'sweep'; leadDir?: readonly number[]; carry?: readonly number[]; tube?: number; splay?: number }): number {
   const tun = o.tuning ?? DEFAULT_TUNING
   const rand = seeded(o.seed)
   const { F, R, U } = o.frame
@@ -144,7 +144,8 @@ export function planFlight(out: Float32Array, at: number, o: { p0: readonly numb
   const p1 = [0, 0, 0], p2 = [0, 0, 0], jink = [0, 0, 0]
   let wobble = tun.wobble
   if (o.reduced) {
-    for (let a = 0; a < 3; a++) p1[a] = p0[a] + 2 * F[a]
+    const L = o.leadDir ?? F
+    for (let a = 0; a < 3; a++) p1[a] = p0[a] + 2 * L[a]
     for (let a = 0; a < 3; a++) p2[a] = p3[a] + 0.35 * (p1[a] - p3[a])
     wobble = 0
   } else {
@@ -162,9 +163,10 @@ export function planFlight(out: Float32Array, at: number, o: { p0: readonly numb
     ])
     for (let a = 0; a < 3; a++) p1[a] = p0[a] + len * s[a]
     // Fired along the flight line: straight ahead first, with a fifth of the sweep left so no two fly the same line.
-    if (o.lead !== undefined && o.lead > 0) {
+    const lead = o.lead === 'sweep' ? len : o.lead
+    if (lead !== undefined && lead > 0) {
       const L = o.leadDir ?? F, sweep = o.leadDir ? 0 : 0.2 * len
-      for (let a = 0; a < 3; a++) p1[a] = p0[a] + o.lead * L[a] + sweep * s[a]
+      for (let a = 0; a < 3; a++) p1[a] = p0[a] + lead * L[a] + sweep * s[a]
     }
     // Never past half way along the axis (launcher to target): a sweep longer than a near target is far would carry
     // the missile beyond it and back, a turn back on itself.
@@ -181,7 +183,7 @@ export function planFlight(out: Float32Array, at: number, o: { p0: readonly numb
     }
   }
   const seed01 = (o.seed % 100003) / 100003
-  out.set([p0[0], p0[1], p0[2], o.launchS, p1[0], p1[1], p1[2], tf, p2[0], p2[1], p2[2], seed01, p3[0], p3[1], p3[2], o.side, jink[0], jink[1], jink[2], wobble, p3[0], p3[1], p3[2], 0, tun.exponent, o.reduced ? 0 : tun.wobbleGrowth, o.lead !== undefined && o.lead > 0 ? 1 : 0, o.splay !== undefined && Number.isFinite(o.splay) ? Math.min(1, Math.max(0, o.splay)) : 0, ...carried(o.carry), o.tube !== undefined && o.tube >= 0 ? Math.floor(o.tube) + 1 : 0], at)
+  out.set([p0[0], p0[1], p0[2], o.launchS, p1[0], p1[1], p1[2], tf, p2[0], p2[1], p2[2], seed01, p3[0], p3[1], p3[2], o.side, jink[0], jink[1], jink[2], wobble, p3[0], p3[1], p3[2], 0, tun.exponent, o.reduced ? 0 : tun.wobbleGrowth, o.lead === 'sweep' || (o.lead !== undefined && o.lead > 0) ? 1 : 0, o.splay !== undefined && Number.isFinite(o.splay) ? Math.min(1, Math.max(0, o.splay)) : 0, ...carried(o.carry), o.tube !== undefined && o.tube >= 0 ? Math.floor(o.tube) + 1 : 0], at)
   return tf
 }
 

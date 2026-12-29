@@ -10,14 +10,15 @@ import { Matrix4, Vector3 } from 'three'
 import * as packed from '../brawlerData'
 import { setBrawlerDataForTest } from '../data'
 import { tubeMissileShape } from '../tubeMissiles'
-import { brawlerLaunch, brawlerSeat, lastLaunchSplay } from '../launch'
-import { BRAWLER_EYE, SEAT_UPRIGHT, launcherAngles, launcherMatrix, splayTurn } from '../model'
+import { TUBES_LOCAL, brawlerLaunch, brawlerSeat } from '../launch'
+import { BRAWLER_EYE, BRAWLER_SCALE, SEAT_UPRIGHT, launcherMatrix, splayTurn } from '../model'
 import { BRAWLER_DIP_UPRIGHT } from '../brawlerCockpit'
 import { fillRack, lastTube } from '../tubeRack'
-import { SPLAY, SPLAY_MS, holdSplay, resetSplay, splayAt } from '../splay'
+import { SPLAY_MS, holdSplay, resetSplay, splayAt } from '../splay'
 import { seatDrawn, type SeatView } from '../seatTrace'
 import { BURST_GREY, BURST_PIECES, burstBlock, makeBurstPool } from '../blockBurst'
 import { GATLING_BARRELS, GATLING_COIL, coilDir, coilHalfAngle } from '../../gatling'
+import { DART_NOSE } from '../../../swarm/dartShape'
 import { DASH_SNAP, DASH_WAIT_S, PATH_FLOATS, dashTime, endOf, frameOf, planFlight, posAt, setDash, settle } from '../../../swarm/swarmFlight'
 
 beforeAll(() => setBrawlerDataForTest(packed as never))
@@ -46,7 +47,7 @@ function launch(side: 1 | -1, now: number, seed: number, ahead = 30, off = 0, mi
   const p0 = [0, 0, 0], dir = [0, 0, 0]
   brawlerLaunch(EYE_AT, f, side, now, p0, dir)
   const out = new Float32Array(PATH_FLOATS)
-  planFlight(out, 0, { p0, p3: [EYE_AT[0] + off, EYE_AT[1] - 1, EYE_AT[2] + z * ahead], frame: f, side, launchS: 0, seed, lead: 3, leadDir: dir, tube: lastTube(side), splay: lastLaunchSplay() })
+  planFlight(out, 0, { p0, p3: [EYE_AT[0] + off, EYE_AT[1] - 1, EYE_AT[2] + z * ahead], frame: f, side, launchS: 0, seed, lead: 3, leadDir: dir })
   return out
 }
 
@@ -82,7 +83,7 @@ export function check(p: Float32Array, view: SeatView, until = endOf(p, 0)): { w
   return { worst, side: sideMost, steps, gaps }
 }
 
-describe('round 8: the launchers swing out while LAUNCH is held', () => {
+describe('round 8, round 9: the launchers flip up while LAUNCH is held', () => {
   it('eases out over SPLAY_MS while held and back from wherever it is when let go', () => {
     expect(splayAt(0)).toBe(0)
     holdSplay(true, 1000)
@@ -96,30 +97,30 @@ describe('round 8: the launchers swing out while LAUNCH is held', () => {
     expect(splayAt(1000 + SPLAY_MS / 4 + SPLAY_MS)).toBe(0)
   })
 
-  it('points the seat launchers about along the nose when out, and back in at rest', () => {
-    const rest = launcherAngles(SEAT_UPRIGHT, 0), out = launcherAngles(SEAT_UPRIGHT, 1)
-    expect(rest[0]).toBeGreaterThan(20)
-    expect(out[0]).toBe(SPLAY.toe)
-    expect(out[1]).toBeGreaterThan(rest[1])
-    const d = new Vector3(0, 0, -1).transformDirection(launcherMatrix(SEAT_UPRIGHT, 1, new Matrix4(), 1))
-    // Nearly along the nose (-Z), a hair outward (+X for the right launcher).
-    expect(d.z).toBeLessThan(-0.9)
-    expect(d.x).toBeGreaterThan(0)
-    expect(d.x).toBeLessThan(0.1)
-    // The swing is a turn about the mount: rest geometry carried by splayTurn lands where the swung frame puts it.
+  it('flips the launchers up, a little back and outward (round 9), round a hinge that stays put', () => {
+    // Outside, at their true place: the tubes point up, a little back (+Z) and out (+X for the right one).
+    const d = new Vector3(0, 0, -1).transformDirection(launcherMatrix(null, 1, new Matrix4(), 1))
+    expect(d.y).toBeGreaterThan(0.85)
+    expect(d.z).toBeGreaterThan(0.05)
+    expect(d.x).toBeGreaterThan(0.25)
+    const l = new Vector3(0, 0, -1).transformDirection(launcherMatrix(null, -1, new Matrix4(), 1))
+    expect(l.x).toBeLessThan(-0.25)
+    // From the seat too: up (drawn true to its shape there, seatTrue, so about straight up rather than back).
+    const s = new Vector3(0, 0, -1).transformDirection(launcherMatrix(SEAT_UPRIGHT, 1, new Matrix4(), 1))
+    expect(s.y).toBeGreaterThan(0.6)
+    expect(s.z).toBeGreaterThan(-0.1)
+    // The flip is a turn: rest geometry carried by splayTurn lands where the flipped frame puts it.
     const p = new Vector3(0.1, 0.2, -0.5)
     const a = p.clone().applyMatrix4(launcherMatrix(SEAT_UPRIGHT, -1, new Matrix4(), 0.6))
     const b = p.clone().applyMatrix4(launcherMatrix(SEAT_UPRIGHT, -1)).applyMatrix4(splayTurn(SEAT_UPRIGHT, -1, 0.6))
     expect(a.distanceTo(b)).toBeLessThan(1e-9)
   })
 
-  it('a missile leaves along the tube as it points now', () => {
+  it('a missile leaves along the tube as it points now: up and back once flipped', () => {
     holdSplay(true, 0)
     const p = launch(1, SPLAY_MS, 7)
-    expect(p[27]).toBe(1)
-    // The path's first leg goes the way the swung tube points.
     const d = new Vector3(p[4] - p[0], p[5] - p[1], p[6] - p[2]).normalize()
-    expect(d.z).toBeLessThan(-0.8)
+    expect(d.y).toBeGreaterThan(0.5)
   })
 })
 
@@ -131,10 +132,12 @@ describe('round 8: a seat missile never jumps', () => {
         brawlerSeat.hand = hand
         fillRack()
         const p = launch(side, 0, 31, 30, 0, mirror)
-        // The world's place at launch in the eye's space, and where the seat's pass draws it then (the tube).
-        const w = new Vector3(p[0], p[1], p[2]).applyMatrix4(view.view), d = [0, 0, 0]
-        seatDrawn(p, 0, 0, view, d)
-        return Math.hypot(w.x - d[0], w.y - d[1], w.z - d[2])
+        // Its nose at launch in the eye's space, against the mouth of the tube it took as the cockpit draws it.
+        const dl = Math.hypot(p[4] - p[0], p[5] - p[1], p[6] - p[2])
+        const w = new Vector3(p[0] + (DART_NOSE * (p[4] - p[0])) / dl, p[1] + (DART_NOSE * (p[5] - p[1])) / dl, p[2] + (DART_NOSE * (p[6] - p[2])) / dl).applyMatrix4(view.view)
+        const t = TUBES_LOCAL[lastTube(side)]
+        const m = new Vector3(t[0], t[1], t[2]).applyMatrix4(new Matrix4().multiplyMatrices(view.rig, launcherMatrix(SEAT_UPRIGHT, side))).multiplyScalar(BRAWLER_SCALE)
+        return w.distanceTo(m)
       }
       expect(at0(mirror ? -1 : 1)).toBeLessThan(0.1)
       // Before the fix (R taken as the screen's right in a mirrored field): the flight began at the other launcher.

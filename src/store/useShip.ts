@@ -286,7 +286,11 @@ export function throttleUp(now: number = performance.now()): void {
   const pair = !!a && wKey.since !== null && wKey.upAt !== null && now - wKey.upAt >= 0 && now - wKey.upAt <= REPEAT_GAP_MS && wKey.upAt - wKey.since >= REPEAT_AFTER_MS
   if (!pair) wKey.since = now
   wKey.upAt = null
-  if (!a || s.step > 0 || s.burn) { if (!pair) stepThrottle(1); return }
+  if (!a || s.step > 0) { if (!pair) stepThrottle(1); return }
+  // On the afterburner below the first step (Shift held first): the band's hold begins under it, never a step up, so
+  // W and Shift together in either order end the same way, and the lever goes on easing or springs back once Shift is
+  // let go (round 9, owner: "the throttle sometimes stays stuck after W is released").
+  if (s.burn) { if (!pair || band.heldAt === null) { band.heldAt = now; band.springAt = null } return }
   if (s.reverse) holdReverse(false)
   if (pair && band.letAt !== null && band.letHeldAt !== null) {
     band.heldAt = band.letHeldAt; band.springAt = null; band.letAt = null; band.letHeldAt = null
@@ -377,19 +381,44 @@ function axesFrame(now: number): void {
 }
 
 /** The afterburner held or let go: let go, the throttle is the step it was on. */
-export function holdBurn(on: boolean): void {
+export function holdBurn(on: boolean, now: number = performance.now()): void {
   const s = useShip.getState()
   if (!s.seated || s.burn === on || (on && shipFuel.empty)) return
   useShip.setState({ burn: on, reverse: on ? false : s.reverse })
   apply()
+  if (!on) bandAfterHold(now)
 }
 
 /** Back thrust held or let go. */
-export function holdReverse(on: boolean): void {
+export function holdReverse(on: boolean, now: number = performance.now()): void {
   const s = useShip.getState()
   if (!s.seated || s.reverse === on) return
   useShip.setState({ reverse: on, burn: on ? false : s.burn })
   apply()
+  if (!on) bandAfterHold(now)
+}
+
+/**
+ * The afterburner or back thrust let go on a kind with an analog band: a lever left up the band with W no longer held
+ * springs back to 0 from now, whatever happened to W meanwhile (round 9, owner: hold W and Shift, let go of W, then of
+ * Shift, and the throttle stayed stuck: the band's spring was dropped while the afterburner burned).
+ */
+function bandAfterHold(now: number): void {
+  const s = useShip.getState()
+  if (!s.seated?.analog || s.step > 0 || s.burn || s.reverse || band.heldAt !== null) return
+  if (s.ease > 0) letBandGo(now)
+}
+
+/**
+ * Every ship key let go at once (the window lost focus, the page was hidden, Cmd swallowed the keyups): W's hold ends
+ * (the band springs back), the afterburner and back thrust stop. A thumb on the throttle lets go on its own.
+ */
+export function shipKeysReleased(now: number = performance.now()): void {
+  if (!useShip.getState().seated) { wKey.since = null; wKey.upAt = null; return }
+  if (band.heldAt !== null || wKey.since !== null) throttleUpLet(now)
+  wKey.since = null; wKey.upAt = null; band.letAt = null; band.letHeldAt = null
+  holdBurn(false, now)
+  holdReverse(false, now)
 }
 
 /** The thumb's sideways push as it stands, before anything made of it. */

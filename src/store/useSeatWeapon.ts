@@ -56,6 +56,17 @@ export function setLaunchingProbe(probe: () => boolean): void { launching = prob
 /** Close WEAPON. */
 export const closeWeaponMenu = (): void => { if (useWeaponMenu.getState().open) useWeaponMenu.setState({ open: false }) }
 
+/**
+ * Esc on the keyboard (round 9, owner: "we need a button to exit a subbutton menu, maybe just ESC for now"): an open
+ * seat menu folds, and the key does nothing else. True when it folded one (hooks/useKeyboard.ts, before anything else
+ * Esc closes).
+ */
+export function escapeSeatMenu(): boolean {
+  if (!useWeaponMenu.getState().open) return false
+  closeWeaponMenu()
+  return true
+}
+
 /** Whether LAUNCH works from the seat now: its WEAPON has LAUNCH and you own a swarm pod (yours, or a preview's granted one). */
 export function seatPodReady(inv: Pick<Inventory, 'pod'> = useTerrain.getState().inventory): boolean {
   return seatHas('launch') && ownsPod(inv)

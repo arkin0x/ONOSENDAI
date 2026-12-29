@@ -83,11 +83,12 @@ export interface ShipLook {
   /**
    * Where a missile fired from the seat (its WEAPON's LAUNCH, store/useSwarm.ts) leaves from, in the world: from the eye
    * `eye` along the frame's F, its right R and up V; `side` 1 right, -1 left; `shot` the barrage's count. Written into
-   * `out`, and the way it leaves (unit) into `dir`. And how far it first flies straight that way, cells. Left out, the
-   * pod's own launchers. `seatTube`: the tube of the `side` launcher the last launch left from the seat (its missile
-   * drawn there as it leaves, scene/SwarmFx.tsx), or none.
+   * `out`, and the way it leaves (unit) into `dir`. `lead`: how far it first flies that way, cells, or 'sweep', the
+   * swarm pod's own sweep out of the pack (lib/swarm/swarmFlight.ts planFlight). `scatter`: its volley's spread round
+   * the aim against the pod's (1 the same; lib/swarm/swarmRules.ts scatterOffset). `side` 1 is the launcher drawn on
+   * the screen's right. Left out, the pod's own launchers.
    */
-  launchFrom?: { at: (eye: readonly number[], f: { F: readonly number[]; R: readonly number[]; V: readonly number[] }, side: 1 | -1, shot: number, out: number[], dir: number[]) => number[]; lead: number; fired?: (side: 1 | -1, shot: number) => void; seatTube?: (side: 1 | -1) => number; seatSplay?: () => number }
+  launchFrom?: { at: (eye: readonly number[], f: { F: readonly number[]; R: readonly number[]; V: readonly number[] }, side: 1 | -1, shot: number, out: number[], dir: number[]) => number[]; lead: number | 'sweep'; scatter?: number; fired?: (side: 1 | -1, shot: number) => void }
 }
 
 const looks = new Map<string, ShipLook>()

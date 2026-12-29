@@ -16,7 +16,8 @@ vi.mock('../../../sfxFiles', async (orig) => ({
   preloadSfxFiles: vi.fn(),
 }))
 
-import { GUN_HIT_GAP_MS, GUN_LEVEL, GUN_LOOP_AT, GUN_LOOP_END, GUN_LOOP_START, GUN_XFADE_S, gunHit, gunHold, gunRound, resetGatlingSoundForTest } from '../gatlingSound'
+import { canLoaded, CAN_LOADED_LEVEL } from '../ammoCanSound'
+import { BLOCK_BREAK_GAP_MS, blockBreak, GUN_HIT_GAP_MS, GUN_LEVEL, GUN_LOOP_AT, GUN_LOOP_END, GUN_LOOP_START, GUN_XFADE_S, gunHit, gunHold, gunRound, resetGatlingSoundForTest } from '../gatlingSound'
 import { useSoundMutes } from '../../../../store/useSoundMutes'
 import { forgetSfxSwitch } from '../../../../store/sfxSwitch'
 import { setTvOn } from '../../../../store/tvOn'
@@ -125,6 +126,27 @@ describe('hits on a block', () => {
     gunHit(60, 2000, () => 0.5)
     const [near, far] = sources()
     expect(levelOf(far).target).toBeLessThan(levelOf(near).target)
+  })
+})
+
+describe('a block broken loose, and an Ammo Can loaded', () => {
+  it('one of the five, never the same twice in a row, at most one every BLOCK_BREAK_GAP_MS', () => {
+    audio.bufs = Object.fromEntries([1, 2, 3, 4, 5].map((i) => [`block-break-c-${i}`, { name: `block-break-c-${i}`, duration: 0.3 }]))
+    const heard = [1000, 1000 + BLOCK_BREAK_GAP_MS - 1, 1000 + BLOCK_BREAK_GAP_MS].map((t) => blockBreak(1, t, () => 0.5))
+    expect(heard).toEqual([true, false, true])
+    expect(sources().map((n) => (n.buffer as { name: string }).name)).toEqual(['block-break-c-3', 'block-break-c-4'])
+  })
+
+  it('the load once, under the fire loop, and not again over itself', () => {
+    audio.bufs = { 'ammo-loaded': { name: 'ammo-loaded', duration: 1.25 } }
+    ac.currentTime = 10
+    expect(canLoaded()).toBe(true)
+    ac.currentTime = 11
+    expect(canLoaded()).toBe(false)
+    ac.currentTime = 11.3
+    expect(canLoaded()).toBe(true)
+    expect(named('ammo-loaded')).toHaveLength(2)
+    expect(((named('ammo-loaded')[0].outputs as FakeNode[])[0].gain as FakeParam).target).toBeCloseTo(CAN_LOADED_LEVEL, 6)
   })
 })
 

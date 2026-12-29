@@ -8,7 +8,7 @@
 | gun-tail.mp3 | the thunder after you let go: the cannon's ring-out, the burst rolling back darker four times, the GAU-8's growl heard from the ground, thunder under it (4.6 s) | Freesound 163119, DVIDS 151088, Mixkit 1296, 1690 and synthesis |
 | gun-hit-1.mp3, gun-hit-2.mp3, gun-hit-3.mp3 | a heavy round on a block: a low punch, a crack, struck metal, falling stone; 2 and 3 with a ricochet (0.62 s each) | Mixkit 2980, 403 (1); 2177, 404 (2); 2183, 400 (3); and synthesis |
 
-**These seven files, and the twenty below (block breaks, tractor beam, ULTRASURVEY, work pad), are not covered by this repository's licence.** They
+**These seven files, and the sixteen below (block breaks, tractor beam, ULTRASURVEY, work pad, Ammo Can), are not covered by this repository's licence.** They
 contain recordings under the
 [Mixkit Sound Effects Free License](https://mixkit.co/license/#sfxFree), not
 CC BY-SA 4.0 (`LICENSE`), and are excluded from it (`NOTICE.md`, Third-party
@@ -74,7 +74,8 @@ GUN_FILES), behind lib/sfx.ts's gates.
 
 | File | What |
 | --- | --- |
-| block-break-1.mp3, block-break-2.mp3, block-break-3.mp3 | a block the gatling breaks loose: struck steel over a heavy metal hit (0.15 s) |
+| block-break-c-1.mp3 to block-break-c-5.mp3 | a block the gatling breaks loose: a soft thud into a spill of gravel and crumbling stone (0.29 to 0.34 s) |
+| ammo-loaded.mp3 | an Ammo Can fed to the gun: the can's latch, the belt feeding, the handle's clunk, a ready ping (1.25 s) |
 | tractor-start.mp3 | GATHER on: the emitter switch, a transformer winding up, the beam opening (1.2 s) |
 | tractor-loop.mp3 | GATHER held: a deep hum pulling 2.5 times a second, glass shimmer, air, crackle; a 4 s seamless loop three times over (the app loops the middle copy) |
 | tractor-stop.mp3 | GATHER let go: the beam falling and darkening, the emitter shutting (1.1 s) |
@@ -90,20 +91,31 @@ encoded as the gatling's are: 44.1 kHz mono MP3, LAME VBR quality 6, quality 2 f
 
 | Source | Title | Author | Used for |
 | --- | --- | --- | --- |
-| [Freesound 386130](https://freesound.org/people/ldezem/sounds/386130/) | Anvil - Lokomo 125 kg - Hammer on 6mm steel 1 time short | ldezem | the tink in every block break |
-| [Freesound 784157](https://freesound.org/people/loganzsound/sounds/784157/) | Metal Plate Hit 6 | loganzsound | block break 2 |
-| [Freesound 270589](https://freesound.org/people/michorvath/sounds/270589/) | Anvil Hit 1 | michorvath | block break 3; the work pad guards |
-| [Freesound 478038](https://freesound.org/people/bozerikje/sounds/478038/) | Glass and chrystal ping ding | bozerikje | block break 1; the work pad tiles |
+| [Freesound 270589](https://freesound.org/people/michorvath/sounds/270589/) | Anvil Hit 1 | michorvath | the work pad guards |
+| [Freesound 478038](https://freesound.org/people/bozerikje/sounds/478038/) | Glass and chrystal ping ding | bozerikje | the work pad tiles |
 | [Freesound 745014](https://freesound.org/people/tix99/sounds/745014/) | Glass Ping | tix99 | the work pad tiles |
-| [Freesound 435223](https://freesound.org/people/dersinnsspace/sounds/435223/) | Tube hit 08, high+ringing | dersinnsspace | metal resonance: tractor start, catches, clamps, guards |
+| [Freesound 435223](https://freesound.org/people/dersinnsspace/sounds/435223/) | Tube hit 08, high+ringing | dersinnsspace | metal resonance: tractor start, catches, clamps, guards; the Ammo Can's ready ping |
 | [Freesound 189217](https://freesound.org/people/Starvolt/sounds/189217/) | Axe Drop 1 Rear.wav | Starvolt | the catch clunk |
-| [Freesound 349688](https://freesound.org/people/thaighaudio/sounds/349688/) | 070916 Machine room transformer hum 1.wav | thaighaudio | the hum of the tractor beam, the charge and the work pad |
+| [Freesound 349688](https://freesound.org/people/thaighaudio/sounds/349688/) | 070916 Machine room transformer hum 1.wav | thaighaudio | the hum of the tractor beam, the charge and the work pad; the Ammo Can's energy swell |
 | [Freesound 547900](https://freesound.org/people/nicotep/sounds/547900/) | EDF_Electrical_substation.wav | nicotep | the tractor loop and the work pad |
-| [Freesound 362975](https://freesound.org/people/follytowers/sounds/362975/) | Big Tesla coil sound cut.wav | follytowers | crackle: tractor loop, charge, burst |
+| [Freesound 362975](https://freesound.org/people/follytowers/sounds/362975/) | Big Tesla coil sound cut.wav | follytowers | crackle: tractor loop, charge, burst, the Ammo Can |
 | [Freesound 396293](https://freesound.org/people/BJCurlee/sounds/396293/) | Wine Glass Ringing/Singing | BJCurlee | shimmer: tractor loop, charge, the work pad bloom |
 | [Freesound 723700](https://freesound.org/people/HECKFRICKER/sounds/723700/) | Ventilation Ouput, Large, Airy | HECKFRICKER | the air in the tractor loop |
+| [Freesound 392008](https://freesound.org/people/burbujafilms/sounds/392008/) | HEAVY BAG DROP DIRT.wav | burbujafilms | the block break's thud |
+| [Freesound 319222](https://freesound.org/people/worthahep88/sounds/319222/) | Single Rock hit Dirt.wav | worthahep88 | the block break's thud |
+| [Freesound 319229](https://freesound.org/people/worthahep88/sounds/319229/) | Single Rock hit dirt 2.wav | worthahep88 | the block break's thud |
+| [Freesound 570970](https://freesound.org/people/dichardson/sounds/570970/) | Gravel Drop 1.wav | dichardson | the block break's gravel |
+| [Freesound 179341](https://freesound.org/people/lolamadeus/sounds/179341/) | Gravel Impacts and Falls.wav | lolamadeus | the block break's gravel |
+| [Freesound 521956](https://freesound.org/people/Kastenfrosch/sounds/521956/) | Stone Crumble 2 | Kastenfrosch | the block break's crumbling stones |
+| [Freesound 586544](https://freesound.org/people/DanielPickens/sounds/586544/) | Ammo Box, Open-Close, Moving Handle.wav | DanielPickens | the Ammo Can's latch and lid |
+| [Freesound 875288](https://freesound.org/people/Eoghan_HS/sounds/875288/) | Metal case with latches | Eoghan_HS | the Ammo Can's latch |
+| [Freesound 881369](https://freesound.org/people/ser%C3%B8ut%C5%8Dnin--depriv%C9%99d/sounds/881369/) | An M60 machine gun being fully reloaded with the chain being replaced and top clamped shut // one take (foley) | serøutōnin//deprivəd | the Ammo Can's belt and clunk |
+| [Freesound 734608](https://freesound.org/people/Vrymaa/sounds/734608/) | Chains - heavy | Vrymaa | the Ammo Can's belt |
+| [Freesound 128157](https://freesound.org/people/ibirdfilm/sounds/128157/) | Rifle Cartridges clanging.mp3 | ibirdfilm | the rounds feeding from the Ammo Can |
+| [Freesound 737219](https://freesound.org/people/areniporgen/sounds/737219/) | Browning M2 chamber | areniporgen | the Ammo Can's handle, clunk and feed |
+| [Freesound 855598](https://freesound.org/people/qubodup/sounds/855598/) | Pulling and Releasing Barrett M82A1 Charging Handle to Load Round 1 (from a US National Guard video, public domain) | qubodup | the Ammo Can's handle and clunk |
 
-With thanks to every author above; HECKFRICKER and dersinnsspace asked for a mention.
+With thanks to every author above; HECKFRICKER, dersinnsspace and serøutōnin//deprivəd asked for a mention.
 
 ## Mixkit recordings (Mixkit Sound Effects Free License)
 
@@ -113,11 +125,10 @@ above.
 
 | Number | Title | Used for |
 | --- | --- | --- |
-| 2980 | Factory metal hard hit | the weight under the block break |
 | 904 | Electricity reactor buzz | the body of the tractor loop |
 | 2138 | Electricity intense hum | the edge of the tractor loop |
 | 1808 | Electric switch | the emitter switch |
-| 2857 | Gear fast lock tap | the emitter switch; the charge's ratchet; the work pad settling |
+| 2857 | Gear fast lock tap | the emitter switch; the charge's ratchet; the work pad settling; the Ammo Can's feed |
 | 3201 | Electric charge hum | the tractor start |
 | 1465 | Vacuum swoosh transition | the in-breath of the tractor start and the end of the charge |
 | 1811 | Electric kitchen mixer stop | the tractor stop's motor |
@@ -125,7 +136,7 @@ above.
 | 1458 | Steam swoosh | the tractor stop's air |
 | 2853 | Safe lock | the emitter shutting; catch 1's latch; a clamp |
 | 2608 | Air zoom vacuum | the in-rush before each catch; the end of the work pad folding |
-| 201 | Prison metal door close | the low end of catches, clamps and guards |
+| 201 | Prison metal door close | the low end of catches, clamps and guards; the weight of the Ammo Can's clunk |
 | 3154 | Mechanical crate pick up | catch 2's latch |
 | 2849 | Shut and lock | catch 3's latch |
 | 2858 | Gear metallic lock sound | clamps; a guard |
@@ -140,8 +151,10 @@ above.
 | 2958 | Collapsing structure | the burst |
 | 2599 | Heavy electric shockwave impact | the burst's pulse |
 | 1296 | Thunder deep rumble | under the burst's tail |
-| 403, 400, 404 | Stone debris falling; Stones and rocks falling; Dusty debris short fall | earth and stones burying the ship |
+| 403, 400, 404 | Stone debris falling; Stones and rocks falling; Dusty debris short fall | earth and stones burying the ship; 404 is also the fine dust in the block break |
 | 2936 | Wine glass clink | the work pad bloom |
+| 1665 | Shotgun hard pump | a layer of the Ammo Can's clunk |
+| 1679 | Sci fi plasma gun power up | the Ammo Can's energy swell |
 
 How they are made: the sound designer's render script and notes, kept with the owner's project files (not in this
 repository), from the recordings above.

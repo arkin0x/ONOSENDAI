@@ -203,6 +203,34 @@ for (const S of SIZES.length ? SIZES : ['390x844', '1440x900']) {
       await fall()
       await page.waitForTimeout(10000)
       await look([0, 0.15, 1])
+      await page.waitForTimeout(2500)
+      // Shards a few gibsons ahead along the look, each in the cell of the surface there.
+      console.log(S, 'shards ahead', JSON.stringify(await page.evaluate(async () => {
+        const wb = await window.__imp('/src/store/wellBuilds.ts')
+        const g = await window.__imp('/src/lib/wellGrid/wellGrid.ts')
+        const { wellWalker, wellField } = await window.__imp('/src/store/wellHold.ts')
+        const { terrainCursor } = await window.__imp('/src/lib/terrain/terrainCursor.ts')
+        const w = wb.useWellBuilds.getState().wells[0]
+        const C = new Float64Array(3)
+        wellField.centreOf(wellField.slotOf(w.key), C)
+        const me = [wellWalker.p[0] - C[0], wellWalker.p[1] - C[1], wellWalker.p[2] - C[2]]
+        const n = Math.hypot(...me), up = me.map((x) => x / n)
+        const L = terrainCursor.look ?? [0, 0, 1]
+        const dl = L[0] * up[0] + L[1] * up[1] + L[2] * up[2]
+        const ahead = [L[0] - dl * up[0], L[1] - dl * up[1], L[2] - dl * up[2]]
+        const al = Math.hypot(...ahead) || 1
+        const side = [up[1] * ahead[2] - up[2] * ahead[1], up[2] * ahead[0] - up[0] * ahead[2], up[0] * ahead[1] - up[1] * ahead[0]].map((x) => x / al)
+        const put = []
+        for (const [fwd, lat] of [[2.6, -0.9], [3.6, 1.1], [5.2, 0]]) {
+          const q = me.map((x, i) => x + (ahead[i] / al) * fwd + side[i] * lat)
+          const qn = Math.hypot(...q)
+          const c = g.cellOf(w.grid, (q[0] / qn) * (w.grid.r + 0.1), (q[1] / qn) * (w.grid.r + 0.1), (q[2] / qn) * (w.grid.r + 0.1))
+          wb.buildsOf(w.id).shards.set(`${c.f}:${c.i}:${c.j}:${c.k}`, 'wellbuild-crystal')
+          put.push(c)
+        }
+        wb.useWellBuilds.setState((s) => ({ version: s.version + 1 }))
+        return put
+      })))
       await page.waitForTimeout(3000)
       await shot('side')
       const placed = await page.evaluate(async () => {

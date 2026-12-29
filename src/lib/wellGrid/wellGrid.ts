@@ -43,7 +43,6 @@ export const FACE_BASIS: ReadonlyArray<{ n: Vec3; s: Vec3; t: Vec3 }> = [
 export const FACE_NAMES = ['+x', '-x', '+y', '-y', '+z', '-z'] as const
 
 const QUARTER = Math.PI / 2
-const EIGHTH = Math.PI / 4
 const dot = (a: Vec3, x: number, y: number, z: number): number => a[0] * x + a[1] * y + a[2] * z
 
 /** Cells per face edge for a core radius r (gibsons): 0 below MIN_BUILD_RADIUS. */

@@ -232,7 +232,7 @@ describe('walking on the builds (rule 7: the top sphere, the side planes)', () =
     expect(n[1]).toBeGreaterThan(0.9)
   })
   it('a wall two cells high stops the walk at its side plane, and the rest slides', () => {
-    const solid = (f: number, i: number, j: number, k: number): boolean => f === 2 && i === 21 && k <= 1
+    const solid = (f: number, i: number, _j: number, k: number): boolean => f === 2 && i === 21 && k <= 1
     const p0 = at(g32, 2, 20.5, 20.5, 0.001), p = at(g32, 2, 21.4, 20.9, 0.001)
     const v = [8, 0, 3], n = [0, 0, 0]
     sweepBuilds(g32, solid, p0, p, v, false, n)
@@ -243,7 +243,7 @@ describe('walking on the builds (rule 7: the top sphere, the side planes)', () =
     expect(v[0]).toBeLessThan(8)
   })
   it('a single cell is stepped up onto from the ground', () => {
-    const solid = (f: number, i: number, j: number, k: number): boolean => f === 2 && i === 21 && k === 0
+    const solid = (f: number, i: number, _j: number, k: number): boolean => f === 2 && i === 21 && k === 0
     const p0 = at(g32, 2, 20.5, 20.5, 0.0001), p = at(g32, 2, 21.3, 20.5, 0.0001)
     const v = [8, 0, 0], n = [0, 0, 0]
     expect(sweepBuilds(g32, solid, p0, p, v, true, n)).toBe(true)

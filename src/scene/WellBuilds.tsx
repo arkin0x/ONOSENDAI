@@ -267,7 +267,7 @@ function WellFrame({ well, axes }: { well: SandboxWell; axes: ViewAxes }): JSX.E
     const ghostGeo = new BufferGeometry()
     const ghostLineGeo = new BufferGeometry()
     const outlineGeo = new BufferGeometry()
-    const fill = new MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.3, depthWrite: false, side: DoubleSide, ...NO_BLOOM_BLEND })
+    const fill = new MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.3, depthWrite: false, side: DoubleSide, forceSinglePass: true, ...NO_BLOOM_BLEND })
     fill.toneMapped = false
     const ghostLine = new LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.9, ...NO_BLOOM_BLEND })
     const outline = new LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.85, ...NO_BLOOM_BLEND })

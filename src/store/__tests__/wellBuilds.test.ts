@@ -110,7 +110,7 @@ describe('a moving well\'s build carries the walker (rule 4)', () => {
     const { field, well, env } = setup()
     // A moving copy of the sandbox well: the same grid, on a slow orbit.
     const orbit = { a: 300, b: 300, P: 600, Pp: 6000, phase: 0, sense: 1, pair: false, C: [2000, 2000, 2000] as const, U0: [1, 0, 0] as const, V0: [0, 0, 1] as const }
-    const moving: SandboxWell = { ...well, key: 'wellbuild:test-wild', id: 'wild:test:0', wild: { ...(orbit as never), bx: ROOM.x, by: ROOM.y, bz: ROOM.z } as never }
+    const moving: SandboxWell = { ...well, key: 'wellbuild:test-wild', id: 'wild:test:0', wild: { ...orbit, bx: ROOM.x, by: ROOM.y, bz: ROOM.z } as never }
     useWellBuilds.setState({ wells: [moving] })
     field.setSandbox([{ key: moving.key, at: { x: ROOM.x, y: ROOM.y, z: ROOM.z }, plane: 0, cores: 32, strength: 1, instant: true, move: { orbit, member: 0 } }], 0)
     field.setAnchor({ x: ROOM.x + 2000n, y: ROOM.y + 2000n, z: ROOM.z + 2000n })

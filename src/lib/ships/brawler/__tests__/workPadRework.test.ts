@@ -6,8 +6,8 @@
  */
 
 import { afterEach, describe, expect, it } from 'vitest'
-import { layoutAt, layoutBlocks, layoutCount, layoutWith, padBox, padCell, padLocal, padReader, padRoom, padSpot, shipRoom, validLayout, withPadBlocks, padWall, SPOT_BACK } from '../../workPad'
-import { deltaOf, emptyDelta, emptyRecord, inventoryFrom, mergeRecords, newerPads, padsHeld, withDelta } from '../../../inventoryRecord'
+import { layoutAt, layoutBlocks, layoutCount, layoutWith, padBox, padCell, padLocal, padReader, padRoom, padSpot, shipRoom, validLayout, withPadBlocks, padWall, PAD_MAX_BLOCKS, SPOT_BACK, type PadLayout } from '../../workPad'
+import { MAX_RECORD_CHARS, PADS, deltaOf, emptyDelta, emptyRecord, inventoryFrom, mergeRecords, newerPads, onePadCopy, padsHeld, planRecord, withDelta, type InventoryRecord } from '../../../inventoryRecord'
 import { emptyInventory, tidyInventory } from '../../../terrain/terrainDb'
 import { shipDrive, resetShipDrive } from '../../drive'
 
@@ -142,6 +142,57 @@ describe('the layout is kept in your bag, with the ship, and syncs', () => {
     // Read into the bag.
     expect(inventoryFrom(emptyInventory(), mergeRecords(r1, r2)).pads?.brawler).toEqual(two)
   })
+  // Review of 2026-12-29, finding 4: one copy of a layout in the record, and a full pad never pushes it past its cap.
+  /** A full pad (PAD_MAX_BLOCKS), its blocks spread over the cube and its kinds mixed, as a worst case for the deflate. */
+  const fullPad = (t: number, seed: number): PadLayout => {
+    let l: PadLayout | null = null
+    let r = seed >>> 0 || 1
+    const next = (n: number): number => { r ^= r << 13; r ^= r >>> 17; r ^= r << 5; return (r >>> 0) % n }
+    while (layoutCount(l) < PAD_MAX_BLOCKS) l = layoutWith(l, next(16), next(16), next(16), 1 + next(255), t)
+    return l!
+  }
+  const onlyPads = (id: string, l: PadLayout, at: number): InventoryRecord => withDelta(emptyRecord(), id, { add: { 1: 40, 2: 30 }, spend: {}, compiler: false, pads: { brawler: l } }, at)
+  const copies = (r: InventoryRecord): string[] => Object.entries(r.devices).filter(([, d]) => d.x?.[PADS] !== undefined).map(([id]) => id)
+
+  it('a newer layout written drops that pad from every other device\'s entry', () => {
+    const old = layoutWith(null, 1, 1, 1, 4, 100)
+    const now = layoutWith(null, 2, 2, 2, 5, 200)
+    const r = mergeRecords(onlyPads('dev-a', old, 1), onlyPads('dev-b', old, 1))
+    const written = withDelta(r, 'dev-c', { add: {}, spend: {}, compiler: false, pads: { brawler: now } }, 3)
+    expect(copies(written)).toEqual(['dev-c'])
+    expect(padsHeld(written).brawler).toEqual(now)
+    // The other devices' numbers are untouched.
+    expect(written.devices['dev-a'].a).toEqual({ 1: 40, 2: 30 })
+  })
+  it('a stale copy read back from the relay is dropped again on merge, whichever way round', () => {
+    const old = layoutWith(null, 1, 1, 1, 4, 100)
+    const now = layoutWith(null, 2, 2, 2, 5, 200)
+    const relay = mergeRecords(onlyPads('dev-a', old, 1), onlyPads('dev-b', now, 2))
+    const here = onlyPads('dev-a', old, 1)
+    for (const m of [mergeRecords(here, relay), mergeRecords(relay, here)]) {
+      expect(copies(m)).toEqual(['dev-b'])
+      expect(padsHeld(m).brawler).toEqual(now)
+    }
+    // Already one copy: the same record back.
+    const one = mergeRecords(here, relay)
+    expect(onePadCopy(one)).toBe(one)
+  })
+  it('a full pad and several devices stay under MAX_RECORD_CHARS', () => {
+    let r = emptyRecord()
+    for (let i = 0; i < 6; i++) r = mergeRecords(r, onlyPads(`dev-${i}`, fullPad(100 + i, 7919 * (i + 1)), i + 1))
+    expect(copies(r)).toEqual(['dev-5'])
+    const { text } = planRecord(r, 'dev-5', 10)
+    expect(text.length).toBeLessThan(MAX_RECORD_CHARS)
+    // A full pad alone is a few thousand characters, so there is room for everything else the record holds.
+    expect(text.length).toBeLessThan(MAX_RECORD_CHARS / 4)
+    // Even a record from before this rule, with a full copy in every device, is written with one.
+    const raw: InventoryRecord = { ...r, devices: { ...r.devices } }
+    for (let i = 0; i < 6; i++) raw.devices[`dev-${i}`] = { ...raw.devices[`dev-${i}`], x: { [PADS]: { brawler: fullPad(100 + i, 7919 * (i + 1)) } } }
+    const planned = planRecord(raw, 'dev-5', 10)
+    expect(copies(planned.rec)).toEqual(['dev-5'])
+    expect(planned.text.length).toBeLessThan(MAX_RECORD_CHARS)
+  })
+
   it('kept on this device as the bag is, malformed layouts dropped', () => {
     const l = layoutWith(null, 1, 1, 1, 4, 100)
     const t = tidyInventory({ ...emptyInventory(), pads: { brawler: l, bad: { t: 'x' } } })

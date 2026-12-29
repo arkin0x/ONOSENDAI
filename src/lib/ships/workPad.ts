@@ -39,6 +39,15 @@ export const PAD_RAISE = 0.025
 /** How high the pilot's eye stands over the feet, in gibsons: written by your avatar as you sit (scene/Avatar.tsx), what a ship left on its pad is drawn round (scene/ships/ParkedShip.tsx). */
 export const parkedEye = { eye: 1.5 }
 
+/**
+ * The most blocks a pad holds (coordinator, 2026-12-29, after the review): plenty for a work bench, and its one layout
+ * stays a few thousand characters in the inventory record (lib/inventoryRecord.ts PADS, MAX_RECORD_CHARS). PLACE
+ * past it is refused with PAD_FULL.
+ */
+export const PAD_MAX_BLOCKS = 512
+/** What the field's line says when a pad already holds PAD_MAX_BLOCKS. */
+export const PAD_FULL = 'The work pad is full.'
+
 /** The layers that must be free of blocks to set a pad down: the ship's own and the two over it. */
 export const ROOM_LAYERS = 3
 /** How far behind the ship you are stood when it is set down, in gibsons: clear of its tail (4.3 units at 0.68). */

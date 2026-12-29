@@ -61,7 +61,7 @@ import { walkLookDirection } from './walkFluid'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { setTerrainWalls, type WallItem } from './walkWalls'
 import { escapeState } from '../lib/ships/ultrasurvey'
-import { layoutAt, layoutWith, padAreaAt, padWall, type PadLayout } from '../lib/ships/workPad'
+import { PAD_FULL, PAD_MAX_BLOCKS, layoutAt, layoutCount, layoutWith, padAreaAt, padWall, type PadLayout } from '../lib/ships/workPad'
 import { takeSceneTaps, usePad } from './usePad'
 import { CELLS, chunkOf, chunkKey, parseChunkKey, type ChunkBase } from '../lib/terrain/coords'
 import { RING, TerrainWorld, REACH, type Change, type ChunkSlot } from '../lib/terrain/world'
@@ -1150,6 +1150,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       const pad = padAreaAt(s, dx, dy, dz)
       if (pad && !isFlareSlot(id) && id !== CORE_BLOCK && !isAurora(id) && !isQuarry(id)) {
         if (layoutAt(inv.pads?.[pad.kind], pad.u, pad.h, pad.v)) return false
+        if (layoutCount(inv.pads?.[pad.kind]) >= PAD_MAX_BLOCKS) { get().say(PAD_FULL); return false }
         if (walkerAt(s, cell)) { get().say('Step back to place it.'); return false }
         const left = inv.counts[id] - 1
         const counts = { ...inv.counts }

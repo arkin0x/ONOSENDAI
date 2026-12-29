@@ -389,7 +389,7 @@ export function mergeRecords(a: InventoryRecord, b: InventoryRecord): InventoryR
   if (folded) out.folded = folded
   const x = mergeExtra(a.x, b.x)
   if (x) out.x = x
-  return out
+  return onePadCopy(out)
 }
 
 /**
@@ -556,7 +556,8 @@ export function withDelta(r: InventoryRecord, id: string, delta: InventoryDelta,
   }
   // A ship's WORK PAD blocks: this device's own copy of the layout, the later of what it held and what changed.
   const x = delta.pads ? { ...dev.x, [PADS]: newerPads(padsOf(dev.x), delta.pads) } : dev.x
-  return { ...r, devices: { ...r.devices, [id]: { ...dev, a, s, u: Math.max(dev.u, nowS), ...(x ? { x } : {}) } }, tools }
+  const out = { ...r, devices: { ...r.devices, [id]: { ...dev, a, s, u: Math.max(dev.u, nowS), ...(x ? { x } : {}) } }, tools }
+  return delta.pads ? onePadCopy(out) : out
 }
 
 /**
@@ -565,6 +566,16 @@ export function withDelta(r: InventoryRecord, id: string, delta: InventoryDelta,
  * by the ship's kind, each stamped with when it changed. What you hold is the latest stamp of any device's (or any
  * folded device's): the device that changed it last wins, a layout at a time. An older client carries the field
  * through as any it does not know.
+ *
+ * Each layout is kept in ONE place (onePadCopy, review of 2026-12-29): the entry holding its latest stamp. A newer one
+ * written drops that kind from every other device's `pads` (and the folded fields'), so stale copies never pile up
+ * device by device toward MAX_RECORD_CHARS. With at most PAD_MAX_BLOCKS blocks a pad (lib/ships/workPad.ts), one
+ * full layout is a few thousand characters.
+ *
+ * Known limit (review of 2026-12-29, minor 6): a layout is the latest writer's whole, while the block counts that
+ * paid for it add up. Edits to one pad on two devices before they sync keep only the later device's layout: blocks
+ * the other placed are gone (their cost spent), and a block both mined is counted twice. A pad is a work bench, used
+ * on one device at a time; merging layouts cell by cell would need a stamp per cell.
  */
 export const PADS = 'pads'
 
@@ -585,6 +596,55 @@ export function padsOf(x: Extra | undefined): Record<string, PadLayout> {
 export function newerPads(a: Record<string, PadLayout>, b: Record<string, PadLayout>): Record<string, PadLayout> {
   const out = { ...a }
   for (const [k, l] of Object.entries(b)) if (!out[k] || l.t > out[k].t) out[k] = l
+  return out
+}
+
+/**
+ * The record with each kind's layout kept in one place only: the device entry with its latest stamp (at the same stamp,
+ * the first device id in order), or the folded fields when theirs is later than every device's. Every other copy of
+ * that kind is dropped, and a `pads` left empty goes. Unchanged entries are the same objects.
+ */
+export function onePadCopy(r: InventoryRecord): InventoryRecord {
+  const ids = Object.keys(r.devices).sort()
+  const best: Record<string, { at: string | null; t: number }> = {}
+  for (const id of ids) for (const [k, l] of Object.entries(padsOf(r.devices[id].x))) if (!best[k] || l.t > best[k].t) best[k] = { at: id, t: l.t }
+  for (const [k, l] of Object.entries(padsOf(r.folded?.x))) if (!best[k] || l.t > best[k].t) best[k] = { at: null, t: l.t }
+  /** `x` with only the layouts kept at `at`, or the same `x` when nothing changes. */
+  const trimmed = (x: Extra | undefined, at: string | null): Extra | undefined => {
+    const raw = x?.[PADS]
+    if (!x || raw === undefined) return x
+    const keep: Record<string, PadLayout> = {}
+    for (const [k, l] of Object.entries(padsOf(x))) if (best[k]?.at === at) keep[k] = l
+    const before = raw && typeof raw === 'object' ? Object.keys(raw) : []
+    if (before.length === Object.keys(keep).length && before.every((k) => k in keep)) return x
+    const out = { ...x }
+    if (Object.keys(keep).length) out[PADS] = keep
+    else delete out[PADS]
+    return out
+  }
+  let devices = r.devices
+  for (const id of ids) {
+    const d = r.devices[id]
+    const x = trimmed(d.x, id)
+    if (x === d.x) continue
+    if (devices === r.devices) devices = { ...r.devices }
+    const nd: DeviceInventory = { a: d.a, s: d.s, u: d.u }
+    if (x && Object.keys(x).length) nd.x = x
+    devices[id] = nd
+  }
+  let folded = r.folded
+  if (folded) {
+    const x = trimmed(folded.x, null)
+    if (x !== folded.x) {
+      const t = { ...folded.t }
+      if (!x || x[PADS] === undefined) delete t[PADS]
+      folded = x && Object.keys(x).length ? { x, t } : undefined
+    }
+  }
+  if (devices === r.devices && folded === r.folded) return r
+  const out: InventoryRecord = { ...r, devices }
+  if (folded) out.folded = folded
+  else delete out.folded
   return out
 }
 
@@ -770,7 +830,7 @@ export class InventoryTooLarge extends Error {
  * MAX_RECORD_CHARS.
  */
 export function planRecord(r: InventoryRecord, folder = '', nowS = Math.floor(Date.now() / 1000)): { text: string; rec: InventoryRecord } {
-  let rec = r
+  let rec = onePadCopy(r)
   let text = encodeRecord(rec)
   if (text.length > RETIRE_AT) { rec = foldIdle(rec, folder, nowS); text = encodeRecord(rec) }
   // A save never fails because of something this version does not even read: the folded devices' kept fields give

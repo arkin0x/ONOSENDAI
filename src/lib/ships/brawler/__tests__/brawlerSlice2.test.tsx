@@ -289,4 +289,21 @@ describe('ULTRASURVEY on the HUD', () => {
       expect(m.all().map((h) => textOf(h)).join(' ')).toContain('25')
     } finally { await m.unmount() }
   })
+  it('stays hidden in a HUD mounted after an ULTRASURVEY finished, as a change of view mounts one (owner, 2026-12-29)', async () => {
+    const { UltraHud } = await import('../../../../hud/UltraHud')
+    const { ULTRA_CELL } = await import('../../../../store/useSeatUtility')
+    seat(true)
+    const cells = new Array(27).fill(ULTRA_CELL.done)
+    // A burst a minute ago, its last survey landed: the store keeps when it finished.
+    useUltra.setState({ since: null, left: 0, cells, burstAt: performance.now() - 60_000 })
+    expect(useUltra.getState().doneAt).not.toBeNull()
+    useUltra.setState({ doneAt: performance.now() - 50_000 })
+    const m = await mount(createElement(UltraHud))
+    try {
+      expect(m.all().filter((h) => String(h.props.className ?? '').includes('ultra-hud'))).toHaveLength(0)
+    } finally { await m.unmount() }
+    // A new charge clears it again.
+    useUltra.setState({ since: performance.now(), burstAt: null })
+    expect(useUltra.getState().doneAt).toBeNull()
+  })
 })

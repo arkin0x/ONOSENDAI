@@ -49,7 +49,15 @@ export const seatUtilityHas = (h: UtilityHold): boolean => seatUtility().include
  * the ship, by cellIndex (ULTRA_CELL: nothing to do, surveyed before, queued, surveyed now), for the HUD's cluster
  * (hud/UltraHud.tsx); when the burst went off (performance.now), or null.
  */
-export const useUltra = create<{ since: number | null; left: number; cells: readonly number[]; burstAt: number | null }>(() => ({ since: null, left: 0, cells: [], burstAt: null }))
+export const useUltra = create<{ since: number | null; left: number; cells: readonly number[]; burstAt: number | null; doneAt: number | null }>(() => ({ since: null, left: 0, cells: [], burstAt: null, doneAt: null }))
+// When the last survey of a burst landed, kept here and not in the HUD (owner, 2026-12-29: "after an ultrasurvey, I
+// sometimes get the hex block UI overlay again when going into 3rd person"): a HUD mounted afresh, as a change of view
+// does, then sees an old finish as old, and never shows the cluster again.
+useUltra.subscribe((u) => {
+  const finished = u.since === null && u.left === 0 && u.burstAt !== null
+  if (finished && u.doneAt === null) useUltra.setState({ doneAt: performance.now() })
+  else if (!finished && u.doneAt !== null) useUltra.setState({ doneAt: null })
+})
 /** A chunk's state in useUltra cells. */
 export const ULTRA_CELL = { none: 0, before: 1, queued: 2, done: 3 } as const
 /** GATHER held. */
@@ -287,5 +295,5 @@ export function resetSeatUtilityForTest(): void {
   releaseGather(); releaseUltra(); foldWorkPad()
   queue.length = 0; queueField = null; running = false
   escapeState.on = false
-  useUtilityMenu.setState({ open: false }); useUltra.setState({ since: null, left: 0, cells: [], burstAt: null }); useWorkPad.setState({ landed: false, pad: null })
+  useUtilityMenu.setState({ open: false }); useUltra.setState({ since: null, left: 0, cells: [], burstAt: null, doneAt: null }); useWorkPad.setState({ landed: false, pad: null })
 }

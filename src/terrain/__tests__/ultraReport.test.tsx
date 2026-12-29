@@ -1,6 +1,9 @@
 /**
  * ultraReport.test.tsx - the ULTRASURVEY report (owner, 2026-12-29; onosendai/brawler-build-2026-12-28/ULTRA-REPORT-BRIEF.md):
  * - COMMON MATERIALS summed over every scanned chunk of the 27; FINDS one row each, never summed;
+ * - round 2 (owner, 2026-12-29): FINDS first, grouped by kind, rarest kind first, each group's totals the sum of its
+ *   chunks' rows; a group opens and closes like an accordion (all closed as the report opens), and a chunk's card
+ *   opened from an open group comes BACK to it still open; COMMON MATERIALS stays a flat list;
  * - the cubes: scanned chunks lit, unscanned ones dark, yours edged;
  * - a FIND tapped opens its chunk's own field card, with BACK to the report; its star saves that chunk;
  * - in a seat whose kind has ULTRASURVEY: a tap of its key opens the card of the chunk you are in, a hold charges;
@@ -46,8 +49,8 @@ import { emptyInventory } from '../../lib/terrain/terrainDb'
 import { TerrainWorld } from '../../lib/terrain/world'
 import { CELLS, idx, type ChunkBase } from '../../lib/terrain/coords'
 import { forgetAssays, type CardRow, type SurveyCardData } from '../../lib/terrain/assay'
-import { cellOffset, reportCell, sumRows, ultraReport, type ReportCell } from '../../lib/terrain/ultraReport'
-import { backToReport, openUltraReport, resetSurveyCards, useSurveyCard } from '../surveyCardState'
+import { cellOffset, findGroups, reportCell, sumRows, ultraReport, type ReportCell, type ReportFind } from '../../lib/terrain/ultraReport'
+import { backToReport, closeSurveyCard, openUltraReport, resetSurveyCards, useSurveyCard } from '../surveyCardState'
 import { BRAWLER, SAILFIN, type ShipKind } from '../../lib/ships/shipDef'
 import { ULTRA_TAP_MS, cellIndex, releaseUltra, resetSeatUtilityForTest, useUltra } from '../../store/useSeatUtility'
 import { releaseSeatKeys, resetSeatKeysForTest } from '../../store/seatKeys'
@@ -87,6 +90,32 @@ describe('the report\'s sums', () => {
     // The rows given are never changed by the sum.
     expect(cells[13].card!.common[0].count).toBe(100)
     expect(sumRows([row(1, 'Gridstone', 1), row(1, 'Gridstone', 2)])).toHaveLength(1)
+  })
+
+  it('FINDS grouped by kind: one group per kind, rarest first (the game\'s RARITY), its chunks by cell, its totals their sum', () => {
+    const at = (cell: number, r: CardRow): ReportFind => ({ key: `k${cell}`, cell, row: r, card: card([r], []), at: null })
+    const finds = [
+      at(4, row(7, 'Cinderrock', 3, { visible: 1, buried: 2, mined: 1 })),
+      at(20, row(42, 'Glowcore', 2, { visible: 0, buried: 2, mined: 4, prized: true })),
+      at(2, row(42, 'Glowcore', 5, { visible: 3, buried: 2, mined: 0, prized: true })),
+      at(9, row(193, 'Voidpearl', 1, { visible: 1, buried: 0, prized: true })),
+      at(11, row(7, 'Cinderrock', 1, { visible: 0, buried: 1 })),
+    ]
+    const g = findGroups(finds)
+    // Voidpearl (the rare band) over Glowcore over Cinderrock, each kind once.
+    expect(g.map((x) => x.id)).toEqual([193, 42, 7])
+    expect(g.map((x) => x.chunks.map((f) => f.cell))).toEqual([[9], [2, 20], [4, 11]])
+    for (const x of g) {
+      const sum = (k: 'count' | 'mined' | 'visible' | 'buried'): number => x.chunks.reduce((n, f) => n + f.row[k], 0)
+      expect(x.total).toMatchObject({ id: x.id, count: sum('count'), mined: sum('mined'), visible: sum('visible'), buried: sum('buried') })
+    }
+    expect(g[1].total).toMatchObject({ name: 'Glowcore', count: 7, mined: 4, visible: 3, buried: 4, prized: true })
+    // The rows given are never changed by the sum.
+    expect(finds[2].row.count).toBe(5)
+    // The report carries them.
+    const cells: ReportCell[] = Array.from({ length: 27 }, () => ({ key: null, scanned: false, card: null, at: null }))
+    for (const f of finds) cells[f.cell] = { key: f.key, scanned: true, card: card([f.row], []), at: null }
+    expect(ultraReport(cells).groups.map((x) => [x.id, x.chunks.length])).toEqual([[193, 1], [42, 2], [7, 2]])
   })
 
   it('places each chunk in its cell as the HUD\'s cluster does: x, then y, then z; the middle at 13', () => {
@@ -170,18 +199,76 @@ describe('the report on screen', () => {
       expect(looks.filter((g) => String(g.props.className).includes('is-dark'))).toHaveLength(23)
       expect(looks.filter((g) => String(g.props.className).includes('is-here')).map((g) => g.props['data-cell'])).toEqual([13])
       expect(m.says('SURVEYED4 / 27')).toBe(true)
-      // Two Glowcores in two chunks: two rows, each with its own small cubes lighting only its chunk.
+      // Two Glowcores in two chunks: one Glowcore group, totals over both; in it two rows, each with its own small cubes
+      // lighting only its chunk.
+      const groups = byClass(m, 'ureport-group')
+      expect(groups).toHaveLength(1)
+      expect(textOf(byClass(m, 'ureport-group__head')[0])).toBe('Glowcore-2all buried · 2 chunks')
       const finds = byClass(m, 'ureport-find')
       expect(finds).toHaveLength(2)
       const picked = finds.map((f) => cubes(f).filter((g) => String(g.props.className).includes('is-pick')).map((g) => g.props['data-cell']))
       expect(picked).toEqual([[0], [22]])
-      expect(finds.map((f) => textOf(f))).toEqual(['Glowcore-1all buried', 'Glowcore-1all buried'])
+      expect(finds.map((f) => textOf(f))).toEqual(['0 visible-11 buried', '0 visible-11 buried'])
       // The Gridstone of the four scanned chunks, summed (each 31 layers of 1,024, less its one Glowcore where it has one).
-      const common = byClass(m, 'survey-row').filter((h) => !String(h.props.className).includes('ureport-find__open'))
+      const common = byClass(m, 'survey-row').filter((h) => !String(h.props.className).includes('ureport-group__head'))
       expect(common.map(textOf)[0]).toContain(`Gridstone-${(4 * 31 * 1024 - 2).toLocaleString('en-US')}`)
       // No instruction text, no emoji: lucide icons only.
       expect(m.says('Tap')).toBe(false)
       expect(m.says('Press')).toBe(false)
+    } finally {
+      await m.unmount()
+    }
+  })
+
+  it('FINDS come first, under the cubes and counts, then COMMON MATERIALS, a flat list with no groups', async () => {
+    const keys = field([13, 22], [22])
+    openUltraReport(keys[13])
+    const m = await mount(createElement(UltraReport))
+    try {
+      await until(() => m.says('ULTRASURVEY'))
+      const heads = m.all().filter((h) => h.type === 'h3').map(textOf)
+      expect(heads.map((t) => t.replace(/MINEDLEFT$/, ''))).toEqual(['FINDS', 'COMMON MATERIALS'])
+      const order = m.all().map((h) => (h.type === 'h3' ? textOf(h) : String(h.props.className ?? '').split(' ').includes('ureport__tray') ? 'ureport__tray' : '')).filter((c) => c === 'ureport__tray' || c.startsWith('FINDS') || c.startsWith('COMMON'))
+      expect(order.map((c) => c.replace(/MINEDLEFT$/, ''))).toEqual(['ureport__tray', 'FINDS', 'COMMON MATERIALS'])
+      // One chevron per FIND group only: none on the common rows.
+      expect(byClass(m, 'ureport-group__chev')).toHaveLength(1)
+      expect(byClass(m, 'survey-row').filter((h) => !String(h.props.className).includes('ureport-group__head')).length).toBeGreaterThan(0)
+    } finally {
+      await m.unmount()
+    }
+  })
+
+  it('a group starts closed, opens and closes on a tap, keeps its chunk rows out of reach while closed, and is closed again when the report reopens', async () => {
+    const keys = field([13, 0, 22], [0, 22])
+    openUltraReport(keys[13])
+    const m = await mount(createElement(UltraReport))
+    const group = (): Host => byClass(m, 'ureport-group')[0]
+    const head = (): Host => byClass(m, 'ureport-group__head')[0]
+    const isOpen = (): boolean => String(group().props.className).includes('is-open')
+    try {
+      await until(() => byClass(m, 'ureport-group').length > 0)
+      expect(isOpen()).toBe(false)
+      expect(head().props['aria-expanded']).toBe(false)
+      expect(byClass(m, 'ureport-group__body')[0].props['aria-hidden']).toBe(true)
+      expect(byClass(m, 'ureport-find__open').every((b) => b.props.tabIndex === -1)).toBe(true)
+      ;(head().props.onClick as () => void)()
+      await wait(5)
+      expect(isOpen()).toBe(true)
+      expect(head().props['aria-expanded']).toBe(true)
+      expect(byClass(m, 'ureport-group__body')[0].props['aria-hidden']).toBe(false)
+      expect(byClass(m, 'ureport-find__open').every((b) => b.props.tabIndex === undefined)).toBe(true)
+      ;(head().props.onClick as () => void)()
+      await wait(5)
+      expect(isOpen()).toBe(false)
+      // Open, then the report closed and opened again: every group closed.
+      ;(head().props.onClick as () => void)()
+      await wait(5)
+      expect(isOpen()).toBe(true)
+      closeSurveyCard()
+      await wait(5)
+      openUltraReport(keys[13])
+      await until(() => byClass(m, 'ureport-group').length > 0)
+      expect(isOpen()).toBe(false)
     } finally {
       await m.unmount()
     }
@@ -206,7 +293,9 @@ describe('the report on screen', () => {
     openUltraReport(keys[13])
     const m = await mount(createElement(Fragment, null, createElement(UltraReport), createElement(SurveyCard)))
     try {
-      await until(() => byClass(m, 'ureport-find__open').length > 0)
+      await until(() => byClass(m, 'ureport-group__head').length > 0)
+      ;(byClass(m, 'ureport-group__head')[0].props.onClick as () => void)()
+      await wait(5)
       ;(byClass(m, 'ureport-find__open')[0].props.onClick as () => void)()
       await until(() => m.says('FIELD SURVEY'))
       expect(useSurveyCard.getState()).toMatchObject({ open: keys[22], report: keys[13] })
@@ -219,6 +308,9 @@ describe('the report on screen', () => {
       await until(() => m.says('ULTRASURVEY'))
       expect(useSurveyCard.getState()).toMatchObject({ open: null, report: keys[13] })
       expect(m.says('FIELD SURVEY')).toBe(false)
+      // BACK: the group opened before is still open.
+      expect(String(byClass(m, 'ureport-group')[0].props.className)).toContain('is-open')
+      expect(byClass(m, 'ureport-group__head')[0].props['aria-expanded']).toBe(true)
       // A card opened on its own (not from the report) has no BACK.
       backToReport()
       ;(byClass(m, 'ureport-find__open')[0].props.onClick as () => void)()

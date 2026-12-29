@@ -90,8 +90,8 @@ export function visibilityLine(visible: number, buried: number): string {
   return `${count(visible)} visible · ${count(buried)} buried`
 }
 
-/** A kind's line inside its row: swatch, name, leader, MINED, LEFT, and how much shows (the ULTRASURVEY report's FINDS reuse it). */
-export function RowCells({ row }: { row: CardRow }): JSX.Element {
+/** A kind's line inside its row: swatch, name, leader, MINED, LEFT, and how much shows, then `more` on that line (the ULTRASURVEY report's FIND groups reuse it). */
+export function RowCells({ row, more }: { row: CardRow; more?: string }): JSX.Element {
   const mark = row.count === 0 ? 'is-gone' : row.visible === 0 ? 'is-buried' : row.buried === 0 ? 'is-visible' : 'is-some'
   return (
     <>
@@ -100,7 +100,7 @@ export function RowCells({ row }: { row: CardRow }): JSX.Element {
       <span className="survey-row__leader" aria-hidden />
       <span className={`survey-row__mined${row.mined > 0 ? '' : ' is-none'}`} aria-label={`${count(row.mined)} mined`}>{row.mined > 0 ? count(row.mined) : '-'}</span>
       <span className="survey-row__count" aria-label={`${count(row.count)} left`}>{count(row.count)}</span>
-      <span className={`survey-row__seen ${mark}`}>{visibilityLine(row.visible, row.buried)}</span>
+      <span className={`survey-row__seen ${mark}`}>{more ? `${visibilityLine(row.visible, row.buried)} · ${more}` : visibilityLine(row.visible, row.buried)}</span>
     </>
   )
 }

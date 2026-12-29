@@ -11,27 +11,33 @@
  *   - The cubes: the side x side x side chunks round you, seen from above at an angle (hud/chunkCube.ts, the shape of
  *     the HUD's cluster, turned so every chunk stands apart), each scanned one lit, each not yet scanned dark, yours edged in white; beside them how many
  *     are surveyed.
- *   (Order, owner 2026-12-29 "aggregate the common materials, and then list the FINDS": COMMON MATERIALS first.)
- *   - FINDS: one row for each find in each chunk, never summed: a small copy of the cubes with only its chunk lit, the
- *     find's own row, and the star that saves that chunk (store/starredChunks.ts, the card's own star). A tap on the
- *     row opens that chunk's card over the report, with BACK to it.
- *   - COMMON MATERIALS: each kind summed over every scanned chunk.
+ *   (Order, owner 2026-12-29, round 2: "Rare stuff should be at the top of the report. That's what people want to see
+ *   first." FINDS first, then COMMON MATERIALS.)
+ *   - FINDS, grouped by kind (round 2: "it summarizes each one by block type ... an affordance to let you know that you
+ *     can tap it to open it up as an accordion"): one row per kind, rarest first (lib/terrain/assay.ts RARITY), with its
+ *     totals over its chunks (MINED, LEFT, visible, buried, how many chunks) and a chevron that turns. Open, it shows
+ *     one row per chunk holding that kind, never summed: a small copy of the cubes with only its chunk lit, that chunk's
+ *     visible and buried, MINED and LEFT, and the star that saves that chunk (store/starredChunks.ts, the card's own
+ *     star). A tap on a chunk's row opens that chunk's card over the report, with BACK to it, the groups as they were.
+ *     Every group starts closed each time the report opens; which are open is kept while it stays open.
+ *   - COMMON MATERIALS: each kind summed over every scanned chunk, a flat list (owner: "the common materials dont need
+ *     to be grouped by accordion because they are already aggregated").
  * Where it opens: by itself once an ULTRASURVEY's surveys are done, by the ULTRASURVEY button's tap and the kind's
  * report key in its seat (store/useSeatUtility.ts openReportHere). It closes by the ✕, a tap outside it or Esc, and
  * that key again. No instructions on it.
  */
 
 import { useEffect, useState } from 'react'
-import { SatelliteDish, Star } from 'lucide-react'
+import { ChevronRight, SatelliteDish, Star } from 'lucide-react'
 import { ModalClose } from '../hud/ui/ModalClose'
 import { Stacked, useModalStack } from '../hud/modalStack'
 import { REPORT_VIEW, cubesBox, cubesOf } from '../hud/chunkCube'
 import { useTerrain } from '../store/useTerrain'
 import { useShip } from '../store/useShip'
 import { useStarredChunks } from '../store/starredChunks'
-import type { UltraReportData, ReportFind } from '../lib/terrain/ultraReport'
+import type { FindGroup, UltraReportData, ReportFind } from '../lib/terrain/ultraReport'
 import { closeSurveyCard, openFromReport, reportFor, useSurveyCard, watchReport } from './surveyCardState'
-import { RowCells, Row, Section, tallyLine, toggleChunkStar } from './SurveyCard'
+import { RowCells, Row, Section, tallyLine, toggleChunkStar, visibilityLine } from './SurveyCard'
 import { keyLabel } from '../store/seatKeys'
 
 /** How a cube is drawn: lit (scanned), dark (not yet scanned), or none (no chunk there: past the edge of space). */
@@ -62,24 +68,64 @@ export function ChunkCubes({ side, looks, here, pick, small = false }: { side: n
   )
 }
 
-/** One FIND: its chunk's small cubes, its row, its chunk's star. A tap on the row opens that chunk's card. */
-export function FindRow({ f, side, starred }: { f: ReportFind; side: number; starred: boolean }): JSX.Element {
+const count = (n: number): string => n.toLocaleString('en-US')
+
+/**
+ * One FIND in its group: one chunk holding that kind. Its chunk's small cubes, that chunk's visible over its buried (each
+ * its own line, so neither is ever cut short on a phone), MINED and LEFT in the card's columns, and its chunk's star. A
+ * tap on the row opens that chunk's card. `away` while its group is closed: out of the tab order and hidden from a
+ * screen reader.
+ */
+export function FindRow({ f, side, starred, away = false }: { f: ReportFind; side: number; starred: boolean; away?: boolean }): JSX.Element {
+  const r = f.row
   return (
-    <li className={`ureport-find${f.row.prized ? ' is-prized' : ''}`}>
-      <button type="button" className={`survey-row ureport-find__open${f.row.prized ? ' is-prized' : ''}`} onClick={() => openFromReport(f.key)} aria-label={`${f.row.name}: its chunk's field survey`}>
+    <li className={`ureport-find${r.prized ? ' is-prized' : ''}`}>
+      <button type="button" className="ureport-find__open" onClick={() => openFromReport(f.key)} tabIndex={away ? -1 : undefined} aria-label={`${r.name} in this chunk: ${visibilityLine(r.visible, r.buried)}, its field survey`}>
         <ChunkCubes side={side} pick={f.cell} small />
-        <RowCells row={f.row} />
+        <span className={`ureport-find__vis${r.visible > 0 ? '' : ' is-none'}`}>{`${count(r.visible)} visible`}</span>
+        <span className="survey-row__leader" aria-hidden />
+        <span className={`survey-row__mined${r.mined > 0 ? '' : ' is-none'}`} aria-label={`${count(r.mined)} mined`}>{r.mined > 0 ? count(r.mined) : '-'}</span>
+        <span className="survey-row__count" aria-label={`${count(r.count)} left`}>{count(r.count)}</span>
+        <span className={`ureport-find__bur${r.buried > 0 ? '' : ' is-none'}`}>{`${count(r.buried)} buried`}</span>
       </button>
       <button
         type="button"
         className={`survey-card__star ureport-find__star${starred ? ' is-on' : ''}`}
         onClick={() => toggleChunkStar(f.key, f.card, f.at)}
+        tabIndex={away ? -1 : undefined}
         aria-pressed={starred}
         aria-label={starred ? 'Starred: tap to take its chunk off your saved chunks' : 'Star its chunk to find it again'}
         title={starred ? 'Starred' : 'Star this chunk'}
       >
         <Star size={14} strokeWidth={2.25} aria-hidden fill={starred ? 'currentColor' : 'none'} />
       </button>
+    </li>
+  )
+}
+
+/** "1 chunk", "3 chunks". */
+export const chunksWord = (n: number): string => `${count(n)} ${n === 1 ? 'chunk' : 'chunks'}`
+
+/**
+ * One kind of FIND: its row with the totals over its chunks and a chevron that turns, then, open, its chunks' rows. The
+ * rows stay drawn while closed, folded to no height, so it opens and closes smoothly and nothing else jumps.
+ */
+export function FindGroupRow({ g, side, open, onToggle, starred }: { g: FindGroup; side: number; open: boolean; onToggle: () => void; starred: ReadonlySet<string> }): JSX.Element {
+  const t = g.total
+  const body = `ureport-group-${g.id}`
+  return (
+    <li className={`ureport-group${open ? ' is-open' : ''}`} data-kind={g.id}>
+      <button type="button" className={`survey-row ureport-group__head${t.prized ? ' is-prized' : ''}`} onClick={onToggle} aria-expanded={open} aria-controls={body}>
+        <RowCells row={t} more={chunksWord(g.chunks.length)} />
+        <span className="ureport-group__chev" aria-hidden><ChevronRight size={15} strokeWidth={2.25} /></span>
+      </button>
+      <div className="ureport-group__body" id={body} aria-hidden={!open}>
+        <div className="ureport-group__clip">
+          <ul className="ureport-group__chunks">
+            {g.chunks.map((f) => <FindRow key={f.key} f={f} side={side} starred={starred.has(f.key)} away={!open} />)}
+          </ul>
+        </div>
+      </div>
     </li>
   )
 }
@@ -91,6 +137,11 @@ export function UltraReport(): JSX.Element | null {
   const owns = useTerrain((s) => !!s.inventory.compiler)
   const starred = useStarredChunks((s) => s.keys)
   const reportKey = useShip((s) => s.seated?.ultrasurvey?.reportKey)
+  // The FIND groups open (by kind): kept while the report stays open (a chunk's card over it and BACK), all closed each
+  // time it opens again.
+  const [opened, setOpened] = useState<ReadonlySet<number>>(() => new Set())
+  useEffect(() => { setOpened(new Set()) }, [report])
+  const toggle = (id: number): void => setOpened((was) => { const next = new Set(was); if (!next.delete(id)) next.add(id); return next })
   // Leaving TERRAIN takes it with it.
   useEffect(() => () => closeSurveyCard(), [])
   // Counted as it opens, chunk by chunk from each one's own card (kept per chunk and version), and again when any of its
@@ -145,14 +196,14 @@ export function UltraReport(): JSX.Element | null {
               </span>
             </div>
             <p className="survey-card__tally">{tallyLine(d.minedTotal, d.total)}</p>
+            <Section name="FINDS" star />
+            {d.groups.length > 0
+              ? <ul className="survey-card__list ureport-groups">{d.groups.map((g) => <FindGroupRow key={g.id} g={g} side={side} open={opened.has(g.id)} onToggle={() => toggle(g.id)} starred={starred} />)}</ul>
+              : <p className="survey-card__empty">None.</p>}
             <Section name="COMMON MATERIALS" />
             {d.common.length > 0
               ? <ul className="survey-card__list">{d.common.map((r) => <Row key={r.id} row={r} />)}</ul>
               : <p className="survey-card__empty">{d.scanned > 0 ? 'Open space.' : 'None.'}</p>}
-            <Section name="FINDS" star />
-            {d.finds.length > 0
-              ? <ul className="survey-card__list">{d.finds.map((f) => <FindRow key={`${f.key}|${f.row.id}`} f={f} side={side} starred={starred.has(f.key)} />)}</ul>
-              : <p className="survey-card__empty">None.</p>}
             <p className="survey-card__foot"><span>Survey material audit.</span><span>{`${side} x ${side} x ${side} chunks`}</span></p>
           </div>
         </div>

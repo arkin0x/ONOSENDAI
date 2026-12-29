@@ -1303,7 +1303,8 @@ describe('the fly-on (owner, 2026-12-18: "add the longer 16 block flight")', () 
       } else {
         expect(t.zero).toBe(1)
         expect(t.why.empty).toBe(1)
-        expect(swarmPool.paths[23]).toBe(0)
+        // Struck at its curve's end: drawn no further (swarmFlight.ts settle).
+        expect(swarmPool.paths[23]).toBeLessThan(0)
       }
       resetSwarmForTest()
       useSwarmTuning.getState().reset()
@@ -1508,7 +1509,7 @@ describe('the Brawler\'s seat (owner, 2026-12-28: "with working guns and missile
     return roundsFor(s.world.blockCs(c[0], c[1], c[2]), kAt(o.x + BigInt(c[0]), o.y + BigInt(c[1]), o.z + BigInt(c[2]), s.plane))
   }
 
-  it('FIRE held: nothing leaves in the spin-up; then a block takes its rounds and comes loose whole, a drop, never mined', async () => {
+  it('FIRE held: nothing leaves in the spin-up; then blocks round the aim take their rounds and come loose whole, drops, never mined', async () => {
     const c = await gunAt(500)
     const need = needFor(c)
     const id = terrainSession!.world.blockCs(c[0], c[1], c[2])
@@ -1526,7 +1527,11 @@ describe('the Brawler\'s seat (owner, 2026-12-28: "with working guns and missile
     releaseFire()
     vi.advanceTimersByTime(3000)
     vi.useRealTimers()
-    expect(terrainSession!.world.blockCs(c[0], c[1], c[2])).toBe(EMPTY)
+    // The coil (owner's experiment, 2026-12-29): the rounds strike the corners of a hexagon 2 gibsons across round the
+    // aim, so the blocks round it come loose (lib/ships/gatling.ts coilDir).
+    let loose = 0
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) if (terrainSession!.world.blockCs(c[0] + dx, c[1], c[2] + dz) === EMPTY) loose++
+    expect(loose).toBeGreaterThan(0)
     expect(useQuarry.getState().drops.length).toBeGreaterThan(drops)
     expect(counter('mined')).toBe(0)
     expect(relay.published.length).toBe(0)

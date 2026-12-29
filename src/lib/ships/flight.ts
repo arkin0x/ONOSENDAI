@@ -87,7 +87,7 @@ export interface ShipLook {
    * pod's own launchers. `seatTube`: the tube of the `side` launcher the last launch left from the seat (its missile
    * drawn there as it leaves, scene/SwarmFx.tsx), or none.
    */
-  launchFrom?: { at: (eye: readonly number[], f: { F: readonly number[]; R: readonly number[]; V: readonly number[] }, side: 1 | -1, shot: number, out: number[], dir: number[]) => number[]; lead: number; fired?: (side: 1 | -1, shot: number) => void; seatTube?: (side: 1 | -1) => number }
+  launchFrom?: { at: (eye: readonly number[], f: { F: readonly number[]; R: readonly number[]; V: readonly number[] }, side: 1 | -1, shot: number, out: number[], dir: number[]) => number[]; lead: number; fired?: (side: 1 | -1, shot: number) => void; seatTube?: (side: 1 | -1) => number; seatSplay?: () => number }
 }
 
 const looks = new Map<string, ShipLook>()

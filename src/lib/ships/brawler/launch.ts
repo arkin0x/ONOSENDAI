@@ -14,6 +14,7 @@ import { BRAWLER_EYE, BRAWLER_SCALE, launcherMatrix, type LauncherPlace } from '
 import { shipDrive } from '../drive'
 import { DART_NOSE, DART_NOSE_BASE, DART_NOSE_R } from '../../swarm/dartShape'
 import { claimTube } from './tubeRack'
+import { splayAt } from './splay'
 
 /** The right launcher's seven tube mouths, the middle first, in the ship's units (the model's own pivots). */
 const TUBES_SHIP: ReadonlyArray<readonly [number, number, number]> = [
@@ -76,12 +77,12 @@ export const tubeOf = (tube: number): number => { const n = TUBES_LOCAL.length; 
  * The mouth a missile leaves from, in the world: from the eye `eye` (the drawn frame) looking along the frame's F, with
  * its right R and its up V. `side` 1 the right launcher, -1 the left; `tube` which of the seven (it wraps). From the
  * seat the launchers are where the seat draws them; seen from outside (shipDrive.outsideAim: VIEW behind you, the eye the
- * pilot's and F the ship's nose) where the model has them, with no seat dip.
+ * pilot's and F the ship's nose) where the model has them, with no seat dip. `splay`: how far LAUNCH has swung the launchers out (splay.ts).
  */
-export function brawlerMuzzle(eye: readonly number[], f: { F: readonly number[]; R: readonly number[]; V: readonly number[] }, side: 1 | -1, tube: number, out: number[], dir?: number[]): number[] {
+export function brawlerMuzzle(eye: readonly number[], f: { F: readonly number[]; R: readonly number[]; V: readonly number[] }, side: 1 | -1, tube: number, out: number[], dir?: number[], splay = 0): number[] {
   const t = TUBES_LOCAL[tubeOf(tube)]
   const outside = shipDrive.outsideAim
-  launcherMatrix(outside ? null : brawlerSeat.place, side, m)
+  launcherMatrix(outside ? null : brawlerSeat.place, side, m, splay)
   v.set(t[0], t[1], t[2]).applyMatrix4(m)
   // Into the eye's space as the cockpit draws it: from the eye, looking down by the seat's dip.
   v.x -= BRAWLER_EYE[0]; v.y -= BRAWLER_EYE[1]; v.z -= BRAWLER_EYE[2]
@@ -109,7 +110,13 @@ export function brawlerMuzzle(eye: readonly number[], f: { F: readonly number[];
  * sat (lib/swarm/dartShape.ts DART_NOSE back from it), so it slides out. `out` its middle, `dir` the tube's way.
  */
 export function brawlerLaunch(eye: readonly number[], f: { F: readonly number[]; R: readonly number[]; V: readonly number[] }, side: 1 | -1, now: number, out: number[], dir: number[]): number[] {
-  brawlerMuzzle(eye, f, side, claimTube(side, now), out, dir)
+  // The tube as it points now, swung out while LAUNCH is held (splay.ts): the missile leaves along it.
+  lastSplay = splayAt(now)
+  brawlerMuzzle(eye, f, side, claimTube(side, now), out, dir, lastSplay)
   for (let a = 0; a < 3; a++) out[a] -= DART_NOSE * dir[a]
   return out
 }
+
+let lastSplay = 0
+/** How far the launchers were swung out at the last launch (splay.ts): its leaving is drawn through them as they were. */
+export const lastLaunchSplay = (): number => lastSplay

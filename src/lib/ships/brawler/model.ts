@@ -17,6 +17,7 @@ import { BufferGeometry, Float32BufferAttribute, Matrix4, Vector3 } from 'three'
 import { shipPieces, type Piece, type ShipView } from '../cut'
 import { BRAWLER } from '../shipDef'
 import { brawlerData, brawlerPart, type BrawlerPart } from './data'
+import { SPLAY } from './splay'
 
 /** The pilot's eye, in ship units (the model's own mark). */
 export const BRAWLER_EYE: readonly [number, number, number] = [0, 1.25, 0.1]
@@ -53,15 +54,43 @@ export const SEAT_WIDE: LauncherPlace = { pull: 0.3, lift: 0.22, fwd: 0.8, toe: 
 
 const deg = (d: number): number => (d * Math.PI) / 180
 
-/** The right launcher's frame (its own axes into the ship's), at its mount or placed; `side` -1 is the left, its mirror. */
-export function launcherMatrix(place: LauncherPlace | null = null, side: 1 | -1 = 1, out: Matrix4 = new Matrix4()): Matrix4 {
+/** Where the right launcher's mount stands, in ship units, at its true place or placed for the seat. */
+export function launcherMount(place: LauncherPlace | null = null): [number, number, number] {
   const o = place ?? { pull: 0, lift: 0, fwd: 0, toe: 0, tilt: 0 }
   const L = BRAWLER_LAUNCH
-  out.makeTranslation(L.x - o.pull, L.y + o.lift, L.z - o.fwd)
-    .multiply(new Matrix4().makeRotationY(deg(L.toe + o.toe)))
-    .multiply(new Matrix4().makeRotationX(deg(L.tilt + o.tilt)))
-  if (side < 0) out.premultiply(new Matrix4().makeScale(-1, 1, 1))
+  return [L.x - o.pull, L.y + o.lift, L.z - o.fwd]
+}
+
+/**
+ * The right launcher's toe and tilt, degrees, swung out by `splay` (0 at rest, 1 out: splay.ts): at rest the model's
+ * own with the placement's; out, SPLAY's toe and its tilt where that lifts the nose (never lowers it).
+ */
+export function launcherAngles(place: LauncherPlace | null = null, splay = 0): [number, number] {
+  const o = place ?? { pull: 0, lift: 0, fwd: 0, toe: 0, tilt: 0 }
+  const L = BRAWLER_LAUNCH
+  const toe = L.toe + o.toe, tilt = L.tilt + o.tilt
+  const k = Number.isFinite(splay) ? Math.min(1, Math.max(0, splay)) : 0
+  return [toe + (SPLAY.toe - toe) * k, tilt + (Math.max(tilt, SPLAY.tilt) - tilt) * k]
+}
+
+const ry = new Matrix4(), rx = new Matrix4(), mirror = new Matrix4().makeScale(-1, 1, 1)
+/**
+ * The right launcher's frame (its own axes into the ship's), at its mount or placed, swung out by `splay` (splay.ts,
+ * about its mount); `side` -1 is the left, its mirror.
+ */
+export function launcherMatrix(place: LauncherPlace | null = null, side: 1 | -1 = 1, out: Matrix4 = new Matrix4(), splay = 0): Matrix4 {
+  const [x, y, z] = launcherMount(place)
+  const [toe, tilt] = launcherAngles(place, splay)
+  out.makeTranslation(x, y, z).multiply(ry.makeRotationY(deg(toe))).multiply(rx.makeRotationX(deg(tilt)))
+  if (side < 0) out.premultiply(mirror)
   return out
+}
+
+const restInv = new Matrix4()
+/** The turn that takes a launcher drawn at rest to where it is swung out by `splay` (ship units in, ship units out). */
+export function splayTurn(place: LauncherPlace | null, side: 1 | -1, splay: number, out: Matrix4 = new Matrix4()): Matrix4 {
+  launcherMatrix(place, side, restInv).invert()
+  return launcherMatrix(place, side, out, splay).multiply(restInv)
 }
 
 /** The middle tube's mouth and the way it fires, in the launcher's own axes. */
@@ -176,10 +205,10 @@ export function brawlerParts(view: BrawlerView, opts: { pod?: boolean; place?: L
 }
 
 /** Both launchers into `into`: their metal, or (`lights`) only their lights; `all` every triangle as metal (the light ship); `skip` triangles left out. */
-function addLaunchers(into: Gather, place: LauncherPlace | null, part: BrawlerPart, all: boolean, lights = false, skip: ReadonlySet<number> | null = null): void {
+function addLaunchers(into: Gather, place: LauncherPlace | null, part: BrawlerPart, all: boolean, lights = false, skip: ReadonlySet<number> | null = null, sides: ReadonlyArray<1 | -1> = [1, -1]): void {
   const m = launcherMatrix(place, 1)
   const out = (t: number): boolean => !skip || !skip.has(t)
-  for (const side of [1, -1] as const) {
+  for (const side of sides) {
     if (all && !lights) into.add(part, (_m, _k, _f, t) => out(t), false, m, side < 0)
     else if (lights) into.add(part, (_m, k, _f, t) => k !== LIGHT.SOLID && out(t), true, m, side < 0)
     else into.add(part, (_m, k, _f, t) => k === LIGHT.SOLID && out(t), false, m, side < 0)
@@ -207,13 +236,14 @@ export function tubeMissileTris(): ReadonlySet<number> {
 /**
  * Both launchers alone, placed for the seat (or at their true place): their metal and their lights, with a pod docked
  * or not. `apart`: the missiles in the tubes are left out, drawn on their own (tubeMissiles.ts) so each can leave and
- * come back.
+ * come back. `side`: one launcher alone (each is drawn on its own, so it can swing out: splay.ts), else both.
  */
-export function brawlerLaunchers(place: LauncherPlace | null, pod: boolean, apart = true): { launchers: Piece; launcherLights: Piece } {
+export function brawlerLaunchers(place: LauncherPlace | null, pod: boolean, apart = true, side?: 1 | -1): { launchers: Piece; launcherLights: Piece } {
   const part = brawlerPart(pod ? 'launcher' : 'empty')
   const skip = pod && apart ? tubeMissileTris() : null
   const launchers = new Gather(), launcherLights = new Gather()
-  if (part) { addLaunchers(launchers, place, part, false, false, skip); addLaunchers(launcherLights, place, part, true, true, skip) }
+  const sides: ReadonlyArray<1 | -1> = side ? [side] : [1, -1]
+  if (part) { addLaunchers(launchers, place, part, false, false, skip, sides); addLaunchers(launcherLights, place, part, true, true, skip, sides) }
   return { launchers, launcherLights }
 }
 

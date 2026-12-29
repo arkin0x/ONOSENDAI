@@ -3,7 +3,9 @@
  * destroyed by the chain gun. they kinda just disappear and it doesnt feel right at all. can we blast it into smaller
  * random sized blocks at random angles and have them fly away and fade out? cleanup for memory issues is important").
  *
- * BURST_PIECES small cubes in the block's own colour, each BURST_MIN to BURST_MAX of a block, thrown out from its middle
+ * BURST_PIECES small cubes of mid grey (owner, 2026-12-29: "The chunks that spin out of the blocks ... are really
+ * dark... make them more an average gray color so that it looks like it's plausibly part of any block that we hit";
+ * BURST_GREY, each a little apart), each BURST_MIN to BURST_MAX of a block, thrown out from its middle
  * at random angles, spinning, slowing as they fly, shrinking and fading out over BURST_LIFE_S. Drawn by
  * scene/BlockBurstFx.tsx as ONE instanced mesh (buildBurstMesh): one shared cube and one material, made once.
  *
@@ -26,6 +28,10 @@ const SPEED: readonly [number, number] = [2.5, 6.5]
 const DRAG = 2.2
 /** How fast a piece turns, radians a second. */
 const SPIN: readonly [number, number] = [3, 14]
+/** The pieces' grey, sRGB 0 to 1: each drawn between these, a hair of tint apart per channel. */
+export const BURST_GREY: readonly [number, number] = [0.5, 0.6]
+/** sRGB to linear (the scene's colours are linear: burstColour). */
+const linear = (c: number): number => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4))
 
 /** The pieces: where each started, its velocity, spin axis and rate, size, birth (ms), life (s) and colour. */
 export interface BurstPool {
@@ -70,12 +76,15 @@ export function burstBlock(pool: BurstPool, centre: readonly number[], rgb: read
     if (!(l > 1e-3)) { x = 0; y = 1; z = 0; l = 1 }
     const speed = between(SPEED, random())
     const size = between([BURST_MIN, BURST_MAX], random())
+    // Mid grey whatever the block (it reads as part of any), each piece its own shade, a hair of tint apart.
+    const grey = between(BURST_GREY, random())
     for (let a = 0; a < 3; a++) {
       // Start inside the block, a little toward the way it flies.
       pool.at[i * 3 + a] = centre[a] + ([x, y, z][a] / l) * (0.5 - size / 2) * random()
       pool.vel[i * 3 + a] = ([x, y, z][a] / l) * speed
-      pool.rgb[i * 3 + a] = Math.min(1, Math.max(0, Number.isFinite(rgb[a]) ? rgb[a] * (0.8 + 0.4 * random()) : 0.5))
+      pool.rgb[i * 3 + a] = linear(Math.min(1, Math.max(0, grey + (random() - 0.5) * 0.03)))
     }
+    void rgb
     let ax = random() * 2 - 1, ay = random() * 2 - 1, az = random() * 2 - 1
     const al = Math.hypot(ax, ay, az)
     if (al > 1e-3) { ax /= al; ay /= al; az /= al } else { ax = 0; ay = 1; az = 0 }
@@ -146,8 +155,8 @@ varying vec3 vColor; varying float vFade; varying vec3 vN;
 void main() {
   float l = dot(vN, vN);
   vec3 n = l > 1e-12 ? vN * inversesqrt(l) : vec3(0.0, 0.0, 1.0);
-  // A light from over the eye's shoulder, so each face reads apart.
-  float lit = 0.5 + 0.5 * max(dot(n, vec3(0.35, 0.8, 0.5)), 0.0);
+  // A light from over the eye's shoulder, so each face reads apart, never down to black: grey, not dark.
+  float lit = 0.75 + 0.35 * max(dot(n, vec3(0.35, 0.8, 0.5)), 0.0);
   float a = clamp(vFade, 0.0, 1.0);
   gl_FragColor = vec4(clamp(vColor * lit, vec3(0.0), vec3(1.0)), a);
 }`

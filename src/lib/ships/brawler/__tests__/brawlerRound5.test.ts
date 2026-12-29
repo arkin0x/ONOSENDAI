@@ -64,7 +64,7 @@ describe('every launch leaves a loaded tube, salvo after salvo', () => {
 })
 
 describe('a block broken by the gatling bursts into pieces', () => {
-  it('a burst is BURST_PIECES pieces of the block\'s colour, sized BURST_MIN to BURST_MAX, gone after BURST_LIFE_S', () => {
+  it('a burst is BURST_PIECES pieces of mid grey, sized BURST_MIN to BURST_MAX, gone after BURST_LIFE_S', () => {
     const pool = makeBurstPool()
     burstBlock(pool, [5.5, 6.5, 7.5], [0.2, 0.4, 0.6], 1000)
     expect(liveBursts(pool, 1000)).toBe(BURST_PIECES)

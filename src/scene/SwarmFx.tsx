@@ -745,7 +745,15 @@ export function SwarmFx({ axes }: { axes: ViewAxes }): JSX.Element {
     for (const g of [fx.bodyG, fx.trailG, fx.flashG, fx.sparkG, fx.debrisG]) g.dispose()
   }, [fx])
 
+  // Drawn mirrored (the game's axes are: cell Z outward), the launch frame's R is the screen's left
+  // (lib/ships/brawler/launch.ts hand): known from the axes alone, before anything flies.
+  const hand = useMemo((): 1 | -1 => {
+    const cols = [new Vector3(), new Vector3(), new Vector3()]
+    ;[axes.right, axes.up, axes.out].forEach((a, i) => cols[a.axis === 'x' ? 0 : a.axis === 'y' ? 1 : 2].setComponent(i, a.dir))
+    return new Matrix4().makeBasis(cols[0], cols[1], cols[2]).determinant() < 0 ? -1 : 1
+  }, [axes])
   useFrame(() => {
+    brawlerSeat.hand = hand
     const t0 = performance.now()
     const f = frame.current
     if (!f) return

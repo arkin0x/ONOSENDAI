@@ -20265,15 +20265,74 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .ureport__count { display: grid; grid-template-columns: auto; row-gap: 2px; align-content: center; }
 .ureport__count .survey-card__value { font-size: 20px; line-height: 1.1; }
 .ureport__count .survey-card__value + .survey-card__label { margin-top: 8px; }
-/* A FIND: its row (as the card's, a small copy of the cubes first) and its chunk's star, the star's column kept clear
-   in the section's heading too, so MINED and LEFT stand over their numbers. */
+/* FINDS by kind (owner, 2026-12-29, round 2): a kind's row as the card's, its totals over its chunks, and a chevron in
+   the star's column that turns as it opens; open, its chunks' rows under it on a dashed copper lead, each a small copy
+   of the cubes, that chunk's visible and buried, MINED, LEFT and its star. The star's column is kept clear in the
+   section's heading too, so MINED and LEFT stand over their numbers in every row. */
 .survey-card__section.has-star { padding-right: 36px; }
+.ureport-group { display: flex; flex-direction: column; }
+.ureport-group__head {
+  width: 100%;
+  grid-template-columns: 34px minmax(0, auto) minmax(4px, 1fr) 40px 46px 26px;
+  padding-right: 2px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.ureport-group__head .survey-row__seen { grid-column: 2 / -2; }
+.ureport-group__head:hover, .ureport-group__head:focus-visible { background: linear-gradient(90deg, rgba(255, 181, 71, 0.14), transparent 80%); outline: none; }
+.ureport-group__head.is-prized:hover, .ureport-group__head.is-prized:focus-visible { background: linear-gradient(90deg, rgba(255, 181, 71, 0.22), transparent 80%); }
+.ureport-group__chev {
+  grid-column: -2;
+  grid-row: 1 / span 2;
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  color: var(--sv-amber);
+  border: 1px solid rgba(255, 181, 71, 0.45);
+}
+.ureport-group__chev svg { transition: transform 200ms ease; }
+.ureport-group.is-open .ureport-group__chev { color: var(--sv-ink); border-color: var(--sv-amber); }
+.ureport-group.is-open .ureport-group__chev svg { transform: rotate(90deg); }
+/* Folded to no height while closed, eased open to its rows' height: only what is under it moves, and smoothly. */
+.ureport-group__body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 220ms ease; }
+.ureport-group.is-open > .ureport-group__body { grid-template-rows: 1fr; }
+.ureport-group__clip { min-height: 0; overflow: hidden; }
+.ureport-group__chunks {
+  list-style: none;
+  margin: 0 0 0 17px;
+  padding: 3px 0 5px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-left: 1px dashed rgba(200, 112, 58, 0.55);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ureport-group__body, .ureport-group__chev svg { transition: none; }
+}
+/* The report sums 27 chunks, so LEFT runs to seven figures ("104,308"): its column a little wider here than on a
+   chunk's card, in every row and in both headings alike, so the numbers stay inside it and under LEFT. */
+.ureport .survey-card__section-n:last-child { width: 54px; }
+.ureport .survey-row { grid-template-columns: 34px minmax(0, auto) minmax(4px, 1fr) 40px 54px; }
+.ureport .ureport-group__head { grid-template-columns: 34px minmax(0, auto) minmax(4px, 1fr) 40px 54px 26px; }
+.ureport .ureport-find__open { grid-template-columns: 38px minmax(0, auto) minmax(4px, 1fr) 40px 54px; }
 .ureport-find { display: flex; align-items: center; gap: 6px; }
 .ureport-find__open {
   flex: 1 1 auto;
   min-width: 0;
-  grid-template-columns: 38px 34px minmax(0, auto) minmax(4px, 1fr) 40px 46px;
-  column-gap: 6px;
+  display: grid;
+  /* Cubes, then the visible line with its leader to MINED and LEFT, and the buried line under it. */
+  grid-template-columns: 38px minmax(0, auto) minmax(4px, 1fr) 40px 46px;
+  grid-template-rows: 16px 13px;
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 1px;
+  min-height: 38px;
+  padding: 2px 4px 2px 2px;
   font: inherit;
   color: inherit;
   text-align: left;
@@ -20282,8 +20341,11 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   cursor: pointer;
 }
 .ureport-find__open:hover, .ureport-find__open:focus-visible { background: linear-gradient(90deg, rgba(255, 181, 71, 0.14), transparent 80%); outline: none; }
-.ureport-find__open .survey-row__seen { grid-column: 3 / -1; }
 .ureport-find__open > .ureport-cubes { grid-row: 1 / span 2; width: 38px; filter: drop-shadow(0 0 2px rgba(255, 160, 50, 0.35)); }
+.ureport-find__vis, .ureport-find__bur { font-variant-numeric: tabular-nums; letter-spacing: 0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ureport-find__vis { font-size: 11px; line-height: 16px; color: var(--sv-ink); }
+.ureport-find__bur { grid-column: 2 / -1; grid-row: 2; font-size: 9px; line-height: 13px; color: var(--sv-copper); }
+.ureport-find__vis.is-none, .ureport-find__bur.is-none { color: var(--sv-dim); }
 .ureport-cubes.is-small .ureport-cube polygon { stroke-width: 0.9; }
 .ureport-cube.is-faint polygon { fill: none; stroke: rgba(211, 154, 60, 0.3); }
 .ureport-cube.is-pick .ureport-cube__f0 { fill: #ffe2a8; }

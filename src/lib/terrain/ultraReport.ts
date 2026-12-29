@@ -7,7 +7,9 @@
  * - The chunks: the side x side x side block round a middle one, each in its cell (x, then y, then z, as the HUD's
  *   cluster places them: store/useSeatUtility.ts cellIndex). A chunk is scanned when it has a survey card for you.
  * - COMMON MATERIALS: each kind summed over every scanned chunk (LEFT, MINED, visible and buried), rarest first.
- * - FINDS: one row for each kind in each chunk, never summed, rarest first, then by the chunk's cell.
+ * - FINDS: one row for each kind in each chunk, never summed, rarest first, then by the chunk's cell; and the same rows
+ *   grouped by kind (owner, 2026-12-29, round 2: "it summarizes each one by block type"), one group per kind, rarest
+ *   first (assay.ts RARITY: the rare band, then rarer to commoner), each with its totals and its chunks.
  * Nothing here reads the field: it only adds up cards.
  */
 
@@ -19,6 +21,9 @@ export interface ReportCell { key: string | null; scanned: boolean; card: Survey
 /** One FIND: the chunk it is in (its key and cell) and its row from that chunk's card. */
 export interface ReportFind { key: string; cell: number; row: CardRow; card: SurveyCardData; at: number | null }
 
+/** One kind's FINDS: its totals over its chunks (LEFT, MINED, visible and buried) and each chunk's own row, by cell. */
+export interface FindGroup { id: number; total: CardRow; chunks: ReportFind[] }
+
 /** The report, ready to draw. */
 export interface UltraReportData {
   /** Every cell, scanned or not. */
@@ -28,6 +33,8 @@ export interface UltraReportData {
   scanned: number
   common: CardRow[]
   finds: ReportFind[]
+  /** The FINDS by kind, rarest kind first. */
+  groups: FindGroup[]
   total: number
   minedTotal: number
 }
@@ -52,6 +59,22 @@ export function sumRows(rows: Iterable<CardRow>): CardRow[] {
   return [...by.values()].sort((a, b) => rankOf(a.id) - rankOf(b.id))
 }
 
+/** FINDS grouped by kind: one group per kind, rarest first (assay.ts rankOf), its chunks by cell, its totals their sum. */
+export function findGroups(finds: readonly ReportFind[]): FindGroup[] {
+  const by = new Map<number, ReportFind[]>()
+  for (const f of finds) {
+    const had = by.get(f.row.id)
+    if (had) had.push(f)
+    else by.set(f.row.id, [f])
+  }
+  return [...by.entries()]
+    .sort(([a], [b]) => rankOf(a) - rankOf(b))
+    .map(([id, chunks]) => {
+      const sorted = [...chunks].sort((a, b) => a.cell - b.cell)
+      return { id, total: sumRows(sorted.map((f) => f.row))[0], chunks: sorted }
+    })
+}
+
 /** The report of `cells` (side x side x side, by reportCell): COMMON MATERIALS summed, FINDS one by one. */
 export function ultraReport(cells: readonly ReportCell[], side = 3): UltraReportData {
   const counted = cells.filter((c): c is ReportCell & { key: string; card: SurveyCardData } => c.scanned && !!c.key && !!c.card)
@@ -67,6 +90,7 @@ export function ultraReport(cells: readonly ReportCell[], side = 3): UltraReport
     scanned: cells.filter((c) => c.scanned).length,
     common: sumRows(counted.flatMap((c) => c.card.common)),
     finds,
+    groups: findGroups(finds),
     total: counted.reduce((n, c) => n + c.card.total, 0),
     minedTotal: counted.reduce((n, c) => n + c.card.minedTotal, 0),
   }

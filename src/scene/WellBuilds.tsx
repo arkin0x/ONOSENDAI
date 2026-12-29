@@ -5,7 +5,7 @@
  * | Part | Look |
  * |---|---|
  * | the wells | the placed one drawn as every placed well is (GravityWells.tsx WellLook), the wild copy as every wild one (WildWells.tsx WildLook) |
- * | the blocks | terrain blocks, as the ground's own tiles: each chunk of a face meshed greedily with merges capped at 4 cells (lib/terrain/mesh.ts, DROP_GROUP), in the grid's own cells, and bent onto the sphere in the vertex shader (sheet rule 6) |
+ * | the blocks | terrain blocks, as the ground's own tiles: each chunk of a face meshed by the terrain mesher in the grid's own cells, one quad a cell face (no merges: a merged face bent as one chord cracks against its neighbours), the walls between blocks meeting over a seam left out, and bent onto the sphere in the vertex shader (sheet rule 6) |
  * | a shard | standing in its cell on the well's local up there, its across along the face's across: the same frame as the blocks |
  * | the aim | the cell the cross points at, outlined; where PLACE would go, a see-through ghost of that cell, bent to the curve |
  *
@@ -18,9 +18,9 @@ import { useFrame } from '@react-three/fiber'
 import { BufferAttribute, BufferGeometry, DataTexture, DoubleSide, Group, InterleavedBuffer, InterleavedBufferAttribute, LineBasicMaterial, LineSegments, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, NearestFilter, RGBAFormat, ShaderMaterial, Vector3 } from 'three'
 import type { ShardModel } from 'sno-core/shards'
 import type { ViewAxes } from '../lib/space'
-import { CHUNK, FACE_BASIS, SHELL, pointAt, type Cell, type WellGrid } from '../lib/wellGrid/wellGrid'
+import { CHUNK, FACE_BASIS, SHELL, neighbour, pointAt, type Cell, type WellGrid } from '../lib/wellGrid/wellGrid'
 import { wellBuildOn } from '../lib/wellGrid/switch'
-import { DROP_GROUP, FLOATS_PER_VERTEX, SHADE, borderSlab, meshChunk, type Borders } from '../lib/terrain/mesh'
+import { FLOATS_PER_VERTEX, SHADE, borderSlab, meshChunk, slabIndex, type Borders } from '../lib/terrain/mesh'
 import { clearTable, seeThroughTable, tileTable } from '../lib/terrain/blocks'
 import { idx } from '../lib/terrain/coords'
 import { ATLAS, CELL, PER_ROW, buildAtlas } from '../lib/terrain/tiles'
@@ -127,19 +127,52 @@ export function chunksOf(blocks: ReadonlyMap<string, number>): Map<string, Chunk
   return out
 }
 
+/**
+ * The border layer of chunk `c` over a face's edge (one step dci across or dcj down off its face), as borderSlab lays
+ * one out: each edge cell's neighbour on the next face, by the seam table.
+ */
+function seamSlab(grid: WellGrid, blocks: ReadonlyMap<string, number>, c: ChunkCells, dci: number, dcj: number): Uint8Array | null {
+  const out = new Uint8Array(1024)
+  const cell: Cell = { f: c.f, i: 0, j: 0, k: 0 }
+  const n: Cell = { f: 0, i: 0, j: 0, k: 0 }
+  let any = false
+  for (let a = 0; a < 32; a++) for (let y = 0; y < 32; y++) {
+    cell.k = c.shell * SHELL + y
+    if (dci !== 0) { cell.i = dci > 0 ? grid.N - 1 : 0; cell.j = c.cj * CHUNK + a }
+    else { cell.j = dcj > 0 ? grid.N - 1 : 0; cell.i = c.ci * CHUNK + a }
+    neighbour(grid, cell, dci, dcj, n)
+    const id = blocks.get(`${n.f}:${n.i}:${n.j}:${n.k}`)
+    if (id === undefined) continue
+    any = true
+    // An x face's slab is indexed (y, z), a z face's (x, y): a runs along z (j) or x (i).
+    out[dci !== 0 ? slabIndex(y, a) : slabIndex(a, y)] = id
+  }
+  return any ? out : null
+}
+
 /** The meshes of a well's blocks: one a chunk, each bent by its own face's numbers. */
 function buildMeshes(grid: WellGrid, blocks: ReadonlyMap<string, number>): Mesh[] {
   const { tiles, clear, see } = tablesNow()
   const chunks = chunksOf(blocks)
   const meshes: Mesh[] = []
   for (const c of chunks.values()) {
-    // Neighbours on the same face only (-x, +x, -y, +y, -z, +z: across, outward, down); across a seam a face is drawn.
+    // Each neighbour's border layer (-x, +x, -y, +y, -z, +z: across, outward, down). On the same face, the next chunk's;
+    // over a face's edge, the cells of the next face beside each edge cell (the seam table, lib/wellGrid neighbour), so
+    // no wall is drawn between two blocks that meet at a seam.
     const nb = (dci: number, dshell: number, dcj: number, face: number): Uint8Array | null => {
-      const o = chunks.get(`${c.f}:${c.ci + dci}:${c.cj + dcj}:${c.shell + dshell}`)
-      return o ? borderSlab(o.blocks, face) : null
+      const ci = c.ci + dci, cj = c.cj + dcj
+      const off = ci < 0 || cj < 0 || ci >= grid.columns || cj >= grid.columns
+      if (!off) {
+        const o = chunks.get(`${c.f}:${ci}:${cj}:${c.shell + dshell}`)
+        return o ? borderSlab(o.blocks, face) : null
+      }
+      return seamSlab(grid, blocks, c, dci, dcj)
     }
     const borders: Borders = [nb(-1, 0, 0, 1), nb(1, 0, 0, 0), nb(0, -1, 0, 3), nb(0, 1, 0, 2), nb(0, 0, -1, 5), nb(0, 0, 1, 4)]
-    const m = meshChunk(c.blocks, borders, tiles, clear, see, DROP_GROUP, 'none', false)
+    // No merging (a drop group of 1): a merged face is bent as one chord between its corners, which leaves a crack of
+    // about L^2 / 8r against its neighbours' (0.04 gibsons over 4 cells on a 32 well). One quad a cell face meets every
+    // neighbour corner to corner.
+    const m = meshChunk(c.blocks, borders, tiles, clear, see, 1, 'none', false)
     const B = FACE_BASIS[c.f]
     for (const [verts, inds] of [[m.vertices, m.indices], [m.clearVertices, m.clearIndices]] as const) {
       if (inds.length === 0) continue

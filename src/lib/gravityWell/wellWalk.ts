@@ -119,6 +119,8 @@ export interface WellStepEnv {
   airDecel: number
   /** The builds on wells' curved surfaces (`?wellbuild=1`, store/wellBuilds.ts), or none. */
   builds?: WellBuildsHook | null
+  /** The key of the wild well carrying the walker after it left the core (store/walkFluid.ts wildCarry), '' for none. */
+  carrier?: string
 }
 
 /**
@@ -130,11 +132,12 @@ export interface WellBuildsHook {
   /**
    * The walker moved from `p0` to `p` this step (gibsons from the anchor's middle): held out of every build it met, its
    * speed into them taken out, stepping up a single cell while `grounded`. The slot of the well whose build's top it
-   * now stands on, or -1; `n` its up there.
+   * now stands on, or -1; `n` its up there. Only builds that hold still are met, and a moving well's only when it is
+   * `carrier`, the well carrying the walker (its field key, '' for none): nothing moving ever shoves a walker.
    */
-  sweep(field: WellField, plane: number, p0: V3, p: V3, v: V3, grounded: boolean, n: V3): number
+  sweep(field: WellField, plane: number, p0: V3, p: V3, v: V3, grounded: boolean, n: V3, carrier: string): number
   /** A walker on a build walking on: put back on the top under it when that is within `gap`. The slot, or -1; `n` its up. */
-  snap(field: WellField, plane: number, p: V3, gap: number, n: V3): number
+  snap(field: WellField, plane: number, p: V3, gap: number, n: V3, carrier: string): number
 }
 
 /** Scratch, written by each step: the gravity there (g), the normal of the core that held the point, the world's up. */
@@ -238,9 +241,11 @@ export function wellStep(b: WellBody, env: WellStepEnv): void {
   p[2] += v[2] * dt
   const n = wellScratch.n
   // The builds on wells' surfaces (`?wellbuild=1`): held out of them; standing on one's top is standing on its well.
+  // The well carrying it: the core it stands on, else the one that carried it off (a jump, a step off the edge).
+  const carrier = b.core >= 0 ? env.field.keyOf(b.core) : env.carrier ?? ''
   if (env.builds) {
     const bn = wellScratch.bn
-    const on = env.builds.sweep(env.field, env.plane, p0, p, v, b.grounded, bn)
+    const on = env.builds.sweep(env.field, env.plane, p0, p, v, b.grounded, bn, carrier)
     if (on >= 0) {
       const own = env.field.pullOf(on, p, env.plane, wellScratch.pull)
       const g = own ? wellScratch.pull : G
@@ -283,7 +288,7 @@ export function wellStep(b: WellBody, env: WellStepEnv): void {
       return
     }
     // On a build's top (`?wellbuild=1`): kept to the top under it as to the core.
-    const on = env.builds && out < LEAVE_SPEED ? env.builds.snap(env.field, env.plane, p, env.field.io[SNAP], n) : -1
+    const on = env.builds && out < LEAVE_SPEED ? env.builds.snap(env.field, env.plane, p, env.field.io[SNAP], n, carrier) : -1
     if (on >= 0 && G[0] * n[0] + G[1] * n[1] + G[2] * n[2] < 0) {
       const radial = v[0] * n[0] + v[1] * n[1] + v[2] * n[2]
       v[0] -= radial * n[0]; v[1] -= radial * n[1]; v[2] -= radial * n[2]

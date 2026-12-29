@@ -105,28 +105,52 @@ describe('walking on the builds with the walker\'s own step', () => {
   })
 })
 
-describe('a moving well\'s build carries the walker (rule 4)', () => {
-  it('standing on a build of a moving well is standing on that well: onCore, its slot, so the carry goes on', () => {
-    const { field, well, env } = setup()
-    // A moving copy of the sandbox well: the same grid, on a slow orbit.
-    const orbit = { a: 300, b: 300, P: 600, Pp: 6000, phase: 0, sense: 1, pair: false, C: [2000, 2000, 2000] as const, U0: [1, 0, 0] as const, V0: [0, 0, 1] as const }
-    const moving: SandboxWell = { ...well, key: 'wellbuild:test-wild', id: 'wild:test:0', wild: { ...orbit, bx: ROOM.x, by: ROOM.y, bz: ROOM.z } as never }
-    useWellBuilds.setState({ wells: [moving] })
-    field.setSandbox([{ key: moving.key, at: { x: ROOM.x, y: ROOM.y, z: ROOM.z }, plane: 0, cores: 32, strength: 1, instant: true, move: { orbit, member: 0 } }], 0)
-    field.setAnchor({ x: ROOM.x + 2000n, y: ROOM.y + 2000n, z: ROOM.z + 2000n })
-    field.tick(1_800_000_000_000)
-    const i = field.slotOf(moving.key)
+/** A moving copy of the sandbox well, on a slow orbit, with one block on its top: the field, the well's slot, its centre now, the walker 2 layers over the block. */
+function movingWell(): { field: WellField; env: WellStepEnv; key: string; i: number; b: ReturnType<typeof wellBody> } {
+  const { field, well, env } = setup()
+  const orbit = { a: 300, b: 300, P: 600, Pp: 6000, phase: 0, sense: 1, pair: false, C: [2000, 2000, 2000] as const, U0: [1, 0, 0] as const, V0: [0, 0, 1] as const }
+  const moving: SandboxWell = { ...well, key: 'wellbuild:test-wild', id: 'wild:test:0', wild: { ...orbit, bx: ROOM.x, by: ROOM.y, bz: ROOM.z } as never }
+  useWellBuilds.setState({ wells: [moving] })
+  field.setSandbox([{ key: moving.key, at: { x: ROOM.x, y: ROOM.y, z: ROOM.z }, plane: 0, cores: 32, strength: 1, instant: true, move: { orbit, member: 0 } }], 0)
+  field.setAnchor({ x: ROOM.x + 2000n, y: ROOM.y + 2000n, z: ROOM.z + 2000n })
+  field.tick(1_800_000_000_000)
+  const i = field.slotOf(moving.key)
+  const C = vec3()
+  field.centreOf(i, C)
+  buildsOf(moving.id).blocks.set('2:31:31:0', 1)
+  const b = wellBody()
+  const top = pointAt(gridOf(32)!, 2, 31.5, 31.5, 2)
+  b.p.set([top[0] + C[0], top[1] + C[1], top[2] + C[2]])
+  return { field, env, key: moving.key, i, b }
+}
+
+describe('a moving well\'s builds: met only while it carries the walker (rule 4; spec draft §7)', () => {
+  it('carried by it (off its core after a jump), the walker lands on its build and stands on that well: onCore, its slot, so the carry goes on', () => {
+    const { field, env, key, i, b } = movingWell()
     expect(field.isMoving(i)).toBe(true)
-    const C = vec3()
-    expect(field.centreOf(i, C)).toBe(true)
-    const g = gridOf(32)!
-    buildsOf(moving.id).blocks.set('2:31:31:0', 1)
-    const b = wellBody()
-    const top = pointAt(g, 2, 31.5, 31.5, 2)
-    b.p.set([top[0] + C[0], top[1] + C[1], top[2] + C[2]])
+    env.carrier = key
     for (let s = 0; s < 120; s++) wellStep(b, env)
     expect(b.onCore).toBe(true)
     expect(b.core).toBe(i)
-    expect(field.isMoving(b.core)).toBe(true)
+    const C = vec3()
+    field.centreOf(i, C)
+    // On the block's top, one layer over the core.
+    expect(Math.hypot(b.p[0] - C[0], b.p[1] - C[1], b.p[2] - C[2])).toBeCloseTo(32 + gridOf(32)!.h, 2)
+  })
+  it('not carried by it, its builds pass through the falling walker down to the core; on the core it is carried, and the build is met again', () => {
+    const { field, env, i, b } = movingWell()
+    env.carrier = ''
+    const C = vec3()
+    let least = Infinity
+    for (let s = 0; s < 120; s++) {
+      wellStep(b, env)
+      field.centreOf(i, C)
+      least = Math.min(least, Math.hypot(b.p[0] - C[0], b.p[1] - C[1], b.p[2] - C[2]))
+    }
+    // Down through the block to the core's surface, not stopped on the block's top.
+    expect(least).toBeCloseTo(32, 2)
+    // Standing on the core it is carried by that well, whose build then holds it on its top.
+    expect(b.onCore).toBe(true)
+    expect(b.core).toBe(i)
   })
 })

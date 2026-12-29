@@ -7,6 +7,7 @@
  * | space | from about 40 gibsons out, a small build on the well: a floor over a face seam, one round a cube corner, a few posts |
  * | side | standing on the bare core of the +x face (the well's side), shards standing on it each on its local up; then one more placed through the real press with a shard in hand (side-placed) |
  * | seam | standing on the build over the seam of the +y and +x faces |
+ * | carry | on the moving copy of a wild well (step 2): a floor and a post on its top, the walker set down over them, falling in to its core, then carried and standing on the build; two pictures a few seconds apart, the well moved, the walker still on the same cell |
  * | corner | standing on the build round the corner where +x, +y and +z meet; then the same in VIEW, third person (corner-view) |
  * | ghost | at the seam, a block in hand, looking down: the cell aimed at outlined, the ghost where PLACE would go, bent to the curve |
  *
@@ -23,7 +24,7 @@ import { mkdirSync } from 'node:fs'
 const [, , URL0 = 'http://127.0.0.1:5173/', OUT = 'well-build-sandbox-shots', ...SIZES] = process.argv
 const URL = URL0 + (URL0.includes('?') ? '&' : '?') + 'wellbuild=1'
 mkdirSync(OUT, { recursive: true })
-const ONLY = (process.env.ONLY ?? 'space,side,seam,corner').split(',')
+const ONLY = (process.env.ONLY ?? 'space,side,seam,carry,corner').split(',')
 let sent = 0
 
 for (const S of SIZES.length ? SIZES : ['390x844', '1440x900']) {
@@ -283,6 +284,108 @@ for (const S of SIZES.length ? SIZES : ['390x844', '1440x900']) {
       console.log(S, 'press', JSON.stringify(pressed))
       console.log('log', JSON.stringify(await page.evaluate(() => window.__wbLog), null, 1))
       await shot('ghost-after-press')
+    }
+    if (ONLY.includes('carry')) {
+      // The placed well far under you, out of the way; the moving copy brought to you, its top 3 gibsons under your
+      // feet now, a floor and a post on that top. Gravity on: you fall in, onto its core, are carried, and stand on its floor.
+      await float()
+      await page.waitForTimeout(2500)
+      const seeded = await page.evaluate(async () => {
+        const wb = await window.__imp('/src/store/wellBuilds.ts')
+        const { wellField, wellWalker } = await window.__imp('/src/store/wellHold.ts')
+        const { wildClock } = await window.__imp('/src/store/wildClock.ts')
+        const wild = wb.useWellBuilds.getState().wells.find((w) => w.wild)
+        if (!wild) return null
+        const r = wild.grid.r, t = wildClock.now()
+        // Its centre r + 3 gibsons under the walker's feet now. The walker's point is gibsons from the middle of the
+        // field's anchor gibson; a wild centre is its region base plus where its orbit has it now.
+        const ww = await window.__imp('/src/lib/wildWells/wildWells.ts')
+        const cs = (await window.__imp('/src/store/useCyberspace.ts')).useCyberspace.getState()
+        const h = cs.cursor ?? cs.position
+        const P = new Float64Array(6), V = new Float64Array(6)
+        ww.stateAt(wild.wild, t, P, V)
+        const want = [0.5, 0.5 - r - 3, 0.5]
+        const base = [h.x, h.y, h.z].map((hx, j) => hx + BigInt(Math.round(want[j] - P[j])))
+        const moved = { ...wild, wild: { ...wild.wild, bx: base[0], by: base[1], bz: base[2] } }
+        moved.at = { x: moved.wild.bx, y: moved.wild.by, z: moved.wild.bz }
+        moved.key = wb.copyKey(wild.id, moved.wild)
+        // The copy alone (the placed well out of the way), out of the field and in again: a slot kept by its key keeps its old orbit.
+        wb.useWellBuilds.setState((s) => ({ wells: [moved], version: s.version + 1 }))
+        wellField.setSandbox([], performance.now())
+        wellField.setSandbox(wb.appliedOf([moved]), performance.now())
+        wellField.tick(t)
+        const C2 = new Float64Array(3)
+        wellField.centreOf(wellField.slotOf(moved.key), C2)
+        return { W: wild.id.slice(0, 30), r, off: [0, 1, 2].map((j) => +(wellWalker.p[j] - C2[j]).toFixed(2)) }
+      })
+      console.log(S, 'carry seeded', JSON.stringify(seeded))
+      const carried = async () => page.evaluate(async () => {
+        const wb = await window.__imp('/src/store/wellBuilds.ts')
+        const g = await window.__imp('/src/lib/wellGrid/wellGrid.ts')
+        const { wellWalker, wellField } = await window.__imp('/src/store/wellHold.ts')
+        const { wildCarryKey } = await window.__imp('/src/store/walkFluid.ts')
+        const wild = wb.useWellBuilds.getState().wells.find((w) => w.wild)
+        const i = wellField.slotOf(wild.key), C = new Float64Array(3)
+        wellField.centreOf(i, C)
+        const d = [wellWalker.p[0] - C[0], wellWalker.p[1] - C[1], wellWalker.p[2] - C[2]]
+        return { centre: Array.from(C).map((x) => +x.toFixed(2)), r: +Math.hypot(...d).toFixed(3), cell: g.cellOf(wild.grid, d[0], d[1], d[2]), carriedBy: wildCarryKey() === wild.key, onCore: wellWalker.onCore }
+      })
+      await fall()
+      // Pulled in, it lands on the copy's core and is carried from there.
+      for (let q = 0; q < 30; q++) { const c = await carried(); if (c.carriedBy && c.onCore) break; await page.waitForTimeout(1000) }
+      console.log(S, 'carry landed', JSON.stringify(await carried()))
+      // A floor round where it stands and a post: it is lifted onto the floor, still carried.
+      await page.evaluate(async () => {
+        const wb = await window.__imp('/src/store/wellBuilds.ts')
+        const g = await window.__imp('/src/lib/wellGrid/wellGrid.ts')
+        const { wellWalker, wellField } = await window.__imp('/src/store/wellHold.ts')
+        const wild = wb.useWellBuilds.getState().wells.find((w) => w.wild)
+        const i = wellField.slotOf(wild.key), C = new Float64Array(3)
+        wellField.centreOf(i, C)
+        const me = g.cellOf(wild.grid, wellWalker.p[0] - C[0], wellWalker.p[1] - C[1], wellWalker.p[2] - C[2])
+        const key = (c) => `${c.f}:${c.i}:${c.j}`
+        const seen = new Map([[key(me), { ...me, k: 0, s: 0 }]]), todo = [...seen.values()]
+        while (todo.length) {
+          const c = todo.shift()
+          if (c.s >= 18) continue
+          for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const o = g.neighbour(wild.grid, c, di, dj)
+            if (seen.has(key(o))) continue
+            const e = { ...o, s: c.s + 1 }; seen.set(key(e), e); todo.push(e)
+          }
+        }
+        const b = wb.buildsOf(wild.id)
+        b.blocks.clear()
+        for (const c of seen.values()) b.blocks.set(`${c.f}:${c.i}:${c.j}:0`, (c.i + c.j) % 4 === 0 ? 8 : 1)
+        const post = [...seen.values()].find((c) => c.s === 4)
+        for (const k of [1, 2, 3]) b.blocks.set(`${post.f}:${post.i}:${post.j}:${k}`, k === 3 ? 8 : 10)
+        wb.useWellBuilds.setState((s) => ({ version: s.version + 1 }))
+      })
+      await page.waitForTimeout(2500)
+      // Facing the post, a little down.
+      await look(await page.evaluate(async () => {
+        const wb = await window.__imp('/src/store/wellBuilds.ts')
+        const g = await window.__imp('/src/lib/wellGrid/wellGrid.ts')
+        const { wellWalker, wellField } = await window.__imp('/src/store/wellHold.ts')
+        const wild = wb.useWellBuilds.getState().wells.find((w) => w.wild)
+        const C = new Float64Array(3)
+        wellField.centreOf(wellField.slotOf(wild.key), C)
+        const post = [...wb.buildsOf(wild.id).blocks.keys()].find((k) => k.endsWith(':2'))
+        const [f, i, j, k] = post.split(':').map(Number)
+        const q = g.pointAt(wild.grid, f, i + 0.5, j + 0.5, k)
+        return [q[0] + C[0] - wellWalker.p[0], q[1] + C[1] - wellWalker.p[1], q[2] + C[2] - wellWalker.p[2]]
+      }))
+      await page.waitForTimeout(2500)
+      console.log(S, 'carry 1', JSON.stringify(await carried()))
+      await shot('carry')
+      await page.waitForTimeout(4000)
+      console.log(S, 'carry 2', JSON.stringify(await carried()))
+      await page.evaluate(async () => (await window.__imp('/src/store/viewToggle.ts')).pressView())
+      await page.waitForTimeout(5000)
+      console.log(S, 'carry 3', JSON.stringify(await carried()))
+      await shot('carry-view')
+      await page.evaluate(async () => (await window.__imp('/src/store/viewToggle.ts')).pressView())
+      await page.waitForTimeout(3000)
     }
     if (ONLY.includes('corner')) {
       await setUp([1, 1, 1], 3)

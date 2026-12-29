@@ -156,6 +156,9 @@ function writeKept(at: Position, plane: Plane): void {
   try { storage()?.setItem(PLACED_KEY, JSON.stringify({ x: at.x.toString(), y: at.y.toString(), z: at.z.toString(), plane })) } catch { /* none */ }
 }
 
+/** The field key of a moving copy: its W and the region base it was moved to. */
+export const copyKey = (W: string, copy: Pick<WildWell, 'bx' | 'by' | 'bz'>): string => `wellbuild:${W}@${copy.bx},${copy.by},${copy.bz}`
+
 /** The placed sandbox well at `at`. */
 export function placedWell(at: Position, plane: Plane): SandboxWell {
   const id = placedWellId(positionHex(at, plane), SANDBOX_CORES)
@@ -201,7 +204,8 @@ export function wildCopyNear(near: Position, placed: Position, plane: Plane, t: 
       }
       if (least < WILD_CLEAR + SANDBOX_CORES + copy.core) continue
       const id = wildWellId(real.id, 0)
-      return { key: `wellbuild:${id}`, id, plane, cores: copy.core, grid: gridOf(copy.core)!, at: { x: copy.bx, y: copy.by, z: copy.bz }, wild: copy, member: 0 }
+      // Its field key names where it was moved to: the field keeps a slot by its key, so a copy moved elsewhere is a new well to it.
+      return { key: copyKey(id, copy), id, plane, cores: copy.core, grid: gridOf(copy.core)!, at: { x: copy.bx, y: copy.by, z: copy.bz }, wild: copy, member: 0 }
     }
   }
   return null
@@ -272,12 +276,20 @@ function wellsInPlane(plane: number): SandboxWell[] {
   return useWellBuilds.getState().wells.filter((w) => w.plane === plane)
 }
 
+/**
+ * Whether a walker meets well `w`'s builds (WELL-SURFACE-SPEC-DRAFT.md §7): a well that holds still always; a moving
+ * one only while it carries the walker (`carrier`, its field key). Another wild well's builds pass through it.
+ */
+function metBy(field: WellField, i: number, w: SandboxWell, carrier: string): boolean {
+  return !field.isMoving(i) || w.key === carrier
+}
+
 export const wellBuildsHook: WellBuildsHook = {
-  sweep(field: WellField, plane: number, p0: V3, p: V3, v: V3, grounded: boolean, n: V3): number {
+  sweep(field: WellField, plane: number, p0: V3, p: V3, v: V3, grounded: boolean, n: V3, carrier: string): number {
     let on = -1
     for (const w of wellsInPlane(plane)) {
       const i = field.slotOf(w.key)
-      if (i < 0 || !field.standing(i) || !field.centreOf(i, C)) continue
+      if (i < 0 || !field.standing(i) || !metBy(field, i, w, carrier) || !field.centreOf(i, C)) continue
       if (buildsOf(w.id).blocks.size === 0) continue
       // Far from its layers: nothing to meet.
       const g = w.grid
@@ -290,10 +302,10 @@ export const wellBuildsHook: WellBuildsHook = {
     }
     return on
   },
-  snap(field: WellField, plane: number, p: V3, gap: number, n: V3): number {
+  snap(field: WellField, plane: number, p: V3, gap: number, n: V3, carrier: string): number {
     for (const w of wellsInPlane(plane)) {
       const i = field.slotOf(w.key)
-      if (i < 0 || !field.standing(i) || !field.centreOf(i, C)) continue
+      if (i < 0 || !field.standing(i) || !metBy(field, i, w, carrier) || !field.centreOf(i, C)) continue
       if (buildsOf(w.id).blocks.size === 0) continue
       B[0] = p[0] - C[0]; B[1] = p[1] - C[1]; B[2] = p[2] - C[2]
       if (!snapToBuild(w.grid, solidOf(w.id), B, gap, n)) continue

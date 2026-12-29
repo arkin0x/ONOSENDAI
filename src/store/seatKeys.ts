@@ -19,7 +19,7 @@ import { weaponsRest } from './followView'
 import { useShip } from './useShip'
 import { holdLaunch } from './useSwarm'
 import { closeWeaponMenu, holdFire, openWeaponMenu, releaseFire, seatHas, useWeaponMenu } from './useSeatWeapon'
-import { closeUtilityMenu, holdGather, holdUltra, openUtilityMenu, releaseGather, releaseUltra, toggleWorkPad, useUtilityMenu } from './useSeatUtility'
+import { closeUtilityMenu, holdGather, holdUltra, openCardHere, openUtilityMenu, releaseGather, releaseUltra, toggleWorkPad, useUtilityMenu } from './useSeatUtility'
 
 /** The holds lit by their keys now, in the order pressed. */
 export const useSeatKeys = create<{ lit: readonly SeatHold[] }>(() => ({ lit: [] }))
@@ -29,7 +29,9 @@ const ACTS: Record<SeatHold, { press: () => void; release: (at?: number) => void
   fire: { press: () => holdFire(), release: () => releaseFire() },
   launch: { press: () => { if (seatHas('launch')) holdLaunch() }, release: (at) => cancelSmashHold(at) },
   gather: { press: () => holdGather(), release: () => releaseGather() },
-  ultrasurvey: { press: () => holdUltra(), release: () => releaseUltra() },
+  // Held, ULTRASURVEY charges; a tap (let go within ULTRA_TAP_MS) is the card of the chunk you are in, if it is surveyed
+  // (owner, 2026-12-29: "Tapping G once while inside a surveyed chunk should bring up that chunks field survey card").
+  ultrasurvey: { press: () => holdUltra(), release: () => { if (releaseUltra()) openCardHere() } },
   // A tap, not a hold: set down or stowed as the key goes down.
   workpad: { press: () => toggleWorkPad(), release: () => undefined },
 }
@@ -93,6 +95,8 @@ export function releaseSeatKey(code: string, at?: number): boolean {
 
 /** Every hold key let go (the window lost, TERRAIN left). */
 export function releaseSeatKeys(): void {
+  // Let go by the window, never by a finger: no tap of ULTRASURVEY's key opens a card.
+  if (down.size) releaseUltra()
   for (const code of [...down.keys()]) releaseSeatKey(code)
 }
 

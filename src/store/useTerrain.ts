@@ -3327,10 +3327,25 @@ export function cardChunkHere(s: TerrainSession | null = terrainSession): string
   const w = offsetOf(s, headNow())
   const here = s.world.slotAtCs(w[0], w[1], w[2])
   // Its blocks stay drawn while it is built again (a reground at another revision): CARD stays with them (review of #956).
-  if (!here || !here.inSpace || !here.blocks) return null
-  // A chunk of your own home only others claimed is SURVEY's (homeWaiting), not a card.
-  if (homeWaiting(s, here)) return null
-  return s.surveyedKeys.has(here.key) || surveyedForYou(here.key) ? here.key : null
+  if (!here?.blocks) return null
+  return slotSurveyed(s, here) ? here.key : null
+}
+
+/**
+ * Whether a chunk is surveyed for you (by you, or counted as surveyed from someone else's layer), so it has a survey
+ * card: CARD's rule (cardChunkHere), and what the ULTRASURVEY report lights (terrain/surveyCardState.ts reportCells).
+ * A chunk of your own home only others claimed is SURVEY's (homeWaiting), not a card.
+ */
+export function slotSurveyed(s: TerrainSession, slot: ChunkSlot): boolean {
+  if (!slot.inSpace || homeWaiting(s, slot)) return false
+  return s.surveyedKeys.has(slot.key) || surveyedForYou(slot.key)
+}
+
+/** The key of the chunk you stand in, surveyed or not; null with no field or no chunk loaded there. */
+export function chunkKeyHere(s: TerrainSession | null = terrainSession): string | null {
+  if (!s) return null
+  const w = offsetOf(s, headNow())
+  return s.world.slotAtCs(w[0], w[1], w[2])?.key ?? null
 }
 
 /**

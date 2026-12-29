@@ -42,9 +42,9 @@ import { SwarmProfileChips } from './SwarmProfileChips'
 import { useSwarmProfile } from '../lib/swarm/swarmProfiles'
 import { holdLaunch, useSwarm } from '../store/useSwarm'
 import '../store/seatGun'
-import { closeUtilityMenu, foldUtilityOnTap, holdGather, holdUltra, releaseGather, releaseUltra, stowWorkPad, toggleUtilityMenu, toggleWorkPad, useGather, useUltra, useUtilityMenu, useWorkPad } from '../store/useSeatUtility'
+import { closeUtilityMenu, foldUtilityOnTap, holdGather, holdUltra, openReportHere, releaseGather, releaseUltra, stowWorkPad, toggleUtilityMenu, toggleWorkPad, useGather, useUltra, useUtilityMenu, useWorkPad } from '../store/useSeatUtility'
 import type { SeatHold, UtilityHold } from '../lib/ships/shipDef'
-import { keyLabel, pressSeatKey, releaseSeatKey, releaseSeatKeys, useSeatKeys } from '../store/seatKeys'
+import { keyLabel, pressSeatKey, seatHoldOfKey, releaseSeatKey, releaseSeatKeys, useSeatKeys } from '../store/seatKeys'
 import { UltraHud } from '../hud/UltraHud'
 import { GUN_SPINUP_MS, escapeSeatMenu, foldWeaponOnTap, holdFire, releaseFire, seatPodReady, toggleWeaponMenu, useSeatGun, useWeaponMenu } from '../store/useSeatWeapon'
 import { useBlueprintsUnseen } from '../store/blueprintsUnseen'
@@ -145,9 +145,10 @@ import { AirStepper } from './AirStepper'
 import { toggleAirPlacing } from '../store/airSwitch'
 import { Swatch } from './Swatch'
 import { SurveyCard } from './SurveyCard'
+import { UltraReport } from './UltraReport'
 import { UNLOCK_CODE, carriedAcross, unlockByKey } from './chunkStay'
 import { ChunkLockSaid } from './ChunkLockChip'
-import { autoOpenSurveyCard, closeSurveyCard, openSurveyCard, useSurveyCard } from './surveyCardState'
+import { autoOpenSurveyCard, closeSurveyCard, openSurveyCard, reportShown, surveyCardUp } from './surveyCardState'
 import { useStarredChunks } from '../store/starredChunks'
 import { closeSavedChunks, toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
 import { TerrainDock } from './TerrainDock'
@@ -1457,7 +1458,7 @@ export function terrainKeys(on: EventTarget): () => void {
     // Looking back along your chain from MAIN (store/mainHistory.ts): F (SMASH), G (SURVEY), Q and E come back to the
     // latest, and only that. The next press acts, at your head. G with the survey card open is the card's (it closes,
     // below), never a way back.
-    const cardsG = e.code === 'KeyG' && useSurveyCard.getState().open !== null
+    const cardsG = e.code === 'KeyG' && surveyCardUp()
     if (HISTORY_BACK_CODES.has(e.code) && !cardsG && inMainHistory()) { take(); if (!e.repeat) backToLatest(); return }
     const slot = slotKey(e.code)
     if (slot !== null) { take(); if (!e.repeat) tapSlot(slot, following()); return }
@@ -1471,7 +1472,17 @@ export function terrainKeys(on: EventTarget): () => void {
     // A seat's hold keys (its kind's seatKeys, store/seatKeys.ts): held, the hold's menu opens with it lit and it works;
     // let go, the menu folds. In a ship SMASH (F), MINE (Q), SURVEY (G) and PLACE (E) otherwise do nothing: taken, so
     // nothing else answers them either.
-    if (useShip.getState().seated) {
+    const seated = useShip.getState().seated
+    if (seated) {
+      // ULTRASURVEY's report key, in a seat whose kind has one (ShipKind ultrasurvey reportKey; owner, 2026-12-29): the
+      // report for the chunks round you, from the surveys known; with it up, it closes. Out of such a seat it is HOP's H.
+      if (seated.ultrasurvey?.reportKey === e.code) {
+        take()
+        if (!e.repeat) { if (reportShown()) closeAndRecapture(closeSurveyCard); else openReportHere() }
+        return
+      }
+      // A card or the report up: ULTRASURVEY's key closes it, as G closes the card on foot, and charges nothing.
+      if (surveyCardUp() && seatHoldOfKey(seated, e.code) === 'ultrasurvey') { take(); if (!e.repeat) closeAndRecapture(closeSurveyCard); return }
       if (pressSeatKey(e.code, e.repeat)) { take(); return }
       if (e.code === 'KeyF' || e.code === 'KeyQ' || e.code === 'KeyG' || e.code === 'KeyE') { take(); return }
     }
@@ -1499,7 +1510,7 @@ export function terrainKeys(on: EventTarget): () => void {
       // SAVED CHUNKS open: G waits for its Space, and never surveys or opens a card behind the modal.
       if (useSavedChunksUi.getState().open) { gQuiet = true; return }
       // The card open: G closes it, and takes the mouse back with no click (owner, 2026-12-03; hooks/useMouseLock.ts closeAndRecapture).
-      if (useSurveyCard.getState().open !== null) { closeAndRecapture(closeSurveyCard); return }
+      if (surveyCardUp()) { closeAndRecapture(closeSurveyCard); return }
       // From behind you G is only the card's and the chord's: no card opens and nothing is surveyed.
       if (rests) { gQuiet = true; return }
       gHoldBefore = useSurveyHold.getState().since !== null
@@ -1682,7 +1693,9 @@ export function SeatWeaponTools({ holds, utility = [], theme, keys = {} }: { hol
             className={`${cls} terrain-act--ultra${charging ? ' is-holding' : ''}`}
             style={{ ['--hold-ms' as string]: `${ultraMs}ms` }}
             {...noCallout}
-            {...held(holdUltra, releaseUltra)}
+            {...held(holdUltra, () => { releaseUltra() })}
+            // A tap: the report for the chunks round you (owner, 2026-12-29: phones have no H); held, it charges.
+            onPointerUp={() => { if (releaseUltra()) { closeUtilityMenu(); openReportHere() } }}
             title={`Ultrasurvey${hint('ultrasurvey')}`}
             aria-label={`Hold to ultrasurvey${hint('ultrasurvey')}`}
           >
@@ -1987,6 +2000,7 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
         <PrizePicker here={here} />
         <PrizeFlights />
         <SurveyCard />
+        <UltraReport />
         {/* CHUNK LOCK on or off, said politely to a screen reader (ChunkLockChip.tsx). */}
         <ChunkLockSaid />
       </div>

@@ -7,7 +7,10 @@
  *                 walk is too far ahead of the chain.
  *   ULTRASURVEY   held its 10 s, then the 3 x 3 x 3 chunks round the ship are surveyed through SURVEY's own path
  *                 (useTerrain survey), QUEUED one at a time, none while the walk is too far ahead of the chain
- *                 (lib/ships/ultrasurvey.ts). Already surveyed chunks are skipped.
+ *                 (lib/ships/ultrasurvey.ts). Already surveyed chunks are skipped: only the unscanned are surveyed,
+ *                 and with none left the charge and burst still run. Once the last lands, the report opens
+ *                 (terrain/UltraReport.tsx; owner, 2026-12-29). A tap, let go before ULTRA_TAP_MS, charges nothing:
+ *                 its button's tap opens the report, its key's tap the card of the chunk you are in (store/seatKeys.ts).
  *   WORK PAD      (store/workPadStore.ts) set down anywhere there is room, the ship left standing on it and you on
  *                 foot beside it; with it out, stowed again.
  * BACK, Esc or a tap anywhere else folds it, never while a hold is held. Each hold's key (the kind's seatKeys: the
@@ -34,7 +37,8 @@ import { kAt } from '../lib/terrain/generate'
 import { solid as isSolid } from '../lib/terrain/blocks'
 import { roundsHeld } from '../lib/terrain/terrainDb'
 import { FLUID_PAUSE_AT } from '../lib/fluidWalk'
-import { headNow, offsetOf, strikeGate, strikeResists, surveyOpenKey, terrainSession, useTerrain, type TerrainSession } from './useTerrain'
+import { cardChunkHere, chunkKeyHere, headNow, offsetOf, strikeGate, strikeResists, surveyOpenKey, terrainSession, useTerrain, type TerrainSession } from './useTerrain'
+import { openSurveyCard, openUltraReport } from '../terrain/surveyCardState'
 import { useShip } from './useShip'
 import { eventsAhead } from './walkAhead'
 
@@ -140,10 +144,32 @@ export function holdUltra(now: number = performance.now()): void {
   chargeTimer = setTimeout(() => { chargeTimer = null; ultraCharged() }, k.ultrasurvey.holdMs)
 }
 
-/** Let ULTRASURVEY go: before its charge is full, nothing happens. */
-export function releaseUltra(): void {
+/** A hold of ULTRASURVEY let go sooner than this is a tap (as the app's long press, terrain/TerrainView.tsx LONG_PRESS_MS). */
+export const ULTRA_TAP_MS = 420
+
+/** Let ULTRASURVEY go: before its charge is full, nothing happens. True when it was a tap (let go within ULTRA_TAP_MS). */
+export function releaseUltra(now: number = performance.now()): boolean {
   if (chargeTimer !== null) { clearTimeout(chargeTimer); chargeTimer = null }
-  if (useUltra.getState().since !== null) { useUltra.setState({ since: null }); ultraCharge(false) }
+  const since = useUltra.getState().since
+  if (since === null) return false
+  useUltra.setState({ since: null }); ultraCharge(false)
+  return now - since < ULTRA_TAP_MS
+}
+
+/** The report for the chunks round the chunk you are in, from the surveys known (a seat with ULTRASURVEY only). True when it opened. */
+export function openReportHere(s: TerrainSession | null = terrainSession): boolean {
+  const k = useShip.getState().seated
+  const key = k?.ultrasurvey ? chunkKeyHere(s) : null
+  if (!k?.ultrasurvey || !key) return false
+  openUltraReport(key, k.ultrasurvey.side)
+  return true
+}
+
+/** The card of the chunk you are in, if it is surveyed. True when it opened. */
+export function openCardHere(s: TerrainSession | null = terrainSession): boolean {
+  const key = cardChunkHere(s)
+  if (key) openSurveyCard(key)
+  return !!key
 }
 
 /** The chunks ULTRASURVEY would survey round the ship now, nearest first. */
@@ -194,8 +220,23 @@ export function ultraCharged(): void {
   if (queueField !== s) { queue.length = 0; queueField = s }
   const keys = ultraChunks(s)
   for (const k of keys) if (!queue.includes(k)) queue.push(k)
+  reportAt = chunkKeyHere(s)
   useUltra.setState({ left: queue.length, cells: ultraCells(new Set(keys), s), burstAt: performance.now() })
+  // Every chunk round it scanned already: nothing to queue, and the report opens at once, after the burst.
+  if (queue.length === 0) { finished(s); return }
   void runQueue()
+}
+
+/** The chunk the ship was in at the last burst: its report opens once the queue is done. */
+let reportAt: string | null = null
+
+/** The burst's surveys are all done in the field `s`: the report opens by itself, once, round where it went off. */
+function finished(s: TerrainSession): void {
+  const at = reportAt
+  reportAt = null
+  const side = useShip.getState().seated?.ultrasurvey?.side
+  if (!at || !side || terrainSession !== s || !useTerrain.getState().active) return
+  openUltraReport(at, side)
 }
 
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -221,6 +262,7 @@ export async function runQueue(): Promise<void> {
     running = false
     useUltra.setState({ left: queue.length })
   }
+  if (queueField && queue.length === 0) finished(queueField)
 }
 
 /** The surveys still queued, in order (for tests). */
@@ -271,7 +313,7 @@ export const utilityAnimating = (): boolean => gatherBeam.held || useUltra.getSt
 /** For tests. */
 export function resetSeatUtilityForTest(): void {
   releaseGather(); releaseUltra(); resetWorkPadForTest()
-  queue.length = 0; queueField = null; running = false
+  queue.length = 0; queueField = null; running = false; reportAt = null
   escapeState.on = false
   shutSplit(useUtilityMenu); useUltra.setState({ since: null, left: 0, cells: [], burstAt: null, doneAt: null })
 }

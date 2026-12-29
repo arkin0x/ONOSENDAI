@@ -34,7 +34,17 @@ export const TUBES_LOCAL: ReadonlyArray<readonly [number, number, number]> = (()
  * cockpit's own drawing order a leaving missile takes: after the launchers and the missiles in their tubes, before
  * their rings, flashes and display (the cockpit is drawn with the see-through things, after everything solid).
  */
-export const brawlerSeat: { place: LauncherPlace | null; dip: number; rig: Matrix4 | null; order: number | null } = { place: null, dip: 0.03, rig: null, order: null }
+export const brawlerSeat: { place: LauncherPlace | null; dip: number; rig: Matrix4 | null; order: number | null; hand: 1 | -1 } = { place: null, dip: 0.03, rig: null, order: null, hand: 1 }
+
+/*
+ * `hand`: -1 when the field is drawn mirrored (its cells to the scene's units turn left-handed: the game's own axes
+ * draw cell Z outward, game/GameView.tsx AXES), set as the swarm's drawing places the field (scene/SwarmFx.tsx). Then
+ * the launch frame's R (lib/swarm/swarmFlight.ts frameOf, the look crossed with up in cells) points to the screen's
+ * LEFT, and a right launcher's mouth carried into the world along it landed on the left (owner, 2026-12-29: "some of
+ * the missiles seem to jump after they exit the launcher, and they jump very far to the right or left in the center of
+ * the frame": from the seat each missile was drawn leaving its own tube, then handed over to a flight that began at
+ * the other launcher, so it slid across the middle of the screen). The screen's right in cells is hand x R.
+ */
 
 /**
  * A missile leaving a seat's tube (owner, 2026-12-28, the third time: "missiles are still behind the swarm pod tubes
@@ -90,12 +100,13 @@ export function brawlerMuzzle(eye: readonly number[], f: { F: readonly number[];
   const c = Math.cos(dip), s = Math.sin(dip)
   const y = v.y * c - v.z * s, z = v.y * s + v.z * c
   const k = BRAWLER_SCALE
-  for (let a = 0; a < 3; a++) out[a] = eye[a] + k * (v.x * f.R[a] + y * f.V[a] - z * f.F[a])
+  const h = brawlerSeat.hand < 0 ? -1 : 1
+  for (let a = 0; a < 3; a++) out[a] = eye[a] + k * (h * v.x * f.R[a] + y * f.V[a] - z * f.F[a])
   if (dir) {
     // The way the tube points as it is drawn (the launcher's -Z), the same way into the world.
     d.set(0, 0, -1).transformDirection(m)
     const dy = d.y * c - d.z * s, dz = d.y * s + d.z * c
-    for (let a = 0; a < 3; a++) dir[a] = d.x * f.R[a] + dy * f.V[a] - dz * f.F[a]
+    for (let a = 0; a < 3; a++) dir[a] = h * d.x * f.R[a] + dy * f.V[a] - dz * f.F[a]
     const l = Math.hypot(dir[0], dir[1], dir[2])
     if (l > 1e-9) for (let a = 0; a < 3; a++) dir[a] /= l
     else for (let a = 0; a < 3; a++) dir[a] = f.F[a]

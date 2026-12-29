@@ -45,11 +45,15 @@ export function seatDrawn(p: Float32Array, at: number, t: number, s: SeatView, o
     drawnPoint(p, at, pathU(t, tf, ex), p[at + 25], q)
     const trav = Math.hypot(q[0] - p[at], q[1] - p[at + 1], q[2] - p[at + 2]) / BRAWLER_SCALE
     if (trav < SEAT_LEAVE.to) {
+      // Its middle: the flight's (out) plus the tube's own middle's offset from the tube's straight line in the world,
+      // given up as it is handed over (scene/SwarmFx.tsx, the seat's pass).
       seatLeavePoint(s.shape, tube - 1, trav, 0, ZERO, q)
       m.multiplyMatrices(s.rig, launcherMatrix(s.place, p[at + 15] > 0 ? 1 : -1, new Matrix4(), Math.min(1, Math.max(0, p[at + 27]))))
-      v.set(q[0], q[1], q[2]).applyMatrix4(m)
-      const b = seatHandOver(trav)
-      out[0] = v.x + (out[0] - v.x) * b; out[1] = v.y + (out[1] - v.y) * b; out[2] = v.z + (out[2] - v.z) * b
+      const ea = new Vector3(q[0], q[1], q[2]).applyMatrix4(m)
+      const d = [p[at + 4] - p[at], p[at + 5] - p[at + 1], p[at + 6] - p[at + 2]], dl = Math.hypot(d[0], d[1], d[2]) || 1, r = (trav * BRAWLER_SCALE) / dl
+      const sv = new Vector3(p[at] + d[0] * r, p[at + 1] + d[1] * r, p[at + 2] + d[2] * r).applyMatrix4(s.view).multiplyScalar(k)
+      const b = 1 - seatHandOver(trav)
+      out[0] += (ea.x - sv.x) * b; out[1] += (ea.y - sv.y) * b; out[2] += (ea.z - sv.z) * b
     }
   }
   for (let a = 0; a < 3; a++) out[a] *= BRAWLER_SCALE

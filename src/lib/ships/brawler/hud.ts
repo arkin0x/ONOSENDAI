@@ -19,9 +19,9 @@
  *
  * And THE RETICLE (owner, 2026-12-28: "an awesome futuristic reticle hud ... like the ship hud"): while FIRE is held, at
  * the flight point, the same lines and colours: a tight centre mark, six ticks round it that close in as the barrels come
- * up to speed and lock there, a thin arc filling over the two second spin-up, a flash as a round strikes, the range to
- * the block under the aim in small numbers, and a red cast when that block is someone else's and resists. It fades out
- * once let go.
+ * up to speed and lock there, a thin arc filling over the two second spin-up, a flash as a round strikes, and a red
+ * cast when the block under the aim is someone else's and resists. It fades out once let go. No number in it (owner,
+ * 2026-12-29, round 10: "I don't think we need a number there... remove the number for now").
  *
  * Plumbing as the Sailfin's (sailfin/hud.ts): hung in the cockpit's own space riding its motion; the lines drawn in the
  * shader, so they keep a pixel's width on any screen; the numbers on a canvas drawn again when one changes, each read from
@@ -165,8 +165,8 @@ export const RETICLE_H = { wide: 0.24, upright: 0.2 } as const
 
 /** The numbers' canvas: one row each, top to bottom. */
 const NUM_W = 512, HEAD_H = 64, SPEED_H = 128, ROW_H = 64
-const ROWS = { head: 0, speed: HEAD_H, missiles: HEAD_H + SPEED_H, rounds: HEAD_H + SPEED_H + ROW_H, range: HEAD_H + SPEED_H + 2 * ROW_H } as const
-const NUM_H = HEAD_H + SPEED_H + 3 * ROW_H
+const ROWS = { head: 0, speed: HEAD_H, missiles: HEAD_H + SPEED_H, rounds: HEAD_H + SPEED_H + ROW_H } as const
+const NUM_H = HEAD_H + SPEED_H + 2 * ROW_H
 const AMBER = '#ffc259', HOT = '#fff0d2', ORANGE = '#ff8a24', RED = '#ff4a3a'
 const lin = (hex: string): string => `vec3(${[1, 3, 5].map((i) => Math.pow(parseInt(hex.slice(i, i + 2), 16) / 255, 2.2).toFixed(4)).join(', ')})`
 /** Thin: the lightest of the HUD's own cuts (skiff/hud.ts HUD_FONT_WEIGHTS). */
@@ -185,18 +185,17 @@ function number(c: Ctx, s: string, x: number, y: number, px: number, color: stri
   c.globalAlpha = 1; c.fillStyle = color; c.fillText(s, x, y)
 }
 /** What the canvas shows. */
-interface Shown { heading: string; speed: string; hot: boolean; missiles: string | null; rounds: string | null; range: string | null }
+interface Shown { heading: string; speed: string; hot: boolean; missiles: string | null; rounds: string | null }
 const countText = (n: number, most: number): string => String(Math.max(0, Math.min(most, Math.floor(Number.isFinite(n) ? n : 0))))
-/** The numbers, each in its own row: the heading, the speed, the missiles, the rounds, the reticle's range. */
+/** The numbers, each in its own row: the heading, the speed, the missiles, the rounds. */
 export function drawDashNumbers(c: Ctx, v: Shown): void {
   c.clearRect(0, 0, NUM_W, NUM_H)
   number(c, v.heading, NUM_W / 2, ROWS.head + HEAD_H / 2 + 2, 50, AMBER)
   number(c, v.speed, NUM_W / 2, ROWS.speed + SPEED_H / 2 + 4, 124, v.hot ? HOT : AMBER)
   if (v.missiles !== null) number(c, v.missiles, NUM_W / 2, ROWS.missiles + ROW_H / 2 + 2, 52, AMBER, COUNT_WEIGHT)
   if (v.rounds !== null) number(c, v.rounds, NUM_W / 2, ROWS.rounds + ROW_H / 2 + 2, 52, AMBER, COUNT_WEIGHT)
-  if (v.range !== null) number(c, v.range, NUM_W / 2, ROWS.range + ROW_H / 2 + 2, 50, AMBER)
 }
-const keyOf = (v: Shown): string => `${v.heading}|${v.speed}|${v.hot ? 1 : 0}|${v.missiles ?? '-'}|${v.rounds ?? '-'}|${v.range ?? '-'}`
+const keyOf = (v: Shown): string => `${v.heading}|${v.speed}|${v.hot ? 1 : 0}|${v.missiles ?? '-'}|${v.rounds ?? '-'}`
 
 /** The share of the canvas's height up to a row's bottom (texture v runs up), and a row's height. */
 const rowV = (top: number, high: number): string => `vec2(${(1 - (top + high) / NUM_H).toFixed(5)}, ${(high / NUM_H).toFixed(5)})`
@@ -371,7 +370,7 @@ void main() {
 }`
 
 const RETICLE_FRAG = /* glsl */ `
-uniform float uSpin; uniform float uFlash; uniform float uRange; uniform float uResist; uniform float uHex;
+uniform float uSpin; uniform float uFlash; uniform float uResist; uniform float uHex;
 ${COMMON}
 void main() {
   vec2 p = vec2((vUv.x - 0.5) * uRatio, vUv.y - 0.5);
@@ -403,11 +402,8 @@ void main() {
   float arc = ln(r - arcR, px * 0.45, px) * step(round0, spin) * (1.0 - lock * 0.6);
   float arcBed = ln(r - arcR, px * 0.35, px) * 0.18;
   col += tone * (arc + arcBed); solid = max(solid, max(arc, arcBed));
-  // The range, small, by the lower right.
-  vec4 t = row(p, vec2(0.25, -0.31), 0.15, ${(NUM_W / ROW_H).toFixed(4)}, ${rowV(ROWS.range, ROW_H)}) * step(0.5, uRange);
-  vec3 ink = lift(t);
-  vec3 light = (col * mix(1.0, 1.6, clamp(uFlash, 0.0, 1.0)) + ink * 1.2) * uGain;
-  float alpha = clamp(max(solid * 0.95, t.a), 0.0, 1.0) * uGain;
+  vec3 light = col * mix(1.0, 1.6, clamp(uFlash, 0.0, 1.0)) * uGain;
+  float alpha = clamp(solid * 0.95, 0.0, 1.0) * uGain;
 #ifdef TAG
   gl_FragColor = vec4(0.0, 0.0, 0.0, hudTag(light));
 #else
@@ -451,7 +447,7 @@ export function buildBrawlerHud(): BrawlerHud | null {
     uTapeY: { value: 0.3 }, uTapeHalf: { value: 0.6 }, uSide: { value: 1.05 }, uBrowY: { value: -0.44 }, uBrowHalf: { value: 1.5 },
     uCountH: { value: COUNT_H.wide }, uHeadY: { value: 0.41 }, uHeadH: { value: 0.13 }, uSpeedY: { value: -0.11 }, uSpeedH: { value: 0.44 }, uBack: { value: 0.42 },
   }
-  const ret: Record<string, IUniform> = { uMove: { value: move }, face: { value: face }, uGain: { value: 0 }, uRatio: { value: 1 }, uSpin: { value: 0 }, uFlash: { value: 0 }, uRange: { value: 0 }, uResist: { value: 0 }, uHex: { value: 0.17 } }
+  const ret: Record<string, IUniform> = { uMove: { value: move }, face: { value: face }, uGain: { value: 0 }, uRatio: { value: 1 }, uSpin: { value: 0 }, uFlash: { value: 0 }, uResist: { value: 0 }, uHex: { value: 0.17 } }
   const quad = (): BufferGeometry => {
     const g = new BufferGeometry()
     g.setAttribute('position', new Float32BufferAttribute(new Float32Array(12), 3))
@@ -541,13 +537,11 @@ export function buildBrawlerHud(): BrawlerHud | null {
       u.uCount.value = missiles === null ? 0 : 1
       ret.uGain.value = retGain * gain; ret.uSpin.value = gun ? Math.max(0, Math.min(1, gun.speed)) : 0; ret.uFlash.value = still ? 0 : flash; ret.uResist.value = resist
       ret.uHex.value = Math.tan(coilHalfAngle(gun ? gun.aim : null)) * retScale
-      const range = gun && gun.aim !== null && retGain > 0 ? Math.round(gun.aim) : null
-      ret.uRange.value = range === null ? 0 : 1
       for (const m of meshes.slice(2)) m.visible = retGain > 0.001
       wait -= dt
       const s: Shown = {
         heading: String(Math.round(v.heading) % 360).padStart(3, '0'), speed: speedText(v.speed), hot: v.burn > 0.5,
-        missiles: missiles === null ? null : countText(missiles, 9999), rounds: rounds === null ? null : countText(rounds, 99999), range: range === null ? null : String(range),
+        missiles: missiles === null ? null : countText(missiles, 9999), rounds: rounds === null ? null : countText(rounds, 99999),
       }
       const k = keyOf(s)
       if ((k !== key || fontIn !== hadFont) && (wait <= 0 || first)) { key = k; hadFont = fontIn; wait = 1 / 12; drawDashNumbers(c2, s); face.needsUpdate = true }

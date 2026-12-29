@@ -34,7 +34,7 @@ import { BRAWLER, SAILFIN } from '../../shipDef'
 import { beamPulls, cosHalfOf, gatherBeam, inGatherCone } from '../../gatherBeam'
 import { chargeShare, escapeThrough, freeAt, sealedIn, ultraOffsets, ultraTargets } from '../../ultrasurvey'
 import { PAD_RAISE, PAD_WALL_HEIGHT, padBox, padShard, padWallItems, shipLanded } from '../../workPad'
-import { UTILITY_MENU, splitWay, tapFolds } from '../../splitMenu'
+import { FOLD_MS, UTILITY_MENU, splitWay, tapFolds } from '../../splitMenu'
 import { FLUID_PAUSE_AT } from '../../../fluidWalk'
 import { allStop, bandFrame, holdBurn, shipKeysReleased, throttleUp, throttleUpLet, useShip } from '../../../../store/useShip'
 import { shipDrive } from '../../drive'
@@ -296,6 +296,10 @@ describe('UTILITY is a menu as HARDPOINT is: BACK in place, its holds out round 
       window.dispatchEvent(new Event('pointerdown'))
       await settled()
       expect(useUtilityMenu.getState().open).toBe(false)
+      // Folding back in (round 10), then gone.
+      expect(String(byClass(m, 'terrain-act--gather')!.props.className)).toContain('is-folding')
+      await new Promise((r) => setTimeout(r, FOLD_MS + 30))
+      await settled()
       expect(byClass(m, 'terrain-act--gather')).toBeUndefined()
       expect(textOf(utilityBtn(m))).toContain('UTILITY')
     } finally { await m.unmount() }

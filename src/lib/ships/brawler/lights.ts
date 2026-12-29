@@ -3,16 +3,20 @@
  * no light added to the scene. The packed model says what each light answers (model.ts LIGHT):
  *   GILL1-3  the louvres on the shoulders' gill vents, one for each throttle step: the step you are on and the ones under it lit
  *   BURN     the waist strips: an ember, white-hot on the afterburner
- *   SIDE     the shoulder stones and the sill's: the side you slide toward lights
+ *   SIDE     the shoulder stones and the sill's, red: always lit and blooming (owner, 2026-12-29, round 10: "the red
+ *            lights should always be illuminated - right now they are dull"); the side you slide toward brighter still
  *   BRAKE    the skid strips, the deck's front strip and the cheek lamps: braking washes them pale and bright
  *   ENGINE   the throats of the two side exhausts, core violet: brighter with the speed, pale on the burn
  *   CORE     the middle exhaust, the same violet: one slow, even breath, never dark
  *   LAMP     the launchers' gold lamps: flare as a missile leaves that side
  *   RING     the launch tubes' painted rings: lit with a swarm pod docked, brighter with its Salvage
  *   WALL     the tubes' inner glow: with a pod, a slow travelling shimmer down the tubes
- *   FLASH    the gatling's muzzle and GATHER the gather mouth: a dim ember until those are built
+ *   FLASH    the gatling's muzzle: a dim ember but for its flash
+ *   GATHER   the green lights under the hull (the gather mouth's): always lit and blooming (round 10: "below: green
+ *            lights under hull should cast a green glow and be illuminated")
  *   HUB, STEADY  the deck's light (the swarm pod's yellow), the tubes' cyan hub, the dock's gold: steady
- * Getting in wakes them from the core outwards; getting out lets them sleep to an ember. Everything is eased here, quick
+ * Getting in wakes them from the core outwards; getting out lets them sleep to an ember, all but SIDE and GATHER, which
+ * never sleep: their glow on the blocks (lib/ships/shipGlow.ts) is always there too. Everything is eased here, quick
  * to answer and never a flash but the launch's; with less motion asked for, nothing beats or travels.
  * Every colour leaves through sound() (skiff/sound.ts); the bloom comes and goes smoothly (look/hudGlow.ts BLOOM_PART).
  */
@@ -89,7 +93,7 @@ void main() {
     c = mix(c, vec3(1.0, 0.82, 0.55), uBurn * 0.5);
   }
   else if (is(${K.BURN.toFixed(1)})) { level = 0.22 + 0.25 * uSpeed + 1.8 * uBurn; c = mix(c, vec3(1.0, 0.9, 0.72), uBurn * 0.65); }
-  else if (is(${K.SIDE.toFixed(1)})) { level = 0.3 + 1.8 * clamp(uStrafe * vSide, 0.0, 1.0); }
+  else if (is(${K.SIDE.toFixed(1)})) { level = 1.2 + 1.0 * clamp(uStrafe * vSide, 0.0, 1.0); }
   else if (is(${K.BRAKE.toFixed(1)})) { level = 0.45 + 1.7 * uBrake; c = mix(c, vec3(1.0, 0.86, 0.62), uBrake * 0.7); }
   else if (is(${K.ENGINE.toFixed(1)})) { level = 0.35 + 0.75 * uSpeed + 0.9 * uBurn; c = mix(c, vec3(0.9, 0.85, 1.0), uBurn * 0.55); }
   else if (is(${K.CORE.toFixed(1)})) {
@@ -105,10 +109,12 @@ void main() {
     level = mix(0.1, 0.55 + 0.35 * run, uPod) + 1.2 * max(uFlareL, uFlareR);
   }
   else if (is(${K.FLASH.toFixed(1)})) { level = 0.14 + 2.6 * uGun; c = mix(c, vec3(1.0, 0.95, 0.7), uGun * 0.5); }
-  else if (is(${K.GATHER.toFixed(1)})) { level = 0.14; }
+  else if (is(${K.GATHER.toFixed(1)})) { level = 1.2; }
   // Woken from the core outwards; asleep, an ember.
   float woke = smoothstep(vFar - 0.12, vFar + 0.02, uWake * 1.14);
-  float glow = vEmit * level * mix(0.16, 1.0, woke) * 0.6;
+  // The red sides and the green underside never sleep.
+  bool always = is(${K.SIDE.toFixed(1)}) || is(${K.GATHER.toFixed(1)});
+  float glow = vEmit * level * (always ? 1.0 : mix(0.16, 1.0, woke)) * 0.6;
   vec3 col = c * glow * 1.5;
   float alpha = step(1.0, glow);
   // A light that answers something: its bloom eased in, not switched. The steady ones bloom whole or not at all.

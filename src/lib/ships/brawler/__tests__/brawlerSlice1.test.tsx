@@ -31,6 +31,7 @@ vi.mock('../../../../terrain/HeldCompiler', () => ({ HeldCompiler: () => null })
 
 import { createElement } from 'react'
 import { mount, settled, textOf, type Host, type Mounted } from '../../../../test/elementRoot'
+import { FOLD_MS } from '../../splitMenu'
 import { SeatWeaponTools } from '../../../../terrain/TerrainView'
 import { BLUEPRINT_SHIPS, BRAWLER, SAILFIN, SHIP_KINDS, SINGULARITY_CORE, shipKind } from '../../shipDef'
 import { BRAWLER_RELEASED, shipOpen } from '../../released'
@@ -188,6 +189,10 @@ describe('its seat: HARDPOINT, and no UTILITY', () => {
       window.dispatchEvent(new Event('pointerdown'))
       await settled()
       expect(useWeaponMenu.getState().open).toBe(false)
+      // Folding back in (round 10: every way a menu closes folds it the same), then gone.
+      expect(String(byClass(m, 'terrain-act--fire')!.props.className)).toContain('is-folding')
+      await new Promise((r) => setTimeout(r, FOLD_MS + 30))
+      await settled()
       expect(byClass(m, 'terrain-act--fire')).toBeUndefined()
       expect(byClass(m, 'terrain-act--launch')).toBeUndefined()
       expect(String(byClass(m, 'terrain-act--weapon')!.props.className)).not.toContain('is-open')

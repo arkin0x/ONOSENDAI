@@ -18,6 +18,7 @@ import { shipPieces, type Piece, type ShipView } from '../cut'
 import { BRAWLER } from '../shipDef'
 import { brawlerData, brawlerPart, type BrawlerPart } from './data'
 import { FLIP } from './splay'
+import type { GlowLight } from '../shipGlow'
 
 /** The pilot's eye, in ship units (the model's own mark). */
 export const BRAWLER_EYE: readonly [number, number, number] = [0, 1.25, 0.1]
@@ -36,6 +37,25 @@ export const BRAWLER_SPAN = 7.1
 export const BRAWLER_TIPS = 0.1
 /** The Singularity core's light, the other ships' core violet (linear), and where its glow comes from (the vent). */
 export const BRAWLER_CORE_LIGHT: readonly [number, number, number] = [0.62, 0.3, 1.0]
+
+/** A place on the hull in ship units, as one from the pilot's eye (what lib/ships/shipGlow.ts GlowLight `at` is). */
+const fromEye = (x: number, y: number, z: number): readonly [number, number, number] => [x - BRAWLER_EYE[0], y - BRAWLER_EYE[1], z - BRAWLER_EYE[2]]
+/**
+ * Its lights glowing onto the blocks round it (owner, 2026-12-29, round 10; lib/ships/shipGlow.ts): "left and right:
+ * the red lights ... cast a red glow on these sides. front: the purple from the swarm pod should cast a purple glow
+ * ahead. above: yellow lights. below: green lights under hull should cast a green glow ... behind: purple glow from the
+ * boosters". Each just off the hull by the lights it stands for: the shoulder stones' red (x 3.56), the gather mouth's
+ * green under the chest, the deck's yellow over it, the exhausts' violet behind. Reaches in gibsons; the ship is about
+ * five across, so a wall a few blocks off takes its colour.
+ */
+export const BRAWLER_GLOWS: ReadonlyArray<GlowLight> = [
+  { at: fromEye(-4.0, 0.42, 0.2), color: [1.0, 0.1, 0.05], strength: 0.75, radius: 8 },
+  { at: fromEye(4.0, 0.42, 0.2), color: [1.0, 0.1, 0.05], strength: 0.75, radius: 8 },
+  { at: fromEye(0, 0.1, -4.6), color: [0.62, 0.3, 1.0], strength: 0.7, radius: 9 },
+  { at: fromEye(0, 2.7, 0.9), color: [1.0, 0.76, 0.25], strength: 0.5, radius: 7 },
+  { at: fromEye(0, -1.9, -0.9), color: [0.2, 1.0, 0.5], strength: 0.65, radius: 7 },
+  { at: fromEye(0, 0.4, 4.0), color: [0.62, 0.3, 1.0], strength: 0.55, radius: 7 },
+]
 
 /** What each light answers (lights.ts). The same numbers the packed model carries. */
 export const LIGHT = { SOLID: 0, BURN: 2, SIDE: 3, BRAKE: 4, ENGINE: 5, CORE: 6, FLASH: 7, GATHER: 8, LAMP: 9, STEADY: 10, GILL1: 11, GILL2: 12, GILL3: 13, RING: 14, WALL: 15, HUB: 16 } as const

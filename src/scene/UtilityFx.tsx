@@ -197,7 +197,7 @@ export function guardPylon(tall: number): BufferGeometry {
 /** A rail's light seam: a thin glowing line along both its flanks, between its points. */
 function railSeam(len: number): BoxGeometry {
   const tip = Math.min(0.55, len * 0.18)
-  const g = new BoxGeometry(Math.max(0.1, len - 2 * tip * 1.1), 0.014, 0.212)
+  const g = new BoxGeometry(Math.max(0.1, len - 2 * tip * 1.1), 0.008, 0.208)
   g.translate(len / 2, 0.005, 0)
   return g
 }
@@ -212,7 +212,17 @@ function holoStrip(len: number): PlaneGeometry {
   return g
 }
 
-const HOLO_VERT = /* glsl */ `varying vec2 vXY; void main() { vXY = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`
+// Each strip where its rail is (three gives an instanced mesh's ShaderMaterial its instanceMatrix; it is applied here).
+const HOLO_VERT = /* glsl */ `varying vec2 vXY;
+void main() {
+  vXY = uv;
+#ifdef USE_INSTANCING
+  vec4 p = instanceMatrix * vec4(position, 1.0);
+#else
+  vec4 p = vec4(position, 1.0);
+#endif
+  gl_Position = projectionMatrix * modelViewMatrix * p;
+}`
 const HOLO_FRAG = /* glsl */ `
 uniform float uTime; uniform float uLen; uniform float uH;
 varying vec2 vXY;
@@ -288,7 +298,7 @@ export function UtilityFx({ axes }: { axes: ViewAxes }): JSX.Element {
     const holoMat = new ShaderMaterial({ vertexShader: HOLO_VERT, fragmentShader: HOLO_FRAG, uniforms: { uTime: { value: 0 }, uLen: { value: 3 }, uH: { value: HOLO_H } }, side: DoubleSide, forceSinglePass: true, transparent: true, depthWrite: false, ...GLOW_ADD })
     const holos = new InstancedMesh(holoStrip(3), holoMat, RAILS)
     holos.frustumCulled = false
-    const seamMat = new MeshBasicMaterial({ color: '#3ff2d2', transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false, ...GLOW_ADD })
+    const seamMat = new MeshBasicMaterial({ color: '#17a891', transparent: true, opacity: 0.6, depthWrite: false, toneMapped: false, ...GLOW_ADD })
     const seams = new InstancedMesh(railSeam(3), seamMat, RAILS)
     seams.frustumCulled = false
     return { cone, coneMat, motes, moteMat, cube, boxMat, glass, glassMat, metal, rails, pylons, holoMat, holos, seamMat, seams, railLen: 3 }

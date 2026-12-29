@@ -39,6 +39,7 @@ import { followsKnown } from '../../store/terrainShare'
 import { toolsRest } from '../../store/followView'
 import { cancelSmashHold as cancelHold, heldToEnd, startSmashHold, startSwing, useSmashHold } from '../../terrain/smashHold'
 import { humStart, humStop, impact, whoosh } from './smashSound'
+import { striking } from './hammerAnim'
 import { terrainCursor } from '../../scene/TerrainLayer'
 import { crossToy } from '../../scene/toySpots'
 import { usePrizePick } from '../../store/usePrizePick'
@@ -79,7 +80,7 @@ const slotWord = (at: number): string => (at >= 0 ? `: slot ${at + 1}` : '')
  * F does nothing at all, not even over a prize toy (owner, 2026-12-26: SMASH shows only with the Hammer, the Compiler or
  * the pod in hand; no line; a tap still opens a toy's card).
  */
-export function holdSmash(): void {
+export function holdSmash(now: number = performance.now()): void {
   // The camera is not at your eye (VIEW behind you, or on its way back): what the cross would hit is not what you see.
   if (toolsRest()) return
   // The swarm pod in hand: SMASH is LAUNCH (store/useSwarm.ts). In a tour its missiles fly and burst, writing nothing.
@@ -102,6 +103,9 @@ export function holdSmash(): void {
   // always there and always active, "swinging at nothing plays a brief downswing only, no ceremony").
   if (!s || !hit || !cellInReach(s, hit.cell)) { swingAtNothing(); return }
   if (useSmashHold.getState().since !== null) return
+  // The last smash still striking (its swing, the impact, the way back to the corner): a press now starts no hold, so the
+  // strike plays out whole and is never taken back to the corner first (hammerAnim.ts striking).
+  if (striking(now, useSmashHold.getState().swingAt, SWING_MS)) return
   // A confirm is up: it is answered first.
   if (smashAsking()) return
   const bare = tool === 'hammer'
@@ -122,7 +126,7 @@ export function holdSmash(): void {
     if (!ask) { go(); return true }
     askBeforeSmash(ask, () => { startSwing(); go() })
     return false
-  })
+  }, now)
 }
 
 /**

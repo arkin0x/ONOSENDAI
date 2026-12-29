@@ -1686,14 +1686,14 @@ export function SeatWeaponTools({ holds, utility = [], theme }: { holds: readonl
           </button>
     )
     // The WORK PAD: set down anywhere there is room (store/workPadStore.ts), or stowed again while it is out. A tap,
-    // and the menu folds: the pad is what you look at next.
+    // and the menu folds: the pad is what you look at next. At rest it does nothing, as E does (weaponsRest).
     return (
       <button
             key="workpad"
             className={`${cls} terrain-act--pad${padUp ? ' is-on' : ''}`}
             {...noCallout}
             aria-pressed={padUp}
-            onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); toggleWorkPad(); closeUtilityMenu() }}
+            onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); if (!weaponsRest()) toggleWorkPad(); closeUtilityMenu() }}
             title="Work pad (E)"
           ><Grid3x3 size={15} strokeWidth={2.25} aria-hidden data-icon="pad" />WORK PAD<Key>E</Key></button>
     )

@@ -45,11 +45,13 @@ let owed = 0, last = 0, barrel = 0
 let broke = 0
 let timer: ReturnType<typeof setInterval> | null = null
 let pending: Array<[number, number, number]> = []
+/** The cells in `pending`, "x,y,z": broken loose already, so a round passes through them until the batch is written. */
+const pendingKeys = new Set<string>()
 let pendingField: TerrainSession | null = null
 let flushAt = 0
 let rand = 0x9e3779b9
 const next = (): number => { rand ^= rand << 13; rand ^= rand >>> 17; rand ^= rand << 5; return ((rand >>> 0) % 100000) / 100000 }
-const dir = [0, 0, 0], from = [0, 0, 0], to = [0, 0, 0], rgb = [0, 0, 0]
+const dir = [0, 0, 0], from = [0, 0, 0], to = [0, 0, 0], rgb = [0, 0, 0], up = [0, 0, 0]
 
 /** The cell's absolute gibson, for its K. */
 function kOfCell(s: TerrainSession, c: readonly number[]): number {
@@ -57,14 +59,30 @@ function kOfCell(s: TerrainSession, c: readonly number[]): number {
   return kAt(o.x + BigInt(c[0]), o.y + BigInt(c[1]), o.z + BigInt(c[2]), s.plane)
 }
 
+/**
+ * What a round meets: the pad's blocks over the field's, and nothing where a block it broke loose waits for its batch
+ * (pendingKeys), so rounds are not spent on a block already loose and its burst and sound do not play again.
+ */
+function roundReader(s: TerrainSession): (x: number, y: number, z: number) => number {
+  const read = withPadBlocks(s)
+  if (!pendingKeys.size || pendingField !== s) return read
+  return (x, y, z) => (pendingKeys.has(`${x},${y},${z}`) ? 0 : read(x, y, z))
+}
+
 /** The aim as it stands: how far the block under it is, and whether it resists (for the reticle). */
 function aimNow(s: TerrainSession, eye: readonly number[], look: readonly number[]): void {
-  const hit = raycast([eye[0], eye[1], eye[2]], [look[0], look[1], look[2]], GATLING_RANGE, aimTest(withPadBlocks(s)))
+  const hit = raycast([eye[0], eye[1], eye[2]], [look[0], look[1], look[2]], GATLING_RANGE, aimTest(roundReader(s)))
   gunFx.aim.distance = hit ? hit.distance : null
   gunFx.aim.resists = !!hit && (padBlockAt(s, ...hit.cell) > 0 || strikeResists(hit.cell, s))
 }
 
-/** One round, now, along the aim. Whether it struck a block. */
+/**
+ * One round, now, along the aim. Whether it struck a block.
+ *
+ * Its reach is GATLING_RANGE (64), not the reach rule (useTerrain.ts cellInReach): the gatling, like missiles, may
+ * strike past it (coordinator's ruling, 2026-12-29, in line with the owner's ULTRASURVEY ruling; ships/SHIP-CAPABILITIES.md).
+ * Building, mining and normal surveys keep the reach rule; what it can strike is still bounded by strikeGate and strikeResists.
+ */
 function fireOne(s: TerrainSession, eye: readonly number[], look: readonly number[], now: number): boolean {
   // The barrels fire in turn, each round toward its barrel's corner of the hexagon round the aim (the coil: gatling.ts).
   coilDir(look, barrel, coilHalfAngle(gunFx.aim.distance), next, dir)
@@ -72,9 +90,10 @@ function fireOne(s: TerrainSession, eye: readonly number[], look: readonly numbe
   // Up, square to the look: the barrels sit below the eye.
   const ux = -look[1] * look[0], uy = 1 - look[1] * look[1], uz = -look[1] * look[2]
   const ul = Math.hypot(ux, uy, uz) || 1
-  for (let a = 0; a < 3; a++) from[a] = eye[a] + 0.5 + look[a] * MUZZLE_AHEAD - ([ux, uy, uz][a] / ul) * MUZZLE_DOWN
+  up[0] = ux / ul; up[1] = uy / ul; up[2] = uz / ul
+  for (let a = 0; a < 3; a++) from[a] = eye[a] + 0.5 + look[a] * MUZZLE_AHEAD - up[a] * MUZZLE_DOWN
   // A ship's WORK PAD's blocks stop a round and resist it (lib/ships/workPad.ts): MINE takes them back, nothing else.
-  const read = withPadBlocks(s)
+  const read = roundReader(s)
   const hit = raycast([eye[0], eye[1], eye[2]], [dir[0], dir[1], dir[2]], GATLING_RANGE, aimTest(read))
   const reach = hit ? hit.distance : GATLING_RANGE
   for (let a = 0; a < 3; a++) to[a] = eye[a] + 0.5 + dir[a] * reach
@@ -92,8 +111,9 @@ function fireOne(s: TerrainSession, eye: readonly number[], look: readonly numbe
     burstBlock(gunBursts, [c[0] + 0.5, c[1] + 0.5, c[2] + 0.5], burstColour((blockKind(kindId(id)) ?? UNKNOWN_KIND).color, rgb), now + GATLING_TRACER_S * 1000)
     // And its sound: the confirmation that it came loose (owner, 2026-12-29, approved; rate-limited there).
     broke++
-    if (pendingField !== s) { pending = []; pendingField = s }
+    if (pendingField !== s) { pending = []; pendingKeys.clear(); pendingField = s }
     pending.push([c[0], c[1], c[2]])
+    pendingKeys.add(`${c[0]},${c[1]},${c[2]}`)
   }
   return true
 }
@@ -103,11 +123,12 @@ function flush(now: number, force = false): void {
   if (!pending.length) return
   if (!force && now < flushAt) return
   const s = terrainSession
-  if (!s || s !== pendingField) { pending = []; pendingField = null; return }
+  if (!s || s !== pendingField) { pending = []; pendingKeys.clear(); pendingField = null; return }
   if (eventsAhead() >= FLUID_PAUSE_AT) return
   flushAt = now + STRIKE_COALESCE_MS
   const cells = pending.map((at) => ({ at, loose: true }))
   pending = []
+  pendingKeys.clear()
   strikeCells(s, cells)
 }
 
@@ -161,5 +182,5 @@ useShip.subscribe((s, prev) => { if (s.seated !== prev.seated && s.seated && sea
 
 /** For tests: everything back to rest. */
 export function resetSeatGunForTest(): void {
-  stop(); tally.clear(); pending = []; pendingField = null; flushAt = 0; last = 0; owed = 0; barrel = 0
+  stop(); tally.clear(); pending = []; pendingKeys.clear(); pendingField = null; flushAt = 0; last = 0; owed = 0; barrel = 0
 }

@@ -55,7 +55,8 @@ export function toyGeometryFor(prize: { type: string; tool?: string; count?: num
   if (isSalvagePrize(prize)) { const { tier } = prize; return () => salvageGeometry(tier) }
   const ship = shipOfPrize(prize)
   // The look side's model of it when it has one (lib/ships/looks.ts), else its recipe as cubes.
-  if (ship) return shipLook(ship.id).geometry ?? (() => shipToyGeometry(ship))
+  // A model in a chunk of its own not here yet: toyGeometryLater fetches it first.
+  if (ship) return shipModelWaits(ship.id) ? null : shipLook(ship.id).geometry ?? (() => shipToyGeometry(ship))
   if (isBatteryPrize(prize)) return null
   if (isBlockPrize(prize)) { const shape = materialShape(prize.block); return shape && (() => shape) }
   // The Ammo Can, its belt of rounds out of its side (lib/ships/ammoCanModel.ts).
@@ -64,8 +65,20 @@ export function toyGeometryFor(prize: { type: string; tool?: string; count?: num
 }
 
 /** The maker of a toy geometry that takes a moment, off the page's thread: the Voidsiren's (lib/voidsiren/toy.ts); null for the rest. */
-export function toyGeometryLater(prize: { type: string; tool?: string }): (() => Promise<ToyGeometry>) | null {
+export function toyGeometryLater(prize: { type: string; tool?: string; ship?: unknown }): (() => Promise<ToyGeometry>) | null {
+  // A ship whose model comes in a chunk of its own (the Brawler's), fetched only now it is wanted (lib/ships/looks.ts).
+  const ship = shipOfPrize(prize)
+  if (ship && shipModelWaits(ship.id)) {
+    const look = shipLook(ship.id)
+    return async () => { await look.model!.load(); return (look.geometry ?? (() => shipToyGeometry(ship)))() }
+  }
   return isVoidsirenPrize(prize) ? async () => (await import('../voidsiren/toy')).voidsirenToy() : null
+}
+
+/** Whether the ship kind `id` has a model in a chunk of its own that has not come yet. */
+function shipModelWaits(id: string): boolean {
+  const m = shipLook(id).model
+  return !!m && !m.loaded()
 }
 
 /** A geometry's frame, as a shard's (scene/ThumbStage.tsx frameOfBounds): the centre of its box and the half diagonal. */

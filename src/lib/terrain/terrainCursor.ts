@@ -74,13 +74,17 @@ export const eyeMotion = { vel: [0, 0, 0] as [number, number, number], last: [0,
 /** The fastest the eye is believed to move, cells a second: more is a jump. */
 const EYE_JUMP = 120
 
+/** The eye's step this frame, cells a second: kept, as trackEye runs every frame. */
+const stepVel = [0, 0, 0]
+
 /** Note the eye at `now` (ms). */
 export function trackEye(eye: readonly number[], now: number): void {
   const m = eyeMotion, dt = (now - m.at) / 1000
   // Twice in one frame: nothing new.
   if (m.at >= 0 && dt >= 0 && dt <= 1e-4) return
-  const v = [(eye[0] - m.last[0]) / dt, (eye[1] - m.last[1]) / dt, (eye[2] - m.last[2]) / dt]
-  if (m.at >= 0 && dt < 0.25 && v.every((x) => Number.isFinite(x)) && Math.hypot(v[0], v[1], v[2]) < EYE_JUMP) {
+  const v = stepVel
+  v[0] = (eye[0] - m.last[0]) / dt; v[1] = (eye[1] - m.last[1]) / dt; v[2] = (eye[2] - m.last[2]) / dt
+  if (m.at >= 0 && dt < 0.25 && Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2]) && Math.hypot(v[0], v[1], v[2]) < EYE_JUMP) {
     const k = Math.min(1, dt / 0.08)
     for (let a = 0; a < 3; a++) m.vel[a] += (v[a] - m.vel[a]) * k
   } else m.vel.fill(0)

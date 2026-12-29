@@ -24,7 +24,7 @@ import { mkdirSync } from 'node:fs'
 const [, , URL0 = 'http://127.0.0.1:5173/', OUT = 'well-build-sandbox-shots', ...SIZES] = process.argv
 const URL = URL0 + (URL0.includes('?') ? '&' : '?') + 'wellbuild=1'
 mkdirSync(OUT, { recursive: true })
-const ONLY = (process.env.ONLY ?? 'space,side,seam,carry,corner').split(',')
+const ONLY = (process.env.ONLY ?? 'space,side,seam,carry,corner,room').split(',')
 let sent = 0
 
 for (const S of SIZES.length ? SIZES : ['390x844', '1440x900']) {
@@ -386,6 +386,81 @@ for (const S of SIZES.length ? SIZES : ['390x844', '1440x900']) {
       await shot('carry-view')
       await page.evaluate(async () => (await window.__imp('/src/store/viewToggle.ts')).pressView())
       await page.waitForTimeout(3000)
+    }
+    if (ONLY.includes('room')) {
+      // A closed room round you on the +y top: a ring of walls 2 layers tall, 4 steps out across the grid, so its walls run
+      // diagonally (cells touching at a corner only). Walked into in 8 directions, you stay inside; the chip says the wells pull you.
+      await setUp([0, 1, 0], 2)
+      await fall()
+      await page.waitForTimeout(3500)
+      const ring = await page.evaluate(async () => {
+        const wb = await window.__imp('/src/store/wellBuilds.ts')
+        const g = await window.__imp('/src/lib/wellGrid/wellGrid.ts')
+        const { wellWalker, wellField } = await window.__imp('/src/store/wellHold.ts')
+        const w = wb.useWellBuilds.getState().wells.find((x) => !x.wild)
+        const C = new Float64Array(3)
+        wellField.centreOf(wellField.slotOf(w.key), C)
+        const me = g.cellOf(w.grid, wellWalker.p[0] - C[0], wellWalker.p[1] - C[1], wellWalker.p[2] - C[2])
+        const key = (c) => `${c.f}:${c.i}:${c.j}`
+        const seen = new Map([[key(me), 0]]), todo = [[me, 0]], wall = [], inside = []
+        while (todo.length) {
+          const [c, d] = todo.shift()
+          if (d === 4) { wall.push(c); continue }
+          inside.push(key(c))
+          for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const o = g.neighbour(w.grid, c, di, dj)
+            if (seen.has(key(o))) continue
+            seen.set(key(o), d + 1); todo.push([o, d + 1])
+          }
+        }
+        const b = wb.buildsOf(w.id)
+        b.blocks.clear(); b.shards.clear()
+        for (const c of wall) { b.blocks.set(`${c.f}:${c.i}:${c.j}:0`, 1); b.blocks.set(`${c.f}:${c.i}:${c.j}:1`, (c.i + c.j) % 3 === 0 ? 8 : 1) }
+        wb.useWellBuilds.setState((s) => ({ version: s.version + 1 }))
+        window.__ringInside = new Set(inside)
+        return { me, wall: wall.length, inside: inside.length, onCore: wellWalker.onCore }
+      })
+      console.log(S, 'room built', JSON.stringify(ring))
+      const inRoom = () => page.evaluate(async () => {
+        const wb = await window.__imp('/src/store/wellBuilds.ts')
+        const g = await window.__imp('/src/lib/wellGrid/wellGrid.ts')
+        const { wellWalker, wellField } = await window.__imp('/src/store/wellHold.ts')
+        const w = wb.useWellBuilds.getState().wells.find((x) => !x.wild)
+        const C = new Float64Array(3)
+        wellField.centreOf(wellField.slotOf(w.key), C)
+        const d = [wellWalker.p[0] - C[0], wellWalker.p[1] - C[1], wellWalker.p[2] - C[2]]
+        const c = g.cellOf(w.grid, d[0], d[1], d[2])
+        return { inside: window.__ringInside.has(`${c.f}:${c.i}:${c.j}`), cell: c, over: +(Math.hypot(...d) - w.grid.r).toFixed(3) }
+      })
+      let held = 0, most = 0
+      for (let q = 0; q < 8; q++) {
+        const th = (q * Math.PI) / 4 + 0.2
+        await look([Math.cos(th), -0.15, Math.sin(th)])
+        await page.waitForTimeout(300)
+        await page.keyboard.down('w')
+        for (let t = 0; t < 6; t++) {
+          await page.waitForTimeout(500)
+          const r = await inRoom()
+          most = Math.max(most, r.over)
+          if (r.inside) held++
+          else console.log(S, 'room OUT', q, JSON.stringify(r))
+        }
+        await page.keyboard.up('w')
+      }
+      console.log(S, 'room held', held, 'of 48 looks, highest over the core', most)
+      await look([0.6, -0.55, 0.3])
+      await page.waitForTimeout(1500)
+      await shot('room')
+      await page.evaluate(async () => (await window.__imp('/src/store/viewToggle.ts')).pressView())
+      await page.waitForTimeout(4000)
+      await shot('room-view')
+      await page.evaluate(async () => (await window.__imp('/src/store/viewToggle.ts')).pressView())
+      await page.waitForTimeout(2000)
+      await page.evaluate(async () => (await window.__imp('/src/hud/statusPanels.ts')).setStatusPanel('auroras', true))
+      await page.waitForTimeout(1200)
+      console.log(S, 'chip', JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('.statchip--aurora')].map((e) => e.getAttribute('aria-label')))))
+      await shot('room-chip')
+      await page.evaluate(async () => (await window.__imp('/src/hud/statusPanels.ts')).setStatusPanel('auroras', false))
     }
     if (ONLY.includes('corner')) {
       await setUp([1, 1, 1], 3)

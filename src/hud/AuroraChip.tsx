@@ -66,6 +66,8 @@ import {
 } from '../store/useGravityWells'
 import { placementKey, wellKey, type Strength, type Well } from '../lib/gravityWell/wellRules'
 import { useWellPull } from '../store/wellPull'
+import { useWellBuilds, type SandboxWell } from '../store/wellBuilds'
+import { wellField } from '../store/wellHold'
 import { followWildHere, loadWildWatch, setWildWatch, useWildHere, useWildWatch } from '../store/wildWatch'
 import { WELLS_TICK_MS, WellDetails } from '../terrain/BagCodexWells'
 import { wildClock } from '../store/wildClock'
@@ -405,6 +407,33 @@ function MutedWellRow({ owner, lookupId }: { owner: string; lookupId: string }):
  * A wild well whose pull reaches you: what it is, read only, and WATCH (store/wildWatch.ts). Nobody owns it, so no
  * face, no switch, no mute, no strength and no pick up.
  */
+/**
+ * A `?wellbuild=1` sandbox well (store/wellBuilds.ts; preview hosts only), while its pull reaches you: read only, its
+ * cores and its mark, as a wild well's row without its actions (nothing of it is shared or kept but on this device).
+ */
+function SandboxWellRow({ w }: { w: SandboxWell }): JSX.Element {
+  const pulls = useWellPull((s) => s.warned.has(w.key))
+  return (
+    <li className="presence__row auroralist__row welllist__row welllist__row--wild">
+      <span className="welllist__wild-mark" aria-hidden><CircleLetterG size={20} strokeWidth={2} /></span>
+      <span className="presence__name auroralist__name">{w.wild ? 'SANDBOX WILD WELL' : 'SANDBOX WELL'}</span>
+      <span className="welllist__wells">
+        <span className="welllist__well">
+          <PullPlace pulls={pulls} size={18} />
+          <span className="welllist__size">{w.cores === 1 ? '1 CORE' : `${w.cores} CORES`}</span>
+        </span>
+      </span>
+    </li>
+  )
+}
+
+/** The sandbox wells whose pull reaches you (gravity on or off), the strongest pull first. */
+function sandboxHere(wells: readonly SandboxWell[], reach: ReadonlySet<string>): SandboxWell[] {
+  const here = wells.filter((w) => reach.has(w.key))
+  const pull = (w: SandboxWell): number => { const i = wellField.slotOf(w.key); return i < 0 ? 0 : wellField.pulls[i] }
+  return here.length < 2 ? here : here.sort((a, b) => pull(b) - pull(a))
+}
+
 function WildWellRow({ w, details, onDetails, inline }: { w: WildWell; details: boolean; onDetails: () => void; inline: boolean }): JSX.Element {
   const keys = wildKeysOf(w)
   // One word for both members, so the store is asked for a string, never a new array.
@@ -575,6 +604,8 @@ function MutedRow({ owner, lookupId }: { owner: string; lookupId: string }): JSX
   )
 }
 
+const NO_SANDBOX: SandboxWell[] = []
+
 /** The Auroras over the room you stand in, and the list of them when opened. */
 export function AuroraChip(): JSX.Element | null {
   const standing = useAuroras((s) => s.standing)
@@ -598,7 +629,12 @@ export function AuroraChip(): JSX.Element | null {
   const pulled = useWellPull((s) => s.warned.size > 0)
   const pullOn = useWellPull((s) => s.on)
   const wild = useWildHere((s) => s.wells)
-  const reaching = wellOwners.reduce((n, o) => n + o.wells.filter((w) => pulls.has(wellKey(w))).length, 0) + wild.filter((w) => wildKeysOf(w).some((k) => pulls.has(k))).length
+  // The sandbox's wells (`?wellbuild=1`) while one reaches you: they pull as any well does, so the chip says so too.
+  const sandboxWells = useWellBuilds((s) => s.wells)
+  const reach = useWellPull((s) => s.wells)
+  const warned = useWellPull((s) => s.warned)
+  const sandbox = sandboxWells.length === 0 ? NO_SANDBOX : sandboxHere(sandboxWells, new Set([...reach, ...warned]))
+  const reaching = wellOwners.reduce((n, o) => n + o.wells.filter((w) => pulls.has(wellKey(w))).length, 0) + wild.filter((w) => wildKeysOf(w).some((k) => pulls.has(k))).length + sandbox.filter((w) => pulls.has(w.key)).length
   useEffect(() => followWildHere(), [])
   useEffect(() => { loadWildWatch() }, [me])
   const open = useStatusPanelOpen('auroras')
@@ -622,8 +658,8 @@ export function AuroraChip(): JSX.Element | null {
   // Gravity wells: owners with wells standing here (muted ones are left out of the read), yours first.
   const wellsListed = [...wellOwners].sort((a, b) => (a.owner === me ? -1 : b.owner === me ? 1 : (a.wells[0]?.placed ?? 0) - (b.wells[0]?.placed ?? 0)))
   // A wild well is never set aside: each one here glows.
-  const wellsOn = wellsActive({ owners: wellOwners, off: wellsOff }) + wild.length
-  const wellCount = wellOwners.reduce((n, o) => n + o.wells.length, 0) + wild.length
+  const wellsOn = wellsActive({ owners: wellOwners, off: wellsOff }) + wild.length + sandbox.length
+  const wellCount = wellOwners.reduce((n, o) => n + o.wells.length, 0) + wild.length + sandbox.length
   const wellsMutedHere = [...(muted.wells ?? [])].flatMap((k) => {
     const [owner, lookup] = k.split(':')
     return lookup === wellRoom && !muted.pubkeys.has(owner) && !wellOwners.some((o) => o.owner === owner) ? [owner] : []
@@ -699,6 +735,7 @@ export function AuroraChip(): JSX.Element | null {
               {mutedHere.filter((o) => !standing.some((a) => a.owner === o)).map((o) => <MutedRow key={o} owner={o} lookupId={lookupId} />)}
               {wellsListed.map((o) => <WellRow key={`well:${o.owner}`} o={o} me={me} lookupId={wellRoom} />)}
               {wellsMutedHere.map((o) => <MutedWellRow key={`well-muted:${o}`} owner={o} lookupId={wellRoom} />)}
+              {sandbox.map((w) => <SandboxWellRow key={`sandbox:${w.key}`} w={w} />)}
               {wild.map((w) => <WildWellRow key={`wild:${w.id}`} w={w} details={detailsOf === w.id} onDetails={() => setDetailsOf(detailsOf === w.id ? null : w.id)} inline={!sideways} />)}
             </ul>
           )}

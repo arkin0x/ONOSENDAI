@@ -162,7 +162,7 @@ let T = await page.evaluate(() => { window.__vt = window.__real(); return window
 await frames(3)
 await page.evaluate((L) => { window.__late = L }, LATE)
 const t0 = Date.now()
-const wanted = (m) => MODE === 'all' || MODE === m
+const wanted = (m) => MODE === 'all' || MODE.split(',').includes(m)
 
 // The launchers swing out as LAUNCH is held, and back when it is let go: a frame every 50 ms.
 const splayShots = async (label) => {

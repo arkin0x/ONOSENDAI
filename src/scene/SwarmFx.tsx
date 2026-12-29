@@ -286,7 +286,13 @@ const BODY_VERTEX = /* glsl */ `
       vec4 ea = m * vec4(tip.xyz + lp - vec3(0.0, 0.0, trav), 1.0);
       vec3 na = mat3(m) * vec3(dn.x / sc.x + h * uSeatShape.z * dn.z / sc.z, -dn.y / sc.y + h * uSeatShape.w * dn.z / sc.z, -dn.z / sc.z);
       float b = smoothstep(${SEAT_LEAVE.from.toFixed(2)}, ${SEAT_LEAVE.to.toFixed(2)}, trav);
-      mv = vec4(mix(ea.xyz, mv.xyz, b), 1.0);
+      // Its middle follows its flight from the first frame (owner, 2026-12-29: no jump): the tube's own middle (eaC)
+      // plus how far the flight has strayed from the tube's straight line (mvC - mvS), that offset given up as it is
+      // handed over; its shape the tube missile's, turning into the dart's (launch.ts seatDrawn's sums, seatTrace.ts).
+      vec3 eaC = (m * vec4(tip.xyz + vec3(0.0, 0.0, sc.z * ${DART_NOSE.toFixed(4)} - trav), 1.0)).xyz;
+      vec3 mvC = (modelViewMatrix * vec4(at, 1.0)).xyz * uNearScale;
+      vec3 mvS = (modelViewMatrix * vec4(p.a.xyz + normalize(p.b.xyz - p.a.xyz + vec3(1e-6)) * (trav * ${BRAWLER_SCALE.toFixed(4)}), 1.0)).xyz * uNearScale;
+      mv = vec4(mix(ea.xyz - eaC, mv.xyz - mvC, b) + mvC + (eaC - mvS) * (1.0 - b), 1.0);
       vN = normalize(mix(na / max(length(na), 1e-6), vN, b) + vec3(0.0, 0.0, 1e-6));
     }
 #endif

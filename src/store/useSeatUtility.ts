@@ -8,14 +8,14 @@
  *   ULTRASURVEY   held its 10 s, then the 3 x 3 x 3 chunks round the ship are surveyed through SURVEY's own path
  *                 (useTerrain survey), QUEUED one at a time, none while the walk is too far ahead of the chain
  *                 (lib/ships/ultrasurvey.ts). Already surveyed chunks are skipped.
- * And the WORK PAD toggle, shown only while landed (lib/ships/workPad.ts): a hologram floor, solid to WALK, this
- * device's alone. Keys in the seat: Q held GATHER, G held ULTRASURVEY, E the WORK PAD.
+ * And the WORK PAD (store/workPadStore.ts): set down anywhere there is room, the ship left standing on it and you on
+ * foot beside it. Keys in the seat: Q held GATHER, G held ULTRASURVEY, E the WORK PAD (STOW WORKPAD while it is out).
  *
  * THE WAY OUT (lib/ships/ultrasurvey.ts escapeThrough): sealed in with no side the gatling can loosen, the ship flies
  * through the field's blocks until it is free.
  *
- * Nothing here is kept or synced: the menu, the beam, the queue and the pad are the screen's, gone on a reload. The
- * surveys themselves are SURVEY's, kept and shared as every survey is.
+ * Nothing here is kept or synced: the menu, the beam and the queue are the screen's, gone on a reload. The surveys
+ * themselves are SURVEY's, kept and shared as every survey is. The pad is workPadStore's.
  */
 
 import { create } from 'zustand'
@@ -23,8 +23,8 @@ import type { UtilityHold } from '../lib/ships/shipDef'
 import { tapFolds } from '../lib/ships/splitMenu'
 import { cosHalfOf, gatherBeam } from '../lib/ships/gatherBeam'
 import { escapeState, escapeThrough, ultraOffsets, ultraTargets } from '../lib/ships/ultrasurvey'
-import { padBox, padWall, padWallItem, shipLanded, type PadBox } from '../lib/ships/workPad'
-import { gatherCatch, gatherHum, padSound, ultraCharge, ultraDone } from '../lib/ships/sound/utilitySounds'
+import { gatherCatch, gatherHum, ultraCharge, ultraDone } from '../lib/ships/sound/utilitySounds'
+import { resetWorkPadForTest, useWorkPad, toggleWorkPad, stowWorkPad, seatPadOut } from './workPadStore'
 import { roundsFor } from '../lib/ships/gatling'
 import { terrainCursor } from '../lib/terrain/terrainCursor'
 import { kAt } from '../lib/terrain/generate'
@@ -33,8 +33,9 @@ import { roundsHeld } from '../lib/terrain/terrainDb'
 import { FLUID_PAUSE_AT } from '../lib/fluidWalk'
 import { headNow, offsetOf, strikeGate, strikeResists, surveyOpenKey, terrainSession, useTerrain, type TerrainSession } from './useTerrain'
 import { useShip } from './useShip'
-import { walkDown } from './useWalk'
 import { eventsAhead } from './walkAhead'
+
+export { useWorkPad, toggleWorkPad, stowWorkPad, seatPadOut }
 
 /** Whether UTILITY is open. */
 export const useUtilityMenu = create<{ open: boolean }>(() => ({ open: false }))
@@ -62,8 +63,6 @@ useUltra.subscribe((u) => {
 export const ULTRA_CELL = { none: 0, before: 1, queued: 2, done: 3 } as const
 /** GATHER held. */
 export const useGather = create<{ held: boolean }>(() => ({ held: false }))
-/** Whether the ship you sit in is landed (its WORK PAD toggle shows), and the pad set down, if any. */
-export const useWorkPad = create<{ landed: boolean; pad: PadBox | null }>(() => ({ landed: false, pad: null }))
 
 export const closeUtilityMenu = (): void => { if (useUtilityMenu.getState().open) useUtilityMenu.setState({ open: false }) }
 export function toggleUtilityMenu(): void {
@@ -215,16 +214,14 @@ export async function runQueue(): Promise<void> {
 /** The surveys still queued, in order (for tests). */
 export const ultraQueue = (): readonly string[] => queue
 
-// ---- THE WAY OUT, and landed ----
+// ---- THE WAY OUT ----
 
 let seatTimer: ReturnType<typeof setInterval> | null = null
-let lastEye: [number, number, number] | null = null
-let lastAt = 0
 
-/** One look at the seat: THE WAY OUT and whether the ship is landed. Exported for tests. */
-export function seatTick(now: number = performance.now()): void {
+/** One look at the seat: THE WAY OUT. Exported for tests. */
+export function seatTick(): void {
   const s = terrainSession, k = useShip.getState().seated
-  if (!s || !k) { escapeState.on = false; if (useWorkPad.getState().landed) useWorkPad.setState({ landed: false }); return }
+  if (!s || !k) { escapeState.on = false; return }
   const cell = offsetOf(s, headNow())
   const solidAt = (x: number, y: number, z: number): boolean => isSolid(s.world.blockCs(x, y, z))
   if (k.ultrasurvey) {
@@ -238,53 +235,22 @@ export function seatTick(now: number = performance.now()): void {
     }
     escapeState.on = escapeThrough(escapeState.on, cell, solidAt, diggable)
   } else escapeState.on = false
-  if (k.pad) {
-    const eye = terrainCursor.eye
-    const dt = (now - lastAt) / 1000
-    const speed = eye && lastEye && dt > 0 ? Math.hypot(eye[0] - lastEye[0], eye[1] - lastEye[1], eye[2] - lastEye[2]) / dt : Infinity
-    lastEye = eye ? [eye[0], eye[1], eye[2]] : null
-    lastAt = now
-    const landed = shipLanded(cell, walkDown(), speed, solidAt)
-    if (landed !== useWorkPad.getState().landed) useWorkPad.setState({ landed })
-  }
 }
 
-// ---- WORK PAD ----
-
-/** Set the WORK PAD down under the ship, or fold it away. Set down only while landed in a seat with a pad. */
-export function toggleWorkPad(): boolean {
-  if (useWorkPad.getState().pad) { foldWorkPad(); return true }
-  const s = terrainSession, k = useShip.getState().seated
-  if (!s || !k?.pad || !useWorkPad.getState().landed) return false
-  const box = padBox(offsetOf(s, headNow()), walkDown(), k.pad.side)
-  padWall.item = padWallItem(box, s.world.origin, s.plane)
-  padWall.field = s
-  useWorkPad.setState({ pad: box })
-  padSound(true)
-  return true
-}
-
-export function foldWorkPad(): void {
-  if (!useWorkPad.getState().pad) return
-  padWall.item = null; padWall.field = null
-  useWorkPad.setState({ pad: null })
-  padSound(false)
-}
-
-// In a seat: the seat's looks run. Out of it (or into another ship): the menu closes, the holds let go; the pad stays.
+// In a seat: the seat's looks run. Out of it (or into another ship): the menu closes, the holds let go; the pad stays
+// where it was set down (store/workPadStore.ts).
 useShip.subscribe((st, prev) => {
   if (st.seated === prev.seated) return
   closeUtilityMenu(); releaseGather(); releaseUltra()
   if (seatTimer !== null) { clearInterval(seatTimer); seatTimer = null }
-  escapeState.on = false; lastEye = null
-  if (useWorkPad.getState().landed) useWorkPad.setState({ landed: false })
-  if (st.seated && (st.seated.ultrasurvey || st.seated.pad)) seatTimer = setInterval(() => seatTick(), 250)
+  escapeState.on = false
+  if (st.seated?.ultrasurvey) seatTimer = setInterval(() => seatTick(), 250)
 })
 
-// TERRAIN left or another field: the pad folds away and the queue empties.
+// TERRAIN left or another field: the queue empties. A pad set down stays (store/workPadStore.ts).
 useTerrain.subscribe((t, prev) => {
   if (t.active === prev.active) return
-  if (!t.active) { foldWorkPad(); queue.length = 0; useUltra.setState({ left: 0 }) }
+  if (!t.active) { queue.length = 0; useUltra.setState({ left: 0 }) }
 })
 
 /** Whether anything of UTILITY moves on screen now (scene/frameDriver.tsx draws every frame while it does). */
@@ -292,8 +258,8 @@ export const utilityAnimating = (): boolean => gatherBeam.held || useUltra.getSt
 
 /** For tests. */
 export function resetSeatUtilityForTest(): void {
-  releaseGather(); releaseUltra(); foldWorkPad()
+  releaseGather(); releaseUltra(); resetWorkPadForTest()
   queue.length = 0; queueField = null; running = false
   escapeState.on = false
-  useUtilityMenu.setState({ open: false }); useUltra.setState({ since: null, left: 0, cells: [], burstAt: null, doneAt: null }); useWorkPad.setState({ landed: false, pad: null })
+  useUtilityMenu.setState({ open: false }); useUltra.setState({ since: null, left: 0, cells: [], burstAt: null, doneAt: null })
 }

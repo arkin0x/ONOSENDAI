@@ -44,6 +44,9 @@
  * and a press waiting from the HUD is done here, where the camera is.
  */
 
+import { ParkedShip } from './ships/ParkedShip'
+import { PadBlocks } from './PadBlocks'
+import { padAimAt } from '../lib/ships/workPad'
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import {
@@ -975,7 +978,8 @@ const readers = new WeakMap<TerrainSession, { blockAt: (i: number, j: number, k:
 export function cellReaders(s: TerrainSession): { blockAt: (i: number, j: number, k: number) => number; solid: (i: number, j: number, k: number) => boolean } {
   let r = readers.get(s)
   if (!r) {
-    const blockAt = (i: number, j: number, k: number): number => s.world.blockCs(i, j, k)
+    // A ship's WORK PAD set down here (lib/ships/workPad.ts): its blocks and its floor stop the cursor too.
+    const blockAt = (i: number, j: number, k: number): number => s.world.blockCs(i, j, k) || padAimAt(s, i, j, k)
     r = { blockAt, solid: (i, j, k) => isSolid(blockAt(i, j, k)) }
     readers.set(s, r)
   }
@@ -1393,6 +1397,8 @@ export function TerrainLayer({ axes }: { axes: ViewAxes }): JSX.Element {
       <SwarmFx axes={axes} />
       <GatlingFx axes={axes} />
       <UtilityFx axes={axes} />
+      <ParkedShip axes={axes} />
+      <PadBlocks axes={axes} />
       <SeatMarks axes={axes} />
       <SmashKick />
       <LaunchKick />

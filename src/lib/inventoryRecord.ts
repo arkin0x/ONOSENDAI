@@ -90,6 +90,7 @@ import { CORE_BLOCK } from './gravityWell/wellRules'
 import { freeSlot } from './terrain/hotbarSlots'
 import { flareItem, flareItemBlock } from './flare/flareItem'
 import { isSalvageCounter, isSalvageName, salvageOf } from './salvage/salvage'
+import { validLayout, type PadLayout } from './ships/workPad'
 
 export { newDeviceId, isDeviceId, newRecordKey, openShard as openRecord, sealShard as sealRecord, shardContent as recordContent }
 
@@ -361,6 +362,8 @@ function maxCounts(a: Record<string, number>, b: Record<string, number>): Record
 export function mergeDevice(a: DeviceInventory, b: DeviceInventory): DeviceInventory {
   const out: DeviceInventory = { a: maxCounts(a.a, b.a), s: maxCounts(a.s, b.s), u: Math.max(a.u, b.u) }
   const x = mergeExtra(a.x, b.x)
+  // Its WORK PAD layouts: per kind the later, never a copy read from the relay over a newer one written here.
+  if (x && (a.x?.[PADS] !== undefined || b.x?.[PADS] !== undefined)) x[PADS] = newerPads(padsOf(a.x), padsOf(b.x))
   if (x) out.x = x
   return out
 }
@@ -475,6 +478,8 @@ export interface InventoryDelta {
   salvage?: Record<string, number>
   /** What happened to ships: names with their dates (lib/ships/count.ts). Absent counts as none. */
   shipNames?: Record<string, number>
+  /** A ship's WORK PAD blocks changed (lib/ships/workPad.ts PadLayout), by the ship's kind: the whole layout, stamped. Absent counts as none. */
+  pads?: Record<string, PadLayout>
 }
 
 /** What changed from `prev` to `next`: the blocks and the charges up or down, and the Compiler made. */
@@ -487,6 +492,7 @@ export function deltaOf(prev: Inventory, next: Inventory): InventoryDelta {
   if (tools.length) out.tools = tools
   for (const [k, t] of Object.entries(next.salvage ?? {})) if (prev.salvage?.[k] === undefined) (out.salvage ??= {})[k] = t
   for (const [k, t] of Object.entries(next.shipNames ?? {})) if (prev.shipNames?.[k] === undefined) (out.shipNames ??= {})[k] = t
+  for (const [k, l] of Object.entries(next.pads ?? {})) if (l !== prev.pads?.[k] && l.t > (prev.pads?.[k]?.t ?? -1)) (out.pads ??= {})[k] = l
   const note = (item: string, d: number): void => { if (d > 0) out.add[item] = d; else if (d < 0) out.spend[item] = -d }
   // Singularity cores: only your own; a preview's test cores (Inventory.testCores) are never counted.
   const held = (inv: Inventory, id: number): number => (id === CORE_BLOCK ? realCoresOf(inv) : inv.counts[id] ?? 0)
@@ -522,7 +528,7 @@ export function withoutDelta(inv: Inventory, delta: InventoryDelta): Inventory {
   return { ...inv, counts, ...(charges === undefined ? {} : { charges }), ...(plus === undefined ? {} : { chargesPlus: plus }), ...(own ? { own } : {}) }
 }
 
-export const emptyDelta = (d: InventoryDelta): boolean => !d.compiler && !d.pod && !d.tools?.length && !d.salvage && !d.shipNames && !Object.keys(d.add).length && !Object.keys(d.spend).length
+export const emptyDelta = (d: InventoryDelta): boolean => !d.compiler && !d.pod && !d.tools?.length && !d.salvage && !d.shipNames && !d.pads && !Object.keys(d.add).length && !Object.keys(d.spend).length
 
 /** Whether a few tools more still fit the record: a reader keeps the first MAX_ITEMS, so a writer stops short of that. */
 export const roomForTools = (r: InventoryRecord): boolean => Object.keys(r.tools).length + 8 <= MAX_ITEMS
@@ -545,7 +551,45 @@ export function withDelta(r: InventoryRecord, id: string, delta: InventoryDelta,
     tools = { ...tools }
     for (const [k, t] of Object.entries(delta.shipNames)) if (NAME_KEY.test(k) && isShipName(k) && okTime(t)) tools[k] = Math.min(tools[k] ?? t, t)
   }
-  return { ...r, devices: { ...r.devices, [id]: { ...dev, a, s, u: Math.max(dev.u, nowS) } }, tools }
+  // A ship's WORK PAD blocks: this device's own copy of the layout, the later of what it held and what changed.
+  const x = delta.pads ? { ...dev.x, [PADS]: newerPads(padsOf(dev.x), delta.pads) } : dev.x
+  return { ...r, devices: { ...r.devices, [id]: { ...dev, a, s, u: Math.max(dev.u, nowS), ...(x ? { x } : {}) } }, tools }
+}
+
+/**
+ * WORK PADS (lib/ships/workPad.ts; owner, RULED 2026-12-29: the blocks a pad holds stow with it, "kept with the
+ * Brawler's own bag entry, so it syncs"). Each device keeps the layouts it last wrote in its own entry, under `pads`,
+ * by the ship's kind, each stamped with when it changed. What you hold is the latest stamp of any device's (or any
+ * folded device's): the device that changed it last wins, a layout at a time. An older client carries the field
+ * through as any it does not know.
+ */
+export const PADS = 'pads'
+
+/** The layouts in a device's (or the folded devices') fields, as read: only well formed ones. */
+export function padsOf(x: Extra | undefined): Record<string, PadLayout> {
+  const o = x?.[PADS]
+  const out: Record<string, PadLayout> = {}
+  if (!o || typeof o !== 'object') return out
+  for (const [k, l] of Object.entries(o as Record<string, unknown>)) {
+    if (!NAME_KEY.test(k)) continue
+    const v = validLayout(l)
+    if (v) out[k] = v
+  }
+  return out
+}
+
+/** Two sets of layouts as one: per kind, the later stamp. */
+export function newerPads(a: Record<string, PadLayout>, b: Record<string, PadLayout>): Record<string, PadLayout> {
+  const out = { ...a }
+  for (const [k, l] of Object.entries(b)) if (!out[k] || l.t > out[k].t) out[k] = l
+  return out
+}
+
+/** The layouts you hold: per kind, the latest any device wrote. */
+export function padsHeld(r: InventoryRecord): Record<string, PadLayout> {
+  let out: Record<string, PadLayout> = {}
+  for (const d of Object.values(r.devices)) out = newerPads(out, padsOf(d.x))
+  return newerPads(out, padsOf(r.folded?.x))
 }
 
 /** What a device held before it ever synced, as its first gains (the Compiler, made by hand, with it). */
@@ -607,6 +651,10 @@ export function inventoryFrom(inv: Inventory, r: InventoryRecord): Inventory {
   // Salvages made and fitted, on any device (lib/salvage/salvage.ts).
   const salvage = salvageOf(r.tools)
   if (salvage && (!out.salvage || Object.keys(salvage).length !== Object.keys(out.salvage).length || Object.entries(salvage).some(([k, t]) => out.salvage![k] !== t))) out = { ...out, salvage }
+  // A ship's WORK PAD blocks, as the latest any device wrote (PADS above).
+  const pads = padsHeld(r)
+  const padKinds = new Set([...Object.keys(pads), ...Object.keys(out.pads ?? {})])
+  if ([...padKinds].some((k) => pads[k] && (out.pads?.[k]?.t ?? -1) < pads[k].t)) out = { ...out, pads: newerPads(out.pads ?? {}, pads) }
   // Beacon flares, by colour, as the totals say.
   const flares: Record<number, number> = {}
   for (const k of Object.keys(totals)) {

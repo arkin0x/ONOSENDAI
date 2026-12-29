@@ -13,6 +13,7 @@
  * grey dust and one line.
  */
 
+import { withPadBlocks } from '../ships/workPad'
 import { useSmashPreview } from './smashPreview'
 import { knownNow } from '../../store/knownBuildsNow'
 import { knownName } from './knownBuilds'
@@ -116,7 +117,7 @@ export function holdSmash(): void {
       setTimeout(() => { void strike(target, b, { field, me }) }, SWING_MS)
     }
     // A recipe built wrong, or a smash that will not compile and would destroy placed rare materials, asks first (smashConfirm.ts).
-    const ask = terrainSession === field ? askDue(me, smashAsk((x, y, z) => field.world.blockCs(x, y, z), target, b, naturalOf(field.world), knownNow(), shipsOwnedBy(me), () => hasVoidsirens(me))) : null
+    const ask = terrainSession === field ? askDue(me, smashAsk(withPadBlocks(field), target, b, naturalOf(field.world), knownNow(), shipsOwnedBy(me), () => hasVoidsirens(me))) : null
     if (!ask) { go(); return true }
     askBeforeSmash(ask, () => { startSwing(); go() })
     return false
@@ -202,7 +203,8 @@ export async function strike(target: readonly [number, number, number], bare: bo
   if (!s) return
   // Started in another field or as another identity: nothing is spent.
   if (from && (from.field !== s || from.me !== useCyberspace.getState().identity.pubkey)) { useTerrain.getState().say('Smash stopped: identity or place changed.'); return }
-  const read = (x: number, y: number, z: number): number => s.world.blockCs(x, y, z)
+  // A ship's WORK PAD's own blocks too (lib/ships/workPad.ts): a build on the pad smashes as one on the ground.
+  const read = withPadBlocks(s)
   // Who struck, as the impact lands.
   const owner0 = useCyberspace.getState().identity.pubkey
   const natural = naturalOf(s.world)

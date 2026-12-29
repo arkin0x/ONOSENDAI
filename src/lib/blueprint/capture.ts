@@ -7,6 +7,7 @@
  * nothing before a smash). On success the tool opens again at the prize.
  */
 
+import { withPadBlocks } from '../ships/workPad'
 import { gather } from './arrangement'
 import { terrainSession, useTerrain } from '../../store/useTerrain'
 import { terrainCursor } from '../../scene/TerrainLayer'
@@ -20,7 +21,7 @@ export function recordAtCursor(): void {
   const s = terrainSession
   const hit = terrainCursor.hit
   if (!s || !hit) { useTerrain.getState().say('Aim at the build, then RECORD.'); return }
-  const g = gather((x, y, z) => s.world.blockCs(x, y, z), hit.cell)
+  const g = gather(withPadBlocks(s), hit.cell)
   if (!g.isolated || !g.arrangement) {
     useTerrain.getState().say(CAPTURE_REFUSED)
     return

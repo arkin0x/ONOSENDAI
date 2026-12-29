@@ -61,7 +61,7 @@ import { walkLookDirection } from './walkFluid'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { setTerrainWalls, type WallItem } from './walkWalls'
 import { escapeState } from '../lib/ships/ultrasurvey'
-import { padWall } from '../lib/ships/workPad'
+import { layoutAt, layoutWith, padAreaAt, padWall, type PadLayout } from '../lib/ships/workPad'
 import { takeSceneTaps, usePad } from './usePad'
 import { CELLS, chunkOf, chunkKey, parseChunkKey, type ChunkBase } from '../lib/terrain/coords'
 import { RING, TerrainWorld, REACH, type Change, type ChunkSlot } from '../lib/terrain/world'
@@ -992,6 +992,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (tourBuildsNothing()) { get().say(TOUR_BUILDS_NOTHING); return false }
     if (!cellInReach(s, hit.cell)) { get().say(OUT_OF_REACH); return false }
     const [dx, dy, dz] = hit.cell
+    // A block a ship's WORK PAD holds (store/workPadStore.ts): out of the pad, into the bag. Never the chunks', never published.
+    if (padMine(s, hit.cell)) return true
     const id = s.world.blockCs(dx, dy, dz)
     if (id <= EMPTY) return false
     // A chunk someone else surveyed is yours to build in at once (surveyShown); one nobody surveyed is never drawn.
@@ -1136,6 +1138,24 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (!cellInReach(s, cell)) { get().say(OUT_OF_REACH); return false }
     // Open space, or a liquid, which a placed block takes the place of.
     if (isSolid(s.world.blockCs(dx, dy, dz))) return false
+    // In a ship's WORK PAD (store/workPadStore.ts): a block placed there is the pad's own, kept with the ship in your bag,
+    // never the chunks', never published (owner, RULED 2026-12-29). Flares, cores, Auroras and charges stand as anywhere.
+    {
+      const pad = padAreaAt(s, dx, dy, dz)
+      if (pad && !isFlareSlot(id) && id !== CORE_BLOCK && !isAurora(id) && !isQuarry(id)) {
+        if (layoutAt(inv.pads?.[pad.kind], pad.u, pad.h, pad.v)) return false
+        if (walkerAt(s, cell)) { get().say('Step back to place it.'); return false }
+        const left = inv.counts[id] - 1
+        const counts = { ...inv.counts }
+        if (left > 0) counts[id] = left
+        else delete counts[id]
+        saveInventory({ ...inv, counts, pads: { ...inv.pads, [pad.kind]: layoutWith(inv.pads?.[pad.kind], pad.u, pad.h, pad.v, id, padStamp(inv.pads?.[pad.kind])) } })
+        count('placed')
+        noteMining({ type: 'place', air: target.kind === 'air' }, s.owner)
+        sfx.play(isMade(id) ? 'madePlace' : 'place')
+        return true
+      }
+    }
     const slot = s.world.slotAtCs(dx, dy, dz)
     // Never where you stand: the walk's own gibson. Asked first, so a refused place never surveys the chunk for you.
     if (walkerAt(s, cell)) { get().say('Step back to place it.'); return false }
@@ -1533,6 +1553,12 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     // The tour builds nothing (store/tourBuilds.ts): a smash clears nothing.
     if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
     if (cells.some((c) => !cellInReach(s, c))) return OUT_OF_REACH
+    // A ship's WORK PAD's own blocks go from its layout in your bag (store/workPadStore.ts): only the rest are the field's.
+    const ofPad = padCells(s, cells)
+    if (ofPad.length) {
+      if (ofPad.length === cells.length) { before?.(); padTake(s, ofPad); return null }
+      cells = cells.filter((c) => !ofPad.includes(c))
+    }
     const slots = new Set<ChunkSlot | null>(cells.map((c) => s.world.slotAtCs(c[0], c[1], c[2])))
     for (const sl of slots) if (lockedHere(s, sl)) return NEWER_NEEDED
     for (const sl of slots) if (!mayBuild(s, sl)) return 'Survey this chunk first.'
@@ -1541,6 +1567,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     // Nothing refuses it any more: only now does a chunk shown to you become yours (review of #1413).
     for (const sl of slots) surveyShown(s, sl)
     before?.()
+    if (ofPad.length) padTake(s, ofPad)
     const changes: Change[] = []
     for (const [dx, dy, dz] of cells) {
       const change = s.world.setCs(dx, dy, dz, EMPTY)
@@ -1592,6 +1619,42 @@ function restoreZoom(): void {
   const z = zoomBefore
   zoomBefore = null
   if (z !== null && useCyberspace.getState().scaleExp !== z) useCyberspace.setState({ scaleExp: z })
+}
+
+/** A WORK PAD layout's next stamp: now, and always later than the one it replaces (two changes in one millisecond stay in order). */
+const padStamp = (l: PadLayout | undefined): number => Math.max(Date.now(), (l?.t ?? 0) + 1)
+
+/** The cells of `cells` that hold a block of a ship's WORK PAD (store/workPadStore.ts). */
+function padCells(s: TerrainSession, cells: ReadonlyArray<readonly [number, number, number]>): Array<readonly [number, number, number]> {
+  if (!padWall.item) return []
+  const inv = useTerrain.getState().inventory
+  return cells.filter((c) => { const p = padAreaAt(s, c[0], c[1], c[2]); return !!p && layoutAt(inv.pads?.[p.kind], p.u, p.h, p.v) > 0 })
+}
+
+/** Take blocks out of a ship's WORK PAD (a smash spends them: nothing comes back to the bag). */
+function padTake(s: TerrainSession, cells: ReadonlyArray<readonly [number, number, number]>): void {
+  const inv = useTerrain.getState().inventory
+  let pads = inv.pads ?? {}
+  for (const c of cells) {
+    const p = padAreaAt(s, c[0], c[1], c[2])
+    if (p) pads = { ...pads, [p.kind]: layoutWith(pads[p.kind], p.u, p.h, p.v, 0, padStamp(pads[p.kind])) }
+  }
+  if (pads !== inv.pads) saveInventory({ ...inv, pads })
+}
+
+/** MINE on a block of a ship's WORK PAD: out of its layout and into the bag, in one change. False when the cell holds none. */
+function padMine(s: TerrainSession, cell: readonly [number, number, number]): boolean {
+  const p = padAreaAt(s, cell[0], cell[1], cell[2])
+  const inv = useTerrain.getState().inventory
+  const id = p ? layoutAt(inv.pads?.[p.kind], p.u, p.h, p.v) : 0
+  if (!p || id <= EMPTY) return false
+  const carried = carriedInto(inv, id, 1)
+  saveInventory({ ...carried, pads: { ...inv.pads, [p.kind]: layoutWith(inv.pads?.[p.kind], p.u, p.h, p.v, 0, padStamp(inv.pads?.[p.kind])) } })
+  count('mined')
+  noteMining({ type: 'mine', kind: kindId(id) }, s.owner)
+  preloadSfx(true)
+  sfx.play(rareSoundOf(id) ?? (isMade(id) ? 'madeMine' : 'mine'))
+  return true
 }
 
 /** Whether a cell (cs offsets) is the walk's own gibson: where you stand. */

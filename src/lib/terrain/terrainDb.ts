@@ -54,6 +54,7 @@ import { previewHost } from '../blueprint/devGrant'
 import { CORE_BLOCK } from '../gravityWell/wellRules'
 import { shipOpen } from '../ships/released'
 import { SHIP_KINDS, isShipItem, shipByItem, shipKind, type ShipKind } from '../ships/shipDef'
+import { validLayout, type PadLayout } from '../ships/workPad'
 import { VOIDSIREN_ID, isVoidsiren, withoutVoidsiren, type Covered } from '../voidsiren/item'
 import { attachHeld, freeSlot, slotForShip, heldFromNewer, heldRow, keptTools, shiftWithHeld, slotEmpty, tidyHeld, type HeldEntry } from './hotbarSlots'
 
@@ -246,6 +247,12 @@ export interface Inventory {
   shipsShut?: Record<string, 'made'>
   /** What happened to your ships, by their names in the synced record, each with its date: how many you have is worked out from them (lib/ships/count.ts, shipsHeld). */
   shipNames?: Record<string, number>
+  /**
+   * The blocks each ship's WORK PAD holds, by the ship's kind (lib/ships/workPad.ts PadLayout; owner, RULED
+   * 2026-12-29: "blocks the pad holds itself", stowed with it): its own, never in the chunks, never published. Kept
+   * with the ship in your bag and synced (lib/inventoryRecord.ts PADS), the latest change on any device winning.
+   */
+  pads?: Record<string, PadLayout>
 }
 
 /** A device's entry in the synced inventory, as the TERRAIN row keeps it (lib/inventoryRecord.ts DeviceInventory). */
@@ -815,6 +822,17 @@ function isInventory(v: unknown): v is Inventory {
 }
 
 /** Clean an inventory read from storage: counts whole and positive, nine slots, a slot in range. */
+/** The WORK PAD layouts as kept: well formed ones only, by a kind's id. */
+function tidyPads(v: unknown): Record<string, PadLayout> | null {
+  if (!v || typeof v !== 'object') return null
+  const out: Record<string, PadLayout> = {}
+  for (const [k, l] of Object.entries(v as Record<string, unknown>)) {
+    const ok = /^[a-z][a-z0-9_]{0,31}$/.test(k) ? validLayout(l) : null
+    if (ok) out[k] = ok
+  }
+  return Object.keys(out).length ? out : null
+}
+
 export function tidyInventory(v: unknown): Inventory {
   if (!isInventory(v)) return emptyInventory()
   const counts: Record<number, number> = {}
@@ -879,6 +897,8 @@ export function tidyInventory(v: unknown): Inventory {
   const salvage = salvageOf(v.salvage && typeof v.salvage === 'object' ? v.salvage as Record<string, number> : undefined)
   if (salvage) out.salvage = salvage
   if (shipNames) out.shipNames = shipNames
+  const pads = tidyPads(v.pads)
+  if (pads) out.pads = pads
   // The synced inventory's entry for this device, when kept.
   const own = tidyOwn(v.own)
   return own ? { ...out, own } : out

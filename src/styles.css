@@ -24526,6 +24526,29 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
      (brawler/hud.ts brawlerHudLayout, THROTTLE_PX); the box's own left is the walk pad's. */
   .ship-throttle.is-analog.is-orange { left: calc((min(33vw, 128px) - 94px) / 2 - 14px - var(--walkpad-left)); }
 }
+/* The ship's WORK PAD set down (store/workPadStore.ts; owner, 2026-12-29): the same plate, its shape, size and outline,
+   holds STOW WORKPAD in place of the lever; a tap stows the pad. White words on the plate's dark glass. */
+.ship-throttle.is-stow { cursor: pointer; }
+.ship-throttle.is-stow .ship-throttle__plate { fill: rgba(6, 14, 22, 0.62); }
+.ship-throttle.is-stow:active .ship-throttle__plate { fill: rgba(var(--stick-rgb), 0.24); }
+.ship-throttle__stow {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  padding-left: 0.18em;
+  text-shadow: 0 0 3px #000, 0 1px 3px #000;
+  pointer-events: none;
+}
+.ship-throttle__stow > span:nth-child(2) { font-size: 9px; letter-spacing: 0.14em; }
+.ship-throttle__stow .terrain-key { margin-top: 4px; }
 .ship-throttle__word {
   position: absolute;
   left: 0;
@@ -24652,6 +24675,10 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .terrain-shipkeys__gap { display: inline-block; width: 10px; }
 /* No box of its own: the names lie in the chip's row exactly as they did. */
 .terrain-shipkeys__keys { display: contents; }
+/* STOW WORKPAD (store/workPadStore.ts): the throttle chip's own insides kept unseen so it keeps its size, the words over them. */
+.terrain-shipkeys--stow { position: relative; cursor: pointer; }
+.terrain-shipkeys__ghost { display: contents; visibility: hidden; }
+.terrain-shipkeys__stow { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 6px; color: #fff; white-space: nowrap; }
 
 /* ---- MELODY LOCKS (hud/melody/): the pads, the marks and the music bar. ----
    Every pad is cut and lined by the house chamfer; its note's light is a layer

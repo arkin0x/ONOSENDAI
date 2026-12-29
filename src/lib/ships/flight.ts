@@ -89,8 +89,21 @@ export interface ShipLook {
    * swarm pod's own sweep out of the pack (lib/swarm/swarmFlight.ts planFlight). `scatter`: its volley's spread round
    * the aim against the pod's (1 the same; lib/swarm/swarmRules.ts scatterOffset). `side` 1 is the launcher drawn on
    * the screen's right. Left out, the pod's own launchers.
+   *
+   * `near`: the seat's near pass (scene/SwarmFx.tsx bodyNear), a missile drawn through the cockpit over its first few
+   * ship units: `scale` the ship's drawn size (its cockpit's units to the field's cells), `order` the render order to draw
+   * it at (null: just over the cockpit), `hand` told every frame whether the field is drawn mirrored. Left out, no near pass.
+   * `held`: LAUNCH held (true) or let go (false) at `now`, ms (whatever the ship's launchers do while held); `reset`, for tests.
    */
-  launchFrom?: { at: (eye: readonly number[], f: { F: readonly number[]; R: readonly number[]; V: readonly number[] }, side: 1 | -1, shot: number, out: number[], dir: number[]) => number[]; lead: number | 'sweep'; scatter?: number; fired?: (side: 1 | -1, shot: number) => void }
+  launchFrom?: {
+    at: (eye: readonly number[], f: { F: readonly number[]; R: readonly number[]; V: readonly number[] }, side: 1 | -1, shot: number, out: number[], dir: number[]) => number[]
+    lead: number | 'sweep'
+    scatter?: number
+    fired?: (side: 1 | -1, shot: number) => void
+    near?: { scale: number; order: () => number | null; hand: (h: 1 | -1) => void }
+    held?: (on: boolean, now: number) => void
+    reset?: () => void
+  }
 }
 
 const looks = new Map<string, ShipLook>()
@@ -102,4 +115,9 @@ export function registerShipLook(id: string, look: ShipLook): void {
 
 export function shipLook(id: string): ShipLook {
   return looks.get(id) ?? {}
+}
+
+/** Every kind's LOOK, for what is told to all of them at once (a launch held or let go, store/useSwarm.ts). */
+export function shipLooks(): Iterable<ShipLook> {
+  return looks.values()
 }

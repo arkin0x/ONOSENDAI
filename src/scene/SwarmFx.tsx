@@ -60,9 +60,7 @@ import type { ViewAxes } from '../lib/space'
 import { useShip } from '../store/useShip'
 import { useFollowView } from '../store/followView'
 import { shipDrive } from '../lib/ships/drive'
-import { BRAWLER } from '../lib/ships/shipDef'
-import { BRAWLER_SCALE } from '../lib/ships/brawler/model'
-import { brawlerSeat } from '../lib/ships/brawler/launch'
+import { shipLook } from '../lib/ships/flight'
 import { swarmDrawn, swarmFrame, swarmGone } from '../lib/swarm/swarmDrawn'
 import { COCKPIT_ORDER } from '../lib/ships/look/cockpit'
 
@@ -711,7 +709,10 @@ export function SwarmFx({ axes }: { axes: ViewAxes }): JSX.Element {
     return new Matrix4().makeBasis(cols[0], cols[1], cols[2]).determinant() < 0 ? -1 : 1
   }, [axes])
   useFrame(() => {
-    brawlerSeat.hand = hand
+    // The seated kind's launchers, told whether the field is drawn mirrored before anything of theirs is drawn.
+    const seat = useShip.getState().seated
+    const nearPass = seat ? shipLook(seat.id).launchFrom?.near : undefined
+    nearPass?.hand(hand)
     const t0 = performance.now()
     const f = frame.current
     if (!f) return
@@ -763,13 +764,13 @@ export function SwarmFx({ axes }: { axes: ViewAxes }): JSX.Element {
     u.uNow.value = now
     fx.debris.uniforms.uNow.value = now
     u.uRoll.value = reduced ? 0 : 1
-    // The seat's near pass: in a seat that launches, while its cockpit is drawn (not from behind the ship).
+    // The seat's near pass: in a seat whose launchers draw one (its kind's launchFrom.near, lib/ships/flight.ts), while
+    // its cockpit is drawn (not from behind the ship), at that ship's own size.
     const nu = fx.bodyNear.uniforms
-    const seat = useShip.getState().seated
-    const k = seat && seat.id === BRAWLER.id && !shipDrive.outsideAim && !useFollowView.getState().outside ? BRAWLER_SCALE * f.matrix.getMaxScaleOnAxis() : 0
+    const k = nearPass && !shipDrive.outsideAim && !useFollowView.getState().outside ? nearPass.scale * f.matrix.getMaxScaleOnAxis() : 0
     nu.uNearScale.value = k > 0 ? 1 / k : 0
-    nu.uNearReach.value = NEAR_SHIP_UNITS * BRAWLER_SCALE
-    if (near.current) near.current.renderOrder = brawlerSeat.order ?? COCKPIT_ORDER + 1000
+    nu.uNearReach.value = nearPass ? NEAR_SHIP_UNITS * nearPass.scale : 0
+    if (near.current) near.current.renderOrder = nearPass?.order() ?? COCKPIT_ORDER + 1000
     fx.flash.uniforms.uCalm.value = reduced ? 1 : 0
     fx.flash.uniforms.uRing.value = budget.ring && !reduced ? 1 : 0
     fx.spark.uniforms.uPx.value = gl.domElement.height * 0.9

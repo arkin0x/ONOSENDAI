@@ -66,8 +66,7 @@ import { prefersReducedMotion } from '../hooks/useReducedMotion'
 import * as sound from '../lib/swarm/swarmSound'
 import { COVER_CLOSE_MS } from '../lib/swarm/panelMotion'
 import { KickLog } from '../lib/swarm/launchKick'
-import { holdSplay, resetSplay } from '../lib/ships/brawler/splay'
-import { shipLook } from '../lib/ships/flight'
+import { shipLook, shipLooks } from '../lib/ships/flight'
 import { seatPodReady, setLaunchingProbe } from './useSeatWeapon'
 import { useShip } from './useShip'
 
@@ -181,14 +180,19 @@ export function volleyProfile(): SwarmProfileId {
   return (seatPodReady() ? useShip.getState().seated?.swarmProfile : undefined) ?? profileNow()
 }
 
+/** Every kind's launchers told LAUNCH is held or let go (whoever is seated: a hold let go after you stand up still ends). */
+function heldLaunchers(on: boolean, now: number): void {
+  for (const l of shipLooks()) l.launchFrom?.held?.(on, now)
+}
+
 /** Hold LAUNCH: the spin-up, then the barrage while still held. A hold already under way goes on. */
 export function holdLaunch(now: number = performance.now()): void {
   // The pod in hand, or a seat whose WEAPON launches, with a pod of yours: the ship's launchers fire it (store/useSeatWeapon.ts).
   if (!podInHand() && !seatPodReady()) return
   if (useSwarm.getState().phase !== 'idle' || useSmashHold.getState().since !== null) return
   useSwarm.setState({ phase: 'spinning', since: now, firingAt: null, launched: 0 })
-  // A Brawler's launchers swing out while it is held, back when it is let go (lib/ships/brawler/splay.ts).
-  holdSplay(true, now)
+  // A ship's launchers do what they do while it is held, and undo it when let go (flight.ts ShipLook launchFrom.held).
+  heldLaunchers(true, now)
   // Held again while the lid was still coming down: it opens again from there, and never lands, so no click.
   if (closeTimer !== null) { clearTimeout(closeTimer); closeTimer = null }
   // The held panel's timeline (owner, 2026-12-17): the lid flips open now; at switchAtMs the toggle clicks on and the
@@ -231,7 +235,7 @@ function stopFiring(): void {
   sound.warmUpStop()
   const was = useSwarm.getState().phase
   useSwarm.setState({ phase: 'idle', since: null, firingAt: null })
-  holdSplay(false, performance.now())
+  heldLaunchers(false, performance.now())
   // The click when the lid lands shut, at the end of its close (lib/swarm/panelMotion.ts COVER_CLOSE_MS), not as it starts.
   if (was !== 'idle') {
     if (closeTimer !== null) clearTimeout(closeTimer)
@@ -614,7 +618,7 @@ export function strikeCells(s: TerrainSession, cells: StrikePlan['cells']): Retu
 
 /** For tests: everything back to rest, the pool emptied. */
 export function resetSwarmForTest(): void {
-  resetSplay()
+  for (const l of shipLooks()) l.launchFrom?.reset?.()
   if (fireTimer !== null) clearTimeout(fireTimer)
   fireTimer = null
   if (switchTimer !== null) clearTimeout(switchTimer)

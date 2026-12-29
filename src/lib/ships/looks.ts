@@ -24,10 +24,11 @@ import { registerShipLook, shipFlight, type ShipFlight, type ShipLook } from './
 import { BRAWLER, SAILFIN, SHIP_KINDS, SKIFF, type ShipKind } from './shipDef'
 import { buildBrawlerCockpit } from './brawler/brawlerCockpit'
 import { brawlerData, loadBrawler } from './brawler/data'
-import { brawlerLaunch } from './brawler/launch'
+import { brawlerLaunch, brawlerSeat } from './brawler/launch'
+import { holdSplay, resetSplay } from './brawler/splay'
 import { lastTube } from './brawler/tubeRack'
 import { noteSeatLaunch } from './seatWeapon'
-import { brawlerToyGeometry } from './brawler/model'
+import { BRAWLER_SCALE, brawlerToyGeometry } from './brawler/model'
 import brawlerIcon from './brawler/brawler.png'
 import { BRAWLER_VOICE } from './sound/brawlerVoice'
 import { buildSailfinCockpit } from './sailfin/sailfinCockpit'
@@ -69,7 +70,14 @@ export const SHIP_PARTS: Record<string, ShipParts> = {
     // drawn, flipped up (brawler/launch.ts brawlerLaunch, brawler/tubeRack.ts, brawler/splay.ts), and flies the swarm
     // pod's own peel-back sweep the way the tube points before it turns for its target (round 9: 'sweep'). Its volley
     // spreads half again as wide as the pod's (round 9, owner: the missiles grouped too closely).
-    launchFrom: { at: (eye, f, side, _shot, out, dir) => brawlerLaunch(eye, f, side, performance.now(), out, dir), lead: 'sweep', scatter: 1.6, fired: (side) => noteSeatLaunch(side, lastTube(side)) },
+    // Its launchers flip up while LAUNCH is held (brawler/splay.ts); its missiles are drawn through the cockpit at its
+    // own size over their first ship units (brawler/launch.ts brawlerSeat, scene/SwarmFx.tsx).
+    launchFrom: {
+      at: (eye, f, side, _shot, out, dir) => brawlerLaunch(eye, f, side, performance.now(), out, dir), lead: 'sweep', scatter: 1.6, fired: (side) => noteSeatLaunch(side, lastTube(side)),
+      near: { scale: BRAWLER_SCALE, order: () => brawlerSeat.order, hand: (h) => { brawlerSeat.hand = h } },
+      held: holdSplay,
+      reset: resetSplay,
+    },
   },
 }
 
@@ -132,9 +140,10 @@ for (const kind of SHIP_KINDS) {
   if (parts) wire(kind, parts, kind.id === SKIFF.id ? shipSound : makeShipSound(parts.voice))
 }
 
-// A model in a chunk of its own is fetched once the page has settled: its blueprint's pictures and its toy need it,
-// whoever has never sat in it (gameBlueprint.ts drawShip waits for it too).
-if (typeof window !== 'undefined') setTimeout(() => { for (const p of Object.values(SHIP_PARTS)) p.model?.load().catch(() => undefined) }, 8000)
+// A model in a chunk of its own is fetched only when wanted (review of 2026-12-29, minor 11), never for everyone: for a
+// player who owns one of the kind, once the page has settled (scene/ShipCockpitLayer.tsx); on the bar in WALK, sat in
+// or parked (ready.ts prepareShip); for its blueprint card's pictures (gameBlueprint.ts drawShip) and its prize toy
+// (lib/blueprint/toyModel.ts toyGeometryLater), each of which waits for it.
 
 /** The Skiff's flight as its cockpit and its voice read it. */
 export const skiffLookState: ShipFlightState = shipLookState(SKIFF.id)!

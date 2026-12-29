@@ -11,8 +11,9 @@
  *                 and with none left the charge and burst still run. Once the last lands, the report opens
  *                 (terrain/UltraReport.tsx; owner, 2026-12-29). A tap, let go before ULTRA_TAP_MS, charges nothing:
  *                 its button's tap opens the report, its key's tap the card of the chunk you are in (store/seatKeys.ts).
- *   WORK PAD      (store/workPadStore.ts) set down anywhere there is room, the ship left standing on it and you on
- *                 foot beside it; with it out, stowed again.
+ *   WORK PAD      (store/workPadStore.ts) held its 2 s warm-up, set down anywhere there is room, the ship left
+ *                 standing on it and you on foot beside it; let go sooner, nothing. With it out, stowed at once.
+ *   REPORT        a tap: the ULTRASURVEY report for the chunks round you (owner, 2026-12-29, round 11), as its key does.
  * BACK, Esc or a tap anywhere else folds it, never while a hold is held. Each hold's key (the kind's seatKeys: the
  * Brawler's Q GATHER, G ULTRASURVEY, E the WORK PAD) opens the menu while it is down, its hold lit, and folds it when
  * let go (store/seatKeys.ts).
@@ -30,7 +31,7 @@ import { foldSplit, onSeatMenuEscape, openSplit, shutSplit, tapFolds, type Split
 import { cosHalfOf, gatherBeam } from '../lib/ships/gatherBeam'
 import { escapeState, escapeThrough, ultraOffsets, ultraTargets } from '../lib/ships/ultrasurvey'
 import { gatherCatch, gatherHum, ultraCharge, ultraDone } from '../lib/ships/sound/utilitySounds'
-import { resetWorkPadForTest, useWorkPad, toggleWorkPad, stowWorkPad, seatPadOut } from './workPadStore'
+import { resetWorkPadForTest, useWorkPad, toggleWorkPad, stowWorkPad, seatPadOut, holdWorkPad, releaseWorkPad, usePadHold } from './workPadStore'
 import { roundsFor } from '../lib/ships/gatling'
 import { terrainCursor } from '../lib/terrain/terrainCursor'
 import { kAt } from '../lib/terrain/generate'
@@ -42,7 +43,7 @@ import { openSurveyCard, openUltraReport } from '../terrain/surveyCardState'
 import { useShip } from './useShip'
 import { eventsAhead } from './walkAhead'
 
-export { useWorkPad, toggleWorkPad, stowWorkPad, seatPadOut }
+export { useWorkPad, toggleWorkPad, stowWorkPad, seatPadOut, holdWorkPad, releaseWorkPad, usePadHold }
 
 /** Whether UTILITY is open, or folding (lib/ships/splitMenu.ts SplitState). */
 export const useUtilityMenu = create<SplitState>(() => ({ open: false, folding: false }))
@@ -88,7 +89,7 @@ onSeatMenuEscape(() => {
 /** A tap anywhere while UTILITY is split: unless on GATHER or ULTRASURVEY, they fold back, never while one is held. */
 export function foldUtilityOnTap(target: EventTarget | null): void {
   if (!useUtilityMenu.getState().open) return
-  if (tapFolds(target, useGather.getState().held || useUltra.getState().since !== null)) closeUtilityMenu()
+  if (tapFolds(target, useGather.getState().held || useUltra.getState().since !== null || usePadHold.getState().since !== null)) closeUtilityMenu()
 }
 
 // ---- GATHER ----
@@ -295,7 +296,7 @@ export function seatTick(): void {
 // where it was set down (store/workPadStore.ts).
 useShip.subscribe((st, prev) => {
   if (st.seated === prev.seated) return
-  shutSplit(useUtilityMenu); releaseGather(); releaseUltra()
+  shutSplit(useUtilityMenu); releaseGather(); releaseUltra(); releaseWorkPad()
   if (seatTimer !== null) { clearInterval(seatTimer); seatTimer = null }
   escapeState.on = false
   if (st.seated?.ultrasurvey) seatTimer = setInterval(() => seatTick(), 250)

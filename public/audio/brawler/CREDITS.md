@@ -8,7 +8,7 @@
 | gun-tail.mp3 | the thunder after you let go: the cannon's ring-out, the burst rolling back darker four times, the GAU-8's growl heard from the ground, thunder under it (4.6 s) | Freesound 163119, DVIDS 151088, Mixkit 1296, 1690 and synthesis |
 | gun-hit-1.mp3, gun-hit-2.mp3, gun-hit-3.mp3 | a heavy round on a block: a low punch, a crack, struck metal, falling stone; 2 and 3 with a ricochet (0.62 s each) | Mixkit 2980, 403 (1); 2177, 404 (2); 2183, 400 (3); and synthesis |
 
-**These seven files, and the sixteen below (block breaks, tractor beam, ULTRASURVEY, work pad, Ammo Can), are not covered by this repository's licence.** They
+**These seven files, and the eighteen below (block breaks, tractor beam, ULTRASURVEY, work pad, Ammo Can, the gun run dry), are not covered by this repository's licence.** They
 contain recordings under the
 [Mixkit Sound Effects Free License](https://mixkit.co/license/#sfxFree), not
 CC BY-SA 4.0 (`LICENSE`), and are excluded from it (`NOTICE.md`, Third-party
@@ -16,6 +16,15 @@ material). They may be used as part of ONOSENDAI, but they may not be
 redistributed on their own as sound files, from this repository or from a copy
 of it. The public domain and CC0 recordings in them, and the synthesised
 layers, carry no such limit.
+
+## The Freesound recordings are used from their originals (2026-12-29)
+
+Every Freesound recording named in this file (the gatling's, the block breaks', the Ammo Can's and the dry spin's) was
+downloaded as its original file through the Freesound API (`/apiv2/sounds/<id>/download/`) on 2026-12-29, its licence
+read through the API first: each is Creative Commons 0 1.0 (http://creativecommons.org/publicdomain/zero/1.0/). The
+gatling's fire loop and tail, the block breaks, the Ammo Can and the dry spin and clack were rendered again from those
+originals (the same render, the same level) and encoded as before; the files that hold no Freesound recording are as
+they were. The Mixkit recordings are Mixkit's own downloads, as said below.
 
 ## Public domain and CC0 recordings
 
@@ -62,7 +71,7 @@ into the files above.
 
 `node scripts/brawler-gun-sfx-render.mjs <folder of the recordings> <out folder>`
 (the folder holds fs-205582.ogg, fs-163119.ogg, dvids-151088-186s-194s.flac and
-mixkit/<n>.mp3) renders 48 kHz WAVs, seeded, so a run makes the same files.
+mixkit/<n>.mp3; since 2026-12-29 the two fs- files hold the Freesound originals' audio under those names) renders 48 kHz WAVs, seeded, so a run makes the same files.
 Variant A of each is encoded with ffmpeg at 44.1 kHz mono as MP3 (LAME VBR), as
 the other recordings here are: quality 6, and quality 2 for the fire loop so
 its seam stays clean (encoded as two copies of the loop, so the encoder's
@@ -158,3 +167,33 @@ above.
 
 How they are made: the sound designer's render script and notes, kept with the owner's project files (not in this
 repository), from the recordings above.
+
+# The gatling run dry (2026-12-29, round 11)
+
+| File | What |
+| --- | --- |
+| gun-dry-spin-a.mp3 | FIRE held with no rounds: the same gun spinning dry, its drive and whine in the open, a drill press running free on the whine, wrench teeth ticking per round, a light knock of the empty feed once a turn; a 3 s seamless loop three times over (9.0 s; the app loops the middle copy). Set A, the owner's pick |
+| gun-dry-clack.mp3 | the last round gone: the bolt closing on nothing (0.24 s) |
+
+Real recordings first, with the approved gun's own synthesised drive and whine under them (what makes it the same gun)
+and two small synthesised layers in the clack (a thump, a hollow ring). Rendered as 48 kHz WAVs by the sound
+designer's render script (kept with the owner's project files, not in this repository) and encoded as the gatling's
+are: 44.1 kHz mono MP3, LAME VBR quality 2 for the loop, quality 6 for the clack.
+
+## Freesound recordings, CC0 1.0
+
+Each page's licence read as CC0 1.0 (creativecommons.org/publicdomain/zero/1.0), downloaded 2026-12-29.
+
+| Source | Title | Author | Used for |
+| --- | --- | --- | --- |
+| [Freesound 386179](https://freesound.org/people/ldezem/sounds/386179/) | Drill press - Free run | ldezem | the dry spin's real whine |
+| [Freesound 591529](https://freesound.org/people/Rudmer_Rotteveel/sounds/591529/) | Ratchet Wrench Fast Multiple | Rudmer_Rotteveel | the teeth ticking once per round |
+| [Freesound 411981](https://freesound.org/people/Stefan021/sounds/411981/) | Film Projector - Reel Runs Out | Stefan021 | the mechanical ticking bed (the steady run) |
+| [Freesound 842989](https://freesound.org/people/Sadiquecat/sounds/842989/) | Airsoft MP5 Empty fire - NT5 Split mono | Sadiquecat | the empty feed's knock once a turn; one knock in the clack |
+| [Freesound 460852](https://freesound.org/people/MPierluissi/sounds/460852/) | GUNRif_M1 GARAND DRY FIRE_MP.wav | MPierluissi | the dry clack |
+
+## Mixkit recordings (Mixkit Sound Effects Free License)
+
+The same recordings as the gatling's above, only cut, pitched, filtered and mixed in: 1674 (Revolver chamber spin),
+2642 (Noise of spinning rattle) and 1665 (Shotgun hard pump), the barrel clack grains; 2642, the rattle bed; 2646
+(Spinning electric machine), the gun's motor; 1659 (Shotgun pump), the body of the dry clack.

@@ -19,7 +19,7 @@ import { weaponsRest } from './followView'
 import { useShip } from './useShip'
 import { holdLaunch } from './useSwarm'
 import { closeWeaponMenu, holdFire, openWeaponMenu, releaseFire, seatHas, useWeaponMenu } from './useSeatWeapon'
-import { closeUtilityMenu, holdGather, holdUltra, openCardHere, openUtilityMenu, releaseGather, releaseUltra, toggleWorkPad, useUtilityMenu } from './useSeatUtility'
+import { closeUtilityMenu, holdGather, holdUltra, holdWorkPad, openCardHere, openReportHere, openUtilityMenu, releaseGather, releaseUltra, releaseWorkPad, useUtilityMenu } from './useSeatUtility'
 
 /** The holds lit by their keys now, in the order pressed. */
 export const useSeatKeys = create<{ lit: readonly SeatHold[] }>(() => ({ lit: [] }))
@@ -32,8 +32,11 @@ const ACTS: Record<SeatHold, { press: () => void; release: (at?: number) => void
   // Held, ULTRASURVEY charges; a tap (let go within ULTRA_TAP_MS) is the card of the chunk you are in, if it is surveyed
   // (owner, 2026-12-29: "Tapping G once while inside a surveyed chunk should bring up that chunks field survey card").
   ultrasurvey: { press: () => holdUltra(), release: () => { if (releaseUltra()) openCardHere() } },
-  // A tap, not a hold: set down or stowed as the key goes down.
-  workpad: { press: () => toggleWorkPad(), release: () => undefined },
+  // Held its warm-up, the pad is set down; let go sooner, nothing (owner, 2026-12-29, round 11). With it out, stowed as
+  // the key goes down.
+  workpad: { press: () => { holdWorkPad() }, release: () => { releaseWorkPad() } },
+  // The ULTRASURVEY report, as its button's tap (a kind may give it a key here; the Brawler's H is ultrasurvey reportKey).
+  report: { press: () => { openReportHere() }, release: () => undefined },
 }
 
 /** The menu a hold is in, for the kind `k`, or null. */

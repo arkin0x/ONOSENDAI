@@ -59,7 +59,7 @@ import { EMPTY_TREE } from '../../lib/shardFolders'
 import { COMPILER_ID, QUARRY_ID, emptyInventory, type Inventory } from '../../lib/terrain/terrainDb'
 import { heldAt } from '../../lib/terrain/hotbarSlots'
 import { blockName } from '../../lib/terrain/blocks'
-import { BAG_TABS, InventorySheet, MINING_BLOCKS, MINING_MATERIALS, MINING_TOOLS, heldKinds } from '../TerrainView'
+import { BAG_TABS, InventorySheet, MINING_BLOCKS, MINING_MATERIALS, MINING_TOOLS, MINING_VEHICLES, heldKinds } from '../TerrainView'
 import { bagClosed, useBagOpen } from '../bagOpen'
 import { HeldFace, ToSlotButton, sendByKey, slotDropProps, SLOT_DRAG_TYPE } from '../SlotStrip'
 import { pulseSlot, useSlotPulse } from '../slotPulseState'
@@ -202,13 +202,13 @@ describe('MINING', () => {
   const COIL = 68
   const VOIDPEARL = 193
 
-  it('MATERIALS under BLOCKS: the materials held, in it alone, in the same tiles; the sync line last', async () => {
+  it('MATERIALS over BLOCKS (owner, 2026-12-29): the materials held, in it alone, in the same tiles; the sync line last', async () => {
     useTerrain.setState({ inventory: { ...bar([5]), counts: { 5: 3, [GIBSONITE]: 7, 64: 40, [COIL]: 3, 70: 0, [VOIDPEARL]: 12 } } })
     const m = await mount(createElement(InventorySheet))
     try {
       expect(drawn(m)).toEqual([
-        `# ${MINING_BLOCKS}`, `${blockName(5)}3`, `${blockName(GIBSONITE)}7`, `${blockName(VOIDPEARL)}12`,
-        `# ${MINING_MATERIALS}`, 'Hullplate40', 'Coil3', 'sync',
+        `# ${MINING_MATERIALS}`, 'Hullplate40', 'Coil3',
+        `# ${MINING_BLOCKS}`, `${blockName(5)}3`, `${blockName(GIBSONITE)}7`, `${blockName(VOIDPEARL)}12`, 'sync',
       ])
       const tiles = m.all().filter((h) => h.type === 'button' && has(h, 'terrain-kind'))
       const handlers = (h: Host): string[] => Object.keys(h.props).filter((k) => k.startsWith('on')).sort()
@@ -221,6 +221,23 @@ describe('MINING', () => {
     } finally { await m.unmount() }
   })
 
+  it('TOOLS, then VEHICLES, then MATERIALS, then BLOCKS (owner, 2026-12-29): every ship owned is a vehicle, from the ship registry; the Ammo Can stays a tool', async () => {
+    const { VEHICLE_KINDS, SAILFIN, BRAWLER, SKIFF, isVehicleItem } = await import('../../lib/ships/shipDef')
+    expect(VEHICLE_KINDS.map((k) => k.id)).toEqual(['sailfin', 'skiff', 'brawler'])
+    expect(isVehicleItem(BRAWLER.itemId) && isVehicleItem(SKIFF.itemId)).toBe(true)
+    expect(isVehicleItem(COMPILER_ID)).toBe(false)
+    useTerrain.setState({ inventory: { ...bar([COMPILER_ID, 5], { compiler: 'made', ammoCans: 2, ships: { [SAILFIN.id]: 'made', [BRAWLER.id]: 'made' } }), counts: { 5: 3, [COIL]: 3 } } })
+    const m = await mount(createElement(InventorySheet))
+    try {
+      expect(drawn(m)).toEqual([
+        `# ${MINING_TOOLS}`, 'Compiler', 'Ammo Can2',
+        `# ${MINING_VEHICLES}`, 'Sailfin', 'Brawler',
+        `# ${MINING_MATERIALS}`, 'Coil3',
+        `# ${MINING_BLOCKS}`, `${blockName(5)}3`, 'sync',
+      ])
+    } finally { await m.unmount() }
+  })
+
   it('no material held, no MATERIALS; only materials held, BLOCKS says it is empty', async () => {
     useTerrain.setState({ inventory: { ...bar([5]), counts: { 5: 3, [COIL]: 0 } } })
     const m = await mount(createElement(InventorySheet))
@@ -228,7 +245,7 @@ describe('MINING', () => {
       expect(drawn(m)).toEqual([`# ${MINING_BLOCKS}`, `${blockName(5)}3`, 'sync'])
       useTerrain.setState({ inventory: { ...bar([]), counts: { [COIL]: 3 } } })
       await settled()
-      expect(drawn(m)).toEqual([`# ${MINING_BLOCKS}`, `# ${MINING_MATERIALS}`, 'Coil3', 'sync'])
+      expect(drawn(m)).toEqual([`# ${MINING_MATERIALS}`, 'Coil3', `# ${MINING_BLOCKS}`, 'sync'])
       expect(m.says('Nothing yet: mine a block to carry it.')).toBe(true)
     } finally { await m.unmount() }
   })
@@ -292,7 +309,7 @@ describe('ITEMS and BLUEPRINTS: sub-tabs right under the tabs, all one pattern',
       expect(stripTabs(m, 'Kinds of loot').map(textOf)).toEqual(['ALL 2', 'MESSAGES 2'])
       expect(chipRow(m, 'Kinds of loot')).toBe(true)
       await m.press(/^BLUEPRINTS$/)
-      expect(stripTabs(m, 'Blueprints to show').map(textOf)).toEqual(['TOOLS 0', 'MATERIALS 0', 'SHARDS 0', 'OBTAINED 0', 'MY DESIGNS 0', 'BUILT 0'])
+      expect(stripTabs(m, 'Blueprints to show').map(textOf)).toEqual(['TOOLS 0', 'VEHICLES 0', 'MATERIALS 0', 'SHARDS 0', 'OBTAINED 0', 'MY DESIGNS 0', 'BUILT 0'])
       expect(chipRow(m, 'Blueprints to show')).toBe(true)
       await m.press(/^SHARDS$/)
       expect(chipRow(m, 'Whose shards')).toBe(true)

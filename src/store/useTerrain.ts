@@ -301,7 +301,8 @@ export interface TerrainState {
   /** The mode TERRAIN was entered from: the way back, which the mode button names (store/padMode.ts). */
   from: PadMode
   /** SURVEY a chunk, by key. */
-  survey: (key: string) => Promise<void>
+  /** `anyReach`: ULTRASURVEY's 27 chunks, past the reach rule (owner, 2026-12-29: see claimChunk). */
+  survey: (key: string, opts?: { anyReach?: boolean }) => Promise<void>
   /**
    * DEVELOP a chunk, by key (DECK-0009 §3.10a): claim it on open ground, a
    * flat plot with no generated rock, ore or rare blocks, to build on with
@@ -857,7 +858,7 @@ function claimRefused(key: string, choice: 'survey' | 'develop'): string | null 
  * where it is offered (developOffered), asked again once your published
  * layer here is read.
  */
-async function claimChunk(key: string, choice: 'survey' | 'develop', taken?: () => void): Promise<void> {
+async function claimChunk(key: string, choice: 'survey' | 'develop', taken?: () => void, anyReach = false): Promise<void> {
   const st = useTerrain.getState()
   const s = terrainSession
   if (!s || st.surveying.includes(key)) return
@@ -871,7 +872,9 @@ async function claimChunk(key: string, choice: 'survey' | 'develop', taken?: () 
   if (!slot) return
   if (!slot.inSpace) { st.say('That chunk is past the edge of cyberspace.'); return }
   if (slot.own || s.building.has(key)) return
-  if (!slotInReach(s, key)) { st.say(OUT_OF_REACH); return }
+  // ULTRASURVEY skips the reach rule (owner, 2026-12-29: "we honestly can't enforce that; it's just a recommendation, and I
+  // think it's ok to break that in this case"): the Brawler surveys all 27 chunks round it, not only the 8 in reach.
+  if (!anyReach && !slotInReach(s, key)) { st.say(OUT_OF_REACH); return }
   // A plane this release cannot write is never claimed (§3.10): asked now, and again once what your published layer holds here is read.
   if (lockedHere(s, slot)) { st.say(NEWER_NEEDED); return }
   const develop = choice === 'develop'
@@ -978,7 +981,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     void syncTerrain()
   },
 
-  survey: (key) => claimChunk(key, 'survey'),
+  survey: (key, opts) => claimChunk(key, 'survey', undefined, opts?.anyReach === true),
 
   develop: (key, taken) => claimChunk(key, 'develop', taken),
 
@@ -3156,14 +3159,14 @@ function publishWalls(): void {
 }
 
 /** Whether SURVEY would fill a chunk: one nobody has surveyed for you, in reach (surveyTarget's rule). */
-function surveyOpen(s: TerrainSession, sl: ChunkSlot): boolean {
-  return sl.inSpace && !sl.own && !s.unknown.has(sl.key) && slotInReach(s, sl.key) && (!surveyedForYou(sl.key) || homeWaiting(s, sl))
+function surveyOpen(s: TerrainSession, sl: ChunkSlot, anyReach = false): boolean {
+  return sl.inSpace && !sl.own && !s.unknown.has(sl.key) && (anyReach || slotInReach(s, sl.key)) && (!surveyedForYou(sl.key) || homeWaiting(s, sl))
 }
 
-/** Whether SURVEY would fill the chunk `key` (ULTRASURVEY's skip: store/useSeatUtility.ts). Changes nothing. */
-export function surveyOpenKey(key: string, s: TerrainSession | null = terrainSession): boolean {
+/** Whether SURVEY would fill the chunk `key` (ULTRASURVEY's skip: store/useSeatUtility.ts), `anyReach` past the reach rule. Changes nothing. */
+export function surveyOpenKey(key: string, s: TerrainSession | null = terrainSession, anyReach = false): boolean {
   const sl = s?.world.slotByKey(key)
-  return !!s && !!sl && surveyOpen(s, sl)
+  return !!s && !!sl && surveyOpen(s, sl, anyReach)
 }
 
 /**

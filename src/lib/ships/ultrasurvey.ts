@@ -5,7 +5,10 @@
  * - The chunks: the side x side x side block of chunks with the ship's in the middle, nearest first (its own, then
  *   the six faces, the twelve edges, the eight corners), so the queue fills round you from the inside out.
  * - Each is surveyed through SURVEY's own path (store/useTerrain.ts survey), at the ground revision any survey takes.
- *   One a surveyed already, or that SURVEY would not offer, is skipped (useTerrain.ts surveyOpenAt).
+ *   One surveyed already, or that SURVEY would not offer, is skipped (useTerrain.ts surveyOpenKey), with one exception:
+ *   the reach rule (DECK-0009 §6.2) does not apply, so all 27 are surveyed, not only the 8 within 16 gibsons of their walls
+ *   (owner, 2026-12-29: "we honestly can't enforce that; it's just a recommendation, and I think it's ok to break that in
+ *   this case").
  * - They QUEUE: one at a time, a short gap between, and none while the walk is too far ahead of the chain.
  *
  * THE WAY OUT (coordinator's call, 2026-12-29, the simplest safe option of the two offered): a ship sealed in (all six

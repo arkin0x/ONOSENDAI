@@ -140,7 +140,7 @@ export function ultraChunks(s: TerrainSession | null = terrainSession): string[]
   const k = useShip.getState().seated
   if (!s || !k?.ultrasurvey) return []
   const at = offsetOf(s, headNow())
-  return ultraTargets(at, (x, y, z) => s.world.slotAtCs(x, y, z)?.key ?? null, (key) => surveyOpenKey(key, s), k.ultrasurvey.side)
+  return ultraTargets(at, (x, y, z) => s.world.slotAtCs(x, y, z)?.key ?? null, (key) => surveyOpenKey(key, s, true), k.ultrasurvey.side)
 }
 
 /** Where a chunk offset (each -r to r) sits in useUltra cells: x, then y, then z. */
@@ -200,7 +200,7 @@ export async function runQueue(): Promise<void> {
       if (eventsAhead() >= FLUID_PAUSE_AT) { await wait(ULTRA_WAIT_MS); continue }
       const key = queue.shift()!
       useUltra.setState({ left: queue.length + 1 })
-      if (surveyOpenKey(key, s)) await useTerrain.getState().survey(key)
+      if (surveyOpenKey(key, s, true)) await useTerrain.getState().survey(key, { anyReach: true })
       // Its cube in the HUD's cluster lights as it lands (or goes dark if it could not be surveyed).
       markCell(key, s.surveyedKeys.has(key) ? ULTRA_CELL.done : ULTRA_CELL.none)
       useUltra.setState({ left: queue.length })

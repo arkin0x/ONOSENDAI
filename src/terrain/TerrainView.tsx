@@ -1590,7 +1590,7 @@ export function SeatWeaponTools({ holds, utility = [] }: { holds: readonly Weapo
   const padShown = !padUp && !open && !uOpen && utility.length > 0
   // WEAPON over UTILITY, each splitting where it stands into the two slots they share (owner, 2026-12-28): WEAPON's FIRE
   // in its place and LAUNCH sliding down over UTILITY; UTILITY's GATHER in its place and ULTRASURVEY sliding up over
-  // WEAPON. One open hides the other; a tap elsewhere folds either back. The WORK PAD beside UTILITY while landed.
+  // WEAPON. One open hides the other; a tap elsewhere folds either back. The WORK PAD beside UTILITY until it is set down.
   return (
     <div className={`terrain-tools terrain-tools--weapon${open ? ' is-split' : ''}${uOpen ? ' is-usplit' : ''}`} role="group" aria-label="Weapon">
       <span className="terrain-tools__slot terrain-tools__slot--smash">

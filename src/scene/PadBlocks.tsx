@@ -22,6 +22,9 @@ import type { ViewAxes } from '../lib/space'
 
 const BOX = new BoxGeometry(1, 1, 1)
 
+/** How many of the pad's blocks are drawn now: for the pictures' checks (scripts/brawler-workpad-shots.mjs). */
+export const padBlocksDrawn = { n: 0 }
+
 export function PadBlocks({ axes }: { axes: ViewAxes }): JSX.Element {
   const placed = useWorkPad((s) => s.placed)
   const pad = useWorkPad((s) => s.pad)
@@ -31,7 +34,7 @@ export function PadBlocks({ axes }: { axes: ViewAxes }): JSX.Element {
     const s = terrainSession
     const looks = new Map<number, { maps: DataTexture[]; materials: ShaderMaterial[] }>()
     const own: Array<{ dispose: () => void }> = []
-    if (!pad || !layout || !s) return { g, dispose: () => {} }
+    if (!pad || !layout || !s) { padBlocksDrawn.n = 0; return { g, dispose: () => {} } }
     const read = withPadBlocks(s)
     const world = { origin: s.world.origin, blockCs: read }
     let wear: ReturnType<typeof craftMaterials> | null = null
@@ -66,6 +69,7 @@ export function PadBlocks({ axes }: { axes: ViewAxes }): JSX.Element {
       wear?.dispose()
       for (const l of looks.values()) { for (const t of l.maps) t.dispose(); for (const m of new Set(l.materials)) m.dispose() }
     }
+    padBlocksDrawn.n = g.children.length
     return { g, dispose }
   }, [pad, layout])
   useEffect(() => () => made.dispose(), [made])

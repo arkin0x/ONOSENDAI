@@ -59,7 +59,7 @@ export function ParkedShip({ axes }: { axes: ViewAxes }): JSX.Element | null {
     // The feet on the glass in the middle of its gibson, the eye over them.
     at.set(cell[0] + 0.5, cell[1] + 0.5, cell[2] + 0.5)
     at.setComponent(a, cell[a] + (up > 0 ? 0 : 1) + up * (PAD_RAISE + parkedEye.eye))
-    // Level, nose along its heading (the hull's nose is its -z, its top +y), right-handed.
+    // Level, nose along its heading (the hull's nose is its -z, its engine at +z, its top +y), right-handed.
     ey.set(0, 0, 0).setComponent(a, up)
     ez.set(-p.fwd[0], -p.fwd[1], -p.fwd[2])
     ex.crossVectors(ey, ez)

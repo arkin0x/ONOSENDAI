@@ -94,6 +94,11 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || process.e
     const d = (await import('/src/store/useWalk.ts')).walkDown(), a = { x: 0, y: 1, z: 2 }[d.axis]
     const b = [0, 1, 2].filter((i) => i !== a)
     const cell = (u, v, h) => { const c = [at[0], at[1], at[2]]; c[b[0]] += u; c[b[1]] += v; c[a] -= d.dir * h; return c }
+    // The chunks round you surveyed first, so their blocks are there to change.
+    const keys = new Set()
+    for (const u of [-12, 0, 12, 40]) for (const v of [-12, 0, 12]) for (const h of [-1, 0, 8]) { const c = cell(u, v, h); const sl = s.world.slotAtCs(c[0], c[1], c[2]); if (sl && !sl.own) keys.add(sl.key) }
+    for (const k of keys) { try { await t.useTerrain.getState().survey(k, { anyReach: true }) } catch {} }
+    await new Promise((r) => setTimeout(r, 4000))
     let n = 0
     for (let u = -12; u <= 40; u++) for (let v = -12; v <= 12; v++) {
       for (let h = 0; h <= 8; h++) { const c = cell(u, v, h); if (s.world.setCs(c[0], c[1], c[2], 0)) n++ }
@@ -139,7 +144,9 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || process.e
     w.refreshPad()
     return wp.layoutCount(l)
   })
-  console.log(`[${name}] built ${built}`)
+  await page.waitForTimeout(1200)
+  const drawn = await page.evaluate(async () => (await import('/src/scene/PadBlocks.tsx')).padBlocksDrawn.n)
+  check(name, 'the pad\'s blocks are drawn', drawn === built, `${drawn} of ${built}`)
   await page.evaluate(async () => { (await import('/src/lib/walkLook.ts')).walkLookBy(0, 40) })
   await page.waitForTimeout(2000)
   await shot('no-tearing')
@@ -148,16 +155,16 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || process.e
   await page.evaluate(async () => {
     const t = await import('/src/store/useTerrain.ts'), w = await import('/src/store/workPadStore.ts'), wp = await import('/src/lib/ships/workPad.ts'), wk = await import('/src/store/useWalk.ts'), lk = await import('/src/lib/walkLook.ts')
     const s = t.terrainSession, p = w.useWorkPad.getState().pad
-    const c = wp.padCell(p, 2, 0, 13)
+    const c = wp.padCell(p, 7, 0, 13)
     const o = s.world.origin
     wk.placeWalker({ x: o.x + BigInt(c[0]), y: o.y + BigInt(c[1]), z: o.z + BigInt(c[2]) })
     const d = wp.padAxes(p.down), f = { x: 0, y: 0, z: 0 }
-    f[['x', 'y', 'z'][d.b]] = 1
-    f[['x', 'y', 'z'][d.c]] = 0.8
+    f[['x', 'y', 'z'][d.b]] = 0.35
+    f[['x', 'y', 'z'][d.c]] = 1
     lk.faceWalkToward(f)
   })
   await page.waitForTimeout(2500)
-  await page.evaluate(async () => { (await import('/src/lib/walkLook.ts')).walkLookBy(0, 60) })
+  await page.evaluate(async () => { (await import('/src/lib/walkLook.ts')).walkLookBy(0, 90) })
   await page.waitForTimeout(1500)
   await shot('guards-close')
   // The whole pad from above, behind you.

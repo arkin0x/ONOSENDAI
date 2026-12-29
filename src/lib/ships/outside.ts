@@ -30,6 +30,11 @@ export interface ShipOutsideLook {
   /** Wing tip to wing tip at scale 1, and how far behind the eye the tips are: what the camera frames on a narrow screen (shipViewShare). */
   span?: number
   tips?: number
+  /**
+   * The rear view in front of it (rearView.ts), as a share of the distance it stands behind: 1, the same, when left
+   * out. The one thing of the rear view a ship may have its own of.
+   */
+  rearShare?: number
 }
 
 const LOOKS: Record<string, ShipOutsideLook> = {
@@ -71,6 +76,12 @@ export function shipOutside(id: string): ShipOutsideLook | null {
 export function shipReach(id: string): number {
   const l = LOOKS[id]
   return l ? l.reach * l.scale : 0
+}
+
+/** The share of the distance behind the ship `id` the camera stands at with the rear view swung `swing` (0 to 1) of the way round. */
+export function rearShare(id: string, swing: number): number {
+  const k = LOOKS[id]?.rearShare ?? 1
+  return 1 + (k - 1) * Math.min(1, Math.max(0, swing))
 }
 
 /** How much of the screen's width the ship fills from behind on a phone held upright, at rest. */

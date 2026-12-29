@@ -78,7 +78,7 @@ import { MATERIALS_RELEASED, materialsSwitched } from '../lib/materials/released
 import { withMaterialKit } from '../lib/materials/materialGrant'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, chargesOf, chargesPlusOnBar, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withBuiltVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, roundsHeld, spentRounds, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isHammer, isQuarry, withHammer, HAMMER_ID, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withChargesPlus, withCompiler, withoutCompiler, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall, writeBag, putInventory,
+  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, chargesOf, chargesPlusOnBar, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withBuiltShip, withShip, withBuiltVoidsiren, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, roundsHeld, spentRounds, ammoCansHeld, openedCan, withAmmoCans, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isHammer, isQuarry, withHammer, HAMMER_ID, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withChargesPlus, withCompiler, withoutCompiler, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall, writeBag, putInventory,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { foldStored, onChunkNote, readChunk, writeEdits, type CellEdit, type ChunkEdits, type EditsKept, type FoldAsk, type Owed, type PutRows, type StepRow } from '../lib/terrain/chunkStore'
@@ -87,6 +87,7 @@ import { compilerGranted, previewHost } from '../lib/blueprint/devGrant'
 import { shipGranted } from '../lib/ships/shipGrant'
 import { shipReleased } from '../lib/ships/released'
 import { SHIP_KINDS, shipByItem, type ShipKind } from '../lib/ships/shipDef'
+import { AMMO_CAN_ROUNDS } from '../lib/ships/ammoCan'
 import { TEST_MISSILES, markSwarmHeld, whenSwarmScanned, noteForcedLocal, noteGrantBar, swarmAskedThisVisit, swarmGranted, swarmLocalDone, takeForcedLocal, takeGrantBar } from '../lib/swarm/swarmGrant'
 import { flareBlockOfSlot, flareSlotOf, isFlareSlot } from '../lib/flare/flareItem'
 import { VOIDSIREN_ID, isVoidsiren, noteVoidsirenBar, withCovered, withVoidsiren, withoutCovered } from '../lib/voidsiren/item'
@@ -374,8 +375,13 @@ export interface TerrainState {
   gainMissiles: (n: number) => void
   /** One missile spent at a launch (store/useSwarm.ts): a preview's test missile first. False with none left. */
   spendMissile: () => boolean
-  /** `n` gatling rounds spent (terrainDb.ts spentRounds): how many were. */
+  /**
+   * `n` gatling rounds spent (terrainDb.ts spentRounds): how many were. Too few left for them and an Ammo Can held, a can
+   * opens first, by itself (lib/ships/ammoCan.ts): one can fewer and its rounds yours, in the same change.
+   */
   spendRounds: (n: number) => number
+  /** `n` more Ammo Cans (a compile of their recipe gives one): a count, in the bag. */
+  gainAmmoCans: (n: number) => void
   /**
    * A swarm pod strike (lib/swarm/swarmRules.ts planStrike): the cells given emptied as edits in your own layer in one
    * batch, as a Quarry Charge's blast is, with no reach check (missiles only, RULED 12-14) but only in the chunks you
@@ -1392,14 +1398,23 @@ export const useTerrain = create<TerrainState>((set, get) => ({
   },
 
   spendRounds: (n) => {
-    const inv = get().inventory
+    let inv = get().inventory
+    if (!(n > 0)) return 0
+    // The rounds run out with a can in the bag: it opens (one change, so the can and its rounds are synced together).
+    if (roundsHeld(inv) < n && ammoCansHeld(inv) > 0) inv = openedCan(inv, AMMO_CAN_ROUNDS)
     const had = roundsHeld(inv)
-    if (had <= 0 || !(n > 0)) return 0
+    if (had <= 0) return 0
     const next = spentRounds(inv, n)
     if (next === inv) return 0
     // Many a second while FIRE is held: the count at once, its row written at most every INVENTORY_WRITE_MS (as missiles).
     saveInventory(next, true)
     return had - roundsHeld(next)
+  },
+
+  gainAmmoCans: (n) => {
+    const inv = get().inventory
+    const next = withAmmoCans(inv, ammoCansHeld(inv) + Math.max(0, Math.floor(n)))
+    if (next !== inv) saveInventory(next)
   },
 
   testWall: (ahead = 24) => {

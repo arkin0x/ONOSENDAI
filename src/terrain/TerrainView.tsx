@@ -107,6 +107,8 @@ import { aurorasFree, useAuroras } from '../store/useAuroras'
 import { flareSlotOf } from '../lib/flare/flareItem'
 import { VOIDSIREN_ID, isVoidsiren, voidsirenLent } from '../lib/voidsiren/item'
 import voidsirenIcon from '../assets/voidsiren.png'
+import ammoCanIcon from '../assets/ammo-can.png'
+import { AMMO_CAN_NAME } from '../lib/ships/ammoCan'
 import { raiseVoidsiren, voidsirenPlaying } from '../store/useVoidsiren'
 import { VoidsirenHand } from './voidsiren/VoidsirenHand'
 import { flaresHeld, heldFlareBlocks } from '../lib/flare/flareGrant'
@@ -478,7 +480,9 @@ function BagResources(): JSX.Element {
   const auroraFree = aurorasFree(auroraHeld, useCyberspace.getState().identity.pubkey)
   const ships = SHIP_KINDS.filter((k) => ownsShip(inv, k.id))
   const sirens = voidsirensHeld(inv), siren = sirens > 0
-  const tools = compiler || hammer || charges || plus || pod || !!salvage || flareBlocks.length > 0 || auroraHeld > 0 || ships.length > 0 || siren
+  // Ammo Cans once any was made (lib/ships/ammoCan.ts): a count, at 0 too, with no slot of its own; a tap shows its card.
+  const cans = inv.ammoCans !== undefined
+  const tools = compiler || hammer || charges || plus || pod || !!salvage || flareBlocks.length > 0 || auroraHeld > 0 || ships.length > 0 || siren || cans
   return (
     <>
       {tools && (
@@ -518,6 +522,13 @@ function BagResources(): JSX.Element {
                 <Chamfer size={64}><img className="terrain-kind__pod-art" src={podArt(inv)} alt="" aria-hidden draggable={false} /></Chamfer>
                 <span className="terrain-kind__name">Swarm Pod</span>
                 <span className="terrain-kind__count">{missilesHeld(inv)}</span>
+              </button>
+            )}
+            {cans && (
+              <button className={`terrain-kind terrain-kind--quarry terrain-kind--ammo${inv.ammoCans === 0 ? ' is-out' : ''}`} onClick={() => openMiningCard({ name: AMMO_CAN_NAME, prize: { type: 'tool', tool: 'ammo-can', count: inv.ammoCans } })} {...holdCardProps(() => openMiningCard({ name: AMMO_CAN_NAME, prize: { type: 'tool', tool: 'ammo-can', count: inv.ammoCans } }))} aria-haspopup="dialog" aria-label={`${AMMO_CAN_NAME}s, ${inv.ammoCans}`}>
+                <Chamfer size={64}><img className="terrain-kind__charge" src={ammoCanIcon} alt="" aria-hidden draggable={false} /></Chamfer>
+                <span className="terrain-kind__name">{AMMO_CAN_NAME}</span>
+                <span className="terrain-kind__count">{inv.ammoCans}</span>
               </button>
             )}
             {ships.map((k) => (

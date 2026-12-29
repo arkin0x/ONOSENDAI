@@ -212,6 +212,11 @@ export interface Inventory {
   /** Rounds a preview build gave with its granted ships, spent before real ones: never synced, never read on production. */
   testRounds?: number
   /**
+   * Ammo Cans held (lib/ships/ammoCan.ts), once any was compiled: a count like the missiles, no slot of its own, one opened
+   * into rounds when the rounds run out (openedCan). Synced as `ammo_can`.
+   */
+  ammoCans?: number
+  /**
    * Auroras held (DECK-0010 §8.7, §8.8): one a compile, never spent by placing. A placed Aurora is out in a room's
    * sky and back in the bag when picked up, so its slot shows one fewer while it stands (store/useAuroras.ts
    * aurorasFree). Synced as `aurora`. On the bar as AURORA_ID: an older build reads that slot as 0.
@@ -551,6 +556,21 @@ export function withRounds(inv: Inventory, n: number): Inventory {
   return inv.rounds === m ? inv : { ...inv, rounds: m }
 }
 
+/** Ammo Cans held. */
+export const ammoCansHeld = (inv: Pick<Inventory, 'ammoCans'>): number => Math.max(0, inv.ammoCans ?? 0)
+
+/** The Ammo Cans, `n` of them (0 or more): only the count. */
+export function withAmmoCans(inv: Inventory, n: number): Inventory {
+  const m = Math.max(0, Math.floor(n))
+  return inv.ammoCans === m ? inv : { ...inv, ammoCans: m }
+}
+
+/** One Ammo Can opened: one fewer, and its `rounds` added to your own rounds, in the one change. Unchanged with none. */
+export function openedCan(inv: Inventory, rounds: number): Inventory {
+  if (ammoCansHeld(inv) <= 0 || !(rounds > 0)) return inv
+  return { ...inv, ammoCans: ammoCansHeld(inv) - 1, rounds: Math.max(0, inv.rounds ?? 0) + Math.floor(rounds) }
+}
+
 /** One missile spent: a test missile first, then a real one. Unchanged with none. */
 export function spentMissile(inv: Inventory): Inventory {
   if (previewHost() && (inv.testMissiles ?? 0) > 0) return { ...inv, testMissiles: (inv.testMissiles ?? 0) - 1 }
@@ -837,6 +857,7 @@ export function tidyInventory(v: unknown): Inventory {
   const testMissiles = previewHost() && Number.isInteger(v.testMissiles) && (v.testMissiles as number) >= 0 ? v.testMissiles as number : null
   const rounds = Number.isInteger(v.rounds) && (v.rounds as number) >= 0 ? v.rounds as number : null
   const testRounds = previewHost() && Number.isInteger(v.testRounds) && (v.testRounds as number) >= 0 ? v.testRounds as number : null
+  const ammoCans = Number.isInteger(v.ammoCans) && (v.ammoCans as number) >= 0 ? v.ammoCans as number : null
   // A preview's test cores: kept on a preview build, no more than the cores counted; anywhere else taken out of the count.
   const givenCores = Number.isInteger(v.testCores) && (v.testCores as number) > 0 ? Math.min(v.testCores as number, counts[CORE_BLOCK] ?? 0) : 0
   const testCores = previewHost() && givenCores > 0 ? givenCores : null
@@ -871,6 +892,7 @@ export function tidyInventory(v: unknown): Inventory {
   if (testMissiles !== null) out.testMissiles = testMissiles
   if (rounds !== null) out.rounds = rounds
   if (testRounds !== null) out.testRounds = testRounds
+  if (ammoCans !== null) out.ammoCans = ammoCans
   if (testCores !== null) out.testCores = testCores
   if (auroras !== null) out.auroras = auroras
   if (v.voidsiren === 'made') out.voidsiren = 'made'

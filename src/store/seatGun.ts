@@ -10,8 +10,9 @@
  * The loosened blocks are written together, a batch every STRIKE_COALESCE_MS as the missiles' are, and held back while
  * WALK is FLUID_PAUSE_AT events ahead of the chain (store/walkAhead.ts), so the chain is never outrun.
  *
- * Every round spends one of the ship's rounds (useTerrain.ts spendRounds: a preview's test rounds first). With none
- * left the barrels only turn.
+ * Every round spends one of the ship's rounds (useTerrain.ts spendRounds: a preview's test rounds first). As they run
+ * out an Ammo Can in the bag opens by itself into AMMO_CAN_ROUNDS more (lib/ships/ammoCan.ts), heard as canLoaded. With
+ * none left and no can, the barrels only turn.
  */
 
 import { GATLING_RANGE, GATLING_RATE, HitTally, coilDir, coilHalfAngle, roundsFor } from '../lib/ships/gatling'
@@ -29,6 +30,8 @@ import { strikeCells } from './useSwarm'
 import { seatHas, useSeatGun } from './useSeatWeapon'
 import { useShip } from './useShip'
 import { eventsAhead } from './walkAhead'
+import { ammoCansHeld } from '../lib/terrain/terrainDb'
+import { canLoaded } from '../lib/ships/sound/ammoCanSound'
 
 /** How often the gun is looked at while held or still turning, ms. */
 const TICK_MS = 33
@@ -118,7 +121,10 @@ export function gunTick(now: number = performance.now()): void {
     owed += dt * GATLING_RATE
     const n = Math.floor(owed)
     owed -= n
+    const cans = n > 0 ? ammoCansHeld(useTerrain.getState().inventory) : 0
     const got = n > 0 ? useTerrain.getState().spendRounds(n) : 0
+    // The rounds ran out and an Ammo Can opened in their place (useTerrain.ts spendRounds): its sound, a PLACEHOLDER.
+    if (n > 0 && ammoCansHeld(useTerrain.getState().inventory) < cans) canLoaded()
     broke = 0
     for (let i = 0; i < got; i++) fireOne(s, eye, look, now)
     // Several broken loose in one look sound as one, a little louder.

@@ -23,6 +23,8 @@ import { isShipPrize, shipOfPrize } from '../ships/shipDef'
 import { shipToyGeometry } from '../ships/shipToy'
 import { shipLook } from '../ships/flight'
 import { auroraModel } from '../aurora/auroraModel'
+import { isAmmoCanPrize } from './gameCard'
+import { ammoCanGeometry } from '../ships/ammoCanModel'
 
 /** A toy made in code: triangles in render axes (as ShardMesh draws a shard's), each corner coloured (sRGB 0..1). */
 export interface ToyGeometry {
@@ -36,7 +38,7 @@ const plusModel = (): Promise<ShardModel | null> => quarryModel('plus')
 export function toyModelFor(prize: { type: string; tool?: string }): (() => Promise<ShardModel | null>) | null {
   // The Missile Battery's own model, the rack of drums (batteryModel.ts): before the missiles, which it is one of.
   if (isBatteryPrize(prize)) return batteryModel
-  if (isMissilePrize(prize) || isShipPrize(prize) || isBlockPrize(prize) || isSalvagePrize(prize) || isVoidsirenPrize(prize)) return null
+  if (isMissilePrize(prize) || isShipPrize(prize) || isBlockPrize(prize) || isSalvagePrize(prize) || isVoidsirenPrize(prize) || isAmmoCanPrize(prize)) return null
   // The Aurora's Sky Projector, the machine that stands in the room (lib/aurora/auroraModel.ts).
   if (isAuroraPrize(prize)) return auroraModel
   if (isPodPrize(prize)) return podModel
@@ -56,6 +58,8 @@ export function toyGeometryFor(prize: { type: string; tool?: string; count?: num
   if (ship) return shipLook(ship.id).geometry ?? (() => shipToyGeometry(ship))
   if (isBatteryPrize(prize)) return null
   if (isBlockPrize(prize)) { const shape = materialShape(prize.block); return shape && (() => shape) }
+  // The Ammo Can, its belt of rounds out of its side (lib/ships/ammoCanModel.ts).
+  if (isAmmoCanPrize(prize)) return ammoCanGeometry
   return isMissilePrize(prize) ? missileGeometry : null
 }
 

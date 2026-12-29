@@ -83,7 +83,7 @@ import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate'
 import type { EventTemplate, NostrEvent } from './events'
 import { fromBase64, newRecordKey, openShard, sealShard, shardContent, toBase64 } from './hidesRecord'
 import { extrasOf, flatOf, isDeviceId, mergeExtra, newDeviceId, type Extra } from './miningRecord'
-import { HOTBAR_SLOTS, realCoresOf, testCoresOf, withAuroras, withCharges, withChargesPlus, withCompiler, withHammer, withMissiles, withPod, withRounds, withShip, withOwnVoidsiren, type Inventory } from './terrain/terrainDb'
+import { HOTBAR_SLOTS, realCoresOf, testCoresOf, withAuroras, withCharges, withChargesPlus, withCompiler, withHammer, withMissiles, withPod, withRounds, withAmmoCans, withShip, withOwnVoidsiren, type Inventory } from './terrain/terrainDb'
 import { SHIP_KINDS, shipToolName } from './ships/shipDef'
 import { isShipName, shipNamesOf } from './ships/count'
 import { CORE_BLOCK } from './gravityWell/wellRules'
@@ -114,6 +114,8 @@ export const VOIDSIREN = 'voidsiren'
 export const MISSILE = 'missile'
 /** A ship's gatling rounds, as an item: a new ship's rounds, 1 a shot (terrainDb.ts Inventory rounds). An older client carries it through. */
 export const ROUNDS = 'gatling_round'
+/** Ammo Cans, as an item (lib/ships/ammoCan.ts): 1 a compile, 1 opened into rounds. An older client carries it through. */
+export const AMMO_CAN = 'ammo_can'
 /** Auroras, as an item: 1 a compile, never spent by placing (DECK-0010 §8.8). An older client carries it through. */
 export const AURORA = 'aurora'
 
@@ -497,6 +499,7 @@ export function deltaOf(prev: Inventory, next: Inventory): InventoryDelta {
   note(MISSILE, (next.missiles ?? 0) - (prev.missiles ?? 0))
   // Rounds: only real ones; a preview's test rounds (Inventory.testRounds) are never counted.
   note(ROUNDS, (next.rounds ?? 0) - (prev.rounds ?? 0))
+  note(AMMO_CAN, (next.ammoCans ?? 0) - (prev.ammoCans ?? 0))
   note(AURORA, (next.auroras ?? 0) - (prev.auroras ?? 0))
   // Beacon flares, one item per colour (lib/flare/flareItem.ts): a lighting never changes the count, a compile adds one.
   for (const b of new Set([...Object.keys(prev.flares ?? {}), ...Object.keys(next.flares ?? {})])) note(flareItem(Number(b)), (next.flares?.[Number(b)] ?? 0) - (prev.flares?.[Number(b)] ?? 0))
@@ -597,6 +600,8 @@ export function inventoryFrom(inv: Inventory, r: InventoryRecord): Inventory {
   for (const k of SHIP_KINDS) if (r.tools[shipToolName(k)] !== undefined && out.ships?.[k.id] !== 'made') out = withShip(out, k, 'made')
   // The gatling's rounds as the totals say, once any device had any (after the ships: a ship read from the record brings none of its own).
   if (out.rounds !== undefined || knowsItem(r, ROUNDS)) out = withRounds(out, heldOf(totals, ROUNDS))
+  // Ammo Cans, once any device had any: the count as the totals say.
+  if (out.ammoCans !== undefined || knowsItem(r, AMMO_CAN)) out = withAmmoCans(out, heldOf(totals, AMMO_CAN))
   // How many of them, by what happened to each, on any device (lib/ships/count.ts).
   const shipNames = shipNamesOf(r.tools)
   if (shipNames && (!out.shipNames || Object.keys(shipNames).length !== Object.keys(out.shipNames).length || Object.entries(shipNames).some(([k, t]) => out.shipNames![k] !== t))) out = { ...out, shipNames }
@@ -647,6 +652,15 @@ export function heldAfter(next: Inventory, r: InventoryRecord, delta: InventoryD
     }
     if (k === AURORA) {
       out = withAuroras(out, heldOf(totals, AURORA))
+      continue
+    }
+    // The gatling's rounds and the Ammo Cans: named items, never a block's count.
+    if (k === ROUNDS) {
+      if (out.rounds !== undefined) out = withRounds(out, heldOf(totals, ROUNDS))
+      continue
+    }
+    if (k === AMMO_CAN) {
+      out = withAmmoCans(out, heldOf(totals, AMMO_CAN))
       continue
     }
     const fb = flareItemBlock(k)

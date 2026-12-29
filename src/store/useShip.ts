@@ -493,7 +493,7 @@ function writeFlight(dt: number): void {
   const k = s.seated
   const f = shipFlight
   if (!k) {
-    f.seated = false; f.parked = false; f.kind = ''; f.step = 0; f.speed = 0; f.asked = 0; f.ease = 0; f.top = 0; f.burn = 0; f.yawRate = 0; f.pitchRate = 0; f.strafe = 0; f.lift = 0; f.reverse = false
+    f.seated = false; f.parked = false; f.kind = ''; f.step = 0; f.speed = 0; f.forward = 0; f.asked = 0; f.ease = 0; f.top = 0; f.burn = 0; f.yawRate = 0; f.pitchRate = 0; f.strafe = 0; f.lift = 0; f.reverse = false
     f.fuel = 1; f.fuelLow = false; f.fuelEmpty = false; f.thrustShare = 1
     if (s.empty) useShip.setState({ empty: false })
     return
@@ -537,6 +537,8 @@ function writeFlight(dt: number): void {
     f.pitchRate = (pitch - last.pitch) / dt
   } else { f.yawRate = 0; f.pitchRate = 0 }
   last.valid = walkFacing.valid
+  // How fast along the nose, negative backing: what the rear view asks (lib/ships/rearView.ts).
+  f.forward = walkFacing.valid ? (m.velocity.x * fw.x + m.velocity.y * fw.y + m.velocity.z * fw.z) * m.stepGibsons : 0
   // The level forward (the nose's pitch taken out), so a pitch alone reads as no yaw.
   const lv = { x: fw.x, y: fw.y, z: fw.z }
   lv[up.axis] = 0

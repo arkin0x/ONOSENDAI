@@ -19,6 +19,8 @@ export interface ShipFlight {
   step: number
   /** How fast it goes now: the length of its velocity. */
   speed: number
+  /** How fast it goes along its nose now, negative backing (lib/ships/rearView.ts reads it). */
+  forward?: number
   /** How fast it is asked to go forward: the step's speed, or the top speed while the afterburner is held. */
   asked: number
   /** A kind with an analog band (shipDef.ts ShipKind analog): the lever's share of the band at step 0, 0 to 1; else 0. */

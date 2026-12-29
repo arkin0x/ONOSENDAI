@@ -14,6 +14,7 @@
  */
 
 import { useSmashPreview } from './smashPreview'
+import { AMMO_CAN_NAME } from '../ships/ammoCan'
 import { knownNow } from '../../store/knownBuildsNow'
 import { knownName } from './knownBuilds'
 import { sha256 } from '@noble/hashes/sha2.js'
@@ -455,6 +456,11 @@ async function takeNow(rowKey: string): Promise<boolean> {
       // The Missile Battery's 400 are missiles like any others: the battery itself is marked for the milestone ladder.
       if (isBatteryPrize(toy.prize)) noteCraft(me, MISSILE_BATTERY_MARK)
       useTerrain.getState().say(`+${n} missiles${slotWord(useTerrain.getState().inventory.hotbar.findIndex(isPod))}.`)
+    } else if (toy.prize.type === 'tool' && toy.prize.tool === 'ammo-can') {
+      // A count in the bag, no slot of its own: one opens by itself in a seat with FIRE as the rounds run out.
+      const n = toolCount(toy.prize)
+      useTerrain.getState().gainAmmoCans(n)
+      useTerrain.getState().say(n === 1 ? `${AMMO_CAN_NAME}: in your bag.` : `+${n} ${AMMO_CAN_NAME}s: in your bag.`)
     } else if (toy.prize.type === 'tool' && toy.prize.tool === 'quarry-charge') {
       // No cap: each compile adds its count (DECK-0010 §8.6). The line names the slot they are in, wherever it is (any
       // slot takes anything: owner, 2026-12-05), or none when every slot is full and they are off the bar.

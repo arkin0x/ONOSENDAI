@@ -14,7 +14,7 @@
  * left the barrels only turn.
  */
 
-import { GATLING_RANGE, GATLING_RATE, HitTally, roundsFor, spreadDir } from '../lib/ships/gatling'
+import { GATLING_RANGE, GATLING_RATE, HitTally, coilDir, coilHalfAngle, roundsFor } from '../lib/ships/gatling'
 import { gunFx, noteTracer, seatGun, turnGun } from '../lib/ships/seatWeapon'
 import { gunHit, gunHold, gunRound, preloadGunSounds } from '../lib/ships/sound/gatlingSound'
 import { terrainCursor } from '../lib/terrain/terrainCursor'
@@ -36,7 +36,7 @@ const TICK_MS = 33
 const MUZZLE_AHEAD = 2.6, MUZZLE_DOWN = 1.35
 
 const tally = new HitTally()
-let owed = 0, last = 0
+let owed = 0, last = 0, barrel = 0
 let timer: ReturnType<typeof setInterval> | null = null
 let pending: Array<[number, number, number]> = []
 let pendingField: TerrainSession | null = null
@@ -60,7 +60,9 @@ function aimNow(s: TerrainSession, eye: readonly number[], look: readonly number
 
 /** One round, now, along the aim. Whether it struck a block. */
 function fireOne(s: TerrainSession, eye: readonly number[], look: readonly number[], now: number): boolean {
-  spreadDir(look, next, dir)
+  // The barrels fire in turn, each round toward its barrel's corner of the hexagon round the aim (the coil: gatling.ts).
+  coilDir(look, barrel, coilHalfAngle(gunFx.aim.distance), next, dir)
+  barrel = (barrel + 1) % 6
   // Up, square to the look: the barrels sit below the eye.
   const ux = -look[1] * look[0], uy = 1 - look[1] * look[1], uz = -look[1] * look[2]
   const ul = Math.hypot(ux, uy, uz) || 1
@@ -143,5 +145,5 @@ useShip.subscribe((s, prev) => { if (s.seated !== prev.seated && s.seated && sea
 
 /** For tests: everything back to rest. */
 export function resetSeatGunForTest(): void {
-  stop(); tally.clear(); pending = []; pendingField = null; flushAt = 0; last = 0; owed = 0
+  stop(); tally.clear(); pending = []; pendingField = null; flushAt = 0; last = 0; owed = 0; barrel = 0
 }

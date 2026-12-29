@@ -41,7 +41,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import {
   AddEquation, BufferAttribute, BufferGeometry, CustomBlending, DataTexture, DoubleSide, FloatType, Group, InstancedBufferAttribute, InstancedBufferGeometry,
-  Matrix4, Mesh, NearestFilter, NoBlending, OneFactor, PlaneGeometry, RGBAFormat, ShaderMaterial, Vector4, WebGLRenderTarget,
+  Matrix4, Mesh, NearestFilter, NoBlending, OneFactor, PlaneGeometry, RGBAFormat, ShaderMaterial, Vector3, Vector4, WebGLRenderTarget,
 } from 'three'
 import { terrainSession, useTerrain, podInHand } from '../store/useTerrain'
 import { useCyberspace } from '../store/useCyberspace'
@@ -52,7 +52,7 @@ import { NO_BLOOM_BLEND } from './shardFaces'
 import { MAX_SCALE, drawnAnchor, drawnScale, fieldMatrix } from './TerrainLayer'
 import { blockKind } from '../lib/terrain/blocks'
 import { linearRgb } from '../lib/blueprint/shatter'
-import { PATH_FLOATS, WOBBLE_WAVES } from '../lib/swarm/swarmFlight'
+import { DASH_WAIT_S, PATH_FLOATS, WOBBLE_WAVES } from '../lib/swarm/swarmFlight'
 import { DART_BODY, DART_FIN, DART_NOSE, DART_NOSE_BASE, DART_NOSE_R, DART_TIP, PRISMITE_TIP_GLSL, dartTriangles } from '../lib/swarm/dartShape'
 import { BLAST_REACH, BLAST_SHAPE } from '../lib/swarm/swarmRules'
 import { swarmGranted } from '../lib/swarm/swarmGrant'
@@ -61,7 +61,7 @@ import { useShip } from '../store/useShip'
 import { useFollowView } from '../store/followView'
 import { shipDrive } from '../lib/ships/drive'
 import { BRAWLER } from '../lib/ships/shipDef'
-import { BRAWLER_SCALE, launcherMatrix, type LauncherPlace } from '../lib/ships/brawler/model'
+import { BRAWLER_SCALE, launcherAngles, launcherMount, type LauncherPlace } from '../lib/ships/brawler/model'
 import { SEAT_LEAVE, brawlerSeat } from '../lib/ships/brawler/launch'
 import { tubeMissileShape, type TubeMissileShape } from '../lib/ships/brawler/tubeMissiles'
 import { TUBES } from '../lib/ships/brawler/tubeRack'
@@ -180,13 +180,24 @@ const PATH_GLSL = /* glsl */ `
     return q;
   }
   float uAt(Path p, float t) { return pow(clamp(t / max(p.b.w, 1e-3), 0.0, 1.0), max(p.g.x, 0.1)); }
-  // The flight's end: the curve's (t_f), or past it the dash's (a missile flying on, lib/swarm/swarmFlight.ts setDash).
-  float endOf(Path p) { return p.b.w + p.f.w; }
-  // Where the missile is t s after launch: on the curve, then straight on along the dash. From a moving seat it keeps
-  // the ship's motion as it leaves, given up by the curve's end (lib/swarm/swarmFlight.ts carryTime).
+  // The flight's end: the curve's (t_f) once it has struck there (p.f.w < 0), past it the dash's (a missile flying on,
+  // lib/swarm/swarmFlight.ts setDash), and until the app has said which, DASH_WAIT_S on (swarmFlight.ts posAt).
+  float endOf(Path p) { return p.b.w + (p.f.w > 0.0 ? p.f.w : p.f.w < 0.0 ? 0.0 : ${DASH_WAIT_S.toFixed(3)}); }
+  // Where the missile is t s after launch: on the curve, then on along the way it arrives, never a jump (owner,
+  // 2026-12-29: "some of the missiles seem to jump"): at the speed it arrives with, gaining speed through a dash so it
+  // ends where it strikes. From a moving seat it keeps the ship's motion as it leaves, given up by the curve's end
+  // (lib/swarm/swarmFlight.ts carryTime, posAt: the same sums).
   vec3 posAt(Path p, float t) {
-    if (t <= p.b.w || p.f.w <= 0.0) { float u = uAt(p, t), v = 1.0 - u; return pathPos(p, u) + p.h.xyz * (max(t, 0.0) * v * v); }
-    return mix(p.d.xyz, p.f.xyz, clamp((t - p.b.w) / p.f.w, 0.0, 1.0));
+    if (t <= p.b.w) { float u = uAt(p, t), v = 1.0 - u; return pathPos(p, u) + p.h.xyz * (max(t, 0.0) * v * v); }
+    vec3 d = p.d.xyz - p.c.xyz;
+    float len = length(d), tau = t - p.b.w;
+    float v = 3.0 * len * max(p.g.x, 0.1) / max(p.b.w, 1e-3);
+    if (p.f.w > 0.0) {
+      vec3 to = p.f.xyz - p.d.xyz;
+      float D = length(to), x = min(tau, p.f.w), k = x / p.f.w;
+      return p.d.xyz + to / max(D, 1e-6) * (v * x + max(0.0, D - v * p.f.w) * k * k);
+    }
+    return p.d.xyz + d / max(len, 1e-6) * (v * tau);
   }
   float hash(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
   // How far a seat's missile has come out along its tube, ship units: its own way, not the ship's (launch.ts SEAT_LEAVE).
@@ -205,7 +216,18 @@ const BODY_VERTEX = /* glsl */ `
   uniform float uNearScale;
   uniform float uNearReach;
   uniform mat4 uSeatRig;
-  uniform mat4 uSeatPlace[2];
+  uniform vec3 uSeatMount;
+  uniform vec4 uSeatAngles;
+  // The launcher a seat's missile left, as it pointed when it left (its swing out: lib/ships/brawler/splay.ts, the
+  // path's p.g.w), the right's frame or the left's mirror: model.ts launcherMatrix, the same sums.
+  mat4 seatPlace(bool right, float e) {
+    float toe = mix(uSeatAngles.x, uSeatAngles.z, e), tilt = mix(uSeatAngles.y, uSeatAngles.w, e);
+    float cy = cos(toe), sy = sin(toe), cx = cos(tilt), sx = sin(tilt);
+    mat3 r = mat3(cy, 0.0, -sy, 0.0, 1.0, 0.0, sy, 0.0, cy) * mat3(1.0, 0.0, 0.0, 0.0, cx, sx, 0.0, -sx, cx);
+    mat4 m = mat4(vec4(r[0], 0.0), vec4(r[1], 0.0), vec4(r[2], 0.0), vec4(uSeatMount, 1.0));
+    if (!right) { m[0].x = -m[0].x; m[1].x = -m[1].x; m[2].x = -m[2].x; m[3].x = -m[3].x; }
+    return m;
+  }
   uniform vec4 uSeatTips[${TUBES}];
   uniform vec4 uSeatShape;
 #endif
@@ -233,7 +255,7 @@ const BODY_VERTEX = /* glsl */ `
 #else
     if (trav < ${SEAT_LEAVE.to.toFixed(2)}) { ${OFF} return; }
 #endif
-    vec3 fwd = normalize((dash ? p.f.xyz - p.d.xyz : pathPos(p, min(1.0, u + 0.01)) - pathPos(p, max(0.0, u - 0.01))) + vec3(0.0, 0.0, 1e-5));
+    vec3 fwd = normalize((dash ? p.d.xyz - p.c.xyz : pathPos(p, min(1.0, u + 0.01)) - pathPos(p, max(0.0, u - 0.01))) + vec3(0.0, 0.0, 1e-5));
     vec3 side = normalize(cross(fwd, abs(fwd.y) < 0.95 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
     vec3 up = cross(side, fwd);
     float r = uRoll * (p.c.w * 6.2832 + t * 9.0 * p.d.w);
@@ -260,7 +282,7 @@ const BODY_VERTEX = /* glsl */ `
       float h = 1.0 - g;
       vec3 lp = vec3(sc.x * dp.x, -sc.y * dp.y, 0.0);
       lp.z = -sc.z * dp.z + h * (uSeatShape.z * lp.x + uSeatShape.w * lp.y);
-      mat4 m = uSeatRig * (p.d.w > 0.0 ? uSeatPlace[0] : uSeatPlace[1]);
+      mat4 m = uSeatRig * seatPlace(p.d.w > 0.0, clamp(p.g.w, 0.0, 1.0));
       vec4 ea = m * vec4(tip.xyz + lp - vec3(0.0, 0.0, trav), 1.0);
       vec3 na = mat3(m) * vec3(dn.x / sc.x + h * uSeatShape.z * dn.z / sc.z, -dn.y / sc.y + h * uSeatShape.w * dn.z / sc.z, -dn.z / sc.z);
       float b = smoothstep(${SEAT_LEAVE.from.toFixed(2)}, ${SEAT_LEAVE.to.toFixed(2)}, trav);
@@ -617,7 +639,7 @@ function makeFx(budget: SwarmBudget): Fx {
     // and every cockpit material is in it): solid, but in that list, so its order puts it after its launcher.
     vertexShader: BODY_VERTEX, fragmentShader: BODY_FRAGMENT, defines: { NEAR_PASS: 1 }, side: DoubleSide, toneMapped: false, transparent: true, forceSinglePass: true, blending: NoBlending,
     uniforms: {
-      ...body.uniforms, uNearScale: { value: 0 }, uNearReach: { value: 0 }, uSeatRig: { value: new Matrix4() }, uSeatPlace: { value: [new Matrix4(), new Matrix4()] },
+      ...body.uniforms, uNearScale: { value: 0 }, uNearReach: { value: 0 }, uSeatRig: { value: new Matrix4() }, uSeatMount: { value: new Vector3() }, uSeatAngles: { value: new Vector4() },
       uSeatTips: { value: Array.from({ length: TUBES }, () => new Vector4()) }, uSeatShape: { value: new Vector4(0.1, 0.4, 0, 0) },
     },
   })
@@ -739,7 +761,7 @@ export function SwarmFx({ axes }: { axes: ViewAxes }): JSX.Element {
       for (let i = 0; i < budget.pool; i++) RA[i * 2 + 1] = swarmPool.cleared[i]
       ra.needsUpdate = true
       for (let i = 0; i < swarmPool.size; i++) {
-        const end = swarmPool.paths[i * PATH_FLOATS + 3] + swarmPool.paths[i * PATH_FLOATS + 7] + swarmPool.paths[i * PATH_FLOATS + 23] + AFTER_S
+        const end = swarmPool.paths[i * PATH_FLOATS + 3] + swarmPool.paths[i * PATH_FLOATS + 7] + Math.max(DASH_WAIT_S, swarmPool.paths[i * PATH_FLOATS + 23]) + AFTER_S
         if (end > sn.until) sn.until = end
       }
     }
@@ -782,8 +804,9 @@ export function SwarmFx({ axes }: { axes: ViewAxes }): JSX.Element {
       nu.uSeatRig.value = brawlerSeat.rig
       if (sn.place !== brawlerSeat.place) {
         sn.place = brawlerSeat.place
-        const pl = nu.uSeatPlace.value as Matrix4[]
-        launcherMatrix(brawlerSeat.place, 1, pl[0]); launcherMatrix(brawlerSeat.place, -1, pl[1])
+        ;(nu.uSeatMount.value as Vector3).set(...launcherMount(brawlerSeat.place))
+        const rest = launcherAngles(brawlerSeat.place, 0), out = launcherAngles(brawlerSeat.place, 1), r = Math.PI / 180
+        ;(nu.uSeatAngles.value as Vector4).set(rest[0] * r, rest[1] * r, out[0] * r, out[1] * r)
       }
       if (sn.shape !== shape) {
         sn.shape = shape

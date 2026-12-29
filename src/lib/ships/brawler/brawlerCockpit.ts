@@ -8,7 +8,7 @@
  * ship's cockpit does not snap about.
  */
 
-import { Group, Matrix3, Matrix4, Mesh, type BufferGeometry, type Camera, type Material, type WebGLRenderer } from 'three'
+import { Group, Matrix3, Matrix4, Mesh, ShaderMaterial, type BufferGeometry, type Camera, type Material, type WebGLRenderer } from 'three'
 import { COCKPIT_ORDER, type Cockpit } from '../look/cockpit'
 import { hullOnce } from '../look/hullOnce'
 import { cockpitSway, fillHudValues, type SwayFeel } from '../look/cockpitSway'
@@ -26,10 +26,11 @@ import { buildMuzzleFlash } from './muzzleFlash'
 import { buildTubeMissiles } from './tubeMissiles'
 import { stepRack } from './tubeRack'
 import { brawlerSeat } from './launch'
+import { splayAt } from './splay'
 import { gunFlash, gunFx, seatGun, seatPod, turnGun } from '../seatWeapon'
 import { shipFlight } from '../flight'
 import type { BrowGun } from './hud'
-import { BRAWLER_CORE_LIGHT, BRAWLER_EYE, BRAWLER_VENT, SEAT_UPRIGHT, SEAT_WIDE, brawlerLaunchers, brawlerParts, brawlerPieces, launcherMatrix, type LauncherPlace } from './model'
+import { BRAWLER_CORE_LIGHT, BRAWLER_EYE, BRAWLER_VENT, SEAT_UPRIGHT, SEAT_WIDE, brawlerLaunchers, brawlerParts, brawlerPieces, launcherMatrix, splayTurn, type LauncherPlace } from './model'
 
 /**
  * How far the seat's eye looks down from level, radians (negative: up), by layout (round 5, owner: "not enough viewing
@@ -71,15 +72,25 @@ export function buildBrawlerCockpit(opts: BrawlerCockpitOptions = {}): Cockpit {
   const hud = opts.noHud ? null : buildBrawlerHud()
   const group = new Group()
   const lights = buildBrawlerLights(parts.lights, { rig })
-  // The launchers: their metal (the hull's material) and lights, built again only when the seat places them anew or a pod docks or leaves.
-  let launcherGeo: BufferGeometry | null = null
-  const launchers = new Mesh(undefined, metal.material)
-  let launcherLights = buildBrawlerLights({ triangles: 0, geometry: () => new Mesh().geometry }, { rig })
+  // The launchers, each on its own so it can swing out while LAUNCH is held (splay.ts): their metal (the hull's, drawn
+  // through the cockpit's matrix and the launcher's swing, sideRig) and lights, built again only when the seat places
+  // them anew or a pod docks or leaves. Right first, then left.
+  const sideRig = [new Matrix4(), new Matrix4()], turn = new Matrix4()
+  const sideMetal = (i: number): ShaderMaterial => {
+    const m = metal.material.clone()
+    m.uniforms = { ...metal.uniforms, uRig: { value: sideRig[i] } }
+    return m
+  }
+  let launcherMats = [sideMetal(0), sideMetal(1)]
+  const launcherGeo: Array<BufferGeometry | null> = [null, null]
+  const launcherMeshes = [new Mesh(undefined, launcherMats[0]), new Mesh(undefined, launcherMats[1])]
+  const noLights = { triangles: 0, geometry: () => new Mesh().geometry }
+  const launcherLights = [buildBrawlerLights(noLights, { rig: sideRig[0] }), buildBrawlerLights(noLights, { rig: sideRig[1] })]
   const rings = buildBrawlerRings({ rig })
   const flash = buildMuzzleFlash({ rig })
   // The missiles in the tubes, each its own: one leaves as it is launched, and the tube loads again (tubeMissiles.ts).
   const missiles = buildTubeMissiles({ rig })
-  const meshes: Mesh[] = [hull, lights.mesh, launchers, launcherLights.mesh, ...missiles.meshes, ...rings.meshes, ...flash.meshes, ...(hud ? hud.meshes : [])]
+  const meshes: Mesh[] = [hull, lights.mesh, ...launcherMeshes, launcherLights[0].mesh, launcherLights[1].mesh, ...missiles.meshes, ...rings.meshes, ...flash.meshes, ...(hud ? hud.meshes : [])]
   const order = (): void => {
     meshes.forEach((m, i) => { m.frustumCulled = false; m.renderOrder = COCKPIT_ORDER + i; m.matrixAutoUpdate = false; if (m.parent !== group) group.add(m) })
     brawlerSeat.order = missiles.meshes[1].renderOrder + 0.5
@@ -87,24 +98,36 @@ export function buildBrawlerCockpit(opts: BrawlerCockpitOptions = {}): Cockpit {
   order()
   const once = hullOnce(hull)
   group.add(once.depth)
-  let placed: LauncherPlace | null | undefined, docked: boolean | undefined
+  let placed: LauncherPlace | null | undefined, docked: boolean | undefined, splayed = -1
+  const right = new Matrix4(), left = new Matrix4()
   const placeLaunchers = (place: LauncherPlace | null, pod: boolean): void => {
     if (place === placed && pod === docked) return
     placed = place; docked = pod
     brawlerSeat.place = place
-    const l = brawlerLaunchers(place, pod)
-    launcherGeo?.dispose()
-    launcherGeo = l.launchers.geometry()
-    launchers.geometry = launcherGeo
-    const was = launcherLights
-    launcherLights = buildBrawlerLights(l.launcherLights, { rig })
-    const i = meshes.indexOf(was.mesh)
-    group.remove(was.mesh); was.dispose()
-    meshes[i] = launcherLights.mesh
+    for (let i = 0; i < 2; i++) {
+      const l = brawlerLaunchers(place, pod, true, i === 0 ? 1 : -1)
+      launcherGeo[i]?.dispose()
+      launcherGeo[i] = l.launchers.geometry()
+      launcherMeshes[i].geometry = launcherGeo[i]!
+      const was = launcherLights[i]
+      launcherLights[i] = buildBrawlerLights(l.launcherLights, { rig: sideRig[i] })
+      const at = meshes.indexOf(was.mesh)
+      group.remove(was.mesh); was.dispose()
+      meshes[at] = launcherLights[i].mesh
+    }
     order()
-    rings.place(launcherMatrix(place, 1), launcherMatrix(place, -1))
-    flash.place(launcherMatrix(place, 1), launcherMatrix(place, -1))
-    missiles.place(launcherMatrix(place, 1), launcherMatrix(place, -1))
+    splayed = -1
+  }
+  // The launchers swung out as far as LAUNCH has them now (splay.ts): what rides on them follows; their metal and lights
+  // through sideRig, the cockpit's matrix and the swing, set every frame after the cockpit's own.
+  const swing = (now: number): void => {
+    const e = splayAt(now), place = placed ?? null
+    if (e !== splayed) {
+      splayed = e
+      launcherMatrix(place, 1, right, e); launcherMatrix(place, -1, left, e)
+      rings.place(right, left); flash.place(right, left); missiles.place(right, left)
+    }
+    for (let i = 0; i < 2; i++) sideRig[i].multiplyMatrices(rig, splayTurn(place, i === 0 ? 1 : -1, e, turn))
   }
 
   let heading = 0, target: number | null = null, above: number | null = null
@@ -116,7 +139,10 @@ export function buildBrawlerCockpit(opts: BrawlerCockpitOptions = {}): Cockpit {
     metal = brawlerMetal({ rig: true, inside: true, simple: true })
     metal.uniforms.uRig.value = rig; metal.uniforms.uCam.value = cam
     once.wear(metal.material)
-    launchers.material = metal.material
+    const was = launcherMats
+    launcherMats = [sideMetal(0), sideMetal(1)]
+    launcherMeshes.forEach((m, i) => { m.material = launcherMats[i] })
+    for (const m of was) m.dispose()
     old.dispose()
   }
   hull.onBeforeRender = (renderer: WebGLRenderer, _scene, camera: Camera) => {
@@ -125,9 +151,9 @@ export function buildBrawlerCockpit(opts: BrawlerCockpitOptions = {}): Cockpit {
       const bad = shaderTrouble(renderer, metal.material)
       if (bad) {
         noteTrouble(`brawler cockpit ${quality} metal`, bad)
-        if (quality !== 'simple') toSimple(); else { once.show(false); launchers.visible = false }
+        if (quality !== 'simple') toSimple(); else { once.show(false); for (const m of launcherMeshes) m.visible = false }
       }
-      for (const m of [lights.mesh, launcherLights.mesh, ...rings.meshes.slice(0, 1), ...(hud ? hud.meshes : [])]) if (m.visible) { const b = shaderTrouble(renderer, m.material as Material); if (b) { noteTrouble('brawler cockpit lights or display', b); m.visible = false } }
+      for (const m of [lights.mesh, launcherLights[0].mesh, launcherLights[1].mesh, ...rings.meshes.slice(0, 1), ...(hud ? hud.meshes : [])]) if (m.visible) { const b = shaderTrouble(renderer, m.material as Material); if (b) { noteTrouble('brawler cockpit lights or display', b); m.visible = false } }
     }
     skiffState.cockpit = quality
     skiffCheck(renderer)
@@ -170,9 +196,10 @@ export function buildBrawlerCockpit(opts: BrawlerCockpitOptions = {}): Cockpit {
       const more = state as unknown as { strafe?: number; brake?: number }
       const light = { on: state.seated, step: state.step, speed: speedShare(state), burn, strafe: more.strafe ?? 0, brake: more.brake ?? 0, pod: seatPod.docked, salvage: seatPod.salvage, firedLeft: seatPod.left, firedRight: seatPod.right, gun: gunFlash(typeof performance !== 'undefined' ? performance.now() : 0) }
       lights.update(light, step, still)
-      launcherLights.update(light, step, still)
+      for (const l of launcherLights) l.update(light, step, still)
       rings.update(seatPod.docked ? seatPod.salvage : 0, seatPod.left + seatPod.right, step, still, state.seated ? 1 : 0.4)
       const now = typeof performance !== 'undefined' ? performance.now() : 0
+      swing(now)
       flash.update(now)
       stepRack(now, seatPod.docked ? seatPod.missiles : 0)
       missiles.update(now, seatPod.docked, true)
@@ -188,11 +215,11 @@ export function buildBrawlerCockpit(opts: BrawlerCockpitOptions = {}): Cockpit {
       }
     },
     stats() {
-      return { draws: meshes.length + 1, triangles: 2 * parts.solid.triangles + (launcherGeo ? launcherGeo.getAttribute('position').count / 3 : 0) + launcherLights.triangles + missiles.triangles + (hud ? 4 : 0) }
+      return { draws: meshes.length + 1, triangles: 2 * parts.solid.triangles + launcherGeo.reduce((n, g) => n + (g ? g.getAttribute('position').count / 3 : 0), 0) + launcherLights[0].triangles + launcherLights[1].triangles + missiles.triangles + (hud ? 4 : 0) }
     },
     dispose() {
       if (brawlerSeat.rig === rig) { brawlerSeat.rig = null; brawlerSeat.order = null }
-      geometry.dispose(); launcherGeo?.dispose(); once.dispose(); metal.dispose(); lights.dispose(); launcherLights.dispose(); rings.dispose(); flash.dispose(); missiles.dispose(); hud?.dispose()
+      geometry.dispose(); for (const g of launcherGeo) g?.dispose(); for (const m of launcherMats) m.dispose(); once.dispose(); metal.dispose(); lights.dispose(); for (const l of launcherLights) l.dispose(); rings.dispose(); flash.dispose(); missiles.dispose(); hud?.dispose()
       group.clear()
     },
   }

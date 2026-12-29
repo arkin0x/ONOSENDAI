@@ -11,6 +11,7 @@
  * | rounds a ship starts with | 9,999 | owner, 2026-12-28 |
  * | rate | 20 rounds a second once the barrels are up to speed | coordinator, 2026-12-28 |
  * | spread | 0.003 radians round the aim: under a quarter of a block at the range's end | coordinator, 2026-12-28 |
+ * | the coil | the six barrels fire in turn, each round turned off the aim toward its barrel's corner of a hexagon 2 gibsons across at the aimed range (at 32 gibsons with nothing aimed), so the rounds trace a turning hexagon, a coil of tracers, and strike its corners round the aim (GATLING_COIL, coilDir) | owner's experiment, 2026-12-29 |
  */
 
 import { B, hardness } from '../terrain/generate'
@@ -78,4 +79,44 @@ export class HitTally {
   /** How far a block is, 0 to 1, toward loosening. */
   share(key: string): number { const h = this.hits.get(key); return h ? h.n / h.need : 0 }
   clear(): void { this.hits.clear() }
+}
+
+/**
+ * The coil (owner, 2026-12-29, his experiment: "widening the jitter on the chain gun so that it actually fires in a
+ * wider pattern instead of just a single straight laser beam... maybe a two Gibson wide hexagon pattern that fires each
+ * barrel in succession. So you sort of see a coil of bullets coming out"): `across` the hexagon's width at the aimed
+ * range, gibsons, and the range it is measured at with nothing aimed. Tune these to experiment.
+ */
+export const GATLING_COIL = { across: 2, unaimed: 32 } as const
+/** Barrels on the gatling: the hexagon's corners, one a round in turn. */
+export const GATLING_BARRELS = 6
+
+/** The coil's half-angle, radians: the turn off the aim to a corner of the hexagon, at `range` gibsons (null: none aimed). */
+export function coilHalfAngle(range: number | null): number {
+  const d = range !== null && Number.isFinite(range) && range > 0 ? range : GATLING_COIL.unaimed
+  return Math.atan(GATLING_COIL.across / 2 / Math.max(1e-3, d))
+}
+
+/**
+ * One round's direction in the coil: the look `look` (unit), its tight spread (spreadDir), turned by `half` (coilHalfAngle)
+ * toward barrel `barrel`'s corner of the hexagon, the corners every 60 degrees from the screen's right, upright on the
+ * screen (world up, as the reticle's ticks stand). Written into `out`, unit.
+ */
+export function coilDir(look: readonly number[], barrel: number, half: number, rand: () => number, out: number[]): number[] {
+  spreadDir(look, rand, out)
+  const [lx, ly, lz] = look
+  // The screen's right (look x up) and up (right x look); straight up or down, the world's X stands in for the right.
+  let rx = -lz, ry = 0, rz = lx
+  let rl = Math.hypot(rx, ry, rz)
+  if (rl < 1e-3) { rx = 1; ry = 0; rz = 0; rl = 1 }
+  rx /= rl; ry /= rl; rz /= rl
+  const ux = ry * lz - rz * ly, uy = rz * lx - rx * lz, uz = rx * ly - ry * lx
+  const b = ((Math.floor(Number.isFinite(barrel) ? barrel : 0) % GATLING_BARRELS) + GATLING_BARRELS) % GATLING_BARRELS
+  const th = (b * 2 * Math.PI) / GATLING_BARRELS, k = Math.tan(Number.isFinite(half) ? Math.max(0, half) : 0)
+  out[0] += k * (Math.cos(th) * rx + Math.sin(th) * ux)
+  out[1] += k * (Math.cos(th) * ry + Math.sin(th) * uy)
+  out[2] += k * (Math.cos(th) * rz + Math.sin(th) * uz)
+  const l = Math.hypot(out[0], out[1], out[2]) || 1
+  out[0] /= l; out[1] /= l; out[2] /= l
+  return out
 }

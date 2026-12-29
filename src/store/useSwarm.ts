@@ -55,7 +55,7 @@ import { solid as isSolid } from '../lib/terrain/blocks'
 import { makeDrop, type Drop } from '../lib/terrain/quarry'
 import { LAUNCH_EVERY_MS, LAUNCH_RANGE, LAUNCH_SPINUP_MS, STRIKE_COALESCE_MS, STRIKE_SALT, missileSeed, planStrike, scatterOffset, seeded, type StrikePlan } from '../lib/swarm/swarmRules'
 import { noteFired, noteLanded, startVolley } from '../lib/swarm/swarmStats'
-import { PATH_FLOATS, arrival, dashTime, frameOf, impactOf, launcherAt, planFlight, setDash, type Vec3 } from '../lib/swarm/swarmFlight'
+import { PATH_FLOATS, arrival, dashTime, frameOf, impactOf, launcherAt, planFlight, setDash, settle, type Vec3 } from '../lib/swarm/swarmFlight'
 import { SALVAGE_SHARES } from '../lib/salvage/salvage'
 import { salvageGranted } from '../lib/salvage/salvageGrant'
 import { fireEveryNow, flyOnNow, panelTimingNow, salvageNow, scatterNow, tuningNow } from '../lib/swarm/swarmTuning'
@@ -65,6 +65,7 @@ import { prefersReducedMotion } from '../hooks/useReducedMotion'
 import * as sound from '../lib/swarm/swarmSound'
 import { COVER_CLOSE_MS } from '../lib/swarm/panelMotion'
 import { KickLog } from '../lib/swarm/launchKick'
+import { holdSplay, resetSplay } from '../lib/ships/brawler/splay'
 import { shipLook } from '../lib/ships/flight'
 import { seatPodReady, setLaunchingProbe } from './useSeatWeapon'
 import { useShip } from './useShip'
@@ -185,6 +186,8 @@ export function holdLaunch(now: number = performance.now()): void {
   if (!podInHand() && !seatPodReady()) return
   if (useSwarm.getState().phase !== 'idle' || useSmashHold.getState().since !== null) return
   useSwarm.setState({ phase: 'spinning', since: now, firingAt: null, launched: 0 })
+  // A Brawler's launchers swing out while it is held, back when it is let go (lib/ships/brawler/splay.ts).
+  holdSplay(true, now)
   // Held again while the lid was still coming down: it opens again from there, and never lands, so no click.
   if (closeTimer !== null) { clearTimeout(closeTimer); closeTimer = null }
   // The held panel's timeline (owner, 2026-12-17): the lid flips open now; at switchAtMs the toggle clicks on and the
@@ -227,6 +230,7 @@ function stopFiring(): void {
   sound.warmUpStop()
   const was = useSwarm.getState().phase
   useSwarm.setState({ phase: 'idle', since: null, firingAt: null })
+  holdSplay(false, performance.now())
   // The click when the lid lands shut, at the end of its close (lib/swarm/panelMotion.ts COVER_CLOSE_MS), not as it starts.
   if (was !== 'idle') {
     if (closeTimer !== null) clearTimeout(closeTimer)
@@ -367,7 +371,7 @@ export function launchOne(now: number = performance.now()): boolean {
   const f = swarmPool.flights[slot]
   // A missile still flying whose slot is taken (never, sized as the pool is) never lands: counted as clearing nothing.
   if (f.timer !== null) { clearTimeout(f.timer); noteLanded(0, 'other') }
-  const tf = planFlight(swarmPool.paths, slot * PATH_FLOATS, { p0, p3, frame, side: from, launchS: swarmClock(now), seed, reduced: prefersReducedMotion(), tuning: tuningNow(volleyProfile()), lead: ship ? ship.lead : undefined, leadDir: ship ? leadDir : undefined, carry: fromSeat ? eyeMotion.vel : undefined, tube: fromSeat && ship?.seatTube ? ship.seatTube(from) : undefined })
+  const tf = planFlight(swarmPool.paths, slot * PATH_FLOATS, { p0, p3, frame, side: from, launchS: swarmClock(now), seed, reduced: prefersReducedMotion(), tuning: tuningNow(volleyProfile()), lead: ship ? ship.lead : undefined, leadDir: ship ? leadDir : undefined, carry: fromSeat ? eyeMotion.vel : undefined, tube: fromSeat && ship?.seatTube ? ship.seatTube(from) : undefined, splay: fromSeat && ship?.seatSplay ? ship.seatSplay() : undefined })
   ship?.fired?.(from, index)
   f.live = true
   f.at = now
@@ -449,15 +453,21 @@ function arrive(slot: number): void {
     if (on && on.distance > 0) {
       // Drawn on to where it strikes, at the speed it arrives with, no longer than DASH_MAX_S; the strike at its end.
       const to = [point[0] + arrivalDir[0] * on.distance, point[1] + arrivalDir[1] * on.distance, point[2] + arrivalDir[2] * on.distance]
-      const ext = dashTime(swarmPool.paths, at, on.distance)
+      // Said late (a timer, often a frame or more after the curve's end): the missile flew on meanwhile (swarmFlight.ts
+      // posAt), and its dash picks up from where it is drawn now.
+      const late = Math.max(0, (performance.now() - f.hitAt) / 1000)
+      const ext = dashTime(swarmPool.paths, at, on.distance, undefined, late)
       setDash(swarmPool.paths, at, to, ext)
       swarmPool.version++
       f.hitAt += ext * 1000
       f.cell = cell
-      f.timer = setTimeout(() => { f.timer = null; land(slot, flyOnNow() - on.distance) }, ext * 1000)
+      f.timer = setTimeout(() => { f.timer = null; land(slot, flyOnNow() - on.distance) }, Math.max(0, ext - late) * 1000)
       return
     }
   }
+  // It strikes at its curve's end: drawn no further (it flew on along its way while this was not known: swarmFlight.ts posAt).
+  settle(swarmPool.paths, at)
+  swarmPool.version++
   f.cell = cell
   land(slot, 0)
 }
@@ -596,6 +606,7 @@ export function strikeCells(s: TerrainSession, cells: StrikePlan['cells']): Retu
 
 /** For tests: everything back to rest, the pool emptied. */
 export function resetSwarmForTest(): void {
+  resetSplay()
   if (fireTimer !== null) clearTimeout(fireTimer)
   fireTimer = null
   if (switchTimer !== null) clearTimeout(switchTimer)

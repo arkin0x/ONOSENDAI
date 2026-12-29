@@ -37,6 +37,7 @@ import { hudFont, speedText, type HudPanel, type HudValues } from '../skiff/hud'
 import { SOUND } from '../skiff/sound'
 import { HUD_TAG, HUD_TAG_BLEND } from '../look/hudGlow'
 import { clearWindow } from '../sailfin/hud'
+import { coilHalfAngle } from '../gatling'
 
 /** The launchers as the display shows them, and the gatling's rounds. */
 export interface BrowPod {
@@ -335,7 +336,7 @@ void main() {
 }`
 
 const RETICLE_FRAG = /* glsl */ `
-uniform float uSpin; uniform float uFlash; uniform float uRange; uniform float uResist;
+uniform float uSpin; uniform float uFlash; uniform float uRange; uniform float uResist; uniform float uHex;
 ${COMMON}
 void main() {
   vec2 p = vec2((vUv.x - 0.5) * uRatio, vUv.y - 0.5);
@@ -350,8 +351,9 @@ void main() {
   float cx = min(min(seg(p, vec2(0.022, 0.0), vec2(0.05, 0.0)), seg(p, vec2(-0.022, 0.0), vec2(-0.05, 0.0))), min(seg(p, vec2(0.0, 0.022), vec2(0.0, 0.05)), seg(p, vec2(0.0, -0.022), vec2(0.0, -0.05))));
   float crs = ln(cx, px * 0.5, px);
   col += mix(tone, hot, clamp(uFlash, 0.0, 1.0)) * (dot0 * 1.3 + crs); solid = max(solid, max(dot0, crs));
-  // Six ticks round it, closing in with the barrels and locked once they are up to speed.
-  float rr = mix(0.33, 0.17, spin * spin);
+  // Six ticks round it, closing in with the barrels and locked once they are up to speed, their inner ends on the
+  // corners of the hexagon the rounds strike (lib/ships/gatling.ts GATLING_COIL, uHex its corners' radius here).
+  float rr = mix(0.33, clamp(uHex, 0.065, 0.3), spin * spin);
   float lock = smoothstep(0.97, 1.0, spin);
   float ang = atan(p.y, p.x + 1e-6);
   float sector = 6.2831853 / 6.0;
@@ -414,7 +416,7 @@ export function buildBrawlerHud(): BrawlerHud | null {
     uTapeY: { value: 0.3 }, uTapeHalf: { value: 0.6 }, uSide: { value: 1.05 }, uBrowY: { value: -0.44 }, uBrowHalf: { value: 1.5 },
     uCountH: { value: COUNT_H.wide }, uHeadY: { value: 0.41 }, uHeadH: { value: 0.13 }, uSpeedY: { value: -0.11 }, uSpeedH: { value: 0.44 }, uBack: { value: 0.42 },
   }
-  const ret: Record<string, IUniform> = { uMove: { value: move }, face: { value: face }, uGain: { value: 0 }, uRatio: { value: 1 }, uSpin: { value: 0 }, uFlash: { value: 0 }, uRange: { value: 0 }, uResist: { value: 0 } }
+  const ret: Record<string, IUniform> = { uMove: { value: move }, face: { value: face }, uGain: { value: 0 }, uRatio: { value: 1 }, uSpin: { value: 0 }, uFlash: { value: 0 }, uRange: { value: 0 }, uResist: { value: 0 }, uHex: { value: 0.17 } }
   const quad = (): BufferGeometry => {
     const g = new BufferGeometry()
     g.setAttribute('position', new Float32BufferAttribute(new Float32Array(12), 3))
@@ -443,7 +445,7 @@ export function buildBrawlerHud(): BrawlerHud | null {
   }
   let laid = '', key = '', wait = 0, first = true, hadFont = false
   let heading = 0, step = 0, share = 0, burn = 0, ease = 0, target = 0, above = 0, show = 0, gain = 0, strafe = 0, pod = 0, flareL = 0, flareR = 0, seenL = -1, seenR = -1
-  let retGain = 0, flash = 0, seenHit = -Infinity, resist = 0, gunLit = 0
+  let retScale = 1, retGain = 0, flash = 0, seenHit = -Infinity, resist = 0, gunLit = 0
   return {
     meshes, move, bytes: NUM_W * NUM_H * 4,
     layout(aspect, tanHalfFov, width) {
@@ -461,6 +463,8 @@ export function buildBrawlerHud(): BrawlerHud | null {
       uniforms.uRatio.value = p.ratio
       lay(geo, p, tan, aspect)
       lay(retGeo, { x: 0, y: 0, h: upright ? RETICLE_H.upright : RETICLE_H.wide, depth: 2.4, ratio: 1, turn: 0 }, tan, aspect)
+      // A turn of `a` off the flight point is tan(a) / (2 h tan) of the reticle's height out from its middle.
+      retScale = 1 / (2 * (upright ? RETICLE_H.upright : RETICLE_H.wide) * tan)
     },
     update(v, dt, still, slide, launchers, gun = null, band = null, now = typeof performance !== 'undefined' ? performance.now() : 0) {
       const dts = Math.min(0.1, Math.max(0, dt))
@@ -501,6 +505,7 @@ export function buildBrawlerHud(): BrawlerHud | null {
       const missiles = launchers.docked ? launchers.missiles : null
       u.uCount.value = missiles === null ? 0 : 1
       ret.uGain.value = retGain * gain; ret.uSpin.value = gun ? Math.max(0, Math.min(1, gun.speed)) : 0; ret.uFlash.value = still ? 0 : flash; ret.uResist.value = resist
+      ret.uHex.value = Math.tan(coilHalfAngle(gun ? gun.aim : null)) * retScale
       const range = gun && gun.aim !== null && retGain > 0 ? Math.round(gun.aim) : null
       ret.uRange.value = range === null ? 0 : 1
       for (const m of meshes.slice(2)) m.visible = retGain > 0.001

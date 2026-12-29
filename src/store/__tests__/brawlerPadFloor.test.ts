@@ -14,13 +14,9 @@
  * - the pad stowed under you: you fall from where you stand;
  * - a reload with the pad set down: you stand on it at once.
  *
- * Nothing is published: the relay is mocked.
- *
- * - finding 3: setting the WORK PAD down, boarding the ship on it and getting out onto it move the walker with the
- *   walk's own checks (store/useWalk.ts walkerPlaceable: h12, this machine's budget, the planner's walkCrosses). A hop a
- *   WALK step would not make is refused with one short line, and the walker stays where it is;
- * - finding 4: a pad holds at most PAD_MAX_BLOCKS; PLACE past it says PAD_FULL;
- * - note 1: a survey that fills the walker's own cell still lets THE WAY OUT free them (useSeatUtility.ts seatTick).
+ * And the rest of the owner's work pad round of 2026-12-29: it goes out the back of the ship, the ship outside its
+ * guards, with the room check made there; and the placement cursor's ghost is red exactly where PLACE refuses
+ * (store/useTerrain.ts placeRule, shared by both).
  *
  * Nothing is published: the relay is mocked.
  */
@@ -45,23 +41,16 @@ vi.mock('../../lib/relay', async (orig) => {
 vi.mock('../../lib/blueprint/devGrant', async (orig) => ({ ...(await orig<typeof import('../../lib/blueprint/devGrant')>()), previewHost: () => true }))
 
 import { useCyberspace } from '../useCyberspace'
-import { placeWalker, useWalk, walkerPlaceable } from '../useWalk'
-import { headNow, offsetOf, setTerrainSession, terrainSession, useTerrain } from '../useTerrain'
-import { enterShip, exitShip, useShip } from '../useShip'
-import { NO_HOP_PAD, NO_HOP_SHIP, onPadArea, stowWorkPad, toggleWorkPad, useWorkPad } from '../workPadStore'
-import { resetSeatUtilityForTest, seatTick } from '../useSeatUtility'
-import { BRAWLER } from '../../lib/ships/shipDef'
-import { PAD_FULL, PAD_MAX_BLOCKS, layoutCount, layoutWith, padCell, type PadLayout } from '../../lib/ships/workPad'
-import { padWall, padLocal, type PadBox } from '../../lib/ships/workPad'
-import { fallState, tickFall } from '../useWalk'
+import { fallState, tickFall, useWalk } from '../useWalk'
+import { airRefusal, headNow, offsetOf, placeRule, setTerrainSession, terrainSession, useTerrain } from '../useTerrain'
+import { enterShip, exitShip } from '../useShip'
+import { NO_ROOM_PAD, loadPlace, onPadArea, stowWorkPad, toggleWorkPad, useWorkPad } from '../workPadStore'
+import { resetSeatUtilityForTest } from '../useSeatUtility'
 import { wallsBuilt } from '../walkWalls'
-import { NO_ROOM_PAD, loadPlace } from '../workPadStore'
-import { airRefusal, placeRule } from '../useTerrain'
+import { BRAWLER } from '../../lib/ships/shipDef'
+import { PAD_FULL, PAD_MAX_BLOCKS, SHIP_IN_WAY, inPadArea, layoutCount, layoutWith, padBack, padCell, padLocal, padWall, type PadBox, type PadLayout } from '../../lib/ships/workPad'
 import { walkFacing } from '../../lib/walkEye'
 import { takeWalkFace } from '../../lib/walkLook'
-import { BRAWLER as SHIP } from '../../lib/ships/shipDef'
-import { SHIP_IN_WAY, inPadArea, padBack } from '../../lib/ships/workPad'
-import { escapeState } from '../../lib/ships/ultrasurvey'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { withShip } from '../../lib/terrain/terrainDb'
 import type { Position } from '../../lib/space'
@@ -277,7 +266,7 @@ describe('where it is set down: out the back of the ship, the hull outside its g
       expect(back).toEqual(d < 45 ? { i: 2, dir: 1 } : { i: 0, dir: -1 })
       // Every cell of the pad's area is past the ship along that way, by more than the hull's reach.
       const near = back.dir > 0 ? p.lo[back.i] - ship[back.i] : ship[back.i] - p.hi[back.i]
-      expect(near - 0.5).toBeGreaterThan(SHIP.pad!.hull)
+      expect(near - 0.5).toBeGreaterThan(BRAWLER.pad!.hull)
       for (let h = 0; h < 3; h++) expect(inPadArea(p, ship[0], ship[1] + h, ship[2])).toBe(false)
       // You: on its floor, one row in from the edge nearest the ship, across from it.
       const you = here()
@@ -326,7 +315,7 @@ describe('where it is set down: out the back of the ship, the hull outside its g
     // Back in the seat, stowed, turned 60 degrees, out again.
     useTerrain.setState({ inventory: { ...T().inventory, slot: 0 } })
     settled()
-    expect(enterShip(SHIP)).toBe(true)
+    expect(enterShip(BRAWLER)).toBe(true)
     stowWorkPad()
     walkFacing.valid = true
     walkFacing.forward = deg(60)

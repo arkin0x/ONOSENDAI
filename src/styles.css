@@ -17100,20 +17100,16 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .chiptabs__tab > svg { flex: none; }
 .chiptabs__count { font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.6); }
 .chiptabs__tab.is-on .chiptabs__count { color: inherit; }
-/* BLUEPRINTS' seven tabs (hud/blueprint/BlueprintsModal.tsx; owner, 2026-12-23, and VEHICLES 2026-12-29): two rows
-   at every size, TOOLS VEHICLES MATERIALS SHARDS over OBTAINED MY DESIGNS BUILT, each row filling the card's width
-   (seven in one row no longer fit the card on a desktop); never a sideways scroll. The chip's height and look, its
-   words closer to its edges. */
+/* BLUEPRINTS' seven tabs (hud/blueprint/BlueprintsModal.tsx; owner, 2026-12-23, and VEHICLES 2026-12-29): two rows at
+   every size, TOOLS VEHICLES MATERIALS SHARDS over OBTAINED MY DESIGNS BUILT (seven in one row no longer fit the card on
+   a desktop), each row filling the card's width with tabs of one width, none narrower than its words; never a sideways
+   scroll. The break between the rows is the strip's own ::after, ordered between them. */
 .bp-lists__tab { gap: 4px; padding: 0 2px; letter-spacing: 0; }
-.bp-lists { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); }
-.bp-lists > .bp-lists__tab { grid-column: span 3; }
-.bp-lists > .bp-lists__tab:nth-child(n + 5) { grid-column: span 4; }
+.bp-lists { flex-wrap: wrap; overflow: visible; }
+.bp-lists::after { content: ''; flex: 0 0 100%; height: 0; order: 1; }
+.bp-lists > .bp-lists__tab { flex: 1 1 0; min-width: max-content; }
+.bp-lists > .bp-lists__tab:nth-child(n + 5) { order: 2; }
 .bagpick > .bp-lists__tab { flex: none; padding: 0 8px; }
-@media (max-width: 519.98px) {
-  .bp-lists__tab { letter-spacing: 0.04em; }
-  /* Four across the top row: MATERIALS' word needs the room its spacing would take. */
-  .bp-lists > .bp-lists__tab:nth-child(-n + 4) { letter-spacing: 0; }
-}
 @media (max-width: 359.98px) {
   .bp-lists__tab { padding: 0 1px; font-size: 10px; letter-spacing: 0; }
 }

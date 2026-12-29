@@ -6,15 +6,16 @@
  */
 
 import { afterEach, describe, expect, it } from 'vitest'
-import { layoutAt, layoutBlocks, layoutCount, layoutWith, padBox, padCell, padLocal, padReader, padRoom, padSpot, shipRoom, validLayout, withPadBlocks, padWall, PAD_MAX_BLOCKS, SPOT_BACK, type PadLayout } from '../../workPad'
+import { layoutAt, layoutBlocks, layoutCount, layoutWith, padBox, padCell, padLocal, padReader, padRoom, padSpot, shipRoom, validLayout, withPadBlocks, padWall, PAD_MAX_BLOCKS, PAD_GAP, SPOT_IN, inPadArea, nearPad, onPad, padBack, padBehind, padClear, type PadLayout } from '../../workPad'
 import { MAX_RECORD_CHARS, PADS, deltaOf, emptyDelta, emptyRecord, inventoryFrom, mergeRecords, newerPads, onePadCopy, padsHeld, planRecord, withDelta, type InventoryRecord } from '../../../inventoryRecord'
 import { emptyInventory, tidyInventory } from '../../../terrain/terrainDb'
 import { shipDrive, resetShipDrive } from '../../drive'
+import { BRAWLER } from '../../shipDef'
 
 const down = { axis: 'y' as const, dir: -1 as const }
 const none = (): boolean => false
 
-afterEach(() => { resetShipDrive(); padWall.item = null; padWall.field = null; padWall.block = null; padWall.floor = null })
+afterEach(() => { resetShipDrive(); padWall.items = []; padWall.field = null; padWall.block = null; padWall.floor = null })
 
 describe('the WORK PAD sets down anywhere there is room', () => {
   const p = padBox([0, 10, 0], down, 16)
@@ -56,20 +57,62 @@ describe('its area is the floor and the 16 layers over it', () => {
   })
 })
 
-describe('where you are stood on it', () => {
+describe('where it goes: out the back of the ship, square to the grid, the hull outside its guards', () => {
   const ship = [0, 10, 0]
-  const p = padBox(ship, down, 16)
-  it('behind the ship along its level heading, in its layer', () => {
-    expect(padSpot(p, ship, [0, 0, -1], () => true)).toEqual([0, 10, SPOT_BACK])
+  const PAD = { side: 16, hull: BRAWLER.pad!.hull }
+  const deg = (d: number): [number, number, number] => [Math.sin((d * Math.PI) / 180), 0, -Math.cos((d * Math.PI) / 180)]
+  it('the level grid direction nearest the ship\'s back, from its yaw', () => {
+    // Nose along -z: the back is +z; turned 30 degrees it still is; turned 60, the side nearest the back is -x.
+    expect(padBack(deg(0), down)).toEqual({ i: 2, dir: 1 })
+    expect(padBack(deg(30), down)).toEqual({ i: 2, dir: 1 })
+    expect(padBack(deg(60), down)).toEqual({ i: 0, dir: -1 })
+    expect(padBack(deg(180), down)).toEqual({ i: 2, dir: -1 })
+    expect(padBack(deg(-100), down)).toEqual({ i: 0, dir: 1 })
     // Pointing up a slope, the level part of its heading is what counts.
-    expect(padSpot(p, ship, [0.9, 0.4, 0], () => true)).toEqual([-SPOT_BACK, 10, 0])
+    expect(padBack([0.9, 0.4, 0], down)).toEqual({ i: 0, dir: -1 })
   })
-  it('the nearest gibson with room to stand when that one is taken, never the ship\'s own', () => {
-    const taken = (x: number, _y: number, z: number): boolean => !(x === 0 && z === SPOT_BACK)
-    const at = padSpot(p, ship, [0, 0, -1], taken)
-    expect(at).not.toEqual([0, 10, SPOT_BACK])
-    expect(Math.max(Math.abs(at[0]), Math.abs(at[2] - SPOT_BACK))).toBe(1)
-    expect(at).not.toEqual(ship)
+  it('the whole pad past the hull\'s reach and a gap, centred on the ship across, its floor the layer under the ship', () => {
+    const clear = padClear(PAD.hull)
+    expect(clear).toBeGreaterThanOrEqual(Math.ceil(PAD.hull + PAD_GAP))
+    const p = padBehind(ship, down, deg(0), PAD)
+    expect(p.lo).toEqual([-8, 9, clear])
+    expect(p.hi).toEqual([7, 9, clear + 15])
+    const q = padBehind(ship, down, deg(60), PAD)
+    expect(q.hi[0]).toBe(-clear)
+    expect(q.lo[0]).toBe(-clear - 15)
+    expect([q.lo[2], q.hi[2]]).toEqual([-8, 7])
+  })
+  it('never holds the ship: no cell within the hull\'s reach (plus the gap) is in its area, at any yaw', () => {
+    for (let d = -180; d < 180; d += 15) {
+      const p = padBehind(ship, down, deg(d), PAD)
+      const r = Math.ceil(PAD.hull + PAD_GAP)
+      for (let x = -r; x <= r; x++) for (let z = -r; z <= r; z++) for (let h = 0; h < 3; h++) {
+        // Cells whose nearest point is within the hull's reach and the gap of the ship's centre.
+        const nx = Math.max(0, Math.abs(x) - 0.5), nz = Math.max(0, Math.abs(z) - 0.5)
+        if (Math.hypot(nx, nz) >= PAD.hull + PAD_GAP) continue
+        expect(inPadArea(p, x, 10 + h, z)).toBe(false)
+      }
+      expect(onPad(p, 0, 9, 0)).toBe(false)
+    }
+  })
+  it('you stand one row in from its edge nearest the ship, across from it; the nearest free gibson when that is taken', () => {
+    const p = padBehind(ship, down, deg(0), PAD)
+    const clear = padClear(PAD.hull)
+    expect(padSpot(p, ship, deg(0), () => true)).toEqual([0, 10, clear + SPOT_IN])
+    const q = padBehind(ship, down, deg(60), PAD)
+    expect(padSpot(q, ship, deg(60), () => true)).toEqual([-clear - SPOT_IN, 10, 0])
+    const taken = (x: number, _y: number, z: number): boolean => !(x === 0 && z === clear + SPOT_IN)
+    const at = padSpot(p, ship, deg(0), taken)
+    expect(at).not.toEqual([0, 10, clear + SPOT_IN])
+    expect(Math.max(Math.abs(at[0]), Math.abs(at[2] - clear - SPOT_IN))).toBe(1)
+  })
+  it('the way across to the ship is never leaving; past the pad or off to the side is', () => {
+    const p = padBehind(ship, down, deg(0), PAD)
+    const clear = padClear(PAD.hull)
+    for (let z = -2; z <= clear + 15; z++) expect(nearPad(p, ship, 0, 10, z)).toBe(true)
+    expect(nearPad(p, ship, 0, 10, clear + 16)).toBe(false)
+    expect(nearPad(p, ship, 9, 10, 4)).toBe(false)
+    expect(nearPad(p, ship, 0, 10 + 17, 4)).toBe(false)
   })
 })
 

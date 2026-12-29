@@ -173,7 +173,7 @@ import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { STEP_DOWN_MAX, bodyRise, standing, stepUpMax, walkStep, type WalkStep } from './walkStep'
 import { walkerBody } from './walkBody'
 import { planWalkMove, walkHeading, type Stepper, type WalkHeading } from '../lib/walkSlide'
-import { WALKER_HALF_WIDTH, anyBounce, bodyItems, bodySweep, sightLine, carEncloses, carMatrix, carMatrixAt, carMotion, carMove, carNear, carOf, carPrevMatrix, floorPad, movesWalkers, movingEncloses, movingNear, pushesAt, setWallTime, stepLimit, takeWallWait, wallBoxes, wallItemsAt, wallMotionGen, wallsBuilt, wallsMove, warmWalls, type Push, type WallItem, type WallSkip } from './walkWalls'
+import { WALKER_HALF_WIDTH, anyBounce, bodyItems, bodySweep, sightLine, carEncloses, carMatrix, carMatrixAt, carMotion, carMove, carNear, carOf, carPrevMatrix, floorPad, movesWalkers, movingEncloses, movingNear, onExtraWallsChanged, pushesAt, setWallTime, stepLimit, takeWallWait, wallBoxes, wallItemsAt, wallMotionGen, wallsBuilt, wallsMove, warmWalls, type Push, type WallItem, type WallSkip } from './walkWalls'
 import { worldNow } from '../lib/worldClock'
 import { longestCycle, wallClock } from '../lib/walkMotion'
 import { DOUBLE_JUMP_SPEED, JUMP_HEIGHT, JUMP_SPEED, WALK_GRAVITY, arcApex, arcHeight, arcPeak, arcSpeed, fallLimit, fallReach, jumpRise, launchSpeed, loadGravity, loadHardGravity, nothingCatches, canStillLand, reachedHeight, saveGravity, saveHardGravity, type FallLimit, type RescueBox } from './walkGravity'
@@ -1413,6 +1413,10 @@ function fallIfAirborne(v0 = 0): void {
   if (nothingCatches(limit) && !walk.hardGravity && !rescuable(from, items, g, 0, 0, true, -limit.drop) && (waitsForWells() || gravityOffOverVoid())) return
   beginFall(from, Math.min(0, v0), 0n, -limit.drop, limit.lands, items, cs.plane, g)
 }
+
+// EXTRA SOLIDS changed (store/walkWalls.ts setExtraWalls: a WORK PAD stowed, a block of it taken): standing on what
+// went away, the fall begins from where you stand, as off any edge. Riding, the ride's own contact decides.
+onExtraWallsChanged(() => { if (!ride) fallIfAirborne() })
 
 /** Up under gravity: a jump of JUMP_HEIGHT from the floor you stand on, against gravity, under any ceiling. Off a floor, nothing. */
 function jump(from: Position): void {

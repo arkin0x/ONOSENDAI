@@ -61,7 +61,7 @@ import { walkLookDirection } from './walkFluid'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { setTerrainWalls, type WallItem } from './walkWalls'
 import { escapeState } from '../lib/ships/ultrasurvey'
-import { PAD_FULL, PAD_MAX_BLOCKS, layoutAt, layoutCount, layoutWith, padAreaAt, padWall, type PadLayout } from '../lib/ships/workPad'
+import { PAD_FULL, PAD_MAX_BLOCKS, SHIP_IN_WAY, layoutAt, layoutCount, layoutWith, padAreaAt, padWall, shipTakes, type PadLayout, type PadSpot } from '../lib/ships/workPad'
 import { takeSceneTaps, usePad } from './usePad'
 import { CELLS, chunkOf, chunkKey, parseChunkKey, type ChunkBase } from '../lib/terrain/coords'
 import { RING, TerrainWorld, REACH, type Change, type ChunkSlot } from '../lib/terrain/world'
@@ -1136,22 +1136,14 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (!isQuarry(id) && !isFlareSlot(id) && !isAurora(id) && (!id || !(inv.counts[id] > 0))) { get().say(id ? `No ${blockName(id)} left.` : 'Nothing to place: mine a block.'); return false }
     const cell = target.cell
     const [dx, dy, dz] = cell
-    if (target.kind === 'air') {
-      // In open air: never into a block, never inside your own body (lib/terrain/airPlace.ts).
-      const problem = airProblem(cell, (c) => isSolid(s.world.blockCs(c[0], c[1], c[2])), bodyCells(offsetOf(s, headNow()), air?.eye ?? null))
-      if (problem) { get().say(problem); return false }
-    }
-    if (!cellInReach(s, cell)) { get().say(OUT_OF_REACH); return false }
-    // Open space, or a liquid, which a placed block takes the place of.
-    if (isSolid(s.world.blockCs(dx, dy, dz))) return false
+    // PLACE's one rule, the cursor's ghost's too (placeRule): refused with its word, or a block of the pad's own.
+    const rule = placeRule(s, cell, id, target.kind === 'air' ? air?.eye ?? null : undefined)
+    if (rule.why !== null) { if (rule.why) get().say(rule.why); return false }
     // In a ship's WORK PAD (store/workPadStore.ts): a block placed there is the pad's own, kept with the ship in your bag,
     // never the chunks', never published (owner, RULED 2026-12-29). Flares, cores, Auroras and charges stand as anywhere.
     {
-      const pad = padAreaAt(s, dx, dy, dz)
-      if (pad && !isFlareSlot(id) && id !== CORE_BLOCK && !isAurora(id) && !isQuarry(id)) {
-        if (layoutAt(inv.pads?.[pad.kind], pad.u, pad.h, pad.v)) return false
-        if (layoutCount(inv.pads?.[pad.kind]) >= PAD_MAX_BLOCKS) { get().say(PAD_FULL); return false }
-        if (walkerAt(s, cell)) { get().say('Step back to place it.'); return false }
+      const pad = rule.pad
+      if (pad) {
         const left = inv.counts[id] - 1
         const counts = { ...inv.counts }
         if (left > 0) counts[id] = left
@@ -1164,8 +1156,6 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       }
     }
     const slot = s.world.slotAtCs(dx, dy, dz)
-    // Never where you stand: the walk's own gibson. Asked first, so a refused place never surveys the chunk for you.
-    if (walkerAt(s, cell)) { get().say('Step back to place it.'); return false }
     if (isFlareSlot(id)) {
       // A beacon flare stands in the cell like a charge, writes nothing in the layer, and is lit there: its work begins
       // (store/useFlares.ts). It is never spent; it is back in the bag when it goes out. Anywhere in reach, surveyed or
@@ -1642,7 +1632,7 @@ const padStamp = (l: PadLayout | undefined): number => Math.max(Date.now(), (l?.
 
 /** The cells of `cells` that hold a block of a ship's WORK PAD (store/workPadStore.ts). */
 function padCells(s: TerrainSession, cells: ReadonlyArray<readonly [number, number, number]>): Array<readonly [number, number, number]> {
-  if (!padWall.item) return []
+  if (!padWall.items.length) return []
   const inv = useTerrain.getState().inventory
   return cells.filter((c) => { const p = padAreaAt(s, c[0], c[1], c[2]); return !!p && layoutAt(inv.pads?.[p.kind], p.u, p.h, p.v) > 0 })
 }
@@ -1673,6 +1663,48 @@ function padMine(s: TerrainSession, cell: readonly [number, number, number]): bo
   return true
 }
 
+/** What PLACE says when the cell is the walk's own gibson. */
+export const STEP_BACK = 'Step back to place it.'
+/** What the ghost's answer is when PLACE would refuse without a word (a block already there). */
+const TAKEN = 'Something is already there.'
+
+/**
+ * PLACE's one rule for a cell, shared by PLACE (place, above) and the cursor's ghost (airRefusal), so the two can never
+ * disagree (owner, 2026-12-29: "the placement cursor is red but i get no error when building with air place"). For a
+ * block of `id` at `cell`, from the air ghost when `eye` is given (its eye, or null), else from a block's face:
+ *
+ * | Asked | Refused with (`why`) |
+ * |---|---|
+ * | in open air: into a block, or into your own body | lib/terrain/airPlace.ts airProblem's word |
+ * | out of reach | OUT_OF_REACH |
+ * | a block of the field already there | nothing said ('') |
+ * | in the room of a ship left standing by its WORK PAD | SHIP_IN_WAY |
+ * | the walk's own gibson | STEP_BACK |
+ * | in a WORK PAD's area (a block, not a flare, core, Aurora or charge): a block of the pad's there, or the pad full | nothing said (''), or PAD_FULL |
+ *
+ * Otherwise `why` is null, and `pad` is the pad's cell when the block would be the pad's own (nothing of the chunk's has
+ * a say there); else what the chunk says (a survey, a newer build) is each caller's to ask, as before.
+ */
+export function placeRule(s: TerrainSession, cell: readonly [number, number, number], id: number, eye?: readonly [number, number, number] | null): { why: string | null; pad: PadSpot | null } {
+  const [x, y, z] = cell
+  if (eye !== undefined) {
+    const problem = airProblem(cell, (c) => isSolid(s.world.blockCs(c[0], c[1], c[2])), bodyCells(offsetOf(s, headNow()), eye))
+    if (problem) return { why: problem, pad: null }
+  }
+  if (!cellInReach(s, cell)) return { why: OUT_OF_REACH, pad: null }
+  // Open space, or a liquid, which a placed block takes the place of.
+  if (isSolid(s.world.blockCs(x, y, z))) return { why: '', pad: null }
+  if (shipTakes(s, x, y, z)) return { why: SHIP_IN_WAY, pad: null }
+  // Never where you stand: the walk's own gibson. Asked before the chunk's say, so a refused place never surveys it for you.
+  if (walkerAt(s, cell)) return { why: STEP_BACK, pad: null }
+  const pad = padAreaAt(s, x, y, z)
+  if (!pad || isFlareSlot(id) || id === CORE_BLOCK || isAurora(id) || isQuarry(id)) return { why: null, pad: null }
+  const inv = useTerrain.getState().inventory
+  if (layoutAt(inv.pads?.[pad.kind], pad.u, pad.h, pad.v)) return { why: '', pad: null }
+  if (layoutCount(inv.pads?.[pad.kind]) >= PAD_MAX_BLOCKS) return { why: PAD_FULL, pad: null }
+  return { why: null, pad }
+}
+
 /** Whether a cell (cs offsets) is the walk's own gibson: where you stand. */
 export function walkerAt(s: TerrainSession, cell: readonly [number, number, number]): boolean {
   const w = offsetOf(s, headNow())
@@ -1689,11 +1721,14 @@ export interface AirAim { cell: Cell; eye: readonly [number, number, number] | n
  * nothing is surveyed or changed.
  */
 export function airRefusal(s: TerrainSession, air: AirAim): string | null {
-  const problem = airProblem(air.cell, (c) => isSolid(s.world.blockCs(c[0], c[1], c[2])), bodyCells(offsetOf(s, headNow()), air.eye))
-  if (problem) return problem
-  if (!cellInReach(s, air.cell)) return OUT_OF_REACH
-  // A beacon flare in hand stands anywhere in reach: it writes no block (place).
   const inv = useTerrain.getState().inventory
+  // PLACE's own rule (placeRule), for what PLACE would put down from this hand.
+  const rule = placeRule(s, air.cell, placeable(inv) ?? inv.hotbar[inv.slot], air.eye ?? null)
+  if (rule.why !== null) return rule.why || TAKEN
+  // A block of a WORK PAD's own: nothing of the chunk's has a say (owner, 2026-12-29: "the placement cursor is red but
+  // i get no error when building with air place").
+  if (rule.pad) return null
+  // A beacon flare in hand stands anywhere in reach: it writes no block (place).
   if (isFlareSlot(inv.hotbar[inv.slot])) return null
   // An Aurora in hand too, within its 16 gibsons (store/useAuroras.ts).
   if (isAurora(inv.hotbar[inv.slot])) return null
@@ -3189,7 +3224,7 @@ function wallsStale(world: TerrainWorld): boolean {
   return i !== keys.length
 }
 /** The blocks' walls with STAY IN THIS CHUNK's wall after them (terrain/stayLock.ts), kept while neither changed. */
-let stayMemo: { items: ReturnType<typeof terrainWallItems>; stay: ReturnType<typeof stayWallFor>; pad: WallItem | null; out: ReturnType<typeof terrainWallItems> } | null = null
+let stayMemo: { items: ReturnType<typeof terrainWallItems>; stay: ReturnType<typeof stayWallFor>; out: ReturnType<typeof terrainWallItems> } | null = null
 const NO_WALLS: ReturnType<typeof terrainWallItems> = []
 
 /**
@@ -3223,16 +3258,10 @@ function publishWalls(): void {
     }
     const stay = useTerrain.getState().active ? stayWallFor(s.owner, plane) : null
     // THE WAY OUT (lib/ships/ultrasurvey.ts): a ship sealed in where its gatling cannot dig flies through the blocks.
+    // (A ship's WORK PAD is WALK's extra solids, given by store/workPadStore.ts: walkWalls setExtraWalls.)
     const blocks = escapeState.on ? NO_WALLS : wallMemo.items
-    // A ship's WORK PAD set down here (lib/ships/workPad.ts): solid to WALK, this device's alone.
-    const pad = padWall.field === s && padWall.item?.plane === plane ? padWall.item : null
-    if (!stay && !pad) return blocks
-    if (stayMemo?.items !== blocks || stayMemo.stay !== stay || stayMemo.pad !== pad) {
-      const out = [...blocks]
-      if (stay) out.push(stay)
-      if (pad) out.push(pad)
-      stayMemo = { items: blocks, stay, pad, out }
-    }
+    if (!stay) return blocks
+    if (stayMemo?.items !== blocks || stayMemo.stay !== stay) stayMemo = { items: blocks, stay, out: [...blocks, stay] }
     return stayMemo.out
   })
 }

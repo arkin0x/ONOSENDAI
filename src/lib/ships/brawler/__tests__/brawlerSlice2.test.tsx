@@ -33,7 +33,7 @@ import { SeatWeaponTools } from '../../../../terrain/TerrainView'
 import { BRAWLER, SAILFIN } from '../../shipDef'
 import { beamPulls, cosHalfOf, gatherBeam, inGatherCone } from '../../gatherBeam'
 import { chargeShare, escapeThrough, freeAt, sealedIn, ultraOffsets, ultraTargets } from '../../ultrasurvey'
-import { PAD_RAISE, padBox, padShard, padWallItem, shipLanded } from '../../workPad'
+import { PAD_RAISE, PAD_WALL_HEIGHT, padBox, padShard, padWallItems, shipLanded } from '../../workPad'
 import { UTILITY_MENU, splitWay, tapFolds } from '../../splitMenu'
 import { FLUID_PAUSE_AT } from '../../../fluidWalk'
 import { allStop, bandFrame, holdBurn, shipKeysReleased, throttleUp, throttleUpLet, useShip } from '../../../../store/useShip'
@@ -57,7 +57,7 @@ describe('the Brawler\'s kind: UTILITY, GATHER, ULTRASURVEY and the WORK PAD are
     expect(BRAWLER.utility).toEqual(['gather', 'ultrasurvey', 'workpad'])
     expect(BRAWLER.gather).toEqual({ deg: 30, reach: 24 })
     expect(BRAWLER.ultrasurvey).toEqual({ holdMs: 10_000, side: 3 })
-    expect(BRAWLER.pad).toEqual({ side: 16 })
+    expect(BRAWLER.pad).toEqual({ side: 16, hull: 3.75 })
     expect(SAILFIN.utility).toBeUndefined()
     expect(SAILFIN.pad).toBeUndefined()
   })
@@ -200,19 +200,42 @@ describe('the WORK PAD', () => {
     expect(shipLanded([0, 0, 0], down, 3, under)).toBe(false)
     expect(shipLanded([0, 1, 0], down, 0, under)).toBe(false)
   })
-  it('is one solid box for WALK, mine, placed under its corner', () => {
+  it('is WALK\'s walls cut at the aligned 32-cubes it reaches, each placed at its cube\'s corner, mine', () => {
     const p = padBox([10, 20, 30], down, 16)
-    const w = padWallItem(p, { x: 100n, y: 200n, z: 300n }, 0)
+    const items = padWallItems(p, { x: 100n, y: 200n, z: 300n }, 0)
+    // The floor's gibsons: x 102..117, y 219, z 322..337. Across x = 96/128 no border; across z = 320/352 none; so one.
+    expect(items).toHaveLength(1)
+    const w = items[0]
     expect(w.mine).toBe(true)
-    expect(w.at).toEqual({ x: 100n + 2n - 8n, y: 200n + 19n - 8n, z: 300n + 22n - 8n })
+    expect(w.height).toBe(PAD_WALL_HEIGHT)
+    expect(w.at).toEqual({ x: 96n, y: 192n, z: 320n })
     expect(w.shard.faces).toHaveLength(12)
     expect(w.shard.extra).toEqual({ constrain: 'all' })
     // Its top a hair over the floor layer's face, where the glass is drawn: the feet stand on the glass.
     // (Model gibsons are cell-centred, a vertex's fine part in 120ths.)
     const tops = w.shard.vertices.map((v) => v.p[1] + (v.t?.[1] ?? 0) / 120)
-    expect(Math.max(...tops)).toBeCloseTo(8 + 0.5 + PAD_RAISE, 6)
+    expect(Math.max(...tops)).toBeCloseTo(219 - 192 + 0.5 + PAD_RAISE, 6)
     const top = padShard([0, 0, 0], [16, 1, 16]).vertices.filter((v) => v.p[1] === 0 && v.t?.[1] === 60)
     expect(top.length).toBeGreaterThan(0)
+  })
+  it('a pad across a border is a wall each side, every one inside its own region, no faces at the seam', () => {
+    const p = padBox([10, 20, 30], down, 16)
+    // Origin 120: x 122..137 crosses 128; z 322..337 does not.
+    const items = padWallItems(p, { x: 120n, y: 200n, z: 300n }, 0)
+    expect(items).toHaveLength(2)
+    for (const w of items) {
+      expect(w.at.x % 32n).toBe(0n)
+      expect(w.at.y % 32n).toBe(0n)
+      expect(w.at.z % 32n).toBe(0n)
+      // Every vertex inside the cube (cells span half a gibson either side of theirs).
+      for (const v of w.shard.vertices) for (const k of [0, 1, 2]) {
+        const c = v.p[k] + (v.t?.[k] ?? 0) / 120
+        expect(c).toBeGreaterThanOrEqual(-0.5)
+        expect(c).toBeLessThanOrEqual(31.5 + PAD_RAISE)
+      }
+      // Five faces each: the seam's side left out.
+      expect(w.shard.faces).toHaveLength(10)
+    }
   })
   it('its toggle does nothing out of a field, and stows a pad set down', () => {
     seat(true)

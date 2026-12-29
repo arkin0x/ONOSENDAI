@@ -64,6 +64,8 @@ export function buildBrawlerCockpit(opts: BrawlerCockpitOptions = {}): Cockpit {
   const parts = brawlerPieces('seat', () => { const p = brawlerParts('seat', { launchers: false }); return { solid: p.solid, lights: p.lights } })
   let metal = brawlerMetal({ rig: true, inside: true, simple: quality === 'simple' })
   const rig = metal.uniforms.uRig.value as Matrix4, cam = metal.uniforms.uCam.value as Matrix3
+  // A missile leaving a tube is drawn through the same matrix (launch.ts brawlerSeat, scene/SwarmFx.tsx).
+  brawlerSeat.rig = rig
   const geometry = parts.solid.geometry()
   const hull = new Mesh(geometry, metal.material)
   const hud = opts.noHud ? null : buildBrawlerHud()
@@ -78,7 +80,10 @@ export function buildBrawlerCockpit(opts: BrawlerCockpitOptions = {}): Cockpit {
   // The missiles in the tubes, each its own: one leaves as it is launched, and the tube loads again (tubeMissiles.ts).
   const missiles = buildTubeMissiles({ rig })
   const meshes: Mesh[] = [hull, lights.mesh, launchers, launcherLights.mesh, ...missiles.meshes, ...rings.meshes, ...flash.meshes, ...(hud ? hud.meshes : [])]
-  const order = (): void => meshes.forEach((m, i) => { m.frustumCulled = false; m.renderOrder = COCKPIT_ORDER + i; m.matrixAutoUpdate = false; if (m.parent !== group) group.add(m) })
+  const order = (): void => {
+    meshes.forEach((m, i) => { m.frustumCulled = false; m.renderOrder = COCKPIT_ORDER + i; m.matrixAutoUpdate = false; if (m.parent !== group) group.add(m) })
+    brawlerSeat.order = missiles.meshes[1].renderOrder + 0.5
+  }
   order()
   const once = hullOnce(hull)
   group.add(once.depth)
@@ -186,6 +191,7 @@ export function buildBrawlerCockpit(opts: BrawlerCockpitOptions = {}): Cockpit {
       return { draws: meshes.length + 1, triangles: 2 * parts.solid.triangles + (launcherGeo ? launcherGeo.getAttribute('position').count / 3 : 0) + launcherLights.triangles + missiles.triangles + (hud ? 4 : 0) }
     },
     dispose() {
+      if (brawlerSeat.rig === rig) { brawlerSeat.rig = null; brawlerSeat.order = null }
       geometry.dispose(); launcherGeo?.dispose(); once.dispose(); metal.dispose(); lights.dispose(); launcherLights.dispose(); rings.dispose(); flash.dispose(); missiles.dispose(); hud?.dispose()
       group.clear()
     },

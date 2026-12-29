@@ -71,8 +71,26 @@ export function tubeMissileGeometry(): { pos: number[]; nor: number[]; tube: num
   const full = brawlerPart('launcher')
   const pos: number[] = [], nor: number[] = [], tube: number[] = []
   if (!full) return { pos, nor, tube }
-  const tris = [...tubeMissileTris()].sort((x, y) => x - y)
   const a = new Vector3(), b = new Vector3(), c = new Vector3(), n = new Vector3(), e = new Vector3()
+  for (const { group, tube: best } of missileGroups()) {
+    for (const t of group) {
+      const q = full.pos, o = t * 9
+      a.set(q[o], q[o + 1], q[o + 2]); b.set(q[o + 3], q[o + 4], q[o + 5]); c.set(q[o + 6], q[o + 7], q[o + 8])
+      n.subVectors(b, a).cross(e.subVectors(c, a))
+      const l = n.length()
+      if (!(l > 1e-12)) continue
+      n.multiplyScalar(1 / l)
+      for (const v of [a, b, c]) { pos.push(v.x, v.y, v.z); nor.push(n.x, n.y, n.z); tube.push(best) }
+    }
+  }
+  return { pos, nor, tube }
+}
+
+/** Each missile in the tubes: its six faces (triangles of the launcher part), its point, and its tube. */
+function missileGroups(): Array<{ group: number[]; tip: [number, number, number]; tube: number }> {
+  const full = brawlerPart('launcher')
+  if (!full) return []
+  const tris = [...tubeMissileTris()].sort((x, y) => x - y)
   // Each missile's point: the corner its faces share.
   const pointOf = (group: number[]): [number, number, number] => {
     const seen = new Map<string, { n: number; at: [number, number, number] }>()
@@ -86,22 +104,55 @@ export function tubeMissileGeometry(): { pos: number[]; nor: number[]; tube: num
     for (const v of seen.values()) if (v.n > best.n) best = v
     return best.at
   }
+  const out: Array<{ group: number[]; tip: [number, number, number]; tube: number }> = []
   for (let g = 0; g < tris.length; g += 6) {
     const group = tris.slice(g, g + 6)
     const tip = pointOf(group)
     let best = 0, near = Infinity
     TUBES_LOCAL.forEach((m, i) => { const d = (m[0] - tip[0]) ** 2 + (m[1] - tip[1]) ** 2; if (d < near) { near = d; best = i } })
-    for (const t of group) {
-      const q = full.pos, o = t * 9
-      a.set(q[o], q[o + 1], q[o + 2]); b.set(q[o + 3], q[o + 4], q[o + 5]); c.set(q[o + 6], q[o + 7], q[o + 8])
-      n.subVectors(b, a).cross(e.subVectors(c, a))
-      const l = n.length()
-      if (!(l > 1e-12)) continue
-      n.multiplyScalar(1 / l)
-      for (const v of [a, b, c]) { pos.push(v.x, v.y, v.z); nor.push(n.x, n.y, n.z); tube.push(best) }
-    }
+    out.push({ group, tip, tube: best })
   }
-  return { pos, nor, tube }
+  return out
+}
+
+/**
+ * The missiles in the tubes as a shape the leaving dart takes on (scene/SwarmFx.tsx, the seat's pass; launch.ts
+ * seatLeavePoint): each tube's point, in the launcher's own frame, and its turn round the tube (a corner of its base
+ * at angle -roll from the frame's X), and the shape's base radius (to a corner) and length to its base's middle, ship
+ * units, and the rake its base is cut at as the tubes' mouths are (a corner's base sits `rake[0]` x + `rake[1]` y
+ * further along Z, x and y from the tube's line). They lie along the launcher's Z, pointing -Z. Null until the model
+ * has come.
+ */
+export interface TubeMissileShape { tips: number[]; radius: number; length: number; rake: [number, number] }
+let shape: TubeMissileShape | null = null, shapeOf: unknown = null
+export function tubeMissileShape(): TubeMissileShape | null {
+  const full = brawlerPart('launcher')
+  if (!full) return null
+  if (shape && shapeOf === full) return shape
+  const tips = new Array<number>(4 * TUBES).fill(0)
+  let radius = 0, length = 0, n = 0, ra = 0, rb = 0
+  for (const { group, tip, tube } of missileGroups()) {
+    const seen = new Map<string, [number, number, number]>()
+    for (const t of group) for (let j = 0; j < 3; j++) {
+      const o = t * 9 + j * 3, v: [number, number, number] = [full.pos[o], full.pos[o + 1], full.pos[o + 2]]
+      if (Math.hypot(v[0] - tip[0], v[1] - tip[1], v[2] - tip[2]) > 1e-4) seen.set(v.map((x) => x.toFixed(4)).join(','), v)
+    }
+    const base = [...seen.values()]
+    if (!base.length) continue
+    const c = [0, 1, 2].map((a) => base.reduce((s, v) => s + v[a], 0) / base.length)
+    radius += base.reduce((s, v) => s + Math.hypot(v[0] - c[0], v[1] - c[1]), 0) / base.length
+    length += c[2] - tip[2]
+    // The rake: the base's Z against x and y round the tube's line (a fit; the corners are even round it).
+    let xz = 0, xx = 0, yz = 0, yy = 0
+    for (const v of base) { const x = v[0] - tip[0], y = v[1] - tip[1], dz = v[2] - c[2]; xz += x * dz; xx += x * x; yz += y * dz; yy += y * y }
+    ra += xx > 1e-12 ? xz / xx : 0; rb += yy > 1e-12 ? yz / yy : 0
+    n++
+    tips.splice(4 * tube, 4, tip[0], tip[1], tip[2], -Math.atan2(base[0][1] - c[1], base[0][0] - c[0]))
+  }
+  if (!n) return null
+  shape = { tips, radius: radius / n, length: length / n, rake: [ra / n, rb / n] }
+  shapeOf = full
+  return shape
 }
 
 export interface BrawlerTubeMissiles {

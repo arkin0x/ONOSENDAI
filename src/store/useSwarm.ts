@@ -48,7 +48,8 @@ import { dropRows, takeBackTaken, useQuarry } from './useQuarry'
 import { noteMining } from './miningStats'
 import { tourBuildsNothing } from './tourBuilds'
 import { cancelSmashHold as cancelHold, startSmashHold, useSmashHold } from '../terrain/smashHold'
-import { terrainCursor } from '../lib/terrain/terrainCursor'
+import { eyeMotion, terrainCursor } from '../lib/terrain/terrainCursor'
+import { shipDrive } from '../lib/ships/drive'
 import { raycast, aimTest } from '../lib/terrain/raycast'
 import { solid as isSolid } from '../lib/terrain/blocks'
 import { makeDrop, type Drop } from '../lib/terrain/quarry'
@@ -354,6 +355,9 @@ export function launchOne(now: number = performance.now()): boolean {
   side = side === 1 ? -1 : 1
   if (ship) ship.at(eyeD, frame, from, index, p0, leadDir)
   else launcherAt(eyeD, frame, from, p0)
+  // From the seat (not from behind the ship): the missile keeps the ship's own motion as it leaves, and the cockpit's
+  // launcher it left is where it is drawn first (scene/SwarmFx.tsx, the seat's pass).
+  const fromSeat = !!ship && !shipDrive.outsideAim
   // A slot for it: never one whose missile is still flying (freeSlot).
   const slot = freeSlot(now)
   swarmPool.next = (slot + 1) % swarmPool.size
@@ -363,7 +367,7 @@ export function launchOne(now: number = performance.now()): boolean {
   const f = swarmPool.flights[slot]
   // A missile still flying whose slot is taken (never, sized as the pool is) never lands: counted as clearing nothing.
   if (f.timer !== null) { clearTimeout(f.timer); noteLanded(0, 'other') }
-  const tf = planFlight(swarmPool.paths, slot * PATH_FLOATS, { p0, p3, frame, side: from, launchS: swarmClock(now), seed, reduced: prefersReducedMotion(), tuning: tuningNow(volleyProfile()), lead: ship ? ship.lead : undefined, leadDir: ship ? leadDir : undefined })
+  const tf = planFlight(swarmPool.paths, slot * PATH_FLOATS, { p0, p3, frame, side: from, launchS: swarmClock(now), seed, reduced: prefersReducedMotion(), tuning: tuningNow(volleyProfile()), lead: ship ? ship.lead : undefined, leadDir: ship ? leadDir : undefined, carry: fromSeat ? eyeMotion.vel : undefined, tube: fromSeat && ship?.seatTube ? ship.seatTube(from) : undefined })
   ship?.fired?.(from, index)
   f.live = true
   f.at = now

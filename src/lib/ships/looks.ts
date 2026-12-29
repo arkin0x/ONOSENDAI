@@ -67,7 +67,7 @@ export const SHIP_PARTS: Record<string, ShipParts> = {
     model: { load: loadBrawler, loaded: () => brawlerData() !== null },
     // Its tubes go round in a fixed order, the sides one after another; each missile slides out of its tube and flies
     // three cells the way the tube points first (brawler/launch.ts brawlerLaunch, brawler/tubeRack.ts).
-    launchFrom: { at: (eye, f, side, _shot, out, dir) => brawlerLaunch(eye, f, side, performance.now(), out, dir), lead: 3, fired: (side) => noteSeatLaunch(side, lastTube(side)) },
+    launchFrom: { at: (eye, f, side, _shot, out, dir) => brawlerLaunch(eye, f, side, performance.now(), out, dir), lead: 3, fired: (side) => noteSeatLaunch(side, lastTube(side)), seatTube: (side) => lastTube(side) },
   },
 }
 

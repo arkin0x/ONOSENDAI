@@ -56,7 +56,7 @@ import { AIM_COLORS, aimAt, sceneDraws, sharedKeys } from '../store/terrainShare
 import { useCyberspace, ownStand } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
 import { aimTest, raycast, type RayHit } from '../lib/terrain/raycast'
-import { mainCell, terrainCursor } from '../lib/terrain/terrainCursor'
+import { mainCell, terrainCursor, trackEye } from '../lib/terrain/terrainCursor'
 import { following, toolsRest } from '../store/followView'
 import { eyePoint, followCam } from './followCam'
 import { CURSOR_REACH, stampOf, TerrainWorld, type ChunkSlot } from '../lib/terrain/world'
@@ -1205,6 +1205,7 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       }
       eyeNow[0] = from.x - 0.5; eyeNow[1] = from.y - 0.5; eyeNow[2] = from.z - 0.5
       terrainCursor.eye = eyeNow
+      trackEye(eyeNow, performance.now())
       const len = Math.hypot(toward.x, toward.y, toward.z) || 1
       lookNow[0] = toward.x / len; lookNow[1] = toward.y / len; lookNow[2] = toward.z / len
       terrainCursor.look = lookNow
@@ -1230,6 +1231,7 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     terrainCursor.ahead = airCellInto(aheadCell, from.x - 0.5, from.y - 0.5, from.z - 0.5, toward.x, toward.y, toward.z, airDistance) ? aheadCell : null
     eyeNow[0] = from.x - 0.5; eyeNow[1] = from.y - 0.5; eyeNow[2] = from.z - 0.5
     terrainCursor.eye = eyeNow
+    trackEye(eyeNow, performance.now())
     const lookLen = Math.hypot(toward.x, toward.y, toward.z) || 1
     lookNow[0] = toward.x / lookLen; lookNow[1] = toward.y / lookLen; lookNow[2] = toward.z / lookLen
     terrainCursor.look = lookNow

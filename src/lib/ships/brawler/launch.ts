@@ -12,7 +12,7 @@
 import { Matrix4, Vector3 } from 'three'
 import { BRAWLER_EYE, BRAWLER_SCALE, launcherMatrix, type LauncherPlace } from './model'
 import { shipDrive } from '../drive'
-import { DART_NOSE } from '../../swarm/dartShape'
+import { DART_NOSE, DART_NOSE_BASE, DART_NOSE_R } from '../../swarm/dartShape'
 import { claimTube } from './tubeRack'
 
 /** The right launcher's seven tube mouths, the middle first, in the ship's units (the model's own pivots). */
@@ -26,8 +26,46 @@ export const TUBES_LOCAL: ReadonlyArray<readonly [number, number, number]> = (()
   return TUBES_SHIP.map((p) => { const v = new Vector3(...p).applyMatrix4(inv); return [v.x, v.y, v.z] as const })
 })()
 
-/** Where the seat draws the launchers now (the cockpit's layout sets it; null for their true place), and how far the eye looks down. */
-export const brawlerSeat: { place: LauncherPlace | null; dip: number } = { place: null, dip: 0.03 }
+/**
+ * Where the seat draws the launchers now (the cockpit's layout sets it; null for their true place), how far the eye
+ * looks down, and the cockpit's own matrix (its motion, the dip and the eye: look/cockpitSway.ts), the very one it
+ * draws with, shared so a leaving missile is drawn through it too (null with no Brawler cockpit), and the place in the
+ * cockpit's own drawing order a leaving missile takes: after the launchers and the missiles in their tubes, before
+ * their rings, flashes and display (the cockpit is drawn with the see-through things, after everything solid).
+ */
+export const brawlerSeat: { place: LauncherPlace | null; dip: number; rig: Matrix4 | null; order: number | null } = { place: null, dip: 0.03, rig: null, order: null }
+
+/**
+ * A missile leaving a seat's tube (owner, 2026-12-28, the third time: "missiles are still behind the swarm pod tubes
+ * during launch from cockpit view"), in ship units of its travel along the tube: it is drawn in the cockpit's own
+ * space, through the launcher it leaves (scene/SwarmFx.tsx, the seat's pass), first as the very missile in the tube
+ * (its point, its size, its turn: tubeMissiles.ts tubeMissileShape), growing to a dart's size by `grow`; between
+ * `from` and `to` it passes over to its place in the world, where it flies on.
+ */
+export const SEAT_LEAVE = { grow: 1.6, from: 1.6, to: 3.2 } as const
+
+const smooth = (a: number, b: number, x: number): number => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
+
+/** How much a leaving missile `travel` ship units out is drawn at its place in the world (0 in the tube, 1 handed over). */
+export const seatHandOver = (travel: number): number => smooth(SEAT_LEAVE.from, SEAT_LEAVE.to, travel)
+
+/**
+ * The dart's point `d` (its own frame, cells, +Z ahead: lib/swarm/dartShape.ts) as it leaves tube `tube` from the seat,
+ * `travel` ship units out along the tube and turned `spin` more round it, in the launcher's own frame (the right one's;
+ * the left is its mirror through launcherMatrix). At travel 0 its Prismite nose is the tube's missile: the same point,
+ * the same length, the same base cut at the same rake. The seat's pass (scene/SwarmFx.tsx NEAR_PASS) does the same sums.
+ */
+export function seatLeavePoint(sh: { tips: readonly number[]; radius: number; length: number; rake: readonly [number, number] }, tube: number, travel: number, spin: number, d: readonly number[], out: number[]): number[] {
+  const i = 4 * tubeOf(tube)
+  const g = smooth(0, SEAT_LEAVE.grow, travel), k = 1 / BRAWLER_SCALE
+  const sxy = (1 - g) * (sh.radius / DART_NOSE_R) + g * k, sz = (1 - g) * (sh.length / (DART_NOSE - DART_NOSE_BASE)) + g * k
+  const r = sh.tips[i + 3] + spin, c = Math.cos(r), s = Math.sin(r)
+  const x = sxy * (c * d[0] - s * d[1]), y = -sxy * (s * d[0] + c * d[1]), z = -sz * (d[2] - DART_NOSE) + (1 - g) * (sh.rake[0] * x + sh.rake[1] * y)
+  out[0] = sh.tips[i] + x
+  out[1] = sh.tips[i + 1] + y
+  out[2] = sh.tips[i + 2] + z - travel
+  return out
+}
 
 const m = new Matrix4(), v = new Vector3(), d = new Vector3()
 

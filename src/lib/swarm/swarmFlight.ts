@@ -34,12 +34,13 @@
  * Reduced motion: no sweep (P1 = P0 + 2 F), no approach jitter, no wobble, no
  * roll, no correction.
  *
- * The packed layout (PATH_FLOATS per missile, seven vec4s, one row of the
+ * The packed layout (PATH_FLOATS per missile, eight vec4s, one row of the
  * scene's data texture): P0 and the launch time; P1 and t_f; P2 and the seed;
  * P3 and the side; the correction vector and the wobble amplitude; the dash's
  * end and its time (setDash: P3 and 0 until a missile flies on); its own whip
  * (the exponent) and wobble growth, so a profile switched while it flies
- * (lib/swarm/swarmProfiles.ts) never bends it.
+ * (lib/swarm/swarmProfiles.ts) never bends it; the ship's way and speed it
+ * carries as it leaves (carry) and the seat's tube it left plus one (0 for none).
  *
  * The sweep's floor (SWEEP_MIN) shrinks with a sweep under the 12-16 default,
  * so a narrow profile (FOCUS, owner 2026-12-18: "very narrow and directed")
@@ -89,7 +90,7 @@ export const JINK_SHARE = 0.05
 export const JINK_MAX = 1.25
 
 /** Floats a missile's path takes in the data texture: five vec4s. */
-export const PATH_FLOATS = 28
+export const PATH_FLOATS = 32
 /** A sweep's length, clamped (DESIGN §2.2). */
 export const SWEEP_MIN = 3
 export const SWEEP_MAX = 12
@@ -132,7 +133,7 @@ export function launcherAt(eye: readonly number[], f: Frame, side: 1 | -1, out: 
  * first straight goes in place of the look (the way the Brawler's tube points), and none of the sweep, so the missile
  * leaves along its tube.
  */
-export function planFlight(out: Float32Array, at: number, o: { p0: readonly number[]; p3: readonly number[]; frame: Frame; side: 1 | -1; launchS: number; seed: number; reduced?: boolean; tuning?: FlightTuning; lead?: number; leadDir?: readonly number[] }): number {
+export function planFlight(out: Float32Array, at: number, o: { p0: readonly number[]; p3: readonly number[]; frame: Frame; side: 1 | -1; launchS: number; seed: number; reduced?: boolean; tuning?: FlightTuning; lead?: number; leadDir?: readonly number[]; carry?: readonly number[]; tube?: number }): number {
   const tun = o.tuning ?? DEFAULT_TUNING
   const rand = seeded(o.seed)
   const { F, R, U } = o.frame
@@ -179,7 +180,7 @@ export function planFlight(out: Float32Array, at: number, o: { p0: readonly numb
     }
   }
   const seed01 = (o.seed % 100003) / 100003
-  out.set([p0[0], p0[1], p0[2], o.launchS, p1[0], p1[1], p1[2], tf, p2[0], p2[1], p2[2], seed01, p3[0], p3[1], p3[2], o.side, jink[0], jink[1], jink[2], wobble, p3[0], p3[1], p3[2], 0, tun.exponent, o.reduced ? 0 : tun.wobbleGrowth, o.lead !== undefined && o.lead > 0 ? 1 : 0, 0], at)
+  out.set([p0[0], p0[1], p0[2], o.launchS, p1[0], p1[1], p1[2], tf, p2[0], p2[1], p2[2], seed01, p3[0], p3[1], p3[2], o.side, jink[0], jink[1], jink[2], wobble, p3[0], p3[1], p3[2], 0, tun.exponent, o.reduced ? 0 : tun.wobbleGrowth, o.lead !== undefined && o.lead > 0 ? 1 : 0, 0, ...carried(o.carry), o.tube !== undefined && o.tube >= 0 ? Math.floor(o.tube) + 1 : 0], at)
   return tf
 }
 
@@ -261,4 +262,28 @@ function smooth(e0: number, e1: number, x: number): number {
 export function arrival(p: Float32Array, at: number, out: number[]): number[] {
   out[0] = p[at + 12] - p[at + 8]; out[1] = p[at + 13] - p[at + 9]; out[2] = p[at + 14] - p[at + 10]
   return norm(out)
+}
+
+/** The most a missile carries of the ship it leaves, cells a second. */
+export const CARRY_MAX = 64
+
+/** A carry, cells a second: finite and at most CARRY_MAX, else none. */
+function carried(c: readonly number[] | undefined): [number, number, number] {
+  if (!c || !c.every((x) => Number.isFinite(x))) return [0, 0, 0]
+  const l = Math.hypot(c[0], c[1], c[2])
+  const k = l > CARRY_MAX ? CARRY_MAX / l : 1
+  return [c[0] * k, c[1] * k, c[2] * k]
+}
+
+/**
+ * How far the ship's motion has carried a missile `t` s after it left, as seconds of that motion (owner, 2026-12-28,
+ * from the seat: "missiles are still behind the swarm pod tubes during launch"): a missile from a moving seat leaves
+ * at the ship's own speed, so it slides out of its tube ahead of the ship rather than falling back into it, and gives
+ * that up as it flies (all of it gone at the curve's end, u 1), so it still strikes its target. In step with the
+ * shader's (scene/SwarmFx.tsx posAt).
+ */
+export function carryTime(t: number, u: number): number {
+  if (!(t > 0)) return 0
+  const v = 1 - Math.min(1, Math.max(0, u))
+  return t * v * v
 }

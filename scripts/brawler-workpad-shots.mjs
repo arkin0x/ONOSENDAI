@@ -38,6 +38,8 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || process.e
   })
   const page = await ctx.newPage()
   page.setDefaultTimeout(120_000); page.setDefaultNavigationTimeout(120_000)
+  page.on('crash', () => { bad++; console.log(`[${name}] the page crashed`) })
+  page.on('framenavigated', (f) => { if (f === page.mainFrame()) console.log(`[${name}] navigated: ${f.url()}`) })
   page.on('pageerror', (e) => { bad++; console.log(`[${name}] page error: ${e.message}`) })
   page.on('console', (m) => { if (m.type() === 'error' && /shader|WebGL|GLSL|program/i.test(m.text())) { bad++; console.log(`[${name}] console: ${m.text().slice(0, 600)}`) } })
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
@@ -96,11 +98,11 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || process.e
     const cell = (u, v, h) => { const c = [at[0], at[1], at[2]]; c[b[0]] += u; c[b[1]] += v; c[a] -= d.dir * h; return c }
     // The chunks round you surveyed first, so their blocks are there to change.
     const keys = new Set()
-    for (const u of [-12, 0, 12, 40]) for (const v of [-12, 0, 12]) for (const h of [-1, 0, 8]) { const c = cell(u, v, h); const sl = s.world.slotAtCs(c[0], c[1], c[2]); if (sl && !sl.own) keys.add(sl.key) }
+    for (const u of [-8, 7]) for (const v of [-8, 7]) { const c = cell(u, v, -1); const sl = s.world.slotAtCs(c[0], c[1], c[2]); if (sl && !sl.own) keys.add(sl.key) }
     for (const k of keys) { try { await t.useTerrain.getState().survey(k, { anyReach: true }) } catch {} }
     await new Promise((r) => setTimeout(r, 4000))
     let n = 0
-    for (let u = -12; u <= 40; u++) for (let v = -12; v <= 12; v++) {
+    for (let u = -10; u <= 30; u++) for (let v = -10; v <= 10; v++) {
       for (let h = 0; h <= 8; h++) { const c = cell(u, v, h); if (s.world.setCs(c[0], c[1], c[2], 0)) n++ }
       const f = cell(u, v, -1)
       s.world.setCs(f[0], f[1], f[2], v <= 2 ? 1 : 0)

@@ -20,7 +20,7 @@
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { BufferAttribute, BufferGeometry, ConeGeometry, CustomBlending, AddEquation, OneFactor, DoubleSide, type Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, PlaneGeometry, Quaternion, ShaderMaterial, Vector2, Vector3, BoxGeometry } from 'three'
+import { BufferAttribute, BufferGeometry, ConeGeometry, CustomBlending, AddEquation, OneFactor, DoubleSide, type Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Quaternion, ShaderMaterial, Vector2, Vector3, BoxGeometry } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { NO_BLOOM_BLEND } from './shardFaces'
 import { terrainSession } from '../store/useTerrain'
@@ -194,6 +194,14 @@ export function guardPylon(tall: number): BufferGeometry {
   return out
 }
 
+/** A rail's light seam: a thin glowing line along both its flanks, between its points. */
+function railSeam(len: number): BoxGeometry {
+  const tip = Math.min(0.55, len * 0.18)
+  const g = new BoxGeometry(Math.max(0.1, len - 2 * tip * 1.1), 0.014, 0.212)
+  g.translate(len / 2, 0.005, 0)
+  return g
+}
+
 /** The hologram over a rail: a strip `len` long and HOLO_H tall standing on +x from 0, its uv across it in gibsons. */
 const HOLO_H = 0.2
 function holoStrip(len: number): PlaneGeometry {
@@ -280,13 +288,16 @@ export function UtilityFx({ axes }: { axes: ViewAxes }): JSX.Element {
     const holoMat = new ShaderMaterial({ vertexShader: HOLO_VERT, fragmentShader: HOLO_FRAG, uniforms: { uTime: { value: 0 }, uLen: { value: 3 }, uH: { value: HOLO_H } }, side: DoubleSide, forceSinglePass: true, transparent: true, depthWrite: false, ...GLOW_ADD })
     const holos = new InstancedMesh(holoStrip(3), holoMat, RAILS)
     holos.frustumCulled = false
-    return { cone, coneMat, motes, moteMat, cube, boxMat, glass, glassMat, metal, rails, pylons, holoMat, holos, railLen: 3 }
+    const seamMat = new MeshBasicMaterial({ color: '#3ff2d2', transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false, ...GLOW_ADD })
+    const seams = new InstancedMesh(railSeam(3), seamMat, RAILS)
+    seams.frustumCulled = false
+    return { cone, coneMat, motes, moteMat, cube, boxMat, glass, glassMat, metal, rails, pylons, holoMat, holos, seamMat, seams, railLen: 3 }
   }, [])
   useEffect(() => () => {
     fx.cone.dispose(); fx.coneMat.dispose(); fx.motes.dispose(); fx.moteMat.dispose(); fx.cube.dispose(); fx.boxMat.dispose()
-    fx.glass.dispose(); fx.glassMat.dispose(); fx.metal.dispose(); fx.holoMat.dispose()
-    fx.rails.geometry.dispose(); fx.pylons.geometry.dispose(); fx.holos.geometry.dispose()
-    fx.rails.dispose(); fx.pylons.dispose(); fx.holos.dispose()
+    fx.glass.dispose(); fx.glassMat.dispose(); fx.metal.dispose(); fx.holoMat.dispose(); fx.seamMat.dispose()
+    fx.rails.geometry.dispose(); fx.pylons.geometry.dispose(); fx.holos.geometry.dispose(); fx.seams.geometry.dispose()
+    fx.rails.dispose(); fx.pylons.dispose(); fx.holos.dispose(); fx.seams.dispose()
   }, [fx])
   const shown = useRef({ beam: 0, doneAt: -Infinity, wasCharging: false, pad: null as PadBox | null, rails: [] as Array<{ at: Vector3; q: Quaternion }>, pylons: [] as Vector3[] })
 
@@ -378,6 +389,7 @@ export function UtilityFx({ axes }: { axes: ViewAxes }): JSX.Element {
           if (Math.abs(len - fx.railLen) > 1e-6) {
             fx.rails.geometry.dispose(); fx.rails.geometry = guardRail(len)
             fx.holos.geometry.dispose(); fx.holos.geometry = holoStrip(len)
+            fx.seams.geometry.dispose(); fx.seams.geometry = railSeam(len)
             fx.holoMat.uniforms.uLen.value = len
             fx.railLen = len
           }
@@ -398,6 +410,7 @@ export function UtilityFx({ axes }: { axes: ViewAxes }): JSX.Element {
           v3.copy(r.at); v3.y += calm ? 0 : guardBob(t, i)
           m4.compose(v3, r.q, one)
           fx.rails.setMatrixAt(i, m4)
+          fx.seams.setMatrixAt(i, m4)
           // Its hologram over it.
           v3.y += 0.14
           m4.compose(v3, r.q, one)
@@ -409,6 +422,7 @@ export function UtilityFx({ axes }: { axes: ViewAxes }): JSX.Element {
           fx.pylons.setMatrixAt(i, m4)
         })
         fx.rails.instanceMatrix.needsUpdate = true
+        fx.seams.instanceMatrix.needsUpdate = true
         fx.holos.instanceMatrix.needsUpdate = true
         fx.pylons.instanceMatrix.needsUpdate = true
       } else st.pad = null
@@ -425,6 +439,7 @@ export function UtilityFx({ axes }: { axes: ViewAxes }): JSX.Element {
       <group ref={pad} matrixAutoUpdate={false} visible={false}>
         <mesh ref={glass} geometry={fx.glass} material={fx.glassMat} frustumCulled={false} renderOrder={4} />
         <primitive object={fx.rails} />
+        <primitive object={fx.seams} />
         <primitive object={fx.pylons} />
         <primitive object={fx.holos} renderOrder={5} />
       </group>

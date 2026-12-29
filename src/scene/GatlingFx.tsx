@@ -3,8 +3,12 @@
  * store/seatGun.ts fires it, lib/ships/seatWeapon.ts gunFx carries each round): drawn in the TERRAIN field's frame
  * (TerrainLayer fieldMatrix), as the swarm's missiles are (SwarmFx.tsx).
  *
- *   - the tracers: a short bright yellow streak a round, flying from the barrels under the nose to where it went in
- *     under a tenth of a second, white at its head; one draw;
+ *   - the tracers (round 9, owner: "make the tracers look less blocky ... more like a flying glow"): a soft glowing
+ *     streak a round, additive, thin and tapered, in the gatling's yellow-orange: a hot head flying from the barrels to
+ *     where it went in GATLING_TRACER_S (four times round 8's speed), and behind it a wake that fades where the head has
+ *     been over TRACER_WAKE_S, so the path reads all the way to the strike. A width that holds on the screen with
+ *     distance (a far tracer stays visible), thinner and dimmer close to the eye (a near one never hides the far ones).
+ *     One instanced quad, a fixed pool, no lights;
  *   - the flashes: a yellow flash at the barrels as each round leaves, and a hot spark where one strikes; one draw.
  *   - a block broken loose bursts into small pieces in its colour that fly off spinning and fade (round 5;
  *     lib/ships/brawler/blockBurst.ts), one instanced mesh;
@@ -19,7 +23,7 @@
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { AddEquation, BufferAttribute, BufferGeometry, CustomBlending, DoubleSide, type Group, OneFactor, ShaderMaterial } from 'three'
+import { AddEquation, BufferAttribute, BufferGeometry, CustomBlending, DoubleSide, type Group, InstancedBufferAttribute, InstancedBufferGeometry, OneFactor, type PerspectiveCamera, ShaderMaterial } from 'three'
 import { NO_BLOOM_BLEND } from './shardFaces'
 import { terrainSession } from '../store/useTerrain'
 import { useCyberspace } from '../store/useCyberspace'
@@ -28,9 +32,21 @@ import { MAX_SCALE, drawnScale, fieldMatrix } from './TerrainLayer'
 import type { ViewAxes } from '../lib/space'
 import { prefersReducedMotion } from '../hooks/useReducedMotion'
 import { BURST_LIFE_S, buildBurstMesh } from '../lib/ships/brawler/blockBurst'
+import { GATLING_TRACER_S } from '../lib/ships/gatling'
 
-/** How long a tracer takes to reach where it went, and how long it lingers after, s. */
-export const TRACER_FLY_S = 0.08, TRACER_AFTER_S = 0.05
+/**
+ * How long a tracer takes to reach where it went (lib/ships/gatling.ts GATLING_TRACER_S), and how long the glow it
+ * leaves along its path takes to fade, s: the wake behind the head, and all of it once the head has arrived.
+ */
+export const TRACER_FLY_S = GATLING_TRACER_S, TRACER_WAKE_S = 0.07
+/** How long a tracer shows after it arrived. */
+export const TRACER_AFTER_S = TRACER_WAKE_S
+/**
+ * The streak's half width on the screen, CSS px: at its head and at the end of its wake; and the eye's distance, cells,
+ * inside which it thins and dims (NEAR_FADE_CELLS[0] its least, from [1] whole).
+ */
+export const TRACER_HEAD_PX = 2.4, TRACER_TAIL_PX = 0.7
+export const TRACER_NEAR_CELLS: readonly [number, number] = [2, 9]
 /** How long a flash lasts: at the barrels, and where a round struck, s. */
 export const MUZZLE_S = 0.05, SPARK_S = 0.14
 /** A strike's sparks, ricochets and smoke: how many of each a round, and how long each lives, s. */
@@ -138,31 +154,45 @@ void main() {
 const GLOW_ADD = { blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneFactor, blendSrcAlpha: OneFactor, blendDstAlpha: OneFactor } as const
 
 const TRACER_VERT = /* glsl */ `
-attribute vec3 aFrom; attribute vec3 aTo; attribute vec2 aCorner; attribute float aAge;
-varying float vAlong; varying float vLeft;
+attribute vec2 aCorner; attribute vec3 aFrom; attribute vec3 aTo; attribute float aAge;
+uniform float uPx; uniform float uCell;
+varying float vSince; varying float vAcross; varying float vNear;
 void main() {
-  // How far along its flight it is, 0 to 1, and how much of it is left to show.
-  float fly = clamp(aAge / ${TRACER_FLY_S.toFixed(3)}, 0.0, 1.0);
-  vLeft = aAge < 0.0 ? 0.0 : clamp(1.0 - (aAge - ${TRACER_FLY_S.toFixed(3)}) / ${TRACER_AFTER_S.toFixed(3)}, 0.0, 1.0);
-  float head = fly, tail = max(0.0, fly - 0.35);
+  float fly = ${TRACER_FLY_S.toFixed(3)}, wake = ${TRACER_WAKE_S.toFixed(3)};
+  // The head (0 at the barrels, 1 where it went) and the wake's end, as shares of the path; how long ago the head
+  // passed each end (s): the glow along the path fades with that.
+  float head = clamp(aAge / fly, 0.0, 1.0), tail = clamp((aAge - wake) / fly, 0.0, 1.0);
+  bool atHead = aCorner.x > 0.5;
+  float along = atHead ? head : tail;
+  vSince = aAge < 0.0 || aAge > fly + wake ? wake : clamp(aAge - along * fly, 0.0, wake);
   vec3 a = mix(aFrom, aTo, tail), b = mix(aFrom, aTo, head);
   vec4 va = modelViewMatrix * vec4(a, 1.0), vb = modelViewMatrix * vec4(b, 1.0);
-  vec4 v = aCorner.x < 0.5 ? va : vb;
+  vec4 v = atHead ? vb : va;
   vec3 d = vb.xyz - va.xyz;
   vec3 side = cross(d, v.xyz);
   float l2 = dot(side, side);
   side = l2 > 1e-12 ? side * inversesqrt(l2) : vec3(1.0, 0.0, 0.0);
-  // A width that stays about the same on screen, thin.
-  float w = 0.0035 * max(0.5, -v.z);
-  v.xyz += side * w * (aCorner.y * 2.0 - 1.0);
-  vAlong = aCorner.x;
+  // Near the eye thin and faint, so the near ones never hide the far; from a few cells on whole.
+  float depth = max(1e-3, -v.z);
+  vNear = smoothstep(${TRACER_NEAR_CELLS[0].toFixed(1)}, ${TRACER_NEAR_CELLS[1].toFixed(1)}, depth / max(uCell, 1e-6));
+  // Tapered, head to tail, a width held on the screen (uPx: view units a CSS px at a unit's depth).
+  float px = mix(${TRACER_TAIL_PX.toFixed(2)}, ${TRACER_HEAD_PX.toFixed(2)}, atHead ? 1.0 : 0.0) * mix(0.55, 1.0, vNear);
+  vAcross = aCorner.y * 2.0 - 1.0;
+  v.xyz += side * px * uPx * depth * vAcross;
   gl_Position = projectionMatrix * v;
 }`
 const TRACER_FRAG = /* glsl */ `
-varying float vAlong; varying float vLeft;
+varying float vSince; varying float vAcross; varying float vNear;
 void main() {
-  vec3 c = mix(vec3(1.0, 0.62, 0.12), vec3(1.0, 0.95, 0.75), clamp(vAlong, 0.0, 1.0));
-  float g = clamp(vLeft, 0.0, 1.0) * mix(0.6, 2.4, clamp(vAlong, 0.0, 1.0));
+  float wake = ${TRACER_WAKE_S.toFixed(3)};
+  float k = clamp(1.0 - vSince / wake, 0.0, 1.0);
+  // Soft across, never a hard edge: a glow, brightest down its middle.
+  float across = exp(-3.2 * vAcross * vAcross);
+  // Hot at the head, fading along the wake; the head a whiter core.
+  float hot = k * k;
+  float headGlow = exp(-vSince * 90.0);
+  vec3 c = mix(vec3(1.0, 0.5, 0.08), vec3(1.0, 0.93, 0.7), clamp(headGlow, 0.0, 1.0));
+  float g = across * (0.9 * hot + 2.2 * headGlow * k) * mix(0.3, 1.0, vNear);
   gl_FragColor = vec4(clamp(c * g, vec3(0.0), vec3(8.0)), clamp(g, 0.0, 1.0));
 }`
 
@@ -192,25 +222,22 @@ export function GatlingFx({ axes }: { axes: ViewAxes }): JSX.Element {
   const frame = useRef<Group>(null)
   const fx = useMemo(() => {
     const n = GUN_TRACERS
-    const tracer = new BufferGeometry()
-    const corner = new Float32Array(n * 8), index: number[] = []
-    for (let i = 0; i < n; i++) {
-      corner.set([0, 0, 0, 1, 1, 0, 1, 1], i * 8)
-      index.push(i * 4, i * 4 + 2, i * 4 + 1, i * 4 + 1, i * 4 + 2, i * 4 + 3)
-    }
-    tracer.setAttribute('position', new BufferAttribute(new Float32Array(n * 12), 3))
-    tracer.setAttribute('aFrom', new BufferAttribute(new Float32Array(n * 12), 3))
-    tracer.setAttribute('aTo', new BufferAttribute(new Float32Array(n * 12), 3))
-    tracer.setAttribute('aCorner', new BufferAttribute(corner, 2))
-    tracer.setAttribute('aAge', new BufferAttribute(new Float32Array(n * 4).fill(-1), 1))
-    tracer.setIndex(index)
+    // One quad, drawn once a round (instanced): its corners along (x, tail to head) and across (y).
+    const tracer = new InstancedBufferGeometry()
+    tracer.setAttribute('position', new BufferAttribute(new Float32Array(12), 3))
+    tracer.setAttribute('aCorner', new BufferAttribute(new Float32Array([0, 0, 0, 1, 1, 0, 1, 1]), 2))
+    tracer.setIndex([0, 2, 1, 1, 2, 3])
+    tracer.setAttribute('aFrom', new InstancedBufferAttribute(new Float32Array(n * 3), 3))
+    tracer.setAttribute('aTo', new InstancedBufferAttribute(new Float32Array(n * 3), 3))
+    tracer.setAttribute('aAge', new InstancedBufferAttribute(new Float32Array(n).fill(-1), 1))
+    tracer.instanceCount = n
     const flash = new BufferGeometry()
     flash.setAttribute('position', new BufferAttribute(new Float32Array(n * 6), 3))
     flash.setAttribute('aAge', new BufferAttribute(new Float32Array(n * 2).fill(-1), 1))
     const kinds = new Float32Array(n * 2)
     for (let i = 0; i < n; i++) kinds[i * 2 + 1] = 1
     flash.setAttribute('aKind', new BufferAttribute(kinds, 1))
-    const tracerMat = new ShaderMaterial({ vertexShader: TRACER_VERT, fragmentShader: TRACER_FRAG, side: DoubleSide, forceSinglePass: true, transparent: true, depthWrite: false, ...GLOW_ADD })
+    const tracerMat = new ShaderMaterial({ vertexShader: TRACER_VERT, fragmentShader: TRACER_FRAG, uniforms: { uPx: { value: 0.001 }, uCell: { value: 1 } }, side: DoubleSide, forceSinglePass: true, transparent: true, depthWrite: false, ...GLOW_ADD })
     const flashMat = new ShaderMaterial({ vertexShader: FLASH_VERT, fragmentShader: FLASH_FRAG, uniforms: { uPx: { value: 400 } }, transparent: true, depthWrite: false, ...GLOW_ADD })
     // The strikes: each particle's own fixed random numbers, set once; where, which way and how old, each frame.
     const rnd = (k: number): Float32Array => { const a = new Float32Array(k * 4); for (let i = 0; i < a.length; i++) a[i] = Math.random(); return a }
@@ -266,13 +293,17 @@ export function GatlingFx({ axes }: { axes: ViewAxes }): JSX.Element {
     fieldMatrix(s, axes, zoom, f.matrix)
     f.matrixWorldNeedsUpdate = true
     const calm = prefersReducedMotion()
-    const from = fx.tracer.getAttribute('aFrom') as BufferAttribute, to = fx.tracer.getAttribute('aTo') as BufferAttribute, age = fx.tracer.getAttribute('aAge') as BufferAttribute
+    const from = fx.tracer.getAttribute('aFrom') as InstancedBufferAttribute, to = fx.tracer.getAttribute('aTo') as InstancedBufferAttribute, age = fx.tracer.getAttribute('aAge') as InstancedBufferAttribute
     const fp = fx.flash.getAttribute('position') as BufferAttribute, fa = fx.flash.getAttribute('aAge') as BufferAttribute
+    // The screen-held width: view units a CSS px at a unit's depth (the camera's upright angle over the canvas's height),
+    // and the scene's units a cell (the field's zoom).
+    const pc = state.camera as PerspectiveCamera
+    const tanHalf = pc.isPerspectiveCamera ? Math.tan((pc.fov * Math.PI) / 360) / Math.max(1e-6, pc.zoom || 1) : 0.5
+    fx.tracerMat.uniforms.uPx.value = (2 * tanHalf) / Math.max(1, state.gl.domElement.clientHeight || state.size.height)
+    fx.tracerMat.uniforms.uCell.value = f.matrix.getMaxScaleOnAxis()
     gunFx.tracers.forEach((t, i) => {
       const a = Number.isFinite(t.at) ? (now - t.at) / 1000 : -1
-      for (let k = 0; k < 4; k++) {
-        from.setXYZ(i * 4 + k, t.from[0], t.from[1], t.from[2]); to.setXYZ(i * 4 + k, t.to[0], t.to[1], t.to[2]); age.setX(i * 4 + k, a)
-      }
+      from.setXYZ(i, t.from[0], t.from[1], t.from[2]); to.setXYZ(i, t.to[0], t.to[1], t.to[2]); age.setX(i, a)
       fp.setXYZ(i * 2, t.from[0], t.from[1], t.from[2]); fa.setX(i * 2, calm ? -1 : a)
       fp.setXYZ(i * 2 + 1, t.to[0], t.to[1], t.to[2]); fa.setX(i * 2 + 1, t.hit ? a - TRACER_FLY_S : -1)
     })

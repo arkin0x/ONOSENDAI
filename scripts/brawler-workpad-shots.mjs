@@ -117,6 +117,9 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || process.e
   await dismiss()
   let st = await state()
   check(name, 'seated in the Brawler', st.seated === 'brawler', JSON.stringify(st))
+  // On a phone the WORK PAD is in UTILITY (splitMenu.ts UTILITY_MENU, up and to the left): opened before flying, so
+  // the short flight stays inside the dug room.
+  if (opts.hasTouch) { await page.locator('.terrain-tools--weapon .terrain-act--utility').tap().catch(() => undefined); await page.waitForTimeout(600) }
   // Flying: a little forward thrust, then the pad set down in flight.
   await page.evaluate(async () => { (await import('/src/store/useShip.ts')).setThrottle(1) })
   await page.waitForTimeout(350)

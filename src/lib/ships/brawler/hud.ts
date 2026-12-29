@@ -36,7 +36,7 @@ import {
 import { hudFont, speedText, type HudPanel, type HudValues } from '../skiff/hud'
 import { SOUND } from '../skiff/sound'
 import { HUD_TAG, HUD_TAG_BLEND } from '../look/hudGlow'
-import { clearWindow } from '../sailfin/hud'
+import { BRAWLER_EYE, SEAT_UPRIGHT, SEAT_WIDE } from './model'
 import { coilHalfAngle } from '../gatling'
 
 /** The launchers as the display shows them, and the gatling's rounds. */
@@ -89,29 +89,64 @@ export function dashParts(upright: boolean): DashParts {
 export const BROW_SPAN = 40
 
 /**
- * Where the plate lies for a screen `aspect` wide for one tall, in half heights from the middle (x in half widths): on
- * the dash, its top a little under the flight point. On a wide screen under the whole clear window, in the middle; on a
- * phone the dash's top edge, right of the touch throttle (THROTTLE_PX wide at the left) and over the buttons (they start
- * about a quarter of the height under the middle), so it hides none of them. `width` (CSS px), when known, fits it.
+ * The top edge of the dark dash as the seat sees it: the sill's front edge in the middle (the model's own, ship units),
+ * and how far up the screen it stands from the eye looking down `dip` (radians, model.ts SEAT_UPRIGHT/SEAT_WIDE dip),
+ * as a tangent: over the view's own half height's tangent, its place on the screen.
  */
-export function brawlerHudLayout(aspect: number, width?: number): HudPanel {
-  const upright = aspect < 1
-  if (!upright) {
-    const h = 0.3
-    return { x: 0, y: -(2 * clearWindow(aspect) + 0.05 + h / 2), h, depth: 2.4, ratio: DASH_RATIO.wide, turn: 0 }
-  }
-  const h = 0.2
-  const w = width !== undefined && Number.isFinite(width) && width > 0 ? width : 390
-  const high = (h * (w / aspect)) / 2
-  const left = Math.min(w * 0.33, THROTTLE_PX), right = w - 8
-  const ratio = Math.max(3, Math.min(DASH_RATIO.upright, (right - left) / high))
-  // Low enough to sit on the dash the seat's look lowers (brawlerCockpit.ts BRAWLER_DIP_UPRIGHT), and on a short screen
-  // raised just enough that its foot stays SEAT_CONTROLS_PX over the screen's bottom, clear of JUMP, DOWN and WEAPON
-  // (owner, 2026-12-28, on a phone: WEAPON and JUMP covered the heading).
-  const tall = w / aspect
-  const y = Math.max(-0.28, -(1 - (2 * SEAT_CONTROLS_PX) / tall) + h / 2)
-  return { x: (left + right - w) / w, y, h, depth: 2.4, ratio, turn: 0 }
+export const DASH_EDGE: readonly [number, number, number] = [0, 0.87, -1.88]
+export function dashEdgeTan(dip: number): number {
+  const y0 = DASH_EDGE[1] - BRAWLER_EYE[1], z0 = DASH_EDGE[2] - BRAWLER_EYE[2]
+  const c = Math.cos(dip), s = Math.sin(dip)
+  const y = y0 * c - z0 * s, z = y0 * s + z0 * c
+  return y / Math.max(1e-3, -z)
 }
+
+/**
+ * Where the plate lies for a screen `aspect` wide for one tall, in half heights from the middle (x in half widths), the
+ * view's half height's tangent `tan` (the camera's) and the screen `width` (CSS px), when known.
+ *
+ * On the dash (owner, 2026-12-29, round 9, on his tablet: "you're going to position the hud in that dead black space
+ * above the hotbar on the correctly sized screen right? Seems like it belongs there. make sure to check at every
+ * screen size"): its foot a small gap over what stands at the screen's foot (the hotbar; on a phone held upright,
+ * where the plate reaches over the seat's buttons, their tops: SEAT_CONTROLS_PX), its top under the dash's edge as the
+ * seat sees it at this view (dashEdgeTan over `tan`), a little shorter where the dark is too short for it. Across: in
+ * the middle whenever it clears the touch throttle (THROTTLE_PX wide at the left; "the ship HUD is not centred"), else
+ * as little right of the middle as clears it.
+ */
+export function brawlerHudLayout(aspect: number, width?: number, tan?: number): HudPanel {
+  const upright = aspect < 1
+  const w = width !== undefined && Number.isFinite(width) && width > 0 ? width : upright ? 390 : 1440
+  const tall = w / aspect
+  const tanV = tan !== undefined && Number.isFinite(tan) && tan > 0 ? tan : Math.tan(((upright ? 120 : 55) * Math.PI) / 360)
+  const h0 = upright ? 0.2 : 0.3
+  const high0 = (h0 * tall) / 2
+  let ratio: number = DASH_RATIO.wide, mid = w / 2
+  if (upright) {
+    const left = Math.min(w * 0.33, THROTTLE_PX), right = w - 8
+    ratio = Math.max(3, Math.min(DASH_RATIO.upright, (right - left) / high0))
+    const plate = ratio * high0
+    mid = Math.min((left + right) / 2, Math.max(w / 2, left + HUD_GAP_PX + plate / 2))
+  }
+  // Its foot: over the hotbar, or over the seat's buttons where the plate reaches the column they stand in.
+  const plateW = ratio * high0
+  const overButtons = upright && mid + plateW / 2 > w - SEAT_COLUMN_PX
+  const floorPx = overButtons ? SEAT_CONTROLS_PX : HOTBAR_PX + HUD_GAP_PX
+  const floor = -(1 - (2 * floorPx) / tall)
+  // Its top: under the dash's edge, with a gap.
+  const edge = dashEdgeTan(upright ? (SEAT_UPRIGHT.dip ?? 0) : (SEAT_WIDE.dip ?? 0)) / tanV
+  const top = edge - (2 * HUD_GAP_PX) / tall
+  const h = Math.max(h0 * 0.7, Math.min(h0, top - floor))
+  // The ratio is the plate's width over its height: kept to the width worked out at its full height.
+  if (h < h0) ratio = Math.min(upright ? DASH_RATIO.upright * 1.3 : DASH_RATIO.wide * 1.3, (ratio * h0) / h)
+  return { x: (2 * mid - w) / w, y: floor + h / 2, h, depth: 2.4, ratio, turn: 0 }
+}
+
+/** The least room between the dash HUD and what is round it (the touch throttle, the hotbar, the dash's edge), CSS px. */
+export const HUD_GAP_PX = 8
+/** How tall the hotbar and the row under it stand from the screen's bottom, CSS px (terrain/Hotbar.tsx, styles.css). */
+export const HOTBAR_PX = 110
+/** How wide the column of the seat's buttons (JUMP, DOWN, HARDPOINT) is at the screen's right on a touch screen, CSS px. */
+export const SEAT_COLUMN_PX = 220
 
 /**
  * How far over the screen's bottom, CSS px, the dash HUD's foot stays on a phone held upright: the tops of JUMP and
@@ -454,7 +489,7 @@ export function buildBrawlerHud(): BrawlerHud | null {
       if (now === laid) return
       laid = now
       const upright = aspect < 1
-      const p = brawlerHudLayout(aspect, width), parts = dashParts(upright)
+      const p = brawlerHudLayout(aspect, width, tan), parts = dashParts(upright)
       uniforms.uTapeY.value = parts.tapeY; uniforms.uTapeHalf.value = parts.tapeHalf
       uniforms.uSide.value = Math.min(parts.side, p.ratio / 2 - 0.3)
       uniforms.uCountH.value = upright ? COUNT_H.upright : COUNT_H.wide

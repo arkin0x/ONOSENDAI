@@ -34,11 +34,12 @@ import { BRAWLER, SAILFIN } from '../../shipDef'
 import { beamPulls, cosHalfOf, gatherBeam, inGatherCone } from '../../gatherBeam'
 import { chargeShare, escapeThrough, freeAt, sealedIn, ultraOffsets, ultraTargets } from '../../ultrasurvey'
 import { PAD_RAISE, padBox, padShard, padWallItem, shipLanded } from '../../workPad'
-import { tapFolds } from '../../splitMenu'
+import { UTILITY_MENU, splitWay, tapFolds } from '../../splitMenu'
 import { FLUID_PAUSE_AT } from '../../../fluidWalk'
-import { useShip } from '../../../../store/useShip'
-import { useWeaponMenu, resetSeatWeaponForTest } from '../../../../store/useSeatWeapon'
-import { beamTick, foldUtilityOnTap, holdGather, holdUltra, releaseGather, releaseUltra, resetSeatUtilityForTest, toggleUtilityMenu, toggleWorkPad, useGather, useUltra, useUtilityMenu, useWorkPad } from '../../../../store/useSeatUtility'
+import { allStop, bandFrame, holdBurn, shipKeysReleased, throttleUp, throttleUpLet, useShip } from '../../../../store/useShip'
+import { shipDrive } from '../../drive'
+import { escapeSeatMenu, useWeaponMenu, resetSeatWeaponForTest } from '../../../../store/useSeatWeapon'
+import { stowWorkPad, beamTick, foldUtilityOnTap, holdGather, holdUltra, releaseGather, releaseUltra, resetSeatUtilityForTest, toggleUtilityMenu, toggleWorkPad, useGather, useUltra, useUtilityMenu, useWorkPad } from '../../../../store/useSeatUtility'
 import { terrainCursor } from '../../../terrain/terrainCursor'
 
 const seat = (on: boolean): void => { useShip.setState({ seated: on ? BRAWLER : null }) }
@@ -53,7 +54,7 @@ afterEach(() => {
 
 describe('the Brawler\'s kind: UTILITY, GATHER, ULTRASURVEY and the WORK PAD are its fields', () => {
   it('has them; the Sailfin has none', () => {
-    expect(BRAWLER.utility).toEqual(['gather', 'ultrasurvey'])
+    expect(BRAWLER.utility).toEqual(['gather', 'ultrasurvey', 'workpad'])
     expect(BRAWLER.gather).toEqual({ deg: 30, reach: 24 })
     expect(BRAWLER.ultrasurvey).toEqual({ holdMs: 10_000, side: 3 })
     expect(BRAWLER.pad).toEqual({ side: 16 })
@@ -209,25 +210,45 @@ describe('the WORK PAD', () => {
   })
 })
 
-describe('UTILITY splits where it stands, as WEAPON does', () => {
+describe('UTILITY is a menu as HARDPOINT is: BACK in place, its holds out round it', () => {
   const byClass = (m: Mounted, cls: string): Host | undefined => m.all().find((h) => String(h.props.className ?? '').split(' ').includes(cls))
   const tap = (h: Host): void => { (h.props.onPointerDown as (e: unknown) => void)({ preventDefault() {}, stopPropagation() {}, pointerId: 1, pointerType: 'touch', currentTarget: { releasePointerCapture() {}, setPointerCapture() {} } }) }
+  const utilityBtn = (m: Mounted): Host => byClass(m, 'terrain-act--utility')!
+  const hardpointBtn = (m: Mounted): Host => m.all().find((h) => String(h.props.className ?? '').split(' ').includes('terrain-act--weapon') && !String(h.props.className).includes('terrain-act--utility'))!
+  const icons = (m: Mounted): string[] => m.all().map((h) => h.props['data-icon']).filter((i): i is string => typeof i === 'string')
 
-  it('a tap opens GATHER and ULTRASURVEY in its place; a tap elsewhere folds them, never on one or while one is held', async () => {
+  it('its ways are data: GATHER left, ULTRASURVEY up into HARDPOINT\'s slot, the WORK PAD up and to the left', () => {
+    expect(splitWay(UTILITY_MENU, 'gather')).toBe('left')
+    expect(splitWay(UTILITY_MENU, 'ultrasurvey')).toBe('up')
+    expect(splitWay(UTILITY_MENU, 'workpad')).toBe('up-left')
+  })
+
+  it('a tap turns UTILITY into BACK and its holds come out; HARDPOINT hides; a tap elsewhere folds them, never on one or while one is held', async () => {
     seat(true)
-    const m = await mount(createElement(SeatWeaponTools, { holds: BRAWLER.weapon!, utility: BRAWLER.utility! }))
+    const m = await mount(createElement(SeatWeaponTools, { holds: BRAWLER.weapon!, utility: BRAWLER.utility!, theme: BRAWLER.seatButtons }))
     try {
       const all = (): string => m.all().map((h) => textOf(h)).join(' ')
       expect(all()).toContain('UTILITY')
       expect(all()).not.toContain('GATHER')
+      // No standalone WORK PAD any more: it is one of UTILITY's holds.
+      expect(all()).not.toContain('WORK PAD')
       // No plain SURVEY: the Brawler's only survey is ULTRASURVEY, and only once UTILITY is open.
       expect(all()).not.toContain('SURVEY')
-      tap(byClass(m, 'terrain-act--utility')!)
+      tap(utilityBtn(m))
       await settled()
       expect(useUtilityMenu.getState().open).toBe(true)
-      expect(String(byClass(m, 'terrain-act--utility')!.props.className)).toContain('is-split')
+      // BACK in UTILITY's place, HARDPOINT hidden (ULTRASURVEY stands in its slot).
+      expect(textOf(utilityBtn(m))).toContain('BACK')
+      expect(utilityBtn(m).props['aria-label']).toBe('Back')
+      expect(String(hardpointBtn(m).props.className)).toContain('is-split')
+      expect(hardpointBtn(m).props['aria-hidden']).toBe(true)
+      expect(icons(m)).toContain('back')
       expect(all()).toContain('GATHER')
       expect(all()).toContain('ULTRASURVEY')
+      expect(all()).toContain('WORK PAD')
+      expect(String(byClass(m, 'terrain-act--gather')!.props.className)).toContain('terrain-act--split-left')
+      expect(String(byClass(m, 'terrain-act--ultra')!.props.className)).toContain('terrain-act--split-up')
+      expect(String(byClass(m, 'terrain-act--pad')!.props.className)).toContain('terrain-act--split-up-left')
       expect(tapFolds({ closest: (sel: string) => (sel === '.terrain-act--split' ? {} : null) } as unknown as EventTarget, false)).toBe(false)
       foldUtilityOnTap({ closest: (sel: string) => (sel === '.terrain-act--split' ? {} : null) } as unknown as EventTarget)
       expect(useUtilityMenu.getState().open).toBe(true)
@@ -239,29 +260,69 @@ describe('UTILITY splits where it stands, as WEAPON does', () => {
       await settled()
       expect(useUtilityMenu.getState().open).toBe(false)
       expect(byClass(m, 'terrain-act--gather')).toBeUndefined()
+      expect(textOf(utilityBtn(m))).toContain('UTILITY')
     } finally { await m.unmount() }
   })
 
-  it('opening UTILITY folds WEAPON, and the WORK PAD shows in the seat until it is set down', async () => {
+  it('ULTRASURVEY wears lucide satellite-dish; the cluster is in the ship\'s colours', async () => {
+    seat(true)
+    const m = await mount(createElement(SeatWeaponTools, { holds: BRAWLER.weapon!, utility: BRAWLER.utility!, theme: BRAWLER.seatButtons }))
+    try {
+      toggleUtilityMenu()
+      await settled()
+      expect(icons(m)).toContain('ultrasurvey')
+      const ultraIcon = m.all().find((h) => h.props['data-icon'] === 'ultrasurvey')!
+      expect(String(ultraIcon.props.className ?? '')).toContain('lucide-satellite-dish')
+      const group = m.all().find((h) => h.props.role === 'group')!
+      expect(String(group.props.className)).toContain('terrain-tools--themed')
+      expect((group.props.style as Record<string, string>)['--seat-main']).toBe(BRAWLER.seatButtons!.main)
+      expect((group.props.style as Record<string, string>)['--seat-sub']).toBe(BRAWLER.seatButtons!.sub)
+    } finally { await m.unmount() }
+  })
+
+  it('BACK and Esc fold it; HARDPOINT open hides UTILITY', async () => {
     seat(true)
     const m = await mount(createElement(SeatWeaponTools, { holds: BRAWLER.weapon!, utility: BRAWLER.utility! }))
     try {
-      tap(byClass(m, 'terrain-act--weapon')!)
+      tap(utilityBtn(m))
       await settled()
-      expect(useWeaponMenu.getState().open).toBe(true)
-      // The tap on UTILITY is a tap elsewhere for WEAPON.
-      window.dispatchEvent(new Event('pointerdown'))
+      expect(useUtilityMenu.getState().open).toBe(true)
+      tap(utilityBtn(m))
+      await settled()
+      expect(useUtilityMenu.getState().open).toBe(false)
       toggleUtilityMenu()
       await settled()
+      expect(escapeSeatMenu()).toBe(true)
+      await settled()
+      expect(useUtilityMenu.getState().open).toBe(false)
+      expect(escapeSeatMenu()).toBe(false)
+      tap(hardpointBtn(m))
+      await settled()
+      expect(useWeaponMenu.getState().open).toBe(true)
+      expect(String(utilityBtn(m).props.className)).toContain('is-split')
+      // Hidden, a tap on it opens nothing.
+      tap(utilityBtn(m))
+      await settled()
+      expect(useUtilityMenu.getState().open).toBe(false)
+      expect(escapeSeatMenu()).toBe(true)
       expect(useWeaponMenu.getState().open).toBe(false)
-      expect(useUtilityMenu.getState().open).toBe(true)
-      useUtilityMenu.setState({ open: false })
-      await settled()
-      expect(m.all().map((h) => textOf(h)).join(' ')).toContain('WORK PAD')
-      // Set down, the throttle is STOW WORKPAD: no second control for it here.
+    } finally { await m.unmount() }
+  })
+
+  it('the WORK PAD hold sets the pad down or stows it and folds the menu; E needs no menu', async () => {
+    seat(true)
+    const m = await mount(createElement(SeatWeaponTools, { holds: BRAWLER.weapon!, utility: BRAWLER.utility! }))
+    try {
       useWorkPad.setState({ placed: { kind: BRAWLER.id, at: { x: 0n, y: 0n, z: 0n }, plane: 0, down: { axis: 'y', dir: -1 }, fwd: [0, 0, -1], side: 16 } })
+      toggleUtilityMenu()
       await settled()
-      expect(m.all().map((h) => textOf(h)).join(' ')).not.toContain('WORK PAD')
+      const pad = byClass(m, 'terrain-act--pad')!
+      expect(pad.props['aria-pressed']).toBe(true)
+      tap(pad)
+      await settled()
+      // Out, a tap stows it (as E does), and the menu folds.
+      expect(useWorkPad.getState().placed).toBeNull()
+      expect(useUtilityMenu.getState().open).toBe(false)
     } finally { await m.unmount() }
   })
 })
@@ -307,5 +368,44 @@ describe('ULTRASURVEY on the HUD', () => {
     // A new charge clears it again.
     useUltra.setState({ since: performance.now(), burstAt: null })
     expect(useUltra.getState().doneAt).toBeNull()
+  })
+})
+
+describe('the throttle with the WORK PAD out: W and Shift never stick', () => {
+  const placed = { kind: BRAWLER.id, at: { x: 0n, y: 0n, z: 0n }, plane: 0, down: { axis: 'y' as const, dir: -1 as const }, fwd: [0, 0, -1] as [number, number, number], side: 16 }
+  const run = (from: number, to: number) => { for (let t = from; t <= to; t += 16) bandFrame(t) }
+  const still = (): void => {
+    const s = useShip.getState()
+    expect(s.step).toBe(0); expect(s.ease).toBe(0); expect(s.burn).toBe(false); expect(s.reverse).toBe(false)
+  }
+  afterEach(() => { shipKeysReleased(1e7); shipDrive.seated = false; shipDrive.frozen = false; useShip.setState({ step: 0, burn: false, reverse: false, ease: 0 }) })
+
+  it('W and Shift pressed while it is out do nothing; let go after STOW WORKPAD, nothing flies on', () => {
+    seat(true); shipDrive.seated = true; shipDrive.frozen = true
+    useWorkPad.setState({ placed })
+    throttleUp(1000); holdBurn(true, 1100); run(1000, 1000 + BRAWLER.analog!.lockMs + 50)
+    still()
+    stowWorkPad()
+    expect(shipDrive.frozen).toBe(false)
+    run(3100, 3300)
+    throttleUpLet(3300); holdBurn(false, 3400); run(3300, 3400 + BRAWLER.analog!.springMs + 50)
+    still()
+  })
+
+  it('W and Shift held as it is set down (the ship frozen, everything stopped), let go after: still at rest, and after STOW WORKPAD too', () => {
+    seat(true); shipDrive.seated = true
+    throttleUp(1000); run(1000, 1600); holdBurn(true, 1600); run(1600, 1800)
+    expect(useShip.getState().ease).toBeGreaterThan(0)
+    // What setting it down and getting back in do (store/workPadStore.ts deployWorkPad, seatHooks.boarded): all stopped, frozen.
+    allStop(); useWorkPad.setState({ placed }); shipDrive.frozen = true
+    // W and Shift still down: their repeats do nothing.
+    throttleUp(1900); holdBurn(true, 1900)
+    run(1800, 1800 + BRAWLER.analog!.springMs + 50)
+    still()
+    // The keys come up later, out of order, then a fresh W after STOW WORKPAD ramps and springs back as ever.
+    holdBurn(false, 2500); throttleUpLet(2600); run(2500, 2700)
+    stowWorkPad(); still()
+    throttleUp(3000); run(3000, 3300); throttleUpLet(3300); run(3300, 3300 + BRAWLER.analog!.springMs + 50)
+    still()
   })
 })

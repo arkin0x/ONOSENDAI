@@ -225,10 +225,10 @@ describe('a triangle on each missile in the display (owner, 2026-12-28)', () => 
   })
 })
 
-describe('the gatling loosens blocks in half the rounds (coordinator, 2026-12-28: "the blocks seem too resilient")', () => {
-  it('a common block takes 3 to 6 rounds', () => {
-    expect(ROUNDS_SHARE).toBe(0.5)
-    for (let k = 0; k <= 16; k++) expect(roundsFor(1, k)).toBeLessThanOrEqual(11)
-    expect(roundsFor(1, 8)).toBe(3)
+describe('the gatling loosens blocks in a tenth of round 2\'s rounds (round 3 halved them; owner, round 9: five times as effective)', () => {
+  it('a common block takes 1 to 3 rounds, never fewer than 1', () => {
+    expect(ROUNDS_SHARE).toBe(0.1)
+    for (let k = 0; k <= 16; k++) { expect(roundsFor(1, k)).toBeLessThanOrEqual(3); expect(roundsFor(1, k)).toBeGreaterThanOrEqual(1) }
+    expect(roundsFor(1, 8)).toBe(1)
   })
 })

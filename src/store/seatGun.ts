@@ -16,7 +16,7 @@
  */
 
 import { padBlockAt, withPadBlocks } from '../lib/ships/workPad'
-import { GATLING_RANGE, GATLING_RATE, HitTally, coilDir, coilHalfAngle, roundsFor } from '../lib/ships/gatling'
+import { GATLING_RANGE, GATLING_RATE, GATLING_TRACER_S, HitTally, coilDir, coilHalfAngle, roundsFor } from '../lib/ships/gatling'
 import { gunFx, noteTracer, seatGun, turnGun } from '../lib/ships/seatWeapon'
 import { blockBreak, gunHit, gunHold, gunRound, preloadGunSounds } from '../lib/ships/sound/gatlingSound'
 import { terrainCursor } from '../lib/terrain/terrainCursor'
@@ -87,8 +87,9 @@ function fireOne(s: TerrainSession, eye: readonly number[], look: readonly numbe
   if (padBlockAt(s, c[0], c[1], c[2]) > 0 || strikeGate(s)(c) || strikeResists(c, s)) return true
   const id = s.world.blockCs(c[0], c[1], c[2])
   if (tally.hit(`${c[0]},${c[1]},${c[2]}`, roundsFor(id, kOfCell(s, c)))) {
-    // It breaks loose: a burst of small pieces in its colour where it stood (lib/ships/brawler/blockBurst.ts).
-    burstBlock(gunBursts, [c[0] + 0.5, c[1] + 0.5, c[2] + 0.5], burstColour((blockKind(kindId(id)) ?? UNKNOWN_KIND).color, rgb), now)
+    // It breaks loose: a burst of small pieces in its colour where it stood (lib/ships/brawler/blockBurst.ts), as its
+    // tracer gets there (GATLING_TRACER_S), in step with the strike's sparks.
+    burstBlock(gunBursts, [c[0] + 0.5, c[1] + 0.5, c[2] + 0.5], burstColour((blockKind(kindId(id)) ?? UNKNOWN_KIND).color, rgb), now + GATLING_TRACER_S * 1000)
     // And its sound: the confirmation that it came loose (owner, 2026-12-29, approved; rate-limited there).
     broke++
     if (pendingField !== s) { pending = []; pendingField = s }

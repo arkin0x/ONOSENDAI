@@ -172,14 +172,14 @@ describe('the Brawler\'s throttle (owner, 2026-12-28)', () => {
 })
 
 describe('the gatling\'s rounds (coordinator, 2026-12-28)', () => {
-  it('a common block takes some 3 to 6 rounds (halved in round 3: "the blocks seem too resilient"); the rare ones far more', () => {
+  it('a common block takes 1 or 2 rounds near K 8 (halved in round 3, five times as effective in round 9); the rare ones far more', () => {
     for (let k = 5; k <= 11; k++) {
       const n = roundsFor(1, k)
-      expect(n).toBeGreaterThanOrEqual(3)
-      expect(n).toBeLessThanOrEqual(6)
+      expect(n).toBeGreaterThanOrEqual(1)
+      expect(n).toBeLessThanOrEqual(2)
     }
-    expect(roundsFor(1, 8)).toBe(3)
-    expect(roundsFor(B.GENESIS, 8)).toBeGreaterThan(50)
+    expect(roundsFor(1, 8)).toBe(1)
+    expect(roundsFor(B.GENESIS, 8)).toBe(15)
     expect(roundsFor(B.RELIC, 8)).toBeGreaterThan(roundsFor(B.GIBSONITE, 8))
     expect(BLOCK_WEIGHT[B.GENESIS]).toBeGreaterThan(BLOCK_WEIGHT[B.GIBSONITE])
     expect(GATLING_RANGE).toBe(64)

@@ -1529,17 +1529,18 @@ describe('the Brawler\'s seat (owner, 2026-12-28: "with working guns and missile
     holdFire()
     vi.advanceTimersByTime(GUN_SPINUP_MS - 100)
     expect(T().inventory.rounds).toBe(400)
-    // Up to speed, the first round leaves (a common block takes only some 3 since round 3): it is still there.
-    expect(need).toBeGreaterThanOrEqual(2)
+    // Up to speed, the first round leaves. A common block takes one fifth the rounds since round 9 (1 or 2): one that
+    // takes more than a round is still there after the first.
+    expect(need).toBeGreaterThanOrEqual(1)
     for (let i = 0; i < 60 && T().inventory.rounds === 400; i++) vi.advanceTimersByTime(10)
     expect(T().inventory.rounds).toBeLessThan(400)
-    expect(terrainSession!.world.blockCs(c[0], c[1], c[2])).toBe(id)
+    if (need > 1) expect(terrainSession!.world.blockCs(c[0], c[1], c[2])).toBe(id)
     vi.advanceTimersByTime(1500)
     releaseFire()
     vi.advanceTimersByTime(3000)
     vi.useRealTimers()
-    // The coil (owner's experiment, 2026-12-29): the rounds strike the corners of a hexagon 2 gibsons across round the
-    // aim, so the blocks round it come loose (lib/ships/gatling.ts coilDir).
+    // The coil (owner's experiment, 2026-12-29; 0.5 gibsons across since round 9): the rounds strike the corners of a
+    // hexagon round the aim, so the blocks round it come loose (lib/ships/gatling.ts coilDir).
     let loose = 0
     for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) if (terrainSession!.world.blockCs(c[0] + dx, c[1], c[2] + dz) === EMPTY) loose++
     expect(loose).toBeGreaterThan(0)

@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import { DoubleSide, Matrix4, type ShaderMaterial } from 'three'
 import { SALVAGE_RING_GLSL, SALVAGE_RING_LAMBERT, salvageRingLit } from '../ringLook'
-import { buildBrawlerRings, RINGS, RING_RADIUS, RING_TURN } from '../../ships/brawler/rings'
+import { buildBrawlerRings, RINGS, RING_BAND, RING_RADIUS, RING_TURN } from '../../ships/brawler/rings'
 import { salvageRing } from '../salvageModel'
 import { faceShare } from '../../../scene/shardLight'
 
@@ -32,11 +32,13 @@ describe('Salvage rings, one look', () => {
   })
 
   it('the Brawler rings are slim round the launcher body, back of its middle, and turn slowly', () => {
-    const ring = salvageRing(1)
-    let outer = 0
-    for (let i = 0; i < ring.positions.length; i += 3) outer = Math.max(outer, Math.hypot(ring.positions[i], ring.positions[i + 2]))
-    // The seven tubes reach about 0.55 from the launcher's line: the ring a hair outside them, no hoop round the screen.
-    expect(outer * RING_RADIUS).toBeLessThan(0.65)
+    const ring = salvageRing(1, RING_BAND)
+    let outer = 0, inner = Infinity
+    for (let i = 0; i < ring.positions.length; i += 3) { const r = Math.hypot(ring.positions[i], ring.positions[i + 2]); outer = Math.max(outer, r); inner = Math.min(inner, r) }
+    // The launcher's body reaches 0.543 from its line and its collar 0.584 (round 9, owner: the ring "cuts into" the
+    // pods): the ring's inner edge clears both, and it stays slim, no hoop round the screen.
+    expect(inner * RING_RADIUS).toBeGreaterThan(0.584)
+    expect(outer * RING_RADIUS).toBeLessThan(0.7)
     for (const r of RINGS) expect(r.back).toBeGreaterThan(0)
     expect(RING_TURN).toBeLessThanOrEqual(0.4)
   })

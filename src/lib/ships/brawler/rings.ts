@@ -25,8 +25,14 @@ export const RINGS: ReadonlyArray<{ back: number; lean: readonly [number, number
   { back: 0.35, lean: [4, 2], turn: -1 },
   { back: 0.45, lean: [-3, 4], turn: 1 },
 ]
-/** How far round each ring is, in the model's units: slim round the seven tubes, which reach about 0.55 from the line, its outer edge (1.16 of this) a hair outside them. */
-export const RING_RADIUS = 0.52
+/**
+ * How far round each ring's middle is, in the model's units, and how slim its band is against the Salvage's own
+ * (salvageModel.ts salvageRing `thin`): round 9 (owner, 2026-12-29: the ring "cuts into the hex pods"): the launcher's
+ * body reaches 0.543 from its line and its collar behind the rings 0.584, so the band's inner edge (its points, at
+ * RING_BAND_EDGES.inner of its thickness in) stands clear of both at 0.617, its outer edge at 0.68. Was 0.52 at the full
+ * band, which ran through the tubes from 0.47 to 0.60. The look is the same (lib/salvage/ringLook.ts).
+ */
+export const RING_RADIUS = 0.64, RING_BAND = 0.4
 /** How fast the rings turn, radians a second, at rest and just after a launch: calm at the edge of sight (owner, 2026-12-28: "spin slower"). */
 export const RING_TURN = 0.4, RING_TURN_LAUNCH = 3
 
@@ -77,7 +83,7 @@ export interface BrawlerRings {
 /** The rings for both launchers. `rig`: drawn in the eye's space through this matrix (the seat). */
 export function buildBrawlerRings(opts: { rig?: Matrix4 } = {}): BrawlerRings {
   const geos: BufferGeometry[] = ([1, 2, 3] as const).map((t) => {
-    const r = salvageRing(t)
+    const r = salvageRing(t, RING_BAND)
     const g = new BufferGeometry()
     g.setAttribute('position', new Float32BufferAttribute(r.positions, 3))
     g.setAttribute('color', new Float32BufferAttribute(r.colors, 3))

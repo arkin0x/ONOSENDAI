@@ -30,6 +30,7 @@ import type { WellBuildsHook } from '../lib/gravityWell/wellWalk'
 import { CORE_BLOCK } from '../lib/gravityWell/wellRules'
 import { TIERS, recentred, stateAt, wellOf, type WildWell } from '../lib/wildWells/wildWells'
 import { blockKind } from '../lib/terrain/blocks'
+import { crafted } from '../lib/materials/craft/cells'
 import { isAurora, isQuarry, placeable } from '../lib/terrain/terrainDb'
 import { isFlareSlot } from '../lib/flare/flareItem'
 import { heldInHand } from '../lib/terrain/hotbarSlots'
@@ -381,16 +382,23 @@ function bodyCells(w: SandboxWell): Cell[] {
   return out
 }
 
+/** Whether cell `c` of well `w` is one the walker's body takes now (PLACE refuses it, and no ghost is drawn there). */
+export const inBody = (w: SandboxWell, c: Cell): boolean => bodyCells(w).some((b) => sameCell(b, c))
+
 /** A shard in hand: the workshop shard's id, or null. */
 function shardInHand(): string | null {
   const e = heldInHand(useTerrain.getState().inventory)
   return e && e.kind === 'shard' ? e.id : null
 }
 
-/** A plain block in hand to set on a well (never a tool, a charge, a flare, an Aurora or the Singularity cores), or null. */
+/**
+ * A plain terrain block in hand to set on a well, or null: never a tool, a charge, a flare, an Aurora, the Singularity
+ * cores, nor a crafted material (its shapes are worked out on the world's grid, and crafted things are never blocks:
+ * NOT BLOCK WORLD).
+ */
 export function blockForWell(): number | null {
   const id = placeable(useTerrain.getState().inventory)
-  if (id === null || isQuarry(id) || isFlareSlot(id) || isAurora(id) || id === CORE_BLOCK || !blockKind(id)) return null
+  if (id === null || isQuarry(id) || isFlareSlot(id) || isAurora(id) || id === CORE_BLOCK || crafted(id) || !blockKind(id)) return null
   return id
 }
 
@@ -405,7 +413,7 @@ export function placeOnWell(aim: WellAim): boolean {
   const b = buildsOf(aim.well.id)
   const key = cellKey(t)
   if (b.blocks.has(key) || b.shards.has(key)) return true
-  if (bodyCells(aim.well).some((c) => sameCell(c, t))) { st.say('Step back to place it.'); return true }
+  if (inBody(aim.well, t)) { st.say('Step back to place it.'); return true }
   const shard = shardInHand()
   if (shard) {
     b.shards.set(key, shard)

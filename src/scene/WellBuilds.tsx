@@ -25,11 +25,11 @@ import { clearTable, seeThroughTable, tileTable } from '../lib/terrain/blocks'
 import { idx } from '../lib/terrain/coords'
 import { ATLAS, CELL, PER_ROW, buildAtlas } from '../lib/terrain/tiles'
 import { stateAt } from '../lib/wildWells/wildWells'
-import { buildsOf, placeableOnWell, startWellBuild, useWellBuilds, wellAim, type SandboxWell } from '../store/wellBuilds'
+import { buildsOf, inBody, placeableOnWell, startWellBuild, useWellBuilds, wellAim, type SandboxWell } from '../store/wellBuilds'
 import { useCyberspace } from '../store/useCyberspace'
 import { useWorkshop } from '../store/useWorkshop'
 import { wildClock } from '../store/wildClock'
-import { drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
+import { drawnScale, originMatrix } from './TerrainLayer'
 import { WellLook } from './GravityWells'
 import { WildLook } from './WildWells'
 import { ShardMesh } from './ShardMesh'
@@ -289,7 +289,6 @@ function WellFrame({ well, axes }: { well: SandboxWell; axes: ViewAxes }): JSX.E
     const f = frame.current
     if (!f) return
     const zoom = drawnScale()
-    void drawnAnchor()
     if (well.wild) {
       originMatrix({ x: well.wild.bx, y: well.wild.by, z: well.wild.bz }, axes, zoom, m)
       stateAt(well.wild, wildClock.now(), sc.p, sc.v)
@@ -305,7 +304,7 @@ function WellFrame({ well, axes }: { well: SandboxWell; axes: ViewAxes }): JSX.E
     // The aim, when it is on this well.
     const a = wellAim.now && wellAim.now.well.key === well.key ? wellAim.now : null
     const hitKey = a && !a.hit.core ? `${a.hit.cell.f}:${a.hit.cell.i}:${a.hit.cell.j}:${a.hit.cell.k}` : ''
-    const target = a && a.target && placeableOnWell() ? a.target : null
+    const target = a && a.target && placeableOnWell() && !inBody(well, a.target) ? a.target : null
     const ghostKey = target ? `${target.f}:${target.i}:${target.j}:${target.k}` : ''
     const key = `${hitKey}|${ghostKey}`
     if (key !== aim.last) {

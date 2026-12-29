@@ -72,7 +72,7 @@ import { otherPadPress, pressDown, pressDownUnderGravity } from '../store/downGr
 import { mossLetGo } from '../store/mossCaught'
 import { holdEnd, holdReleaseAll, holdStart, setRunKey } from '../store/walkHold'
 import { addWalkInputCloser, setWalkMenuCovering, walkInputOpen, walkMenuCovering } from '../store/walkInput'
-import { allStop, gravityChoice, holdBurn, holdReverse, useShip, shipParked, shipKeysReleased, throttleDown, throttleHeld, throttleUp, throttleUpLet } from '../store/useShip'
+import { allStop, gravityChoice, holdAccel, holdBurn, holdReverse, useShip, shipParked, shipKeysReleased, throttleDown, throttleHeld, throttleUp, throttleUpLet } from '../store/useShip'
 import { refuel, useFuelPlate } from '../store/shipFuel'
 import { canFly, stopFlyHere, useViewFly, type FlyDir } from '../lib/viewFly'
 import { useRegion } from '../store/useRegion'
@@ -220,6 +220,13 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
   // S held at a standstill is back thrust. A and D, Space and C are the thrusters, as WALK's own keys below.
   if (useShip.getState().seated && !event.ctrlKey && !event.metaKey && !event.altKey) {
     setRunKey(false)
+    // A ground vehicle (lib/ships/ground/ride.ts; the Cyber Hornet): Shift and C are ACCEL while held, in the
+    // afterburner's and DOWN's places; Z is nothing, its GRAVITY being the seat's. A and D steer (WALK's side holds,
+    // store/useShip.ts groundFrame), and Space is the walk's own jump.
+    if (useShip.getState().seated?.ground) {
+      if (isShift(event.code) || event.code === 'KeyC') { event.preventDefault(); if (!event.repeat && walkInputOpen(true)) holdAccel(true); return true }
+      if (event.code === 'KeyZ') { event.preventDefault(); return true }
+    }
     if (isShift(event.code)) { event.preventDefault(); if (!event.repeat && walkInputOpen(true)) holdBurn(true); return true }
     const up = event.code === 'KeyW' || event.code === 'ArrowUp', down = event.code === 'KeyS' || event.code === 'ArrowDown'
     if (up || down) {
@@ -287,6 +294,7 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
 export function walkKeyUp(code: string, shiftKey = false): void {
   if (useShip.getState().seated) {
     if (isShift(code)) holdBurn(false)
+    if (isShift(code) || code === 'KeyC') holdAccel(false)
     if (code === 'KeyS' || code === 'ArrowDown') holdReverse(false)
     if (code === 'KeyW' || code === 'ArrowUp') throttleUpLet()
   }

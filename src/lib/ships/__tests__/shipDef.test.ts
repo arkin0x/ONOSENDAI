@@ -15,7 +15,7 @@ import { emptyInventory, isShip, ownsShip, placeable, tidyInventory, withShip, w
 import { isTool } from '../../terrain/hotbarSlots'
 import { deltaOf, emptyDelta, emptyRecord, inventoryFrom, withDelta } from '../../inventoryRecord'
 import { setShipReleasedForTest } from '../released'
-import { BLUEPRINT_SHIPS, BRAWLER, SAILFIN, SHIP_CRUISE_MAX, SHIP_KINDS, SKIFF, isShipItem, isShipPrize, shipByCard, shipByItem, shipKind, shipOfPrize, shipToolName } from '../shipDef'
+import { BLUEPRINT_SHIPS, BRAWLER, HORNET, SAILFIN, SHIP_CRUISE_MAX, SHIP_KINDS, SKIFF, isShipItem, isShipPrize, shipByCard, shipByItem, shipKind, shipOfPrize, shipToolName } from '../shipDef'
 import { DETENT_PX, REST_MS, SIDE_DEAD_PX, SIDE_FULL_PX, ThrottleDrag } from '../throttleDrag'
 import { FLUID_RUN_SPEED } from '../../fluidWalk'
 
@@ -62,7 +62,7 @@ describe('the Skiff', () => {
   })
 
   it('the Sailfin, the starter: slower everywhere, livelier, softer into the afterburner, and the one that runs out', () => {
-    expect(SHIP_KINDS).toEqual([SAILFIN, SKIFF, BRAWLER])
+    expect(SHIP_KINDS).toEqual([SAILFIN, SKIFF, BRAWLER, HORNET])
     expect(SAILFIN).toMatchObject({ id: 'sailfin', name: 'The Sailfin', steps: [0, 14, 18, 22], burn: 36, power: 'glowcore' })
     expect(SAILFIN.steps[1]).toBeGreaterThan(FLUID_RUN_SPEED)
     expect(SAILFIN.steps[3]).toBeLessThan(SKIFF.steps[2])

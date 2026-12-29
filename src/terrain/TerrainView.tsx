@@ -104,6 +104,7 @@ import { ShipFace } from './ShipFace'
 import { ShipCockpit } from './ShipCockpit'
 import { useShip } from '../store/useShip'
 import { ShipSpeed } from './ShipSpeed'
+import { ShipScreenHud } from './ShipScreenHud'
 import { ShipRefuel } from '../hud/ShipRefuel'
 import { aurorasFree, useAuroras } from '../store/useAuroras'
 import { flareSlotOf } from '../lib/flare/flareItem'
@@ -2007,6 +2008,7 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
         <TerrainCrew />
         <HotbarSlots view={behind} after={<ShipOrGravityChip />} />
         <ShipSpeed />
+        <ShipScreenHud />
         {/* PLACE with Singularity cores in hand: the gravity well's card (WellPlaceCard.tsx; DECK-0010 §8.12.3). */}
         <WellPlaceCard />
         {/* MAIN's bottom row under the hotbar (menu, chat, the star, STOP, the bag, VIEW). No key line under it: every

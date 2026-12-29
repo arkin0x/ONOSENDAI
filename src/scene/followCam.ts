@@ -28,6 +28,7 @@ import {
 const RAD = Math.PI / 180
 const X = new Vector3(1, 0, 0)
 const Y = new Vector3(0, 1, 0)
+const Z_AXIS = new Vector3(0, 0, 1)
 
 /** What one frame needs to know. */
 export interface FollowFrame {
@@ -52,6 +53,11 @@ export interface FollowFrame {
    * cast (`free`) keeps it out of walls all the way round, and the look and the keys never see it (`head`).
    */
   swing?: number
+  /**
+   * How far the camera rolls about its own forward, radians, positive to the right: a ground vehicle's share of its lean
+   * into a turn (lib/ships/ground/ride.ts camRoll; owner, 2026-12-29: "roll the camera like a third"). Left out, 0.
+   */
+  roll?: number
 }
 
 /** The share of a lag left after `dt`, and how much a steady move of `d` in that time adds to it: exact for any dt. */
@@ -75,6 +81,8 @@ export class FollowCam {
   get pilot(): Quaternion { return this.keptQuat }
   /** Your eye now, render space, while applied. */
   readonly eye = new Vector3()
+  /** Up for you, render space, as of the last frame applied: what a ground vehicle seen from outside stands on. */
+  readonly up = new Vector3(0, 1, 0)
   /** How far behind you the camera is drawn, in cells: 0 at your eye. */
   distance = 0
   /** The near plane this frame asks for. */
@@ -195,6 +203,7 @@ export class FollowCam {
     if (!f.on && this.open === 0 && !this.from) { if (this.started) this.reset(); return }
     this.eye.copy(camera.position)
     this.keptQuat.copy(camera.quaternion)
+    this.up.copy(f.up)
     this.right.set(1, 0, 0).applyQuaternion(camera.quaternion)
     this.fwd.set(0, 0, -1).applyQuaternion(camera.quaternion)
     const pitch = Math.asin(clamp(this.fwd.dot(f.up), -1, 1))
@@ -271,6 +280,8 @@ export class FollowCam {
       camera.position.copy(this.eye).lerp(this.pivot, s)
       camera.quaternion.copy(this.keptQuat).slerp(this.q, s)
     }
+    // A ground vehicle's lean, a share of it, about the camera's own forward (FollowFrame roll).
+    if (f.roll) camera.quaternion.multiply(this.turn.setFromAxisAngle(Z_AXIS, -f.roll * s))
     // No room even for the nearest: what stands between it and your back is not drawn.
     if (tight && !f.slidesIn) this.near = Math.max(CAMERA_NEAR, this.distance - f.body - 0.1)
     camera.updateMatrixWorld()

@@ -9,6 +9,11 @@
  * Down is the walk's own, and nothing is published for it. Only your own
  * walk: nobody else is told. Walls, ceilings, corners and edges are the
  * preview's (lib/materials/mossWalls.ts, lib/materials/mossCorner.ts).
+ *
+ * A GROUND VEHICLE'S SEAT (lib/ships/ground/ride.ts; the Cyber Hornet, owner, 2026-12-29: "as if all shards and blocks
+ * are mossveil to the cyber hornet"): the same rule, with every solid block holding it as Mossweave holds a walker
+ * (`grips`), walls and ceilings on, and an edge gone over only where the face round it is the kind's wrapDepth deep.
+ * Nothing of Mossweave's is heard there: the vehicle's sound is its own.
  */
 
 import { create } from 'zustand'
@@ -74,6 +79,15 @@ let ours: unknown = null
 
 const AXES: readonly AxisName[] = ['x', 'y', 'z']
 
+/** Seated in a ground vehicle (lib/ships/ground/ride.ts): every solid block holds it. */
+const groundSeat = (): boolean => shipDrive.seated && !!shipDrive.ground
+/** Whether block `id` holds you to its face: Mossweave, or in a ground vehicle any solid block. */
+const grips = (id: number): boolean => id === MOSSWEAVE || (groundSeat() && solid(id))
+/** Walls and ceilings take you here: Mossweave's switch (`?mosswalls=0` turns it off), and always in a ground vehicle. */
+const wallsHere = (): boolean => mossWallsOn() || groundSeat()
+/** Mossweave's sounds: never in a ground vehicle. */
+const play = (...a: Parameters<typeof sfx.play>): boolean => !groundSeat() && sfx.play(...a)
+
 /** Turn the view so `up` is up: down follows it (store/useWalk.ts), and the face is under your feet. */
 function turnTo(up: AxisDirection): void {
   const cs = useCyberspace.getState()
@@ -104,7 +118,7 @@ function faceMet(inAir: boolean, jumpedUp: boolean): AxisDirection | null {
   if (!s) return null
   const down = walkDown()
   const cell = offsetOf(s, headNow())
-  const is = (x: number, y: number, z: number): boolean => s.world.blockCs(x, y, z) === MOSSWEAVE
+  const is = (x: number, y: number, z: number): boolean => grips(s.world.blockCs(x, y, z))
   const a = AXES.indexOf(down.axis)
   // In the air you are not where the walk last stood: the fall has carried you `walkFall.offset` gibsons up from there.
   if (inAir && walkFall.active) cell[a] -= down.dir * Math.round(walkFall.offset)
@@ -158,7 +172,7 @@ function groundMet(up: AxisDirection): boolean {
   const c = offsetOf(s, headNow())
   c[AXES.indexOf(up.axis)] -= up.dir
   const id = s.world.blockCs(c[0], c[1], c[2])
-  return id !== MOSSWEAVE && solid(id)
+  return !grips(id) && solid(id)
 }
 
 /** `face` takes you: the view turns to it, and you are on your way to standing on it (`arriving`). */
@@ -206,7 +220,7 @@ setCornerHook((from, to, g, floored, main) => {
   const s = terrainSession
   // Asked again before the frame after a turn has run (a lone block, a slow frame: the next edge is one gibson on): the
   // face just taken has you already, and its edge is an edge all the same.
-  if (!s || !st.caught || !mossWallsOn() || fallState()) return 'go'
+  if (!s || !st.caught || !wallsHere() || fallState()) return 'go'
   const a = offsetOf(s, from), b = offsetOf(s, to)
   const block = (c: Cell): number => s.world.blockCs(c[0], c[1], c[2])
   // More toward the edge than along it (the owner, 2026-12-26: "within 45° of the edge"), by what is pushed; coasting, never.
@@ -214,7 +228,7 @@ setCornerHook((from, to, g, floored, main) => {
     const mine = Math.abs(fluidWish[axis])
     return mine > 1e-9 && AXES.every((o) => o === axis || o === g.axis || mine >= Math.abs(fluidWish[o]) - 1e-9)
   }
-  const step = cornerStep(a, b, g, floored, (c) => block(c) === MOSSWEAVE, (c) => solid(block(c)), toward, main.axis)
+  const step = cornerStep(a, b, g, floored, (c) => grips(block(c)), (c) => solid(block(c)), toward, main.axis, groundSeat() ? shipDrive.ground!.wrapDepth : 1)
   // An edge met mostly along it holds you, whatever face you are on.
   if (step === 'hold') return 'stop'
   if (typeof step === 'string') return home === null ? 'go' : step
@@ -239,12 +253,12 @@ setCornerHook((from, to, g, floored, main) => {
 let can = false
 setLiftCap((at, axis, dir, down) => {
   const s = terrainSession
-  if (!s || !can || !mossWallsOn()) return null
+  if (!s || !can || !wallsHere()) return null
   const c = offsetOf(s, at)
   c[AXES.indexOf(axis)] += dir
-  if (s.world.blockCs(c[0], c[1], c[2]) !== MOSSWEAVE) return null
+  if (!grips(s.world.blockCs(c[0], c[1], c[2]))) return null
   c[AXES.indexOf(down.axis)] -= down.dir
-  return s.world.blockCs(c[0], c[1], c[2]) === MOSSWEAVE ? 1n : null
+  return grips(s.world.blockCs(c[0], c[1], c[2])) ? 1n : null
 })
 
 /** The view back to the up it had before a face took you. */
@@ -263,7 +277,7 @@ function publish(): void {
   if (useMossCaught.getState().caught === st.caught) return
   useMossCaught.setState({ caught: st.caught })
   // Creeping vines as it takes you, and quieter as it lets go (lib/sfx.ts). With walls and ceilings only, for now.
-  if (mossWallsOn()) sfx.play(st.caught ? 'mossCatch' : 'mossLetGo')
+  if (mossWallsOn()) play(st.caught ? 'mossCatch' : 'mossLetGo')
 }
 
 /** How far a fall with no jump in it must come down, gibsons, to be a landing you hear: more than one block's step. */
@@ -289,7 +303,7 @@ function mossUnder(): boolean {
   stood = h
   stoodWay = way
   under[a] += down.dir
-  return s.world.blockCs(under[0], under[1], under[2]) === MOSSWEAVE
+  return grips(s.world.blockCs(under[0], under[1], under[2]))
 }
 
 /** One frame: read the walk, apply the rule. Fails as not caught. */
@@ -297,7 +311,7 @@ export function mossCaughtFrame(): void {
   try {
     const cs = useCyberspace.getState()
     const w = useWalk.getState()
-    frame.able = cs.walking && cs.atHead() && w.gravity && !w.riding && !shipDrive.seated && !wellHold.active && terrainSession !== null
+    frame.able = cs.walking && cs.atHead() && w.gravity && !w.riding && (!shipDrive.seated || groundSeat()) && !wellHold.active && terrainSession !== null
     can = frame.able
     const f = frame.able ? fallState() : null
     frame.air = f !== null || (frame.able && w.falling)
@@ -306,9 +320,9 @@ export function mossCaughtFrame(): void {
     if (f === null && seen !== null) came = { leapt: jumped || frame.doubled, fell: peak - low }
     // `rose` where the fall has it: a ceiling met before the first frame leaves `v0` at rest.
     if (f === null) { seen = null; jumped = false; bent = false; peak = 0 } else if (seen === null) { seen = f; jumped = (f.rose ?? f.v0 > 0) && !f.doubled; bent = false; peak = 0 }
-    const walls = mossWallsOn()
+    const walls = wallsHere()
     // A jump from Mossweave (stood on, or caught on any face): its fast crinkles that slow (lib/sfxMoss.ts MOSS_JUMP), for everyone. The second jump, in the air, is from nothing.
-    if (fresh && jumped && (st.caught || frame.moss)) sfx.play('mossJump')
+    if (fresh && jumped && (st.caught || frame.moss)) play('mossJump')
     // One jump off a face and it still has you, floor, wall or ceiling: the jump goes out from the face and comes back
     // down onto it (the owner, 2026-12-25, on a low wall: "i should come back down onto the wall i was on"). Another
     // face met in that jump takes you from it (below); the second jump, or a tap on CAUGHT, lets go.
@@ -354,7 +368,7 @@ export function mossCaughtFrame(): void {
       if (face) {
         leave(stoodOn ?? upOf(walkDown()))
         take(face)
-        sfx.play('mossCatch')
+        play('mossCatch')
       }
     }
     const before = stood
@@ -363,7 +377,7 @@ export function mossCaughtFrame(): void {
     // down of one block is a step, not a landing.
     // Asked once you are down: the walk may still call itself falling for a frame after the fall is gone.
     if (came && !frame.air) {
-      if (frame.moss && (came.leapt || came.fell >= LAND_FALL)) sfx.play('mossLand', Math.min(1, came.fell / LAND_FULL))
+      if (frame.moss && (came.leapt || came.fell >= LAND_FALL)) play('mossLand', Math.min(1, came.fell / LAND_FULL))
       came = null
     }
     if (!frame.able) came = null

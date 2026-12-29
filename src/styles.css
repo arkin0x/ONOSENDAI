@@ -24647,6 +24647,8 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 /* A throttle with an analog band (lib/ships/analogThrottle.ts; owner, 2026-12-28, the Brawler's: "a custom orange
    throttle UI"): the same lever in orange, its foot a wedge that fills as the lever eases up and empties as it springs back. */
 .ship-throttle.is-analog.is-orange { --stick-rgb: 255, 138, 36; }
+/* The Cyber Hornet's (owner, 2026-12-29): the same lever in its yellow, the Chevron's (lib/ships/hornet/hud.ts). */
+.ship-throttle.is-analog.is-yellow { --stick-rgb: 255, 196, 0; }
 .ship-throttle__wedge { fill: rgba(var(--stick-rgb), 0.08); stroke: rgba(var(--stick-rgb), 0.45); stroke-width: 1; stroke-linejoin: miter; }
 .ship-throttle__wedge.is-lit { fill: rgba(var(--stick-rgb), 0.62); stroke: rgb(var(--stick-rgb)); filter: drop-shadow(0 0 4px rgba(var(--stick-rgb), 0.8)); }
 .ship-throttle.is-analog .ship-throttle__notch.is-zero { stroke: rgba(var(--stick-rgb), 0.8); }
@@ -24975,3 +24977,11 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 /* The Hammer's slot, whichever slot it is in: a worn yellow line, its head drawn in it as the Compiler's is. */
 .terrain-slot--hammer { --terrain-line: rgba(226, 186, 64, 0.7); color: #e8c25a; }
 .terrain-slot--hammer.is-on { --terrain-line: #e8c25a; }
+
+/* A ship's own display on the screen from the seat (terrain/ShipScreenHud.tsx): over the scene, under the controls, never touched. */
+.ship-screen-hud { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+
+/* A ground vehicle's seat: DOWN is ACCEL (hud/TouchControls.tsx walkPad), the same round button in the same place; lit in
+   the bike's yellow while held. */
+.walkside .touchpad__key--down.is-accel .touchpad__sub { font-size: 7px; letter-spacing: 0.1em; padding-left: 0.1em; }
+.walkside .touchpad__key--down.is-accel.is-held { background: rgba(255, 196, 0, 0.42); border-color: rgb(255, 196, 0); color: #fff; }

@@ -9,10 +9,12 @@
 import type { Object3D } from 'three'
 import { FOLLOW_DISTANCE, FOLLOW_DISTANCE_PER_CELL } from '../followSettings'
 import { shipFlight } from './flight'
-import { BRAWLER, SAILFIN, SKIFF } from './shipDef'
+import { BRAWLER, HORNET, SAILFIN, SKIFF } from './shipDef'
 import { BRAWLER_ENGINE, BRAWLER_GLOWS, BRAWLER_REACH, BRAWLER_SCALE, BRAWLER_SPAN, BRAWLER_TIPS } from './brawler/model'
 import type { GlowLight } from './shipGlow'
 import { buildBrawlerOutside } from './brawler/brawlerOutside'
+import { buildHornetOutside } from './hornet/hornetOutside'
+import { HORNET_REACH, HORNET_SCALE, HORNET_SPAN, HORNET_TIPS, hornetGlows } from './hornet/look'
 import { SAILFIN_ENGINE, SAILFIN_REACH, SAILFIN_SPAN, SAILFIN_TIPS } from './sailfin/model'
 import { buildSailfinOutside } from './sailfin/sailfinOutside'
 import { SKIFF_REACH } from './skiff/model'
@@ -41,6 +43,12 @@ export interface ShipOutsideLook {
    * SHIP_GLOWS: each its place from the pilot's eye in these axes at scale 1, its colour, strength and reach. Empty: none.
    */
   glowLights: readonly GlowLight[]
+  /**
+   * A ground vehicle's (lib/ships/ground/ride.ts): built about the pilot's eye as every ship is, its wheels on the
+   * surface under you, it is turned with its nose laid along that surface (no pitch) and leaned into a turn by the
+   * flight's own lean (shipFlight.lean). Left out: a ship, turned with the look, pitch and all.
+   */
+  rides?: boolean
 }
 
 const LOOKS: Record<string, ShipOutsideLook> = {
@@ -75,6 +83,18 @@ const LOOKS: Record<string, ShipOutsideLook> = {
     build: (lite) => buildBrawlerOutside({ cruise: Math.max(...BRAWLER.steps), lite }),
     // Red each side, violet ahead, yellow above, green below and violet behind (brawler/model.ts BRAWLER_GLOWS).
     glowLights: BRAWLER_GLOWS,
+  },
+  // The Cyber Hornet (hornet/hornetOutside.ts): a bike on the ground under you, its rider's eye where a walker's is, its
+  // fans opening with the speed and its light trail behind it; its hoops light the ground in its colour.
+  [HORNET.id]: {
+    scale: HORNET_SCALE,
+    reach: HORNET_REACH,
+    engine: { at: [0, -1.2, 2.4], size: 0 },
+    span: HORNET_SPAN,
+    tips: HORNET_TIPS,
+    build: (lite) => buildHornetOutside({ lite }),
+    glowLights: hornetGlows(),
+    rides: true,
   },
 }
 

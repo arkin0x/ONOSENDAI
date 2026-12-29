@@ -49,7 +49,7 @@ async function take(id, query, size) {
     const got = await page.evaluate(() => ({ error: window.__error, stats: window.__stats, png: window.__png }))
     if (got.error) throw new Error(got.error)
     if (got.stats.parts.some((p) => p.includes(':SIMPLE:'))) throw new Error('the ship was drawn in the simple metal, not the full one')
-    if (!/calm=0/.test(query) && !got.stats.calmed) throw new Error('the hull panels were not left out: the metal shader no longer has the line the bay looks for (ship-icon.entry.ts PANELS)')
+    if (!/calm=0/.test(query) && got.stats.skyMetal > 0 && !got.stats.calmed) throw new Error('the hull panels were not left out: the metal shader no longer has the line the bay looks for (ship-icon.entry.ts PANELS)')
     return { png: Buffer.from(got.png.split(',')[1], 'base64'), stats: got.stats }
   } finally { await ctx.close() }
 }

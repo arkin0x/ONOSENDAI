@@ -1888,6 +1888,8 @@ export function Rig(): JSX.Element {
         // back on the afterburner (lib/ships/outside.ts shipViewShare). 1 on foot and on a wide screen.
         zoom: followZoom.value * (ship ? shipViewShare(ship.id, state.size.width / Math.max(1, state.size.height), Math.tan((rigCamera.fov * Math.PI) / 360)) * rearShare(ship.id, swing) : 1),
         swing,
+        // A ground vehicle's lean, the camera's share of it (lib/ships/ground/ride.ts camRoll).
+        roll: ship ? shipFlight.camRoll ?? 0 : 0,
         // Only a ship may slide into first person where it is tight (owner, 2026-12-21).
         slidesIn: ship !== null,
         free: room.free,

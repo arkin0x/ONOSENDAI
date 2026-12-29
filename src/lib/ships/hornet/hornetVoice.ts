@@ -1,0 +1,178 @@
+/**
+ * hornetVoice.ts - the Cyber Hornet's sound: one recorded loop, pitched and filtered by speed, and one-shots for what
+ * happens on the bike (owner, 2026-12-29: engine B "Turbine"; onosendai/cyber-hornet-2026-12-29/sound/NOTES.md).
+ *
+ * It is the only vehicle whose engine is recordings (public/audio/hornet, CREDITS.md), so it is not a definition on the
+ * synthesised voice graph the ships share (lib/ships/sound/shipVoice.ts): it is a sound of its own behind the same
+ * ShipSound the flight side calls, and behind the same gates (shipSoundAllowed: MUTE ALL, Sound effects off, TV, a
+ * hidden page).
+ *
+ * | Part | What |
+ * |---|---|
+ * | the loop | `loop.file`, looped between `loopStart` and `loopEnd` seconds; its rate, a two-stage low-pass's cutoff and its gain each a curve of x = speed / top (HORNET_TURBINE) |
+ * | the one-shots | `shots[name]`: a file each, played once when that happens (ACCEL pressed and let go, the fans opening and folding, a jump, a landing). None given, nothing is heard: slice 2 brings them |
+ *
+ * A failure is silent: a sound never stops the bike.
+ */
+
+import { audioContext, wantSound } from '../../audioContext'
+import { wakeAudio } from '../../audioWake'
+import { shipFlight } from '../flight'
+import type { ShipFlightState } from '../look/shipFlightState'
+import { shipSoundAllowed, type ShipSound } from '../sound/shipSound'
+
+/** What happens on the bike that may have a one-shot of its own. */
+export type HornetShot = 'accelPress' | 'accelRelease' | 'fansOpen' | 'fansFold' | 'jump' | 'land'
+
+export interface LoopVoiceDef {
+  /** The loop: its file, and the stretch of it that loops, seconds. */
+  loop: { file: string; loopStart: number; loopEnd: number }
+  /** Its playback rate, the low-pass's cutoff (Hz) and its gain, each for x = speed / top, 0 to 1. */
+  rate: (x: number) => number
+  cutoff: (x: number) => number
+  gain: (x: number) => number
+  /** How loud it is at a gain of 1. */
+  level: number
+  /** The one-shots, a file each; one left out is not heard. */
+  shots: Partial<Record<HornetShot, { file: string; level: number }>>
+}
+
+/** Engine B "Turbine", as the sound designer's notes give its curves (sound/NOTES.md, "B"). */
+export const HORNET_TURBINE: LoopVoiceDef = {
+  loop: { file: '/audio/hornet/engine-loop.mp3', loopStart: 3, loopEnd: 9 },
+  rate: (x) => 0.5 * Math.pow(4, Math.pow(x, 0.85)),
+  cutoff: (x) => 700 * Math.pow(18000 / 700, Math.pow(x, 0.9)),
+  gain: (x) => 0.32 + 0.68 * Math.pow(x, 0.6),
+  level: 0.42,
+  shots: {},
+}
+
+const clamp01 = (n: number): number => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0)
+
+/** Decoded files, by path, per context. */
+const decoded = new WeakMap<AudioContext, Map<string, Promise<AudioBuffer | null>>>()
+function bufferOf(ac: AudioContext, file: string): Promise<AudioBuffer | null> {
+  let m = decoded.get(ac)
+  if (!m) decoded.set(ac, (m = new Map()))
+  let p = m.get(file)
+  if (!p) {
+    p = fetch(file).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status))))).then((b) => ac.decodeAudioData(b)).catch(() => null)
+    m.set(file, p)
+  }
+  return p
+}
+
+interface Live { ac: AudioContext; out: GainNode; gate: GainNode; f1: BiquadFilterNode; f2: BiquadFilterNode; src: AudioBufferSourceNode | null; open: boolean; timer: ReturnType<typeof setTimeout> | null; gone: boolean }
+
+/** A sound of one pitched, filtered loop and its one-shots, for the flight side (lib/ships/flight.ts ShipSound). */
+export function makeLoopSound(def: LoopVoiceDef): ShipSound & { shot(name: HornetShot): boolean } {
+  let live: Live | null = null
+  let was = { accel: 0, fans: 0, air: false }
+
+  const gate = (l: Live): void => {
+    const open = shipSoundAllowed()
+    if (open === l.open) return
+    l.open = open
+    const t = l.ac.currentTime
+    l.gate.gain.cancelScheduledValues(t)
+    l.gate.gain.setTargetAtTime(open ? 1 : 0, t, 0.05)
+  }
+  const end = (): void => {
+    const l = live
+    if (!l) return
+    live = null
+    l.gone = true
+    if (l.timer) clearTimeout(l.timer)
+    try { l.src?.stop() } catch { /* stopped */ }
+    try { l.gate.disconnect() } catch { /* gone */ }
+  }
+  const set = (l: Live, x: number, at: number): void => {
+    const t = l.ac.currentTime
+    if (l.src) l.src.playbackRate.setTargetAtTime(def.rate(x), t, at)
+    const c = Math.min(def.cutoff(x), l.ac.sampleRate / 2 - 100)
+    l.f1.frequency.setTargetAtTime(c, t, at)
+    l.f2.frequency.setTargetAtTime(c, t, at)
+    l.out.gain.setTargetAtTime(def.gain(x) * def.level, t, at)
+  }
+  const shot = (name: HornetShot): boolean => {
+    const l = live, s = def.shots[name]
+    if (!l || !s || !l.open || l.ac.state !== 'running') return false
+    void bufferOf(l.ac, s.file).then((buf) => {
+      if (!buf || live !== l || l.gone) return
+      const src = l.ac.createBufferSource(), g = l.ac.createGain()
+      src.buffer = buf
+      g.gain.value = s.level
+      src.connect(g); g.connect(l.gate)
+      src.start()
+    })
+    return true
+  }
+
+  return {
+    enter(state?: ShipFlightState) {
+      end()
+      const ac = audioContext()
+      if (!ac || ac.state === 'closed') return
+      try {
+        wantSound()
+        wakeAudio(ac)
+        const gateNode = ac.createGain(), out = ac.createGain(), f1 = ac.createBiquadFilter(), f2 = ac.createBiquadFilter()
+        gateNode.gain.value = 0
+        f1.type = f2.type = 'lowpass'
+        f1.Q.value = 1.1
+        f2.Q.value = 0.707
+        out.gain.value = 0
+        f1.connect(f2); f2.connect(out); out.connect(gateNode); gateNode.connect(ac.destination)
+        const l: Live = { ac, out, gate: gateNode, f1, f2, src: null, open: false, timer: null, gone: false }
+        live = l
+        gate(l)
+        was = { accel: 0, fans: 0, air: false }
+        const x = state ? clamp01(state.topSpeed > 0 ? Math.abs(state.speed) / state.topSpeed : 0) : 0
+        void bufferOf(ac, def.loop.file).then((buf) => {
+          if (!buf || live !== l || l.gone) return
+          const src = ac.createBufferSource()
+          src.buffer = buf
+          src.loop = true
+          src.loopStart = def.loop.loopStart
+          src.loopEnd = Math.min(def.loop.loopEnd, buf.duration)
+          src.connect(f1)
+          l.src = src
+          set(l, x, 0.01)
+          src.start(0, def.loop.loopStart)
+        })
+        set(l, x, 0.01)
+      } catch { end() }
+    },
+    update(state: ShipFlightState) {
+      const l = live
+      if (!l || l.timer) return
+      try {
+        gate(l)
+        set(l, clamp01(state.topSpeed > 0 ? Math.abs(state.speed) / state.topSpeed : 0), 0.06)
+        // What happened since the last frame, from the flight (lib/ships/flight.ts): a one-shot each.
+        const accel = shipFlight.accel ?? 0, fans = shipFlight.fans ?? 0
+        if (accel > 0.5 && was.accel <= 0.5) shot('accelPress')
+        if (accel <= 0.5 && was.accel > 0.5) shot('accelRelease')
+        if (fans > 0 && was.fans === 0) shot('fansOpen')
+        if (fans === 0 && was.fans > 0) shot('fansFold')
+        was = { accel, fans, air: was.air }
+      } catch { /* never in the bike's way */ }
+    },
+    exit() {
+      const l = live
+      if (!l || l.timer) return
+      if (l.ac.state !== 'running') { end(); return }
+      // It winds down: falls to idle and fades out over half a second.
+      set(l, 0, 0.15)
+      l.gate.gain.setTargetAtTime(0, l.ac.currentTime + 0.2, 0.12)
+      l.timer = setTimeout(() => { if (live === l) end() }, 900)
+    },
+    dispose() { end() },
+    nodeCount() { return live ? 4 + (live.src ? 1 : 0) : 0 },
+    meter() { return 0 },
+    shot,
+  }
+}
+
+/** The Cyber Hornet's sound. */
+export const hornetSound = makeLoopSound(HORNET_TURBINE)

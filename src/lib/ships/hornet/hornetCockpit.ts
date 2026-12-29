@@ -1,0 +1,98 @@
+/**
+ * hornetCockpit.ts - the Cyber Hornet from the saddle: the tank and bars before you, the front hoop ahead, the fans
+ * opening either side as the speed comes. The bike is drawn in the eye's own space after the world (as every cockpit
+ * is: look/cockpit.ts), kept level on the ground you ride whatever way you look (shipFlight.pitch), and leaned into a
+ * turn by the share of the lean the camera does not take (lib/ships/ground/ride.ts camRoll). Its glass hoops are not
+ * drawn from the saddle. Its display is the Chevron (hud.ts), on the screen.
+ *
+ * The model must have come (data.ts loadHornet): until then it is empty.
+ */
+
+import { BufferGeometry, Float32BufferAttribute, Group, Matrix4, Mesh, MeshBasicMaterial, type Camera, type WebGLRenderer } from 'three'
+import { COCKPIT_ORDER, type Cockpit } from '../look/cockpit'
+import type { ShipFlightState } from '../look/shipFlightState'
+import { shipFlight } from '../flight'
+import { HORNET } from '../shipDef'
+import { hornetColourNow } from './colour'
+import { hornetLogo, hornetModule } from './data'
+import { HORNET_EYE, HORNET_SCALE } from './look'
+
+const ease = (now: number, to: number, dt: number, tau: number): number => now + (to - now) * (1 - Math.exp(-dt / tau))
+
+export function buildHornetCockpit(): Cockpit {
+  const group = new Group()
+  const mod = hornetModule()
+  if (!mod) return { group, layout() { /* empty */ }, update() { /* empty */ }, stats: () => ({ draws: 0, triangles: 0 }), dispose() { /* empty */ } }
+  const body = mod.buildHornetBody(hornetColourNow(), { logo: hornetLogo() })
+  for (const g of body.glass) g.visible = false
+  // The bike's pose from the eye: level, leaned, the eye at the origin; each part's own place in the bike after it.
+  const root = body.group
+  root.matrixAutoUpdate = false
+  const pose = new Matrix4(), turn = new Matrix4(), at = new Matrix4().makeTranslation(-HORNET_EYE[0], -HORNET_EYE[1], -HORNET_EYE[2])
+  const size = new Matrix4().makeScale(HORNET_SCALE, HORNET_SCALE, HORNET_SCALE)
+  const eyeOf = new Map<Mesh, Matrix4>()
+  let order = 0
+  const wire = (m: Mesh): void => {
+    if (eyeOf.has(m)) return
+    eyeOf.set(m, new Matrix4())
+    m.frustumCulled = false
+    m.renderOrder = COCKPIT_ORDER + (m.material && (m.material as { transparent?: boolean }).transparent ? 50 : 0) + order++
+    m.onBeforeRender = (_r: WebGLRenderer, _s, camera: Camera) => {
+      m.matrixWorld.multiplyMatrices(camera.matrixWorld, eyeOf.get(m)!)
+    }
+  }
+  const place = (): void => {
+    root.matrix.copy(pose)
+    root.matrixWorldNeedsUpdate = true
+    root.updateMatrixWorld(true)
+    root.traverse((o) => {
+      const m = o as Mesh
+      if (!m.isMesh) return
+      wire(m)
+      eyeOf.get(m)!.copy(m.matrixWorld)
+    })
+  }
+  // Drawn over the world whatever is near the eye: the depth so far is forgotten before the first part (a point that
+  // draws nothing, first in the cockpit's order). The mask is opened first, as look/cockpit.ts does.
+  const clearG = new BufferGeometry()
+  clearG.setAttribute('position', new Float32BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 0], 3))
+  const clearM = new MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false })
+  const clear = new Mesh(clearG, clearM)
+  clear.frustumCulled = false
+  clear.renderOrder = COCKPIT_ORDER - 1
+  clear.onBeforeRender = (renderer: WebGLRenderer) => { renderer.state.buffers.depth.setMask(true); renderer.clearDepth() }
+  group.add(clear)
+  group.add(root)
+  // Kept out of the scene's own update: the parts' places are worked out here, from the eye.
+  group.matrixAutoUpdate = false
+  group.updateMatrixWorld = () => undefined
+  let lean = 0, pitch = 0
+  const ride = HORNET.ground!
+  const set = (): void => {
+    pose.identity()
+    // Level: the look's pitch taken back out; leaned by the share the camera does not take.
+    pose.multiply(turn.makeRotationX(-pitch))
+    pose.multiply(turn.makeRotationZ(-lean * (1 - ride.camRoll)))
+    pose.multiply(size)
+    pose.multiply(at)
+    place()
+  }
+  set()
+  return {
+    group,
+    layout() { /* the Chevron lays itself out on the screen (hud.ts) */ },
+    update(_state: ShipFlightState, dt: number, still: boolean) {
+      const step = Math.min(0.1, Math.max(0, dt))
+      body.fans(shipFlight.fans ?? 0)
+      pitch = ease(pitch, shipFlight.pitch ?? 0, step, 0.04)
+      lean = still ? 0 : ease(lean, shipFlight.lean ?? 0, step, 0.06)
+      set()
+    },
+    stats() {
+      let triangles = 0
+      for (const m of eyeOf.keys()) if (m.visible) { const g = m.geometry; triangles += (g.index ? g.index.count : g.getAttribute('position').count) / 3 }
+      return { draws: [...eyeOf.keys()].filter((m) => m.visible).length, triangles }
+    },
+    dispose() { body.dispose(); clearG.dispose(); clearM.dispose(); group.clear() },
+  }
+}

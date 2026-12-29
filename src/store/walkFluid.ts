@@ -70,6 +70,8 @@ const MAX_DT = 0.25
 
 /** A frame is walked in steps of at most this, in seconds. */
 const SUB_DT = 1 / 60
+/** The longest substep fluid WALK takes, seconds (each checks at most four gibson crossings): for a ground vehicle's no-tunnel check (lib/ships/ground/ride.ts noTunnel). */
+export const FLUID_SUB_DT = SUB_DT
 
 /** In the air a held face is asked again this often, in ms: the arc's height changes under it (a held key pressed every 110 ms). */
 const AIR_RECHECK_MS = 100
@@ -324,7 +326,9 @@ export function tickFluid(now: number = walkNow()): boolean {
   // the chip's pulse all follow this hold). When wells pull ships (#1430, ?shipwells=1), the display goes on here
   // together with the pull, never one without the other. With gravity off, walking, the triangle still says which wells
   // would pull you if it were on (an outline, store/wellPull.ts), and nothing else.
-  if (wellFrame(gravity && !shipDrive.seated, !gravity && !shipDrive.seated, g, cs.plane, length, real, dt)) {
+  // A ground vehicle rides the wells as a walker does (lib/ships/ground/ride.ts): only a ship that flies is never taken.
+  const flies = shipDrive.seated && !shipDrive.ground
+  if (wellFrame(gravity && !flies, !gravity && !flies, g, cs.plane, length, real, dt)) {
     wellWalk(dt, now, length, cs.plane)
     decay(dt)
     st.wasFalling = false
@@ -1101,7 +1105,7 @@ function wishNow(now: number, gravity: boolean, g: AxisDirection): Vec {
   if (!walkInputOpen()) { shipAsk.speed = 0; shipDrive.asking = 0; return zero() }
   // A ship whose WORK PAD is set down (store/workPadStore.ts): it asks for nothing until the pad is stowed.
   if (shipDrive.seated && shipDrive.frozen) { shipAsk.speed = 0; shipDrive.asking = 0; return zero() }
-  if (shipDrive.seated) return shipWish()
+  if (shipDrive.seated) return shipWish(gravity, g)
   // The level push is analog (walkHold heldLevel): the keys as -1, 0 or 1, the phone's stick as far as it is pushed.
   const level = heldLevel()
   let d: { fwd: number; strafe: number; vert: number; view?: boolean } = { ...heldNow(), fwd: level.fwd, strafe: level.strafe }
@@ -1135,9 +1139,19 @@ const shipAsk = { speed: 0 }
  * and the throttle's side push. W and S never reach the holds in a ship (hooks/useKeyboard.ts): a forward or back
  * hold is not read here. The speed asked is kept in shipAsk for substep.
  */
-function shipWish(): Vec {
+function shipWish(gravity = false, g: AxisDirection | null = null): Vec {
   const cs = useCyberspace.getState()
   const axes = cs.screenAxes ?? cs.axes()
+  // A ground vehicle under GRAVITY (lib/ships/ground/ride.ts): forward along the look laid flat on the surface under
+  // it, at the throttle's speed, and nothing else: its sides steer (store/useShip.ts), JUMP is the walk's own.
+  if (shipDrive.ground && gravity && g) {
+    const look: Vec = walkFacing.valid ? walkFacing.forward : axisVec(moveDirection(axes, 'away'))
+    const flat = unitOf({ ...look, [g.axis]: 0 })
+    const speed = Math.max(0, shipDrive.cruise)
+    shipAsk.speed = Math.min(speed, shipDrive.cap)
+    shipDrive.asking = shipAsk.speed
+    return shipAsk.speed > 1e-9 && len(flat) > 1e-9 ? flat : zero()
+  }
   const up = axes.up
   const held = heldNow()
   const level = heldLevel(stickShipShare)
@@ -1567,11 +1581,13 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
   env.plane = plane
   const factor = walkSpeedFactor(eventsAhead())
   if (b.grounded) st.run = easeRun(st.run, runHeld(), dt)
-  env.accel = FLUID_ACCEL * k
-  env.decel = FLUID_DECEL * k
+  // A ground vehicle's seat: its own speed and brakes, gibsons a second (lib/ships/drive.ts).
+  const ride = shipDrive.seated && shipDrive.ground !== null
+  env.accel = ride ? shipDrive.accel : FLUID_ACCEL * k
+  env.decel = ride ? shipDrive.decel : FLUID_DECEL * k
   env.airAccel = FLUID_AIR_ACCEL * k
   env.airDecel = FLUID_AIR_DECEL * k
-  wellWishNow(now, capFor(st.run) * factor * k)
+  wellWishNow(now, ride ? Math.min(Math.max(0, shipDrive.cruise), shipDrive.cap) : capFor(st.run) * factor * k)
   // The substep's numbers go in subIo, not as arguments: a double handed to a call is a number boxed on the heap.
   subIo[SUB_NOW] = now
   subIo[SUB_K] = k
@@ -1648,7 +1664,11 @@ function wellWishNow(now: number, speed: number): void {
   w.fwd = 0
   w.strafe = 0
   w.speed = speed
-  if (walkInputOpen()) {
+  if (shipDrive.seated && shipDrive.ground) {
+    // A ground vehicle: forward at its throttle's speed (`speed`), steered by the look; nothing held walks it.
+    w.fwd = walkInputOpen() && !shipDrive.frozen && speed > 1e-9 ? 1 : 0
+    shipDrive.asking = w.fwd ? speed : 0
+  } else if (walkInputOpen()) {
     const level = heldLevel()
     w.fwd = level.fwd
     w.strafe = level.strafe

@@ -49,6 +49,16 @@ export interface ShipFlight {
   fuelEmpty: boolean
   /** How much of its power the ship has, 0 to 1: under 1 only with an empty tank. */
   thrustShare: number
+  /** The look's pitch against the walker's up, radians, positive nose up. */
+  pitch?: number
+  /** A ground vehicle (lib/ships/ground/ride.ts): ACCEL held, 0 to 1, eased. */
+  accel?: number
+  /** A ground vehicle: its lean into the turn, radians, positive leaning right (only how it looks). */
+  lean?: number
+  /** A ground vehicle: how open its fans are, 0 folded to 1 open. */
+  fans?: number
+  /** A ground vehicle: how far the chase camera rolls with the lean, radians (scene/Scene.tsx). */
+  camRoll?: number
 }
 
 export const shipFlight: ShipFlight = { seated: false, kind: '', step: 0, speed: 0, asked: 0, top: 0, burn: 0, yawRate: 0, pitchRate: 0, strafe: 0, lift: 0, reverse: false, fuel: 1, fuelLow: false, fuelEmpty: false, thrustShare: 1 }
@@ -82,6 +92,12 @@ export interface ShipLook {
    * come. Until then nothing of the ship is drawn (ready.ts) and its geometry is empty. Left out, the model is in the page.
    */
   model?: { load: () => Promise<unknown>; loaded: () => boolean }
+  /**
+   * A display of its own drawn on the screen from the seat, over the scene (terrain/ShipScreenHud.tsx): an SVG picture's
+   * inside for a screen `w` by `h` CSS pixels at `speed` of `top` gibsons a second, kept above the bottom `clearBottom`
+   * share where the controls are. Left out, none.
+   */
+  screenHud?: (o: { w: number; h: number; speed: number; top: number; clearBottom?: number }) => string
   /**
    * Where a missile fired from the seat (its WEAPON's LAUNCH, store/useSwarm.ts) leaves from, in the world: from the eye
    * `eye` along the frame's F, its right R and up V; `side` 1 right, -1 left; `shot` the barrage's count. Written into

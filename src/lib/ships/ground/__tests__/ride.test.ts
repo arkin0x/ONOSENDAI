@@ -1,0 +1,192 @@
+/**
+ * ride.test.ts - a ground vehicle's numbers (lib/ships/ground/ride.ts): ACCEL's climb and its ease back to a stage,
+ * the steering softened at speed, the lean into a turn and the camera's share of it, the fans, and whether a speed is
+ * safe from going through a thin surface. The Cyber Hornet's own entry in the ship table too.
+ */
+import { describe, expect, it } from 'vitest'
+import { accelFrame, camRollFor, fanOpen, freshAccel, leanStep, leanTarget, noTunnel, stageUnder, steerRate, steerShare, type GroundRide } from '../ride'
+import { BRAWLER, HORNET, SHIP_CRUISE_MAX, SHIP_KINDS, shipByItem, shipKind, SHIP_ID_BASE, SHIP_ID_END } from '../../shipDef'
+import { FLUID_SUB_DT } from '../../../../store/walkFluid'
+
+const RIDE: GroundRide = HORNET.ground!
+const STEPS = HORNET.steps
+
+/** ACCEL held `ms` from the speed `from` (the throttle on that step), frames of 16 ms; the speed asked at the end. */
+function hold(s: ReturnType<typeof freshAccel>, ms: number, from: number): number {
+  for (let t = 0; t < ms; t += 16) accelFrame(s, true, 0.016, from, from, STEPS, RIDE)
+  return s.asked!
+}
+
+describe('ACCEL', () => {
+  it('held, it climbs from where you are, faster and faster, never past the top', () => {
+    const s = freshAccel()
+    const a = hold(s, 500, 32)
+    const b = hold(s, 500, 32)
+    const c = hold(s, 500, 32)
+    expect(a).toBeGreaterThan(32)
+    expect(b - a).toBeGreaterThan(a - 32)
+    expect(c - b).toBeGreaterThan(b - a)
+    hold(s, 10_000, 32)
+    expect(s.asked).toBe(128)
+  })
+
+  it('from a standstill to the top in about three seconds', () => {
+    const s = freshAccel()
+    let t = 0
+    while ((s.asked ?? 0) < 128 && t < 10_000) { accelFrame(s, true, 0.016, 0, 0, STEPS, RIDE); t += 16 }
+    expect(t).toBeGreaterThan(2500)
+    expect(t).toBeLessThan(3500)
+  })
+
+  it('starts from the faster of the speed now and the step, so a press while braking never drops you', () => {
+    const s = freshAccel()
+    accelFrame(s, true, 0.016, 100, 0, STEPS, RIDE)
+    expect(s.asked!).toBeGreaterThan(100)
+  })
+
+  it('let go, it eases down to the stage under it, then says that stage and asks nothing more', () => {
+    const s = freshAccel()
+    hold(s, 1800, 32)
+    const reached = s.asked!
+    const stage = stageUnder(STEPS, reached)
+    expect(STEPS[stage]).toBeLessThanOrEqual(reached)
+    let said: number | null = null
+    let t = 0
+    let last = reached
+    while (said === null && t < 10_000) {
+      said = accelFrame(s, false, 0.016, reached, 32, STEPS, RIDE)
+      if (s.asked !== null) { expect(s.asked).toBeLessThanOrEqual(last); last = s.asked }
+      t += 16
+    }
+    expect(said).toBe(stage)
+    expect(s.asked).toBeNull()
+    // Gradually: not in one frame.
+    expect(t).toBeGreaterThan(16)
+  })
+
+  it('held to the top, let go it stays on the top stage at once', () => {
+    const s = freshAccel()
+    hold(s, 10_000, 0)
+    expect(accelFrame(s, false, 0.016, 128, 0, STEPS, RIDE)).toBe(STEPS.length - 1)
+  })
+
+  it('never pressed, it says nothing', () => {
+    expect(accelFrame(freshAccel(), false, 0.016, 50, 32, STEPS, RIDE)).toBeNull()
+  })
+
+  it('the stage under a speed', () => {
+    expect([0, 31, 32, 63, 64, 100, 128, 500].map((v) => stageUnder(STEPS, v))).toEqual([0, 0, 1, 1, 2, 3, 4, 4])
+  })
+})
+
+describe('steering', () => {
+  it('turns right for a push right, left for a push left, finely for a small push', () => {
+    expect(steerRate(1, 0, RIDE)).toBeCloseTo((RIDE.steer.degS * Math.PI) / 180)
+    expect(steerRate(-1, 0, RIDE)).toBeCloseTo(-(RIDE.steer.degS * Math.PI) / 180)
+    expect(steerRate(0.5, 0, RIDE)).toBeCloseTo(steerRate(1, 0, RIDE) / 4)
+    expect(steerRate(0, 50, RIDE)).toBe(0)
+  })
+
+  it('softens subtly as it speeds up: half its loss at halfAt, never under its floor', () => {
+    expect(steerShare(0, RIDE)).toBe(1)
+    expect(steerShare(RIDE.steer.halfAt, RIDE)).toBeCloseTo(RIDE.steer.floor + (1 - RIDE.steer.floor) / 2)
+    const shares = [0, 16, 32, 64, 96, 128].map((v) => steerShare(v, RIDE))
+    for (let i = 1; i < shares.length; i++) expect(shares[i]).toBeLessThan(shares[i - 1])
+    expect(steerShare(1e6, RIDE)).toBeGreaterThanOrEqual(RIDE.steer.floor)
+    expect(steerShare(-64, RIDE)).toBe(steerShare(64, RIDE))
+  })
+
+  it('a turn at full speed still turns: the turning circle at 128 is a few dozen gibsons, not hundreds', () => {
+    const w = steerRate(1, 128, RIDE)
+    expect(128 / w).toBeLessThan(150)
+    expect(128 / w).toBeGreaterThan(20)
+  })
+})
+
+describe('the lean, only how it looks', () => {
+  it('leans into the turn as a bike does, atan(v w / g), the way of the turn', () => {
+    expect(leanTarget(0, 1, RIDE)).toBe(0)
+    expect(leanTarget(20, 0.5, RIDE)).toBeCloseTo(Math.atan((20 * 0.5) / RIDE.lean.g))
+    expect(leanTarget(20, -0.5, RIDE)).toBeCloseTo(-Math.atan((20 * 0.5) / RIDE.lean.g))
+  })
+
+  it('never past its most, at any speed and turn', () => {
+    const most = (RIDE.lean.maxDeg * Math.PI) / 180
+    expect(leanTarget(128, 5, RIDE)).toBeCloseTo(most)
+    expect(leanTarget(128, -5, RIDE)).toBeCloseTo(-most)
+    expect(leanTarget(Number.NaN, 1, RIDE)).toBe(0)
+  })
+
+  it('eases toward it, about two thirds of the way in its tau, never past it', () => {
+    let l = 0
+    for (let t = 0; t < RIDE.lean.tau - 1e-9; t += 0.004) l = leanStep(l, 0.5, 0.004, RIDE)
+    expect(l / 0.5).toBeGreaterThan(0.6)
+    expect(l / 0.5).toBeLessThan(0.7)
+    for (let i = 0; i < 1000; i++) l = leanStep(l, 0.5, 0.016, RIDE)
+    expect(l).toBeLessThanOrEqual(0.5)
+    expect(l).toBeCloseTo(0.5)
+  })
+
+  it('the chase camera rolls a third of it', () => {
+    expect(camRollFor(0.6, RIDE)).toBeCloseTo(0.2)
+  })
+})
+
+describe('the fans', () => {
+  it('folded at rest and to 32 gibsons a second, opening to fully open at 128, eased', () => {
+    expect([0, 20, 32].map((v) => fanOpen(v, RIDE))).toEqual([0, 0, 0])
+    expect(fanOpen(80, RIDE)).toBeCloseTo(0.5)
+    expect(fanOpen(128, RIDE)).toBe(1)
+    expect(fanOpen(500, RIDE)).toBe(1)
+    expect(fanOpen(40, RIDE)).toBeLessThan((40 - 32) / 96)
+  })
+})
+
+describe('never through a thin surface', () => {
+  it('the walk checks every gibson crossed: 128 gibsons a second crosses about two a substep, under its four', () => {
+    expect(FLUID_SUB_DT).toBeCloseTo(1 / 60)
+    expect(noTunnel(128, FLUID_SUB_DT, 4)).toBe(true)
+    expect(noTunnel(HORNET.burn, FLUID_SUB_DT, 4)).toBe(true)
+    // Where it would no longer be: past three a substep.
+    expect(noTunnel(240, FLUID_SUB_DT, 4)).toBe(false)
+  })
+})
+
+describe('the Cyber Hornet in the ship table', () => {
+  it('is the fourth kind, with its own item, card and id, and rides surfaces', () => {
+    expect(SHIP_KINDS.map((k) => k.id)).toEqual(['sailfin', 'skiff', 'brawler', 'hornet'])
+    expect(shipKind('hornet')).toBe(HORNET)
+    expect(shipByItem(1103)).toBe(HORNET)
+    expect(HORNET.itemId).toBeGreaterThanOrEqual(SHIP_ID_BASE)
+    expect(HORNET.itemId).toBeLessThan(SHIP_ID_END)
+    expect(new Set(SHIP_KINDS.map((k) => k.itemId)).size).toBe(SHIP_KINDS.length)
+    expect(HORNET.cardId).toBe('game:ship-hornet')
+    expect(HORNET.ground).toBeDefined()
+    expect(SHIP_KINDS.filter((k) => k.ground)).toEqual([HORNET])
+  })
+
+  it('throttle stages 0, 32, 64, 96 and 128, the top its fastest; no thrusters; the Brawler\'s eased band under the first stage, in yellow', () => {
+    expect(HORNET.steps).toEqual([0, 32, 64, 96, 128])
+    expect(HORNET.burn).toBe(128)
+    expect(HORNET.thrust).toBe(0)
+    expect(HORNET.analog).toMatchObject({ lockMs: expect.any(Number), tap: BRAWLER.analog!.tap, springMs: BRAWLER.analog!.springMs, tone: 'yellow' })
+  })
+
+  it('on a Singularity core (no fuel), with no recipe and nothing unlocked by it yet: how it is made is not ruled', () => {
+    expect(HORNET.power).toBeUndefined()
+    expect(HORNET.recipe).toBeUndefined()
+    expect(HORNET.unlock).toEqual([])
+  })
+
+  it('its fans open over its first stage, and its wrap needs a face two blocks deep', () => {
+    expect(RIDE.fansFrom).toBe(HORNET.steps[1])
+    expect(RIDE.fansFull).toBe(128)
+    expect(RIDE.wrapDepth).toBe(2)
+    expect(RIDE.grip).toBe('solid')
+  })
+
+  it('others still see the ships\' fastest as before: a ground vehicle does not raise how fast their moves glide', () => {
+    expect(SHIP_CRUISE_MAX).toBe(Math.max(...SHIP_KINDS.filter((k) => !k.ground).flatMap((k) => k.steps)))
+    expect(SHIP_CRUISE_MAX).toBeLessThan(128)
+  })
+})

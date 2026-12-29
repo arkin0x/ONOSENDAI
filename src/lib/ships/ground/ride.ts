@@ -1,0 +1,155 @@
+/**
+ * ride.ts - a vehicle that rides surfaces instead of flying (owner, 2026-12-29, the Cyber Hornet: "not a ship but a
+ * cyberbike - itll act like a ship but you'll primarily drive it on collision surfaces"), as plain numbers: no store,
+ * no three.
+ *
+ * A kind with a `ground` entry (lib/ships/shipDef.ts ShipKind ground) is still WALK with a throttle, as every ship is
+ * (lib/ships/drive.ts): the walk moves it, collides it, anchors it and publishes it, with the existing hop standard.
+ * What `ground` changes, and only for such a kind:
+ *
+ * | | A ship | A ground vehicle |
+ * |---|---|---|
+ * | GRAVITY | held off in the seat | held ON in the seat: it rides whatever is under it |
+ * | forward | along the whole look, pitch and all | along the look laid flat on the surface under it |
+ * | A and D, the throttle's side push | the side thrusters | steering: they turn the heading, softened at speed (steerRate) |
+ * | DOWN's place | DOWN | ACCEL: held, the speed climbs faster and faster to the top; let go, it eases back to the next lower stage (accelFrame) |
+ * | JUMP | the up thruster | the walk's own jump |
+ * | the blocks | walls | every solid block holds it as Mossweave holds a walker: over an edge it wraps onto the face round it, into a wall it rides up it (store/mossCaught.ts) |
+ * | nothing under it | flies on | the walk's failsafe turns GRAVITY off, and that takes you out of the seat (store/useShip.ts) |
+ *
+ * The lean into a turn is only how it looks (leanTarget): the path is the walk's.
+ */
+
+/** What a ground vehicle's kind says of its ride (lib/ships/shipDef.ts ShipKind ground). Every speed in gibsons a second. */
+export interface GroundRide {
+  /**
+   * ACCEL held: how fast the speed climbs, gibsons a second per second, at the first moment and once it has been held
+   * `rampS` seconds (faster and faster: owner, 2026-12-29, "accelerate gradually goes faster and faster").
+   */
+  accel: { from: number; to: number; rampS: number }
+  /** ACCEL let go: how fast the speed eases back down to the next lower stage, gibsons a second per second. */
+  ease: number
+  /**
+   * Steering at a full push: degrees a second at a standstill; at `halfAt` gibsons a second the turn has lost half of
+   * what it can lose; it never falls under `floor` of its full rate (owner: "at high speeds we need to attenuate subtly
+   * how sharply the left and right steering responds").
+   */
+  steer: { degS: number; halfAt: number; floor: number }
+  /** The lean into a turn: at most `maxDeg`, worked out against `g` (gibsons a second per second), eased over `tau` seconds. */
+  lean: { maxDeg: number; g: number; tau: number }
+  /** How much of the lean the chase camera rolls with: about a third (owner, 2026-12-29). */
+  camRoll: number
+  /** The heat sink fans: folded below `fansFrom`, fully open at `fansFull`. */
+  fansFrom: number
+  fansFull: number
+  /**
+   * Which blocks hold it to their faces: 'solid', every solid block, as if all of them were Mossweave (owner, 2026-12-29:
+   * "as if all shards and blocks are mossveil to the cyber hornet"). An edge is wrapped only when the face round it is
+   * at least `wrapDepth` blocks deep: a thinner sheet is a ledge (the coordinator's plan, 2026-12-29: "it wraps only over
+   * edges at least 2 blocks thick").
+   */
+  grip: 'solid'
+  wrapDepth: number
+}
+
+/** ACCEL as it stands between frames: the speed it asks, and how long it has been held (null: not held). */
+export interface AccelState {
+  /** The speed ACCEL asks now, gibsons a second; null when it asks nothing (the throttle's step is the speed). */
+  asked: number | null
+  /** Seconds held; null when let go. */
+  heldS: number | null
+}
+
+export const freshAccel = (): AccelState => ({ asked: null, heldS: null })
+
+const finite = (n: number, or = 0): number => (Number.isFinite(n) ? n : or)
+
+/** The highest throttle stage at or under `speed` (the stage it eases back to), from the kind's `steps` (0 first). */
+export function stageUnder(steps: readonly number[], speed: number): number {
+  let at = 0
+  for (let i = 0; i < steps.length; i++) if (steps[i] <= speed + 1e-6) at = i
+  return at
+}
+
+/**
+ * One frame of ACCEL (`dt` seconds), `held` or not, from the speed the vehicle has now (`speed`) and the throttle's own
+ * (`stepSpeed`). Returns the stage the throttle should sit on once ACCEL has let go, or null while it still asks.
+ *
+ * - Pressed: it asks from whichever is higher, the speed now or the step's, and climbs at `accel.from`, rising to
+ *   `accel.to` over `rampS` held; never past the top stage.
+ * - Let go: it eases down at `ease` to the highest stage under the speed it had reached ("letting go returns you to
+ *   the next lowest throttle stage gradually"); there it lets go of the speed and says that stage.
+ */
+export function accelFrame(s: AccelState, held: boolean, dt: number, speed: number, stepSpeed: number, steps: readonly number[], ride: GroundRide): number | null {
+  const d = Math.max(0, finite(dt))
+  const top = steps.length ? Math.max(...steps) : 0
+  if (held) {
+    if (s.heldS === null || s.asked === null) { s.heldS = 0; s.asked = Math.max(finite(speed), finite(stepSpeed)) }
+    s.heldS += d
+    const k = ride.accel.rampS > 0 ? Math.min(1, s.heldS / ride.accel.rampS) : 1
+    const rate = ride.accel.from + (ride.accel.to - ride.accel.from) * k
+    s.asked = Math.min(top, s.asked + rate * d)
+    return null
+  }
+  s.heldS = null
+  if (s.asked === null) return null
+  const stage = stageUnder(steps, s.asked)
+  // At a stage already (the top, or let go just as it reached one): it stays there.
+  const to = steps[stage] ?? 0
+  s.asked = Math.max(to, s.asked - ride.ease * d)
+  if (s.asked > to + 1e-6) return null
+  s.asked = null
+  return stage
+}
+
+/** How much of its full turn the steering keeps at `speed`, 0 to 1: 1 at a standstill, easing toward `floor` as it speeds up. */
+export function steerShare(speed: number, ride: GroundRide): number {
+  const v = Math.abs(finite(speed))
+  const h = ride.steer.halfAt > 0 ? v / ride.steer.halfAt : 0
+  return ride.steer.floor + (1 - ride.steer.floor) / (1 + h * h)
+}
+
+/**
+ * The turn asked, radians a second, positive to the right, for a push of -1 (left) to 1 (right) at `speed`. The push
+ * is squared (its sign kept), as the stick's turn in VIEW is (scene/Scene.tsx), so a small push turns finely.
+ */
+export function steerRate(push: number, speed: number, ride: GroundRide): number {
+  const p = Math.max(-1, Math.min(1, finite(push)))
+  return p * Math.abs(p) * ((ride.steer.degS * Math.PI) / 180) * steerShare(speed, ride)
+}
+
+/**
+ * The lean a turn asks, radians, positive leaning right: a real bike's atan(v^2 / (r g)) = atan(v w / g) for a speed
+ * `speed` and a turn `yawRate` (radians a second, positive to the right), held to `maxDeg` either way.
+ */
+export function leanTarget(speed: number, yawRate: number, ride: GroundRide): number {
+  const most = (ride.lean.maxDeg * Math.PI) / 180
+  const a = Math.atan2(Math.abs(finite(speed)) * finite(yawRate), ride.lean.g > 0 ? ride.lean.g : 1)
+  return Math.max(-most, Math.min(most, a))
+}
+
+/** The lean eased one frame of `dt` seconds toward `target`, smoothly in and out. */
+export function leanStep(now: number, target: number, dt: number, ride: GroundRide): number {
+  const k = ride.lean.tau > 0 ? 1 - Math.exp(-Math.max(0, finite(dt)) / ride.lean.tau) : 1
+  return finite(now) + (finite(target) - finite(now)) * k
+}
+
+/** How far the chase camera rolls for a lean, radians: a share of it (camRoll), the same way. */
+export const camRollFor = (lean: number, ride: GroundRide): number => finite(lean) * ride.camRoll
+
+/** How open the heat sink fans are at `speed`, 0 (folded) to 1 (open), eased in and out between the two speeds. */
+export function fanOpen(speed: number, ride: GroundRide): number {
+  const span = ride.fansFull - ride.fansFrom
+  const t = span > 0 ? Math.min(1, Math.max(0, (Math.abs(finite(speed)) - ride.fansFrom) / span)) : Math.abs(finite(speed)) >= ride.fansFrom ? 1 : 0
+  return t * t * (3 - 2 * t)
+}
+
+/**
+ * Whether a ride this fast is safe from going through a thin surface: the walk takes every gibson it crosses as a step
+ * of its own, checked against the walls before it is taken, and a frame is walked in substeps of `subDt` seconds with
+ * at most `crossings` such steps in each (store/walkFluid.ts FLUID_SUB_DT, FLUID_CROSSINGS_MAX). It is safe while a
+ * substep at `speed` crosses fewer than that, with one to spare for a diagonal's second step.
+ */
+export function noTunnel(speed: number, subDt: number, crossings: number): boolean {
+  return Math.ceil(Math.abs(finite(speed)) * subDt) <= crossings - 1
+}

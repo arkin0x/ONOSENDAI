@@ -23,6 +23,7 @@ import type { SwarmProfileId } from '../swarm/swarmProfiles'
 import { SAILFIN_BUILD } from './sailfinRecipe'
 import { BRAWLER_BUILD } from './brawlerRecipe'
 import type { ShipPower } from './fuel'
+import type { GroundRide } from './ground/ride'
 
 export interface ShipKind {
   /** Its id: in the prize (`{ type: 'tool', tool: 'ship', ship: id }`), the inventory, the synced record (`ship_<id>`), the cockpit. Lowercase letters only. */
@@ -106,6 +107,12 @@ export interface ShipKind {
    * turned (its model's level corners, as drawn).
    */
   pad?: { side: number; hull: number }
+  /**
+   * A vehicle that rides surfaces instead of flying (lib/ships/ground/ride.ts; owner, 2026-12-29, the Cyber Hornet):
+   * GRAVITY held on in the seat, every solid block holding it to its face, the sides steering, ACCEL in DOWN's place.
+   * Left out, a ship that flies.
+   */
+  ground?: GroundRide
 }
 
 /** A hold under a seat's UTILITY (store/useSeatUtility.ts); `workpad` sets the kind's `pad` down (store/workPadStore.ts). */
@@ -115,7 +122,7 @@ export type UtilityHold = 'gather' | 'ultrasurvey' | 'workpad'
  * A ship's analog band (ShipKind analog): how long W held takes to lock the first step, ms; a tap's nudge up the band,
  * 0 to 1; how long the lever takes to spring back to 0 once let go, ms; the colour its throttle is drawn in.
  */
-export interface AnalogThrottle { lockMs: number; tap: number; springMs: number; tone: 'orange' }
+export interface AnalogThrottle { lockMs: number; tap: number; springMs: number; tone: 'orange' | 'yellow' }
 
 /** A hold under a seat's WEAPON (store/useSeatWeapon.ts). */
 export type WeaponHold = 'fire' | 'launch'
@@ -224,8 +231,54 @@ export const BRAWLER: ShipKind = {
   pad: { side: 16, hull: 3.75 },
 }
 
+/**
+ * The Cyber Hornet, the fourth vehicle and the first that is no ship (owner, 2026-12-29: "not a ship but a cyberbike -
+ * itll act like a ship but you'll primarily drive it on collision surfaces"; onosendai/cyber-hornet-2026-12-29/BRIEF.md):
+ * it rides whatever is under it, only with GRAVITY on, wrapping over edges onto walls and undersides as if every block
+ * were Mossweave. Top speed 128 g/s.
+ *
+ * Its throttle is the Brawler's (owner: "throttle can work exactly like brawler"): eased from 0 up to its first stage
+ * and sprung back, then stages that hold, 32, 64, 96 and 128 (the Chevron's four pips). ACCEL, in DOWN's place, climbs
+ * faster and faster to 128 while held and eases back to the next lower stage once let go; the throttle pulled to zero
+ * brakes. Sliding the throttle left and right steers, softened at speed. On a Singularity core, which never runs out
+ * (the standing ruling for every ship but the Sailfin).
+ *
+ * How it is made is not ruled (owner to rule): no recipe here, and it is not out (released.ts), so only a preview's
+ * `?ship=1` holds one.
+ */
+export const HORNET: ShipKind = {
+  id: 'hornet',
+  name: 'The Cyber Hornet',
+  itemId: 1103,
+  cardId: 'game:ship-hornet',
+  about: 'A cyberbike on a Singularity core. It rides any surface at up to 128 gibsons a second, over edges and up walls.',
+  unlock: [],
+  steps: [0, 32, 64, 96, 128],
+  burn: 128,
+  // The throttle's steps are taken briskly; braking from the top to a stop takes about two seconds.
+  accel: 40,
+  decel: 64,
+  // No thrusters: its sides steer and JUMP is the walk's own jump.
+  thrust: 0,
+  burnEase: 0.6,
+  analog: { lockMs: 1500, tap: 0.3, springMs: 350, tone: 'yellow' },
+  seatButtons: { main: '#ffc400', sub: '#ffb400', bg: 'rgba(5, 6, 8, 0.88)' },
+  ground: {
+    // About 3 s from the first stage to the top held: slow to start, faster and faster.
+    accel: { from: 10, to: 64, rampS: 2.2 },
+    ease: 18,
+    steer: { degS: 110, halfAt: 64, floor: 0.35 },
+    lean: { maxDeg: 45, g: 66.7, tau: 0.16 },
+    camRoll: 1 / 3,
+    fansFrom: 32,
+    fansFull: 128,
+    grip: 'solid',
+    wrapDepth: 2,
+  },
+}
+
 /** Every kind of ship, in the order their blueprints are listed: the starter first. */
-export const SHIP_KINDS: readonly ShipKind[] = [SAILFIN, SKIFF, BRAWLER]
+export const SHIP_KINDS: readonly ShipKind[] = [SAILFIN, SKIFF, BRAWLER, HORNET]
 
 /** A kind whose recipe this code holds: one with a blueprint to show and to build. */
 export type BlueprintShip = ShipKind & { recipe: Arrangement; keyHex: string; lookup: string }
@@ -250,7 +303,9 @@ export const shipByCard = (cardId: string | undefined): ShipKind | null => SHIP_
 /** Whether a hotbar entry is a ship. */
 export const isShipItem = (itemId: number): boolean => itemId >= SHIP_ID_BASE && itemId < SHIP_ID_END && shipByItem(itemId) !== null
 /** The fastest any ship cruises on a throttle step, gibsons a second: what other players' screens glide (lib/avatarLerp.ts). */
-export const SHIP_CRUISE_MAX = Math.max(...SHIP_KINDS.map((k) => Math.max(...k.steps)))
+// A ground vehicle (the Cyber Hornet) is left out: others see its rider as their avatar until its own published kind is
+// ruled (cyber-hornet BRIEF.md, plan point 4), so how fast others' moves glide stays as the ships set it.
+export const SHIP_CRUISE_MAX = Math.max(...SHIP_KINDS.filter((k) => !k.ground).map((k) => Math.max(...k.steps)))
 
 /** A ship as a prize: only ever a game recipe's (lib/blueprint/format.ts Prize). */
 export const isShipPrize = (p: { type: string; tool?: string; ship?: unknown }): p is { type: 'tool'; tool: 'ship'; ship: string } => p.type === 'tool' && p.tool === 'ship' && typeof p.ship === 'string'

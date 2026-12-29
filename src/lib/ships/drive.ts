@@ -25,6 +25,8 @@
  * Not seated, nothing here is read and WALK is exactly what it was.
  */
 
+import type { GroundRide } from './ground/ride'
+
 export interface DrivePoint { x: bigint; y: bigint; z: bigint }
 
 export const shipDrive = {
@@ -59,6 +61,12 @@ export const shipDrive = {
   onGravity: null as ((on: boolean) => void) | null,
   /** Its WORK PAD is set down (store/workPadStore.ts): it cannot fly or thrust until the pad is stowed. */
   frozen: false,
+  /**
+   * A vehicle that rides surfaces (lib/ships/ground/ride.ts; the Cyber Hornet): GRAVITY on in its seat, its forward laid
+   * along the surface under it, no side or vertical thrust, and every solid block holding it to its face
+   * (store/mossCaught.ts). Null for a ship that flies.
+   */
+  ground: null as GroundRide | null,
 }
 
 /** Everything back to "no ship": for getting out, and for tests. */
@@ -75,4 +83,5 @@ export function resetShipDrive(): void {
   shipDrive.cap = Infinity
   shipDrive.asking = 0
   shipDrive.frozen = false
+  shipDrive.ground = null
 }

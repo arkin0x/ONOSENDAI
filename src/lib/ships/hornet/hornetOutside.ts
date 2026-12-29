@@ -1,0 +1,142 @@
+/**
+ * hornetOutside.ts - the Cyber Hornet seen from outside (lib/ships/outside.ts; scene/ships/ShipOutside.tsx places and
+ * leans it): the approved bike in its colour, built about the rider's eye, its heat sink fans opening with the speed
+ * (shipFlight.fans), and its light trail laid on the ground behind it.
+ *
+ * | Part | What |
+ * |---|---|
+ * | the bike | body.ts, its glass hoops on the ground under you |
+ * | the fans | folded under 32 g/s, open in full at 128 (lib/ships/ground/ride.ts fanOpen) |
+ * | the trail | HORNET_TRAIL_G gibsons of light from the rear hoop's contact, in the world, so it follows the line you rode: in the bike's colour, fading to nothing at its end; a dark trail for the Singularity core |
+ *
+ * The model must have come (data.ts loadHornet): until then it is empty.
+ */
+
+import { AdditiveBlending, BufferAttribute, BufferGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, NormalBlending, Vector3, type Object3D } from 'three'
+import { shipFlight } from '../flight'
+import { hornetColourNow } from './colour'
+import { hornetLogo, hornetModule } from './data'
+import { HORNET_EYE, HORNET_SCALE, HORNET_TRAIL_G } from './look'
+import type { HornetColour } from './palette'
+
+/** How many points the trail keeps, and how far apart they are at least, gibsons. */
+const TRAIL_POINTS = 160
+const TRAIL_STEP = HORNET_TRAIL_G / (TRAIL_POINTS - 8)
+
+export interface HornetTrail { mesh: Mesh; reset(): void; dispose(): void }
+
+/**
+ * The light trail: points where the rear hoop touched, in render space, each with the up it was laid on; drawn as a flat
+ * ribbon with bright edges, `width` gibsons each side. `tail` says where the hoop touches now, the bike's up and its
+ * nose (render space), and returns how many render units a gibson is (0: nothing to lay). The scene is drawn in a frame
+ * that may move with you: the bike's own motion is its speed along its nose, and whatever more it seems to have moved
+ * is the frame's, which the trail moves with.
+ */
+export function buildHornetTrail(colour: HornetColour, width: number, tail: (out: Vector3, up: Vector3, nose: Vector3) => number): HornetTrail {
+  const dark = colour.chrome === true
+  const pts: Vector3[] = [], ups: Vector3[] = []
+  const pos = new Float32Array(TRAIL_POINTS * 3 * 3), col = new Float32Array(TRAIL_POINTS * 3 * 4)
+  const idx: number[] = []
+  for (let i = 0; i < TRAIL_POINTS - 1; i++) {
+    const a = i * 3, b = a + 3
+    idx.push(a, b, a + 1, a + 1, b, b + 1, a + 1, b + 1, a + 2, a + 2, b + 1, b + 2)
+  }
+  const g = new BufferGeometry()
+  const pa = new BufferAttribute(pos, 3), ca = new BufferAttribute(col, 4)
+  g.setAttribute('position', pa); g.setAttribute('color', ca); g.setIndex(idx); g.setDrawRange(0, 0)
+  const mat = new MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: DoubleSide, toneMapped: false, blending: dark ? NormalBlending : AdditiveBlending })
+  const mesh = new Mesh(g, mat)
+  mesh.frustumCulled = false
+  mesh.matrixAutoUpdate = false
+  mesh.renderOrder = 2
+  const c = (() => { const n = parseInt(colour.main.replace('#', ''), 16); return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255] })()
+  const now = new Vector3(), up = new Vector3(), nose = new Vector3(), was = new Vector3(), d = new Vector3(), side = new Vector3()
+  let unit = 1
+  let frame = -1, lastAt = 0
+  const sample = (renderFrame: number): void => {
+    if (renderFrame === frame) return
+    frame = renderFrame
+    const t = typeof performance !== 'undefined' ? performance.now() : 0
+    const dt = lastAt ? Math.min(0.5, (t - lastAt) / 1000) : 0
+    lastAt = t
+    const u = tail(now, up, nose)
+    if (!(u > 0)) return
+    unit = u
+    if (pts.length) {
+      // The frame's own move: what it seems to have moved less what it rode.
+      d.subVectors(now, was).addScaledVector(nose, -Math.abs(shipFlight.speed) * dt * unit)
+      if (d.lengthSq() > 1e-12) for (const p of pts) p.add(d)
+    }
+    was.copy(now)
+    const head = pts[0]
+    if (!head || pts.length < 2 || head.distanceTo(pts[1]) >= TRAIL_STEP * unit) {
+      pts.unshift(now.clone()); ups.unshift(up.clone())
+      if (pts.length > TRAIL_POINTS) { pts.pop(); ups.pop() }
+    } else { head.copy(now); ups[0].copy(up) }
+    // Laid out: the length so far, faded along it, a ribbon across the way it goes.
+    let run = 0
+    const n = pts.length
+    for (let i = 0; i < n; i++) {
+      if (i > 0) run += pts[i].distanceTo(pts[i - 1])
+      const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)]
+      d.subVectors(a, b)
+      if (d.lengthSq() < 1e-10) d.set(0, 0, -1)
+      side.crossVectors(d, ups[i]).normalize().multiplyScalar(width * unit)
+      const k = Math.pow(Math.max(0, 1 - run / unit / HORNET_TRAIL_G), 1.3)
+      const lift = ups[i]
+      for (let j = 0; j < 3; j++) {
+        const s = j - 1, o = (i * 3 + j) * 3
+        pos[o] = pts[i].x + side.x * s + lift.x * 0.02 * unit
+        pos[o + 1] = pts[i].y + side.y * s + lift.y * 0.02 * unit
+        pos[o + 2] = pts[i].z + side.z * s + lift.z * 0.02 * unit
+        const e = j === 1 ? 0.35 : 1, q = (i * 3 + j) * 4
+        if (dark) { col[q] = col[q + 1] = col[q + 2] = 0.02; col[q + 3] = 0.75 * k * e }
+        else { col[q] = c[0] * k * e * 1.6; col[q + 1] = c[1] * k * e * 1.6; col[q + 2] = c[2] * k * e * 1.6; col[q + 3] = k }
+      }
+    }
+    pa.needsUpdate = true; ca.needsUpdate = true
+    g.setDrawRange(0, Math.max(0, n - 1) * 12)
+  }
+  mesh.onBeforeRender = (renderer) => {
+    // Drawn in the scene's own space, wherever the bike is.
+    mesh.matrixWorld.identity()
+    sample(renderer.info.render.frame)
+  }
+  return {
+    mesh,
+    reset() { pts.length = 0; ups.length = 0; g.setDrawRange(0, 0); lastAt = 0 },
+    dispose() { g.dispose(); mat.dispose() },
+  }
+}
+
+/** Build the bike seen from outside. `lite`: the light bike, as other people's and a well's reflection are drawn: no fans, no trail. */
+export function buildHornetOutside(opts: { lite?: boolean } = {}): { object: Object3D; dispose: () => void } {
+  const mod = hornetModule()
+  const object = new Group()
+  if (!mod) return { object, dispose: () => undefined }
+  const colour = hornetColourNow()
+  const body = mod.buildHornetBody(colour, { logo: opts.lite ? null : hornetLogo(), lite: opts.lite })
+  body.group.position.set(-HORNET_EYE[0], -HORNET_EYE[1], -HORNET_EYE[2])
+  object.add(body.group)
+  let trail: HornetTrail | null = null
+  if (!opts.lite) {
+    // Where the rear hoop touches the ground, from the bike's own matrix as it is drawn.
+    const at = new Vector3(0, 0.02, body.tailZ - 0.35)
+    trail = buildHornetTrail(colour, body.trackHalf * HORNET_SCALE, (out, up, nose) => {
+      if (!body.group.parent || !shipFlight.seated) return 0
+      const m = body.group.matrixWorld
+      out.copy(at).applyMatrix4(m)
+      up.setFromMatrixColumn(m, 1).normalize()
+      nose.setFromMatrixColumn(m, 2).normalize().negate()
+      return m.getMaxScaleOnAxis() / HORNET_SCALE
+    })
+    object.add(trail.mesh)
+    // The fans follow the flight: asked once a frame, from the bike's first part drawn.
+    const first = body.group.children[0]?.children[0] as Mesh | undefined
+    if (first) {
+      const was = first.onBeforeRender
+      first.onBeforeRender = (...a) => { body.fans(shipFlight.fans ?? 0); was.apply(first, a) }
+    }
+  }
+  return { object, dispose: () => { trail?.dispose(); body.dispose() } }
+}

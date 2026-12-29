@@ -119,12 +119,19 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || process.e
   await page.waitForTimeout(1500)
   await shot('ammo-empty')
   await page.evaluate(async () => { (await import('/src/store/useSeatWeapon.ts')).holdFire() })
-  // The barrels spin up over two seconds before the first round.
-  await page.waitForTimeout(3200)
-  await page.evaluate(async () => { (await import('/src/store/useSeatWeapon.ts')).releaseFire() })
-  await page.waitForTimeout(800)
+  // The barrels spin up over two seconds of the gun's own clock before the first round; a slow software renderer stretches
+  // that (each look at the gun counts at most 250 ms), so wait for the can to open, up to 30 s, still holding FIRE.
+  const spun = await page.evaluate(async () => {
+    const t = await import('/src/store/useTerrain.ts'), d = await import('/src/lib/terrain/terrainDb.ts'), t0 = performance.now()
+    while (performance.now() - t0 < 30000 && d.ammoCansHeld(t.useTerrain.getState().inventory) > 0) await new Promise((r) => setTimeout(r, 100))
+    return Math.round(performance.now() - t0)
+  })
+  await page.waitForTimeout(600)
   const after = await page.evaluate(async () => { const t = await import('/src/store/useTerrain.ts'), d = await import('/src/lib/terrain/terrainDb.ts'); const inv = t.useTerrain.getState().inventory; return { rounds: d.roundsHeld(inv), cans: d.ammoCansHeld(inv) } })
   await shot('ammo-loaded')
+  await page.evaluate(async () => { (await import('/src/store/useSeatWeapon.ts')).releaseFire() })
+  await page.waitForTimeout(800)
+  console.log(`[${name}] the can opened after ${spun} ms of FIRE`)
   console.log(`[${name}] after FIRE: ${JSON.stringify(after)}`)
   check(name, 'FIRE with no rounds opened the can', after.cans === 0 && after.rounds > 400 && after.rounds <= 500, JSON.stringify(after))
 
@@ -144,7 +151,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || process.e
     })
     await page.waitForTimeout(400)
     await shot(label === 'brawler' ? 'rearcam-front' : `rearcam-${label}`)
-    const hud = await page.evaluate(() => [...document.querySelectorAll('.terrain-tools--weapon button, .ship-throttle')].filter((e) => e.getClientRects().length).length)
+    const hud = await page.evaluate(() => [...document.querySelectorAll('.terrain-tools--weapon button, .ship-throttle, .terrain-shipkeys')].filter((e) => e.getClientRects().length).length)
     await page.evaluate(async () => { (await import('/src/store/useShip.ts')).holdReverse(false) })
     console.log(`[${name}] ${label} rear view: early ${JSON.stringify(early)}, front ${JSON.stringify(front)}, hud ${hud}`)
     check(name, `${label}: full reverse swung the camera round in front`, front.swing === 1, JSON.stringify(front))

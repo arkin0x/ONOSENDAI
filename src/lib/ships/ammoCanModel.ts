@@ -24,14 +24,16 @@ const rgb = (hex: string): Rgb => {
 
 /** Its colours (sRGB): the Brawler's own metals and markings (brawler/brawlerData.ts PALETTE), and brass for the rounds. */
 export const CAN_COLOURS = {
-  case: rgb('#5b616a'), caseEdge: rgb('#a9b1ba'),
-  band: rgb('#33383f'), bandEdge: rgb('#8d969f'),
-  lid: rgb('#6c737c'), lidEdge: rgb('#c6cdd4'),
-  plate: rgb('#41464d'), plateEdge: rgb('#7f8893'),
-  seam: rgb('#101318'),
-  handle: rgb('#d9dee4'),
+  // Dark gunmetal faces with bright steel on every cut edge, as the Brawler's frame and edges: the light runs along the
+  // chamfers, so it reads as machined metal and never as a grey crate.
+  case: rgb('#3d434b'), caseEdge: rgb('#dde2e8'),
+  band: rgb('#23272d'), bandEdge: rgb('#a7b0ba'),
+  lid: rgb('#58606a'), lidEdge: rgb('#eef1f4'),
+  plate: rgb('#2b2f35'), plateEdge: rgb('#9aa4ae'),
+  seam: rgb('#0b0d11'),
+  handle: rgb('#e4e8ed'),
   hazard: rgb('#e6ab10'),
-  light: rgb('#ff5418'), lightCore: rgb('#ffc7a0'),
+  light: rgb('#ff4010'), lightCore: rgb('#ffd6b0'),
   brass: rgb('#c9933a'), brassRim: rgb('#8f6224'),
   tip: rgb('#2a2c30'), link: rgb('#1d2025'),
 } as const
@@ -178,8 +180,8 @@ export function ammoCanGeometry(): ToyGeometry {
   }
   // The accent light: a lit slit in a dark bezel, high on the left of the plate.
   const lx = -hx * 0.44, ly = cy + hy * 0.3
-  chamferBox(s, [lx, ly, fz + 0.012], [0.13, 0.042, 0.012], 0.014, c.seam, c.plateEdge)
-  chamferBox(s, [lx, ly, fz + 0.026], [0.105, 0.02, 0.008], 0.008, c.light, c.lightCore)
+  chamferBox(s, [lx, ly, fz + 0.012], [0.14, 0.048, 0.012], 0.014, c.seam, c.plateEdge)
+  chamferBox(s, [lx, ly, fz + 0.026], [0.118, 0.026, 0.008], 0.008, c.light, c.lightCore)
   // The feed slot in the right side: a dark mouth in a bezel, and the belt out of it, drooping.
   const fx = hx + 0.004, fy = cy + 0.06
   chamferBox(s, [fx + 0.012, fy, 0.02], [0.016, 0.085, hz * 0.82], 0.012, c.band, c.bandEdge)

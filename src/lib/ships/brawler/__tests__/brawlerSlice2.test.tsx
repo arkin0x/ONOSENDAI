@@ -168,6 +168,20 @@ describe('THE WAY OUT', () => {
     const solid = blocks(shell.slice(1))
     expect(escapeThrough(false, [0, 0, 0], solid, () => false)).toBe(false)
   })
+  // Review of 2026-12-29, note 1: a survey that fills the walker's own cell, whatever the gatling could dig round it.
+  it('your own cell filled (a survey landing on you): on at once, diggable sides or not, until you are free', () => {
+    for (const dig of [true, false]) {
+      // Sealed in and filled, and filled with open sides round it.
+      for (const solid of [blocks(['0,0,0', ...shell]), blocks(['0,0,0'])]) {
+        expect(escapeThrough(false, [0, 0, 0], solid, () => dig)).toBe(true)
+        // Still in the block: on.
+        expect(escapeThrough(true, [0, 0, 0], solid, () => dig)).toBe(true)
+      }
+      // Out into an open gibson with an open side: off.
+      const solid = blocks(['0,0,0', ...shell])
+      expect(escapeThrough(true, [2, 0, 0], solid, () => dig)).toBe(false)
+    }
+  })
 })
 
 describe('the WORK PAD', () => {

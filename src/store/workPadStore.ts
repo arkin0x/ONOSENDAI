@@ -36,7 +36,7 @@ import { walkFacing } from '../lib/walkEye'
 import { faceWalkToward } from '../lib/walkLook'
 import { headNow, offsetOf, terrainSession, useTerrain, type TerrainSession } from './useTerrain'
 import { allStop, exitShip, seatHooks, useShip } from './useShip'
-import { placeWalker, walkDown } from './useWalk'
+import { placeWalker, walkDown, walkerPlaceable } from './useWalk'
 import { useCyberspace } from './useCyberspace'
 
 /** Where a ship's pad was set down: the ship's kind and its gibson (absolute), the plane, its down, the ship's level heading (cyberspace x, y, z), and its side. */
@@ -57,6 +57,9 @@ export const useWorkPad = create<WorkPadState>(() => ({ placed: null, pad: null,
 export const NO_ROOM_PAD = 'No room for the work pad here.'
 /** And when there is no room round you for the ship called to you. */
 export const NO_ROOM_SHIP = 'No room for the ship here.'
+/** And when the hop onto the pad, or into the ship on it, is one WALK would not make here (store/useWalk.ts walkerPlaceable). */
+export const NO_HOP_PAD = "Can't step onto the work pad from here."
+export const NO_HOP_SHIP = "Can't step into the ship from here."
 
 const say = (line: string): void => useTerrain.getState().say(line)
 
@@ -208,12 +211,14 @@ function deployWorkPad(k: ShipKind): boolean {
   const layout = padLayoutOf(k.id)
   if (!padRoom(box, (x, y, z) => isSolid(s.world.blockCs(x, y, z)), layout)) { say(NO_ROOM_PAD); return false }
   const place: PadPlace = { kind: k.id, at: posOf(s, cell), plane: s.plane, down: { axis: down.axis, dir: down.dir }, fwd: levelHeading(down), side: k.pad.side }
+  setPlaced(place)
+  const spot = posOf(s, spotOn(s, place, box))
+  // The hop onto it a WALK step would not make (past this machine's reach, across a line it cannot cross): not set down.
+  if (!walkerPlaceable(spot)) { setPlaced(null); say(NO_HOP_PAD); return false }
   // In flight too: it stops where it is (owner's default, 2026-12-29), nothing flying on.
   allStop()
-  setPlaced(place)
-  const spot = spotOn(s, place, box)
   // Stood on it behind the ship, facing it, while still seated (gravity held off), then out: gravity comes back on a floor.
-  placeWalker(posOf(s, spot))
+  placeWalker(spot)
   faceWalkToward({ x: place.fwd[0], y: place.fwd[1], z: place.fwd[2] })
   exitShip()
   // The ship is no longer in hand (owner, 2026-12-29): it is part of the pad, standing where it is. Its slot again is the way back in.
@@ -247,7 +252,12 @@ export function stowWorkPad(): void {
 seatHooks.mayBoard = (kind) => {
   const p = useWorkPad.getState().placed
   if (!p || p.kind !== kind.id) return true
-  if (onPadArea()) return true
+  if (onPadArea()) {
+    // Into its cockpit from the pad: a hop as any WALK step's, or you stay where you are.
+    const s = terrainSession
+    if (s && !walkerPlaceable(posOf(s, cellIn(s, p.at)))) { say(NO_HOP_SHIP); return false }
+    return true
+  }
   // Walked away from it: the ship comes to you, with room round you for it; else nothing moves.
   const s = terrainSession
   if (s && !shipRoom(youIn(s), walkDown(), (x, y, z) => isSolid(s.world.blockCs(x, y, z)))) { say(NO_ROOM_SHIP); return false }
@@ -276,7 +286,10 @@ seatHooks.left = (kind) => {
   const you = youIn(s)
   // Out of its cockpit with the pad set down: back on the pad behind it (never left standing inside the hull).
   if (!box || you[0] !== at[0] || you[1] !== at[1] || you[2] !== at[2]) return
-  placeWalker(posOf(s, spotOn(s, p, box)))
+  // The hop back onto the pad one a WALK step would not make: you stay where the cockpit was, and walk off from there.
+  const spot = posOf(s, spotOn(s, p, box))
+  if (!walkerPlaceable(spot)) { say(NO_HOP_PAD); return }
+  placeWalker(spot)
 }
 
 // ---- kept up to date ----

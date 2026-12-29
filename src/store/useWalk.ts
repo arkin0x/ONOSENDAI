@@ -710,6 +710,33 @@ export const useWalk = create<WalkState>((set, get) => ({
   },
 }))
 
+/** A hop WALK itself would make from `a` to `b`: within h12, within this machine's segment budget, and one the commit's planner crosses (no cloud, nothing infeasible). */
+function walkHopOk(a: Position, b: Position, plane: number): boolean {
+  return withinWalkHop(a, b) && segmentAffordable(a, b, plane) && useCyberspace.getState().walkCrosses(a, b)
+}
+
+/**
+ * How placeWalker would set the walker down at `to`: 'back' to where the open segment began (nothing owed), 'grow' the
+ * open segment to it, 'open' a new segment from where the walk is, or 'no': the hop it would publish is one a WALK step
+ * would not make (walkHopOk: past h12, past this machine's budget, or across a line the planner refuses), so nothing
+ * moves. Asked before a WORK PAD moves you (store/workPadStore.ts), which refuses with its own line.
+ */
+function walkerPlace(to: Position): 'back' | 'grow' | 'open' | 'no' {
+  const cs = useCyberspace.getState()
+  const from = walkFrom()
+  const { open } = useWalk.getState()
+  if (open && samePosition(open.from, to)) return 'back'
+  if (open && segmentGrows(open, to, cs.plane, wallItemsAt(cs.plane, to)) && cs.walkCrosses(open.from, to)) return 'grow'
+  return walkHopOk(from, to, cs.plane) ? 'open' : 'no'
+}
+
+/** Whether placeWalker can set the walker down at `to` now (walking at your own head, and a hop WALK would make). */
+export function walkerPlaceable(to: Position): boolean {
+  const cs = useCyberspace.getState()
+  if (!cs.walking || !cs.atHead()) return false
+  return samePosition(walkFrom(), to) || walkerPlace(to) !== 'no'
+}
+
 /**
  * The walker set down at `to` at once, on this screen (a ship's WORK PAD: store/workPadStore.ts; owner, 2026-12-29:
  * "deploying the workpad ... puts your avatar on the workpad"): the view glides there as onto any new anchor
@@ -717,21 +744,24 @@ export const useWalk = create<WalkState>((set, get) => ({
  * (movement anchoring). The segment is not closed for stillness: it goes out with the next step you take (the owner,
  * 2026-12-29: "publish that hop once the avatar starts moving"), or the next closing of the walk's (a switch out of
  * WALK, the page hidden). Set down where the open segment began, nothing is owed: it goes. No new kind of event: a
- * hop like any walk's. False when not walking at your own head.
+ * hop like any walk's. False when not walking at your own head, or when that hop is one a WALK step would not make
+ * (walkerPlace): then the walker stays where it is.
  */
 export function placeWalker(to: Position): boolean {
   const cs = useCyberspace.getState()
   if (!cs.walking || !cs.atHead()) return false
   const from = walkFrom()
   if (samePosition(from, to)) return true
+  const fit = walkerPlace(to)
+  if (fit === 'no') return false
   forgetWaitingMove()
   clearSettle()
   dropFall()
   dropRide()
   const items = wallItemsAt(cs.plane, to)
   const { open } = useWalk.getState()
-  if (open && samePosition(open.from, to)) useWalk.setState({ open: null })
-  else if (open && segmentGrows(open, to, cs.plane, items)) useWalk.setState({ open: { ...open, end: { ...to } } })
+  if (fit === 'back') useWalk.setState({ open: null })
+  else if (fit === 'grow') useWalk.setState({ open: { ...open!, end: { ...to } } })
   else {
     if (open) closeOpen()
     const d = { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z }

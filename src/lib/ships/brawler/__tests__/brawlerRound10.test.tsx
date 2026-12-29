@@ -5,7 +5,9 @@
  * - a hold's key, held, opens its menu with the hold lit and works it; let go, the menu folds (two keys: at the last);
  *   the keys are the kind's (seatKeys), with no ship named in the code;
  * - no number in the gatling's reticle;
- * - its lights glow onto the blocks round it: six from its look table, through a small fixed array the blocks' shader reads.
+ * - its lights glow onto the blocks round it: six from its look table, through a small fixed array the blocks' shader reads;
+ * - the floating drops (every kind's) are lit by their cell's light, the lamp and the ship's glow, as the blocks are, and
+ *   drawn at 60% of their old size, gathered from as far as ever.
  * Nothing here sends anything.
  */
 
@@ -48,6 +50,9 @@ import { SHIP_GLOWS, clearShipGlow, resetShipGlowForTest, shipGlowUniforms, writ
 import { SKIFF } from '../../shipDef'
 import { BRAWLER_SCALE } from '../model'
 import { makeTerrainMaterial } from '../../../../terrain/terrainMaterial'
+import { DROP_SHINE, DropField, type DropLight } from '../../../../scene/quarryDrops'
+import { DROP_SIZE, HOME_RADIUS, makeDrop } from '../../../terrain/quarry'
+import { LIGHT_BYTES, shineInto, texelIndex } from '../../../terrain/light'
 
 const seat = (k: ShipKind | null): void => { useShip.setState({ seated: k }) }
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -392,5 +397,77 @@ describe('the Brawler\'s lights glow onto the blocks round it', () => {
       expect(tv.material.uniforms.shipGlowN).not.toBe(shipGlowUniforms.shipGlowN)
       expect(tv.material.uniforms.shipGlowN.value).toBe(0)
     } finally { tv.dispose() }
+  })
+})
+
+describe('the floating drops are lit as the blocks round them, and smaller', () => {
+  const field = { world: { origin: { x: 1000n, y: 2000n, z: 3000n } }, plane: 0 }
+  const drops = [makeDrop(1000n, 2000n, 3000n, 0, 1, Date.now()), makeDrop(1005n, 2000n, 3000n, 0, 1, Date.now()), makeDrop(1002n, 2001n, 3000n, 0, 40, Date.now())]
+  const lightOf = (f: DropField, id: number, i: number): number[] => [...(f.kinds.get(id)!.light.array as Float32Array).slice(i * 3, i * 3 + 3)]
+
+  it('drawn at 60% of the 0.34 they were; gathered from as far as ever', () => {
+    expect(DROP_SIZE).toBeCloseTo(0.34 * 0.6, 2)
+    expect(HOME_RADIUS).toBe(7)
+    const f = new DropField()
+    f.update(field, drops, 1)
+    const m = new Matrix4()
+    f.kinds.get(1)!.mesh.getMatrixAt(0, m)
+    expect(new Vector3().setFromMatrixScale(m).x).toBeCloseTo(DROP_SIZE, 5)
+    f.dispose()
+  })
+
+  it('a cell\'s light: dark in a cave, full in the open, a solid cell its brightest open neighbour\'s', () => {
+    const light = new Uint8Array(LIGHT_BYTES)
+    const put = (x: number, y: number, z: number, v: number, a = 255): void => { const o = 4 * texelIndex(x, y, z); light[o] = light[o + 1] = light[o + 2] = v; light[o + 3] = a }
+    put(1, 1, 1, 255)
+    put(2, 1, 1, 30)
+    const out = new Vector3()
+    expect(shineInto(light, 1, 1, 1, out).x).toBeCloseTo(1.4, 3)
+    expect(shineInto(light, 2, 1, 1, out).x).toBeLessThan(0.03)
+    // (1, 2, 1) is solid (no open share): it reads its open neighbour (1, 1, 1).
+    expect(shineInto(light, 1, 2, 1, out).x).toBeCloseTo(1.4, 3)
+  })
+
+  it('each drop carries its cell\'s light (dark in a cave, as now in the open), read again only when a chunk\'s light changes', () => {
+    let epoch = 0, reads = 0
+    const reader: DropLight = { epoch: () => epoch, shine: (x, _y, _z, out) => { reads++; return x < 3 ? out.set(0.01, 0.01, 0.02) : out.set(1, 1, 1) } }
+    const f = new DropField()
+    f.update(field, drops, 1, undefined, 0, reader)
+    expect(lightOf(f, 1, 0)).toEqual([0.01, 0.01, 0.02].map((v) => Math.fround(v)))
+    expect(lightOf(f, 1, 1)).toEqual([1, 1, 1])
+    // A frame with no change reads nothing.
+    const before = reads
+    expect(f.update(field, drops, 1, undefined, 0, reader)).toBe(false)
+    expect(reads).toBe(before)
+    expect(f.relights).toBe(0)
+    // A chunk's light changed: read again, every drop, once.
+    epoch++
+    f.update(field, drops, 1, undefined, 0, reader)
+    expect(f.relights).toBe(1)
+    expect(reads).toBe(before + drops.length)
+    // Never past the brightest a drop is drawn.
+    const bright: DropLight = { epoch: () => 99, shine: (_x, _y, _z, out) => out.set(1.4, 1.4, 1.4) }
+    f.update(field, drops, 1, undefined, 0, bright)
+    expect(lightOf(f, 40, 0)).toEqual([DROP_SHINE.most, DROP_SHINE.most, DROP_SHINE.most].map((v) => Math.fround(v)))
+    f.dispose()
+  })
+
+  it('with no light worked out (no reader) they are as they always were: full light', () => {
+    const f = new DropField()
+    f.update(field, drops, 1)
+    expect(lightOf(f, 1, 0)).toEqual([1, 1, 1])
+    f.dispose()
+  })
+
+  it('every kind\'s shader reads the lamp and the ship\'s glow, the blocks\' own uniforms', () => {
+    const f = new DropField()
+    f.update(field, drops, 1)
+    for (const k of f.kinds.values()) {
+      expect(k.material.uniforms.shipGlowN).toBe(shipGlowUniforms.shipGlowN)
+      expect(k.material.uniforms.uLamp).toBe(f.lamp)
+      expect(k.material.vertexShader).toContain('if (shipGlowN > 0)')
+      expect(k.material.fragmentShader).toContain('vLight')
+    }
+    f.dispose()
   })
 })

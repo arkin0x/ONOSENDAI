@@ -46,6 +46,8 @@ interface Written { n: number; pos: Vector4[]; col: Vector4[] }
 const made = (): Written => ({ n: 0, pos: Array.from({ length: SHIP_GLOWS }, () => new Vector4()), col: Array.from({ length: SHIP_GLOWS }, () => new Vector4()) })
 const written: Record<GlowSource, Written> = { seat: made(), parked: made() }
 const ORDER: readonly GlowSource[] = ['seat', 'parked']
+/** Whether the glow is on at all (on unless switched off: a probe's comparison, scripts/brawler-r10-shots.mjs). */
+let glowOn = true
 
 /** Both writers' lights into the uniforms, the seat's first, at most SHIP_GLOWS. */
 function pack(): void {
@@ -55,8 +57,11 @@ function pack(): void {
     const w = written[s]
     for (let i = 0; i < w.n && n < SHIP_GLOWS; i++, n++) { u.shipGlowPos.value[n].copy(w.pos[i]); u.shipGlowCol.value[n].copy(w.col[i]) }
   }
-  u.shipGlowN.value = n
+  u.shipGlowN.value = glowOn ? n : 0
 }
+
+/** Switch the glow off or on again (every ship's): for a comparison, before and after. */
+export function setShipGlowOn(on: boolean): void { glowOn = on; pack() }
 
 const p = new Vector3()
 
@@ -88,4 +93,4 @@ export function clearShipGlow(source: GlowSource): void {
 }
 
 /** For tests. */
-export function resetShipGlowForTest(): void { written.seat.n = 0; written.parked.n = 0; pack() }
+export function resetShipGlowForTest(): void { written.seat.n = 0; written.parked.n = 0; glowOn = true; pack() }

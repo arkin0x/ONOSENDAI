@@ -16,39 +16,12 @@ import { useEffect, useState } from 'react'
 import { ULTRA_CELL, useUltra } from '../store/useSeatUtility'
 import { useShip } from '../store/useShip'
 import { chargeShare } from '../lib/ships/ultrasurvey'
+import { cubesOf } from './chunkCube'
 
-/** A cube's side and the step between cubes, px in the cluster's own space. */
-const U = 14, STEP = 19
-const COS = 0.866, SIN = 0.5
 const R = 58
 const ROUND = 2 * Math.PI * R
 /** How long the burst's pulse takes to cross the cluster, and how long the cluster holds and fades once done, ms. */
 export const PULSE_MS = 900, HOLD_MS = 1500, FADE_MS = 900
-
-const pt = (x: number, y: number, z: number): string => `${((x - z) * COS).toFixed(2)},${((x + z) * SIN - y).toFixed(2)}`
-
-/** One cube's three faces seen (top, +x, +z), corner at (x, y, z), side U. */
-function faces(x: number, y: number, z: number): string[] {
-  const u = U
-  return [
-    [pt(x, y + u, z), pt(x + u, y + u, z), pt(x + u, y + u, z + u), pt(x, y + u, z + u)].join(' '),
-    [pt(x + u, y, z), pt(x + u, y + u, z), pt(x + u, y + u, z + u), pt(x + u, y, z + u)].join(' '),
-    [pt(x, y, z + u), pt(x + u, y, z + u), pt(x + u, y + u, z + u), pt(x, y + u, z + u)].join(' '),
-  ]
-}
-
-interface Cube { i: number; shell: number; faces: string[] }
-
-/** The cubes, back to front, centred on the cluster's middle. */
-function cubesOf(side: number): Cube[] {
-  const r = Math.floor(side / 2)
-  const out: Array<Cube & { depth: number }> = []
-  for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++) for (let c = -r; c <= r; c++) {
-    const x = a * STEP - U / 2, y = b * STEP - U / 2, z = c * STEP - U / 2
-    out.push({ i: ((a + r) * side + (b + r)) * side + (c + r), shell: Math.abs(a) + Math.abs(b) + Math.abs(c), faces: faces(x, y, z), depth: a + b + c })
-  }
-  return out.sort((p, q) => p.depth - q.depth)
-}
 
 const CUBES = cubesOf(3)
 

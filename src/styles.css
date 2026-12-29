@@ -20245,6 +20245,53 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .survey-star__undo { margin-left: auto; }
 
+/* The ULTRASURVEY report (terrain/UltraReport.tsx; owner, 2026-12-29): the field card's paper and ink over the chunks
+   round you. The cubes are fine amber lines with faces lit from above in three tones (top brightest), a soft glow round
+   them, gaps between, never a solid block: scanned chunks lit, unscanned ones dark glass, yours edged in white. A FIND's
+   row carries a small copy with only its chunk lit, then its chunk's star. */
+.ureport__head-gap { flex: 1 1 auto; }
+.ureport__tray { display: flex; align-items: center; justify-content: center; gap: 22px; padding: 12px 14px 10px; }
+.ureport-cubes { display: block; width: 132px; height: auto; overflow: visible; filter: drop-shadow(0 0 3px rgba(255, 160, 50, 0.45)); }
+.ureport-cube polygon { stroke-width: 0.7; stroke-linejoin: round; }
+.ureport-cube.is-lit .ureport-cube__f0 { fill: rgba(255, 220, 150, 0.82); }
+.ureport-cube.is-lit .ureport-cube__f1 { fill: rgba(255, 181, 71, 0.62); }
+.ureport-cube.is-lit .ureport-cube__f2 { fill: rgba(200, 112, 58, 0.62); }
+.ureport-cube.is-lit polygon { stroke: #ffe2a8; }
+.ureport-cube.is-dark polygon { fill: rgba(8, 5, 2, 0.42); stroke: rgba(211, 154, 60, 0.3); }
+.ureport-cube.is-dark .ureport-cube__f0 { fill: rgba(40, 27, 14, 0.5); }
+.ureport-cube.is-none polygon { fill: none; stroke: rgba(211, 154, 60, 0.12); stroke-dasharray: 2 2; }
+.ureport-cube.is-here polygon { stroke: #fff6e4; stroke-width: 1.1; }
+.ureport-cube.is-dark.is-here polygon { stroke: rgba(255, 246, 228, 0.7); }
+.ureport__count { display: grid; grid-template-columns: auto; row-gap: 2px; align-content: center; }
+.ureport__count .survey-card__value { font-size: 20px; line-height: 1.1; }
+.ureport__count .survey-card__value + .survey-card__label { margin-top: 8px; }
+/* A FIND: its row (as the card's, a small copy of the cubes first) and its chunk's star, the star's column kept clear
+   in the section's heading too, so MINED and LEFT stand over their numbers. */
+.survey-card__section.has-star { padding-right: 36px; }
+.ureport-find { display: flex; align-items: center; gap: 6px; }
+.ureport-find__open {
+  flex: 1 1 auto;
+  min-width: 0;
+  grid-template-columns: 38px 34px minmax(0, auto) minmax(4px, 1fr) 40px 46px;
+  column-gap: 6px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.ureport-find__open:hover, .ureport-find__open:focus-visible { background: linear-gradient(90deg, rgba(255, 181, 71, 0.14), transparent 80%); outline: none; }
+.ureport-find__open .survey-row__seen { grid-column: 3 / -1; }
+.ureport-find__open > .ureport-cubes { grid-row: 1 / span 2; width: 38px; filter: drop-shadow(0 0 2px rgba(255, 160, 50, 0.35)); }
+.ureport-cubes.is-small .ureport-cube polygon { stroke-width: 0.9; }
+.ureport-cube.is-faint polygon { fill: none; stroke: rgba(211, 154, 60, 0.3); }
+.ureport-cube.is-pick .ureport-cube__f0 { fill: #ffe2a8; }
+.ureport-cube.is-pick .ureport-cube__f1 { fill: #ffb547; }
+.ureport-cube.is-pick .ureport-cube__f2 { fill: #c8703a; }
+.ureport-cube.is-pick polygon { stroke: #fff6e4; }
+.ureport-find__star { margin-left: 0; }
+
 /* SAVED CHUNKS (terrain/SavedChunks.tsx): the field card, a list of saved chunks, then one chunk's view. */
 /* 504px: room for GLYPH beside TARGET and VIEW on a chunk's row, its name as wide as it was. */
 .saved-card { width: min(504px, 100%); }

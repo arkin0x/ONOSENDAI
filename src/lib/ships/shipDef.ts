@@ -93,8 +93,13 @@ export interface ShipKind {
   utility?: readonly UtilityHold[]
   /** GATHER's tractor beam (lib/ships/gatherBeam.ts): a forward cone `deg` wide and `reach` gibsons long, aimed by the ship. */
   gather?: { deg: number; reach: number }
-  /** ULTRASURVEY (lib/ships/ultrasurvey.ts): held `holdMs`, it surveys the `side` x `side` x `side` chunks round the ship. */
-  ultrasurvey?: { holdMs: number; side: number }
+  /**
+   * ULTRASURVEY (lib/ships/ultrasurvey.ts): held `holdMs`, it surveys the `side` x `side` x `side` chunks round the ship.
+   * Its report (terrain/UltraReport.tsx; owner, 2026-12-29) opens by itself when one finishes, by a tap on its button,
+   * and by `reportKey` (a KeyboardEvent code) in the seat; a tap of its hold key there opens the card of the chunk you
+   * are in (store/seatKeys.ts).
+   */
+  ultrasurvey?: { holdMs: number; side: number; reportKey?: string }
   /**
    * A WORK PAD it sets down (lib/ships/workPad.ts): a hologram floor `side` x `side` blocks, this device's alone, set out
    * behind the ship clear of its hull, which reaches `hull` gibsons level from its gibson's centre whichever way it is
@@ -213,7 +218,8 @@ export const BRAWLER: ShipKind = {
   // there is room (owner, 2026-12-29: "the work pad button can come out of the utility button").
   utility: ['gather', 'ultrasurvey', 'workpad'],
   gather: { deg: 30, reach: 24 },
-  ultrasurvey: { holdMs: 10_000, side: 3 },
+  // H: the report for the 27 chunks round it, from the surveys known (owner, 2026-12-29; out of the seat H is HOP).
+  ultrasurvey: { holdMs: 10_000, side: 3, reportKey: 'KeyH' },
   // Its hull reaches 2.82 gibsons to the nose and 2.42 to each side at 0.68 a unit: 3.72 at a corner.
   pad: { side: 16, hull: 3.75 },
 }

@@ -10,8 +10,9 @@
  *                 (lib/ships/ultrasurvey.ts). Already surveyed chunks are skipped.
  *   WORK PAD      (store/workPadStore.ts) set down anywhere there is room, the ship left standing on it and you on
  *                 foot beside it; with it out, stowed again.
- * BACK, Esc or a tap anywhere else folds it, never while a hold is held. The keys need no menu: Q held GATHER, G held
- * ULTRASURVEY, E the WORK PAD (STOW WORKPAD while it is out).
+ * BACK, Esc or a tap anywhere else folds it, never while a hold is held. Each hold's key (the kind's seatKeys: the
+ * Brawler's Q GATHER, G ULTRASURVEY, E the WORK PAD) opens the menu while it is down, its hold lit, and folds it when
+ * let go (store/seatKeys.ts).
  *
  * THE WAY OUT (lib/ships/ultrasurvey.ts escapeThrough): sealed in with no side the gatling can loosen, the ship flies
  * through the field's blocks until it is free.
@@ -22,7 +23,7 @@
 
 import { create } from 'zustand'
 import type { UtilityHold } from '../lib/ships/shipDef'
-import { onSeatMenuEscape, tapFolds } from '../lib/ships/splitMenu'
+import { foldSplit, onSeatMenuEscape, openSplit, shutSplit, tapFolds, type SplitState } from '../lib/ships/splitMenu'
 import { cosHalfOf, gatherBeam } from '../lib/ships/gatherBeam'
 import { escapeState, escapeThrough, ultraOffsets, ultraTargets } from '../lib/ships/ultrasurvey'
 import { gatherCatch, gatherHum, ultraCharge, ultraDone } from '../lib/ships/sound/utilitySounds'
@@ -39,8 +40,8 @@ import { eventsAhead } from './walkAhead'
 
 export { useWorkPad, toggleWorkPad, stowWorkPad, seatPadOut }
 
-/** Whether UTILITY is open. */
-export const useUtilityMenu = create<{ open: boolean }>(() => ({ open: false }))
+/** Whether UTILITY is open, or folding (lib/ships/splitMenu.ts SplitState). */
+export const useUtilityMenu = create<SplitState>(() => ({ open: false, folding: false }))
 
 /** The holds of the seat you sit in, or none. */
 export const seatUtility = (): readonly UtilityHold[] => useShip.getState().seated?.utility ?? []
@@ -66,10 +67,13 @@ export const ULTRA_CELL = { none: 0, before: 1, queued: 2, done: 3 } as const
 /** GATHER held. */
 export const useGather = create<{ held: boolean }>(() => ({ held: false }))
 
-export const closeUtilityMenu = (): void => { if (useUtilityMenu.getState().open) useUtilityMenu.setState({ open: false }) }
+/** Close UTILITY: the one way it closes, as HARDPOINT's (store/useSeatWeapon.ts closeWeaponMenu). */
+export const closeUtilityMenu = (): void => { foldSplit(useUtilityMenu) }
+/** Open UTILITY. Nothing in a seat without one. */
+export function openUtilityMenu(): void { if (seatUtility().length) openSplit(useUtilityMenu) }
 export function toggleUtilityMenu(): void {
   if (!seatUtility().length) { closeUtilityMenu(); return }
-  useUtilityMenu.setState((s) => ({ open: !s.open }))
+  if (useUtilityMenu.getState().open) closeUtilityMenu(); else openUtilityMenu()
 }
 // Esc folds it as it folds HARDPOINT's (store/useSeatWeapon.ts escapeSeatMenu).
 onSeatMenuEscape(() => {
@@ -249,7 +253,7 @@ export function seatTick(): void {
 // where it was set down (store/workPadStore.ts).
 useShip.subscribe((st, prev) => {
   if (st.seated === prev.seated) return
-  closeUtilityMenu(); releaseGather(); releaseUltra()
+  shutSplit(useUtilityMenu); releaseGather(); releaseUltra()
   if (seatTimer !== null) { clearInterval(seatTimer); seatTimer = null }
   escapeState.on = false
   if (st.seated?.ultrasurvey) seatTimer = setInterval(() => seatTick(), 250)
@@ -269,5 +273,5 @@ export function resetSeatUtilityForTest(): void {
   releaseGather(); releaseUltra(); resetWorkPadForTest()
   queue.length = 0; queueField = null; running = false
   escapeState.on = false
-  useUtilityMenu.setState({ open: false }); useUltra.setState({ since: null, left: 0, cells: [], burstAt: null, doneAt: null })
+  shutSplit(useUtilityMenu); useUltra.setState({ since: null, left: 0, cells: [], burstAt: null, doneAt: null })
 }

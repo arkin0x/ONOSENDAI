@@ -6,12 +6,55 @@
 
 /** The class every split hold carries: a tap on one never folds anything. */
 export const SPLIT_HOLD_CLASS = 'terrain-act--split'
+/**
+ * The class a menu's own button carries (HARDPOINT, UTILITY, and BACK, which they turn into): a tap on it is its own,
+ * never the tap elsewhere's (owner, 2026-12-29, round 10: "tapping the BACK button ... should act identical to tapping
+ * outside"). Both once on one tap raced: the tap elsewhere folded the menu, the page drew it folded between the two
+ * listeners, and BACK, seeing it folded, opened it again.
+ */
+export const SPLIT_MAIN_CLASS = 'terrain-act--weapon'
 
-/** Whether a tap (pointerdown) on `target` folds an open split back: not on a split hold, and nothing of it held. */
+/** Whether a tap (pointerdown) on `target` folds an open split back: not on a split hold or a menu's button, and nothing of it held. */
 export function tapFolds(target: EventTarget | null, held: boolean): boolean {
   if (held) return false
   const el = target as { closest?: (s: string) => unknown } | null
-  return !(el && typeof el.closest === 'function' && el.closest(`.${SPLIT_HOLD_CLASS}`))
+  return !(el && typeof el.closest === 'function' && (el.closest(`.${SPLIT_HOLD_CLASS}`) || el.closest(`.${SPLIT_MAIN_CLASS}`)))
+}
+
+/**
+ * A split menu's state: open, or folding (its holds sliding back into its button, FOLD_MS, still drawn but no longer
+ * pressable). Every way a menu closes (BACK, Esc, a tap elsewhere, its key let go) folds it through foldSplit, so all
+ * of them look the same (owner, 2026-12-29, round 10).
+ */
+export interface SplitState { open: boolean; folding: boolean }
+/** A store holding a SplitState (store/useSeatWeapon.ts useWeaponMenu, store/useSeatUtility.ts useUtilityMenu). */
+export interface SplitStore { getState: () => SplitState; setState: (s: Partial<SplitState>) => void }
+/** How long a menu's holds take to slide back in, ms (styles.css .terrain-act--split.is-folding runs a little under it). */
+export const FOLD_MS = 180
+
+const foldTimers = new Map<SplitStore, ReturnType<typeof setTimeout>>()
+const stopFold = (s: SplitStore): void => { const t = foldTimers.get(s); if (t !== undefined) { clearTimeout(t); foldTimers.delete(s) } }
+
+/** Open a menu (at once, a fold under way stopped). */
+export function openSplit(s: SplitStore): void {
+  stopFold(s)
+  const st = s.getState()
+  if (!st.open || st.folding) s.setState({ open: true, folding: false })
+}
+
+/** Fold a menu: closed at once (nothing of it pressable), its holds drawn sliding back for FOLD_MS. Nothing when it is not open. */
+export function foldSplit(s: SplitStore): void {
+  if (!s.getState().open) return
+  stopFold(s)
+  s.setState({ open: false, folding: true })
+  foldTimers.set(s, setTimeout(() => { foldTimers.delete(s); if (!s.getState().open) s.setState({ folding: false }) }, FOLD_MS))
+}
+
+/** Shut a menu at once, no fold drawn (tests, and a seat left). */
+export function shutSplit(s: SplitStore): void {
+  stopFold(s)
+  const st = s.getState()
+  if (st.open || st.folding) s.setState({ open: false, folding: false })
 }
 
 /**

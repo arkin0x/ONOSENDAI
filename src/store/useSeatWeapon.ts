@@ -5,7 +5,8 @@
  *   FIRE    the gatling: held, its barrels spin up over two seconds, then it fires while held (store/seatGun.ts):
  *           each block struck takes rounds and comes loose whole once it has taken enough.
  *   LAUNCH  your swarm pod's missiles, from the ship's own launchers (lib/ships/flight.ts ShipLook launchFrom).
- * Keys in the seat: R FIRE and F LAUNCH, held, with nothing opened first.
+ * Keys in the seat: the kind's seatKeys (the Brawler's R FIRE, F LAUNCH), held: WEAPON opens with the hold lit while
+ * the key is down, and folds once it is let go (store/seatKeys.ts).
  *
  * And what the ship shows of your pod (seatWeapon.ts seatPod), kept up with your inventory here.
  *
@@ -15,15 +16,15 @@
 import { create } from 'zustand'
 import type { WeaponHold } from '../lib/ships/shipDef'
 import { seatGun, seatPod } from '../lib/ships/seatWeapon'
-import { foldSeatMenus, onSeatMenuEscape, tapFolds } from '../lib/ships/splitMenu'
+import { foldSeatMenus, foldSplit, onSeatMenuEscape, openSplit, shutSplit, tapFolds, type SplitState } from '../lib/ships/splitMenu'
 import { missilesHeld, ownsPod, roundsHeld, type Inventory } from '../lib/terrain/terrainDb'
 import { useShip } from './useShip'
 import { salvageTierNow, useTerrain } from './useTerrain'
 
 export { GUN_SPINUP_MS, seatGun, seatPod } from '../lib/ships/seatWeapon'
 
-/** Whether WEAPON is open. */
-export const useWeaponMenu = create<{ open: boolean }>(() => ({ open: false }))
+/** Whether WEAPON is open, or folding (lib/ships/splitMenu.ts SplitState). */
+export const useWeaponMenu = create<SplitState>(() => ({ open: false, folding: false }))
 
 /** The holds of the seat you sit in, or none. */
 export const seatWeapon = (): readonly WeaponHold[] => useShip.getState().seated?.weapon ?? []
@@ -32,9 +33,12 @@ export const seatHas = (h: WeaponHold): boolean => seatWeapon().includes(h)
 
 /** Open WEAPON, or close it. Nothing in a seat without one. */
 export function toggleWeaponMenu(): void {
-  if (!seatWeapon().length) { useWeaponMenu.setState({ open: false }); return }
-  useWeaponMenu.setState((s) => ({ open: !s.open }))
+  if (!seatWeapon().length) { closeWeaponMenu(); return }
+  if (useWeaponMenu.getState().open) closeWeaponMenu(); else openWeaponMenu()
 }
+
+/** Open WEAPON. Nothing in a seat without one. */
+export function openWeaponMenu(): void { if (seatWeapon().length) openSplit(useWeaponMenu) }
 
 /**
  * A tap (pointerdown) anywhere while WEAPON is split: unless it is on FIRE or LAUNCH (.terrain-act--split), they fold
@@ -51,8 +55,8 @@ let launching = (): boolean => false
 /** For store/useSwarm.ts: how to tell a LAUNCH hold is under way. */
 export function setLaunchingProbe(probe: () => boolean): void { launching = probe }
 
-/** Close WEAPON. */
-export const closeWeaponMenu = (): void => { if (useWeaponMenu.getState().open) useWeaponMenu.setState({ open: false }) }
+/** Close WEAPON: the one way it closes, whatever closes it (BACK, Esc, a tap elsewhere, its key let go), its holds folding back (splitMenu.ts foldSplit). */
+export const closeWeaponMenu = (): void => { foldSplit(useWeaponMenu) }
 
 /**
  * Esc on the keyboard (round 9, owner: "we need a button to exit a subbutton menu, maybe just ESC for now"): an open
@@ -103,10 +107,10 @@ function showPod(inv: Inventory): void {
 showPod(useTerrain.getState().inventory)
 useTerrain.subscribe((t, prev) => { if (t.inventory !== prev.inventory) showPod(t.inventory) })
 
-// Out of the seat (or into another ship), WEAPON closes and the gun lets go.
-useShip.subscribe((s, prev) => { if (s.seated !== prev.seated) { closeWeaponMenu(); releaseFire(); showPod(useTerrain.getState().inventory) } })
+// Out of the seat (or into another ship), WEAPON shuts and the gun lets go.
+useShip.subscribe((s, prev) => { if (s.seated !== prev.seated) { shutSplit(useWeaponMenu); releaseFire(); showPod(useTerrain.getState().inventory) } })
 
 /** For tests. */
 export function resetSeatWeaponForTest(): void {
-  useWeaponMenu.setState({ open: false }); useSeatGun.setState({ since: null }); Object.assign(seatGun, { held: false, speed: 0, angle: 0, at: 0 })
+  shutSplit(useWeaponMenu); useSeatGun.setState({ since: null }); Object.assign(seatGun, { held: false, speed: 0, angle: 0, at: 0 })
 }

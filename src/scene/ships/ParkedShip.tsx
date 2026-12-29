@@ -9,6 +9,7 @@
  */
 
 import { useEffect, useMemo, useRef } from 'react'
+import { clearShipGlow, writeShipGlow } from '../../lib/ships/shipGlow'
 import { useFrame } from '@react-three/fiber'
 import { Group, Matrix4, Vector3, type Object3D } from 'three'
 import { shipOutside } from '../../lib/ships/outside'
@@ -41,16 +42,19 @@ export function ParkedShip({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const hull = useMemo(() => (id && ready ? parkedHull(id) : null), [id, ready])
   const look = id ? shipOutside(id) : null
   const group = useRef<Group>(null)
+  // Its own scale's group: where its lights glow from (lib/ships/shipGlow.ts), as the seat's do.
+  const hullAt = useRef<Group>(null)
+  useEffect(() => () => clearShipGlow('parked'), [])
 
   useFrame(() => {
     const g = group.current
     const p = useWorkPad.getState().placed
     const s = terrainSession
-    if (!g) return
+    if (!g) { clearShipGlow('parked'); return }
     const zoom = drawnScale()
     const on = !!p && !!s && s.plane === p.plane && s.plane === useCyberspace.getState().plane && zoom <= MAX_SCALE
     g.visible = on
-    if (!on || !p || !s) return
+    if (!on || !p || !s) { clearShipGlow('parked'); return }
     const cell = offsetOf(s, p.at as Position)
     const { a, up } = padAxes(p.down)
     // The feet on the glass in the middle of its gibson, the eye over them.
@@ -67,12 +71,16 @@ export function ParkedShip({ axes }: { axes: ViewAxes }): JSX.Element | null {
     fieldMatrix(s, axes, zoom, field)
     g.matrix.multiplyMatrices(field, place)
     g.matrixWorldNeedsUpdate = true
+    // Standing on its pad, its lights still glow onto the blocks round it (owner, 2026-12-29, round 10).
+    const h = hullAt.current
+    if (h && look && look.glowLights.length) { h.updateWorldMatrix(true, false); writeShipGlow('parked', look.glowLights, h.matrixWorld, look.scale) }
+    else clearShipGlow('parked')
   })
 
   if (!hull || !look) return null
   return (
     <group ref={group} matrixAutoUpdate={false} visible={false} name="parked-ship">
-      <group scale={look.scale}>
+      <group ref={hullAt} scale={look.scale}>
         <primitive key={hull.uuid} object={hull} />
       </group>
     </group>

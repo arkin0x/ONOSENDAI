@@ -4,7 +4,8 @@
  * - BACK folds a seat menu exactly as a tap elsewhere and Esc do, through one fold, for HARDPOINT and UTILITY alike;
  * - a hold's key, held, opens its menu with the hold lit and works it; let go, the menu folds (two keys: at the last);
  *   the keys are the kind's (seatKeys), with no ship named in the code;
- * - no number in the gatling's reticle.
+ * - no number in the gatling's reticle;
+ * - its lights glow onto the blocks round it: six from its look table, through a small fixed array the blocks' shader reads.
  * Nothing here sends anything.
  */
 
@@ -41,6 +42,12 @@ import { escapeSeatMenu, foldWeaponOnTap, resetSeatWeaponForTest, useSeatGun, us
 import { foldUtilityOnTap, resetSeatUtilityForTest, useGather, useUltra, useUtilityMenu, useWorkPad } from '../../../../store/useSeatUtility'
 import { keyLabel, pressSeatKey, releaseSeatKey, releaseSeatKeys, resetSeatKeysForTest, seatHoldOfKey, seatMenuOf, useSeatKeys } from '../../../../store/seatKeys'
 import { drawDashNumbers } from '../hud'
+import { Matrix4, Quaternion, Vector3 } from 'three'
+import { shipOutside } from '../../outside'
+import { SHIP_GLOWS, clearShipGlow, resetShipGlowForTest, shipGlowUniforms, writeShipGlow } from '../../shipGlow'
+import { SKIFF } from '../../shipDef'
+import { BRAWLER_SCALE } from '../model'
+import { makeTerrainMaterial } from '../../../../terrain/terrainMaterial'
 
 const seat = (k: ShipKind | null): void => { useShip.setState({ seated: k }) }
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -304,5 +311,86 @@ describe('the gatling\'s reticle', () => {
     const c = { clearRect() {}, save() {}, restore() {}, fillText(s: string) { drawn.push(s) }, set font(_v: string) {}, set textAlign(_v: string) {}, set textBaseline(_v: string) {}, set shadowColor(_v: string) {}, set shadowBlur(_v: number) {}, set globalAlpha(_v: number) {}, set fillStyle(_v: string) {} }
     drawDashNumbers(c as unknown as CanvasRenderingContext2D, { heading: '090', speed: '7', hot: false, missiles: '12', rounds: '9999' })
     expect(new Set(drawn)).toEqual(new Set(['090', '7', '12', '9999']))
+  })
+})
+
+describe('the Brawler\'s lights glow onto the blocks round it', () => {
+  afterEach(() => { resetShipGlowForTest() })
+
+  it('its look table gives six: red left and right, violet ahead, yellow above, green below, violet behind; the Sailfin and the Skiff none', () => {
+    const g = shipOutside(BRAWLER.id)!.glowLights
+    expect(g.length).toBe(6)
+    expect(g.length).toBeLessThanOrEqual(SHIP_GLOWS)
+    const red = g.filter((l) => l.color[0] > 0.9 && l.color[1] < 0.2)
+    expect(red.map((l) => Math.sign(l.at[0])).sort()).toEqual([-1, 1])
+    const violet = g.filter((l) => l.color[2] > 0.9 && l.color[0] < 0.7)
+    expect(violet.map((l) => Math.sign(l.at[2])).sort()).toEqual([-1, 1])
+    const yellow = g.find((l) => l.color[0] > 0.9 && l.color[1] > 0.6 && l.color[2] < 0.4)!
+    expect(yellow.at[1]).toBeGreaterThan(0)
+    const green = g.find((l) => l.color[1] > 0.9 && l.color[0] < 0.4)!
+    expect(green.at[1]).toBeLessThan(-1)
+    for (const l of g) { expect(l.radius).toBeGreaterThan(0); expect(l.strength).toBeGreaterThan(0) }
+    expect(shipOutside(SAILFIN.id)!.glowLights).toEqual([])
+    expect(shipOutside(SKIFF.id)!.glowLights).toEqual([])
+  })
+
+  it('placed through the drawn ship\'s matrix: where it is, turned as it is, its reach in the scene\'s units', () => {
+    const lights = shipOutside(BRAWLER.id)!.glowLights
+    const perCell = 3
+    const turn = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.PI / 2)
+    const m = new Matrix4().compose(new Vector3(10, 20, 30), turn, new Vector3().setScalar(BRAWLER_SCALE * perCell))
+    writeShipGlow('seat', lights, m, BRAWLER_SCALE)
+    const u = shipGlowUniforms
+    expect(u.shipGlowN.value).toBe(6)
+    for (let i = 0; i < 6; i++) {
+      const want = new Vector3(...lights[i].at).applyMatrix4(m)
+      expect(u.shipGlowPos.value[i].x).toBeCloseTo(want.x, 4)
+      expect(u.shipGlowPos.value[i].y).toBeCloseTo(want.y, 4)
+      expect(u.shipGlowPos.value[i].z).toBeCloseTo(want.z, 4)
+      expect(u.shipGlowPos.value[i].w).toBeCloseTo(lights[i].radius * perCell, 4)
+      expect(u.shipGlowCol.value[i].x).toBeCloseTo(lights[i].color[0] * lights[i].strength, 5)
+    }
+    // Turned a quarter left, its left side faces the scene's +z.
+    const left = lights.findIndex((l) => l.at[0] < -2)
+    expect(u.shipGlowPos.value[left].z).toBeGreaterThan(30)
+    // The same arrays every frame: nothing made.
+    const arr = u.shipGlowPos.value, first = arr[0]
+    writeShipGlow('seat', lights, m, BRAWLER_SCALE)
+    expect(u.shipGlowPos.value).toBe(arr)
+    expect(u.shipGlowPos.value[0]).toBe(first)
+  })
+
+  it('one on its pad and one in the seat share the six; each goes out on its own; a ship with none writes none', () => {
+    const lights = shipOutside(BRAWLER.id)!.glowLights
+    const m = new Matrix4().makeScale(BRAWLER_SCALE, BRAWLER_SCALE, BRAWLER_SCALE)
+    writeShipGlow('parked', lights, m, BRAWLER_SCALE)
+    expect(shipGlowUniforms.shipGlowN.value).toBe(6)
+    writeShipGlow('seat', [], m, BRAWLER_SCALE)
+    expect(shipGlowUniforms.shipGlowN.value).toBe(6)
+    writeShipGlow('seat', lights.slice(0, 2), m, BRAWLER_SCALE)
+    expect(shipGlowUniforms.shipGlowN.value).toBe(SHIP_GLOWS)
+    clearShipGlow('parked')
+    expect(shipGlowUniforms.shipGlowN.value).toBe(2)
+    clearShipGlow('seat')
+    expect(shipGlowUniforms.shipGlowN.value).toBe(0)
+  })
+
+  it('the blocks read them: your field\'s materials share the one set, TV\'s blocks keep theirs off', () => {
+    const own = makeTerrainMaterial()
+    try {
+      expect(own.material.uniforms.shipGlowN).toBe(shipGlowUniforms.shipGlowN)
+      expect(own.material.uniforms.shipGlowPos).toBe(shipGlowUniforms.shipGlowPos)
+      const chunk = own.forChunk(null, [0, 0, 0])
+      expect(chunk.material.uniforms.shipGlowN).toBe(shipGlowUniforms.shipGlowN)
+      chunk.dispose()
+      expect(own.material.fragmentShader).toContain(`uniform vec4 shipGlowPos[${SHIP_GLOWS}]`)
+      expect(own.material.fragmentShader).toContain('if (shipGlowN > 0)')
+    } finally { own.dispose() }
+    const cut = { uCutEye: { value: new Vector3() }, uCutTarget: { value: new Vector3() }, uCutParams: { value: new Vector3() }, uCutRadius: { value: 0 }, uCutSoft: { value: 0 }, uCutKeep: { value: 0 }, uCutLine: { value: 0 } }
+    const tv = makeTerrainMaterial({ cutaway: cut })
+    try {
+      expect(tv.material.uniforms.shipGlowN).not.toBe(shipGlowUniforms.shipGlowN)
+      expect(tv.material.uniforms.shipGlowN.value).toBe(0)
+    } finally { tv.dispose() }
   })
 })

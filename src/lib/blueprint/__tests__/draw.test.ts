@@ -11,7 +11,7 @@
  * - the compass turned to look from the sun puts the black sun at its centre.
  */
 import { describe, expect, it } from 'vitest'
-import { axisGrid, buriedCells, drawCompass, drawIso, drawSection, enclosedEmpty, hasInterior, isoCanvas, isoHit, isoLayout, isoPad, isoOrder, isoPoint, PIECE_MIN_UNIT, showsCutaway, SUN_CORE, type TileImages } from '../draw'
+import { axisGrid, buriedCells, drawCompass, drawIso, drawSection, enclosedEmpty, hasInterior, isoCanvas, isoHit, isoLayout, isoPad, isoOrder, isoPoint, ICON_SIDE, PIECE_MIN_UNIT, showsCutaway, SUN_CORE, type TileImages } from '../draw'
 import { cellAt, cellIndex, fullView, type FinderView } from '../format'
 import { AURORA_RECIPE, GLOWCORE } from '../../aurora/auroraRecipe'
 import { GAME_GIFTS } from '../gameBlueprint'
@@ -198,6 +198,27 @@ describe('isometric painter order', () => {
     expect(calls.filter((c) => c.fn === 'drawImage' && (c.args[0] as { id: unknown }).id === 1)).toHaveLength(2)
     expect(calls.filter((c) => c.fn === 'createRadialGradient').length).toBeGreaterThan(0)
     expect(calls.filter((c) => c.fn === 'fillRect' && c.state.fillStyle === materialTint(66)!.face && c.state.globalAlpha === 0.9)).toHaveLength(6)
+  })
+
+  it('a material shown by its icon (the Strut) stands it upright in the middle of its green box; the others lay their piece on the cell', () => {
+    expect(materialTint(67)!.icon).toBe(true)
+    const iconed = KINDS.filter((k) => materialTint(k.id)?.icon).map((k) => k.id)
+    expect(iconed).toEqual([67])
+    const piece = { get: (id: number) => ({ id: `piece-${id}` }) as unknown as CanvasImageSource }
+    const { ctx, calls } = fakeCtx()
+    // A Strut (67) on a Hullplate (64), as the Ammo Can's handle.
+    const opts = { x: 0, y: 0, size: 300, tiles: { get: tile }, pieces: piece }
+    drawIso(ctx, viewOf([1, 2, 1], [[0, 0, 0, 64], [0, 1, 0, 67]]), opts)
+    const L = isoLayout([1, 2, 1], opts)
+    const drawnAt = (id: number) => calls.find((c) => c.fn === 'drawImage' && (c.args[0] as { id: unknown }).id === `piece-${id}`)!.args.slice(1) as number[]
+    // The box keeps its green faces.
+    expect(calls.filter((c) => c.fn === 'fillRect' && c.state.fillStyle === materialTint(67)!.face)).toHaveLength(3)
+    const [x, y, w, h] = drawnAt(67), mid = isoPoint(L, 0.5, 1.5, 0.5)
+    expect(w).toBeCloseTo(ICON_SIDE * L.u)
+    expect(h).toBeCloseTo(w)
+    expect(x + w / 2).toBeCloseTo(mid[0])
+    expect(y + h / 2).toBeCloseTo(mid[1])
+    expect(drawnAt(64)[2]).toBeCloseTo(ISO_SHEET.w * L.u)
   })
 
   it('every crafted material has a tint and a piece picture, and nothing else has; the tints stand apart in grey', () => {

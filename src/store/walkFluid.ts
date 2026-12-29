@@ -1099,6 +1099,8 @@ function whole(res: { from: Position; to: Position }, a: AxisName, length: bigin
 /** What is held now (or a tap's nudge), as the way to go. */
 function wishNow(now: number, gravity: boolean, g: AxisDirection): Vec {
   if (!walkInputOpen()) { shipAsk.speed = 0; shipDrive.asking = 0; return zero() }
+  // A ship whose WORK PAD is set down (store/workPadStore.ts): it asks for nothing until the pad is stowed.
+  if (shipDrive.seated && shipDrive.frozen) { shipAsk.speed = 0; shipDrive.asking = 0; return zero() }
   if (shipDrive.seated) return shipWish()
   // The level push is analog (walkHold heldLevel): the keys as -1, 0 or 1, the phone's stick as far as it is pushed.
   const level = heldLevel()
@@ -1143,7 +1145,7 @@ function shipWish(): Vec {
   const right: Vec = walkFacing.valid ? walkFacing.right : axisVec(moveDirection(axes, 'right'))
   const f = unitOf(forward)
   const r = unitOf({ ...right, [up.axis]: 0 })
-  const side = Math.max(-1, Math.min(1, level.strafe + shipDrive.side)) * shipDrive.thrust
+  const side = shipDrive.analogSide !== null ? Math.max(-1, Math.min(1, shipDrive.analogSide)) * shipDrive.sideTop : Math.max(-1, Math.min(1, level.strafe + shipDrive.side)) * shipDrive.thrust
   const lift = held.vert * shipDrive.thrust
   const t: Vec = { x: f.x * shipDrive.cruise + r.x * side, y: f.y * shipDrive.cruise + r.y * side, z: f.z * shipDrive.cruise + r.z * side }
   t[up.axis] += up.dir * lift

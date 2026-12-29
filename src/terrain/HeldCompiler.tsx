@@ -31,13 +31,12 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { HeldView } from '../scene/heldStage'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  BoxGeometry, BufferAttribute, BufferGeometry, DoubleSide, DynamicDrawUsage, PlaneGeometry, TorusGeometry,
+  BoxGeometry, BufferAttribute, BufferGeometry, DynamicDrawUsage, PlaneGeometry, TorusGeometry,
   Vector3, type Group, type Mesh, type PerspectiveCamera, type PointLight, type Points, type ShaderMaterial,
 } from 'three'
 import type { ShardModel } from 'sno-core/shards'
 import { ShardMesh } from '../scene/ShardMesh'
-import { SHARD_FACES_TONE_MAPPED, ShardLights } from '../scene/shardLight'
-import { litFaceProps } from '../scene/shardFaces'
+import { ShardLights } from '../scene/shardLight'
 import { glowProfile } from '../scene/glowBudget'
 import { compilerModel } from '../lib/blueprint/compilerModel'
 import { DEFAULT_HAMMER_HOLD, defaultHammerModel } from '../lib/blueprint/defaultHammerModel'
@@ -53,6 +52,7 @@ import { hammerClock } from './hammerClock'
 import { useWalk } from '../store/useWalk'
 import { salvageTierNow, useTerrain } from '../store/useTerrain'
 import { wornRings } from '../lib/salvage/salvageModel'
+import { SALVAGE_RING_LAMBERT } from '../lib/salvage/ringLook'
 import type { SalvageTier } from '../lib/salvage/salvage'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 
@@ -361,7 +361,7 @@ function Held({ shard, calm, look }: { shard: ShardModel; calm: boolean; look: T
           {rings && (
             <group ref={orbit}>
               <mesh geometry={rings}>
-                <meshLambertMaterial vertexColors flatShading side={DoubleSide} forceSinglePass toneMapped={SHARD_FACES_TONE_MAPPED} {...litFaceProps(1, false)} />
+                <meshLambertMaterial {...SALVAGE_RING_LAMBERT} />
               </mesh>
             </group>
           )}

@@ -32,14 +32,21 @@
  */
 
 import { WellPlaceCard } from '../hud/WellPlaceCard'
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import { Award, Backpack, BookOpen, Box, Cloud, CloudOff, Hammer, LandPlot, Music, Rocket, Radar, ScrollText, SlidersHorizontal, Star, Users } from 'lucide-react'
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
+import { HARDPOINT_MENU, UTILITY_MENU, seatButtonStyle, splitWay, type SeatButtonTheme, type SplitWay } from '../lib/ships/splitMenu'
+import { Asterisk, Award, Backpack, BookOpen, Box, Cloud, CloudOff, Crosshair, FileChartColumn, Grid3x3, Hammer, LandPlot, Magnet, Music, Rocket, Radar, RotateCcwSquare, SatelliteDish, ScrollText, SlidersHorizontal, Star, Users, Wrench } from 'lucide-react'
 import { HeldCharge } from './HeldCharge'
 import { HeldLaunchPanel } from './HeldLaunchPanel'
 import { SwarmTuningPanel } from './SwarmTuningPanel'
 import { SwarmProfileChips } from './SwarmProfileChips'
 import { useSwarmProfile } from '../lib/swarm/swarmProfiles'
-import { useSwarm } from '../store/useSwarm'
+import { holdLaunch, useSwarm } from '../store/useSwarm'
+import '../store/seatGun'
+import { closeUtilityMenu, foldUtilityOnTap, holdGather, holdUltra, holdWorkPad, openReportHere, releaseGather, releaseUltra, releaseWorkPad, stowWorkPad, toggleUtilityMenu, useGather, usePadHold, useUltra, useUtilityMenu, useWorkPad } from '../store/useSeatUtility'
+import type { SeatHold, UtilityHold } from '../lib/ships/shipDef'
+import { keyLabel, pressSeatKey, seatHoldOfKey, releaseSeatKey, releaseSeatKeys, useSeatKeys } from '../store/seatKeys'
+import { UltraHud } from '../hud/UltraHud'
+import { GUN_SPINUP_MS, escapeSeatMenu, foldWeaponOnTap, holdFire, releaseFire, seatPodReady, toggleWeaponMenu, useSeatGun, useWeaponMenu } from '../store/useSeatWeapon'
 import { useBlueprintsUnseen } from '../store/blueprintsUnseen'
 import { LAUNCH_SPINUP_MS } from '../lib/swarm/swarmRules'
 import { HeldFlare } from './HeldFlare'
@@ -92,7 +99,7 @@ import { TerrainCrew, crewChipAsking } from './TerrainCrew'
 import { CrewLayer, CrewPanel, closeCrewLayer } from './CrewPanel'
 import { QUARRY_PLUS_NAME } from '../lib/blueprint/gameCard'
 import { AURORA_ID, COMPILER_ID, HAMMER_ID, POD_ID, QUARRY_ID, QUARRY_PLUS_ID, aurorasHeld, isAurora, isCompiler, isHammer, ownsHammer, isPod, isQuarry, isShip, missilesHeld, ownsPod as ownsPodOf, ownsShip, shipsHeld, voidsirensHeld } from '../lib/terrain/terrainDb'
-import { SHIP_KINDS } from '../lib/ships/shipDef'
+import { VEHICLE_KINDS, type WeaponHold } from '../lib/ships/shipDef'
 import { ShipFace } from './ShipFace'
 import { ShipCockpit } from './ShipCockpit'
 import { useShip } from '../store/useShip'
@@ -102,6 +109,8 @@ import { aurorasFree, useAuroras } from '../store/useAuroras'
 import { flareSlotOf } from '../lib/flare/flareItem'
 import { VOIDSIREN_ID, isVoidsiren, voidsirenLent } from '../lib/voidsiren/item'
 import voidsirenIcon from '../assets/voidsiren.png'
+import ammoCanIcon from '../assets/ammo-can.png'
+import { AMMO_CAN_NAME } from '../lib/ships/ammoCan'
 import { raiseVoidsiren, voidsirenPlaying } from '../store/useVoidsiren'
 import { VoidsirenHand } from './voidsiren/VoidsirenHand'
 import { flaresHeld, heldFlareBlocks } from '../lib/flare/flareGrant'
@@ -109,7 +118,7 @@ import { FlareFace } from '../hud/flare/FlareFace'
 import { useFlares } from '../store/useFlares'
 import { inventorySyncLine, localFor as inventoryLocalFor, nudgeInventory, useInventorySync } from '../store/inventorySync'
 import { useCyberspace } from '../store/useCyberspace'
-import { closeFollow, following, toolsRest, useFollowView, zoomFollow } from '../store/followView'
+import { closeFollow, following, toolsRest, useFollowView, weaponsRest, zoomFollow } from '../store/followView'
 import { letGo } from '../store/viewToggle'
 import { stepCursor } from '../store/cursorStep'
 import { VIEW_ARROW_KEYS } from '../hooks/viewArrows'
@@ -136,13 +145,15 @@ import { AirStepper } from './AirStepper'
 import { toggleAirPlacing } from '../store/airSwitch'
 import { Swatch } from './Swatch'
 import { SurveyCard } from './SurveyCard'
+import { UltraReport } from './UltraReport'
 import { UNLOCK_CODE, carriedAcross, unlockByKey } from './chunkStay'
 import { ChunkLockSaid } from './ChunkLockChip'
-import { autoOpenSurveyCard, closeSurveyCard, openSurveyCard, useSurveyCard } from './surveyCardState'
+import { autoOpenSurveyCard, closeSurveyCard, openSurveyCard, reportShown, surveyCardUp } from './surveyCardState'
 import { useStarredChunks } from '../store/starredChunks'
 import { closeSavedChunks, toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
 import { TerrainDock } from './TerrainDock'
 import { HotbarSlots, tapSlot } from './Hotbar'
+import { useStowPulse } from '../hud/ShipThrottle'
 import { mainPlacing } from '../store/mainPlace'
 import { useNudge } from '../store/nudge'
 import { HudLine } from './HudLine'
@@ -324,9 +335,13 @@ export function ShipKeysChip(): JSX.Element | null {
   const burn = useShip((s) => s.burn)
   // An empty tank: the steps go dark in the gauge's red, those up to the step asked for a little less dark.
   const empty = useShip((s) => s.empty)
+  // Its WORK PAD set down (store/workPadStore.ts): the chip, its shape and size as ever, is STOW WORKPAD (E), and a click stows it.
+  const padOut = useWorkPad((s) => !!kind && s.placed?.kind === kind.id)
+  // W or S pressed meanwhile: a short pulse, as on the plate in the throttle's place (hud/ShipThrottle.tsx).
+  const pulse = useStowPulse(padOut)
   if (!kind) return null
-  return (
-    <span className={`terrain-gravity terrain-shipkeys chamfered${burn ? ' is-burn' : ''}${empty ? ' is-empty' : ''}`} role="status" aria-label={`Throttle ${burn ? 'afterburner' : step}`}>
+  const inside = (
+    <>
       <span className="terrain-shipkeys__pips" aria-hidden>{kind.steps.slice(1).map((_, i) => <span key={i} className={empty ? (i < step ? 'is-kept' : '') : i < step || burn ? 'is-lit' : ''} />)}</span>
       {/* The key names: all of them where the chip has room beside the hotbar, none where it stands over it (styles.css). */}
       <span className="terrain-shipkeys__keys">
@@ -335,6 +350,21 @@ export function ShipKeysChip(): JSX.Element | null {
         <span className="terrain-shipkeys__gap" />STOP<Key>X</Key>
       </span>
       <ShipRefuel chip />
+    </>
+  )
+  // The throttle's own insides held unseen, so the chip keeps its size exactly, with STOW WORKPAD over them.
+  if (padOut) return (
+    <button
+      key={pulse.key} type="button" className={`terrain-gravity terrain-shipkeys terrain-shipkeys--stow chamfered${pulse.on ? ' is-pulse' : ''}`} aria-keyshortcuts="E" aria-label="Stow work pad (E)" title="Stow work pad (E)"
+      onClick={(e) => { e.currentTarget.blur(); stowWorkPad() }}
+    >
+      <span className="terrain-shipkeys__ghost" aria-hidden>{inside}</span>
+      <span className="terrain-shipkeys__stow"><Grid3x3 size={14} strokeWidth={2.25} aria-hidden />STOW WORKPAD<Key>E</Key></span>
+    </button>
+  )
+  return (
+    <span className={`terrain-gravity terrain-shipkeys chamfered${burn ? ' is-burn' : ''}${empty ? ' is-empty' : ''}`} role="status" aria-label={`Throttle ${burn ? 'afterburner' : step}`}>
+      {inside}
     </span>
   )
 }
@@ -414,10 +444,11 @@ export function BagSection({ word, status }: { word: string; status?: string | n
   )
 }
 
-/** MINING's sections. */
+/** MINING's sections, in their order (owner, 2026-12-29: "Mining tab: Tools first, then Vehicles, then Materials, then blocks"). */
 export const MINING_TOOLS = 'TOOLS'
-export const MINING_BLOCKS = 'BLOCKS'
+export const MINING_VEHICLES = 'VEHICLES'
 export const MINING_MATERIALS = 'MATERIALS'
+export const MINING_BLOCKS = 'BLOCKS'
 
 /** The blocks held, by id: those the ground gives, and the materials (isMade), each held kind in exactly one. */
 export function heldKinds(counts: Readonly<Record<number, number>>): { blocks: Array<readonly [id: number, n: number]>; materials: Array<readonly [id: number, n: number]> } {
@@ -446,8 +477,10 @@ function KindTiles({ kinds }: { kinds: ReadonlyArray<readonly [id: number, n: nu
  * MINING (owner, 2026-12-05 evening: "RESOURCES should be renamed MINING"; "The Compiler and Quarry Charge should
  * always be at the top of the RESOURCES tab so you can put them into your hotbar again later"; "could use a nice
  * separation between TOOLS and BLOCKS"): TOOLS, the Compiler and the Quarry Charges, always shown, on the hotbar or
- * not; then BLOCKS, the blocks you carry; then MATERIALS while you hold any (owner, 2026-12-23: "Materials should get
- * their own separate category below the blocks section"); then where they are kept. A tap on a tool on the bar chooses its slot, on a
+ * not; then VEHICLES, every ship you own (the ship registry's vehicles, lib/ships/shipDef.ts VEHICLE_KINDS; owner,
+ * 2026-12-29: "it's time to separate the vehicles from tools. In the bag, Mining tab: Tools first, then Vehicles, then
+ * Materials, then blocks"); then MATERIALS while you hold any (owner, 2026-12-23: "Materials should get their own
+ * separate category"); then BLOCKS, the blocks you carry; then where they are kept. A tap on a tool on the bar chooses its slot, on a
  * tool off the bar puts it back on (the charges at 0 too), a tap on a block puts it in the bag's slot, never pushing a
  * tool off the bar by surprise (tileToSlot), and the slot's outline closes in on it (terrain/SlotPulse.tsx). Touched
  * and held, or right clicked, any of them shows its card, the one a freshly made prize shows (terrain/MiningCard.tsx,
@@ -471,14 +504,18 @@ function BagResources(): JSX.Element {
   useAuroras((st) => st.version)
   const auroraHeld = aurorasHeld(inv)
   const auroraFree = aurorasFree(auroraHeld, useCyberspace.getState().identity.pubkey)
-  const ships = SHIP_KINDS.filter((k) => ownsShip(inv, k.id))
+  const ships = VEHICLE_KINDS.filter((k) => ownsShip(inv, k.id))
   const sirens = voidsirensHeld(inv), siren = sirens > 0
-  const tools = compiler || hammer || charges || plus || pod || !!salvage || flareBlocks.length > 0 || auroraHeld > 0 || ships.length > 0 || siren
+  // Ammo Cans once any was made (lib/ships/ammoCan.ts): a count, at 0 too, with no slot of its own; a tap shows its card.
+  const cans = inv.ammoCans !== undefined
+  const tools = compiler || hammer || charges || plus || pod || !!salvage || flareBlocks.length > 0 || auroraHeld > 0 || siren || cans
+  // Why a tap did not go in a slot: on the first heading shown.
+  const statusAt = tools ? 'tools' : ships.length > 0 ? 'vehicles' : materials.length > 0 ? 'materials' : 'blocks'
   return (
     <>
       {tools && (
         <>
-          <BagSection word={MINING_TOOLS} status={refusal} />
+          <BagSection word={MINING_TOOLS} status={statusAt === 'tools' ? refusal : undefined} />
           <div className="terrain-sheet__grid terrain-sheet__grid--tools">
             {compiler && (
               <button className={`terrain-kind terrain-kind--compiler${isCompiler(inv.hotbar[inv.slot]) ? ' is-on' : ''}`} onClick={() => chooseCompiler()} {...holdCardProps(() => openMiningCard({ name: 'Compiler', prize: { type: 'tool', tool: 'compiler' } }))} aria-label={inv.hotbar.some(isCompiler) ? 'The Compiler: choose it' : 'The Compiler: equip it'}>
@@ -515,13 +552,13 @@ function BagResources(): JSX.Element {
                 <span className="terrain-kind__count">{missilesHeld(inv)}</span>
               </button>
             )}
-            {ships.map((k) => (
-              <button key={k.id} className={`terrain-kind terrain-kind--quarry terrain-kind--ship${inv.hotbar[inv.slot] === k.itemId ? ' is-on' : ''}`} onClick={() => tileToSlot(k.itemId)} {...holdCardProps(() => openMiningCard({ name: k.name.replace(/^The /, ''), prize: { type: 'tool', tool: 'ship', ship: k.id } }))} aria-label={`${k.name}${shipsHeld(inv, k.id) > 1 ? `, ${shipsHeld(inv, k.id)} of them` : ''}: ${inv.hotbar.includes(k.itemId) ? 'choose it' : 'equip it'}`}>
-                <Chamfer size={64}><ShipFace id={k.itemId} size={40} /></Chamfer>
-                <span className="terrain-kind__name">{k.name.replace(/^The /, '')}</span>
-                <span className="terrain-kind__count" aria-hidden="true">{shipsHeld(inv, k.id) > 1 ? shipsHeld(inv, k.id) : '\u00a0'}</span>
+            {cans && (
+              <button className={`terrain-kind terrain-kind--quarry terrain-kind--ammo${inv.ammoCans === 0 ? ' is-out' : ''}`} onClick={() => openMiningCard({ name: AMMO_CAN_NAME, prize: { type: 'tool', tool: 'ammo-can', count: inv.ammoCans } })} {...holdCardProps(() => openMiningCard({ name: AMMO_CAN_NAME, prize: { type: 'tool', tool: 'ammo-can', count: inv.ammoCans } }))} aria-haspopup="dialog" aria-label={`${AMMO_CAN_NAME}s, ${inv.ammoCans}`}>
+                <Chamfer size={64}><img className="terrain-kind__charge" src={ammoCanIcon} alt="" aria-hidden draggable={false} /></Chamfer>
+                <span className="terrain-kind__name">{AMMO_CAN_NAME}</span>
+                <span className="terrain-kind__count">{inv.ammoCans}</span>
               </button>
-            ))}
+            )}
             {siren && (
               <button className={`terrain-kind terrain-kind--aurora${isVoidsiren(inv.hotbar[inv.slot]) ? ' is-on' : ''}`} onClick={() => tileToSlot(VOIDSIREN_ID)} {...holdCardProps(() => openMiningCard({ name: 'Voidsiren', prize: { type: 'tool', tool: 'voidsiren' } }))} aria-label={`The Voidsiren${sirens > 1 ? `, ${sirens} of them` : ''}: ${inv.hotbar.includes(VOIDSIREN_ID) ? 'choose it' : 'equip it'}`}>
                 <Chamfer size={64}><img className="terrain-kind__aurora-art" src={voidsirenIcon} alt="" aria-hidden draggable={false} /></Chamfer>
@@ -557,14 +594,28 @@ function BagResources(): JSX.Element {
           </div>
         </>
       )}
-      <BagSection word={MINING_BLOCKS} status={tools ? undefined : refusal} />
-      {blocks.length === 0 ? <p className="terrain-sheet__empty">Nothing yet: mine a block to carry it.</p> : <KindTiles kinds={blocks} />}
+      {ships.length > 0 && (
+        <>
+          <BagSection word={MINING_VEHICLES} status={statusAt === 'vehicles' ? refusal : undefined} />
+          <div className="terrain-sheet__grid terrain-sheet__grid--tools">
+            {ships.map((k) => (
+              <button key={k.id} className={`terrain-kind terrain-kind--quarry terrain-kind--ship${inv.hotbar[inv.slot] === k.itemId ? ' is-on' : ''}`} onClick={() => tileToSlot(k.itemId)} {...holdCardProps(() => openMiningCard({ name: k.name.replace(/^The /, ''), prize: { type: 'tool', tool: 'ship', ship: k.id } }))} aria-label={`${k.name}${shipsHeld(inv, k.id) > 1 ? `, ${shipsHeld(inv, k.id)} of them` : ''}: ${inv.hotbar.includes(k.itemId) ? 'choose it' : 'equip it'}`}>
+                <Chamfer size={64}><ShipFace id={k.itemId} size={40} /></Chamfer>
+                <span className="terrain-kind__name">{k.name.replace(/^The /, '')}</span>
+                <span className="terrain-kind__count" aria-hidden="true">{shipsHeld(inv, k.id) > 1 ? shipsHeld(inv, k.id) : '\u00a0'}</span>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
       {materials.length > 0 && (
         <>
-          <BagSection word={MINING_MATERIALS} />
+          <BagSection word={MINING_MATERIALS} status={statusAt === 'materials' ? refusal : undefined} />
           <KindTiles kinds={materials} />
         </>
       )}
+      <BagSection word={MINING_BLOCKS} status={statusAt === 'blocks' ? refusal : undefined} />
+      {blocks.length === 0 ? <p className="terrain-sheet__empty">Nothing yet: mine a block to carry it.</p> : <KindTiles kinds={blocks} />}
       <InventorySync />
     </>
   )
@@ -1399,6 +1450,8 @@ export function terrainKeys(on: EventTarget): () => void {
     const take = (): void => { e.preventDefault(); e.stopImmediatePropagation() }
     // Esc with a bag tile up puts it down, and only that: the bag stays open (terrain/bagDrag.ts).
     if (e.code === 'Escape' && escapeBagDrag()) { take(); return }
+    // Esc with a seat's menu open (HARDPOINT's) folds it, and only that: never TERRAIN left (store/useSeatWeapon.ts).
+    if (e.code === 'Escape' && escapeSeatMenu()) { take(); return }
     if (e.code === 'Escape') { if (mouseLocked() || escFreedMouse()) { take(); return } if (st.sheet) { take(); if (!closeCrewLayer() && !escapeTop()) closeBagByHand() } else if (crewChipAsking()) { /* the Crew chip's Esc dismisses it (TerrainCrew.tsx), never leaves TERRAIN */ } else if (topEscape() === null && !document.querySelector('[aria-modal="true"]')) { take(); leaveOrBack() } return }
     // Past the tour T is no TERRAIN key (it is to open SAVED, hooks/useKeyboard.ts): left to the rest unless a blueprint is recording.
     if (e.code === 'KeyT') { if (customModesApply() && !useBlueprintTool.getState().capturing) return; take(); if (!e.repeat) leaveOrBack(); return }
@@ -1420,7 +1473,7 @@ export function terrainKeys(on: EventTarget): () => void {
     // Looking back along your chain from MAIN (store/mainHistory.ts): F (SMASH), G (SURVEY), Q and E come back to the
     // latest, and only that. The next press acts, at your head. G with the survey card open is the card's (it closes,
     // below), never a way back.
-    const cardsG = e.code === 'KeyG' && useSurveyCard.getState().open !== null
+    const cardsG = e.code === 'KeyG' && surveyCardUp()
     if (HISTORY_BACK_CODES.has(e.code) && !cardsG && inMainHistory()) { take(); if (!e.repeat) backToLatest(); return }
     const slot = slotKey(e.code)
     if (slot !== null) { take(); if (!e.repeat) tapSlot(slot, following()); return }
@@ -1431,8 +1484,23 @@ export function terrainKeys(on: EventTarget): () => void {
       if (gHeld) { take(); if (!e.repeat) chord(true); return }
       if (!e.repeat) { spaceHeld = true; spaceAt = performance.now() }
     }
-    // In a ship SMASH (F), MINE (Q), SURVEY (G) and PLACE (E) do nothing: taken, so nothing else answers them either.
-    if (useShip.getState().seated && (e.code === 'KeyF' || e.code === 'KeyQ' || e.code === 'KeyG' || e.code === 'KeyE')) { take(); return }
+    // A seat's hold keys (its kind's seatKeys, store/seatKeys.ts): held, the hold's menu opens with it lit and it works;
+    // let go, the menu folds. In a ship SMASH (F), MINE (Q), SURVEY (G) and PLACE (E) otherwise do nothing: taken, so
+    // nothing else answers them either.
+    const seated = useShip.getState().seated
+    if (seated) {
+      // ULTRASURVEY's report key, in a seat whose kind has one (ShipKind ultrasurvey reportKey; owner, 2026-12-29): the
+      // report for the chunks round you, from the surveys known; with it up, it closes. Out of such a seat it is HOP's H.
+      if (seated.ultrasurvey?.reportKey === e.code) {
+        take()
+        if (!e.repeat) { if (reportShown()) closeAndRecapture(closeSurveyCard); else openReportHere() }
+        return
+      }
+      // A card or the report up: ULTRASURVEY's key closes it, as G closes the card on foot, and charges nothing.
+      if (surveyCardUp() && seatHoldOfKey(seated, e.code) === 'ultrasurvey') { take(); if (!e.repeat) closeAndRecapture(closeSurveyCard); return }
+      if (pressSeatKey(e.code, e.repeat)) { take(); return }
+      if (e.code === 'KeyF' || e.code === 'KeyQ' || e.code === 'KeyG' || e.code === 'KeyE') { take(); return }
+    }
     // Behind you in VIEW the tools' keys rest; the arrows and Q are VIEW's own, on a cursor and a zoom that leave you.
     if (following()) {
       const arrow = VIEW_ARROW_KEYS[e.code]
@@ -1457,7 +1525,7 @@ export function terrainKeys(on: EventTarget): () => void {
       // SAVED CHUNKS open: G waits for its Space, and never surveys or opens a card behind the modal.
       if (useSavedChunksUi.getState().open) { gQuiet = true; return }
       // The card open: G closes it, and takes the mouse back with no click (owner, 2026-12-03; hooks/useMouseLock.ts closeAndRecapture).
-      if (useSurveyCard.getState().open !== null) { closeAndRecapture(closeSurveyCard); return }
+      if (surveyCardUp()) { closeAndRecapture(closeSurveyCard); return }
       // From behind you G is only the card's and the chord's: no card opens and nothing is surveyed.
       if (rests) { gQuiet = true; return }
       gHoldBefore = useSurveyHold.getState().since !== null
@@ -1484,6 +1552,7 @@ export function terrainKeys(on: EventTarget): () => void {
       if (code === 'KeyG') { gHeld = false; gQuiet = false; abandonCard(); cancelSurveyHold() }
       if (code === 'ShiftLeft' || code === 'ShiftRight') switchSurveyHold('survey')
       if (code === 'KeyF') cancelSmashHold(ev.timeStamp)
+      releaseSeatKey(code, ev.timeStamp)
       return
     }
     if (code === 'Space') spaceHeld = false
@@ -1496,9 +1565,10 @@ export function terrainKeys(on: EventTarget): () => void {
     }
     if (code === 'ShiftLeft' || code === 'ShiftRight') switchSurveyHold('survey')
     if (code === 'KeyF') cancelSmashHold(ev.timeStamp)
+    releaseSeatKey(code, ev.timeStamp)
   }
   // The holds end, and the fingers on their buttons are forgotten (holdLook.ts): no lift may come back to this window.
-  const blur = (): void => { gHeld = false; gQuiet = false; spaceHeld = false; stopFinger(); abandonCard(); cancelSurveyHold(); cancelSmashHold(); forgetHoldLooks() }
+  const blur = (): void => { gHeld = false; gQuiet = false; spaceHeld = false; stopFinger(); abandonCard(); cancelSurveyHold(); cancelSmashHold(); releaseSeatKeys(); releaseFire(); releaseGather(); releaseUltra(); forgetHoldLooks() }
   on.addEventListener('keydown', down, true)
   on.addEventListener('keyup', up, true)
   const win = typeof window !== 'undefined' ? window : null
@@ -1511,7 +1581,246 @@ export function terrainKeys(on: EventTarget): () => void {
     abandonCard()
     cancelSurveyHold()
     cancelSmashHold()
+    releaseSeatKeys()
   }
+}
+
+/**
+ * A seat's HARDPOINT (owner, 2026-12-28 as WEAPON; renamed 2026-12-29, round 9: "WEAPON > HARDPOINT, use lucide
+ * asterisk"; store/useSeatWeapon.ts), for a ship kind with one (shipDef.ts ShipKind weapon): in SMASH's place, PLACE's
+ * slot kept empty, so nothing moves getting in or out. And under it, in SURVEY's slot (empty in a seat), its UTILITY
+ * where the kind has one (ShipKind utility; store/useSeatUtility.ts).
+ *
+ * Each is a menu (lib/ships/splitMenu.ts): a tap turns the button into BACK in place ("the hardpoint button will turn
+ * into BACK with lucide rotate-ccw-square") and its holds slide out the ways its menu gives. HARDPOINT_MENU: LAUNCH to
+ * the left, FIRE down into UTILITY's slot. UTILITY_MENU: GATHER to the left, ULTRASURVEY up into HARDPOINT's slot, the
+ * WORK PAD up and to the left. One open hides the other's button. BACK, Esc (hooks/useKeyboard.ts escapeSeatMenu) or a
+ * tap anywhere else folds it, never while one of its holds is held. In the ship's own colours where its kind has them
+ * (ShipKind seatButtons): the buttons in its main colour, the holds in its second, white words and icons on a dark plate.
+ */
+export function SeatWeaponTools({ holds, utility = [], theme, keys = {} }: { holds: readonly WeaponHold[]; utility?: readonly UtilityHold[]; theme?: SeatButtonTheme; keys?: Readonly<Partial<Record<SeatHold, string>>> }): JSX.Element {
+  const open = useWeaponMenu((s) => s.open)
+  // Folding: its holds still drawn, sliding back in (lib/ships/splitMenu.ts foldSplit), whatever closed it.
+  const shown = useWeaponMenu((s) => s.open || s.folding)
+  const folding = useWeaponMenu((s) => s.folding && !s.open)
+  // The holds whose keys are down: lit, as pressed (store/seatKeys.ts).
+  const lit = useSeatKeys((s) => s.lit)
+  const keyed = (h: SeatHold): string => (lit.includes(h) ? ' is-keyed' : '')
+  const fold = (on: boolean): string => (on ? ' is-folding' : '')
+  const k = (h: SeatHold): string => keyLabel(keys[h])
+  const hint = (h: SeatHold): string => (keys[h] ? ` (hold ${k(h)})` : '')
+  const pod = useTerrain((s) => ownsPodOf(s.inventory))
+  const missilesLeft = useTerrain((s) => missilesHeld(s.inventory))
+  const launchPhase = useSwarm((s) => s.phase)
+  const firing = useSeatGun((s) => s.since !== null)
+  // Open, a tap anywhere but FIRE or LAUNCH folds them back (store/useSeatWeapon.ts foldWeaponOnTap): BACK too.
+  useEffect(() => {
+    if (!open || typeof window === 'undefined') return
+    const tap = (e: Event): void => { foldWeaponOnTap(e.target) }
+    window.addEventListener('pointerdown', tap, true)
+    return () => window.removeEventListener('pointerdown', tap, true)
+  }, [open])
+  const uOpen = useUtilityMenu((s) => s.open)
+  const uShown = useUtilityMenu((s) => s.open || s.folding)
+  const uFolding = useUtilityMenu((s) => s.folding && !s.open)
+  const gathering = useGather((s) => s.held)
+  const charging = useUltra((s) => s.since !== null)
+  const ultraMs = useShip((s) => s.seated?.ultrasurvey?.holdMs ?? 10_000)
+  const padUp = useWorkPad((s) => s.placed !== null && s.placed.kind === useShip.getState().seated?.id)
+  const padWarming = usePadHold((s) => s.since !== null)
+  const padMs = usePadHold((s) => s.ms)
+  // REPORT's key cap: its own seat key where the kind gives one, else ULTRASURVEY's report key (the Brawler's H).
+  const reportKey = useShip((s) => s.seated?.ultrasurvey?.reportKey)
+  const reportCap = keyLabel(keys.report ?? reportKey)
+  // The same for UTILITY's holds (store/useSeatUtility.ts foldUtilityOnTap).
+  useEffect(() => {
+    if (!uOpen || typeof window === 'undefined') return
+    const tap = (e: Event): void => { foldUtilityOnTap(e.target) }
+    window.addEventListener('pointerdown', tap, true)
+    return () => window.removeEventListener('pointerdown', tap, true)
+  }, [uOpen])
+  // A held hold: let go when the finger lifts, leaves (unless the hold looks round, store/holdLook.ts) or is taken away.
+  const held = (start: () => void, stop: () => void, rest: () => boolean = weaponsRest) => ({
+    onPointerDown: (e: ReactPointerEvent<HTMLButtonElement>) => {
+      e.preventDefault(); e.stopPropagation()
+      if (!holdLooks(e)) try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* not captured */ }
+      if (rest()) return
+      holdLook(e, e.currentTarget, { up: () => stop() })
+      start()
+    },
+    onPointerUp: () => stop(),
+    onPointerLeave: (e: ReactPointerEvent<HTMLButtonElement>) => { if (!holdLookHeld(e.pointerId)) stop() },
+    onPointerCancel: () => stop(),
+  })
+  // ULTRASURVEY's button: held, it charges as the other holds do; a tap (let go within ULTRA_TAP_MS, the finger never
+  // dragged to look) opens the report for the chunks round you (owner, 2026-12-29: phones have no H).
+  const ultraLooked = useRef(false)
+  const ultraUp = (): void => { if (releaseUltra() && !ultraLooked.current) { closeUtilityMenu(); openReportHere() } }
+  const ultraHeld = {
+    onPointerDown: (e: ReactPointerEvent<HTMLButtonElement>) => {
+      e.preventDefault(); e.stopPropagation()
+      if (!holdLooks(e)) try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* not captured */ }
+      if (weaponsRest()) return
+      ultraLooked.current = false
+      holdLook(e, e.currentTarget, { up: ultraUp, looked: () => { ultraLooked.current = true }, cancel: () => { releaseUltra() } })
+      holdUltra()
+    },
+    onPointerUp: ultraUp,
+    onPointerLeave: (e: ReactPointerEvent<HTMLButtonElement>) => { if (!holdLookHeld(e.pointerId)) releaseUltra() },
+    onPointerCancel: () => { releaseUltra() },
+  }
+  const way = (h: WeaponHold): SplitWay => splitWay(HARDPOINT_MENU, h) ?? 'down'
+  const hold = (h: WeaponHold): JSX.Element | null => {
+    if (!shown || !holds.includes(h)) return null
+    return h === 'fire' ? (
+      <button
+            key="fire"
+            className={`terrain-act terrain-act--split terrain-act--split-${way('fire')} terrain-act--fire${firing ? ' is-holding' : ''}${keyed('fire')}${fold(folding)}`}
+            style={{ ['--hold-ms' as string]: `${GUN_SPINUP_MS}ms` }}
+            {...noCallout}
+            {...held(holdFire, releaseFire)}
+            title={`Fire${hint('fire')}`}
+            aria-label={`Hold to fire${hint('fire')}`}
+          >
+            <Crosshair size={15} strokeWidth={2.25} aria-hidden data-icon="fire" />FIRE{keys.fire && <Key>{k('fire')}</Key>}
+            <span className="terrain-act__bar" aria-hidden />
+          </button>
+    ) : (
+      <button
+            key="launch"
+            className={`terrain-act terrain-act--split terrain-act--split-${way('launch')} terrain-act--smash terrain-act--launch is-launch${launchPhase !== 'idle' ? ' is-holding' : ''}${launchPhase === 'firing' ? ' is-firing' : ''}${missilesLeft <= 0 ? ' is-out' : ''}${keyed('launch')}${fold(folding)}`}
+            aria-disabled={!pod || missilesLeft <= 0 || undefined}
+            style={{ ['--hold-ms' as string]: `${LAUNCH_SPINUP_MS}ms` }}
+            {...noCallout}
+            onPointerDown={(e) => {
+              e.preventDefault(); e.stopPropagation()
+              if (!holdLooks(e)) try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* not captured */ }
+              if (weaponsRest() || !seatPodReady()) return
+              holdLook(e, e.currentTarget, { up: (at) => cancelSmashHold(at) })
+              holdLaunch()
+            }}
+            onPointerUp={(e) => cancelSmashHold(e.timeStamp)}
+            onPointerLeave={(e) => { if (!holdLookHeld(e.pointerId)) cancelSmashHold() }}
+            onPointerCancel={() => cancelSmashHold()}
+            title={`Launch${hint('launch')}`}
+            aria-label={`Hold to launch${hint('launch')}`}
+          >
+            <Rocket size={15} strokeWidth={2.25} aria-hidden data-icon="launch" />LAUNCH{keys.launch && <Key>{k('launch')}</Key>}
+            <span className="terrain-act__bar" aria-hidden />
+          </button>
+    )
+  }
+  const uWay = (h: UtilityHold): SplitWay => splitWay(UTILITY_MENU, h) ?? 'left'
+  const uHold = (h: UtilityHold): JSX.Element | null => {
+    if (!uShown || !utility.includes(h)) return null
+    const cls = `terrain-act terrain-act--split terrain-act--split-${uWay(h)}${keyed(h)}${fold(uFolding)}`
+    if (h === 'gather') return (
+      <button
+            key="gather"
+            className={`${cls} terrain-act--gather${gathering ? ' is-holding' : ''}`}
+            {...noCallout}
+            {...held(holdGather, releaseGather)}
+            title={`Gather${hint('gather')}`}
+            aria-label={`Hold to gather${hint('gather')}`}
+          ><Magnet size={15} strokeWidth={2.25} aria-hidden data-icon="gather" />GATHER{keys.gather && <Key>{k('gather')}</Key>}</button>
+    )
+    if (h === 'ultrasurvey') return (
+      <button
+            key="ultrasurvey"
+            className={`${cls} terrain-act--ultra${charging ? ' is-holding' : ''}`}
+            style={{ ['--hold-ms' as string]: `${ultraMs}ms` }}
+            {...noCallout}
+            {...ultraHeld}
+            title={`Ultrasurvey${hint('ultrasurvey')}`}
+            aria-label={`Hold to ultrasurvey${hint('ultrasurvey')}`}
+          >
+            <SatelliteDish size={15} strokeWidth={2.25} aria-hidden data-icon="ultrasurvey" />ULTRASURVEY{keys.ultrasurvey && <Key>{k('ultrasurvey')}</Key>}
+            <span className="terrain-act__bar" aria-hidden />
+          </button>
+    )
+    // REPORT (owner, 2026-12-29, round 11: "Add a REPORT button above ULTRASURVEY with the key hint H. Tapping it also
+    // brings up the ultrasurvey report"): a tap, the menu folds and the report for the chunks round you opens.
+    if (h === 'report') return (
+      <button
+            key="report"
+            className={`${cls} terrain-act--report`}
+            {...noCallout}
+            onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); if (weaponsRest()) return; closeUtilityMenu(); openReportHere() }}
+            title={reportCap ? `Report (${reportCap})` : 'Report'}
+            aria-label="Report"
+          ><FileChartColumn size={15} strokeWidth={2.25} aria-hidden data-icon="report" />REPORT{reportCap && <Key>{reportCap}</Key>}</button>
+    )
+    // The WORK PAD (store/workPadStore.ts): held its warm-up (the kind's pad holdMs; owner, 2026-12-29, round 11: "a 2
+    // second warm-up on deploying the build pad so I don't bump it accidentally. putting away can be instant"), it is set
+    // down anywhere there is room, its bar and the ring at the cross filling; let go sooner, nothing. With it out, a tap
+    // stows it at once, and the menu folds. At rest it does nothing, as E does (weaponsRest).
+    const padHeld = held(() => { if (holdWorkPad() === 'stowed') closeUtilityMenu() }, () => { releaseWorkPad() })
+    return (
+      <button
+            key="workpad"
+            className={`${cls} terrain-act--pad${padUp ? ' is-on' : ''}${padWarming ? ' is-holding' : ''}`}
+            style={{ ['--hold-ms' as string]: `${padMs}ms` }}
+            {...noCallout}
+            aria-pressed={padUp}
+            {...padHeld}
+            title={keys.workpad ? `Work pad (hold ${k('workpad')})` : 'Work pad'}
+            aria-label={padUp ? 'Stow the work pad' : `Hold to set down the work pad${hint('workpad')}`}
+          >
+            <Grid3x3 size={15} strokeWidth={2.25} aria-hidden data-icon="pad" />WORK PAD{keys.workpad && <Key>{k('workpad')}</Key>}
+            <span className="terrain-act__bar" aria-hidden />
+          </button>
+    )
+  }
+  // Every hold of both menus that comes out `w`, from the button whose menu is open (only one is).
+  const at = (w: SplitWay): JSX.Element[] => [
+    ...holds.filter((h) => way(h) === w).map((h) => hold(h)),
+    ...utility.filter((h) => uWay(h) === w).map((h) => uHold(h)),
+  ].filter((e): e is JSX.Element => e !== null)
+  // The slot each way lands in: HARDPOINT's (the top one) holds what goes left from it, and what goes up or up and left
+  // from UTILITY; UTILITY's (the bottom one) what goes down from HARDPOINT and left from UTILITY.
+  const top = [...(shown ? at('left') : []), ...(uShown ? [...at('up'), ...at('up-left'), ...at('up-up')] : [])]
+  const bottom = [...(shown ? at('down') : []), ...(uShown ? at('left') : [])]
+  const mainBtn = (menu: 'hardpoint' | 'utility'): JSX.Element => {
+    const mine = menu === 'hardpoint' ? open : uOpen
+    const other = menu === 'hardpoint' ? uOpen : open
+    // Read when pressed, never from this drawing: BACK folds through the one way a menu closes (closeWeaponMenu,
+    // closeUtilityMenu), the same as Esc, a tap elsewhere and its key let go (owner, 2026-12-29, round 10).
+    const toggle = menu === 'hardpoint' ? toggleWeaponMenu : toggleUtilityMenu
+    const hidden = (): boolean => (menu === 'hardpoint' ? useUtilityMenu : useWeaponMenu).getState().open
+    const name = menu === 'hardpoint' ? 'Hardpoint' : 'Utility'
+    return (
+      <button
+          className={`terrain-act terrain-act--weapon${menu === 'utility' ? ' terrain-act--utility' : ''}${mine ? ' is-open' : ''}${other ? ' is-split' : ''}`}
+          {...noCallout}
+          aria-expanded={mine}
+          aria-hidden={other || undefined}
+          tabIndex={other ? -1 : undefined}
+          onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); if (!hidden()) toggle() }}
+          title={mine ? 'Back (Esc)' : name}
+          aria-label={mine ? 'Back' : name}
+        >{mine
+          ? <><RotateCcwSquare size={15} strokeWidth={2.25} aria-hidden data-icon="back" />BACK</>
+          : menu === 'hardpoint'
+            ? <><Asterisk size={15} strokeWidth={2.25} aria-hidden data-icon="hardpoint" />HARDPOINT</>
+            : <><Wrench size={15} strokeWidth={2.25} aria-hidden data-icon="utility" />UTILITY</>}</button>
+    )
+  }
+  return (
+    <div className={`terrain-tools terrain-tools--weapon${shown ? ' is-split' : ''}${uShown ? ' is-usplit' : ''}${theme ? ' terrain-tools--themed' : ''}`} style={seatButtonStyle(theme)} role="group" aria-label="Hardpoint">
+      <span className="terrain-tools__slot terrain-tools__slot--smash">
+        {mainBtn('hardpoint')}
+        {top}
+      </span>
+      <span className="terrain-tools__slot terrain-tools__slot--survey terrain-tools__slot--split">
+        {utility.length > 0 && mainBtn('utility')}
+        {bottom}
+        {/* The pad set down (owner, 2026-12-29, round 11: "while the build pad is out, we should have an indicator next to
+            the UTILITY button. it goes away when UTILITY or HARDPOINT opens"): a small chip, the pad's icon alone. */}
+        {padUp && utility.includes('workpad') && !shown && !uShown && <span className="seat-pad-mark chamfered" data-pad-mark aria-hidden><Grid3x3 size={16} strokeWidth={2.25} /></span>}
+      </span>
+      <span className="terrain-act terrain-act--place is-kept" aria-hidden />
+    </div>
+  )
 }
 
 /** TERRAIN on screen: its tools, hotbar, row and cross (exported for the layout tests). */
@@ -1573,6 +1882,12 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   const demo = useDemo((s) => s.active)
   // In a ship PLACE, SMASH and SURVEY are hidden where they stand (owner, 2026-12-21): every slot kept, so they are back in the same places on getting out.
   const flying = useShip((s) => s.seated !== null)
+  // In a seat with a WEAPON it stands where SMASH was (SeatWeaponTools).
+  const weapon = useShip((s) => s.seated?.weapon)
+  // And its UTILITY under it, when it has one.
+  const utility = useShip((s) => s.seated?.utility)
+  const seatTheme = useShip((s) => s.seated?.seatButtons)
+  const seatKeys = useShip((s) => s.seated?.seatKeys)
 
   // TERRAIN's own keys, ahead of the rest (capture): the tools, T and Esc. WALK's keys go on to WALK (hooks/useKeyboard.ts).
   useEffect(() => terrainKeys(window), [])
@@ -1595,7 +1910,7 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
           (owner, 2026-12-22), on every screen, as it already is in VIEW. */}
       <span className={`terrain-crosshair${covered || resting || flying ? ' is-covered' : ''}`} aria-hidden />
       <span className="terrain-crosshair-ring" aria-hidden />
-      <div className={`terrainview${covered ? ' is-covered' : ''}${bag ? ' is-bag' : ''}${folded ? ' is-folded' : ''}${resting ? ' is-behind' : ''}`} role="group" aria-label="TERRAIN: block tools" aria-hidden={covered || undefined}>
+      <div className={`terrainview${covered ? ' is-covered' : ''}${bag ? ' is-bag' : ''}${folded ? ' is-folded' : ''}${resting ? ' is-behind' : ''}${behind && weapon && weapon.length > 0 ? ' is-weapon-behind' : ''}`} role="group" aria-label="TERRAIN: block tools" aria-hidden={covered || undefined}>
         {/* A SMASH or SURVEY hold's progress round the cross, where you look, not under your thumb (owner, 2026-11-27). */}
         <HoldRing />
         {/* What a smash at the cross would do, just over the ring's place, or beside it on a screen on its side (it stays put whether a ring is up or not). */}
@@ -1727,6 +2042,8 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
           </span>
         </div>
 
+        {weapon && weapon.length > 0 && !demo && <SeatWeaponTools holds={weapon} utility={utility} theme={seatTheme} keys={seatKeys} />}
+        {utility && utility.length > 0 && !demo && <UltraHud />}
         <TerrainCrew />
         <HotbarSlots view={behind} after={<ShipOrGravityChip />} />
         <ShipSpeed />
@@ -1741,6 +2058,7 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
         <PrizePicker here={here} />
         <PrizeFlights />
         <SurveyCard />
+        <UltraReport />
         {/* CHUNK LOCK on or off, said politely to a screen reader (ChunkLockChip.tsx). */}
         <ChunkLockSaid />
       </div>

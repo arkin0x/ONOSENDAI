@@ -17,8 +17,11 @@
  * The reasoning for the Skiff's numbers is onosendai/ships/DESIGN.md.
  */
 
+import type { SeatButtonTheme } from './splitMenu'
 import type { Arrangement } from '../blueprint/format'
+import type { SwarmProfileId } from '../swarm/swarmProfiles'
 import { SAILFIN_BUILD } from './sailfinRecipe'
+import { BRAWLER_BUILD } from './brawlerRecipe'
 import type { ShipPower } from './fuel'
 
 export interface ShipKind {
@@ -55,7 +58,73 @@ export interface ShipKind {
   burnEase: number
   /** What it runs on (lib/ships/fuel.ts): a Singularity core never runs out, which is also what saying nothing means; a Glowcore is a tank that does. */
   power?: ShipPower
+  /**
+   * What its seat adds to the controls (owner, 2026-12-28): WEAPON in SMASH's place, opening to these holds (FIRE the
+   * gatling, LAUNCH your swarm pod from the ship's own launchers). Left out, the seat has no WEAPON.
+   */
+  weapon?: readonly WeaponHold[]
+  /** Its seat buttons in its own colours (lib/ships/splitMenu.ts SeatButtonTheme). Left out, the controls' own look. */
+  seatButtons?: SeatButtonTheme
+  /**
+   * The key (a KeyboardEvent code) for each hold under its HARDPOINT and UTILITY (owner, 2026-12-29, round 10: "if I
+   * hold F for missiles, the Hardpoint button will act like I clicked it and the LAUNCH button will be highlighted while
+   * I'm holding F. when I release F ... the sub-buttons will animate closed"): held, it opens that hold's menu with the
+   * hold lit and works it; let go, the menu folds (store/seatKeys.ts). The buttons show them. A hold left out has no key.
+   */
+  seatKeys?: Readonly<Partial<Record<SeatHold, string>>>
+  /**
+   * The swarm pod profile its launchers always fire with (lib/swarm/swarmProfiles.ts), whatever the pod item is set to;
+   * the item's own setting is left as it is. Left out, the item's profile.
+   */
+  swarmProfile?: SwarmProfileId
+  /**
+   * A throttle of its own below the first step (owner, 2026-12-28, the Brawler's): the lever eases smoothly from 0 up to
+   * steps[1] and springs back to 0 when let go; steps[1] and up are detents that hold. Left out, every step is a detent,
+   * as the Sailfin's and the Skiff's are.
+   */
+  analog?: AnalogThrottle
+  /** The gatling's rounds a new ship of this kind comes with (owner, 2026-12-28: "let's start with 9999 bullets"). */
+  rounds?: number
+  /**
+   * What its seat's UTILITY opens (owner, 2026-12-28, RULED: "sounds perfect"; 2026-12-29 the WORK PAD too): under
+   * HARDPOINT, a menu as HARDPOINT's is (lib/ships/splitMenu.ts UTILITY_MENU; store/useSeatUtility.ts). Left out, the
+   * seat has no UTILITY.
+   */
+  utility?: readonly UtilityHold[]
+  /** GATHER's tractor beam (lib/ships/gatherBeam.ts): a forward cone `deg` wide and `reach` gibsons long, aimed by the ship. */
+  gather?: { deg: number; reach: number }
+  /**
+   * ULTRASURVEY (lib/ships/ultrasurvey.ts): held `holdMs`, it surveys the `side` x `side` x `side` chunks round the ship.
+   * Its report (terrain/UltraReport.tsx; owner, 2026-12-29) opens by itself when one finishes, by a tap on its button,
+   * and by `reportKey` (a KeyboardEvent code) in the seat; a tap of its hold key there opens the card of the chunk you
+   * are in (store/seatKeys.ts).
+   */
+  ultrasurvey?: { holdMs: number; side: number; reportKey?: string }
+  /**
+   * A WORK PAD it sets down (lib/ships/workPad.ts): a hologram floor `side` x `side` blocks, this device's alone, set out
+   * behind the ship clear of its hull, which reaches `hull` gibsons level from its gibson's centre whichever way it is
+   * turned (its model's level corners, as drawn). Set down once WORK PAD (or its key) is held `holdMs` (owner,
+   * 2026-12-29, round 11: "a 2 second warm-up on deploying the build pad so I don't bump it accidentally"); stowed at once.
+   */
+  pad?: { side: number; hull: number; holdMs?: number }
 }
+
+/**
+ * A hold under a seat's UTILITY (store/useSeatUtility.ts); `workpad` sets the kind's `pad` down (store/workPadStore.ts);
+ * `report` is a tap, the kind's ULTRASURVEY report (terrain/UltraReport.tsx).
+ */
+export type UtilityHold = 'gather' | 'ultrasurvey' | 'workpad' | 'report'
+
+/**
+ * A ship's analog band (ShipKind analog): how long W held takes to lock the first step, ms; a tap's nudge up the band,
+ * 0 to 1; how long the lever takes to spring back to 0 once let go, ms; the colour its throttle is drawn in.
+ */
+export interface AnalogThrottle { lockMs: number; tap: number; springMs: number; tone: 'orange' }
+
+/** A hold under a seat's WEAPON (store/useSeatWeapon.ts). */
+export type WeaponHold = 'fire' | 'launch'
+/** Any hold of a seat's menus. */
+export type SeatHold = WeaponHold | UtilityHold
 
 /** The Singularity core (lib/terrain/blocks.ts id 196). */
 export const SINGULARITY_CORE = 196
@@ -110,8 +179,60 @@ export const SAILFIN: ShipKind = {
   power: 'glowcore',
 }
 
+/**
+ * The Brawler, the third ship (owner, 2026-12-28; onosendai/ships/ship3-design-2026-12-28/DESIGN.md): a heavy armoured
+ * worker with a launcher of hex tubes high on each side, on a Singularity core. Heavy and steady: its steps 7, 8, 12 and
+ * 16 are under the Sailfin's slowest, its afterburner 24; it takes about a second to reach its top step and longer to
+ * stop, where the Sailfin snaps. Its sides and its back thrust ease on the band's own curve up to the band's top, 7, as
+ * forward does (owner, 2026-12-28), and spring back to 0; up and down keep `thrust` (7). Its afterburner is the slowest to come on.
+ *
+ * Its blueprint is the game's own from day one, as the Sailfin's is (owner, 2026-12-28): shown by crafting any of the
+ * materials it asks for. 164 blocks round one Singularity core, 11 wide, 5 high, 12 long (brawlerRecipe.ts; the owner's, 2026-12-29).
+ */
+export const BRAWLER: ShipKind = {
+  id: 'brawler',
+  name: 'The Brawler',
+  itemId: 1102,
+  cardId: 'game:ship-brawler',
+  about: 'A heavy armoured ship on a Singularity core. Your swarm pod fires from its two launchers.',
+  recipe: BRAWLER_BUILD,
+  keyHex: '0f234677083096a36a11f08d7aa0eee7874adcba6cb54a2c610409328c88bfde',
+  lookup: '25a6c009aa01014d2e6f4682ab0682c3bd76eb24865115cd8f27deed26de00cc',
+  unlock: [],
+  steps: [0, 7, 8, 12, 16],
+  burn: 24,
+  accel: 16,
+  decel: 14,
+  thrust: 7,
+  burnEase: 0.9,
+  weapon: ['fire', 'launch'],
+  // Its seat buttons in its display's yellow, their holds in its throttle's orange, on a dark plate (owner, 2026-12-29;
+  // lib/ships/brawler/hud.ts AMBER, styles.css .ship-throttle.is-orange).
+  seatButtons: { main: '#ffc259', sub: '#ff8a24', bg: 'rgba(5, 6, 8, 0.88)' },
+  // R FIRE, F LAUNCH; Q GATHER, G ULTRASURVEY, E the WORK PAD (the keys these were since round 2 and slice 2).
+  seatKeys: { fire: 'KeyR', launch: 'KeyF', gather: 'KeyQ', ultrasurvey: 'KeyG', workpad: 'KeyE' },
+  // Its volley always spreads wide (coordinator, 2026-12-28, after the owner's "the volley should aim at a wider area").
+  swarmProfile: 'scatter',
+  // Its own throttle (owner, 2026-12-28): 0 to 7 eased like a stick and sprung back to 0; 8, 12 and 16 held; W held 2 s locks 7.
+  // The sides and the back thrust the same 0 to 7 on the same curve (store/useShip.ts axesFrame); `thrust` is up and down only.
+  analog: { lockMs: 2000, tap: 0.3, springMs: 350, tone: 'orange' },
+  rounds: 9999,
+  // UTILITY (owner, 2026-12-28): GATHER's forward cone (coordinator's numbers, about 30 degrees and 24 gibsons), and
+  // ULTRASURVEY, its only survey: 10 s held, the 3 x 3 x 3 chunks round it. And the 16 x 16 WORK PAD, set down anywhere
+  // there is room (owner, 2026-12-29: "the work pad button can come out of the utility button").
+  // And REPORT above ULTRASURVEY, its report (owner, 2026-12-29, round 11: "Add a REPORT button above ULTRASURVEY with
+  // the key hint H").
+  utility: ['gather', 'ultrasurvey', 'workpad', 'report'],
+  gather: { deg: 30, reach: 24 },
+  // H: the report for the 27 chunks round it, from the surveys known (owner, 2026-12-29; out of the seat H is HOP).
+  ultrasurvey: { holdMs: 10_000, side: 3, reportKey: 'KeyH' },
+  // Its hull reaches 2.82 gibsons to the nose and 2.42 to each side at 0.68 a unit: 3.72 at a corner.
+  // Held 2 s to set down, stowed at once (owner, 2026-12-29, round 11).
+  pad: { side: 16, hull: 3.75, holdMs: 2000 },
+}
+
 /** Every kind of ship, in the order their blueprints are listed: the starter first. */
-export const SHIP_KINDS: readonly ShipKind[] = [SAILFIN, SKIFF]
+export const SHIP_KINDS: readonly ShipKind[] = [SAILFIN, SKIFF, BRAWLER]
 
 /** A kind whose recipe this code holds: one with a blueprint to show and to build. */
 export type BlueprintShip = ShipKind & { recipe: Arrangement; keyHex: string; lookup: string }
@@ -119,9 +240,22 @@ const hasRecipe = (k: ShipKind): k is BlueprintShip => !!k.recipe && !!k.keyHex 
 
 /**
  * The kinds whose blueprint this code can show and build, each once it is out (released.ts): those whose recipe it
- * holds. The Sailfin; the Skiff's is hidden.
+ * holds. The Sailfin; the Skiff's is hidden, and the Brawler has none yet.
  */
 export const BLUEPRINT_SHIPS: readonly BlueprintShip[] = SHIP_KINDS.filter(hasRecipe)
+
+/**
+ * THE VEHICLES (owner, 2026-12-29: "it's time to separate the vehicles from tools"): every kind in this registry is a
+ * vehicle, the ships now and the vehicles to come (the Cyber Hornet), each added here. The Bag's VEHICLES sections, in
+ * MINING and in BLUEPRINTS, ask these and never a list of names. Items a ship uses (the Ammo Can) are not vehicles.
+ */
+export const VEHICLE_KINDS: readonly ShipKind[] = SHIP_KINDS
+/** Whether a hotbar entry is a vehicle. */
+export const isVehicleItem = (itemId: number): boolean => VEHICLE_KINDS.some((k) => k.itemId === itemId)
+/** Whether a blueprint's card id is a vehicle's. */
+export const isVehicleCard = (cardId: string | undefined): boolean => VEHICLE_KINDS.some((k) => k.cardId === cardId)
+/** Whether a prize is a vehicle. */
+export const isVehiclePrize = (p: { type: string; tool?: string; ship?: unknown }): boolean => isShipPrize(p) && VEHICLE_KINDS.some((k) => k.id === p.ship)
 
 /** The lowest hotbar id a ship takes: each kind's `itemId` is at or past it, and under SHIP_ID_END. */
 export const SHIP_ID_BASE = 1100

@@ -47,18 +47,19 @@
  * "Ground: open (developed)", stamps it DEVELOPED, and lists only the blocks
  * people placed there.
  *
- * It closes by the shared ✕, a tap outside it or Esc (hud/modalStack.tsx).
+ * It closes by the shared ✕, a tap outside it or Esc (hud/modalStack.tsx). Opened from the ULTRASURVEY report
+ * (terrain/UltraReport.tsx, a FIND tapped), BACK at the head's start goes back to the report; the ✕ closes both.
  */
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { LandPlot, Layers, Lock, LockOpen, Pickaxe, ScrollText, Star, Undo2 } from 'lucide-react'
+import { ChevronLeft, LandPlot, Layers, Lock, LockOpen, Pickaxe, ScrollText, Star, Undo2 } from 'lucide-react'
 import { ModalClose } from '../hud/ui/ModalClose'
 import { Chamfer } from '../hud/ui/Chamfer'
 import { Stacked, useModalStack } from '../hud/modalStack'
 import { useTerrain } from '../store/useTerrain'
 import { blockKind } from '../lib/terrain/blocks'
 import { coreLayers, coreSliceAt, hardnessLine, hardnessScale, type CardRow, type SurveyCardData } from '../lib/terrain/assay'
-import { cardFor, closeSurveyCard, stampDate, useSurveyCard, watchCard, type CardFor } from './surveyCardState'
+import { backToReport, cardFor, closeSurveyCard, stampDate, useSurveyCard, watchCard, type CardFor } from './surveyCardState'
 import { Swatch } from './Swatch'
 import { chunkHere, leaveStay, stayIn, useChunkStay, useStayKey } from './chunkStay'
 import { useTutorial } from '../store/useTutorial'
@@ -89,18 +90,31 @@ export function visibilityLine(visible: number, buried: number): string {
   return `${count(visible)} visible · ${count(buried)} buried`
 }
 
-export function Row({ row }: { row: CardRow }): JSX.Element {
+/** A kind's line inside its row: swatch, name, leader, MINED, LEFT, and how much shows, then `more` on that line (the ULTRASURVEY report's FIND groups reuse it). */
+export function RowCells({ row, more }: { row: CardRow; more?: string }): JSX.Element {
   const mark = row.count === 0 ? 'is-gone' : row.visible === 0 ? 'is-buried' : row.buried === 0 ? 'is-visible' : 'is-some'
   return (
-    <li className={`survey-row${row.prized ? ' is-prized' : ''}`}>
+    <>
       <Chamfer size={34}><Swatch id={row.id} size={24} /></Chamfer>
       <span className="survey-row__name">{row.name}</span>
       <span className="survey-row__leader" aria-hidden />
       <span className={`survey-row__mined${row.mined > 0 ? '' : ' is-none'}`} aria-label={`${count(row.mined)} mined`}>{row.mined > 0 ? count(row.mined) : '-'}</span>
       <span className="survey-row__count" aria-label={`${count(row.count)} left`}>{count(row.count)}</span>
-      <span className={`survey-row__seen ${mark}`}>{visibilityLine(row.visible, row.buried)}</span>
-    </li>
+      <span className={`survey-row__seen ${mark}`}>{more ? `${visibilityLine(row.visible, row.buried)} · ${more}` : visibilityLine(row.visible, row.buried)}</span>
+    </>
   )
+}
+
+export function Row({ row }: { row: CardRow }): JSX.Element {
+  return <li className={`survey-row${row.prized ? ' is-prized' : ''}`}><RowCells row={row} /></li>
+}
+
+/** The star in a card's head (or on a report's FIND): on, the chunk comes off your saved chunks; off, it is saved with its card as it is now. */
+export function toggleChunkStar(key: string, card: SurveyCardData, at: number | null): void {
+  if (useStarredChunks.getState().keys.has(key)) { unstarChunk(key); return }
+  const why = starChunkWhy(key, snapshotOf(card, at))
+  if (why === 'full') useToast.getState().show({ label: 'No room left in your saved chunks', meta: 'They fill one private record. Remove one in SAVED CHUNKS to star this one.', mark: 'star', ms: BRIEF_TOAST_MS })
+  else if (why === 'no-identity') useToast.getState().show({ label: 'Sign in to save chunks', meta: 'A saved chunk is kept for the identity you are signed in as.', mark: 'star', ms: BRIEF_TOAST_MS })
 }
 
 /** A list's heading, with the two columns' names over the numbers. */
@@ -127,9 +141,9 @@ export function HardnessRow({ h }: { h: SurveyCardData['hardness'] }): JSX.Eleme
   )
 }
 
-export function Section({ name }: { name: string }): JSX.Element {
+export function Section({ name, star = false }: { name: string; star?: boolean }): JSX.Element {
   return (
-    <h3 className="survey-card__section">
+    <h3 className={`survey-card__section${star ? ' has-star' : ''}`}>
       <span>{name}</span>
       <span className="survey-card__rule" aria-hidden />
       <span className="survey-card__section-n">MINED</span>
@@ -295,6 +309,7 @@ export function StarLine({ chunk, rare, starred, removed }: { chunk: string; rar
 
 export function SurveyCard(): JSX.Element | null {
   const key = useSurveyCard((s) => s.open)
+  const fromReport = useSurveyCard((s) => s.report !== null)
   const owns = useTerrain((s) => !!s.inventory.compiler)
   const touring = useTutorial((s) => s.active)
   const starred = useStarredChunks((s) => !!key && s.keys.has(key))
@@ -350,20 +365,15 @@ export function SurveyCard(): JSX.Element | null {
   const h = card.hardness
   const rareRows = promptFinds(card)
   const rare = rareRows.length ? findsHere(rareRows) : null
-  const toggleStar = (): void => {
-    if (starred) unstarChunk(key)
-    else {
-      const why = starChunkWhy(key, snapshotOf(card, at))
-      if (why === 'full') useToast.getState().show({ label: 'No room left in your saved chunks', meta: 'They fill one private record. Remove one in SAVED CHUNKS to star this one.', mark: 'star', ms: BRIEF_TOAST_MS })
-      else if (why === 'no-identity') useToast.getState().show({ label: 'Sign in to save chunks', meta: 'A saved chunk is kept for the identity you are signed in as.', mark: 'star', ms: BRIEF_TOAST_MS })
-    }
-  }
+  const toggleStar = (): void => { toggleChunkStar(key, card, at) }
   return (
     <Stacked>
       <div className="modal survey-modal" role="dialog" aria-modal="true" aria-label="Survey card" onPointerDown={closeSurveyCard}>
         <div className="survey-card" onPointerDown={(e) => e.stopPropagation()}>
           <div className="survey-card__head">
-            <ScrollText size={16} strokeWidth={2} aria-hidden />
+            {fromReport
+              ? <button type="button" className="saved-back survey-card__back" onClick={backToReport} aria-label="Back to the ULTRASURVEY report" title="Back"><ChevronLeft size={16} strokeWidth={2.25} aria-hidden />BACK</button>
+              : <ScrollText size={16} strokeWidth={2} aria-hidden />}
             <h2>FIELD SURVEY</h2>
             <button
               type="button"

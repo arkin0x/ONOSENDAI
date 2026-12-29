@@ -384,6 +384,13 @@ const TINT_EDGE = 0.8
 /** How filled a clear material's cell is: enough to count as a cell, with what is behind it still showing a little. */
 const GLASS_FILL = 0.9
 const TINT_SHADE = { top: 0, z: 0.3, x: 0.52 }
+/** How wide a material's icon stands in its cell (materialTints.ts `icon`), in blocks: inside the box's outline, a hexagon 2 cos 30 wide and 2 tall. */
+export const ICON_SIDE = 1.3
+/** Where a material's icon goes in a cell whose middle is drawn at `c`, `u` pixels to a block: its top left and size. */
+export function iconPlace(c: readonly [number, number], u: number): [number, number, number, number] {
+  const s = ICON_SIDE * u
+  return [c[0] - s / 2, c[1] - s / 2, s, s]
+}
 /** The smallest cell, in the drawing's own units (points) to a block, that still shows its piece: under it the piece is only noise and the tint carries the material. */
 export const PIECE_MIN_UNIT = 14
 /** How strong the outline of a cell is that no face of shows from this side, drawn through what covers it. */
@@ -521,10 +528,11 @@ export function drawIso(ctx: CanvasRenderingContext2D, view: FinderView, opts: I
         if (top) tintFace(ctx, tint, !!kind.clear, T, dX, dZ, TINT_SHADE.top)
         if (zf) tintFace(ctx, tint, !!kind.clear, T, dX, down, TINT_SHADE.z)
         if (xf) tintFace(ctx, tint, !!kind.clear, TX, dZ, down, TINT_SHADE.x)
-        // The piece itself on its cell, where any of the cell shows and it is large enough to read.
+        // The piece itself on its cell, where any of the cell shows and it is large enough to read; or, for a piece too
+        // thin to tell there (materialTints.ts `icon`), its picture upright in the middle of the box.
         const img = (top || zf || xf) && pieces ? pieces.get(id) : null
         if (img) {
-          const at = isoSheetPlace(p(X, Y, Z), L.u)
+          const at = tint.icon ? iconPlace(p(X + 0.5, Y + 0.5, Z + 0.5), L.u) : isoSheetPlace(p(X, Y, Z), L.u)
           ctx.save()
           ctx.imageSmoothingEnabled = true
           ctx.imageSmoothingQuality = 'high'

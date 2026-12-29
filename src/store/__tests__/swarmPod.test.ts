@@ -57,6 +57,15 @@ import { SPEND_BATCH_MS, inventoryRecordFor, inventorySettled, setInventoryDeps 
 import { useQuarry } from '../useQuarry'
 import { setTouring } from '../tourBuilds'
 import { holdSmash } from '../../lib/blueprint/smashRun'
+import { useShip } from '../useShip'
+import { holdFire, releaseFire, resetSeatWeaponForTest } from '../useSeatWeapon'
+import { resetSeatGunForTest } from '../seatGun'
+import { useSmashHold } from '../../terrain/smashHold'
+import { BRAWLER } from '../../lib/ships/shipDef'
+import '../../lib/ships/looks'
+import { GUN_SPINUP_MS } from '../../lib/ships/seatWeapon'
+import { roundsFor } from '../../lib/ships/gatling'
+import { kAt } from '../../lib/terrain/generate'
 import { useFollowView } from '../followView'
 import { POOL_DESKTOP, POOL_PHONE, SLOT_CLEAR_MS, flushStrikes, flyOn, freeSlot, holdLaunch, launchOne, nextBeat, releaseLaunch, resetSwarmForTest, swarmImpacts, swarmPool, useSwarm } from '../useSwarm'
 import { FLIGHT_MAX_S } from '../../lib/swarm/swarmFlight'
@@ -65,7 +74,7 @@ import * as sound from '../../lib/swarm/swarmSound'
 import { MISSILE_GIFT, holdsTypeOf } from '../../lib/blueprint/gameBlueprint'
 import { makeDrop } from '../../lib/terrain/quarry'
 import { miningRecordFor } from '../miningStats'
-import { SURVEYED, openTerrainDb, POD_ID, emptyInventory, isPod, readDestroyedRow, readKept } from '../../lib/terrain/terrainDb'
+import { SURVEYED, openTerrainDb, POD_ID, emptyInventory, isPod, readDestroyedRow, readKept, withShip } from '../../lib/terrain/terrainDb'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { EMPTY } from '../../lib/terrain/blocks'
 import { terrainCursor } from '../../lib/terrain/terrainCursor'
@@ -80,6 +89,7 @@ import { scanSwarmLeftovers, setSwarmGrantForTest, swarmHeld } from '../../lib/s
 import { cardFor } from '../../terrain/surveyCardState'
 import { solid } from '../../lib/terrain/blocks'
 import type { Position } from '../../lib/space'
+import { AMMO_CAN_ROUNDS } from '../../lib/ships/ammoCan'
 
 let run = 0
 let A = ''
@@ -1294,7 +1304,8 @@ describe('the fly-on (owner, 2026-12-18: "add the longer 16 block flight")', () 
       } else {
         expect(t.zero).toBe(1)
         expect(t.why.empty).toBe(1)
-        expect(swarmPool.paths[23]).toBe(0)
+        // Struck at its curve's end: drawn no further (swarmFlight.ts settle).
+        expect(swarmPool.paths[23]).toBeLessThan(0)
       }
       resetSwarmForTest()
       useSwarmTuning.getState().reset()
@@ -1407,5 +1418,162 @@ describe('SCATTER and FOCUS (owner, 2026-12-18: "show 2 different profiles when 
     expect(useSwarmTuning.getState().profiles.focus).toEqual(SWARM_PROFILES.focus)
     useSwarmProfile.getState().choose('scatter')
     expect(localStorage.getItem(PROFILE_KEY)).toBe('scatter')
+  })
+})
+
+describe('the Brawler\'s seat (owner, 2026-12-28: "with working guns and missiles!")', () => {
+  afterEach(() => { useShip.setState({ seated: null }); resetSeatWeaponForTest(); resetSeatGunForTest() })
+
+  /** In a Brawler of yours, in hand (a seat whose ship leaves your hand is left), with `rounds`. */
+  function seatBrawler(rounds?: number): void {
+    const inv = withShip(T().inventory, BRAWLER, 'made')
+    useTerrain.setState({ inventory: rounds === undefined ? inv : { ...inv, rounds } })
+    T().selectSlot(T().inventory.hotbar.indexOf(BRAWLER.itemId))
+    useShip.setState({ seated: BRAWLER })
+  }
+
+  it('LAUNCH held in the seat never starts a smash, whatever is in hand: it fires a missile from the launchers', async () => {
+    await openWithPod(10)
+    // The ship in hand, not the pod: the seat's launchers fire it.
+    seatBrawler()
+    expect(useShip.getState().seated).toBe(BRAWLER)
+    aimDownAt(16, 16)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    holdSmash()
+    expect(useSwarm.getState().phase).toBe('spinning')
+    vi.advanceTimersByTime(LAUNCH_SPINUP_MS + 1)
+    expect(useSwarm.getState().launched).toBeGreaterThanOrEqual(1)
+    expect(T().inventory.missiles).toBeLessThan(10)
+    expect(useShip.getState().seated).toBe(BRAWLER)
+    releaseLaunch()
+  })
+
+  it('its volley always flies SCATTER (radius 8), even with the pod item set to FOCUS, which stays FOCUS', async () => {
+    await openWithPod(60)
+    useSwarmProfile.getState().choose('focus')
+    seatBrawler()
+    const g = aimDownAt(12, 12)
+    let far = 0
+    for (let i = 0; i < 30; i++) {
+      expect(launchOne()).toBe(true)
+      const k = (swarmPool.next + swarmPool.size - 1) % swarmPool.size, at = k * PATH_FLOATS, p = swarmPool.paths
+      const D = Math.hypot(p[at + 12] - p[at], p[at + 13] - p[at + 1], p[at + 14] - p[at + 2])
+      expect(p[at + 7]).toBeCloseTo(flightTime(D, SWARM_PROFILES.scatter.tuning), 4)
+      const f = swarmPool.flights[k]
+      if (f.cell) far = Math.max(far, Math.hypot(f.cell[0] - g[0], f.cell[2] - g[2]))
+    }
+    // FOCUS keeps every strike within 2 cells; SCATTER's spread past it.
+    expect(far).toBeGreaterThan(SWARM_PROFILES.focus.scatter + 1)
+    expect(useSwarmProfile.getState().active).toBe('focus')
+  })
+
+  it('LAUNCH in the seat with no pod of yours starts nothing: no smash, no launch', async () => {
+    await openWithPod(0)
+    useTerrain.setState({ inventory: { ...T().inventory, pod: undefined } })
+    seatBrawler()
+    aimDownAt(16, 16)
+    holdSmash()
+    expect(useSwarm.getState().phase).toBe('idle')
+    expect(useSmashHold.getState().since).toBeNull()
+  })
+
+  it('aimed at empty space, the Brawler fires no missiles, as the pod in hand: a held LAUNCH spends nothing (owner, 2026-12-28)', async () => {
+    await openWithPod(10)
+    seatBrawler()
+    const g = groundAt(16, 16)
+    clearAbove(g[1] + 1)
+    terrainCursor.eye = [g[0], g[1] + 3, g[2]]
+    terrainCursor.look = [0, 1, 0]
+    const v = swarmPool.version
+    expect(launchOne()).toBe(false)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    holdLaunch()
+    vi.advanceTimersByTime(LAUNCH_SPINUP_MS + 10 * LAUNCH_EVERY_MS)
+    releaseLaunch()
+    vi.useRealTimers()
+    expect(useSwarm.getState().launched).toBe(0)
+    expect(T().inventory.missiles).toBe(10)
+    expect(swarmPool.version).toBe(v)
+    // Back on a block, it fires again.
+    aimDownAt(16, 16)
+    expect(launchOne()).toBe(true)
+    expect(T().inventory.missiles).toBe(9)
+  })
+
+  /**
+   * Seated in the Brawler with `rounds` rounds (under AMMO_CAN_ROUNDS), aimed down at the ground. The rounds come through
+   * the bag's own path, an Ammo Can opened and the rest spent, so the synced record holds them too: its totals are what
+   * you hold after every spend (lib/inventoryRecord.ts heldAfter), and rounds only set in the store would read as none.
+   */
+  async function gunAt(rounds: number): Promise<[number, number, number]> {
+    await openWithPod(0)
+    seatBrawler(0)
+    if (rounds > 0) {
+      T().gainAmmoCans(1)
+      T().spendRounds(AMMO_CAN_ROUNDS - rounds)
+    }
+    expect(T().inventory.rounds ?? 0).toBe(rounds)
+    return aimDownAt(12, 12)
+  }
+  const needFor = (c: readonly number[]): number => {
+    const s = terrainSession!, o = s.world.origin
+    return roundsFor(s.world.blockCs(c[0], c[1], c[2]), kAt(o.x + BigInt(c[0]), o.y + BigInt(c[1]), o.z + BigInt(c[2]), s.plane))
+  }
+
+  it('FIRE held: nothing leaves in the spin-up; then blocks round the aim take their rounds and come loose whole, drops, never mined', async () => {
+    const c = await gunAt(400)
+    const need = needFor(c)
+    const id = terrainSession!.world.blockCs(c[0], c[1], c[2])
+    const drops = useQuarry.getState().drops.length
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'performance'] })
+    holdFire()
+    vi.advanceTimersByTime(GUN_SPINUP_MS - 100)
+    expect(T().inventory.rounds).toBe(400)
+    // Up to speed, the first round leaves. A common block takes one fifth the rounds since round 9 (1 or 2): one that
+    // takes more than a round is still there after the first.
+    expect(need).toBeGreaterThanOrEqual(1)
+    for (let i = 0; i < 60 && T().inventory.rounds === 400; i++) vi.advanceTimersByTime(10)
+    expect(T().inventory.rounds).toBeLessThan(400)
+    if (need > 1) expect(terrainSession!.world.blockCs(c[0], c[1], c[2])).toBe(id)
+    vi.advanceTimersByTime(1500)
+    releaseFire()
+    vi.advanceTimersByTime(3000)
+    vi.useRealTimers()
+    // The coil (owner's experiment, 2026-12-29; 0.5 gibsons across since round 9): the rounds strike the corners of a
+    // hexagon round the aim, so the blocks round it come loose (lib/ships/gatling.ts coilDir).
+    let loose = 0
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) if (terrainSession!.world.blockCs(c[0] + dx, c[1], c[2] + dz) === EMPTY) loose++
+    expect(loose).toBeGreaterThan(0)
+    expect(useQuarry.getState().drops.length).toBeGreaterThan(drops)
+    expect(counter('mined')).toBe(0)
+    expect(relay.published.length).toBe(0)
+    expect(useShip.getState().seated).toBe(BRAWLER)
+  })
+
+  it('someone else\'s block resists: rounds leave, it never comes loose', async () => {
+    const c = await gunAt(400)
+    const id = terrainSession!.world.blockCs(c[0], c[1], c[2])
+    homes.others = () => true
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'performance'] })
+    holdFire()
+    vi.advanceTimersByTime(GUN_SPINUP_MS + 4000)
+    releaseFire()
+    vi.advanceTimersByTime(3000)
+    vi.useRealTimers()
+    expect(T().inventory.rounds).toBeLessThan(400)
+    expect(terrainSession!.world.blockCs(c[0], c[1], c[2])).toBe(id)
+  })
+
+  it('with no rounds left nothing leaves and nothing comes loose', async () => {
+    const c = await gunAt(0)
+    const id = terrainSession!.world.blockCs(c[0], c[1], c[2])
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'performance'] })
+    holdFire()
+    vi.advanceTimersByTime(GUN_SPINUP_MS + 3000)
+    releaseFire()
+    vi.advanceTimersByTime(3000)
+    vi.useRealTimers()
+    expect(T().inventory.rounds ?? 0).toBe(0)
+    expect(terrainSession!.world.blockCs(c[0], c[1], c[2])).toBe(id)
   })
 })

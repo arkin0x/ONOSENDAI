@@ -45,7 +45,7 @@ import { createElement } from 'react'
 import { mount, textOf, type Host } from '../../test/elementRoot'
 import { AuroraChip, whole } from '../AuroraChip'
 import { setStatusPanel } from '../statusPanels'
-import { CodexWells } from '../../terrain/BagCodexWells'
+import { CodexWells, SPEED_TICK_MS } from '../../terrain/BagCodexWells'
 import { useWellPull } from '../../store/wellPull'
 import { useTutorial } from '../../store/useTutorial'
 import { useProfiles } from '../../store/useProfiles'
@@ -59,7 +59,7 @@ import { setWildClockForTest } from '../../store/wildClock'
 import { setWildWellsSwitchForTest } from '../../lib/wildWells/switch'
 import { TIERS, T0_MS, wellOf, wildKey, type WildWell } from '../../lib/wildWells/wildWells'
 import { wildCode } from '../../lib/wildWells/wellCode'
-import { WILD_WATCH_PREFIX, orbitWords, wildCentreAt, wildHomeAt } from '../../lib/wildWells/watch'
+import { WILD_WATCH_PREFIX, orbitWords, speedRangeWords, speedWords, wildCentreAt, wildHomeAt, wildSpeedAt } from '../../lib/wildWells/watch'
 import { cameraPose } from '../../lib/cameraPose'
 import { Vector3 } from 'three'
 
@@ -184,8 +184,8 @@ describe('DETAILS beside a wild well: the codex row\'s details, watched or not',
     expect(classed(m, 'codexwatch__hit')).toHaveLength(1)
     expect(classed(m, 'codex-art--well')).toHaveLength(1)
     const words = textOf(open[0])
-    for (const w of ['Wild well', 'Small', 'Pull', `${well.strength}X`, 'Since', 'Drifted', 'Distance', 'Home']) expect(words).toContain(w)
-    expect(classed(m, 'codexwatch__value').map(textOf).slice(3, 5)).toEqual(['Not watched', 'Not watched'])
+    for (const w of ['Wild well', 'Small', 'Pull', `${well.strength}X`, 'Speed', 'Since', 'Drifted', 'Distance', 'Home']) expect(words).toContain(w)
+    expect(classed(m, 'codexwatch__value').map(textOf).slice(4, 6)).toEqual(['Not watched', 'Not watched'])
     expect(buttonsIn(open[0]).map(textOf)).toEqual(['VIEW WELL', 'VIEW HOME', 'ORBIT'])
     expect(classed(m, 'codex-frame__pin')).toHaveLength(0)
     expect(m.buttons('DETAILS')[0].props['aria-expanded']).toBe(true)
@@ -204,8 +204,8 @@ describe('DETAILS beside a wild well: the codex row\'s details, watched or not',
     expect(classed(m, 'welllist__details')).toHaveLength(1)
     useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000 } } } }); await settle()
     const values = classed(m, 'codexwatch__value').map(textOf)
-    expect(values[3]).toBe('Block 930,000')
-    expect(values[4]).toMatch(/gibson/)
+    expect(values[4]).toBe('Block 930,000')
+    expect(values[5]).toMatch(/gibson/)
     expect(classed(m, 'codex-frame__pin')).toHaveLength(1)
     // One UNWATCH, the row's own: the details add only VIEW WELL, VIEW HOME and ORBIT.
     expect(m.buttons('UNWATCH')).toHaveLength(1)
@@ -218,7 +218,7 @@ describe('DETAILS beside a wild well: the codex row\'s details, watched or not',
     } finally { view.mockRestore() }
     await m.press('UNWATCH'); await settle()
     expect(classed(m, 'welllist__details')).toHaveLength(1)
-    expect(classed(m, 'codexwatch__value').map(textOf).slice(3, 5)).toEqual(['Not watched', 'Not watched'])
+    expect(classed(m, 'codexwatch__value').map(textOf).slice(4, 6)).toEqual(['Not watched', 'Not watched'])
     expect(published.n).toBe(0)
     await m.unmount()
   })
@@ -523,7 +523,7 @@ describe('DETAILS: kept up to date while open, and only yours', () => {
     const s2 = vi.spyOn(globalThis, 'clearInterval').mockImplementation(((id?: Parameters<typeof clearInterval>[0]) => { cleared.push(id); clear(id) }) as typeof clearInterval)
     try {
       await m.press('DETAILS'); await settle()
-      const drifted = (): string => classed(m, 'codexwatch__value').map(textOf)[4]
+      const drifted = (): string => classed(m, 'codexwatch__value').map(textOf)[5]
       const before = drifted()
       // A quarter of a lap on: the well is well along its way.
       const later = NOW + well.P * 250
@@ -540,6 +540,30 @@ describe('DETAILS: kept up to date while open, and only yours', () => {
     await m.unmount()
   })
 
+  it('SPEED in the chip is how fast it goes now, read again a few times a second; the CODEX keeps its range', async () => {
+    beside()
+    useWildWatch.setState({ owner: me(), record: { v: 1, watched: { [well.id]: { at: NOW - 60_000, block: 930_000 } } } })
+    localStorage.setItem(WILD_WATCH_PREFIX + me(), JSON.stringify(useWildWatch.getState().record))
+    const m = await mount(createElement(AuroraChip))
+    setStatusPanel('auroras', true); await settle()
+    await m.press('DETAILS'); await settle()
+    const codex = await mount(createElement(CodexWells))
+    const live = (): string => textOf(m.all().filter((h) => h.props['data-speed'] === 'live')[0])
+    expect(live()).toBe(speedWords(wildSpeedAt(well, NOW)))
+    // An eighth of a lap on, it goes another speed, and the chip says so within a tick; the CODEX's range stands.
+    let later = NOW
+    for (let k = 1; k < 16 && speedWords(wildSpeedAt(well, later)) === live(); k++) later = NOW + (k / 16) * well.P * 1000
+    expect(speedWords(wildSpeedAt(well, later))).not.toBe(live())
+    setWildClockForTest(() => later)
+    await new Promise((r) => setTimeout(r, SPEED_TICK_MS + 50)); await settle()
+    expect(live()).toBe(speedWords(wildSpeedAt(well, later)))
+    expect(live()).toMatch(/^\d+\.\d g\/s$/)
+    expect(codex.all().filter((h) => h.props['data-speed'] === 'live')).toHaveLength(0)
+    expect(classed(codex, 'codexwatch__value').map(textOf)[3]).toBe(speedRangeWords(well))
+    await codex.unmount()
+    await m.unmount()
+  })
+
   it('another identity\'s watch is not shown in DETAILS: nothing to count from', async () => {
     beside()
     const other = 'e'.repeat(64)
@@ -548,7 +572,7 @@ describe('DETAILS: kept up to date while open, and only yours', () => {
     setStatusPanel('auroras', true); await settle()
     await m.press('DETAILS'); await settle()
     useWildWatch.setState({ owner: other, record: theirs }); await settle()
-    expect(classed(m, 'codexwatch__value').map(textOf).slice(3, 5)).toEqual(['Not watched', 'Not watched'])
+    expect(classed(m, 'codexwatch__value').map(textOf).slice(4, 6)).toEqual(['Not watched', 'Not watched'])
     expect(classed(m, 'codex-frame__pin')).toHaveLength(0)
     await m.unmount()
   })
@@ -632,8 +656,11 @@ describe('a wild well\'s facts: EFFECT, its orbit, distances in gibsons and metr
     await chip.press('DETAILS'); await settle()
     const codex = await mount(createElement(CodexWells))
     const a = facts(chip), b = facts(codex)
-    expect(Object.keys(a)).toEqual(['Pull', 'Effect', 'Orbit', 'Since', 'Drifted', 'Distance', 'Home'])
-    expect(a).toEqual(b)
+    expect(Object.keys(a)).toEqual(['Pull', 'Effect', 'Orbit', 'Speed', 'Since', 'Drifted', 'Distance', 'Home'])
+    // SPEED: the chip how fast it goes now, the CODEX its slowest to fastest (owner, 2026-12-29); the rest alike.
+    expect(a.Speed).toBe(speedWords(wildSpeedAt(well, NOW)))
+    expect(b.Speed).toBe(speedRangeWords(well))
+    expect({ ...a, Speed: '' }).toEqual({ ...b, Speed: '' })
     // Its code after its name, in the chip's details and in the CODEX alike.
     for (const m of [chip, codex]) expect(classed(m, 'codexwatch__name').map(textOf)).toEqual([`Wild well${wildCode(well.id)}`])
     expect(a.Effect).toBe(`${well.reach.toLocaleString('en-US')} gibsons`)
@@ -646,7 +673,7 @@ describe('a wild well\'s facts: EFFECT, its orbit, distances in gibsons and metr
     for (const m of [chip, codex]) {
       const values = classed(m, 'codexwatch__value')
       const arrows = values.map((v) => classedIn(v, 'saved-arrow').length)
-      expect(arrows).toEqual([0, 0, 0, 0, 0, 1, 1])
+      expect(arrows).toEqual([0, 0, 0, 0, 0, 0, 1, 1])
     }
     // The picture with its name and size beside it; every fact in one table under them (one label column, one value
     // column: never two tables); the buttons in one row under everything.
@@ -656,7 +683,7 @@ describe('a wild well\'s facts: EFFECT, its orbit, distances in gibsons and metr
     expect(parts.map((c, i) => c.includes(['codex-frame', 'codexwatch__words', 'codexwatch__facts--all', 'codexwatch__acts'][i]))).toEqual([true, true, true, true])
     expect(classedIn(hit, 'codexwatch__facts').length).toBe(1)
     expect(classedIn(classedIn(hit, 'codexwatch__words')[0], 'codexwatch__fact').length).toBe(0)
-    expect(classedIn(classedIn(hit, 'codexwatch__facts--all')[0], 'codexwatch__fact').map((f) => textOf(f.children[0] as Host))).toEqual(['Pull', 'Effect', 'Orbit', 'Since', 'Drifted', 'Distance', 'Home'])
+    expect(classedIn(classedIn(hit, 'codexwatch__facts--all')[0], 'codexwatch__fact').map((f) => textOf(f.children[0] as Host))).toEqual(['Pull', 'Effect', 'Orbit', 'Speed', 'Since', 'Drifted', 'Distance', 'Home'])
     await chip.unmount()
     await codex.unmount()
   })
@@ -674,7 +701,7 @@ describe('a wild well\'s facts: EFFECT, its orbit, distances in gibsons and metr
     const chip = await mount(createElement(AuroraChip))
     setStatusPanel('auroras', true); await settle()
     await chip.press('DETAILS'); await settle()
-    const arrow = classedIn(classed(chip, 'codexwatch__value')[5], 'saved-arrow')[0]
+    const arrow = classedIn(classed(chip, 'codexwatch__value')[6], 'saved-arrow')[0]
     expect((arrow.props.style as Record<string, string>)['--deg']).toBe('90deg')
     await chip.unmount()
   })
@@ -691,8 +718,8 @@ describe('a wild well\'s facts: EFFECT, its orbit, distances in gibsons and metr
     localStorage.setItem(WILD_WATCH_PREFIX + me(), JSON.stringify(useWildWatch.getState().record))
     const codex = await mount(createElement(CodexWells)); await settle()
     const deg = (i: number): string => (classedIn(classed(codex, 'codexwatch__value')[i], 'saved-arrow')[0].props.style as Record<string, string>)['--deg']
-    expect(deg(6)).toBe('90deg')
-    expect(deg(5)).not.toBe('90deg')
+    expect(deg(7)).toBe('90deg')
+    expect(deg(6)).not.toBe('90deg')
     await codex.unmount()
   })
 
@@ -716,7 +743,7 @@ describe('a wild well\'s facts: EFFECT, its orbit, distances in gibsons and metr
     setStatusPanel('auroras', true); await settle()
     await chip.press('DETAILS'); await settle()
     const codex = await mount(createElement(CodexWells)); await settle()
-    const deg = (m: { all: () => Host[] }): string => (classedIn(classed(m, 'codexwatch__value')[5], 'saved-arrow')[0].props.style as Record<string, string>)['--deg']
+    const deg = (m: { all: () => Host[] }): string => (classedIn(classed(m, 'codexwatch__value')[6], 'saved-arrow')[0].props.style as Record<string, string>)['--deg']
     try {
       await frame()
       expect([deg(chip), deg(codex)]).toEqual(['90deg', '90deg'])
@@ -773,10 +800,10 @@ describe('the CODEX\'s WELLS section', () => {
     const row = classed(m, 'codexwatch__row--well')[0]
     expect(row).toBeDefined()
     const words = textOf(row)
-    for (const w of ['Wild well', 'Small', 'Pull', `${well.strength}X`, 'Since', 'Block 930,000', 'Drifted', 'Distance', 'Home']) expect(words).toContain(w)
+    for (const w of ['Wild well', 'Small', 'Pull', `${well.strength}X`, 'Speed', 'Since', 'Block 930,000', 'Drifted', 'Distance', 'Home']) expect(words).toContain(w)
     // Every fact short: no long count of gibsons that the row would cut off (far ones as a power of 2).
     const values = classed(m, 'codexwatch__value').map(textOf)
-    expect(values.length).toBe(7)
+    expect(values.length).toBe(8)
     for (const v of values) expect(v.length).toBeLessThanOrEqual(40)
     expect(values.join(' ')).not.toMatch(/\d{1,3}(,\d{3}){3,}/)
     expect(m.buttons(/VIEW WELL|VIEW HOME|ORBIT|UNWATCH/).map(textOf)).toEqual(['VIEW WELL', 'VIEW HOME', 'ORBIT', 'UNWATCH'])

@@ -173,7 +173,7 @@ import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { STEP_DOWN_MAX, bodyRise, standing, stepUpMax, walkStep, type WalkStep } from './walkStep'
 import { walkerBody } from './walkBody'
 import { planWalkMove, walkHeading, type Stepper, type WalkHeading } from '../lib/walkSlide'
-import { WALKER_HALF_WIDTH, anyBounce, bodyItems, bodySweep, sightLine, carEncloses, carMatrix, carMatrixAt, carMotion, carMove, carNear, carOf, carPrevMatrix, floorPad, movesWalkers, movingEncloses, movingNear, pushesAt, setWallTime, stepLimit, takeWallWait, wallBoxes, wallItemsAt, wallMotionGen, wallsBuilt, wallsMove, warmWalls, type Push, type WallItem, type WallSkip } from './walkWalls'
+import { WALKER_HALF_WIDTH, anyBounce, bodyItems, bodySweep, sightLine, carEncloses, carMatrix, carMatrixAt, carMotion, carMove, carNear, carOf, carPrevMatrix, floorPad, movesWalkers, movingEncloses, movingNear, onExtraWallsChanged, pushesAt, setWallTime, stepLimit, takeWallWait, wallBoxes, wallItemsAt, wallMotionGen, wallsBuilt, wallsMove, warmWalls, type Push, type WallItem, type WallSkip } from './walkWalls'
 import { worldNow } from '../lib/worldClock'
 import { longestCycle, wallClock } from '../lib/walkMotion'
 import { DOUBLE_JUMP_SPEED, JUMP_HEIGHT, JUMP_SPEED, WALK_GRAVITY, arcApex, arcHeight, arcPeak, arcSpeed, fallLimit, fallReach, jumpRise, launchSpeed, loadGravity, loadHardGravity, nothingCatches, canStillLand, reachedHeight, saveGravity, saveHardGravity, type FallLimit, type RescueBox } from './walkGravity'
@@ -709,6 +709,70 @@ export const useWalk = create<WalkState>((set, get) => ({
     return airJump(fall, nowMs())
   },
 }))
+
+/** A hop WALK itself would make from `a` to `b`: within h12, within this machine's segment budget, and one the commit's planner crosses (no cloud, nothing infeasible). */
+function walkHopOk(a: Position, b: Position, plane: number): boolean {
+  return withinWalkHop(a, b) && segmentAffordable(a, b, plane) && useCyberspace.getState().walkCrosses(a, b)
+}
+
+/**
+ * How placeWalker would set the walker down at `to`: 'back' to where the open segment began (nothing owed), 'grow' the
+ * open segment to it, 'open' a new segment from where the walk is, or 'no': the hop it would publish is one a WALK step
+ * would not make (walkHopOk: past h12, past this machine's budget, or across a line the planner refuses), so nothing
+ * moves. Asked before a WORK PAD moves you (store/workPadStore.ts), which refuses with its own line.
+ */
+function walkerPlace(to: Position): 'back' | 'grow' | 'open' | 'no' {
+  const cs = useCyberspace.getState()
+  const from = walkFrom()
+  const { open } = useWalk.getState()
+  if (open && samePosition(open.from, to)) return 'back'
+  if (open && segmentGrows(open, to, cs.plane, wallItemsAt(cs.plane, to)) && cs.walkCrosses(open.from, to)) return 'grow'
+  return walkHopOk(from, to, cs.plane) ? 'open' : 'no'
+}
+
+/** Whether placeWalker can set the walker down at `to` now (walking at your own head, and a hop WALK would make). */
+export function walkerPlaceable(to: Position): boolean {
+  const cs = useCyberspace.getState()
+  if (!cs.walking || !cs.atHead()) return false
+  return samePosition(walkFrom(), to) || walkerPlace(to) !== 'no'
+}
+
+/**
+ * The walker set down at `to` at once, on this screen (a ship's WORK PAD: store/workPadStore.ts; owner, 2026-12-29:
+ * "deploying the workpad ... puts your avatar on the workpad"): the view glides there as onto any new anchor
+ * (store/walkFluid.ts glideOnto), and the chain catches up through the walk's own open segment, as any step does
+ * (movement anchoring). The segment is not closed for stillness: it goes out with the next step you take (the owner,
+ * 2026-12-29: "publish that hop once the avatar starts moving"), or the next closing of the walk's (a switch out of
+ * WALK, the page hidden). Set down where the open segment began, nothing is owed: it goes. No new kind of event: a
+ * hop like any walk's. False when not walking at your own head, or when that hop is one a WALK step would not make
+ * (walkerPlace): then the walker stays where it is.
+ */
+export function placeWalker(to: Position): boolean {
+  const cs = useCyberspace.getState()
+  if (!cs.walking || !cs.atHead()) return false
+  const from = walkFrom()
+  if (samePosition(from, to)) return true
+  const fit = walkerPlace(to)
+  if (fit === 'no') return false
+  forgetWaitingMove()
+  clearSettle()
+  dropFall()
+  dropRide()
+  const items = wallItemsAt(cs.plane, to)
+  const { open } = useWalk.getState()
+  if (fit === 'back') useWalk.setState({ open: null })
+  else if (fit === 'grow') useWalk.setState({ open: { ...open!, end: { ...to } } })
+  else {
+    if (open) closeOpen()
+    const d = { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z }
+    const abs = (v: bigint): bigint => (v < 0n ? -v : v)
+    const axis: AxisName = abs(d.x) >= abs(d.y) && abs(d.x) >= abs(d.z) ? 'x' : abs(d.y) >= abs(d.z) ? 'y' : 'z'
+    openSegment(from, to, { axis, dir: d[axis] < 0n ? -1 : 1 }, null, items, null)
+    pump()
+  }
+  useCyberspace.setState({ cursor: { ...to } })
+  return true
+}
 
 /**
  * What a fluid WALK crossing did (fluidCross): moved one step, from where
@@ -1349,6 +1413,10 @@ function fallIfAirborne(v0 = 0): void {
   if (nothingCatches(limit) && !walk.hardGravity && !rescuable(from, items, g, 0, 0, true, -limit.drop) && (waitsForWells() || gravityOffOverVoid())) return
   beginFall(from, Math.min(0, v0), 0n, -limit.drop, limit.lands, items, cs.plane, g)
 }
+
+// EXTRA SOLIDS changed (store/walkWalls.ts setExtraWalls: a WORK PAD stowed, a block of it taken): standing on what
+// went away, the fall begins from where you stand, as off any edge. Riding, the ride's own contact decides.
+onExtraWallsChanged(() => { if (!ride) fallIfAirborne() })
 
 /** Up under gravity: a jump of JUMP_HEIGHT from the floor you stand on, against gravity, under any ceiling. Off a floor, nothing. */
 function jump(from: Position): void {

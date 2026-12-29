@@ -137,7 +137,10 @@ import { WorldShards } from './WorldShards'
 import { TerrainLayer } from './TerrainLayer'
 import { ShipCockpitLayer } from './ShipCockpitLayer'
 import { shipThumb, useShip } from '../store/useShip'
-import { shipReach, shipViewShare } from '../lib/ships/outside'
+import { rearShare, shipReach, shipViewShare } from '../lib/ships/outside'
+import { atFullReverse, rearMaySwing, rearSwing } from '../lib/ships/rearView'
+import { shipFlight } from '../lib/ships/flight'
+import { shipDrive } from '../lib/ships/drive'
 import { FarTerrain } from './FarTerrain'
 import { BlockStars } from './BlockStars'
 import { HxWall } from './HxWall'
@@ -1871,6 +1874,10 @@ export function Rig(): JSX.Element {
       }
       const body = Math.max(ship ? shipReach(ship.id) : 0, avatarReach(tryEyeFor(s.focusPubkey()) ?? useAvatars.getState().shards[s.focusPubkey()] ?? null) / 2 ** s.scaleExp)
       room.frame(s.axes(), s.plane, s.cursor, [gx, gy, gz])
+      // The rear view (lib/ships/rearView.ts): seated, behind the ship, at full reverse for a moment, the camera swings
+      // round in front of it; the same for every ship. Never in first person: only here, with VIEW behind you. Never with
+      // the ship held by its WORK PAD (shipDrive.frozen), nor stood on the pad (not seated).
+      const swing = rearSwing.frame(handDt, !!ship && atFullReverse(ship, shipFlight, shipDrive.cap), rearMaySwing(!!ship, on, shipDrive.seated && shipDrive.frozen))
       followCam.apply(state.camera, {
         on,
         dt: handDt,
@@ -1879,7 +1886,8 @@ export function Rig(): JSX.Element {
         body,
         // Seated, on a screen taller than wide, the camera comes in until the ship fills about half the width, and eases
         // back on the afterburner (lib/ships/outside.ts shipViewShare). 1 on foot and on a wide screen.
-        zoom: followZoom.value * (ship ? shipViewShare(ship.id, state.size.width / Math.max(1, state.size.height), Math.tan((rigCamera.fov * Math.PI) / 360)) : 1),
+        zoom: followZoom.value * (ship ? shipViewShare(ship.id, state.size.width / Math.max(1, state.size.height), Math.tan((rigCamera.fov * Math.PI) / 360)) * rearShare(ship.id, swing) : 1),
+        swing,
         // Only a ship may slide into first person where it is tight (owner, 2026-12-21).
         slidesIn: ship !== null,
         free: room.free,

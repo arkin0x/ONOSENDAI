@@ -351,6 +351,32 @@ export function shineAt(light: Uint8Array, x: number, y: number, z: number): [nu
 }
 
 /**
+ * The light in the open cell (x, y, z) as shineAt gives it, into `out` (nothing made): for what floats in a cell and
+ * must be lit as the blocks round it are (scene/quarryDrops.ts). A solid cell (no open share) takes its brightest open
+ * neighbour's. Returns `out`.
+ */
+export function shineInto<T extends { set: (r: number, g: number, b: number) => unknown }>(light: Uint8Array, x: number, y: number, z: number, out: T): T {
+  let o = 4 * texelIndex(x, y, z)
+  if (!light[o + 3]) {
+    let best = -1
+    for (let k = 0; k < 6; k++) {
+      const ax = k >> 1, sg = k & 1 ? 1 : -1
+      const nx = x + (ax === 0 ? sg : 0), ny = y + (ax === 1 ? sg : 0), nz = z + (ax === 2 ? sg : 0)
+      if (nx < -1 || ny < -1 || nz < -1 || nx > 32 || ny > 32 || nz > 32) continue
+      const n = 4 * texelIndex(nx, ny, nz)
+      if (!light[n + 3]) continue
+      const v = Math.max(light[n]!, light[n + 1]!, light[n + 2]!) / light[n + 3]!
+      if (v > best) { best = v; o = n }
+    }
+    if (best < 0) { out.set(0, 0, 0); return out }
+  }
+  const a = Math.max(light[o + 3]!, 1)
+  const one = (v: number): number => { const r = Math.min(v / a, 1); return r * r * BRIGHT_MAX }
+  out.set(one(light[o]!), one(light[o + 1]!), one(light[o + 2]!))
+  return out
+}
+
+/**
  * The brightness the block shader reads at a corner of a face, as [red,
  * green, blue] (1 is full open light): the open cells among the four round
  * the corner in the layer in front of the face, averaged over the open ones

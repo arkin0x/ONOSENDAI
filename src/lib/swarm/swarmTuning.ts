@@ -62,24 +62,23 @@ export const useSwarmTuning = create<SwarmTuningState>((set) => ({
 }))
 
 /** The profile in use's numbers: as tuned on a preview with its grant on, its own otherwise. */
-export function profileValuesNow(): Readonly<SwarmProfile> {
-  const id = profileNow()
+export function profileValuesNow(id: SwarmProfileId = profileNow()): Readonly<SwarmProfile> {
   return swarmGranted() ? useSwarmTuning.getState().profiles[id] : SWARM_PROFILES[id]
 }
 
 /** The trajectory's numbers in use (the profile in use's). */
-export function tuningNow(): FlightTuning {
-  return profileValuesNow().tuning
+export function tuningNow(id: SwarmProfileId = profileNow()): FlightTuning {
+  return profileValuesNow(id).tuning
 }
 
 /** The scatter radius in use, cells. */
-export function scatterNow(): number {
-  return profileValuesNow().scatter
+export function scatterNow(id: SwarmProfileId = profileNow()): number {
+  return profileValuesNow(id).scatter
 }
 
 /** The beat in use: a missile every this many ms while LAUNCH is held. */
-export function fireEveryNow(): number {
-  return profileValuesNow().fireEveryMs
+export function fireEveryNow(id: SwarmProfileId = profileNow()): number {
+  return profileValuesNow(id).fireEveryMs
 }
 
 /** The salvage chance per missile in use: `fitted`, the pod's own (lib/salvage/salvage.ts), or a preview's slider once it was moved. */

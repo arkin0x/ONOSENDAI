@@ -22,9 +22,9 @@
 
 import { ITEM_ORANGE, isItemPrize } from '../lib/blueprint/itemMark'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Bomb, Boxes, Hammer, Music, PackageCheck, Rocket, Sparkles } from 'lucide-react'
+import { Bomb, Boxes, Crosshair, Hammer, Music, PackageCheck, Rocket, Sparkles } from 'lucide-react'
 import { isShipPrize } from '../lib/ships/shipDef'
-import { isAuroraPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPlusPrize, isQuarryPrize, isSalvagePrize, isVoidsirenPrize, toolWhat } from '../lib/blueprint/gameCard'
+import { isAmmoCanPrize, isAuroraPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPlusPrize, isQuarryPrize, isSalvagePrize, isVoidsirenPrize, toolWhat } from '../lib/blueprint/gameCard'
 import { salvageArt } from './salvageArt'
 import voidsirenIcon from '../assets/voidsiren.png'
 import { Chamfer } from '../hud/ui/Chamfer'
@@ -189,7 +189,7 @@ export function PrizeCardView({ prize, name, glow, by, what, take, onClose, keyO
       <div className="modal prize-modal" role="dialog" aria-modal="true" aria-label={name} onPointerDown={onClose}>
         <div className="modal__card prize-card" onPointerDown={(e) => e.stopPropagation()} style={{ ['--prize-glow' as string]: glow }}>
           <div className="prize-card__head">
-            {isBlockPrize(prize) ? <Swatch id={prize.block} size={18} /> : isQuarryPrize(prize) ? <Bomb size={16} strokeWidth={2} aria-hidden /> : isAuroraPrize(prize) ? <Sparkles size={16} strokeWidth={2} aria-hidden /> : isVoidsirenPrize(prize) ? <Music size={16} strokeWidth={2} aria-hidden /> : isPodPrize(prize) || isMissilePrize(prize) || isShipPrize(prize) ? <Rocket size={16} strokeWidth={2} aria-hidden /> : prize.type === 'tool' ? <Hammer size={16} strokeWidth={2} aria-hidden /> : <Boxes size={16} strokeWidth={2} aria-hidden />}
+            {isBlockPrize(prize) ? <Swatch id={prize.block} size={18} /> : isQuarryPrize(prize) ? <Bomb size={16} strokeWidth={2} aria-hidden /> : isAuroraPrize(prize) ? <Sparkles size={16} strokeWidth={2} aria-hidden /> : isVoidsirenPrize(prize) ? <Music size={16} strokeWidth={2} aria-hidden /> : isAmmoCanPrize(prize) ? <Crosshair size={16} strokeWidth={2} aria-hidden /> : isPodPrize(prize) || isMissilePrize(prize) || isShipPrize(prize) ? <Rocket size={16} strokeWidth={2} aria-hidden /> : prize.type === 'tool' ? <Hammer size={16} strokeWidth={2} aria-hidden /> : <Boxes size={16} strokeWidth={2} aria-hidden />}
             <h2>{name}</h2>
             {isItemPrize(prize) && <span className="item-chip" style={{ ['--item' as string]: ITEM_ORANGE }}>ITEM</span>}
             <ModalClose onClose={onClose} />

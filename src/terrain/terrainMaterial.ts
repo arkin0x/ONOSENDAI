@@ -116,6 +116,7 @@ import { BASE_RING, edgeFarOf, edgeNearOf, fieldEdge } from './fieldRing'
 import { withEveryFace } from '../scene/chunkFaces'
 import { fieldCraft, type CraftPair } from './craftMaterial'
 import { STEPS, writeMossSteps } from '../lib/materials/mossSteps'
+import { SHIP_GLOW_MOST, SHIP_GLOWS, shipGlowUniforms } from '../lib/ships/shipGlow'
 
 /** Where the fog starts and is whole, in blocks from the eye, for Cyberspace TV's blocks; your own field takes the scene's fog (setReach). */
 export const FOG_NEAR = 24
@@ -504,6 +505,10 @@ uniform float fogFar;
 uniform float unit;
 /** The shards' headlamp reach (scene/headlamp.ts), render units: the distance fall is theirs. 0 keeps the lamp blocks had (Cyberspace TV); below 0, off. */
 uniform float lampReach;
+/** The lights of the ship you fly (or one left on its pad) glowing onto the blocks (lib/ships/shipGlow.ts): place and reach (render units), colour, how many. */
+uniform vec4 shipGlowPos[${SHIP_GLOWS}];
+uniform vec4 shipGlowCol[${SHIP_GLOWS}];
+uniform int shipGlowN;
 /** The band of drops, as in the vertex shader; TV's is too far to reach. */
 uniform float edgeNear;
 uniform float edgeFar;
@@ -599,6 +604,22 @@ void main() {
     shine *= mix(${AO_DARK.toFixed(3)}, 1.0, l.a);
   }
   vec3 col = tex.rgb * vShade * lamp * shine * (1.0 - em) + tex.rgb * em * 1.15;
+  // A ship's lights on the blocks round it (lib/ships/shipGlow.ts): each fades to nothing at its reach, brighter on a
+  // face turned toward it, a little on one turned away (no shadows). Past the lamp and the block light, so they light the dark.
+  if (shipGlowN > 0) {
+    vec3 sgN = normalize(vGoldNormal);
+    vec3 sg = vec3(0.0);
+    for (int i = 0; i < ${SHIP_GLOWS}; i++) {
+      if (i >= shipGlowN) break;
+      vec3 d = shipGlowPos[i].xyz - vGoldPos;
+      float r = max(shipGlowPos[i].w, 1e-4);
+      float q = clamp(1.0 - dot(d, d) / (r * r), 0.0, 1.0);
+      float facing = clamp(dot(sgN, d) * inversesqrt(max(dot(d, d), 1e-8)) * 0.8 + 0.2, 0.0, 1.0);
+      sg += shipGlowCol[i].rgb * (q * q * facing);
+    }
+    sg *= ${SHIP_GLOW_MOST.toFixed(3)} / max(${SHIP_GLOW_MOST.toFixed(3)}, max(sg.r, max(sg.g, sg.b)));
+    col += tex.rgb * (1.0 - em) * sg;
+  }
   // The Genesis shard's gold strips: the hyperspace blocks' polished gold, reflecting this world's sky (GOLD_TILE); its
   // white facets stay as drawn, glowing. The light round a strip dims it, never to black; a strip never blooms (lit).
   // t is the atlas's tile: three a kind (lib/terrain/tiles.ts buildAtlas: index * 3 + face).
@@ -785,6 +806,8 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
   }
   material.uniforms.seeThrough = { value: 0 }
   material.uniforms.light = { value: full }
+  // Your own field's blocks share the ship's glow (lib/ships/shipGlow.ts); Cyberspace TV's have their own, always off.
+  Object.assign(material.uniforms, opts.cutaway ? { shipGlowPos: { value: shipGlowUniforms.shipGlowPos.value.map((v) => v.clone()) }, shipGlowCol: { value: shipGlowUniforms.shipGlowCol.value.map((v) => v.clone()) }, shipGlowN: { value: 0 } } : shipGlowUniforms)
   const none = noLight()
   let heldTex: Data3DTexture | null = null
   material.uniforms.held = { value: none }

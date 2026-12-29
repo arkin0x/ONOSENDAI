@@ -45,6 +45,7 @@
  * (hud/deploy/DeployCards.tsx), and Shift+Space is HOP HERE at once (Shift+Enter on the teaching list).
  */
 
+import { escapeSeatMenu } from '../store/useSeatWeapon'
 import { rideUnderWay } from '../store/rideRun'
 import { rideScreenOn } from '../store/rideScreen'
 import { recentreView } from '../hud/RecentreButton'
@@ -71,7 +72,7 @@ import { otherPadPress, pressDown, pressDownUnderGravity } from '../store/downGr
 import { mossLetGo } from '../store/mossCaught'
 import { holdEnd, holdReleaseAll, holdStart, setRunKey } from '../store/walkHold'
 import { addWalkInputCloser, setWalkMenuCovering, walkInputOpen, walkMenuCovering } from '../store/walkInput'
-import { allStop, gravityChoice, holdBurn, holdReverse, stepThrottle, useShip, shipParked } from '../store/useShip'
+import { allStop, gravityChoice, holdBurn, holdReverse, useShip, shipParked, shipKeysReleased, throttleDown, throttleHeld, throttleUp, throttleUpLet } from '../store/useShip'
 import { refuel, useFuelPlate } from '../store/shipFuel'
 import { canFly, stopFlyHere, useViewFly, type FlyDir } from '../lib/viewFly'
 import { useRegion } from '../store/useRegion'
@@ -223,10 +224,13 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
     const up = event.code === 'KeyW' || event.code === 'ArrowUp', down = event.code === 'KeyS' || event.code === 'ArrowDown'
     if (up || down) {
       event.preventDefault()
-      if (event.repeat || !walkInputOpen(true)) return true
-      if (up) stepThrottle(1)
+      if (!walkInputOpen(true)) return true
+      // W's repeats while held: on a kind with an analog band a hold whose first press was missed begins; else nothing.
+      if (event.repeat) { if (up) throttleHeld(); return true }
+      // W on a kind with an analog band (lib/ships/analogThrottle.ts): a nudge up the band, easing on while held.
+      if (up) throttleUp()
       else if (useShip.getState().step === 0) holdReverse(true)
-      else stepThrottle(-1)
+      else throttleDown()
       return true
     }
     if (event.code === 'KeyX') { event.preventDefault(); if (!event.repeat) allStop(); return true }
@@ -284,6 +288,7 @@ export function walkKeyUp(code: string, shiftKey = false): void {
   if (useShip.getState().seated) {
     if (isShift(code)) holdBurn(false)
     if (code === 'KeyS' || code === 'ArrowDown') holdReverse(false)
+    if (code === 'KeyW' || code === 'ArrowUp') throttleUpLet()
   }
   holdEnd(`key:${code}`)
   if (isShift(code) || !shiftKey) setRunKey(false)
@@ -295,6 +300,8 @@ export function walkKeyUp(code: string, shiftKey = false): void {
  */
 export function walkKeysReleased(): void {
   holdReleaseAll()
+  // A ship's keys too: W's hold, the afterburner and back thrust (round 9: a throttle left stuck after the keys came up unheard).
+  shipKeysReleased()
 }
 
 /**
@@ -305,6 +312,7 @@ export function walkKeysReleased(): void {
 export function walkMetaRelease(event: Pick<KeyboardEvent, 'code' | 'metaKey'> & { key?: string }): boolean {
   if (!(event.metaKey || event.code === 'MetaLeft' || event.code === 'MetaRight' || event.key === 'Meta')) return false
   holdReleaseAll()
+  shipKeysReleased()
   // VIEW's held flying keys too (review of #1118, 1): W held through Cmd would fly on forever.
   clearFlyKeys()
   return true
@@ -312,7 +320,7 @@ export function walkMetaRelease(event: Pick<KeyboardEvent, 'code' | 'metaKey'> &
 
 /** The page hidden: no keyup or pointerup will come for what was held. */
 function pageHidden(): void {
-  if (typeof document !== 'undefined' && document.hidden) { holdReleaseAll(); clearFlyKeys(); hopKey = null; liftHopHold('key') }
+  if (typeof document !== 'undefined' && document.hidden) { holdReleaseAll(); shipKeysReleased(); clearFlyKeys(); hopKey = null; liftHopHold('key') }
 }
 
 /**
@@ -534,6 +542,8 @@ export function useKeyboard(): void {
       // line's mention list) says so with preventDefault, and keeps it.
       // In a game nothing of cyberspace's is on screen, so Escape closes none of it out of sight.
       if (useGame.getState().session) return
+      // An open seat menu (HARDPOINT's) folds first, and Esc does nothing else (store/useSeatWeapon.ts escapeSeatMenu).
+      if (event.code === 'Escape' && !event.metaKey && !event.ctrlKey && !event.altKey && escapeSeatMenu()) { event.preventDefault(); return }
       if (escapeKey(event)) return
       // A key that needs its password (hud/KeyLock.tsx): no key moves or
       // commits behind the gate, to be signed all at once when it opens.

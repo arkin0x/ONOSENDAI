@@ -83,6 +83,18 @@ function unit(v: readonly [number, number, number]): [number, number, number] {
 const dot = (a: readonly number[], b: readonly number[]): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
 /**
+ * faceShare in a shader: `float shardFace(vec3 n)`, the light a lit shard face (the bench's meshLambertMaterial under
+ * ShardLights, the Compiler's Salvage rings among them) takes facing `n` in the view's frame. For a mesh drawn where
+ * those lights do not reach (a ship's cockpit, drawn in the eye's space: lib/ships/brawler/rings.ts), so it is lit
+ * exactly as the faces are.
+ */
+export const SHARD_FACE_GLSL = (() => {
+  const k = unit(KEY_POSITION), f = unit(FILL_POSITION)
+  const v = (a: readonly number[]): string => `vec3(${a.map((x) => x.toFixed(5)).join(', ')})`
+  return `float shardFace(vec3 n) { return ${AMBIENT_SHARE.toFixed(4)} + ${KEY_SHARE.toFixed(4)} * max(0.0, dot(n, ${v(k)})) + ${FILL_SHARE.toFixed(4)} * max(0.0, dot(n, ${v(f)})); }\n`
+})()
+
+/**
  * The share of its own color a face shows under this rig, for the side of it
  * whose normal (toward whoever sees that side) is `normal`: its front, or with
  * `back` its back, which is lit by its own normal as the bench's inside mesh

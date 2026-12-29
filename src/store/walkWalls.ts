@@ -3317,15 +3317,51 @@ export function setTerrainWalls(source: ((plane: number) => WallItem[]) | null):
   terrainSource = source
 }
 
-let joined: { base: WallItem[]; blocks: WallItem[]; out: WallItem[] } | null = null
+/**
+ * EXTRA SOLIDS: walls this device adds of its own, that are neither placed shards nor the field's blocks (a ship's
+ * WORK PAD and the blocks it holds: store/workPadStore.ts). Each is a named source per plane that returns the same
+ * list while nothing changed; WALK stands on them, lands on them, falls past their edges and is stopped by them exactly
+ * as by any wall, and nothing about them is published (DECK-0003 §1.12: what stops a walker is the walker's own
+ * client's courtesy, never part of what a chain proves). A source whose walls changed says so (extraWallsChanged), so
+ * a walker standing on what just went away falls from there.
+ */
+const extraSources = new Map<string, (plane: number) => readonly WallItem[]>()
+let extraListener: (() => void) | null = null
+
+/** Give (or with null, take away) the extra solids named `name`. */
+export function setExtraWalls(name: string, source: ((plane: number) => readonly WallItem[]) | null): void {
+  if (source) extraSources.set(name, source)
+  else if (extraSources.delete(name)) extraWallsChanged()
+}
+
+/** A source's walls changed (set down, taken away, a block added or taken): WALK asks again for the floor under you. */
+export function extraWallsChanged(): void {
+  extraListener?.()
+}
+
+/** What WALK does when extra solids change (store/useWalk.ts): one listener. */
+export function onExtraWallsChanged(fn: (() => void) | null): void {
+  extraListener = fn
+}
+
+const NO_ITEMS: readonly WallItem[] = []
+/** The lists last joined (the shards', the field's, then each extra source's, in order) and what they made. */
+let joined: { parts: Array<readonly WallItem[]>; out: WallItem[] } | null = null
+const partsNow: Array<readonly WallItem[]> = []
 
 export function wallItems(plane: number): WallItem[] {
   const base = shardWallItems(plane)
-  const blocks = terrainSource ? terrainSource(plane) : []
-  if (blocks.length === 0) return base
-  if (joined && joined.base === base && joined.blocks === blocks) return joined.out
-  joined = { base, blocks, out: [...base, ...blocks] }
-  return joined.out
+  // Asked many times a frame: the lists gathered into one scratch array, and a new joined list only when one changed.
+  partsNow.length = 0
+  partsNow.push(base, terrainSource ? terrainSource(plane) : NO_ITEMS)
+  let more = false
+  for (const source of extraSources.values()) { const l = source(plane); partsNow.push(l); if (l.length) more = true }
+  if (!more && partsNow[1].length === 0) return base
+  if (joined && joined.parts.length === partsNow.length && joined.parts.every((l, i) => l === partsNow[i])) return joined.out
+  const out: WallItem[] = []
+  for (const l of partsNow) for (const w of l) out.push(w)
+  joined = { parts: partsNow.slice(), out }
+  return out
 }
 
 function shardWallItems(plane: number): WallItem[] {

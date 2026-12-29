@@ -26,7 +26,7 @@
 
 import { create } from 'zustand'
 import type { Position, AxisDirection } from '../lib/space'
-import { nearPad, padBack, padBehind, padHooks, padLocal, padReader, padRoom, padSpot, padWall, padWallItems, shipRoom, levelAxis, type PadBox, type PadLayout } from '../lib/ships/workPad'
+import { inShipRoom, nearPad, padBack, padBehind, padHooks, padLocal, padReader, padRoom, padSpot, padWall, padWallItems, shipRoom, levelAxis, type PadBox, type PadLayout } from '../lib/ships/workPad'
 import { padSound } from '../lib/ships/sound/utilitySounds'
 import { shipDrive } from '../lib/ships/drive'
 import { shipKind, type ShipKind } from '../lib/ships/shipDef'
@@ -172,6 +172,13 @@ padHooks.area = (s, x, y, z) => {
   if (!p || !box || padWall.field !== s) return null
   const at = padLocal(box, x, y, z)
   return at ? { kind: p.kind, u: at[0], h: at[1], v: at[2] } : null
+}
+
+// The room of the ship left standing by its pad, where PLACE puts nothing (store/useTerrain.ts placeRule).
+padHooks.ship = (s, x, y, z) => {
+  const p = useWorkPad.getState().placed
+  if (!p || padWall.field !== s || !terrainSession || terrainSession !== s || useShip.getState().seated?.id === p.kind) return false
+  return inShipRoom(cellIn(terrainSession, p.at), p.down, x, y, z)
 }
 
 /** Your gibson in the field on screen, or null. */

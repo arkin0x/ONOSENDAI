@@ -56,10 +56,11 @@ import { padWall, padLocal, type PadBox } from '../../lib/ships/workPad'
 import { fallState, tickFall } from '../useWalk'
 import { wallsBuilt } from '../walkWalls'
 import { NO_ROOM_PAD, loadPlace } from '../workPadStore'
+import { airRefusal, placeRule } from '../useTerrain'
 import { walkFacing } from '../../lib/walkEye'
 import { takeWalkFace } from '../../lib/walkLook'
 import { BRAWLER as SHIP } from '../../lib/ships/shipDef'
-import { inPadArea, padBack } from '../../lib/ships/workPad'
+import { SHIP_IN_WAY, inPadArea, padBack } from '../../lib/ships/workPad'
 import { escapeState } from '../../lib/ships/ultrasurvey'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { withShip } from '../../lib/terrain/terrainDb'
@@ -334,5 +335,51 @@ describe('where it is set down: out the back of the ship, the hull outside its g
     expect(b.lo).not.toEqual(a.lo)
     expect([padWall.block!(...padCell(b, 2, 3, 4)), padWall.block!(...padCell(b, 10, 5, 1))]).toEqual(readA)
     expect(readA.every((id) => id > 0)).toBe(true)
+  })
+})
+
+describe('the placement cursor on the pad says what PLACE does (owner, 2026-12-29: "the placement cursor is red but i get no error")', () => {
+  it('its ghost is red exactly where PLACE refuses: valid on the pad, over a chunk nobody surveyed too; red in the ship, past the cap', async () => {
+    await seated()
+    walkFacing.valid = true
+    walkFacing.forward = { x: 0, y: 0, z: -1 }
+    expect(toggleWorkPad()).toBe(true)
+    walkFacing.valid = false
+    const s = terrainSession!
+    const p = pad()
+    const ship = offsetOf(s, useWorkPad.getState().placed!.at as Position)
+    const bar = [...T().inventory.hotbar]
+    bar[1] = 1
+    useTerrain.setState({ inventory: { ...T().inventory, hotbar: bar, slot: 1 }, message: null })
+    // Blocks carried the way the bag records them, so each one spent is counted against what you hold.
+    T().carry(1, 100)
+    const you = here()
+    const eye: [number, number, number] = [you[0], you[1] + 1, you[2]]
+    // A row of the pad's second layer, out along it, and on past its far edge; and the ship's own room.
+    const cells: Array<[number, number, number]> = []
+    for (let v = 0; v < 20; v++) cells.push([you[0] + 2, p.lo[1] + 2, p.lo[2] + v])
+    cells.push([ship[0], ship[1], ship[2]], [ship[0] + 1, ship[1] + 1, ship[2]])
+    let notYours = 0, valid = 0
+    for (const cell of cells) {
+      const ghost = airRefusal(s, { cell, eye })
+      if (inPadArea(p, ...cell) && !s.world.slotAtCs(...cell)?.own) notYours++
+      useTerrain.setState({ message: null })
+      const placed = T().place(null, { cell, eye })
+      expect([cell, ghost === null]).toEqual([cell, placed])
+      if (placed) valid++
+    }
+    // The case the owner met: pad cells over a chunk that is not yours, valid to the cursor and to PLACE alike.
+    expect(notYours).toBeGreaterThan(0)
+    expect(valid).toBeGreaterThan(notYours - 1)
+    expect(airRefusal(s, { cell: [ship[0], ship[1], ship[2]], eye })).toBe(SHIP_IN_WAY)
+    // Past the cap: red, and PAD_FULL, as PLACE says.
+    const kind = useWorkPad.getState().placed!.kind
+    let l: PadLayout | null = null
+    for (let h = 15; h >= 4 && layoutCount(l) < PAD_MAX_BLOCKS; h--) for (let u = 0; u < 16 && layoutCount(l) < PAD_MAX_BLOCKS; u++) for (let v = 0; v < 16 && layoutCount(l) < PAD_MAX_BLOCKS; v++) l = layoutWith(l, u, h, v, 1, 100)
+    useTerrain.setState({ inventory: { ...T().inventory, pads: { ...T().inventory.pads, [kind]: l! } } })
+    const free: [number, number, number] = [you[0] - 2, p.lo[1] + 2, p.lo[2] + 3]
+    expect(airRefusal(s, { cell: free, eye })).toBe(PAD_FULL)
+    expect(placeRule(s, free, 1, eye).why).toBe(PAD_FULL)
+    expect(T().place(null, { cell: free, eye })).toBe(false)
   })
 })

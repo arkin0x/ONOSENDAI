@@ -443,7 +443,23 @@ export interface PadSpot { kind: string; u: number; h: number; v: number }
  */
 export const padHooks = {
   area: null as ((s: unknown, x: number, y: number, z: number) => PadSpot | null) | null,
+  /** Whether a cell is in the room of the ship left standing by its pad in field `s` (inShipRoom): nothing is placed in it. */
+  ship: null as ((s: unknown, x: number, y: number, z: number) => boolean) | null,
 }
+
+/** What the field's line says when PLACE would put a block inside the ship left standing by its pad. */
+export const SHIP_IN_WAY = 'The ship is in the way.'
+
+/** Whether a cell is in the room a ship at `ship` takes (shipRoom's box: SHIP_ROOM_HALF each way level, SHIP_ROOM_UP layers up from its own). */
+export function inShipRoom(ship: readonly number[], down: AxisDirection, x: number, y: number, z: number): boolean {
+  const { a, b, c, up } = padAxes(down)
+  const cell = [x, y, z]
+  const h = (cell[a] - ship[a]) * up
+  return h >= 0 && h < SHIP_ROOM_UP && Math.abs(cell[b] - ship[b]) <= SHIP_ROOM_HALF && Math.abs(cell[c] - ship[c]) <= SHIP_ROOM_HALF
+}
+
+/** Whether the ship left standing by its pad in field `s` takes a cell. */
+export const shipTakes = (s: unknown, x: number, y: number, z: number): boolean => padHooks.ship?.(s, x, y, z) ?? false
 
 /** The cell of the pad set down in field `s`, or null where there is none. */
 export const padAreaAt = (s: unknown, x: number, y: number, z: number): PadSpot | null => padHooks.area?.(s, x, y, z) ?? null

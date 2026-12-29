@@ -12,7 +12,7 @@
  * in whole-gibson steps on the chain (§8.12.10).
  */
 
-import { vec3, type V3, type WellField } from './wellField'
+import { SNAP, vec3, type V3, type WellField } from './wellField'
 import { coreRadiusOf, radiusOf, UP_HOLD } from './wellRules'
 
 /**
@@ -117,10 +117,28 @@ export interface WellStepEnv {
   decel: number
   airAccel: number
   airDecel: number
+  /** The builds on wells' curved surfaces (`?wellbuild=1`, store/wellBuilds.ts), or none. */
+  builds?: WellBuildsHook | null
+}
+
+/**
+ * The builds on wells' curved surfaces (store/wellBuilds.ts, behind `?wellbuild=1`): solid cells of a well's grid
+ * (lib/wellGrid), in its own frame. A walker standing on one stands on that well as on its core: the core alone pulls
+ * it, and a wild one carries it (WELL-BUILDING-SHEET.md rule 4: blocks win only for the world's blocks).
+ */
+export interface WellBuildsHook {
+  /**
+   * The walker moved from `p0` to `p` this step (gibsons from the anchor's middle): held out of every build it met, its
+   * speed into them taken out, stepping up a single cell while `grounded`. The slot of the well whose build's top it
+   * now stands on, or -1; `n` its up there.
+   */
+  sweep(field: WellField, plane: number, p0: V3, p: V3, v: V3, grounded: boolean, n: V3): number
+  /** A walker on a build walking on: put back on the top under it when that is within `gap`. The slot, or -1; `n` its up. */
+  snap(field: WellField, plane: number, p: V3, gap: number, n: V3): number
 }
 
 /** Scratch, written by each step: the gravity there (g), the normal of the core that held the point, the world's up. */
-export const wellScratch = { G: vec3(0, -1, 0), n: vec3(0, 1, 0), up0: vec3(0, 1, 0), across: vec3(0, 1, 0), pull: vec3(0, -1, 0), press: vec3(0, -1, 0), wish: vec3() }
+export const wellScratch = { G: vec3(0, -1, 0), n: vec3(0, 1, 0), up0: vec3(0, 1, 0), across: vec3(0, 1, 0), pull: vec3(0, -1, 0), press: vec3(0, -1, 0), wish: vec3(), p0: vec3(), bn: vec3(0, 1, 0) }
 
 /**
  * One step of `env.dt` seconds at the field's io[NOW]: G pulls (wellField gravityAt, into `wellScratch.G`; W in the
@@ -213,11 +231,29 @@ export function wellStep(b: WellBody, env: WellStepEnv): void {
   // the pull presses it into. Off it, the next riser would be met in the air, as a wall.
   if (N > 0) for (let j = 0; j < 3; j++) if (press[j] !== 0 && v[j] * press[j] < 0) v[j] = 0
   // Move.
+  const p0 = wellScratch.p0
+  p0[0] = p[0]; p0[1] = p[1]; p0[2] = p[2]
   p[0] += v[0] * dt
   p[1] += v[1] * dt
   p[2] += v[2] * dt
-  // The solid cores: the point back on the surface, the speed into it gone. Standing when G presses it there.
   const n = wellScratch.n
+  // The builds on wells' surfaces (`?wellbuild=1`): held out of them; standing on one's top is standing on its well.
+  if (env.builds) {
+    const bn = wellScratch.bn
+    const on = env.builds.sweep(env.field, env.plane, p0, p, v, b.grounded, bn)
+    if (on >= 0) {
+      const own = env.field.pullOf(on, p, env.plane, wellScratch.pull)
+      const g = own ? wellScratch.pull : G
+      if (g[0] * bn[0] + g[1] * bn[1] + g[2] * bn[2] < 0) {
+        n[0] = bn[0]; n[1] = bn[1]; n[2] = bn[2]
+        b.grounded = true
+        b.onCore = true
+        lockCore(b, env.field, own ? on : -1)
+        return
+      }
+    }
+  }
+  // The solid cores: the point back on the surface, the speed into it gone. Standing when G presses it there.
   const up0 = wellScratch.up0
   up0[0] = -env.down[0]; up0[1] = -env.down[1]; up0[2] = -env.down[2]
   if (env.field.holdOutOfCores(p, env.plane, up0, n) > 0) {
@@ -244,6 +280,15 @@ export function wellStep(b: WellBody, env: WellStepEnv): void {
       v[0] -= radial * n[0]; v[1] -= radial * n[1]; v[2] -= radial * n[2]
       b.grounded = true
       if (b.core >= 0) lockCore(b, env.field, at)
+      return
+    }
+    // On a build's top (`?wellbuild=1`): kept to the top under it as to the core.
+    const on = env.builds && out < LEAVE_SPEED ? env.builds.snap(env.field, env.plane, p, env.field.io[SNAP], n) : -1
+    if (on >= 0 && G[0] * n[0] + G[1] * n[1] + G[2] * n[2] < 0) {
+      const radial = v[0] * n[0] + v[1] * n[1] + v[2] * n[2]
+      v[0] -= radial * n[0]; v[1] -= radial * n[1]; v[2] -= radial * n[2]
+      b.grounded = true
+      if (b.core >= 0) lockCore(b, env.field, on)
       return
     }
   }

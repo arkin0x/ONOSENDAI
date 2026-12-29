@@ -71,6 +71,8 @@ import { rollCamera, walkerUp, unrollCamera, wellTurn, wellUp } from './wellRoll
 import { steerCamera, turnCamera, unturnCamera } from './mossTurn'
 import { GravityWells } from './GravityWells'
 import { WildWells } from './WildWells'
+import { WellBuilds } from './WellBuilds'
+import { wellBuildOn } from '../lib/wellGrid/switch'
 import { MirrorOut } from './MirrorOut'
 import { WildLens } from './WildLens'
 import { WildOrbit } from './WildOrbit'
@@ -395,6 +397,8 @@ export function World(): JSX.Element {
       {/* Wild gravity wells, moving through space (WildWells.tsx): for everyone unless turned off (lib/wildWells/switch.ts). */}
       {wildWellsOn() && <WildWells axes={axes} />}
       {wildWellsOn() && <WildLens />}
+      {/* ?wellbuild=1 on a preview: a sandbox well to build on, its curved surface, kept on this device (WellBuilds.tsx). */}
+      {wellBuildOn() && <WellBuilds axes={axes} />}
       {/* A watched wild well's whole path, while its ORBIT is open (store/wildOrbit.ts). */}
       {wildWellsOn() && <WildOrbit axes={axes} />}
       {/* ?wellprobe=1: the wells' frame times with the mirror and the lens on and off, in the console only (WellProbe.tsx). */}

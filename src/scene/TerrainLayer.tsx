@@ -81,6 +81,7 @@ import { ahead, beside, chunkMode, chunkRank, drawnFull, fullEnd, keepRank, note
 import { dropFaces, faceTo, keepFaces, type Faces } from './chunkFaces'
 import { headlampUniforms } from './headlamp'
 import { NO_BLOOM_BLEND } from './shardFaces'
+import { mineOnWell, nearWellBuild, placeOnWell, wellAim, wellAimAt } from '../store/wellBuilds'
 import { alignedOrigin } from '../store/useCyberspace'
 import type { Position, ViewAxes } from '../lib/space'
 import { committedAnchor, committedScale } from '../lib/renderFrame'
@@ -1197,6 +1198,12 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     const airDistance = useAirPlace.getState().distance
     terrainCursor.hit = aim(terrainInput.hover)
     terrainCursor.air = airAimInto(hoverAir, terrainCursor.hit, from, toward, airDistance)
+    // Building on a gravity well's curved surface (`?wellbuild=1`, store/wellBuilds.ts): the well's own aim, exact in its
+    // frame, takes the cross when it is nearer than a block; and by a well no block goes into open air (nothing world-aligned floats there).
+    const onWell = wellAimAt(s.world.origin, s.plane, from, toward)
+    wellAim.now = onWell && (!terrainCursor.hit || onWell.hit.t <= terrainCursor.hit.distance) ? onWell : null
+    if (wellAim.now) { terrainCursor.hit = null; terrainCursor.air = null }
+    else if (terrainCursor.air && nearWellBuild(s.world.origin, s.plane, from)) terrainCursor.air = null
     // Where a placement from MAIN lands with no block met and no ghost (a shard in hand): as far along as the ghost would stand.
     terrainCursor.ahead = airCellInto(aheadCell, from.x - 0.5, from.y - 0.5, from.z - 0.5, toward.x, toward.y, toward.z, airDistance) ? aheadCell : null
     eyeNow[0] = from.x - 0.5; eyeNow[1] = from.y - 0.5; eyeNow[2] = from.z - 0.5
@@ -1210,6 +1217,15 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       terrainInput.action = null
       let hit = act.at ? aim(act.at) : terrainCursor.hit
       let air = act.at ? airAimInto(pressAir, hit, from, toward, airDistance) : terrainCursor.air
+      // On a well's surface (`?wellbuild=1`): the well takes the press, kept on this device (store/wellBuilds.ts).
+      const pressWell = act.at ? wellAimAt(s.world.origin, s.plane, from, toward) : wellAim.now
+      if (pressWell && (!hit || pressWell.hit.t <= hit.distance)) {
+        if (act.kind === 'mine') mineOnWell(pressWell)
+        else placeOnWell(pressWell)
+        hidden.current = false
+        return
+      }
+      if (act.at && air && nearWellBuild(s.world.origin, s.plane, from)) air = null
       // One ray for the press: a shard in front takes the tap (R3F's click) and the block behind stays, or the ghost's cell stays open.
       if (hit && shardInFront(hit.distance)) hit = null
       if (air && shardInFront(airDistance)) air = null

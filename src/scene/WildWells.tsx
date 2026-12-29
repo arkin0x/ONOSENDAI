@@ -120,7 +120,7 @@ void main() {
 }`
 
 /** One member of one wild well: its core, ring, point and path, placed and faded each frame. */
-function WildLook({ well, member, axes }: { well: WildWell; member: 0 | 1; axes: ViewAxes }): JSX.Element {
+export function WildLook({ well, member, axes }: { well: WildWell; member: 0 | 1; axes: ViewAxes }): JSX.Element {
   const group = useRef<Group>(null)
   const core = useRef<Mesh>(null)
   const ring = useRef<Mesh>(null)

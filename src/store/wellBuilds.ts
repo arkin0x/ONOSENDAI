@@ -1,0 +1,438 @@
+/**
+ * wellBuilds.ts - the `?wellbuild=1` sandbox: building on a gravity well's curved surface (WELL-BUILDING-SHEET.md §9
+ * steps 1 and 2; the owner's ruling of 2026-12-29: "let's go for the curved surface design only"). Preview hosts only
+ * (lib/wellGrid/switch.ts), and the origin is a sandbox for good once it is on: nothing at all is sent from it.
+ *
+ * | Part | What it does |
+ * |---|---|
+ * | the well | a ready-made placed well of 32 cores (core radius 32) planted under you as the page loads, in your room, kept where it is in this device's storage while you stay in that room |
+ * | the grid | lib/wellGrid: the cube-sphere grid of rules 1 and 2, one shell (8 layers on a 32 core) |
+ * | the builds | each well's cells, kept in this device's storage only, keyed by the well id W and the cell (`f:i:j:k`): stored relative to the core's centre, in its frame |
+ * | place, mine | TERRAIN's PLACE and MINE, aimed by the exact ray walk in the well frame (scene/TerrainLayer.tsx asks wellAimAt first): a block from the hotbar into the cell before the face hit, taken from the bag as PLACE takes it; MINE takes a built cell back into the bag. The core is never dug |
+ * | a shard | a shard in hand is set on the cell, standing on the well's local up there, in the same frame (scene/WellBuilds.tsx) |
+ * | walking | the walker's step (lib/gravityWell/wellWalk.ts) asks wellBuildsHook: it stands on a cell's outer sphere and stops at its side planes (lib/wellGrid/collide.ts); standing on a build is standing on its well, so a wild well's build carries you (rule 4) |
+ * | step 2 | a moving copy of a real wild well with a 16 core, planted near the start (for this page load only), its builds kept by the real well's W: drawn at the core's place now plus their offset |
+ *
+ * PUBLISHING WAITS FOR THE OWNER'S SPEC RULING (WELL-SURFACE-SPEC-DRAFT.md, rule 3: kind 33339 at a new address). Until
+ * he rules, nothing here builds an event, signs, or touches a relay: no events, no relays, this device only.
+ */
+
+import { create } from 'zustand'
+import type { Plane } from 'cyberspace-core'
+import type { Position } from '../lib/space'
+import { positionHex } from '../lib/events'
+import { cellOf, gridOf, inLayers, rayWalk, sameCell, type Cell, type RayHit, type WellGrid } from '../lib/wellGrid/wellGrid'
+import { snapToBuild, sweepBuilds } from '../lib/wellGrid/collide'
+import { placedWellId, wildWellId } from '../lib/wellGrid/wellKey'
+import { wellBuildOn } from '../lib/wellGrid/switch'
+import type { AppliedWell, V3, WellField } from '../lib/gravityWell/wellField'
+import type { WellBuildsHook } from '../lib/gravityWell/wellWalk'
+import { CORE_BLOCK } from '../lib/gravityWell/wellRules'
+import { TIERS, recentred, stateAt, wellOf, type WildWell } from '../lib/wildWells/wildWells'
+import { blockKind } from '../lib/terrain/blocks'
+import { isAurora, isQuarry, placeable } from '../lib/terrain/terrainDb'
+import { isFlareSlot } from '../lib/flare/flareItem'
+import { heldInHand } from '../lib/terrain/hotbarSlots'
+import { CURSOR_REACH } from '../lib/terrain/world'
+import { sfx } from '../lib/sfx'
+import { useCyberspace } from './useCyberspace'
+import { useTerrain } from './useTerrain'
+import { wellField, wellHold, wellWalker } from './wellHold'
+import { wildClock } from './wildClock'
+
+/** The sandbox well's cores: a 32-core well, core radius 32 (the sheet's first slice). */
+export const SANDBOX_CORES = 32
+/** How far over the core's top you start, gibsons: you come down onto it. */
+const START_OVER = 2
+/** A wild copy's core is kept at least this far from the placed core along its whole orbit, gibsons (the two cores, their layers, and room to walk between). */
+const WILD_CLEAR = 96
+
+/** One well of the sandbox. */
+export interface SandboxWell {
+  /** Its key in the walk's field. */
+  key: string
+  /** W: the well id its builds are kept by (lib/wellGrid/wellKey.ts). */
+  id: string
+  plane: Plane
+  cores: number
+  grid: WellGrid
+  /** A placed well: the gibson its centre is the middle of. */
+  at: Position
+  /** A wild copy: the copy (moving), and which member. Null for the placed one. */
+  wild: WildWell | null
+  member: 0 | 1
+}
+
+/** One well's builds: block ids and shards by cell. */
+export interface Builds {
+  blocks: Map<string, number>
+  shards: Map<string, string>
+}
+
+export interface WellBuildsState {
+  wells: SandboxWell[]
+  /** Counted up whenever any well's builds change: what the drawing redraws by. */
+  version: number
+}
+
+export const useWellBuilds = create<WellBuildsState>(() => ({ wells: [], version: 0 }))
+
+const PLACED_KEY = 'onosendai:well-build:placed'
+const CELLS_KEY = (W: string): string => `onosendai:well-build:cells:${W}`
+
+export const cellKey = (c: Cell): string => `${c.f}:${c.i}:${c.j}:${c.k}`
+
+function storage(): Storage | null {
+  try { return typeof localStorage === 'undefined' ? null : localStorage } catch { return null }
+}
+
+const built = new Map<string, Builds>()
+
+/** A well's builds, read from this device's storage the first time. */
+export function buildsOf(W: string): Builds {
+  let b = built.get(W)
+  if (b) return b
+  b = { blocks: new Map(), shards: new Map() }
+  try {
+    const raw = JSON.parse(storage()?.getItem(CELLS_KEY(W)) ?? 'null') as { blocks?: Record<string, number>; shards?: Record<string, string> } | null
+    for (const [k, v] of Object.entries(raw?.blocks ?? {})) if (/^\d:\d+:\d+:\d+$/.test(k) && Number.isInteger(v) && v > 0 && v < 255) b.blocks.set(k, v)
+    for (const [k, v] of Object.entries(raw?.shards ?? {})) if (/^\d:\d+:\d+:\d+$/.test(k) && typeof v === 'string' && v.length < 256) b.shards.set(k, v)
+  } catch { /* none kept */ }
+  built.set(W, b)
+  return b
+}
+
+function keep(W: string): void {
+  const b = buildsOf(W)
+  try { storage()?.setItem(CELLS_KEY(W), JSON.stringify({ v: 1, blocks: Object.fromEntries(b.blocks), shards: Object.fromEntries(b.shards) })) } catch { /* private mode: this visit's own */ }
+  useWellBuilds.setState((s) => ({ version: s.version + 1 }))
+}
+
+/** Whether a cell of a well holds a block (a shard stands in its cell without filling it). */
+export function solidAt(W: string, f: number, i: number, j: number, k: number): boolean {
+  return buildsOf(W).blocks.has(`${f}:${i}:${j}:${k}`)
+}
+
+const solidFor = new Map<string, (f: number, i: number, j: number, k: number) => boolean>()
+/** The solid test of a well's builds, made once a well. */
+function solidOf(W: string): (f: number, i: number, j: number, k: number) => boolean {
+  let s = solidFor.get(W)
+  if (!s) { const b = buildsOf(W); s = (f, i, j, k) => b.blocks.has(`${f}:${i}:${j}:${k}`); solidFor.set(W, s) }
+  return s
+}
+/** What the aim stops at: blocks and shards. */
+function aimSolidOf(W: string): (f: number, i: number, j: number, k: number) => boolean {
+  const b = buildsOf(W)
+  return (f, i, j, k) => { const key = `${f}:${i}:${j}:${k}`; return b.blocks.has(key) || b.shards.has(key) }
+}
+
+// ---------------------------------------------------------------------------
+// THE WELLS
+
+const roomOf = (p: Position): string => `${p.x >> 12n},${p.y >> 12n},${p.z >> 12n}`
+
+/** The placed sandbox well for a walker at `at`: the one kept, while it is in the walker's room and plane; else a new one under them. */
+export function placedFor(at: Position, plane: Plane, kept: { at: Position; plane: Plane } | null): Position {
+  if (kept && kept.plane === plane && roomOf(kept.at) === roomOf(at)) return kept.at
+  const r = BigInt(SANDBOX_CORES)
+  // Under the walker, its top START_OVER below the feet; held inside the room (a placed well pulls in its own room alone).
+  const room = { x: (at.x >> 12n) << 12n, y: (at.y >> 12n) << 12n, z: (at.z >> 12n) << 12n }
+  const clamp = (v: bigint, base: bigint): bigint => {
+    const lo = base + r + 4n, hi = base + 4095n - r - 4n
+    return v < lo ? lo : v > hi ? hi : v
+  }
+  return { x: clamp(at.x, room.x), y: clamp(at.y - r - BigInt(START_OVER), room.y), z: clamp(at.z, room.z) }
+}
+
+function readKept(): { at: Position; plane: Plane } | null {
+  try {
+    const v = JSON.parse(storage()?.getItem(PLACED_KEY) ?? 'null') as { x: string; y: string; z: string; plane: number } | null
+    if (!v) return null
+    return { at: { x: BigInt(v.x), y: BigInt(v.y), z: BigInt(v.z) }, plane: (v.plane === 1 ? 1 : 0) as Plane }
+  } catch { return null }
+}
+function writeKept(at: Position, plane: Plane): void {
+  try { storage()?.setItem(PLACED_KEY, JSON.stringify({ x: at.x.toString(), y: at.y.toString(), z: at.z.toString(), plane })) } catch { /* none */ }
+}
+
+/** The placed sandbox well at `at`. */
+export function placedWell(at: Position, plane: Plane): SandboxWell {
+  const id = placedWellId(positionHex(at, plane), SANDBOX_CORES)
+  return { key: `wellbuild:${id}`, id, plane, cores: SANDBOX_CORES, grid: gridOf(SANDBOX_CORES)!, at, wild: null, member: 0 }
+}
+
+/**
+ * Step 2: a real small wild well with a 16 core (the least buildable size), single, from the small regions round
+ * `near`, moved whole so its core passes the start now and stays WILD_CLEAR clear of the placed core along its orbit.
+ * Null when none is found.
+ */
+export function wildCopyNear(near: Position, placed: Position, plane: Plane, t: number, rings = 4): SandboxWell | null {
+  const T = TIERS[0]
+  const s = BigInt(T.n)
+  const rx = near.x >> s, ry = near.y >> s, rz = near.z >> s
+  let real: WildWell | null = null
+  for (let r = 0; r <= rings && !real; r++) {
+    const R = BigInt(r)
+    for (let i = -R; i <= R && !real; i++) for (let j = -R; j <= R && !real; j++) for (let l = -R; l <= R && !real; l++) {
+      if (i !== -R && i !== R && j !== -R && j !== R && l !== -R && l !== R) continue
+      const ax = rx + i, ay = ry + j, az = rz + l
+      if (ax < 0n || ay < 0n || az < 0n) continue
+      const w = wellOf(0, ax << s, ay << s, az << s, plane)
+      if (w && w.core >= 16 && !w.pair) real = w
+    }
+  }
+  if (!real) return null
+  const p = new Float64Array(6), v = new Float64Array(6)
+  // Tried along a few ways out from the start, nearest first, until its orbit keeps clear of the placed core.
+  const ways: Array<[number, number, number]> = [[1, 0, 0], [0, 0, 1], [-1, 0, 0], [0, 0, -1], [1, 0, 1], [-1, 0, 1], [1, 0, -1], [-1, 0, -1]]
+  for (const dist of [80, 120, 180, 260, 400]) {
+    for (const [wx, wy, wz] of ways) {
+      const l = Math.hypot(wx, wy, wz)
+      const at = { x: near.x + BigInt(Math.round((wx / l) * dist)), y: near.y + BigInt(Math.round((wy / l) * dist)), z: near.z + BigInt(Math.round((wz / l) * dist)) }
+      const copy = recentred(real, at.x, at.y, at.z, t)
+      // Its whole orbit, the ellipse's turning included: sampled over one turn of it.
+      const ox = Number(copy.bx - placed.x) - 0.5, oy = Number(copy.by - placed.y) - 0.5, oz = Number(copy.bz - placed.z) - 0.5
+      let least = Infinity
+      const span = Math.abs(copy.Pp) * 1000
+      for (let q = 0; q < 2400; q++) {
+        stateAt(copy, t + (span * q) / 2400, p, v)
+        least = Math.min(least, Math.hypot(ox + p[0], oy + p[1], oz + p[2]))
+      }
+      if (least < WILD_CLEAR + SANDBOX_CORES + copy.core) continue
+      const id = wildWellId(real.id, 0)
+      return { key: `wellbuild:${id}`, id, plane, cores: copy.core, grid: gridOf(copy.core)!, at: { x: copy.bx, y: copy.by, z: copy.bz }, wild: copy, member: 0 }
+    }
+  }
+  return null
+}
+
+/** The sandbox's wells as the walk's field applies them: at once, at full strength. */
+export function appliedOf(wells: readonly SandboxWell[]): AppliedWell[] {
+  return wells.map((w) => w.wild
+    ? { key: w.key, at: { x: w.wild.bx, y: w.wild.by, z: w.wild.bz }, plane: w.plane, cores: w.cores, strength: 1, instant: true, move: { orbit: w.wild, member: w.member } }
+    : { key: w.key, at: w.at, plane: w.plane, cores: w.cores, strength: 1, instant: true })
+}
+
+let started = false
+let plantedRoom = ''
+const unsubs: Array<() => void> = []
+
+/** Plant the sandbox's wells round where you are now: the placed one, and the wild copy near it. */
+function plant(): void {
+  const cs = useCyberspace.getState()
+  const here = cs.cursor ?? cs.position
+  const plane = cs.plane
+  const room = `${roomOf(here)}:${plane}`
+  if (room === plantedRoom) return
+  plantedRoom = room
+  const at = placedFor(here, plane, readKept())
+  writeKept(at, plane)
+  const placed = placedWell(at, plane)
+  const wells: SandboxWell[] = [placed]
+  const t = wildClock.now()
+  // Step 2 on the far side of the placed well's top from where you start, clear of it.
+  const copy = wildCopyNear({ x: at.x, y: at.y + BigInt(SANDBOX_CORES), z: at.z }, at, plane, t)
+  if (copy) wells.push(copy)
+  useWellBuilds.setState({ wells })
+  wellField.setSandbox(appliedOf(wells), performance.now())
+  wellField.tick(t)
+}
+
+/** Start the sandbox, once, with the switch on: the wells planted, the walker's step told of the builds. */
+export function startWellBuild(): void {
+  if (started || !wellBuildOn()) return
+  started = true
+  wellHold.builds = wellBuildsHook
+  plant()
+  // Planted again under you only when you are in another room (the chain read after the page loads can move you).
+  unsubs.push(useCyberspace.subscribe((s, b) => { if (s.cursor !== b.cursor || s.plane !== b.plane) plant() }))
+}
+
+/** For tests: everything forgotten. */
+export function resetWellBuildForTest(): void {
+  for (const u of unsubs.splice(0)) u()
+  started = false
+  plantedRoom = ''
+  built.clear()
+  solidFor.clear()
+  wellHold.builds = null
+  wellField.setSandbox([], performance.now())
+  useWellBuilds.setState({ wells: [], version: 0 })
+}
+
+// ---------------------------------------------------------------------------
+// WALKING (rule 7): the walker's step asks this, each substep, in gibsons from its anchor's middle.
+
+const C = new Float64Array(3)
+const A = new Float64Array(3)
+const B = new Float64Array(3)
+
+function wellsInPlane(plane: number): SandboxWell[] {
+  return useWellBuilds.getState().wells.filter((w) => w.plane === plane)
+}
+
+export const wellBuildsHook: WellBuildsHook = {
+  sweep(field: WellField, plane: number, p0: V3, p: V3, v: V3, grounded: boolean, n: V3): number {
+    let on = -1
+    for (const w of wellsInPlane(plane)) {
+      const i = field.slotOf(w.key)
+      if (i < 0 || !field.standing(i) || !field.centreOf(i, C)) continue
+      if (buildsOf(w.id).blocks.size === 0) continue
+      // Far from its layers: nothing to meet.
+      const g = w.grid
+      const dx = p[0] - C[0], dy = p[1] - C[1], dz = p[2] - C[2]
+      if (Math.sqrt(dx * dx + dy * dy + dz * dz) > g.top + 3) continue
+      A[0] = p0[0] - C[0]; A[1] = p0[1] - C[1]; A[2] = p0[2] - C[2]
+      B[0] = dx; B[1] = dy; B[2] = dz
+      if (sweepBuilds(g, solidOf(w.id), A, B, v, grounded, n)) on = i
+      p[0] = B[0] + C[0]; p[1] = B[1] + C[1]; p[2] = B[2] + C[2]
+    }
+    return on
+  },
+  snap(field: WellField, plane: number, p: V3, gap: number, n: V3): number {
+    for (const w of wellsInPlane(plane)) {
+      const i = field.slotOf(w.key)
+      if (i < 0 || !field.standing(i) || !field.centreOf(i, C)) continue
+      if (buildsOf(w.id).blocks.size === 0) continue
+      B[0] = p[0] - C[0]; B[1] = p[1] - C[1]; B[2] = p[2] - C[2]
+      if (!snapToBuild(w.grid, solidOf(w.id), B, gap, n)) continue
+      p[0] = B[0] + C[0]; p[1] = B[1] + C[1]; p[2] = B[2] + C[2]
+      return i
+    }
+    return -1
+  },
+}
+
+// ---------------------------------------------------------------------------
+// AIM, PLACE AND MINE: TERRAIN's, in the well frame.
+
+/** What the cross points at on a well now (scene/TerrainLayer.tsx writes it each frame). */
+export interface WellAim {
+  well: SandboxWell
+  hit: RayHit
+  /** The cell PLACE would fill (the one before the face hit), or null. */
+  target: Cell | null
+}
+export const wellAim: { now: WellAim | null } = { now: null }
+
+/** A sandbox well's centre, in the field's frame (a cell d spans d to d + 1 from `origin`), into `out`. */
+export function centreInField(w: SandboxWell, origin: Position, out: [number, number, number]): [number, number, number] {
+  if (w.wild) {
+    const p = new Float64Array(6), v = new Float64Array(6)
+    stateAt(w.wild, wildClock.now(), p, v)
+    const j = 3 * w.member
+    out[0] = Number(w.wild.bx - origin.x) + p[j]
+    out[1] = Number(w.wild.by - origin.y) + p[j + 1]
+    out[2] = Number(w.wild.bz - origin.z) + p[j + 2]
+    return out
+  }
+  out[0] = Number(w.at.x - origin.x) + 0.5
+  out[1] = Number(w.at.y - origin.y) + 0.5
+  out[2] = Number(w.at.z - origin.z) + 0.5
+  return out
+}
+
+const cScratch: [number, number, number] = [0, 0, 0]
+
+/**
+ * The nearest well build (or bare core) along the ray from `from` along `toward` (the field's frame), within TERRAIN's
+ * reach (CURSOR_REACH), in `plane`: null when none. Exact: lib/wellGrid rayWalk in each well's frame.
+ */
+export function wellAimAt(origin: Position, plane: number, from: { x: number; y: number; z: number }, toward: { x: number; y: number; z: number }): WellAim | null {
+  if (!wellBuildOn()) return null
+  const l = Math.hypot(toward.x, toward.y, toward.z)
+  if (!(l > 0)) return null
+  const d: [number, number, number] = [toward.x / l, toward.y / l, toward.z / l]
+  let best: WellAim | null = null
+  for (const w of wellsInPlane(plane)) {
+    centreInField(w, origin, cScratch)
+    const o: [number, number, number] = [from.x - cScratch[0], from.y - cScratch[1], from.z - cScratch[2]]
+    if (Math.hypot(o[0], o[1], o[2]) > w.grid.top + CURSOR_REACH + 1) continue
+    const hit = rayWalk(w.grid, o, d, CURSOR_REACH, aimSolidOf(w.id))
+    if (!hit || hit.through === 'start') continue
+    if (best && best.hit.t <= hit.t) continue
+    const target = hit.prev && inLayers(w.grid, hit.prev) ? hit.prev : null
+    best = { well: w, hit, target }
+  }
+  return best
+}
+
+/** Whether `from` (the field's frame) is near enough a sandbox well that a block put in open air there would float by it: TERRAIN's air ghost is not offered (no world-aligned floating builds). */
+export function nearWellBuild(origin: Position, plane: number, from: { x: number; y: number; z: number }): boolean {
+  if (!wellBuildOn()) return false
+  for (const w of wellsInPlane(plane)) {
+    centreInField(w, origin, cScratch)
+    if (Math.hypot(from.x - cScratch[0], from.y - cScratch[1], from.z - cScratch[2]) < w.grid.top + CURSOR_REACH + 1) return true
+  }
+  return false
+}
+
+/** The cells the walker's body takes on well `w`: its feet and over them, to a gibson up. None while the wells do not hold it. */
+function bodyCells(w: SandboxWell): Cell[] {
+  if (!wellHold.active) return []
+  const i = wellField.slotOf(w.key)
+  if (i < 0 || !wellField.centreOf(i, C)) return []
+  const p = wellWalker.p
+  const x = p[0] - C[0], y = p[1] - C[1], z = p[2] - C[2]
+  const rho = Math.hypot(x, y, z)
+  if (rho < 1e-9) return []
+  const out: Cell[] = []
+  for (const up of [0.05, 0.5, 0.95]) { const k = (rho + up) / rho; out.push(cellOf(w.grid, x * k, y * k, z * k)) }
+  return out
+}
+
+/** A shard in hand: the workshop shard's id, or null. */
+function shardInHand(): string | null {
+  const e = heldInHand(useTerrain.getState().inventory)
+  return e && e.kind === 'shard' ? e.id : null
+}
+
+/** A plain block in hand to set on a well (never a tool, a charge, a flare, an Aurora or the Singularity cores), or null. */
+export function blockForWell(): number | null {
+  const id = placeable(useTerrain.getState().inventory)
+  if (id === null || isQuarry(id) || isFlareSlot(id) || isAurora(id) || id === CORE_BLOCK || !blockKind(id)) return null
+  return id
+}
+
+/** Whether PLACE has anything to set on a well now (the ghost shows only then). */
+export const placeableOnWell = (): boolean => blockForWell() !== null || shardInHand() !== null
+
+/** PLACE on a well: the block in hand, or the shard in hand, into the target cell. True when it took the press. */
+export function placeOnWell(aim: WellAim): boolean {
+  const st = useTerrain.getState()
+  const t = aim.target
+  if (!t) return true
+  const b = buildsOf(aim.well.id)
+  const key = cellKey(t)
+  if (b.blocks.has(key) || b.shards.has(key)) return true
+  if (bodyCells(aim.well).some((c) => sameCell(c, t))) { st.say('Step back to place it.'); return true }
+  const shard = shardInHand()
+  if (shard) {
+    b.shards.set(key, shard)
+    keep(aim.well.id)
+    sfx.play('place')
+    return true
+  }
+  const id = blockForWell()
+  if (id === null) return false
+  if (!st.spend(id)) return true
+  b.blocks.set(key, id)
+  keep(aim.well.id)
+  sfx.play('place')
+  return true
+}
+
+/** MINE on a well: a built cell back into the bag (a shard just goes). The core is never dug. True when it took the press. */
+export function mineOnWell(aim: WellAim): boolean {
+  if (aim.hit.core) return true
+  const b = buildsOf(aim.well.id)
+  const key = cellKey(aim.hit.cell)
+  if (b.shards.delete(key)) { keep(aim.well.id); sfx.play('mine'); return true }
+  const id = b.blocks.get(key)
+  if (id === undefined) return true
+  b.blocks.delete(key)
+  keep(aim.well.id)
+  useTerrain.getState().carry(id, 1)
+  sfx.play('mine')
+  return true
+}

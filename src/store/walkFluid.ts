@@ -1563,6 +1563,8 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
   const b = wellWalker
   const env = wellEnv
   env.plane = plane
+  // The builds on wells' surfaces (`?wellbuild=1`, store/wellBuilds.ts), when there are any.
+  env.builds = wellHold.builds
   const factor = walkSpeedFactor(eventsAhead())
   if (b.grounded) st.run = easeRun(st.run, runHeld(), dt)
   env.accel = FLUID_ACCEL * k

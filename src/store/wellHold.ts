@@ -10,7 +10,7 @@
 
 import type { AxisDirection, Position } from '../lib/space'
 import { WellField, vec3 } from '../lib/gravityWell/wellField'
-import { wellBody } from '../lib/gravityWell/wellWalk'
+import { wellBody, type WellBuildsHook } from '../lib/gravityWell/wellWalk'
 
 /** The room's wells as this device applies them: one field, set by the wells' store, read by the walk. */
 export const wellField = new WellField()
@@ -61,6 +61,8 @@ export const wellHold = {
    * | null | as ever |
    */
   opening: null as 'still' | 'waiting' | null,
+  /** The builds on wells' curved surfaces the walker meets (`?wellbuild=1`, store/wellBuilds.ts), or none. */
+  builds: null as WellBuildsHook | null,
 }
 
 /**

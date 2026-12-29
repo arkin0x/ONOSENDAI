@@ -213,7 +213,7 @@ export function ringFar(mat: RingMaterial, sign: FarSign, core: number, away: nu
 }
 
 /** One well's look: its core and ring, placed and faded each frame. */
-function WellLook({ at, cores, axes, rampKey, ghost = false }: { at: Position; cores: number; axes: ViewAxes; rampKey: string | null; ghost?: boolean }): JSX.Element {
+export function WellLook({ at, cores, axes, rampKey, ghost = false }: { at: Position; cores: number; axes: ViewAxes; rampKey: string | null; ghost?: boolean }): JSX.Element {
   const group = useRef<Group>(null)
   const core = useRef<Mesh>(null)
   const ring = useRef<Mesh>(null)

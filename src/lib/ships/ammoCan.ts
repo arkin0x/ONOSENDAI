@@ -14,7 +14,7 @@
  * DAY ONE: the count is synced as `ammo_can` (lib/inventoryRecord.ts AMMO_CAN), the rounds a can opens into as
  * `gatling_round`, the spend and the gain in one change.
  *
- * Its model is ammoCanModel.ts; the sound of a can opening is a PLACEHOLDER (sound/ammoCanSound.ts canLoaded).
+ * Its model is ammoCanModel.ts; its sound is sound/ammoCanSound.ts canLoaded.
  */
 
 import { arrangementFrom } from '../blueprint/arrangement'

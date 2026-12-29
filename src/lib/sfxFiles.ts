@@ -135,12 +135,13 @@ export type GunFile = typeof GUN_FILES[keyof typeof GUN_FILES][number]
 /**
  * The Brawler's other sounds (public/audio/brawler; owner, 2026-12-29: "these sound great"): a block the gatling breaks
  * loose, GATHER's tractor beam (its start, the loop three times over, played from TRACTOR_LOOP_START to TRACTOR_LOOP_END
- * inside it, its stop, a block docking), ULTRASURVEY's charge and burst, and the WORK PAD set down and folded. Real
+ * inside it, its stop, a block docking), ULTRASURVEY's charge and burst, the WORK PAD set down and folded, and an Ammo Can fed to the gun. Real
  * recordings (Freesound CC0 and Mixkit) with a synthesised layer under them (CREDITS.md). Played by
- * lib/ships/sound/utilitySounds.ts and the gatling's (gatlingSound.ts blockBreak), in the 'brawler' bank.
+ * lib/ships/sound/utilitySounds.ts, gatlingSound.ts (blockBreak) and ammoCanSound.ts, in the 'brawler' bank.
  */
 export const BRAWLER_MORE_FILES = {
-  blockBreak: ['block-break-1', 'block-break-2', 'block-break-3'],
+  blockBreak: ['block-break-c-1', 'block-break-c-2', 'block-break-c-3', 'block-break-c-4', 'block-break-c-5'],
+  canLoaded: ['ammo-loaded'],
   tractorStart: ['tractor-start'],
   tractorLoop: ['tractor-loop'],
   tractorStop: ['tractor-stop'],

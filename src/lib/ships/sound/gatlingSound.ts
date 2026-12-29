@@ -209,14 +209,14 @@ export function gunHit(distance: number, now: number = performance.now(), random
 }
 
 /** At most one block-break sound every this many ms (the sound designer's notes, 2026-12-29). */
-export const BLOCK_BREAK_GAP_MS = 60
-/** How loud a block breaking loose is: on top of the fire loop, past the gun's own gate (notes: gain 0.9 against 1.0). */
-export const BLOCK_BREAK_LEVEL = 0.9 * GUN_LEVEL
+export const BLOCK_BREAK_GAP_MS = 90
+/** How loud a block breaking loose is: on top of the fire loop, past the gun's own gate (notes: level with the gun). */
+export const BLOCK_BREAK_LEVEL = GUN_LEVEL
 let lastBreak = -Infinity
 let lastBreakFile = -1
 
 /**
- * A block breaks loose under the gatling (owner, 2026-12-29, approved): one of three at random, never the same twice in
+ * A block breaks loose under the gatling (owner, 2026-12-29: a gravel spill, set C): one of five at random, never the same twice in
  * a row, up to a semitone either way, at most one every BLOCK_BREAK_GAP_MS; several at once sound as one, 2 dB louder.
  * A confirmation: not quieter with distance, not panned, sent past the gun's gate. Whether one sounded.
  */

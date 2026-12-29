@@ -109,6 +109,7 @@ import { useDrawReach } from './buildZoom'
 import { useFollowView } from '../store/followView'
 import { useShip } from '../store/useShip'
 import { ShipOutside } from './ships/ShipOutside'
+import { ShipGlow } from './ships/ShipGlow'
 import { parkedEye } from '../lib/ships/workPad'
 import { useWorkPad } from '../store/workPadStore'
 import { walkEyeLocal } from '../lib/avatarEye'
@@ -385,6 +386,8 @@ export function Avatar(): JSX.Element | null {
         {mirrored && !seated && <MirrorBody own={forEye}><AvatarShape pubkey={pubkey} color="#ff2323" /></MirrorBody>}
       </group>
       {aboard && <ShipOutside id={ship.id} eye={pilotEye()} />}
+      {/* Its lights on the blocks round it, from inside it or out (scene/ships/ShipGlow.tsx). */}
+      {seated && <ShipGlow id={ship.id} eye={pilotEye()} />}
       {mirrored && seated && <MirrorBody own={forEye}><ShipOutside id={ship.id} eye={pilotEye()} fromSeat /></MirrorBody>}
       {(!walking || outside) && <TapTarget measure={drawn} yields={!outside} occluder={occluder} onTap={() => { if (!(outside && mouseLocked())) usePersonCard.getState().open(pubkey) }} />}
     </group>

@@ -43,8 +43,12 @@ export const PLUS_BLAST_SIDE = 15
 export const DROP_LIFE_MS = 10 * 60 * 1000
 /** Over how much of the end of its life a drop fades out, in milliseconds. */
 export const DROP_FADE_MS = 5000
-/** A drop's side, in blocks. */
-export const DROP_SIZE = 0.34
+/**
+ * A drop's side, in blocks: what is drawn alone, never how near it must be to be gathered (owner, 2026-12-29, round 10:
+ * "make the little floating blocks even smaller too, because they frequently obscure what's behind them"; 60% of the
+ * 0.34 they were, the coordinator's call, the owner may tune it).
+ */
+export const DROP_SIZE = 0.2
 /** How near a drop must be to fly to you, in gibsons (blocks), from its middle to your body's (owner, 2026-11-28). */
 export const HOME_RADIUS = 7
 /** A drop's flight: it speeds up at this many gibsons a second, every second, to at most HOME_MAX_SPEED gibsons a second. */

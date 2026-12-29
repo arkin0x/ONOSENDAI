@@ -217,6 +217,8 @@ export const MAX_SCALE = 6
  * as they are (scene/LooseFx.tsx). None for a chunk drawn in full light (Block shading off, or not worked out yet).
  */
 export const chunkLights = new WeakMap<object, Uint8Array>()
+/** Counts every change to chunkLights (a chunk's light set, worked out again or let go): what reads it again only on a change (scene/quarryDrops.ts). */
+export const chunkLightsEpoch = { n: 0 }
 
 /**
  * What the cursor points at now, for the HUD and the buttons (MINE and PLACE
@@ -454,6 +456,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     l.tex.dispose(); l.mats.dispose()
     lights.current.delete(slot)
     chunkLights.delete(slot)
+    chunkLightsEpoch.n++
   }
   /**
    * A chunk's materials with no light of its own (full light: Block shading
@@ -872,6 +875,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         if (had) {
           ;(had.tex.image.data as Uint8Array).set(bytes)
           chunkLights.set(slot, had.tex.image.data as Uint8Array)
+          chunkLightsEpoch.n++
           had.tex.needsUpdate = true
           reveal(slot)
           return
@@ -880,6 +884,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         const mats = made.forChunk(tex, slot.off, appearFor(slot))
         lights.current.set(slot, { tex, mats })
         chunkLights.set(slot, bytes)
+        chunkLightsEpoch.n++
         for (const m of meshes.current.get(slot) ?? []) m.material = dressed(m, mats)
         dropPlain(slot)
         reveal(slot)

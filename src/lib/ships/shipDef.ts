@@ -66,6 +66,13 @@ export interface ShipKind {
   /** Its seat buttons in its own colours (lib/ships/splitMenu.ts SeatButtonTheme). Left out, the controls' own look. */
   seatButtons?: SeatButtonTheme
   /**
+   * The key (a KeyboardEvent code) for each hold under its HARDPOINT and UTILITY (owner, 2026-12-29, round 10: "if I
+   * hold F for missiles, the Hardpoint button will act like I clicked it and the LAUNCH button will be highlighted while
+   * I'm holding F. when I release F ... the sub-buttons will animate closed"): held, it opens that hold's menu with the
+   * hold lit and works it; let go, the menu folds (store/seatKeys.ts). The buttons show them. A hold left out has no key.
+   */
+  seatKeys?: Readonly<Partial<Record<SeatHold, string>>>
+  /**
    * The swarm pod profile its launchers always fire with (lib/swarm/swarmProfiles.ts), whatever the pod item is set to;
    * the item's own setting is left as it is. Left out, the item's profile.
    */
@@ -107,6 +114,8 @@ export interface AnalogThrottle { lockMs: number; tap: number; springMs: number;
 
 /** A hold under a seat's WEAPON (store/useSeatWeapon.ts). */
 export type WeaponHold = 'fire' | 'launch'
+/** Any hold of a seat's menus. */
+export type SeatHold = WeaponHold | UtilityHold
 
 /** The Singularity core (lib/terrain/blocks.ts id 196). */
 export const SINGULARITY_CORE = 196
@@ -191,6 +200,8 @@ export const BRAWLER: ShipKind = {
   // Its seat buttons in its display's yellow, their holds in its throttle's orange, on a dark plate (owner, 2026-12-29;
   // lib/ships/brawler/hud.ts AMBER, styles.css .ship-throttle.is-orange).
   seatButtons: { main: '#ffc259', sub: '#ff8a24', bg: 'rgba(5, 6, 8, 0.88)' },
+  // R FIRE, F LAUNCH; Q GATHER, G ULTRASURVEY, E the WORK PAD (the keys these were since round 2 and slice 2).
+  seatKeys: { fire: 'KeyR', launch: 'KeyF', gather: 'KeyQ', ultrasurvey: 'KeyG', workpad: 'KeyE' },
   // Its volley always spreads wide (coordinator, 2026-12-28, after the owner's "the volley should aim at a wider area").
   swarmProfile: 'scatter',
   // Its own throttle (owner, 2026-12-28): 0 to 7 eased like a stick and sprung back to 0; 8, 12 and 16 held; W held 2 s locks 7.

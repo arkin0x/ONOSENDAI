@@ -20794,6 +20794,21 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .terrain-tools--themed .terrain-act--split { --terrain-key-line: var(--seat-sub); --terrain-key-lit: var(--seat-sub); }
 .terrain-tools--themed .terrain-act:is(:active, .is-holding) { color: #fff; }
 .terrain-tools--themed .terrain-act--split.is-holding { --terrain-line: var(--seat-sub); filter: drop-shadow(0 0 6px var(--seat-sub)); }
+/* A hold whose key is down (store/seatKeys.ts; owner, 2026-12-29, round 10): lit as pressed, whatever the hold does. */
+.terrain-act--split.is-keyed { --terrain-line: var(--terrain-key-lit); --terrain-face: rgba(255, 138, 36, 0.2); color: var(--terrain-key-lit); }
+.terrain-tools--themed .terrain-act--split.is-keyed { --terrain-line: var(--seat-sub); color: #fff; filter: drop-shadow(0 0 6px var(--seat-sub)); }
+/* Folding (lib/ships/splitMenu.ts foldSplit), the one way a menu closes (BACK, Esc, a tap elsewhere, its key let go):
+   each hold slides back into its button the way it came out, no longer pressable. */
+.terrain-act--split.is-folding { pointer-events: none; animation: terrain-weapon-fold 160ms cubic-bezier(0.4, 0, 1, 1) both; }
+.terrain-act--split-down.is-folding { animation-name: terrain-weapon-down-fold; }
+.terrain-act--split-left.is-folding { animation-name: terrain-weapon-left-fold; }
+.terrain-act--split-up.is-folding { animation-name: terrain-weapon-up-fold; }
+.terrain-act--split-up-left.is-folding { animation-name: terrain-weapon-up-left-fold; }
+@keyframes terrain-weapon-fold { from { transform: none; opacity: 1; } to { transform: scale(0.92); opacity: 0; } }
+@keyframes terrain-weapon-down-fold { from { transform: none; opacity: 1; } to { transform: translateY(-48px) scale(0.92); opacity: 0; } }
+@keyframes terrain-weapon-left-fold { from { transform: none; opacity: 1; } to { transform: translateX(60%); opacity: 0; } }
+@keyframes terrain-weapon-up-fold { from { transform: none; opacity: 1; } to { transform: translateY(48px) scale(0.92); opacity: 0; } }
+@keyframes terrain-weapon-up-left-fold { from { transform: none; opacity: 1; } to { transform: translate(60%, 48px) scale(0.92); opacity: 0; } }
 .terrain-act--split[aria-disabled="true"] { opacity: 0.42; }
 @keyframes terrain-weapon-in {
   from { transform: scale(0.92); opacity: 0; }
@@ -20805,6 +20820,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 @media (prefers-reduced-motion: reduce) {
   .terrain-act--split, .terrain-act--weapon { animation: none; transition: none; }
+  .terrain-act--split.is-folding { animation: none; opacity: 0; }
 }
 /* ===== A seat's UTILITY (store/useSeatUtility.ts; owner, 2026-12-28, RULED; 2026-12-29 a menu as HARDPOINT's) ===== */
 /* Under HARDPOINT, in SURVEY's slot (empty in a seat). A tap turns it into BACK where it stands (splitMenu.ts

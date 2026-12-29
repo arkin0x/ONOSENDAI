@@ -182,6 +182,11 @@ export function ammoCanGeometry(): ToyGeometry {
   const lx = -hx * 0.44, ly = cy + hy * 0.3
   chamferBox(s, [lx, ly, fz + 0.012], [0.14, 0.048, 0.012], 0.014, c.seam, c.plateEdge)
   chamferBox(s, [lx, ly, fz + 0.026], [0.118, 0.026, 0.008], 0.008, c.light, c.lightCore)
+  // The left end, so no side of it is bare: a raised armour plate with three vent slots cut across it, and a latch.
+  const ex = -hx - 0.012
+  chamferBox(s, [ex, cy - 0.01, 0], [0.014, hy * 0.62, hz * 0.72], 0.014, c.plate, c.plateEdge)
+  for (let i = 0; i < 3; i++) chamferBox(s, [ex - 0.014, cy - hy * 0.32 + i * hy * 0.22, 0], [0.006, 0.016, hz * 0.5], 0.005, c.seam, c.band)
+  chamferBox(s, [ex - 0.02, cy + hy * 0.42, 0], [0.012, 0.03, 0.05], 0.008, c.lidEdge, c.handle)
   // The feed slot in the right side: a dark mouth in a bezel, and the belt out of it, drooping.
   const fx = hx + 0.004, fy = cy + 0.06
   chamferBox(s, [fx + 0.012, fy, 0.02], [0.016, 0.085, hz * 0.82], 0.012, c.band, c.bandEdge)

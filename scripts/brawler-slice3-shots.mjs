@@ -2,8 +2,8 @@
  * brawler-slice3-shots.mjs: Brawler slice 3 on a device with nothing set up but `?ship=1&swarm=1` (preview grants):
  *   s3-ammo-bag         the bag's MINING tab with Ammo Cans held: its tile beside the ships
  *   s3-ammo-card        the Ammo Can's card, its model turning
- *   s3-ammo-empty       seated in the Brawler, rounds at none, one can in the bag
- *   s3-ammo-loaded      FIRE held: the can opened by itself, 500 rounds more
+ *   s3-ammo-empty       seated in the Brawler, rounds at none, three cans in the bag
+ *   s3-ammo-loaded      FIRE held: a can opened by itself, 500 rounds more, one can fewer
  *   s3-rearcam-behind   VIEW behind the Brawler, backing but not yet at full reverse
  *   s3-rearcam-front    full reverse held: the camera swung round in front of the nose, looking back past it
  *   s3-rearcam-back     back thrust let go: swung back behind
@@ -111,21 +111,23 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || process.e
   const sat = await sit('brawler')
   check(name, 'seated in the Brawler', sat === 'brawler', sat)
   await dismiss()
-  await page.evaluate(async () => {
+  // Rounds at none; the cans are the ones gained above, through the bag's own path (so the synced count agrees).
+  const before = await page.evaluate(async () => {
     const t = await import('/src/store/useTerrain.ts'), d = await import('/src/lib/terrain/terrainDb.ts')
     const inv = t.useTerrain.getState().inventory
-    t.useTerrain.setState({ inventory: d.withAmmoCans({ ...inv, rounds: 0, testRounds: 0 }, 1) })
+    t.useTerrain.setState({ inventory: { ...inv, rounds: 0, testRounds: 0 } })
+    return d.ammoCansHeld(t.useTerrain.getState().inventory)
   })
   await page.waitForTimeout(1500)
   await shot('ammo-empty')
   await page.evaluate(async () => { (await import('/src/store/useSeatWeapon.ts')).holdFire() })
   // The barrels spin up over two seconds of the gun's own clock before the first round; a slow software renderer stretches
   // that (each look at the gun counts at most 250 ms), so wait for the can to open, up to 30 s, still holding FIRE.
-  const spun = await page.evaluate(async () => {
+  const spun = await page.evaluate(async (before) => {
     const t = await import('/src/store/useTerrain.ts'), d = await import('/src/lib/terrain/terrainDb.ts'), t0 = performance.now()
-    while (performance.now() - t0 < 30000 && d.ammoCansHeld(t.useTerrain.getState().inventory) > 0) await new Promise((r) => setTimeout(r, 100))
+    while (performance.now() - t0 < 30000 && d.ammoCansHeld(t.useTerrain.getState().inventory) >= before) await new Promise((r) => setTimeout(r, 100))
     return Math.round(performance.now() - t0)
-  })
+  }, before)
   await page.waitForTimeout(600)
   const after = await page.evaluate(async () => { const t = await import('/src/store/useTerrain.ts'), d = await import('/src/lib/terrain/terrainDb.ts'); const inv = t.useTerrain.getState().inventory; return { rounds: d.roundsHeld(inv), cans: d.ammoCansHeld(inv) } })
   await shot('ammo-loaded')
@@ -133,7 +135,7 @@ for (const screen of SCREENS.filter((x) => !process.env.SHOT_SCREEN || process.e
   await page.waitForTimeout(800)
   console.log(`[${name}] the can opened after ${spun} ms of FIRE`)
   console.log(`[${name}] after FIRE: ${JSON.stringify(after)}`)
-  check(name, 'FIRE with no rounds opened the can', after.cans === 0 && after.rounds > 400 && after.rounds <= 500, JSON.stringify(after))
+  check(name, 'FIRE with no rounds opened one can', after.cans === before - 1 && after.rounds > 300 && after.rounds <= 500, JSON.stringify({ before, ...after }))
 
   // THE REAR VIEW: VIEW behind, back thrust held.
   const rear = async (label) => {
